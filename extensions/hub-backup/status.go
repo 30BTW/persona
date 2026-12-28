@@ -252,14 +252,15 @@ func isOperatorCommandsFormat(top map[string]json.RawMessage) bool {
 }
 
 type rawSnapshotStatus struct {
-	Snapshot    string  `json:"snapshot"`
-	Week        string  `json:"week"`
-	StartedAt   string  `json:"started_at"`
-	LocalOK     *bool   `json:"local_ok"`
-	RemoteOK    *bool   `json:"remote_ok"`
-	Error       *string `json:"error"`
-	DurationSec float64 `json:"duration_sec"`
-	DB          []struct {
+	Snapshot      string  `json:"snapshot"`
+	Week          string  `json:"week"`
+	StartedAt     string  `json:"started_at"`
+	LastSuccessAt string  `json:"last_success_at"`
+	LocalOK       *bool   `json:"local_ok"`
+	RemoteOK      *bool   `json:"remote_ok"`
+	Error         *string `json:"error"`
+	DurationSec   float64 `json:"duration_sec"`
+	DB            []struct {
 		DBName     string `json:"db_name"`
 		SizeBytes  int64  `json:"size_bytes"`
 		TOCEntries int    `json:"toc_entries"`
@@ -356,6 +357,10 @@ func evaluateSnapshotFormat(raw []byte, report BackupReport, cfg Config, now tim
 	if report.LocalState == ReplicationOK && startedAt != nil {
 		ts := *startedAt
 		report.LastSuccess = &ts
+	} else if strings.TrimSpace(in.LastSuccessAt) != "" {
+		if ts, ok := parseTimestamp(in.LastSuccessAt); ok {
+			report.LastSuccess = &ts
+		}
 	}
 
 	if report.LocalState == ReplicationFailed {

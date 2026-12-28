@@ -2,9 +2,9 @@
   "manifest_version": 1,
   "id": "hub-backup",
   "name": "Hub 备份",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "icon": "assets/icon.svg",
-  "description": "监控 Persona Hub 宿主机上的定时备份状态、查看本地与异机副本及脱敏日志、在界面一键触发 systemd 备份任务，并在备份失败或超期时推送收件箱告警。兼容上游 persona_backup.py 与单快照 status.json；读取宿主机目录或调用 systemd 需关闭该扩展的沙箱限制。",
+  "description": "在扩展内直接完成 Persona Hub 定时与手动全量/增量备份（PostgreSQL 双库校验导出、~/.persona 硬链接快照、可选 SSH 异机增量同步与保留期清理），并在备份失败、异机同步异常或超期时推送收件箱告警；也支持外部模式兼容 persona_backup.py 与宿主机 systemd 服务。执行宿主机备份需在扩展设置中关闭本扩展沙箱。",
   "publisher": "nwverse",
   "homepage": "https://github.com/nwverse/persona/tree/main/extensions/hub-backup",
   "tags": [
@@ -13,6 +13,7 @@
     "告警"
   ],
   "engines": {
+    "persona": ">=202612130046",
     "extension_protocol": 1
   },
   "runtime": {
@@ -58,29 +59,113 @@
           "backup_alert": "Hub 定时备份失败、异机同步异常或超过阈值未更新时的收件箱告警"
         }
       }
+    ],
+    "schedules": [
+      {
+        "id": "daily-backup",
+        "title": "每日自动备份 Persona Hub",
+        "cron": "30 3 * * *",
+        "durable": false
+      }
     ]
   },
   "configuration": {
     "type": "object",
     "properties": {
+      "execution_mode": {
+        "type": "string",
+        "title": "执行方式",
+        "description": "builtin：由本扩展内置定时与手动执行数据库导出、文件增量快照和可选异机同步；external：仅监控外部 status.json 并可选触发宿主机 systemd 服务。",
+        "enum": [
+          "builtin",
+          "external"
+        ],
+        "default": "builtin"
+      },
+      "persona_home": {
+        "type": "string",
+        "title": "Persona 数据目录（内置模式）",
+        "description": "Hub 的数据目录（支持 ~/ 前缀），用于读取 hub.json 数据库地址并备份状态与配置。",
+        "default": "~/.persona",
+        "maxLength": 512
+      },
+      "backup_dir": {
+        "type": "string",
+        "title": "本地备份目录（内置模式）",
+        "description": "存放数据库快照、文件增量快照、status.json、backup.log 与 RESTORE.md 的目录（不能位于 Persona 数据目录内）。",
+        "default": "~/backups/persona-hub",
+        "maxLength": 512
+      },
+      "databases": {
+        "type": "string",
+        "title": "数据库列表（可选，逗号分隔）",
+        "description": "留空则自动备份 hub.json 主库，并自动发现同实例上的 persona_manager；也可手动填写例如 persona,persona_manager。",
+        "default": "",
+        "maxLength": 256
+      },
+      "pg_bin_dir": {
+        "type": "string",
+        "title": "PostgreSQL 工具目录（可选）",
+        "description": "包含 pg_dump / pg_dumpall / pg_restore 的目录；留空时自动优先搜索 ~/.local/share/persona-tools/pg*/bin 与 PATH。",
+        "default": "",
+        "maxLength": 512
+      },
+      "remote_host": {
+        "type": "string",
+        "title": "异机 SSH 目标（可选）",
+        "description": "填写免密 SSH 主机别名（如 backup-host 或 user@host）开启异机增量同步；留空则仅保留本地备份。",
+        "default": "",
+        "maxLength": 128
+      },
+      "remote_dir": {
+        "type": "string",
+        "title": "异机备份目录（相对远端家目录）",
+        "description": "异机家目录下的相对路径（不含前导 / 或 ..），例如 backups/persona-hub。",
+        "default": "backups/persona-hub",
+        "maxLength": 256
+      },
+      "keep_daily_db": {
+        "type": "integer",
+        "title": "数据库日快照保留份数",
+        "description": "本地与异机各自保留的数据库日快照数量（1–365）。",
+        "default": 14,
+        "minimum": 1,
+        "maximum": 365
+      },
+      "keep_weekly_db": {
+        "type": "integer",
+        "title": "数据库周快照保留周数",
+        "description": "本地与异机各自保留的 ISO 周硬链接快照数量；设为 0 关闭周快照（0–52）。",
+        "default": 4,
+        "minimum": 0,
+        "maximum": 52
+      },
+      "keep_daily_files": {
+        "type": "integer",
+        "title": "文件快照保留份数",
+        "description": "本地与异机各自保留的 Persona 数据目录硬链接增量快照数量（1–365）。",
+        "default": 14,
+        "minimum": 1,
+        "maximum": 365
+      },
       "status_file": {
         "type": "string",
-        "title": "备份状态文件路径",
-        "description": "宿主机上的 status.json 路径（支持 ~/ 前缀），同时兼容 persona_backup.py 与单快照状态文件。",
+        "title": "外部状态文件路径（外部模式）",
+        "description": "仅在 execution_mode=external 时生效；指向宿主机 status.json 路径（支持 ~/ 前缀），兼容 persona_backup.py 与单快照格式。",
         "default": "~/.local/state/persona-backup/status.json",
         "maxLength": 512
       },
       "log_file": {
         "type": "string",
-        "title": "备份日志路径（可选）",
-        "description": "留空则不读取日志；填写后在详情页展示经过脱敏处理的尾部日志行。",
+        "title": "外部日志路径（外部模式，可选）",
+        "description": "仅在 execution_mode=external 时生效；内置模式固定读取 backup_dir/backup.log。",
         "default": "",
         "maxLength": 512
       },
       "systemd_unit": {
         "type": "string",
-        "title": "手动触发的 systemd 服务名（可选）",
-        "description": "点击「立即备份」时以 systemctl --user start --no-block 启动的 .service 单元名；留空则隐藏触发按钮（只读模式）。",
+        "title": "外部 systemd 服务名（外部模式，可选）",
+        "description": "仅在 execution_mode=external 时生效；点击「立即备份」或定时任务触发 systemctl --user start --no-block 的 .service 单元名，留空则只读。",
         "default": "persona-backup.service",
         "pattern": "^$|^[A-Za-z0-9@._-]{1,128}\\.service$",
         "maxLength": 140
@@ -96,7 +181,7 @@
       "log_tail_lines": {
         "type": "integer",
         "title": "日志尾部展示行数",
-        "description": "在详情页展示的最近日志行数；设为 0 关闭日志预览。",
+        "description": "在详情页展示的最近脱敏日志行数；设为 0 关闭日志预览。",
         "default": 15,
         "minimum": 0,
         "maximum": 50
@@ -109,7 +194,7 @@
       },
       "triage_rules": {
         "type": "string",
-        "title": "收件箱分拣规则",
+        "title": "分拣规则",
         "description": "备份告警按什么分「需要你 / 知悉即可 / 噪音」，用你自己的话写；留空则默认将所有备份失败、超期与异机同步异常归入「需要你」。",
         "default": "",
         "maxLength": 4000

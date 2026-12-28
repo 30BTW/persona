@@ -20,15 +20,46 @@ const (
 	ActionRunBackup = "run_backup"
 )
 
-func renderView(params wire.UIParams, report BackupReport, cfg Config, logLines []string, logErr error) *wire.View {
+func renderView(params wire.UIParams, report BackupReport, cfg Config, runSnap RunSnapshot, logLines []string, logErr error) *wire.View {
 	words := wordsFor(params.Locale)
 	if params.Contribution == OverviewID {
-		return renderSummaryCard(words, report)
+		return renderSummaryCard(words, report, runSnap)
 	}
-	return renderDetailPage(words, report, cfg, logLines, logErr)
+	return renderDetailPage(words, report, cfg, runSnap, logLines, logErr)
 }
 
-func renderSummaryCard(words copyTable, report BackupReport) *wire.View {
+func renderSummaryCard(words copyTable, report BackupReport, runSnap RunSnapshot) *wire.View {
+	if runSnap.Running {
+		elapsed := report.EvaluatedAt.Sub(runSnap.StartedAt).Seconds()
+		if elapsed < 0 {
+			elapsed = 0
+		}
+		return &wire.View{
+			Title:        words.text("overview_title"),
+			NoCache:      true,
+			RefreshAfter: 10,
+			Sections: []wire.Section{{
+				Items: []wire.Component{
+					{
+						Type:  wire.ComponentMetric,
+						Label: words.text("status_label"),
+						Value: words.text("health_running"),
+						Tone:  wire.ToneCaution,
+					},
+					{
+						Type:  wire.ComponentText,
+						Style: wire.TextStyleSecondary,
+						Text: words.format(
+							"card_running",
+							"{phase}", phaseLabel(words, runSnap.Phase),
+							"{elapsed}", formatDuration(elapsed),
+						),
+					},
+				},
+			}},
+		}
+	}
+
 	tone := healthTone(report.Health)
 	metric := wire.Component{
 		Type:  wire.ComponentMetric,
@@ -64,18 +95,38 @@ func renderSummaryCard(words copyTable, report BackupReport) *wire.View {
 	}
 }
 
-func renderDetailPage(words copyTable, report BackupReport, cfg Config, logLines []string, logErr error) *wire.View {
+func renderDetailPage(words copyTable, report BackupReport, cfg Config, runSnap RunSnapshot, logLines []string, logErr error) *wire.View {
 	tone := healthTone(report.Health)
 	lastAge := formatAge(words, report.LastSuccess, report.EvaluatedAt)
 	lastSubtitle := formatTimestamp(report.LastSuccess)
+
+	metricValue := healthLabel(words, report.Health)
+	metricDetail := lastAge
+	metricTone := tone
+	refreshAfter := 60
+	if runSnap.Running {
+		elapsed := report.EvaluatedAt.Sub(runSnap.StartedAt).Seconds()
+		if elapsed < 0 {
+			elapsed = 0
+		}
+		metricValue = words.text("health_running")
+		metricDetail = words.format("running_detail", "{phase}", phaseLabel(words, runSnap.Phase), "{elapsed}", formatDuration(elapsed))
+		metricTone = wire.ToneCaution
+		refreshAfter = 10
+	}
 
 	summaryItems := []wire.Component{
 		{
 			Type:   wire.ComponentMetric,
 			Label:  words.text("status_label"),
-			Value:  healthLabel(words, report.Health),
-			Detail: lastAge,
-			Tone:   tone,
+			Value:  metricValue,
+			Detail: metricDetail,
+			Tone:   metricTone,
+		},
+		{
+			Type:     wire.ComponentRow,
+			Title:    words.text("mode_label"),
+			Subtitle: formatModeSubtitle(words, cfg),
 		},
 		{
 			Type:     wire.ComponentRow,
@@ -128,10 +179,14 @@ func renderDetailPage(words copyTable, report BackupReport, cfg Config, logLines
 			})
 		}
 		if report.Health == HealthUnconfigured {
+			hintKey := "setup_hint"
+			if cfg.Mode == ModeBuiltin {
+				hintKey = "setup_hint_builtin"
+			}
 			probItems = append(probItems, wire.Component{
 				Type:  wire.ComponentText,
 				Style: wire.TextStyleSecondary,
-				Text:  words.text("setup_hint"),
+				Text:  words.text(hintKey),
 			})
 		}
 		sections = append(sections, wire.Section{
@@ -237,16 +292,31 @@ func renderDetailPage(words copyTable, report BackupReport, cfg Config, logLines
 			Action: &wire.Action{ID: ActionRefresh},
 		},
 	}
-	if cfg.SystemdUnit.Enabled() {
-		actionItems = append(actionItems, wire.Component{
-			Type:  wire.ComponentButton,
-			Title: words.text("btn_run_now"),
-			Tone:  wire.TonePositive,
-			Action: &wire.Action{
-				ID:      ActionRunBackup,
-				Confirm: words.format("confirm_run", "{unit}", cfg.SystemdUnit.String()),
-			},
-		})
+	if !runSnap.Running {
+		switch cfg.Mode {
+		case ModeBuiltin:
+			actionItems = append(actionItems, wire.Component{
+				Type:  wire.ComponentButton,
+				Title: words.text("btn_run_now"),
+				Tone:  wire.TonePositive,
+				Action: &wire.Action{
+					ID:      ActionRunBackup,
+					Confirm: words.format("confirm_run_builtin", "{dir}", cfg.Builtin.BackupDir),
+				},
+			})
+		case ModeExternal:
+			if cfg.SystemdUnit.Enabled() {
+				actionItems = append(actionItems, wire.Component{
+					Type:  wire.ComponentButton,
+					Title: words.text("btn_run_now"),
+					Tone:  wire.TonePositive,
+					Action: &wire.Action{
+						ID:      ActionRunBackup,
+						Confirm: words.format("confirm_run", "{unit}", cfg.SystemdUnit.String()),
+					},
+				})
+			}
+		}
 	}
 	sections = append(sections, wire.Section{
 		Title: words.text("sec_actions"),
@@ -286,8 +356,40 @@ func renderDetailPage(words copyTable, report BackupReport, cfg Config, logLines
 	return &wire.View{
 		Title:        words.text("title"),
 		NoCache:      true,
-		RefreshAfter: 60,
+		RefreshAfter: refreshAfter,
 		Sections:     sections,
+	}
+}
+
+func formatModeSubtitle(words copyTable, cfg Config) string {
+	switch cfg.Mode {
+	case ModeBuiltin:
+		if cfg.Builtin.Remote.Enabled() {
+			return words.format("mode_builtin_remote", "{dir}", cfg.Builtin.BackupDir, "{remote}", cfg.Builtin.Remote.Display())
+		}
+		return words.format("mode_builtin_local", "{dir}", cfg.Builtin.BackupDir)
+	default:
+		if cfg.SystemdUnit.Enabled() {
+			return words.format("mode_external_unit", "{unit}", cfg.SystemdUnit.String())
+		}
+		return words.text("mode_external_readonly")
+	}
+}
+
+func phaseLabel(words copyTable, phase BackupPhase) string {
+	switch phase {
+	case PhasePreflight:
+		return words.text("phase_preflight")
+	case PhasePostgres:
+		return words.text("phase_postgres")
+	case PhaseFiles:
+		return words.text("phase_files")
+	case PhasePrune:
+		return words.text("phase_prune")
+	case PhaseRemote:
+		return words.text("phase_remote")
+	default:
+		return words.text("health_running")
 	}
 }
 
@@ -401,46 +503,42 @@ func formatTimestamp(ts *time.Time) string {
 }
 
 func formatDuration(sec float64) string {
+	if sec < 0 {
+		sec = 0
+	}
 	if sec < 60 {
 		return fmt.Sprintf("%.1fs", sec)
 	}
-	mins := int(sec) / 60
-	rem := sec - float64(mins*60)
-	return fmt.Sprintf("%dm%.0fs", mins, rem)
+	m := int(sec) / 60
+	rem := int(sec) % 60
+	return fmt.Sprintf("%dm%02ds", m, rem)
 }
 
-func formatBytes(b int64) string {
+func formatBytes(n int64) string {
+	if n < 0 {
+		return "0 B"
+	}
 	const (
-		kib = 1024.0
-		mib = 1024.0 * 1024.0
-		gib = 1024.0 * 1024.0 * 1024.0
+		kib = 1024
+		mib = 1024 * kib
+		gib = 1024 * mib
 	)
-	f := float64(b)
 	switch {
-	case f >= gib:
-		return fmt.Sprintf("%.2f GiB", f/gib)
-	case f >= mib:
-		return fmt.Sprintf("%.2f MiB", f/mib)
-	case f >= kib:
-		return fmt.Sprintf("%.1f KiB", f/kib)
+	case n >= gib:
+		return fmt.Sprintf("%.2f GiB", float64(n)/gib)
+	case n >= mib:
+		return fmt.Sprintf("%.2f MiB", float64(n)/mib)
+	case n >= kib:
+		return fmt.Sprintf("%.1f KiB", float64(n)/kib)
 	default:
-		return fmt.Sprintf("%d B", b)
+		return fmt.Sprintf("%d B", n)
 	}
 }
 
-func truncateRunes(s string, limit int) string {
-	if limit <= 0 || utf8.RuneCountInString(s) <= limit {
+func truncateRunes(s string, maxRunes int) string {
+	if maxRunes <= 0 || utf8.RuneCountInString(s) <= maxRunes {
 		return s
 	}
-	if limit == 1 {
-		return "…"
-	}
-	n := 0
-	for i := range s {
-		if n == limit-1 {
-			return s[:i] + "…"
-		}
-		n++
-	}
-	return s
+	r := []rune(s)
+	return string(r[:maxRunes-1]) + "…"
 }

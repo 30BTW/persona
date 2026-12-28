@@ -4,9 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -28,6 +32,61 @@ func (f *fakeRunner) Start(_ context.Context, unit SystemdUnit) TriggerResult {
 	return f.result
 }
 
+type fakeCmdExec struct {
+	mu      sync.Mutex
+	missing map[string]bool
+	calls   []CommandSpec
+	handler func(ctx context.Context, spec CommandSpec) CommandResult
+}
+
+func (f *fakeCmdExec) LookPath(name string, _ []string) (string, error) {
+	if f.missing[name] {
+		return "", errors.New("not found: " + name)
+	}
+	return "/usr/bin/" + name, nil
+}
+
+func (f *fakeCmdExec) Run(ctx context.Context, spec CommandSpec) CommandResult {
+	f.mu.Lock()
+	f.calls = append(f.calls, spec)
+	h := f.handler
+	f.mu.Unlock()
+	if h != nil {
+		return h(ctx, spec)
+	}
+	return CommandResult{}
+}
+
+func (f *fakeCmdExec) recorded() []CommandSpec {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.calls)
+}
+
+func copyDirRecursive(src, dst string) error {
+	return filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		if rel == "." {
+			return nil
+		}
+		target := filepath.Join(dst, rel)
+		if d.IsDir() {
+			return os.MkdirAll(target, 0o700)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(target, data, 0o600)
+	})
+}
+
 func TestConformance(t *testing.T) {
 	dir := t.TempDir()
 	statusPath := filepath.Join(dir, "status.json")
@@ -42,43 +101,106 @@ func TestConformance(t *testing.T) {
 		readFile:  func(_ string, max int64) ([]byte, error) { return readBoundedFile(statusPath, max) },
 		readTail:  readTailLines,
 		triggerer: &fakeRunner{result: TriggerResult{Outcome: TriggerStarted}},
+		cmdExec:   &fakeCmdExec{},
 	})
 	exttest.Check(t, manifest, exttest.Serve(t, prog))
 }
 
-func TestParseConfigAndSystemdUnit(t *testing.T) {
+func TestParseConfigAndBoundaryValidation(t *testing.T) {
+	// Default mode is builtin with derived status.json and backup.log under backup_dir.
 	cfg, err := ParseConfig(nil, "/home/tester")
 	if err != nil {
 		t.Fatalf("ParseConfig default failed: %v", err)
 	}
-	if cfg.StatusFile != "/home/tester/.local/state/persona-backup/status.json" {
-		t.Fatalf("unexpected default status_file: %q", cfg.StatusFile)
+	if cfg.Mode != ModeBuiltin {
+		t.Fatalf("expected default mode %q, got %q", ModeBuiltin, cfg.Mode)
 	}
-	if !cfg.SystemdUnit.Enabled() || cfg.SystemdUnit.String() != "persona-backup.service" {
-		t.Fatalf("unexpected default systemd_unit: %q", cfg.SystemdUnit.String())
+	if cfg.Builtin.PersonaHome != "/home/tester/.persona" || cfg.Builtin.BackupDir != "/home/tester/backups/persona-hub" {
+		t.Fatalf("unexpected default builtin paths: %+v", cfg.Builtin)
+	}
+	if cfg.StatusFile != "/home/tester/backups/persona-hub/status.json" || cfg.LogFile != "/home/tester/backups/persona-hub/backup.log" {
+		t.Fatalf("unexpected derived builtin status/log paths: status=%q log=%q", cfg.StatusFile, cfg.LogFile)
+	}
+	if cfg.Builtin.Remote.Enabled() {
+		t.Fatal("remote should be disabled by default")
 	}
 	if cfg.StaleAfterHours != defaultStaleAfterHours || cfg.LogTailLines != defaultLogTailLines || !cfg.AlertOnDegraded {
 		t.Fatalf("unexpected default numeric/bool config: %+v", cfg)
 	}
 
-	// Empty systemd_unit disables manual trigger.
-	cfg2, err := ParseConfig(json.RawMessage(`{"status_file":"~/b/status.json","systemd_unit":"","stale_after_hours":9999,"log_tail_lines":-5,"alert_on_degraded":false}`), "/home/tester")
+	// External mode supports custom status_file, empty systemd_unit, and numeric clamping.
+	cfgExt, err := ParseConfig(json.RawMessage(`{
+		"execution_mode":"external",
+		"status_file":"~/b/status.json",
+		"systemd_unit":"",
+		"stale_after_hours":9999,
+		"log_tail_lines":-5,
+		"alert_on_degraded":false
+	}`), "/home/tester")
 	if err != nil {
-		t.Fatalf("ParseConfig custom failed: %v", err)
+		t.Fatalf("ParseConfig external failed: %v", err)
 	}
-	if cfg2.SystemdUnit.Enabled() {
+	if cfgExt.Mode != ModeExternal || cfgExt.StatusFile != "/home/tester/b/status.json" {
+		t.Fatalf("unexpected external config: %+v", cfgExt)
+	}
+	if cfgExt.SystemdUnit.Enabled() {
 		t.Fatal("expected disabled systemd_unit")
 	}
-	if cfg2.StaleAfterHours != maxStaleAfterHours {
-		t.Fatalf("expected clamped stale_after_hours=%d, got %d", maxStaleAfterHours, cfg2.StaleAfterHours)
-	}
-	if cfg2.LogTailLines != 0 {
-		t.Fatalf("expected clamped log_tail_lines=0, got %d", cfg2.LogTailLines)
-	}
-	if cfg2.AlertOnDegraded {
-		t.Fatal("expected alert_on_degraded=false")
+	if cfgExt.StaleAfterHours != maxStaleAfterHours || cfgExt.LogTailLines != 0 || cfgExt.AlertOnDegraded {
+		t.Fatalf("unexpected clamped fields: %+v", cfgExt)
 	}
 
+	// Builtin mode with explicit databases and remote target.
+	cfgRemote, err := ParseConfig(json.RawMessage(`{
+		"execution_mode":"builtin",
+		"databases":"persona, persona_manager, persona",
+		"remote_host":"backup-host",
+		"remote_dir":"~/backups/hub-mirror",
+		"keep_daily_db":7,
+		"keep_weekly_db":0,
+		"keep_daily_files":5
+	}`), "/home/tester")
+	if err != nil {
+		t.Fatalf("ParseConfig builtin remote failed: %v", err)
+	}
+	if len(cfgRemote.Builtin.Databases) != 2 || cfgRemote.Builtin.Databases[0].String() != "persona" || cfgRemote.Builtin.Databases[1].String() != "persona_manager" {
+		t.Fatalf("unexpected databases: %+v", cfgRemote.Builtin.Databases)
+	}
+	if !cfgRemote.Builtin.Remote.Enabled() || cfgRemote.Builtin.Remote.Host() != "backup-host" || cfgRemote.Builtin.Remote.Dir() != "backups/hub-mirror" {
+		t.Fatalf("unexpected remote target: %+v", cfgRemote.Builtin.Remote)
+	}
+	if cfgRemote.Builtin.KeepDailyDB != 7 || cfgRemote.Builtin.KeepWeeklyDB != 0 || cfgRemote.Builtin.KeepDailyFiles != 5 {
+		t.Fatalf("unexpected retention values: %+v", cfgRemote.Builtin)
+	}
+
+	// Overlapping persona_home and backup_dir must be rejected at parse time.
+	for _, raw := range []string{
+		`{"execution_mode":"builtin","persona_home":"~/.persona","backup_dir":"~/.persona/backups"}`,
+		`{"execution_mode":"builtin","persona_home":"~/.persona","backup_dir":"~/.persona"}`,
+		`{"execution_mode":"builtin","persona_home":"~/backups/persona-hub/inner","backup_dir":"~/backups/persona-hub"}`,
+		`{"execution_mode":"invalid"}`,
+	} {
+		if _, err := ParseConfig(json.RawMessage(raw), "/home/tester"); err == nil {
+			t.Errorf("expected ParseConfig(%s) to fail", raw)
+		}
+	}
+
+	// Option injection and traversal in remote_host / remote_dir / databases / systemd_unit must fail.
+	for _, badHost := range []string{"-oProxyCommand=sh", "host;rm", "host name", "host:22", "../host"} {
+		if _, err := ParseRemoteTarget(badHost, "backups/hub"); err == nil {
+			t.Errorf("expected ParseRemoteTarget host=%q to fail", badHost)
+		}
+	}
+	for _, badDir := range []string{"/abs/path", "../escape", "a/../b", "dir with space", "a;rm -rf /", "dir/"} {
+		if _, err := ParseRemoteTarget("backup-host", badDir); err == nil {
+			t.Errorf("expected ParseRemoteTarget dir=%q to fail", badDir)
+		}
+	}
+	for _, badDB := range []string{"-bad", "db;drop", "has space", "a/b"} {
+		if _, err := ParseDatabaseList(badDB); err == nil {
+			t.Errorf("expected ParseDatabaseList(%q) to fail", badDB)
+		}
+	}
 	for _, bad := range []string{
 		"persona-backup",
 		"persona-backup.timer",
@@ -99,7 +221,7 @@ func TestParseConfigAndSystemdUnit(t *testing.T) {
 
 func TestEvaluateStatusOperatorCommands(t *testing.T) {
 	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
-	cfg := Config{StatusFile: "/tmp/status.json", StaleAfterHours: 6, AlertOnDegraded: true}
+	cfg := Config{Mode: ModeExternal, StatusFile: "/tmp/status.json", StaleAfterHours: 6, AlertOnDegraded: true}
 
 	t.Run("healthy", func(t *testing.T) {
 		raw := []byte(`{
@@ -167,7 +289,7 @@ func TestEvaluateStatusOperatorCommands(t *testing.T) {
 
 func TestEvaluateStatusSnapshotFormat(t *testing.T) {
 	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
-	cfg := Config{StatusFile: "/tmp/status.json", StaleAfterHours: 36, AlertOnDegraded: true}
+	cfg := Config{Mode: ModeBuiltin, StatusFile: "/tmp/status.json", StaleAfterHours: 36, AlertOnDegraded: true}
 
 	t.Run("healthy_snapshot", func(t *testing.T) {
 		raw := []byte(`{
@@ -191,6 +313,23 @@ func TestEvaluateStatusSnapshotFormat(t *testing.T) {
 		}
 		if len(r.Databases) != 2 || r.LocalCounts == nil || r.RemoteCounts == nil || r.RemoteCounts.DBDaily != 2 {
 			t.Fatalf("unexpected snapshot parsed fields: %+v", r)
+		}
+	})
+
+	t.Run("failed_preserves_prior_last_success", func(t *testing.T) {
+		raw := []byte(`{
+			"snapshot": "2026-12-28T110000+0000",
+			"started_at": "2026-12-28T11:00:00Z",
+			"last_success_at": "2026-12-27T11:00:00Z",
+			"local_ok": false,
+			"error": "disk full"
+		}`)
+		r := EvaluateStatus(raw, nil, cfg, now)
+		if r.Health != HealthFailed {
+			t.Fatalf("want failed, got %s", r.Health)
+		}
+		if r.LastSuccess == nil || r.LastSuccess.UTC().Format(time.RFC3339) != "2026-12-27T11:00:00Z" {
+			t.Fatalf("expected preserved last_success_at, got %v", r.LastSuccess)
 		}
 	})
 
@@ -336,13 +475,11 @@ func TestSystemdRunner(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Non-Linux returns unsupported_os cleanly.
 	rMac := &systemdRunner{goos: "darwin"}
 	if res := rMac.Start(context.Background(), unit); res.Outcome != TriggerUnsupportedOS {
 		t.Fatalf("want unsupported_os, got %+v", res)
 	}
 
-	// Linux executes systemctl --user start --no-block <unit>.
 	var gotArgs []string
 	rLinux := &systemdRunner{
 		goos:     "linux",
@@ -360,7 +497,6 @@ func TestSystemdRunner(t *testing.T) {
 		t.Fatalf("want %q, got %q", want, strings.Join(gotArgs, " "))
 	}
 
-	// Command failure redacts error output.
 	rFail := &systemdRunner{
 		goos:     "linux",
 		lookPath: func(string) (string, error) { return "/usr/bin/systemctl", nil },
@@ -384,9 +520,9 @@ func TestConnectorInboxAlertAndSettle(t *testing.T) {
 		readFile:  func(_ string, _ int64) ([]byte, error) { return currentRaw, nil },
 		readTail:  readTailLines,
 		triggerer: &fakeRunner{result: TriggerResult{Outcome: TriggerStarted}},
+		cmdExec:   &fakeCmdExec{},
 	})
 
-	// Failed backup emits one action-tier Inbox item with stable fingerprint.
 	collected1, err := svc.connInboxCollect(context.Background(), wire.ConnectorParams{Contribution: ConnectorID})
 	if err != nil {
 		t.Fatalf("collect failed: %v", err)
@@ -399,7 +535,6 @@ func TestConnectorInboxAlertAndSettle(t *testing.T) {
 		t.Fatalf("unexpected alert thing: %+v", thing)
 	}
 
-	// Same state produces identical Last fingerprint (no duplicate spam).
 	collected2, err := svc.connInboxCollect(context.Background(), wire.ConnectorParams{Contribution: ConnectorID})
 	if err != nil {
 		t.Fatal(err)
@@ -408,13 +543,11 @@ func TestConnectorInboxAlertAndSettle(t *testing.T) {
 		t.Fatalf("fingerprint drifted for identical incident: %q vs %q", thing.Last, collected2.Things[0].Last)
 	}
 
-	// While still failing, settle does not clear the open thread.
 	notSettled, err := svc.connInboxSettle(context.Background(), wire.ConnectorSettleParams{Contribution: ConnectorID, Threads: []string{AlertThread}})
 	if err != nil || len(notSettled.Settled) != 0 {
 		t.Fatalf("expected thread to stay open while failing, got %+v err=%v", notSettled, err)
 	}
 
-	// Once backup recovers, collect returns empty and settle closes the thread.
 	currentRaw = []byte(`{"snapshot":"2026-12-28T113000+0800","started_at":"2026-12-28T11:30:00+08:00","local_ok":true,"remote_ok":true,"error":null}`)
 	collectedOK, err := svc.connInboxCollect(context.Background(), wire.ConnectorParams{Contribution: ConnectorID})
 	if err != nil || len(collectedOK.Things) != 0 {
@@ -437,9 +570,14 @@ func TestUIActionsAndConfirmGuard(t *testing.T) {
 		},
 		readTail:  readTailLines,
 		triggerer: runner,
+		cmdExec:   &fakeCmdExec{},
 	})
+	extCfg, err := ParseConfig(json.RawMessage(`{"execution_mode":"external"}`), "/home/tester")
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.config.Store(&extCfg)
 
-	// Detail page must expose a confirmation-guarded run_backup button.
 	v, err := svc.renderUI(context.Background(), &ext.UIRequest{UIParams: wire.UIParams{Contribution: PageID, Locale: "zh-Hans"}})
 	if err != nil {
 		t.Fatal(err)
@@ -456,10 +594,9 @@ func TestUIActionsAndConfirmGuard(t *testing.T) {
 		}
 	}
 	if !foundRunBtn {
-		t.Fatal("run_backup button missing when systemd_unit is enabled")
+		t.Fatal("run_backup button missing when external systemd_unit is enabled")
 	}
 
-	// Executing run_backup calls runner once and returns toast + refreshed view.
 	res, err := svc.handleAction(context.Background(), &ext.UIRequest{UIParams: wire.UIParams{Contribution: PageID, Action: ActionRunBackup, Locale: "en"}})
 	if err != nil {
 		t.Fatalf("handleAction run_backup failed: %v", err)
@@ -471,32 +608,43 @@ func TestUIActionsAndConfirmGuard(t *testing.T) {
 		t.Fatalf("unexpected action result: %+v", res)
 	}
 
-	// Unknown action returns invalid error.
 	if _, err := svc.handleAction(context.Background(), &ext.UIRequest{UIParams: wire.UIParams{Contribution: PageID, Action: "bogus"}}); err == nil {
 		t.Fatal("expected error for unknown action")
 	}
 }
 
-func TestManifestDeclaresTriageRulesAndFallback(t *testing.T) {
+func TestManifestDeclaresTriageRulesFallbackEnginesAndSchedules(t *testing.T) {
 	var m struct {
+		Engines struct {
+			Persona           string `json:"persona"`
+			ExtensionProtocol int    `json:"extension_protocol"`
+		} `json:"engines"`
 		Contributes struct {
 			Connectors []struct {
 				ID           string   `json:"id"`
 				Capabilities []string `json:"capabilities"`
 			} `json:"connectors"`
+			Schedules []struct {
+				ID   string `json:"id"`
+				Cron string `json:"cron"`
+			} `json:"schedules"`
 		} `json:"contributes"`
 		Configuration struct {
 			Properties map[string]struct {
-				Type string `json:"type"`
+				Type  string `json:"type"`
+				Title string `json:"title"`
 			} `json:"properties"`
 		} `json:"configuration"`
 	}
 	if err := json.Unmarshal(authorManifest, &m); err != nil {
 		t.Fatalf("unmarshal authorManifest: %v", err)
 	}
+	if m.Engines.Persona == "" || m.Engines.ExtensionProtocol != 1 {
+		t.Fatalf("manifest engines must gate fallback behind engines.persona, got %+v", m.Engines)
+	}
 	prop, ok := m.Configuration.Properties["triage_rules"]
-	if !ok || prop.Type != "string" {
-		t.Fatalf("manifest must declare top-level string triage_rules, got %+v (ok=%v)", prop, ok)
+	if !ok || prop.Type != "string" || prop.Title != "分拣规则" {
+		t.Fatalf("manifest must declare standard top-level string triage_rules titled 分拣规则, got %+v (ok=%v)", prop, ok)
 	}
 	if len(m.Contributes.Connectors) != 1 {
 		t.Fatalf("expected 1 connector, got %d", len(m.Contributes.Connectors))
@@ -506,6 +654,9 @@ func TestManifestDeclaresTriageRulesAndFallback(t *testing.T) {
 		if !strings.Contains(caps, want) {
 			t.Fatalf("connector capabilities %q missing %q", caps, want)
 		}
+	}
+	if len(m.Contributes.Schedules) != 1 || m.Contributes.Schedules[0].ID != ScheduleIDDaily || m.Contributes.Schedules[0].Cron == "" {
+		t.Fatalf("manifest must declare daily-backup schedule, got %+v", m.Contributes.Schedules)
 	}
 }
 
@@ -552,6 +703,7 @@ func TestConnectorStatusStaysOKForAlertableStates(t *testing.T) {
 				readFile:  func(_ string, _ int64) ([]byte, error) { return tc.raw, tc.readErr },
 				readTail:  readTailLines,
 				triggerer: &fakeRunner{result: TriggerResult{Outcome: TriggerStarted}},
+				cmdExec:   &fakeCmdExec{},
 			})
 			st, err := svc.connStatus(context.Background(), wire.ConnectorParams{Contribution: ConnectorID})
 			if err != nil {
@@ -574,6 +726,7 @@ func TestConnectorForwardsTriageRules(t *testing.T) {
 		readFile:  func(_ string, _ int64) ([]byte, error) { return failedRaw, nil },
 		readTail:  readTailLines,
 		triggerer: &fakeRunner{result: TriggerResult{Outcome: TriggerStarted}},
+		cmdExec:   &fakeCmdExec{},
 	})
 	cfg, err := ParseConfig(json.RawMessage(`{"triage_rules":"Only local DB failure is action; off-site delay is fyi."}`), "/home/tester")
 	if err != nil {
@@ -595,4 +748,407 @@ func TestConnectorForwardsTriageRules(t *testing.T) {
 	if thing.Extra == nil || thing.Extra.RuleTier != wire.ConnectorTierAction {
 		t.Fatalf("expected Extra.RuleTier=%q fallback, got %+v", wire.ConnectorTierAction, thing.Extra)
 	}
+}
+
+func setupFixturePersonaHome(t *testing.T, root string) string {
+	t.Helper()
+	personaHome := filepath.Join(root, ".persona")
+	for _, d := range []string{
+		filepath.Join(personaHome, "tls"),
+		filepath.Join(personaHome, "data"),
+	} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustWrite := func(rel, content string) {
+		if err := os.WriteFile(filepath.Join(personaHome, rel), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustWrite("hub.json", `{"database_url":"postgres://pguser:s3cr3tPGPass@127.0.0.1:5432/persona"}`)
+	mustWrite("secret.key", "dummy-key")
+	mustWrite(filepath.Join("tls", "hub.crt"), "dummy-crt")
+	mustWrite(filepath.Join("tls", "hub.key"), "dummy-tls-key")
+	mustWrite(filepath.Join("data", "sample.txt"), "hello backup")
+	return personaHome
+}
+
+func makeFakeBackupExecutor(t *testing.T, remoteFails bool, delay time.Duration) *fakeCmdExec {
+	t.Helper()
+	return &fakeCmdExec{
+		handler: func(ctx context.Context, spec CommandSpec) CommandResult {
+			if delay > 0 {
+				select {
+				case <-time.After(delay):
+				case <-ctx.Done():
+					return CommandResult{ExitCode: -1, Err: ctx.Err()}
+				}
+			}
+			base := filepath.Base(spec.Name)
+			switch base {
+			case "psql":
+				return CommandResult{Stdout: "persona_manager\n"}
+			case "pg_dump":
+				var outFile, dbName string
+				for i := 0; i < len(spec.Args)-1; i++ {
+					if spec.Args[i] == "-f" {
+						outFile = spec.Args[i+1]
+					}
+					if spec.Args[i] == "-d" {
+						dbName = spec.Args[i+1]
+					}
+				}
+				if outFile == "" {
+					return CommandResult{ExitCode: 1, Err: errors.New("missing -f")}
+				}
+				if err := os.WriteFile(outFile, []byte("PGDMP-fake-"+dbName), 0o600); err != nil {
+					return CommandResult{ExitCode: 1, Err: err}
+				}
+				return CommandResult{}
+			case "pg_restore":
+				return CommandResult{Stdout: "; header\n1; table a\n2; table b\n3; table c\n4; table d\n5; table e\n6; table f\n"}
+			case "pg_dumpall":
+				return CommandResult{Stdout: "CREATE ROLE pguser;\n"}
+			case "rsync":
+				// Local rsync has destination under local filesystem; remote rsync has host:path.
+				dst := spec.Args[len(spec.Args)-1]
+				src := spec.Args[len(spec.Args)-2]
+				if strings.Contains(dst, ":") {
+					if remoteFails {
+						return CommandResult{ExitCode: 255, Stderr: "ssh connection refused", Err: errors.New("exit 255")}
+					}
+					return CommandResult{}
+				}
+				if err := copyDirRecursive(strings.TrimSuffix(src, "/"), strings.TrimSuffix(dst, "/")); err != nil {
+					return CommandResult{ExitCode: 1, Stderr: err.Error(), Err: err}
+				}
+				return CommandResult{}
+			case "ssh":
+				if remoteFails {
+					return CommandResult{ExitCode: 255, Stderr: "ssh: connect to host backup-host timed out", Err: errors.New("exit 255")}
+				}
+				if strings.Contains(spec.Stdin, "PREV_REMOTE_FILES=") {
+					return CommandResult{Stdout: "PREV_REMOTE_FILES=2026-12-27T033000+0000\n"}
+				}
+				if strings.Contains(spec.Stdin, "REMOTE_TOTAL_DU=") {
+					return CommandResult{Stdout: "REMOTE_DB_DAILY=2\nREMOTE_DB_WEEKLY=1\nREMOTE_FILES_DAILY=2\nREMOTE_TOTAL_DU=4.1G\n"}
+				}
+				return CommandResult{}
+			case "du":
+				return CommandResult{Stdout: "4.1G\t/backup\n"}
+			default:
+				return CommandResult{}
+			}
+		},
+	}
+}
+
+func TestBuiltinEngineEndToEndLocalAndRemote(t *testing.T) {
+	root := t.TempDir()
+	personaHome := setupFixturePersonaHome(t, root)
+	backupDir := filepath.Join(root, "backups", "persona-hub")
+
+	// Seed two older snapshots to verify retention pruning (keep_daily_db=2, keep_daily_files=2).
+	for _, oldSnap := range []string{"2026-12-25T033000+0000", "2026-12-26T033000+0000"} {
+		for _, sub := range []string{filepath.Join("db", "daily", oldSnap), filepath.Join("files", "daily", oldSnap)} {
+			if err := os.MkdirAll(filepath.Join(backupDir, sub), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	now := time.Date(2026, 12, 28, 3, 30, 0, 0, time.UTC)
+	execFake := makeFakeBackupExecutor(t, false, 0)
+	engine := newBackupEngine(execFake, func() time.Time { return now }, func() (string, error) { return root, nil })
+
+	cfg, err := ParseConfig(json.RawMessage(fmt.Sprintf(`{
+		"execution_mode":"builtin",
+		"persona_home":%q,
+		"backup_dir":%q,
+		"remote_host":"backup-host",
+		"remote_dir":"backups/hub-mirror",
+		"keep_daily_db":2,
+		"keep_weekly_db":4,
+		"keep_daily_files":2
+	}`, personaHome, backupDir)), root)
+	if err != nil {
+		t.Fatalf("ParseConfig failed: %v", err)
+	}
+
+	done, imm := engine.Start(context.Background(), cfg, TriggerKindScheduled, nil)
+	if imm != nil || done == nil {
+		t.Fatalf("expected async run start, got imm=%+v done=%v", imm, done)
+	}
+	outcome := <-done
+	if outcome.Code != EngineOutcomeOK {
+		t.Fatalf("expected EngineOutcomeOK, got %+v", outcome)
+	}
+
+	// Verify DB dumps, SHA256SUMS, weekly snapshot, symlinks, RESTORE.md, and pruning.
+	tsTag := now.Format(snapshotTimeLayout)
+	for _, rel := range []string{
+		filepath.Join("db", "daily", tsTag, "persona.dump"),
+		filepath.Join("db", "daily", tsTag, "persona_manager.dump"),
+		filepath.Join("db", "daily", tsTag, "globals.sql"),
+		filepath.Join("db", "daily", tsTag, "SHA256SUMS"),
+		filepath.Join("db", "weekly", "2026-W53", "persona.dump"),
+		filepath.Join("files", "daily", tsTag, "hub.json"),
+		"RESTORE.md",
+		"status.json",
+		"backup.log",
+	} {
+		if _, err := os.Stat(filepath.Join(backupDir, rel)); err != nil {
+			t.Errorf("expected artifact %s to exist: %v", rel, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(backupDir, "db", "daily", "2026-12-25T033000+0000")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("expected oldest DB snapshot to be pruned, err=%v", err)
+	}
+
+	// Verify log never leaks PG password.
+	logRaw, err := os.ReadFile(filepath.Join(backupDir, "backup.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(logRaw), "s3cr3tPGPass") {
+		t.Fatalf("backup.log leaked PG password: %s", string(logRaw))
+	}
+
+	// Verify status.json evaluates to HealthHealthy with 2 DBs and local+remote counts.
+	statusRaw, err := os.ReadFile(filepath.Join(backupDir, "status.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := EvaluateStatus(statusRaw, nil, cfg, now.Add(5*time.Minute))
+	if report.Health != HealthHealthy || report.LocalState != ReplicationOK || report.RemoteState != ReplicationOK {
+		t.Fatalf("expected healthy local+remote report, got %+v", report)
+	}
+	if len(report.Databases) != 2 || report.LocalCounts == nil || report.LocalCounts.DBDaily != 2 || report.RemoteCounts == nil || report.RemoteCounts.TotalDisk != "4.1G" {
+		t.Fatalf("unexpected report details: %+v", report)
+	}
+
+	// Verify local rsync used --link-dest pointing to the previous snapshot.
+	usedLinkDest := false
+	for _, c := range execFake.recorded() {
+		if filepath.Base(c.Name) == "rsync" && slices.Contains(c.Args, "--link-dest") {
+			usedLinkDest = true
+			break
+		}
+	}
+	if !usedLinkDest {
+		t.Fatal("expected rsync to pass --link-dest when previous snapshot exists")
+	}
+}
+
+func TestBuiltinEngineRemoteFailurePreservesLocalAndDegrades(t *testing.T) {
+	root := t.TempDir()
+	personaHome := setupFixturePersonaHome(t, root)
+	backupDir := filepath.Join(root, "backups", "persona-hub")
+	now := time.Date(2026, 12, 28, 3, 30, 0, 0, time.UTC)
+
+	execFake := makeFakeBackupExecutor(t, true, 0)
+	engine := newBackupEngine(execFake, func() time.Time { return now }, func() (string, error) { return root, nil })
+	cfg, err := ParseConfig(json.RawMessage(fmt.Sprintf(`{
+		"execution_mode":"builtin",
+		"persona_home":%q,
+		"backup_dir":%q,
+		"remote_host":"backup-host",
+		"remote_dir":"backups/hub-mirror"
+	}`, personaHome, backupDir)), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	done, imm := engine.Start(context.Background(), cfg, TriggerKindManual, nil)
+	if imm != nil || done == nil {
+		t.Fatalf("unexpected start failure: %+v", imm)
+	}
+	outcome := <-done
+	if outcome.Code != EngineOutcomeRemoteDegraded {
+		t.Fatalf("want %q, got %+v", EngineOutcomeRemoteDegraded, outcome)
+	}
+	raw, err := os.ReadFile(filepath.Join(backupDir, "status.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := EvaluateStatus(raw, nil, cfg, now.Add(time.Minute))
+	if report.Health != HealthDegraded || report.LocalState != ReplicationOK || report.RemoteState != ReplicationFailed {
+		t.Fatalf("want degraded/ok/failed, got %s/%s/%s", report.Health, report.LocalState, report.RemoteState)
+	}
+	if !report.NeedsInboxAlert(cfg) {
+		t.Fatal("expected degraded backup to emit Inbox alert")
+	}
+}
+
+func TestBuiltinEngineConcurrentRejectionAndRunningUI(t *testing.T) {
+	root := t.TempDir()
+	personaHome := setupFixturePersonaHome(t, root)
+	backupDir := filepath.Join(root, "backups", "persona-hub")
+	now := time.Date(2026, 12, 28, 3, 30, 0, 0, time.UTC)
+
+	execFake := makeFakeBackupExecutor(t, false, 80*time.Millisecond)
+	svc := newService(deps{
+		now:       func() time.Time { return now },
+		homeDir:   func() (string, error) { return root, nil },
+		readFile:  readBoundedFile,
+		readTail:  readTailLines,
+		triggerer: &fakeRunner{},
+		cmdExec:   execFake,
+	})
+	cfg, err := ParseConfig(json.RawMessage(fmt.Sprintf(`{
+		"execution_mode":"builtin",
+		"persona_home":%q,
+		"backup_dir":%q
+	}`, personaHome, backupDir)), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.config.Store(&cfg)
+
+	done, imm := svc.engine.Start(context.Background(), cfg, TriggerKindManual, nil)
+	if imm != nil || done == nil {
+		t.Fatalf("first start failed: %+v", imm)
+	}
+	// Second concurrent start must be rejected cleanly.
+	done2, imm2 := svc.engine.Start(context.Background(), cfg, TriggerKindManual, nil)
+	if done2 != nil || imm2 == nil || imm2.Code != EngineOutcomeAlreadyRunning {
+		t.Fatalf("expected already_running, got done=%v imm=%+v", done2, imm2)
+	}
+
+	// While running, UI overview card and detail page show running state with 10s refresh and no duplicate run button.
+	card, err := svc.renderUI(context.Background(), &ext.UIRequest{UIParams: wire.UIParams{Contribution: OverviewID, Locale: "zh-Hans"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if card.RefreshAfter != 10 {
+		t.Fatalf("expected RefreshAfter=10 while running, got %d", card.RefreshAfter)
+	}
+	page, err := svc.renderUI(context.Background(), &ext.UIRequest{UIParams: wire.UIParams{Contribution: PageID, Locale: "en"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sec := range page.Sections {
+		for _, item := range sec.Items {
+			if item.Action != nil && item.Action.ID == ActionRunBackup {
+				t.Fatal("run_backup button should be hidden while a backup is already running")
+			}
+		}
+	}
+
+	outcome := <-done
+	if outcome.Code != EngineOutcomeOK {
+		t.Fatalf("expected EngineOutcomeOK after completion, got %+v", outcome)
+	}
+}
+
+func TestScheduleRunBuiltinAndExternal(t *testing.T) {
+	root := t.TempDir()
+	personaHome := setupFixturePersonaHome(t, root)
+	backupDir := filepath.Join(root, "backups", "persona-hub")
+	now := time.Date(2026, 12, 28, 3, 30, 0, 0, time.UTC)
+
+	t.Run("builtin_schedule_completes_within_rpc_window", func(t *testing.T) {
+		svc := newService(deps{
+			now:       func() time.Time { return now },
+			homeDir:   func() (string, error) { return root, nil },
+			readFile:  readBoundedFile,
+			readTail:  readTailLines,
+			triggerer: &fakeRunner{},
+			cmdExec:   makeFakeBackupExecutor(t, false, 0),
+		})
+		cfg, err := ParseConfig(json.RawMessage(fmt.Sprintf(`{
+			"execution_mode":"builtin",
+			"persona_home":%q,
+			"backup_dir":%q
+		}`, personaHome, backupDir)), root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		svc.config.Store(&cfg)
+
+		_, err = svc.handleSchedule(context.Background(), nil, wire.ScheduleRunParams{
+			Contribution: ScheduleIDDaily,
+			Run:          "20261228T033000Z-abc",
+			Attempt:      1,
+			Language:     "zh-Hans",
+		})
+		if err != nil {
+			t.Fatalf("builtin schedule failed: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(backupDir, "status.json")); err != nil {
+			t.Fatalf("expected status.json after scheduled backup: %v", err)
+		}
+	})
+
+	t.Run("builtin_schedule_preflight_failure_records_status_and_preserves_prior_success", func(t *testing.T) {
+		badExec := makeFakeBackupExecutor(t, false, 0)
+		badExec.missing = map[string]bool{"pg_dump": true}
+		svc := newService(deps{
+			now:       func() time.Time { return now.Add(24 * time.Hour) },
+			homeDir:   func() (string, error) { return root, nil },
+			readFile:  readBoundedFile,
+			readTail:  readTailLines,
+			triggerer: &fakeRunner{},
+			cmdExec:   badExec,
+		})
+		cfg, err := ParseConfig(json.RawMessage(fmt.Sprintf(`{
+			"execution_mode":"builtin",
+			"persona_home":%q,
+			"backup_dir":%q
+		}`, personaHome, backupDir)), root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		svc.config.Store(&cfg)
+
+		_, err = svc.handleSchedule(context.Background(), nil, wire.ScheduleRunParams{Contribution: ScheduleIDDaily})
+		if err == nil {
+			t.Fatal("expected preflight error when pg_dump is missing")
+		}
+		raw, readErr := os.ReadFile(filepath.Join(backupDir, "status.json"))
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		rep := EvaluateStatus(raw, nil, cfg, now.Add(24*time.Hour))
+		if rep.Health != HealthFailed || rep.LastSuccess == nil {
+			t.Fatalf("expected HealthFailed with preserved LastSuccess, got %s lastSuccess=%v", rep.Health, rep.LastSuccess)
+		}
+	})
+
+	t.Run("external_schedule_triggers_systemd_or_noop_when_readonly", func(t *testing.T) {
+		runner := &fakeRunner{result: TriggerResult{Outcome: TriggerStarted}}
+		svc := newService(deps{
+			now:       func() time.Time { return now },
+			homeDir:   func() (string, error) { return root, nil },
+			readFile:  readBoundedFile,
+			readTail:  readTailLines,
+			triggerer: runner,
+			cmdExec:   &fakeCmdExec{},
+		})
+		extCfg, err := ParseConfig(json.RawMessage(`{"execution_mode":"external","systemd_unit":"persona-backup.service"}`), root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		svc.config.Store(&extCfg)
+		if _, err := svc.handleSchedule(context.Background(), nil, wire.ScheduleRunParams{Contribution: ScheduleIDDaily}); err != nil {
+			t.Fatalf("external schedule failed: %v", err)
+		}
+		if len(runner.calls) != 1 || runner.calls[0].String() != "persona-backup.service" {
+			t.Fatalf("unexpected runner calls: %+v", runner.calls)
+		}
+
+		// Read-only external mode is a clean no-op.
+		roCfg, err := ParseConfig(json.RawMessage(`{"execution_mode":"external","systemd_unit":""}`), root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		svc.config.Store(&roCfg)
+		if _, err := svc.handleSchedule(context.Background(), nil, wire.ScheduleRunParams{Contribution: ScheduleIDDaily}); err != nil {
+			t.Fatalf("read-only external schedule should be no-op, got %v", err)
+		}
+		if len(runner.calls) != 1 {
+			t.Fatalf("read-only mode should not invoke triggerer, got %d calls", len(runner.calls))
+		}
+	})
 }

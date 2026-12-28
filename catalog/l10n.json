@@ -3136,7 +3136,7 @@
   "hub-backup": {
     "en": {
       "name": "Hub Backup",
-      "description": "Monitor scheduled Persona Hub backups on the Hub host, inspect local and off-site copies with redacted logs, trigger a systemd backup unit on demand, and receive Inbox alerts on failure or staleness.",
+      "description": "Run scheduled and on-demand Persona Hub backups directly inside the extension (verified PostgreSQL dumps, hardlinked ~/.persona snapshots, optional off-site SSH rsync, retention pruning) with live status, redacted logs, and Inbox alerts; also supports external mode for persona_backup.py and systemd units.",
       "tags": [
         "Backup",
         "Operations",
@@ -3145,7 +3145,7 @@
     },
     "ja": {
       "name": "Hub バックアップ",
-      "description": "Hub ホスト上の定期バックアップ状態を監視し、ローカルおよびオフサイト複製やマスク済みログを確認できます。systemd バックアップの手動実行や、失敗・期限超過時の受信トレイ通知に対応します。",
+      "description": "拡張機能内で Persona Hub の定期・手動バックアップ（PostgreSQL 検証付きダンプ、~/.persona ハードリンクスナップショット、任意の SSH オフサイト同期、世代管理）を直接実行し、マスク済みログや異常時の受信トレイ通知を提供します。persona_backup.py や systemd と連携する外部モードにも対応します。",
       "tags": [
         "バックアップ",
         "運用",
