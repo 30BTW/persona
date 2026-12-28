@@ -227,13 +227,6 @@ func (m *Manager) checkExternalBotReady(bot store.BotConfig) string {
 	if store.IsSealed(bot.AppSecret) || (m.store != nil && m.store.BotSecretError(bot.ID) != "") {
 		return "credentials_locked"
 	}
-	m.mu.Lock()
-	_, active := m.activeByBot[bot.ID]
-	_, joining := m.joiningByBot[bot.ID]
-	m.mu.Unlock()
-	if active || joining {
-		return "bot_busy_in_another_meeting"
-	}
 	return ""
 }
 

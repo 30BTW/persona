@@ -138,12 +138,16 @@ func TestLeaveRefusesCrossBotMeeting(t *testing.T) {
 		waitBotSessionIdle(t, mgr, "bot-a")
 	}()
 
-	// Bot B must NOT be allowed to force Bot A to leave its meeting.
+	// Bot B must NOT be allowed to force Bot A to leave its meeting (by meeting_id or record ID).
 	if err := mgr.Leave(context.Background(), "bot-b", rec.MeetingID); err == nil {
-		t.Fatal("expected cross-bot Leave to return an error")
+		t.Fatal("expected cross-bot Leave by meeting_id to return an error")
+	}
+	if err := mgr.Leave(context.Background(), "bot-b", rec.ID); err == nil {
+		t.Fatal("expected cross-bot Leave by record ID to return an error")
 	}
 	mgr.mu.Lock()
-	stillActive := mgr.activeByBot["bot-a"] != nil && mgr.activeByBot["bot-a"].ctx.Err() == nil
+	sessA := mgr.activeByBot["bot-a"][rec.ID]
+	stillActive := sessA != nil && sessA.ctx.Err() == nil
 	mgr.mu.Unlock()
 	if !stillActive {
 		t.Fatal("cross-bot Leave canceled Bot A's active meeting session")

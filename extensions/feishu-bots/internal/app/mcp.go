@@ -427,19 +427,21 @@ func (s *Service) toolList(args json.RawMessage) (wire.MCPToolCallResult, error)
 		LastError       string `json:"last_error,omitempty"`
 	}
 	type meetingStatusSummary struct {
-		AutoJoin            bool   `json:"auto_join"`
-		AcceptInvites       bool   `json:"accept_invites"`
-		MeetingLauncherURL  string `json:"meeting_launcher_url,omitempty"`
-		HasCalendarAuth     bool   `json:"has_calendar_auth"`
-		HasCalendarRefresh  bool   `json:"has_calendar_refresh"`
-		CalendarAuthStatus  string `json:"calendar_auth_status"`
-		CalendarTokenExpiry string `json:"calendar_token_expires_at,omitempty"`
-		CalendarAuthError   string `json:"calendar_auth_error,omitempty"`
-		PendingAuthURL      string `json:"pending_calendar_auth_url,omitempty"`
-		PendingAuthCode     string `json:"pending_calendar_auth_code,omitempty"`
-		LastScanAt          string `json:"last_scan_at,omitempty"`
-		LastScanStatus      string `json:"last_scan_status,omitempty"`
-		LastScanDetail      string `json:"last_scan_detail,omitempty"`
+		AutoJoin            bool                  `json:"auto_join"`
+		AcceptInvites       bool                  `json:"accept_invites"`
+		ActiveMeetingsCount int                   `json:"active_meetings_count,omitempty"`
+		ActiveMeetings      []store.MeetingRecord `json:"active_meetings,omitempty"`
+		MeetingLauncherURL  string                `json:"meeting_launcher_url,omitempty"`
+		HasCalendarAuth     bool                  `json:"has_calendar_auth"`
+		HasCalendarRefresh  bool                  `json:"has_calendar_refresh"`
+		CalendarAuthStatus  string                `json:"calendar_auth_status"`
+		CalendarTokenExpiry string                `json:"calendar_token_expires_at,omitempty"`
+		CalendarAuthError   string                `json:"calendar_auth_error,omitempty"`
+		PendingAuthURL      string                `json:"pending_calendar_auth_url,omitempty"`
+		PendingAuthCode     string                `json:"pending_calendar_auth_code,omitempty"`
+		LastScanAt          string                `json:"last_scan_at,omitempty"`
+		LastScanStatus      string                `json:"last_scan_status,omitempty"`
+		LastScanDetail      string                `json:"last_scan_detail,omitempty"`
 	}
 	type botRow struct {
 		store.BotConfig
@@ -479,6 +481,10 @@ func (s *Service) toolList(args json.RawMessage) (wire.MCPToolCallResult, error)
 			ms.PendingAuthCode = redAuth.UserCode
 		}
 		if mgr != nil {
+			if activeMts := mgr.ActiveMeetings(b.ID); len(activeMts) > 0 {
+				ms.ActiveMeetingsCount = len(activeMts)
+				ms.ActiveMeetings = activeMts
+			}
 			if scanSt, ok := mgr.LastScanStatus(b.ID); ok {
 				if !scanSt.LastScanAt.IsZero() {
 					ms.LastScanAt = scanSt.LastScanAt.UTC().Format("2006-01-02T15:04:05Z")
@@ -753,10 +759,12 @@ func (s *Service) toolJoinMeeting(ctx context.Context, args json.RawMessage) (wi
 		for _, m := range rawMeetings {
 			meetings = append(meetings, publicMeetingRecord(m))
 		}
+		activeMeetings := mgr.ActiveMeetings(cfg.ID)
 		type listMeetingsOut struct {
-			Meetings []store.MeetingRecord `json:"meetings"`
+			ActiveMeetings []store.MeetingRecord `json:"active_meetings,omitempty"`
+			Meetings       []store.MeetingRecord `json:"meetings"`
 		}
-		return mcpJSON(listMeetingsOut{Meetings: meetings})
+		return mcpJSON(listMeetingsOut{ActiveMeetings: activeMeetings, Meetings: meetings})
 	}
 	summaryChatID := strings.TrimSpace(in.SummaryChatID)
 	if summaryChatID != "" && !feishu.ValidChatID(summaryChatID) {
