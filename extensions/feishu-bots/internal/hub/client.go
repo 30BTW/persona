@@ -164,6 +164,7 @@ func (c *Client) Interrupt(ctx context.Context, ref SessionRef) error {
 type SessionInfo struct {
 	ID        string `json:"id"`
 	SessionID string `json:"session_id"`
+	MachineID string `json:"machine_id"`
 	Status    string `json:"status"`
 	State     string `json:"state"`
 	Starting  bool   `json:"starting"`
@@ -236,12 +237,12 @@ func (c *Client) lookupSessionFromList(ctx context.Context, ref SessionRef) (Ses
 		return SessionInfo{}, false
 	}
 	for _, s := range out.Sessions {
+		if s.MachineID != "" && s.MachineID != ref.MachineID {
+			continue
+		}
 		if s.SessionID == ref.SessionID || s.ID == ref.SessionID {
 			return s, true
 		}
-	}
-	if len(out.Sessions) > 0 {
-		return out.Sessions[0], true
 	}
 	return SessionInfo{}, false
 }
