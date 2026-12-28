@@ -425,9 +425,9 @@ func (s *Service) tierSyncedChange(summary string, class proto.DecisionClass, ca
 }
 
 func (s *Service) setPermissionTier(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
-	v := s.settings(ctx)
-	tier, summary, unchanged, class, cardFn, err := settings.PermissionTierChangeWithSync(raw, permissionTierOf(v),
-		settings.PermissionTierPersistedInSync(v.PermissionTier, v.DefaultPermissionMode, v.OrchestrationPolicy, v.AutoApproveReversibleSettings, v.ParkWatchAutoApprove), s.store() != nil)
+	stored, _ := s.settingsLastGood(ctx)
+	tier, summary, unchanged, class, cardFn, err := settings.PermissionTierChangeWithSync(raw, permissionTierOf(s.effective(ctx, stored)),
+		settings.PermissionTierPersistedInSync(stored.PermissionTier, stored.DefaultPermissionMode, stored.OrchestrationPolicy, stored.AutoApproveReversibleSettings, stored.ParkWatchAutoApprove), s.store() != nil)
 	if err != nil || unchanged {
 		return &ownChange{summary: summary}, err
 	}

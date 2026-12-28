@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -421,6 +422,50 @@ func TestLegacyBypassModeUpgradeReconciliation(t *testing.T) {
 			saved.AutoApproveReversibleSettings == nil || !*saved.AutoApproveReversibleSettings ||
 			saved.ParkWatchAutoApprove == nil || !*saved.ParkWatchAutoApprove {
 			t.Fatalf("stored settings after re-saving bypassPermissions = %+v", saved)
+		}
+	})
+
+	t.Run("explicit_tier_with_drifted_raw_default_mode_and_orchestration_policy_persists_not_unchanged", func(t *testing.T) {
+		yes := true
+		st := &platformtest.MemStore{}
+		// Simulate persisted drift where explicit PermissionTier is bypassPermissions and boolean flags match,
+		// while raw stored DefaultPermissionMode ("default") and OrchestrationPolicy ("guided") drifted.
+		// Service.settings(ctx) projects DefaultPermissionMode and OrchestrationPolicy from PermissionTier,
+		// so setPermissionTier must check unprojected stored settings rather than falsely reporting unchanged.
+		if err := st.PutSetting(ctx, settings.ProfileKey, assistant.Settings{
+			PermissionTier:                proto.ModeBypass,
+			DefaultPermissionMode:         proto.ModeDefault,
+			OrchestrationPolicy:           settings.OrchestrationGuided,
+			AutoApproveReversibleSettings: &yes,
+			ParkWatchAutoApprove:          &yes,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		hub := newPermissionSettingsHub()
+		s := newPermissionManager(t, hub, st, "assistant")
+
+		approveTool(t, s, hub, `{"action":"set","key":"assistant.permission_tier","value":"bypassPermissions"}`, proto.DecisionInPerson)
+
+		var saved assistant.Settings
+		if found, err := st.Setting(ctx, settings.ProfileKey, &saved); err != nil || !found {
+			t.Fatalf("read stored settings: found=%v err=%v", found, err)
+		}
+		if saved.PermissionTier != proto.ModeBypass || saved.DefaultPermissionMode != proto.ModeBypass ||
+			saved.OrchestrationPolicy != settings.OrchestrationAutonomous ||
+			saved.AutoApproveReversibleSettings == nil || !*saved.AutoApproveReversibleSettings ||
+			saved.ParkWatchAutoApprove == nil || !*saved.ParkWatchAutoApprove {
+			t.Fatalf("stored settings after reconciling drifted raw tier fields = %+v", saved)
+		}
+
+		// Once persisted fields are in sync, re-saving the same tier is a true unchanged no-op without a card.
+		res := s.Tool(ctx, assistant.ToolCall{
+			Name:      "persona_settings",
+			MachineID: "server",
+			SessionID: "main-1",
+			Arguments: json.RawMessage(`{"action":"set","key":"assistant.permission_tier","value":"bypassPermissions"}`),
+		})
+		if res.IsError || !strings.Contains(toolText(res), "unchanged") {
+			t.Fatalf("expected unchanged after sync, got isError=%v %q", res.IsError, toolText(res))
 		}
 	})
 }

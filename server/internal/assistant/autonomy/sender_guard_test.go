@@ -2,11 +2,13 @@ package autonomy
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
+	"pgregory.net/rapid"
 )
 
 func TestMessageSendSenderAllowsAutonomous(t *testing.T) {
@@ -200,6 +202,105 @@ func TestMessageSendSenderAllowsAutonomous(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestMessageSendSenderAllowsAutonomousPropertyInvariants(t *testing.T) {
+	keyPool := []proto.SenderKey{
+		"", "   ", "larkcli:bot", "larkcli:user", "larkcli:bot_invite", "bot_invite",
+		"lark:acct:1:user", "lark:acct:2:user", "lark:acct:1:bot", "custom:sender",
+		" larkcli:bot ", "extim:BOT_INVITE",
+	}
+	idPool := []proto.OutboundIdentity{
+		"", proto.OutboundIdentityBot, proto.OutboundIdentityUser,
+		proto.OutboundIdentity("BOT"), proto.OutboundIdentity("USER"),
+		proto.OutboundIdentity("delegate"), proto.OutboundIdentity("bot_invite"),
+	}
+	identityPool := []string{
+		"", "   ", "bot", "BOT", " bot ", "user", "USER", " user ",
+		"delegate", "bot_invite", "admin", "unknown",
+	}
+
+	rapid.Check(t, func(t *rapid.T) {
+		identity := rapid.OneOf(rapid.SampledFrom(identityPool), rapid.String()).Draw(t, "identity")
+		allowUserSender := rapid.Bool().Draw(t, "allowUserSender")
+		requireOptions := rapid.Bool().Draw(t, "requireOptions")
+
+		optCount := rapid.IntRange(0, 6).Draw(t, "optCount")
+		options := make([]proto.SenderOption, optCount)
+		for i := range options {
+			key := rapid.OneOf(rapid.SampledFrom(keyPool), rapid.Map(rapid.String(), func(s string) proto.SenderKey { return proto.SenderKey(s) })).Draw(t, "optKey")
+			optID := rapid.OneOf(rapid.SampledFrom(idPool), rapid.Map(rapid.String(), func(s string) proto.OutboundIdentity { return proto.OutboundIdentity(s) })).Draw(t, "optIdentity")
+			disabled := rapid.Bool().Draw(t, "disabled")
+			options[i] = proto.SenderOption{
+				Key:      key,
+				Identity: optID,
+				Disabled: disabled,
+			}
+		}
+
+		var defaultSender proto.SenderKey
+		if optCount > 0 && rapid.Bool().Draw(t, "pickExistingKey") {
+			idx := rapid.IntRange(0, optCount-1).Draw(t, "existingIdx")
+			defaultSender = options[idx].Key
+		} else {
+			defaultSender = rapid.OneOf(rapid.SampledFrom(keyPool), rapid.Map(rapid.String(), func(s string) proto.SenderKey { return proto.SenderKey(s) })).Draw(t, "defaultSender")
+		}
+
+		// Independent specification of senderOptionsAllowAutonomous fail-closed contract.
+		wantReason := func(opts []proto.SenderOption, def proto.SenderKey, reqOpts, allowUser bool) bool {
+			if len(opts) == 0 {
+				return !reqOpts
+			}
+			if strings.TrimSpace(string(def)) == "" {
+				return false
+			}
+			matches := 0
+			var only proto.SenderOption
+			for _, o := range opts {
+				if o.Key == def {
+					matches++
+					only = o
+				}
+			}
+			if matches != 1 || only.Disabled || proto.IsBotInviteSenderKey(only.Key) {
+				return false
+			}
+			if only.Identity == proto.OutboundIdentityBot {
+				return true
+			}
+			return allowUser && only.Identity == proto.OutboundIdentityUser
+		}
+
+		reason := senderOptionsAllowAutonomous(options, defaultSender, requireOptions, allowUserSender)
+		gotOptsAllow := reason == ""
+		wantOptsAllow := wantReason(options, defaultSender, requireOptions, allowUserSender)
+		if gotOptsAllow != wantOptsAllow {
+			t.Fatalf("senderOptionsAllowAutonomous(opts=%+v, def=%q, reqOpts=%v, allowUser=%v) = %q (allow=%v), want allow=%v",
+				options, defaultSender, requireOptions, allowUserSender, reason, gotOptsAllow, wantOptsAllow)
+		}
+
+		// Independent specification of MessageSendSenderAllowsAutonomousWithUser.
+		trimmedID := strings.TrimSpace(identity)
+		validIdentity := trimmedID == "" ||
+			strings.EqualFold(trimmedID, string(proto.OutboundIdentityBot)) ||
+			(allowUserSender && strings.EqualFold(trimmedID, string(proto.OutboundIdentityUser)))
+		wantAllowed := validIdentity && wantReason(options, defaultSender, true, allowUserSender)
+		gotAllowed := MessageSendSenderAllowsAutonomousWithUser(identity, options, defaultSender, allowUserSender)
+		if gotAllowed != wantAllowed {
+			t.Fatalf("MessageSendSenderAllowsAutonomousWithUser(id=%q, opts=%+v, def=%q, allowUser=%v) = %v, want %v",
+				identity, options, defaultSender, allowUserSender, gotAllowed, wantAllowed)
+		}
+
+		// Monotonicity: allowUserSender=false is never more permissive than allowUserSender=true,
+		// and MessageSendSenderAllowsAutonomous always matches allowUserSender=false.
+		strictAllowed := MessageSendSenderAllowsAutonomous(identity, options, defaultSender)
+		if strictAllowed != MessageSendSenderAllowsAutonomousWithUser(identity, options, defaultSender, false) {
+			t.Fatalf("MessageSendSenderAllowsAutonomous diverged from allowUserSender=false")
+		}
+		if strictAllowed && !MessageSendSenderAllowsAutonomousWithUser(identity, options, defaultSender, true) {
+			t.Fatalf("allowUserSender=true unexpectedly denied a bot-allowed input: id=%q opts=%+v def=%q", identity, options, defaultSender)
+		}
+	})
 }
 
 func TestAllCardGatesEnforceOutboundSenderGuard(t *testing.T) {

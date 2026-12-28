@@ -322,5 +322,20 @@ func TestMessageSendAsOwnerFollowsOutboundUserConfirm(t *testing.T) {
 			}
 			hub.mu.Unlock()
 		}, "main-sess", `{"channel":"larkcli","target":"oc_invite_only","text":"Invite check.","idempotency_key":"ouc-blk-invite"}`)
+
+		// 8. Explicit source_account must never fall back to an unrelated account or connector's enabled bot.
+		assertAsks(t, "explicit_source_account_never_selects_unrelated_bot", func(_ *assistant.Service, hub *autonomyTestHub, _ *autonomyMemStore) {
+			hub.mu.Lock()
+			hub.inboxPrepare = func(assistantwire.InboxOutboundPrepareParams) (assistantwire.InboxOutboundPrepareResult, error) {
+				return assistantwire.InboxOutboundPrepareResult{
+					HasCapOutboundSend: true,
+					Options: []assistantwire.InboxOutboundOption{
+						{Key: "larkcli:bot", Connector: "larkcli", OptionKey: "bot", Label: "Bot", Identity: connectorwire.OutboundIdentityBot, ChatScope: connectorwire.OutboundChatScopeGroup, ResolvedName: "Release Room"},
+						{Key: "lark:acct:1:bot", Connector: "lark", OptionKey: "acct:1:bot", Label: "Bot 1", Identity: connectorwire.OutboundIdentityBot, ChatScope: connectorwire.OutboundChatScopeGroup, ResolvedName: "Release Room"},
+					},
+				}, nil
+			}
+			hub.mu.Unlock()
+		}, "main-sess", `{"channel":"lark","target":"7000000000000000096","source_account":"2","text":"Account scoped.","idempotency_key":"ouc-blk-acct-bot"}`)
 	})
 }

@@ -255,11 +255,38 @@ func ChooseMessageSendDefaultSenderWithUserFallback(options []assistantwire.Inbo
 	// Deterministic personal-identity fallback when outbound_user_confirm=false:
 	// never override an enabled bot when preferredIdentity == "bot", and only pick
 	// a personal ("user") option when exactly one eligible enabled user option matches.
-	if preferredIdentity == "bot" {
-		for _, opt := range options {
-			if eligible(opt, false) && opt.Identity == connectorwire.OutboundIdentityBot {
-				return opt.Key
+	// When sourceAccount is explicitly set, both bot and user selection are strictly
+	// scoped to that account (and fail closed on multi-bot / cross-connector ambiguity).
+	pickUniqueByConn := func(candidates []assistantwire.InboxOutboundOption) proto.SenderKey {
+		if len(candidates) == 1 {
+			return candidates[0].Key
+		}
+		if len(candidates) > 1 {
+			var sameConn []assistantwire.InboxOutboundOption
+			for _, opt := range candidates {
+				if opt.Connector == channel {
+					sameConn = append(sameConn, opt)
+				}
 			}
+			if len(sameConn) == 1 {
+				return sameConn[0].Key
+			}
+		}
+		return ""
+	}
+	if preferredIdentity == "bot" {
+		var enabledBots []assistantwire.InboxOutboundOption
+		for _, opt := range options {
+			if !eligible(opt, false) || opt.Identity != connectorwire.OutboundIdentityBot {
+				continue
+			}
+			if sourceAccount != "" && (!OptionMatchesSourceAccount(opt.OptionKey, sourceAccount) || (channel != "" && opt.Connector != channel)) {
+				continue
+			}
+			enabledBots = append(enabledBots, opt)
+		}
+		if len(enabledBots) > 0 {
+			return pickUniqueByConn(enabledBots)
 		}
 	}
 	var enabledUsers []assistantwire.InboxOutboundOption
@@ -267,26 +294,13 @@ func ChooseMessageSendDefaultSenderWithUserFallback(options []assistantwire.Inbo
 		if !eligible(opt, false) || opt.Identity != connectorwire.OutboundIdentityUser {
 			continue
 		}
-		if sourceAccount != "" && !OptionMatchesSourceAccount(opt.OptionKey, sourceAccount) {
+		if sourceAccount != "" && (!OptionMatchesSourceAccount(opt.OptionKey, sourceAccount) || (channel != "" && opt.Connector != channel)) {
 			continue
 		}
 		enabledUsers = append(enabledUsers, opt)
 	}
-	if len(enabledUsers) == 1 {
-		return enabledUsers[0].Key
-	}
-	if len(enabledUsers) > 1 {
-		// If the caller explicitly asked for a specific connector (e.g. "lark" vs "larkcli"),
-		// prefer the unique enabled user option on that exact connector; stay empty on ambiguity.
-		var sameConn []assistantwire.InboxOutboundOption
-		for _, opt := range enabledUsers {
-			if opt.Connector == channel {
-				sameConn = append(sameConn, opt)
-			}
-		}
-		if len(sameConn) == 1 {
-			return sameConn[0].Key
-		}
+	if key := pickUniqueByConn(enabledUsers); key != "" {
+		return key
 	}
 	// If no enabled user fallback was unambiguous, preserve the disabled preferred option on a card.
 	if sourceAccount == "" && (channel == "larkcli" || ValidMessageChat(target)) {
