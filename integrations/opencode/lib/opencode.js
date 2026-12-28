@@ -945,7 +945,8 @@ export function createOpencodeHost(deps, options = {}) {
     })
 
     if (isAsst) {
-      assistants.set(id, { cwd, mode: reqMode || 'default', memoryDir: '', activeAt: createdAt })
+      const memoryDir = typeof params.memory_dir === 'string' && params.memory_dir ? params.memory_dir : ''
+      assistants.set(id, { cwd, mode: reqMode || 'default', memoryDir, activeAt: createdAt })
       await ensureAssistantMcp(ctx, cwd, id)
     }
 
@@ -974,6 +975,7 @@ export function createOpencodeHost(deps, options = {}) {
         client_msg_id: params.client_msg_id,
         assistant: isAsst,
         mode: reqMode || undefined,
+        ...(isAsst ? { memory_dir: params.memory_dir, context: params.context } : {}),
       })
     }
 

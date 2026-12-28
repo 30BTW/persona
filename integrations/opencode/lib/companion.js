@@ -2183,6 +2183,9 @@ export function createOpencodeCompanion(options = {}) {
       createdState = s
       s.policy = initialPolicy
       s.policyRecord = record
+      if (isAsst && typeof params.memory_dir === 'string' && params.memory_dir) {
+        s.memoryDir = params.memory_dir
+      }
       if (worker) {
         assistantWorkers.bind(worker, s)
         rt.assistantPid(s.id, acp.pid)
@@ -2223,6 +2226,7 @@ export function createOpencodeCompanion(options = {}) {
           client_msg_id: params.client_msg_id,
           assistant: isAsst,
           mode: reqMode || undefined,
+          ...(isAsst ? { memory_dir: params.memory_dir, context: params.context } : {}),
         })
       }
 
