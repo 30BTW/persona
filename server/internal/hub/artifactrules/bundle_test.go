@@ -3,7 +3,12 @@ package artifactrules
 import (
 	"archive/zip"
 	"bytes"
+	"strings"
 	"testing"
+
+	"pgregory.net/rapid"
+
+	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
 func bundleTestLimits() Limits {
@@ -207,6 +212,134 @@ func TestExtractZipSkipsDotSlashMacOSXAndDirEntry(t *testing.T) {
 		}
 		if len(entries) != 2 || entries[0].Path != "app.js" || entries[1].Path != "index.html" {
 			t.Fatalf("got entries %+v, want unwrapped [app.js, index.html]", entries)
+		}
+	})
+}
+
+func TestCleanRelPathAndBundleRejectFoldedReservedAndDuplicatePaths(t *testing.T) {
+	limits := bundleTestLimits()
+	const validHash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+	reservedPaths := []string{
+		"__Persona/claim.html",
+		"__PERSONA/index.html",
+		"__State/data.json",
+		"__STATE/item.json",
+		"__per\u017fona/claim.html",
+		"__\u017ftate/data.json",
+	}
+	for _, p := range reservedPaths {
+		if cleaned, err := CleanRelPath(p); err == nil {
+			t.Errorf("CleanRelPath(%q) = %q, want reserved-folder error", p, cleaned)
+		}
+		files := []File{
+			NewFile("index.html", "", []byte("<html></html>")),
+			NewFile(p, "", []byte("payload")),
+		}
+		if _, _, err := ValidateFiles(files, limits, modePath); err == nil {
+			t.Errorf("ValidateFiles accepted reserved path %q", p)
+		}
+		// Single top-level reserved folder in a ZIP must neither unwrap nor pass ValidateFiles.
+		zipRaw := buildBundleTestZip(t, map[string]string{
+			strings.Split(p, "/")[0] + "/index.html": "<html>reserved</html>",
+		})
+		extracted, err := ExtractZip(zipRaw, limits)
+		if err == nil {
+			if _, _, verr := ValidateFiles(extracted, limits, modePath); verr == nil {
+				t.Errorf("ExtractZip+ValidateFiles accepted reserved top-level zip folder for %q", p)
+			}
+		}
+	}
+
+	dupPairs := []struct {
+		name string
+		a, b string
+	}{
+		{name: "nfc_vs_nfd", a: "caf\u00e9.js", b: "cafe\u0301.js"},
+		{name: "unicode_long_s", a: "assets/foos.js", b: "assets/foo\u017f.js"},
+	}
+	for _, tc := range dupPairs {
+		t.Run("ValidateFiles_"+tc.name, func(t *testing.T) {
+			files := []File{
+				NewFile("index.html", "", []byte("<html></html>")),
+				NewFile(tc.a, "", []byte("console.log(1)")),
+				NewFile(tc.b, "", []byte("console.log(2)")),
+			}
+			if _, _, err := ValidateFiles(files, limits, modePath); err == nil {
+				t.Fatalf("ValidateFiles accepted folded duplicate paths %q and %q", tc.a, tc.b)
+			}
+		})
+		t.Run("ValidateManifestEntries_"+tc.name, func(t *testing.T) {
+			entries := []assistantwire.ArtifactFileEntry{
+				{Path: "index.html", SHA256: validHash, SizeBytes: 13},
+				{Path: tc.a, SHA256: validHash, SizeBytes: 14},
+				{Path: tc.b, SHA256: validHash, SizeBytes: 14},
+			}
+			if _, _, err := ValidateManifestEntries(entries, limits); err == nil {
+				t.Fatalf("ValidateManifestEntries accepted folded duplicate paths %q and %q", tc.a, tc.b)
+			}
+		})
+	}
+}
+
+func TestBundleReservedAndDuplicateFoldingProperties(t *testing.T) {
+	limits := bundleTestLimits()
+	const validHash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+	rapid.Check(t, func(rt *rapid.T) {
+		base := rapid.SampledFrom([]string{"__persona", "__state"}).Draw(rt, "reserved")
+		var b strings.Builder
+		for _, r := range base {
+			switch r {
+			case 's':
+				b.WriteRune(rapid.SampledFrom([]rune{'s', 'S', '\u017f'}).Draw(rt, "s"))
+			case '_':
+				b.WriteRune('_')
+			default:
+				if rapid.Bool().Draw(rt, "upper") {
+					b.WriteString(strings.ToUpper(string(r)))
+				} else {
+					b.WriteRune(r)
+				}
+			}
+		}
+		dir := b.String()
+		if _, err := CleanRelPath(dir + "/app.js"); err == nil {
+			rt.Fatalf("CleanRelPath accepted reserved directory spelling %q", dir)
+		}
+		raw := buildBundleTestZip(t, map[string]string{dir + "/index.html": "<html></html>"})
+		extracted, err := ExtractZip(raw, limits)
+		if err == nil {
+			if _, _, verr := ValidateFiles(extracted, limits, modePath); verr == nil {
+				rt.Fatalf("ExtractZip+ValidateFiles accepted reserved directory %q", dir)
+			}
+		}
+
+		// Fold-equivalent duplicate names (NFC vs NFD or long-s vs s) must always collide.
+		prefix := rapid.StringMatching(`[a-z]{1,6}`).Draw(rt, "prefix")
+		var p1, p2 string
+		if rapid.Bool().Draw(rt, "nfcNfd") {
+			p1 = prefix + "/r\u00e9sume.js"
+			p2 = prefix + "/re\u0301sume.js"
+		} else {
+			p1 = prefix + "/asset\u017f.js"
+			p2 = prefix + "/assets.js"
+		}
+		files := []File{
+			NewFile("index.html", "", []byte("<html></html>")),
+			NewFile(p1, "", []byte("a")),
+			NewFile(p2, "", []byte("b")),
+		}
+		if _, _, err := ValidateFiles(files, limits, modePath); err == nil {
+			rt.Fatalf("ValidateFiles accepted colliding paths %q and %q", p1, p2)
+		}
+		entries := []assistantwire.ArtifactFileEntry{
+			{Path: "index.html", SHA256: validHash, SizeBytes: 13},
+			{Path: p1, SHA256: validHash, SizeBytes: 1},
+			{Path: p2, SHA256: validHash, SizeBytes: 1},
+		}
+		if _, _, err := ValidateManifestEntries(entries, limits); err == nil {
+			rt.Fatalf("ValidateManifestEntries accepted colliding paths %q and %q", p1, p2)
 		}
 	})
 }

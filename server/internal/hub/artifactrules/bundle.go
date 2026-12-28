@@ -144,7 +144,7 @@ func CleanRelPath(raw string) (string, error) {
 			return "", fmt.Errorf("invalid path segment in %q", raw)
 		}
 	}
-	if parts[0] == "__persona" || parts[0] == "__state" {
+	if top := identity.FoldName(parts[0]); top == "__persona" || top == "__state" {
 		// The hub answers these paths under every page (artifacts_state.go).
 		return "", fmt.Errorf("%q is reserved: rename the top-level __persona/ or __state/ folder", raw)
 	}
@@ -204,7 +204,7 @@ func ValidateFiles(files []File, limits Limits, mode string) ([]assistantwire.Ar
 		if err != nil {
 			return nil, nil, err
 		}
-		low := strings.ToLower(rel)
+		low := identity.FoldName(rel)
 		if seen[low] {
 			return nil, nil, fmt.Errorf("duplicate file path %q", rel)
 		}
@@ -278,7 +278,7 @@ func ValidateManifestEntries(entries []assistantwire.ArtifactFileEntry, limits L
 		if err != nil {
 			return nil, 0, err
 		}
-		low := strings.ToLower(rel)
+		low := identity.FoldName(rel)
 		if seen[low] {
 			return nil, 0, fmt.Errorf("duplicate file path %q", rel)
 		}
@@ -345,7 +345,7 @@ func canUnwrapZipTopDir(head string) bool {
 			return false
 		}
 	}
-	low := strings.ToLower(head)
+	low := identity.FoldName(head)
 	if low == "__persona" || low == "__state" {
 		return false
 	}
