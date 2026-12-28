@@ -30,6 +30,9 @@ func isSafeAwkProgram(prog string) bool {
 	lastContinuesPrint := false
 	// regexAllowed is true when `/` begins a regex literal rather than division.
 	regexAllowed := true
+	// expectControlParen marks that the next `(` opens an if/while/for header,
+	// whose closing `)` begins a statement where `/` starts a regex literal.
+	expectControlParen := false
 	hasToken := false
 
 	for i := 0; i < len(prog); {
@@ -69,6 +72,7 @@ func isSafeAwkProgram(prog string) bool {
 		hasToken = true
 		switch {
 		case b == '"':
+			expectControlParen = false
 			i++
 			closed := false
 			for i < len(prog) {
@@ -92,29 +96,27 @@ func isSafeAwkProgram(prog string) bool {
 			lastContinuesPrint = false
 			regexAllowed = false
 		case b == '/' && regexAllowed:
+			expectControlParen = false
 			i++
 			closed := false
-			inClass := false
 			for i < len(prog) {
 				c := prog[i]
 				if c == '\\' {
-					if i+1 >= len(prog) {
+					if i+1 >= len(prog) || prog[i+1] == '\n' {
 						return false
 					}
 					i += 2
 					continue
 				}
-				if c == '[' && !inClass {
-					inClass = true
-					i++
+				if c == '[' {
+					next, ok := scanAwkRegexBracket(prog, i)
+					if !ok {
+						return false
+					}
+					i = next
 					continue
 				}
-				if c == ']' && inClass {
-					inClass = false
-					i++
-					continue
-				}
-				if c == '/' && !inClass {
+				if c == '/' {
 					i++
 					closed = true
 					break
@@ -132,6 +134,7 @@ func isSafeAwkProgram(prog string) bool {
 		case b == '@' || b == '`':
 			return false
 		case b == '|':
+			expectControlParen = false
 			if i+1 < len(prog) && prog[i+1] == '|' {
 				i += 2
 				lastContinuesPrint = true
@@ -141,15 +144,18 @@ func isSafeAwkProgram(prog string) bool {
 			// Reject single `|` (pipe to command) and `|&` (coprocess).
 			return false
 		case b == '&' && i+1 < len(prog) && prog[i+1] == '&':
+			expectControlParen = false
 			i += 2
 			lastContinuesPrint = true
 			regexAllowed = true
 			continue
 		case b == ',' || b == '?' || b == ':':
+			expectControlParen = false
 			i++
 			lastContinuesPrint = true
 			regexAllowed = true
 		case b == '>':
+			expectControlParen = false
 			if i+1 < len(prog) && prog[i+1] == '>' {
 				return false // reject `>>` append redirection
 			}
@@ -167,6 +173,7 @@ func isSafeAwkProgram(prog string) bool {
 			lastContinuesPrint = false
 			regexAllowed = true
 		case b == ';' || b == '}':
+			expectControlParen = false
 			if b == '}' {
 				if len(stack) == 0 || stack[len(stack)-1] != '{' {
 					return false
@@ -182,29 +189,39 @@ func isSafeAwkProgram(prog string) bool {
 			lastContinuesPrint = false
 			regexAllowed = true
 		case b == '{':
+			expectControlParen = false
 			stack = append(stack, '{')
 			i++
 			lastContinuesPrint = false
 			regexAllowed = true
 		case b == '(':
-			stack = append(stack, '(')
+			if expectControlParen {
+				stack = append(stack, 'C')
+				expectControlParen = false
+			} else {
+				stack = append(stack, '(')
+			}
 			i++
 			lastContinuesPrint = false
 			regexAllowed = true
 		case b == ')':
-			if len(stack) == 0 || stack[len(stack)-1] != '(' {
+			expectControlParen = false
+			if len(stack) == 0 || (stack[len(stack)-1] != '(' && stack[len(stack)-1] != 'C') {
 				return false
 			}
+			open := stack[len(stack)-1]
 			stack = stack[:len(stack)-1]
 			i++
 			lastContinuesPrint = false
-			regexAllowed = false
+			regexAllowed = open == 'C'
 		case b == '[':
+			expectControlParen = false
 			stack = append(stack, '[')
 			i++
 			lastContinuesPrint = false
 			regexAllowed = true
 		case b == ']':
+			expectControlParen = false
 			if len(stack) == 0 || stack[len(stack)-1] != '[' {
 				return false
 			}
@@ -213,6 +230,7 @@ func isSafeAwkProgram(prog string) bool {
 			lastContinuesPrint = false
 			regexAllowed = false
 		case isJqIdentStart(b):
+			expectControlParen = false
 			start := i
 			for i < len(prog) && isJqIdentPart(prog[i]) {
 				i++
@@ -220,7 +238,7 @@ func isSafeAwkProgram(prog string) bool {
 			ident := prog[start:i]
 			lastContinuesPrint = false
 			switch ident {
-			case "system", "getline", "ENVIRON", "ARGV", "ARGC", "PROCINFO", "SYMTAB", "FUNCTAB", "close":
+			case "system", "getline", "ENVIRON", "ARGV", "ARGC", "PROCINFO", "SYMTAB", "FUNCTAB", "close", "switch":
 				return false
 			case "print", "printf":
 				inPrint = true
@@ -228,7 +246,13 @@ func isSafeAwkProgram(prog string) bool {
 				regexAllowed = true
 			case "in":
 				regexAllowed = true
-			case "return", "if", "else", "while", "for", "do", "delete":
+			case "if", "while", "for":
+				if inPrint && len(stack) == printStackDepth {
+					inPrint = false
+				}
+				expectControlParen = true
+				regexAllowed = true
+			case "return", "else", "do", "delete", "exit", "next", "break", "continue":
 				if inPrint && len(stack) == printStackDepth {
 					inPrint = false
 				}
@@ -237,16 +261,19 @@ func isSafeAwkProgram(prog string) bool {
 				regexAllowed = false
 			}
 		case b >= '0' && b <= '9':
+			expectControlParen = false
 			for i < len(prog) && ((prog[i] >= '0' && prog[i] <= '9') || prog[i] == '.') {
 				i++
 			}
 			lastContinuesPrint = false
 			regexAllowed = false
 		case b == '$':
+			expectControlParen = false
 			i++
 			lastContinuesPrint = false
-			regexAllowed = false
+			regexAllowed = true
 		default:
+			expectControlParen = false
 			lastContinuesPrint = false
 			if (b == '+' && i+1 < len(prog) && prog[i+1] == '+') || (b == '-' && i+1 < len(prog) && prog[i+1] == '-') {
 				i += 2
@@ -258,6 +285,66 @@ func isSafeAwkProgram(prog string) bool {
 		}
 	}
 	return hasToken && len(stack) == 0
+}
+
+// scanAwkRegexBracket scans a POSIX ERE bracket expression `[...]` inside an
+// awk regex literal, failing closed on sequences where BSD awk, gawk, and mawk
+// disagree on class/regex termination (`\]`, `\/`, `\[`, unescaped `/`, `[.`, `[=`).
+func scanAwkRegexBracket(s string, start int) (int, bool) {
+	j := start + 1
+	if j < len(s) && s[j] == '^' {
+		j++
+	}
+	if j < len(s) && s[j] == ']' {
+		j++
+	}
+	for j < len(s) {
+		switch s[j] {
+		case '\\':
+			if j+1 >= len(s) || s[j+1] == ']' || s[j+1] == '/' || s[j+1] == '[' || s[j+1] == '\n' {
+				return len(s), false
+			}
+			j += 2
+		case '/', '\n':
+			return len(s), false
+		case '[':
+			if j+1 < len(s) && (s[j+1] == ':' || s[j+1] == '.' || s[j+1] == '=') {
+				if s[j+1] != ':' {
+					return len(s), false
+				}
+				j += 2
+				body := j
+				closed := false
+				for j+1 < len(s) {
+					if s[j] == ':' && s[j+1] == ']' {
+						switch s[body:j] {
+						case "alnum", "alpha", "blank", "cntrl", "digit", "graph",
+							"lower", "print", "punct", "space", "upper", "xdigit":
+						default:
+							return len(s), false
+						}
+						j += 2
+						closed = true
+						break
+					}
+					if s[j] < 'a' || s[j] > 'z' {
+						return len(s), false
+					}
+					j++
+				}
+				if !closed {
+					return len(s), false
+				}
+				continue
+			}
+			j++
+		case ']':
+			return j + 1, true
+		default:
+			j++
+		}
+	}
+	return len(s), false
 }
 
 // StreamFilter accepts only projections over stdin. No file operands, programs,
