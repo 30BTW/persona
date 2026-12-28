@@ -4,7 +4,7 @@
 // it came from (forkedFrom: {sessionId, messageUuid}). The bridge follows those back when it did not see the agent move
 // (it was not running then). Only a transcript's first records are read, never what was said.
 
-import { closeSync, existsSync, openSync, readdirSync, readSync, realpathSync } from 'node:fs'
+import { closeSync, constants, existsSync, fstatSync, openSync, readdirSync, readSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { CLAUDE_ID } from './map.js'
@@ -25,7 +25,8 @@ export const projectKey = (cwd) => cwd.replace(/[^a-zA-Z0-9]/g, '-')
 export function readHead(path, id) {
   let fd
   try {
-    fd = openSync(path, 'r')
+    fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0))
+    if (!fstatSync(fd).isFile()) return undefined
     const chunks = []
     let size = 0
     let lines = 0
@@ -51,6 +52,9 @@ export function readHead(path, id) {
       .map((r) => r?.forkedFrom?.sessionId)
       .find((from) => typeof from === 'string' && CLAUDE_ID.test(from) && from !== id)
     const startedAt = records.map((r) => Date.parse(r?.timestamp)).find((t) => Number.isFinite(t))
+    // A newly created transcript may only have preamble records (e.g. mode, file-history-snapshot)
+    // flushed before the first timestamped/forked user record arrives; wait rather than caching plain.
+    if (!parent && !Number.isFinite(startedAt) && lines < HEAD_LINES) return undefined
     return { parent, startedAt }
   } catch {
     return undefined
