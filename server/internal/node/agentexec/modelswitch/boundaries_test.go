@@ -276,7 +276,7 @@ func TestProviderEnvAliasChainsNegativeBoundsAndExactModel(t *testing.T) {
 	if got := sessionModel([]string{"--model", "opusplan"}, nil, envSlice); got != "vendor/opus" {
 		t.Fatalf("sessionModel(--model opusplan) = %q, want vendor/opus", got)
 	}
-	if got := launchEffort("high", []string{"vendor/opus"}, sessionModel([]string{"--model", "opusplan[1m]"}, nil, envSlice)); got != "" {
+	if got := launchEffort("high", nil, []string{"vendor/opus"}, sessionModel([]string{"--model", "opusplan[1m]"}, nil, envSlice)); got != "" {
 		t.Fatalf("launchEffort(opusplan[1m]) = %q, want empty for no-effort opus model", got)
 	}
 	limits := map[string]int{"vendor/opus": 64000, "vendor/default": 64000}

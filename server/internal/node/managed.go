@@ -27,6 +27,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
 	light "github.com/nwverse/persona/server/internal/node/agentexec/light"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/node/launchhook"
 	"github.com/nwverse/persona/server/internal/node/netdiag"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
@@ -533,17 +534,21 @@ func canProbeManagedDirectly(agent string) bool {
 type launcherEnvResponse struct {
 	// Local and Program: a launcher that is the computer's own CLI (proto.ManagedLauncher.Local) and the program it
 	// runs. An older node sends neither, and is never given one.
-	Local         bool              `json:"local"`
-	Program       string            `json:"program"`
-	Agent         string            `json:"agent"`
-	Model         string            `json:"model"`
-	Effort        string            `json:"effort"`
-	Env           []string          `json:"env"`
-	Clear         []string          `json:"clear"` // what to drop from the shell's env first (envClearFor)
-	Args          []string          `json:"args"`
-	Error         string            `json:"error"`
-	Config        string            `json:"config_fingerprint"`
-	ModelDefaults map[string]string `json:"model_defaults"`
+	Local   bool   `json:"local"`
+	Program string `json:"program"`
+	Agent   string `json:"agent"`
+	Model   string `json:"model"`
+	Effort  string `json:"effort"`
+	// ModelDefaultEfforts maps each declared model ID to its gateway-reported DefaultEffort; launchEffort uses the
+	// one for the model the session runs when Effort is empty. Its named type lives in modelswitch so the node root
+	// ratchet does not count the response DTO as root state.
+	ModelDefaultEfforts modelswitch.ModelEffortDefaults `json:"model_default_efforts"`
+	Env                 []string                        `json:"env"`
+	Clear               []string                        `json:"clear"` // what to drop from the shell's env first (envClearFor)
+	Args                []string                        `json:"args"`
+	Error               string                          `json:"error"`
+	Config              string                          `json:"config_fingerprint"`
+	ModelDefaults       map[string]string               `json:"model_defaults"`
 	// the provider's models that take no thinking level: Effort is not passed when the session runs one
 	// (launchEffort); and its models' reported reply limits, for the limit of the model the session runs
 	// (sessionOutput). An older node sends neither: Effort and Env as before.
@@ -579,7 +584,7 @@ func (resp *launcherEnvResponse) claudeArgs(args []string, nodeDir string, warn 
 	model := sessionModelFor(argv[1:], nil, env, resp.DisableOneMillionSuffix)
 	resp.Clear = withProviderToolSearch(resp.Clear, env)
 	resp.Env, resp.Clear = sessionOutput(env, resp.Clear, resp.MaxOutput, model)
-	effort := launchEffort(resp.Effort, resp.NoEffort, model)
+	effort := launchEffort(resp.Effort, resp.ModelDefaultEfforts, resp.NoEffort, model)
 	return claudePowerShellArgs(context.Background(), nodeDir, claudeEffortArgs(argv, len(argv)-len(args), effort))
 }
 
@@ -594,7 +599,14 @@ func (resp *launcherEnvResponse) localClaudeArgv(args, launcherArgs []string) []
 		argv = slices.Insert(argv, own, "--model", resp.Model)
 		own += 2
 	}
-	return claudeEffortArgs(argv, own, resp.Effort)
+	// A local launcher may carry its own model list and defaults (checkLocal does not reject Models): resolve the
+	// level for the model this start actually names, exactly as the managed path does. No tier alias is rewritten.
+	model := modelArg(argv[1:])
+	if model == "" {
+		model = resp.Model
+	}
+	effort := launchEffort(resp.Effort, resp.ModelDefaultEfforts, resp.NoEffort, model)
+	return claudeEffortArgs(argv, own, effort)
 }
 
 // localProgram is the file a local launcher runs: its program's name on this process's PATH, or the path given (a "~/"
@@ -1090,11 +1102,17 @@ func (n *Node) launcherEnv(name string) map[string]any {
 			out["disable_one_million_suffix"] = true
 		}
 	}
-	if effort := launcherDefaultEffort(l); effort != "" {
-		out["effort"] = effort
-		if ids := noEffortModels(l); len(ids) > 0 { // the models it is not passed for (launchEffort)
-			out["no_effort"] = ids
-		}
+	// The launcher's own effort is the default for every session model; an empty one follows the session model's
+	// DefaultEffort (model_default_efforts, launchEffort). Either can be withheld for a no_effort model.
+	modelEfforts := modelswitch.ModelEffortDefaultsFor(l)
+	if l.Effort != "" {
+		out["effort"] = l.Effort
+	}
+	if len(modelEfforts) > 0 {
+		out["model_default_efforts"] = modelEfforts
+	}
+	if (l.Effort != "" || len(modelEfforts) > 0) && len(noEffortModels(l)) > 0 { // the models it is not passed for (launchEffort)
+		out["no_effort"] = noEffortModels(l)
 	}
 	if limits := outputLimits(l); limits != nil && l.AgentType() == "claude" { // the session model's limit (sessionOutput)
 		out["max_output_tokens"] = limits

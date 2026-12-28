@@ -247,8 +247,10 @@ still asked for the process's value. The reserve below the window is the same fo
 the value does not move where Claude Code compacts.
 
 **Thinking levels.** The provider's default level reaches an Agent as `--effort` from `personad launch` (the `effort`
-field in `docs/integrations/launchers.md`). `launcher.env` now also lists the provider's models marked `no_effort`, and `personad launch` leaves the provider's
-level out when the session starts on one of them (`launchEffort`, the session's model read as above). That does not
+field in `docs/integrations/launchers.md`): the launcher's own `effort` wins; when it is empty, the session model's
+`default_effort` (sent per model in `launcher.env`'s `model_default_efforts`) is used. `launcher.env` also lists the
+provider's models marked `no_effort`, and `personad launch` leaves the level out when the session starts on one of
+them (`launchEffort`, the session's model read as above). That does not
 make Claude Code send no level: to a model it does not know it still sends its own default (`output_config.effort:
 high` with no `--effort`; `low`, `xhigh` and `max` are sent as given). The start decides it once: a `/model` switch
 later in the session, to or from such a model, keeps the level the session has. When the
