@@ -46,12 +46,49 @@ func newApp() *app {
 	return &app{client: newClient(apiBase, "", ""), receipts: newWriteStore("")}
 }
 
+func (a *app) install(next *client, cfg config, hub *ext.Hub, receipts *writeStore) {
+	if a == nil {
+		return
+	}
+	if next == nil {
+		next = newClient(apiBase, "", "")
+	}
+	if receipts == nil {
+		receipts = newWriteStore("")
+	}
+	var notifier hubNotifier
+	if hub != nil {
+		notifier = hub
+	}
+	a.mu.Lock()
+	prev := a.client
+	a.client = next
+	a.cfg, a.receipts = cfg, receipts
+	a.hub = notifier
+	a.repos, a.reposAt, a.lastOK, a.lastErr = nil, time.Time{}, time.Time{}, next.err
+	a.mu.Unlock()
+	if prev != nil && prev != next {
+		prev.close()
+		if prev.http != nil {
+			prev.http.CloseIdleConnections()
+		}
+	}
+}
+
 func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]any, error) {
+	if a == nil {
+		return nil, errors.New("missing Cursor Cloud Agents initialization parameters")
+	}
+	clearState := func() {
+		a.install(newClient(apiBase, "", ""), config{}, nil, newWriteStore(""))
+	}
 	if in == nil {
+		clearState()
 		return nil, errors.New("missing Cursor Cloud Agents initialization parameters")
 	}
 	var cfg config
 	if err := in.Config(&cfg); err != nil {
+		clearState()
 		return nil, errors.New("invalid Cursor Cloud Agents configuration")
 	}
 	cfg.DefaultModel = strings.TrimSpace(cfg.DefaultModel)
@@ -59,21 +96,10 @@ func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]an
 	cfg.Proxy = strings.TrimSpace(cfg.Proxy)
 	store, err := openWriteStore(in.Info().DataDir)
 	if err != nil {
+		clearState()
 		return nil, err
 	}
-	next := newClient(apiBase, in.Secrets["api_key"], cfg.Proxy)
-	a.mu.Lock()
-	prev := a.client
-	a.client = next
-	a.cfg, a.receipts = cfg, store
-	if hub != nil {
-		a.hub = hub
-	}
-	a.repos, a.reposAt, a.lastOK, a.lastErr = nil, time.Time{}, time.Time{}, next.err
-	a.mu.Unlock()
-	if prev != nil && prev != next {
-		prev.close()
-	}
+	a.install(newClient(apiBase, in.Secrets["api_key"], cfg.Proxy), cfg, hub, store)
 	return nil, nil
 }
 
