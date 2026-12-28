@@ -1109,3 +1109,121 @@ describe("all-day recap day switching and part discovery fencing", () => {
     expect(cov.retriedAfterFail).toBeGreaterThan(0);
   });
 });
+
+describe("bounded concurrency-4 day-part reads", () => {
+  const partBody = (partNum: number): KBDetailResponse => {
+    const pid = `part-${partNum}`;
+    const startSec = partNum * 1000;
+    return {
+      detail: {
+        kind: "recordings",
+        id: pid,
+        path: `recordings/${pid}`,
+        meta: {
+          title: `Day · Part ${partNum}`,
+          kind: "day",
+          day: "2026-11-11",
+          tz: "Asia/Tokyo",
+          part: partNum,
+          started_at: started,
+          complete: true,
+          device: "watch",
+          revision: 1,
+          base: 1,
+          next: 2,
+          recap_state: "ready",
+          coverage: { to: startSec + 100, gaps: [] },
+        },
+        summary: `Summary for part ${partNum}`,
+        segments: [{ start: startSec, end: startSec + 10, text: `Transcript ${partNum}` }],
+        recap: {
+          version: 3,
+          revision: 1,
+          generated_at: "2026-11-11T10:00:41Z",
+          day: "2026-11-11",
+          covers: { from: startSec, to: startSec + 100 },
+          final: true,
+          summary: `Summary for part ${partNum}`,
+          timeline: [{ from: startSec, to: startSec + 60, kind: "meeting", title: `Event P${partNum}`, points: [] }],
+          actions: [],
+          gaps: [],
+          partial: false,
+          markdown: "",
+        },
+      },
+    };
+  };
+
+  it("caps concurrent day-part reads at 4, preserves deterministic order on out-of-order responses, and handles 404/500 cleanly", async () => {
+    await load();
+    const listReq = requests.find((r) => r.url === "/api/v1/recordings")!;
+    const partIds = ["part-2", "part-3", "part-4", "part-5", "part-6", "part-7", "part-8"];
+    await reply(listReq, {
+      recordings: [
+        { id, kind: "day", day: "2026-11-11", started_at: started },
+        ...partIds.map((pid) => ({ id: pid, kind: "day", day: "2026-11-11", started_at: started })),
+      ],
+    });
+
+    const partReqs = () => requests.filter((r) => r.url.startsWith("/api/v1/kb/recordings/part-"));
+    // Immediately after listing 7 other parts, only 4 fetches may be in flight.
+    expect(partReqs().map((r) => r.url)).toEqual([
+      "/api/v1/kb/recordings/part-2",
+      "/api/v1/kb/recordings/part-3",
+      "/api/v1/kb/recordings/part-4",
+      "/api/v1/kb/recordings/part-5",
+    ]);
+
+    // Resolve out of order: part-5 first -> part-6 enters slot (still <= 4 active).
+    await reply(partReqs().find((r) => r.url.endsWith("/part-5"))!, partBody(5));
+    expect(partReqs().map((r) => r.url)).toContain("/api/v1/kb/recordings/part-6");
+    expect(partReqs()).toHaveLength(5);
+
+    // Resolve part-3 as 404 (omitted cleanly) -> part-7 enters.
+    await reply(partReqs().find((r) => r.url.endsWith("/part-3"))!, { error: "not found" }, 404);
+    expect(partReqs()).toHaveLength(6);
+
+    // Resolve part-4 as 500 (marks failed without dropping remaining parts) -> part-8 enters.
+    await reply(partReqs().find((r) => r.url.endsWith("/part-4"))!, { error: "boom" }, 500);
+    expect(partReqs()).toHaveLength(7);
+
+    // Resolve remaining parts out of order: part-8, part-6, part-2, part-7.
+    await reply(partReqs().find((r) => r.url.endsWith("/part-8"))!, partBody(8));
+    await reply(partReqs().find((r) => r.url.endsWith("/part-6"))!, partBody(6));
+    await reply(partReqs().find((r) => r.url.endsWith("/part-2"))!, partBody(2));
+    await reply(partReqs().find((r) => r.url.endsWith("/part-7"))!, partBody(7));
+
+    const text = section().textContent ?? "";
+    expect(section().querySelector("[data-recap-parts-failed]")).not.toBeNull();
+    // Deterministic ordering of rendered part events (part-3 404 omitted, part-4 500 failed, others in order).
+    const order = [2, 5, 6, 7, 8].map((n) => text.indexOf(`Event P${n}`));
+    expect(order.every((idx) => idx >= 0)).toBe(true);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(text).not.toContain("Event P3");
+    expect(text).not.toContain("Event P4");
+  });
+
+  it("stops launching queued day-part fetches when unmounted mid-batch", async () => {
+    await load();
+    const listReq = requests.find((r) => r.url === "/api/v1/recordings")!;
+    const partIds = ["part-2", "part-3", "part-4", "part-5", "part-6", "part-7"];
+    await reply(listReq, {
+      recordings: [
+        { id, kind: "day", day: "2026-11-11", started_at: started },
+        ...partIds.map((pid) => ({ id: pid, kind: "day", day: "2026-11-11", started_at: started })),
+      ],
+    });
+
+    const partReqs = () => requests.filter((r) => r.url.startsWith("/api/v1/kb/recordings/part-"));
+    expect(partReqs()).toHaveLength(4);
+    const initialBatch = [...partReqs()];
+
+    // Unmount aborts the in-flight batch; resolving them afterwards must NEVER start part-6 or part-7.
+    await act(async () => root.unmount());
+    expect(initialBatch.every((r) => r.init.signal?.aborted)).toBe(true);
+    for (const req of initialBatch) {
+      await reply(req, partBody(2));
+    }
+    expect(partReqs()).toHaveLength(4);
+  });
+});
