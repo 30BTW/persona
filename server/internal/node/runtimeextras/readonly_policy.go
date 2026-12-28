@@ -1,7 +1,6 @@
 package runtimeextras
 
 import (
-	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -721,38 +720,4 @@ func PlainStartTaintDecision(id string, tainted, knownTainted map[string]bool, w
 		return false, true
 	}
 	return true, false
-}
-
-// ApplyReadonlyStartState merges start evidence and launcher/cwd fallbacks into persisted state fields.
-func ApplyReadonlyStartState(dispatch *bool, runtimeID *string, sandbox *bool, launcher, cwd *string,
-	incomingRuntimeID string, incomingSandbox bool, launcherValue, cwdValue string, evDispatch, requested bool,
-) bool {
-	changed := false
-	if (evDispatch || requested) && dispatch != nil && !*dispatch {
-		*dispatch = true
-		changed = true
-	}
-	if incomingRuntimeID != "" {
-		oldRuntime := ""
-		if runtimeID != nil {
-			oldRuntime = *runtimeID
-		}
-		oldSandbox := false
-		if sandbox != nil {
-			oldSandbox = *sandbox
-		}
-		record.MergeReadonlyBinding(runtimeID, sandbox, incomingRuntimeID, incomingSandbox)
-		if (runtimeID != nil && *runtimeID != oldRuntime) || (sandbox != nil && *sandbox != oldSandbox) {
-			changed = true
-		}
-	}
-	if launcher != nil && *launcher == "" && launcherValue != "" {
-		*launcher = launcherValue
-		changed = true
-	}
-	if cwd != nil && *cwd == "" && cwdValue != "" {
-		*cwd = cwdValue
-		changed = true
-	}
-	return changed
 }

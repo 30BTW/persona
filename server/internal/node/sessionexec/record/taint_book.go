@@ -36,6 +36,23 @@ func (b *PendingTaintBook) Delete(id string) {
 	delete(b.cleared, id)
 }
 
+// ForNext copies what is pending for the next connection's store, without the sessions recorded says have a record: that
+// record already answers for them, and what lingers here may be older than a clear it took.
+func (b *PendingTaintBook) ForNext(recorded func(id string) bool) PendingTaintBook {
+	next := PendingTaintBook{taints: make(map[string]*proto.ContentTaint, len(b.taints)), cleared: make(map[string]bool, len(b.cleared))}
+	for id, taint := range b.taints {
+		if !recorded(id) {
+			next.taints[id] = taint.Clone()
+		}
+	}
+	for id := range b.cleared {
+		if !recorded(id) {
+			next.cleared[id] = true
+		}
+	}
+	return next
+}
+
 // Record stores a bounded pending taint or clear tombstone for id.
 func (b *PendingTaintBook) Record(id string, ct *proto.ContentTaint, clear bool) {
 	if b == nil || id == "" {

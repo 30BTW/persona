@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -437,20 +438,6 @@ func (v *sessionState) keepLaunchMetadata(previous sessionState) {
 	record.PreserveRouterState(&v.SessionProfile, &v.SystemPrompt, &v.RouterPreassignedID, &v.StartOpID, previous.SessionProfile, previous.SystemPrompt, previous.RouterPreassignedID, previous.StartOpID)
 }
 
-func (s *stateFile) mutateOrPend(id string, onMissing func(), onPresent func(*sessionState)) {
-	s.persistMu.Lock()
-	defer s.persistMu.Unlock()
-	s.mu.Lock()
-	v, ok := s.Sessions[id]
-	if !ok {
-		onMissing()
-		s.mu.Unlock()
-		return
-	}
-	onPresent(&v)
-	s.storeAndUnlock(id, v)
-}
-
 func (s *stateFile) boundaryConstraints(id string) *proto.BoundaryConstraints {
 	if s == nil || id == "" {
 		return nil
@@ -463,14 +450,23 @@ func (s *stateFile) boundaryConstraints(id string) *proto.BoundaryConstraints {
 	return s.pendingBoundary.Get(id)
 }
 
+// setBoundaryConstraints adds bc to what session id is held to: on its record, else pending until it has one.
 func (s *stateFile) setBoundaryConstraints(id string, bc *proto.BoundaryConstraints) {
 	if s == nil || id == "" || !bc.Active() {
 		return
 	}
-	s.mutateOrPend(id, func() { s.pendingBoundary.Record(id, bc) }, func(v *sessionState) {
-		s.pendingBoundary.Delete(id)
-		v.BoundaryConstraints = bc.Clone() // storeLocked adds the record's own
-	})
+	s.persistMu.Lock()
+	defer s.persistMu.Unlock()
+	s.mu.Lock()
+	v, ok := s.Sessions[id]
+	if !ok {
+		s.pendingBoundary.Record(id, bc)
+		s.mu.Unlock()
+		return
+	}
+	s.pendingBoundary.Delete(id)
+	v.BoundaryConstraints = bc.Clone() // storeLocked adds the record's own
+	s.storeAndUnlock(id, v)
 }
 
 func (s *stateFile) contentTaint(id string) *proto.ContentTaint {
@@ -485,17 +481,107 @@ func (s *stateFile) contentTaint(id string) *proto.ContentTaint {
 	return s.pendingTaint.Get(id)
 }
 
+// setContentTaint adds ct to session id's taint or, without one, clears it: on its record, else pending until it has one.
 func (s *stateFile) setContentTaint(id string, ct *proto.ContentTaint, clear bool) {
 	if s == nil || id == "" || (!ct.Active() && !clear) {
 		return
 	}
-	s.mutateOrPend(id, func() { s.pendingTaint.Record(id, ct, clear) }, func(v *sessionState) {
-		s.pendingTaint.Delete(id)
-		if ct.Active() {
-			v.ContentTaint, v.contentTaintCleared = proto.MergeContentTaint(v.ContentTaint, ct), false
-		} else if clear {
-			v.ContentTaint, v.contentTaintCleared = nil, true
+	s.persistMu.Lock()
+	defer s.persistMu.Unlock()
+	s.mu.Lock()
+	v, ok := s.Sessions[id]
+	if !ok {
+		s.pendingTaint.Record(id, ct, clear)
+		s.mu.Unlock()
+		return
+	}
+	s.pendingTaint.Delete(id)
+	if ct.Active() {
+		v.ContentTaint, v.contentTaintCleared = proto.MergeContentTaint(v.ContentTaint, ct), false
+	} else {
+		v.ContentTaint, v.contentTaintCleared = nil, true
+	}
+	s.storeAndUnlock(id, v)
+}
+
+// adoptPending makes s, which nothing uses yet, the newest connection's store, with what the one before still holds for
+// sessions without a record: no hub was sent it. s stays locked until it is filled: the next connection may ask at once.
+func (s *stateFile) adoptPending(newest *atomic.Pointer[stateFile]) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if last := newest.Swap(s); last != nil {
+		last.mu.Lock()
+		defer last.mu.Unlock()
+		recorded := func(id string) bool { _, ok := last.Sessions[id]; return ok }
+		s.pendingTaint, s.pendingBoundary = last.pendingTaint.ForNext(recorded), last.pendingBoundary.ForNext(recorded)
+	}
+}
+
+// acceptedStart is what a runtime's accepted start says of its session; runtime is the one that enforces read-only, if any.
+type acceptedStart struct {
+	launcher, cwd, model, effort, runtime string
+	dispatch, sandbox, remote             bool
+}
+
+// admit tightens v by what an accepted start proves and fills in the launcher and directory v lacks. The accept
+// operations below run while the runtime registry is locked: no connection has the session before its record is limited.
+func (v *sessionState) admit(st acceptedStart) bool {
+	runtime, sandbox := v.EnforceReadonlyRuntime, v.EnforceReadonlyOSSandbox
+	record.MergeReadonlyBinding(&runtime, &sandbox, st.runtime, st.sandbox)
+	return cmp.Or(record.SetIf(&v.EnforceReadonlyRuntime, runtime, true), record.SetIf(&v.EnforceReadonlyOSSandbox, sandbox, true), record.SetIf(&v.DispatchReadonly, true, st.dispatch),
+		record.SetIf(&v.RemoteAgent, true, st.remote), record.SetIf(&v.Launcher, st.launcher, v.Launcher == ""), record.SetIf(&v.Cwd, st.cwd, v.Cwd == ""))
+}
+
+// acceptStart records a runtime's new session: the first transcript it names stays, and engine is for a record made here.
+func (s *stateFile) acceptStart(id string, st acceptedStart, transcript, engine string) {
+	if s.update(id, func(v *sessionState) bool {
+		first := v.LaunchTranscript == ""
+		if first {
+			s.indexStartAlias(id, transcript)
 		}
+		return cmp.Or(v.admit(st), record.SetIf(&v.Model, st.model, st.model != ""), record.SetIf(&v.ModelEffort, st.effort, st.effort != ""), record.SetIf(&v.LaunchTranscript, transcript, first))
+	}) {
+		return
+	}
+	v := sessionState{StartedAt: time.Now().UTC(), Model: st.model, ModelEffort: st.effort, EngineRuntime: engine, LaunchTranscript: transcript}
+	v.admit(st)
+	s.put(id, v)
+}
+
+// acceptRemote marks a branch of a remote agent's session, which is one too.
+func (s *stateFile) acceptRemote(id string) {
+	s.update(id, func(v *sessionState) bool { return record.SetIf(&v.RemoteAgent, true, true) })
+}
+
+// acceptAgyStart records a new Antigravity session. A managed launcher replaces the record's unless a runtime is bound.
+func (s *stateFile) acceptAgyStart(id string, st acceptedStart, mode string, asked, degraded bool, src modelhttp.Source, managed bool) {
+	if s.update(id, func(v *sessionState) bool {
+		changed := v.admit(st)
+		return cmp.Or(changed, record.SetIf(&v.AppMode, mode, mode != ""), record.SetIf(&v.AutoDegraded, degraded, asked),
+			record.SetIf(&v.Launcher, st.launcher, managed && v.EnforceReadonlyRuntime == ""), record.SetIf(&v.ModelSource, src, src.Role != ""))
+	}) {
+		return
+	}
+	v := sessionState{ModelSource: src, Model: st.model, ModelEffort: st.effort, AppMode: mode, AutoDegraded: degraded, StartedAt: time.Now().UTC()}
+	v.admit(st)
+	s.put(id, v)
+}
+
+// acceptAgyResume records what a resumed Antigravity session proved; one that proved nothing gets no record.
+func (s *stateFile) acceptAgyResume(id string, st acceptedStart, src modelhttp.Source) {
+	now := time.Now().UTC()
+	s.updateOrCreate(id, sessionState{ModelSource: src, Launcher: st.launcher, Cwd: st.cwd, StartedAt: now}, func(v *sessionState) bool {
+		return cmp.Or(v.admit(st), record.SetIf(&v.ModelSource, src, src.Role != ""), record.SetIf(&v.StartedAt, now, v.StartedAt.IsZero()))
+	})
+}
+
+// acceptReadonlyAssistant records a read-only assistant's start. An origin the record knows stays.
+func (s *stateFile) acceptReadonlyAssistant(id string, st acceptedStart, main bool, origin string, originKnown bool) {
+	now := time.Now().UTC()
+	s.updateOrCreate(id, sessionState{Origin: origin}, func(v *sessionState) bool {
+		learned := originKnown && !v.OriginKnown
+		return cmp.Or(v.admit(st), record.SetIf(&v.RuntimeAssistant, true, true), record.SetIf(&v.IsMain, main, true), record.SetIf(&v.Origin, origin, learned),
+			record.SetIf(&v.OriginKnown, true, learned), record.SetIf(&v.StartedAt, now, v.StartedAt.IsZero()))
 	})
 }
 

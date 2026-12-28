@@ -4,5 +4,5 @@
 #   record_puts: whole-record stateFile.put calls
 # The stateFile implementation itself is excluded. node_coupling_guards_test.go has the exact rules and the cases the
 # scan does not see. Replace a closure or a whole-record put with a named stateFile operation, then lower the count.
-record_closures 88
-record_puts 25
+record_closures 83
+record_puts 23
