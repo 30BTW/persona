@@ -116,6 +116,7 @@ func Reconcile(spec MetricSpec, series MetricSeries, observations []Observation)
 			appendBreakpoint(&result.Breakpoints, Breakpoint{
 				FromObsID: prev.ID, ToObsID: obs.ID, Reason: BreakpointUntrustedObservation,
 			})
+			pendingGap = false
 		}
 		if obs.MissingBefore || (series.ExpectedCadence > 0 && sampleGap) {
 			appendBreakpoint(&result.Breakpoints, Breakpoint{
