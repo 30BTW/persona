@@ -179,7 +179,7 @@ export function draftPlaceholder(text: string): string | undefined {
 }
 
 /** Returns the route's delivery marker, or undefined when the route was unavailable or retired. */
-export async function sendRoutedAnswer(conversation: string, text: string, decision: { todoId: string; askedAt: string; manager?: string; verification?: boolean } | undefined,
+export async function sendRoutedAnswer(conversation: string, text: string, decision: { todoId: string; askedAt: string; manager?: string; verification?: boolean; signal?: AbortSignal } | undefined,
   route: string | { todoId: string; askedAt: string }, owner: string, token: string): Promise<string | undefined> {
   if (owner !== credentialOwner()) return undefined;
   const todoId = routeTodoId(route)!;
@@ -188,6 +188,8 @@ export async function sendRoutedAnswer(conversation: string, text: string, decis
     method: "POST",
     json: { todo_id: todoId, text, ...(askedAt ? { asked_at: askedAt } : {}), ...(decision?.verification ? { verification: true } : {}) },
     headers: stampedHeaders(decision?.manager),
+    signal: decision?.signal,
+    timeout: decision?.verification !== undefined ? 20_000 : undefined,
     token,
     tokenOwner: owner,
     isAuthContextCurrent: () => owner === credentialOwner(),

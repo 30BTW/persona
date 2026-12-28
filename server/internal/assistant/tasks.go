@@ -1742,42 +1742,14 @@ func (s *Service) taskRoutes() {
 			writeTypedNothing(w, http.StatusForbidden, "", errors.New("read-only role cannot send"))
 			return
 		}
-		var in struct {
-			TodoID       string `json:"todo_id"`
-			Text         string `json:"text"`
-			AskedAt      string `json:"asked_at"`
-			Verification bool   `json:"verification"`
-		}
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
-			writeTypedNothing(w, http.StatusBadRequest, "", err)
-			return
-		}
-		if strings.TrimSpace(in.Text) == "" || in.TodoID == "" {
-			writeTypedNothing(w, http.StatusBadRequest, "", errors.New("todo_id and text are required"))
-			return
-		}
-		var it FeedItem
-		var answered assistantwire.TodoAskAnswered // a decision's answer recorded, not yet with its Agent: pending (#25289)
-		var err error
-		if in.Verification {
-			it, err = s.routeVerificationFeedback(withOwnerDecisionAnswer(r.Context()), r.PathValue("id"), in.TodoID, in.AskedAt, in.Text)
-		} else if in.AskedAt != "" {
-			it, answered, err = s.routeDecisionAnswer(r.Context(), r.PathValue("id"), in.TodoID, in.AskedAt, in.Text)
-		} else {
-			it, err = s.routeToTask(r.Context(), r.PathValue("id"), in.TodoID, in.Text)
-		}
-		if err != nil { // 409 with delivered: send_in_doubt for words that may be with the Agent (todo_write_outcome.go)
-			keys := routeInDoubtKeys
-			if in.AskedAt != "" { // words that answer a decision, which may still show when they could not be recorded
-				keys = answerInDoubtKeys
-			}
-			writeRouteError(w, err, keys)
-			return
-		} else if answered.Delivered == "pending" {
-			apierr.WriteJSON(w, map[string]any{"item": it, "delivered": "pending", "delivery_ref": answered.DeliveryRef})
-			return
-		}
-		apierr.WriteJSON(w, map[string]any{"item": it})
+		taskapp.RouteConversation(w, r, s.startEventWrite, s.routeVerificationFeedback, s.routeDecisionAnswer, s.routeToTask,
+			writeTypedNothing, func(err error, answer bool) {
+				keys := routeInDoubtKeys
+				if answer {
+					keys = answerInDoubtKeys
+				}
+				writeRouteError(w, err, keys)
+			})
 	})
 }
 
