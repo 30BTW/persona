@@ -5,7 +5,9 @@
 package phonefallback
 
 import (
+	"bytes"
 	"encoding/json"
+	"io"
 	"slices"
 	"strings"
 	"time"
@@ -249,9 +251,14 @@ func TimeoutToolResult(name string, args json.RawMessage, confirmed bool) proto.
 
 // PhoneMediaActs reports whether a phone media call changes playback state rather than only reading status.
 func PhoneMediaActs(name string, args json.RawMessage) bool {
-	var in struct{ Action string }
-	_ = json.Unmarshal(args, &in)
-	return name == "phone_media_play" || name == "phone_media_control" && in.Action != "status"
+	if name == "phone_media_play" {
+		return true
+	}
+	if name != "phone_media_control" {
+		return false
+	}
+	action, present, ok := strictObjectStringField(args, "action", false)
+	return !ok || !present || action != "status"
 }
 
 // ConfirmedTools are the phone tools that wait for owner confirmation on the phone before completing.
@@ -297,7 +304,6 @@ const NotConnectedMessage = "The user's iPhone is not connected and did not wake
 
 // AutonomousEligible is the hub's independent secondary check for autonomous phone writes.
 func AutonomousEligible(name string, args json.RawMessage, confirmedTools map[string]bool) bool {
-	read := func(in any) bool { return len(args) == 0 || json.Unmarshal(args, in) == nil }
 	switch name {
 	case "phone_health_request_access",
 		"phone_photos_favorite",
@@ -308,15 +314,70 @@ func AutonomousEligible(name string, args json.RawMessage, confirmedTools map[st
 		"phone_photos_review_create":
 		return false
 	case "phone_clipboard_set":
-		var in struct{ File string }
-		return read(&in) && strings.TrimSpace(in.File) == ""
+		file, _, ok := strictObjectStringField(args, "file", true)
+		return ok && strings.TrimSpace(file) == ""
 	case "phone_home_control":
-		var in struct{ Control string }
+		control, _, ok := strictObjectStringField(args, "control", false)
 		guarded := []string{"lock", "door", "garage_door", "security_system"}
-		return read(&in) && !slices.Contains(guarded, strings.ToLower(strings.TrimSpace(in.Control)))
+		return ok && !slices.Contains(guarded, strings.ToLower(strings.TrimSpace(control)))
 	}
 	if strings.HasPrefix(name, "phone_photos_") {
 		return false
 	}
 	return confirmedTools[name]
+}
+
+// strictObjectStringField parses args as a single top-level JSON object and extracts field.
+// It fails closed (ok=false) on non-object or malformed payloads, trailing tokens, non-canonical
+// key casing, duplicate or case-colliding keys matching field, or non-string field values (except
+// JSON null when allowNull is true).
+func strictObjectStringField(args json.RawMessage, field string, allowNull bool) (val string, present bool, ok bool) {
+	if len(args) == 0 {
+		return "", false, true
+	}
+	dec := json.NewDecoder(bytes.NewReader(args))
+	tok, err := dec.Token()
+	if err != nil || tok != json.Delim('{') {
+		return "", false, false
+	}
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return "", false, false
+		}
+		key, isStr := keyTok.(string)
+		if !isStr {
+			return "", false, false
+		}
+		var rawVal json.RawMessage
+		if err := dec.Decode(&rawVal); err != nil {
+			return "", false, false
+		}
+		if strings.EqualFold(key, field) {
+			if key != field || present {
+				return "", false, false
+			}
+			present = true
+			if bytes.Equal(bytes.TrimSpace(rawVal), []byte("null")) {
+				if !allowNull {
+					return "", false, false
+				}
+				val = ""
+				continue
+			}
+			var s string
+			if err := json.Unmarshal(rawVal, &s); err != nil {
+				return "", false, false
+			}
+			val = s
+		}
+	}
+	endTok, err := dec.Token()
+	if err != nil || endTok != json.Delim('}') {
+		return "", false, false
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return "", false, false
+	}
+	return val, present, true
 }
