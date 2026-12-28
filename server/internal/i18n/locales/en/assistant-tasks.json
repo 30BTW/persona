@@ -124,6 +124,7 @@
   "user_stopped": "Stopped in the agent",
   "check_agy_unlinked": "The agy terminal pane isn't linked to its conversation.",
   "check_no_reply": "Couldn’t read the agent’s reply",
+  "delivery_verifier_missing": "No delivery verifier is set up for this repository.",
   "check_side_turn": "The last reply didn’t report on this task",
   "done": "Done",
   "route_no_task": "This chat doesn’t have that task",

@@ -124,6 +124,7 @@
   "user_stopped": "エージェントで停止しました",
   "check_agy_unlinked": "agy の端末と会話が紐付いていません。",
   "check_no_reply": "エージェントの返信を読めませんでした",
+  "delivery_verifier_missing": "このリポジトリには納品の検証ツールが設定されていません。",
   "check_side_turn": "最後の返信はこのタスクの報告ではありません",
   "done": "完了しました",
   "route_no_task": "このチャットにはそのタスクがありません",

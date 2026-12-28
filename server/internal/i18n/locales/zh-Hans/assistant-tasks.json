@@ -124,6 +124,7 @@
   "user_stopped": "已在 Agent 里停止",
   "check_agy_unlinked": "agy 终端尚未关联到对应的会话。",
   "check_no_reply": "没读到 Agent 的回复",
+  "delivery_verifier_missing": "此仓库尚未配置交付验证器。",
   "check_side_turn": "最后的回复没交代这个任务",
   "done": "完成了",
   "route_no_task": "这段对话里没有这个任务",
