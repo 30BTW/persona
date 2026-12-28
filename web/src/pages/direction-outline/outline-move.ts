@@ -56,25 +56,49 @@ export function locateOutlineNode(sections: readonly OutlineSection[], id: strin
 
 const kindAt = (node: OutlineNode, parent: string): OutlineKind => (isOutlineLeaf(node) ? node.kind : parent ? "subgroup" : "group");
 
+const DAY_KEYS = new Set(["today", "yesterday", "earlier"]);
+
+function isNonDecreasing(nodes: readonly OutlineNode[]): boolean {
+  for (let i = 1; i < nodes.length; i++) {
+    if (nodes[i]!.sortOrder < nodes[i - 1]!.sortOrder) return false;
+  }
+  return true;
+}
+
 /** Sort orders for siblings (the moved one among them, at its new place) that keep every other sibling where it is
- *  when there is room, and otherwise renumber them OUTLINE_SORT_STEP apart. */
+ *  when the sibling list is already monotonic with room at `at`, and otherwise renumber them OUTLINE_SORT_STEP apart. */
 function orders(siblings: readonly OutlineNode[], moved: OutlineNode, at: number): Map<string, number> {
   const out = new Map<string, number>();
   const prev = siblings[at - 1]?.sortOrder;
   const next = siblings[at]?.sortOrder;
+  const monotonic = isNonDecreasing(siblings);
   if (prev === undefined && next === undefined) out.set(moved.id, moved.sortOrder);
-  else if (prev === undefined) out.set(moved.id, next! - OUTLINE_SORT_STEP);
-  else if (next === undefined) out.set(moved.id, prev + OUTLINE_SORT_STEP);
-  else if (next - prev > 1) out.set(moved.id, prev + Math.floor((next - prev) / 2));
+  else if (monotonic && prev === undefined) out.set(moved.id, next! - OUTLINE_SORT_STEP);
+  else if (monotonic && next === undefined) out.set(moved.id, prev + OUTLINE_SORT_STEP);
+  else if (monotonic && next! - prev! > 1) out.set(moved.id, prev! + Math.floor((next! - prev!) / 2));
   else {
     const line = [...siblings.slice(0, at), moved, ...siblings.slice(at)];
-    const base = siblings[0]!.sortOrder;
+    const base = siblings.reduce((m, n) => Math.min(m, n.sortOrder), siblings[0]!.sortOrder);
     line.forEach((n, i) => {
       const order = base + i * OUTLINE_SORT_STEP;
       if (n.id === moved.id || n.sortOrder !== order) out.set(n.id, order);
     });
   }
   return out;
+}
+
+function maxTargetChildOrder(sections: readonly OutlineSection[], target: string): number {
+  let found = false;
+  let max = -Infinity;
+  for (let i = 0; i < sections.length; i++) {
+    const hit = locateOutlineNode(sections, target, i);
+    if (!hit) continue;
+    for (const child of hit.node.children) {
+      found = true;
+      if (child.sortOrder > max) max = child.sortOrder;
+    }
+  }
+  return found ? max : -OUTLINE_SORT_STEP;
 }
 
 const mapNodes = (nodes: readonly OutlineNode[], f: (n: OutlineNode) => OutlineNode): OutlineNode[] =>
@@ -164,10 +188,18 @@ export function withOutlineGroup(sections: readonly OutlineSection[], drag: stri
   return sections.map((s, i) => (i === at ? { ...s, nodes: [...s.nodes, { ...group, children: [] }] } : s));
 }
 
-/** Draws a new empty group at the end of its direction's section (or the first section, the one-direction feed). */
+/** Draws a new empty group at the end of its direction's section (or the first day section for a daily feed, or a new
+ *  section when the outline is empty or has no section for that direction yet). */
 export function addOutlineGroup(sections: readonly OutlineSection[], group: OutlineNode): OutlineSection[] {
-  const at = Math.max(0, sections.findIndex((s) => s.key === group.directionId));
-  return sections.map((s, i) => (i === at ? { ...s, nodes: [...s.nodes, { ...group, children: [] }] } : s));
+  const draft: OutlineNode = { ...group, children: [] };
+  const exact = sections.findIndex((s) => s.key === group.directionId);
+  if (exact >= 0) {
+    return sections.map((s, i) => (i === exact ? { ...s, nodes: [...s.nodes, draft] } : s));
+  }
+  if (sections.length > 0 && DAY_KEYS.has(sections[0]!.key)) {
+    return sections.map((s, i) => (i === 0 ? { ...s, nodes: [...s.nodes, draft] } : s));
+  }
+  return [...sections, { key: group.directionId, label: "", nodes: [draft] }];
 }
 
 /** The groups and subgroups source can be merged into: the others of its direction in its section, not inside it. */
@@ -188,8 +220,7 @@ export function outlineMergeTargets(sections: readonly OutlineSection[], source:
 export function planOutlineMerge(sections: readonly OutlineSection[], source: string, target: string): OutlineMovePlan | null {
   if (!outlineMergeTargets(sections, source).some((n) => n.id === target)) return null;
   const from = locateOutlineNode(sections, source)!;
-  const to = locateOutlineNode(sections, target)!;
-  const last = to.node.children.reduce((m, n) => Math.max(m, n.sortOrder), to.node.children.length ? -Infinity : -OUTLINE_SORT_STEP);
+  const last = maxTargetChildOrder(sections, target);
   const moved = from.node.children.map((n, i): OutlineNode => ({ ...n, parentId: target, kind: kindAt(n, target), sortOrder: last + (i + 1) * OUTLINE_SORT_STEP, userLocked: true }));
   const steps = moved.map((n, i): OutlineEditStep => {
     const edit: OutlineNodeEdit = { parentId: target, sortOrder: n.sortOrder };
@@ -207,8 +238,7 @@ export function planOutlineMergeRest(plan: OutlineMovePlan, cleared: readonly Ou
   const from = locateOutlineNode(cleared, source);
   if (!from) return [];
   const moved = new Set(plan.steps.map((s) => s.id));
-  const to = locateOutlineNode(plan.sections, target);
-  let last = to?.node.children.reduce((m, n) => Math.max(m, n.sortOrder), -OUTLINE_SORT_STEP) ?? -OUTLINE_SORT_STEP;
+  let last = maxTargetChildOrder(plan.sections, target);
   for (const s of plan.steps) if (s.edit.sortOrder !== undefined) last = Math.max(last, s.edit.sortOrder);
   return from.node.children.filter((n) => !moved.has(n.id)).map((n): OutlineEditStep => {
     last += OUTLINE_SORT_STEP;
