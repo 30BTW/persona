@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/agentexec/agy"
 	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/testkit"
@@ -276,7 +277,7 @@ func TestFixedAgyArgsRemoteProject(t *testing.T) {
 		{[]string{"--remote-agent", "--new-project"}, false},
 		{[]string{"--remote-control"}, false},
 	} {
-		if got := fixedAgyArgs(tc.args, true); got != tc.ok {
+		if got := agy.FixedArgs(tc.args, true); got != tc.ok {
 			t.Errorf("fixedAgyArgs(%q) = %v, want %v", tc.args, got, tc.ok)
 		}
 	}

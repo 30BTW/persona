@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/testkit/fakeexe"
 )
@@ -274,7 +275,7 @@ func TestScriptProbeExpandsAndBranches(t *testing.T) {
 	if err != nil || !slices.Equal(p.Args, []string{"--settings", "$HOME/s.json"}) || p.Env["ANTHROPIC_BASE_URL"] != "https://gw.example.com" {
 		t.Fatalf("probe %+v (%v)", p, err)
 	}
-	if _, err := n.launcherProbe(context.Background(), "claude-if"); !errors.Is(err, errProbeUnseen) {
+	if _, err := n.launcherProbe(context.Background(), "claude-if"); !errors.Is(err, usagequota.ErrProbeUnseen) {
 		t.Fatalf("a branch: %v", err)
 	}
 	if _, err := n.launcherModelCheck(context.Background(), "claude-if", "glm-5"); err == nil || !strings.Contains(err.Error(), "probe did not answer") {

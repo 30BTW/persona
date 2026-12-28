@@ -2,13 +2,12 @@ package netdiag
 
 import (
 	"cmp"
+	"github.com/nwverse/persona/server/internal/netproxy"
 	"net"
 	"net/netip"
 	"net/url"
 	"slices"
-	"strconv"
 	"strings"
-	"unicode"
 )
 
 // System-proxy and login-shell-proxy discovery, validation and environment merging. The OS/shell IO that
@@ -17,8 +16,6 @@ import (
 // the node command layer.
 
 const (
-	// LoopbackNoProxy keeps companion <-> agy acp loopback RPC/HTTP and local gate proxies off any system proxy.
-	LoopbackNoProxy = "localhost,127.0.0.1,::1"
 	ShellProxyBegin = "\x01persona-shell-proxy-begin\x01"
 	ShellProxyEnd   = "\x01persona-shell-proxy-end\x01"
 	// ShellProxyMaxOutput bounds stdout retained from the login-shell probe so noisy rc loops cannot balloon memory.
@@ -57,14 +54,14 @@ func ApplySystemProxyEnv(base []string, p SystemProxy) []string {
 		env = SetEnvVar(env, "ALL_PROXY", p.SOCKS)
 		env = SetEnvVar(env, "all_proxy", p.SOCKS)
 	}
-	noProxy := MergeNoProxy(LastEnvValue(env, "NO_PROXY"), LastEnvValue(env, "no_proxy"))
-	noProxy = MergeNoProxy(noProxy, LoopbackNoProxy)
+	noProxy := netproxy.MergeNoProxy(LastEnvValue(env, "NO_PROXY"), LastEnvValue(env, "no_proxy"))
+	noProxy = netproxy.MergeNoProxy(noProxy, netproxy.LoopbackNoProxy)
 	if len(p.Exceptions) > 0 {
-		noProxy = MergeNoProxy(noProxy, strings.Join(p.Exceptions, ","))
+		noProxy = netproxy.MergeNoProxy(noProxy, strings.Join(p.Exceptions, ","))
 	}
 	if p.ExcludeSimpleHostnames {
 		if host := SimpleGatewayHost(LastEnvValue(env, "GOOGLE_GEMINI_BASE_URL")); host != "" {
-			noProxy = MergeNoProxy(noProxy, host)
+			noProxy = netproxy.MergeNoProxy(noProxy, host)
 		}
 	}
 	env = SetEnvVar(env, "NO_PROXY", noProxy)
@@ -116,22 +113,6 @@ func SetEnvVar(env []string, key, value string) []string {
 	return out
 }
 
-// MergeNoProxy is two bypass lists as one, each host once (the first's order first); "*" in either is all of them.
-func MergeNoProxy(a, b string) string {
-	var out []string
-	seen := map[string]bool{}
-	for _, h := range strings.FieldsFunc(a+","+b, func(r rune) bool { return r == ',' || unicode.IsSpace(r) }) {
-		if h == "*" {
-			return "*"
-		}
-		if k := strings.ToLower(h); !seen[k] {
-			seen[k] = true
-			out = append(out, h)
-		}
-	}
-	return strings.Join(out, ",")
-}
-
 // SimpleGatewayHost extracts a validated single-label hostname (no dots, not an IP) from a configured gateway URL,
 // used when macOS `ExcludeSimpleHostnames` is enabled so local single-label gateways stay direct.
 func SimpleGatewayHost(rawURL string) string {
@@ -144,7 +125,7 @@ func SimpleGatewayHost(rawURL string) string {
 		return ""
 	}
 	host := u.Hostname()
-	if host == "" || strings.ContainsAny(host, ".:") || !IsValidHostname(host) {
+	if host == "" || strings.ContainsAny(host, ".:") || !netproxy.IsValidHostname(host) {
 		return ""
 	}
 	return host
@@ -204,7 +185,7 @@ func ParseScutilProxy(out string) SystemProxy {
 			}
 			continue
 		}
-		if depth == 2 && inExceptions && IsASCIIUint(key) && val != "" {
+		if depth == 2 && inExceptions && netproxy.IsASCIIUint(key) && val != "" {
 			rawExceptions = append(rawExceptions, val)
 		}
 	}
@@ -246,8 +227,8 @@ func ParseScutilProxy(out string) SystemProxy {
 // Returns "" on any invalid host, invalid port, or control/URL-breaking character.
 func FormatProxyURL(scheme, rawHost, rawPort string) string {
 	host := strings.Trim(rawHost, " \t")
-	portStr, ok := ParseValidPort(strings.Trim(rawPort, " \t"))
-	if !ok || host == "" || HasUnsafeASCII(host) {
+	portStr, ok := netproxy.ParseValidPort(strings.Trim(rawPort, " \t"))
+	if !ok || host == "" || netproxy.HasUnsafeASCII(host) {
 		return ""
 	}
 	bracketed := strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]")
@@ -263,7 +244,7 @@ func FormatProxyURL(scheme, rawHost, rawPort string) string {
 			return ""
 		}
 		if addr.Is6() && addr.Zone() != "" {
-			if !IsValidIPv6Zone(addr.Zone()) {
+			if !netproxy.IsValidIPv6Zone(addr.Zone()) {
 				return ""
 			}
 			formattedHost = addr.WithZone("").String() + "%25" + addr.Zone()
@@ -271,7 +252,7 @@ func FormatProxyURL(scheme, rawHost, rawPort string) string {
 			formattedHost = addr.String()
 		}
 	} else {
-		if bracketed || !IsValidHostname(host) {
+		if bracketed || !netproxy.IsValidHostname(host) {
 			return ""
 		}
 		formattedHost = host
@@ -289,233 +270,13 @@ func FormatProxyURL(scheme, rawHost, rawPort string) string {
 // subdomains), and malformed entries. Only wildcard suffixes (`*.domain` / `.domain`), `*`, IP literals/CIDRs, and
 // `localhost` are exported.
 func NormalizeNoProxyException(raw string) string {
-	return NormalizeNoProxyToken(raw, false)
+	return netproxy.NormalizeNoProxyToken(raw, false)
 }
 
-// NormalizeNoProxyToken validates and normalizes one `NO_PROXY` token using a strict allowlist of `*`, IP literals,
+// netproxy.NormalizeNoProxyToken validates and normalizes one `NO_PROXY` token using a strict allowlist of `*`, IP literals,
 // CIDRs (including macOS shorthand IPv4 CIDRs), optional `:port`, wildcard suffixes (`*.domain` -> `.domain`),
-// `localhost`, and—when allowBareHost is true—bare hostnames/domains (as written in shell `NO_PROXY`).
-func NormalizeNoProxyToken(raw string, allowBareHost bool) string {
-	s := strings.Trim(raw, " \t")
-	if s == "" || strings.EqualFold(s, "<local>") {
-		return ""
-	}
-	if s == "*" {
-		return "*"
-	}
-	if HasUnsafeASCII(s) || strings.ContainsAny(s, ",;'\"\\<>@?=#") {
-		return ""
-	}
-	if strings.Contains(s, "/") {
-		if _, err := netip.ParsePrefix(s); err == nil {
-			return s
-		}
-		if expanded, ok := ExpandShorthandIPv4CIDR(s); ok {
-			return expanded
-		}
-		return ""
-	}
-	if strings.HasPrefix(s, "*.") {
-		s = s[1:]
-	}
-	if strings.Contains(s, "*") {
-		return ""
-	}
-	validHost := func(h string) bool {
-		if allowBareHost {
-			return IsValidShellNoProxyHost(h)
-		}
-		return IsValidNoProxySuffixOrLocalhost(h)
-	}
-	if strings.HasPrefix(s, "[") {
-		if strings.HasSuffix(s, "]") {
-			inner := s[1 : len(s)-1]
-			if addr, err := netip.ParseAddr(inner); err == nil && addr.Is6() && addr.Zone() == "" {
-				return addr.String()
-			}
-			return ""
-		}
-		host, port, err := net.SplitHostPort(s)
-		if err != nil {
-			return ""
-		}
-		portStr, ok := ParseValidPort(port)
-		if !ok {
-			return ""
-		}
-		if addr, err := netip.ParseAddr(host); err == nil && addr.Is6() && addr.Zone() == "" {
-			return net.JoinHostPort(addr.String(), portStr)
-		}
-		return ""
-	}
-	if addr, err := netip.ParseAddr(s); err == nil {
-		if addr.Zone() != "" {
-			return ""
-		}
-		return addr.String()
-	}
-	if strings.Contains(s, ":") {
-		host, port, err := net.SplitHostPort(s)
-		if err != nil {
-			return ""
-		}
-		portStr, ok := ParseValidPort(port)
-		if !ok {
-			return ""
-		}
-		if addr, err := netip.ParseAddr(host); err == nil && addr.Is4() {
-			return net.JoinHostPort(addr.String(), portStr)
-		}
-		if validHost(host) {
-			return host + ":" + portStr
-		}
-		return ""
-	}
-	if validHost(s) {
-		return s
-	}
-	return ""
-}
-
-// IsValidShellNoProxyHost accepts RFC 1123 hostnames and leading-dot domain suffixes (`.domain`).
-func IsValidShellNoProxyHost(s string) bool {
-	if s == "" || s == "." {
-		return false
-	}
-	if strings.HasPrefix(s, ".") {
-		return IsValidHostname(s[1:])
-	}
-	return IsValidHostname(s)
-}
-
-// ExpandShorthandIPv4CIDR converts macOS shorthand IPv4 CIDRs such as `192.0.2/24` into `192.0.2.0/24`.
-func ExpandShorthandIPv4CIDR(raw string) (string, bool) {
-	host, maskStr, ok := strings.Cut(raw, "/")
-	if !ok || host == "" || !IsASCIIUint(maskStr) {
-		return "", false
-	}
-	mask, err := strconv.Atoi(maskStr)
-	if err != nil || mask < 0 || mask > 32 {
-		return "", false
-	}
-	parts := strings.Split(host, ".")
-	if len(parts) < 1 || len(parts) > 3 {
-		return "", false
-	}
-	octets := make([]string, 0, 4)
-	for _, part := range parts {
-		if !IsASCIIUint(part) || (len(part) > 1 && part[0] == '0') {
-			return "", false
-		}
-		n, err := strconv.Atoi(part)
-		if err != nil || n < 0 || n > 255 {
-			return "", false
-		}
-		octets = append(octets, strconv.Itoa(n))
-	}
-	for len(octets) < 4 {
-		octets = append(octets, "0")
-	}
-	candidate := strings.Join(octets, ".") + "/" + strconv.Itoa(mask)
-	if _, err := netip.ParsePrefix(candidate); err != nil {
-		return "", false
-	}
-	return candidate, true
-}
-
-// IsValidNoProxySuffixOrLocalhost accepts only explicit wildcard domain suffixes (`.domain`, converted from `*.domain`)
+// netproxy.IsValidNoProxySuffixOrLocalhost accepts only explicit wildcard domain suffixes (`.domain`, converted from `*.domain`)
 // and `localhost`; bare domains like `example.org` are rejected so Go's `NO_PROXY` does not widen exact macOS host
-// exemptions into wildcard subdomain exemptions.
-func IsValidNoProxySuffixOrLocalhost(s string) bool {
-	if strings.EqualFold(s, "localhost") {
-		return true
-	}
-	if !strings.HasPrefix(s, ".") || s == "." {
-		return false
-	}
-	return IsValidHostname(s[1:])
-}
-
-// IsValidHostname validates an RFC 1123-ish hostname, rejecting numeric-only TLDs and bogus dotted-quad IPs.
-func IsValidHostname(host string) bool {
-	h := strings.TrimSuffix(host, ".")
-	if h == "" || len(h) > 253 {
-		return false
-	}
-	labels := strings.Split(h, ".")
-	for _, label := range labels {
-		if len(label) == 0 || len(label) > 63 {
-			return false
-		}
-		if !IsASCIIAlnum(label[0]) || !IsASCIIAlnum(label[len(label)-1]) {
-			return false
-		}
-		for i := 0; i < len(label); i++ {
-			b := label[i]
-			if !IsASCIIAlnum(b) && b != '-' {
-				return false
-			}
-		}
-	}
-	// Reject numeric-only TLDs / bogus dotted-quad IPs (valid IPv4 literals are handled via netip.ParseAddr).
-	return !IsASCIIUint(labels[len(labels)-1])
-}
-
-// IsValidIPv6Zone validates an IPv6 zone identifier.
-func IsValidIPv6Zone(zone string) bool {
-	if zone == "" {
-		return false
-	}
-	for i := 0; i < len(zone); i++ {
-		b := zone[i]
-		if !IsASCIIAlnum(b) && b != '.' && b != '-' && b != '_' {
-			return false
-		}
-	}
-	return true
-}
-
-// ParseValidPort validates and canonicalizes a TCP port number (1..65535, no leading zero).
-func ParseValidPort(s string) (string, bool) {
-	if !IsASCIIUint(s) || (len(s) > 1 && s[0] == '0') {
-		return "", false
-	}
-	n, err := strconv.Atoi(s)
-	if err != nil || n < 1 || n > 65535 {
-		return "", false
-	}
-	return strconv.Itoa(n), true
-}
-
-// IsASCIIUint reports whether s is a non-empty run of ASCII digits.
-func IsASCIIUint(s string) bool {
-	if s == "" {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		if s[i] < '0' || s[i] > '9' {
-			return false
-		}
-	}
-	return true
-}
-
-// IsASCIIAlnum reports whether b is an ASCII letter or digit.
-func IsASCIIAlnum(b byte) bool {
-	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
-}
-
-// HasUnsafeASCII reports whether s contains any control character, whitespace, or non-ASCII byte.
-func HasUnsafeASCII(s string) bool {
-	for i := 0; i < len(s); i++ {
-		b := s[i]
-		if b <= 0x20 || b >= 0x7f {
-			return true
-		}
-	}
-	return false
-}
-
 // ShellProxy holds validated proxy URLs and NO_PROXY lists exported by the user's login shell. The paired fields keep
 // the upper- and lower-case spellings distinct until ApplyShellProxyEnv merges them.
 type ShellProxy struct {
@@ -538,14 +299,14 @@ func (p ShellProxy) HasProxy() bool {
 
 func (p ShellProxy) sanitized() ShellProxy {
 	return ShellProxy{
-		HTTPProxy:       ValidateShellProxyURL(p.HTTPProxy),
-		HTTPProxyLower:  ValidateShellProxyURL(p.HTTPProxyLower),
-		HTTPSProxy:      ValidateShellProxyURL(p.HTTPSProxy),
-		HTTPSProxyLower: ValidateShellProxyURL(p.HTTPSProxyLower),
-		ALLProxy:        ValidateShellProxyURL(p.ALLProxy),
-		ALLProxyLower:   ValidateShellProxyURL(p.ALLProxyLower),
-		NoProxy:         SanitizeShellNoProxy(p.NoProxy),
-		NoProxyLower:    SanitizeShellNoProxy(p.NoProxyLower),
+		HTTPProxy:       netproxy.ValidateShellProxyURL(p.HTTPProxy),
+		HTTPProxyLower:  netproxy.ValidateShellProxyURL(p.HTTPProxyLower),
+		HTTPSProxy:      netproxy.ValidateShellProxyURL(p.HTTPSProxy),
+		HTTPSProxyLower: netproxy.ValidateShellProxyURL(p.HTTPSProxyLower),
+		ALLProxy:        netproxy.ValidateShellProxyURL(p.ALLProxy),
+		ALLProxyLower:   netproxy.ValidateShellProxyURL(p.ALLProxyLower),
+		NoProxy:         netproxy.SanitizeShellNoProxy(p.NoProxy),
+		NoProxyLower:    netproxy.SanitizeShellNoProxy(p.NoProxyLower),
 	}
 }
 
@@ -569,10 +330,10 @@ func ApplyShellProxyEnv(base []string, p ShellProxy) []string {
 		env = SetEnvVar(env, "ALL_PROXY", upper)
 		env = SetEnvVar(env, "all_proxy", lower)
 	}
-	noProxy := MergeNoProxy(LastEnvValue(env, "NO_PROXY"), LastEnvValue(env, "no_proxy"))
-	noProxy = MergeNoProxy(noProxy, LoopbackNoProxy)
-	if shellNoProxy := MergeNoProxy(p.NoProxy, p.NoProxyLower); shellNoProxy != "" {
-		noProxy = MergeNoProxy(noProxy, shellNoProxy)
+	noProxy := netproxy.MergeNoProxy(LastEnvValue(env, "NO_PROXY"), LastEnvValue(env, "no_proxy"))
+	noProxy = netproxy.MergeNoProxy(noProxy, netproxy.LoopbackNoProxy)
+	if shellNoProxy := netproxy.MergeNoProxy(p.NoProxy, p.NoProxyLower); shellNoProxy != "" {
+		noProxy = netproxy.MergeNoProxy(noProxy, shellNoProxy)
 	}
 	env = SetEnvVar(env, "NO_PROXY", noProxy)
 	env = SetEnvVar(env, "no_proxy", noProxy)
@@ -658,98 +419,26 @@ func ParseShellProxyOutput(out string) ShellProxy {
 		}
 		switch k {
 		case "HTTP_PROXY":
-			p.HTTPProxy = ValidateShellProxyURL(v)
+			p.HTTPProxy = netproxy.ValidateShellProxyURL(v)
 		case "http_proxy":
-			p.HTTPProxyLower = ValidateShellProxyURL(v)
+			p.HTTPProxyLower = netproxy.ValidateShellProxyURL(v)
 		case "HTTPS_PROXY":
-			p.HTTPSProxy = ValidateShellProxyURL(v)
+			p.HTTPSProxy = netproxy.ValidateShellProxyURL(v)
 		case "https_proxy":
-			p.HTTPSProxyLower = ValidateShellProxyURL(v)
+			p.HTTPSProxyLower = netproxy.ValidateShellProxyURL(v)
 		case "ALL_PROXY":
-			p.ALLProxy = ValidateShellProxyURL(v)
+			p.ALLProxy = netproxy.ValidateShellProxyURL(v)
 		case "all_proxy":
-			p.ALLProxyLower = ValidateShellProxyURL(v)
+			p.ALLProxyLower = netproxy.ValidateShellProxyURL(v)
 		case "NO_PROXY":
-			p.NoProxy = SanitizeShellNoProxy(v)
+			p.NoProxy = netproxy.SanitizeShellNoProxy(v)
 		case "no_proxy":
-			p.NoProxyLower = SanitizeShellNoProxy(v)
+			p.NoProxyLower = netproxy.SanitizeShellNoProxy(v)
 		}
 	}
 	return p
 }
 
-// ValidateShellProxyURL validates a proxy URL (or bare `host:port`) exported by a shell profile, allowing standard
+// netproxy.ValidateShellProxyURL validates a proxy URL (or bare `host:port`) exported by a shell profile, allowing standard
 // HTTP/HTTPS/SOCKS proxy schemes and optional userinfo while rejecting control/whitespace bytes, unsupported schemes,
-// invalid hosts/ports, paths (other than `/`), queries, and fragments.
-func ValidateShellProxyURL(raw string) string {
-	s := strings.Trim(raw, " \t")
-	if s == "" || HasUnsafeASCII(s) {
-		return ""
-	}
-	parseTarget := s
-	if !strings.Contains(s, "://") {
-		host, port, err := net.SplitHostPort(s)
-		if err != nil || host == "" || strings.Contains(host, "@") {
-			return ""
-		}
-		if _, ok := ParseValidPort(port); !ok {
-			return ""
-		}
-		parseTarget = "http://" + s
-	}
-	u, err := url.Parse(parseTarget)
-	if err != nil || u.Host == "" || strings.HasSuffix(u.Host, ":") {
-		return ""
-	}
-	switch strings.ToLower(u.Scheme) {
-	case "http", "https", "socks", "socks4", "socks4a", "socks5", "socks5h":
-	default:
-		return ""
-	}
-	if (u.Path != "" && u.Path != "/") || u.ForceQuery || u.RawQuery != "" || u.Fragment != "" || strings.Contains(s, "#") {
-		return ""
-	}
-	if port := u.Port(); port != "" {
-		if _, ok := ParseValidPort(port); !ok {
-			return ""
-		}
-	}
-	host := u.Hostname()
-	if host == "" {
-		return ""
-	}
-	bracketed := strings.HasPrefix(u.Host, "[")
-	if addr, err := netip.ParseAddr(host); err == nil {
-		if bracketed && !addr.Is6() {
-			return ""
-		}
-		if addr.Is6() && addr.Zone() != "" && !IsValidIPv6Zone(addr.Zone()) {
-			return ""
-		}
-	} else if bracketed || !IsValidHostname(host) {
-		return ""
-	}
-	return s
-}
-
-// SanitizeShellNoProxy filters a login-shell NO_PROXY / no_proxy list to validated comma-separated host, suffix, IP,
-// CIDR, port, or `*` tokens, dropping empty entries and any shell metacharacters, control characters, or malformed items.
-func SanitizeShellNoProxy(raw string) string {
-	var out []string
-	seen := map[string]bool{}
-	for _, part := range strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' }) {
-		norm := NormalizeNoProxyToken(part, true)
-		if norm == "" {
-			continue
-		}
-		if norm == "*" {
-			return "*"
-		}
-		low := strings.ToLower(norm)
-		if !seen[low] {
-			seen[low] = true
-			out = append(out, norm)
-		}
-	}
-	return strings.Join(out, ",")
-}
+// netproxy.SanitizeShellNoProxy filters a login-shell NO_PROXY / no_proxy list to validated comma-separated host, suffix, IP,

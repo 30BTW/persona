@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
@@ -255,7 +256,7 @@ func (n *Node) checkPinnedClaudeProfile(ctx context.Context, launcher, profile s
 		}
 	} else if launcher != "claude" {
 		p, err := n.launcherProbe(ctx, launcher)
-		if err != nil && !errors.Is(err, errProbeUnseen) {
+		if err != nil && !errors.Is(err, usagequota.ErrProbeUnseen) {
 			return err
 		}
 		if d, set := p.Env["CLAUDE_CONFIG_DIR"]; set && !sameScopePath(proto.ExpandHome(d, n.home), profile) {

@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"mvdan.cc/sh/v3/syntax"
+
+	"github.com/nwverse/persona/server/internal/shellcmd"
 )
 
 // What pnpm's shims (pnpm 8 to 12, @pnpm/cmd-shim) consist of besides the exec lines: the variables they use to find
@@ -88,7 +90,7 @@ func pnpmShimExecs(last *syntax.Stmt) (execs []*syntax.CallExpr, ok bool) {
 
 // pnpmShimScript is the path, from the shim's folder, of the script one of its exec lines runs; "" for any other call.
 func pnpmShimScript(call *syntax.CallExpr) string {
-	if !slices.Contains(pnpmShimNodes, wordRawText(call.Args[1])) || LauncherQuotedParam(call.Args[3]) != "@" {
+	if !slices.Contains(pnpmShimNodes, wordRawText(call.Args[1])) || shellcmd.LauncherQuotedParam(call.Args[3]) != "@" {
 		return ""
 	}
 	script := wordRawText(call.Args[2])

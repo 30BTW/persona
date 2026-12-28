@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/shellcmd"
 )
 
 // Why a start through a Codex wrapper script is refused. The first four rule the script out for every session: Codex
@@ -274,7 +275,7 @@ func handsOnScriptArgs(word *syntax.Word) bool {
 	}
 	whole := *p
 	whole.Slice = nil
-	return launcherParam(&whole)
+	return shellcmd.LauncherParam(&whole)
 }
 
 // oneQuotedWord: whatever word expands to is one argument, as every expansion in it is double-quoted and none is a list.

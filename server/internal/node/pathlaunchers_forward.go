@@ -4,6 +4,7 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 
 	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/shellcmd"
 )
 
 // forwardedClaudeWrapper reads a thin exec wrapper and one helper targeting Claude.
@@ -36,5 +37,5 @@ func forwardedWrapper(path, head, home string) (wrapper, bool) {
 }
 
 func launcherQuotedParam(word *syntax.Word) string {
-	return nodekit.LauncherQuotedParam(word)
+	return shellcmd.LauncherQuotedParam(word)
 }

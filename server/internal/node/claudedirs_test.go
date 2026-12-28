@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
@@ -87,7 +88,7 @@ func TestInferLauncherByConfigDir(t *testing.T) {
 				t.Errorf("%s: config dir = %q (found %t), want %q", wrapper.name, got, ok, wrapper.want)
 			}
 		}
-		alias, _, ok := aliasLauncher([]string{"CLAUDE_CONFIG_DIR=$HOME/.claude-alias", "claude"})
+		alias, _, ok := claude.ParseAlias([]string{"CLAUDE_CONFIG_DIR=$HOME/.claude-alias", "claude"}, home)
 		if want := filepath.Join(home, ".claude-alias"); !ok || alias.ConfigDir != want {
 			t.Errorf("alias: config dir = %q (found %t), want %q", alias.ConfigDir, ok, want)
 		}

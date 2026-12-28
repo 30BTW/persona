@@ -1,6 +1,8 @@
 package netdiag
 
 import (
+	"github.com/nwverse/persona/server/internal/netproxy"
+
 	"slices"
 	"strings"
 	"testing"
@@ -191,8 +193,8 @@ func TestApplySystemProxyEnvMergesNoProxyAndSyncsCase(t *testing.T) {
 				t.Fatalf("unexpected %s=%q in socks-only proxy env", k, m[k])
 			}
 		}
-		if m["NO_PROXY"] != LoopbackNoProxy || m["no_proxy"] != LoopbackNoProxy {
-			t.Fatalf("NO_PROXY=%q no_proxy=%q, want %q", m["NO_PROXY"], m["no_proxy"], LoopbackNoProxy)
+		if m["NO_PROXY"] != netproxy.LoopbackNoProxy || m["no_proxy"] != netproxy.LoopbackNoProxy {
+			t.Fatalf("NO_PROXY=%q no_proxy=%q, want %q", m["NO_PROXY"], m["no_proxy"], netproxy.LoopbackNoProxy)
 		}
 	})
 
@@ -348,8 +350,8 @@ func TestValidateShellProxyURL(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			if got := ValidateShellProxyURL(tc.raw); got != tc.want {
-				t.Fatalf("ValidateShellProxyURL(%q) = %q, want %q", tc.raw, got, tc.want)
+			if got := netproxy.ValidateShellProxyURL(tc.raw); got != tc.want {
+				t.Fatalf("netproxy.ValidateShellProxyURL(%q) = %q, want %q", tc.raw, got, tc.want)
 			}
 		})
 	}
@@ -383,8 +385,8 @@ func TestApplyShellProxyEnvSyncsCaseAndPreservesLoopbackNoProxy(t *testing.T) {
 				t.Fatalf("%s = %q, want socks5://127.0.0.1:7891", k, m[k])
 			}
 		}
-		if m["NO_PROXY"] != LoopbackNoProxy || m["no_proxy"] != LoopbackNoProxy {
-			t.Fatalf("NO_PROXY=%q no_proxy=%q, want %q", m["NO_PROXY"], m["no_proxy"], LoopbackNoProxy)
+		if m["NO_PROXY"] != netproxy.LoopbackNoProxy || m["no_proxy"] != netproxy.LoopbackNoProxy {
+			t.Fatalf("NO_PROXY=%q no_proxy=%q, want %q", m["NO_PROXY"], m["no_proxy"], netproxy.LoopbackNoProxy)
 		}
 	})
 
@@ -488,8 +490,8 @@ func TestSanitizeShellNoProxyAllowlist(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			if got := SanitizeShellNoProxy(tc.raw); got != tc.want {
-				t.Fatalf("SanitizeShellNoProxy(%q) = %q, want %q", tc.raw, got, tc.want)
+			if got := netproxy.SanitizeShellNoProxy(tc.raw); got != tc.want {
+				t.Fatalf("netproxy.SanitizeShellNoProxy(%q) = %q, want %q", tc.raw, got, tc.want)
 			}
 		})
 	}

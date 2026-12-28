@@ -3,11 +3,14 @@
 package node
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 )
 
 func fixture(t *testing.T, name string) string {
@@ -237,8 +240,36 @@ func TestMergeLaunchersLeavesLauncherDefaultModelsEmpty(t *testing.T) {
 func TestAliasLauncherEnvironmentReset(t *testing.T) {
 	words := []string{"export", "ANTHROPIC_BASE_URL=https://old.example.com", ";",
 		"ANTHROPIC_MODEL=old", "env", "-i", "claude", "--model", "explicit"}
-	got, _, ok := aliasLauncher(words)
+	got, _, ok := claude.ParseAlias(words, userHome())
 	if !ok || got.BaseURL != "" || got.Model != "explicit" {
 		t.Errorf("launcher after environment reset: %+v, found=%t", got, ok)
+	}
+}
+
+// A codex alias followed by another command (`codex; echo done`, `codex && notify`) is not a
+// single-command codex launcher and must not be listed.
+func TestCodexAliasWithASecondCommandIsRejected(t *testing.T) {
+	rec := func(words ...string) string { return strings.Join(words, "\x1f") + "\x1f\x1e" }
+	out := rec("cx", "codex", ";", "echo", "done") + rec("cy", "codex", "&&", "notify")
+	list, _ := parseCodexAliases(out)
+	if len(list) != 0 {
+		t.Fatalf("multi-command codex aliases listed: %+v", list)
+	}
+}
+
+// A Codex alias that carries its own permission choice cannot run a read-only session: Persona's read-only flags would
+// compete with it.
+func TestCodexAliasWithPermissionFlagsIsReadonlyUnsupported(t *testing.T) {
+	rec := func(words ...string) string { return strings.Join(words, "\x1f") + "\x1f\x1e" }
+	list, _ := parseCodexAliases(rec("bypass", "codex", "--dangerously-bypass-approvals-and-sandbox") +
+		rec("config", "codex", "-c", "sandbox_mode=workspace-write") +
+		rec("sandbox", "codex", "-s", "workspace-write") +
+		rec("plain", "codex", "-m", "gpt-5"))
+	got := map[string]bool{}
+	for _, l := range list {
+		got[l.Name] = l.ReadonlyUnsupported
+	}
+	if want := map[string]bool{"bypass": true, "config": true, "sandbox": true, "plain": false}; !maps.Equal(got, want) {
+		t.Fatalf("read-only unsupported = %v, want %v", got, want)
 	}
 }

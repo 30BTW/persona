@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -212,13 +213,13 @@ func TestLauncherProbeMissingCommandAndShellFailures(t *testing.T) {
 					n := &Node{home: home}
 					_, err := n.launcherProbe(t.Context(), "probe_missing")
 					if tc.status == 0 {
-						if !errors.Is(err, errProbeUnseen) {
-							t.Fatalf("completed probe = %v, want errProbeUnseen", err)
+						if !errors.Is(err, usagequota.ErrProbeUnseen) {
+							t.Fatalf("completed probe = %v, want usagequota.ErrProbeUnseen", err)
 						}
 						return
 					}
 					var exit *exec.ExitError
-					if errors.Is(err, errProbeUnseen) || !errors.As(err, &exit) || exit.ExitCode() != tc.status {
+					if errors.Is(err, usagequota.ErrProbeUnseen) || !errors.As(err, &exit) || exit.ExitCode() != tc.status {
 						t.Fatalf("failed probe = %v, want exit status %d", err, tc.status)
 					}
 				})

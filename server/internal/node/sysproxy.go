@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/netproxy"
 	"github.com/nwverse/persona/server/internal/node/netdiag"
 )
 
@@ -15,7 +16,7 @@ import (
 
 const (
 	// loopbackNoProxy keeps companion <-> agy acp loopback RPC/HTTP and local gate proxies off any system proxy.
-	loopbackNoProxy = netdiag.LoopbackNoProxy
+	loopbackNoProxy = netproxy.LoopbackNoProxy
 	// shellProxyMaxOutput bounds stdout retained from the login-shell probe so noisy rc loops cannot balloon memory.
 	shellProxyMaxOutput = netdiag.ShellProxyMaxOutput
 	// shellProxyScript emits only the eight standard proxy variables exported in the user's login shell, NUL-delimited
@@ -135,8 +136,8 @@ func parseScutilProxy(out string) systemProxy { return netdiag.ParseScutilProxy(
 
 func parseShellProxyOutput(out string) shellProxy { return netdiag.ParseShellProxyOutput(out) }
 
-func validateShellProxyURL(raw string) string { return netdiag.ValidateShellProxyURL(raw) }
+func validateShellProxyURL(raw string) string { return netproxy.ValidateShellProxyURL(raw) }
 
-func sanitizeShellNoProxy(raw string) string { return netdiag.SanitizeShellNoProxy(raw) }
+func sanitizeShellNoProxy(raw string) string { return netproxy.SanitizeShellNoProxy(raw) }
 
-func hasUnsafeASCII(s string) bool { return netdiag.HasUnsafeASCII(s) }
+func hasUnsafeASCII(s string) bool { return netproxy.HasUnsafeASCII(s) }

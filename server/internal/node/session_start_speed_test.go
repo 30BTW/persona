@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -310,7 +311,7 @@ func TestClaudeFastSpeedFunctionWithoutZsh(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected refusal for hidden --settings")
 		}
-		if errors.Is(err, errProbeUnseen) {
+		if errors.Is(err, usagequota.ErrProbeUnseen) {
 			t.Fatalf("probe did not see bash function: %v", err)
 		}
 		if !strings.Contains(err.Error(), "--settings") {
@@ -324,8 +325,8 @@ func TestClaudeFastSpeedFunctionWithoutZsh(t *testing.T) {
 		t.Setenv("ZDOTDIR", home)
 		shellLaunchers(t, "speedmissing")
 		_, err := n.claudeFastModeSettings(context.Background(), "speedmissing", "", home)
-		if !errors.Is(err, errProbeUnseen) {
-			t.Fatalf("error = %v, want errProbeUnseen", err)
+		if !errors.Is(err, usagequota.ErrProbeUnseen) {
+			t.Fatalf("error = %v, want usagequota.ErrProbeUnseen", err)
 		}
 	})
 }
