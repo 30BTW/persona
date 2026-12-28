@@ -17,6 +17,9 @@ import {
   BoundedFeedMemoryCache,
   MAX_CACHED_CATCHUP_PAGES,
   feedMemoryCacheFor,
+  predatesConversationClear,
+  publishConversationClear,
+  startsAtClearFloor,
   validateCachedDeltaBatch
 } from '../core/FeedCacheSync';
 import { chatTrace, SnapshotIndexCache } from '../core/ChatDiagnostics';
@@ -688,6 +691,16 @@ export class TranscriptModel {
     this.emit(true, true);
     return true;
   }
+  private isClearSnapshot(data: Record<string, Object>, batch: TranscriptBatch): boolean {
+    return this.row.kind === 'conversation' && startsAtClearFloor(data) &&
+      (this.driver.covered <= (batch.fromSeq ?? 0) || !!batch.history && this.driver.history !== batch.history);
+  }
+  private beforeClear(data: Record<string, Object>): boolean {
+    return this.row.kind === 'conversation' && predatesConversationClear(this.repository, this.key, data);
+  }
+  private publishClear(data: Record<string, Object>): void {
+    if (this.row.kind === 'conversation') publishConversationClear(this.repository, this.key, data);
+  }
   private batch(data: Record<string, Object>): TranscriptBatch {
     // Presence matters: an older server omitted sequencing and has_more rather than returning zero/false.
     const canonical: Record<string, Object> = {};
@@ -756,6 +769,7 @@ export class TranscriptModel {
       // Keep commentary in chronological order. A legacy work fold can contain several public paragraphs.
       const data = await this.repository.call(this.path('limit=80&lazy_images=1' + this.backgroundFoldParam()));
       if (!this.active || gen !== this.driver.generation) return;
+      if (this.beforeClear(data)) return;
       if (policyEpoch !== this.foldPolicyEpoch) { this.refreshAgain = true; return; }
       // An unscoped latest page can still be current if a push established the same history in the meantime.
       if (epoch !== this.historyEpoch && Wire.text(data, 'history') !== this.effectiveHistory()) { this.refreshAgain = true; return; }
@@ -785,13 +799,21 @@ export class TranscriptModel {
         await this.driver.resetToHistory(batch.history ?? null);
         if (!this.currentRead(epoch, gen)) return;
       }
-      await this.driver.latest(batch);
+      // A cold clear span starts at the exclusive floor. Applying it as a normal
+      // delta with covered=0 would ask for the very same latest page forever.
+      const completeSegment = this.isClearSnapshot(data, batch);
+      if (completeSegment) {
+        await this.driver.reloaded(batch.items, batch.history ?? null, batch.toSeq ?? null, false);
+      } else {
+        await this.driver.latest(batch);
+      }
       if (this.currentRead(epoch, gen)) {
+        this.publishClear(data);
         this.pendingHistory = null;
         const hadUnanchoredGapDuring = this.hasUnanchoredItemsAfter(batch.history ?? null, batch.toSeq ?? null);
         if (hadUnanchoredGapBefore || hadUnanchoredGapDuring) this.fillRequested = true;
         this.lastVerifiedHistory = Date.now();
-        this.historyReady = Wire.has(data, 'has_more');
+        this.historyReady = completeSegment || Wire.has(data, 'has_more');
         if (!this.fillRunning) this.catchupPages = 0;
         this.markAuthoritativeAnchored();
         this.emit();
@@ -873,6 +895,7 @@ export class TranscriptModel {
       if (typeof data['text'] === 'string') this.receivePreview(Wire.text(data, 'text'));
       return;
     }
+    if (this.beforeClear(data)) return;
     const batch = this.batch(data), previouslyCovered = this.currentCovered();
     if (batch.fallback === true) {
       const overlay = this.ensureUnanchoredOverlay();
@@ -885,7 +908,8 @@ export class TranscriptModel {
       this.scheduleAutoRetry();
       return;
     }
-    const isReplace = msgType === 'items_replace';
+    const completeSegment = this.isClearSnapshot(data, batch);
+    const isReplace = msgType === 'items_replace' || completeSegment;
     const authoritativeReplay = isReplace || ((batch.backlog === true || batch.fromSeq === 0) && batch.moreAfter !== true);
     const followsInFlightReplay = !authoritativeReplay && !this._anchored &&
       this.pendingAuthoritativeHistory !== null &&
@@ -908,16 +932,20 @@ export class TranscriptModel {
     if (authoritativeReplay) {
       this.pendingAuthoritativeHistory = batch.history || this.effectiveHistory();
     }
-    if (rewritten) this.historyReady = batch.fromSeq === 0 || (batch.backlog === true && batch.hasMore !== undefined);
+    // A clear bridge can be the whole new history. The Go push omits GET
+    // pagination fields; from_seq is the transcript floor rather than zero.
+    if (completeSegment) this.historyReady = true;
+    else if (rewritten) this.historyReady = batch.fromSeq === 0 || (batch.backlog === true && batch.hasMore !== undefined);
     if (wasAnchored && rewritten && batch.fromSeq === 0 && batch.moreAfter === true) {
       this.rewritingAnchoredHistory = true;
     }
+    this.publishClear(data);
     this.observeTailBranches(data, isReplace);
     const epoch = this.historyEpoch;
     const gen = this.driver.generation;
     if (isReplace) {
       this.bufferedOlder = undefined; this.warmedBefore = -1;
-      const done = this.driver.reloaded(batch.items, batch.history || null, batch.toSeq || null, batch.hasMore === true);
+      const done = this.driver.reloaded(batch.items, batch.history || null, batch.toSeq ?? null, batch.hasMore === true);
       if (this.driver.usesRustCore) {
         void this.enqueueRustReceive(async (): Promise<void> => {
           await done;
@@ -1230,6 +1258,8 @@ export class TranscriptModel {
       effectiveAfter = Math.max(afterSeq, this.driver.covered);
       const data = await this.repository.call(this.path('after_seq=' + effectiveAfter + '&lazy_images=1'));
       if (!this.currentRead(epoch, gen)) return;
+      if (this.beforeClear(data)) { await this.driver.fillFailed(); return; }
+      this.publishClear(data);
       const batch = this.batch(data);
       const batchRec = batch as Object as Record<string, Object>;
       const validation = validateCachedDeltaBatch(effectiveAfter, this.effectiveHistory(), {
@@ -1335,6 +1365,8 @@ export class TranscriptModel {
         return;
       }
       this.bufferedOlder = undefined;
+      if (this.beforeClear(data)) { await this.driver.olderFailed(); return; }
+      this.publishClear(data);
       const batch = this.batch(data);
       if (await this.cursorWasReplaced(batch)) {
         await this.driver.olderFailed();

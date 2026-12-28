@@ -673,7 +673,7 @@ test('retry journal settlement does not publish an old generation over newer cli
   }
 });
 
-test('a cache-full view update preserves a draft and the exact uncertain retry', async () => {
+test('a cache-full view update preserves a draft and the exact uncertain retry', async t => {
   const form = {
     title: 'Keep state', fallback: 'Submit the saved note.', sections: [{ items: [
       { type: 'field', key: 'note', name: 'note', kind: 'text', label: 'Note', value: '' },
@@ -691,6 +691,7 @@ test('a cache-full view update preserves a draft and the exact uncertain retry',
   const originalBody = JSON.stringify(f.state.calls[0].body);
 
   const blocker = setup();
+  t.after(() => AssistantViewModel.forgetProfile(blocker.profileID));
   blocker.model.drafted = true;
   blocker.model.cardSize = 5 * 1024 * 1024;
   const oversized = {
@@ -714,4 +715,231 @@ test('a cache-full view update preserves a draft and the exact uncertain retry',
   await model.retryOriginal();
   assert.equal(f.state.retries[0].body, originalBody);
   assert.equal(model.hasActionRecord, true);
+});
+
+test('B29 a newer unsupported server view replaces an interactive card with read-only fallback', () => {
+  const f = setup();
+  assert.equal(f.model.valid, true);
+  const refresh = (version, view) => {
+    f.feed.views[f.key] = { id: f.key, conversation: f.conversation, version, view };
+    return AssistantViewModel.acquire(f.client, f.feed, f.item, f.key, true);
+  };
+  const unsupported = { fallback: 'Server summary', sections: [{ items: [{ type: 'future_chart' }] }] };
+  let rendered = refresh(2, unsupported);
+  assert.equal(rendered.fallbackText, 'Server summary');
+  assert.equal(rendered.valid, false);
+  assert.equal(rendered.canInteract(), false);
+  rendered = refresh(1, f.card);
+  assert.equal(rendered.valid, false, 'a delayed older snapshot cannot reinstate the previous controls');
+  assert.equal(rendered.fallbackText, 'Server summary');
+  rendered = refresh(3, f.card);
+  assert.equal(rendered.valid, true);
+  assert.equal(rendered.fallbackText, f.card.fallback);
+  assert.equal(f.state.calls.length, 0);
+});
+
+function unsupportedRefresh(f, key = f.key) {
+  const view = { fallback: 'Summary only', sections: [{ items: [{ type: 'future_chart' }] }] };
+  f.feed.views[key] = { id: key, conversation: f.conversation, version: 2, view };
+  return AssistantViewModel.acquire(f.client, f.feed, f.item, key, true);
+}
+
+test('B29 invalidating one card clears its controls and confirmation without disabling its sibling', async () => {
+  const f = setup({ view: viewWith({ id: 'choose', reply: 'Select', confirm: 'Confirm' }) });
+  const siblingKey = f.item.id + '/1';
+  f.feed.viewBlocks.push(siblingKey);
+  f.item.text += '\nBetween\n```persona-view\n' + JSON.stringify(f.card) + '\n```';
+  const first = AssistantViewModel.acquire(f.client, f.feed, f.item, f.key, true);
+  const sibling = AssistantViewModel.acquire(f.client, f.feed, f.item, siblingKey, true);
+  const completion = observe(first.performAction('choose', 'choose'));
+  const lease = first.confirmationLease(first.selectionSnapshot.token);
+  assert.ok(lease);
+  unsupportedRefresh(f);
+  assert.equal(first.confirmationLeaseIsCurrent(lease), false);
+  assert.equal(first.pageTitle, '');
+  assert.deepEqual(first.allActionSlots(), []);
+  assert.deepEqual(first.view, {});
+  assert.equal((await completion).error.message, 'assistant_view_changed');
+  assert.equal(sibling.canInteract(), true);
+  assert.equal(sibling.pageTitle, f.card.title);
+  assert.equal(f.state.calls.length, 0);
+});
+
+test('B29 unsupported replacement blocks a queued original before journal admission', async () => {
+  const f = setup();
+  let release;
+  f.state.beginGate = new Promise(resolve => { release = resolve; });
+  const started = new Promise(resolve => { f.state.beginStarted = resolve; });
+  const outcome = observe(f.model.performAction('choose', 'choose'));
+  await started;
+  unsupportedRefresh(f);
+  release();
+  await outcome;
+  assert.equal(f.state.calls.length, 0);
+  assert.equal(f.model.canInteract(), false);
+});
+
+test('B29 unsupported replacement suppresses retry without rewriting a previous uncertain receipt', async () => {
+  const f = setup({ handler: async () => { throw failure('transport_timeout'); } });
+  assert.equal((await observe(f.model.performAction('choose', 'choose'))).ok, false);
+  assert.equal(f.model.canRetryOriginal, true);
+  unsupportedRefresh(f);
+  await f.model.retryOriginal();
+  assert.equal(f.model.canRetryOriginal, false);
+  assert.equal(f.state.retries.length, 0);
+  assert.equal(f.state.records[0].state, 'unknown');
+});
+
+test('B29 an invalid older envelope cannot replace a supported newer snapshot', () => {
+  const f = setup();
+  f.feed.views[f.key] = { id: f.key, conversation: f.conversation, version: 3, view: f.card };
+  AssistantViewModel.acquire(f.client, f.feed, f.item, f.key, true);
+  const newest = unsupportedRefresh(f);
+  assert.equal(newest.viewVersion, 3);
+  assert.equal(newest.canInteract(), true);
+  assert.equal(newest.fallbackText, f.card.fallback);
+});
+
+test('B29 losing registration invalidates an old confirmation even if the same body later re-registers', async () => {
+  const f = setup({ view: viewWith({ id: 'choose', reply: 'Select', confirm: 'Confirm' }) });
+  const completion = observe(f.model.performAction('choose', 'choose'));
+  const token = f.model.selectionSnapshot.token;
+  assert.ok(token);
+  f.feed.viewBlocks = [];
+  const model = AssistantViewModel.acquire(f.client, f.feed, f.item, f.key, true);
+  assert.equal(model.registered, false);
+  assert.equal(model.canInteract(), false);
+  assert.equal(model.selectionSnapshot.token, undefined);
+  f.feed.viewBlocks = [f.key];
+  AssistantViewModel.acquire(f.client, f.feed, f.item, f.key, true);
+  assert.equal(model.canInteract(), true);
+  assert.equal(model.takeConfirmation(token), undefined);
+  assert.equal((await completion).error.message, 'assistant_view_changed');
+  assert.equal(f.state.calls.length, 0);
+});
+
+test('B29 a vanished live card no longer exposes its previous actions after a feed clear', () => {
+  const f = setup();
+  const key = 'view_live-' + f.item.id;
+  f.feed.views[key] = { id: key, conversation: f.conversation, version: 4, view: f.card };
+  const live = AssistantViewModel.acquire(f.client, f.feed, f.item, key, true);
+  assert.equal(live.canInteract(), true);
+  delete f.feed.views[key];
+  AssistantViewModel.acquire(f.client, f.feed, f.item, key, true);
+  assert.equal(live.canInteract(), false);
+  assert.equal(live.registered, false);
+  assert.deepEqual(live.allActionSlots(), []);
+});
+
+test('review P1-9: aborted surface stream retires a newer v2+ valid renderer and cancels pending confirmation', async () => {
+  for (const abortVersion of [3, 0]) {
+    const f = setup({ view: viewWith({ id: 'choose', reply: 'Select', confirm: 'Confirm' }) });
+    const key = 'view_stream-' + abortVersion + '-' + f.item.id;
+    let reducer = {
+      state: 'committed', version: 3, lastSeq: 4, registered: true,
+      isReadOnly: () => false,
+      buildView: () => f.card,
+      fallbackText: () => 'Stream fallback'
+    };
+    f.feed.surfaceReducer = (k) => (k === key ? reducer : undefined);
+    const model = AssistantViewModel.acquire(f.client, f.feed, f.item, key, true);
+    assert.equal(model.valid, true);
+    assert.equal(model.viewVersion, 3);
+    assert.equal(model.canInteract(), true);
+    const completion = observe(model.performAction('choose', 'choose'));
+    assert.ok(model.selectionSnapshot.token);
+
+    reducer = {
+      state: 'aborted', version: abortVersion, lastSeq: 5, registered: true,
+      isReadOnly: () => true,
+      buildView: () => ({}),
+      fallbackText: () => 'Aborted summary'
+    };
+    AssistantViewModel.acquire(f.client, f.feed, f.item, key, true);
+    assert.equal(model.valid, false, 'aborted stream must retire valid v3 renderer (abortVersion=' + abortVersion + ')');
+    assert.equal(model.canInteract(), false);
+    assert.equal(model.fallbackText, 'Aborted summary');
+    assert.deepEqual(model.allActionSlots(), []);
+    assert.equal((await completion).error.message, 'assistant_view_changed');
+    assert.equal(f.state.calls.length, 0);
+  }
+});
+
+test('review r2-1: stale v1 envelope cannot mask authoritative v2 stream abort, while newer v3 envelope supersedes v2 abort', async () => {
+  const f = setup({ view: viewWith({ id: 'choose', reply: 'Select', confirm: 'Confirm' }) });
+  const key = 'view_stream-mask-' + f.item.id;
+  // Establish a valid v2 renderer via surface stream.
+  let reducer = {
+    state: 'committed', version: 2, lastSeq: 3, registered: true,
+    isReadOnly: () => false,
+    buildView: () => f.card,
+    fallbackText: () => 'Stream v2'
+  };
+  f.feed.surfaceReducer = (k) => (k === key ? reducer : undefined);
+  const model = AssistantViewModel.acquire(f.client, f.feed, f.item, key, true);
+  assert.equal(model.valid, true);
+  assert.equal(model.viewVersion, 2);
+  assert.equal(model.registered, true);
+  assert.equal(model.canInteract(), true);
+  const completion = observe(model.performAction('choose', 'choose'));
+  assert.ok(model.selectionSnapshot.token);
+
+  // Stale v1 envelope sits in feed.views while authoritative v2 stream abort arrives.
+  f.feed.views[key] = { id: key, conversation: f.conversation, version: 1, view: f.card };
+  reducer = {
+    state: 'aborted', version: 2, lastSeq: 4, registered: true,
+    isReadOnly: () => true,
+    buildView: () => ({}),
+    fallbackText: () => 'Aborted v2'
+  };
+  AssistantViewModel.acquire(f.client, f.feed, f.item, key, true);
+  assert.equal(model.valid, false, 'stale v1 envelope must not mask authoritative v2 stream abort');
+  assert.equal(model.registered, false, 'aborted stream must clear registration');
+  assert.equal(model.canInteract(), false);
+  assert.equal(model.fallbackText, 'Aborted v2');
+  assert.deepEqual(model.allActionSlots(), []);
+  assert.equal((await completion).error.message, 'assistant_view_changed');
+
+  // A newer v3 authoritative snapshot still supersedes the v2 abort cleanly.
+  const v3Card = viewWith({ id: 'choose', reply: 'Select v3', confirm: 'Confirm v3' }, { fallback: 'V3 fallback' });
+  f.feed.views[key] = { id: key, conversation: f.conversation, version: 3, view: v3Card };
+  AssistantViewModel.acquire(f.client, f.feed, f.item, key, true);
+  assert.equal(model.valid, true);
+  assert.equal(model.viewVersion, 3);
+  assert.equal(model.registered, true);
+  assert.equal(model.canInteract(), true);
+  assert.equal(model.fallbackText, 'V3 fallback');
+});
+
+test('review r3-1: stale v1 envelope and older v2 abort (even with higher lastSeq) cannot revoke an applied interactive v3 snapshot', async () => {
+  const f = setup({ view: viewWith({ id: 'choose', reply: 'Select v3', confirm: 'Confirm v3' }) });
+  const key = 'view_v3-guard-' + f.item.id;
+  f.feed.views[key] = { id: key, conversation: f.conversation, version: 3, view: f.card };
+  const model = AssistantViewModel.acquire(f.client, f.feed, f.item, key, true);
+  assert.equal(model.valid, true);
+  assert.equal(model.viewVersion, 3);
+  assert.equal(model.registered, true);
+  assert.equal(model.canInteract(), true);
+  const completion = observe(model.performAction('choose', 'choose'));
+  const token = model.selectionSnapshot.token;
+  assert.ok(token);
+
+  // Replay stale v1 envelope alongside older v2 stream abort with higher lastSeq (and also versionless abort).
+  f.feed.views[key] = { id: key, conversation: f.conversation, version: 1, view: f.card };
+  for (const [abortVer, seq] of [[2, 10], [0, 11]]) {
+    const staleAbort = {
+      state: 'aborted', version: abortVer, lastSeq: seq, registered: true,
+      isReadOnly: () => true, buildView: () => ({}), fallbackText: () => 'Stale abort'
+    };
+    f.feed.surfaceReducer = (k) => (k === key ? staleAbort : undefined);
+    AssistantViewModel.acquire(f.client, f.feed, f.item, key, true);
+    assert.equal(model.valid, true, 'v3 snapshot must remain valid after stale abort version=' + abortVer);
+    assert.equal(model.viewVersion, 3);
+    assert.equal(model.registered, true, 'v3 snapshot registration must not be revoked by stale abort version=' + abortVer);
+    assert.equal(model.surfaceReadOnly, false, 'v3 snapshot must remain writable after stale abort version=' + abortVer);
+    assert.equal(model.selectionSnapshot.token, token, 'pending confirmation must not be cancelled');
+  }
+  model.declineConfirmation(token);
+  assert.equal((await completion).error.message, 'cancelled');
+  assert.equal(model.canInteract(), true, 'v3 snapshot must remain interactive after declining confirmation');
 });

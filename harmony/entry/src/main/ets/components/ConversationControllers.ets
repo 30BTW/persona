@@ -303,29 +303,38 @@ export function runConversationConfirmRewind(
 
 export async function runConversationCreateTodoFromSelection(
   model: ClientModel,
-  selectedText: string
+  selectedText: string,
+  visible: (owner: ClientModel) => boolean
 ): Promise<void> {
-  const prefill = await NativeNlpEntities.extractTodoPrefill(selectedText);
-  const applyAuto = prefill.source === 'native_nlp';
-  const dueDate = applyAuto ? prefill.dueDate : '';
-  const dueAt = applyAuto ? prefill.dueAt : '';
-  const location = applyAuto ? prefill.location : '';
-  const created = await model.createTodoFromText(
-    selectedText,
-    model.selected.title || tr('persona'),
-    dueDate,
-    dueAt,
-    location,
-    tr('nlp_location_note_prefix')
-  );
-  if (created) {
-    Haptics.success();
-    const dueShown = dueAt ? dueAt.slice(0, 16).replace('T', ' ') : dueDate;
-    toastCenter.success(dueShown ? tr('todo_created_with_due_toast').replace('{value}', dueShown) : tr('todo_created_toast'));
-  } else {
-    Haptics.error();
-    toastCenter.error(tr('failed'));
+  if (!visible(model)) return;
+  if (!model.connected) { toastCenter.error(tr('offline')); return; }
+  // A directory refresh can replace the row. The selection epoch distinguishes a new visit, even A -> B -> A.
+  const title = model.selected.title || tr('persona');
+  const selection = model.composerPlacementTarget();
+  const generation = model.connectionGeneration(), scope = model.scope();
+  const current = (): boolean => visible(model) && model.connected && model.owns(generation, scope) &&
+    model.composerPlacementTarget() === selection;
+  try {
+    const repository = model.repo();
+    const prefill = await NativeNlpEntities.extractTodoPrefill(selectedText);
+    if (!current() || model.repo() !== repository) return;
+    const applyAuto = prefill.source === 'native_nlp';
+    const dueDate = applyAuto ? prefill.dueDate : '';
+    const dueAt = applyAuto ? prefill.dueAt : '';
+    const location = applyAuto ? prefill.location : '';
+    const created = await model.createTodoFromText(selectedText, title, dueDate, dueAt, location, tr('nlp_location_note_prefix'));
+    if (!current() || model.repo() !== repository) return;
+    if (created) {
+      Haptics.success();
+      const dueShown = dueAt ? dueAt.slice(0, 16).replace('T', ' ') : dueDate;
+      toastCenter.success(dueShown ? tr('todo_created_with_due_toast').replace('{value}', dueShown) : tr('todo_created_toast'));
+      return;
+    }
+  } catch (_) {
+    if (!current()) return;
   }
+  Haptics.error();
+  toastCenter.error(tr('failed'));
 }
 
 export async function runConversationOcr(

@@ -23,7 +23,10 @@ import { replyTranslationStore, ReplyTranslationEntry, ReplyTranslationStore } f
 import { AssistantFeedModel, resolveFeedPlan } from './AssistantFeed';
 import { directStartFeedIds } from '../core/AssistantDispatch';
 import { common } from '@kit.AbilityKit';
-import { mergeConversationTimeline, reconcileTimelineRows, TimelineMessage, TimelineEntry, TimelineCard, TimelinePositionIndex } from '../core/ConversationTimeline';
+import {
+  reconcileTimelineRows, timelineFeedCard, TimelineViewport,
+  TimelineFrame, TimelineEntry, TimelineCard, TimelinePositionIndex
+} from '../core/ConversationTimeline';
 import { ClientModel } from './ClientModel';
 import { ChatMessage, Decision, ResourceRow, Wire } from './Wire';
 import { EngineStretchesLoader } from './EngineStretches';
@@ -38,6 +41,7 @@ import type { SentQuotesSplit } from '../core/SentQuotes';
 import { codexWaitingComputerName, isCodexWaitingSession } from '../core/CodexWaiting';
 import { collectMissingReplyCatalogIds, computeMessageExchangeUsages, fetchCatalogPricesForIds, resolveEffectiveReplyUsage } from './ConversationWave38Support';
 import { Tokens } from '../design/Tokens';
+import { activityHeading } from '../core/WorkPresentation';
 import { formatCount } from '../core/LocalePluralize';
 import { tr } from '../design/Strings';
 import type { ClientViewLease } from './ClientModel';
@@ -63,6 +67,78 @@ import { nativeReadAloud, NativeReadAloudController } from '../platform/NativeRe
 // Long disclosures participate in the transcript's own virtual list. Only nearby batches acquire ArkUI nodes.
 const workBatchSize: number = 6;
 export const inlineWorkLimit: number = 18;
+
+function stretchPrefixOf(id: string): string {
+  if (!id.startsWith('stretch:')) return '';
+  const second = id.indexOf(':', 8);
+  if (second < 0) return '';
+  const third = id.indexOf(':', second + 1);
+  return third > second ? id.slice(0, third + 1) : '';
+}
+
+function messageLegPrefix(message: ChatMessage): string {
+  return message.historical ? stretchPrefixOf(message.id) : '';
+}
+
+function scopedProcessId(prefix: string, id: string): string {
+  return prefix && id && !id.startsWith(prefix) ? prefix + id : id;
+}
+
+function processKeyOf(reply: ChatMessage): string {
+  return scopedProcessId(messageLegPrefix(reply), reply.itemId || reply.id);
+}
+
+// One exchange can be split into many inspection groups around public prose. Keep
+// those groups intact for disclosure, including each call's own receipts and images.
+class TurnDisclosure {
+  readonly owner: ChatMessage;
+  readonly settled: boolean;
+  readonly turnKey: string;
+  readonly legPrefix: string;
+  private readonly anchor: ChatMessage;
+  header?: ChatMessage;
+  preview?: ChatMessage;
+  failures: number = 0;
+  constructor(turnId: string, message: ChatMessage, reply?: ChatMessage, legPrefix: string = '') {
+    this.legPrefix = legPrefix;
+    this.turnKey = legPrefix + 'turn-work:' + turnId;
+    this.settled = !!reply;
+    this.anchor = reply ?? message;
+    this.owner = reply ?? new ChatMessage(this.turnKey, 'work');
+    if (!reply) {
+      this.owner.itemId = this.turnKey;
+      this.owner.ownerTarget = message.ownerTarget;
+      this.owner.historical = message.historical;
+      this.owner.processIds = [];
+    }
+  }
+  record(message: ChatMessage, work: ToolTurnProjection): void {
+    if (!this.settled) {
+      this.owner.toolCount += work.toolCount;
+      this.owner.running = work.running;
+      if (work.running && work.unresolvedToolCount > 0) this.owner.work = work;
+      this.owner.liveSummary = message.liveSummary;
+    }
+    for (const step of work.inspectionSteps) {
+      if (step.kind === 'tool' && step.failed && !step.recovered) this.failures++;
+      if (step.kind === 'fold' && step.item.fold?.errors === step.toolCount) this.failures += step.toolCount;
+    }
+  }
+  // Stream-only updates need not invalidate the work row. Share only within
+  // the same projected source object; another history may reuse every wire id.
+  present(header: ChatMessage, cache: WeakMap<ChatMessage, ChatMessage>): void {
+    const previous = cache.get(this.anchor);
+    const ids = header.processIds, prior = previous?.processIds;
+    if (previous && previous.itemId === header.itemId && previous.liveSummary === header.liveSummary &&
+      previous.work === header.work && previous.running === header.running && previous.toolCount === header.toolCount &&
+      (ids === prior || (ids && prior && ids.length === prior.length && ids.every((id: string, i: number): boolean => id === prior[i])))) {
+      this.header = previous;
+      return;
+    }
+    this.header = header;
+    cache.set(this.anchor, header);
+  }
+}
 
 interface MessageHost {
   workflowsForWork: (work: ToolTurnProjection) => WorkflowRun[];
@@ -106,11 +182,13 @@ export class ConversationMessages {
   @Trace cardReplyPlan: CardReplyPlacementPlan = placeCardReplies([]);
   private quoteSplitCache: WeakMap<ChatMessage, SentQuotesSplit> = new WeakMap<ChatMessage, SentQuotesSplit>();
   private lastBranchMessages: ChatMessage[] = [];
+  private lastBranchItems: readonly TranscriptItem[] = [];
   private lastBranchFeed: Record<string, Object>[] = [];
   private lastBranchBanner: BranchBannerState | null = null;
   private lastBranchSwitchers: Record<string, BranchSwitcherState> = {};
   linesPosVersion: number = 0;
   readonly lineIndexCache: TimelinePositionIndex = new TimelinePositionIndex();
+  private readonly timelineViewport: TimelineViewport = new TimelineViewport();
   @Trace replyCostPricesRevision: number = 0;
   readonly replyCostPrices: Map<string, ModelListPrice | null> = new Map();
   private replyCostFetching: Set<string> = new Set();
@@ -122,9 +200,16 @@ export class ConversationMessages {
   private workView: ClientViewLease | undefined;
   @Trace openProcesses: string[] = [];
   @Trace closedSoloGroups: string[] = [];
+  // Archive disclosure is local to the selected version. The three main arrays
+  // above are persisted by the reading-position and work-preference stores.
+  @Trace private historyProcesses: string[] = [];
+  @Trace private historyExpanded: string[] = [];
+  @Trace private historyClosedSolo: string[] = [];
+  private historyDisclosure: string = '';
   private processRevision: number = 0;
   readonly documents: ConversationMarkdownCache = new ConversationMarkdownCache();
   private workBatches: WeakMap<ToolTurnProjection, WorkInspectionStep[][]> = new WeakMap();
+  private readonly workHeaders: WeakMap<ChatMessage, ChatMessage> = new WeakMap();
   readonly hiddenProcessAnchors: Map<string, string> = new Map();
 
   get model(): ClientModel { return this.host.model(); }
@@ -172,10 +257,26 @@ export class ConversationMessages {
   }
   syncTimeline(): void {
     this.reading.timelinePending = false;
-    const rawFeed: JsonObject[] = this.feed.items.map((item: Record<string, Object>): JsonObject => item as Object as JsonObject);
+    // A model selection can notify before the outgoing feed closes. Never let its
+    // cards render or its retained history absorb another conversation's snapshot.
+    const selected = this.model.selected;
+    const feedMatches = selected.kind === 'conversation' &&
+      (!this.feed.conversationId || this.feed.conversationId === selected.id) &&
+      (!this.feed.owner || (this.feed.owner === this.model.profile.manager && (!selected.manager || this.feed.owner === selected.manager)));
+    const currentFeed: Record<string, Object>[] = feedMatches ? this.feed.items : [];
+    const rawFeed: JsonObject[] = currentFeed.map((item: Record<string, Object>): JsonObject => item as Object as JsonObject);
     const view = this.revisions.branchView(rawFeed);
     const keepBranchWhileLoading = !view.viewing_history && this.revisions.branchLoading && this.lastBranchMessages.length > 0;
     this.syncHistoryRevisionVisibility(view.viewing_history || keepBranchWhileLoading, this.revisions.branchLoading);
+    const disclosure = this.viewingHistory ?
+      JSON.stringify([this.model.target(), this.revisions.selectedBranchGroupId, this.revisions.selectedBranchId]) : '';
+    if (disclosure !== this.historyDisclosure) {
+      this.historyDisclosure = disclosure;
+      this.historyProcesses = [];
+      this.historyExpanded = [];
+      this.historyClosedSolo = [];
+      this.processRevision++;
+    }
     this.branchBanner = keepBranchWhileLoading ? this.lastBranchBanner : view.banner;
     this.branchPartial = view.partial;
     this.branchSwitchers = keepBranchWhileLoading ? this.lastBranchSwitchers : view.switchers;
@@ -184,6 +285,7 @@ export class ConversationMessages {
     if (!this.viewingHistory && this.active && this.model.transcriptHistoryReady && this.model.hasMoreMessages) this.model.prefetchOlder();
     let displayMessages: ChatMessage[];
     let displayFeed: Record<string, Object>[];
+    let stretchSources: Map<string, TranscriptItem> | undefined;
     if (keepBranchWhileLoading) {
       displayMessages = this.lastBranchMessages;
       displayFeed = this.lastBranchFeed;
@@ -197,7 +299,7 @@ export class ConversationMessages {
     } else {
       this.lastBranchMessages = []; this.lastBranchFeed = []; this.lastBranchBanner = null; this.lastBranchSwitchers = {};
       displayMessages = this.model.messages;
-      displayFeed = this.feed.items;
+      displayFeed = currentFeed;
       if ((this.revisions.editState === 'rewinding' || this.revisions.editState === 'sending' || this.revisions.editState === 'send_failed') &&
         this.revisions.editItemId) {
         const editIdx = displayMessages.findIndex((msg: ChatMessage): boolean => msg.itemId === this.revisions.editItemId);
@@ -222,6 +324,7 @@ export class ConversationMessages {
         );
         if (stretchProj.messages.length > 0) {
           displayMessages = stretchProj.messages.concat(displayMessages);
+          stretchSources = stretchProj.sources;
         }
       }
     }
@@ -230,9 +333,9 @@ export class ConversationMessages {
     this.imageIndices.clear();
     this.imageGallery.forEach((entry: MessageImageGalleryEntry, index: number): void => { this.imageIndices.set(entry.key, index); });
     const messages = new Map<string, ChatMessage>(), cards = new Map<string, Record<string, Object>>();
-    const inputs: TimelineMessage[] = displayMessages.map((message: ChatMessage): TimelineMessage => {
-      messages.set(message.id, message); return { id: message.id, role: message.role, at: message.at };
-    });
+    for (const message of displayMessages) messages.set(message.id, message);
+    if (!keepBranchWhileLoading) this.lastBranchItems = view.viewing_history ? view.visible_items : [];
+    const rawUsageItems = this.viewingHistory ? this.lastBranchItems : this.model.transcriptItems();
     const plainMain = nativeTemplateStore.plainMainChat && this.host.isAssistantConversationRow() && !view.viewing_history;
     const visibleFeed = displayFeed.filter((item: Record<string, Object>): boolean => {
       const kind = Wire.text(item, 'kind');
@@ -244,8 +347,26 @@ export class ConversationMessages {
     const directStartIds = directStartFeedIds(visibleFeed, (item: Record<string, Object>): Record<string, Object> | undefined =>
       resolveFeedPlan(item, planIndex, Wire.text(item, 'conversation', this.feed.conversationId)));
     const activities: TimelineCard[] = this.host.activityFeed(visibleFeed, directStartIds)
-      .map((item: Record<string, Object>): TimelineCard => { const id = Wire.text(item, 'id'), stamp = Date.parse(Wire.text(item, 'at')); cards.set(id, item); return { id: id, at: Number.isFinite(stamp) ? stamp : 0 }; });
-    const lines = mergeConversationTimeline(inputs, activities).map((entry: TimelineEntry): ConversationLine => new ConversationLine(entry.id, messages.get(entry.messageId), cards.get(entry.cardId)));
+      .map((item: Record<string, Object>): TimelineCard => {
+        const card = timelineFeedCard(item);
+        cards.set(card.id, item);
+        return card;
+      });
+    const live = !this.viewingHistory && feedMatches;
+    const retry = this.model.itemsAutoRetryPending || this.model.itemsRetrying;
+    const anchored = this.model.transcriptHistoryReady && this.model.itemsAnchored &&
+      !this.model.itemsPartial && !this.model.chatHistoryLoading && !retry;
+    const frame: TimelineFrame = {
+      timeline: live ? this.feed.timeline : undefined,
+      history: live ? this.model.transcriptHistory() : '',
+      authoritative: live && anchored,
+      ready: !live || (anchored && !this.model.turnWorking()),
+      error: live && !!this.model.itemsPageError && !retry,
+      hasMore: live && this.model.hasMoreMessages
+    };
+    const distinct = messages.size === displayMessages.length ? displayMessages : Array.from(messages.values());
+    const lines = this.timelineViewport.render(distinct, rawUsageItems, activities, frame, this.model.transcriptVersion)
+      .map((entry: TimelineEntry): ConversationLine => new ConversationLine(entry.id, messages.get(entry.messageId), cards.get(entry.cardId)));
     const report = transcriptRecord(this.currentSessionData?.plan);
     this.shownPlanReport = JSON.stringify(report ?? null);
     const plan = view.viewing_history ? undefined : this.model.executionPlan(report);
@@ -274,9 +395,18 @@ export class ConversationMessages {
       }
       return true;
     });
-    const rawUsageItems = view.viewing_history ? view.visible_items : this.model.transcriptItems();
     this.replyUsageLookup = computeMessageExchangeUsages(rawUsageItems);
-    const styled = this.insertModelChangeDividers(this.virtualWorkLines(this.processLines(baseVisible, plan)));
+    const revisionById = new Map<string, TranscriptItem>();
+    if (stretchSources) {
+      stretchSources.forEach((item: TranscriptItem, key: string): void => {
+        if (key && !revisionById.has(key)) revisionById.set(key, item);
+      });
+    }
+    for (let i = 0; i < rawUsageItems.length; i++) {
+      const item = rawUsageItems[i];
+      if (item.id && !revisionById.has(item.id)) revisionById.set(item.id, item);
+    }
+    const styled = this.insertModelChangeDividers(this.virtualWorkLines(this.processLines(baseVisible, plan, revisionById)));
     this.cardReplyPlan = placeCardReplies(styled.map((line: ConversationLine): CardReplyTimelineEntry => {
       const m = line.message, user = m?.role === 'user';
       return { lineId: line.id, role: m ? m.role : (line.card ? 'card' : ''), messageId: m?.id,
@@ -382,7 +512,8 @@ export class ConversationMessages {
       result.push(header);
       const message = header.message, work = message?.work;
       if (!message || !work || work.inspectionSteps.length <= inlineWorkLimit) continue;
-      const open = header.soleProcessGroup ? !this.closedSoloGroups.includes(message.id) : this.expanded.includes(message.id);
+      const open = this.viewingHistory ? this.workExpanded(header) :
+        header.soleProcessGroup ? !this.closedSoloGroups.includes(message.id) : this.expanded.includes(message.id);
       if (!open) continue;
       let batches = this.workBatches.get(work);
       if (!batches) {
@@ -402,73 +533,190 @@ export class ConversationMessages {
     }
     return result;
   }
-  private processLines(lines: ConversationLine[], plan?: ConversationPlan): ConversationLine[] {
+  private workProcesses(lines: ConversationLine[], owners: Map<string, ChatMessage>,
+    sources: Map<string, TranscriptItem>): Map<ChatMessage, TurnDisclosure> {
+    const starts = new Map<string, TurnDisclosure>(), turns = new Map<ChatMessage, TurnDisclosure>();
+    for (const line of lines) {
+      const message = line.message, work = message?.work;
+      if (!message || !work?.turnId || !work.inspectionSteps.length) continue;
+      const leg = messageLegPrefix(message);
+      const turnScopeId = scopedProcessId(leg, work.turnId);
+      let turn = starts.get(turnScopeId);
+      if (!turn) {
+        turn = new TurnDisclosure(work.turnId, message, owners.get(message.id), leg);
+        starts.set(turnScopeId, turn);
+        for (const input of work.userMessages) starts.set(scopedProcessId(leg, input.id), turn);
+        turns.set(turn.owner, turn);
+      }
+      turn.record(message, work);
+    }
+    // A partial page can start with a private thought, absent from the visible rows.
+    // Seed each engine leg independently so earlier stretches never cross into live work.
+    const firstByLeg = new Map<string, string>();
+    for (const key of sources.keys()) {
+      const leg = stretchPrefixOf(key);
+      if (!firstByLeg.has(leg)) firstByLeg.set(leg, key);
+    }
+    let activeLeg: string | undefined;
+    let active: TurnDisclosure | undefined;
+    for (const line of lines) {
+      const message = line.message;
+      if (!message) continue;
+      const leg = messageLegPrefix(message);
+      if (leg !== activeLeg) {
+        activeLeg = leg;
+        const seed = firstByLeg.get(leg);
+        active = seed ? starts.get(seed) : undefined;
+      }
+      const id = scopedProcessId(leg, message.itemId || message.id);
+      if (message.work) active = starts.get(scopedProcessId(leg, message.work.turnId));
+      else if (starts.has(id) || message.role === 'user' || message.role === 'recap' ||
+        message.event?.wake || message.event?.kind === 'turn_duration') active = starts.get(id);
+      if (message.role === 'assistant') {
+        // Claude also projects uncommitted answer text as a narration row. Only
+        // the wire annotation authorizes folding; a streamed replacement has no itemId.
+        const source = message.itemId ? sources.get(scopedProcessId(leg, message.itemId)) : undefined;
+        if (source?.kind !== 'text' || source.role !== 'assistant' || source['narration'] !== true ||
+          source['is_error'] || source['model_refusal'] || message.failed ||
+          message.imageId || message.imageIds.length || message.filePaths.length || message.imagePaths.length) {
+          if (active) active.preview = undefined;
+          if (source) owners.delete(message.id);
+          continue;
+        }
+      } else if (!message.work) continue;
+      if (!active || active.settled || active.legPrefix !== leg || active.owner.ownerTarget !== message.ownerTarget) continue;
+      if (!message.work) active.preview = message;
+      active.owner.processIds?.push(message.id);
+      owners.set(message.id, active.owner);
+    }
+    return turns;
+  }
+  private processLines(lines: ConversationLine[], plan?: ConversationPlan, sources?: Map<string, TranscriptItem>): ConversationLine[] {
+    const legPrefix = (message: ChatMessage): string => {
+      if (!message.historical || !message.id.startsWith('stretch:')) return '';
+      const second = message.id.indexOf(':', 8);
+      if (second < 0) return '';
+      const third = message.id.indexOf(':', second + 1);
+      return third > second ? message.id.slice(0, third + 1) : '';
+    };
+    const scoped = (prefix: string, id: string): string => prefix && id && !id.startsWith(prefix) ? prefix + id : id;
+    const keyOf = (reply: ChatMessage): string => scoped(legPrefix(reply), reply.itemId || reply.id);
     const owners = new Map<string, ChatMessage>(), leads = new Map<string, ChatMessage>();
     for (const line of lines) {
       const reply = line.message;
       if (reply?.processIds) {
-        for (const id of reply.processIds) owners.set(id, reply);
-        for (const id of reply.leadIds ?? []) leads.set(id, reply);
+        const leg = legPrefix(reply);
+        for (const id of reply.processIds) owners.set(scoped(leg, id), reply);
+        for (const id of reply.leadIds ?? []) leads.set(scoped(leg, id), reply);
       }
     }
+    const expanded = new Set(this.viewingHistory ? this.historyProcesses : this.openProcesses);
+    const turns = sources ? this.workProcesses(lines, owners, sources) : new Map<ChatMessage, TurnDisclosure>();
     this.hiddenProcessAnchors.clear();
-    const counts = new Map<string, number>(), visibleProcess = new Set<string>();
+    turns.forEach((turn: TurnDisclosure, owner: ChatMessage): void => {
+      const ownerKey = keyOf(owner);
+      // Keep an explicitly opened trace open as its real reply replaces the live header.
+      // Partial replies retain their wire id for paging through missing history.
+      const continuing = turn.settled && !owner.partialProcess && expanded.has(turn.turnKey);
+      if (turn.settled && !continuing) {
+        this.hiddenProcessAnchors.set('process:' + turn.turnKey, 'process:' + ownerKey);
+        if (!turn.failures) return;
+      }
+      const header = turn.settled ? this.cloneMessageWithText(owner, owner.text) : owner;
+      if (continuing) {
+        expanded.add(ownerKey);
+        header.itemId = turn.turnKey;
+      } else if (turn.settled && turn.legPrefix && header.itemId !== ownerKey) {
+        header.itemId = ownerKey;
+      }
+      if (turn.failures) header.liveSummary = tr('work_failure_count').replace('{n}', String(turn.failures));
+      turn.present(header, this.workHeaders);
+    });
+    const visibleProcess = new Set<string>();
     for (const line of lines) {
       const owner = line.message && owners.get(line.message.id);
       if (!owner) continue;
-      visibleProcess.add(owner.itemId);
-      if (line.message?.work) counts.set(owner.itemId, (counts.get(owner.itemId) ?? 0) + 1);
+      visibleProcess.add(keyOf(owner));
     }
     const planOwner = plan?.sourceId ? this.model.messages.find((m: ChatMessage): boolean =>
       !!m.work?.inspectionSteps.some((step: WorkInspectionStep): boolean => step.id === plan.sourceId)) : undefined;
     const shown = new Set<string>(), hidden = new Set<string>(), result: ConversationLine[] = [];
     const addHeader = (reply: ChatMessage): void => {
-      if (shown.has(reply.itemId)) return;
-      const header = new ConversationLine('process:' + reply.itemId);
-      header.processReply = reply; result.push(header); shown.add(reply.itemId);
+      const replyKey = keyOf(reply);
+      if (shown.has(replyKey)) return;
+      let display = turns.get(reply)?.header ?? reply;
+      if (display === reply && legPrefix(reply) && display.itemId !== replyKey) {
+        const cached = this.workHeaders.get(reply);
+        if (cached && cached.itemId === replyKey && cached.text === reply.text) display = cached;
+        else {
+          display = this.cloneMessageWithText(reply, reply.text);
+          display.itemId = replyKey;
+          this.workHeaders.set(reply, display);
+        }
+      }
+      const header = new ConversationLine('process:' + keyOf(display));
+      header.processReply = display; result.push(header); shown.add(replyKey);
     };
     for (const line of lines) {
       const lead = line.message && leads.get(line.message.id);
-      if (lead && visibleProcess.has(lead.itemId)) addHeader(lead);
+      if (lead && visibleProcess.has(keyOf(lead))) addHeader(lead);
       // A pinned plan has left its update, so it neither folds nor hides with the process of that turn.
       const owner = owners.get(line.message?.id || (line.plan && !line.planPinned ? planOwner?.id || '' : ''));
-      if (owner) {
-        const key = owner.itemId;
+      const turn = owner ? turns.get(owner) : undefined;
+      if (owner && !(line.plan && turn && !turn.settled)) {
+        const key = keyOf(owner);
         if (line.plan && !visibleProcess.has(key) && !(owner.partialProcess && this.model.hasMoreMessages)) continue;
-        if (owner.leadIds?.length) addHeader(owner);
-        if (!this.openProcesses.includes(key)) {
+        if (owner.leadIds?.length || (turn && !turn.settled)) addHeader(owner);
+        if (!expanded.has(key) && (!line.message || turn?.preview !== line.message)) {
           hidden.add(key); this.hiddenProcessAnchors.set(line.readingId, 'process:' + key);
           if (line.plan && this.reading.readingPlan === line.id) this.reading.setPlanReading(line.id, false);
           continue;
         }
         addHeader(owner);
-        line.soleProcessGroup = !!line.message?.work && counts.get(key) === 1;
+        // Each section belongs to this one explicit disclosure. Keep per-section
+        // closes, but do not require an extra tap for every intervening paragraph.
+        line.soleProcessGroup = !!line.message?.work;
       }
       const reply = line.message;
-      if (reply && (hidden.has(reply.itemId) || (reply.partialProcess && this.model.hasMoreMessages))) addHeader(reply);
-      line.hasProcess = !!reply && shown.has(reply.itemId);
+      if (reply && (hidden.has(keyOf(reply)) || (reply.partialProcess && this.model.hasMoreMessages))) addHeader(reply);
+      line.hasProcess = !!reply && shown.has(keyOf(reply));
       result.push(line);
     }
     return result;
   }
+  processOpen(itemId: string): boolean {
+    return (this.viewingHistory ? this.historyProcesses : this.openProcesses).includes(itemId);
+  }
   toggleProcess(reply: ChatMessage): void {
     if (!this.active || reply.ownerTarget !== this.model.target()) return;
-    const opening = !this.openProcesses.includes(reply.itemId);
+    const historical = this.viewingHistory, disclosure = this.historyDisclosure;
+    if (historical && (!reply.historical || (!this.lastBranchMessages.includes(reply) &&
+      !this.lines.some((line: ConversationLine): boolean => line.processReply === reply)))) return;
+    if (!historical && reply.historical && !this.lines.some((line: ConversationLine): boolean => line.processReply === reply)) return;
+    const key = processKeyOf(reply);
+    const opening = !this.processOpen(key);
+    const archivedWork = historical && opening ? new Set<string>(reply.processIds || []) : undefined;
+    const needsDetails = !!archivedWork && this.lastBranchMessages.some((message: ChatMessage): boolean =>
+      archivedWork.has(message.id) && !!message.work?.inspectionSteps.some((step: WorkInspectionStep): boolean => step.kind === 'fold'));
     const revision = ++this.processRevision, epoch = this.reading.readingEpoch, motion = this.reading.readingMotion;
-    const headerId = 'process:' + reply.itemId;
+    const headerId = 'process:' + key;
     const nativeIndex = this.lineIndexCache.get(this.lines, this.linesPosVersion, 'line', headerId) + this.reading.readingPrefix();
     let offset: number = Number.NaN;
     try { offset = this.reading.scroller.getItemRect(nativeIndex).y; } catch (_) {}
     this.reading.holdWorkReading((): void => {
-      if (opening) {
-        this.reading.atEnd = false;
-        this.openProcesses = this.openProcesses.concat([reply.itemId]);
-      } else this.openProcesses = this.openProcesses.filter((id: string): boolean => id !== reply.itemId);
+      if (opening) this.reading.atEnd = false;
+      const ids = historical ? this.historyProcesses : this.openProcesses;
+      const next = opening ? ids.concat([key]) : ids.filter((id: string): boolean => id !== key);
+      if (historical) this.historyProcesses = next;
+      else this.openProcesses = next;
       this.syncTimeline();
     });
     if (!opening) return;
-    const isOpen = (): boolean => this.mounted && this.active && epoch === this.reading.readingEpoch && this.openProcesses.includes(reply.itemId);
-    void this.model.expandTurnProcess(reply, isOpen).then((): void => {
+    const isOpen = (): boolean => this.mounted && this.active && epoch === this.reading.readingEpoch &&
+      this.historyDisclosure === disclosure && this.processOpen(key);
+    const expansion = historical ? (needsDetails ? this.revisions.expandBranchWork() : Promise.resolve(false)) :
+      this.model.expandTurnProcess(reply, isOpen);
+    void expansion.then((): void => {
       if (!isOpen()) return;
       const restore = new ConversationFrame((): void => {
         if (!isOpen() || this.processRevision !== revision || this.reading.readingMotion !== motion || !Number.isFinite(offset)) return;
@@ -486,10 +734,16 @@ export class ConversationMessages {
   }
   processLabel(reply: ChatMessage): string {
     const ms = reply.turnMilliseconds;
-    if (ms === undefined || !Number.isFinite(ms) || ms < 0) return tr('turn_process');
+    if (ms === undefined || !Number.isFinite(ms) || ms < 0) {
+      if (reply.liveSummary) return reply.liveSummary;
+      if (reply.work?.running) return activityHeading(reply.work, tr).title;
+      if (reply.role === 'work' && reply.toolCount) return tr('activity_total_calls').replace('{n}', String(reply.toolCount));
+      return tr('turn_process');
+    }
     const sec = Math.floor(ms / 1000), min = Math.floor(sec / 60);
     const key = min >= 60 ? 'turn_elapsed_hours' : min ? 'turn_elapsed_minutes' : ms > 0 && ms < 1000 ? 'turn_elapsed_short' : 'turn_elapsed_seconds';
-    return tr(key).replace('{h}', String(Math.floor(min / 60))).replace('{m}', String(min % 60)).replace('{s}', String(sec % 60));
+    const elapsed = tr(key).replace('{h}', String(Math.floor(min / 60))).replace('{m}', String(min % 60)).replace('{s}', String(sec % 60));
+    return reply.liveSummary ? reply.liveSummary + ' · ' + elapsed : elapsed;
   }
   async syncWork(): Promise<void> {
     const target = this.model.target();
@@ -509,19 +763,51 @@ export class ConversationMessages {
     lease.write(JSON.stringify(Wire.payload(['expanded'], [this.expanded]))).catch((): void => {
       if (this.workView === lease && lease.valid()) this.model.error = 'cache_unavailable';
     });
-    if (this.expanded.includes(id)) this.model.expandWork(message);
+    if (this.expanded.includes(id) && !message.historical) void this.model.expandWork(message);
   }
   retireWork(): void {
     this.workView = undefined;
     this.workTarget = '';
   }
 
+  workExpanded(line: ConversationLine): boolean {
+    const id = line.message!.id;
+    const closed = this.viewingHistory ? this.historyClosedSolo : this.closedSoloGroups;
+    const expanded = this.viewingHistory ? this.historyExpanded : this.expanded;
+    return line.soleProcessGroup ? !closed.includes(id) : expanded.includes(id);
+  }
+
+  loadWorkGroup(message: ChatMessage): void {
+    if (!this.active || message.ownerTarget !== this.model.target()) return;
+    if (!this.viewingHistory) {
+      if (!message.historical) void this.model.expandWork(message);
+      return;
+    }
+    if (message.historical && this.lastBranchMessages.includes(message) &&
+      message.work?.inspectionSteps.some((step: WorkInspectionStep): boolean => step.kind === 'fold')) {
+      void this.revisions.expandBranchWork();
+    }
+  }
+
   toggleWorkGroup(line: ConversationLine): void {
     const message = line.message!;
+    if (this.viewingHistory) {
+      if (!this.active || !message.historical || message.ownerTarget !== this.model.target() || !this.lastBranchMessages.includes(message)) return;
+      const ids = line.soleProcessGroup ? this.historyClosedSolo : this.historyExpanded;
+      const next = ids.includes(message.id) ? ids.filter((id: string): boolean => id !== message.id) : ids.concat([message.id]);
+      if (line.soleProcessGroup) this.historyClosedSolo = next;
+      else this.historyExpanded = next;
+      if (this.workExpanded(line)) this.loadWorkGroup(message);
+      this.syncTimeline();
+      return;
+    }
+    // Earlier engine stretches are read-only too, but their local rows are part
+    // of the live list. Reject a stale archive callback once its row detached.
+    if (message.historical && !this.lines.includes(line)) return;
     if (!line.soleProcessGroup) { this.toggleWork(message); return; }
     if (this.closedSoloGroups.includes(message.id)) {
       this.closedSoloGroups = this.closedSoloGroups.filter((id: string): boolean => id !== message.id);
-      void this.model.expandWork(message);
+      this.loadWorkGroup(message);
     } else this.closedSoloGroups = this.closedSoloGroups.concat([message.id]);
   }
 
@@ -675,10 +961,14 @@ export class ConversationMessages {
     const idx = findAdjacentUserTurnIndex(this.diagnosticLines(), anchor, direction);
     if (idx < 0) return;
     Haptics.tap();
-    try {
-      this.reading.atEnd = false;
-      this.reading.scroller.scrollToIndex(this.reading.readingPrefix() + idx, !this.environment.reduceMotion, ScrollAlign.START);
-    } catch (_) {}
+    const turn = this.lines[idx];
+    const owner = this.model, generation = owner.connectionGeneration(), scope = owner.scope(), target = owner.target();
+    const history = owner.transcriptHistory(), branch = this.revisions.selectedBranchId;
+    const epoch = this.reading.readingEpoch, motion = this.reading.readingMotion;
+    const current = (): boolean => this.mounted && this.active && this.model === owner && owner.owns(generation, scope) &&
+      owner.target() === target && owner.transcriptHistory() === history && this.revisions.selectedBranchId === branch &&
+      this.reading.readingEpoch === epoch && this.reading.readingMotion === motion;
+    this.reading.requestLineJump(idx, turn.id, current, (): void => {}, ScrollAlign.START, false);
   }
   isCodexWaiting(): boolean {
     if (this.model.selected.kind !== 'session') return false;

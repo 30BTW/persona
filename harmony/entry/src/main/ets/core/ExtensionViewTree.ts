@@ -34,6 +34,31 @@ const MAX_NODES: number = 300;
 const MAX_OPERATIONS: number = 256;
 const MAX_SAFE_VERSION: string = '9007199254740991';
 
+/** The native assistant renderer and its advertised capabilities must agree. Extension streams have a separate set. */
+export const ASSISTANT_CARD_COMPONENTS: readonly string[] = [
+  'text', 'metric', 'progress', 'row', 'button', 'link', 'field', 'divider', 'chart', 'stat_grid', 'segmented',
+  'markdown', 'table', 'empty', 'loading', 'html', 'header', 'breadcrumb', 'code', 'diff', 'image', 'grid', 'carousel',
+  'cell_strip', 'matrix_grid', 'diagram', 'formula', 'control_bar', 'graph'
+];
+
+export function supportsAssistantCardPage(page: ExtensionViewRecord): boolean {
+  if (!Array.isArray(page['sections'])) return false;
+  let components = 0;
+  for (const value of array(page['sections'])) {
+    const section = record(value);
+    if (!Array.isArray(section['items'])) return false;
+    const items = array(section['items']);
+    components += items.length;
+    if (components > MAX_NODES) return false;
+    for (const raw of items) {
+      const item = record(raw);
+      const type = text(item, 'type');
+      if (!ASSISTANT_CARD_COMPONENTS.includes(type) || (type === 'field' && text(item, 'kind') === 'secret')) return false;
+    }
+  }
+  return true;
+}
+
 function utf8Length(value: string): number { return util.TextEncoder.create('utf-8').encodeInto(value).byteLength; }
 function record(value: Object | null | undefined): ExtensionViewRecord {
   if (value === null || value === undefined || typeof value !== 'object' || Array.isArray(value)) return {};

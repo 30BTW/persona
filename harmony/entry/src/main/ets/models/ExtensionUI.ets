@@ -28,7 +28,8 @@ import { parseConversationIntent, validConversationOrigin } from '../core/Extens
 import { HARMONY_STREAM_V1_UI_VERSION, HARMONY_VIEW_UI_VERSION } from '../core/SurfaceStream';
 import { ViewDataModelStore } from '../core/ViewExpr';
 import {
-  actionForStreamEvent, extensionUIActionSlotsForView, extensionUIFieldValues, parseExtensionUIFrame, parseExtensionUIEvent,
+  ASSISTANT_CARD_COMPONENTS, actionForStreamEvent, extensionUIActionSlotsForView, extensionUIFieldValues,
+  parseExtensionUIFrame, parseExtensionUIEvent,
   reduceExtensionUIStream, streamRequestText, validStreamInteractionValue
 } from '../core/ExtensionViewTree';
 import { isUnsupportedExtensionClientError } from '../core/ExtensionSchedulesClients';
@@ -389,9 +390,7 @@ export class ExtensionUIModel implements ExtensionPresentation {
       'image', 'grid', 'carousel', 'cell_strip', 'matrix_grid', 'diagram', 'formula', 'control_bar'];
   }
   static assistantCardComponents(): string[] {
-    return ['text', 'metric', 'progress', 'row', 'button', 'link', 'field', 'divider', 'chart', 'stat_grid', 'segmented',
-      'markdown', 'table', 'empty', 'loading', 'html', 'header', 'breadcrumb', 'code', 'diff', 'image', 'grid', 'carousel',
-      'cell_strip', 'matrix_grid', 'diagram', 'formula', 'control_bar', 'graph'];
+    return ASSISTANT_CARD_COMPONENTS.slice();
   }
   static assistantCardCapabilities(): ExtensionViewRecord {
     return {

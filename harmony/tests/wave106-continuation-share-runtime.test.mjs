@@ -222,7 +222,7 @@ test('live reader restores the message offset, retires pagination and ignores a 
   await lease.promise;
   for (const frame of frames) frame.onFrame(0);
   assert.equal(reader.readingLoading, false);
-  assert.deepEqual(calls, [[3, false, 1, { extraOffset: 17.5 }]]);
+  assert.deepEqual(calls, [[2, false, 1, { extraOffset: 17.5 }]], 'the welcome row is absent once the message is loaded');
   assert.deepEqual(decode(encode(target)).scroll, scroll);
   reader.saveReading();
   assert.equal(decode(encode(target)).scroll, undefined);

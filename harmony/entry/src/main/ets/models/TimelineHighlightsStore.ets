@@ -36,8 +36,31 @@ export interface HighlightJumpHost {
   readonly isActive: () => boolean;
   readonly isMounted: () => boolean;
   readonly lines: readonly HighlightSourceLine[];
-  scrollToLine: (lineIndex: number, lineId: string) => void;
+  indexOfLine: (lineId: string) => number;
+  scrollToLine: (lineIndex: number, lineId: string, current: () => boolean, landed: () => void) => void;
   syncTimeline: () => void;
+}
+
+/** Raw item IDs are scoped to the current engine leg. An older leg may reuse every ID. */
+class LiveTurnIndex {
+  private exact: Map<string, number> = new Map();
+  private inputs: Map<string, number> = new Map();
+
+  static inputKey(message: ChatMessage): string {
+    return message.role === 'user' ? inputEntryId(message.itemId || message.id) : '';
+  }
+
+  add(message: ChatMessage, index: number): void {
+    if (message.historical) return;
+    if (message.itemId && !this.exact.has(message.itemId)) this.exact.set(message.itemId, index);
+    if (message.id && !this.exact.has(message.id)) this.exact.set(message.id, index);
+    const entry = LiveTurnIndex.inputKey(message);
+    if (entry && !this.inputs.has(entry)) this.inputs.set(entry, index);
+  }
+
+  resolve(id: string): number {
+    return this.exact.get(id) ?? this.inputs.get(inputEntryId(id)) ?? -1;
+  }
 }
 
 /**
@@ -271,30 +294,41 @@ export class TimelineHighlightsStore {
     return count;
   }
 
+  loadedMarks(lines: readonly HighlightSourceLine[]): EdgeScrubMark[] {
+    const sources: EdgeScrubSourceLine[] = [];
+    for (let i = 0; i < lines.length; i++) {
+      const msg = lines[i].message;
+      if (msg?.role !== 'user') continue;
+      sources.push({
+        id: lines[i].id, lineIndex: i, role: msg.role, text: msg.text,
+        hasImages: msg.imagePaths.length > 0 || !!msg.imageId || msg.localImageCount > 0
+      });
+    }
+    return buildEdgeScrubMarks(sources);
+  }
+
   buildHighlightTurns(
     model: ClientModel,
     starred: StarredStore,
-    lines: readonly HighlightSourceLine[]
+    lines: readonly HighlightSourceLine[],
+    viewingHistory: boolean = false
   ): HighlightTurnItem[] {
     if (model.timelineHighlights !== true) return [];
     const _previewRev = this.previewRevision;
     const _starIdxRev = starred.indexRevision;
     const _starPendRev = starred.pendingRevision;
 
-    const lineByEntry = new Map<string, number>();
+    const history = model.transcriptHistory();
+    const useIndex = this.serverInputs.length > 0 && !viewingHistory && (!this.history || !history || this.history === history);
+    const live = new LiveTurnIndex();
     const loadedLineMeta: LoadedLineOverlayMeta[] = [];
     for (let i = 0; i < lines.length; i++) {
       const msg = lines[i].message;
-      if (!msg) continue;
+      if (!msg || msg.historical) continue;
+      if (useIndex) live.add(msg, i);
       const itemIds: string[] = [];
-      if (msg.itemId) {
-        itemIds.push(msg.itemId);
-        lineByEntry.set(inputEntryId(msg.itemId), i);
-      }
-      if (msg.id) {
-        itemIds.push(msg.id);
-        if (!lineByEntry.has(inputEntryId(msg.id))) lineByEntry.set(inputEntryId(msg.id), i);
-      }
+      if (msg.itemId) itemIds.push(msg.itemId);
+      if (msg.id) itemIds.push(msg.id);
       if (msg.work && msg.work.events) {
         for (const ev of msg.work.events) {
           if (ev.id) itemIds.push(ev.id);
@@ -318,10 +352,9 @@ export class TimelineHighlightsStore {
     }
 
     let baseTurns: HighlightTurnItem[] = [];
-    if (this.serverInputs.length > 0) {
+    if (useIndex) {
       baseTurns = this.serverInputs.map((pos: UserInputPosition, idx: number): HighlightTurnItem => {
-        const entry = inputEntryId(pos.id);
-        const lineIdx = lineByEntry.get(entry) ?? -1;
+        const lineIdx = live.resolve(pos.id);
         const line = lineIdx >= 0 ? lines[lineIdx] : undefined;
         const msg = line?.message;
         const cached = this.previewCache.get(pos.id);
@@ -348,22 +381,11 @@ export class TimelineHighlightsStore {
         };
       });
     } else {
-      const sources: EdgeScrubSourceLine[] = [];
-      for (let i = 0; i < lines.length; i++) {
-        const msg = lines[i].message;
-        if (!msg) continue;
-        sources.push({
-          id: lines[i].id,
-          role: msg.role,
-          text: msg.text,
-          hasImages: msg.imagePaths.length > 0 || !!msg.imageId || msg.localImageCount > 0
-        });
-      }
-      const fallbackMarks = buildEdgeScrubMarks(sources);
+      const fallbackMarks = this.loadedMarks(lines);
       baseTurns = fallbackMarks.map((mark: EdgeScrubMark): HighlightTurnItem => {
         const line = mark.lineIndex >= 0 && mark.lineIndex < lines.length ? lines[mark.lineIndex] : undefined;
         const msg = line?.message;
-        const itemId = msg?.itemId || msg?.id || mark.id;
+        const itemId = msg?.historical ? mark.id : msg?.itemId || msg?.id || mark.id;
         const seq = seqByItemId.get(inputEntryId(itemId)) ?? mark.ordinal;
         const answer = mark.lineIndex >= 0 ? this.lineAnswerExcerpt(lines, mark.lineIndex) : '';
         const changedFiles = mark.lineIndex >= 0 ? this.lineChangedFilesCount(lines, mark.lineIndex) : 0;
@@ -438,64 +460,73 @@ export class TimelineHighlightsStore {
     });
   }
 
-  private lineMatchesItemId(line: HighlightSourceLine | undefined, itemId: string): boolean {
-    if (!line || !itemId) return false;
-    const entry = inputEntryId(itemId);
-    const msg = line.message;
-    if (!msg) return line.id === itemId;
-    const msgId = msg.itemId || msg.id;
-    return msgId === itemId || (!!msgId && inputEntryId(msgId) === entry) || line.id === itemId;
-  }
-
   private findTurnLineIndex(lines: readonly HighlightSourceLine[], itemId: string): number {
     if (!itemId) return -1;
+    // One target during pagination: keep only the first matching grouped input.
+    // An exact match anywhere in the live leg always takes precedence.
+    const entry = inputEntryId(itemId);
+    let fallback = -1;
     for (let i = 0; i < lines.length; i++) {
-      if (this.lineMatchesItemId(lines[i], itemId)) return i;
+      const msg = lines[i].message;
+      if (!msg || msg.historical) continue;
+      if (msg.itemId === itemId || msg.id === itemId) return i;
+      if (fallback < 0 && entry && LiveTurnIndex.inputKey(msg) === entry) fallback = i;
     }
-    return -1;
+    return fallback;
   }
 
   private markQuestionRead(model: ClientModel, line: HighlightSourceLine | undefined): void {
-    const rawKey = line?.message?.itemId || line?.message?.id || '';
+    const msg = line?.message;
+    if (!msg || msg.role !== 'user' || msg.historical || msg.localOperation) return;
+    const rawKey = msg.itemId || msg.id;
     const qKey = rawKey ? questionEntryKey(rawKey) : '';
     if (qKey && model.isChat()) void model.markQuestionAnswersRead([qKey], model.selected);
   }
 
-  async jumpToTurn(host: HighlightJumpHost, itemId: string, lineIndexHint: number, seqHint: number = 0): Promise<void> {
+  async jumpToTurn(host: HighlightJumpHost, itemId: string, lineIndexHint: number, seqHint: number = 0,
+    displayId: string = ''): Promise<void> {
     Haptics.tap();
     const jumpSeq = ++this.jumpSeq;
-    if (this.disposed || !host.isMounted() || !host.isActive()) {
-      if (this.jumpingTurnId) this.jumpingTurnId = '';
-      return;
-    }
-    const hintedValid = lineIndexHint >= 0 && lineIndexHint < host.lines.length &&
-      (!itemId || this.lineMatchesItemId(host.lines[lineIndexHint], itemId));
-    const fastIdx = hintedValid ? lineIndexHint : this.findTurnLineIndex(host.lines, itemId);
-    if (fastIdx >= 0) {
-      if (this.jumpingTurnId) this.jumpingTurnId = '';
-      const line = host.lines[fastIdx];
-      host.scrollToLine(fastIdx, line.id);
-      this.markQuestionRead(host.model, line);
-      return;
-    }
+    if (this.jumpingTurnId) this.jumpingTurnId = '';
     const owner = host.model;
     const generation = owner.connectionGeneration();
     const scope = owner.scope();
     const target = owner.target();
-    this.jumpingTurnId = itemId;
+    const highlights = owner.timelineHighlights;
     const stillCurrent = (): boolean => !this.disposed && this.jumpSeq === jumpSeq && host.isMounted() && host.isActive() &&
-      host.model === owner && owner.owns(generation, scope) && owner.target() === target && owner.timelineHighlights === true;
+      host.model === owner && owner.owns(generation, scope) && owner.target() === target && owner.timelineHighlights === highlights;
+    const land = (index: number): void => {
+      const line = host.lines[index];
+      if (!line?.message || !stillCurrent()) return;
+      host.scrollToLine(index, line.id, stillCurrent, (): void => {
+        if (stillCurrent()) this.markQuestionRead(owner, line);
+      });
+    };
+    if (!stillCurrent()) return;
+    // A loaded selection is a display identity, including any engine stretch prefix.
+    // Do not reinterpret a disappeared row as a raw item from another stretch.
+    const hint = lineIndexHint >= 0 ? host.lines[lineIndexHint] : undefined;
+    if (displayId) {
+      const index = hint?.id === displayId ? lineIndexHint : host.indexOfLine(displayId);
+      if (index >= 0 && host.lines[index]?.id === displayId) land(index);
+      return;
+    }
+    if (hint?.message && !hint.message.historical && itemId &&
+      (hint.message.itemId === itemId || hint.message.id === itemId)) {
+      land(lineIndexHint);
+      return;
+    }
+    this.jumpingTurnId = itemId;
     try {
       for (let page = 0; page <= 25; page++) {
         if (!stillCurrent()) return;
         const foundIdx = this.findTurnLineIndex(host.lines, itemId);
         if (foundIdx >= 0) {
-          const line = host.lines[foundIdx];
-          host.scrollToLine(foundIdx, line.id);
-          this.markQuestionRead(owner, line);
+          land(foundIdx);
           return;
         }
-        if (page === 25 || !owner.hasMoreMessages || !owner.connected || (seqHint > 0 && owner.oldestTranscriptSeq > 0 && owner.oldestTranscriptSeq <= seqHint)) break;
+        if (page === 25 || !highlights || !owner.hasMoreMessages || !owner.connected ||
+          (seqHint > 0 && owner.oldestTranscriptSeq > 0 && owner.oldestTranscriptSeq <= seqHint)) break;
         if (!await owner.loadOlder()) break;
         if (!stillCurrent()) return;
         host.syncTimeline();

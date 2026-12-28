@@ -109,6 +109,7 @@ export interface PlacementMessage {
  * Returns message id → its cards, in the order given.
  */
 export function placeChildCards(messages: readonly PlacementMessage[], cards: readonly ChildCard[], complete: boolean): Map<string, ChildCard[]> {
+  if (cards.length === 0) return new Map<string, ChildCard[]>();
   interface Exchange { start: number; work: string; reply: string; }
   const exchanges: Exchange[] = [];
   for (const m of messages) {
@@ -122,12 +123,29 @@ export function placeChildCards(messages: readonly PlacementMessage[], cards: re
   }
   const out = new Map<string, ChildCard[]>();
   if (!exchanges.length) return out;
+  // Transcript order is authoritative. When a later exchange has an earlier
+  // or equal clock, every card eligible for the old one belongs to the later
+  // one instead. Keep only increasing starts. Each exchange enters and leaves
+  // this index at most once, including across clock corrections.
+  const starts: Exchange[] = [];
+  for (const exchange of exchanges) {
+    if (!Number.isFinite(exchange.start)) continue;
+    while (starts.length && starts[starts.length - 1].start >= exchange.start) starts.pop();
+    starts.push(exchange);
+  }
   for (const card of cards) {
     let home: Exchange | undefined;
-    if (!Number.isFinite(card.at)) home = exchanges[exchanges.length - 1];
+    const at = card.at;
+    if (!Number.isFinite(at)) home = exchanges[exchanges.length - 1];
     else {
-      for (const e of exchanges) if (Number.isFinite(e.start) && e.start <= card.at) home = e;
-      if (!home && complete) home = exchanges[0];
+      let low = 0, high = starts.length;
+      while (low < high) {
+        const middle = Math.floor((low + high) / 2);
+        if (starts[middle].start <= at) low = middle + 1;
+        else high = middle;
+      }
+      if (low > 0) home = starts[low - 1];
+      else if (complete) home = exchanges[0];
     }
     const id = home ? home.work || home.reply : '';
     if (!id) continue;

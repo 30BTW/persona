@@ -5,7 +5,7 @@ import test from 'node:test';
 import { hidesBotmuxSentinel } from '../entry/src/main/ets/core/BotmuxPresentation.ts';
 import { evaluateBubbleFold } from '../entry/src/main/ets/core/BubbleFold.ts';
 import { placeCardReplies } from '../entry/src/main/ets/core/CardReplyPlace.ts';
-import { TimelinePositionIndex } from '../entry/src/main/ets/core/ConversationTimeline.ts';
+import { TimelinePositionIndex, TimelineViewport } from '../entry/src/main/ets/core/ConversationTimeline.ts';
 import { splitSentQuotes } from '../entry/src/main/ets/core/SentQuotes.ts';
 
 const read = path => readFileSync(new URL('../entry/src/main/ets/' + path + '.ets', import.meta.url), 'utf8');
@@ -72,7 +72,7 @@ const line = reader.match(/export class ConversationLine \{[\s\S]*?^\}/m)[0];
 const source = (line + '\n' + messages.slice(messages.indexOf('const workBatchSize:')))
   .replace(/@(?:ObservedV2|Trace|Computed)\s+/g, '').replace(/\bexport /g, '');
 const native = {
-  hidesBotmuxSentinel, evaluateBubbleFold, placeCardReplies, TimelinePositionIndex, splitSentQuotes,
+  hidesBotmuxSentinel, evaluateBubbleFold, placeCardReplies, TimelinePositionIndex, TimelineViewport, splitSentQuotes,
   ConversationMarkdownCache: class {}, replyTranslationStore: {}, Tokens: { touch: 44, section: 20, page: 16, readingMax: 700, hairline: 1 },
   tr: key => key, Wire: { bool: (data, key) => !!data[key] }, extractSessionContextDiagnostic: data => data.diagnostic,
   ConversationFrame: class { constructor(action) { this.action = action; } },

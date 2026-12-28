@@ -698,3 +698,97 @@ test('TranscriptModel retries failed LocalStore.put() on next flush() without ca
   assert.equal(writes.length, 1);
   assert.equal(writes[0].history, 'h-retry');
 });
+
+async function u7TranscriptAndFeed(t) {
+  const {AssistantFeedModel} = await import('../entry/src/main/ets/models/AssistantFeed.ets');
+  const row = {kind: 'conversation', manager: 'work', machine: 'host', id: 'thread', session: 'conversation-session'};
+  const key = JSON.stringify(['scope', row.kind, row.machine, row.id]);
+  const old = {id: 'pre-clear', kind: 'notice', at: '2026-11-11T09:00:00Z', conversation: row.id, manager: row.manager,
+    after_item_id: 'user-1', turn_id: 'turn-1', causal_seq: 8, causal_epoch: 1};
+  const reads = [];
+  const activity = {items: [old], view_blocks: ['pre-clear#0/0']};
+  const page = {items: [], history: 'cleared', clear_floor_seq: 120, from_seq: 120, to_seq: 120, has_more: false};
+  const repo = {
+    transport: {send() {}},
+    async call(path) {
+      if (path.includes('/feed')) return activity;
+      if (path.includes('/items?') && path.includes('/sessions/')) {
+        // Bound a broken client's retry loop: after three exact Hub spans provide a legacy answer.
+        reads.push(path);
+        return reads.length <= 3 ? page : {...page, from_seq: 0};
+      }
+      return {};
+    }
+  };
+  const client = {
+    profile: {manager: row.manager}, sessions: [], machines: [], scope: () => 'scope',
+    connectionGeneration: () => 1, owns: (generation, scope) => generation === 1 && scope === 'scope',
+    repo: () => repo, observeEvents: () => () => {}, target: () => key, operationBlocked: () => false
+  };
+  const feed = new AssistantFeedModel();
+  await feed.open(client, row);
+  t.after(() => feed.close());
+  assert.deepEqual(feed.items, [old]);
+  const transcript = new TranscriptModel(row, repo, {async get() {return '';}, async put() {return true;}},
+    key, () => {}, e => {throw e;});
+  t.after(() => transcript.close());
+  return {feed, transcript, page, reads, activity};
+}
+
+test('B22 transcript HTTP empty segment clears feed even when feed and transcript use different high waters', async t => {
+  const {feed, transcript} = await u7TranscriptAndFeed(t);
+  await transcript.latest();
+  assert.deepEqual([feed.items, feed.viewBlocks], [[], []]);
+});
+
+test('B22 transcript authoritative WS clear reaches the same owner only and rejects a wrong session', async t => {
+  const {feed, transcript, page} = await u7TranscriptAndFeed(t);
+  const frame = {...page, type: 'items', backlog: true, machine_id: 'host', session_id: 'conversation-session'};
+  transcript.receive({...frame, session_id: 'other'});
+  assert.equal(feed.items.length, 1);
+  transcript.receive(frame);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual([feed.items, feed.viewBlocks], [[], []]);
+});
+
+test('B22 transcript cold clear span anchors immediately and cannot loop on fetch_latest', async t => {
+  const {transcript, reads} = await u7TranscriptAndFeed(t);
+  await transcript.latest();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual({reads: reads.length, covered: transcript.currentCovered()}, {reads: 1, covered: 120});
+});
+
+test('B22 transcript first message after a clear remains covered without a retry storm', async t => {
+  const {transcript, reads, page} = await u7TranscriptAndFeed(t);
+  page.items = [{id: 'user-121', seq: 121, kind: 'text', role: 'user', text: 'new', at: '2026-11-11T10:00:01.000000501Z'}];
+  page.to_seq = 121;
+  await transcript.latest();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual([reads.length, transcript.currentCovered(), transcript.currentItems().map(row => row.id)], [1, 121, ['user-121']]);
+});
+
+test('B22 an unanchored fallback frame does not clear a conversation', async t => {
+  const {feed, transcript, page} = await u7TranscriptAndFeed(t);
+  transcript.receive({...page, type: 'items', backlog: true, fallback: true, machine_id: 'host', session_id: 'conversation-session'});
+  assert.equal(feed.items.length, 1);
+});
+
+test('B22 delayed prior-history WS replace cannot move a cleared transcript back across its floor', async t => {
+  const {transcript, page} = await u7TranscriptAndFeed(t);
+  const frame = {...page, type: 'items_replace', machine_id: 'host', session_id: 'conversation-session'};
+  transcript.receive(frame);
+  assert.equal(transcript.currentCovered(), 120);
+  transcript.receive({...frame, clear_floor_seq: 19, history: 'previous', from_seq: 19, to_seq: 20,
+    items: [{seq: 20, id: 'user-20', role: 'user', kind: 'text', text: 'before clear'}]});
+  assert.deepEqual([transcript.history(), transcript.currentCovered(), transcript.currentItems()], ['cleared', 120, []]);
+});
+
+test('B22 a feed-first clear also fences older WS transcript replacements before the latest span arrives', async t => {
+  const {feed, transcript, activity} = await u7TranscriptAndFeed(t);
+  Object.assign(activity, {items: [], clear_floor_seq: 120, clear_floor_at: '2026-11-11T10:00:01Z', view_blocks: []});
+  await feed.refresh();
+  transcript.receive({type: 'items_replace', machine_id: 'host', session_id: 'conversation-session',
+    history: 'retired', clear_floor_seq: 19, from_seq: 19, to_seq: 20,
+    items: [{seq: 20, id: 'user-20', role: 'user', kind: 'text', text: 'before clear'}]});
+  assert.deepEqual(transcript.currentItems(), []);
+});

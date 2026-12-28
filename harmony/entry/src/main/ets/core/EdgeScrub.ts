@@ -64,6 +64,8 @@ export function edgeScrubYOf(column: EdgeScrubColumn, index: number): number {
 
 export interface EdgeScrubSourceLine {
   readonly id: string;
+  /** Index in the rendered transcript, including non-message rows. */
+  readonly lineIndex?: number;
   readonly role: string;
   readonly text: string;
   readonly hasImages: boolean;
@@ -82,7 +84,7 @@ export function buildEdgeScrubMarks(lines: readonly EdgeScrubSourceLine[]): Edge
     const label = cleaned ? (cleaned.length > 72 ? cleaned.slice(0, 71) + '…' : cleaned) : 'Photo';
     marks.push({
       id: line.id,
-      lineIndex: i,
+      lineIndex: line.lineIndex ?? i,
       ordinal: ordinal,
       text: label,
       preview: `${ordinal}. ${label}`

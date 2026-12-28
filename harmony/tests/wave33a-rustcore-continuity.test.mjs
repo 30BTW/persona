@@ -1085,3 +1085,30 @@ test('Production wiring invariants: EntryAbility registers NativeCore continuity
   assert.ok(tmSrc.includes('new CoreContinuityDriver('));
   assert.ok(tmSrc.includes('this.driver.close()'));
 });
+
+test('B22 real Rust continuity accepts a post-clear span once and preserves turn identity and sub-ms time', async context => {
+  await withHostReplay(context, async (core, tracker) => {
+    const reads = [], published = [];
+    const item = {id: 'user-121', seq: 121, role: 'user', kind: 'text', text: 'post clear',
+      turn_id: 'turn-121', at: '2026-11-11T10:00:01.000000501Z'};
+    const repo = {transport: {send() {}}, async call(path) {
+      reads.push(path);
+      return {items: [item], history: 'cleared', clear_floor_seq: 120,
+        from_seq: reads.length <= 3 ? 120 : 0, to_seq: 121, has_more: false};
+    }};
+    const model = new TranscriptModel({id: 'thread', session: 'thread', machine: 'host', kind: 'conversation'},
+      repo, {async get() {return '';}, async put() {return true;}}, 'native-clear', items => published.push(items),
+      error => {throw error;}, undefined, undefined, false,
+      {continuityCoreFactory: createHostReplayContinuityFactory(core, tracker)});
+    try {
+      await model.open();
+      await tracker.whenSettled();
+      assert.equal(model.driver.usesRustCore, true);
+      assert.deepEqual([reads.length, model.currentCovered(), published.at(-1)], [1, 121, [item]]);
+    } finally {
+      await model.close();
+      await tracker.whenSettled();
+    }
+    assert.equal(tracker.liveHandles.size, 0);
+  });
+});

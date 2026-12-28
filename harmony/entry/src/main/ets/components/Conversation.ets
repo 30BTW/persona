@@ -120,8 +120,7 @@ import type { SubagentItem, WorkflowAgent, WorkflowRun } from '../core/WorkflowC
 import { hidesBotmuxSentinel } from '../core/BotmuxPresentation';
 import { canReviewTurnChanges, routeTurnReview } from '../core/TurnChanges';
 import type { TurnChangedFile, TurnChangeSet } from '../core/WorkPresentation';
-import { buildEdgeScrubMarks } from '../core/EdgeScrub';
-import type { EdgeScrubMark, EdgeScrubSourceLine } from '../core/EdgeScrub';
+import type { EdgeScrubMark } from '../core/EdgeScrub';
 import { ImportantTurnsSheet } from './ImportantTurnsSheet';
 import type { HighlightTurnItem } from '../core/TimelineHighlights';
 import { TimelineHighlightsStore, type HighlightJumpHost } from '../models/TimelineHighlightsStore';
@@ -216,7 +215,8 @@ export struct Conversation {
   @Local private engineStretches: EngineStretchesLoader = new EngineStretchesLoader();
   @Local private askSideOpen: boolean = false;
   @Local private sideListOpen: boolean = false;
-  @Local private sideSheetOpen: boolean = false;
+  @Local private sideSheetVisible: boolean = false;
+  @Local private sideSheetPresentation: number = 0;
   @Local private activeSideRow: ResourceRow | undefined = undefined;
   @Local private activeSideTabId: string = '';
   @Local private pendingSideRow: ResourceRow | undefined = undefined;
@@ -229,6 +229,7 @@ export struct Conversation {
   @Local private dictationRequest: number = 0;
   private attachmentContinuation?: ComposerAttachmentContinuation;
   private sideContextTarget: string = '';
+  private wasUsingSideSplitPane: boolean = false;
   private handledAskSideRequest: number = 0;
   private handledAssistantModelRequest: number = 0;
   private handledImportantTurnsRequest: number = 0;
@@ -245,8 +246,14 @@ export struct Conversation {
     const nav = resolveChatEntityNavigation(address, this.model, manager, (kind: string): string => tr(kind === 'todo' ? 'todos' : kind === 'knowledge' ? 'knowledge' : kind === 'conversation' ? 'main_chat' : 'agents'));
     if (nav.action === 'jump_message' && nav.itemId) {
       if (!this.usesSideSplitPane && this.sideSheetOpen) this.sideSheetOpen = false;
-      const idx = this.messages.lineIndexCache.get(this.lines, this.messages.linesPosVersion, 'message', nav.itemId);
-      void this.highlightsStore.jumpToTurn(this.jumpHost(), nav.itemId, idx, idx >= 0 ? (this.lines[idx].message?.at || 0) : 0);
+      let idx = this.messages.lineIndexCache.get(this.lines, this.messages.linesPosVersion, 'message', nav.itemId);
+      if (idx >= 0 && !this.viewingHistory && this.lines[idx]?.message?.historical && this.lines[idx]?.message?.id !== nav.itemId) {
+        const liveIdx = this.lines.findIndex((line: ConversationLine): boolean =>
+          !!line.message && !line.message.historical && (line.message.itemId === nav.itemId || line.message.id === nav.itemId));
+        if (liveIdx >= 0) idx = liveIdx;
+      }
+      const displayId = idx >= 0 ? (this.lines[idx]?.id || '') : '';
+      void this.highlightsStore.jumpToTurn(this.jumpHost(), nav.itemId, idx, 0, displayId);
       return;
     }
     if (nav.action === 'open_resource' && nav.row) { this.onOpenResource(nav.row); return; }
@@ -453,6 +460,7 @@ export struct Conversation {
     latestDiameter: (): number => this.latestDiameter,
     getUIContext: (): UIContext => this.getUIContext(),
     showWelcome: (): boolean => this.messages.showWelcome(),
+    viewingHistory: (): boolean => this.viewingHistory,
     admission: (): boolean => this.admission(),
     canReflowManualHistory: (): boolean => this.canReflowManualHistory(),
     syncTimeline: (): void => this.syncTimeline(),
@@ -755,7 +763,16 @@ export struct Conversation {
       .onAreaChange(() => this.measureAttachment())
   }
 
-  @Monitor('model.messages', 'model.transcriptHistoryReady', 'model.tailBranches') messagesChanged(): void {
+  @Monitor('model.messages', 'model.transcriptHistoryReady', 'model.tailBranches', 'model.itemsAnchored',
+    'model.itemsPartial', 'model.itemsPageError', 'model.itemsAutoRetryPending', 'model.itemsRetrying',
+    'model.chatHistoryLoading', 'model.hasMoreMessages', 'model.conversations', 'model.sessions')
+  messagesChanged(change: IMonitor): void {
+    // A read status alone can release a held receipt; avoid extra feed reads or unrelated roster churn.
+    if (change?.dirty.length && change.dirty.every((path: string): boolean => path !== 'model.messages' && path !== 'model.transcriptHistoryReady' && path !== 'model.tailBranches')) {
+      if (!this.active || this.model.selected.kind !== 'conversation') return;
+      if (change.dirty.every((path: string): boolean => path === 'model.conversations' || path === 'model.sessions') && (!this.feed.timeline.heldIds.size || this.model.turnWorking())) return;
+      this.syncTimeline(); this.reading.timelinePositionChanged(); return;
+    }
     this.syncRevision(); this.refreshFeed();
     if (this.reading.userScrolling && !this.atEnd && this.active && this.model.selected.kind === 'session' &&
       this.reading.lastVisibleIndex < this.reading.readingPrefix() + this.lines.length - 1) {
@@ -823,22 +840,19 @@ export struct Conversation {
   private shouldAutoRestoreFocus(): boolean { return pointerAllowsFocusRestore(this.latestPointerSource, true); }
   private openSideQuestionTab(quote?: SideQuestionQuote, initialQuestion: string = ''): void {
     if (!this.model.canAskOnTheSide(this.model.selected)) return;
-    this.activeSideTabId = sideQuestionTabsStore.openNewDraftTab(this.model, this.model.selected, quote, initialQuestion);
-    this.activeSideRow = undefined; this.sideSheetOpen = !this.usesSideSplitPane;
+    this.presentSideTarget(undefined, sideQuestionTabsStore.openNewDraftTab(this.model, this.model.selected, quote, initialQuestion));
   }
   private openSelectionSideQuestion(text: string, from: string, itemId: string = ''): void {
     if (!this.model.canAskOnTheSide(this.model.selected)) return;
-    this.activeSideTabId = sideQuestionTabsStore.openSelectionTab(this.model, this.model.selected, text, from, this.isAssistantConversationRow(), itemId, tr('persona'));
-    this.activeSideRow = undefined; this.sideSheetOpen = !this.usesSideSplitPane;
+    this.presentSideTarget(undefined, sideQuestionTabsStore.openSelectionTab(this.model, this.model.selected, text, from, this.isAssistantConversationRow(), itemId, tr('persona')));
   }
   private consumeSideLanding(): void {
     const landing = this.model.sideLanding;
     if (!this.active || !landing) return;
     const sel = this.model.selected;
     if (landing.parentKey === sel.key() || (landing.parentKey && landing.parentKey === (sel.session || sel.id))) {
-      this.model.sideLanding = undefined; this.activeSideRow = landing.sideRow;
-      this.activeSideTabId = sideQuestionTabsStore.rememberLiveTab(this.model, sel, landing.sideRow);
-      this.sideSheetOpen = !this.usesSideSplitPane;
+      this.model.sideLanding = undefined;
+      this.presentSideTarget(landing.sideRow, sideQuestionTabsStore.rememberLiveTab(this.model, sel, landing.sideRow));
     }
   }
   @Computed get sideSessionsState(): SideSessionsState {
@@ -848,6 +862,26 @@ export struct Conversation {
   private shownSideSession(): string { const s = this.activeSideRow; return s && (this.sideSheetOpen || this.usesSideSplitPane) ? (s.session || s.id) : ''; }
   @Computed get usesSideSplitPane(): boolean {
     return (!!this.activeSideRow || !!this.activeSideTabId) && shouldUseSideSplitPane(this.environment.foldPosture, this.dock.availableWidth || this.environment.windowWidthVp);
+  }
+  @Monitor('usesSideSplitPane') sideSplitModeChanged(): void {
+    const nextSplit = this.usesSideSplitPane, prevSplit = this.wasUsingSideSplitPane;
+    this.wasUsingSideSplitPane = nextSplit;
+    if (!this.activeSideRow && !this.activeSideTabId) return;
+    if (nextSplit) { if (this.sideSheetOpen) this.sideSheetOpen = false; } else if (prevSplit) this.sideSheetOpen = true;
+  }
+  private get sideSheetOpen(): boolean { return this.sideSheetVisible; }
+  private set sideSheetOpen(shown: boolean) { if (shown && !this.sideSheetVisible) this.sideSheetPresentation++; this.sideSheetVisible = shown; }
+  private presentSideTarget(row: ResourceRow | undefined, tabId: string): void {
+    this.sideSheetPresentation++; this.activeSideRow = row; this.activeSideTabId = tabId; this.sideSheetVisible = !this.usesSideSplitPane;
+  }
+  private clearSideTarget(): void { this.sideSheetPresentation++; this.sideSheetVisible = false; this.activeSideRow = undefined; this.activeSideTabId = ''; }
+  private willDismissSideSheet(action: DismissSheetAction): void {
+    this.sideSheetPresentation++; this.sideSheetVisible = false;
+    if (!this.usesSideSplitPane) { this.activeSideRow = undefined; this.activeSideTabId = ''; }
+    action.dismiss();
+  }
+  private dismissSideSheet(presentation: number): () => void {
+    return (): void => { if (presentation !== this.sideSheetPresentation || this.usesSideSplitPane) return; this.sideSheetOpen = false; this.activeSideRow = undefined; this.activeSideTabId = ''; };
   }
   private executeSlashCommand(cmd: SlashCommandChoice): void {
     this.model.updateDraft(cmd.action === 'insert' ? cmd.text : '');
@@ -880,11 +914,7 @@ export struct Conversation {
       isAssistantConversationRow: (): boolean => this.isAssistantConversationRow(),
       slashContext: (): SlashContext => this.dock.slashContext(),
       executeSlashCommand: (local: SlashCommandChoice): void => this.executeSlashCommand(local),
-      setActiveSide: (created: ResourceRow, tabId: string): void => {
-        this.activeSideRow = created;
-        this.activeSideTabId = tabId;
-        this.sideSheetOpen = !this.usesSideSplitPane;
-      },
+      setActiveSide: (created: ResourceRow, tabId: string): void => this.presentSideTarget(created, tabId),
       openSideQuestionTab: (quote?: SideQuestionQuote, btw?: string): void => this.openSideQuestionTab(quote, btw),
       openAssistantModelSheet: (switchMode: boolean): void => {
         this.assistantModelSwitchMode = switchMode;
@@ -896,7 +926,7 @@ export struct Conversation {
       }
     }, draftText);
   }
-  @Monitor('feed.items', 'feed.plans', 'feed.hasLoaded', 'feed.feedUnavailable', 'feed.views', 'feed.viewBlocks', 'feed.todos') feedChanged(): void { this.syncTimeline(); this.reading.timelinePositionChanged(); }
+  @Monitor('feed.items', 'feed.plans', 'feed.hasLoaded', 'feed.feedUnavailable', 'feed.error', 'feed.views', 'feed.viewBlocks', 'feed.todos') feedChanged(): void { this.syncTimeline(); this.reading.timelinePositionChanged(); }
   @Monitor('active', 'model', 'model.profile', 'model.selected', 'model.connected') feedContextChanged(): void {
     this.turnReviewOpen = false;
     this.turnReviewChanges = undefined;
@@ -904,10 +934,8 @@ export struct Conversation {
     const nextTarget = this.model.selected.id ? this.model.target() : '';
     if (nextTarget !== this.sideContextTarget) {
       this.sideContextTarget = nextTarget;
-      this.activeSideRow = undefined;
-      this.activeSideTabId = '';
+      this.sideSheetPresentation++; this.activeSideRow = undefined; this.activeSideTabId = ''; this.sideSheetOpen = false;
       this.pendingSideRow = undefined;
-      this.sideSheetOpen = false;
       this.sideListOpen = false;
       this.askSideOpen = false;
       this.assistantModelSheetOpen = false;
@@ -922,12 +950,10 @@ export struct Conversation {
       if (typeof this.consumeSideLanding === 'function') this.consumeSideLanding();
     } else {
       this.reading.readingMotion++; this.reading.readingEpoch++; this.reading.readingKey = '';
-      this.activeSideRow = undefined;
-      this.activeSideTabId = '';
+      this.sideSheetPresentation++; this.activeSideRow = undefined; this.activeSideTabId = ''; this.sideSheetOpen = false;
       this.pendingSideRow = undefined;
       this.askSideOpen = false;
       this.sideListOpen = false;
-      this.sideSheetOpen = false;
       this.assistantModelSheetOpen = false;
       if (this.reading.resumeHistory) this.reading.releaseHistoryRendering();
     }
@@ -1306,12 +1332,12 @@ export struct Conversation {
   @LocalBuilder processHeader(entry: RepeatItem<ConversationLine>) {
     Button({type:ButtonType.Normal, buttonStyle:ButtonStyleMode.TEXTUAL}) {
       Row({space:5}) {
-        DisclosureChevron({ open: this.messages.openProcesses.includes(entry.item.processReply!.itemId), tint: Colors.activity, chevronSize: '12vp' })
+        DisclosureChevron({ open: this.messages.processOpen(entry.item.processReply!.itemId), tint: Colors.activity, chevronSize: '12vp' })
         Text(this.messages.processLabel(entry.item.processReply!)).fontSize(Tokens.progressBody).minFontScale(Tokens.typeMinScaleFor(Tokens.progressBody)).maxFontScale(Tokens.interfaceScaleFor(Tokens.progressBody)).fontColor(Colors.activity).fontWeight(FontWeight.Normal)
       }.constraintSize({minHeight:Tokens.touch}).width('100%').justifyContent(FlexAlign.Start)
     }.width('100%').height('auto').padding(0).backgroundColor(Color.Transparent)
       .responseRegion(ButtonStyles.touchRegion(Tokens.touch))
-      .accessibilityText(this.messages.processLabel(entry.item.processReply!)).accessibilityStateDescription(tr(this.messages.openProcesses.includes(entry.item.processReply!.itemId) ? 'work_expanded' : 'work_collapsed'))
+      .accessibilityText(this.messages.processLabel(entry.item.processReply!)).accessibilityStateDescription(tr(this.messages.processOpen(entry.item.processReply!.itemId) ? 'work_expanded' : 'work_collapsed'))
       .onClick((): void => this.messages.toggleProcess(entry.item.processReply!)).id('chat.turn.process.' + entry.item.processReply!.itemId)
   }
   @Monitor('model.memoryTrimGeneration') onMemoryTrim(): void { this.model.trimDocumentCache(this.messages.documents, this.environment.activePaneCount, this.active); }
@@ -1389,7 +1415,7 @@ export struct Conversation {
     );
   }
   private async createTodoFromSelection(selectedText: string): Promise<void> {
-    await runConversationCreateTodoFromSelection(this.model, selectedText);
+    await runConversationCreateTodoFromSelection(this.model, selectedText, (owner: ClientModel): boolean => this.mounted && this.active && this.model === owner);
   }
   private async runComposerOcr(): Promise<void> {
     const owner = this.model;
@@ -1852,7 +1878,14 @@ export struct Conversation {
   }
   private jumpToCardLine(lineId: string): void {
     const idx = this.messages.lineIndexCache.get(this.lines, this.messages.linesPosVersion, 'line', lineId);
-    if (idx >= 0) { this.reading.atEnd = false; try { this.reading.scroller.scrollToIndex(this.reading.readingPrefix() + idx, !this.environment.reduceMotion, ScrollAlign.CENTER); } catch (_) {} }
+    if (idx < 0) return;
+    const owner = this.model, generation = owner.connectionGeneration(), scope = owner.scope(), target = owner.target();
+    const history = owner.transcriptHistory(), branch = this.revisions.selectedBranchId;
+    const epoch = this.reading.readingEpoch, motion = this.reading.readingMotion, vis = this.messages.revisionVisibilityRevision;
+    const current = (): boolean => this.mounted && this.active && this.model === owner && owner.owns(generation, scope) &&
+      owner.target() === target && owner.transcriptHistory() === history && this.revisions.selectedBranchId === branch &&
+      this.messages.revisionVisibilityRevision === vis && this.reading.readingEpoch === epoch && this.reading.readingMotion === motion;
+    this.reading.requestLineJump(idx, lineId, current, (): void => {}, ScrollAlign.CENTER, false);
   }
   private openReplyCost(message: ChatMessage): void {
     const usage = this.effectiveReplyUsage(message);
@@ -1977,32 +2010,24 @@ export struct Conversation {
       })
   }
 
-  @Computed get highlightTurns(): HighlightTurnItem[] { return this.highlightsStore.buildHighlightTurns(this.model, this.starred, this.lines); }
+  @Computed get highlightTurns(): HighlightTurnItem[] { return this.highlightsStore.buildHighlightTurns(this.model, this.starred, this.lines, this.viewingHistory); }
   @Computed get edgeScrubMarks(): EdgeScrubMark[] {
     if (this.model.timelineHighlights === true) return this.highlightsStore.toEdgeScrubMarks(this.highlightTurns);
-    const sources: EdgeScrubSourceLine[] = [];
-    for (let i = 0; i < this.lines.length; i++) {
-      const msg = this.lines[i].message;
-      if (msg) sources.push({ id: this.lines[i].id, role: msg.role, text: msg.text, hasImages: msg.imagePaths.length > 0 || !!msg.imageId || msg.localImageCount > 0 });
-    }
-    return buildEdgeScrubMarks(sources);
+    return this.highlightsStore.loadedMarks(this.lines);
   }
   private jumpHost(): HighlightJumpHost {
-    return { model: this.model, isActive: () => this.active, isMounted: () => this.mounted, lines: this.lines, syncTimeline: () => this.syncTimeline(),
-      scrollToLine: (idx: number, lineId: string) => this.getUIContext().postFrameCallback(new ConversationFrame(() => {
-        if (!this.mounted || !this.active || idx < 0 || idx >= this.lines.length) return;
-        try {
-          this.reading.atEnd = false;
-          this.reading.scroller.scrollToIndex(this.reading.readingPrefix() + idx, !this.environment.reduceMotion, ScrollAlign.START);
-          if (this.model.timelineHighlights === true) {
-            this.reading.clearSearchHighlight(); this.reading.highlightedLine = lineId;
-            this.reading.searchHighlightTimer = setTimeout((): void => { this.reading.highlightedLine = ''; this.reading.searchHighlightTimer = -1; }, 2200);
-          }
-        } catch (_) {}
-      })) };
+    const owner = this.model, history = owner.transcriptHistory(), branch = this.revisions.selectedBranchId;
+    const epoch = this.reading.readingEpoch, motion = this.reading.readingMotion, visibility = this.messages.revisionVisibilityRevision;
+    const indexOfLine = (id: string): number => this.messages.lineIndexCache.get(this.lines, this.messages.linesPosVersion, 'line', id);
+    return { model: owner, isActive: () => this.active, isMounted: () => this.mounted && this.model === owner &&
+        owner.transcriptHistory() === history && this.revisions.selectedBranchId === branch &&
+        this.messages.revisionVisibilityRevision === visibility && this.reading.readingEpoch === epoch && this.reading.readingMotion === motion,
+      lines: this.lines, indexOfLine: indexOfLine, syncTimeline: () => this.syncTimeline(),
+      scrollToLine: (hint: number, lineId: string, current: () => boolean, landed: () => void): void =>
+        this.reading.requestLineJump(hint, lineId, current, landed) };
   }
-  private jumpToEdgeMark(mark: EdgeScrubMark): void { void this.highlightsStore.jumpToTurn(this.jumpHost(), mark.itemId || mark.id, mark.lineIndex, mark.seq || 0); }
-  private jumpToImportantTurn(turn: HighlightTurnItem): void { this.importantTurnsOpen = false; void this.highlightsStore.jumpToTurn(this.jumpHost(), turn.id, turn.lineIndex ?? -1, turn.seq); }
+  private jumpToEdgeMark(mark: EdgeScrubMark): void { void this.highlightsStore.jumpToTurn(this.jumpHost(), mark.itemId || mark.id, mark.lineIndex, mark.seq || 0, mark.lineIndex >= 0 ? mark.id : ''); }
+  private jumpToImportantTurn(turn: HighlightTurnItem): void { this.importantTurnsOpen = false; void this.highlightsStore.jumpToTurn(this.jumpHost(), turn.id, turn.lineIndex ?? -1, turn.seq, turn.lineId); }
 
   @LocalBuilder inlineEditBubble() {
     InPlaceEditBubble({ revisions: this.revisions, noticeText: this.messages.inlineEditNoticeText(),
@@ -2020,7 +2045,7 @@ export struct Conversation {
     HistoryBranchBanner({ viewingHistory: this.viewingHistory, banner: this.messages.branchBanner, branchLoading: this.revisions.branchLoading,
       branchError: this.revisions.branchError, branchPartial: this.messages.branchPartial, archivedNoticeCurrent: this.revisions.archivedNoticeCurrent,
       archivedNoticeTotal: this.revisions.archivedNoticeTotal, bannerId: 'chat.branch.banner', returnId: 'chat.branch.return',
-      onRetry: () => { void this.revisions.retrySelectedBranch(); }, onReturn: () => this.revisions.returnToCurrentBranch() })
+      onRetry: () => { Haptics.tap(); void this.revisions.retrySelectedBranch(); }, onReturn: () => this.revisions.returnToCurrentBranch() })
   }
   @LocalBuilder branchReadOnlyComposer() {
     HistoryReadOnlyComposer({ surfaceFill: this.composerSurface(), rimColor: this.composerRim(), onReturn: () => this.revisions.returnToCurrentBranch() })
@@ -3222,7 +3247,7 @@ export struct Conversation {
 
   @Builder askSideSheetBuilder() {
     AskOnSideSheetContent({ model: this.model, targetRow: this.model.selected, onCancel: () => { this.askSideOpen = false; },
-      onCreated: (created: ResourceRow) => { this.askSideOpen = false; this.activeSideRow = created; this.activeSideTabId = sideQuestionTabsStore.rememberLiveTab(this.model, this.model.selected, created); this.sideSheetOpen = !this.usesSideSplitPane; } })
+      onCreated: (created: ResourceRow) => { this.askSideOpen = false; this.presentSideTarget(created, sideQuestionTabsStore.rememberLiveTab(this.model, this.model.selected, created)); } })
   }
   @Builder sideListSheetBuilder() {
     SideSessionsSheet({ sides: this.sideSessionsState, onClose: () => { this.sideListOpen = false; },
@@ -3231,17 +3256,17 @@ export struct Conversation {
   @Builder sideSessionPageBuilder() {
     Column() {
       SideQuestionTabsBar({ parentModel: this.model, parentRow: this.model.selected, sides: this.sideSessionsState, activeSideRow: this.activeSideRow, activeTabId: this.activeSideTabId,
-        onSelectSide: (entry: ResourceRow) => { this.activeSideRow = entry; }, onClearSideRow: () => { this.activeSideRow = undefined; },
-        onSelectTab: (tabId: string) => { this.activeSideTabId = tabId; if (!tabId || tabId.startsWith('draft:')) this.activeSideRow = undefined; },
-        onPromoted: (promoted: ResourceRow) => { this.sideSheetOpen = false; this.activeSideRow = undefined; this.activeSideTabId = ''; this.onOpenResource(promoted); },
-        onCloseAll: () => { this.sideSheetOpen = false; this.activeSideRow = undefined; this.activeSideTabId = ''; }, onLink: (address: string) => this.handleChatLink(address) })
+        onSelectSide: (entry: ResourceRow) => { this.sideSheetPresentation++; this.activeSideRow = entry; }, onClearSideRow: () => { this.activeSideRow = undefined; },
+        onSelectTab: (tabId: string) => { this.sideSheetPresentation++; this.activeSideTabId = tabId; if (!tabId || tabId.startsWith('draft:')) this.activeSideRow = undefined; },
+        onPromoted: (promoted: ResourceRow) => { this.clearSideTarget(); this.onOpenResource(promoted); },
+        onCloseAll: () => { this.clearSideTarget(); }, onLink: (address: string) => this.handleChatLink(address) })
       if (this.activeSideRow && !this.activeSideTabId.startsWith('draft:')) {
         SideSessionPage({ parentModel: this.model, parentRow: this.model.selected, sideRow: this.activeSideRow!, sides: this.sideSessionsState,
           splitMode: this.usesSideSplitPane, active: this.active && (this.sideSheetOpen || this.usesSideSplitPane),
-          onSelectSide: (entry: ResourceRow) => { this.activeSideRow = entry; this.activeSideTabId = sideQuestionTabsStore.rememberLiveTab(this.model, this.model.selected, entry); },
+          onSelectSide: (entry: ResourceRow) => { this.sideSheetPresentation++; this.activeSideRow = entry; this.activeSideTabId = sideQuestionTabsStore.rememberLiveTab(this.model, this.model.selected, entry); },
           onSentToParent: () => { if (!this.usesSideSplitPane && this.environment.isCompactSlab) this.sideSheetOpen = false; },
           onInsertToMain: (text: string): void => { if (!this.usesSideSplitPane) this.sideSheetOpen = false; this.dock.insertTextIntoDraft(text); },
-          onClose: () => { this.sideSheetOpen = false; this.activeSideRow = undefined; this.activeSideTabId = ''; }, onLink: (address: string) => this.onLink(address), onScopedLink: (address: string, manager: string) => this.forwardScopedLink(address, manager) }).layoutWeight(1)
+          onClose: () => { this.clearSideTarget(); }, onLink: (address: string) => this.onLink(address), onScopedLink: (address: string, manager: string) => this.forwardScopedLink(address, manager) }).layoutWeight(1)
       }
     }.width('100%').height('100%')
   }
@@ -3333,13 +3358,11 @@ export struct Conversation {
           if (this.pendingSideRow) {
             const picked = this.pendingSideRow;
             this.pendingSideRow = undefined;
-            this.activeSideRow = picked;
-            this.activeSideTabId = sideQuestionTabsStore.rememberLiveTab(this.model, this.model.selected, picked);
-            this.sideSheetOpen = !this.usesSideSplitPane;
+            this.presentSideTarget(picked, sideQuestionTabsStore.rememberLiveTab(this.model, this.model.selected, picked));
           }
         }
       })
-      Column().width(0).height(0).bindSheet($$this.sideSheetOpen, this.sideSessionPageBuilder(), { height: SheetSize.LARGE, detents: ['60%', SheetSize.LARGE], enableOutsideInteractive: true, showClose: false, dragBar: true, backgroundColor: Colors.sheetBackground, onDisappear: () => { this.sideSheetOpen = false; if (!this.usesSideSplitPane) { this.activeSideRow = undefined; this.activeSideTabId = ''; } } })
+      Column().width(0).height(0).bindSheet(this.sideSheetOpen, this.sideSessionPageBuilder(), { height: SheetSize.LARGE, detents: ['60%', SheetSize.LARGE], enableOutsideInteractive: true, showClose: false, dragBar: true, backgroundColor: Colors.sheetBackground, onDisappear: this.dismissSideSheet(this.sideSheetPresentation), onWillDismiss: (action: DismissSheetAction): void => this.willDismissSideSheet(action) })
       Column().width(0).height(0).bindSheet($$this.assistantModelSheetOpen, this.assistantModelPickerBuilder(), { height: SheetSize.LARGE, detents: ['60%', SheetSize.LARGE], showClose: false, dragBar: true, backgroundColor: Colors.sheetBackground, onDisappear: () => { this.assistantModelSheetOpen = false; } })
       Column().width(0).height(0)
         .bindSheet($$this.attachmentSheet, this.attachmentContent(), { title: { title: tr(this.contextKind === 'knowledge' ? 'knowledge' : this.contextKind === 'todo' ? 'todos' : this.contextKind === 'inbox' ? 'inbox' : 'attach') }, height: SheetSize.LARGE, showClose: true, onAppear: () => { this.attachmentLayoutReady = true; this.measureAttachment(); }, onDisappear: () => this.attachmentLayoutReady = false })

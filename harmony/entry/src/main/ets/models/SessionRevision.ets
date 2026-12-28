@@ -258,6 +258,9 @@ export class SessionRevision {
   // Lazy-loaded historical branch cache (bounded to MAX_CACHED_BRANCHES)
   private branchPayloads: Map<string, BranchPayload> = new Map();
   private branchFetchEpoch: number = 0;
+  private branchRead?: Promise<boolean>;
+  private branchDetails?: BranchPayload;
+  private lastBranchDetails: boolean = false;
   private lastBranchGroupId: string = '';
   private lastBranchId: string = '';
 
@@ -315,6 +318,7 @@ export class SessionRevision {
     tailBranches?: readonly TailBranchSummary[],
   ): void {
     if (!this.visible) return;
+    if (history && this.currentHistory && history !== this.currentHistory) this.resetBranchState();
     this.items = sessionRevisionSnapshot(items);
     this.itemIndexSnapshot = undefined;
     this.itemById.clear();
@@ -383,17 +387,8 @@ export class SessionRevision {
   }
 
   private resetBranchState(): void {
-    this.branchFetchEpoch++;
-    this.selectedBranchGroupId = '';
-    this.selectedBranchId = '';
-    this.lastBranchGroupId = '';
-    this.lastBranchId = '';
-    this.branchLoading = false;
-    this.branchError = '';
-    this.archivedNoticeCurrent = 0;
-    this.archivedNoticeTotal = 0;
+    this.returnToCurrentBranch();
     this.branchPayloads.clear();
-    this.branchRevision++;
   }
 
   isCurrent(): boolean {
@@ -1137,7 +1132,7 @@ export class SessionRevision {
   branchView(activeFeed: readonly JsonObject[] = []): BranchViewProjection {
     const payloads: Record<string, BranchPayload> = {};
     this.branchPayloads.forEach((payload: BranchPayload, key: string) => {
-      payloads[key] = payload;
+      payloads[key] = this.branchDetails?.branch_id === key ? this.branchDetails : payload;
     });
     return projectBranchView({
       active_items: this.items,
@@ -1201,11 +1196,20 @@ export class SessionRevision {
   /** Lazily fetches and enters a read-only historical branch via GET .../branches/{branch_id}. */
   async selectBranch(groupId: string, branchId: string): Promise<boolean> {
     if (!groupId || !branchId || !this.isCurrent() || this.editState !== 'idle') return false;
+    if (this.branchRead && !this.lastBranchDetails && this.lastBranchId === branchId &&
+      this.lastBranchGroupId === groupId) return this.branchRead;
+    // A cache hit is also a navigation. It supersedes any pending branch or details response.
+    this.branchFetchEpoch++;
+    this.branchRead = undefined;
+    this.branchLoading = false;
+    this.lastBranchDetails = false;
     this.lastBranchGroupId = groupId;
     this.lastBranchId = branchId;
     this.archivedNoticeCurrent = 0;
     this.archivedNoticeTotal = 0;
-    if (this.branchPayloads.has(branchId)) {
+    const cached = this.branchPayloads.get(branchId);
+    if (cached && cached.group_id === groupId) {
+      this.branchDetails = undefined;
       this.selectedBranchGroupId = groupId;
       this.selectedBranchId = branchId;
       this.branchError = '';
@@ -1213,56 +1217,122 @@ export class SessionRevision {
       this.branchRevision++;
       return true;
     }
+    return this.readBranch(groupId, branchId, false);
+  }
+
+  /** An archive is read-only. Fetch its own raw tools only for an explicit disclosure.
+   * The folded cache stays intact and the larger representation lives only on this page. */
+  async expandBranchWork(): Promise<boolean> {
+    const selected = this.selectedBranch();
+    if (!selected || !this.isCurrent() || this.editState !== 'idle') return false;
+    if (this.branchRead) return this.lastBranchDetails ? this.branchRead : false;
+    if (this.branchDetails) return true;
+    const base = this.branchPayloads.get(selected.branch_id);
+    if (!base || !base.items.some((item: TranscriptItem): boolean => item.kind === 'fold')) return false;
+    return this.readBranch(selected.group_id, selected.branch_id, true);
+  }
+
+  private async readBranch(groupId: string, branchId: string, details: boolean): Promise<boolean> {
+    this.lastBranchGroupId = groupId;
+    this.lastBranchId = branchId;
+    this.lastBranchDetails = details;
     const repo = this.repository;
     if (!repo) {
       this.branchError = 'offline';
       return false;
     }
     const epoch = this.epoch;
-    const fetchEpoch = ++this.branchFetchEpoch;
+    const fetchEpoch = this.branchFetchEpoch;
     this.branchLoading = true;
     this.branchError = '';
-    const path = this.branchPath(branchId);
-    try {
-      const result = await repo.call(path, 'GET', {}, '',
-        (): boolean => this.currentOwner(epoch) && this.epoch === epoch && this.branchFetchEpoch === fetchEpoch);
-      if (this.epoch !== epoch || this.branchFetchEpoch !== fetchEpoch || !this.currentOwner(epoch)) return false;
-      const parsed = parseBranchPayload(result);
-      if (!parsed) {
-        this.branchError = 'branch_unavailable';
-        return false;
-      }
-      this.cacheBranchPayload(parsed);
-      this.selectedBranchGroupId = groupId;
-      this.selectedBranchId = parsed.branch_id;
-      this.branchError = '';
-      this.branchRevision++;
-      return true;
-    } catch (error) {
-      if (this.epoch !== epoch || this.branchFetchEpoch !== fetchEpoch) return false;
+    const current = (): boolean => this.currentOwner(epoch) && this.branchFetchEpoch === fetchEpoch &&
+      (!details || (this.selectedBranchGroupId === groupId && this.selectedBranchId === branchId));
+    const read = this.fetchBranch(repo, groupId, branchId, details, current).catch((error: Error): boolean => {
+      if (!current()) return false;
       if (error instanceof HttpFailure && [404, 405, 501].includes(error.status)) {
         this.branchError = 'branch_unavailable';
       } else {
         this.branchError = this.errorKey(error as Error, false);
       }
       return false;
+    });
+    this.branchRead = read;
+    try {
+      return await read;
     } finally {
-      if (this.epoch === epoch && this.branchFetchEpoch === fetchEpoch) {
+      if (this.branchRead === read) {
+        this.branchRead = undefined;
         this.branchLoading = false;
       }
     }
   }
 
+  private async fetchBranch(repo: HubRepository, groupId: string, branchId: string, details: boolean,
+    current: () => boolean): Promise<boolean> {
+    const response = await repo.call(this.branchPath(branchId, details), 'GET', {}, '', current);
+    if (!current()) return false;
+    const payload = parseBranchPayload(response);
+    if (!payload || payload.group_id !== groupId || payload.branch_id !== branchId || !payload.read_only ||
+      (details && !this.matchesFoldedBranch(payload))) {
+      this.branchError = 'branch_unavailable';
+      return false;
+    }
+    if (details) {
+      this.branchDetails = payload;
+    } else {
+      this.cacheBranchPayload(payload);
+      this.branchDetails = undefined;
+      this.selectedBranchGroupId = groupId;
+      this.selectedBranchId = branchId;
+    }
+    this.branchRevision++;
+    return true;
+  }
+
+  // A stale or truncated full reply must not erase the folded transcript. A raw
+  // branch contains the original visible rows and the tail of each archived fold.
+  private matchesFoldedBranch(details: BranchPayload): boolean {
+    const base = this.branchPayloads.get(details.branch_id);
+    if (!base || base.anchor_item_id !== details.anchor_item_id || base.replaced_item_id !== details.replaced_item_id) return false;
+    let cursor = 0;
+    for (const item of base.items) {
+      const row = details.items[cursor];
+      if (!row) return false;
+      if (item.kind !== 'fold') {
+        if (row.id !== item.id || row.kind !== item.kind) return false;
+        cursor++;
+        continue;
+      }
+      const fold = item.fold;
+      if (!fold || row.kind === 'fold' || row.seq !== item.seq) return false;
+      // A node subtree namespaces the outer item IDs for later segments. Its
+      // nested through_id can still be local, and several parts share one seq.
+      let through = fold.through_id;
+      if (details.source === 'node' && item.id.startsWith('segment:') && through && !through.startsWith('segment:')) {
+        const end = item.id.indexOf(':', 'segment:'.length);
+        if (end > 0) through = item.id.slice(0, end + 1) + through;
+      }
+      const first = cursor;
+      while (cursor < details.items.length && (details.items[cursor].seq < fold.through_seq ||
+        (details.items[cursor].seq === fold.through_seq && through && details.items[cursor].id !== through))) cursor++;
+      const last = details.items[cursor++];
+      if (!last || last.seq !== fold.through_seq || (through && last.id !== through) ||
+        (fold.items && cursor - first !== fold.items)) return false;
+    }
+    return cursor === details.items.length;
+  }
+
   /** Retries the most recently requested historical branch after a transient load failure. */
   async retrySelectedBranch(): Promise<boolean> {
     if (this.branchLoading || !this.lastBranchGroupId || !this.lastBranchId) return false;
+    if (this.lastBranchDetails) return this.expandBranchWork();
     return this.selectBranch(this.lastBranchGroupId, this.lastBranchId);
   }
 
   /** Opens an edited/archived historical branch version and records version notice metadata. */
   async openArchivedItem(groupId: string, branchId: string, currentIndex?: number, total?: number): Promise<boolean> {
     const ok = await this.selectBranch(groupId, branchId);
-    if (!ok) return false;
+    if (!ok || this.selectedBranchGroupId !== groupId || this.selectedBranchId !== branchId) return false;
     const group = this.items
       .map((candidate: TranscriptItem) => parseBranchGroup(candidate['branch_group']))
       .find((entry: BranchGroupMeta | undefined) => entry !== undefined && entry.group_id === groupId);
@@ -1280,6 +1350,9 @@ export class SessionRevision {
   /** Returns immediately to the current active branch with zero network requests. */
   returnToCurrentBranch(): void {
     this.branchFetchEpoch++;
+    this.branchRead = undefined;
+    this.branchDetails = undefined;
+    this.lastBranchDetails = false;
     this.selectedBranchGroupId = '';
     this.selectedBranchId = '';
     this.lastBranchGroupId = '';
@@ -1521,9 +1594,9 @@ export class SessionRevision {
     return '/api/v1/sessions/' + segment(this.ownerMachine) + '/' + segment(this.ownerSession) + suffix;
   }
 
-  private branchPath(branchId: string): string {
+  private branchPath(branchId: string, details: boolean): string {
     return '/api/v1/assistant/conversations/' + segment(this.ownerMachine) + '/' + segment(this.ownerSession) +
-      '/branches/' + segment(branchId) + '?fold_work=1&lazy_images=1';
+      '/branches/' + segment(branchId) + (details ? '?fold_work=0&lazy_images=1' : '?fold_work=1&lazy_images=1');
   }
 
   private forkedRow(source: ResourceRow, id: string): ResourceRow {

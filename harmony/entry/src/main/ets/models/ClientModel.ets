@@ -3333,7 +3333,7 @@ export class ClientModel {
       const saved = memCached ? memCached : await this.local.get('transcript:' + target);
       if (!saved || !this.owns(generation, scope) || selection !== this.selectionGeneration || target !== this.target() || this.transcript) return;
       const reducer = new TranscriptReducer(); reducer.restore(JSON.parse(saved) as TranscriptSnapshot);
-      this.publishTranscript(reducer.items, false, reducer.hasMore === false); this.hasMoreMessages = false;
+      this.publishTranscript(reducer.items, false, reducer.hasMore === false, false, reducer.history || ''); this.hasMoreMessages = false;
     } catch (_) { /* A missing or unreadable preview can be filled by the normal history read. */ }
   }
   private async cachedChat(row: ResourceRow): Promise<void> {
@@ -3784,7 +3784,7 @@ export class ClientModel {
   }
   async expandTurnProcess(reply: ChatMessage, isOpen: () => boolean): Promise<void> {
     const transcript = this.transcript, target = this.target();
-    if (!transcript || reply.ownerTarget !== target) return;
+    if (!transcript || reply.historical || reply.ownerTarget !== target) return;
     const valid = (): boolean => this.transcript === transcript && this.target() === target && this.connected && isOpen();
     let current: ChatMessage | undefined = reply;
     while (valid() && current?.partialProcess && this.hasMoreMessages) {
@@ -3801,7 +3801,7 @@ export class ClientModel {
   }
   async expandWork(message: ChatMessage): Promise<void> {
     const transcript = this.transcript;
-    if (!transcript || !message.work || message.ownerTarget !== this.target()) return;
+    if (!transcript || message.historical || !message.work || message.ownerTarget !== this.target()) return;
     try {
       for (const step of message.work.inspectionSteps) {
         if (this.transcript !== transcript) return;

@@ -5,6 +5,7 @@
  */
 
 import { utf8Bytes } from './TranscriptCache.ts';
+export { predatesConversationClear, publishConversationClear, startsAtClearFloor } from './ConversationClear.ts';
 
 export const DEFAULT_FEED_MEMORY_CACHE_BYTES: number = 2 * 1024 * 1024;
 export const DEFAULT_FEED_MEMORY_CACHE_ENTRIES: number = 24;

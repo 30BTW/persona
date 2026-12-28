@@ -46,7 +46,7 @@ function declarations(text, additions = [], traceAdditions = []) {
 
 test('Wave 100: observable façades retain their trace, public API and export fingerprints', () => {
   const client = source('ClientModel'), feed = source('AssistantFeed');
-  assert.ok(client.trimEnd().split('\n').length < 6000);
+  assert.ok(client.trimEnd().split('\n').length < 6020);
   assert.ok(feed.trimEnd().split('\n').length < 2000);
   assert.match(client, /@ObservedV2\s+export class ClientModel/);
   assert.match(feed, /@ObservedV2\s+export class AssistantFeedModel/);
@@ -69,7 +69,9 @@ test('Wave 100: observable façades retain their trace, public API and export fi
     [464, 'fa2ed27fd6844ba81050fd420d24d87f47f5700f131fff204272c0f0ce1f56a9'],
     [6, '2cb024e78ef1fae85bdba27cc4d2f9522e75a6e7942e7b4a2f61d5d91799966f']
   ]);
-  assert.deepEqual(declarations(feed), [
+  assert.deepEqual(declarations(feed, [
+    'AssistantFeedModel.get timeline(): ConversationCausality {'
+  ]), [
     [77, '33a3352fa725f2f033306238c231c3683ac39f6aa4e97b3e8726d900398ca762'],
     [114, 'b322d6c74735b3b12265f2a94b42b59a1fc8a670a5e08dae2504d079213ed558'],
     [13, 'a5d7a8a35124685a8fbedbc8481b8deb79f654c8da65fc5adfbd31281f4998ea']

@@ -234,7 +234,7 @@ test('opening a direction restores the saved message and offset after the host r
   await Promise.resolve();
   for(const frame of frames)frame.onFrame();
   assert.deepEqual(reads,['next-step:chat','reading:chat']);
-  assert.deepEqual(scrolls,[[3,false,1,{extraOffset:19}]]);
+  assert.deepEqual(scrolls,[[2,false,1,{extraOffset:19}]]);
   assert.equal(v.atEnd,false);
 });
 
@@ -592,7 +592,8 @@ test('the leading rows keep their count when a notice or Load more comes and goe
  for(const [more,error,cursor] of [[false,'',''],[true,'failed','next'],[true,'','']]){
   v.model.hasMoreMessages=more;v.feed.error=error;v.feed.nextCursor=cursor;assert.equal(v.readingPrefix(),2);
  }
- v.model.selected={kind:'conversation'};assert.equal(v.readingPrefix(),3);
+ v.model.selected={kind:'conversation'};v.lines=[{id:'first'}];
+ assert.equal(v.readingPrefix(),2,'a non-empty conversation has no welcome row');
  assert.match(source,/notice: this\.transcriptNoticeSlot,/);
  assert.match(source,/history: this\.transcriptList,/);
  assert.match(listSource,/^      ListItem\(\) \{ this\.notice\(\) \}$/m);

@@ -82,7 +82,10 @@ export class ConversationLine {
   hasProcess: boolean = false;
   soleProcessGroup: boolean = false;
   constructor(id: string, message?: ChatMessage, card?: Record<string, Object>, decision?: Decision) {
-    this.id = id; this.readingId = message ? 'message:' + (message.itemId || message.id) : id; this.message = message; this.card = card; this.decision = decision;
+    this.id = id;
+    // An engine stretch can reuse a live message's raw item ID.
+    this.readingId = message?.historical ? 'history:' + id : message ? 'message:' + (message.itemId || message.id) : id;
+    this.message = message; this.card = card; this.decision = decision;
   }
 }
 
@@ -111,6 +114,7 @@ interface TranscriptHost {
   latestDiameter: () => number;
   getUIContext: () => UIContext;
   showWelcome: () => boolean;
+  viewingHistory: () => boolean;
   admission: () => boolean;
   canReflowManualHistory: () => boolean;
   syncTimeline: () => void;
@@ -132,8 +136,9 @@ export class ConversationTranscriptReading {
   beforePlan: string = '';
   readonly scroller: Scroller = new Scroller();
   private readingLease: ClientViewLease | undefined;
+  private readingOwner?: ClientModel;
   readingKey: string = '';
-  readingEpoch: number = 0;
+  @Trace readingEpoch: number = 0;
   readingRestoring: boolean = true;
   private readingAnchorReady: boolean = false;
   private readingFetching: boolean = false;
@@ -186,6 +191,7 @@ export class ConversationTranscriptReading {
   private earlierFailedAt: number = 0;
   userScrolling: boolean = false;
   private pendingFollow?: ReadingFollow;
+  private pendingLineJump?: () => boolean;
   private tailMarker: string = '';
   @Trace unseenLatest: boolean = false;
   private readingGuard: DirectionReadingCoordinator = new DirectionReadingCoordinator();
@@ -203,15 +209,23 @@ export class ConversationTranscriptReading {
   // deadline into the next mount; atEnd retains the actual reading preference.
   attachViewport(): void {
     this.pendingFollow = undefined;
+    this.pendingLineJump = undefined;
     this.bottomAnchor = new BottomAnchorState();
     this.historyPull = new PullRefreshController();
     this.keyboardDock = new KeyboardDockFilter();
     this.keyboardHeightChanged();
+    if (this.readingGuard.session && this.active && this.lastManualAnchor && !this.atEnd &&
+      !this.readingRestoring && !this.relationAnchor && !this.readingFailed) {
+      this.anchor = this.lastManualAnchor;
+      this.readingRestoring = true;
+      this.scheduleReading();
+    }
     if (this.active && this.timelinePending) this.syncTimeline();
     this.dockHeightChanged();
   }
   detachViewport(): void {
     this.pendingFollow = undefined;
+    this.pendingLineJump = undefined;
     this.stayedAtEnd = false;
     this.userScrolling = false;
     this.scrollingByHand = false;
@@ -230,6 +244,7 @@ export class ConversationTranscriptReading {
   private get feedKey(): string { return this.host.feedKey(); }
   private get active(): boolean { return this.host.active(); }
   private get mounted(): boolean { return this.host.mounted(); }
+  private get viewingHistory(): boolean { return this.host.viewingHistory?.() === true; }
   private get environment(): NativeEnvironment { return this.host.environment(); }
   private get lines(): ConversationLine[] { return this.host.lines(); }
   private get linesPosVersion(): number { return this.host.linesPosVersion(); }
@@ -326,14 +341,14 @@ export class ConversationTranscriptReading {
       if (this.seekingHit === key && epoch === this.readingEpoch) this.seekingHit = '';
     }
   }
-  // The feed notice and Load more rows are always in the list, empty when unused. A notice or the control coming and
-  // going would otherwise shift every row index, and the list keeps indices, not content (docs/lessons/harmony.md).
+  // Every rendered Repeat row follows exactly two permanent ListItems: notice and history.
+  // Loading, Welcome and Codex waiting exist only while Repeat has no rows to address.
   readingPrefix(): number {
-    return (this.model.selected.kind === 'conversation' ? 1 : 0) + 2;
+    return 2;
   }
   private releaseContinuation?: () => void;
   private bindContinuation(key: string): void {
-    const model = this.model;
+    const model = this.model, motion = this.readingMotion;
     const row = model.selected;
     if (row.kind !== 'session' && row.kind !== 'conversation') return;
     const current = (): boolean => this.active && this.mounted && this.model === model && this.readingKey === key &&
@@ -350,6 +365,7 @@ export class ConversationTranscriptReading {
       },
       restore: (anchor: ReadingAnchor): boolean => {
         if (!current()) return false;
+        if (this.readingMotion !== motion || this.searchHitId || this.decisionTool !== undefined || this.relationAnchor) return true;
         const floor = DirectionReadingCoordinator.parseClearFloor(model.selected.data()['clear_floor_seq']);
         if (floor && !anchor.atEnd && anchor.clearFloorSeq !== floor) return true;
         // Invalidate the in-flight local lease read. A user drag can still cancel this restore.
@@ -369,15 +385,19 @@ export class ConversationTranscriptReading {
     this.releaseContinuation?.();
     this.releaseContinuation = undefined;
     const lease = this.readingLease;
-    if (!this.readingRestoring) this.readingGuard.save(this.lastManualAnchor || this.anchor, (p: string): void => {
-      if (lease?.valid()) lease.write(p).catch((): void => {});
+    if (lease?.valid() && (!this.readingRestoring || this.readingGuard.session)) this.readingGuard.save(this.lastManualAnchor || this.anchor, (p: string): void => {
+      // The in-memory checkpoint survives a failed write, including an immediate A → B → A switch.
+      lease.write(p).catch((): void => {
+        if (this.readingLease === lease && lease.valid() && this.active && this.mounted) this.model.error = 'cache_unavailable';
+      });
     });
   }
   syncReading(): void {
     const key = JSON.stringify([this.model.scope(), this.model.target()]);
     if (!this.active) return;
-    if (this.readingKey === key) {
+    if (this.readingKey === key && (!this.readingLease || (this.readingOwner === this.model && this.readingLease.valid()))) {
       if (this.mounted && this.releaseContinuation) retryContinuationScroll();
+      if (this.readingRestoring && !this.readingFailed) this.scheduleReading();
       return;
     }
     this.saveReading();
@@ -388,29 +408,50 @@ export class ConversationTranscriptReading {
     this.readingKey = key; this.failedHit = '';
     this.inspectionRevision++; this.inspectingWork = false; this.readingPlan = ''; this.beforePlan = '';
     this.pendingFollow = undefined; this.userScrolling = false; this.scrollingByHand = false; this.unseenLatest = false; this.tailMarker = '';
+    this.pendingLineJump = undefined;
+    const explicit = !!this.searchHitId || this.decisionTool !== undefined;
     const position = this.takeReturnAnchor();
-    this.relationAnchor = position;
+    this.anchor = { id: '', offset: 0, atEnd: true };
+    this.relationAnchor = explicit ? undefined : position;
     this.relationLoading = false;
     this.autoPageCursor = -1; this.autoEarlierBudget?.reset(); this.earlierFailed = false; this.readingLoading = false; this.revealOlder = false;
     this.atEnd = true; this.jumpAvailable = false; this.firstVisibleIndex = 0; this.lastVisibleIndex = 0;
     this.resetReadingUI(position, epoch, key);
-    this.readingLease = undefined; this.readingCursors.clear(); this.readingFetching = false;
+    this.readingLease = undefined; this.readingOwner = undefined; this.readingCursors.clear(); this.readingFetching = false;
     this.readingAnchorReady = true; this.readingFailed = false; this.readingRestoring = false; this.readingGuard.reset();
-    if (this.model.selected.kind === 'conversation') {
-      const start = this.readingGuard.begin(key, DirectionReadingMemory.key(this.model.scope(), this.model.profile.manager || '', this.model.target()), !!(this.searchHitId || this.decisionTool !== undefined), DirectionReadingCoordinator.parseClearFloor(this.model.selected.data()['clear_floor_seq']), this.model.transcriptHistory());
-      if (start.remembered) { this.anchor = start.remembered; this.atEnd = start.remembered.atEnd; if (start.remembered.id && !start.remembered.atEnd) this.lastManualAnchor = start.remembered; } else if (start.cancelled) { this.anchor = { id: '', offset: 0, atEnd: true }; this.lastManualAnchor = undefined; this.atEnd = true; }
-      const lease = this.model.captureView('reading:' + this.model.target());
-      this.readingLease = lease; this.readingCursors.clear(); this.readingFetching = false; this.readingRestoring = true; this.readingAnchorReady = false; this.readingFailed = false;
-      lease.read().then((value: string): void => {
-        if (epoch !== this.readingEpoch || key !== this.readingKey || !this.readingRestoring || !lease.valid()) return;
-        const loaded = this.readingGuard.applyLoaded(key, value, start.remembered, DirectionReadingCoordinator.parseClearFloor(this.model.selected.data()['clear_floor_seq']), this.model.transcriptHistory(), start.hasMemory);
-        this.anchor = loaded.anchor; this.atEnd = loaded.anchor.atEnd; this.readingAnchorReady = true; this.lastManualAnchor = loaded.anchor.id && !loaded.anchor.atEnd ? loaded.anchor : undefined; this.scheduleReading();
-      }).catch((): void => {
-        if (epoch !== this.readingEpoch || key !== this.readingKey || !this.readingRestoring || !lease.valid()) return;
-        this.readingFailed = true;
-        if (this.searchHitId || this.decisionTool !== undefined) this.scheduleReading();
-      });
-    } else if (this.searchHitId || this.decisionTool !== undefined) this.scheduleReading();
+    const owner = this.model, row = owner.selected;
+    const session = row.kind === 'session' && !!row.id && !!owner.profile.id && !owner.demo;
+    if (session || row.kind === 'conversation') {
+      const lease = owner.captureView('reading:' + owner.target());
+      this.readingLease = lease; this.readingOwner = owner;
+      const memory = DirectionReadingMemory.key(owner.scope(), owner.profile.manager, owner.target(), lease.epoch, lease.storageOwner);
+      const direct = explicit || !!position || (session && row.state === 'unread');
+      const start = this.readingGuard.begin(key, memory, direct,
+        DirectionReadingCoordinator.parseClearFloor(row.data()['clear_floor_seq']), owner.transcriptHistory(), session);
+      if (explicit) {
+        this.readingRestoring = true;
+        this.scheduleReading();
+      } else if (position) this.atEnd = false;
+      else if (direct) this.followReading();
+      else {
+        const current = (): boolean => epoch === this.readingEpoch && this.readingKey === key && this.readingRestoring &&
+          this.model === owner && key === JSON.stringify([owner.scope(), owner.target()]) && lease.valid();
+        this.readingRestoring = true; this.readingAnchorReady = false;
+        const source = session && start.hasMemory ? Promise.resolve('') : lease.read();
+        source.then((value: string): void => {
+          if (!current()) return;
+          const loaded = this.readingGuard.applyLoaded(key, value, start.remembered,
+            DirectionReadingCoordinator.parseClearFloor(owner.selected.data()['clear_floor_seq']), owner.transcriptHistory(), start.hasMemory);
+          this.anchor = loaded.anchor; this.atEnd = loaded.anchor.atEnd; this.readingAnchorReady = true;
+          this.lastManualAnchor = loaded.anchor.id && !loaded.anchor.atEnd ? loaded.anchor : undefined;
+          this.scheduleReading();
+        }).catch((): void => {
+          if (!current()) return;
+          this.readingFailed = true;
+          if (this.searchHitId || this.decisionTool !== undefined) this.scheduleReading();
+        });
+      }
+    } else if (explicit) this.scheduleReading();
     else if (this.relationAnchor) this.atEnd = false;
     else this.followReading();
     if (this.model.demo || this.model.profile?.id) this.bindContinuation(key);
@@ -427,18 +468,42 @@ export class ConversationTranscriptReading {
     this.getUIContext().postFrameCallback(new ConversationFrame((): void => { if (epoch === this.readingEpoch && this.active) this.restoreReading(); }));
   }
   private async restoreReading(): Promise<void> {
+    if (this.pendingLineJump) return;
+    if (this.readingLease && (!this.readingLease.valid() || this.model !== this.readingOwner ||
+      this.readingKey !== JSON.stringify([this.model.scope(), this.model.target()]))) return;
     if (this.active && (this.searchHitId || this.decisionTool !== undefined) && this.searchedHit !== this.hitScope()) {
       if ((this.readingAnchorReady || this.readingFailed) && this.model.transcriptHistoryReady) await this.seekSearchHit(this.hitScope());
       return;
     }
     if (!this.active || !this.readingRestoring || !this.readingAnchorReady || this.readingFetching || this.readingFailed) return;
-    if (this.model.selected.kind === 'conversation' && this.feedKey && !this.feed.hasLoaded && !this.feed.feedUnavailable) return;
+    const firstFeed = this.model.selected.kind === 'conversation' && !!this.feedKey && !this.feed.hasLoaded;
+    if (firstFeed && !this.feed.feedUnavailable && !this.feed.error) return;
     if (this.showWelcome()) { this.scroller.scrollEdge(Edge.Top); this.readingRestoring = false; return; }
-    if (this.anchor.atEnd || !this.anchor.id) { this.scroller.scrollEdge(Edge.Bottom); this.readingRestoring = false; return; }
-    const index = readingAnchorIndex(this.lines.map((line: ConversationLine): string => line.readingId), this.anchor);
+    const session = this.readingLease ? this.readingGuard.session : undefined;
+    const landing = session?.landing(this.anchor, this.model.transcriptHistory(),
+      DirectionReadingCoordinator.parseClearFloor(this.model.selected.readData()['clear_floor_seq']),
+      this.model.transcriptHistoryReady || (this.lines.length > 0 && (!this.model.connected || this.model.itemsAnchored)));
+    if (landing === 'wait') return;
+    if (landing === 'latest' || this.anchor.atEnd || !this.anchor.id) {
+      this.atEnd = true; this.lastManualAnchor = undefined;
+      this.scroller.scrollEdge(Edge.Bottom); this.readingRestoring = false; return;
+    }
+    const visible = session ? this.hiddenProcessAnchors.get(this.anchor.id) || this.anchor.id : this.anchor.id;
+    const index = session ? this.lineIndexCache.get(this.lines, this.linesPosVersion, 'reading', visible) :
+      readingAnchorIndex(this.lines.map((line: ConversationLine): string => line.readingId), this.anchor);
     if (index >= 0) {
-      this.scroller.scrollToIndex(index + this.readingPrefix(), false, ScrollAlign.START, { extraOffset: LengthMetrics.vp(-this.anchor.offset) });
+      const offset = visible === this.anchor.id ? -this.anchor.offset : 0;
+      this.scroller.scrollToIndex(index + this.readingPrefix(), false, ScrollAlign.START, { extraOffset: LengthMetrics.vp(offset) });
+      if (session) this.manuallyReading = true;
       this.atEnd = false; this.readingRestoring = false; return;
+    }
+    // A failed activity feed cannot deliver a missing feed row. Leave its retry
+    // in the notice and release the viewport to the already usable transcript.
+    if (firstFeed && (this.anchor.id.startsWith('feed:') || !this.model.hasMoreMessages)) {
+      this.atEnd = true;
+      this.readingRestoring = false;
+      this.scroller.scrollEdge(Edge.Bottom);
+      return;
     }
     if (!this.model.hasMoreMessages && !this.feed.nextCursor) {
       if (!this.model.transcriptHistoryReady || !this.model.connected || this.feed.error) return;
@@ -529,7 +594,9 @@ export class ConversationTranscriptReading {
       }));
     }));
   }
-  private readingProgress(): string { return JSON.stringify([this.model.transcriptItems().map((item: TranscriptItem): string => item.id), this.model.hasMoreMessages, this.feed.nextCursor]); }
+  private readingProgress(): string {
+    return JSON.stringify([this.model.oldestTranscriptSeq, this.model.hasMoreMessages, this.feed.nextCursor]);
+  }
   // Projection is current even when the native List is held still during a drag.
   // An append at the live end or a held bubble is not an older visible row.
   private addedOlderMessage(before: number, prior: Set<string>): boolean {
@@ -542,7 +609,7 @@ export class ConversationTranscriptReading {
   }
   visibleReadingAnchor(): ReadingAnchor | undefined {
     const prefix = this.readingPrefix(), index = Math.max(prefix, this.firstVisibleIndex), line = this.lines[index - prefix];
-    if (!line) return undefined;
+    if (!line || this.viewingHistory || line.message?.historical || line.message?.localOperation) return undefined;
     try {
       const rect = this.scroller.getItemRect(index);
       if (Number.isFinite(rect.y) && Number.isFinite(rect.height) && rect.height > 0) return { id: line.readingId, offset: rect.y, atEnd: false };
@@ -552,6 +619,11 @@ export class ConversationTranscriptReading {
   async loadEarlier(manual: boolean = true): Promise<void> {
     if (!this.active || !this.model.connected) return;
     if (this.readingLoading) { if (manual) this.revealOlder = true; return; }
+    if (manual && this.readingLease && this.readingGuard.session) {
+      this.cancelReadingRestore();
+      this.relationAnchor = undefined;
+      this.readingMotion++;
+    }
     const anchor = this.visibleReadingAnchor(), known = new Set<string>(this.lines.map((line: ConversationLine): string => line.readingId));
     const owner = this.model, generation = owner.connectionGeneration(), scope = owner.scope(), target = owner.target();
     const epoch = this.readingEpoch, key = this.readingKey, motion = this.readingMotion;
@@ -622,6 +694,7 @@ export class ConversationTranscriptReading {
           const index = this.lineIndexCache.get(this.lines, this.linesPosVersion, 'reading', focus.id);
           if (index < 0) return;
           this.scroller.scrollToIndex(index + this.readingPrefix(), false, ScrollAlign.START, { extraOffset:LengthMetrics.vp(-focus.offset) });
+          if (reveal && this.readingLease && this.readingGuard.session) this.rememberSessionChoice(focus);
         }));
       }
     } finally {
@@ -631,17 +704,32 @@ export class ConversationTranscriptReading {
       }
     }
   }
-  private recordReading(start: number): void {
-    if (!this.active || this.readingRestoring) return;
+  private rememberSessionChoice(position: ReadingAnchor): void {
+    if (this.viewingHistory || position.id.startsWith('history:') || this.readingOwner !== this.model || !this.readingLease?.valid() ||
+      this.readingKey !== JSON.stringify([this.model.scope(), this.model.target()])) return;
+    const chosen = this.readingGuard.session?.choose(position, this.model.transcriptHistory(),
+      DirectionReadingCoordinator.parseClearFloor(this.model.selected.readData()['clear_floor_seq']));
+    if (!chosen) return;
+    this.anchor = chosen;
+    this.lastManualAnchor = chosen.atEnd ? undefined : chosen;
+    this.manuallyReading = !chosen.atEnd;
+  }
+  private recordReading(start: number): ReadingAnchor | undefined {
+    if (!this.active || this.readingRestoring) return undefined;
     // Native offsets can temporarily lag a growing dock. Only input or navigation detaches the tail.
     this.updateJumpAvailability();
     const prefix = this.readingPrefix(), index = Math.max(prefix, start), line = this.lines[index - prefix];
-    if (!line) return;
+    if (!line || this.viewingHistory || line.message?.historical || line.message?.localOperation) return undefined;
     try {
       const rectangle = this.scroller.getItemRect(index);
+      if (!Number.isFinite(rectangle.y) || !Number.isFinite(rectangle.height) || rectangle.height <= 0) return undefined;
       this.anchor = { id: line.readingId, offset: rectangle.y, atEnd: this.atEnd };
       if (this.scrollingByHand) this.lastManualAnchor = this.atEnd ? undefined : { id: line.readingId, offset: rectangle.y, atEnd: false };
-    } catch (_) {}
+      return this.anchor;
+    } catch (_) {
+      // A recycled row has no measurement. Never stamp the previous line with a new transcript version.
+      return undefined;
+    }
   }
   startScroll(): void { this.sendAnchorMotion++; }
   private trackScrollMotion(offset: number, source: ScrollSource): void {
@@ -660,6 +748,7 @@ export class ConversationTranscriptReading {
   }
   // Neither a delayed saved position nor an already queued search may undo a gesture or send.
   private cancelReadingRestore(): void {
+    this.pendingLineJump = undefined;
     this.readingRestoring = false;
     this.readingAnchorReady = true;
     this.readingFailed = false; this.failedHit = '';
@@ -671,17 +760,26 @@ export class ConversationTranscriptReading {
     const now = Date.now();
     if (now - this.lastDragSample < 100) return;
     this.lastDragSample = now;
-    this.recordReading(this.firstVisibleIndex);
+    const measured = this.recordReading(this.firstVisibleIndex);
+    if (this.readingLease && this.readingGuard.session && measured && !measured.atEnd) this.rememberSessionChoice(measured);
   }
 
   private finishReadingMotion(): void {
     if (!this.scrollingByHand) return;
     this.scrollingByHand = false;
     if (!this.active || this.readingRestoring) return;
+    if (this.viewingHistory) return;
+    if (this.readingGuard.session) {
+      const top = this.lines[Math.max(0, this.firstVisibleIndex - this.readingPrefix())]?.message;
+      if (top?.historical || top?.localOperation) return;
+    }
     // The disappearing composer can resize the list during navigation. Persist the last position the reader chose.
     const pinned = this.bottomAnchor ? this.atEnd : this.scroller.isAtEnd();
     this.lastManualAnchor = pinned ? undefined : this.visibleReadingAnchor();
     this.manuallyReading = this.lastManualAnchor !== undefined;
+    if (this.readingLease && this.readingGuard.session && (pinned || this.lastManualAnchor)) {
+      this.rememberSessionChoice(this.lastManualAnchor || { id: '', offset: 0, atEnd: true });
+    }
     if (this.readingHeader && this.headerOwner && this.admission()) {
       let near=this.scroller.isAtEnd();
       const last=this.readingPrefix()+this.lines.length-1;
@@ -1096,6 +1194,85 @@ export class ConversationTranscriptReading {
     } else if (!this.scroller.isAtEnd()) return;
     this.atEnd = true; this.unseenLatest = false; this.jumpAvailable = false;
   }
+  private measuredLineY(index: number, id: string): number | undefined {
+    if (index < this.firstVisibleIndex || index > this.lastVisibleIndex || this.transcriptHeight <= 0) return undefined;
+    try {
+      const rect = this.scroller.getItemRect(index);
+      if (!Number.isFinite(rect.y) || !Number.isFinite(rect.height) || rect.height <= 0 ||
+        rect.y >= this.transcriptHeight || rect.y + rect.height <= 0) return undefined;
+      return this.getUIContext().getFrameNodeById('chat.line.' + id)?.isAttached() === true ? rect.y : undefined;
+    } catch (_) { return undefined; } // A virtual row may be recycled between layout samples.
+  }
+
+  /** A scroll request can be ignored or animated. Commit only after a later frame
+   * reports the chosen, still-mounted row inside this List's viewport. */
+  requestLineJump(hint: number, id: string, current: () => boolean, landed: () => void,
+    align: ScrollAlign = ScrollAlign.START, highlight: boolean = true): void {
+    const viewport = this.bottomAnchor;
+    if (!viewport || !current()) return;
+    this.pendingFollow = undefined;
+    this.pendingLineJump = current;
+    const owned = (): boolean => this.pendingLineJump === current && this.bottomAnchor === viewport && current();
+    const release = (): void => {
+      if (this.pendingLineJump !== current) return;
+      this.pendingLineJump = undefined;
+      if (this.readingRestoring && current()) this.scheduleReading();
+    };
+    const post = (action: () => void): void => {
+      try { this.getUIContext().postFrameCallback(new ConversationFrame(action)); }
+      catch (_) { release(); }
+    };
+    post((): void => {
+      if (!owned()) { release(); return; }
+      const idx = this.lines[hint]?.id === id ? hint : this.lineIndexCache.get(this.lines, this.linesPosVersion, 'line', id);
+      const target = idx >= 0 ? this.lines[idx] : undefined;
+      if (!target || target.id !== id) { release(); return; }
+      let scrolledPos = this.readingPrefix() + idx;
+      const smooth = !this.environment.reduceMotion;
+      try { this.scroller.scrollToIndex(scrolledPos, smooth, align); }
+      catch (_) { release(); return; }
+      let remaining = smooth ? 45 : 3;
+      const confirm = (): void => {
+        if (!owned()) { release(); return; }
+        const curIdx = this.lines[idx]?.id === id ? idx : this.lineIndexCache.get(this.lines, this.linesPosVersion, 'line', id);
+        const line = curIdx >= 0 ? this.lines[curIdx] : undefined;
+        if (!line || line.id !== id || line.readingId !== target.readingId) { release(); return; }
+        const curPos = this.readingPrefix() + curIdx;
+        const landedY = this.measuredLineY(curPos, id);
+        if (landedY === undefined) {
+          if (curPos !== scrolledPos) {
+            try { this.scroller.scrollToIndex(curPos, false, align); scrolledPos = curPos; }
+            catch (_) { release(); return; }
+          }
+          if (--remaining > 0) post(confirm);
+          else release();
+          return;
+        }
+        this.pendingLineJump = undefined;
+        if (!this.viewingHistory && !line.message?.historical) landed();
+        if (!current()) return;
+        this.acceptLineJump(line, landedY);
+        if (highlight && this.model.timelineHighlights === true) {
+          this.clearSearchHighlight();
+          this.highlightedLine = id;
+          this.searchHighlightTimer = setTimeout((): void => { this.highlightedLine = ''; this.searchHighlightTimer = -1; }, 2200);
+        }
+      };
+      post(confirm);
+    });
+  }
+
+  // A deliberate landing retires an earlier restore and any pending send anchor.
+  acceptLineJump(line: ConversationLine, offset: number = 0): void {
+    this.cancelReadingRestore();
+    this.relationAnchor = undefined; this.pendingFollow = undefined;
+    this.readingMotion++; this.sendAnchorMotion++;
+    this.atEnd = false;
+    if (this.viewingHistory || line.message?.historical || line.message?.localOperation) return;
+    this.anchor = { id: line.readingId, offset: Number.isFinite(offset) ? offset : 0, atEnd: false };
+    this.lastManualAnchor = this.anchor; this.manuallyReading = true;
+    this.rememberSessionChoice(this.anchor);
+  }
   jumpToLatest(): void {
     this.bottomAnchor?.reset(); this.historyPull?.cancel(); this.pullingHistory = false;
     this.cancelReadingRestore();
@@ -1105,6 +1282,7 @@ export class ConversationTranscriptReading {
     this.readingMotion++; this.inspectionRevision++; this.inspectingWork = false; this.userScrolling = false;
     this.tailPosition = undefined; this.scrollingByHand = false; this.lastManualAnchor = undefined; this.jumpAvailable = false;
     if (this.anchor) this.anchor.atEnd = true;
+    if (this.readingLease && this.readingGuard.session) this.rememberSessionChoice({ id: '', offset: 0, atEnd: true });
     this.pendingFollow = undefined;
     this.atEnd = true; this.unseenLatest = false;
     if (this.resumeHistory) this.releaseHistoryRendering();
@@ -1142,6 +1320,7 @@ export class ConversationTranscriptReading {
     if (this.active && this.atEnd && !this.userScrolling && !this.scroller.isAtEnd()) this.followReading();
   }
   timelinePositionChanged(): void {
+    if (this.pendingLineJump) return;
     if (this.readingRestoring || this.searchHitId && this.searchedHit !== this.hitScope()) { this.scheduleReading(); return; }
     if (!this.active || this.showWelcome()) return;
     if (this.bottomAnchor && this.atEnd) { this.followReading(); return; }
@@ -1176,7 +1355,7 @@ export class ConversationTranscriptReading {
     }));
   }
   followReading(keyboard: boolean = false): void {
-    if (this.bottomAnchor?.userDetached || this.relationAnchor || !this.active || !this.atEnd ||
+    if (this.pendingLineJump || this.readingRestoring || this.bottomAnchor?.userDetached || this.relationAnchor || !this.active || !this.atEnd ||
       this.userScrolling || this.inspectingWork || this.photoOpen) {
       this.pendingFollow = undefined;
       return;
@@ -1203,7 +1382,7 @@ export class ConversationTranscriptReading {
   }
   /** The row the reader is on, unless the view follows the latest. Work disclosure and a linked-chat return keep their own anchors. */
   readingPlace(): ReadingAnchor | undefined {
-    return this.active && !this.atEnd && !this.inspectingWork && !this.relationAnchor ? this.visibleReadingAnchor() : undefined;
+    return this.active && !this.readingRestoring && !this.atEnd && !this.inspectingWork && !this.relationAnchor ? this.visibleReadingAnchor() : undefined;
   }
   /** Rows added or removed above the reader leave that row where it was, in the same layout pass. */
   keepReadingPlace(place: ReadingAnchor | undefined, before: number): void {
@@ -1216,7 +1395,7 @@ export class ConversationTranscriptReading {
   }
   /** While the view follows the latest, the next layout starts at the end; the frame callback then settles measured rows. */
   pinLatest(): void {
-    if (!this.active || !this.atEnd || this.userScrolling || this.inspectingWork || this.photoOpen || !this.lines.length) return;
+    if (!this.active || this.pendingLineJump || this.readingRestoring || !this.atEnd || this.userScrolling || this.inspectingWork || this.photoOpen || !this.lines.length) return;
     try { this.scroller.scrollEdge(Edge.Bottom); } catch (_) { /* A list that is not laid out yet starts at its end. */ }
   }
   historyLabel(): string {
@@ -1241,7 +1420,7 @@ export class ConversationTranscriptReading {
     this.beforePlan = index > 0 ? this.lines[index - 1].id : '';
   }
   private markVisibleQuestionsInViewport(start: number, end: number): void {
-    if (!this.active || !this.model.isChat()) return;
+    if (!this.active || this.pendingLineJump || this.viewingHistory || !this.model.isChat()) return;
     const prefix = this.readingPrefix();
     const firstIdx = Math.max(0, start - prefix);
     const lastIdx = Math.min(this.lines.length - 1, end - prefix);
@@ -1250,7 +1429,7 @@ export class ConversationTranscriptReading {
     const toMark: string[] = [];
     for (let i = 0; i <= lastIdx && i < this.lines.length; i++) {
       const msg = this.lines[i]?.message;
-      if (!msg || msg.role !== 'user') continue;
+      if (!msg || msg.role !== 'user' || msg.historical || msg.localOperation) continue;
       // Scan forward across intermediate process/work/plan lines until the next user turn
       // to find this question's assistant reply line and check whether it entered the viewport.
       let firstReplyIdx = -1;
@@ -1258,6 +1437,7 @@ export class ConversationTranscriptReading {
       for (let j = i + 1; j < this.lines.length; j++) {
         const candidateMsg = this.lines[j]?.message;
         if (candidateMsg?.role === 'user') break;
+        if (candidateMsg?.historical || candidateMsg?.localOperation) continue;
         if (candidateMsg?.role === 'assistant') {
           if (firstReplyIdx < 0) firstReplyIdx = j;
           if (!candidateMsg.narration) {

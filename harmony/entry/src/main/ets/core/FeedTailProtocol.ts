@@ -11,6 +11,9 @@
  */
 
 import { sha256Hex } from './DraftSha256.ts';
+export { ConversationCausality } from './ConversationTimeline.ts';
+export { ConversationFeedWindow, FeedPageOrder, conversationFeedWindow, forgetConversationFeed, mergeFeedRows } from './ConversationFeedWindow.ts';
+import { compareFeedTimes, wireClearFloor, validFeedTime } from './ConversationClear.ts';
 
 /** Manager-authored routed text, not the localized button caption. Keep the full UTC round; Date truncates nanoseconds. */
 export function decisionRelayEchoId(todo: string, askedAt: string, session: string, relayText: string): string {
@@ -33,6 +36,8 @@ export interface FeedPathOptions {
 }
 
 export interface PagedFeedSnapshot {
+  readonly clearFloorSeq?: number;
+  readonly clearFloorAt: string;
   readonly items: Record<string, Object>[];
   readonly pendingItems: Record<string, Object>[];
   readonly hydratedItems: Record<string, Object>[];
@@ -78,33 +83,6 @@ function copyRecord(source: Record<string, Object>): Record<string, Object> {
 
 function asString(value: Object | undefined): string {
   return typeof value === 'string' ? value : '';
-}
-
-function asTimestampMs(value: Object | undefined): number {
-  const text = asString(value).trim();
-  if (!text) return 0;
-  const parsed = Date.parse(text);
-  return Number.isFinite(parsed) ? parsed : 0;
-}
-
-function parseFractionalNanos(text: string): number {
-  const match = /\.(\d+)(?:Z|[+-]\d{2}:?\d{2})?$/i.exec(text);
-  if (!match) return 0;
-  const padded = (match[1] + '000000000').slice(0, 9);
-  return Number.parseInt(padded, 10);
-}
-
-function comparePlanTimestamps(aValue: Object | undefined, bValue: Object | undefined): number {
-  const aText = asString(aValue).trim();
-  const bText = asString(bValue).trim();
-  const aMs = asTimestampMs(aText);
-  const bMs = asTimestampMs(bText);
-  if (aMs !== bMs) return aMs > bMs ? 1 : -1;
-  if (aMs === 0) return 0;
-  const aNanos = parseFractionalNanos(aText);
-  const bNanos = parseFractionalNanos(bText);
-  if (aNanos !== bNanos) return aNanos > bNanos ? 1 : -1;
-  return 0;
 }
 
 /** Clamps a requested `tail` count to the server-enforced `[1, 500]` range. */
@@ -199,7 +177,7 @@ export function resolveFeedItemPlan(
 
   if (embedded && indexed) {
     if (!sameConversation) return embedded;
-    const cmp = comparePlanTimestamps(indexed['updated_at'], embedded['updated_at']);
+    const cmp = compareFeedTimes(indexed['updated_at'], embedded['updated_at']);
     if (cmp > 0) return indexed;
     if (cmp === 0 && asString(indexed['state']) && asString(indexed['state']) !== asString(embedded['state'])) {
       return indexed;
@@ -306,6 +284,8 @@ export function parsePagedFeedSnapshot(
   }
 
   return {
+    clearFloorSeq: wireClearFloor(source),
+    clearFloorAt: validFeedTime(source['clear_floor_at']),
     items,
     pendingItems,
     hydratedItems,
@@ -344,7 +324,7 @@ function mergePlanIndex(
     const key = keys[i];
     const prev = next[key];
     const inc = incoming[key];
-    if (prev && comparePlanTimestamps(inc['updated_at'], prev['updated_at']) < 0) {
+    if (prev && compareFeedTimes(inc['updated_at'], prev['updated_at']) < 0) {
       continue;
     }
     next[key] = inc;
@@ -428,4 +408,16 @@ export function buildNextFeedSyncPath(
   return buildConversationFeedPath(conversation, manager, '', legacySince, {
     plansRef
   });
+}
+
+/** Legacy cursors use the exact wire instant; feed_tail watermarks bypass this fallback. */
+export function latestFeedInstant(items: readonly Record<string, Object>[]): string {
+  let newest = '';
+  for (const item of items) {
+    const body: Record<string, Object> = asRecord(item['body']) || {};
+    for (const value of [item['at'], body['sent_at'], body['filed_at'], body['dismissed_at'], body['dismissal_updated_at']]) {
+      if (typeof value === 'string' && compareFeedTimes(value, newest) > 0) newest = value;
+    }
+  }
+  return newest;
 }

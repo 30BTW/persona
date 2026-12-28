@@ -86,7 +86,8 @@ function makeHarness(initialLines = []) {
     lines: initialLines.slice(),
     isActive: () => state.active,
     isMounted: () => state.mounted,
-    scrollToLine(index, id) { scrolled.push({ index, id }); },
+    indexOfLine: (id) => host.lines.findIndex((line) => line.id === id),
+    scrollToLine(index, id, _current, landed) { scrolled.push({ index, id }); landed?.(); },
     syncTimeline() {}
   };
 
@@ -119,9 +120,9 @@ test('jumpToTurn verifies lineIndexHint against itemId and locates shifted turns
   const store = new TimelineHighlightsStore();
   // Older messages were prepended so turn-target shifted from index 0 to index 2.
   const h = makeHarness([
-    { id: 'line-other-1', message: { itemId: 'question:wrong-q', id: 'question:wrong-q' } },
-    { id: 'line-other-2', message: { itemId: 'u-other#0', id: 'u-other#0' } },
-    { id: 'line-target', message: { itemId: 'u-target#0', id: 'u-target#0' } }
+    { id: 'line-other-1', message: { itemId: 'question:wrong-q', id: 'question:wrong-q', role: 'user' } },
+    { id: 'line-other-2', message: { itemId: 'u-other#0', id: 'u-other#0', role: 'user' } },
+    { id: 'line-target', message: { itemId: 'u-target#0', id: 'u-target#0', role: 'user' } }
   ]);
 
   // Caller passes stale lineIndexHint=0 for u-target#0.
