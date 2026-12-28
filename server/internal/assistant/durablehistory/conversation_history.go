@@ -397,11 +397,17 @@ func (s *Component) Answer(ctx context.Context, machine, method string, raw json
 		}
 		return nil, false, nil
 	}
+	// During grace the fleet can be online before its first inventory. Decide
+	// before probing an apparently archived AGY session: that probe is itself
+	// a live session.items RPC and waits for the very connection we lack.
+	reconnecting := h != nil && method == assistantwire.DeviceSessionItems && !frozenCovered && !histguard.HasFrozenSegment(ctx) &&
+		p.Turns > 0 && p.LazyImages && newestHistoryRead(p) &&
+		s.reconnectGrace != nil && s.reconnectGrace(machine)
 	var c proto.Session
 	var listed bool
 	if h != nil {
 		c, listed = s.host.ListedSession(ctx, machine, p.SessionID)
-		if !listed && s.archivedAgyChanged(ctx, st, h) {
+		if !listed && !reconnecting && s.archivedAgyChanged(ctx, st, h) {
 			return nil, false, nil
 		}
 	}
@@ -462,11 +468,6 @@ func (s *Component) Answer(ctx context.Context, machine, method string, raw json
 	fresh := true
 	offline := false
 	if h != nil {
-		// A retained device still advertises Online and Reachable. Its first RPC waits
-		// for a node which may not yet have the runtime. Only a latest display page
-		// can use this provisional answer. Never change live, strict or export reads.
-		reconnecting := !frozenCovered && p.Turns > 0 && p.LazyImages && newestHistoryRead(p) &&
-			s.reconnectGrace != nil && s.reconnectGrace(machine)
 		offline = reconnecting || s.MachineOffline(ctx, machine)
 		if listed {
 			fresh = c.Rev > 0 && h.Revision == c.Rev && !s.dirty(searchKey{machine, p.SessionID})

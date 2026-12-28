@@ -1661,3 +1661,35 @@ func TestReconnectGraceUsesPartialPageThenCatchesUp(t *testing.T) {
 		t.Fatalf("expected live page after reconnect, got %+v", page)
 	}
 }
+
+func TestReconnectGraceUnlistedAgyDefersGenerationProbe(t *testing.T) {
+	const sid = "agy-11111111-2222-3333-4444-555555555555"
+	c, _, node, st := newDeltaFixture(t)
+	if err := st.PutConversationPage(t.Context(), db.ConversationPage{
+		MachineID: "pc", SessionID: sid, History: "h1", Revision: 100,
+		FromSeq: 0, ThroughSeq: 6, Tail: true, Items: deltaItems(6),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	grace := true
+	WithReconnectGrace(func(machine string) bool { return machine == "pc" && grace })(c)
+	node.setAnswer(func(_ context.Context, p Params) (any, error) {
+		if p.Before == nil || *p.Before != 1 || p.Limit != 1 {
+			return nil, fmt.Errorf("unexpected source read: %+v", p)
+		}
+		return map[string]any{"history": "h1"}, nil
+	})
+	params := map[string]any{"session_id": sid, "turns": 2, "lazy_images": true}
+	page := deltaAnswerT(t, c, params)
+	if n := len(node.snapshot()); n != 0 {
+		t.Fatalf("called unlisted AGY source %d times during reconnect", n)
+	}
+	if !page.Fallback || !page.Partial || page.endSeq() != 6 {
+		t.Fatalf("expected retained history: %+v", page)
+	}
+	grace = false
+	page = deltaAnswerT(t, c, params)
+	if n := len(node.snapshot()); n != 1 || page.Fallback || page.Partial || page.endSeq() != 6 {
+		t.Fatalf("generation not checked after reconnect: calls=%d page=%+v", n, page)
+	}
+}
