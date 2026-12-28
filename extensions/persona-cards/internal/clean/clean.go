@@ -355,7 +355,7 @@ func (s *Scrubber) scrub(in string, numbers *regexp.Regexp) string {
 		return ""
 	}
 	segs := []scrubSegment{{text: in}}
-	segs = replaceRegexpSegments(segs, httpURLRe, s.ph.Link)
+	segs = replaceHTTPURLSegments(segs, s.ph.Link)
 	segs = replaceFileURLSegments(segs, s.ph.Link)
 	segs = replaceHostPathSegments(segs, s.ph.Path)
 	segs = replaceRegexpSegments(segs, emailRe, s.ph.Email)
@@ -602,6 +602,49 @@ func consumeDevicePath(s string, j int) (int, bool) {
 	return j, false
 }
 
+// replaceHTTPURLSegments replaces HTTP and www links in unprotected segments with a placeholder. A link whose match
+// embeds a file:// URL consumes the same spaced path continuation as a standalone file URL, so a nested file path with
+// spaces is scrubbed as one link and never leaks its tail.
+func replaceHTTPURLSegments(segs []scrubSegment, with string) []scrubSegment {
+	var out []scrubSegment
+	for _, seg := range segs {
+		if seg.protected || seg.text == "" {
+			out = append(out, seg)
+			continue
+		}
+		s := seg.text
+		copied := 0
+		for _, m := range httpURLRe.FindAllStringIndex(s, -1) {
+			start, end := m[0], m[1]
+			if start < copied {
+				continue
+			}
+			if containsFileURL(s[start:end]) {
+				end = consumeFileURL(s, end)
+			}
+			if start > copied {
+				out = append(out, scrubSegment{text: s[copied:start]})
+			}
+			out = append(out, scrubSegment{text: with, protected: true})
+			copied = end
+		}
+		if copied < len(s) {
+			out = append(out, scrubSegment{text: s[copied:]})
+		}
+	}
+	return out
+}
+
+// containsFileURL says whether token embeds a file:// URL on a word boundary.
+func containsFileURL(token string) bool {
+	for i := 0; i < len(token); i++ {
+		if matchFileURLAt(token, i) {
+			return true
+		}
+	}
+	return false
+}
+
 // replaceFileURLSegments replaces file:// URLs with a placeholder, allowing the same safe horizontal-space path
 // continuation as host paths so a URL with spaces in a directory name is scrubbed whole without crossing lines or
 // swallowing following ordinary words.
@@ -693,24 +736,26 @@ func consumeHostPath(s string, j int) int {
 	return end
 }
 
+// slashPhrases are ordinary English slash phrases and connectors that are not path continuations.
+var slashPhrases = map[string]bool{
+	"and/or": true, "or/and": true, "yes/no": true, "true/false": true, "on/off": true, "in/out": true,
+	"up/down": true, "he/she": true, "his/her": true, "her/his": true, "him/her": true, "she/he": true,
+	"s/he": true, "w/o": true, "n/a": true, "i/o": true, "either/or": true, "neither/nor": true,
+}
+
 // continuesHostPath says whether the token after horizontal whitespace is still part of a path with spaces: it
-// contains a path separator, or is a final file name with a plain extension. Ordinary words after a path
-// ("Please", "Next Monday") and any newline end the path.
+// contains a path separator and is not a common English slash phrase, or is a final file name with a plain extension.
+// Ordinary words after a path ("Please", "Next Monday") and any newline end the path.
 func continuesHostPath(rest string) bool {
 	end := 0
-	sep, upper, digit := false, false, false
+	sep := false
 	for end < len(rest) {
 		r, size := utf8.DecodeRuneInString(rest[end:])
 		if isHostPathTerminator(r) {
 			break
 		}
-		switch {
-		case r == '/' || r == '\\':
+		if r == '/' || r == '\\' {
 			sep = true
-		case r >= 'A' && r <= 'Z':
-			upper = true
-		case r >= '0' && r <= '9':
-			digit = true
 		}
 		end += size
 	}
@@ -721,7 +766,11 @@ func continuesHostPath(rest string) bool {
 	if token[0] == '/' || token[0] == '\\' {
 		return false
 	}
-	if sep && (upper || digit) {
+	// A real path continuation never contains a URL scheme separator, so a separate URL after a space ends the path.
+	if strings.Contains(token, "://") {
+		return false
+	}
+	if sep && !slashPhrases[strings.ToLower(token)] {
 		return true
 	}
 	return hasPlainExtension(token)

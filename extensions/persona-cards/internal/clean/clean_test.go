@@ -270,10 +270,59 @@ func TestScrubberRemovesFileURLsWithSpaces(t *testing.T) {
 		{"See file:///tmp/a.txt Please check", "See [link] Please check"},
 		{"open file:///tmp/a.txt and/or /agent now", "open [link] and/or /agent now"},
 		{"open file:///tmp/a.txt /Users/alice/x now", "open [link] [path] now"},
+		{"file:///tmp/a.txt file:///tmp/b.txt", "[link] [link]"},
+		{"file:///home/alice/my documents/notes", "[link]"},
+		{"see file:///home/alice/my documents/notes\nNext", "see [link]\nNext"},
+		{"(file:///home/alice/my documents/notes)", "([link])"},
 	}
 	for _, c := range cases {
 		if got := s.Text(c.in); got != c.want {
 			t.Errorf("Text(%q) = %q, want %q", c.in, got, c.want)
 		}
+	}
+}
+
+func TestScrubberConsumesNestedSpacedFileURL(t *testing.T) {
+	s := NewScrubber("en", nil, nil, nil)
+	cases := []struct{ in, want string }{
+		{"https://example.com/?u=file:///tmp/My Documents/secret.txt", "[link]"},
+		{"https://example.com/?u=file:///home/alice/my documents/notes", "[link]"},
+		{"https://example.com/?u=file:///tmp/a.txt and/or https://b.com", "[link] and/or [link]"},
+		{"(https://example.com/?u=file:///tmp/My Documents/secret.txt)", "([link])"},
+		{"https://example.com/?u=file:///tmp/My Documents/secret.txt\nNext", "[link]\nNext"},
+		{"see https://example.com/?u=file:///tmp/My Documents/secret.txt now", "see [link] now"},
+		{"https://example.com/?u=file:///tmp/a.txt https://b.com/x", "[link] [link]"},
+	}
+	for _, c := range cases {
+		if got := s.Text(c.in); got != c.want {
+			t.Errorf("Text(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+	if got := s.Rule("Rule https://example.com/?u=file:///tmp/My Documents/secret.txt and file:///home/alice/my documents/notes"); got != "Rule [link] and [link]" {
+		t.Errorf("Rule nested spaced file URL = %q, want Rule [link] and [link]", got)
+	}
+	if got := s.Text("see https://example.com/?u=file:///tmp/My Documents/secret.txt"); strings.Contains(got, "Documents") || strings.Contains(got, "secret") {
+		t.Errorf("nested spaced file path leaked: %q", got)
+	}
+}
+
+func TestScrubberKeepsLowercaseSpacedPaths(t *testing.T) {
+	s := NewScrubber("en", nil, nil, nil)
+	cases := []struct{ in, want string }{
+		{"/home/alice/my documents/notes", "[path]"},
+		{"see /home/alice/my documents/notes now", "see [path] now"},
+		{"see /tmp/a.txt and/or /tmp/b.txt", "see [path] and/or [path]"},
+		{"see /tmp/a.txt /agent", "see [path] /agent"},
+		{"see /tmp/a.txt yes/no /tmp/b.txt", "see [path] yes/no [path]"},
+		{"see /tmp/a.txt w/o /tmp/b.txt", "see [path] w/o [path]"},
+		{"see /tmp/a.txt And/Or /tmp/b.txt", "see [path] And/Or [path]"},
+	}
+	for _, c := range cases {
+		if got := s.Text(c.in); got != c.want {
+			t.Errorf("Text(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+	if got := s.Rule("Rule /home/alice/my documents/notes and /tmp/a.txt and/or /tmp/b.txt"); got != "Rule [path] and [path] and/or [path]" {
+		t.Errorf("Rule lowercase spaced paths = %q", got)
 	}
 }
