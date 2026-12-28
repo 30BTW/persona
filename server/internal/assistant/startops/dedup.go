@@ -31,7 +31,7 @@ const (
 	// DefaultWaitTimeout bounds how long a cross-process waiter polls a remote pending or recovering receipt.
 	DefaultWaitTimeout = 30 * time.Second
 	// DefaultExecTimeout bounds a detached conversation start when no explicit limit is passed.
-	DefaultExecTimeout = 110 * time.Second
+	DefaultExecTimeout = assistantwire.ConversationStartTimeout
 	// DefaultPersistTimeout bounds detached writes of final/released receipt state after execution finishes.
 	DefaultPersistTimeout = 5 * time.Second
 	// DefaultCleanupInterval is how often the background cleanup loop removes expired durable receipts.
@@ -296,7 +296,7 @@ func (d *Deduper) MayStillFinish(op *db.AssistantStartOp, now time.Time) bool {
 
 // ServeStart serves POST /api/v1/assistant/conversations with op_id deduplication whenever X-Persona-Op-Id is set.
 // Without X-Persona-Op-Id, run executes directly with an empty opID. Optional reconcile functions (at most one) are
-// invoked when a retry encounters a settled unknown receipt (for example querying node start.status(op_id)) and may
+// invoked for a retry or a timed-out dispatch whose hub still awaits the receipt. They query start.status(op_id) and may
 // return (Done(...), true) to promote the receipt to done or (Unknown(0, nil), true) when the start is still pending.
 func (d *Deduper) ServeStart(
 	ctx context.Context,
@@ -333,9 +333,24 @@ func (d *Deduper) ServeStart(
 			return fn(rctx, lang, opID, target)
 		}
 	}
+	// Only the relay waits longer. The original execution, including any
+	// preflight correction, still runs under execLimit.
+	waitLate := recFn != nil && ctx.Value(lateReceiptKey{}) == true && ctx.Err() == nil
+	if waitLate {
+		if execLimit <= 0 {
+			execLimit = DefaultExecTimeout
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(r.Context(), execLimit+lateReceiptWait+DefaultPersistTimeout)
+		defer cancel()
+	}
 	started := time.Now()
 	out, err := d.Do(ctx, st, lang, opID, caller, digest, execLimit, func(execCtx context.Context) Outcome {
-		return run(execCtx, lang, opID)
+		out := run(execCtx, lang, opID)
+		if waitLate && out.disposition == dispositionUnknown && errors.Is(execCtx.Err(), context.DeadlineExceeded) {
+			return lateReceipt(execCtx, st, opID, caller, digest, out, recFn)
+		}
+		return out
 	}, recFn)
 	if err != nil {
 		logStartFailure(ctx, d.logf, started, "http_receipt", startFailureCode(err), "unknown")

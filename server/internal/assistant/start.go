@@ -1174,7 +1174,7 @@ func (s *Service) startRoutes() {
 		if apierr.ImagesOverLimit(w, proto.HubImageLimits.For(""), len(in.Images)) {
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), 110*time.Second)
+		ctx, cancel := startops.ConversationContext(r.Context(), in.Task)
 		defer cancel()
 		if in.Purpose != "" {
 			if _, err := s.models().ResolveModel(ctx, in.Purpose); err != nil {
@@ -1225,7 +1225,7 @@ func (s *Service) startRoutes() {
 			return
 		}
 		store := startops.StoreOf(s.store())
-		s.startingAssistants.Receipts().ServeStart(ctx, store, w, r, p, 110*time.Second, func(execCtx context.Context, lang i18n.Lang, opID proto.StartOpID) startops.Outcome {
+		s.startingAssistants.Receipts().ServeStart(ctx, store, w, r, p, startops.DefaultExecTimeout, func(execCtx context.Context, lang i18n.Lang, opID proto.StartOpID) startops.Outcome {
 			launch := p
 			launch.Start.StartOpID = opID
 			execCtx, attempt := startops.Track(execCtx, store)

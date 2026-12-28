@@ -256,6 +256,13 @@ the expanded schema, then query conflicts before reading the edited booking. A f
 erases the evidence that an appointment had a reminder. Persist that evidence separately and test that a stale
 occurrence creates neither a call nor a receipt, even when the earlier writer's clock runs behind.
 
+## A first request can time out while its operation is still running (#45349)
+
+An agent process or thread may exist before its first input is accepted. Keep the operation's original claim
+while checking the bound node for a late answer. Writing the caller's timeout as the final receipt too early
+prevents the late result from landing. Test with just one POST and inspect both receipts before any retry,
+since a repeat can reconcile the start and hide the lost confirmation.
+
 ## A receipt in front of a retry-safe send must not keep what typed nothing (2026-12-14)
 
 The main chat's Agent refused a message before typing it (its sign-in had expired). The node's send log, the hub's
