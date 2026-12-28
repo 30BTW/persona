@@ -79,8 +79,9 @@ func (s *PolicyStore) Publish(previous Snapshot, cfg proto.AssistantLark, now ti
 	}
 	// A newer manager may send a policy this node cannot validate. Keep
 	// existing gate rules, but never use its unverified allowlist.
-	if len(cfg.Policy.ReadOnlyCLIPrefixes) > 0 && cfg.Policy.Validate() != nil {
+	if (len(cfg.Policy.ReadOnlyCLIPrefixes) > 0 || len(cfg.Policy.ReadOnlyCLIRules) > 0) && cfg.Policy.Validate() != nil {
 		cfg.Policy.ReadOnlyCLIPrefixes = nil
+		cfg.Policy.ReadOnlyCLIRules = nil
 	}
 	profileChanged = !old.cfg.WriteBoundary.Equal(cfg.WriteBoundary) || old.invalid && !cfg.WriteBoundary.IsZero() || old.seed.active
 	next = Snapshot{cfg: cloneConfig(cfg), at: now, fetched: !now.IsZero(), sequence: writeRecordSequence.Add(1), writeGeneration: old.writeGeneration, generation: old.generation}
