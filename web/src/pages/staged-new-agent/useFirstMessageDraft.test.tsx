@@ -6,12 +6,12 @@ import { createRoot } from "react-dom/client";
 import { expect, it } from "vitest";
 import type { ContextRef } from "../../lib/links";
 import type { NewAgentPreset } from "../../lib/new-agent";
-import { useFirstMessageDraft } from "./useFirstMessageDraft";
+import { storeFirstMessageDraft, useFirstMessageDraft } from "./useFirstMessageDraft";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 it("keeps an old draft out of a forward from the first frame, and in place once the forward has gone", () => {
-  localStorage.setItem("draft:new-agent", "Old draft");
+  storeFirstMessageDraft("Old draft");
   const frames: string[] = [];
   let draft!: ReturnType<typeof useFirstMessageDraft>;
   function Box({ preset }: { preset: NewAgentPreset }) {
