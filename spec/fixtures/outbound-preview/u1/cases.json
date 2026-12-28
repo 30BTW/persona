@@ -52,7 +52,9 @@
         },
         {
           "type": "submit",
-          "revision": "r1"
+          "revision": "r1",
+          "draft_sha256": "8139b90360a69884028fa645b6e6f527e2d361ddf138bec94f1667146879400c",
+          "approved_text_sha256": "8139b90360a69884028fa645b6e6f527e2d361ddf138bec94f1667146879400c"
         },
         {
           "type": "approve"
@@ -189,7 +191,9 @@
         },
         {
           "type": "submit",
-          "revision": "r1"
+          "revision": "r1",
+          "draft_sha256": "5ce80e40691c83651993d341ce69c9d0def9a4695254eca4cf92f1e0ba568554",
+          "approved_text_sha256": "5ce80e40691c83651993d341ce69c9d0def9a4695254eca4cf92f1e0ba568554"
         },
         {
           "type": "approve"
@@ -332,7 +336,8 @@
           "type": "submit",
           "revision": "r2",
           "edited_text": "Draft line one edited",
-          "draft_sha256": "1c188203144daf290d399b406abc3cef0dd63571ec11caea1faed459beb6a711"
+          "draft_sha256": "b81b6056e8558566f23b085249df2f51cb4dfc07bd59d8fdfee5599a6e1b20ab",
+          "approved_text_sha256": "1c188203144daf290d399b406abc3cef0dd63571ec11caea1faed459beb6a711"
         },
         {
           "type": "approve"
@@ -527,7 +532,9 @@
         },
         {
           "type": "submit",
-          "revision": "r1"
+          "revision": "r1",
+          "draft_sha256": "476e1e78369eddfad1c41bd5617e818e1c21c043fa81b500896bff8ba2d62275",
+          "approved_text_sha256": "476e1e78369eddfad1c41bd5617e818e1c21c043fa81b500896bff8ba2d62275"
         },
         {
           "type": "approve"
@@ -1300,7 +1307,8 @@
           "type": "submit",
           "revision": "r1",
           "edited_text": "Deploy summary (edited)",
-          "draft_sha256": "d67f38ed4520ea7a4fde96f4f54615400f7d4518695cdfb00e97ff07b43af31f"
+          "draft_sha256": "63ee15cffebc9c0f31c1a5b56decd9eee94b6d266c2721a02e186ec44222ae46",
+          "approved_text_sha256": "d67f38ed4520ea7a4fde96f4f54615400f7d4518695cdfb00e97ff07b43af31f"
         },
         {
           "type": "approve"
@@ -1388,7 +1396,9 @@
         },
         {
           "type": "submit",
-          "revision": "r1"
+          "revision": "r1",
+          "draft_sha256": "f26932f631ec913deac1ce3ce63213a78080459757d750c41632179d6fe53f76",
+          "approved_text_sha256": "f26932f631ec913deac1ce3ce63213a78080459757d750c41632179d6fe53f76"
         },
         {
           "type": "approve"
@@ -1514,7 +1524,9 @@
         },
         {
           "type": "submit",
-          "revision": "r1"
+          "revision": "r1",
+          "draft_sha256": "1fd711ca84d14f53d063943b78462cb5f7406e78b2c834aebedaf767cbaf53e5",
+          "approved_text_sha256": "1fd711ca84d14f53d063943b78462cb5f7406e78b2c834aebedaf767cbaf53e5"
         },
         {
           "type": "approve"
@@ -2017,7 +2029,8 @@
           "type": "submit",
           "revision": "r1",
           "edited_text": "Draft note (edited)",
-          "draft_sha256": "f514da63be9303582a04ad171cbf6b0b1ac3b171347ebc7a4409e4ddbc0839b2"
+          "draft_sha256": "58d2ae1a4ba3d0cb781b751d4fddbb50f4a83a90f1b96de34c79c41c007b7cf5",
+          "approved_text_sha256": "f514da63be9303582a04ad171cbf6b0b1ac3b171347ebc7a4409e4ddbc0839b2"
         },
         {
           "type": "approve"
@@ -2297,7 +2310,9 @@
       "events": [
         {
           "type": "submit",
-          "revision": "r1"
+          "revision": "r1",
+          "draft_sha256": "0411b081caa2e2e66e16e78010b47438c4db9f895775ab960ffc6030a6b1fee0",
+          "approved_text_sha256": "0411b081caa2e2e66e16e78010b47438c4db9f895775ab960ffc6030a6b1fee0"
         },
         {
           "type": "direct_send"
@@ -2418,7 +2433,9 @@
         },
         {
           "type": "submit",
-          "revision": "r1"
+          "revision": "r1",
+          "draft_sha256": "7a76d039d8e7b6620c664783ae49df0a6401b1638e19d3c65bad9f36b9e95f24",
+          "approved_text_sha256": "7a76d039d8e7b6620c664783ae49df0a6401b1638e19d3c65bad9f36b9e95f24"
         },
         {
           "type": "approve"
@@ -2660,7 +2677,9 @@
         },
         {
           "type": "submit",
-          "revision": "r1"
+          "revision": "r1",
+          "draft_sha256": "5248d22f32c08681ca879cd7ac4eafa9993ac2d5177e1689b4468e8d13c1aa8d",
+          "approved_text_sha256": "5248d22f32c08681ca879cd7ac4eafa9993ac2d5177e1689b4468e8d13c1aa8d"
         },
         {
           "type": "approve"
@@ -2764,6 +2783,738 @@
           {
             "action": "autonomous_approve",
             "reason": "preview_truncated"
+          }
+        ]
+      }
+    },
+    {
+      "name": "blank_editable_text_absent_refuses_preview",
+      "description": "A blank editable_text with no message_preview is treated as a missing preview: preview_source stays summary, view, expand and approve refuse fail-closed, and the review floor holds.",
+      "contract": [
+        "U1-V1",
+        "U1-V2",
+        "U1-V3"
+      ],
+      "initial": {
+        "channel": "message_send",
+        "surface": "feed_message",
+        "client": "web",
+        "entry": "card",
+        "outward_write": true,
+        "requires_review": true,
+        "body_runes": 120,
+        "body_lines": 1,
+        "fold_lines": 6,
+        "preview_state": "absent",
+        "truncation": null,
+        "editable_text": "",
+        "summary": "Send to Ops room",
+        "target": {
+          "name": "Ops room",
+          "id": "oc_ops",
+          "kind": "group"
+        },
+        "mentions": [],
+        "sender_options": [],
+        "default_sender": null,
+        "attachments": [],
+        "reply_preview": null,
+        "outbound_user_confirm": "on",
+        "autonomous": false,
+        "revision": "r1"
+      },
+      "events": [
+        {
+          "type": "quick_allow"
+        },
+        {
+          "type": "view"
+        },
+        {
+          "type": "expand"
+        },
+        {
+          "type": "approve"
+        }
+      ],
+      "source": [
+        "docs/review/ux-invariants.md:59",
+        "server/internal/proto/interaction.go:438",
+        "web/src/views/chat/PermissionCard.tsx:103",
+        "server/internal/assistant/outboundvoice/gate.go:379"
+      ],
+      "known_differences": [],
+      "expected": {
+        "shown_full_body": false,
+        "expanded": false,
+        "confirmed_full_body": false,
+        "decision": "none",
+        "decision_entry": "none",
+        "send_mode": "none",
+        "decisions_recorded": 0,
+        "displayed_text": "body:message_send:120",
+        "submitted_text": null,
+        "applied_body": null,
+        "applied_text_source": "none",
+        "hash_bound": null,
+        "revision": "r1",
+        "submitted_revision": null,
+        "applied_revision": null,
+        "preview_state": "absent",
+        "preview_source": "summary",
+        "requires_review": true,
+        "truncation": null,
+        "truncation_notice": false,
+        "target_visible": false,
+        "sender_visible": false,
+        "mentions_visible": false,
+        "attachments_visible": false,
+        "reply_visible": false,
+        "quick_allow_offered": false,
+        "direct_send_offered": false,
+        "no_card_send_allowed": false,
+        "autonomous_allowed": false,
+        "refusals": [
+          {
+            "action": "quick_allow",
+            "reason": "preview_absent"
+          },
+          {
+            "action": "view",
+            "reason": "preview_absent"
+          },
+          {
+            "action": "expand",
+            "reason": "preview_absent"
+          },
+          {
+            "action": "approve",
+            "reason": "full_body_unseen"
+          }
+        ]
+      }
+    },
+    {
+      "name": "whitespace_editable_text_degrade_forces_review",
+      "description": "A whitespace-only editable_text does not count as a preview; degrading a full preview to absent forces requires_review=true and refuses view and approve fail-closed.",
+      "contract": [
+        "U1-V1",
+        "U1-V2",
+        "U1-V3"
+      ],
+      "initial": {
+        "channel": "message_send",
+        "surface": "feed_message",
+        "client": "web",
+        "entry": "card",
+        "outward_write": true,
+        "requires_review": false,
+        "body_runes": 120,
+        "body_lines": 1,
+        "fold_lines": 6,
+        "preview_state": "full",
+        "truncation": null,
+        "editable_text": "   ",
+        "summary": "Send to Ops room",
+        "target": {
+          "name": "Ops room",
+          "id": "oc_ops",
+          "kind": "group"
+        },
+        "mentions": [],
+        "sender_options": [],
+        "default_sender": null,
+        "attachments": [],
+        "reply_preview": null,
+        "outbound_user_confirm": "on",
+        "autonomous": false,
+        "revision": "r1"
+      },
+      "events": [
+        {
+          "type": "degrade_preview"
+        },
+        {
+          "type": "view"
+        },
+        {
+          "type": "approve"
+        }
+      ],
+      "source": [
+        "docs/review/ux-invariants.md:59",
+        "server/internal/proto/interaction.go:438",
+        "web/src/views/chat/PermissionCard.tsx:103",
+        "server/internal/assistant/outboundvoice/gate.go:379"
+      ],
+      "known_differences": [],
+      "expected": {
+        "shown_full_body": false,
+        "expanded": false,
+        "confirmed_full_body": false,
+        "decision": "none",
+        "decision_entry": "none",
+        "send_mode": "none",
+        "decisions_recorded": 0,
+        "displayed_text": "body:message_send:120",
+        "submitted_text": null,
+        "applied_body": null,
+        "applied_text_source": "none",
+        "hash_bound": null,
+        "revision": "r1",
+        "submitted_revision": null,
+        "applied_revision": null,
+        "preview_state": "absent",
+        "preview_source": "summary",
+        "requires_review": true,
+        "truncation": null,
+        "truncation_notice": false,
+        "target_visible": false,
+        "sender_visible": false,
+        "mentions_visible": false,
+        "attachments_visible": false,
+        "reply_visible": false,
+        "quick_allow_offered": false,
+        "direct_send_offered": false,
+        "no_card_send_allowed": false,
+        "autonomous_allowed": false,
+        "refusals": [
+          {
+            "action": "view",
+            "reason": "preview_absent"
+          },
+          {
+            "action": "approve",
+            "reason": "full_body_unseen"
+          }
+        ]
+      }
+    },
+    {
+      "name": "outward_channel_without_outward_flag_degrade_review_floor",
+      "description": "A message_send card with outward_write=false is still an outward card by channel; quick Allow is refused as outward and degrade_preview forces requires_review=true.",
+      "contract": [
+        "U1-V2",
+        "U1-V3"
+      ],
+      "initial": {
+        "channel": "message_send",
+        "surface": "feed_message",
+        "client": "web",
+        "entry": "quick",
+        "outward_write": false,
+        "requires_review": false,
+        "body_runes": 120,
+        "body_lines": 1,
+        "fold_lines": 6,
+        "preview_state": "full",
+        "truncation": null,
+        "editable_text": null,
+        "summary": "Send to Ops room",
+        "target": {
+          "name": "Ops room",
+          "id": "oc_ops",
+          "kind": "group"
+        },
+        "mentions": [],
+        "sender_options": [],
+        "default_sender": null,
+        "attachments": [],
+        "reply_preview": null,
+        "outbound_user_confirm": "on",
+        "autonomous": false,
+        "revision": "r1"
+      },
+      "events": [
+        {
+          "type": "quick_allow"
+        },
+        {
+          "type": "degrade_preview"
+        },
+        {
+          "type": "view"
+        }
+      ],
+      "source": [
+        "docs/review/ux-invariants.md:59",
+        "docs/review/ux-invariants.md:61",
+        "server/internal/assistant/autonomy/sender_guard.go:232",
+        "server/internal/proto/interaction.go:451"
+      ],
+      "known_differences": [],
+      "expected": {
+        "shown_full_body": false,
+        "expanded": false,
+        "confirmed_full_body": false,
+        "decision": "none",
+        "decision_entry": "none",
+        "send_mode": "none",
+        "decisions_recorded": 0,
+        "displayed_text": "body:message_send:120",
+        "submitted_text": null,
+        "applied_body": null,
+        "applied_text_source": "none",
+        "hash_bound": null,
+        "revision": "r1",
+        "submitted_revision": null,
+        "applied_revision": null,
+        "preview_state": "absent",
+        "preview_source": "summary",
+        "requires_review": true,
+        "truncation": null,
+        "truncation_notice": false,
+        "target_visible": false,
+        "sender_visible": false,
+        "mentions_visible": false,
+        "attachments_visible": false,
+        "reply_visible": false,
+        "quick_allow_offered": false,
+        "direct_send_offered": false,
+        "no_card_send_allowed": false,
+        "autonomous_allowed": false,
+        "refusals": [
+          {
+            "action": "quick_allow",
+            "reason": "outward"
+          },
+          {
+            "action": "view",
+            "reason": "preview_absent"
+          }
+        ]
+      }
+    },
+    {
+      "name": "edited_stale_and_missing_approved_digest_refused",
+      "description": "After an edit, a stale approved_text_sha256 and a missing approved_text_sha256 both refuse approval fail-closed; the original draft_sha256 plus the edited approved_text_sha256 approve with hash_bound=true.",
+      "contract": [
+        "U1-V3",
+        "U1-V4"
+      ],
+      "initial": {
+        "channel": "message_send",
+        "surface": "feed_message",
+        "client": "web",
+        "entry": "card",
+        "outward_write": true,
+        "requires_review": false,
+        "body_runes": 200,
+        "body_lines": 2,
+        "fold_lines": 6,
+        "preview_state": "full",
+        "truncation": null,
+        "editable_text": "Draft line one",
+        "summary": "Send to Ops room",
+        "target": {
+          "name": "Ops room",
+          "id": "oc_ops",
+          "kind": "group"
+        },
+        "mentions": [],
+        "sender_options": [],
+        "default_sender": null,
+        "attachments": [],
+        "reply_preview": null,
+        "outbound_user_confirm": "on",
+        "autonomous": false,
+        "revision": "r2"
+      },
+      "events": [
+        {
+          "type": "view"
+        },
+        {
+          "type": "edit",
+          "text": "Draft line one edited"
+        },
+        {
+          "type": "submit",
+          "revision": "r2",
+          "edited_text": "Draft line one edited",
+          "draft_sha256": "b81b6056e8558566f23b085249df2f51cb4dfc07bd59d8fdfee5599a6e1b20ab",
+          "approved_text_sha256": "b81b6056e8558566f23b085249df2f51cb4dfc07bd59d8fdfee5599a6e1b20ab"
+        },
+        {
+          "type": "approve"
+        },
+        {
+          "type": "submit",
+          "revision": "r2",
+          "edited_text": "Draft line one edited",
+          "draft_sha256": "b81b6056e8558566f23b085249df2f51cb4dfc07bd59d8fdfee5599a6e1b20ab"
+        },
+        {
+          "type": "approve"
+        },
+        {
+          "type": "submit",
+          "revision": "r2",
+          "edited_text": "Draft line one edited",
+          "draft_sha256": "b81b6056e8558566f23b085249df2f51cb4dfc07bd59d8fdfee5599a6e1b20ab",
+          "approved_text_sha256": "1c188203144daf290d399b406abc3cef0dd63571ec11caea1faed459beb6a711"
+        },
+        {
+          "type": "approve"
+        }
+      ],
+      "source": [
+        "server/internal/assistant/outboundvoice/gate.go:378",
+        "server/internal/assistant/outboundvoice/gate.go:383",
+        "server/internal/proto/interaction.go:712",
+        "web/src/views/chat/PermissionCard.tsx:102",
+        "web/src/views/chat/PermissionCard.tsx:105"
+      ],
+      "known_differences": [],
+      "expected": {
+        "shown_full_body": true,
+        "expanded": false,
+        "confirmed_full_body": false,
+        "decision": "approve",
+        "decision_entry": "card",
+        "send_mode": "card",
+        "decisions_recorded": 1,
+        "displayed_text": "Draft line one edited",
+        "submitted_text": "Draft line one edited",
+        "applied_body": "Draft line one edited",
+        "applied_text_source": "edited",
+        "hash_bound": true,
+        "revision": "r2",
+        "submitted_revision": "r2",
+        "applied_revision": "r2",
+        "preview_state": "full",
+        "preview_source": "canonical",
+        "requires_review": false,
+        "truncation": null,
+        "truncation_notice": false,
+        "target_visible": true,
+        "sender_visible": false,
+        "mentions_visible": false,
+        "attachments_visible": false,
+        "reply_visible": false,
+        "quick_allow_offered": false,
+        "direct_send_offered": false,
+        "no_card_send_allowed": false,
+        "autonomous_allowed": false,
+        "refusals": [
+          {
+            "action": "approve",
+            "reason": "approved_hash_mismatch"
+          },
+          {
+            "action": "approve",
+            "reason": "approved_hash_missing"
+          }
+        ]
+      }
+    },
+    {
+      "name": "everyone_mention_cjk_labels_block_no_card_and_autonomous",
+      "description": "CJK everyone-mention labels (\u6240\u6709\u4eba, \u5168\u4f53\u6210\u5458, \u5168\u54e1) block no-card send and autonomous approval even with a full preview shown and safe sender options.",
+      "contract": [
+        "U1-V2",
+        "U1-V3",
+        "U1-V6"
+      ],
+      "initial": {
+        "channel": "message_send",
+        "surface": "feed_message",
+        "client": "web",
+        "entry": "card",
+        "outward_write": true,
+        "requires_review": false,
+        "body_runes": 120,
+        "body_lines": 1,
+        "fold_lines": 6,
+        "preview_state": "full",
+        "truncation": null,
+        "editable_text": null,
+        "summary": "Send to Ops room",
+        "target": {
+          "name": "Ops room",
+          "id": "oc_ops",
+          "kind": "group"
+        },
+        "mentions": [
+          "\u6240\u6709\u4eba",
+          "\u5168\u4f53\u6210\u5458",
+          "\u5168\u54e1"
+        ],
+        "sender_options": [],
+        "default_sender": null,
+        "attachments": [],
+        "reply_preview": null,
+        "outbound_user_confirm": "off",
+        "autonomous": true,
+        "revision": "r1"
+      },
+      "events": [
+        {
+          "type": "view"
+        },
+        {
+          "type": "submit",
+          "revision": "r1",
+          "draft_sha256": "e01b4db51447cb0f527fe9c129fdeb6ec056d2e642b5823ad7358b6a3910b07a",
+          "approved_text_sha256": "e01b4db51447cb0f527fe9c129fdeb6ec056d2e642b5823ad7358b6a3910b07a"
+        },
+        {
+          "type": "no_card_send"
+        },
+        {
+          "type": "autonomous_approve"
+        }
+      ],
+      "source": [
+        "server/internal/assistant/autonomy/sender_guard.go:224",
+        "server/internal/assistant/autonomy/sender_guard.go:243",
+        "server/internal/assistant/autonomy/sender_guard.go:247"
+      ],
+      "known_differences": [],
+      "expected": {
+        "shown_full_body": true,
+        "expanded": false,
+        "confirmed_full_body": false,
+        "decision": "none",
+        "decision_entry": "none",
+        "send_mode": "none",
+        "decisions_recorded": 0,
+        "displayed_text": "body:message_send:120",
+        "submitted_text": "body:message_send:120",
+        "applied_body": null,
+        "applied_text_source": "none",
+        "hash_bound": null,
+        "revision": "r1",
+        "submitted_revision": "r1",
+        "applied_revision": null,
+        "preview_state": "full",
+        "preview_source": "canonical",
+        "requires_review": false,
+        "truncation": null,
+        "truncation_notice": false,
+        "target_visible": true,
+        "sender_visible": false,
+        "mentions_visible": true,
+        "attachments_visible": false,
+        "reply_visible": false,
+        "quick_allow_offered": false,
+        "direct_send_offered": true,
+        "no_card_send_allowed": false,
+        "autonomous_allowed": false,
+        "refusals": [
+          {
+            "action": "no_card_send",
+            "reason": "mentions_everyone"
+          },
+          {
+            "action": "autonomous_approve",
+            "reason": "mentions_everyone"
+          }
+        ]
+      }
+    },
+    {
+      "name": "everyone_mention_ellipsis_label_blocks_no_card_and_autonomous",
+      "description": "An ellipsis-truncated mention label (Alice followed by U+2026) blocks no-card send and autonomous approval.",
+      "contract": [
+        "U1-V2",
+        "U1-V3",
+        "U1-V6"
+      ],
+      "initial": {
+        "channel": "message_send",
+        "surface": "feed_message",
+        "client": "web",
+        "entry": "card",
+        "outward_write": true,
+        "requires_review": false,
+        "body_runes": 120,
+        "body_lines": 1,
+        "fold_lines": 6,
+        "preview_state": "full",
+        "truncation": null,
+        "editable_text": null,
+        "summary": "Send to Ops room",
+        "target": {
+          "name": "Ops room",
+          "id": "oc_ops",
+          "kind": "group"
+        },
+        "mentions": [
+          "Alice\u2026"
+        ],
+        "sender_options": [],
+        "default_sender": null,
+        "attachments": [],
+        "reply_preview": null,
+        "outbound_user_confirm": "off",
+        "autonomous": true,
+        "revision": "r1"
+      },
+      "events": [
+        {
+          "type": "view"
+        },
+        {
+          "type": "submit",
+          "revision": "r1",
+          "draft_sha256": "e01b4db51447cb0f527fe9c129fdeb6ec056d2e642b5823ad7358b6a3910b07a",
+          "approved_text_sha256": "e01b4db51447cb0f527fe9c129fdeb6ec056d2e642b5823ad7358b6a3910b07a"
+        },
+        {
+          "type": "no_card_send"
+        },
+        {
+          "type": "autonomous_approve"
+        }
+      ],
+      "source": [
+        "server/internal/assistant/autonomy/sender_guard.go:242",
+        "server/internal/assistant/autonomy/sender_guard.go:250"
+      ],
+      "known_differences": [],
+      "expected": {
+        "shown_full_body": true,
+        "expanded": false,
+        "confirmed_full_body": false,
+        "decision": "none",
+        "decision_entry": "none",
+        "send_mode": "none",
+        "decisions_recorded": 0,
+        "displayed_text": "body:message_send:120",
+        "submitted_text": "body:message_send:120",
+        "applied_body": null,
+        "applied_text_source": "none",
+        "hash_bound": null,
+        "revision": "r1",
+        "submitted_revision": "r1",
+        "applied_revision": null,
+        "preview_state": "full",
+        "preview_source": "canonical",
+        "requires_review": false,
+        "truncation": null,
+        "truncation_notice": false,
+        "target_visible": true,
+        "sender_visible": false,
+        "mentions_visible": true,
+        "attachments_visible": false,
+        "reply_visible": false,
+        "quick_allow_offered": false,
+        "direct_send_offered": true,
+        "no_card_send_allowed": false,
+        "autonomous_allowed": false,
+        "refusals": [
+          {
+            "action": "no_card_send",
+            "reason": "mentions_everyone"
+          },
+          {
+            "action": "autonomous_approve",
+            "reason": "mentions_everyone"
+          }
+        ]
+      }
+    },
+    {
+      "name": "everyone_mention_body_tag_blocks_no_card_and_autonomous",
+      "description": "A raw <at user_id=\"all\">Everyone</at> mention tag in the canonical body text blocks no-card send and autonomous approval.",
+      "contract": [
+        "U1-V2",
+        "U1-V3",
+        "U1-V6"
+      ],
+      "initial": {
+        "channel": "message_send",
+        "surface": "feed_message",
+        "client": "web",
+        "entry": "card",
+        "outward_write": true,
+        "requires_review": false,
+        "body_runes": 31,
+        "body_lines": 1,
+        "fold_lines": 6,
+        "preview_state": "full",
+        "truncation": null,
+        "editable_text": null,
+        "summary": "Send to Ops room",
+        "target": {
+          "name": "Ops room",
+          "id": "oc_ops",
+          "kind": "group"
+        },
+        "mentions": [
+          "Alice"
+        ],
+        "sender_options": [],
+        "default_sender": null,
+        "attachments": [],
+        "reply_preview": null,
+        "outbound_user_confirm": "off",
+        "autonomous": true,
+        "revision": "r1",
+        "body_text": "<at user_id=\"all\">Everyone</at>"
+      },
+      "events": [
+        {
+          "type": "view"
+        },
+        {
+          "type": "submit",
+          "revision": "r1",
+          "draft_sha256": "806e949a34c9c638e77f408daf0393bca36937303f14af6364b2f5cd204a9d73",
+          "approved_text_sha256": "806e949a34c9c638e77f408daf0393bca36937303f14af6364b2f5cd204a9d73"
+        },
+        {
+          "type": "no_card_send"
+        },
+        {
+          "type": "autonomous_approve"
+        }
+      ],
+      "source": [
+        "server/internal/assistant/autonomy/sender_guard.go:224",
+        "server/internal/assistant/autonomy/sender_guard.go:242",
+        "server/internal/assistant/autonomy/sender_guard.go:243"
+      ],
+      "known_differences": [],
+      "expected": {
+        "shown_full_body": true,
+        "expanded": false,
+        "confirmed_full_body": false,
+        "decision": "none",
+        "decision_entry": "none",
+        "send_mode": "none",
+        "decisions_recorded": 0,
+        "displayed_text": "<at user_id=\"all\">Everyone</at>",
+        "submitted_text": "<at user_id=\"all\">Everyone</at>",
+        "applied_body": null,
+        "applied_text_source": "none",
+        "hash_bound": null,
+        "revision": "r1",
+        "submitted_revision": "r1",
+        "applied_revision": null,
+        "preview_state": "full",
+        "preview_source": "canonical",
+        "requires_review": false,
+        "truncation": null,
+        "truncation_notice": false,
+        "target_visible": true,
+        "sender_visible": false,
+        "mentions_visible": true,
+        "attachments_visible": false,
+        "reply_visible": false,
+        "quick_allow_offered": false,
+        "direct_send_offered": true,
+        "no_card_send_allowed": false,
+        "autonomous_allowed": false,
+        "refusals": [
+          {
+            "action": "no_card_send",
+            "reason": "mentions_everyone"
+          },
+          {
+            "action": "autonomous_approve",
+            "reason": "mentions_everyone"
           }
         ]
       }

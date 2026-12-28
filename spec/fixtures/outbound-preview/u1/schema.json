@@ -15,7 +15,7 @@
     },
     "cases": {
       "type": "array",
-      "minItems": 24,
+      "minItems": 31,
       "items": {
         "$ref": "#/$defs/Case"
       }
@@ -368,6 +368,9 @@
           "type": "string",
           "minLength": 2,
           "pattern": "^r[0-9]+$"
+        },
+        "body_text": {
+          "$ref": "#/$defs/NullableString"
         }
       }
     },
@@ -414,6 +417,9 @@
           "type": "string",
           "minLength": 1,
           "pattern": "^[a-z0-9_]+$"
+        },
+        "approved_text_sha256": {
+          "$ref": "#/$defs/NullableString"
         }
       }
     },

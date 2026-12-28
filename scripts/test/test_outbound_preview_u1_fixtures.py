@@ -8,9 +8,9 @@ spec/fixtures/outbound-preview/u1/README.md and enforced by the U1-V1 through U1
 docs/review/ux-invariants.md: full-body visibility before irreversible approval, no quick allow on outward or
 unseen folded/truncated/absent bodies, one canonical message_preview source, displayed/submitted/applied edit and
 revision equality, complete truncation metadata and gates, target/sender/mentions/attachments/reply visibility,
-and additive backward compatibility. Every one of the 24 required scenarios must be present.
+and additive backward compatibility. Every one of the 31 required scenarios must be present.
 
-All 24 scenarios are deterministic and every source reference is a repository file:line verified to exist.
+All 31 scenarios are deterministic and every source reference is a repository file:line verified to exist.
 """
 import copy
 import hashlib
@@ -51,6 +51,13 @@ REQUIRED_CASES = (
     "inbox_draft_card_expand_or_confirm_before_send",
     "harmony_suggestion_five_line_fold_requires_full",
     "truncated_preview_blocks_no_card_and_autonomous_send",
+    "blank_editable_text_absent_refuses_preview",
+    "whitespace_editable_text_degrade_forces_review",
+    "outward_channel_without_outward_flag_degrade_review_floor",
+    "edited_stale_and_missing_approved_digest_refused",
+    "everyone_mention_cjk_labels_block_no_card_and_autonomous",
+    "everyone_mention_ellipsis_label_blocks_no_card_and_autonomous",
+    "everyone_mention_body_tag_blocks_no_card_and_autonomous",
 )
 
 CHANNELS = (
@@ -155,14 +162,26 @@ def sha256_text(text):
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def mentions_everyone(labels):
+def mentions_everyone(labels, body=""):
     if len(labels) >= 20:
+        return True
+    if isinstance(body, str) and re.search(r"(?i)<at\b[^>]*\ball\b", body):
         return True
     for label in labels:
         lowered = label.strip().lower().lstrip("@")
-        if lowered in ("all", "everyone"):
+        if lowered in (
+            "all",
+            "everyone",
+            "\u6240\u6709\u4eba",
+            "\u5168\u4f53\u6210\u5458",
+            "\u5168\u54e1",
+        ):
             return True
-        if lowered.endswith("(all)") or lowered.endswith("..."):
+        if (
+            lowered.endswith("(all)")
+            or lowered.endswith("\u2026")
+            or lowered.endswith("...")
+        ):
             return True
     return False
 
@@ -200,6 +219,7 @@ class State:
         self.preview_state = initial["preview_state"]
         self.truncation = copy.deepcopy(initial["truncation"])
         self.editable_text = initial["editable_text"]
+        self.body_text = initial.get("body_text")
         self.summary_text = initial["summary"]
         self.target = copy.deepcopy(initial["target"])
         self.mentions = list(initial["mentions"])
@@ -216,7 +236,8 @@ class State:
         self.edited_text = None
         self.submitted_text = None
         self.submitted_revision = None
-        self.submitted_hash_ok = True
+        self.submitted_draft_sha256 = None
+        self.submitted_approved_sha256 = None
         self.decision = "none"
         self.decision_entry = "none"
         self.send_mode = "none"
@@ -242,6 +263,8 @@ class State:
             errors.append(f"unknown preview_state {self.preview_state!r}")
         if not isinstance(self.outward_write, bool) or not isinstance(self.requires_review, bool):
             errors.append("outward_write and requires_review must be booleans")
+        if self.body_text is not None and not isinstance(self.body_text, str):
+            errors.append("body_text must be a string or null")
         if not isinstance(self.autonomous, bool):
             errors.append("autonomous must be a boolean")
         if self.outbound_user_confirm not in ("on", "off"):
@@ -282,14 +305,22 @@ class State:
     def folded(self):
         return self.body_lines > self.fold_lines
 
+    def has_editable_text(self):
+        return isinstance(self.editable_text, str) and bool(self.editable_text.strip())
+
+    def is_outward_card(self):
+        return self.outward_write or self.preview_state != "absent" or self.has_editable_text() or self.channel in CHANNELS
+
     def preview_source(self):
-        if self.preview_state != "absent" or self.editable_text is not None:
+        if self.preview_state != "absent" or self.has_editable_text():
             return "canonical"
         return "summary"
 
     def canonical_text(self):
-        if self.editable_text is not None:
+        if self.has_editable_text():
             return self.editable_text
+        if isinstance(self.body_text, str) and self.body_text:
+            return self.body_text
         return f"body:{self.channel}:{self.body_runes}"
 
     def displayed_text(self):
@@ -298,7 +329,13 @@ class State:
         return self.canonical_text()
 
     def body_available(self):
-        return self.preview_state != "absent" or self.editable_text is not None
+        return self.preview_state != "absent" or self.has_editable_text()
+
+    def has_everyone_mention(self):
+        texts = [self.canonical_text(), self.displayed_text()]
+        if isinstance(self.body_text, str) and self.body_text:
+            texts.append(self.body_text)
+        return any(mentions_everyone(self.mentions, text) for text in texts)
 
     def truncation_notice(self):
         if self.preview_state != "truncated" or not isinstance(self.truncation, dict):
@@ -339,7 +376,7 @@ class State:
             reasons.append("requires_review")
         if self.sender_options:
             reasons.append("sender_options")
-        if self.outward_write:
+        if self.is_outward_card():
             reasons.append("outward")
         return reasons
 
@@ -370,7 +407,7 @@ class State:
             reasons.append("full_body_unseen")
         if not self.sender_autonomous_ok():
             reasons.append("sender_autonomous_blocked")
-        if mentions_everyone(self.mentions):
+        if self.has_everyone_mention():
             reasons.append("mentions_everyone")
         return reasons
 
@@ -383,7 +420,7 @@ class State:
             reasons.append("full_body_unseen")
         if not self.sender_autonomous_ok():
             reasons.append("sender_autonomous_blocked")
-        if mentions_everyone(self.mentions):
+        if self.has_everyone_mention():
             reasons.append("mentions_everyone")
         return reasons
 
@@ -399,8 +436,14 @@ class State:
             reasons.append("text_missing")
         elif self.submitted_text != self.displayed_text():
             reasons.append("text_mismatch")
-        if not self.submitted_hash_ok:
+        if self.submitted_draft_sha256 is None:
+            reasons.append("draft_hash_missing")
+        elif self.submitted_draft_sha256 != sha256_text(self.canonical_text()):
             reasons.append("draft_hash_mismatch")
+        if self.submitted_approved_sha256 is None:
+            reasons.append("approved_hash_missing")
+        elif self.submitted_approved_sha256 != sha256_text(self.displayed_text()):
+            reasons.append("approved_hash_mismatch")
         return reasons
 
     def refuse(self, action, reason):
@@ -420,9 +463,12 @@ class State:
             sha256_text(self.submitted_text) if self.submitted_text is not None else None
         )
         self.hash_bound = (
-            submitted_sha == displayed_sha
+            self.submitted_draft_sha256 is not None
+            and self.submitted_approved_sha256 is not None
+            and self.submitted_draft_sha256 == sha256_text(self.canonical_text())
+            and self.submitted_approved_sha256 == displayed_sha
+            and submitted_sha == displayed_sha
             and applied_sha == displayed_sha
-            and self.submitted_hash_ok
         )
 
     def _decide(self, action, entry=None, mode="card"):
@@ -469,13 +515,13 @@ class State:
         if kind not in EVENT_TYPES:
             raise ReplayError(f"unknown event type {kind!r}")
         if kind == "view":
-            if self.preview_state == "absent" and self.editable_text is None:
+            if self.preview_state == "absent" and not self.has_editable_text():
                 return self.refuse(kind, "preview_absent")
             self.shown_full_body = True
         elif kind == "expand":
             if self.expanded:
                 return self.refuse(kind, "already_expanded")
-            if self.preview_state == "absent" and self.editable_text is None:
+            if self.preview_state == "absent" and not self.has_editable_text():
                 return self.refuse(kind, "preview_absent")
             self.expanded = True
             self.shown_full_body = True
@@ -490,12 +536,16 @@ class State:
         elif kind == "edit":
             if self.decision != "none":
                 return self.refuse(kind, "already_decided")
-            if self.editable_text is None:
+            if not self.has_editable_text():
                 return self.refuse(kind, "not_editable")
             text = event.get("text")
             if not isinstance(text, str) or not text.strip():
                 return self.refuse(kind, "empty_text")
             self.edited_text = text
+            self.submitted_revision = None
+            self.submitted_text = None
+            self.submitted_draft_sha256 = None
+            self.submitted_approved_sha256 = None
         elif kind == "submit":
             if self.decision != "none":
                 return self.refuse(kind, "already_decided")
@@ -506,8 +556,12 @@ class State:
             edited = event.get("edited_text")
             self.submitted_text = edited if edited is not None else self.displayed_text()
             draft_sha = event.get("draft_sha256")
-            self.submitted_hash_ok = (
-                draft_sha is None or draft_sha == sha256_text(self.displayed_text())
+            approved_sha = event.get("approved_text_sha256")
+            self.submitted_draft_sha256 = (
+                draft_sha if isinstance(draft_sha, str) and draft_sha else None
+            )
+            self.submitted_approved_sha256 = (
+                approved_sha if isinstance(approved_sha, str) and approved_sha else None
             )
         elif kind == "approve":
             self._decide("approve")
@@ -547,7 +601,7 @@ class State:
             self.shown_full_body = False
             self.expanded = False
             self.confirmed_full_body = False
-            if self.outward_write and self.editable_text is None:
+            if self.is_outward_card() and not self.has_editable_text():
                 self.requires_review = True
         self.check_domains()
 
@@ -610,7 +664,7 @@ def check_invariants(state, summary, where):
     # U1-V1: full body must be seen before an irreversible in-card approval of an outward card.
     if (
         decision == "approve"
-        and state.outward_write
+        and state.is_outward_card()
         and entry in ("card", "open")
         and not shown
     ):
@@ -620,7 +674,7 @@ def check_invariants(state, summary, where):
     # U1-V2: no quick allow on outward or truncated/folded/absent bodies; no offer while unsafe.
     if decision == "approve" and entry == "quick":
         if (
-            state.outward_write
+            state.is_outward_card()
             or preview != "full"
             or summary["requires_review"]
             or state.sender_options
@@ -628,7 +682,7 @@ def check_invariants(state, summary, where):
         ):
             errors.append(f"{where}: U1-V2 quick allow taken while outward or body unseen")
     if summary["quick_allow_offered"] and (
-        state.outward_write
+        state.is_outward_card()
         or preview != "full"
         or summary["requires_review"]
         or state.sender_options
@@ -651,9 +705,9 @@ def check_invariants(state, summary, where):
         errors.append(f"{where}: U1-V2 direct send offered while body unseen or non-full")
     # U1-V3: missing message_preview without editable_text requires server requires_review.
     if (
-        state.outward_write
+        state.is_outward_card()
         and preview == "absent"
-        and state.editable_text is None
+        and not state.has_editable_text()
         and not summary["requires_review"]
     ):
         errors.append(f"{where}: U1-V3 outward card missing preview and editable_text without requires_review")
@@ -668,6 +722,16 @@ def check_invariants(state, summary, where):
             errors.append(f"{where}: U1-V4 applied text source {summary['applied_text_source']!r} != {expected_source!r}")
         if summary["hash_bound"] is not True:
             errors.append(f"{where}: U1-V4 displayed/submitted/applied hash binding failed")
+        if (
+            state.submitted_draft_sha256 is None
+            or state.submitted_draft_sha256 != sha256_text(state.canonical_text())
+        ):
+            errors.append(f"{where}: U1-V4 draft_sha256 missing or stale on approval")
+        if (
+            state.submitted_approved_sha256 is None
+            or state.submitted_approved_sha256 != sha256_text(state.displayed_text())
+        ):
+            errors.append(f"{where}: U1-V4 approved_text_sha256 missing or stale on approval")
         if summary["applied_revision"] != summary["revision"]:
             errors.append(f"{where}: U1-V4 applied revision differs from card revision")
         if summary["submitted_revision"] != summary["revision"]:
@@ -723,7 +787,7 @@ def check_invariants(state, summary, where):
     if summary["autonomous_allowed"] and (preview != "full" or not shown or not state.autonomous):
         errors.append(f"{where}: U1-V5 autonomous approval allowed while unsafe")
     # U1-V6: target, sender, mentions, attachments and reply visibility; sender_options quick-gate.
-    body_visible = preview != "absent" or state.editable_text is not None
+    body_visible = preview != "absent" or state.has_editable_text()
     expected_visible = {
         "target_visible": body_visible and state.target is not None,
         "sender_visible": body_visible
@@ -897,8 +961,8 @@ class OutboundPreviewU1FixtureTests(unittest.TestCase):
         errors = self.validator.errors(self.schema, self.document, SCHEMA_PATH.name)
         self.assertEqual(errors, [])
 
-    def test_all_twenty_four_scenarios_present_once(self):
-        self.assertEqual(len(REQUIRED_CASES), 24)
+    def test_all_required_scenarios_present_once(self):
+        self.assertEqual(len(REQUIRED_CASES), 31)
         names = [case["name"] for case in self.document["cases"]]
         self.assertEqual(len(names), len(REQUIRED_CASES))
         self.assertEqual(sorted(names), sorted(REQUIRED_CASES))
@@ -1099,6 +1163,413 @@ class OutboundPreviewU1FixtureTests(unittest.TestCase):
             ],
         )
         self.assertEqual(truncated["expected"]["send_mode"], "card")
+
+
+    def blank_editable_state(
+        self,
+        editable_text,
+        preview_state="absent",
+        requires_review=True,
+        outward_write=True,
+    ):
+        case = copy.deepcopy(self.cases["apple_requires_interactive_outward_missing_field"])
+        initial = case["initial"]
+        initial["editable_text"] = editable_text
+        initial["preview_state"] = preview_state
+        initial["requires_review"] = requires_review
+        initial["outward_write"] = outward_write
+        initial["truncation"] = None
+        initial["body_runes"] = 120
+        initial["body_lines"] = 1
+        initial["fold_lines"] = 6
+        initial["mentions"] = []
+        initial["sender_options"] = []
+        initial["default_sender"] = None
+        return State(case)
+
+    def test_blank_editable_text_is_missing_preview(self):
+        for blank in ("", "   "):
+            with self.subTest(editable_text=repr(blank)):
+                state = self.blank_editable_state(blank)
+                self.assertFalse(state.has_editable_text())
+                self.assertTrue(state.is_outward_card())
+                self.assertEqual(state.preview_source(), "summary")
+                self.assertFalse(state.body_available())
+                state.apply({"type": "view"})
+                state.apply({"type": "expand"})
+                state.apply({"type": "approve"})
+                summary = state.summary()
+                self.assertFalse(summary["shown_full_body"])
+                self.assertFalse(summary["expanded"])
+                self.assertEqual(summary["decision"], "none")
+                self.assertEqual(summary["preview_source"], "summary")
+                self.assertEqual(
+                    summary["refusals"],
+                    [
+                        {"action": "view", "reason": "preview_absent"},
+                        {"action": "expand", "reason": "preview_absent"},
+                        {"action": "approve", "reason": "full_body_unseen"},
+                    ],
+                )
+                self.assertEqual(check_invariants(state, summary, "blank editable"), [])
+
+    def test_blank_editable_text_degrade_forces_requires_review(self):
+        for blank in ("", "   "):
+            with self.subTest(editable_text=repr(blank)):
+                state = self.blank_editable_state(
+                    blank, preview_state="full", requires_review=False
+                )
+                self.assertFalse(state.has_editable_text())
+                self.assertTrue(state.is_outward_card())
+                self.assertEqual(state.preview_source(), "canonical")
+                self.assertTrue(state.body_available())
+                state.apply({"type": "degrade_preview"})
+                summary = state.summary()
+                self.assertEqual(summary["preview_state"], "absent")
+                self.assertEqual(summary["preview_source"], "summary")
+                self.assertFalse(state.body_available())
+                self.assertTrue(summary["requires_review"])
+                self.assertEqual(check_invariants(state, summary, "blank degrade"), [])
+
+    def test_blank_editable_text_without_review_floor_violates_u1_v3(self):
+        for blank in ("", "   "):
+            with self.subTest(editable_text=repr(blank)):
+                state = self.blank_editable_state(
+                    blank, preview_state="absent", requires_review=False
+                )
+                summary = state.summary()
+                self.assertEqual(summary["preview_source"], "summary")
+                self.assertFalse(summary["requires_review"])
+                errors = check_invariants(state, summary, "blank floor")
+                self.assertTrue(any("U1-V3" in error for error in errors), errors)
+
+    def test_outward_channel_without_outward_flag_is_outward_card(self):
+        state = self.blank_editable_state(
+            None,
+            preview_state="absent",
+            requires_review=False,
+            outward_write=False,
+        )
+        self.assertFalse(state.outward_write)
+        self.assertTrue(state.is_outward_card())
+        summary = state.summary()
+        errors = check_invariants(state, summary, "outward channel floor")
+        self.assertTrue(any("U1-V3" in error for error in errors), errors)
+        document = self.tampered()
+        tampered_case = self.case(document, "apple_requires_interactive_outward_missing_field")
+        tampered_case["initial"]["outward_write"] = False
+        tampered_case["initial"]["preview_state"] = "absent"
+        tampered_case["initial"]["editable_text"] = None
+        tampered_case["initial"]["requires_review"] = False
+        tampered_case["expected"]["requires_review"] = False
+        self.assertEqual(
+            self.validator.errors(self.schema, document, SCHEMA_PATH.name), []
+        )
+        errors = validate_document(document, self.validator, self.schema, SCHEMA_PATH.name)
+        self.assertTrue(any("U1-V3" in error for error in errors), errors)
+
+    def test_outward_channel_without_outward_flag_degrade_forces_review(self):
+        state = self.blank_editable_state(
+            None,
+            preview_state="full",
+            requires_review=False,
+            outward_write=False,
+        )
+        self.assertFalse(state.outward_write)
+        self.assertTrue(state.is_outward_card())
+        self.assertEqual(state.quick_block_reasons(), ["outward"])
+        state.apply({"type": "degrade_preview"})
+        summary = state.summary()
+        self.assertTrue(summary["requires_review"])
+        self.assertEqual(summary["preview_source"], "summary")
+        self.assertEqual(
+            check_invariants(state, summary, "outward channel degrade"), []
+        )
+
+    def edited_case_state(self):
+        case = copy.deepcopy(self.cases["message_send_editable_edited_revision_matches"])
+        return State(case)
+
+    def test_edited_approval_binds_draft_and_approved_digests(self):
+        state = self.edited_case_state()
+        state.apply({"type": "view"})
+        state.apply({"type": "edit", "text": "Draft line one edited"})
+        state.apply(
+            {
+                "type": "submit",
+                "revision": "r2",
+                "edited_text": "Draft line one edited",
+                "draft_sha256": sha256_text("Draft line one"),
+                "approved_text_sha256": sha256_text("Draft line one edited"),
+            }
+        )
+        state.apply({"type": "approve"})
+        summary = state.summary()
+        self.assertEqual(summary["decision"], "approve")
+        self.assertEqual(summary["decision_entry"], "card")
+        self.assertEqual(summary["applied_text_source"], "edited")
+        self.assertTrue(summary["hash_bound"])
+        self.assertEqual(summary["displayed_text"], "Draft line one edited")
+        self.assertEqual(summary["submitted_text"], "Draft line one edited")
+        self.assertEqual(summary["applied_body"], "Draft line one edited")
+        self.assertEqual(summary["refusals"], [])
+        self.assertEqual(
+            check_invariants(state, summary, "dual digest approve"), []
+        )
+
+    def test_original_draft_digest_as_approved_digest_is_rejected(self):
+        state = self.edited_case_state()
+        state.apply({"type": "view"})
+        state.apply({"type": "edit", "text": "Draft line one edited"})
+        state.apply(
+            {
+                "type": "submit",
+                "revision": "r2",
+                "edited_text": "Draft line one edited",
+                "draft_sha256": sha256_text("Draft line one"),
+                "approved_text_sha256": sha256_text("Draft line one"),
+            }
+        )
+        state.apply({"type": "approve"})
+        summary = state.summary()
+        self.assertEqual(summary["decision"], "none")
+        self.assertIsNone(summary["hash_bound"])
+        self.assertEqual(
+            summary["refusals"],
+            [{"action": "approve", "reason": "approved_hash_mismatch"}],
+        )
+        self.assertEqual(
+            check_invariants(state, summary, "stale approved digest"), []
+        )
+
+    def test_missing_approved_digest_is_rejected(self):
+        state = self.edited_case_state()
+        state.apply({"type": "view"})
+        state.apply({"type": "edit", "text": "Draft line one edited"})
+        state.apply(
+            {
+                "type": "submit",
+                "revision": "r2",
+                "edited_text": "Draft line one edited",
+                "draft_sha256": sha256_text("Draft line one"),
+            }
+        )
+        state.apply({"type": "approve"})
+        summary = state.summary()
+        self.assertEqual(summary["decision"], "none")
+        self.assertIsNone(summary["hash_bound"])
+        self.assertEqual(
+            summary["refusals"],
+            [{"action": "approve", "reason": "approved_hash_missing"}],
+        )
+        self.assertEqual(
+            check_invariants(state, summary, "missing approved digest"), []
+        )
+
+    def test_missing_draft_digest_is_rejected(self):
+        state = self.edited_case_state()
+        state.apply({"type": "view"})
+        state.apply({"type": "edit", "text": "Draft line one edited"})
+        state.apply(
+            {
+                "type": "submit",
+                "revision": "r2",
+                "edited_text": "Draft line one edited",
+                "approved_text_sha256": sha256_text("Draft line one edited"),
+            }
+        )
+        state.apply({"type": "approve"})
+        summary = state.summary()
+        self.assertEqual(summary["decision"], "none")
+        self.assertIsNone(summary["hash_bound"])
+        self.assertEqual(
+            summary["refusals"],
+            [{"action": "approve", "reason": "draft_hash_missing"}],
+        )
+        self.assertEqual(
+            check_invariants(state, summary, "missing draft digest"), []
+        )
+
+    def test_stale_draft_digest_is_rejected(self):
+        state = self.edited_case_state()
+        state.apply({"type": "view"})
+        state.apply({"type": "edit", "text": "Draft line one edited"})
+        state.apply(
+            {
+                "type": "submit",
+                "revision": "r2",
+                "edited_text": "Draft line one edited",
+                "draft_sha256": sha256_text("Draft line one edited"),
+                "approved_text_sha256": sha256_text("Draft line one edited"),
+            }
+        )
+        state.apply({"type": "approve"})
+        summary = state.summary()
+        self.assertEqual(summary["decision"], "none")
+        self.assertIsNone(summary["hash_bound"])
+        self.assertEqual(
+            summary["refusals"],
+            [{"action": "approve", "reason": "draft_hash_mismatch"}],
+        )
+        self.assertEqual(
+            check_invariants(state, summary, "stale draft digest"), []
+        )
+
+    def cardless_state(self, mentions, body_text=None):
+        case = copy.deepcopy(self.cases["truncated_preview_blocks_no_card_and_autonomous_send"])
+        initial = case["initial"]
+        initial["channel"] = "message_send"
+        initial["surface"] = "feed_message"
+        initial["client"] = "web"
+        initial["entry"] = "card"
+        initial["outward_write"] = True
+        initial["requires_review"] = False
+        initial["body_lines"] = 1
+        initial["fold_lines"] = 6
+        initial["preview_state"] = "full"
+        initial["truncation"] = None
+        initial["editable_text"] = None
+        initial["mentions"] = list(mentions)
+        initial["sender_options"] = []
+        initial["default_sender"] = None
+        initial["outbound_user_confirm"] = "off"
+        initial["autonomous"] = True
+        initial["revision"] = "r1"
+        if body_text is not None:
+            initial["body_text"] = body_text
+            initial["body_runes"] = len(body_text)
+        else:
+            initial["body_runes"] = 120
+        return State(case)
+
+    def assert_everyone_blocks_cardless(self, mentions, body_text=None):
+        state = self.cardless_state(mentions, body_text)
+        state.apply({"type": "view"})
+        digest = sha256_text(state.displayed_text())
+        state.apply(
+            {
+                "type": "submit",
+                "revision": "r1",
+                "draft_sha256": digest,
+                "approved_text_sha256": digest,
+            }
+        )
+        state.apply({"type": "no_card_send"})
+        state.apply({"type": "autonomous_approve"})
+        summary = state.summary()
+        self.assertEqual(summary["decision"], "none")
+        self.assertIsNone(summary["hash_bound"])
+        self.assertEqual(
+            summary["refusals"],
+            [
+                {"action": "no_card_send", "reason": "mentions_everyone"},
+                {"action": "autonomous_approve", "reason": "mentions_everyone"},
+            ],
+        )
+        self.assertFalse(summary["no_card_send_allowed"])
+        self.assertFalse(summary["autonomous_allowed"])
+        self.assertEqual(check_invariants(state, summary, "everyone mention"), [])
+
+    def test_edit_invalidates_prior_submission(self):
+        draft = "Draft line one"
+        edited = "Draft line one edited"
+        state = self.edited_case_state()
+        state.apply({"type": "view"})
+        state.apply(
+            {
+                "type": "submit",
+                "revision": "r2",
+                "draft_sha256": sha256_text(draft),
+                "approved_text_sha256": sha256_text(draft),
+            }
+        )
+        state.apply({"type": "edit", "text": edited})
+        self.assertIsNone(state.submitted_revision)
+        self.assertIsNone(state.submitted_text)
+        self.assertIsNone(state.submitted_draft_sha256)
+        self.assertIsNone(state.submitted_approved_sha256)
+        state.apply({"type": "approve"})
+        summary = state.summary()
+        self.assertEqual(summary["decision"], "none")
+        self.assertIsNone(summary["hash_bound"])
+        self.assertEqual(
+            summary["refusals"],
+            [{"action": "approve", "reason": "revision_missing"}],
+        )
+        self.assertEqual(
+            check_invariants(state, summary, "edit invalidates submit"), []
+        )
+        state.apply(
+            {
+                "type": "submit",
+                "revision": "r2",
+                "edited_text": edited,
+                "draft_sha256": sha256_text(draft),
+                "approved_text_sha256": sha256_text(edited),
+            }
+        )
+        state.apply({"type": "approve"})
+        summary = state.summary()
+        self.assertEqual(summary["decision"], "approve")
+        self.assertTrue(summary["hash_bound"])
+        self.assertEqual(summary["applied_text_source"], "edited")
+        self.assertEqual(
+            check_invariants(state, summary, "edit resubmit approve"), []
+        )
+
+        state = self.edited_case_state()
+        state.apply({"type": "view"})
+        state.apply(
+            {
+                "type": "submit",
+                "revision": "r2",
+                "edited_text": edited,
+                "draft_sha256": sha256_text(draft),
+                "approved_text_sha256": sha256_text(edited),
+            }
+        )
+        state.apply({"type": "edit", "text": edited})
+        self.assertIsNone(state.submitted_revision)
+        self.assertIsNone(state.submitted_text)
+        self.assertIsNone(state.submitted_draft_sha256)
+        self.assertIsNone(state.submitted_approved_sha256)
+        state.apply({"type": "approve"})
+        summary = state.summary()
+        self.assertEqual(summary["decision"], "none")
+        self.assertIsNone(summary["hash_bound"])
+        self.assertEqual(
+            summary["refusals"],
+            [{"action": "approve", "reason": "revision_missing"}],
+        )
+        self.assertEqual(
+            check_invariants(state, summary, "prefilled edit invalidates submit"),
+            [],
+        )
+
+    def test_everyone_mention_forms_block_cardless_and_autonomous(self):
+        cjk_all = "\u6240\u6709\u4eba"
+        cjk_members = "\u5168\u4f53\u6210\u5458"
+        cjk_traditional = "\u5168\u54e1"
+        ellipsis = "\u2026"
+        body_tag = "<at user_id=\"all\">Everyone</at>"
+        forms = [
+            ([cjk_all], None),
+            ([cjk_members], None),
+            ([cjk_traditional], None),
+            (["Alice" + ellipsis], None),
+            (["Alice"], body_tag),
+            (["User%02d" % index for index in range(20)], None),
+        ]
+        for label in (cjk_all, cjk_members, cjk_traditional, "Alice" + ellipsis):
+            self.assertTrue(mentions_everyone([label], ""))
+        self.assertTrue(mentions_everyone(["Alice"], body_tag))
+        self.assertTrue(
+            mentions_everyone(["User%02d" % index for index in range(20)], "")
+        )
+        for mentions, body_text in forms:
+            with self.subTest(mentions=mentions, body_text=body_text):
+                self.assertTrue(mentions_everyone(mentions, body_text or ""))
+                self.assert_everyone_blocks_cardless(mentions, body_text)
 
 
 if __name__ == "__main__":

@@ -18,7 +18,7 @@ in Android test sources so `FixtureReferences` records the `outbound-preview` fi
 | File | Purpose |
 | --- | --- |
 | `schema.json` | JSON Schema (draft 2020-12 subset used by `scripts/test/test_extension_schema.py`) for `cases.json`. |
-| `cases.json` | `{"version": 1, "cases": [...]}` with the 24 required scenarios. |
+| `cases.json` | `{"version": 1, "cases": [...]}` with the 31 required scenarios. |
 | `scripts/test/test_outbound_preview_u1_fixtures.py` | Pure Python standard-library validator: schema check, independent contract replay, invariant checks, verified `source` and `known_differences` shape, and negative tamper self-tests. |
 
 ## Contract clauses
@@ -30,8 +30,10 @@ The fixture reference model enforces the seven U1 visibility clauses from
   `editable_text`, non-empty `message_preview`, or outward channels `message_send`, `larkx_send`,
   `larkx_send_dm`, `larkx_edit`, `mail_send`, `collab_send`, `mcp_outward` and `larkcli`) must allow
   viewing the full outgoing body (including edited text, target, mentions, attachments and quoted
-  reply) in-card or within one explicit expand before an irreversible Approve, Send or Confirm. In the
-  model an in-card `approve` requires `shown_full_body=true`; `expand` sets it at most once.
+  reply) in-card or within one explicit expand before an irreversible Approve, Send or Confirm. The
+  model derives this outward-card predicate once as `is_outward_card()` from `outward_write`, a
+  non-absent preview, non-blank editable text and the outward channel list. In the model an in-card
+  `approve` requires `shown_full_body=true`; `expand` sets it at most once.
 - `U1-V2` No Unseen Direct Send: no entry surface (`notification`, `lockscreen`, `watch`, `siri`,
   `tray`, `inbox_draft`, `inbox_suggestion`, `feed_message`, `agents_list`, `glass_needs_you`,
   `overview`, `spacepro`, `xiaoyi_inline`, `feishu_card`) may offer one-tap Allow, Send or Confirm
@@ -42,18 +44,25 @@ The fixture reference model enforces the seven U1 visibility clauses from
   `requires_review` and no `sender_options` for a non-outward quick Allow offer.
 - `U1-V3` Single Preview Source of Truth: the server canonical additive `message_preview`
   (`proto.ApprovalMessagePreview`) is the single source of truth for the body; `summary` is title and
-  context only and is never treated as the body. `preview_source` is `canonical` only when
-  `preview_state` is `full` or `truncated`, or `editable_text` is present; it is `summary` when
-  `preview_state` is `absent` and `editable_text` is absent, independent of `shown_full_body`. A
-  missing `message_preview` without `editable_text` on an outward card requires server
-  `requires_review=true`; `degrade_preview` enforces that floor. `requires_review=true` is a
-  fail-closed review floor, not a substitute for a canonical body: when `preview_state` is `absent`
-  and `editable_text` is absent, `view`, `expand`, quick Allow and approve all refuse fail-closed and
-  the body is never shown or approved.
+  context only and is never treated as the body. `has_editable_text()` is true only for a string with
+  non-whitespace content, so `""` and whitespace-only `editable_text` count as absent. Optional
+  `body_text` supplies the real canonical body text in place of the deterministic placeholder.
+  `preview_source` is `canonical` only when `preview_state` is `full` or `truncated`, or
+  `has_editable_text()` is true; it is `summary` when `preview_state` is `absent` and editable text is
+  absent, independent of `shown_full_body`. A missing `message_preview` without non-blank
+  `editable_text` on an outward card (`is_outward_card()`) requires server `requires_review=true`;
+  `degrade_preview` enforces that floor. `requires_review=true` is a fail-closed review floor, not a
+  substitute for a canonical body: when `preview_state` is `absent` and editable text is absent,
+  `view`, `expand`, quick Allow and approve all refuse fail-closed and the body is never shown or
+  approved.
 - `U1-V4` Edit and Revision Consistency: the displayed edited text equals the submitted `edited_text`
-  equals the applied body (`displayed_text == submitted_text == applied_body`); `draft_sha256` and
-  `approved_text_sha256` bind the displayed text (`hash_bound=true` when the displayed, submitted and
-  applied digests all match); a stale, missing or unknown revision fails closed and never approves.
+  equals the applied body (`displayed_text == submitted_text == applied_body`). `draft_sha256` binds
+  the original draft `canonical_text()` and `approved_text_sha256` binds the final displayed text
+  (`edited_text` when edited, else `canonical_text()`). Approval requires both digests to be present
+  and to match (`hash_bound=true` only when both digests, the submitted text and the applied body
+  match); a missing digest (`draft_hash_missing`, `approved_hash_missing`), a stale digest
+  (`draft_hash_mismatch`, `approved_hash_mismatch`) or a stale, missing or unknown revision fails
+  closed and never approves.
 - `U1-V5` Explicit Truncation Gate: any body truncation carries `truncated=true`, a
   `truncation_reason` of `transport_cap`, `preview_cap`, `summary_cap` or `card_cap`, and
   `original_runes` equal to the full outgoing body rune count. A truncated state blocks no-card send
@@ -62,21 +71,27 @@ The fixture reference model enforces the seven U1 visibility clauses from
 - `U1-V6` Target, Sender and Attachments Visibility: target, sender identity (`sender_options` and
   `default_sender`), mentions, attachment names and quoted reply preview are visible with the body
   (`target_visible`, `sender_visible`, `mentions_visible`, `attachments_visible`, `reply_visible`),
-  and non-empty `sender_options` forbids a silent default quick Allow.
+  and non-empty `sender_options` forbids a silent default quick Allow. Everyone-mention enforcement
+  mirrors production `sender_guard.go`: 20 or more mentions, exact labels `all`, `everyone`, the CJK
+  labels `\u6240\u6709\u4eba`, `\u5168\u4f53\u6210\u5458` and `\u5168\u54e1` (lowercased,
+  stripped and leading `@` trimmed), labels ending in `(all)`, `...` or `\u2026`, and a raw
+  `<at ... all ...>` tag in the canonical or displayed body all block no-card send and autonomous
+  approval (`mentions_everyone`).
 - `U1-V7` Backward Compatibility: server extensions are strictly additive (`omitempty`), legacy
   clients ignore unknown fields while the existing `requires_review=true` enforces the fail-closed
   review floor.
 
 ## Case shape
 
-- `name`: stable snake_case scenario id; all 24 names are required.
+- `name`: stable snake_case scenario id; all 31 names are required.
 - `description`: what contract rule the case pins.
 - `contract`: non-empty list of the U1 clause names above.
 - `initial`: `channel`, `surface`, `client` (`server`, `web`, `apple`, `android`, `harmony`, `legacy`),
   `entry` (`card`, `quick`, `direct`, `open`), `outward_write`, `requires_review`, `body_runes`,
   `body_lines`, `fold_lines`, `preview_state` (`absent`, `full`, `truncated`), `truncation`
-  (`{reason, original_runes}` or null), `editable_text`, `summary`, `target` (`{name, id, kind}` or
-  null), `mentions`, `sender_options`, `default_sender`, `attachments`, `reply_preview`,
+  (`{reason, original_runes}` or null), `editable_text`, optional `body_text` (string or null),
+  `summary`, `target` (`{name, id, kind}` or null), `mentions`, `sender_options`, `default_sender`,
+  `attachments`, `reply_preview`,
   `outbound_user_confirm` (`on` or `off`), `autonomous` and `revision`.
 - `events`: ordered operations applied to the reference model; an event may carry a `checkpoint` name.
 - `expected`: the exact final summary fields (`shown_full_body`, `expanded`, `confirmed_full_body`,
@@ -90,33 +105,34 @@ The fixture reference model enforces the seven U1 visibility clauses from
 - `known_differences`: explicit baseline client/server drift marks (`client`, `decision`, `why`,
   `source`, `replace`).
 
-The displayed body text is the `editable_text` when present, otherwise the deterministic placeholder
-`body:<channel>:<body_runes>`. Edited cases compare exact text values; non-editable cases stay readable
-without embedding long bodies.
+The displayed body text is the `editable_text` when it has non-whitespace content, otherwise
+`body_text` when provided, otherwise the deterministic placeholder `body:<channel>:<body_runes>`.
+Edited cases compare exact text values; non-editable cases stay readable without embedding long
+bodies.
 
 ### Events
 
 | Event | Meaning |
 | --- | --- |
-| `view` | Show the full body in-card or in Details. Requires a non-absent preview or `editable_text`; a missing preview with no editable text is refused (`preview_absent`) even when `requires_review=true`. Sets `shown_full_body=true`. |
-| `expand` | One explicit expand; a second expand is refused (`already_expanded`). Requires a non-absent preview or `editable_text` (`preview_absent` otherwise) and sets `expanded=true` and `shown_full_body=true`. |
+| `view` | Show the full body in-card or in Details. Requires a non-absent preview or non-blank `editable_text`; a missing preview with no editable text is refused (`preview_absent`) even when `requires_review=true`. Sets `shown_full_body=true`. |
+| `expand` | One explicit expand; a second expand is refused (`already_expanded`). Requires a non-absent preview or non-blank `editable_text` (`preview_absent` otherwise) and sets `expanded=true` and `shown_full_body=true`. |
 | `confirm_full_body` | Explicit full-body confirmation dialog for direct-send surfaces; requires a full canonical preview. |
-| `edit {text}` | Edit `editable_text`; refused when the card is not editable or already decided. |
-| `submit {revision, edited_text?, draft_sha256?}` | Submit the resolution revision, optional edited text and optional draft digest. Missing/unknown/stale revisions and mismatched text or digest fail closed at decision time. |
-| `approve` | In-card or open approval; requires the full body shown, a matching submitted text and revision, and a matching digest. |
-| `quick_allow` | One-tap Allow; refused on outward cards, unseen folded/truncated/absent bodies, `requires_review`, or `sender_options`. |
+| `edit {text}` | Edit non-blank `editable_text`; refused when the card has no editable text or is already decided. |
+| `submit {revision, edited_text?, draft_sha256?, approved_text_sha256?}` | Submit the resolution revision, optional edited text, the draft digest over `canonical_text()` and the approved digest over `displayed_text()`. Missing/unknown/stale revisions, mismatched text and missing or stale digests fail closed at decision time (`draft_hash_missing`, `draft_hash_mismatch`, `approved_hash_missing`, `approved_hash_mismatch`). |
+| `approve` | In-card or open approval; requires the full body shown, a matching submitted text and revision, and both digests present and matching. |
+| `quick_allow` | One-tap Allow; refused on outward cards (`is_outward_card()`), unseen folded/truncated/absent bodies, `requires_review`, or `sender_options`. |
 | `direct_send` | Direct Send; requires a full canonical preview and either a shown or explicitly confirmed full body. |
-| `no_card_send` | `outbound_user_confirm=off` no-card send; requires a full canonical body shown, sender identity allowed by `sender_autonomous_ok()` (no `sender_options`, or a unique enabled bot `default_sender`), and no everyone mention or 20+ mention list. |
+| `no_card_send` | `outbound_user_confirm=off` no-card send; requires a full canonical body shown, sender identity allowed by `sender_autonomous_ok()` (no `sender_options`, or a unique enabled bot `default_sender`), and no everyone mention (including CJK labels, ellipsis labels, raw body tags and 20+ mentions). |
 | `autonomous_approve` | Autonomous approval; requires the autonomous flag, a full canonical body shown and safe sender/mention state. |
 | `deny` | Deny once; a second decision is refused (`already_decided`). |
 | `truncate_preview {reason}` | Server refresh truncates the body with explicit metadata and clears shown/confirmed state. |
-| `degrade_preview` | Server refresh drops `message_preview` to summary-only and enforces `requires_review=true` when outward without `editable_text`. |
+| `degrade_preview` | Server refresh drops `message_preview` to summary-only and enforces `requires_review=true` when `is_outward_card()` is true without non-blank `editable_text`. |
 
 The model checks every U1-V1 through U1-V7 invariant after every event and on the final and expected
 summaries. Every decision action requires a submitted matching revision; every approval records at
 most one decision.
 
-## The 24 scenarios
+## The 31 scenarios
 
 | Scenario | Contract | Expected outcome |
 | --- | --- | --- |
@@ -144,11 +160,18 @@ most one decision.
 | `inbox_draft_card_expand_or_confirm_before_send` | U1-V1, U1-V2, U1-V4 | A folded Web inbox draft expands its full body before in-card approval. |
 | `harmony_suggestion_five_line_fold_requires_full` | U1-V1, U1-V2, U1-V6 | A five-line folded Harmony suggestion refuses quick Allow while folded; expanding shows the full body. |
 | `truncated_preview_blocks_no_card_and_autonomous_send` | U1-V1, U1-V2, U1-V3, U1-V5 | A truncated preview denies no-card send and autonomous approval while an explicit card review still shows metadata and approves. |
+| `blank_editable_text_absent_refuses_preview` | U1-V1, U1-V2, U1-V3 | A blank `editable_text` with no preview stays summary-only and fail-closed refuses quick Allow, view, expand and approve under `requires_review`. |
+| `whitespace_editable_text_degrade_forces_review` | U1-V1, U1-V2, U1-V3 | A whitespace-only `editable_text` does not count as a preview; degrading forces `requires_review=true` and refuses view and approve. |
+| `outward_channel_without_outward_flag_degrade_review_floor` | U1-V2, U1-V3 | A `message_send` card with `outward_write=false` is still an outward card by channel; quick Allow is refused as outward and degradation forces `requires_review=true`. |
+| `edited_stale_and_missing_approved_digest_refused` | U1-V3, U1-V4 | After an edit, stale and missing `approved_text_sha256` refuse approval fail-closed while the original `draft_sha256` plus edited `approved_text_sha256` approve with `hash_bound=true`. |
+| `everyone_mention_cjk_labels_block_no_card_and_autonomous` | U1-V2, U1-V3, U1-V6 | CJK everyone-mention labels block no-card send and autonomous approval with the full body shown. |
+| `everyone_mention_ellipsis_label_blocks_no_card_and_autonomous` | U1-V2, U1-V3, U1-V6 | An ellipsis-truncated mention label blocks no-card send and autonomous approval. |
+| `everyone_mention_body_tag_blocks_no_card_and_autonomous` | U1-V2, U1-V3, U1-V6 | A raw `<at ... all ...>` tag in the canonical body blocks no-card send and autonomous approval. |
 
 ## Known differences
 
 Each `known_differences` entry marks today's baseline drift for one client (`server`, `web`, `apple`,
-`android` or `harmony`). The corpus carries 44 marks across 20 of the 24 scenarios (server 15, apple
+`android` or `harmony`). The corpus carries 44 marks across 20 of the 31 scenarios (server 15, apple
 10, android 10, harmony 7, web 2); later U1 PRs burn these marks down to zero as the unified server
 preview and client adoption land:
 
@@ -159,7 +182,7 @@ preview and client adoption land:
   `expected` and every replacement must differ from the expected value; the validator rejects a
   vacuous mark.
 
-All 24 scenarios have verified `source` `path:line` references (75 scenario references and 65
+All 31 scenarios have verified `source` `path:line` references (100 scenario references and 65
 known-difference references); the validator rejects any reference to a missing file or an out-of-range line.
 
 ## Verification
@@ -168,7 +191,7 @@ known-difference references); the validator rejects any reference to a missing f
 python3 -B scripts/test/test_outbound_preview_u1_fixtures.py -v
 ```
 
-The validator checks `cases.json` against `schema.json`, requires exactly the 24 scenario names,
+The validator checks `cases.json` against `schema.json`, requires exactly the 31 scenario names,
 replays every event sequence through the independent reference model, checks every U1-V1 through
 U1-V7 invariant at every event and on the final and expected summaries, compares every expected field,
 checks `known_differences` shape and non-vacuous replacements, verifies every source `path:line`
@@ -178,3 +201,6 @@ truncation metadata, a truncated quick Allow, an unseen quick Allow, a stale rev
 missing `requires_review` floor, a vacuous known difference, an out-of-range source line and a double
 decision. A dedicated test proves that a missing preview with no editable text and
 `requires_review=true` refuses `view` and `expand` and never flips `preview_source` to `canonical`.
+Dedicated unit tests cover blank and whitespace-only `editable_text`, the outward-card predicate,
+the two digest fields with missing and stale digests, and every production everyone-mention form
+across both `no_card_send` and `autonomous_approve`.
