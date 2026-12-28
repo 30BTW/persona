@@ -860,4 +860,100 @@ describe("copySelection", () => {
       clipboard.restore();
     }
   });
+
+  it("preserves pre indentation and newlines when trimmed selection wraps pre as root", async () => {
+    const clipboard = installClipboard();
+    const box = makeBox(
+      '<div class="code-block" data-code-block="">' +
+      '<div data-code-bar=""><span>ts</span><button type="button">Copy</button></div>' +
+      '<pre><code>  const a = 1;\n  const b = 2;\n</code></pre>' +
+      "</div>" +
+      '<div class="code-block" data-code-block="">' +
+      '<div data-code-bar=""><span>js</span><button type="button">Copy</button></div>' +
+      '<pre><code><span class="tok">const</span> x = 1;\n  return x;\n</code></pre>' +
+      "</div>",
+    );
+    document.body.append(box);
+    try {
+      const blocks = box.querySelectorAll("[data-code-block]");
+      const firstBarText = blocks[0]!.querySelector("[data-code-bar] span")!.firstChild!;
+      const firstCodeText = blocks[0]!.querySelector("code")!.firstChild!;
+      const range1 = rangeBetween(firstBarText, 0, firstCodeText, firstCodeText.textContent!.length);
+
+      expect(await copySelection("ts\nCopy\n  const a = 1;\n  const b = 2;\n", range1)).toBe(true);
+      expect(await blobText(clipboard.written[0]!["text/plain"]!)).toBe("  const a = 1;\n  const b = 2;");
+      expect(await blobText(clipboard.written[0]!["text/html"]!)).toBe("<pre><code>  const a = 1;\n  const b = 2;</code></pre>");
+
+      const secondBarText = blocks[1]!.querySelector("[data-code-bar] span")!.firstChild!;
+      const secondCode = blocks[1]!.querySelector("code")!;
+      const secondLastText = secondCode.lastChild!;
+      const range2 = rangeBetween(secondBarText, 0, secondLastText, secondLastText.textContent!.length);
+
+      expect(await copySelection("js\nCopy\nconst x = 1;\n  return x;\n", range2)).toBe(true);
+      expect(await blobText(clipboard.written[1]!["text/plain"]!)).toBe("const x = 1;\n  return x;");
+    } finally {
+      box.remove();
+      clipboard.restore();
+    }
+  });
+
+  it("preserves table row and cell formatting when trimmed selection wraps table as root", async () => {
+    const clipboard = installClipboard();
+    const box = makeBox(
+      '<div class="table-wrap">' +
+      '<div data-table-copy=""><button type="button">Copy</button></div>' +
+      "<table><tbody>" +
+      "<tr><td>Alpha</td><td>Beta</td></tr>" +
+      '<tr><td><button type="button">Hidden</button></td><td></td></tr>' +
+      "<tr><td></td><td>Kept</td></tr>" +
+      "<tr><td>Gamma</td><td>Delta</td></tr>" +
+      "</tbody></table>" +
+      "</div>",
+    );
+    document.body.append(box);
+    try {
+      const copyBtnText = box.querySelector("[data-table-copy] button")!.firstChild!;
+      const rows = box.querySelectorAll("tr");
+      const betaText = rows[0]!.querySelectorAll("td")[1]!.firstChild!;
+      const singleRowRange = rangeBetween(copyBtnText, 0, betaText, betaText.textContent!.length);
+
+      expect(await copySelection("Copy\nAlpha\tBeta", singleRowRange)).toBe(true);
+      expect(await blobText(clipboard.written[0]!["text/plain"]!)).toBe("Alpha\tBeta");
+      expect(await blobText(clipboard.written[0]!["text/html"]!)).toBe("<table><tbody><tr><td>Alpha</td><td>Beta</td></tr></tbody></table>");
+
+      const deltaText = rows[3]!.querySelectorAll("td")[1]!.firstChild!;
+      const multiRowRange = rangeBetween(copyBtnText, 0, deltaText, deltaText.textContent!.length);
+
+      expect(await copySelection("Copy\nAlpha\tBeta\nHidden\n\tKept\nGamma\tDelta", multiRowRange)).toBe(true);
+      expect(await blobText(clipboard.written[1]!["text/plain"]!)).toBe("Alpha\tBeta\n\tKept\nGamma\tDelta");
+    } finally {
+      box.remove();
+      clipboard.restore();
+    }
+  });
+
+  it("preserves list items and nested lists when trimmed selection wraps ul as root", async () => {
+    const clipboard = installClipboard();
+    const wrap = document.createElement("div");
+    wrap.innerHTML =
+      '<div class="group/msg">' +
+      '<div data-answer="true"><div class="prose-j">' +
+      "<ul><li>First<ul><li>Nested</li></ul></li><li>Second</li></ul>" +
+      "</div></div>" +
+      '<div data-reply-bar class="select-none"><time>1m ago</time></div>' +
+      "</div>";
+    document.body.append(wrap);
+    try {
+      const firstText = wrap.querySelector("li")!.firstChild!;
+      const timeText = wrap.querySelector("time")!.firstChild!;
+      const range = rangeBetween(firstText, 0, timeText, timeText.textContent!.length);
+
+      expect(await copySelection("First\nNested\nSecond\n1m ago", range)).toBe(true);
+      expect(await blobText(clipboard.written[0]!["text/plain"]!)).toBe("First\nNested\nSecond");
+      expect(await blobText(clipboard.written[0]!["text/html"]!)).toBe("<ul><li>First<ul><li>Nested</li></ul></li><li>Second</li></ul>");
+    } finally {
+      wrap.remove();
+      clipboard.restore();
+    }
+  });
 });

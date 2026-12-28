@@ -575,7 +575,7 @@ function hasExcludedSelectionText(range: Range): boolean {
   return checkBoundary(range.startContainer, "start") || checkBoundary(range.endContainer, "end");
 }
 
-function serializeCopyPlainText(root: Node, inPre = false): string {
+function serializeCopyNodes(nodes: Iterable<Node>, parentTag = "", inPre = false): string {
   const parts: string[] = [];
   let inline = "";
   const pushBlock = (value: string, gap = "\n\n") => {
@@ -588,6 +588,12 @@ function serializeCopyPlainText(root: Node, inPre = false): string {
     const normalized = inPre ? inline : inline.replace(/ +/g, " ").replace(/[ \t]*\n[ \t]*/g, "\n").trim();
     if (normalized) pushBlock(normalized);
     inline = "";
+  };
+  const serializeRow = (row: Element) => {
+    const cells = [...row.children]
+      .filter((cell) => cell.localName === "th" || cell.localName === "td")
+      .map((cell) => serializeCopyNodes(cell.childNodes, cell.localName).replace(/\n+/g, " "));
+    return cells.some(Boolean) ? cells.join("\t") : "";
   };
   const walk = (node: Node) => {
     if (node.nodeType === Node.TEXT_NODE) {
@@ -619,38 +625,40 @@ function serializeCopyPlainText(root: Node, inPre = false): string {
       inline += "\n";
     } else if (tag === "pre") {
       flushInline();
-      pushBlock(stripTrailingLineBreaks(serializeCopyPlainText(node, true)));
+      pushBlock(stripTrailingLineBreaks(serializeCopyNodes(node.childNodes, tag, true)));
     } else if (tag === "table") {
       flushInline();
       const rows = [...node.querySelectorAll("tr")]
         .filter((row) => row.closest("table") === node)
-        .map((row) =>
-          [...row.children]
-            .filter((cell) => cell.localName === "th" || cell.localName === "td")
-            .map((cell) => serializeCopyPlainText(cell).replace(/\n+/g, " "))
-            .join("\t"),
-        )
+        .map(serializeRow)
         .filter(Boolean);
       pushBlock(rows.join("\n"));
+    } else if (tag === "tr") {
+      flushInline();
+      pushBlock(serializeRow(node), "\n");
     } else if (tag === "ul" || tag === "ol") {
       flushInline();
       const listItems = [...node.children]
         .filter((child): child is HTMLLIElement => child.localName === "li")
-        .map((item) => serializeCopyPlainText(item))
+        .map((item) => serializeCopyNodes(item.childNodes, item.localName))
         .filter(Boolean);
-      pushBlock(listItems.join("\n"), root instanceof Element && root.localName === "li" ? "\n" : "\n\n");
+      pushBlock(listItems.join("\n"), parentTag === "li" ? "\n" : "\n\n");
     } else if (tag === "p" || tag === "blockquote" || tag === "li" || tag === "div" || tag === "section" || tag === "article" || /^h[1-6]$/.test(tag)) {
       flushInline();
-      pushBlock(serializeCopyPlainText(node, inPre));
+      pushBlock(serializeCopyNodes(node.childNodes, tag, inPre), inPre ? "\n" : "\n\n");
     } else if (tag === "hr") {
       flushInline();
     } else {
       node.childNodes.forEach(walk);
     }
   };
-  root.childNodes.forEach(walk);
+  for (const node of nodes) walk(node);
   flushInline();
   return parts.join("");
+}
+
+function serializeCopyPlainText(root: Node): string {
+  return serializeCopyNodes([root]);
 }
 
 /** Copy the exact range, keeping the semantic elements omitted by Range.cloneContents(). */
@@ -676,7 +684,8 @@ export function copySelection(text: string, range?: Range): Promise<boolean> {
     if (!ancestor.matches("a, b, blockquote, code, del, em, h1, h2, h3, h4, h5, h6, i, li, ol, p, pre, s, strong, sub, sup, table, tbody, td, th, thead, tr, u, ul")) continue;
     const shell = ancestor.cloneNode(false) as Element;
     if (ancestor instanceof HTMLOListElement) restoreListStart(ancestor, shell, effective);
-    shell.append(wrapped);
+    if (wrapped === contents) shell.append(...contents.childNodes);
+    else shell.append(wrapped);
     wrapped = shell;
   }
   const html = clipboardHtml(wrapped);
