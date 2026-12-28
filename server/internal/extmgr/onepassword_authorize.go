@@ -145,7 +145,14 @@ func authorizeNodeParams(raw json.RawMessage) (json.RawMessage, error) {
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return nil, err
 	}
-	delete(fields, "quiet")
+	if fields == nil {
+		return nil, errors.New("op.authorize params must be a JSON object")
+	}
+	for key := range fields {
+		if strings.EqualFold(key, "quiet") {
+			delete(fields, key)
+		}
+	}
 	return json.Marshal(fields)
 }
 
