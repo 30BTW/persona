@@ -181,12 +181,8 @@ func (b *askBook) start(in *liveAsk, now time.Time) (existing *liveAsk, done cha
 			return nil, nil, false, ErrOpIDReused
 		}
 		if a.State == AskFailed {
-			// A failed ask may be retried under the same id: reset it and run
-			// on the same record (no duplicate append).
-			a.State = AskPending
-			a.Error = ""
-			a.Answer = ""
-			a.Attempts = nil
+			// A failed ask may be retried under the same id once capacity and
+			// concurrency gates pass (reset below, no duplicate append).
 			retryOf = a
 			break
 		}
@@ -224,6 +220,10 @@ func (b *askBook) start(in *liveAsk, now time.Time) (existing *liveAsk, done cha
 
 	created = retryOf == nil
 	if retryOf != nil {
+		retryOf.State = AskPending
+		retryOf.Error = ""
+		retryOf.Answer = ""
+		retryOf.Attempts = nil
 		in = retryOf
 	} else {
 		b.asks = append(b.asks, in)
