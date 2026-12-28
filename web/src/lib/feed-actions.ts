@@ -149,7 +149,10 @@ export async function retryTask(todo: Todo, on?: { launcher: string; model?: str
 export async function removeTask(todo: Todo, ask: (message: string) => boolean | Promise<boolean> = askRemoveTask): Promise<boolean> {
   const ran = (todo.agents ?? []).length > 0;
   if (!(await ask(t(ran ? "lib-feed.remove_confirm" : "lib-feed.remove_confirm_unstarted", { title: todo.title })))) return false;
-  await deleteTodo(todo.id);
+  if ((todo.close_guard ?? todo.view?.close_guard)?.code === "investigation_handoff_open") {
+    const { cancelFollowUp } = await import("./owner-cancel");
+    if (!await cancelFollowUp(todo, "DELETE")) return false;
+  } else await deleteTodo(todo.id);
   clearTaskRoutes(todo.id);
   const panel = getPanel();
   if (panel?.kind === "task" && panel.todo === todo.id) closePanel();
