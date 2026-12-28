@@ -153,13 +153,22 @@ export class ConversationTopicsStore {
     return this.nextMutationEpoch(key);
   }
 
-  private endMutation(model: ClientModel, conversationId: string, key: string, cell: ConversationTopicsCell): void {
+  private endMutation(
+    model: ClientModel,
+    conversationId: string,
+    key: string,
+    cell: ConversationTopicsCell,
+    generation: number,
+    scope: string
+  ): void {
+    if (this.cells.get(key) !== cell) return;
     const remaining = Math.max(0, (this.activeMutations.get(key) || 1) - 1);
     if (remaining === 0) {
       this.activeMutations.delete(key);
       const pendingVersion = this.pendingInvalidateVersion.get(key);
       if (pendingVersion !== undefined) {
         this.pendingInvalidateVersion.delete(key);
+        if (!model.owns(generation, scope)) return;
         const current = cell.currentVersion();
         if (current === null || pendingVersion <= 0 || current < pendingVersion) {
           void this.load(model, conversationId, true);
@@ -311,9 +320,9 @@ export class ConversationTopicsStore {
       if (!this.canApplyMutation(model, generation, scope, key, mutEpoch)) return;
       this.handleMutationError(model, conversationId, cell, error as Error);
     } finally {
-      this.endMutation(model, conversationId, key, cell);
+      this.endMutation(model, conversationId, key, cell, generation, scope);
     }
-    if (shouldReload) {
+    if (shouldReload && model.owns(generation, scope)) {
       await this.load(model, conversationId, true);
     }
   }
@@ -367,7 +376,7 @@ export class ConversationTopicsStore {
       this.handleMutationError(model, conversationId, cell, error as Error);
       return false;
     } finally {
-      this.endMutation(model, conversationId, key, cell);
+      this.endMutation(model, conversationId, key, cell, generation, scope);
     }
   }
 
@@ -493,7 +502,7 @@ export class ConversationTopicsStore {
       this.handleMutationError(model, conversationId, cell, error as Error);
       return false;
     } finally {
-      this.endMutation(model, conversationId, key, cell);
+      this.endMutation(model, conversationId, key, cell, generation, scope);
     }
   }
 

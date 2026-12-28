@@ -170,3 +170,72 @@ test('ConversationTopicsStore surfaces validation errors, mutating state, and se
   assert.equal(cell.mutating, false);
   assert.equal(cell.actionError, 'Could not save topic', 'empty board must expose server error on mutation failure');
 });
+
+test('in-flight topic mutation settling after Hub switch does not replay queued invalidation against the new Hub', async () => {
+  const store = new ConversationTopicsStore();
+  let postStarted;
+  let releasePost;
+  const postInFlight = new Promise((resolve) => { postStarted = resolve; });
+  const postGate = new Promise((resolve) => { releasePost = resolve; });
+
+  let activeHub = 'hub-a';
+  let activeGeneration = 1;
+  let activeScope = 'hub-a/mgr';
+  const hubBRequests = [];
+
+  const model = {
+    get profile() { return { id: activeHub }; },
+    demo: false,
+    connected: true,
+    features: ['conversation_topics'],
+    connectionGeneration: () => activeGeneration,
+    scope: () => activeScope,
+    owns: (gen, sc) => gen === activeGeneration && sc === activeScope,
+    repo: () => ({
+      call: async (path, method = 'GET') => {
+        if (activeHub === 'hub-b') {
+          hubBRequests.push({ method, path });
+          return topicBoardPayload(1, []);
+        }
+        if (method === 'GET') {
+          return topicBoardPayload(1, [{ id: 't1', title: 'Hub A topic', status: 'needs_action' }]);
+        }
+        postStarted();
+        await postGate;
+        return topicBoardPayload(2, [
+          { id: 't1', title: 'Hub A topic', status: 'needs_action' },
+          { id: 't2', title: 'Added', status: 'needs_action' }
+        ]);
+      }
+    })
+  };
+
+  await store.load(model, 'conv-secret-a');
+  const adding = store.addTopic(model, 'conv-secret-a', 'Added', false, '');
+  await postInFlight;
+
+  // WS invalidation arrives for Hub A while POST is still in flight.
+  store.invalidate(model, 'conv-secret-a', 3);
+
+  // User switches to Hub B before Hub A's POST returns.
+  activeHub = 'hub-b';
+  activeGeneration = 2;
+  activeScope = 'hub-b/mgr';
+
+  releasePost();
+  const ok = await adding;
+  await Promise.resolve();
+  await Promise.resolve();
+
+  assert.equal(ok, false);
+  assert.deepEqual(
+    hubBRequests,
+    [],
+    'endMutation after Hub switch must not issue a GET for Hub A conversationId against Hub B'
+  );
+  assert.equal(
+    store.cell('hub-b', 'conv-secret-a').state,
+    'idle',
+    'Hub B must not receive a hydrated cell for Hub A conversationId'
+  );
+});
