@@ -46,13 +46,23 @@ export struct ReviewShareSheet {
   @Local private createdPasscode: string = '';
   @Local private revealCreatedPasscode: boolean = false;
   @Local private localAssetCount: number = 0;
+  @Local private submitting: boolean = false;
 
   private alive: boolean = false;
+  private stateEpoch: number = 0;
+  private lastContextKey: string = '';
+  private inFlightSubmits: Set<string> = new Set();
   private releaseStore: (() => void) | undefined = undefined;
 
-  aboutToAppear(): void {
-    this.alive = true;
-    this.releaseStore = this.store.attach(this.model);
+  private contextKey(model: ClientModel, draft: ReviewShareDraft): string {
+    return model.scope() + '|' + String(model.connectionGeneration()) + '|' + String(model.demo) + '|' +
+      (draft.source_kind || '') + '|' + (draft.source_machine || '') + '|' +
+      (draft.source_session || '') + '|' + (draft.source_item_id || '') + '|' +
+      (draft.title || '') + '|' + (draft.markdown || '');
+  }
+
+  private resetDraftState(): void {
+    this.stateEpoch++;
     this.store.clearLastCreated();
     this.titleInput = (this.draft.title || '').trim() || defaultReviewTitle(this.draft.source_item_id || '', '');
     this.passcodeInput = '';
@@ -63,19 +73,39 @@ export struct ReviewShareSheet {
     this.createdPasscode = '';
     this.revealCreatedPasscode = false;
     this.localAssetCount = extractLocalReviewAssetRefs(this.draft.markdown).length;
+    this.lastContextKey = this.contextKey(this.model, this.draft);
+    this.submitting = this.inFlightSubmits.has(this.lastContextKey);
+  }
+
+  aboutToAppear(): void {
+    this.alive = true;
+    this.releaseStore = this.store.attach(this.model);
+    this.resetDraftState();
   }
 
   aboutToDisappear(): void {
     this.alive = false;
+    this.stateEpoch++;
+    this.submitting = false;
+    this.passcodeInput = '';
+    this.revealPasscode = false;
+    this.created = undefined;
+    this.createdPasscode = '';
+    this.revealCreatedPasscode = false;
     if (this.releaseStore) {
       this.releaseStore();
       this.releaseStore = undefined;
     }
   }
 
-  @Monitor('model', 'model.connected', 'model.profile')
+  @Monitor('model', 'model.connected', 'model.profile', 'model.demo', 'draft')
   syncReviewStore(): void {
     this.store.configure(this.model);
+    if (!this.alive) return;
+    const nextKey = this.contextKey(this.model, this.draft);
+    if (nextKey !== this.lastContextKey) {
+      this.resetDraftState();
+    }
   }
 
   private expiryLabelKey(hours: number): string {
@@ -94,12 +124,16 @@ export struct ReviewShareSheet {
 
   private copyPlainText(value: string, toastKey: string): void {
     const clean = (value || '').trim();
-    if (!clean) return;
+    if (!clean || !this.alive) return;
+    const owner = this.model;
+    const generation = owner.connectionGeneration();
+    const scope = owner.scope();
+    const epoch = this.stateEpoch;
     try {
       pasteboard.getSystemPasteboard().setData(
         pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, clean)
       ).then(() => {
-        if (!this.alive) return;
+        if (!this.alive || epoch !== this.stateEpoch || this.model !== owner || !owner.owns(generation, scope)) return;
         Haptics.success();
         toastCenter.success(tr(toastKey));
       }).catch(() => {});
@@ -109,6 +143,13 @@ export struct ReviewShareSheet {
   private async shareLinkViaSystem(url: string): Promise<void> {
     const clean = (url || '').trim();
     if (!clean || !this.alive) return;
+    const owner = this.model;
+    const generation = owner.connectionGeneration();
+    const scope = owner.scope();
+    const epoch = this.stateEpoch;
+    const isCurrent = (): boolean => (
+      this.alive && epoch === this.stateEpoch && this.model === owner && owner.owns(generation, scope)
+    );
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext | undefined;
     if (!context) {
       this.copyPlainText(clean, 'review_share_link_copied');
@@ -120,9 +161,9 @@ export struct ReviewShareSheet {
         content: clean
       };
       await new systemShare.ShareController(new systemShare.SharedData(record)).show(context, {});
-      if (this.alive) Haptics.success();
+      if (isCurrent()) Haptics.success();
     } catch (_) {
-      if (this.alive) this.copyPlainText(clean, 'review_share_link_copied');
+      if (isCurrent()) this.copyPlainText(clean, 'review_share_link_copied');
     }
   }
 
@@ -133,23 +174,44 @@ export struct ReviewShareSheet {
   }
 
   private async submit(): Promise<void> {
-    if (this.store.mutating || !this.alive) return;
+    if (this.submitting || this.store.mutating || !this.alive) return;
+    const owner = this.model;
+    const generation = owner.connectionGeneration();
+    const scope = owner.scope();
+    const epoch = this.stateEpoch;
     const snapshotPasscode = this.passcodeInput;
-    const result = await this.store.createShare(
-      this.titleInput,
-      this.draft,
-      snapshotPasscode,
-      this.expiresInHours,
-      this.confirmed,
-      this.model
-    );
-    if (!this.alive) return;
-    if (result) {
-      this.created = result;
-      this.createdPasscode = snapshotPasscode;
-      this.revealCreatedPasscode = false;
-      Haptics.success();
-      this.onCreated(result);
+    const title = this.titleInput;
+    const draft = this.draft;
+    const reqKey = this.contextKey(owner, draft);
+    if (this.inFlightSubmits.has(reqKey)) return;
+    const expiresInHours = this.expiresInHours;
+    const confirmed = this.confirmed;
+    this.inFlightSubmits.add(reqKey);
+    this.submitting = true;
+    try {
+      const result = await this.store.createShare(
+        title,
+        draft,
+        snapshotPasscode,
+        expiresInHours,
+        confirmed,
+        owner
+      );
+      if (!this.alive || epoch !== this.stateEpoch || this.model !== owner || !owner.owns(generation, scope)) return;
+      if (result) {
+        this.created = result;
+        this.createdPasscode = snapshotPasscode;
+        this.revealCreatedPasscode = false;
+        this.passcodeInput = '';
+        this.revealPasscode = false;
+        Haptics.success();
+        this.onCreated(result);
+      }
+    } finally {
+      this.inFlightSubmits.delete(reqKey);
+      if (this.alive && (epoch === this.stateEpoch || this.lastContextKey === reqKey)) {
+        this.submitting = false;
+      }
     }
   }
 
@@ -545,13 +607,13 @@ export struct ReviewShareSheet {
                 .width('100%')
             }
 
-            Button(tr(this.store.mutating ? 'review_share_creating_cta' : 'review_share_create_cta'), { type: ButtonType.Capsule })
+            Button(tr((this.submitting || this.store.mutating) ? 'review_share_creating_cta' : 'review_share_create_cta'), { type: ButtonType.Capsule })
               .attributeModifier(ButtonStyles.primaryFor(this.env.isCompactSlab))
               .minFontScale(Tokens.typeMinScale('buttonPrimary'))
               .maxFontScale(Tokens.typeMaxScale('buttonPrimary'))
               .width('100%')
-              .accessibilityText(tr(this.store.mutating ? 'review_share_creating_cta' : 'review_share_create_cta'))
-              .enabled(!this.store.mutating && canSubmitReviewCreate({
+              .accessibilityText(tr((this.submitting || this.store.mutating) ? 'review_share_creating_cta' : 'review_share_create_cta'))
+              .enabled(!this.submitting && !this.store.mutating && canSubmitReviewCreate({
                 title: this.titleInput,
                 markdown: this.draft.markdown,
                 passcode: this.passcodeInput,
