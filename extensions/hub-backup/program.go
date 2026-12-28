@@ -183,13 +183,17 @@ func (s *service) renderUI(ctx context.Context, req *ext.UIRequest) (*wire.View,
 	runSnap := s.engine.Snapshot()
 
 	var (
-		logLines []string
-		logErr   error
+		logLines  []string
+		logErr    error
+		snapshots SnapshotList
 	)
-	if req.Contribution != OverviewID && cfg.LogFile != "" && cfg.LogTailLines > 0 {
-		logLines, logErr = s.deps.readTail(cfg.LogFile, cfg.LogTailLines)
+	if req.Contribution != OverviewID {
+		if cfg.LogFile != "" && cfg.LogTailLines > 0 {
+			logLines, logErr = s.deps.readTail(cfg.LogFile, cfg.LogTailLines)
+		}
+		snapshots = scanSnapshots(cfg, defaultSnapshotLimit)
 	}
-	return renderView(req.UIParams, report, cfg, runSnap, logLines, logErr), nil
+	return renderView(req.UIParams, report, cfg, runSnap, logLines, logErr, snapshots), nil
 }
 
 func (s *service) handleAction(ctx context.Context, req *ext.UIRequest) (*wire.ActionResult, error) {

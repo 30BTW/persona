@@ -21,7 +21,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -360,7 +359,7 @@ func (e *BackupEngine) Start(
 
 	go func() {
 		release := sync.OnceFunc(func() {
-			_ = syscall.Flock(int(pre.lockFile.Fd()), syscall.LOCK_UN)
+			unlockFile(pre.lockFile)
 			_ = pre.lockFile.Close()
 			e.mu.Lock()
 			e.snap = RunSnapshot{Phase: PhaseIdle}
@@ -434,9 +433,9 @@ func (e *BackupEngine) preflight(b BuiltinConfig) (preflightResult, *EngineOutco
 			SandboxHint: sandbox,
 		}
 	}
-	if err := syscall.Flock(int(lf.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err := lockFileExclusive(lf); err != nil {
 		_ = lf.Close()
-		if errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN) {
+		if isFileLockBusy(err) {
 			return preflightResult{}, &EngineOutcome{
 				Code:   EngineOutcomeAlreadyRunning,
 				Detail: "another backup process holds .backup.lock",
@@ -458,7 +457,7 @@ func (e *BackupEngine) preflight(b BuiltinConfig) (preflightResult, *EngineOutco
 		}
 		detail := RedactSensitive(err.Error())
 		e.recordPreflightFailure(b, detail)
-		_ = syscall.Flock(int(lf.Fd()), syscall.LOCK_UN)
+		unlockFile(lf)
 		_ = lf.Close()
 		return preflightResult{}, &EngineOutcome{
 			Code:        code,
@@ -472,7 +471,7 @@ func (e *BackupEngine) preflight(b BuiltinConfig) (preflightResult, *EngineOutco
 	if err != nil {
 		detail := RedactSensitive(err.Error())
 		e.recordPreflightFailure(b, detail)
-		_ = syscall.Flock(int(lf.Fd()), syscall.LOCK_UN)
+		unlockFile(lf)
 		_ = lf.Close()
 		return preflightResult{}, &EngineOutcome{
 			Code:   EngineOutcomePreflightFailed,

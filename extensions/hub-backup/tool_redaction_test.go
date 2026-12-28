@@ -1,0 +1,440 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nwverse/persona/sdk/go/ext"
+	"github.com/nwverse/persona/sdk/go/wire"
+)
+
+func TestRedactToolTextScrubsHostPathsSSHTargetsAndSecrets(t *testing.T) {
+	cases := []struct {
+		name     string
+		input    string
+		leaks    []string
+		preserve []string
+		markers  []string
+	}{
+		{
+			name:     "unix_absolute_path",
+			input:    `open /home/alice/backups/hub-data/status.json: permission denied`,
+			leaks:    []string{"/home/alice", "alice", "hub-data"},
+			preserve: []string{"permission denied"},
+			markers:  []string{"[REDACTED_PATH]"},
+		},
+		{
+			name:     "unix_home_relative_path",
+			input:    `read ~/.persona/hub.json: failed`,
+			leaks:    []string{"~/.persona", ".persona/hub.json"},
+			preserve: []string{"failed"},
+			markers:  []string{"[REDACTED_PATH]"},
+		},
+		{
+			name:     "windows_drive_path",
+			input:    `path C:\Users\alice\backups\hub-data\status.json: unreadable`,
+			leaks:    []string{`C:\Users\alice`, "alice", "Users", "hub-data"},
+			preserve: []string{"unreadable"},
+			markers:  []string{"[REDACTED_PATH]"},
+		},
+		{
+			name:    "windows_escaped_backslash_path",
+			input:   `json C:\\Users\\alice\\backups\\hub-data\\status.json`,
+			leaks:   []string{"Users", "alice", "hub-data"},
+			markers: []string{"[REDACTED_PATH]"},
+		},
+		{
+			name:     "windows_forward_slash_path",
+			input:    `D:/Backups/hub-data/status.json: failed`,
+			leaks:    []string{"D:/Backups", "Backups/hub-data"},
+			preserve: []string{"failed"},
+			markers:  []string{"[REDACTED_PATH]"},
+		},
+		{
+			name:     "windows_unc_path",
+			input:    `\\fileserver\backups\hub-data: failed`,
+			leaks:    []string{"fileserver", "backups", "hub-data"},
+			preserve: []string{"failed"},
+			markers:  []string{"[REDACTED_PATH]"},
+		},
+		{
+			name:    "windows_escaped_unc_path",
+			input:   `\\\\fileserver\\backups\\hub-data failed`,
+			leaks:   []string{"fileserver", "hub-data"},
+			markers: []string{"[REDACTED_PATH]"},
+		},
+		{
+			name:     "ssh_user_at_host",
+			input:    `ssh alice@backup.example.com -p 22 failed`,
+			leaks:    []string{"alice@backup.example.com", "alice", "backup.example.com"},
+			preserve: []string{"failed"},
+			markers:  []string{"[REDACTED_SSH]"},
+		},
+		{
+			name:     "ssh_host_home_path",
+			input:    `rsync backup.example.com:~/backups/hub-data/: failed`,
+			leaks:    []string{"backup.example.com", "backups", "hub-data"},
+			preserve: []string{"failed"},
+			markers:  []string{"[REDACTED_SSH]"},
+		},
+		{
+			name:    "scp_relative_path",
+			input:   `scp backup.example.com:backups/hub-data/ failed`,
+			leaks:   []string{"backup.example.com", "backups/hub-data"},
+			markers: []string{"[REDACTED_SSH]"},
+		},
+		{
+			name:     "host_port",
+			input:    `dial backup.example.com:22 failed`,
+			leaks:    []string{"backup.example.com"},
+			preserve: []string{"failed"},
+			markers:  []string{"[REDACTED_HOST]"},
+		},
+		{
+			name:     "ipv4_and_port",
+			input:    `dial 198.51.100.23:5432 failed`,
+			leaks:    []string{"198.51.100.23"},
+			preserve: []string{"failed"},
+			markers:  []string{"[REDACTED_HOST]"},
+		},
+		{
+			name:    "ipv6_bracket_and_port",
+			input:   `dial [2001:db8::1]:5432 failed`,
+			leaks:   []string{"2001:db8::1"},
+			markers: []string{"[REDACTED_HOST]"},
+		},
+		{
+			name:    "database_dsn",
+			input:   `postgres://pguser:s3cr3tPass@127.0.0.1:5432/persona?sslmode=disable`,
+			leaks:   []string{"pguser", "s3cr3tPass", "127.0.0.1", "sslmode"},
+			markers: []string{"[REDACTED_URL]"},
+		},
+		{
+			name:    "auth_header_password_and_token",
+			input:   `Authorization: Bearer abc.def.ghi password=topsecret token=jd_0123456789abcdef`,
+			leaks:   []string{"abc.def.ghi", "topsecret", "jd_0123456789abcdef"},
+			markers: []string{"[REDACTED]"},
+		},
+		{
+			name:    "ssh_user_at_host_with_home_path",
+			input:   `rsync alice@backup.example.com:~/backups/hub failed`,
+			leaks:   []string{"alice", "backup.example.com", "backups/hub"},
+			markers: []string{"[REDACTED_SSH]"},
+		},
+		{
+			name:    "ssh_user_at_host_with_abs_path",
+			input:   `rsync alice@backup.example.com:/srv/backups/hub failed`,
+			leaks:   []string{"alice", "backup.example.com", "/srv/backups"},
+			markers: []string{"[REDACTED_SSH]"},
+		},
+		{
+			name:    "ssh_user_at_host_with_rel_path",
+			input:   `rsync alice@backup.example.com:backups/hub failed`,
+			leaks:   []string{"alice", "backup.example.com", "backups/hub"},
+			markers: []string{"[REDACTED_SSH]"},
+		},
+		{
+			name:    "path_after_redacted_marker",
+			input:   `ssh alice@backup.example.com/home/alice/backups failed`,
+			leaks:   []string{"alice", "backup.example.com", "/home/alice", "backups"},
+			markers: []string{"[REDACTED_PATH]"},
+		},
+		{
+			name:    "lowercase_final_segment_with_space",
+			input:   `open /home/alice/my backups failed`,
+			leaks:   []string{"my backups", "backups"},
+			markers: []string{"[REDACTED_PATH]"},
+		},
+		{
+			name:    "bare_host_after_connect_phrase",
+			input:   `ssh: connect to host backup-host timed out`,
+			leaks:   []string{"backup-host"},
+			markers: []string{"[REDACTED_HOST]"},
+		},
+		{
+			name:    "bare_host_alias_after_host_error_phrase",
+			input:   `ssh: connect to host myalias timed out`,
+			leaks:   []string{"myalias"},
+			markers: []string{"[REDACTED_HOST]"},
+		},
+		{
+			name:    "bare_fqdn_in_error",
+			input:   `failed to connect to backup.example.com`,
+			leaks:   []string{"backup.example.com"},
+			markers: []string{"[REDACTED_HOST]"},
+		},
+		{
+			name:    "bare_ipv6_and_port",
+			input:   `dial tcp 2001:db8::1:5432 failed on port 22`,
+			leaks:   []string{"2001:db8::1", "port 22"},
+			markers: []string{"[REDACTED_HOST]"},
+		},
+		{
+			name:     "ssh_user_at_bracketed_ipv6",
+			input:    `ssh alice@[2001:db8::1]:22 failed`,
+			leaks:    []string{"alice", "2001:db8::1"},
+			preserve: []string{"failed"},
+			markers:  []string{"[REDACTED_SSH]"},
+		},
+		{
+			name:    "bracketed_ssh_user_at_host",
+			input:   `target [alice@backup.example.com] failed`,
+			leaks:   []string{"alice@backup.example.com", "backup.example.com"},
+			markers: []string{"[REDACTED_SSH]"},
+		},
+		{
+			name:     "unix_path_with_spaces",
+			input:    `open /Users/bob/Library/Application Support/hub-data/status.json: permission denied`,
+			leaks:    []string{"Application Support", "hub-data", "/Users/bob"},
+			preserve: []string{"permission denied"},
+			markers:  []string{"[REDACTED_PATH]"},
+		},
+		{
+			name:    "windows_path_with_spaces",
+			input:   `open C:\Program Files\Persona\status.json: failed`,
+			leaks:   []string{"Program Files", "Persona", `C:\Program`},
+			markers: []string{"[REDACTED_PATH]"},
+		},
+		{
+			name:    "windows_escaped_path_with_spaces",
+			input:   `json C:\\Program Files\\Persona\\status.json failed`,
+			leaks:   []string{"Program Files", "Persona"},
+			markers: []string{"[REDACTED_PATH]"},
+		},
+		{
+			name:    "ssh_target_with_spaced_path",
+			input:   `rsync backup.example.com:~/My Backups/hub-data/: failed`,
+			leaks:   []string{"backup.example.com", "My Backups", "hub-data"},
+			markers: []string{"[REDACTED_SSH]"},
+		},
+		{
+			name:     "unix_final_segment_with_space",
+			input:    `open /Users/bob/My Documents: failed`,
+			leaks:    []string{"My Documents", "/Users/bob"},
+			preserve: []string{"failed"},
+			markers:  []string{"[REDACTED_PATH]"},
+		},
+		{
+			name:     "windows_final_segment_with_space",
+			input:    `open C:\Users\alice\My Documents: failed`,
+			leaks:    []string{"My Documents", "alice"},
+			preserve: []string{"failed"},
+			markers:  []string{"[REDACTED_PATH]"},
+		},
+		{
+			name:    "pem_block",
+			input:   "-----BEGIN PRIVATE KEY-----\nMIIBVQIBADANBgkqhkiG9w0BAQEFAASC\n-----END PRIVATE KEY-----",
+			leaks:   []string{"MIIBVQIBADAN"},
+			markers: []string{"[REDACTED_PEM]"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := RedactToolText(tc.input)
+			for _, leak := range tc.leaks {
+				if strings.Contains(got, leak) {
+					t.Errorf("RedactToolText leaked %q in %q", leak, got)
+				}
+			}
+			for _, keep := range tc.preserve {
+				if !strings.Contains(got, keep) {
+					t.Errorf("RedactToolText dropped %q in %q", keep, got)
+				}
+			}
+			for _, marker := range tc.markers {
+				if !strings.Contains(got, marker) {
+					t.Errorf("RedactToolText missing marker %q in %q", marker, got)
+				}
+			}
+		})
+	}
+}
+
+func TestRedactToolTextKeepsTimestampsAndMetricsReadable(t *testing.T) {
+	for _, safe := range []string{
+		"status ok at 2026-12-28T03:30:00Z limit 36h",
+		"2026-12-28T03:30:00Z (2h ago) · 12.30 MiB",
+		"DB daily 14 · weekly 4 · files 14 · disk 7.2G",
+		"error: permission denied",
+	} {
+		if got := RedactToolText(safe); got != safe {
+			t.Errorf("RedactToolText(%q) = %q, want unchanged", safe, got)
+		}
+	}
+}
+
+func TestRedactToolTextForConfigScrubsConfiguredTargets(t *testing.T) {
+	cfg, err := ParseConfig([]byte(`{
+		"execution_mode": "builtin",
+		"persona_home": "/srv/alice/.persona",
+		"backup_dir": "/srv/alice/backups/hub-data",
+		"remote_host": "alice@backup.example.com",
+		"remote_dir": "backups/hub-mirror"
+	}`), "/srv/alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := strings.Join([]string{
+		`open /srv/alice/backups/hub-data/status.json: permission denied`,
+		`ssh alice@backup.example.com:~/backups/hub-mirror failed`,
+		`rsync backup.example.com:backups/hub-mirror/ failed`,
+		`C:\Users\alice\backups\hub-data\status.json`,
+		`postgres://pguser:s3cr3tPass@127.0.0.1:5432/persona`,
+		`password=topsecret token=jd_0123456789abcdef`,
+	}, " | ")
+	got := RedactToolTextForConfig(input, cfg)
+	for _, leak := range []string{
+		"/srv/alice", "alice", "backup.example.com", "hub-mirror",
+		`C:\Users`, "pguser", "s3cr3tPass", "127.0.0.1", "topsecret", "jd_0123456789abcdef",
+	} {
+		if strings.Contains(got, leak) {
+			t.Errorf("RedactToolTextForConfig leaked %q in %q", leak, got)
+		}
+	}
+	if !strings.Contains(got, "[REDACTED_PATH]") || !strings.Contains(got, "[REDACTED_URL]") {
+		t.Fatalf("expected redaction markers, got %q", got)
+	}
+}
+
+func TestRedactToolTextForConfigScrubsBareRemoteAlias(t *testing.T) {
+	remote, err := ParseRemoteTarget("backup-host", "backups/hub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{
+		Mode: ModeBuiltin,
+		Builtin: BuiltinConfig{
+			BackupDir:   "/home/tester/backups/hub-data",
+			PersonaHome: "/home/tester/.persona",
+			Remote:      remote,
+		},
+	}
+	got := RedactToolTextForConfig("ssh: connect to host backup-host timed out while syncing backups/hub", cfg)
+	if strings.Contains(got, "backup-host") || strings.Contains(got, "backups/hub") {
+		t.Fatalf("configured remote alias leaked: %q", got)
+	}
+	if !strings.Contains(got, "timed out") {
+		t.Fatalf("benign detail lost: %q", got)
+	}
+}
+
+func TestRedactToolTextIsIdempotent(t *testing.T) {
+	inputs := []string{
+		`password=topsecret token=jd_0123456789abcdef`,
+		`ssh alice@backup.example.com:22 key /home/alice/.ssh/id_rsa`,
+		`postgres://pguser:s3cr3t@127.0.0.1:5432/persona`,
+		`C:\\Users\\alice\\backups\\hub-data\\status.json`,
+		`\\fileserver\backups\hub-data`,
+		`Authorization: Bearer abc.def.ghi`,
+	}
+	for _, input := range inputs {
+		once := RedactToolText(input)
+		twice := RedactToolText(once)
+		if twice != once {
+			t.Errorf("RedactToolText is not idempotent for %q:\nonce:  %q\ntwice: %q", input, once, twice)
+		}
+	}
+}
+
+func TestToolOutputsKeepFixedCopyWhenConfigSharesCommonWords(t *testing.T) {
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	remote, err := ParseRemoteTarget("backup@mybox.lan", "backups")
+	if err != nil {
+		t.Fatal(err)
+	}
+	backupDir := filepath.Join(t.TempDir(), "backups")
+	mustMkdirAll(t, filepath.Join(backupDir, "db", "daily", "2026-12-28T033000+0000"))
+	raw := []byte(`{
+		"snapshot":"2026-12-28T033000+0000",
+		"started_at":"2026-12-28T03:30:00Z",
+		"local_ok":false,
+		"error":"ssh backup@mybox.lan:backups/hub failed on /home/tester/backups/status.json"
+	}`)
+	cfg := Config{
+		Mode:            ModeBuiltin,
+		StatusFile:      filepath.Join(backupDir, "status.json"),
+		LogFile:         filepath.Join(backupDir, "backup.log"),
+		StaleAfterHours: 36,
+		AlertOnDegraded: true,
+		Builtin:         BuiltinConfig{BackupDir: backupDir, Remote: remote},
+	}
+	svc := newToolTestService(now, func(string, int64) ([]byte, error) { return raw, nil })
+	svc.config.Store(&cfg)
+
+	statusText := svc.toolStatusText(cfg, statusToolArgs{IncludeProblems: true})
+	for _, keep := range []string{
+		"Persona Hub backup check",
+		"Database backup:",
+		"File snapshots:",
+		"Problems:",
+		"Guidance:",
+	} {
+		if !strings.Contains(statusText, keep) {
+			t.Errorf("status output lost fixed copy %q:\n%s", keep, statusText)
+		}
+	}
+	for _, leak := range []string{"backup@mybox.lan", "mybox.lan", "backups/hub", "/home/tester", backupDir} {
+		if strings.Contains(statusText, leak) {
+			t.Errorf("status output leaked %q:\n%s", leak, statusText)
+		}
+	}
+
+	snapText := svc.toolSnapshotsText(cfg, 10)
+	if !strings.Contains(snapText, "Recent Hub backup snapshots") {
+		t.Errorf("snapshots output lost fixed title:\n%s", snapText)
+	}
+	if strings.Contains(snapText, backupDir) || strings.Contains(snapText, "backup@mybox.lan") {
+		t.Errorf("snapshots output leaked config target:\n%s", snapText)
+	}
+
+	view, err := svc.renderUI(context.Background(), &ext.UIRequest{UIParams: wire.UIParams{
+		Contribution: PageID, Locale: "en", UIVersion: 1,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	viewJSON, _ := json.Marshal(view)
+	for _, keep := range []string{"Hub Backup", "Recent backup snapshots", "Local backup"} {
+		if !strings.Contains(string(viewJSON), keep) {
+			t.Errorf("view lost fixed copy %q", keep)
+		}
+	}
+	for _, leak := range []string{"backup@mybox.lan", "mybox.lan", "backups/hub", backupDir} {
+		if strings.Contains(string(viewJSON), leak) {
+			t.Errorf("view leaked %q", leak)
+		}
+	}
+
+	// Counts labels stay intact even when the configured remote user/dir matches label words.
+	countsRemote, err := ParseRemoteTarget("daily@mybox.lan", "weekly")
+	if err != nil {
+		t.Fatal(err)
+	}
+	countsRaw := []byte(`{
+		"snapshot":"2026-12-28T033000+0000",
+		"started_at":"2026-12-28T03:30:00Z",
+		"local_ok":true,
+		"remote_ok":true,
+		"local_counts":{"db_daily":2,"db_weekly":1,"files_daily":2,"total_disk":"ssh daily@mybox.lan:weekly/hub"},
+		"remote":{"duration_sec":1.5,"remote_db_daily":2,"remote_db_weekly":1,"remote_files_daily":2,"remote_total_du":"ssh daily@mybox.lan:weekly/hub"}
+	}`)
+	countsCfg := cfg
+	countsCfg.Builtin.Remote = countsRemote
+	countsSvc := newToolTestService(now, func(string, int64) ([]byte, error) { return countsRaw, nil })
+	countsSvc.config.Store(&countsCfg)
+	countsText := countsSvc.toolStatusText(countsCfg, statusToolArgs{IncludeProblems: true})
+	for _, keep := range []string{"DB daily 2", "weekly 1", "files 2"} {
+		if !strings.Contains(countsText, keep) {
+			t.Errorf("counts output lost fixed label %q:\n%s", keep, countsText)
+		}
+	}
+	for _, leak := range []string{"daily@mybox.lan", "mybox.lan", "weekly/hub"} {
+		if strings.Contains(countsText, leak) {
+			t.Errorf("counts output leaked %q:\n%s", leak, countsText)
+		}
+	}
+}

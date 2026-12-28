@@ -1,6 +1,13 @@
 # Hub Backup
 
-Persona extension that runs scheduled and on-demand Persona Hub backups directly inside the extension (`execution_mode: "builtin"`), exposes live progress, snapshot status, and redacted logs in Persona Web and Apps, and delivers deduplicated Inbox alerts on failure, off-site degradation, or staleness. It also supports `execution_mode: "external"` to monitor `scripts/operations/persona_backup.py` or standalone `systemd` backup setups.
+Persona extension that runs scheduled and on-demand Persona Hub backups directly inside the extension (`execution_mode: "builtin"`), exposes live progress, snapshot status, recent backup snapshots, and redacted logs in Persona Web and Apps, and delivers deduplicated Inbox alerts on failure, off-site degradation, or staleness. It also supports `execution_mode: "external"` to monitor `scripts/operations/persona_backup.py` or standalone `systemd` backup setups.
+
+It also provides read-only assistant tools through the `hubbackup` connector and a matching skill (`skills/hub-backup/SKILL.md`), so the owner can ask in chat whether Hub backups are healthy, when the last success happened, whether off-site sync failed, or which local snapshots exist:
+
+- `hubbackup_status` (optional `include_problems` boolean, default `true`): reports execution mode, overall health (`healthy`, `stale`, `degraded`, `failed`, `unconfigured`), last run and last success in UTC with relative age, stale-threshold margin, database backup status, file snapshot status, off-site sync configuration and latest result, and redacted problems with remediation hints. Host paths, SSH hosts, usernames, ports, DSNs, and tokens are never returned.
+- `hubbackup_snapshots` (optional `limit` integer 1-50, default `10`): lists real local snapshot directories newest first with sanitized basename ids, kind, creation time, bounded size, and latest/verified markers. Symlinks and non-directory entries are rejected, the scan is capped at 500 entries, and host paths are never returned.
+
+The extension detail page renders a bounded read-only "Recent backup snapshots" section (at most 10 entries) alongside the existing status, storage, database, job, action, and redacted log sections. The page stays within the 300-component view limit, passes `wire.CheckView`, and works for older UI versions including `UIVersion == 1`.
 
 ## Execution modes
 
@@ -45,4 +52,5 @@ Running built-in backups (reading `<persona_home>/hub.json`, running `pg_dump`/`
 go -C extensions/hub-backup test -race -count=1 ./...
 bash scripts/extensions/package.sh hub-backup
 python3 -I scripts/extensions/check-program-version.py hub-backup
+python3 -I scripts/extensions/test-manifest.py
 ```

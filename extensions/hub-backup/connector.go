@@ -19,6 +19,8 @@ const (
 func (s *service) connectorHandler() ext.Handler {
 	return ext.Methods{
 		"status":        ext.Method(s.connStatus),
+		"tools.list":    ext.Method(s.connToolsList),
+		"tools.call":    ext.Method(s.connToolsCall),
 		"inbox.collect": ext.Method(s.connInboxCollect),
 		"inbox.settle":  ext.Method(s.connInboxSettle),
 	}.For(ConnectorID)
