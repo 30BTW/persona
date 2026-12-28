@@ -67,7 +67,7 @@ func TestSetupRoutesThroughHub(t *testing.T) {
 	answer := addTestDeviceToken(t, tokens, "device-answer", "", roleAnswer)
 	store := &platformtest.MemStore{}
 	extensionToken := fakeExtOf(h).issue("setup-test", "Setup Test", extension.HubScopes)
-	connectAssistant(t, h, store)
+	connectAssistant(t, h, setuproutestest.RevisionStore{MemStore: store})
 	srv := httptest.NewServer(h.routes())
 	t.Cleanup(srv.Close)
 	setuproutestest.CheckRoutes(t, setuproutestest.Fixture{

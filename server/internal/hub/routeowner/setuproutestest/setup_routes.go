@@ -5,6 +5,7 @@ package setuproutestest
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -18,6 +19,15 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
+
+// RevisionStore gives the Hub's test assistant the same checked-edit methods
+// as the manager database, using the memory store's atomic multi-row reader.
+type RevisionStore struct{ *platformtest.MemStore }
+
+func (s RevisionStore) SettingWithRevision(ctx context.Context, key string, out any) (int64, bool, error) {
+	revisions, err := s.SettingsWithRevisions(ctx, map[string]any{key: out})
+	return revisions[key], revisions[key] != 0, err
+}
 
 // Fixture is one real Hub HTTP server and its connected assistant's store and credentials.
 type Fixture struct {
@@ -74,6 +84,8 @@ func CheckRoutes(t *testing.T, fixture Fixture) {
 	}
 	full := fixture.FullOne
 	presetBody := `{"preset":"daily"}`
+	const conditionalPath = "/api/v1/assistant/onboard-presets/conditional-apply"
+	const conditionalBody = `{"changes":[{"key":"assistant.readonly_mode","before":{"kind":"unset"},"after":{"kind":"text","text":"prompt"}}]}`
 	prefBody := `{"preferences":[{"key":"device.theme","policy":"follow-account","account_value":"dark","device_value":"light","default_value":"system"}]}`
 	startBody := `{"device_id":"device-full-one","receipt_id":"start-one"}`
 	completeBody := `{"device_id":"device-full-one","receipt_id":"complete-computer","step_id":"computer"}`
@@ -84,6 +96,8 @@ func CheckRoutes(t *testing.T, fixture Fixture) {
 			{http.MethodGet, "/api/v1/assistant/onboard-presets", ""},
 			{http.MethodPost, "/api/v1/assistant/onboard-presets/preview", presetBody},
 			{http.MethodPost, "/api/v1/assistant/onboard-presets/apply", presetBody},
+			{http.MethodGet, conditionalPath, ""},
+			{http.MethodPost, conditionalPath, conditionalBody},
 		} {
 			if got := call(route.method, route.path, full, route.body); got.status != http.StatusServiceUnavailable {
 				t.Errorf("%s %s = %d %s, want 503", route.method, route.path, got.status, got.body)
@@ -142,6 +156,38 @@ func CheckRoutes(t *testing.T, fixture Fixture) {
 		}
 		if string(profile["task_workspace_preference"]) != `"prefer-existing"` || string(profile["auto_supervision_mode"]) != `"outcomes"` {
 			t.Fatalf("preset did not update the live profile: %v", profile)
+		}
+	})
+
+	t.Run("conditional presets", func(t *testing.T) {
+		before := store.Puts()
+		probe := call(http.MethodGet, conditionalPath, full, "")
+		if probe.status != http.StatusOK || string(bytes.TrimSpace(probe.body)) != `{"version":2}` || store.Puts() != before {
+			t.Fatalf("conditional probe = %d %s; writes = %d", probe.status, probe.body, store.Puts()-before)
+		}
+		apply := call(http.MethodPost, conditionalPath, full, conditionalBody)
+		var reply struct {
+			Applied bool            `json:"applied"`
+			Undo    json.RawMessage `json:"undo"`
+		}
+		if apply.status != http.StatusOK || json.Unmarshal(apply.body, &reply) != nil || !reply.Applied || store.Puts() != before+1 {
+			t.Fatalf("conditional apply = %d %s; writes = %d", apply.status, apply.body, store.Puts()-before)
+		}
+		undo := call(http.MethodPost, conditionalPath, fixture.FullTwo, string(reply.Undo))
+		var profile map[string]json.RawMessage
+		if undo.status != http.StatusOK || store.Puts() != before+2 {
+			t.Fatalf("conditional undo = %d %s; writes = %d", undo.status, undo.body, store.Puts()-before)
+		}
+		if _, err := store.Setting(t.Context(), settings.ProfileKey, &profile); err != nil || profile["readonly_mode"] != nil {
+			t.Fatalf("conditional undo left readonly_mode = %s; error = %v", profile["readonly_mode"], err)
+		}
+		stale := call(http.MethodPost, conditionalPath, full, string(reply.Undo))
+		var conflict struct {
+			Code      string                                `json:"code"`
+			Conflicts []assistantwire.OnboardPresetConflict `json:"conflicts"`
+		}
+		if stale.status != http.StatusConflict || json.Unmarshal(stale.body, &conflict) != nil || conflict.Code != "settings_conflict" || len(conflict.Conflicts) != 1 || store.Puts() != before+2 {
+			t.Fatalf("stale conditional undo = %d %s; writes = %d", stale.status, stale.body, store.Puts()-before)
 		}
 	})
 
@@ -296,6 +342,8 @@ func CheckRoutes(t *testing.T, fixture Fixture) {
 			{http.MethodGet, "/api/v1/assistant/onboard-presets", ""},
 			{http.MethodPost, "/api/v1/assistant/onboard-presets/preview", presetBody},
 			{http.MethodPost, "/api/v1/assistant/onboard-presets/apply", presetBody},
+			{http.MethodGet, conditionalPath, ""},
+			{http.MethodPost, conditionalPath, conditionalBody},
 			{http.MethodPost, "/api/v1/assistant/settings/pref-scope/resolve", prefBody},
 			{http.MethodPost, "/api/v1/assistant/settings/pref-scope/drift", prefBody},
 			{http.MethodGet, "/api/v1/assistant/capability-matrix", ""},
@@ -315,6 +363,17 @@ func CheckRoutes(t *testing.T, fixture Fixture) {
 		}
 		if got := call(http.MethodPost, "/api/v1/assistant/onboard-presets/apply", fixture.Master, presetBody); got.status != http.StatusForbidden {
 			t.Errorf("hub token preset apply = %d %s, want a paired device refusal", got.status, got.body)
+		}
+		before := store.Puts()
+		for _, credential := range []string{fixture.Master, fixture.Answer} {
+			for _, method := range []string{http.MethodGet, http.MethodPost} {
+				if got := call(method, conditionalPath, credential, conditionalBody); got.status != http.StatusForbidden {
+					t.Errorf("limited credential %s conditional apply = %d %s, want 403", method, got.status, got.body)
+				}
+			}
+		}
+		if store.Puts() != before {
+			t.Fatal("a limited credential wrote settings")
 		}
 		if got := call(http.MethodGet, "/api/v1/assistant/onboarding", "", ""); got.status != http.StatusUnauthorized {
 			t.Errorf("anonymous onboarding = %d %s, want 401", got.status, got.body)

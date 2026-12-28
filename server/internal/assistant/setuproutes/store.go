@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -21,6 +22,7 @@ type settingStore struct {
 }
 
 var _ onboardpreset.Store = (*settingStore)(nil)
+var _ onboardpreset.ConditionalStore = (*settingStore)(nil)
 var _ onboarding.Store = (*settingStore)(nil)
 
 func (s *settingStore) Setting(ctx context.Context, key string, out any) (bool, error) {
@@ -64,8 +66,11 @@ func (s *settingStore) Get(ctx context.Context, key string) (assistantwire.Onboa
 	if err != nil || !found {
 		return assistantwire.OnboardPresetValue{}, false, err
 	}
-	raw, found := profile[field]
-	if !found || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+	return decodePresetField(key, profile[field])
+}
+
+func decodePresetField(key string, raw json.RawMessage) (assistantwire.OnboardPresetValue, bool, error) {
+	if raw == nil || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 		return assistantwire.OnboardPresetValue{}, false, nil
 	}
 	switch assistantwire.OnboardPresetKey(key) {
@@ -115,6 +120,88 @@ func (s *settingStore) Put(ctx context.Context, changes []assistantwire.OnboardP
 		}
 		profile[field] = raw
 	}
+	return s.writePresetProfile(ctx, edit, profile)
+}
+
+func (s *settingStore) CheckConditional(ctx context.Context) error {
+	store, ok := s.host.Store().(settings.RevisionStore)
+	if !ok {
+		return onboardpreset.ErrUnavailable
+	}
+	var enabled bool
+	if _, found, err := store.SettingWithRevision(ctx, assistantwire.OnboardPresetsFeatureKey, &enabled); err != nil || !found || !enabled {
+		return onboardpreset.ErrUnavailable
+	}
+	return nil
+}
+
+func (s *settingStore) EditConditional(ctx context.Context, keys []assistantwire.OnboardPresetKey,
+	decide func(map[assistantwire.OnboardPresetKey]assistantwire.OnboardPresetValue) []assistantwire.OnboardPresetSetting) (bool, error) {
+	store := s.host.Store()
+	if !settings.Conditional(store) {
+		return false, onboardpreset.ErrUnavailable
+	}
+	profile := make(map[string]json.RawMessage)
+	edit, _, err := settings.ReadForEdit(ctx, store, &profile)
+	if err != nil {
+		return false, err
+	}
+	var enabled bool
+	if err := edit.ReadGuarded(ctx, assistantwire.OnboardPresetsFeatureKey, &enabled); err != nil || !enabled {
+		return false, onboardpreset.ErrUnavailable
+	}
+	current := make(map[assistantwire.OnboardPresetKey]assistantwire.OnboardPresetValue, len(keys))
+	for _, key := range keys {
+		field, ok := presetProfileField(string(key))
+		if !ok {
+			return false, fmt.Errorf("unknown onboard preset key %q", key)
+		}
+		value, found, err := decodePresetField(string(key), profile[field])
+		if err != nil {
+			return false, err
+		}
+		if !found {
+			value = assistantwire.OnboardPresetUnset()
+		}
+		current[key] = value
+	}
+	writes := decide(current)
+	if len(writes) == 0 {
+		// A no-op or conflict still depends on the profile and switch read
+		// above. Check both without replacing either row or bumping revisions.
+		err = edit.CheckGuards(ctx)
+	} else {
+		if profile == nil {
+			profile = make(map[string]json.RawMessage)
+		}
+		for _, change := range writes {
+			field, ok := presetProfileField(string(change.Key))
+			if !ok {
+				return false, fmt.Errorf("unknown onboard preset key %q", change.Key)
+			}
+			if change.Value == assistantwire.OnboardPresetUnset() {
+				delete(profile, field)
+				continue
+			}
+			var value any = change.Value.Text
+			if change.Value.Kind == assistantwire.OnboardPresetValueBoolean {
+				value = change.Value.Boolean
+			}
+			raw, err := json.Marshal(value)
+			if err != nil {
+				return false, err
+			}
+			profile[field] = raw
+		}
+		err = s.writePresetProfile(ctx, edit, profile)
+	}
+	if errors.Is(err, settings.ErrProfileConflict) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func (s *settingStore) writePresetProfile(ctx context.Context, edit settings.ProfileEdit, profile map[string]json.RawMessage) error {
 	raw, err := json.Marshal(profile)
 	if err != nil {
 		return err
