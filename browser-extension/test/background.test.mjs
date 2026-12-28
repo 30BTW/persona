@@ -136,3 +136,120 @@ test("only catalog menus and commands dispatch, even when every tool is enabled"
   await w.message(shortcuts.toggle.message);
   assert.equal(data["persona.showSelectionButton"], true, "one gesture toggles only once");
 });
+
+test("concurrent disableOnSite calls serialize read-modify-write and preserve all rules", async (t) => {
+  const data = { "persona.contextMenusEnabled": true };
+  const w = await worker(t, data);
+  const pendingGets = [];
+  w.storage.local.get = () => new Promise((resolve) => {
+    const snapshot = { ...data };
+    pendingGets.push(() => resolve(snapshot));
+  });
+
+  const first = new Promise((resolve) =>
+    w.runtime.onMessage.fire({ type: "persona.disableOnSite", url: "https://alpha.example/page" }, {}, resolve));
+  const second = new Promise((resolve) =>
+    w.runtime.onMessage.fire({ type: "persona.disableOnSite", url: "https://beta.example/page" }, {}, resolve));
+
+  // Let microtasks run; when serialized, only the first get() is in flight before first set() finishes.
+  await new Promise((r) => setImmediate(r));
+  assert.equal(pendingGets.length, 1, "second disableOnSite must wait for first read-modify-write to finish");
+  while (pendingGets.length) {
+    pendingGets.shift()();
+    await new Promise((r) => setImmediate(r));
+  }
+
+  const [r1, r2] = await Promise.all([first, second]);
+  assert.equal(r1.ok, true);
+  assert.equal(r2.ok, true);
+  const rules = data["persona.urlRulesList"].split("\n").filter(Boolean);
+  assert.deepEqual(rules, ["alpha.example", "beta.example"]);
+});
+
+test("captureDocument invalidates screenshot if tab is detached or replaced mid-capture", async (t) => {
+  const makeBus = () => {
+    const list = new Set();
+    return {
+      addListener(fn) { list.add(fn); },
+      removeListener(fn) { list.delete(fn); },
+      fire(...args) { for (const fn of [...list]) fn(...args); },
+      size() { return list.size; },
+    };
+  };
+  for (const eventName of ["onDetached", "onReplaced"]) {
+    await t.test(eventName, async (st) => {
+      const data = {};
+      const w = await worker(st, data);
+      const buses = {
+        onActivated: makeBus(),
+        onUpdated: makeBus(),
+        onRemoved: makeBus(),
+        onDetached: makeBus(),
+        onReplaced: makeBus(),
+      };
+      let captureResolve;
+      Object.assign(w.tabs, buses, {
+        async query() { return [{ id: 7, url: "https://doc.example/a" }]; },
+        async sendMessage() { return { ok: true }; },
+        captureVisibleTab() {
+          return new Promise((resolve) => { captureResolve = resolve; });
+        },
+      });
+      const sender = { tab: { id: 7, windowId: 2 }, frameId: 0, documentId: "doc-1", url: "https://doc.example/a" };
+      const resultPromise = new Promise((resolve) =>
+        w.runtime.onMessage.fire({ type: "persona.captureScreenshot" }, sender, resolve));
+
+      // Wait until captureVisibleTab is in flight.
+      for (let i = 0; i < 10 && !captureResolve; i++) await new Promise((r) => setImmediate(r));
+      assert.ok(captureResolve, "captureVisibleTab should be active");
+      if (eventName === "onDetached") buses.onDetached.fire(7, { oldWindowId: 2 });
+      else buses.onReplaced.fire(99, 7);
+      captureResolve("data:image/png;base64,AAA");
+      const res = await resultPromise;
+      assert.equal(res.ok, false, `${eventName} during captureVisibleTab must invalidate screenshot`);
+      assert.equal(buses.onDetached.size(), 0, "onDetached listener must be removed");
+      assert.equal(buses.onReplaced.size(), 0, "onReplaced listener must be removed");
+    });
+  }
+});
+
+test("seeded concurrent disableOnSite interleavings preserve every succeeded rule and recover from write errors", async (t) => {
+  function nextRand(state) {
+    state.v ^= state.v << 13;
+    state.v ^= state.v >>> 17;
+    state.v ^= state.v << 5;
+    return (state.v >>> 0);
+  }
+  const data = {};
+  const w = await worker(t, data);
+
+  for (let seed = 1; seed <= 60; seed++) {
+    const rng = { v: seed };
+    delete data["persona.urlRulesList"];
+    delete data["persona.urlRulesMode"];
+    let failOnSet = nextRand(rng) % 4 === 0 ? (nextRand(rng) % 4) + 1 : -1;
+    let setCalls = 0;
+
+    w.storage.local.get = async () => {
+      const snap = { ...data };
+      const ticks = nextRand(rng) % 3;
+      for (let i = 0; i < ticks; i++) await Promise.resolve();
+      return snap;
+    };
+    w.storage.local.set = async (patch) => {
+      setCalls++;
+      const ticks = nextRand(rng) % 3;
+      for (let i = 0; i < ticks; i++) await Promise.resolve();
+      if (setCalls === failOnSet) throw new Error("transient storage failure");
+      Object.assign(data, patch);
+    };
+
+    const hosts = Array.from({ length: 4 }, (_, i) => `site-${seed}-${i}.example`);
+    const results = await Promise.all(hosts.map((host) => new Promise((resolve) =>
+      w.runtime.onMessage.fire({ type: "persona.disableOnSite", url: `https://${host}/path` }, {}, resolve))));
+
+    const expected = hosts.filter((_, i) => results[i].ok);
+    const actual = (data["persona.urlRulesList"] || "").split("\n").filter(Boolean);
+    assert.deepEqual(actual, expected, `seed ${seed}: every succeeded disableOnSite rule must persist`);
+  }
+});

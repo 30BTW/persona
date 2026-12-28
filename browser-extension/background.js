@@ -33,13 +33,13 @@ async function registerContextMenu() {
       id: CONTEXT_MENU_ID,
       title: msg(contextMenu.comment.title),
       contexts: contextMenu.comment.contexts,
-    });
+    }, () => { void chrome.runtime.lastError; });
     // One-click "disable on this site"; available both on page and selection contexts.
     chrome.contextMenus.create({
       id: DISABLE_SITE_MENU_ID,
       title: msg(contextMenu.disableSite.title),
       contexts: contextMenu.disableSite.contexts,
-    });
+    }, () => { void chrome.runtime.lastError; });
   });
 }
 
@@ -49,15 +49,20 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (area === "local" && changes[STORAGE_KEYS.contextMenusEnabled]) return registerContextMenu();
 });
 
-async function disableOnSite(pageUrl) {
+let urlRulesWrite = Promise.resolve();
+function disableOnSite(pageUrl) {
   const hostRule = hostRuleForUrl(pageUrl);
-  if (!hostRule) return { ok: false, reason: "unsupported_url" };
-  const state = await readState();
-  // "Disable on this site" always lands in blacklist semantics: if the user was in
-  // whitelist mode, switch to blacklist and preserve their existing text as rules.
-  const nextText = appendRule(state.urlRules, hostRule);
-  await saveUrlRules({ mode: "blacklist", rulesText: nextText });
-  return { ok: true, rule: hostRule, mode: "blacklist", rulesText: nextText };
+  if (!hostRule) return Promise.resolve({ ok: false, reason: "unsupported_url" });
+  const run = urlRulesWrite.catch(() => {}).then(async () => {
+    const state = await readState();
+    // "Disable on this site" always lands in blacklist semantics: if the user was in
+    // whitelist mode, switch to blacklist and preserve their existing text as rules.
+    const nextText = appendRule(state.urlRules, hostRule);
+    await saveUrlRules({ mode: "blacklist", rulesText: nextText });
+    return { ok: true, rule: hostRule, mode: "blacklist", rulesText: nextText };
+  });
+  urlRulesWrite = run.catch(() => {});
+  return run;
 }
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
@@ -180,9 +185,13 @@ async function captureDocument(sender) {
   const activated = (event) => { if (event.windowId === windowId) invalidated = true; };
   const updated = (tabId, changes) => { if (tabId === id && (changes.url || changes.status === "loading")) invalidated = true; };
   const removed = (tabId) => { if (tabId === id) invalidated = true; };
+  const detached = (tabId, info) => { if (tabId === id || info?.oldWindowId === windowId) invalidated = true; };
+  const replaced = (addedTabId, removedTabId) => { if (addedTabId === id || removedTabId === id) invalidated = true; };
   chrome.tabs.onActivated.addListener(activated);
   chrome.tabs.onUpdated.addListener(updated);
   chrome.tabs.onRemoved.addListener(removed);
+  chrome.tabs.onDetached?.addListener(detached);
+  chrome.tabs.onReplaced?.addListener(replaced);
   const current = async () => {
     try {
       const [active] = await chrome.tabs.query({ active: true, windowId });
@@ -199,6 +208,8 @@ async function captureDocument(sender) {
     chrome.tabs.onActivated.removeListener(activated);
     chrome.tabs.onUpdated.removeListener(updated);
     chrome.tabs.onRemoved.removeListener(removed);
+    chrome.tabs.onDetached?.removeListener(detached);
+    chrome.tabs.onReplaced?.removeListener(replaced);
   }
 }
 
