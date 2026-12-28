@@ -1,10 +1,12 @@
 // Command rsshub is a Persona extension (docs/extensions/rsshub.md) for RSSHub (https://docs.rsshub.app) routes and
 // any RSS, Atom or JSON feed:
 //
-//   - ui (nav_page "feeds"): the subscriptions grouped by tag, their unread entries and text, a refresh and mark-read
-//     on each, and a preview of any route before subscribing; the nav entry's badge is the unread count.
+//   - ui (nav_page "feeds"): the subscriptions grouped by tag, their unread entries and text, saved entries kept
+//     across refreshes, a search box over titles, summaries, text, authors and tags, the 全部 / 未读 / 已收藏 filter,
+//     mark-all-read on one feed or every feed, a refresh on each, and a preview of any route before subscribing;
+//     the nav entry's badge is the unread count.
 //   - connectors (id rsshub): the read tools rsshub_feeds, rsshub_entries and rsshub_preview, and the writes
-//     rsshub_subscribe, rsshub_unsubscribe (both confirmed on the phone every time) and rsshub_mark_read.
+//     rsshub_subscribe, rsshub_unsubscribe (both confirmed on the phone every time), rsshub_mark_read and rsshub_save.
 //
 // The hub's machine reads the instance named in the settings (the public https://rsshub.app by default, or a
 // self-hosted one with its access key) and refreshes every subscription in the background with conditional requests.
@@ -373,6 +375,15 @@ func (a *app) markRead(feedID string, ids []string, all, read bool) (int, error)
 	n, err := a.feeds().markRead(feedID, ids, all, read)
 	if err == nil && n > 0 {
 		a.badge()
+		a.invalidate()
+	}
+	return n, err
+}
+
+// setSaved saves or unsaves entries; a change redraws the page (the badge counts unread, which saving leaves alone).
+func (a *app) setSaved(ids []string, saved bool) (int, error) {
+	n, err := a.feeds().setSaved(ids, saved)
+	if err == nil && n > 0 {
 		a.invalidate()
 	}
 	return n, err

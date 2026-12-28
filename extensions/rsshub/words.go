@@ -1,7 +1,10 @@
 package main
 
 import (
+	"fmt"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // The page's words for people who have never heard of RSS or RSSHub: what this is, the two kinds of address one can
@@ -18,6 +21,9 @@ const (
 	// through it: the service is first asked when a source is previewed or read, or on the page's test button.
 	serviceIdleNote = "加订阅时才会去连它，现在什么都不用做"
 
+	// searchQueryMost is how many characters a search word may have.
+	searchQueryMost = 120
+
 	introText = "把常看的网站放在一处看更新：订阅之后，这里会定时去看它们有没有新文章，有就列在这里。" +
 		"比如订阅一个博客、一个新闻网站，或者某位 B 站 UP 主的新视频。"
 	addressHelp = "可以填两种地址：\n" +
@@ -27,6 +33,49 @@ const (
 		"比如 " + exampleUPRoute + " 是一位 B 站 UP 主的新视频，" + exampleRoute + " 是 " + exampleRouteTitle + "。"
 	detailPrefix = "详细信息："
 )
+
+// stripSearchControls drops invalid UTF-8 and turns control and bidirectional-override characters into spaces, so a
+// pasted search word cannot carry invisible direction changes or broken bytes into the page, the store or a tool.
+func stripSearchControls(raw string) string {
+	raw = strings.ToValidUTF8(raw, "")
+	var b strings.Builder
+	b.Grow(len(raw))
+	for _, r := range raw {
+		switch {
+		case r == '\u061C', r == '\u200E', r == '\u200F',
+			r >= '\u202A' && r <= '\u202E',
+			r >= '\u2066' && r <= '\u2069':
+			b.WriteByte(' ')
+		case r == '\uFFFD':
+			// what a broken byte became on the way in
+			continue
+		case unicode.Is(unicode.Cf, r):
+			// zero-width spaces, joiners, soft hyphens and byte-order marks: invisible in the box, so drop them
+			continue
+		case unicode.IsControl(r):
+			b.WriteByte(' ')
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// cleanQuery cleans a search word the user typed: empty or all blank means no search, and a word longer than
+// searchQueryMost characters is refused with what to do about it.
+func cleanQuery(raw string) (string, error) {
+	s := oneLine(stripSearchControls(raw))
+	if utf8.RuneCountInString(s) > searchQueryMost {
+		return "", fmt.Errorf("搜索词最多 %d 个字，请缩短一些", searchQueryMost)
+	}
+	return s, nil
+}
+
+// sanitizeQuery is cleanQuery for a state or tool argument: whatever cannot be searched is dropped or cut to the
+// limit, never refused.
+func sanitizeQuery(raw string) string {
+	return clip(oneLine(stripSearchControls(raw)), searchQueryMost)
+}
 
 // problem is a failure in words: what happened and what to do about it, with the raw message for whoever asks.
 type problem struct {

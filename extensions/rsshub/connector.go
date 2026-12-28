@@ -13,7 +13,8 @@ import (
 
 // The connector: its status, the assistant's read tools, and the writes. Writes run only from actions.do, which the
 // hub calls after its gate: rsshub_subscribe and rsshub_unsubscribe are confirmed on the phone every time
-// (confirm_always in the manifest); rsshub_mark_read asks by default and can be allowed by a rule.
+// (confirm_always in the manifest); rsshub_mark_read and rsshub_save ask by default and can be allowed by a rule,
+// and rsshub_save changes only the local saved state.
 
 const (
 	toolFeeds       = connectorID + "_feeds"
@@ -22,6 +23,7 @@ const (
 	actSubscribe    = connectorID + "_subscribe"
 	actUnsubscribe  = connectorID + "_unsubscribe"
 	actMarkRead     = connectorID + "_mark_read"
+	actSave         = connectorID + "_save"
 	toolBudget      = 40 * time.Second
 	entriesDefault  = 20
 	toolEntriesMost = 50
@@ -43,12 +45,13 @@ var tools = []tool{
 		InputSchema: map[string]any{"type": "object", "properties": map[string]any{
 			"tag": map[string]any{"type": "string", "description": "只列这个分类的"}}}},
 	{Name: toolEntries,
-		Description: "读用户订阅的 RSSHub / RSS 条目，新的在前：标题、来源、作者、时间、链接、摘要和条目 id。可以只看某个订阅（feed_id）、某个分类（tag）、未读的（unread_only），或者按关键词找（query）；给 entry_id 读一条的正文。读了不会标为已读（用 rsshub_mark_read）。" + untrusted,
+		Description: "读用户订阅的 RSSHub / RSS 条目，新的在前：标题、来源、作者、时间、链接、摘要、是否已收藏和条目 id。可以只看某个订阅（feed_id）、某个分类（tag）、未读的（unread_only）、收藏的（saved_only），或者按关键词找（query）；给 entry_id 读一条的正文。读了不会标为已读（用 rsshub_mark_read），收藏用 rsshub_save。" + untrusted,
 		InputSchema: map[string]any{"type": "object", "properties": map[string]any{
 			"feed_id":     map[string]any{"type": "string", "description": "订阅的 id（rsshub_feeds 给的），不给就是全部"},
 			"tag":         map[string]any{"type": "string", "description": "只看这个分类的订阅"},
 			"unread_only": map[string]any{"type": "boolean", "description": "只看未读的，默认 false"},
-			"query":       map[string]any{"type": "string", "description": "标题、摘要、正文或作者里有这个词（不分大小写）"},
+			"saved_only":  map[string]any{"type": "boolean", "description": "只看收藏的，默认 false"},
+			"query":       map[string]any{"type": "string", "description": "标题、摘要、正文、作者或标签里有这个词（不分大小写）"},
 			"limit":       map[string]any{"type": "integer", "minimum": 1, "maximum": toolEntriesMost, "description": "最多几条，默认 20"},
 			"content":     map[string]any{"type": "boolean", "description": "每条带上正文（会长很多），默认只带摘要"},
 			"entry_id":    map[string]any{"type": "string", "description": "读这一条的完整正文；给了就忽略其他参数"}}}},
@@ -78,12 +81,18 @@ var actions = []tool{
 			"feed_id":   map[string]any{"type": "string", "description": "订阅的 id：标它的全部（和 entry_ids 一起给就只在这个订阅里找）"},
 			"all":       map[string]any{"type": "boolean", "description": "标所有订阅的全部条目"},
 			"read":      map[string]any{"type": "boolean", "description": "默认 true；false 是标回未读"}}}},
+	{Name: actSave,
+		Description: "把条目收藏（或 saved: false 取消收藏）：给 entry_ids 收藏这几条。只改用户本地的收藏，不联网；和 rsshub_mark_read 一样默认会在手机上问你，可以设规则放行。收藏的文章刷新后不会被挤掉。",
+		InputSchema: map[string]any{"type": "object", "required": []string{"entry_ids"}, "properties": map[string]any{
+			"entry_ids": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "条目 id（rsshub_entries 给的），最多 200 个"},
+			"saved":     map[string]any{"type": "boolean", "description": "默认 true 收藏；false 取消收藏"}}}},
 }
 
 type toolArgs struct {
 	Tag        string   `json:"tag"`
 	FeedID     string   `json:"feed_id"`
 	UnreadOnly bool     `json:"unread_only"`
+	SavedOnly  bool     `json:"saved_only"`
 	Query      string   `json:"query"`
 	Limit      int      `json:"limit"`
 	Content    bool     `json:"content"`
@@ -93,6 +102,7 @@ type toolArgs struct {
 	EntryIDs   []string `json:"entry_ids"`
 	All        bool     `json:"all"`
 	Read       *bool    `json:"read"`
+	Saved      *bool    `json:"saved"`
 }
 
 func readArgs(raw json.RawMessage) (toolArgs, error) {
@@ -197,7 +207,7 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 				return "", bad(fmt.Sprintf("没有订阅 %s（id 从 rsshub_feeds 拿）", args.FeedID))
 			}
 		}
-		return a.toolEntries(entryFilter{FeedID: args.FeedID, Tag: args.Tag, UnreadOnly: args.UnreadOnly, Query: args.Query, Limit: limit}, args.Content), nil
+		return a.toolEntries(entryFilter{FeedID: args.FeedID, Tag: args.Tag, UnreadOnly: args.UnreadOnly, SavedOnly: args.SavedOnly, Query: args.Query, Limit: limit}, args.Content), nil
 	case toolPreview:
 		if args.Route == "" {
 			return "", bad("要给 route：RSSHub 路由或订阅源网址")
@@ -269,8 +279,12 @@ func (a *app) toolEntries(fl entryFilter, content bool) string {
 	} else if fl.Tag != "" {
 		what = "分类「" + fl.Tag + "」"
 	}
-	if fl.UnreadOnly {
+	if fl.UnreadOnly && fl.SavedOnly {
+		what += "的未读收藏条目"
+	} else if fl.UnreadOnly {
 		what += "的未读条目"
+	} else if fl.SavedOnly {
+		what += "的已收藏条目"
 	} else {
 		what += "的条目"
 	}
@@ -295,6 +309,11 @@ func writeEntry(b *strings.Builder, n int, e entry, from string, content bool) {
 	state := "未读"
 	if e.Read {
 		state = "已读"
+	}
+	if e.Saved {
+		state += "，已收藏"
+	} else {
+		state += "，未收藏"
 	}
 	fmt.Fprintf(b, "\n%d. %s（id %s，%s）\n   ", n, e.Title, e.ID, state)
 	var meta []string
@@ -337,6 +356,11 @@ func (a *app) toolEntry(id string) (string, error) {
 	} else {
 		b.WriteString(" · 未读")
 	}
+	if e.Saved {
+		b.WriteString(" · 已收藏")
+	} else {
+		b.WriteString(" · 未收藏")
+	}
 	if e.Link != "" {
 		b.WriteString("\n" + e.Link)
 	}
@@ -364,7 +388,7 @@ func previewText(p *preview, limit int, content bool) string {
 		e := entry{ID: "-", Title: pe.Title, Link: pe.Link, Author: pe.Author, Published: pe.Published, Summary: pe.Summary, Content: pe.Content}
 		var sb strings.Builder
 		writeEntry(&sb, i+1, e, "", content)
-		b.WriteString(strings.Replace(sb.String(), "（id -，未读）", "", 1))
+		b.WriteString(strings.Replace(sb.String(), "（id -，未读，未收藏）", "", 1))
 	}
 	b.WriteString("\n（没有订阅；要订阅用 rsshub_subscribe）")
 	return strings.TrimSpace(b.String())
@@ -490,6 +514,53 @@ func (a *app) buildWrite(name string, raw json.RawMessage, requireLiveFeed bool)
 			}
 			return fmt.Sprintf("%d 条标为%s；现在共 %d 条未读", n, word, a.feeds().unread()), nil
 		}}, nil
+	case actSave:
+		saved := args.Saved == nil || *args.Saved
+		summaryWord := "收藏"
+		if !saved {
+			summaryWord = "取消收藏"
+		}
+		if len(args.EntryIDs) > 200 {
+			return write{}, bad("entry_ids 一次最多 200 个")
+		}
+		var ids []string
+		seen := make(map[string]bool, len(args.EntryIDs))
+		for _, id := range args.EntryIDs {
+			id = strings.TrimSpace(id)
+			if id == "" {
+				return write{}, bad("entry_ids 里有空的 id")
+			}
+			if !seen[id] {
+				seen[id] = true
+				ids = append(ids, id)
+			}
+		}
+		if len(ids) == 0 {
+			return write{}, bad("要给 entry_ids（rsshub_entries 给的），最多 200 个")
+		}
+		if requireLiveFeed {
+			for _, id := range ids {
+				if _, _, ok := a.feeds().entryByID(id); !ok {
+					return write{}, bad(fmt.Sprintf("没有条目 %s（id 从 rsshub_entries 拿）", id))
+				}
+			}
+		}
+		params := canonicalParams(struct {
+			Action   string   `json:"action"`
+			EntryIDs []string `json:"entry_ids"`
+			Saved    bool     `json:"saved"`
+		}{name, ids, saved})
+		return write{name: name, params: params, summary: fmt.Sprintf("%s %d 条条目", summaryWord, len(ids)),
+			run: func(context.Context) (string, error) {
+				n, err := a.setSaved(ids, saved)
+				if err != nil {
+					return "", bad(err.Error())
+				}
+				if saved {
+					return fmt.Sprintf("%d 条标为已收藏；现在共 %d 条收藏", n, a.feeds().saved()), nil
+				}
+				return fmt.Sprintf("%d 条取消收藏；现在共 %d 条收藏", n, a.feeds().saved()), nil
+			}}, nil
 	}
 	return write{}, ext.UnknownMethod("connector.action " + name)
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"strconv"
@@ -31,13 +32,55 @@ type pageState struct {
 	Feed    string `json:"f,omitempty"`
 	Entry   string `json:"e,omitempty"`
 	Preview string `json:"p,omitempty"`
-	Unread  bool   `json:"u,omitempty"`
+	Unread  bool   `json:"u,omitempty"` // the old only-unread flag, kept so a state saved by an older build still opens as 未读
+	Filter  string `json:"k,omitempty"` // "", "unread" or "saved"
+	Query   string `json:"q,omitempty"`
+}
+
+const (
+	filterUnread = "unread"
+	filterSaved  = "saved"
+)
+
+func (st *pageState) setFilter(v string) {
+	switch v {
+	case filterUnread, filterSaved:
+		st.Filter = v
+	default:
+		st.Filter = ""
+	}
+	st.Unread = st.Filter == filterUnread
+}
+
+func (st pageState) unreadOnly() bool { return st.Filter == filterUnread }
+func (st pageState) savedOnly() bool  { return st.Filter == filterSaved }
+
+// normalize keeps Filter and the old Unread flag in step and cleans a query that came back from a client, so a
+// tampered or older state always draws the same bounded page.
+func (st *pageState) normalize() {
+	// Bound every piece of state a client sends back, so a tampered or oversized one can never push the encoded
+	// state over the view limit.
+	st.Feed = clip(st.Feed, 64)
+	st.Entry = clip(st.Entry, 64)
+	st.Preview = clip(st.Preview, routeMost)
+	// An older build wrote only u; it means 未读. A new state carries both k and u, and k wins.
+	switch st.Filter {
+	case filterUnread, filterSaved:
+		st.Unread = st.Filter == filterUnread
+	default:
+		if st.Unread {
+			st.Filter = filterUnread
+		} else {
+			st.Filter = ""
+		}
+	}
+	st.Query = sanitizeQuery(st.Query)
 }
 
 func readState(r *ext.UIRequest) pageState {
 	var st pageState
 	_ = r.DecodeState(&st)
-	st.Preview = clip(st.Preview, routeMost)
+	st.normalize()
 	return st
 }
 
@@ -90,6 +133,25 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 			toast = "标回未读了"
 		}
 		st.Entry = ""
+	case "save", "unsave":
+		saved := kind == "save"
+		if _, _, ok := a.feeds().entryByID(arg); !ok {
+			toast = "没有找到这篇文章"
+			break
+		}
+		n, err := a.setSaved([]string{arg}, saved)
+		switch {
+		case err != nil:
+			toast = saveErrorToast(err)
+		case saved && n > 0:
+			toast = "收藏了"
+		case saved:
+			toast = "已经在收藏里了"
+		case n > 0:
+			toast = "取消收藏了"
+		default:
+			toast = "本来就没收藏"
+		}
 	case "read":
 		n, err := a.markRead(arg, nil, arg == "", true)
 		if err != nil {
@@ -98,10 +160,34 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 			toast = fmt.Sprintf("%d 篇标为已读", n)
 		}
 	case "only_unread":
-		st.Unread = !st.Unread
-		if v, ok := r.Values["filter"]; ok {
-			st.Unread = v == "unread"
+		v, ok := r.Values["filter"]
+		if !ok {
+			// the button of an older app cycles 全部 -> 未读 -> 已收藏 -> 全部
+			switch st.Filter {
+			case "":
+				v = filterUnread
+			case filterUnread:
+				v = filterSaved
+			default:
+				v = ""
+			}
 		}
+		st.setFilter(v)
+	case "search":
+		q, err := cleanQuery(r.Values["q"])
+		if err != nil {
+			toast = err.Error()
+			break
+		}
+		if q == "" && st.Query != "" {
+			toast = "已清除搜索"
+		}
+		st.Query = q
+	case "clear_search":
+		if st.Query != "" {
+			toast = "已清除搜索"
+		}
+		st.Query = ""
 	case "back":
 		switch {
 		case st.Entry != "":
@@ -147,6 +233,15 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 	return &wire.ActionResult{View: a.page(r, st), Toast: toast}, nil
 }
 
+// saveErrorToast says what a failed save means for the person holding the phone: an article that vanished before
+// the save in its own plain words, and anything else (the saved caps, a failed write) as the store worded it.
+func saveErrorToast(err error) string {
+	if errors.Is(err, errEntryNotFound) {
+		return "没有找到这篇文章"
+	}
+	return err.Error()
+}
+
 // freshWords is the toast after a check: how many new entries it found.
 func freshWords(n int) string {
 	if n == 0 {
@@ -177,6 +272,7 @@ const timeFormat = "01-02 15:04"
 
 func (a *app) page(r *ext.UIRequest, st pageState) *wire.View {
 	loc := zone(r.TZ)
+	st.normalize()
 	st0 := a.feeds()
 	feeds := st0.list()
 	v := &wire.View{Title: pageTitle, Sections: []wire.Section{a.overview(r, feeds, loc)}}
@@ -316,7 +412,7 @@ func (a *app) overview(r *ext.UIRequest, feeds []feed, loc *time.Location) wire.
 		sec.Items = append(sec.Items, wire.Component{Type: wire.ComponentButton, Title: "现在检查更新", Action: &wire.Action{ID: "refresh"}})
 	}
 	if unread > 0 {
-		sec.Items = append(sec.Items, wire.Component{Type: wire.ComponentButton, Title: "全部标为已读", Action: &wire.Action{ID: "read", Confirm: "把所有网站的文章都标为已读？"}})
+		sec.Items = append(sec.Items, wire.Component{Type: wire.ComponentButton, Title: "全部标已读", Action: &wire.Action{ID: "read", Confirm: "把所有网站的文章都标为已读？"}})
 	}
 	sec.Items = append(sec.Items, wire.Component{Type: wire.ComponentButton, Title: "试试能不能连上 RSSHub", Action: &wire.Action{ID: "ping"}})
 	sec.Footer = fmt.Sprintf("每 %d 分钟自动检查一次有没有新文章；间隔和 RSSHub 服务地址在这个扩展的设置里改，一般不用改。", every)
@@ -335,11 +431,17 @@ func problemTexts(prefix string, p problem) []wire.Component {
 	return out
 }
 
-// latest is the newest entries of every feed (or the unread ones), or what to do first when there are none.
+// latest is the newest entries of every feed, filtered by 全部 / 未读 / 已收藏 and by a search word, or what to do
+// first when there are none.
 func (a *app) latest(r *ext.UIRequest, st pageState, feeds []feed) wire.Section {
-	list, total := a.feeds().entries(entryFilter{UnreadOnly: st.Unread, Limit: pageEntries})
+	list, total := a.feeds().entries(entryFilter{UnreadOnly: st.unreadOnly(), SavedOnly: st.savedOnly(), Query: st.Query, Limit: pageEntries})
 	title := "最新文章"
-	if st.Unread {
+	switch {
+	case st.Query != "":
+		title = "搜索结果"
+	case st.savedOnly():
+		title = "已收藏文章"
+	case st.unreadOnly():
 		title = "未读文章"
 	}
 	sec := wire.Section{Title: title}
@@ -349,10 +451,16 @@ func (a *app) latest(r *ext.UIRequest, st pageState, feeds []feed) wire.Section 
 			&wire.EmptyButton{Title: "试一个例子：" + exampleRouteTitle, Action: wire.Action{ID: "preview:" + exampleRoute}})...)
 		return sec
 	}
-	sec.Items = append(sec.Items, unreadToggle(r, st))
+	sec.Items = append(sec.Items, filterControl(r, st))
+	sec.Items = append(sec.Items, searchControls(st)...)
 	if len(list) == 0 {
 		text, detail := "订阅的网站暂时还没有文章", fmt.Sprintf("每 %d 分钟会自动检查一次，也可以点上面的「现在检查更新」。", int(a.health().Every/time.Minute))
-		if st.Unread {
+		switch {
+		case st.Query != "":
+			text, detail = "没有找到相关的文章", "换个词试试，或者点「清除」去掉搜索词。"
+		case st.savedOnly():
+			text, detail = "还没有收藏的文章", "在文章里点「收藏」，以后就在这里找。"
+		case st.unreadOnly():
 			text, detail = "没有未读的了", ""
 		}
 		sec.Items = append(sec.Items, emptyState(r, text, detail, nil))
@@ -361,26 +469,52 @@ func (a *app) latest(r *ext.UIRequest, st pageState, feeds []feed) wire.Section 
 	for _, e := range list {
 		sec.Items = append(sec.Items, entryRow(e.entry, e.FeedName, zone(r.TZ)))
 	}
-	if total > len(list) {
-		sec.Footer = fmt.Sprintf("一共 %d 篇，这里是最新的 %d 篇", total, len(list))
+	switch {
+	case total > len(list):
+		if st.Query != "" {
+			sec.Footer = fmt.Sprintf("找到 %d 篇，这里是最新的 %d 篇", total, len(list))
+		} else if st.savedOnly() {
+			sec.Footer = fmt.Sprintf("一共收藏了 %d 篇，这里是最新的 %d 篇", total, len(list))
+		} else {
+			sec.Footer = fmt.Sprintf("一共 %d 篇，这里是最新的 %d 篇", total, len(list))
+		}
+	case st.Query != "":
+		sec.Footer = fmt.Sprintf("找到 %d 篇", total)
 	}
 	return sec
 }
 
-func unreadToggle(r *ext.UIRequest, st pageState) wire.Component {
+// filterControl switches the list between 全部, 未读 and 已收藏; an app before UI version 2 gets one cycling button.
+func filterControl(r *ext.UIRequest, st pageState) wire.Component {
 	value := "all"
-	if st.Unread {
-		value = "unread"
+	if st.Filter != "" {
+		value = st.Filter
 	}
 	if r.UIVersion >= 2 {
 		return wire.Component{Type: wire.ComponentSegmented, Name: "filter", Value: value, Action: &wire.Action{ID: "only_unread"},
-			Choices: []wire.Choice{{Value: "all", Title: "全部"}, {Value: "unread", Title: "只看未读"}}}
+			Choices: []wire.Choice{{Value: "all", Title: "全部"}, {Value: filterUnread, Title: "未读"}, {Value: filterSaved, Title: "已收藏"}}}
 	}
 	title := "只看未读"
-	if st.Unread {
+	switch st.Filter {
+	case filterUnread:
+		title = "只看已收藏"
+	case filterSaved:
 		title = "看全部"
 	}
 	return wire.Component{Type: wire.ComponentButton, Title: title, Action: &wire.Action{ID: "only_unread"}}
+}
+
+// searchControls is the search box with its 搜索 button, and 清除 once there is a word to clear.
+func searchControls(st pageState) []wire.Component {
+	out := []wire.Component{
+		{Type: wire.ComponentField, Name: "q", Label: "搜文章", Kind: wire.FieldKindText, Value: clip(st.Query, wire.StringMost),
+			Placeholder: "输入关键词，比如 开源 或 Go"},
+		{Type: wire.ComponentButton, Title: "搜索", Action: &wire.Action{ID: "search", Submit: true}},
+	}
+	if st.Query != "" {
+		out = append(out, wire.Component{Type: wire.ComponentButton, Title: "清除", Action: &wire.Action{ID: "clear_search"}})
+	}
+	return out
 }
 
 // emptyState is "nothing here" with what to do next; an app before UI version 3 gets texts and a button.
@@ -407,6 +541,9 @@ func emptyItems(r *ext.UIRequest, title, detail string, button *wire.EmptyButton
 
 func entryRow(e entry, from string, loc *time.Location) wire.Component {
 	var sub []string
+	if e.Saved {
+		sub = append(sub, "已收藏")
+	}
 	if from != "" {
 		sub = append(sub, from)
 	}
@@ -478,7 +615,7 @@ func fetchState(f feed, loc *time.Location) string {
 // feedSections is one feed: what it is, how its last check went, its buttons and its entries.
 func feedSections(r *ext.UIRequest, f feed, st pageState, loc *time.Location) []wire.Section {
 	head := wire.Section{Title: clip(f.name(), 200), Items: []wire.Component{
-		{Type: wire.ComponentText, Text: clip(fmt.Sprintf("地址 %s · 分类 %s · 未读 %d 篇，一共 %d 篇", f.Source, f.tag(), f.unread(), len(f.Entries)), pageTextMost), Style: wire.TextStyleSecondary},
+		{Type: wire.ComponentText, Text: clip(fmt.Sprintf("地址 %s · 分类 %s · 未读 %d 篇 · 收藏 %d 篇，一共 %d 篇", f.Source, f.tag(), f.unread(), f.saved(), len(f.Entries)), pageTextMost), Style: wire.TextStyleSecondary},
 	}}
 	switch {
 	case f.LastFetch.IsZero():
@@ -495,7 +632,8 @@ func feedSections(r *ext.UIRequest, f feed, st pageState, loc *time.Location) []
 		wire.Component{Type: wire.ComponentButton, Title: "现在检查更新", Action: &wire.Action{ID: "refresh:" + f.ID}},
 	)
 	if f.unread() > 0 {
-		head.Items = append(head.Items, wire.Component{Type: wire.ComponentButton, Title: "全部标为已读", Action: &wire.Action{ID: "read:" + f.ID}})
+		head.Items = append(head.Items, wire.Component{Type: wire.ComponentButton, Title: "本源全部标已读",
+			Action: &wire.Action{ID: "read:" + f.ID, Confirm: "把「" + clip(f.name(), 60) + "」的文章全部标为已读？"}})
 	}
 	head.Items = append(head.Items,
 		wire.Component{Type: wire.ComponentButton, Title: "取消订阅", Role: wire.ButtonRoleDestructive,
@@ -503,23 +641,40 @@ func feedSections(r *ext.UIRequest, f feed, st pageState, loc *time.Location) []
 		wire.Component{Type: wire.ComponentButton, Title: "返回", Action: &wire.Action{ID: "back"}},
 	)
 	list := wire.Section{Title: "文章"}
-	list.Items = append(list.Items, unreadToggle(r, st))
-	n := 0
+	list.Items = append(list.Items, filterControl(r, st))
+	list.Items = append(list.Items, searchControls(st)...)
+	q := sanitizeQuery(st.Query)
+	matched := 0
 	for _, e := range f.Entries {
-		if st.Unread && e.Read {
+		if !matchesEntry(e, st.unreadOnly(), st.savedOnly(), q) {
 			continue
 		}
-		if n++; n > pageFeedMost {
-			break
+		matched++
+		if matched > pageFeedMost {
+			continue
 		}
 		list.Items = append(list.Items, entryRow(e, "", loc))
 	}
-	if n == 0 {
-		text := "这个网站还没有文章"
-		if st.Unread {
+	if matched == 0 {
+		text, detail := "这个网站还没有文章", ""
+		switch {
+		case q != "":
+			text, detail = "没有找到相关的文章", "换个词试试，或者点「清除」去掉搜索词。"
+		case st.savedOnly():
+			text = "这个网站还没有收藏的文章"
+		case st.unreadOnly():
 			text = "没有未读的了"
 		}
-		list.Items = append(list.Items, emptyState(r, text, "", nil))
+		list.Items = append(list.Items, emptyState(r, text, detail, nil))
+	}
+	if matched > pageFeedMost {
+		if q != "" {
+			list.Footer = fmt.Sprintf("找到 %d 篇，这里是最新的 %d 篇", matched, pageFeedMost)
+		} else {
+			list.Footer = fmt.Sprintf("一共 %d 篇，这里是最新的 %d 篇", matched, pageFeedMost)
+		}
+	} else if q != "" && matched > 0 {
+		list.Footer = fmt.Sprintf("找到 %d 篇", matched)
 	}
 	return []wire.Section{head, list}
 }
@@ -533,6 +688,9 @@ func httpsLink(raw string) bool {
 // entrySection is one entry's text.
 func entrySection(f feed, e entry, loc *time.Location) []wire.Section {
 	var meta []string
+	if e.Saved {
+		meta = append(meta, "已收藏")
+	}
 	meta = append(meta, f.name())
 	if e.Author != "" {
 		meta = append(meta, e.Author)
@@ -550,7 +708,12 @@ func entrySection(f feed, e entry, loc *time.Location) []wire.Section {
 	case e.Link != "":
 		sec.Items = append(sec.Items, wire.Component{Type: wire.ComponentText, Text: clip("原文链接："+e.Link, pageTextMost), Style: wire.TextStyleCaption})
 	}
+	saveTitle, saveAction := "收藏", "save:"+e.ID
+	if e.Saved {
+		saveTitle, saveAction = "取消收藏", "unsave:"+e.ID
+	}
 	sec.Items = append(sec.Items,
+		wire.Component{Type: wire.ComponentButton, Title: saveTitle, Action: &wire.Action{ID: saveAction}},
 		wire.Component{Type: wire.ComponentButton, Title: "标回未读", Action: &wire.Action{ID: "unread:" + e.ID}},
 		wire.Component{Type: wire.ComponentButton, Title: "返回", Action: &wire.Action{ID: "back"}},
 	)

@@ -20,13 +20,15 @@ import (
 // its entries with their read state.
 
 const (
-	stateFile     = "feeds.json"
-	feedsMost     = 300
-	entriesMost   = 100 // entries kept per feed: the newest, read or not
-	tagMost       = 40
-	titleMost     = 120
-	defaultTag    = "未分类"
-	entryIDLength = 8
+	stateFile        = "feeds.json"
+	feedsMost        = 300
+	entriesMost      = 100  // entries kept per feed: all saved ones, then the newest of the rest
+	savedMostPerFeed = 100  // saved entries kept per feed
+	savedMostTotal   = 1000 // saved entries kept across every feed
+	tagMost          = 40
+	titleMost        = 120
+	defaultTag       = "未分类"
+	entryIDLength    = 8
 )
 
 // feed is one subscription.
@@ -66,6 +68,16 @@ func (f *feed) unread() int {
 	return n
 }
 
+func (f *feed) saved() int {
+	n := 0
+	for _, e := range f.Entries {
+		if e.Saved {
+			n++
+		}
+	}
+	return n
+}
+
 // entry is one item read from a feed.
 type entry struct {
 	ID        string    `json:"id"`  // <feed id>-<hash>: what tools and the page name it by
@@ -79,6 +91,7 @@ type entry struct {
 	Content   string    `json:"content,omitempty"`
 	Tags      []string  `json:"tags,omitempty"`
 	Read      bool      `json:"read,omitempty"`
+	Saved     bool      `json:"saved,omitempty"`
 }
 
 // when is the entry's time for ordering: published, or first seen.
@@ -132,6 +145,7 @@ func openStore(dir string, logf func(string, ...any)) *store {
 					break
 				}
 			}
+			enforceSavedCaps(s.feeds)
 			return s
 		}
 	}
@@ -143,18 +157,93 @@ func openStore(dir string, logf func(string, ...any)) *store {
 	return s
 }
 
-// flush writes the state; the caller holds mu.
-func (s *store) flush() {
+// flush writes the state; the caller holds mu. It refuses to write a state that breaks the saved-entry caps, so a
+// file that loads cleanly can always be written back.
+func (s *store) flush() error {
+	if err := checkSavedCaps(s.feeds); err != nil {
+		s.logf("rsshub: state: %v", err)
+		return err
+	}
 	if s.path == "" {
-		return
+		return nil
 	}
 	raw, err := json.Marshal(diskState{Version: 1, Feeds: s.feeds})
 	if err != nil {
 		s.logf("rsshub: state: %v", err)
-		return
+		return err
 	}
 	if err := pluginkit.WriteFileAtomic(s.path, raw, 0o600); err != nil {
 		s.logf("rsshub: state: %v", err)
+		return err
+	}
+	return nil
+}
+
+// checkSavedCaps is the one cap check both writing and loading answer to.
+func checkSavedCaps(feeds []*feed) error {
+	total := 0
+	for _, f := range feeds {
+		n := f.saved()
+		if n > savedMostPerFeed {
+			return fmt.Errorf("每个网站最多收藏 %d 篇，先取消一些收藏", savedMostPerFeed)
+		}
+		total += n
+	}
+	if total > savedMostTotal {
+		return fmt.Errorf("最多收藏 %d 篇，先取消一些收藏", savedMostTotal)
+	}
+	return nil
+}
+
+// enforceSavedCaps holds a file loaded from disk to the same caps a write does: when it somehow carries more saved
+// entries than the caps allow, the newest saved ones stay saved and the rest are unmarked, leaving every feed,
+// entry and read state untouched. Ties keep their stored order, so loading the same file twice gives the same state.
+func enforceSavedCaps(feeds []*feed) {
+	type savedRef struct {
+		f     *feed
+		i     int
+		when  time.Time
+		order int
+	}
+	for _, f := range feeds {
+		var saved []savedRef
+		for i, e := range f.Entries {
+			if e.Saved {
+				saved = append(saved, savedRef{f: f, i: i, when: e.when(), order: i})
+			}
+		}
+		if len(saved) <= savedMostPerFeed {
+			continue
+		}
+		sort.SliceStable(saved, func(a, b int) bool {
+			if !saved[a].when.Equal(saved[b].when) {
+				return saved[a].when.After(saved[b].when)
+			}
+			return saved[a].order < saved[b].order
+		})
+		for _, r := range saved[savedMostPerFeed:] {
+			r.f.Entries[r.i].Saved = false
+		}
+	}
+	var all []savedRef
+	for _, f := range feeds {
+		for i, e := range f.Entries {
+			if e.Saved {
+				all = append(all, savedRef{f: f, i: i, when: e.when(), order: len(all)})
+			}
+		}
+	}
+	if len(all) <= savedMostTotal {
+		return
+	}
+	sort.SliceStable(all, func(a, b int) bool {
+		if !all[a].when.Equal(all[b].when) {
+			return all[a].when.After(all[b].when)
+		}
+		return all[a].order < all[b].order
+	})
+	for _, r := range all[savedMostTotal:] {
+		r.f.Entries[r.i].Saved = false
 	}
 }
 
@@ -243,8 +332,8 @@ func (s *store) remove(id string) (feed, bool) {
 }
 
 // update applies a refresh's outcome to the feed with id: new entries are added unread, entries already there keep
-// their read state and take the feed's newer text, and the oldest beyond entriesMost go. It answers how many entries
-// were new; a feed unsubscribed meanwhile is left alone.
+// their read and saved state and take the feed's newer text, and beyond entriesMost the saved entries stay and the
+// oldest of the rest go. It answers how many entries were new; a feed unsubscribed meanwhile is left alone.
 func (s *store) update(id string, res *fetchResult, parsed *parsedFeed, ferr error, now time.Time) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -277,13 +366,17 @@ func (s *store) update(id string, res *fetchResult, parsed *parsedFeed, ferr err
 	return mergeEntries(f, parsed.Entries, now)
 }
 
-// mergeEntries adds parsed to f.Entries without duplicates and keeps the newest entriesMost.
+// mergeEntries adds parsed to f.Entries without duplicates and keeps at most entriesMost: every saved entry first,
+// then the newest of the rest, so a refresh never pushes a saved entry out. Entries already there keep their read
+// and saved state and take the feed's newer text. It answers how many of the new entries actually stayed in
+// f.Entries: when every slot is saved (savedMostPerFeed == entriesMost) or more new entries arrive than fit, the
+// ones trimmed away are not counted, so a refresh never reports articles it dropped.
 func mergeEntries(f *feed, parsed []parsedEntry, now time.Time) int {
 	index := make(map[string]int, len(f.Entries))
 	for i, e := range f.Entries {
 		index[e.Key] = i
 	}
-	added := 0
+	newKeys := make(map[string]bool)
 	for i, p := range parsed {
 		if j, ok := index[p.Key]; ok {
 			e := &f.Entries[j]
@@ -299,11 +392,32 @@ func mergeEntries(f *feed, parsed []parsedEntry, now time.Time) int {
 			Published: p.Published, Seen: seen, Summary: p.Summary, Content: p.Content, Tags: p.Tags}
 		index[p.Key] = len(f.Entries)
 		f.Entries = append(f.Entries, e)
-		added++
+		newKeys[p.Key] = true
 	}
 	sort.SliceStable(f.Entries, func(i, j int) bool { return f.Entries[i].when().After(f.Entries[j].when()) })
 	if len(f.Entries) > entriesMost {
-		f.Entries = f.Entries[:entriesMost]
+		kept := make([]entry, 0, entriesMost)
+		for _, e := range f.Entries {
+			if e.Saved && len(kept) < entriesMost {
+				kept = append(kept, e)
+			}
+		}
+		for _, e := range f.Entries {
+			if len(kept) >= entriesMost {
+				break
+			}
+			if !e.Saved {
+				kept = append(kept, e)
+			}
+		}
+		sort.SliceStable(kept, func(i, j int) bool { return kept[i].when().After(kept[j].when()) })
+		f.Entries = kept
+	}
+	added := 0
+	for _, e := range f.Entries {
+		if newKeys[e.Key] {
+			added++
+		}
 	}
 	return added
 }
@@ -349,6 +463,83 @@ func (s *store) markRead(feedID string, ids []string, all, read bool) (int, erro
 	return changed, nil
 }
 
+// errEntryNotFound marks setSaved's not-found errors (its message is empty so wrapping keeps the existing text) so
+// the page can answer them with its own plain words instead of the assistant-facing detail.
+var errEntryNotFound = errors.New("")
+
+// setSaved marks the entries ids name saved or not, all or none: when saving would go over the per-feed or total
+// cap it changes nothing and answers with what went wrong, and a failed write puts the entries back as they were.
+// It answers how many entries changed.
+func (s *store) setSaved(ids []string, saved bool) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	want := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if id = strings.TrimSpace(id); id != "" {
+			want[id] = true
+		}
+	}
+	if len(want) == 0 {
+		return 0, errors.New("要给 entry_ids（条目 id 形如 f1a2b3c4d-5e6f7a8b，从 rsshub_entries 拿）")
+	}
+	type change struct {
+		f   *feed
+		i   int
+		old bool
+	}
+	var changes []change
+	found := 0
+	for _, f := range s.feeds {
+		for i := range f.Entries {
+			e := &f.Entries[i]
+			if !want[e.ID] {
+				continue
+			}
+			found++
+			if e.Saved != saved {
+				changes = append(changes, change{f: f, i: i, old: e.Saved})
+			}
+		}
+	}
+	if found == 0 {
+		return 0, fmt.Errorf("没有找到这些条目（条目 id 形如 f1a2b3c4d-5e6f7a8b，从 rsshub_entries 拿）%w", errEntryNotFound)
+	}
+	if missing := len(want) - found; missing > 0 {
+		return 0, fmt.Errorf("有 %d 条条目没找到（条目 id 从 rsshub_entries 拿），一条也没改%w", missing, errEntryNotFound)
+	}
+	if len(changes) == 0 {
+		return 0, nil
+	}
+	rollback := func() {
+		for _, c := range changes {
+			c.f.Entries[c.i].Saved = c.old
+		}
+	}
+	for _, c := range changes {
+		c.f.Entries[c.i].Saved = saved
+	}
+	if err := checkSavedCaps(s.feeds); err != nil {
+		rollback()
+		return 0, err
+	}
+	if err := s.flush(); err != nil {
+		rollback()
+		return 0, errors.New("收藏没保存上，过一会儿再试")
+	}
+	return len(changes), nil
+}
+
+// saved is the number of saved entries across every feed.
+func (s *store) saved() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for _, f := range s.feeds {
+		n += f.saved()
+	}
+	return n
+}
+
 // entryByID finds one entry and its feed.
 func (s *store) entryByID(id string) (feed, entry, bool) {
 	s.mu.Lock()
@@ -392,13 +583,43 @@ type entryFilter struct {
 	FeedID     string
 	Tag        string
 	UnreadOnly bool
+	SavedOnly  bool
 	Query      string
 	Limit      int
 }
 
+// entryMatches reports whether e carries q, compared without case across its title, summary, content, author and
+// tags; q is already cleaned and lowercased.
+func entryMatches(e entry, q string) bool {
+	if q == "" {
+		return true
+	}
+	if strings.Contains(strings.ToLower(e.Title), q) || strings.Contains(strings.ToLower(e.Summary), q) ||
+		strings.Contains(strings.ToLower(e.Author), q) {
+		return true
+	}
+	for _, t := range e.Tags {
+		if strings.Contains(strings.ToLower(t), q) {
+			return true
+		}
+	}
+	return strings.Contains(strings.ToLower(e.Content), q)
+}
+
+// matchesEntry is the filter a list applies to one entry.
+func matchesEntry(e entry, unreadOnly, savedOnly bool, q string) bool {
+	if unreadOnly && e.Read {
+		return false
+	}
+	if savedOnly && !e.Saved {
+		return false
+	}
+	return entryMatches(e, strings.ToLower(q))
+}
+
 // entries lists entries newest first.
 func (s *store) entries(fl entryFilter) (out []feedEntry, total int) {
-	q := strings.ToLower(strings.TrimSpace(fl.Query))
+	q := strings.ToLower(sanitizeQuery(fl.Query))
 	s.mu.Lock()
 	for _, f := range s.feeds {
 		if fl.FeedID != "" && f.ID != fl.FeedID {
@@ -408,10 +629,7 @@ func (s *store) entries(fl entryFilter) (out []feedEntry, total int) {
 			continue
 		}
 		for _, e := range f.Entries {
-			if fl.UnreadOnly && e.Read {
-				continue
-			}
-			if q != "" && !strings.Contains(strings.ToLower(e.Title+"\n"+e.Summary+"\n"+e.Content+"\n"+e.Author+"\n"+strings.Join(e.Tags, " ")), q) {
+			if !matchesEntry(e, fl.UnreadOnly, fl.SavedOnly, q) {
 				continue
 			}
 			out = append(out, feedEntry{entry: e, FeedID: f.ID, FeedName: f.name()})

@@ -730,7 +730,7 @@ func TestRefreshAllAndCap(t *testing.T) {
 	for i := range entriesMost + 20 {
 		many = append(many, parsedEntry{Key: fmt.Sprint(i), Title: fmt.Sprint(i), Published: time.Unix(int64(i)*60, 0)})
 	}
-	if n := mergeEntries(fd, many, time.Now()); n != entriesMost+20 || len(fd.Entries) != entriesMost || fd.Entries[0].Title != fmt.Sprint(entriesMost+19) {
+	if n := mergeEntries(fd, many, time.Now()); n != entriesMost || len(fd.Entries) != entriesMost || fd.Entries[0].Title != fmt.Sprint(entriesMost+19) {
 		t.Fatalf("merge %d %d %s", n, len(fd.Entries), fd.Entries[0].Title)
 	}
 	if _, err := a.markRead("", nil, true, true); err != nil || a.feeds().unread() != 0 || hub.lastBadge() != "" {
@@ -884,10 +884,20 @@ func TestManifestMatchesTheCode(t *testing.T) {
 
 func TestConformance(t *testing.T) {
 	f := newFakeHub(t)
-	a := newApp(t.Logf)
+	stop := func(a *app) *app {
+		t.Cleanup(func() {
+			a.mu.Lock()
+			if a.cancel != nil {
+				a.cancel()
+			}
+			a.mu.Unlock()
+		})
+		return a
+	}
+	a := stop(newApp(t.Logf))
 	cfg, _ := json.Marshal(config{InstanceURL: f.srv.URL, RefreshMinutes: 60})
 	exttest.Check(t, manifest, exttest.Serve(t, program(a)), cfg)
-	h := exttest.CheckConnectors(t, manifest, exttest.Serve(t, program(newApp(t.Logf))), cfg)
+	h := exttest.CheckConnectors(t, manifest, exttest.Serve(t, program(stop(newApp(t.Logf)))), cfg)
 	var st wire.ConnectorStatus
 	if err := h.Call("connector.status", wire.ConnectorParams{Contribution: connectorID}, &st); err != nil || st.State != wire.ConnectorStateOk {
 		t.Fatalf("status %+v %v", st, err)
@@ -930,7 +940,7 @@ func TestToolsAndActions(t *testing.T) {
 		t.Fatalf("tools.list %v %v", res, err)
 	}
 	res, _ = call(t, a, "actions.list", p("", nil))
-	if len(res["tools"].([]any)) != 3 {
+	if len(res["tools"].([]any)) != 4 {
 		t.Fatalf("actions.list %v", res)
 	}
 
