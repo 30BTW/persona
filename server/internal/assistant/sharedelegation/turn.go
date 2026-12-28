@@ -1,10 +1,12 @@
 package sharedelegation
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 	"sync"
@@ -429,36 +431,118 @@ func ValidateSecretValue(val string) string {
 	}
 }
 
-// CheckSecretEnvArg refuses agent_start arguments whose secret_env is not a string map.
-func CheckSecretEnvArg(args json.RawMessage) error {
-	var a struct {
-		SecretEnv json.RawMessage `json:"secret_env"`
+type topLevelField struct {
+	key string
+	val json.RawMessage
+}
+
+func decodeTopLevelObjectFields(raw json.RawMessage) ([]topLevelField, bool) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return nil, false
 	}
-	if json.Unmarshal(args, &a) != nil || len(a.SecretEnv) == 0 || string(a.SecretEnv) == "null" {
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	tok, err := dec.Token()
+	if err != nil {
+		return nil, false
+	}
+	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
+		return nil, false
+	}
+	var fields []topLevelField
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return nil, false
+		}
+		key, ok := keyTok.(string)
+		if !ok {
+			return nil, false
+		}
+		var val json.RawMessage
+		if err := dec.Decode(&val); err != nil {
+			return nil, false
+		}
+		fields = append(fields, topLevelField{key: key, val: val})
+	}
+	endTok, err := dec.Token()
+	if err != nil {
+		return nil, false
+	}
+	if delim, ok := endTok.(json.Delim); !ok || delim != '}' {
+		return nil, false
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, false
+	}
+	return fields, true
+}
+
+// CheckSecretEnvArg refuses agent_start arguments whose secret_env is duplicated or not a string map.
+func CheckSecretEnvArg(args json.RawMessage) error {
+	fields, ok := decodeTopLevelObjectFields(args)
+	if !ok {
+		return nil
+	}
+	matches := 0
+	var matched json.RawMessage
+	for _, f := range fields {
+		if strings.EqualFold(f.key, "secret_env") {
+			matches++
+			if matches > 1 {
+				return errors.New("secret_env must not be specified more than once")
+			}
+			matched = f.val
+		}
+	}
+	if matches == 0 || len(matched) == 0 || bytes.Equal(bytes.TrimSpace(matched), []byte("null")) {
 		return nil
 	}
 	var env map[string]string
-	if err := json.Unmarshal(a.SecretEnv, &env); err != nil {
+	if err := json.Unmarshal(matched, &env); err != nil {
 		return errors.New("secret_env must be an object of variable names to references (strings)")
 	}
 	return nil
 }
 
-// WithoutSecretEnv strips secret_env from agent_start JSON arguments before showing them on a card.
+// WithoutSecretEnv strips every case-folded secret_env field from agent_start JSON arguments
+// before showing them on a confirmation card, failing closed on malformed JSON.
 func WithoutSecretEnv(args json.RawMessage) json.RawMessage {
-	var m map[string]json.RawMessage
-	if json.Unmarshal(args, &m) != nil {
+	if len(bytes.TrimSpace(args)) == 0 {
 		return args
 	}
-	if _, ok := m["secret_env"]; !ok {
-		return args
-	}
-	delete(m, "secret_env")
-	out, err := json.Marshal(m)
-	if err != nil {
+	fields, ok := decodeTopLevelObjectFields(args)
+	if !ok {
 		return json.RawMessage(`{}`)
 	}
-	return out
+	removed := false
+	kept := make([]topLevelField, 0, len(fields))
+	for _, f := range fields {
+		if strings.EqualFold(f.key, "secret_env") {
+			removed = true
+			continue
+		}
+		kept = append(kept, f)
+	}
+	if !removed {
+		return args
+	}
+	var buf bytes.Buffer
+	buf.WriteByte('{')
+	for i, f := range kept {
+		if i > 0 {
+			buf.WriteByte(',')
+		}
+		k, err := json.Marshal(f.key)
+		if err != nil {
+			return json.RawMessage(`{}`)
+		}
+		buf.Write(k)
+		buf.WriteByte(':')
+		buf.Write(f.val)
+	}
+	buf.WriteByte('}')
+	return buf.Bytes()
 }
 
 // HandoffWords returns non-empty parts from parts.
