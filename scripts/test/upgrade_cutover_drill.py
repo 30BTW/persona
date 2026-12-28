@@ -1565,7 +1565,8 @@ class Lab:
         if wait("resident Node update or its size refusal", outcome) == "updated":
             return
         release = re.match(r"v?(\d+)\.(\d+)\.", self.old["version"])
-        check(release and tuple(map(int, release.groups())) < (0, 23)
+        # Synthetic predecessors built from this checkout are v0.0.x, not legacy releases.
+        check(release and (0, 1) <= tuple(map(int, release.groups())) < (0, 23)
               and (self.root / self.candidate).stat().st_size > 256 << 20 and digest(self.node_bin) == digest(self.root / self.previous),
               "a Node before v0.23.0 kept its program and its card asks for one manual upgrade")
         stop_process(self.node_process)
