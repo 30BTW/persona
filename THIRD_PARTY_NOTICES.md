@@ -676,7 +676,7 @@ open. No code is copied for those. The "on another computer" arc on an Agent's m
 `web/src/ui/AgentMark.tsx`) takes its path and placement from cindy's `components/icons/RemoteSourceMark.tsx`.
 
 The handoff note an Agent session's conversation carries when it switches between Claude Code and Codex
-(`server/internal/node/engine_handoff_build.go`, read by `server/internal/node/engine_handoff.go`, with its words in
+(`server/internal/node/agentexec/modelswitch/handoff.go`, read by `server/internal/node/engine_handoff.go`, with its words in
 `server/internal/prompts/agents/engine_handoff.md`, `engine_handoff_command.md` and `engine_handoff_speaker.md`) is
 ported from cindy's `apps/desktop/src/main/maker-ipc/agentHandoff.ts` with changes: the same sections, framing and
 bounds (the work ledger, the index of earlier turns, the latest turns word for word, the 16000-character cap), read

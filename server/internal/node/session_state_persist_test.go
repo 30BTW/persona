@@ -22,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/modelhttp"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"pgregory.net/rapid"
@@ -175,7 +176,7 @@ func TestStatePersistenceOrdersActualRPCNotifications(t *testing.T) {
 	const id = "00000000-0000-4000-8000-000000000001"
 	n.state.Sessions[id] = sessionState{Launcher: "initial", Cwd: "/tmp", StartedAt: time.Now()}
 	old := sessionState{Launcher: "claude", Model: "claude-sonnet-5-5", Cwd: "/tmp", StartedAt: time.Now(),
-		PendingHandoff: &pendingHandoff{Text: strings.Repeat("handoff", 4<<20)}}
+		PendingHandoff: &recordwire.Handoff{Text: strings.Repeat("handoff", 4<<20)}}
 	oldDone := make(chan struct{})
 	go func() {
 		n.state.put(id, old)

@@ -591,3 +591,11 @@ func HandoffExcerpt(s string, n int) string {
 	tail := n - m - head
 	return string(r[:head]) + marker + string(r[len(r)-tail:])
 }
+
+// HandoffMessage renders the user's message behind the handoff note as a switch types it in front of the other
+// engine (prompts.EngineHandoffMessage): from/to are the engines, model the new engine's model ("" unknown), resumed
+// whether the earlier session of to was resumed.
+func HandoffMessage(text, from, to, model string, resumed bool, message string) string {
+	return prompts.RenderEngineHandoffMessage(prompts.EngineHandoffMessage{From: from, To: to, Model: model, Resumed: resumed,
+		Text: strings.TrimSpace(text), Message: message})
+}

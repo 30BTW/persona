@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -636,58 +638,74 @@ func codexReadsAndRuns(f *fakeHerdr) func() []codexStartFile {
 // The pane no longer stands for the session switched away from (its row would show the Codex, and a message to it go
 // there), and the thread, showing up late, takes the conversation.
 func TestEngineSwitchStopsWhenTheStartMayHaveTheMessage(t *testing.T) {
-	withShortCodexWaits(t, time.Second, 20*time.Second)
-	n, f, home, cwd, _ := switchNode(t, proto.StatusIdle, nil)
-	n.state.queueSwitch(sidA, &proto.PendingSwitch{Launcher: "cx", Agent: "codex", At: time.Now()})
-	f.reset()
-	quitsToShell(f, cwd)
-	files := codexReadsAndRuns(f)
-	f.setScreen("w1:p1", codexStartError+" agent sandbox: codex-start not wrapped (off)\n")
-	claudeComesUp(t, f, cwd, func(string) bool { return true }) // a rollback would bring the claude back
-	token := bindReadonlyReport(t, n, "w1:p1", sidA)
-	err := tell(t, n, "hello", true)
-	if code, data := refusalOf(t, err); code != "" || data["delivered"] != deliveredUnknown {
-		t.Fatalf("answered %q %v (%v), want delivered unknown", code, data, err)
+	for _, reused := range []bool{false, true} {
+		t.Run(map[bool]string{false: "clearsTheOldSession", true: "keepsAReusedSession"}[reused], func(t *testing.T) {
+			withShortCodexWaits(t, time.Second, 20*time.Second)
+			n, f, home, cwd, _ := switchNode(t, proto.StatusIdle, nil)
+			n.state.queueSwitch(sidA, &proto.PendingSwitch{Launcher: "cx", Agent: "codex", At: time.Now()})
+			f.reset()
+			quitsToShell(f, cwd)
+			files := codexReadsAndRuns(f)
+			f.setScreen("w1:p1", codexStartError+" agent sandbox: codex-start not wrapped (off)\n")
+			claudeComesUp(t, f, cwd, func(string) bool { return true }) // a rollback would bring the claude back
+			token := bindReadonlyReport(t, n, "w1:p1", sidA)
+			err := tell(t, n, "hello", true)
+			if code, data := refusalOf(t, err); code != "" || data["delivered"] != deliveredUnknown {
+				t.Fatalf("answered %q %v (%v), want delivered unknown", code, data, err)
+			}
+			starts := typedStarts(f, "w1:p1")
+			if len(starts) != 1 || codexStartFilePath(starts[0]) == "" {
+				t.Fatalf("typed %q", starts)
+			}
+			trace := strings.Join(f.trace("pane.send_keys", "pane.send_input"), "\n")
+			if i := strings.Index(trace, "codex-start"); strings.Contains(trace[i:], "pane.send_keys") {
+				t.Errorf("keys were pressed in the pane after the start:\n%s", trace)
+			}
+			if got := promptsTo(f); len(got) != 0 {
+				t.Errorf("the message was typed: %q", got)
+			}
+			if n.pendingSwitch(sidA) != nil || n.switches().inFlight(sidA) {
+				t.Error("the switch still waits, or is left under way")
+			}
+			n.mu.Lock()
+			bound, guarded := n.panes.Session("w1:p1"), n.panes.Starting("w1:p1")
+			n.mu.Unlock()
+			if st, _ := n.state.get(sidA); bound == sidA || st.Pane == "w1:p1" || !guarded || n.readonlyRegistry().Has(token) {
+				t.Fatalf("the pane is still the old session's (bound %q, record %q) or open to a guess (%v)", bound, st.Pane, guarded)
+			}
+			row := proto.Session{SessionID: sidA} // listed as switching while the thread is looked for: it may yet make a session (#33523)
+			if n.decorate(&row); row.PendingSwitchValue() == nil {
+				t.Error("the switch whose thread is looked for late is not listed")
+			}
+			var kept []proto.EngineLeg
+			if reused {
+				waitWithin(t, 5*time.Second, "the late look to start", func() bool { return n.switches().lateOf(sidA) != nil })
+				kept = []proto.EngineLeg{{SessionID: sidC, Agent: "claude", Until: time.Now().Add(-time.Minute).UTC()}}
+				n.state.transferEngineHistory(sidA, kept) // the user took sidA up again; a newer switch is picked
+				n.state.queueSwitch(sidA, &proto.PendingSwitch{Launcher: "cx", Agent: "codex", At: time.Now()})
+			}
+			// The thread comes up after all.
+			got := files()
+			if len(got) != 1 {
+				t.Fatalf("codex-start files %+v", got)
+			}
+			writeThread(t, home, switchedThread, cwd, got[0].Prompt)
+			f.reply("session.snapshot", snapshot(nil, nil, []any{agentOf("codex", switchedThread, proto.StatusIdle, "w1:p1", "w1:t1", "w1", cwd, "")}, nil))
+			waitWithin(t, 15*time.Second, "the late thread to take the conversation", func() bool {
+				st, ok := n.state.get(switchedThread)
+				return ok && len(st.EngineHistory) == 1 && st.EngineHistory[0].SessionID == sidA && st.Pane == "w1:p1"
+			})
+			old, _ := n.state.get(sidA)
+			if reused {
+				if !proto.SameEngineHistory(old.EngineHistory, kept) || old.PendingSwitch == nil {
+					t.Errorf("the reused session lost its history or newer switch: %+v", old)
+				}
+			} else if old.EngineHistory != nil {
+				t.Errorf("the old session still carries the history: %+v", old.EngineHistory)
+			}
+			waitWithin(t, 15*time.Second, "the late look to end", func() bool { return n.switches().lateOf(sidA) == nil })
+		})
 	}
-	starts := typedStarts(f, "w1:p1")
-	if len(starts) != 1 || codexStartFilePath(starts[0]) == "" {
-		t.Fatalf("typed %q", starts)
-	}
-	trace := strings.Join(f.trace("pane.send_keys", "pane.send_input"), "\n")
-	if i := strings.Index(trace, "codex-start"); strings.Contains(trace[i:], "pane.send_keys") {
-		t.Errorf("keys were pressed in the pane after the start:\n%s", trace)
-	}
-	if got := promptsTo(f); len(got) != 0 {
-		t.Errorf("the message was typed: %q", got)
-	}
-	if n.pendingSwitch(sidA) != nil || n.switches().inFlight(sidA) {
-		t.Error("the switch still waits, or is left under way")
-	}
-	n.mu.Lock()
-	bound, guarded := n.panes.Session("w1:p1"), n.panes.Starting("w1:p1")
-	n.mu.Unlock()
-	if st, _ := n.state.get(sidA); bound == sidA || st.Pane == "w1:p1" || !guarded || n.readonlyRegistry().Has(token) {
-		t.Fatalf("the pane is still the old session's (bound %q, record %q) or open to a guess (%v)", bound, st.Pane, guarded)
-	}
-	row := proto.Session{SessionID: sidA} // listed as switching while the thread is looked for: it may yet make a session (#33523)
-	if n.decorate(&row); row.PendingSwitchValue() == nil {
-		t.Error("the switch whose thread is looked for late is not listed")
-	}
-	// The thread comes up after all.
-	got := files()
-	if len(got) != 1 {
-		t.Fatalf("codex-start files %+v", got)
-	}
-	writeThread(t, home, switchedThread, cwd, got[0].Prompt)
-	f.reply("session.snapshot", snapshot(nil, nil, []any{agentOf("codex", switchedThread, proto.StatusIdle, "w1:p1", "w1:t1", "w1", cwd, "")}, nil))
-	waitWithin(t, 15*time.Second, "the late thread to take the conversation", func() bool {
-		st, ok := n.state.get(switchedThread)
-		return ok && len(st.EngineHistory) == 1 && st.EngineHistory[0].SessionID == sidA && st.Pane == "w1:p1"
-	})
-	if st, _ := n.state.get(sidA); st.EngineHistory != nil {
-		t.Errorf("the old session still carries the history: %+v", st)
-	}
-	waitWithin(t, 15*time.Second, "the late look to end", func() bool { return n.switches().lateOf(sidA) == nil })
 }
 
 // The user quits the Codex of such a switch and runs another in the same pane. The switch's look for a late thread ends
@@ -954,10 +972,7 @@ func TestEngineSwitchToAnUnrecordedCodexThread(t *testing.T) {
 	n.codices.scan = func() []codexProcess { return nil }
 	n.codices.checked = func() ([]codexProcess, bool) { return nil, true }
 	n.configureCodex(proto.CodexConfig{})
-	n.state.update(sidA, func(v *sessionState) bool {
-		v.EngineHistory = []proto.EngineLeg{{SessionID: thread, Agent: "codex", Until: until}}
-		return true
-	})
+	n.state.transferEngineHistory(sidA, []proto.EngineLeg{{SessionID: thread, Agent: "codex", Until: until}})
 	listSessions(t, n)
 	n.state.queueSwitch(sidA, &proto.PendingSwitch{Launcher: "cx", Agent: "codex", At: time.Now()})
 	f.reset()
@@ -1106,8 +1121,8 @@ func TestEngineSwitchHandoffGoesInOnceWithTheHeldFirstMessage(t *testing.T) {
 func TestEngineSwitchDropsAHandoffTheSessionWentOnWithout(t *testing.T) {
 	n, f, home, cwd := guideNode(t, true)
 	at := time.Now().Add(-time.Minute).UTC()
-	n.state.put(sidA, sessionState{Launcher: "claude", Cwd: cwd, StartedAt: at,
-		PendingHandoff: &pendingHandoff{Text: "what happened", From: "codex", To: "claude", At: at}})
+	n.state.put(sidA, sessionState{Launcher: "claude", Cwd: cwd, StartedAt: at})
+	n.state.holdHandoff(sidA, recordwire.Handoff{Text: "what happened", From: "codex", To: "claude", At: at})
 	appendTranscript(t, home, cwd, sidA, promptLine(cwd, "typed at the computer", 0))
 	guidePane(t, f, home, cwd, func(int) string { return "" }, 1)
 	if _, err := request(t, n, "session.send", map[string]any{"session_id": sidA, "text": "go on"}); err != nil {
@@ -1127,8 +1142,8 @@ func TestEngineSwitchDropsAHandoffTheSessionWentOnWithout(t *testing.T) {
 func TestEngineSwitchKeepsTheHandoffUntilTheMessageIsIn(t *testing.T) {
 	n, f, home, cwd := guideNode(t, false)
 	at := time.Now().Add(-time.Minute).UTC()
-	h := &pendingHandoff{Text: "what happened", From: "codex", To: "claude", At: at}
-	n.state.put(sidA, sessionState{Launcher: "claude", Cwd: cwd, StartedAt: at, PendingHandoff: h})
+	n.state.put(sidA, sessionState{Launcher: "claude", Cwd: cwd, StartedAt: at})
+	n.state.holdHandoff(sidA, recordwire.Handoff{Text: "what happened", From: "codex", To: "claude", At: at})
 	teach := screenFixture(t, "claude-2.1.318-teach-auto-mode-184.txt")
 	guidePane(t, f, home, cwd, func(int) string { return teach })
 	_, err := request(t, n, "session.send", map[string]any{"session_id": sidA, "text": "go on"})
@@ -1150,6 +1165,56 @@ func TestEngineSwitchKeepsTheHandoffUntilTheMessageIsIn(t *testing.T) {
 	_, _ = request(t, n, "session.send", map[string]any{"session_id": sidA, "text": "and then?"})
 	if got := promptsTo(f); len(got) == 0 || got[0] != "and then?" {
 		t.Fatalf("typed %q", got)
+	}
+}
+
+// A late receipt for the first handoff instance cannot clear a newer same-text handoff: consumption compares identity.
+func TestLateDeliveryKeepsNewHandoff(t *testing.T) {
+	n, _ := testNode(t)
+	n.state.put(sidA, sessionState{Launcher: "claude", Cwd: t.TempDir(), StartedAt: time.Now()})
+	n.state.holdHandoff(sidA, recordwire.Handoff{Text: "same", From: "codex", To: "claude"})
+	_, oldClaim, ok := n.state.pendingHandoff(sidA)
+	if !ok {
+		t.Fatal("the first handoff was not held")
+	}
+	n.state.holdHandoff(sidA, recordwire.Handoff{Text: "same", From: "codex", To: "claude"})
+	n.state.consumeHandoff(sidA, &oldClaim)
+	if st, _ := n.state.get(sidA); st.PendingHandoff == nil {
+		t.Fatal("the late receipt cleared the newer handoff")
+	}
+}
+
+// A handoff read back from hub storage (a node restart) is consumed once: the first message carries it and the next
+// does not, because the claim is the stored instance pointer rather than a process-local id that restarts at zero.
+func TestHandoffReadFromStorageIsConsumedOnce(t *testing.T) {
+	const id = sidA
+	at := time.Now().UTC()
+	now := newState()
+	now.put(id, sessionState{Launcher: "claude", Cwd: t.TempDir(), StartedAt: at})
+	now.holdHandoff(id, recordwire.Handoff{Text: "note", From: "codex", To: "claude", At: at})
+	raw, err := json.Marshal(map[string]sessionState{id: now.Sessions[id]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded map[string]sessionState
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	restored := newState()
+	restored.merge(decoded)
+	first, claim, ok := restored.pendingHandoff(id)
+	if !ok {
+		t.Fatal("the restored handoff was not read")
+	}
+	composed := modelswitch.HandoffMessage(first.Text, first.From, first.To, first.Model, first.Resumed, "hello")
+	if !strings.Contains(composed, "note") {
+		t.Fatalf("first message does not carry the handoff: %q", composed)
+	}
+	if !restored.consumeHandoff(id, &claim) {
+		t.Fatal("the restored instance could not be consumed")
+	}
+	if _, _, ok := restored.pendingHandoff(id); ok {
+		t.Fatal("the handoff is carried again on the second message")
 	}
 }
 

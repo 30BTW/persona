@@ -208,7 +208,7 @@ func TestEngineSwitchBackToParkedAgyResumesConversationWithDelta(t *testing.T) {
 	)
 	parkedID := agyAgent + "-" + agySwitchConv
 	n.state.put(parkedID, sessionState{Launcher: "agy", Cwd: cwd, StartedAt: until.Add(-5 * time.Minute)})
-	n.state.setEngineHistory(sidA, []proto.EngineLeg{{SessionID: parkedID, Agent: agyAgent, Until: until}})
+	n.state.transferEngineHistory(sidA, []proto.EngineLeg{{SessionID: parkedID, Agent: agyAgent, Until: until}})
 
 	if err := pick(t, n, map[string]any{"launcher": "agy", "model": "gemini-4-neon-high"}); err != nil {
 		t.Fatal(err)
@@ -291,7 +291,7 @@ func TestEngineSwitchToRemoteAgyDoesNotResumeLocalConversation(t *testing.T) {
 	)
 	parkedID := agyAgent + "-" + agySwitchConv
 	n.state.put(parkedID, sessionState{Launcher: "agy", Cwd: cwd, StartedAt: until.Add(-5 * time.Minute)})
-	n.state.setEngineHistory(sidA, []proto.EngineLeg{{SessionID: parkedID, Agent: agyAgent, Until: until}})
+	n.state.transferEngineHistory(sidA, []proto.EngineLeg{{SessionID: parkedID, Agent: agyAgent, Until: until}})
 
 	if err := pick(t, n, map[string]any{"launcher": agyRemoteCLILauncher, "model": "gemini-4-neon-high"}); err != nil {
 		t.Fatal(err)

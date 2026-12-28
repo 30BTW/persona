@@ -22,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy/panebind"
 	"github.com/nwverse/persona/server/internal/node/agentexec/cursor"
 	"github.com/nwverse/persona/server/internal/node/agentexec/light"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/netdiag"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
@@ -376,8 +377,8 @@ func (n *Node) startWorkAgentWithConfig(ctx context.Context, launch host.Launche
 		start.beforeFirstMessage(ctx, pane)
 		// Typed once, then checked in the background until the agent is seen taking it (workagent_first.go, #11345).
 		if err := n.workAgentFirst(ctx, pane, id, herdrName, prompt); err != nil {
-			if _, ok := engineHistoryOf(ctx); ok && !maybeDelivered(err) {
-				n.state.setEngineHistory(id, nil)
+			if _, ok := modelswitch.EngineHistoryOf(ctx); ok && !maybeDelivered(err) {
+				n.state.transferEngineHistory(id, nil)
 			}
 			return nil, fmt.Errorf("send first message: %w", err)
 		}

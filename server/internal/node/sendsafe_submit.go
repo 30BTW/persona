@@ -17,6 +17,8 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/screen"
@@ -103,15 +105,17 @@ func (c claudeSend) deliver(ctx context.Context, pane string) error {
 	// at the computer, or one sent with it whose arrival was not confirmed) or that it works without is dropped instead:
 	// put in front again, it would come twice or after the conversation went on.
 	text := c.msg.Text
-	var handoff *pendingHandoff
-	if st, ok := n.state.get(id); ok && st.PendingHandoff != nil {
-		handoff = st.PendingHandoff
+	var handoff recordwire.Handoff
+	var handoffClaim handoffClaim
+	hasHandoff := false
+	if held, claim, ok := n.state.pendingHandoff(id); ok {
+		handoff, handoffClaim, hasHandoff = held, claim, true
 		if a, _ := n.agent(id); a.AgentStatus == proto.StatusWorking || n.promptedSince(id, handoff.At) {
 			n.logf("session %s: its pending handoff is dropped: the session got a message since", id)
-			n.dropHandoff(id, handoff)
-			handoff = nil
+			n.state.consumeHandoff(id, &handoffClaim)
+			hasHandoff = false
 		} else {
-			text = handoff.message(text)
+			text = modelswitch.HandoffMessage(handoff.Text, handoff.From, handoff.To, handoff.Model, handoff.Resumed, text)
 		}
 	}
 	text, err := n.withSkillsAndImages(ctx, id, text, c.msg, c.skills)
@@ -142,8 +146,8 @@ func (c claudeSend) deliver(ctx context.Context, pane string) error {
 			owner.as, owner.reason = deliveredUserInput, "" // typed and confirmed in the outside Claude's tmux pane (#5965)
 		}
 	}
-	if handoff != nil && err == nil {
-		n.dropHandoff(id, handoff) // in with this message (not when that is not known: promptedSince tells then)
+	if hasHandoff && err == nil {
+		n.state.consumeHandoff(id, &handoffClaim) // in with this message (not when that is not known: promptedSince tells then)
 	}
 	telemetry.NodeSendOf(ctx).Confirmed(confirmed, err)
 	return err

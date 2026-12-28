@@ -240,7 +240,7 @@ type sessionState struct {
 	EngineHistory []proto.EngineLeg `json:"engine_history,omitempty"`
 	// PendingHandoff: the handoff of a switch to this session whose first message a dialog held back (engine_switch.go
 	// startEngine): put in front of the next message sent to the session, then cleared (send.go).
-	PendingHandoff *pendingHandoff `json:"pending_handoff,omitempty"`
+	PendingHandoff *recordwire.Handoff `json:"pending_handoff,omitempty"`
 	// EngineRuntime: the engine runtime (Paseo, Cindy) whose new start wrote this record (recordRuntimeStart). The
 	// runtime keeps the Agent and none of its resumes writes the record again, so Cwd is where the Agent started; a
 	// terminal start or resume writes a whole new record without it, and a launcher switch carries the switch's. An
@@ -981,13 +981,102 @@ func (s *stateFile) putBack(id string, prev sessionState, had bool) {
 	})
 }
 
-// setEngineHistory sets the conversation's earlier stretches on session id's record (nil: none), when it has one.
-func (s *stateFile) setEngineHistory(id string, legs []proto.EngineLeg) {
+// transferEngineHistory records the stretches a switch hands to a session starting under it (nil withdraws them
+// after a certainly failed start); unchanged stretches are skipped.
+func (s *stateFile) transferEngineHistory(id string, legs []proto.EngineLeg) {
 	s.update(id, func(v *sessionState) bool {
 		if proto.SameEngineHistory(v.EngineHistory, legs) {
 			return false
 		}
 		v.EngineHistory = slices.Clone(legs)
+		return true
+	})
+}
+
+// settleEngineSwitchTarget writes the switch outcome onto an existing target row and reports whether it existed.
+func (s *stateFile) settleEngineSwitchTarget(c *engineCarry, id string) bool {
+	p := c.plan
+	return s.update(id, func(v *sessionState) bool {
+		v.EngineHistory, v.PendingSwitch = slices.Clone(c.legs), nil
+		v.DispatchReadonly = v.DispatchReadonly || c.prev.DispatchReadonly
+		v.BoundaryConstraints = proto.MergeBoundaryConstraints(v.BoundaryConstraints, c.prev.BoundaryConstraints)
+		if p.to == "codex" {
+			if c.ps.Model != "" && v.Model == "" {
+				v.Model = c.ps.Model // what a Resume of it runs (resumeOtherWith)
+			}
+			if v.ModelEffort == "" {
+				v.ModelEffort = p.fresh.Effort
+			}
+		}
+		return true
+	})
+}
+
+// recordSwitchStart stores the switch-start row: directory/time, observed model pair/mode, and a parked resume's instructions/start time.
+func (s *stateFile) recordSwitchStart(c *engineCarry, id, cwd, model, effort, mode string, boundaries *proto.BoundaryConstraints, prev sessionState, hadPrev bool) {
+	p := c.plan
+	st := sessionState{Pane: p.a.PaneID, Launcher: c.ps.Launcher, Cwd: cwd, StartedAt: time.Now().UTC(), Model: model, ModelEffort: effort, EngineHistory: slices.Clone(c.legs), DispatchReadonly: c.prev.DispatchReadonly || prev.DispatchReadonly, BoundaryConstraints: boundaries, TaskInstructions: prev.TaskInstructions, TaskInstructionChannel: prev.TaskInstructionChannel}
+	if hadPrev && !prev.StartedAt.IsZero() {
+		st.StartedAt = prev.StartedAt
+	}
+	if mode == proto.ModePlan || mode == proto.ModeBypass {
+		st.AppMode = mode
+	}
+	s.put(id, st)
+}
+
+// releaseEngineSession clears the history, switch and handoff of the session switched away from, and its pane only
+// while it still names the switch pane; the caller decides the session is still being yielded.
+func (s *stateFile) releaseEngineSession(id, pane string) {
+	s.update(id, func(v *sessionState) bool {
+		v.EngineHistory, v.PendingSwitch, v.PendingHandoff = nil, nil, nil
+		if v.Pane == pane {
+			v.Pane = "" // the pane is the new session's: a reload binds it to that one only
+		}
+		return true
+	})
+}
+
+// rememberAgySwitchLeg stores the start facts of the durable agy conversation leg a switch came from.
+func (s *stateFile) rememberAgySwitchLeg(c *engineCarry, id string) {
+	s.put(id, sessionState{Launcher: c.plan.own, Cwd: c.plan.cwd, Model: c.prev.Model, ModelEffort: c.prev.ModelEffort, AppMode: c.prev.AppMode, DispatchReadonly: c.prev.DispatchReadonly, BoundaryConstraints: c.prev.BoundaryConstraints.Clone(), StartedAt: c.prev.StartedAt})
+}
+
+// handoffClaim is the private stored-instance identity only pendingHandoff issues.
+type handoffClaim struct{ h *recordwire.Handoff }
+
+// pendingHandoff returns a content copy of id's held handoff with a claim on the stored instance.
+func (s *stateFile) pendingHandoff(id string) (recordwire.Handoff, handoffClaim, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v, ok := s.Sessions[id]
+	if !ok || v.PendingHandoff == nil {
+		return recordwire.Handoff{}, handoffClaim{}, false
+	}
+	h := v.PendingHandoff
+	return *h, handoffClaim{h: h}, true
+}
+
+// holdHandoff stores the content as a new instance; a missing record is left unchanged.
+func (s *stateFile) holdHandoff(id string, h recordwire.Handoff) {
+	s.update(id, func(v *sessionState) bool {
+		v.PendingHandoff = &h
+		return true
+	})
+}
+
+// consumeHandoff clears the exact instance the claim names (a late receipt cannot clear a newer same-text handoff);
+// a nil claim clears whichever handoff is current. The pointer is the one stored at read time, so a record restored
+// from storage keeps the same identity within the loaded state.
+func (s *stateFile) consumeHandoff(id string, claim *handoffClaim) bool {
+	return s.update(id, func(v *sessionState) bool {
+		if v.PendingHandoff == nil {
+			return false
+		}
+		if claim != nil && v.PendingHandoff != claim.h {
+			return false
+		}
+		v.PendingHandoff = nil
 		return true
 	})
 }

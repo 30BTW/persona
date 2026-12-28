@@ -1013,7 +1013,7 @@ func (n *Node) quitForLauncherRestart(ctx context.Context, id, launcher string, 
 func switchStartCtx(ctx context.Context, a host.Agent, h host.Host, ref host.PaneRef, shells []string, dir, cwd string) (context.Context, context.CancelFunc) {
 	sctx := withAdoptedPane(withStartHost(ctx, h.Kind()), &host.Created{SlotID: a.TabID, SpaceID: a.WorkspaceID, Pane: ref}, shells)
 	if dir == "" || filepath.Clean(dir) != filepath.Clean(cwd) {
-		sctx = withCdFirst(sctx) // the shell is elsewhere: --resume finds the conversation by its folder (Codex runs in Dir)
+		sctx = modelswitch.WithCdFirst(sctx) // the shell is elsewhere: --resume finds the conversation by its folder (Codex runs in Dir)
 	}
 	return context.WithTimeout(sctx, switchStartWait)
 }
