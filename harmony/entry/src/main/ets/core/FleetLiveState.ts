@@ -10,6 +10,7 @@ export { buildCardUri } from './CardRoutes.ts';
 import { countdownMs, elapsedSinceMs } from './WidgetSnapshot.ts';
 import { requiresLockRedaction } from './LockScreenLiveFormState.ts';
 export { MeetingEventFence } from './LockScreenLiveFormState.ts';
+import { payloadRequiresReview } from './QuickApprovalGuard.ts';
 
 interface LivePrivacy {
   locked?: boolean;
@@ -24,6 +25,7 @@ export function allowLiveDetails(state: LivePrivacy): boolean {
 export type FleetPhase = 'needsYou' | 'working' | 'done' | 'none';
 export type FleetItemKind = 'permission' | 'plan' | 'question' | 'screen' | 'working' | 'unread';
 export type FleetLifecycleStep = 'start' | 'update' | 'endSoon' | 'nothing';
+export type FleetActionButtons = 'permissionAllowDeny' | 'permissionDenyOnly' | 'planViewApprove' | null;
 
 export interface FleetItemProgress {
   done: number;
@@ -38,9 +40,17 @@ export interface FleetItem {
   kind: FleetItemKind;
   detail: string;
   interaction: string;
+  interactionCreatedAt?: string;
+  allowBlocked?: boolean;
   since: number;
   background: boolean;
   progress: FleetItemProgress | undefined;
+}
+
+export interface FleetQuickApproveOverlayOptions {
+  readonly unverifiedInteractionIds?: ReadonlySet<string> | readonly string[];
+  readonly knownOccurrences?: ReadonlyMap<string, string>;
+  readonly owner?: SessionRouteOwner;
 }
 
 export interface FleetStats {
@@ -78,6 +88,8 @@ export interface FleetSessionSummary {
   progressStarted: number;
   interactionKind: string;
   interactionId: string;
+  interactionCreatedAt?: string;
+  allowBlocked?: boolean;
 }
 
 export interface FleetStrings {
@@ -300,6 +312,196 @@ export function isFleetItemNeedsYou(item: FleetItem): boolean {
   return item.kind !== 'working' && item.kind !== 'unread';
 }
 
+/**
+ * Resolves which Live View quick-action buttons an item offers (`apple/Shared/FleetState.swift` `actionButtons`):
+ * - `permission` + `allowBlocked` -> `'permissionDenyOnly'` (keeps `interaction` + `interactionCreatedAt` for Deny)
+ * - `permission` + `!allowBlocked` -> `'permissionAllowDeny'`
+ * - `plan` + `allowBlocked` -> `null` (tap opens card; plans have no Deny button on Live View)
+ * - `plan` + `!allowBlocked` -> `'planViewApprove'`
+ * - other kinds or empty `interaction` -> `null`
+ */
+export function fleetItemActionButtons(item: FleetItem | undefined | null): FleetActionButtons {
+  if (!item) return null;
+  const id = (item.interaction || '').trim();
+  if (!id) return null;
+  if (item.kind === 'permission') {
+    return item.allowBlocked === true ? 'permissionDenyOnly' : 'permissionAllowDeny';
+  }
+  if (item.kind === 'plan') {
+    return item.allowBlocked === true ? null : 'planViewApprove';
+  }
+  return null;
+}
+
+/** First fleet item with a quick-action button (`apple/Shared/FleetState.swift` `firstActionable`). */
+export function firstActionableFleetItem(state: FleetLiveState): FleetItem | undefined {
+  for (let i = 0; i < state.items.length; i++) {
+    if (fleetItemActionButtons(state.items[i]) !== null) {
+      return state.items[i];
+    }
+  }
+  return undefined;
+}
+
+function toInteractionIdSet(ids: ReadonlySet<string> | readonly string[] | undefined): Set<string> {
+  const out = new Set<string>();
+  if (!ids) return out;
+  if (Array.isArray(ids)) {
+    for (let i = 0; i < ids.length; i++) {
+      const id = (ids[i] || '').trim();
+      if (id) out.add(id);
+    }
+    return out;
+  }
+  (ids as ReadonlySet<string>).forEach((value: string): void => {
+    const id = (value || '').trim();
+    if (id) out.add(id);
+  });
+  return out;
+}
+
+function sameFleetOwner(a: SessionRouteOwner | undefined, b: SessionRouteOwner | undefined): boolean {
+  if (!a || !b) return true;
+  return a.profile === b.profile && a.manager === b.manager;
+}
+
+function cloneFleetItem(item: FleetItem, overrides?: {
+  interaction?: string;
+  interactionCreatedAt?: string;
+  allowBlocked?: boolean;
+}): FleetItem {
+  return {
+    owner: item.owner,
+    id: item.id,
+    title: item.title,
+    place: item.place,
+    kind: item.kind,
+    detail: item.detail,
+    interaction: overrides?.interaction !== undefined ? overrides.interaction : item.interaction,
+    interactionCreatedAt: overrides?.interactionCreatedAt !== undefined
+      ? overrides.interactionCreatedAt
+      : item.interactionCreatedAt,
+    allowBlocked: overrides?.allowBlocked !== undefined ? overrides.allowBlocked : item.allowBlocked,
+    since: item.since,
+    background: item.background,
+    progress: item.progress
+  };
+}
+
+/**
+ * Withholds quick Allow / Approve on fleet items matching `blockedInteractionIds` (or fail-closed
+ * unverified / occurrence-mismatched local decisions), keeping `interaction` and
+ * `interactionCreatedAt` intact so permission rows retain quick Deny with
+ * `X-Persona-Interaction-Created-At` (`apple/Shared/FleetState.swift` `hidingQuickApprove(for:)`).
+ * Preserves existing server-provided `allowBlocked: true` monotonically.
+ */
+export function hideFleetQuickApprove(
+  state: FleetLiveState,
+  blockedInteractionIds: ReadonlySet<string> | readonly string[],
+  options?: FleetQuickApproveOverlayOptions
+): FleetLiveState {
+  const blockedSet = toInteractionIdSet(blockedInteractionIds);
+  const unverifiedSet = toInteractionIdSet(options?.unverifiedInteractionIds);
+  const knownOccurrences = options?.knownOccurrences;
+  const overlayOwner = options?.owner;
+  const hasKnownOccurrences = Boolean(knownOccurrences && knownOccurrences.size > 0);
+  if (blockedSet.size === 0 && unverifiedSet.size === 0 && !hasKnownOccurrences) {
+    return state;
+  }
+  let changed = false;
+  const nextItems: FleetItem[] = [];
+  for (let i = 0; i < state.items.length; i++) {
+    const item = state.items[i];
+    const id = (item.interaction || '').trim();
+    let nextBlocked = item.allowBlocked === true;
+    if (id && !nextBlocked && sameFleetOwner(item.owner, overlayOwner)) {
+      if (blockedSet.has(id) || unverifiedSet.has(id)) {
+        nextBlocked = true;
+      } else if (knownOccurrences && knownOccurrences.has(id)) {
+        const knownOcc = (knownOccurrences.get(id) || '').trim();
+        const itemOcc = (item.interactionCreatedAt || '').trim();
+        if (knownOcc && (!itemOcc || itemOcc !== knownOcc)) {
+          nextBlocked = true;
+        }
+      }
+    }
+    if (nextBlocked !== (item.allowBlocked === true)) {
+      changed = true;
+      nextItems.push(cloneFleetItem(item, { allowBlocked: nextBlocked }));
+    } else {
+      nextItems.push(item);
+    }
+  }
+  if (!changed) return state;
+  return {
+    phase: state.phase,
+    needsYou: state.needsYou,
+    working: state.working,
+    unread: state.unread,
+    items: nextItems,
+    workingSince: state.workingSince,
+    assistant: state.assistant,
+    locked: state.locked,
+    lockScreenRedacted: state.lockScreenRedacted,
+    redacted: state.redacted,
+    details: state.details,
+    stats: state.stats
+  };
+}
+
+/**
+ * Projects `FleetLiveState` for lock-screen detail visibility (`apple/Shared/FleetState.swift` `tailored(details:)`).
+ * When details are hidden or redacted, clears `interaction`, `interactionCreatedAt`, and `allowBlocked`
+ * so lock-screen cards never expose quick-action bindings or review metadata.
+ */
+export function tailorFleetLockDetails(state: FleetLiveState, lockDetails: boolean): FleetLiveState {
+  const effectiveDetails = lockDetails && allowLiveDetails(state);
+  if (!effectiveDetails) {
+    const stripped: FleetItem[] = [];
+    for (let i = 0; i < state.items.length; i++) {
+      const item = state.items[i];
+      stripped.push(cloneFleetItem(item, {
+        interaction: '',
+        interactionCreatedAt: '',
+        allowBlocked: false
+      }));
+    }
+    return {
+      phase: state.phase,
+      needsYou: state.needsYou,
+      working: state.working,
+      unread: state.unread,
+      items: stripped,
+      workingSince: state.workingSince,
+      assistant: state.assistant,
+      locked: state.locked,
+      lockScreenRedacted: state.lockScreenRedacted,
+      redacted: state.redacted,
+      details: false,
+      stats: state.stats
+    };
+  }
+  if (state.details) return state;
+  return {
+    phase: state.phase,
+    needsYou: state.needsYou,
+    working: state.working,
+    unread: state.unread,
+    items: state.items,
+    workingSince: state.workingSince,
+    assistant: state.assistant,
+    locked: state.locked,
+    lockScreenRedacted: state.lockScreenRedacted,
+    redacted: state.redacted,
+    details: true,
+    stats: state.stats
+  };
+}
+
+function isUnverifiedCachedSource(obj: Record<string, Object>): boolean {
+  return readBool(obj, 'cached', false) || readBool(obj, 'stale', false) || obj['authoritative_live'] === false;
+}
+
 export function fleetItemProgressPercent(item: FleetItem): number {
   if (!item.progress || item.progress.started <= 0) return -1;
   const clamped = Math.max(0, Math.min(item.progress.done, item.progress.started));
@@ -311,6 +513,7 @@ export function decodeFleetState(raw: Record<string, Object>, lockDetails: boole
   const source = readObject(raw, 'fleet') || raw;
   const locked = requiresLockRedaction(raw) || requiresLockRedaction(source);
   lockDetails = lockDetails && !locked;
+  const cachedSource = isUnverifiedCachedSource(raw) || isUnverifiedCachedSource(source);
   const rawPhase = readString(source, 'phase', '');
   const needsYou = Math.max(0, Math.floor(readNumber(source, 'needsYou', 0)));
   const working = Math.max(0, Math.floor(readNumber(source, 'working', 0)));
@@ -334,6 +537,17 @@ export function decodeFleetState(raw: Record<string, Object>, lockDetails: boole
     const progress: FleetItemProgress | undefined = progressRaw && readNumber(progressRaw, 'started', 0) > 0
       ? { done: Math.max(0, Math.floor(readNumber(progressRaw, 'done', 0))), started: Math.floor(readNumber(progressRaw, 'started', 0)) }
       : undefined;
+    const interaction = lockDetails ? readString(item, 'interaction').trim() : '';
+    const rawCreatedAt = readString(item, 'interactionCreatedAt').trim() ||
+      readString(item, 'interaction_created_at').trim();
+    const interactionCreatedAt = lockDetails && interaction ? rawCreatedAt : '';
+    const itemCached = cachedSource || isUnverifiedCachedSource(item);
+    // Unconditionally fail closed on cached/stale/non-authoritative rows (matches QuickApprovalGuard.establishesReviewState).
+    const rawAllowBlocked = readBool(item, 'allowBlocked', false) ||
+      readBool(item, 'allow_blocked', false) ||
+      payloadRequiresReview(item) ||
+      (itemCached && (kind === 'permission' || kind === 'plan'));
+    const allowBlocked = lockDetails && interaction ? rawAllowBlocked : false;
     items.push({
       owner: owner,
       id: id,
@@ -341,7 +555,9 @@ export function decodeFleetState(raw: Record<string, Object>, lockDetails: boole
       place: readString(item, 'place'),
       kind: kind,
       detail: readString(item, 'detail'),
-      interaction: lockDetails ? readString(item, 'interaction') : '',
+      interaction: interaction,
+      interactionCreatedAt: interactionCreatedAt,
+      allowBlocked: allowBlocked,
       since: Math.max(0, readNumber(item, 'since', 0)),
       background: readBool(item, 'background', false),
       progress: progress
@@ -386,6 +602,9 @@ export function deriveFleetFromSessions(sessions: FleetSessionSummary[], lockDet
     if (isNeeds) {
       const kind: FleetItemKind = s.interactionKind === 'permission' || s.interactionKind === 'plan' || s.interactionKind === 'question'
         ? s.interactionKind as FleetItemKind : 'screen';
+      const interaction = lockDetails ? (s.interactionId || '').trim() : '';
+      const interactionCreatedAt = lockDetails && interaction ? (s.interactionCreatedAt || '').trim() : '';
+      const allowBlocked = lockDetails && interaction ? s.allowBlocked === true : false;
       needs.push({
         owner: s.owner,
         id: id,
@@ -393,7 +612,9 @@ export function deriveFleetFromSessions(sessions: FleetSessionSummary[], lockDet
         place: s.place,
         kind: kind,
         detail: s.detail,
-        interaction: lockDetails ? s.interactionId : '',
+        interaction: interaction,
+        interactionCreatedAt: interactionCreatedAt,
+        allowBlocked: allowBlocked,
         since: s.updatedAtSec,
         background: false,
         progress: undefined
@@ -469,6 +690,7 @@ export function shouldClearFleetNow(shown: FleetLiveState | undefined, next: Fle
 }
 
 export function fleetFingerprint(state: FleetLiveState): string {
+  const disclosed = state.details && allowLiveDetails(state);
   return JSON.stringify({
     phase: state.phase,
     needsYou: state.needsYou,
@@ -476,15 +698,19 @@ export function fleetFingerprint(state: FleetLiveState): string {
     unread: state.unread,
     workingSince: Math.floor(state.workingSince),
     assistant: state.assistant,
-    details: state.details,
+    details: disclosed,
     items: state.items.map((item) => ({
       id: item.id,
       profile: item.owner?.profile,
       manager: item.owner?.manager,
-      title: state.details ? item.title : '',
-      place: state.details ? item.place : '',
+      title: disclosed ? item.title : '',
+      place: disclosed ? item.place : '',
       kind: item.kind,
-      detail: state.details ? item.detail : '',
+      detail: disclosed ? item.detail : '',
+      interaction: disclosed ? (item.interaction || '') : '',
+      interactionCreatedAt: disclosed ? (item.interactionCreatedAt || '') : '',
+      allowBlocked: disclosed ? item.allowBlocked === true : false,
+      actionButtons: disclosed ? (fleetItemActionButtons(item) || '') : '',
       bg: item.background,
       p: item.progress ? `${item.progress.done}/${item.progress.started}` : ''
     }))
@@ -658,6 +884,18 @@ export function buildFleetLiveViewSpec(state: FleetLiveState, strings: FleetStri
   };
 }
 
+export function sanitizeFleetInteractionId(raw: string): string {
+  return sanitizeLiveViewRouteId(raw || '', 128);
+}
+
+export function sanitizeFleetTimestamp(raw: string): string {
+  const value = (raw || '').trim();
+  if (!value || value.length > 64) return '';
+  if (!/^[0-9T:.\-+Z]+$/.test(value)) return '';
+  if (isLiveViewSensitive(value)) return '';
+  return value;
+}
+
 /** Builds bounded (<= 50 pairs) string parameters for API 26 `LiveViewCardExtensionAbility.onRender`. */
 export function buildCustomLiveViewParams(
   state: FleetLiveState,
@@ -680,8 +918,20 @@ export function buildCustomLiveViewParams(
   for (let i = 0; i < visibleItems.length; i++) {
     const item = visibleItems[i];
     const line = details ? detailedLine(item, strings) : anonymousLine(item, strings);
-    params['item' + String(i)] = line.slice(0, 120);
-    params['itemKind' + String(i)] = item.kind;
+    const idx = String(i);
+    params['item' + idx] = line.slice(0, 120);
+    params['itemKind' + idx] = item.kind;
+    if (details) {
+      const safeInteraction = sanitizeFleetInteractionId(item.interaction || '');
+      const safeCreatedAt = safeInteraction ? sanitizeFleetTimestamp(item.interactionCreatedAt || '') : '';
+      const buttons = safeInteraction
+        ? fleetItemActionButtons(cloneFleetItem(item, { interaction: safeInteraction }))
+        : null;
+      params['itemAction' + idx] = buttons || '';
+      params['itemAllowBlocked' + idx] = item.allowBlocked === true ? '1' : '0';
+      params['itemInteraction' + idx] = safeInteraction;
+      params['itemCreatedAt' + idx] = safeCreatedAt;
+    }
   }
   return params;
 }
@@ -772,6 +1022,8 @@ export function sampleFleetState(phase: string, lockDetails: boolean, nowMs: num
     kind: 'permission',
     detail: 'Bash: hvigorw assembleHap',
     interaction: lockDetails ? 'demo-plan-review' : '',
+    interactionCreatedAt: lockDetails ? new Date((nowSec - 90) * 1000).toISOString() : '',
+    allowBlocked: false,
     since: nowSec - 90,
     background: false,
     progress: undefined

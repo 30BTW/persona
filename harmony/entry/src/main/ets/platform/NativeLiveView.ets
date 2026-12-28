@@ -5,7 +5,16 @@ import { common, wantAgent } from '@kit.AbilityKit';
 import { getCachedBundleName } from './BundleInfoCache';
 import type { WantAgent } from '@ohos.wantAgent';
 import type { ClientModel } from '../models/ClientModel';
-import { ResourceRow, Wire } from '../models/Wire';
+import { Decision, ResourceRow, Wire } from '../models/Wire';
+import { interactionCreatedAt, interactionRequiresCardInput } from '../models/InteractionDecision';
+import {
+  canQuickAnswerCard,
+  establishesReviewState,
+  payloadRequiresReview,
+  quickApprovalSnapshotFromWire,
+  resolveStrictWireOwnership
+} from '../core/QuickApprovalGuard';
+import type { QuickApprovalCardSnapshot } from '../core/QuickApprovalGuard';
 import { isSingularCount } from '../core/LocalePluralize';
 import { tr } from '../design/Strings';
 import { shouldEndLiveViewOnBackground } from '../core/HubModules';
@@ -31,6 +40,7 @@ import {
   emptyMeetingLiveState,
   emptyRecordingLiveState,
   emptySwarmLiveState,
+  hideFleetQuickApprove,
   isFleetWorthUpdating,
   nextMeetingScheduleTransitionDelayMs,
   nextMeetingTransitionDelayMs,
@@ -38,11 +48,14 @@ import {
   reconcileMeetingStateAtTime,
   sameMeetingOccurrence,
   sampleFleetState,
-  shouldClearFleetNow
+  shouldClearFleetNow,
+  tailorFleetLockDetails
 } from '../core/FleetLiveState';
 import type {
+  FleetItem,
   FleetLiveState,
   FleetLiveViewSpec,
+  FleetQuickApproveOverlayOptions,
   FleetSessionSummary,
   FleetStrings,
   MeetingLiveScheduleEntry,
@@ -150,6 +163,13 @@ function swarmStrings(): SwarmLiveStrings {
   };
 }
 
+function activeModelManager(model: ClientModel | undefined): string {
+  if (!model) return '';
+  const profileManager = (model.profile?.manager || '').trim();
+  if (profileManager) return profileManager;
+  return (model.rosterDefaultId || '').trim();
+}
+
 function summarizeSession(model: ClientModel, row: ResourceRow): FleetSessionSummary {
   const data = row.data();
   const machineId = row.machine || Wire.text(data, 'machine_id');
@@ -166,11 +186,39 @@ function summarizeSession(model: ClientModel, row: ResourceRow): FleetSessionSum
   const spaceName = Wire.text(data, 'space_name');
   const place = [machineName, spaceName].filter((part: string) => !!part).join(' · ');
   const interaction = Wire.object(data, 'pending_interaction');
+  const interactionId = Wire.text(interaction, 'id');
+  const interactionCreatedAtText = Wire.text(interaction, 'created_at') ||
+    Wire.text(interaction, 'interaction_created_at') ||
+    Wire.text(interaction, 'interactionCreatedAt') ||
+    Wire.text(data, 'interaction_created_at') ||
+    Wire.text(data, 'interactionCreatedAt');
+  let allowBlocked = false;
+  if (interactionId) {
+    const cachedRow = Wire.bool(data, 'cached') || Wire.bool(data, 'stale') ||
+      Wire.bool(interaction, 'cached') || Wire.bool(interaction, 'stale') ||
+      data['authoritative_live'] === false || interaction['authoritative_live'] === false;
+    if (cachedRow || Wire.bool(interaction, 'allow_blocked') || Wire.bool(interaction, 'allowBlocked') ||
+      Wire.bool(data, 'allow_blocked') || Wire.bool(data, 'allowBlocked') ||
+      payloadRequiresReview(interaction) || payloadRequiresReview(data)) {
+      allowBlocked = true;
+    } else {
+      const rowEnvelope: Record<string, Object> = Wire.payload(
+        ['manager', 'machine_id', 'session_id', 'interaction'],
+        [row.manager || Wire.text(data, 'manager'), machineId, sessionId, interaction]
+      );
+      const envelopeOwnership = resolveStrictWireOwnership(rowEnvelope);
+      const snap = envelopeOwnership ? quickApprovalSnapshotFromWire(interaction) : null;
+      if (!snap || snap.requiresInput || snap.requiresReview === true ||
+        snap.readOnlyBlocked === true || snap.supervisorHeld === true || !snap.canSubmit) {
+        allowBlocked = true;
+      }
+    }
+  }
   const bgDetail = runningWorkflow
     ? [Wire.text(runningWorkflow, 'name'), Wire.text(runningWorkflow, 'phase')].filter((part: string) => !!part).join(' · ')
     : Wire.text(work, 'background_detail') || Wire.text(data, 'last_text');
   return {
-    owner: sessionRouteOwner(row.group, row.manager, model.profile.id, model.profile.manager),
+    owner: sessionRouteOwner(row.group, row.manager, model.profile.id, activeModelManager(model)),
     machine: machineId,
     session: sessionId,
     title: row.title || Wire.text(data, 'title') || tr('agent_untitled'),
@@ -185,8 +233,147 @@ function summarizeSession(model: ClientModel, row: ResourceRow): FleetSessionSum
     progressDone: runningWorkflow ? Wire.number(runningWorkflow, 'agents_done', 0) : 0,
     progressStarted: runningWorkflow ? Wire.number(runningWorkflow, 'agents_started', 0) : 0,
     interactionKind: Wire.text(interaction, 'kind') || Wire.text(data, 'needs_you_kind'),
-    interactionId: Wire.text(interaction, 'id')
+    interactionId: interactionId,
+    interactionCreatedAt: interactionCreatedAtText,
+    allowBlocked: allowBlocked
   };
+}
+
+interface FleetDecisionOverlay {
+  readonly blockedIds: Set<string>;
+  readonly unverifiedIds: Set<string>;
+  readonly knownOccurrences: Map<string, string>;
+}
+
+interface OptionalModelLiveGuardHooks {
+  isLiveObservedDecision?: (decision: Decision) => boolean;
+  liveObservedSnapshotsForIds?: (ids: ReadonlySet<string>) => QuickApprovalCardSnapshot[];
+  liveObservedCardSnapshots?: () => QuickApprovalCardSnapshot[];
+  pendingDecisionsForIds?: (ids: ReadonlySet<string>) => Decision[];
+}
+
+function collectFleetDecisionOverlay(
+  model: ClientModel | undefined,
+  activeManager: string,
+  items: readonly FleetItem[],
+  lookupPendingDecisions: (targetIds: ReadonlySet<string>) => Decision[]
+): FleetDecisionOverlay {
+  const blockedIds = new Set<string>();
+  const unverifiedIds = new Set<string>();
+  const knownOccurrences = new Map<string, string>();
+  if (!model || items.length === 0) {
+    return { blockedIds: blockedIds, unverifiedIds: unverifiedIds, knownOccurrences: knownOccurrences };
+  }
+  const targetIds = new Set<string>();
+  for (let i = 0; i < items.length; i++) {
+    const id = (items[i].interaction || '').trim();
+    if (id) targetIds.add(id);
+  }
+  if (targetIds.size === 0) {
+    return { blockedIds: blockedIds, unverifiedIds: unverifiedIds, knownOccurrences: knownOccurrences };
+  }
+  const hooks = model as Object as OptionalModelLiveGuardHooks;
+  const matchedDecisions: Decision[] = typeof hooks.pendingDecisionsForIds === 'function'
+    ? hooks.pendingDecisionsForIds(targetIds)
+    : lookupPendingDecisions(targetIds);
+  if (model.decision) {
+    const id = (model.decision.id || '').trim();
+    if (id && targetIds.has(id) && !matchedDecisions.includes(model.decision)) {
+      matchedDecisions.push(model.decision);
+    }
+  }
+  const hasLiveDecisionHook = typeof hooks.isLiveObservedDecision === 'function';
+  for (let i = 0; i < matchedDecisions.length; i++) {
+    const dec = matchedDecisions[i];
+    const id = (dec.id || '').trim();
+    if (!dec.raw || !dec.raw.trim()) {
+      unverifiedIds.add(id);
+      continue;
+    }
+    let rawObj: Record<string, Object> | undefined;
+    try {
+      const parsed = Wire.parse(dec.raw);
+      if (Object.keys(parsed).length > 0) rawObj = parsed;
+    } catch (_) {
+      rawObj = undefined;
+    }
+    if (!rawObj) {
+      unverifiedIds.add(id);
+      continue;
+    }
+    const ownership = resolveStrictWireOwnership(rawObj);
+    if (!ownership) {
+      blockedIds.add(id);
+      continue;
+    }
+    if ((dec.machine && ownership.machine && dec.machine !== ownership.machine) ||
+      (dec.session && ownership.session && dec.session !== ownership.session)) {
+      blockedIds.add(id);
+      continue;
+    }
+    if (ownership.manager && activeManager && ownership.manager !== activeManager) {
+      continue;
+    }
+    const createdAt = interactionCreatedAt(dec).trim();
+    if (createdAt) {
+      const prior = knownOccurrences.get(id);
+      if (prior && prior !== createdAt) {
+        blockedIds.add(id);
+      } else {
+        knownOccurrences.set(id, createdAt);
+      }
+    }
+    if (interactionRequiresCardInput(dec)) {
+      blockedIds.add(id);
+      continue;
+    }
+    const snap = quickApprovalSnapshotFromWire(rawObj);
+    if (!snap || snap.requiresInput || snap.requiresReview === true ||
+      snap.readOnlyBlocked === true || snap.supervisorHeld === true || !snap.canSubmit) {
+      blockedIds.add(id);
+      continue;
+    }
+    if (dec.status && dec.status !== 'open') {
+      unverifiedIds.add(id);
+      continue;
+    }
+    // Unconditionally fail closed on cached/stale/non-authoritative decisions or decisions not observed live in this process.
+    const markedUnverified = Wire.bool(rawObj, 'cached') || Wire.bool(rawObj, 'stale') ||
+      rawObj['authoritative_live'] === false;
+    if (markedUnverified || (hasLiveDecisionHook && !hooks.isLiveObservedDecision!(dec))) {
+      unverifiedIds.add(id);
+    }
+  }
+  const liveSnapshots: QuickApprovalCardSnapshot[] = typeof hooks.liveObservedSnapshotsForIds === 'function'
+    ? hooks.liveObservedSnapshotsForIds(targetIds)
+    : typeof hooks.liveObservedCardSnapshots === 'function'
+      ? hooks.liveObservedCardSnapshots()
+      : [];
+  if (liveSnapshots.length > 0) {
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      const id = (item.interaction || '').trim();
+      if (!id) continue;
+      const itemOcc = (item.interactionCreatedAt || '').trim();
+      const matching: QuickApprovalCardSnapshot[] = [];
+      let liveHasOccurrence = false;
+      for (let j = 0; j < liveSnapshots.length; j++) {
+        const snap = liveSnapshots[j];
+        if (snap.id !== id) continue;
+        if (snap.manager && activeManager && snap.manager !== activeManager) continue;
+        if (snap.createdAt && snap.createdAt.trim()) liveHasOccurrence = true;
+        matching.push(snap);
+      }
+      if (matching.length > 0) {
+        if ((liveHasOccurrence && !itemOcc) ||
+          !establishesReviewState(matching) ||
+          !canQuickAnswerCard(id, itemOcc || undefined, true, false, matching)) {
+          blockedIds.add(id);
+        }
+      }
+    }
+  }
+  return { blockedIds: blockedIds, unverifiedIds: unverifiedIds, knownOccurrences: knownOccurrences };
 }
 
 function extractSwarmInputFromRow(row: ResourceRow, owner: SessionRouteOwner): SwarmSessionLiveInput | null {
@@ -357,6 +544,86 @@ export class NativeLiveView {
   private swarmIntentAtMs: number = 0;
   private swarmIntentSeq: number = 0;
   private rawHubFleet: Record<string, Object> | undefined;
+  private rawLocalFleet: FleetLiveState | undefined;
+  private fleetOverlayOwner: string = '';
+  private fleetBlockedIds: Set<string> = new Set();
+  private fleetUnverifiedIds: Set<string> = new Set();
+  private fleetKnownOccurrences: Map<string, string> = new Map();
+  private pendingDecisionIndexRef: Decision[] | undefined = undefined;
+  private pendingDecisionIndexLen: number = -1;
+  private pendingDecisionIndexById: Map<string, Decision[]> = new Map();
+
+  private clearFleetOverlay(): void {
+    this.fleetOverlayOwner = '';
+    this.fleetBlockedIds.clear();
+    this.fleetUnverifiedIds.clear();
+    this.fleetKnownOccurrences.clear();
+    this.pendingDecisionIndexRef = undefined;
+    this.pendingDecisionIndexLen = -1;
+    this.pendingDecisionIndexById.clear();
+  }
+
+  private lookupModelPendingDecisionsById(model: ClientModel, targetIds: ReadonlySet<string>): Decision[] {
+    const out: Decision[] = [];
+    if (!Array.isArray(model.pendingDecisions) || targetIds.size === 0) return out;
+    const decisions = model.pendingDecisions;
+    if (this.pendingDecisionIndexRef !== decisions || this.pendingDecisionIndexLen !== decisions.length) {
+      this.pendingDecisionIndexById.clear();
+      for (let i = 0; i < decisions.length; i++) {
+        const dec = decisions[i];
+        if (!dec) continue;
+        const id = (dec.id || '').trim();
+        if (!id) continue;
+        const bucket = this.pendingDecisionIndexById.get(id);
+        if (bucket) {
+          bucket.push(dec);
+        } else {
+          this.pendingDecisionIndexById.set(id, [dec]);
+        }
+      }
+      this.pendingDecisionIndexRef = decisions;
+      this.pendingDecisionIndexLen = decisions.length;
+    }
+    targetIds.forEach((id: string): void => {
+      const bucket = this.pendingDecisionIndexById.get(id);
+      if (!bucket) return;
+      for (let i = 0; i < bucket.length; i++) {
+        out.push(bucket[i]);
+      }
+    });
+    return out;
+  }
+
+  private applyStoredFleetOverlay(state: FleetLiveState): FleetLiveState {
+    const currentOwnerKey = JSON.stringify([this.ownerProfile, this.ownerManager]);
+    if (this.fleetOverlayOwner !== currentOwnerKey) return state;
+    const overlayOptions: FleetQuickApproveOverlayOptions = {
+      unverifiedInteractionIds: this.fleetUnverifiedIds,
+      knownOccurrences: this.fleetKnownOccurrences,
+      owner: { profile: this.ownerProfile, manager: this.ownerManager }
+    };
+    return hideFleetQuickApprove(state, this.fleetBlockedIds, overlayOptions);
+  }
+
+  private overlayFleetState(model: ClientModel, state: FleetLiveState): FleetLiveState {
+    const activeManager = this.ownerManager || activeModelManager(model);
+    const overlay = collectFleetDecisionOverlay(
+      model,
+      activeManager,
+      state.items,
+      (targetIds: ReadonlySet<string>): Decision[] => this.lookupModelPendingDecisionsById(model, targetIds)
+    );
+    this.fleetOverlayOwner = JSON.stringify([this.ownerProfile, activeManager]);
+    this.fleetBlockedIds = overlay.blockedIds;
+    this.fleetUnverifiedIds = overlay.unverifiedIds;
+    this.fleetKnownOccurrences = overlay.knownOccurrences;
+    const overlayOptions: FleetQuickApproveOverlayOptions = {
+      unverifiedInteractionIds: overlay.unverifiedIds,
+      knownOccurrences: overlay.knownOccurrences,
+      owner: { profile: this.ownerProfile, manager: activeManager }
+    };
+    return hideFleetQuickApprove(state, overlay.blockedIds, overlayOptions);
+  }
 
   // Capture before the calendar request, not when an out-of-order response arrives.
   reserveMeetingRevision(): number {
@@ -1335,19 +1602,13 @@ export class NativeLiveView {
       const swarmRefresh = this.enqueueSwarmVoid((): Promise<void> => this.runSwarmPrivacyRefresh(sSeq));
 
       await this.savePrefs();
-      const rebuilt: FleetLiveState = this.rawHubFleet
+      const rebuiltBase: FleetLiveState = this.rawHubFleet
         ? decodeFleetState(this.rawHubFleet, this.lockDetails, { profile: this.ownerProfile, manager: this.ownerManager })
-        : {
-          phase: this.currentState.phase,
-          needsYou: this.currentState.needsYou,
-          working: this.currentState.working,
-          unread: this.currentState.unread,
-          items: this.currentState.items,
-          workingSince: this.currentState.workingSince,
-          assistant: this.currentState.assistant,
-          details: this.lockDetails && this.fleetSourceAllowsDetails(),
-          stats: this.currentState.stats
-        };
+        : tailorFleetLockDetails(
+          this.rawLocalFleet || this.currentState,
+          this.lockDetails && this.fleetSourceAllowsDetails()
+        );
+      const rebuilt: FleetLiveState = this.applyStoredFleetOverlay(rebuiltBase);
       this.currentState = rebuilt;
       if (this.active || this.fleetSurface.outstanding) await this.applyState(rebuilt, Date.now(), true);
       await Promise.all([meetingRefresh, swarmRefresh]);
@@ -2882,12 +3143,20 @@ export class NativeLiveView {
   /** Called when Hub pushes a `{"type":"fleet","fleet":{...}}` WebSocket event. */
   async receiveFleetEvent(model: ClientModel, data: Record<string, Object>, nowMs: number = Date.now()): Promise<void> {
     this.ownerProfile = model.profile.id;
-    this.ownerManager = model.profile.manager;
+    this.ownerManager = activeModelManager(model);
     this.rawHubFleet = data;
-    const state = decodeFleetState(data, this.lockDetails, { profile: this.ownerProfile, manager: this.ownerManager });
+    this.rawLocalFleet = undefined;
+    const ownerObj: SessionRouteOwner = { profile: this.ownerProfile, manager: this.ownerManager };
+    const fullDecoded = decodeFleetState(data, true, ownerObj);
     const owner = JSON.stringify([this.ownerProfile, this.ownerManager]);
-    if (state.locked) this.redactedFleetOwners.add(owner);
+    if (fullDecoded.locked) this.redactedFleetOwners.add(owner);
     else this.redactedFleetOwners.delete(owner);
+    // Always compute the <=3-item overlay against un-stripped interaction IDs so toggling
+    // lockDetails false -> true never drops local requires_review/unverified protection.
+    const overlaid = this.overlayFleetState(model, fullDecoded);
+    const state = this.lockDetails && !fullDecoded.locked
+      ? overlaid
+      : tailorFleetLockDetails(overlaid, false);
     this.currentState = state;
     await this.applyState(state, nowMs);
   }
@@ -2895,7 +3164,7 @@ export class NativeLiveView {
   /** Local fallback derivation from catalog sessions (used in Demo mode or before Hub sends `fleet`). */
   async syncFromModel(model: ClientModel, nowMs: number = Date.now()): Promise<void> {
     const profileId = model.profile.id;
-    const profileManager = model.profile.manager;
+    const profileManager = activeModelManager(model);
     this.ownerProfile = profileId;
     this.ownerManager = profileManager;
     this.rawHubFleet = undefined;
@@ -2906,7 +3175,10 @@ export class NativeLiveView {
         !Wire.bool(data, 'hidden_by_directory');
     });
     const summaries: FleetSessionSummary[] = liveRows.map((row: ResourceRow) => summarizeSession(model, row));
-    const state = deriveFleetFromSessions(summaries, this.lockDetails && this.fleetSourceAllowsDetails(), model.assistantReplyWorking());
+    const fullLocal = deriveFleetFromSessions(summaries, true, model.assistantReplyWorking());
+    const overlaidLocal = this.overlayFleetState(model, fullLocal);
+    this.rawLocalFleet = overlaidLocal;
+    const state = tailorFleetLockDetails(overlaidLocal, this.lockDetails && this.fleetSourceAllowsDetails());
     this.currentState = state;
     // Register Swarm intent synchronously before awaiting Fleet so concurrent teardown cancels it deterministically.
     const swarmInputs: SwarmSessionLiveInput[] = [];
@@ -2957,9 +3229,11 @@ export class NativeLiveView {
     if (hubId && this.ownerProfile && this.ownerProfile !== hubId &&
       !this.currentState.items.some((item): boolean => item.owner?.profile === hubId) &&
       !this.shownState?.items.some((item): boolean => item.owner?.profile === hubId)) return;
-    if (hubId) {
+    if (hubId || !this.enabled) {
       this.currentState = emptyFleetState(false);
       this.rawHubFleet = undefined;
+      this.rawLocalFleet = undefined;
+      this.clearFleetOverlay();
     }
     this.cancelEndTimer();
     if (this.fleetBackground) this.fleetBackground.retired = true;

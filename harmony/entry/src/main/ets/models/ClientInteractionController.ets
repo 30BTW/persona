@@ -9,6 +9,7 @@ import {
   resolveStrictWireOwnership
 } from '../core/QuickApprovalGuard';
 import type { QuickApprovalCardSnapshot } from '../core/QuickApprovalGuard';
+export type { QuickApprovalCardSnapshot } from '../core/QuickApprovalGuard';
 import type { DemoRepository } from './DemoRepository';
 import { DELEGATED_KEPT_MAX, buildOwnerApprovalReplyBody, decodeInteractionDecision, extractOwnerApprovalPhrase, firstBlockingDecision, interactionCanSubmit, interactionCanUseOwnerApprovalPhrase, interactionCreatedAt, interactionRawData, interactionRequiresFullCardReview, interactionResolution, isPersonaAskUserQuestion, parseDelegatedQuestions, parseResolutionInfo, reanswerErrorKey } from './InteractionDecision';
 import type { DelegatedAnswer, DelegatedQuestion } from '../core/DelegateDecisions';
@@ -181,6 +182,53 @@ export class ClientInteractionController {
   private discardedReadSnapshots: Record<string, Object>[][] = [];
   private readSnapshotOrders: ReadSnapshotOrderTag[] = [];
   private liveObservedEntries: Map<string, LiveObservedEntry> = new Map();
+  private liveObservedById: Map<string, LiveObservedEntry[]> = new Map();
+  private pendingDecisionsIndexRef: Decision[] | undefined = undefined;
+  private pendingDecisionsIndexLen: number = -1;
+  private pendingDecisionsById: Map<string, Decision[]> = new Map();
+
+  private rebuildPendingDecisionsIndex(decisions: Decision[]): void {
+    this.pendingDecisionsById.clear();
+    for (let i = 0; i < decisions.length; i++) {
+      const dec = decisions[i];
+      if (!dec) continue;
+      const id = (dec.id || '').trim();
+      if (!id) continue;
+      const bucket = this.pendingDecisionsById.get(id);
+      if (bucket) {
+        bucket.push(dec);
+      } else {
+        this.pendingDecisionsById.set(id, [dec]);
+      }
+    }
+    this.pendingDecisionsIndexRef = decisions;
+    this.pendingDecisionsIndexLen = decisions.length;
+  }
+
+  private ensurePendingDecisionsIndex(): Map<string, Decision[]> {
+    const decisions = this.model.pendingDecisions;
+    if (this.pendingDecisionsIndexRef !== decisions || this.pendingDecisionsIndexLen !== decisions.length) {
+      this.rebuildPendingDecisionsIndex(decisions);
+    }
+    return this.pendingDecisionsById;
+  }
+
+  private addLiveObservedToIndex(entry: LiveObservedEntry): void {
+    const id = entry.snapshot.id;
+    const bucket = this.liveObservedById.get(id);
+    if (bucket) {
+      bucket.push(entry);
+    } else {
+      this.liveObservedById.set(id, [entry]);
+    }
+  }
+
+  private rebuildLiveObservedIndex(): void {
+    this.liveObservedById.clear();
+    this.liveObservedEntries.forEach((entry: LiveObservedEntry): void => {
+      this.addLiveObservedToIndex(entry);
+    });
+  }
 
   constructor(model: ClientModel, host: ClientInteractionHost) {
     this.model = model;
@@ -211,6 +259,7 @@ export class ClientInteractionController {
       this.liveCommittedReadOrder = ++this.liveReadOrder;
       this.lastAppliedAttentionRevision = -1;
       this.liveObservedEntries.clear();
+      this.liveObservedById.clear();
     }
   }
 
@@ -240,6 +289,7 @@ export class ClientInteractionController {
       if (!entry) continue;
       this.liveObservedEntries.set(this.liveEntryKey(entry.snapshot), entry);
     }
+    this.rebuildLiveObservedIndex();
   }
 
   private recordSessionLiveObservedInteractions(
@@ -277,6 +327,7 @@ export class ClientInteractionController {
       if (!entry) continue;
       this.liveObservedEntries.set(this.liveEntryKey(entry.snapshot), entry);
     }
+    this.rebuildLiveObservedIndex();
   }
 
   clearLiveObservedInteractions(): void {
@@ -286,6 +337,7 @@ export class ClientInteractionController {
     this.lastAppliedAttentionRevision = -1;
     this.liveSnapshotRevision++;
     this.liveObservedEntries.clear();
+    this.liveObservedById.clear();
   }
 
   liveObservedCardSnapshots(): QuickApprovalCardSnapshot[] {
@@ -293,6 +345,35 @@ export class ClientInteractionController {
     const out: QuickApprovalCardSnapshot[] = [];
     this.liveObservedEntries.forEach((entry: LiveObservedEntry): void => {
       out.push(entry.snapshot);
+    });
+    return out;
+  }
+
+  liveObservedCardSnapshotsForIds(ids: ReadonlySet<string>): QuickApprovalCardSnapshot[] {
+    this.syncLiveObservedEpoch();
+    const out: QuickApprovalCardSnapshot[] = [];
+    if (ids.size === 0 || this.liveObservedById.size === 0) return out;
+    ids.forEach((id: string): void => {
+      const bucket = this.liveObservedById.get(id);
+      if (!bucket) return;
+      for (let i = 0; i < bucket.length; i++) {
+        out.push(bucket[i].snapshot);
+      }
+    });
+    return out;
+  }
+
+  pendingDecisionsForIds(ids: ReadonlySet<string>): Decision[] {
+    const out: Decision[] = [];
+    if (ids.size === 0) return out;
+    const index = this.ensurePendingDecisionsIndex();
+    if (index.size === 0) return out;
+    ids.forEach((id: string): void => {
+      const bucket = index.get(id);
+      if (!bucket) return;
+      for (let i = 0; i < bucket.length; i++) {
+        out.push(bucket[i]);
+      }
     });
     return out;
   }
@@ -306,15 +387,16 @@ export class ClientInteractionController {
   ): QuickApprovalCardSnapshot[] {
     this.syncLiveObservedEpoch();
     const out: QuickApprovalCardSnapshot[] = [];
-    this.liveObservedEntries.forEach((entry: LiveObservedEntry): void => {
-      const snap = entry.snapshot;
-      if (snap.id !== id) return;
-      if (occurrence !== undefined && snap.createdAt !== occurrence) return;
-      if (manager && snap.manager && snap.manager !== manager) return;
-      if (machine && snap.machine !== machine) return;
-      if (session && snap.session !== session) return;
+    const bucket = this.liveObservedById.get(id);
+    if (!bucket) return out;
+    for (let i = 0; i < bucket.length; i++) {
+      const snap = bucket[i].snapshot;
+      if (occurrence !== undefined && snap.createdAt !== occurrence) continue;
+      if (manager && snap.manager && snap.manager !== manager) continue;
+      if (machine && snap.machine !== machine) continue;
+      if (session && snap.session !== session) continue;
       out.push(snap);
-    });
+    }
     return out;
   }
 
@@ -574,6 +656,7 @@ export class ClientInteractionController {
     }
     this.pendingDecisionTarget = target;
     this.model.pendingDecisions = next;
+    this.rebuildPendingDecisionsIndex(next);
     this.model.personaQuestions = next.filter((request: Decision): boolean => isPersonaAskUserQuestion(request, this.model.selected.kind));
     this.model.decision = firstBlockingDecision(next, this.model.selected.kind);
     this.decisionReadyTarget = target;
@@ -705,6 +788,7 @@ export class ClientInteractionController {
       }
       if (matches(decision)) decision.status = 'resolved';
       this.model.pendingDecisions = this.model.pendingDecisions.filter((item: Decision): boolean => !matches(item));
+      this.rebuildPendingDecisionsIndex(this.model.pendingDecisions);
       if (this.model.decision && matches(this.model.decision)) this.model.decision = undefined;
       this.host.queueRefresh();
       return true;

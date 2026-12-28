@@ -200,7 +200,7 @@ import type { PushKitDiagnosticsSnapshot } from '../core/PushKitDiagnostics';
 import { ClientConnectionController, type ClientConnectionHost } from './ClientConnectionController';
 import { ClientSessionStore, type ClientSessionStoreHost, type HeldActionReceipt } from './ClientSessionStore';
 import { ClientResourceController, type ClientResourceHost } from './ClientResourceController';
-import { ClientInteractionController, type ClientInteractionHost } from './ClientInteractionController';
+import { ClientInteractionController, type ClientInteractionHost, type QuickApprovalCardSnapshot } from './ClientInteractionController';
 import { ClientHealthSnapshotStorage } from './ClientHealthSnapshotStorage';
 import { ClientAssistantLabsController } from './ClientAssistantLabsController';
 import { ClientMessagingController, type ClientMessagingHost } from './ClientMessagingController';
@@ -813,6 +813,9 @@ export class ClientModel {
   @Trace delegatedRevision: number = 0;
 
   delegatedForSelected(): DelegatedAnswer[] { return this.interactions.delegatedForSelected(); }
+  isLiveObservedDecision(decision: Decision): boolean { return this.interactions.isLiveObservedDecision(decision); }
+  liveObservedSnapshotsForIds(ids: ReadonlySet<string>): QuickApprovalCardSnapshot[] { return this.interactions.liveObservedCardSnapshotsForIds(ids); }
+  pendingDecisionsForIds(ids: ReadonlySet<string>): Decision[] { return this.interactions.pendingDecisionsForIds(ids); }
 
   reansweredFor(uid: string): Record<string, string> | undefined { return this.interactions.reansweredFor(uid); }
 
