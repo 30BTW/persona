@@ -24,6 +24,8 @@ registerHooks({
       return { url: new URL('../core/InboxActions.ts', context.parentURL).href, shortCircuit: true };
     if (specifier === '../core/InboxFolders')
       return { url: new URL('../core/InboxFolders.ts', context.parentURL).href, shortCircuit: true };
+    if (specifier === '../core/InboxMessageHelpers')
+      return { url: new URL('../core/InboxMessageHelpers.ts', context.parentURL).href, shortCircuit: true };
     if (specifier === '../core/OutboundSenders' || specifier === '../core/DriverDescriptor')
       return { url: new URL(specifier + '.ts', context.parentURL).href, shortCircuit: true };
     if (specifier === '../core/TasksKernel')
@@ -68,7 +70,7 @@ registerHooks({
   }
 });
 
-const { InboxAttachmentDraft, InboxWorkspace, inboxRowSourceLabel, inboxTier } = await import('../entry/src/main/ets/models/InboxWorkspace.ets');
+const { InboxAttachmentDraft, InboxWorkspace, inboxLineKey, inboxRowSourceLabel, inboxTier } = await import('../entry/src/main/ets/models/InboxWorkspace.ets');
 const createInboxWorkspace = testFixture(InboxWorkspace, workspace => workspace.close());
 const { HubRepository } = await import('../entry/src/main/ets/models/HubRepository.ets');
 const { ResourceRow } = await import('../entry/src/main/ets/models/Wire.ets');
@@ -1707,4 +1709,37 @@ test('bulk actions over a thousand named items go in batches one after another; 
   assert.equal(all.undoIds.length, 2500);
   await workspace.bulkAction('reopen', undefined, all.undoIds);
   assert.deepEqual(sent, [['done', 'filter'], ['reopen', 1000], ['reopen', 1000], ['reopen', 500]]);
+});
+
+test('InboxWorkspace preserves lazy short-circuit evaluation for accountName, inboxLineKey, and replyRecipient', () => {
+  const validRow = new ResourceRow('row-valid', 'Valid Item', 'inbox');
+  validRow.manager = 'work';
+  validRow.raw = JSON.stringify({ account: 'acc-1', account_name: 'Work Mail' });
+
+  const malformedRow = new ResourceRow('row-bad', 'Malformed Item', 'inbox');
+  malformedRow.manager = 'work';
+  malformedRow.raw = '{malformed-json';
+
+  const workspace = createInboxWorkspace();
+  workspace.items = [validRow, malformedRow];
+
+  // accountName('all') short-circuits before reading any row.
+  assert.equal(workspace.accountName('all'), 'all');
+  // accountName stops on the first matching row without parsing later rows.
+  assert.equal(workspace.accountName('acc-1'), 'Work Mail');
+
+  // Non-session inboxLineKey short-circuits without parsing row.raw.
+  assert.equal(inboxLineKey(malformedRow), malformedRow.key());
+
+  // Thread-reference replyRecipient short-circuits without parsing selected.raw.
+  const threadRefRow = new ResourceRow('thr-1', 'Fallback Title', 'todo_thread');
+  threadRefRow.raw = '{malformed-json';
+  workspace.selected = threadRefRow;
+  workspace.referenceMode = true;
+  workspace.referenceThreadTitle = 'Design Review Thread';
+  workspace.referenceThreadId = 'thr-1';
+  assert.equal(workspace.replyRecipient(), 'Design Review Thread');
+
+  workspace.referenceThreadTitle = '';
+  assert.equal(workspace.replyRecipient(), 'thr-1');
 });
