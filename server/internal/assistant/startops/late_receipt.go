@@ -5,7 +5,10 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 const lateReceiptWait = time.Minute
@@ -29,8 +32,12 @@ func lateReceipt(ctx context.Context, st Store, id proto.StartOpID, caller, dige
 	check, cancel := context.WithTimeout(context.WithoutCancel(ctx), lateReceiptWait)
 	defer cancel()
 	op, err := st.AssistantStartOp(check, id)
-	if err != nil || op == nil || !isUnfinished(*op) || op.OpID != id ||
+	if err != nil || op == nil || op.OpID != id ||
 		op.Caller != caller || op.Digest != digest || op.TargetMachineID == "" {
+		return original
+	}
+	original.lateTarget = op.TargetMachineID
+	if !isUnfinished(*op) {
 		return original
 	}
 	for delay := time.Second; check.Err() == nil; delay = min(2*delay, 8*time.Second) {
@@ -39,6 +46,7 @@ func lateReceipt(ctx context.Context, st Store, id proto.StartOpID, caller, dige
 			break
 		}
 		if out.disposition == dispositionDone {
+			out.lateTarget = op.TargetMachineID
 			return out
 		}
 		if out.disposition != dispositionUnknown || out.status != 0 {
@@ -51,4 +59,33 @@ func lateReceipt(ctx context.Context, st Store, id proto.StartOpID, caller, dige
 		}
 	}
 	return original
+}
+
+// Finish and Reconcile both leave a competing slot's terminal result intact.
+// Read back the winner within the same budget before reporting success. This
+// never claims the operation again, even if the write or read failed.
+func winningReceipt(ctx context.Context, st Store, lang i18n.Lang, id proto.StartOpID, caller, digest string, target wireids.MachineID, candidate Outcome) Outcome {
+	op, err := st.AssistantStartOp(ctx, id)
+	if err != nil || ctx.Err() != nil || op == nil || op.OpID != id || op.Caller != caller || op.Digest != digest ||
+		target != "" && op.TargetMachineID != target {
+		return inDoubtOutcome(lang, assistantwire.CodeAssistantInDoubt)
+	}
+	// A definite refusal before dispatch has no machine binding. Only a
+	// matching refusal may be replayed without one, never a success.
+	if op.TargetMachineID == "" && (op.State != db.AssistantStartOpFailed || candidate.disposition != dispositionFailed) {
+		return inDoubtOutcome(lang, assistantwire.CodeAssistantInDoubt)
+	}
+	switch op.State {
+	case db.AssistantStartOpDone:
+		return decodeStoredOutcome(lang, op.Result, dispositionDone)
+	case db.AssistantStartOpFailed:
+		if refusal := decodeStoredOutcome(lang, op.Result, dispositionFailed); refusal.status >= 400 {
+			return refusal
+		}
+	case db.AssistantStartOpUnknown:
+		if candidate.disposition == dispositionUnknown {
+			return candidate
+		}
+	}
+	return inDoubtOutcome(lang, assistantwire.CodeAssistantInDoubt)
 }

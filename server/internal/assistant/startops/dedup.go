@@ -48,8 +48,8 @@ type Store interface {
 	BeginAssistantStartOp(ctx context.Context, op db.AssistantStartOp) (*db.AssistantStartOp, bool, error)
 	AssistantStartOp(ctx context.Context, opID proto.StartOpID) (*db.AssistantStartOp, error)
 	BindAssistantStartTarget(ctx context.Context, opID proto.StartOpID, machine wireids.MachineID) (bool, error)
-	FinishAssistantStartOp(ctx context.Context, opID proto.StartOpID, state db.AssistantStartOpState, result []byte) error
-	ReconcileAssistantStartOp(ctx context.Context, opID proto.StartOpID, machine wireids.MachineID, result []byte) error
+	FinishAssistantStartOp(ctx context.Context, opID proto.StartOpID, state db.AssistantStartOpState, result []byte) (bool, error)
+	ReconcileAssistantStartOp(ctx context.Context, opID proto.StartOpID, machine wireids.MachineID, result []byte) (bool, error)
 	ForgetAssistantStartOp(ctx context.Context, opID proto.StartOpID) error
 	DeleteExpiredAssistantStartOp(ctx context.Context, opID proto.StartOpID, before time.Time) (bool, error)
 	RecoverAssistantStartOps(ctx context.Context) error
@@ -79,6 +79,7 @@ type Outcome struct {
 	status      int
 	body        []byte
 	disposition outcomeDisposition
+	lateTarget  wireids.MachineID // verify the winning receipt after the original slot finishes
 }
 
 // Done constructs a successful 2xx start Outcome persisted as done and replayed verbatim on retry.
@@ -388,8 +389,8 @@ func (d *Deduper) Do(
 	return d.do(ctx, st, lang, opID, caller, digest, execLimit, run, true, reconcile)
 }
 
-// do is Do. settleJoined: a request that joined another's attempt which then ended in doubt settles it once more
-// itself (Do's own call), as a later retry would; the second time round it hands on what it gets.
+// First requests may claim an operation. After joining an uncertain attempt a
+// caller may only consult an existing receipt once, even if that row vanished.
 func (d *Deduper) do(
 	ctx context.Context,
 	st Store,
@@ -399,7 +400,7 @@ func (d *Deduper) do(
 	digest string,
 	execLimit time.Duration,
 	run func(execCtx context.Context) Outcome,
-	settleJoined bool,
+	mayClaim bool,
 	reconcile reconcileFunc,
 ) (Outcome, error) {
 	if execLimit <= 0 {
@@ -421,13 +422,11 @@ func (d *Deduper) do(
 		existing.waiters.Add(1)
 		d.mu.Unlock()
 		out, err := waitFlight(ctx, lang, existing)
-		if err != nil || !settleJoined || (existing.hasResult && existing.outcome.disposition != dispositionUnknown) {
+		if err != nil || !mayClaim || (existing.hasResult && existing.outcome.disposition != dispositionUnknown) {
 			return out, err
 		}
-		// The attempt this request joined ended in doubt (cut off mid-start, #26662): its receipt is recorded unknown by
-		// now, so going round again reconciles through it (start.status) and never runs the start a second time. A
-		// definite outcome (done, failed, retryable) is handed on as it is.
-		return d.do(ctx, st, lang, opID, caller, digest, execLimit, run, false, reconcile)
+		// The joined attempt ended in doubt (#26662). Reconcile without a launch callback.
+		return d.do(ctx, st, lang, opID, caller, digest, execLimit, nil, false, reconcile)
 	}
 	f := &flight{
 		caller: caller,
@@ -453,7 +452,7 @@ func (d *Deduper) do(
 			if !settled {
 				if claimed {
 					pctx, pcancel := context.WithTimeout(context.Background(), DefaultPersistTimeout)
-					if err := st.FinishAssistantStartOp(pctx, opID, db.AssistantStartOpUnknown, nil); err != nil {
+					if _, err := st.FinishAssistantStartOp(pctx, opID, db.AssistantStartOpUnknown, nil); err != nil {
 						d.logf("finalize abandoned assistant start receipt %s: %v", opID, err)
 					}
 					pcancel()
@@ -461,7 +460,12 @@ func (d *Deduper) do(
 				d.finishFlight(opID, f, Outcome{}, false)
 			}
 		}()
-		out := d.coordinate(execCtx, st, lang, opID, caller, digest, &claimed, run, reconcile)
+		var out Outcome
+		if mayClaim {
+			out = d.coordinate(execCtx, st, lang, opID, caller, digest, &claimed, run, reconcile)
+		} else {
+			out = d.settleExisting(execCtx, st, lang, opID, caller, digest, reconcile)
+		}
 		settled = true
 		d.finishFlight(opID, f, out, true)
 	}()
@@ -520,7 +524,13 @@ func (d *Deduper) coordinate(
 		}
 		if claimed {
 			*claimedFlag = true
-			return d.executeAndPersist(ctx, st, opID, run)
+			out := run(ctx)
+			persist, cancel := context.WithTimeout(context.Background(), DefaultPersistTimeout)
+			defer cancel()
+			if !d.persist(persist, st, opID, out) {
+				return winningReceipt(persist, st, lang, opID, caller, digest, out.lateTarget, out)
+			}
+			return out
 		}
 		if stored == nil {
 			// Concurrent ForgetAssistantStartOp removed the row between INSERT and SELECT: re-claim cleanly.
@@ -558,59 +568,48 @@ func (d *Deduper) isExpired(op *db.AssistantStartOp) bool {
 	return !d.now().Before(op.CreatedAt.UTC().Add(d.retention()))
 }
 
-func (d *Deduper) executeAndPersist(
-	ctx context.Context,
-	st Store,
-	opID proto.StartOpID,
-	run func(context.Context) Outcome,
-) Outcome {
-	out := run(ctx)
-
-	// Persist outcome on a detached context so a caller disconnect after execution cannot drop the receipt.
-	pctx, pcancel := context.WithTimeout(context.Background(), DefaultPersistTimeout)
-	defer pcancel()
-
+// persist reports whether the caller can return its own outcome. A lost or
+// uncertain write needs a read of the durable receipt, never a second send.
+func (d *Deduper) persist(ctx context.Context, st Store, id proto.StartOpID, out Outcome) bool {
+	state := db.AssistantStartOpUnknown
 	switch out.disposition {
-	case dispositionDone:
-		raw, err := json.Marshal(storedResult{Status: out.status, Body: out.body})
-		if err != nil {
-			d.logf("marshal assistant start receipt %s: %v", opID, err)
-			_ = st.FinishAssistantStartOp(pctx, opID, db.AssistantStartOpUnknown, nil)
-			return out
-		}
-		if err := st.FinishAssistantStartOp(pctx, opID, db.AssistantStartOpDone, raw); err != nil {
-			d.logf("finish assistant start receipt %s: %v", opID, err)
-		}
-		return out
-
 	case dispositionRetryable:
-		if err := st.ForgetAssistantStartOp(pctx, opID); err != nil {
-			d.logf("forget retryable assistant start receipt %s: %v", opID, err)
+		if err := st.ForgetAssistantStartOp(ctx, id); err != nil {
+			d.logf("forget retryable assistant start receipt %s: %v", id, err)
 		}
-		return out
-
+		return true
+	case dispositionDone:
+		state = db.AssistantStartOpDone
 	case dispositionFailed:
-		raw, err := json.Marshal(storedResult{Status: out.status, Body: out.body})
+		state = db.AssistantStartOpFailed
+	}
+	var raw []byte
+	if state != db.AssistantStartOpUnknown || len(out.body) > 0 && out.status >= 200 && out.status <= 599 {
+		var err error
+		raw, err = json.Marshal(storedResult{Status: out.status, Body: out.body})
 		if err != nil {
-			d.logf("marshal failed assistant start receipt %s: %v", opID, err)
-			_ = st.FinishAssistantStartOp(pctx, opID, db.AssistantStartOpUnknown, nil)
+			d.logf("marshal assistant start receipt %s: %v", id, err)
+			_, _ = st.FinishAssistantStartOp(ctx, id, db.AssistantStartOpUnknown, nil)
+			return false
+		}
+	}
+	won, err := st.FinishAssistantStartOp(ctx, id, state, raw)
+	if err != nil {
+		d.logf("finish assistant start receipt %s: %v", id, err)
+	}
+	return won && err == nil
+}
+
+// A joined request already observed an attempt. It may reconcile that attempt
+// once but must never claim a missing row and run the start again.
+func (d *Deduper) settleExisting(ctx context.Context, st Store, lang i18n.Lang, id proto.StartOpID, caller, digest string, reconcile reconcileFunc) Outcome {
+	op, err := st.AssistantStartOp(ctx, id)
+	if err == nil && op != nil && op.OpID == id && !d.isExpired(op) {
+		if out, missing := d.resolveExisting(ctx, st, lang, id, caller, digest, op, reconcile); !missing {
 			return out
 		}
-		if err := st.FinishAssistantStartOp(pctx, opID, db.AssistantStartOpFailed, raw); err != nil {
-			d.logf("finish failed assistant start receipt %s: %v", opID, err)
-		}
-		return out
-
-	default: // dispositionUnknown
-		var raw []byte
-		if len(out.body) > 0 && out.status >= 200 && out.status <= 599 {
-			raw, _ = json.Marshal(storedResult{Status: out.status, Body: out.body})
-		}
-		if err := st.FinishAssistantStartOp(pctx, opID, db.AssistantStartOpUnknown, raw); err != nil {
-			d.logf("finish unknown assistant start receipt %s: %v", opID, err)
-		}
-		return out
 	}
+	return inDoubtOutcome(lang, assistantwire.CodeAssistantInDoubt)
 }
 
 func (d *Deduper) resolveExisting(
@@ -644,27 +643,7 @@ func (d *Deduper) resolveExisting(
 			return decodeStoredOutcome(lang, op.Result, dispositionFailed), false
 		case db.AssistantStartOpUnknown:
 			if !d.MayStillFinish(op, d.now()) {
-				if reconcile != nil && op.TargetMachineID != "" {
-					if rec, ok := reconcile(ctx, op.TargetMachineID); ok {
-						if rec.disposition == dispositionDone {
-							if raw, err := json.Marshal(storedResult{Status: rec.status, Body: rec.body}); err == nil {
-								pctx, pcancel := context.WithTimeout(context.Background(), DefaultPersistTimeout)
-								if err := st.ReconcileAssistantStartOp(pctx, opID, op.TargetMachineID, raw); err != nil {
-									d.logf("reconcile assistant start receipt %s: %v", opID, err)
-								}
-								pcancel()
-							}
-							return rec, false
-						}
-						if rec.disposition == dispositionUnknown {
-							return inDoubtOutcome(lang, assistantwire.CodeAssistantInDoubt), false
-						}
-					}
-				}
-				if len(op.Result) > 0 {
-					return decodeStoredOutcome(lang, op.Result, dispositionUnknown), false
-				}
-				return inDoubtOutcome(lang, codeSendInDoubt), false
+				return d.resolveUnknown(ctx, st, lang, opID, op, reconcile), false
 			}
 		case db.AssistantStartOpPending:
 			// Wait for the owning slot to finish or forget the receipt.
@@ -688,7 +667,10 @@ func (d *Deduper) resolveExisting(
 				return inDoubtOutcome(lang, assistantwire.CodeAssistantInDoubt), false
 			}
 			if err != nil {
-				return receiptUnavailableOutcome(lang, err), false
+				// We already saw this operation in flight. A polling failure
+				// cannot prove that no input reached the node.
+				d.logf("poll assistant start receipt %s: %v", opID, err)
+				return inDoubtOutcome(lang, assistantwire.CodeAssistantInDoubt), false
 			}
 			if fresh == nil {
 				// Released via ForgetAssistantStartOp after a retryable pre-start failure: re-claim cleanly.
@@ -697,6 +679,42 @@ func (d *Deduper) resolveExisting(
 			op = fresh
 		}
 	}
+}
+
+func (d *Deduper) resolveUnknown(ctx context.Context, st Store, lang i18n.Lang, id proto.StartOpID, op *db.AssistantStartOp, reconcile reconcileFunc) Outcome {
+	fallback := func() Outcome {
+		if len(op.Result) > 0 {
+			return decodeStoredOutcome(lang, op.Result, dispositionUnknown)
+		}
+		return inDoubtOutcome(lang, codeSendInDoubt)
+	}
+	if reconcile == nil || op.TargetMachineID == "" {
+		return fallback()
+	}
+	rec, ok := reconcile(ctx, op.TargetMachineID)
+	if !ok || rec.disposition != dispositionDone {
+		// Another slot can finish while this retry is looking up the node,
+		// including when the node is no longer reachable from this slot.
+		out := fallback()
+		if ok && rec.disposition == dispositionUnknown {
+			out = inDoubtOutcome(lang, assistantwire.CodeAssistantInDoubt)
+		}
+		return winningReceipt(ctx, st, lang, id, op.Caller, op.Digest, op.TargetMachineID, out)
+	}
+	raw, err := json.Marshal(storedResult{Status: rec.status, Body: rec.body})
+	if err != nil {
+		return inDoubtOutcome(lang, assistantwire.CodeAssistantInDoubt)
+	}
+	pctx, cancel := context.WithTimeout(context.Background(), DefaultPersistTimeout)
+	defer cancel()
+	won, err := st.ReconcileAssistantStartOp(pctx, id, op.TargetMachineID, raw)
+	if err != nil {
+		d.logf("reconcile assistant start receipt %s: %v", id, err)
+	}
+	if won && err == nil {
+		return rec
+	}
+	return winningReceipt(pctx, st, lang, id, op.Caller, op.Digest, op.TargetMachineID, rec)
 }
 
 func decodeStoredOutcome(lang i18n.Lang, raw []byte, disp outcomeDisposition) Outcome {

@@ -270,6 +270,13 @@ while checking the bound node for a late answer. Writing the caller's timeout as
 prevents the late result from landing. Test with just one POST and inspect both receipts before any retry,
 since a repeat can reconcile the start and hide the lost confirmation.
 
+## Keep a handover turn with the worker that can still dispatch (#45413)
+
+Let the worker release the turn on dispatch or on exit before dispatch. The caller can time out
+before the write, and the reply can come much later. Test both gaps with a queued successor.
+During recovery either manager can win a conditional receipt write. A successful database call
+can have changed zero rows, so both relays must read back the same terminal result.
+
 ## A receipt in front of a retry-safe send must not keep what typed nothing (2026-12-14)
 
 The main chat's Agent refused a message before typing it (its sign-in had expired). The node's send log, the hub's
