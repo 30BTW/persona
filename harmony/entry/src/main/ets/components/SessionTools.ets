@@ -3122,6 +3122,8 @@ export struct SessionTools {
             }.padding({ top: 1, bottom: 2 })
           }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).width('100%').align(Alignment.Start)
         }.width('100%')
+        .visibility(this.workspace.terminalControlRequested && this.workspace.terminalControlState !== 'unsupported' ?
+          Visibility.Visible : Visibility.None)
       }
     }.width('100%').height('100%').padding({ left: this.paneHorizontalPadding(), right: this.paneHorizontalPadding(), top: this.paneTopPadding(10), bottom: 12 }).backgroundColor(Colors.grouped)
   }

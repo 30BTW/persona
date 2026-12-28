@@ -2296,6 +2296,7 @@ export struct FoldInspectorPanel {
               Haptics.tap();
               this.onOpenShortcutsHud();
             })
+            .visibility(!this.isCompactPane && this.env.fontScale < 1.3 ? Visibility.Visible : Visibility.None)
             .id('fold.inspector.shortcuts')
           }
           Button({ type: ButtonType.Circle }) {

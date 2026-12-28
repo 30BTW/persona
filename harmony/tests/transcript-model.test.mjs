@@ -792,3 +792,82 @@ test('B22 a feed-first clear also fences older WS transcript replacements before
     items: [{seq: 20, id: 'user-20', role: 'user', kind: 'text', text: 'before clear'}]});
   assert.deepEqual(transcript.currentItems(), []);
 });
+
+test('PR-H2 FeedCacheSync write-hook retires in-flight snapshot persist so stale writes never repopulate cleared memory cache', async t => {
+  const { feedMemoryCacheFor } = await import('../entry/src/main/ets/core/FeedCacheSync.ts');
+  const cacheKey = 'machine-wh:session-wh';
+  const putGate = Promise.withResolvers();
+  let putCalls = 0;
+  const failures = [];
+  const local = {
+    async get() { return ''; },
+    put() {
+      putCalls++;
+      return putCalls === 1 ? putGate.promise : Promise.resolve(true);
+    }
+  };
+  const cache = feedMemoryCacheFor(local);
+  cache.clear();
+  t.after(() => cache.clear());
+  const repo = {
+    async call() {
+      return {
+        items: [{ id: '1#0', seq: 1, role: 'assistant', kind: 'text', text: 'stale-before-clear' }],
+        history: 'h1',
+        to_seq: 1,
+        has_more: false
+      };
+    },
+    transport: { send() {} }
+  };
+  const model = new TranscriptModel({ machine: 'machine-wh', session: 'session-wh', id: 'session-wh' },
+    repo, local, cacheKey, () => {}, err => { failures.push(err); });
+  t.after(() => model.close());
+
+  await model.latest();
+  assert.equal(putCalls, 1, 'latest() should start persisting the snapshot through FeedCacheSync.beginWrite');
+
+  // Retire in-flight writers while the first put() is still pending (e.g. account/conversation purge).
+  const draining = cache.retireWrites(cacheKey);
+  cache.delete(cacheKey);
+  putGate.resolve(true);
+  await draining;
+  await model.flush();
+  assert.equal(cache.get(cacheKey), undefined, 'retired in-flight snapshot must not repopulate cleared memory cache');
+  assert.deepEqual(failures, []);
+
+  // Also verify a retired in-flight write failure does not mark persistDirty or surface a stale error.
+  const failGate = Promise.withResolvers();
+  local.put = () => failGate.promise;
+  model.receive({
+    type: 'items', machine_id: 'machine-wh', session_id: 'session-wh',
+    history: 'h1', from_seq: 1, to_seq: 2,
+    items: [{ id: '2#0', seq: 2, role: 'assistant', kind: 'text', text: 'after-clear' }]
+  });
+  const flushing = model.flush();
+  const drainingFail = cache.retireWrites(cacheKey);
+  failGate.reject(new Error('stale write failure'));
+  await drainingFail;
+  await flushing;
+  assert.deepEqual(failures, [], 'retired write rejection must not surface a stale error');
+  assert.equal(cache.get(cacheKey), undefined);
+
+  // Verify a retired async snapshotPacker fallback never calls local.put after retireWrites.
+  const prevPacker = TranscriptModel.snapshotPacker;
+  t.after(() => { TranscriptModel.snapshotPacker = prevPacker; });
+  const packGate = Promise.withResolvers();
+  let postRetirePuts = 0;
+  local.put = () => { postRetirePuts++; return Promise.resolve(true); };
+  TranscriptModel.snapshotPacker = () => packGate.promise;
+  model.receive({
+    type: 'items', machine_id: 'machine-wh', session_id: 'session-wh',
+    history: 'h1', from_seq: 2, to_seq: 3,
+    items: [{ id: '3#0', seq: 3, role: 'assistant', kind: 'text', text: 'packed-retired' }]
+  });
+  const packFlush = model.flush();
+  const drainingPack = cache.retireWrites(cacheKey);
+  packGate.reject(new Error('packer failed after retire'));
+  await drainingPack;
+  await packFlush;
+  assert.equal(postRetirePuts, 0, 'retired snapshotPacker failure must skip fallback put');
+});

@@ -638,7 +638,7 @@ export struct Conversation {
     this.onShowActions();
   }
   private openFallbackActions(): void { if (!this.active || !this.showContextMenu || this.composerAvailable()) return; this.actionIntent = undefined; this.chooser.retire(); this.onShowActions(); }
-  @Monitor('active', 'model.profile', 'model.selected', 'model.selected.raw', 'model.sessions', 'model.connected', 'model.decision', 'actionsVisible', 'actionsRequest', 'showContextMenu')
+  @Monitor('active', 'model', 'model.profile', 'model.selected', 'model.sessions', 'model.connected', 'model.decision', 'actionsVisible', 'actionsRequest', 'showContextMenu')
   chooserContextChanged(): void { this.syncChooser(); this.sessionReviewMenu.onContext(this.model, this.active && this.actionsVisible); }
   private syncChooser(): void {
     if (!this.composerAvailable()) {
@@ -3153,9 +3153,7 @@ export struct Conversation {
     })
   }
   @LocalBuilder interactionContent() {
-    if (this.showContextMenu && (this.model.decision || !this.model.canCompose())) Button({ type: ButtonType.Circle }) { this.moreDotsGlyph(Colors.ink) }
-      .attributeModifier(ButtonStyles.quiet).width(Tokens.touch).height(Tokens.touch).padding(0).accessibilityText(tr('more')).onClick((): void => { Haptics.tap(); this.openFallbackActions(); })
-      .bindMenu(this.actionsVisible, this.actionsMenu, this.actionMenuOptions(this.actionsRequest)).id('chat.more.fallback')
+    if (this.model.decision || !this.model.canCompose()) this.blockingContent()
     if (!this.viewingHistory) this.taskDock()
     Column({ space: Tokens.gap }) {
       if (!this.viewingHistory && this.messages.editRecoveryVisible) {

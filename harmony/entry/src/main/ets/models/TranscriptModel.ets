@@ -1445,7 +1445,7 @@ export class TranscriptModel {
       this.persistTimer = -1;
     }
   }
-  private writeSnapshotPayload(payload: string, sequence: number): Promise<void> {
+  private writeSnapshotPayload(payload: string, sequence: number, live: () => boolean = (): boolean => true): Promise<void> {
     if (sequence !== this.persistSequence) return Promise.resolve();
     if (payload === this.lastPersistedPayload) return Promise.resolve();
     this.lastPersistedPayload = '';
@@ -1462,14 +1462,14 @@ export class TranscriptModel {
       ? this.local.put(fullKey, payload, epoch)
       : this.local.put(fullKey, payload);
     return writePromise.then(() => {
-      if (sequence === this.persistSequence) {
+      if (live() && sequence === this.persistSequence) {
         this.lastPersistedPayload = payload;
         if (cacheable && (!hasEpoch || this.local.accepts(fullKey, epoch))) {
           this.memoryCache().set(this.key, payload);
         }
       }
     }, (error: Error) => {
-      if (sequence === this.persistSequence) {
+      if (live() && sequence === this.persistSequence) {
         this.persistDirty = true;
         this.cachedStamp = '';
         if (this.active) this.failure(error);
@@ -1491,18 +1491,21 @@ export class TranscriptModel {
       foldMode: this.currentFoldModeKey()
     };
     const packer = TranscriptModel.snapshotPacker;
+    const cache = this.memoryCache(), writer = cache.beginWrite(this.key);
+    const publish = (payload: string): Promise<void> => writer.submit(
+      (): Promise<void> => this.writeSnapshotPayload(payload, sequence, (): boolean => writer.live));
     let operation: Promise<void>;
     if (packer) {
       operation = packer(snapshot).then(
-        (payload: string): Promise<void> => this.writeSnapshotPayload(payload, sequence),
-        (): Promise<void> => this.writeSnapshotPayload(boundedTranscriptCache(snapshot), sequence)
+        publish,
+        (): Promise<void> => writer.live ? publish(boundedTranscriptCache(snapshot)) : Promise.resolve()
       );
     } else {
       const payload = boundedTranscriptCache(snapshot);
-      operation = this.writeSnapshotPayload(payload, sequence);
+      operation = publish(payload);
     }
-    this.pendingPersist = operation;
-    return operation;
+    this.pendingPersist = operation.finally((): void => cache.endWrite(this.key, writer));
+    return this.pendingPersist;
   }
   private emit(immediate: boolean = true, allowUnanchoredPersist: boolean = false): void {
     if (!this.active) return;

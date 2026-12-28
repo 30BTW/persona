@@ -129,9 +129,11 @@ export class InPlaceEditJournal {
   }
 
   private canAdvance(next: EditIntent): boolean {
-    const previous = this.current();
+    const previous = this.failed?.draft ?? this.current();
     if (!previous || previous.phase === 'draft' || previous.phase === 'editing') {
-      return (!previous || previous.itemId === next.itemId) && (next.phase === 'editing' || next.phase === 'rewinding');
+      if (previous && previous.itemId !== next.itemId) return false;
+      if (next.phase === 'editing' || next.phase === 'rewinding') return true;
+      return next.phase === 'draft' && this.failed?.draft === next;
     }
     if (next.rewindId !== previous.rewindId || next.messageId !== previous.messageId ||
       next.itemId !== previous.itemId || next.text !== previous.text || next.prefix !== previous.prefix) return false;
@@ -185,19 +187,77 @@ export class InPlaceEditJournal {
       // A disconnected editor never submitted this rewind. The next reader is
       // queued behind us, so restore the exact prior draft before it can load.
       if (admit && !admit()) {
-        if (previous) {
-          await this.lease.compareAndWrite(this.saved, previous);
-          this.saved = previous;
-        } else if (next.phase === 'editing') {
-          await this.lease.clearIfUnchanged(this.saved);
-          this.saved = '';
-        } else {
-          next.phase = 'draft';
-          await this.commit(next);
+        const fallback: EditIntent | undefined = previous
+          ? JSON.parse(previous) as EditIntent
+          : next.phase === 'editing' ? undefined : {
+            phase: 'draft', target: next.target, itemId: next.itemId, rewindId: next.rewindId,
+            messageId: next.messageId, prefix: next.prefix, text: next.text, original: next.original,
+            review: next.review, version: next.version, turnsAfter: next.turnsAfter, hiddenAfter: next.hiddenAfter,
+            images: next.images, terminal: next.terminal, groupId: next.groupId, branchId: next.branchId,
+            precedingItemId: next.precedingItemId, history: next.history, clearDraft: next.clearDraft
+          };
+        try {
+          if (previous) {
+            await this.lease.compareAndWrite(this.saved, previous);
+            this.saved = previous;
+            this.discardFailure();
+          } else if (next.phase === 'editing') {
+            await this.lease.clearIfUnchanged(this.saved);
+            this.saved = '';
+            this.discardFailure();
+          } else if (fallback) {
+            await this.commit(fallback);
+          }
+        } catch (error) {
+          if (fallback && this.lease.valid() && (error as Error).message !== 'request_updated') {
+            this.failed = { epoch: this.lease.epoch ?? 0, expected: this.saved, draft: fallback };
+            this.failures.set(this.key, this.failed);
+          }
+          throw error as Error;
         }
         throw new Error('request_updated');
       }
     });
+  }
+
+  /** Rolls back an unposted 'rewinding' intent to 'draft', retaining the rollback locally if storage fails. */
+  async rollbackUnposted(pending: EditIntent): Promise<void> {
+    this.waiting = undefined;
+    const draft: EditIntent = {
+      phase: 'draft', target: pending.target, itemId: pending.itemId, rewindId: pending.rewindId,
+      messageId: pending.messageId, prefix: pending.prefix, text: pending.text, original: pending.original,
+      review: pending.review, version: pending.version, turnsAfter: pending.turnsAfter, hiddenAfter: pending.hiddenAfter,
+      images: pending.images, terminal: pending.terminal, groupId: pending.groupId, branchId: pending.branchId,
+      precedingItemId: pending.precedingItemId, history: pending.history, clearDraft: pending.clearDraft
+    };
+    await this.serialize(async () => {
+      try {
+        await this.commit(draft);
+      } catch (error) {
+        if (this.lease.valid() && (error as Error).message !== 'request_updated') {
+          this.failed = { epoch: this.lease.epoch ?? 0, expected: this.saved, draft };
+          this.failures.set(this.key, this.failed);
+        }
+        throw error as Error;
+      }
+    });
+  }
+
+  /** Best-effort retry to flush a locally retained draft or unposted rewind rollback to durable storage. */
+  async healFailed(): Promise<boolean> {
+    let healed = true;
+    await this.serialize(async () => {
+      const failed = this.failed;
+      if (!failed) { healed = true; return; }
+      if (!this.lease.valid() || this.failures.get(this.key) !== failed) { healed = false; return; }
+      try {
+        await this.commit(failed.draft);
+        healed = true;
+      } catch (_) {
+        healed = false;
+      }
+    });
+    return healed;
   }
 
   async clear(): Promise<void> {

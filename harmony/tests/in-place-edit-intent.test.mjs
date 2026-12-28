@@ -207,6 +207,95 @@ test('P2 InPlaceEditJournal discards rejected edit when admission is lost alongs
   assert.equal(store.has('edit:admit-fail'), false);
 });
 
+test('P1-r2 InPlaceEditJournal retains failed unposted rewind rollback so checkpoints and reopen never expose rewinding', async () => {
+  // Case A: rollbackUnposted fails transiently after rewinding was saved -> checkpoint & reopen heal disk.
+  {
+    const store = new Map();
+    const owner = {};
+    let failRollback = false;
+    const first = memoryLease(store, 'edit:unposted-rb', {
+      owner,
+      failWrite: () => (failRollback ? new Error('disk_full') : null)
+    });
+    const journal = new InPlaceEditJournal(first.lease, 'chat-1');
+    await journal.load();
+    const rw = rewindingIntent({ text: 'draft before block' });
+    await journal.save(rw);
+    assert.equal(JSON.parse(store.get('edit:unposted-rb')).phase, 'rewinding');
+
+    failRollback = true;
+    await assert.rejects(journal.rollbackUnposted(rw), /disk_full/);
+    assert.equal(journal.hasUnsavedDraft(), true);
+
+    // Reopen on same storageOwner auto-heals stale rewinding on disk to draft, never exposing rewinding.
+    const second = memoryLease(store, 'edit:unposted-rb', { owner });
+    const reopened = new InPlaceEditJournal(second.lease, 'chat-1');
+    const restored = await reopened.load();
+    assert.equal(restored.phase, 'draft');
+    assert.equal(restored.text, 'draft before block');
+    assert.equal(reopened.hasUnsavedDraft(), false);
+    assert.equal(JSON.parse(store.get('edit:unposted-rb')).phase, 'draft');
+  }
+
+  // Case B: mid-save admit loss whose rollback write fails still allows subsequent checkpoint & heals disk.
+  {
+    const store = new Map();
+    const owner = {};
+    let writes = 0;
+    let admitChecks = 0;
+    const first = memoryLease(store, 'edit:mid-save-rb-fail', {
+      owner,
+      failWrite: () => (++writes === 3 ? new Error('disk_busy') : null)
+    });
+    const journal = new InPlaceEditJournal(first.lease, 'chat-1');
+    await journal.load();
+    await journal.checkpoint(editingIntent({ text: 'prior editing draft' }));
+    await assert.rejects(
+      journal.save(rewindingIntent({ text: 'prior editing draft' }), () => ++admitChecks === 1),
+      /disk_busy/
+    );
+    assert.equal(journal.hasUnsavedDraft(), true);
+    assert.equal(JSON.parse(store.get('edit:mid-save-rb-fail')).phase, 'rewinding');
+
+    // Subsequent keystroke checkpoint is NOT rejected by stale rewinding and heals disk cleanly.
+    await journal.checkpoint(editingIntent({ text: 'continued typing', version: 'v2' }));
+    assert.equal(journal.hasUnsavedDraft(), false);
+    assert.equal(JSON.parse(store.get('edit:mid-save-rb-fail')).phase, 'editing');
+    assert.equal(JSON.parse(store.get('edit:mid-save-rb-fail')).text, 'continued typing');
+  }
+
+  // Case C: healFailed() flushes a 1-shot failed mid-save rollback directly so a cold reopen sees clean editing.
+  {
+    const store = new Map();
+    let writes = 0;
+    let admitChecks = 0;
+    const first = memoryLease(store, 'edit:heal-failed', {
+      owner: { proc: 'a' },
+      failWrite: () => (++writes === 3 ? new Error('disk_busy') : null)
+    });
+    const journal = new InPlaceEditJournal(first.lease, 'chat-1');
+    await journal.load();
+    await journal.checkpoint(editingIntent({ text: 'healed draft' }));
+    await assert.rejects(
+      journal.save(rewindingIntent({ text: 'healed draft' }), () => ++admitChecks === 1),
+      /disk_busy/
+    );
+    assert.equal(journal.hasUnsavedDraft(), true);
+    assert.equal(JSON.parse(store.get('edit:heal-failed')).phase, 'rewinding');
+
+    assert.equal(await journal.healFailed(), true);
+    assert.equal(journal.hasUnsavedDraft(), false);
+    assert.equal(JSON.parse(store.get('edit:heal-failed')).phase, 'editing');
+
+    // Cold process reopen with brand-new owner sees clean editing, never rewinding.
+    const cold = memoryLease(store, 'edit:heal-failed', { owner: { proc: 'b' } });
+    const reopened = new InPlaceEditJournal(cold.lease, 'chat-1');
+    const restored = await reopened.load();
+    assert.equal(restored.phase, 'editing');
+    assert.equal(restored.text, 'healed draft');
+  }
+});
+
 test('RewindEdit pure helpers enforce UTF-8 budget, full-item hydration integrity, and active edit tail matching', () => {
   assert.equal(editMessageFits('hello'), true);
   assert.equal(editMessageFits('x'.repeat(100000)), true);

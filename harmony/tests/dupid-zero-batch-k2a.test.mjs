@@ -20,6 +20,7 @@ print(json.dumps({k: v for k, v in sorted(owners.items())}))
 `], { cwd: new URL('../scripts/', import.meta.url), encoding: 'utf8' }));
 
   const expectedSingleOwners = {
+    'chat.more.fallback': ['components/Conversation.ets'],
     'inbox.reply': ['components/InboxWorkspacePage.ets'],
     'inbox.reply.generic': ['components/InboxWorkspacePage.ets'],
     'integrations.v2.detail.open_settings': ['components/IntegrationsV2Page.ets'],
@@ -36,14 +37,10 @@ print(json.dumps({k: v for k, v in sorted(owners.items())}))
     );
   }
 
-  // Remaining literal duplicate IDs tracked for follow-up PRs:
-  // - agents.worktree_cleanup.confirm (PR-P2B-1, AgentListPage.ets)
-  // - chat.more.fallback (PR-G2a, Conversation.ets)
-  // - machines.screen (blocked on SettingsPage.ets #47998 + Core UI Governance native_host_guard)
-  // - session.files.more (blocked on Core UI Governance native_host_guard complementary branch guards)
+  // Remaining literal duplicate IDs blocked on base Core UI Governance native_host_guard:
+  // - machines.screen (MachineDirectory.ets + SettingsPage.ets, blocked on SettingsPage ownership + native_host_guard)
+  // - session.files.more (SessionTools.ets, blocked on native_host_guard complementary branch guards)
   const pendingFollowUpAllowed = new Set([
-    'agents.worktree_cleanup.confirm',
-    'chat.more.fallback',
     'machines.screen',
     'session.files.more'
   ]);

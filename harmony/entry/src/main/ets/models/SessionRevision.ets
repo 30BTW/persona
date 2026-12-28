@@ -100,6 +100,8 @@ export class RewindPointOutcome {
   capturedDraftRevision: string = '';
   draftUnchanged: boolean = false;
   canFillDraft: boolean = false;
+  prepared: boolean = false;
+  posted: boolean = false;
 }
 
 function rewindPointBodyToRecord(body: RewindPointRequestBody): Record<string, Object> {
@@ -127,6 +129,8 @@ export class SessionRevisionOutcome {
   capturedDraftRevision: string = '';
   draftUnchanged: boolean = false;
   canFillDraft: boolean = false;
+  prepared: boolean = false;
+  posted: boolean = false;
 }
 
 function cloneRow(row: ResourceRow): ResourceRow {
@@ -257,6 +261,8 @@ export class SessionRevision {
   private editSourcePrefix: string = '';
   private editFingerprint: string = '';
   private editExpectedHistory: string = '';
+  private editBaseSnapshot: readonly TranscriptItem[] = [];
+  private editBaseCutItemId: string = '';
   private editReceiptBranch: string = '';
   private replacementAnchor?: string;
   private snapshotVersion: number = -1;
@@ -398,7 +404,9 @@ export class SessionRevision {
     this.ownerSession = '';
     this.rewindPointError = '';
     this.rewindPointFailureKey = '';
+    const prevJournal = this.editJournal;
     this.editJournal = undefined;
+    if (prevJournal?.hasUnsavedDraft()) void prevJournal.healFailed().catch((): void => {});
     this.editRestoring = false;
     this.resetEditState();
     this.resetBranchState();
@@ -422,6 +430,8 @@ export class SessionRevision {
     this.editSourcePrefix = '';
     this.editFingerprint = '';
     this.editExpectedHistory = '';
+    this.editBaseSnapshot = [];
+    this.editBaseCutItemId = '';
     this.editReceiptBranch = '';
     this.replacementAnchor = undefined;
     this.editHasImages = false;
@@ -928,6 +938,8 @@ export class SessionRevision {
     expectedFingerprint: string,
     reason: SessionRevisionReason = 'rewind',
     operationId: string = '',
+    admitBeforePost?: () => boolean,
+    preparePost?: (admit: () => boolean) => Promise<void>,
   ): Promise<SessionRevisionOutcome> {
     const outcome = new SessionRevisionOutcome();
     outcome.restore = restore;
@@ -971,13 +983,16 @@ export class SessionRevision {
       outcome.error = 'session_revision_no_text'; this.rewindState = 'failed'; this.rewindError = outcome.error; return outcome;
     }
     let posted = false;
+    let prepareError: Error | undefined;
     this.rewindInFlight = true; this.rewindState = 'rewinding'; this.rewindError = '';
     try {
+      const stillAdmittedBeforeHydration = (): boolean =>
+        this.rewindAdmitted(model, row, repo, epoch, itemId, fingerprint) &&
+        (!admitBeforePost || admitBeforePost());
       if (target.cutItemId) {
         hydratedItemId = target.cutItemId;
         const fullPath = this.path('/items/' + segment(hydratedItemId) + '/full');
-        const full = await repo.call(fullPath, 'GET', {}, '',
-          (): boolean => this.rewindAdmitted(model, row, repo, epoch, itemId, fingerprint));
+        const full = await repo.call(fullPath, 'GET', {}, '', stillAdmittedBeforeHydration);
         hydratedText = Wire.text(full, 'text');
         if (reason === 'edit' && (hydratedText !== this.editSourcePrefix + this.editOriginalText ||
           Wire.text(full, 'id', hydratedItemId) !== hydratedItemId || Wire.number(full, 'full_size') > 0)) {
@@ -991,20 +1006,72 @@ export class SessionRevision {
           outcome.error = 'session_revision_no_text'; this.setRewindState(epoch, 'failed', outcome.error); return outcome;
         }
       }
-      const admitted = hydratedText === undefined ? this.rewindAdmitted(model, row, repo, epoch, itemId, fingerprint) :
-        this.rewindHydratedAdmitted(model, row, repo, epoch, snapshot, snapshotHistory, itemId, hydratedText, hydratedItemId);
-      if (!admitted) {
+      const rewindStillAdmitted = (): boolean => hydratedText === undefined
+        ? this.rewindAdmitted(model, row, repo, epoch, itemId, fingerprint)
+        : this.rewindHydratedAdmitted(model, row, repo, epoch, snapshot, snapshotHistory, itemId, hydratedText, hydratedItemId);
+      if (!rewindStillAdmitted()) {
         outcome.error = 'session_revision_target_changed'; this.setRewindState(epoch, 'failed', outcome.error); return outcome;
+      }
+      if (admitBeforePost && !admitBeforePost()) {
+        outcome.error = this.rewindBlock(itemId) || 'request_updated'; this.setRewindState(epoch, 'failed', outcome.error); return outcome;
       }
       const body: Record<string, Object> = Wire.payload(
         ['prompt', 'occurrence', 'prompts_after', 'restore', 'target_item_id', 'reason'],
         [target.prompt, target.occurrence, target.promptsAfter, restore, itemId, reason],
       );
       if (snapshotHistory) body['expected_history'] = snapshotHistory;
+      const runPrepare = async (): Promise<boolean> => {
+        if (!preparePost) return true;
+        if (!rewindStillAdmitted() || (admitBeforePost && !admitBeforePost())) return false;
+        try {
+          await preparePost((): boolean => rewindStillAdmitted() && (!admitBeforePost || admitBeforePost()));
+          outcome.prepared = true;
+          return true;
+        } catch (error) {
+          prepareError = error as Error;
+          return false;
+        }
+      };
+      const admitPost = (): boolean => {
+        const ok = rewindStillAdmitted() && (!admitBeforePost || admitBeforePost());
+        if (ok) {
+          posted = true;
+          outcome.posted = true;
+        }
+        return ok;
+      };
+      let result: Record<string, Object>;
+      if (preparePost && repo.mutations) {
+        result = await repo.call(
+          path, 'POST', body, operationId || util.generateRandomUUID(),
+          admitPost, false, undefined, false, undefined, undefined, undefined,
+          async (_recordId: string): Promise<boolean> => runPrepare()
+        );
+      } else {
+        if (preparePost) {
+          const ok = await runPrepare();
+          if (!ok) {
+            outcome.error = prepareError
+              ? (prepareError.message === 'request_updated' ? 'request_updated' : 'cache_unavailable')
+              : (!rewindStillAdmitted() ? 'session_revision_target_changed' : (this.rewindBlock(itemId) || 'request_updated'));
+            this.setRewindState(epoch, 'failed', outcome.error);
+            return outcome;
+          }
+          if (!rewindStillAdmitted()) {
+            outcome.error = 'session_revision_target_changed';
+            this.setRewindState(epoch, 'failed', outcome.error);
+            return outcome;
+          }
+          if (admitBeforePost && !admitBeforePost()) {
+            outcome.error = this.rewindBlock(itemId) || 'request_updated';
+            this.setRewindState(epoch, 'failed', outcome.error);
+            return outcome;
+          }
+        }
+        result = await repo.call(path, 'POST', body, operationId || util.generateRandomUUID(), admitPost);
+      }
       posted = true;
-      const result = await repo.call(path, 'POST', body, operationId || util.generateRandomUUID(),
-        (): boolean => hydratedText === undefined ? this.rewindAdmitted(model, row, repo, epoch, itemId, fingerprint) :
-          this.rewindHydratedAdmitted(model, row, repo, epoch, snapshot, snapshotHistory, itemId, hydratedText, hydratedItemId));
+      outcome.posted = true;
       outcome.prompt = Wire.text(result, 'prompt', target.prompt) || target.prompt;
       outcome.restore = Wire.text(result, 'restore', restore);
       outcome.inputCleared = Wire.bool(result, 'input_cleared');
@@ -1019,6 +1086,12 @@ export class SessionRevision {
       if (this.epoch === epoch) { this.rewindState = 'done'; this.rewindError = ''; }
       return outcome;
     } catch (error) {
+      if (prepareError) {
+        outcome.error = prepareError.message === 'request_updated' ? 'request_updated' : 'cache_unavailable';
+        outcome.state = 'failed';
+        if (this.epoch === epoch) { this.rewindState = 'failed'; this.rewindError = outcome.error; }
+        return outcome;
+      }
       const key = this.errorKey(error as Error, true);
       outcome.error = key;
       outcome.state = error instanceof HttpFailure ? (error.resultPending ? 'pending' :
@@ -1060,21 +1133,23 @@ export class SessionRevision {
     this.editConfirmNotice = elig.confirmNotice || (session.assistant ? 'assistant_baseline' : 'agent_conversation');
     this.editFingerprint = this.fingerprint(itemId);
     this.editExpectedHistory = this.currentHistory;
+    this.editBaseSnapshot = this.items;
     this.editHasImages = prompt.hasImages;
     this.editCheckNeeded = false;
     this.editGroupId = existingGroup?.group_id || '';
     this.editIsTerminalClaude = isTerminalClaudeSession(session);
 
     const cutId = sessionRevisionCutItem(this.items, itemId);
+    this.editBaseCutItemId = cutId;
     this.editSourceState = cutId ? 'loading' : 'ready';
     if (cutId) {
       this.editText = '';
-      void this.hydrateEditOriginal(cutId);
+      void this.hydrateEditOriginal(cutId, false);
     }
     return true;
   }
 
-  private async hydrateEditOriginal(cutItemId: string): Promise<void> {
+  private async hydrateEditOriginal(cutItemId: string, hadBranchChange: boolean = false): Promise<void> {
     const repo = this.repository, epoch = this.epoch, editEpoch = this.editEpoch;
     const snapshot = this.items, history = this.currentHistory, item = this.editItemId;
     const current = (): boolean => this.currentOwner(epoch) && this.editEpoch === editEpoch &&
@@ -1104,16 +1179,23 @@ export class SessionRevision {
         this.editError = 'chat_attachment_text_too_large';
         return;
       }
+      const diverged = hadBranchChange;
       this.editSourcePrefix = split.prefix;
       this.editOriginalText = split.editable;
-      this.editFingerprint = this.fingerprint(item);
-      this.editExpectedHistory = this.currentHistory;
+      if (!diverged) {
+        this.editFingerprint = this.fingerprint(item);
+        this.editExpectedHistory = this.currentHistory;
+        this.editBaseSnapshot = this.items;
+        this.editBaseCutItemId = '';
+      }
       this.editError = '';
       this.editSourceState = 'ready';
-      if (this.retainedDraft) this.restoreDraftText(this.retainedDraft);
-      else {
-        this.editBranchChanged = false;
-        this.editText = split.editable;
+      if (this.retainedDraft) {
+        this.restoreDraftText(this.retainedDraft);
+        if (diverged) this.editBranchChanged = true;
+      } else {
+        this.editBranchChanged = diverged;
+        if (!this.editText) this.editText = split.editable;
       }
     } catch (error) {
       if (!current()) return;
@@ -1168,7 +1250,96 @@ export class SessionRevision {
   // Retry only the source read. A changed branch requires its own review.
   retry(): boolean {
     if (this.editSourceState !== 'failed') return false;
-    return this.acknowledgeEditBranchChange();
+    return this.retryEditSource();
+  }
+
+  private currentEditSourceState(): string {
+    return this.editSourceState;
+  }
+
+  private retryEditSource(): boolean {
+    if (this.editState !== 'editing' || !this.editItemId || this.editSourceState !== 'failed') return false;
+    if (this.retainedDraft && !this.editFingerprint) {
+      if (!this.canEditInPlace(this.retainedDraft.itemId)) {
+        this.markEditSourceUnavailable(this.retainedDraft.itemId);
+        return false;
+      }
+      this.resumeEdit(this.retainedDraft);
+      const state = this.currentEditSourceState();
+      return state === 'ready' || state === 'loading';
+    }
+    if (!this.canEditInPlace(this.editItemId)) {
+      this.editError = this.rewindBlock(this.editItemId) || 'session_revision_target_changed';
+      return false;
+    }
+    const itemId = this.editItemId;
+    const prompt = this.promptForItem(itemId);
+    const item = this.findItemById(itemId);
+    if (!prompt || !item) {
+      this.markEditSourceUnavailable(itemId);
+      return false;
+    }
+    const cutId = sessionRevisionCutItem(this.items, itemId);
+    const currentFingerprint = this.fingerprint(itemId);
+    const historyChanged = this.editExpectedHistory.length > 0 && this.currentHistory.length > 0 &&
+      this.currentHistory !== this.editExpectedHistory;
+    const hadBranchChange = this.editBranchChanged ||
+      (this.editFingerprint.length > 0 && currentFingerprint !== this.editFingerprint) || historyChanged;
+    this.editEpoch++;
+    this.editError = '';
+    if (cutId) {
+      this.editSourceState = 'loading';
+      void this.hydrateEditOriginal(cutId, hadBranchChange);
+      return true;
+    }
+    // The full prompt is now already present inline in the transcript snapshot.
+    const sameUnclipped = this.editBaseSnapshot.length > 0 && this.editBaseCutItemId.length > 0 &&
+      sessionRevisionHydrationMatches(this.editBaseSnapshot, this.items, itemId, prompt.raw,
+        this.editBaseCutItemId, this.editExpectedHistory, this.currentHistory);
+    const diverged = hadBranchChange && !sameUnclipped;
+    let prefix = '';
+    let editable = '';
+    if (this.editBaseCutItemId.length > 0) {
+      const original = this.editBaseSnapshot.find((candidate: TranscriptItem) => candidate.id === this.editBaseCutItemId);
+      const size = original?.['full_size'];
+      const split = hydratedEditSource(prompt.raw, this.editSourcePrefix, this.editOriginalText, typeof size === 'number' ? size : 0);
+      if (!split) {
+        this.editSourceState = 'failed';
+        this.editError = 'session_revision_target_changed';
+        return false;
+      }
+      if (split.editable.length > 100000) {
+        this.editSourceState = 'failed';
+        this.editError = 'chat_attachment_text_too_large';
+        return false;
+      }
+      prefix = split.prefix;
+      editable = split.editable;
+    } else {
+      const shown = prompt.raw.startsWith(this.editSourcePrefix)
+        ? prompt.raw.slice(this.editSourcePrefix.length)
+        : (this.editOriginalText || prompt.raw);
+      const split = splitEditablePrefix(prompt.raw, shown);
+      prefix = split.prefix;
+      editable = split.editable;
+    }
+    this.editSourcePrefix = prefix;
+    this.editOriginalText = editable;
+    if (!diverged) {
+      this.editFingerprint = currentFingerprint;
+      this.editExpectedHistory = this.currentHistory;
+      this.editBaseSnapshot = this.items;
+      this.editBaseCutItemId = '';
+    }
+    this.editSourceState = 'ready';
+    if (this.retainedDraft) {
+      this.restoreDraftText(this.retainedDraft);
+      if (diverged) this.editBranchChanged = true;
+    } else {
+      this.editBranchChanged = diverged;
+      if (!this.editText) this.editText = editable;
+    }
+    return true;
   }
 
   acknowledgeEditBranchChange(): boolean {
@@ -1179,22 +1350,20 @@ export class SessionRevision {
         return false;
       }
       this.resumeEdit(this.retainedDraft);
-      return this.editSourceState === 'ready' || this.editSourceState === 'loading';
+      const state = this.currentEditSourceState();
+      return state === 'ready' || state === 'loading';
     }
+    if (this.editSourceState === 'failed') return this.retryEditSource();
+    if (this.editSourceState !== 'ready') return false;
     if (!this.canEditInPlace(this.editItemId)) {
       this.editError = this.rewindBlock(this.editItemId) || 'session_revision_target_changed';
       return false;
     }
-    if (this.editSourceState === 'failed') {
-      const retained = this.editText;
-      if (!this.beginEdit(this.editItemId, this.editOriginalText)) return false;
-      if (retained) this.editText = retained;
-      return true;
-    }
-    if (this.editSourceState !== 'ready') return false;
     const counts = countLaterTurns(this.items, this.editItemId, sessionRevisionEntry);
     this.editFingerprint = this.fingerprint(this.editItemId);
     this.editExpectedHistory = this.currentHistory;
+    this.editBaseSnapshot = this.items;
+    this.editBaseCutItemId = '';
     this.editTurnsAfter = counts.turnsAfter;
     this.editHiddenBackgroundTurns = counts.hiddenBackgroundTurns;
     this.editBranchChanged = false;
@@ -1234,6 +1403,7 @@ export class SessionRevision {
     if (!journal || this.editRestoring) { this.editError = 'cache_unavailable'; return false; }
     const epoch = this.epoch, editEpoch = this.editEpoch, fingerprint = this.editFingerprint;
     const active = (): boolean => this.currentOwner(epoch) && this.editEpoch === editEpoch;
+    const admitSubmit = (): boolean => active() && this.model?.canSend() === true;
     const sourceHistory = this.currentHistory, admittedSnapshot = this.items;
     const pending: EditIntent = {
       phase: 'rewinding', target: this.ownerTarget, itemId, history: this.currentHistory,
@@ -1246,20 +1416,16 @@ export class SessionRevision {
     this.editState = 'rewinding';
     this.editError = '';
 
-    // MutationStore intentionally keeps no message bodies. Wait for the original
-    // target's local intent before allowing the first destructive action.
-    try {
-      await journal.save(pending, active);
-    } catch (error) {
-      if (active()) {
-        this.editState = 'editing';
-        this.editOptimisticText = '';
-        this.editError = (error as Error).message === 'request_updated' ? 'request_updated' : 'cache_unavailable';
+    // MutationStore intentionally keeps no message bodies. Persist the local
+    // rewinding intent only immediately before the HTTP POST, after full-item
+    // hydration, rewind admission, and MutationStore.begin() have succeeded.
+    const outcome = await this.rewind(
+      itemId, 'conversation', fingerprint, 'edit', pending.rewindId,
+      admitSubmit,
+      async (admitRewind: () => boolean): Promise<void> => {
+        await journal.save(pending, admitRewind);
       }
-      return false;
-    }
-    const outcome = active() && this.model?.canSend() ? await this.rewind(itemId, 'conversation', fingerprint, 'edit', pending.rewindId) :
-      new SessionRevisionOutcome();
+    );
     // Settlement belongs to the captured lease, even when another chat is now
     // visible. Publishing or sending on the replacement screen is forbidden.
     if (outcome.state === 'done') {
@@ -1271,11 +1437,34 @@ export class SessionRevision {
     } else if (outcome.state === 'failed') {
       pending.phase = 'draft';
     }
-    try {
-      if (pending.phase !== 'rewinding') await journal.save(pending);
-    } catch (_) {
-      if (active()) this.showPendingEdit(pending, 'cache_unavailable', true);
-      return false;
+    if (!outcome.prepared && !outcome.posted && journal.hasUnsavedDraft()) {
+      if (await journal.healFailed() && outcome.error === 'cache_unavailable' && !admitSubmit()) {
+        outcome.error = 'request_updated';
+      }
+    }
+    if (outcome.prepared) {
+      try {
+        if (pending.phase === 'draft' && !outcome.posted) {
+          try {
+            await journal.rollbackUnposted(pending);
+          } catch (_) {
+            if (!await journal.healFailed()) throw new Error('cache_unavailable');
+          }
+        } else if (pending.phase !== 'rewinding') {
+          await journal.save(pending);
+        }
+      } catch (_) {
+        if (active()) {
+          if (!outcome.posted) {
+            this.editState = 'editing';
+            this.editOptimisticText = '';
+            this.editError = 'cache_unavailable';
+          } else {
+            this.showPendingEdit(pending, 'cache_unavailable', true);
+          }
+        }
+        return false;
+      }
     }
     if (!active()) return false;
     if (pending.phase === 'draft') {

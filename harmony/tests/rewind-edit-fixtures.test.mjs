@@ -100,10 +100,46 @@ function createHarness(options = {}) {
   const selected = options.selected || (options.rowKind === 'conversation' && conversationRow ? conversationRow : sessionRow);
 
   const repository = {
-    async call(path, method = 'GET', body = {}, op = '', admit) {
+    mutations: options.mutations,
+    async call(path, method = 'GET', body = {}, op = '', admit, _completedAsAck, _acknowledged, _emptyRequest, _bytes, _headers, _timeout, prepare) {
+      if (method !== 'GET' && options.mutations) {
+        const record = await options.mutations.begin(path, method, JSON.stringify(body), op);
+        try {
+          if (prepare) {
+            let prepared = false;
+            try { prepared = await prepare(record.id); } catch (_) { prepared = false; }
+            if (!prepared) {
+              await options.mutations.finish(record, 'failed');
+              throw new HttpFailure(0, 'request_updated');
+            }
+          }
+          options.beforeAdmit?.(path, method);
+          if (admit && !admit()) {
+            await options.mutations.finish(record, 'failed');
+            throw new HttpFailure(0, 'request_updated');
+          }
+          const entry = { path, method, body: structuredClone(body), op: record.id };
+          calls.push(entry);
+          const response = options.handle ? await options.handle(entry) : undefined;
+          const result = response !== undefined ? structuredClone(response)
+            : path.endsWith('/rewind')
+              ? { prompt: body.prompt, restore: body.restore, input_cleared: true, code_restored: false, branch_id: 'br_new_1', branch_group_id: 'bg_new_1', history: 'hist-after-rewind' }
+              : path.endsWith('/messages') ? { state: 'done', id: 'new-msg#0' } : {};
+          await options.mutations.finish(record, 'done');
+          return result;
+        } catch (error) {
+          if (record.state === 'pending') {
+            await options.mutations.finish(record, error instanceof HttpFailure && error.resultPending ? 'pending' :
+              error instanceof HttpFailure && !error.resultUnknown ? 'failed' : 'unknown');
+          }
+          throw error;
+        }
+      }
+      if (prepare) throw new HttpFailure(0, 'request_updated');
+      options.beforeAdmit?.(path, method);
+      if (admit && !admit()) throw new HttpFailure(0, 'request_updated');
       const entry = { path, method, body: structuredClone(body), op };
       calls.push(entry);
-      if (admit && !admit()) throw new HttpFailure(0, 'request_updated');
       if (options.handle) {
         const result = await options.handle(entry);
         if (result !== undefined) return structuredClone(result);
@@ -149,7 +185,7 @@ function createHarness(options = {}) {
     operationBlocked: () => false,
     captureView(key) {
       return {
-        storageKey: key, epoch: 1, valid: () => true,
+        storageOwner: options.storageOwner ?? views, storageKey: key, epoch: 1, valid: () => true,
         read: async () => views.get(key) || '',
         compareAndWrite: async (expected, raw) => {
           await options.beforeSave?.(raw);
@@ -1095,4 +1131,457 @@ test('retry on a failed full read can only fetch the original and cannot acknowl
   assert.equal(revision.retry(), false);
   assert.equal(revision.editBranchChanged, true);
   assert.deepEqual(calls.map(c => c.method), ['GET', 'GET']);
+});
+
+test('ma-review P1a: source hydration retry preserves editBranchChanged and original base until explicit Review Again', async () => {
+  const full = 'original'.repeat(4000);
+  const clipped = { id: 'u1#0', seq: 1, role: 'user', kind: 'text', text: 'original', full_size: full.length };
+  let reads = 0;
+  const { revision, calls } = createHarness({
+    items: [clipped],
+    history: 'hist-1',
+    handle({ path }) {
+      if (!path.endsWith('/full')) return;
+      if (++reads === 1) throw new Error('unavailable');
+      return { id: 'u1#0', text: full };
+    }
+  });
+  await afterLocalIO();
+  assert.equal(revision.beginEdit('u1#0'), true);
+  await afterLocalIO();
+  assert.equal(revision.editSourceState, 'failed');
+  assert.equal(revision.editBranchChanged, false);
+
+  // A later prompt arrives while source hydration is failed, requiring Review Again.
+  revision.updateItems([
+    clipped,
+    { id: 'a1#0', seq: 2, role: 'assistant', kind: 'text', text: 'first reply' },
+    { id: 'u2#0', seq: 3, role: 'user', kind: 'text', text: 'later turn' }
+  ], 'hist-2');
+  assert.equal(revision.editBranchChanged, true);
+
+  // Retrying source hydration must restore the full original text WITHOUT clearing editBranchChanged
+  // or silently re-basing editFingerprint / editExpectedHistory / editTurnsAfter onto hist-2.
+  assert.equal(revision.retry(), true);
+  await afterLocalIO();
+  assert.equal(revision.editSourceState, 'ready');
+  assert.equal(revision.editText, full);
+  assert.equal(revision.editBranchChanged, true);
+  assert.equal(revision.editTurnsAfter, 0);
+  assert.equal(revision.canSubmitEdit(), false);
+
+  revision.updateEditText('edited after source retry');
+  assert.equal(await revision.submitEdit(), false);
+  assert.equal(revision.editError, 'session_revision_target_changed');
+  assert.equal(revision.editBranchChanged, true);
+  assert.equal(calls.filter(c => c.method === 'POST').length, 0);
+
+  // Only explicit Review Again (acknowledgeEditBranchChange) updates the base and enables submit.
+  assert.equal(revision.acknowledgeEditBranchChange(), true);
+  assert.equal(revision.editBranchChanged, false);
+  assert.equal(revision.editTurnsAfter, 1);
+  assert.equal(revision.canSubmitEdit(), true);
+  assert.equal(await revision.submitEdit(), true);
+  const posts = calls.filter(c => c.method === 'POST');
+  assert.equal(posts.length, 2);
+  assert.equal(posts[0].body.expected_history, 'hist-2');
+  assert.equal(posts[1].body.text, 'edited after source retry');
+});
+
+test('ma-review P1a: inline-unclipped source retry keeps editBranchChanged when a later turn arrived, clears when unchanged', async () => {
+  const full = 'complete prompt text for inline unclip check';
+  const clipped = { id: 'u1#0', seq: 1, role: 'user', kind: 'text', text: 'complete...', full_size: full.length };
+  const unclipped = { id: 'u1#0', seq: 1, role: 'user', kind: 'text', text: full };
+
+  // Case A: prompt arrived unclipped inline AND a later turn arrived -> Review Again still required.
+  {
+    const { revision, calls } = createHarness({
+      items: [clipped],
+      history: 'hist-1',
+      handle({ path }) { if (path.endsWith('/full')) throw new Error('unavailable'); }
+    });
+    await afterLocalIO();
+    assert.equal(revision.beginEdit('u1#0'), true);
+    await afterLocalIO();
+    assert.equal(revision.editSourceState, 'failed');
+    revision.updateItems([
+      unclipped,
+      { id: 'u2#0', seq: 2, role: 'user', kind: 'text', text: 'new turn' }
+    ], 'hist-2');
+    assert.equal(revision.editBranchChanged, true);
+    assert.equal(revision.retry(), true);
+    assert.equal(revision.editSourceState, 'ready');
+    assert.equal(revision.editText, full);
+    assert.equal(revision.editBranchChanged, true);
+    revision.updateEditText('edited inline');
+    assert.equal(await revision.submitEdit(), false);
+    assert.equal(calls.filter(c => c.method === 'POST').length, 0);
+  }
+
+  // Case B: ONLY the exact clipped prompt arrived unclipped inline (same history, no later turns) -> no spurious warning.
+  {
+    const { revision } = createHarness({
+      items: [clipped],
+      history: 'hist-1',
+      handle({ path }) { if (path.endsWith('/full')) throw new Error('unavailable'); }
+    });
+    await afterLocalIO();
+    assert.equal(revision.beginEdit('u1#0'), true);
+    await afterLocalIO();
+    assert.equal(revision.editSourceState, 'failed');
+    revision.updateItems([unclipped], 'hist-1');
+    assert.equal(revision.retry(), true);
+    assert.equal(revision.editSourceState, 'ready');
+    assert.equal(revision.editText, full);
+    assert.equal(revision.editBranchChanged, false);
+  }
+});
+
+test('ma-review P1b: canSend turning false during journal.save rolls back unposted rewind without receipt recovery', async () => {
+  const views = new Map();
+  let sendAllowed = true;
+  const { revision, model, calls } = createHarness({
+    views,
+    canSend: () => sendAllowed,
+    beforeSave: async (raw) => {
+      const parsed = JSON.parse(raw);
+      if (parsed.phase === 'rewinding') sendAllowed = false;
+    }
+  });
+  await afterLocalIO();
+  assert.equal(revision.beginEdit('u1#0'), true);
+  revision.updateEditText('edited draft before decision');
+  await afterLocalIO();
+
+  assert.equal(await revision.submitEdit(), false);
+  assert.equal(calls.filter(c => c.method === 'POST').length, 0);
+  assert.equal(revision.editState, 'editing');
+  assert.equal(revision.editCheckNeeded, false);
+  assert.equal(revision.editError, 'request_updated');
+  assert.equal(revision.editText, 'edited draft before decision');
+  for (const raw of views.values()) {
+    assert.notEqual(JSON.parse(raw).phase, 'rewinding', 'unposted rewind must never stay persisted as rewinding');
+  }
+
+  // Reopening a fresh controller must restore the editable draft, never a wedged rewinding receipt check.
+  sendAllowed = true;
+  const reopened = new SessionRevision();
+  reopened.open(model, model.selected, [{ id: 'u1#0', seq: 1, role: 'user', kind: 'text', text: 'Original prompt' }], true, 'hist-1');
+  await afterLocalIO();
+  assert.equal(reopened.editState, 'editing');
+  assert.equal(reopened.editCheckNeeded, false);
+  assert.equal(reopened.editText, 'edited draft before decision');
+});
+
+test('ma-review P1b: canSend turning false immediately after journal.save settles unposted rewind as draft, never rewinding', async () => {
+  const views = new Map();
+  let sendAllowed = true;
+  const { revision, model, calls } = createHarness({
+    views,
+    canSend: () => sendAllowed,
+    beforeAdmit: (path, method) => {
+      if (method === 'POST' && path.endsWith('/rewind')) sendAllowed = false;
+    }
+  });
+  await afterLocalIO();
+  assert.equal(revision.beginEdit('u1#0'), true);
+  revision.updateEditText('post-save blocked draft');
+  await afterLocalIO();
+
+  assert.equal(await revision.submitEdit(), false);
+  assert.equal(calls.filter(c => c.method === 'POST').length, 0);
+  assert.equal(revision.editState, 'editing');
+  assert.equal(revision.editCheckNeeded, false);
+  assert.equal(revision.editText, 'post-save blocked draft');
+  const saved = [...views.values()].map(raw => JSON.parse(raw));
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].phase, 'draft');
+
+  // Reopen proves the persisted intent is draft, not wedged in rewinding.
+  sendAllowed = true;
+  const reopened = new SessionRevision();
+  reopened.open(model, model.selected, [{ id: 'u1#0', seq: 1, role: 'user', kind: 'text', text: 'Original prompt' }], true, 'hist-1');
+  await afterLocalIO();
+  assert.equal(reopened.editState, 'editing');
+  assert.equal(reopened.editCheckNeeded, false);
+  assert.equal(reopened.editText, 'post-save blocked draft');
+});
+
+test('r2 P1#2: pre-dispatch admit rejection leaves outcome.posted false so failed rollback uses rollbackUnposted, never receipt recovery', async () => {
+  const views = new Map();
+  let sendAllowed = true;
+  let failDraftRollback = true;
+  const { revision, model, calls } = createHarness({
+    views,
+    canSend: () => sendAllowed,
+    beforeAdmit: (path, method) => {
+      if (method === 'POST' && path.endsWith('/rewind')) sendAllowed = false;
+    },
+    beforeSave: async (raw) => {
+      const parsed = JSON.parse(raw);
+      if (parsed.phase === 'draft' && failDraftRollback) throw new Error('disk_full');
+    }
+  });
+  await afterLocalIO();
+  assert.equal(revision.beginEdit('u1#0'), true);
+  revision.updateEditText('edited before transient disk fault');
+  await afterLocalIO();
+
+  assert.equal(await revision.submitEdit(), false);
+  assert.equal(calls.filter(c => c.method === 'POST').length, 0);
+  assert.equal(revision.editState, 'editing');
+  assert.equal(revision.editCheckNeeded, false);
+  assert.equal(revision.editError, 'cache_unavailable');
+  assert.equal(revision.editText, 'edited before transient disk fault');
+
+  // Reopen while storage is STILL failing: must stay in editing with cache_unavailable, never receipt recovery.
+  sendAllowed = true;
+  const reopenedStillFailing = new SessionRevision();
+  reopenedStillFailing.open(model, model.selected, [{ id: 'u1#0', seq: 1, role: 'user', kind: 'text', text: 'Original prompt' }], true, 'hist-1');
+  await afterLocalIO();
+  assert.equal(reopenedStillFailing.editState, 'editing');
+  assert.equal(reopenedStillFailing.editCheckNeeded, false);
+  assert.equal(reopenedStillFailing.editError, 'cache_unavailable');
+  assert.equal(reopenedStillFailing.editText, 'edited before transient disk fault');
+
+  // Reopen once storage recovers: must auto-heal disk from rewinding -> draft and allow subsequent checkpoints.
+  failDraftRollback = false;
+  const reopened = new SessionRevision();
+  reopened.open(model, model.selected, [{ id: 'u1#0', seq: 1, role: 'user', kind: 'text', text: 'Original prompt' }], true, 'hist-1');
+  await afterLocalIO();
+  assert.equal(reopened.editState, 'editing');
+  assert.equal(reopened.editCheckNeeded, false);
+  assert.equal(reopened.editText, 'edited before transient disk fault');
+  assert.equal([...views.values()].map(raw => JSON.parse(raw).phase)[0], 'draft');
+
+  // Continuing to type on the editor must checkpoint cleanly (not rejected by stale rewinding).
+  reopened.acknowledgeEditBranchChange();
+  reopened.updateEditText('edited after disk recovery');
+  await afterLocalIO();
+  assert.equal(reopened.editError, '');
+  assert.equal([...views.values()].map(raw => JSON.parse(raw).phase)[0], 'editing');
+  assert.equal([...views.values()].map(raw => JSON.parse(raw).text)[0], 'edited after disk recovery');
+});
+
+test('r3 P1#1: rewinding is deferred past GET /full, rewindAdmitted, and mutations.begin so cold restart never sees unposted rewinding', async () => {
+  // Case A: canSend turns false during GET /items/.../full -> ZERO rewinding persisted, cold restart stays in editing.
+  {
+    const full = 'clipped-full-'.repeat(400);
+    const clipped = { id: 'u1#0', seq: 1, role: 'user', kind: 'text', text: 'clipped-full-', full_size: Buffer.byteLength(full, 'utf8') };
+    const views = new Map();
+    let sendAllowed = true;
+    let fullGets = 0;
+    const { revision, calls } = createHarness({
+      views,
+      storageOwner: { process: 'first' },
+      items: [clipped],
+      canSend: () => sendAllowed,
+      handle({ path }) {
+        if (!path.endsWith('/full')) return;
+        fullGets++;
+        if (fullGets === 2) sendAllowed = false;
+        return { id: 'u1#0', text: full };
+      }
+    });
+    await afterLocalIO();
+    assert.equal(revision.beginEdit('u1#0'), true);
+    await afterLocalIO();
+    revision.updateEditText('edited clipped draft');
+    await afterLocalIO();
+    assert.equal(await revision.submitEdit(), false);
+    assert.equal(calls.filter(c => c.method === 'POST').length, 0);
+    assert.equal(revision.editState, 'editing');
+    assert.equal([...views.values()].map(raw => JSON.parse(raw).phase)[0], 'editing', 'GET /full abort must never write rewinding');
+
+    // Cold process restart with a BRAND-NEW storageOwner (zero shared in-memory failureStores).
+    const cold = createHarness({ views, storageOwner: { process: 'cold-restart' }, items: [clipped], handle({ path }) { if (path.endsWith('/full')) return { id: 'u1#0', text: full }; } });
+    await afterLocalIO();
+    assert.equal(cold.revision.editState, 'editing');
+    assert.equal(cold.revision.editCheckNeeded, false);
+    assert.equal(cold.revision.editText, 'edited clipped draft');
+  }
+
+  // Case B: rewindAdmitted fails during GET /items/.../full -> ZERO rewinding persisted, cold restart stays in editing.
+  {
+    const full = 'branch-moved-'.repeat(400);
+    const clipped = { id: 'u1#0', seq: 1, role: 'user', kind: 'text', text: 'branch-moved-', full_size: Buffer.byteLength(full, 'utf8') };
+    const views = new Map();
+    let fullGets = 0;
+    const harness = createHarness({
+      views,
+      storageOwner: { process: 'first-b' },
+      items: [clipped],
+      handle({ path }) {
+        if (!path.endsWith('/full')) return;
+        fullGets++;
+        if (fullGets === 2) {
+          harness.revision.updateItems([clipped, { id: 'u2#0', seq: 2, role: 'user', kind: 'text', text: 'intervening' }], 'hist-2');
+        }
+        return { id: 'u1#0', text: full };
+      }
+    });
+    await afterLocalIO();
+    assert.equal(harness.revision.beginEdit('u1#0'), true);
+    await afterLocalIO();
+    harness.revision.updateEditText('draft before move');
+    await afterLocalIO();
+    assert.equal(await harness.revision.submitEdit(), false);
+    assert.equal(harness.calls.filter(c => c.method === 'POST').length, 0);
+    assert.equal(harness.revision.editState, 'editing');
+    assert.equal([...views.values()].map(raw => JSON.parse(raw).phase)[0], 'editing');
+
+    const cold = createHarness({ views, storageOwner: { process: 'cold-b' }, items: [clipped], handle({ path }) { if (path.endsWith('/full')) return { id: 'u1#0', text: full }; } });
+    await afterLocalIO();
+    assert.equal(cold.revision.editState, 'editing');
+    assert.equal(cold.revision.editCheckNeeded, false);
+    assert.equal(cold.revision.editText, 'draft before move');
+  }
+
+  // Case C: repo.mutations.begin() fails -> prepare (journal.save) never runs, ZERO rewinding on disk, cold restart stays in editing.
+  {
+    const views = new Map();
+    const mutations = {
+      async begin() { throw new HttpFailure(0, 'cache_unavailable'); },
+      async finish() {}
+    };
+    const { revision, calls } = createHarness({
+      views,
+      storageOwner: { process: 'first-c' },
+      mutations
+    });
+    await afterLocalIO();
+    assert.equal(revision.beginEdit('u1#0'), true);
+    revision.updateEditText('before mutations begin failure');
+    await afterLocalIO();
+    assert.equal(await revision.submitEdit(), false);
+    assert.equal(calls.filter(c => c.method === 'POST').length, 0);
+    assert.equal(revision.editState, 'editing');
+    assert.equal([...views.values()].map(raw => JSON.parse(raw).phase)[0], 'editing', 'mutations.begin failure must never persist rewinding');
+
+    const cold = createHarness({ views, storageOwner: { process: 'cold-c' } });
+    await afterLocalIO();
+    assert.equal(cold.revision.editState, 'editing');
+    assert.equal(cold.revision.editCheckNeeded, false);
+    assert.equal(cold.revision.editText, 'before mutations begin failure');
+  }
+
+  // Case D: repo.mutations.begin() succeeds, prepare (journal.save) fails -> mutations.finish('failed'), ZERO POST, ZERO rewinding on disk.
+  {
+    const views = new Map();
+    const finished = [];
+    const mutations = {
+      async begin(_p, _m, _b, op) { return { id: op || 'op-1', state: 'pending' }; },
+      async finish(record, state) { record.state = state; finished.push(state); }
+    };
+    const { revision, calls } = createHarness({
+      views,
+      storageOwner: { process: 'first-d' },
+      mutations,
+      beforeSave(raw) {
+        if (JSON.parse(raw).phase === 'rewinding') throw new Error('disk busy');
+      }
+    });
+    await afterLocalIO();
+    assert.equal(revision.beginEdit('u1#0'), true);
+    revision.updateEditText('before prepare journal failure');
+    await afterLocalIO();
+    assert.equal(await revision.submitEdit(), false);
+    assert.equal(calls.filter(c => c.method === 'POST').length, 0);
+    assert.equal(revision.editState, 'editing');
+    assert.equal(revision.editError, 'cache_unavailable');
+    assert.deepEqual(finished, ['failed']);
+    assert.equal([...views.values()].map(raw => JSON.parse(raw).phase)[0], 'editing');
+
+    const cold = createHarness({ views, storageOwner: { process: 'cold-d' } });
+    await afterLocalIO();
+    assert.equal(cold.revision.editState, 'editing');
+    assert.equal(cold.revision.editCheckNeeded, false);
+    assert.equal(cold.revision.editText, 'before prepare journal failure');
+  }
+
+  // Case E (Astra r3): 1-shot transient disk_busy during mid-save rollback auto-heals via healFailed() before submitEdit returns,
+  // so a cold process restart (brand-new storageOwner, zero shared WeakMap) sees clean editing and ZERO rewinding.
+  {
+    const views = new Map();
+    let sendAllowed = true;
+    let rollbackFaultOnce = true;
+    const { revision, calls } = createHarness({
+      views,
+      storageOwner: { process: 'first-e' },
+      canSend: () => sendAllowed,
+      beforeSave(raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed.phase === 'rewinding') {
+          sendAllowed = false;
+        } else if (!sendAllowed && rollbackFaultOnce) {
+          rollbackFaultOnce = false;
+          throw new Error('disk_busy');
+        }
+      }
+    });
+    await afterLocalIO();
+    assert.equal(revision.beginEdit('u1#0'), true);
+    revision.updateEditText('survives transient rollback fault');
+    await afterLocalIO();
+
+    assert.equal(await revision.submitEdit(), false);
+    assert.equal(calls.filter(c => c.method === 'POST').length, 0);
+    assert.equal(revision.editState, 'editing');
+    assert.equal(revision.editError, 'request_updated');
+    assert.equal(revision.editText, 'survives transient rollback fault');
+    assert.equal([...views.values()].map(raw => JSON.parse(raw).phase)[0], 'editing',
+      '1-shot rollback fault must be healed on disk before submitEdit returns');
+
+    // Cold process restart with brand-new storageOwner (no shared WeakMap) stays cleanly in editing.
+    const cold = createHarness({ views, storageOwner: { process: 'cold-e' } });
+    await afterLocalIO();
+    assert.equal(cold.revision.editState, 'editing');
+    assert.equal(cold.revision.editCheckNeeded, false);
+    assert.equal(cold.revision.editText, 'survives transient rollback fault');
+  }
+});
+
+test('r2 P1#3: inline unclipping with repeated preview substring never fabricates a synthetic editSourcePrefix', async () => {
+  const full = 'original'.repeat(4000);
+  const clipped = { id: 'u1#0', seq: 1, role: 'user', kind: 'text', text: 'original', full_size: Buffer.byteLength(full, 'utf8') };
+  const unclipped = { id: 'u1#0', seq: 1, role: 'user', kind: 'text', text: full };
+
+  const { revision, calls } = createHarness({
+    items: [clipped],
+    history: 'hist-1',
+    handle({ path }) { if (path.endsWith('/full')) throw new Error('unavailable'); }
+  });
+  await afterLocalIO();
+  assert.equal(revision.beginEdit('u1#0'), true);
+  await afterLocalIO();
+  assert.equal(revision.editSourceState, 'failed');
+
+  // Full prompt arrives inline in transcript snapshot with 4,000 repetitions of the clipped preview.
+  revision.updateItems([unclipped], 'hist-1');
+  assert.equal(revision.retry(), true);
+  assert.equal(revision.editSourceState, 'ready');
+  assert.equal(revision.editOriginalText, full);
+  assert.equal(revision.editText, full);
+  assert.equal(revision.editBranchChanged, false);
+
+  revision.updateEditText('fixed replacement');
+  assert.equal(await revision.submitEdit(), true);
+  const posts = calls.filter(c => c.method === 'POST');
+  assert.equal(posts.length, 2);
+  assert.equal(posts[0].body.prompt, full);
+  assert.equal(posts[1].body.text, 'fixed replacement', 'must NOT prepend 3,999 repetitions as a synthetic prefix');
+
+  // Also verify inline unclipping fails closed when the full payload disagrees with advertised full_size.
+  const mismatched = createHarness({
+    items: [clipped],
+    history: 'hist-1',
+    handle({ path }) { if (path.endsWith('/full')) throw new Error('unavailable'); }
+  });
+  await afterLocalIO();
+  assert.equal(mismatched.revision.beginEdit('u1#0'), true);
+  await afterLocalIO();
+  mismatched.revision.updateItems([{ id: 'u1#0', seq: 1, role: 'user', kind: 'text', text: 'wrong size payload' }], 'hist-1');
+  assert.equal(mismatched.revision.retry(), false);
+  assert.equal(mismatched.revision.editSourceState, 'failed');
+  assert.equal(mismatched.revision.editError, 'session_revision_target_changed');
 });
