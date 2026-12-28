@@ -377,11 +377,15 @@ func checkXlsx(files map[string]*zip.File, g *checkGuard) (map[string]any, error
 	}
 	var out []map[string]any
 	for _, s := range sheets {
-		target := targets[s.id]
-		if target == "" {
+		rel := targets[s.id]
+		if rel.target == "" {
 			return nil, fmt.Errorf("sheet %q: missing relationship target %q", s.name, s.id)
 		}
-		info, err := checkSheetWith(files, g, target, shared)
+		root, ok := sheetRelationshipRoot(rel.typ)
+		if !ok {
+			return nil, fmt.Errorf("sheet %q: unsupported relationship type", s.name)
+		}
+		info, err := checkSheetWith(files, g, rel.target, shared, root)
 		if err != nil {
 			return nil, fmt.Errorf("sheet %q: %w", s.name, err)
 		}
@@ -451,20 +455,70 @@ func parseSheetRef(ref string) (col, row int) {
 // checkSheet keeps the historical signature used by direct package tests; the
 // production path shares one guard across every sheet via checkSheetWith.
 func checkSheet(files map[string]*zip.File, name string, shared []string) (map[string]any, error) {
-	return checkSheetWith(files, newCheckGuard(defaultCheckLimits()), name, shared)
+	return checkSheetWith(files, newCheckGuard(defaultCheckLimits()), name, shared, "worksheet")
 }
 
-func checkSheetWith(files map[string]*zip.File, g *checkGuard, name string, shared []string) (map[string]any, error) {
+// sheetRelationshipRoot maps a workbook sheet relationship type to the root
+// element its target part must have. A missing type keeps the historical
+// worksheet behavior used by simplified producers and fixtures.
+func sheetRelationshipRoot(typ string) (string, bool) {
+	if typ == "" {
+		return "worksheet", true
+	}
+	for _, prefix := range []string{
+		"http://schemas.openxmlformats.org/officeDocument/2006/relationships/",
+		"http://purl.oclc.org/ooxml/officeDocument/relationships/",
+	} {
+		kind, ok := strings.CutPrefix(typ, prefix)
+		if !ok {
+			continue
+		}
+		switch kind {
+		case "worksheet", "chartsheet", "dialogsheet":
+			return kind, true
+		}
+		return "", false
+	}
+	const microsoftPrefix = "http://schemas.microsoft.com/office/2006/relationships/"
+	if kind, ok := strings.CutPrefix(typ, microsoftPrefix); ok {
+		switch kind {
+		case "xlMacrosheet", "xlIntlMacrosheet":
+			return "macrosheet", true
+		}
+		return "", false
+	}
+	return "", false
+}
+
+// sheetRootNamespace reports whether space is valid for the expected sheet
+// root. Excel 4.0 macro sheets use the Microsoft Excel 2006 namespace.
+func sheetRootNamespace(root, space string) bool {
+	if root == "macrosheet" && space == "http://schemas.microsoft.com/office/excel/2006/main" {
+		return true
+	}
+	return space == sheetNamespace || space == strictSheetNamespace
+}
+
+func checkSheetWith(files map[string]*zip.File, g *checkGuard, name string, shared []string, root string) (map[string]any, error) {
+	validRoot := func(n xml.Name) bool {
+		return n.Local == root && sheetRootNamespace(root, n.Space)
+	}
+	if root == "chartsheet" || root == "dialogsheet" || root == "macrosheet" {
+		err := g.walkPart(files, name, validRoot, fmt.Errorf("%s is not a %s", name, root), func(partPath, xml.Token) error {
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"cells": 0, "formulas": 0, "first_row": capped(nil, 30)}, nil
+	}
 	cells, formulas, maxCol, maxRow, curRow, curCol, firstCols := 0, 0, 0, 0, 0, 0, 0
 	var first []string
 	var ref, typ string
 	var val, inline strings.Builder
 	var saved sheetErrors
 	rowInvalid := false
-	validRoot := func(n xml.Name) bool {
-		return n.Local == "worksheet" && (n.Space == sheetNamespace || n.Space == strictSheetNamespace)
-	}
-	err := g.walkPart(files, name, validRoot, fmt.Errorf("%s is not a worksheet", name), func(p partPath, token xml.Token) error {
+	err := g.walkPart(files, name, validRoot, fmt.Errorf("%s is not a %s", name, root), func(p partPath, token xml.Token) error {
 		switch t := token.(type) {
 		case xml.StartElement:
 			saved.start(t, val.Len())
@@ -678,11 +732,11 @@ func checkPptx(files map[string]*zip.File, g *checkGuard) (map[string]any, error
 	}
 	var slides []map[string]any
 	for i, id := range slideIDs {
-		target := targets[id]
-		if target == "" {
+		rel := targets[id]
+		if rel.target == "" {
 			return nil, fmt.Errorf("slide %d: missing relationship target %q", i+1, id)
 		}
-		info, err := checkSlide(files, g, target)
+		info, err := checkSlide(files, g, rel.target)
 		if err != nil {
 			return nil, fmt.Errorf("slide %d: %w", i+1, err)
 		}
@@ -809,14 +863,19 @@ func slideHidden(root xml.StartElement) bool {
 	return false
 }
 
-// relTargets are a relationships file's targets by id, as part names (relative ones from dir).
-func relTargets(files map[string]*zip.File, g *checkGuard, name, dir string) (map[string]string, error) {
+type relTarget struct {
+	target string
+	typ    string
+}
+
+// relTargets are a relationships file's targets and types by id, as part names (relative ones from dir).
+func relTargets(files map[string]*zip.File, g *checkGuard, name, dir string) (map[string]relTarget, error) {
 	d, done, err := g.open(files, name)
 	if err != nil {
 		return nil, err
 	}
 	defer done()
-	out := map[string]string{}
+	out := map[string]relTarget{}
 	seen := map[string]bool{}
 	xmlDepth := 0
 	for {
@@ -854,7 +913,7 @@ func relTargets(files map[string]*zip.File, g *checkGuard, name, dir string) (ma
 		if target == "" || target == "." || target == ".." || strings.HasPrefix(target, "../") {
 			continue
 		}
-		out[id] = target
+		out[id] = relTarget{target: target, typ: sheetAttr(t, "Type")}
 	}
 }
 
