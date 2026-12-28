@@ -447,7 +447,13 @@ export default function personaBridge(pi, options = {}) {
         reject(callOptions.signal.reason instanceof Error ? callOptions.signal.reason : new Error('aborted'))
         return
       }
-      const socket = net.connect(config.sockPath)
+      let socket
+      try {
+        socket = net.connect(config.sockPath)
+      } catch (err) {
+        reject(err)
+        return
+      }
       const decoder = new LfDecoder()
       const id = `persona-ext-${++requestSeq}-${Date.now().toString(36)}`
       let settled = false
@@ -477,14 +483,19 @@ export default function personaBridge(pi, options = {}) {
       }
 
       socket.on('connect', () => {
-        const frame = JSON.stringify({
-          id,
-          token: config.token,
-          session_id: config.sessionId,
-          method,
-          params,
-        }) + '\n'
-        socket.write(frame)
+        if (settled) return
+        try {
+          const frame = JSON.stringify({
+            id,
+            token: config.token,
+            session_id: config.sessionId,
+            method,
+            params,
+          }) + '\n'
+          socket.write(frame)
+        } catch (err) {
+          finish(err)
+        }
       })
       const handleLine = (line) => {
         if (settled) return
@@ -755,6 +766,7 @@ export default function personaBridge(pi, options = {}) {
   }
 
   async function confirmWithUser(name, decision, ctx, toolMeta = {}) {
+    if (ctx?.signal?.aborted) return false
     const title = decision.confirmTitle ?? `Allow ${name}?`
     const message =
       decision.confirmMessage ?? decision.reason ?? `The Persona policy requires confirmation for ${name}.`
@@ -782,9 +794,11 @@ export default function personaBridge(pi, options = {}) {
             message,
             reason: decision.reason,
           },
-          // Waiting for a human must not be truncated by the short default timeout.
-          { timeoutMs: 0 },
+          // Waiting for a human must not be truncated by the short default timeout,
+          // so cancellation must flow through the caller's AbortSignal.
+          { signal: ctx?.signal, timeoutMs: 0 },
         )
+        if (ctx?.signal?.aborted) return false
         return confirmAnswer(answer)
       } catch {
         return false
@@ -794,8 +808,12 @@ export default function personaBridge(pi, options = {}) {
     // No bridge channel: degrade to Pi's native positional UI confirm.
     if (ctx?.ui && typeof ctx.ui.confirm === 'function') {
       try {
-        const opts = Number.isFinite(decision.timeoutMs) ? { timeout: decision.timeoutMs } : undefined
-        return confirmAnswer(await ctx.ui.confirm(title, message, opts))
+        const opts = {}
+        if (Number.isFinite(decision.timeoutMs)) opts.timeout = decision.timeoutMs
+        if (ctx.signal) opts.signal = ctx.signal
+        const answer = await ctx.ui.confirm(title, message, Object.keys(opts).length > 0 ? opts : undefined)
+        if (ctx?.signal?.aborted) return false
+        return confirmAnswer(answer)
       } catch {
         return false
       }
@@ -846,6 +864,13 @@ export default function personaBridge(pi, options = {}) {
       return {
         block: true,
         reason: `Persona authorization unavailable; failing closed (${err?.message ?? 'ipc error'})`,
+      }
+    }
+
+    if (ctx?.signal?.aborted) {
+      return {
+        block: true,
+        reason: 'Persona authorization cancelled',
       }
     }
 
