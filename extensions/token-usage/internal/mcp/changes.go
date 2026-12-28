@@ -46,7 +46,7 @@ func (s *server) changes(args json.RawMessage) (any, error) {
 	})
 	if err != nil {
 		// Store errors can include the data directory and file contents.
-		return nil, errors.New("usage history is unavailable, check the saved data and retry")
+		return nil, errUsageUnavailable
 	}
 	if comparisonErr != nil {
 		return nil, comparisonErr

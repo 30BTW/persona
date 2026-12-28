@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -13,6 +14,12 @@ import (
 const (
 	monthToDate = "month_to_date"
 	lastMonth   = "last_month"
+)
+
+var (
+	// Store and budget file errors can contain host paths and raw file snippets; keep them out of MCP replies.
+	errUsageUnavailable   = errors.New("usage history is unavailable, check the saved data and retry")
+	errBudgetsUnavailable = errors.New("budgets are unavailable, check the saved data and retry")
 )
 
 func calendarMonth(name string) bool {
@@ -64,7 +71,10 @@ func (s *server) readUsage(name string, fields map[string]*string) (usage.Range,
 		r = usage.Summarize(st, end, days, s.loc, filter)
 		return nil
 	})
-	return r, err
+	if err != nil {
+		return usage.Range{}, errUsageUnavailable
+	}
+	return r, nil
 }
 
 func (s *server) period(name string, r usage.Range, fields map[string]*string) map[string]any {
@@ -187,12 +197,18 @@ func (s *server) top(args json.RawMessage) (any, error) {
 // status answers budget_status.
 func (s *server) status() (any, error) {
 	var out []budget.Status
+	var budgetErr error
 	err := s.st.View(func(st *store.State) error {
-		var err error
-		out, err = s.bf.Statuses(st, s.now(), s.loc)
-		return err
+		out, budgetErr = s.bf.Statuses(st, s.now(), s.loc)
+		return nil
 	})
-	return map[string]any{"budgets": out, "time_zone": s.loc.String()}, err
+	if err != nil {
+		return nil, errUsageUnavailable
+	}
+	if budgetErr != nil {
+		return nil, errBudgetsUnavailable
+	}
+	return map[string]any{"budgets": out, "time_zone": s.loc.String()}, nil
 }
 
 // set answers budget_set.
@@ -207,7 +223,10 @@ func (s *server) set(args json.RawMessage) (any, error) {
 	}
 	b := budget.Budget{Model: p.Model, Span: p.Span, Limit: p.Limit}
 	if err := s.bf.Set(b); err != nil {
-		return nil, err
+		if errors.Is(err, budget.ErrInvalidSpan) || errors.Is(err, budget.ErrInvalidLimit) {
+			return nil, err
+		}
+		return nil, errBudgetsUnavailable
 	}
 	return map[string]any{"saved": b}, nil
 }
@@ -226,7 +245,7 @@ func (s *server) del(args json.RawMessage) (any, error) {
 	}
 	deleted, err := s.bf.DeleteIfPresent(p.Span, p.Model)
 	if err != nil {
-		return nil, err
+		return nil, errBudgetsUnavailable
 	}
 	return map[string]any{"deleted": deleted}, nil
 }

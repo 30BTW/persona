@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"math/bits"
 	"os"
 	"path/filepath"
 	"slices"
@@ -37,6 +38,8 @@ const (
 	// spike, and SpikeMin is the least it must be on its own, so a quiet hour cannot alert.
 	SpikeTimes = 5
 	SpikeMin   = 1000
+
+	maxBudgetBytes int64 = 8 << 20
 )
 
 // Budget is one limit. Model "" is the global limit.
@@ -215,13 +218,14 @@ func (s *State) takeAlerts(st *store.State, now time.Time, loc *time.Location, e
 		}
 		status := b.status(st, now, loc)
 		for _, at := range []struct {
-			ratio   float64
-			reached bool
-		}{{LimitAt, true}, {WarnAt, false}} {
-			if status.Ratio < at.ratio {
+			num, den uint64
+			pct      int
+			reached  bool
+		}{{1, 1, 100, true}, {4, 5, 80, false}} {
+			if !crossedThreshold(status.Used, b.Limit, at.num, at.den) {
 				continue
 			}
-			key := fmt.Sprintf("budget:%s:%.0f", b.ID(), at.ratio*100)
+			key := fmt.Sprintf("budget:%s:%d", b.ID(), at.pct)
 			if sent[key] {
 				break
 			}
@@ -246,39 +250,132 @@ func (s *State) takeAlerts(st *store.State, now time.Time, loc *time.Location, e
 	return fresh
 }
 
+// crossedThreshold reports whether used/limit >= num/den without float64 rounding or int64 overflow.
+func crossedThreshold(used, limit int64, num, den uint64) bool {
+	if limit <= 0 || used < 0 {
+		return false
+	}
+	uhi, ulo := bits.Mul64(uint64(used), den)
+	lhi, llo := bits.Mul64(uint64(limit), num)
+	return uhi > lhi || (uhi == lhi && ulo >= llo)
+}
+
+type u128 struct{ hi, lo uint64 }
+
+func (u u128) isZero() bool { return u.hi == 0 && u.lo == 0 }
+
+func (u u128) addU128(v u128) u128 {
+	lo, c := bits.Add64(u.lo, v.lo, 0)
+	return u128{hi: u.hi + v.hi + c, lo: lo}
+}
+
+func (u u128) mulSmall(k uint64) (hi, mid, lo uint64) {
+	m1, l := bits.Mul64(u.lo, k)
+	h, m2 := bits.Mul64(u.hi, k)
+	mid, c := bits.Add64(m1, m2, 0)
+	return h + c, mid, l
+}
+
+func (u u128) float64() float64 {
+	return float64(u.hi)*math.Exp2(64) + float64(u.lo)
+}
+
+func (u u128) clampInt64() int64 {
+	if u.hi > 0 || u.lo > math.MaxInt64 {
+		return math.MaxInt64
+	}
+	return int64(u.lo)
+}
+
+// exceedsSpike reports whether cur >= SpikeMin and cur > SpikeTimes * (pastSum / pastHours)
+// using exact multi-word arithmetic with no float64 rounding or int64 overflow.
+func exceedsSpike(cur, pastSum u128, pastHours int) bool {
+	if (cur.hi == 0 && cur.lo < SpikeMin) || pastSum.isZero() || pastHours <= 0 {
+		return false
+	}
+	cHi, cMid, cLo := cur.mulSmall(uint64(pastHours))
+	pHi, pMid, pLo := pastSum.mulSmall(SpikeTimes)
+	if cHi != pHi {
+		return cHi > pHi
+	}
+	if cMid != pMid {
+		return cMid > pMid
+	}
+	return cLo > pLo
+}
+
+// bucketTotalPositive computes b's exact positive token sum without signed wrap-around.
+// Non-positive totals return zero.
+func bucketTotalPositive(b store.Bucket) u128 {
+	var posHi, posLo, negHi, negLo uint64
+	for _, n := range [...]int64{b.Input, b.CacheWrite, b.CacheRead, b.Output} {
+		if n >= 0 {
+			var c uint64
+			posLo, c = bits.Add64(posLo, uint64(n), 0)
+			posHi += c
+		} else {
+			mag := uint64(-(n + 1)) + 1
+			var c uint64
+			negLo, c = bits.Add64(negLo, mag, 0)
+			negHi += c
+		}
+	}
+	if posHi < negHi || (posHi == negHi && posLo <= negLo) {
+		return u128{}
+	}
+	diffLo, borrow := bits.Sub64(posLo, negLo, 0)
+	diffHi := posHi - negHi - borrow
+	return u128{hi: diffHi, lo: diffLo}
+}
+
 // spikes reports a model whose current hour exceeds SpikeTimes times its mean of the same hour over the past seven
 // days. sent holds the keys already reported today.
 func spikes(st *store.State, now time.Time, loc *time.Location, sent map[string]bool, en bool) []Notice {
-	hour := now.In(loc).Hour()
-	today := now.In(loc).Format("2006-01-02")
-	from := now.In(loc).AddDate(0, 0, -7).Format("2006-01-02")
+	if st == nil {
+		return nil
+	}
+	localNow := now.In(loc)
+	hour := localNow.Hour()
+	_, nowOffset := localNow.Zone()
+	y, m, dayNum := localNow.Date()
+	date := time.Date(y, m, dayNum, 0, 0, 0, 0, time.UTC)
+	today := date.Format(time.DateOnly)
+	from := date.AddDate(0, 0, -7).Format(time.DateOnly)
+	type hourKey struct {
+		day    string
+		offset int
+	}
 	type acc struct {
-		sum  int64
-		days map[string]struct{}
+		sum   u128
+		hours map[hourKey]struct{}
 	}
 	past := map[string]*acc{}
-	current := map[string]int64{}
+	current := map[string]u128{}
 	for _, d := range st.Days {
 		for _, b := range d.Buckets {
-			total := b.Total()
-			if total <= 0 {
+			total := bucketTotalPositive(b)
+			if total.isZero() {
 				continue
 			}
 			at := time.Unix(b.Minute, 0).In(loc)
 			if at.Hour() != hour {
 				continue
 			}
-			day := at.Format("2006-01-02")
+			day := at.Format(time.DateOnly)
+			_, atOffset := at.Zone()
 			if day == today {
-				current[b.Model] += total
+				if atOffset != nowOffset {
+					continue
+				}
+				current[b.Model] = current[b.Model].addU128(total)
 			} else if day >= from && day < today {
 				a := past[b.Model]
 				if a == nil {
-					a = &acc{days: map[string]struct{}{}}
+					a = &acc{hours: map[hourKey]struct{}{}}
 					past[b.Model] = a
 				}
-				a.sum += total
-				a.days[day] = struct{}{}
+				a.sum = a.sum.addU128(total)
+				a.hours[hourKey{day, atOffset}] = struct{}{}
 			}
 		}
 	}
@@ -291,13 +388,13 @@ func spikes(st *store.State, now time.Time, loc *time.Location, sent map[string]
 	for _, model := range models {
 		cur := current[model]
 		a := past[model]
-		if a == nil || len(a.days) == 0 {
+		if a == nil || len(a.hours) == 0 {
 			continue
 		}
-		mean := float64(a.sum) / float64(len(a.days))
-		if mean <= 0 || float64(cur) <= SpikeTimes*mean || cur < SpikeMin {
+		if !exceedsSpike(cur, a.sum, len(a.hours)) {
 			continue
 		}
+		mean := a.sum.float64() / float64(len(a.hours))
 		key := "spike:" + model
 		if sent[key] {
 			continue
@@ -306,13 +403,13 @@ func spikes(st *store.State, now time.Time, loc *time.Location, sent map[string]
 			out = append(out, Notice{
 				Key:   key,
 				Title: fmt.Sprintf("Unusual hourly usage for model %s", modelName(model, true)),
-				Body:  fmt.Sprintf("%s tokens this hour, %.0fx the 7-day average for this hour.", comma(cur), float64(cur)/mean),
+				Body:  fmt.Sprintf("%s tokens this hour, %.0fx the 7-day average for this hour.", comma(cur.clampInt64()), cur.float64()/mean),
 			})
 		} else {
 			out = append(out, Notice{
 				Key:   key,
 				Title: fmt.Sprintf("模型 %s 本小时用量异常", modelName(model, false)),
-				Body:  fmt.Sprintf("本小时 %s，是过去 7 天同一小时均值的 %.0f 倍。", comma(cur), float64(cur)/mean),
+				Body:  fmt.Sprintf("本小时 %s，是过去 7 天同一小时均值的 %.0f 倍。", comma(cur.clampInt64()), cur.float64()/mean),
 			})
 		}
 	}
@@ -332,17 +429,39 @@ func (b Budget) status(st *store.State, now time.Time, loc *time.Location) Statu
 	from, today := start.Format(time.DateOnly), date.Format(time.DateOnly)
 	s := Status{Budget: b, ResetsOn: start.AddDate(0, 0, days).Format(time.DateOnly)}
 	valid := b.Limit > 0
-	for _, d := range st.Days {
-		if d.Date < from || d.Date > today {
-			continue
-		}
-		for _, bk := range d.Buckets {
-			if b.Model != "" && b.Model != bk.Model {
+	overflowed := false
+	if st != nil {
+		for _, d := range st.Days {
+			if len(d.Date) != len(time.DateOnly) || d.Date < from || d.Date > today {
 				continue
 			}
-			for _, n := range [...]int64{bk.Input, bk.CacheWrite, bk.CacheRead, bk.Output} {
-				valid = valid && n >= 0 && n <= math.MaxInt64-s.Used
-				s.Used += n
+			if _, err := time.Parse(time.DateOnly, d.Date); err != nil {
+				continue
+			}
+			for _, bk := range d.Buckets {
+				if b.Model != "" && b.Model != bk.Model {
+					continue
+				}
+				for _, n := range [...]int64{bk.Input, bk.CacheWrite, bk.CacheRead, bk.Output} {
+					if n < 0 {
+						valid = false
+						if !overflowed {
+							if s.Used < 0 && n < math.MinInt64-s.Used {
+								s.Used = math.MinInt64
+							} else {
+								s.Used += n
+							}
+						}
+						continue
+					}
+					if overflowed || (s.Used >= 0 && n > math.MaxInt64-s.Used) {
+						valid = false
+						overflowed = true
+						s.Used = math.MaxInt64
+						continue
+					}
+					s.Used += n
+				}
 			}
 		}
 	}
@@ -468,9 +587,12 @@ func (f *File) loadLocked() (*State, error) {
 		}
 		return cp, nil
 	}
-	raw, err := os.ReadFile(f.path())
+	raw, err := store.ReadFileBounded(f.path(), maxBudgetBytes)
 	if errors.Is(err, os.ErrNotExist) {
 		return &State{Format: format}, nil
+	}
+	if errors.Is(err, store.ErrFileTooLarge) {
+		return nil, fmt.Errorf("预算文件 %s 超过大小限制，已拒绝读取", f.path())
 	}
 	if err != nil {
 		return nil, err

@@ -17,7 +17,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/nwverse/persona-extensions/pluginkit"
@@ -35,7 +34,36 @@ const (
 	// MinuteDays keeps minute resolution for the hub's rolling week of history. Seven 24-hour periods can
 	// touch nine calendar dates when the hub's clock moves forward for daylight saving time.
 	MinuteDays = 9
+
+	maxUsageBytes int64 = 64 << 20
+	maxMetaBytes  int64 = 64 << 10
 )
+
+// ErrFileTooLarge is returned by ReadFileBounded when a file exceeds its size limit.
+var ErrFileTooLarge = errors.New("file exceeds size limit")
+
+// ReadFileBounded reads at most maxBytes from path, rejecting larger files without unbounded allocation.
+func ReadFileBounded(path string, maxBytes int64) ([]byte, error) {
+	if maxBytes < 0 {
+		return nil, ErrFileTooLarge
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if info, err := f.Stat(); err == nil && info.Mode().IsRegular() && info.Size() > maxBytes {
+		return nil, ErrFileTooLarge
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(raw)) > maxBytes {
+		return nil, ErrFileTooLarge
+	}
+	return raw, nil
+}
 
 // Bucket counts the four kinds of tokens and the replies for one model and launcher on one machine.
 // Minute is the bucket's start in Unix seconds. On an hourly day it is the start of the clock-hour bucket.
@@ -377,10 +405,12 @@ func (s *Store) read() (raw []byte, ok bool, err error) {
 	if s.dir == "" {
 		return s.mem, s.mem != nil, nil
 	}
-	raw, err = os.ReadFile(s.path())
+	raw, err = ReadFileBounded(s.path(), maxUsageBytes)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return nil, false, nil
+	case errors.Is(err, ErrFileTooLarge):
+		return nil, false, refuse(s.path(), "超过大小限制", nil)
 	case err != nil:
 		return nil, false, fmt.Errorf("无法读取用量文件 %s：%w", s.path(), err)
 	}
@@ -409,24 +439,14 @@ func LockDir(dir string) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := flock(f, syscall.LOCK_EX); err != nil {
+	if err := lockFile(f); err != nil {
 		_ = f.Close()
 		return nil, err
 	}
 	return func() {
-		_ = flock(f, syscall.LOCK_UN)
+		_ = unlockFile(f)
 		_ = f.Close()
 	}, nil
-}
-
-// flock applies a flock operation and retries when a signal interrupts it.
-func flock(f *os.File, how int) error {
-	for {
-		err := syscall.Flock(int(f.Fd()), how)
-		if !errors.Is(err, syscall.EINTR) {
-			return err
-		}
-	}
 }
 
 func (s *Store) path() string { return filepath.Join(s.dir, fileName) }
@@ -473,7 +493,7 @@ func Resolve(flag string) (string, error) {
 	if loc == "" {
 		return "", errors.New(noConfig)
 	}
-	if raw, err := os.ReadFile(loc); err == nil {
+	if raw, err := ReadFileBounded(loc, maxMetaBytes); err == nil {
 		if dir := strings.TrimSpace(string(raw)); dir != "" {
 			if fi, err := os.Stat(dir); err == nil && fi.IsDir() {
 				return dir, nil
@@ -509,7 +529,7 @@ func RememberZone(dir, name string) {
 
 // Zone reads the hub's time zone from the zone file in dir. Without a readable record it is the local zone.
 func Zone(dir string) *time.Location {
-	raw, err := os.ReadFile(filepath.Join(dir, zoneFile))
+	raw, err := ReadFileBounded(filepath.Join(dir, zoneFile), maxMetaBytes)
 	if err != nil {
 		return time.Local
 	}
