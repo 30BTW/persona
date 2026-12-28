@@ -1860,6 +1860,9 @@ func (policy scope) safeReadonlyChecksum(cmd string, args []string, cwd string) 
 		}
 	}
 	afterEnd := false
+	checkMode := false
+	seenDash := false
+	seenFile := false
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if !afterEnd && arg == "--" {
@@ -1880,12 +1883,18 @@ func (policy scope) safeReadonlyChecksum(cmd string, args []string, cwd string) 
 			} else if !takesVal && inline {
 				return false
 			}
+			if key == "--check" {
+				checkMode = true
+			}
 			continue
 		}
 		if !afterEnd && strings.HasPrefix(arg, "-") && len(arg) > 1 {
 			for j := 1; j < len(arg); j++ {
 				ch := rune(arg[j])
 				if strings.ContainsRune(shortBool, ch) {
+					if ch == 'c' {
+						checkMode = true
+					}
 					continue
 				}
 				if strings.ContainsRune(shortVal, ch) {
@@ -1901,8 +1910,11 @@ func (policy scope) safeReadonlyChecksum(cmd string, args []string, cwd string) 
 			}
 			continue
 		}
-		if arg == "-" && !afterEnd {
-			continue
+		if arg == "-" {
+			seenDash = true
+			if !afterEnd {
+				continue
+			}
 		}
 		if policy.stdinOnly {
 			return false
@@ -1910,6 +1922,10 @@ func (policy scope) safeReadonlyChecksum(cmd string, args []string, cwd string) 
 		if !policy.readPath(arg, cwd, false) {
 			return false
 		}
+		seenFile = true
+	}
+	if checkMode && (policy.stdinOnly || seenDash || !seenFile) {
+		return false
 	}
 	return true
 }
