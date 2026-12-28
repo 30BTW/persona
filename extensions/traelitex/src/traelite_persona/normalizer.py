@@ -522,14 +522,214 @@ def parse_html(s):
     return text, p.images
 
 
-_MD_ANGLE_DEST = r"<[^>\n\[]*(?:\[[^\]\n]*\][^>\n\[]*){0,8}>"
-_MD_URL_DEST = r"(?:[^)\s\[]*(?:\[[^\]\s]*\][^)\s\[]*){1,8}|[^)\s\[]+)"
-_MD_IMAGE = re.compile(
-    r"!\[([^\[\]]*)\]\(\s*(%s|%s)(?:\s+[\"'][^)\n\[]*[\"'])?\s*\)" % (_MD_ANGLE_DEST, _MD_URL_DEST))
-_MD_LINK = re.compile(
-    r"(?<!!)\[([^\[\]]*)\]\(\s*(%s|%s)(?:\s+[\"'][^)\n\[]*[\"'])?\s*\)" % (_MD_ANGLE_DEST, _MD_URL_DEST))
-_BARE_URL = re.compile(r"(?i)\bhttps?://[^\s<>()\[\]\"']+")
+_NORMAL_STOP = re.compile(r"[)\s]")
+_ANGLE_STOP = re.compile(r"[>\n]")
+_TITLE_STOP = re.compile(r"[)\n]")
+_BARE_START = re.compile(r"(?i)\bhttps?://")
+_BARE_STOP = re.compile(r"[\s<>()\[\]\"']")
+_BARE_TAIL_STOP = re.compile(r"[\s<>()\"']")
 _UNSAFE_SCHEME = re.compile(r"(?i)\b(?:javascript|data|file|vbscript):[^\s<>]*")
+
+
+def _iter_markdown_targets(s, image=False):
+    """Yield (start, end, label, dest, raw) for markdown images or links in strict O(n) time.
+
+    Replaces the old markdown regexes: any number of paired or unclosed brackets in labels, normal
+    destinations, angle destinations and optional quoted titles are parsed without rescanning. The
+    cached delimiter searches below only ever advance to the right, because candidate starts and the
+    destinations they parse increase monotonically in a left-to-right scan.
+    """
+    n = len(s)
+    if not s or "](" not in s or ")" not in s:
+        return
+    rb = None
+    normal_stop_cache = None
+    angle_stop_cache = None
+    title_stop_cache = {"normal": None, "angle": None}
+    ns_cache = {"paren": None, "dest_normal": None, "dest_angle": None,
+                "title_normal": None, "title_angle": None}
+    scan_state = {"normal": [0, -1], "angle": [0, -1]}
+
+    def first_rb(start):
+        nonlocal rb
+        if rb is not None and start <= rb:
+            return rb
+        idx = s.find("]", start)
+        rb = idx if idx >= 0 else n
+        return rb
+
+    def first_nonspace(start, slot):
+        cached = ns_cache[slot]
+        if cached is not None and start <= cached:
+            return cached
+        p = start
+        while p < n and s[p].isspace():
+            p += 1
+        ns_cache[slot] = p
+        return p
+
+    def first_normal_stop(start):
+        nonlocal normal_stop_cache
+        if normal_stop_cache is not None and start <= normal_stop_cache:
+            return normal_stop_cache
+        m = _NORMAL_STOP.search(s, start)
+        normal_stop_cache = m.start() if m else n
+        return normal_stop_cache
+
+    def first_angle_stop(start):
+        nonlocal angle_stop_cache
+        if angle_stop_cache is not None and start <= angle_stop_cache:
+            return angle_stop_cache
+        m = _ANGLE_STOP.search(s, start)
+        angle_stop_cache = m.start() if m else n
+        return angle_stop_cache
+
+    def first_title_stop(start, mode):
+        cached = title_stop_cache[mode]
+        if cached is not None and start <= cached:
+            return cached
+        m = _TITLE_STOP.search(s, start)
+        value = m.start() if m else n
+        title_stop_cache[mode] = value
+        return value
+
+    def last_nonws_before(stop, mode):
+        state = scan_state[mode]
+        p, last = state[0], state[1]
+        while p < stop:
+            if not s[p].isspace():
+                last = p
+            p += 1
+        state[0], state[1] = stop, last
+        return last
+
+    def parse_dest(dest_start):
+        if s[dest_start] == "<":
+            gt = first_angle_stop(dest_start + 1)
+            if gt < n and s[gt] == ">":
+                return gt + 1, "angle"
+        stop = first_normal_stop(dest_start)
+        if stop <= dest_start:
+            return None
+        return stop, "normal"
+
+    def parse_suffix(dest_end, mode):
+        ws = first_nonspace(dest_end, "dest_" + mode)
+        if ws >= n:
+            return None
+        if s[ws] == ")":
+            return ws + 1
+        if ws > dest_end and s[ws] in "\"'":
+            q_start = ws + 1
+            tstop = first_title_stop(q_start, mode)
+            if tstop >= n:
+                return None
+            last_ns = last_nonws_before(tstop, mode)
+            if last_ns < q_start or s[last_ns] not in "\"'":
+                return None
+            after = first_nonspace(last_ns + 1, "title_" + mode)
+            if after < n and s[after] == ")":
+                return after + 1
+        return None
+
+    pos = 0
+    while pos < n:
+        if image:
+            start = s.find("![", pos)
+            if start < 0:
+                return
+            label_start = start + 2
+        else:
+            start = s.find("[", pos)
+            if start < 0:
+                return
+            if start > 0 and s[start - 1] == "!":
+                pos = start + 1
+                continue
+            label_start = start + 1
+        label_end = first_rb(label_start)
+        if label_end >= n:
+            return
+        if label_end + 1 >= n or s[label_end + 1] != "(":
+            pos = label_end + 1
+            continue
+        dest_start = first_nonspace(label_end + 2, "paren")
+        if dest_start >= n:
+            return
+        parsed = parse_dest(dest_start)
+        if parsed is None:
+            pos = label_end + 1
+            continue
+        dest_end, mode = parsed
+        match_end = parse_suffix(dest_end, mode)
+        if match_end is None:
+            pos = label_end + 1
+            continue
+        yield start, match_end, s[label_start:label_end], s[dest_start:dest_end], s[start:match_end]
+        pos = match_end
+
+
+def _sub_markdown_targets(s, image, repl):
+    out, last = [], 0
+    for start, end, label, dest, raw in _iter_markdown_targets(s, image):
+        out.append(s[last:start])
+        out.append(repl(label, dest, raw))
+        last = end
+    out.append(s[last:])
+    return "".join(out)
+
+
+def _sub_bare_urls(s, repl):
+    """Replace bare http(s) URLs in O(n), including brackets that carry signed query parameters."""
+    out, last = [], 0
+    n = len(s)
+    pos = 0
+    base_stop_cache = None
+    tail_stop_cache = None
+    clean_until = -1
+
+    def first_base_stop(start):
+        nonlocal base_stop_cache
+        if base_stop_cache is not None and start <= base_stop_cache:
+            return base_stop_cache
+        m = _BARE_STOP.search(s, start)
+        base_stop_cache = m.start() if m else n
+        return base_stop_cache
+
+    def first_tail_stop(start):
+        nonlocal tail_stop_cache
+        if tail_stop_cache is not None and start <= tail_stop_cache:
+            return tail_stop_cache
+        m = _BARE_TAIL_STOP.search(s, start)
+        tail_stop_cache = m.start() if m else n
+        return tail_stop_cache
+
+    while pos < n:
+        m = _BARE_START.search(s, pos)
+        if not m:
+            break
+        start, scheme_end = m.start(), m.end()
+        end = first_base_stop(scheme_end)
+        raw_end = end
+        if end < n and s[end] in "[]":
+            tail_end = first_tail_stop(end)
+            if end <= clean_until:
+                signed_tail = False
+            else:
+                signed_tail = att.has_signature_marker(s[end:tail_end])
+                if not signed_tail:
+                    clean_until = tail_end
+            if signed_tail:
+                raw_end = tail_end
+        if raw_end <= scheme_end:
+            pos = scheme_end
+            continue
+        out.append(s[last:start])
+        out.append(repl(s[start:raw_end]))
+        last = raw_end
+        pos = raw_end
+    out.append(s[last:])
+    return "".join(out)
 
 
 def _img_tag_spans(s):
@@ -626,18 +826,17 @@ def _scrub_markdown(s, collect_images=True):
         return "", []
     images = []
 
-    def image_repl(m):
-        name = _image_name(m.group(1))
-        url = _http_url(m.group(2))
+    def image_repl(label, dest, raw):
+        name = _image_name(label)
+        url = _http_url(dest)
         if collect_images and url:
             images.append({"name": name})
         return "[图片：%s]" % name
 
-    def link_repl(m):
-        label = m.group(1)
-        if (m.group(2) or "").strip().strip("<>") == "at://owner":
-            return m.group(0)  # kept until mentions_owner/strip_owner has classified it
-        url = _safe_link_url(m.group(2))
+    def link_repl(label, dest, raw):
+        if (dest or "").strip().strip("<>") == "at://owner":
+            return raw  # kept until mentions_owner/strip_owner has classified it
+        url = _safe_link_url(dest)
         return "[%s](%s)" % (label, url) if url else label
 
     def html_img_tag(tag):
@@ -650,8 +849,7 @@ def _scrub_markdown(s, collect_images=True):
     def other_tag(tag):
         return "" if att.has_signature_marker(tag) else tag
 
-    def bare_repl(m):
-        raw = m.group(0)
+    def bare_repl(raw):
         trailing = ""
         while raw and raw[-1] in ".,;:!?，。；：！？、":
             trailing = raw[-1] + trailing
@@ -660,13 +858,13 @@ def _scrub_markdown(s, collect_images=True):
         return (url if url else "[链接已移除]") + trailing
 
     if "](" in s and ")" in s:
-        s = _MD_IMAGE.sub(image_repl, s)
-        s = _MD_LINK.sub(link_repl, s)
+        s = _sub_markdown_targets(s, True, image_repl)
+        s = _sub_markdown_targets(s, False, link_repl)
     if "<" in s and ">" in s:
         s = _sub_spans(s, _img_tag_spans(s), html_img_tag)
         s = _sub_spans(s, _any_tag_spans(s), other_tag)
     if "://" in s:
-        s = _BARE_URL.sub(bare_repl, s)
+        s = _sub_bare_urls(s, bare_repl)
     if ":" in s:
         s = _UNSAFE_SCHEME.sub("", s)
     return s, images
@@ -679,8 +877,8 @@ def scrub_text(s):
 def _markdown_image_dests(text):
     out = []
     text = text or ""
-    for m in _MD_IMAGE.finditer(text):
-        url = _http_url(m.group(2))
+    for start, end, label, dest, raw in _iter_markdown_targets(text, True):
+        url = _http_url(dest)
         if url:
             out.append(url)
     for start, end in _img_tag_spans(text):
