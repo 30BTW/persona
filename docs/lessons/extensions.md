@@ -86,6 +86,12 @@
   a missing interior hour and a repeated local hour with two offsets.
   Recheck elapsed time on a cache hit.
 
+- A sensor can report many updates during a short period (#45391).
+  Weight valid readings by elapsed time. Carry neither the current
+  value into a missing past interval nor a different measurement unit
+  into an average. A fan changing state splits the overlap calculation
+  but leaves an uninterrupted excursion intact.
+
 - The driest opening at one stop can prevent every feasible arrival at
   the next (#45300). Retain the best prefix for each possible arrival,
   check transfers on the absolute timeline and preserve both local
