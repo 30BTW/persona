@@ -683,6 +683,13 @@ func (m markdownExport) available() bool { return m.HasContent }
 // added only while the export stays within maxMarkdownBytes and
 // maxMarkdownRunes.
 func buildMarkdownExport(item raindrop, token string, t *texts) markdownExport {
+	if t == nil {
+		t = locales["en"]
+	}
+	notePrefix := t.markdownNotePrefix
+	if notePrefix == "" {
+		notePrefix = locales["en"].markdownNotePrefix
+	}
 	title := strings.TrimSpace(cleanInlineText(redactSecrets(cleanInlineText(item.Title), token)))
 	if title == "" {
 		title = strings.TrimSpace(cleanInlineText(redactSecrets(cleanInlineText(item.Domain), token)))
@@ -703,13 +710,13 @@ func buildMarkdownExport(item raindrop, token string, t *texts) markdownExport {
 	noteExported := false
 	noteTruncated := false
 	if note != "" {
-		const prefix, suffix = "Note: ", "\n\n"
-		remRunes := maxMarkdownRunes - utf8.RuneCountInString(out.String()) - utf8.RuneCountInString(prefix) - utf8.RuneCountInString(suffix)
-		remBytes := maxMarkdownBytes - out.Len() - len(prefix) - len(suffix)
+		const suffix = "\n\n"
+		remRunes := maxMarkdownRunes - utf8.RuneCountInString(out.String()) - utf8.RuneCountInString(notePrefix) - utf8.RuneCountInString(suffix)
+		remBytes := maxMarkdownBytes - out.Len() - len(notePrefix) - len(suffix)
 		if remRunes > 0 && remBytes > 0 {
 			fitted := clipOutput(note, remRunes, remBytes)
 			noteTruncated = fitted != note
-			out.WriteString(prefix)
+			out.WriteString(notePrefix)
 			out.WriteString(fitted)
 			out.WriteString(suffix)
 			noteExported = true
@@ -723,10 +730,10 @@ func buildMarkdownExport(item raindrop, token string, t *texts) markdownExport {
 			if hNote == "" {
 				continue
 			}
-			blocks = append(blocks, "Note: "+hNote+"\n\n")
+			blocks = append(blocks, notePrefix+hNote+"\n\n")
 			continue
 		}
-		blocks = append(blocks, highlightBlock(content, hNote))
+		blocks = append(blocks, highlightBlock(content, hNote, notePrefix))
 	}
 	total := len(blocks)
 	shown := 0
@@ -753,8 +760,13 @@ func buildMarkdownExport(item raindrop, token string, t *texts) markdownExport {
 }
 
 // highlightBlock formats one whole highlight as a Markdown blockquote followed
-// by its optional note, preserving line breaks in both.
-func highlightBlock(content, note string) string {
+// by its optional note, preserving line breaks in both. notePrefixes carries
+// the localized note label; omitted, it falls back to English.
+func highlightBlock(content, note string, notePrefixes ...string) string {
+	notePrefix := locales["en"].markdownNotePrefix
+	if len(notePrefixes) > 0 && notePrefixes[0] != "" {
+		notePrefix = notePrefixes[0]
+	}
 	lines := strings.Split(content, "\n")
 	for len(lines) > 0 && strings.TrimSpace(lines[0]) == "" {
 		lines = lines[1:]
@@ -774,7 +786,8 @@ func highlightBlock(content, note string) string {
 		}
 	}
 	if note != "" {
-		b.WriteString("\nNote: ")
+		b.WriteString("\n")
+		b.WriteString(notePrefix)
 		b.WriteString(note)
 		b.WriteString("\n")
 	}

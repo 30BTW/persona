@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -641,5 +642,127 @@ func TestTextComponentsLimitClipsOnlyWhenContentRemains(t *testing.T) {
 	}
 	if noteSection.Items[len(noteSection.Items)-1].Text != finalLine {
 		t.Fatalf("detail note clipped an exact boundary: %q", noteSection.Items[len(noteSection.Items)-1].Text)
+	}
+}
+
+func TestMarkdownExportLocalizesNotePrefixes(t *testing.T) {
+	spacedJa := regexp.MustCompile(`[\p{Hiragana}\p{Katakana}\p{Han}][ \t]+[A-Za-z0-9%]|[A-Za-z0-9%][ \t]+[\p{Hiragana}\p{Katakana}\p{Han}]`)
+	expected := map[string]string{
+		"en":      "Note: ",
+		"zh-Hans": "笔记：",
+		"ja":      "メモ：",
+	}
+	item := raindrop{
+		ID:    1,
+		Title: "Localized",
+		Link:  "https://example.com/localized",
+		Note:  "Personal note",
+		Highlights: []highlight{
+			{ID: "h1", Text: "Quote text", Note: "Highlight note"},
+			{ID: "h2", Text: "", Note: "Only note"},
+		},
+	}
+	a := &app{}
+	for _, locale := range []string{"en", "zh-Hans", "ja"} {
+		tx := textsFor(locale)
+		prefix := tx.markdownNotePrefix
+		if prefix != expected[locale] {
+			t.Fatalf("%s prefix = %q, want %q", locale, prefix, expected[locale])
+		}
+		if locale == "ja" {
+			if spacedJa.MatchString(prefix) || spacedJa.MatchString(prefix+"x") || spacedJa.MatchString("x"+prefix) {
+				t.Fatalf("ja prefix violates the no-space rule: %q", prefix)
+			}
+		}
+		md := buildMarkdownExport(item, "", tx)
+		for _, want := range []string{
+			prefix + "Personal note",
+			"> Quote text",
+			"\n" + prefix + "Highlight note\n",
+			prefix + "Only note",
+		} {
+			if !strings.Contains(md.Text, want) {
+				t.Fatalf("%s export missing %q:\n%s", locale, want, md.Text)
+			}
+		}
+		if locale != "en" && strings.Contains(md.Text, "Note: ") {
+			t.Fatalf("%s export kept the hardcoded English note prefix:\n%s", locale, md.Text)
+		}
+		if locale == "en" && !strings.Contains(md.Text, "Note: Personal note") {
+			t.Fatalf("en export lost the English prefix:\n%s", md.Text)
+		}
+
+		// Detail view integration uses the same localized prefix.
+		v := a.detailView(uiReq(locale, 6), pageState{Mode: "detail", Bookmark: 1, DraftID: "d1", ShowMarkdown: true}, item)
+		if err := wire.CheckView(v); err != nil {
+			t.Fatalf("%s detail CheckView: %v", locale, err)
+		}
+		text, comp := markdownExportText(v)
+		if comp == nil || !strings.Contains(text, prefix+"Personal note") || !strings.Contains(text, prefix+"Only note") {
+			t.Fatalf("%s detail export = %q", locale, text)
+		}
+		if locale != "en" && strings.Contains(text, "Note: ") {
+			t.Fatalf("%s detail export kept the English prefix:\n%s", locale, text)
+		}
+	}
+
+	// A nil texts pointer falls back to English.
+	fallback := buildMarkdownExport(item, "", nil)
+	if !strings.Contains(fallback.Text, "Note: Personal note") || !strings.Contains(fallback.Text, "Note: Only note") {
+		t.Fatalf("nil texts fallback = %q", fallback.Text)
+	}
+}
+
+func TestMarkdownExportLocalizedPrefixUsesRealByteAndRuneBudget(t *testing.T) {
+	cases := []struct {
+		locale      string
+		prefixBytes int
+		prefixRunes int
+	}{
+		{"en", len("Note: "), utf8.RuneCountInString("Note: ")},
+		{"zh-Hans", len("笔记："), utf8.RuneCountInString("笔记：")},
+		{"ja", len("メモ："), utf8.RuneCountInString("メモ：")},
+	}
+	headerBytes := len("# A\n\n")
+	headerRunes := utf8.RuneCountInString("# A\n\n")
+	for _, tc := range cases {
+		tx := textsFor(tc.locale)
+		if len(tx.markdownNotePrefix) != tc.prefixBytes || utf8.RuneCountInString(tx.markdownNotePrefix) != tc.prefixRunes {
+			t.Fatalf("%s prefix size = %d bytes, %d runes", tc.locale, len(tx.markdownNotePrefix), utf8.RuneCountInString(tx.markdownNotePrefix))
+		}
+		remBytes := 2000 - headerBytes - tc.prefixBytes - 2
+		remRunes := 2000 - headerRunes - tc.prefixRunes - 2
+		fitLen := min(remBytes, remRunes)
+		fitNote := strings.Repeat("n", fitLen)
+		fit := buildMarkdownExport(raindrop{ID: 1, Title: "A", Note: fitNote}, "", tx)
+		if fit.NoteTruncated || len(fit.Text) > 2000 || utf8.RuneCountInString(fit.Text) > 2000 {
+			t.Fatalf("%s fitting note = truncated=%v %d bytes %d runes", tc.locale, fit.NoteTruncated, len(fit.Text), utf8.RuneCountInString(fit.Text))
+		}
+		if !strings.Contains(fit.Text, tx.markdownNotePrefix+fitNote) {
+			t.Fatalf("%s fitting note missing prefix or content", tc.locale)
+		}
+		overNote := strings.Repeat("n", fitLen+1)
+		over := buildMarkdownExport(raindrop{ID: 1, Title: "A", Note: overNote}, "", tx)
+		if !over.NoteTruncated || len(over.Text) > 2000 || utf8.RuneCountInString(over.Text) > 2000 {
+			t.Fatalf("%s oversized note = truncated=%v %d bytes %d runes", tc.locale, over.NoteTruncated, len(over.Text), utf8.RuneCountInString(over.Text))
+		}
+		if strings.Contains(over.Text, overNote) {
+			t.Fatalf("%s oversized note was not clipped", tc.locale)
+		}
+
+		// Note-only highlight blocks include the localized prefix in the block
+		// budget as well.
+		blockPrefix := tx.markdownNotePrefix
+		blockFitLen := 2000 - headerBytes - len(blockPrefix) - 2
+		blockFit := buildMarkdownExport(raindrop{ID: 2, Title: "A",
+			Highlights: []highlight{{Text: "", Note: strings.Repeat("m", blockFitLen)}}}, "", tx)
+		if blockFit.Shown != 1 || blockFit.Truncated || len(blockFit.Text) > 2000 || utf8.RuneCountInString(blockFit.Text) > 2000 {
+			t.Fatalf("%s fitting note-only block = %+v", tc.locale, blockFit)
+		}
+		blockOver := buildMarkdownExport(raindrop{ID: 2, Title: "A",
+			Highlights: []highlight{{Text: "", Note: strings.Repeat("m", blockFitLen+1)}}}, "", tx)
+		if blockOver.Shown != 0 || !blockOver.Truncated || len(blockOver.Text) > 2000 || utf8.RuneCountInString(blockOver.Text) > 2000 {
+			t.Fatalf("%s oversized note-only block = %+v", tc.locale, blockOver)
+		}
 	}
 }

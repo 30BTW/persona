@@ -11,7 +11,7 @@ type texts struct {
 	listTruncated, collectionsTruncated, listFiltered                   string
 	tagFilter, allTags, activeTag, clearTag, noTagBookmarks             string
 	showMarkdown, hideMarkdown, markdownTitle, markdownTruncated        string
-	markdownNoteTruncated                                               string
+	markdownNoteTruncated, markdownNotePrefix                           string
 	noHighlights                                                        string
 	placeholders                                                        struct{ search, url, tags, title, note string }
 }
@@ -32,6 +32,7 @@ var locales = map[string]*texts{
 		showMarkdown: "Show Markdown highlights", hideMarkdown: "Hide Markdown highlights", markdownTitle: "Markdown highlights",
 		markdownTruncated:     "Showing %d of %d highlights; the Markdown export stops at the 2000-character and 2000-byte limit.",
 		markdownNoteTruncated: "The personal note was shortened to fit the 2000-character and 2000-byte export limit.",
+		markdownNotePrefix:    "Note: ",
 		noHighlights:          "No highlights.",
 	},
 	"ja": {
@@ -49,6 +50,7 @@ var locales = map[string]*texts{
 		showMarkdown: "Markdownハイライトを表示", hideMarkdown: "Markdownハイライトを隠す", markdownTitle: "Markdownハイライト",
 		markdownTruncated:     "%d/%d件のハイライトのみエクスポートしました。Markdownの上限は2000文字・2000バイトです。",
 		markdownNoteTruncated: "メモはMarkdownの上限2000文字・2000バイトに収まるよう短縮されました。",
+		markdownNotePrefix:    "メモ：",
 		noHighlights:          "ハイライトはありません。",
 	},
 	"zh-Hans": {
@@ -66,6 +68,7 @@ var locales = map[string]*texts{
 		showMarkdown: "显示 Markdown 划线笔记", hideMarkdown: "收起 Markdown 划线笔记", markdownTitle: "Markdown 划线笔记",
 		markdownTruncated:     "仅导出 %d/%d 条划线：Markdown 导出上限为 2000 字符与 2000 字节。",
 		markdownNoteTruncated: "个人笔记已缩短，以符合 Markdown 导出 2000 字符与 2000 字节上限。",
+		markdownNotePrefix:    "笔记：",
 		noHighlights:          "暂无划线。",
 	},
 }
