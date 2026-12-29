@@ -74,9 +74,25 @@ function operationOutcome(op: ClientOperation): ApiError | undefined {
 const READS_AT_ONCE = 2;
 let reading = 0;
 const waiting: (() => void)[] = [];
-async function inTurn<T>(read: () => Promise<T>): Promise<T> {
+async function inTurn<T>(read: () => Promise<T>, signal?: AbortSignal): Promise<T | undefined> {
+  if (signal?.aborted) return undefined;
   if (reading < READS_AT_ONCE) reading++;
-  else await new Promise<void>((go) => waiting.push(go));
+  else {
+    const acquired = await new Promise<boolean>((resolve) => {
+      const go = () => {
+        signal?.removeEventListener("abort", cancel);
+        resolve(true);
+      };
+      const cancel = () => {
+        const index = waiting.indexOf(go);
+        if (index >= 0) waiting.splice(index, 1);
+        resolve(false);
+      };
+      waiting.push(go);
+      signal?.addEventListener("abort", cancel, { once: true });
+    });
+    if (!acquired) return undefined;
+  }
   try {
     return await read();
   } finally {
@@ -130,16 +146,36 @@ async function waitForPending(signal: AbortSignal): Promise<void> {
   }
 }
 
-export async function readReceipt(mid: string, sid: string, entry: OutboxEntry, auth: Parameters<typeof api>[1], canDispatch?: ReceiptGate): Promise<Verdict> {
-  const auto = Boolean(canDispatch);
+const pageReady = () => globalThis.document?.visibilityState !== "hidden"
+  && globalThis.navigator?.onLine !== false
+  && !isWriteBlockedByCompat();
+
+export async function readReceipt(mid: string, sid: string, entry: OutboxEntry, auth: Parameters<typeof api>[1], gate?: ReceiptGate | boolean): Promise<Verdict> {
+  const canDispatch = typeof gate === "function" ? gate : undefined;
+  const watcherless = gate === true;
+  if (watcherless && !pageReady()) return { result: "stale" };
+  const auto = Boolean(gate);
   const manual = canDispatch ? undefined : new AbortController();
   const listenOwner = typeof window === "undefined" ? onCredentialChange : subscribeCredentialOwner;
   const offOwner = manual && listenOwner(() => manual.abort());
+  const doc = watcherless ? globalThis.document : undefined;
+  const win = watcherless ? globalThis.window : undefined;
+  const onPause = () => { if (!pageReady()) manual!.abort(); };
+  const onOffline = () => manual!.abort();
+  doc?.addEventListener?.("visibilitychange", onPause);
+  win?.addEventListener?.("offline", onOffline);
   const lifetime = canDispatch?.signal ?? manual!.signal;
   const signal = auth?.signal ? AbortSignal.any([auth.signal, lifetime]) : lifetime;
   const cancelled = (): Verdict => {
     canDispatch?.(); // Recovery may have scanned while the old request was still in flight.
     return { result: "stale" };
+  };
+  const gateReady = () => {
+    if (canDispatch) return canDispatch();
+    if (!watcherless) return true;
+    if (pageReady()) return true;
+    manual!.abort();
+    return false;
   };
   let op: ClientOperation | undefined;
   let missing = false;
@@ -148,14 +184,14 @@ export async function readReceipt(mid: string, sid: string, entry: OutboxEntry, 
   try {
     // Check eligibility when the slot actually opens, not when joining its queue.
     const get = async () => {
-      if (auth?.isAuthContextCurrent?.() === false || canDispatch?.() === false || signal.aborted) return;
+      if (auth?.isAuthContextCurrent?.() === false || !gateReady() || signal.aborted) return;
       attempts++;
       return api<ClientOperation>(`/ops/${encodeURIComponent(entry.id)}`, { ...auth, signal });
     };
-    const ask = () => auto ? inTurn(get) : get(); // a Check does not wait for what the page asks by itself
-    const canWait = () => !signal.aborted && !pastCheckAge(entry, Date.now()) && auth?.isAuthContextCurrent?.() !== false && canDispatch?.() !== false;
+    const ask = () => auto ? inTurn(get, signal) : get(); // a Check does not wait for what the page asks by itself
+    const canWait = () => !signal.aborted && !pastCheckAge(entry, Date.now()) && auth?.isAuthContextCurrent?.() !== false && gateReady();
     op = await ask();
-    if (!attempts) return { result: "stale" };
+    if (!attempts) return signal.aborted ? cancelled() : { result: "stale" };
     const limit = auto ? IN_DOUBT_MAX_AUTO_CHECKS - (entry.autoCheckCount ?? 0) : PENDING_ASKS + 1;
     while (entry.restored && entry.state === "failed" && !entry.checkFailed && op?.state === "pending" && !op.terminal
       && attempts < limit && canWait()) {
@@ -172,6 +208,8 @@ export async function readReceipt(mid: string, sid: string, entry: OutboxEntry, 
     unavailable = !missing;
   } finally {
     offOwner?.();
+    doc?.removeEventListener?.("visibilitychange", onPause);
+    win?.removeEventListener?.("offline", onOffline);
   }
   const judged = judge(op, missing, entry, mid, sid);
   // Keep a definitive receipt that arrived before cancellation; it needs no further lookup.

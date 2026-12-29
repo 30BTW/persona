@@ -1152,6 +1152,244 @@ describe("automatic delivery checks", () => {
     expect(outbox()["m/a"][0]).toMatchObject({ delivered: true });
   });
 
+  it("allows turn-end checks without an active watcher while visible and online, and skips them when offline", async () => {
+    stop();
+    page.visibilityState = "visible";
+    const network = { onLine: false };
+    vi.stubGlobal("navigator", network);
+    const fetcher = vi.fn(() => Promise.resolve(receipt("a", "turn-end", "done")));
+    vi.stubGlobal("fetch", fetcher);
+    sendInDoubt("a", "turn-end");
+    expect(await checkOutbox("m", "a", "turn-end", Date.now())).toBe("stale");
+    expect(fetcher).not.toHaveBeenCalled();
+    network.onLine = true;
+    expect(await checkOutbox("m", "a", "turn-end", Date.now())).toBe("unread");
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(outbox()["m/a"][0]).toMatchObject({ delivered: true });
+  });
+
+  const watcherlessPauseModes = ["hidden", "offline", "hidden-then-visible", "hidden-no-event", "offline-no-event"] as const;
+  it.each(watcherlessPauseModes)("does not dispatch a queued watcherless turn-end check after %s and recovers when resumed", async (mode) => {
+    stop();
+    page.visibilityState = "visible";
+    const network = { onLine: true };
+    vi.stubGlobal("navigator", network);
+    const held = new Map<string, (reply: ReturnType<typeof response>) => void>();
+    const releaseHeld = () => {
+      for (const [id, reply] of held) {
+        held.delete(id);
+        reply(receipt("a", id, "done", { model_input: "read" }));
+      }
+    };
+    const fetcher = vi.fn((path: string, _init?: RequestInit) => {
+      const id = path.split("/").at(-1)!;
+      if (id === "third") return Promise.resolve(receipt("a", id, "done"));
+      return new Promise<ReturnType<typeof response>>((resolve) => held.set(id, resolve));
+    });
+    vi.stubGlobal("fetch", fetcher);
+    try {
+      for (const id of ["first", "second", "third"]) sendInDoubt("a", id);
+      const first = checkOutbox("m", "a", "first", Date.now());
+      const second = checkOutbox("m", "a", "second", Date.now());
+      await vi.advanceTimersByTimeAsync(0);
+      expect([...held.keys()]).toEqual(["first", "second"]);
+
+      const third = checkOutbox("m", "a", "third", Date.now());
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fetcher).toHaveBeenCalledTimes(2);
+
+      let thirdSettled = false;
+      void third.then(() => { thirdSettled = true; });
+      if (mode === "hidden" || mode === "hidden-then-visible") {
+        page.visibilityState = "hidden";
+        page.dispatchEvent(new Event("visibilitychange"));
+      }
+      if (mode === "hidden-then-visible") {
+        page.visibilityState = "visible";
+        page.dispatchEvent(new Event("visibilitychange"));
+      }
+      if (mode === "offline") {
+        network.onLine = false;
+        browser.dispatchEvent(new Event("offline"));
+      }
+      if (mode === "hidden-no-event") page.visibilityState = "hidden";
+      if (mode === "offline-no-event") network.onLine = false;
+      await vi.advanceTimersByTimeAsync(0);
+
+      // Event-driven pauses must abort the queued waiter immediately before the occupied slots finish.
+      if (mode === "hidden" || mode === "offline" || mode === "hidden-then-visible") {
+        expect(thirdSettled).toBe(true);
+      }
+
+      releaseHeld();
+      expect(await first).toBe("applied");
+      expect(await second).toBe("applied");
+      expect(await third).toBe("stale");
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      const eventDriven = mode === "hidden" || mode === "offline" || mode === "hidden-then-visible";
+      expect(fetcher.mock.calls[0][1]?.signal?.aborted).toBe(eventDriven);
+      expect(fetcher.mock.calls[1][1]?.signal?.aborted).toBe(eventDriven);
+      const pendingThird = outbox()["m/a"].find((e) => e.id === "third");
+      expect(pendingThird?.inDoubt).toBe(true);
+      expect(pendingThird?.delivered).toBeUndefined();
+      expect(pendingThird?.checkFailed).toBeUndefined();
+      expect(pendingThird?.autoCheckCount).toBeUndefined();
+
+      page.visibilityState = "visible";
+      network.onLine = true;
+      expect(await checkOutbox("m", "a", "third", Date.now())).toBe("unread");
+      expect(fetcher.mock.calls.map(([path, init]) => [path.split("/").at(-1), init?.method ?? "GET"]))
+        .toEqual([["first", "GET"], ["second", "GET"], ["third", "GET"]]);
+      expect(outbox()["m/a"].find((e) => e.id === "third")).toMatchObject({ delivered: true });
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      releaseHeld();
+      await vi.advanceTimersByTimeAsync(0);
+    }
+  });
+
+  it.each(["hidden", "offline", "hidden-no-event", "offline-no-event"] as const)("stops watcherless pending retry wait when %s and recovers afterwards", async (mode) => {
+    stop();
+    page.visibilityState = "visible";
+    const network = { onLine: true };
+    vi.stubGlobal("navigator", network);
+    const id = restoreForPendingCheck();
+    const fetcher = vi.fn(() => Promise.resolve(receipt("a", id, "done", { model_input: "read" })))
+      .mockResolvedValueOnce(receipt("a", id, "pending"));
+    vi.stubGlobal("fetch", fetcher);
+    const check = checkOutbox("m", "a", id, Date.now());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(1);
+
+    if (mode === "hidden") {
+      page.visibilityState = "hidden";
+      page.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(vi.getTimerCount()).toBe(0);
+    } else if (mode === "offline") {
+      network.onLine = false;
+      browser.dispatchEvent(new Event("offline"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(vi.getTimerCount()).toBe(0);
+    } else if (mode === "hidden-no-event") {
+      page.visibilityState = "hidden";
+      await vi.advanceTimersByTimeAsync(1_500);
+    } else {
+      network.onLine = false;
+      await vi.advanceTimersByTimeAsync(1_500);
+    }
+
+    expect(await check).toBe("stale");
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(outbox()["m/a"][0].autoCheckCount).toBeUndefined();
+
+    page.visibilityState = "visible";
+    network.onLine = true;
+    expect(await checkOutbox("m", "a", id, Date.now())).toBe("applied");
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(outbox()["m/a"]).toBeUndefined();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("handles seeded interleaved watcherless queue pauses, slot releases, and recoveries without leaks", async () => {
+    stop();
+    let seed = 0x517cc1b7;
+    const nextInt = (bound: number) => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed % bound;
+    };
+    const modes = watcherlessPauseModes;
+    for (let round = 0; round < 10; round++) {
+      for (const k of Object.keys(outbox())) delete outbox()[k];
+      page.visibilityState = "visible";
+      const network = { onLine: true };
+      vi.stubGlobal("navigator", network);
+      const held = new Map<string, (reply: ReturnType<typeof response>) => void>();
+      const releaseHeld = () => {
+        for (const [id, reply] of held) {
+          held.delete(id);
+          reply(receipt("a", id, "done", { model_input: "read" }));
+        }
+      };
+      const ids = [`r${round}-a`, `r${round}-b`, `r${round}-c`, `r${round}-d`];
+      const fetcher = vi.fn((path: string, _init?: RequestInit) => {
+        const id = path.split("/").at(-1)!;
+        if (id === ids[0] || id === ids[1]) {
+          return new Promise<ReturnType<typeof response>>((resolve) => held.set(id, resolve));
+        }
+        return Promise.resolve(receipt("a", id, "done"));
+      });
+      vi.stubGlobal("fetch", fetcher);
+      try {
+        for (const id of ids) sendInDoubt("a", id);
+
+        const p0 = checkOutbox("m", "a", ids[0], Date.now());
+        const p1 = checkOutbox("m", "a", ids[1], Date.now());
+        await vi.advanceTimersByTimeAsync(0);
+        expect(held.size).toBe(2);
+
+        const p2 = checkOutbox("m", "a", ids[2], Date.now());
+        const p3 = checkOutbox("m", "a", ids[3], Date.now());
+        await vi.advanceTimersByTimeAsync(0);
+        expect(fetcher).toHaveBeenCalledTimes(2);
+
+        const mode = modes[nextInt(modes.length)];
+        const releaseSecondFirst = nextInt(2) === 1;
+        const runManualAfterPause = nextInt(2) === 1;
+        const eventDriven = mode === "hidden" || mode === "offline" || mode === "hidden-then-visible";
+
+        if (mode === "hidden" || mode === "hidden-then-visible") {
+          page.visibilityState = "hidden";
+          page.dispatchEvent(new Event("visibilitychange"));
+        }
+        if (mode === "hidden-then-visible") {
+          page.visibilityState = "visible";
+          page.dispatchEvent(new Event("visibilitychange"));
+        }
+        if (mode === "offline") {
+          network.onLine = false;
+          browser.dispatchEvent(new Event("offline"));
+        }
+        if (mode === "hidden-no-event") page.visibilityState = "hidden";
+        if (mode === "offline-no-event") network.onLine = false;
+        await vi.advanceTimersByTimeAsync(0);
+
+        const manual = runManualAfterPause ? checkOutbox("m", "a", ids[3]) : undefined;
+        const order = releaseSecondFirst ? [ids[1], ids[0]] : [ids[0], ids[1]];
+        for (const id of order) {
+          const reply = held.get(id);
+          held.delete(id);
+          reply?.(receipt("a", id, "done", { model_input: "read" }));
+          await vi.advanceTimersByTimeAsync(0);
+        }
+
+        expect(await p0).toBe("applied");
+        expect(await p1).toBe("applied");
+        expect(fetcher.mock.calls[0][1]?.signal?.aborted).toBe(eventDriven);
+        expect(fetcher.mock.calls[1][1]?.signal?.aborted).toBe(eventDriven);
+        expect(await p2).toBe("stale");
+        expect(await p3).toBe("stale");
+        if (manual) {
+          expect(await manual).toBe("unread");
+          expect(fetcher).toHaveBeenCalledTimes(3);
+        } else {
+          expect(fetcher).toHaveBeenCalledTimes(2);
+        }
+
+        page.visibilityState = "visible";
+        network.onLine = true;
+        expect(await checkOutbox("m", "a", ids[2], Date.now())).toBe("unread");
+        if (!manual) expect(await checkOutbox("m", "a", ids[3], Date.now())).toBe("unread");
+        expect(fetcher).toHaveBeenCalledTimes(4);
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        releaseHeld();
+        await vi.advanceTimersByTimeAsync(0);
+      }
+    }
+  });
+
   it("rechecks a gateway error at the backoff deadline without an external signal", async () => {
     page.visibilityState = "visible";
     const reload = vi.fn();

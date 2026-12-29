@@ -1222,17 +1222,14 @@ const asked = new Set<string>();
 function readDelivery(mid: string, sid: string, id: string, refreshTranscript: boolean, since = 0, canStart?: ReceiptGate): Promise<OutboxCheck> {
   const key = outboxKey(mid, sid);
   const entry = list(key).find((x) => x.id === id);
-  if (!entry || !awaitsReceipt(entry)) return Promise.resolve("stale");
-  if (since) {
-    if (entry.asked && entry.asked.at >= since) return Promise.resolve("stale");
-    canStart ??= receiptWatcher?.capture(entry);
-    if (!canStart) return Promise.resolve("stale");
-  }
+  if (!entry || !awaitsReceipt(entry) || (since && entry.asked && entry.asked.at >= since)) return Promise.resolve("stale");
+  if (since) canStart ??= receiptWatcher?.capture(entry);
   if (canStart?.() === false) return Promise.resolve("stale");
+  const auto = Boolean(canStart) || since > 0;
   const existing = checks.get(entry);
   if (existing) {
     const fresh = existing.at >= since;
-    const manualFallback = !canStart && refreshTranscript && existing.auto;
+    const manualFallback = !auto && refreshTranscript && existing.auto;
     if (fresh && !canStart && !manualFallback) return existing.run;
     const owner = credentialOwner();
     return existing.run.then((result) => {
@@ -1247,7 +1244,7 @@ function readDelivery(mid: string, sid: string, id: string, refreshTranscript: b
   const current = () => credentialOwner() === tokenOwner && getToken() === token && list(key).find((x) => x.id === id) === entry;
   const run = (async (): Promise<OutboxCheck> => {
     const receipts = await import("./outbox-receipts").catch(() => undefined);
-    const verdict = current() ? await receipts?.readReceipt(mid, sid, entry, { token, tokenOwner, isAuthContextCurrent: current }, canStart) : undefined;
+    const verdict = current() ? await receipts?.readReceipt(mid, sid, entry, { token, tokenOwner, isAuthContextCurrent: current }, canStart ?? auto) : undefined;
     if (!current() || verdict?.result === "stale") return "stale";
     // it went in, and either the model read it or its words are in the chat already
     if (verdict && (verdict.gone || (entry.inChat !== undefined && verdict.patch?.delivered && !verdict.patch.cancelled))) {
@@ -1262,17 +1259,17 @@ function readDelivery(mid: string, sid: string, id: string, refreshTranscript: b
     else if (refreshTranscript) refreshOutboxTranscript(key);
     if (!current()) return "stale";
     const asked = { at, ok: Boolean(verdict && verdict.result !== "unavailable" && !verdict.open) };
-    if (verdict && verdict.patch) {
+    if (verdict?.patch) {
       update(key, id, { ...verdict.patch, asked });
       return verdict.result;
     }
     if (entry.state === "sent") return "unknown"; // accepted when it was sent: it keeps its minute, then asks to be checked
     // Pending and unknown keep the original id and the read-only fallback. This hint belongs to this page.
-    const result = verdict ? verdict.result : "unavailable";
+    const result = verdict?.result ?? "unavailable";
     setOutbox(key, list(key).map((e) => e === entry ? { ...e, asked, checkFailed: result === "unread" ? e.checkFailed : true } : e));
     return result;
   })();
-  checks.set(entry, { at, auto: Boolean(canStart), run });
+  checks.set(entry, { at, auto, run });
   const forget = () => {
     checks.delete(entry);
     if (current()) receiptWatcher?.wake(entry);

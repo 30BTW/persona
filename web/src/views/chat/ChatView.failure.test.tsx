@@ -46,7 +46,7 @@ vi.mock("../shell/chat/Composer", async (importOriginal) => ({
   },
 }));
 // one transcript for every render: a new one each time would re-run the sending bubble's echo check forever
-const transcript = vi.hoisted(() => ({ items: [] as unknown[], loading: false, firstRead: true, error: "", hasMore: false, streaming: "", reload: vi.fn(), history: undefined as string | undefined, clearFloorSeq: undefined as number | undefined }));
+const transcript = vi.hoisted(() => ({ items: [] as unknown[], loading: false, firstRead: true, error: "", hasMore: false, streaming: "", reload: vi.fn(), refresh: undefined as (() => Promise<boolean | void> | void) | undefined, history: undefined as string | undefined, clearFloorSeq: undefined as number | undefined }));
 vi.mock("./useTranscript", () => ({ useTranscript: () => transcript }));
 vi.mock("../../lib/store", async (importOriginal) => {
   const store = await importOriginal<typeof import("../../lib/store")>();
@@ -1087,6 +1087,27 @@ describe("a send whose answer came back in doubt (the hub stopped waiting, the m
     expect(bodies).toHaveLength(1);
     expect(action(t("chat-outboxbubbles.check"))).toBeDefined();
     expect(action(t("chat-outboxbubbles.retry"))).toBeUndefined();
+  });
+
+  it("prefers silent refresh over reload when the transcript provides refresh", async () => {
+    const refresh = vi.fn(() => Promise.resolve(true));
+    transcript.refresh = refresh;
+    try {
+      act(() => root.render(<ChatView mid="hub" sid="c1" />));
+      await flush();
+      let sending!: Promise<boolean>;
+      act(() => { sending = captured.onSend!({ text: "Check silently", images: [] }); });
+      await flush();
+      answer(inDoubt());
+      await act(async () => void (await sending));
+      await flush();
+
+      await returnToTab();
+      expect(refresh).toHaveBeenCalledOnce();
+      expect(transcript.reload).not.toHaveBeenCalled();
+    } finally {
+      transcript.refresh = undefined;
+    }
   });
 
   it("shows a lookup failure, then offers a same-ID retry when the hub confirms no operation", async () => {

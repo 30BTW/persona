@@ -1043,7 +1043,10 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   chatNow.current = `${mid}/${sid}`;
   // The mounted conversation owns late Check refreshes, including a Check started before leaving and returning.
   const recheckTranscript = useCallback(() => {
-    if (chatNow.current === `${mid}/${sid}`) void trNow.current.refresh?.();
+    if (chatNow.current === `${mid}/${sid}`) {
+      const cur = trNow.current;
+      void (cur.refresh ?? cur.reload)?.();
+    }
   }, [mid, sid]);
   useEffect(() => registerOutboxRecheck(mid, sid, recheckTranscript), [mid, sid, recheckTranscript]);
   const fine = useFinePointer();
