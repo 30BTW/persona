@@ -1,34 +1,86 @@
 package supervisequeue
 
 import (
+	"context"
 	"slices"
 	"sort"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
-// JoinTurnReports makes a task's report and the end of the same Agent turn one entry: the stop entry,
-// which carries how the hub judged the turn and the Agent's last answer, also says what the Agent reported,
-// its words, evidence and step. Only the rendered message changes: each signal keeps its own delivery and
-// deduplication.
+type queuedNoticeBatchKey struct{}
+
+// WithQueuedNoticeBatch records the signals being rebuilt into this delivery, not signals already sent.
+func WithQueuedNoticeBatch[S any](ctx context.Context, signals []S) context.Context {
+	return context.WithValue(ctx, queuedNoticeBatchKey{}, signals)
+}
+
+// NoticeSuppressed distinguishes a sibling handled in an earlier delivery from an exact sibling that was only
+// admitted with this notice. Directives still take precedence, and the ledger and its acknowledgements stay intact.
+func NoticeSuppressed[S any](ctx context.Context, signal TurnScoped, mark TurnHandledMark, queued bool, scope func(S) TurnScoped) bool {
+	if signal.dealt() {
+		return true
+	}
+	if !mark.Suppresses(signal) {
+		return false
+	}
+	if !queued || mark.agent != signal.agent {
+		return true
+	}
+	batch, _ := ctx.Value(queuedNoticeBatchKey{}).([]S)
+	for _, raw := range batch {
+		peer := scope(raw)
+		if peer.todo != signal.todo || peer.agent != signal.agent || peer.dealt() {
+			continue
+		}
+		if signal.idle && peer.report && peer.key == mark.reportKey || signal.report && peer.idle && peer.key == mark.idleKey {
+			return false
+		}
+	}
+	return true
+}
+
+type noticeTurnKey struct {
+	todo, machine, session string
+	round                  int
+	work                   time.Time
+}
+
+func noticeKey(e prompts.SuperviseEntry) (noticeTurnKey, bool) {
+	return noticeTurnKey{e.ID, e.TurnMachine, e.AgentID, e.Round, e.TurnWork.UTC()},
+		e.ID != "" && e.TurnMachine != "" && e.AgentID != "" && !e.TurnWork.IsZero()
+}
+
+// JoinTurnReports attaches each report to the single stop with the same verified Agent and turn.
+// The returned slice is safe to sort; each signal keeps its own delivery and deduplication.
 func JoinTurnReports(list []prompts.SuperviseEntry) []prompts.SuperviseEntry {
-	stops := map[string]int{}
+	stops := map[noticeTurnKey]int{}
 	for i, e := range list {
-		if e.Kind == "review" || e.Kind == "idle" || e.Kind == "unjudged" || e.Kind == "interrupted" {
-			if _, seen := stops[e.ID]; !seen {
-				stops[e.ID] = i
+		switch e.Kind {
+		case "review", "idle", "unjudged", "interrupted":
+			if key, ok := noticeKey(e); ok {
+				if _, seen := stops[key]; seen {
+					stops[key] = -1 // two stops could claim the report; leave both separate
+				} else {
+					stops[key] = i
+				}
 			}
 		}
 	}
 	if len(stops) == 0 {
-		return list
+		return slices.Clone(list)
 	}
 	out := make([]prompts.SuperviseEntry, 0, len(list))
 	joined := map[int]prompts.SuperviseEntry{}
 	taken := map[int]bool{}
 	for i, e := range list {
-		j, ok := stops[e.ID]
-		if e.Kind != "report" || !ok || e.Session != "" && list[j].Session != "" && e.Session != list[j].Session {
+		if e.Kind != "report" {
+			continue
+		}
+		key, known := noticeKey(e)
+		j, ok := stops[key]
+		if !known || !ok || j < 0 {
 			continue
 		}
 		stop, had := joined[j]

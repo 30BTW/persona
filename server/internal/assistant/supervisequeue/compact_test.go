@@ -287,9 +287,10 @@ func TestRemoveAbsorbedAbortsOnConcurrentMutationAndPreservesTailAppends(t *test
 }
 
 func TestJoinTurnReportsAndSortEntries(t *testing.T) {
+	work := time.Unix(1, 0)
 	entries := []prompts.SuperviseEntry{
-		{ID: "t1", Kind: "report", Report: "done", Said: "finished", Evidence: []string{"test-pass"}, Step: 3, Steps: 3},
-		{ID: "t1", Kind: "review", Evidence: []string{"pr-link"}},
+		{ID: "t1", Kind: "report", Report: "done", Said: "finished", Evidence: []string{"test-pass"}, Step: 3, Steps: 3, AgentID: "s1", TurnMachine: "1", TurnWork: work},
+		{ID: "t1", Kind: "review", Evidence: []string{"pr-link"}, AgentID: "s1", TurnMachine: "1", TurnWork: work},
 		{ID: "t2", Kind: "stalled"},
 		{ID: "t3", Kind: "needs_you"},
 		{ID: "t1", Kind: "agent_send_replies"},

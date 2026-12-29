@@ -1094,22 +1094,26 @@ func (s *Service) digestEntry(ctx context.Context, g superviseSignal, web string
 	return e, ok
 }
 
-func (s *Service) sessionForSignal(g superviseSignal, agents []proto.Session) proto.Session {
-	var last proto.Session
-	for _, c := range agents {
-		if g.Session != "" && c.SessionID == g.Session && (g.Machine == "" || s.canonical(c.MachineID) == s.canonical(g.Machine)) {
-			return c
-		}
-		if g.Session == "" && c.UpdatedAt.After(last.UpdatedAt) {
-			last = c
-		}
+func (s *Service) noticeTurnSource(ctx context.Context, g superviseSignal) (string, string, time.Time) {
+	if !isTurnScopedReport(g) && (g.Handoff || !turnSignalKind(g)) {
+		return g.Machine, g.Session, time.Time{}
 	}
-	return last
+	t, _ := s.turnOf(ctx, g.Todo)
+	turn := supervisequeue.NewNoticeTurn([2]string{s.canonical(t.Machine), t.Session}, t.Work, t.At, t.State == turnDone || t.State == turnInterrupted)
+	if t.Judged != nil {
+		turn = turn.WithJudgedWork(t.Judged.Work)
+	}
+	if g.Kind == sigReport {
+		return g.Machine, g.Session, turn.ReportWork(s.canonical(g.Machine), g.Session, g.At, signalTurnTime(g))
+	}
+	if sig := t.Signal; sig.matches(g) {
+		turn = turn.WithStopReceipt(g.Key, [2]string{s.canonical(sig.Machine), sig.Session})
+	}
+	return turn.StopSource(g.Key, s.canonical(g.Machine), g.Session, g.Kind == sigIdle)
 }
 
-// digestEntryRecheck is digestEntry, allowing an already-tried queued sigDecisionReply whose queue admission set
-// ToldAt to be rechecked for open-round validity before retrying under its original OnceID (#12567). retry: g's task's
-// PR roles (an Inbox item's, an external-info wake's, a failed forward's), read once here, are unreadable: g waits, never moot.
+// digestEntryRecheck revalidates the open round of a tried decision reply under its original OnceID (#12567).
+// Unreadable PR roles keep the wake queued rather than making it moot.
 func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web string, triedQueued bool) (prompts.SuperviseEntry, bool, bool) {
 	if !g.Rewound.IsZero() {
 		return s.rewoundEntry(ctx, g, web)
@@ -1152,9 +1156,6 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 	}
 	v := t.Supervision
 	if v == nil {
-		if g.Kind != sigFailed && g.Kind != sigReport {
-			return prompts.SuperviseEntry{}, false, false
-		}
 		v = &Supervision{} // a failed start or reporting conversation has no ledger and grants no acceptance authority
 	}
 	if !triedQueued && s.relays.timings().routineSupervisionSuppressed(t, g, time.Now()) {
@@ -1691,14 +1692,15 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 		}
 		return e, true, false
 	}
+	g.Machine, g.Session, e.TurnWork = s.noticeTurnSource(ctx, g)
+	e.TurnMachine = s.canonical(g.Machine)
 	// Where its agent is and what it said last: the whole last answer when it stopped, a line while it works.
-	last := s.sessionForSignal(g, s.taskAgents(ctx, t))
+	last := supervisequeue.SessionForNotice(s.taskAgents(ctx, t), g.Machine, g.Session, s.canonical, (!isTurnScopedIdle(g) || g.Handoff) && g.Kind != sigReport)
 	e.AgentID = cmp.Or(last.SessionID, g.Session)
 	e.Session, e.Machine = short(e.AgentID), cmp.Or(last.MachineID, g.Machine)
 	if e.Machine != "" && e.AgentID != "" {
-		if m, ok := s.device(ctx, e.Machine); ok && m.Name != "" {
-			e.Machine = m.Name
-		}
+		m, _ := s.device(ctx, e.Machine)
+		e.Machine = cmp.Or(m.Name, e.Machine)
 	}
 	if last.SessionID != "" {
 		e.LastAt = last.UpdatedAt
@@ -1729,10 +1731,7 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 		}
 		e.Last = clipMiddle(text, 600)
 	}
-	advice := ""
-	if last.SessionID != "" {
-		advice = s.compactionCycles.CheckpointHandoffAdvice(last.MachineID, last.SessionID)
-	}
+	advice := s.compactionCycles.CheckpointHandoffAdvice(last.MachineID, last.SessionID)
 	detailBudget := agentdelivery.DefaultDiagnosticExcerptBytes
 	if advice != "" && detailBudget > len(advice)+128 {
 		detailBudget -= len(advice) + 1
@@ -1765,10 +1764,6 @@ func (s *Service) agentSendRepliesDigestEntry(ctx context.Context, g superviseSi
 	e.ID, e.Title, e.Link, e.Quiet = t.ID, t.Title, todoLink(web, t.ID), t.Quiet
 	s.setEntryTaskContext(ctx, t, web, &e)
 	return e, true, false
-}
-
-func coalesceAgentSendReplyEntries(list []prompts.SuperviseEntry) []prompts.SuperviseEntry {
-	return supervisequeue.CoalesceAgentSendReplyEntries(list)
 }
 
 func sortEntries(list []prompts.SuperviseEntry) []prompts.SuperviseEntry {

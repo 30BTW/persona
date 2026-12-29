@@ -36,10 +36,11 @@ func golden(t *testing.T, name, got string) {
 // A report its Agent makes and the end of the same turn are one entry of one message: the stop entry says what the
 // Agent reported, with its words and evidence, and the report has no entry of its own.
 func TestJoinTurnReportsMakesOneEntry(t *testing.T) {
+	work := time.Unix(1, 0)
 	list := []prompts.SuperviseEntry{
-		{ID: "todo_a", Title: "修登录", Kind: "report", Report: "done", Said: "PR 已合并", Evidence: []string{"https://example.com/pr/1"}, Session: "s1"},
+		{ID: "todo_a", Title: "修登录", Kind: "report", Report: "done", Said: "PR 已合并", Evidence: []string{"https://example.com/pr/1"}, Session: "s1", AgentID: "s1", TurnMachine: "1", TurnWork: work},
 		{ID: "todo_b", Title: "别的任务", Kind: "stalled", Minutes: 30},
-		{ID: "todo_a", Title: "修登录", Kind: "unjudged", Detail: "判定模型出错", Last: "做完了", Session: "s1", Evidence: []string{"criterion 1"}},
+		{ID: "todo_a", Title: "修登录", Kind: "unjudged", Detail: "判定模型出错", Last: "做完了", Session: "s1", AgentID: "s1", TurnMachine: "1", TurnWork: work, Evidence: []string{"criterion 1"}},
 	}
 	got := JoinTurnReports(list)
 	if len(got) != 2 || got[0].ID != "todo_b" || got[1].Kind != "unjudged" || got[1].Reported != "done" ||

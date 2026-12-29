@@ -56,25 +56,25 @@ func TestReportAndStopOfOneTurnAreOneMessage(t *testing.T) {
 	s, f, todo := newSupervisedService(t)
 	shortSupervise(t, s)
 	s.noReportHold = false
-	ctx := context.Background()
+	ctx, work := context.Background(), time.Now().UTC()
 	sid := todo.Agents[0].SessionID
 	f.setSessions("box", proto.Session{SessionID: sid, MachineID: "box", Cwd: "/code/app", Agent: "claude",
-		Status: proto.StatusWorking, State: proto.StateWorking, UpdatedAt: time.Now()})
+		Status: proto.StatusWorking, State: proto.StateWorking, UpdatedAt: work})
 	if res := s.agentTool(ctx, "box", sid, "report_to_supervisor", json.RawMessage(`{"kind":"done","text":"PR 已合并","evidence":["https://example.com/pr/7"]}`)); res.IsError {
 		t.Fatalf("report: %+v", res)
 	}
 	reportID := todo.ID + "|" + sigReport + ":" + upReportDone
-	held := func() bool {
+	waitFor(t, "the report held for the stop", func() bool {
 		s.supervise.mu.Lock()
 		defer s.supervise.mu.Unlock()
 		g, ok := s.supervise.pending[reportID]
 		return ok && g.NotBefore.After(time.Now().Add(time.Minute))
-	}
-	waitFor(t, "the report held for the stop", held)
+	})
 	if n := len(assistantSendsTo(f, "conv1")); n != 0 {
 		t.Fatalf("the report went out before its Agent stopped: %d message(s)", n)
 	}
-	s.signal(superviseSignal{Todo: todo.ID, Kind: sigIdle, Key: time.Now().UTC().Format(time.RFC3339Nano), Session: sid, Machine: "box", Detail: "没做完"})
+	s.takeTurn(ctx, todo, proto.Session{SessionID: sid, MachineID: todo.Agents[0].MachineID}, nil, turnClose{}, false, work, turnDone)
+	s.signal(superviseSignal{Todo: todo.ID, Kind: sigIdle, Key: work.Format(time.RFC3339Nano), Session: sid, Machine: todo.Agents[0].MachineID, Detail: "Not finished"})
 	waitFor(t, "the supervision message", func() bool { return len(assistantSendsTo(f, "conv1")) == 1 })
 	text, _ := lastSendTo(f, "conv1")["text"].(string)
 	if strings.Count(text, todo.ID+"，signal=") != 1 || !strings.Contains(text, "signal=idle+report") ||

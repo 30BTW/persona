@@ -1120,7 +1120,7 @@ func (s *Service) turnSignalScoped(ctx context.Context, g superviseSignal) (supe
 		return scoped.Of(s.signalAgent(g, taskTurn{})), false
 	}
 	scoped = s.turnScopedLocked(g)
-	return scoped, scoped.Suppressed(b.doc.TurnHandled[g.Todo])
+	return scoped, supervisequeue.NoticeSuppressed(ctx, scoped, b.doc.TurnHandled[g.Todo], g.queuedCopy, s.turnScopedLocked)
 }
 
 // turnsUntold releases the ledger reservation for a signal whose durable queued copy was removed before delivery.
