@@ -776,35 +776,35 @@ func (m *Meta) trackSDKTools(it proto.Item) {
 	}
 }
 
-// The SDK can omit turn_duration. A hook invocation alone cannot prove that
-// the remaining hooks allowed the turn to finish.
+// The SDK can omit turn_duration. A stop summary that explicitly says the hooks did not prevent continuation closes
+// the turn, even when another hook failed or no hook command ran.
 func cleanStopSummary(line []byte) bool {
 	var summary struct {
-		HookInfos []struct {
-			Command string `json:"command"`
-		} `json:"hookInfos"`
-		HookErrors []json.RawMessage `json:"hookErrors"`
-		Failed     []int             `json:"failedHookErrorIndexes"`
-		Prevented  *bool             `json:"preventedContinuation"`
+		Prevented *bool `json:"preventedContinuation"`
 	}
-	if json.Unmarshal(line, &summary) != nil || summary.Prevented == nil || *summary.Prevented ||
-		summary.HookErrors == nil || len(summary.HookErrors) > 0 || len(summary.Failed) > 0 {
-		return false
-	}
-	for _, info := range summary.HookInfos {
-		if strings.TrimSpace(info.Command) != "" {
-			return true
-		}
+	return json.Unmarshal(line, &summary) == nil && summary.Prevented != nil && !*summary.Prevented
+}
+
+// sdkMetaLine reports whether a Claude Code line is trailing or request metadata: it neither writes to the
+// conversation nor ends a turn, so an SDK reply waiting for its stop summary keeps that wait across it.
+func sdkMetaLine(e entry) bool {
+	switch e.Type {
+	case "ai-title", "api-request", "api-request-blob", "api-request-route", "api-request-shape", "atis-latch",
+		"cost-state", "custom-title", "file-history-snapshot", "last-prompt", "mode", "permission-mode", "pr-link", "tools-used":
+		return true
 	}
 	return false
 }
 
 func parseLine(seq int, line []byte, meta *Meta) []proto.Item {
-	reply, session := meta.sdkReply, meta.sdkSession
-	meta.sdkReply, meta.sdkSession = "", ""
 	var e entry
 	if err := unmarshalLine(line, &e); err != nil {
+		meta.sdkReply, meta.sdkSession = "", ""
 		return nil
+	}
+	reply, session := meta.sdkReply, meta.sdkSession
+	if !sdkMetaLine(e) {
+		meta.sdkReply, meta.sdkSession = "", ""
 	}
 	meta.tree = treeLine{seq: seq, uuid: e.UUID, parent: e.ParentUUID, sidechain: e.IsSidechain, assistant: e.Type == "assistant",
 		user: e.Type == "user" && !e.IsMeta, system: e.Type == "system", turnEnd: e.Type == "system" && e.Subtype == "turn_duration",

@@ -254,6 +254,7 @@ func TestScheduledClaudeHeadless(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer func() { cancel(); synctest.Wait() }()
 			f := newWatcherWithPhase(t, ctx, task, assistantwire.ScheduleRunning)
+			synctest.Wait()
 			chat := scheduletest.NewTranscriptChat(t, false)
 			chat.User(f.prompt.Text)
 			chat.ToolCall("ok")
@@ -280,7 +281,7 @@ func TestScheduledClaudeHeadless(t *testing.T) {
 			}
 		})
 	})
-	for _, name := range []string{"pending tool", "replacement", "interrupt", "background", "waiting", "refusal", "hook error", "blocked", "wrong parent", "wrong session", "interactive", "placeholder", "refusal notice", "missing summary", "intervening line"} {
+	for _, name := range []string{"pending tool", "replacement", "interrupt", "background", "waiting", "refusal", "blocked", "wrong parent", "wrong session", "interactive", "placeholder", "refusal notice", "missing summary", "intervening line"} {
 		t.Run(name, func(t *testing.T) {
 			row := done
 			h := &decisionLogHost{roundTrackingTestHost: &roundTrackingTestHost{runCtx: t.Context(), session: row}}
@@ -308,8 +309,6 @@ func TestScheduledClaudeHeadless(t *testing.T) {
 				row.State = proto.StateNeedsYou
 			case "refusal":
 				answer = strings.Replace(answer, "end_turn", "refusal", 1)
-			case "hook error":
-				stop = strings.Replace(stop, "[]", `["failed"]`, 1)
 			case "blocked":
 				stop = strings.Replace(stop, "false", "true", 1)
 			case "wrong session":
