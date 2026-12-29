@@ -609,3 +609,37 @@ func TestLiveTransientNoiseBlipDiscardedWithoutASRUpload(t *testing.T) {
 		t.Fatalf("sentence start = %v, want ~5.86s (with 0.2s pre-roll)", sentences[0].Start)
 	}
 }
+
+func TestTranscriptionRejectsOverflowingFrameTimes(t *testing.T) {
+	t.Run("overflowing start at", func(t *testing.T) {
+		pl := newPlugin(settingsForm{}, "sk-test-key", "en", nil)
+		conn, closeWS := dialTestWS(t, pl)
+		defer closeWS()
+
+		sendFrame(t, conn, wire.TranscriptionFrame{
+			Type: wire.TFStart,
+			Mode: wire.TranscriptionLive,
+			At:   wire.F(1e30),
+		})
+		f := readFrame(t, conn)
+		if f.Type != wire.TFError || !f.Fatal || f.Code != wire.TEBadFrame {
+			t.Fatalf("got %+v, want fatal bad_frame for overflowing start at", f)
+		}
+	})
+
+	t.Run("overflowing seek at", func(t *testing.T) {
+		pl := newPlugin(settingsForm{}, "sk-test-key", "en", nil)
+		conn, closeWS := dialTestWS(t, pl)
+		defer closeWS()
+
+		sendFrame(t, conn, wire.TranscriptionFrame{Type: wire.TFStart, Mode: wire.TranscriptionLive})
+		if f := readFrame(t, conn); f.Type != wire.TFReady {
+			t.Fatalf("expected ready, got %+v", f)
+		}
+		sendFrame(t, conn, wire.TranscriptionFrame{Type: wire.TFSeek, At: wire.F(1e30)})
+		f := readFrame(t, conn)
+		if f.Type != wire.TFError || !f.Fatal || f.Code != wire.TEBadFrame {
+			t.Fatalf("got %+v, want fatal bad_frame for overflowing seek at", f)
+		}
+	})
+}

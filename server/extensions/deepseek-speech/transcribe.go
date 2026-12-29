@@ -121,6 +121,9 @@ type transcriptionJob struct {
 	writeMu  sync.Mutex
 
 	endpoint string
+	key      string
+	print    string
+	client   *http.Client
 	mode     string
 	started  bool
 	ended    bool
@@ -256,7 +259,7 @@ func (j *transcriptionJob) onFrame(raw []byte) {
 		if !j.started || j.ended {
 			return
 		}
-		if f.At == nil || *f.At < 0 {
+		if f.At == nil || *f.At < 0 || !validRecordingTime(*f.At) {
 			j.sendFatal(wire.TEBadFrame, "a seek without at")
 			return
 		}
@@ -270,7 +273,7 @@ func (j *transcriptionJob) onFrame(raw []byte) {
 		if !j.started || j.ended {
 			return
 		}
-		if f.From != nil && f.To != nil && f.Text != nil {
+		if f.From != nil && f.To != nil && f.Text != nil && validRecordingTime(*f.From) && validRecordingTime(*f.To) {
 			j.refs = append(j.refs, refSegment{
 				from:  *f.From,
 				to:    *f.To,
@@ -298,13 +301,22 @@ func (j *transcriptionJob) onStart(f wire.TranscriptionFrame) {
 		return
 	}
 	j.endpoint = deepSeekASRURL
+	j.key = snap.key
+	j.print = fingerprint(snap.key, snap.form)
+	j.client = snap.client
 	j.vadSilenceSamples = durationToSamples(snap.form.vadSilence())
 	j.liveWindowSamples = durationToSamples(snap.form.liveWindow())
 	j.preRollBytes = int(durationToSamples(preRollDuration)) * 2
 
 	at := 0.0
-	if f.At != nil && *f.At > 0 {
-		at = *f.At
+	if f.At != nil {
+		if !validRecordingTime(*f.At) {
+			j.sendFatal(wire.TEBadFrame, "an invalid start time")
+			return
+		}
+		if *f.At > 0 {
+			at = *f.At
+		}
 	}
 	j.inPos = secToSamples(at)
 	j.bufStart = j.inPos
@@ -533,27 +545,27 @@ func (j *transcriptionJob) worker() {
 
 		case workChunk:
 			hasRefs := len(item.refs) > 0
-			snap := j.pl.snapshot()
-			print := fingerprint(snap.key, snap.form)
+			snap, print := j.sessionConfig()
 			res, lat, err := j.transcribeChunk(snap, item.pcm, item.from, hasRefs)
 			if err != nil {
 				if j.ctx.Err() != nil {
 					return
 				}
-				j.pl.board.recordIfCurrent(print, serviceASR, err, 0, sourceUse)
+				j.pl.recordIfCurrent(print, serviceASR, err, 0, sourceUse)
 				consecFails++
 				code := transcriptionCode(err)
+				msg := j.pl.clientMessageWith(err, snap.key)
 				if !isTransient(err) || consecFails >= maxConsecFails {
-					j.sendFatal(code, j.pl.clientMessage(err))
+					j.sendFatal(code, msg)
 					return
 				}
 				if !j.live() {
 					if hasRefs {
-						j.sendFatal(code, j.pl.clientMessage(err))
+						j.sendFatal(code, msg)
 						return
 					}
 					// Extension replay job: record a gap and continue unless maxConsecFails hit.
-					_ = j.send(wire.TranscriptionFrame{Type: wire.TFWarning, Code: code, Message: j.pl.clientMessage(err)})
+					_ = j.send(wire.TranscriptionFrame{Type: wire.TFWarning, Code: code, Message: msg})
 					_ = j.send(wire.TranscriptionFrame{
 						Type: wire.TFWindow,
 						From: wire.F(item.from),
@@ -564,20 +576,21 @@ func (j *transcriptionJob) worker() {
 					continue
 				}
 				if succeeded == 0 {
-					j.sendFatal(code, j.pl.clientMessage(err))
+					j.sendFatal(code, msg)
 					return
 				}
-				_ = j.send(wire.TranscriptionFrame{Type: wire.TFWarning, Code: code, Message: j.pl.clientMessage(err)})
+				_ = j.send(wire.TranscriptionFrame{Type: wire.TFWarning, Code: code, Message: msg})
 				_ = j.send(wire.TranscriptionFrame{Type: wire.TFAck, At: wire.F(item.to)})
 				continue
 			}
 
+			wasFailing := consecFails > 0
 			consecFails = 0
 			succeeded++
 			sessions++
 			totalSeconds += res.duration
-			if sessions == 1 {
-				j.pl.board.recordIfCurrent(print, serviceASR, nil, lat, sourceUse)
+			if sessions == 1 || wasFailing {
+				j.pl.recordIfCurrent(print, serviceASR, nil, lat, sourceUse)
 			}
 			for _, seg := range res.sentences {
 				_ = j.send(wire.TranscriptionFrame{
@@ -613,8 +626,17 @@ func (j *transcriptionJob) worker() {
 	}
 }
 
+func (j *transcriptionJob) sessionConfig() (configSnapshot, string) {
+	if j.print != "" {
+		return configSnapshot{key: j.key, client: j.client}, j.print
+	}
+	snap := j.pl.snapshot()
+	return snap, fingerprint(snap.key, snap.form)
+}
+
 func (j *transcriptionJob) transcribeWithRetries(pcm []byte, chunkStart float64, hasRefs bool) (sttResult, time.Duration, error) {
-	return j.transcribeChunk(j.pl.snapshot(), pcm, chunkStart, hasRefs)
+	snap, _ := j.sessionConfig()
+	return j.transcribeChunk(snap, pcm, chunkStart, hasRefs)
 }
 
 func (j *transcriptionJob) transcribeChunk(snap configSnapshot, pcm []byte, chunkStart float64, hasRefs bool) (sttResult, time.Duration, error) {

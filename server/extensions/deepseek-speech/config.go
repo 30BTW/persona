@@ -3,6 +3,7 @@ package deepseekspeech
 import (
 	"net/http"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -33,6 +34,26 @@ func (pl *Plugin) snapshot() configSnapshot {
 		client: pl.client,
 		gen:    pl.cfgGen,
 	}
+}
+
+// snapshotBoard reads the active configuration and its status board as one
+// generation so a concurrent initialization cannot pair old settings with a
+// newer generation's status.
+func (pl *Plugin) snapshotBoard() (configSnapshot, *serviceState, *serviceState) {
+	pl.initMu.Lock()
+	defer pl.initMu.Unlock()
+	snap := pl.snapshot()
+	asr, tts := pl.board.get()
+	return snap, asr, tts
+}
+
+// recordIfCurrent serializes an in-flight status outcome with initialization
+// generations so a late result from an earlier generation cannot overwrite a
+// newer generation's board or status.json.
+func (pl *Plugin) recordIfCurrent(print, service string, err error, latency time.Duration, source string) {
+	pl.initMu.Lock()
+	defer pl.initMu.Unlock()
+	pl.board.recordIfCurrent(print, service, err, latency, source)
 }
 
 // configure atomically publishes a new configuration while keeping the current
@@ -81,10 +102,44 @@ func (pl *Plugin) replaceClient(client *http.Client) {
 	}
 }
 
+// isBiDiControl reports invisible directional formatting marks that can spoof
+// the displayed direction of identifiers, secrets or spoken text.
+func isBiDiControl(r rune) bool {
+	switch {
+	case r == 0x061C || r == 0x200E || r == 0x200F:
+		return true
+	case r >= 0x202A && r <= 0x202E:
+		return true
+	case r >= 0x2066 && r <= 0x2069:
+		return true
+	default:
+		return false
+	}
+}
+
+// hasUnsafeToken rejects whitespace, control and format/BiDi characters in
+// single-token fields such as language tags and secrets.
+func hasUnsafeToken(s string) bool {
+	return strings.ContainsFunc(s, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || isBiDiControl(r)
+	})
+}
+
+// hasUnsafeText rejects control characters and BiDi formatting marks in spoken
+// text while preserving ordinary tabs, line breaks and ZWJ/ZWNJ joiners.
+func hasUnsafeText(s string) bool {
+	return strings.ContainsFunc(s, func(r rune) bool {
+		if r == '\t' || r == '\n' || r == '\r' {
+			return false
+		}
+		return unicode.IsControl(r) || isBiDiControl(r)
+	})
+}
+
 // validSecret accepts an empty key (the extension is simply unconfigured) and
 // otherwise rejects values that cannot be safely placed in an Authorization
-// header or logged: overlong keys, whitespace, control bytes and Unicode format
-// characters such as BiDi overrides.
+// header or logged: overlong keys, whitespace, C0/C1 control characters and
+// Unicode format/BiDi characters.
 func validSecret(key string) bool {
 	if key == "" {
 		return true
@@ -92,12 +147,7 @@ func validSecret(key string) bool {
 	if len(key) > maxSecretBytes {
 		return false
 	}
-	for _, r := range key {
-		if r < 0x20 || r == 0x7f || unicode.IsSpace(r) || unicode.Is(unicode.Cf, r) {
-			return false
-		}
-	}
-	return true
+	return !hasUnsafeToken(key)
 }
 
 // normalizedSecret trims a supplied key and returns "" when it fails validation,
@@ -113,15 +163,31 @@ func normalizedSecret(key string) string {
 // redactError returns a secret-scrubbed rendering of err. The configured key is
 // removed verbatim in addition to the generic patterns.
 func (pl *Plugin) redactError(err error) string {
+	return pl.redactErrorWith(err)
+}
+
+// redactErrorWith scrubs err using both any caller-supplied keys (such as the
+// key actually used on an in-flight request or settings check) and the active
+// plugin key.
+func (pl *Plugin) redactErrorWith(err error, extraTokens ...string) string {
 	if err == nil {
 		return ""
 	}
-	snap := pl.snapshot()
-	return redactSecrets(err.Error(), snap.key)
+	text := err.Error()
+	for _, tok := range extraTokens {
+		if tok != "" {
+			text = redactSecrets(text, tok)
+		}
+	}
+	return redactSecrets(text, pl.snapshot().key)
 }
 
 // clientMessage is the bounded, scrubbed text sent to the manager over the
 // transcription socket.
 func (pl *Plugin) clientMessage(err error) string {
-	return cut(pl.redactError(err), 200)
+	return pl.clientMessageWith(err)
+}
+
+func (pl *Plugin) clientMessageWith(err error, extraTokens ...string) string {
+	return cut(pl.redactErrorWith(err, extraTokens...), 200)
 }

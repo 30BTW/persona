@@ -78,6 +78,13 @@ func (pl *Plugin) serveSpeak(w http.ResponseWriter, r *http.Request) {
 		speakError(w, http.StatusBadRequest, "bad_request", "the body is JSON: {text, voice?, lang?}")
 		return
 	}
+	if req.Lang != "" {
+		lang := strings.TrimSpace(req.Lang)
+		if utf8.RuneCountInString(lang) > 32 || hasUnsafeToken(lang) {
+			speakError(w, http.StatusBadRequest, "bad_request", "invalid language")
+			return
+		}
+	}
 
 	text := strings.TrimSpace(req.Text)
 	n := utf8.RuneCountInString(text)
@@ -89,6 +96,9 @@ func (pl *Plugin) serveSpeak(w http.ResponseWriter, r *http.Request) {
 		return
 	case n > speakMostRunes:
 		speakError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("the text is longer than %d characters", speakMostRunes))
+		return
+	case hasUnsafeText(text):
+		speakError(w, http.StatusBadRequest, "bad_request", "the text contains invalid control characters")
 		return
 	case billingChars(text) > maxTTSBillingChars:
 		speakError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("the text exceeds %d billing characters", maxTTSBillingChars))
@@ -136,27 +146,31 @@ func (pl *Plugin) serveSpeak(w http.ResponseWriter, r *http.Request) {
 		outcome = "the app hung up"
 	case err != nil && sentBytes > 0:
 		outcome = "cut off: " + kindOf(err)
-		pl.board.recordIfCurrent(print, serviceTTS, err, 0, sourceUse)
+		pl.recordIfCurrent(print, serviceTTS, err, 0, sourceUse)
 	case err != nil:
 		status, code := speakStatus(err)
 		outcome = fmt.Sprintf("failed, %d %s", status, code)
-		pl.board.recordIfCurrent(print, serviceTTS, err, 0, sourceUse)
+		pl.recordIfCurrent(print, serviceTTS, err, 0, sourceUse)
 		speakError(w, status, code, "DeepSeek did not read it: "+kindOf(err))
 	case sentBytes == 0:
 		outcome = "done (quiet)"
 		speakError(w, http.StatusGatewayTimeout, "no_audio", "DeepSeek sent no audio")
 	default:
-		pl.board.recordIfCurrent(print, serviceTTS, nil, first, sourceUse)
+		pl.recordIfCurrent(print, serviceTTS, nil, first, sourceUse)
 	}
 	pl.logf("speak %d: voice %s, %d characters: %s; %d bytes at %d Hz in %v (first audio %v)%s",
-		id, voice, n, outcome, sentBytes, ttsSampleRate, since(began), first.Round(time.Millisecond), pl.noteForLog(err))
+		id, voice, n, outcome, sentBytes, ttsSampleRate, since(began), first.Round(time.Millisecond), pl.noteForLogWith(err, snap.key))
 }
 
 var errHungUp = errors.New("the app hung up")
 
 func (pl *Plugin) noteForLog(err error) string {
+	return pl.noteForLogWith(err)
+}
+
+func (pl *Plugin) noteForLogWith(err error, extraTokens ...string) string {
 	if err == nil || errors.Is(err, errHungUp) {
 		return ""
 	}
-	return ": " + pl.redactError(err)
+	return ": " + pl.redactErrorWith(err, extraTokens...)
 }

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/sdk/go/wire"
+	"pgregory.net/rapid"
 )
 
 func TestSpeechInfoAndSpeak(t *testing.T) {
@@ -312,5 +313,100 @@ func TestSpeakAcceptsLangField(t *testing.T) {
 	}
 	if hits != before {
 		t.Fatalf("upstream called %d time(s) for rejected bodies", hits-before)
+	}
+}
+
+func TestSpeakRejectsControlAndBidiCharsWhilePreservingSafeText(t *testing.T) {
+	origURL := deepSeekTTSURL
+	t.Cleanup(func() { deepSeekTTSURL = origURL })
+
+	var hits int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		w.Header().Set("Content-Type", "audio/pcm")
+		_, _ = w.Write([]byte{1, 2, 3, 4})
+	}))
+	defer srv.Close()
+	deepSeekTTSURL = srv.URL + "/v1/tools/tts"
+
+	pl := newPlugin(settingsForm{}, "sk-test-key", "en", nil)
+	h := pl.Handler()
+
+	// Safe whitespace (\n, \t) and ZWJ emoji remain accepted.
+	for _, body := range []string{
+		`{"text":"line 1\nline 2\tok"}`,
+		"{\"text\":\"family \U0001f469\u200d\U0001f467\"}",
+	} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/speech/deepseek/speak", bytes.NewBufferString(body)))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("safe body %q rejected with %d: %s", body, rec.Code, rec.Body.String())
+		}
+	}
+
+	before := hits
+	for _, body := range []string{
+		`{"text":"hello\u0000world"}`,
+		`{"text":"hello\u001b[31m"}`,
+		`{"text":"hello\u202eworld"}`,
+		`{"text":"hello","lang":"en\u202e"}`,
+		`{"text":"hello","lang":"en\nX: 1"}`,
+	} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/speech/deepseek/speak", bytes.NewBufferString(body)))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("unsafe body %q got %d, want 400", body, rec.Code)
+		}
+	}
+	if hits != before {
+		t.Fatalf("upstream called %d times for unsafe speak bodies", hits-before)
+	}
+}
+
+func TestRapidControlAndBidiGates(t *testing.T) {
+	unsafeRunes := []rune{
+		0x0000, 0x0007, 0x0008, 0x000B, 0x000C, 0x001B, 0x001F, 0x007F,
+		0x0080, 0x0085, 0x009B, 0x009F,
+		0x061C, 0x200E, 0x200F,
+		0x202A, 0x202B, 0x202C, 0x202D, 0x202E,
+		0x2066, 0x2067, 0x2068, 0x2069,
+	}
+	safeTextRunes := []rune{'\t', '\n', '\r', '\u200d'}
+
+	var checked int
+	rapid.Check(t, func(rt *rapid.T) {
+		prefix := rapid.StringMatching(`[a-zA-Z0-9_-]{1,8}`).Draw(rt, "prefix")
+		suffix := rapid.StringMatching(`[a-zA-Z0-9_-]{1,8}`).Draw(rt, "suffix")
+
+		clean := prefix + suffix
+		if hasUnsafeText(clean) || hasUnsafeToken(clean) || !validSecret(clean) {
+			rt.Fatalf("clean string %q rejected by gates", clean)
+		}
+
+		safeRune := rapid.SampledFrom(safeTextRunes).Draw(rt, "safe_rune")
+		withSafe := prefix + string(safeRune) + suffix
+		if hasUnsafeText(withSafe) {
+			rt.Fatalf("safe text rune %U rejected in %q", safeRune, withSafe)
+		}
+		if !hasUnsafeToken(withSafe) || validSecret(withSafe) {
+			rt.Fatalf("token/secret gate accepted whitespace/format rune %U in %q", safeRune, withSafe)
+		}
+
+		badRune := rapid.SampledFrom(unsafeRunes).Draw(rt, "bad_rune")
+		withBad := prefix + string(badRune) + suffix
+		if !hasUnsafeText(withBad) {
+			rt.Fatalf("hasUnsafeText accepted unsafe rune %U in %q", badRune, withBad)
+		}
+		if !hasUnsafeToken(withBad) || validSecret(withBad) {
+			rt.Fatalf("token/secret gate accepted unsafe rune %U in %q", badRune, withBad)
+		}
+		checked++
+	})
+	minChecks := 50
+	if testing.Short() {
+		minChecks = 10
+	}
+	if checked < minChecks {
+		t.Fatalf("anti-vacuity: checked=%d", checked)
 	}
 }

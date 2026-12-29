@@ -5,12 +5,15 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"pgregory.net/rapid"
 )
 
 func TestEncodeWAV(t *testing.T) {
@@ -332,5 +335,174 @@ func TestTranscribeEmptyResponseFailsClosed(t *testing.T) {
 		if err == nil || kindOf(err) != failFailed {
 			t.Fatalf("body %q: err=%v, want failFailed", body, err)
 		}
+	}
+}
+
+func TestParseWAVHeaderRejectsMalformedAndNonPCM(t *testing.T) {
+	valid := encodeWAV([]byte{1, 2, 3, 4})
+	off, rate, ok := parseWAVHeader(valid)
+	if !ok || off != 44 || rate != sampleRate {
+		t.Fatalf("valid WAV rejected: off=%d rate=%d ok=%v", off, rate, ok)
+	}
+
+	// data chunk before fmt chunk must be rejected.
+	dataFirst := make([]byte, 44)
+	copy(dataFirst[0:4], "RIFF")
+	copy(dataFirst[8:12], "WAVE")
+	copy(dataFirst[12:16], "data")
+	if _, _, ok := parseWAVHeader(dataFirst); ok {
+		t.Fatal("parseWAVHeader accepted data chunk before fmt")
+	}
+
+	// Non-PCM format (IEEE float = 3), stereo (channels = 2), 8-bit must be rejected.
+	for _, tc := range []struct {
+		name   string
+		mutate func(b []byte)
+	}{
+		{"ieee float format", func(b []byte) { binary.LittleEndian.PutUint16(b[20:22], 3) }},
+		{"stereo channels", func(b []byte) { binary.LittleEndian.PutUint16(b[22:24], 2) }},
+		{"8-bit sample width", func(b []byte) { binary.LittleEndian.PutUint16(b[34:36], 8) }},
+		{"huge junk chunk size", func(b []byte) {
+			copy(b[12:16], "JUNK")
+			binary.LittleEndian.PutUint32(b[16:20], 0x7fffffff)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			buf := append([]byte(nil), valid...)
+			tc.mutate(buf)
+			if _, _, ok := parseWAVHeader(buf); ok {
+				t.Fatalf("parseWAVHeader accepted %s", tc.name)
+			}
+		})
+	}
+}
+
+func TestRapidParseWAVHeaderAndRecordingTimeInvariants(t *testing.T) {
+	var validPCM, validExt, invalidMut, boundaryRej int
+	rapid.Check(t, func(rt *rapid.T) {
+		junkSize := rapid.IntRange(0, 127).Draw(rt, "junk_size")
+		wavRate := rapid.SampledFrom([]int{8000, 16000, 24000, 44100, 48000}).Draw(rt, "rate")
+		validBits := rapid.SampledFrom([]uint16{0, 16}).Draw(rt, "valid_bits")
+
+		for _, extensible := range []bool{false, true} {
+			var buf bytes.Buffer
+			buf.WriteString("RIFF")
+			buf.Write([]byte{0, 0, 0, 0})
+			buf.WriteString("WAVE")
+
+			if junkSize > 0 {
+				buf.WriteString("JUNK")
+				var sz [4]byte
+				binary.LittleEndian.PutUint32(sz[:], uint32(junkSize))
+				buf.Write(sz[:])
+				buf.Write(make([]byte, junkSize))
+				if junkSize%2 == 1 {
+					buf.WriteByte(0)
+				}
+			}
+
+			fmtPos := buf.Len()
+			buf.WriteString("fmt ")
+			fmtBodySize := 16
+			if extensible {
+				fmtBodySize = 40
+			}
+			var fsz [4]byte
+			binary.LittleEndian.PutUint32(fsz[:], uint32(fmtBodySize))
+			buf.Write(fsz[:])
+
+			fmtBody := make([]byte, fmtBodySize)
+			if extensible {
+				binary.LittleEndian.PutUint16(fmtBody[0:2], wavFormatExtensible)
+				binary.LittleEndian.PutUint16(fmtBody[16:18], 22)
+				binary.LittleEndian.PutUint16(fmtBody[18:20], validBits)
+				copy(fmtBody[24:40], ksDataFormatSubtypePCM[:])
+			} else {
+				binary.LittleEndian.PutUint16(fmtBody[0:2], wavFormatPCM)
+			}
+			binary.LittleEndian.PutUint16(fmtBody[2:4], 1)
+			binary.LittleEndian.PutUint32(fmtBody[4:8], uint32(wavRate))
+			binary.LittleEndian.PutUint32(fmtBody[8:12], uint32(wavRate*2))
+			binary.LittleEndian.PutUint16(fmtBody[12:14], 2)
+			binary.LittleEndian.PutUint16(fmtBody[14:16], 16)
+			buf.Write(fmtBody)
+
+			buf.WriteString("data")
+			buf.Write([]byte{4, 0, 0, 0})
+			wantOffset := buf.Len()
+			buf.Write([]byte{1, 2, 3, 4})
+
+			raw := buf.Bytes()
+			binary.LittleEndian.PutUint32(raw[4:8], uint32(len(raw)-8))
+
+			off, rate, ok := parseWAVHeader(raw)
+			if !ok || off != wantOffset || rate != wavRate {
+				rt.Fatalf("valid WAV rejected: extensible=%v junk=%d got=(%d,%d,%v) want=(%d,%d,true)",
+					extensible, junkSize, off, rate, ok, wantOffset, wavRate)
+			}
+			if extensible {
+				validExt++
+			} else {
+				validPCM++
+			}
+
+			// Mutate one required invariant and verify rejection.
+			bad := append([]byte(nil), raw...)
+			fmtData := fmtPos + 8
+			switch rapid.IntRange(0, 3).Draw(rt, "bad_kind") {
+			case 0:
+				ch := rapid.SampledFrom([]uint16{0, 2, 4, 6}).Draw(rt, "bad_ch")
+				binary.LittleEndian.PutUint16(bad[fmtData+2:fmtData+4], ch)
+			case 1:
+				bits := rapid.SampledFrom([]uint16{0, 8, 24, 32}).Draw(rt, "bad_bits")
+				binary.LittleEndian.PutUint16(bad[fmtData+14:fmtData+16], bits)
+			case 2:
+				af := rapid.SampledFrom([]uint16{0, 2, 3, 6, 7}).Draw(rt, "bad_fmt")
+				binary.LittleEndian.PutUint16(bad[fmtData:fmtData+2], af)
+			case 3:
+				if extensible {
+					bad[fmtData+24] ^= 0xff
+				} else {
+					binary.LittleEndian.PutUint16(bad[fmtData:fmtData+2], wavFormatExtensible)
+				}
+			}
+			if _, _, ok := parseWAVHeader(bad); ok {
+				rt.Fatalf("mutated WAV unexpectedly accepted")
+			}
+			invalidMut++
+		}
+
+		// Recording time boundary invariants.
+		inRange := rapid.Float64Range(-maxRecordingSeconds, maxRecordingSeconds).Draw(rt, "in_range")
+		if !validRecordingTime(inRange) {
+			rt.Fatalf("in-range recording time rejected: %g", inRange)
+		}
+		samples := secToSamples(inRange)
+		if (inRange > 1 && samples <= 0) || (inRange < -1 && samples >= 0) {
+			rt.Fatalf("secToSamples(%g) wrapped to %d", inRange, samples)
+		}
+		over := maxRecordingSeconds * rapid.Float64Range(1.01, 1e6).Draw(rt, "over_mult")
+		if rapid.Bool().Draw(rt, "neg_over") {
+			over = -over
+		}
+		if validRecordingTime(over) || validRecordingTime(math.NaN()) || validRecordingTime(math.Inf(1)) || validRecordingTime(math.Inf(-1)) {
+			rt.Fatalf("out-of-range recording time accepted: %g", over)
+		}
+		boundaryRej++
+	})
+	if validPCM == 0 || validExt == 0 || invalidMut == 0 || boundaryRej == 0 {
+		t.Fatalf("anti-vacuity: validPCM=%d validExt=%d invalidMut=%d boundaryRej=%d",
+			validPCM, validExt, invalidMut, boundaryRej)
+	}
+
+	// Deterministic 64 KiB WAV header boundary check: data chunk past maxWAVHeaderBytes fails closed.
+	big := make([]byte, maxWAVHeaderBytes+128)
+	copy(big[0:4], "RIFF")
+	binary.LittleEndian.PutUint32(big[4:8], uint32(len(big)-8))
+	copy(big[8:12], "WAVE")
+	copy(big[12:16], "JUNK")
+	binary.LittleEndian.PutUint32(big[16:20], uint32(maxWAVHeaderBytes))
+	if _, _, ok := parseWAVHeader(big); ok {
+		t.Fatal("parseWAVHeader accepted header spanning past 64 KiB limit")
 	}
 }
