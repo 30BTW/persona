@@ -102,7 +102,6 @@ var (
 	reDropTrigger     = lazyre.New(`(?is)^\s*drop\s+trigger\s+(?:if\s+exists\s+)?` + sqlIdentPat + `\s+on\s+(?:only\s+)?` + sqlTableNamePat + `(?:\s+(?:cascade|restrict))?\s*$`)
 	reDeleteFrom      = lazyre.New(`(?is)^\s*delete\s+from\s+(?:only\s+)?` + sqlTableNamePat)
 	reUpdateStmt      = lazyre.New(`(?is)^\s*update\s+(?:only\s+)?` + sqlTableNamePat + `\s+set\s+(.*)$`)
-	reUpdateClauseEnd = lazyre.New(`(?i)\b(?:where|from|returning)\b`)
 	reAssignColumn    = lazyre.New(`(?s)^\s*` + sqlIdentPat + `\s*=`)
 )
 
@@ -402,8 +401,8 @@ func (c *sqlContractChecker) checkFile(part, name, sqlText string, gap bool) []M
 		if m := reUpdateStmt.FindStringSubmatch(code); m != nil {
 			updTable := sqlBare(m[1])
 			clause := m[2]
-			if end := reUpdateClauseEnd.FindStringIndex(sqlBlankQuotes(clause)); end != nil {
-				clause = clause[:end[0]]
+			if end := sqlUpdateClauseEnd(clause); end >= 0 {
+				clause = clause[:end]
 			}
 			for _, part := range sqlSplitTop(clause) {
 				assign := reAssignColumn.FindStringSubmatch(part)
@@ -815,6 +814,20 @@ func sqlSplitTop(s string) []string {
 			i = end
 			continue
 		}
+		if c == '$' {
+			if tag := sqlDollarTag(s, i); tag != "" {
+				end := strings.Index(s[i+len(tag):], tag)
+				if end < 0 {
+					cur.WriteString(s[i:])
+					i = len(s)
+				} else {
+					next := i + len(tag) + end + len(tag)
+					cur.WriteString(s[i:next])
+					i = next
+				}
+				continue
+			}
+		}
 		if c == '(' {
 			depth++
 		} else if c == ')' {
@@ -834,6 +847,75 @@ func sqlSplitTop(s string) []string {
 		parts = append(parts, part)
 	}
 	return parts
+}
+
+func sqlIsWordByte(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+}
+
+// sqlUpdateClauseEnd returns the byte offset where an UPDATE ... SET clause ends at a top-level
+// WHERE, FROM, or RETURNING keyword (parenthesis depth 0, outside quotes and comments), or -1 if none.
+func sqlUpdateClauseEnd(s string) int {
+	depth := 0
+	for i := 0; i < len(s); {
+		switch {
+		case strings.HasPrefix(s[i:], "--"):
+			nl := strings.IndexByte(s[i:], '\n')
+			if nl < 0 {
+				return -1
+			}
+			i += nl
+		case strings.HasPrefix(s[i:], "/*"):
+			cdepth := 1
+			i += 2
+			for i < len(s) && cdepth > 0 {
+				switch {
+				case strings.HasPrefix(s[i:], "/*"):
+					cdepth++
+					i += 2
+				case strings.HasPrefix(s[i:], "*/"):
+					cdepth--
+					i += 2
+				default:
+					i++
+				}
+			}
+		case s[i] == '\'' || s[i] == '"':
+			i = sqlQuoteEnd(s, i, s[i])
+		case s[i] == '$':
+			if tag := sqlDollarTag(s, i); tag != "" {
+				end := strings.Index(s[i+len(tag):], tag)
+				if end < 0 {
+					return -1
+				}
+				i += len(tag) + end + len(tag)
+			} else {
+				i++
+			}
+		case s[i] == '(':
+			depth++
+			i++
+		case s[i] == ')':
+			if depth > 0 {
+				depth--
+			}
+			i++
+		case sqlIsWordByte(s[i]):
+			start := i
+			for i < len(s) && (sqlIsWordByte(s[i]) || (s[i] == '$' && sqlDollarTag(s, i) == "")) {
+				i++
+			}
+			if depth == 0 {
+				word := s[start:i]
+				if strings.EqualFold(word, "where") || strings.EqualFold(word, "from") || strings.EqualFold(word, "returning") {
+					return start
+				}
+			}
+		default:
+			i++
+		}
+	}
+	return -1
 }
 
 func sqlMatchingParen(s string, start int) int {
