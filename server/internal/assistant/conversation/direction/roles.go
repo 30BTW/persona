@@ -1,20 +1,19 @@
-package assistant
+package direction
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strconv"
 	"sync"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/supervisionrole"
 	"github.com/nwverse/persona/server/internal/assistant/supervisionrole/supervisionroleadapt"
-	"github.com/nwverse/persona/server/internal/prompts"
 )
 
-// assistant.supervision_roles supplements direction.RoleInEffect for main, background and side conversations that
+// assistant.supervision_roles supplements Direction.RoleInEffect for main, background and side conversations that
 // have no direction record. In particular, a manager upgraded while an old full-policy process works must not invent
-// a role-filtered fingerprint for it. An idle send records its proposed role with the send's notesCarry: a refusal
+// a role-filtered fingerprint for it. An idle send records its proposed role with the send's NotesCarry: a refusal
 // restores the previous role, while acceptance keeps it durably for later working sends and manager restarts.
 const supervisionRolesKey = "assistant.supervision_roles"
 
@@ -58,43 +57,17 @@ func supervisionRoleWord(role supervisionrole.Role) string {
 	return supervisionroleadapt.Store(role).Role
 }
 
-// supervisionPolicy is the guided supervision policy for role: the common policy with only that role's own paragraphs.
-func supervisionPolicy(role supervisionrole.Role) string {
-	return (Settings{}).supervisionPolicyFor(role)
-}
-
-// supervisionPolicyFor returns the supervision policy for role under guided or autonomous orchestration.
-func (v Settings) supervisionPolicyFor(role supervisionrole.Role) string {
-	return prompts.RenderSupervisionInstructionsFor(v.supervisionParts(role))
-}
-
-// supervisionParts is role's policy as v selects it; the direct prompt profile's main conversation gets the pointer to
-// its complete policy (prompts.RenderSupervisionPointer), every other role its complete policy.
-func (v Settings) supervisionParts(role supervisionrole.Role) prompts.SupervisionParts {
-	return prompts.SupervisionParts{
-		Direct:           role.IsMain() && v.directPromptOn(),
-		Main:             role.IsMain(),
-		Leader:           role.IsLeader(),
-		Background:       role.IsBackground(),
-		StartRemedies:    !role.IsBackground(),
-		ModelLed:         v.modelLedOn(),
-		Autonomous:       v.autonomousOn(),
-		TasksKernel:      true,
-		LeaderAcceptance: v.LeaderAcceptancePrompt,
-	}
-}
-
-// supRolesLocked loads the supplement once; b.mu is held. Unknown roles are ignored by its readers and fail closed to
+// loadRoles loads the supplement once; b.mu is held. Unknown roles are ignored by its readers and fail closed to
 // the complete legacy policy, never to a broader role-filtered one.
-func (s *Service) supRolesLocked(ctx context.Context) bool {
-	b := &s.supRoles
+func (o *Owner) loadRoles(ctx context.Context) bool {
+	b := &o.roles
 	if b.loaded {
 		return true
 	}
 	m := map[string]string{}
-	if st := s.store(); st != nil {
+	if st := o.core.Store(); st != nil {
 		if _, err := st.Setting(ctx, supervisionRolesKey, &m); err != nil {
-			s.logf("load assistant supervision roles: %v", err)
+			o.core.Logf("load assistant supervision roles: %v", err)
 			return false
 		}
 	}
@@ -105,80 +78,72 @@ func (s *Service) supRolesLocked(ctx context.Context) bool {
 	return true
 }
 
-// saveSupervisionRolesLocked persists the newest proposed roles; b.mu is held.
-func (s *Service) saveSupervisionRolesLocked(ctx context.Context) error {
-	st := s.store()
+// saveRoles persists the newest proposed roles; b.mu is held.
+func (o *Owner) saveRoles(ctx context.Context) error {
+	st := o.core.Store()
 	if st == nil {
 		return nil
 	}
-	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
 	defer cancel()
-	return st.PutSetting(writeCtx, supervisionRolesKey, s.supRoles.m)
+	return st.PutSetting(writeCtx, supervisionRolesKey, o.roles.m)
 }
 
-// workingSupervisionRole returns the role already in effect. A direction record is authoritative once one exists;
+// WorkingRole returns the role already in effect. A direction record is authoritative once one exists;
 // conversations without one use the supplement. A read failure or absent legacy baseline retains the complete policy.
-func (s *Service) workingSupervisionRole(ctx context.Context, machine, id string) (role supervisionrole.Role, ok bool) {
-	s.directions.mu.Lock()
-	loaded := s.directionsLocked(ctx)
+func (o *Owner) WorkingRole(ctx context.Context, machine, id string) (role supervisionrole.Role, ok bool) {
+	d, recorded, loaded := o.Snapshot(ctx, id)
 	if !loaded {
-		s.directions.mu.Unlock()
 		return role, false
 	}
-	if d := s.directions.m[id]; d != nil {
-		role, ok = validSupervisionRole(d.RoleInEffect)
-		s.directions.mu.Unlock()
-		return role, ok
+	if recorded {
+		return validSupervisionRole(d.RoleInEffect)
 	}
-	s.directions.mu.Unlock()
-	b := &s.supRoles
+	b := &o.roles
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if !s.supRolesLocked(ctx) {
+	if !o.loadRoles(ctx) {
 		return role, false
 	}
 	return validSupervisionRole(b.m[supervisionRoleKey(machine, id)])
 }
 
-// recordSupervisionRole proposes an idle role on a send whose outcome its caller reports. Direction records use their
+// RecordRole proposes an idle role on a send whose outcome its caller reports. Direction records use their
 // own notes/role move instead. A policy-only lookup has no carry and therefore cannot create a baseline that a later
 // send might present without the node ever accepting it.
-func (s *Service) recordSupervisionRole(ctx context.Context, machine, id string, role supervisionrole.Role) error {
-	return s.recordSupervisionRoleAccepted(ctx, machine, id, role, false)
+func (o *Owner) RecordRole(ctx context.Context, machine, id string, role supervisionrole.Role) error {
+	return o.recordRole(ctx, machine, id, role, false)
 }
 
-// recordAcceptedSupervisionRole records a compact startup policy after the node returned its new conversation id.
+// RecordAcceptedRole records a compact startup policy after the node returned its new conversation id.
 // If the durable write fails, the accepted in-memory role still prevents this manager from changing a working process
 // back to the full fingerprint; the error is logged by the caller and the write is retried by a later idle selection.
-func (s *Service) recordAcceptedSupervisionRole(ctx context.Context, machine, id string, role supervisionrole.Role) error {
-	return s.recordSupervisionRoleAccepted(ctx, machine, id, role, true)
+func (o *Owner) RecordAcceptedRole(ctx context.Context, machine, id string, role supervisionrole.Role) error {
+	return o.recordRole(ctx, machine, id, role, true)
 }
 
-func (s *Service) recordSupervisionRoleAccepted(ctx context.Context, machine, id string, role supervisionrole.Role, accepted bool) error {
-	s.directions.mu.Lock()
-	loaded := s.directionsLocked(ctx)
-	if loaded && s.directions.m[id] != nil {
-		s.directions.mu.Unlock()
+func (o *Owner) recordRole(ctx context.Context, machine, id string, role supervisionrole.Role, accepted bool) error {
+	_, recorded, loaded := o.Snapshot(ctx, id)
+	if !loaded {
+		return errRolesUnread
+	}
+	if recorded {
 		return nil
 	}
-	s.directions.mu.Unlock()
-	if !loaded {
-		return &supervisionRoleStoreError{}
-	}
-	carry, _ := ctx.Value(notesCarryKey{}).(*notesCarry)
-	b := &s.supRoles
+	carry := carryOf(ctx)
+	b := &o.roles
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if carry != nil && carry.roleDone {
 		return nil // a hub retry's policy step already ran, or this send already settled
 	}
-	if !s.supRolesLocked(ctx) {
-		return &supervisionRoleStoreError{}
+	if !o.loadRoles(ctx) {
+		return errRolesUnread
 	}
 	key, word := supervisionRoleKey(machine, id), supervisionRoleWord(role)
 	if b.m[key] == word {
 		if b.dirty {
-			if err := s.saveSupervisionRolesLocked(ctx); err != nil {
+			if err := o.saveRoles(ctx); err != nil {
 				return err
 			}
 			b.dirty = false
@@ -198,12 +163,12 @@ func (s *Service) recordSupervisionRoleAccepted(ctx context.Context, machine, id
 		return nil
 	}
 	if carry == nil && !accepted {
-		return &supervisionRoleStoreError{}
+		return errRolesUnread
 	}
 	previous, existed := b.m[key]
 	m := &supervisionRoleMove{key: key, prev: previous, hadPrev: existed, role: word, carriers: 1}
 	b.m[key] = word
-	if err := s.saveSupervisionRolesLocked(ctx); err != nil {
+	if err := o.saveRoles(ctx); err != nil {
 		if accepted {
 			b.dirty = true
 		} else if existed {
@@ -231,17 +196,17 @@ func (s *Service) recordSupervisionRoleAccepted(ctx context.Context, machine, id
 	return nil
 }
 
-func (s *Service) carryHasRole(carry *notesCarry) bool {
-	s.supRoles.mu.Lock()
+func (o *Owner) carryHasRole(carry *NotesCarry) bool {
+	o.roles.mu.Lock()
 	has := carry.role != nil
-	s.supRoles.mu.Unlock()
+	o.roles.mu.Unlock()
 	return has
 }
 
-// supervisionRoleSettle settles the supplement's part of a send. It mirrors notesSettleLocked: acceptance confirms
+// settleRole settles the supplement's part of a send. It mirrors settleNotes: acceptance confirms
 // this and every earlier move; refusal restores the previous role once no other in-flight send carries this one.
-func (s *Service) supervisionRoleSettle(ctx context.Context, carry *notesCarry, taken bool) {
-	b := &s.supRoles
+func (o *Owner) settleRole(ctx context.Context, carry *NotesCarry, taken bool) {
+	b := &o.roles
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	carry.roleDone = true
@@ -273,10 +238,10 @@ func (s *Service) supervisionRoleSettle(ctx context.Context, carry *notesCarry, 
 			} else {
 				delete(b.m, m.key)
 			}
-			err := s.saveSupervisionRolesLocked(ctx)
+			err := o.saveRoles(ctx)
 			b.dirty = err != nil
 			if err != nil {
-				s.logf("roll back assistant supervision role: %v", err)
+				o.core.Logf("roll back assistant supervision role: %v", err)
 			}
 		}
 	}
@@ -285,8 +250,65 @@ func (s *Service) supervisionRoleSettle(ctx context.Context, carry *notesCarry, 
 	}
 }
 
-type supervisionRoleStoreError struct{}
+var errRolesUnread = errors.New("the assistant's supervision roles could not be read or no send can settle a new role")
 
-func (*supervisionRoleStoreError) Error() string {
-	return "the assistant's supervision roles could not be read or no send can settle a new role"
+// RolesMoved moves a proven supplement baseline onto a direction record after leader membership commits. machines are
+// where the conversations that joined or left the leaders are.
+// A pre-upgrade process with no recorded baseline stays unknown: assuming its old side/leader role would invent a
+// compact fingerprint it never received, so its working sends correctly retain the complete legacy policy instead.
+func (o *Owner) RolesMoved(ctx context.Context, before, after []string, machines map[string]string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if !o.load(ctx) {
+		return
+	}
+	changed := false
+	move := func(ids, other []string, role supervisionrole.Role, ended bool) {
+		for _, id := range ids {
+			if slices.Contains(other, id) {
+				continue
+			}
+			machine := machines[id]
+			d := o.m[id]
+			if d == nil {
+				now := o.now()
+				d = &Direction{MachineID: machine, By: ByAssistant, At: now}
+				if ended {
+					d.EndedAt = &now
+				}
+			} else if d.Outside == nil && d.MachineID == "" && machine != "" {
+				d.MachineID, changed = machine, true
+			}
+			if d.RoleInEffect == "" && o.takeRole(ctx, machine, id, role) {
+				d.RoleInEffect = supervisionRoleWord(role)
+				o.m[id], changed = d, true
+			}
+		}
+	}
+	move(before, after, supervisionrole.RoleLeader(), true)
+	move(after, before, supervisionrole.RoleSide(), false)
+	if changed {
+		o.saveLogged(ctx)
+	}
+}
+
+// takeRole takes role out of the supplement when it is the one held for a conversation; o.mu is held.
+func (o *Owner) takeRole(ctx context.Context, machine, id string, role supervisionrole.Role) bool {
+	b := &o.roles
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !o.loadRoles(ctx) {
+		return false
+	}
+	key := supervisionRoleKey(machine, id)
+	if held, ok := validSupervisionRole(b.m[key]); !ok || held != role {
+		return false
+	}
+	delete(b.m, key)
+	err := o.saveRoles(ctx)
+	b.dirty = err != nil
+	if err != nil {
+		o.core.Logf("move assistant supervision role onto its direction: %v", err)
+	}
+	return true
 }

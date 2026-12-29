@@ -368,7 +368,7 @@ func (s *Service) sideAskSupervisor(ctx context.Context, cfg Settings, t Todo, l
 	if _, guest, err := s.guestOf(ctx, machine, lead); err != nil || guest {
 		return false
 	}
-	if d, _, loaded := s.directionSnapshot(ctx, lead); loaded && d.Outside != nil {
+	if d, _, loaded := s.directions().Snapshot(ctx, lead); loaded && d.Outside != nil {
 		return false
 	}
 	if c, ok := s.session(ctx, machine, lead); ok {

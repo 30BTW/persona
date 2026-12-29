@@ -34,6 +34,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/commandgate"
 	"github.com/nwverse/persona/server/internal/assistant/convattention"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/archive"
+	directionowner "github.com/nwverse/persona/server/internal/assistant/conversation/direction"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/mainchat"
 	titlebook "github.com/nwverse/persona/server/internal/assistant/conversation/titles"
 	"github.com/nwverse/persona/server/internal/assistant/convorganize"
@@ -290,8 +291,13 @@ type Service struct {
 	reportedLinks reportedLinkBook
 	// build is Options.Build.
 	build string
-	// supRoles supplements direction role baselines for working legacy supervisors (supervision_roles.go).
-	supRoles supervisionRoleBook
+	// directionsOwner holds the leaders' records, the supervision roles beside them and the leaders' reports
+	// (directions.go; conversation/direction), made at first use.
+	directionsOwner atomic.Pointer[directionowner.Owner]
+	// convProjects: the knowledge-base project of each conversation (#31854), which a direction record's own goes before.
+	convProjects convproject.Book
+	// leaderReportRun: one reading of the ledger for the leaders' reports at a time (leader_reports.go).
+	leaderReportRun leaderReportRun
 	// northstarComponent holds the north star's component, made at first use for a Service a test builds as a literal.
 	northstarComponent atomic.Pointer[northstar.Component]
 	// nodeAnswering: the computers' requests being answered now, but the ones that wait on a person (idle.go).
@@ -570,8 +576,6 @@ type Service struct {
 	lark               larkLayer                         // lark.go: the lark module's layer, the outbound channel port (s.chat())
 	tevents            todoEvents                        // todo_events.go: what the extensions are told of the todos
 	tpush              todosPush                         // todos.go: the {"type":"todos"} waiting for the rest of its write
-	directions         directionBook                     // directions.go: the leaders' records and what the extensions were told of them
-	lreports           leaderReportBook                  // leader_reports.go: what the leaders' tasks were reported as
 	outbound           atomic.Pointer[outboundonce.Gate] // info_use.go, made at first use
 	dtree              directionTreeBook                 // direction_tree.go: the direction tree the apps were last told of
 	viewBook           revision.View                     // todo_view_push.go: what the apps were told each to-do is filed under
@@ -832,7 +836,7 @@ func New(o Options) *Service {
 	})
 	convtags.Routes(s.handle, s.tagEditor())
 	convorganize.Routes(s.handle, tagsHost{s, s})
-	convproject.Routes(s.handle, &s.directions.projects, convProjectHost{s})
+	convproject.Routes(s.handle, &s.convProjects, convProjectHost{s})
 	s.topics().Routes()
 	s.conversationDeleteRoutes()
 	s.logicalSwitchRoutes()
@@ -1209,14 +1213,15 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 		} else if method == DeviceAssistantWarm {
 			p["model_source"] = modelhttp.Source{Role: "main"}
 		}
-		pctx, carry := withNotesCarry(ctx)
+		carried := ""
 		if method == DeviceSessionSendOnce || method == assistantwire.DeviceAssistantAnswerAgain ||
 			method == DeviceSessionSend || method == DeviceAssistantSend {
-			carry.msg = notesCarryMsg(p)
+			carried = directionowner.NotesMessage(p)
 		}
+		pctx, carry := directionowner.WithNotesCarry(ctx, carried)
 		ctx = pctx
 		// Settled however this returns: a send refused before it left was not taken (direction_notes.go).
-		defer func() { s.notesSendOutcome(ctx, carry, taken) }()
+		defer func() { s.directions().SettleNotes(ctx, carry, taken) }()
 		if err := s.putSupervisionInstructions(pctx, device, id, p); err != nil {
 			return beforeNodeWrite(method, err)
 		}
@@ -1837,14 +1842,14 @@ func (s *Service) snapshotWith(ctx context.Context, pre settings.ProfileSnapshot
 	hosted := func(id string) *SessionView { // a missing row's computer is the one hosting id
 		return swarmboard.SessionViewOf(views, id, func() string { return s.directionMachine(ctx, cfg, id) })
 	}
-	directions, ok := s.directionViews(ctx)
+	directions, ok := s.directions().Views(ctx)
 	snap := Snapshot{Partial: partial || !ok, TasksKernel: true}
 	for id, d := range directions {
 		hosted(id).Direction = d
 	}
 	// Show active names from the direction tree without changing the stored titles.
 	for id, name := range s.directionSessionNames(ctx, cfg, titles) {
-		if d := s.directionOf(id); name != "" && (d == nil || d.Outside == nil) {
+		if d := s.directions().Of(id); name != "" && (d == nil || d.Outside == nil) {
 			hosted(id).Title = name
 		}
 	}

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook/cardbooktest"
+	directionowner "github.com/nwverse/persona/server/internal/assistant/conversation/direction"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -20,7 +21,7 @@ func namedDirection(t *testing.T, e *routeEnv) {
 	t.Helper()
 	ctx := context.Background()
 	e.s.directionsSync(ctx)
-	if err := e.s.setDirectionName(ctx, "lead1", "Field guides", directionByUser); err != nil {
+	if err := e.s.setDirectionName(ctx, "lead1", "Field guides", directionowner.ByUser); err != nil {
 		t.Fatal(err)
 	}
 }

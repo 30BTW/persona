@@ -234,6 +234,8 @@ go server/internal/assistant/codexq/codexqtest core
 go server/internal/assistant/commandgate core
 go server/internal/assistant/convattention core
 go server/internal/assistant/conversation/archive core
+go server/internal/assistant/conversation/direction core
+go server/internal/assistant/conversation/direction/directiontest core
 go server/internal/assistant/conversation/mainchat core
 go server/internal/assistant/conversation/relay core
 go server/internal/assistant/conversation/titles core

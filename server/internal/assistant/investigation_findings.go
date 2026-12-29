@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/aisearch"
 	"github.com/nwverse/persona/server/internal/assistant/closeoutgate"
+	directionowner "github.com/nwverse/persona/server/internal/assistant/conversation/direction"
 	"github.com/nwverse/persona/server/internal/assistant/logicalhistory"
 	"github.com/nwverse/persona/server/internal/assistant/matter/gate"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
@@ -625,9 +626,9 @@ func (s *Service) investigationSupervisorName(ctx context.Context, v *Supervisio
 		return i18n.ErrEnglish("assistant-feishu_cards.main_chat")
 	}
 	leader := s.supervisionRoleOf(ctx, id).IsLeader()
-	var d direction
+	var d directionowner.Direction
 	if seat, _ := s.activeSupervisor(ctx, id); seat.IsDirection() {
-		d, _, _ = s.directionSnapshot(ctx, id)
+		d, _, _ = s.directions().Snapshot(ctx, id)
 	}
 	// Match the main-chat fallback in canReviewLedger for legacy assignments.
 	if leader && d.Outside != nil || !leader && !v.assigned() {
@@ -665,9 +666,9 @@ func (s *Service) findingsTakeoverSupervisor(ctx context.Context, self string, t
 		return "", false
 	}
 	archived, archErr := s.archive().Snapshot(ctx)
-	var d direction
+	var d directionowner.Direction
 	if seat, _ := s.activeSupervisor(ctx, sup); seat.IsDirection() {
-		d, _, _ = s.directionSnapshot(ctx, sup)
+		d, _, _ = s.directions().Snapshot(ctx, sup)
 	}
 	if decided, allowed := taskapp.FindingsTakeoverStoreUnavailable(archErr != nil, archErr == nil && archived.Has(sup), d.Outside != nil, false, false, false); decided {
 		return origSup, allowed

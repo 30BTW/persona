@@ -35,7 +35,7 @@ func (s *Service) isLeader(ctx context.Context, id string) bool {
 // Validate space leads, direction leads, and active eligible non-main assistant conversations. Outside directions only report.
 func (s *Service) validateSupervisorLead(ctx context.Context, id string) error {
 	seat, ok := s.activeSupervisor(ctx, id)
-	d, hasDir, loaded := s.directionSnapshot(ctx, id)
+	d, hasDir, loaded := s.directions().Snapshot(ctx, id)
 	return convpins.ValidateSupervisorTarget(
 		id, ok && seat.IsSpace(), s.supervisionRoleOf(ctx, id).IsLeader(),
 		hasDir, loaded, d.Outside != nil, s.ordinarySideEligible(ctx, id), errDirectionUnavailable,
@@ -367,7 +367,7 @@ func (s *Service) digestConversation(ctx context.Context, cfg Settings, g superv
 		return ""
 	}
 	if seat, _ := s.activeSupervisor(ctx, to); seat.IsDirection() {
-		d, _, loaded := s.directionSnapshot(ctx, to)
+		d, _, loaded := s.directions().Snapshot(ctx, to)
 		if !loaded {
 			return ""
 		}
@@ -490,7 +490,7 @@ func (s *Service) leadersChange(ctx context.Context, cfg Settings, in []string) 
 			return "", fmt.Errorf("%w: validate the approved operation against current state: %v", approvalops.ErrNotApplied, err)
 		}
 		priorEnded := convpins.PriorEndedAt(before, list, func(id string) (time.Time, bool) {
-			d, known, ok := s.directionSnapshot(ctx, id)
+			d, known, ok := s.directions().Snapshot(ctx, id)
 			return convpins.DerefTime(d.EndedAt), ok && known && d.EndedAt != nil
 		})
 		if _, err := s.updateProfile(ctx, func(v *Settings, write settings.ProfileEdit) error {
@@ -512,12 +512,12 @@ func (s *Service) leadersChange(ctx context.Context, cfg Settings, in []string) 
 		handed := 0
 		for _, id := range before {
 			if !slices.Contains(list, id) {
-				s.preserveDirectionTitle(ctx, id)
+				s.preserveDirectionTitle(ctx, s.settings(ctx), id, s.directions().Of(id))
 				handed += s.handBackDirectionTasks(cctx, id)
 			}
 		}
 		convpins.PromoteAddedLeaders(cctx, before, list, priorEnded, func(ctx context.Context, id string) (time.Time, error) {
-			_, prev, err := s.recordPromotedDirection(ctx, id, s.directionMachine(ctx, s.settings(ctx), id), "", "")
+			_, prev, err := s.directions().Promote(ctx, id, s.directionMachine(ctx, s.settings(ctx), id), "", "")
 			return prev, err
 		}, short, s.directionTodoOps())
 		s.settingsChanged(ctx)
@@ -628,7 +628,7 @@ func (s *Service) leaderList(ctx context.Context, cfg Settings, in []string) ([]
 		if err := checkNotRouterRole(ctx, s, id, "a direction leader"); err != nil {
 			return nil, err
 		}
-		if d := s.directionOf(id); d != nil && d.Outside != nil {
+		if d := s.directions().Of(id); d != nil && d.Outside != nil {
 			list = append(list, id) // a created conversationless direction survives whole-list edits
 			continue
 		}

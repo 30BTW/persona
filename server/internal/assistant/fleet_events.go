@@ -376,12 +376,12 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 		}
 		var in struct {
 			ID string `json:"id"`
-			directionProgressInput
+			assistantwire.LeaderProgressInput
 		}
 		if err := json.Unmarshal(params, &in); err != nil {
 			return directionNodeReply(nil, directionInvalidf("arguments: %v", err)), true, nil
 		}
-		view, err := s.writeDirectionProgress(ctx, strings.TrimSpace(in.ID), in.directionProgressInput)
+		view, err := s.writeDirectionProgress(ctx, strings.TrimSpace(in.ID), in.LeaderProgressInput)
 		return directionNodeReply(view, err), true, nil
 	case assistantwire.MethodConversationQuietSend:
 		if !s.fleetOn() {
@@ -422,7 +422,7 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 			}
 			e, ok := s.directionEntries(records)[k]
 			return e.Direction, ok && e.live(), nil
-		}, func(id string) string { d, _, _ := s.directionSnapshot(ctx, id); return d.Project }), true, nil
+		}, func(id string) string { d, _, _ := s.directions().Snapshot(ctx, id); return d.Project }), true, nil
 	}
 	if err := s.conversationParamsAvailable(ctx, machine, params); err != nil {
 		return nil, true, err

@@ -1469,7 +1469,7 @@ permissions and questions go to its supervising conversation (the main conversat
   handed to the owner with `ask_escalate`. Cards raised after an escalation go to the supervisor again rather than
   joining the escalated push.
 
-**Directions and reports up (#3484, #3485).** Each leader has a record, `assistant.directions` (`directions.go`): the kb
+**Directions and reports up (#3484, #3485).** Each leader has a record, `assistant.directions` (`conversation/direction`): the kb
 project it is filed under, who filed it, since when, and when it ended (it left `assistant.leaders`; nothing is
 deleted). Extensions granted `leaders.read` are told each change once (`leader.changed`), and the hub reports from the
 task ledger, with no model call (`leader_reports.go`, `leader.report`): `reached` when a review accepts a leader's task,

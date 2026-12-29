@@ -670,7 +670,7 @@ func (s *Service) logicalHistory() *logicalhistory.Component {
 			return s.trackPolicy(ctx, space).Strictness()
 		},
 		DirectionClearFacts: func(ctx context.Context, id string) (outside, ended, loaded bool) {
-			d, _, loaded := s.directionSnapshot(ctx, id)
+			d, _, loaded := s.directions().Snapshot(ctx, id)
 			return d.Outside != nil, d.EndedAt != nil, loaded
 		},
 		LogicalTargetCheck: func(ctx context.Context, machine, launcher string) (supervisionPolicy bool, engine string, err error) {

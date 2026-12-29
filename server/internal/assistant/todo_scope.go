@@ -592,7 +592,7 @@ func (s *Service) leaderReportVerdict(r assistantwire.LeaderReportEvent) todoVer
 		}
 	}
 	if r.Leader != "" {
-		if d := s.directionOf(r.Leader); d != nil && d.Outside != nil {
+		if d := s.directions().Of(r.Leader); d != nil && d.Outside != nil {
 			if d.Outside.MachineID != "" && d.Outside.SessionID != "" {
 				sids := map[string]bool{d.Outside.SessionID: true}
 				list, err := s.todoRunSessions(ctx, d.Outside.MachineID, sids)

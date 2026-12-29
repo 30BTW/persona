@@ -58,7 +58,7 @@ func (s *Service) recoverOutsideDirectionDigests(ctx context.Context) {
 	}
 	moved := false
 	for _, from := range s.queuedConversations(ctx) {
-		d, _, _ := s.directionSnapshot(ctx, from)
+		d, _, _ := s.directions().Snapshot(ctx, from)
 		if d.Outside != nil && from != here.Main && s.moveOutsideDirectionDigests(ctx, from, here.Main) {
 			moved = true
 		}

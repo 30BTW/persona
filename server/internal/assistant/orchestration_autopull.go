@@ -615,7 +615,7 @@ func (s *Service) autopullActiveDirections(ctx context.Context, cfg Settings) ([
 		if id == "" || id == cfg.Main || id == cfg.BackgroundSupervisor || inactiveSet[id] {
 			continue
 		}
-		d, _, loaded := s.directionSnapshot(ctx, id)
+		d, _, loaded := s.directions().Snapshot(ctx, id)
 		if !loaded {
 			return nil, false
 		}

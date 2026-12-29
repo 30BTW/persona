@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook/cardbooktest"
+	directionowner "github.com/nwverse/persona/server/internal/assistant/conversation/direction"
+	"github.com/nwverse/persona/server/internal/assistant/conversation/direction/directiontest"
 	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
 	"github.com/nwverse/persona/server/internal/assistant/todolist"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -703,7 +705,8 @@ func TestDirectionTreeToldWhenADirectionIsRenamed(t *testing.T) {
 	}
 	clock := newFakeClock()
 	e := &todoEventEnv{todoEnv: te, clock: clock}
-	e.s.directions.after, e.s.dtree.after = clock.After, clock.After
+	directionsOn(e.s, time.Now, directiontest.After(clock.After))
+	e.s.dtree.after = clock.After
 	setSettings(t, e.s, func(v *Settings) { v.Main = treeMain })
 	e.title("conv_lead_a", "1110 | 功能 | Android parity")
 	e.leaders("conv_lead_a")
@@ -712,7 +715,7 @@ func TestDirectionTreeToldWhenADirectionIsRenamed(t *testing.T) {
 	e.s.directionTreeSync(ctx)
 	first := e.directionsEvents()
 
-	if err := e.s.setDirectionName(ctx, "conv_lead_a", "基建", directionByUser); err != nil {
+	if err := e.s.setDirectionName(ctx, "conv_lead_a", "基建", directionowner.ByUser); err != nil {
 		t.Fatal(err)
 	}
 	clock.advance(directionsSettle + directionTreeSettle)
@@ -1344,12 +1347,6 @@ func assertPendingTimerStops(t *testing.T, mu *sync.Mutex, timer **time.Timer, a
 	if *timer != nil || *armed {
 		t.Fatalf("after stop: timer=%v armed=%v, want nil/false", *timer != nil, *armed)
 	}
-}
-
-func TestDirectionsStopStopsPendingTimer(t *testing.T) {
-	e := directionEnv(t, &memStore{})
-	e.s.directions.after = nil
-	assertPendingTimerStops(t, &e.s.directions.mu, &e.s.directions.timer, &e.s.directions.armed, e.s.directionsSoon, e.s.directionsStop)
 }
 
 func TestDirectionTreeStopStopsPendingTimer(t *testing.T) {

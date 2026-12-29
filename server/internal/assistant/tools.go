@@ -2470,7 +2470,7 @@ func (s *Service) noticePrivate(ctx context.Context, slug, lead string) bool {
 		return s.privateSupervisor(ctx, slug)
 	}
 	machine, id := s.directionMachineNow(ctx, lead), lead
-	if d := s.directionOf(lead); d != nil && d.Outside != nil { // no conversation: its outside session's, main with none
+	if d := s.directions().Of(lead); d != nil && d.Outside != nil { // no conversation: its outside session's, main with none
 		if machine, id = d.Outside.MachineID, d.Outside.SessionID; id == "" {
 			return false
 		}

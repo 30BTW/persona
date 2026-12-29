@@ -132,7 +132,7 @@ func (s *Service) Context(ctx context.Context, p ContextParams) ContextResult {
 		dirIDs := s.activeConversationLineIDs(ctx, cfg, cfg.Leaders, hidden, convpins.SnapshotActiveConversationCap)
 		names := s.leaderNames(ctx, dirIDs)
 		convpins.AnnotateSnapshotNames(dirIDs, names, func(id string) (*assistantwire.LeaderProgressSnapshot, bool) {
-			if d := s.directionOf(id); d != nil {
+			if d := s.directions().Of(id); d != nil {
 				return d.Progress, d.ConversationOnly
 			}
 			return nil, false
@@ -149,7 +149,7 @@ func (s *Service) Context(ctx context.Context, p ContextParams) ContextResult {
 	if (c.Main || c.Leader) && !background && !cleanRound {
 		c.Snapshot = appendSnapshotSection(c.Snapshot, s.rulebooks().Correction(ctx, p.MachineID, p.SessionID, time.Now()))
 	}
-	_, hasDirection, directionsLoaded := s.directionSnapshot(ctx, p.SessionID)
+	_, hasDirection, directionsLoaded := s.directions().Snapshot(ctx, p.SessionID)
 	livesnapshot.ApplyLiveOverrides(&c, background, cleanRound, toneOwner, toneOwnerCleared, directionsLoaded, hasDirection, s.hasActiveConversationNotes(ctx, p.SessionID), s.directionPrompt(ctx, p.SessionID))
 	s.notePromptProfile(p.SessionID, c)
 	text := prompts.RenderAssistantContext(c)
