@@ -40,6 +40,19 @@ For a short ranking, `usage_top` accepts the same filter.
 - If the command lacks this option or rejects the filter, explain the limitation.
   Never substitute an overall ranking. For changes, use the separate guidance below.
 
+## Rankings by requests or token type
+
+For “Which models handled the most requests today?”, use `usage_top` with
+`{"range":"today","dim":"model","metric":"req","n":3}`. Keep the requested range,
+group and filters. Choose `req` for requests, `in` or `out` for input or output tokens,
+and `cache_read` or `cache_write` for cached tokens. Total tokens are the default.
+
+Report the requested count and unit. Check that the reply echoes an explicit metric.
+Never re-sort a short token ranking to answer a different question. For all ties
+or an older command without metric support, use the complete `usage_summary`
+breakdown for that same scope and compare the requested field. A zero count across
+all groups gives no positive leader. Never infer a charge from request volume.
+
 ## Changes over complete days
 
 For “What drove the increase over the last seven complete days?”, use `usage_changes` with

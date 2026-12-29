@@ -62,6 +62,13 @@ A filtered reply echoes the filter and counts distinct matching dates in `record
 Check the installed command supports the filter before relying on a scoped answer.
 The separate `usage_changes` tool still takes its exact names at the top level.
 
+For “Which model handled the most requests today?”, use `usage_top` with
+`{"range":"today","dim":"model","metric":"req","n":1}`. Choose `in`, `out`,
+`cache_read` or `cache_write` for one token component. The tool ranks the entire
+filtered breakdown by that count before limiting the list. Ties sort by name.
+An explicit `metric` is echoed in the reply. Omit it for the original total-token
+ranking and response. The change report ranks differences between periods instead.
+
 For “Which model used the most tokens last month?”, use
 `usage_summary` with `{"range":"last_month","group_by":"model"}`. For the top three computers
 last month, use `usage_top` with `{"range":"last_month","dim":"machine","n":3}`.

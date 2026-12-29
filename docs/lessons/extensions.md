@@ -422,6 +422,10 @@
   filter for the preceding period. An explicit empty launcher selects
   terminal sessions, while an absent one includes every launcher.
 
+- A model can lead in requests yet fall outside a short list by tokens
+  (#48706). Sort the complete matching breakdown before limiting the list.
+  Use equal request counts with different token totals to test the name tie-break.
+
 - Rank changes over the union of model names in both periods (#45095). A model missing
   from the recent records can explain the largest decline. Keep both signs even when they cancel.
   Count distinct dates after applying filters so unrelated computers cannot fill gaps.

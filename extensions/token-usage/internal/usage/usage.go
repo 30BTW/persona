@@ -158,10 +158,22 @@ func ranked(m map[string]*Tokens) []Share {
 	for name, t := range m {
 		out = append(out, Share{Name: name, Tokens: *t})
 	}
-	slices.SortFunc(out, func(a, b Share) int {
-		return cmp.Or(cmp.Compare(b.Total(), a.Total()), cmp.Compare(a.Name, b.Name))
-	})
+	RankShares(out, "tokens")
 	return out
+}
+
+// RankShares orders a complete breakdown by a validated metric, then by name.
+// Group totals use the same measures as comparisons, without taking a delta.
+func RankShares(shares []Share, metric string) {
+	value := func(s Share) int64 {
+		if metric == "tokens" {
+			return s.Total()
+		}
+		return counts(s.Tokens).metric(metric)
+	}
+	slices.SortFunc(shares, func(a, b Share) int {
+		return cmp.Or(cmp.Compare(value(b), value(a)), cmp.Compare(a.Name, b.Name))
+	})
 }
 
 // dateOf is the calendar day of t in loc, at midnight UTC so day arithmetic needs no zone.

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/nwverse/persona-extensions/extensions/token-usage/internal/budget"
@@ -160,6 +161,7 @@ func (s *server) top(args json.RawMessage) (any, error) {
 		Range  string             `json:"range"`
 		Filter map[string]*string `json:"filter"`
 		Dim    string             `json:"dim"`
+		Metric *string            `json:"metric"`
 		N      int                `json:"n"`
 	}
 	p.N = 8
@@ -168,6 +170,9 @@ func (s *server) top(args json.RawMessage) (any, error) {
 	}
 	if p.N < 1 || p.N > 50 {
 		return nil, fmt.Errorf("n must be between 1 and 50")
+	}
+	if p.Metric != nil && !slices.Contains(usage.ChangeMetrics(), *p.Metric) {
+		return nil, fmt.Errorf("unknown usage ranking metric")
 	}
 	if p.Dim != "model" && p.Dim != "machine" && p.Dim != "launcher" {
 		return nil, fmt.Errorf("dim must be model, machine or launcher")
@@ -185,10 +190,16 @@ func (s *server) top(args json.RawMessage) (any, error) {
 	case "launcher":
 		shares = r.Launchers
 	}
+	out := s.period(p.Range, r, p.Filter)
+	if p.Metric != nil {
+		out["metric"] = *p.Metric
+		if *p.Metric != "tokens" {
+			usage.RankShares(shares, *p.Metric)
+		}
+	}
 	if len(shares) > p.N {
 		shares = shares[:p.N]
 	}
-	out := s.period(p.Range, r, p.Filter)
 	out["dim"] = p.Dim
 	out["top"] = rankedUsage(p.Range, shares)
 	return out, nil
