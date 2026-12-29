@@ -187,6 +187,7 @@ export class AssistantTodoController {
       this.receiptRecoveryState(item) === 'failed' && Object.keys(todo).length > 0 &&
       Wire.text(todo, 'manager', this.model.owner) === this.model.owner && Wire.text(todo, 'origin') === this.model.conversationId &&
       !!Wire.text(todo, 'plan_id') && !!Wire.text(todo, 'done_at') && !!Wire.text(todo, 'start_error') &&
+      !this.recoveryRowTerminal(todo) &&
       (allowBusy || !hasId(this.model.busyKeys, 'todo:' + todoId)) && (allowBusy || !this.host.blocked(path));
   }
 
@@ -325,6 +326,7 @@ export class AssistantTodoController {
       const key = this.recoveryDetailKey(todoId);
       const row = this.recoveryRow(todoId);
       if (!row) continue;
+      if (this.recoveryRowTerminal(row)) continue;
       const rowUpdatedAt = Wire.text(row, 'updated_at');
       const cached = this.recoveryDetails.get(key);
       if (cached) {
@@ -358,6 +360,7 @@ export class AssistantTodoController {
     const key = this.recoveryDetailKey(todoId);
     const row = this.recoveryRow(todoId);
     if (!row) return true;
+    if (this.recoveryRowTerminal(row)) return true;
     const rowUpdatedAt = Wire.text(row, 'updated_at');
     const cached = this.recoveryDetails.get(key);
     if (cached) {
@@ -464,6 +467,12 @@ export class AssistantTodoController {
     return directory;
   }
 
+  // Match RolePipelineWorkflow.rolePipelineVisibleInDock: cancelled clock/phase or a superseded start.
+  private recoveryRowTerminal(row: Record<string, Object>): boolean {
+    if (Wire.text(row, 'cancelled_at').trim() !== '' || Wire.text(row, 'phase').trim() === 'cancelled') return true;
+    return Wire.bool(row, 'failed_start_superseded');
+  }
+
   private recoveryDetailRequired(row: Record<string, Object>, state: string): boolean {
     if (!Wire.text(row, 'plan_id')) return true;
     if (state === 'interrupted' && Wire.rows(row, 'agents').length === 0) return true;
@@ -476,8 +485,9 @@ export class AssistantTodoController {
     for (const key of Object.keys(base)) {
       if (key !== '__proto__') out[key] = base[key];
     }
-    // Only these sparse-summary gaps are filled; lifecycle fields stay list-owned.
-    for (const key of ['plan_id', 'start_error', 'agents']) {
+    // Only these sparse-summary gaps are filled; lifecycle fields stay list-owned. Terminal markers
+    // are included so a detail-only cancellation/supersession still disables retry before click.
+    for (const key of ['plan_id', 'start_error', 'agents', 'cancelled_at', 'phase', 'failed_start_superseded']) {
       const value = detail[key];
       if (value === undefined || value === null || value === '') continue;
       const current = out[key];

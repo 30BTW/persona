@@ -914,6 +914,109 @@ test('a 503 recovery detail at click time rejects retry without a POST', async (
     call.method === 'POST' && call.path.includes('/retry')).length, 0);
 });
 
+const terminalRetryCases = [
+  {name: 'cancelled_at', marker: {cancelled_at: '2026-12-12T09:05:00Z'}},
+  {name: 'phase cancelled', marker: {phase: 'cancelled'}},
+  {name: 'failed_start_superseded', marker: {failed_start_superseded: true}}
+];
+
+for (const scenario of terminalRetryCases) {
+  test('a ' + scenario.name + ' task cannot be retried and skips recovery detail reads', async () => {
+    const readyId = 'terminal-ready-' + scenario.name.replace(/\W+/g, '-');
+    const sparseId = 'terminal-sparse-' + scenario.name.replace(/\W+/g, '-');
+    const readyReceipt = receipt('receipt-ready-' + readyId, readyId, 'failed');
+    const sparseReceipt = receipt('receipt-sparse-' + sparseId, sparseId, 'failed');
+    const readyRow = {
+      id: readyId, manager: managerId, origin: conversationId, phase: 'failed',
+      updated_at: '2026-12-12T09:00:00Z', done_at: '2026-12-12T09:00:00Z',
+      plan_id: 'plan-' + readyId, start_error: 'Launcher unavailable', agents: [],
+      ...scenario.marker
+    };
+    const sparseRow = {
+      id: sparseId, manager: managerId, origin: conversationId, phase: 'failed',
+      updated_at: '2026-12-12T09:00:00Z', done_at: '2026-12-12T09:00:00Z',
+      ...scenario.marker
+    };
+    const {feed, repository} = await opened(async (call) => {
+      const path = call.path.split('?')[0];
+      if (call.path.includes('/feed')) return feedPage([readyReceipt, sparseReceipt]);
+      if (path === '/api/v1/tasks' && call.method === 'GET') return {tasks: [readyRow, sparseRow]};
+      if (path === RECOVERY_DETAIL_PATH(readyId) || path === RECOVERY_DETAIL_PATH(sparseId)) {
+        throw new Error('terminal tasks must not read recovery details');
+      }
+      return {};
+    }, {features: ['tasks_contracts_v1']});
+
+    await new Promise(resolve => setTimeout(resolve, 30));
+    assert.equal(feed.canRetryReceipt(readyReceipt.id, readyId), false, scenario.name + ' disables retry');
+    assert.equal(await feed.retryReceipt(readyReceipt.id, readyId, 'retry'), false);
+    assert.equal(await feed.todoController.ensureClickedRecoveryDetail(sparseId), true);
+    assert.equal(detailCalls(repository).length, 0, scenario.name + ' issues no detail read');
+    assert.equal(repository.calls.filter(call =>
+      call.method === 'POST' && call.path.includes('/retry')).length, 0);
+  });
+}
+
+for (const scenario of [
+  {name: 'failed_start_superseded false', extra: {failed_start_superseded: false}},
+  {name: 'failed_start_superseded absent', extra: {}}
+]) {
+  test(scenario.name + ' keeps retry enabled and posts once', async () => {
+    const taskId = 'retry-enabled-' + scenario.name.replace(/\W+/g, '-');
+    const failedReceipt = receipt('receipt-' + taskId, taskId, 'failed');
+    const row = {
+      id: taskId, manager: managerId, origin: conversationId, phase: 'failed',
+      updated_at: '2026-12-12T09:00:00Z', done_at: '2026-12-12T09:00:00Z',
+      plan_id: 'plan-' + taskId, start_error: 'Launcher unavailable', agents: [],
+      ...scenario.extra
+    };
+    const {feed, repository} = await opened(async (call) => {
+      const path = call.path.split('?')[0];
+      if (call.path.includes('/feed')) return feedPage([failedReceipt]);
+      if (path === '/api/v1/tasks' && call.method === 'GET') return {tasks: [row]};
+      if (path === '/api/v1/tasks/' + taskId + '/retry' && call.method === 'POST') {
+        return {todo: {id: taskId, origin: conversationId, manager: managerId}};
+      }
+      return {};
+    }, {features: ['tasks_contracts_v1']});
+
+    assert.equal(feed.canRetryReceipt(failedReceipt.id, taskId), true, scenario.name);
+    assert.equal(await feed.retryReceipt(failedReceipt.id, taskId, 'retry'), true);
+    assert.equal(repository.calls.filter(call =>
+      call.method === 'POST' && call.path.includes('/retry')).length, 1);
+  });
+}
+
+test('a terminal marker only present in the detail disables retry before click', async () => {
+  const taskId = 'task-detail-terminal';
+  const failedReceipt = receipt('receipt-detail-terminal', taskId, 'failed');
+  const listRow = {
+    id: taskId, manager: managerId, origin: conversationId, phase: 'failed',
+    updated_at: '2026-12-12T09:00:00Z', done_at: '2026-12-12T09:00:00Z'
+  };
+  const {feed, repository} = await opened(async (call) => {
+    const path = call.path.split('?')[0];
+    if (call.path.includes('/feed')) return feedPage([failedReceipt]);
+    if (path === '/api/v1/tasks' && call.method === 'GET') return {tasks: [listRow]};
+    if (path === RECOVERY_DETAIL_PATH(taskId) && call.method === 'GET') {
+      return {task: {
+        id: taskId, manager: managerId, origin: conversationId,
+        plan_id: 'plan-detail-terminal', start_error: 'Launcher unavailable', agents: [],
+        cancelled_at: '2026-12-12T09:05:00Z'
+      }};
+    }
+    return {};
+  }, {features: ['tasks_contracts_v1']});
+
+  await waitFor(() => detailCalls(repository).length === 1);
+  const row = feed.todos.find(item => item.id === taskId);
+  assert.equal(row.cancelled_at, '2026-12-12T09:05:00Z');
+  assert.equal(feed.canRetryReceipt(failedReceipt.id, taskId), false);
+  assert.equal(await feed.retryReceipt(failedReceipt.id, taskId, 'retry'), false);
+  assert.equal(repository.calls.filter(call =>
+    call.method === 'POST' && call.path.includes('/retry')).length, 0);
+});
+
 test('no failed/interrupted receipt means no recovery detail fetch', async () => {
   const receiptDone = receipt('receipt-done', 'task-done', 'completed');
   const {feed, repository} = await opened(async (call) => {
