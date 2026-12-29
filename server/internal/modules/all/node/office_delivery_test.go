@@ -12,11 +12,13 @@ import (
 	"github.com/nwverse/persona/server/internal/nodecmd/commandport"
 )
 
-// Exercise the skills as the assembled node writes them. The package may replace the script even on
-// a node without the CLI. Losing the grant there must leave neither a stale program nor a broken script.
-func TestOfficeSkillFollowsCommandAndGrant(t *testing.T) {
+// Exercise the skills as the assembled node writes them. Without a built-in office command or skill, persona-office
+// appears only when the official office package is granted, and revoking or removing it leaves no stale copy or rule.
+func TestOfficeSkillFollowsGrant(t *testing.T) {
 	const name = "persona-office"
-	_, built := commandport.LookupCommand("office")
+	if _, built := commandport.LookupCommand("office"); built {
+		t.Fatal("built-in office command must not be registered")
+	}
 	plugins, user, assistant, agents := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
 	t.Setenv("PERSONA_PLUGIN_SKILLS_DIR", plugins)
 	program := assistantskills.ProgramFile("office", runtime.GOOS)
@@ -36,7 +38,6 @@ func TestOfficeSkillFollowsCommandAndGrant(t *testing.T) {
 			t.Fatal(need, skipped, err)
 		}
 		granted := len(skills) != 0 && skills[0].Granted
-		script := built && !granted
 		var sources, want []string
 		for _, s := range assistantskills.List(user, assistantskills.Selection{}) {
 			if s.Name == name {
@@ -45,8 +46,6 @@ func TestOfficeSkillFollowsCommandAndGrant(t *testing.T) {
 		}
 		if granted {
 			want = []string{"plugin"}
-		} else if built {
-			want = []string{"builtin"}
 		}
 		if !slices.Equal(sources, want) {
 			t.Errorf("%s: providers %v, want %v", step, sources, want)
@@ -56,13 +55,13 @@ func TestOfficeSkillFollowsCommandAndGrant(t *testing.T) {
 			assistant:                        assistantskills.NoAskAssistantPrograms(assistant),
 			filepath.Join(version, "skills"): assistantskills.NoAskPluginPrograms(version),
 		} {
-			for rel, present := range map[string]bool{"SKILL.md": granted || script, "scripts/office.sh": script, program: granted} {
+			for rel, present := range map[string]bool{"SKILL.md": granted, "scripts/office.sh": false, program: granted} {
 				at := filepath.Join(root, name, rel)
 				if _, err := os.Lstat(at); present && err != nil || !present && !os.IsNotExist(err) {
 					t.Errorf("%s: %s present=%t, stat: %v", step, at, present, err)
 				}
 			}
-			if slices.Contains(assistantskills.NoAskScripts(root), filepath.Join(root, name, "scripts/office.sh")) != script ||
+			if len(assistantskills.NoAskScripts(root)) != 0 ||
 				slices.Contains(allowed, filepath.Join(root, name, program)) != granted {
 				t.Errorf("%s: unexpected Office permissions in %s", step, root)
 			}

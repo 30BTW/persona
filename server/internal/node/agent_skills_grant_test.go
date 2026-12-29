@@ -34,14 +34,14 @@ func grantedOfficeSkill() map[string]any {
 }
 
 // An Agent Persona starts with a plugin version that holds the office extension's granted persona-office is allowed
-// exactly that skill's program without asking, at the path the node wrote it to, and no longer the built-in's office.sh,
-// which that version does not carry: the same for the version a start reads once and names in --plugin-dir.
+// exactly that skill's program without asking, at the path the node wrote it to: the same for the version a start
+// reads once and names in --plugin-dir. Before the grant, the default plugin carries no office skill or rule.
 func TestAgentAllowsTheGrantedOfficeProgram(t *testing.T) {
 	n := agentSkillsNode(t)
 	before := n.pluginDir()
-	script := filepath.Join(before, "skills", "persona-office", "scripts", "office.sh")
-	if got := strings.Split(n.agentAllowedTools(true), ","); !slices.Contains(got, noAskRule(script)) {
-		t.Fatalf("the built-ins' plugin without the office.sh rule: %q", got)
+	baseTools := compat.MCPAllowedToolNames(assistantwire.AgentOwnTools)
+	if got := strings.Split(n.agentAllowedTools(true), ","); !slices.Equal(got, baseTools) {
+		t.Fatalf("default plugin without granted office should only allow AgentOwnTools: %q", got)
 	}
 
 	need, err := applyAgentSkillsRequest(t, n, map[string]any{"skills": []any{grantedOfficeSkill()}})
@@ -59,27 +59,27 @@ func TestAgentAllowsTheGrantedOfficeProgram(t *testing.T) {
 	if !filepath.IsAbs(program) {
 		t.Fatalf("the program's path %s is not absolute", program)
 	}
-	want := append(compat.MCPAllowedToolNames(assistantwire.AgentOwnTools), "Bash("+program+" *)")
+	want := append(slices.Clone(baseTools), "Bash("+program+" *)")
 	for _, got := range []string{n.agentAllowedTools(true), n.agentAllowedToolsWith(plugin)} {
 		if tools := strings.Split(got, ","); !slices.Equal(tools, want) {
 			t.Fatalf("allowed %q\nwant %q", tools, want)
 		}
 		if strings.Contains(got, "office.sh") {
-			t.Fatalf("the built-in's office.sh rule beside the granted skill: %s", got)
+			t.Fatalf("legacy office.sh rule beside the granted skill: %s", got)
 		}
 	}
 	if _, err := os.Lstat(filepath.Join(plugin, "skills", "persona-office", "scripts", "office.sh")); !os.IsNotExist(err) {
-		t.Fatalf("the granted version carries the built-in's office.sh: %v", err)
+		t.Fatalf("the granted version carries legacy office.sh: %v", err)
 	}
-	// The version before keeps its own rule for the sessions that loaded it.
-	if got := strings.Split(n.agentAllowedToolsWith(before), ","); !slices.Contains(got, noAskRule(script)) || slices.Contains(got, "Bash("+program+" *)") {
-		t.Fatalf("the built-ins' version: %q", got)
+	// The version before keeps its own rules (no office program) for sessions that loaded it.
+	if got := strings.Split(n.agentAllowedToolsWith(before), ","); !slices.Equal(got, baseTools) {
+		t.Fatalf("the prior version: %q", got)
 	}
 }
 
-// The same persona-office without the grant (or another extension's) never takes the built-in's place for the Agents:
-// the plugin keeps the built-in office and its office.sh rule, and no program of the skill runs without asking.
-func TestAgentKeepsTheOfficeScriptWithoutTheGrant(t *testing.T) {
+// The same persona-office without the grant (or another extension's) never enters the Agents' plugin, and no program
+// of the skill runs without asking.
+func TestAgentRejectsUngrantedOfficeSkill(t *testing.T) {
 	for name, change := range map[string]func(map[string]any){
 		"not granted":       func(s map[string]any) { delete(s, "granted") },
 		"another extension": func(s map[string]any) { s["plugin"] = "ext.office" },
@@ -95,8 +95,7 @@ func TestAgentKeepsTheOfficeScriptWithoutTheGrant(t *testing.T) {
 			if got := n.pluginDir(); got != before {
 				t.Fatalf("an ungranted persona-office moved the plugin to %s", got)
 			}
-			script := filepath.Join(before, "skills", "persona-office", "scripts", "office.sh")
-			want := append(compat.MCPAllowedToolNames(assistantwire.AgentOwnTools), noAskRule(script))
+			want := compat.MCPAllowedToolNames(assistantwire.AgentOwnTools)
 			if got := strings.Split(n.agentAllowedTools(true), ","); !slices.Equal(got, want) {
 				t.Fatalf("allowed %q\nwant %q", got, want)
 			}
@@ -105,15 +104,14 @@ func TestAgentKeepsTheOfficeScriptWithoutTheGrant(t *testing.T) {
 }
 
 // The assistant whose skills hold the copy of the office extension's granted persona-office (the plugin skills'
-// record grants it, Sync copied it in over the built-in, a user's persona-office notwithstanding) is allowed that
-// copy's program at its exact path, and not the built-in's office.sh. A copy changed on disk loses the rule; once the
-// manager no longer grants it, the next Sync puts the built-in back with its office.sh rule.
+// record grants it, Sync copied it in despite a user's persona-office) is allowed that copy's program at its exact
+// path. A copy changed on disk loses the rule; once the manager no longer grants it, the next Sync removes the
+// granted copy and leaves no persona-office skill or no-ask rule.
 func TestAssistantAllowsTheGrantedOfficeProgram(t *testing.T) {
 	plugins := t.TempDir()
 	t.Setenv("PERSONA_PLUGIN_SKILLS_DIR", plugins)
 	n, home := testNode(t)
 	skills := filepath.Join(identity.AssistantDir(home), ".claude", "skills")
-	script := filepath.Join(skills, "persona-office", "scripts", "office.sh")
 	program := filepath.Join(skills, "persona-office", filepath.FromSlash(grantedOfficeProgram))
 	user := t.TempDir()
 	writeFile(t, filepath.Join(user, "persona-office", "SKILL.md"), "---\nname: persona-office\ndescription: mine\n---\n")
@@ -144,7 +142,7 @@ func TestAssistantAllowsTheGrantedOfficeProgram(t *testing.T) {
 		t.Fatalf("a changed copy keeps the rule: %s", got)
 	}
 
-	// Revoked: the manager sends it without the grant; the next Sync restores the built-in and its rule.
+	// Revoked: the manager sends it without the grant; the next Sync removes the granted copy and issues no rule.
 	office.Granted = false
 	if _, err := assistantskills.ApplyPlugins(plugins, []assistantskills.PluginSkill{office}); err != nil {
 		t.Fatal(err)
@@ -152,11 +150,11 @@ func TestAssistantAllowsTheGrantedOfficeProgram(t *testing.T) {
 	if err := assistantskills.Sync(skills, user, assistantskills.Selection{}, t.Logf); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := n.assistantTools(), assistantAllowedTools+",Bash(sh "+script+" *)"; got != want {
-		t.Fatalf("after the revoke: %s\nwant %s", got, want)
+	if got := n.assistantTools(); got != assistantAllowedTools {
+		t.Fatalf("after the revoke: %s\nwant %s", got, assistantAllowedTools)
 	}
-	if _, err := os.Lstat(program); !os.IsNotExist(err) {
-		t.Fatalf("the granted program stayed after the revoke: %v", err)
+	if _, err := os.Lstat(filepath.Join(skills, "persona-office")); !os.IsNotExist(err) {
+		t.Fatalf("persona-office stayed after the revoke: %v", err)
 	}
 }
 

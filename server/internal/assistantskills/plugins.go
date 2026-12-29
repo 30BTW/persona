@@ -505,8 +505,9 @@ func installPlugins(dir, plugins string, mine []string) error {
 	for _, n := range pluginNames(plugins) {
 		key := foldPathKey(n)
 		granted := grantedPlugin(plugins, n)
-		// The granted extension's skill takes a built-in's place, whatever the user has of the name (skillgrants.go).
-		if !granted && (containsFolded(mine, n) || (!yieldsToExtension(n) && containsFolded(builtins, n))) {
+		// The granted extension's skill claims its reserved name, whatever the user has of the name (skillgrants.go).
+		// An ungranted extension skill may never claim a reserved name or a non-yielding built-in name.
+		if !granted && (reserved(n) || containsFolded(mine, n) || (!yieldsToExtension(n) && containsFolded(builtins, n))) {
 			continue
 		}
 		if wantKeys[key] {
@@ -539,8 +540,8 @@ func installPlugins(dir, plugins string, mine []string) error {
 			continue
 		}
 		key := foldPathKey(n)
-		// With no local command, installBuiltins cannot overwrite a revoked grant. Remove its stamped copy here.
-		restored := !builtinRules[n].missingCommand && !yieldsToExtension(n) && containsFolded(builtins, n)
+		// Built-in skills that do not yield are restored by installBuiltins; remove any other revoked plugin copy here.
+		restored := !yieldsToExtension(n) && containsFolded(builtins, n)
 		if wantNames[n] || key == viewsGuideKey || restored {
 			continue
 		}

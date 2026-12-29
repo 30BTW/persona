@@ -140,15 +140,23 @@ func TestPinnedSharedSkillExtensionSources(t *testing.T) {
 func TestPinnedSharedSkillBuiltinSources(t *testing.T) {
 	t.Setenv("PERSONA_SKILLS_DIR", t.TempDir())
 	t.Setenv("PERSONA_PLUGIN_SKILLS_DIR", t.TempDir())
-	for _, tc := range []struct{ name, description string }{
-		{viewsGuideName, "Use before constructing persona-view"},
-		{officeSkillName, "Create Word"},
+	for _, tc := range []struct {
+		name, description string
+		selection         Selection
+	}{
+		{viewsGuideName, "Use before constructing persona-view", Selection{}},
+		{workGuideName, "Use for complex delegation, reviews, repository bindings", Selection{WorkGuide: true}},
 	} {
-		section, report := PinnedSection(assistantwire.PinnedSkillSelection{Names: []string{tc.name}, Language: "en"}, Selection{})
+		section, report := PinnedSection(assistantwire.PinnedSkillSelection{Names: []string{tc.name}, Language: "en"}, tc.selection)
 		if report == nil || report.Bytes != len(section) || !strings.Contains(section, tc.description) ||
 			len(report.Items) != 1 || report.Items[0].Status != assistantwire.PinnedSkillIncluded || report.Items[0].Bytes == 0 {
 			t.Fatalf("built-in %s was not read: %+v\n%s", tc.name, report, section)
 		}
+	}
+	// persona-office is no longer built in; without the official office extension it is unavailable.
+	section, report := PinnedSection(assistantwire.PinnedSkillSelection{Names: []string{officeSkillName}, Language: "en"}, Selection{})
+	if report == nil || report.Bytes != 0 || section != "" || len(report.Items) != 1 || report.Items[0].Status != assistantwire.PinnedSkillUnavailable {
+		t.Fatalf("absent persona-office should be unavailable: %+v\n%s", report, section)
 	}
 }
 
@@ -160,7 +168,7 @@ func TestPinnedSharedSkillFollowsSelection(t *testing.T) {
 	t.Setenv("PERSONA_SKILLS_DIR", user)
 	t.Setenv("PERSONA_PLUGIN_SKILLS_DIR", plugins)
 	old := Requires
-	Requires = map[string]string{officeSkillName: "example"}
+	Requires = map[string]string{viewsGuideName: "example"}
 	t.Cleanup(func() { Requires = old })
 	names := []string{settingsSkillName, workGuideName, MachineOpsSkillName, officeSkillName, viewsGuideName}
 	statuses := func(selection Selection) (string, map[string]assistantwire.PinnedSkillStatus) {
@@ -184,10 +192,11 @@ func TestPinnedSharedSkillFollowsSelection(t *testing.T) {
 	}
 	const settingsDescription = "Use when asked to find, read, change, copy, or reset any Persona setting."
 	const workDescription = "Use for complex delegation, reviews, repository bindings"
+	const viewsDescription = "Use before constructing persona-view"
 	section, got := statuses(Selection{})
 	if got[settingsSkillName] != assistantwire.PinnedSkillUnavailable || got[workGuideName] != assistantwire.PinnedSkillUnavailable ||
 		got[MachineOpsSkillName] != assistantwire.PinnedSkillUnavailable || got[officeSkillName] != assistantwire.PinnedSkillUnavailable ||
-		got[viewsGuideName] != assistantwire.PinnedSkillIncluded || strings.Contains(section, settingsDescription) {
+		got[viewsGuideName] != assistantwire.PinnedSkillUnavailable || strings.Contains(section, settingsDescription) {
 		t.Fatalf("zero Selection: %v", got)
 	}
 	section, got = statuses(Selection{SettingsSkill: true})
@@ -201,8 +210,9 @@ func TestPinnedSharedSkillFollowsSelection(t *testing.T) {
 		t.Fatalf("WorkGuide: %v\n%s", got, section)
 	}
 	section, got = statuses(Selection{Connectors: []string{"example"}, MachineOps: true})
-	if got[officeSkillName] != assistantwire.PinnedSkillIncluded || !strings.Contains(section, "Create Word") ||
-		got[MachineOpsSkillName] != assistantwire.PinnedSkillIncluded || got[workGuideName] != assistantwire.PinnedSkillUnavailable {
+	if got[viewsGuideName] != assistantwire.PinnedSkillIncluded || !strings.Contains(section, viewsDescription) ||
+		got[MachineOpsSkillName] != assistantwire.PinnedSkillIncluded || got[workGuideName] != assistantwire.PinnedSkillUnavailable ||
+		got[officeSkillName] != assistantwire.PinnedSkillUnavailable {
 		t.Fatalf("connector and machine ops: %v\n%s", got, section)
 	}
 	// An extension's persona-work takes the built-in's place (yieldsToExtension), as in List.

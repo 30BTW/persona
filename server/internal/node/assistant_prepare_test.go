@@ -116,7 +116,7 @@ func TestAssistantPrepareScopesSkillConsumers(t *testing.T) {
 	t.Setenv("PERSONA_SKILLS_DIR", t.TempDir())
 	t.Setenv("PERSONA_PLUGIN_SKILLS_DIR", t.TempDir())
 	old := assistantskills.Requires
-	assistantskills.Requires = map[string]string{"persona-office": "example"}
+	assistantskills.Requires = map[string]string{"persona-views": "example"}
 	t.Cleanup(func() { assistantskills.Requires = old })
 	n, _ := testNode(t)
 	n.dir, n.bin, n.logger = t.TempDir(), "/opt/example/personad", log.New(io.Discard, "", 0)
@@ -125,7 +125,7 @@ func TestAssistantPrepareScopesSkillConsumers(t *testing.T) {
 	for _, cwd := range []string{first, second} {
 		checkSkill := func(root string) {
 			t.Helper()
-			_, err := os.Stat(filepath.Join(cwd, root, "skills", "persona-office", "SKILL.md"))
+			_, err := os.Stat(filepath.Join(cwd, root, "skills", "persona-views", "SKILL.md"))
 			if cwd == first && err != nil || cwd == second && !os.IsNotExist(err) {
 				t.Fatalf("skill presence for %s/%s: %v", cwd, root, err)
 			}
@@ -146,8 +146,8 @@ func TestAssistantPrepareScopesSkillConsumers(t *testing.T) {
 			t.Fatal(err)
 		}
 		skills := out.(map[string]any)["skills"].([]assistantskills.Skill)
-		hasOffice := slices.ContainsFunc(skills, func(s assistantskills.Skill) bool { return s.Name == "persona-office" })
-		if hasOffice != (cwd == "" || cwd == first) {
+		hasSkill := slices.ContainsFunc(skills, func(s assistantskills.Skill) bool { return s.Name == "persona-views" })
+		if hasSkill != (cwd == "" || cwd == first) {
 			t.Fatalf("skills.list for %q: %v", cwd, skills)
 		}
 	}
@@ -221,7 +221,7 @@ func TestSkillsListPreparedDirectoryFallback(t *testing.T) {
 	t.Setenv("PERSONA_SKILLS_DIR", t.TempDir())
 	t.Setenv("PERSONA_PLUGIN_SKILLS_DIR", t.TempDir())
 	old := assistantskills.Requires
-	assistantskills.Requires = map[string]string{"persona-office": "example"}
+	assistantskills.Requires = map[string]string{"persona-views": "example"}
 	t.Cleanup(func() { assistantskills.Requires = old })
 	const defaultDir = ".persona/assistant"
 	const otherDir = ".persona/managers/other/assistant"
@@ -263,8 +263,8 @@ func TestSkillsListPreparedDirectoryFallback(t *testing.T) {
 				t.Fatal(err)
 			}
 			skills := out.(map[string]any)["skills"].([]assistantskills.Skill)
-			hasOffice := slices.ContainsFunc(skills, func(s assistantskills.Skill) bool { return s.Name == "persona-office" })
-			if hasOffice != tc.want {
+			hasViews := slices.ContainsFunc(skills, func(s assistantskills.Skill) bool { return s.Name == "persona-views" })
+			if hasViews != tc.want {
 				t.Fatalf("skills.list: %v, want connector skill present: %v", skills, tc.want)
 			}
 		})

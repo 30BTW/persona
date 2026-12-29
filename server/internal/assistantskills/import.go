@@ -240,6 +240,9 @@ func importConflict(name, cwd string) error {
 }
 
 func importConflictOutsideUser(name, cwd string, allowUserLink bool) error {
+	if reserved(name) {
+		return importErr("skill_conflict")
+	}
 	for _, n := range slices.Concat(builtinNames(), pluginNames(PluginDir())) {
 		if strings.EqualFold(n, name) {
 			return importErr("skill_conflict")

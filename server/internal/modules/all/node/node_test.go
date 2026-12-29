@@ -27,10 +27,10 @@ func TestIMessageFollowsTheBuildTags(t *testing.T) {
 	}
 }
 
-// personad office is a device command exactly when the build tags keep the Office files module.
-func TestOfficeFollowsTheBuildTags(t *testing.T) {
-	if _, got := commandport.LookupCommand("office"); got != slices.Contains(want, "office") {
-		t.Fatalf("personad office provided: %v, want %v for this build's tags", got, !got)
+// personad office is no longer a built-in device command: Office document generation ships via the office extension.
+func TestOfficeCommandIsAbsent(t *testing.T) {
+	if _, got := commandport.LookupCommand("office"); got {
+		t.Fatal("personad office must not be registered as a built-in device command")
 	}
 }
 

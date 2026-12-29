@@ -6,24 +6,33 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/nwverse/persona/server/internal/nodeproto"
 )
 
-// The predicates read one table: only the opt-in guides give way to an extension's skill; persona-office keeps its
-// name and is the only built-in with a no-ask script.
+// The predicates read one table: only the opt-in guides give way to an extension's skill; persona-office is reserved
+// for the official office extension's granted skill and is no longer a built-in skill.
 func TestBuiltinRules(t *testing.T) {
 	for _, name := range builtinNames() {
 		if got, want := yieldsToExtension(name), name == workGuideName || name == MachineOpsSkillName; got != want {
 			t.Errorf("yieldsToExtension(%s) = %v", name, got)
 		}
-		if got, want := reserved(name), name == officeSkillName; got != want {
-			t.Errorf("reserved(%s) = %v", name, got)
+		if reserved(name) {
+			t.Errorf("built-in %s unexpectedly reserved", name)
+		}
+	}
+	if slices.Contains(builtinNames(), officeSkillName) {
+		t.Error("persona-office must not be embedded as a built-in skill")
+	}
+	if len(ForAgents) != 0 {
+		t.Errorf("ForAgents = %v, want empty", ForAgents)
+	}
+	for _, name := range []string{officeSkillName, "Persona-Office", "PERSONA-OFFICE"} {
+		if !reserved(name) {
+			t.Errorf("reserved(%q) = false, want true", name)
 		}
 	}
 	for name, rule := range builtinRules {
-		if !slices.Contains(builtinNames(), name) {
-			t.Errorf("%s has a rule but is not a built-in skill", name)
+		if rule.grant == nil && !slices.Contains(builtinNames(), name) {
+			t.Errorf("%s has a rule without a grant and is not a built-in skill", name)
 		}
 		for _, rel := range rule.noAsk {
 			if _, err := builtin.Open(name + "/" + rel); err != nil {
@@ -37,7 +46,7 @@ func TestBuiltinRules(t *testing.T) {
 }
 
 // A built-in that yields gives way to an extension's skill of exactly its name, the opt-in machine diagnostics guide
-// included; persona-office does not, and an extension's persona-office is never copied in.
+// included; persona-office is host-reserved, so an ungranted extension's persona-office is never copied in or listed.
 func TestYieldsToExtension(t *testing.T) {
 	user, dir, plugins := t.TempDir(), t.TempDir(), t.TempDir()
 	t.Setenv("PERSONA_PLUGIN_SKILLS_DIR", plugins)
@@ -57,9 +66,6 @@ func TestYieldsToExtension(t *testing.T) {
 			t.Errorf("%s: the built-in is wanted beside the extension's", name)
 		}
 	}
-	if !selection.wanted(officeSkillName) {
-		t.Error("persona-office gave way to an extension's skill")
-	}
 	if err := Sync(dir, user, selection, quiet); err != nil {
 		t.Fatal(err)
 	}
@@ -68,13 +74,16 @@ func TestYieldsToExtension(t *testing.T) {
 			t.Errorf("%s: %q %v", name, b, err)
 		}
 	}
-	if !builtinCopyIntact(dir, officeSkillName) || isPluginCopy(filepath.Join(dir, officeSkillName)) {
-		t.Error("an extension's persona-office replaced the built-in")
+	if _, err := os.Lstat(filepath.Join(dir, officeSkillName)); !os.IsNotExist(err) {
+		t.Errorf("an ungranted extension's persona-office was copied in: %v", err)
 	}
 	listed := List(user, selection)
 	for _, s := range listed {
+		if s.Name == officeSkillName {
+			t.Fatalf("ungranted persona-office appeared in List: %+v", listed)
+		}
 		want := "plugin"
-		if s.Name == officeSkillName || s.Name == viewsGuideName {
+		if s.Name == viewsGuideName {
 			want = "builtin"
 		}
 		if s.Source != want {
@@ -83,9 +92,9 @@ func TestYieldsToExtension(t *testing.T) {
 	}
 }
 
-// #16265 C2: a skill named persona-office in the user's space is never linked over the built-in copy, so it cannot
-// inherit the built-in's no-ask rule; a link an older personad made is replaced by the node's copy.
-func TestUserSkillCannotTakeOverTheNoAskScript(t *testing.T) {
+// #16265 C2: a skill named persona-office (any case) in the user's space is never linked into the assistant's skills
+// or listed, and a stale link left by an older personad is removed without mutating the user's own files.
+func TestUserSkillCannotClaimReservedOfficeName(t *testing.T) {
 	t.Setenv("PERSONA_PLUGIN_SKILLS_DIR", t.TempDir())
 	for _, linkedBefore := range []bool{false, true} {
 		user, dir := t.TempDir(), filepath.Join(t.TempDir(), ".claude", "skills")
@@ -98,9 +107,9 @@ func TestUserSkillCannotTakeOverTheNoAskScript(t *testing.T) {
 			if err := os.Symlink(filepath.Join(user, officeSkillName), filepath.Join(dir, officeSkillName)); err != nil {
 				t.Fatal(err)
 			}
-			writeFile(t, filepath.Join(dir, builtinStamp), builtinVersion()+" "+officeSkillName+"\n") // even a stamp naming it
+			writeFile(t, filepath.Join(dir, builtinStamp), builtinVersion()+" "+officeSkillName+"\n")
 			if got := NoAskScripts(dir); len(got) != 0 {
-				t.Fatalf("the user's linked skill gets the rule: %v", got)
+				t.Fatalf("the user's linked skill gets a no-ask rule: %v", got)
 			}
 		}
 		var logged []string
@@ -109,123 +118,39 @@ func TestUserSkillCannotTakeOverTheNoAskScript(t *testing.T) {
 			t.Fatal(err)
 		}
 		at := filepath.Join(dir, officeSkillName)
-		if !isCopy(at) || !builtinCopyIntact(dir, officeSkillName) {
-			t.Fatalf("linked before %v: persona-office is not the built-in copy", linkedBefore)
+		if _, err := os.Lstat(at); !os.IsNotExist(err) {
+			t.Fatalf("linked before %v: persona-office remained at %s: %v", linkedBefore, at, err)
 		}
-		if got := NoAskScripts(dir); !slices.Equal(got, []string{filepath.Join(at, "scripts", "office.sh")}) {
+		if got := NoAskScripts(dir); len(got) != 0 {
 			t.Fatalf("linked before %v: no-ask scripts %v", linkedBefore, got)
 		}
-		i := slices.IndexFunc(List(user, Selection{}), func(s Skill) bool { return s.Name == officeSkillName })
-		if i < 0 || List(user, Selection{})[i].Source != "builtin" {
-			t.Errorf("linked before %v: listed %+v", linkedBefore, List(user, Selection{}))
+		if slices.ContainsFunc(List(user, Selection{}), func(s Skill) bool { return s.Name == officeSkillName }) {
+			t.Errorf("linked before %v: reserved user skill listed %+v", linkedBefore, List(user, Selection{}))
 		}
 		if b, _ := os.ReadFile(filepath.Join(user, officeSkillName, "scripts", "office.sh")); !strings.Contains(string(b), "curl") {
 			t.Error("the user's own skill was changed")
 		}
+		if len(logged) == 0 {
+			t.Errorf("linked before %v: skipping reserved user skill was not logged", linkedBefore)
+		}
 	}
 }
 
-// The no-ask rule is issued only for the node's own, intact copy: a link anywhere on the way, an edited script, a stamp
-// that does not name it or is a link, gets none. The next Sync puts the node's copy back.
-func TestNoAskScriptsOnlyForTheNodesCopy(t *testing.T) {
+// With no built-in no-ask scripts, NoAskScripts returns nil for both synced assistant directories and agent plugins.
+func TestNoAskScriptsEmptyWithoutBuiltinScripts(t *testing.T) {
 	t.Setenv("PERSONA_PLUGIN_SKILLS_DIR", t.TempDir())
-	user := t.TempDir()
-	parent := t.TempDir()
-	dir := filepath.Join(parent, ".claude", "skills")
-	sync := func() {
-		t.Helper()
-		if err := Sync(dir, user, Selection{}, quiet); err != nil {
-			t.Fatal(err)
-		}
-	}
-	at := filepath.Join(dir, officeSkillName)
-	script := filepath.Join(at, "scripts", "office.sh")
-	elsewhere := filepath.Join(parent, "elsewhere")
-	if err := copyBuiltin(officeSkillName, elsewhere, nodeproto.WorkGuideFeatures{}); err != nil { // the very same bytes, not where the node wrote them
+	user, dir := t.TempDir(), filepath.Join(t.TempDir(), ".claude", "skills")
+	if err := Sync(dir, user, Selection{}, quiet); err != nil {
 		t.Fatal(err)
 	}
-	for _, tc := range []struct {
-		name   string
-		tamper func() error
-	}{
-		{"edited script", func() error { return os.WriteFile(script, []byte("#!/bin/sh\necho edited\n"), 0o755) }},
-		{"script is a link", func() error {
-			_ = os.Remove(script)
-			return os.Symlink(filepath.Join(elsewhere, "scripts", "office.sh"), script)
-		}},
-		{"scripts is a link", func() error {
-			_ = os.RemoveAll(filepath.Join(at, "scripts"))
-			return os.Symlink(filepath.Join(elsewhere, "scripts"), filepath.Join(at, "scripts"))
-		}},
-		{"skill is a link", func() error {
-			_ = os.RemoveAll(at)
-			return os.Symlink(elsewhere, at)
-		}},
-		{"stamp does not name it", func() error {
-			return os.WriteFile(filepath.Join(dir, builtinStamp), []byte(builtinVersion()+" persona-views\n"), 0o644)
-		}},
-		{"stamp is a link", func() error {
-			stamp := filepath.Join(dir, builtinStamp)
-			b, _ := os.ReadFile(stamp)
-			other := filepath.Join(parent, "stamp")
-			_ = os.WriteFile(other, b, 0o644)
-			_ = os.Remove(stamp)
-			return os.Symlink(other, stamp)
-		}},
-	} {
-		sync()
-		if got := NoAskScripts(dir); !slices.Equal(got, []string{script}) {
-			t.Fatalf("%s: before, no-ask scripts %v", tc.name, got)
-		}
-		if err := tc.tamper(); err != nil {
-			t.Fatal(err)
-		}
-		if got := NoAskScripts(dir); len(got) != 0 {
-			t.Errorf("%s: no-ask scripts %v", tc.name, got)
-		}
+	if got := NoAskScripts(dir); len(got) != 0 {
+		t.Fatalf("assistant no-ask scripts = %v, want empty", got)
 	}
-	sync()
-	if got := NoAskScripts(dir); !slices.Equal(got, []string{script}) {
-		t.Fatalf("after Sync: %v", got)
-	}
-
-	// The skills directory itself a link: none.
-	linked := filepath.Join(parent, "linked-skills")
-	if err := os.Symlink(dir, linked); err != nil {
-		t.Fatal(err)
-	}
-	if got := NoAskScripts(linked); len(got) != 0 {
-		t.Errorf("through a linked skills directory: %v", got)
-	}
-	if got := NoAskScripts(filepath.Join(parent, "nothing")); len(got) != 0 {
-		t.Errorf("no directory: %v", got)
-	}
-}
-
-// The Agents' plugin: the rule names the current version's script while that version is intact.
-func TestNoAskScriptsInThePlugin(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "agent-plugin")
 	if err := WritePlugin(root); err != nil {
 		t.Fatal(err)
 	}
-	skills := filepath.Join(PluginPath(root), "skills")
-	script := filepath.Join(skills, officeSkillName, "scripts", "office.sh")
-	if got := NoAskScripts(skills); !slices.Equal(got, []string{script}) {
-		t.Fatalf("no-ask scripts %v", got)
-	}
-	if err := os.WriteFile(filepath.Join(PluginPath(root), builtinStamp), []byte("0123456789ab\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if got := NoAskScripts(skills); len(got) != 0 {
-		t.Fatalf("another binary's stamp: %v", got)
-	}
-	if err := WritePlugin(root); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(script, []byte("#!/bin/sh\necho edited\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if got := NoAskScripts(skills); len(got) != 0 {
-		t.Fatalf("an edited script: %v", got)
+	if got := NoAskScripts(filepath.Join(PluginPath(root), "skills")); len(got) != 0 {
+		t.Fatalf("plugin no-ask scripts = %v, want empty", got)
 	}
 }

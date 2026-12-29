@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"github.com/nwverse/persona/server/internal/assistantskills"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -92,7 +91,7 @@ func readVisible(pane string) string {
 }
 
 func pluginToolsRule(dir string) string {
-	return ownToolsRule + ",Bash(sh " + filepath.Join(assistantskills.PluginPath(filepath.Join(dir, "agent-plugin")), "skills", "persona-office", "scripts", "office.sh") + " *)"
+	return ownToolsRule
 }
 
 const startID = "0e000000-0000-4000-8000-0000000000aa"

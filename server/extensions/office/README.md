@@ -1,6 +1,6 @@
 # Office skill program
 
-`personad office` and the `persona-office` skill use the same local command. The skill runs `cmd/office` directly, without a hub or node service. The built-in command uses the server's Go module; a nested `go.mod` here would hide it from the server build.
+The `persona-office` skill runs `cmd/office` directly, without a hub or node service. The package lives under the server Go module for shared CI testing and offline packaging (`office_package_test.go`), and stages with `standalone.mod` for standalone marketplace builds.
 
 To stage the standalone source from the repository root, use an empty directory outside the checkout:
 

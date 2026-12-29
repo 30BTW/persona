@@ -147,7 +147,7 @@ func keptAgentSkills(root string) []agentPluginSkill {
 		at := filepath.Join(store, name)
 		grant, granted := grantFor(grants, name)
 		granted = granted && grantedCopy(at, grant, true)
-		if !granted && !yieldsToExtension(name) && containsFolded(builtins, name) {
+		if !granted && (reserved(name) || (!yieldsToExtension(name) && containsFolded(builtins, name))) {
 			continue
 		}
 		stamp, ok := readPluginStamp(at)

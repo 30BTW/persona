@@ -63,7 +63,7 @@ class AndroidHubEditionOracleTests(unittest.TestCase):
             "captures",
             "computer-use",
             "engines-extra", "github", "imessage",
-            "lark", "mail", "message-reactions", "office", "phone-extra", "screen-share",
+            "lark", "mail", "message-reactions", "phone-extra", "screen-share",
             "voice", "volc",
         }
         self.assertEqual(expected, observed)

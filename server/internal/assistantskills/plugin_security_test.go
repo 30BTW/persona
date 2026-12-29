@@ -273,7 +273,7 @@ func TestInstallPluginsCaseCollisionTamperedStampAndSymlinkHardening(t *testing.
 	if err := os.WriteFile(filepath.Join(localDir, "SKILL.md"), []byte("local\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	builtinDir := filepath.Join(assistantDir, "persona-office")
+	builtinDir := filepath.Join(assistantDir, "persona-views")
 	if err := os.MkdirAll(builtinDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -289,7 +289,7 @@ func TestInstallPluginsCaseCollisionTamperedStampAndSymlinkHardening(t *testing.
 	}
 
 	// Tampered .persona-extension-skills containing traversal, non-plugin dirs, built-in, and missing '='.
-	tampered := "../victim=p d1,local-user-dir=p d1,persona-office=p d1,PERSONA-VIEWS=p d1,forged-link-stamp=p d1,no-equals-entry\n"
+	tampered := "../victim=p d1,local-user-dir=p d1,persona-views=p d1,PERSONA-VIEWS=p d1,forged-link-stamp=p d1,no-equals-entry\n"
 	if err := os.WriteFile(filepath.Join(assistantDir, pluginsCopied), []byte(tampered), 0o644); err != nil {
 		t.Fatal(err)
 	}

@@ -280,8 +280,11 @@ func TestDoctorKnowsTheUnversionedAgentPlugin(t *testing.T) {
 	if !slices.Contains(rep.Fixed, agentPluginGroup) {
 		t.Errorf("fixed %v", rep.Fixed)
 	}
-	if _, err := os.Stat(filepath.Join(assistantskills.PluginPath(root), "skills", "persona-office", "SKILL.md")); err != nil {
+	if _, err := os.Stat(filepath.Join(assistantskills.PluginPath(root), ".claude-plugin", "plugin.json")); err != nil {
 		t.Fatalf("the current version: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(assistantskills.PluginPath(root), "skills", "persona-office")); !os.IsNotExist(err) {
+		t.Fatalf("built-in persona-office in new version: %v", err)
 	}
 	if _, err := os.Stat(old); err != nil {
 		t.Fatalf("the unversioned plugin, still a running session's, went: %v", err)

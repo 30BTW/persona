@@ -1,7 +1,7 @@
 // Package assistantskills puts the assistant's skills in its directory (<assistant dir>/.claude/skills,
 // docs/operations/hub-update.md "Skills move out of the binary"): the user's own, kept in ~/.persona/skills/<name> on the machine that runs
 // the assistant and linked in, and the built-in ones this binary carries, copied in. Built-in skills are only those
-// Persona may redistribute (persona-office, personad office's): a copied one, like an extension's skill a user put
+// Persona may redistribute: a copied one, like an extension's skill a user put
 // there by hand, lives in the user's space. Updates do not overwrite it. Explicit Web ZIP imports may add a new
 // name there; their narrow Undo moves only an unchanged new installation to hidden recovery.
 package assistantskills
@@ -36,7 +36,6 @@ var builtin, _ = fs.Sub(embedded, "builtin")
 var Redistributable = map[string]string{
 	workGuideName:       "Persona’s own Assistant work management guide",
 	MachineOpsSkillName: "Persona's opt-in read-only machine diagnostics guide (docs/server/machines.md)",
-	officeSkillName:     "Persona's own (personad office's skill, docs/assistant/office.md)",
 	settingsSkillName:   "Persona's own Settings v2 guide",
 	viewsGuideName:      "Persona's own rich-view construction guide (docs/assistant/assistant-views.md)",
 }
@@ -44,7 +43,8 @@ var Redistributable = map[string]string{
 // ForAgents are the built-in skills the agents Persona starts get too, as the plugin WritePlugin makes (the
 // assistant gets the selected built-ins in its directory). Only for the agents Persona starts: nothing goes into a
 // machine's own Claude or Codex skills, so sessions the user starts themselves are left as they are (#1300).
-var ForAgents = []string{officeSkillName}
+// None now: persona-office ships solely through the official office extension (docs/assistant/office.md).
+var ForAgents []string
 
 // Requires are the built-in skills that need a connector of the hub signed in (its id): put in while it is, taken
 // out once it is not (the hub says which are with assistant.prepare). None now: Telegram's skill, the one that did,
@@ -60,8 +60,8 @@ type Selection struct {
 	SettingsSkill     bool
 }
 
-// builtinRule is how one built-in skill shares its name with an extension's skill and the user's (#16265). A built-in
-// with no row takes the defaults: the user's skill of its name wins, an extension's skill of its name is not copied in.
+// builtinRule is how one built-in or host-reserved skill shares its name with an extension's skill and the user's (#16265).
+// A built-in with no row takes the defaults: the user's skill of its name wins, an extension's skill of its name is not copied in.
 type builtinRule struct {
 	// selected, when set, makes the built-in opt-in: it goes in only while the Selection asks for it, and a directory
 	// or link already at its name is never replaced by a link to the user's skill (its copy has its own marker).
@@ -69,18 +69,16 @@ type builtinRule struct {
 	// yields: while this machine keeps an extension's skill of the same name (PluginDir), the assistant gets that one
 	// and not the built-in (yieldsToExtension).
 	yields bool
-	// missingCommand keeps the name reserved for a grant when this node lacks the built-in command.
-	missingCommand bool
 	// noAsk are the skill's scripts (slash paths inside it) that run without a card on the phone, at the exact path
-	// the node wrote them to and only while that copy is still the node's (NoAskScripts). Such a built-in keeps its
+	// the node wrote them to and only while that copy is still the node's (NoAskScripts). Such a skill keeps its
 	// name: a user's skill of that name is never linked over it, so it cannot inherit the rule (reserved).
 	noAsk []string
-	// grant names the one extension whose skill of this name takes the built-in's place once the manager grants it
-	// (skillgrants.go): nil for every other built-in.
+	// grant names the one extension whose skill of this name may hold this reserved name once the manager grants it
+	// (skillgrants.go): nil for every other skill.
 	grant *skillGrant
 }
 
-// skillGrant is a built-in skill's place granted to one extension package (#16265): the manager grants it only to
+// skillGrant is a host-reserved skill name granted to one extension package (#16265): the manager grants it only to
 // that extension's package from the official market (extmgr officialPackage), and the node takes the grant only for
 // the extension and programs named here, so neither the manifest nor the manager alone can widen it. Its programs run
 // without a card on the phone, at the exact path the node wrote them to, only while that copy hashes to the digest
@@ -90,29 +88,19 @@ type skillGrant struct {
 	programs  []string
 }
 
-// officeSkillName is personad office's skill (docs/assistant/office.md).
+// officeSkillName is the official office extension's skill (docs/assistant/office.md).
 const officeSkillName = "persona-office"
 
-// officeExtension is the extension whose persona-office skill takes the built-in's place (the official office package,
+// officeExtension is the extension that may claim persona-office (the official office package,
 // docs/assistant/office.md "From the office extension").
 const officeExtension = "office"
 
-// builtinRules are the built-ins that do not take the defaults. Read through the predicates below, never by name.
+// builtinRules are the built-ins and host-reserved skill names that do not take the defaults.
+// Read through the predicates below, never by name.
 var builtinRules = map[string]builtinRule{
 	workGuideName:       {selected: func(s Selection) bool { return s.WorkGuide }, yields: true},
 	MachineOpsSkillName: {selected: func(s Selection) bool { return s.MachineOps }, yields: true},
-	officeSkillName:     {noAsk: []string{"scripts/office.sh"}, grant: &skillGrant{extension: officeExtension, programs: []string{"office"}}},
-}
-
-// BindBuiltinCommands runs once at node startup after command registration. Only the built-in
-// script needs the local command. A granted package brings its own executable.
-func BindBuiltinCommands(has func(string) bool) {
-	if !has("office") {
-		rule := builtinRules[officeSkillName]
-		rule.missingCommand = true
-		builtinRules[officeSkillName] = rule
-		ForAgents = slices.DeleteFunc(ForAgents, func(name string) bool { return name == officeSkillName })
-	}
+	officeSkillName:     {grant: &skillGrant{extension: officeExtension, programs: []string{"office"}}},
 }
 
 // yieldsToExtension says whether the built-in skill name gives way to an extension's skill of exactly that name: the
@@ -123,14 +111,20 @@ func yieldsToExtension(name string) bool { return builtinRules[name].yields }
 // optIn says whether the built-in skill name goes in only when the Selection asks for it.
 func optIn(name string) bool { return builtinRules[name].selected != nil }
 
-// reserved says whether the user's skill of the name is kept from replacing the built-in (it has no-ask scripts).
-func reserved(name string) bool { return len(builtinRules[name].noAsk) > 0 }
+// reserved says whether name is reserved by the host (it has no-ask scripts or a host skill grant),
+// matched case- and Unicode-folded so a user's skill or an ungranted extension cannot claim it.
+func reserved(name string) bool {
+	key := foldPathKey(name)
+	for n, rule := range builtinRules {
+		if (len(rule.noAsk) > 0 || rule.grant != nil) && foldPathKey(n) == key {
+			return true
+		}
+	}
+	return false
+}
 
 // wanted says whether the built-in skill name goes in with the connectors signed in.
 func (s Selection) wanted(name string) bool {
-	if builtinRules[name].missingCommand {
-		return false
-	}
 	if yieldsToExtension(name) && slices.Contains(pluginNames(PluginDir()), name) {
 		return false
 	}
@@ -235,12 +229,12 @@ func Sync(dir, user string, selection Selection, logf func(string, ...any)) erro
 		target := filepath.Join(user, name)
 		at := filepath.Join(dir, name)
 		if reserved(name) {
-			// Its scripts run without asking at this path (NoAskScripts): the user's skill of the name would take the
-			// rule over with it (#16265). The built-in copy stays (installBuiltins); theirs is not linked in.
+			// A host-reserved skill name (no-ask script or host skill grant): a user's skill of the name is never
+			// linked in, so it cannot claim the name or inherit its rule (#16265).
 			if cur, err := os.Readlink(at); err == nil && cur == target {
 				_ = os.Remove(at) // linked by an older personad while the built-in was not wanted
 			}
-			logf("assistant skills: %s is Persona's built-in skill; %s is not linked over it", name, target)
+			logf("assistant skills: %s is a reserved Persona skill name; %s is not linked over it", name, target)
 			continue
 		}
 		if cur, err := os.Readlink(at); err == nil {
@@ -284,6 +278,12 @@ func migrate(dir, user string, logf func(string, ...any)) {
 		if !e.IsDir() || strings.HasPrefix(name, ".") || (!optIn(name) && slices.Contains(builtinNames(), name)) {
 			continue // a link (the user's), a stamp, or what installBuiltins puts in
 		}
+		if reserved(name) {
+			// A retired built-in copy left under the legacy stamp (e.g. persona-office) must be removed rather than
+			// moved into the user's space where it would collide with the reserved name.
+			_ = os.RemoveAll(filepath.Join(dir, name))
+			continue
+		}
 		if _, err := os.Stat(filepath.Join(dir, name, pluginStamp)); err == nil {
 			continue // an extension's skill (installPlugins): it stays the extension's
 		}
@@ -311,8 +311,7 @@ func builtinVersion() string { return embeddedBuiltinVersion(false) }
 func embeddedBuiltinVersion(includeSettings bool) string {
 	h := sha256.New()
 	_ = fs.WalkDir(builtin, ".", func(p string, d fs.DirEntry, err error) error {
-		// A node without the command must never reuse a plugin version containing its script.
-		if builtinRules[p].missingCommand || p == settingsSkillName && !includeSettings {
+		if p == settingsSkillName && !includeSettings {
 			return fs.SkipDir
 		}
 		if err == nil && !d.IsDir() {
@@ -539,6 +538,15 @@ func installBuiltins(dir string, mine []string, selection Selection) error {
 	// Older binaries remove names in this shared stamp that their own inventory does not know. Keep the always-on
 	// views guide out of it so a downgrade cannot delete the skill a compact resumed prompt still references.
 	stampNames := slices.DeleteFunc(slices.Clone(names), func(n string) bool { return n == viewsGuideName })
+	wantViews := slices.Contains(names, viewsGuideName)
+	if !wantViews && ownsViewsGuide(dir) {
+		if err := os.RemoveAll(filepath.Join(dir, viewsGuideName)); err != nil {
+			return err
+		}
+		if err := os.Remove(filepath.Join(dir, viewsGuideOwnershipLink)); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
 	wantSettings := slices.Contains(names, settingsSkillName)
 	if ownsSettings && !wantSettings {
 		// The in-directory marker or exact link still identifies a copy if writing the shared stamp failed.
@@ -704,7 +712,7 @@ func sharedSkills(user string, selection Selection) []Skill {
 		}
 	}
 	for _, n := range pluginNames(PluginDir()) {
-		if grantedPlugin(PluginDir(), n) || !slices.Contains(mine, n) && (yieldsToExtension(n) || !slices.Contains(builtinNames(), n)) {
+		if grantedPlugin(PluginDir(), n) || !reserved(n) && !containsFolded(mine, n) && (yieldsToExtension(n) || !containsFolded(builtinNames(), n)) {
 			out = append(out, Skill{Name: n, Source: "plugin"})
 		}
 	}

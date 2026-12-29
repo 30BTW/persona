@@ -11,32 +11,24 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/nodecmd"
 	"github.com/nwverse/persona/server/internal/nodecmd/commandport"
 )
 
 func TestOfficeCLI(t *testing.T) {
-	if len(os.Args) > 2 && os.Args[2] == "--" {
-		handled, err := nodecmd.Run(t.Context(), func() {}, os.Args[3:], nodecmd.Build{})
-		t.Fatalf("command did not exit: handled=%v, err=%v", handled, err)
+	if _, included := commandport.LookupCommand("office"); included {
+		t.Fatal("built-in personad office command must not be registered")
 	}
-	if _, included := commandport.LookupCommand("office"); !included {
-		handled, err := nodecmd.Run(t.Context(), func() {}, []string{"office", "--help"}, nodecmd.Build{})
-		if handled || err != nil || strings.Contains(nodecmd.Usage(), "personad office") {
-			t.Fatalf("omitted command: handled=%v, err=%v", handled, err)
-		}
-		return
-	}
-	if usage := nodecmd.Usage(); strings.Count(usage, "  personad office ") != 1 || !strings.Contains(usage, "  personad office docx|pptx|xlsx|check …\n") {
-		t.Fatal("expected exactly one Office command with the supported subcommands")
+	handled, err := nodecmd.Run(t.Context(), func() {}, []string{"office", "--help"}, nodecmd.Build{})
+	if handled || err != nil || strings.Contains(nodecmd.Usage(), "personad office") {
+		t.Fatalf("built-in office command must be absent: handled=%v, err=%v", handled, err)
 	}
 	dir := t.TempDir()
 	standalone := buildOfficeSkill(t)
-	invoke := func(code int, binary string, args ...string) string {
+	run := func(code int, args ...string) string {
 		t.Helper()
-		cmd := exec.CommandContext(t.Context(), binary, args...)
+		cmd := exec.CommandContext(t.Context(), standalone, args...)
 		cmd.Dir = dir
 		cmd.Env = append(os.Environ(), "GORACE="+os.Getenv("GORACE")+" atexit_sleep_ms=0")
 		cmd.Stdin = strings.NewReader("not an input file")
@@ -50,21 +42,6 @@ func TestOfficeCLI(t *testing.T) {
 			return stderr.String()
 		}
 		return stdout.String()
-	}
-	run := func(code int, args ...string) string {
-		t.Helper()
-		for attempt := 0; ; attempt++ {
-			started := time.Now().Unix()
-			builtin := invoke(code, os.Args[0], append([]string{"-test.run=^TestOfficeCLI$", "--", "office"}, args...)...)
-			program := invoke(code, standalone, args...)
-			if builtin == program {
-				return builtin
-			}
-			zipTimestampChanged := code == 0 && args[0] != "check" && started != time.Now().Unix()
-			if !zipTimestampChanged || attempt == 2 {
-				t.Fatalf("office %q: built-in %q, standalone %q", args, builtin, program)
-			}
-		}
 	}
 	usage := run(2)
 	if !strings.HasPrefix(usage, "usage:\n  personad office docx ") || !strings.HasSuffix(usage, "Exit 0 ok, 1 failed, 2 usage.\n") {

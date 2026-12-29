@@ -1,10 +1,8 @@
 package assistantskills
 
 import (
-	"io/fs"
 	"maps"
 	"os"
-	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -51,28 +49,17 @@ func readString(t *testing.T, p string) string {
 	return string(b)
 }
 
-// officeScript is the built-in office skill's no-ask script in the plugin version at dir.
-func officeScript(dir string) string {
-	return filepath.Join(dir, "skills", officeSkillName, "scripts", "office.sh")
-}
-
-// assertOfficeIntact checks the plugin version at dir carries the built-in office skill as this binary does, its
-// no-ask rule issued for it.
-func assertOfficeIntact(t *testing.T, dir string) {
+// assertPluginNoBuiltinOffice checks the plugin version at dir has this binary's built-in stamp, no built-in
+// persona-office skill (nor scripts/office.sh), and no built-in no-ask scripts.
+func assertPluginNoBuiltinOffice(t *testing.T, dir string) {
 	t.Helper()
-	for _, rel := range []string{"SKILL.md", "scripts/office.sh"} {
-		want, err := fs.ReadFile(builtin, path.Join(officeSkillName, rel))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := readString(t, filepath.Join(dir, "skills", officeSkillName, filepath.FromSlash(rel))); got != string(want) {
-			t.Fatalf("%s in %s is not the built-in's", rel, dir)
-		}
+	if _, err := os.Lstat(filepath.Join(dir, "skills", officeSkillName)); !os.IsNotExist(err) {
+		t.Fatalf("persona-office unexpectedly present in %s: %v", dir, err)
 	}
 	if got := strings.TrimSpace(readString(t, filepath.Join(dir, builtinStamp))); got != builtinVersion() {
 		t.Fatalf("%s's built-in stamp %q, not %q", dir, got, builtinVersion())
 	}
-	if got := NoAskScripts(filepath.Join(dir, "skills")); !slices.Equal(got, []string{officeScript(dir)}) {
+	if got := NoAskScripts(filepath.Join(dir, "skills")); len(got) != 0 {
 		t.Fatalf("no-ask scripts in %s: %v", dir, got)
 	}
 }
@@ -147,7 +134,7 @@ func TestApplyAgentSkillsDigestFirstThenFiles(t *testing.T) {
 	if got := readString(t, filepath.Join(dir, ".claude-plugin", "plugin.json")); !strings.Contains(got, `"version": "`+version+`"`) {
 		t.Fatalf("plugin.json %s", got)
 	}
-	assertOfficeIntact(t, dir)
+	assertPluginNoBuiltinOffice(t, dir)
 	if got := AgentSkillNames(root); !slices.Equal(got, []string{"docs"}) {
 		t.Fatalf("skills %v", got)
 	}
@@ -288,7 +275,7 @@ func TestApplyAgentSkillsSkipsWhatDoesNotCheck(t *testing.T) {
 	if got := readString(t, filepath.Join(dir, "skills", "fresh", "SKILL.md")); got != "# fresh\n" {
 		t.Fatalf("the plugin's fresh %q", got)
 	}
-	assertOfficeIntact(t, dir)
+	assertPluginNoBuiltinOffice(t, dir)
 }
 
 // A set with a name that is not one, or two names a computer cannot tell apart, is refused as a whole: the call
@@ -369,7 +356,7 @@ func TestApplyAgentSkillsEmptySetRemovesEverySkill(t *testing.T) {
 			t.Errorf("the plugin kept %s: %v", name, err)
 		}
 	}
-	assertOfficeIntact(t, builtinDir)
+	assertPluginNoBuiltinOffice(t, builtinDir)
 	if got := readVersions(t, root); !slices.Equal(got, []string{builtinVersion(), filepath.Base(v2), filepath.Base(v1)}) {
 		t.Fatalf("versions %v", got)
 	}
@@ -412,7 +399,7 @@ func TestApplyAgentSkillsSameNameAsABuiltin(t *testing.T) {
 			if got := readString(t, filepath.Join(root, agentSkillsStore, name, "SKILL.md")); got != "# not the built-in\n" {
 				t.Fatalf("the store's copy %q", got)
 			}
-			assertOfficeIntact(t, PluginPath(root))
+			assertPluginNoBuiltinOffice(t, PluginPath(root))
 
 			applyAgentSkills(t, root, office, docs)
 			dir := PluginPath(root)
@@ -434,10 +421,10 @@ func TestApplyAgentSkillsSameNameAsABuiltin(t *testing.T) {
 			for _, e := range entries {
 				names = append(names, e.Name())
 			}
-			if !slices.Equal(names, []string{"docs", officeSkillName}) {
+			if !slices.Equal(names, []string{"docs"}) {
 				t.Fatalf("the plugin's skills %v", names)
 			}
-			assertOfficeIntact(t, dir)
+			assertPluginNoBuiltinOffice(t, dir)
 		})
 	}
 }
@@ -508,7 +495,7 @@ func TestPluginPathFallsBackFromAForeignVersion(t *testing.T) {
 	if got := PluginPath(root); got != dir {
 		t.Fatalf("after WritePlugin: plugin %s, want %s", got, dir)
 	}
-	assertOfficeIntact(t, dir)
+	assertPluginNoBuiltinOffice(t, dir)
 
 	elsewhere := filepath.Join(filepath.Dir(root), "elsewhere")
 	if err := os.Rename(dir, elsewhere); err != nil {
@@ -620,7 +607,7 @@ func TestApplyAgentSkillsOneVersionPerRound(t *testing.T) {
 			t.Fatalf("the first round's %s: %q", name, got)
 		}
 	}
-	assertOfficeIntact(t, filepath.Join(root, first))
+	assertPluginNoBuiltinOffice(t, filepath.Join(root, first))
 
 	second := applyRound(t, root, round("v2")...)
 	if second == first {
@@ -704,7 +691,7 @@ func TestPluginPathFallsBackToARecordedVersion(t *testing.T) {
 	if got := PluginPath(root); got != a {
 		t.Fatalf("the newest version gone: plugin %s, want %s", got, a)
 	}
-	assertOfficeIntact(t, a)
+	assertPluginNoBuiltinOffice(t, a)
 }
 
 // CheckPluginSkillFiles takes the files a computer would write and refuses those it would refuse the whole call for:

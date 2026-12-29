@@ -223,6 +223,9 @@ func writePluginVersion(root, version string, skills []agentPluginSkill) error {
 		return err
 	}
 	files, exec := pluginFiles(version, skills)
+	if err := os.MkdirAll(filepath.Join(tmp, "skills"), 0o755); err != nil {
+		return err
+	}
 	for rel, b := range files {
 		out := filepath.Join(tmp, filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {

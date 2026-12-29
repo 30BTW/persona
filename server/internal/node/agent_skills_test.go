@@ -111,8 +111,8 @@ func TestAgentSkillsApply(t *testing.T) {
 	if st, err := os.Stat(filepath.Join(plugin, "skills", "trip-notes", "scripts", "run.sh")); err != nil || runtime.GOOS != "windows" && st.Mode()&0o111 == 0 {
 		t.Fatalf("the skill's script is not executable: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(plugin, "skills", "persona-office", "scripts", "office.sh")); err != nil {
-		t.Fatalf("the built-in skill beside it: %v", err)
+	if _, err := os.Lstat(filepath.Join(plugin, "skills", "persona-office")); !os.IsNotExist(err) {
+		t.Fatalf("built-in persona-office must not be in plugin: %v", err)
 	}
 	if got := assistantskills.AgentSkillNames(n.pluginRoot()); !slices.Equal(got, []string{"trip-notes"}) {
 		t.Fatalf("the plugin's extension skills: %q", got)
@@ -179,8 +179,8 @@ func TestAgentSkillsApplyEmptyRemovesThem(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(plugin, "skills", "trip-notes")); !os.IsNotExist(err) {
 		t.Fatalf("the removed skill is in the plugin: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(plugin, "skills", "persona-office", "scripts", "office.sh")); err != nil {
-		t.Fatalf("the built-in skill: %v", err)
+	if _, err := os.Stat(filepath.Join(plugin, ".claude-plugin", "plugin.json")); err != nil {
+		t.Fatalf("the empty plugin manifest: %v", err)
 	}
 }
 
@@ -241,11 +241,8 @@ func TestAgentStartLoadsTheAppliedSkills(t *testing.T) {
 	if tools != pluginToolsRule(personaDir(home)) {
 		t.Fatalf("allowed %s\nwant %s", tools, pluginToolsRule(personaDir(home)))
 	}
-	if !strings.Contains(tools, filepath.Join(plugin, "skills", "persona-office", "scripts", "office.sh")) {
-		t.Fatalf("the office script's rule does not name the new version: %s", tools)
-	}
-	if strings.Contains(tools, "trip-notes") || strings.Contains(tools, builtins+string(filepath.Separator)) {
-		t.Fatalf("a rule for the extension's skill or the old version: %s", tools)
+	if strings.Contains(tools, "trip-notes") || strings.Contains(tools, "office.sh") || strings.Contains(tools, builtins+string(filepath.Separator)) {
+		t.Fatalf("unexpected no-ask rule for ungranted skill or old version: %s", tools)
 	}
 
 	cwd := mkdir(t, filepath.Join(home, "proj"))

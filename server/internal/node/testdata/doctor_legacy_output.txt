@@ -6,9 +6,9 @@ node 自检（/persona-test/node）
 有问题｜assistant-settings.json：不存在；Persona 启动的会话收不到手机上的提问和审批；重启这台电脑上的 Persona 或运行 personad node doctor --fix
 有问题｜assistant-hooks：不存在；Persona 启动的会话收不到手机上的提问和审批；重启这台电脑上的 Persona 或运行 personad node doctor --fix
 有问题｜mcp.json：不存在；Persona 启动的会话收不到手机上的提问和审批；重启这台电脑上的 Persona 或运行 personad node doctor --fix
-注意｜agent-plugin：不存在；Persona 启动的 Agent 没有 persona-office 技能；重启这台电脑上的 Persona 或运行 personad node doctor --fix
+注意｜agent-plugin：不存在；Persona 启动的 Agent 无法加载扩展技能；重启这台电脑上的 Persona 或运行 personad node doctor --fix
 注意｜command-paths：没有可检查的生成文件；先让这台电脑上的 Persona 启动一次，或运行 personad node doctor --fix
-注意｜claude-version：2.0.9（低于 2.1.0，不支持 --plugin-dir）；hooks 退回 --settings，persona-office 技能不可用；升级 Claude Code
+注意｜claude-version：2.0.9（低于 2.1.0，不支持 --plugin-dir）；hooks 退回 --settings，Persona 的 Agent 技能插件不可用；升级 Claude Code
 注意｜herdr：找不到 herdr 的 socket 位置；设了 HERDR_SOCKET_PATH 的话确认它指向 herdr；这台电脑的引擎不是 herdr 时可忽略
 正常｜global-permission-hooks：没有全局 settings.json
 正常｜agent-sandbox：未开启（默认关闭）；工具不可用：bwrap unavailable

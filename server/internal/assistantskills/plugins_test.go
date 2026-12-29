@@ -120,15 +120,14 @@ func TestPluginIssuesAndRepair(t *testing.T) {
 		t.Fatalf("fresh plugin: %v", got)
 	}
 	dir, v := PluginPath(root), builtinVersion()
-	script := filepath.Join(dir, "skills", "persona-office", "scripts", "office.sh")
-	if err := os.Remove(script); err != nil {
+	if err := os.Remove(filepath.Join(dir, builtinStamp)); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, ".claude-plugin", "plugin.json"), []byte("{}"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	got := PluginIssues(root)
-	if len(got) != 2 || got[0] != "differs "+v+"/.claude-plugin/plugin.json" || got[1] != "missing "+v+"/skills/persona-office/scripts/office.sh" {
+	if len(got) != 2 || got[0] != "differs "+v+"/.claude-plugin/plugin.json" || got[1] != "missing "+v+"/"+builtinStamp {
 		t.Fatalf("damaged plugin: %v", got)
 	}
 	if err := WritePlugin(root); err != nil { // the stamp is still current: it used to be skipped

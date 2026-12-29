@@ -282,7 +282,7 @@ What switched off means, by seam (each port follows `Set.On`; a build without th
 | `server/internal/node/imessageport` | `imessage` | The node's built-in Messages reader follows `module.imessage` (the approved package decides the flag once it takes the id): with the module off the node answers as a computer without Messages, the manager sends it no `connector.*` call and drops `imessage` from the node's built-in programs. On a node announcing `builtin_handoffs: ["imessage"]` a running official package reader answers `plugin.node.call {id: imessage}` instead of the built-in |
 | `server/internal/node/iphoneport` | `phone-extra` | The node lists no `iphone` program and has none of its methods; the manager drops `iphone` from the node's built-in programs, so it offers and calls no phone control |
 | `server/internal/node/screenport` | `screen-share` | The node offers no screen session: a live screen is the plain relayed stream; the clients hide screen sharing (flag gone) |
-| `server/internal/nodecmd/commandport` (`AddCommand`) | `office`, `phone-extra` | **Binary-only**. The local commands stay until a build omits the module. The built-in `persona-office` script requires the Office command. The official skill supplies its own program on either build. |
+| `server/internal/nodecmd/commandport` (`AddCommand`) | `phone-extra` | **Binary-only**. The local command stays until a build omits the module. |
 
 A node learns the switch at its next `node.configure` (on every connection): its first `node.info` is answered before
 that, which is why the manager filters the node's built-in programs itself. Client-only modules (`modapi.ClientModules`)
@@ -492,7 +492,7 @@ Such a module keeps its manager side small: the module's root package (`internal
 manifest and a `modapi.Module` that registers nothing, and `internal/modules/all` lists it, so a hub announces its flag
 (`module.<id>`) when the manager has it. The node half lives in a sub-package (`internal/modules/<id>/<pkg>`) that only
 the node's root imports, so the manager does not link it. With the module left out nothing is provided: the command is
-unknown and missing from the usage (`TestOfficeFollowsTheBuildTags` in the node's root), and
+unknown and missing from the usage (checked in `server/internal/modules/all/node/node_test.go`), and
 `scripts/ci/core-only-smoke.py` builds `persona-node` as well and checks that a core-only `personad` and `persona-node`
 lack every command the node's root provides. `scripts/ci/server.sh build` runs "Builds without the node modules" with
 each such module's tag and `persona_core_only`, Windows' node included. Switched off in the `modules` row, the node's
@@ -501,9 +501,6 @@ from the node's info; a device command stays in the binary ("The switch").
 
 The modules of this kind:
 
-- `office` (`server/internal/modules/office`, #14258): `personad office …`, the Office files generator
-  (`docs/assistant/office.md`), shares its implementation in `server/extensions/office` with the official skill.
-  The module keeps the legacy flag and catalog metadata.
 - `screen-share` (`server/internal/modules/screen-share`, #14258): the node's screen sessions
   (`internal/modules/screen-share/screenlink`, the relays and direct routes of `docs/extensions/computer-use.md`) and
   the measuring tool `vncbench`. Its manifest's flag `module.screen-share` replaces the id's place in

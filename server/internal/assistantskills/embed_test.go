@@ -348,58 +348,54 @@ func TestListAndDescriptions(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := List(user, Selection{})
-	// The user's, then the built-in ones that need no connector (persona-office and persona-views).
-	if len(got) != 4 || got[0] != (Skill{"alpha", "quoted one", "user"}) || got[1] != (Skill{"folded", "first line second line", "user"}) ||
-		got[2].Name != "persona-office" || got[2].Source != "builtin" || !strings.HasPrefix(got[2].Description, "Create Word") ||
-		got[3].Name != "persona-views" || got[3].Source != "builtin" || !strings.HasPrefix(got[3].Description, "Use before constructing persona-view") {
+	// The user's, then the always-on built-in ones that need no connector (persona-views only; persona-office is
+	// optional via the official office extension).
+	if len(got) != 3 || got[0] != (Skill{"alpha", "quoted one", "user"}) || got[1] != (Skill{"folded", "first line second line", "user"}) ||
+		got[2].Name != "persona-views" || got[2].Source != "builtin" || !strings.HasPrefix(got[2].Description, "Use before constructing persona-view") {
 		t.Fatalf("%+v", got)
 	}
 }
 
-// A built-in skill that needs a connector (Requires) is in while it is signed in on the hub and out once it is not. The
-// user's own skill of the name does not replace this one: its script runs without asking (reserved, #16265).
+// A built-in skill that needs a connector (Requires) is in while it is signed in on the hub and out once it is not.
 func TestConnectorSkillFollowsItsConnector(t *testing.T) {
+	t.Setenv("PERSONA_PLUGIN_SKILLS_DIR", t.TempDir())
 	old := Requires
-	Requires = map[string]string{"persona-office": "example"}
+	Requires = map[string]string{viewsGuideName: "example"}
 	t.Cleanup(func() { Requires = old })
 	user, dir := t.TempDir(), t.TempDir()
 	if err := Sync(dir, user, Selection{}, quiet); err != nil {
 		t.Fatal(err)
 	}
-	if hasSkill(dir, "persona-office") || slices.ContainsFunc(List(user, Selection{}), func(s Skill) bool { return s.Name == "persona-office" }) {
+	if hasSkill(dir, viewsGuideName) || slices.ContainsFunc(List(user, Selection{}), func(s Skill) bool { return s.Name == viewsGuideName }) {
 		t.Fatal("the skill is in with its connector not signed in")
 	}
 	if err := Sync(dir, user, Selection{Connectors: []string{"example"}}, quiet); err != nil {
 		t.Fatal(err)
 	}
-	if !hasSkill(dir, "persona-office") {
+	if !hasSkill(dir, viewsGuideName) {
 		t.Fatal("its connector signed in, no skill")
 	}
 	listed := List(user, Selection{Connectors: []string{"example"}})
-	if i := slices.IndexFunc(listed, func(s Skill) bool { return s.Name == "persona-office" }); i < 0 || listed[i].Source != "builtin" {
+	if i := slices.IndexFunc(listed, func(s Skill) bool { return s.Name == viewsGuideName }); i < 0 || listed[i].Source != "builtin" {
 		t.Fatalf("listed %+v", listed)
 	}
 	if err := Sync(dir, user, Selection{}, quiet); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Lstat(filepath.Join(dir, "persona-office")); !os.IsNotExist(err) {
-		t.Fatalf("signed out, the skill stayed: %v", err)
-	}
-	skill(t, user, "persona-office", "mine")
-	if err := Sync(dir, user, Selection{Connectors: []string{"example"}}, quiet); err != nil {
-		t.Fatal(err)
-	}
-	if !isCopy(filepath.Join(dir, "persona-office")) || !builtinCopyIntact(dir, "persona-office") {
-		t.Fatal("the user's skill of a reserved name replaced the built-in one")
+	if hasSkill(dir, viewsGuideName) {
+		t.Fatal("signed out, the skill stayed")
 	}
 }
 
-// Telegram's skill was built in until the connector became an extension (#1704): the copy an older personad put in
-// goes, and the extension's skill of the same name comes in, with Telegram still signed in.
+// Telegram's skill and the old built-in persona-office copy were built in before moving to extensions (#1704, #49307):
+// on upgrade, Sync removes stale built-in copies listed in .persona-builtin (leaving no broken scripts/office.sh),
+// while the extension's skill takes over when installed.
 func TestABuiltinSkillNoLongerCarriedGivesWayToAPlugins(t *testing.T) {
 	user, dir, plugins := t.TempDir(), t.TempDir(), t.TempDir()
 	t.Setenv("PERSONA_PLUGIN_SKILLS_DIR", plugins)
 	skill(t, dir, "telegram", "built in")
+	skill(t, dir, officeSkillName, "legacy built-in office")
+	writeFile(t, filepath.Join(dir, officeSkillName, "scripts", "office.sh"), "#!/bin/sh\necho old\n")
 	if err := os.WriteFile(filepath.Join(dir, builtinStamp), []byte("0123456789ab persona-office,telegram\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -413,14 +409,36 @@ func TestABuiltinSkillNoLongerCarriedGivesWayToAPlugins(t *testing.T) {
 	if b, err := os.ReadFile(filepath.Join(dir, "telegram", "SKILL.md")); err != nil || !strings.Contains(string(b), "the extension's") {
 		t.Fatalf("telegram: %q %v", b, err)
 	}
-	if !hasSkill(dir, "persona-office") {
+	if _, err := os.Lstat(filepath.Join(dir, officeSkillName)); !os.IsNotExist(err) {
+		t.Fatalf("stale built-in persona-office remained after upgrade Sync: %v", err)
+	}
+	if !hasSkill(dir, viewsGuideName) {
 		t.Fatal("the built-in that is still carried went too")
 	}
 }
 
+// Legacy stamp migration removes a retired built-in persona-office copy rather than moving it into the user's space.
+func TestMigrateDropsRetiredBuiltinOffice(t *testing.T) {
+	user, dir := filepath.Join(t.TempDir(), "skills"), t.TempDir()
+	skill(t, dir, officeSkillName, "legacy built-in office")
+	writeFile(t, filepath.Join(dir, officeSkillName, "scripts", "office.sh"), "#!/bin/sh\n")
+	if err := os.WriteFile(filepath.Join(dir, legacyStamp), []byte("abc\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := Sync(dir, user, Selection{}, quiet); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, officeSkillName)); !os.IsNotExist(err) {
+		t.Fatalf("retired built-in persona-office stayed in assistant dir: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(user, officeSkillName)); !os.IsNotExist(err) {
+		t.Fatalf("retired built-in persona-office moved into user dir: %v", err)
+	}
+}
+
 // The agents Persona starts get the ForAgents skills as a Claude Code plugin, in the current version's directory under
-// the node's agent-plugin (PluginPath): a manifest, the skills with their scripts runnable; written again only when it
-// is not in place.
+// the node's agent-plugin (PluginPath): a manifest and an empty skills/ directory when ForAgents is empty and no
+// extension skills are installed; written again only when it is not in place.
 func TestWritePlugin(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "agent-plugin")
 	if err := WritePlugin(root); err != nil {
@@ -440,46 +458,20 @@ func TestWritePlugin(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if st, err := os.Stat(filepath.Join(dir, "skills", "persona-office", "scripts", "office.sh")); err != nil || st.Mode()&0o111 == 0 {
-		t.Fatalf("the script is not runnable: %v", err)
-	}
-	if entries, _ := os.ReadDir(filepath.Join(dir, "skills")); len(entries) != len(ForAgents) {
-		t.Fatalf("the agents' plugin has %d skills, ForAgents %d: an assistant-only one is in", len(entries), len(ForAgents))
+	if entries, err := os.ReadDir(filepath.Join(dir, "skills")); err != nil || len(entries) != len(ForAgents) {
+		t.Fatalf("the agents' plugin has %d skills (err=%v), ForAgents %d", len(entries), err, len(ForAgents))
 	}
 	if _, err := os.Stat(filepath.Join(root, ".claude-plugin")); !os.IsNotExist(err) {
 		t.Fatalf("the plugin was written into agent-plugin itself too: %v", err)
 	}
 	// The same binary: nothing written.
-	marker := filepath.Join(dir, "skills", "persona-office", "marker")
+	marker := filepath.Join(dir, "skills", "marker")
 	os.WriteFile(marker, nil, 0o644)
 	if err := WritePlugin(root); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(marker); err != nil {
 		t.Fatal("written again with nothing changed")
-	}
-}
-
-// The skill's script runs `personad office …` with the node's personad (PERSONA_BIN), or says there is none.
-func TestOfficeScript(t *testing.T) {
-	dir := t.TempDir()
-	if err := copyBuiltin("persona-office", filepath.Join(dir, "skill"), nodeproto.WorkGuideFeatures{}); err != nil {
-		t.Fatal(err)
-	}
-	bin := filepath.Join(dir, "personad")
-	os.WriteFile(bin, []byte("#!/bin/sh\necho \"$@\"\n"), 0o755)
-	script := filepath.Join(dir, "skill", "scripts", "office.sh")
-	cmd := exec.Command("sh", script, "docx", "report.md", "-o", "report.docx")
-	cmd.Env = []string{"PERSONA_BIN=" + bin, "HOME=" + dir, "PATH=/usr/bin:/bin"}
-	if out, err := cmd.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "office docx report.md -o report.docx" {
-		t.Fatalf("%v %s", err, out)
-	}
-	cmd = exec.Command("sh", script, "check", "x.docx")
-	cmd.Env = []string{"HOME=" + dir, "PATH=/usr/bin:/bin"}
-	out, err := cmd.CombinedOutput()
-	var exit *exec.ExitError
-	if !errors.As(err, &exit) || exit.ExitCode() != 3 || !strings.Contains(string(out), "no personad") {
-		t.Fatalf("no personad: %v %s", err, out)
 	}
 }
 

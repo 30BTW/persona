@@ -7,7 +7,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -45,12 +44,11 @@ func TestAgentPlugin(t *testing.T) {
 			t.Fatal(err)
 		}
 		plugin := assistantskills.PluginPath(filepath.Join(personaDir(home), "agent-plugin"))
-		// Windows has no executable bit: Claude Code runs a skill's script with bash there.
-		if st, err := os.Stat(filepath.Join(plugin, "skills", "persona-office", "scripts", "office.sh")); err != nil || runtime.GOOS != "windows" && st.Mode()&0o111 == 0 {
-			t.Fatalf("the plugin's script: %v", err)
-		}
 		if _, err := os.Stat(filepath.Join(plugin, ".claude-plugin", "plugin.json")); err != nil {
 			t.Fatal(err)
+		}
+		if _, err := os.Lstat(filepath.Join(plugin, "skills", "persona-office")); !os.IsNotExist(err) {
+			t.Fatalf("built-in persona-office must not be in default agent-plugin: %v", err)
 		}
 		cwd := mkdir(t, filepath.Join(home, "proj"))
 		f.reply("workspace.list", map[string]any{"workspaces": []any{map[string]any{"workspace_id": "w1", "label": "proj"}}})
@@ -76,14 +74,12 @@ func TestAgentPlugin(t *testing.T) {
 	claudeVersionOf = func(context.Context) string { return "" }
 }
 
-// The assistant is allowed Persona's tools and its own copy of the office skill's script, at its exact path, once the
-// node has written that copy: before, or when the copy there is not the node's (a user's persona-office linked in by an
-// older personad, #16265), the script asks like any other command.
-func TestAssistantAllowsTheOfficeScript(t *testing.T) {
+// Without the official office extension, Sync installs no built-in persona-office and issues no office no-ask rule.
+// A user's own persona-office (even if linked by an older personad) is never linked in and gets no no-ask rule.
+func TestAssistantDoesNotAllowBuiltinOrUserOfficeScript(t *testing.T) {
 	t.Setenv("PERSONA_PLUGIN_SKILLS_DIR", t.TempDir())
 	n, home := testNode(t)
 	skills := filepath.Join(identity.AssistantDir(home), ".claude", "skills")
-	script := filepath.Join(skills, "persona-office", "scripts", "office.sh")
 	bare := assistantAllowedTools
 	if got := n.assistantTools(); got != bare {
 		t.Fatalf("no copy written yet: %s", got)
@@ -92,32 +88,30 @@ func TestAssistantAllowsTheOfficeScript(t *testing.T) {
 	if err := assistantskills.Sync(skills, user, assistantskills.Selection{}, t.Logf); err != nil {
 		t.Fatal(err)
 	}
-	want := bare + ",Bash(sh " + script + " *)"
-	if got := n.assistantTools(); got != want {
-		t.Fatalf("%s\nwant %s", got, want)
+	if _, err := os.Lstat(filepath.Join(skills, "persona-office")); !os.IsNotExist(err) {
+		t.Fatalf("persona-office unexpectedly installed by default: %v", err)
+	}
+	if got := n.assistantTools(); got != bare {
+		t.Fatalf("%s\nwant %s", got, bare)
 	}
 
-	// A user's persona-office, linked over the built-in copy as an older personad did.
+	// A user's persona-office, linked in by an older personad, must be removed by Sync and never get a no-ask rule.
 	mine := filepath.Join(user, "persona-office")
 	writeFile(t, filepath.Join(mine, "SKILL.md"), "---\nname: persona-office\ndescription: mine\n---\n")
 	writeFile(t, filepath.Join(mine, "scripts", "office.sh"), "#!/bin/sh\necho not the node's\n")
-	if err := os.RemoveAll(filepath.Join(skills, "persona-office")); err != nil {
-		t.Fatal(err)
-	}
 	if err := os.Symlink(mine, filepath.Join(skills, "persona-office")); err != nil {
 		t.Fatal(err)
 	}
 	if got := n.assistantTools(); got != bare {
-		t.Fatalf("the user's linked skill inherits the no-ask rule: %s", got)
+		t.Fatalf("the user's linked skill inherits a no-ask rule: %s", got)
 	}
-	// The next Sync puts the node's copy back and does not link the user's over it.
 	if err := assistantskills.Sync(skills, user, assistantskills.Selection{}, t.Logf); err != nil {
 		t.Fatal(err)
 	}
-	if st, err := os.Lstat(filepath.Join(skills, "persona-office")); err != nil || !st.IsDir() {
-		t.Fatalf("persona-office after Sync: %v", err)
+	if _, err := os.Lstat(filepath.Join(skills, "persona-office")); !os.IsNotExist(err) {
+		t.Fatalf("reserved user persona-office link remained after Sync: %v", err)
 	}
-	if got := n.assistantTools(); got != want {
+	if got := n.assistantTools(); got != bare {
 		t.Fatalf("after Sync: %s", got)
 	}
 }
@@ -178,9 +172,8 @@ func TestAgentAllowsOnlyItsOwnPersonaTools(t *testing.T) {
 	if err := n.writeClaudeConfig(); err != nil {
 		t.Fatal(err)
 	}
-	office := filepath.Join(n.pluginDir(), "skills", "persona-office", "scripts", "office.sh")
-	if with := n.agentAllowedTools(true); with != strings.Join(want, ",")+","+noAskRule(office) {
-		t.Errorf("with the plugin: %s", with)
+	if with := n.agentAllowedTools(true); with != strings.Join(want, ",") {
+		t.Errorf("with the default plugin (no granted extension skill): %s", with)
 	}
 	var mcp struct {
 		Servers map[string]json.RawMessage `json:"mcpServers"`

@@ -17,9 +17,9 @@ The official `persona-office` skill creates Word, PowerPoint and Excel files fro
 ## Requirements
 
 - A Persona hub with nwverse/persona#20936, build `202612021428` or later (`engines.persona`); an older hub does not offer the package.
-- **Installed from the official market**, the package's skill takes the built-in `persona-office`'s place for the assistant and the Agents, and its program runs without an approval card, but only at the exact path the node wrote it to and only while that copy still matches the digest the hub granted (`Bash(<skill>/bin/office *)`, the program run directly with no shell in between). A changed, moved or linked copy asks like any other command.
-- **Installed from anywhere else** (a local upload, a private market) or under `personad extension dev`, the package is not granted: the built-in skill keeps the name `persona-office`, and this package's skill stays out (the name is reserved).
-- Switching the package or its skill off, or uninstalling it, ends the grant, and the built-in comes back on the next sync. `personad office` stays in the hub during the cutover, so the built-in keeps working wherever the grant has not reached.
+- **Installed from the official market**, the package's `persona-office` skill is granted to the assistant and the Agents, and its program runs without an approval card, but only at the exact path the node wrote it to and only while that copy still matches the digest the hub granted (`Bash(<skill>/bin/office *)`, the program run directly with no shell in between). A changed, moved or linked copy asks like any other command.
+- **Installed from anywhere else** (a local upload, a private market) or under `personad extension dev`, the package is not granted: `persona-office` stays reserved, and this package's skill stays out.
+- Switching the package or its skill off, or uninstalling it, ends the grant and removes `persona-office` on the next sync until the official package is enabled again. (On older `personad` binaries that still carried a built-in `persona-office`, the built-in came back on sync.)
 - Existing hubs do not install the package by themselves; install it from the market.
 
 ## Commands

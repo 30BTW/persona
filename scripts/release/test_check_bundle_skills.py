@@ -12,7 +12,9 @@ def skill(name: str) -> bytes:
 
 class CheckBundleSkillsTests(unittest.TestCase):
     def test_reads_the_redistributable_keys_from_embed_go(self):
-        self.assertIn("persona-office", cbs.redistributable(cbs.EMBED_GO.read_text()))
+        keys = cbs.redistributable(cbs.EMBED_GO.read_text())
+        self.assertIn("persona-views", keys)
+        self.assertNotIn("persona-office", keys)
 
     def test_resolves_the_persona_work_constant_key(self):
         self.assertIn("persona-work", cbs.redistributable(cbs.EMBED_GO.read_text()))

@@ -117,7 +117,6 @@ internal/modules/lark
 internal/modules/lark/connector/larkcli
 internal/modules/lark/feishubot
 internal/modules/lark/larkcli
-internal/modules/office/office
 internal/modules/phone-extra
 internal/modules/phone-extra/iphone
 internal/modules/phone-extra/iphonectl

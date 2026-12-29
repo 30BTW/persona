@@ -17,9 +17,9 @@
 ## 要求
 
 - Persona hub 包含 nwverse/persona#20936，构建号 `202612021428` 或更新（`engines.persona`）；更老的 hub 看不到这个包。
-- **从官方市场安装**时，本包的 skill 替代内置 `persona-office` 给助手和 Agent 使用，它的程序运行时不弹审批卡，但只限于 node 写入的那个确切路径，并且只在那份副本仍与 hub 授予的摘要一致时（`Bash(<skill>/bin/office *)`，直接运行程序，中间不经过 shell）。改过、挪过或经链接访问的副本，和其他命令一样要审批。
-- **从别处安装**（本地上传、私有市场）或在 `personad extension dev` 下，本包不获授予：内置 skill 继续叫 `persona-office`，本包的 skill 不进去（这个名字是保留的）。
-- 关掉本包或它的 skill、或卸载本包，授予就结束，下次同步时内置的回来。过渡期间 `personad office` 仍留在 hub 里，所以授予还没到的地方内置 skill 照常可用。
+- **从官方市场安装**时，本包的 `persona-office` skill 会被授予给助手和 Agent 使用，它的程序运行时不弹审批卡，但只限于 node 写入的那个确切路径，并且只在那份副本仍与 hub 授予的摘要一致时（`Bash(<skill>/bin/office *)`，直接运行程序，中间不经过 shell）。改过、挪过或经链接访问的副本，和其他命令一样要审批。
+- **从别处安装**（本地上传、私有市场）或在 `personad extension dev` 下，本包不获授予：`persona-office` 保持保留，本包的 skill 不会进入。
+- 关掉本包或它的 skill、或卸载本包，授予就结束，下次同步时移除 `persona-office`，直到重新启用官方包。（在仍自带旧内置 `persona-office` 的旧版 `personad` 上，会回退到旧内置副本。）
 - 已有的 hub 不会自动安装本包，要从市场安装。
 
 ## 命令

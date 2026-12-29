@@ -72,7 +72,7 @@ func TestApplyAgentSkillsGrantedOfficeTakesTheBuiltinsPlace(t *testing.T) {
 	if got := PluginPath(root); got != filepath.Join(root, builtinVersion()) {
 		t.Fatalf("before the files: plugin %s", got)
 	}
-	assertOfficeIntact(t, PluginPath(root))
+	assertPluginNoBuiltinOffice(t, PluginPath(root))
 
 	if need := applyAgentSkills(t, root, office); len(need) != 0 {
 		t.Fatalf("with the files: need %v", need)
@@ -130,7 +130,7 @@ func TestApplyAgentSkillsUngrantedOfficeStaysOut(t *testing.T) {
 			if dir != filepath.Join(root, builtinVersion()) {
 				t.Fatalf("an ungranted persona-office moved the plugin to %s", dir)
 			}
-			assertOfficeIntact(t, dir)
+			assertPluginNoBuiltinOffice(t, dir)
 			if got := AgentSkillNames(root); len(got) != 0 {
 				t.Fatalf("skills %v", got)
 			}
@@ -193,7 +193,7 @@ func TestApplyAgentSkillsRevokedGrantRestoresTheBuiltin(t *testing.T) {
 			if dir == grantedDir {
 				t.Fatal("revoking the grant kept the granted version")
 			}
-			assertOfficeIntact(t, dir)
+			assertPluginNoBuiltinOffice(t, dir)
 			if got := NoAskPluginPrograms(dir); len(got) != 0 {
 				t.Fatalf("no-ask programs after the revoke: %v", got)
 			}

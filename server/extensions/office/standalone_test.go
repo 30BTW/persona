@@ -7,7 +7,7 @@ import (
 )
 
 func TestOfficeCommandIsStandalone(t *testing.T) {
-	deps, err := exec.CommandContext(t.Context(), "go", "list", "-deps", "../../../../extensions/office/cmd/office").CombinedOutput()
+	deps, err := exec.CommandContext(t.Context(), "go", "list", "-deps", "./cmd/office").CombinedOutput()
 	if err != nil {
 		t.Fatalf("go list: %v: %s", err, deps)
 	}

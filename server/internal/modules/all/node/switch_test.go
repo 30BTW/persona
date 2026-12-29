@@ -6,7 +6,7 @@ import (
 	"github.com/nwverse/persona/server/internal/moduleswitch/switchtest"
 )
 
-// binaryOnly are the node root's calls that add a subcommand to the binary (`personad office`, `personad iphone`): a
+// binaryOnly are the node root's calls that add a subcommand to the binary (`personad iphone`): a
 // command run as its own process has no hub, so only a build without the module removes it (switchtest.Check).
 var binaryOnly = []string{"commandport.AddCommand"}
 

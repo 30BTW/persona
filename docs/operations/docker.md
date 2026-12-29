@@ -83,7 +83,7 @@ The image contains:
 - `persona-hub` and `persona-manager`, the same version as personad; WeChat is installed independently from the extension marketplace (`docs/extensions/wechat.md`);
 - `openssh-client`, certificates, time zone data.
 
-The personad in the image carries only Persona's own redistributable built-in skills (`persona-work`, `persona-office`, `persona-settings`, `persona-views`, `persona-machine-ops`); user skills live in `~/.persona/skills/`, and skills deployed by extensions live in `~/.persona/plugin-skills/` on the machine that runs the assistant (`docs/operations/hub-update.md` ("Skills move out of the binary"), `docs/operations/runtime-layout.md`).
+The personad in the image carries only Persona's own redistributable built-in skills (`persona-work`, `persona-settings`, `persona-views`, `persona-machine-ops`); user skills live in `~/.persona/skills/`, and skills deployed by extensions (such as the optional official `office` extension's `persona-office`) live in `~/.persona/plugin-skills/` on the machine that runs the assistant (`docs/operations/hub-update.md` ("Skills move out of the binary"), `docs/operations/runtime-layout.md`).
 The hub in the image is on the `docker` channel: it never replaces its own binary, and prompts you to pull when a new image exists (see "Upgrading"). At build time the image name (`ghcr.io/<owner>/<repo>`) is written into the binary;
 `PERSONA_IMAGE` passed in by compose takes precedence.
 

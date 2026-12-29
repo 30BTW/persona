@@ -1,54 +1,53 @@
-# Generating Office files (`personad office`, #1300)
+# Generating Office files (`office` extension, #1300)
 
-The command the assistant and Agents use to generate Word, PowerPoint and Excel files; it is M9 of #1289. The file is generated on that machine. When the reply contains its absolute path, the App shows it as a card under the reply
+The generator the assistant and Agents use to create Word, PowerPoint and Excel files; it is M9 of #1289. The file is generated on that machine. When the reply contains its absolute path, the App shows it as a card under the reply
 (a thumbnail of the first page, the file name, a type such as "Word document", #1543, see `docs/apple/ios.md` ("File viewer (2026-10-31)", **Images viewed this turn and document cards**)); tapping it opens the M1–M3 preview.
-The assistant and Agents started by Persona use it through the skill `persona-office` (see "skill" below).
+Office file generation is delivered purely through the optional official `office` extension (`extensions/office`), which provides the `persona-office` skill and its platform `bin/office` program (see "skill" below). Fresh environments do not bundle or list a built-in `persona-office` skill or `personad office` command.
 
-## Why it lives in personad
+## Why it ships as a standalone Go binary
 
 The hub machine that runs the assistant does not necessarily have Node, pip / venv or LibreOffice (observed: Ubuntu lacks `ensurepip`, and Claude Code is a native binary).
 Approaches that depend on python-docx / python-pptx (lxml, which needs compiling) or Node's docx / pptxgenjs do not run there, and the environments on the various computers are not complete either.
-The node's composition root registers the local command from `server/extensions/office`. The official skill builds its own executable from the same source.
+The official `office` extension (`extensions/office`, sharing its Go implementation with `server/extensions/office`) ships prebuilt standalone executables per platform with zero runtime dependencies.
 The generator writes Office Open XML directly and parses Markdown with goldmark (MIT). Anthropic's docx, pptx and xlsx skills inspired the self-check after writing, formulas in tables and consistent layout. No content was copied.
 
 ## skill (persona-office)
 
-Built-in skill `server/internal/assistantskills/builtin/persona-office`: SKILL.md says when to use it, how to write the source file, to look at `check` after generating, and to write the file's absolute path in the reply.
-The skill's own `office.sh` finds the local Persona program (first `PERSONA_BIN`, then `~/.persona/bin/personad`, `~/.persona/bin/persona-node`, `/opt/persona/bin/personad`, then `personad`/`persona-node` on PATH; if none is executable, exit code 3).
+`persona-office` is no longer embedded as a built-in skill in `personad` (#49307); install the official `office` extension from the extension market when you need Word / PowerPoint / Excel generation. Its `SKILL.md` explains when to use it, how to write the source file, to look at `check` after generating, and to write the file's absolute path in the reply.
 
-Who gets it (decided by the user 2026-11-04): **only the assistant and Agents started by Persona**. It is not written into the machine's user-level Claude / Codex skills directories, so sessions the user opens themselves are unaffected.
+Who gets it (decided by the user 2026-11-04): **only the assistant and Agents started by Persona**, once the official `office` extension is installed and granted. It is not written into the machine's user-level Claude / Codex skills directories, so sessions the user opens themselves are unaffected.
 
-- Assistant: installed into its directory like the other built-in skills (`assistantskills.Sync`: `.claude/skills`, `.agents/skills`; the Codex assistant via extraRoots).
-- Claude Agents started by Persona: when node starts, it writes the skills as a plugin (`<node dir>/agent-plugin/<version>`, `assistantskills.WritePlugin`; `ForAgents` lists the ones for Agents),
-  and the launch command adds `--plugin-dir` with that version's directory. Like `--mcp-config` and Persona's hooks plugin, it applies only to that one session. Inside the session it is called `persona:persona-office`.
+- Assistant: installed into its directory by `assistantskills.Sync` (`.claude/skills`, `.agents/skills`; the Codex assistant via extraRoots) when the official `office` extension is granted.
+- Claude Agents started by Persona: when node starts, it writes the Agents' plugin (`<node dir>/agent-plugin/<version>`, `assistantskills.WritePlugin`; built-in `ForAgents` is empty by default, and extension skills for Agents live in `agent-plugin/extension-skills`),
+  and the launch command adds `--plugin-dir` with that version's directory. Like `--mcp-config` and Persona's hooks plugin, it applies only to that one session. Once the official `office` extension is installed, it appears inside the session as `persona:persona-office`.
   - Added only for Claude Code 2.1 and later (`pluginMinVersion`): older versions reject unknown flags and the whole launch fails. If the version cannot be queried, it is not added either and the launch proceeds as before.
   - The version is queried once on every hello; at launch it is queried again only if more than 10 minutes have passed (each query starts a login shell).
-  - Versioned since #16265: `<version>` is the hash of the built-in skills, or, once the node keeps extension skills for Agents (`agent-plugin/extension-skills`, `docs/extensions/extensions.md` "Skills for Agents on every computer"), a hash of the built-ins and each of those skills' digests. A version directory is written once and never changed in place, so a running session keeps the skills and the script path it started with while a newer node, or a new set of extension skills, writes the next version beside it; new starts and resumes take the current one. The current and the two versions before it are kept (`.persona-plugin-versions` lists them, the current first); older ones, and the unversioned plugin older nodes wrote into `agent-plugin` itself, are removed best-effort. `personad node doctor` reports that old layout as stale (`unversioned`) until the node restarts or `--fix` runs.
+  - Versioned since #16265: `<version>` is the hash of the built-in skills, or, once the node keeps extension skills for Agents (`agent-plugin/extension-skills`, `docs/extensions/extensions.md` "Skills for Agents on every computer"), a hash of the built-ins and each of those skills' digests. A version directory is written once and never changed in place, so a running session keeps the skills and the program path it started with while a newer node, or a new set of extension skills, writes the next version beside it; new starts and resumes take the current one. The current and the two versions before it are kept (`.persona-plugin-versions` lists them, the current first); older ones, and the unversioned plugin older nodes wrote into `agent-plugin` itself, are removed best-effort. `personad node doctor` reports that old layout as stale (`unversioned`) until the node restarts or `--fix` runs.
 - Codex Agents started by Persona: not included yet. We have not found a way to add a skills directory per session for Codex without writing `CODEX_HOME/skills`.
 
 ### No approval every time
 
-The generate command does not pop an approval card on the user's phone: when Persona starts claude, it allows this one command with `--allowedTools`, matching only the absolute path and valid only for that session.
-- Agents started by Persona: `Bash(sh <node dir>/agent-plugin/<version>/skills/persona-office/scripts/office.sh *)`, added together with the `--plugin-dir` that loads the plugin (Claude Code 2.1 and later).
-- Assistant: the same rule for `.claude/skills/persona-office/scripts/office.sh` in its directory, appended after its existing `--allowedTools mcp__persona`.
-- Which scripts get the rule is one table in `assistantskills` (`builtinRules`, the `noAsk` field; `office.sh` is the only one). The node issues a rule only for its own intact copy (`assistantskills.NoAskScripts`): the skill and the script are a real directory and file, reached through no link, with the bytes this binary carries, in a directory whose stamp says the node wrote it. Otherwise the command asks like any other; the next sync puts the node's copy back.
-- The name is reserved (#16265): a skill called `persona-office` in the user's space (`~/.persona/skills`, imported ZIPs included) is not linked over the built-in copy, so it cannot inherit the rule. Before, it was, in Inbox conversations too. The node logs that it was skipped. The one exception is the official office package's skill, which takes the built-in's place once granted ("From the office extension" below).
+The generate command does not pop an approval card on the user's phone: when Persona starts claude with the granted `office` extension skill in place, it allows this one command with `--allowedTools`, matching only the absolute path and valid only for that session.
+- Agents started by Persona: `Bash(<node dir>/agent-plugin/<version>/skills/persona-office/bin/office *)`, added together with the `--plugin-dir` that loads the plugin (Claude Code 2.1 and later).
+- Assistant: the same rule for `.claude/skills/persona-office/bin/office` in its directory, appended after its existing `--allowedTools mcp__persona`.
+- Which granted programs get the rule is one table in `assistantskills` (`builtinRules`, the `grant` field), not something a manifest declares. The node issues a rule only for a copy that still hashes to the granted digest (`assistantskills.NoAskAssistantPrograms` / `NoAskPluginPrograms`): the skill and program are a real directory and file, reached through no link, in a directory with the node's grant record. Otherwise the command asks like any other; the next sync restores the granted copy.
+- The name stays reserved (#16265): a skill called `persona-office` in the user's space (`~/.persona/skills`, imported ZIPs included) or from an ungranted extension is never linked or copied in, so it cannot claim the name or inherit the rule. The node logs that it was skipped. Only the official `office` package's granted skill may hold `persona-office` ("From the office extension" below).
 - Not written into any settings file. Sessions the user opens themselves are unaffected, and the launcher's own `--settings` still applies (since #1462 Persona only passes `--settings` to managed launchers).
 
 Why it works this way (tried on real claude on 2026-11-04):
 - Not the skill's `allowed-tools`: with it, invoking the skill itself needs approval (rejected outright under `-p`), and rules hard-coded in SKILL.md cannot carry each machine's paths.
-- Not a wildcard like `*/persona-office/scripts/office.sh`: an Agent could write a same-named script in its own directory (no prompt under acceptEdits) and it would be allowed. We tried it and it really ran. Matching only the absolute path blocks this.
+- Not a wildcard like `*/persona-office/bin/office`: an Agent could write a same-named executable in its own directory (no prompt under acceptEdits) and it would be allowed. We tried it and it really ran. Matching only the absolute path blocks this.
 - Not written into Persona's settings file: since #1462 most launches no longer pass it.
-- Claude Code splits commands chained with `;` or `&&` and checks each one; files under `.claude/` are not modified without asking either. So the assistant's copy of the script cannot be swapped silently.
+- Claude Code splits commands chained with `;` or `&&` and checks each one; files under `.claude/` are not modified without asking either. So the assistant's copy cannot be swapped silently.
 - `-o` can only write files of the same kind (`.docx` / `.pptx` / `.xlsx`), so one allowed command cannot overwrite files like `~/.zshrc`.
-- That is why SKILL.md requires one file per command and the script's absolute path written out, not assembled from shell variables.
+- That is why SKILL.md requires one file per command and the program's absolute path written out, not assembled from shell variables.
 
 ### From the office extension
 
-The generator is moving out of `personad` into the official `office` extension (#16265). Its package has a skill named
+The generator lives in the optional official `office` extension (`extensions/office`, #16265, #49307). Its package has a skill named
 `persona-office` with a program `office` (`bin/office`, `bin/office.exe` on Windows, see `docs/extensions/extensions.md`
-"Programs in a skill"). Once the manager grants it, that skill takes the built-in's place for the assistant and for
-the Agents Persona starts on every computer; nothing else changes for the user.
+"Programs in a skill"). Once installed from the official market and granted by the manager, that skill is delivered to the assistant and to
+the Agents Persona starts on every computer.
 
 - **Who gets the grant**: only the package of extension `office` installed from the official market and verified with
   the official signing key or a retired one (`officialPackage` in `server/internal/extmgr`). A package under
@@ -56,7 +55,7 @@ the Agents Persona starts on every computer; nothing else changes for the user.
   skill lacks the program `office`. Before the manager has first read its markets (just after it starts), the
   package's own record decides alone (installed from a market, the official or a retired signing key), so the
   assistant does not drop the granted skill and take it back; the Agents' round waits for the markets.
-- **The table is the host's**: which built-in may be taken, by which extension, and which of its programs run without
+- **The table is the host's**: which reserved name may be granted, to which extension, and which of its programs run without
   asking is one table in `assistantskills` (`builtinRules`, the `grant` field), not something a manifest declares. The
   manager grants only what that table names, and says so with `granted` on the skill it sends (`assistant.prepare`'s
   `plugin_skills`, `agent.skills.apply`, `docs/protocol/protocol.md`); the node takes a grant only for the extension and
@@ -64,7 +63,7 @@ the Agents Persona starts on every computer; nothing else changes for the user.
   in a plugin version).
 - **No card for its program**: the program runs without an approval card only at the exact path the node wrote it to,
   and only while that copy still hashes to the digest granted: `Bash(<skill>/bin/office *)`, the program run directly
-  with no shell in between (the built-in's `office.sh` rule goes when the granted skill replaces it). The assistant gets
+  with no shell in between. The assistant gets
   the rule for its copy in `.claude/skills`, an Agent for the copy in its plugin version. A changed or moved copy, or
   one reached through a link, gets no rule and asks like any other command; the next sync copies the granted skill in
   again. A running assistant reads its rules only at start, so when they change (the grant comes, its copy changes or
@@ -74,13 +73,12 @@ the Agents Persona starts on every computer; nothing else changes for the user.
   no skill of the user's takes `persona-office` (names are compared with case and Unicode form folded). The manager
   leaves such a skill out and logs it once; with the grant, the office package's skill replaces a user's skill of the
   name too.
-- **Going back**. Switching the package off, switching its skill off or uninstalling it stops the grant. The next
-  sync restores the built-in script only where the binary provides the command. On `persona_without_office` and
-  `persona_core_only` nodes the skill disappears until an official program is available again. A manager or node from
-  before the grant keeps the built-in: an older manager sends no `granted`, and an older node ignores it.
-- **During the cutover** the built-in CLI remains available to existing scripts on full builds. The official package
-  can supply `module.office` independently through the host's module list. While installed, its enabled state, skill
-  switch and module setting decide the flag. Uninstalling returns the flag to the built-in module where present.
+- **Removing or upgrading**. Switching the package off, switching its skill off or uninstalling it stops the grant and
+  removes the `persona-office` copy on the next sync until the official package is enabled again. Upgrading from an older
+  `personad` that wrote a built-in `persona-office` copy removes that stale copy (and its legacy shell wrapper) cleanly
+  on the next `Sync` / `WritePlugin`.
+- **Module flag**: the official `office` package supplies `module.office` through the host's `ExtensionModules` list; while
+  installed, its enabled state and skill switch decide the flag.
 - **Not verified yet**: the Windows rule (`bin\office.exe`) has not been tried on a Windows machine. If Claude Code does
   not match it, the command shows the approval card as any other would.
 - **Open defaults** (the maintainer's to decide in #16265): existing hubs do not install the office package
@@ -91,10 +89,10 @@ the Agents Persona starts on every computer; nothing else changes for the user.
 
 | Command | What it does |
 | --- | --- |
-| `personad office docx <file.md> [-o out.docx] [--title T]` | Word document, A4 |
-| `personad office pptx <file.md> [-o out.pptx] [--title T]` | 16:9 presentation |
-| `personad office xlsx <file.json\|file.csv> [-o out.xlsx]` | Excel workbook |
-| `personad office check <file.docx\|.xlsx\|.pptx>` | Reads the structure back, ours or anyone else's |
+| `<skill>/bin/office docx <file.md> [-o out.docx] [--title T]` | Word document, A4 |
+| `<skill>/bin/office pptx <file.md> [-o out.pptx] [--title T]` | 16:9 presentation |
+| `<skill>/bin/office xlsx <file.json\|file.csv> [-o out.xlsx]` | Excel workbook |
+| `<skill>/bin/office check <file.docx\|.xlsx\|.pptx>` | Reads the structure back, ours or anyone else's |
 
 - Without `-o`, the output goes next to the input with the matching extension. After writing, it prints JSON: `file` (absolute path), `bytes`, `check` (same as the check result).
 - It never writes over its input and takes no Office file as input (`docx notes.docx`, or `-o` naming the input by any path, exits 2). It replaces the output in one step (a temporary file beside it, renamed over it), so a failed write leaves the earlier file as it was; the output's folder must be writable. A link at `-o` is replaced, not written through. A new output gets 0644 less the umask; a replaced one keeps its mode, and one you cannot write (made read-only, say) is left alone and the command exits 1.
@@ -147,7 +145,7 @@ Excel and Numbers still recompute everything on open (`fullCalcOnLoad`).
 
 ## How it was verified
 
-- Unit tests in `server/internal/modules/office/office`: every part's XML is valid; content, numbering, images, tables and formula values are all present; check can read them back.
+- Unit tests in `server/extensions/office` and `extensions/office/internal/office`: every part's XML is valid; content, numbering, images, tables and formula values are all present; check can read them back.
 - Synthetic samples cross-checked on macOS (2026-11-04):
   - QuickLook thumbnails: documents, every kind of slide, and workbook formula values all display correctly.
   - `textutil` reads the docx.

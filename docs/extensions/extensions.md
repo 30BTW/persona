@@ -3980,8 +3980,8 @@ The [source handler contract](source-api-handlers.md) defines the separate typed
 
 - `skills`: skill directories in the package (each with a `SKILL.md`). The hub brings them in `assistant.prepare` to the computer that runs the assistant (each skill's files only once per computer, after that only a digest;
   those the node reports as "missing" are brought again next time). The assistant's check of its directories every minute compares the skills' digests as well as the CLAUDE.md, so a skill that an upgrade changes reaches that computer within a minute even when the CLAUDE.md stays the same (#4256); other computers with an open conversation in the assistant's directory are checked the same way. The node puts them in `~/.persona/plugin-skills/<name>` and copies them into the assistant directory like built-in skills; the user's own skill with the same name takes precedence; they are removed from the assistant directory when the extension is disabled or uninstalled.
-  A skill named like a built-in that does not give way to extensions (`persona-office`) is not sent, with one exception: the
-  official office package's skill, which the hub sends with `granted` and which then takes the place of the built-in and of a
+  A skill named like a built-in that does not give way to extensions or a host-reserved name (`persona-office`) is not sent, with one exception: the
+  official office package's skill, which the hub sends with `granted` and which claims `persona-office` over any
   user's skill of that name (`docs/assistant/office.md` "From the office extension").
   In the skill list their source is `plugin`. One extension's skills total at most 8 MB.
   **Write a skill's approval wording tier-neutral**: a `SKILL.md` describes how to use its tools, what each write does and
@@ -4231,12 +4231,12 @@ skills; nothing else changes for them.
 - **Which Agents**: only Claude Code 2.1 and later started by Persona in herdr or Orca, the same as the built-in plugin.
   Codex, pi, opencode and Paseo Agents get none, nor do sessions the user opens themselves. The skills are not in the
   session skill catalog (`session.skills`), which reads only the Agent's own skill directories.
-- **Names**: a skill named like a built-in skill that does not give way to extensions (for example `persona-office`)
-  is left out, so the built-in keeps its name and its no-ask rule. Between extensions, the first in the registry's
+- **Names**: a skill named like a built-in skill that does not give way to extensions or a host-reserved name (for example `persona-office`)
+  is left out, so ungranted extensions cannot claim the name or inherit no-ask rules. Between extensions, the first in the registry's
   order keeps a name and the others' skill of that name is left out (logged). An extension's skill never gets a no-ask
-  rule: its commands ask like any other. The one exception is a built-in's place the host's own table grants
+  rule: its commands ask like any other. The one exception is a reserved name the host's own table grants
   (`assistantskills` `builtinRules`, not the manifest): the official office package's `persona-office`, with its
-  program `office`, takes the built-in's place (sent with `granted`), and that program runs without a card at the path
+  program `office`, is delivered with `granted`, and that program runs without a card at the path
   the node wrote it to; every other skill of the name is left out
   (`docs/assistant/office.md` "From the office extension").
 - **Delivery**: the manager sends each computer the whole set with `agent.skills.apply`

@@ -13,10 +13,10 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost"
 )
 
-// The agents Persona starts get Persona's skills (persona-office, #1300) as a plugin in the node's own directory,
-// loaded for that session only (claude --plugin-dir), like its --settings and --mcp-config: nothing goes into the
-// machine's Claude or Codex skills, so sessions the user starts themselves are left as they are. The assistant gets
-// them in its directory instead (assistantskills.Sync).
+// The agents Persona starts get Persona's extension skills (such as the official office extension's persona-office)
+// as a plugin in the node's own directory, loaded for that session only (claude --plugin-dir), like its --settings and
+// --mcp-config: nothing goes into the machine's Claude or Codex skills, so sessions the user starts themselves are left
+// as they are. The assistant gets them in its directory instead (assistantskills.Sync).
 
 // pluginMinVersion is the first Claude Code taken to know --plugin-dir: an older one would refuse to start over it,
 // so it starts without the skills.
@@ -32,15 +32,14 @@ func (n *Node) pluginDir() string { return assistantskills.PluginPath(n.pluginRo
 
 // A built-in skill's script runs without a card on the phone: the start allows exactly `sh <its script> …`, at the
 // absolute path the node itself wrote it to (--allowedTools: Claude Code's own rule, for that session only, added to
-// whatever settings the launcher brings). Which scripts is one table (assistantskills builtinRules: persona-office's
-// office.sh now), and a rule is issued only while the copy there is still the node's own, a directory and not a link
-// with the bytes this binary carries (assistantskills.NoAskScripts): a user's skill of the same name linked over the
-// built-in, or an edited copy, gets no rule and asks like any other command (#16265). Not a pattern:
-// `*/persona-office/scripts/office.sh` would also let through a script of that name the agent wrote in its own
-// directory (acceptEdits writes there without asking) — tested, it ran (#1300). Nor the skill's allowed-tools: that
-// makes starting the skill itself a permission request, and a static SKILL.md cannot name the node's path. Claude Code
-// splits `a; b` and `a && b` and asks for every part, and does not write under .claude/ without asking, so the
-// assistant's copy cannot be changed behind the rule either.
+// whatever settings the launcher brings). Which scripts is one table (assistantskills builtinRules), and a rule is
+// issued only while the copy there is still the node's own, a directory and not a link with the bytes this binary
+// carries (assistantskills.NoAskScripts): a user's skill of the same name linked over the built-in, or an edited copy,
+// gets no rule and asks like any other command (#16265). Not a pattern: a wildcard script path would also let through
+// a script of that name the agent wrote in its own directory (acceptEdits writes there without asking) — tested, it ran
+// (#1300). Nor the skill's allowed-tools: that makes starting the skill itself a permission request, and a static
+// SKILL.md cannot name the node's path. Claude Code splits `a; b` and `a && b` and asks for every part, and does not
+// write under .claude/ without asking, so the assistant's copy cannot be changed behind the rule either.
 func noAskRule(script string) string { return "Bash(sh " + script + " *)" }
 
 // noAskProgramRule is the no-ask rule of a granted program (assistantskills.NoAskAssistantPrograms,

@@ -70,7 +70,6 @@ class CoreOnlySmokeDiscoveryTests(unittest.TestCase):
                 "lark",
                 "mail",
                 "message-reactions",
-                "office",
                 "phone-extra",
                 "screen-share",
                 "voice",

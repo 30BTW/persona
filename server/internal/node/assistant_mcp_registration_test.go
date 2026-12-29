@@ -96,12 +96,11 @@ func TestAssistantMCPRegistrationAtStart(t *testing.T) {
 				if len(servers) != 1 || servers["persona"] == nil || servers[compat.MCPServer] != nil {
 					t.Fatal(servers)
 				}
-				// Since #19442, the Office no-ask rule requires a node-written copy, so the setup syncs skills as prepare does.
 				if engine == "guest" {
 					if want := compat.MCPAllowedToolNames([]string{"lark_agent_reply"}); !slices.Equal(allowed, want) {
 						t.Fatalf("guest allowed %v, want %v", allowed, want)
 					}
-				} else if !slices.Contains(allowed, "mcp__persona") || slices.Contains(allowed, "mcp__"+compat.MCPServer) || !slices.Contains(allowed, noAskRule(filepath.Join(n.assistantSkillsDir(), "persona-office", "scripts", "office.sh"))) {
+				} else if !slices.Contains(allowed, "mcp__persona") || slices.Contains(allowed, "mcp__"+compat.MCPServer) || slices.ContainsFunc(allowed, func(s string) bool { return strings.Contains(s, "office.sh") }) {
 					t.Fatalf("allowed = %v", allowed)
 				}
 				wantBuiltin := []string{"Bash", "Read", "Write", "Edit", "Monitor", "Skill", "Agent", "ListAgents", "SendMessage", "TaskStop", "WebFetch", "WebSearch", "ToolSearch"}
