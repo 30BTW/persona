@@ -222,15 +222,13 @@ func (h *Host) invalidateLook() {
 }
 
 // writeOutcomeUnknown reports whether an error from an Orca write RPC cannot rule out that the mutation took effect
-// (such as a transport disconnect, context cancellation/deadline, or runtime_timeout after dispatch), as opposed to
-// an explicit runtime refusal or pre-dispatch failure.
+// (such as a transport disconnect, context cancellation/deadline, or an ambiguous runtime error like runtime_error or
+// runtime_timeout), as opposed to a definite pre-execution refusal (orcart.Refused / orcart.ErrRefused) or
+// pre-dispatch failure.
 func writeOutcomeUnknown(err error) bool {
-	if err == nil || errors.Is(err, host.ErrNotDelivered) || errors.Is(err, orcart.ErrNotRunning) || errors.Is(err, orcart.ErrIncompatible) {
+	if err == nil || errors.Is(err, host.ErrNotDelivered) || errors.Is(err, orcart.ErrNotRunning) ||
+		errors.Is(err, orcart.ErrIncompatible) || errors.Is(err, orcart.ErrRefused) || orcart.Refused(err) {
 		return false
-	}
-	var rpcErr *orcart.Error
-	if errors.As(err, &rpcErr) {
-		return rpcErr.Code == "runtime_timeout"
 	}
 	return true
 }

@@ -111,6 +111,7 @@ type folderDeleteParams struct {
 func (o *Host) DeleteWorkspace(ctx context.Context, w Worktree, folder, deleteBranch, force bool, clearSeeded func() bool) (removal, error) {
 	var result removal
 	var err error
+	hadUnknown := false
 	if folder {
 		err = o.c.Call(ctx, 2*time.Minute, "folderWorkspace.delete", folderDeleteParams{
 			FolderWorkspaceID: strings.TrimPrefix(w.WorktreeID, "folder:"), RequireUniqueID: true}, &result)
@@ -128,17 +129,20 @@ func (o *Host) DeleteWorkspace(ctx context.Context, w Worktree, folder, deleteBr
 			var rpcErr *orcart.Error
 			// A refused selector, archive hook or permission check must never trigger cache removal or a retry.
 			if errors.As(err, &rpcErr) && rpcErr.Code == "runtime_error" && clearSeeded != nil && clearSeeded() {
+				hadUnknown = true
 				err = callRM()
 			}
 		}
 	}
 	if err != nil {
+		if hadUnknown || writeOutcomeUnknown(err) {
+			o.invalidateLook()
+		}
 		// A transport error after dispatch cannot establish whether the runtime mutated anything.
 		var rpcErr *orcart.Error
 		if errors.As(err, &rpcErr) && rpcErr.Code != "runtime_timeout" {
 			return result, RuntimeError(err)
 		}
-		o.invalidateLook()
 		return removal{Unknown: true}, nil
 	}
 	o.invalidateLook()

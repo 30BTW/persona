@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"path/filepath"
 	"runtime"
@@ -2377,10 +2378,10 @@ func TestLookWriteInvalidationAndLiveChecks(t *testing.T) {
 			beforeEpoch := h.lookEpoch
 			h.mu.Unlock()
 
-			// Explicit refusal from Orca on RenameSlot / NameAgent must NOT detach the active flight.
+			// Definite pre-execution refusal (orcart.Refused) on RenameSlot / NameAgent must NOT detach the active flight.
 			// Use the existing title because orcarttest.Fake applies answerLocked before invoking Handle.
 			fake.Handle("terminal.rename", func(p orcarttest.Params) any {
-				return orcarttest.Fail{Code: "invalid_params"}
+				return orcarttest.Fail{Code: "invalid_argument"}
 			})
 			if err := h.RenameSlot(t.Context(), "tab1", "claude-1"); err == nil {
 				t.Fatal("expected RenameSlot explicit refusal")
@@ -2498,12 +2499,12 @@ func TestLookWriteInvalidationAndLiveChecks(t *testing.T) {
 				t.Fatalf("Composer.Create unknown outcome did not invalidate look (%d -> %d)", beforeTimeoutCreate, afterTimeoutCreate)
 			}
 
-			// 2. Host.DeleteWorkspace: explicit refusal keeps epoch; confirmed and unknown outcome both invalidate.
+			// 2. Host.DeleteWorkspace: definite pre-execution refusal keeps epoch; ambiguous and confirmed outcomes invalidate.
 			h.mu.Lock()
 			epBeforeDel := h.lookEpoch
 			h.mu.Unlock()
 			fake.Handle("worktree.rm", func(p orcarttest.Params) any {
-				return orcarttest.Fail{Code: "archive_failed"}
+				return orcarttest.Fail{Code: "invalid_argument"}
 			})
 			if _, err := h.DeleteWorkspace(t.Context(), w, false, false, false, nil); err == nil {
 				t.Fatal("expected DeleteWorkspace explicit refusal")
@@ -2516,6 +2517,19 @@ func TestLookWriteInvalidationAndLiveChecks(t *testing.T) {
 			h.mu.Unlock()
 
 			fake.Handle("worktree.rm", func(p orcarttest.Params) any {
+				return orcarttest.Fail{Code: "runtime_error"}
+			})
+			if _, err := h.DeleteWorkspace(t.Context(), w, false, false, false, nil); err == nil {
+				t.Fatal("expected DeleteWorkspace runtime_error")
+			}
+			h.mu.Lock()
+			epAfterRuntimeErr := h.lookEpoch
+			h.mu.Unlock()
+			if epAfterRuntimeErr <= epBeforeDel {
+				t.Fatalf("DeleteWorkspace runtime_error did not invalidate epoch (%d -> %d)", epBeforeDel, epAfterRuntimeErr)
+			}
+
+			fake.Handle("worktree.rm", func(p orcarttest.Params) any {
 				return orcarttest.Fail{Code: "runtime_timeout"}
 			})
 			rem, err := h.DeleteWorkspace(t.Context(), w, false, false, false, nil)
@@ -2525,8 +2539,8 @@ func TestLookWriteInvalidationAndLiveChecks(t *testing.T) {
 			h.mu.Lock()
 			epAfterTimeout := h.lookEpoch
 			h.mu.Unlock()
-			if epAfterTimeout <= epBeforeDel {
-				t.Fatalf("DeleteWorkspace unknown outcome did not invalidate epoch (%d -> %d)", epBeforeDel, epAfterTimeout)
+			if epAfterTimeout <= epAfterRuntimeErr {
+				t.Fatalf("DeleteWorkspace unknown outcome did not invalidate epoch (%d -> %d)", epAfterRuntimeErr, epAfterTimeout)
 			}
 
 			fake.Handle("worktree.rm", func(p orcarttest.Params) any {
@@ -2911,4 +2925,416 @@ func TestFreshTerminalListingSupersedesInFlightSnapshot(t *testing.T) {
 	if len(agents) != 0 {
 		t.Fatalf("stale view leaked closed agent(s): %+v", agents)
 	}
+}
+
+func TestOrcaAmbiguousWriteErrorInvalidatesActiveLook(t *testing.T) {
+	t.Run("writeOutcomeUnknown_classification_table", func(t *testing.T) {
+		cases := []struct {
+			name string
+			err  error
+			want bool
+		}{
+			{name: "nil", err: nil, want: false},
+			{name: "not_delivered", err: host.Mark(errors.New("blocked"), host.ErrNotDelivered), want: false},
+			{name: "not_running", err: orcart.ErrNotRunning, want: false},
+			{name: "incompatible", err: orcart.ErrIncompatible, want: false},
+			{name: "input_refusal", err: &orcart.Refusal{Reason: "permission"}, want: false},
+			{name: "refused_bad_request", err: &orcart.Error{Method: "terminal.create", Code: "bad_request"}, want: false},
+			{name: "refused_unauthorized", err: &orcart.Error{Method: "terminal.create", Code: "unauthorized"}, want: false},
+			{name: "refused_method_not_found", err: &orcart.Error{Method: "terminal.split", Code: "method_not_found"}, want: false},
+			{name: "refused_method_not_supported", err: &orcart.Error{Method: "terminal.split", Code: "method_not_supported"}, want: false},
+			{name: "refused_invalid_argument", err: &orcart.Error{Method: "terminal.rename", Code: "invalid_argument"}, want: false},
+			{name: "refused_terminal_handle_stale", err: &orcart.Error{Method: "terminal.close", Code: "terminal_handle_stale"}, want: false},
+			{name: "refused_terminal_not_writable", err: &orcart.Error{Method: "terminal.send", Code: "terminal_not_writable"}, want: false},
+			{name: "refused_terminal_gone", err: &orcart.Error{Method: "terminal.close", Code: "terminal_gone"}, want: false},
+			{name: "refused_terminal_exited", err: &orcart.Error{Method: "terminal.close", Code: "terminal_exited"}, want: false},
+			{name: "refused_runtime_busy", err: &orcart.Error{Method: "worktree.rm", Code: "runtime_busy"}, want: false},
+			{name: "refused_request_too_large", err: &orcart.Error{Method: "terminal.send", Code: "request_too_large"}, want: false},
+			{name: "refused_agent_session_not_found", err: &orcart.Error{Method: "agentSession.send", Code: "agent_session_not_found"}, want: false},
+			{name: "refused_incarnation_mismatch", err: &orcart.Error{Method: "terminal.close", Code: "incarnation_mismatch"}, want: false},
+			{name: "ambiguous_runtime_error", err: &orcart.Error{Method: "terminal.create", Code: "runtime_error"}, want: true},
+			{name: "ambiguous_runtime_timeout", err: &orcart.Error{Method: "terminal.create", Code: "runtime_timeout"}, want: true},
+			{name: "ambiguous_agent_session_operation_unknown", err: &orcart.Error{Method: "agentSession.send", Code: "agent_session_operation_unknown"}, want: true},
+			{name: "ambiguous_archive_hook_failed", err: &orcart.Error{Method: "worktree.rm", Code: "archive_hook_failed"}, want: true},
+			{name: "ambiguous_generic_rpc_error", err: &orcart.Error{Method: "worktree.create", Code: "error"}, want: true},
+			{name: "ambiguous_unknown_code", err: &orcart.Error{Method: "worktree.set", Code: "unexpected_failure"}, want: true},
+			{name: "transport_eof", err: io.EOF, want: true},
+			{name: "context_canceled", err: context.Canceled, want: true},
+			{name: "context_deadline", err: context.DeadlineExceeded, want: true},
+			{name: "plain_error", err: errors.New("broken pipe"), want: true},
+		}
+		for _, tc := range cases {
+			if got := writeOutcomeUnknown(tc.err); got != tc.want {
+				t.Errorf("%s: writeOutcomeUnknown(%v) = %v, want %v", tc.name, tc.err, got, tc.want)
+			}
+		}
+	})
+
+	type mutationCase struct {
+		name   string
+		method string
+		setup  func(t *testing.T, fake *orcarttest.Fake, h *Host, clk *fakeClock) (invoke func(ctx context.Context) error, extraWorktrees []orcarttest.Params)
+	}
+
+	wtID := "repo::" + orcaCwd
+	mutations := []mutationCase{
+		{
+			name:   "create_space",
+			method: "terminal.create",
+			setup: func(t *testing.T, fake *orcarttest.Fake, h *Host, _ *fakeClock) (func(context.Context) error, []orcarttest.Params) {
+				return func(ctx context.Context) error {
+					_, err := h.CreateSpace(ctx, orcaCwd, "new-pane")
+					return err
+				}, nil
+			},
+		},
+		{
+			name:   "split_pane",
+			method: "terminal.split",
+			setup: func(t *testing.T, fake *orcarttest.Fake, h *Host, _ *fakeClock) (func(context.Context) error, []orcarttest.Params) {
+				return func(ctx context.Context) error {
+					_, err := h.Split(ctx, host.PaneRef{Kind: host.Orca, ID: "tab1:leaf1"}, "right", orcaCwd)
+					return err
+				}, nil
+			},
+		},
+		{
+			name:   "rename_slot",
+			method: "terminal.rename",
+			setup: func(t *testing.T, fake *orcarttest.Fake, h *Host, _ *fakeClock) (func(context.Context) error, []orcarttest.Params) {
+				return func(ctx context.Context) error {
+					return h.RenameSlot(ctx, "tab1", "claude-1")
+				}, nil
+			},
+		},
+		{
+			name:   "name_agent",
+			method: "terminal.rename",
+			setup: func(t *testing.T, fake *orcarttest.Fake, h *Host, _ *fakeClock) (func(context.Context) error, []orcarttest.Params) {
+				return func(ctx context.Context) error {
+					return h.NameAgent(ctx, host.PaneRef{Kind: host.Orca, ID: "tab1:leaf1"}, "claude-1")
+				}, nil
+			},
+		},
+		{
+			name:   "rename_space",
+			method: "worktree.set",
+			setup: func(t *testing.T, fake *orcarttest.Fake, h *Host, _ *fakeClock) (func(context.Context) error, []orcarttest.Params) {
+				return func(ctx context.Context) error {
+					return h.RenameSpace(ctx, wtID, "renamed-space")
+				}, nil
+			},
+		},
+		{
+			name:   "close_pane",
+			method: "terminal.close",
+			setup: func(t *testing.T, fake *orcarttest.Fake, h *Host, _ *fakeClock) (func(context.Context) error, []orcarttest.Params) {
+				return func(ctx context.Context) error {
+					return h.Close(ctx, host.PaneRef{Kind: host.Orca, ID: "tab2:leaf2"}, "", "")
+				}, nil
+			},
+		},
+		{
+			name:   "close_slot",
+			method: "terminal.closeTab",
+			setup: func(t *testing.T, fake *orcarttest.Fake, h *Host, _ *fakeClock) (func(context.Context) error, []orcarttest.Params) {
+				return func(ctx context.Context) error {
+					return h.CloseSlot(ctx, "tab2")
+				}, nil
+			},
+		},
+		{
+			name:   "close_verified",
+			method: "terminal.close",
+			setup: func(t *testing.T, fake *orcarttest.Fake, h *Host, _ *fakeClock) (func(context.Context) error, []orcarttest.Params) {
+				term := orcart.Terminal{
+					Handle:        "term_2",
+					IncarnationID: "inc-2",
+					TabID:         "tab2",
+					LeafID:        "leaf2",
+					WorktreeID:    wtID,
+				}
+				return func(ctx context.Context) error {
+					return h.CloseVerified(ctx, term)
+				}, nil
+			},
+		},
+		{
+			name:   "create_worktree",
+			method: "worktree.create",
+			setup: func(t *testing.T, fake *orcarttest.Fake, h *Host, _ *fakeClock) (func(context.Context) error, []orcarttest.Params) {
+				wtPath := filepath.Join(t.TempDir(), "wt-new")
+				return func(ctx context.Context) error {
+					_, err := h.CreateWorktree(ctx, wtID, "feat-ambiguous", wtPath)
+					return err
+				}, nil
+			},
+		},
+		{
+			name:   "remove_agent_worktree",
+			method: "worktree.rm",
+			setup: func(t *testing.T, fake *orcarttest.Fake, h *Host, _ *fakeClock) (func(context.Context) error, []orcarttest.Params) {
+				fake.SetStatus(orcarttest.Params{"capabilities": []string{RemoveBranchPolicy}})
+				w := &orcart.Worktree{
+					WorktreeID:    wtID,
+					RepoID:        "repo",
+					Path:          orcaCwd,
+					Branch:        "refs/heads/main",
+					HostID:        "local",
+					InstanceID:    "inst-1",
+					WorkspaceKind: "git",
+				}
+				return func(ctx context.Context) error {
+					_, _, err := h.RemoveAgentWorktree(ctx, w, false, false, func() {})
+					return err
+				}, nil
+			},
+		},
+		{
+			name:   "agent_worktree_source_repoadd",
+			method: "repo.add",
+			setup: func(t *testing.T, fake *orcarttest.Fake, h *Host, _ *fakeClock) (func(context.Context) error, []orcarttest.Params) {
+				repoDir := filepath.FromSlash("/opt/persona-orca-ambiguous-repoadd")
+				return func(ctx context.Context) error {
+					_, err := h.AgentWorktreeSource(ctx, repoDir, false)
+					return err
+				}, nil
+			},
+		},
+		{
+			name:   "composer_create",
+			method: "worktree.create",
+			setup: func(t *testing.T, fake *orcarttest.Fake, h *Host, clk *fakeClock) (func(context.Context) error, []orcarttest.Params) {
+				wtDir := mkdir(t, filepath.Join(t.TempDir(), "repo"))
+				compWTID := "repo::" + wtDir
+				compWT := orcarttest.Params{
+					"worktreeId":    compWTID,
+					"repoId":        "repo",
+					"path":          wtDir,
+					"branch":        "refs/heads/main",
+					"hostId":        "local",
+					"workspaceKind": "git",
+				}
+				fake.SetWorktrees(
+					orcarttest.Worktree(wtID, orcaCwd, "refs/heads/main",
+						freshAgentRow("tab1:leaf1", "claude", "working", clk.Now()),
+						freshAgentRow("tab2:leaf2", "codex", "done", clk.Now()),
+					),
+					compWT,
+				)
+				fake.Handle("repo.show", func(orcarttest.Params) any {
+					return orcarttest.Params{"repo": orcarttest.Params{"displayName": "repo", "worktreeBaseRef": "main"}}
+				})
+				fake.Handle("repo.sparsePresets", func(orcarttest.Params) any {
+					return orcarttest.Params{"presets": []any{}}
+				})
+				fake.SetStatus(orcarttest.Params{"capabilities": []string{"worktree.open-existing-branch.v2-request.v1"}})
+				composer := Composer(func(ctx context.Context, kind, id string) (*Host, Worktree, []Worktree, func(), error) {
+					selected, trees, err := h.ComposerWorkspace(ctx, id)
+					return h, selected, trees, func() {}, err
+				})
+				raw, _ := json.Marshal(map[string]any{"parent_workspace_id": compWTID, "name": "feat"})
+				return func(ctx context.Context) error {
+					_, err := composer.Create(ctx, "orca", compWTID, raw, 128)
+					return err
+				}, []orcarttest.Params{compWT}
+			},
+		},
+		{
+			name:   "delete_workspace_worktree",
+			method: "worktree.rm",
+			setup: func(t *testing.T, fake *orcarttest.Fake, h *Host, _ *fakeClock) (func(context.Context) error, []orcarttest.Params) {
+				w := Worktree{
+					WorktreeID:    wtID,
+					RepoID:        "repo",
+					Path:          orcaCwd,
+					Branch:        "refs/heads/main",
+					HostID:        "local",
+					InstanceID:    "inst-1",
+					WorkspaceKind: "git",
+				}
+				return func(ctx context.Context) error {
+					_, err := h.DeleteWorkspace(ctx, w, false, false, false, nil)
+					return err
+				}, nil
+			},
+		},
+		{
+			name:   "delete_workspace_folder",
+			method: "folderWorkspace.delete",
+			setup: func(t *testing.T, fake *orcarttest.Fake, h *Host, _ *fakeClock) (func(context.Context) error, []orcarttest.Params) {
+				w := Worktree{
+					WorktreeID:    "folder:sample-id",
+					Path:          orcaCwd,
+					HostID:        "local",
+					InstanceID:    "sample-id",
+					WorkspaceKind: "folder-workspace",
+				}
+				return func(ctx context.Context) error {
+					_, err := h.DeleteWorkspace(ctx, w, true, false, false, nil)
+					return err
+				}, nil
+			},
+		},
+	}
+
+	for _, mc := range mutations {
+		t.Run(mc.name, func(t *testing.T) {
+			for _, outcome := range []struct {
+				name           string
+				code           string
+				wantInvalidate bool
+			}{
+				{name: "refused_keeps_inflight_look", code: "runtime_busy", wantInvalidate: false},
+				{name: "runtime_error_invalidates_stale_look", code: "runtime_error", wantInvalidate: true},
+			} {
+				t.Run(outcome.name, func(t *testing.T) {
+					fake, h, _, clk, _ := steadyReadHost(t)
+					invoke, extraWorktrees := mc.setup(t, fake, h, clk)
+
+					// Hold an active Snapshot on worktree.ps while it carries pre-write ("working") state.
+					ready, release := holdWithCleanup(t, fake, "worktree.ps")
+					type snapOutcome struct {
+						layout *host.Layout
+						err    error
+					}
+					snapCh := make(chan snapOutcome, 1)
+					go func() {
+						l, err := h.Snapshot(t.Context())
+						snapCh <- snapOutcome{layout: l, err: err}
+					}()
+					waitSignal(t, mc.name+" Snapshot held on worktree.ps", ready)
+					oldFlight, _ := activeLookFlight(h)
+					if oldFlight == nil {
+						t.Fatalf("%s: expected active lookFlight", mc.name)
+					}
+					h.mu.Lock()
+					beforeEpoch := h.lookEpoch
+					h.mu.Unlock()
+
+					// Transition backend state to post-write ("done") while the old look is still held.
+					nextWorktrees := append([]orcarttest.Params{orcarttest.Worktree(
+						wtID, orcaCwd, "refs/heads/main",
+						freshAgentRow("tab1:leaf1", "claude", "done", clk.Now()),
+						freshAgentRow("tab2:leaf2", "codex", "done", clk.Now()),
+					)}, extraWorktrees...)
+					fake.SetWorktrees(nextWorktrees...)
+					fake.Handle(mc.method, func(orcarttest.Params) any {
+						return orcarttest.Fail{Code: outcome.code}
+					})
+
+					beforeCalls := fake.Count(mc.method)
+					if err := invoke(t.Context()); err == nil {
+						t.Fatalf("%s (%s): expected error from %s", mc.name, outcome.code, mc.method)
+					}
+					if fake.Count(mc.method) <= beforeCalls {
+						t.Fatalf("%s (%s): write RPC %s was never dispatched", mc.name, outcome.code, mc.method)
+					}
+
+					h.mu.Lock()
+					afterEpoch := h.lookEpoch
+					curFlight := h.lookFlight
+					oldInvalidated := oldFlight.invalidated
+					h.mu.Unlock()
+
+					if outcome.wantInvalidate {
+						if afterEpoch <= beforeEpoch || curFlight == oldFlight || !oldInvalidated {
+							t.Fatalf("%s (%s): stale look was NOT invalidated (epoch %d->%d, sameFlight=%v, invalidated=%v)",
+								mc.name, outcome.code, beforeEpoch, afterEpoch, curFlight == oldFlight, oldInvalidated)
+						}
+					} else {
+						if afterEpoch != beforeEpoch || curFlight != oldFlight || oldInvalidated {
+							t.Fatalf("%s (%s): definite refusal unexpectedly invalidated look (epoch %d->%d, sameFlight=%v, invalidated=%v)",
+								mc.name, outcome.code, beforeEpoch, afterEpoch, curFlight == oldFlight, oldInvalidated)
+						}
+					}
+
+					release()
+					waitSignal(t, mc.name+" old flight done", oldFlight.done)
+					res := recv(t, mc.name+" Snapshot result", snapCh)
+					if res.err != nil {
+						t.Fatalf("%s (%s): Snapshot err = %v", mc.name, outcome.code, res.err)
+					}
+
+					got := agentStatusMap(res.layout.Agents)
+					if outcome.wantInvalidate {
+						// Invalidated flight must have been discarded and re-read, seeing post-write "done" state.
+						if got["orca:tab1:leaf1"] != "claude:"+proto.StatusDone {
+							t.Fatalf("%s (%s): Snapshot returned stale pre-write state %v, want claude:done",
+								mc.name, outcome.code, got)
+						}
+						agents, err := h.Agents(t.Context())
+						if err != nil {
+							t.Fatalf("%s (%s): follow-up Agents err = %v", mc.name, outcome.code, err)
+						}
+						if gotAgents := agentStatusMap(agents); gotAgents["orca:tab1:leaf1"] != "claude:"+proto.StatusDone {
+							t.Fatalf("%s (%s): cached view committed stale pre-write state %v, want claude:done",
+								mc.name, outcome.code, gotAgents)
+						}
+					} else {
+						// Non-invalidated flight finishes normally with its held pre-write answer.
+						if got["orca:tab1:leaf1"] != "claude:"+proto.StatusWorking {
+							t.Fatalf("%s (%s): non-invalidated Snapshot got %v, want held claude:working",
+								mc.name, outcome.code, got)
+						}
+					}
+				})
+			}
+		})
+	}
+
+	t.Run("delete_workspace_retry_after_runtime_error_still_invalidates", func(t *testing.T) {
+		fake, h, _, clk, _ := steadyReadHost(t)
+		w := Worktree{
+			WorktreeID:    wtID,
+			RepoID:        "repo",
+			Path:          orcaCwd,
+			Branch:        "refs/heads/main",
+			HostID:        "local",
+			InstanceID:    "inst-1",
+			WorkspaceKind: "git",
+		}
+		ready, release := holdWithCleanup(t, fake, "worktree.ps")
+		snapCh := make(chan error, 1)
+		go func() {
+			_, err := h.Snapshot(t.Context())
+			snapCh <- err
+		}()
+		waitSignal(t, "Snapshot held before DeleteWorkspace retry", ready)
+		oldFlight, _ := activeLookFlight(h)
+		h.mu.Lock()
+		beforeEpoch := h.lookEpoch
+		h.mu.Unlock()
+
+		var attempts atomic.Int32
+		fake.Handle("worktree.rm", func(orcarttest.Params) any {
+			if attempts.Add(1) == 1 {
+				return orcarttest.Fail{Code: "runtime_error"}
+			}
+			return orcarttest.Fail{Code: "runtime_busy"}
+		})
+		fake.SetWorktrees(orcarttest.Worktree(
+			wtID, orcaCwd, "refs/heads/main",
+			freshAgentRow("tab1:leaf1", "claude", "done", clk.Now()),
+			freshAgentRow("tab2:leaf2", "codex", "done", clk.Now()),
+		))
+		if _, err := h.DeleteWorkspace(t.Context(), w, false, false, false, func() bool { return true }); err == nil {
+			t.Fatal("expected DeleteWorkspace error on retried runtime_busy")
+		}
+		if attempts.Load() != 2 {
+			t.Fatalf("worktree.rm attempts = %d, want 2", attempts.Load())
+		}
+		h.mu.Lock()
+		afterEpoch := h.lookEpoch
+		curFlight := h.lookFlight
+		h.mu.Unlock()
+		if afterEpoch <= beforeEpoch || curFlight == oldFlight {
+			t.Fatalf("retried DeleteWorkspace after runtime_error did not invalidate look (epoch %d->%d)", beforeEpoch, afterEpoch)
+		}
+		release()
+		waitSignal(t, "old flight done after DeleteWorkspace retry", oldFlight.done)
+		if err := recv(t, "Snapshot completion", snapCh); err != nil {
+			t.Fatalf("Snapshot err = %v", err)
+		}
+	})
 }
