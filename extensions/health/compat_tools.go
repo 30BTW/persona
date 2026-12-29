@@ -382,15 +382,18 @@ func (svc *service) compatIntakeDelete(ctx context.Context, w http.ResponseWrite
 	writeCompatToolOK(w, message+svc.intakeTodaySuffix(ctx, in))
 }
 
-var compatStrengthAllowedFields = map[string]string{
-	"find":    "q",
-	"create":  "name aliases primary secondary equipment weight_rule setting",
-	"update":  "id name aliases primary secondary equipment weight_rule setting",
-	"log":     "sets",
-	"draft":   "sets plan",
-	"undo":    "id",
-	"history": "id days",
-	"show":    "id",
+var compatStrengthActions = map[string]struct {
+	fields string
+	writes bool
+}{
+	"find":    {fields: "q"},
+	"create":  {fields: "name aliases primary secondary equipment weight_rule setting", writes: true},
+	"update":  {fields: "id name aliases primary secondary equipment weight_rule setting", writes: true},
+	"log":     {fields: "sets", writes: true},
+	"draft":   {fields: "sets plan", writes: true},
+	"undo":    {fields: "id", writes: true},
+	"history": {fields: "id days"},
+	"show":    {fields: "id"},
 }
 
 func (svc *service) compatToolsStrength(w http.ResponseWriter, r *http.Request) {
@@ -409,7 +412,7 @@ func (svc *service) compatToolsStrength(w http.ResponseWriter, r *http.Request) 
 		_ = json.Unmarshal(req.Args, &probe)
 		action = strings.TrimSpace(probe.Action)
 	}
-	allowed, known := compatStrengthAllowedFields[action]
+	spec, known := compatStrengthActions[action]
 	if !known {
 		compatWriteError(w, http.StatusBadRequest, "unknown_action", "unknown strength action")
 		return
@@ -421,7 +424,7 @@ func (svc *service) compatToolsStrength(w http.ResponseWriter, r *http.Request) 
 	var args strength.ToolRequest
 	argsReq := r.Clone(r.Context())
 	argsReq.Body = io.NopCloser(strings.NewReader(string(req.Args)))
-	if !decodeCompatArgs(argsReq, w, lang, action, allowed, &args) {
+	if !decodeCompatArgs(argsReq, w, lang, action, spec.fields, &args) {
 		return
 	}
 	args.Action = action
@@ -439,10 +442,20 @@ func (svc *service) compatToolsStrength(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 
-	outcome, err := st.ToolAction(r.Context(), args, req.ConversationID, lang)
+	var outcome strength.ToolOutcome
+	var err error
+	changed := spec.writes
+	if action == "undo" {
+		outcome, changed, err = st.UndoToolSet(r.Context(), args.ID)
+	} else {
+		outcome, err = st.ToolAction(r.Context(), args, req.ConversationID, lang)
+	}
 	if err != nil {
 		svc.writeStrengthToolError(w, lang, err)
 		return
+	}
+	if changed {
+		svc.invalidateHome()
 	}
 	result, err := json.Marshal(outcome.Data)
 	if err != nil {
