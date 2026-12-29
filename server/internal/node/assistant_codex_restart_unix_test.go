@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/codexapptest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -205,7 +206,7 @@ func testCodexAssistantExternalWriterIsRefused(t *testing.T, method string) {
 	case <-ctx.Done():
 		t.Fatal("the original app-server did not exit")
 	}
-	clearOfflineCodexTrace(t, trace)
+	codexapptest.ClearTrace(t, trace)
 	lock, err := os.OpenFile(filepath.Join(trace, "writer.lock"), os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
 		t.Fatal(err)

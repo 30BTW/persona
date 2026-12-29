@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
 	"github.com/nwverse/persona/server/internal/node/mcpcatalog"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/telemetry"
 )
 
 // The assistant on a Codex launcher runs `codex app-server` (Codex's JSON-RPC server for IDEs, newline-delimited JSON
@@ -131,6 +132,9 @@ func (c *codexConn) call(ctx context.Context, method string, params any, out any
 	}()
 	if err := c.send(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params}); err != nil {
 		return err
+	}
+	if method == "turn/start" {
+		telemetry.NodeSendOf(ctx).Mark("codex_turn_sent", true)
 	}
 	ended := c.ended
 	if ended == nil {

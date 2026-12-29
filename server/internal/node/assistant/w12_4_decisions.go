@@ -75,13 +75,16 @@ func AnswerText(answer, lastText string) string {
 	return answer
 }
 
-// AwaitList waits for a coalesced session-list build for at most wait.
-func AwaitList(done <-chan struct{}, wait time.Duration) {
+// AwaitList reports whether the list waiter was released before the timeout.
+// Release can also mean the node stopped. It does not attest remote receipt.
+func AwaitList(done <-chan struct{}, wait time.Duration) bool {
 	t := time.NewTimer(wait)
 	defer t.Stop()
 	select {
 	case <-done:
+		return true
 	case <-t.C:
+		return false
 	}
 }
 

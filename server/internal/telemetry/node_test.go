@@ -52,6 +52,7 @@ func TestNodeSendContinuesTheHubsSend(t *testing.T) {
 	delivered.phase("typing_locked", 3*ms, true)
 	delivered.phase("start_attempt_failed", 4*ms, false)
 	delivered.phase(phaseInputWritten, 6*ms, false) // a write that failed: the attempt goes on
+	delivered.phase("codex_input_accepted", 8*ms, true)
 	delivered.phase(phaseInputWritten, 9*ms, true)
 	delivered.phase("process_ready", 12*ms, true) // after the end
 	delivered.end(t0.Add(20*ms), false)           // ended already
@@ -110,7 +111,7 @@ func TestNodeSendContinuesTheHubsSend(t *testing.T) {
 	}
 	want := map[string]string{
 		"delivered": "9 ms, status STATUS_CODE_UNSET: persona.node.t.typing_locked=3 persona.node.t.start_attempt_failed=4 " +
-			"persona.node.t.input_written=9 persona.send.outcome=ok",
+			"persona.node.t.input_written=9 persona.node.t.codex_input_accepted=8 persona.send.outcome=ok",
 		"refused": "2 ms, status STATUS_CODE_ERROR: persona.node.t.typing_locked=1 persona.send.outcome=failed",
 	}
 	for k := range want {

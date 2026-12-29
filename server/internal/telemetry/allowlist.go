@@ -249,7 +249,10 @@ var (
 	SpanNodeMachineHerdr = listedSpan("machine.herdr")
 
 	nodePhaseKeys = listedPhases("persona.node.t.", "checkpoint_waited", "typing_locked", "model_checked",
-		"agent_resolved", "profile_selected", "files_selected", "auth_checked", "preflight_done", "lifecycle_locked",
+		"agent_resolved", "profile_selected", "files_selected", "auth_checked", "preflight_done",
+		"codex_runner_requested", "codex_runner_started", "codex_initialized", "codex_thread_requested", "codex_thread_opened",
+		"codex_registered", "codex_handshake", "codex_spawn_ready", "codex_turn_sent", "codex_input_accepted",
+		"codex_list_wait", "codex_list_wait_done", "lifecycle_locked",
 		"catalog_checked", "policy_checked", "context_received", "preparation_joined", "start_attempt_failed", phaseInputWritten,
 		phaseConfirmed, phaseUnconfirmed, phaseRuntimeCalled, phaseRuntimeAnswered, "runtime_turn", "runtime_credentials",
 		"runtime_worker", "runtime_process", "runtime_session", "runtime_sent")

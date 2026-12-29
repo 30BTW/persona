@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/node/codexapptest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -27,17 +29,17 @@ func clearOfflineCodexSources(n *Node) {
 	n.mu.Unlock()
 }
 
-func clearOfflineCodexTrace(t *testing.T, trace string) {
-	t.Helper()
-	entries, err := os.ReadDir(trace)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, entry := range entries {
-		if err := os.Remove(filepath.Join(trace, entry.Name())); err != nil {
-			t.Fatal(err)
+func TestCodexAssistantStartTiming(t *testing.T) {
+	codexapptest.CheckStartTiming(t, func(t *testing.T) (*log.Logger, string, func(context.Context) error) {
+		n, trace := offlineCodexProcessTest(t, testThread)
+		n.configureCodex(proto.CodexConfig{})
+		t.Setenv("CODEX_HOME", n.legacyCodexHome())
+		cwd := prepareCategoriesDir(t, n, ".persona/assistant", []string{})
+		return n.logger, trace, func(ctx context.Context) error {
+			_, err := n.assistantSend(context.WithValue(ctx, sendTraceKey{}, "timing-test"), "", cwd, "codex", "First test input.", nil, "", "")
+			return err
 		}
-	}
+	})
 }
 
 func TestOfflineCodexAssistantColdOpaqueSend(t *testing.T) {
@@ -268,7 +270,7 @@ func TestOfflineCodexAssistantNewAlternateHomeColdResume(t *testing.T) {
 	}
 	stopAndWait([]*assistantProc{p})
 	clearOfflineCodexSources(n)
-	clearOfflineCodexTrace(t, trace)
+	codexapptest.ClearTrace(t, trace)
 	t.Setenv("CODEX_HOME", n.legacyCodexHome())
 	if _, err := requestCtx(t, ctx, n, "session.send", map[string]any{"session_id": wantID, "text": "continue in alternate home"}); err != nil {
 		t.Fatal(err)
@@ -316,7 +318,7 @@ func TestOfflineCodexAssistantLiveProcessChecksManager(t *testing.T) {
 				p.mu.Unlock()
 				return state.Status == proto.StatusIdle && observed
 			})
-			clearOfflineCodexTrace(t, trace)
+			codexapptest.ClearTrace(t, trace)
 			if _, err := request(t, n, "node.configure", map[string]any{"machine_id": "box", "manager_id": next.id}); err != nil {
 				t.Fatal(err)
 			}
@@ -460,10 +462,7 @@ func TestEmptyCodexStartPersistence(t *testing.T) {
 				ex.Strict, ex.Origin = true, "task"
 			}
 			if tc.refuse {
-				// The fake server rejects a request whose trace cannot be written.
-				if err := os.Mkdir(filepath.Join(trace, "thread-read"), 0o700); err != nil {
-					t.Fatal(err)
-				}
+				codexapptest.RejectMethod(t, trace, "thread-read")
 			}
 			id, err := n.assistantSend(t.Context(), "", cwd, "codex", "", nil, "", "", ex)
 			if (err != nil) != tc.refuse || (id == "") != tc.refuse || fileExists(filepath.Join(trace, "turn-start")) {

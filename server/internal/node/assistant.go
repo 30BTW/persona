@@ -1367,7 +1367,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 	} else if executionOption(options).ConfigDir != "" {
 		return "", errors.New(assistantwire.ConfigDirClaudeOnly)
 	}
-	execution.StartupContext = ctx
+	execution.StartupContext = telemetry.WithNodeSend(ctx, timing)
 	// Validate the file scope before taking a spare or persisting a conversation.
 	fileCwd := cwd
 	if guest != nil {
@@ -2111,7 +2111,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 				codexLive = stoppedNote
 			}
 		}
-		if err := p.cx.deliver(ctx, codexLive, text, images, selected...); err != nil {
+		if err := p.cx.deliver(telemetry.WithNodeSend(ctx, timing), codexLive, text, images, selected...); err != nil {
 			p.mu.Lock()
 			p.busy = p.cx.turn() != ""
 			p.mu.Unlock()
@@ -2124,10 +2124,13 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 			}
 			return "", fmt.Errorf("send to %s: %w", p.agent, err)
 		}
+		timing.Mark("codex_input_accepted", true)
 		n.inputAccepted(ctx, id, previousStopAt, false)
 		n.commitModelChoice(id, execution)
 		commit()
-		nodeassistant.AwaitList(n.notifySessionsSoon(), listPushWait)
+		timing.Mark("codex_list_wait", true)
+		released := nodeassistant.AwaitList(n.notifySessionsSoon(), listPushWait)
+		timing.Mark("codex_list_wait_done", released) // ok=false when the timer won
 		return id, nil
 	}
 
