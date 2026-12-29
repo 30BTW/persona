@@ -189,22 +189,152 @@ func TestEchoCaptionStaysUntrustedAfterAECEnabled(t *testing.T) {
 	})
 }
 
+// A caption that arrives after AEC is turned on for speech recorded while
+// the app had no echo cancellation (old speech timestamp, or no explicit
+// speech timestamp within captionLateMost) stays untrusted; speech after the
+// boundary and captions after the isolation window stay trusted.
+func TestDelayedEchoCaptionAfterAECOnStaysUntrusted(t *testing.T) {
+	t0 := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	var fakeNow time.Time
+	setVar(t, &clock, func() time.Time { return fakeNow })
+	since := t0.Add(-time.Minute)
+
+	t.Run("delayed caption with old spoke timestamp", func(t *testing.T) {
+		fakeNow = t0
+		c := newGateConv(true)
+		fakeNow = t0.Add(10 * time.Second)
+		c.updateEchoCancellation(true)
+		fakeNow = t0.Add(11 * time.Second)
+		c.userText("echo-confirm", true, true, t0.Add(9*time.Second))
+		if c.hasUserSpoken() {
+			t.Fatal("delayed caption with old spoke counted as owner speech after AEC on")
+		}
+		if line, ok := c.lastUserLineAfter(since); ok {
+			t.Fatalf("delayed caption with old spoke counted as confirmation after AEC on: %q", line)
+		}
+	})
+
+	t.Run("delayed caption without spoke inside captionLateMost", func(t *testing.T) {
+		fakeNow = t0
+		c := newGateConv(true)
+		fakeNow = t0.Add(10 * time.Second)
+		c.updateEchoCancellation(true)
+		fakeNow = t0.Add(12 * time.Second)
+		c.userText("confirm", true, true, time.Time{})
+		if c.hasUserSpoken() {
+			t.Fatal("delayed caption without spoke counted as owner speech after AEC on")
+		}
+		if line, ok := c.lastUserLineAfter(since); ok {
+			t.Fatalf("delayed caption without spoke counted as confirmation after AEC on: %q", line)
+		}
+	})
+
+	t.Run("delayed caption with arrival time as spoke inside captionLateMost", func(t *testing.T) {
+		fakeNow = t0
+		c := newGateConv(true)
+		fakeNow = t0.Add(10 * time.Second)
+		c.updateEchoCancellation(true)
+		fakeNow = t0.Add(12 * time.Second)
+		c.userText("confirm", true, true, fakeNow)
+		if c.hasUserSpoken() {
+			t.Fatal("arrival-time caption counted as owner speech after AEC on")
+		}
+		if line, ok := c.lastUserLineAfter(since); ok {
+			t.Fatalf("arrival-time caption counted as confirmation after AEC on: %q", line)
+		}
+	})
+
+	t.Run("delayed open caption finalized after AEC on", func(t *testing.T) {
+		fakeNow = t0
+		c := newGateConv(true)
+		fakeNow = t0.Add(10 * time.Second)
+		c.updateEchoCancellation(true)
+		fakeNow = t0.Add(11 * time.Second)
+		c.userText("echo", true, false, t0.Add(9*time.Second))
+		fakeNow = t0.Add(12 * time.Second)
+		c.userText("echo-confirm", true, true, t0.Add(9*time.Second))
+		if c.hasUserSpoken() {
+			t.Fatal("delayed open caption counted as owner speech after AEC on")
+		}
+		if line, ok := c.lastUserLineAfter(since); ok {
+			t.Fatalf("delayed open caption counted as confirmation after AEC on: %q", line)
+		}
+	})
+
+	t.Run("new speech after AEC on stays trusted", func(t *testing.T) {
+		fakeNow = t0
+		c := newGateConv(true)
+		fakeNow = t0.Add(10 * time.Second)
+		c.updateEchoCancellation(true)
+		fakeNow = t0.Add(12 * time.Second)
+		c.userText("confirm", true, true, t0.Add(11*time.Second))
+		if !c.hasUserSpoken() {
+			t.Fatal("new speech after AEC on did not count as owner speech")
+		}
+		if line, ok := c.lastUserLineAfter(t0.Add(10 * time.Second)); !ok || line != "confirm" {
+			t.Fatalf("new speech after AEC on not trusted: %q, %v", line, ok)
+		}
+	})
+
+	t.Run("caption after isolation window stays trusted", func(t *testing.T) {
+		fakeNow = t0
+		c := newGateConv(true)
+		fakeNow = t0.Add(10 * time.Second)
+		c.updateEchoCancellation(true)
+		fakeNow = t0.Add(10*time.Second + captionLateMost + time.Second)
+		c.userText("confirm", true, true, time.Time{})
+		if !c.hasUserSpoken() {
+			t.Fatal("caption after isolation window did not count as owner speech")
+		}
+		if line, ok := c.lastUserLineAfter(t0.Add(10 * time.Second)); !ok || line != "confirm" {
+			t.Fatalf("caption after isolation window not trusted: %q, %v", line, ok)
+		}
+	})
+
+	t.Run("typed line and own voice stay trusted after AEC on", func(t *testing.T) {
+		fakeNow = t0
+		typed := newGateConv(true)
+		fakeNow = t0.Add(10 * time.Second)
+		typed.updateEchoCancellation(true)
+		fakeNow = t0.Add(11 * time.Second)
+		typed.userTextTyped("confirm", fakeNow)
+		if !typed.hasUserSpoken() {
+			t.Fatal("typed line did not count after AEC on")
+		}
+		if line, ok := typed.lastUserLineAfter(t0.Add(10 * time.Second)); !ok || line != "confirm" {
+			t.Fatalf("typed line not trusted after AEC on: %q, %v", line, ok)
+		}
+		voice := newGateConv(true)
+		fakeNow = t0.Add(10 * time.Second)
+		voice.updateEchoCancellation(true)
+		fakeNow = t0.Add(11 * time.Second)
+		voice.gate.voice = fakeNow
+		if !voice.hasUserSpoken() {
+			t.Fatal("own voice did not count after AEC on")
+		}
+	})
+}
+
 // Bounded seeded property: random interleavings of captions, typed input,
-// own voice, read-back boundaries, card switches, and AEC toggles never let
-// an echoed caption be trusted as owner speech or confirmation. Every run
-// starts with an echoed caption followed by AEC on and includes every
-// operation type once in random order plus random extras, so the counters
-// cannot pass vacuously.
+// own voice, read-back boundaries, card switches, AEC toggles, and delayed
+// no-AEC captions injected after AEC is turned on never let an echoed caption
+// be trusted as owner speech or confirmation. Every run starts with an echoed
+// caption followed by AEC on and includes every operation type once in random
+// order plus random extras, so the counters cannot pass vacuously.
 func TestOutboundApprovalEchoTrustProperty(t *testing.T) {
 	var (
 		echoRuns, toggleOnRuns, toggleOffRuns atomic.Int32
 		typedRuns, voiceRuns, cardRuns        atomic.Int32
 		readbackRuns, trustedRuns, closeRuns  atomic.Int32
+		delayedEchoRuns                       atomic.Int32
 	)
+	var fakeNow time.Time
+	setVar(t, &clock, func() time.Time { return fakeNow })
 	rapid.Check(t, func(rt *rapid.T) {
 		c := newGateConv(true)
 		t0 := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
 		now := t0
+		fakeNow = now
 		echoTokens := map[string]bool{}
 		lineStarts := map[string]time.Time{}
 		trustedHistory := false
@@ -212,27 +342,32 @@ func TestOutboundApprovalEchoTrustProperty(t *testing.T) {
 		openToken := ""
 		openStart := time.Time{}
 		sawTyped, sawVoice := false, false
+		echoes := true
+		var echoesEndedAt time.Time
 		var doneBoundary time.Time
 
-		// Seed: an echo caption captured while echoes is true, then AEC on.
-		seedFinal := rapid.Bool().Draw(rt, "seedFinal")
-		c.userText("seed-echo", true, seedFinal, now)
-		echoTokens["seed-echo"] = true
-		lineStarts["seed-echo"] = now
-		if !seedFinal {
-			open, openPoisoned, openToken, openStart = true, true, "seed-echo", now
+		oracleEchoed := func(startedAt, spoke time.Time) bool {
+			if echoes {
+				return true
+			}
+			if echoesEndedAt.IsZero() {
+				return false
+			}
+			if !startedAt.IsZero() && !startedAt.After(echoesEndedAt) {
+				return true
+			}
+			if !spoke.IsZero() && !spoke.After(echoesEndedAt) {
+				return true
+			}
+			arrivalOnly := (spoke.IsZero() || spoke.Equal(now)) && (startedAt.IsZero() || startedAt.Equal(now))
+			return arrivalOnly && !now.After(echoesEndedAt.Add(captionLateMost))
 		}
-		c.updateEchoCancellation(true)
-		if c.gate.echoes {
-			rt.Fatal("AEC on left echoes true")
-		}
-		echoRuns.Add(1)
 
 		closeOpen := func() {
 			if !open {
 				return
 			}
-			if c.gate.echoes {
+			if echoes {
 				openPoisoned = true
 			}
 			if openPoisoned {
@@ -245,7 +380,45 @@ func TestOutboundApprovalEchoTrustProperty(t *testing.T) {
 			openToken = ""
 		}
 
-		base := []int{0, 1, 2, 3, 4, 5, 6, 7}
+		applyCaption := func(text string, final bool, spoke time.Time) {
+			startedAt := spoke
+			if startedAt.IsZero() {
+				startedAt = now
+			}
+			c.userText(text, true, final, spoke)
+			if open {
+				openToken = text
+				lineStarts[text] = openStart
+				if oracleEchoed(openStart, spoke) {
+					openPoisoned = true
+				}
+			} else {
+				open, openStart, openToken = true, startedAt, text
+				openPoisoned = oracleEchoed(startedAt, spoke)
+				lineStarts[text] = startedAt
+			}
+			if openPoisoned {
+				echoTokens[text] = true
+			}
+			if final {
+				closeOpen()
+			}
+		}
+
+		// Seed: an echo caption captured while echoes is true, then AEC on.
+		seedFinal := rapid.Bool().Draw(rt, "seedFinal")
+		applyCaption("seed-echo", seedFinal, now)
+		echoTokens["seed-echo"] = true
+		fakeNow = now
+		c.updateEchoCancellation(true)
+		echoes = false
+		echoesEndedAt = now
+		if c.gate.echoes {
+			rt.Fatal("AEC on left echoes true")
+		}
+		echoRuns.Add(1)
+
+		base := []int{0, 1, 2, 3, 4, 5, 6, 7, 8}
 		for i := len(base) - 1; i > 0; i-- {
 			j := rapid.IntRange(0, i).Draw(rt, fmt.Sprintf("shuffle-%d", i))
 			base[i], base[j] = base[j], base[i]
@@ -253,33 +426,22 @@ func TestOutboundApprovalEchoTrustProperty(t *testing.T) {
 		ops := append([]int(nil), base...)
 		extra := rapid.IntRange(0, 8).Draw(rt, "extra")
 		for i := 0; i < extra; i++ {
-			ops = append(ops, rapid.IntRange(0, 7).Draw(rt, fmt.Sprintf("extra-op-%d", i)))
+			ops = append(ops, rapid.IntRange(0, 8).Draw(rt, fmt.Sprintf("extra-op-%d", i)))
 		}
 
 		for i, op := range ops {
 			now = now.Add(time.Second)
+			fakeNow = now
 			switch op {
 			case 0: // caption
 				text := fmt.Sprintf("cap-%d", i)
 				final := rapid.Bool().Draw(rt, fmt.Sprintf("final-%d", i))
-				c.userText(text, true, final, now)
-				if open {
-					if c.gate.echoes {
-						openPoisoned = true
-					}
-					openToken = text
-					lineStarts[text] = openStart
-				} else {
-					open, openStart, openToken = true, now, text
-					openPoisoned = c.gate.echoes
-					lineStarts[text] = now
+				explicit := rapid.Bool().Draw(rt, fmt.Sprintf("explicit-%d", i))
+				var spoke time.Time
+				if explicit {
+					spoke = now.Add(-500 * time.Millisecond)
 				}
-				if openPoisoned {
-					echoTokens[text] = true
-				}
-				if final {
-					closeOpen()
-				}
+				applyCaption(text, final, spoke)
 			case 1: // typed input
 				if open {
 					c.closeUser()
@@ -308,8 +470,10 @@ func TestOutboundApprovalEchoTrustProperty(t *testing.T) {
 					rt.Fatal("AEC on left echoes true")
 				}
 				if before {
+					echoesEndedAt = now
 					toggleOnRuns.Add(1)
 				}
+				echoes = false
 			case 4: // AEC off (echoes true)
 				before := c.gate.echoes
 				c.updateEchoCancellation(false)
@@ -317,8 +481,10 @@ func TestOutboundApprovalEchoTrustProperty(t *testing.T) {
 					rt.Fatal("AEC off left echoes false")
 				}
 				if !before {
+					echoesEndedAt = time.Time{}
 					toggleOffRuns.Add(1)
 				}
+				echoes = true
 				if open {
 					openPoisoned = true
 					echoTokens[openToken] = true
@@ -354,21 +520,54 @@ func TestOutboundApprovalEchoTrustProperty(t *testing.T) {
 					closeOpen()
 					closeRuns.Add(1)
 				}
+			case 8: // delayed no-AEC caption injected right after AEC on
+				c.updateEchoCancellation(false)
+				echoes = true
+				echoesEndedAt = time.Time{}
+				if open {
+					openPoisoned = true
+					echoTokens[openToken] = true
+				}
+				fakeNow = now
+				c.updateEchoCancellation(true)
+				echoes = false
+				echoesEndedAt = now
+				if c.gate.echoes {
+					rt.Fatal("AEC on left echoes true")
+				}
+				now = now.Add(500 * time.Millisecond)
+				fakeNow = now
+				text := fmt.Sprintf("delayed-%d", i)
+				var spoke time.Time
+				if rapid.Bool().Draw(rt, fmt.Sprintf("delayed-old-%d", i)) {
+					spoke = now.Add(-time.Second)
+				}
+				if !oracleEchoed(spoke, spoke) {
+					rt.Fatal("delayed no-AEC caption oracle did not mark echoed")
+				}
+				applyCaption(text, true, spoke)
+				if !echoTokens[text] {
+					rt.Fatalf("delayed caption %q was not marked echoed", text)
+				}
+				delayedEchoRuns.Add(1)
 			}
 
+			if c.gate.echoes != echoes {
+				rt.Fatalf("gate.echoes=%v want %v", c.gate.echoes, echoes)
+			}
 			line, ok := c.lastUserLineAfter(time.Time{})
 			if ok {
 				if echoTokens[line] {
 					rt.Fatalf("echo caption %q trusted as owner confirmation", line)
 				}
-				if c.gate.echoes && !sawTyped {
+				if echoes && !sawTyped {
 					rt.Fatalf("caption %q trusted while echoes is true", line)
 				}
 			}
-			wantSpoken := sawTyped || sawVoice || (!c.gate.echoes && (trustedHistory || (open && !openPoisoned)))
+			wantSpoken := sawTyped || sawVoice || (!echoes && (trustedHistory || (open && !openPoisoned)))
 			if got := c.hasUserSpoken(); got != wantSpoken {
 				rt.Fatalf("hasUserSpoken=%v want %v (echoes=%v typed=%v voice=%v trustedHistory=%v open=%v poisoned=%v)",
-					got, wantSpoken, c.gate.echoes, sawTyped, sawVoice, trustedHistory, open, openPoisoned)
+					got, wantSpoken, echoes, sawTyped, sawVoice, trustedHistory, open, openPoisoned)
 			}
 			if !doneBoundary.IsZero() {
 				if l, ok := c.lastUserLineAfter(doneBoundary); ok {
@@ -384,9 +583,10 @@ func TestOutboundApprovalEchoTrustProperty(t *testing.T) {
 	})
 	if echoRuns.Load() == 0 || toggleOnRuns.Load() == 0 || toggleOffRuns.Load() == 0 ||
 		typedRuns.Load() == 0 || voiceRuns.Load() == 0 || cardRuns.Load() == 0 ||
-		readbackRuns.Load() == 0 || trustedRuns.Load() == 0 || closeRuns.Load() == 0 {
-		t.Fatalf("anti-vacuity: echo=%d on=%d off=%d typed=%d voice=%d card=%d readback=%d trusted=%d close=%d",
+		readbackRuns.Load() == 0 || trustedRuns.Load() == 0 || closeRuns.Load() == 0 ||
+		delayedEchoRuns.Load() == 0 {
+		t.Fatalf("anti-vacuity: echo=%d on=%d off=%d typed=%d voice=%d card=%d readback=%d trusted=%d close=%d delayed=%d",
 			echoRuns.Load(), toggleOnRuns.Load(), toggleOffRuns.Load(), typedRuns.Load(), voiceRuns.Load(),
-			cardRuns.Load(), readbackRuns.Load(), trustedRuns.Load(), closeRuns.Load())
+			cardRuns.Load(), readbackRuns.Load(), trustedRuns.Load(), closeRuns.Load(), delayedEchoRuns.Load())
 	}
 }

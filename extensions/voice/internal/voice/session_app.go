@@ -96,7 +96,7 @@ func (c *conversation) readApp() {
 			c.count(func(l *callLog) { l.typed++ })
 			c.mu.Lock()
 			c.closeUser()
-			now := time.Now()
+			now := clock()
 			c.userTextTyped(text, now)
 			c.gate.user, c.gate.typed = now, now
 			w := c.w
@@ -135,9 +135,15 @@ func (c *conversation) updateEchoCancellation(on bool) {
 	defer c.mu.Unlock()
 	c.aec = on
 	if c.gate.echoes != !on {
+		now := clock()
 		c.gate.echoes = !on
-		if c.gate.echoes && c.user != nil && !c.user.typed {
-			c.user.echoed = true // an open caption across a no-AEC stretch can carry the model's echo
+		if c.gate.echoes {
+			c.gate.echoesEndedAt = time.Time{}
+			if c.user != nil && !c.user.typed {
+				c.user.echoed = true // an open caption across a no-AEC stretch can carry the model's echo
+			}
+		} else {
+			c.gate.echoesEndedAt = now // delayed captions of the no-AEC audio may still arrive after this
 		}
 		c.gate.caption = time.Time{}
 		c.gate.user = c.gate.typed

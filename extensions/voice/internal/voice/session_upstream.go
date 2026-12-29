@@ -741,19 +741,20 @@ func (c *conversation) handleLocked(gen int, e event) []byte {
 		}
 		return e.audio
 	case evUser:
+		now := clock()
 		if c.tts != nil && strings.TrimSpace(e.text) != "" {
-			c.confirmCutIn(time.Now(), "their caption") // before the drop of the cut reply's text ends below
+			c.confirmCutIn(now, "their caption") // before the drop of the cut reply's text ends below
 		}
 		c.dropAudio, c.cutAt, c.silencedTurn = false, time.Time{}, false
 		if c.tts != nil && !c.turnsEnd {
 			c.ttsDropText = false
 		}
-		spoke := c.spokeAt(time.Now()) // by the user's words before these
+		spoke := c.spokeAt(now) // by the user's words before these
 		if strings.TrimSpace(e.text) != "" {
-			c.gate.user = time.Now()
-			c.gate.caption, c.userAt = c.gate.user, c.gate.user
+			c.gate.user = now
+			c.gate.caption, c.userAt = now, now
 			if !c.gate.echoes && c.runs != nil {
-				c.runs.lateWords(c.gate.user) // a handover the gate refused before this caption came (send.go)
+				c.runs.lateWords(now) // a handover the gate refused before this caption came (send.go)
 			}
 		}
 		c.userLineDone(c.userText(e.text, e.replace, e.final, spoke)) // a line the service ends itself (codex)

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
-	"time"
 
 	"github.com/nwverse/persona-extensions/extensions/voice/internal/i18n"
 )
@@ -100,7 +99,7 @@ func (c *conversation) dictationEvents(raw []byte) []event {
 func (c *conversation) handleDictation(gen int, e event) {
 	switch e.kind {
 	case evUser:
-		now := time.Now()
+		now := clock()
 		if e.id != "" && c.user != nil && c.user.id != e.id {
 			c.closeUser()
 		}

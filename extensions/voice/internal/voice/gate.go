@@ -46,6 +46,10 @@ type speechGate struct {
 	// the service captions, and the measured one captions it as the user's (#5789): a caption is then not the user
 	// speaking; a typed line and their own voice (ownVoice, clear of the model's speech) still are.
 	echoes bool
+	// echoesEndedAt: when echo cancellation was turned on after a period without it (echoes true -> false). A caption
+	// arriving afterwards for speech at or before this boundary, or without a speech time within captionLateMost of
+	// it, is still echoed: never owner speech. Zero when no such period ended.
+	echoesEndedAt time.Time
 	// off: the app's setting turned the gate off for this call (its start said speech_gate: false; only a full
 	// device's call can, #5904): a handover goes without the user's words, and the log still says what the gate would
 	// have decided.

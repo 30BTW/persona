@@ -171,7 +171,29 @@ func (c *conversation) userTextWithID(upstreamID, text string, replace, final bo
 	return c.userTextWithIDSource(upstreamID, text, replace, final, spoke, false)
 }
 
+// captionEchoed reports whether a caption arriving at now may come from audio recorded while the app had no echo
+// cancellation (mu held): while echoes is on, or after the no-AEC interval ended (gate.echoesEndedAt) when its speech
+// began or ended at or before that boundary, or when it carries no speech time and arrives within captionLateMost.
+func (c *conversation) captionEchoed(now, startedAt, spoke time.Time) bool {
+	if c.gate.echoes {
+		return true
+	}
+	ended := c.gate.echoesEndedAt
+	if ended.IsZero() {
+		return false
+	}
+	if !startedAt.IsZero() && !startedAt.After(ended) {
+		return true
+	}
+	if !spoke.IsZero() && !spoke.After(ended) {
+		return true
+	}
+	arrivalOnly := (spoke.IsZero() || spoke.Equal(now)) && (startedAt.IsZero() || startedAt.Equal(now))
+	return arrivalOnly && !now.After(ended.Add(captionLateMost))
+}
+
 func (c *conversation) userTextWithIDSource(upstreamID, text string, replace, final bool, spoke time.Time, typed bool) time.Time {
+	now := clock()
 	if c.user == nil {
 		if strings.TrimSpace(text) == "" { // no words: no line (#5587)
 			return time.Time{}
@@ -188,12 +210,8 @@ func (c *conversation) userTextWithIDSource(upstreamID, text string, replace, fi
 		if id == "" {
 			id = fmt.Sprintf("u%d", c.userSeq)
 		}
-		c.user = &line{id: id, before: before, startedAt: c.speechStartAt(time.Now(), spoke), typed: typed, echoed: !typed && c.gate.echoes}
-	}
-	if typed {
-		c.user.typed, c.user.echoed = true, false
-	} else if c.gate.echoes {
-		c.user.echoed = true // a caption written while the app records without echo cancellation stays echoed
+		startedAt := c.speechStartAt(now, spoke)
+		c.user = &line{id: id, before: before, startedAt: startedAt, typed: typed, echoed: !typed && c.captionEchoed(now, startedAt, spoke)}
 	}
 	if replace {
 		c.user.text = text
@@ -203,8 +221,13 @@ func (c *conversation) userTextWithIDSource(upstreamID, text string, replace, fi
 	if strings.TrimSpace(text) != "" && !spoke.IsZero() {
 		c.user.at = spoke
 		if c.user.startedAt.IsZero() {
-			c.user.startedAt = c.speechStartAt(time.Now(), spoke)
+			c.user.startedAt = c.speechStartAt(now, spoke)
 		}
+	}
+	if typed {
+		c.user.typed, c.user.echoed = true, false
+	} else if c.captionEchoed(now, c.user.startedAt, spoke) {
+		c.user.echoed = true // a caption written while or for no-AEC audio stays echoed
 	}
 	c.show(c.user, "user", final)
 	if !final {
