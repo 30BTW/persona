@@ -27,8 +27,11 @@ from larkx_persona.connector import (  # noqa: E402
     TOOLS,
     Connector,
     _channel_routing,
+    media_mime,
+    mime_type,
     mention_request,
     normalize_retention_days,
+    sniff_media_mime,
 )
 from larkx_persona.hooks import Hooks  # noqa: E402
 from larkx_persona.real import SendPreparationError, SendRejectedError, normalize  # noqa: E402
@@ -227,6 +230,34 @@ def message(msg_id, chat, position, sender="u_a", text="你好", kind="dm", at_m
     return {"id": msg_id, "chat": chat, "chat_kind": kind, "position": position, "sender": sender, "type": msg_type, "text": text,
             "at": at or time.time() - 60 + position, "root": root, "parent": parent, "at_me": at_me, "media": media or [],
             "in_topic": in_topic}
+
+
+class MediaMimeTest(unittest.TestCase):
+    def test_specific_hints_win_over_generic_byte_signatures(self):
+        docx = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        self.assertEqual(media_mime("file", b"PK\x03\x04 synthetic docx", docx), docx)
+        self.assertEqual(media_mime("voice", b"\x00\x00\x00\x18ftypM4A  synthetic", "audio/mp4"), "audio/mp4")
+        self.assertEqual(media_mime("image", b"\x00\x00\x00\x18ftypheic synthetic", "image/heic"), "image/heic")
+
+    def test_text_starting_with_bm_is_not_a_bmp(self):
+        self.assertEqual(sniff_media_mime(b"BMW report"), "")
+        self.assertEqual(media_mime("file", b"BMW report"), "application/octet-stream")
+        bmp = (b"BM" + b"\x00\x00\x00\x00" + b"\x00\x00\x00\x00" + b"\x36\x00\x00\x00"
+               + b"\x28\x00\x00\x00" + b"\x14\x00\x00\x00" + b"\x0a\x00\x00\x00"
+               + b"\x01\x00" + b"\x18\x00" + b"\x00" * 20)
+        self.assertEqual(sniff_media_mime(bmp), "image/bmp")
+
+    def test_ftyp_brands_are_told_apart_when_no_hint_is_available(self):
+        self.assertEqual(sniff_media_mime(b"\x00\x00\x00\x18ftypM4A  synthetic"), "audio/mp4")
+        self.assertEqual(sniff_media_mime(b"\x00\x00\x00\x18ftypheic synthetic"), "image/heic")
+        self.assertEqual(sniff_media_mime(b"\x00\x00\x00\x18ftypmp42 synthetic"), "video/mp4")
+        self.assertEqual(sniff_media_mime(b"\x00\x00\x00\x18ftypqt   synthetic"), "video/quicktime")
+
+    def test_mime_values_are_sanitized_and_parameters_are_stripped(self):
+        self.assertEqual(media_mime("file", b"%PDF-1.7", "Application/PDF; charset=binary"), "application/pdf")
+        self.assertEqual(mime_type("text/html\r\nX-Evil: 1"), "")
+        self.assertEqual(media_mime("file", b"unknown bytes", "text/html\r\nX-Evil: 1"), "application/octet-stream")
+        self.assertEqual(media_mime("file", b"\x89PNG\r\n\x1a\n...", "application/octet-stream"), "image/png")
 
 
 class ConnectorTest(unittest.TestCase):
@@ -2922,6 +2953,75 @@ class ConnectorTest(unittest.TestCase):
         self.assertNotIn("text", m)
         self.assertEqual(self.c.thread_media({"ref": m["media"][0]["ref"]})["data"], base64.b64encode(b"png").decode())
 
+    def test_file_voice_and_video_media_serve_refs_with_metadata(self):
+        self.sign_in()
+        payloads = {
+            "file_k": ("application/octet-stream", b"%PDF-1.7 synthetic"),
+            "voice_k": ("application/octet-stream", b"OggS synthetic"),
+            "video_k": ("application/octet-stream", b"\x00\x00\x00\x18ftypmp42 synthetic"),
+            "cover_k": ("image/png", b"\x89PNG\r\n\x1a\n\x00\x00"),
+        }
+        caps = []
+
+        def download(msg_id, chat, key, most):
+            caps.append(most)
+            return payloads[key]
+
+        self.backend.download = download
+        self.c.on_message(message("m_file", "c1", 1, text="[文件]", msg_type="FILE", media=[
+            {"kind": "file", "key": "file_k", "name": "a.pdf", "size": 18, "mime": "application/pdf"}]))
+        self.c.on_message(message("m_voice", "c1", 2, text="[语音]", msg_type="AUDIO", media=[
+            {"kind": "voice", "key": "voice_k", "size": 17, "duration_ms": 3200}]))
+        self.c.on_message(message("m_video", "c1", 3, text="[视频]", msg_type="MEDIA", media=[
+            {"kind": "video", "key": "video_k", "name": "clip.mp4", "size": 27, "mime": "video/mp4",
+             "duration_ms": 12000, "cover": "cover_k", "cover_width": 640, "cover_height": 360}]))
+        page = {m["id"]: m for m in self.c.thread_page({"thread": "c1", "limit": 5})["messages"]}
+        self.assertEqual(page["m_file"]["media"], [{
+            "kind": "file", "ref": "m:m_file:file_k", "name": "a.pdf", "mime": "application/pdf", "size": 18}])
+        self.assertEqual(page["m_voice"]["media"], [{
+            "kind": "voice", "ref": "m:m_voice:voice_k", "size": 17, "duration": 3}])
+        self.assertEqual(page["m_video"]["media"], [{
+            "kind": "video", "thumb": "m:m_video:cover_k", "name": "clip.mp4",
+            "mime": "video/mp4", "size": 27, "duration": 12, "width": 640, "height": 360}])
+        file_media = self.c.thread_media({"ref": "m:m_file:file_k"})
+        self.assertEqual(file_media["mime"], "application/pdf")
+        self.assertEqual(file_media["data"], base64.b64encode(b"%PDF-1.7 synthetic").decode())
+        voice_media = self.c.thread_media({"ref": "m:m_voice:voice_k"})
+        self.assertEqual(voice_media["mime"], "audio/ogg")
+        video_media = self.c.thread_media({"ref": "m:m_video:video_k"})
+        self.assertEqual(video_media["mime"], "video/mp4")
+        cover = self.c.thread_media({"ref": "m:m_video:cover_k"})
+        self.assertEqual(cover["mime"], "image/png")
+        self.assertEqual(caps, [4 << 20, 4 << 20, 4 << 20, 4 << 20])
+        batches = self.c.archive_changes({"cursor": "", "limit": 20})["batches"]
+        archived = {x["id"]: x for b in batches for x in b["messages"] if x["id"].startswith("m_")}
+        self.assertEqual(archived["m_video"]["media"], ["m:m_video:video_k"])
+        self.assertEqual(self.c.archive_media({"ref": "m:m_video:video_k"})["mime"], "video/mp4")
+        self.assertEqual(caps[-1], 20 << 20)
+
+    def test_video_cover_refs_use_image_mime_and_subsecond_duration_is_reported(self):
+        self.sign_in()
+        payloads = {
+            "video_k": ("application/octet-stream", b"\x00\x00\x00\x18ftypmp42 synthetic"),
+            "cover_k": ("application/octet-stream", b"\xff\xd8\xff\xe0\x00\x10JFIF cover"),
+        }
+
+        def download(msg_id, chat, key, most):
+            return payloads[key]
+
+        self.backend.download = download
+        self.c.on_message(message("m_video", "c1", 1, text="[视频]", msg_type="MEDIA", media=[
+            {"kind": "video", "key": "video_k", "name": "clip.mp4", "mime": "video/mp4",
+             "duration_ms": 400, "cover": "cover_k"}]))
+        page = self.c.thread_page({"thread": "c1", "limit": 5})["messages"][0]
+        self.assertEqual(page["media"][0]["thumb"], "m:m_video:cover_k")
+        self.assertNotIn("ref", page["media"][0])
+        self.assertEqual(page["media"][0]["duration"], 1)
+        self.assertEqual(self.c.thread_media({"ref": "m:m_video:video_k"})["mime"], "video/mp4")
+        cover = self.c.thread_media({"ref": "m:m_video:cover_k"})
+        self.assertEqual(cover["mime"], "image/jpeg")
+        self.assertEqual(base64.b64decode(cover["data"]), b"\xff\xd8\xff\xe0\x00\x10JFIF cover")
+
     def test_a_rich_post_keeps_markdown_text_and_inline_media(self):
         self.sign_in()
         rich = NormalizeTest()
@@ -3539,8 +3639,19 @@ class NormalizeTest(unittest.TestCase):
     def test_media(self):
         image = normalize({"msg_type_name": "IMAGE", "content_data": {"key": "k"}}, self.key)
         self.assertEqual(image["media"], [{"kind": "image", "key": "k"}])
-        document = normalize({"msg_type_name": "FILE", "content_data": {"key": "k", "name": "a.pdf"}}, self.key)
-        self.assertEqual(document["media"], [{"kind": "file", "name": "a.pdf"}])
+        document = normalize({"msg_type_name": "FILE", "content_data": {
+            "key": "k", "name": "a.pdf", "size": "2048", "mime": "application/pdf"}}, self.key)
+        self.assertEqual(document["media"], [
+            {"kind": "file", "name": "a.pdf", "key": "k", "size": 2048, "mime": "application/pdf"}])
+        voice = normalize({"msg_type_name": "AUDIO", "content_data": {
+            "key": "a", "size": 512, "duration": 3200}}, self.key)
+        self.assertEqual(voice["media"], [{"kind": "voice", "key": "a", "size": 512, "duration_ms": 3200}])
+        video = normalize({"msg_type_name": "MEDIA", "content_data": {
+            "key": "v", "name": "clip.mp4", "size": 4096, "mime": "video/mp4", "duration": "12000",
+            "image": {"cover": {"key": "c", "width": 640, "height": 360}}}}, self.key)
+        self.assertEqual(video["media"], [{
+            "kind": "video", "name": "clip.mp4", "key": "v", "size": 4096, "mime": "video/mp4",
+            "duration_ms": 12000, "cover": "c", "cover_width": 640, "cover_height": 360}])
 
     def test_routing_topic_id_extraction(self):
         dm = normalize({"msg_id": "10", "chat_id": "c_dm", "chat_type": 1, "root_id": "9", "scope": "chat", "anchor": ""}, self.key)

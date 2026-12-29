@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from . import docs, outbound
-from .connector import ARCHIVE_MEDIA_MOST, _title, rfc3339
+from .connector import ARCHIVE_MEDIA_MOST, _title, media_mime, rfc3339
 
 PREFIX = "/api/v1/messaging/larkx/"
 LARK_PREFIX = "/api/v1/lark/"
@@ -40,6 +40,49 @@ def number(value):
     if not re.fullmatch(r"[0-9]{1,16}", value):
         raise Problem()
     return int(value)
+
+
+def _positive_int(value):
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
+
+
+def _media_part(row, index, media):
+    """One protocol Part for an inbound media entry, or None for a kind this protocol does not draw."""
+    path = "messages/%s/media/%d" % (quote(row["id"], safe=""), index)
+    kind = media.get("kind")
+    if kind in ("image", "sticker"):
+        return {"kind": kind, "media": path}
+    if kind == "file":
+        name = media.get("name")
+        name = name.strip()[:500] if isinstance(name, str) and name.strip() else "file"
+        part = {"kind": "file", "name": name, "media": path}
+        size = media.get("size")
+        if isinstance(size, int) and not isinstance(size, bool) and size >= 0:
+            part["size"] = size
+        if "." in name:
+            ext = name.rsplit(".", 1)[-1].strip().lower()
+            if 0 < len(ext) <= 20:
+                part["ext"] = ext
+        return part
+    if kind in ("voice", "audio"):
+        part = {"kind": "audio", "media": path}
+        duration = _positive_int(media.get("duration_ms"))
+        if duration:
+            part["duration_ms"] = duration
+        return part
+    if kind == "video":
+        part = {"kind": "video", "media": path}
+        duration = _positive_int(media.get("duration_ms"))
+        if duration:
+            part["duration_ms"] = duration
+        if media.get("cover"):
+            poster = {"media": path + "?cover=1"}
+            width, height = _positive_int(media.get("cover_width")), _positive_int(media.get("cover_height"))
+            if width and height:
+                poster["width"], poster["height"] = width, height
+            part["poster"] = poster
+        return part
+    return None
 
 
 def _keep_recalled(c):
@@ -139,8 +182,10 @@ def message(c, row, extra):
         if offset < len(text):
             parts.append({"kind": "text", "text": text[offset:]})
         for i, media in enumerate(row["media"][:90]):
-            if media.get("key") and media.get("kind") in ("image", "sticker"):
-                parts.append({"kind": media["kind"], "media": "messages/%s/media/%d" % (quote(row["id"], safe=""), i)})
+            if media.get("key"):
+                part = _media_part(row, i, media)
+                if part:
+                    parts.append(part)
     system = row["type"] == "SYSTEM"
     result = {"id": row["id"], "position": str(max(0, row["position"])), "created_at": rfc3339(row["at"]),
               "sender": {"name": row["sender_name"][:200], "id": row["sender"], "kind": "system" if system else "user"},
@@ -330,10 +375,23 @@ def dispatch(c, method, path, q, body):
             i = number(index)
             if i >= len(row["media"]) or not row["media"][i].get("key"):
                 raise Problem(404, "not_found")
-            mime, data = c.backend.download(mid, row["chat"], row["media"][i]["key"], ARCHIVE_MEDIA_MOST)
-            if not outbound.image_type(data):
-                raise Problem(415, "unsupported")
-            return outbound.image_type(data)[0], data
+            media = row["media"][i]
+            if q.get("cover") == "1":
+                key = media.get("cover")
+                if not key:
+                    raise Problem(404, "not_found")
+                _, data = c.backend.download(mid, row["chat"], key, ARCHIVE_MEDIA_MOST)
+                found = outbound.image_type(data)
+                if not found:
+                    raise Problem(415, "unsupported")
+                return found[0], data
+            mime, data = c.backend.download(mid, row["chat"], media["key"], ARCHIVE_MEDIA_MOST)
+            if media.get("kind") in ("image", "sticker"):
+                found = outbound.image_type(data)
+                if not found:
+                    raise Problem(415, "unsupported")
+                return found[0], data
+            return media_mime(media.get("kind") or "", data, media.get("mime") or "", mime), data
         if method == "POST" and op == "reactions":
             change = payload(body)
             if type(change.get("remove", False)) is not bool or not isinstance(change.get("key"), str):

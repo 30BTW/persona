@@ -524,6 +524,57 @@ def _clean_id(value):
     return "" if s == "0" else s
 
 
+def _positive_int(value):
+    if isinstance(value, bool):
+        return 0
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return 0
+    return number if number > 0 else 0
+
+
+def _meta_text(value):
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _video_cover(data):
+    """A video message's cover picture: the best image variant Feishu carries."""
+    image = data.get("image") if isinstance(data.get("image"), dict) else {}
+    for name in ("cover", "origin", "thumbnail"):
+        variant = image.get(name) if isinstance(image.get(name), dict) else {}
+        if variant.get("key"):
+            return variant
+    if image.get("key") or image.get("imageKey"):
+        return {"key": image.get("key") or image.get("imageKey"),
+                "width": image.get("width"), "height": image.get("height")}
+    return {}
+
+
+def _media_entry(kind, name, data, key):
+    """One inbound media entry: the resource key and the metadata Feishu provides, without empty fields."""
+    out = {"kind": kind}
+    if name is not None:
+        out["name"] = _meta_text(name)
+    if key:
+        out["key"] = key
+    for field, source in (("size", "size"), ("mime", "mime"), ("duration_ms", "duration")):
+        if field == "mime":
+            value = _meta_text(data.get(source))
+        else:
+            value = _positive_int(data.get(source))
+        if value:
+            out[field] = value
+    if kind == "video":
+        cover = _video_cover(data)
+        if cover.get("key"):
+            out["cover"] = cover["key"]
+            width, height = _positive_int(cover.get("width")), _positive_int(cover.get("height"))
+            if width and height:
+                out["cover_width"], out["cover_height"] = width, height
+    return out
+
+
 def normalize(msg, extract_key):
     """A message of LarkAgentX's, live or from history, as the connector keeps it. Pure, for the tests."""
     msg_type = msg.get("msg_type") or 0
@@ -531,6 +582,9 @@ def normalize(msg, extract_key):
     data = msg.get("content_data") or {}
     key = extract_key(msg_type, data) if isinstance(data, dict) else ""
     text = msg.get("content") or ""
+    if key and name in ("FILE", "AUDIO", "MEDIA") and isinstance(text, str):
+        # LarkAgentX's summary of these messages ends with `key=<resource key>`; keep the key out of the text.
+        text = re.sub(r",\s*key=%s(?=[)\s]|$)" % re.escape(key), "", text)
     if name == "CARD" and isinstance(data, dict):
         from .cards import summary
         text = summary(data, text)
@@ -554,11 +608,11 @@ def normalize(msg, extract_key):
     if name in ("IMAGE", "STICKER") and key:
         media = [{"kind": name.lower(), "key": key}]
     elif name == "FILE":
-        media = [{"kind": "file", "name": data.get("name") or ""}]
+        media = [_media_entry("file", data.get("name") or "", data, key)]
     elif name == "MEDIA":
-        media = [{"kind": "video", "name": data.get("name") or ""}]
+        media = [_media_entry("video", data.get("name") or "", data, key)]
     elif name == "AUDIO":
-        media = [{"kind": "voice"}]
+        media = [_media_entry("voice", None, data, key)]
     at = float(msg.get("create_time") or 0)
     if at > 1e12:
         at /= 1000

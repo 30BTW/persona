@@ -35,6 +35,11 @@ class MessagingTest(unittest.TestCase):
         self.addCleanup(server.shutdown)
 
     def api(self, path, body=None, status=200, role="full"):
+        res = self.request(path, body, role)
+        self.assertEqual(res.status, status, path)
+        return json.loads(res.body)
+
+    def request(self, path, body=None, role="full"):
         conn = http.client.HTTPConnection("local")
         conn.sock = socket.socket(socket.AF_UNIX)
         conn.sock.connect(self.path)
@@ -43,8 +48,8 @@ class MessagingTest(unittest.TestCase):
             conn.request("POST" if data else "GET", PREFIX + path, data,
                          {"X-Persona-Role": role, "X-Persona-Device": "test"})
             res = conn.getresponse()
-            self.assertEqual(res.status, status, path)
-            return json.loads(res.read())
+            res.body = res.read()
+            return res
 
     def raw(self, path, status=200):
         conn = http.client.HTTPConnection("local")
@@ -73,6 +78,74 @@ class MessagingTest(unittest.TestCase):
         self.api("conversations/c_dm/messages?account=other", status=409)
         self.c._signed_in = False
         self.api("conversations", status=401)
+
+    def test_inbound_file_voice_and_video_parts_and_media(self):
+        payloads = {
+            "file_key": ("application/octet-stream", b"%PDF-1.7 synthetic"),
+            "voice_key": ("application/octet-stream", b"OggS synthetic"),
+            "video_key": ("application/octet-stream", b"\x00\x00\x00\x18ftypmp42 synthetic"),
+            "cover_key": ("image/png", b"\x89PNG\r\n\x1a\n\x00\x00"),
+        }
+        self.backend.download = lambda msg_id, chat, key, most: payloads[key]
+        self.c.on_message(_message("m_file", "c_dm", "dm", 5, "u_a", "[文件]", msg_type="FILE", media=[
+            {"kind": "file", "key": "file_key", "name": "report.pdf", "size": 2048, "mime": "application/pdf"}]))
+        self.c.on_message(_message("m_voice", "c_dm", "dm", 6, "u_a", "[语音]", msg_type="AUDIO", media=[
+            {"kind": "voice", "key": "voice_key", "size": 512, "duration_ms": 3200}]))
+        self.c.on_message(_message("m_video", "c_dm", "dm", 7, "u_a", "[视频]", msg_type="MEDIA", media=[
+            {"kind": "video", "key": "video_key", "name": "clip.mp4", "size": 4096, "mime": "video/mp4",
+             "duration_ms": 12000, "cover": "cover_key", "cover_width": 640, "cover_height": 360}]))
+        file_message = self.api("messages/m_file")["message"]
+        self.assertEqual(file_message["parts"][-1], {
+            "kind": "file", "name": "report.pdf", "media": "messages/m_file/media/0", "size": 2048, "ext": "pdf"})
+        voice_message = self.api("messages/m_voice")["message"]
+        self.assertEqual(voice_message["parts"][-1], {
+            "kind": "audio", "media": "messages/m_voice/media/0", "duration_ms": 3200})
+        video_message = self.api("messages/m_video")["message"]
+        self.assertEqual(video_message["parts"][-1], {
+            "kind": "video", "media": "messages/m_video/media/0", "duration_ms": 12000,
+            "poster": {"media": "messages/m_video/media/0?cover=1", "width": 640, "height": 360}})
+        res = self.request("messages/m_file/media/0")
+        self.assertEqual((res.status, res.getheader("Content-Type"), res.body),
+                         (200, "application/pdf", b"%PDF-1.7 synthetic"))
+        res = self.request("messages/m_voice/media/0")
+        self.assertEqual((res.status, res.getheader("Content-Type"), res.body),
+                         (200, "audio/ogg", b"OggS synthetic"))
+        res = self.request("messages/m_video/media/0")
+        self.assertEqual((res.status, res.getheader("Content-Type"), res.body),
+                         (200, "video/mp4", b"\x00\x00\x00\x18ftypmp42 synthetic"))
+        res = self.request("messages/m_video/media/0?cover=1")
+        self.assertEqual((res.status, res.getheader("Content-Type")),
+                         (200, "image/png"))
+        for query in ("cover=0", "cover=yes"):
+            res = self.request("messages/m_video/media/0?" + query)
+            self.assertEqual((res.status, res.getheader("Content-Type"), res.body),
+                             (200, "video/mp4", b"\x00\x00\x00\x18ftypmp42 synthetic"))
+        self.api("messages/m_file/media/0?cover=1", status=404)
+        self.api("messages/m_file/media/1", status=404)
+
+    def test_media_content_types_prefer_specific_hints_and_sanitize_headers(self):
+        docx = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        payloads = {
+            "docx_key": ("application/octet-stream", b"PK\x03\x04 synthetic docx"),
+            "m4a_key": ("application/octet-stream", b"\x00\x00\x00\x18ftypM4A  synthetic"),
+            "unsafe_key": ("text/html\r\nX-Evil: 1", b"unknown bytes"),
+        }
+        self.backend.download = lambda msg_id, chat, key, most: payloads[key]
+        self.c.on_message(_message("m_docx", "c_dm", "dm", 5, "u_a", "[文件]", msg_type="FILE", media=[
+            {"kind": "file", "key": "docx_key", "name": "a.docx", "mime": docx}]))
+        self.c.on_message(_message("m_m4a", "c_dm", "dm", 6, "u_a", "[语音]", msg_type="AUDIO", media=[
+            {"kind": "voice", "key": "m4a_key", "name": "a.m4a", "mime": "audio/mp4"}]))
+        self.c.on_message(_message("m_unsafe", "c_dm", "dm", 7, "u_a", "[文件]", msg_type="FILE", media=[
+            {"kind": "file", "key": "unsafe_key", "name": "a.bin"}]))
+        res = self.request("messages/m_docx/media/0")
+        self.assertEqual((res.status, res.getheader("Content-Type"), res.body),
+                         (200, docx, b"PK\x03\x04 synthetic docx"))
+        res = self.request("messages/m_m4a/media/0")
+        self.assertEqual((res.status, res.getheader("Content-Type"), res.body),
+                         (200, "audio/mp4", b"\x00\x00\x00\x18ftypM4A  synthetic"))
+        res = self.request("messages/m_unsafe/media/0")
+        self.assertEqual((res.status, res.getheader("Content-Type"), res.body),
+                         (200, "application/octet-stream", b"unknown bytes"))
 
     def _add_recalled(self):
         self.c.store.mark_recalled("m4")

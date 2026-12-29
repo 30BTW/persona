@@ -461,6 +461,87 @@ def media_ref(msg_id, key):
     return "m:%s:%s" % (msg_id, key)
 
 
+MIME_TYPE = re.compile(r"^[a-z0-9][a-z0-9!#$&^_.+-]{0,126}/[a-z0-9][a-z0-9!#$&^_.+-]{0,126}$")
+GENERIC_MIME_TYPES = frozenset(("application/octet-stream", "binary/octet-stream"))
+
+
+def mime_type(value):
+    """A syntactically valid MIME type without parameters or uppercase, or "" when value is not one."""
+    if not isinstance(value, str):
+        return ""
+    token = value.split(";", 1)[0].strip().lower()
+    return token if MIME_TYPE.fullmatch(token) else ""
+
+
+def _looks_like_bmp(data):
+    """Whether the bytes begin with a plausible BMP file header, not just the two letters that spell "BM"."""
+    if len(data) < 26 or not data.startswith(b"BM") or data[6:10] != b"\x00\x00\x00\x00":
+        return False
+    header = int.from_bytes(data[14:18], "little")
+    if header == 12:
+        return int.from_bytes(data[18:22], "little") != 0
+    if header not in (40, 52, 56, 64, 108, 124):
+        return False
+    width = int.from_bytes(data[18:22], "little", signed=True)
+    height = int.from_bytes(data[22:26], "little", signed=True)
+    return width != 0 and height != 0
+
+
+def sniff_media_mime(data):
+    """A MIME type read from the downloaded bytes, or "" when they are not a type we know."""
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    if _looks_like_bmp(data):
+        return "image/bmp"
+    if data.startswith(b"%PDF-"):
+        return "application/pdf"
+    if data.startswith(b"OggS"):
+        return "audio/ogg"
+    if data.startswith((b"ID3", b"\xff\xfb", b"\xff\xf3", b"\xff\xf2")):
+        return "audio/mpeg"
+    if data.startswith(b"RIFF") and data[8:12] == b"WAVE":
+        return "audio/wav"
+    if data.startswith(b"#!AMR"):
+        return "audio/amr"
+    if data.startswith(b"\x1aE\xdf\xa3"):
+        return "video/webm"
+    if len(data) >= 12 and data[4:8] == b"ftyp":
+        brand = data[8:12]
+        if brand == b"qt  ":
+            return "video/quicktime"
+        if brand in (b"heic", b"heif", b"heix", b"hevc", b"hevx", b"mif1", b"msf1"):
+            return "image/heic"
+        if brand == b"avif":
+            return "image/avif"
+        if brand in (b"M4A ", b"M4B ", b"M4P "):
+            return "audio/mp4"
+        return "video/mp4"
+    if data.startswith(b"PK\x03\x04"):
+        return "application/zip"
+    return ""
+
+
+def media_mime(kind, data, hint="", fallback=""):
+    """Serves downloaded media with a sensible MIME type: a specific valid hint first (message metadata, then the
+    download header), then bytes sniffed when they are a known format, then a kind default. Generic binary types and
+    malformed values never reach the Content-Type header."""
+    for value in (hint, fallback):
+        mime = mime_type(value)
+        if mime and mime not in GENERIC_MIME_TYPES:
+            return mime
+    sniffed = sniff_media_mime(data)
+    if sniffed:
+        return sniffed
+    default = {"voice": "audio/ogg", "audio": "audio/ogg", "video": "video/mp4"}.get(kind or "", "")
+    return mime_type(default) or "application/octet-stream"
+
+
 def _reply_suffix(value, fallback):
     # Trim again after truncation so the marker still matches an echo with trailing whitespace removed.
     suffix = (value or "").strip()[:AGENT_SUFFIX_MOST].rstrip()
@@ -4611,8 +4692,21 @@ class Connector:
         m = self.store.message(parts[1])
         if m is None:
             raise RpcError("没有这个附件")
+        entry = next((x for x in m["media"] if x.get("key") == parts[2]), None)
+        cover = False
+        if entry is None:
+            entry = next((x for x in m["media"] if x.get("cover") == parts[2]), None)
+            cover = entry is not None
+        entry = entry or {}
         mime, data = self.backend.download(m["id"], m["chat"], parts[2], most)
-        return {"mime": mime, "data": base64.b64encode(data).decode()}
+        if cover:
+            # The entry describes its video; the cover ref itself is a picture, so a non-image header (or the
+            # video's own MIME) is not its hint.
+            header = mime_type(mime)
+            served = media_mime("image", data, "", header if header.startswith("image/") else "")
+        else:
+            served = media_mime(entry.get("kind") or "", data, entry.get("mime") or "", mime)
+        return {"mime": served, "data": base64.b64encode(data).decode()}
 
     # archive
 
@@ -5606,11 +5700,29 @@ def _message_line(m, owner_reactions=(), replies=None):
 
 
 def _thread_media(msg_id, media):
-    out = {"kind": media.get("kind") or "file"}
-    if media.get("key"):
+    kind = media.get("kind") or "file"
+    out = {"kind": kind}
+    # A video's ref is the video bytes; the Inbox thread view loads ref before thumb as a picture, so the wire
+    # contract keeps Ref for pictures/static stickers and shows a video by its cover Thumb only.
+    if media.get("key") and kind != "video":
         out["ref"] = media_ref(msg_id, media["key"])
+    if media.get("cover"):
+        out["thumb"] = media_ref(msg_id, media["cover"])
     if media.get("name"):
         out["name"] = media["name"]
+    mime = mime_type(media.get("mime"))
+    if mime:
+        out["mime"] = mime
+    if isinstance(media.get("size"), int) and not isinstance(media["size"], bool) and media["size"] > 0:
+        out["size"] = media["size"]
+    duration = media.get("duration_ms")
+    if isinstance(duration, int) and not isinstance(duration, bool) and duration > 0:
+        # Whole seconds, rounded down, and at least 1 so a positive sub-second clip is not reported as 0.
+        out["duration"] = max(1, duration // 1000)
+    if media.get("kind") == "video":
+        width, height = media.get("cover_width"), media.get("cover_height")
+        if isinstance(width, int) and width > 0 and isinstance(height, int) and height > 0:
+            out["width"], out["height"] = width, height
     return out
 
 

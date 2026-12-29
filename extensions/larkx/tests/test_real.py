@@ -361,6 +361,70 @@ class OutboundMarkdownTest(unittest.TestCase):
         self.assertEqual(post_rich.elements.dictionary[second_code.childIds[0]].style, {"fontWeight": "bold"})
 
 
+class InboundMediaNormalizeTest(unittest.TestCase):
+    @staticmethod
+    def key(msg_type, data):
+        return data.get("key", "") if isinstance(data, dict) else ""
+
+    def media(self, name, data):
+        from larkx_persona.real import normalize
+        return normalize({"msg_id": "m1", "msg_type_name": name, "content_data": data}, self.key)["media"]
+
+    def test_file_keeps_its_key_and_metadata(self):
+        self.assertEqual(self.media("FILE", {
+            "key": "file_key", "name": "report.pdf", "size": "2048", "mime": "application/pdf"}), [{
+                "kind": "file", "name": "report.pdf", "key": "file_key", "size": 2048, "mime": "application/pdf"}])
+
+    def test_voice_keeps_its_key_duration_and_size(self):
+        self.assertEqual(self.media("AUDIO", {"key": "voice_key", "size": 512, "duration": 3200}),
+                         [{"kind": "voice", "key": "voice_key", "size": 512, "duration_ms": 3200}])
+
+    def test_video_keeps_its_key_duration_and_cover(self):
+        self.assertEqual(self.media("MEDIA", {
+            "key": "video_key", "name": "clip.mp4", "size": 4096, "mime": "video/mp4", "duration": "12000",
+            "image": {"cover": {"key": "cover_key", "width": 640, "height": 360}}}), [{
+                "kind": "video", "name": "clip.mp4", "key": "video_key", "size": 4096, "mime": "video/mp4",
+                "duration_ms": 12000, "cover": "cover_key", "cover_width": 640, "cover_height": 360}])
+
+    def test_video_cover_falls_back_to_other_image_variants(self):
+        for image, key in (
+            ({"origin": {"key": "origin_key"}}, "origin_key"),
+            ({"thumbnail": {"key": "thumb_key"}}, "thumb_key"),
+            ({"key": "set_key"}, "set_key"),
+        ):
+            with self.subTest(image=image):
+                entry = self.media("MEDIA", {"key": "video_key", "name": "clip.mp4", "image": image})[0]
+                self.assertEqual(entry["cover"], key)
+
+    def test_resource_keys_are_stripped_from_file_voice_and_video_text(self):
+        from larkx_persona.real import normalize
+        cases = [
+            ("FILE", "file_key", "[文件] report.pdf (application/pdf, 2048字节, key=file_key)",
+             "[文件] report.pdf (application/pdf, 2048字节)"),
+            ("AUDIO", "voice_key", "[语音] 时长3.2s, key=voice_key", "[语音] 时长3.2s"),
+            ("MEDIA", "video_key", "[视频] clip.mp4 (时长12.0s, 4096字节, key=video_key)",
+             "[视频] clip.mp4 (时长12.0s, 4096字节)"),
+        ]
+        for name, key, content, want in cases:
+            with self.subTest(name=name):
+                m = normalize({"msg_id": "m1", "msg_type_name": name, "content": content,
+                               "content_data": {"key": key}}, self.key)
+                self.assertEqual(m["text"], want)
+                self.assertNotIn(key, m["text"])
+
+    def test_missing_or_empty_metadata_is_omitted(self):
+        self.assertEqual(self.media("FILE", {"name": "a.pdf"}), [{"kind": "file", "name": "a.pdf"}])
+        self.assertEqual(self.media("AUDIO", {"key": "voice_key", "duration": 0, "size": ""}),
+                         [{"kind": "voice", "key": "voice_key"}])
+
+    def test_specific_mime_and_subsecond_duration_are_kept(self):
+        docx = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        self.assertEqual(self.media("FILE", {"key": "doc_key", "name": "a.docx", "mime": docx}),
+                         [{"kind": "file", "name": "a.docx", "key": "doc_key", "mime": docx}])
+        self.assertEqual(self.media("AUDIO", {"key": "a_key", "duration": 400}),
+                         [{"kind": "voice", "key": "a_key", "duration_ms": 400}])
+
+
 class MuteStateTest(unittest.TestCase):
     def test_reminder_fields_preserve_presence_and_never_use_mute_at_all(self):
         cases = [
