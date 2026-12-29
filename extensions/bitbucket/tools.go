@@ -89,6 +89,19 @@ func validProjectRepo(project, repo string) error {
 	return nil
 }
 
+// safePRLink reports whether raw is free of configured secrets and redaction
+// markers, so a remote pull request link cannot echo a token or query
+// credential into a view or tool output.
+func safePRLink(raw, token string) bool {
+	if raw == "" || redactSecrets(raw, token) != raw {
+		return false
+	}
+	if strings.Contains(raw, redactedMarker) {
+		return false
+	}
+	return !strings.Contains(raw, chooseRedactionMarker(collectKnownSecrets(token)))
+}
+
 func safeToolLink(raw string) bool {
 	if raw == "" || len(raw) > maxInstanceURLLen || !utf8.ValidString(raw) {
 		return false
@@ -228,7 +241,7 @@ func formatPRWithToken(item pullRequest, detail bool, token string) string {
 		if desc := redactedMultiline(item.Description, token); strings.TrimSpace(desc) != "" {
 			b.WriteString("\nDescription:\n" + clipText(desc, 30000) + "\n")
 		}
-		if len(item.Links.Self) > 0 && safeToolLink(item.Links.Self[0].Href) {
+		if len(item.Links.Self) > 0 && safeToolLink(item.Links.Self[0].Href) && safePRLink(item.Links.Self[0].Href, token) {
 			b.WriteString("\n" + item.Links.Self[0].Href + "\n")
 		}
 	}

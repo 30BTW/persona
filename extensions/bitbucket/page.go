@@ -171,10 +171,12 @@ func encodeViewState(st pageState) (string, error) {
 }
 
 // boundStateForView keeps a page state within wire.StateMost by shrinking
-// optional presentation and navigation fields in order (ShowMarkdown,
-// Query, Start, FocusFilter). Detail states keep the user's core identity and
-// DraftID intact; only when even that core payload cannot fit does it fall back
-// to the safe empty root state pageState{}.
+// optional presentation and navigation fields. List states drop ShowMarkdown,
+// Query, Start and FocusFilter in that order. Detail states drop Query and
+// Start before ShowMarkdown so a long search query does not discard the
+// Markdown toggle, then FocusFilter. Detail states keep the user's core
+// identity and DraftID intact; only when even that core payload cannot fit
+// does it fall back to the safe empty root state pageState{}.
 func boundStateForView(st pageState) (pageState, string) {
 	identityOK := func(c pageState) bool {
 		switch c.Mode {
@@ -212,8 +214,18 @@ func boundStateForView(st pageState) (pageState, string) {
 			return c, raw
 		}
 	case "detail":
+		dropQuery := st
+		dropQuery.Query = ""
+		dropQueryStart := dropQuery
+		dropQueryStart.Start = 0
+		dropStart := st
+		dropStart.Start = 0
+		noShowMarkdown := dropQueryStart
+		noShowMarkdown.ShowMarkdown = false
+		detailNoFocus := noShowMarkdown
+		detailNoFocus.FocusFilter = ""
 		minimal := pageState{Mode: "detail", Project: st.Project, Repo: st.Repo, PRID: st.PRID, DraftID: st.DraftID}
-		if c, raw, ok := try(st, clean, noQuery, noStart, noFocus, minimal); ok {
+		if c, raw, ok := try(st, dropQuery, dropQueryStart, dropStart, noShowMarkdown, detailNoFocus, minimal); ok {
 			return c, raw
 		}
 	}
@@ -510,10 +522,15 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 		loaded = append(loaded, item)
 	}
 	st, encodedState := boundStateForView(st)
-	section := wire.Section{Title: fmt.Sprintf(t.results, len(loaded))}
+	section := wire.Section{}
+	cleanQuery := strings.ToLower(sanitizeInline(st.Query))
 	matched := 0
 	for _, item := range loaded {
 		if !focusPRMatchesPageFilter(item, st.FocusFilter) {
+			continue
+		}
+		rowTitleText := redactedInline(item.Title, token)
+		if cleanQuery != "" && !strings.Contains(strings.ToLower(rowTitleText), cleanQuery) {
 			continue
 		}
 		matched++
@@ -525,7 +542,7 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 		if idContainsSecret(idLabel, token) {
 			displayID = redactedInline(idLabel, token)
 		}
-		rowTitle := clipText(fmt.Sprintf("#%s %s", displayID, redactedInline(item.Title, token)), 1800)
+		rowTitle := clipText(fmt.Sprintf("#%s %s", displayID, rowTitleText), 1800)
 		rowSubtitle := clipText(redactedInline(item.Author.User.DisplayName, token)+" · "+redactedInline(item.FromRef.DisplayID, token), 1800)
 		act := detailRowAction(r, idLabel)
 		section.Items = append(section.Items, wire.Component{
@@ -538,19 +555,31 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 	}
 	if len(section.Items) == 0 {
 		emptyTitle := t.noPRs
-		if st.FocusFilter != "" {
+		switch {
+		case st.FocusFilter != "":
 			emptyTitle = t.noFocusMatches
+		case cleanQuery != "":
+			emptyTitle = t.noQueryMatches
 		}
 		section.Items = append(section.Items, wire.Component{Type: wire.ComponentEmpty, Title: emptyTitle})
 	}
-	if st.FocusFilter != "" && matched == 0 && more {
-		section.Items = append(section.Items, wire.Component{Type: wire.ComponentText, Text: clipText(t.noFocusMatchesMorePages, 1800), Style: wire.TextStyleSecondary})
+	if (st.FocusFilter != "" || cleanQuery != "") && matched == 0 && more {
+		moreText := t.noFocusMatchesMorePages
+		if st.FocusFilter == "" {
+			moreText = t.noQueryMatchesMorePages
+		}
+		section.Items = append(section.Items, wire.Component{Type: wire.ComponentText, Text: clipText(moreText, 1800), Style: wire.TextStyleSecondary})
 	}
-	if st.FocusFilter != "" {
-		section.Title = fmt.Sprintf(t.results, matched)
-	}
+	section.Title = fmt.Sprintf(t.results, matched)
 	if more {
-		section.More = &wire.More{Title: t.more, Action: wire.Action{ID: "more"}}
+		next := st
+		next.ShowMarkdown = false
+		if next.Start < maxViewStart {
+			next.Start = min(next.Start+50, maxViewStart)
+		}
+		if _, err := encodeViewState(next); err == nil {
+			section.More = &wire.More{Title: t.more, Action: wire.Action{ID: "more"}}
+		}
 	}
 	v := &wire.View{
 		Title:  t.reviews,
@@ -609,7 +638,7 @@ func detailViewWithToken(r *ext.UIRequest, st pageState, item pullRequest, activ
 		Type: wire.ComponentText,
 		Text: clipText(t.author+": "+redactedInline(item.Author.User.DisplayName, token)+" · "+redactedInline(item.FromRef.DisplayID, token)+" → "+redactedInline(item.ToRef.DisplayID, token), 1800),
 	})
-	if len(item.Links.Self) > 0 && httpsLink(item.Links.Self[0].Href) {
+	if len(item.Links.Self) > 0 && httpsLink(item.Links.Self[0].Href) && safePRLink(item.Links.Self[0].Href, token) {
 		items = append(items, wire.Component{Type: wire.ComponentLink, Title: t.openPR, URL: item.Links.Self[0].Href})
 	}
 	items = append(items,
@@ -625,6 +654,7 @@ func detailViewWithToken(r *ext.UIRequest, st pageState, item pullRequest, activ
 	}
 	items = append(items, wire.Component{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "back"}})
 	v := &wire.View{Title: fmt.Sprintf("PR #%d", item.ID), State: encodedState, Sections: []wire.Section{{Title: t.reviews, Items: items}}}
+	used := len(items)
 	if st.ShowMarkdown && hasContent {
 		mdItems := []wire.Component{markdownComponent(r, md.Text)}
 		if md.Truncated {
@@ -634,8 +664,8 @@ func detailViewWithToken(r *ext.UIRequest, st pageState, item pullRequest, activ
 			mdItems = append(mdItems, wire.Component{Type: wire.ComponentText, Style: wire.TextStyleSecondary, Text: clipText(t.markdownTitleTruncated, 1800)})
 		}
 		v.Sections = append(v.Sections, wire.Section{Title: t.markdownTitle, Items: mdItems})
+		used += len(mdItems)
 	}
-	used := len(items)
 	if desc := redactedMultiline(item.Description, token); strings.TrimSpace(desc) != "" {
 		description := capComponents(textComponents(desc, maxDescriptionItems+1), maxDescriptionItems)
 		if len(description) > 0 {

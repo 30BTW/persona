@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -407,7 +408,7 @@ func TestMarkdownActionValidationAndDetailBounds(t *testing.T) {
 	if len(v.State) > wire.StateMost {
 		t.Fatalf("state exceeds StateMost: %d", len(v.State))
 	}
-	if st := decodePageState(t, v.State); st.Mode != "detail" || st.PRID != 42 || st.ShowMarkdown {
+	if st := decodePageState(t, v.State); st.Mode != "detail" || st.PRID != 42 || !st.ShowMarkdown || st.Query != "" {
 		t.Fatalf("bounded markdown state = %+v", st)
 	}
 
@@ -425,5 +426,132 @@ func TestMarkdownActionValidationAndDetailBounds(t *testing.T) {
 	busyView := detailViewWithToken(&ext.UIRequest{UIParams: wire.UIParams{Locale: "en", UIVersion: 6}}, pageState{Mode: "detail", Project: "ENG", Repo: "reader", PRID: 7, DraftID: "d1", ShowMarkdown: true}, busy, many, "")
 	if err := wire.CheckView(busyView); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestDetailBoundStateKeepsMarkdownWhileTrimmingQuery(t *testing.T) {
+	huge := strings.Repeat("q", 30000)
+	st := pageState{Mode: "detail", Project: "ENG", Repo: "reader", PRID: 42, DraftID: "d", Query: huge, ShowMarkdown: true, FocusFilter: "approved"}
+	bounded, encoded := boundStateForView(st)
+	if !bounded.ShowMarkdown || bounded.Query != "" || bounded.FocusFilter != "approved" || bounded.Mode != "detail" || bounded.PRID != 42 || len(encoded) > wire.StateMost {
+		t.Fatalf("detail bound order = %+v len=%d", bounded, len(encoded))
+	}
+	if _, err := readState(&ext.UIRequest{UIParams: wire.UIParams{State: encoded}}); err != nil {
+		t.Fatalf("bounded detail state rejected: %v", err)
+	}
+	// Toggling Markdown on keeps ShowMarkdown even with a long query state.
+	pr, acts := markdownPR("Review", "Line one", "Looks good")
+	f := newBitbucketPageFake(t, nil, map[int64]pullRequest{42: pr}, map[int64][]activity{42: acts})
+	res, err := f.app().action(t.Context(), &ext.UIRequest{UIParams: wire.UIParams{
+		Locale: "en", UIVersion: 6, Action: "markdown",
+		State: ext.EncodeState(pageState{Mode: "detail", Project: "ENG", Repo: "reader", PRID: 42, DraftID: "d", Query: strings.Repeat("q", 199), FocusFilter: "approved"}),
+	}})
+	if err != nil || res.View == nil {
+		t.Fatalf("markdown toggle: %v %+v", err, res)
+	}
+	if err := wire.CheckView(res.View); err != nil {
+		t.Fatal(err)
+	}
+	if st := decodePageState(t, res.View.State); !st.ShowMarkdown || st.Query != strings.Repeat("q", 199) || st.FocusFilter != "approved" {
+		t.Fatalf("toggled state lost fields: %+v", st)
+	}
+}
+
+func TestDetailCommentBudgetCountsMarkdownComponents(t *testing.T) {
+	pr := focusPR(7, strings.Repeat("T", 1801))
+	pr.Description = strings.Repeat("- change\n", 500)
+	for i := 0; i < 25; i++ {
+		addReviewer(&pr, fmt.Sprintf("rev%d", i), fmt.Sprintf("Reviewer %d", i), "UNAPPROVED", false)
+	}
+	var many []activity
+	for i := 1; i <= 100; i++ {
+		var act activity
+		act.ID = int64(i)
+		act.Comment.Text = fmt.Sprintf("comment %d\nsecond line\nthird line", i)
+		act.Comment.Author.DisplayName = "Reviewer"
+		many = append(many, act)
+	}
+	v := detailViewWithToken(&ext.UIRequest{UIParams: wire.UIParams{Locale: "en", UIVersion: 6}}, pageState{Mode: "detail", Project: "ENG", Repo: "reader", PRID: 7, DraftID: "d1", ShowMarkdown: true}, pr, many, "")
+	if err := wire.CheckView(v); err != nil {
+		t.Fatal(err)
+	}
+	md := markdownSection(v, textsFor("en").markdownTitle)
+	if md == nil || len(md.Items) != 3 {
+		t.Fatalf("markdown items = %+v, want 3 (code + line notice + title notice)", md)
+	}
+	total := 0
+	for _, sec := range v.Sections {
+		total += len(sec.Items)
+	}
+	if total > maxViewItems {
+		t.Fatalf("total components = %d, want <= %d", total, maxViewItems)
+	}
+	if total != maxViewItems {
+		t.Fatalf("total components = %d, want %d so markdown items count toward the budget", total, maxViewItems)
+	}
+}
+
+func TestPRLinksWithSecretsAreOmitted(t *testing.T) {
+	clearProxyEnv(t)
+	if safePRLink("https://bitbucket.example.com/x?token=abc", "") {
+		t.Fatal("safePRLink accepted a query credential")
+	}
+	if safePRLink("https://bitbucket.example.com/[REDACTED]", "") {
+		t.Fatal("safePRLink accepted a redaction marker")
+	}
+	if !safePRLink("https://bitbucket.example.com/projects/ENG/repos/reader/pull-requests/42", testToken) {
+		t.Fatal("safePRLink rejected a clean link")
+	}
+	cases := []struct {
+		name  string
+		href  string
+		allow bool
+	}{
+		{"configured token", "https://bitbucket.example.com/projects/ENG/repos/reader/pull-requests/42?access_token=" + testToken, false},
+		{"query token", "https://bitbucket.example.com/projects/ENG/repos/reader/pull-requests/42?token=secret123", false},
+		{"query api key", "https://bitbucket.example.com/projects/ENG/repos/reader/pull-requests/42?api_key=abc", false},
+		{"userinfo", "https://user:pass@bitbucket.example.com/projects/ENG/repos/reader/pull-requests/42", false},
+		{"literal marker", "https://bitbucket.example.com/projects/ENG/repos/reader/pull-requests/42?note=[REDACTED]", false},
+		{"clean", "https://bitbucket.example.com/projects/ENG/repos/reader/pull-requests/42", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			pr := focusPR(42, "Review")
+			pr.Links.Self = []struct {
+				Href string `json:"href"`
+			}{{Href: tc.href}}
+			f := newBitbucketPageFake(t, map[int]prPage{0: {Values: []pullRequest{pr}, IsLastPage: true}}, map[int64]pullRequest{42: pr}, map[int64][]activity{42: nil})
+			a := f.app()
+			v, err := a.page(t.Context(), &ext.UIRequest{UIParams: wire.UIParams{Locale: "en", UIVersion: 6}}, pageState{Mode: "detail", Project: "ENG", Repo: "reader", PRID: 42})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := wire.CheckView(v); err != nil {
+				t.Fatal(err)
+			}
+			link := findComponent(v.Sections[0].Items, func(c wire.Component) bool { return c.Type == wire.ComponentLink })
+			if tc.allow {
+				if link == nil || link.URL != tc.href {
+					t.Fatalf("detail link = %+v, want %q", link, tc.href)
+				}
+			} else if link != nil {
+				t.Fatalf("detail link kept secret href %q", link.URL)
+			}
+			out, err := a.callTool(t.Context(), "bitbucket_pr", json.RawMessage(`{"project":"ENG","repo":"reader","id":42}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.allow {
+				if !strings.Contains(out, "\n"+tc.href+"\n") {
+					t.Fatalf("bitbucket_pr missing clean link: %q", out)
+				}
+			} else {
+				for _, leaked := range []string{tc.href, "secret123", "user:pass", "?token=", "access_token", "api_key"} {
+					if strings.Contains(out, leaked) {
+						t.Fatalf("bitbucket_pr leaked %q: %q", leaked, out)
+					}
+				}
+			}
+		})
 	}
 }

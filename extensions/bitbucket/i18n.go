@@ -8,6 +8,7 @@ type texts struct {
 	focusFilter, focusAll, focusNeedsReview, focusApproved                 string
 	activeFocusFilter, clearFocusFilter                                    string
 	noFocusMatches, noFocusMatchesMorePages                                string
+	noQueryMatches, noQueryMatchesMorePages                                string
 	showMarkdown, hideMarkdown, markdownTitle                              string
 	markdownTruncated, markdownTitleTruncated                              string
 	markdownHeader, markdownHeaderUntitled                                 string
@@ -26,6 +27,8 @@ var locales = map[string]*texts{
 		clearFocusFilter:        "Clear focus filter",
 		noFocusMatches:          "No loaded pull requests match this filter.",
 		noFocusMatchesMorePages: "No loaded pull requests match this filter; more pull requests may exist on the server. Load more or clear the filter.",
+		noQueryMatches:          "No loaded pull requests match this search.",
+		noQueryMatchesMorePages: "No loaded pull requests match this search; more pull requests may exist on the server. Load more or clear the search.",
 		showMarkdown:            "Show Markdown brief", hideMarkdown: "Hide Markdown brief", markdownTitle: "Markdown pull request brief",
 		markdownTruncated:      "Showing %d of %d lines; the Markdown brief stops at the 2000-character and 2000-byte limit.",
 		markdownTitleTruncated: "The pull request title was shortened at the 1800-character and 1800-byte limit.",
@@ -44,6 +47,8 @@ var locales = map[string]*texts{
 		clearFocusFilter:        "絞り込みを解除",
 		noFocusMatches:          "読み込み済みPRにこの絞り込みと一致するPRはありません。",
 		noFocusMatchesMorePages: "読み込み済みPRに一致するものはありません。サーバーに未読み込みのページがある可能性があります。さらに読み込むか絞り込みを解除してください。",
+		noQueryMatches:          "読み込み済みPRにこの検索と一致するPRはありません。",
+		noQueryMatchesMorePages: "読み込み済みPRに一致するものはありません。サーバーに未読み込みのページがある可能性があります。さらに読み込むか検索を解除してください。",
 		showMarkdown:            "Markdownレビュー概要を表示", hideMarkdown: "Markdownレビュー概要を隠す", markdownTitle: "Markdownレビュー概要",
 		markdownTruncated:      "%d/%d行のみエクスポートしました。Markdownの上限は2000文字・2000バイトです。",
 		markdownTitleTruncated: "タイトルは1800文字・1800バイトの上限で短縮しました。",
@@ -62,6 +67,8 @@ var locales = map[string]*texts{
 		clearFocusFilter:        "清除聚焦筛选",
 		noFocusMatches:          "当前已加载 PR 中没有符合此筛选的 PR。",
 		noFocusMatchesMorePages: "当前已加载 PR 中没有符合此筛选的 PR；服务端可能还有未加载的页面，可加载更多或清除筛选。",
+		noQueryMatches:          "当前已加载 PR 中没有符合此搜索的 PR。",
+		noQueryMatchesMorePages: "当前已加载 PR 中没有符合此搜索的 PR；服务端可能还有未加载的页面，可加载更多或清除搜索。",
 		showMarkdown:            "显示 Markdown 评审简报", hideMarkdown: "收起 Markdown 评审简报", markdownTitle: "Markdown 评审简报",
 		markdownTruncated:      "仅导出 %d/%d 行：Markdown 评审简报上限为 2000 字符与 2000 字节。",
 		markdownTitleTruncated: "标题已按 1800 字符与 1800 字节上限缩短。",

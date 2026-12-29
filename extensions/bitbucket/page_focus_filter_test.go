@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -406,7 +407,7 @@ func TestPageStateTagsAndBounds(t *testing.T) {
 	}
 	detail := pageState{Mode: "detail", Project: "ENG", Repo: "reader", PRID: 42, DraftID: "d", Query: hugeQuery, FocusFilter: "approved", ShowMarkdown: true}
 	bounded, encoded = boundStateForView(detail)
-	if len(encoded) > wire.StateMost || bounded.Mode != "detail" || bounded.PRID != 42 || bounded.DraftID != "d" || bounded.ShowMarkdown || bounded.Query != "" {
+	if len(encoded) > wire.StateMost || bounded.Mode != "detail" || bounded.PRID != 42 || bounded.DraftID != "d" || !bounded.ShowMarkdown || bounded.Query != "" || bounded.FocusFilter != "approved" {
 		t.Fatalf("detail bounded = %+v len=%d", bounded, len(encoded))
 	}
 	if _, err := readState(&ext.UIRequest{UIParams: wire.UIParams{State: encoded}}); err != nil {
@@ -443,5 +444,182 @@ func TestPageStateTagsAndBounds(t *testing.T) {
 	}
 	if len(dv.State) > wire.StateMost {
 		t.Fatalf("detail view state exceeds StateMost: %d", len(dv.State))
+	}
+}
+
+func TestListSearchCombinesWithFocusFilter(t *testing.T) {
+	items := []pullRequest{
+		approvedPR(1, "Fix login bug"),
+		needsReviewPR(2, "Fix login layout"),
+		needsReviewPR(3, "Docs update"),
+		approvedPR(4, "Docs approved"),
+	}
+	f := newBitbucketPageFake(t, map[int]prPage{0: {Values: items, IsLastPage: true}}, nil, nil)
+	a := f.app()
+	tx := textsFor("en")
+	render := func(st pageState) *wire.View {
+		t.Helper()
+		v, err := a.page(t.Context(), &ext.UIRequest{UIParams: wire.UIParams{Locale: "en", UIVersion: 6}}, st)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := wire.CheckView(v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	activeText := func(v *wire.View) string {
+		t.Helper()
+		sec := sectionByTitle(v, tx.focusFilter)
+		if sec == nil {
+			t.Fatal("missing focus filter section")
+		}
+		text := findComponent(sec.Items, func(c wire.Component) bool { return c.Type == wire.ComponentText })
+		if text == nil {
+			t.Fatal("missing active focus filter text")
+		}
+		return text.Text
+	}
+
+	// Query alone filters the loaded rows by title, case-insensitively.
+	v := render(pageState{Project: "ENG", Repo: "reader", Mode: "list", Query: "LOGIN"})
+	if got := rowKeys(v.Sections[0]); strings.Join(got, ",") != "pr-1,pr-2" {
+		t.Fatalf("query rows = %v, want [pr-1 pr-2]", got)
+	}
+	if v.Sections[0].Title != fmt.Sprintf(tx.results, 2) {
+		t.Fatalf("query section title = %q", v.Sections[0].Title)
+	}
+	if got, want := activeText(v), fmt.Sprintf(tx.activeFocusFilter, tx.focusAll, 2); got != want {
+		t.Fatalf("query active text = %q, want %q", got, want)
+	}
+
+	// Query and focus filter combine; counts reflect the intersection.
+	v = render(pageState{Project: "ENG", Repo: "reader", Mode: "list", Query: "login", FocusFilter: "needs_review"})
+	if got := rowKeys(v.Sections[0]); strings.Join(got, ",") != "pr-2" {
+		t.Fatalf("combined rows = %v, want [pr-2]", got)
+	}
+	if v.Sections[0].Title != fmt.Sprintf(tx.results, 1) {
+		t.Fatalf("combined section title = %q", v.Sections[0].Title)
+	}
+	if got, want := activeText(v), fmt.Sprintf(tx.activeFocusFilter, tx.focusNeedsReview, 1); got != want {
+		t.Fatalf("combined active text = %q, want %q", got, want)
+	}
+	seg := findComponent(sectionByTitle(v, tx.focusFilter).Items, func(c wire.Component) bool { return c.Type == wire.ComponentSegmented })
+	if seg == nil || seg.Value != "needs_review" {
+		t.Fatalf("combined segmented = %+v", seg)
+	}
+
+	v = render(pageState{Project: "ENG", Repo: "reader", Mode: "list", Query: "docs", FocusFilter: "approved"})
+	if got := rowKeys(v.Sections[0]); strings.Join(got, ",") != "pr-4" {
+		t.Fatalf("docs+approved rows = %v, want [pr-4]", got)
+	}
+	if v.Sections[0].Title != fmt.Sprintf(tx.results, 1) || !strings.Contains(activeText(v), "1 matching") {
+		t.Fatalf("docs+approved counts: title=%q active=%q", v.Sections[0].Title, activeText(v))
+	}
+
+	// Zero combined matches show the focus empty wording and zero counts.
+	v = render(pageState{Project: "ENG", Repo: "reader", Mode: "list", Query: "layout", FocusFilter: "approved"})
+	empty := findComponent(v.Sections[0].Items, func(c wire.Component) bool { return c.Type == wire.ComponentEmpty })
+	if empty == nil || empty.Title != tx.noFocusMatches {
+		t.Fatalf("combined empty = %+v, want %q", empty, tx.noFocusMatches)
+	}
+	if v.Sections[0].Title != fmt.Sprintf(tx.results, 0) {
+		t.Fatalf("combined empty title = %q", v.Sections[0].Title)
+	}
+	if got, want := activeText(v), fmt.Sprintf(tx.activeFocusFilter, tx.focusApproved, 0); got != want {
+		t.Fatalf("combined empty active text = %q, want %q", got, want)
+	}
+
+	// Zero query-only matches show the query empty wording and zero count.
+	v = render(pageState{Project: "ENG", Repo: "reader", Mode: "list", Query: "nomatch"})
+	empty = findComponent(v.Sections[0].Items, func(c wire.Component) bool { return c.Type == wire.ComponentEmpty })
+	if empty == nil || empty.Title != tx.noQueryMatches {
+		t.Fatalf("query empty = %+v, want %q", empty, tx.noQueryMatches)
+	}
+	if v.Sections[0].Title != fmt.Sprintf(tx.results, 0) {
+		t.Fatalf("query empty title = %q", v.Sections[0].Title)
+	}
+
+	// The search action keeps the active focus filter and combines with it.
+	filtered := listAction(t, a, "en", 6, ext.EncodeState(pageState{Project: "ENG", Repo: "reader", Mode: "list", FocusFilter: "approved"}), "search", map[string]string{"q": "docs"})
+	if got := rowKeys(filtered.View.Sections[0]); strings.Join(got, ",") != "pr-4" {
+		t.Fatalf("search action rows = %v, want [pr-4]", got)
+	}
+	if st := decodePageState(t, filtered.View.State); st.Query != "docs" || st.FocusFilter != "approved" {
+		t.Fatalf("search action state = %+v", st)
+	}
+	if filtered.View.Sections[0].Title != fmt.Sprintf(tx.results, 1) {
+		t.Fatalf("search action title = %q", filtered.View.Sections[0].Title)
+	}
+}
+
+func TestListSearchAndFocusEmptyWordingWithMorePages(t *testing.T) {
+	page1 := make([]pullRequest, 0, 50)
+	for i := int64(1); i <= 50; i++ {
+		page1 = append(page1, approvedPR(i, fmt.Sprintf("alpha %d", i)))
+	}
+	f := newBitbucketPageFake(t, map[int]prPage{
+		0:  {Values: page1, NextPageStart: intPtr(50)},
+		50: {Values: []pullRequest{needsReviewPR(51, "beta 51")}, IsLastPage: true},
+	}, nil, nil)
+	a := f.app()
+	tx := textsFor("en")
+	for _, tc := range []struct {
+		state pageState
+		want  string
+	}{
+		{pageState{Project: "ENG", Repo: "reader", Mode: "list", Query: "beta"}, tx.noQueryMatchesMorePages},
+		{pageState{Project: "ENG", Repo: "reader", Mode: "list", Query: "beta", FocusFilter: "needs_review"}, tx.noFocusMatchesMorePages},
+	} {
+		v, err := a.page(t.Context(), &ext.UIRequest{UIParams: wire.UIParams{Locale: "en", UIVersion: 6}}, tc.state)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := wire.CheckView(v); err != nil {
+			t.Fatal(err)
+		}
+		if findComponent(v.Sections[0].Items, func(c wire.Component) bool {
+			return c.Type == wire.ComponentText && c.Text == tc.want
+		}) == nil {
+			t.Fatalf("state %+v missing %q: %+v", tc.state, tc.want, v.Sections[0].Items)
+		}
+		if v.Sections[0].More == nil {
+			t.Fatalf("state %+v missing More", tc.state)
+		}
+	}
+}
+
+func TestListMoreOmittedWhenNextPageStateExceedsLimit(t *testing.T) {
+	base := pageState{Project: "ENG", Repo: "reader", Mode: "list"}
+	st := base
+	st.Query = strings.Repeat("a", wire.StateMost)
+	excess := len(ext.EncodeState(st)) - wire.StateMost
+	st.Query = strings.Repeat("a", len(st.Query)-excess)
+	if got := len(ext.EncodeState(st)); got != wire.StateMost {
+		t.Fatalf("current state length = %d, want %d", got, wire.StateMost)
+	}
+	f := newBitbucketPageFake(t, map[int]prPage{
+		0:  {Values: []pullRequest{listPR(1, st.Query+" one")}, NextPageStart: intPtr(50)},
+		50: {Values: []pullRequest{listPR(2, "a two")}, IsLastPage: true},
+	}, nil, nil)
+	a := f.app()
+	v, err := a.page(t.Context(), &ext.UIRequest{UIParams: wire.UIParams{Locale: "en", UIVersion: 6}}, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Sections[0].More != nil {
+		t.Fatalf("More mounted when next state would exceed StateMost: %+v", v.Sections[0].More)
+	}
+	if len(rowKeys(v.Sections[0])) != 1 {
+		t.Fatalf("rows missing: %+v", v.Sections[0].Items)
+	}
+	// Shrink the query so the next page state fits and More is offered again.
+	st.Query = strings.Repeat("a", len(st.Query)-10)
+	v, err = a.page(t.Context(), &ext.UIRequest{UIParams: wire.UIParams{Locale: "en", UIVersion: 6}}, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Sections[0].More == nil {
+		t.Fatal("More missing when the next page state fits")
 	}
 }
