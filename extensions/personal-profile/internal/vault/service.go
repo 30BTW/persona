@@ -18,11 +18,8 @@ type SnapshotStore interface {
 
 var ErrConflict = errors.New("vault version changed")
 
-type Service struct {
-	store             SnapshotStore
-	now               func() time.Time
-	draftMu           sync.Mutex
-	drafts            map[string]pendingDraft
+type RequestLedger struct {
+	mu                sync.Mutex
 	uncertain         map[string]bool
 	uncertainOrder    []string
 	plaintextReqs     map[string]struct{}
@@ -30,8 +27,108 @@ type Service struct {
 	plaintextInFlight map[string]chan struct{}
 }
 
+// NewRequestLedger creates a bounded in-memory replay ledger shared across
+// Service instances for the same vault.
+func NewRequestLedger() *RequestLedger {
+	return &RequestLedger{}
+}
+
+func (ledger *RequestLedger) isUncertain(requestID string) bool {
+	ledger.mu.Lock()
+	defer ledger.mu.Unlock()
+	return ledger.uncertain[requestID]
+}
+
+func (ledger *RequestLedger) recordUncertain(requestID string) {
+	ledger.mu.Lock()
+	defer ledger.mu.Unlock()
+	if ledger.uncertain == nil {
+		ledger.uncertain = make(map[string]bool)
+	}
+	if ledger.uncertain[requestID] {
+		return
+	}
+	if len(ledger.uncertainOrder) >= maxUncertainRequests {
+		evict := ledger.uncertainOrder[0]
+		delete(ledger.uncertain, evict)
+		copy(ledger.uncertainOrder, ledger.uncertainOrder[1:])
+		ledger.uncertainOrder[len(ledger.uncertainOrder)-1] = requestID
+	} else {
+		ledger.uncertainOrder = append(ledger.uncertainOrder, requestID)
+	}
+	ledger.uncertain[requestID] = true
+}
+
+func (ledger *RequestLedger) reservePlaintext(requestID string) (chan struct{}, error) {
+	for {
+		ledger.mu.Lock()
+		if _, used := ledger.plaintextReqs[requestID]; used {
+			ledger.mu.Unlock()
+			return nil, ErrReplay
+		}
+		if wait, pending := ledger.plaintextInFlight[requestID]; pending {
+			ledger.mu.Unlock()
+			<-wait
+			continue
+		}
+		done := make(chan struct{})
+		if ledger.plaintextInFlight == nil {
+			ledger.plaintextInFlight = make(map[string]chan struct{})
+		}
+		ledger.plaintextInFlight[requestID] = done
+		ledger.mu.Unlock()
+		return done, nil
+	}
+}
+
+func (ledger *RequestLedger) commitPlaintext(requestID string, done chan struct{}) {
+	ledger.mu.Lock()
+	defer ledger.mu.Unlock()
+	delete(ledger.plaintextInFlight, requestID)
+	if ledger.plaintextReqs == nil {
+		ledger.plaintextReqs = make(map[string]struct{})
+	}
+	if _, exists := ledger.plaintextReqs[requestID]; !exists {
+		if len(ledger.plaintextOrder) >= maxPlaintextRequests {
+			evict := ledger.plaintextOrder[0]
+			delete(ledger.plaintextReqs, evict)
+			copy(ledger.plaintextOrder, ledger.plaintextOrder[1:])
+			ledger.plaintextOrder[len(ledger.plaintextOrder)-1] = requestID
+		} else {
+			ledger.plaintextOrder = append(ledger.plaintextOrder, requestID)
+		}
+		ledger.plaintextReqs[requestID] = struct{}{}
+	}
+	close(done)
+}
+
+func (ledger *RequestLedger) abortPlaintext(requestID string, done chan struct{}) {
+	ledger.mu.Lock()
+	defer ledger.mu.Unlock()
+	delete(ledger.plaintextInFlight, requestID)
+	close(done)
+}
+
+type Service struct {
+	store   SnapshotStore
+	now     func() time.Time
+	draftMu sync.Mutex
+	drafts  map[string]pendingDraft
+	ledger  *RequestLedger
+}
+
 func NewService(store SnapshotStore) *Service {
-	return &Service{store: store, now: time.Now, drafts: make(map[string]pendingDraft)}
+	return NewServiceWithLedger(store, nil)
+}
+
+// NewServiceWithLedger binds a Service to a caller-managed RequestLedger so
+// one-time reveal replay protection and uncertain draft tracking persist across
+// lock/unlock and reload cycles on the same vault.
+func NewServiceWithLedger(store SnapshotStore, ledger *RequestLedger) *Service {
+	if ledger == nil {
+		ledger = NewRequestLedger()
+	}
+	return &Service{store: store, now: time.Now, drafts: make(map[string]pendingDraft), ledger: ledger}
 }
 
 type Change struct {
@@ -375,10 +472,10 @@ const maxPlaintextRequests = 1024
 // Abort to release the in-flight reservation without consuming requestID.
 type OneTimeReveal struct {
 	Projection Projection
-	service    *Service
+	ledger     *RequestLedger
 	requestID  string
 	done       chan struct{}
-	finished   bool
+	once       sync.Once
 }
 
 // BeginOneTimeReveal resolves a single-record chat one-time reveal and reserves
@@ -388,83 +485,43 @@ func (service *Service) BeginOneTimeReveal(selection Selection, requestID string
 	if strings.TrimSpace(requestID) == "" || selection.RecordID == "" || selection.ProfileID != "" {
 		return nil, ErrInvalid
 	}
-	for {
-		service.draftMu.Lock()
-		if _, used := service.plaintextReqs[requestID]; used {
-			service.draftMu.Unlock()
-			return nil, ErrReplay
-		}
-		if wait, pending := service.plaintextInFlight[requestID]; pending {
-			service.draftMu.Unlock()
-			<-wait
-			continue
-		}
-		proj, err := service.Project(selection, View{Channel: ChannelChat, OneTimeReveal: true})
-		if err != nil {
-			service.draftMu.Unlock()
-			return nil, err
-		}
-		done := make(chan struct{})
-		if service.plaintextInFlight == nil {
-			service.plaintextInFlight = make(map[string]chan struct{})
-		}
-		service.plaintextInFlight[requestID] = done
-		service.draftMu.Unlock()
-		return &OneTimeReveal{
-			Projection: proj,
-			service:    service,
-			requestID:  requestID,
-			done:       done,
-		}, nil
+	done, err := service.ledger.reservePlaintext(requestID)
+	if err != nil {
+		return nil, err
 	}
+	proj, err := service.Project(selection, View{Channel: ChannelChat, OneTimeReveal: true})
+	if err != nil {
+		service.ledger.abortPlaintext(requestID, done)
+		return nil, err
+	}
+	return &OneTimeReveal{
+		Projection: proj,
+		ledger:     service.ledger,
+		requestID:  requestID,
+		done:       done,
+	}, nil
 }
 
 // Commit marks the reserved requestID as consumed so subsequent replays fail
 // with ErrReplay. Calling Commit or Abort more than once is a no-op.
 func (reveal *OneTimeReveal) Commit() {
-	if reveal == nil || reveal.service == nil {
+	if reveal == nil || reveal.ledger == nil {
 		return
 	}
-	service := reveal.service
-	service.draftMu.Lock()
-	defer service.draftMu.Unlock()
-	if reveal.finished {
-		return
-	}
-	reveal.finished = true
-	delete(service.plaintextInFlight, reveal.requestID)
-	if service.plaintextReqs == nil {
-		service.plaintextReqs = make(map[string]struct{})
-	}
-	if _, exists := service.plaintextReqs[reveal.requestID]; !exists {
-		if len(service.plaintextOrder) >= maxPlaintextRequests {
-			evict := service.plaintextOrder[0]
-			delete(service.plaintextReqs, evict)
-			copy(service.plaintextOrder, service.plaintextOrder[1:])
-			service.plaintextOrder[len(service.plaintextOrder)-1] = reveal.requestID
-		} else {
-			service.plaintextOrder = append(service.plaintextOrder, reveal.requestID)
-		}
-		service.plaintextReqs[reveal.requestID] = struct{}{}
-	}
-	close(reveal.done)
+	reveal.once.Do(func() {
+		reveal.ledger.commitPlaintext(reveal.requestID, reveal.done)
+	})
 }
 
 // Abort releases the in-flight reservation without consuming requestID so a
 // caller whose final session validation failed does not burn the approval.
 func (reveal *OneTimeReveal) Abort() {
-	if reveal == nil || reveal.service == nil {
+	if reveal == nil || reveal.ledger == nil {
 		return
 	}
-	service := reveal.service
-	service.draftMu.Lock()
-	defer service.draftMu.Unlock()
-	if reveal.finished {
-		return
-	}
-	reveal.finished = true
-	delete(service.plaintextInFlight, reveal.requestID)
-	close(reveal.done)
+	reveal.once.Do(func() {
+		reveal.ledger.abortPlaintext(reveal.requestID, reveal.done)
+	})
 }
 
 // ProjectOneTime executes an owner-approved one-time chat reveal and binds

@@ -196,3 +196,77 @@ func TestSearchRedactsSecretTitlesAliasesTagsAndRaisedL1Fields(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchAndInspectOwnerRedactL3CustomEntryValues(t *testing.T) {
+	service, _, version := populated(t)
+	rec := Record{
+		ID: "custom_secret_entries", SubjectID: "self", TemplateID: "custom",
+		Title: "Locker 849201", Alias: "north-42", Tags: []string{"849201", "building"},
+		Fields: map[string]string{
+			"category": "Building",
+			"entries":  "Locker：849201\nUnit：North-42",
+		},
+	}
+	version = save(t, service, version, Change{Record: &rec})
+	version, err := service.SetSensitivity(ActorOwnerUI, version, SensitivityChange{
+		RecordID: rec.ID, FieldKey: "entries", Level: L3,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Chat must not match L3 custom entry values repeated in title, alias, or tags.
+	for _, probe := range []string{"849201", "North-42", "north-42"} {
+		got, err := service.Search(probe, ChannelChat)
+		if err != nil || len(got.Hits) != 0 {
+			t.Fatalf("chat probe %q leaked hit for L3 custom entry: %+v, %v", probe, got, err)
+		}
+	}
+
+	// Safe tag and category still match in chat without leaking L3 entry values.
+	got, err := service.Search("building", ChannelChat)
+	if err != nil || len(got.Hits) != 1 || got.Hits[0].RecordID != rec.ID {
+		t.Fatalf("safe chat search failed: %+v, %v", got, err)
+	}
+	encoded, _ := json.Marshal(got)
+	for _, secret := range []string{"849201", "North-42", "north-42"} {
+		if bytes.Contains(encoded, []byte(secret)) {
+			t.Fatalf("chat search leaked L3 custom entry %q: %s", secret, encoded)
+		}
+	}
+
+	// Unrevealed Owner UI search must redact title containing L3 custom entry value.
+	ownerHits, err := service.Search("building", ChannelOwnerUI)
+	if err != nil || len(ownerHits.Hits) != 1 || ownerHits.Hits[0].Title != "****" {
+		t.Fatalf("owner search leaked L3 custom entry title: %+v, %v", ownerHits, err)
+	}
+
+	// Unrevealed InspectOwner must redact title, alias, and secret tags while keeping safe tags.
+	masked, err := service.InspectOwner(ActorOwnerUI, View{Channel: ChannelOwnerUI})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, r := range masked.Records {
+		if r.ID == rec.ID {
+			found = true
+			if r.Title != "****" || r.Alias != "" || len(r.Tags) != 1 || r.Tags[0] != "building" {
+				t.Fatalf("unrevealed custom record leaked L3 entry metadata: %+v", r)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("custom record missing from InspectOwner")
+	}
+
+	// Verified reveal preserves original metadata for editing.
+	revealed, err := service.InspectOwner(ActorOwnerUI, ownerView)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range revealed.Records {
+		if r.ID == rec.ID && (r.Title != "Locker 849201" || r.Alias != "north-42" || len(r.Tags) != 2) {
+			t.Fatalf("revealed custom record lost metadata: %+v", r)
+		}
+	}
+}

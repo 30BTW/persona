@@ -103,6 +103,106 @@ func TestL3PhoneMasksHiddenAcrossBundleOverviewRecordAndDeclarativeUI(t *testing
 	assertValidView(t, home, "13812345678", "138****5678", "secret@example.org", "s***@example.org")
 }
 
+func TestL3PhoneMasksHiddenAcrossDeclarativeDetailCopySensitivityAndProfile(t *testing.T) {
+	var contactID string
+	seed := func(svc *vault.Service) {
+		v, err := svc.SaveMyCard(vault.ActorOwnerUI, 0, vault.MyCard{
+			Name:  "Example User",
+			Phone: "13812345678",
+			Email: "secret@example.org",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		card, err := svc.MyCard()
+		if err != nil {
+			t.Fatal(err)
+		}
+		contactID = card.ContactID
+		for _, ch := range []vault.SensitivityChange{
+			{RecordID: card.ContactID, FieldKey: "phone", Level: vault.L3},
+			{RecordID: card.ContactID, FieldKey: "email", Level: vault.L3},
+		} {
+			v, err = svc.SetSensitivity(vault.ActorOwnerUI, v, ch)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := svc.Save(vault.ActorOwnerUI, v, vault.Change{Profile: &vault.Profile{
+			ID: "prof_l3_phone", Title: "Contact Bundle",
+			Slots: map[string]vault.Binding{
+				"phone": {RecordID: card.ContactID, FieldKey: "phone"},
+			},
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	h := startVaultHost(t, "en", seed)
+	h.render()
+
+	// Check both untrusted device and trusted unrevealed device across UIVersion 17 and 18.
+	for _, tc := range []struct {
+		name      string
+		device    wire.ViewerDeviceID
+		uiVersion int
+	}{
+		{"trusted_v17_masked", testDeviceID, 17},
+		{"untrusted_v17_masked", "", 17},
+		{"untrusted_v18_masked", "", 18},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			renderScreen := func(st pageState) *wire.View {
+				var v wire.View
+				if err := h.host.Call("ui.render", wire.UIParams{
+					Contribution: "declarative", Placement: wire.PlacementExtensionPage, Size: wire.SizeFull,
+					UIVersion: tc.uiVersion, Locale: "en", ViewerDeviceID: tc.device,
+					State: ext.EncodeState(st),
+				}, &v); err != nil {
+					t.Fatal(err)
+				}
+				return &v
+			}
+			for _, st := range []pageState{
+				{Screen: screenRecord, ID: contactID},
+				{Screen: screenSensitivity, ID: contactID},
+				{Screen: screenProfile, ID: "prof_l3_phone"},
+			} {
+				v := renderScreen(st)
+				assertValidView(t, v, "13812345678", "138****5678", "secret@example.org", "s***@example.org")
+			}
+		})
+	}
+
+	// On trusted v18 unrevealed, visible row values still hide L3 phone mask (while native copy holds plaintext).
+	var v18 wire.View
+	if err := h.host.Call("ui.render", wire.UIParams{
+		Contribution: "declarative", Placement: wire.PlacementExtensionPage, Size: wire.SizeFull,
+		UIVersion: 18, Locale: "en", ViewerDeviceID: testDeviceID,
+		State: ext.EncodeState(pageState{Screen: screenRecord, ID: contactID}),
+	}, &v18); err != nil {
+		t.Fatal(err)
+	}
+	assertValidView(t, &v18)
+	row := findComponent(&v18, "rfield-phone")
+	if row == nil || row.Value != "****" {
+		t.Fatalf("v18 unrevealed L3 phone row value = %+v, want ****", row)
+	}
+
+	// Explicit reveal on trusted device still works.
+	var revealed wire.View
+	if err := h.host.Call("ui.render", wire.UIParams{
+		Contribution: "declarative", Placement: wire.PlacementExtensionPage, Size: wire.SizeFull,
+		UIVersion: 17, Locale: "en", ViewerDeviceID: testDeviceID,
+		State: ext.EncodeState(pageState{Screen: screenRecord, ID: contactID, Reveal: true}),
+	}, &revealed); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(assertValidView(t, &revealed), "13812345678") {
+		t.Fatal("trusted explicit reveal lost L3 phone plaintext")
+	}
+}
+
 func TestBundleCopyPreferenceNullFieldsResetsDefault(t *testing.T) {
 	app := testBundle(t, seedSampleVault(t))
 	start := propertyOverview(t, app).Version

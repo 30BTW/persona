@@ -45,24 +45,6 @@ func (service *Service) ClearPendingDrafts() {
 	clear(service.drafts)
 }
 
-func (service *Service) recordUncertainLocked(requestID string) {
-	if service.uncertain == nil {
-		service.uncertain = make(map[string]bool)
-	}
-	if service.uncertain[requestID] {
-		return
-	}
-	if len(service.uncertainOrder) >= maxUncertainRequests {
-		evict := service.uncertainOrder[0]
-		delete(service.uncertain, evict)
-		copy(service.uncertainOrder, service.uncertainOrder[1:])
-		service.uncertainOrder[len(service.uncertainOrder)-1] = requestID
-	} else {
-		service.uncertainOrder = append(service.uncertainOrder, requestID)
-	}
-	service.uncertain[requestID] = true
-}
-
 func (service *Service) evictOldestDraftLocked() {
 	var oldestID string
 	var oldestExpiry time.Time
@@ -204,7 +186,7 @@ func (service *Service) CommitDraft(id string, expectedVersion uint64, requestID
 	if err != nil {
 		return Receipt{}, err
 	}
-	if state.AppliedRequests[requestID] || service.uncertain[requestID] {
+	if state.AppliedRequests[requestID] || service.ledger.isUncertain(requestID) {
 		return Receipt{}, ErrReplay
 	}
 	delete(service.drafts, id)
@@ -221,7 +203,7 @@ func (service *Service) CommitDraft(id string, expectedVersion uint64, requestID
 		if commitNotWritten(err) {
 			return Receipt{}, err
 		}
-		service.recordUncertainLocked(requestID)
+		service.ledger.recordUncertain(requestID)
 		return Receipt{}, errors.Join(ErrUncertain, err)
 	}
 	return Receipt{RecordID: pending.RecordID, Version: version}, nil

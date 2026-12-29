@@ -3,7 +3,6 @@ package vault
 import (
 	"cmp"
 	"slices"
-	"strings"
 	"time"
 )
 
@@ -72,6 +71,7 @@ func (state *snapshot) expiryAlerts(now time.Time, withinDays int) []ExpiryAlert
 
 func safeDocType(record Record, template Template) string {
 	docType := record.Fields["doc_type"]
+	lowerDocType := ""
 	for _, spec := range template.Fields {
 		if spec.Key == "doc_type" {
 			if record.effective(spec) != L1 {
@@ -83,7 +83,8 @@ func safeDocType(record Record, template Template) string {
 		if spec.Key != "doc_number" && level <= L1 {
 			continue
 		}
-		if secret := record.Fields[spec.Key]; secret != "" && strings.Contains(docType, secret) {
+		var matched bool
+		if matched, lowerDocType = containsProtectedValue(docType, lowerDocType, record.Fields[spec.Key]); matched {
 			return ""
 		}
 	}

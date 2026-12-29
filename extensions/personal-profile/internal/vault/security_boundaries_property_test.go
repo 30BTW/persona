@@ -100,10 +100,10 @@ func TestProjectOneTimePreventsSequentialAndConcurrentReplay(t *testing.T) {
 			t.Fatalf("bounded request %d failed: %v", i, err)
 		}
 	}
-	svc.draftMu.Lock()
-	gotLen := len(svc.plaintextReqs)
-	gotOrder := len(svc.plaintextOrder)
-	svc.draftMu.Unlock()
+	svc.ledger.mu.Lock()
+	gotLen := len(svc.ledger.plaintextReqs)
+	gotOrder := len(svc.ledger.plaintextOrder)
+	svc.ledger.mu.Unlock()
 	if gotLen != maxPlaintextRequests || gotOrder != maxPlaintextRequests {
 		t.Fatalf("plaintext request map size = (%d, %d), want %d", gotLen, gotOrder, maxPlaintextRequests)
 	}
@@ -499,9 +499,9 @@ func TestBeginOneTimeRevealAbortRollsBackAndConcurrentWaitersRespectOutcome(t *t
 		t.Fatalf("waiter after Commit = %v, want ErrReplay", err)
 	}
 
-	svc.draftMu.Lock()
-	inFlight := len(svc.plaintextInFlight)
-	svc.draftMu.Unlock()
+	svc.ledger.mu.Lock()
+	inFlight := len(svc.ledger.plaintextInFlight)
+	svc.ledger.mu.Unlock()
 	if inFlight != 0 {
 		t.Fatalf("plaintextInFlight leaked %d entries", inFlight)
 	}
@@ -725,9 +725,11 @@ func TestDraftAndPlaintextReplayStateMachineProperty(t *testing.T) {
 			// Structural invariants after every step.
 			svc.draftMu.Lock()
 			draftCount := len(svc.drafts)
-			ptCount := len(svc.plaintextReqs)
-			inFlightCount := len(svc.plaintextInFlight)
 			svc.draftMu.Unlock()
+			svc.ledger.mu.Lock()
+			ptCount := len(svc.ledger.plaintextReqs)
+			inFlightCount := len(svc.ledger.plaintextInFlight)
+			svc.ledger.mu.Unlock()
 			if draftCount > maxPendingDrafts {
 				rt.Fatalf("draft queue exceeded bound: %d > %d", draftCount, maxPendingDrafts)
 			}
@@ -739,4 +741,266 @@ func TestDraftAndPlaintextReplayStateMachineProperty(t *testing.T) {
 			}
 		}
 	})
+}
+
+type failOnceCommitStore struct {
+	*memoryStore
+	failNextSave bool
+}
+
+func (s *failOnceCommitStore) Save(expectedVersion uint64, payload []byte) (uint64, error) {
+	if s.failNextSave {
+		s.failNextSave = false
+		return 0, errors.New("ambiguous disk error")
+	}
+	return s.memoryStore.Save(expectedVersion, payload)
+}
+
+func TestSharedRequestLedgerSerializesAcrossServicesAndPreservesUncertain(t *testing.T) {
+	baseSvc, mem, version := populated(t)
+	_ = baseSvc
+	st := &failOnceCommitStore{memoryStore: mem}
+	ledger := NewRequestLedger()
+	svc1 := NewServiceWithLedger(st, ledger)
+	svc2 := NewServiceWithLedger(st, ledger)
+	sel := Selection{RecordID: "phone", Fields: []string{"phone"}}
+
+	// 1. Concurrent one-time reveals across two distinct Service instances sharing
+	//    one RequestLedger must release plaintext at most once.
+	const workers = 12
+	start := make(chan struct{})
+	results := make(chan error, workers)
+	var wg sync.WaitGroup
+	for i := range workers {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			svc := svc1
+			if i%2 == 1 {
+				svc = svc2
+			}
+			got, err := svc.ProjectOneTime(sel, "req_cross_service")
+			if err == nil && got.Text != "00012345678" {
+				results <- fmt.Errorf("unexpected text %q", got.Text)
+				return
+			}
+			results <- err
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+	close(results)
+
+	wins, replays := 0, 0
+	for err := range results {
+		switch {
+		case err == nil:
+			wins++
+		case errors.Is(err, ErrReplay):
+			replays++
+		default:
+			t.Fatalf("unexpected cross-service error: %v", err)
+		}
+	}
+	if wins != 1 || replays != workers-1 {
+		t.Fatalf("cross-service ProjectOneTime wins=%d replays=%d, want 1/%d", wins, replays, workers-1)
+	}
+
+	// 2. Abort on svc1 releases reservation for svc2; Commit on svc2 blocks svc1.
+	rev1, err := svc1.BeginOneTimeReveal(sel, "req_abort_then_commit")
+	if err != nil {
+		t.Fatalf("svc1 BeginOneTimeReveal: %v", err)
+	}
+	rev1.Abort()
+	rev2, err := svc2.BeginOneTimeReveal(sel, "req_abort_then_commit")
+	if err != nil || rev2.Projection.Text != "00012345678" {
+		t.Fatalf("svc2 BeginOneTimeReveal after svc1 Abort = (%+v, %v)", rev2, err)
+	}
+	rev2.Commit()
+	if _, err := svc1.BeginOneTimeReveal(sel, "req_abort_then_commit"); !errors.Is(err, ErrReplay) {
+		t.Fatalf("svc1 replay after svc2 Commit = %v, want ErrReplay", err)
+	}
+
+	// 3. Uncertain CommitDraft recorded on svc1 must still block replay on svc2.
+	draft1, err := svc1.PrepareDraft(Record{ID: "phone", Fields: map[string]string{"phone": "13900001111"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.failNextSave = true
+	if _, err := svc1.CommitDraft(draft1.DraftID, version, "req_uncertain_shared"); !errors.Is(err, ErrUncertain) {
+		t.Fatalf("ambiguous CommitDraft = %v, want ErrUncertain", err)
+	}
+	draft2, err := svc2.PrepareDraft(Record{ID: "phone", Fields: map[string]string{"phone": "13900002222"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc2.CommitDraft(draft2.DraftID, version, "req_uncertain_shared"); !errors.Is(err, ErrReplay) {
+		t.Fatalf("svc2 replay of uncertain request = %v, want ErrReplay", err)
+	}
+
+	ledger.mu.Lock()
+	inFlight := len(ledger.plaintextInFlight)
+	ledger.mu.Unlock()
+	if inFlight != 0 {
+		t.Fatalf("shared ledger leaked %d in-flight entries", inFlight)
+	}
+}
+
+// TestSharedRequestLedgerAcrossServiceRecreationProperty uses rapid to verify
+// that recreating Service instances (modeling lock/unlock and reload cycles)
+// against one shared RequestLedger preserves exact one-time reveal replay
+// protection, abort rollback, and bounded ledger memory invariants.
+func TestSharedRequestLedgerAcrossServiceRecreationProperty(t *testing.T) {
+	type coverage struct {
+		reveals   int
+		replays   int
+		aborts    int
+		recreates int
+		l3Rejects int
+		uncertain int
+	}
+	var cov coverage
+
+	rapid.Check(t, func(rt *rapid.T) {
+		_, mem, version := populated(t)
+		st := &failOnceCommitStore{memoryStore: mem}
+		ledger := NewRequestLedger()
+		svc := NewServiceWithLedger(st, ledger)
+		sel := Selection{RecordID: "phone", Fields: []string{"phone"}}
+
+		consumed := map[string]bool{}
+		uncertainReqs := map[string]bool{}
+		phoneL3 := false
+		var knownPT []string
+		seq := 0
+
+		steps := rapid.IntRange(25, 45).Draw(rt, "steps")
+		for range steps {
+			op := rapid.IntRange(0, 5).Draw(rt, "op")
+			switch op {
+			case 0: // Recreate Service (simulates lock/unlock or reload)
+				svc = NewServiceWithLedger(st, ledger)
+				cov.recreates++
+
+			case 1: // One-time reveal commit (fresh or replayed)
+				var reqID string
+				if len(knownPT) > 0 && rapid.Bool().Draw(rt, "reusePT") {
+					reqID = knownPT[rapid.IntRange(0, len(knownPT)-1).Draw(rt, "ptIdx")]
+				} else {
+					seq++
+					reqID = fmt.Sprintf("pt_%d", seq)
+					knownPT = append(knownPT, reqID)
+				}
+				got, err := svc.ProjectOneTime(sel, reqID)
+				switch {
+				case consumed[reqID]:
+					if !errors.Is(err, ErrReplay) || got != (Projection{}) {
+						rt.Fatalf("replayed %q after recreate = (%+v, %v), want ErrReplay", reqID, got, err)
+					}
+					cov.replays++
+				case phoneL3:
+					if !errors.Is(err, ErrForbidden) || got != (Projection{}) {
+						rt.Fatalf("L3 reveal = (%+v, %v), want ErrForbidden", got, err)
+					}
+					cov.l3Rejects++
+				default:
+					if err != nil || got.Text != "00012345678" {
+						rt.Fatalf("valid reveal = (%+v, %v)", got, err)
+					}
+					consumed[reqID] = true
+					cov.reveals++
+				}
+
+			case 2: // BeginOneTimeReveal + Abort (must not consume requestID)
+				var reqID string
+				if len(knownPT) > 0 && rapid.Bool().Draw(rt, "abortReuse") {
+					reqID = knownPT[rapid.IntRange(0, len(knownPT)-1).Draw(rt, "abortIdx")]
+				} else {
+					seq++
+					reqID = fmt.Sprintf("pt_abort_%d", seq)
+					knownPT = append(knownPT, reqID)
+				}
+				rev, err := svc.BeginOneTimeReveal(sel, reqID)
+				switch {
+				case consumed[reqID]:
+					if !errors.Is(err, ErrReplay) || rev != nil {
+						rt.Fatalf("abort-path replay %q = (%+v, %v), want ErrReplay", reqID, rev, err)
+					}
+					cov.replays++
+				case phoneL3:
+					if !errors.Is(err, ErrForbidden) || rev != nil {
+						rt.Fatalf("abort-path L3 = (%+v, %v), want ErrForbidden", rev, err)
+					}
+					cov.l3Rejects++
+				default:
+					if err != nil || rev == nil {
+						rt.Fatalf("abort-path BeginOneTimeReveal = (%+v, %v)", rev, err)
+					}
+					rev.Abort()
+					cov.aborts++
+				}
+
+			case 3: // Toggle phone L2 <-> L3
+				target := L3
+				if phoneL3 {
+					target = L2
+				}
+				nextVer, err := svc.SetSensitivity(ActorOwnerUI, version, SensitivityChange{
+					RecordID: "phone", FieldKey: "phone", Level: target,
+				})
+				if err != nil {
+					rt.Fatalf("SetSensitivity: %v", err)
+				}
+				version = nextVer
+				phoneL3 = target == L3
+
+			case 4: // Ambiguous CommitDraft -> uncertain persists across recreate
+				if phoneL3 {
+					continue
+				}
+				seq++
+				reqID := fmt.Sprintf("draft_unc_%d", seq)
+				draft, err := svc.PrepareDraft(Record{ID: "phone", Fields: map[string]string{"phone": "00012345678"}})
+				if err != nil {
+					rt.Fatalf("PrepareDraft: %v", err)
+				}
+				st.failNextSave = true
+				if _, err := svc.CommitDraft(draft.DraftID, version, reqID); !errors.Is(err, ErrUncertain) {
+					rt.Fatalf("ambiguous CommitDraft = %v, want ErrUncertain", err)
+				}
+				uncertainReqs[reqID] = true
+				cov.uncertain++
+
+			case 5: // Attempt to reuse an uncertain draft requestID after recreate
+				if phoneL3 || len(uncertainReqs) == 0 {
+					continue
+				}
+				var reqID string
+				for id := range uncertainReqs {
+					reqID = id
+					break
+				}
+				draft, err := svc.PrepareDraft(Record{ID: "phone", Fields: map[string]string{"phone": "00012345678"}})
+				if err != nil {
+					rt.Fatalf("PrepareDraft for uncertain replay: %v", err)
+				}
+				if _, err := svc.CommitDraft(draft.DraftID, version, reqID); !errors.Is(err, ErrReplay) {
+					rt.Fatalf("replayed uncertain draft request %q = %v, want ErrReplay", reqID, err)
+				}
+			}
+
+			ledger.mu.Lock()
+			if len(ledger.plaintextReqs) > maxPlaintextRequests || len(ledger.uncertain) > maxUncertainRequests || len(ledger.plaintextInFlight) != 0 {
+				ledger.mu.Unlock()
+				rt.Fatalf("ledger bounds violated")
+			}
+			ledger.mu.Unlock()
+		}
+	})
+
+	t.Logf("shared ledger coverage: %+v", cov)
+	if cov.reveals == 0 || cov.replays == 0 || cov.aborts == 0 || cov.recreates == 0 || cov.l3Rejects == 0 || cov.uncertain == 0 {
+		t.Fatalf("insufficient anti-vacuity coverage: %+v", cov)
+	}
 }

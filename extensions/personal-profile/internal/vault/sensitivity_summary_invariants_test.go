@@ -98,6 +98,35 @@ func TestExpiryDocTypeHidesNonPublicFieldValues(t *testing.T) {
 	}
 }
 
+func TestExpiryDocTypeRedactsCaseInsensitiveProtectedValues(t *testing.T) {
+	service, _, version := populated(t)
+	now := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
+	for id, fields := range map[string]map[string]string{
+		"doc_num_case": {"doc_type": "e12345678 passport", "doc_number": "E12345678", "expiry_date": "2027-01-10"},
+		"holder_case":  {"doc_type": "alex chen passport", "holder_name": "Alex Chen", "doc_number": "P99887766", "expiry_date": "2027-01-10"},
+		"short_safe":   {"doc_type": "Passport", "holder_name": "A", "doc_number": "P11223344", "expiry_date": "2027-01-10"},
+	} {
+		version = save(t, service, version, Change{Record: &Record{ID: id, SubjectID: "self", TemplateID: "document", Title: "Doc", Fields: fields}})
+	}
+	alerts, err := service.ExpiryAlerts(now, 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]ExpiryAlert{}
+	for _, alert := range alerts {
+		byID[alert.RecordID] = alert
+	}
+	if byID["doc_num_case"].DocType != "" {
+		t.Fatalf("case-folded L3 doc_number leaked in DocType: %+v", byID["doc_num_case"])
+	}
+	if byID["holder_case"].DocType != "" {
+		t.Fatalf("case-folded L2 holder_name leaked in DocType: %+v", byID["holder_case"])
+	}
+	if byID["short_safe"].DocType != "Passport" {
+		t.Fatalf("short 1-rune holder_name falsely redacted DocType: %+v", byID["short_safe"])
+	}
+}
+
 func TestSaveCustomTypeBoundsFieldKeysAndOptions(t *testing.T) {
 	service, store, version := populated(t)
 	before := bytes.Clone(store.payload)

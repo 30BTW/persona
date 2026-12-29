@@ -22,6 +22,24 @@ type SearchResult struct {
 	Hits    []Hit  `json:"hits"`
 }
 
+func containsProtectedValue(text, lowerText, secret string) (bool, string) {
+	if secret == "" {
+		return false, lowerText
+	}
+	if strings.Contains(text, secret) {
+		return true, lowerText
+	}
+	if utf8.RuneCountInString(secret) >= 4 {
+		if lowerText == "" {
+			lowerText = strings.ToLower(text)
+		}
+		if strings.Contains(lowerText, strings.ToLower(secret)) {
+			return true, lowerText
+		}
+	}
+	return false, lowerText
+}
+
 func containsSecretValue(text string, fields []field) bool {
 	if text == "" {
 		return false
@@ -31,14 +49,12 @@ func containsSecretValue(text string, fields []field) bool {
 		if item.level != L3 || item.value == "" {
 			continue
 		}
-		if strings.Contains(text, item.value) {
+		var matched bool
+		if matched, lowerText = containsProtectedValue(text, lowerText, item.value); matched {
 			return true
 		}
-		if utf8.RuneCountInString(item.value) >= 4 {
-			if lowerText == "" {
-				lowerText = strings.ToLower(text)
-			}
-			if strings.Contains(lowerText, strings.ToLower(item.value)) {
+		for _, pair := range item.entries {
+			if matched, lowerText = containsProtectedValue(text, lowerText, pair.value); matched {
 				return true
 			}
 		}

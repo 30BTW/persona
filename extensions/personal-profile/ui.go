@@ -39,6 +39,7 @@ const (
 	maxSegmentedPresets   = 5
 	maxSearchLen          = 120
 	maxStateIDLen         = 64
+	maxVaultLedgers       = 16
 	idleLockTimeout       = 15 * time.Minute
 	expiryAlertWindowDays = 90
 )
@@ -95,17 +96,42 @@ func trimCut(s string, maxRunes int) string {
 }
 
 type vaultApp struct {
-	mu         sync.Mutex
-	gen        uint64
-	dataDir    string
-	vaultKey   string
-	hub        *ext.Hub
-	locale     string
-	state      openResult
-	lastActive time.Time
-	autoLocked bool
-	now        func() time.Time
-	idleLock   time.Duration
+	mu          sync.Mutex
+	gen         uint64
+	dataDir     string
+	vaultKey    string
+	hub         *ext.Hub
+	locale      string
+	state       openResult
+	lastActive  time.Time
+	autoLocked  bool
+	now         func() time.Time
+	idleLock    time.Duration
+	ledgers     map[string]*vault.RequestLedger
+	ledgerOrder []string
+}
+
+func (app *vaultApp) ledgerForLocked(vaultID string) *vault.RequestLedger {
+	if vaultID == "" {
+		return vault.NewRequestLedger()
+	}
+	if app.ledgers == nil {
+		app.ledgers = make(map[string]*vault.RequestLedger)
+	}
+	if ledger, ok := app.ledgers[vaultID]; ok {
+		return ledger
+	}
+	if len(app.ledgerOrder) >= maxVaultLedgers {
+		evict := app.ledgerOrder[0]
+		delete(app.ledgers, evict)
+		copy(app.ledgerOrder, app.ledgerOrder[1:])
+		app.ledgerOrder[len(app.ledgerOrder)-1] = vaultID
+	} else {
+		app.ledgerOrder = append(app.ledgerOrder, vaultID)
+	}
+	ledger := vault.NewRequestLedger()
+	app.ledgers[vaultID] = ledger
+	return ledger
 }
 
 func newVaultApp() *vaultApp {
@@ -173,6 +199,9 @@ func (app *vaultApp) finishReload(ctx context.Context, gen uint64, dataDir, vaul
 		}
 		return app.state
 	}
+	if opened.status == vaultReady && opened.store != nil {
+		opened.service = vault.NewServiceWithLedger(opened.store, app.ledgerForLocked(opened.store.VaultID()))
+	}
 	app.state = opened
 	return app.state
 }
@@ -231,7 +260,7 @@ func (app *vaultApp) unlock(passphrase string) (openResult, error) {
 	if err := app.state.store.Unlock(passphrase); err != nil {
 		return app.state, err
 	}
-	svc := vault.NewService(app.state.store)
+	svc := vault.NewServiceWithLedger(app.state.store, app.ledgerForLocked(app.state.store.VaultID()))
 	if _, err := svc.InspectOwner(vault.ActorOwnerUI, vault.View{Channel: vault.ChannelOwnerUI}); err != nil {
 		app.state.store.Lock()
 		return app.state, err
@@ -2192,7 +2221,7 @@ func (app *vaultApp) renderLegacyProfileDetail(
 	}
 	fieldItems := make([]wire.Component, 0, len(revealedFields))
 	for _, f := range revealedFields {
-		val := f.MaskedValue
+		val := maskedFieldDisplay(f)
 		if st.Reveal && f.PlainValue != "" {
 			val = f.PlainValue
 		}
@@ -2365,6 +2394,22 @@ func (app *vaultApp) renderRecordDetail(
 	return r.Title, sections
 }
 
+func maskedFieldDisplay(f vault.FieldInfo) string {
+	if f.EffectiveSensitivity == vault.L3 && f.Type == vault.Phone {
+		return "****"
+	}
+	return f.MaskedValue
+}
+
+func redactMaskedCopyPreview(summary string, fields []vault.FieldInfo) string {
+	for _, f := range fields {
+		if f.EffectiveSensitivity == vault.L3 && f.Type == vault.Phone && f.MaskedValue != "" && f.MaskedValue != "****" {
+			summary = strings.ReplaceAll(summary, f.MaskedValue, "****")
+		}
+	}
+	return summary
+}
+
 func buildCleanFieldRows(templateID string, fields []vault.FieldInfo, revealed, native bool, l uiLang) []wire.Component {
 	var items []wire.Component
 	actionRows := 0
@@ -2378,7 +2423,7 @@ func buildCleanFieldRows(templateID string, fields []vault.FieldInfo, revealed, 
 	}
 	for i := 0; i < len(fields); i++ {
 		f := fields[i]
-		val := f.MaskedValue
+		val := maskedFieldDisplay(f)
 		if revealed && f.PlainValue != "" {
 			val = f.PlainValue
 		}
@@ -2798,7 +2843,7 @@ func buildCopySection(svc *vault.Service, request *ext.UIRequest, target copyTar
 					Key:      "copy-status-masked",
 					Icon:     wire.NavIconLock,
 					Title:    l.t("已掩码预览", "Masked preview"),
-					Subtitle: proj.Summary,
+					Subtitle: redactMaskedCopyPreview(proj.Summary, target.fields),
 				},
 				wire.Component{
 					Type:   wire.ComponentButton,
@@ -2889,7 +2934,7 @@ func renderSensitivityView(r vault.RecordInfo, st *pageState, l uiLang) (string,
 			Key:      "sens-f-cur-" + f.Key,
 			Title:    label,
 			Subtitle: statusDesc,
-			Value:    f.MaskedValue,
+			Value:    maskedFieldDisplay(f),
 			Badge:    &b,
 		}}
 		for _, opt := range []struct {
