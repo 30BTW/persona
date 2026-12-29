@@ -642,3 +642,126 @@ it("blocks dictation writes and focus after switching conversations or unmountin
   expect(unmounted.inputHandle.focus).not.toHaveBeenCalled();
   expect(unmounted.inputHandle.setSelectionRange).not.toHaveBeenCalled();
 });
+
+it("rejects ambiguous suffix and prefix matches when concurrent edits duplicate an empty-draft dictation", async () => {
+  const suffixCancel = await startLiveDictation([]);
+  await suffixCancel.emit("hello", false);
+  expect(suffixCancel.docNow.current).toEqual(["hello"]);
+  suffixCancel.setExternalDoc(["prefix\nhello\nhello"]);
+  const suffixWritesBeforeCancel = suffixCancel.applied.length;
+
+  await suffixCancel.cancel();
+  expect(suffixCancel.docNow.current).toEqual(["prefix\nhello\nhello"]);
+  expect(suffixCancel.applied.length).toBe(suffixWritesBeforeCancel);
+
+  const suffixContinue = await startLiveDictation([]);
+  await suffixContinue.emit("hello", false);
+  suffixContinue.setExternalDoc(["prefix\nhello\nhello"]);
+  await suffixContinue.emit("hello world", false);
+  expect(suffixContinue.docNow.current).toEqual(["prefix\nhello\nhello hello world"]);
+  await suffixContinue.cancel();
+  expect(suffixContinue.docNow.current).toEqual(["prefix\nhello\nhello"]);
+
+  const prefixCancel = await startLiveDictation([]);
+  await prefixCancel.emit("hello", false);
+  prefixCancel.setExternalDoc(["hello\nhello\nsuffix"]);
+  const prefixWritesBeforeCancel = prefixCancel.applied.length;
+
+  await prefixCancel.cancel();
+  expect(prefixCancel.docNow.current).toEqual(["hello\nhello\nsuffix"]);
+  expect(prefixCancel.applied.length).toBe(prefixWritesBeforeCancel);
+
+  const prefixContinue = await startLiveDictation([]);
+  await prefixContinue.emit("hello", false);
+  prefixContinue.setExternalDoc(["hello\nhello\nsuffix"]);
+  await prefixContinue.emit("hello world", false);
+  expect(prefixContinue.docNow.current).toEqual(["hello\nhello\nsuffix hello world"]);
+  await prefixContinue.cancel();
+  expect(prefixContinue.docNow.current).toEqual(["hello\nhello\nsuffix"]);
+});
+
+it("rejects ambiguous multiple matches with non-empty surrounding context and partial fallbacks", async () => {
+  const beforeSuffixDup = await startLiveDictation(["A "]);
+  await beforeSuffixDup.emit("hello", false);
+  expect(beforeSuffixDup.docNow.current).toEqual(["A hello"]);
+  beforeSuffixDup.setExternalDoc(["prefix\nA hello\nA hello"]);
+  const beforeSuffixWrites = beforeSuffixDup.applied.length;
+  await beforeSuffixDup.cancel();
+  expect(beforeSuffixDup.docNow.current).toEqual(["prefix\nA hello\nA hello"]);
+  expect(beforeSuffixDup.applied.length).toBe(beforeSuffixWrites);
+
+  const beforePrefixDup = await startLiveDictation(["A "]);
+  await beforePrefixDup.emit("hello", false);
+  beforePrefixDup.setExternalDoc(["A hello\nA hello\nsuffix"]);
+  const beforePrefixWrites = beforePrefixDup.applied.length;
+  await beforePrefixDup.cancel();
+  expect(beforePrefixDup.docNow.current).toEqual(["A hello\nA hello\nsuffix"]);
+  expect(beforePrefixDup.applied.length).toBe(beforePrefixWrites);
+
+  const afterSuffixDup = await startLiveDictation([" B"], [0, 0]);
+  await afterSuffixDup.emit("hello", false);
+  expect(afterSuffixDup.docNow.current).toEqual(["hello B"]);
+  afterSuffixDup.setExternalDoc(["prefix\nhello B\nhello B"]);
+  const afterSuffixWrites = afterSuffixDup.applied.length;
+  await afterSuffixDup.cancel();
+  expect(afterSuffixDup.docNow.current).toEqual(["prefix\nhello B\nhello B"]);
+  expect(afterSuffixDup.applied.length).toBe(afterSuffixWrites);
+
+  const afterPrefixDup = await startLiveDictation([" B"], [0, 0]);
+  await afterPrefixDup.emit("hello", false);
+  afterPrefixDup.setExternalDoc(["hello B\nhello B\nsuffix"]);
+  const afterPrefixWrites = afterPrefixDup.applied.length;
+  await afterPrefixDup.cancel();
+  expect(afterPrefixDup.docNow.current).toEqual(["hello B\nhello B\nsuffix"]);
+  expect(afterPrefixDup.applied.length).toBe(afterPrefixWrites);
+
+  const fallbackSuffixDup = await startLiveDictation(["A "]);
+  await fallbackSuffixDup.emit("hello", false);
+  fallbackSuffixDup.setExternalDoc(["B hello\nhello"]);
+  const fallbackSuffixWrites = fallbackSuffixDup.applied.length;
+  await fallbackSuffixDup.cancel();
+  expect(fallbackSuffixDup.docNow.current).toEqual(["B hello\nhello"]);
+  expect(fallbackSuffixDup.applied.length).toBe(fallbackSuffixWrites);
+
+  const fallbackSuffixDirtyEnd = await startLiveDictation(["A "]);
+  await fallbackSuffixDirtyEnd.emit("hello", false);
+  fallbackSuffixDirtyEnd.setExternalDoc(["hello\nBhello"]);
+  const fallbackDirtyWrites = fallbackSuffixDirtyEnd.applied.length;
+  await fallbackSuffixDirtyEnd.cancel();
+  expect(fallbackSuffixDirtyEnd.docNow.current).toEqual(["hello\nBhello"]);
+  expect(fallbackSuffixDirtyEnd.applied.length).toBe(fallbackDirtyWrites);
+
+  const fallbackPrefixDup = await startLiveDictation([" B"], [0, 0]);
+  await fallbackPrefixDup.emit("hello", false);
+  fallbackPrefixDup.setExternalDoc(["hello\nhello C"]);
+  const fallbackPrefixWrites = fallbackPrefixDup.applied.length;
+  await fallbackPrefixDup.cancel();
+  expect(fallbackPrefixDup.docNow.current).toEqual(["hello\nhello C"]);
+  expect(fallbackPrefixDup.applied.length).toBe(fallbackPrefixWrites);
+});
+
+it("keeps unique clean prepend, append, and partial-context relocations working", async () => {
+  const singlePrepend = await startLiveDictation([]);
+  await singlePrepend.emit("hello", false);
+  singlePrepend.setExternalDoc(["failed\nhello"]);
+  await singlePrepend.cancel();
+  expect(singlePrepend.docNow.current).toEqual(["failed\n"]);
+
+  const singleAppend = await startLiveDictation([]);
+  await singleAppend.emit("hello", false);
+  singleAppend.setExternalDoc(["hello\nqueued"]);
+  await singleAppend.cancel();
+  expect(singleAppend.docNow.current).toEqual(["\nqueued"]);
+
+  const nonCleanPlusUnique = await startLiveDictation([]);
+  await nonCleanPlusUnique.emit("a", false);
+  nonCleanPlusUnique.setExternalDoc(["apple\na"]);
+  await nonCleanPlusUnique.cancel();
+  expect(nonCleanPlusUnique.docNow.current).toEqual(["apple\n"]);
+
+  const uniqueSuffixFallback = await startLiveDictation(["A "]);
+  await uniqueSuffixFallback.emit("hello", false);
+  uniqueSuffixFallback.setExternalDoc(["B hello"]);
+  await uniqueSuffixFallback.cancel();
+  expect(uniqueSuffixFallback.docNow.current).toEqual(["B "]);
+});

@@ -17,6 +17,34 @@ function isCleanBoundary(left: string, right: string): boolean {
   return !(BOUNDARY_WORD_END.test(left) && BOUNDARY_WORD_START.test(right));
 }
 
+type UniqueMatchResult =
+  | { status: "none" }
+  | { status: "ambiguous" }
+  | { status: "unique"; index: number };
+
+function findUniqueCleanMatch(
+  text: string,
+  needle: string,
+  requireLeftBoundary: boolean,
+  requireRightBoundary: boolean,
+): UniqueMatchResult {
+  if (!needle || needle.length > text.length) return { status: "none" };
+  let matchedIdx = -1;
+  let from = 0;
+  while (from <= text.length - needle.length) {
+    const idx = text.indexOf(needle, from);
+    if (idx < 0) break;
+    const leftOk = !requireLeftBoundary || isCleanBoundary(text.slice(0, idx), needle);
+    const rightOk = !requireRightBoundary || isCleanBoundary(needle, text.slice(idx + needle.length));
+    if (leftOk && rightOk) {
+      if (matchedIdx >= 0) return { status: "ambiguous" };
+      matchedIdx = idx;
+    }
+    from = idx + 1;
+  }
+  return matchedIdx >= 0 ? { status: "unique", index: matchedIdx } : { status: "none" };
+}
+
 function relocateDictationRange(
   lastDocText: string,
   start: number,
@@ -32,43 +60,29 @@ function relocateDictationRange(
   const suffixFromStart = span + after;
   const prefixToEnd = before + span;
 
-  const startsWithWhole = currentText.startsWith(lastDocText);
-  const endsWithWhole = currentText.endsWith(lastDocText);
-  if (startsWithWhole && endsWithWhole) return null;
-  if (endsWithWhole) {
-    const delta = currentText.length - lastDocText.length;
-    if (before.length > 0 || isCleanBoundary(currentText.slice(0, delta), lastDocText)) {
-      return [start + delta, end + delta];
-    }
-  }
-  if (startsWithWhole) {
-    if (after.length > 0 || isCleanBoundary(lastDocText, currentText.slice(lastDocText.length))) {
-      return [start, end];
-    }
-  }
-  {
-    let matchedIdx = -1;
-    let from = 0;
-    while (from <= currentText.length - lastDocText.length) {
-      const idx = currentText.indexOf(lastDocText, from);
-      if (idx < 0) break;
-      const leftOk = before.length > 0 || isCleanBoundary(currentText.slice(0, idx), lastDocText);
-      const rightOk = after.length > 0 || isCleanBoundary(lastDocText, currentText.slice(idx + lastDocText.length));
-      if (leftOk && rightOk) {
-        if (matchedIdx >= 0) return null;
-        matchedIdx = idx;
-      }
-      from = idx + 1;
-    }
-    if (matchedIdx >= 0) return [start + matchedIdx, end + matchedIdx];
+  const wholeMatch = findUniqueCleanMatch(
+    currentText,
+    lastDocText,
+    before.length === 0,
+    after.length === 0,
+  );
+  if (wholeMatch.status === "ambiguous") return null;
+  if (wholeMatch.status === "unique") {
+    return [start + wholeMatch.index, end + wholeMatch.index];
   }
 
   const suffixNewStart = suffixFromStart.length > 0 && currentText.endsWith(suffixFromStart)
     ? currentText.length - suffixFromStart.length
     : -1;
-  const suffixMatch = suffixNewStart >= 0 && isCleanBoundary(currentText.slice(0, suffixNewStart), suffixFromStart);
-  const prefixMatch = prefixToEnd.length > 0 && currentText.startsWith(prefixToEnd)
-    && isCleanBoundary(prefixToEnd, currentText.slice(prefixToEnd.length));
+  const suffixUnique = suffixNewStart >= 0
+    ? findUniqueCleanMatch(currentText, suffixFromStart, true, after.length === 0)
+    : null;
+  const prefixUnique = prefixToEnd.length > 0 && currentText.startsWith(prefixToEnd)
+    ? findUniqueCleanMatch(currentText, prefixToEnd, before.length === 0, true)
+    : null;
+  if (suffixUnique?.status === "ambiguous" || prefixUnique?.status === "ambiguous") return null;
+  const suffixMatch = suffixUnique?.status === "unique" && suffixUnique.index === suffixNewStart;
+  const prefixMatch = prefixUnique?.status === "unique" && prefixUnique.index === 0;
   if (suffixMatch && prefixMatch) return null;
   if (suffixMatch) return [suffixNewStart, suffixNewStart + span.length];
   if (prefixMatch) return [start, end];
