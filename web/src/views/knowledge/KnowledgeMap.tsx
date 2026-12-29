@@ -341,7 +341,9 @@ export function KnowledgeMap({ onToggleSidebar }: { onToggleSidebar: () => void 
   // once it is back (its hello), quietly: what is drawn stays until the new read lands. A map read whole is not, since
   // reading it again means every entry's detail.
   const failed = Boolean(load && ("error" in load || load.failed > 0));
-  useEffect(() => (failed ? onHubEvent("hello", () => refresh()) : undefined), [failed, refresh]);
+  const reconnectRefresh = useRef<() => void>(refresh);
+  reconnectRefresh.current = view === "tree" ? tree.refresh : refresh;
+  useEffect(() => (failed ? onHubEvent("hello", () => reconnectRefresh.current()) : undefined), [failed]);
   const [sel, setSel] = useState("");
   // The folding lives on the nodes (MapNode.collapsed); `folds` counts its changes, so the layout is redone only then.
   const [folds, bump] = useState(0);

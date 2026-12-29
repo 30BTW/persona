@@ -11,7 +11,7 @@ import { resetManagerChoice, setRosterDefault } from "../../lib/manager-choice";
 import { lists, searches } from "./cache";
 
 type Request = { path: string; resolve: (value: unknown) => void; reject: (error: Error) => void };
-const hub = vi.hoisted(() => ({ requests: [] as Request[], hello: new Set<(msg: Record<string, unknown>) => void>() }));
+const hub = vi.hoisted(() => ({ requests: [] as Request[], hello: new Set<(msg: Record<string, unknown>) => void>(), helloSubscribes: 0 }));
 vi.mock("../../lib/api", async (orig) => ({
   ...(await orig<typeof import("../../lib/api")>()),
   api: (path: string, init: RequestInit = {}) => new Promise((resolve, reject) => {
@@ -23,6 +23,7 @@ vi.mock("../../lib/store", async (orig) => ({
   ...(await orig<typeof import("../../lib/store")>()),
   onHubEvent: (type: string, l: (msg: Record<string, unknown>) => void) => {
     if (type !== "hello") return () => {};
+    hub.helloSubscribes += 1;
     hub.hello.add(l);
     return () => void hub.hello.delete(l);
   },
@@ -48,6 +49,7 @@ beforeEach(() => {
   searches.clear();
   hub.requests.length = 0;
   hub.hello.clear();
+  hub.helloSubscribes = 0;
   localStorage.clear();
   resetManagerChoice();
   setToken("synthetic-owner-a");
@@ -159,6 +161,140 @@ describe("the knowledge map", () => {
     // whole now: a later hello does not read every entry again
     await hello();
     expect(pending("/kb/topics")).toHaveLength(3);
+  });
+
+  const viewButton = (index: 0 | 1 | 2) => {
+    const groups = host.querySelectorAll('header [role="radiogroup"]');
+    return groups[groups.length - 1]!.querySelectorAll<HTMLButtonElement>('[role="radio"]')[index]!;
+  };
+  const switchView = async (index: 0 | 1 | 2) => {
+    await act(async () => viewButton(index).click());
+    expect(viewButton(index).getAttribute("aria-checked")).toBe("true");
+  };
+
+  it("reads the project tree again on hello after /kb/projects fails without resubscribing", async () => {
+    act(() => root.render(<KnowledgeMap onToggleSidebar={() => {}} />));
+    await switchView(2);
+    const topicsBefore = pending("/kb/topics").length;
+    expect(pending("/kb/projects")).toHaveLength(1);
+    await fail(pending("/kb/projects")[0]);
+    expect(offline()).toBe(true);
+    expect(hub.hello.size).toBe(1);
+    const subsBefore = hub.helloSubscribes;
+
+    await hello();
+    expect(pending("/kb/projects")).toHaveLength(2);
+    expect(pending("/kb/topics")).toHaveLength(topicsBefore);
+
+    // a second failure and parent re-render keep the same hello subscription active
+    await fail(pending("/kb/projects")[1]);
+    expect(offline()).toBe(true);
+    act(() => root.render(<KnowledgeMap onToggleSidebar={() => {}} />));
+    expect(hub.helloSubscribes).toBe(subsBefore);
+    expect(hub.hello.size).toBe(1);
+
+    await hello();
+    expect(pending("/kb/projects")).toHaveLength(3);
+    await answer(pending("/kb/projects")[2], {
+      items: [{ kind: "projects", id: "alpha", name: "Alpha project", relevance: 0 }],
+    });
+    expect(offline()).toBe(false);
+    expect(host.querySelector('[data-node="alpha"]')).not.toBeNull();
+    expect(host.textContent).toContain("Alpha project");
+    expect(hub.hello.size).toBe(0);
+
+    // healthy now: a later hello does not read /kb/projects again
+    await hello();
+    expect(pending("/kb/projects")).toHaveLength(3);
+  });
+
+  it("keeps non-tree views on map refresh and does not trigger tree refresh", async () => {
+    act(() => root.render(<KnowledgeMap onToggleSidebar={() => {}} />));
+    await fail(pending("/kb/topics")[0]);
+    expect(offline()).toBe(true);
+
+    await hello();
+    expect(pending("/kb/topics")).toHaveLength(2);
+    expect(pending("/kb/projects")).toHaveLength(0);
+    await answer(pending("/kb/topics")[1], { items: [] });
+    expect(hub.hello.size).toBe(0);
+
+    await switchView(1);
+    expect(pending("/kb/projects")).toHaveLength(1);
+    await fail(pending("/kb/projects")[0]);
+    expect(offline()).toBe(true);
+
+    await hello();
+    expect(pending("/kb/projects")).toHaveLength(2);
+    await answer(pending("/kb/projects")[1], {
+      items: [{ kind: "projects", id: "beta", name: "Beta project", relevance: 0 }],
+    });
+    await answer(pending("/kb/projects/beta")[0], {
+      detail: { kind: "projects", id: "beta", path: "", meta: {}, summary: "" },
+    });
+    expect(offline()).toBe(false);
+    expect(host.textContent).toContain("Beta project");
+    expect(hub.hello.size).toBe(0);
+
+    await hello();
+    expect(pending("/kb/projects")).toHaveLength(2);
+  });
+
+  it("reads the latest view on hello after switching between failed views continuously", async () => {
+    act(() => root.render(<KnowledgeMap onToggleSidebar={() => {}} />));
+    await switchView(2);
+    await fail(pending("/kb/projects")[0]);
+    expect(offline()).toBe(true);
+
+    // switch to topics and fail it so the hello subscription is created under topics
+    await switchView(0);
+    await fail(pending("/kb/topics")[pending("/kb/topics").length - 1]);
+    expect(offline()).toBe(true);
+    expect(hub.hello.size).toBe(1);
+    const topicsCount = pending("/kb/topics").length;
+    const subsBefore = hub.helloSubscribes;
+
+    // switching back to the previously failed tree keeps failed=true continuously
+    await switchView(2);
+    expect(pending("/kb/projects")).toHaveLength(2);
+    await fail(pending("/kb/projects")[1]);
+    expect(offline()).toBe(true);
+    expect(hub.helloSubscribes).toBe(subsBefore);
+
+    await hello();
+    expect(pending("/kb/projects")).toHaveLength(3);
+    expect(pending("/kb/topics")).toHaveLength(topicsCount);
+    await answer(pending("/kb/projects")[2], {
+      items: [{ kind: "projects", id: "gamma", name: "Gamma project", relevance: 0 }],
+    });
+    expect(offline()).toBe(false);
+    expect(host.querySelector('[data-node="gamma"]')).not.toBeNull();
+    expect(hub.hello.size).toBe(0);
+  });
+
+  it("unsubscribes hello listener when leaving a failed tree view or unmounting", async () => {
+    act(() => root.render(<KnowledgeMap onToggleSidebar={() => {}} />));
+    await answer(pending("/kb/topics")[0], { items: [] });
+
+    await switchView(2);
+    await fail(pending("/kb/projects")[0]);
+    expect(offline()).toBe(true);
+    expect(hub.hello.size).toBe(1);
+
+    await switchView(0);
+    await answer(pending("/kb/topics")[1], { items: [] });
+    expect(hub.hello.size).toBe(0);
+    await hello();
+    expect(pending("/kb/projects")).toHaveLength(1);
+
+    await switchView(2);
+    await fail(pending("/kb/projects")[1]);
+    expect(hub.hello.size).toBe(1);
+
+    await act(async () => root.unmount());
+    expect(hub.hello.size).toBe(0);
+    await hello();
+    expect(pending("/kb/projects")).toHaveLength(2);
   });
 });
 
