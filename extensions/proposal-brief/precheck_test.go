@@ -367,14 +367,18 @@ func TestPrecheckPathologicalInputsStayLinearTime(t *testing.T) {
 	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
 
 	cases := []struct {
-		name string
-		doc  string
+		name        string
+		doc         string
+		forbidID    string
+		expectTrail bool
 	}{
-		{"unclosed_markdown_links", "## Background\n" + strings.Repeat("[a](", 24000) + " 73829104\n"},
-		{"repeated_parenthesized_ids", "## Background\n" + strings.Repeat("abc (1234567) ", 6500) + " 73829104\n"},
-		{"many_bare_ids_single_line", "## Background\n" + strings.Repeat("1234567 ", 12000) + "\n"},
-		{"giant_parenthesized_digit_group", "## Background\n(" + strings.Repeat("1234567 ", 11000) + ")\n"},
-		{"repeated_unmatched_backtick_runs", "## Background\n" + strings.Repeat("`a``b```c", 10000) + " 73829104\n"},
+		{"unclosed_markdown_links", "## Background\n" + strings.Repeat("[a](", 24000) + " 73829104\n", "", true},
+		{"repeated_parenthesized_ids", "## Background\n" + strings.Repeat("abc (1234567) ", 6500) + " 73829104\n", "1234567", true},
+		{"many_bare_ids_single_line", "## Background\n" + strings.Repeat("1234567 ", 12000) + "\n", "", false},
+		{"giant_parenthesized_digit_group", "## Background\n(" + strings.Repeat("1234567 ", 11000) + ")\n", "", false},
+		{"paren_long_leading_whitespace_repeated_ids", "## Background\n(" + strings.Repeat(" ", 120000) + "Billing " + strings.Repeat("1234567 ", 16000) + ") 73829104\n", "1234567", true},
+		{"paren_long_outside_whitespace_repeated_ids", "## Background\nBilling" + strings.Repeat(" ", 120000) + "(" + strings.Repeat("1234567 ", 16000) + ") 73829104\n", "1234567", true},
+		{"repeated_unmatched_backtick_runs", "## Background\n" + strings.Repeat("`a``b```c", 10000) + " 73829104\n", "", true},
 	}
 
 	for _, tc := range cases {
@@ -385,8 +389,11 @@ func TestPrecheckPathologicalInputsStayLinearTime(t *testing.T) {
 			if elapsed > time.Second {
 				t.Fatalf("pathological input %q took %v (quadratic blowup), want linear (<1s)", tc.name, elapsed)
 			}
-			if !slices.Contains(rep.FlaggedBareIDs(), "73829104") && tc.name != "many_bare_ids_single_line" && tc.name != "giant_parenthesized_digit_group" {
+			if tc.expectTrail && !slices.Contains(rep.FlaggedBareIDs(), "73829104") {
 				t.Fatalf("pathological input %q missed trailing bare ID 73829104: %v", tc.name, rep.FlaggedBareIDs())
+			}
+			if tc.forbidID != "" && slices.Contains(rep.FlaggedBareIDs(), tc.forbidID) {
+				t.Fatalf("pathological input %q falsely flagged labeled ID %s: %v", tc.name, tc.forbidID, rep.FlaggedBareIDs())
 			}
 		})
 	}

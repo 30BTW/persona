@@ -514,12 +514,31 @@ func TestCandidateGuardRejectsEntityEncodedAndDangerousLinks(t *testing.T) {
 		{"markdown_data_uri", "See [appendix](data:text/html,<script>alert(1)</script>) for notes."},
 		{"markdown_file_posix", "See [appendix](file:///etc/passwd) for notes."},
 		{"markdown_file_windows", `See [appendix](file:\C:\Windows\win.ini) for notes.`},
+		{"markdown_file_slashless", "See [spec](file:config.yaml) in the appendix notes."},
+		{"markdown_file_slashless_entity", "See [spec](file&#58;config.yaml) in the appendix notes."},
+		{"markdown_file_slashless_tab", "See [spec](fi&#x09;le:config.yaml) in the appendix notes."},
+		{"markdown_ref_def_file_slashless", "See [spec][ref] for notes.\n[ref]: file:config.yaml"},
+		{"html_href_file_slashless", `See <a href="file:config.yaml">spec</a> in the appendix notes.`},
+		{"angle_autolink_file_slashless", "See <file:config.yaml> in the appendix notes."},
 		{"markdown_about_uri", "See [appendix](about:blank) for notes."},
 		{"markdown_protocol_relative", "See [appendix](//evil.example.com/phish) for notes."},
 		{"markdown_angle_dest_javascript", "See [appendix](<javascript:alert(1)>) for notes."},
 		{"markdown_ref_def_https", "See [appendix][ref] for notes.\n[ref]: https&#58;//evil.example.com/phish"},
 		{"markdown_ref_def_javascript", "See [appendix][ref] for notes.\n[ref]: javascript:alert(1)"},
 		{"markdown_ref_def_protocol_relative", "See [appendix][ref] for notes.\n[ref]: //evil.example.com/phish"},
+		{"blockquote_ref_def_protocol_relative", "See [appendix][ref] for notes.\n> [ref]: //evil.example.com/phish"},
+		{"blockquote_no_space_ref_def", "See [appendix][ref] for notes.\n>[ref]: java&#x09;script:alert(1)"},
+		{"nested_blockquote_ref_def", "See [appendix][ref] for notes.\n> > [ref]: file:config.yaml"},
+		{"unordered_dash_ref_def_javascript_tab", "See [appendix][ref] for notes.\n- [ref]: java&#x09;script:alert(1)"},
+		{"unordered_star_ref_def_protocol_relative", "See [appendix][ref] for notes.\n* [ref]: //evil.example.com/phish"},
+		{"unordered_plus_ref_def_file_slashless", "See [appendix][ref] for notes.\n+ [ref]: file:config.yaml"},
+		{"ordered_dot_ref_def_protocol_relative", "See [appendix][ref] for notes.\n1. [ref]: //evil.example.com/phish"},
+		{"ordered_paren_ref_def_about", "See [appendix][ref] for notes.\n12) [ref]: about:blank"},
+		{"blockquote_list_nested_ref_def", "See [appendix][ref] for notes.\n> - [ref]: //evil.example.com/phish"},
+		{"blockquote_multiline_ref_def", "See [appendix][ref] for notes.\n> [ref]:\n> //evil.example.com/phish"},
+		{"nested_blockquote_multiline_ref_def", "See [appendix][ref] for notes.\n> > [ref]:\n> > file:config.yaml"},
+		{"list_multiline_ref_def", "See [appendix][ref] for notes.\n- [ref]:\n  //evil.example.com/phish"},
+		{"blockquote_list_multiline_ref_def", "See [appendix][ref] for notes.\n> 1. [ref]:\n>    java&#x09;script:alert(1)"},
 		{"html_href_javascript", `See <a href="javascript:alert(1)">appendix</a> for notes.`},
 		{"html_href_entity_https", `See <a href="https&#58;//evil.example.com/phish">appendix</a> for notes.`},
 		{"html_href_protocol_relative", `See <a href="//evil.example.com/phish">appendix</a> for notes.`},
@@ -558,6 +577,10 @@ func TestCandidateGuardRejectsEntityEncodedAndDangerousLinks(t *testing.T) {
 			{"grounded_plain", "See [spec](https://docs.example.org/spec) in the appendix."},
 			{"relative_anchor", "See [details](#appendix) for normalization tables and ledger notes."},
 			{"benign_data_and_file_labels", "Summary data: 100 rows and file: config.yaml stay in the appendix."},
+			{"benign_blockquote_status_line", "> [INFO]: ok\n> Status stays green in the appendix notes."},
+			{"benign_list_status_lines_with_prose_file_label", "- [Status]:\n- file: README.md stays in the appendix notes."},
+			{"benign_ordered_status_line", "1. [NOTE]: pending review in the appendix notes."},
+			{"benign_blockquote_grounded_ref_def", "See [spec][ref] in the appendix.\n> [ref]: https://docs.example.org/spec"},
 		}
 		for _, tc := range benignCases {
 			t.Run(tc.name, func(t *testing.T) {
@@ -680,12 +703,14 @@ func TestCandidateGuardsSeededPropertyInvariants(t *testing.T) {
 	}
 
 	var (
-		linkDangerousBlocked int
-		linkEntityBlocked    int
-		linkGroundedAllowed  int
-		nativeTagBlocked     int
-		controlRuneBlocked   int
-		cleanCandidatePassed int
+		linkDangerousBlocked   int
+		containerRefBlocked    int
+		linkEntityBlocked      int
+		linkGroundedAllowed    int
+		benignContainerAllowed int
+		nativeTagBlocked       int
+		controlRuneBlocked     int
+		cleanCandidatePassed   int
 	)
 
 	groundedURL := "https://docs.example.org/proposals/seeded-42"
@@ -697,9 +722,26 @@ func TestCandidateGuardsSeededPropertyInvariants(t *testing.T) {
 		"[x](data:text/html,<script>)",
 		"[x](vbscript:msgbox(1))",
 		"[x](file:///etc/passwd)",
+		"[x](file:config.yaml)",
+		"[x](file&#58;config.yaml)",
+		`<a href="file:config.yaml">x</a>`,
+		"<file:config.yaml>",
 		"[x](//evil.example.com/p)",
 		"[x][r]\n[r]: javascript:alert(1)",
 		`<a href="//evil.example.com/p">x</a>`,
+	}
+	containerRefLinks := []string{
+		"[x][r]\n> [r]: //evil.example.com/p",
+		"[x][r]\n> [r]:\n> //evil.example.com/p",
+		"[x][r]\n- [r]: java&#x09;script:alert(1)",
+		"[x][r]\n* [r]: file:config.yaml",
+		"[x][r]\n1. [r]: //evil.example.com/p",
+		"[x][r]\n> - [r]:\n>   file:config.yaml",
+	}
+	benignContainerTexts := []string{
+		"> [INFO]: ok\n> Notes stay in appendix tables.",
+		"- [Status]:\n- file: README.md stays in appendix tables.",
+		"1. [NOTE]: approved for appendix tables.",
 	}
 	entityLinks := []string{
 		"[x](https&#58;//evil.example.com/e)",
@@ -718,8 +760,8 @@ func TestCandidateGuardsSeededPropertyInvariants(t *testing.T) {
 
 	for _, seed := range seeds {
 		rng := rand.New(rand.NewPCG(seed, seed^0x517cc1b727220a95))
-		for iter := 0; iter < 24; iter++ {
-			switch rng.IntN(6) {
+		for iter := 0; iter < 32; iter++ {
+			switch rng.IntN(8) {
 			case 0:
 				vec := dangerousLinks[rng.IntN(len(dangerousLinks))]
 				cand := replaceBriefAppendix("See " + vec + " for appendix normalization tables.")
@@ -729,6 +771,14 @@ func TestCandidateGuardsSeededPropertyInvariants(t *testing.T) {
 				}
 				linkDangerousBlocked++
 			case 1:
+				vec := containerRefLinks[rng.IntN(len(containerRefLinks))]
+				cand := replaceBriefAppendix("See " + vec)
+				codes := validateBriefCandidate(sourceBody, "", "", cand, DocPrecheckReport{})
+				if !containsCode(codes, "invented_url") {
+					t.Fatalf("seed=%d iter=%d container ref link %q not blocked: %v", seed, iter, vec, codes)
+				}
+				containerRefBlocked++
+			case 2:
 				vec := entityLinks[rng.IntN(len(entityLinks))]
 				cand := replaceBriefAppendix("See " + vec + " for appendix normalization tables.")
 				codes := validateBriefCandidate(sourceBody, "", "", cand, DocPrecheckReport{})
@@ -736,14 +786,22 @@ func TestCandidateGuardsSeededPropertyInvariants(t *testing.T) {
 					t.Fatalf("seed=%d iter=%d entity link %q not blocked: %v", seed, iter, vec, codes)
 				}
 				linkEntityBlocked++
-			case 2:
+			case 3:
 				cand := replaceBriefAppendix("See [doc](" + groundedURL + ") for appendix normalization tables.")
 				codes := validateBriefCandidate(sourceBody, "", "", cand, DocPrecheckReport{})
 				if len(codes) != 0 {
 					t.Fatalf("seed=%d iter=%d grounded link falsely rejected: %v", seed, iter, codes)
 				}
 				linkGroundedAllowed++
-			case 3:
+			case 4:
+				vec := benignContainerTexts[rng.IntN(len(benignContainerTexts))]
+				cand := replaceBriefAppendix(vec)
+				codes := validateBriefCandidate(sourceBody, "", "", cand, DocPrecheckReport{})
+				if len(codes) != 0 {
+					t.Fatalf("seed=%d iter=%d benign container text %q falsely rejected: %v", seed, iter, vec, codes)
+				}
+				benignContainerAllowed++
+			case 5:
 				tag := nativeTags[rng.IntN(len(nativeTags))]
 				cand := replaceBriefAppendix("Confirm with " + tag + " in appendix normalization tables.")
 				codes := validateBriefCandidate(sourceBody, "", "", cand, DocPrecheckReport{})
@@ -751,7 +809,7 @@ func TestCandidateGuardsSeededPropertyInvariants(t *testing.T) {
 					t.Fatalf("seed=%d iter=%d native tag %q not blocked: %v", seed, iter, tag, codes)
 				}
 				nativeTagBlocked++
-			case 4:
+			case 6:
 				badR := badControls[rng.IntN(len(badControls))]
 				cand := replaceBriefAppendix("Appendix" + string(badR) + "tables and ledger notes for detail.")
 				codes := validateBriefCandidate(sourceBody, "", "", cand, DocPrecheckReport{})
@@ -759,7 +817,7 @@ func TestCandidateGuardsSeededPropertyInvariants(t *testing.T) {
 					t.Fatalf("seed=%d iter=%d control rune %U not blocked: %v", seed, iter, badR, codes)
 				}
 				controlRuneBlocked++
-			case 5:
+			case 7:
 				cand := validTestBrief()
 				h := newBriefHandler()
 				h.engine.setCompleter(&stubCompleter{
@@ -804,8 +862,10 @@ func TestCandidateGuardsSeededPropertyInvariants(t *testing.T) {
 		count int
 	}{
 		{"linkDangerousBlocked", linkDangerousBlocked},
+		{"containerRefBlocked", containerRefBlocked},
 		{"linkEntityBlocked", linkEntityBlocked},
 		{"linkGroundedAllowed", linkGroundedAllowed},
+		{"benignContainerAllowed", benignContainerAllowed},
 		{"nativeTagBlocked", nativeTagBlocked},
 		{"controlRuneBlocked", controlRuneBlocked},
 		{"cleanCandidatePassed", cleanCandidatePassed},

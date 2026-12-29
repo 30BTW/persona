@@ -905,8 +905,7 @@ func hasDangerousSchemePrefix(lowCompact string) bool {
 	return strings.HasPrefix(lowCompact, "javascript:") ||
 		strings.HasPrefix(lowCompact, "vbscript:") ||
 		strings.HasPrefix(lowCompact, "data:") ||
-		strings.HasPrefix(lowCompact, "file:/") ||
-		strings.HasPrefix(lowCompact, `file:\`) ||
+		strings.HasPrefix(lowCompact, "file:") ||
 		strings.HasPrefix(lowCompact, "about:")
 }
 
@@ -1087,7 +1086,8 @@ func parseMarkdownLinkDest(raw string) string {
 func extractMarkdownRefLinkDests(norm string) []string {
 	lines := strings.Split(norm, "\n")
 	var out []string
-	for idx, line := range lines {
+	for idx, rawLine := range lines {
+		line := stripMarkdownContainerPrefix(rawLine)
 		i := 0
 		for i < len(line) && i < 3 && line[i] == ' ' {
 			i++
@@ -1104,12 +1104,82 @@ func extractMarkdownRefLinkDests(norm string) []string {
 			continue
 		}
 		if idx+1 < len(lines) {
-			if dest := parseMarkdownLinkDest(lines[idx+1]); dest != "" {
+			nextLine := stripBlockquotePrefix(lines[idx+1])
+			if dest := parseMarkdownLinkDest(nextLine); dest != "" {
 				out = append(out, dest)
 			}
 		}
 	}
 	return out
+}
+
+// stripMarkdownContainerPrefix removes leading CommonMark blockquote (`>`) and
+// unordered/ordered list item (`- `, `* `, `+ `, `1. `, `1) `) markers
+// (including nested combinations) so reference link definitions inside
+// containers are still inspected.
+func stripMarkdownContainerPrefix(line string) string {
+	s := line
+	for {
+		i := 0
+		for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+			i++
+		}
+		if i >= len(s) {
+			return s
+		}
+		if s[i] == '>' {
+			j := i + 1
+			if j < len(s) && (s[j] == ' ' || s[j] == '\t') {
+				j++
+			}
+			s = s[j:]
+			continue
+		}
+		if (s[i] == '-' || s[i] == '*' || s[i] == '+') && i+1 < len(s) && (s[i+1] == ' ' || s[i+1] == '\t') {
+			j := i + 2
+			for j < len(s) && (s[j] == ' ' || s[j] == '\t') {
+				j++
+			}
+			s = s[j:]
+			continue
+		}
+		if s[i] >= '0' && s[i] <= '9' {
+			d := i
+			for d < len(s) && d-i < 9 && s[d] >= '0' && s[d] <= '9' {
+				d++
+			}
+			if d > i && d+1 < len(s) && (s[d] == '.' || s[d] == ')') && (s[d+1] == ' ' || s[d+1] == '\t') {
+				j := d + 2
+				for j < len(s) && (s[j] == ' ' || s[j] == '\t') {
+					j++
+				}
+				s = s[j:]
+				continue
+			}
+		}
+		return s
+	}
+}
+
+// stripBlockquotePrefix removes leading CommonMark blockquote (`>`) markers
+// from a continuation line without stripping a new list item marker.
+func stripBlockquotePrefix(line string) string {
+	s := line
+	for {
+		i := 0
+		for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+			i++
+		}
+		if i < len(s) && s[i] == '>' {
+			j := i + 1
+			if j < len(s) && (s[j] == ' ' || s[j] == '\t') {
+				j++
+			}
+			s = s[j:]
+			continue
+		}
+		return s
+	}
 }
 
 func extractHTMLAttrLinkDests(norm string) []string {

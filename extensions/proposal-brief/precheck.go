@@ -725,23 +725,38 @@ func stripHTTPURLsKeepLines(s string) string {
 // monotonically non-decreasing positions (only spaces/tabs and an opening paren
 // can sit between an ID's end and a Case A innerStart, never a closing paren).
 type lineParenTracker struct {
-	line           string
-	scanPos        int
-	lastOpenPos    int
-	lastOpenClose  rune
-	nextASCIIClose int
-	nextFullClose  int
-	nextOpen       int
+	line                   string
+	scanPos                int
+	lastOpenPos            int
+	lastOpenSz             int
+	lastOpenClose          rune
+	lastOpenContentStart   int
+	lastOpenInsideDecided  bool
+	lastOpenInsideHasLabel bool
+	lastOpenPrefixChecked  bool
+	lastOpenPrefixHasLabel bool
+	nextASCIIClose         int
+	nextFullClose          int
+	nextOpen               int
 }
 
 func newLineParenTracker(line string) lineParenTracker {
 	return lineParenTracker{
-		line:           line,
-		lastOpenPos:    -1,
-		nextASCIIClose: -2,
-		nextFullClose:  -2,
-		nextOpen:       -2,
+		line:                 line,
+		lastOpenPos:          -1,
+		lastOpenContentStart: -1,
+		nextASCIIClose:       -2,
+		nextFullClose:        -2,
+		nextOpen:             -2,
 	}
+}
+
+func (t *lineParenTracker) resetLastOpenCache() {
+	t.lastOpenContentStart = -1
+	t.lastOpenInsideDecided = false
+	t.lastOpenInsideHasLabel = false
+	t.lastOpenPrefixChecked = false
+	t.lastOpenPrefixHasLabel = false
 }
 
 func (t *lineParenTracker) advanceTo(pos int) {
@@ -750,16 +765,78 @@ func (t *lineParenTracker) advanceTo(pos int) {
 		switch r {
 		case ')', '）':
 			t.lastOpenPos = -1
+			t.lastOpenSz = 0
 			t.lastOpenClose = 0
+			t.resetLastOpenCache()
 		case '(':
 			t.lastOpenPos = t.scanPos
+			t.lastOpenSz = sz
 			t.lastOpenClose = ')'
+			t.resetLastOpenCache()
 		case '（':
 			t.lastOpenPos = t.scanPos
+			t.lastOpenSz = sz
 			t.lastOpenClose = '）'
+			t.resetLastOpenCache()
 		}
 		t.scanPos += sz
 	}
+}
+
+func skipLeadingSpace(s string) int {
+	i := 0
+	for i < len(s) {
+		c := s[i]
+		if c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f' {
+			i++
+			continue
+		}
+		if c < utf8.RuneSelf {
+			break
+		}
+		r, sz := utf8.DecodeRuneInString(s[i:])
+		if !unicode.IsSpace(r) {
+			break
+		}
+		i += sz
+	}
+	return i
+}
+
+func (t *lineParenTracker) firstNonSpaceAfterOpen() int {
+	if t.lastOpenContentStart >= 0 {
+		return t.lastOpenContentStart
+	}
+	base := t.lastOpenPos + t.lastOpenSz
+	t.lastOpenContentStart = base + skipLeadingSpace(t.line[base:])
+	return t.lastOpenContentStart
+}
+
+func (t *lineParenTracker) insideBeforeHasBusinessLabel(start int) bool {
+	contentStart := t.firstNonSpaceAfterOpen()
+	if contentStart >= start {
+		return false
+	}
+	if t.lastOpenInsideDecided {
+		return t.lastOpenInsideHasLabel
+	}
+	const maxBytes = 512
+	has := looksLikeBusinessLabelBounded(t.line[contentStart:start], maxBytes)
+	if has || start-contentStart >= maxBytes {
+		t.lastOpenInsideDecided = true
+		t.lastOpenInsideHasLabel = has
+	}
+	return has
+}
+
+func (t *lineParenTracker) prefixOutsideHasBusinessLabel() bool {
+	if t.lastOpenPrefixChecked {
+		return t.lastOpenPrefixHasLabel
+	}
+	prefixOutside := strings.TrimRight(t.line[:t.lastOpenPos], " \t")
+	t.lastOpenPrefixHasLabel = tailLabelHasBusinessName(prefixOutside)
+	t.lastOpenPrefixChecked = true
+	return t.lastOpenPrefixHasLabel
 }
 
 func (t *lineParenTracker) findCloseFrom(from int, want rune) int {
@@ -976,13 +1053,10 @@ func hasParenthesizedBusinessLabelLine(tracker *lineParenTracker, start, end int
 		if closePos := tracker.findCloseFrom(end, closeWant); closePos >= end && !tracker.hasOpenInRange(end, closePos) {
 			// Check the text inside the parens before the ID is just optional whitespace/tag (`ID:`, `#`, `No.`),
 			// OR contains a descriptive business label itself.
-			_, openSz := utf8.DecodeRuneInString(s[openIdx:])
-			insideBefore := strings.TrimSpace(s[openIdx+openSz : start])
-			if looksLikeBusinessLabelBounded(insideBefore, 512) {
+			if tracker.insideBeforeHasBusinessLabel(start) {
 				return true
 			}
-			prefixOutside := strings.TrimRight(s[:openIdx], " \t")
-			if tailLabelHasBusinessName(prefixOutside) {
+			if tracker.prefixOutsideHasBusinessLabel() {
 				return true
 			}
 		}
@@ -995,10 +1069,11 @@ func looksLikeBusinessLabel(text string) bool {
 }
 
 func looksLikeBusinessLabelBounded(text string, maxBytes int) bool {
-	trimmed := strings.TrimSpace(text)
-	if trimmed == "" {
+	start := skipLeadingSpace(text)
+	if start >= len(text) {
 		return false
 	}
+	trimmed := text[start:]
 	if maxBytes > 0 && len(trimmed) > maxBytes {
 		cut := maxBytes
 		for cut > 0 && !utf8.RuneStart(trimmed[cut]) {
