@@ -5,8 +5,10 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"net/netip"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -224,13 +226,6 @@ var (
 	reHostPort = regexp.MustCompile(`\b[A-Za-z][A-Za-z0-9._-]*:[0-9]{1,5}\b`)
 	// reIPv4 matches IPv4 addresses with an optional port.
 	reIPv4 = regexp.MustCompile(`\b(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])(?:\.(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])){3}(?::[0-9]{1,5})?\b`)
-	// reIPv6Bracket matches bracketed IPv6 literals with an optional port.
-	reIPv6Bracket = regexp.MustCompile(`\[(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}\](?::[0-9]{1,5})?`)
-	// reIPv6Bare matches the pure body of an unbracketed IPv6 literal (full eight groups,
-	// compressed :: forms, leading ::, optional zone ID). Boundary checks live in
-	// redactBareIPv6 so surrounding delimiters are never consumed and non-hex letters cannot
-	// be mistaken for separators.
-	reIPv6Bare = regexp.MustCompile(`(?i)(?:(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}(?::[0-9]{1,5})?|(?:[0-9a-f]{1,4}:){1,7}:(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4})*)?|::(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4})*)?)(?:%[A-Za-z0-9._-]+)?`)
 	// rePortPhrase matches "port 22" style phrases so SSH/DB ports are never echoed.
 	rePortPhrase = regexp.MustCompile(`(?i)\bport\s+[0-9]{1,5}\b`)
 	// reMarkerPort drops a port that trails an already-redacted marker so repeated redaction stays idempotent.
@@ -240,35 +235,163 @@ var (
 	reUnixPath = regexp.MustCompile(`(^|[\s"'=(,:;\[\]{}])((?:~[A-Za-z0-9._-]*)?/` + pathFirst + pathRest + `*)`)
 )
 
-func isIPv6WordByte(b byte) bool {
-	return (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_' || b == ':'
+func isIPv6Delimiter(b byte) bool {
+	switch b {
+	case ' ', '\t', '\r', '\n', '\v', '\f',
+		'[', ']', '(', ')', '<', '>', ',', '"', '\'', ';', '=', '{', '}', '|', '\\', '/', '@', '#':
+		return true
+	}
+	return false
+}
+
+func parseIPv6Candidate(cand string) bool {
+	if cand == "" {
+		return false
+	}
+	if addr, err := netip.ParseAddr(cand); err == nil && addr.Is6() {
+		return true
+	}
+	idx := strings.LastIndexByte(cand, ':')
+	if idx <= 0 || idx == len(cand)-1 {
+		return false
+	}
+	portStr := cand[idx+1:]
+	if len(portStr) > 5 {
+		return false
+	}
+	for i := 0; i < len(portStr); i++ {
+		if portStr[i] < '0' || portStr[i] > '9' {
+			return false
+		}
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port < 1 || port > 65535 {
+		return false
+	}
+	addr, err := netip.ParseAddr(cand[:idx])
+	return err == nil && addr.Is6()
+}
+
+func redactIPv6Token(tok string) (string, bool) {
+	end := len(tok)
+	for end > 0 {
+		c := tok[end-1]
+		if c == '.' || c == '!' || c == '?' {
+			end--
+			continue
+		}
+		if c == ':' && !(end >= 2 && tok[end-2] == ':') {
+			end--
+			continue
+		}
+		break
+	}
+	work := tok[:end]
+	suffix := tok[end:]
+	if parseIPv6Candidate(work) {
+		return "[REDACTED_HOST]" + suffix, true
+	}
+	for i := 0; i < len(work); i++ {
+		if work[i] != ':' {
+			continue
+		}
+		if i+1 < len(work) && work[i+1] == ':' {
+			break
+		}
+		if i == 0 || i+1 >= len(work) {
+			continue
+		}
+		if parseIPv6Candidate(work[i+1:]) {
+			return work[:i+1] + "[REDACTED_HOST]" + suffix, true
+		}
+	}
+	return "", false
+}
+
+func bracketPortEnd(s string, start int) (int, bool) {
+	if start >= len(s) || s[start] != ':' {
+		return 0, false
+	}
+	i := start + 1
+	j := i
+	for j < len(s) && s[j] >= '0' && s[j] <= '9' {
+		j++
+	}
+	if j-i < 1 || j-i > 5 {
+		return 0, false
+	}
+	port, err := strconv.Atoi(s[i:j])
+	if err != nil || port < 1 || port > 65535 {
+		return 0, false
+	}
+	return j, true
+}
+
+func redactBracketedIPv6(s string) string {
+	var b strings.Builder
+	i := 0
+	changed := false
+	for i < len(s) {
+		if s[i] != '[' {
+			b.WriteByte(s[i])
+			i++
+			continue
+		}
+		rel := strings.IndexByte(s[i+1:], ']')
+		if rel < 0 {
+			b.WriteString(s[i:])
+			break
+		}
+		closeIdx := i + 1 + rel
+		inner := s[i+1 : closeIdx]
+		if addr, err := netip.ParseAddr(inner); err == nil && addr.Is6() {
+			end := closeIdx + 1
+			if next, ok := bracketPortEnd(s, end); ok {
+				end = next
+			}
+			b.WriteString("[REDACTED_HOST]")
+			i = end
+			changed = true
+			continue
+		}
+		b.WriteByte(s[i])
+		i++
+	}
+	if !changed {
+		return s
+	}
+	return b.String()
 }
 
 func redactBareIPv6(s string) string {
-	locs := reIPv6Bare.FindAllStringIndex(s, -1)
-	if len(locs) == 0 {
-		return s
-	}
 	var b strings.Builder
-	last := 0
-	replaced := false
-	for _, loc := range locs {
-		start, end := loc[0], loc[1]
-		if start > 0 && isIPv6WordByte(s[start-1]) {
+	i := 0
+	changed := false
+	for i < len(s) {
+		if isIPv6Delimiter(s[i]) {
+			b.WriteByte(s[i])
+			i++
 			continue
 		}
-		if end < len(s) && isIPv6WordByte(s[end]) {
-			continue
+		j := i
+		for j < len(s) && !isIPv6Delimiter(s[j]) {
+			j++
 		}
-		b.WriteString(s[last:start])
-		b.WriteString("[REDACTED_HOST]")
-		last = end
-		replaced = true
+		tok := s[i:j]
+		if strings.ContainsRune(tok, ':') {
+			if rep, ok := redactIPv6Token(tok); ok {
+				b.WriteString(rep)
+				changed = true
+				i = j
+				continue
+			}
+		}
+		b.WriteString(tok)
+		i = j
 	}
-	if !replaced {
+	if !changed {
 		return s
 	}
-	b.WriteString(s[last:])
 	return b.String()
 }
 
@@ -411,7 +534,7 @@ func RedactToolText(s string) string {
 	out = reSSHUserAtHost.ReplaceAllString(out, "${1}[REDACTED_SSH]")
 	out = reSSHHostAbsPath.ReplaceAllString(out, "[REDACTED_SSH]")
 	out = reSSHHostRelPath.ReplaceAllString(out, "[REDACTED_SSH]")
-	out = reIPv6Bracket.ReplaceAllString(out, "[REDACTED_HOST]")
+	out = redactBracketedIPv6(out)
 	out = redactBareIPv6(out)
 	out = redactHostPortPhrase(reHostPortPhrase, out)
 	out = redactServerPortPhrase(reServerPortPhrase, out)
