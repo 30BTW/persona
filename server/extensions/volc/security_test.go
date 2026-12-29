@@ -1,6 +1,8 @@
 package volc
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -12,11 +14,16 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/coder/websocket"
+	"pgregory.net/rapid"
 
 	"github.com/nwverse/persona/sdk/go/ext"
 	"github.com/nwverse/persona/sdk/go/wire"
@@ -822,8 +829,8 @@ func TestSpeakAndTranscribeFenceStatusBoardByGeneration(t *testing.T) {
 	}
 	assertHealthyB := func(t *testing.T, pl *Plugin, dir, printB string) {
 		t.Helper()
-		if pl.keyRejected(serviceASR) || pl.keyRejected(serviceTTS) {
-			t.Fatalf("valid generation B marked key_rejected: asr=%v tts=%v", pl.keyRejected(serviceASR), pl.keyRejected(serviceTTS))
+		if pl.keyRejected(printB, serviceASR) || pl.keyRejected(printB, serviceTTS) {
+			t.Fatalf("valid generation B marked key_rejected: asr=%v tts=%v", pl.keyRejected(printB, serviceASR), pl.keyRejected(printB, serviceTTS))
 		}
 		asr, tts := pl.board.get()
 		if asr == nil || !asr.OK || asr.Source != sourceUse || tts == nil || !tts.OK || tts.Source != sourceUse {
@@ -916,4 +923,445 @@ func TestSpeakAndTranscribeFenceStatusBoardByGeneration(t *testing.T) {
 		}
 		assertHealthyB(t, pl, dir, printB)
 	})
+}
+
+// An outcome kept for one settings generation must never be shown as the
+// current generation's status: a refused key from the previous generation
+// cannot mark the new key key_rejected on the info routes or the status page.
+func TestInfoAndStatusIgnoreOtherGenerationBoard(t *testing.T) {
+	fake(t)
+	dir := t.TempDir()
+	formA := Form{Voice: Voices[0]}
+	printA := fingerprint(formA.cred("key-a"), formA)
+	seed := board{}
+	seed.load(dir, printA)
+	seed.put(printA, serviceASR, &serviceState{OK: false, Kind: failForbidden, Source: sourceTest})
+	seed.put(printA, serviceTTS, &serviceState{OK: false, Kind: failForbidden, Source: sourceTest})
+
+	formB := Form{Voice: Voices[1]}
+	pl := testPlugin(t, formB, "key-b")
+	// The board still holds generation A while the settings are generation B:
+	// the state a re-initialization passes through before its board is loaded.
+	pl.board.load(dir, printA)
+
+	srv := httptest.NewServer(pl.Handler())
+	defer srv.Close()
+	for _, path := range []string{"/speech/volc/info", "/transcription/volc/info"} {
+		res, err := http.Get(srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var v map[string]any
+		err = json.NewDecoder(res.Body).Decode(&v)
+		res.Body.Close()
+		if err != nil || res.StatusCode != http.StatusOK {
+			t.Fatalf("%s: %d %v %v", path, res.StatusCode, v, err)
+		}
+		if setup, ok := v["setup"]; ok {
+			t.Fatalf("%s reported generation A's refusal under generation B: setup=%v", path, setup)
+		}
+	}
+
+	v, err := pl.renderStatus(context.Background(), &ext.UIRequest{UIParams: wire.UIParams{Contribution: StatusPage, Locale: "en"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := v.Sections[0].Items
+	for _, row := range rows[:2] {
+		if row.Badge != nil || row.Value != message("en", "untested") {
+			t.Fatalf("status row %s exposed generation A's outcome under generation B: %+v", row.Key, row)
+		}
+	}
+}
+
+// settings.check must not trust another generation's healthy status to skip
+// probing the settings in effect.
+func TestSettingsCheckDoesNotReuseOtherGenerationBoard(t *testing.T) {
+	fast(t)
+	fv := fake(t)
+	dir := t.TempDir()
+	form := Form{Voice: Voices[0]}
+	printA := fingerprint(form.cred("key-a"), form)
+	pl := testPlugin(t, form, "key-b")
+	pl.board.load(dir, printA)
+	pl.board.put(printA, serviceASR, &serviceState{OK: true, Source: sourceTest})
+	pl.board.put(printA, serviceTTS, &serviceState{OK: true, Source: sourceTest})
+
+	before := fv.Count() + len(fv.Syntheses())
+	res := pl.checkSettings(context.Background(), form, "key-b", pl.client)
+	if !res.Ok {
+		t.Fatalf("checkSettings: %+v", res)
+	}
+	if fv.Count()+len(fv.Syntheses()) == before {
+		t.Fatal("checkSettings trusted generation A's healthy status instead of probing generation B")
+	}
+}
+
+// Generation-fenced reads: the status page and keyRejected expose only the
+// settings generation the board currently holds, never another generation's
+// outcomes. Verified with rapid property testing and anti-vacuity counters.
+func TestRapidBoardGenerationFencedReads(t *testing.T) {
+	form := Form{Voice: Voices[0]}
+	curPrint := fingerprint(form.cred("key-b"), form)
+	otherPrint := fingerprint(form.cred("key-a"), form)
+	prints := []string{curPrint, otherPrint}
+	services := []string{serviceASR, serviceTTS}
+
+	var totalSwitches, totalResets, totalMatchedViews, totalMismatchedViews, totalLiveWrites, totalFencedWrites int
+	rapid.Check(t, func(rt *rapid.T) {
+		pl := testPlugin(t, form, "key-b")
+		boardPrint := curPrint
+		var asrState, ttsState *serviceState
+		checkView := func() {
+			v := pl.statusView("en")
+			rows := v.Sections[0].Items
+			if len(rows) < 2 {
+				rt.Fatalf("status view has %d rows", len(rows))
+			}
+			match := boardPrint == curPrint
+			if match {
+				totalMatchedViews++
+			} else {
+				totalMismatchedViews++
+			}
+			exp := [2]*serviceState{asrState, ttsState}
+			if !match {
+				exp = [2]*serviceState{nil, nil}
+			}
+			for i, svc := range services {
+				st := exp[i]
+				wantRejected := st != nil && !st.OK && st.Kind == failForbidden
+				if got := pl.keyRejected(curPrint, svc); got != wantRejected {
+					rt.Fatalf("keyRejected(curPrint, %s) = %v, want %v (board %s, current %s)",
+						svc, got, wantRejected, boardPrint, curPrint)
+				}
+				row := rows[i]
+				switch {
+				case st == nil:
+					if row.Badge != nil || row.Value != message("en", "untested") {
+						rt.Fatalf("row %s = (value %q, badge %+v, subtitle %q), want untested (board %s, current %s)",
+							row.Key, row.Value, row.Badge, row.Subtitle, boardPrint, curPrint)
+					}
+				case st.OK:
+					if row.Badge == nil || row.Badge.Tone != "positive" {
+						rt.Fatalf("row %s = (value %q, badge %+v, subtitle %q), want positive badge",
+							row.Key, row.Value, row.Badge, row.Subtitle)
+					}
+				default:
+					if row.Badge == nil || row.Badge.Tone != "danger" {
+						rt.Fatalf("row %s = (value %q, badge %+v, subtitle %q), want danger badge",
+							row.Key, row.Value, row.Badge, row.Subtitle)
+					}
+				}
+			}
+		}
+		write := func(target, service string, err error, st *serviceState) {
+			pl.board.recordIfCurrent(target, service, err, 0, sourceUse)
+			if target != boardPrint {
+				totalFencedWrites++
+				return
+			}
+			totalLiveWrites++
+			if service == serviceASR {
+				asrState = st
+			} else {
+				ttsState = st
+			}
+		}
+		steps := rapid.IntRange(10, 40).Draw(rt, "steps")
+		for step := 0; step < steps; step++ {
+			switch rapid.IntRange(0, 4).Draw(rt, "op") {
+			case 0:
+				next := prints[rapid.IntRange(0, len(prints)-1).Draw(rt, "gen")]
+				if next != boardPrint {
+					totalSwitches++
+				}
+				boardPrint = next
+				pl.board.load("", boardPrint)
+				asrState, ttsState = nil, nil
+			case 1:
+				totalResets++
+				boardPrint = ""
+				pl.board.reset()
+				asrState, ttsState = nil, nil
+			case 2:
+				target := prints[rapid.IntRange(0, len(prints)-1).Draw(rt, "target")]
+				service := services[rapid.IntRange(0, 1).Draw(rt, "svc")]
+				if rapid.Bool().Draw(rt, "ok") {
+					write(target, service, nil, &serviceState{OK: true, Source: sourceUse})
+				} else {
+					write(target, service, errors.New("failed"), &serviceState{OK: false, Kind: failFailed, Source: sourceUse})
+				}
+			case 3:
+				target := prints[rapid.IntRange(0, len(prints)-1).Draw(rt, "target_forbid")]
+				service := services[rapid.IntRange(0, 1).Draw(rt, "svc_forbid")]
+				write(target, service, &failure{kind: failForbidden}, &serviceState{OK: false, Kind: failForbidden, Source: sourceUse})
+			case 4:
+				checkView()
+			}
+		}
+		checkView()
+	})
+	if totalSwitches == 0 || totalResets == 0 || totalMatchedViews == 0 || totalMismatchedViews == 0 || totalLiveWrites == 0 || totalFencedWrites == 0 {
+		t.Fatalf("property test vacuous: switches=%d resets=%d matched=%d mismatched=%d liveWrites=%d fencedWrites=%d",
+			totalSwitches, totalResets, totalMatchedViews, totalMismatchedViews, totalLiveWrites, totalFencedWrites)
+	}
+}
+
+// A transcription job outlives its HTTP request (the socket is hijacked) but
+// not the program: when initialize's context ends, the job closes the manager's
+// socket and its upstream sessions.
+func TestTranscriptionJobStopsWhenProgramContextEnds(t *testing.T) {
+	fast(t)
+	fake(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	pl := testPlugin(t, Form{}, "key")
+	if err := pl.start(ctx, wire.InitializeParams{
+		Config:  mustJSON(Form{}),
+		Secrets: map[string]string{SecretKey: "key"},
+	}, t.TempDir()); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	select {
+	case <-pl.selfTested:
+	case <-time.After(5 * time.Second):
+		t.Fatal("startup test did not finish")
+	}
+
+	m := dialJob(t, pl)
+	m.send(wire.TranscriptionFrame{Type: wire.TFStart, Mode: wire.TranscriptionLive})
+	m.until(wire.TFReady)
+	cancel()
+
+	deadline := time.After(3 * time.Second)
+	for {
+		select {
+		case _, ok := <-m.frames:
+			if !ok {
+				return
+			}
+		case <-deadline:
+			t.Fatal("transcription job did not stop when the program context ended")
+		}
+	}
+}
+
+// A read-aloud stops when the program stops: the handler returns promptly with
+// a service-unavailable status instead of holding the HTTP drain, and the
+// saved settings' healthy status is not overwritten with a failure.
+func TestSpeakStopsWhenProgramContextEnds(t *testing.T) {
+	fast(t)
+	fake(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	pl := testPlugin(t, Form{}, "key")
+	if err := pl.start(ctx, wire.InitializeParams{
+		Config:  mustJSON(Form{}),
+		Secrets: map[string]string{SecretKey: "key"},
+	}, t.TempDir()); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	select {
+	case <-pl.selfTested:
+	case <-time.After(5 * time.Second):
+		t.Fatal("startup test did not finish")
+	}
+	if asr, tts := pl.board.get(); asr == nil || !asr.OK || tts == nil || !tts.OK {
+		t.Fatalf("startup test did not seed healthy status: asr=%+v tts=%+v", asr, tts)
+	}
+
+	oldTTS := ttsURL
+	t.Cleanup(func() { ttsURL = oldTTS })
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		once.Do(func() { close(entered) })
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() { close(release) }) // runs before srv.Close (LIFO)
+	ttsURL = srv.URL + "/api/v3/tts/unidirectional"
+
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/speech/volc/speak", strings.NewReader(`{"text":"hi"}`))
+		pl.Handler().ServeHTTP(rec, req)
+		done <- rec
+	}()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("speak never reached the upstream")
+	}
+	cancel()
+	select {
+	case rec := <-done:
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Fatalf("stopped speak status = %d, want 503 (%s)", rec.Code, rec.Body.String())
+		}
+		var v struct {
+			Code string `json:"code"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil || v.Code != "upstream_unavailable" {
+			t.Fatalf("stopped speak body %q: %v", rec.Body.String(), err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("speak did not stop when the program context ended")
+	}
+	if asr, tts := pl.board.get(); asr == nil || !asr.OK || tts == nil || !tts.OK {
+		t.Fatalf("stopping the program overwrote the healthy status: asr=%+v tts=%+v", asr, tts)
+	}
+}
+
+// The ready deadline counts from the manager's start frame, not from when the
+// websocket happened to be opened.
+func TestReadyDeadlineCountsFromStart(t *testing.T) {
+	old := readyWait
+	readyWait = time.Minute
+	t.Cleanup(func() { readyWait = old })
+
+	oldDial := asrDial
+	t.Cleanup(func() { asrDial = oldDial })
+	asrDial = func(ctx context.Context, _ string, _ http.Header) (*websocket.Conn, *http.Response, error) {
+		<-ctx.Done()
+		return nil, nil, ctx.Err()
+	}
+
+	pl := testPlugin(t, Form{}, "k")
+	ctx, cancel := context.WithCancel(context.Background())
+	j := &job{pl: pl, ctx: ctx, cancel: cancel, began: time.Now().Add(-2 * readyWait),
+		in: make(chan inMsg, 1), evs: make(chan sessEv, 1), ups: make(chan dialed, 1)}
+	t.Cleanup(func() {
+		cancel()
+		j.dialWG.Wait()
+	})
+	j.onStart(wire.TranscriptionFrame{Type: wire.TFStart, Mode: wire.TranscriptionLive})
+	j.onTick()
+	if j.fatal != nil {
+		t.Fatalf("job failed although the ready deadline had not passed since start: %+v", j.fatal)
+	}
+	// Once the deadline since start passes, the job still fails as upstream_unavailable.
+	j.began = time.Now().Add(-2 * readyWait)
+	j.onTick()
+	if j.fatal == nil || j.fatal.Code != wire.TEUpstreamUnavailable {
+		t.Fatalf("ready deadline since start not enforced: %+v", j.fatal)
+	}
+}
+
+// A secret with invalid UTF-8 must be refused instead of reaching a header.
+func TestValidSecretRejectsInvalidUTF8(t *testing.T) {
+	if err := validSecret("bad\xffkey"); err == nil {
+		t.Fatal("invalid UTF-8 secret accepted")
+	}
+	if err := validSecret("good-key_123"); err != nil {
+		t.Fatalf("valid secret rejected: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	pl := testPlugin(t, Form{}, "old-key")
+	err := pl.start(ctx, wire.InitializeParams{
+		Config:  mustJSON(Form{}),
+		Secrets: map[string]string{SecretKey: "bad\xffkey"},
+	}, t.TempDir())
+	var e *ext.Error
+	if !errors.As(err, &e) || e.Code != "invalid_params" {
+		t.Fatalf("start error = %v, want invalid_params", err)
+	}
+	if pl.snapshot().cred.set() {
+		t.Fatal("invalid secret left the previous credential active")
+	}
+}
+
+// A plugin built without a logger discards diagnostics rather than panicking or
+// writing them to stderr.
+func TestNewPluginDefaultLoggerDiscardsDiagnostics(t *testing.T) {
+	pl := newPlugin(Form{}, "k", "en", nil)
+	if got := pl.logger.Writer(); got != io.Discard {
+		t.Fatalf("newPlugin with a nil logger writes diagnostics to %T, want io.Discard", got)
+	}
+	pl.logf("diagnostic message should be discarded")
+}
+
+// The bundled program discards diagnostics, so a service error cannot echo
+// credentials or meeting details into the hub's logs.
+func TestRunDiscardsDiagnostics(t *testing.T) {
+	if os.Getenv("VOLC_RUN_CHILD") == "1" {
+		if err := Run(context.Background(), ""); err != nil {
+			fmt.Fprintln(os.Stderr, "run:", err)
+			os.Exit(2)
+		}
+		return
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("unix socket helper")
+	}
+	sock := filepath.Join(os.TempDir(), fmt.Sprintf("volc-run-%d-%d.sock", os.Getpid(), time.Now().UnixNano()))
+	t.Cleanup(func() { _ = os.Remove(sock) })
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestRunDiscardsDiagnostics$")
+	env := make([]string, 0, len(os.Environ())+2)
+	for _, kv := range os.Environ() {
+		if strings.HasPrefix(kv, "VOLC_RUN_CHILD=") || strings.HasPrefix(kv, "PERSONA_EXTENSION_SOCKET=") {
+			continue
+		}
+		env = append(env, kv)
+	}
+	cmd.Env = append(env, "VOLC_RUN_CHILD=1", "PERSONA_EXTENSION_SOCKET="+sock)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	init := wire.InitializeParams{Protocol: 1, Extension: &wire.ExtensionInfo{ID: ExtensionID, Version: "1.0.0", DataDir: t.TempDir()}}
+	line, err := json.Marshal(map[string]any{"id": "1", "method": wire.MethodInitialize, "params": init})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stdin.Write(append(line, '\n')); err != nil {
+		t.Fatal(err)
+	}
+	out := bufio.NewScanner(stdout)
+	answered := false
+	for out.Scan() {
+		var f struct {
+			ID    string `json:"id"`
+			Error *struct {
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		if json.Unmarshal(out.Bytes(), &f) == nil && f.ID == "1" {
+			if f.Error != nil {
+				t.Fatalf("initialize failed: %s", f.Error.Message)
+			}
+			answered = true
+			break
+		}
+	}
+	if !answered {
+		t.Fatalf("no initialize answer (stderr: %q)", stderr.String())
+	}
+	if err := stdin.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("child failed: %v (stderr: %q)", err, stderr.String())
+	}
+	if got := stderr.String(); got != "" {
+		t.Fatalf("bundled program wrote diagnostics to stderr: %q", got)
+	}
 }

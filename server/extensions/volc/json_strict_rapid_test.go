@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"pgregory.net/rapid"
 )
@@ -224,4 +225,31 @@ func TestStrictJSONConcreteCases(t *testing.T) {
 	if err := validateOnlyKeys([]byte(`{"text":"x"}`), speakRequestKeys); err != nil {
 		t.Fatalf("speak contract rejected: %v", err)
 	}
+}
+
+func TestRapidValidSecretUTF8Gate(t *testing.T) {
+	invalidBytes := [][]byte{
+		{0xff},
+		{0xfe},
+		{0x80},
+		{0xc0, 0xaf},
+		{0xe0, 0x80, 0x80},
+		{0xed, 0xa0, 0x80},
+	}
+	rapid.Check(t, func(rt *rapid.T) {
+		prefix := rapid.StringMatching(`[A-Za-z0-9._-]{0,32}`).Draw(rt, "prefix")
+		suffix := rapid.StringMatching(`[A-Za-z0-9._-]{0,32}`).Draw(rt, "suffix")
+		good := prefix + suffix
+		if err := validSecret(good); err != nil {
+			rt.Fatalf("valid secret %q rejected: %v", good, err)
+		}
+		badSeq := invalidBytes[rapid.IntRange(0, len(invalidBytes)-1).Draw(rt, "invalid_seq")]
+		bad := prefix + string(badSeq) + suffix
+		if utf8.ValidString(bad) {
+			rt.Fatalf("constructed test case unexpectedly valid UTF-8: %x", bad)
+		}
+		if err := validSecret(bad); err == nil {
+			rt.Fatalf("invalid UTF-8 secret %x accepted", bad)
+		}
+	})
 }

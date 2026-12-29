@@ -307,7 +307,7 @@ func validSecret(key string) error {
 	if key == "" {
 		return nil
 	}
-	if utf8.RuneCountInString(key) > maxSecretRunes || hasUnsafeToken(key) {
+	if !utf8.ValidString(key) || utf8.RuneCountInString(key) > maxSecretRunes || hasUnsafeToken(key) {
 		return errInvalidParam
 	}
 	return nil

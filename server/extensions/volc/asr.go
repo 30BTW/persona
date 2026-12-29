@@ -158,7 +158,7 @@ type asrSession struct {
 
 // asrDial is how a session's socket is opened (tests may replace it).
 var asrDial = func(ctx context.Context, url string, h http.Header) (*websocket.Conn, *http.Response, error) {
-	return websocket.Dial(ctx, url, &websocket.DialOptions{HTTPHeader: h})
+	return websocket.Dial(ctx, url, &websocket.DialOptions{HTTPHeader: h, HTTPClient: newAPIClient()})
 }
 
 // dialASR opens a session on endpoint with resource, sends the request and waits for the service's answer to it: a
@@ -181,6 +181,9 @@ func dialASRAt(ctx context.Context, base string, cred credentials, resource, end
 	dctx, cancel := context.WithTimeout(ctx, asrAnswerWait)
 	defer cancel()
 	c, res, err := asrDial(dctx, base+endpoint, h)
+	if res != nil && res.Body != nil {
+		defer res.Body.Close()
+	}
 	if err != nil {
 		f := &failure{service: "asr", kind: failNetwork, err: err}
 		if res != nil {
