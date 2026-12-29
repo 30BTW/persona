@@ -227543,25 +227543,60 @@
       },
       "extractionState": "manual"
     },
-    "Some workouts were skipped because the hub couldn't accept their data. Later workouts are still reported.": {
+    "%lld workout reports couldn't be accepted by this hub and stay on this device.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Some workouts were skipped because the Persona server couldn't accept their data. Later workouts are still reported."
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld workout report couldn't be accepted by this hub and stays on this device."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld workout reports couldn't be accepted by this hub and stay on this device."
+                }
+              }
+            }
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Persona サーバーがデータを受け付けなかったため、一部のワークアウトをスキップしました。以降のワークアウトは引き続きレポートされます。"
+            "value": "%1$lld 件のワークアウトレポートが Persona サーバーで受け付けられず、この端末に残ります。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "部分运动的数据未被 Persona 服务器接受，已跳过；之后的运动仍会生成报告。"
+            "value": "有 %1$lld 条运动报告未被 Persona 服务器接受，仍保留在本机。"
+          }
+        }
+      }
+    },
+    "They won't be sent again automatically. Later workouts are still uploaded.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "They won't be sent again automatically. Later workouts are still uploaded."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "これらのレポートは自動的に再送されません。以降のワークアウトは引き続きアップロードされます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这些报告不会自动再次发送；之后的运动仍会继续上传。"
           }
         }
       }
