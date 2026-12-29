@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -34,11 +33,6 @@ var (
 	errUnavailable   = errors.New("Plane could not be reached; try again later")
 	errNotFound      = errors.New("Plane could not find that project or work item")
 	errRateLimited   = errors.New("Plane rate limit reached; try again later")
-
-	bearerSecretRe   = regexp.MustCompile(`(?i)\bBearer\s+\S+`)
-	basicSecretRe    = regexp.MustCompile(`(?i)\bBasic\s+\S+`)
-	apiKeyHeaderRe   = regexp.MustCompile(`(?i)\bX-API-Key\s*:\s*\S+`)
-	urlCredentialsRe = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)[^\s/@"']+(@)`)
 )
 
 type client struct {
@@ -69,44 +63,6 @@ func newClient(base, token string) *client {
 
 func (c *client) configured() bool {
 	return c != nil && c.base != "" && c.baseURL != nil && c.token != "" && !c.tokenInvalid
-}
-
-func redactSecrets(text, token string) string {
-	if token != "" {
-		text = strings.ReplaceAll(text, token, "[REDACTED]")
-		if escaped := url.QueryEscape(token); escaped != token {
-			text = strings.ReplaceAll(text, escaped, "[REDACTED]")
-		}
-	}
-	for _, envKey := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"} {
-		raw := strings.TrimSpace(os.Getenv(envKey))
-		if raw == "" {
-			continue
-		}
-		if u, err := url.Parse(raw); err == nil && u != nil && u.User != nil {
-			if pass, ok := u.User.Password(); ok && pass != "" {
-				text = strings.ReplaceAll(text, pass, "[REDACTED]")
-				if escaped := url.QueryEscape(pass); escaped != pass {
-					text = strings.ReplaceAll(text, escaped, "[REDACTED]")
-				}
-			}
-		}
-	}
-	text = apiKeyHeaderRe.ReplaceAllString(text, "X-API-Key: [REDACTED]")
-	text = bearerSecretRe.ReplaceAllString(text, "Bearer [REDACTED]")
-	text = basicSecretRe.ReplaceAllString(text, "Basic [REDACTED]")
-	text = urlCredentialsRe.ReplaceAllString(text, "${1}[REDACTED]${2}")
-	return text
-}
-
-func sanitizeTransportError(ctx context.Context, err error, token string) error {
-	if errors.Is(err, context.Canceled) || (ctx != nil && errors.Is(ctx.Err(), context.Canceled)) {
-		return fmt.Errorf("%w: %w", errUnavailable, context.Canceled)
-	}
-	if errors.Is(err, context.DeadlineExceeded) || (ctx != nil && errors.Is(ctx.Err(), context.DeadlineExceeded)) {
-		return fmt.Errorf("%w: %w", errUnavailable, context.DeadlineExceeded)
-	}
-	return fmt.Errorf("%w: %s", errUnavailable, redactSecrets(err.Error(), token))
 }
 
 func (c *client) do(ctx context.Context, method, path string, query url.Values, in, out any) error {
@@ -230,7 +186,7 @@ func validID(value string) error {
 		return errors.New("project or work item ID is invalid")
 	}
 	for _, r := range value {
-		if unicode.IsControl(r) || unicode.IsSpace(r) || isBiDiControl(r) {
+		if unicode.IsSpace(r) || isRemovableFormat(r) {
 			return errors.New("project or work item ID is invalid")
 		}
 	}
@@ -400,7 +356,7 @@ func httpsLink(raw string) bool {
 		return false
 	}
 	for _, r := range raw {
-		if unicode.IsControl(r) || unicode.IsSpace(r) || isBiDiControl(r) {
+		if unicode.IsControl(r) || unicode.IsSpace(r) || isBiDiControl(r) || isInvisibleFormat(r) {
 			return false
 		}
 	}

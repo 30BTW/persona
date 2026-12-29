@@ -208,7 +208,7 @@ func sanitizeInline(s string) string {
 		if r == utf8.RuneError && size == 1 {
 			continue
 		}
-		if isBiDiControl(r) {
+		if isBiDiControl(r) || isInvisibleFormat(r) {
 			continue
 		}
 		if unicode.IsSpace(r) {
@@ -240,7 +240,7 @@ func sanitizeBody(s string) string {
 		if r == utf8.RuneError && size == 1 {
 			continue
 		}
-		if isBiDiControl(r) {
+		if isBiDiControl(r) || isInvisibleFormat(r) || unicode.Is(unicode.Cf, r) {
 			continue
 		}
 		switch {

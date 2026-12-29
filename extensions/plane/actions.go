@@ -193,6 +193,7 @@ func describeAction(name string, raw json.RawMessage) (actionDescribeResult, err
 	default:
 		return actionDescribeResult{}, fmt.Errorf("unknown action %q", name)
 	}
+	summary = redactSecretsMultiline(summary, "")
 	return actionDescribeResult{
 		Action:  actionMeta{Name: name, Visible: "owner"},
 		Summary: summary,
@@ -257,7 +258,7 @@ func (a *app) doAction(ctx context.Context, requestID, name string, raw json.Raw
 			if hub != nil {
 				_ = hub.Invalidate(pageUI)
 			}
-			return fmt.Sprintf("Created Plane work item #%d: %s", item.SequenceID, sanitizeInline(item.Name)), nil
+			return fmt.Sprintf("Created Plane work item #%d: %s", item.SequenceID, sanitizeInlineToken(item.Name, c.token)), nil
 		}
 	case "plane_update_work_item":
 		var in updateArgs
@@ -303,7 +304,7 @@ func (a *app) doAction(ctx context.Context, requestID, name string, raw json.Raw
 			if hub != nil {
 				_ = hub.Invalidate(pageUI)
 			}
-			return "Updated Plane work item " + sanitizeInline(in.WorkItemID), nil
+			return "Updated Plane work item " + sanitizeInlineToken(in.WorkItemID, c.token), nil
 		}
 	default:
 		return toolCallResult{}, fmt.Errorf("unknown action %q", name)
