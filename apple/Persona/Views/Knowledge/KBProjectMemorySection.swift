@@ -827,7 +827,7 @@ struct KBProjectMemorySection: View {
                     .accessibilityLabel("Clear Search")
                 }
             }
-            LarkFlowLayout(spacing: Theme.Space.xs, lineSpacing: Theme.Space.sm) {
+            FlowLayoutRow(spacing: Theme.Space.xs, lineSpacing: Theme.Space.sm) {
                 ForEach(model.filterOptions) { option in
                     BUIFilterChip(
                         KBProjectMemoryModel.filterLabel(option.id),
