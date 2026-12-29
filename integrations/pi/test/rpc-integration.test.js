@@ -28,7 +28,7 @@ import { join } from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 
 import { Peer, RpcError } from '../../runtime-sdk/lib/wire.js'
-import { createPiRpcCompanion } from '../lib/rpc/index.js'
+import { createPiRpcClient, createPiRpcCompanion } from '../lib/rpc/index.js'
 import { buildLauncherModels, normalizeProviderConfig } from '../lib/rpc/models.js'
 import {
   probeBwrap,
@@ -303,7 +303,7 @@ function buildAlphaProviderConfig(gatewayBaseUrl) {
 // Loopback OpenAI Responses SSE gateway. It scripts distinct answers based on
 // a marker in the request body and always reports token usage, which exercises
 // Pi 1.6 calculateCost's requirement that every model carry cost rates.
-function startMockResponsesGateway() {
+function startMockResponsesGateway(intercept) {
   const requests = []
   const server = http.createServer((req, res) => {
     if (req.method !== 'POST' || !req.url.includes('/responses')) {
@@ -321,6 +321,7 @@ function startMockResponsesGateway() {
         contentLength: req.headers['content-length'],
         transferEncoding: req.headers['transfer-encoding'],
       })
+      if (intercept?.(raw, res)) return
       const secondTurn = raw.includes(SECOND_TURN_MARKER)
       const resId = secondTurn ? 'resp_turn_2' : 'resp_turn_1'
       const msgId = secondTurn ? 'msg_turn_2' : 'msg_turn_1'
@@ -457,7 +458,7 @@ function startMockResponsesGateway() {
   })
 }
 
-async function setupCompanion(t, { gatewayBaseUrl = 'http://127.0.0.1:1/v1', tools, workerLimit, workerIdleMs, workerReapIntervalMs } = {}) {
+async function setupCompanion(t, { gatewayBaseUrl = 'http://127.0.0.1:1/v1', tools, workerLimit, workerIdleMs, workerReapIntervalMs, deps } = {}) {
   const dir = integrationDir('pi-rpc-stack-')
   const hub = startFakeHub(t, {
     socketPath: join(dir, 'runtime.sock'),
@@ -483,7 +484,7 @@ async function setupCompanion(t, { gatewayBaseUrl = 'http://127.0.0.1:1/v1', too
       ? { workerReapIntervalMs }
       : {}),
     log: () => {},
-  })
+  }, deps)
 
   // The runtime dials immediately; wait for its hello before driving sessions.
   await hub.ready
@@ -924,6 +925,63 @@ test('same session starts writable then rebinds to a fresh sandbox worker', { ti
   await hub.peer.call('session.close', { session_id: sid }, { timeoutMs: 60_000 })
   await until('live entry removed after close', () => !companion.getLive(sid), 20_000)
   await waitForNoProcess(dir, 20_000)
+})
+
+test('launchers.check requires a real Pi answer and cleans up on rejection, timeout and cancellation', { timeout: 90_000 }, async (t) => {
+  if (!PI_CLI) return t.skip('no Pi CLI discovered')
+  let hanging = 0
+  const gateway = await startMockResponsesGateway((raw, res) => {
+    if (raw.includes('reject-probe')) {
+      res.writeHead(401, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ error: { message: 'private upstream detail' } }))
+      return true
+    }
+    if (!raw.includes('hang-probe')) return false
+    hanging++
+    res.once('close', () => { hanging-- })
+    return true
+  })
+  t.after(() => gateway.close())
+  const workers = []
+  const { dir, hub, companion } = await setupCompanion(t, {
+    gatewayBaseUrl: gateway.baseUrl,
+    deps: {
+      createPiRpcClient(opts) {
+        const client = createPiRpcClient(opts)
+        workers.push(client)
+        return client
+      },
+    },
+  })
+  assert.equal(hub.hello.caps.check, true)
+  const probe = (prompt, extra = {}, options = {}) => hub.peer.call('launchers.check',
+    { launcher: hub.hello.launcher, cwd: dir, prompt, ...extra }, { timeoutMs: 25_000, ...options })
+  const success = await probe('health-probe', { model: MODEL_ID })
+  assert.deepEqual(success, { ok: true, model: MODEL_ID, answer: 'Alpha Beta' })
+  assert.equal(gateway.requests.length, 1)
+  assert.equal(gateway.requests[0].authorization, `Bearer ${UPSTREAM_KEY}`)
+  assert.equal(JSON.parse(gateway.requests[0].body).model, 'alpha-model')
+  assert.equal(JSON.parse(gateway.requests[0].body).tools?.length ?? 0, 0)
+  const rejected = await probe('reject-probe')
+  assert.equal(rejected.ok, false)
+  assert.doesNotMatch(rejected.error, /private upstream detail/)
+  assert.equal(gateway.requests.length, 2)
+  const timed = await probe('hang-probe-timeout', { timeout_ms: 4000 })
+  assert.equal(timed.ok, false)
+  assert.match(timed.error, /timed out/)
+  await until('timed out provider request closed', () => hanging === 0)
+  const ac = new AbortController()
+  const cancelled = probe('hang-probe-cancel', {}, { signal: ac.signal, cancel: true })
+  await until('provider running', () => hanging === 1)
+  assert.equal((await hub.peer.call('runtime.check_idle')).idle, false)
+  ac.abort()
+  await assert.rejects(cancelled)
+  await until('cancelled check cleaned up', () => hanging === 0 && workers.every((c) => c.exitHandled && !existsSync(c.spawnSpec.cwd)))
+  assert.equal(workers.length, 4)
+  assert.deepEqual(companion.store.list(), [])
+  assert.equal(hub.toolRequests.length, 0)
+  for (const event of hub.all('runtime.assistant_pids')) assert.deepEqual(event.pids, {})
+  assert.equal((await hub.peer.call('runtime.check_idle')).idle, true)
 })
 
 test('two real turns against the Responses SSE gateway stream cumulative deltas without cost errors', { timeout: 300_000 }, async (t) => {

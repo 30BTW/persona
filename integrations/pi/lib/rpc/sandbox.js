@@ -288,6 +288,9 @@ function buildPiArgs(opts) {
     '--model', modelId,
   ]
 
+  if (opts.check) {
+    return [...args, '--no-session', '--no-tools', '--no-skills', '--no-prompt-templates', '--no-context-files']
+  }
   if (thinking) args.push('--thinking', thinking)
   if (sessionFile) {
     args.push('--session', sessionFile)

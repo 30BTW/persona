@@ -2978,6 +2978,28 @@ test('session.archive_guarded rejects without fallback and sendGuard fences sync
   rt2.stop()
 })
 
+test('launchers.check passes RPC cancellation to the opted-in driver', { timeout: 5000 }, async t => {
+  const n = await startFakeNode(t)
+  const entered = Promise.withResolvers()
+  const rt = createRuntime(minimal({
+    check(params, signal) {
+      entered.resolve({ params, signal })
+      return new Promise(resolve => signal.addEventListener('abort', () => resolve({ ok: false }), { once: true }))
+    },
+  }), { runtime: 'toy', socketPath: n.path })
+  t.after(() => rt.stop())
+  rt.start()
+  await n.ready
+  assert.equal(n.hello.caps.check, true)
+  const ac = new AbortController()
+  const request = n.peer.call('launchers.check', { launcher: 'toy' }, { signal: ac.signal, cancel: true })
+  const { params, signal } = await entered.promise
+  assert.deepEqual(params, { launcher: 'toy' })
+  ac.abort()
+  await assert.rejects(request)
+  await until('driver check cancelled', () => signal.aborted)
+})
+
 test('an idle probe reads the driver again and checks native activity even when the visible list is empty', async t => {
   const n = await startFakeNode(t)
   let rows = [{ session_id: 's', status: 'idle' }]

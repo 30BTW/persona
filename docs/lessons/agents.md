@@ -91,6 +91,12 @@ The CLI can still refuse access and paint its usual footer. Look for the current
 confirming an unacknowledged submission. A refused start and an uncertain paste need different recovery text.
 Never include the account diagnostic in that text.
 
+## A runtime launcher can have no shell command (#48874)
+
+Without `caps.check`, a health probe uses the login shell even when the runtime owns starts. A missing
+command can then exclude a working launcher from retries. Exercise the registered name with an authenticated
+model turn and check that the probe leaves no conversation, worker or active provider request behind.
+
 ## Run companion fixtures with and without the runtime package (#34520)
 
 An empty package hash can pass in a source checkout and fail during the handshake after packaging.

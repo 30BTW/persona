@@ -147,6 +147,7 @@ const MODELS = [
 ]
 
 const EXACT_CAPS = {
+  check: true,
   check_idle: true,
   start: true,
   send: true,
@@ -576,6 +577,58 @@ test('hello: exact runtime identity, exact caps, single launcher', async (t) => 
   assert.deepEqual(Object.keys(hello).sort(), [
     'agent', 'caps', 'data_dir', 'instance', 'launcher', 'launchers', 'name', 'runtime', 'version',
   ])
+})
+
+test('launcher checks require a completed answer from the requested model and revoke each probe key', async (t) => {
+  const keys = new Map()
+  const h = await harness(t, {
+    config: { launcher: 'pi-review' },
+    createLlmProxy: () => ({
+      async start() {}, async close() {},
+      issueKey(id, { epoch }) { keys.set(id, epoch); return 'probe-key' },
+      revokeKey(id, { epoch }) { if (keys.get(id) === epoch) keys.delete(id) },
+    }),
+  })
+  const answer = { role: 'assistant', provider: 'acme', model: 'beta', stopReason: 'stop', content: [{ type: 'text', text: 'Ready' }] }
+  let message
+  const started = Promise.withResolvers()
+  let stops = 0
+  h.deps.createPiRpcClient = ({ onEvent }) => ({
+    async start() { fs.unlinkSync(h.spawnInputs.at(-1).bridgeTokenFile) },
+    async prompt() { if (message) onEvent('message_end', { message }) },
+    async waitSettled() {
+      if (message === null) {
+        started.resolve()
+        await new Promise(() => {})
+      }
+    },
+    async stop() { stops++ },
+  })
+  const params = { launcher: 'pi-review', cwd: h.dir, model: 'acme/beta', prompt: 'Check' }
+  const probe = (extra) => h.n.peer.call('launchers.check', { ...params, ...extra })
+  await assert.rejects(probe({ launcher: 'unknown' }), { code: 'bad_request' })
+  assert.equal((await probe({ model: 'unknown/model' })).ok, false)
+  assert.equal(h.spawnInputs.length, 0)
+  for (message of [undefined, { ...answer, model: 'alpha' }, { ...answer, content: [] }, { ...answer, stopReason: 'error' }]) {
+    assert.equal((await probe()).ok, false)
+  }
+  message = answer
+  assert.deepEqual(await probe(), { ok: true, model: 'acme/beta', answer: 'Ready' })
+  assert.equal(keys.size, 0)
+  message = null
+  const pending = h.companion.driver.check(params)
+  await started.promise
+  await h.companion.stop()
+  assert.equal((await pending).ok, false)
+  assert.equal(keys.size, 0)
+  assert.equal(stops, 6)
+  for (const input of h.spawnInputs) {
+    assert.equal(input.bridgeToken, '')
+    assert.equal(input.bridgeSocketPath, '')
+    assert.equal(input.modelId, 'beta')
+    assert.equal(existsSync(input.cwd), false)
+  }
+  assert.deepEqual(h.companion.store.list(), [])
 })
 
 // ---------------------------------------------------------------------------

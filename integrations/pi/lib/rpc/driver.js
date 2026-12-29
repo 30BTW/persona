@@ -2,12 +2,14 @@ import {
   chmodSync,
   existsSync,
   lstatSync,
+  mkdtempSync,
   readdirSync,
   realpathSync,
+  rmSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { homedir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { createRuntime, interactionId, RpcError, defaultSocketPath } from '../../../runtime-sdk/index.js'
 import { extractShellGates, matchShellGate } from '../../../runtime-sdk/lib/shell-gates.js'
@@ -468,6 +470,8 @@ export function createPiCompanion(config = {}, deps = {}) {
   const sessionTools = new Map() // id -> cached gate tool catalog
   const pendingSessions = new Map() // id -> latest uncommitted meta
   const pendingByEpoch = new Map() // `${id}:${epoch}` -> epoch-scoped meta
+  const checks = new Set()
+  const stopChecks = new AbortController()
   let stopping = false
   let stopPromise = null
   let workerEpochSeq = 0
@@ -1013,6 +1017,7 @@ export function createPiCompanion(config = {}, deps = {}) {
   async function buildSpawnForSession({
     id,
     cwd,
+    check = false,
     modelFullId,
     effort = '',
     permissionMode = 'default',
@@ -1039,19 +1044,23 @@ export function createPiCompanion(config = {}, deps = {}) {
       throw new RpcError(`agent directory setup failed: ${err?.message || err}`, 'start_failed')
     }
 
-    const bridge = await ensureBridge()
-    const bridgeToken = typeof bridge.issueToken === 'function'
-      ? bridge.issueToken(id, { epoch })
-      : (deps.bridgeToken || `token-${id}`)
-    const bridgeSocketPath = bridge.socketPath || config.bridgeSocketPath
-      || join(dataDir, 'bridge', 'bridge.sock')
+    // A launcher check needs provider bootstrap only. Never give its worker
+    // a session, a bridge credential or access to the hub's tools.
+    let bridgeToken = '', bridgeSocketPath = ''
+    if (!check) {
+      const bridge = await ensureBridge()
+      bridgeToken = typeof bridge.issueToken === 'function'
+        ? bridge.issueToken(id, { epoch })
+        : (deps.bridgeToken || `token-${id}`)
+      bridgeSocketPath = bridge.socketPath || config.bridgeSocketPath || join(dataDir, 'bridge', 'bridge.sock')
+    }
 
     const env = await safeEnv()
 
     // Per-session agent directory (0700) holding models.json and the 0600
     // bridge token bootstrap. Every path component is lstat-checked so a
     // pre-planted symlink cannot redirect the directory.
-    const agentDir = join(dataDir, 'agents', id)
+    const agentDir = check ? join(cwd, 'agent') : join(dataDir, 'agents', id)
     ensureSafeDir(agentDir)
 
     // Bare model ids have no provider prefix; resolve the catalog match so
@@ -1143,7 +1152,8 @@ export function createPiCompanion(config = {}, deps = {}) {
     }
     const spawnInput = {
       cwd,
-      sessionDir: store.sessionDir(id),
+      check,
+      sessionDir: check ? cwd : store.sessionDir(id),
       sessionId: id,
       sessionFile: sessionFile || undefined,
       agentDir,
@@ -1156,7 +1166,7 @@ export function createPiCompanion(config = {}, deps = {}) {
       enforceReadonly,
       bridgeSocketPath,
       bridgeToken: bridgeToken,
-      personaSessionId: id,
+      personaSessionId: check ? undefined : id,
       nodeBin: config.nodeBin,
       piCli: config.piCli,
       bwrapBin: config.bwrapBin,
@@ -1215,6 +1225,12 @@ export function createPiCompanion(config = {}, deps = {}) {
       // provider in memory with that key. It must not be exported into the
       // child environment either (verified against real Pi 1.6.0).
       delete spec.env.PERSONA_PI_PROXY_KEY
+      if (check) {
+        spec.env.HOME = cwd
+        delete spec.env.PERSONA_PI_BRIDGE_SOCK
+        delete spec.env.PERSONA_PI_BRIDGE_TOKEN
+        delete spec.env.PERSONA_PI_SESSION_ID
+      }
     }
 
     return {
@@ -3402,7 +3418,77 @@ export function createPiCompanion(config = {}, deps = {}) {
     projector.handleEvent(id, event)
   }
 
+  // Use a disposable RPC process outside the session store, worker pool and
+  // transcript projector. A prompt acknowledgement precedes the model's answer.
+  async function checkLauncher(params, caller) {
+    if (params.launcher !== launcherId || typeof params.prompt !== 'string' || !params.prompt.trim()) {
+      throw new RpcError('Pi check requires a known launcher and prompt', 'bad_request')
+    }
+    const timeout = Number.isFinite(params.timeout_ms) && params.timeout_ms > 0
+      ? Math.min(params.timeout_ms, 120_000) : 120_000
+    const deadline = AbortSignal.timeout(Math.ceil(timeout))
+    const signal = AbortSignal.any([deadline, stopChecks.signal, ...(caller ? [caller] : [])])
+    const id = randomId()
+    const epoch = nextWorkerEpoch()
+    let cwd, client, model, reply
+    try {
+      signal.throwIfAborted()
+      const cat = catalog()
+      const requested = params.model || config.defaultModel || cat.find((m) => m.default)?.id || cat[0]?.id
+      model = resolveModel(cat, requested, await safeEnv(), await resolveProviderConfig())?.fullId
+      if (!model) return { ok: false, error: 'Unknown Pi model' }
+      signal.throwIfAborted()
+      cwd = realpathSync(mkdtempSync(join(tmpdir(), 'pi-check-')))
+      const { spec, tokenFile } = await buildSpawnForSession({ id, epoch, cwd, modelFullId: model, check: true })
+      signal.throwIfAborted()
+      const factory = clientFactory() || createPiRpcClient
+      client = await factory({
+        spawnSpec: spec,
+        spawnFn: deps.spawnFn,
+        onEvent(type, event) {
+          if (type === 'message_end' && event.message?.role === 'assistant') reply = event.message
+        },
+        onUiRequest(request) { void client.respondUi(request.id, { cancelled: true }) },
+      })
+      signal.throwIfAborted()
+      const cancelled = new Promise((_, reject) => { signal.onabort = () => reject(signal.reason) })
+      await Promise.race([client.start(), cancelled])
+      if (existsSync(tokenFile)) return { ok: false, model, error: 'Pi check failed to load provider settings' }
+      await Promise.race([client.prompt(params.prompt, { signal }), cancelled])
+      await Promise.race([client.waitSettled(), cancelled])
+      signal.throwIfAborted()
+      if (reply?.stopReason !== 'stop' || reply.errorMessage) {
+        return { ok: false, model, error: 'Pi provider did not complete the check' }
+      }
+      if (`${reply.provider}/${reply.model}` !== model) {
+        return { ok: false, model, error: 'Pi answered with a different model' }
+      }
+      const answer = reply.content.filter((part) => part.type === 'text' && typeof part.text === 'string')
+        .map((part) => part.text).join('').trim()
+      return answer ? { ok: true, model, answer: answer.slice(0, 400) } : { ok: false, model, error: 'Pi returned no text' }
+    } catch {
+      // Provider errors and worker stderr can contain secrets.
+      const error = deadline.aborted ? 'Pi check timed out' : signal.aborted ? 'Pi check cancelled' : 'Pi check failed'
+      return { ok: false, model, error }
+    } finally {
+      signal.onabort = null
+      revokeEpochCredentials(id, epoch)
+      try { await client?.stop(250) } finally {
+        if (cwd) rmSync(cwd, { recursive: true, force: true })
+      }
+    }
+  }
+
+  function check(params, signal) {
+    assertNotStopping()
+    const pending = checkLauncher(params, signal)
+    checks.add(pending)
+    return pending.finally(() => checks.delete(pending))
+  }
+
   const driver = {
+    check,
+    checkIdle: () => checks.size === 0,
     listSessions,
     listHistory,
     items,
@@ -3465,6 +3551,8 @@ export function createPiCompanion(config = {}, deps = {}) {
     // with runtime_away instead of spawning into a shutting-down runtime.
     stopping = true
     stopPromise = (async () => {
+      stopChecks.abort()
+      await Promise.allSettled(checks)
       // Drain in-flight per-session lifecycle chains before tearing the pool
       // down. Two passes cover tails registered while the first drain awaited.
       for (let pass = 0; pass < 2; pass += 1) {
