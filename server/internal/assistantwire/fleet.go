@@ -43,7 +43,7 @@ const (
 
 // Hub → manager, one way.
 const (
-	// EventFleetSessionsResync asks for a machine's whole list after a patch did not apply.
+	// EventFleetSessionsResync asks for a fresh whole list after a delivery gap.
 	EventFleetSessionsResync = "fleet.sessions_resync"
 	// EventFleetArchivedResync asks for a machine's whole archived list after an archived patch did not apply.
 	EventFleetArchivedResync = "fleet.archived_resync"
@@ -84,6 +84,23 @@ const (
 // → {}, kind the card's in the queue; an error: refused).
 // Answered in the manager's process (internal/extmgr channels_bus.go).
 const InteractionsOwnerAction = "interactions.owner_action"
+
+// MethodFleetSessionLookup reads one public session missing from the hub's index.
+const MethodFleetSessionLookup = "fleet.session_lookup"
+
+var FleetSessionLookupMethod = buswire.Method[FleetSessionLookupParams, FleetSessionLookupResult]{Name: MethodFleetSessionLookup}
+
+type FleetSessionLookupParams struct {
+	MachineID wireids.MachineID `json:"machine_id"`
+	SessionID wireids.SessionID `json:"session_id"`
+}
+
+// Archived identifies an Agent row that requires include_archived.
+type FleetSessionLookupResult struct {
+	Session  *proto.Session `json:"session,omitempty"`
+	Found    bool           `json:"found"`
+	Archived bool           `json:"archived,omitempty"`
+}
 
 // MethodFleetAsk is a card one of the hub's own features asks the user (a mail send, Cua's apps, persona_settings):
 // {interaction} → proto.Resolution, when it is answered, expires or the call ends.

@@ -78,7 +78,7 @@ type fleetBook struct {
 	proposalRetry, judgeWait time.Duration  // override reconcileOwnerProposalClaim's 200 ms between tries and approveStandingInteraction's 5 s (0: those)
 	upgrades                 sync.WaitGroup // active screen-upgrade loops; database-backed fixtures wait during teardown
 	resolvedRuns             sync.WaitGroup // answered cards' hooks still running (interactionResolvedSoon)
-	followUps                atomic.Int32   // publish's fleet follow-ups still running: tests wait for none, nothing else reads it
+	followUps                atomic.Int32   // outstanding snapshot and conversation start work
 	// done owns the finished-turn state and verdict (turn generations, Stop signatures, the own-push and report
 	// marks); its groups have their own locks, independent of fleet.mu.
 	done donealert.Book
@@ -374,6 +374,13 @@ func (g guardedStore) SessionEngagements(ctx context.Context) (out map[[2]string
 
 // fleetOn: the manager carries the machines (its process has the devices; unit tests without them have no fleet).
 func (s *Service) fleetOn() bool { return s.devs != nil }
+
+func (f *fleetBook) followUp(run func()) {
+	if run != nil {
+		f.followUps.Add(1)
+		go func() { defer f.followUps.Add(-1); run() }()
+	}
+}
 
 // fleetStart starts the fleet's loops, once. The seen times are read again on each call until they could be: a
 // database that failed while the manager started does not leave every session the user had looked at unread.

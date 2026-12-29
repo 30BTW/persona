@@ -201,12 +201,5 @@ func (r *RecentStarts) ResolveExact(
 	if filterRow != nil {
 		row = filterRow(row)
 	}
-	item, ok := ExactListItem(mid, owner, row)
-	if !ok || !opts.MatchesExact(item, owner) {
-		return nil, false
-	}
-	if opts.Summary {
-		return item.Summary, true
-	}
-	return item.Full, true
+	return resolveExactRow(opts, mid, owner, row, false)
 }

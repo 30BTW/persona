@@ -5,7 +5,6 @@ import (
 	"errors"
 	"maps"
 	"net/http"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -115,27 +114,19 @@ func (svc *Service) saveAgentArchivesLocked(ctx context.Context, records map[str
 // controls. The source transcript remains on its computer and is read by ID.
 func archiveSnapshot(s proto.Session) proto.Session { return archiveread.Snapshot(s) }
 
-// archivedSessions overlays the manager's durable visibility on the current
-// inventory and retains old archived/restored rows beyond its seven-day window.
-// Observed new activity permanently restores a row, including a busy-to-idle
-// transition with no timestamp change. Only that transition writes the database.
-// mark is archiveMark taken before list was read: a record changed after it is not
-// weighed against the list (agentArchive.active).
+// archivedSessions includes archived and restored rows beyond the node's inventory window.
 func (svc *Service) archivedSessions(ctx context.Context, machine string, list []proto.Session, mark uint64) ([]proto.Session, bool, error) {
 	a, changed, err := svc.applyArchives(ctx, machine, list, mark, true)
 	return a.Whole(), changed, err
 }
 
-// archivedListed is archivedSessions without the rows only the archive keeps: list's own rows with the archive's
-// marks, and its restores, for a reader of rows the node lists (listedSession, listedSessions). The records the
-// machine has gathered over months are not copied for it.
+// archivedListed applies archive marks and activity restores to the listed rows only.
 func (svc *Service) archivedListed(ctx context.Context, machine string, list []proto.Session, mark uint64) ([]proto.Session, error) {
 	a, _, err := svc.applyArchives(ctx, machine, list, mark, false)
 	return a.List, err
 }
 
-// applyArchives applies the archive to list (archivedSessions); rest: the keys of the archive's rows list does not
-// have are wanted too.
+// With rest set, applyArchives also collects the keys missing from the node's list.
 func (svc *Service) applyArchives(ctx context.Context, machine string, list []proto.Session, mark uint64, rest bool) (archiveread.Applied, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return archiveread.Applied{List: list}, false, err
@@ -143,21 +134,8 @@ func (svc *Service) applyArchives(ctx context.Context, machine string, list []pr
 	ctx, cancel := context.WithTimeout(ctx, agentArchiveTimeout)
 	defer cancel()
 	b := &svc.agentArchives
-	// listed stays a variable of its own until the result is made: escape analysis follows a struct as one, and
-	// listed leaks (tailKeys keeps parts of it), which would take the caller's list to the heap with it.
 	if err := b.lock(ctx); err != nil {
-		defer b.snapshot.Read()()
-		records := b.snapshot.Load()
-		if records == nil {
-			return archiveread.Applied{List: list}, false, err
-		}
-		listed := archiveread.MarkSessions(machine, list, *records, nil, mark)
-		var t archiveread.Tail
-		if rest {
-			t = archiveread.NewTail(machine, records, *records, listed)
-		}
-		return archiveread.Applied{Publication: &b.snapshot, List: list, Records: *records, Of: records, Listed: listed, Tail: t.Keys, Restored: t.Restored,
-			Archived: t.Archived}, false, err
+		return b.snapshot.Project(machine, list, mark, rest), false, err
 	}
 	defer b.unlock()
 	if err := svc.loadAgentArchivesLocked(ctx); err != nil {
@@ -166,60 +144,8 @@ func (svc *Service) applyArchives(ctx context.Context, machine string, list []pr
 	if len(b.records) == 0 {
 		return archiveread.Applied{List: list, Of: b.snapshot.Load()}, false, nil
 	}
-	var next map[string]agentArchive
-	var listedBuf strings.Builder
-	for i := range list {
-		var listedOut *strings.Builder
-		if next == nil {
-			listedOut = &listedBuf
-		}
-		rec, ok := archiveread.RowRecord(machine, &list[i], b.records, listedOut)
-		if !ok {
-			archiveread.Settle(&list[i])
-			continue
-		}
-		if rec.Archived {
-			// The restore goes under the row's archive key, newer than the record that archived it (under that key, or
-			// under an id the row went by, which stays as it was).
-			active := rec.Active(list[i], mark)
-			if active || len(b.pending) > 0 {
-				sid := archiveread.SessionIDOf(list[i])
-				key := runtimeListID(machine, sid)
-				if active {
-					b.pending[key] = true
-				}
-				if b.pending[key] {
-					restored := rec
-					restored.Archived = false
-					restored.ChangedAt = archiveread.NextChangedAt(restored.ChangedAt, time.Now().UTC())
-					restored.Source = &proto.ArchiveSource{
-						Kind:   proto.ArchiveSourceAutoActive,
-						Action: proto.ArchiveActionActivityRestore,
-					}
-					restored.Session = archiveSnapshot(list[i])
-					restored.Session.MachineID, restored.Session.SessionID = machine, sid
-					if next == nil {
-						next = maps.Clone(b.records)
-					}
-					next[key] = restored
-					continue
-				}
-			}
-		}
-		if next == nil && !list[i].Assistant {
-			list[i].Archived = rec.Archived
-			list[i].ArchiveChangedAt = archiveread.ChangedAt(rec.ChangedAt)
-			if rec.Archived {
-				list[i].SetArchiveSource(rec.Source)
-			} else {
-				list[i].SetArchiveSource(nil)
-			}
-			archiveread.OverlayClosed(&list[i], rec.ClosedAt, rec.Session.ReadOnlyReason, archiveread.ArchiveBusy(list[i])) // as MarkSessions does
-			archiveread.Settle(&list[i])
-		}
-	}
+	next, listed := archiveread.PlanRestores(machine, list, b.records, b.pending, mark, time.Now)
 	var saveErr error
-	var listed string
 	if next != nil {
 		saveErr = svc.saveAgentArchivesLocked(ctx, next)
 		if saveErr == nil {
@@ -230,8 +156,6 @@ func (svc *Service) applyArchives(ctx context.Context, machine string, list []pr
 			}
 		}
 		listed = archiveread.MarkSessions(machine, list, b.records, b.pending, mark)
-	} else {
-		listed = listedBuf.String()
 	}
 	of := b.snapshot.Load()
 	var t archiveread.Tail

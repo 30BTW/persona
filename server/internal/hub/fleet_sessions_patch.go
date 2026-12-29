@@ -32,8 +32,7 @@ func (h *Hub) busFleetSessions(c *busConn, params json.RawMessage) {
 	p, rows, err := sessioncache.DecodeFleetList(params)
 	h.withOwnedFleetMachine(c, p.MachineID, func(m *Machine, epoch *byte) {
 		if err != nil || !h.takeBusFleetSessions(c, m, epoch, p, rows, nil, 0) {
-			m.fleetList.Unknown()
-			h.reported.told.Untell(toldHost{h}, m.cfg.ID)
+			h.lostFleetList(c, m, epoch, p.MachineID)
 		}
 	})
 }
@@ -58,10 +57,18 @@ func (h *Hub) busFleetSessionsPatch(c *busConn, params json.RawMessage) {
 				}
 			}
 		}
-		base.Lost(epoch, c != nil && c.peer != nil &&
-			c.peer.Notify(assistantwire.EventFleetSessionsResync, assistantwire.FleetSessionsResync{MachineID: patch.MachineID}) == nil)
-		h.reported.told.Untell(toldHost{h}, m.cfg.ID)
+		h.lostFleetList(c, m, epoch, patch.MachineID)
 	})
+}
+
+func (h *Hub) lostFleetList(c *busConn, m *Machine, epoch *byte, mid wireids.MachineID) {
+	if m.fleetList.Asked(epoch) {
+		m.fleetList.Unknown()
+	} else {
+		m.fleetList.Lost(epoch, c != nil && c.peer != nil &&
+			c.peer.Notify(assistantwire.EventFleetSessionsResync, assistantwire.FleetSessionsResync{MachineID: mid}) == nil)
+	}
+	h.reported.told.Untell(toldHost{h}, m.cfg.ID)
 }
 
 func (h *Hub) busFleetArchived(c *busConn, params json.RawMessage) {

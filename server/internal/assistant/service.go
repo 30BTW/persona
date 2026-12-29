@@ -1769,10 +1769,7 @@ func (s *Service) publishSnapshotMode(ctx context.Context, directions, force boo
 	}); err != nil && !errors.Is(err, ErrStaleSnapshot) {
 		s.logf("assistant: snapshot: %v", err)
 	}
-	if finishFleet != nil {
-		s.fleet.followUps.Add(1)
-		go func() { defer s.fleet.followUps.Add(-1); finishFleet() }()
-	}
+	s.fleet.followUp(finishFleet)
 	if directions {
 		s.directionsSoon()
 	}

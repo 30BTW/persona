@@ -917,6 +917,14 @@ func (s *Service) startConversationOn(ctx context.Context, p StartParams, main b
 	// Its space, for when no computer lists it (conversation_space.go).
 	s.noteConversationSpaces(ctx, []db.ConversationSpace{{MachineID: sess.MachineID, SessionID: sess.SessionID, Space: p.Space}})
 	s.setConversationOriginDevice(sess.SessionID, string(p.OriginDeviceID))
+	// A partial snapshot can skip the machine diff even after the start is visible.
+	if mid := sess.MachineID; mid != "" && sess.SessionID != "" && s.fleetOn() {
+		s.fleet.followUp(func() {
+			if s.runCtx().Err() == nil && s.fleetOn() {
+				s.sessionsChanged(mid)
+			}
+		})
+	}
 	return sess, nil
 }
 

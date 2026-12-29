@@ -21,6 +21,9 @@ func TestHubSessionMethodsWire(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	checkMethodWire(t, assistantwire.FleetSessionLookupMethod, "fleet.session_lookup",
+		`{"machine_id":"box","session_id":"conversation"}`, `{"session":`+string(session)+`,"found":true}`)
+	checkJSONRoundTrip[assistantwire.FleetSessionLookupResult](t, `{"found":false}`)
 	checkMethodWire[assistantwire.StartParams, assistantwire.StartResult](t, assistantwire.StartMethod, "assistant.start",
 		`{"text":"Start a conversation","runtime":"codex","channel":"gateway","machine_id":"box"}`, `{"session":`+string(session)+`}`)
 

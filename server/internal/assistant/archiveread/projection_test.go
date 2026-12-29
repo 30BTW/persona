@@ -283,3 +283,24 @@ func TestArchivedAtSessionMatchesAliasesAndNewestRestore(t *testing.T) {
 		}
 	}
 }
+
+func TestReadOnlyActivityDoesNotPlanARestore(t *testing.T) {
+	at := time.Unix(100, 0).UTC()
+	key := RuntimeListID("box", "chat")
+	ledger := map[string]Record{key: archiveRec("box", "chat", true, at)}
+	pending := map[string]bool{}
+	rows := []proto.Session{{SessionID: "chat", UpdatedAt: at.Add(time.Minute)}}
+	MarkSessions("box", rows, ledger, pending, 0)
+	if rows[0].Archived || !ledger[key].Archived || len(pending) != 0 {
+		t.Fatal("a read must reflect activity without changing the archive or scheduling a write")
+	}
+	var snapshot Publication
+	snapshot.Store(&ledger)
+	if got := snapshot.Project("box", nil, 0, true).Whole(); len(got) != 1 || !got[0].Archived {
+		t.Fatal("the stored row should remain archived")
+	}
+	next, _ := PlanRestores("box", rows, ledger, pending, 0, func() time.Time { return at.Add(2 * time.Minute) })
+	if rec, ok := next[key]; !ok || rec.Archived || !pending[key] || !ledger[key].Archived || rec.Source == nil || rec.Source.Action != proto.ArchiveActionActivityRestore {
+		t.Fatal("publication should plan a restore in a separate ledger")
+	}
+}

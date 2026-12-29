@@ -117,16 +117,14 @@ func (h *Hub) exactFallbackRow(r *http.Request, opts sessionlist.Options, sid st
 		return nil, false
 	}
 	mid, owner := m.cfg.ID, h.machineOwner(m.cfg.ID)
-	if row, ok := h.listCache.RecentStarts().ResolveExact(opts, mid, owner, sid, time.Now(),
-		func(row proto.Session) bool {
-			return m.conversationDeleted(sid) || sessionHiddenByDeletion(row, h.deletedAt(mid))
-		},
-		func() bool { _, listed := m.session(sid); return listed },
-		func(row proto.Session) proto.Session { return h.toldTo(r).Row(mid, row) }); ok {
-		return row, true
-	}
-	row, ok := h.decoratedArchivedSession(m, sid)
-	return sessioncache.ResolveArchivedExact(opts, mid, owner, sid, h.toldTo(r).Row(mid, row), ok)
+	return m.exactLookup.Resolve(r.Context(), opts, mid, owner, sid, sessioncache.ExactSource{
+		Recent: h.listCache.RecentStarts(), Caller: h.managerCaller(owner), Notify: h.notifyBusContext,
+		Archived: func() (proto.Session, bool) { return h.decoratedArchivedSession(m, sid) },
+		Deleted:  func() bool { return m.conversationDeleted(sid) || h.machineOwner(mid) != owner },
+		Hidden:   func(row proto.Session) bool { return sessionHiddenByDeletion(row, h.deletedAt(mid)) },
+		Listed:   func() bool { _, listed := m.session(sid); return listed },
+		Told:     func(row proto.Session) proto.Session { return h.toldTo(r).Row(mid, row) },
+	})
 }
 
 func (h *Hub) rememberRecentStart(mid, manager string, row proto.Session) {
@@ -188,28 +186,20 @@ func (h *Hub) sessionInfo(w http.ResponseWriter, r *http.Request, m *Machine) {
 	writeRawJSON(w, told.Info(out))
 }
 
-// The catalog of a paged runtime list (catalog=1, featureSessionsCatalog): the projects and the spaces its sessions
-// are in, counted over the same filtered rows as counts=1. The pure aggregation, naming and origin book live in
-// hub/sessioncache; this file keeps the *Hub orchestration: the index counts, machine/session reads, the node
-// git.status calls and the request predicate.
-
-// Root type aliases keep the HTTP DTO names and the white-box catalog tests naming the old shapes; the records stay
-// unexported in sessioncache so no exported-field record is added there.
+// The catalog counts projects and spaces over the same filtered rows as counts=1.
 type sessionCatalog = sessioncache.Catalog
 type catalogProject = sessioncache.CatalogProject
 type catalogPlace = sessioncache.CatalogPlace
 type catalogSpace = sessioncache.CatalogSpace
 type spaceAttr = sessioncache.SpaceAttr
 
-// The origin cache tuning constants stay reachable under their old root names for the white-box tests.
 const (
 	originFresh      = sessioncache.OriginFresh
 	originRetry      = sessioncache.OriginRetry
 	originAskTimeout = sessioncache.OriginAskTimeout
 	originAsks       = sessioncache.OriginAsks
+	originUnanswered = sessioncache.OriginUnanswered
 )
-
-const originUnanswered = sessioncache.OriginUnanswered
 
 // repositoryOrigin asks p's computer for the directory's repository identity. Only a network remote is an origin:
 // a remote that is a local path names a directory of that one computer.

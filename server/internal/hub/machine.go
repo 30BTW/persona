@@ -78,6 +78,7 @@ type Machine struct {
 	// acceptance of whole lists and patches across bus connections.
 	fleetListMu sync.Mutex
 	fleetList   sessioncache.FleetList
+	exactLookup sessioncache.ExactLookup
 	// archived holds archived rows told apart from sessions (fleet.archived / fleet.archived_patch), replaced whole.
 	archived     []proto.Session
 	archivedAt   map[string]int
