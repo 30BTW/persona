@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	placementrank "github.com/nwverse/persona/server/internal/assistant/placement"
 )
 
 const placementGuardrailVerdictsPath = "/api/v1/assistant/placement/machine-verdicts"
@@ -358,7 +359,7 @@ func TestPlacementStatusTimeoutAllowsFailover(t *testing.T) {
 	e := newPlacementTestEnv(t)
 	ctx := withRequestDevices(context.Background(), Device{ID: "slow", StatusTimedOut: true})
 	result, outcome, err := e.s.assignPendingPlacementChecked(ctx, "", "", 0, PlanTask{}, "slow", 1, "", "", nil, 0)
-	if failure, ok := err.(*placementHTTPError); !ok || failure.code != "node_rpc_timeout" || !outcome.SafeToFailover() || result != nil {
+	if failure, ok := err.(*placementrank.HTTPError); !ok || failure.Code() != "node_rpc_timeout" || !outcome.SafeToFailover() || result != nil {
 		t.Fatalf("expected a retryable read-only timeout, got %v, %+v, %v", result, outcome, err)
 	}
 }

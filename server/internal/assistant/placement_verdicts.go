@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	placementrank "github.com/nwverse/persona/server/internal/assistant/placement"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 )
@@ -282,9 +283,7 @@ func (s *Service) enforcePlacementMachineVerdictMode(ctx context.Context, t *Pla
 			return nil
 		}
 		s.recordPlacementVerdictAudit(ctx, t, machine, "blocked", verdict, "")
-		return &placementHTTPError{status: http.StatusUnprocessableEntity, code: "machine_blocked_by_scheduler",
-			err:   fmt.Errorf("machine_blocked_by_scheduler: %s", verdict.Reason),
-			extra: map[string]any{"machine": machine, "reason": verdict.Reason}}
+		return placementrank.NewHTTPError(http.StatusUnprocessableEntity, "machine_blocked_by_scheduler", fmt.Errorf("machine_blocked_by_scheduler: %s", verdict.Reason), map[string]any{"machine": machine, "reason": verdict.Reason})
 	case placementMachineVerdictThrottled:
 		warning := placementSchedulerWarning(verdict)
 		if !slices.Contains(t.schedulerWarnings, warning) {
@@ -301,7 +300,7 @@ func decodePlacementMachineVerdicts(w http.ResponseWriter, r *http.Request) ([]p
 	var in struct {
 		Verdicts []placementMachineVerdict `json:"verdicts"`
 	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, placementBodyLimit))
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, placementrank.BodyLimit))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&in); err != nil {
 		apierr.Write(w, http.StatusBadRequest, err)

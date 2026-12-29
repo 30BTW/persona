@@ -2014,3 +2014,17 @@ func tellStuck(t testing.TB, s *Service, at time.Time, tasks ...string) {
 		}
 	}
 }
+
+func loadedQueue(t *testing.T, s *Service, id string) *TaskQueue {
+	t.Helper()
+	loaded, err := s.loadPlan(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return loaded.Tasks[0].Queue
+}
+
+func busyStale(d *resourceDevs) {
+	busyOverloaded(d)
+	d.samples["busy"].T = time.Now().Add(-admissionSampleFresh - time.Minute).Unix()
+}

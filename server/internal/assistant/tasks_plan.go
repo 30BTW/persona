@@ -1202,9 +1202,9 @@ func (s *Service) writePlanStartErr(w http.ResponseWriter, r *http.Request, err 
 func planErr(w http.ResponseWriter, err error) {
 	permconfirm.WritePlanErr(w, err,
 		func(w http.ResponseWriter, e error) bool {
-			var p *placementHTTPError
+			var p *placementrank.HTTPError
 			if errors.As(e, &p) {
-				writePlacementErr(w, p)
+				placementrank.WriteErr(w, p)
 				return true
 			}
 			return false

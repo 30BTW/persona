@@ -558,11 +558,31 @@ machine). Task and session IDs link the decision to the work, including starts w
 current decision for the card and receipt.
 
 A refused plan task waits in the admission queue (`server/internal/assistant/task_queue.go`). Its card shows the
-reason, and the hub retries after 90 seconds on the next sweep. The stored queue survives a hub restart. Each retry
-rechecks flexible alternatives through ordinary placement. After two consecutive memory, swap or load refusals for
-a pinned task with a healthy recommended computer, the task's supervisor receives one notice for that wait with the
-reason and recommendation. The queue keeps retrying. After 10 refusals or 30 minutes the start fails with the last
-reason. A refused `agent_start` tool call is answered immediately.
+reason, and the hub retries after 90 seconds on the next sweep; a line that passes pulls the retry forward early. The
+stored queue survives a hub restart, and every retry still runs the atomic admission gate. Each retry rechecks flexible
+alternatives through ordinary placement. After two consecutive memory, swap or load refusals for a pinned task with a
+healthy recommended computer, the task's supervisor receives one notice for that wait with the reason and
+recommendation.
+
+Capacity lines are temporary "the computer is full" conditions: load, memory (including reserve, host and total), swap,
+a known low-disk reading, slots, process counts, direction concurrency, the launcher-group pool and a held resource
+lock. A wait on one of these lines has no attempt or time cap: it keeps retrying and starts automatically once room
+frees. When the reason changes from a capacity line to another kind of line, the attempt count and wait clock start
+again from that change, as for a full launcher group. Unknown-state lines keep the ordinary bound: stale or missing
+metrics, missing cores, ambiguous memory, an unreadable disk reading, or an unreachable computer. After 10 refusals or
+30 minutes on such a line the start fails with the last reason. When an uncapped capacity wait reaches 30 minutes, the
+supervisor receives one `admission_wait` signal explaining that the task is still queued with its reason; this covers
+pinned, reroutable and automatic-placement tasks, and the signal's fingerprint is the plan plus the queue stretch
+start, so later sweeps and a hub restart do not repeat it. A refused `agent_start` tool call is answered immediately.
+
+A task with no named computer waits for automatic placement (`pending_placement`). The built-in and opt-in slow-candidate
+paths classify the same recorded candidate reasons: if a candidate passed the local hard constraints and its only
+recorded blockers are capacity lines, the wait has no 30-minute deadline and keeps its 30-second retry cadence; if no
+computer can satisfy the hard constraints (OS, capabilities, workspace, launcher present and usable) or the selection
+is unreachable/unknown, the existing 30-minute bound still fails the start. The classification is stored with the
+placement wait so a restart resumes it. If a capacity wait turns into an unknown or hard-miss reading, the placement
+clock and attempt count restart from that fallback write, exactly as the admission queue does; a later capacity-only
+reading is treated as a new capacity stretch.
 
 A start that a runtime refuses because it has no room right now waits in the same queue (#23413,
 `server/internal/assistant/runtime_busy_queue.go`). These are the Antigravity companion's `agy_pool_full` (its shared
@@ -602,8 +622,9 @@ belongs to at most one group:
   other launchers, the assistant's own conversations and Agents started directly with `agent_start` are not counted.
 - **When full**: a plan task on a group launcher waits in the admission queue with "Launcher group … already has N tasks running, at its limit
   of M", with no attempt or time limit, and starts on a later retry once a task of the group stops working. The group is checked before the
-  machine lines, so a flexible task is not moved and no other computer is recommended. If another line refuses it later, that line's 10
-  attempts and 30 minutes count from then. `agent_start` on a group launcher is refused at once with the same reason.
+  machine lines, so a flexible task is not moved and no other computer is recommended. If another line refuses it later,
+  its bounds count from then: a capacity line waits without a cap, while an unknown-state line keeps the 10 attempts and
+  30 minutes. `agent_start` on a group launcher is refused at once with the same reason.
 - **Change it** like the other lines: `persona_settings` reads and sets `assistant.admission` with the phone approval card; the next start
   uses the new groups.
 - **Usage in scheduled rounds**: when the orchestration policy is `autonomous`, the `<persona-work-queue>` block of a

@@ -403,7 +403,7 @@ func TestSideSupervisorRetriesItsFailedStart(t *testing.T) {
 	}
 	f.setSessions("server", conversations...)
 	d.setSessions("server", conversations)
-	busyOverloaded(d)
+	busyStale(d)
 	plan, task := queuedStartFor(t, s, "busy", "side1", "plan")
 	failSupervisionIf(t, plan.Tasks[0].Queue == nil || supervisorOf(task) != "side1", "expected admission to queue a task supervised by side1")
 	timeOutQueue(t, s, plan.ID)

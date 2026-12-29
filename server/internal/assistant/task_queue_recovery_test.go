@@ -77,7 +77,7 @@ func TestAdmissionQueueTimeoutSkipsIncompatibleRecommendations(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s, f, d := supervisedQueueHub(t)
 			stopSupervisionTimers(s)
-			swapSampleOS(d, "darwin", 36*gib, 30*gib, 12*gib, 16*gib)
+			busyStale(d)
 			healthyIdle(d)
 			d.machines["idle"].System.OS = "linux"
 			d.samples["idle"] = admissionSample(0.1, 16*gib, 6*gib, 1)

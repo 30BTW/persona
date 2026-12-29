@@ -22,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
+// busyStale reports metrics older than the freshness window: an unknown-state line that keeps the queue bound.
 // An admission-gate refusal parks the task: it is not failed, gets no failure receipt, and the plan carries the queue.
 func TestAdmissionQueueParksInsteadOfFailing(t *testing.T) {
 	s, f, d := admissionHub(t)
@@ -155,32 +156,72 @@ func TestAdmissionQueueRetryStartsWhenGateOpens(t *testing.T) {
 	}
 }
 
-// A task still refused after the queue bounds fails for good, with the ordinary failure receipt.
-func TestAdmissionQueueTimeoutFailsWithReceipt(t *testing.T) {
-	s, _, d := admissionHub(t)
+func TestAdmissionQueueCapacityWaitNotifiesAndStartsOnce(t *testing.T) {
+	s, f, d := supervisedQueueHub(t)
+	stopSupervisionTimers(s)
 	busyOverloaded(d)
 	p, _ := queuedStart(t, s, "busy")
-
+	old := time.Now().Add(-admissionQueueMaxWait - time.Minute)
 	if err := s.patchPlanTask(context.Background(), p.ID, 0, func(pt *PlanTask) {
 		pt.Queue.Attempt = admissionQueueMaxAttempts
-		pt.Queue.QueuedAt = time.Now().Add(-admissionQueueMaxWait - time.Minute)
-		pt.Queue.NextAt = time.Now().Add(-time.Second)
+		pt.Queue.QueuedAt, pt.Queue.NextAt = old, time.Now().Add(-time.Second)
 	}); err != nil {
 		t.Fatal(err)
 	}
 	s.sweepAdmissionQueue(context.Background())
-	waitFor(t, "the over-bounds queued task to fail", func() bool {
-		return todoNow(s, p.Tasks[0].TodoID).StartError != ""
-	})
-	loaded, err := s.loadPlan(context.Background(), p.ID)
-	if err != nil {
+	queueSettle(t, s)
+	if q := loadedQueue(t, s, p.ID); q == nil || q.Key != "assistant-tasks.admission_load" {
+		t.Fatalf("the capacity wait must stay queued: %+v", q)
+	}
+	s.sendDigest(context.Background())
+	notices := f.notices()
+	if len(notices) != 1 || !strings.Contains(notices[0], "signal="+sigAdmissionWait) {
+		t.Fatalf("one admission_wait notice expected, got %v", notices)
+	}
+	s.sweepAdmissionQueue(context.Background())
+	s.sendDigest(context.Background())
+	if len(f.notices()) != 1 {
+		t.Fatalf("the same stretch notified again: %v", f.notices())
+	}
+	busyHealthy(d)
+	s.sweepAdmissionQueue(context.Background())
+	queueSettle(t, s)
+	waitFor(t, "the recovered task to start once", func() bool { return len(taskStartMachines(f)) == 1 })
+	if starts := taskStartMachines(f); len(starts) != 1 || starts[0] != "busy" {
+		t.Fatalf("exactly one start on busy expected, got %v", starts)
+	}
+	if loaded, _ := s.loadPlan(context.Background(), p.ID); loaded.Tasks[0].Queue != nil {
+		t.Fatalf("queue marker must clear: %+v", loaded.Tasks[0].Queue)
+	}
+}
+
+// A reroutable task on a constrained machine still gets the 30m waiting notice; the episode-key hold accepts it.
+func TestAdmissionQueueFlexibleCapacityWaitNotifiesOnce(t *testing.T) {
+	s, f, d := supervisedQueueHub(t)
+	stopSupervisionTimers(s)
+	f.hello.Locale = "en"
+	busyOverloaded(d)
+	task := admissionPlanTask("busy", machineFlexible)
+	task.PlacementConstraints = &assistantwire.PlacementConstraints{CandidateMachines: []string{"busy"}}
+	planID, _ := startAdmissionRecoveryTask(t, s, *task)
+	old := time.Now().Add(-admissionQueueMaxWait - time.Minute)
+	if err := s.patchPlanTask(context.Background(), planID, 0, func(pt *PlanTask) {
+		pt.Queue.Attempt = admissionQueueMaxAttempts
+		pt.Queue.QueuedAt, pt.Queue.NextAt = old, time.Now().Add(-time.Second)
+	}); err != nil {
 		t.Fatal(err)
 	}
-	if loaded.Tasks[0].Queue != nil || loaded.Tasks[0].Error == "" {
-		t.Fatalf("after timeout the queue must clear and the error persist: %+v", loaded.Tasks[0])
+	s.sweepAdmissionQueue(context.Background())
+	queueSettle(t, s)
+	s.sendDigest(context.Background())
+	notices := f.notices()
+	if len(notices) != 1 || !strings.Contains(notices[0], "queued and will start automatically") {
+		t.Fatalf("one neutral waiting notice expected for the movable task, got %v", notices)
 	}
-	if !strings.Contains(feedKinds(s, "conv1"), "receipt") {
-		t.Fatalf("the timed-out task must get a failure receipt: %s", feedKinds(s, "conv1"))
+	s.sweepAdmissionQueue(context.Background())
+	s.sendDigest(context.Background())
+	if len(f.notices()) != 1 {
+		t.Fatalf("the same stretch must not notify again: %v", f.notices())
 	}
 }
 
@@ -188,7 +229,7 @@ func TestAdmissionQueueTimeoutCannotFailNewRun(t *testing.T) {
 	ctx := t.Context()
 	database := todoTestDB(t)
 	s, _, devices := admissionHubOn(t, database)
-	busyOverloaded(devices)
+	busyStale(devices)
 	plan, todo := queuedStart(t, s, "busy")
 	if err := s.failTodo(ctx, todo.ID, "Launch failed", plan.Tasks[0].run); err != nil {
 		t.Fatal(err)
@@ -213,7 +254,7 @@ func TestAdmissionQueueTimeoutCannotFailNewRun(t *testing.T) {
 // first timeout reached the supervisor before the retry.
 func queuedRetryTimedOut(t *testing.T, s *Service, f *fakeHub, d *resourceDevs) (*TaskPlan, Todo) {
 	t.Helper()
-	busyOverloaded(d)
+	busyStale(d)
 	p, todo := queuedStart(t, s, "busy")
 	if p.Tasks[0].Queue == nil {
 		t.Fatal("precondition: the task is queued")
@@ -477,7 +518,7 @@ func TestAdmissionQueueTimesOutAfterLookbackDowntime(t *testing.T) {
 	}
 	t.Cleanup(database.Close)
 	s, f, d := admissionHubOn(t, database)
-	busyOverloaded(d)
+	busyStale(d)
 	p, _ := queuedStart(t, s, "busy")
 	if p.Tasks[0].Queue == nil {
 		t.Fatal("precondition: the task is queued")
@@ -498,7 +539,7 @@ func TestAdmissionQueueTimesOutAfterLookbackDowntime(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	busyHealthy(d)
+	// The metrics stay stale through the downtime, so the unknown-state wait reaches its bound.
 	s.sweepAdmissionQueue(context.Background())
 	waitFor(t, "the persisted queue to time out after downtime", func() bool {
 		return todoNow(s, p.Tasks[0].TodoID).StartError != ""
@@ -552,16 +593,6 @@ func directionFullQueued(t *testing.T, s *Service, d *resourceDevs) *TaskPlan {
 		t.Fatal("precondition: NextAt is in the future")
 	}
 	return p
-}
-
-// loadedQueue reads plan id's single task's queue record back from the service.
-func loadedQueue(t *testing.T, s *Service, id string) *TaskQueue {
-	t.Helper()
-	loaded, err := s.loadPlan(context.Background(), id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return loaded.Tasks[0].Queue
 }
 
 // admissionHubWithStore builds an admissionHub backed by st so tests that need stored model profiles or todo-run hooks
