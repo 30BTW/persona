@@ -164,6 +164,10 @@ With user consent, a host can call the `larkx_mark_read` action with `chat` and 
 
 `larkx_send` and `larkx_send_dm` also take `image` and `file`: the absolute path of a local picture (PNG, JPEG, GIF, WebP or BMP, up to 10 MB) or file (up to 30 MB) on the hub's machine. `text` is then optional; the text, the picture and the file each go as a message of their own, in that order, and `reply_to` puts all of them in the topic. The phone confirmation lists each file's name, type, size, path and SHA-256 prefix before the text. Nothing is uploaded until the user approves, and a file that changed after the card is not sent. Symbolic links, directories, devices, empty or oversized files, credential locations (`.ssh`, `.env`, private keys, the hub's `.persona` directory, this extension's data and the like) are refused. When the extension runs in the Linux sandbox (its own `/tmp` and no mount of the home directory), the hub validates the path on the host and copies only that one approved file into this extension's private data directory for the send; the confirmation card still shows the host path. No home directory or `/tmp` is mounted into the sandbox. Details are in the [extension guide](../../docs/extensions/larkx.md#pictures-and-files).
 
+## Choose where a reply goes (0.20.0)
+
+`larkx_send` accepts an optional boolean `reply_in_thread` with `reply_to`. Leaving it out keeps the native topic reply under the target message. Passing `reply_in_thread: false` sends a quoted reply in the chat's main stream instead, and `image` and `file` follow the same placement. The value is strict: only JSON `true` or `false` is accepted.
+
 ## Invoke the assistant by mentioning yourself
 
 Write your configured trigger prefix (default `/agent`, set via `agent_prefix`), such as `/agent <what to do>`, or mention your own signed-in Feishu account with a real rich-text @ tag in your own message. The @ tag is removed from the request. A mention without any other text uses the same context-based request as an empty trigger-prefix message.

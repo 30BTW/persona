@@ -36,6 +36,7 @@ from larkx_persona.store import Store  # noqa: E402
 from larkx_persona.wire import RpcError  # noqa: E402
 
 ME = "u_me"
+_MISSING = object()
 
 
 class Expired(Exception):
@@ -133,12 +134,14 @@ class Backend:
             raise self.reaction_error
         return {i: list(self.owner_reacted.get(i, [])) for i in msg_ids}
 
-    def send(self, chat, text, root, mentions=(), reply_in_thread=True):
+    def send(self, chat, text, root, mentions=(), reply_in_thread=_MISSING):
         if self.send_error:
             raise self.send_error
+        given = reply_in_thread is not _MISSING
         self.sent.append((chat, text, root) if not mentions else (chat, text, root, mentions))
         self.sent_calls.append({"chat": chat, "text": text, "root": root, "mentions": list(mentions),
-                                "reply_in_thread": reply_in_thread})
+                                "reply_in_thread": reply_in_thread if given else True,
+                                "reply_in_thread_given": given})
         return self.send_result
 
     def create_chat(self, user):
@@ -1943,6 +1946,48 @@ class ConnectorTest(unittest.TestCase):
                 self.c.actions_do({"name": "larkx_send", "args": args, "request_id": target["id"]})
                 self.assertEqual(self.backend.sent[-1], (target["chat"], "Noted", expected_root))
 
+    def test_larkx_send_reply_in_thread_forwarded_and_default_keeps_omitting_it(self):
+        self.sign_in()
+        self.c.on_message(message("m1", "g1", 1, kind="group", text="Topic root"))
+        self.c.on_message(message("m2", "g1", -3, kind="group", text="Topic reply",
+                                  root="m1", parent="m1", in_topic=True))
+        args = {"chat": "g1", "text": "收到", "reply_to": "m2"}
+
+        self.c.actions_do({"name": "larkx_send", "args": args, "request_id": "r_default"})
+        call = self.backend.sent_calls[-1]
+        self.assertEqual(call["root"], "m1")
+        self.assertTrue(call["reply_in_thread"])
+        self.assertFalse(call["reply_in_thread_given"])
+
+        self.c.actions_do({"name": "larkx_send", "args": dict(args, reply_in_thread=False), "request_id": "r_quote"})
+        call = self.backend.sent_calls[-1]
+        self.assertEqual(call["root"], "m2")
+        self.assertIs(call["reply_in_thread"], False)
+        self.assertTrue(call["reply_in_thread_given"])
+        self.assertEqual(self.backend.sent[-1], ("g1", "收到", "m2"))
+
+        self.c.actions_do({"name": "larkx_send", "args": dict(args, reply_in_thread=True), "request_id": "r_thread"})
+        call = self.backend.sent_calls[-1]
+        self.assertEqual(call["root"], "m1")
+        self.assertIs(call["reply_in_thread"], True)
+        self.assertTrue(call["reply_in_thread_given"])
+
+        card = self.c.actions_describe({"name": "larkx_send", "args": dict(args, reply_in_thread=False)})
+        self.assertIn("回复：小明 的消息「Topic reply」（以引用回复发在主消息流里）", card["summary"])
+
+    def test_larkx_send_reply_in_thread_must_be_a_boolean(self):
+        self.sign_in()
+        for i, value in enumerate(("false", 0, 1, None)):
+            with self.subTest(value=value):
+                args = {"chat": "c1", "text": "好", "reply_in_thread": value}
+                with self.assertRaises(RpcError) as e:
+                    self.c.actions_describe({"name": "larkx_send", "args": args})
+                self.assertEqual(e.exception.code, "invalid_params")
+                with self.assertRaises(RpcError) as e:
+                    self.c.actions_do({"name": "larkx_send", "args": args, "request_id": "r_bad_%d" % i})
+                self.assertEqual(e.exception.code, "invalid_params")
+        self.assertEqual(self.backend.sent, [])
+
     def test_larkx_messages_includes_ids_and_topic_linkage_while_inbox_context_stays_clean(self):
         self.sign_in()
         self.backend.chats["g1"] = {"name": "项目群", "last_position": 0}
@@ -2003,6 +2048,9 @@ class ConnectorTest(unittest.TestCase):
         self.assertIn("No participant identities", tools["larkx_message_emotions"]["description"])
         actions = {a["name"]: a for a in self.c.actions_list({})["tools"]}
         self.assertIn("larkx_messages", actions["larkx_send"]["input_schema"]["properties"]["reply_to"]["description"])
+        thread_prop = actions["larkx_send"]["input_schema"]["properties"]["reply_in_thread"]
+        self.assertEqual(thread_prop["type"], "boolean")
+        self.assertIn("main chat stream", thread_prop["description"])
         instructions_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assistant", "instructions.md")
         with open(instructions_path, encoding="utf-8") as fh:
             instructions = fh.read()

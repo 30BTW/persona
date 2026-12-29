@@ -59,13 +59,15 @@ class MediaBackend(Backend):
     def __init__(self):
         super().__init__()
         self.events = []
+        self.reply_in_thread_calls = []
         self.uploads = []
         self.media_sent = []
         self.upload_error = None
         self.media_results = []
         self.created = []
 
-    def send(self, chat, text, root, mentions=()):
+    def send(self, chat, text, root, mentions=(), reply_in_thread=None):
+        self.reply_in_thread_calls.append(("text", reply_in_thread))
         self.events.append(("text", chat, text, root))
         return super().send(chat, text, root, mentions)
 
@@ -83,7 +85,8 @@ class MediaBackend(Backend):
         return {"kind": "file", "key": "file_key_%d" % len(self.uploads), "name": item["name"], "size": item["size"],
                 "mime": item["mime"]}
 
-    def send_media(self, chat, uploaded, root):
+    def send_media(self, chat, uploaded, root, reply_in_thread=None):
+        self.reply_in_thread_calls.append(("media", reply_in_thread))
         self.events.append(("media", chat, uploaded["kind"], uploaded["key"], root))
         self.media_sent.append((chat, uploaded, root))
         if self.media_results:
@@ -415,6 +418,26 @@ class ConnectorMediaTest(Files):
         self.assertEqual(self.backend.sent, [("g1", "给", "m1")])
         self.assertEqual(self.backend.media_sent[0][0], "g1")
         self.assertEqual(self.backend.media_sent[0][2], "m1")
+        # Omitting reply_in_thread leaves the backend call unchanged: the argument is not passed.
+        self.assertEqual(self.backend.reply_in_thread_calls, [("text", None), ("media", None)])
+
+    def test_reply_in_thread_false_quotes_text_and_media_in_main_stream(self):
+        self.backend.chats["g1"] = {"name": "项目群", "last_position": 0}
+        self.c.on_message(message("m1", "g1", 1, kind="group", text="截图发一下"))
+        self.c.on_message(message("m2", "g1", -3, kind="group", text="在这", root="m1", in_topic=True))
+        args = {"chat": "g1", "text": "给", "image": self.image, "reply_to": "m2", "reply_in_thread": False}
+        card = self.describe(args)
+        self.assertIn("回复：小明 的消息「在这」（以引用回复发在主消息流里）", card["summary"])
+        self.do(args)
+        self.assertEqual(self.backend.sent, [("g1", "给", "m2")])
+        self.assertEqual(self.backend.media_sent[0][2], "m2")
+        self.assertEqual(self.backend.reply_in_thread_calls, [("text", False), ("media", False)])
+
+        uploads = len(self.backend.uploads)
+        with self.assertRaises(RpcError) as e:
+            self.do(dict(args, reply_in_thread="false"), request_id="r_bad")
+        self.assertEqual(e.exception.code, "invalid_params")
+        self.assertEqual(len(self.backend.uploads), uploads)
 
     def test_mentions_still_reach_the_text_and_need_it(self):
         mentions = [{"id": "7001", "name": "小明"}]
