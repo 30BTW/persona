@@ -58,6 +58,9 @@ func TestOrcaPathRefusalsSpeakTheClientsLanguage(t *testing.T) {
 		{code: "agent_busy", data: `{"reason":"terminal_changed","occupant":"shell","folder":"app","close_token":"t4"}`,
 			key: "agent_busy_terminal_shell", args: i18n.Args{"folder": "app"}},
 		{code: "agent_busy", data: `{"reason":"terminal_changed","occupant":"elsewhere"}`, key: "agent_busy_terminal_changed"},
+		// A read-only dispatch says so (node/runtimes_calls.go, #46122); an older node's refusal keeps the plain words.
+		{code: "modes_unsupported", data: `{"delivered":"none","reason":"session_modes_unavailable","dispatch_readonly":true}`, key: "session_modes_readonly"},
+		{code: "modes_unsupported", data: `{"delivered":"none","reason":"session_modes_unavailable"}`, key: "session_modes_unavailable"},
 		{code: "not_running", data: `{"delivered":"none","reason":"directory_gone"}`, key: "not_running_directory_gone"},
 		{code: "not_running", data: `{"delivered":"none","reason":"resume_timeout","seconds":30,"detail":"$ pi --session"}`,
 			key: "not_running_resume_timeout", args: i18n.Args{"seconds": 30}, detail: "$ pi --session"},

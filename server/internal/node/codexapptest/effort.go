@@ -2,6 +2,8 @@ package codexapptest
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"reflect"
 	"slices"
 	"strings"
@@ -10,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 // RemoteSettings binds a scenario to the real node entry points and the
@@ -634,6 +637,16 @@ func CheckAgentPermissionGuards(t *testing.T, setup func(*testing.T) RemoteSetti
 			}
 			if row := h.Row(t, h.ThreadID); row.Capabilities != nil && row.Capabilities.PermissionModes != 0 {
 				t.Fatalf("unsafe capabilities: %+v", row.Capabilities)
+			}
+			// Only a session dispatched read-only is told so, whatever else keeps its mode fixed (#46122).
+			var why struct {
+				DispatchReadonly bool `json:"dispatch_readonly"`
+			}
+			if refused, ok := errors.AsType[*rpc.Error](err); ok {
+				_ = json.Unmarshal(refused.Data, &why)
+			}
+			if why.DispatchReadonly != (name == "readonly") {
+				t.Errorf("dispatch_readonly = %t: %v", why.DispatchReadonly, err)
 			}
 		})
 	}

@@ -375,6 +375,9 @@ func (s *Service) resolveRoleWorker(ctx context.Context, t Todo, d assistantwire
 	if err != nil {
 		return resolved, nil, err
 	}
+	if d.ReadonlyWork { // its message says so; a role that is only limited to plan is not told, so nothing loosens it
+		resolved = resolved.WithReadonlyMode(s.followupReadonlyMode(ctx, t))
+	}
 	if !d.ReadonlyWork && d.LegacyPermissionMode != "" && (resolved.EffectiveLegacyMode() != d.LegacyPermissionMode || !fit.SupportsPermissionMode(d.LegacyPermissionMode) || resolved.Capability == "readonly") {
 		return resolved, nil, permconfirm.ErrExecutionPermissionChanged
 	}
@@ -403,14 +406,9 @@ func (s *Service) resolveRoleWorker(ctx context.Context, t Todo, d assistantwire
 	return resolved, pick, nil
 }
 func (s *Service) startRoleWorker(ctx context.Context, t Todo, resolved assistantwire.ResolvedLaunchWire, pick *models.TierPick, confirmed *PlanTask, prompt, title string, key proto.StartIdempotencyKey) (proto.Session, error) {
-	params := map[string]any{"prompt": s.withRoleInstruction(ctx, resolved.Runtime, prompt, pick), "tab_name": localTabName(title), "cwd": resolved.Workdir}
+	params := rolepipeline.WorkerParams(resolved, pick != nil && pick.Tier.Readonly, func() dispatchcap.TaskLauncher { return s.models().StartAgentForResolved(ctx, resolved) }, key)
+	params["prompt"], params["tab_name"] = s.withRoleInstruction(ctx, resolved.Runtime, prompt, pick), localTabName(title)
 	agentnaming.SetExplicitStartTitle(params, title)
-	if key != "" {
-		params["idempotency_key"] = key
-	}
-	if resolved.Capability == "readonly" {
-		params["readonly"] = true
-	}
 	if bc := proto.MergeBoundaryConstraints(resolved.BoundaryConstraints, s.todoBoundaryConstraints(t.ID, confirmed)); bc.Active() {
 		resolved.BoundaryConstraints, params[proto.ParamBoundaryConstraints] = bc, bc
 	}

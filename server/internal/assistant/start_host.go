@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 
 	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
+	"github.com/nwverse/persona/server/internal/assistant/supervisors/supervisionstore"
 	"github.com/nwverse/persona/server/internal/assistant/toolscope"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -91,6 +92,7 @@ func (s *Service) recordCustodyResolvedLaunch(ctx context.Context, machine, sess
 	s.larkModule().AskSessionVerified(machine, []string{session})
 	raw, err := json.Marshal(r)
 	if meta.ParentSession == "" || err != nil {
+		supervisionstore.KeepReadonlyGuard(ctx, s.custodyStore(), machine, session, r, s.logf)
 		return
 	}
 	kind := cmp.Or(meta.ParentKind, db.CustodyParentConversation)

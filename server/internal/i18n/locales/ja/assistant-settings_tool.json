@@ -53,7 +53,7 @@
   "modules_saved": "内蔵モジュールの設定を {after} として保存しました。",
   "modules_saved_restart": "内蔵モジュールの設定を {after} として保存しました。残りの変更はアシスタントの再起動時に反映されます。",
   "title_readonly_mode": "読み取り専用タスクの保護",
-  "change_readonly_mode": "読み取り専用タスクの保護：{before} → {after}。既定のsandboxでは、対応するランチャーでアクセスを読み取り専用に制限します。promptでは、Claude CodeとCodexでこの保護を解除します。タスクには読み取り専用で作業するよう指示し、ランチャーの通常の権限で実行します。読み取り専用を強制できないランチャーでの起動は引き続き拒否されます。変更はタスクの開始時と再試行時に適用されます。sandboxに戻すと既定の保護が復元されます。",
+  "change_readonly_mode": "読み取り専用タスクの保護：{before} → {after}。既定のsandboxでは、対応するランチャーでアクセスを読み取り専用に制限します。promptでは、Claude CodeとCodexでこの保護を解除します。タスクには読み取り専用で作業するよう指示し、ランチャーの通常の権限で実行します。読み取り専用を強制できないランチャーでの起動は引き続き拒否されます。変更は、タスクの開始時、再試行時、継続時と、パイプラインの各読み取り専用段階に適用されます。保護された状態で始まった作業は、アシスタントが再度割り当てるまで保護されたままです。カードから開始したタスクを引き継ぐエージェントは常に保護されます。sandboxに戻すと既定の保護が復元されます。",
   "title_task_workspace_preference": "タスクのワークスペース設定",
   "change_task_workspace_preference": "タスクのワークスペース設定：{before} → {after}",
   "title_agent_reply_wake_default": "Agent の返信後に Persona をすぐ起こすか",

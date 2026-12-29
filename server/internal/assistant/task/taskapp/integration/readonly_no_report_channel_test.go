@@ -1,9 +1,11 @@
 package integration_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -81,9 +83,19 @@ func (h *noReportChannelHub) DeviceCall(ctx context.Context, p assistant.DeviceC
 			if host != "" {
 				resp.Session.Host = host
 			}
+			listed := resp.Session.SessionID
 			h.resumeFakeHub.mu.Lock()
+			if id, _ := req["resume_session_id"].(string); id != "" { // the session itself goes on, as on a real computer
+				h.resumeFakeHub.sessions[p.Device] = slices.DeleteFunc(h.resumeFakeHub.sessions[p.Device], func(c proto.Session) bool {
+					if c.SessionID == id {
+						resp.Session.SessionID, resp.Session.Launcher, resp.Session.Agent = id, c.Launcher, c.Agent
+						resp.Session.PermissionMode = cmp.Or(perm, c.PermissionMode)
+					}
+					return c.SessionID == id
+				})
+			}
 			for i := range h.resumeFakeHub.sessions[p.Device] {
-				if h.resumeFakeHub.sessions[p.Device][i].SessionID == resp.Session.SessionID {
+				if h.resumeFakeHub.sessions[p.Device][i].SessionID == listed {
 					h.resumeFakeHub.sessions[p.Device][i] = resp.Session
 				}
 			}
@@ -180,6 +192,12 @@ func dispatchReadonlyTask(t *testing.T, s *assistant.Service, h *noReportChannel
 	if err != nil {
 		t.Fatalf("readonly task_plan failed: %v (%s)", err, out)
 	}
+	return waitReadonlyWorker(t, s, h, title, startsBefore)
+}
+
+// waitReadonlyWorker waits until the task titled title started its Agent, after startsBefore others, and links it.
+func waitReadonlyWorker(t *testing.T, s *assistant.Service, h *noReportChannelHub, title string, startsBefore int) (todoID, sessionID string) {
+	t.Helper()
 	waitWorkspaceCond(t, "readonly worker to start and link", func() bool {
 		if h.cleanupStarts() <= startsBefore {
 			return false

@@ -664,6 +664,9 @@ func callUserMessage(l i18n.Lang, status int, code string, err error, body map[s
 			return i18n.T(l, key, i18n.Args{"machine": machine})
 		}
 	}
+	if key := readonlyModesKey(code, body); key != "" { // the phone apps drop any other text of a 409
+		return i18n.T(l, key)
+	}
 	if status < 500 {
 		return ""
 	}
@@ -1077,10 +1080,22 @@ var codexWrapperKeys = map[string]string{
 	"wrapper_hook":        "node-codex-start.wrapper_hook",
 }
 
+// readonlyModesKey words the refusal of a permission change of a session dispatched read-only (#46122); "" for any other.
+// A partial change says first what did change.
+func readonlyModesKey(code string, data map[string]any) string {
+	if code != proto.CodeModesUnsupported || data["dispatch_readonly"] != true || data["partial"] == true {
+		return ""
+	}
+	return "rpc-errors.session_modes_readonly"
+}
+
 // reasonKey is the key reasonKeys words a refusal by, its code and data reason; "" for any other. A stopped Agent's
 // terminal that holds something else names it (occupant: agent, command or shell, node/close_occupant.go, #22965).
 func reasonKey(code string, data map[string]any) string {
 	reason, _ := data["reason"].(string)
+	if key := readonlyModesKey(code, data); key != "" {
+		return key
+	}
 	if code == "agent_busy" && reason == "terminal_changed" {
 		switch occupant, _ := data["occupant"].(string); occupant {
 		case "agent":

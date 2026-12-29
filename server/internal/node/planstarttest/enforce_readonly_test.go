@@ -1335,6 +1335,11 @@ func TestExternalEnforcedReadonlyResumeAndSticky(t *testing.T) {
 		"session_id": newID, "permission_mode": proto.ModeDefault,
 	})
 	assertROCode(t, err, raw, proto.CodeModesUnsupported)
+	var refused *rpc.Error
+	if !errors.As(err, &refused) {
+		t.Fatalf("refusal = %v, want an RPC error", err)
+	}
+	assertReadonlyRefusalTold(t, refused)
 	if got := rt.callCount("session.modes"); got != 0 {
 		t.Fatalf("runtime received modes call for forbidden permission mode: %d", got)
 	}

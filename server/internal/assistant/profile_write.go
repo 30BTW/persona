@@ -189,8 +189,8 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if in.Readonly != nil {
-		if err := json.Unmarshal(in.Readonly, &in.ReadonlyMode); err != nil || !validReadonlyMode(in.ReadonlyMode) {
-			apierr.Write(w, http.StatusBadRequest, i18n.Err("assistant-profile.bad_readonly_mode"))
+		if err := settings.ReadReadonlyMode(in.Readonly, &in.ReadonlyMode); err != nil {
+			apierr.Write(w, http.StatusBadRequest, err)
 			return
 		}
 		if !s.explicitSettingsTarget(w, r) {

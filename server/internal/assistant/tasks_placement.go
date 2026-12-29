@@ -190,7 +190,7 @@ func (s *Service) fitTaskLauncher(ctx context.Context, t *PlanTask, m Device, ow
 	if err != nil {
 		return models.StartAgent{}, err
 	}
-	cp := resolved.WithReadonlyMode(readonlyModeOf(s.settings(ctx)))
+	cp := resolved.WithReadonlyMode(t.startReadonlyMode(readonlyModeOf(s.settings(ctx))))
 	t.Resolved = &cp
 	if pick != nil {
 		t.tierChoice = pick
@@ -694,9 +694,8 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 		prompt += "\n\n" + prompts.RenderTaskContinuation(prompts.TaskContinuation{TodoID: promptContinues, Readonly: t.Readonly})
 	}
 	language := answerLanguage(s.hello(ctx).Locale)
-	if t.Readonly {
-		prompt += "\n\n" + prompts.RenderReadonlyTaskConstraint(language)
-	} else if t.OwnerStep == ownerStepIrreversible {
+	prompt = prompts.WithReadonlyTaskConstraint(prompt, language, t.Readonly)
+	if !t.Readonly && t.OwnerStep == ownerStepIrreversible {
 		prompt += "\n\n" + prompts.RenderIrreversibleTaskConstraint(language)
 	}
 	if t.planFirst && !slim {
@@ -1471,7 +1470,7 @@ func (s *Service) resolvePlanTask(ctx context.Context, t *PlanTask, draftFn func
 	if t.Resolved != nil && !t.Resolved.SameExplicitChoicesForModel(resolved, t.Model) {
 		return assistantwire.ResolvedLaunchWire{}, pick, models.StartAgent{}, nil, errors.New("resolved launch drifted from explicit preflight choices")
 	}
-	cp, params := resolved.WithReadonlyMode(readonlyModeOf(s.settings(ctx))), map[string]any{}
+	cp, params := resolved.WithReadonlyMode(t.startReadonlyMode(readonlyModeOf(s.settings(ctx)))), map[string]any{}
 	t.Resolved = &cp
 	s.models().ApplyResolvedToParams(ctx, cp, params, agent)
 	return cp, pick, agent, params, nil

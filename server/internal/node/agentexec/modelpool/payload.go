@@ -17,6 +17,8 @@ type refusalData struct {
 	Retryable *bool  `json:"retryable,omitempty"`
 	Mode      string `json:"mode,omitempty"`
 	Reason    string `json:"reason,omitempty"`
+	// DispatchReadonly tells the hub that the session was dispatched read-only (apierr.reasonKey, #46122).
+	DispatchReadonly bool `json:"dispatch_readonly,omitempty"`
 }
 
 type procControlRequest struct {

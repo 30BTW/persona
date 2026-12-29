@@ -3,52 +3,45 @@ package assistant
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 
-	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/task/permconfirm"
 )
 
 const (
 	readonlyModeKey = "assistant.readonly_mode"
-	readonlySandbox = "sandbox"
-	readonlyPrompt  = "prompt"
+	readonlySandbox = settings.ReadonlyModeSandbox
+	readonlyPrompt  = settings.ReadonlyModePrompt
 )
 
-func validReadonlyMode(mode string) bool {
-	return mode == readonlySandbox || mode == readonlyPrompt
+func readonlyModeOf(v Settings) string { return settings.ReadonlyModeOf(v.ReadonlyMode) }
+
+// ownerApproved reports whether the owner started t themselves or granted its launch, on a card that named its mode.
+func (t *PlanTask) ownerApproved() bool {
+	return t.OwnerStarted || t.PermissionConfirmation != nil || t.ExecutionDecisionID != ""
 }
 
-func readonlyModeOf(v Settings) string {
-	if v.ReadonlyMode == readonlyPrompt {
-		return readonlyPrompt
-	}
-	return readonlySandbox
+// startReadonlyMode is the readonly_mode t's own start follows.
+func (t *PlanTask) startReadonlyMode(setting string) string {
+	return permconfirm.StartReadonlyMode(setting, t.roleInitial, t.ownerApproved(), t.PermissionConfirmation)
+}
+
+// followupReadonlyMode is the readonly_mode for an Agent that goes on with t. A plan that cannot be read may have been approved.
+func (s *Service) followupReadonlyMode(ctx context.Context, t Todo) string {
+	return permconfirm.FollowupReadonlyMode(readonlyModeOf(s.settings(ctx)), func() bool {
+		p, i, err := s.findPlanAssignment(ctx, t, nil)
+		return err != nil || p == nil && t.PlanID != "" || p != nil && p.Tasks[i].ownerApproved()
+	})
 }
 
 func (s *Service) setReadonlyMode(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
-	var mode string
-	if err := json.Unmarshal(raw, &mode); err != nil || !validReadonlyMode(mode) {
-		return nil, i18n.Err("assistant-profile.bad_readonly_mode")
+	change, assign, err := settings.PrepareReadonlyMode(raw, readonlyModeOf(s.settings(ctx)), func() bool { return s.store() != nil },
+		s.updatePreparedSetting, s.settingsChanged, func(v *Settings, mode string) { v.ReadonlyMode = mode })
+	if err != nil {
+		return nil, err
 	}
-	before := readonlyModeOf(s.settings(ctx))
-	if mode == before {
-		return &ownChange{summary: readonlyModeKey + " is unchanged"}, nil
+	if assign == nil {
+		return &ownChange{summary: change.Summary()}, nil
 	}
-	if s.store() == nil {
-		return nil, fmt.Errorf("no database on this manager")
-	}
-	assign := func(v *Settings) error { v.ReadonlyMode = mode; return nil }
-	return &ownChange{
-		batchProfile: &reversibleSetting{assign: assign},
-		cardText: func(l i18n.Lang) string {
-			return i18n.T(l, "assistant-settings_tool.change_readonly_mode", i18n.Args{"before": before, "after": mode})
-		},
-		apply: func(ctx context.Context) (string, error) {
-			if _, err := s.updateSettings(ctx, assign); err != nil {
-				return "", err
-			}
-			s.settingsChanged(ctx)
-			return readonlyModeKey + " is " + mode + " for new task starts and retries", nil
-		},
-	}, nil
+	return &ownChange{batchProfile: &reversibleSetting{assign: assign}, cardText: change.CardText(), apply: change.ApplyFunc()}, nil
 }

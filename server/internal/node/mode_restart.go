@@ -565,7 +565,7 @@ func (n *Node) runModeRestart(ctx context.Context, id, mode string) error {
 		return claude.NewRestartGoneError(why, code) // the claude it was picked for is gone: a later one is never restarted by it (#10296)
 	}
 	if guest, _, _, _, _ := n.guestSessionInfo(id, ""); guest || n.isDispatchReadonly(id) {
-		return errGuestAgent
+		return modelpool.RestartRefusal(guest, errGuestAgent)
 	}
 	if why := n.switchBusy(ctx, id); why != "" || n.terminalAwaitingInput(id) {
 		return errRestartLater

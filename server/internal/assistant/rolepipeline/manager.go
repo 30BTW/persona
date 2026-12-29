@@ -244,12 +244,14 @@ func PlanStageDispatch(ctx context.Context, h ManagerHost, todoID string, p *ass
 			prev.Cwd, prev.Worktree = writer.Cwd, writer.Worktree
 		}
 	}
-	return planStageFrom(ctx, h, todoID, p, stageIndex, prev, active)
+	return planStageFrom(ctx, h, todoID, p, stageIndex, prev, active, false)
 }
 
 // On restart re-resolve permissions and launch settings from the original
-// checkout, never from a worker that happened to become active afterwards.
-func planStageFrom(ctx context.Context, h ManagerHost, todoID string, p *assistantwire.RolePipeline, stageIndex int, prev assistantwire.RolePipelineStageSession, active bool) (*DispatchPlan, error) {
+// checkout, never from a worker that happened to become active afterwards. claimed
+// keeps the new Agent a saved claim asked for: the owner may have changed
+// readonly_mode since, and with it whether prev could take the stage.
+func planStageFrom(ctx context.Context, h ManagerHost, todoID string, p *assistantwire.RolePipeline, stageIndex int, prev assistantwire.RolePipelineStageSession, active, claimed bool) (*DispatchPlan, error) {
 	stage := p.Stages[stageIndex]
 	var worker any
 	mode, planCap := "", ""
@@ -291,7 +293,10 @@ func planStageFrom(ctx context.Context, h ManagerHost, todoID string, p *assista
 			}
 		}
 	}
-	existing := active && compatible && !NeedsHandoff(p, prev, launch)
+	if prior, ok := h.ResolvedLaunchFor(string(prev.MachineID), string(prev.SessionID)); ok && losesReadonlyGuard(prior, resolved) {
+		compatible = false
+	}
+	existing := !claimed && active && compatible && !NeedsHandoff(p, prev, launch)
 	target := assistantwire.RolePipelineStageSession{StageIndex: stageIndex, MachineID: prev.MachineID, Cwd: cwd, Agent: launch.Runtime, Launcher: launch.Launcher, Model: launch.Model, Effort: launch.Effort, Channel: launch.Channel, ReadOnly: launch.ReadOnly, Worktree: launch.Worktree}
 	if other := resolved.ReadonlyFallback; other != nil && other.Reason == assistantwire.ReadonlyFallbackOutsideRole {
 		target.InsteadOf, target.Used = other.Preferred, other.Actual
@@ -419,7 +424,7 @@ func replayStageStart(ctx context.Context, h ManagerHost, p *assistantwire.RoleP
 		(machine != string(from.MachineID) || session != string(from.SessionID)) {
 		return ErrConflict
 	}
-	plan, err := planStageFrom(ctx, h, id, p, p.Current, from, op.Previous != "")
+	plan, err := planStageFrom(ctx, h, id, p, p.Current, from, op.Previous != "", true)
 	if err != nil {
 		return err
 	}
@@ -429,7 +434,7 @@ func replayStageStart(ctx context.Context, h ManagerHost, p *assistantwire.RoleP
 		plan.Target.Cwd, plan.Launch.Worktree = op.Target.Cwd, false
 	}
 	plan.Target.InsteadOf, plan.Target.Used = op.Target.InsteadOf, op.Target.Used // names for people, not the launch
-	if plan.Existing || plan.Previous != op.Previous || plan.Target != op.Target || string(plan.Resolved.Machine) != string(op.Target.MachineID) {
+	if plan.Previous != op.Previous || plan.Target != op.Target || string(plan.Resolved.Machine) != string(op.Target.MachineID) {
 		return ErrConflict
 	}
 	startWorkerAt(ctx, h, id, p, plan, now)

@@ -427,7 +427,7 @@ func (t *PlanTask) normalizeReadonlyPermission(mode string) {
 		t.Capability = "readonly"
 	}
 	if t.Readonly && !t.preservePermission {
-		t.Permission = taskapp.ReadonlyPermission(mode == readonlyPrompt, t.CallerPermission)
+		t.Permission = taskapp.ReadonlyPermission(t.startReadonlyMode(mode) == readonlyPrompt, t.CallerPermission)
 	}
 }
 

@@ -193,7 +193,7 @@ func TestGuardrailTimeoutResumeAndQueuedLaunch(t *testing.T) {
 	c, d, _ := quotaRoutingService(t)
 	ctx := t.Context()
 	last := proto.Session{Launcher: "claude"}
-	wire, err := c.ResolveTimeoutContinue(ctx, "server", "todo", last, nil)
+	wire, err := c.ResolveTimeoutContinue(ctx, "server", "todo", last, assistantwire.ResolvedLaunchWire{})
 	if err != nil || wire.LegacyLauncher != "claude" {
 		t.Fatalf("initial resolution: %+v, %v", wire, err)
 	}
@@ -201,10 +201,10 @@ func TestGuardrailTimeoutResumeAndQueuedLaunch(t *testing.T) {
 	if block := c.ResolvedGuardrailBlock(WithGuardrailWorkload(ctx, quotaroute.WorkloadSubagentBatch), wire); !block.GuardrailBlocked() {
 		t.Fatal("queued resolution bypassed updated guardrail")
 	}
-	if wire, err := c.ResolveTimeoutContinue(ctx, "server", "todo", last, nil); err == nil || wire.Machine != "" {
+	if wire, err := c.ResolveTimeoutContinue(ctx, "server", "todo", last, assistantwire.ResolvedLaunchWire{}); err == nil || wire.Machine != "" {
 		t.Fatalf("resume ignored refusal: %+v, %v", wire, err)
 	}
-	if wire, err := c.ResolveTimeoutContinue(ctx, "server", "todo", proto.Session{Launcher: "codex"}, nil); err != nil || wire.LegacyLauncher != "codex" {
+	if wire, err := c.ResolveTimeoutContinue(ctx, "server", "todo", proto.Session{Launcher: "codex"}, assistantwire.ResolvedLaunchWire{}); err != nil || wire.LegacyLauncher != "codex" {
 		t.Fatalf("unrelated resume: %+v, %v", wire, err)
 	}
 }

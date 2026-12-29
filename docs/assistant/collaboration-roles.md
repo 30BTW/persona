@@ -137,6 +137,17 @@ switched: they are there to differ. With no such Agent the stage does not start:
 "no_readonly_agent"`, and the reason line says that instead of asking for a decision the owner cannot see
 (`server/internal/assistant/models/readonly_elsewhere.go`).
 
+`assistant.readonly_mode` applies to read-only stages as it does to read-only tasks ([to-dos](todos.md), "Read-only planned
+tasks"): the first stage, one restored from the queue, later ones and parallel seats read it when they start (#46122). By
+default (`sandbox`) every one is enforced. With `prompt`, Claude Code and Codex start without `enforce_readonly`, and the
+stage message is what tells them not to edit or commit. Claude Code then runs in `bypassPermissions`; Codex runs in its
+read-only `plan` sandbox for a read-only role and in `default` for a writable role on a review or verify stage. Once the
+setting is back to `sandbox`, a later stage starts a new Agent instead of reusing a session that runs on instructions alone.
+The setting never loosens a stage whose role is only limited to `permission_mode: plan`: its Agent is not told that the work
+is read-only. Nor does it loosen a pipeline the owner started from its card: the card names one mode, that of the first
+stage, and no read-only stage may run in a wider one. Only the first stage of a pipeline that is read-only as a whole still
+follows the setting, and runs in the `plan` its card named. The `task_plan` receipt of a read-only pipeline names no mode: each stage settles its own.
+
 **A stage that did not start goes to the task's supervisor**, within half a minute and also after a restart
 (`server/internal/assistant/rolepipeline/auto_hand_over.go`). It is the owner's own hand-over, made by the manager: the
 message says that no Agent could take the stage, why, and that this is not a failed review. The supervisor answers with
@@ -247,7 +258,8 @@ The stage persists one strongly typed `verify_seats` entry per seat:
 When the pipeline advances to the stage it locks the commit the preceding commit-producing stage accepted
 (`last_produced_head`) on every seat, releases the previous stage's Agent, and starts one independent session per
 seat concurrently through the unified `/model-roles` resolution: each seat uses its role's real launcher, runtime,
-channel, model and effort, is forced into `capability=readonly` with `enforce_readonly=true` (wire `permission_mode=plan`
+channel, model and effort, is forced into `capability=readonly` and, unless `assistant.readonly_mode` is `prompt` (above),
+starts with `enforce_readonly=true` (wire `permission_mode=plan`
 for older-node compatibility; on Claude the node launches in `default` (ask) mode under its fail-closed default-deny
 `PreToolUse` `readonlyguard` while keeping `PermissionRequest` / hub capability rules as a second gate, and Codex keeps
 its read-only sandbox). Local read-only Codex threads on macOS and Linux receive a scoped `persona_reports` MCP

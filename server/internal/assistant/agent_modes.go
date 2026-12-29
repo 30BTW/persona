@@ -142,7 +142,7 @@ func (s *Service) validateAgentModesTarget(ctx context.Context, self string, am 
 			return "", false, fmt.Errorf("cannot verify whether %s is a read-only task: %w. Nothing changed", label, err)
 		}
 		if ro {
-			return "", false, fmt.Errorf("%s is running a read-only task: its permission_mode cannot be changed through agent_modes. Nothing changed", label)
+			return "", false, fmt.Errorf("%s is running a read-only task: its permission_mode cannot be changed through agent_modes. For write access, continue the same task with task_plan: continues, continues_why and readonly: false. Nothing changed", label)
 		}
 	}
 	if err := agentwait.ModesCapabilityRefusal(c, agentLabel(c), am.Name, a.Model, a.Effort, effPerm); err != nil {

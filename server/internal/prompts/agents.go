@@ -52,6 +52,14 @@ func RenderReadonlyTaskConstraint(language string) string {
 	return render("agents/readonly_task", struct{ Language string }{language})
 }
 
+// WithReadonlyTaskConstraint ends prompt with that limit when readonly.
+func WithReadonlyTaskConstraint(prompt, language string, readonly bool) string {
+	if !readonly {
+		return prompt
+	}
+	return prompt + "\n\n" + RenderReadonlyTaskConstraint(language)
+}
+
 // RenderIrreversibleTaskConstraint tells the Agent when the plan's approval needs to be renewed.
 func RenderIrreversibleTaskConstraint(language string) string {
 	return render("agents/irreversible_task", struct{ Language string }{language})

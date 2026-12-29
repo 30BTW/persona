@@ -440,7 +440,9 @@ the existing settings approval, main/direction scope and durable relay, and fina
 `GET/PUT /api/v1/assistant` also reads and saves `default_permission_mode` in this manager’s settings. Reads identify the answering manager with `manager`. New non-guest conversations without an explicit `permission_mode` inherit it, including new main chats, scheduled new conversations and side chats. A stopped Claude Code process resumes with the current default unless the conversation has an explicit mode; a live process keeps its current mode. An explicit session mode, including `default`, always wins over the manager default. Legacy Claude state and transcript modes without that explicit marker are inherited values, not a pin. Non-Claude launchers keep their legacy `AppMode` / in-memory / transcript precedence and do not receive the manager's resume default, even when their declared modes include it. An unset preference selects the built-in `bypassPermissions` default. Web Settings › Persona and Android's native Assistant settings expose the control; on the web, Direction notes links to the same control and Settings search finds it by either the permission or direction name.
 
 The same endpoint exposes `readonly_mode`, also available in Web Settings and `persona_settings` as
-`assistant.readonly_mode`. It applies when a read-only task starts or retries.
+`assistant.readonly_mode`. It applies when a read-only task starts, retries or is continued, and to each read-only stage of
+a pipeline. Work that began with protection keeps it until the assistant dispatches it again, and whoever goes on with a
+task the owner started from its card is always protected ([to-dos](todos.md), "Read-only planned tasks").
 
 - `sandbox` (default) enforces read-only access on supported launchers. Codex uses a read-only sandbox, Claude Code uses
   read-only hooks, and Antigravity uses a sandbox where supported.

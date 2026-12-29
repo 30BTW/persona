@@ -1931,13 +1931,15 @@ func IsTerminalLauncherSource(source, agent string) bool {
 	return source == "" || source == "zshrc" || source == "path" || source == "persona" || source == "builtin" && agent == "claude"
 }
 
-// ResolveTimeoutContinue checks the retained session even when the current launcher defaults are unavailable.
+// ResolveTimeoutContinue checks the retained session, launched as prior (zero: nothing recorded), even when the current
+// launcher defaults are unavailable.
 // A missing default permits a node-side resume. A quota refusal must survive that fallback.
-func (c *Component) ResolveTimeoutContinue(ctx context.Context, machine, todo string, last proto.Session, prev *assistantwire.LaunchDefaultsInput) (assistantwire.ResolvedLaunchWire, error) {
+func (c *Component) ResolveTimeoutContinue(ctx context.Context, machine, todo string, last proto.Session, prior assistantwire.ResolvedLaunchWire) (assistantwire.ResolvedLaunchWire, error) {
 	launcher, model := last.Launcher, sessionObservedModel(&last)
-	if prev != nil {
-		launcher = cmp.Or(launcher, prev.Launcher, prev.Runtime)
-		model = cmp.Or(model, prev.Model)
+	var defaults *assistantwire.LaunchDefaultsInput
+	if prior.Runtime != "" {
+		prev := prior.DefaultsInput()
+		defaults, launcher, model = &prev, cmp.Or(launcher, prev.Launcher, prev.Runtime), cmp.Or(model, prev.Model)
 	}
 	if launcher != "" {
 		if block := c.TaskGuardrailBlock(withEntryPoint(ctx, "timeout_continue"), machine, launcher, model); block != nil {
@@ -1947,7 +1949,7 @@ func (c *Component) ResolveTimeoutContinue(ctx context.Context, machine, todo st
 	wire, pick, err := c.ResolveLaunch(ctx, LaunchResolveReq{
 		Draft:              assistantwire.LaunchDraftInput{Machine: machine, Todo: todo, Launcher: launcher, Model: model},
 		DraftFn:            launchadapt.DraftFromTimeoutContinue,
-		SpaceDefaults:      prev,
+		SpaceDefaults:      defaults,
 		KeepLegacyDefaults: true,
 		Caller:             assistantwire.LaunchCallerInput{Ceiling: "full", Outbound: "allowed"},
 	})

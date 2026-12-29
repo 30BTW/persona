@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -24,8 +25,9 @@ import (
 
 type roleBoundaryStore struct {
 	*reviewStore
-	mu    sync.Mutex
-	plans map[string]db.TaskPlanRow
+	mu        sync.Mutex
+	plans     map[string]db.TaskPlanRow
+	planSaved func() // called once a new plan is saved, so before anything of it starts
 }
 
 func newRoleBoundaryStore(mem *platformtest.MemStore) *roleBoundaryStore {
@@ -34,8 +36,11 @@ func newRoleBoundaryStore(mem *platformtest.MemStore) *roleBoundaryStore {
 
 func (s *roleBoundaryStore) CreateTaskPlan(_ context.Context, p db.TaskPlanRow) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.plans[p.ID] = p
+	s.mu.Unlock()
+	if s.planSaved != nil {
+		s.planSaved()
+	}
 	return nil
 }
 
@@ -72,6 +77,28 @@ func (s *roleBoundaryStore) TaskPlans(_ context.Context, conv string) ([]db.Task
 		}
 	}
 	return out, nil
+}
+
+// recordedStage is whether a pipeline has sessionID as the Agent of a stage and hands nothing over right now.
+func (s *roleBoundaryStore) recordedStage(t *testing.T, sessionID string) bool {
+	t.Helper()
+	s.reviewStore.mu.Lock()
+	defer s.reviewStore.mu.Unlock()
+	for _, raw := range s.pipeRows {
+		var p assistantwire.RolePipeline
+		if err := json.Unmarshal(raw, &p); err != nil {
+			t.Fatal(err)
+		}
+		if p.Delivery == nil && slices.ContainsFunc(p.StageSessions, func(ss assistantwire.RolePipelineStageSession) bool { return string(ss.SessionID) == sessionID }) {
+			return true
+		}
+	}
+	return false
+}
+
+// TaskPlansQueued lists every plan: the queue sweep skips those that wait for nothing.
+func (s *roleBoundaryStore) TaskPlansQueued(ctx context.Context, _ time.Time) ([]db.TaskPlanRow, error) {
+	return s.TaskPlans(ctx, "")
 }
 
 func (s *roleBoundaryStore) UpdateTaskPlan(_ context.Context, id, expect, state string, tasks json.RawMessage, now time.Time) (bool, error) {
@@ -133,9 +160,27 @@ type roleBoundaryHub struct {
 	mu              sync.Mutex
 	boundaryCapable bool
 	dispatchEnabled bool
+	codexLauncher   bool // the computers list a Codex launcher too
+	startReceipts   bool // the node keeps start receipts, so a start it misses waits in the queue
+	boxOffline      bool
 	starts          []map[string]any
 	startCh         chan struct{}
+	startGate       chan struct{} // while set, a start waits until it closes
 	nextSeq         int
+}
+
+// holdStarts keeps new Agents from starting until the returned func is called.
+func (h *roleBoundaryHub) holdStarts() (release func()) {
+	gate := make(chan struct{})
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.startGate = gate
+	return func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		h.startGate = nil
+		close(gate)
+	}
 }
 
 func (h *roleBoundaryHub) Hello(ctx context.Context) (assistant.Hello, error) {
@@ -153,17 +198,21 @@ func (h *roleBoundaryHub) DeviceCall(ctx context.Context, p assistant.DeviceCall
 	switch p.Method {
 	case assistantwire.DeviceDevicesList:
 		h.mu.Lock()
-		capOn := h.boundaryCapable
+		capOn, boxOn, receipts := h.boundaryCapable, !h.boxOffline, h.startReceipts
 		h.mu.Unlock()
 		return json.Marshal(map[string]any{"devices": []assistantwire.Device{
 			{ID: "server", Name: "Server", Kind: "local", Home: "/home/server", Online: true, Reachable: true, ClaudeVersion: "2.1.0", BoundaryConstraints: capOn},
-			{ID: "box", Name: "Box", Kind: "ssh", Home: "/home/box", Online: true, Reachable: true, ClaudeVersion: "2.1.0", BoundaryConstraints: capOn},
+			{ID: "box", Name: "Box", Kind: "ssh", Home: "/home/box", Online: boxOn, Reachable: boxOn, StartIdempotency: receipts, ClaudeVersion: "2.1.0", BoundaryConstraints: capOn},
 		}})
 	case assistantwire.DeviceLaunchersList:
-		return json.Marshal(map[string]any{"launchers": []proto.Launcher{
+		launchers := []proto.Launcher{
 			{Name: "claude", Model: "claude-sonnet-4-6"},
 			{Name: "isoline-claude", Model: "claude-opus-4-6"},
-		}})
+		}
+		if h.codexLauncher {
+			launchers = append(launchers, proto.Launcher{Name: "codex", Agent: "codex"})
+		}
+		return json.Marshal(map[string]any{"launchers": launchers})
 	case "workspace.resolve":
 		return json.Marshal(proto.Workspace{ID: "/code/app", Cwd: "/code/app", Available: true})
 	case "worktree.status":
@@ -203,6 +252,12 @@ func (h *roleBoundaryHub) DeviceCall(ctx context.Context, p assistant.DeviceCall
 			launcher = "claude"
 		}
 		h.mu.Lock()
+		gate := h.startGate
+		h.mu.Unlock()
+		if gate != nil {
+			<-gate
+		}
+		h.mu.Lock()
 		h.nextSeq++
 		sid := fmt.Sprintf("rp-sess-%d", h.nextSeq)
 		h.starts = append(h.starts, params)
@@ -210,6 +265,9 @@ func (h *roleBoundaryHub) DeviceCall(ctx context.Context, p assistant.DeviceCall
 		h.mu.Unlock()
 		sess := proto.Session{
 			SessionID: sid, MachineID: p.Device, Cwd: "/code/app", Launcher: launcher, Agent: "claude", Status: proto.StatusWorking,
+		}
+		if launcher == "codex" {
+			sess.Agent = launcher
 		}
 		h.roleTestHub.mu.Lock()
 		h.roleTestHub.sessions = append(h.roleTestHub.sessions, sess)
@@ -252,6 +310,30 @@ func (h *roleBoundaryHub) waitStarts(t *testing.T, want int) {
 	}
 }
 
+// linksSession is whether a to-do of the list has sessionID among its Agents. The pipeline in the same answer can name the
+// session a moment earlier, when nobody receives its reports yet.
+func linksSession(t *testing.T, list []byte, sessionID string) bool {
+	t.Helper()
+	var body struct {
+		Todos []struct {
+			Agents []struct {
+				SessionID string `json:"session_id"`
+			} `json:"agents"`
+		} `json:"todos"`
+	}
+	if err := json.Unmarshal(list, &body); err != nil {
+		t.Fatal(err)
+	}
+	for _, todo := range body.Todos {
+		for _, agent := range todo.Agents {
+			if agent.SessionID == sessionID {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func waitLinkedSession(t *testing.T, svc *assistant.Service, hub *roleBoundaryHub, wantSession string) {
 	t.Helper()
 	bch := hub.watchBroadcasts()
@@ -263,7 +345,7 @@ func waitLinkedSession(t *testing.T, svc *assistant.Service, hub *roleBoundaryHu
 		req.Header.Set(assistantwire.RoleHeader, "full")
 		w := httptest.NewRecorder()
 		svc.ServeHTTP(w, req)
-		if w.Code == http.StatusOK && strings.Contains(w.Body.String(), `"`+wantSession+`"`) {
+		if w.Code == http.StatusOK && linksSession(t, w.Body.Bytes(), wantSession) {
 			return
 		}
 		select {

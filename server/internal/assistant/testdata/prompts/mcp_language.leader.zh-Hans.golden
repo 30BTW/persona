@@ -152,7 +152,7 @@
               },
               "readonly": {
                 "type": "boolean",
-                "description": "true when the worker only reads (no project file edits); false when it writes files"
+                "description": "true when the worker only reads (no project file edits), whatever access is named; false when it writes files"
               },
               "done_when": {
                 "type": "array",

@@ -79,3 +79,13 @@ func TestReadonlyContinuationGuidance(t *testing.T) {
 		}
 	}
 }
+
+func TestReadonlyModeSwitchNamesTheNextStep(t *testing.T) {
+	for _, lang := range []Lang{"en", "zh-Hans", "ja"} {
+		msg := T(lang, "rpc-errors.session_modes_readonly", nil)
+		// An iPhone shows it for four seconds in three lines at most, and it is read by people who never see parameters.
+		if len([]rune(msg)) > 110 || strings.Contains(msg, "readonly") || msg == T(lang, "rpc-errors.session_modes_unavailable", nil) {
+			t.Errorf("%s: %s", lang, msg)
+		}
+	}
+}
