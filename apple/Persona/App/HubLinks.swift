@@ -345,7 +345,7 @@ final class HubLink: Identifiable {
         // while none is known; not on every reconnect.
         if changed || messagingSources.isEmpty { Task { await refreshMessagingSources() } }
         let ext = f.contains("extensions")
-        if !f.isEmpty, ext != Self.remembersExtensions(group) { UserDefaults.standard.set(ext, forKey: "hubExtensionsAPI." + group) }
+        if !f.isEmpty { UserDefaults.standard.setPref(ext, for: .hubExtensionsAPI(group: group)) }
         if !f.isEmpty { SideFold.remember(f.contains(SideFold.feature), group: group) }
         if !f.isEmpty { TaskRouteCapabilities.remember(hello: f, group: group) }
         if !f.isEmpty { TodosV1.shared.heard(TodoFeatures(f), from: group) }

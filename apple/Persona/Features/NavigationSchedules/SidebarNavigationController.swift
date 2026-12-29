@@ -1447,13 +1447,13 @@ nonisolated struct SidebarPlaceAvailability: Equatable, Sendable {
     @ObservationIgnored private var tabsWrites = 0
 
     /// The device's own copy (`UserDefaults`): all there is while the hub keeps no pins, and what goes up once it does.
-    nonisolated static let ownTabsKey = "shell.tabs.pins"
+    nonisolated static let ownTabsKey = PrefKey.shellTabsPins.name
     static var ownTabs: NavigationTabs {
-        NavigationTabs((UserDefaults.standard.stringArray(forKey: ownTabsKey) ?? []).map(NavigationPageID.init(rawValue:)))
+        NavigationTabs(UserDefaults.standard.pref(.shellTabsPins).map(NavigationPageID.init(rawValue:)))
     }
 
     private func keepOwn(_ tabs: NavigationTabs) {
-        UserDefaults.standard.set(tabs.pages.map(\.rawValue), forKey: Self.ownTabsKey)
+        UserDefaults.standard.setPref(tabs.pages.map(\.rawValue), for: .shellTabsPins)
     }
 
     /// The pins this device kept, before the hub has said anything: the bar shows them from the first frame.

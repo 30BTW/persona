@@ -8,16 +8,10 @@ import Testing
 struct AppStorageRatchetTests {
     private static let here = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
 
-    /// Converting one of these: take it off the list.
+    /// Converting one of these: take it off the list. All production views now use `@StoredValue`; only `StoredValue`'s
+    /// own documentation comment remains.
     private static let remaining: Set<String> = [
-        "Persona/App/AgentSync.swift",
-        "Persona/App/PerfSignpost.swift",
         "Persona/App/StoredValue.swift", // its documentation
-        "Persona/Views/Inbox/Lark/LarkChatView.swift",
-        "Persona/Views/Mail/MailViews.swift",
-        "Persona/Views/Session/FilesPane.swift",
-        "Persona/Views/Session/SessionPanes.swift", // the terminal pane
-        "Persona/Views/Session/Terminal/TerminalExtras.swift",
     ]
 
     @Test func noNewAppStorage() throws {

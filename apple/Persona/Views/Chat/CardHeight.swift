@@ -17,7 +17,7 @@ import SwiftUI
 
     /// A UI test starts from the default with `-ui.questionCardHeight ""` (not a number: no share).
     private init() {
-        share = (UserDefaults.standard.object(forKey: Self.key) as? Double).map { min(max($0, 0), 1) }
+        share = UserDefaults.standard.pref(.interactionCardHeightShare).map { min(max($0, 0), 1) }
     }
 
     /// The container's cap: under the finger while its card is dragged, the user's share of `range`, or the default.
@@ -55,9 +55,8 @@ import SwiftUI
     /// Kept off the main actor (docs/apple/performance.md P2): once per drag or tap, never while dragging.
     private func set(_ value: Double?) {
         share = value
-        let key = Self.key
         Task.detached(priority: .utility) {
-            if let value { UserDefaults.standard.set(value, forKey: key) } else { UserDefaults.standard.removeObject(forKey: key) }
+            UserDefaults.standard.setPref(value, for: .interactionCardHeightShare)
         }
     }
 

@@ -55,8 +55,8 @@ import UIKit
                 config["confirm"] = .bool(on)
                 _ = try await api.setExtension("iphone", config: config)
             }, model: consent.model, ios: consent.ios, picked: consent.picked, pick: consent.pick,
-            chosen: { UserDefaults.standard.string(forKey: chosenKey) },
-            choose: { id in UserDefaults.standard.set(id, forKey: chosenKey) })
+            chosen: { UserDefaults.standard.pref(.iphoneSetupComputer) },
+            choose: { id in UserDefaults.standard.setPref(id, for: .iphoneSetupComputer) })
         }
 
         private static func api() throws -> APIClient {

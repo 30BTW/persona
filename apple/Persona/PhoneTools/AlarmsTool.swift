@@ -226,8 +226,8 @@ enum AlarmsTool {
         static let key = "phoneAlarms.labels"
 
         static var all: [String: String] {
-            get { UserDefaults.standard.dictionary(forKey: key) as? [String: String] ?? [:] }
-            set { UserDefaults.standard.set(newValue, forKey: key) }
+            get { UserDefaults.standard.pref(.phoneAlarmsLabels) }
+            set { UserDefaults.standard.setPref(newValue, for: .phoneAlarmsLabels) }
         }
     }
 

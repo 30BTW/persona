@@ -1695,9 +1695,9 @@ struct LarkTimeSeparator: View {
 struct LarkTranslationLine: View {
     var message: LarkMessage
     var feedID: String?
-    @AppStorage(TranslationPrefs.enabledKey) private var enabled = false
-    @AppStorage(TranslationPrefs.targetKey) private var target = TranslationPrefs.defaultTarget
-    @AppStorage(TranslationPrefs.chatsKey) private var chatsRaw = ""
+    @StoredValue(.translationEnabled) private var enabled
+    @StoredValue(.translationTarget) private var target
+    @StoredValue(.translationChats) private var chatsRaw
     private var translator: Translator { .shared }
 
     private var applies: Bool {

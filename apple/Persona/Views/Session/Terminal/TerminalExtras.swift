@@ -3,7 +3,7 @@ import SwiftUI
 // The terminal tab's operations layer: saved shortcuts, the key bar's buttons, appearance, and suggestions taken from
 // what the pane shows (never the computer's shell history).
 
-/// Settings kept on the phone (`@AppStorage`).
+/// Settings kept on the phone (`@StoredValue` / `PrefKey`).
 enum TerminalPrefs {
     static let shortcuts = "terminalShortcuts" // JSON [String]
     static let keys = "terminalKeys" // the optional key bar buttons shown, comma separated
@@ -96,15 +96,15 @@ struct ShortcutsPanel: View {
 /// Terminal Settings: shortcuts, the key bar, appearance, and what the gestures do.
 struct TerminalSettingsView: View {
     @Environment(\.dismiss) private var dismiss
-    @AppStorage(TerminalPrefs.shortcuts) private var shortcutsJSON = ""
-    @AppStorage(TerminalPrefs.keys) private var keys = TerminalPrefs.defaultKeys
-    @AppStorage(TerminalPrefs.autoHide) private var autoHide = false
-    @AppStorage(TerminalPrefs.wrap) private var wrap = true
-    @AppStorage(TerminalPrefs.fontSize) private var fontSize = TerminalPrefs.defaultFontSize
-    @AppStorage(TerminalPrefs.font) private var fontID = TerminalFont.jetbrains.rawValue
-    @AppStorage(TerminalPrefs.theme) private var themeID = TerminalTheme.defaultID
-    @AppStorage(TerminalPrefs.inputMode) private var inputMode = "direct"
-    @AppStorage(TerminalPrefs.size) private var size = "phone"
+    @StoredValue(.terminalShortcuts) private var shortcutsJSON
+    @StoredValue(.terminalKeys) private var keys
+    @StoredValue(.terminalAutoHideKeys) private var autoHide
+    @StoredValue(.terminalWrap) private var wrap
+    @StoredValue(.terminalFontSize) private var fontSize
+    @StoredValue(.terminalFont) private var fontID
+    @StoredValue(.terminalTheme) private var themeID
+    @StoredValue(.terminalInputMode) private var inputMode
+    @StoredValue(.terminalSize) private var size
     @State private var newShortcut = ""
 
     private var shortcuts: Binding<[String]> {

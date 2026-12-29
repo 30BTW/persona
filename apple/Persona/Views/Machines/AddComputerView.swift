@@ -261,8 +261,8 @@ enum AddComputerText {
         static var live: Deps {
             .init(api: { AppModel.shared.api($0) }, canConfirm: { AppModel.shared.canConfirmComputer($0) },
                   refreshed: { await AppModel.shared.refresh() },
-                  rememberOS: { id, os in UserDefaults.standard.set(os.rawValue, forKey: "addComputer.os." + id) },
-                  rememberedOS: { id in UserDefaults.standard.string(forKey: "addComputer.os." + id).flatMap(ComputerOS.init(rawValue:)) },
+                  rememberOS: { id, os in UserDefaults.standard.setPref(os, for: PrefKey<ComputerOS?>.optionalRaw("addComputer.os." + id)) },
+                  rememberedOS: { id in UserDefaults.standard.pref(PrefKey<ComputerOS?>.optionalRaw("addComputer.os." + id)) },
                   assistant: { AppModel.shared.addingAssistant(in: $0) }, machines: { AppModel.shared.machines })
         }
     }

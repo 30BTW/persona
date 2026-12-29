@@ -39,7 +39,7 @@ final class AgentSync {
     private var revReads: [SessionKey: AgentSyncPacing.RevReads] = [:]
     /// What has been pulled, by rev ("<machine>/<session>" → rev); kept across launches, beside the chats' disk cache it
     /// describes (`StateCache`). Not in UserDefaults: it changes with nearly every push, and each write to UserDefaults
-    /// draws every `@AppStorage` view in the app again; the Agents list re-laid itself out under the finger
+    /// draws every SwiftUI AppStorage view in the app again; the Agents list re-laid itself out under the finger
     /// (docs/archive/apple/live-updates.md「Forced refreshes while scrolling」).
     private var synced: [String: Int64]
     private var queue: [SessionKey] = []
@@ -61,7 +61,7 @@ final class AgentSync {
         synced = StateCache.load(Self.stateName) ?? [:]
         saved = synced
         // Where it was kept before 2026-11-01: the recent chats are pulled once more.
-        UserDefaults.standard.removeObject(forKey: "agentSync.revs")
+        UserDefaults.standard.removePref(.legacyAgentSyncRevs)
         Self.started = self
     }
 

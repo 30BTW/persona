@@ -24,8 +24,8 @@ import SwiftUI
                 guard let api = AppModel.shared.api else { throw APIError(status: 0, message: String(localized: "Not connected to the hub yet")) }
                 return try await api.setIPhoneConsent(device: device, allowed: allowed)
             }, model: ErrorReports.deviceModel, ios: ErrorReports.osVersion,
-            picked: { UserDefaults.standard.string(forKey: pickedKey) },
-            pick: { id in UserDefaults.standard.set(id, forKey: pickedKey) })
+            picked: { UserDefaults.standard.pref(.iphoneControlDevice) },
+            pick: { id in UserDefaults.standard.setPref(id, for: .iphoneControlDevice) })
         }
     }
 

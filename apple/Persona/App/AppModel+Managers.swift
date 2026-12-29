@@ -420,7 +420,7 @@ nonisolated enum AssistantPickStore {
         if let folder {
             return StateCache.load(fileName, as: [String: String].self, in: folder) ?? [:]
         }
-        return UserDefaults.standard.dictionary(forKey: key)?.compactMapValues { $0 as? String } ?? [:]
+        return UserDefaults.standard.pref(.assistantManagerPicks)
     }
 
     static func save(_ picks: [String: String], folder: URL?) {
@@ -428,9 +428,9 @@ nonisolated enum AssistantPickStore {
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             try? JSONEncoder().encode(picks).write(to: file(folder), options: .atomic)
         } else if picks.isEmpty {
-            UserDefaults.standard.removeObject(forKey: key)
+            UserDefaults.standard.removePref(.assistantManagerPicks)
         } else {
-            UserDefaults.standard.set(picks, forKey: key)
+            UserDefaults.standard.setPref(picks, for: .assistantManagerPicks)
         }
     }
 }

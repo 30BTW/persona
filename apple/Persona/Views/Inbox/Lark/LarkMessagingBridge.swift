@@ -93,7 +93,7 @@ nonisolated enum MessagingSources {
         lock.lock(); defer { lock.unlock() }
         let k = key(hub)
         if let s = byHub[k] { return s.isEmpty ? nil : s }
-        let s = UserDefaults.standard.string(forKey: "messagingSource." + k) ?? ""
+        let s = UserDefaults.standard.pref(.messagingSource(hubKey: k)) ?? ""
         byHub[k] = s
         return s.isEmpty ? nil : s
     }
@@ -105,7 +105,7 @@ nonisolated enum MessagingSources {
         let k = key(hub)
         byHub[k] = source ?? ""
         guard was != source else { return false }
-        if let source { UserDefaults.standard.set(source, forKey: "messagingSource." + k) } else { UserDefaults.standard.removeObject(forKey: "messagingSource." + k) }
+        UserDefaults.standard.setPref(source, for: .messagingSource(hubKey: k))
         return true
     }
 

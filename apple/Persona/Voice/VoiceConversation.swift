@@ -143,12 +143,13 @@ nonisolated enum VoiceTimbre {
     }
 
     static func chosen(group: String, extensionID: String, manager: String? = nil) -> String? {
-        UserDefaults.standard.string(forKey: key(group: group, extensionID: extensionID, manager: manager)).flatMap { $0.isEmpty ? nil : $0 }
+        UserDefaults.standard.pref(.voiceTimbre(key: key(group: group, extensionID: extensionID, manager: manager))).flatMap { $0.isEmpty ? nil : $0 }
     }
 
     static func choose(_ voice: String?, group: String, extensionID: String, manager: String? = nil) {
         let k = key(group: group, extensionID: extensionID, manager: manager)
-        if let voice, !voice.isEmpty { UserDefaults.standard.set(voice, forKey: k) } else { UserDefaults.standard.removeObject(forKey: k) }
+        let normalized = voice.flatMap { $0.isEmpty ? nil : $0 }
+        UserDefaults.standard.setPref(normalized, for: .voiceTimbre(key: k))
     }
 }
 
@@ -234,13 +235,13 @@ nonisolated enum VoiceSpeechGate {
     }
 
     static func isOn(group: String, extensionID: String, manager: String? = nil) -> Bool {
-        UserDefaults.standard.object(forKey: key(group: group, extensionID: extensionID, manager: manager)) as? Bool ?? true
+        UserDefaults.standard.pref(.voiceSpeaker(key: key(group: group, extensionID: extensionID, manager: manager))) ?? true
     }
 
     /// On is the default: kept as no value.
     static func set(_ on: Bool, group: String, extensionID: String, manager: String? = nil) {
         let k = key(group: group, extensionID: extensionID, manager: manager)
-        if on { UserDefaults.standard.removeObject(forKey: k) } else { UserDefaults.standard.set(false, forKey: k) }
+        UserDefaults.standard.setPref(on ? nil : false, for: .voiceSpeaker(key: k))
     }
 }
 

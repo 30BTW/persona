@@ -253,7 +253,7 @@ struct ClipboardSection: View {
     /// A result as a toast; a send remembers the computer, offered first next time (`ClipboardOffer`).
     static func report(_ outcome: ClipboardOutcome, machine name: String, ref: MachineRef, app: AppModel) {
         if outcome.isFailure { Haptics.error() } else { Haptics.success() }
-        if case .sent = outcome { UserDefaults.standard.set(ref.path, forKey: ClipboardOffer.lastMachineKey) }
+        if case .sent = outcome { UserDefaults.standard.setPref(ref.path, for: .clipboardLastMachine) }
         app.toast = Toast(outcome.message(machine: name), style: outcome.isFailure ? .error : .success)
     }
 }

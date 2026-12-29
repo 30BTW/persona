@@ -25,6 +25,17 @@ nonisolated extension PrefKey where Value == String {
     // MARK: Translation
     static let translationTarget = PrefKey("translate.target", default: "zh-Hans")
     static let translationChats = PrefKey("translate.larkChats", default: "")
+
+    // MARK: Terminal
+    static let terminalFont = PrefKey("terminalFont", default: "jetbrains")
+    static let terminalTheme = PrefKey("terminalTheme.v2", default: "ink")
+    static let terminalShortcuts = PrefKey("terminalShortcuts", default: "")
+    static let terminalKeys = PrefKey("terminalKeys", default: "esc,tab,ctrlc,shortcuts,paste,pad")
+    static let terminalInputMode = PrefKey("terminalInputMode", default: "direct")
+    static let terminalSize = PrefKey("terminalSize", default: "phone")
+
+    // MARK: Watch
+    static let watchSelectedPersona = PrefKey("persona", default: "")
 }
 
 nonisolated extension PrefKey where Value == String? {
@@ -35,6 +46,19 @@ nonisolated extension PrefKey where Value == String? {
     // MARK: Meeting Attendance
     static let meetingAttendee = PrefKey("recording.meeting.attendee")
     static let meetingAttendeeTitle = PrefKey("recording.meeting.attendeeTitle")
+
+    // MARK: App & Device
+    static let legacyAgentSyncRevs = PrefKey("agentSync.revs")
+    static let deviceID = PrefKey("deviceID")
+    static let legacyDeviceID = PrefKey("auth.deviceID")
+
+    // MARK: Machines, Settings & Messaging
+    static func messagingSource(hubKey: String) -> PrefKey<String?> { PrefKey("messagingSource.\(hubKey)") }
+    static let clipboardLastMachine = PrefKey("clipboard.lastMachine")
+    static let iphoneControlDevice = PrefKey("iphoneControl.device")
+    static let iphoneSetupComputer = PrefKey("iphoneSetup.computer")
+    static let dictationLanguageChoice = PrefKey("dictation.language")
+    static func voiceTimbre(key: String) -> PrefKey<String?> { PrefKey(key) }
 
     #if DEBUG
     // MARK: Inbox DEBUG launch arguments
@@ -79,6 +103,22 @@ nonisolated extension PrefKey where Value == Bool {
     static let meetingTranscription = PrefKey("recording.meeting.transcription", default: false)
     static let meetingTranscriptionReady = PrefKey("recording.meeting.transcriptionReady", default: false)
     static let meetingTranscriptionWiFiOnly = PrefKey("recording.meeting.transcriptionWiFiOnly", default: false)
+    static let meetingTalkPrivacySeen = PrefKey("recording.meeting.talkPrivacySeen", default: false)
+
+    // MARK: Files & Terminal
+    static let filesShowHidden = PrefKey("files.showHidden", default: false)
+    static let terminalWrap = PrefKey("terminalWrap", default: true)
+    static let terminalAutoHideKeys = PrefKey("terminalAutoHideKeys", default: false)
+    static let terminalTipsSeen = PrefKey("terminalTipsSeen", default: false)
+    static let terminalNativeVT = PrefKey("terminalNativeVT", default: false)
+
+    // MARK: App, Hub & Phone Tools
+    static let demoMode = PrefKey("demo.on", default: false)
+    static func hubExtensionsAPI(group: String) -> PrefKey<Bool> { PrefKey("hubExtensionsAPI.\(group)", default: false) }
+    static let sdkTelemetryEnabled = PrefKey("telemetry.sdk.on", default: false)
+    static let phoneHomeAsked = PrefKey("phoneHome.asked", default: false)
+    static let pushPermissionAskDismissed = PrefKey("pushAsk.dismissed", default: false)
+    static let messagePickIncludeQuestions = PrefKey("pickIncludeQuestions", default: true)
 
     #if DEBUG
     // MARK: Inbox DEBUG launch arguments
@@ -110,6 +150,32 @@ nonisolated extension PrefKey where Value == Double {
 
     // MARK: Watch Sync
     static let watchDayCommandAt = PrefKey("recording.dayCommandAt", default: 0)
+
+    // MARK: Terminal
+    static let terminalFontSize = PrefKey("terminalFontSize", default: 15.0)
+}
+
+nonisolated extension PrefKey where Value == Bool? {
+    // MARK: Voice
+    static func voiceSpeaker(key: String) -> PrefKey<Bool?> { PrefKey(key) }
+}
+
+nonisolated extension PrefKey where Value == [String] {
+    // MARK: Navigation & Watch
+    static let shellTabsPins = PrefKey("shell.tabs.pins", default: [])
+    static let watchSeenInteractionUIDs = PrefKey("seenInteractionUids", default: [])
+}
+
+nonisolated extension PrefKey where Value == [String]? {
+    // MARK: Reminders Import
+    static let remindersImportLists = PrefKey("reminders.importLists")
+}
+
+nonisolated extension PrefKey where Value == [String: String] {
+    // MARK: Assistant, Alarms & Model Fallback
+    static let assistantManagerPicks = PrefKey("assistant.manager", default: [:])
+    static let phoneAlarmsLabels = PrefKey("phoneAlarms.labels", default: [:])
+    static let modelFallbackDismissed = PrefKey("modelFallback.dismissed", default: [:])
 }
 
 nonisolated extension PrefKey where Value == Int? {
@@ -119,6 +185,18 @@ nonisolated extension PrefKey where Value == Int? {
 }
 
 nonisolated extension PrefKey where Value == Double? {
+    /// Reads only an actual `Double` stored under `ui.questionCardHeight` so `-ui.questionCardHeight ""` in UI tests
+    /// resolves to `nil` rather than `0.0`.
+    static let interactionCardHeightShare = PrefKey<Double?>(
+        "ui.questionCardHeight",
+        default: nil,
+        read: { $0.object(forKey: "ui.questionCardHeight") as? Double },
+        write: { store, value in
+            if let value { store.set(value, forKey: "ui.questionCardHeight") }
+            else { store.removeObject(forKey: "ui.questionCardHeight") }
+        }
+    )
+
     #if DEBUG
     static let debugInboxJumpWait = PrefKey("inboxJumpWait")
     #endif

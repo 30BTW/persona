@@ -391,9 +391,9 @@ final class PushRegistrar {
 
     /// This device's id at the hub: its push token and its notification settings hang off it.
     static var deviceID: String {
-        if let id = UserDefaults.standard.string(forKey: "deviceID") { return id }
+        if let id = UserDefaults.standard.pref(.deviceID) { return id }
         let id = UUID().uuidString
-        UserDefaults.standard.set(id, forKey: "deviceID")
+        UserDefaults.standard.setPref(id, for: .deviceID)
         return id
     }
 }

@@ -85,6 +85,17 @@ nonisolated extension PrefKey where Value == [String] {
     }
 }
 
+nonisolated extension PrefKey where Value == [String: String] {
+    init(_ name: String, default defaultValue: [String: String] = [:]) {
+        self.init(
+            name,
+            default: defaultValue,
+            read: { $0.dictionary(forKey: name)?.compactMapValues { $0 as? String } ?? defaultValue },
+            write: { $0.set($1, forKey: name) }
+        )
+    }
+}
+
 nonisolated extension PrefKey where Value == Data {
     init(_ name: String, default defaultValue: Data = Data()) {
         self.init(

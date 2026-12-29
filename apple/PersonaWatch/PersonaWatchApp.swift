@@ -232,7 +232,7 @@ final class WatchModel {
         }
         WatchSync.shared.onPersona = { [weak self] id in
             self?.persona = id
-            UserDefaults.standard.set(id, forKey: WatchModel.personaKey)
+            UserDefaults.standard.setPref(id, for: .watchSelectedPersona)
             Task { await self?.fetchPet() }
         }
         WatchSync.shared.onMinutes = { [weak self] m in self?.minutes = m }
@@ -293,7 +293,7 @@ final class WatchModel {
         lastUpdate = at
         guard !freshUids.isEmpty else { return }
         seenInteractionUids = WatchGroupRefresh.rememberSeen(seenInteractionUids, adding: freshUids)
-        UserDefaults.standard.set(seenInteractionUids, forKey: Self.seenUidsKey)
+        UserDefaults.standard.setPref(seenInteractionUids, for: .watchSeenInteractionUIDs)
         WKInterfaceDevice.current().play(.notification)
     }
 
@@ -301,7 +301,7 @@ final class WatchModel {
     private func forgetSeen(_ uid: String) {
         guard seenInteractionUids.contains(uid) else { return }
         seenInteractionUids.removeAll { $0 == uid }
-        UserDefaults.standard.set(seenInteractionUids, forKey: Self.seenUidsKey)
+        UserDefaults.standard.setPref(seenInteractionUids, for: .watchSeenInteractionUIDs)
     }
 
     private func applyInbox(_ items: [InboxItem]) {

@@ -317,8 +317,8 @@ enum HomeAccess {
     private static var loader: HomeLoader?
 
     private static var asked: Bool {
-        get { UserDefaults.standard.bool(forKey: askedKey) }
-        set { UserDefaults.standard.set(newValue, forKey: askedKey) }
+        get { UserDefaults.standard.pref(.phoneHomeAsked) }
+        set { UserDefaults.standard.setPref(newValue, for: .phoneHomeAsked) }
     }
 
     private static func manager() -> HomeLoader {

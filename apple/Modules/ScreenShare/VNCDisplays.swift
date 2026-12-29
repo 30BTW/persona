@@ -100,11 +100,11 @@ nonisolated enum VNCDisplays {
 /// The display the VNC page shows for a Mac, kept per Mac on this device as `VNCMode` is; nil: all of them. A chosen
 /// display that is not there now (unplugged) shows all of them and stays chosen for when it is back.
 enum VNCDisplayChoice {
-    private static func key(_ ref: MachineRef) -> String { "vnc.display." + ScreenCredentials.key(ref) }
-    static func of(_ ref: MachineRef) -> String? { UserDefaults.standard.string(forKey: key(ref)) }
-    static func set(_ id: String?, for ref: MachineRef) {
-        if let id { UserDefaults.standard.set(id, forKey: key(ref)) } else { UserDefaults.standard.removeObject(forKey: key(ref)) }
+    private static func pref(_ ref: MachineRef) -> PrefKey<String?> {
+        PrefKey("vnc.display." + ScreenCredentials.key(ref))
     }
+    static func of(_ ref: MachineRef) -> String? { UserDefaults.standard.pref(pref(ref)) }
+    static func set(_ id: String?, for ref: MachineRef) { UserDefaults.standard.setPref(id, for: pref(ref)) }
 }
 
 /// The part of the framebuffer the page shows (`visible`, in pixels: one display, or all of it) and where it is drawn in

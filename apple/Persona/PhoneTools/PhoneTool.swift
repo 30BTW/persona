@@ -131,10 +131,14 @@ enum PhoneDataSource: String, CaseIterable, Identifiable, Codable {
         status.isUsable || (status == .notDetermined && asksWhenUsed)
     }
 
+    nonisolated var enabledPref: PrefKey<Bool> {
+        PrefKey(defaultsKey, default: !Self.iPhoneOnly.contains(self))
+    }
+
     nonisolated var isEnabled: Bool {
         // The iPhone integrations act outside Persona: off until the user turns them on (#2276–#2286).
-        get { UserDefaults.standard.object(forKey: defaultsKey) as? Bool ?? !Self.iPhoneOnly.contains(self) }
-        nonmutating set { UserDefaults.standard.set(newValue, forKey: defaultsKey) }
+        get { UserDefaults.standard.pref(enabledPref) }
+        nonmutating set { UserDefaults.standard.setPref(newValue, for: enabledPref) }
     }
 }
 

@@ -31,14 +31,14 @@ struct PushPermissionAskNotice: View {
     var store: PushHealthStore = .shared
     /// Read once, written only by the ✕ (SwiftUI's AppStorage wrapper would redraw this view on every UserDefaults
     /// write; performance.md P2).
-    @State private var dismissed = UserDefaults.standard.bool(forKey: PushPermissionAsk.dismissedKey)
+    @State private var dismissed = UserDefaults.standard.pref(.pushPermissionAskDismissed)
 
     var body: some View {
         if shows {
             NoticeBanner(text: String(localized: "Turn on notifications so Persona can tell you when something needs you, even while the app is closed."),
                          tone: .neutral, symbol: Theme.Icon.notifications, lineLimit: nil,
                          dismiss: {
-                             UserDefaults.standard.set(true, forKey: PushPermissionAsk.dismissedKey)
+                             UserDefaults.standard.setPref(true, for: .pushPermissionAskDismissed)
                              withAnimation(Theme.Motion.standard) { dismissed = true }
                          }) {
                 Button {

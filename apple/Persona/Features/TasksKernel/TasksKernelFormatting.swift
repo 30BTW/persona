@@ -499,12 +499,13 @@ nonisolated enum TasksKernelFormat {
 
     /// The Tasks page's filter as this device last left it (#24893), Active when none is kept or it cannot be read.
     static let taskFilterKey = "tasks.filter"
+    static let taskFilterPref = PrefKey<CoreTaskFilter>(taskFilterKey, default: .active)
     static var rememberedTaskFilter: CoreTaskFilter {
-        UserDefaults.standard.string(forKey: taskFilterKey).flatMap(CoreTaskFilter.init(rawValue:)) ?? .active
+        UserDefaults.standard.pref(taskFilterPref)
     }
 
     static func rememberTaskFilter(_ filter: CoreTaskFilter) {
-        UserDefaults.standard.set(filter.rawValue, forKey: taskFilterKey)
+        UserDefaults.standard.setPref(filter, for: taskFilterPref)
     }
 
     /// Personal To-dos' search (#24893, the web's `matchesPersonalSearch`): `words` (`TodoSearch.words`, "" for no

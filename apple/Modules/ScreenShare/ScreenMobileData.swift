@@ -10,25 +10,27 @@ nonisolated enum ScreenMobileData: String, CaseIterable, Sendable {
 
     static let key = "screen.mobileData"
     static let askedKey = "screen.mobileData.asked"
+    private static let chosenPref = PrefKey<ScreenMobileData?>.optionalRaw(key)
+    private static let askedPref = PrefKey<Int>(askedKey, default: 0)
     /// Times the question goes unanswered before it stops being asked.
     static let asks = 2
 
     /// What the user chose; nil until they do.
     static var chosen: ScreenMobileData? {
-        UserDefaults.standard.string(forKey: key).flatMap(ScreenMobileData.init(rawValue:))
+        UserDefaults.standard.pref(chosenPref)
     }
 
     /// What the picture uses on mobile data: the choice, else Data Saver.
     static var current: ScreenMobileData { chosen ?? .saver }
 
-    static func choose(_ m: ScreenMobileData) { UserDefaults.standard.set(m.rawValue, forKey: key) }
+    static func choose(_ m: ScreenMobileData) { UserDefaults.standard.setPref(m, for: chosenPref) }
 
     /// Ask on this stream: nothing chosen yet, and asked fewer than `asks` times.
-    static var shouldAsk: Bool { chosen == nil && UserDefaults.standard.integer(forKey: askedKey) < asks }
+    static var shouldAsk: Bool { chosen == nil && UserDefaults.standard.pref(askedPref) < asks }
 
     /// The question was shown (an answer counts as one too; `choose` makes it moot).
     static func markAsked() {
-        UserDefaults.standard.set(UserDefaults.standard.integer(forKey: askedKey) + 1, forKey: askedKey)
+        UserDefaults.standard.setPref(UserDefaults.standard.pref(askedPref) + 1, for: askedPref)
     }
 
     /// The choice in plain words, with about how much data an hour of typical use takes (screenbench, #6396: 40% still,

@@ -135,7 +135,7 @@ import OSLog
     /// The made-up room meetings (`-showMeetingSample room-…`): the first-use note shows again, for the screenshots.
     func forgetPrivacyNote() {
         privacySeen = false
-        UserDefaults.standard.removeObject(forKey: MeetingTalkPrivacy.seenKey)
+        UserDefaults.standard.removePref(.meetingTalkPrivacySeen)
     }
     #endif
 
@@ -641,11 +641,10 @@ nonisolated enum MeetingTalkPrivacy {
         return now.timeIntervalSince(since) >= shownFor
     }
 
-    static var isSeen: Bool { UserDefaults.standard.bool(forKey: seenKey) }
+    static var isSeen: Bool { UserDefaults.standard.pref(.meetingTalkPrivacySeen) }
 
     static func seen() {
-        guard !isSeen else { return }
-        UserDefaults.standard.set(true, forKey: seenKey)
+        UserDefaults.standard.setPref(true, for: .meetingTalkPrivacySeen)
     }
 }
 #endif

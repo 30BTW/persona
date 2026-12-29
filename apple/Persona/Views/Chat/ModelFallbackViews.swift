@@ -283,16 +283,14 @@ struct RefusalNotice: View {
 
 /// What ✕ put away, per chat, until the card has news (the web's `persona.dismissedFallbacks`).
 enum DismissedFallbacks {
-    private static let key = "modelFallback.dismissed"
-
     static func closed(_ chat: String) -> String? {
-        (UserDefaults.standard.dictionary(forKey: key) as? [String: String])?[chat]
+        UserDefaults.standard.pref(.modelFallbackDismissed)[chat]
     }
 
     static func close(_ chat: String, _ state: String) {
-        var all = UserDefaults.standard.dictionary(forKey: key) as? [String: String] ?? [:]
+        var all = UserDefaults.standard.pref(.modelFallbackDismissed)
         all[chat] = state
-        UserDefaults.standard.set(all, forKey: key)
+        UserDefaults.standard.setPref(all, for: .modelFallbackDismissed)
     }
 }
 

@@ -334,7 +334,7 @@ struct MailDetailView: View {
     @State private var showOriginal = false
     @State private var translating = false
     @State private var translateError: String?
-    @AppStorage(TranslationPrefs.targetKey) private var target = TranslationPrefs.defaultTarget
+    @StoredValue(.translationTarget) private var target
 
     init(summary: MailSummary, accounts: [MailAccount], threadUIDs: [UInt32] = [], manager: String? = nil, embedded: Bool = false) {
         self.summary = summary

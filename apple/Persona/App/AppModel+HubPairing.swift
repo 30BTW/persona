@@ -685,7 +685,7 @@ extension AppModel {
         chats = [:]
         echoed = [:]
         assistantCurrent = DemoHub.shared.mainConversation // Persona opens on a conversation, not a blank new one
-        UserDefaults.standard.set(true, forKey: Self.demoKey)
+        UserDefaults.standard.setPref(true, for: .demoMode)
         let demo = makeLink("", .demo)
         links = [demo]
         hubGroup = ""
@@ -722,9 +722,7 @@ extension AppModel {
 
     /// Out of Demo Mode (Sign Out or pairing): what it showed goes with it.
     func leaveDemo() {
-        if UserDefaults.standard.bool(forKey: Self.demoKey) {
-            UserDefaults.standard.set(false, forKey: Self.demoKey)
-        }
+        UserDefaults.standard.setPref(false, for: .demoMode)
         for link in links { link.live.disconnect() }
         links = []
         applyPersonaPalette()

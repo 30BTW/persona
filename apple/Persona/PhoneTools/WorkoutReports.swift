@@ -255,9 +255,7 @@ final class WorkoutReports {
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try JSON.encoder.encode(next).write(to: file, options: [.atomic, .completeFileProtection])
         state = next
-        if UserDefaults.standard.bool(forKey: resetKey) {
-            UserDefaults.standard.removeObject(forKey: resetKey)
-        }
+        UserDefaults.standard.removePref(PrefKey<Bool>(resetKey, default: false))
     }
 
     func setEnabled(_ enabled: Bool, model: AppModel) async {
@@ -343,7 +341,7 @@ final class WorkoutReports {
             try save(next)
             loadError = nil
         } catch {
-            UserDefaults.standard.set(true, forKey: resetKey)
+            UserDefaults.standard.setPref(true, for: PrefKey<Bool>(resetKey, default: false))
             loadError = String(localized: "Couldn't read workout report settings. Turn the feature on again to start fresh.")
         }
     }

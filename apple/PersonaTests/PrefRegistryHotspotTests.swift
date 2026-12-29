@@ -100,4 +100,60 @@ struct PrefRegistryHotspotTests {
         #expect(!WatchDayCommandOrder.accept(sentAt: now.timeIntervalSince1970 - 10, now: now, defaults: defaults))
         #expect(WatchDayCommandOrder.accept(sentAt: now.timeIntervalSince1970 - 5, now: now, defaults: defaults))
     }
+
+    @Test func terminalFilesNavigationAndDictionaryPrefsPreserveLegacyContracts() {
+        let (defaults, suite) = makeSuite("PrefRegistryWave6E")
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        // Terminal PrefKey names and defaults stay pinned to TerminalPrefs / TerminalTheme / TerminalFont / NativeStateMigration
+        #expect(PrefKey.terminalWrap.name == TerminalPrefs.wrap)
+        #expect(PrefKey.terminalWrap.defaultValue == true)
+        #expect(PrefKey.terminalFontSize.name == TerminalPrefs.fontSize)
+        #expect(PrefKey.terminalFontSize.defaultValue == TerminalPrefs.defaultFontSize)
+        #expect(PrefKey.terminalFont.name == TerminalPrefs.font)
+        #expect(PrefKey.terminalFont.defaultValue == TerminalFont.jetbrains.rawValue)
+        #expect(PrefKey.terminalTheme.name == NativeStateMigration.terminalKey)
+        #expect(PrefKey.terminalTheme.defaultValue == TerminalTheme.defaultID)
+        #expect(PrefKey.terminalShortcuts.name == TerminalPrefs.shortcuts)
+        #expect(PrefKey.terminalKeys.name == TerminalPrefs.keys)
+        #expect(PrefKey.terminalKeys.defaultValue == TerminalPrefs.defaultKeys)
+        #expect(PrefKey.terminalAutoHideKeys.name == TerminalPrefs.autoHide)
+        #expect(PrefKey.terminalInputMode.name == TerminalPrefs.inputMode)
+        #expect(PrefKey.terminalInputMode.defaultValue == "direct")
+        #expect(PrefKey.terminalTipsSeen.name == TerminalPrefs.tipsSeen)
+        #expect(PrefKey.terminalSize.name == TerminalPrefs.size)
+        #expect(PrefKey.terminalSize.defaultValue == "phone")
+        #expect(PrefKey.terminalNativeVT.name == TerminalPrefs.nativeVT)
+
+        // Files & navigation keys
+        #expect(!defaults.pref(.filesShowHidden))
+        #expect(defaults.setPref(true, for: .filesShowHidden))
+        #expect(!defaults.setPref(true, for: .filesShowHidden))
+        #expect(defaults.pref(.shellTabsPins) == [])
+        #expect(defaults.setPref(["inbox", "tasks"], for: .shellTabsPins))
+        #expect(!defaults.setPref(["inbox", "tasks"], for: .shellTabsPins))
+        #expect(defaults.stringArray(forKey: SidebarNavigationController.ownTabsKey) == ["inbox", "tasks"])
+
+        // Dictionary PrefKey round-trip and change-guard deduplication
+        #expect(defaults.pref(.assistantManagerPicks).isEmpty)
+        #expect(defaults.setPref(["": "assistant"], for: .assistantManagerPicks))
+        #expect(!defaults.setPref(["": "assistant"], for: .assistantManagerPicks))
+        #expect(defaults.pref(.assistantManagerPicks) == ["": "assistant"])
+        #expect(defaults.removePref(.assistantManagerPicks))
+        #expect(!defaults.removePref(.assistantManagerPicks))
+
+        // Card height treats non-numeric string launch arguments as nil (not 0.0)
+        defaults.set("", forKey: PrefKey.interactionCardHeightShare.name)
+        #expect(defaults.pref(.interactionCardHeightShare) == nil)
+        #expect(defaults.setPref(0.75, for: .interactionCardHeightShare))
+        #expect(defaults.pref(.interactionCardHeightShare) == 0.75)
+        #expect(defaults.setPref(nil, for: .interactionCardHeightShare))
+        #expect(defaults.pref(.interactionCardHeightShare) == nil)
+
+        // Reminders lists distinguishes nil (all lists) from explicit empty array []
+        #expect(defaults.pref(.remindersImportLists) == nil)
+        #expect(defaults.setPref([], for: .remindersImportLists))
+        #expect(defaults.pref(.remindersImportLists) == [])
+        #expect(!defaults.setPref([], for: .remindersImportLists))
+    }
 }

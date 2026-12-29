@@ -56,20 +56,21 @@ nonisolated enum ScreenCredentials {
 /// is the Mac account's password the live screen types on its lock screen after Face ID (or the device passcode).
 nonisolated enum ScreenUnlock {
     private static let key = "screen.oneTapUnlock"
+    private static let pref = PrefKey<[String]>(key, default: [])
 
     static func isOn(_ ref: MachineRef) -> Bool {
-        (UserDefaults.standard.stringArray(forKey: key) ?? []).contains(ScreenCredentials.key(ref)) && ScreenCredentials.load(ref) != nil
+        UserDefaults.standard.pref(pref).contains(ScreenCredentials.key(ref)) && ScreenCredentials.load(ref) != nil
     }
 
     static func set(_ on: Bool, for ref: MachineRef) {
-        var macs = Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
+        var macs = Set(UserDefaults.standard.pref(pref))
         if on { macs.insert(ScreenCredentials.key(ref)) } else { macs.remove(ScreenCredentials.key(ref)) }
-        UserDefaults.standard.set(macs.sorted(), forKey: key)
+        UserDefaults.standard.setPref(macs.sorted(), for: pref)
     }
 
     /// Off for every Mac (`-openScreenFresh YES`, with the sign-ins: else one kept from an earlier run comes back on
     /// with the next sign-in).
-    static func forgetAll() { UserDefaults.standard.removeObject(forKey: key) }
+    static func forgetAll() { UserDefaults.standard.removePref(pref) }
 
     /// The owner of this device, by Face ID, Touch ID or the passcode.
     static func authenticate(_ name: String) async -> Bool {

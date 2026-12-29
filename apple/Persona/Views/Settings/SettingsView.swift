@@ -1142,7 +1142,7 @@ private struct RemindersImportSection: View {
         var now = picked ?? Set(lists.map(\.id))
         if on { now.insert(id) } else { now.remove(id) }
         picked = now
-        UserDefaults.standard.set(Array(now).sorted(), forKey: RemindersImport.listsKey)
+        UserDefaults.standard.setPref(Array(now).sorted(), for: .remindersImportLists)
         RemindersImporter.shared.sync(model, force: true)
     }
 }

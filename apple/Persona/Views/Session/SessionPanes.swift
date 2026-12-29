@@ -54,18 +54,18 @@ struct TerminalPanel: View {
     @State private var mods = TerminalModifiers()
     /// Everything going to the terminal, in the order it was pressed.
     @State private var stream = KeyStream()
-    @AppStorage(TerminalPrefs.wrap) private var wrap = true
-    @AppStorage(TerminalPrefs.fontSize) private var fontSize = TerminalPrefs.defaultFontSize
-    @AppStorage(TerminalPrefs.font) private var fontID = TerminalFont.jetbrains.rawValue
-    @AppStorage(TerminalPrefs.theme) private var themeID = TerminalTheme.defaultID
-    @AppStorage(TerminalPrefs.shortcuts) private var shortcutsJSON = ""
-    @AppStorage(TerminalPrefs.keys) private var visibleKeys = TerminalPrefs.defaultKeys
-    @AppStorage(TerminalPrefs.autoHide) private var autoHideKeys = false
-    @AppStorage(TerminalPrefs.inputMode) private var inputMode = "direct"
-    @AppStorage(TerminalPrefs.tipsSeen) private var tipsSeen = false
-    @AppStorage(TerminalPrefs.size) private var sizeMode = "phone"
+    @StoredValue(.terminalWrap) private var wrap
+    @StoredValue(.terminalFontSize) private var fontSize
+    @StoredValue(.terminalFont) private var fontID
+    @StoredValue(.terminalTheme) private var themeID
+    @StoredValue(.terminalShortcuts) private var shortcutsJSON
+    @StoredValue(.terminalKeys) private var visibleKeys
+    @StoredValue(.terminalAutoHideKeys) private var autoHideKeys
+    @StoredValue(.terminalInputMode) private var inputMode
+    @StoredValue(.terminalTipsSeen) private var tipsSeen
+    @StoredValue(.terminalSize) private var sizeMode
     #if os(iOS)
-    @StoredValue(TerminalPrefs.nativeVT) private var nativeVT = false
+    @StoredValue(.terminalNativeVT) private var nativeVT
     #endif
     /// A grid change waiting to go out (the keyboard animates, a pinch goes on: the last size is what counts).
     @State private var gridTask: Task<Void, Never>?

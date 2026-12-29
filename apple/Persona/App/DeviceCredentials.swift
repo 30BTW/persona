@@ -106,7 +106,7 @@ extension AppModel {
 
     /// Nothing kept about this device's credentials outside the registry any more (the registry goes with `unpair`).
     func forgetDeviceCredentials() {
-        UserDefaults.standard.removeObject(forKey: HubStore.legacyDeviceIDKey)
+        UserDefaults.standard.removePref(.legacyDeviceID)
     }
 }
 

@@ -95,11 +95,7 @@ struct DictationLanguageSection: View {
 
     private func pick(_ locale: String) {
         choice = locale
-        if locale.isEmpty {
-            UserDefaults.standard.removeObject(forKey: DictationLanguage.choiceKey)
-        } else {
-            UserDefaults.standard.set(locale, forKey: DictationLanguage.choiceKey)
-        }
+        UserDefaults.standard.setPref(locale.isEmpty ? nil : locale, for: .dictationLanguageChoice)
     }
 
     /// Asked off the main actor: the recognizer's list is the system's.

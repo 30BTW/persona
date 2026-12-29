@@ -5,13 +5,13 @@ import SwiftUI
 /// Which picture channel a Mac's live screen uses (#3954), kept per Mac on this device: the hardware **video** channel
 /// (smoother, far less bandwidth) or **VNC/RFB** (always available). `of` is nil until the user picks one, so the page
 /// can default to video when the computer offers the channel and Screen Recording is granted, else VNC.
-enum ScreenPicture: String, CaseIterable {
+enum ScreenPicture: String, CaseIterable, Sendable {
     case video, vnc
-    private static func key(_ ref: MachineRef) -> String { "screen.picture." + ScreenCredentials.key(ref) }
-    static func of(_ ref: MachineRef) -> ScreenPicture? {
-        UserDefaults.standard.string(forKey: key(ref)).flatMap(ScreenPicture.init(rawValue:))
+    private static func pref(_ ref: MachineRef) -> PrefKey<ScreenPicture?> {
+        .optionalRaw("screen.picture." + ScreenCredentials.key(ref))
     }
-    static func set(_ p: ScreenPicture, for ref: MachineRef) { UserDefaults.standard.set(p.rawValue, forKey: key(ref)) }
+    static func of(_ ref: MachineRef) -> ScreenPicture? { UserDefaults.standard.pref(pref(ref)) }
+    static func set(_ p: ScreenPicture, for ref: MachineRef) { UserDefaults.standard.setPref(p, for: pref(ref)) }
 
     var label: String {
         switch self {
@@ -24,13 +24,13 @@ enum ScreenPicture: String, CaseIterable {
 
 /// The quality bias for the video channel (#3954; the interface #6396 fills), kept per Mac: **Auto** is Moonlight-style
 /// adaptive tiering; **Sharper** pins the tier toward resolution, **Smoother** toward frame rate.
-enum ScreenQuality: String, CaseIterable {
+enum ScreenQuality: String, CaseIterable, Sendable {
     case auto, sharper, smoother
-    private static func key(_ ref: MachineRef) -> String { "screen.quality." + ScreenCredentials.key(ref) }
-    static func of(_ ref: MachineRef) -> ScreenQuality {
-        UserDefaults.standard.string(forKey: key(ref)).flatMap(ScreenQuality.init(rawValue:)) ?? .auto
+    private static func pref(_ ref: MachineRef) -> PrefKey<ScreenQuality> {
+        PrefKey("screen.quality." + ScreenCredentials.key(ref), default: .auto)
     }
-    static func set(_ q: ScreenQuality, for ref: MachineRef) { UserDefaults.standard.set(q.rawValue, forKey: key(ref)) }
+    static func of(_ ref: MachineRef) -> ScreenQuality { UserDefaults.standard.pref(pref(ref)) }
+    static func set(_ q: ScreenQuality, for ref: MachineRef) { UserDefaults.standard.setPref(q, for: pref(ref)) }
 
     var label: String {
         switch self {
@@ -49,9 +49,11 @@ nonisolated enum ScreenTiers {
 
 /// Whether the connection-stats overlay is shown for a Mac (#3954), kept per Mac. Off by default.
 enum ScreenStatsPref {
-    private static func key(_ ref: MachineRef) -> String { "screen.stats." + ScreenCredentials.key(ref) }
-    static func of(_ ref: MachineRef) -> Bool { UserDefaults.standard.bool(forKey: key(ref)) }
-    static func set(_ on: Bool, for ref: MachineRef) { UserDefaults.standard.set(on, forKey: key(ref)) }
+    private static func pref(_ ref: MachineRef) -> PrefKey<Bool> {
+        PrefKey("screen.stats." + ScreenCredentials.key(ref), default: false)
+    }
+    static func of(_ ref: MachineRef) -> Bool { UserDefaults.standard.pref(pref(ref)) }
+    static func set(_ on: Bool, for ref: MachineRef) { UserDefaults.standard.setPref(on, for: pref(ref)) }
 }
 
 // MARK: - Stats snapshot
