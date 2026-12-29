@@ -267,7 +267,7 @@ func RunDevelopment(ctx context.Context, dir string, build update.Build, log io.
 	}
 	launcher := launcherIdentity(build)
 	if standalone {
-		env = append(env, chainLauncherEnv+"="+launcher)
+		env = append(env, chainLauncherEnv+"="+launcher, launcherWaitEnv+"="+controlledStartupWait.String())
 	}
 	s, _ = reconcileDevelopmentState(found, s, launcher)
 	var recovering bool

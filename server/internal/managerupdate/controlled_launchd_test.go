@@ -63,6 +63,7 @@ func TestLaunchdManagerCutoverRollbackVerdict(t *testing.T) {
 					t.Fatal(err)
 				}
 				t.Setenv(managerDrill, "guardian")
+				t.Setenv(launcherWaitEnv, "") // launchd starts the installed service without the package environment.
 				t.Setenv("GORACE", "atexit_sleep_ms=0")
 			}
 			prepare(t, p)

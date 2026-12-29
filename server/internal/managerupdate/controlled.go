@@ -25,11 +25,16 @@ import (
 // hubedge.ControlledActivateWait.
 const controlledStartupWait = 10 * time.Minute
 
-// controlledCutoverLimit is the candidate's own deadline for the backup and migration. The launcher that times a
-// candidate comes from an earlier release, and those released with the five-minute wait would give up on a candidate
-// that ran longer, possibly after its commit boundary. Raise this only once every launcher that can start the
-// candidate waits controlledStartupWait.
-const controlledCutoverLimit = 5*time.Minute - upgrade.CutoverStartupReserve
+// A new launcher and candidate allow 9m30s for backup and migration. An old candidate still uses 4m30s.
+// With no usable announcement, a new candidate also uses 4m30s so a five-minute launcher cannot give up
+// after the candidate has crossed its commit boundary.
+func packageCutoverLimit(announced string) time.Duration {
+	wait, err := time.ParseDuration(announced)
+	if err != nil || wait <= 0 {
+		wait = 5 * time.Minute
+	}
+	return min(wait, controlledStartupWait) - upgrade.CutoverStartupReserve
+}
 
 var errManagerBridge = errors.New("install the bridge release for the Manager and its launcher before upgrading across multiple generations")
 
@@ -149,6 +154,7 @@ func checkManagerChain(ctx context.Context, dir string, out io.Writer) error {
 // The build string identifies the supervising process. Only a range-aware
 // launcher passes it to workers. No build number implies a capability.
 const chainLauncherEnv = "PERSONA_MANAGER_CHAIN_LAUNCHER"
+const launcherWaitEnv = "PERSONA_MANAGER_LAUNCHER_WAIT"
 
 func launcherIdentity(build update.Build) string {
 	return fmt.Sprintf("%s/%d/%s", build.Version, build.Number, build.Commit)
@@ -264,7 +270,8 @@ func AdmitManagerStartup(ctx context.Context, dir string, build update.Build, ur
 	if err := checkManagerHandoff(plan); err != nil {
 		return false, err
 	}
-	if plan.ManagerChain() && privateManagerCandidate(dir, status.Intent()) {
+	private := privateManagerCandidate(dir, status.Intent())
+	if plan.ManagerChain() && private {
 		if err := requireChainLauncher(dir); err != nil {
 			return false, err
 		}
@@ -284,16 +291,21 @@ func AdmitManagerStartup(ctx context.Context, dir string, build update.Build, ur
 	}
 	target := status.Intent().ManagerPreviousTarget()
 	if target == "" {
-		if privateManagerCandidate(dir, status.Intent()) {
+		if private {
 			// Older package intents omitted the installed launcher's path. Its supervisor can safely roll back.
 			return false, state.ManagerRecoveryError()
 		}
 		target = status.Intent().ManagerProgramPath()
 	}
 	programs := []update.Swapped{{Target: target, Prev: previous[0]}}
+	// The launchd guardian installs its own executable and waits for it, so both use the same startup wait.
+	limit := controlledStartupWait - upgrade.CutoverStartupReserve
+	if private {
+		limit = packageCutoverLimit(os.Getenv(launcherWaitEnv))
+	}
 	// The cutover belongs to the candidate process, beyond the request and Hub connection that authorized the
 	// package. Its supervisor can still stop it and claim rollback before it acquires may_commit.
-	ctx, cancel := context.WithTimeout(ctx, controlledCutoverLimit)
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	if err := state.ExecuteCutover(ctx, status.AttemptID(), plan.BindManagerTarget(standaloneRegistry()), standalonePublishedPolicy, standaloneCompatibility, []backup.Target{database}, archive, programs, nil, nil, nil); err != nil {
 		return false, fmt.Errorf("standalone Manager cutover: %w", err)

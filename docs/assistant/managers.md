@@ -490,11 +490,14 @@ stopped. The formal Darwin guardian also checks the prerequisites before it
 unloads the original launchd job and waits for that same durable acknowledgement before installing the candidate.
 An older launcher that cannot acknowledge a stop needs an ordinary update first.
 
-The launcher (the supervisor or the guardian) waits up to 10 minutes for a controlled candidate to become ready, as the
-Hub does. The candidate gives its own backup and migration 4 minutes 30 seconds. The candidate's limit is shorter because the
-launcher that times it can come from an earlier release that waits only 5 minutes. A longer limit could let that launcher
-give up on a candidate that has already passed its commit boundary. Raise the limit only in a release that no 5-minute
-launcher can start.
+The standalone launcher tells each worker how long it will wait for a controlled candidate to become ready
+through `PERSONA_MANAGER_LAUNCHER_WAIT`. The candidate caps that wait at 10 minutes and reserves 30 seconds
+for startup, leaving up to 9 minutes 30 seconds for backup and migration. Older candidates still use
+4 minutes 30 seconds. A new candidate uses the same limit if the wait is missing or invalid.
+This keeps a launcher that waits only 5 minutes from giving up after the candidate crosses the commit boundary.
+
+On macOS the launchd guardian installs a copy of its own executable and waits up to 10 minutes for that copy
+to become ready. The candidate therefore allows 9 minutes 30 seconds without needing the environment variable.
 
 The candidate takes a stopped backup and runs the declared migration in one transaction with its generation
 receipt. Before `may_commit`, the local supervisor can claim rollback and restore the previous program. At or

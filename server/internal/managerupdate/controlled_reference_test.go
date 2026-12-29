@@ -34,6 +34,8 @@ import (
 const managerDrill = "PERSONA_TEST_MANAGER_CUTOVER"
 const candidateStamp = "standalone-manager-reference-candidate"
 
+var referenceProcessStart = time.Now()
+
 // The deadlines of the releases before the launcher's wait grew to ten minutes.
 const (
 	releasedLauncherWait   = 5 * time.Minute
@@ -46,18 +48,41 @@ func TestLauncherOutlastsTheCandidate(t *testing.T) {
 	if controlledStartupWait != hubedge.ControlledActivateWait {
 		t.Errorf("the launcher waits %s, the Hub %s", controlledStartupWait, hubedge.ControlledActivateWait)
 	}
+	const fullLimit = 9*time.Minute + 30*time.Second
 	for _, pair := range []struct {
-		name                string
-		launcher, candidate time.Duration
+		name                      string
+		launcher, candidate, want time.Duration
 	}{
-		{"released launcher, this candidate", releasedLauncherWait, controlledCutoverLimit},
-		{"this launcher, released candidate", controlledStartupWait, releasedCandidateLimit},
-		{"this launcher, this candidate", controlledStartupWait, controlledCutoverLimit},
+		{"old launcher, old candidate", releasedLauncherWait, releasedCandidateLimit, releasedCandidateLimit},
+		{"old launcher, new candidate", releasedLauncherWait, packageCutoverLimit(""), releasedCandidateLimit},
+		{"silent ten-minute launcher", 10 * time.Minute, packageCutoverLimit(""), releasedCandidateLimit},
+		{"new launcher, old candidate", controlledStartupWait, releasedCandidateLimit, releasedCandidateLimit},
+		{"new launcher, new candidate", controlledStartupWait, packageCutoverLimit(controlledStartupWait.String()), fullLimit},
+		{"malformed wait", releasedLauncherWait, packageCutoverLimit("oops"), releasedCandidateLimit},
+		{"zero wait", releasedLauncherWait, packageCutoverLimit("0s"), releasedCandidateLimit},
+		{"negative wait", releasedLauncherWait, packageCutoverLimit("-1m"), releasedCandidateLimit},
+		{"five-minute wait", releasedLauncherWait, packageCutoverLimit("5m"), releasedCandidateLimit},
+		{"shorter wait", 7 * time.Minute, packageCutoverLimit("7m"), 6*time.Minute + 30*time.Second},
+		{"longer wait", 12 * time.Minute, packageCutoverLimit("12m"), fullLimit},
 	} {
+		if pair.candidate != pair.want {
+			t.Errorf("%s: candidate limit %s, want %s", pair.name, pair.candidate, pair.want)
+		}
 		if spare := pair.launcher - pair.candidate; spare < upgrade.CutoverStartupReserve {
 			t.Errorf("%s: %s to spare, want at least %s", pair.name, spare, upgrade.CutoverStartupReserve)
 		}
 	}
+	rapid.Check(t, func(t *rapid.T) {
+		wait := time.Duration(rapid.Int64Range(1, int64(2*controlledStartupWait)).Draw(t, "wait"))
+		announced := wait.String()
+		if rapid.Bool().Draw(t, "malformed") {
+			announced = "?" + rapid.String().Draw(t, "suffix")
+			wait = releasedLauncherWait
+		}
+		if limit := packageCutoverLimit(announced); min(wait, controlledStartupWait)-limit < 30*time.Second {
+			t.Fatalf("announcement %q: wait %s, candidate limit %s", announced, wait, limit)
+		}
+	})
 }
 
 func referenceManagerTarget(candidate bool) devicewire.DevelopmentTarget {
@@ -129,8 +154,15 @@ func referenceManagerRegistry(scenario string) upgrade.Registry {
 	unit := db.ControlledMigration{
 		Track: db.ManagerMigrationTrack(), ID: "reference_manager_split", FromGeneration: 1,
 		Transform: func(ctx context.Context, tx db.MigrationSQL) error {
-			if at, ok := ctx.Deadline(); !ok || time.Until(at) > releasedCandidateLimit {
-				return fmt.Errorf("the candidate's deadline %v outlasts the launchers released before it", at)
+			// Real workers and the launchd candidate set their deadline between process start and this migration.
+			at, ok := ctx.Deadline()
+			drill := os.Getenv(managerDrill)
+			limit := releasedCandidateLimit
+			if drill != "" && drill != "chain" {
+				limit = controlledStartupWait - upgrade.CutoverStartupReserve
+			}
+			if !ok || time.Until(at) > limit || drill != "" && at.Before(referenceProcessStart.Add(limit)) {
+				return fmt.Errorf("candidate deadline %v, expected a %s cutover limit", at, limit)
 			}
 			_, err := tx.Exec(ctx, `CREATE TABLE reference_details (id int PRIMARY KEY REFERENCES reference_entries(id), label text NOT NULL);
 				INSERT INTO reference_details SELECT id, label FROM reference_entries;
@@ -212,6 +244,15 @@ func referenceManagerCompatibility(track db.MigrationTrack) db.CompatibilityPoli
 }
 
 func runReferenceManager(ctx context.Context, dir, scenario string, candidate bool) error {
+	if candidate && os.Getenv(launcherWaitEnv) != controlledStartupWait.String() {
+		return fmt.Errorf("candidate did not receive the launcher's %s wait", controlledStartupWait)
+	}
+	// The chain drill models an earlier launcher that passed its identity but did not announce a wait.
+	if candidate && scenario == "chain" {
+		if err := os.Unsetenv(launcherWaitEnv); err != nil {
+			return err
+		}
+	}
 	target := referenceManagerTarget(candidate)
 	build := developmentBuild(&DevelopmentImage{Target: target})
 	configureReferenceManager(scenario, candidate)
@@ -367,6 +408,7 @@ func TestReferenceStandaloneManagerSplitTableRecovery(t *testing.T) {
 		t.Skip("requires a disposable PostgreSQL cluster")
 	}
 	requireManagerDrillClients(t, base)
+	t.Setenv(launcherWaitEnv, "5m") // The launcher must replace an inherited value.
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
