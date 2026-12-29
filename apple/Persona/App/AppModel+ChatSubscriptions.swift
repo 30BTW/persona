@@ -256,6 +256,7 @@ extension AppModel {
         #endif
         chats[key] = nil
         chatUse[key] = nil
+        itemsETagCache.invalidate(key)
         if !keepingTimeline { resetTimelineIfUnused(key) }
         subscribers[key] = nil
         #if os(iOS)
@@ -892,8 +893,19 @@ extension AppModel {
                 #if DEBUG && os(iOS)
                 ProductionContinuityShadow.shared.recordAfterCursor(afterSeq, for: cached)
                 #endif
-                let response = try await api.items(key, afterSeq: afterSeq)
+                let afterScope = ItemsETagCache.Scope.after(
+                    hubURL: api.config.url, afterSeq: afterSeq, history: cached.history, clearFloorSeq: cached.clearFloorSeq
+                )
+                let heldAfterETag = cached.pageErrorKind == nil ? itemsETagCache.etag(for: key, scope: afterScope) : nil
+                let (maybeResponse, returnedAfterETag) = try await api.itemsConditional(key, afterSeq: afterSeq, etag: heldAfterETag)
                 guard !Task.isCancelled, itemsLoadGenerations[key] == generation else { return }
+                guard let response = maybeResponse else {
+                    itemsETagCache.record(returnedAfterETag ?? heldAfterETag, for: key, scope: afterScope)
+                    cached.setRetryingItems(false)
+                    if itemsAutoRetryTasks[key]?.id == retryTaskID { itemsAutoRetryTasks[key] = nil }
+                    cancelItemsAutoRetry(key, invalidateGeneration: false)
+                    return
+                }
                 if response.moreAfter != true {
                     guard cached.acceptsClearBoundary(response.span) else { return }
                     let isFallback = response.fallback == true
@@ -902,11 +914,21 @@ extension AppModel {
                     cached.applyTailBranches(response.tailBranches, authoritative: false)
                     cached.setRetryingItems(false)
                     if !isFallback {
+                        if response.items.isEmpty && cached.stableCovered == afterSeq {
+                            let updatedAfterScope = ItemsETagCache.Scope.after(
+                                hubURL: api.config.url, afterSeq: afterSeq, history: cached.history, clearFloorSeq: cached.clearFloorSeq
+                            )
+                            itemsETagCache.record(returnedAfterETag, for: key, scope: updatedAfterScope)
+                        } else {
+                            itemsETagCache.clear(key, scope: afterScope)
+                        }
                         if itemsAutoRetryTasks[key]?.id == retryTaskID { itemsAutoRetryTasks[key] = nil }
                         cancelItemsAutoRetry(key, invalidateGeneration: false)
                     } else if cached.pageErrorKind != nil {
+                        itemsETagCache.invalidate(key)
                         scheduleItemsAutoRetry(key, generation: generation, replacing: retryTaskID)
                     } else {
+                        itemsETagCache.invalidate(key)
                         cached.setAutoRetryPending(false)
                         if let entry = itemsAutoRetryTasks[key], entry.id != retryTaskID {
                             entry.task.cancel()
@@ -918,10 +940,23 @@ extension AppModel {
                 }
             }
             let foldQuery = historyFoldQuery(for: key)
-            let res = try await api.items(key, beforeSeq: nil, foldBackground: foldQuery.foldBackground,
-                                          timelineMeta: foldQuery.timelineMeta, foldClasses: foldQuery.foldClasses)
+            let canConditionallyValidate = !cached.items.isEmpty && cached.anchored && !cached.hasFallbackItems
+                && !cached.partial && !needsFreshTimelineMeta && cached.pageErrorKind == nil
+            let latestScope = ItemsETagCache.latestScope(hubURL: api.config.url, foldQuery: foldQuery, store: cached)
+            let heldLatestETag = canConditionallyValidate ? itemsETagCache.etag(for: key, scope: latestScope) : nil
+            let (maybeRes, returnedLatestETag) = try await api.itemsConditional(
+                key, beforeSeq: nil, foldBackground: foldQuery.foldBackground,
+                timelineMeta: foldQuery.timelineMeta, foldClasses: foldQuery.foldClasses, etag: heldLatestETag
+            )
             guard !Task.isCancelled, itemsLoadGenerations[key] == generation else { return }
             let store = chat(key)
+            guard let res = maybeRes else {
+                itemsETagCache.record(returnedLatestETag ?? heldLatestETag, for: key, scope: latestScope)
+                store.setRetryingItems(false)
+                if itemsAutoRetryTasks[key]?.id == retryTaskID { itemsAutoRetryTasks[key] = nil }
+                cancelItemsAutoRetry(key, invalidateGeneration: false)
+                return
+            }
             guard store.acceptsClearBoundary(res.span) else { return }
             let isFallback = res.fallback == true
             let gap: ChatStore.Gap
@@ -937,13 +972,21 @@ extension AppModel {
             store.applyBranchOverlay(items: res.items, tailBranches: res.tailBranches)
             store.setRetryingItems(false)
             if !isFallback {
+                if store.anchored && !store.items.isEmpty {
+                    let appliedScope = ItemsETagCache.latestScope(hubURL: api.config.url, foldQuery: foldQuery, store: store)
+                    itemsETagCache.record(returnedLatestETag, for: key, scope: appliedScope)
+                } else {
+                    itemsETagCache.invalidate(key)
+                }
                 if itemsAutoRetryTasks[key]?.id == retryTaskID {
                     itemsAutoRetryTasks[key] = nil
                 }
                 cancelItemsAutoRetry(key, invalidateGeneration: false)
             } else if store.pageErrorKind != nil {
+                itemsETagCache.invalidate(key)
                 scheduleItemsAutoRetry(key, generation: generation, replacing: retryTaskID)
             } else {
+                itemsETagCache.invalidate(key)
                 store.setAutoRetryPending(false)
                 if itemsLoadGenerations[key] == generation {
                     if itemsAutoRetryTasks[key]?.id != retryTaskID {
@@ -1011,7 +1054,8 @@ extension AppModel {
         } else {
             previousItems = timelinePrevious
         }
-        let page = await applyAuthoritativeLatestPage(key)
+        itemsETagCache.invalidate(key)
+        let page = await applyAuthoritativeLatestPage(key, allowConditional: false)
         let currentItems = page?.items ?? store.items
         let evidence = U7.rewindEvidence(
             previous: previousItems.isEmpty ? snapshot.u7Items() : previousItems,
@@ -1025,19 +1069,36 @@ extension AppModel {
 
     /// Applies the authoritative latest `GET /items` page to the chat store and its branch overlay.
     @discardableResult
-    func applyAuthoritativeLatestPage(_ key: SessionKey) async -> APIClient.ItemsResponse? {
+    func applyAuthoritativeLatestPage(_ key: SessionKey, allowConditional: Bool = false) async -> APIClient.ItemsResponse? {
         guard let api = api(key.group) else { return nil }
         let store = chat(key)
         do {
             let foldQuery = historyFoldQuery(for: key)
-            let page = try await api.items(key, beforeSeq: nil, foldBackground: foldQuery.foldBackground,
-                                           timelineMeta: foldQuery.timelineMeta, foldClasses: foldQuery.foldClasses)
+            let canConditionallyValidate = allowConditional && !store.items.isEmpty && store.anchored
+                && !store.hasFallbackItems && !store.partial && store.pageErrorKind == nil
+            let latestScope = ItemsETagCache.latestScope(hubURL: api.config.url, foldQuery: foldQuery, store: store)
+            let heldETag = canConditionallyValidate ? itemsETagCache.etag(for: key, scope: latestScope) : nil
+            let (maybePage, returnedETag) = try await api.itemsConditional(
+                key, beforeSeq: nil, foldBackground: foldQuery.foldBackground,
+                timelineMeta: foldQuery.timelineMeta, foldClasses: foldQuery.foldClasses, etag: heldETag
+            )
             // The conversation may have been deleted, dropped or replaced while the page was in flight.
             guard !isDeletedConversation(key), existingChat(key) === store else { return nil }
+            guard let page = maybePage else {
+                itemsETagCache.record(returnedETag ?? heldETag, for: key, scope: latestScope)
+                return nil
+            }
             guard store.acceptsClearBoundary(page.span) else { return nil }
-            let gap = applyBatch(store, kind: .latest, items: page.items, span: page.span, backlog: true, hasMore: page.hasMore, fallback: page.fallback == true)
+            let isFallback = page.fallback == true
+            let gap = applyBatch(store, kind: .latest, items: page.items, span: page.span, backlog: true, hasMore: page.hasMore, fallback: isFallback)
             store.recordTimelineEntries(page.timelineEntries)
             store.applyBranchOverlay(items: page.items, tailBranches: page.tailBranches)
+            if !isFallback && store.anchored && !store.items.isEmpty {
+                let appliedScope = ItemsETagCache.latestScope(hubURL: api.config.url, foldQuery: foldQuery, store: store)
+                itemsETagCache.record(returnedETag, for: key, scope: appliedScope)
+            } else {
+                itemsETagCache.invalidate(key)
+            }
             settle(key, gap)
             return page
         } catch {
@@ -1047,7 +1108,7 @@ extension AppModel {
 
     /// Silently refreshes authoritative `branch_group` and `tail_branches` from `GET /items` without resetting or flashing (#18238).
     func refreshBranchOverlay(_ key: SessionKey) async {
-        _ = await applyAuthoritativeLatestPage(key)
+        _ = await applyAuthoritativeLatestPage(key, allowConditional: true)
     }
 
     /// Follows up on what a batch left to do (`ChatStore.Gap`).
@@ -1091,9 +1152,19 @@ extension AppModel {
             #if DEBUG && os(iOS)
             ProductionContinuityShadow.shared.recordAfterCursor(afterSeq, for: store)
             #endif
+            let afterScope = ItemsETagCache.Scope.after(
+                hubURL: api.config.url, afterSeq: afterSeq, history: store.history, clearFloorSeq: store.clearFloorSeq
+            )
+            let heldAfterETag = (!store.hasFallbackItems && store.pageErrorKind == nil)
+                ? itemsETagCache.etag(for: key, scope: afterScope) : nil
             let response: APIClient.NewerResponse?
+            var returnedAfterETag: String?
+            var notModified = false
             do {
-                response = try await api.items(key, afterSeq: afterSeq)
+                let result = try await api.itemsConditional(key, afterSeq: afterSeq, etag: heldAfterETag)
+                response = result.response
+                returnedAfterETag = result.etag
+                notModified = result.response == nil
             } catch {
                 #if DEBUG
                 ChatTrace.shared.note(key, "fill failed after seq=\(afterSeq): \(ChatTrace.failure(error))")
@@ -1101,6 +1172,11 @@ extension AppModel {
                 response = nil
             }
             guard shouldApply?() ?? true else { return sawFallback }
+            if notModified {
+                itemsETagCache.record(returnedAfterETag ?? heldAfterETag, for: key, scope: afterScope)
+                completed = true
+                return sawFallback
+            }
             guard let r = response, store.acceptsClearBoundary(r.span) else { return sawFallback }
             let coveredBefore = store.covered
             let moreAfter = r.moreAfter == true
@@ -1109,6 +1185,14 @@ extension AppModel {
             let contiguousMore = moreAfter && r.span.from.map { $0 <= coveredBefore } == true
             let gap = applyBatch(store, kind: .after, items: r.items, span: r.span, moreAfter: moreAfter, fallback: isFallback)
             store.applyTailBranches(r.tailBranches, authoritative: false)
+            if !isFallback && !moreAfter && r.items.isEmpty && store.stableCovered == afterSeq {
+                let updatedAfterScope = ItemsETagCache.Scope.after(
+                    hubURL: api.config.url, afterSeq: afterSeq, history: store.history, clearFloorSeq: store.clearFloorSeq
+                )
+                itemsETagCache.record(returnedAfterETag, for: key, scope: updatedAfterScope)
+            } else {
+                itemsETagCache.clear(key, scope: afterScope)
+            }
             switch gap {
             case .none: completed = true; return sawFallback
             case .fill:
@@ -1163,9 +1247,13 @@ extension AppModel {
             #endif
         }
         do {
+            itemsETagCache.invalidate(key)
             let foldQuery = historyFoldQuery(for: key)
-            let page = try await api.items(key, beforeSeq: nil, foldBackground: foldQuery.foldBackground,
-                                           timelineMeta: foldQuery.timelineMeta, foldClasses: foldQuery.foldClasses)
+            let (maybePage, returnedETag) = try await api.itemsConditional(
+                key, beforeSeq: nil, foldBackground: foldQuery.foldBackground,
+                timelineMeta: foldQuery.timelineMeta, foldClasses: foldQuery.foldClasses, etag: nil
+            )
+            guard let page = maybePage else { return false }
             guard shouldApply?() ?? true else { return false }
             let targetStore = chat(key)
             guard targetStore.acceptsClearBoundary(page.span) else { return false }
@@ -1175,6 +1263,10 @@ extension AppModel {
             applied = true
             targetStore.applyBranchOverlay(items: page.items, tailBranches: page.tailBranches)
             if !isFallback {
+                if targetStore.anchored && !targetStore.items.isEmpty {
+                    let appliedScope = ItemsETagCache.latestScope(hubURL: api.config.url, foldQuery: foldQuery, store: targetStore)
+                    itemsETagCache.record(returnedETag, for: key, scope: appliedScope)
+                }
                 cancelItemsAutoRetry(key, invalidateGeneration: false)
             }
             #if os(iOS)
@@ -1364,5 +1456,112 @@ extension AppModel {
             if !Task.isCancelled { show(error) }
             return false
         }
+    }
+}
+
+/// Bounded per-session ETag cache for conditional `GET /api/v1/sessions/{mid}/{sid}/items` (`If-None-Match` / `304`).
+/// Keys include the hub URL, query parameters, and local transcript cursor/anchor so pagination, fold queries, clear
+/// boundaries, or locally advanced transcripts can never reuse a stale ETag. Current hubs do not yet emit an `ETag` on
+/// `sessionItems`; when absent, nothing is stored and reads behave identically to unconditional requests.
+struct ItemsETagCache {
+    enum Scope: Hashable {
+        case latest(
+            hubURL: URL,
+            turns: Int,
+            includeBeforeClear: Bool,
+            foldBackground: Bool,
+            timelineMeta: Bool,
+            foldClasses: String?,
+            history: String?,
+            clearFloorSeq: Int?,
+            covered: Int,
+            lastItemID: String?
+        )
+        case after(
+            hubURL: URL,
+            afterSeq: Int,
+            history: String?,
+            clearFloorSeq: Int?
+        )
+    }
+
+    private struct Entry {
+        var latest: (scope: Scope, etag: String)?
+        var after: (scope: Scope, etag: String)?
+    }
+
+    static let maxSessions = 64
+    private var entries: [SessionKey: Entry] = [:]
+    private var order: [SessionKey] = []
+
+    @MainActor static func latestScope(hubURL: URL, foldQuery: UIPlacementTimelineHistoryQuery, store: ChatStore,
+                                       turns: Int = 2, includeBeforeClear: Bool = false) -> Scope {
+        .latest(
+            hubURL: hubURL,
+            turns: turns,
+            includeBeforeClear: includeBeforeClear,
+            foldBackground: foldQuery.foldBackground,
+            timelineMeta: foldQuery.timelineMeta,
+            foldClasses: foldQuery.foldClasses,
+            history: store.history,
+            clearFloorSeq: store.clearFloorSeq,
+            covered: store.covered,
+            lastItemID: store.items.last?.id
+        )
+    }
+
+    var count: Int { entries.count }
+
+    func etag(for key: SessionKey, scope: Scope) -> String? {
+        guard let entry = entries[key] else { return nil }
+        switch scope {
+        case .latest:
+            return entry.latest?.scope == scope ? entry.latest?.etag : nil
+        case .after:
+            return entry.after?.scope == scope ? entry.after?.etag : nil
+        }
+    }
+
+    mutating func record(_ etag: String?, for key: SessionKey, scope: Scope) {
+        guard let etag, !etag.isEmpty else {
+            clear(key, scope: scope)
+            return
+        }
+        var entry = entries[key] ?? Entry()
+        switch scope {
+        case .latest: entry.latest = (scope, etag)
+        case .after: entry.after = (scope, etag)
+        }
+        entries[key] = entry
+        order.removeAll { $0 == key }
+        order.append(key)
+        while order.count > Self.maxSessions {
+            let evicted = order.removeFirst()
+            entries.removeValue(forKey: evicted)
+        }
+    }
+
+    mutating func clear(_ key: SessionKey, scope: Scope) {
+        guard var entry = entries[key] else { return }
+        switch scope {
+        case .latest: entry.latest = nil
+        case .after: entry.after = nil
+        }
+        if entry.latest == nil && entry.after == nil {
+            entries.removeValue(forKey: key)
+            order.removeAll { $0 == key }
+        } else {
+            entries[key] = entry
+        }
+    }
+
+    mutating func invalidate(_ key: SessionKey) {
+        entries.removeValue(forKey: key)
+        order.removeAll { $0 == key }
+    }
+
+    mutating func invalidateAll() {
+        entries.removeAll()
+        order.removeAll()
     }
 }

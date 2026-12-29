@@ -254,6 +254,7 @@ nonisolated struct APIClient: Sendable {
     var pairing = false
     private var sameOriginOnly: Bool { pairing || config.spkiPin != nil }
     private var redirects: HubRedirects { sameOriginOnly ? HubOriginRedirects.strict : .shared }
+    private var imageRedirects: HubRedirects { sameOriginOnly ? SameOriginAuthRedirects.strict : .standard }
 
     /// Opens a WebSocket task on the pinned TLS session when targeting the pinned hub origin, attaching strict
     /// same-origin redirect handling when pinned.
@@ -590,6 +591,10 @@ nonisolated struct APIClient: Sendable {
     /// Uses `Self.uncachedSession` when talking over the default shared session, while preserving custom test sessions.
     private var uncachedClientSession: URLSession { session === URLSession.shared ? Self.uncachedSession : session }
 
+    private nonisolated static func hasHeader(_ name: String, in headers: [String: String]) -> Bool {
+        headers.keys.contains { $0.caseInsensitiveCompare(name) == .orderedSame }
+    }
+
     private func mergedLocalHeaders(
         _ path: String,
         query: [String: String],
@@ -598,6 +603,9 @@ nonisolated struct APIClient: Sendable {
         extraHeaders: [String: String] = [:]
     ) -> [String: String] {
         var headers = clientMetadata.headers
+        if !Self.hasHeader("Accept-Encoding", in: extraHeaders) {
+            headers["Accept-Encoding"] = "gzip"
+        }
         if let opID { headers[OpRetry.header] = opID.uuidString.lowercased() }
         if includeRouting {
             for (name, value) in routing(path, query) { headers[name] = value }
@@ -628,6 +636,11 @@ nonisolated struct APIClient: Sendable {
         }
         if includeAcceptLanguage {
             req.setValue(LanguageStore.shared.launched, forHTTPHeaderField: "Accept-Language")
+        }
+        // Explicitly negotiate gzip on JSON/API traffic while preserving caller overrides such as
+        // `Accept-Encoding: identity` for byte-range resumable downloads.
+        if !Self.hasHeader("Accept-Encoding", in: extraHeaders) {
+            req.setValue("gzip", forHTTPHeaderField: "Accept-Encoding")
         }
         // The caller's own id when it names one (a page that shows it, to match the hub's log), else a new one.
         let requestID = extraHeaders["X-Client-Request-Id"] ?? String(UUID().uuidString.prefix(8)).lowercased()
@@ -872,10 +885,11 @@ nonisolated struct APIClient: Sendable {
 
     /// `conditionalGet` returning several response headers, including a 304's. The fake transport has no headers.
     func conditionalGet(_ path: String, query: [String: String], etag: String?,
-                        headers: [String], timeout: TimeInterval = 30) async throws -> (data: Data?, etag: String?, headers: [String: String]) {
+                        headers: [String], timeout: TimeInterval = 30,
+                        extraHeaders: [String: String] = [:]) async throws -> (data: Data?, etag: String?, headers: [String: String]) {
         if requestRoute != nil {
             let routed = try await preparedForRequest()
-            return try await routed.conditionalGet(path, query: query, etag: etag, headers: headers, timeout: timeout)
+            return try await routed.conditionalGet(path, query: query, etag: etag, headers: headers, timeout: timeout, extraHeaders: extraHeaders)
         }
         let query = larkScoped(path, query)
         try Self.refuseReplayed(path, query)
@@ -883,14 +897,20 @@ nonisolated struct APIClient: Sendable {
             var q = query
             if let etag { q["If-None-Match"] = etag }
             let extra = transportResponseHeaders?(path, q) ?? [:]
-            do { return (try await request("GET", path, query: q, timeout: timeout), nil, extra) } catch let e as APIError where e.status == 304 { return (nil, etag, extra) }
+            do {
+                let data = try await request("GET", path, query: q, timeout: timeout, extraHeaders: extraHeaders)
+                return (data, extra["ETag"], extra)
+            } catch let e as APIError where e.status == 304 {
+                return (nil, extra["ETag"] ?? etag, extra)
+            }
         }
-        let extraHeaders = etag.map { ["If-None-Match": $0] } ?? [:]
-        let (req, requestID) = prepareURLRequest("GET", path, query: query, timeout: timeout, extraHeaders: extraHeaders)
+        var requestHeaders = extraHeaders
+        if let etag { requestHeaders["If-None-Match"] = etag }
+        let (req, requestID) = prepareURLRequest("GET", path, query: query, timeout: timeout, extraHeaders: requestHeaders)
         let (data, resp) = try await config.session(for: req, otherwise: uncachedClientSession).data(for: req, delegate: redirects) // our own cache: URLSession's would hide the 304
         let http = resp as? HTTPURLResponse
         let extra = responseHeaders(http, names: headers)
-        if http?.statusCode == 304 { return (nil, etag, extra) }
+        if http?.statusCode == 304 { return (nil, http?.value(forHTTPHeaderField: "ETag") ?? etag, extra) }
         return (try checked(data, resp, requestID: requestID, path: path), http?.value(forHTTPHeaderField: "ETag"), extra)
     }
 
@@ -1841,6 +1861,16 @@ nonisolated struct APIClient: Sendable {
         return ["X-Persona-Features": LiveConnection.toolViewsFeature + ", " + LiveConnection.replyPagesFeature]
     }
 
+    private func itemsQuery(beforeSeq: Int?, turns: Int, includeBeforeClear: Bool,
+                            foldBackground: Bool, timelineMeta: Bool, foldClasses: String?) -> [String: String] {
+        var query = ["turns": String(turns), "limit": "80", "lazy_images": "1", "fold_work": "1"]
+        UIPlacementTimelineHistoryQuery(timelineMeta: timelineMeta, foldClasses: foldClasses,
+                                        foldBackground: foldBackground).applying(to: &query)
+        if let beforeSeq { query["before_seq"] = String(beforeSeq) }
+        if includeBeforeClear { query["include_before_clear"] = "1" }
+        return query
+    }
+
     /// A page of history going back `turns` whole exchanges (user prompt + answer) before beforeSeq (nil: the latest
     /// page, with no before_seq at all: an empty one reached runtimes as 0, which some refuse).
     /// `foldBackground` asks a newer hub for server-side cross-turn background folds (`fold_background=1`) on list
@@ -1851,15 +1881,26 @@ nonisolated struct APIClient: Sendable {
     func items(_ k: SessionKey, beforeSeq: Int?, turns: Int = 2, includeBeforeClear: Bool = false,
                foldBackground: Bool = false, timelineMeta: Bool = false,
                foldClasses: String? = nil) async throws -> ItemsResponse {
-        var query = ["turns": String(turns), "limit": "80", "lazy_images": "1", "fold_work": "1"]
-        UIPlacementTimelineHistoryQuery(timelineMeta: timelineMeta, foldClasses: foldClasses,
-                                        foldBackground: foldBackground).applying(to: &query)
-        if let beforeSeq { query["before_seq"] = String(beforeSeq) }
-        if includeBeforeClear { query["include_before_clear"] = "1" }
+        let query = itemsQuery(beforeSeq: beforeSeq, turns: turns, includeBeforeClear: includeBeforeClear,
+                               foldBackground: foldBackground, timelineMeta: timelineMeta, foldClasses: foldClasses)
         let data = try await request("GET", sp(k) + "/items", query: query, extraHeaders: itemHeaders)
         // Images come without their bytes (`image(ref:)` fetches one when it is shown); a page is still worth
         // decoding off the main thread, which called us.
         return try await Task.detached(priority: .userInitiated) { try JSON.decoder.decode(ItemsResponse.self, from: data) }.value
+    }
+
+    /// Conditional `GET /items` with `If-None-Match`: returns `response == nil` on `304 Not Modified` without decoding,
+    /// and carries any response `ETag` back to the caller. Hubs that do not emit an `ETag` on `/items` answer `200` with
+    /// `etag == nil`, behaving identically to `items(...)`.
+    func itemsConditional(_ k: SessionKey, beforeSeq: Int?, turns: Int = 2, includeBeforeClear: Bool = false,
+                          foldBackground: Bool = false, timelineMeta: Bool = false,
+                          foldClasses: String? = nil, etag: String?) async throws -> (response: ItemsResponse?, etag: String?) {
+        let query = itemsQuery(beforeSeq: beforeSeq, turns: turns, includeBeforeClear: includeBeforeClear,
+                               foldBackground: foldBackground, timelineMeta: timelineMeta, foldClasses: foldClasses)
+        let answer = try await conditionalGet(sp(k) + "/items", query: query, etag: etag, headers: [], extraHeaders: itemHeaders)
+        guard let data = answer.data else { return (nil, answer.etag) }
+        let decoded = try await Task.detached(priority: .userInitiated) { try JSON.decoder.decode(ItemsResponse.self, from: data) }.value
+        return (decoded, answer.etag)
     }
 
     /// One lazily loaded range page of a server-side background fold (`fold.scope == "background"`), fetched with
@@ -1930,20 +1971,45 @@ nonisolated struct APIClient: Sendable {
         return out
     }
 
+    /// Maximum long-edge pixels accepted by the hub's `/items/{iid}/image?preview=<px>` endpoint (`proto.ThumbMax`).
+    nonisolated static let imagePreviewMaxPx = 1024
+
+    /// Clamps a requested thumbnail preview edge to the hub's valid `1...imagePreviewMaxPx` range; nil or non-positive
+    /// requests full resolution (no `?preview=` query item).
+    nonisolated static func clampedImagePreview(_ preview: Int?) -> Int? {
+        guard let preview, preview > 0 else { return nil }
+        return min(preview, imagePreviewMaxPx)
+    }
+
     /// The bytes of a lazy image on this hub: "<machine>/<session>/<item id>" (`ImageRef.split` of an `ImagePayload.ref`).
-    func image(ref: String) async throws -> Data {
+    /// Pass `preview` (clamped to `1...1024`) to request a hub-resized thumbnail for list/bubble preview surfaces; keep
+    /// `preview: nil` for full-screen inspection, saving, and sharing. Older hubs that do not support `?preview=` respond
+    /// with a same-origin `302` back to the full image URL, which `imageRedirects` follows while preserving `Authorization`.
+    func image(ref: String, preview: Int? = nil, version: String? = nil) async throws -> Data {
         if requestRoute != nil {
             let routed = try await preparedForRequest()
-            return try await routed.image(ref: ref)
+            return try await routed.image(ref: ref, preview: preview, version: version)
         }
         let parts = ref.split(separator: "/", maxSplits: 2).map(String.init)
         guard parts.count == 3 else { throw APIError(status: 0, message: "bad image ref") }
-        if config.isDemo { return try await request("GET", "/api/v1/sessions/\(parts[0])/\(parts[1])/items/\(parts[2])/image") }
-        var req = URLRequest(url: itemURL(machine: parts[0], session: parts[1], item: parts[2], "image"), timeoutInterval: 60)
+        let previewPx = Self.clampedImagePreview(preview)
+        let queryVersion = (previewPx != nil && version?.isEmpty == false) ? version : nil
+        if transport != nil || config.isDemo {
+            var query: [String: String] = [:]
+            if let previewPx { query["preview"] = String(previewPx) }
+            if let queryVersion { query["v"] = queryVersion }
+            let segment = HubPath.segment(parts[2])
+            return try await request("GET", "/api/v1/sessions/\(parts[0])/\(parts[1])/items/\(segment)/image", query: query)
+        }
+        var queryItems: [URLQueryItem] = []
+        if let previewPx { queryItems.append(URLQueryItem(name: "preview", value: String(previewPx))) }
+        if let queryVersion { queryItems.append(URLQueryItem(name: "v", value: queryVersion)) }
+        var req = URLRequest(url: itemURL(machine: parts[0], session: parts[1], item: parts[2], "image", queryItems: queryItems), timeoutInterval: 60)
         config.authorize(&req)
         req.setValue(LanguageStore.shared.launched, forHTTPHeaderField: "Accept-Language")
         clientMetadata.apply(to: &req)
-        let (data, resp) = try await config.session(for: req, otherwise: Self.uncachedSession).data(for: req, delegate: redirects) // ChatImageLoader keeps it on disk
+        let (data, resp) = try await config.session(for: req, otherwise: uncachedClientSession).data(for: req, delegate: imageRedirects) // ChatImageLoader keeps it on disk
+        try CloudflareAccessError.check(resp, body: data, access: config.access)
         let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
             throw APIError(status: status, message: APIError.message(in: data) ?? HTTPURLResponse.localizedString(forStatusCode: status),
@@ -1976,9 +2042,10 @@ nonisolated struct APIClient: Sendable {
         var req = URLRequest(url: itemURL(machine: k.machineID, session: k.sessionID, item: id, "full"), timeoutInterval: 60)
         config.authorize(&req)
         req.setValue(LanguageStore.shared.launched, forHTTPHeaderField: "Accept-Language")
+        req.setValue("gzip", forHTTPHeaderField: "Accept-Encoding")
         clientMetadata.apply(to: &req)
         for (name, value) in itemHeaders { req.setValue(value, forHTTPHeaderField: name) }
-        let (data, resp) = try await config.session(for: req, otherwise: Self.uncachedSession).data(for: req, delegate: redirects)
+        let (data, resp) = try await config.session(for: req, otherwise: uncachedClientSession).data(for: req, delegate: redirects)
         let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
             throw APIError(status: status, message: APIError.message(in: data) ?? HTTPURLResponse.localizedString(forStatusCode: status),
@@ -1989,12 +2056,13 @@ nonisolated struct APIClient: Sendable {
     }
 
     /// …/items/<item id>/<what>. Item ids carry '#' and ':'; appending(path:) would leave '#' to start a fragment.
-    private func itemURL(machine: String, session: String, item: String, _ what: String) -> URL {
+    private func itemURL(machine: String, session: String, item: String, _ what: String, queryItems: [URLQueryItem] = []) -> URL {
         let id = HubPath.segment(item)
         var comps = URLComponents(url: config.url, resolvingAgainstBaseURL: false)!
         var base = comps.percentEncodedPath
         if base.hasSuffix("/") { base.removeLast() }
         comps.percentEncodedPath = base + "/api/v1/sessions/\(machine)/\(session)/items/\(id)/\(what)"
+        if !queryItems.isEmpty { comps.queryItems = queryItems }
         return HubTransport.resolve(comps.url!, hub: config.url)
     }
 
@@ -2022,6 +2090,16 @@ nonisolated struct APIClient: Sendable {
         let data = try await request("GET", sp(k) + "/items", query: ["after_seq": String(afterSeq), "lazy_images": "1"],
                                      extraHeaders: itemHeaders)
         return try await Task.detached(priority: .utility) { try JSON.decoder.decode(NewerResponse.self, from: data) }.value
+    }
+
+    /// Conditional `GET /items?after_seq=…` with `If-None-Match`: returns `response == nil` on `304 Not Modified` without
+    /// decoding. Hubs that do not emit an `ETag` answer `200` with `etag == nil`, behaving identically to `items(_:afterSeq:)`.
+    func itemsConditional(_ k: SessionKey, afterSeq: Int, etag: String?) async throws -> (response: NewerResponse?, etag: String?) {
+        let query = ["after_seq": String(afterSeq), "lazy_images": "1"]
+        let answer = try await conditionalGet(sp(k) + "/items", query: query, etag: etag, headers: [], extraHeaders: itemHeaders)
+        guard let data = answer.data else { return (nil, answer.etag) }
+        let decoded = try await Task.detached(priority: .utility) { try JSON.decoder.decode(NewerResponse.self, from: data) }.value
+        return (decoded, answer.etag)
     }
 
     /// How the app sent a message when it was not typed in the app itself (docs/protocol/protocol.md, `via`): such a

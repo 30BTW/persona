@@ -96,6 +96,9 @@ final class WatchModel {
     private var petInteractions: [Interaction] = []
     /// The inbox's Needs You (Feishu messages, mail and connectors' items the AI says need the user), newest first.
     var inbox: [InboxItem] = []
+    /// Conditional ETag cache for periodic watchOS `/api/v1/inbox` polls so unchanged lists answer `304 Not Modified`.
+    /// Allocated lazily in `refresh()` so `WatchModel()` stays cheap inside `@State` (docs/apple/performance.md P3).
+    @ObservationIgnored private var inboxCache: APIClient.InboxConditionalCache?
     var machines: [Machine] = []
     var error: String?
     /// Failed groups whose earlier cards and agents stay on screen: each gets a line at the top (#4369).
@@ -202,7 +205,10 @@ final class WatchModel {
             error = nil
             syncExtensionSurfaces()
             WatchConfigs(configs: ["": c]).store()
-            Task { await self.refresh(manual: true) }
+            Task {
+                await self.inboxCache?.clear()
+                await self.refresh(manual: true)
+            }
             Task { await self.refreshExtensionSurfaces() }
         }
         WatchSync.shared.onConfigs = { [weak self] all in
@@ -218,7 +224,10 @@ final class WatchModel {
             error = nil
             syncExtensionSurfaces()
             all.store()
-            Task { await self.refresh(manual: true) }
+            Task {
+                await self.inboxCache?.clear()
+                await self.refresh(manual: true)
+            }
             Task { await self.refreshExtensionSurfaces() }
         }
         WatchSync.shared.onPersona = { [weak self] id in
@@ -368,7 +377,15 @@ final class WatchModel {
         }
         if let firstGroup = groups.first, groupIncompatibilities[firstGroup] == nil, let first = api(firstGroup) {
             do {
-                applyInbox(try await first.inbox(connectors: true))
+                let cache = inboxCache ?? {
+                    let created = APIClient.InboxConditionalCache()
+                    inboxCache = created
+                    return created
+                }()
+                let result = try await cache.load(using: first, connectors: true)
+                if !result.notModified {
+                    applyInbox(result.listing.items)
+                }
             } catch {
                 if let compat = WatchGroupCompat.of(error) {
                     groupIncompatibilities[firstGroup] = compat

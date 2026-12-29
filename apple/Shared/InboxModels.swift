@@ -658,8 +658,74 @@ extension APIClient {
     func inboxListing(connectors: Bool, etag: String?) async throws -> (listing: InboxListing?, etag: String?) {
         let answer = try await conditionalGet("/api/v1/inbox", query: connectors ? ["sources": "all"] : [:],
                                               etag: etag ?? Self.noInboxTag)
-        guard let data = answer.data else { return (nil, etag) }
+        guard let data = answer.data else { return (nil, answer.etag ?? etag) }
         return (try await Self.decodeInbox(data), answer.etag)
+    }
+
+    /// Bounded in-memory ETag + decoded listing cache for lightweight `/api/v1/inbox` readers (watchOS periodic polls,
+    /// context pickers) that do not own the full delta-syncing `InboxStore`. A `304 Not Modified` reuses the cached
+    /// listing without downloading or decoding JSON.
+    actor InboxConditionalCache {
+        struct Key: Hashable, Sendable {
+            var hubURL: URL
+            var connectors: Bool
+            var managerID: String?
+            var larkAccount: Int?
+        }
+
+        struct Entry: Sendable {
+            var etag: String
+            var listing: InboxListing
+        }
+
+        static let shared = InboxConditionalCache()
+        private static let maxEntries = 8
+
+        private var entries: [Key: Entry] = [:]
+        private var order: [Key] = []
+
+        func load(using api: APIClient, connectors: Bool = true) async throws -> (listing: InboxListing, notModified: Bool) {
+            let key = Key(hubURL: api.config.url, connectors: connectors, managerID: api.managerID, larkAccount: api.larkAccount)
+            let held = entries[key]
+            let answer = try await api.inboxListing(connectors: connectors, etag: held?.etag)
+            if let listing = answer.listing {
+                if let etag = answer.etag, !etag.isEmpty {
+                    store(Entry(etag: etag, listing: listing), for: key)
+                } else {
+                    remove(key)
+                }
+                return (listing, false)
+            }
+            if let held {
+                if let refreshedTag = answer.etag, !refreshedTag.isEmpty, refreshedTag != held.etag {
+                    store(Entry(etag: refreshedTag, listing: held.listing), for: key)
+                }
+                return (held.listing, true)
+            }
+            // Defensive fallback: a 304 without a local entry should not happen; fall back to an unconditional fetch.
+            let fresh = try await api.inboxListing(connectors: connectors)
+            return (fresh, false)
+        }
+
+        func clear() {
+            entries.removeAll()
+            order.removeAll()
+        }
+
+        private func store(_ entry: Entry, for key: Key) {
+            entries[key] = entry
+            order.removeAll { $0 == key }
+            order.append(key)
+            while order.count > Self.maxEntries {
+                let evicted = order.removeFirst()
+                entries.removeValue(forKey: evicted)
+            }
+        }
+
+        private func remove(_ key: Key) {
+            entries.removeValue(forKey: key)
+            order.removeAll { $0 == key }
+        }
     }
 
     /// The list asked with `since` (docs/protocol/protocol.md "Inbox delta", #4740): a cursor of a list this app holds, or

@@ -94,6 +94,7 @@ struct ContextPickRow: Identifiable, Hashable {
     /// Why the list could not be read; shown while there is nothing to show.
     private(set) var error: String?
     @ObservationIgnored private let deps: AssistantDeps
+    @ObservationIgnored private let inboxCache: APIClient.InboxConditionalCache?
     @ObservationIgnored private var recentNotes: [KBEntry]?
     @ObservationIgnored private var todos: [TodoItem]?
     @ObservationIgnored private var inbox: [InboxItem]?
@@ -103,9 +104,10 @@ struct ContextPickRow: Identifiable, Hashable {
     /// At most this many before anything is typed.
     nonisolated static let recentLimit = 40
 
-    init(kind: ContextPickKind, deps: AssistantDeps = .live) {
+    init(kind: ContextPickKind, deps: AssistantDeps = .live, inboxCache: APIClient.InboxConditionalCache? = nil) {
         self.kind = kind
         self.deps = deps
+        self.inboxCache = inboxCache
     }
 
     /// The list for `query`: knowledge from the hub's search (the latest entries while nothing is typed), to-dos and the
@@ -135,7 +137,10 @@ struct ContextPickRow: Identifiable, Hashable {
                 if todos == nil { todos = try await api.todos() }
                 rows = Self.todos(todos ?? [], matching: q).map { ContextPickRow(source: .todo($0)) }
             case .inbox:
-                if inbox == nil { inbox = try await api.inbox(connectors: true) }
+                if inbox == nil {
+                    let cache = inboxCache ?? (api.transport == nil ? .shared : APIClient.InboxConditionalCache())
+                    inbox = try await cache.load(using: api, connectors: true).listing.items
+                }
                 rows = Self.inbox(inbox ?? [], matching: q).map { ContextPickRow(source: .inbox($0)) }
             }
             error = nil

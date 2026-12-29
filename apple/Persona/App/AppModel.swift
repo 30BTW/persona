@@ -1824,6 +1824,7 @@ final class AppModel {
 
     func landDeletedConversation(_ key: SessionKey, fallback: SessionKey? = nil) {
         guard deletedConversations.insert(key).inserted else { return }
+        itemsETagCache.invalidate(key)
         let ref = key.machineRef
         if let pending = pendingSessions[ref] {
             pendingSessions[ref] = pending.filter { $0.key != key }
@@ -3168,6 +3169,8 @@ final class AppModel {
     @ObservationIgnored var itemsLoadGenerations: [SessionKey: Int] = [:]
     @ObservationIgnored var itemsAutoRetryTasks: [SessionKey: (id: UUID, task: Task<Void, Never>)] = [:]
     @ObservationIgnored var itemsRetryAttempts: [SessionKey: Int] = [:]
+    /// Bounded per-session ETag cache for conditional `GET /items` (`If-None-Match` / `304 Not Modified`).
+    @ObservationIgnored var itemsETagCache = ItemsETagCache()
     /// Test override for retry backoff durations (`ItemsAutoRetryPolicy.delaysSeconds` in production).
     @ObservationIgnored var itemsRetryDelaysForTests: [TimeInterval]? = nil
     @ObservationIgnored var unfolding: [String: Task<[Item], Error>] = [:]
