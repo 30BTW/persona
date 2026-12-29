@@ -115,13 +115,115 @@ func WithoutEarlierTurnEnds(items []proto.Item) []proto.Item {
 	return out
 }
 
+type turnParentAnchor struct {
+	segment string
+	id      string
+}
+
+// turnParentBoundary holds the parent anchor(s) of only the immediately preceding active turn item
+// on a prompt-less page. Matching only the current active boundary prevents a delayed turn_duration
+// from an earlier turn from matching an older active item once newer work has already appeared.
+type turnParentBoundary struct {
+	n       int
+	anchors [4]turnParentAnchor
+}
+
+func (b *turnParentBoundary) add(seg, id string) {
+	if id == "" || b.n >= len(b.anchors) {
+		return
+	}
+	a := turnParentAnchor{segment: seg, id: id}
+	for i := range b.n {
+		if b.anchors[i] == a {
+			return
+		}
+	}
+	b.anchors[b.n] = a
+	b.n++
+}
+
+func (b *turnParentBoundary) matches(seg, id string) bool {
+	if id == "" || b.n == 0 {
+		return false
+	}
+	want := turnParentAnchor{segment: seg, id: id}
+	for i := range b.n {
+		if b.anchors[i] == want {
+			return true
+		}
+	}
+	return false
+}
+
+func splitTurnParentID(id string) (segment, source string, ok bool) {
+	if !strings.HasPrefix(id, "segment:") {
+		return "", id, id != ""
+	}
+	segment, source, ok = proto.ParseSegmentItemID(id)
+	return segment, source, ok && !strings.HasPrefix(source, "segment:")
+}
+
+func turnParentBoundaryOf(it proto.Item) turnParentBoundary {
+	var b turnParentBoundary
+	if it.RetiredSegment {
+		return b
+	}
+	record := func(id string) {
+		seg, src, ok := splitTurnParentID(id)
+		if !ok {
+			return
+		}
+		b.add(seg, src)
+		if line, _, cut := strings.Cut(src, "#"); cut && line != "" {
+			b.add(seg, line)
+		}
+	}
+	record(it.ID)
+	if it.Fold != nil && it.Fold.ThroughID != "" {
+		record(it.Fold.ThroughID)
+	}
+	return b
+}
+
+// turnEndMatchesParent reports whether a named turn_duration on a page without an opening turn
+// input is proven to close the current turn by anchoring its ParentUUID to the immediately
+// preceding active item on the same page and segment (for example Antigravity's agy_turn_end).
+func turnEndMatchesParent(it proto.Item, boundary turnParentBoundary) bool {
+	if it.Kind != "turn_duration" || it.TurnDuration == nil || it.TurnDuration.ParentUUID == "" || boundary.n == 0 {
+		return false
+	}
+	seg := ""
+	if it.ID != "" {
+		var ok bool
+		seg, _, ok = splitTurnParentID(it.ID)
+		if !ok {
+			return false
+		}
+	}
+	parentSeg, parentID, ok := splitTurnParentID(it.TurnDuration.ParentUUID)
+	if !ok {
+		return false
+	}
+	if parentSeg != "" && seg != "" && parentSeg != seg {
+		return false
+	}
+	if parentSeg == "" {
+		parentSeg = seg
+	}
+	return boundary.matches(parentSeg, parentID)
+}
+
 // TurnsBegunBy is items (one page, in order) without the turns begun after at, and whether there were any. A page of a
 // session's last turn can hold more than that: it starts at the user's last message (pagePrompt), and a turn may begin
 // without one, by a notice that woke the agent, or by the agent going on by itself. So a turn begins with its input
-// (isSettledTurnInput), or, once one has ended, with whatever comes next.
+// (isSettledTurnInput), or, once one has ended, with whatever comes next. On a page that shows no turn input yet, a
+// named turn_duration closes the turn only when proven to belong to it (matching a mid-turn queued input on the page,
+// or anchoring ParentUUID to the immediately preceding active item on the page); an unproven named end could be a stale
+// late end from an earlier turn and must not hide continued activity of the current turn.
 func TurnsBegunBy(items []proto.Item, at time.Time) (begun []proto.Item, later bool) {
 	var input settledInputGroup
-	ended := false
+	var lastParent turnParentBoundary
+	opened, ended := false, false
 	for i, it := range items {
 		starts := isSettledTurnInput(it)
 		if (starts || ended && isActiveTurnContent(it)) && it.TS.After(at) {
@@ -130,12 +232,21 @@ func TurnsBegunBy(items []proto.Item, at time.Time) (begun []proto.Item, later b
 		switch {
 		case starts:
 			input.observe(it)
-			ended = false
+			lastParent = turnParentBoundary{}
+			opened, ended = true, false
 			continue
-		case it.Compact == nil && isSettledTurnClose(it, &input):
+		case it.Compact == nil && (isSettledTurnClose(it, &input) || !opened && turnEndMatchesParent(it, lastParent)):
 			ended = true
 		case isActiveTurnContent(it):
-			ended = false
+			if ended {
+				ended = false
+				if !opened {
+					input.ids = input.ids[:0]
+				}
+			}
+			if !opened {
+				lastParent = turnParentBoundaryOf(it)
+			}
 		}
 		input.active = false
 		input.observeQueued(it)

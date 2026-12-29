@@ -270,6 +270,29 @@ func TestResumedRoundStopOtherWorkSinceTheRelease(t *testing.T) {
 			if got := roundStopOf(t, append(slices.Clone(whole), after...), &row, nil, ownerAt(3)); got.Refuses() {
 				t.Errorf("%s, %s, after this round's own end: %q", agent, name, got.reason())
 			}
+			stopHere := stopped
+			stopHere.TS = ownerAt(6)
+			anchoredEnd := ownerEnd("d2", "u2", 2)
+			anchoredEnd.TurnDuration.ParentUUID = "a2"
+			unnamedEnd := ownerEnd("d2", "", 2)
+			unanchoredEnd := ownerEnd("d2", "u2", 2)
+			for still, rest := range map[string][]proto.Item{"running": after[:2], "stopped": append(slices.Clone(after[:2]), stopHere), "ended": after} {
+				// Proven ends on a prompt-less page (unnamed, or named with ParentUUID anchored to a reply on the page)
+				// safely separate later work regardless of how that later work began.
+				for endKind, endItem := range map[string]proto.Item{"unnamed": unnamedEnd, "parent-anchored": anchoredEnd} {
+					if got := roundStopOf(t, append([]proto.Item{ownerCall("c2", 1), ownerReply("a2", 1), endItem}, rest...), &row, nil, ownerAt(3)); got.Refuses() {
+						t.Errorf("%s, %s, %s now, after this round's %s end, its prompt not on the page: %q", agent, name, still, endKind, got.reason())
+					}
+				}
+				// An unanchored named end on a prompt-less page cannot be told apart from a stale late end from the
+				// previous turn: only an explicit turn-starting input (wake/image) cuts later work; otherwise continued
+				// running/stopped activity must refuse rather than falsely accept an unfinished round.
+				got := roundStopOf(t, append([]proto.Item{ownerCall("c2", 1), ownerReply("a2", 1), unanchoredEnd}, rest...), &row, nil, ownerAt(3))
+				wantRefuse := (name == "a message typed ahead" || name == "by itself") && still != "ended"
+				if got.Refuses() != wantRefuse {
+					t.Errorf("%s, %s, %s now, unanchored named end without prompt: refuses=%v (%q), want %v", agent, name, still, got.Refuses(), got.reason(), wantRefuse)
+				}
+			}
 			if got := roundStopOf(t, append(append(slices.Clone(halfway), stop), after...), &row, nil, ownerAt(3)); !strings.Contains(got.reason(), "was interrupted") {
 				t.Errorf("%s, %s, after this round was stopped: %q", agent, name, got.reason())
 			}
@@ -294,24 +317,49 @@ func TestResumedRoundStopOtherWorkSinceTheRelease(t *testing.T) {
 		if got := roundStopOf(t, nil, &row, nil, ownerAt(0)); got.Refuses() {
 			t.Errorf("%s: an empty transcript: %q", agent, got.reason())
 		}
+		// Prompt fell off the page, stale late turn_duration d1(u1) arrived before release, and the current turn
+		// continued with a2 after release: must refuse (never cut at a2 and accept an unfinished or interrupted round),
+		// even when d1's ParentUUID matches an earlier on-page item superseded by newer work.
+		staleEnd := ownerEnd("d1", "u1", 2)
+		staleParentEnd := ownerEnd("d1", "u1", 2)
+		staleParentEnd.TurnDuration.ParentUUID = "a1" // earlier reply from previous turn
+		for endName, continued := range map[string][]proto.Item{
+			"unanchored stale d1(u1)":             {ownerCall("c2", 1), staleEnd, ownerReply("a2", 4)},
+			"off-page parent stale d1(u1)":        {ownerCall("c2", 1), staleParentEnd, ownerReply("a2", 4)},
+			"earlier on-page parent stale d1(u1)": {ownerReply("a1", 1), ownerCall("c2", 1), staleParentEnd, ownerReply("a2", 4)},
+		} {
+			if got := roundStopOf(t, continued, &row, nil, ownerAt(3)); !got.Refuses() {
+				t.Errorf("%s + continued a2 after release: accepted unfinished round", agent+" "+endName)
+			}
+			stopAfter := stopped
+			stopAfter.TS = ownerAt(5)
+			if got := roundStopOf(t, append(slices.Clone(continued), stopAfter), &row, nil, ownerAt(3)); !strings.Contains(got.reason(), "was interrupted") {
+				t.Errorf("%s + continued a2 + stop after release: %q, want interrupted refusal", agent+" "+endName, got.reason())
+			}
+		}
 	}
 }
 
 // TestRoundStopReadsOnlyTheRoundsOwnTurn draws a worker's whole session: turns that begin with the user's message, a
 // notice that woke it, an image, an injected or typed-ahead message, or by itself, with or without an end, some from
-// before the round and some from after its release, and reads it as the node pages it. Whatever the mix:
+// before the round and some from after its release, and reads it as the node pages it, a turn longer than a page
+// without its beginning. Whatever the mix:
 //   - a round whose own last turn wrote and shows no end, or was stopped, is refused, whatever came after;
 //   - one whose own native end is on the page is accepted, whatever came after;
-//   - once a later message of the user's begins the page, nothing of the round is on it, and it is refused.
+//   - once a later message of the user's begins the page, nothing of the round is on it, and it is refused, as is a
+//     page that begins after the release.
 func TestRoundStopReadsOnlyTheRoundsOwnTurn(t *testing.T) {
 	const native, stopped, none = "native end", "stopped", "no end"
 	rapid.Check(t, func(t *rapid.T) {
-		agent := rapid.SampledFrom([]string{"claude", "codex", "opencode"}).Draw(t, "agent")
+		agent := rapid.SampledFrom([]string{"claude", "codex", "agy", "opencode"}).Draw(t, "agent")
 		type turn struct {
-			from, to int // its items
-			begin    time.Time
-			by, end  string
-			wrote    bool
+			from, to   int // its items
+			begin      time.Time
+			by, end    string
+			wrote      bool
+			lateIdx    int    // index of previous turn's late end inside this turn, or -1
+			endIdx     int    // index of this turn's native end, or -1
+			lastActive string // ID of this turn's last active item (for agy ParentUUID)
 		}
 		var items []proto.Item
 		var turns []turn
@@ -321,7 +369,8 @@ func TestRoundStopReadsOnlyTheRoundsOwnTurn(t *testing.T) {
 			return it
 		}
 		reply := proto.Item{Role: "assistant", Kind: proto.KindText, Text: "Working on it."}
-		opened := "" // the item that began the turn before, as Codex names it
+		opened := ""     // the item that began the turn before, as Codex/Agy name it
+		prevParent := "" // the turn before's last active item ID, as Agy ParentUUID names it
 		for n := range rapid.IntRange(1, 5).Draw(t, "turns") {
 			starts := []string{"prompt", "wake", "image", "injected"}
 			if n == 0 {
@@ -332,7 +381,7 @@ func TestRoundStopReadsOnlyTheRoundsOwnTurn(t *testing.T) {
 					starts = append(starts, "typed ahead")
 				}
 			}
-			cur, id, before := turn{from: len(items)}, "", opened
+			cur, id, before, beforeParent := turn{from: len(items), lateIdx: -1, endIdx: -1}, "", opened, prevParent
 			cur.by = rapid.SampledFrom(starts).Draw(t, "begins with")
 			switch cur.by {
 			case "prompt":
@@ -346,30 +395,46 @@ func TestRoundStopReadsOnlyTheRoundsOwnTurn(t *testing.T) {
 			case "typed ahead":
 				id = add(proto.Item{Role: "user", Kind: proto.KindText, Text: "And this", Queued: true}).ID
 			case "by itself":
-				add(reply)
+				cur.lastActive = add(reply).ID
 				cur.wrote = true
 			}
-			for range rapid.IntRange(0, 3).Draw(t, "writes") {
+			writes := rapid.IntRange(0, 3).Draw(t, "writes")
+			latePos := -1
+			if (agent == "codex" || agent == "agy") && before != "" && turns[n-1].end == none && rapid.Bool().Draw(t, "the turn before's end arrives late") {
+				latePos = rapid.IntRange(0, writes).Draw(t, "late end position")
+			}
+			emitLate := func() {
+				td := &proto.TurnDuration{UserItemID: before}
+				if agent == "agy" {
+					td.Source, td.ParentUUID = "agy_turn_end", beforeParent
+				}
+				cur.lateIdx = len(items)
+				add(proto.Item{Role: "system", Kind: "turn_duration", TurnDuration: td})
+			}
+			for w := range writes {
+				if w == latePos {
+					emitLate()
+				}
 				switch rapid.SampledFrom([]string{"reply", "call", "message taken in", "compacted"}).Draw(t, "item") {
 				case "reply":
-					add(reply)
+					cur.lastActive = add(reply).ID
 					cur.wrote = true
 				case "call":
 					add(proto.Item{Role: "assistant", Kind: proto.KindToolUse, ToolUseID: "c", Text: "run"})
-					add(proto.Item{Role: "user", Kind: proto.KindToolResult, ToolUseID: "c", Text: "ok"})
+					cur.lastActive = add(proto.Item{Role: "user", Kind: proto.KindToolResult, ToolUseID: "c", Text: "ok"}).ID
 					cur.wrote = true
 				case "message taken in":
-					add(proto.Item{Role: "user", Kind: proto.KindText, Text: "One more thing", Queued: true})
+					cur.lastActive = add(proto.Item{Role: "user", Kind: proto.KindText, Text: "One more thing", Queued: true}).ID
 				case "compacted":
 					add(proto.Item{Role: "system", Kind: proto.KindNotice, Text: transcript.CompactNotice, Compact: &proto.Compact{Trigger: "auto"}})
 				}
 			}
+			if writes == latePos {
+				emitLate()
+			}
 			named := ""
-			if agent == "codex" {
+			if agent == "codex" || agent == "agy" {
 				named = id
-				if before != "" && turns[n-1].end == none && rapid.Bool().Draw(t, "the turn before's end arrives late") {
-					add(proto.Item{Role: "system", Kind: "turn_duration", TurnDuration: &proto.TurnDuration{UserItemID: before}})
-				}
 			}
 			ends := []string{native, stopped, none}
 			if agent == "opencode" {
@@ -378,11 +443,16 @@ func TestRoundStopReadsOnlyTheRoundsOwnTurn(t *testing.T) {
 			cur.end = rapid.SampledFrom(ends).Draw(t, "ends with")
 			switch cur.end {
 			case native:
-				add(proto.Item{Role: "system", Kind: "turn_duration", TurnDuration: &proto.TurnDuration{UserItemID: named}})
+				td := &proto.TurnDuration{UserItemID: named}
+				if agent == "agy" {
+					td.Source, td.ParentUUID = "agy_turn_end", cur.lastActive
+				}
+				cur.endIdx = len(items)
+				add(proto.Item{Role: "system", Kind: "turn_duration", TurnDuration: td})
 			case stopped:
 				add(proto.Item{Role: "system", Kind: proto.KindNotice, Text: transcript.InterruptedNotice})
 			}
-			cur.to, cur.begin, opened = len(items), items[cur.from].TS, id
+			cur.to, cur.begin, opened, prevParent = len(items), items[cur.from].TS, id, cur.lastActive
 			turns = append(turns, cur)
 		}
 
@@ -399,12 +469,17 @@ func TestRoundStopReadsOnlyTheRoundsOwnTurn(t *testing.T) {
 		}
 		own, later := turns[last], last < len(turns)-1
 
-		// The page: from the user's last message, as the node counts them, then from the last message of any kind.
+		// The page: from the user's last message, as the node counts them, or later when there is more than fits, then
+		// from the last message of any kind.
 		from := 0
 		for i, it := range items {
 			if transcript.IsPagePrompt(it) {
 				from = i
 			}
+		}
+		cut := from <= own.from && own.to-own.from > 1 && rapid.Bool().Draw(t, "the turn is longer than a page")
+		if cut {
+			from = rapid.IntRange(own.from+1, own.to-1).Draw(t, "the page begins with item")
 		}
 		_, page := turnread.SplitLastTurn(items[from:])
 		from = len(items) - len(page)
@@ -423,10 +498,42 @@ func TestRoundStopReadsOnlyTheRoundsOwnTurn(t *testing.T) {
 			wroteBefore = wroteBefore || tn.wrote && tn.to > from
 			openBefore = openBefore || tn.wrote && tn.to > from && tn.end != native
 		}
+		if cut = cut && from < own.to; cut {
+			own.wrote = slices.ContainsFunc(items[from:own.to], func(it proto.Item) bool { return it.Role == "assistant" || it.Kind == proto.KindToolResult })
+		}
+		// lateAtEnd is true only when the previous turn's late end is on the cut page and no active content of own
+		// follows it (either own has no end, or own's only following item is InterruptedNotice, which
+		// IsLateNativeAbortAfterTurnEnd reads as belonging to the preceding turn_duration): on a prompt-less page
+		// WithoutEarlierTurnEnds keeps an unanchored end, making [..., d1] / [..., d1, stop] indistinguishable from
+		// own's native end. Whenever any active content of own follows the stale end (e.g. c2, d1, a2 [or + stop]),
+		// lateAtEnd is false and the round must be refused.
+		lateAtEnd := cut && own.end != native && own.lateIdx >= from && !slices.ContainsFunc(items[own.lateIdx+1:own.to], func(it proto.Item) bool {
+			return it.Role == "assistant" || it.Role == "user" || it.Wake || it.Task != nil || it.Injected != nil
+		})
+		// On a cut page without an opening prompt, a named end without an on-page ParentUUID anchor cannot
+		// prove closure to TurnsBegunBy, so a later turn begun without an explicit input (by itself / typed ahead)
+		// is not trimmed.
+		unanchoredCutWithLaterImplicit := false
+		if cut && own.end == native && later && own.endIdx >= from {
+			next := turns[last+1]
+			nextImplicit := next.by == "by itself" || next.by == "typed ahead"
+			endTD := items[own.endIdx].TurnDuration
+			proven := endTD == nil || endTD.UserItemID == "" ||
+				(endTD.ParentUUID != "" && slices.ContainsFunc(items[from:own.endIdx], func(it proto.Item) bool { return it.ID == endTD.ParentUUID }))
+			unanchoredCutWithLaterImplicit = nextImplicit && !proven
+		}
 		want, why := false, ""
 		switch {
-		case from > own.from:
+		case from > own.from && !cut:
 			want, why = true, "none of the round's last turn is on the page"
+		case lateAtEnd:
+			return // trailing stale end with no following content on a prompt-less page: WithoutEarlierTurnEnds keeps it
+		case cut && len(released) > 0 && items[from].TS.After(released[0]):
+			want, why = true, "the page begins after the release"
+		case unanchoredCutWithLaterImplicit:
+			// Without an on-page anchor, TurnsBegunBy cannot safely trim an implicit later turn; the gate fails
+			// closed whenever the remaining tail is open or stopped.
+			return
 		case own.end == stopped && own.by == "wake" && !own.wrote:
 			return // settling reads a stop right after an end as the ended turn's, a notice between them or not (IsLateNativeAbortAfterTurnEnd)
 		case own.end == stopped:
