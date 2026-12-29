@@ -381,7 +381,7 @@ function servedCriteria(story: TodoServedStory): StoryCriterion[] {
   }));
 }
 
-function servedChangeClaim(change: TodoStoryChange, deliveryState: string): StoryClaim {
+export function servedChangeClaim(change: TodoStoryChange, deliveryState: string): StoryClaim {
   const event: TodoJourneyEvent = {
     id: change.event_id || `story:${change.code}:${change.at}`,
     at: change.at,

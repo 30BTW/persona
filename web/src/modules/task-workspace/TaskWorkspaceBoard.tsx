@@ -1714,6 +1714,8 @@ export function TaskWorkspaceBoard({
         canWrite={canWrite}
         loading={isColdLoading}
         board={canvasBoard}
+        query={normalizedQuery}
+        includeOwnerAsks={!!requests && !activeDirectionId && !hasServerFilters}
         requests={activeDirectionId ? undefined : requests}
         directionHistory={directionDoneCount > 0 && (
           <section className="flex flex-col gap-2" data-testid="tw-direction-history">

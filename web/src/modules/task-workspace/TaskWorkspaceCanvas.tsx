@@ -2,10 +2,13 @@
 // Shown whenever no specific task is selected (default, "All workspace", or any direction scope).
 // Houses the 5 governance tabs (Overview | Decisions | Conflicts | Merge train | Organize) in a
 // breathable top tab bar and automatically scopes every tab to the selected direction.
-import { useCallback, useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import type { TasksPageSlotProps } from "../../core/module-host";
 import { getCachedTaskDetail, type TaskSummary } from "../../features/tasks";
 import { t } from "../../i18n";
+import { usePublicUIPlacements } from "../../lib/ui-placements-client";
+import { ONE_PANE, useMedia } from "../../lib/viewport";
+import { projectTasksBoardToolbar, TASKS_PANORAMA } from "../../views/tasks/tasks-board-toolbar-placements";
 import { parseTodoBoardSectionKey, type TodoBoardProjection } from "../../lib/todo-board-wire";
 import { Button, cx, IconButton, PageLoading } from "../../ui/atoms";
 import { Empty } from "../../ui/Empty";
@@ -44,13 +47,16 @@ import type { HydratedTaskMeta } from "./useTaskTitleHydration";
 import type { WorkspaceSidebarTask } from "./workspace-tree";
 
 export type WorkspaceCanvasTab = "overview" | "decisions" | "conflicts" | "mergetrain" | "maintenance";
-export type WorkspaceOverviewMode = "summary" | "board";
+const WorkPanorama = lazy(() => import("./WorkPanorama"));
+
+export type WorkspaceOverviewMode = "summary" | "board" | "panorama";
 
 const OVERVIEW_MODE_STORAGE_KEY = "persona.task-workspace.overview-mode";
 
 function readOverviewModePref(): WorkspaceOverviewMode {
   try {
-    return localStorage.getItem(OVERVIEW_MODE_STORAGE_KEY) === "board" ? "board" : "summary";
+    const value = localStorage.getItem(OVERVIEW_MODE_STORAGE_KEY);
+    return value === "board" || value === "panorama" ? value : "summary";
   } catch {
     return "summary";
   }
@@ -108,6 +114,8 @@ export interface TaskWorkspaceCanvasProps {
   activeTab: WorkspaceCanvasTab;
   onSelectTab: (tab: WorkspaceCanvasTab) => void;
   directionFilter: string;
+  query?: string;
+  includeOwnerAsks?: boolean;
   directionLabel?: string;
   onSelectDirection: (directionId: string) => void;
   scopedTaskIds: ReadonlySet<string> | null;
@@ -147,6 +155,8 @@ export function TaskWorkspaceCanvas({
   directionHistory,
   onShowDirectionHistory,
   focused,
+  query = "",
+  includeOwnerAsks = false,
   activeTab: selectedTab,
   onSelectTab,
   directionFilter,
@@ -179,7 +189,13 @@ export function TaskWorkspaceCanvas({
   onToggleRail,
 }: TaskWorkspaceCanvasProps) {
   const isDirectionScoped = Boolean(directionFilter);
-  const [overviewMode, setOverviewMode] = useState<WorkspaceOverviewMode>(readOverviewModePref);
+  const [preference, setOverviewMode] = useState<WorkspaceOverviewMode>(readOverviewModePref);
+  const placements = usePublicUIPlacements();
+  const compact = useMedia(ONE_PANE);
+  const canShowPanorama = projectTasksBoardToolbar(placements, compact ? "compact" : "regular")
+    .visible.includes(TASKS_PANORAMA);
+  const overviewMode = (preference === "panorama" && !canShowPanorama) || (preference === "board" && isDirectionScoped)
+    ? "summary" : preference;
   const [kanbanNestingMode, setKanbanNestingMode] = useState<DirectionKanbanNestingMode>(readKanbanNestingModePref);
   const [showEmptyDirections, setShowEmptyDirections] = useState(false);
   const [emptyDirectionCount, setEmptyDirectionCount] = useState(0);
@@ -366,8 +382,7 @@ export function TaskWorkspaceCanvas({
             onChange={onSelectTab}
             items={visibleTabs}
             end={
-              // the Overview's view switch and the board's controls: only under the whole workspace's Overview
-              !isDirectionScoped && activeTab === "overview" ? (
+              (!isDirectionScoped || canShowPanorama) && activeTab === "overview" ? (
                 <>
               {showDirectionKanban && (
                 <Button
@@ -403,7 +418,7 @@ export function TaskWorkspaceCanvas({
                     : t("task-workspace.kanban_show_empty_directions", { count: emptyDirectionCount })}
                 </Button>
               )}
-              <Segmented
+              <Segmented<WorkspaceOverviewMode>
                 compact
                 testId="tw-overview-mode-switch"
                 label={t("task-workspace.overview_mode_label")}
@@ -411,7 +426,8 @@ export function TaskWorkspaceCanvas({
                 onChange={chooseOverviewMode}
                 options={[
                   { v: "summary", label: t("task-workspace.overview_mode_summary"), testId: "tw-overview-mode-summary" },
-                  { v: "board", label: t("task-workspace.overview_mode_board"), testId: "tw-overview-mode-board" },
+                  ...(!isDirectionScoped ? [{ v: "board" as const, label: t("task-workspace.overview_mode_board"), testId: "tw-overview-mode-board" }] : []),
+                  ...(canShowPanorama ? [{ v: "panorama" as const, label: t("task-workspace.panorama"), testId: "tw-overview-mode-panorama" }] : []),
                 ]}
               />
                 </>
@@ -468,6 +484,21 @@ export function TaskWorkspaceCanvas({
             />
           ) : loading && !board ? (
             <PageLoading className="h-48" />
+          ) : overviewMode === "panorama" ? (
+            <Suspense fallback={<PageLoading className="h-48" />}>
+              <WorkPanorama
+                key={JSON.stringify([owner, manager, directionFilter])}
+                tasks={openTaskById}
+                summaries={taskById}
+                manager={manager}
+                query={query}
+                includeOwnerAsks={includeOwnerAsks}
+                scope={scopedTaskIds}
+                refreshTick={refreshTick}
+                onSelectTask={onSelectTask}
+                bucketLabel={bucketLabel}
+              />
+            </Suspense>
           ) : showDirectionKanban ? (
             <TaskWorkspaceDirectionKanban
               manager={manager}

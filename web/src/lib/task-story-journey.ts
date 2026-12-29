@@ -134,12 +134,14 @@ export interface TodoStoryPendingDecision {
 export interface TodoServedStory {
   task: { id: string; title?: string; title_known: boolean; evidence: TodoStoryEvidence[] };
   goal?: { text?: string; known: boolean; evidence: TodoStoryEvidence[] };
-  origin?: { known: boolean; reason?: string; request?: { text?: string }; evidence: TodoStoryEvidence[] };
+  origin?: { known: boolean; reason?: string; trigger_title?: string; request?: { text?: string }; evidence: TodoStoryEvidence[] };
   current: { status: string; delivery_state: string; delivery_at?: string; evidence: TodoStoryEvidence[] };
   next_action: TodoJourneyNextAction & { evidence?: TodoStoryEvidence[] };
   criteria_known: boolean;
   criteria: TodoStoryCriterion[];
   latest_change?: TodoStoryChange | null;
+  latest_verified_change?: TodoStoryChange;
+  latest_report?: TodoStoryChange;
   blockers_known: boolean;
   blockers: TodoStoryBlocker[];
   pending_decision_known: boolean;

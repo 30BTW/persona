@@ -210,7 +210,7 @@ function EventList({ events, todoId }: { events: readonly TodoJourneyEvent[]; to
   </li>)}</ul>;
 }
 
-function useJourney(todo: Todo) {
+export function useJourney(todo: Pick<Todo, "id" | "manager" | "updated_at" | "card_version" | "decision_review" | "decision_later" | "ask">, refreshTick = 0) {
   const { id, manager, updated_at, card_version, decision_review, decision_later, ask } = todo;
   const key = journeyKey(todo);
   // The connection pill has a grace period. The evidence must go stale at the actual drop,
@@ -253,7 +253,7 @@ function useJourney(todo: Todo) {
         : { key, status: "error", error });
     });
     return () => controller.abort();
-  }, [id, manager, updated_at, card_version, generation, key, ask?.asked_at,
+  }, [id, manager, updated_at, card_version, generation, key, refreshTick, ask?.asked_at,
     decision_review?.review_at, decision_review?.dismissal_id, decision_later?.receipt]);
   const current: JourneyState = state.key === key ? state : { key, status: "loading" };
   const stale = current.status === "ready" && (!online || current.generation !== generation || current.error !== undefined);
