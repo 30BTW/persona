@@ -22,6 +22,7 @@ import (
 type turnTracker struct {
 	mu         sync.Mutex
 	signals    map[string]*turnSignal
+	closed     bool
 	nextGen    uint64
 	closedGens map[uint64]struct{}
 	threadGen  map[string]uint64
@@ -84,7 +85,7 @@ func (t *turnTracker) markThreadLoaded(gen uint64, threadID string) {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if _, dead := t.closedGens[gen]; dead {
+	if _, dead := t.closedGens[gen]; dead || t.closed {
 		return
 	}
 	if t.threadGen == nil {
@@ -139,6 +140,9 @@ func (t *turnTracker) registerGen(gen uint64, turnID string) {
 	now := time.Now()
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.closed {
+		return
+	}
 	if gen != 0 {
 		if _, dead := t.closedGens[gen]; dead {
 			if sig, ok := t.signals[turnID]; ok && sig.gen == gen {
@@ -167,6 +171,9 @@ func (t *turnTracker) complete(turnID string) {
 	now := time.Now()
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.closed {
+		return
+	}
 	sig, ok := t.signals[turnID]
 	if !ok {
 		sig = newTurnSignal(0)
@@ -208,9 +215,10 @@ func (t *turnTracker) completeAll() {
 	now := time.Now()
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.activeGen != 0 {
-		t.closedGens[t.activeGen] = struct{}{}
-	}
+	// A start response can arrive after shutdown, including generation zero.
+	t.closed = true
+	t.activeApp = nil
+	t.activeGen = 0
 	for id, sig := range t.signals {
 		sig.close(now)
 		delete(t.signals, id)

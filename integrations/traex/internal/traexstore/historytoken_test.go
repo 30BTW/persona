@@ -2,11 +2,13 @@ package traexstore
 
 import (
 	"hash/crc32"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"testing/iotest"
 )
 
 // P2-6: the history token is stable across pure appends but changes on
@@ -121,7 +123,10 @@ func TestRound3HashHistoryFileReturnsHashedBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	wholeCRC, _, firstCRC, hashed := hashHistoryFile(f, 0, false)
+	wholeCRC, _, firstCRC, hashed, err := hashHistoryFile(f, 0, false)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if hashed != int64(len(content)) {
 		t.Fatalf("hashed bytes = %d, want %d", hashed, len(content))
 	}
@@ -254,7 +259,10 @@ func TestHashHistoryFileLongFirstLineIncludesFullPrefix(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer fA.Close()
-	_, _, gotA, _ := hashHistoryFile(fA, 0, false)
+	_, _, gotA, _, err := hashHistoryFile(fA, 0, false)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if wantA := crc32.ChecksumIEEE(firstA); gotA != wantA {
 		t.Fatalf("firstCRC for >64 KiB first line = %08x, want %08x", gotA, wantA)
 	}
@@ -270,7 +278,10 @@ func TestHashHistoryFileLongFirstLineIncludesFullPrefix(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer fB.Close()
-	_, _, gotB, _ := hashHistoryFile(fB, 0, false)
+	_, _, gotB, _, err := hashHistoryFile(fB, 0, false)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if wantB := crc32.ChecksumIEEE(firstB); gotB != wantB {
 		t.Fatalf("firstCRC B = %08x, want %08x", gotB, wantB)
 	}
@@ -299,5 +310,89 @@ func TestHistoryTokenIncludesProjectionRevision(t *testing.T) {
 	missing := HistoryToken(filepath.Join(dir, "missing.jsonl"))
 	if !strings.HasPrefix(missing, "traex-hist-p3-") {
 		t.Fatalf("missing path HistoryToken = %q, want projection-versioned prefix %q", missing, "traex-hist-p3-")
+	}
+}
+
+func TestHistoryTokenNonEmptyPrefixWithZeroChecksum(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rollout.jsonl")
+	if err := os.WriteFile(path, []byte("head\nold\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	first := HistoryToken(path)
+	// Model a previous non-empty prefix whose checksum happens to be zero.
+	historyTokens.mu.Lock()
+	historyTokens.seens[path].prefixCRC = 0
+	historyTokens.mu.Unlock()
+	if err := os.WriteFile(path, []byte("head\nnew\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if next := HistoryToken(path); next == first {
+		t.Fatalf("rewrite with a previous zero checksum kept token %q", next)
+	}
+}
+
+func TestHistoryTokenReadFailureDoesNotReplaceSnapshot(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rollout.jsonl")
+	if err := os.WriteFile(path, []byte("head\nitem\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	first := HistoryToken(path)
+	// A directory can be opened and statted but cannot be read as a rollout.
+	if err := os.Rename(path, path+".old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadHistoryToken(path); err == nil {
+		t.Fatal("read directory as a rollout without an error")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(path+".old", path); err != nil {
+		t.Fatal(err)
+	}
+	if next := HistoryToken(path); next != first {
+		t.Fatalf("failed read changed the next good observation: %q -> %q", first, next)
+	}
+}
+
+func TestHistoryTokenConcurrentReadersCountOneRewrite(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rollout.jsonl")
+	if err := os.WriteFile(path, []byte("head\nold\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	first := HistoryToken(path)
+	if err := os.WriteFile(path, []byte("head\nnew\n"+strings.Repeat("item\n", 65536)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// One completed rewrite, no writers. Every observer must see the same
+	// successor, even when several readers start with the old generation.
+	const readers = 16
+	start := make(chan struct{})
+	tokens := make(chan string, readers)
+	for range readers {
+		go func() {
+			<-start
+			tokens <- HistoryToken(path)
+		}()
+	}
+	close(start)
+	want := strings.TrimSuffix(first, ".r0") + ".r1"
+	for range readers {
+		if got := <-tokens; got != want {
+			t.Errorf("concurrent read = %q, want %q", got, want)
+		}
+	}
+	if got := HistoryToken(path); got != want {
+		t.Errorf("next read = %q, want %q", got, want)
+	}
+}
+
+func TestHashHistoryFileRejectsPartialRead(t *testing.T) {
+	r := io.MultiReader(strings.NewReader("head\npartial"), iotest.ErrReader(io.ErrUnexpectedEOF))
+	if _, _, _, _, err := hashHistoryFile(r, 8, true); err != io.ErrUnexpectedEOF {
+		t.Fatalf("partial read error = %v, want %v", err, io.ErrUnexpectedEOF)
 	}
 }

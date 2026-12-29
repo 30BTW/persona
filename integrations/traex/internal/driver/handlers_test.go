@@ -1351,3 +1351,91 @@ func TestHandleInterruptConfirmsOnlyARunningTurn(t *testing.T) {
 		}
 	})
 }
+
+func TestBackfillWatchRestartsAfterMidPageRewrite(t *testing.T) {
+	d, err := New(Config{Home: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	const sid = "watch"
+	d.watches[sid] = watchState{History: "first"}
+	var cursors []int64
+	read := func(_ string, p traexstore.PageParams) (traexstore.Page, string, *int64, error) {
+		after := *p.AfterSeq
+		cursors = append(cursors, after)
+		history := "first"
+		if len(cursors) > 1 {
+			history = "second"
+		}
+		return traexstore.Page{ToSeq: after + 1, MoreAfter: after == 3}, history, nil, nil
+	}
+	d.backfillPages(context.Background(), sid, 3, "first", read)
+	if len(cursors) != 3 || cursors[0] != 3 || cursors[1] != 4 || cursors[2] != 0 {
+		t.Fatalf("backfill reads = %v, want [3 4 0] after a mid-stream rewrite", cursors)
+	}
+	if history := d.watches[sid].History; history != "second" {
+		t.Fatalf("watch history = %q after reset", history)
+	}
+}
+
+func TestBackfillWatchBoundsRepeatedRewrites(t *testing.T) {
+	sockDir, err := os.MkdirTemp("/tmp", "traex-replay-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	node := fakenode.Start(t, fakenode.Options{Dir: sockDir})
+	d, err := New(Config{Home: t.TempDir(), SocketPath: node.SocketPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := d.rt.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.WaitReady(ctx); err != nil {
+		t.Fatal(err)
+	}
+	const sid = "watch"
+	d.watches[sid] = watchState{History: "a"}
+	resets := 0
+	var lastReset string
+	read := func(_ string, p traexstore.PageParams) (traexstore.Page, string, *int64, error) {
+		after := *p.AfterSeq
+		if after == 0 {
+			resets++
+			if resets > 2 {
+				t.Fatal("unbounded backfill restart")
+			}
+			lastReset = strings.Repeat("b", resets)
+			return traexstore.Page{ToSeq: 1, MoreAfter: true}, lastReset, nil, nil
+		}
+		return traexstore.Page{ToSeq: after + 1, MoreAfter: true}, strings.Repeat("b", resets+1), nil, nil
+	}
+	d.backfillPages(ctx, sid, 7, "a", read)
+	if resets != 2 || d.watches[sid].History != lastReset {
+		t.Fatalf("resets = %d, committed generation %q without a reset from zero", resets, d.watches[sid].History)
+	}
+	// A round trip flushes all earlier notifications on this connection.
+	if err := node.Call(ctx, "session.list", map[string]any{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	events := node.EventsNamed(runtimesdk.EventSessionItems)
+	if len(events) != resets {
+		t.Fatalf("got %d replay events for %d resets", len(events), resets)
+	}
+	for i, ev := range events {
+		var page watchItemsEvent
+		if err := json.Unmarshal(ev.Params, &page); err != nil {
+			t.Fatal(err)
+		}
+		last := i == len(events)-1
+		if page.FromSeq == nil || *page.FromSeq != 0 || page.ToSeq != 1 ||
+			!page.BatchMore || page.MoreAfter != last {
+			t.Fatalf("replay page %d = %s, want a reset and continuation only on the last page", i, ev.Params)
+		}
+	}
+}

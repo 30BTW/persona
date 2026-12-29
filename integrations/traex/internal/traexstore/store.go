@@ -333,7 +333,11 @@ func (s *Store) ReadPage(sessionID string, p PageParams) (Page, string, error) {
 	}
 	items := eventsToItems(events)
 	page := pageItems(items, p)
-	return page, HistoryToken(path), nil
+	history, err := ReadHistoryToken(path)
+	if err != nil {
+		return Page{}, "", err
+	}
+	return page, history, nil
 }
 
 // HistoryToken returns a stable source-generation identity for a canonical
@@ -349,6 +353,13 @@ func (s *Store) ReadPage(sessionID string, p PageParams) (Page, string, error) {
 // by absolute path, mirroring the long-lived transcript file identity in
 // server/internal/transcript.
 func HistoryToken(path string) string {
+	token, _ := ReadHistoryToken(path)
+	return token
+}
+
+// ReadHistoryToken returns a read error alongside the fallback path identity.
+// Only a complete read can advance the observed rollout generation.
+func ReadHistoryToken(path string) (string, error) {
 	return historyTokens.token(path)
 }
 
@@ -356,8 +367,11 @@ func HistoryToken(path string) string {
 // path so a pure append is distinguishable from a rewrite. It is safe for
 // concurrent use.
 type historyTokenRegistry struct {
-	mu    sync.Mutex
-	seens map[string]*historyGeneration
+	// Hold one stripe across observation, file I/O and publication. Unrelated
+	// paths can proceed in parallel without retaining a lock per rollout.
+	stripes [64]sync.Mutex
+	mu      sync.Mutex
+	seens   map[string]*historyGeneration
 }
 
 type historyGeneration struct {
@@ -375,11 +389,15 @@ var historyTokens = &historyTokenRegistry{seens: map[string]*historyGeneration{}
 // after_seq cursors and cached transcript pages across plugin upgrades.
 const ProjectionVersion = 3
 
-func (r *historyTokenRegistry) token(path string) string {
+func (r *historyTokenRegistry) token(path string) (string, error) {
 	base := fnv.New64a()
 	_, _ = base.Write([]byte(path))
 	pathPart := base.Sum64()
 	pathToken := fmt.Sprintf("traex-hist-p%d-%016x", ProjectionVersion, pathPart)
+
+	stripe := &r.stripes[pathPart%uint64(len(r.stripes))]
+	stripe.Lock()
+	defer stripe.Unlock()
 
 	r.mu.Lock()
 	prev := r.seens[path]
@@ -394,12 +412,12 @@ func (r *historyTokenRegistry) token(path string) string {
 	if err != nil {
 		// A missing/unreadable file still gets a deterministic path identity;
 		// callers surface the read error separately.
-		return pathToken
+		return pathToken, err
 	}
 	defer f.Close()
 	st, err := f.Stat()
 	if err != nil {
-		return pathToken
+		return pathToken, err
 	}
 	ino := fileInode(st)
 
@@ -407,7 +425,10 @@ func (r *historyTokenRegistry) token(path string) string {
 	// the stored size and CRC describe one snapshot even when an active file
 	// grows between Stat and the streaming read (docs/lessons/transcript.md:
 	// active session files grow while being read).
-	wholeCRC, knownPrefixCRC, firstCRC, hashed := hashHistoryFile(f, prevCopy.size, hasPrev)
+	wholeCRC, knownPrefixCRC, firstCRC, hashed, err := hashHistoryFile(f, prevCopy.size, hasPrev)
+	if err != nil {
+		return pathToken, err
+	}
 
 	rewritten := false
 	if hasPrev {
@@ -418,7 +439,7 @@ func (r *historyTokenRegistry) token(path string) string {
 		case prevCopy.ino != 0 && ino != 0 && ino != prevCopy.ino:
 			// Atomic replace (write temp + rename).
 			rewritten = true
-		case hashed >= prevCopy.size && prevCopy.prefixCRC != 0 &&
+		case prevCopy.size > 0 &&
 			knownPrefixCRC != prevCopy.prefixCRC:
 			// Any byte inside the previously observed prefix changed: an
 			// in-place edit or a growing rewrite that keeps the same inode
@@ -444,7 +465,7 @@ func (r *historyTokenRegistry) token(path string) string {
 
 	// The body hash is the first record's CRC (the canonical firstHash), so a
 	// pure append leaves every token component stable; gen carries rewrites.
-	return fmt.Sprintf("traex-hist-p%d-%016x.%x.%08x.r%d", ProjectionVersion, pathPart, ino, firstCRC, gen)
+	return fmt.Sprintf("traex-hist-p%d-%016x.%x.%08x.r%d", ProjectionVersion, pathPart, ino, firstCRC, gen), nil
 }
 
 // hashHistoryFile streams the rollout once. It returns the CRC of the whole
@@ -455,7 +476,7 @@ func (r *historyTokenRegistry) token(path string) string {
 // caller pairs that count with wholeCRC rather than an earlier Stat size so an
 // active file that grows during the read cannot leave size and CRC from
 // different snapshots.
-func hashHistoryFile(f *os.File, prevSize int64, hasPrev bool) (wholeCRC, knownPrefixCRC, firstCRC uint32, hashed int64) {
+func hashHistoryFile(f io.Reader, prevSize int64, hasPrev bool) (wholeCRC, knownPrefixCRC, firstCRC uint32, hashed int64, err error) {
 	wholeHash := crc32.NewIEEE()
 	firstHash := crc32.NewIEEE()
 	var prefixHash hash.Hash32
@@ -492,8 +513,11 @@ func hashHistoryFile(f *os.File, prevSize int64, hasPrev bool) (wholeCRC, knownP
 			}
 			total += int64(n)
 		}
-		if err != nil {
+		if err == io.EOF {
 			break
+		}
+		if err != nil {
+			return 0, 0, 0, 0, err
 		}
 	}
 	wholeCRC = wholeHash.Sum32()
@@ -501,7 +525,7 @@ func hashHistoryFile(f *os.File, prevSize int64, hasPrev bool) (wholeCRC, knownP
 		knownPrefixCRC = prefixHash.Sum32()
 	}
 	firstCRC = firstHash.Sum32()
-	return wholeCRC, knownPrefixCRC, firstCRC, total
+	return wholeCRC, knownPrefixCRC, firstCRC, total, nil
 }
 
 // Tail reads events appended after byte offset and returns their items plus

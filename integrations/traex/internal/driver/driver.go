@@ -294,12 +294,15 @@ func (d *Driver) Close() error {
 	if d.cancel != nil {
 		d.cancel()
 	}
-	_ = d.rt.Close()
 	d.appMu.Lock()
 	d.appClosed = true
 	app := d.app
 	d.app = nil
 	d.appMu.Unlock()
+	// Release interrupt waiters before waiting for the runtime to shut down.
+	d.turns.completeAll()
+	d.forgetFinishedTurns()
+	_ = d.rt.Close()
 	if app != nil {
 		_ = app.Close()
 	}

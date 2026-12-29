@@ -66,7 +66,10 @@ func (d *Driver) seedStateFromDisk(st *sessionState, canonicalID string) error {
 	if err != nil {
 		return err
 	}
-	history := traexstore.HistoryToken(path)
+	history, err := traexstore.ReadHistoryToken(path)
+	if err != nil {
+		return err
+	}
 	items, offset, partial, err := d.store.Tail(canonicalID, 0, 1)
 	if err != nil && !partial {
 		return err
@@ -162,7 +165,10 @@ func (d *Driver) syncDisk(st *sessionState, sid, canonical string) {
 	var curHistory string
 	rewritten := false
 	if path, err := d.store.PathFor(canonical); err == nil {
-		curHistory = traexstore.HistoryToken(path)
+		curHistory, err = traexstore.ReadHistoryToken(path)
+		if err != nil {
+			return
+		}
 		prevHistory := st.book.historyToken()
 		if prevHistory != "" && curHistory != "" && curHistory != prevHistory {
 			rewritten = true
@@ -190,6 +196,7 @@ func (d *Driver) syncDisk(st *sessionState, sid, canonical string) {
 		if cur := d.sessions[sid]; cur == st {
 			cur.cursor = next
 			cur.log = append(cur.log[:0], items...)
+			cur.logHistory = curHistory
 		}
 		d.mu.Unlock()
 		d.pushRewriteReset(sid, curHistory, items)

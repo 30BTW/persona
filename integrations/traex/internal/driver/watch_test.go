@@ -607,3 +607,28 @@ func TestSyncDiskDetectsAtomicGrowingRewriteAfterIncrementalStart(t *testing.T) 
 		t.Fatalf("rewrite batch items = %+v, want [(rewritten-1,1), (rewritten-2,2)]", reset.Items)
 	}
 }
+
+func TestSyncDiskBindsRewrittenLogToNewHistory(t *testing.T) {
+	d, err := New(Config{Home: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	const id = "12121212-3434-4567-89ab-cdef01234567"
+	writeHandlerRollout(t, d.home, id, []string{metaLine(id), msgLine("user", "old")}, time.Time{})
+	st := d.stateFor(id)
+	d.syncDisk(st, id, id)
+	old := st.book.historyToken()
+	d.emitLiveItem(id, runtimesdk.SessionItem{ID: "old-live", Kind: "text", Role: "assistant", Text: "old tail"})
+	writeHandlerRollout(t, d.home, id, []string{metaLine(id), msgLine("user", "new")}, time.Time{})
+	d.syncDisk(st, id, id)
+	history := st.book.historyToken()
+	if history == "" || history == old {
+		t.Fatalf("rewrite must change history, got %q -> %q", old, history)
+	}
+	d.emitLiveItem(id, runtimesdk.SessionItem{ID: "new-live", Kind: "text", Role: "assistant", Text: "new tail"})
+	log := d.liveLogSnapshot(id, id, history)
+	if len(log) != 2 || log[0].Text != "new" || log[1].ID != "new-live" {
+		t.Fatalf("expected rewritten prefix and its live tail, got %+v", log)
+	}
+}

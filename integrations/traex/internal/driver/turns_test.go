@@ -134,3 +134,36 @@ func itoaTest(i int) string {
 	}
 	return string(b[pos:])
 }
+
+func TestDriverCloseSettlesTurnsAndRejectsLateRegistrations(t *testing.T) {
+	d, err := New(Config{Home: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := d.stateFor("active")
+	st.turnID = "running"
+	d.turns.registerGen(1, st.turnID)
+	d.turns.mu.Lock()
+	done := d.turns.signals[st.turnID].done
+	d.turns.mu.Unlock()
+	if err := d.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	default:
+		t.Error("Close returned with a pending interrupt waiter")
+	}
+	if st.turnID != "" {
+		t.Errorf("session still names turn %q after Close", st.turnID)
+	}
+	for _, gen := range []uint64{0, 1, 2} {
+		d.turns.registerGen(gen, "late")
+		if !d.turns.finished("late") || !d.turns.quiet() {
+			t.Errorf("generation %d admitted work after Close", gen)
+		}
+	}
+	if err := d.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
