@@ -1099,8 +1099,13 @@ func writeVisibleTextSample(b *strings.Builder, texts []string) {
 	fmt.Fprintf(b, "Visible texts (sample): %s\n", strings.Join(preview, " | "))
 }
 
+const (
+	screenshotTempPrefix   = ".shot-"
+	screenshotTempStaleAge = 10 * time.Minute
+)
+
 func writePrivateFileAtomic(dir, dst string, data []byte) error {
-	f, err := os.CreateTemp(dir, ".shot-*")
+	f, err := os.CreateTemp(dir, screenshotTempPrefix+"*")
 	if err != nil {
 		return err
 	}
@@ -1164,11 +1169,19 @@ func pruneOldScreenshots(dir string, keep int) {
 	if err != nil {
 		return
 	}
-	// Exclude dotfiles (including in-flight .shot-* atomic temp files) so
-	// concurrent captures never delete each other's temporary files.
+	now := time.Now()
+	// Exclude dotfiles from retention count so concurrent .shot-* atomic writes
+	// are never pruned while active, while reclaiming stale .shot-* temp files
+	// orphaned by a prior crash.
 	visible := make([]os.DirEntry, 0, len(entries))
 	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), ".") {
+		name := e.Name()
+		if strings.HasPrefix(name, ".") {
+			if strings.HasPrefix(name, screenshotTempPrefix) {
+				if info, ierr := e.Info(); ierr == nil && info.Mode().IsRegular() && now.Sub(info.ModTime()) >= screenshotTempStaleAge {
+					_ = os.Remove(filepath.Join(dir, name))
+				}
+			}
 			continue
 		}
 		visible = append(visible, e)

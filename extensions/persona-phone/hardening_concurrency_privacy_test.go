@@ -936,3 +936,307 @@ func TestPropertySensitiveCustomFieldAndFocusedSiblingPasteGuard(t *testing.T) {
 		t.Fatalf("anti-vacuity gate: checked=%d, want >= %d", checked, propertySeeds*3)
 	}
 }
+
+// Cancelling a task while waitPhoneResume's handover timeout is firing must
+// never emit a conflicting second terminal session ("failed" after "cancelled"),
+// must not overwrite cancelled state or append a handover_timeout event, and a
+// normal handover timeout must emit only a single "failed" terminal session.
+func TestCancelAndHandoverTimeoutEmitAtMostOneTerminalSession(t *testing.T) {
+	t.Run("sendSession_rejects_conflicting_and_duplicate_terminal_sessions", func(t *testing.T) {
+		dev := sampleDevice("dev_term_guard", "Term Guard Phone", "EX-TG", true, true)
+		hub := newFakeDeviceRelayHub(dev)
+		var mu sync.Mutex
+		var sent []string
+		hub.onCall = func(_ context.Context, p wire.DeviceRelayCallParams, payload phoneControlRelayPayload) (wire.DeviceRelayCallResult, error) {
+			if payload.Op == phoneControlOpSession {
+				var req screenSessionRequest
+				_ = json.Unmarshal(payload.Args, &req)
+				mu.Lock()
+				sent = append(sent, req.Status)
+				mu.Unlock()
+				return okCallResult(p, screenSessionResponse{TaskID: req.TaskID}), nil
+			}
+			return okCallResult(p, map[string]any{}), nil
+		}
+		bridge := newPhoneControlBridge(hub)
+		mt := &hubManagedTask{
+			deviceID: string(dev.DeviceID),
+			bridge:   bridge,
+			task: remoteTask{
+				TaskID: "task-term-1",
+				Status: "cancelled",
+			},
+		}
+
+		// Conflicting terminal status ("failed" while task is already "cancelled")
+		// must be rejected without calling the phone or burning the terminal slot.
+		if _, err := mt.sendSession(context.Background(), screenSessionRequest{
+			TaskID: mt.task.TaskID,
+			Status: "failed",
+		}); !errors.Is(err, errCancelled) {
+			t.Fatalf("conflicting terminal sendSession err = %v, want errCancelled", err)
+		}
+
+		// Matching terminal status ("cancelled") is allowed once.
+		if _, err := mt.sendSession(context.Background(), screenSessionRequest{
+			TaskID: mt.task.TaskID,
+			Status: "cancelled",
+		}); err != nil {
+			t.Fatalf("first matching terminal sendSession err = %v, want nil", err)
+		}
+
+		// Any subsequent terminal or non-terminal session must be rejected.
+		for _, st := range []string{"cancelled", "failed", "done", "running", ""} {
+			if _, err := mt.sendSession(context.Background(), screenSessionRequest{
+				TaskID: mt.task.TaskID,
+				Status: st,
+			}); !errors.Is(err, errCancelled) {
+				t.Fatalf("post-terminal sendSession(%q) err = %v, want errCancelled", st, err)
+			}
+		}
+
+		mu.Lock()
+		got := append([]string(nil), sent...)
+		mu.Unlock()
+		if len(got) != 1 || got[0] != "cancelled" {
+			t.Fatalf("sent sessions = %v, want [cancelled]", got)
+		}
+	})
+
+	t.Run("normal_handover_timeout_sends_single_failed_session", func(t *testing.T) {
+		dev := sampleDevice("dev_ho_single", "HO Single Phone", "EX-HS", true, true)
+		hub := newFakeDeviceRelayHub(dev)
+		var mu sync.Mutex
+		var terminalStatuses []string
+		hub.onCall = func(_ context.Context, p wire.DeviceRelayCallParams, payload phoneControlRelayPayload) (wire.DeviceRelayCallResult, error) {
+			switch payload.Op {
+			case phoneControlOpSession:
+				var req screenSessionRequest
+				_ = json.Unmarshal(payload.Args, &req)
+				if isTerminalStatus(req.Status) {
+					mu.Lock()
+					terminalStatuses = append(terminalStatuses, req.Status)
+					mu.Unlock()
+				}
+				return okCallResult(p, screenSessionResponse{
+					TaskID:         req.TaskID,
+					OverlayControl: overlayControlState{HandoverPhase: "pending_attention"},
+				}), nil
+			case phoneControlOpObserve:
+				return testScreenObserveResult(p), nil
+			default:
+				return okCallResult(p, map[string]any{}), nil
+			}
+		}
+		hub.onModel = func(_ context.Context, _ wire.ModelCompleteParams) (wire.ModelCompleteResult, error) {
+			return wire.ModelCompleteResult{Model: "test", JSON: json.RawMessage(`{"action":"hand_to_user","reason":"Need user confirmation"}`)}, nil
+		}
+
+		r := newHubRunner()
+		baseCtx, cancelBase := context.WithCancel(context.Background())
+		t.Cleanup(cancelBase)
+		r.setBaseContext(baseCtx)
+		r.overlayPollMs = 200 * time.Millisecond
+		r.setHandoverTimeout(20 * time.Millisecond)
+		bridge := newPhoneControlBridge(hub)
+		devEntry := deviceEntry{id: string(dev.DeviceID), name: dev.Name, online: true, enabled: true, ready: true}
+
+		tk, err := r.start(devEntry, hub, bridge, "handover timeout single terminal", "", "", nil)
+		if err != nil {
+			t.Fatalf("start: %v", err)
+		}
+		awaitTaskStatus(t, r, devEntry.id, tk.TaskID, "failed", 5*time.Second)
+		awaitSemaphoreFree(t, r, devEntry.id)
+
+		mu.Lock()
+		got := append([]string(nil), terminalStatuses...)
+		mu.Unlock()
+		if len(got) != 1 || got[0] != "failed" {
+			t.Fatalf("terminal sessions on handover timeout = %v, want [failed]", got)
+		}
+	})
+
+	t.Run("cancel_races_handover_timeout_never_sends_conflicting_failed", func(t *testing.T) {
+		const rounds = 20
+		for round := 0; round < rounds; round++ {
+			devID := fmt.Sprintf("dev_ho_race_%d", round)
+			dev := sampleDevice(devID, "HO Race Phone", "EX-HR", true, true)
+			hub := newFakeDeviceRelayHub(dev)
+
+			waitingEntered := make(chan struct{})
+			var waitingOnce sync.Once
+			releaseWaiting := make(chan struct{})
+			var releaseOnce sync.Once
+			release := func() { releaseOnce.Do(func() { close(releaseWaiting) }) }
+
+			var mu sync.Mutex
+			var terminalStatuses []string
+			hub.onCall = func(ctx context.Context, p wire.DeviceRelayCallParams, payload phoneControlRelayPayload) (wire.DeviceRelayCallResult, error) {
+				switch payload.Op {
+				case phoneControlOpSession:
+					var req screenSessionRequest
+					_ = json.Unmarshal(payload.Args, &req)
+					if req.Status == "waiting_on_phone" {
+						waitingOnce.Do(func() { close(waitingEntered) })
+						<-releaseWaiting
+					}
+					if isTerminalStatus(req.Status) {
+						mu.Lock()
+						terminalStatuses = append(terminalStatuses, req.Status)
+						mu.Unlock()
+					}
+					return okCallResult(p, screenSessionResponse{
+						TaskID:         req.TaskID,
+						OverlayControl: overlayControlState{HandoverPhase: "pending_attention"},
+					}), nil
+				case phoneControlOpObserve:
+					return testScreenObserveResult(p), nil
+				default:
+					return okCallResult(p, map[string]any{}), nil
+				}
+			}
+			hub.onModel = func(_ context.Context, _ wire.ModelCompleteParams) (wire.ModelCompleteResult, error) {
+				return wire.ModelCompleteResult{Model: "test", JSON: json.RawMessage(`{"action":"hand_to_user","reason":"Need manual verification"}`)}, nil
+			}
+
+			r := newHubRunner()
+			baseCtx, cancelBase := context.WithCancel(context.Background())
+			r.setBaseContext(baseCtx)
+			r.overlayPollMs = 500 * time.Millisecond
+			// Ultra-short handover timeout ensures timeoutCh and ctx.Done() are both
+			// ready immediately after waiting_on_phone returns so select exercises
+			// the timeout branch while cancel is in flight.
+			r.setHandoverTimeout(time.Nanosecond)
+			bridge := newPhoneControlBridge(hub)
+			devEntry := deviceEntry{id: devID, name: dev.Name, online: true, enabled: true, ready: true}
+
+			tk, err := r.start(devEntry, hub, bridge, fmt.Sprintf("race-%d", round), "", "", nil)
+			if err != nil {
+				cancelBase()
+				t.Fatalf("round %d start: %v", round, err)
+			}
+			awaitClosedSignal(t, waitingEntered, fmt.Sprintf("round %d waiting_on_phone", round))
+
+			cancelDone := make(chan error, 1)
+			go func() {
+				res, ok, cerr := r.cancel(devID, tk.TaskID)
+				if cerr != nil {
+					cancelDone <- cerr
+					return
+				}
+				if !ok || !res.Accepted {
+					cancelDone <- fmt.Errorf("round %d cancel = (%+v, %t), want accepted", round, res, ok)
+					return
+				}
+				cancelDone <- nil
+			}()
+
+			// Wait until cancel has transitioned local state to cancelled while
+			// blocked on sessionMu behind waiting_on_phone, then release the RPC.
+			awaitTaskStatus(t, r, devID, tk.TaskID, "cancelled", 5*time.Second)
+			release()
+
+			select {
+			case cerr := <-cancelDone:
+				if cerr != nil {
+					cancelBase()
+					t.Fatal(cerr)
+				}
+			case <-time.After(5 * time.Second):
+				cancelBase()
+				t.Fatalf("round %d: cancel did not finish", round)
+			}
+			awaitSemaphoreFree(t, r, devID)
+
+			cur, ok := r.get(devID, tk.TaskID)
+			if !ok || cur.Status != "cancelled" {
+				cancelBase()
+				t.Fatalf("round %d: final task status = %q (ok=%t), want cancelled", round, cur.Status, ok)
+			}
+			rec, ok, err := r.export(devID, tk.TaskID, "")
+			if err != nil || !ok {
+				cancelBase()
+				t.Fatalf("round %d: export = (%v, %t)", round, err, ok)
+			}
+			for _, rawEv := range rec.Events {
+				if strings.Contains(string(rawEv), `"handover_timeout"`) {
+					cancelBase()
+					t.Fatalf("round %d: cancelled task recorded spurious handover_timeout event: %s", round, string(rawEv))
+				}
+			}
+
+			mu.Lock()
+			got := append([]string(nil), terminalStatuses...)
+			mu.Unlock()
+			cancelBase()
+			if len(got) != 1 || got[0] != "cancelled" {
+				t.Fatalf("round %d: terminal sessions = %v, want single [cancelled]", round, got)
+			}
+		}
+	})
+}
+
+// Stale .shot-* temp files left behind by a prior crash must be reclaimed by
+// pruneOldScreenshots (even when visible files are under the retention cap),
+// while fresh in-flight .shot-* files, unrelated dotfiles, and directories are
+// left untouched.
+func TestPruneOldScreenshotsReclaimsStaleTempFilesOnly(t *testing.T) {
+	dir := t.TempDir()
+	// Fewer visible screenshots than keep=20 to ensure stale temp cleanup runs
+	// even when visible retention does not need to prune anything.
+	for i := 0; i < 2; i++ {
+		name := filepath.Join(dir, fmt.Sprintf("phone-20261230-0200%02d-aa%02x.jpg", i, i))
+		if err := os.WriteFile(name, []byte("visible"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	staleTmp := filepath.Join(dir, ".shot-orphaned-crash-1")
+	if err := os.WriteFile(staleTmp, []byte("orphan"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	staleTime := time.Now().Add(-15 * time.Minute)
+	if err := os.Chtimes(staleTmp, staleTime, staleTime); err != nil {
+		t.Fatal(err)
+	}
+
+	freshTmp := filepath.Join(dir, ".shot-inflight-active-2")
+	if err := os.WriteFile(freshTmp, []byte("active"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	freshTime := time.Now().Add(-2 * time.Minute)
+	if err := os.Chtimes(freshTmp, freshTime, freshTime); err != nil {
+		t.Fatal(err)
+	}
+
+	otherDotfile := filepath.Join(dir, ".keep")
+	if err := os.WriteFile(otherDotfile, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(otherDotfile, staleTime, staleTime); err != nil {
+		t.Fatal(err)
+	}
+
+	staleShotDir := filepath.Join(dir, ".shot-dir-ignored")
+	if err := os.Mkdir(staleShotDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(staleShotDir, staleTime, staleTime); err != nil {
+		t.Fatal(err)
+	}
+
+	pruneOldScreenshots(dir, 20)
+
+	if _, err := os.Stat(staleTmp); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("stale .shot-* temp file was not reclaimed (stat err=%v)", err)
+	}
+	if _, err := os.Stat(freshTmp); err != nil {
+		t.Fatalf("fresh in-flight .shot-* temp file was deleted: %v", err)
+	}
+	if _, err := os.Stat(otherDotfile); err != nil {
+		t.Fatalf("unrelated dotfile .keep was deleted: %v", err)
+	}
+	if info, err := os.Stat(staleShotDir); err != nil || !info.IsDir() {
+		t.Fatalf("non-regular .shot-* directory was altered: info=%v err=%v", info, err)
+	}
+}

@@ -246,6 +246,7 @@ type hubManagedTask struct {
 	activeCallID          string
 	startedOnPhone        bool
 	skipFinalSession      bool
+	terminalSessionSent   bool // guarded by sessionMu; at most one terminal session per task
 	modelName             string
 	modelCalls            int
 	modelDurationMs       int64
@@ -291,22 +292,32 @@ func (mt *hubManagedTask) setActiveCallID(callID string) {
 	mt.mu.Unlock()
 }
 
-// sendSession serializes phone session RPCs for a single task and prevents
+// sendSession serializes phone session RPCs for a single task, prevents
 // non-terminal session updates from racing with or arriving after a terminal
-// cancel session. Lock order is always sessionMu -> mu.
+// state, and enforces at-most-one terminal session matching the task's
+// terminal status. Lock order is always sessionMu -> mu.
 func (mt *hubManagedTask) sendSession(ctx context.Context, req screenSessionRequest) (screenSessionResponse, error) {
 	if mt.bridge == nil {
 		return screenSessionResponse{}, errUnavailable
 	}
 	mt.sessionMu.Lock()
 	defer mt.sessionMu.Unlock()
-	if !isTerminalStatus(req.Status) {
-		mt.mu.Lock()
-		term := isTerminalStatus(mt.task.Status)
-		mt.mu.Unlock()
-		if term || ctx.Err() != nil {
+	if mt.terminalSessionSent {
+		return screenSessionResponse{}, errCancelled
+	}
+	mt.mu.Lock()
+	curStatus := mt.task.Status
+	mt.mu.Unlock()
+	if isTerminalStatus(req.Status) {
+		if isTerminalStatus(curStatus) && curStatus != req.Status {
 			return screenSessionResponse{}, errCancelled
 		}
+		res, err := mt.bridge.Session(ctx, mt.deviceID, req)
+		mt.terminalSessionSent = true
+		return res, err
+	}
+	if isTerminalStatus(curStatus) || ctx.Err() != nil {
+		return screenSessionResponse{}, errCancelled
 	}
 	return mt.bridge.Session(ctx, mt.deviceID, req)
 }
@@ -1037,14 +1048,12 @@ func (r *hubRunner) cancel(deviceID, taskID string) (cancelResponse, bool, error
 		if activeCallID != "" {
 			_ = bridge.Cancel(bgCtx, devID, activeCallID, "caller_cancelled")
 		}
-		mt.sessionMu.Lock()
-		_, _ = bridge.Session(bgCtx, devID, screenSessionRequest{
+		_, _ = mt.sendSession(bgCtx, screenSessionRequest{
 			TaskID:  canonTaskID,
 			Status:  "cancelled",
 			Step:    curStep,
 			Summary: mt.text().cancelledRemotelySummary,
 		})
-		mt.sessionMu.Unlock()
 	}
 	return cancelResponse{TaskID: canonTaskID, Accepted: true}, true, nil
 }
@@ -1253,7 +1262,7 @@ func (r *hubRunner) runLoop(ctx context.Context, mt *hubManagedTask, dev deviceE
 
 	mt.sessionMu.Lock()
 	mt.mu.Lock()
-	if ctx.Err() != nil || isTerminalStatus(mt.task.Status) {
+	if ctx.Err() != nil || isTerminalStatus(mt.task.Status) || mt.terminalSessionSent {
 		mt.mu.Unlock()
 		mt.sessionMu.Unlock()
 		r.finishCancelled(mt, 0, mt.text().cancelled)
@@ -2585,9 +2594,22 @@ func (r *hubRunner) waitPhoneResume(
 			r.finishCancelled(mt, step, mt.text().cancelledWaitingPhone)
 			return false
 		case <-timeoutCh:
+			if ctx.Err() != nil {
+				r.finishCancelled(mt, step, mt.text().cancelledWaitingPhone)
+				return false
+			}
 			mt.mu.Lock()
+			if isTerminalStatus(mt.task.Status) {
+				mt.mu.Unlock()
+				return false
+			}
 			mt.addEventLocked(step, "handover_timeout", fmt.Sprintf("Handover timed out after %ds waiting on phone", timeoutS))
+			transitioned := mt.finishFailedLocked(step, "user_handover_timeout", fmt.Sprintf(mt.text().handoverTimeoutFmt, timeoutS))
 			mt.mu.Unlock()
+			if !transitioned {
+				return false
+			}
+			r.maybeNotifyTerminal(mt, step)
 			tctx, tcancel := context.WithTimeout(context.Background(), 3*time.Second)
 			_, _ = mt.sendSession(tctx, screenSessionRequest{
 				TaskID:  mt.task.TaskID,
@@ -2596,7 +2618,6 @@ func (r *hubRunner) waitPhoneResume(
 				Summary: mt.text().handoverTimedOut,
 			})
 			tcancel()
-			r.finishFailed(mt, step, "user_handover_timeout", fmt.Sprintf(mt.text().handoverTimeoutFmt, timeoutS))
 			return false
 		case <-ticker.C:
 			if status == "waiting_on_phone" && !reminded && reminderAfter > 0 && time.Since(waitStarted) >= reminderAfter {
@@ -2709,22 +2730,26 @@ func (r *hubRunner) setState(mt *hubManagedTask, mutate func(*remoteTask)) {
 	mt.mu.Unlock()
 }
 
-func (r *hubRunner) finishFailed(mt *hubManagedTask, step int, kind, reason string) {
-	transitioned := false
-	mt.mu.Lock()
-	if !isTerminalStatus(mt.task.Status) {
-		s := step
-		scrubbed := mt.scrubLocked(reason)
-		mt.task.Status = "failed"
-		mt.task.Step = &s
-		mt.task.FailureKind = kind
-		mt.task.Reason = scrubbed
-		mt.task.Answerable = false
-		mt.finishedAtMs = time.Now().UnixMilli()
-		mt.addEventLocked(step, "failed", scrubbed)
-		mt.signalLocked()
-		transitioned = true
+func (mt *hubManagedTask) finishFailedLocked(step int, kind, reason string) bool {
+	if isTerminalStatus(mt.task.Status) {
+		return false
 	}
+	s := step
+	scrubbed := mt.scrubLocked(reason)
+	mt.task.Status = "failed"
+	mt.task.Step = &s
+	mt.task.FailureKind = kind
+	mt.task.Reason = scrubbed
+	mt.task.Answerable = false
+	mt.finishedAtMs = time.Now().UnixMilli()
+	mt.addEventLocked(step, "failed", scrubbed)
+	mt.signalLocked()
+	return true
+}
+
+func (r *hubRunner) finishFailed(mt *hubManagedTask, step int, kind, reason string) {
+	mt.mu.Lock()
+	transitioned := mt.finishFailedLocked(step, kind, reason)
 	mt.mu.Unlock()
 	if transitioned {
 		r.maybeNotifyTerminal(mt, step)
