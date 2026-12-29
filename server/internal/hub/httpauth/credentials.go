@@ -19,12 +19,33 @@ const (
 	WSAuthTokenPrefix = "persona-auth."
 )
 
-func Credential(request *http.Request) (token string, signed bool, cleaned *http.Request) {
-	token = strings.TrimPrefix(request.Header.Get("Authorization"), "Bearer ")
-	subprotocol, cleaned, offered := extractWSSubprotocolToken(request)
-	if token == "" {
-		token = subprotocol
+// extractBearerAuthorization extracts the bearer token from a single canonical
+// "Authorization: Bearer <token>" header. It reports present=false only when
+// the header is absent or a single empty value; duplicate headers, non-Bearer
+// schemes, and empty or whitespace-only bearer values return ("", true) so
+// callers fail closed instead of falling back to lower-priority credentials.
+func extractBearerAuthorization(h http.Header) (token string, present bool) {
+	vals := h.Values("Authorization")
+	if len(vals) == 0 || (len(vals) == 1 && vals[0] == "") {
+		return "", false
 	}
+	if len(vals) != 1 {
+		return "", true
+	}
+	tok, ok := strings.CutPrefix(vals[0], "Bearer ")
+	if !ok || strings.TrimSpace(tok) == "" {
+		return "", true
+	}
+	return tok, true
+}
+
+func Credential(request *http.Request) (token string, signed bool, cleaned *http.Request) {
+	token, authPresent := extractBearerAuthorization(request.Header)
+	subprotocol, cleaned, offered := extractWSSubprotocolToken(request)
+	if authPresent {
+		return token, false, cleaned
+	}
+	token = subprotocol
 	if token == "" && hasQueryParam(request.URL.RawQuery, URLSignParam) {
 		signed = true
 	} else if token == "" && !offered {
@@ -159,7 +180,8 @@ func credentialShaped(s string) string {
 // request returns the one to name. A request with an Authorization header of its own goes as it is, and so does a
 // token no hub issued (control bytes would not go in a header): the center refuses it with 401.
 func WSAuthForCenter(r *http.Request) (*http.Request, string) {
-	if r.URL.Path != "/api/v1/ws" || r.Header.Get("Authorization") != "" {
+	_, authPresent := extractBearerAuthorization(r.Header)
+	if r.URL.Path != "/api/v1/ws" || authPresent {
 		return r, ""
 	}
 	tok, moved, ok := extractWSSubprotocolToken(r)
