@@ -1,5 +1,11 @@
 # Lessons: hub / node and networking
 
+## Compare the individual execution import paths (#49082)
+
+The same architecture test can already fail on the base when a new dependency crosses the execution boundary.
+Compare the reported paths. A single forbidden import from the mode engine also appears under each model
+catalog that reaches it. Keep shared mode validation with the execution rules and launcher negotiation in the node.
+
 ## Partial outbox acknowledgments during a write pause (#45608)
 
 A hub can return a successful reply for a prefix of a batch. Use the acknowledged IDs to distinguish a missing

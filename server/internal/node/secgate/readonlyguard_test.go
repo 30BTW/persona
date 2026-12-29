@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
 	"github.com/nwverse/persona/server/internal/proto"
 	"pgregory.net/rapid"
 )
@@ -47,11 +48,11 @@ func TestEnforcedReadonlyModeRapid(t *testing.T) {
 		}
 		request := rapid.OneOf(rapid.SampledFrom(proto.PermissionModes), rapid.String(), rapid.Just("")).Draw(t, "request")
 		modesCall := rapid.Bool().Draw(t, "modesCall")
-		if ReadonlyModeAllowed(request, got, modesCall) != (request == "" || !modesCall && request == got) {
+		if modelpool.ReadonlyModeAllowed(request, got, modesCall) != (request == "" || !modesCall && request == got) {
 			t.Fatalf("agent %q locked to %q, requested %q (modes=%t)", agent, got, request, modesCall)
 		}
 		reply := rapid.OneOf(rapid.SampledFrom(proto.PermissionModes), rapid.String(), rapid.Just("")).Draw(t, "reply")
-		if ReadonlyModesReplyAllowed(request, reply, got) != (request == "" && (reply == "" || reply == got)) {
+		if modelpool.ReadonlyModesReplyAllowed(request, reply, got) != (request == "" && (reply == "" || reply == got)) {
 			t.Fatalf("agent %q locked to %q, requested %q, reply %q", agent, got, request, reply)
 		}
 	})

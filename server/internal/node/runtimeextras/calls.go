@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
-	"github.com/nwverse/persona/server/internal/node/secgate"
 	"github.com/nwverse/persona/server/internal/node/sessionexec"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -573,7 +573,7 @@ func RuntimeSendBase(text, model, permMode string, images []proto.Image, clientM
 	}
 	switch {
 	case enforcedMode != "":
-		if !secgate.ReadonlyModeAllowed(permMode, enforcedMode, false) {
+		if !modelpool.ReadonlyModeAllowed(permMode, enforcedMode, false) {
 			return agentexec.SendRequest{}, modesUnsupported()
 		}
 		req.EnforceReadonly, req.Mode = !isAgy, enforcedMode

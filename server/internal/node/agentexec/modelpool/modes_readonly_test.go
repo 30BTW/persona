@@ -88,3 +88,11 @@ func TestUpdateModesReadonlyReplyMatchesLauncher(t *testing.T) {
 		}
 	}
 }
+
+func TestReadonlyModeEchoRequiresRecognizedLock(t *testing.T) {
+	for _, mode := range []string{proto.ModeBypass, "auto", "acceptEdits", "unknown"} {
+		if ReadonlyModeAllowed(mode, mode, false) || ReadonlyModesReplyAllowed("", mode, mode) {
+			t.Errorf("matching %q values cannot establish a read-only mode", mode)
+		}
+	}
+}

@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/node/secgate"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/screen"
@@ -1247,7 +1246,7 @@ func UpdateModes(ctx context.Context, id, mode, effort string, pending, changed 
 					// An unchanged reply confirms the lock. Never cache it as a new mode.
 					p.ClearPendingPlan(h, id)
 					p.SetRuntimeModeAck(id, h, "")
-					if !secgate.ReadonlyModesReplyAllowed(requestedMode, permMode, enforcedMode) {
+					if !ReadonlyModesReplyAllowed(requestedMode, permMode, enforcedMode) {
 						return p.RefuseI18n(ctx, "modes_unsupported", "rpc-errors.session_modes_unavailable",
 							rawJSON(refusalData{Delivered: "none", Reason: "session_modes_unavailable"}))
 					}

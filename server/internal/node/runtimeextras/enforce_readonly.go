@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/secgate"
 	"github.com/nwverse/persona/server/internal/node/secgate/taskboundary"
@@ -545,7 +546,7 @@ func DirectModesReadonlyReplyAction(enforceRO, protectedNow bool, requestedMode,
 	if !enforceRO && !protectedNow {
 		return false, false
 	}
-	return !secgate.ReadonlyModesReplyAllowed(requestedMode, replyMode, enforcedMode), true
+	return !modelpool.ReadonlyModesReplyAllowed(requestedMode, replyMode, enforcedMode), true
 }
 
 // DirectModesReadonlyPrecheckBlocked reports whether a non-guest session.modes call or retry must be refused
