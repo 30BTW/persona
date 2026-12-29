@@ -10,15 +10,18 @@ import (
 
 func TestDispatchPlanTranslatesOneWorker(t *testing.T) {
 	for _, tc := range []struct {
-		name, extra, workspace, todoID string
+		name, extra, workspace, todoID, directionID string
 	}{
-		{"existing", `,"cwd":"/workspace/project","workspace":"existing"`, `{"existing":"/workspace/project"}`, ""},
-		{"new", `,"cwd":"/workspace/project","workspace":"new"`, `"new"`, ""},
-		{"none", `,"cwd":"/workspace/project","workspace":"none"`, `"none"`, ""},
-		{"automatic checkout", `,"cwd":"/workspace/project"`, ``, ""},
-		{"managed scratch", ``, `"scratch"`, ""},
-		{"none without cwd", `,"workspace":"none"`, `"scratch"`, ""},
-		{"existing to-do", `,"todo_id":" todo_example "`, `"scratch"`, `"todo_example"`},
+		{"existing", `,"cwd":"/workspace/project","workspace":"existing"`, `{"existing":"/workspace/project"}`, "", ""},
+		{"new", `,"cwd":"/workspace/project","workspace":"new"`, `"new"`, "", ""},
+		{"none", `,"cwd":"/workspace/project","workspace":"none"`, `"none"`, "", ""},
+		{"automatic checkout", `,"cwd":"/workspace/project"`, ``, "", ""},
+		{"managed scratch", ``, `"scratch"`, "", ""},
+		{"none without cwd", `,"workspace":"none"`, `"scratch"`, "", ""},
+		{"existing to-do", `,"todo_id":" todo_example "`, `"scratch"`, `"todo_example"`, ""},
+		{"direction", `,"direction_id":" dir_example "`, `"scratch"`, "", `"dir_example"`},
+		{"blank direction omitted", `,"direction_id":"   "`, `"scratch"`, "", ""},
+		{"existing to-do and direction", `,"todo_id":"todo_example","direction_id":"dir_example"`, `"scratch"`, `"todo_example"`, `"dir_example"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			name, raw, err := AdaptSOTACall(DispatchTool, json.RawMessage(`{"title":"Inspect","prompt":"Inspect material","readonly":false,"user_requested":false,"tier":"coding","machine":"local","done_when":["Record results"],"goal":"Explain behavior"`+tc.extra+`}`))
@@ -31,7 +34,8 @@ func TestDispatchPlanTranslatesOneWorker(t *testing.T) {
 			}
 			for field, want := range map[string]string{
 				"role": `"worker"`, "readonly": `false`, "user_requested": `false`, "workspace": tc.workspace,
-				"tier": `"coding"`, "machine": `"local"`, "done_when": `["Record results"]`, "goal": `"Explain behavior"`, "todo_id": tc.todoID,
+				"tier": `"coding"`, "machine": `"local"`, "done_when": `["Record results"]`, "goal": `"Explain behavior"`,
+				"todo_id": tc.todoID, "direction_id": tc.directionID,
 			} {
 				if got := string(plan.Tasks[0][field]); got != want {
 					t.Errorf("%s got %q, want %q", field, got, want)
@@ -54,6 +58,12 @@ func TestDispatchPlanRejectsInvalidCompactArguments(t *testing.T) {
 		{request + `,"todo_id":42}`, "todo_id must be"},
 		{request + `,"todo_id":["todo_example"]}`, "todo_id must be"},
 		{request + `,"todo_id":"todo_\u0000"}`, "todo_id must be"},
+		{request + `,"direction_id":null}`, "direction_id must be"},
+		{request + `,"direction_id":42}`, "direction_id must be"},
+		{request + `,"direction_id":["dir_example"]}`, "direction_id must be"},
+		{request + `,"direction_id":{}}`, "direction_id must be"},
+		{request + `,"direction_id":"dir_\u0000"}`, "direction_id must be"},
+		{request + `,"direction_id":"dir_\n1"}`, "direction_id must be"},
 		{request + `,"workspace":"scratch"}`, "workspace must be"},
 		{request + `,"workspace":"existing"}`, "requires cwd"},
 		{request + `,"workspace":"new"}`, "requires a repository cwd"},

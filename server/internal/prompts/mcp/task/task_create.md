@@ -8,7 +8,8 @@
   "properties": {
     "title": {"type": "string"},
     "notes": {"type": "string"},
-    "waiting_on": {"type": "string"}
+    "waiting_on": {"type": "string"},
+    "direction_id": {"type": "string"}
   }
 }
 ```

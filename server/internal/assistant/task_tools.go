@@ -1,10 +1,8 @@
 package assistant
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/url"
 	"strconv"
@@ -142,23 +140,14 @@ func (s *Service) taskReviewState(ctx context.Context, self string, t Todo, outw
 }
 
 func (s *Service) toolTaskCreate(ctx context.Context, machine, self string, args json.RawMessage) (string, error) {
-	var in struct {
-		Title     string  `json:"title"`
-		Notes     string  `json:"notes"`
-		WaitingOn *string `json:"waiting_on"`
-	}
-	if err := reqbody.DecodeTaskArgs(args, &in, "title*, notes, waiting_on"); err != nil {
+	title, notes, dir, wait, err := tododir.DecodeTaskCreate(args, func(id string) bool { return s.isLeader(ctx, id) })
+	if err != nil {
 		return "", err
 	}
-	title := strings.TrimSpace(in.Title)
-	wait, err := tododir.ExternalWait(in.WaitingOn)
-	if err != nil || title == "" {
-		return "", cmp.Or(err, errors.New("title is required"))
-	}
-	if ok, outcome, err := s.outboundGate().Confirm(ctx, machine, self, "task_create", title+"\n"+in.Notes, title, args); err != nil || !ok {
+	if ok, outcome, err := s.outboundGate().Confirm(ctx, machine, self, "task_create", title+"\n"+notes, title, args); err != nil || !ok {
 		return todoNotAllowed(outcome, err)
 	}
-	row := s.newTaskTodoRow(ctx, "todo_"+randomHex(8), title, in.Notes, self, "", "", "", "", "")
+	row := s.newTaskTodoRow(ctx, "todo_"+randomHex(8), title, notes, self, "", "", "", "", dir)
 	row.ItemType, row.OwnerRequested = db.ItemTypeTask, s.verifiedOwnerRequestTurn(ctx, machine, self)
 	wait.Apply(&row, row.CreatedAt)
 	task, err := s.insertTodo(ctx, row)

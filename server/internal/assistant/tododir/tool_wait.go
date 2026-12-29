@@ -50,6 +50,29 @@ func ExternalWait(on *string) (db.TodoEdit, error) {
 	return db.TodoEdit{WaitingKind: &kind, WaitingOn: &text}, nil
 }
 
+// DecodeTaskCreate validates task_create arguments, including optional waiting_on and direction_id.
+func DecodeTaskCreate(args json.RawMessage, isLeader func(string) bool) (title, notes, directionID string, wait db.TodoEdit, err error) {
+	var in struct {
+		Title       string  `json:"title"`
+		Notes       string  `json:"notes"`
+		WaitingOn   *string `json:"waiting_on"`
+		DirectionID string  `json:"direction_id"`
+	}
+	if err = reqbody.DecodeTaskArgs(args, &in, "title*, notes, waiting_on, direction_id"); err != nil {
+		return "", "", "", db.TodoEdit{}, err
+	}
+	title = strings.TrimSpace(in.Title)
+	wait, err = ExternalWait(in.WaitingOn)
+	if err != nil || title == "" {
+		return "", "", "", db.TodoEdit{}, cmp.Or(err, errors.New("title is required"))
+	}
+	directionID = strings.TrimSpace(in.DirectionID)
+	if err = CheckDirectionLabel(directionID, isLeader); err != nil {
+		return "", "", "", db.TodoEdit{}, err
+	}
+	return title, in.Notes, directionID, wait, nil
+}
+
 // DecodeTaskUpdate validates the arguments shared by direct and planned task_update calls.
 func DecodeTaskUpdate(args json.RawMessage) (assistantwire.TaskID, db.TodoEdit, error) {
 	var in struct {

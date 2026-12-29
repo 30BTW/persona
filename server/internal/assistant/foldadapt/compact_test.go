@@ -63,13 +63,16 @@ func testSOTASurfaceBudgetAndSchemas(t *testing.T, scene toolfold.Scene) {
 					}
 					wantFields := 7
 					if tool.Name == toolfold.DispatchTool {
-						wantFields = 12
+						wantFields = 13
 					}
 					if err := json.Unmarshal(tool.InputSchema, &schema); err != nil || len(schema.Properties) != wantFields || tool.DeferLoading {
 						t.Errorf("%s: want %d direct properties, got %d, defer=%v (%v)", tool.Name, wantFields, len(schema.Properties), tool.DeferLoading, err)
 					}
 					if tool.Name == toolfold.DispatchTool && len(schema.Properties["role_pipeline"]) == 0 {
 						t.Errorf("task_dispatch missing role_pipeline with collaboration roles on")
+					}
+					if tool.Name == toolfold.DispatchTool && len(schema.Properties["direction_id"]) == 0 {
+						t.Errorf("task_dispatch missing direction_id")
 					}
 				case toolfold.AdvancedSendTool:
 					if !tool.DeferLoading || !bytes.Equal(tool.InputSchema, prompts.Tool("agent_send", lang).InputSchema) {
@@ -158,6 +161,9 @@ func TestSOTASurfaceOmitsRolePipelineWhenRolesOff(t *testing.T) {
 				}
 				if _, ok := schema.Properties["role_pipeline"]; ok {
 					t.Errorf("%s/%s/%s: role_pipeline leaked with collaboration roles off", scene.Name(), lang, surface.name)
+				}
+				if _, ok := schema.Properties["direction_id"]; !ok {
+					t.Errorf("%s/%s/%s: direction_id missing with collaboration roles off", scene.Name(), lang, surface.name)
 				}
 			}
 		}

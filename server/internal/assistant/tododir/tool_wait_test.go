@@ -100,3 +100,34 @@ func TestUnknownArgsAndReceipts(t *testing.T) {
 		t.Fatalf("unavailable TaskReply = %s (%v)", replyUnavailable, err)
 	}
 }
+
+func TestDecodeTaskCreate(t *testing.T) {
+	isLeader := func(id string) bool { return id == "dir-lead" }
+	title, notes, dir, wait, err := DecodeTaskCreate(
+		json.RawMessage(`{"title":" Prepare release ","notes":"Draft","waiting_on":" the deploy ","direction_id":" dir-lead "}`),
+		isLeader,
+	)
+	if err != nil || title != "Prepare release" || notes != "Draft" || dir != "dir-lead" ||
+		wait.WaitingKind == nil || *wait.WaitingKind != db.WaitingKindExternal || wait.WaitingOn == nil || *wait.WaitingOn != "the deploy" {
+		t.Fatalf("valid DecodeTaskCreate = (%q, %q, %q, %+v, %v)", title, notes, dir, wait, err)
+	}
+
+	title, notes, dir, wait, err = DecodeTaskCreate(json.RawMessage(`{"title":"Plain task"}`), isLeader)
+	if err != nil || title != "Plain task" || notes != "" || dir != "" || wait.WaitingKind != nil {
+		t.Fatalf("omitted DecodeTaskCreate = (%q, %q, %q, %+v, %v)", title, notes, dir, wait, err)
+	}
+
+	if _, _, dir, _, err := DecodeTaskCreate(json.RawMessage(`{"title":"Blank dir","direction_id":"   "}`), isLeader); err != nil || dir != "" {
+		t.Fatalf("blank direction_id = (%q, %v)", dir, err)
+	}
+
+	if _, _, _, _, err := DecodeTaskCreate(json.RawMessage(`{"title":"Bad dir","direction_id":"dir-missing"}`), isLeader); err == nil || !strings.Contains(err.Error(), "is not a current direction") {
+		t.Fatalf("invalid direction_id err = %v", err)
+	}
+	if _, _, _, _, err := DecodeTaskCreate(json.RawMessage(`{"title":"   "}`), isLeader); err == nil || !strings.Contains(err.Error(), "title is required") {
+		t.Fatalf("blank title err = %v", err)
+	}
+	if _, _, _, _, err := DecodeTaskCreate(json.RawMessage(`{"title":"Unknown","part_of":"todo_1"}`), isLeader); err == nil || !strings.Contains(err.Error(), "direction_id") {
+		t.Fatalf("unknown field err = %v, want params hint with direction_id", err)
+	}
+}

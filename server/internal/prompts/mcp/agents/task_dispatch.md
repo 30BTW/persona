@@ -1,4 +1,4 @@
-{{if .Sota}}Delegate one task to a coding Agent.{{if .CollaborationRoles}} Use `role_pipeline` for handoffs/review.{{end}} Discover `task_plan` for multiple tasks, deps, continuation, or approval gates.{{else}}Delegate one task to a coding Agent under Persona supervision.{{if .CollaborationRoles}} Use `role_pipeline` for handoffs/review.{{end}} For owner approvals, dependencies, multiple tasks, or advanced settings, discover `task_plan`.{{end}}{{template "shared/mcp_language" .}}
+{{if .Sota}}Delegate one coding task.{{if .CollaborationRoles}} Use `role_pipeline` for handoffs/review.{{end}} Discover `task_plan` for multi-task, deps, resume, or approvals.{{else}}Delegate one task to a coding Agent under Persona supervision.{{if .CollaborationRoles}} Use `role_pipeline` for handoffs/review.{{end}} For owner approvals, dependencies, multiple tasks, or advanced settings, discover `task_plan`.{{end}}{{template "shared/mcp_language" .}}
 
 ```json
 {
@@ -7,7 +7,8 @@
   "properties": {
     "title": {"type": "string"},
 {{if .Sota}}    "todo_id": {"type": "string", "minLength": 1, "description": "Existing to-do ID."},
-{{end}}{{if .CollaborationRoles}}    "prompt": {"type": "string", "description": "Task instructions. Match the chosen role's `brief: outcome`/`brief: guided` marker in the persona context: outcome names goal, audience, decisions, red lines, acceptance and Skills only; guided may spell out steps."},
+{{end}}    "direction_id": {"type": "string"},
+{{if .CollaborationRoles}}    "prompt": {"type": "string", "description": "Instructions; match role's `brief: outcome` (goal/audience/decisions/red lines/acceptance/Skills only) or `brief: guided` (steps allowed)."},
     "machine": {"type": "string", "description": "Omit=auto."},
     "cwd": {"type": "string", "description": "Project path."},
     "tier": {"type": "string", "description": "Role handle."},
