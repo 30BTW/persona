@@ -246,10 +246,7 @@ func (s *Service) runWithBackgroundProgress(ctx context.Context, call ToolCall, 
 	if !supervisepure.IsBackgroundProgressTool(call.Name) || !s.isBackgroundCallerOn(ctx, call.MachineID, call.SessionID) {
 		return run()
 	}
-	r := &s.background.rounds
-	r.mu.Lock()
-	ref := backgroundRoundRef{active: r.breaker.active, seq: r.breaker.seq, authSeq: r.breaker.authSeq}
-	r.mu.Unlock()
+	ref := s.background.RoundRef()
 	res, err := run()
 	if err == nil && supervisepure.BackgroundToolProgress(call.Name, res) {
 		s.noteBackgroundToolProgress(ctx, ref, call)

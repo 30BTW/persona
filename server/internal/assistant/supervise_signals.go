@@ -2166,7 +2166,7 @@ taskLoop:
 	}
 	s.supervise.unattended.Log(ctx, sweep, st, s.logf, func(id string) (state string, waits, gone bool) {
 		t, _ := s.todoNow(id)
-		_, gone = s.orphanOf(id)
+		_, gone = s.orphans.Snapshot(id)
 		return t.Supervision.state(t), t.Supervision != nil && t.Supervision.Waits != nil, gone
 	})
 }

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/orphans/orphantest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -299,9 +300,7 @@ func TestAgentTransferDeliversIssueSignalsOnlyOnceAcrossRestart(t *testing.T) {
 					state = ""
 				case sigOrphaned:
 					state = ""
-					s.orphans.mu.Lock()
-					s.orphans.now = map[string]TodoOrphan{task.ID: {Reason: orphanOffline, key: g.Key}}
-					s.orphans.mu.Unlock()
+					orphantest.Look(&s.orphans).SetObservation(task.ID, orphanOffline, time.Time{}, time.Time{}, g.Key)
 				case sigReview:
 					state = reviewPending
 				}
@@ -324,9 +323,7 @@ func TestAgentTransferDeliversIssueSignalsOnlyOnceAcrossRestart(t *testing.T) {
 					t.Fatal(err)
 				}
 				if kind == sigOrphaned {
-					again.orphans.mu.Lock()
-					again.orphans.now = map[string]TodoOrphan{task.ID: {Reason: orphanOffline, key: g.Key}}
-					again.orphans.mu.Unlock()
+					orphantest.Look(&again.orphans).SetObservation(task.ID, orphanOffline, time.Time{}, time.Time{}, g.Key)
 				}
 				again.signal(g)
 				settleService(t, again)

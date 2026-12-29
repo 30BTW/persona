@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/matter/gate"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/task/lifecycleapi"
+	"github.com/nwverse/persona/server/internal/assistant/task/orphans"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp/roundbind"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
@@ -279,18 +280,18 @@ func (s *Service) todoAgentPositivelyStopped(ctx context.Context, a TodoAgent) b
 	}
 	return s.todoAgentConfirmedMissing(ctx, a)
 }
-func orphanCoversAgent(o TodoOrphan, a TodoAgent) bool {
-	return taskapp.OrphanCoversAgent(o.key, a.MachineID, a.SessionID)
+func orphanCoversAgent(o orphans.Observation, a TodoAgent) bool {
+	return taskapp.OrphanCoversAgent(o.Key(), a.MachineID, a.SessionID)
 }
 func (s *Service) todoAgentLiveListed(ctx context.Context, a TodoAgent) bool {
-	return s.todoAgentLiveListedAt(ctx, a, false, TodoOrphan{}, time.Now())
+	return s.todoAgentLiveListedAt(ctx, a, false, orphans.Observation{}, time.Now())
 }
-func (s *Service) todoAgentLiveListedAt(ctx context.Context, a TodoAgent, hasOrphan bool, o TodoOrphan, now time.Time) bool {
+func (s *Service) todoAgentLiveListedAt(ctx context.Context, a TodoAgent, hasOrphan bool, o orphans.Observation, now time.Time) bool {
 	if !slices.ContainsFunc(s.devices(ctx), func(d Device) bool { return d.ID == a.MachineID && d.Reachable }) {
 		return true
 	}
 	connected := s.models().DeviceConnectedAt(a.MachineID)
-	if lifecycleapi.AgentReconnectWaitOpen(connected, o.observed, now, orphanReconnectWait, hasOrphan) {
+	if lifecycleapi.AgentReconnectWaitOpen(connected, o.Observed(), now, orphanReconnectWait, hasOrphan) {
 		return true
 	}
 	list, err := s.sessions(ctx, a.MachineID)
@@ -314,7 +315,7 @@ func (s *Service) todoAgentLiveListedAt(ctx context.Context, a TodoAgent, hasOrp
 	if s.todoAgentConfirmedMissing(ctx, a) {
 		return false
 	}
-	if hasOrphan && (o.Reason == orphanClosed || o.Reason == orphanError) && orphanCoversAgent(o, a) &&
+	if hasOrphan && (o.Reason() == orphanClosed || o.Reason() == orphanError) && orphanCoversAgent(o, a) &&
 		agentGone(orphanAgent{machine: a.MachineID, session: a.SessionID, reachable: true, listed: false, connected: connected}, now) == orphanClosed {
 		return false
 	}
@@ -333,13 +334,13 @@ func (s *Service) investigationWorkerGone(ctx context.Context, t Todo) ([]TodoAg
 	if !slices.ContainsFunc(active, func(a TodoAgent) bool { return !s.todoAgentPositivelyStopped(ctx, a) }) {
 		return active, true
 	}
-	o, ok := s.orphanOf(t.ID)
-	if !ok || (o.Reason != orphanClosed && o.Reason != orphanError) {
+	o, ok := s.orphans.Snapshot(t.ID)
+	if !ok || (o.Reason() != orphanClosed && o.Reason() != orphanError) {
 		return nil, false
 	}
 	now := time.Now()
 	for _, a := range active {
-		if !o.Since.IsZero() && a.LinkedAt.After(o.Since) || !orphanCoversAgent(o, a) || s.todoAgentLiveListedAt(ctx, a, true, o, now) {
+		if !o.Since().IsZero() && a.LinkedAt.After(o.Since()) || !orphanCoversAgent(o, a) || s.todoAgentLiveListedAt(ctx, a, true, o, now) {
 			return nil, false
 		}
 	}

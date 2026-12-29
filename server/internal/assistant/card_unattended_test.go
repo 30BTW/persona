@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/cardreceipt"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardroute"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/task/background/backgroundtest"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -874,9 +875,7 @@ func TestResolveBackgroundReviewerCancelKeepsFlight(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("cancelled caller did not return")
 	}
-	e.s.background.mu.Lock()
-	flightAlive := e.s.background.reviewer.StartingLocked()
-	e.s.background.mu.Unlock()
+	flightAlive := backgroundtest.Look(&e.s.background).StartFlightActive()
 	failIf(t, !flightAlive, "cancelling the waiter killed the shared start flight")
 	resB := make(chan reviewer, 1)
 	go func() {
@@ -1326,10 +1325,9 @@ func TestOwnGuardPendingMergeAndProbeCancel(t *testing.T) {
 	done := make(chan bool, 1)
 	go func() { _, _, ok := e.s.resolveBackgroundReviewer(ctx, "conv1"); done <- ok }()
 	<-entered
-	if !e.s.background.mu.TryLock() {
+	if !backgroundtest.Look(&e.s.background).TryBookLock() {
 		t.Fatal("health probe held background.mu")
 	}
-	e.s.background.mu.Unlock()
 	cancel()
 	close(release)
 	select {

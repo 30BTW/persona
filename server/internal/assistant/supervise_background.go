@@ -6,7 +6,6 @@ import (
 	"errors"
 	"maps"
 	"slices"
-	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/conversation/relay"
@@ -19,22 +18,6 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// The independent reviewer and the legacy notices it may finish share one built-in conversation.
-type backgroundBook struct {
-	mu       sync.Mutex
-	rounds   superviseRounds
-	reviewer supervisequeue.Reviewer
-}
-
-// backgroundOutgrownIDs snapshots the explicit outgrown marks (rounds.outgrown): a reviewer that cannot start another
-// clean round is concrete retirement evidence for the backstop sweep.
-func (b *backgroundBook) backgroundOutgrownIDs() []string {
-	r := &b.rounds
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return slices.Sorted(maps.Keys(r.outgrown))
-}
 
 // backgroundGrace is how long after its start a legacy background conversation counts as there without its machine
 var backgroundGrace = 2 * time.Minute
@@ -226,25 +209,24 @@ func (s *Service) followUpWords(ctx context.Context, self, supervisor, task stri
 
 // ensureBackground confirms the selected reviewer can start another round.
 func (s *Service) ensureBackground(ctx context.Context) (id, gone string) {
-	b := &s.background
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	cfg := s.settings(ctx)
-	if !s.backgroundOn(cfg) || cfg.Main == "" || cfg.MachineID == "" {
-		return "", ""
-	}
-	id = cfg.BackgroundSupervisor
-	if id == "" || id == cfg.Main {
-		return "", ""
-	}
-	if cfg.BackgroundSupervisorMachineID == cfg.MachineID && s.backgroundThere(ctx, cfg, id) {
-		if why := s.backgroundOutgrown(ctx, cfg, id); why != "" {
-			s.logf("supervise: the legacy background supervisor %s cannot start another clean round (%s); its unread work moves to main", short(id), why)
-			return "", id
+	return s.background.CheckReviewer(func() (id, gone string) {
+		cfg := s.settings(ctx)
+		if !s.backgroundOn(cfg) || cfg.Main == "" || cfg.MachineID == "" {
+			return "", ""
 		}
-		return id, ""
-	}
-	return "", id
+		id = cfg.BackgroundSupervisor
+		if id == "" || id == cfg.Main {
+			return "", ""
+		}
+		if cfg.BackgroundSupervisorMachineID == cfg.MachineID && s.backgroundThere(ctx, cfg, id) {
+			if why := s.backgroundOutgrown(ctx, cfg, id); why != "" {
+				s.logf("supervise: the legacy background supervisor %s cannot start another clean round (%s); its unread work moves to main", short(id), why)
+				return "", id
+			}
+			return id, ""
+		}
+		return "", id
+	})
 }
 
 // backgroundLost takes queued work for gone/unstartable legacy background supervisor old back: known signals are
@@ -649,7 +631,7 @@ func (s *Service) backgroundSessionEligible(cfg Settings, c proto.Session) bool 
 }
 
 // ownershipReviewProbeHook is a test barrier at the start of the reviewer reachability probe; it blocks while the
-// caller verifies background.mu is not held across the potentially slow health check.
+// caller verifies the background book is not locked across the potentially slow health check.
 var ownershipReviewProbeHook func()
 
 // backgroundReviewerAvailable reports whether configured background supervisor id is currently reachable and
@@ -660,7 +642,7 @@ func (s *Service) backgroundReviewerAvailable(ctx context.Context, cfg Settings,
 	if id == "" || id == cfg.Main || s.archive().Has(id) {
 		return false
 	}
-	if !s.backgroundOn(cfg) || slices.Contains(s.background.reviewer.Retired(), id) {
+	if !s.backgroundOn(cfg) || slices.Contains(s.background.RetiredIDs(), id) {
 		return false
 	}
 	home := s.canonical(cfg.MachineID)
@@ -807,4 +789,15 @@ func (s *Service) announcedBackground(ctx context.Context, conversation string, 
 		}
 	}
 	return rest
+}
+
+// reserveBackgroundRetirement takes the background rung's retirement hold through the relay package. The binder owns
+// the relay lock and state; the background use case only learns whether the hold was taken.
+func (s *Service) reserveBackgroundRetirement(ctx context.Context, id string) bool {
+	return relay.ReserveRetirement(ctx, &s.relays.mu, relayQueues{s}, s.relays.replacingRefs(), id)
+}
+
+// clearBackgroundRetirement releases the background rung's retirement hold.
+func (s *Service) clearBackgroundRetirement(id string) {
+	s.relays.replacingRefs().Clear(id)
 }

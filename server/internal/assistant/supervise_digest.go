@@ -1547,7 +1547,7 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 			if err != nil || queuedStartWaits(t) || s.taskStartInFlight(t.ID) {
 				return prompts.SuperviseEntry{}, false, false
 			}
-			if q, ok := queuedTaskOrphan(p.ID, p.Tasks[i], time.Now()); !ok || q.key != g.Key {
+			if q, ok := queuedTaskOrphan(p.ID, p.Tasks[i], time.Now()); !ok || q.Key() != g.Key {
 				return prompts.SuperviseEntry{}, false, false
 			}
 		}
@@ -1566,7 +1566,7 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 			return prompts.SuperviseEntry{}, false, false // an acknowledged handoff already explains the stop
 		}
 		if !strings.HasPrefix(g.Key, nodeRecoveryKeyPrefix) {
-			if o, ok := s.orphanOf(t.ID); !ok || o.key != g.Key {
+			if o, ok := s.orphans.Snapshot(t.ID); !ok || o.Key() != g.Key {
 				return prompts.SuperviseEntry{}, false, false // an agent is back at it, or it is another stretch by now
 			}
 		}

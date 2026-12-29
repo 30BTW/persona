@@ -601,6 +601,9 @@ go server/internal/assistant/task core
 go server/internal/assistant/task/acceptance core
 go server/internal/assistant/task/acceptance/acceptancetest core
 go server/internal/assistant/task/afterwake core
+go server/internal/assistant/task/background core
+go server/internal/assistant/task/background/backgroundtest core
+go server/internal/assistant/task/background/internal/door core
 go server/internal/assistant/task/briefs core
 go server/internal/assistant/task/briefs/briefstest core
 go server/internal/assistant/task/events core
@@ -610,6 +613,9 @@ go server/internal/assistant/task/lifecycleapi core
 go server/internal/assistant/task/lifecycleapi/integration core
 go server/internal/assistant/task/links core
 go server/internal/assistant/task/links/linksadapt core
+go server/internal/assistant/task/orphans core
+go server/internal/assistant/task/orphans/internal/door core
+go server/internal/assistant/task/orphans/orphantest core
 go server/internal/assistant/task/permconfirm core
 go server/internal/assistant/task/planproposal core
 go server/internal/assistant/task/planproposal/integration core
