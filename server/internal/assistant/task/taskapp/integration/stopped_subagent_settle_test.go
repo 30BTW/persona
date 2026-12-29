@@ -239,6 +239,17 @@ func (d *settleIntegrationDevices) Sessions(id string) ([]proto.Session, bool) {
 	defer d.hub.resumeFakeHub.mu.Unlock()
 	return append([]proto.Session(nil), d.hub.resumeFakeHub.sessions[id]...), true
 }
+
+// SessionListSnapshotState mirrors devices.Devices' snapshot for the logical-history event queue (#43894):
+// sessions.changed is captured from this state before projection, so the fake must report the hub's list
+// and connection like the node device does.
+func (d *settleIntegrationDevices) SessionListSnapshotState(id string) ([]proto.Session, bool, bool, bool, time.Time, *byte, uint64) {
+	list, ok := d.Sessions(id)
+	if !ok {
+		return nil, false, false, false, time.Time{}, nil, 0
+	}
+	return list, true, true, true, d.ConnectedAt(id), nil, 0
+}
 func (d *settleIntegrationDevices) Session(id, sid string) (proto.Session, bool) {
 	list, ok := d.Sessions(id)
 	if !ok {
