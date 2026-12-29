@@ -12,6 +12,7 @@ type line struct {
 	id, text, source string
 	at               time.Time // a user's line: when they stopped saying it; the model's: when it began
 	startedAt        time.Time // a user's line: when they began saying/typing it (uniform across open and closed lines)
+	typed            bool      // a user's line the owner typed, never a caption (trusted when echo cancellation is off)
 	shown            bool      // a frame of it with words went to the app
 	// before is, on a user's line, the model's line it goes before in the app ("" at the end; protocol 2, #5673): its
 	// caption came after the model began to answer it.
@@ -49,6 +50,7 @@ type heardLine struct {
 	prompts.VoiceLine
 	at        time.Time
 	startedAt time.Time
+	typed     bool // a user's line the owner typed, never a caption
 }
 
 // captionLateMost is the longest a user's caption comes after the voice it is of: the measured service sends the whole
@@ -67,7 +69,15 @@ func (c *conversation) remember(role, text string, at time.Time) {
 	c.rememberStarted(role, text, at, at)
 }
 
+func (c *conversation) rememberTyped(role, text string, at time.Time) {
+	c.rememberStartedTyped(role, text, at, at, true)
+}
+
 func (c *conversation) rememberStarted(role, text string, at, startedAt time.Time) {
+	c.rememberStartedTyped(role, text, at, startedAt, false)
+}
+
+func (c *conversation) rememberStartedTyped(role, text string, at, startedAt time.Time, typed bool) {
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return
@@ -75,7 +85,7 @@ func (c *conversation) rememberStarted(role, text string, at, startedAt time.Tim
 	if startedAt.IsZero() {
 		startedAt = at
 	}
-	c.history = place(c.history, heardLine{VoiceLine: prompts.VoiceLine{Role: role, Text: text}, at: at, startedAt: startedAt})
+	c.history = place(c.history, heardLine{VoiceLine: prompts.VoiceLine{Role: role, Text: text}, at: at, startedAt: startedAt, typed: typed})
 	if len(c.history) > historyLines {
 		c.history = c.history[len(c.history)-historyLines:]
 	}
@@ -132,6 +142,13 @@ func (c *conversation) userText(text string, replace, final bool, spoke time.Tim
 	return c.userTextWithID("", text, replace, final, spoke)
 }
 
+// userTextTyped adds a line the owner typed; unlike a caption it is always
+// trusted as the owner's words, even when the app records without echo
+// cancellation (gate.echoes).
+func (c *conversation) userTextTyped(text string, now time.Time) time.Time {
+	return c.userTextWithIDSource("", text, true, true, now, true)
+}
+
 // speechStartAt returns when the user began saying the utterance whose speech ended at spoke (mu held).
 func (c *conversation) speechStartAt(now, spoke time.Time) time.Time {
 	if !c.pace.voiceStart.IsZero() && !c.pace.voice.IsZero() && !spoke.IsZero() && spoke.Equal(c.pace.voice) {
@@ -146,6 +163,10 @@ func (c *conversation) speechStartAt(now, spoke time.Time) time.Time {
 // userTextWithID is userText with the upstream item's id when it has one (dictation); ordinary calls allocate their
 // own caption ids, as before.
 func (c *conversation) userTextWithID(upstreamID, text string, replace, final bool, spoke time.Time) time.Time {
+	return c.userTextWithIDSource(upstreamID, text, replace, final, spoke, false)
+}
+
+func (c *conversation) userTextWithIDSource(upstreamID, text string, replace, final bool, spoke time.Time, typed bool) time.Time {
 	if c.user == nil {
 		if strings.TrimSpace(text) == "" { // no words: no line (#5587)
 			return time.Time{}
@@ -162,7 +183,7 @@ func (c *conversation) userTextWithID(upstreamID, text string, replace, final bo
 		if id == "" {
 			id = fmt.Sprintf("u%d", c.userSeq)
 		}
-		c.user = &line{id: id, before: before, startedAt: c.speechStartAt(time.Now(), spoke)}
+		c.user = &line{id: id, before: before, startedAt: c.speechStartAt(time.Now(), spoke), typed: typed}
 	}
 	if replace {
 		c.user.text = text
@@ -179,7 +200,7 @@ func (c *conversation) userTextWithID(upstreamID, text string, replace, final bo
 	if !final {
 		return time.Time{}
 	}
-	c.rememberStarted("user", c.user.text, c.user.at, c.user.startedAt)
+	c.rememberStartedTyped("user", c.user.text, c.user.at, c.user.startedAt, c.user.typed)
 	c.keep("user", c.user.text, c.user.at)
 	at := c.user.at
 	c.user = nil
@@ -260,7 +281,7 @@ func (c *conversation) closeAsst() {
 func (c *conversation) recent(n int) []prompts.VoiceLine {
 	lines := slices.Clone(c.history)
 	if c.user != nil && strings.TrimSpace(c.user.text) != "" {
-		lines = place(lines, heardLine{VoiceLine: prompts.VoiceLine{Role: "user", Text: strings.TrimSpace(c.user.text)}, at: c.user.at})
+		lines = place(lines, heardLine{VoiceLine: prompts.VoiceLine{Role: "user", Text: strings.TrimSpace(c.user.text)}, at: c.user.at, startedAt: c.user.startedAt, typed: c.user.typed})
 	}
 	if len(lines) > n {
 		lines = lines[len(lines)-n:]
@@ -281,22 +302,40 @@ func (c *conversation) lastUserLine() string {
 }
 
 // lastUserLineAfter returns the latest owner transcript/typed line whose speech start time is strictly after since (mu held).
-// Both open captions and closed history entries compare startedAt uniformly (never caption arrival time).
+// Both open captions and closed history entries compare startedAt uniformly (never caption arrival time). When the
+// app records without echo cancellation, captions may be the model's own speech and only typed lines count.
 func (c *conversation) lastUserLineAfter(since time.Time) (string, bool) {
-	if c.user != nil && strings.TrimSpace(c.user.text) != "" && c.user.startedAt.After(since) {
+	if c.user != nil && strings.TrimSpace(c.user.text) != "" && c.user.startedAt.After(since) && (!c.gate.echoes || c.user.typed) {
 		return strings.TrimSpace(c.user.text), true
 	}
 	for i := len(c.history) - 1; i >= 0; i-- {
-		if c.history[i].Role == "user" && c.history[i].startedAt.After(since) && strings.TrimSpace(c.history[i].Text) != "" {
+		if c.history[i].Role == "user" && c.history[i].startedAt.After(since) && strings.TrimSpace(c.history[i].Text) != "" &&
+			(!c.gate.echoes || c.history[i].typed) {
 			return strings.TrimSpace(c.history[i].Text), true
 		}
 	}
 	return "", false
 }
 
-// hasUserSpoken reports whether the owner has spoken or typed at least one turn in this call (mu held).
+// hasUserSpoken reports whether the owner has spoken or typed at least one turn in this call (mu held). When the app
+// records without echo cancellation, captions may be the model's own speech: only a typed line or detected own voice
+// proves the owner engaged.
 func (c *conversation) hasUserSpoken() bool {
-	return c.lastUserLine() != ""
+	if !c.gate.echoes {
+		return c.lastUserLine() != ""
+	}
+	if !c.gate.typed.IsZero() || !c.gate.voice.IsZero() {
+		return true
+	}
+	if c.user != nil && c.user.typed && strings.TrimSpace(c.user.text) != "" {
+		return true
+	}
+	for i := len(c.history) - 1; i >= 0; i-- {
+		if c.history[i].Role == "user" && c.history[i].typed && strings.TrimSpace(c.history[i].Text) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func clipHistory(lines []prompts.VoiceLine) []prompts.VoiceLine {

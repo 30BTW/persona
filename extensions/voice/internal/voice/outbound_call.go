@@ -137,7 +137,7 @@ var readOnlyToolRe = lazyre.New(`(?i)^(?:read|grep|glob|ls)$`)
 //     directory without an environment of its own (shellToolCommand).
 func classifyCallApproval(ix proto.Interaction) int {
 	if requiresScreenConfirm(ix) || ix.OutwardWrite || ix.MessagePreview != nil || ix.Secret || len(ix.Fields) > 0 ||
-		ix.DecisionClass.Valid() || ix.Private || ix.OwnerProposal || ix.ApprovalBatchID != "" {
+		ix.DecisionClass != "" || ix.Private || ix.OwnerProposal || ix.ApprovalBatchID != "" {
 		return tierHigh
 	}
 	switch ix.Kind {

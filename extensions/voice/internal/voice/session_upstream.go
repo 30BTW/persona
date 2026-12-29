@@ -375,7 +375,7 @@ func startUpstream(ctx context.Context, up upLink, w wire, p *Provider, s sessio
 				return e.rate, nil
 			case evError:
 				_ = up.CloseNow()
-				var err error = &sessionRefused{code: e.code, param: e.param, text: e.text}
+				var err error = &sessionRefused{code: e.code, param: redactSecret(e.param, p.Key), text: redactSecret(e.text, p.Key)}
 				if e.code == codeUpstreamUnavailable {
 					err = &upstreamError{code: codeUpstreamUnavailable, err: err}
 				}
@@ -523,7 +523,7 @@ func dialUpstream(ctx context.Context, p *Provider, w wire, model string) (upLin
 	opts := &websocket.DialOptions{HTTPHeader: header, HTTPClient: p.httpClient()}
 	up, res, err := websocket.Dial(ctx, u, opts)
 	if err != nil {
-		return nil, dialError(err, res)
+		return nil, dialError(err, res, key)
 	}
 	up.SetReadLimit(16 << 20)
 	return up, nil
@@ -578,8 +578,9 @@ func (c *conversation) toolMode(tools []string) string {
 	return ""
 }
 
-// dialError adds what the service answered to a refused handshake (the library keeps the first KB of its body).
-func dialError(err error, res *http.Response) error {
+// dialError adds what the service answered to a refused handshake (the library keeps the first KB of its body),
+// with any credential the service echoed back redacted.
+func dialError(err error, res *http.Response, secrets ...string) error {
 	if res == nil {
 		return err
 	}
@@ -596,6 +597,7 @@ func dialError(err error, res *http.Response) error {
 	if json.Unmarshal(raw, &e) == nil && e.Error.Message != "" {
 		msg = e.Error.Message
 	}
+	msg = redactSecret(msg, secrets...)
 	err = fmt.Errorf("HTTP %d", res.StatusCode)
 	if msg != "" {
 		err = fmt.Errorf("HTTP %d: %s", res.StatusCode, clipRunes(msg, 200))
@@ -896,15 +898,20 @@ func (c *conversation) handleLocked(gen int, e event) []byte {
 		if c.tools() {
 			c.logf("delegation %s: made in session %d, waiting %v for its function call", e.id, sessionNo(gen), toolCallWait)
 			id, text := e.id, e.text
-			c.pending[id] = time.AfterFunc(toolCallWait, func() {
+			if old := c.pending[id]; old != nil {
+				old.Stop()
+			}
+			var timer *time.Timer
+			timer = time.AfterFunc(toolCallWait, func() {
 				c.mu.Lock()
 				defer c.mu.Unlock()
-				if _, ok := c.pending[id]; ok && !c.closed {
+				if c.pending[id] == timer && !c.closed {
 					delete(c.pending, id)
 					c.logf("delegation %s: no function call came: handed over as it is", id)
 					c.startTask(id, text, at, reply)
 				}
 			})
+			c.pending[id] = timer
 			return nil
 		}
 		c.logf("delegation %s: made in session %d", e.id, sessionNo(gen))
@@ -938,9 +945,10 @@ func (c *conversation) handleLocked(gen int, e event) []byte {
 			}
 		}
 	case evError:
-		c.logf("upstream: session error (%s, %s): %s", e.code, firstNonEmpty(e.param, "-"), clipRunes(e.text, errorRunes))
+		text := c.redact(e.text)
+		c.logf("upstream: session error (%s, %s): %s", e.code, firstNonEmpty(e.param, "-"), clipRunes(text, errorRunes))
 		if e.code == codeUpstreamUnavailable {
-			c.down.session, c.down.text = sessionNo(gen), clipRunes(e.text, errorRunes)
+			c.down.session, c.down.text = sessionNo(gen), clipRunes(text, errorRunes)
 		}
 		c.serviceRefused(e)
 	}
@@ -996,7 +1004,7 @@ func (c *conversation) lost(gen int, why error) {
 	if !c.connectedAt.IsZero() {
 		held = time.Since(c.connectedAt).Round(time.Second)
 	}
-	c.logf("upstream: session %d lost after %v: %v", sessionNo(gen), held, why)
+	c.logf("upstream: session %d lost after %v: %s", sessionNo(gen), held, c.redact(why.Error()))
 	if c.dictation {
 		down, text := c.down.session == sessionNo(gen), c.down.text
 		c.mu.Unlock()
@@ -1075,8 +1083,8 @@ func (c *conversation) lost(gen int, why error) {
 			if c.ctx.Err() != nil {
 				return
 			}
-			c.logf("reconnect (try %d of 3) failed: %s", attempt+1, failure(err))
+			c.logf("reconnect (try %d of 3) failed: %s", attempt+1, c.redact(failure(err)))
 		}
-		c.failCode(firstNonEmpty(upstreamCode(err), codeUpstreamFailed), "语音连接断了，重连没成功："+err.Error(), true)
+		c.failCode(firstNonEmpty(upstreamCode(err), codeUpstreamFailed), "语音连接断了，重连没成功："+c.redact(err.Error()), true)
 	}()
 }

@@ -56,14 +56,15 @@ type avatarTold struct {
 	with, without string
 }
 
-// avatarToldAt notes what session up is told as it starts (instructions, for in and tools): whether the face is shown,
-// and, where it can be told again, its instructions the other way.
-func (c *conversation) avatarToldAt(up upLink, w wire, in prompts.VoiceInstructions, tools []string, instructions string) {
+// avatarToldFor builds what session up is told as it starts (instructions, for in and tools): whether the face is
+// shown, and, where it can be told again, its instructions the other way.
+func (c *conversation) avatarToldFor(up upLink, w wire, in prompts.VoiceInstructions, tools []string, instructions string) avatarTold {
 	c.mu.Lock()
 	again := c.av != nil
+	meeting := c.meeting != nil
 	c.mu.Unlock()
 	told := avatarTold{up: up, shown: in.Avatar}
-	if _, ok := w.(instructionsUpdater); ok && again && c.meeting == nil {
+	if _, ok := w.(instructionsUpdater); ok && again && !meeting {
 		other := in
 		other.Avatar = !in.Avatar
 		told.with, told.without = instructions, c.instructions(other, tools)
@@ -71,9 +72,29 @@ func (c *conversation) avatarToldAt(up upLink, w wire, in prompts.VoiceInstructi
 			told.with, told.without = told.without, told.with
 		}
 	}
+	return told
+}
+
+// avatarToldAt notes what session up is told as it starts (instructions, for in and tools): whether the face is shown,
+// and, where it can be told again, its instructions the other way.
+func (c *conversation) avatarToldAt(up upLink, w wire, in prompts.VoiceInstructions, tools []string, instructions string) {
+	told := c.avatarToldFor(up, w, in, tools, instructions)
 	c.mu.Lock()
 	c.faceTold = told
 	c.mu.Unlock()
+}
+
+// avatarToldAtCurrent records told only if up is still the current session and its snapshot still belongs to it, so a
+// write that outlived a session switch does not overwrite the newer session's face state (mu held for the check).
+func (c *conversation) avatarToldAtCurrent(up upLink, w wire, in prompts.VoiceInstructions, tools []string, instructions string) bool {
+	told := c.avatarToldFor(up, w, in, tools, instructions)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed || !c.ready || c.up != up || c.snapTold.up != up {
+		return false
+	}
+	c.faceTold = told
+	return true
 }
 
 // avatarTellLocked has the current upstream session told again when whether the face is shown changed since it was

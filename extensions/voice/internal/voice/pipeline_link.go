@@ -458,9 +458,14 @@ func (p *pipelineLink) emit(ctx context.Context, v any) error {
 	}
 }
 
-// emitError tells the call a step of the pipeline failed (code, message).
+// redact removes the pipeline's chat and STT credentials from s.
+func (p *pipelineLink) redact(s string) string {
+	return redactSecret(s, p.chatKey, p.sttKey)
+}
+
+// emitError tells the call a step of the pipeline failed (code, message), with its credentials redacted.
 func (p *pipelineLink) emitError(code, msg string) {
-	_ = p.emit(p.sessionCtx, map[string]any{"type": "pipeline.error", "code": code, "message": msg})
+	_ = p.emit(p.sessionCtx, map[string]any{"type": "pipeline.error", "code": code, "message": p.redact(msg)})
 }
 
 // interruptLocked cancels any active LLM turn and clears estimated TTS playback (mu held).
@@ -661,7 +666,7 @@ func (p *pipelineLink) transcribePCM(ctx context.Context, rate int, pcm []byte) 
 		return "", err
 	}
 	if res.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("HTTP %d: %s", res.StatusCode, clipRunes(extractAPIError(raw), 200))
+		return "", fmt.Errorf("HTTP %d: %s", res.StatusCode, clipRunes(p.redact(extractAPIError(raw)), 200))
 	}
 	var parsed struct {
 		Text string `json:"text"`
@@ -961,7 +966,7 @@ func (p *pipelineLink) readSSEChatResponse(turnCtx context.Context, body io.Read
 			continue
 		}
 		if chunk.Error != nil && chunk.Error.Message != "" {
-			return nil, errors.New(chunk.Error.Message)
+			return nil, errors.New(p.redact(chunk.Error.Message))
 		}
 		if len(chunk.Choices) == 0 {
 			continue
@@ -995,7 +1000,7 @@ func (p *pipelineLink) readSSEChatResponse(turnCtx context.Context, body io.Read
 		}
 	}
 	if err := scanner.Err(); err != nil && turnCtx.Err() == nil {
-		return nil, err
+		return nil, errors.New(p.redact(err.Error()))
 	}
 	slices.Sort(idxOrder)
 	var tools []pipelineChatToolCall

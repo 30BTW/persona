@@ -360,7 +360,7 @@ func (j *trJob) startOne(ctx context.Context, partial, textOnly bool, instructio
 				return up, e, nil
 			case tevError:
 				_ = up.CloseNow()
-				r := &sessionRefused{code: e.code, param: e.param, text: e.text}
+				r := &sessionRefused{code: e.code, param: redactSecret(e.param, j.p.Key), text: redactSecret(e.text, j.p.Key)}
 				switch {
 				case e.code == codeUpstreamUnavailable:
 					return nil, tevent{}, &upstreamError{code: codeUpstreamUnavailable, err: r}

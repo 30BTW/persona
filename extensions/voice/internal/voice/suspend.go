@@ -486,7 +486,7 @@ func (c *conversation) flushRing() {
 			if text != "" {
 				c.mu.Lock()
 				if err == nil {
-					c.remember("user", text, typedAt)
+					c.rememberTyped("user", text, typedAt)
 				} else {
 					c.sus.texts = append([]string{text}, c.sus.texts...)
 				}

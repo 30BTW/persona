@@ -270,7 +270,7 @@ func (sp *speech) serve(w http.ResponseWriter, r *http.Request, modelID, text, i
 						return
 					}
 					_ = up.CloseNow()
-					refused := &sessionRefused{code: e.code, param: e.param, text: e.text}
+					refused := &sessionRefused{code: e.code, param: redactSecret(e.param, p.Key), text: redactSecret(e.text, p.Key)}
 					if e.code == codeUpstreamUnavailable {
 						sp.failed(w, &upstreamError{code: codeUpstreamUnavailable, err: refused})
 					} else {

@@ -80,7 +80,9 @@ func (c *conversation) quietRefresh() {
 			c.logf("upstream: session %d: could not tell it the new snapshot: %v", n, err)
 			return
 		}
-		c.avatarToldAt(up, w, in, told.tools, text)
+		if !c.avatarToldAtCurrent(up, w, in, told.tools, text) {
+			return
+		}
 		c.logf("upstream: session %d told the new snapshot (instructions)", n)
 	case hasQuiet:
 		for _, f := range quiet.quietContext(prompts.RenderVoiceSnapshotRefresh(in)) {

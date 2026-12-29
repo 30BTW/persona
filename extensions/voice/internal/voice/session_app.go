@@ -96,9 +96,9 @@ func (c *conversation) readApp() {
 			c.count(func(l *callLog) { l.typed++ })
 			c.mu.Lock()
 			c.closeUser()
-			c.userText(text, true, true, time.Now())
-			c.gate.user = time.Now()
-			c.gate.typed = c.gate.user
+			now := time.Now()
+			c.userTextTyped(text, now)
+			c.gate.user, c.gate.typed = now, now
 			w := c.w
 			held := c.holdText(text) // paused or waking: it wakes the upstream, and goes to the next session (suspend.go)
 			if !held && c.ready && c.up != nil {

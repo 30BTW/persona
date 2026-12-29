@@ -104,6 +104,25 @@ func (c *conversation) summary(n callLines) string {
 // errorRunes is the most of the service's own words on an error of a live session that the log keeps.
 const errorRunes = 200
 
+// redactSecret replaces every non-empty secret in s with "[redacted]" (the marker the TTS error path uses), so a
+// service error or log line never carries a credential.
+func redactSecret(s string, secrets ...string) string {
+	for _, secret := range secrets {
+		if secret != "" {
+			s = strings.ReplaceAll(s, secret, "[redacted]")
+		}
+	}
+	return s
+}
+
+// redact removes the call's provider credentials from s.
+func (c *conversation) redact(s string) string {
+	if c.p == nil {
+		return s
+	}
+	return redactSecret(s, c.p.Key, c.p.STTKey, c.p.ttsCredential)
+}
+
 // appGone is why the app's socket ended, as readApp read it.
 func appGone(err error) string {
 	if s := websocket.CloseStatus(err); s != -1 {

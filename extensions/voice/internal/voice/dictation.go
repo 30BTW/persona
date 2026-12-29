@@ -111,9 +111,10 @@ func (c *conversation) handleDictation(gen int, e event) {
 		}
 		c.userTextWithID(e.id, e.text, e.replace, e.final, spoke)
 	case evError:
-		c.logf("upstream: session error (%s, %s): %s", e.code, firstNonEmpty(e.param, "-"), clipRunes(e.text, errorRunes))
+		text := c.redact(e.text)
+		c.logf("upstream: session error (%s, %s): %s", e.code, firstNonEmpty(e.param, "-"), clipRunes(text, errorRunes))
 		if e.code == codeUpstreamUnavailable {
-			c.down.session, c.down.text = sessionNo(gen), clipRunes(e.text, errorRunes)
+			c.down.session, c.down.text = sessionNo(gen), clipRunes(text, errorRunes)
 		}
 	}
 }
@@ -127,5 +128,5 @@ func (c *conversation) dictationLost(down bool, text string, why error) {
 		return
 	}
 	c.failCode(firstNonEmpty(upstreamCode(why), codeUpstreamFailed), i18n.T(c.language(), "voice-upstream.dictation_lost",
-		i18n.Args{"reason": why.Error()}), true)
+		i18n.Args{"reason": c.redact(why.Error())}), true)
 }
