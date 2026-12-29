@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path"
@@ -32,7 +33,14 @@ var lcuReleaseAPI = "https://api.github.com/repos/amontlabs/lcu/releases/latest"
 var lcuInstallRun = runLCUInstaller
 
 // lcuArchiveMost is a ceiling for one release archive (the published ones are about 6 MB).
-const lcuArchiveMost = 80 << 20
+const (
+	lcuArchiveMost       = 80 << 20
+	lcuExtractedMost     = 256 << 20
+	lcuDecompressedMost  = lcuExtractedMost + 16<<20
+	lcuArchiveMaxEntries = 4096
+	lcuArchiveMaxDepth   = 64
+	lcuMaxRedirects      = 10
+)
 
 func installLCU(ctx context.Context, step func(string)) error {
 	if installOS != "darwin" && installOS != "linux" {
@@ -139,7 +147,35 @@ func lcuReleaseAsset(ctx context.Context) (lcuAsset, error) {
 	if archiveURL == "" || sumURL == "" {
 		return lcuAsset{}, fmt.Errorf("这个版本没有 %s 的安装包", suffix)
 	}
+	if err := lcuCheckAssetURL(lcuReleaseAPI, archiveURL); err != nil {
+		return lcuAsset{}, err
+	}
+	if err := lcuCheckAssetURL(lcuReleaseAPI, sumURL); err != nil {
+		return lcuAsset{}, err
+	}
 	return lcuAsset{URL: archiveURL, SumURL: sumURL}, nil
+}
+
+func lcuCheckAssetURL(apiURL, raw string) error {
+	base, err := url.Parse(apiURL)
+	if err != nil {
+		return errors.New("invalid LCU release API URL")
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return errors.New("LCU release asset URL is invalid")
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "https":
+		return nil
+	case "http":
+		if strings.EqualFold(base.Scheme, "https") {
+			return errors.New("LCU release asset URL must use HTTPS")
+		}
+		return nil
+	default:
+		return errors.New("LCU release asset URL has an unsupported scheme")
+	}
 }
 
 // lcuAssetSuffix is the platform part of a release file name, without the version.
@@ -156,10 +192,18 @@ func lcuAssetSuffix(goos, goarch string) (string, error) {
 	}
 }
 
-func fetchLimited(ctx context.Context, url string, most int64, accept string) ([]byte, error) {
+func fetchLimited(ctx context.Context, rawURL string, most int64, accept string) ([]byte, error) {
+	parsed, err := url.Parse(rawURL)
+	if err != nil || parsed.Host == "" {
+		return nil, errors.New("invalid download URL")
+	}
+	initialScheme := strings.ToLower(parsed.Scheme)
+	if initialScheme != "https" && initialScheme != "http" {
+		return nil, errors.New("unsupported download URL scheme")
+	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -167,7 +211,13 @@ func fetchLimited(ctx context.Context, url string, most int64, accept string) ([
 	if accept != "" {
 		req.Header.Set("Accept", accept)
 	}
-	res, err := http.DefaultClient.Do(req)
+	client := &http.Client{
+		Transport: http.DefaultTransport,
+		CheckRedirect: func(next *http.Request, via []*http.Request) error {
+			return lcuCheckRedirect(initialScheme, next, via)
+		},
+	}
+	res, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -183,6 +233,33 @@ func fetchLimited(ctx context.Context, url string, most int64, accept string) ([
 		return nil, errors.New("下载超过了大小限制")
 	}
 	return body, nil
+}
+
+func lcuCheckRedirect(initialScheme string, next *http.Request, via []*http.Request) error {
+	if len(via) >= lcuMaxRedirects {
+		return errors.New("too many redirects")
+	}
+	if next == nil || next.URL == nil || next.URL.Host == "" {
+		return errors.New("redirect to invalid URL")
+	}
+	scheme := strings.ToLower(next.URL.Scheme)
+	if scheme != "https" && scheme != "http" {
+		return errors.New("redirect to unsupported URL scheme")
+	}
+	if strings.EqualFold(initialScheme, "https") && scheme != "https" {
+		return errors.New("refusing HTTPS downgrade redirect")
+	}
+	for _, prev := range via {
+		if prev != nil && prev.URL != nil && strings.EqualFold(prev.URL.Scheme, "https") && scheme != "https" {
+			return errors.New("refusing HTTPS downgrade redirect")
+		}
+	}
+	if len(via) > 0 && via[len(via)-1] != nil && via[len(via)-1].URL != nil &&
+		!strings.EqualFold(via[len(via)-1].URL.Host, next.URL.Host) {
+		next.Header.Del("Authorization")
+		next.Header.Del("Cookie")
+	}
+	return nil
 }
 
 func checkSHA256(archive, sidecar []byte) error {
@@ -205,6 +282,131 @@ func checkSHA256(archive, sidecar []byte) error {
 
 type lcuArchiveLink struct {
 	name, target string
+}
+
+// lcuExtractBudget tracks tar headers, path depth, and unique filesystem entries
+// (explicit and implicit directories plus files and symlinks) created in staging.
+type lcuExtractBudget struct {
+	maxEntries  int
+	maxDepth    int
+	headers     int
+	inodes      int
+	createdDirs map[string]struct{}
+}
+
+func newLCUExtractBudget(maxEntries, maxDepth int) *lcuExtractBudget {
+	return &lcuExtractBudget{
+		maxEntries:  maxEntries,
+		maxDepth:    maxDepth,
+		createdDirs: make(map[string]struct{}),
+	}
+}
+
+func (b *lcuExtractBudget) acceptHeader() error {
+	b.headers++
+	if b.headers > b.maxEntries {
+		return errors.New("LCU archive exceeds the entry limit")
+	}
+	return nil
+}
+
+func (b *lcuExtractBudget) checkDepth(name string) error {
+	if strings.Count(name, "/")+1 > b.maxDepth {
+		return errors.New("LCU archive path exceeds the depth limit")
+	}
+	return nil
+}
+
+func (b *lcuExtractBudget) newDirs(dir string) []string {
+	if dir == "" || dir == "." {
+		return nil
+	}
+	var added []string
+	for cur := dir; cur != "." && cur != ""; cur = path.Dir(cur) {
+		if _, ok := b.createdDirs[cur]; ok {
+			break
+		}
+		added = append(added, cur)
+	}
+	return added
+}
+
+func (b *lcuExtractBudget) reserve(dir string, leafCount int) ([]string, error) {
+	added := b.newDirs(dir)
+	if b.inodes+len(added)+leafCount > b.maxEntries {
+		return nil, errors.New("LCU archive exceeds the entry limit")
+	}
+	return added, nil
+}
+
+func (b *lcuExtractBudget) commit(added []string, leafCount int) {
+	for _, d := range added {
+		b.createdDirs[d] = struct{}{}
+	}
+	b.inodes += len(added) + leafCount
+}
+
+// lcuLimitedReader bounds total decompressed bytes read from the archive stream so skipped tar
+// metadata (such as repeated PAX or GNU long-name headers) or trailing padding cannot drive
+// unbounded decompression before headers are returned.
+type lcuLimitedReader struct {
+	r         io.Reader
+	remaining int64
+	exceeded  bool
+	limitErr  error
+}
+
+func newLCULimitedReader(r io.Reader, limit int64, limitErr error) *lcuLimitedReader {
+	if limit < 0 {
+		limit = 0
+	}
+	return &lcuLimitedReader{r: r, remaining: limit, limitErr: limitErr}
+}
+
+func (l *lcuLimitedReader) Read(p []byte) (int, error) {
+	if l.exceeded {
+		return 0, l.limitErr
+	}
+	if len(p) == 0 {
+		return 0, nil
+	}
+	if l.remaining == 0 {
+		var probe [1]byte
+		n, err := l.r.Read(probe[:])
+		if n > 0 {
+			l.exceeded = true
+			return 0, l.limitErr
+		}
+		return 0, err
+	}
+	if int64(len(p)) > l.remaining {
+		p = p[:l.remaining]
+	}
+	n, err := l.r.Read(p)
+	if n > 0 {
+		l.remaining -= int64(n)
+	}
+	return n, err
+}
+
+func lcuCheckEntrySize(typeflag byte, size, totalBytes int64) error {
+	switch typeflag {
+	case tar.TypeReg, tar.TypeRegA:
+		if size < 0 || size > lcuArchiveMost {
+			return errors.New("An LCU archive file exceeds the size limit")
+		}
+		if totalBytes < 0 || totalBytes > lcuExtractedMost || size > lcuExtractedMost-totalBytes {
+			return errors.New("LCU archive exceeds the extracted size limit")
+		}
+		return nil
+	case tar.TypeDir, tar.TypeSymlink:
+		if size != 0 {
+			return errors.New("LCU archive non-regular entry has nonzero size")
+		}
+		return nil
+	default:
+		return errors.New("LCU archive contains an unsupported entry type")
+	}
 }
 
 // The public v0.13.6 wrapper forwards every argument to the adjacent Node installer. Pin its bytes so accepting
@@ -256,10 +458,12 @@ func extractLCU(dir string, archive []byte) (string, error) {
 		return "", errors.New("安装包不是 gzip")
 	}
 	defer gz.Close()
-	tr := tar.NewReader(gz)
+	tr := tar.NewReader(newLCULimitedReader(gz, lcuDecompressedMost, errors.New("LCU archive exceeds the decompressed size limit")))
 	var root string
 	var links []lcuArchiveLink
 	seen := make(map[string]bool)
+	budget := newLCUExtractBudget(lcuArchiveMaxEntries, lcuArchiveMaxDepth)
+	var totalBytes int64
 	for {
 		h, err := tr.Next()
 		if errors.Is(err, io.EOF) {
@@ -268,9 +472,15 @@ func extractLCU(dir string, archive []byte) (string, error) {
 		if err != nil {
 			return "", err
 		}
+		if err := budget.acceptHeader(); err != nil {
+			return "", err
+		}
 		name := pathClean(h.Name)
 		if name == "" || strings.HasPrefix(name, "..") || filepath.IsAbs(h.Name) || strings.Contains(h.Name, `\`) {
 			return "", errors.New("安装包里的路径不安全")
+		}
+		if err := budget.checkDepth(name); err != nil {
+			return "", err
 		}
 		if seen[name] {
 			return "", errors.New("LCU archive contains a duplicate path")
@@ -279,27 +489,41 @@ func extractLCU(dir string, archive []byte) (string, error) {
 		if h.Mode < 0 || h.Mode&^int64(0o777) != 0 {
 			return "", errors.New("LCU archive contains privileged permission bits")
 		}
+		if err := lcuCheckEntrySize(h.Typeflag, h.Size, totalBytes); err != nil {
+			return "", err
+		}
 		dest := filepath.FromSlash(name)
 		switch h.Typeflag {
 		case tar.TypeDir:
+			newDirs, err := budget.reserve(name, 0)
+			if err != nil {
+				return "", err
+			}
 			if err := stage.MkdirAll(dest, 0o755); err != nil {
 				return "", err
 			}
+			budget.commit(newDirs, 0)
 		case tar.TypeReg, tar.TypeRegA:
 			if h.Mode&0o022 != 0 {
 				return "", errors.New("LCU archive file is writable by group or others")
 			}
-			if h.Size < 0 || h.Size > lcuArchiveMost {
-				return "", errors.New("An LCU archive file exceeds the size limit")
+			newDirs, err := budget.reserve(path.Dir(name), 1)
+			if err != nil {
+				return "", err
 			}
 			if err := stage.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 				return "", err
 			}
+			budget.commit(newDirs, 0)
 			f, err := stage.OpenFile(dest, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o600)
 			if err != nil {
 				return "", err
 			}
-			_, copyErr := io.Copy(f, tr)
+			budget.commit(nil, 1)
+			n, copyErr := io.Copy(f, io.LimitReader(tr, h.Size+1))
+			if copyErr == nil && n != h.Size {
+				copyErr = errors.New("LCU archive file size mismatch")
+			}
 			if copyErr == nil {
 				// Chmod the open file so the archive mode is exact even with a restrictive umask.
 				copyErr = f.Chmod(os.FileMode(h.Mode))
@@ -310,6 +534,7 @@ func extractLCU(dir string, archive []byte) (string, error) {
 			if copyErr != nil {
 				return "", copyErr
 			}
+			totalBytes += n
 			if strings.HasSuffix(name, "/scripts/install.sh") || name == "scripts/install.sh" {
 				root = filepath.Join(dir, filepath.Dir(filepath.Dir(dest)))
 			}
@@ -318,9 +543,14 @@ func extractLCU(dir string, archive []byte) (string, error) {
 				filepath.VolumeName(h.Linkname) != "" || strings.ContainsAny(h.Linkname, "\\\x00") {
 				return "", errors.New("LCU archive contains an unsafe symlink")
 			}
+			newDirs, err := budget.reserve(path.Dir(name), 1)
+			if err != nil {
+				return "", err
+			}
 			if err := stage.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 				return "", err
 			}
+			budget.commit(newDirs, 1)
 			links = append(links, lcuArchiveLink{name: name, target: h.Linkname})
 		default:
 			return "", errors.New("LCU archive contains an unsupported entry type")
