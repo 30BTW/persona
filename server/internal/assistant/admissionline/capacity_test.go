@@ -6,7 +6,6 @@ func TestCapacityRefusalClassification(t *testing.T) {
 	capacity := []string{
 		"assistant-tasks.admission_load",
 		"assistant-tasks.admission_memory",
-		"assistant-tasks.admission_memory_total",
 		"assistant-tasks.admission_memory_reserve",
 		"assistant-tasks.admission_host_memory",
 		"assistant-tasks.admission_swap",
@@ -30,6 +29,7 @@ func TestCapacityRefusalClassification(t *testing.T) {
 		"assistant-tasks.admission_no_metrics",
 		"assistant-tasks.admission_no_cores",
 		"assistant-tasks.admission_memory_ambiguous",
+		"assistant-tasks.admission_memory_total",
 		FreeDiskUnknownKey,
 		"assistant-tasks.admission_runtime_pool_full",
 		"assistant-tasks.admission_out_of_files",

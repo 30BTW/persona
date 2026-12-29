@@ -319,12 +319,14 @@ func ResourceRefusal(key string) bool {
 // CapacityRefusal reports whether key is a capacity line that is temporarily full and can free up while the task
 // waits: load, memory, swap, a known low-disk reading, slots, process counts, direction concurrency, the launcher
 // group pool or a held resource lock. Such waits are not bounded by the admission queue's attempt/time cap.
-// Unknown-state lines (stale or missing metrics, unreadable disk, missing cores or memory judgement) are deliberately
-// excluded: the hub cannot tell whether capacity will return, so those waits keep the ordinary bounds.
+// Total physical memory (admission_memory_total) is also excluded: it is a fixed machine floor, not a reading that
+// frees up while waiting. Unknown-state lines (stale or missing metrics, unreadable disk, missing cores or memory
+// judgement) are deliberately excluded too: the hub cannot tell whether capacity will return, so those waits keep
+// the ordinary bounds.
 func CapacityRefusal(key string) bool {
 	switch key {
 	case "assistant-tasks.admission_load",
-		"assistant-tasks.admission_memory", "assistant-tasks.admission_memory_total",
+		"assistant-tasks.admission_memory",
 		"assistant-tasks.admission_memory_reserve", "assistant-tasks.admission_host_memory",
 		"assistant-tasks.admission_swap", "assistant-tasks.admission_swap_memory",
 		FreeDiskKey, "assistant-tasks.admission_disk_full",

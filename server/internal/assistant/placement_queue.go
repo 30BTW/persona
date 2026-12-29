@@ -644,10 +644,7 @@ func (s *Service) fallbackTaskLauncher(ctx context.Context, pt PlanTask, machine
 func (s *Service) recommendPlanMachine(ctx context.Context, pt PlanTask, pl *placement) (Device, bool) {
 	pctx := placementrank.WithManifestConstraints(context.WithValue(ctx, placementKey{}, pl), pt.PlacementConstraints)
 	workload := placementrank.TaskWorkload(pt.PlacementConstraints)
-	// Candidate filtering must match what assignPendingPlacement enforces. checkPresence is only relaxed on a second
-	// pass for tasks without any launcher or tier: fitLauncher swaps a default launcher a computer lacks instead of
-	// refusing, so a missing default alone must not starve the task when no computer offers it. A failing launcher is
-	// always a refusal there and stays one here.
+	// checkPresence is relaxed on a second pass only for no launcher/tier; fitLauncher swaps a missing default, while a failing launcher still refuses.
 	suitable := func(checkPresence bool) func(Device) bool {
 		return func(d Device) bool {
 			eligible, structural := s.devicePassesPlacementHardConstraints(pctx, pt, d, checkPresence, pl)
@@ -659,8 +656,10 @@ func (s *Service) recommendPlanMachine(ctx context.Context, pt PlanTask, pl *pla
 	}
 	alt, ok := s.recommendMachine(pctx, "", suitable(true), workload)
 	if !ok && pt.Launcher == "" && pt.Tier == "" {
-		// No computer offers the resolved default: keep the pre-#15953 behavior and let the assignment swap to a
-		// launcher the chosen computer has rather than failing at the queue deadline. Health stays enforced.
+		// Drop the first pass's launcher_missing hits so capacity classification reads only the relaxed final pass.
+		for i := range pl.Candidates {
+			pl.Candidates[i].Hits = nil
+		}
 		alt, ok = s.recommendMachine(pctx, "", suitable(false), workload)
 	}
 	return alt, ok

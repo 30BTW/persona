@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
@@ -51,7 +52,12 @@ type queuePlacementRecord struct {
 
 func newQueuePlacementService(t *testing.T, health ...models.LauncherHealth) (*assistant.Service, *intTestHub, *intTestDevices, *intMemStore) {
 	t.Helper()
-	svc, hub, devs, st := newIntegrationService(t, map[string]any{"enabled": true}, health...)
+	return newQueuePlacementServiceAdm(t, map[string]any{"enabled": true}, nil, health...)
+}
+
+func newQueuePlacementServiceAdm(t *testing.T, adm map[string]any, seed func(*intMemStore), health ...models.LauncherHealth) (*assistant.Service, *intTestHub, *intTestDevices, *intMemStore) {
+	t.Helper()
+	svc, hub, devs, st := newIntegrationServiceSeeded(t, adm, seed, health...)
 	home := map[string]string{
 		"linux-idle":  "/home/linux",
 		"linux-heavy": "/home/linux",
@@ -495,4 +501,170 @@ func TestPlacementAssignUnhealthyDefaultLauncherNamesResolvedLauncher(t *testing
 	if !strings.Contains(body, "claude") || strings.Contains(body, "Launcher  is") {
 		t.Fatalf("error must name the resolved claude launcher, got %q", body)
 	}
+}
+
+// These cases cover the two round-4 capacity classification fixes. They drive the real
+// placement fallback loop inside a synctest bubble so the 30-second retry cadence advances
+// without wall-clock sleeps.
+
+func queueTaskJSON(t *testing.T, st *intMemStore, planID string) []map[string]any {
+	t.Helper()
+	row, err := st.TaskPlan(context.Background(), planID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tasks []map[string]any
+	if err := json.Unmarshal(row.Tasks, &tasks); err != nil {
+		t.Fatal(err)
+	}
+	return tasks
+}
+
+func backdatePlacementQueue(t *testing.T, st *intMemStore, planID string, age time.Duration) {
+	t.Helper()
+	tasks := queueTaskJSON(t, st, planID)
+	q, ok := tasks[0]["queue"].(map[string]any)
+	if !ok {
+		t.Fatalf("queue missing before backdate: %+v", tasks[0])
+	}
+	q["queued_at"] = time.Now().Add(-age).UTC().Format(time.RFC3339Nano)
+	raw, err := json.Marshal(tasks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	row := st.plans[planID]
+	row.Tasks = raw
+	st.plans[planID] = row
+}
+
+func queueCapacityOnly(t *testing.T, st *intMemStore, planID string) (present, capacityOnly bool) {
+	t.Helper()
+	tasks := queueTaskJSON(t, st, planID)
+	q, ok := tasks[0]["queue"].(map[string]any)
+	if !ok {
+		return false, false
+	}
+	pw, _ := q["placement_wait"].(map[string]any)
+	capacityOnly, _ = pw["capacity_only"].(bool)
+	return true, capacityOnly
+}
+
+func runPlacementLoop(t *testing.T, svc *assistant.Service) (context.CancelFunc, <-chan struct{}) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		svc.Run(ctx)
+	}()
+	return cancel, done
+}
+
+func stopPlacementLoop(cancel context.CancelFunc, done <-chan struct{}) {
+	cancel()
+	<-done
+}
+
+// A physical total-memory floor (admission_memory_total) cannot free up, so a sole candidate
+// rejected for it keeps the ordinary 30-minute cap and fails the queue.
+func TestPlacementTotalMemoryFloorStillBounded(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		adm := map[string]any{
+			"enabled":          true,
+			"min_memory_bytes": 2 * testGiB,
+			"adaptive_placement": map[string]any{
+				"enabled":                     true,
+				"heavy_min_total_bytes":       24 * testGiB,
+				"heavy_preferred_total_bytes": 48 * testGiB,
+			},
+		}
+		svc, hub, devs, st := newQueuePlacementServiceAdm(t, adm, nil)
+		devs.mu.Lock()
+		devs.samples["linux-idle"] = makeSample(0.2, 4, 1, 0)
+		devs.mu.Unlock()
+		_ = hub
+
+		planID := startQueueTask(t, svc, st, `{"tasks":[{"title":"Heavy build","prompt":"Run tests","cwd":"~/repo","role":"worker","readonly":true,"goal":"Build","user_requested":true,"why":"Heavy workload","placement_constraints":{"os":"linux","workload":"HEAVY","candidate_machines":["linux-idle"]}}]}`)
+		synctest.Wait()
+		if present, capacityOnly := queueCapacityOnly(t, st, planID); !present || capacityOnly {
+			t.Fatalf("total-memory refusal must not be capacity-only: present=%v capacity=%v", present, capacityOnly)
+		}
+
+		backdatePlacementQueue(t, st, planID, 31*time.Minute)
+		cancel, done := runPlacementLoop(t, svc)
+		defer stopPlacementLoop(cancel, done)
+		synctest.Wait()
+
+		if present, _ := queueCapacityOnly(t, st, planID); present {
+			t.Fatal("total-memory floor wait must fail at the ordinary 30m cap")
+		}
+	})
+}
+
+// When every machine lacks the default launcher, the relaxed second pass replaces it with an
+// installed launcher; first-pass launcher_missing hits must not make a later full-capacity
+// second pass look like a hard miss. The wait then stays open past 30m and starts once on recovery.
+func TestPlacementMissingDefaultLauncherSecondRoundCapacityWaits(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		seed := func(st *intMemStore) {
+			if err := st.PutSetting(context.Background(), models.ModelRecordKey("agent.new"), models.ModelRecord{
+				Revision: 1,
+				Binding:  assistantwire.ModelBinding{Provider: "launcher.codex"},
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		svc, hub, devs, st := newQueuePlacementServiceAdm(t, map[string]any{"enabled": true}, seed)
+		// The configured default launcher (codex) is absent from every machine; claude remains the swap target.
+		hub.launchers["linux-idle"] = []proto.Launcher{{Name: "claude", Agent: "claude", Source: "persona"}}
+		hub.launchers["linux-heavy"] = []proto.Launcher{{Name: "claude", Agent: "claude", Source: "persona"}}
+		overloaded := func() {
+			devs.mu.Lock()
+			defer devs.mu.Unlock()
+			devs.samples["linux-idle"] = makeSample(99.0, 32, 4, 0)
+			devs.samples["linux-heavy"] = makeSample(99.0, 32, 4, 0)
+		}
+		healthy := func() {
+			devs.mu.Lock()
+			defer devs.mu.Unlock()
+			devs.samples["linux-idle"] = makeSample(0.5, 32, 6, 0)
+			devs.samples["linux-heavy"] = makeSample(0.5, 32, 6, 0)
+		}
+		overloaded()
+
+		planID := startQueueTask(t, svc, st, `{"tasks":[{"title":"Auto placed task","prompt":"Run the job","cwd":"~/repo","role":"worker","readonly":true,"goal":"Check","user_requested":true,"why":"Any Linux worker","placement_constraints":{"os":"linux","candidate_machines":["linux-idle","linux-heavy"]}}]}`)
+		synctest.Wait()
+		present, capacityOnly := queueCapacityOnly(t, st, planID)
+		if !present || !capacityOnly {
+			t.Fatalf("second-round capacity must classify capacity-only: present=%v capacity=%v", present, capacityOnly)
+		}
+
+		backdatePlacementQueue(t, st, planID, 31*time.Minute)
+		cancel, done := runPlacementLoop(t, svc)
+		defer stopPlacementLoop(cancel, done)
+		synctest.Wait()
+		if present, capacityOnly := queueCapacityOnly(t, st, planID); !present || !capacityOnly {
+			t.Fatalf("capacity wait must survive the old deadline: present=%v capacity=%v", present, capacityOnly)
+		}
+
+		healthy()
+		synctest.Wait()
+
+		select {
+		case <-hub.sessionStartCh:
+		case <-time.After(60 * time.Second):
+			t.Fatal("recovered capacity must start the task")
+		}
+		hub.mu.Lock()
+		starts := len(hub.sessionStarts)
+		hub.mu.Unlock()
+		if starts != 1 {
+			t.Fatalf("session.start calls = %d, want exactly 1", starts)
+		}
+		if present, _ := queueCapacityOnly(t, st, planID); present {
+			t.Fatal("task must leave the placement queue after recovery")
+		}
+	})
 }

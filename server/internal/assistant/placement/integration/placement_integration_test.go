@@ -480,6 +480,11 @@ func (st *intMemStore) PutPlacement(_ context.Context, row db.PlacementRow) erro
 
 func newIntegrationService(t *testing.T, adm map[string]any, health ...models.LauncherHealth) (*assistant.Service, *intTestHub, *intTestDevices, *intMemStore) {
 	t.Helper()
+	return newIntegrationServiceSeeded(t, adm, nil, health...)
+}
+
+func newIntegrationServiceSeeded(t *testing.T, adm map[string]any, seed func(*intMemStore), health ...models.LauncherHealth) (*assistant.Service, *intTestHub, *intTestDevices, *intMemStore) {
+	t.Helper()
 	ctx := context.Background()
 	st := &intMemStore{
 		MemStore:       &platformtest.MemStore{},
@@ -504,6 +509,9 @@ func newIntegrationService(t *testing.T, adm map[string]any, health ...models.La
 		if err := st.PutSetting(ctx, "assistant.admission", adm); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if seed != nil {
+		seed(st)
 	}
 	hub := newIntTestHub()
 	devs := newIntTestDevices(hub)
