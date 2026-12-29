@@ -342,6 +342,8 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 	if err != nil {
 		return nil, err
 	}
+	c, _, _ := a.deps()
+	token := clientToken(c)
 	if strings.HasPrefix(r.Action, focusFilterActionPrefix) && r.Action != "focus-filter" {
 		if st.Mode != "" && st.Mode != "list" {
 			return nil, errors.New("focus filter is only available in the merge request list")
@@ -468,7 +470,7 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 			return nil, errors.New("project and merge request IID are required")
 		}
 		st.Body = r.Values["body"]
-		if err := validComment(st.Body); err != nil {
+		if err := validateCommentForToken(st.Body, token); err != nil {
 			return nil, err
 		}
 		st.Mode = "review-comment"
@@ -503,6 +505,9 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 			return nil, errors.New("comment draft exceeds page state limit")
 		}
 		st = bounded
+		if err := validateCommentForToken(st.Body, token); err != nil {
+			return nil, err
+		}
 		raw, _ := json.Marshal(commentArgs{Project: st.Project, IID: st.IID, Body: st.Body})
 		text, err := a.executeAction(ctx, "ui-comment:"+st.DraftID, "gitlab_comment", raw)
 		if err != nil {
@@ -549,7 +554,7 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 			if bounded.Mode != "review-comment" || bounded.Project != st.Project || bounded.IID != st.IID || bounded.DraftID != st.DraftID || bounded.Body != st.Body {
 				return nil, errors.New("comment draft exceeds page state limit")
 			}
-			if err := validComment(bounded.Body); err != nil {
+			if err := validateCommentForToken(bounded.Body, token); err != nil {
 				return nil, err
 			}
 			return reviewCommentViewWithToken(r, bounded, raw, token), nil
@@ -1134,17 +1139,19 @@ func detailViewWithToken(r *ext.UIRequest, st pageState, item mergeRequest, note
 		}
 		items = append(items, wire.Component{Type: wire.ComponentButton, Title: mdTitle, Action: &wire.Action{ID: "markdown"}})
 	}
-	commentState := pageState{Scope: st.Scope, Query: st.Query, Page: st.Page, Project: st.Project, IID: st.IID, Mode: "comment", DraftID: randomID(), FocusFilter: st.FocusFilter}
-	commentAction := &wire.Action{ID: "comment"}
-	if raw, ok := encodePushState(commentState); ok {
-		commentAction.Push = &wire.Push{Title: t.comment, State: raw}
+	if !secretID {
+		commentState := pageState{Scope: st.Scope, Query: st.Query, Page: st.Page, Project: st.Project, IID: st.IID, Mode: "comment", DraftID: randomID(), FocusFilter: st.FocusFilter}
+		commentAction := &wire.Action{ID: "comment"}
+		if raw, ok := encodePushState(commentState); ok {
+			commentAction.Push = &wire.Push{Title: t.comment, State: raw}
+		}
+		items = append(items,
+			wire.Component{Type: wire.ComponentButton, Title: t.approve, Action: &wire.Action{ID: "approve", Confirm: t.approve + "\n" + shortTitle}},
+			wire.Component{Type: wire.ComponentButton, Title: t.unapprove, Action: &wire.Action{ID: "unapprove", Confirm: t.unapprove + "\n" + shortTitle}},
+			wire.Component{Type: wire.ComponentButton, Title: t.comment, Action: commentAction},
+		)
 	}
-	items = append(items,
-		wire.Component{Type: wire.ComponentButton, Title: t.approve, Action: &wire.Action{ID: "approve", Confirm: t.approve + "\n" + shortTitle}},
-		wire.Component{Type: wire.ComponentButton, Title: t.unapprove, Action: &wire.Action{ID: "unapprove", Confirm: t.unapprove + "\n" + shortTitle}},
-		wire.Component{Type: wire.ComponentButton, Title: t.comment, Action: commentAction},
-		wire.Component{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "back"}},
-	)
+	items = append(items, wire.Component{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "back"}})
 	v := &wire.View{Title: fmt.Sprintf("MR !%d", item.IID), State: encodedState, Sections: []wire.Section{{Title: t.reviews, Items: items}}}
 	used := len(items)
 	if st.ShowMarkdown && hasContent {
@@ -1363,7 +1370,7 @@ func reviewCommentView(r *ext.UIRequest, st pageState) *wire.View {
 
 func reviewCommentViewWithToken(r *ext.UIRequest, st pageState, encodedState, token string) *wire.View {
 	t := textsFor(r.Locale)
-	items := capComponents(textComponents(redactedMultiline(st.Body, token)), maxViewItems-2)
+	items := capComponents(textComponents(redactSecretsMultiline(st.Body, token)), maxViewItems-2)
 	items = append(items,
 		wire.Component{Type: wire.ComponentButton, Title: t.confirmComment, Action: &wire.Action{ID: "confirm-comment", Confirm: t.confirmComment + "\n" + redactedInline(fmt.Sprintf("MR !%d", st.IID), token)}},
 		wire.Component{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "edit-comment"}},

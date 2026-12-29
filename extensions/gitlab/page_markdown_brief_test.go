@@ -530,3 +530,51 @@ func TestMarkdownBriefDropsLinksWithCredentialsOrRedactionTraces(t *testing.T) {
 		t.Fatalf("tool call output rendered unsafe link:\n%s", out)
 	}
 }
+
+func TestDetailSecretIDOmitsWriteButtonsKeepsBack(t *testing.T) {
+	token := "secretref"
+	item := sampleMR()
+	item.References.Full = "group/repo!" + token
+	item.UpdatedAt = "2026-12-29T10:00:00Z"
+	v := detailViewWithToken(
+		&ext.UIRequest{UIParams: wire.UIParams{Locale: "en", UIVersion: 6}},
+		pageState{Mode: "detail", Project: "17", IID: 42, DraftID: "draft-1", FocusFilter: "ready", ShowMarkdown: true},
+		item, nil, token, "",
+	)
+	if err := wire.CheckView(v); err != nil {
+		t.Fatal(err)
+	}
+	for _, sec := range v.Sections {
+		for _, comp := range sec.Items {
+			if comp.Type == wire.ComponentButton && comp.Action != nil {
+				switch comp.Action.ID {
+				case "approve", "unapprove", "comment", "markdown":
+					t.Fatalf("button %q mounted for secret-bearing reference", comp.Action.ID)
+				}
+			}
+		}
+	}
+	back := pfFindComponent(v.Sections[0].Items, func(c wire.Component) bool {
+		return c.Type == wire.ComponentButton && c.Action != nil && c.Action.ID == "back"
+	})
+	if back == nil {
+		t.Fatal("back button missing for secret-bearing reference")
+	}
+	if v.State != ext.EncodeState(pageState{}) {
+		t.Fatalf("secret ID state = %q, want root", v.State)
+	}
+
+	// An ordinary reference keeps the write buttons.
+	normal := detailViewWithToken(
+		&ext.UIRequest{UIParams: wire.UIParams{Locale: "en", UIVersion: 6}},
+		pageState{Mode: "detail", Project: "17", IID: 42, DraftID: "draft-1"},
+		sampleMR(), nil, "unrelated-token", "",
+	)
+	for _, id := range []string{"approve", "unapprove", "comment", "back"} {
+		if pfFindComponent(normal.Sections[0].Items, func(c wire.Component) bool {
+			return c.Type == wire.ComponentButton && c.Action != nil && c.Action.ID == id
+		}) == nil {
+			t.Fatalf("ordinary detail missing %q button", id)
+		}
+	}
+}

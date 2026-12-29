@@ -473,14 +473,19 @@ func TestToolAndStatusOutputsRedactSecrets(t *testing.T) {
 		t.Fatalf("tool output leaked URL userinfo:\n%s", detailOut)
 	}
 
-	// Action summaries and action results are redacted.
-	summary, err := describeActionWithToken("gitlab_comment", json.RawMessage(`{"project":"17","iid":42,"body":"Post `+token+`"}`), token)
+	// Action summaries refuse credential-bearing comment bodies instead of showing redacted text.
+	if _, err := describeActionWithToken("gitlab_comment", json.RawMessage(`{"project":"17","iid":42,"body":"Post `+token+`"}`), token); err == nil || strings.Contains(err.Error(), token) {
+		t.Fatalf("describeActionWithToken credential body err = %v", err)
+	}
+	if _, err := describeActionWithToken("gitlab_comment", json.RawMessage(`{"project":"17","iid":42,"body":"Authorization: Bearer abc123456789"}`), ""); err == nil {
+		t.Fatal("describeActionWithToken accepted a recognized credential body")
+	}
+	cleanSummary, err := describeActionWithToken("gitlab_comment", json.RawMessage(`{"project":"17","iid":42,"body":"Looks good"}`), token)
 	if err != nil {
 		t.Fatal(err)
 	}
-	text, _ := json.Marshal(summary)
-	if strings.Contains(string(text), token) || !strings.Contains(string(text), "[REDACTED]") {
-		t.Fatalf("action summary leaked: %s", text)
+	if raw, _ := json.Marshal(cleanSummary); !strings.Contains(string(raw), "Looks good") || strings.Contains(string(raw), "[REDACTED]") {
+		t.Fatalf("clean comment summary wrong: %s", raw)
 	}
 	approveSummary, err := describeActionWithToken("gitlab_approve", json.RawMessage(`{"project":"17","iid":42}`), token)
 	if err != nil {
@@ -501,11 +506,11 @@ func TestToolAndStatusOutputsRedactSecrets(t *testing.T) {
 	}
 }
 
-func TestCommentFormDraftPreservedAndPreviewRedacted(t *testing.T) {
+func TestCommentFormDraftPreservedAndCredentialBodyRejected(t *testing.T) {
 	clearRedactProxyEnv(t)
 	token := testToken
-	f := newPageFocusServer(t, func(scope, query string, page int) ([]mergeRequest, string) { return nil, "" })
-	a := f.app(focusTestNow())
+	f := newFakeGitLab(t)
+	a := f.app()
 	rawBody := "Draft with " + token + " and notes"
 	comment := briefRender(t, a, "en", 6, pageState{Mode: "comment", Project: "17", IID: 42, DraftID: "draft-1", Body: rawBody})
 	var field *wire.Component
@@ -517,18 +522,110 @@ func TestCommentFormDraftPreservedAndPreviewRedacted(t *testing.T) {
 	if field == nil || field.Value != rawBody {
 		t.Fatalf("comment form draft was altered: %+v", field)
 	}
-	preview := briefRender(t, a, "en", 6, pageState{Mode: "review-comment", Project: "17", IID: 42, DraftID: "draft-1", Body: rawBody})
-	if strings.Contains(pfViewText(preview), token) {
-		t.Fatalf("review preview leaked token:\n%s", pfViewText(preview))
+	// Review and execution refuse the credential-bearing body so the preview and sent text stay consistent.
+	if _, err := a.action(t.Context(), &ext.UIRequest{UIParams: wire.UIParams{Locale: "en", UIVersion: 6, Action: "review-comment",
+		State: ext.EncodeState(pageState{Mode: "comment", Project: "17", IID: 42, DraftID: "draft-1"}), Values: map[string]string{"body": rawBody}}}); err == nil || strings.Contains(err.Error(), token) {
+		t.Fatalf("review-comment credential body err = %v", err)
 	}
-	if !strings.Contains(pfViewText(preview), "[REDACTED]") {
-		t.Fatalf("review preview missing redaction marker:\n%s", pfViewText(preview))
+	if _, err := a.page(t.Context(), &ext.UIRequest{UIParams: wire.UIParams{Locale: "en", UIVersion: 6}}, pageState{Mode: "review-comment", Project: "17", IID: 42, DraftID: "draft-1", Body: rawBody}); err == nil {
+		t.Fatal("review-comment render accepted a token-bearing comment body")
 	}
-	// Confirming sends the user's raw draft body as written.
-	res, err := a.action(t.Context(), &ext.UIRequest{UIParams: wire.UIParams{Locale: "en", UIVersion: 6, Action: "confirm-comment",
-		State: ext.EncodeState(pageState{Mode: "review-comment", Project: "17", IID: 42, DraftID: "draft-1", Body: rawBody})}})
-	if err != nil || res == nil || !res.Pop {
-		t.Fatalf("confirm-comment: %v %+v", err, res)
+	if _, err := a.action(t.Context(), &ext.UIRequest{UIParams: wire.UIParams{Locale: "en", UIVersion: 6, Action: "confirm-comment",
+		State: ext.EncodeState(pageState{Mode: "review-comment", Project: "17", IID: 42, DraftID: "draft-1", Body: rawBody})}}); err == nil {
+		t.Fatal("confirm-comment accepted a token-bearing comment body")
+	}
+	if len(f.comments) != 0 {
+		t.Fatalf("credential-bearing comment was posted: %v", f.comments)
+	}
+}
+
+func TestCommentPreviewMatchesSubmittedTextAndRejectsCredentials(t *testing.T) {
+	clearRedactProxyEnv(t)
+	f := newFakeGitLab(t)
+	a := f.app()
+	ctx := t.Context()
+
+	// A clean body is previewed exactly as typed and posted byte for byte.
+	cleanBody := "Looks good.\nKeep the tests."
+	summary, err := describeActionWithToken("gitlab_comment", mustMarshal(t, commentArgs{Project: "17", IID: 42, Body: cleanBody}), testToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summaryText, _ := summary["summary"].(string); !strings.Contains(summaryText, cleanBody) || strings.Contains(summaryText, "[REDACTED]") {
+		t.Fatalf("clean action summary = %q", summaryText)
+	}
+	review, err := a.action(ctx, &ext.UIRequest{UIParams: wire.UIParams{Locale: "en", UIVersion: 6, Action: "review-comment",
+		State:  ext.EncodeState(pageState{Mode: "comment", Project: "17", IID: 42, DraftID: "draft-clean"}),
+		Values: map[string]string{"body": cleanBody}}})
+	if err != nil || review == nil || review.View == nil {
+		t.Fatalf("clean review-comment: %v %+v", err, review)
+	}
+	if err := wire.CheckView(review.View); err != nil {
+		t.Fatalf("clean review CheckView: %v", err)
+	}
+	var previewLines []string
+	for _, comp := range review.View.Sections[0].Items {
+		if comp.Type == wire.ComponentText {
+			previewLines = append(previewLines, comp.Text)
+		}
+	}
+	if previewText := strings.Join(previewLines, "\n"); previewText != cleanBody {
+		t.Fatalf("preview = %q, want %q", previewText, cleanBody)
+	}
+	confirmed, err := a.action(ctx, &ext.UIRequest{UIParams: wire.UIParams{Locale: "en", UIVersion: 6, Action: "confirm-comment", State: review.View.State}})
+	if err != nil || confirmed == nil || !confirmed.Pop {
+		t.Fatalf("clean confirm-comment: %v %+v", err, confirmed)
+	}
+	if len(f.comments) != 1 || f.comments[0] != cleanBody {
+		t.Fatalf("posted comment = %v, want %q", f.comments, cleanBody)
+	}
+
+	// Credential-bearing and hidden-formatting bodies are refused on the action and page paths.
+	badBodies := map[string]struct {
+		body       string
+		needsToken bool
+	}{
+		"configured token":       {"Post " + testToken + " please", true},
+		"split configured token": {"Post " + testToken[:6] + "\u200b" + testToken[6:] + " please", true},
+		"auth header":            {"Authorization: Bearer abc123456789", false},
+		"url userinfo":           {"see https://user:pass@example.com/x", false},
+		"query token":            {"see https://gitlab.example/mr?token=abc123", false},
+		"hidden formatting":      {"hidden\u200btext", false},
+		"tab formatting":         {"tab\ttext", false},
+	}
+	i := 0
+	for name, tc := range badBodies {
+		i++
+		body := tc.body
+		t.Run(name, func(t *testing.T) {
+			tokens := []string{testToken}
+			if !tc.needsToken {
+				tokens = append(tokens, "")
+			}
+			for _, token := range tokens {
+				if _, err := describeActionWithToken("gitlab_comment", mustMarshal(t, commentArgs{Project: "17", IID: 42, Body: body}), token); err == nil {
+					t.Fatalf("describeActionWithToken(token=%q) accepted %q", token, body)
+				}
+			}
+			if _, err := a.doAction(ctx, "bad-comment-"+fmt.Sprint(i), "gitlab_comment", mustMarshal(t, commentArgs{Project: "17", IID: 42, Body: body})); err == nil {
+				t.Fatalf("doAction accepted %q", body)
+			}
+			if _, err := a.action(ctx, &ext.UIRequest{UIParams: wire.UIParams{Locale: "en", UIVersion: 6, Action: "review-comment",
+				State:  ext.EncodeState(pageState{Mode: "comment", Project: "17", IID: 42, DraftID: "draft-bad"}),
+				Values: map[string]string{"body": body}}}); err == nil {
+				t.Fatalf("review-comment accepted %q", body)
+			}
+			if _, err := a.page(ctx, &ext.UIRequest{UIParams: wire.UIParams{Locale: "en", UIVersion: 6}}, pageState{Mode: "review-comment", Project: "17", IID: 42, DraftID: "draft-bad", Body: body}); err == nil {
+				t.Fatalf("review-comment render accepted %q", body)
+			}
+			if _, err := a.action(ctx, &ext.UIRequest{UIParams: wire.UIParams{Locale: "en", UIVersion: 6, Action: "confirm-comment",
+				State: ext.EncodeState(pageState{Mode: "review-comment", Project: "17", IID: 42, DraftID: "draft-bad", Body: body})}}); err == nil {
+				t.Fatalf("confirm-comment accepted %q", body)
+			}
+		})
+	}
+	if len(f.comments) != 1 {
+		t.Fatalf("rejected bodies reached GitLab: %v", f.comments)
 	}
 }
 
@@ -554,5 +651,21 @@ func TestComponentKeyHashedWhenItContainsSecret(t *testing.T) {
 	}
 	if !strings.HasPrefix(row.Key, "mr-") || len(row.Key) > 128 {
 		t.Fatalf("hashed row key malformed: %q", row.Key)
+	}
+}
+
+func TestUnconfiguredCommentActionDoesNotPanic(t *testing.T) {
+	raw := json.RawMessage(`{"project":"17","iid":42,"body":"Looks good"}`)
+	a := &app{}
+	if _, err := a.doAction(t.Context(), "unconfigured-comment-1", "gitlab_comment", raw); err == nil || !strings.Contains(err.Error(), "not configured") {
+		t.Fatalf("unconfigured doAction err = %v, want not configured", err)
+	}
+	var nilApp app
+	if _, err := nilApp.executeAction(t.Context(), "unconfigured-comment-2", "gitlab_comment", raw); err == nil || !strings.Contains(err.Error(), "not configured") {
+		t.Fatalf("unconfigured executeAction err = %v, want not configured", err)
+	}
+	// A credential-bearing body is still refused before any configuration check.
+	if _, err := a.doAction(t.Context(), "unconfigured-comment-3", "gitlab_comment", json.RawMessage(`{"project":"17","iid":42,"body":"Authorization: Bearer abc123456789"}`)); err == nil || strings.Contains(err.Error(), "not configured") {
+		t.Fatalf("unconfigured credential body err = %v, want validation error", err)
 	}
 }
