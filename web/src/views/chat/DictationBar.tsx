@@ -1,13 +1,82 @@
 import { useEffect, useRef, useState } from "react";
 import { t } from "../../i18n";
-import { editorText, joinInline, sliceInline, type InlineDocument, type InlineSelection } from "../../lib/inline-mentions";
+import { editorText, joinInline, replaceInlineRange, sliceInline, type InlineDocument, type InlineSelection } from "../../lib/inline-mentions";
 import { Spinner, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import type { DictationDraftBridge } from "./ComposerDictation";
 import { DictationEngine, type DictationPhase } from "./dictation-engine";
 import { DictationWave } from "./DictationWave";
 
-export function DictationBar({ draft, doc, selection, onDone, onPhase }: { draft: DictationDraftBridge; doc: InlineDocument; selection: InlineSelection | null; onDone: () => void; onPhase: (active: boolean) => void }) {
+const WORD_END = /[a-z0-9]$/i;
+const WORD_START = /^[a-z0-9]/i;
+const BOUNDARY_WORD_END = /[\p{L}\p{N}]$/u;
+const BOUNDARY_WORD_START = /^[\p{L}\p{N}]/u;
+
+function isCleanBoundary(left: string, right: string): boolean {
+  if (!left || !right) return true;
+  return !(BOUNDARY_WORD_END.test(left) && BOUNDARY_WORD_START.test(right));
+}
+
+function relocateDictationRange(
+  lastDocText: string,
+  start: number,
+  end: number,
+  currentText: string,
+): InlineSelection | null {
+  if (currentText === lastDocText) return [start, end];
+  if (!lastDocText || !currentText) return null;
+
+  const before = lastDocText.slice(0, start);
+  const span = lastDocText.slice(start, end);
+  const after = lastDocText.slice(end);
+  const suffixFromStart = span + after;
+  const prefixToEnd = before + span;
+
+  const startsWithWhole = currentText.startsWith(lastDocText);
+  const endsWithWhole = currentText.endsWith(lastDocText);
+  if (startsWithWhole && endsWithWhole) return null;
+  if (endsWithWhole) {
+    const delta = currentText.length - lastDocText.length;
+    if (before.length > 0 || isCleanBoundary(currentText.slice(0, delta), lastDocText)) {
+      return [start + delta, end + delta];
+    }
+  }
+  if (startsWithWhole) {
+    if (after.length > 0 || isCleanBoundary(lastDocText, currentText.slice(lastDocText.length))) {
+      return [start, end];
+    }
+  }
+  {
+    let matchedIdx = -1;
+    let from = 0;
+    while (from <= currentText.length - lastDocText.length) {
+      const idx = currentText.indexOf(lastDocText, from);
+      if (idx < 0) break;
+      const leftOk = before.length > 0 || isCleanBoundary(currentText.slice(0, idx), lastDocText);
+      const rightOk = after.length > 0 || isCleanBoundary(lastDocText, currentText.slice(idx + lastDocText.length));
+      if (leftOk && rightOk) {
+        if (matchedIdx >= 0) return null;
+        matchedIdx = idx;
+      }
+      from = idx + 1;
+    }
+    if (matchedIdx >= 0) return [start + matchedIdx, end + matchedIdx];
+  }
+
+  const suffixNewStart = suffixFromStart.length > 0 && currentText.endsWith(suffixFromStart)
+    ? currentText.length - suffixFromStart.length
+    : -1;
+  const suffixMatch = suffixNewStart >= 0 && isCleanBoundary(currentText.slice(0, suffixNewStart), suffixFromStart);
+  const prefixMatch = prefixToEnd.length > 0 && currentText.startsWith(prefixToEnd)
+    && isCleanBoundary(prefixToEnd, currentText.slice(prefixToEnd.length));
+  if (suffixMatch && prefixMatch) return null;
+  if (suffixMatch) return [suffixNewStart, suffixNewStart + span.length];
+  if (prefixMatch) return [start, end];
+
+  return null;
+}
+
+export function DictationBar({ draft, doc, selection, onDone, onPhase }: { draft: DictationDraftBridge; doc?: InlineDocument; selection: InlineSelection | null; onDone: () => void; onPhase: (active: boolean) => void }) {
   const [phase, setPhase] = useState<DictationPhase>("starting");
   const [backend, setBackend] = useState<"hub" | "native" | "browser">();
   const backendRef = useRef<"hub" | "native" | "browser" | undefined>(undefined);
@@ -18,42 +87,141 @@ export function DictationBar({ draft, doc, selection, onDone, onPhase }: { draft
   const engine = useRef<DictationEngine | null>(null);
   useEffect(() => {
     let mounted = true;
-    const length = editorText(doc).length;
-    const range: InlineSelection = selection && selection[0] >= 0 && selection[1] <= length ? selection : [length, length];
-    let endPos = range[0];
+    const baseDoc = selection && doc ? doc : draftRef.current.docNow.current;
+    const baseText = editorText(baseDoc);
+    const range: InlineSelection = selection && selection[0] >= 0 && selection[0] <= selection[1] && selection[1] <= baseText.length
+      ? selection
+      : [baseText.length, baseText.length];
+    const initialReplaced = sliceInline(baseDoc, range[0], range[1]);
+    let state = {
+      lastDocText: baseText,
+      start: range[0],
+      end: range[1],
+      written: false,
+      replaced: initialReplaced,
+      replacedText: editorText(initialReplaced),
+      caret: range[0],
+    };
+    const scheduleSelection = () => {
+      requestAnimationFrame(() => {
+        const current = draftRef.current;
+        if (!mounted || current.keyNow.current !== current.key) return;
+        const field = current.input.current;
+        field?.setSelectionRange(state.caret, state.caret);
+        if (field?.element) field.element.scrollTop = field.element.scrollHeight;
+      });
+    };
     callbacks.current.onPhase(true);
     const e = new DictationEngine({ phase: setPhase, backend: value => { backendRef.current = value; setBackend(value); },
       text: text => {
         const d = draftRef.current;
-        if (!mounted || !d.canWrite()) return;
-        const [start, end] = range;
-        const before = sliceInline(doc, 0, start), after = sliceInline(doc, end);
+        if (!mounted || d.keyNow.current !== d.key || !d.canWrite()) return;
+        const currentDoc = d.docNow.current;
+        const currentText = editorText(currentDoc);
+        const relocated = relocateDictationRange(state.lastDocText, state.start, state.end, currentText);
+        if (!text) {
+          if (!state.written) return;
+          if (!relocated) {
+            state = {
+              lastDocText: currentText,
+              start: currentText.length,
+              end: currentText.length,
+              written: false,
+              replaced: [],
+              replacedText: "",
+              caret: currentText.length,
+            };
+            return;
+          }
+          const [rStart, rEnd] = relocated;
+          const next = replaceInlineRange(currentDoc, rStart, rEnd, state.replaced);
+          state = {
+            ...state,
+            lastDocText: editorText(next),
+            start: rStart,
+            end: rStart + state.replacedText.length,
+            written: false,
+            caret: rStart,
+          };
+          d.apply(next);
+          scheduleSelection();
+          return;
+        }
+        let targetStart: number;
+        let targetEnd: number;
+        let replaced = state.replaced;
+        let replacedText = state.replacedText;
+        if (relocated) {
+          [targetStart, targetEnd] = relocated;
+        } else {
+          targetStart = currentText.length;
+          targetEnd = currentText.length;
+          replaced = [];
+          replacedText = "";
+        }
+        const before = sliceInline(currentDoc, 0, targetStart), after = sliceInline(currentDoc, targetEnd);
         const left = editorText(before), right = editorText(after);
-        const prefix = /[a-z0-9]$/i.test(left) && /^[a-z0-9]/i.test(text) ? " " : "";
-        const suffix = /[a-z0-9]$/i.test(text) && /^[a-z0-9]/i.test(right) ? " " : "";
-        const next = text ? joinInline(before, [prefix + text + suffix], after) : doc;
-        endPos = start + prefix.length + text.length;
+        const prefix = WORD_END.test(left) && WORD_START.test(text) ? " " : "";
+        const suffix = WORD_END.test(text) && WORD_START.test(right) ? " " : "";
+        const piece = prefix + text + suffix;
+        const next = joinInline(before, [piece], after);
+        const caret = targetStart + prefix.length + text.length;
+        state = {
+          lastDocText: editorText(next),
+          start: targetStart,
+          end: targetStart + piece.length,
+          written: true,
+          replaced,
+          replacedText,
+          caret,
+        };
         d.apply(next);
-        requestAnimationFrame(() => {
-          const current = draftRef.current;
-          if (!mounted || current.keyNow.current !== current.key) return;
-          const field = current.input.current;
-          field?.setSelectionRange(endPos, endPos);
-          if (field?.element) field.element.scrollTop = field.element.scrollHeight;
-        });
+        scheduleSelection();
       },
       level: n => { level.current = n; },
       done: cancelled => {
+        const wasMounted = mounted;
         mounted = false;
         const d = draftRef.current;
-        if (cancelled) d.apply(doc);
-        const [start, end] = cancelled ? range : [endPos, endPos];
+        const sameKey = d.keyNow.current === d.key;
+        const currentDoc = d.docNow.current;
+        const currentText = editorText(currentDoc);
+        const relocated = relocateDictationRange(state.lastDocText, state.start, state.end, currentText);
+        let finalStart = state.caret;
+        let finalEnd = state.caret;
+        if (cancelled) {
+          if (wasMounted && sameKey && d.canWrite()) {
+            if (state.written && relocated) {
+              const [rStart, rEnd] = relocated;
+              const next = replaceInlineRange(currentDoc, rStart, rEnd, state.replaced);
+              d.apply(next);
+              finalStart = rStart;
+              finalEnd = rStart + state.replacedText.length;
+            } else if (!state.written && relocated) {
+              finalStart = relocated[0];
+              finalEnd = relocated[1];
+            } else {
+              finalStart = currentText.length;
+              finalEnd = currentText.length;
+            }
+          }
+        } else if (relocated) {
+          const delta = relocated[0] - state.start;
+          finalStart = Math.max(0, Math.min(currentText.length, state.caret + delta));
+          finalEnd = finalStart;
+        } else {
+          finalStart = currentText.length;
+          finalEnd = currentText.length;
+        }
         callbacks.current.onPhase(false);
         callbacks.current.onDone();
+        if (!wasMounted || !sameKey) return;
         setTimeout(() => {
-          const field = draftRef.current.input.current;
+          const current = draftRef.current;
+          if (current.keyNow.current !== current.key) return;
+          const field = current.input.current;
           field?.focus({ preventScroll: true });
-          field?.setSelectionRange(start, end);
+          field?.setSelectionRange(finalStart, finalEnd);
         }, 0);
       },
       error: code => { const key = code === "not-allowed" || code === "service-not-allowed" ? "permission" : code === "speech-denied" ? "speech_permission" : code === "audio-capture" ? "no_mic" : ["upstream_busy", "no_upstream", "unavailable", "upstream_unavailable", "upstream_failed", "upstream_forbidden"].includes(code) || (code === "network" && backendRef.current === "hub") ? "service_unavailable" : code === "network" ? "network" : "retry"; toast(t(`chat-dictation.${key}`), "error"); } });

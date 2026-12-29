@@ -7,7 +7,9 @@ import { writeAssistantSnapshot } from "../../lib/assistant-snapshot";
 import { applyAssistantDictationConfig, getDictationConfig, trackDefaultAssistantRead } from "../../lib/dictation-config";
 import { chooseManager, MANAGER_HEADER, resetManagerChoice, setRosterDefault } from "../../lib/manager-choice";
 import { getState, refreshAssistant, reset } from "../../lib/store";
-import { ComposerDictation } from "./ComposerDictation";
+import { editorText, type InlineDocument, type InlineSelection } from "../../lib/inline-mentions";
+import { ComposerDictation, type DictationDraftBridge } from "./ComposerDictation";
+import type { InlineMentionInputHandle } from "./InlineMentionInput";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -24,6 +26,7 @@ const draft = {
 };
 let root: Root;
 let host: HTMLDivElement;
+let extraEls: HTMLElement[] = [];
 let reads: { header: string | null; reply: (value: unknown, status?: number) => void }[];
 const headers = () => reads.map(read => read.header);
 const flushWarmup = () => act(async () => { await vi.advanceTimersByTimeAsync(0); });
@@ -48,6 +51,8 @@ beforeEach(() => {
 afterEach(async () => {
   act(() => root.unmount());
   host.remove();
+  extraEls.forEach(el => el.remove());
+  extraEls = [];
   resetManagerChoice();
   reset();
   setToken("");
@@ -248,4 +253,392 @@ it.each([
   reply(manager);
   await read;
   expect(getDictationConfig()).toEqual(expected);
+});
+
+class FakeSpeechRecognition {
+  static instances: FakeSpeechRecognition[] = [];
+  lang = "";
+  continuous = false;
+  interimResults = false;
+  onstart: (() => void) | null = null;
+  onend: (() => void) | null = null;
+  onresult: ((event: { results: SpeechRecognitionResultList }) => void) | null = null;
+  onerror: ((event: { error: string }) => void) | null = null;
+  onspeechstart: (() => void) | null = null;
+  onspeechend: (() => void) | null = null;
+  constructor() { FakeSpeechRecognition.instances.push(this); }
+  start() { this.onstart?.(); }
+  stop() { this.onend?.(); }
+  abort() {}
+  emit(transcript: string, isFinal = false) {
+    const results = transcript ? [{ isFinal, 0: { transcript } }] : [];
+    this.onresult?.({ results: results as unknown as SpeechRecognitionResultList });
+  }
+}
+
+async function startLiveDictation(initialDoc: InlineDocument, initialSelection?: InlineSelection) {
+  FakeSpeechRecognition.instances = [];
+  vi.stubGlobal("isSecureContext", true);
+  vi.stubGlobal("SpeechRecognition", FakeSpeechRecognition);
+
+  const inputEl = document.createElement("div");
+  inputEl.tabIndex = 0;
+  document.body.append(inputEl);
+  extraEls.push(inputEl);
+
+  let currentSelection: InlineSelection = initialSelection ?? [editorText(initialDoc).length, editorText(initialDoc).length];
+  let writable = true;
+  const applied: InlineDocument[] = [];
+  const docNow = { current: initialDoc };
+  const keyNow = { current: "main" };
+  const inputHandle: InlineMentionInputHandle = {
+    element: inputEl,
+    focus: vi.fn(() => { inputEl.focus(); }),
+    blur: vi.fn(() => { inputEl.blur(); }),
+    selection: () => currentSelection,
+    setSelectionRange: vi.fn((start: number, end: number) => { currentSelection = [start, end]; }),
+    replaceRange: vi.fn(),
+  };
+  if (initialSelection) inputEl.focus();
+
+  const liveDraft: DictationDraftBridge = {
+    key: "main",
+    keyNow,
+    docNow,
+    input: { current: inputHandle },
+    canWrite: () => writable,
+    apply: (next) => {
+      docNow.current = next;
+      applied.push(next);
+    },
+  };
+
+  act(() => root.render(<ComposerDictation className="" draft={liveDraft} onActive={() => {}} />));
+  const mic = host.querySelector<HTMLButtonElement>("button[data-dictation-control]");
+  expect(mic).not.toBeNull();
+  await act(async () => {
+    mic!.click();
+    await import("./DictationBar");
+    await Promise.resolve();
+  });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(20);
+  });
+
+  const rec = FakeSpeechRecognition.instances.at(-1);
+  expect(rec).toBeDefined();
+
+  const emit = async (transcript: string, isFinal = false) => {
+    await act(async () => {
+      rec!.emit(transcript, isFinal);
+      await vi.advanceTimersByTimeAsync(20);
+    });
+  };
+  const stop = async () => {
+    const buttons = host.querySelectorAll<HTMLButtonElement>("[data-dictation-strip] button");
+    expect(buttons.length).toBe(2);
+    await act(async () => {
+      buttons[1].click();
+      await vi.advanceTimersByTimeAsync(20);
+    });
+  };
+  const cancel = async () => {
+    const buttons = host.querySelectorAll<HTMLButtonElement>("[data-dictation-strip] button");
+    expect(buttons.length).toBe(2);
+    await act(async () => {
+      buttons[0].click();
+      await vi.advanceTimersByTimeAsync(20);
+    });
+  };
+
+  return {
+    docNow,
+    keyNow,
+    applied,
+    inputHandle,
+    getSelection: () => currentSelection,
+    setWritable: (value: boolean) => { writable = value; },
+    setExternalDoc: (next: InlineDocument) => { docNow.current = next; },
+    emit,
+    stop,
+    cancel,
+  };
+}
+
+it("preserves concurrently prepended draft content across streaming updates and completion", async () => {
+  const ctx = await startLiveDictation(["hello"]);
+  await ctx.emit("world", false);
+  expect(ctx.docNow.current).toEqual(["hello world"]);
+
+  // Simulate failed message recovery prepending text while dictation is active.
+  ctx.setExternalDoc(["Recovered failed message\nhello world"]);
+
+  await ctx.emit("world wide", false);
+  expect(ctx.docNow.current).toEqual(["Recovered failed message\nhello world wide"]);
+
+  await ctx.emit("world wide web", true);
+  expect(ctx.docNow.current).toEqual(["Recovered failed message\nhello world wide web"]);
+
+  await ctx.stop();
+  expect(ctx.docNow.current).toEqual(["Recovered failed message\nhello world wide web"]);
+  expect(ctx.getSelection()).toEqual([45, 45]);
+
+  // Simultaneous prepend and append before next recognition update, plus prepend right before stop.
+  const both = await startLiveDictation(["hello"]);
+  await both.emit("world", false);
+  both.setExternalDoc(["PRE\nhello world\nPOST"]);
+  await both.emit("world wide", false);
+  expect(both.docNow.current).toEqual(["PRE\nhello world wide\nPOST"]);
+  both.setExternalDoc(["TOP\nPRE\nhello world wide\nPOST"]);
+  await both.stop();
+  expect(both.docNow.current).toEqual(["TOP\nPRE\nhello world wide\nPOST"]);
+  expect(both.getSelection()).toEqual([24, 24]);
+});
+
+it("preserves concurrently appended draft content across streaming updates and completion", async () => {
+  const ctx = await startLiveDictation(["hello"]);
+  await ctx.emit("world", false);
+  expect(ctx.docNow.current).toEqual(["hello world"]);
+
+  // Simulate queued message recall or link text appended after the current draft.
+  ctx.setExternalDoc(["hello world\nQueued follow-up"]);
+
+  await ctx.emit("world wide", true);
+  expect(ctx.docNow.current).toEqual(["hello world wide\nQueued follow-up"]);
+
+  await ctx.stop();
+  expect(ctx.docNow.current).toEqual(["hello world wide\nQueued follow-up"]);
+  expect(ctx.getSelection()).toEqual([16, 16]);
+});
+
+it("removes only the dictated span on cancel while preserving prepended and appended concurrent edits", async () => {
+  const prepend = await startLiveDictation(["hello"]);
+  await prepend.emit("world", false);
+  prepend.setExternalDoc(["Recovered\nhello world"]);
+  await prepend.cancel();
+  expect(prepend.docNow.current).toEqual(["Recovered\nhello"]);
+  expect(prepend.getSelection()).toEqual([15, 15]);
+
+  const append = await startLiveDictation(["hello"]);
+  await append.emit("world", false);
+  append.setExternalDoc(["hello world\nQueued"]);
+  await append.cancel();
+  expect(append.docNow.current).toEqual(["hello\nQueued"]);
+  expect(append.getSelection()).toEqual([5, 5]);
+});
+
+it("preserves a concurrent draft arriving on an empty composer before the first recognition result", async () => {
+  const ctx = await startLiveDictation([]);
+  ctx.setExternalDoc(["Recovered failed draft"]);
+
+  await ctx.emit("notes", false);
+  expect(ctx.docNow.current).toEqual(["Recovered failed draft notes"]);
+
+  await ctx.emit("notes ready", true);
+  expect(ctx.docNow.current).toEqual(["Recovered failed draft notes ready"]);
+
+  await ctx.cancel();
+  expect(ctx.docNow.current).toEqual(["Recovered failed draft"]);
+});
+
+it("restores a mid-draft selection at its relocated offset after a concurrent prepend", async () => {
+  const ctx = await startLiveDictation(["foo bar baz"], [4, 7]);
+  await ctx.emit("qux", false);
+  expect(ctx.docNow.current).toEqual(["foo qux baz"]);
+
+  ctx.setExternalDoc(["PRE\nfoo qux baz"]);
+  await ctx.emit("quux", false);
+  expect(ctx.docNow.current).toEqual(["PRE\nfoo quux baz"]);
+
+  await ctx.cancel();
+  expect(ctx.docNow.current).toEqual(["PRE\nfoo bar baz"]);
+  expect(ctx.getSelection()).toEqual([8, 11]);
+});
+
+it("handles empty interim transcript without overwriting concurrent prepended content", async () => {
+  const ctx = await startLiveDictation(["hello"]);
+  await ctx.emit("world", false);
+  ctx.setExternalDoc(["PRE\nhello world"]);
+
+  await ctx.emit("", false);
+  expect(ctx.docNow.current).toEqual(["PRE\nhello"]);
+
+  await ctx.emit("again", true);
+  expect(ctx.docNow.current).toEqual(["PRE\nhello again"]);
+});
+
+it("does not resurrect the old draft when cleared externally before cancel or next update", async () => {
+  const cancelCase = await startLiveDictation(["hello"]);
+  await cancelCase.emit("world", false);
+  cancelCase.setExternalDoc([]);
+  const beforeCancelCount = cancelCase.applied.length;
+
+  await cancelCase.cancel();
+  expect(cancelCase.docNow.current).toEqual([]);
+  expect(cancelCase.applied.length).toBe(beforeCancelCount);
+
+  const continueCase = await startLiveDictation(["hello"]);
+  await continueCase.emit("world", false);
+  continueCase.setExternalDoc([]);
+
+  await continueCase.emit("fresh", false);
+  expect(continueCase.docNow.current).toEqual(["fresh"]);
+  await continueCase.emit("fresh start", true);
+  expect(continueCase.docNow.current).toEqual(["fresh start"]);
+  await continueCase.cancel();
+  expect(continueCase.docNow.current).toEqual([]);
+});
+
+it("degrades safely when an external edit overwrites the dictated span itself", async () => {
+  const cancelRewrite = await startLiveDictation(["hello"]);
+  await cancelRewrite.emit("world", false);
+  cancelRewrite.setExternalDoc(["manual edit"]);
+  await cancelRewrite.cancel();
+  expect(cancelRewrite.docNow.current).toEqual(["manual edit"]);
+
+  const continueRewrite = await startLiveDictation(["hello"]);
+  await continueRewrite.emit("world", false);
+  continueRewrite.setExternalDoc(["manual edit"]);
+  await continueRewrite.emit("extra", false);
+  expect(continueRewrite.docNow.current).toEqual(["manual edit extra"]);
+  await continueRewrite.cancel();
+  expect(continueRewrite.docNow.current).toEqual(["manual edit"]);
+
+  // Single-letter dictated text must not match inside an unrelated external word on cancel.
+  const shortWord = await startLiveDictation([]);
+  await shortWord.emit("a", false);
+  shortWord.setExternalDoc(["bar"]);
+  await shortWord.cancel();
+  expect(shortWord.docNow.current).toEqual(["bar"]);
+});
+
+it("keeps ordinary empty-draft, middle-caret, inline-mention, and unwritable-cancel behaviors intact", async () => {
+  const emptyStart = await startLiveDictation([]);
+  await emptyStart.emit("hel", false);
+  expect(emptyStart.docNow.current).toEqual(["hel"]);
+  await emptyStart.emit("hello world", true);
+  await emptyStart.stop();
+  expect(emptyStart.docNow.current).toEqual(["hello world"]);
+  expect(emptyStart.getSelection()).toEqual([11, 11]);
+
+  const middleCaret = await startLiveDictation(["foobar"], [3, 3]);
+  await middleCaret.emit("baz", false);
+  expect(middleCaret.docNow.current).toEqual(["foo baz bar"]);
+  expect(middleCaret.getSelection()).toEqual([7, 7]);
+  await middleCaret.cancel();
+  expect(middleCaret.docNow.current).toEqual(["foobar"]);
+  expect(middleCaret.getSelection()).toEqual([3, 3]);
+
+  const refA = { id: "r1", kind: "file" as const, title: "a.ts", url: "file:///a.ts", text: "a.ts" };
+  const refB = { id: "r2", kind: "file" as const, title: "b.ts", url: "file:///b.ts", text: "b.ts" };
+  const mentionCtx = await startLiveDictation(["check ", refA, " now"]);
+  await mentionCtx.emit("please", false);
+  mentionCtx.setExternalDoc([refB, "\ncheck ", refA, " now please"]);
+  await mentionCtx.emit("please today", false);
+  expect(mentionCtx.docNow.current).toEqual([refB, "\ncheck ", refA, " now please today"]);
+  await mentionCtx.cancel();
+  expect(mentionCtx.docNow.current).toEqual([refB, "\ncheck ", refA, " now"]);
+
+  const unwritable = await startLiveDictation(["hello"]);
+  await unwritable.emit("world", false);
+  unwritable.keyNow.current = "other-conversation";
+  unwritable.setWritable(false);
+  unwritable.setExternalDoc(["other draft"]);
+  const writesBefore = unwritable.applied.length;
+  await unwritable.cancel();
+  expect(unwritable.applied.length).toBe(writesBefore);
+  expect(unwritable.docNow.current).toEqual(["other draft"]);
+});
+
+it("treats duplicate whole-document append as ambiguous and preserves user-appended text on update and cancel", async () => {
+  const cancelCtx = await startLiveDictation([]);
+  await cancelCtx.emit("好的", false);
+  expect(cancelCtx.docNow.current).toEqual(["好的"]);
+  cancelCtx.setExternalDoc(["好的\n好的"]);
+
+  const writesBeforeCancel = cancelCtx.applied.length;
+  await cancelCtx.cancel();
+  expect(cancelCtx.docNow.current).toEqual(["好的\n好的"]);
+  expect(cancelCtx.applied.length).toBe(writesBeforeCancel);
+
+  const continueCtx = await startLiveDictation([]);
+  await continueCtx.emit("好的", false);
+  continueCtx.setExternalDoc(["好的\n好的"]);
+
+  await continueCtx.emit("好的谢谢", false);
+  expect(continueCtx.docNow.current).toEqual(["好的\n好的好的谢谢"]);
+  await continueCtx.emit("好的谢谢大家", true);
+  expect(continueCtx.docNow.current).toEqual(["好的\n好的好的谢谢大家"]);
+
+  await continueCtx.cancel();
+  expect(continueCtx.docNow.current).toEqual(["好的\n好的"]);
+});
+
+it("protects non-ASCII single-character boundaries when external text rewrites the dictated word", async () => {
+  const rewritePrefix = await startLiveDictation([]);
+  await rewritePrefix.emit("的", false);
+  expect(rewritePrefix.docNow.current).toEqual(["的"]);
+  rewritePrefix.setExternalDoc(["好的"]);
+
+  const writesBefore = rewritePrefix.applied.length;
+  await rewritePrefix.cancel();
+  expect(rewritePrefix.docNow.current).toEqual(["好的"]);
+  expect(rewritePrefix.applied.length).toBe(writesBefore);
+
+  const rewriteSuffix = await startLiveDictation([]);
+  await rewriteSuffix.emit("的", false);
+  rewriteSuffix.setExternalDoc(["的吧"]);
+  await rewriteSuffix.cancel();
+  expect(rewriteSuffix.docNow.current).toEqual(["的吧"]);
+
+  // Clean non-letter separator (newline) still relocates CJK dictation accurately.
+  const cleanPrepend = await startLiveDictation([]);
+  await cleanPrepend.emit("的", false);
+  cleanPrepend.setExternalDoc(["失败消息\n的"]);
+  await cleanPrepend.cancel();
+  expect(cleanPrepend.docNow.current).toEqual(["失败消息\n"]);
+});
+
+it("blocks dictation writes and focus after switching conversations or unmounting even while canWrite stays true", async () => {
+  const switched = await startLiveDictation(["hello"]);
+  await switched.emit("world", false);
+  expect(switched.docNow.current).toEqual(["hello world"]);
+
+  // Conversation key changed while canWrite() still reports true: late updates/cancel must not touch the other draft.
+  switched.keyNow.current = "other-conversation";
+  switched.setExternalDoc(["other draft"]);
+  const writesBeforeSwitch = switched.applied.length;
+  vi.mocked(switched.inputHandle.focus).mockClear();
+  vi.mocked(switched.inputHandle.setSelectionRange).mockClear();
+
+  await switched.emit("world wide", false);
+  expect(switched.applied.length).toBe(writesBeforeSwitch);
+  expect(switched.docNow.current).toEqual(["other draft"]);
+
+  await switched.cancel();
+  expect(switched.applied.length).toBe(writesBeforeSwitch);
+  expect(switched.docNow.current).toEqual(["other draft"]);
+  expect(switched.inputHandle.focus).not.toHaveBeenCalled();
+  expect(switched.inputHandle.setSelectionRange).not.toHaveBeenCalled();
+
+  // Unmounting on conversation switch while canWrite() remains true disposes the recognizer and blocks late callbacks.
+  const unmounted = await startLiveDictation(["alpha"]);
+  await unmounted.emit("beta", false);
+  const rec = FakeSpeechRecognition.instances.at(-1)!;
+  unmounted.keyNow.current = "next-conversation";
+  unmounted.setExternalDoc(["next draft"]);
+  const writesBeforeUnmount = unmounted.applied.length;
+  vi.mocked(unmounted.inputHandle.focus).mockClear();
+  vi.mocked(unmounted.inputHandle.setSelectionRange).mockClear();
+
+  act(() => root.render(null));
+  await act(async () => {
+    rec.emit("late transcript", true);
+    rec.onend?.();
+    await vi.advanceTimersByTimeAsync(50);
+  });
+  expect(unmounted.applied.length).toBe(writesBeforeUnmount);
+  expect(unmounted.docNow.current).toEqual(["next draft"]);
+  expect(unmounted.inputHandle.focus).not.toHaveBeenCalled();
+  expect(unmounted.inputHandle.setSelectionRange).not.toHaveBeenCalled();
 });

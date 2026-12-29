@@ -32,17 +32,20 @@ export interface DictationDraftBridge {
   canWrite: () => boolean;
   apply: (next: InlineDocument) => void;
 }
+function captureSession(draft: DictationDraftBridge): { doc?: InlineDocument; selection: InlineSelection | null } {
+  const field = draft.input.current;
+  const selection = document.activeElement === field?.element ? field.selection() : null;
+  return { doc: selection ? draft.docNow.current : undefined, selection };
+}
 export function ComposerDictation({ className, draft, onActive, autoStart = false }: {
   className: string;
   draft: DictationDraftBridge;
   onActive: (active: boolean) => void;
   autoStart?: boolean;
 }) {
-  const [session, setSession] = useState<{ doc: InlineDocument; selection: InlineSelection | null } | null>(() => {
+  const [session, setSession] = useState<{ doc?: InlineDocument; selection: InlineSelection | null } | null>(() => {
     if (!autoStart || !dictationAvailable()) return null;
-    const field = draft.input.current;
-    const selection = document.activeElement === field?.element ? field.selection() : null;
-    return { doc: draft.docNow.current, selection };
+    return captureSession(draft);
   });
   useDictationConfig();
   const manager = useChosenManager();
@@ -78,9 +81,7 @@ export function ComposerDictation({ className, draft, onActive, autoStart = fals
       onMouseDown={e => e.preventDefault()}
       onClick={() => {
         if (!session) countUse("module/voice/dictation");
-        const field = draft.input.current;
-        const selection = document.activeElement === field?.element ? field.selection() : null;
-        setSession({ doc: draft.docNow.current, selection });
+        setSession(captureSession(draft));
         onActive(true);
       }}
     >
