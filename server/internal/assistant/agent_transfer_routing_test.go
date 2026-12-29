@@ -277,7 +277,7 @@ func TestAgentTransferDeliversIssueSignalsOnlyOnceAcrossRestart(t *testing.T) {
 				switch kind {
 				case sigEstimateDue:
 					state = ""
-					brief, ok := s.briefOfTodo(task.ID)
+					brief, ok := s.tbriefs.OfTodo(s, task.ID)
 					if !ok {
 						t.Fatal("plan has no estimate brief")
 					}

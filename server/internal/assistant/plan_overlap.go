@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/custody"
 	"github.com/nwverse/persona/server/internal/assistant/dispatchmatch"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/permconfirm"
 	"github.com/nwverse/persona/server/internal/assistant/task/planproposal"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -358,7 +359,7 @@ func (s *Service) deterministicTaskOverlap(ctx context.Context, self, excludePla
 		}
 	}
 
-	var req *BriefRequest
+	var req *briefs.BriefRequest
 	if task.Brief != nil {
 		req = task.Brief.Request
 	}
@@ -377,7 +378,7 @@ func (s *Service) deterministicTaskOverlap(ctx context.Context, self, excludePla
 		// trigger suspected overlap or require distinct_from declarations.
 		sameReq := false
 		if req != nil && req.Conversation != "" && req.MessageID != "" && todo.DoneAt == nil {
-			if brief, ok := s.briefOfTodo(todo.ID); ok && brief.Request != nil {
+			if brief, ok := s.tbriefs.OfTodo(s, todo.ID); ok && brief.Request != nil {
 				sameReq = brief.Request.Conversation == req.Conversation && brief.Request.MessageID == req.MessageID
 			}
 		}
@@ -602,7 +603,7 @@ func (s *Service) refreshOpenPlanSuspectedOverlaps(ctx context.Context, conversa
 			if skip[i] || strings.TrimSpace(t.Continues) != "" || strings.TrimSpace(t.ReuseTodo) != "" {
 				continue
 			}
-			var req *BriefRequest
+			var req *briefs.BriefRequest
 			if t.Brief != nil {
 				req = t.Brief.Request
 			}
@@ -709,13 +710,13 @@ func appendDistinctFrom(task *PlanTask, todoID, reason string) {
 	if task == nil || todoID == "" || reason == "" || task.Continues != "" {
 		return
 	}
-	if i := slices.IndexFunc(task.DistinctFrom, func(d TaskDistinctFrom) bool { return strings.TrimSpace(d.TodoID) == todoID }); i >= 0 {
+	if i := slices.IndexFunc(task.DistinctFrom, func(d briefs.TaskDistinctFrom) bool { return strings.TrimSpace(d.TodoID) == todoID }); i >= 0 {
 		if reason == ownerOverlapOverrideReason {
 			task.DistinctFrom[i].Reason = reason
 		}
 		return
 	}
-	task.DistinctFrom = append(task.DistinctFrom, TaskDistinctFrom{TodoID: todoID, Reason: reason})
+	task.DistinctFrom = append(task.DistinctFrom, briefs.TaskDistinctFrom{TodoID: todoID, Reason: reason})
 }
 
 func (s *Service) resolvePlanStartOverlaps(ctx context.Context, p *TaskPlan, from string, retryVersion *time.Time, opts planStartOptions) (settled bool, _ *TaskPlan, _ error) {
@@ -786,7 +787,7 @@ func (s *Service) resolvePlanStartOverlaps(ctx context.Context, p *TaskPlan, fro
 		if opts.excluded[i] || p.Tasks[i].Skipped || matched[i] {
 			continue
 		}
-		var req *BriefRequest
+		var req *briefs.BriefRequest
 		if p.Tasks[i].Brief != nil {
 			req = p.Tasks[i].Brief.Request
 		}

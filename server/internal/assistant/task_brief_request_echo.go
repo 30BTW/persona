@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 )
@@ -12,7 +13,7 @@ import (
 // Hide only that exact, untruncated source-backed echo in the read projection. A
 // criterion actually present in the brief remains authoritative, even if similar.
 // Storage, scope, original words and revision-bound owner actions are not rewritten.
-func withoutRequestEcho(t Todo, brief TaskBrief) Todo {
+func withoutRequestEcho(t Todo, brief briefs.TaskBrief) Todo {
 	canonical := brief.Criteria
 	if canonical == nil {
 		canonical = brief.DoneWhen
@@ -50,7 +51,7 @@ func withoutRequestEcho(t Todo, brief TaskBrief) Todo {
 
 // withGoalReview classifies exact goal/request checks only in a zero-criteria read projection.
 // All input slices, formal scope and the persisted review history remain untouched.
-func withGoalReview(t Todo, brief TaskBrief) Todo {
+func withGoalReview(t Todo, brief briefs.TaskBrief) Todo {
 	norm := func(text string) string { return strings.Join(strings.Fields(text), " ") }
 	goal := strings.TrimSpace(brief.Goal)
 	request := ""

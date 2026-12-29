@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/rolepipeline"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	taskview "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	"github.com/nwverse/persona/server/internal/assistant/task/records"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
@@ -102,8 +103,15 @@ func (s *Service) projectTodoReads(ctx context.Context, list []listedTodo, now t
 		tasks: make([]taskReadProjection, len(list))}
 	checklist := s.moduleKernel(ctx).Loaded(modapi.PersonalTodosModule) // without a checklist Tasks also lists personal items
 	observeTodoListInput(ctx, checklist, func(ctx context.Context) bool { return s.moduleKernel(ctx).Loaded(modapi.PersonalTodosModule) })
-	b := &s.tbriefs
-	b.mu.Lock()
+	briefIDs := make([]string, len(facts))
+	coldBriefs := map[string]briefs.ColdLink{}
+	for i := range facts {
+		briefIDs[i] = facts[i].ID
+		if h := list[i].historical; h != nil {
+			coldBriefs[facts[i].ID] = briefs.NewColdLink(facts[i].ID, h.brief, briefs.LinkFromRow(h.link), h.head)
+		}
+	}
+	briefFacts := s.tbriefs.ProjectionFacts(briefIDs, coldBriefs)
 	for i := range facts {
 		f := &facts[i]
 		if p.taskListErr == nil && f.BlockerReadFailed {
@@ -127,26 +135,17 @@ func (s *Service) projectTodoReads(ctx context.Context, list []listedTodo, now t
 		}
 		row := &list[i]
 		p.tasks[i].summary.RolePipeline = row.RolePipeline
+		bf := briefFacts[f.ID]
+		p.tasks[i].historical = bf.Historical()
 		var mode assistantwire.CompletionMode
-		id := b.links[f.ID].Brief
-		brief := b.briefs[id]
-		head, known := b.history.Header(id)
-		if h := row.historical; h != nil && id == "" {
-			brief, head, known, p.tasks[i].historical = h.brief, h.head, h.link.BriefID != "", true
+		if bf.HasEntry() || bf.Known() {
+			f.WorkModeNow, mode = bf.WorkMode(), bf.CompletionMode()
 		}
-		if brief != nil {
-			contract := brief.contract()
-			f.WorkModeNow, mode = contract.WorkMode, contract.CompletionMode
-			head.HasCriteria = len(brief.rec.DoneWhen) > 0
-		} else if known {
-			f.WorkModeNow, mode = assistantwire.WorkMode(head.WorkMode), assistantwire.CompletionMode(head.CompletionMode)
-		}
-		work := row.classifyTask(head.HasCriteria || len(reposByTodo[row.ID]) > 0)
+		work := row.classifyTask(bf.HasCriteria() || len(reposByTodo[row.ID]) > 0)
 		p.tasks[i].listed = assistantwire.ListedTaskRow(row.hasChildren, work, checklist, row.isConcern(), isAskTodo(row.ID), assistantwire.OwnerRowsEnabled(ctx))
 		p.tasks[i].own = row.isConcern() || isAskTodo(row.ID)
 		f.RequiresDeployment = taskapp.EffectiveDeliveryGate(deliveryGateOf(cfg), mode) == deliveryGateLive
 	}
-	b.mu.Unlock()
 	manager, lang := s.taskManagerID(), string(i18n.From(ctx).Or(s.lang(ctx)))
 	visitTask := func(i int, view assistantwire.TodoSummary, wait *assistantwire.TodoWait, _ string, blocker assistantwire.TodoBlockerID) {
 		task := taskview.SummaryAt(manager, &facts[i], view, wait, blocker != "", now)

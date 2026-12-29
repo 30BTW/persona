@@ -129,7 +129,7 @@ func TestCancelledFailedStartWithParkedContinuation(t *testing.T) {
 			requireSupervisionOK(t, err)
 			brief, err := s.ensureTaskBrief(context.Background(), first)
 			requireSupervisionOK(t, err)
-			requireSupervisionOK(t, s.linkTaskBrief(context.Background(), brief.ID, second.ID, first.ID, "the first Agent did not start"))
+			requireSupervisionOK(t, s.tbriefs.Link(context.Background(), s, brief.ID, second.ID, first.ID, "the first Agent did not start"))
 			requireSupervisionOK(t, s.linkTodoAgent(context.Background(), second.ID, "box", "legacy-agent", title, "/code/app", "claude"))
 			stoppedAt := time.Now().Add(-time.Minute)
 			s.todos.mu.Lock()

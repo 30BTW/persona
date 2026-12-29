@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/closeout"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -1299,7 +1300,7 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 	if g.Kind == sigReport && strings.HasPrefix(g.Key, "promise:") && !s.outboundSignalHolds(ctx, g) {
 		return prompts.SuperviseEntry{}, false, false
 	}
-	var estimateBrief *TaskBrief
+	var estimateBrief *briefs.TaskBrief
 	var outageRecoveryText, needs string
 	switch g.Kind {
 	case sigParkedSummary:
@@ -1442,11 +1443,11 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 			return prompts.SuperviseEntry{}, false, !readable
 		}
 	case sigOverdue:
-		if b, ok := s.briefOfTodo(t.ID); !ok || b.Overdue == nil || st == reviewNeedsUser || st == reviewParked {
+		if b, ok := s.tbriefs.OfTodo(s, t.ID); !ok || b.Overdue == nil || st == reviewNeedsUser || st == reviewParked {
 			return prompts.SuperviseEntry{}, false, false // re-scoped, with the owner, or parked meanwhile
 		}
 	case sigEstimateDue:
-		b, ok := s.briefOfTodo(t.ID)
+		b, ok := s.tbriefs.OfTodo(s, t.ID)
 		if !ok || !s.estimateDueCurrent(t, b, g.Key, g.queuedCopy) {
 			return prompts.SuperviseEntry{}, false, false // completed, reviewed, re-scoped or already told meanwhile
 		}

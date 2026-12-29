@@ -218,8 +218,8 @@ func (s *Service) toolTodoGet(ctx context.Context, machine, self string, args js
 	if t.Audience != "" {
 		fmt.Fprintf(&b, "audience: %s\n", t.Audience)
 	}
-	if brief, ok := s.briefOfTodo(t.ID); ok {
-		fmt.Fprintf(&b, "scope_revision: %s\n", brief.scopeRevision().Format(time.RFC3339Nano))
+	if brief, ok := s.tbriefs.OfTodo(s, t.ID); ok {
+		fmt.Fprintf(&b, "scope_revision: %s\n", brief.ScopeRevision().Format(time.RFC3339Nano))
 	}
 	if t.followUpStartFailed() {
 		fmt.Fprintf(&b, "follow-up start failed %s: prior round remains open; task_retry retries the follow-up start, or task_review reviews the prior round\n", t.DoneAt.In(loc).Format(toolTimeLayout))
@@ -908,7 +908,7 @@ func (s *Service) toolTodoDone(ctx context.Context, machine, self, name string, 
 	if complete {
 		approvalTool = "todo_complete"
 		if t.Supervision != nil && !isAskTodo(t.ID) && !isOutsideDecisionTodo(t.ID) {
-			brief, _ := s.committedBriefOfTodo(t.ID)
+			brief, _ := s.tbriefs.CommittedOfTodo(s, t.ID)
 			links, issues, excluded, _, err := s.todoLinkedDeliveryRefs(ctx, t.ID, t.PRURL)
 			if err != nil {
 				return "", err

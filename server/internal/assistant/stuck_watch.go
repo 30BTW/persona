@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/stallpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/startfailure"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	taskprojection "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/watchstall"
@@ -318,9 +319,9 @@ func (s *Service) stuckStart(ctx context.Context, t Todo, history func(context.C
 	if p != nil && p.State == planStarted && !p.Tasks[i].Skipped {
 		task = p.Tasks[i]
 		dispatchedAt = p.UpdatedAt
-		if brief, ok := s.briefOfTodo(t.ID); ok {
+		if brief, ok := s.tbriefs.OfTodo(s, t.ID); ok {
 			for _, event := range slices.Backward(brief.Log) {
-				if event.Kind == briefEventDispatch && event.Todo == t.ID && event.PlanID == p.ID {
+				if event.Kind == briefs.EventDispatch && event.Todo == t.ID && event.PlanID == p.ID {
 					dispatchedAt = event.At
 					break
 				}

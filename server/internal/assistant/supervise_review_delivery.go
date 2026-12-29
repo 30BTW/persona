@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/deployverify"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -55,16 +56,11 @@ func (p *reviewDelivery) checkCompletion(row db.TaskBriefRow, raw json.RawMessag
 	if err := json.Unmarshal(raw, &settings); err != nil {
 		return err
 	}
-	var brief taskBrief
-	if len(row.Brief) > 0 {
-		if err := json.Unmarshal(row.Brief, &brief.rec); err != nil {
-			return err
-		}
-		if err := json.Unmarshal(row.State, &brief.st); err != nil {
-			return err
-		}
+	brief, err := briefs.DecodeStored(row.Brief, row.State)
+	if err != nil {
+		return err
 	}
-	mode := brief.contract().CompletionMode
+	mode := brief.EffectiveContract().CompletionMode
 	if mode != p.CompletionMode || !taskapp.DeliveryGateCovers(p.Gate, taskapp.EffectiveDeliveryGate(deliveryGateOf(settings), mode)) {
 		return db.ErrTodoDeliveryChanged
 	}
@@ -93,7 +89,7 @@ func (s *Service) deliveryProof(ctx context.Context, t Todo, mode assistantwire.
 }
 
 func (s *Service) qualifyDelivery(ctx context.Context, t Todo) (*reviewDelivery, error) {
-	brief, _ := s.committedBriefOfTodo(t.ID)
+	brief, _ := s.tbriefs.CommittedOfTodo(s, t.ID)
 	mode := brief.CompletionModeNow
 	links, issues, excluded, revision, err := s.todoLinkedDeliveryRefs(ctx, t.ID, t.PRURL)
 	if err != nil {
@@ -117,7 +113,7 @@ func (s *Service) qualifyDelivery(ctx context.Context, t Todo) (*reviewDelivery,
 	// Read-only tasks without declared work/completion modes keep legacy PR-reference cleanup:
 	// #33204 requires report_to_supervisor(kind=done, findings=[]) before acceptance, which stamps
 	// Phase and makes hasTaskRuntime() true even on legacy research tasks.
-	legacy := (!t.hasStructuredDelivery(brief) || (readonly && !brief.workModeDeclared() && !brief.CompletionModeNow.Valid() && t.WaitState == nil)) &&
+	legacy := (!t.hasStructuredDelivery(brief) || (readonly && !brief.WorkModeWasDeclared() && !brief.CompletionModeNow.Valid() && t.WaitState == nil)) &&
 		len(issues) == 0 && !slices.ContainsFunc(links, func(link repository.TaskLink) bool {
 		return !stageMirrorsLink(t.PRURL, t.PRs, link)
 	})
@@ -191,7 +187,7 @@ func (s *Service) qualifyDelivery(ctx context.Context, t Todo) (*reviewDelivery,
 // done_when asks for, a repository bound to it, or a change in a worker Agent's directory. Only observed facts count,
 // never a claim that the task has no code; a fact that cannot be read counts as code.
 func (s *Service) codeDelivery(ctx context.Context, t Todo) bool {
-	brief, _ := s.committedBriefOfTodo(t.ID)
+	brief, _ := s.tbriefs.CommittedOfTodo(s, t.ID)
 	asked := []string{t.Title, brief.Goal}
 	if t.Supervision != nil {
 		asked = append(asked, t.Supervision.DoneWhen...)

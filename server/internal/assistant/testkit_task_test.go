@@ -26,6 +26,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -627,7 +628,7 @@ func snapshotStatesForTest(s *Service, ctx context.Context) map[string]struct{ S
 	return out
 }
 
-func startEstimateTask(t *testing.T, st Store, over map[string]any) (*Service, *fakeHub, Todo, TaskBrief) {
+func startEstimateTask(t *testing.T, st Store, over map[string]any) (*Service, *fakeHub, Todo, briefs.TaskBrief) {
 	t.Helper()
 	s, f, _ := briefServiceOn(t, st, "please fix the login crash before Friday")
 	if got, isErr := tool(t, s, "task_plan", briefTask(over)); isErr {
@@ -635,7 +636,7 @@ func startEstimateTask(t *testing.T, st Store, over map[string]any) (*Service, *
 	}
 	waitFor(t, "the agent", func() bool { return len(onlyTodo(s).Agents) == 1 })
 	todo := onlyTodo(s)
-	brief, ok := s.briefOfTodo(todo.ID)
+	brief, ok := s.tbriefs.OfTodo(s, todo.ID)
 	if !ok {
 		t.Fatal("the started task has no brief")
 	}
@@ -1236,7 +1237,7 @@ func agePendingReview(t *testing.T, s *Service, id string) {
 }
 
 func briefLogLen(s *Service, id string) int {
-	brief, ok := s.briefOfTodo(id)
+	brief, ok := s.tbriefs.OfTodo(s, id)
 	if !ok {
 		return 0
 	}

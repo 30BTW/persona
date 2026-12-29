@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -52,7 +53,7 @@ func TestTodosV2ItemTypeInferenceAndExplicit(t *testing.T) {
 		},
 		{
 			name: "inferred task from brief done_when",
-			todo: Todo{ID: "t8", Title: "Briefed", Brief: &TaskBrief{DoneWhen: []string{"merged"}}}, want: db.ItemTypeTask,
+			todo: Todo{ID: "t8", Title: "Briefed", Brief: &briefs.TaskBrief{DoneWhen: []string{"merged"}}}, want: db.ItemTypeTask,
 		},
 		{
 			name: "inferred task from part_of", todo: Todo{ID: "t9", Title: "Subtask", PartOf: "todo_parent"}, want: db.ItemTypeTask,

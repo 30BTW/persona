@@ -39,7 +39,7 @@ type todoRevisionBook struct {
 func (b *todoRevisionBook) changed() {
 	b.publish.Lock()
 	defer b.publish.Unlock()
-	b.writes.Up("changed", "todoRevisionChanged", "todosChanged", "todosChangedImmediate", "changeBrief", "changeBriefLocked")
+	b.writes.Up("changed", "todoRevisionChanged", "todosChanged", "todosChangedImmediate", "BriefChanged", "briefs")
 }
 
 type todoListRevision struct {

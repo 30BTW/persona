@@ -9,6 +9,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp/roundbind"
 	"github.com/nwverse/persona/server/internal/assistant/turnread"
@@ -261,7 +262,7 @@ func (s *Service) judgeTaskDone(ctx context.Context, t Todo) (taskDoneCheck, err
 	if current, ok := s.todoNow(t.ID); ok {
 		t = current
 	}
-	brief, hasBrief := s.committedBriefOfTodo(t.ID)
+	brief, hasBrief := s.tbriefs.CommittedOfTodo(s, t.ID)
 	requiresDeployment := s.deliveryGateForMode(ctx, brief.CompletionModeNow) == deliveryGateLive
 	if t.Phase == assistantwire.TaskPhaseWaiting && (requiresDeployment || !t.observedDeploymentWait()) {
 		c := taskDoneCheck{Verdict: verdictWaiting}
@@ -357,15 +358,15 @@ type jsonModel interface {
 // taskDoneInput is everything the done judge decides on, read from the todo, its agents and the assistant's
 // settings (judgeTaskDone) or written out by a test.
 type taskDoneInput struct {
-	Owner    string          // how the prompt names the user
-	Language string          // the user's language for the reason ("" Chinese, answerLanguage)
-	Delivery bool            // assistant.done_needs_delivery
-	Title    string          // the todo's title
-	Notes    string          // what it was handed out with (clipped here)
-	Criteria []string        // a supervised task's done_when
-	Replies  []taskDoneReply // its agents' last replies
-	Checks   bool            // also check each criterion and the delivery (supervise_sample.go)
-	Brief    *TaskBrief      // what was asked when the work was handed out (task_brief.go); nil: none
+	Owner    string            // how the prompt names the user
+	Language string            // the user's language for the reason ("" Chinese, answerLanguage)
+	Delivery bool              // assistant.done_needs_delivery
+	Title    string            // the todo's title
+	Notes    string            // what it was handed out with (clipped here)
+	Criteria []string          // a supervised task's done_when
+	Replies  []taskDoneReply   // its agents' last replies
+	Checks   bool              // also check each criterion and the delivery (supervise_sample.go)
+	Brief    *briefs.TaskBrief // what was asked when the work was handed out (task_brief.go); nil: none
 	// Deployed checks a delivery said live against the running hub (gateDelivery); nil: as judged.
 	Deployed func(TodoDelivery) TodoDelivery
 	// RuntimeDelivery is the objective delivery for structured tasks.
@@ -414,7 +415,7 @@ func judgeTaskDoneWith(ctx context.Context, m jsonModel, in taskDoneInput) (task
 		if b.Request != nil {
 			din.Asked, din.AskedAt = clipMiddle(b.Request.Text, 600), b.Request.At.UTC().Format("2006-01-02")
 		}
-		for _, d := range (&taskBrief{rec: b.briefRecord, st: briefState{Log: b.Log}}).dropped() {
+		for _, d := range b.Dropped() {
 			din.Dropped = append(din.Dropped, d.Criterion)
 		}
 	}
@@ -619,7 +620,7 @@ func (s *Service) applyTaskDone(ctx context.Context, t Todo, work time.Time, wor
 		s.keepTaskCheck(ctx, t, work, c) // why it is (not) done, on the todo (task_check.go)
 	}
 	if err == nil && c.Delivery != nil && c.Verdict != verdictNotDone {
-		if brief, _ := s.committedBriefOfTodo(t.ID); !t.hasStructuredDelivery(brief) {
+		if brief, _ := s.tbriefs.CommittedOfTodo(s, t.ID); !t.hasStructuredDelivery(brief) {
 			s.writeTaskDelivery(ctx, t.ID, *c.Delivery, true)
 		}
 	}

@@ -150,7 +150,7 @@ func TestBriefClockSkipsOverdueInOwnerUserCheck(t *testing.T) {
 			if g, ok := pendingSuperviseSignal(s, todo.ID, sigOverdue); ok {
 				t.Fatalf("overdue raised while the owner's check stands: %+v", g)
 			}
-			if b, ok := s.briefOfTodo(todo.ID); ok && b.Overdue != nil {
+			if b, ok := s.tbriefs.OfTodo(s, todo.ID); ok && b.Overdue != nil {
 				t.Fatalf("a durable overdue mark was written during the owner's check: %+v", b.Overdue)
 			}
 		})

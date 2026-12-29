@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/directionwake"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
@@ -548,10 +549,10 @@ func TestDecisionRefreshBackgroundNamesOrigins(t *testing.T) {
 	origins := []struct {
 		by, en, zhHans, ja string
 	}{
-		{briefByAssistant, "the assistant", "助理", "アシスタント"},
-		{briefByLeader, "a leader conversation", "负责人对话", "リーダーの会話"},
-		{briefByRoutine, "a routine", "例行任务", "定期タスク"},
-		{briefByHub, "Persona itself", "Persona ", "Persona "},
+		{briefs.ByAssistant, "the assistant", "助理", "アシスタント"},
+		{briefs.ByLeader, "a leader conversation", "负责人对话", "リーダーの会話"},
+		{briefs.ByRoutine, "a routine", "例行任务", "定期タスク"},
+		{briefs.ByHub, "Persona itself", "Persona ", "Persona "},
 	}
 	langs := []struct {
 		name          string
@@ -585,11 +586,11 @@ func TestDecisionRefreshBackgroundNamesOrigins(t *testing.T) {
 					}
 				})
 			}
-			owner := &acceptance.Ask{From: &assistantwire.TodoDecisionOrigin{Main: true, At: at, Message: "Prepare the release", StartedBy: briefByOwner}, Stands: "Closeout approved"}
+			owner := &acceptance.Ask{From: &assistantwire.TodoDecisionOrigin{Main: true, At: at, Message: "Prepare the release", StartedBy: briefs.ByOwner}, Stands: "Closeout approved"}
 			if got := backgroundText(lang.lang, time.UTC, owner); got != lang.ownerWant {
 				t.Errorf("owner background changed: %q, want %q", got, lang.ownerWant)
 			}
-			unknown := &acceptance.Ask{From: &assistantwire.TodoDecisionOrigin{Main: true, At: at, ByAssistant: true, StartedBy: briefByUnknown}, Stands: "Closeout approved"}
+			unknown := &acceptance.Ask{From: &assistantwire.TodoDecisionOrigin{Main: true, At: at, ByAssistant: true, StartedBy: briefs.ByUnknown}, Stands: "Closeout approved"}
 			if got := backgroundText(lang.lang, time.UTC, unknown); got != lang.assistantWant {
 				t.Errorf("unknown-origin fallback changed: %q, want %q", got, lang.assistantWant)
 			}

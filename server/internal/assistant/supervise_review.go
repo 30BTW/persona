@@ -34,6 +34,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/supervisepure"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/permconfirm"
 	"github.com/nwverse/persona/server/internal/assistant/task/records"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
@@ -1370,7 +1371,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 	s.dismissAgentSendReplyWaitsForTodo(dismissFor, t.ID, time.Now(), t.Agents...)
 	s.resetBackgroundBreakerForTodo(t.ID)
 	// How it ended against what was asked (task_brief_result.go): each criterion of the brief, as scope changes left them.
-	var result *BriefResult
+	var result *briefs.BriefResult
 	if verdict == reviewAccepted || verdict == reviewCancelled {
 		result = s.recordBriefResult(ctx, t, checks, a.AlsoDone, "", verdict)
 	}
@@ -1411,7 +1412,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 			}
 			return fmt.Sprintf("Task %s is accepted by you and remains open awaiting the owner's verification (user_check). "+
 				"Its Agent stays available. The owner's \"Pass\" completes it; change feedback returns it to ongoing work. "+
-				"They can find it in the main conversation's Pending acceptance filter (also labeled To verify). Do not direct them to Needs you, the Inbox or Overview for this acceptance. Don't ask them again. Terminal cleanup: skipped.", t.ID) + result.words() + deferredScopeAdvisory + deliveryverify.UncheckedNotice(s.lang(ctx), reviewEvidence) + s.visualHandoffHint(ctx, t, nil, true), nil
+				"They can find it in the main conversation's Pending acceptance filter (also labeled To verify). Do not direct them to Needs you, the Inbox or Overview for this acceptance. Don't ask them again. Terminal cleanup: skipped.", t.ID) + result.Words() + deferredScopeAdvisory + deliveryverify.UncheckedNotice(s.lang(ctx), reviewEvidence) + s.visualHandoffHint(ctx, t, nil, true), nil
 		}
 		reason, closed := closing.reason, closing.closed
 		carded := false
@@ -1467,8 +1468,8 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		if a.FollowUpMode == taskapp.FollowUpModeDecide && a.FollowUpTodoID != "" {
 			deferredScopeAdvisory += fmt.Sprintf(" Separate repair decision remains open on %s.", a.FollowUpTodoID)
 		}
-		against := terminalCleanupWords(cleanup) + result.words() + deferredScopeAdvisory + deliveryverify.UncheckedNotice(s.lang(ctx), reviewEvidence)
-		if gaps := result.unsettled(); len(gaps) > 0 {
+		against := terminalCleanupWords(cleanup) + result.Words() + deferredScopeAdvisory + deliveryverify.UncheckedNotice(s.lang(ctx), reviewEvidence)
+		if gaps := result.Unsettled(); len(gaps) > 0 {
 			against += " You accepted it with criteria of its brief not shown met: if one no longer applies, say so with task_scope before accepting next time."
 		}
 		against += backlogHint
@@ -1836,7 +1837,7 @@ type reviewFeedBody struct {
 	WaitingOn string    `json:"waiting_on,omitempty"`
 	// Result: an accepted or cancelled review against the task's brief (task_brief_result.go): each criterion met,
 	// not_met, unchecked or dropped, then what was done beyond it.
-	Result *BriefResult `json:"result,omitempty"`
+	Result *briefs.BriefResult `json:"result,omitempty"`
 	// SupersededReason records why this review superseded an earlier pending needs_user decision (#13112).
 	SupersededReason string `json:"superseded_reason,omitempty"`
 }
@@ -2296,7 +2297,7 @@ func settleCancelledTask(ctx context.Context, s *Service, t Todo, self, note str
 
 // pushOwnerAccepted reports an owner's own accepted work and says whether its conclusion must stay off chat.
 func (s *Service) pushOwnerAccepted(ctx context.Context, self string, t Todo, note, reason string) bool {
-	if b, ok := s.briefOfTodo(t.ID); !ok || !ownerAsked(b) || strings.TrimSpace(t.ID) == "" {
+	if b, ok := s.tbriefs.OfTodo(s, t.ID); !ok || !ownerAsked(b) || strings.TrimSpace(t.ID) == "" {
 		return false
 	}
 	first, _, _ := strings.Cut(note, "\n")

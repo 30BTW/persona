@@ -109,7 +109,7 @@ func TestTaskReviewLateOwnerActivityCommitsNothing(t *testing.T) {
 						before := todoNow(s, todo.ID)
 						feedBefore := feedKinds(s, todo.Origin)
 						decisionBefore := askOf(s, todo.ID)
-						briefBefore, _ := s.briefOfTodo(todo.ID)
+						briefBefore, _ := s.tbriefs.OfTodo(s, todo.ID)
 
 						lock, method := &s.supervise.writeMu, "updateSupervisionGuardedWithClose"
 						if boundary == "closure" {
@@ -179,7 +179,7 @@ func TestTaskReviewLateOwnerActivityCommitsNothing(t *testing.T) {
 						if got := feedKinds(s, todo.Origin); got != feedBefore {
 							t.Errorf("refused review added a feed entry: before=%q after=%q", feedBefore, got)
 						}
-						briefAfter, _ := s.briefOfTodo(todo.ID)
+						briefAfter, _ := s.tbriefs.OfTodo(s, todo.ID)
 						if !reflect.DeepEqual(briefAfter.Result, briefBefore.Result) {
 							t.Errorf("refused review committed a brief result: %+v", briefAfter.Result)
 						}

@@ -8,12 +8,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func ownerQuoteRelay(at time.Time, fromTitle, text string) relayMsg {
 	return relayMsg{From: "conv-main", FromTitle: fromTitle, Tool: "conversation_send", At: at,
-		Quote: &relayRequest{BriefRequest: BriefRequest{Text: text, At: at, MessageID: "om_owner_1"}}}
+		Quote: &relayRequest{BriefRequest: briefs.BriefRequest{Text: text, At: at, MessageID: "om_owner_1"}}}
 }
 
 func seedRelayQueue(t *testing.T, s *Service, sid string, msgs ...relayMsg) {

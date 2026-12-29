@@ -476,7 +476,7 @@ func (s *Service) todoDecisionsContext(ctx context.Context, todoID string) strin
 // todoHandoffDecisionsContext also carries the decisions of the todo's actual continuation ancestors. Their records
 // stay historical context: no decision supersedes one on another todo, and none creates an authorization.
 func (s *Service) todoHandoffDecisionsContext(ctx context.Context, todoID string) string {
-	return s.renderTodoDecisionsContext(ctx, todoID, s.continuationTodos(todoID))
+	return s.renderTodoDecisionsContext(ctx, todoID, s.tbriefs.ContinuationTodos(todoID))
 }
 
 // renderTodoDecisionsContext carries the effective decisions across todos in chronological order.

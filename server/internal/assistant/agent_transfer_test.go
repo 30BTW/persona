@@ -18,7 +18,7 @@ func TestAgentTransferPreservesRunningWorkAndRoutesSupervision(t *testing.T) {
 	task := onBoxTask(t, s, "work0001", "conv1", false, "Checks pass")
 	s.briefFor(ctx, s.callerOrigin(ctx, "conv1"), task, []string{"Checks pass"}, 30)
 	before, _ := s.todoNow(task.ID)
-	brief, ok := s.briefOfTodo(task.ID)
+	brief, ok := s.tbriefs.OfTodo(s, task.ID)
 	if !ok {
 		t.Fatal("missing original task brief")
 	}
@@ -38,7 +38,7 @@ func TestAgentTransferPreservesRunningWorkAndRoutesSupervision(t *testing.T) {
 			!slices.Equal(after.Supervision.DoneWhen, before.Supervision.DoneWhen) || after.Supervision.State != before.Supervision.State {
 			t.Fatalf("the running task changed beyond its supervisor: %+v", after)
 		}
-		if got, exists := s.briefOfTodo(task.ID); !exists || !reflect.DeepEqual(got, brief) {
+		if got, exists := s.tbriefs.OfTodo(s, task.ID); !exists || !reflect.DeepEqual(got, brief) {
 			t.Fatalf("transfer rewrote its brief: %+v", got)
 		}
 		if to := s.digestTo(ctx, s.settings(ctx), superviseSignal{Todo: task.ID, Kind: sigStalled}); to != destination {
@@ -67,7 +67,7 @@ func TestAgentTransferLeadHandsOffOwnTask(t *testing.T) {
 	task := onBoxTask(t, s, "leadw001", "lead0001", false, "Checks pass")
 	s.briefFor(ctx, s.callerOrigin(ctx, "lead0001"), task, []string{"Checks pass"}, 30)
 	before, _ := s.todoNow(task.ID)
-	brief, ok := s.briefOfTodo(task.ID)
+	brief, ok := s.tbriefs.OfTodo(s, task.ID)
 	if !ok {
 		t.Fatal("missing original task brief")
 	}
@@ -84,7 +84,7 @@ func TestAgentTransferLeadHandsOffOwnTask(t *testing.T) {
 			!slices.Equal(after.Supervision.DoneWhen, before.Supervision.DoneWhen) || after.Supervision.State != before.Supervision.State {
 			t.Fatalf("the running task changed beyond its supervisor: %+v", after)
 		}
-		if got, exists := s.briefOfTodo(task.ID); !exists || !reflect.DeepEqual(got, brief) {
+		if got, exists := s.tbriefs.OfTodo(s, task.ID); !exists || !reflect.DeepEqual(got, brief) {
 			t.Fatalf("transfer rewrote its brief: %+v", got)
 		}
 		if to := s.digestTo(ctx, s.settings(ctx), superviseSignal{Todo: task.ID, Kind: sigStalled}); to != destination {

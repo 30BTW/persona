@@ -51,7 +51,7 @@ func TestContinuationStopsAndReleasesLiveAgent(t *testing.T) {
 			if todoCount(e.s) != 1 || got.Title != todo.Title || got.Notes != todo.Notes {
 				t.Fatalf("continuation split or replaced the original to-do: %+v", got)
 			}
-			if kept, ok := e.s.briefOfTodo(todo.ID); !ok || kept.ID != brief.ID {
+			if kept, ok := e.s.tbriefs.OfTodo(e.s, todo.ID); !ok || kept.ID != brief.ID {
 				t.Fatalf("brief changed: %+v", kept)
 			}
 			e.f.mu.Lock()
@@ -199,7 +199,7 @@ func TestContinuationReopensClosedTodo(t *testing.T) {
 			if got.DoneAt != nil || got.ReopenedAt == nil || todoCount(e.s) != 1 {
 				t.Fatalf("closed to-do was not reopened in place: %+v; count=%d", got, todoCount(e.s))
 			}
-			if kept, ok := e.s.briefOfTodo(todo.ID); !ok || kept.ID != brief.ID {
+			if kept, ok := e.s.tbriefs.OfTodo(e.s, todo.ID); !ok || kept.ID != brief.ID {
 				t.Fatalf("reopened task lost its brief: %+v", kept)
 			}
 			if store != nil {
@@ -303,7 +303,7 @@ func TestReadonlyCodexContinuationBecomesWritableOnSameTodo(t *testing.T) {
 			if closed {
 				e.must("PATCH", "/api/v1/todos/"+id, `{"done":true}`)
 			}
-			brief, _ := e.s.briefOfTodo(id)
+			brief, _ := e.s.tbriefs.OfTodo(e.s, id)
 			next := first
 			next.Readonly, next.Permission = false, ""
 			next.Continues, next.ContinuesWhy = id, "Diagnosis is complete; implement the requested fix."
@@ -331,7 +331,7 @@ func TestReadonlyCodexContinuationBecomesWritableOnSameTodo(t *testing.T) {
 			if strings.Contains(prompt, "本任务只读") || !strings.Contains(prompt, "This continuation is writable") {
 				t.Fatalf("writable replacement kept an ambiguous read-only prompt: %q", prompt)
 			}
-			if kept, _ := e.s.briefOfTodo(id); kept.ID != brief.ID || plan.Tasks[0].Readonly || plan.Tasks[0].TodoID != id || todoCount(e.s) != 1 {
+			if kept, _ := e.s.tbriefs.OfTodo(e.s, id); kept.ID != brief.ID || plan.Tasks[0].Readonly || plan.Tasks[0].TodoID != id || todoCount(e.s) != 1 {
 				t.Fatalf("writable replacement changed the to-do or brief: %+v, %+v", plan.Tasks[0], kept)
 			}
 			previous, err := e.s.loadPlan(ctx, original.ID)

@@ -216,7 +216,7 @@ func TestParkedTaskIsNotInNeedsYouAndSuppressesRoutineSignals(t *testing.T) {
 	if got := pendingKinds(s, todo.ID); slices.ContainsFunc(got, func(kind string) bool { return kind != sigParkContactDue }) {
 		t.Fatalf("signals while parked: %v", got)
 	}
-	if b, ok := s.briefOfTodo(todo.ID); !ok || !later.After(b.DueAt) || b.Overdue != nil {
+	if b, ok := s.tbriefs.OfTodo(s, todo.ID); !ok || !later.After(b.DueAt) || b.Overdue != nil {
 		t.Fatalf("the brief's clock: %+v, %v", b, ok)
 	}
 	open := cur

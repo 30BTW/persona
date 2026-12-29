@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -119,9 +120,9 @@ func TestTodoAfterReadinessIgnoresNotesAndBriefDeclarations(t *testing.T) {
 	root := createRequestAndPiece(t, s, "conv1", "Schema release", "", "", nil)
 	pre := createRequestAndPiece(t, s, "conv1", "Schema spec", tags, root.ID, nil)
 	dep := createRequestAndPiece(t, s, "conv1", "Client", "unlock_stage: merged\nunlock_contracts: api_contract", root.ID, []string{pre.ID})
-	dep.Brief = &TaskBrief{briefRecord: briefRecord{Goal: "[unlock_stage: plan]"}}
+	dep.Brief = &briefs.TaskBrief{BriefRecord: briefs.BriefRecord{Goal: "[unlock_stage: plan]"}}
 	s.todos.mu.Lock()
-	s.todos.todos[pre.ID].Brief = &TaskBrief{briefRecord: briefRecord{Goal: "[stage: merged] [contract: api_contract]"}}
+	s.todos.todos[pre.ID].Brief = &briefs.TaskBrief{BriefRecord: briefs.BriefRecord{Goal: "[stage: merged] [contract: api_contract]"}}
 	s.todos.mu.Unlock()
 
 	for _, task := range []PlanTask{{}, {UnlockStage: "merged"}, {UnlockContracts: []string{"api_contract"}}} {

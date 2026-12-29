@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs/briefstest"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -21,16 +23,16 @@ func TestContinuationTodosFollowOnlyActualAncestors(t *testing.T) {
 	ctx := context.Background()
 	a, b, c := e.create("阶段 A").ID, e.create("阶段 B").ID, e.create("阶段 C").ID
 	branch, leader, independent := e.create("分支").ID, e.create("无关 leader").ID, e.create("独立 brief").ID
-	brief, err := e.s.putTaskBrief(ctx, briefRecord{Goal: "同一份工作"}, a)
+	brief, err := e.s.tbriefs.Create(ctx, e.s, briefs.BriefRecord{Goal: "同一份工作"}, a)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, link := range []struct{ todo, continues string }{{b, a}, {c, b}, {branch, a}, {leader, ""}} {
-		if err := e.s.linkTaskBrief(ctx, brief.ID, link.todo, link.continues, "交接"); err != nil {
+		if err := e.s.tbriefs.Link(ctx, e.s, brief.ID, link.todo, link.continues, "交接"); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := e.s.putTaskBrief(ctx, briefRecord{Goal: "另一份工作"}, independent); err != nil {
+	if _, err := e.s.tbriefs.Create(ctx, e.s, briefs.BriefRecord{Goal: "另一份工作"}, independent); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
@@ -44,30 +46,26 @@ func TestContinuationTodosFollowOnlyActualAncestors(t *testing.T) {
 		{"independent brief", independent, []string{independent}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := e.s.continuationTodos(tc.id); !slices.Equal(got, tc.want) {
+			if got := e.s.tbriefs.ContinuationTodos(tc.id); !slices.Equal(got, tc.want) {
 				t.Fatalf("chain = %v, want %v", got, tc.want)
 			}
 		})
 	}
 
 	setContinues := func(id, parent string) {
-		e.s.tbriefs.mu.Lock()
-		link := e.s.tbriefs.links[id]
-		link.Continues = parent
-		e.s.tbriefs.links[id] = link
-		e.s.tbriefs.mu.Unlock()
+		briefstest.SetContinues(t, &e.s.tbriefs, e.s, id, parent)
 	}
 	setContinues(c, independent)
-	if got := e.s.continuationTodos(c); !slices.Equal(got, []string{c}) {
+	if got := e.s.tbriefs.ContinuationTodos(c); !slices.Equal(got, []string{c}) {
 		t.Fatalf("cross-brief damage imported %v", got)
 	}
 	setContinues(c, "todo_missing")
-	if got := e.s.continuationTodos(c); !slices.Equal(got, []string{c}) {
+	if got := e.s.tbriefs.ContinuationTodos(c); !slices.Equal(got, []string{c}) {
 		t.Fatalf("missing-parent damage imported %v", got)
 	}
 	setContinues(c, b)
 	setContinues(a, c)
-	if got := e.s.continuationTodos(c); !slices.Equal(got, []string{a, b, c}) {
+	if got := e.s.tbriefs.ContinuationTodos(c); !slices.Equal(got, []string{a, b, c}) {
 		t.Fatalf("cycle repeated or lost a to-do: %v", got)
 	}
 }
@@ -79,16 +77,16 @@ func TestContinuationDecisionsPersistAndReachFirstPrompts(t *testing.T) {
 	ctx := context.Background()
 	a, b, c := e.create("Phase A").ID, e.create("Phase B").ID, e.create("Phase C").ID
 	branch, leader, independent := e.create("分支").ID, e.create("无关 leader").ID, e.create("独立 brief").ID
-	brief, err := e.s.putTaskBrief(ctx, briefRecord{Goal: "同一份工作"}, a)
+	brief, err := e.s.tbriefs.Create(ctx, e.s, briefs.BriefRecord{Goal: "同一份工作"}, a)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, link := range []struct{ todo, continues string }{{b, a}, {c, b}, {branch, a}, {leader, ""}} {
-		if err := e.s.linkTaskBrief(ctx, brief.ID, link.todo, link.continues, "交接"); err != nil {
+		if err := e.s.tbriefs.Link(ctx, e.s, brief.ID, link.todo, link.continues, "交接"); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := e.s.putTaskBrief(ctx, briefRecord{Goal: "另一份工作"}, independent); err != nil {
+	if _, err := e.s.tbriefs.Create(ctx, e.s, briefs.BriefRecord{Goal: "另一份工作"}, independent); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.s.linkTodoAgent(ctx, b, "box", "agent-b", "B Agent", "/code", "claude"); err != nil {

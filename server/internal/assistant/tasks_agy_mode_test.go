@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/agentprompt"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -866,7 +867,7 @@ func TestAgyModeSecurityGuardrails(t *testing.T) {
 		}{
 			{name: "readonly=true", edit: func(p *PlanTask) { p.Readonly = true; p.DoneWhen = nil }, wantRefused: true},
 			{name: "permission=plan", edit: func(p *PlanTask) { p.Permission = "plan" }, wantRefused: true},
-			{name: "work_mode=research", edit: func(p *PlanTask) { p.Brief = &TaskBrief{WorkModeNow: assistantwire.WorkModeResearch} }},
+			{name: "work_mode=research", edit: func(p *PlanTask) { p.Brief = &briefs.TaskBrief{WorkModeNow: assistantwire.WorkModeResearch} }},
 			{name: "workload=light", edit: func(p *PlanTask) { p.PlacementConstraints = &assistantwire.PlacementConstraints{Workload: "light"} }},
 		} {
 			t.Run(tc.name, func(t *testing.T) {

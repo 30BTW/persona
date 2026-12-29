@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -111,7 +112,7 @@ func TestFeishuAgentDoneBlockedTaskStory(t *testing.T) {
 	}
 	ft.s.todos.mu.Lock()
 	current := ft.s.todos.todos[todo.ID]
-	current.Brief = &TaskBrief{briefRecord: briefRecord{Goal: "Restore owner sign-in", Reason: "The release is waiting"}}
+	current.Brief = &briefs.TaskBrief{BriefRecord: briefs.BriefRecord{Goal: "Restore owner sign-in", Reason: "The release is waiting"}}
 	current.StateRevision = 12
 	ft.s.todos.mu.Unlock()
 	sess := agentSession()

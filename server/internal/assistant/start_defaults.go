@@ -612,7 +612,7 @@ func (s *Service) taskStartFacts(ctx context.Context, t *PlanTask) StartFacts {
 	if t.Brief != nil && t.Brief.WorkModeNow != "" {
 		workMode = string(t.Brief.WorkModeNow)
 	} else if t.TodoID != "" {
-		if brief, ok := s.briefOfTodo(t.TodoID); ok && brief.WorkModeNow != "" {
+		if brief, ok := s.tbriefs.OfTodo(s, t.TodoID); ok && brief.WorkModeNow != "" {
 			workMode = string(brief.WorkModeNow)
 		}
 	}

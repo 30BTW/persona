@@ -11,13 +11,14 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/dispatch/dispatchcontrol"
 	"github.com/nwverse/persona/server/internal/assistant/dispatch/dispatchcontrol/plancheck"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func TestTaskPlanSchemaStructAndDocParity(t *testing.T) {
-	plancheck.Check(t, prompts.Tool("task_plan").InputSchema, reflect.TypeFor[planTaskIn](), reflect.TypeFor[TaskDistinctFrom](), machineFixed, machineFlexible, ownerStepMoney, ownerStepOutward, ownerStepIrreversible,
+	plancheck.Check(t, prompts.Tool("task_plan").InputSchema, reflect.TypeFor[planTaskIn](), reflect.TypeFor[briefs.TaskDistinctFrom](), machineFixed, machineFlexible, ownerStepMoney, ownerStepOutward, ownerStepIrreversible,
 		func(v string) bool { return (&PlanTask{MachinePolicy: v}).normalizeMachinePolicy() == nil },
 		func(v string) bool { return (&PlanTask{Role: v}).checkRole(false) == nil }, validOwnerStep, func(v string) bool { _, err := todoAudience(v); return err == nil })
 }

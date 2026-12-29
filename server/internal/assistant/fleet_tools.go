@@ -855,7 +855,7 @@ func (s *Service) todoBoundaryConstraints(todoID string, confirmed *PlanTask) *p
 	if confirmed != nil {
 		cBC = confirmed.BoundaryConstraints
 	}
-	if brief, ok := s.briefOfTodo(todoID); todoID != "" && ok {
+	if brief, ok := s.tbriefs.OfTodo(s, todoID); todoID != "" && ok {
 		bBC = brief.BoundaryConstraints
 	}
 	return gates.ResolveSessionBoundary(cBC, bBC)

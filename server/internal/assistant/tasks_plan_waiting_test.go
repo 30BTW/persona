@@ -134,9 +134,9 @@ func TestCrossMachinePlanContinuationExecuteApproval(t *testing.T) {
 				t.Fatalf("record scope: %v", err)
 			}
 			if decisionID != "" && !tc.invalidScope {
-				brief, ok := e.s.briefOfTodo(todo.ID)
+				brief, ok := e.s.tbriefs.OfTodo(e.s, todo.ID)
 				event := brief.Log[len(brief.Log)-1]
-				if !ok || event.DecisionID != decisionID || !event.ScopeRevision.Equal(brief.scopeRevision()) {
+				if !ok || event.DecisionID != decisionID || !event.ScopeRevision.Equal(brief.ScopeRevision()) {
 					t.Fatalf("scope did not retain decision and revision: %+v", event)
 				}
 			}

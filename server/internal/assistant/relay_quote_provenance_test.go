@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -19,7 +20,7 @@ func TestRetainedQuoteRequiresSourceVerification(t *testing.T) {
 	oldID := "old-garden-note"
 	oldKey := quoteRef(d.mainID, oldID)
 	book := map[string]any{oldKey: map[string]any{
-		"request": BriefRequest{Text: "Map the new garden", Conversation: d.mainID, MessageID: oldID},
+		"request": briefs.BriefRequest{Text: "Map the new garden", Conversation: d.mainID, MessageID: oldID},
 		"at":      time.Now().UTC(),
 	}}
 	if err := d.s.store().PutSetting(ctx, relayQuotesKey, book); err != nil {
@@ -87,8 +88,8 @@ func TestRetainedQuoteMixedStoreAfterUpgrade(t *testing.T) {
 	ctx := context.Background()
 	store := todoTestDB(t)
 	book := map[string]relayQuote{
-		quoteRef("garden", "unmarked"): {Request: BriefRequest{MessageID: "unmarked", Text: "Plant carrots"}},
-		quoteRef("garden", "checked"):  {Request: BriefRequest{MessageID: "checked", Text: "Plant beans"}, SourceChecked: true},
+		quoteRef("garden", "unmarked"): {Request: briefs.BriefRequest{MessageID: "unmarked", Text: "Plant carrots"}},
+		quoteRef("garden", "checked"):  {Request: briefs.BriefRequest{MessageID: "checked", Text: "Plant beans"}, SourceChecked: true},
 	}
 	if err := store.PutSetting(ctx, relayQuotesKey, book); err != nil {
 		t.Fatal(err)

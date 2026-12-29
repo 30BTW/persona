@@ -13,6 +13,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -363,9 +364,10 @@ func todoCopyForBench(s *Service, from string) string {
 	t.ID = id
 	s.todos.todos[id] = &t
 	s.todos.mu.Unlock()
-	s.tbriefs.mu.Lock()
-	s.tbriefs.links[id] = s.tbriefs.links[from]
-	s.tbriefs.mu.Unlock()
+	l := s.tbriefs.MembersOfTodo(from)[from]
+	if err := s.tbriefs.Link(context.Background(), s, l.Brief, id, l.Continues, l.Reason); err != nil {
+		panic(err)
+	}
 	return id
 }
 
@@ -432,11 +434,11 @@ func TestTodosListLineageAsEachHasIt(t *testing.T) {
 			t.Fatal(err)
 		}
 		a, _ := json.Marshal(struct {
-			B *TaskBrief
+			B *briefs.TaskBrief
 			L []LineageStep
 		}{got.Brief, got.Lineage})
 		w, _ := json.Marshal(struct {
-			B *TaskBrief
+			B *briefs.TaskBrief
 			L []LineageStep
 		}{one.Brief, one.Lineage})
 		if string(a) != string(w) {

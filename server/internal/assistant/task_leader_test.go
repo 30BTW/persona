@@ -1056,7 +1056,7 @@ func TestWorkerAutomaticSignalsGoToLeader(t *testing.T) {
 					t.Fatalf("leader's estimate_due lacks its fact: %s", due)
 				}
 				waitFor(t, "leader delivery to persist estimate_due", func() bool {
-					b, ok := s.briefOfTodo(w.ID)
+					b, ok := s.tbriefs.OfTodo(s, w.ID)
 					return ok && b.EstimateDueToldAt != nil
 				})
 			case sigOrphaned:

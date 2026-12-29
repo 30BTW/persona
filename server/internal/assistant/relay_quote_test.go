@@ -11,6 +11,7 @@ import (
 	"time"
 
 	titlebook "github.com/nwverse/persona/server/internal/assistant/conversation/titles"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -18,7 +19,7 @@ import (
 )
 
 // planBrief is who started work session hands out now, as task_plan, agent_start and the others record it.
-func planBrief(t *testing.T, d *dispatchPolicyHarness, session string) briefRecord {
+func planBrief(t *testing.T, d *dispatchPolicyHarness, session string) briefs.BriefRecord {
 	t.Helper()
 	return d.s.briefOrigin(context.Background(), "server", session)
 }
@@ -49,7 +50,7 @@ func TestQuotedRequestReachesTheLeadersBrief(t *testing.T) {
 		!slices.Equal(r.Via, []string{d.mainID}) {
 		t.Fatalf("request = %+v", r)
 	}
-	if b.StartedBy != briefByLeader || b.Trigger != "conversation" || b.Conversation != d.leaderID {
+	if b.StartedBy != briefs.ByLeader || b.Trigger != "conversation" || b.Conversation != d.leaderID {
 		t.Fatalf("brief = %+v", b)
 	}
 }
@@ -66,7 +67,7 @@ func TestRelayWithoutQuoteHasNoRequest(t *testing.T) {
 		t.Fatalf("a quote block without quote:\n%s", item.Text)
 	}
 	d.f.setItems(item)
-	if b := planBrief(t, d, d.leaderID); b.Request != nil || b.StartedBy != briefByLeader {
+	if b := planBrief(t, d, d.leaderID); b.Request != nil || b.StartedBy != briefs.ByLeader {
 		t.Fatalf("brief = %+v", b)
 	}
 }
@@ -226,7 +227,7 @@ func TestRelayedQuoteSaysWhenAndWhereInPlainWords(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	quote := &relayRequest{BriefRequest: BriefRequest{Text: quotedWords, At: time.Date(2026, 12, 5, 11, 40, 0, 0, time.UTC),
+	quote := &relayRequest{BriefRequest: briefs.BriefRequest{Text: quotedWords, At: time.Date(2026, 12, 5, 11, 40, 0, 0, time.UTC),
 		Conversation: "conv-owner", MessageID: "m-owner"}}
 	msg := relayMsg{From: "conv-owner", FromTitle: "主对话", Tool: "conversation_send", Text: "take this one", Hop: 1, Quote: quote}
 	var quoteBook titlebook.Book

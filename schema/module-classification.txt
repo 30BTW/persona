@@ -599,6 +599,8 @@ go server/internal/assistant/task core
 go server/internal/assistant/task/acceptance core
 go server/internal/assistant/task/acceptance/acceptancetest core
 go server/internal/assistant/task/afterwake core
+go server/internal/assistant/task/briefs core
+go server/internal/assistant/task/briefs/briefstest core
 go server/internal/assistant/task/events core
 go server/internal/assistant/task/events/eventsadapt core
 go server/internal/assistant/task/gates core

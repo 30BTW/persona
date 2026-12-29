@@ -66,6 +66,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/startfailure"
 	"github.com/nwverse/persona/server/internal/assistant/supervisepure"
 	"github.com/nwverse/persona/server/internal/assistant/supervisors/supervisionstore"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/permconfirm"
 	"github.com/nwverse/persona/server/internal/assistant/task/recovery"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
@@ -1201,7 +1202,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		}
 		var a struct {
 			assistantwire.AgentStartInput
-			DistinctFrom []TaskDistinctFrom `json:"distinct_from"`
+			DistinctFrom []briefs.TaskDistinctFrom `json:"distinct_from"`
 		}
 		if err := checkSecretEnvArg(args); err != nil {
 			return "", fmt.Errorf("%w; no agent was started", err)

@@ -227,7 +227,7 @@ func TestAsideDispatchBelongsToSource(t *testing.T) {
 			if feedKinds(s, "aside-test") != "" || feedKinds(s, "conv1") != "task" {
 				t.Fatalf("task feed: side=%q source=%q", feedKinds(s, "aside-test"), feedKinds(s, "conv1"))
 			}
-			brief, ok := s.briefOfTodo(todo.ID)
+			brief, ok := s.tbriefs.OfTodo(s, todo.ID)
 			if !ok || brief.Conversation != "conv1" || brief.Request == nil || brief.Request.Conversation != "aside-test" || brief.Request.MessageID != "side-request" || brief.Request.Text != "Please run the check requested in the side" {
 				t.Fatalf("side dispatch lost its actual owner request: %+v", brief)
 			}

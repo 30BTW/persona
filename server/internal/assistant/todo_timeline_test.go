@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/todo/timeline/history"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -502,12 +503,12 @@ func TestTodoTimelineHiddenFromAnExtension(t *testing.T) {
 			ctx := context.Background()
 			first := e.create("Log the week").ID
 			e.must("PUT", "/api/v1/todos/"+first+"/agents/server/h1", "")
-			brief, err := e.s.putTaskBrief(ctx, briefRecord{Goal: "the week logged", StartedBy: briefByOwner}, first)
+			brief, err := e.s.tbriefs.Create(ctx, e.s, briefs.BriefRecord{Goal: "the week logged", StartedBy: briefs.ByOwner}, first)
 			if err != nil {
 				t.Fatal(err)
 			}
 			id := linked(t, e, "conv1", "s1")
-			if err := e.s.linkTaskBrief(ctx, brief.ID, id, first, "the first run stopped"); err != nil {
+			if err := e.s.tbriefs.Link(ctx, e.s, brief.ID, id, first, "the first run stopped"); err != nil {
 				t.Fatal(err)
 			}
 			return id

@@ -817,7 +817,7 @@ func (s *Service) supervisePlanTask(ctx context.Context, id, supervisor string, 
 			v.Supervisor, v.DoneWhen, v.ExpectMinutes = supervisor, cleanDoneWhen(t.DoneWhen), t.ExpectMinutes
 			return true
 		}
-		brief, ok := s.briefOfTodo(t.Continues)
+		brief, ok := s.tbriefs.OfTodo(s, t.Continues)
 		if !ok {
 			return false
 		}

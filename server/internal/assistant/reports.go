@@ -182,7 +182,7 @@ func (s *Service) advanceTaskReplyAt(ctx context.Context, t Todo, machine, sessi
 		t.PRURL, t.PRs = cur.PRURL, cur.PRs
 		t.Phase, t.WaitState = cur.Phase, cur.WaitState
 	}
-	brief, _ := s.committedBriefOfTodo(t.ID)
+	brief, _ := s.tbriefs.CommittedOfTodo(s, t.ID)
 	structured := t.hasStructuredDelivery(brief)
 	urls := taskRepositoryReportLinks(text)
 	references := linkroles.ReferenceReportLinks(text, urls)

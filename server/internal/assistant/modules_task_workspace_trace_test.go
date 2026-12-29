@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 )
@@ -18,7 +19,7 @@ func TestTaskWorkspaceTracePostgres(t *testing.T) {
 	middle := e.create("Prepare the package")
 	root := e.create("Publish the package")
 	now := time.Now().UTC()
-	brief, err := e.s.putTaskBrief(ctx, briefRecord{Goal: "Release the package"}, "")
+	brief, err := e.s.tbriefs.Create(ctx, e.s, briefs.BriefRecord{Goal: "Release the package"}, "")
 	mustDo(t, err)
 	for id, cause := range map[string]string{root.ID: middle.ID, middle.ID: first.ID, first.ID: root.ID} {
 		linked, err := st.LinkTaskBriefTodo(ctx, db.TaskBriefTodoRow{TodoID: id, BriefID: brief.ID, Continues: cause, LinkedAt: now})

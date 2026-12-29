@@ -105,6 +105,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/swarmboard"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp/roundbind"
 	"github.com/nwverse/persona/server/internal/assistant/todo/categories"
 	"github.com/nwverse/persona/server/internal/assistant/todo/statestore"
@@ -475,7 +476,7 @@ type Service struct {
 	supervise        superviseBook                         // supervise_signals.go
 	stuck            stuckBook                             // stuck_watch.go
 	preempt          preemptBook                           // owner_preempt.go
-	tbriefs          taskBriefBook                         // task_brief.go
+	tbriefs          briefs.Book                           // task/briefs: the brief book and its locks
 	handoffs         todoHandoffRecordStore                // test store, used only when the manager has no database
 	search           atomic.Pointer[searchindex.Component] // the chat search index (internal/assistant/searchindex)
 	// knowledge is the knowledge base (internal/assistant/knowledge; knowledge_wire.go). Only New builds one, and

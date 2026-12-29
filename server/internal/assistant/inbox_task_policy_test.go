@@ -57,7 +57,7 @@ func TestInboxTaskHandledBroadcastDoesNotFollowContinuation(t *testing.T) {
 	previous := supervisedTodo(t, s, "Old work")
 	next := supervisedTodo(t, s, "Continuing work")
 	closeTodo(t, s, previous.ID)
-	continuesTask(s, next.ID, previous.ID)
+	continuesTask(t, s, next.ID, previous.ID)
 	it := heldItem(s, previous.ID)
 	now := time.Now()
 	s.inbox.Hold()

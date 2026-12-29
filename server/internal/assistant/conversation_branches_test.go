@@ -20,6 +20,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/fleetcount/fleetcountadapt"
 	"github.com/nwverse/persona/server/internal/assistant/ownconfig"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -667,8 +668,8 @@ func TestConversationBranchesQuoteSupersedePreservesAuditPostgres(t *testing.T) 
 	}
 
 	// Keep two quotes in assistant.quotes: one for u1#0 (retained) and one for u2#0 (truncated).
-	s.keepQuote(ctx, "main-chat", relayRequest{BriefRequest: BriefRequest{Text: "Keep this", At: base, Conversation: "main-chat", MessageID: "u1#0"}})
-	s.keepQuote(ctx, "main-chat", relayRequest{BriefRequest: BriefRequest{Text: "Old requirement", At: base.Add(2 * time.Second), Conversation: "main-chat", MessageID: "u2#0"}})
+	s.keepQuote(ctx, "main-chat", relayRequest{BriefRequest: briefs.BriefRequest{Text: "Keep this", At: base, Conversation: "main-chat", MessageID: "u1#0"}})
+	s.keepQuote(ctx, "main-chat", relayRequest{BriefRequest: briefs.BriefRequest{Text: "Old requirement", At: base.Add(2 * time.Second), Conversation: "main-chat", MessageID: "u2#0"}})
 	if s.verifiedQuote(ctx, "main-chat", "u2#0") == nil {
 		t.Fatal("expected quote for u2#0 verified before rewind")
 	}

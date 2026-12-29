@@ -7,6 +7,7 @@ import (
 
 	dc "github.com/nwverse/persona/server/internal/assistant/dispatch/dispatchcontrol"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -237,7 +238,7 @@ func (s *Service) dispatchRefusal(ctx context.Context, rule *DispatchRule, key s
 
 // ownerWordsRelay delegates the owner-words relay decision to dispatchcontrol.
 func (s *Service) ownerWordsRelay(ctx context.Context, machine, self, text string) (bool, error) {
-	return dc.OwnerWordsRelay(ctx, machine, self, text, s.call, s.logf, func(it proto.Item) string { return dc.OwnerMessageText(it, stripContext) }, briefOriginTurns)
+	return dc.OwnerWordsRelay(ctx, machine, self, text, s.call, s.logf, func(it proto.Item) string { return dc.OwnerMessageText(it, stripContext) }, briefs.OriginTurns)
 }
 
 func (s *Service) initialDispatch(ctx context.Context, t *PlanTask, params map[string]any, caller models.StartPick) func(string, string, string, string) {

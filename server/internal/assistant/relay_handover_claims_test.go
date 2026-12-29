@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -114,7 +115,7 @@ func TestAMovedHandoverDropsItsAnswer(t *testing.T) {
 	ctx := context.Background()
 	d := newDispatchPolicyHarness(t)
 	stopHolds(t, d.s)
-	quote := &relayRequest{BriefRequest: BriefRequest{Conversation: d.mainID, MessageID: "m-owner", Text: quotedWords}}
+	quote := &relayRequest{BriefRequest: briefs.BriefRequest{Conversation: d.mainID, MessageID: "m-owner", Text: quotedWords}}
 	id, done := d.s.handoverFor(context.Background(), d.leaderID, d.bgID, "Background", quote)
 	d.s.queueRelay(d.bgID, relayMsg{From: d.leaderID, FromTitle: "Export lead", Tool: "conversation_send", Text: "check this",
 		At: time.Now().UTC(), Handover: id, Quote: quote})
@@ -146,7 +147,7 @@ func TestAHandoverQueuedWhileItsQueueMoves(t *testing.T) {
 			ctx := context.Background()
 			d := newDispatchPolicyHarness(t)
 			stopHolds(t, d.s)
-			quote := &relayRequest{BriefRequest: BriefRequest{Conversation: d.mainID, MessageID: "m-owner", Text: quotedWords}}
+			quote := &relayRequest{BriefRequest: briefs.BriefRequest{Conversation: d.mainID, MessageID: "m-owner", Text: quotedWords}}
 			id, done := d.s.handoverFor(context.Background(), d.leaderID, d.bgID, "Background", quote)
 			t.Cleanup(done)
 			queuedUnwritten(d.s, d.bgID, relayMsg{From: d.leaderID, FromTitle: "Export lead", Tool: "conversation_send",

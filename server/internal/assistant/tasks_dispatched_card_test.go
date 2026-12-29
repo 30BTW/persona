@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -218,11 +219,11 @@ func (st *dispatchAdmissionTestStore) CreateTaskPlan(ctx context.Context, plan d
 
 func TestSamePendingWorkRetryExclusions(t *testing.T) {
 	pending := PlanTask{Title: "Fix login", ReservedTodoID: "todo_reserved", automaticStartFailed: true,
-		Brief:        &TaskBrief{briefRecord: briefRecord{Request: &BriefRequest{Conversation: "conv1", MessageID: "m1"}}},
-		DistinctFrom: []TaskDistinctFrom{{TodoID: "todo_old", Reason: "Earlier work"}}}
+		Brief:        &briefs.TaskBrief{BriefRecord: briefs.BriefRecord{Request: &briefs.BriefRequest{Conversation: "conv1", MessageID: "m1"}}},
+		DistinctFrom: []briefs.TaskDistinctFrom{{TodoID: "todo_old", Reason: "Earlier work"}}}
 	release := pending
 	release.automaticStartFailed = false
-	release.DistinctFrom = []TaskDistinctFrom{{TodoID: "todo_new", Reason: "Independent tests"}, {TodoID: "todo_old", Reason: "Revised reason"}}
+	release.DistinctFrom = []briefs.TaskDistinctFrom{{TodoID: "todo_new", Reason: "Independent tests"}, {TodoID: "todo_old", Reason: "Revised reason"}}
 	if !samePendingWork(pending, release) {
 		t.Error("retry could not add an exclusion while retaining the old one")
 	}
@@ -235,7 +236,7 @@ func TestSamePendingWorkRetryExclusions(t *testing.T) {
 	if samePendingWork(pending, release) {
 		t.Error("retry excluded the pending task itself")
 	}
-	release.DistinctFrom = []TaskDistinctFrom{{TodoID: "todo_new", Reason: "Independent tests"}}
+	release.DistinctFrom = []briefs.TaskDistinctFrom{{TodoID: "todo_new", Reason: "Independent tests"}}
 	if samePendingWork(pending, release) {
 		t.Error("retry dropped the original exclusion")
 	}
@@ -302,7 +303,7 @@ func TestAutomaticAdmissionFailureAndRetrySharePlanCard(t *testing.T) {
 	}
 
 	s.restage(ctx, old.ID, func(stage *todoStage) { stage.Readonly = true })
-	args["distinct_from"] = []TaskDistinctFrom{{TodoID: old.ID, Reason: distinctEvidence}}
+	args["distinct_from"] = []briefs.TaskDistinctFrom{{TodoID: old.ID, Reason: distinctEvidence}}
 	if msg, refused := tool(t, s, "task_plan", briefTask(args)); !refused || !strings.Contains(msg, "needs_user") || !strings.Contains(msg, old.ID) {
 		t.Fatalf("retry did not enforce the read-only gate: %s", msg)
 	}
@@ -313,7 +314,7 @@ func TestAutomaticAdmissionFailureAndRetrySharePlanCard(t *testing.T) {
 	}
 	s.restage(ctx, old.ID, func(stage *todoStage) { stage.Readonly = false })
 	since := time.Now().UTC()
-	args["distinct_from"] = []TaskDistinctFrom{{TodoID: old.ID, Reason: distinctEvidence + " keeps the compiler changes isolated."}}
+	args["distinct_from"] = []briefs.TaskDistinctFrom{{TodoID: old.ID, Reason: distinctEvidence + " keeps the compiler changes isolated."}}
 	args["out_of_bounds"] = []string{"Leave all existing checkouts alone."}
 	started, refused := tool(t, s, "task_plan", briefTask(args))
 	if refused || !strings.Contains(started, "automatic start initiated") || planID(t, started) != failed.ID {
@@ -401,7 +402,7 @@ func TestAutomaticAdmissionRetriesBatchAfterSeparationCheckFails(t *testing.T) {
 			t.Errorf("admission overlap failure was reported as %q", item.Error)
 		}
 	}
-	research["distinct_from"] = []TaskDistinctFrom{{TodoID: old.ID, Reason: "Independent validation in a separate checkout"}}
+	research["distinct_from"] = []briefs.TaskDistinctFrom{{TodoID: old.ID, Reason: "Independent validation in a separate checkout"}}
 	result, refused := tool(t, s, "task_plan", args)
 	if refused || planID(t, result) != failed.ID {
 		t.Fatalf("retry did not recover the same batch: %t %s (previous plan %s)", refused, result, failed.ID)

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -222,9 +223,9 @@ func TestQuotePartsReachIndependentBriefs(t *testing.T) {
 func TestQuoteLongPartsSurviveQueueAndRestart(t *testing.T) {
 	d := newDispatchPolicyHarness(t)
 	ctx := context.Background()
-	prefix := strings.Repeat("木", briefRequestMax)
+	prefix := strings.Repeat("木", briefs.RequestMax)
 	first, second := prefix+" east trail", prefix+" west trail"
-	owner := ownerItem("park-plan", strings.Repeat("x", briefRequestMax+1)+" "+first+" / "+second)
+	owner := ownerItem("park-plan", strings.Repeat("x", briefs.RequestMax+1)+" "+first+" / "+second)
 	d.f.setItems(owner)
 	var refs []string
 	for _, words := range []string{first, second} {

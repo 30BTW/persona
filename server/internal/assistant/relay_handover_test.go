@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -330,7 +331,7 @@ func TestAnExpiredHandoverIsNotAnswered(t *testing.T) {
 func TestAHandoverStateNeverGoesBack(t *testing.T) {
 	s, _ := newQuietService(t)
 	setSettings(t, s, func(v *Settings) { v.Leaders = []string{"lead1"} })
-	quote := &relayRequest{BriefRequest: BriefRequest{Conversation: "conv1", MessageID: "m1", Text: quotedWords}}
+	quote := &relayRequest{BriefRequest: briefs.BriefRequest{Conversation: "conv1", MessageID: "m1", Text: quotedWords}}
 	made := func() string {
 		t.Helper()
 		id, done := s.handoverFor(context.Background(), "conv1", "lead1", "Lead", quote)
@@ -446,7 +447,7 @@ func TestAHandoverQueuedForALostBackgroundSupervisor(t *testing.T) {
 			ctx := context.Background()
 			d := newDispatchPolicyHarness(t)
 			stopHolds(t, d.s)
-			quote := &relayRequest{BriefRequest: BriefRequest{Conversation: d.mainID, MessageID: "m-owner", Text: quotedWords}}
+			quote := &relayRequest{BriefRequest: briefs.BriefRequest{Conversation: d.mainID, MessageID: "m-owner", Text: quotedWords}}
 			id, done := d.s.handoverFor(context.Background(), d.leaderID, d.bgID, "Background", quote)
 			d.s.queueRelay(d.bgID, relayMsg{From: d.leaderID, FromTitle: "Export lead", Tool: "conversation_send", Text: "check this",
 				At: time.Now().UTC(), Handover: id, Quote: quote})
@@ -598,7 +599,7 @@ func TestHandoversAreKeptLikeTheQuotes(t *testing.T) {
 	store := &memStore{}
 	s, _ := newQuietServiceOn(t, store)
 	setSettings(t, s, func(v *Settings) { v.Leaders = []string{"lead1"} })
-	quote := &relayRequest{BriefRequest: BriefRequest{Conversation: "conv1", MessageID: "m1", Text: quotedWords}}
+	quote := &relayRequest{BriefRequest: briefs.BriefRequest{Conversation: "conv1", MessageID: "m1", Text: quotedWords}}
 	if id, done := s.handoverFor(context.Background(), "conv1", "conv2", "Research", quote); id != "" {
 		done()
 		t.Fatalf("a hand-over between two conversations neither of which is a lead: %s", id)

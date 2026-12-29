@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	"github.com/nwverse/persona/server/internal/assistant/ownercard"
 	"github.com/nwverse/persona/server/internal/assistant/reqbody"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	taskview "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	"github.com/nwverse/persona/server/internal/assistant/tododir"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -124,7 +125,7 @@ func (s *Service) toolTaskGet(ctx context.Context, self string, args json.RawMes
 	}
 	return taskview.TaskGetReply(in.View, struct {
 		Task     taskDetailRow                  `json:"task"`
-		Criteria []BriefCriterion               `json:"criteria"`
+		Criteria []briefs.BriefCriterion        `json:"criteria"`
 		Links    []assistantwire.TaskLinkRecord `json:"links,omitempty"`
 		Review   json.RawMessage                `json:"review,omitempty"`
 	}{detail, taskCriteria(t.Todo), links, s.taskReviewState(ctx, self, t.Todo, outward)})

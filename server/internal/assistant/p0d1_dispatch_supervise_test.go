@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
 )
@@ -16,7 +17,7 @@ import (
 func TestP0D1PlanOverlapSameRequestDistinctSubtasksNoSuspectedOverlap(t *testing.T) {
 	ctx := t.Context()
 	service, _ := newQuietService(t)
-	origin := briefRecord{Request: &BriefRequest{Conversation: "main", MessageID: "owner-turn", Via: []string{"main"}}}
+	origin := briefs.BriefRecord{Request: &briefs.BriefRequest{Conversation: "main", MessageID: "owner-turn", Via: []string{"main"}}}
 	for _, item := range []struct{ id, title string }{
 		{"todo_tests", "Add regression tests"},
 		{"todo_trace", "Trace the crash"},
@@ -36,7 +37,7 @@ func TestP0D1PlanOverlapSameRequestDistinctSubtasksNoSuspectedOverlap(t *testing
 		Tasks: []PlanTask{{
 			Title:       "Fix login",
 			DirectionID: "app",
-			Brief:       &TaskBrief{briefRecord: origin},
+			Brief:       &briefs.TaskBrief{BriefRecord: origin},
 		}},
 	}
 	candidates := service.overlapCandidateTodos(ctx)
@@ -203,7 +204,7 @@ func TestP0D1DriftCheckDoesNotFireOnSingleRoundIdleSilence(t *testing.T) {
 func TestP0D1RedlineOverlapTrueDuplicatesAndReadonlyPreserved(t *testing.T) {
 	ctx := t.Context()
 	service, _ := newQuietService(t)
-	origin := briefRecord{Request: &BriefRequest{Conversation: "main", MessageID: "owner-turn", Via: []string{"main"}}}
+	origin := briefs.BriefRecord{Request: &briefs.BriefRequest{Conversation: "main", MessageID: "owner-turn", Via: []string{"main"}}}
 	existing, err := service.createTaskTodoAs(ctx, "todo_dup", "Fix login crash", "", "app", "", "", "inbox_dup_1", "", "app")
 	if err != nil {
 		t.Fatal(err)
@@ -225,7 +226,7 @@ func TestP0D1RedlineOverlapTrueDuplicatesAndReadonlyPreserved(t *testing.T) {
 	}
 	// Rule 4: exact sameReq && sameTitle still confirms overlap.
 	m = service.deterministicTaskOverlap(ctx, "app", "plan_other", 0, PlanTask{
-		Title: "  fix  login crash ", DirectionID: "app", Brief: &TaskBrief{briefRecord: origin},
+		Title: "  fix  login crash ", DirectionID: "app", Brief: &briefs.TaskBrief{BriefRecord: origin},
 	}, candidates)
 	if m == nil || m.overlap.TodoID != "todo_dup" {
 		t.Fatalf("sameReq && sameTitle failed to confirm overlap: %+v", m)
@@ -236,7 +237,7 @@ func TestP0D1RedlineOverlapTrueDuplicatesAndReadonlyPreserved(t *testing.T) {
 	service.reports.stages = map[string]todoStage{existing.ID: {Readonly: true}}
 	service.reports.mu.Unlock()
 	m = service.deterministicTaskOverlap(ctx, "app", "plan_other", 0, PlanTask{
-		Title: "Fix login crash", Readonly: false, DirectionID: "app", Brief: &TaskBrief{briefRecord: origin},
+		Title: "Fix login crash", Readonly: false, DirectionID: "app", Brief: &briefs.TaskBrief{BriefRecord: origin},
 	}, candidates)
 	if m == nil || m.overlap.Certainty != "suspected" {
 		t.Fatalf("readonly-to-writable sameReq+sameTitle did not stay suspected: %+v", m)

@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/cardanswer"
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/ownercard"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -309,7 +310,7 @@ func (s *Service) dropQueuedNeeds(todoID string) bool {
 // stays its origin; a calling lead or live assistant side conversation supervises its own work, otherwise main does.
 // Quiet controls notification behavior, never whether the work is tracked. The supervisor also gets a card when it differs
 // from the origin.
-func (s *Service) prepareAgentTask(ctx context.Context, conversation string, m Device, cwd, prompt string, tab any, origin briefRecord, distinct []TaskDistinctFrom, binding taskCardBody) (Todo, string, bool) {
+func (s *Service) prepareAgentTask(ctx context.Context, conversation string, m Device, cwd, prompt string, tab any, origin briefs.BriefRecord, distinct []briefs.TaskDistinctFrom, binding taskCardBody) (Todo, string, bool) {
 	supervisor := s.settings(ctx).Main
 	source := ""
 	if s.supervisionRoleOf(ctx, conversation).IsLeader() || s.liveSideSupervisor(ctx, conversation) {
@@ -338,7 +339,7 @@ func (s *Service) prepareAgentTask(ctx context.Context, conversation string, m D
 		s.briefFor(ctx, origin, todo, nil, 0)
 	} else {
 		origin.DistinctFrom, origin.Goal = distinct, todo.Title
-		if _, err := s.putTaskBrief(ctx, origin, todo.ID); err != nil {
+		if _, err := s.tbriefs.Create(ctx, s, origin, todo.ID); err != nil {
 			s.dropAdoption(ctx, todo.ID, err)
 			return Todo{}, "", false
 		}
@@ -360,8 +361,8 @@ func (s *Service) prepareAgentTask(ctx context.Context, conversation string, m D
 }
 
 // prepareAgentTaskForStart reuses an explicitly associated to-do without replacing its ledger, supervisor or cards.
-func (s *Service) prepareAgentTaskForStart(ctx context.Context, conversation string, m Device, cwd, prompt string, tab any, origin briefRecord,
-	distinct []TaskDistinctFrom, binding taskCardBody, existing Todo) (Todo, string, bool) {
+func (s *Service) prepareAgentTaskForStart(ctx context.Context, conversation string, m Device, cwd, prompt string, tab any, origin briefs.BriefRecord,
+	distinct []briefs.TaskDistinctFrom, binding taskCardBody, existing Todo) (Todo, string, bool) {
 	if existing.ID == "" {
 		return s.prepareAgentTask(ctx, conversation, m, cwd, prompt, tab, origin, distinct, binding)
 	}

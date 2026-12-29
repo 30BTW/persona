@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs/briefstest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"net/http"
 	"net/http/httptest"
@@ -339,13 +341,7 @@ func TestTodosRevisionChangesWithBrief(t *testing.T) {
 	if tag == "" {
 		t.Fatal("full list has no revision")
 	}
-	_, changed, err := s.changeBrief(t.Context(), "brief_bench000000", func(tb *taskBrief) bool {
-		tb.st.Log = append(tb.st.Log, BriefEvent{Kind: "scope", Change: "cover the narrow case too"})
-		return true
-	})
-	if err != nil || !changed {
-		t.Fatalf("brief change: changed %v, %v", changed, err)
-	}
+	briefstest.AppendEvent(t, &s.tbriefs, s, "brief_bench000000", briefs.BriefEvent{Kind: "scope", Change: "cover the narrow case too"})
 	w := readTodosRevision(s, tag)
 	if w.Code != http.StatusOK || w.Header().Get("ETag") == tag {
 		t.Fatalf("brief change left revision %q: %d", tag, w.Code)

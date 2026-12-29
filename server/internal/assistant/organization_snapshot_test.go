@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs/briefstest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/testkit"
@@ -405,12 +407,12 @@ func TestOrganizationSnapshotParentCyclesKeepEveryNode(t *testing.T) {
 	}
 }
 
-func orgBriefLinks(e *todoEventEnv, links map[string]taskBriefLink) {
-	e.s.tbriefs.mu.Lock()
-	defer e.s.tbriefs.mu.Unlock()
-	e.s.tbriefs.init()
-	for id, link := range links {
-		e.s.tbriefs.links[id] = link
+func orgBriefLinks(t *testing.T, e *todoEventEnv, links map[string]briefs.TaskBriefLink) {
+	t.Helper()
+	ids := slices.Collect(maps.Keys(links))
+	briefs.SortTodos(ids, links) // a link's time is when it is made
+	for _, id := range ids {
+		briefstest.SeedLink(t, &e.s.tbriefs, e.s, id, links[id].Brief, links[id].Continues)
 	}
 }
 
@@ -421,7 +423,7 @@ func TestOrganizationSnapshotContinuationIsSeparateFromParentage(t *testing.T) {
 	orgPutTask(e, "todo_current", "conv_lead_a", TodoAgent{MachineID: "mac", SessionID: "current", Title: "Current"})
 	orgPutTask(e, "todo_split", "conv_lead_a", TodoAgent{MachineID: "mac", SessionID: "split", Title: "Split"})
 	e.f.setSessions("mac", orgWorkingSession("mac", "current"), orgWorkingSession("mac", "split"))
-	orgBriefLinks(e, map[string]taskBriefLink{
+	orgBriefLinks(t, e, map[string]briefs.TaskBriefLink{
 		"todo_old":     {Brief: "brief", At: released},
 		"todo_current": {Brief: "brief", Continues: "todo_old", At: released.Add(time.Hour)},
 		"todo_split":   {Brief: "brief", At: released.Add(2 * time.Hour)},
@@ -448,7 +450,7 @@ func TestOrganizationSnapshotContinuationIsSeparateFromParentage(t *testing.T) {
 		t.Fatal("an independently active continuation branch was dropped")
 	}
 
-	orgBriefLinks(e, map[string]taskBriefLink{
+	orgBriefLinks(t, e, map[string]briefs.TaskBriefLink{
 		"todo_old":     {Brief: "brief", Continues: "todo_current", At: released},
 		"todo_current": {Brief: "brief", Continues: "todo_old", At: released.Add(time.Hour)},
 	})

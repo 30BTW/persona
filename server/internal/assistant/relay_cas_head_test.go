@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -18,7 +19,7 @@ import (
 func TestRelayHeadValueSurvivesJSON(t *testing.T) {
 	now := time.Now()
 	msg := relayMsg{From: "source", Text: "payload", At: now, QueuedAt: now, DecisionAt: now, Due: now, LookBy: now,
-		Quote: &relayRequest{BriefRequest: BriefRequest{Text: "quoted", At: now, Via: []string{"source"}}},
+		Quote: &relayRequest{BriefRequest: briefs.BriefRequest{Text: "quoted", At: now, Via: []string{"source"}}},
 		Chat:  &chatReply{Sent: now, IDs: []string{"message"}}}
 	clone := cloneViaJSON(msg)
 	if !sameRelayValue(msg, clone) || !sameRelayHeadContent(msg, clone) {
@@ -76,7 +77,7 @@ func TestRelayCASQuotedHeadRetiresAndTenMessageReplay(t *testing.T) {
 	for i := range 10 {
 		msg := relayMsg{From: fmt.Sprintf("source-%d", i), Tool: "conversation_send", Text: fmt.Sprintf("synthetic report %d", i), At: at.Add(time.Duration(i) * time.Millisecond)}
 		if i == 0 {
-			msg.Quote = &relayRequest{BriefRequest: BriefRequest{Text: "synthetic owner request", At: at}}
+			msg.Quote = &relayRequest{BriefRequest: briefs.BriefRequest{Text: "synthetic owner request", At: at}}
 		}
 		if i == 3 {
 			msg.Tool = "task_notice"
@@ -336,7 +337,7 @@ func TestRelayCASPreemptedTenMessageReplay(t *testing.T) {
 	for i := range 9 {
 		m := relayMsg{From: fmt.Sprintf("source-%d", i), Tool: "conversation_send", Text: fmt.Sprintf("synthetic report %d", i), At: at.Add(time.Duration(i) * time.Millisecond)}
 		if i == 0 {
-			m.Quote = &relayRequest{BriefRequest: BriefRequest{Text: "synthetic request", At: at}}
+			m.Quote = &relayRequest{BriefRequest: briefs.BriefRequest{Text: "synthetic request", At: at}}
 		}
 		s.queueRelay("conv1", m)
 	}

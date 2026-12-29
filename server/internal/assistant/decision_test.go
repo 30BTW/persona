@@ -19,6 +19,8 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs/briefstest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -202,24 +204,19 @@ func TestDecisionBackgroundDoesNotGuess(t *testing.T) {
 func TestDecisionBackgroundReadsTheBrief(t *testing.T) {
 	asked := time.Date(2026, 11, 5, 8, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
-		rec         briefRecord
+		rec         briefs.BriefRecord
 		message, by string
 		assistant   bool
 	}{
-		{briefRecord{StartedBy: briefByOwner, Goal: "修登录崩溃", Request: &BriefRequest{Text: "iPad 横屏登录会崩，\n修一下", At: asked}}, "iPad 横屏登录会崩， 修一下", "", false},
-		{briefRecord{StartedBy: briefByRoutine, Goal: "修登录崩溃", Reason: "晨间巡检发现崩溃"}, "", briefByRoutine, true},
+		{briefs.BriefRecord{StartedBy: briefs.ByOwner, Goal: "修登录崩溃", Request: &briefs.BriefRequest{Text: "iPad 横屏登录会崩，\n修一下", At: asked}}, "iPad 横屏登录会崩， 修一下", "", false},
+		{briefs.BriefRecord{StartedBy: briefs.ByRoutine, Goal: "修登录崩溃", Reason: "晨间巡检发现崩溃"}, "", briefs.ByRoutine, true},
 	} {
 		s, _, todo := newSupervisedService(t)
 		ctx := context.Background()
 		// The brief the task was handed out with, as if that turn had followed this message or this routine.
-		s.tbriefs.mu.Lock()
-		tb := s.tbriefs.briefs[s.tbriefs.links[todo.ID].Brief]
-		if tb == nil {
-			s.tbriefs.mu.Unlock()
-			t.Fatal("the task has no brief")
-		}
-		tb.rec.StartedBy, tb.rec.Request, tb.rec.Reason = tc.rec.StartedBy, tc.rec.Request, tc.rec.Reason
-		s.tbriefs.mu.Unlock()
+		briefstest.ReplaceRecord(t, &s.tbriefs, s, todo.ID, func(rec *briefs.BriefRecord) {
+			rec.StartedBy, rec.Request, rec.Reason = tc.rec.StartedBy, tc.rec.Request, tc.rec.Reason
+		})
 		if _, err := s.appendFeed(ctx, "conv1", feedRouted, todo.ID, map[string]string{"text": "顺手把图标也换了"}); err != nil {
 			t.Fatal(err)
 		}

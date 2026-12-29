@@ -16,6 +16,8 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/reworkescalation"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/supervisionrole"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs/briefstest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -346,7 +348,7 @@ func TestOrchestrationPolicyClassBCeremonySoftening(t *testing.T) {
 			}
 		}
 
-		// briefLogMax: >40 allowed in model_led up to 100, refused in guided.
+		// briefs.LogMax: >40 allowed in model_led up to 100, refused in guided.
 		for _, policy := range []string{orchestrationGuided, orchestrationAutonomous} {
 			s, _, todo := newSupervisedService(t)
 			setSettings(t, s, func(v *Settings) { v.OrchestrationPolicy = policy })
@@ -354,14 +356,8 @@ func TestOrchestrationPolicyClassBCeremonySoftening(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, _, err = s.changeBrief(ctx, brief.ID, func(tb *taskBrief) bool {
-				for i := 0; i < briefLogMax; i++ {
-					tb.st.Log = append(tb.st.Log, BriefEvent{At: time.Now().UTC(), Kind: briefEventScope, Todo: todo.ID, By: "conv1", Change: "step"})
-				}
-				return true
-			})
-			if err != nil {
-				t.Fatal(err)
+			for i := 0; i < briefs.LogMax; i++ {
+				briefstest.AppendEvent(t, &s.tbriefs, s, brief.ID, briefs.BriefEvent{At: time.Now().UTC(), Kind: briefs.EventScope, Todo: todo.ID, By: "conv1", Change: "step"})
 			}
 			scopeArgs, _ := json.Marshal(map[string]any{
 				"todo_id":        todo.ID,
@@ -372,7 +368,7 @@ func TestOrchestrationPolicyClassBCeremonySoftening(t *testing.T) {
 			res, err := s.toolTaskScope(ctx, "server", "conv1", scopeArgs)
 			if policy == orchestrationGuided {
 				if err == nil {
-					t.Fatalf("guided allowed scope > briefLogMax: %s", res)
+					t.Fatalf("guided allowed scope > briefs.LogMax: %s", res)
 				}
 			} else {
 				if err != nil {

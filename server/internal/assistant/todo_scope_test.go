@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs/briefstest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/identity"
@@ -111,8 +113,8 @@ func TestTodoRowsToAnExtension(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := e.s.putTaskBrief(ctx, briefRecord{Request: &BriefRequest{Text: asked, At: time.Now().UTC(), Conversation: "h0"},
-			StartedBy: briefByOwner, Conversation: "h0", Goal: clinic}, handed.ID); err != nil {
+		if _, err := e.s.tbriefs.Create(ctx, e.s, briefs.BriefRecord{Request: &briefs.BriefRequest{Text: asked, At: time.Now().UTC(), Conversation: "h0"},
+			StartedBy: briefs.ByOwner, Conversation: "h0", Goal: clinic}, handed.ID); err != nil {
 			t.Fatal(err)
 		}
 		if database != nil {
@@ -654,26 +656,24 @@ func TestTodoBriefFromHealthChatHidesHandmadeTodo(t *testing.T) {
 		e.sessions("server", scopeListed()...)
 
 		byConv := e.create("Refill prescription").ID
-		if _, err := e.s.putTaskBrief(ctx, briefRecord{StartedBy: briefByOwner, Conversation: "h0", Goal: "Refill sleep prescription"}, byConv); err != nil {
+		if _, err := e.s.tbriefs.Create(ctx, e.s, briefs.BriefRecord{StartedBy: briefs.ByOwner, Conversation: "h0", Goal: "Refill sleep prescription"}, byConv); err != nil {
 			t.Fatal(err)
 		}
 		byReq := e.create("Bring chart").ID
-		if _, err := e.s.putTaskBrief(ctx, briefRecord{StartedBy: briefByOwner, Request: &BriefRequest{Text: scopeTold, At: time.Now().UTC(), Conversation: "h0"}, Goal: "Bring health chart"}, byReq); err != nil {
+		if _, err := e.s.tbriefs.Create(ctx, e.s, briefs.BriefRecord{StartedBy: briefs.ByOwner, Request: &briefs.BriefRequest{Text: scopeTold, At: time.Now().UTC(), Conversation: "h0"}, Goal: "Bring health chart"}, byReq); err != nil {
 			t.Fatal(err)
 		}
 		byLog := e.create("Follow up lab").ID
-		briefLog, err := e.s.putTaskBrief(ctx, briefRecord{StartedBy: briefByOwner, Conversation: "conv1", Goal: "Follow up results"}, byLog)
+		briefLog, err := e.s.tbriefs.Create(ctx, e.s, briefs.BriefRecord{StartedBy: briefs.ByOwner, Conversation: "conv1", Goal: "Follow up results"}, byLog)
 		if err != nil {
 			t.Fatal(err)
 		}
-		e.s.tbriefs.mu.Lock()
-		e.s.tbriefs.briefs[briefLog.ID].st.Log = append(e.s.tbriefs.briefs[briefLog.ID].st.Log, BriefEvent{
-			At: time.Now().UTC(), Kind: briefEventScope, Todo: byLog, By: "h0", Change: "Include resting heart rate",
+		briefstest.AppendEvent(t, &e.s.tbriefs, e.s, briefLog.ID, briefs.BriefEvent{
+			At: time.Now().UTC(), Kind: briefs.EventScope, Todo: byLog, By: "h0", Change: "Include resting heart rate",
 		})
-		e.s.tbriefs.mu.Unlock()
 
 		plain := e.create("Renew passport").ID
-		if _, err := e.s.putTaskBrief(ctx, briefRecord{StartedBy: briefByOwner, Conversation: "conv1", Goal: "Renew passport"}, plain); err != nil {
+		if _, err := e.s.tbriefs.Create(ctx, e.s, briefs.BriefRecord{StartedBy: briefs.ByOwner, Conversation: "conv1", Goal: "Renew passport"}, plain); err != nil {
 			t.Fatal(err)
 		}
 

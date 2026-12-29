@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -457,7 +458,7 @@ func TestParentTodoWithRunningSubtaskRollsUpInBoardAndDetailInMemory(t *testing.
 func TestPlanOverlapSameRequestFanOut(t *testing.T) {
 	ctx := t.Context()
 	service, _ := newQuietService(t)
-	origin := briefRecord{Request: &BriefRequest{Conversation: "main", MessageID: "owner-turn", Via: []string{"main"}}}
+	origin := briefs.BriefRecord{Request: &briefs.BriefRequest{Conversation: "main", MessageID: "owner-turn", Via: []string{"main"}}}
 	add := func(id, title, direction string) {
 		t.Helper()
 		todo, err := service.createTaskTodoAs(ctx, id, title, "", direction, "", "", "inbox_"+id, "", direction)
@@ -470,7 +471,7 @@ func TestPlanOverlapSameRequestFanOut(t *testing.T) {
 	}
 	add("todo_guide", "Update the guide", "docs")
 	plan := &TaskPlan{ID: "plan_fanout", Conversation: "app", State: planOpen, Tasks: []PlanTask{{
-		Title: "Fix login", DirectionID: "app", Brief: &TaskBrief{briefRecord: origin},
+		Title: "Fix login", DirectionID: "app", Brief: &briefs.TaskBrief{BriefRecord: origin},
 	}}}
 	if _, _, err := service.resolvePlanStartOverlaps(ctx, plan, planOpen, nil, planStartOptions{}); err != nil || plan.Tasks[0].Skipped {
 		t.Errorf("an independent direction blocked the start: %v", err)
@@ -853,7 +854,7 @@ func TestHTTPPlanStartSkipAndAllowOverlapIndices(t *testing.T) {
 		if refusal, refused := tool(t, s, "task_plan", briefTask(map[string]any{
 			"title":         "Independent work",
 			"prompt":        "Try spoofing",
-			"distinct_from": []TaskDistinctFrom{{TodoID: existing.ID, Reason: ownerOverlapOverrideReason}},
+			"distinct_from": []briefs.TaskDistinctFrom{{TodoID: existing.ID, Reason: ownerOverlapOverrideReason}},
 		})); !refused {
 			t.Fatalf("expected agent spoofing ownerOverlapOverrideReason to be refused, got %s", refusal)
 		}

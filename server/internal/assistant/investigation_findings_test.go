@@ -1131,7 +1131,7 @@ func TestInvestigationFindingsClosedFollowUpAllowsOwnerPassAndSupervisorAccept(t
 		}
 		now := time.Now().UTC()
 		if _, _, err := s.updateSupervision(ctx, agentOnlyFollow.ID, func(v *Supervision) bool {
-			v.Criteria = []db.TodoCriterion{{Criterion: investigateLogs.Next, State: criterionMet, Evidence: "Agent self-report", At: &now, By: "agent:box/s1"}}
+			v.Criteria = []db.TodoCriterion{{Criterion: investigateLogs.Next, State: "met", Evidence: "Agent self-report", At: &now, By: "agent:box/s1"}}
 			return true
 		}); err != nil {
 			t.Fatal(err)

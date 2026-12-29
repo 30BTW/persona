@@ -8,6 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/assistant/memorylab"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/transcript"
@@ -72,9 +73,9 @@ func (s *Service) goLearnTaskLessons(ctx context.Context, t Todo, doneAt time.Ti
 // check as for the outcome line, the projects, the model, and one locked write per project.
 func (s *Service) learnTaskLessons(ctx context.Context, t Todo, doneAt time.Time) {
 	reviews, since := lessonReviews(*t.Supervision)
-	brief, hasBrief := s.briefOfTodo(t.ID)
+	brief, hasBrief := s.tbriefs.OfTodo(s, t.ID)
 	answers := s.lessonAnswers(ctx, t.ID, since)
-	var briefRef *TaskBrief
+	var briefRef *briefs.TaskBrief
 	if hasBrief {
 		briefRef = &brief
 	}
@@ -147,7 +148,7 @@ func lessonReviewData(reviews []TaskReview) []memorylab.LessonReview {
 	return out
 }
 
-func lessonBriefData(brief *TaskBrief) *memorylab.LessonBrief {
+func lessonBriefData(brief *briefs.TaskBrief) *memorylab.LessonBrief {
 	if brief == nil {
 		return nil
 	}
@@ -165,7 +166,7 @@ func lessonReviews(v Supervision) ([]TaskReview, time.Time) {
 }
 
 // lessonFriction keeps the old entry point while memorylab owns the decision.
-func lessonFriction(reviews []TaskReview, brief *TaskBrief, since time.Time, answers int) bool {
+func lessonFriction(reviews []TaskReview, brief *briefs.TaskBrief, since time.Time, answers int) bool {
 	return memorylab.LessonEvidenceAllowed(os.Getenv, lessonReviewData(reviews), lessonBriefData(brief), since, answers)
 }
 
@@ -194,7 +195,7 @@ func (s *Service) lessonAnswers(ctx context.Context, id string, since time.Time)
 // lessonsInput is the task's story as the model reads it (todo/lessons_input): the brief's request, goal, criteria,
 // scope changes and result when it has one (else the to-do's notes and done-when), the reviews with the criteria not
 // met, the owner's answers, the time, the newest Agent's last reply, and the project's live and deleted lessons.
-func lessonsInput(language string, t Todo, brief *TaskBrief, reviews []TaskReview, since time.Time,
+func lessonsInput(language string, t Todo, brief *briefs.TaskBrief, reviews []TaskReview, since time.Time,
 	answers []prompts.TodoLessonsAnswer, agents []outcomeAgent, known kb.ProjectLessons) prompts.TodoLessonsInput {
 	in := prompts.TodoLessonsInput{Language: language, Title: clip(oneLine(t.Title), lessonFieldMax), Answers: answers}
 	criteria := t.Supervision.DoneWhen

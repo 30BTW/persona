@@ -139,7 +139,7 @@ func (p personalTodoPort) project(ctx context.Context, rows []Todo, snapshot map
 	for _, t := range rows {
 		execution := work[t.ID] || workspaceHasTaskWork(t, false)
 		if !execution {
-			_, execution = p.s.briefOfTodo(t.ID)
+			_, execution = p.s.tbriefs.OfTodo(p.s, t.ID)
 		}
 		fields, captured := details[t.ID]
 		class := taskapp.ClassifyTodo(todoRowOf(t), captured, execution)

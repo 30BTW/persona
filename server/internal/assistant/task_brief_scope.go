@@ -6,12 +6,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/assistant/turnread"
+	"github.com/nwverse/persona/server/internal/proto"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/permconfirm"
 	"github.com/nwverse/persona/server/internal/assistant/task/records"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
@@ -94,7 +98,7 @@ var ownerOnlyWords = []string{"发消息", "回复", "评论", "comment", "send"
 func (s *Service) ownerOnRecord(ctx context.Context, t Todo) string {
 	var b strings.Builder
 	if st := s.todoDB(); st != nil {
-		for _, id := range s.continuationTodos(t.ID) {
+		for _, id := range s.tbriefs.ContinuationTodos(t.ID) {
 			rows, err := st.ListTodoDecisions(ctx, id, false)
 			if err != nil {
 				continue
@@ -151,12 +155,12 @@ func cleanScopeTitle(raw string) (string, error) {
 
 // scopeChange changes the fields it supplies. Approval is the owner's message that started the turn making the change.
 type scopeChange struct {
-	taskContract
+	briefs.TaskContract
 	By, Change, Why       string
 	Title                 string
 	DoneWhen              []string
 	Expect                int
-	Approval              *BriefRequest
+	Approval              *briefs.BriefRequest
 	DecisionID            string
 	executionSummary      *string
 	preservePendingAnchor bool   // anchor legacy pending_review tasks with PendingSince==nil to their prior UpdatedAt (#12648)
@@ -169,217 +173,227 @@ var errScopeNothing = errors.New("nothing to change")
 
 // applyScope appends c to the log of to-do t's brief (reconstructed first when it has none) and applies the criteria
 // and expected time it leaves to the ledger of every open to-do on that brief. The brief as it is then.
-func (s *Service) applyScope(ctx context.Context, t Todo, c scopeChange) (TaskBrief, error) {
+func (s *Service) applyScope(ctx context.Context, t Todo, c scopeChange) (briefs.TaskBrief, error) {
 	if t.DoneAt != nil {
-		return TaskBrief{}, fmt.Errorf("task %s is done already: its brief is closed; hand out a new task for what is left", t.ID)
+		return briefs.TaskBrief{}, fmt.Errorf("task %s is done already: its brief is closed; hand out a new task for what is left", t.ID)
 	}
-	// A scope's brief commit and its ledger propagation are one ordered transition. Otherwise an older writer paused
-	// after its commit can write older criteria after a newer scope has already reached the ledgers.
-	b := &s.tbriefs
-	b.writeMu.Lock()
-	defer b.writeMu.Unlock()
-	if cur, ok := s.todoNow(t.ID); ok {
-		t = cur
-	} else {
-		return TaskBrief{}, fmt.Errorf("no task %q", t.ID)
-	}
-	if t.DoneAt != nil {
-		return TaskBrief{}, fmt.Errorf("task %s is done already: its brief is closed; hand out a new task for what is left", t.ID)
-	}
-	brief, err := s.ensureTaskBrief(ctx, t)
-	if err != nil {
-		return TaskBrief{}, err
-	}
-	if brief.ID == "" {
-		return TaskBrief{}, fmt.Errorf("task %s has no brief", t.ID)
-	}
-	floor := s.deliveryGate(ctx)
-	if err := taskapp.ValidateDeliveryMode(floor, brief.CompletionModeNow, c.CompletionMode); err != nil {
-		return TaskBrief{}, err
-	}
-	contract := c.taskContract.changesFrom(brief)
-	if c.WorkMode.Valid() && !brief.workModeDeclared() {
-		contract.WorkMode = c.WorkMode // a declaration also makes an already-effective default explicit
-	}
-	nextTitle, err := cleanScopeTitle(c.Title)
-	if err != nil {
-		return TaskBrief{}, err
-	}
-	titleFrom, titleTo := "", ""
-	titleChanged := nextTitle != "" && nextTitle != t.Title
-	if titleChanged {
-		titleFrom, titleTo = t.Title, nextTitle
-	}
-	scopeAt := time.Now().UTC()
-	if c.DecisionID != "" {
-		if c.WorkMode != assistantwire.WorkModeExecute {
-			return TaskBrief{}, errors.New("decision_id requires work_mode=execute")
+	// RunScope holds the book's transition lock from here to the propagation below, so an older writer cannot interleave
+	// its ledger update. The to-do may have been closed or renamed while this change waited for the lock: read it again.
+	open := func() (briefs.TaskBrief, error) {
+		if cur, ok := s.todoNow(t.ID); ok {
+			t = cur
+		} else {
+			return briefs.TaskBrief{}, fmt.Errorf("no task %q", t.ID)
 		}
-		pred, ok := s.todoPredecessor(ctx, t)
-		grant, valid := s.continuationDecision(ctx, t, pred, c.DecisionID, scopeAt)
-		if !ok || !pred.executionNeedsApproval() || !valid {
-			return TaskBrief{}, handoffBlockerError{
-				code: "permission_escalation",
-				msg:  permconfirm.EscalationMessage(ctx, s.todoDB(), t.ID, c.DecisionID, pred.executionNeedsApproval(), pred.agent.LinkedAt, scopeAt),
-			}
+		if t.DoneAt != nil {
+			return briefs.TaskBrief{}, fmt.Errorf("task %s is done already: its brief is closed; hand out a new task for what is left", t.ID)
 		}
-		if c.executionSummary != nil {
-			*c.executionSummary = permconfirm.ExecutionSummary(grant)
+		brief, err := s.ensureTaskBrief(ctx, t)
+		if err != nil {
+			return briefs.TaskBrief{}, err
 		}
-		contract.WorkMode = c.WorkMode
-	}
-	next := brief.Criteria
-	if c.DoneWhen != nil {
-		next = cleanDoneWhen(c.DoneWhen)
-	}
-	expect := max(0, min(c.Expect, 24*60))
-	var added, dropped []string
-	for _, x := range next {
-		if !slices.Contains(brief.Criteria, x) {
-			added = append(added, x)
+		if brief.ID == "" {
+			return briefs.TaskBrief{}, fmt.Errorf("task %s has no brief", t.ID)
 		}
+		return brief, nil
 	}
-	for _, x := range brief.Criteria {
-		if !slices.Contains(next, x) {
-			dropped = append(dropped, x)
+	var (
+		ev              briefs.BriefEvent
+		skip            bool
+		criteriaChanged bool
+		contractChanged bool
+		titleChanged    bool
+		titleTo         string
+	)
+	prepare := func(current briefs.TaskBrief) (briefs.BriefEvent, bool, error) {
+		floor := s.deliveryGate(ctx)
+		if err := taskapp.ValidateDeliveryMode(floor, current.CompletionModeNow, c.CompletionMode); err != nil {
+			return briefs.BriefEvent{}, false, err
 		}
-	}
-	criteriaChanged := len(added)+len(dropped) > 0
-	contractChanged := contract != (taskContract{})
-	if !criteriaChanged && !contractChanged && !titleChanged && (expect == 0 || expect == brief.ExpectNow) && strings.TrimSpace(c.Change) == "" {
-		return brief, errScopeNothing
-	}
-	known := strings.Join(append(append([]string{brief.Goal, t.Title, brief.Handover}, brief.DoneWhen...), brief.Criteria...), "\n")
-	if brief.Request != nil {
-		known += "\n" + brief.Request.Text
-	}
-	known += s.ownerOnRecord(ctx, t)
-	kind := briefEventScope
-	var risk []string
-	if expect > 0 && c.DoneWhen == nil && !contractChanged && !titleChanged {
-		// Estimate explanations are audit data and never extend the authorized work.
-		kind = briefEventEstimate
-	} else {
-		steps := addedDeliverySteps(floor, brief.CompletionModeNow, contract.CompletionMode)
-		riskText := c.Change + "\n" + strings.Join(added, "\n") + steps
+		contract := c.TaskContract.ChangesFrom(current)
+		if c.WorkMode.Valid() && !current.WorkModeWasDeclared() {
+			contract.WorkMode = c.WorkMode // a declaration also makes an already-effective default explicit
+		}
+		nextTitle, err := cleanScopeTitle(c.Title)
+		if err != nil {
+			return briefs.BriefEvent{}, false, err
+		}
+		titleFrom := ""
+		titleTo = ""
+		titleChanged = nextTitle != "" && nextTitle != t.Title
 		if titleChanged {
-			riskText += "\n" + titleTo
+			titleFrom, titleTo = t.Title, nextTitle
 		}
-		risk = scopeRisk(riskText, known)
-	}
-	if words := risk; len(words) > 0 && c.Approval == nil {
-		return TaskBrief{}, fmt.Errorf("this change adds a step only the owner may allow (%s: speaking for them to others, "+
-			"spending their money or deleting what is theirs), and neither the brief, the owner's request nor their recorded "+
-			"decisions and standing authorizations say it: it was not applied. %s", strings.Join(words, ", "), s.ownerStepRoute(ctx, c.By))
-	}
-	scopes := brief.history.Scopes + records.ScopeChanges(brief.Log, func(e BriefEvent) string { return e.Kind })
-	scopeLimit := briefLogMax
-	if s.modelLedOrchestration(ctx) {
-		scopeLimit = briefLogMaxModelLed
-	}
-	if scopes >= scopeLimit {
-		return TaskBrief{}, fmt.Errorf("task %s's scope changed %d times already: this is other work by now; close it (task_review) and hand out a new task", t.ID, scopes)
-	}
-	estimateSource := ""
-	if expect > 0 && brief.EstimateSourceNow != "" {
-		estimateSource = briefEstimateOverride
-	}
-	evAt := scopeAt
-	if kind == briefEventScope {
-		if prev := brief.scopeRevision(); !evAt.After(prev) {
-			evAt = prev.Add(time.Nanosecond)
+		scopeAt := time.Now().UTC()
+		if c.DecisionID != "" {
+			if c.WorkMode != assistantwire.WorkModeExecute {
+				return briefs.BriefEvent{}, false, errors.New("decision_id requires work_mode=execute")
+			}
+			pred, ok := s.todoPredecessor(ctx, t)
+			grant, valid := s.continuationDecision(ctx, t, pred, c.DecisionID, scopeAt)
+			if !ok || !pred.executionNeedsApproval() || !valid {
+				return briefs.BriefEvent{}, false, handoffBlockerError{
+					code: "permission_escalation",
+					msg:  permconfirm.EscalationMessage(ctx, s.todoDB(), t.ID, c.DecisionID, pred.executionNeedsApproval(), pred.agent.LinkedAt, scopeAt),
+				}
+			}
+			if c.executionSummary != nil {
+				*c.executionSummary = permconfirm.ExecutionSummary(grant)
+			}
+			contract.WorkMode = c.WorkMode
 		}
-	}
-	ev := BriefEvent{taskContract: contract, At: evAt, Kind: kind, Todo: t.ID, By: c.By, Change: clip(oneLine(c.Change), 300),
-		Why: clip(oneLine(c.Why), 300), TitleFrom: titleFrom, TitleTo: titleTo, Added: added, Dropped: dropped, ExpectMinutes: expect, EstimateSource: estimateSource, eventID: c.eventID}
-	if c.DecisionID != "" {
-		ev.DecisionID, ev.ScopeRevision = c.DecisionID, evAt
-	}
-	if criteriaChanged {
-		ev.DoneWhen = next
-		if ev.DoneWhen == nil {
-			ev.DoneWhen = []string{}
+		next := current.Criteria
+		if c.DoneWhen != nil {
+			next = cleanDoneWhen(c.DoneWhen)
 		}
+		expect := max(0, min(c.Expect, 24*60))
+		var added, dropped []string
+		for _, x := range next {
+			if !slices.Contains(current.Criteria, x) {
+				added = append(added, x)
+			}
+		}
+		for _, x := range current.Criteria {
+			if !slices.Contains(next, x) {
+				dropped = append(dropped, x)
+			}
+		}
+		criteriaChanged = len(added)+len(dropped) > 0
+		contractChanged = contract != (briefs.TaskContract{})
+		if !criteriaChanged && !contractChanged && !titleChanged && (expect == 0 || expect == current.ExpectNow) && strings.TrimSpace(c.Change) == "" {
+			skip = true
+			return briefs.BriefEvent{}, false, nil
+		}
+		known := strings.Join(append(append([]string{current.Goal, t.Title, current.Handover}, current.DoneWhen...), current.Criteria...), "\n")
+		if current.Request != nil {
+			known += "\n" + current.Request.Text
+		}
+		known += s.ownerOnRecord(ctx, t)
+		kind := briefs.EventScope
+		var risk []string
+		if expect > 0 && c.DoneWhen == nil && !contractChanged && !titleChanged {
+			// Estimate explanations are audit data and never extend the authorized work.
+			kind = briefs.EventEstimate
+		} else {
+			steps := addedDeliverySteps(floor, current.CompletionModeNow, contract.CompletionMode)
+			riskText := c.Change + "\n" + strings.Join(added, "\n") + steps
+			if titleChanged {
+				riskText += "\n" + titleTo
+			}
+			risk = scopeRisk(riskText, known)
+		}
+		if words := risk; len(words) > 0 && c.Approval == nil {
+			return briefs.BriefEvent{}, false, fmt.Errorf("this change adds a step only the owner may allow (%s: speaking for them to others, "+
+				"spending their money or deleting what is theirs), and neither the brief, the owner's request nor their recorded "+
+				"decisions and standing authorizations say it: it was not applied. %s", strings.Join(words, ", "), s.ownerStepRoute(ctx, c.By))
+		}
+		scopes := current.ScopeCount()
+		scopeLimit := briefs.LogMax
+		if s.modelLedOrchestration(ctx) {
+			scopeLimit = briefs.LogMaxModelLed
+		}
+		if scopes >= scopeLimit {
+			return briefs.BriefEvent{}, false, fmt.Errorf("task %s's scope changed %d times already: this is other work by now; close it (task_review) and hand out a new task", t.ID, scopes)
+		}
+		estimateSource := ""
+		if expect > 0 && current.EstimateSourceNow != "" {
+			estimateSource = briefs.EstimateOverride
+		}
+		evAt := scopeAt
+		if kind == briefs.EventScope {
+			if prev := current.ScopeRevision(); !evAt.After(prev) {
+				evAt = prev.Add(time.Nanosecond)
+			}
+		}
+		ev = briefs.BriefEvent{TaskContract: contract, At: evAt, Kind: kind, Todo: t.ID, By: c.By, Change: clip(oneLine(c.Change), 300),
+			Why: clip(oneLine(c.Why), 300), TitleFrom: titleFrom, TitleTo: titleTo, Added: added, Dropped: dropped, ExpectMinutes: expect, EstimateSource: estimateSource}
+		ev = ev.WithRollbackID(c.eventID)
+		if c.DecisionID != "" {
+			ev.DecisionID, ev.ScopeRevision = c.DecisionID, evAt
+		}
+		if criteriaChanged {
+			ev.DoneWhen = next
+			if ev.DoneWhen == nil {
+				ev.DoneWhen = []string{}
+			}
+		}
+		if len(risk) > 0 {
+			ev.Approval = c.Approval
+		}
+		return ev, true, nil
 	}
-	if len(risk) > 0 {
-		ev.Approval = c.Approval
+
+	step := func(briefNow briefs.TaskBrief, todoIDs []string) briefs.ScopeStepResult {
+		if titleChanged {
+			newTitle := titleTo
+			if _, err := s.editTodoChecked(ctx, t.ID, db.TodoEdit{Title: &newTitle}, false, todoBlockerBindings{}, func(live Todo) error {
+				if live.DoneAt != nil {
+					return fmt.Errorf("task %s is done already: its brief is closed; hand out a new task for what is left", live.ID)
+				}
+				return nil
+			}); err != nil {
+				return briefs.NewScopeStepResult(true, fmt.Errorf("updating task title failed, scope change rolled back: %w", err))
+			}
+		}
+		// Invalidate the previous review round and its stale Pass card (#28527).
+		if taskapp.ScopeChangeReopensVerification(t.Supervision.state(t), criteriaChanged, contractChanged) {
+			if err := s.reopenTodo(ctx, t.ID); err != nil {
+				return briefs.NewScopeStepResult(false, fmt.Errorf("scope saved, but restarting personal verification failed: %w; retry task_scope", err))
+			}
+		}
+		if c.afterCommit != nil {
+			c.afterCommit()
+		}
+		for _, id := range todoIDs {
+			o, ok := s.todoNow(id)
+			if !ok || o.DoneAt != nil {
+				continue
+			}
+			if ev.WorkMode != "" {
+				s.restage(ctx, id, nil)
+			}
+			if ev.CompletionMode != "" && o.Delivery != nil && o.Delivery.State == deliveryMerged {
+				s.reconcileTaskDeployment(ctx, id)
+			}
+			// A task with no ledger gets none here: a ledger moves its notices into supervision messages (#4101).
+			if o.Supervision == nil {
+				continue
+			}
+			if _, _, err := s.updateSupervision(ctx, id, func(v *Supervision) bool {
+				if c.preservePendingAnchor && v.State == reviewPending && v.PendingSince == nil && !v.UpdatedAt.IsZero() {
+					// Anchor legacy pending_review ledgers before updateSupervision refreshes UpdatedAt so
+					// a done_when-only exemption cannot reset the 10-minute #12648 settle clock.
+					prior := v.UpdatedAt
+					v.PendingSince = &prior
+				}
+				v.DoneWhen, v.ExpectMinutes = slices.Clone(briefNow.Criteria), briefNow.ExpectNow
+				if criteriaChanged {
+					v.recordAssignments(o.Agents, ev.At)
+				}
+				if (criteriaChanged || contractChanged) && (v.State == reviewAccepted || v.State == reviewCancelled) {
+					// The terminal review covered the old scope (#6880).
+					v.State = ""
+					if v.Round > 0 {
+						v.State = reviewRework
+					}
+				}
+				return true
+			}); err != nil {
+				s.logf("task %s: scope: ledger: %v", id, err)
+			}
+		}
+		s.todosChanged(ctx)
+		return briefs.ScopeStepResult{}
 	}
-	brief, _, err = s.changeBriefLocked(ctx, brief.ID, func(tb *taskBrief) bool {
-		tb.st.Log = append(tb.st.Log, ev)
-		return true
-	})
+
+	v, _, err := s.tbriefs.RunScope(ctx, s, open, prepare, step)
 	if err != nil {
-		return TaskBrief{}, err
+		return briefs.TaskBrief{}, err
 	}
-	if titleChanged {
-		newTitle := titleTo
-		if _, err := s.editTodoChecked(ctx, t.ID, db.TodoEdit{Title: &newTitle}, false, todoBlockerBindings{}, func(live Todo) error {
-			if live.DoneAt != nil {
-				return fmt.Errorf("task %s is done already: its brief is closed; hand out a new task for what is left", live.ID)
-			}
-			return nil
-		}); err != nil {
-			if _, _, rbErr := s.changeBriefLocked(ctx, brief.ID, func(tb *taskBrief) bool {
-				if n := len(tb.st.Log); n > 0 && tb.st.Log[n-1].At.Equal(ev.At) && tb.st.Log[n-1].Todo == ev.Todo && tb.st.Log[n-1].TitleTo == ev.TitleTo {
-					tb.st.Log = tb.st.Log[:n-1]
-					return true
-				}
-				return false
-			}); rbErr != nil {
-				s.logf("task %s: scope: rollback brief after title update failure: %v", t.ID, rbErr)
-			}
-			return TaskBrief{}, fmt.Errorf("updating task title failed, scope change rolled back: %w", err)
-		}
+	if skip {
+		return v, errScopeNothing
 	}
-	// Invalidate the previous review round and its stale Pass card (#28527).
-	if taskapp.ScopeChangeReopensVerification(t.Supervision.state(t), criteriaChanged, contractChanged) {
-		if err := s.reopenTodo(ctx, t.ID); err != nil {
-			return TaskBrief{}, fmt.Errorf("scope saved, but restarting personal verification failed: %w; retry task_scope", err)
-		}
-	}
-	if c.afterCommit != nil {
-		c.afterCommit()
-	}
-	for _, id := range s.briefTodos(brief.ID) {
-		o, ok := s.todoNow(id)
-		if !ok || o.DoneAt != nil {
-			continue
-		}
-		if ev.WorkMode != "" {
-			s.restage(ctx, id, nil)
-		}
-		if ev.CompletionMode != "" && o.Delivery != nil && o.Delivery.State == deliveryMerged {
-			s.reconcileTaskDeployment(ctx, id)
-		}
-		// A task with no ledger gets none here: a ledger moves its notices into supervision messages (#4101).
-		if o.Supervision == nil {
-			continue
-		}
-		if _, _, err := s.updateSupervision(ctx, id, func(v *Supervision) bool {
-			if c.preservePendingAnchor && v.State == reviewPending && v.PendingSince == nil && !v.UpdatedAt.IsZero() {
-				// Anchor legacy pending_review ledgers before updateSupervision refreshes UpdatedAt so
-				// a done_when-only exemption cannot reset the 10-minute #12648 settle clock.
-				prior := v.UpdatedAt
-				v.PendingSince = &prior
-			}
-			v.DoneWhen, v.ExpectMinutes = slices.Clone(brief.Criteria), brief.ExpectNow
-			if criteriaChanged {
-				v.recordAssignments(o.Agents, ev.At)
-			}
-			if (criteriaChanged || contractChanged) && (v.State == reviewAccepted || v.State == reviewCancelled) {
-				// The terminal review covered the old scope (#6880).
-				v.State = ""
-				if v.Round > 0 {
-					v.State = reviewRework
-				}
-			}
-			return true
-		}); err != nil {
-			s.logf("task %s: scope: ledger: %v", id, err)
-		}
-	}
-	s.todosChanged(ctx)
-	return brief, nil
+	return v, nil
 }
 
 // rescope is what agent_supervise and agent_send with a task do to a task of conversation self that exists already:
@@ -406,7 +420,7 @@ func (s *Service) rescopeWithEvent(ctx context.Context, t Todo, self, supervisor
 		}
 	}
 	// The dispatching conversation need not be its supervisor: a repeated side hand-off leaves main in charge (#5732).
-	brief, briefed := s.briefOfTodo(t.ID)
+	brief, briefed := s.tbriefs.OfTodo(s, t.ID)
 	v, _, err := s.updateSupervision(ctx, t.ID, func(v *Supervision) bool {
 		before := v.Supervisor
 		if before == "" {
@@ -425,7 +439,7 @@ func (s *Service) rescopeWithEvent(ctx context.Context, t Todo, self, supervisor
 // as an entry in its brief's log.
 func (s *Service) toolTaskScope(ctx context.Context, machine, self string, args json.RawMessage) (string, error) {
 	var a struct {
-		taskContractInput
+		briefs.TaskContractInput
 		TodoID        string    `json:"todo_id"`
 		Title         *string   `json:"title"`
 		Change        string    `json:"change"`
@@ -438,7 +452,7 @@ func (s *Service) toolTaskScope(ctx context.Context, machine, self string, args 
 	if err := json.Unmarshal(args, &a); err != nil {
 		return "", fmt.Errorf("arguments: %v", err)
 	}
-	contract, err := a.validatedContract()
+	contract, err := a.ValidatedContract()
 	if err != nil {
 		return "", err
 	}
@@ -477,7 +491,7 @@ func (s *Service) toolTaskScope(ctx context.Context, machine, self string, args 
 		nextDoneWhen = cleanDoneWhen(*a.DoneWhen)
 	}
 	var currentCriteria []string
-	if curBrief, ok := s.briefOfTodo(t.ID); ok {
+	if curBrief, ok := s.tbriefs.OfTodo(s, t.ID); ok {
 		currentCriteria = curBrief.Criteria
 	} else if t.Supervision != nil {
 		currentCriteria = t.Supervision.DoneWhen
@@ -499,7 +513,7 @@ func (s *Service) toolTaskScope(ctx context.Context, machine, self string, args 
 	var executionSummary string
 	c := scopeChange{
 		executionSummary:      &executionSummary,
-		taskContract:          contract,
+		TaskContract:          contract,
 		By:                    self,
 		Change:                a.Change,
 		Why:                   a.Why,
@@ -544,8 +558,8 @@ func (s *Service) toolTaskScope(ctx context.Context, machine, self string, args 
 	var b strings.Builder
 	fmt.Fprintf(&b, "Logged on task %s's brief (the owner sees it in the next digest). Scope revision: %s. "+
 		"Original brief goal: %q. Original criteria: %s. Effective criteria: %s. Dropped criteria: ",
-		t.ID, brief.scopeRevision().Format(time.RFC3339Nano), brief.Goal, criteriaWords(brief.DoneWhen, nil), criteriaWords(brief.Criteria, nil))
-	dropped := (&taskBrief{rec: brief.briefRecord, st: briefState{Log: brief.Log}}).dropped()
+		t.ID, brief.ScopeRevision().Format(time.RFC3339Nano), brief.Goal, criteriaWords(brief.DoneWhen, nil), criteriaWords(brief.Criteria, nil))
+	dropped := brief.Dropped()
 	for i, criterion := range dropped {
 		if i > 0 {
 			b.WriteString("; ")
@@ -565,9 +579,9 @@ func (s *Service) toolTaskScope(ctx context.Context, machine, self string, args 
 		fmt.Fprintf(&b, " Effective work_mode is %s.", brief.WorkModeNow)
 	}
 	if s.modelLedOrchestration(ctx) {
-		scopes := brief.history.Scopes + records.ScopeChanges(brief.Log, func(e BriefEvent) string { return e.Kind })
-		if scopes > briefLogMax {
-			fmt.Fprintf(&b, " Note: this task has %d scope updates (hard limit %d); consider splitting into a new task if goals diverged.", scopes, briefLogMaxModelLed)
+		scopes := brief.ScopeCount()
+		if scopes > briefs.LogMax {
+			fmt.Fprintf(&b, " Note: this task has %d scope updates (hard limit %d); consider splitting into a new task if goals diverged.", scopes, briefs.LogMaxModelLed)
 		}
 	}
 	if contract.CompletionMode != "" {
@@ -583,50 +597,38 @@ func (s *Service) toolTaskScope(ctx context.Context, machine, self string, args 
 	return b.String(), nil
 }
 
-// briefFromView rebuilds the mutable brief helpers without changing the stored record.
-func briefFromView(v TaskBrief) *taskBrief {
-	return &taskBrief{rec: v.briefRecord, st: briefState{Log: v.Log, Result: v.Result}}
-}
-
 // recordBriefCompletion keeps the first active completion of the current task_plan round. report_to_supervisor is
 // normally earliest; recordBriefResult covers supervisor acceptance and judgeClose when no such report arrived.
 func (s *Service) recordBriefCompletion(ctx context.Context, t Todo, source string, now time.Time) {
 	if t.Supervision == nil || t.StartError != "" {
 		return
 	}
-	brief, ok := s.briefOfTodo(t.ID)
+	brief, ok := s.tbriefs.OfTodo(s, t.ID)
 	if !ok {
 		return
 	}
-	tb := briefFromView(brief)
-	if _, estimateSource, _ := tb.estimateState(); estimateSource == "" {
+	if _, estimateSource, _ := brief.EstimateState(); estimateSource == "" {
 		return // manual and pre-feature work has no automatic estimate history
 	}
 	if tip := s.briefTip(brief.ID); tip != "" && tip != t.ID {
 		return // a late report from a superseded leg is not this brief's completion
 	}
-	roundID, start, ok := tb.RoundFor(t.ID, t.ReopenedAt)
+	roundID, start, ok := brief.RoundFor(t.ID, t.ReopenedAt)
 	if !ok {
 		return
 	}
 	var prevAt *time.Time
-	if prev := tb.CompletionFor(roundID, t.ID); prev != nil {
+	if prev := brief.CompletionFor(roundID, t.ID); prev != nil {
 		prevAt = &prev.At
 	}
 	now = cmp.Or(now, time.Now().UTC())
 	var skip bool
-	if roundID, start, skip = roundbind.BriefCompletionRoundLazy(roundID, start, prevAt, source, t.Supervision.ResumedAt, func() bool { _, u := unconfirmedStart(ctx, s, t.ID, "", false, false); return u }, now); skip || tb.CompletionFor(roundID, t.ID) != nil {
+	if roundID, start, skip = roundbind.BriefCompletionRoundLazy(roundID, start, prevAt, source, t.Supervision.ResumedAt, func() bool { _, u := unconfirmedStart(ctx, s, t.ID, "", false, false); return u }, now); skip || brief.CompletionFor(roundID, t.ID) != nil {
 		return
 	}
 	actual := max(1, int((now.Sub(start)+time.Minute-1)/time.Minute)) // sub-minute work and an equal timestamp both remain a real, nonzero sample
-	ev := BriefEvent{At: now.UTC(), Kind: briefEventCompletion, Todo: t.ID, Source: source, RoundID: roundID, ActualMinutes: actual}
-	if _, changed, err := s.changeBrief(ctx, brief.ID, func(current *taskBrief) bool {
-		if current.CompletionFor(roundID, t.ID) != nil {
-			return false
-		}
-		current.st.Log = append(current.st.Log, ev)
-		return true
-	}); err != nil {
+	ev := briefs.BriefEvent{At: now.UTC(), Kind: briefs.EventCompletion, Todo: t.ID, Source: source, RoundID: roundID, ActualMinutes: actual}
+	if _, changed, err := s.tbriefs.RecordCompletion(ctx, s, brief.ID, ev, roundID, t.ID); err != nil {
 		s.logf("task %s: completion duration: %v", t.ID, err)
 	} else if changed {
 		s.clearEstimateDue(t.ID) // a queued deadline must not arrive after the active done report
@@ -636,7 +638,7 @@ func (s *Service) recordBriefCompletion(ctx context.Context, t Todo, source stri
 }
 
 // estimateDueKey names one automatic estimate revision: the brief and its dispatch / estimate-change timestamp.
-func estimateDueKey(brief TaskBrief) string {
+func estimateDueKey(brief briefs.TaskBrief) string {
 	if brief.EstimateClockAt.IsZero() {
 		return ""
 	}
@@ -646,8 +648,8 @@ func estimateDueKey(brief TaskBrief) string {
 // estimateDueCurrent says whether key still names an eligible, unanswered explicit checkpoint deadline on t.
 // Only explicit expect_minutes overrides (from task_plan or task_scope) wake supervisors on estimate_due; automatic
 // (system_default / learned) estimates stay passive metadata for calibration and the fallback overdue clock (#21126).
-func (s *Service) estimateDueCurrent(t Todo, brief TaskBrief, key string, queuedCopy bool) bool {
-	if t.Supervision == nil || t.DoneAt != nil || brief.EstimateSourceNow != briefEstimateOverride || brief.EstimateDueAt.IsZero() ||
+func (s *Service) estimateDueCurrent(t Todo, brief briefs.TaskBrief, key string, queuedCopy bool) bool {
+	if t.Supervision == nil || t.DoneAt != nil || brief.EstimateSourceNow != briefs.EstimateOverride || brief.EstimateDueAt.IsZero() ||
 		brief.EstimateDueToldAt != nil && !queuedCopy || key == "" || key != estimateDueKey(brief) {
 		return false
 	}
@@ -658,8 +660,7 @@ func (s *Service) estimateDueCurrent(t Todo, brief TaskBrief, key string, queued
 	case reviewPending, reviewNeedsUser, reviewParked, reviewTimedOut, reviewClosing:
 		return false
 	case "":
-		tb := briefFromView(brief)
-		if roundID, _, ok := tb.RoundFor(t.ID, t.ReopenedAt); ok && tb.CompletionFor(roundID, t.ID) != nil {
+		if roundID, _, ok := brief.RoundFor(t.ID, t.ReopenedAt); ok && brief.CompletionFor(roundID, t.ID) != nil {
 			return false // the done report already asked for review; the judge need not have run yet
 		}
 	}
@@ -675,7 +676,7 @@ func (s *Service) estimateDueSignal(ctx context.Context, t Todo, now time.Time) 
 	if st := t.Supervision.state(t); st == reviewUserCheck {
 		return // accepted by the supervisor and with the owner for their own check: no estimate review cue
 	}
-	brief, ok := s.briefOfTodo(t.ID)
+	brief, ok := s.tbriefs.OfTodo(s, t.ID)
 	if !ok || now.Before(brief.EstimateDueAt) {
 		return
 	}
@@ -690,24 +691,18 @@ func (s *Service) estimateDueTold(ctx context.Context, list []superviseSignal) {
 		if g.Kind != sigEstimateDue {
 			continue
 		}
-		brief, ok := s.briefOfTodo(g.Todo)
-		if !ok || brief.EstimateSourceNow != briefEstimateOverride || g.Key != estimateDueKey(brief) {
+		brief, ok := s.tbriefs.OfTodo(s, g.Todo)
+		if !ok || brief.EstimateSourceNow != briefs.EstimateOverride || g.Key != estimateDueKey(brief) {
 			continue
 		}
 		if tip := s.briefTip(brief.ID); tip != "" && tip != g.Todo {
 			continue
 		}
-		tb := briefFromView(brief)
-		if tb.estimateDueToldAt() != nil {
+		if brief.EstimateDueTold() != nil {
 			continue
 		}
-		_, changed, err := s.changeBrief(ctx, brief.ID, func(current *taskBrief) bool {
-			if current.estimateDueToldAt() != nil {
-				return false
-			}
-			current.st.Log = append(current.st.Log, BriefEvent{At: time.Now().UTC(), Kind: briefEventEstimateDue, Todo: g.Todo})
-			return true
-		})
+		ev := briefs.BriefEvent{At: time.Now().UTC(), Kind: briefs.EventEstimateDue, Todo: g.Todo}
+		changed, err := s.tbriefs.RecordEstimateDueTold(ctx, s, brief.ID, ev)
 		if err != nil {
 			s.logf("task %s: estimate due delivery: %v", g.Todo, err)
 		}
@@ -749,7 +744,7 @@ func (s *Service) briefClock(ctx context.Context, t Todo, now time.Time) {
 	if st := v.state(t); st == reviewNeedsUser || st == reviewPending || st == reviewParked || st == reviewTimedOut || st == reviewClosing || st == reviewUserCheck {
 		return
 	}
-	brief, ok := s.briefOfTodo(t.ID)
+	brief, ok := s.tbriefs.OfTodo(s, t.ID)
 	if !ok || brief.Overdue != nil || now.Before(brief.DueAt) {
 		return
 	}
@@ -757,13 +752,8 @@ func (s *Service) briefClock(ctx context.Context, t Todo, now time.Time) {
 		return // superseded: the to-do that took over carries the clock
 	}
 	clock := brief.ClockAt
-	_, marked, err := s.changeBrief(ctx, brief.ID, func(tb *taskBrief) bool {
-		if tb.overdueAt() != nil {
-			return false
-		}
-		tb.st.Log = append(tb.st.Log, BriefEvent{At: now.UTC(), Kind: briefEventOverdue, Todo: t.ID})
-		return true
-	})
+	marked, err := s.tbriefs.MarkOverdue(ctx, s, brief.ID,
+		briefs.BriefEvent{At: now.UTC(), Kind: briefs.EventOverdue, Todo: t.ID})
 	if err != nil || !marked {
 		if err != nil {
 			s.logf("task %s: overdue: %v", t.ID, err)
@@ -773,4 +763,441 @@ func (s *Service) briefClock(ctx context.Context, t Todo, now time.Time) {
 	s.todosChanged(ctx)
 	s.signal(superviseSignal{Todo: t.ID, Kind: sigOverdue, Key: brief.ID + "@" + clock.UTC().Format(time.RFC3339),
 		Minutes: int(now.Sub(clock).Minutes()), At: now})
+}
+
+// Task briefs (#3822, docs/assistant/unified-entry.md "Briefs"). The book, its locks, rules, writes, recovery and
+// storage decoding live in assistant/task/briefs. This file keeps the root's request parsing, the Service-facing names
+// as one-line delegations, and the cross-domain continuation/scope orchestration that still needs the to-do and
+// supervision books.
+
+// BriefStore is the brief package's database port, implemented by Service through todoDB.
+func (s *Service) BriefStore() records.BriefStore {
+	st, _ := s.todoDB().(records.BriefStore)
+	return st
+}
+
+func (s *Service) BriefLogf(format string, args ...any) { s.logf(format, args...) }
+
+func (s *Service) BriefChanged() { s.trevision.changed() }
+
+// ---- reading ----
+
+// briefTip is the to-do that carries brief id's work now: the one that joined it last (a take-over supersedes the
+// to-dos before it, whether or not they were closed); "" when none is left.
+func (s *Service) briefTip(id string) string {
+	tip := ""
+	for _, todo := range s.tbriefs.Todos(id) {
+		if _, ok := s.todoNow(todo); ok {
+			tip = todo
+		}
+	}
+	return tip
+}
+
+// LineageStep is one to-do of a brief's lineage: who worked on it, from when to when, and why it stopped ("" while it
+// goes on). Continues is the to-do it took the work over from.
+type LineageStep struct {
+	TodoID    string     `json:"todo_id"`
+	Title     string     `json:"title,omitempty"`
+	Agent     string     `json:"agent,omitempty"`
+	Machine   string     `json:"machine,omitempty"`
+	Session   string     `json:"session_id,omitempty"`
+	Started   time.Time  `json:"started"`
+	Ended     *time.Time `json:"ended,omitempty"`
+	Why       string     `json:"why,omitempty"`
+	Continues string     `json:"continues,omitempty"`
+	// SupersededBy: the to-do that took its work over (Why is then the reason that one gave); it may still be open,
+	// when the other was split off it.
+	SupersededBy string `json:"superseded_by,omitempty"`
+	Current      bool   `json:"current,omitempty"` // the to-do this lineage was asked for
+}
+
+// taskLineage is the chain of to-dos that carried to-do id's work (its brief's to-dos, oldest first).
+func (s *Service) taskLineage(id string) []LineageStep {
+	links := s.tbriefs.MembersOfTodo(id)
+	return s.lineageOf(id, links, nil)
+}
+
+// briefLinks are the brief links read once for a whole list (GET /api/v1/todos).
+type briefLinks struct {
+	briefs.Index
+	cold  map[string]Todo
+	batch map[string]*briefs.Entry
+}
+
+func (s *Service) briefLinksWith(cold map[string]Todo) briefLinks {
+	coldLinks := make([]briefs.ColdLink, 0, len(cold))
+	for id, t := range cold {
+		if h := t.historical; h != nil {
+			coldLinks = append(coldLinks, briefs.NewColdLink(id, h.brief, briefs.LinkFromRow(h.link), h.head))
+		}
+	}
+	return briefLinks{Index: s.tbriefs.BuildIndex(coldLinks), cold: cold}
+}
+
+// lineageOf is taskLineage(id) with links the to-dos on id's brief (nil or empty: it has none). It only reads links.
+func (s *Service) lineageOf(id string, links map[string]briefs.TaskBriefLink, cold map[string]Todo) []LineageStep {
+	return records.Lineage(id, links, briefs.SortTodos, func(l briefs.TaskBriefLink) (string, string) { return l.Continues, l.Reason },
+		func(id string) (LineageStep, bool) { return s.lineageStep(id, cold) }, func(step *LineageStep, prev string, current bool, by, why string) {
+			step.Continues, step.Current, step.SupersededBy = prev, current, by
+			if why != "" {
+				step.Why = why
+			}
+		})
+}
+
+// lineageStep is to-do id's own part of its step in a lineage: read where it is kept, without copying the whole to-do.
+func (s *Service) lineageStep(id string, cold map[string]Todo) (LineageStep, bool) {
+	s.todos.mu.RLock()
+	defer s.todos.mu.RUnlock()
+	t := s.todos.todos[id]
+	if t == nil {
+		row, ok := cold[id]
+		if !ok {
+			return LineageStep{}, false
+		}
+		t = &row
+	}
+	step := LineageStep{TodoID: id, Title: t.Title, Started: t.CreatedAt}
+	latest := records.LatestWorker(t.Agents, func(a TodoAgent) (string, time.Time) { return a.Source, a.LinkedAt })
+	if latest != nil {
+		step.Agent, step.Machine, step.Session = latest.Agent, latest.MachineID, latest.SessionID
+	}
+	if t.DoneAt != nil {
+		at := *t.DoneAt
+		step.Ended = &at
+		step.Why = firstNonEmpty(t.StartError, t.CancelledReason, t.DoneReason)
+	}
+	return step, true
+}
+
+// withBrief is to-do t as the apps get it with its brief and lineage (GET /api/v1/todos/{id}).
+func (s *Service) withBrief(t Todo) Todo {
+	if v, ok := s.tbriefs.OfTodo(s, t.ID); ok {
+		t.Brief = &v
+		t = withoutRequestEcho(t, v)
+		t.Lineage = s.taskLineage(t.ID)
+	}
+	return t
+}
+
+// withBriefFrom is withBrief for one to-do of a list, its lineage read from links (briefLinksWith).
+func (s *Service) withBriefFrom(t Todo, links briefLinks) Todo {
+	v, ok := s.tbriefs.From(s, t.ID, links.batch)
+	if h := t.historical; !ok && h != nil && h.brief != nil {
+		v, ok = h.brief.View(), true
+	}
+	if ok {
+		t.Brief = &v
+		t = withoutRequestEcho(t, v)
+	}
+	if ok || links.Of()[t.ID] != "" {
+		t.Lineage = s.lineageOf(t.ID, links.On()[links.Of()[t.ID]], links.cold)
+	}
+	return t
+}
+
+// ---- making and linking ----
+
+// continuationRollback identifies the exact event an aborted adoption owns and the review fields it may have reset.
+type continuationRollback struct {
+	brief           string
+	eventID         string
+	criteriaChanged bool
+	before, after   map[string]*Supervision
+	beforeEpoch     map[string]uint64
+	afterEpoch      map[string]uint64
+}
+
+// continueBriefFor puts a newly adopted agent's card on its previous card's brief. Older tasks without one get a
+// reconstructed brief first, so the source and take-over remain traceable in both directions (#5732). The rollback
+// owns only its marked event and a terminal review state that event reset; concurrent events and reviews stay intact.
+func (s *Service) continueBriefFor(ctx context.Context, self, supervisor string, previous, todo Todo, reason string, doneWhen []string, expect int) (Supervision, *continuationRollback, error) {
+	brief, err := s.ensureTaskBrief(ctx, previous)
+	if err != nil {
+		return Supervision{}, nil, err
+	}
+	if brief.ID == "" {
+		return Supervision{}, nil, fmt.Errorf("previous task %s has no brief", previous.ID)
+	}
+	snapshots := func() (map[string]*Supervision, map[string]uint64) {
+		b := &s.supervise
+		b.writeMu.Lock()
+		defer b.writeMu.Unlock()
+		out := map[string]*Supervision{}
+		epochs := map[string]uint64{}
+		for _, id := range s.tbriefs.Todos(brief.ID) {
+			if t, ok := s.todoNow(id); ok && t.DoneAt == nil && t.Supervision != nil {
+				out[id] = t.Supervision.clone()
+				epochs[id] = b.roundEpochs[id]
+			}
+		}
+		return out, epochs
+	}
+	before, beforeEpoch := snapshots()
+	rollback := &continuationRollback{brief: brief.ID, eventID: randomHex(8), before: before, beforeEpoch: beforeEpoch}
+	if err := s.tbriefs.Link(ctx, s, brief.ID, todo.ID, previous.ID, reason); err != nil {
+		rollback.after, rollback.afterEpoch = rollback.before, rollback.beforeEpoch
+		return Supervision{}, rollback, err
+	}
+	// Rescope also creates the new ledger when no criteria changed, inheriting the linked brief. Its error is fatal:
+	// swallowing it would let a rejected risky takeover proceed with unapproved work (#5732).
+	v, err := s.rescopeWithEvent(ctx, todo, self, supervisor, "agent_takeover", doneWhen, expect, rollback.eventID)
+	rollback.after, rollback.afterEpoch = snapshots()
+	if current, _, ok := s.tbriefs.Snapshot(s, brief.ID); ok {
+		if found, changed := current.ContinuationEvent(rollback.eventID); found {
+			rollback.criteriaChanged = changed
+		}
+	}
+	return v, rollback, err
+}
+
+// continuationUnowned masks the fields applyScope itself can change. Comparing the rest across before, after and now
+// tells rollback whether a concurrent review, report or other ledger write must be preserved.
+func continuationUnowned(v *Supervision) *Supervision {
+	if v == nil {
+		return nil
+	}
+	out := v.clone()
+	out.DoneWhen, out.Criteria, out.ExpectMinutes = nil, nil, 0
+	out.State, out.PendingSince, out.UpdatedAt = "", nil, time.Time{}
+	return out
+}
+
+// restoredLedger aligns criteria with the latest restored brief, never with an old snapshot. Review state and criterion
+// evidence are restored only when the complete before/after/current evidence attributes those exact changes to this
+// continuation and no different scope survives.
+func (r *continuationRollback) restoredLedger(id string, current *Supervision, brief briefs.TaskBrief, epoch uint64) *Supervision {
+	desired := current.clone()
+	desired.DoneWhen, desired.ExpectMinutes = slices.Clone(brief.Criteria), brief.ExpectNow
+	before, after := r.before[id], r.after[id]
+	if before == nil || after == nil || r.beforeEpoch[id] != r.afterEpoch[id] || r.afterEpoch[id] != epoch ||
+		!slices.Equal(before.DoneWhen, brief.Criteria) ||
+		!reflect.DeepEqual(continuationUnowned(before), continuationUnowned(after)) ||
+		!reflect.DeepEqual(continuationUnowned(after), continuationUnowned(current)) {
+		return desired
+	}
+	expectedState := before.State
+	if r.criteriaChanged && (before.State == reviewAccepted || before.State == reviewCancelled) {
+		expectedState = ""
+		if before.Round > 0 {
+			expectedState = reviewRework
+		}
+	}
+	if current.State == after.State && after.State == expectedState {
+		desired.State = before.State
+	}
+	expectedCriteria := db.AlignTodoCriteria(after.DoneWhen, before.Criteria)
+	if reflect.DeepEqual(current.Criteria, after.Criteria) && reflect.DeepEqual(after.Criteria, expectedCriteria) {
+		desired.Criteria = before.clone().Criteria
+	}
+	return desired
+}
+
+// ensureTaskBrief is to-do t's brief, reconstructed now when it has none (a task from before briefs).
+func (s *Service) ensureTaskBrief(ctx context.Context, t Todo) (briefs.TaskBrief, error) {
+	if v, ok := s.tbriefs.CommittedOfTodo(s, t.ID); ok {
+		return v, nil
+	}
+	if s.tbriefs.IsLinked(t.ID) {
+		return briefs.TaskBrief{}, fmt.Errorf("cannot read linked brief for %q", t.ID)
+	}
+	// A closed predecessor can be a header from the agent index.
+	s.todos.mu.RLock()
+	cold := s.todos.history.Cold(t.ID)
+	s.todos.mu.RUnlock()
+	if cold {
+		full, ok, err := s.todo(ctx, t.ID)
+		if err != nil {
+			return briefs.TaskBrief{}, err
+		}
+		if !ok {
+			return briefs.TaskBrief{}, db.ErrTodoNotFound
+		}
+		t = full
+	}
+	rec := briefs.BriefRecord{CreatedAt: t.CreatedAt, StartedBy: briefs.ByUnknown, Conversation: t.Origin, Goal: t.Title,
+		Reconstructed: true, Handover: clipMiddle(strings.TrimSpace(t.Notes), briefs.HandoverMax/2)}
+	if t.Supervision != nil {
+		rec.DoneWhen, rec.ExpectMinutes = t.Supervision.DoneWhen, t.Supervision.ExpectMinutes
+	}
+	if _, err := s.tbriefs.Create(ctx, s, rec, t.ID); err != nil {
+		return briefs.TaskBrief{}, err
+	}
+	v, _ := s.tbriefs.CommittedOfTodo(s, t.ID) // the one it is on now: another call may have linked it first
+	return v, nil
+}
+
+// backfillBriefs reconstructs the brief of every open task that has an agent and no brief (ensureTaskBrief), a few at
+// a time.
+func (s *Service) backfillBriefs(ctx context.Context, tasks []Todo) {
+	n := 0
+	for _, t := range tasks {
+		if t.DoneAt != nil || len(t.Agents) == 0 || n >= 20 {
+			continue
+		}
+		if _, ok := s.tbriefs.OfTodo(s, t.ID); ok {
+			continue
+		}
+		if _, err := s.ensureTaskBrief(ctx, t); err != nil {
+			s.logf("task %s: reconstruct its brief: %v", t.ID, err)
+		}
+		n++
+	}
+}
+
+// briefExternalSupervision marks an outside supervisor's message prefix. TEMPORARY stopgap.
+const briefExternalSupervision = "<外部督办>" // i18n-ignore: the literal prefix of that message
+
+// ownerAsked: the owner themselves started this work.
+func ownerAsked(b briefs.TaskBrief) bool {
+	return b.StartedBy == briefs.ByOwner && b.Request != nil &&
+		!strings.HasPrefix(strings.TrimSpace(b.Request.Text), briefExternalSupervision)
+}
+
+// ---- who asked ----
+
+// briefOrigin is who started the work conversation is handing out now, read off that conversation on machine.
+// A tagged automatic continuation follows the input that originally started the work, which can be a wake.
+// One the owner wrote is the request, verbatim. One Persona or another conversation put there (a supervision message,
+// a notice, a follow-up, a routine's run, a relayed message) means the owner did not ask for this just now: the work is
+// marked as started by the assistant, a leader or a routine, with what it followed, and no older message of the
+// owner's is attributed. A conversation that cannot be read says unknown.
+func (s *Service) briefOrigin(ctx context.Context, machine, conversation string) briefs.BriefRecord {
+	rec := briefs.BriefRecord{StartedBy: briefs.ByUnknown, Conversation: conversation}
+	if machine == "" || conversation == "" {
+		return rec
+	}
+	var res proto.TurnOriginPage
+	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := s.call(cctx, machine, DeviceSessionItems, map[string]any{"session_id": conversation, "turns": briefs.OriginTurns, "lazy_images": true}, &res); err != nil {
+		s.logf("brief: read %s on %s: %v", short(conversation), machine, err)
+		return rec
+	}
+	it, source, words, ok := turnread.SelectBriefInputWithOrigin(res, stripContext)
+	if !ok {
+		return rec
+	}
+	if words != "" {
+		rec.Request, rec.StartedBy = ownerRequest(words, it.TS, conversation, it.ID), briefs.ByOwner
+		return rec
+	}
+	rec.StartedBy = briefs.ByAssistant
+	if s.supervisionRoleOf(ctx, conversation).IsLeader() {
+		rec.StartedBy = briefs.ByLeader
+	}
+	switch {
+	case it.Wake:
+		rec.Trigger = "wake"
+	case source == nil:
+		rec.Trigger, rec.TriggerTitle = "conversation", it.From
+	case source.Kind == proto.SourcePatrol:
+		rec.StartedBy, rec.Trigger, rec.TriggerTitle = briefs.ByRoutine, "routine", source.Title
+	case source.Kind == proto.SourceFollowup:
+		rec.Trigger, rec.TriggerTitle = "followup", source.Title
+	case source.Kind == proto.SourceSupervision:
+		rec.Trigger = "supervision"
+	case source.Kind == proto.SourceConversation:
+		rec.Trigger, rec.TriggerTitle = "conversation", source.Title
+		if q := s.receivedQuote(ctx, it, source); q != nil {
+			rec.Request = &q.BriefRequest
+		}
+	case source.Kind == proto.SourceMeeting:
+		rec.Trigger, rec.TriggerTitle = "meeting", source.Title
+	default:
+		rec.Trigger, rec.TriggerTitle = "notice", source.Title
+	}
+	if it.Injected != nil && rec.TriggerTitle == "" {
+		rec.TriggerTitle = it.Injected.Line
+	}
+	rec.TriggerTitle = clip(oneLine(rec.TriggerTitle), 120)
+	return rec
+}
+
+// callerOrigin is briefOrigin for the conversation whose tool call this is (withToolCaller).
+func (s *Service) callerOrigin(ctx context.Context, conversation string) briefs.BriefRecord {
+	c, ok := ctx.Value(toolCallerKey{}).(toolCaller)
+	if !ok || c.conversation != conversation {
+		return briefs.BriefRecord{StartedBy: briefs.ByHub, Conversation: conversation}
+	}
+	if aside, ok := ctx.Value(asideCallerKey{}).(asideCallerRef); ok && aside.source == conversation {
+		rec := s.briefOrigin(ctx, c.machine, aside.session)
+		rec.Conversation = conversation
+		return rec
+	}
+	return s.briefOrigin(ctx, c.machine, conversation)
+}
+
+// briefFor makes the brief of a task handed out outside a plan, with its origin, title and acceptance criteria.
+func (s *Service) briefFor(ctx context.Context, origin briefs.BriefRecord, todo Todo, doneWhen []string, expect int) error {
+	origin.Goal, origin.DoneWhen, origin.ExpectMinutes = todo.Title, doneWhen, expect
+	_, err := s.tbriefs.Create(ctx, s, origin, todo.ID)
+	if err != nil {
+		s.logf("task %s: brief: %v", todo.ID, err)
+	}
+	return err
+}
+
+// ---- result against the brief (Service flow; the rule lives in task/briefs) ----
+
+// BriefCriterion is the root-facing spelling of the owner's criterion row.
+type BriefCriterion = briefs.BriefCriterion
+
+// briefCriteriaFrom reads the supervision ledger facts from the to-do and asks the owner for the brief's criteria.
+func briefCriteriaFrom(t Todo, brief briefs.TaskBrief) []briefs.BriefCriterion {
+	var ledger []db.TodoCriterion
+	if v := t.Supervision; v != nil {
+		ledger = db.AlignTodoCriteria(v.DoneWhen, v.Criteria)
+	}
+	return briefs.CriteriaFrom(brief, ledger)
+}
+
+// briefCriteriaNow is each criterion of to-do t's brief as it stands while the work goes on, read from the
+// supervision ledger; nil when there is no brief or it names no criterion.
+func (s *Service) briefCriteriaNow(t Todo) []briefs.BriefCriterion {
+	brief, ok := s.tbriefs.OfTodo(s, t.ID)
+	if !ok {
+		return nil
+	}
+	return briefCriteriaFrom(t, brief)
+}
+
+// recordBriefResult keeps how to-do t's work ended against its brief and answers it; nil when there is no brief or a
+// later to-do carries the work on.
+func (s *Service) recordBriefResult(ctx context.Context, t Todo, checks []ReviewCheck, alsoDone []string, by, verdict string) *briefs.BriefResult {
+	brief, err := s.ensureTaskBrief(ctx, t)
+	if err != nil || brief.ID == "" {
+		if err != nil {
+			s.logf("task %s: brief result: %v", t.ID, err)
+		}
+		return nil
+	}
+	if tip := s.briefTip(brief.ID); tip != "" && tip != t.ID {
+		return nil
+	}
+	r := briefs.ResultOf(brief, checks, alsoDone, t.ID, by, verdict, time.Now())
+	if _, _, err := s.tbriefs.SetResult(ctx, s, brief.ID, r); err != nil {
+		s.logf("task %s: brief result: %v", t.ID, err)
+		return nil
+	}
+	if verdict == reviewAccepted {
+		source := briefCompletionReview
+		if by == reviewerJudge {
+			source = briefCompletionJudge
+		}
+		s.recordBriefCompletion(ctx, t, source, time.Now().UTC())
+	}
+	s.clearOverdue(t.ID)
+	return &r
+}
+
+// resultOfTodo is how to-do id's work ended against its brief; nil while it has not, and for a to-do a later one took
+// the work over from.
+func (s *Service) resultOfTodo(id string) *briefs.BriefResult {
+	brief, ok := s.tbriefs.OfTodo(s, id)
+	if !ok || brief.Result == nil || brief.Result.Todo != id || len(brief.Result.Criteria) == 0 {
+		return nil
+	}
+	return brief.Result
 }

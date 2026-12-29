@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/permconfirm"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -245,17 +246,17 @@ func (s *Service) continuationExecution(ctx context.Context, todo Todo, pred tod
 	if !pred.executionNeedsApproval() || pred.agent.LinkedAt.IsZero() {
 		return db.TodoDecisionRow{}, false
 	}
-	brief, ok := s.briefOfTodo(todo.ID)
+	brief, ok := s.tbriefs.OfTodo(s, todo.ID)
 	if !ok || brief.WorkModeNow != assistantwire.WorkModeExecute {
 		return db.TodoDecisionRow{}, false
 	}
 	for i := len(brief.Log) - 1; i >= 0; i-- {
 		event := brief.Log[i]
-		if event.Kind != briefEventScope {
+		if event.Kind != briefs.EventScope {
 			continue
 		}
 		if event.Todo == todo.ID && event.WorkMode == assistantwire.WorkModeExecute &&
-			event.At.After(pred.agent.LinkedAt) && event.ScopeRevision.Equal(brief.scopeRevision()) {
+			event.At.After(pred.agent.LinkedAt) && event.ScopeRevision.Equal(brief.ScopeRevision()) {
 			return s.continuationDecision(ctx, todo, pred, event.DecisionID, event.At)
 		}
 		break

@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -76,12 +77,12 @@ func TestDispatchReuseOverlapDistinctReasonSurvivesStart(t *testing.T) {
 	s, f, _ := briefService(t, "Independently verify on a clean checkout")
 	todo := seedOverlapTodo(t, s, f, "Fix the landscape crash on login", "", "login", "/code/app", similarityReply)
 	reason, intent := "Independent validation on a clean checkout", "Reproduce the landscape login crash on another device"
-	got, refused := tool(t, s, "task_plan", briefTask(map[string]any{"title": intent, "prompt": intent, "owner_step": "outward", "distinct_from": []TaskDistinctFrom{{TodoID: todo.ID, Reason: reason}}}))
+	got, refused := tool(t, s, "task_plan", briefTask(map[string]any{"title": intent, "prompt": intent, "owner_step": "outward", "distinct_from": []briefs.TaskDistinctFrom{{TodoID: todo.ID, Reason: reason}}}))
 	if id := planIDRe.FindString(got); refused || id == "" {
 		t.Fatalf("separate work did not get a plan: %v %s", refused, got)
 	} else if p, err := s.startPlan(t.Context(), id, nil, false); err != nil {
 		t.Fatal(err)
-	} else if b, ok := s.briefOfTodo(p.Tasks[0].TodoID); !ok || len(b.DistinctFrom) != 1 || b.DistinctFrom[0].Reason != reason {
+	} else if b, ok := s.tbriefs.OfTodo(s, p.Tasks[0].TodoID); !ok || len(b.DistinctFrom) != 1 || b.DistinctFrom[0].Reason != reason {
 		t.Fatalf("separation reason missing from new brief: %+v", b.DistinctFrom)
 	}
 }
@@ -104,7 +105,7 @@ func TestDispatchChecklistReferenceIsNotScopeEvidence(t *testing.T) {
 	s, f, _ := briefService(t, "Repair fallback card delivery")
 	old := seedOverlapTodo(t, s, f, "Deploy the approved release batch", "Deployment checklist: include #19596 before switching the service", "deploy", "/code/deploy", `{"candidate":1,"proposed_evidence":"#19596","existing_evidence":"#19596"}`)
 	f.setSessions("box", proto.Session{SessionID: "previous", MachineID: "box", Agent: "claude", Status: proto.StatusWorking, State: proto.StateWorking})
-	for _, distinct := range [][]TaskDistinctFrom{nil, {{TodoID: old.ID, Reason: "Different functional scope: card delivery repair versus deploying a release checklist"}}} {
+	for _, distinct := range [][]briefs.TaskDistinctFrom{nil, {{TodoID: old.ID, Reason: "Different functional scope: card delivery repair versus deploying a release checklist"}}} {
 		if err := s.checkDispatchReuse(t.Context(), "conv1", PlanTask{Title: "Repair fallback card delivery", Prompt: "Investigate missing fallback cards, related to #19596", DistinctFrom: distinct}, nil); err != nil {
 			t.Fatalf("distinct=%v: checklist falsely blocked repair: %v", len(distinct) > 0, err)
 		}

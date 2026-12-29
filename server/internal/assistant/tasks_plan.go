@@ -29,6 +29,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/sharedelegation"
 	"github.com/nwverse/persona/server/internal/assistant/stallpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/gates"
 	"github.com/nwverse/persona/server/internal/assistant/task/permconfirm"
 	"github.com/nwverse/persona/server/internal/assistant/task/planproposal"
@@ -56,7 +57,7 @@ func (s *Service) queuedPlanReceipt(t PlanTask) string {
 type planTaskIn struct {
 	ReadScopes json.RawMessage `json:"read_scopes"`
 	PlanTask
-	taskContractInput
+	briefs.TaskContractInput
 	TodoID        string   `json:"todo_id"`
 	WritePrefixes []string `json:"write_prefixes,omitempty"`
 	ForceParallel bool     `json:"force_parallel,omitempty"`
@@ -114,7 +115,7 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 	}
 	var a struct{ Tasks []PlanTask }
 	var previewParents bool
-	var contracts []taskContract
+	var contracts []briefs.TaskContract
 	lead := "" // optional initial leader assignment; omission keeps the planning lead or main
 	if scope != nil {
 		tasks, err := scope.workerTasks(args)
@@ -138,7 +139,7 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 			return "", err
 		}
 		for i, t := range in.Tasks {
-			contract, err := t.validatedContract()
+			contract, err := t.ValidatedContract()
 			if err != nil {
 				return "", fmt.Errorf("task %d: %w", i+1, err)
 			}
@@ -189,7 +190,7 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 	if err != nil {
 		return "", err
 	}
-	var origin *briefRecord
+	var origin *briefs.BriefRecord
 	for i := range a.Tasks {
 		task := &a.Tasks[i]
 		if task.Continues == "" && task.ReuseTodo == "" {
@@ -359,7 +360,7 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 		t.EstimateSource, t.EstimateEvidence = "", nil
 		t.EstimateCalibration = true // hub-owned provenance of this tool's dispatch
 		if t.Continues == "" || t.ExpectMinutes > 0 {
-			t.ExpectMinutes, t.EstimateSource = automaticEstimate(t.ExpectMinutes, "")
+			t.ExpectMinutes, t.EstimateSource = briefs.AutomaticEstimate(t.ExpectMinutes, "")
 		}
 		if advisory, err := briefRequiredForPolicy(t, modelLed); err != nil && !(s.briefsOptional && t.Continues == "") {
 			return "", fmt.Errorf("task %d (%s): %w", i+1, t.Title, err)
@@ -661,7 +662,7 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 				a.Tasks[i].OwnerRequestedVerified = a.Tasks[i].UserRequested
 			}
 		default:
-			var currentReq *BriefRequest
+			var currentReq *briefs.BriefRequest
 			var loadedCurrent bool
 			for i := range a.Tasks {
 				t := &a.Tasks[i]
@@ -1225,8 +1226,8 @@ func (s *Service) executionOffer(ctx context.Context, todo Todo) *assistantwire.
 	}
 	preview := s.previewTaskPermission(ctx, PlanTask{Machine: pred.agent.MachineID, Cwd: pred.cwd(), Supervisor: supervisorOf(todo), TodoID: todo.ID}, "", false, false)
 	var scope string
-	if brief, exists := s.briefOfTodo(todo.ID); exists {
-		scope = brief.scopeRevision().UTC().String()
+	if brief, exists := s.tbriefs.OfTodo(s, todo.ID); exists {
+		scope = brief.ScopeRevision().UTC().String()
 	}
 	return permconfirm.BuildExecutionOffer(preview, pred.agent.SessionID, pred.agent.LinkedAt, scope)
 }

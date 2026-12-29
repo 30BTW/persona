@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/keptwatch"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/chatsearch/searchtext"
@@ -725,7 +726,7 @@ func TestMainBackgroundHoldsTurnKeepsBackgroundWorkOutOfTheMainRound(t *testing.
 	atOnce := []relayMsg{
 		{From: "supervise", Tool: superviseTool, Urgent: true, Text: "needs you"},
 		{From: "s2", Tool: spawnNoticeTool, State: "failed", Text: "spawned failed"},
-		{From: "conv2", Tool: "conversation_send", Quote: &relayRequest{BriefRequest: BriefRequest{Text: "the owner said"}}, Text: "handed over"},
+		{From: "conv2", Tool: "conversation_send", Quote: &relayRequest{BriefRequest: briefs.BriefRequest{Text: "the owner said"}}, Text: "handed over"},
 		{From: "conv2", Tool: "conversation_send", Handover: "h1", Text: "handed over"},
 		{From: "s1", Tool: "notify_user", Text: "the owner asked to be told"},
 		{From: "conv2", Tool: "conversation_send", Priority: "urgent", Text: "urgent notice"},

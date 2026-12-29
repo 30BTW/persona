@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -188,7 +189,7 @@ func TestDeliveryReplyDoesNotAdvanceExplicitCompletionMode(t *testing.T) {
 	ctx := t.Context()
 	if _, err := s.applyScope(ctx, task, scopeChange{
 		Change:       "Complete after verification",
-		taskContract: taskContract{CompletionMode: assistantwire.CompletionModeVerified},
+		TaskContract: briefs.TaskContract{CompletionMode: assistantwire.CompletionModeVerified},
 	}); err != nil {
 		t.Fatal(err)
 	}

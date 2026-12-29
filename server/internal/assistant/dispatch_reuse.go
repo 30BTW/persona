@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/dispatchmatch"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -38,17 +39,17 @@ func (e dispatchOverlap) certaintyOrDefault() assistantwire.PlanOverlapCertainty
 // checkDispatchReuse requires a choice for an exact match or a high-confidence overlap before planning. Planning
 // keeps the #18725 contract: a distinct_from declaration can separate a writable follow-up from a read-only look
 // while the plan is drawn; the read-only scope gate is enforced again at start/dispatch.
-func (s *Service) checkDispatchReuse(ctx context.Context, self string, task PlanTask, request *BriefRequest) error {
+func (s *Service) checkDispatchReuse(ctx context.Context, self string, task PlanTask, request *briefs.BriefRequest) error {
 	return s.checkDispatchReuseAt(ctx, self, "", 0, task, request, false, false)
 }
 
 // checkDispatchReuseForStart is the execution-time gate: a bare distinct_from reason cannot waive the read-only
 // scope gate once an Agent is actually started or a plan Start is resolved (#29999).
-func (s *Service) checkDispatchReuseForStart(ctx context.Context, self string, task PlanTask, request *BriefRequest) error {
+func (s *Service) checkDispatchReuseForStart(ctx context.Context, self string, task PlanTask, request *briefs.BriefRequest) error {
 	return s.checkDispatchReuseAt(ctx, self, "", 0, task, request, true, false)
 }
 
-func (s *Service) checkDispatchReuseAt(ctx context.Context, self, excludePlanID string, taskIndex int, task PlanTask, request *BriefRequest, strictReadonly, background bool) error {
+func (s *Service) checkDispatchReuseAt(ctx context.Context, self, excludePlanID string, taskIndex int, task PlanTask, request *briefs.BriefRequest, strictReadonly, background bool) error {
 	if task.Skipped || task.ReuseTodo != "" || strings.TrimSpace(task.Continues) != "" || self == "" {
 		return nil
 	}
@@ -127,7 +128,7 @@ func (s *Service) checkDispatchReuseAt(ctx context.Context, self, excludePlanID 
 		})
 		sameRequest := false
 		if todo.DoneAt == nil && request != nil && request.MessageID != "" && request.Conversation != "" {
-			if brief, ok := s.briefOfTodo(todo.ID); ok && brief.Request != nil {
+			if brief, ok := s.tbriefs.OfTodo(s, todo.ID); ok && brief.Request != nil {
 				sameRequest = brief.Request.Conversation == request.Conversation && brief.Request.MessageID == request.MessageID
 			}
 		}
@@ -151,14 +152,14 @@ func distinctReasonMap(task PlanTask) map[string]string {
 }
 
 func (s *Service) isInternalClosedReadonlyTodo(ctx context.Context, todo Todo) bool {
-	brief, ok := s.briefOfTodo(todo.ID)
+	brief, ok := s.tbriefs.OfTodo(s, todo.ID)
 	st, canRead := s.store().(taskapp.DeliveryDecisionLister)
 	if !ok || !canRead || todo.Origin == "" || !todo.closedForGood() || todo.Cancelled() || s.todoHasActiveAgent(ctx, todo) {
 		return false
 	}
 	rows, err := st.ListTodoDecisions(ctx, todo.ID, false)
 	return err == nil && taskapp.InternalClosedReadonlyEligible(brief.StartedBy, brief.Trigger, brief.Reconstructed, todo.OwnerRequested || brief.Request != nil,
-		slices.ContainsFunc(brief.Log, func(e BriefEvent) bool { return e.Approval != nil || e.DecisionID != "" }), rows)
+		slices.ContainsFunc(brief.Log, func(e briefs.BriefEvent) bool { return e.Approval != nil || e.DecisionID != "" }), rows)
 }
 
 func (s *Service) checkMatchedDispatchReuseAt(ctx context.Context, caller string, taskIndex int, task PlanTask, todo Todo, similar bool, certainty assistantwire.PlanOverlapCertainty, hardIdentity, strictReadonly, fromPlan bool) error {

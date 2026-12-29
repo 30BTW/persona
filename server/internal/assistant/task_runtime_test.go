@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -73,7 +74,7 @@ func TestStageTaskRuntimeLandedDoesNotWaitForDeploy(t *testing.T) {
 	ctx := t.Context()
 	if _, err := s.applyScope(ctx, task, scopeChange{
 		Change:       "Accept once merged",
-		taskContract: taskContract{WorkMode: assistantwire.WorkModeCoordinate, CompletionMode: assistantwire.CompletionModeLanded},
+		TaskContract: briefs.TaskContract{WorkMode: assistantwire.WorkModeCoordinate, CompletionMode: assistantwire.CompletionModeLanded},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +138,7 @@ func TestRuntimeDeliveryEventOrder(t *testing.T) {
 
 func TestReportTypedWorkModeUsesReportKind(t *testing.T) {
 	s, _, task := newSupervisedService(t)
-	brief, ok := s.committedBriefOfTodo(task.ID)
+	brief, ok := s.tbriefs.CommittedOfTodo(s, task.ID)
 	if !ok || !brief.WorkModeNow.Valid() {
 		t.Fatal("the fixture has no typed work mode")
 	}

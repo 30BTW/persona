@@ -31,7 +31,7 @@ func (s *Service) restage(ctx context.Context, id string, mark func(*todoStage))
 	b := &s.reports
 	b.stageWriting.Lock()
 	defer b.stageWriting.Unlock()
-	brief, hasBrief := s.committedBriefOfTodo(id)
+	brief, hasBrief := s.tbriefs.CommittedOfTodo(s, id)
 	var boundRepository bool
 	var repoErr error
 	if brief.WorkModeNow == assistantwire.WorkModeExecute {

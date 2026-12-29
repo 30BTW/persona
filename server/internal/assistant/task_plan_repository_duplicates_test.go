@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/records"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -120,7 +121,7 @@ func TestTaskPlanParentPreviewAndExplicitSelection(t *testing.T) {
 	if explicit := preview(fields); string(explicit.PartOf) != root.ID || explicit.ConfirmParent || len(explicit.ParentCandidates) != 0 {
 		t.Fatalf("preview should preserve an explicit choice: %+v", explicit)
 	}
-	fields["distinct_from"] = []TaskDistinctFrom{
+	fields["distinct_from"] = []briefs.TaskDistinctFrom{
 		{TodoID: matched.ID, Reason: "Independent test coverage review"},
 		{TodoID: foreign.ID, Reason: "Independent test coverage review"},
 	}
@@ -158,60 +159,6 @@ func TestTaskPlanParentPreviewAndExplicitSelection(t *testing.T) {
 	}
 }
 
-type parentBriefStore struct {
-	records.BriefStore
-	headers map[string]db.TaskBriefHeader
-	queries [][]string
-}
-
-func (b *parentBriefStore) TaskBriefWindow(context.Context, time.Time) ([]db.TaskBriefRow, map[string]db.TaskBriefHeader, []db.TaskBriefTodoRow, error) {
-	return nil, b.headers, nil, nil
-}
-
-func (b *parentBriefStore) TaskBriefsByID(_ context.Context, ids []string) ([]db.TaskBriefRow, error) {
-	b.queries = append(b.queries, ids)
-	var rows []db.TaskBriefRow
-	for _, id := range ids {
-		rows = append(rows, db.TaskBriefRow{ID: id})
-	}
-	return rows, nil
-}
-
-func TestFindPlanParentsBatchesColdBriefs(t *testing.T) {
-	s, _, _ := briefService(t, "Check parser coverage")
-	mustDo(t, s.ensureTodosLoaded(t.Context()))
-	store := &parentBriefStore{headers: map[string]db.TaskBriefHeader{}}
-	closed := time.Now().Add(-30 * 24 * time.Hour)
-	s.todos.mu.Lock()
-	s.tbriefs.mu.Lock()
-	s.tbriefs.init()
-	for i := range 300 {
-		id := fmt.Sprintf("m%d", i)
-		s.todos.todos[id] = &Todo{ID: id, Title: "Archived work", Origin: "conv1", DoneAt: &closed}
-		s.tbriefs.links[id] = taskBriefLink{Brief: id}
-		store.headers[id] = db.TaskBriefHeader{Conversations: []string{"conv1"}}
-	}
-	store.headers["m0"] = db.TaskBriefHeader{Conversations: []string{"other"}}
-	_, history, _, err := records.LoadBriefs(t.Context(), store, func(r db.TaskBriefRow) *taskBrief {
-		if r.ID == "m2" {
-			return nil
-		}
-		return &taskBrief{rec: briefRecord{ID: r.ID, Request: &BriefRequest{Conversation: "conv1", MessageID: r.ID}}}
-	})
-	s.tbriefs.history = history
-	s.tbriefs.mu.Unlock()
-	s.todos.mu.Unlock()
-	mustDo(t, err)
-	result := make([]assistantwire.ParentPreview, 1)
-	mustDo(t, s.findPlanParents(t.Context(), "server", "conv1", []PlanTask{{Title: "Check parser coverage"}}, []map[string]bool{{}}, false, result))
-	if len(store.queries) != 1 || len(store.queries[0]) != 299 || slices.Contains(store.queries[0], "m0") {
-		t.Fatalf("unexpected brief queries: %v", store.queries)
-	}
-	if got := result[0].ParentCandidates; !result[0].ConfirmParent || len(got) != 1 || got[0].TodoID != "m1" || got[0].SuggestedPartOf != "m1" {
-		t.Fatalf("wrong parent: %+v", result)
-	}
-}
-
 type failedParentPreviewFeedStore struct{}
 
 func (failedParentPreviewFeedStore) FeedConversations(context.Context, []string, []string) (map[string][]string, error) {
@@ -245,7 +192,7 @@ func TestTaskPlanRepositoryRejectsUnsafeURLsBeforePlanning(t *testing.T) {
 				over := map[string]any{field: unsafe, "user_requested": true}
 				switch mode {
 				case "distinct":
-					over["distinct_from"] = []TaskDistinctFrom{{TodoID: todo.ID, Reason: "Separate investigation"}}
+					over["distinct_from"] = []briefs.TaskDistinctFrom{{TodoID: todo.ID, Reason: "Separate investigation"}}
 				case "continues", "todo_id":
 					over[mode], over["continues_why"] = todo.ID, "Follow-up requested by the owner"
 				}
@@ -351,7 +298,7 @@ func TestTaskPlanRepositoryDuplicateDistinctReasonsPersist(t *testing.T) {
 	other, err := s.createTodo(t.Context(), "Document the parser", "", "conv1", "")
 	mustDo(t, err)
 	addRepositoryDuplicateLinks(t, s, other.ID, link)
-	valid := []TaskDistinctFrom{
+	valid := []briefs.TaskDistinctFrom{
 		{TodoID: todo.ID, Reason: "This task documents the public interface; the existing task repairs parsing."},
 		{TodoID: other.ID, Reason: "This task covers migration examples, not the existing reference documentation."},
 	}
@@ -360,11 +307,11 @@ func TestTaskPlanRepositoryDuplicateDistinctReasonsPersist(t *testing.T) {
 		in   any
 	}{
 		{"missing", nil},
-		{"empty reason", []TaskDistinctFrom{{TodoID: todo.ID, Reason: " \n "}}},
-		{"missing todo", []TaskDistinctFrom{{Reason: "Separate work"}}},
-		{"wrong todo", []TaskDistinctFrom{{TodoID: "todo_other", Reason: "Separate work"}}},
+		{"empty reason", []briefs.TaskDistinctFrom{{TodoID: todo.ID, Reason: " \n "}}},
+		{"missing todo", []briefs.TaskDistinctFrom{{Reason: "Separate work"}}},
+		{"wrong todo", []briefs.TaskDistinctFrom{{TodoID: "todo_other", Reason: "Separate work"}}},
 		{"only one of two conflicts", valid[:1]},
-		{"duplicate declarations", []TaskDistinctFrom{valid[0], valid[0]}},
+		{"duplicate declarations", []briefs.TaskDistinctFrom{valid[0], valid[0]}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, isErr := tool(t, s, "task_plan", briefTask(map[string]any{"prompt": link, "distinct_from": tc.in}))
@@ -399,12 +346,12 @@ func TestTaskPlanRepositoryDuplicateDistinctReasonsPersist(t *testing.T) {
 	waitFor(t, "distinct worker start", func() bool { return len(f.started()) == 1 })
 	restarted, _ := newQuietServiceOn(t, database)
 	mustDo(t, restarted.ensureTodosLoaded(t.Context()))
-	brief, ok := restarted.briefOfTodo(started.Tasks[0].TodoID)
+	brief, ok := restarted.tbriefs.OfTodo(restarted, started.Tasks[0].TodoID)
 	if !ok || !slices.Equal(brief.DistinctFrom, valid) {
 		t.Fatalf("stored brief lost distinct-work reasons after restart: %+v", brief)
 	}
 	brief.DistinctFrom[0].Reason = "Changed by a reader"
-	again, _ := restarted.briefOfTodo(started.Tasks[0].TodoID)
+	again, _ := restarted.tbriefs.OfTodo(restarted, started.Tasks[0].TodoID)
 	if !slices.Equal(again.DistinctFrom, valid) {
 		t.Fatal("a returned brief aliases its immutable record")
 	}
@@ -446,7 +393,7 @@ func TestTaskPlanRepositoryDuplicateRechecksWaitingCards(t *testing.T) {
 			var edits []PlanTask
 			if edit {
 				// Card edits cannot inject an unvalidated distinct-work override.
-				edits = []PlanTask{{Prompt: link, DistinctFrom: []TaskDistinctFrom{{TodoID: todo.ID, Reason: "Injected by an edit"}}}}
+				edits = []PlanTask{{Prompt: link, DistinctFrom: []briefs.TaskDistinctFrom{{TodoID: todo.ID, Reason: "Injected by an edit"}}}}
 			} else {
 				addRepositoryDuplicateLinks(t, s, todo.ID, link)
 			}
@@ -501,11 +448,68 @@ func TestTaskPlanRepositoryDuplicateLeaderCannotBypass(t *testing.T) {
 	}
 	assertRepositoryDuplicateNoDispatch(t, s, f, database, 0, 1)
 	task = briefTask(map[string]any{"readonly": false, "prompt": link,
-		"distinct_from": []TaskDistinctFrom{{TodoID: todo.ID, Reason: "A bounded documentation worker, separate from the parent implementation."}}})
+		"distinct_from": []briefs.TaskDistinctFrom{{TodoID: todo.ID, Reason: "A bounded documentation worker, separate from the parent implementation."}}})
 	raw, _ = json.Marshal(task)
 	tasks, err := scope.workerTasks(raw)
 	if err != nil || len(tasks) != 1 || len(tasks[0].DistinctFrom) != 1 {
 		t.Fatal("leader schema lost the explicit distinction", tasks, err)
 	}
 	mustDo(t, s.checkPlanRepositoryDuplicates(t.Context(), tasks))
+}
+
+type parentBriefStore struct {
+	records.BriefStore
+	headers map[string]db.TaskBriefHeader
+	links   []db.TaskBriefTodoRow
+	queries [][]string
+}
+
+func (b *parentBriefStore) TaskBriefWindow(context.Context, time.Time) ([]db.TaskBriefRow, map[string]db.TaskBriefHeader, []db.TaskBriefTodoRow, error) {
+	return nil, b.headers, b.links, nil
+}
+
+func (b *parentBriefStore) TaskBriefsByID(_ context.Context, ids []string) ([]db.TaskBriefRow, error) {
+	b.queries = append(b.queries, ids)
+	var rows []db.TaskBriefRow
+	for _, id := range ids {
+		raw := fmt.Sprintf(`{"request":{"conversation":"conv1","message_id":%q}}`, id)
+		if id == "m2" {
+			raw = "unreadable"
+		}
+		rows = append(rows, db.TaskBriefRow{ID: id, Brief: []byte(raw)})
+	}
+	return rows, nil
+}
+
+// parentBriefHost is the Service with its briefs read from store.
+type parentBriefHost struct {
+	briefs.Host
+	store records.BriefStore
+}
+
+func (h parentBriefHost) BriefStore() records.BriefStore { return h.store }
+
+func TestFindPlanParentsBatchesColdBriefs(t *testing.T) {
+	s, _, _ := briefService(t, "Check parser coverage")
+	mustDo(t, s.ensureTodosLoaded(t.Context()))
+	store := &parentBriefStore{headers: map[string]db.TaskBriefHeader{}}
+	closed := time.Now().Add(-30 * 24 * time.Hour)
+	s.todos.mu.Lock()
+	for i := range 300 {
+		id := fmt.Sprintf("m%d", i)
+		s.todos.todos[id] = &Todo{ID: id, Title: "Archived work", Origin: "conv1", DoneAt: &closed}
+		store.links = append(store.links, db.TaskBriefTodoRow{TodoID: id, BriefID: id})
+		store.headers[id] = db.TaskBriefHeader{Conversations: []string{"conv1"}}
+	}
+	store.headers["m0"] = db.TaskBriefHeader{Conversations: []string{"other"}}
+	s.todos.mu.Unlock()
+	mustDo(t, s.tbriefs.Load(t.Context(), parentBriefHost{s, store}))
+	result := make([]assistantwire.ParentPreview, 1)
+	mustDo(t, s.findPlanParents(t.Context(), "server", "conv1", []PlanTask{{Title: "Check parser coverage"}}, []map[string]bool{{}}, false, result))
+	if len(store.queries) != 1 || len(store.queries[0]) != 299 || slices.Contains(store.queries[0], "m0") {
+		t.Fatalf("unexpected brief queries: %v", store.queries)
+	}
+	if got := result[0].ParentCandidates; !result[0].ConfirmParent || len(got) != 1 || got[0].TodoID != "m1" || got[0].SuggestedPartOf != "m1" {
+		t.Fatalf("wrong parent: %+v", result)
+	}
 }

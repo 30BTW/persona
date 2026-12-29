@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
@@ -24,7 +25,7 @@ func TestTaskStageKindAtStart(t *testing.T) {
 	}
 	s2, _ := newTaskService(t)
 	unbound := startPlanTask(t, s2, planTaskArgs(false, "Login crash", "Fix the login crash", "PR merged with a regression test"))
-	if brief, ok := s2.briefOfTodo(unbound.ID); !ok || brief.WorkModeNow != assistantwire.WorkModeExecute || unbound.StageKind != "general" {
+	if brief, ok := s2.tbriefs.OfTodo(s2, unbound.ID); !ok || brief.WorkModeNow != assistantwire.WorkModeExecute || unbound.StageKind != "general" {
 		t.Fatalf("unbound task = %s, brief = %+v", unbound.StageKind, brief)
 	}
 }
@@ -40,8 +41,8 @@ func TestTaskStageKindUsesRepositoryAndCurrentMode(t *testing.T) {
 	if _, err := st.SetTodoRepositories(ctx, todo.ID, repository.SetInput{Repositories: []repository.TaskInput{{RepoID: "repo_o_r"}}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.putTaskBrief(ctx, briefRecord{
-		taskContract: taskContract{WorkMode: assistantwire.WorkModeExecute},
+	if _, err := s.tbriefs.Create(ctx, s, briefs.BriefRecord{
+		TaskContract: briefs.TaskContract{WorkMode: assistantwire.WorkModeExecute},
 		Goal:         todo.Title,
 		DoneWhen:     []string{"The artifact is ready"},
 	}, todo.ID); err != nil {
@@ -80,7 +81,7 @@ func TestTaskStageKindKeepsReadonly(t *testing.T) {
 	if !s.todoStages(ctx)[todo.ID].Readonly {
 		t.Fatalf("stage record = %+v, want readonly kept", s.todoStages(ctx)[todo.ID])
 	}
-	if brief, ok := s.briefOfTodo(todo.ID); !ok || brief.WorkModeNow != assistantwire.WorkModeResearch {
+	if brief, ok := s.tbriefs.OfTodo(s, todo.ID); !ok || brief.WorkModeNow != assistantwire.WorkModeResearch {
 		t.Fatalf("read-only brief = %+v, want research", brief)
 	}
 	if _, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool {

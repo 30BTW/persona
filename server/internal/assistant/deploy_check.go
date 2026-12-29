@@ -323,7 +323,7 @@ func (s *Service) heldDelivery(ctx context.Context, id string, r deployResult, p
 	state := deliveryPR
 	if r.mergeKnown(previouslyMerged) {
 		state = deliveryMerged
-		brief, _ := s.committedBriefOfTodo(id)
+		brief, _ := s.tbriefs.CommittedOfTodo(s, id)
 		if s.deliveryGateForMode(ctx, brief.CompletionModeNow) != deliveryGateLive {
 			return TodoDelivery{State: state, Unblock: unblockAgent, At: time.Now()}
 		}

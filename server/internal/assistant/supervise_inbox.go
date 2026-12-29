@@ -374,15 +374,7 @@ func (s *Service) currentTaskOf(id string) (string, bool) {
 	} else if taskOpen(t) {
 		return id, true
 	}
-	next := map[string][]string{}
-	b := &s.tbriefs
-	b.mu.Lock()
-	for todo, l := range b.links {
-		if l.Continues != "" {
-			next[l.Continues] = append(next[l.Continues], todo)
-		}
-	}
-	b.mu.Unlock()
+	next := s.tbriefs.ContinuationMap()
 	seen := map[string]bool{id: true}
 	var open []string
 	for hop, line := 0, next[id]; hop < continuesHops && len(line) > 0; hop++ {

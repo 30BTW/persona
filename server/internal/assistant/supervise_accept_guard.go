@@ -10,8 +10,8 @@ func (s *Service) acceptOpenDecisionError(ctx context.Context, t Todo) error {
 	if t.Supervision == nil || len(t.Supervision.DoneWhen) == 0 {
 		return nil
 	}
-	brief, _ := s.committedBriefOfTodo(t.ID)
-	if !brief.workModeDeclared() && !brief.CompletionModeNow.Valid() {
+	brief, _ := s.tbriefs.CommittedOfTodo(s, t.ID)
+	if !brief.WorkModeWasDeclared() && !brief.CompletionModeNow.Valid() {
 		return nil
 	}
 	a, readable, ok := s.accept.Read(t.ID)

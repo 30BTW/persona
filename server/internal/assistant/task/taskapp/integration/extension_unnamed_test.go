@@ -21,6 +21,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/db"
@@ -598,7 +599,7 @@ func TestAnExtensionReadsNoNameOfATodoItIsNotShown(t *testing.T) {
 			}{
 				{"task_plans", "id", "tasks", func() any { return new([]assistant.PlanTask) }},
 				{"todo_supervision", "todo_id", "reviews", func() any { return new([]assistant.TaskReview) }},
-				{"task_briefs", "id", "brief", func() any { return new(assistant.TaskBrief) }},
+				{"task_briefs", "id", "brief", func() any { return new(briefs.TaskBrief) }},
 			} {
 				list, err := tx.Query(ctx, "SELECT "+record.key+", "+record.column+" FROM "+record.table)
 				if err != nil {

@@ -23,6 +23,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/stallpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/supervisors/supervisionstore"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/closeout"
@@ -336,7 +337,7 @@ func (s *Service) interruptLanded(ctx context.Context, machine string, target pr
 // ---- agent_supervise ----
 func (s *Service) toolAgentSupervise(ctx context.Context, self string, args json.RawMessage) (string, error) {
 	var a struct {
-		taskContractInput
+		briefs.TaskContractInput
 		Machine       string   `json:"machine"`
 		SessionID     string   `json:"session_id"`
 		Title         string   `json:"title"`
@@ -347,7 +348,7 @@ func (s *Service) toolAgentSupervise(ctx context.Context, self string, args json
 	if err := json.Unmarshal(args, &a); err != nil {
 		return "", fmt.Errorf("arguments: %v", err)
 	}
-	contract, err := a.validatedContract()
+	contract, err := a.ValidatedContract()
 	if err != nil {
 		return "", err
 	}
@@ -441,7 +442,7 @@ type adoptionOptions struct {
 	role          string
 	partOf        string
 	createOnly    bool
-	contract      *taskContract // set by agent_supervise, including when both options were omitted
+	contract      *briefs.TaskContract // set by agent_supervise, including when both options were omitted
 	recipient     *outboundonce.Recipient
 }
 
@@ -493,8 +494,8 @@ func (s *Service) adoptAgentFor(ctx context.Context, self, supervisor string, am
 			}
 		}
 		if opts.contract != nil {
-			brief, _ := s.briefOfTodo(t.ID)
-			if opts.contract.changesFrom(brief) != (taskContract{}) {
+			brief, _ := s.tbriefs.OfTodo(s, t.ID)
+			if opts.contract.ChangesFrom(brief) != (briefs.TaskContract{}) {
 				return Todo{}, false, errors.New("this to-do already has a task contract. Use task_scope to change work_mode or completion_mode")
 			}
 		}
@@ -532,8 +533,8 @@ func (s *Service) adoptAgentFor(ctx context.Context, self, supervisor string, am
 			return Todo{}, false, errContinued(previous.ID, succ)
 		}
 		if opts.contract != nil {
-			brief, _ := s.briefOfTodo(previous.ID)
-			if opts.contract.changesFrom(brief) != (taskContract{}) {
+			brief, _ := s.tbriefs.OfTodo(s, previous.ID)
+			if opts.contract.ChangesFrom(brief) != (briefs.TaskContract{}) {
 				return Todo{}, false, errors.New("a takeover keeps the previous task contract. Adopt the Agent first, then use task_scope to change work_mode or completion_mode")
 			}
 		}
@@ -579,7 +580,7 @@ func (s *Service) adoptAgentFor(ctx context.Context, self, supervisor string, am
 		}
 		origin := s.callerOrigin(ctx, self)
 		if opts.contract != nil {
-			origin.taskContract = opts.contract.withDefaultWorkMode(false)
+			origin.TaskContract = opts.contract.WithDefaultWorkMode(false)
 		}
 		if err := s.briefFor(ctx, origin, todo, doneWhen, expect); err != nil && opts.contract != nil {
 			s.dropAdoption(ctx, todo.ID, err)
@@ -872,7 +873,7 @@ func (s *Service) dropContinuation(ctx context.Context, id string, rollback *con
 		s.dropAdoption(ctx, id, why)
 		return
 	}
-	if err := s.unlinkTaskBrief(ctx, id, rollback.eventID); err != nil {
+	if err := s.tbriefs.Unlink(ctx, s, id, rollback.eventID); err != nil {
 		why = errors.Join(why, fmt.Errorf("take back the continuation: %w", err))
 	}
 	// A member added after the before snapshot is included too. A member without a ledger still gets none: its later
@@ -880,12 +881,12 @@ func (s *Service) dropContinuation(ctx context.Context, id string, rollback *con
 	for todoID := range rollback.before {
 		targets[todoID] = true
 	}
-	for _, todoID := range s.briefTodos(rollback.brief) {
+	for _, todoID := range s.tbriefs.Todos(rollback.brief) {
 		targets[todoID] = true
 	}
 	for todoID := range targets {
 		for {
-			brief, revision, ok := s.briefSnapshotByID(rollback.brief)
+			brief, revision, ok := s.tbriefs.Snapshot(s, rollback.brief)
 			if !ok {
 				break
 			}
@@ -903,7 +904,7 @@ func (s *Service) dropContinuation(ctx context.Context, id string, rollback *con
 				why = errors.Join(why, fmt.Errorf("restore task %s after the continuation: %w", todoID, err))
 				break
 			}
-			_, currentRevision, ok := s.briefSnapshotByID(rollback.brief)
+			_, currentRevision, ok := s.tbriefs.Snapshot(s, rollback.brief)
 			if !ok || currentRevision == revision {
 				break
 			}

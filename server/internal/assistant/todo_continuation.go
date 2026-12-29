@@ -231,7 +231,7 @@ func (s *Service) executeOwnerTodoHandoff(ctx context.Context, todoID string, re
 		}
 		task.Prompt, task.freshRerun = original, true
 	}
-	if brief, ok := s.briefOfTodo(todoID); ok {
+	if brief, ok := s.tbriefs.OfTodo(s, todoID); ok {
 		task.Brief = &brief
 	} else if !req.Preview && !req.DeferOnMissingSources && !req.Rerun {
 		brief, err := s.ensureTaskBrief(ctx, todo)

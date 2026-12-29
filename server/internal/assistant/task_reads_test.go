@@ -16,6 +16,8 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs/briefstest"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -380,7 +382,7 @@ func TestCoreTaskReadsUseTheStoredDetailAndLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	gate := mustAddTodoBlocker(t, ctx, e.s, task.ID, todoBlockerKindTodoDone, prerequisite.ID, "{}")
-	brief, err := e.s.putTaskBrief(ctx, briefRecord{Goal: task.Title, StartedBy: briefByOwner, DoneWhen: []string{"Record the results"}}, task.ID)
+	brief, err := e.s.tbriefs.Create(ctx, e.s, briefs.BriefRecord{Goal: task.Title, StartedBy: briefs.ByOwner, DoneWhen: []string{"Record the results"}}, task.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -529,11 +531,7 @@ func TestCoreTaskReadsTimelineKeepsEventsWithoutUsableCauses(t *testing.T) {
 			t.Cleanup(s.todoViewsStop)
 			enableCoreTaskReads(t, s)
 			const id = "todo_bench000000"
-			s.tbriefs.mu.Lock()
-			link := s.tbriefs.links[id]
-			link.Continues = " \t "
-			s.tbriefs.links[id] = link
-			s.tbriefs.mu.Unlock()
+			briefstest.SetContinues(t, &s.tbriefs, s, id, " \t ")
 			s.todos.mu.Lock()
 			task := s.todos.todos[id]
 			task.ExternalRun = &assistantwire.TodoExternalRun{

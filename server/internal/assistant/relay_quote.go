@@ -8,11 +8,11 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	dc "github.com/nwverse/persona/server/internal/assistant/dispatch/dispatchcontrol"
 	"github.com/nwverse/persona/server/internal/assistant/relayfold"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/urgentcall"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -35,7 +35,7 @@ const (
 // relayRequest carries the brief fields and the identifier the receiver can pass on. A part's reference
 // covers its complete source text, even when the quote kept or queued for delivery is clipped.
 type relayRequest struct {
-	BriefRequest
+	briefs.BriefRequest
 	PartRef string `json:"part_ref,omitempty"`
 }
 
@@ -47,29 +47,23 @@ func (q *relayRequest) reference() string {
 }
 
 // relayQuote is the persisted verified-quote record; its wire shape lives in relayfold.
-type relayQuote = relayfold.QuoteRecord[BriefRequest]
+type relayQuote = relayfold.QuoteRecord[briefs.BriefRequest]
 
 // quoteBook keeps the verified quotes by sender and id.
-type quoteBook = relayfold.QuoteBook[BriefRequest]
+type quoteBook = relayfold.QuoteBook[briefs.BriefRequest]
 
 func quoteRef(from, id string) string { return relayfold.QuoteRef(from, id) }
 
-// ownerRequest is the owner's message as a brief keeps it: the text verbatim, cut at briefRequestMax.
-func ownerRequest(text string, at time.Time, conversation, id string) *BriefRequest {
-	req := &BriefRequest{Text: text, At: at.UTC(), Conversation: conversation, MessageID: id}
-	req.limitText()
+// ownerRequest is the owner's message as a brief keeps it: the text verbatim, cut at briefs.RequestMax.
+func ownerRequest(text string, at time.Time, conversation, id string) *briefs.BriefRequest {
+	req := &briefs.BriefRequest{Text: text, At: at.UTC(), Conversation: conversation, MessageID: id}
+	req.LimitText()
 	return req
-}
-
-func (req *BriefRequest) limitText() {
-	if utf8.RuneCountInString(req.Text) > briefRequestMax {
-		req.Text, req.Truncated = string([]rune(req.Text)[:briefRequestMax]), true
-	}
 }
 
 // verifiedQuote reads only what the manager kept for this sender and block reference.
 func (s *Service) verifiedQuote(ctx context.Context, from, id string) *relayRequest {
-	req, ok := s.quotes.Verified(ctx, from, id, func(q BriefRequest) BriefRequest {
+	req, ok := s.quotes.Verified(ctx, from, id, func(q briefs.BriefRequest) briefs.BriefRequest {
 		q.Via = slices.Clone(q.Via)
 		return q
 	})
@@ -107,7 +101,7 @@ func (s *Service) supersedeQuotes(ctx context.Context, conversation string, trun
 	if len(cut) == 0 {
 		return
 	}
-	s.quotes.Supersede(ctx, func(q BriefRequest) bool {
+	s.quotes.Supersede(ctx, func(q briefs.BriefRequest) bool {
 		return q.Conversation == conversation && cut[q.MessageID]
 	})
 }
@@ -162,7 +156,7 @@ func (s *Service) resolveQuote(ctx context.Context, self, quote string) (*relayR
 	if err != nil {
 		return nil, err
 	}
-	req.limitText()
+	req.LimitText()
 	if !slices.Contains(req.Via, self) {
 		req.Via = append(req.Via, self)
 	}
@@ -175,7 +169,7 @@ func (s *Service) quoteCandidate(ctx context.Context, self string, it proto.Item
 	}
 	if words := dc.OwnerMessageText(it, stripContext); words != "" {
 		// Keep the full text available for selection. Only the selected words are clipped for the brief.
-		return &relayRequest{BriefRequest: BriefRequest{Text: words, At: it.TS.UTC(), Conversation: self, MessageID: it.ID}}
+		return &relayRequest{BriefRequest: briefs.BriefRequest{Text: words, At: it.TS.UTC(), Conversation: self, MessageID: it.ID}}
 	}
 	return s.receivedQuote(ctx, it, prompts.ItemSource(it))
 }

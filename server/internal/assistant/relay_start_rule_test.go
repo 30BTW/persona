@@ -276,7 +276,7 @@ func TestAContinuationStartsTheCurrentRelayedWordsAtOnce(t *testing.T) {
 		t.Fatal("the original plan on the owner's direct words waits for Start")
 	}
 	todo := onlyTodo(d.s)
-	before, ok := d.s.briefOfTodo(todo.ID)
+	before, ok := d.s.tbriefs.OfTodo(d.s, todo.ID)
 	if !ok || before.Request == nil || before.Request.MessageID != "m-earlier" {
 		t.Fatalf("original brief = %+v", before)
 	}
@@ -300,7 +300,7 @@ func TestAContinuationStartsTheCurrentRelayedWordsAtOnce(t *testing.T) {
 	if continued == nil || !continued.Tasks[0].UserRequested {
 		t.Fatalf("continuation = %+v", continued)
 	}
-	after, ok := d.s.briefOfTodo(todo.ID)
+	after, ok := d.s.tbriefs.OfTodo(d.s, todo.ID)
 	if !ok || after.ID != before.ID || after.Request == nil || after.Request.MessageID != before.Request.MessageID {
 		t.Fatalf("continuation replaced the original brief: before %+v, after %+v", before, after)
 	}

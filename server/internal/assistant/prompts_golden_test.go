@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
@@ -82,7 +83,7 @@ func TestGoldenRelay(t *testing.T) {
 }
 
 func TestGoldenRelayQuote(t *testing.T) {
-	q := relayRequest{BriefRequest: BriefRequest{
+	q := relayRequest{BriefRequest: briefs.BriefRequest{
 		Text: "示例原话：周五前把导出修好", At: time.Date(2026, 11, 17, 4, 52, 0, 0, time.UTC),
 		Conversation: "b2e4d6f8-0000-4000-8000-000000000001", MessageID: "msg-1",
 		Via: []string{"b2e4d6f8-0000-4000-8000-000000000001", "b2e4d6f8-0000-4000-8000-000000000003"},

@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/directionwake"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/permconfirm"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
@@ -228,12 +229,12 @@ func (s *Service) decisionBackground(ctx context.Context, t Todo) (*assistantwir
 	// The task's brief (task_brief.go) froze the owner's message that led to the work when it was handed out: that is
 	// where it came from. A brief without one says who started it instead; only one that does not know (a brief
 	// reconstructed for an older task) leaves it to the chat's own record below.
-	if brief, ok := s.briefOfTodo(t.ID); ok {
+	if brief, ok := s.tbriefs.OfTodo(s, t.ID); ok {
 		switch {
 		case brief.Request != nil && strings.TrimSpace(brief.Request.Text) != "":
 			from.Message, from.At, from.ByAssistant = clipWordSafe(oneLine(brief.Request.Text), 200), brief.Request.At, false
 			return from, s.decisionStands(t)
-		case brief.StartedBy != briefByUnknown && brief.StartedBy != briefByOwner && brief.StartedBy != "":
+		case brief.StartedBy != briefs.ByUnknown && brief.StartedBy != briefs.ByOwner && brief.StartedBy != "":
 			from.StartedBy = brief.StartedBy
 			return from, s.decisionStands(t)
 		}
@@ -294,7 +295,7 @@ func decisionOriginShort(l i18n.Lang, loc *time.Location, a *acceptance.Ask) str
 
 // backgroundText is a decision's one line of background: where its task came from, when, and where it stands. "" for an ask that has none (not a decision, or one from before #3804).
 func backgroundText(l i18n.Lang, loc *time.Location, a *acceptance.Ask) string {
-	return permconfirm.DecisionBackgroundText(l, loc, a.OutsideID, string(outsideKind(a)), a.OutsideSource, a.OutsideBackground, a.Stands, a.From, briefByLeader, briefByRoutine, briefByHub)
+	return permconfirm.DecisionBackgroundText(l, loc, a.OutsideID, string(outsideKind(a)), a.OutsideSource, a.OutsideBackground, a.Stands, a.From, briefs.ByLeader, briefs.ByRoutine, briefs.ByHub)
 }
 
 // neverTaken: decision a has no deadline, and nothing but the owner's answer ends it.

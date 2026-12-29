@@ -6,6 +6,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/stallpolicy"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -75,5 +76,5 @@ func taskPlanDueNotes(tasks []PlanTask, loc *time.Location) string {
 	for _, t := range tasks {
 		notes = append(notes, stallpolicy.NewDueNote(t.ExpectMinutes, t.DueSource, t.Due, t.TodoID, t.Error))
 	}
-	return stallpolicy.PlanDueNotes(notes, loc, defaultTaskEstimateMinutes)
+	return stallpolicy.PlanDueNotes(notes, loc, briefs.DefaultEstimateMinutes)
 }

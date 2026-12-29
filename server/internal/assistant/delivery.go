@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	taskview "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -59,8 +60,8 @@ func (d *TodoDelivery) held() bool {
 // deliveryClosable: a task delivered so far may be closed.
 func deliveryClosable(state string) bool { return state == deliveryLive || state == deliveryNone }
 
-func (t Todo) hasStructuredDelivery(brief TaskBrief) bool {
-	return t.hasTaskRuntime() || brief.workModeDeclared() || brief.CompletionModeNow.Valid()
+func (t Todo) hasStructuredDelivery(brief briefs.TaskBrief) bool {
+	return t.hasTaskRuntime() || brief.WorkModeWasDeclared() || brief.CompletionModeNow.Valid()
 }
 
 // judgedDelivery validates the legacy done judge's JSON fields. Gate text is for display.

@@ -709,7 +709,7 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	}
 	t.verifiedReportChannel = entry.VerifiedEntry()
 	entry.Readonly, entry.Language = t.Readonly, language
-	contract, committed := s.committedBriefOfTodo(t.TodoID)
+	contract, committed := s.tbriefs.CommittedOfTodo(s, t.TodoID)
 	if !committed && t.Brief != nil {
 		contract = *t.Brief
 	}

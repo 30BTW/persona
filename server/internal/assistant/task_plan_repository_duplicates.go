@@ -14,18 +14,12 @@ import (
 	placementrank "github.com/nwverse/persona/server/internal/assistant/placement"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/sceneuse"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/records"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
-
-// TaskDistinctFrom explains why a new task is separate from an existing to-do
-// whose repository links it references. The declaration stays in its brief.
-type TaskDistinctFrom struct {
-	TodoID string `json:"todo_id"`
-	Reason string `json:"reason"`
-}
 
 func planRepositoryReferences(t PlanTask) (map[string]bool, error) {
 	return repository.PlanReferences(t.Title + "\n" + t.Goal + "\n" + t.Prompt)
@@ -83,15 +77,15 @@ func (s *Service) findPlanParents(ctx context.Context, machine, self string, tas
 	}
 	s.todos.mu.RUnlock()
 	slices.Sort(matchIDs)
-	var request *BriefRequest
+	var request *briefs.BriefRequest
 	var selected map[string]bool
-	var batch map[string]*taskBrief
+	var batch map[string]*briefs.Entry
 	if wantParents {
 		if request = s.briefOrigin(ctx, machine, self).Request; request != nil && request.MessageID != "" && request.Conversation != "" {
-			links := s.briefLinksNow()
-			selected = records.ConversationTodos(matchIDs, current.ID, request.Conversation, links.Of, links.Convs)
+			links := s.briefLinksWith(nil)
+			selected = records.ConversationTodos(matchIDs, current.ID, request.Conversation, links.Of(), links.Convs())
 			var err error
-			if batch, err = links.history.Batch(ctx, &s.tbriefs.mu, links.hot, links.Of, selected); err != nil {
+			if batch, err = s.tbriefs.Batch(ctx, s, links.Of(), selected); err != nil {
 				return err
 			}
 		}
@@ -119,7 +113,7 @@ func (s *Service) findPlanParents(ctx context.Context, machine, self string, tas
 				return "Source session is bound to this open task."
 			}
 			if selected[id] {
-				if brief, ok := s.briefFrom(id, batch); ok && brief.Request != nil && brief.Request.Conversation == request.Conversation && brief.Request.MessageID == request.MessageID {
+				if brief, ok := s.tbriefs.From(s, id, batch); ok && brief.Request != nil && brief.Request.Conversation == request.Conversation && brief.Request.MessageID == request.MessageID {
 					return "Task brief cites the same owner message."
 				}
 			}

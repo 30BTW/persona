@@ -92,7 +92,7 @@ func fillHistoricalTodo(r *listedTodo, t *Todo) bool {
 	full := formatOwnedTodo(copyTodoLocked(t))
 	r.Notes, r.Supervision, r.CancelledReason = full.Notes, full.Supervision, full.CancelledReason
 	if b := t.historical.brief; b != nil {
-		v := b.view()
+		v := b.View()
 		r.Brief = &v
 		r.Todo = withoutRequestEcho(r.Todo, v)
 	}
@@ -153,7 +153,7 @@ func (s *Service) hydrateTodoReadRows(ctx context.Context, list []listedTodo, br
 	if briefs {
 		links = s.briefLinksWith(historicalRows(list)) // every lineage below is read from these, not from all the links each time
 		var err error
-		links.batch, err = links.history.Batch(ctx, &s.tbriefs.mu, links.hot, links.Of, ids)
+		links.batch, err = s.tbriefs.Batch(ctx, s, links.Of(), ids)
 		if err != nil {
 			return nil, err
 		}

@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -76,7 +77,7 @@ func TestAcceptanceRejectsPersistedDeliveryChangesDuringVerification(t *testing.
 			s, todo, forge := linkRoleTask(t)
 			st := s.store().(*repositorystore.Store)
 			s.setTaskStage(ctx, todo.ID, "review", ownDeliveryPR)
-			brief, ok := s.committedBriefOfTodo(todo.ID)
+			brief, ok := s.tbriefs.CommittedOfTodo(s, todo.ID)
 			if !ok {
 				t.Fatal("the task has no saved brief")
 			}
@@ -92,8 +93,8 @@ func TestAcceptanceRejectsPersistedDeliveryChangesDuringVerification(t *testing.
 					changed = err == nil
 				} else {
 					at := time.Now().UTC()
-					log := append(brief.Log, BriefEvent{Kind: briefEventScope, At: at, taskContract: taskContract{CompletionMode: assistantwire.CompletionModeVerified}})
-					raw, _ := json.Marshal(briefState{Log: log})
+					log := append(brief.Log, briefs.BriefEvent{Kind: briefs.EventScope, At: at, TaskContract: briefs.TaskContract{CompletionMode: assistantwire.CompletionModeVerified}})
+					raw, _ := json.Marshal(briefs.BriefState{Log: log})
 					changed, err = st.PutTaskBriefState(ctx, brief.ID, raw, at)
 				}
 				if err != nil {

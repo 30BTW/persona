@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/relayfold"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 )
 
 // A direction's lead that a hand-over of the owner's quoted words was sent into waits for the owner's Start before the
@@ -138,7 +139,7 @@ func (s *Service) handedOver(id string) bool {
 
 // handedWords: request r is the owner's message of a kept hand-over that was delivered into conversation lead (a quoted
 // part of a message names that message).
-func (s *Service) handedWords(lead string, r *BriefRequest) bool {
+func (s *Service) handedWords(lead string, r *briefs.BriefRequest) bool {
 	if r == nil || r.MessageID == "" {
 		return false
 	}

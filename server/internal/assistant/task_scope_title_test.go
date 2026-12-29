@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -46,11 +47,11 @@ func TestTaskScopeOptionalTitleUpdatesAtomicallyAndBroadcasts(t *testing.T) {
 	waitFor(t, "the agent", func() bool { return len(onlyTodo(s).Agents) == 1 })
 	todo := onlyTodo(s)
 	origTitle := todo.Title
-	beforeBrief, ok := s.briefOfTodo(todo.ID)
+	beforeBrief, ok := s.tbriefs.OfTodo(s, todo.ID)
 	if !ok {
 		t.Fatalf("expected brief for %s", todo.ID)
 	}
-	beforeRev := beforeBrief.scopeRevision()
+	beforeRev := beforeBrief.ScopeRevision()
 	beforeGoal := beforeBrief.Goal
 	beforeDoneWhen := append([]string(nil), beforeBrief.DoneWhen...)
 	beforeBroadcasts := countTodosBroadcasts(f)
@@ -94,7 +95,7 @@ func TestTaskScopeOptionalTitleUpdatesAtomicallyAndBroadcasts(t *testing.T) {
 	}
 
 	// 2. Original brief preserved; scope change log captures old -> new title; scope_revision advanced.
-	afterBrief, ok := s.briefOfTodo(todo.ID)
+	afterBrief, ok := s.tbriefs.OfTodo(s, todo.ID)
 	if !ok {
 		t.Fatalf("brief missing after task_scope")
 	}
@@ -107,14 +108,14 @@ func TestTaskScopeOptionalTitleUpdatesAtomicallyAndBroadcasts(t *testing.T) {
 	if strings.Join(afterBrief.DoneWhen, "|") != strings.Join(beforeDoneWhen, "|") {
 		t.Fatalf("original brief done_when mutated: %v -> %v", beforeDoneWhen, afterBrief.DoneWhen)
 	}
-	if !afterBrief.scopeRevision().After(beforeRev) {
-		t.Fatalf("scope_revision did not advance: before=%v after=%v", beforeRev, afterBrief.scopeRevision())
+	if !afterBrief.ScopeRevision().After(beforeRev) {
+		t.Fatalf("scope_revision did not advance: before=%v after=%v", beforeRev, afterBrief.ScopeRevision())
 	}
-	if !strings.Contains(reply, "Scope revision: "+afterBrief.scopeRevision().Format(time.RFC3339Nano)) {
-		t.Fatalf("reply missing updated scope_revision %s: %s", afterBrief.scopeRevision().Format(time.RFC3339Nano), reply)
+	if !strings.Contains(reply, "Scope revision: "+afterBrief.ScopeRevision().Format(time.RFC3339Nano)) {
+		t.Fatalf("reply missing updated scope_revision %s: %s", afterBrief.ScopeRevision().Format(time.RFC3339Nano), reply)
 	}
 	last := afterBrief.Log[len(afterBrief.Log)-1]
-	if last.Kind != briefEventScope || last.TitleFrom != origTitle || last.TitleTo != wantTitle || last.By != "conv1" {
+	if last.Kind != briefs.EventScope || last.TitleFrom != origTitle || last.TitleTo != wantTitle || last.By != "conv1" {
 		t.Fatalf("unexpected scope log entry: %+v", last)
 	}
 
@@ -203,7 +204,7 @@ func TestTaskScopeOmittedBlankAndSameTitleKeepOriginal(t *testing.T) {
 			if got := onlyTodo(s).Title; got != origTitle {
 				t.Fatalf("title changed on %s: got %q want %q", tc.name, got, origTitle)
 			}
-			b, _ := s.briefOfTodo(todo.ID)
+			b, _ := s.tbriefs.OfTodo(s, todo.ID)
 			last := b.Log[len(b.Log)-1]
 			if last.TitleFrom != "" || last.TitleTo != "" {
 				t.Fatalf("unexpected title change recorded on %s: %+v", tc.name, last)
@@ -224,7 +225,7 @@ func TestTaskScopeTitleCombinedWithDoneWhenAndExpectMinutes(t *testing.T) {
 	f.setItems(supervisionTurnItem(todo, asked.Add(time.Hour)))
 
 	// 1. Combined title + done_when + expect_minutes.
-	rev0 := func() time.Time { b, _ := s.briefOfTodo(todo.ID); return b.scopeRevision() }()
+	rev0 := func() time.Time { b, _ := s.tbriefs.OfTodo(s, todo.ID); return b.ScopeRevision() }()
 	reply, isErr := tool(t, s, "task_scope", map[string]any{
 		"todo_id": todo.ID, "title": "Login crash + OAuth retry", "change": "Add OAuth retry coverage and extend time",
 		"why": "Reusing same agent for follow-up phase", "done_when": []string{"PR merged to main", "OAuth retry tests pass"},
@@ -240,17 +241,17 @@ func TestTaskScopeTitleCombinedWithDoneWhenAndExpectMinutes(t *testing.T) {
 	if cur.Supervision == nil || strings.Join(cur.Supervision.DoneWhen, "|") != "PR merged to main|OAuth retry tests pass" || cur.Supervision.ExpectMinutes != 90 {
 		t.Fatalf("supervision = %+v", cur.Supervision)
 	}
-	b, _ := s.briefOfTodo(todo.ID)
-	if !b.scopeRevision().After(rev0) {
-		t.Fatalf("scope_revision did not advance: %v -> %v", rev0, b.scopeRevision())
+	b, _ := s.tbriefs.OfTodo(s, todo.ID)
+	if !b.ScopeRevision().After(rev0) {
+		t.Fatalf("scope_revision did not advance: %v -> %v", rev0, b.ScopeRevision())
 	}
 	last := b.Log[len(b.Log)-1]
-	if last.Kind != briefEventScope || last.TitleFrom != origTitle || last.TitleTo != "Login crash + OAuth retry" || last.ExpectMinutes != 90 {
+	if last.Kind != briefs.EventScope || last.TitleFrom != origTitle || last.TitleTo != "Login crash + OAuth retry" || last.ExpectMinutes != 90 {
 		t.Fatalf("combined log entry = %+v", last)
 	}
 
-	// 2. Combined title + expect_minutes (without done_when): must log briefEventScope and advance scope_revision.
-	rev1 := b.scopeRevision()
+	// 2. Combined title + expect_minutes (without done_when): must log briefs.EventScope and advance scope_revision.
+	rev1 := b.ScopeRevision()
 	reply, isErr = tool(t, s, "task_scope", map[string]any{
 		"todo_id": todo.ID, "title": "Login crash + OAuth retry (staging soak)", "change": "Rename for staging soak and adjust estimate",
 		"why": "Staging soak needs an extra hour", "expect_minutes": 150,
@@ -258,12 +259,12 @@ func TestTaskScopeTitleCombinedWithDoneWhenAndExpectMinutes(t *testing.T) {
 	if isErr {
 		t.Fatalf("title + expect_minutes task_scope failed: %s", reply)
 	}
-	b, _ = s.briefOfTodo(todo.ID)
-	if !b.scopeRevision().After(rev1) {
-		t.Fatalf("scope_revision did not advance on title+expect_minutes: %v -> %v", rev1, b.scopeRevision())
+	b, _ = s.tbriefs.OfTodo(s, todo.ID)
+	if !b.ScopeRevision().After(rev1) {
+		t.Fatalf("scope_revision did not advance on title+expect_minutes: %v -> %v", rev1, b.ScopeRevision())
 	}
 	last = b.Log[len(b.Log)-1]
-	if last.Kind != briefEventScope || last.TitleFrom != "Login crash + OAuth retry" || last.TitleTo != "Login crash + OAuth retry (staging soak)" || b.ExpectNow != 150 {
+	if last.Kind != briefs.EventScope || last.TitleFrom != "Login crash + OAuth retry" || last.TitleTo != "Login crash + OAuth retry (staging soak)" || b.ExpectNow != 150 {
 		t.Fatalf("title+expect_minutes log entry = %+v, expect=%d", last, b.ExpectNow)
 	}
 }
@@ -342,7 +343,7 @@ func TestTaskScopeTitleValidationAndGuardsRefuse(t *testing.T) {
 		}); isErr {
 			t.Fatalf("owner-approved risky title refused: %s", got)
 		}
-		if b, _ := s.briefOfTodo(todo.ID); b.Log[len(b.Log)-1].Approval == nil {
+		if b, _ := s.tbriefs.OfTodo(s, todo.ID); b.Log[len(b.Log)-1].Approval == nil {
 			t.Fatalf("expected Approval recorded on risky title event: %+v", b.Log[len(b.Log)-1])
 		}
 		f.setItems(supervision)
@@ -430,8 +431,8 @@ func TestTaskScopeTitleRollbackOnTodoEditFailure(t *testing.T) {
 	waitFor(t, "the agent", func() bool { return len(onlyTodo(s).Agents) == 1 })
 	todo := onlyTodo(s)
 	origTitle := todo.Title
-	beforeBrief, _ := s.briefOfTodo(todo.ID)
-	beforeRev := beforeBrief.scopeRevision()
+	beforeBrief, _ := s.tbriefs.OfTodo(s, todo.ID)
+	beforeRev := beforeBrief.ScopeRevision()
 	beforeLogLen := len(beforeBrief.Log)
 	f.setItems(supervisionTurnItem(todo, asked.Add(time.Hour)))
 
@@ -457,12 +458,12 @@ func TestTaskScopeTitleRollbackOnTodoEditFailure(t *testing.T) {
 		t.Fatalf("expected atomic rollback error, got isErr=%v msg=%q", isErr, got)
 	}
 
-	afterBrief, _ := s.briefOfTodo(todo.ID)
+	afterBrief, _ := s.tbriefs.OfTodo(s, todo.ID)
 	if len(afterBrief.Log) != beforeLogLen {
 		t.Fatalf("brief log not rolled back: %d -> %d (%+v)", beforeLogLen, len(afterBrief.Log), afterBrief.Log)
 	}
-	if !afterBrief.scopeRevision().Equal(beforeRev) {
-		t.Fatalf("scope_revision not rolled back: %v -> %v", beforeRev, afterBrief.scopeRevision())
+	if !afterBrief.ScopeRevision().Equal(beforeRev) {
+		t.Fatalf("scope_revision not rolled back: %v -> %v", beforeRev, afterBrief.ScopeRevision())
 	}
 	if cur, _ := s.todoNow(todo.ID); cur.Title != origTitle {
 		t.Fatalf("todo title mutated despite failure: %q", cur.Title)

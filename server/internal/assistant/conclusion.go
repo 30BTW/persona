@@ -24,6 +24,8 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/textfmt"
+
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 )
 
 // Conclusion cards (#1226, docs/extensions/bots.md "Conclusions"): the owner hands out many tasks and wants one thing of
@@ -172,7 +174,7 @@ func (s *Service) conclusionCard(ctx context.Context, t Todo, a acceptance.Ask) 
 	c.Markdown(i18n.T(l, "assistant-reports.goal_head", i18n.Args{"goal": botcard.EscapeMarkdown(clip(oneLine(t.Title), 80)), "now": now}))
 	// The criteria and how each ended stay on the task's page, not on the card (#10380): the card leads with the result,
 	// and names only what was not met, so a shortfall is never hidden behind "Done".
-	if line := notMetLine(l, s.resultOfTodo(t.ID)); line != "" {
+	if line := briefs.NotMetLine(l, s.resultOfTodo(t.ID)); line != "" {
 		c.Markdown(line)
 	}
 	if notice != "" {

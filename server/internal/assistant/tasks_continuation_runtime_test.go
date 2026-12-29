@@ -135,7 +135,7 @@ func TestContinuationStopsAndReleasesNativeAgyRuntimeSession(t *testing.T) {
 			if todoCount(e.s) != 1 || len(e.f.started()) != 1 {
 				t.Fatalf("continuation split or duplicated work: todos=%d starts=%d", todoCount(e.s), len(e.f.started()))
 			}
-			if kept, ok := e.s.briefOfTodo("todo_agy"); !ok || kept.ID != brief.ID {
+			if kept, ok := e.s.tbriefs.OfTodo(e.s, "todo_agy"); !ok || kept.ID != brief.ID {
 				t.Fatalf("continuation replaced brief: %+v", kept)
 			}
 			if stopCalls.Load() != 0 {

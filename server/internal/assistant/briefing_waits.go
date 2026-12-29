@@ -249,7 +249,7 @@ func (s *Service) briefTaskWait(ctx context.Context, t Todo, agents []proto.Sess
 			}
 		}
 	}
-	if brief, ok := s.briefOfTodo(t.ID); ok && s.briefTip(brief.ID) == t.ID && !brief.DueAt.IsZero() && !now.Before(brief.DueAt) {
+	if brief, ok := s.tbriefs.OfTodo(s, t.ID); ok && s.briefTip(brief.ID) == t.ID && !brief.DueAt.IsZero() && !now.Before(brief.DueAt) {
 		base.Kind, base.WaitingOn, base.Since = "overdue", "supervisor", brief.DueAt
 		return base, true
 	}

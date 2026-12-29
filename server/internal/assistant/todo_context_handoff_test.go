@@ -19,6 +19,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/dispatch/dispatchcontrol/plancheck"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -69,7 +70,7 @@ func TestTodoContextHandoffClaudeToCodexAndProfileSwitch(t *testing.T) {
 						return len(todoNow(e.s, todo.ID).Agents) == 2 && e.s.taskStarting.Load() == 0
 					})
 					got := todoNow(e.s, todo.ID)
-					kept, ok := e.s.briefOfTodo(todo.ID)
+					kept, ok := e.s.tbriefs.OfTodo(e.s, todo.ID)
 					if got.Supervision == nil || got.Supervision.Supervisor != "m1" || todoCount(e.s) != 1 || !ok || kept.ID != brief.ID {
 						t.Fatalf("unexpected supervision, task count or brief: %+v %d %+v", got.Supervision, todoCount(e.s), kept)
 					}
@@ -474,7 +475,7 @@ func TestTodoContextHandoffRejectionIdempotencyConcurrencyUnknownAndGaps(t *test
 		if cur.DoneAt != nil || cur.Cancelled() {
 			t.Fatalf("target rejection closed to-do: %+v", cur)
 		}
-		if kept, ok := e.s.briefOfTodo(todo.ID); !ok || kept.ID != brief.ID {
+		if kept, ok := e.s.tbriefs.OfTodo(e.s, todo.ID); !ok || kept.ID != brief.ID {
 			t.Fatalf("target rejection lost brief: %+v", kept)
 		}
 		// Owner can recover immediately by selecting another eligible target.
@@ -731,7 +732,7 @@ func TestTodoContextHandoffPostgresWriteFailureKeepsPredecessor(t *testing.T) {
 			if err != nil || len(saved) != 0 {
 				t.Fatalf("handoffs after rejected write = %+v, %v", saved, err)
 			}
-			if currentBrief, ok := e.s.briefOfTodo(todo.ID); !ok || !currentBrief.scopeRevision().Equal(brief.scopeRevision()) {
+			if currentBrief, ok := e.s.tbriefs.OfTodo(e.s, todo.ID); !ok || !currentBrief.ScopeRevision().Equal(brief.ScopeRevision()) {
 				t.Fatal("failed snapshot write changed the brief revision")
 			}
 		})
@@ -1260,7 +1261,7 @@ func TestTodoContextHandoffSameEngineCrossMachineAutoStart(t *testing.T) {
 		if gotTodo.Agents[1].MachineID != "box2" {
 			t.Fatalf("replacement landed on %q, want box2", gotTodo.Agents[1].MachineID)
 		}
-		if keptBrief, ok := e.s.briefOfTodo(todo.ID); !ok || keptBrief.ID != brief.ID {
+		if keptBrief, ok := e.s.tbriefs.OfTodo(e.s, todo.ID); !ok || keptBrief.ID != brief.ID {
 			t.Fatalf("brief not preserved: %+v", keptBrief)
 		}
 		h := e.s.latestTodoContextHandoff(ctx, todo.ID)
@@ -1294,8 +1295,8 @@ func TestTodoContextHandoffSameEngineCrossMachineAutoStart(t *testing.T) {
 		)
 		leadTodo, err := e.s.createTaskTodo(ctx, "Leader task", "Work.", "lead1", "", "")
 		mustDo(t, err)
-		if _, err := e.s.putTaskBrief(ctx, briefRecord{
-			StartedBy: briefByOwner, Conversation: "lead1", Goal: "Finish work", DoneWhen: []string{"tests pass"},
+		if _, err := e.s.tbriefs.Create(ctx, e.s, briefs.BriefRecord{
+			StartedBy: briefs.ByOwner, Conversation: "lead1", Goal: "Finish work", DoneWhen: []string{"tests pass"},
 		}, leadTodo.ID); err != nil {
 			t.Fatal(err)
 		}
@@ -1391,8 +1392,8 @@ func TestTodoContextHandoffSameEngineCrossMachineAutoStart(t *testing.T) {
 		)
 		ordTodo, err := e.s.createTaskTodo(ctx, "Ordinary task", "Work.", "ord1", "", "")
 		mustDo(t, err)
-		if _, err := e.s.putTaskBrief(ctx, briefRecord{
-			StartedBy: briefByOwner, Conversation: "ord1", Goal: "Do work", DoneWhen: []string{"done"},
+		if _, err := e.s.tbriefs.Create(ctx, e.s, briefs.BriefRecord{
+			StartedBy: briefs.ByOwner, Conversation: "ord1", Goal: "Do work", DoneWhen: []string{"done"},
 		}, ordTodo.ID); err != nil {
 			t.Fatal(err)
 		}
@@ -1469,7 +1470,7 @@ func TestTodoContextHandoffAuthorizedLauncherSwitches(t *testing.T) {
 					if tc.mixed {
 						second, err := e.s.createTaskTodo(ctx, "Check refresh diagnostics", "Inspect diagnostics.", "m1", "", "")
 						mustDo(t, err)
-						if _, err := e.s.putTaskBrief(ctx, briefRecord{StartedBy: briefByOwner, Conversation: "m1", Goal: "Inspect diagnostics", DoneWhen: []string{"diagnosis recorded"}}, second.ID); err != nil {
+						if _, err := e.s.tbriefs.Create(ctx, e.s, briefs.BriefRecord{StartedBy: briefs.ByOwner, Conversation: "m1", Goal: "Inspect diagnostics", DoneWhen: []string{"diagnosis recorded"}}, second.ID); err != nil {
 							t.Fatal(err)
 						}
 						mustDo(t, e.s.linkTodoAgent(ctx, second.ID, "box", "agent02", second.Title, "/code/diagnostics", "codex"))
@@ -1522,7 +1523,7 @@ func TestTodoContextHandoffAuthorizedLauncherSwitches(t *testing.T) {
 					if tc.readonly && (!plan.Tasks[0].Readonly || plan.Tasks[0].Permission != "plan") {
 						t.Fatalf("read-only retry lost its constraint: %+v", plan.Tasks[0])
 					}
-					if kept, ok := e.s.briefOfTodo(todo.ID); !ok || kept.ID != brief.ID {
+					if kept, ok := e.s.tbriefs.OfTodo(e.s, todo.ID); !ok || kept.ID != brief.ID {
 						t.Fatalf("brief lost: %+v", kept)
 					}
 					// Retrying the same plan must not create another todo, replacement or audit record.
@@ -1549,7 +1550,7 @@ func TestTodoContextHandoffAuthorizedLauncherSwitches(t *testing.T) {
 	}
 }
 
-func qualityHandoffFixture(t *testing.T) (*db.DB, *threadEnv, Todo, TaskBrief, func(context.Context) (*TodoContextHandoff, error)) {
+func qualityHandoffFixture(t *testing.T) (*db.DB, *threadEnv, Todo, briefs.TaskBrief, func(context.Context) (*TodoContextHandoff, error)) {
 	t.Helper()
 	database := taskRecoveryDatabase(t)
 	e, todo, brief := setupHandoffFixture(t, database, "claude", "claude", "default", proto.Session{SessionID: "agent01", Status: proto.StatusDone, State: proto.StateIdle})
@@ -1579,7 +1580,7 @@ func TestQualityHandoffCarriesAppendedCriteriaOnce(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		latest, ok := e.s.briefOfTodo(todo.ID)
+		latest, ok := e.s.tbriefs.OfTodo(e.s, todo.ID)
 		if !ok {
 			t.Fatal("missing amended brief")
 		}
@@ -1684,7 +1685,7 @@ func TestTodoContextHandoffPostgresColdBrief(t *testing.T) {
 			}))
 			s := newServiceOn(t, e.f, st)
 			mustDo(t, s.ensureTodosLoaded(ctx))
-			if _, ok := s.briefOfTodo(todo.ID); ok || todoNow(s, todo.ID).Notes != "" {
+			if _, ok := s.tbriefs.OfTodo(s, todo.ID); ok || todoNow(s, todo.ID).Notes != "" {
 				t.Fatal("expected a cold predecessor without a brief")
 			}
 			if path == "owner" {
@@ -1702,7 +1703,7 @@ func TestTodoContextHandoffPostgresColdBrief(t *testing.T) {
 			}
 			restarted := newServiceOn(t, e.f, st)
 			mustDo(t, restarted.ensureTodosLoaded(ctx))
-			b, ok := restarted.briefOfTodo(todo.ID)
+			b, ok := restarted.tbriefs.OfTodo(restarted, todo.ID)
 			if !ok || !b.Reconstructed || b.Handover != todo.Notes || b.ExpectMinutes != 45 || len(b.DoneWhen) != 1 || b.DoneWhen[0] != criterion {
 				t.Fatalf("incomplete reconstruction: %+v", b)
 			}

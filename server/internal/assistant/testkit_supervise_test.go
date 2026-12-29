@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/supervisionrole"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs/briefstest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -840,7 +841,7 @@ func editReviewPlan(t *testing.T, s *Service, todo Todo, change func(*PlanTask))
 
 func setReviewWorkMode(t *testing.T, s *Service, todo Todo, mode assistantwire.WorkMode) {
 	t.Helper()
-	if b, ok := s.briefOfTodo(todo.ID); ok && b.WorkModeNow == mode {
+	if b, ok := s.tbriefs.OfTodo(s, todo.ID); ok && b.WorkModeNow == mode {
 		return
 	}
 	if _, err := runJSON(t, s, "conv1", "task_scope", map[string]any{
@@ -1259,12 +1260,9 @@ func closeTodo(t *testing.T, s *Service, id string) {
 }
 
 // continuesTask records that to-do next carries on to-do prev (task_brief_todos.continues).
-func continuesTask(s *Service, next, prev string) {
-	b := &s.tbriefs
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.init()
-	b.links[next] = taskBriefLink{Brief: "brief_x", Continues: prev, At: time.Now()}
+func continuesTask(t testing.TB, s *Service, next, prev string) {
+	t.Helper()
+	briefstest.SeedLink(t, &s.tbriefs, s, next, "brief_x", prev)
 }
 
 // continuesService is a quiet service whose inbox saves to st, with the inbox signals on and the supervisor's message held back, so what waits can be read.

@@ -90,7 +90,7 @@ func TestContinuationOfAContinuedTodoIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	putTodo(e.s, Todo{ID: "todo_b", Title: "接着发版", Origin: "c1x1x1"})
-	if err := e.s.linkTaskBrief(ctx, brief.ID, "todo_b", "todo_a", "原 Agent 停了"); err != nil {
+	if err := e.s.tbriefs.Link(ctx, e.s, brief.ID, "todo_b", "todo_a", "原 Agent 停了"); err != nil {
 		t.Fatal(err)
 	}
 	before := todoCount(e.s)

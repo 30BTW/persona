@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -142,7 +143,7 @@ func TestCoreTaskListKeepsSharedLedgerHistoryPostgres(t *testing.T) {
 			clock := todoViewClock(e)
 			setTodosV2Enabled(t, e.s, mode.v2)
 			attachTaskMCPNode(t, e.s, e.f)
-			_, err = e.s.putTaskBrief(ctx, briefRecord{Goal: "Review the results", DoneWhen: []string{"Record the findings"}}, briefID)
+			_, err = e.s.tbriefs.Create(ctx, e.s, briefs.BriefRecord{Goal: "Review the results", DoneWhen: []string{"Record the findings"}}, briefID)
 			mustDo(t, err)
 
 			call := func(name, args string) proto.ToolResult {

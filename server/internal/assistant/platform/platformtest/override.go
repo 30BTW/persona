@@ -266,6 +266,15 @@ func (o DBOverride) InteractionRecord(ctx context.Context, id string) (*db.Inter
 	return o.DB.InteractionRecord(ctx, id)
 }
 
+func (o DBOverride) CreateTaskBrief(ctx context.Context, r db.TaskBriefRow) (bool, error) {
+	if f, ok := o.over.(interface {
+		CreateTaskBrief(context.Context, db.TaskBriefRow) (bool, error)
+	}); ok {
+		return f.CreateTaskBrief(ctx, r)
+	}
+	return o.DB.CreateTaskBrief(ctx, r)
+}
+
 func (o DBOverride) LinkTaskBriefTodo(ctx context.Context, l db.TaskBriefTodoRow) (bool, error) {
 	if f, ok := o.over.(interface {
 		LinkTaskBriefTodo(context.Context, db.TaskBriefTodoRow) (bool, error)

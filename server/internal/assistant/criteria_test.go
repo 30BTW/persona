@@ -219,7 +219,7 @@ func TestAcceptedReviewRequiresCompleteCurrentCriteria(t *testing.T) {
 			if after := todoNow(s, todo.ID); after.DoneAt != nil || !reflect.DeepEqual(after.Supervision, before.Supervision) {
 				t.Fatalf("a refused review wrote the task or ledger: before %+v, after %+v", before.Supervision, after.Supervision)
 			}
-			if brief, ok := s.briefOfTodo(todo.ID); ok && brief.Result != nil {
+			if brief, ok := s.tbriefs.OfTodo(s, todo.ID); ok && brief.Result != nil {
 				t.Fatalf("a refused review wrote the brief result: %+v", brief.Result)
 			}
 			if res, err := reviewErr(s, todo.ID, map[string]any{"verdict": "accepted", "checks": valid}); err != nil ||

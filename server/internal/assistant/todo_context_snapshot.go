@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/gates"
 	"github.com/nwverse/persona/server/internal/assistant/todohandoff"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -27,7 +28,7 @@ const (
 type todoHandoffBuildInput struct {
 	todo           Todo
 	source         todoPredecessorInfo
-	brief          *TaskBrief
+	brief          *briefs.TaskBrief
 	targetMachine  string
 	targetLauncher string
 	targetAgent    string
@@ -43,11 +44,11 @@ type todoHandoffBuildInput struct {
 	refresh        bool
 }
 
-func handoffBriefRevision(brief *TaskBrief) string {
+func handoffBriefRevision(brief *briefs.TaskBrief) string {
 	if brief == nil {
 		return ""
 	}
-	return brief.ID + "@" + brief.scopeRevision().UTC().Format(time.RFC3339Nano)
+	return brief.ID + "@" + brief.ScopeRevision().UTC().Format(time.RFC3339Nano)
 }
 
 // buildTodoContextHandoff reads a point-in-time snapshot. Transcript and workspace reads
@@ -145,7 +146,7 @@ func (s *Service) readHandoffDecisions(ctx context.Context, h *TodoContextHandof
 		return nil
 	}
 	var rows []db.TodoDecisionRow
-	for _, id := range s.continuationTodos(h.TodoID.String()) {
+	for _, id := range s.tbriefs.ContinuationTodos(h.TodoID.String()) {
 		part, err := st.ListTodoDecisions(ctx, id, false)
 		if err != nil {
 			h.MissingSources = append(h.MissingSources, HandoffGap{
@@ -250,7 +251,7 @@ func (s *Service) archivedTodoRerunPrompt(ctx context.Context, todo Todo) string
 		return ""
 	}
 	original := todohandoff.CompleteOriginalInput(opening.Items, intValue(opening.ClearFloorSeq))
-	if brief, ok := s.briefOfTodo(todo.ID); ok && brief.StartedBy == briefByOwner && brief.Request != nil {
+	if brief, ok := s.tbriefs.OfTodo(s, todo.ID); ok && brief.StartedBy == briefs.ByOwner && brief.Request != nil {
 		r := brief.Request
 		return gates.MatchArchivedRerunPrompt(original, todo.Notes, true, r.Truncated, r.Part, r.MessageID, r.Conversation, r.Text)
 	}

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -20,17 +21,17 @@ func TestFollowupDispatchSeparationCoverage(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.setSessions("box", proto.Session{SessionID: "original01", MachineID: "box", Status: proto.StatusIdle, State: proto.StateIdle, Agent: "claude"})
-	args := func(distinct []TaskDistinctFrom) map[string]any {
+	args := func(distinct []briefs.TaskDistinctFrom) map[string]any {
 		return briefTask(map[string]any{"title": "Fix the landscape crash on login", "prompt": "Reproduce the landscape login crash",
 			"owner_step": "outward", "distinct_from": distinct})
 	}
 	for _, tc := range []struct {
 		name     string
-		distinct []TaskDistinctFrom
+		distinct []briefs.TaskDistinctFrom
 	}{
 		{"missing", nil},
-		{"empty", []TaskDistinctFrom{{TodoID: todo.ID, Reason: " \n "}}},
-		{"wrong candidate", []TaskDistinctFrom{{TodoID: "todo_other", Reason: "Independent validation"}}},
+		{"empty", []briefs.TaskDistinctFrom{{TodoID: todo.ID, Reason: " \n "}}},
+		{"wrong candidate", []briefs.TaskDistinctFrom{{TodoID: "todo_other", Reason: "Independent validation"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, refused := tool(t, s, "task_plan", args(tc.distinct))
@@ -40,7 +41,7 @@ func TestFollowupDispatchSeparationCoverage(t *testing.T) {
 		})
 	}
 	reason := "Independent validation on a clean checkout"
-	got, refused := tool(t, s, "task_plan", args([]TaskDistinctFrom{{TodoID: todo.ID, Reason: "  " + reason + "  "}}))
+	got, refused := tool(t, s, "task_plan", args([]briefs.TaskDistinctFrom{{TodoID: todo.ID, Reason: "  " + reason + "  "}}))
 	planID := planIDRe.FindString(got)
 	if refused || planID == "" {
 		t.Fatalf("covered separate work was refused: %v %s", refused, got)

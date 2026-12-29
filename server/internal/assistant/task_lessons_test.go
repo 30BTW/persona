@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -270,7 +271,7 @@ func TestLessonReviewsAndFriction(t *testing.T) {
 	if lessonFriction(list, nil, since, 0) {
 		t.Fatal("a rework before the earlier acceptance counted for this stretch")
 	}
-	brief := &TaskBrief{ExpectNow: 30, ActualMinutes: 59}
+	brief := &briefs.TaskBrief{ExpectNow: 30, ActualMinutes: 59}
 	if lessonFriction(list, brief, since, 0) {
 		t.Fatal("under twice the estimate is not friction")
 	}
@@ -278,7 +279,7 @@ func TestLessonReviewsAndFriction(t *testing.T) {
 	if !lessonFriction(list, brief, since, 0) {
 		t.Fatal("twice the estimate is friction")
 	}
-	scope := &TaskBrief{Log: []BriefEvent{{At: t0.Add(90 * time.Minute), Kind: briefEventScope, Change: "drop iPad"}}}
+	scope := &briefs.TaskBrief{Log: []briefs.BriefEvent{{At: t0.Add(90 * time.Minute), Kind: briefs.EventScope, Change: "drop iPad"}}}
 	if !lessonFriction(list, scope, since, 0) || lessonFriction(list, scope, t0.Add(100*time.Minute), 0) {
 		t.Fatal("a scope change counts only within the stretch")
 	}

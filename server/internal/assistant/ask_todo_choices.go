@@ -35,9 +35,9 @@ func (s *Service) lateGrant(ctx context.Context, a askTodo, choices []askChoice)
 		card = askround.ExpiredCard(ctx, st, a)
 	}
 	t, open := s.todoNow(string(card.TodoID))
-	brief, _ := s.briefOfTodo(t.ID)
+	brief, _ := s.tbriefs.OfTodo(s, t.ID)
 	if pred, linked := s.todoPredecessor(ctx, t); open && t.DoneAt == nil && linked && pred.executionNeedsApproval() {
-		r, ok = askround.LateGrant(card, choices, pred.agent.LinkedAt, t.ReopenedAt, s.todoStages(ctx)[t.ID].ReadonlyAt, brief.scopeRevision())
+		r, ok = askround.LateGrant(card, choices, pred.agent.LinkedAt, t.ReopenedAt, s.todoStages(ctx)[t.ID].ReadonlyAt, brief.ScopeRevision())
 	}
 	return card, r, ok
 }

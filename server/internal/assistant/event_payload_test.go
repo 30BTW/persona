@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -287,7 +288,7 @@ func TestSystemEventDeliveryBudgets(t *testing.T) {
 		t.Fatalf("relay receipt = %q", got)
 	}
 
-	quote := &relayRequest{BriefRequest: BriefRequest{Text: long, At: time.Now()}}
+	quote := &relayRequest{BriefRequest: briefs.BriefRequest{Text: long, At: time.Now()}}
 	msg.Quote = quote
 	msg.Text = strings.Repeat("x", eventActionBytes)
 	if got, spilled, err := s.budgetRelayEvent(ctx, machine, session, "owner quote", msg); err != nil || spilled || !strings.Contains(got, long) {

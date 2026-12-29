@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/dispatchmatch"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 )
 
 const (
@@ -26,7 +27,7 @@ func dispatchSimilarityBudget(background bool, runLauncher string) time.Duration
 	return dispatchSimilarityTimeout
 }
 
-func (s *Service) similarDispatch(ctx context.Context, task PlanTask, request *BriefRequest, todos []Todo, background bool) (Todo, bool) {
+func (s *Service) similarDispatch(ctx context.Context, task PlanTask, request *briefs.BriefRequest, todos []Todo, background bool) (Todo, bool) {
 	proposed := clip(task.Title, 160) + "\n" + clip(task.Goal, 400) + "\n" + clip(stripContext(task.Prompt), 1200)
 	if request != nil {
 		proposed += "\n" + clip(request.Text, 400)
@@ -40,7 +41,7 @@ func (s *Service) similarDispatch(ctx context.Context, task PlanTask, request *B
 		}) {
 			continue
 		}
-		brief, _ := s.briefOfTodo(todo.ID)
+		brief, _ := s.tbriefs.OfTodo(s, todo.ID)
 		byID[todo.ID] = todo
 		raw = append(raw, dispatchmatch.NewSimilarityCandidate(
 			todo.ID,

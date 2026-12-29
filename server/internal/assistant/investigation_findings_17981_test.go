@@ -544,7 +544,7 @@ func TestIssue17981DoneEvidenceUsesScopedSupervisorCheck(t *testing.T) {
 		}
 		got := todoNow(s, todo.ID)
 		i := slices.Index(got.Supervision.DoneWhen, investigateLogs.Next)
-		if i < 0 || got.Supervision.Criteria[i].State != criterionMet ||
+		if i < 0 || got.Supervision.Criteria[i].State != "met" ||
 			got.Supervision.Criteria[i].Evidence != evidence ||
 			!strings.HasPrefix(got.Supervision.Criteria[i].By, "supervisor:") {
 			t.Fatalf("done_evidence was not recorded as a supervisor check: %+v", got.Supervision.Criteria)
@@ -583,7 +583,7 @@ func TestIssue17981DoneEvidenceUsesScopedSupervisorCheck(t *testing.T) {
 			t.Fatalf("contradictory check error = %v", err)
 		}
 		got := todoNow(s, todo.ID)
-		if got.Supervision.Criteria[0].State == criterionMet || got.Supervision.Investigation.Items[0].Disposition.Done != "" {
+		if got.Supervision.Criteria[0].State == "met" || got.Supervision.Investigation.Items[0].Disposition.Done != "" {
 			t.Fatalf("contradictory review was partially written: %+v", got.Supervision)
 		}
 	})

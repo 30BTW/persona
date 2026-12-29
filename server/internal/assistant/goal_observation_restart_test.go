@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
@@ -17,7 +18,7 @@ func TestZeroCriteriaGoalProductObservationsSurviveRestart(t *testing.T) {
 				t.Fatal(err)
 			}
 			goal := "Review the research result"
-			_, err = s.putTaskBrief(t.Context(), briefRecord{taskContract: taskContract{WorkMode: assistantwire.WorkModeResearch}, StartedBy: briefByOwner, Goal: goal, DoneWhen: []string{}}, task.ID)
+			_, err = s.tbriefs.Create(t.Context(), s, briefs.BriefRecord{TaskContract: briefs.TaskContract{WorkMode: assistantwire.WorkModeResearch}, StartedBy: briefs.ByOwner, Goal: goal, DoneWhen: []string{}}, task.ID)
 			if err != nil {
 				t.Fatal(err)
 			}

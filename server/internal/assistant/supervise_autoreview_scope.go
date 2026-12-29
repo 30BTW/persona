@@ -48,7 +48,7 @@ func (s *Service) autoReviewTargetWithList(ctx context.Context, t Todo) (proto.S
 	if task.Readonly {
 		return proto.Session{}, "", nil, whyReviewReadonly
 	}
-	brief, _ := s.committedBriefOfTodo(t.ID)
+	brief, _ := s.tbriefs.CommittedOfTodo(s, t.ID)
 	switch brief.WorkModeNow {
 	case assistantwire.WorkModeResearch:
 		return proto.Session{}, "", nil, whyReviewResearch

@@ -90,7 +90,7 @@ func TestExistingTaskInboxOmittedSourceLeavesMultipleHandoffsUnlinked(t *testing
 				t.Fatal("unrelated handoffs blocked existing task work", err)
 			}
 			if name == "task_scope" {
-				after, _ := s.briefOfTodo(todo.ID)
+				after, _ := s.tbriefs.OfTodo(s, todo.ID)
 				if len(after.Log) != len(brief.Log)+1 {
 					t.Fatal("the scope change was not logged")
 				}

@@ -87,7 +87,7 @@ func (s *Service) recordTaskRuntimeReport(ctx context.Context, t Todo, machine, 
 	}
 	var initial assistantwire.TaskPhase
 	if phase == "" {
-		brief, _ := s.committedBriefOfTodo(t.ID)
+		brief, _ := s.tbriefs.CommittedOfTodo(s, t.ID)
 		if deliveryPR != "" || brief.WorkModeNow.Valid() {
 			switch kind {
 			case upReportProgress, upReportQuestion, upReportBlocked:
@@ -229,7 +229,7 @@ func (s *Service) runtimeInputs(ctx context.Context, id string) (runtimeInputs, 
 	}
 	in := runtimeInputs{checksReason: i18n.T(s.lang(ctx), "assistant-reports.pr_checks_pending")}
 	in.gate = func() string {
-		brief, _ := s.committedBriefOfTodo(id)
+		brief, _ := s.tbriefs.CommittedOfTodo(s, id)
 		settings, _ := s.cachedSettingsRead()
 		return taskapp.EffectiveDeliveryGate(deliveryGateOf(settings), brief.CompletionModeNow)
 	}

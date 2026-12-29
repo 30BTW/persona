@@ -279,7 +279,7 @@ func TestFollowContinuationsRespectsRejectedTombstone(t *testing.T) {
 	prev := supervisedTodo(t, e.s, "Old rollout")
 	next := supervisedTodo(t, e.s, "Next rollout")
 	closeTodo(t, e.s, prev.ID)
-	continuesTask(e.s, next.ID, prev.ID)
+	continuesTask(t, e.s, next.ID, prev.ID)
 	it := linkedItem(e.s, "lark:cont:1", prev.ID, "1", "follow-up", 1)
 	if _, err := st.TaskLinks().RejectInboxTaskLink(ctx, next.ID, "link-cont-rej", it.ID, time.Now().UTC()); err != nil {
 		t.Fatal(err)
