@@ -27,7 +27,7 @@ const windows = ['compact', 'regular'];
 const sections = groups.flatMap(secondaryPlacementSections);
 const nativeDefaults = [
   ['sidebarConversations', 'core/navigation.sidebar-conversations', '', ''],
-  ['inboxList', 'core/inbox.list-toolbar', 'filters search folders source-scopes history history-refresh selection-actions', ''],
+  ['inboxList', 'core/inbox.list-toolbar', 'filters search folders source-scopes history history-refresh selection-actions', 'sources compose'],
   ['inboxDetail', 'core/inbox.detail-toolbar', 'create-todo hand-off detail-status reply-quote', ''],
   ['taskBoard', 'core/tasks.board-toolbar', 'board-find open-detail create board-refresh', ''],
   ['taskDetail', 'core/tasks.detail-toolbar', 'done-check quiet delete open-deliverables handoff mark-seen', 'external-run add-gate'],

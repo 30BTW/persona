@@ -650,14 +650,15 @@ struct Index {
       if (index === 0) {
         MenuItem({content:tr('main_chat')}).onClick(() => { this.stack.clear(); this.openMain(); })
         MenuItem({ content: tr('flow_all_chats'), labelInfo: this.model.allChatsTotal() }).onClick(() => this.showAllChats(false)).id('shell.menu.chats')
-        MenuItem({content:tr('inbox_history_link_label')}).onClick(() => { this.openInboxHistory(); }).id('shell.menu.notifications')
+        if (this.shellEntryVisible('core/shell.peer-menu', 'core/shell.peer-notifications')) MenuItem({content:tr('inbox_history_link_label')}).onClick(() => { this.openInboxHistory(); }).id('shell.menu.notifications')
         if (this.model.isWeeklyReviewModuleAllowed()) {
           MenuItem({content:tr('weekly_review_title')}).onClick(() => { this.sheets.openWeeklyReviewSheet(); }).id('shell.menu.weekly_review')
         }
         if (action) NewConversationGroupItem({ actions: this.conversationGroupActions, action,
           current: (): boolean => this.sidebarMounted && this.compactPeerIndex() === index })
         MenuItem({content:tr('new_chat')}).onClick(() => this.newConversation())
-        if (this.model.eligibleLaunchComputers().length > 1) {
+        if (this.model.eligibleLaunchComputers().length > 1 &&
+          this.shellEntryVisible('core/shell.peer-menu', 'core/shell.new-chat-machine')) {
           MenuItemGroup({ header: tr('launch_computer_new_chat_on') }) {
             ForEach(this.model.eligibleLaunchComputers(), (comp: AssistantLaunchComputer) => {
               MenuItem({
@@ -685,7 +686,7 @@ struct Index {
               .onClick(() => { this.look.setAgentDisplay(mode); }).id('shell.agents.display.'+mode)
           },(mode:string) => mode)
         }
-        MenuItem({content:tr('search_sessions')}).onClick(() => this.showAllChats(true))
+        if (this.shellEntryVisible('core/shell.peer-menu', 'core/shell.search-sessions')) MenuItem({content:tr('search_sessions')}).onClick(() => this.showAllChats(true))
       }
       MenuItem({content:tr('projects')}).selected(this.model.section === 4).selectIcon(true)
         .onClick(() => this.openProjects()).id('shell.menu.projects')
@@ -842,7 +843,7 @@ struct Index {
               .onClick(()=>{if(this.menuCurrent('knowledge')) this.knowledgeMenu.choose(tag);}).id('knowledge.filter.'+tag)
           },(tag:string)=>tag)
         }
-        MenuItem({content:tr('ks_map_title')}).onClick(()=>{if(this.menuCurrent('knowledge'))this.knowledgeMenu.map();}).id('knowledge.map')
+        if (this.shellEntryVisible('core/knowledge.toolbar', 'core/knowledge.map')) MenuItem({content:tr('ks_map_title')}).onClick(()=>{if(this.menuCurrent('knowledge'))this.knowledgeMenu.map();}).id('knowledge.map')
       } else if (this.moduleMenuKind==='recordings') {
         if (this.meetingOptions.allowsPrivate) MenuItem({content:tr('phone_meeting_private')}).contentFont({size:Tokens.interfaceFontVp(16,this.environment.fontScale)}).selected(this.meetingOptions.marked).selectIcon(true).accessibilitySelected(this.meetingOptions.marked)
           .onClick(()=>{if(this.menuCurrent('recordings'))this.meetingOptions.togglePrivate();}).id('recordings.options.private')
@@ -870,10 +871,10 @@ struct Index {
           MenuItem({content:tr('background_activity')}).onClick(() => { if (this.menuCurrent('inbox')) this.openActivity(); })
             .id('inbox-background-activity')
         }
-        if (this.model.features.includes('inbox_sources')) MenuItem({content:tr('phone_inbox_sources')})
+        if (this.model.features.includes('inbox_sources') && this.shellEntryVisible('core/inbox.list-toolbar', 'core/inbox.sources')) MenuItem({content:tr('phone_inbox_sources')})
           .onClick(()=>{if(this.menuCurrent('inbox') && this.model.connected && this.model.features.includes('inbox_sources'))this.openSettings('phone_inbox_sources');})
           .id('inbox.more.sources')
-        if (this.model.mailModuleAllowed()) MenuItem({content:tr('mail_compose')}).enabled(this.canComposeFromMenu())
+        if (this.model.mailModuleAllowed() && this.shellEntryVisible('core/inbox.list-toolbar', 'core/inbox.compose')) MenuItem({content:tr('mail_compose')}).enabled(this.canComposeFromMenu())
           .onClick(()=>{if(this.menuCurrent('inbox') && this.canComposeFromMenu())this.inboxComposeRevision++;}).id('inbox.more.compose')
         MenuItem({content:tr('refresh')}).enabled(this.model.connected)
           .onClick(()=>{if(this.menuCurrent('inbox') && this.model.connected)this.inboxRefreshRevision++;}).id('inbox.more.refresh')
@@ -2002,8 +2003,12 @@ struct Index {
       }
     })
   }
+  private assistantCommandsVisible(): boolean {
+    return this.shellEntryVisible('core/spaces.assistant-menu', 'core/spaces.new-assistant') ||
+      this.shellEntryVisible('core/spaces.assistant-menu', 'core/spaces.manage-assistants');
+  }
   @Builder assistantMenuCommand(create: boolean, scope: string) {
-    Button({type:ButtonType.Normal}) {
+    if (this.shellEntryVisible('core/spaces.assistant-menu', create ? 'core/spaces.new-assistant' : 'core/spaces.manage-assistants')) Button({type:ButtonType.Normal}) {
       Row({space:12}) {
         Stack() {
           Circle().width(this.phone.assistantWell()).height(this.phone.assistantWell()).fill(create ? this.phone.assistantMenuTint() : $r('app.color.persona_switcher_ink')).opacity(0.15)
@@ -2025,7 +2030,7 @@ struct Index {
       if (this.drawerManagers.length) {
         Scroll() { Column() { ForEach(this.drawerManagers,(row:ResourceRow) => { this.managerChoice(row,scope); },(row:ResourceRow) => row.key()) }.width('100%') }
           .width('100%').constraintSize({maxHeight:this.managerListHeight()}).scrollBar(BarState.Auto).id('spaces.assistant_list')
-        Divider().color(Colors.divider).strokeWidth(0.33).margin({left:8,right:8,top:4,bottom:4})
+        if (this.assistantCommandsVisible()) Divider().color(Colors.divider).strokeWidth(0.33).margin({left:8,right:8,top:4,bottom:4})
       }
       this.assistantMenuCommand(true,scope); this.assistantMenuCommand(false,scope)
       if (shouldShowNarrowSidebarFullscreen(this.wide(), !!this.fullscreenComputer)) Button({type:ButtonType.Normal}) {
@@ -2161,28 +2166,28 @@ struct Index {
             .width('100%').constraintSize({minHeight:this.drawerMetric(44)}).padding({left:12,right:12})
         }.onClick(() => { if (this.drawerAcceptsTap()) { this.spacesShown = false; this.sheets.autoChatsSheetShown = true; } }).id('spaces.all_chats')
         if (this.model.connected) {
-          ListItem() {
+          if (this.shellEntryVisible('core/navigation.drawer-actions', 'core/navigation.drawer-spaces')) ListItem() {
             Row({ space: 16 }) {
               SymbolGlyph($r('sys.symbol.square_stack_3d')).fontSize(String(this.drawerMetric(this.wide() ? 20 : 22))+'vp').fontColor([Colors.link]).width(this.drawerMetric(24))
               Text(tr('spaces_title')).fontSize(Tokens.typeSize('bodyUi', false)).minFontScale(Tokens.typeMinScale('bodyUi')).maxFontScale(Tokens.typeMaxScale('bodyUi')).fontColor(Colors.ink).maxLines(1).textOverflow({overflow:TextOverflow.Ellipsis}).layoutWeight(1)
               SymbolGlyph(Symbols.expand).fontSize('12vp').fontColor([Colors.secondary])
             }.width('100%').constraintSize({ minHeight: this.drawerMetric(44) }).padding({ left: 12, right: 12 })
           }.onClick(() => { if (this.drawerAcceptsTap()) { this.spacesShown = false; this.sheets.spacesSheetShown = true; } }).id('spaces.domain_spaces')
-          ListItem() {
+          if (this.shellEntryVisible('core/navigation.drawer-actions', 'core/navigation.drawer-directions')) ListItem() {
             Row({ space: 16 }) {
               SymbolGlyph($r('sys.symbol.pin')).fontSize(String(this.drawerMetric(this.wide() ? 20 : 22))+'vp').fontColor([Colors.working]).width(this.drawerMetric(24))
               Text(tr('directions_title')).fontSize(Tokens.typeSize('bodyUi', false)).minFontScale(Tokens.typeMinScale('bodyUi')).maxFontScale(Tokens.typeMaxScale('bodyUi')).fontColor(Colors.ink).maxLines(1).textOverflow({overflow:TextOverflow.Ellipsis}).layoutWeight(1)
               SymbolGlyph(Symbols.expand).fontSize('12vp').fontColor([Colors.secondary])
             }.width('100%').constraintSize({ minHeight: this.drawerMetric(44) }).padding({ left: 12, right: 12 })
           }.onClick(() => { if (this.drawerAcceptsTap()) { this.spacesShown = false; this.sheets.directionsSheetShown = true; } }).id('spaces.directions_sheet')
-          ListItem() {
+          if (this.shellEntryVisible('core/navigation.drawer-actions', 'core/navigation.drawer-full-search')) ListItem() {
             Row({ space: 16 }) {
               SymbolGlyph(Symbols.search).fontSize(String(this.drawerMetric(this.wide() ? 20 : 22))+'vp').fontColor([Colors.link]).width(this.drawerMetric(24))
               Text(tr('assistant_full_search_title')).fontSize(Tokens.typeSize('bodyUi', false)).minFontScale(Tokens.typeMinScale('bodyUi')).maxFontScale(Tokens.typeMaxScale('bodyUi')).fontColor(Colors.ink).maxLines(1).textOverflow({overflow:TextOverflow.Ellipsis}).layoutWeight(1)
               SymbolGlyph(Symbols.expand).fontSize('12vp').fontColor([Colors.secondary])
             }.width('100%').constraintSize({ minHeight: this.drawerMetric(44) }).padding({ left: 12, right: 12 })
           }.onClick(() => { if (this.drawerAcceptsTap()) { this.spacesShown = false; this.sheets.fullSearchSheetShown = true; } }).id('spaces.full_search')
-          ListItem() {
+          if (this.shellEntryVisible('core/navigation.drawer-actions', 'core/navigation.drawer-standing-auth')) ListItem() {
             Row({ space: 16 }) {
               SymbolGlyph($r('sys.symbol.checkmark_shield')).fontSize(String(this.drawerMetric(this.wide() ? 20 : 22))+'vp').fontColor([Colors.ai]).width(this.drawerMetric(24))
               Text(tr('standing_auth_title')).fontSize(Tokens.typeSize('bodyUi', false)).minFontScale(Tokens.typeMinScale('bodyUi')).maxFontScale(Tokens.typeMaxScale('bodyUi')).fontColor(Colors.ink).maxLines(1).textOverflow({overflow:TextOverflow.Ellipsis}).layoutWeight(1)
@@ -2198,7 +2203,7 @@ struct Index {
               }.width('100%').constraintSize({ minHeight: this.drawerMetric(44) }).padding({ left: 12, right: 12 })
             }.onClick(() => { if (this.drawerAcceptsTap()) { this.spacesShown = false; if (supportsHomeTerminal(this.model.features, this.model.demo)) this.sheets.openHomeTerminal(); else this.openTerminalsFor(); } }).id('spaces.terminals')
           }
-          if (this.model.connected && (this.model.features.includes('web_publishing') || this.model.demo)) {
+          if (this.model.connected && (this.model.features.includes('web_publishing') || this.model.demo) && this.shellEntryVisible('core/navigation.drawer-actions', 'core/navigation.drawer-published-pages')) {
             ListItem() {
               Row({ space: 16 }) {
                 SymbolGlyph($r('sys.symbol.globe_badge_heart')).fontSize(String(this.drawerMetric(this.wide() ? 20 : 22))+'vp').fontColor([Colors.link]).width(this.drawerMetric(24))
@@ -2208,7 +2213,7 @@ struct Index {
             }.onClick(() => { if (this.drawerAcceptsTap()) { this.spacesShown = false; this.sheets.webPublishSheetOpen = true; } }).id('spaces.published_pages')
           }
         }
-        if (starredStore.isOffered(this.model)) {
+        if (starredStore.isOffered(this.model) && this.shellEntryVisible('core/navigation.drawer-actions', 'core/navigation.drawer-starred')) {
           ListItem() {
             Row({ space: 16 }) {
               SymbolGlyph($r('sys.symbol.star')).fontSize(String(this.drawerMetric(this.wide() ? 20 : 22))+'vp').fontColor([Colors.working]).width(this.drawerMetric(24))
@@ -2360,6 +2365,9 @@ struct Index {
   private placementFormFactor(): UIPlacementFormFactor { return this.wide() ? 'regular' : 'compact'; }
   private headerMenuEntryVisible(identity: string): boolean {
     return headerMenuActionVisible(this.model.publicPlacementRead, this.placementFormFactor(), identity);
+  }
+  private shellEntryVisible(regionId: string, entryId: string): boolean {
+    return regionActionVisibility(this.model.publicPlacementRead, this.placementFormFactor(), regionId, entryId) !== 'hidden';
   }
   private screenEntryVisible(): boolean {
     return regionActionVisibility(this.model.publicPlacementRead, this.placementFormFactor(),

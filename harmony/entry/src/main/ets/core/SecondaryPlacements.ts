@@ -8,10 +8,11 @@ import type { UIPlacementRead } from './UIPlacementsLegacyCompat';
 import type { UIPlacementEditorStatus } from './UIPlacementReads';
 import type { UIPlacementBucket, UIPlacementID, UIPlacementOp, UIPlacementPatch, UIPlacementResolvedBucket, UIPlacementResolvedEntry, UIPlacementTarget, UIPlacementVariantChoices, UIPlacementVisibility } from '../models/UIPlacementsWire';
 
-export type SecondaryPlacementGroup = 'sidebar' | 'inbox' | 'tasks' | 'agents' | 'terminal' | 'files' | 'headerMenu';
+export type SecondaryPlacementGroup = 'sidebar' | 'inbox' | 'tasks' | 'agents' | 'terminal' | 'files' | 'headerMenu' | 'shell' | 'devices';
 export type SecondaryPlacementSection = 'sidebarConversations' | 'inboxList' | 'inboxDetail' | 'taskBoard' | 'taskDetail' |
   'agentDirectory' | 'agentRow' | 'worktree' | 'agentHistory' | 'terminal' | 'filePreview' | 'fileBrowser' | 'workspaceTabs' |
-  'headerOverflow' | 'headerActions' | 'sidebarHeader';
+  'headerOverflow' | 'headerActions' | 'sidebarHeader' | 'drawerActions' | 'peerMenu' | 'assistantMenu' |
+  'knowledgeToolbar' | 'deviceActions';
 
 interface SecondaryOption extends UIPlacementOption {
   regular?: UIPlacementVisibility;
@@ -56,6 +57,8 @@ const regions: SecondaryRegion[] = [
     option('core/inbox.history', 'inbox_tab_history'),
     option('core/inbox.history-refresh', 'inbox_history_refresh'),
     option('core/inbox.selection-actions', 'batch_select_toggle'),
+    option('core/inbox.sources', 'phone_inbox_sources', 'hidden', undefined, false, 'more', true),
+    option('core/inbox.compose', 'mail_compose', 'hidden', undefined, false, 'more', true),
   ]),
   region('inboxDetail', 'inbox', 'core/inbox.detail-toolbar', 'conversation_layout_inbox_detail', [
     option('core/inbox.create-todo', 'inbox_add_to_todos'),
@@ -153,6 +156,29 @@ const regions: SecondaryRegion[] = [
   ]),
   region('sidebarHeader', 'headerMenu', 'core/navigation.sidebar-header', 'conversation_layout_header', [
     option('core/navigation.quick-palette', 'quick_palette_title', 'hidden', undefined, false, 'pinned', true),
+  ]),
+  region('drawerActions', 'shell', 'core/navigation.drawer-actions', 'spaces_title', [
+    option('core/navigation.drawer-spaces', 'spaces_title', 'hidden', undefined, false, 'pinned', true),
+    option('core/navigation.drawer-directions', 'directions_title', 'hidden', undefined, false, 'pinned', true),
+    option('core/navigation.drawer-full-search', 'assistant_full_search_title', 'hidden', undefined, false, 'pinned', true),
+    option('core/navigation.drawer-standing-auth', 'standing_auth_title', 'hidden', undefined, false, 'pinned', true),
+    option('core/navigation.drawer-published-pages', 'web_publish_title', 'hidden', undefined, false, 'pinned', true),
+    option('core/navigation.drawer-starred', 'starred_messages', 'hidden', undefined, false, 'pinned', true),
+  ]),
+  region('peerMenu', 'shell', 'core/shell.peer-menu', 'conversation_layout_peer_menu', [
+    option('core/shell.peer-notifications', 'inbox_history_link_label', 'hidden', undefined, false, 'more', true),
+    option('core/shell.new-chat-machine', 'launch_computer_new_chat_on', 'hidden', undefined, false, 'more', true),
+    option('core/shell.search-sessions', 'search_sessions', 'hidden', undefined, false, 'more', true),
+  ]),
+  region('assistantMenu', 'shell', 'core/spaces.assistant-menu', 'conversation_layout_assistant_switcher', [
+    option('core/spaces.new-assistant', 'phone_new_assistant', 'hidden', undefined, false, 'more', true),
+    option('core/spaces.manage-assistants', 'phone_manage_assistants', 'hidden', undefined, false, 'more', true),
+  ]),
+  region('knowledgeToolbar', 'shell', 'core/knowledge.toolbar', 'knowledge', [
+    option('core/knowledge.map', 'ks_map_title', 'hidden', undefined, false, 'more', true),
+  ]),
+  region('deviceActions', 'devices', 'core/devices.actions', 'phone_machines', [
+    option('core/devices.remove-machine', 'removal_remove_machine_action', 'hidden', undefined, false, 'pinned', true),
   ]),
 ];
 

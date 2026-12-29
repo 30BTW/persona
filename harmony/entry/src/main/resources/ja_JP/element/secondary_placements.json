@@ -20,6 +20,9 @@
     {"name": "conversation_layout_restore_group", "value": "グループの既定値に戻す"},
     {"name": "conversation_layout_sidebar_mode", "value": "サイドバーレイアウト"},
     {"name": "conversation_layout_sidebar_mode_default", "value": "標準1列"},
-    {"name": "conversation_layout_sidebar_mode_three_column", "value": "タブ"}
+    {"name": "conversation_layout_sidebar_mode_three_column", "value": "タブ"},
+    {"name": "conversation_layout_shell", "value": "ナビゲーションとメニュー"},
+    {"name": "conversation_layout_peer_menu", "value": "上部切替メニュー"},
+    {"name": "conversation_layout_assistant_switcher", "value": "アシスタント切替"}
   ]
 }

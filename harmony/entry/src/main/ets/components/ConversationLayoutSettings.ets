@@ -68,10 +68,12 @@ import { ComposerModelLabel } from './ComposerModelLabel';
 import { SidebarLayoutSettings } from './SidebarLayoutSettings';
 import { LayoutMoveButtons } from './LayoutMoveButtons';
 
-const secondaryGroups: SecondaryPlacementGroup[] = ['inbox', 'tasks', 'agents', 'terminal', 'files', 'headerMenu'];
+const secondaryGroups: SecondaryPlacementGroup[] = ['inbox', 'tasks', 'agents', 'terminal', 'files', 'headerMenu', 'shell', 'devices'];
 function groupLabel(group: SecondaryPlacementGroup): string {
   if (group === 'tasks') return 'conversation_layout_tasks';
   if (group === 'headerMenu') return 'conversation_layout_header';
+  if (group === 'shell') return 'conversation_layout_shell';
+  if (group === 'devices') return 'phone_machines';
   return group;
 }
 

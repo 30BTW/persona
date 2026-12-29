@@ -1,4 +1,4 @@
-recommendation e5e63da6a3e10591668258338a8856c8bd3ccedbec57228707ade706d9335596
+recommendation 92398ef15753baa1e89f2bcc6119bb3d8a6c6c009c451cdef38eba7da870293a
 global 558f8eff7ccc8426e0bad1b3ea8fbf960128e7f23c09f228de1b73122027e314
 compact c5fee5c56b91adb68a170507c478bb827ecb12d9fbf12117502c0cf82a63e019
 regular 4b9f221d36f1ac60eb90d762851a96f480929f48994df9702b639f7da8aca67b
@@ -237,7 +237,7 @@ android:regular core/todos.calendar-options core/todos.device-events=hidden
 android:regular core/published.card-actions core/published.manage-data=hidden core/published.permanent-delete=hidden
 android:regular core/conversation.delivery-actions core/conversation.stop-background-and-send=hidden
 android:regular core/web-and-document-preview.toolbar core/web-and-document-preview.copy-link=more core/web-and-document-preview.open-tab=more core/web-and-document-preview.open-app=hidden core/web-and-document-preview.share=hidden
-harmony:compact 3ba9e1fec7702b7c65c08b87f97776283d2af234692c31e503c2439c2ec2ed9d
+harmony:compact 54da4a370cd6f5d8c690886604641bb4ba80c9d44b9a341de98b7a5c738f8764
 harmony:compact core/conversation.header core/conversation.files=more core/conversation.new-chat=pinned core/conversation.share=more core/conversation.ask-on-side=more core/conversation.export=more core/conversation.topics=more core/conversation.terminal=more core/conversation.pin=hidden core/conversation.delete=hidden core/conversation.background-activity=hidden core/conversation.developer-share=hidden
 harmony:compact core/conversation.header-actions core/conversation.screen=hidden
 harmony:compact core/conversation.header-overflow core/conversation.review-session=hidden core/conversation.review-session-with=hidden
@@ -247,7 +247,7 @@ harmony:compact core/composer.actions core/composer.open-attachments=pinned core
 harmony:compact core/files.preview-toolbar core/files.view-mode=pinned core/files.edit=pinned core/files.preview-port=pinned core/files.archive-entry-download=pinned core/files.archive-filter=pinned
 harmony:compact core/navigation.sidebar-header core/navigation.quick-palette=hidden
 harmony:compact core/navigation.sidebar-conversations core/navigation.conversation-row-direction-badge=hidden
-harmony:compact core/inbox.list-toolbar core/inbox.filters=pinned core/inbox.search=pinned core/inbox.folders=pinned core/inbox.source-scopes=pinned core/inbox.history=pinned core/inbox.history-refresh=pinned core/inbox.selection-actions=pinned
+harmony:compact core/inbox.list-toolbar core/inbox.filters=pinned core/inbox.search=pinned core/inbox.folders=pinned core/inbox.source-scopes=pinned core/inbox.history=pinned core/inbox.history-refresh=pinned core/inbox.selection-actions=pinned core/inbox.sources=hidden core/inbox.compose=hidden
 harmony:compact core/agents.directory-actions core/agents.directory-search=more core/agents.directory-filters=pinned core/agents.directory-grouping=pinned core/agents.directory-style=more core/agents.directory-new-agent=pinned core/agents.directory-new-in-group=more core/agents.directory-group-actions=more
 harmony:compact core/agents.row-menu core/agents.row-seen=more core/agents.row-pin=more core/agents.row-rename=more core/agents.row-mute=more core/agents.row-close=more core/agents.row-delete=more
 harmony:compact core/agents.worktree-actions core/agents.worktree-open=more core/agents.worktree-new-agent=more core/agents.worktree-new-child=more core/agents.worktree-rename=more core/agents.worktree-copy-name=more core/agents.worktree-copy-path=more core/agents.worktree-parent=more core/agents.worktree-delete=more core/agents.worktree-close-space=more
@@ -258,7 +258,12 @@ harmony:compact core/terminal.history-and-pane-actions core/terminal.new=pinned 
 harmony:compact core/inbox.detail-toolbar core/inbox.create-todo=pinned core/inbox.hand-off=pinned core/inbox.detail-status=pinned core/inbox.reply-quote=pinned
 harmony:compact core/tasks.board-toolbar core/tasks.board-find=pinned core/tasks.open-detail=pinned core/tasks.create=hidden core/tasks.board-refresh=hidden
 harmony:compact core/tasks.detail-toolbar core/tasks.add-gate=hidden core/tasks.external-run=hidden core/tasks.done-check=pinned core/tasks.quiet=pinned core/tasks.delete=pinned core/tasks.open-deliverables=pinned core/tasks.handoff=pinned core/tasks.mark-seen=hidden
-harmony:regular 88d25f41368e956dcaa55576fcbde82e8a385f84e863fa5239ba810a75596387
+harmony:compact core/devices.actions core/devices.remove-machine=hidden
+harmony:compact core/knowledge.toolbar core/knowledge.map=hidden
+harmony:compact core/navigation.drawer-actions core/navigation.drawer-spaces=hidden core/navigation.drawer-directions=hidden core/navigation.drawer-full-search=hidden core/navigation.drawer-standing-auth=hidden core/navigation.drawer-published-pages=hidden core/navigation.drawer-starred=hidden
+harmony:compact core/shell.peer-menu core/shell.peer-notifications=hidden core/shell.new-chat-machine=hidden core/shell.search-sessions=hidden
+harmony:compact core/spaces.assistant-menu core/spaces.new-assistant=hidden core/spaces.manage-assistants=hidden
+harmony:regular 99d644e5847bdc8e7e4f5c7da7b7c718b3294b42e60f4680de97459cc3327e16
 harmony:regular core/conversation.header core/conversation.new-chat=pinned core/conversation.share=more core/conversation.ask-on-side=more core/conversation.export=more core/conversation.topics=more core/conversation.pin=hidden core/conversation.delete=hidden core/conversation.background-activity=hidden core/conversation.developer-share=hidden
 harmony:regular core/conversation.header-actions core/conversation.screen=hidden
 harmony:regular core/conversation.header-overflow core/conversation.review-session=hidden core/conversation.review-session-with=hidden
@@ -268,7 +273,7 @@ harmony:regular core/composer.actions core/composer.open-attachments=pinned core
 harmony:regular core/files.preview-toolbar core/files.view-mode=pinned core/files.edit=pinned core/files.preview-port=pinned core/files.archive-entry-download=pinned core/files.archive-filter=pinned
 harmony:regular core/navigation.sidebar-header core/navigation.quick-palette=hidden
 harmony:regular core/navigation.sidebar-conversations core/navigation.conversation-row-direction-badge=hidden
-harmony:regular core/inbox.list-toolbar core/inbox.filters=pinned core/inbox.search=pinned core/inbox.folders=pinned core/inbox.source-scopes=pinned core/inbox.history=pinned core/inbox.history-refresh=pinned core/inbox.selection-actions=pinned
+harmony:regular core/inbox.list-toolbar core/inbox.filters=pinned core/inbox.search=pinned core/inbox.folders=pinned core/inbox.source-scopes=pinned core/inbox.history=pinned core/inbox.history-refresh=pinned core/inbox.selection-actions=pinned core/inbox.sources=hidden core/inbox.compose=hidden
 harmony:regular core/agents.directory-actions core/agents.directory-search=pinned core/agents.directory-filters=pinned core/agents.directory-grouping=more core/agents.directory-new-agent=pinned core/agents.directory-new-in-group=more core/agents.directory-group-actions=more
 harmony:regular core/agents.row-menu core/agents.row-seen=more core/agents.row-pin=more core/agents.row-rename=more core/agents.row-mute=more core/agents.row-close=more core/agents.row-delete=more
 harmony:regular core/agents.worktree-actions core/agents.worktree-open=more core/agents.worktree-new-agent=more core/agents.worktree-new-child=more core/agents.worktree-rename=more core/agents.worktree-copy-name=more core/agents.worktree-copy-path=more core/agents.worktree-parent=more core/agents.worktree-delete=more core/agents.worktree-close-space=more
@@ -279,6 +284,11 @@ harmony:regular core/terminal.history-and-pane-actions core/terminal.new=pinned 
 harmony:regular core/inbox.detail-toolbar core/inbox.create-todo=pinned core/inbox.hand-off=pinned core/inbox.detail-status=pinned core/inbox.reply-quote=pinned
 harmony:regular core/tasks.board-toolbar core/tasks.board-find=pinned core/tasks.open-detail=pinned core/tasks.create=hidden core/tasks.board-refresh=hidden
 harmony:regular core/tasks.detail-toolbar core/tasks.add-gate=hidden core/tasks.external-run=hidden core/tasks.done-check=pinned core/tasks.quiet=pinned core/tasks.delete=pinned core/tasks.open-deliverables=pinned core/tasks.handoff=pinned core/tasks.mark-seen=hidden
+harmony:regular core/devices.actions core/devices.remove-machine=hidden
+harmony:regular core/knowledge.toolbar core/knowledge.map=hidden
+harmony:regular core/navigation.drawer-actions core/navigation.drawer-spaces=hidden core/navigation.drawer-directions=hidden core/navigation.drawer-full-search=hidden core/navigation.drawer-standing-auth=hidden core/navigation.drawer-published-pages=hidden core/navigation.drawer-starred=hidden
+harmony:regular core/shell.peer-menu core/shell.peer-notifications=hidden core/shell.new-chat-machine=hidden core/shell.search-sessions=hidden
+harmony:regular core/spaces.assistant-menu core/spaces.new-assistant=hidden core/spaces.manage-assistants=hidden
 presentation web:compact/core/composer.actions/core/composer.status-source=bottom-bar
 presentation web:compact/core/composer.actions/core/composer.status-quota=bottom-bar
 presentation web:compact/core/composer.actions/core/composer.status-workspace=in-composer

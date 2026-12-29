@@ -331,7 +331,8 @@ export struct MachineRemoveSection {
   }
 
   private isVisible(): boolean {
-    return isMachineRemovalVisible(this.model.features, this.machineTarget(), this.model.demo);
+    return isMachineRemovalVisible(this.model.features, this.machineTarget(), this.model.demo) &&
+      this.model.placementRegionActionVisible('core/devices.actions', 'core/devices.remove-machine');
   }
 
   private canTapRemove(): boolean {

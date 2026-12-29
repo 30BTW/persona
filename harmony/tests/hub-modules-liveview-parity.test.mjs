@@ -577,7 +577,7 @@ test('UI files wire module guards, keep lark extension visible, skip disabled ch
   assert.match(index, /dispatchXiaoYiRoute\(/);
   assert.match(indexHelpers, /if \(dest === 'todos'\) \{ host\.openSpace\(model\.todosPageVisible\(\) \? 'todo' : 'persona'\); return; \}/);
   assert.match(indexHelpers, /if \(dest === 'inbox'\) \{ host\.openSpace\(model\.inboxPageVisible\(\) \? 'inbox' : 'persona'\); return; \}/);
-  assert.match(index, /if \(this\.model\.mailModuleAllowed\(\)\) MenuItem\(\{content:tr\('mail_compose'\)\}\)/);
+  assert.match(index, /if \(this\.model\.mailModuleAllowed\(\) &&\s*\n?\s*this\.shellEntryVisible\('core\/inbox\.list-toolbar', 'core\/inbox\.compose'\)\) MenuItem\(\{content:tr\('mail_compose'\)\}\)/);
 
   // InboxWorkspace.ets & InboxWorkspacePage.ets mail module guard keeps stored items readable & blocks openMailCompose
   assert.match(inboxPage, /this\.model\.mailModuleAllowed\(\)/);

@@ -194,7 +194,7 @@ func TestPublicRecommendationProjectsNativeSecondaryPages(t *testing.T) {
 			android: "filters=pinned search=pinned source-scopes=pinned selection-actions=pinned collaboration-groups=hidden",
 			harmony: `
 				filters=pinned search=pinned folders=pinned source-scopes=pinned history=pinned
-				history-refresh=pinned selection-actions=pinned`,
+				history-refresh=pinned selection-actions=pinned sources=hidden compose=hidden`,
 			ios: `
 				filters=pinned search=pinned folders=pinned source-scopes=pinned history=pinned
 				selection-actions=pinned`,
@@ -327,7 +327,21 @@ func TestPublicRecommendationProjectsNativeSecondaryPages(t *testing.T) {
 
 		{region: "core/overview.header"},
 		{region: "core/schedules.automation-toolbar"},
-		{region: "core/devices.actions"},
+		{region: "core/devices.actions", harmony: "remove-machine=hidden"},
+		{
+			region: "core/navigation.drawer-actions",
+			harmony: "drawer-spaces=hidden drawer-directions=hidden drawer-full-search=hidden " +
+				"drawer-standing-auth=hidden drawer-published-pages=hidden drawer-starred=hidden",
+		},
+		{
+			region:  "core/shell.peer-menu",
+			harmony: "peer-notifications=hidden new-chat-machine=hidden search-sessions=hidden",
+		},
+		{
+			region:  "core/spaces.assistant-menu",
+			harmony: "new-assistant=hidden manage-assistants=hidden",
+		},
+		{region: "core/knowledge.toolbar", harmony: "map=hidden"},
 		{region: "core/projects.spaces-actions", android: "space-edit-readme=hidden space-archive=hidden"},
 		{region: "core/messages.workspace-toolbar", android: "new-collaboration=hidden collaboration-mentions=hidden"},
 		{region: "core/todos.calendar-options", android: "device-events=hidden"},

@@ -20,6 +20,9 @@
     {"name": "conversation_layout_restore_group", "value": "恢复此组默认设置"},
     {"name": "conversation_layout_sidebar_mode", "value": "侧栏布局"},
     {"name": "conversation_layout_sidebar_mode_default", "value": "单列标准"},
-    {"name": "conversation_layout_sidebar_mode_three_column", "value": "分标签"}
+    {"name": "conversation_layout_sidebar_mode_three_column", "value": "分标签"},
+    {"name": "conversation_layout_shell", "value": "导航与菜单"},
+    {"name": "conversation_layout_peer_menu", "value": "顶部切换菜单"},
+    {"name": "conversation_layout_assistant_switcher", "value": "助手切换"}
   ]
 }

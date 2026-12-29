@@ -15,7 +15,7 @@ func inboxListRegionDecls() []regionDecl {
 	harmonyInboxListOrder := []assistantwire.UIPlacementID{
 		"core/inbox.history", "core/inbox.filters", "core/inbox.search",
 		"core/inbox.source-scopes", "core/inbox.folders", "core/inbox.history-refresh",
-		"core/inbox.selection-actions",
+		"core/inbox.selection-actions", "core/inbox.sources", "core/inbox.compose",
 	}
 	iosInboxListOrder := []assistantwire.UIPlacementID{
 		"core/inbox.source-scopes", "core/inbox.filters", "core/inbox.folders",
@@ -46,6 +46,16 @@ func inboxListRegionDecls() []regionDecl {
 				hostedEntry("core/inbox.selection-actions", pinned, "web", "android", "harmony", "ios").
 					scopePreAdoption("ios:compact", more),
 				hostedEntry("core/inbox.collaboration-groups", hidden, "android"),
+				// Harmony phone shell module "more" menu copies of the inbox sources shortcut and
+				// compose action. The shell mount is distinct from the in-page inbox toolbar.
+				hostedEntry("core/inbox.sources", hidden).
+					recAt("harmony:compact", hidden, "harmony").
+					recAt("harmony:regular", hidden, "harmony").
+					hostPreAdoption("harmony", more),
+				hostedEntry("core/inbox.compose", hidden).
+					recAt("harmony:compact", hidden, "harmony").
+					recAt("harmony:regular", hidden, "harmony").
+					hostPreAdoption("harmony", more),
 			},
 		},
 	}
@@ -240,6 +250,12 @@ func secondaryPageRegionDecls() []regionDecl {
 				webEntry("core/devices.share-setup", pinned),
 				webEntry("core/devices.connection-details", pinned),
 				webEntry("core/devices.paired-devices", pinned),
+				// Harmony machine detail danger-zone initiate-remove button; the dialog's
+				// confirm/cancel actions stay exempt (#45619).
+				hostedEntry("core/devices.remove-machine", hidden).
+					recAt("harmony:compact", hidden, "harmony").
+					recAt("harmony:regular", hidden, "harmony").
+					hostPreAdoption("harmony", pinned),
 			},
 		},
 		{
@@ -367,6 +383,12 @@ func webFixedRegionDecls() []regionDecl {
 			entries: []entryDecl{
 				webEntry("core/knowledge.search", hidden).webPreAdoptionMount(pinned),
 				webEntry("core/knowledge.filter-kind", hidden).webPreAdoptionMount(pinned),
+				// Harmony shell knowledge module "more" menu map shortcut. The in-page
+				// KnowledgeListPresentation only forwards openMap; the governed mount is Index.
+				hostedEntry("core/knowledge.map", hidden).
+					recAt("harmony:compact", hidden, "harmony").
+					recAt("harmony:regular", hidden, "harmony").
+					hostPreAdoption("harmony", more),
 			},
 		},
 		{

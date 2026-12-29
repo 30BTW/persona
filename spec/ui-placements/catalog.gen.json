@@ -12333,6 +12333,490 @@
       ]
     },
     {
+      "region_id": "core/navigation.drawer-actions",
+      "domain": "navigation",
+      "count_rule": "none",
+      "scopes": {
+        "harmony:compact": {
+          "released": {
+            "count_rule": "none",
+            "order": [
+              "core/navigation.drawer-spaces",
+              "core/navigation.drawer-directions",
+              "core/navigation.drawer-full-search",
+              "core/navigation.drawer-standing-auth",
+              "core/navigation.drawer-published-pages",
+              "core/navigation.drawer-starred"
+            ]
+          },
+          "recommended": {
+            "count_rule": "none",
+            "order": [
+              "core/navigation.drawer-spaces",
+              "core/navigation.drawer-directions",
+              "core/navigation.drawer-full-search",
+              "core/navigation.drawer-standing-auth",
+              "core/navigation.drawer-published-pages",
+              "core/navigation.drawer-starred"
+            ]
+          }
+        },
+        "harmony:regular": {
+          "released": {
+            "count_rule": "none",
+            "order": [
+              "core/navigation.drawer-spaces",
+              "core/navigation.drawer-directions",
+              "core/navigation.drawer-full-search",
+              "core/navigation.drawer-standing-auth",
+              "core/navigation.drawer-published-pages",
+              "core/navigation.drawer-starred"
+            ]
+          },
+          "recommended": {
+            "count_rule": "none",
+            "order": [
+              "core/navigation.drawer-spaces",
+              "core/navigation.drawer-directions",
+              "core/navigation.drawer-full-search",
+              "core/navigation.drawer-standing-auth",
+              "core/navigation.drawer-published-pages",
+              "core/navigation.drawer-starred"
+            ]
+          }
+        }
+      },
+      "entries": [
+        {
+          "id": "core/navigation.drawer-spaces",
+          "scopes": {
+            "harmony:compact": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "pinned"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "harmony:regular": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "pinned"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            }
+          }
+        },
+        {
+          "id": "core/navigation.drawer-directions",
+          "scopes": {
+            "harmony:compact": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "pinned"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "harmony:regular": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "pinned"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            }
+          }
+        },
+        {
+          "id": "core/navigation.drawer-full-search",
+          "scopes": {
+            "harmony:compact": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "pinned"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "harmony:regular": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "pinned"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            }
+          }
+        },
+        {
+          "id": "core/navigation.drawer-standing-auth",
+          "scopes": {
+            "harmony:compact": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "pinned"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "harmony:regular": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "pinned"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            }
+          }
+        },
+        {
+          "id": "core/navigation.drawer-published-pages",
+          "scopes": {
+            "harmony:compact": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "pinned"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "harmony:regular": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "pinned"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            }
+          }
+        },
+        {
+          "id": "core/navigation.drawer-starred",
+          "scopes": {
+            "harmony:compact": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "pinned"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "harmony:regular": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "pinned"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "region_id": "core/shell.peer-menu",
+      "domain": "navigation",
+      "count_rule": "none",
+      "scopes": {
+        "harmony:compact": {
+          "released": {
+            "count_rule": "none",
+            "order": [
+              "core/shell.peer-notifications",
+              "core/shell.new-chat-machine",
+              "core/shell.search-sessions"
+            ]
+          },
+          "recommended": {
+            "count_rule": "none",
+            "order": [
+              "core/shell.peer-notifications",
+              "core/shell.new-chat-machine",
+              "core/shell.search-sessions"
+            ]
+          }
+        },
+        "harmony:regular": {
+          "released": {
+            "count_rule": "none",
+            "order": [
+              "core/shell.peer-notifications",
+              "core/shell.new-chat-machine",
+              "core/shell.search-sessions"
+            ]
+          },
+          "recommended": {
+            "count_rule": "none",
+            "order": [
+              "core/shell.peer-notifications",
+              "core/shell.new-chat-machine",
+              "core/shell.search-sessions"
+            ]
+          }
+        }
+      },
+      "entries": [
+        {
+          "id": "core/shell.peer-notifications",
+          "scopes": {
+            "harmony:compact": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "harmony:regular": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            }
+          }
+        },
+        {
+          "id": "core/shell.new-chat-machine",
+          "scopes": {
+            "harmony:compact": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "harmony:regular": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            }
+          }
+        },
+        {
+          "id": "core/shell.search-sessions",
+          "scopes": {
+            "harmony:compact": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "harmony:regular": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "region_id": "core/spaces.assistant-menu",
+      "domain": "navigation",
+      "count_rule": "none",
+      "scopes": {
+        "harmony:compact": {
+          "released": {
+            "count_rule": "none",
+            "order": [
+              "core/spaces.new-assistant",
+              "core/spaces.manage-assistants"
+            ]
+          },
+          "recommended": {
+            "count_rule": "none",
+            "order": [
+              "core/spaces.new-assistant",
+              "core/spaces.manage-assistants"
+            ]
+          }
+        },
+        "harmony:regular": {
+          "released": {
+            "count_rule": "none",
+            "order": [
+              "core/spaces.new-assistant",
+              "core/spaces.manage-assistants"
+            ]
+          },
+          "recommended": {
+            "count_rule": "none",
+            "order": [
+              "core/spaces.new-assistant",
+              "core/spaces.manage-assistants"
+            ]
+          }
+        }
+      },
+      "entries": [
+        {
+          "id": "core/spaces.new-assistant",
+          "scopes": {
+            "harmony:compact": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "harmony:regular": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            }
+          }
+        },
+        {
+          "id": "core/spaces.manage-assistants",
+          "scopes": {
+            "harmony:compact": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "harmony:regular": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
       "region_id": "core/inbox.list-toolbar",
       "domain": "secondary",
       "count_rule": "truncate",
@@ -12391,7 +12875,9 @@
               "core/inbox.source-scopes",
               "core/inbox.folders",
               "core/inbox.history-refresh",
-              "core/inbox.selection-actions"
+              "core/inbox.selection-actions",
+              "core/inbox.sources",
+              "core/inbox.compose"
             ]
           },
           "recommended": {
@@ -12403,7 +12889,9 @@
               "core/inbox.source-scopes",
               "core/inbox.history",
               "core/inbox.history-refresh",
-              "core/inbox.selection-actions"
+              "core/inbox.selection-actions",
+              "core/inbox.sources",
+              "core/inbox.compose"
             ]
           }
         },
@@ -12417,7 +12905,9 @@
               "core/inbox.source-scopes",
               "core/inbox.folders",
               "core/inbox.history-refresh",
-              "core/inbox.selection-actions"
+              "core/inbox.selection-actions",
+              "core/inbox.sources",
+              "core/inbox.compose"
             ]
           },
           "recommended": {
@@ -12429,7 +12919,9 @@
               "core/inbox.source-scopes",
               "core/inbox.history",
               "core/inbox.history-refresh",
-              "core/inbox.selection-actions"
+              "core/inbox.selection-actions",
+              "core/inbox.sources",
+              "core/inbox.compose"
             ]
           }
         },
@@ -12995,6 +13487,68 @@
             "android:regular": {
               "released": {
                 "visibility": "hidden"
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            }
+          }
+        },
+        {
+          "id": "core/inbox.sources",
+          "scopes": {
+            "harmony:compact": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "harmony:regular": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            }
+          }
+        },
+        {
+          "id": "core/inbox.compose",
+          "scopes": {
+            "harmony:compact": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "harmony:regular": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
               },
               "recommended": {
                 "visibility": "hidden"
@@ -22746,6 +23300,34 @@
       "domain": "secondary",
       "count_rule": "overflow",
       "scopes": {
+        "harmony:compact": {
+          "released": {
+            "count_rule": "overflow",
+            "order": [
+              "core/devices.remove-machine"
+            ]
+          },
+          "recommended": {
+            "count_rule": "overflow",
+            "order": [
+              "core/devices.remove-machine"
+            ]
+          }
+        },
+        "harmony:regular": {
+          "released": {
+            "count_rule": "overflow",
+            "order": [
+              "core/devices.remove-machine"
+            ]
+          },
+          "recommended": {
+            "count_rule": "overflow",
+            "order": [
+              "core/devices.remove-machine"
+            ]
+          }
+        },
         "web:compact": {
           "released": {
             "count_rule": "overflow",
@@ -22943,6 +23525,37 @@
               },
               "recommended": {
                 "visibility": "pinned"
+              }
+            }
+          }
+        },
+        {
+          "id": "core/devices.remove-machine",
+          "scopes": {
+            "harmony:compact": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "pinned"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "harmony:regular": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "pinned"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
               }
             }
           }
@@ -25229,6 +25842,34 @@
       "domain": "secondary",
       "count_rule": "none",
       "scopes": {
+        "harmony:compact": {
+          "released": {
+            "count_rule": "none",
+            "order": [
+              "core/knowledge.map"
+            ]
+          },
+          "recommended": {
+            "count_rule": "none",
+            "order": [
+              "core/knowledge.map"
+            ]
+          }
+        },
+        "harmony:regular": {
+          "released": {
+            "count_rule": "none",
+            "order": [
+              "core/knowledge.map"
+            ]
+          },
+          "recommended": {
+            "count_rule": "none",
+            "order": [
+              "core/knowledge.map"
+            ]
+          }
+        },
         "web:compact": {
           "released": {
             "count_rule": "none",
@@ -25316,6 +25957,37 @@
                 "mounts": {
                   "pre_adoption": {
                     "visibility": "pinned"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            }
+          }
+        },
+        {
+          "id": "core/knowledge.map",
+          "scopes": {
+            "harmony:compact": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "harmony:regular": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
                   }
                 }
               },
