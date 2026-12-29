@@ -48,7 +48,7 @@ struct InboxView: View {
         SplitNavigation(path: $path, destinations: InboxDestinations(accounts: accountState.accounts)) {
             InboxPage(path: $path, accountState: accountState)
         } empty: {
-            SplitPlaceholder(symbol: Theme.Icon.inbox, title: String(localized: "Pick an Item"), message: String(localized: "Tap an item in the list on the left to see its details here."))
+            InboxSplitPlaceholder.view
         }
         .environment(\.feishuOpen) { path.append($0) }
         .feishuHandlesLinks { path.append($0) }
@@ -119,13 +119,22 @@ private struct InboxViewSwitch: View {
     }
 }
 
-/// Split-pane selection and task-linking modal holder for `InboxPage` on Duo/wide screens (kept as a single reference
-/// pointer to stay within `InboxPage`'s stack budget).
+/// Shared empty detail placeholder for both `InboxView` (`SplitNavigation`) and `InboxPage` (`DuoMasterDetail`).
+private enum InboxSplitPlaceholder {
+    @MainActor static var view: some View {
+        SplitPlaceholder(
+            symbol: Theme.Icon.inbox,
+            title: String(localized: "Pick an Item"),
+            message: String(localized: "Tap an item in the list on the left to see its details here.")
+        )
+    }
+}
+
+/// Split-pane selection and stale-cleanup confirmation holder for `InboxPage` on Duo/wide screens (kept as a single
+/// reference pointer to stay within `InboxPage`'s stack budget).
 @Observable @MainActor
 private final class DuoInboxSplitState {
     var selected: InboxItem?
-    var linkingItems: [InboxItem]?
-    var creatingTaskItems: [InboxItem]?
     var confirmingStaleCleanup = false
     init() {}
 }
@@ -161,16 +170,19 @@ private struct InboxSplitRowLink<Content: View>: View {
 
     var body: some View {
         if inSplit {
-            let active = split.selected?.key == item.key
-            Button {
-                Haptics.tap()
-                split.selected = item
-            } label: {
-                content()
+            DuoSplitRowLink(
+                isSelected: split.selected?.key == item.key,
+                highlight: .roundedBackground
+            ) {
+                Button {
+                    Haptics.tap()
+                    split.selected = item
+                } label: {
+                    content()
+                }
+            } compact: {
+                EmptyView()
             }
-            .buttonStyle(.plain)
-            .background(active ? Theme.accentTint : Color.clear,
-                        in: RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
         } else {
             content()
                 .background { NavigationLink(value: item) { EmptyView() }.opacity(0) }
@@ -234,11 +246,9 @@ struct InboxPage: View {
     @State private var showingMutes = false     // Muted
     @State private var showingRules = false     // Rules
     @State private var showingFolders = false   // Folders settings
-    @State private var movingFolder: InboxItem? // Move to folder… sheet
     @State private var showingSubscriptions = false  // source subscriptions (#2041)
     @State private var showingBackgroundActivity = false
-    @State private var ruling: InboxPolicyTarget? // a row's Rule for This Chat / Sender / Repository…
-    @State private var todoRequest: InboxTodoRequest? // rows waiting for their to-do's due time (#6480)
+    @State private var actionSheets = InboxActionSheetsState()
     @State private var confirming = false // Clear All over many items asks first
     @State private var groupClearing: InboxGroupClear? // a group title's Mark All Seen / Clear All: its choices, asked by the page
     @State private var listGeneration = 0 // the list's identity: a new one after each batch and each time it empties (`batch`)
@@ -357,7 +367,7 @@ struct InboxPage: View {
     private var hasActiveInboxModal: Bool {
         showingMutes || showingRules || showingFolders || showingSubscriptions || showingBackgroundActivity
             || composing != nil || editingDraft != nil || searchPresented || !query.isEmpty
-            || duoSplit.linkingItems != nil || duoSplit.creatingTaskItems != nil || duoSplit.confirmingStaleCleanup
+            || actionSheets.hasActiveSheet || duoSplit.confirmingStaleCleanup
             || picked != nil
     }
     #endif
@@ -417,9 +427,7 @@ struct InboxPage: View {
                 .onAppear { InboxBarLanding.shared.appeared(item) }
                 .onDisappear { InboxBarLanding.shared.disappeared(item) }
         } placeholder: {
-            SplitPlaceholder(symbol: Theme.Icon.inbox,
-                             title: String(localized: "Pick an Item"),
-                             message: String(localized: "Tap an item in the list on the left to see its details here."))
+            InboxSplitPlaceholder.view
         }
         .background {
             if !hasActiveInboxModal {
@@ -521,9 +529,15 @@ struct InboxPage: View {
                     list(waitingAgents)
                         .safeAreaInset(edge: .top, spacing: Theme.Space.flush) {
                             if searchPresented {
-                                TextField("Search Titles, Senders, and Content", text: $query)
-                                    .textFieldStyle(.roundedBorder)
-                                    .padding(.horizontal, Theme.Space.page)
+                                SearchCapsuleField(
+                                    prompt: String(localized: "Search Titles, Senders, and Content"),
+                                    text: $query,
+                                    surface: .chip(height: Theme.Size.wellL),
+                                    font: Theme.Font.secondary,
+                                    iconFont: Theme.Font.secondaryMedium
+                                )
+                                .padding(.horizontal, Theme.Space.page)
+                                .padding(.vertical, Theme.Space.xs)
                             }
                         }
                 } else if layout.choice(.search) == .hidden {
@@ -571,30 +585,16 @@ struct InboxPage: View {
                 .sheet(isPresented: $showingMutes) { InboxMutesView() }
                 .sheet(isPresented: $showingRules) { InboxRulesView() }
                 .sheet(isPresented: $showingFolders) { InboxFolderSettingsSheet() }
-                .sheet(item: $movingFolder) { InboxMoveFolderSheet(item: $0, knownFolders: itemProjection.knownFolders) }
                 .sheet(isPresented: $showingSubscriptions) { SubscriptionsSheet() }
                 .sheet(isPresented: $showingBackgroundActivity) {
                     if let key = model.assistantMain { BackgroundActivitySheet(key: key) }
                 }
-                .sheet(item: $ruling) { InboxPolicySheet(target: $0) }
-                .sheet(item: $todoRequest) { InboxDueSheet(request: $0) }
+                .inboxActionSheets(
+                    actionSheets,
+                    knownFolders: { itemProjection.knownFolders },
+                    onTaskSheetCompleted: { picked = nil }
+                )
                 #if os(iOS)
-                .sheet(isPresented: Binding(get: { duoSplit.linkingItems != nil }, set: { if !$0 { duoSplit.linkingItems = nil } })) {
-                    if let targetItems = duoSplit.linkingItems {
-                        InboxLinkTaskSheet(items: targetItems) {
-                            duoSplit.linkingItems = nil
-                            picked = nil
-                        }
-                    }
-                }
-                .sheet(isPresented: Binding(get: { duoSplit.creatingTaskItems != nil }, set: { if !$0 { duoSplit.creatingTaskItems = nil } })) {
-                    if let targetItems = duoSplit.creatingTaskItems {
-                        InboxCreateTaskSheet(items: targetItems) {
-                            duoSplit.creatingTaskItems = nil
-                            picked = nil
-                        }
-                    }
-                }
                 .accessibleConfirmationDialog(
                     String(localized: "Clean Up Stale Items?"),
                     isPresented: Binding(get: { duoSplit.confirmingStaleCleanup }, set: { duoSplit.confirmingStaleCleanup = $0 }),
@@ -663,8 +663,7 @@ struct InboxPage: View {
                     showingRules = false
                     showingFolders = false
                     showingBackgroundActivity = false
-                    movingFolder = nil
-                    ruling = nil
+                    actionSheets.resetForScopeChange()
                     editingDraft = nil
                     duoSplit.selected = nil
                     if !embedded, !path.isEmpty { path = NavigationPath() }
@@ -734,7 +733,7 @@ struct InboxPage: View {
                     } else if let tag = UserDefaults.standard.pref(.debugOpenInboxRule) {
                         for _ in 0..<20 where store.open.isEmpty { try? await Task.sleep(for: .milliseconds(500)) }
                         for it in openItems {
-                            if let m = it.mutes?.first(where: { $0.tag == tag }) { ruling = InboxPolicyTarget(item: it, option: m); break }
+                            if let m = it.mutes?.first(where: { $0.tag == tag }) { actionSheets.ruling = InboxPolicyTarget(item: it, option: m); break }
                         }
                     }
                     // `-openInboxFirst YES`: open the first open item (detail screenshots).
@@ -770,7 +769,7 @@ struct InboxPage: View {
                         try? await Task.sleep(for: .milliseconds(800))
                         let two = chosen(picked ?? [])
                         switch action.name {
-                        case PrefKey.debugShowInboxDue.name: todoRequest = InboxTodoRequest(items: two) { picked = nil }
+                        case PrefKey.debugShowInboxDue.name: actionSheets.todoRequest = InboxTodoRequest(items: two) { picked = nil }
                         case PrefKey.debugShowInboxMerge.name: store.merge(two) { picked = nil }
                         default: store.addTodos(two, due: .today) { picked = nil }
                         }
@@ -1283,16 +1282,16 @@ struct InboxPage: View {
             Menu {
                 #if os(iOS)
                 if horizontalSizeClass == .regular {
-                    Button { duoSplit.linkingItems = chosen } label: {
+                    Button { actionSheets.linkingItems = chosen } label: {
                         Label(String(localized: "Link to Existing Task…"), systemImage: Theme.Icon.link)
                     }
-                    Button { duoSplit.creatingTaskItems = chosen } label: {
+                    Button { actionSheets.creatingTaskItems = chosen } label: {
                         Label(String(localized: "Create Core Task…"), systemImage: Theme.Icon.goal)
                     }
                     Divider()
                 }
                 #endif
-                InboxDueButtons(add: { due in addTodos(chosen, due) }, pick: { todoRequest = InboxTodoRequest(items: chosen) { batch { self.picked = nil } } })
+                InboxDueButtons(add: { due in addTodos(chosen, due) }, pick: { actionSheets.todoRequest = InboxTodoRequest(items: chosen) { batch { self.picked = nil } } })
             } label: {
                 if words {
                     Text("Add to To-Dos")
@@ -1973,21 +1972,21 @@ struct InboxPage: View {
             Button { store.setDone(it, true) } label: { Label("Done [Inbox View 59f6c8]", systemImage: Theme.Icon.done) }
             #if os(iOS)
             if horizontalSizeClass == .regular {
-                Button { duoSplit.linkingItems = [it] } label: {
+                Button { actionSheets.linkingItems = [it] } label: {
                     Label(String(localized: "Link to Task…"), systemImage: Theme.Icon.link)
                 }
-                Button { duoSplit.creatingTaskItems = [it] } label: {
+                Button { actionSheets.creatingTaskItems = [it] } label: {
                     Label(String(localized: "Create Task…"), systemImage: Theme.Icon.goal)
                 }
             }
             #endif
             Menu {
-                InboxDueButtons(add: { store.addTodos([it], due: $0) }, pick: { todoRequest = InboxTodoRequest(items: [it]) })
+                InboxDueButtons(add: { store.addTodos([it], due: $0) }, pick: { actionSheets.todoRequest = InboxTodoRequest(items: [it]) })
             } label: { Label("Add to To-Dos", systemImage: Theme.Icon.todo) }
         }
         if foldersStore.supported {
             Section {
-                Button { movingFolder = it } label: {
+                Button { actionSheets.movingFolder = it } label: {
                     Label("Move to folder…", systemImage: Theme.Icon.folder)
                     if let folder = it.folder, !folder.isEmpty { Text(verbatim: folder) }
                 }
@@ -2003,7 +2002,7 @@ struct InboxPage: View {
                     }
                 }
             }
-            Section { InboxRuleButtons(item: it) { ruling = $0 } }
+            Section { InboxRuleButtons(item: it) { actionSheets.ruling = $0 } }
         }
     }
 
@@ -2569,11 +2568,7 @@ struct InboxDetailView: View {
     @State private var drafting = false
     @State private var handingOff = false
     @State private var sameMatter = false
-    @State private var movingFolder = false
-    @State private var linkingTask = false
-    @State private var creatingTask = false
-    @State private var ruling: InboxPolicyTarget?
-    @State private var todoRequest: InboxTodoRequest?
+    @State private var actionSheets = InboxActionSheetsState()
     @State private var slot: InboxItemSlotModel
     #if os(iOS)
     /// The expanded item's key; nil keeps every newly opened or reused detail collapsed.
@@ -2608,15 +2603,10 @@ struct InboxDetailView: View {
             }
             .sheet(isPresented: $handingOff) { InboxHandOffSheet(item: current) }
             .sheet(isPresented: $sameMatter) { InboxSameMatterPicker(item: current, tree: nil) }
-            .sheet(isPresented: $movingFolder) {
-                InboxMoveFolderSheet(item: current, knownFolders: InboxFolders.knownFolders(items: InboxStore.shared.scopedItems.map(\.folderFields)))
-            }
-            .sheet(item: $ruling) { InboxPolicySheet(target: $0) }
-            .sheet(item: $todoRequest) { InboxDueSheet(request: $0) }
-            #if os(iOS)
-            .sheet(isPresented: $linkingTask) { InboxLinkTaskSheet(items: [current]) }
-            .sheet(isPresented: $creatingTask) { InboxCreateTaskSheet(items: [current]) }
-            #endif
+            .inboxActionSheets(
+                actionSheets,
+                knownFolders: { InboxFolders.knownFolders(items: InboxStore.shared.scopedItems.map(\.folderFields)) }
+            )
             #if os(iOS)
             .onChange(of: Self.identity(for: item)) { oldKey, newKey in
                 expandedSourceKey = nil
@@ -2669,25 +2659,25 @@ struct InboxDetailView: View {
         Menu {
             detailLayoutItems
             if InboxFoldersStore.shared.supported {
-                Button { movingFolder = true } label: {
+                Button { actionSheets.movingFolder = current } label: {
                     Label("Move to folder…", systemImage: Theme.Icon.folder)
                     if let folder = current.folder, !folder.isEmpty { Text(verbatim: folder) }
                 }
                 .accessibilityIdentifier("inbox.detail.moveFolder")
             }
             if let mutes = current.mutes, !mutes.isEmpty {
-                InboxRuleButtons(item: current) { ruling = $0 }
+                InboxRuleButtons(item: current) { actionSheets.ruling = $0 }
             }
             Button { sameMatter = true } label: { Label("Same matter as…", systemImage: Theme.Icon.link) }
                 .accessibilityIdentifier("inbox.detail.sameMatter")
             #if os(iOS)
             if horizontalSizeClass == .regular {
                 Divider()
-                Button { linkingTask = true } label: {
+                Button { actionSheets.linkingItems = [current] } label: {
                     Label(String(localized: "Link to Task…"), systemImage: Theme.Icon.goal)
                 }
                 .accessibilityIdentifier("inbox.detail.linkTask")
-                Button { creatingTask = true } label: {
+                Button { actionSheets.creatingTaskItems = [current] } label: {
                     Label(String(localized: "Create Task…"), systemImage: Theme.Icon.add)
                 }
                 .accessibilityIdentifier("inbox.detail.createTask")
@@ -2752,7 +2742,7 @@ struct InboxDetailView: View {
     private func createTodoMenu(glass: Bool) -> some View {
         Menu {
             InboxDueButtons(add: { InboxStore.shared.addTodos([current], due: $0) { dismiss() } },
-                            pick: { todoRequest = InboxTodoRequest(items: [current]) { dismiss() } })
+                            pick: { actionSheets.todoRequest = InboxTodoRequest(items: [current]) { dismiss() } })
         } label: {
             #if os(iOS)
             if glass {

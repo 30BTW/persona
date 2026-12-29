@@ -136,12 +136,16 @@ struct KnowledgeView: View {
             }
             if searching {
                 searchResults
-            } else if let list {
-                content(list)
-            } else if let error {
-                Section { Label(error, systemImage: Theme.Icon.error).foregroundStyle(Theme.danger).font(Theme.Font.caption) }
             } else {
-                Section { ProgressView().frame(maxWidth: .infinity).padding(.vertical, Theme.Space.xl) }.listRowBackground(Color.clear)
+                KBLoadableListSections(
+                    state: kbLoadable(list, error: error),
+                    retry: {
+                        error = nil
+                        Task { await load() }
+                    }
+                ) { loaded in
+                    content(loaded)
+                }
             }
         }
         .listStyle(.insetGrouped)
@@ -533,28 +537,32 @@ struct KnowledgeView: View {
     // MARK: Search
 
     @ViewBuilder private var searchResults: some View {
-        if let results, !results.isEmpty {
-            // By kind, the kinds in the order of their best result (the hub ranks across kinds).
-            let kinds = results.reduce(into: [String]()) { if !$0.contains($1.entry.kind) { $0.append($1.entry.kind) } }
-            ForEach(kinds, id: \.self) { k in
-                let these = results.filter { $0.entry.kind == k }
-                Section {
-                    ForEach(these) { r in
-                        KBEntryLink(entry: r.entry, query: resultsFor) {
-                            KBHitRow(result: r, query: resultsFor)
+        KBLoadableListSections(
+            state: kbLoadable(results, error: searchError),
+            retry: {
+                searchError = nil
+                Task { await search() }
+            }
+        ) { found in
+            if !found.isEmpty {
+                // By kind, the kinds in the order of their best result (the hub ranks across kinds).
+                let kinds = found.reduce(into: [String]()) { if !$0.contains($1.entry.kind) { $0.append($1.entry.kind) } }
+                ForEach(kinds, id: \.self) { k in
+                    let these = found.filter { $0.entry.kind == k }
+                    Section {
+                        ForEach(these) { r in
+                            KBEntryLink(entry: r.entry, query: resultsFor) {
+                                KBHitRow(result: r, query: resultsFor)
+                            }
+                            .accessibilityIdentifier("kb.hit")
                         }
-                        .accessibilityIdentifier("kb.hit")
-                    }
-                } header: { header(KBKind(rawValue: k)?.title ?? k, these.count) }
+                    } header: { header(KBKind(rawValue: k)?.title ?? k, these.count) }
+                }
+            } else {
+                Section {
+                    ContentUnavailableView.search(text: resultsFor).listRowBackground(Color.clear)
+                }
             }
-        } else if results != nil {
-            Section {
-                ContentUnavailableView.search(text: resultsFor).listRowBackground(Color.clear)
-            }
-        } else if let searchError {
-            Section { Label(searchError, systemImage: Theme.Icon.error).foregroundStyle(Theme.danger).font(Theme.Font.caption) }
-        } else {
-            Section { ProgressView().frame(maxWidth: .infinity).padding(.vertical, Theme.Space.xl) }.listRowBackground(Color.clear)
         }
     }
 
@@ -635,6 +643,34 @@ nonisolated struct KBSplitSelection: Hashable, Sendable {
     var query: String?
 }
 
+/// Maps an optional loaded value + optional error message to `Loadable<Value>` for `LoadableContent`.
+private func kbLoadable<Value>(_ value: Value?, error: String?) -> Loadable<Value> {
+    if let value { return .loaded(value) }
+    if let error { return .failed(error) }
+    return .loading
+}
+
+/// Adapts `LoadableContent` for `List` views whose loaded state emits `Section`s while keeping
+/// `.loading` and `.failed` inside a borderless `Section`.
+private struct KBLoadableListSections<Value, Content: View>: View {
+    var state: Loadable<Value>
+    var retry: (() -> Void)? = nil
+    @ViewBuilder var content: (Value) -> Content
+
+    var body: some View {
+        switch state {
+        case .loaded(let value):
+            content(value)
+        case .loading, .failed:
+            Section {
+                LoadableContent(state: state, retry: retry) { _ in EmptyView() }
+                    .padding(.vertical, Theme.Space.xl)
+            }
+            .listRowBackground(Color.clear)
+        }
+    }
+}
+
 /// A row that opens its entry: selects into the trailing split column when `DuoMasterDetail` is active,
 /// or pushes on the page's stack on compact/folded screens.
 struct KBEntryLink<Label: View>: View {
@@ -647,15 +683,18 @@ struct KBEntryLink<Label: View>: View {
 
     var body: some View {
         if inSplit, let splitSelect {
-            let active = selectedKey == "\(entry.kind)/\(entry.id)"
-            Button {
-                Haptics.tap()
-                splitSelect(KBSplitSelection(entry: entry, query: query))
-            } label: {
-                label
+            DuoSplitRowLink(
+                isSelected: selectedKey == "\(entry.kind)/\(entry.id)",
+                highlight: .listRow
+            ) {
+                Button {
+                    DuoSplitRowStyle.select { splitSelect(KBSplitSelection(entry: entry, query: query)) }
+                } label: {
+                    label
+                }
+            } compact: {
+                EmptyView()
             }
-            .buttonStyle(.plain)
-            .listRowBackground(active ? Theme.accentTint : nil)
         } else {
             NavigationLink { KnowledgeDetailView(entry: entry, query: query) } label: { label }
         }
@@ -1003,7 +1042,13 @@ struct KnowledgeDetailView: View {
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 8, trailing: 4))
             }
-            if let d = detail?.detail {
+            KBLoadableListSections(
+                state: kbLoadable(detail?.detail, error: error),
+                retry: {
+                    error = nil
+                    Task { await load() }
+                }
+            ) { d in
                 if let query, let matches = detail?.matches { found(matches, query: query, chat: d.kind == KBKind.chats.rawValue ? d.id : nil) }
                 if let facts = ItemFacts(kind: d.kind, meta: d.meta), !facts.isEmpty { factsSection(facts) }
                 // A recording the hub holds back while its recording module is off (#15214): said, with nothing to tap.
@@ -1133,10 +1178,6 @@ struct KnowledgeDetailView: View {
                 } footer: {
                     Text("Persona, the AI twin and the agents on your computers can all read this folder directly.")
                 }
-            } else if let error {
-                Section { Label(error, systemImage: Theme.Icon.error).foregroundStyle(Theme.danger).font(Theme.Font.caption) }
-            } else {
-                Section { ProgressView().frame(maxWidth: .infinity).padding(.vertical, Theme.Space.xl) }.listRowBackground(Color.clear)
             }
         }
         .listStyle(.insetGrouped)
@@ -1965,14 +2006,16 @@ struct KBMomentView: View {
                 if let note = ref.note, !note.isEmpty {
                     Label(note, systemImage: Theme.Icon.link).font(Theme.Font.secondaryMedium).foregroundStyle(Theme.accent)
                 }
-                if let chunks {
-                    ForEach(Array(chunks.enumerated()), id: \.offset) { _, c in
+                LoadableContent(
+                    state: kbLoadable(chunks, error: error),
+                    retry: {
+                        error = nil
+                        Task { await load() }
+                    }
+                ) { loaded in
+                    ForEach(Array(loaded.enumerated()), id: \.offset) { _, c in
                         Markdown(c).markdownTheme(.persona).readingContent().textLookupSurface("knowledge")
                     }
-                } else if let error {
-                    Label(error, systemImage: Theme.Icon.error).foregroundStyle(Theme.danger).font(Theme.Font.caption)
-                } else {
-                    ProgressView().frame(maxWidth: .infinity).padding(.vertical, Theme.Space.xl)
                 }
             }
             .padding(.horizontal, Theme.Space.l)
@@ -2101,7 +2144,13 @@ struct KBDayView: View {
     var body: some View {
         ScrollViewReader { proxy in
             List {
-                if let page {
+                KBLoadableListSections(
+                    state: kbLoadable(page, error: error),
+                    retry: {
+                        error = nil
+                        Task { await load() }
+                    }
+                ) { page in
                     Section {
                         ForEach(page.messages) { m in
                             let on = m.n == target(page)
@@ -2129,10 +2178,6 @@ struct KBDayView: View {
                         .buttonStyle(.borderless)
                         .font(Theme.Font.secondaryMedium)
                     }
-                } else if let error {
-                    Section { Label(error, systemImage: Theme.Icon.error).foregroundStyle(Theme.danger).font(Theme.Font.caption) }
-                } else {
-                    Section { ProgressView().frame(maxWidth: .infinity).padding(.vertical, Theme.Space.xl) }.listRowBackground(Color.clear)
                 }
             }
             .listStyle(.insetGrouped)
@@ -2307,7 +2352,7 @@ struct KBTagEditor: View {
                     }
                 }
                 if let error {
-                    Section { Label(error, systemImage: Theme.Icon.error).foregroundStyle(Theme.danger).font(Theme.Font.caption) }
+                    Section { LoadProblem(text: error) }
                 }
             }
             .navigationTitle(entry.name)
