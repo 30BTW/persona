@@ -74,7 +74,7 @@ struct HoldSourceTests {
 
     /// The Agents list goes through its hold: scrolling and sight reported, nothing else.
     @Test func theAgentsListReportsToItsHold() throws {
-        let text = try #require(Self.sources(["Persona/Views/Chats"]).first { $0.name == "ChatsView.swift" }?.text)
+        let text = try #require(Self.sources(["Persona/Views/Chats"]).first { $0.name == "AgentsListView.swift" }?.text)
         #expect(text.contains("feed.hold.set(.scrolling"))
         #expect(text.contains("feed.hold.set(.outOfSight"))
     }

@@ -114,7 +114,7 @@ SCOPES = [
     Scope("android/inbox-empty", "android", "android/feature/inbox/src/main/res/{dir}/strings*.xml", r"inbox_empty"),
     # iOS / macOS: preserve the Chinese baseline, resolving English source keys through the catalog.
     Scope("apple/welcome", "swift", "apple/Persona/Views/Settings/SettingsView.swift", "struct WelcomeView", langs=("zh-Hans",)),
-    Scope("apple/agents-empty", "swift", "apple/Persona/Views/Chats/ChatsView.swift", r"\bempty[A-Z]\w*\s*=", langs=("zh-Hans",)),
+    Scope("apple/agents-empty", "swift", "apple/Persona/Views/Chats/AgentsListView.swift", r"\bempty[A-Z]\w*\s*=", langs=("zh-Hans",)),
     Scope("apple/machines", "swift", "apple/Persona/Views/Machines/MachinesView.swift", langs=("zh-Hans",)),
     # "Add computer" / "Confirm computer" (#4196, docs/assistant/onboarding.md 4.2): the form, the steps for each system, the errors by code.
     Scope("apple/add-computer", "swift", "apple/Persona/Views/Machines/AddComputerView.swift", langs=("zh-Hans",)),

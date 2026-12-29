@@ -245,10 +245,12 @@ struct SharedChromeConsolidationTests {
         #expect(!directionSource.contains("DuoSplitMasterHeader("))
 
         let chatsSource = try String(contentsOf: Self.appleRoot.appending(path: "Persona/Views/Chats/ChatsView.swift"), encoding: .utf8)
+        let agentsListSource = try String(contentsOf: Self.appleRoot.appending(path: "Persona/Views/Chats/AgentsListView.swift"), encoding: .utf8)
         let splitPlaceholderCount = chatsSource.components(separatedBy: "SplitPlaceholder(").count - 1
         #expect(splitPlaceholderCount == 1, "ChatsView should define SplitPlaceholder once via agentsSplitPlaceholder, found \(splitPlaceholderCount)")
-        #expect(chatsSource.contains("SearchCapsuleField("))
+        #expect(agentsListSource.contains("SearchCapsuleField("))
         #expect(!chatsSource.contains(".textFieldStyle(.roundedBorder)"))
+        #expect(!agentsListSource.contains(".textFieldStyle(.roundedBorder)"))
     }
 
     @MainActor @Test func knowledgeAndInboxConsolidateLoadableContentDuoSplitRowAndActionSheets() throws {

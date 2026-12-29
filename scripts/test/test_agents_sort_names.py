@@ -3,7 +3,7 @@
 The hub keeps one order every client follows (`sort` of `/api/v1/agents/display-settings`: `priority`, `updated`,
 `structural`, #18750), so a person who picks one on one device must recognise it on the other. This compares, per
 language, the web's Sort menu (`sidebar.sort_<hub word>` in `web/src/i18n/locales/<lang>/sidebar.json`) with the
-iPhone's (`AgentSort.title` in `apple/Persona/Views/Chats/ChatsView.swift`, resolved through `Localizable.xcstrings`).
+iPhone's (`AgentSort.title` in `apple/Persona/Views/Chats/AgentsModelsAndTypes.swift`, resolved through `Localizable.xcstrings`).
 Capitalisation follows each platform (the web's sentence case, the iPhone's title case) and is not compared.
 """
 import json
@@ -20,7 +20,7 @@ KEPT = {("updated", "ja")}
 
 def apple_sort_keys():
     """Hub word -> the catalog key `AgentSort.title` looks up."""
-    source = (ROOT / "apple/Persona/Views/Chats/ChatsView.swift").read_text(encoding="utf-8")
+    source = (ROOT / "apple/Persona/Views/Chats/AgentsModelsAndTypes.swift").read_text(encoding="utf-8")
     body = source.split("enum AgentSort:", 1)[1].split("\n}\n", 1)[0]
     title = body.split("var title: String", 1)[1].split("\n    }", 1)[0]
     hub = body.split("var hubWord: String", 1)[1].split("\n    }", 1)[0]

@@ -3,8 +3,9 @@ import Testing
 @testable import Persona
 import PersonaWire
 
-/// Regression tests for the `ChatsView` modular split (BySpace / ByRepo / ByState / Coordinators / Components)
-/// and removal of nested / row-level `AnyView` wrappers.
+/// Regression tests for the `ChatsView` modular split (ModelsAndTypes / SlotRows / TopBarAndChrome / AgentsListView /
+/// BySpace / ByRepo / ByState / Coordinators / Components), removal of nested / row-level `AnyView` wrappers,
+/// cached folded-section set parsing, and single-pass todo/direction grouping.
 struct ChatsViewStructureTests {
     private static let apple = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
 
@@ -43,9 +44,44 @@ struct ChatsViewStructureTests {
         #expect(DevGrouping.resolved(.direction, supportsTodos: true, supportsDirections: true) == .direction)
     }
 
-    @Test func chatsViewSplitFilesEliminateNestedAndRowAnyView() throws {
+    @Test func foldedCacheReusesParsedSetAndInvalidatesOnChange() {
+        var cache = AgentsFoldedCache()
+        let first = cache.foldedSet(for: "space/a\n!state/idle\ntodo:none")
+        #expect(first == ["space/a", "!state/idle", "todo:none"])
+        #expect(cache.parseCount == 1)
+
+        // Repeated reads with the same raw string reuse the cached Set without re-splitting.
+        for _ in 0..<25 {
+            let repeated = cache.foldedSet(for: "space/a\n!state/idle\ntodo:none")
+            #expect(repeated == first)
+        }
+        #expect(cache.parseCount == 1)
+
+        // Changing the raw string re-parses once and updates the cached Set.
+        let updated = cache.foldedSet(for: "space/b\n!todo:none")
+        #expect(updated == ["space/b", "!todo:none"])
+        #expect(cache.parseCount == 2)
+
+        // Verify fold-state evaluation across normal, default-folded, choice-folded, and active search cases.
+        let byChoice: Set<String> = ["todo:none", "todo:manual"]
+        let byDefault: (String) -> Bool = { $0 == "state/idle" }
+
+        #expect(AgentsFoldedCache.isFolded("space/b", in: updated, queryEmpty: true, foldedByChoice: byChoice, foldsByDefault: byDefault))
+        #expect(!AgentsFoldedCache.isFolded("space/a", in: updated, queryEmpty: true, foldedByChoice: byChoice, foldsByDefault: byDefault))
+        #expect(AgentsFoldedCache.isFolded("state/idle", in: updated, queryEmpty: true, foldedByChoice: byChoice, foldsByDefault: byDefault))
+        #expect(!AgentsFoldedCache.isFolded("state/idle", in: first, queryEmpty: true, foldedByChoice: byChoice, foldsByDefault: byDefault))
+        #expect(!AgentsFoldedCache.isFolded("todo:none", in: updated, queryEmpty: true, otherwise: true, foldedByChoice: byChoice, foldsByDefault: byDefault))
+        #expect(AgentsFoldedCache.isFolded("todo:manual", in: updated, queryEmpty: true, otherwise: true, foldedByChoice: byChoice, foldsByDefault: byDefault))
+        #expect(!AgentsFoldedCache.isFolded("space/b", in: updated, queryEmpty: false, foldedByChoice: byChoice, foldsByDefault: byDefault))
+    }
+
+    @Test func chatsViewSplitFilesStayModularAndAvoidDuplicateWork() throws {
         let files = [
             "Persona/Views/Chats/ChatsView.swift",
+            "Persona/Views/Chats/AgentsModelsAndTypes.swift",
+            "Persona/Views/Chats/AgentsSlotRows.swift",
+            "Persona/Views/Chats/AgentsTopBarAndChrome.swift",
+            "Persona/Views/Chats/AgentsListView.swift",
             "Persona/Views/Chats/AgentsListBySpace.swift",
             "Persona/Views/Chats/AgentsListByRepo.swift",
             "Persona/Views/Chats/AgentsListByState.swift",
@@ -61,12 +97,34 @@ struct ChatsViewStructureTests {
             #expect(!source.contains("() -> AnyView in"), "\(rel) must not erase contextMenu to AnyView")
         }
 
-        // Grouping extensions and coordinators live in their dedicated sibling files.
+        let chatsView = try String(contentsOf: Self.apple.appending(path: "Persona/Views/Chats/ChatsView.swift"), encoding: .utf8)
+        let chatsViewLines = chatsView.split(separator: "\n", omittingEmptySubsequences: false).count
+        #expect(chatsViewLines < 1000, "ChatsView.swift should remain under 1,000 lines, found \(chatsViewLines)")
+
+        let models = try String(contentsOf: Self.apple.appending(path: "Persona/Views/Chats/AgentsModelsAndTypes.swift"), encoding: .utf8)
+        let slotRows = try String(contentsOf: Self.apple.appending(path: "Persona/Views/Chats/AgentsSlotRows.swift"), encoding: .utf8)
+        let topBarAndChrome = try String(contentsOf: Self.apple.appending(path: "Persona/Views/Chats/AgentsTopBarAndChrome.swift"), encoding: .utf8)
+        let listView = try String(contentsOf: Self.apple.appending(path: "Persona/Views/Chats/AgentsListView.swift"), encoding: .utf8)
         let bySpace = try String(contentsOf: Self.apple.appending(path: "Persona/Views/Chats/AgentsListBySpace.swift"), encoding: .utf8)
         let byRepo = try String(contentsOf: Self.apple.appending(path: "Persona/Views/Chats/AgentsListByRepo.swift"), encoding: .utf8)
         let byState = try String(contentsOf: Self.apple.appending(path: "Persona/Views/Chats/AgentsListByState.swift"), encoding: .utf8)
         let coordinators = try String(contentsOf: Self.apple.appending(path: "Persona/Views/Chats/AgentsListCoordinators.swift"), encoding: .utf8)
 
+        #expect(models.contains("enum DevGrouping:"))
+        #expect(models.contains("enum AgentSort:"))
+        #expect(models.contains("struct SpaceGroup:"))
+        #expect(models.contains("struct AgentsFoldedCache:"))
+        #expect(slotRows.contains("struct SlotRow: View"))
+        #expect(slotRows.contains("struct CompactSlotRow: View"))
+        #expect(slotRows.contains("struct SourceLabel: View"))
+        #expect(topBarAndChrome.contains("struct AgentsTopBar: View"))
+        #expect(topBarAndChrome.contains("struct QuickFilterBar: View"))
+        #expect(topBarAndChrome.contains("struct FoldButton<"))
+        #expect(listView.contains("struct AgentsList: View"))
+        #expect(listView.contains("lookup.foldedSet(for: foldedList)"))
+        #expect(!listView.contains("Set(foldedList.split("), "AgentsList.folded must use lookup.foldedSet cache")
+        #expect(listView.contains("todoSections(liveUnpinned, precomputed: todoGroups)"))
+        #expect(listView.contains("directionSections(liveUnpinned, precomputedLayout: directionLayout, fallbackTodoGroups: todoGroups)"))
         #expect(bySpace.contains("func spaceSections("))
         #expect(byRepo.contains("func repoSections("))
         #expect(byState.contains("func stateSections("))

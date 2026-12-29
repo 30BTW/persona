@@ -9,7 +9,7 @@ struct ShellTopBarScaleTests {
 
     @Test(arguments: [
         ("Persona/Views/Assistant/AssistantTopBar.swift", "struct AssistantTopBar: View"),
-        ("Persona/Views/Chats/ChatsView.swift", "struct AgentsTopBar: View"),
+        ("Persona/Views/Chats/AgentsTopBarAndChrome.swift", "struct AgentsTopBar: View"),
         ("Persona/Views/Shell/ShellView.swift", "private struct ShellMovingBar: View"),
     ])
     func everyTopBarStopsGrowingAtTheSameSize(file: String, bar: String) throws {

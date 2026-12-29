@@ -143,9 +143,11 @@ extension AgentsList {
     /// One section per todo, its agents ordered; agents opened by hand (terminal or Orca) go into "Started Manually", the other
     /// unassigned ones into "Unassigned": each folded by default, open while one of them needs you or nothing is above it
     /// (`TodoAgentGroup.folded`), and listed while empty when nothing narrows the list, to say what it would hold (#6458).
-    @ViewBuilder func todoSections(_ live: [Session]) -> some View {
-        let keepEmpty = query.isEmpty && quick == .all && !live.isEmpty
-        let todoGroups = TodosLogic.buildTodoAgentGroups(sessions: live, todos: TodoStore.shared.todos, isMuted: model.isMuted, keepEmpty: keepEmpty)
+    @ViewBuilder func todoSections(_ live: [Session], precomputed: [TodoAgentGroup]? = nil) -> some View {
+        let todoGroups: [TodoAgentGroup] = precomputed ?? {
+            let keepEmpty = query.isEmpty && quick == .all && !live.isEmpty
+            return TodosLogic.buildTodoAgentGroups(sessions: live, todos: TodoStore.shared.todos, isMuted: model.isMuted, keepEmpty: keepEmpty)
+        }()
         todoGroupSections(todoGroups, mixedHosts: Set(live.compactMap(\.hostKind)).count > 1)
     }
 
@@ -227,8 +229,12 @@ extension AgentsList {
     /// to-do's section does; in it each to-do's row (its state; a tap opens its card), its Agents a level in under it
     /// and their sub-Agents further in. Then By To-do's Started Manually and Unassigned for the Agents the tree does not
     /// have. Without a tree (it is being read), By To-do.
-    @ViewBuilder func directionSections(_ live: [Session]) -> some View {
-        if let layout = directionLayout(live) {
+    @ViewBuilder func directionSections(
+        _ live: [Session],
+        precomputedLayout: DirectionAgentSections? = nil,
+        fallbackTodoGroups: [TodoAgentGroup]? = nil
+    ) -> some View {
+        if let layout = precomputedLayout ?? (fallbackTodoGroups == nil ? directionLayout(live) : nil) {
             let mixedHosts = Set(live.compactMap(\.hostKind)).count > 1
             ForEach(layout.entries) { e in
                 let folded = isFolded(e.key)
@@ -264,7 +270,7 @@ extension AgentsList {
             }
             todoGroupSections(layout.others, mixedHosts: mixedHosts)
         } else {
-            todoSections(live)
+            todoSections(live, precomputed: fallbackTodoGroups)
         }
     }
 
