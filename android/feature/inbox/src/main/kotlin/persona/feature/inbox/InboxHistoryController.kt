@@ -51,6 +51,8 @@ internal class InboxHistoryController(
     private var pushGradingEnabled: Boolean = true
     private var waitingIds: Set<String> = emptySet()
     private var readGeneration: Long = 0L
+    private var ackSeq: Long = 0L
+    private val ackSeqById: MutableMap<String, Long> = HashMap()
     private var inFlight = false
     private var pendingReload = false
 
@@ -94,13 +96,14 @@ internal class InboxHistoryController(
         }
         inFlight = true
         val ticket = ++readGeneration
+        val startAckSeq = ackSeq
         if (pull) refreshing = true
         if (entries.isEmpty() && loadState == InboxHistoryLoadState.Idle) {
             loadState = InboxHistoryLoadState.Loading
         }
         scope.launch {
             try {
-                loadOnce(currentApi, ticket)
+                loadOnce(currentApi, ticket, startAckSeq)
             } finally {
                 if (ticket == readGeneration) {
                     inFlight = false
@@ -114,7 +117,7 @@ internal class InboxHistoryController(
         }
     }
 
-    private suspend fun loadOnce(currentApi: InboxHistoryApi, ticket: Long) {
+    private suspend fun loadOnce(currentApi: InboxHistoryApi, ticket: Long, startAckSeq: Long) {
         val (notifResult, modeResult) = coroutineScope {
             val notifDeferred = async {
                 runCatching { currentApi.notifications(limit = DEFAULT_LIMIT, manager = manager) }
@@ -155,13 +158,15 @@ internal class InboxHistoryController(
             onSuccess = { fetched ->
                 when (fetched) {
                     is InboxHistoryFetchResult.Ok -> {
-                        records = fetched.value.notifications
+                        records = mergeFetchedRecords(fetched.value.notifications, startAckSeq)
+                        pruneAckSeq(records)
                         recomputeEntries()
                         loadError = null
                         loadState = InboxHistoryLoadState.Ready
                     }
                     InboxHistoryFetchResult.Unsupported -> {
                         records = emptyList()
+                        ackSeqById.clear()
                         recomputeEntries()
                         loadError = null
                         loadState = if (nextGradingEnabled && nextIntercepts.isNotEmpty()) {
@@ -199,6 +204,7 @@ internal class InboxHistoryController(
             try {
                 val updated = currentApi.setNotificationAck(entry.id, targetHandled, manager = manager)
                 records = InboxHistoryLogic.applyAckUpdate(records, entry.id, targetHandled, serverRecord = updated)
+                ackSeqById[entry.id] = ++ackSeq
                 recomputeEntries()
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -210,6 +216,31 @@ internal class InboxHistoryController(
                 busyIds = busyIds - entry.id
             }
         }
+    }
+
+    private fun mergeFetchedRecords(
+        fetched: List<AssistantNotificationRecord>,
+        startAckSeq: Long,
+    ): List<AssistantNotificationRecord> {
+        if (records.isEmpty() || (busyIds.isEmpty() && ackSeq == startAckSeq)) {
+            return fetched
+        }
+        val localById = records.associateBy { it.id }
+        return fetched.map { remote ->
+            val preserveLocalAck = remote.id in busyIds || (ackSeqById[remote.id] ?: 0L) > startAckSeq
+            if (!preserveLocalAck) {
+                remote
+            } else {
+                val local = localById[remote.id]
+                if (local != null) remote.copy(ack = local.ack) else remote
+            }
+        }
+    }
+
+    private fun pruneAckSeq(currentRecords: List<AssistantNotificationRecord>) {
+        if (ackSeqById.isEmpty()) return
+        val activeIds = currentRecords.mapTo(HashSet(currentRecords.size)) { it.id }
+        ackSeqById.keys.retainAll { id -> id in activeIds || id in busyIds }
     }
 
     private fun recomputeEntries() {
