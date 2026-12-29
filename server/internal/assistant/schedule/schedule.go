@@ -3672,9 +3672,7 @@ func (c *Component) WatchScheduledRun(run ScheduleRun, t Task, m assistantwire.D
 					return
 				}
 			}
-			if t.StateNote.Rev() != 0 && run.Conversation == "resumed" {
-				run.ToolRecovery.ShellOnly = shellOnlyTurn(run, verifiedItems)
-			}
+			run.ToolRecovery.ShellOnly = shellOnlyTurn(run, verifiedItems)
 			var checksKnown bool
 			if text, checksKnown = c.questionCheckFailure(ctx, run); !checksKnown {
 				saveStagedState = true

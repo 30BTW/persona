@@ -20,7 +20,7 @@ type toolRecovery struct {
 // Only count a verified, single-input turn consisting entirely of local
 // commands. A truncated opening, a delegated task or any other tool abstains.
 func shellOnlyTurn(run ScheduleRun, items []proto.Item) bool {
-	if run.ID == "" || runInput(items) != run.ID {
+	if run.Conversation != "resumed" || !run.StateClaim.Bound || run.StateClaim.Base == 0 || run.ID == "" || runInput(items) != run.ID {
 		return false
 	}
 	used := false
@@ -44,7 +44,8 @@ func shellOnlyTurn(run ScheduleRun, items []proto.Item) bool {
 func stalledToolRun(t Task, runs []ScheduleRun, due time.Time) string {
 	var last string
 	var missing bool
-	const dryTurns = 3
+	const minDryTurns = 3
+	var sawSave bool
 	rev := t.StateNote.Rev()
 	n := 0
 	for i := len(runs) - 1; i >= 0; i-- {
@@ -74,18 +75,19 @@ func stalledToolRun(t Task, runs []ScheduleRun, due time.Time) string {
 			}
 		case r.Phase != assistantwire.ScheduleSucceeded || !r.StateClaim.Bound || rev == 0 || t.StateNote.Text == "":
 			return ""
-		case n <= dryTurns:
-			if !r.ToolRecovery.ShellOnly || r.Quiet || r.StateClaim.Saved != 0 || r.StateClaim.Base != rev || r.Conversation != "resumed" {
+		case r.StateClaim.Saved == 0:
+			if sawSave || !r.ToolRecovery.ShellOnly || r.Quiet || r.StateClaim.Base != rev || r.Conversation != "resumed" {
 				return ""
 			}
 		default:
-			if r.StateClaim.Saved != rev || r.StateClaim.Base >= rev {
+			if n <= minDryTurns || r.StateClaim.Saved != rev || r.StateClaim.Base >= rev {
 				return ""
 			}
-			rev = r.StateClaim.Base
-			if n == dryTurns+2 {
+			if sawSave {
 				return last
 			}
+			sawSave = true
+			rev = r.StateClaim.Base
 		}
 	}
 	return ""

@@ -339,6 +339,7 @@ func (c *Component) ReconcileRun(ctx context.Context, machine, sid string) {
 			if !c.recoveredRunSuccess(ctx, r, items) {
 				return
 			}
+			r.ToolRecovery.ShellOnly = shellOnlyTurn(r, items)
 			r.Phase = assistantwire.ScheduleSucceeded
 			c.UpdateRun(r, RunOK, "", true)
 		}

@@ -84,6 +84,7 @@ func TestStatefulShellOnlyStall(t *testing.T) {
 	r, items := priorRunFixture(now.Add(-time.Hour))
 	r.SessionID = task.RunSessionID
 	r.Conversation = "resumed"
+	r.StateClaim = runStateClaim{Bound: true, Base: 8}
 	r.Phase, r.Status = assistantwire.ScheduleSucceeded, RunOK
 	turn := []proto.Item{items[0], {Role: "assistant", Kind: proto.KindToolUse, ToolName: "Bash"}, items[1], items[2]}
 	if !shellOnlyTurn(r, turn) || shellOnlyTurn(r, turn[1:]) || shellOnlyTurn(r, items[:3]) {
@@ -112,6 +113,11 @@ func TestStatefulShellOnlyStall(t *testing.T) {
 	if stalledToolRun(task, runs[:4], now) != "" || stalledToolRun(task, runs[2:], now) != "" {
 		t.Fatal("inferred stall without an established pattern")
 	}
+	later := runs[4]
+	later.ID, later.Due, later.At = "f", now, now
+	if stalledToolRun(task, append(slices.Clone(runs), later), now.Add(time.Hour)) != later.ID {
+		t.Fatal("a delayed verification made the fourth dry turn look like a cursor write")
+	}
 	for name, change := range map[string]func(*ScheduleRun){
 		"quiet":             func(r *ScheduleRun) { r.Quiet = true },
 		"saved":             func(r *ScheduleRun) { r.StateClaim.Saved = 9 },
@@ -126,5 +132,31 @@ func TestStatefulShellOnlyStall(t *testing.T) {
 			t.Errorf("recovered with %s", name)
 		}
 		runs[3] = before
+	}
+}
+
+func TestShellEvidenceAfterReconnect(t *testing.T) {
+	for _, path := range []string{"current", "prior"} {
+		t.Run(path, func(t *testing.T) {
+			c, h, _ := recoveredStateFixture(t, false, true)
+			r, items := priorRunFixture(time.Now().UTC().Add(-3 * time.Hour))
+			r.Conversation = "resumed"
+			r.StateClaim = runStateClaim{Bound: true, Base: 8}
+			c.sched.Tasks[0].StateNote = &TaskStateNote{Text: "cursor", Revision: 8}
+			c.sched.Runs = []ScheduleRun{r}
+			if path == "current" {
+				items = items[:3]
+			}
+			items = slices.Insert(items, 1, proto.Item{ID: "tool", Role: "assistant", Kind: proto.KindToolUse, ToolName: "Bash", ToolUseID: "tool", TS: items[0].TS}, proto.Item{ID: "result", Role: "user", Kind: proto.KindToolResult, ToolUseID: "tool", TS: items[0].TS})
+			for i := range items {
+				items[i].Seq = i + 1
+			}
+			h.setItems(items...)
+			c.ReconcileRun(t.Context(), r.MachineID, r.SessionID)
+			got := c.sched.Runs[0]
+			if got.Phase != assistantwire.ScheduleSucceeded || !got.ToolRecovery.ShellOnly || len(h.sendTimes) != 0 {
+				t.Fatalf("phase=%s, evidence=%+v, sends=%d", got.Phase, got.ToolRecovery, len(h.sendTimes))
+			}
+		})
 	}
 }
