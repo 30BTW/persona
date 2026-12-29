@@ -589,5 +589,12 @@ private fun resourceOf(key: CoreText.Key): Int = when (key) {
     CoreText.Key.ArchivedBadge -> R.string.designsystem_core_archived_badge
     CoreText.Key.ArchiveRestore -> R.string.designsystem_core_archive_restore
     CoreText.Key.ArchiveRestored -> R.string.designsystem_core_archive_restored
+    CoreText.Key.OutboundPreviewTruncated -> R.string.designsystem_core_outbound_preview_truncated
+    CoreText.Key.OutboundPreviewTruncatedCount -> R.string.designsystem_core_outbound_preview_truncated_count
+    CoreText.Key.OutboundPreviewTruncatedGeneric -> R.string.designsystem_core_outbound_preview_truncated_generic
+    CoreText.Key.OutboundPreviewTruncationTransportCap -> R.string.designsystem_core_outbound_preview_truncation_transport_cap
+    CoreText.Key.OutboundPreviewTruncationPreviewCap -> R.string.designsystem_core_outbound_preview_truncation_preview_cap
+    CoreText.Key.OutboundPreviewTruncationSummaryCap -> R.string.designsystem_core_outbound_preview_truncation_summary_cap
+    CoreText.Key.OutboundPreviewTruncationCardCap -> R.string.designsystem_core_outbound_preview_truncation_card_cap
     CoreText.Key.Verbatim, CoreText.Key.Joined -> error("no resource")
 }

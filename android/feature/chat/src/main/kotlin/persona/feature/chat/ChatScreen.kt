@@ -766,7 +766,24 @@ private class ChatPageContext(
     fun approveTray(captured: List<Pair<Interaction, Resolution>>) =
         interactionController.approve(captured, pageRequests.taskAgentSessions.value)
 
-    fun sendTray(draft: TrayDraft) = interactionController.sendTray(draft) { current ->
+    fun sendTray(draft: TrayDraft) {
+        if (draft.requiresFullBodyConfirmation) {
+            pageTrays.pendingTraySend.value = draft
+            return
+        }
+        sendTrayNow(draft)
+    }
+
+    fun confirmTraySend(draft: TrayDraft) {
+        pageTrays.pendingTraySend.value = null
+        sendTrayNow(draft)
+    }
+
+    fun cancelTraySend() {
+        pageTrays.pendingTraySend.value = null
+    }
+
+    private fun sendTrayNow(draft: TrayDraft) = interactionController.sendTray(draft, confirmedFullBody = true) { current ->
         val chrome = inputs.chrome
         when (current) {
             is TrayDraft.Inbox -> {
@@ -1346,6 +1363,7 @@ private fun ChatPageAuxiliarySheets(ctx: ChatPageContext) {
     val taskHost = ctx.taskHost
     val actions = ctx.actions
     AssistantTrayDetailSheets(ctx.pageTrays, taskHost)
+    AssistantTraySendDialog(ctx)
     if (ctx.pushedDetail == null) taskHost?.let { AssistantTaskSheets(it) }
     ChatRouteAttachmentDialog(ctx.interactionController.routeAttachmentPrompt, taskHost, ctx.res)
     if (ctx.taskState.backgroundOpen.value) CompositionLocalProvider(LocalAssistantTaskHost provides taskHost) {
@@ -2585,6 +2603,18 @@ private inline fun ChatFooterColumn(
 ) {
     val policy = remember(budget) { chatFooterMeasurePolicy(budget) }
     Layout(content = content, modifier = modifier, measurePolicy = policy)
+}
+
+@Composable
+private fun AssistantTraySendDialog(ctx: ChatPageContext) {
+    val draft = ctx.pageTrays.pendingTraySend.value ?: return
+    val destination = draft.title.ifBlank { ctx.res.getString(R.string.chat_tasks_message_destination_fallback) }
+    persona.feature.inbox.SendAsYouDialog(
+        confirmation = persona.feature.inbox.SendConfirmation(destination = destination, text = draft.text.trim()),
+        onSend = { ctx.confirmTraySend(draft) },
+        onDismiss = { ctx.cancelTraySend() },
+        enabled = ctx.canSend && ctx.pageTrays.traySending.value != true,
+    )
 }
 
 @Composable

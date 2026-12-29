@@ -92,6 +92,8 @@ class SenderPermissionQuickAllowGuardTest {
 
         val softHintCard = hardBlockCard.copy(
             id = "ix-voice-soft",
+            // Non-outward card (no editable_text): soft hints alone keep quick Allow; an editable outward card never does.
+            editableText = null,
             lintReport = VoiceLintReport(
                 lang = VoiceLintLang.En,
                 softHints = listOf(VoiceLintSoftHint(code = VoiceLintSoftHintCode.EMOJI, msg = "Avoid emoji")),

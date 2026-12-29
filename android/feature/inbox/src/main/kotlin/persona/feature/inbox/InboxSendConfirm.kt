@@ -11,6 +11,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import persona.core.designsystem.*
 import persona.core.inbox.*
 
@@ -41,15 +42,25 @@ fun mailSendConfirmation(res: Resources, subject: String, recipient: String, tex
 }
 
 @Composable
-internal fun SendAsYouDialog(confirmation: SendConfirmation, onSend: () -> Unit, onDismiss: () -> Unit, enabled: Boolean = true) {
+fun SendAsYouDialog(confirmation: SendConfirmation, onSend: () -> Unit, onDismiss: () -> Unit, enabled: Boolean = true) {
     val palette = PersonaTheme.palette
     JDialog(onDismiss = onDismiss, title = stringResource(R.string.inbox_reply_confirm_title),
         confirm = stringResource(R.string.inbox_send) to onSend, confirmEnabled = enabled) {
         // The whole draft is shown, so a long one scrolls inside the dialog.
-        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
+        Column(
+            Modifier.verticalScroll(rememberScrollState()).testTag("send-as-you-dialog"),
+            verticalArrangement = Arrangement.spacedBy(Tokens.Space.s),
+        ) {
             confirmation.warning?.let { Text(it, style = PersonaTheme.type.callout, color = palette.cautionText) }
-            Text(stringResource(R.string.inbox_reply_destination, confirmation.destination), style = PersonaTheme.type.callout, color = palette.ink2)
-            Text(confirmation.text, style = PersonaTheme.type.body, color = palette.ink)
+            Text(
+                stringResource(R.string.inbox_reply_destination, confirmation.destination),
+                style = PersonaTheme.type.callout, color = palette.ink2,
+                modifier = Modifier.testTag("send-as-you-destination"),
+            )
+            Text(
+                confirmation.text, style = PersonaTheme.type.body, color = palette.ink,
+                modifier = Modifier.testTag("send-as-you-text"),
+            )
         }
     }
 }

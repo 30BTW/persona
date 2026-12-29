@@ -1761,6 +1761,42 @@ data class SenderOption(
     val isBotIdentity: Boolean get() = identity == "bot"
 }
 
+/** Quoted reply shown with an outward message preview (`message_preview.reply_preview`). Every field is optional. */
+@Serializable
+data class MessagePreviewReply(
+    val sender: String? = null,
+    val text: String? = null,
+)
+
+/**
+ * Human-readable content of one outward message a permission card asks to send (`proto.ApprovalMessagePreview`).
+ * Every field is optional and additive over older hubs, so a legacy payload without `message_preview` decodes
+ * unchanged and unknown nested keys are ignored. The canonical body is [body] (see U1-V1 through U1-V7).
+ */
+@Serializable
+data class MessagePreview(
+    @SerialName("target_name") val targetName: String? = null,
+    @SerialName("target_id") val targetId: String? = null,
+    @SerialName("target_kind") val targetKind: String? = null,
+    @SerialName("mentions") val mentions: List<String>? = null,
+    @SerialName("body") val body: String? = null,
+    @SerialName("truncated") val truncated: Boolean? = null,
+    @SerialName("channel") val channel: String? = null,
+    @SerialName("operation") val operation: String? = null,
+    @SerialName("subject") val subject: String? = null,
+    @SerialName("reply_to") val replyTo: String? = null,
+    @SerialName("reply_preview") val replyPreview: MessagePreviewReply? = null,
+    @SerialName("body_format") val bodyFormat: String? = null,
+    @SerialName("body_sha256") val bodySha256: String? = null,
+    @SerialName("sender_key") val senderKey: String? = null,
+    @SerialName("sender_label") val senderLabel: String? = null,
+    @SerialName("sender_identity") val senderIdentity: String? = null,
+    @SerialName("attachments") val attachments: List<String>? = null,
+    @SerialName("editable") val editable: Boolean? = null,
+    @SerialName("original_runes") val originalRunes: Int? = null,
+    @SerialName("truncation_reason") val truncationReason: String? = null,
+)
+
 /** The context the assistant filled in when it left a question to the user (`proto.Delegate`). */
 @KeepGeneratedSerializer
 @Serializable(with = DelegateSerializer::class)
@@ -1917,6 +1953,13 @@ data class Interaction(
      * mirrored on the generated `PendingCard` shape (`card.requires_review`).
      */
     @SerialName("requires_review") val requiresReview: Boolean = false,
+    /** Canonical outward message preview (`proto.ApprovalMessagePreview`); additive and absent on older hubs (U1-V3). */
+    @SerialName("message_preview") val messagePreview: MessagePreview? = null,
+    /**
+     * Client-only outward channel remembered when [degradeOutboundPreview] drops `message_preview`; never serialized
+     * and never sent on the wire. Keeps a degraded channel-only outward card fail-closed without a preview payload.
+     */
+    @kotlinx.serialization.Transient val degradedPreviewChannel: String? = null,
 ) {
     /** True when this card is an independent review card (`persona_session_review`). */
     val isSessionReview: Boolean get() = kind == "question" && toolName == SESSION_REVIEW_TOOL

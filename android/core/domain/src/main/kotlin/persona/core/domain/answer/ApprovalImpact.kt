@@ -198,10 +198,12 @@ fun approvalImpact(ix: Interaction): ApprovalImpact? {
         return if (displayed != null) shellImpact(displayed) ?: ApprovalImpact.Unknown else ApprovalImpact.Unknown
     }
     if (ix.kind != "permission") return null
-    if (ix.editableText != null || !ix.senderOptions.isNullOrEmpty()) return ApprovalImpact.Send
+    if (ix.editableText != null || !ix.senderOptions.isNullOrEmpty() ||
+        (ix.messagePreview != null && ix.outwardWrite != true && ix.decisionClass != "outward")) return ApprovalImpact.Send
     val gated = ix.gatedCommand
     if (gated != null && gated.risk != "read" && gated.risk != "write") return ApprovalImpact.Unknown
     if (ix.outwardWrite == true) return ApprovalImpact.External
+    if (ix.messagePreview != null) return ApprovalImpact.Send
     val tool = ix.toolName.orEmpty()
     if (tool in LocalFileTools || tool in ShellTools) {
         val input = ix.toolInput as? JsonObject

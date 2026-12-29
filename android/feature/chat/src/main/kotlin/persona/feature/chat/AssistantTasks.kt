@@ -182,7 +182,7 @@ internal fun Todo.place(host: AssistantTaskHost, lead: Session?): String = build
         persona.core.contracts.compactFolderName(a.cwd).takeIf(String::isNotBlank)?.let(::add)
     }
     lead?.agentLabel?.let(::add)
-}.joinToString(" · ")
+}.joinToString(" \u00B7 ")
 
 @Composable
 private fun since(iso: String?, now: Instant = Instant.now()): String? {
@@ -1116,7 +1116,7 @@ internal fun QuickResultCard(result: QuickResult, undoState: QuickResultUndo = Q
                 result.reminder -> R.string.chat_tasks_quick_reminder
                 else -> R.string.chat_tasks_quick_calendar
             }), style = PersonaTheme.type.bodyStrong, color = PersonaTheme.palette.ink)
-            Text(listOfNotNull(time, result.title, result.place).joinToString(" · "), style = PersonaTheme.type.caption,
+            Text(listOfNotNull(time, result.title, result.place).joinToString(" \u00B7 "), style = PersonaTheme.type.caption,
                 color = PersonaTheme.palette.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (source != null) {
                 Text(stringResource(R.string.chat_content_from, source), style = PersonaTheme.type.caption,
@@ -1237,8 +1237,10 @@ internal fun MessageCard(item: FeedItem, host: AssistantTaskHost, todos: List<To
     var draft by remember(item.id) { mutableStateOf(item.field("draft").orEmpty()) }
     val blank = if (!item.canSend) null else draftPlaceholder(draft)
     val todo = todos.firstOrNull { it.id == item.field("todo_id") }
+    var confirming by remember(item.id) { mutableStateOf(false) }
+    val onSend: () -> Unit = { confirming = true }
     val send = persona.core.designsystem.JAction(stringResource(R.string.chat_tasks_send),
-        onClick = { host.tasks.sendMessage(item, draft, host.onError) }, enabled = enabled && blank == null && draft.isNotBlank())
+        onClick = onSend, enabled = enabled && blank == null && draft.isNotBlank())
     val later = persona.core.designsystem.JAction(stringResource(R.string.chat_tasks_later), onClick = { host.tasks.putOff(item.id) }, enabled = enabled)
     val dismiss = persona.core.designsystem.JAction(stringResource(R.string.chat_tasks_dismiss_draft), onClick = {
         host.tasks.dismissMessage(item, host.onError) { dismissal ->
@@ -1250,6 +1252,21 @@ internal fun MessageCard(item: FeedItem, host: AssistantTaskHost, todos: List<To
     }, enabled = enabled)
     // Every style shares the read-only -> Edit -> Done draft flow so outgoing replies stay protected from accidental edits.
     GlassMessageCard(item, host, todo, draft, { draft = it }, blank, item.id in busy, send, later, dismiss)
+    // Sending a draft always asks in a full-body confirmation dialog first (U1-V2/V5).
+    if (confirming) {
+        val destination = listOfNotNull(item.field("chat"), item.field("sender"))
+            .filter(String::isNotBlank).joinToString(" \u00B7 ")
+            .ifBlank { stringResource(R.string.chat_tasks_message_destination_fallback) }
+        persona.feature.inbox.SendAsYouDialog(
+            confirmation = persona.feature.inbox.SendConfirmation(destination = destination, text = draft.trim()),
+            onSend = {
+                confirming = false
+                host.tasks.sendMessage(item, draft, host.onError)
+            },
+            onDismiss = { confirming = false },
+            enabled = enabled && blank == null && draft.isNotBlank(),
+        )
+    }
 }
 
 /** The task a message is about, live, in a well; a tap opens it. */
@@ -1279,6 +1296,10 @@ private fun GlassMessageCard(item: FeedItem, host: AssistantTaskHost, todo: Todo
     val palette = PersonaTheme.palette
     val type = PersonaTheme.type
     var editing by remember(item.id) { mutableStateOf(false) }
+    var receivedExpanded by remember(item.id) { mutableStateOf(false) }
+    var receivedOverflows by remember(item.id) { mutableStateOf(false) }
+    val toggleExpanded: () -> Unit = { receivedExpanded = !receivedExpanded }
+    val receivedText = item.field("text").orEmpty()
     // iOS `Theme.loop`: a message from outside, on its mark and its quote bar
     val loop = if (palette.dark) Tokens.Common.Dark.loop else Tokens.Common.Light.loop
     val sent = item.sent
@@ -1297,14 +1318,33 @@ private fun GlassMessageCard(item: FeedItem, host: AssistantTaskHost, todo: Todo
                 JIcon(if (item.field("source") == "mail") persona.core.designsystem.icons.PersonaIcons.mail
                     else persona.core.designsystem.icons.PersonaIcons.groupChat, decorative = true, size = Tokens.Space.m,
                     tint = loop)
-                Text(listOfNotNull(item.field("sender"), item.field("chat")).filter(String::isNotEmpty).joinToString(" · "),
+                Text(listOfNotNull(item.field("sender"), item.field("chat")).filter(String::isNotEmpty).joinToString(" \u00B7 "),
                     style = type.caption, color = palette.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Row(Modifier.height(androidx.compose.foundation.layout.IntrinsicSize.Min)) {
                 androidx.compose.foundation.layout.Box(Modifier.width(persona.core.designsystem.RichTextTokens.quoteBar).fillMaxHeight()
                     .clip(CircleShape).background(loop))
-                Text(item.field("text").orEmpty(), Modifier.padding(start = Tokens.Space.m), style = type.body, color = palette.ink,
-                    maxLines = 4, overflow = TextOverflow.Ellipsis)
+                Column(Modifier.weight(1f).padding(start = Tokens.Space.m)) {
+                    Text(
+                        receivedText,
+                        style = type.body,
+                        color = palette.ink,
+                        maxLines = if (receivedExpanded) Int.MAX_VALUE else 4,
+                        overflow = TextOverflow.Ellipsis,
+                        onTextLayout = { layout -> if (!receivedExpanded && layout.hasVisualOverflow) receivedOverflows = true },
+                        modifier = Modifier.testTag("message-card-text-${item.id}"),
+                    )
+                    if (receivedOverflows || receivedText.lines().size > 4 || receivedExpanded) {
+                        persona.core.designsystem.JTextButton(
+                            text = stringResource(
+                                if (receivedExpanded) persona.core.designsystem.R.string.designsystem_show_less
+                                else persona.core.designsystem.R.string.designsystem_show_full_text,
+                            ),
+                            onClick = toggleExpanded,
+                            modifier = Modifier.testTag("assistant-message-expand-${item.id}"),
+                        )
+                    }
+                }
             }
             if (todo != null) MessageTaskRow(todo, host)
             Column(Modifier.fillMaxWidth().clip(PersonaTheme.shapes.controlShape)

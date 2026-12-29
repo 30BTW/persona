@@ -86,6 +86,7 @@ import persona.core.contracts.api.TerminalSize
 import persona.core.contracts.api.isPaneAddress
 import persona.core.domain.answer.AnswerAction
 import persona.core.domain.answer.AnswerDraft
+import persona.core.domain.answer.outboundPreviewSummary
 import persona.core.domain.tasks.SessionReviewPresentation
 import persona.spacepro.R
 import persona.spacepro.state.ScrollTailFingerprint
@@ -1172,13 +1173,29 @@ private fun ApprovalCard(
             }
         }
 
+        val preview = remember(interaction) { interaction.outboundPreviewSummary() }
+        val previewKey = listOf(
+            interaction.machineId, interaction.sessionId, interaction.id, interaction.createdAt,
+            interaction.editableText, interaction.messagePreview, interaction.senderOptions, interaction.defaultSender,
+        )
+        var outboundPreviewExpanded by remember(previewKey) { mutableStateOf(false) }
         when (interaction.kind) {
-            "permission" -> SpatialPermissionControls(
-                interaction = interaction,
-                isPrimaryCard = isPrimaryCard,
-                ackResetGeneration = ackResetGeneration,
-                onResolve = onResolve,
-            )
+            "permission" -> {
+                if (interaction.messagePreview != null) {
+                    SpatialOutboundPreview(
+                        preview = preview,
+                        expanded = outboundPreviewExpanded,
+                        onToggleExpanded = { outboundPreviewExpanded = !outboundPreviewExpanded },
+                    )
+                }
+                SpatialPermissionControls(
+                    interaction = interaction,
+                    isPrimaryCard = isPrimaryCard,
+                    ackResetGeneration = ackResetGeneration,
+                    outwardPreviewExpanded = outboundPreviewExpanded,
+                    onResolve = onResolve,
+                )
+            }
 
             "plan" -> Column(verticalArrangement = Arrangement.spacedBy(SpatialTokens.GapMin)) {
                 val hasPlanBody = !interaction.plan.isNullOrBlank()

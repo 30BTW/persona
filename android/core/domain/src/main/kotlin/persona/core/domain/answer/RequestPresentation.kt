@@ -39,9 +39,9 @@ val Interaction.offersAlways: Boolean
 val Interaction.hasSenderOptions: Boolean
     get() = kind == "permission" && !senderOptions.isNullOrEmpty()
 
-/** Permission card carrying editable outbound text (`editable_text`); edited text may be sent on plain Allow only. */
+/** Permission card carrying non-blank editable outbound text (`editable_text`); edited text may be sent on plain Allow only. */
 val Interaction.hasEditableText: Boolean
-    get() = kind == "permission" && !editableText.isNullOrEmpty()
+    get() = kind == "permission" && !editableText.isNullOrBlank()
 
 /** Permission card with blocking voice-lint findings requiring explicit review and acknowledgement or edit. */
 val Interaction.hasVoiceLintHardBlocks: Boolean
@@ -69,10 +69,13 @@ val Interaction.needsFieldValues: Boolean
 /**
  * Any permission card that must be reviewed in its full form instead of blindly 1-tap allowed. `requires_review`
  * manager cards (tone proposals, #28614) are the newest case: notifications, the ongoing status, tray and list rows
- * may only open the complete card; Allow stays on that full card.
+ * may only open the complete card; Allow stays on that full card. Outward cards (`outward_write`, non-blank
+ * `editable_text`, `message_preview`, outward `decision_class`) are the same: no one-tap Allow without full body
+ * review (U1-V2).
  */
 val Interaction.blocksQuickAllow: Boolean
-    get() = isTerminalOnly || needsFieldValues || hasSenderOptions || hasVoiceLintHardBlocks || requiresReview
+    get() = isTerminalOnly || needsFieldValues || hasSenderOptions || hasVoiceLintHardBlocks || requiresReview ||
+        outwardWrite == true || hasNonBlankEditableText || messagePreview != null || decisionClass == "outward"
 
 /**
  * A permission card that declares fields, other than a password card: in its conversation it is a form, one field per

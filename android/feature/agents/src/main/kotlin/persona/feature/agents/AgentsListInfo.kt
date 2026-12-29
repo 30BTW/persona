@@ -5,6 +5,7 @@ import persona.core.contracts.api.*
 import persona.core.domain.sort.*
 import persona.core.domain.answer.parseReadOnlyQuestions
 import persona.core.domain.answer.permissionSummary
+import persona.core.domain.answer.outboundPreviewSummary
 import persona.core.contracts.toolDisplayName
 import android.content.res.Resources
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -119,13 +120,24 @@ internal fun Interaction.cardTitle(res: Resources): String {
 }
 
 /** Preserve the full supplied summary; use type-specific content when older hubs omit it. */
-internal fun Interaction.cardSummary(res: Resources): String = summary?.takeIf { it.isNotBlank() } ?: when (kind) {
-    "question" -> parseReadOnlyQuestions(this).joinToString("\n\n") { it.question }
-    "permission" -> permissionSummary().let { listOfNotNull(it.text.resolve(res).takeIf(String::isNotBlank), it.description).joinToString("\n") }
-    "plan" -> plan.orEmpty()
-    "screen" -> listOfNotNull(dialog?.question?.takeIf { it.isNotBlank() }, dialog?.detail?.takeIf { it.isNotBlank() })
+internal fun Interaction.cardSummary(res: Resources): String = when (kind) {
+    "permission" -> outboundPreviewSummary().let { preview ->
+        if (messagePreview != null) {
+            listOfNotNull(preview.targetText, preview.body?.trim()?.takeIf(String::isNotEmpty))
+                .joinToString("\n").ifBlank {
+                    permissionSummary().let { listOfNotNull(it.text.resolve(res).takeIf(String::isNotBlank), it.description).joinToString("\n") }
+                }
+        } else {
+            summary?.takeIf { it.isNotBlank() } ?: permissionSummary().let {
+                listOfNotNull(it.text.resolve(res).takeIf(String::isNotBlank), it.description).joinToString("\n")
+            }
+        }
+    }
+    "question" -> summary?.takeIf { it.isNotBlank() } ?: parseReadOnlyQuestions(this).joinToString("\n\n") { it.question }
+    "plan" -> summary?.takeIf { it.isNotBlank() } ?: plan.orEmpty()
+    "screen" -> summary?.takeIf { it.isNotBlank() } ?: listOfNotNull(dialog?.question?.takeIf { it.isNotBlank() }, dialog?.detail?.takeIf { it.isNotBlank() })
         .joinToString("\n").ifBlank { screen.orEmpty() }
-    else -> res.getString(R.string.agents_card_open_session)
+    else -> summary?.takeIf { it.isNotBlank() } ?: res.getString(R.string.agents_card_open_session)
 }
 
 private val AskWhitespace = Regex("\\s+")
@@ -136,8 +148,14 @@ private val AskWhitespace = Regex("\\s+")
  * folded; questions, plans and forms strip Markdown.
  */
 internal fun Interaction.oneLineCardSummary(res: Resources): String? = when (kind) {
-    "permission" -> (summary?.takeIf(String::isNotBlank) ?: permissionSummary().text.resolve(res))
-        .replace(AskWhitespace, " ").trim().takeIf(String::isNotEmpty)
+    "permission" -> {
+        val preview = outboundPreviewSummary()
+        val canonical = if (messagePreview != null) {
+            listOfNotNull(preview.targetText, preview.body?.lineSequence()?.firstOrNull()?.takeIf(String::isNotBlank))
+                .joinToString(" \u00B7 ")
+        } else summary?.takeIf { it.isNotBlank() } ?: permissionSummary().text.resolve(res)
+        canonical.replace(AskWhitespace, " ").trim().takeIf(String::isNotEmpty)
+    }
     "screen" -> (dialog?.question?.takeIf(String::isNotBlank) ?: summary?.takeIf(String::isNotBlank) ?: screen.orEmpty())
         .replace(AskWhitespace, " ").trim().takeIf(String::isNotEmpty)
     else -> markdownPreview(cardSummary(res)).lineSequence().firstOrNull()

@@ -73,9 +73,9 @@ private fun DraftCardBody(
                 size = JButtonSize.Small, enabled = state.canEdit && !state.sent)
             JButton(state.actionLabel, {
                 when {
-                    state.checksResult -> composer.send(selectedSender = chosenSender, onSenderInvalidated = senders::refreshAfterInvalidation)
                     !senderSelection.canSend && canEdit -> if (onEdit != null) onEdit() else editing = true
                     onSend != null -> onSend()
+                    // AI drafts always ask for the full-body SendAsYouDialog confirmation, including an unclear previous result.
                     else -> confirming = true
                 }
             }, size = JButtonSize.Small, enabled = !state.loading && !state.sending && !state.sent && state.draft.text.isNotBlank() &&

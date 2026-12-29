@@ -43,4 +43,18 @@ class PermissionSummaryTest {
         assertEquals(safe, request.permissionSummary())
         assertEquals(safe, request.copy(summary = null).permissionSummary())
     }
+
+    @Test fun canonicalMessagePreviewIsPreferredOverHubSummaryAndRawInputFallback() {
+        val input = Json.parseToJsonElement("""{"custom":"${"x".repeat(300)}"}""")
+        val targetAndBody = Interaction("request", kind = "permission", toolName = "lark_send", summary = "Raw hub summary",
+            toolInput = input, messagePreview = persona.core.contracts.MessagePreview(
+                targetName = "Ops room", body = "Ship the release on Friday.\nSecond line"))
+        assertEquals(PermissionSummary(CoreText.plain("Ops room"), "Ship the release on Friday."), targetAndBody.permissionSummary())
+
+        val bodyOnly = targetAndBody.copy(summary = "Other summary", messagePreview = persona.core.contracts.MessagePreview(body = "Hello\nWorld"))
+        assertEquals(PermissionSummary(CoreText.plain("Hello")), bodyOnly.permissionSummary())
+
+        val noSummary = targetAndBody.copy(summary = null)
+        assertEquals(PermissionSummary(CoreText.plain("Ops room"), "Ship the release on Friday."), noSummary.permissionSummary())
+    }
 }

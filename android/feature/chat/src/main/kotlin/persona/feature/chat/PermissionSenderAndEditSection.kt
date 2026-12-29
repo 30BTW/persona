@@ -236,6 +236,13 @@ internal fun PermissionEditableTextSection(
         verticalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
     ) {
         if (!open && draft.editedText == null) {
+            // The full body is always readable before editing; "Edit text" only unlocks the field.
+            Text(
+                text = original,
+                style = PersonaTheme.type.body,
+                color = palette.ink,
+                modifier = Modifier.fillMaxWidth().testTag("permission-editable-text-body"),
+            )
             JTextButton(
                 text = stringResource(R.string.chat_permission_edit_text),
                 onClick = { open = true },

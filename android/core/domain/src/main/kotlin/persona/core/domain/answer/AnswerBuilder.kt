@@ -202,6 +202,12 @@ internal object KotlinAnswerBuilder {
         if (interaction.requiresReview &&
             action in listOf(AnswerAction.Allow, AnswerAction.Always) &&
             context.entry != AnswerEntry.Conversation) return blocked()
+        // Outward cards (U1-V1/V2): no quick entry may accept Allow or Always without a full body review, and an
+        // outward card without any canonical body (`message_preview` or non-blank `editable_text`) fails closed.
+        if (interaction.requiresFullPreviewReview &&
+            action in listOf(AnswerAction.Allow, AnswerAction.Always) &&
+            context.entry != AnswerEntry.Conversation) return blocked()
+        if (action == AnswerAction.Allow && interaction.isOutboundCard && !interaction.hasCanonicalOutboundBody) return blocked()
         // Cards with sender_options or voice-lint hard_blocks never allow blind quick-allow outside the conversation,
         // never allow Always, and enforce strict Non-Auto-Promotion and explicit acknowledgement / edit rules.
         val textEdited = interaction.hasEditableText && OutboundDraftHash.isTextChanged(interaction.editableText, draft.editedText)
@@ -255,8 +261,10 @@ internal object KotlinAnswerBuilder {
             if (action == AnswerAction.Allow && interaction.hasVoiceLintHardBlocks && draft.ackHardBlocks) true else null
         val resolvedApprovedTextSha256: String? = if (action == AnswerAction.Allow && interaction.hasVoiceGateMetadata) {
             val fallbackSha = interaction.draftSha256?.trim()?.takeIf { it.isNotEmpty() }
-            val effectiveText = resolvedEditedText ?: interaction.editableText.orEmpty()
-            if (effectiveText.isNotEmpty()) OutboundDraftHash.sha256Hex(effectiveText) else fallbackSha
+            val effectiveText = resolvedEditedText
+                ?: interaction.editableText?.takeIf(String::isNotBlank)
+                ?: interaction.messagePreview?.body
+            if (!effectiveText.isNullOrEmpty()) OutboundDraftHash.sha256Hex(effectiveText) else fallbackSha
         } else null
         if (action == AnswerAction.Deny && draft.message.length > 4000) return blocked()
         if (context.entry == AnswerEntry.Notification && policyId == ApprovalAction.ChooseOption) {

@@ -91,21 +91,25 @@ class VoiceGateAnswerTest {
 
     @Test
     fun presentationGuardsBlockHardBlocksButKeepSoftHintsQuickApprovable() {
-        val hardCard = voiceCard(lintReport = hardBlockReport)
+        val hardCard = voiceCard(editableText = null, lintReport = hardBlockReport)
         assertTrue(hardCard.hasVoiceLintHardBlocks)
         assertTrue(hardCard.hasVoiceLintDiagnostics)
         assertTrue(hardCard.hasVoiceGateMetadata)
         assertFalse(hardCard.offersAlways)
         assertTrue(hardCard.blocksQuickAllow)
 
-        val softCard = voiceCard(lintReport = softHintsOnlyReport)
+        val softCard = voiceCard(editableText = null, lintReport = softHintsOnlyReport)
         assertFalse(softCard.hasVoiceLintHardBlocks)
         assertTrue(softCard.hasVoiceLintDiagnostics)
         assertTrue(softCard.hasVoiceGateMetadata)
         assertTrue(softCard.offersAlways)
         assertFalse(softCard.blocksQuickAllow)
 
-        val emptyReportCard = voiceCard(lintReport = VoiceLintReport(lang = VoiceLintLang.En), draftSha256 = null)
+        // Non-blank editable_text is outward and always blocks quick Allow, even with soft hints only.
+        val editableSoft = voiceCard(editableText = "Ship now", lintReport = softHintsOnlyReport)
+        assertTrue(editableSoft.blocksQuickAllow)
+
+        val emptyReportCard = voiceCard(editableText = null, lintReport = VoiceLintReport(lang = VoiceLintLang.En), draftSha256 = null)
         assertFalse(emptyReportCard.hasVoiceLintHardBlocks)
         assertFalse(emptyReportCard.hasVoiceLintDiagnostics)
         assertTrue(emptyReportCard.hasVoiceGateMetadata)
@@ -113,22 +117,32 @@ class VoiceGateAnswerTest {
     }
 
     @Test
-    fun hardBlocksBlockNonConversationQuickAllowWhileSoftHintsStayAllowedWithHash() {
+    fun hardBlocksBlockNonConversationQuickAllowAndOutwardEditableNeverQuickAllows() {
         val hardCard = voiceCard(lintReport = hardBlockReport)
-        val softCard = voiceCard(editableText = "Ship 🚀🎉 now", lintReport = softHintsOnlyReport)
+        val editableSoftCard = voiceCard(editableText = "Ship \uD83D\uDE80\uD83C\uDF89 now", lintReport = softHintsOnlyReport)
+        val nonOutwardSoftCard = voiceCard(editableText = null, lintReport = softHintsOnlyReport)
         for (entry in listOf(AnswerEntry.Notification, AnswerEntry.LockScreen, AnswerEntry.Watch, AnswerEntry.SiriShortcut)) {
             val blocked = AnswerBuilder.build(hardCard, AnswerAction.Allow, AnswerDraft(ackHardBlocks = true), AnswerContext(entry = entry))
             assertFalse("Entry $entry must block Allow on hard_blocks card", blocked.allowed)
             assertNull(blocked.resolution)
 
-            val softAllowed = AnswerBuilder.build(softCard, AnswerAction.Allow, AnswerDraft(), AnswerContext(entry = entry))
-            assertTrue("Entry $entry should keep soft-hints-only card quick-approvable", softAllowed.allowed)
-            assertEquals(
-                "a7173d6f2f27a86bc92ace6e12ededf9407587403158f09a72c81ddfb7aa0c5d",
-                softAllowed.resolution?.approvedTextSha256,
-            )
-            assertNull(softAllowed.resolution?.ackHardBlocks)
+            // An editable outbound card never accepts one-tap Allow outside the conversation (U1-V2).
+            val outwardBlocked = AnswerBuilder.build(editableSoftCard, AnswerAction.Allow, AnswerDraft(), AnswerContext(entry = entry))
+            assertFalse("Entry $entry must block Allow on editable outbound text", outwardBlocked.allowed)
+            assertNull(outwardBlocked.resolution)
+
+            // A non-outward soft-hints-only card keeps its existing quick Allow.
+            val plainAllowed = AnswerBuilder.build(nonOutwardSoftCard, AnswerAction.Allow, AnswerDraft(), AnswerContext(entry = entry))
+            assertTrue("Entry $entry should keep non-outward soft-hints card quick-approvable", plainAllowed.allowed)
+            assertNull(plainAllowed.resolution?.ackHardBlocks)
         }
+        val fullConversation = AnswerBuilder.build(editableSoftCard, AnswerAction.Allow, AnswerDraft(), AnswerContext())
+        assertTrue(fullConversation.allowed)
+        assertEquals(
+            "a7173d6f2f27a86bc92ace6e12ededf9407587403158f09a72c81ddfb7aa0c5d",
+            fullConversation.resolution?.approvedTextSha256,
+        )
+        assertNull(fullConversation.resolution?.ackHardBlocks)
     }
 
     @Test

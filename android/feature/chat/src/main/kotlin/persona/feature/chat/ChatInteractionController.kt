@@ -397,7 +397,9 @@ internal class ChatInteractionController(
         return true
     }
 
-    fun sendTray(draft: TrayDraft, onSend: suspend (TrayDraft) -> Unit) {
+    fun sendTray(draft: TrayDraft, confirmedFullBody: Boolean = false, onSend: suspend (TrayDraft) -> Unit) {
+        // Every tray draft is outward; a caller that has not shown/confirmed the full body can never send it (U1-V2).
+        if (draft.requiresFullBodyConfirmation && !confirmedFullBody) return
         if (traySending.value || readOnly.value || !canSend.value) return
         traySending.value = true
         scope.launch {

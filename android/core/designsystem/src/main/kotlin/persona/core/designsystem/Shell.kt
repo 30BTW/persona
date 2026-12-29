@@ -26,7 +26,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -274,6 +277,21 @@ fun MessageItem(
 fun DraftPreview(text: String, modifier: Modifier = Modifier, label: String = stringResource(R.string.designsystem_draft_ready), actions: (@Composable RowScope.() -> Unit)? = null) {
     val palette = PersonaTheme.palette
     val type = PersonaTheme.type
+    var expanded by remember(text) { mutableStateOf(false) }
+    var overflows by remember(text) { mutableStateOf(false) }
+    val toggleExpanded: () -> Unit = { expanded = !expanded }
+    val foldLines = if (PersonaTheme.style == AppStyle.Brief) 4 else 5
+    val body: @Composable () -> Unit = {
+        Text(
+            text,
+            style = type.callout,
+            color = if (PersonaTheme.style == AppStyle.Brief) palette.ink2 else palette.ink,
+            maxLines = if (expanded) Int.MAX_VALUE else foldLines,
+            overflow = TextOverflow.Ellipsis,
+            onTextLayout = { layout -> if (!expanded && layout.hasVisualOverflow) overflows = true },
+            modifier = Modifier.testTag("draft-preview-text"),
+        )
+    }
     Column(modifier.fillMaxWidth().padding(top = Tokens.Space.m)) {
         when (PersonaTheme.style) {
             AppStyle.Brief -> {
@@ -286,7 +304,7 @@ fun DraftPreview(text: String, modifier: Modifier = Modifier, label: String = st
                 Row(Modifier.height(IntrinsicSize.Min)) {
                     Box(Modifier.width(2.dp).fillMaxHeight().clip(CircleShape).background(palette.line))
                     Spacer(Modifier.width(12.dp.dense))
-                    Text(text, style = type.callout, color = palette.ink2, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                    Column(Modifier.weight(1f)) { body() }
                 }
             }
             else -> Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(if (PersonaTheme.style == AppStyle.Board) 6.dp.corner else 18.dp.corner)).background(palette.statusSurface).padding(12.dp.dense)) {
@@ -296,8 +314,15 @@ fun DraftPreview(text: String, modifier: Modifier = Modifier, label: String = st
                     Text(label, style = type.caption.copy(fontWeight = FontWeight.SemiBold), color = palette.accent, maxLines = 1)
                 }
                 Spacer(Modifier.height(6.dp.dense))
-                Text(text, style = type.callout, color = palette.ink, maxLines = 5, overflow = TextOverflow.Ellipsis)
+                body()
             }
+        }
+        if (overflows || expanded) {
+            JTextButton(
+                text = stringResource(if (expanded) R.string.designsystem_show_less else R.string.designsystem_show_full_text),
+                onClick = toggleExpanded,
+                modifier = Modifier.testTag("draft-preview-expand"),
+            )
         }
         actions?.let { Spacer(Modifier.height(12.dp.dense)); Row(horizontalArrangement = Arrangement.spacedBy(8.dp.dense), content = it) }
     }

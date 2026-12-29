@@ -177,6 +177,8 @@ class PermissionSenderAndReceiptTest {
 
         val softCard = hardCard.copy(
             id = "ix-soft-tray",
+            // Non-outward (no editable_text): soft hints alone keep one-tap tray approval; editable outward text never does.
+            editableText = null,
             lintReport = VoiceLintReport(
                 lang = VoiceLintLang.En,
                 softHints = listOf(VoiceLintSoftHint(code = VoiceLintSoftHintCode.EMOJI, msg = "Avoid emoji")),

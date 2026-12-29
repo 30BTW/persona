@@ -43,6 +43,10 @@ data class AvailableAction(
 
 /** Unified policy only. Unknown authentication never grants permission while locked. */
 object ApprovalPolicy {
+    /**
+     * Entry-level action shapes. Outward cards (`Interaction.blocksQuickAllow` / `requiresFullPreviewReview`) filter
+     * one-tap Allow out of quick offers and `AnswerBuilder` refuses it outside the conversation (U1-V2).
+     */
     fun actions(entry: AnswerEntry, kind: String, locked: Boolean): List<AvailableAction> {
         fun action(
             id: ApprovalAction,

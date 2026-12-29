@@ -16,6 +16,17 @@ data class PermissionSummary(val text: CoreText, val description: String? = null
 fun Interaction.permissionSummary(): PermissionSummary {
     // Android knows this card: use its own safe headline, not a compatibility summary or any raw input.
     if (isSecretHandoff) return PermissionSummary(CoreText.of(Key.HeadlineSecretHandoff))
+    // Canonical `message_preview` is the single source of truth for an outward card: prefer its target and body over
+    // the raw hub summary and the raw-input fallback (U1-V3).
+    if (messagePreview != null) {
+        val preview = outboundPreviewSummary()
+        val target = preview.targetText
+        val firstBodyLine = preview.body?.trim()?.lineSequence()?.firstOrNull()?.takeIf(String::isNotEmpty)
+        when {
+            target != null -> return PermissionSummary(CoreText.plain(target), firstBodyLine)
+            firstBodyLine != null -> return PermissionSummary(CoreText.plain(firstBodyLine))
+        }
+    }
     summary?.takeIf(String::isNotBlank)?.let { return PermissionSummary(CoreText.plain(it)) }
     val input = toolInput as? JsonObject
     fun field(key: String) = (input?.get(key) as? JsonPrimitive)?.takeIf { it.isString }

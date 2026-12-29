@@ -20,6 +20,7 @@ import persona.core.designsystem.icons.PhIcons
 import persona.core.domain.answer.*
 import persona.feature.chat.AnswerDeliveryLine
 import persona.feature.chat.CardToReadNote
+import persona.feature.chat.OutboundPreviewBlock
 import persona.feature.chat.SecretRunActions
 import persona.feature.chat.SecretRunSummary
 import persona.feature.chat.SecretHandoffActions
@@ -77,6 +78,7 @@ internal fun RequestCard(
                         val wholeLinks = request.hasEditableText || request.hasSenderOptions || request.lintReport != null || request.ownerProposal == true
                         val input = request.toolInput as? JsonObject
                         val command = (input?.get("command") as? JsonPrimitive)?.takeIf { it.isString }?.content
+                        OutboundPreviewBlock(request)
                         if (request.toolName == "Bash" && !command.isNullOrBlank()) {
                             JCodeBlock(command, maxLines = 6)
                             val purpose = (input?.get("description") as? JsonPrimitive)?.takeIf { it.isString }?.content
@@ -136,8 +138,8 @@ internal fun RequestCard(
                     canAllow = enabled && AnswerBuilder.build(request, AnswerAction.Allow).allowed,
                     canAlways = enabled && AnswerBuilder.build(request, AnswerAction.Always).allowed,
                     onDeny = { answer(AnswerAction.Deny) }, onAllow = { answer(AnswerAction.Allow) }, onAlways = { answer(AnswerAction.Always) })
-                else if (request.hasSenderOptions || request.hasVoiceLintHardBlocks || request.requiresReview == true) DecisionButtons(
-                    // Cards with sender_options, voice-lint hard blocks or requires_review must open the full form before allowing (#28614).
+                else if (request.hasSenderOptions || request.hasVoiceLintHardBlocks || request.requiresReview == true || request.isOutboundCard || request.requiresFullPreviewReview) DecisionButtons(
+                    // Cards with sender_options, voice-lint hard blocks, requires_review or outward previews must open the full form before allowing (#28614, U1-V2).
                     primary = JAction(stringResource(R.string.agents_request_view), enabled = true, onClick = onOpen),
                     secondary = JAction(stringResource(R.string.agents_request_deny), enabled = enabled, onClick = { answer(AnswerAction.Deny) }),
                 )
@@ -161,7 +163,7 @@ internal fun RequestCard(
                 CardToReadNote(request)
             } else if (request.kind == "permission" && !effectiveReadOnly && !request.blocksQuickAllow) {
                 JButton(stringResource(R.string.agents_request_deny), { answer(AnswerAction.Deny) }, Modifier.weight(1f), kind = JButtonKind.Secondary, size = JButtonSize.Small, enabled = enabled)
-                JButton(stringResource(R.string.agents_request_allow), { answer(AnswerAction.Allow) }, Modifier.weight(1f), size = JButtonSize.Small, enabled = enabled)
+                JButton(stringResource(R.string.agents_request_allow), { answer(AnswerAction.Allow) }, Modifier.weight(1f), size = JButtonSize.Small, enabled = enabled && !request.requiresFullPreviewReview)
             } else if (question != null && !effectiveReadOnly) {
                 question.options.forEachIndexed { index, option ->
                     val label = AnswerBuilder.display(option.label)

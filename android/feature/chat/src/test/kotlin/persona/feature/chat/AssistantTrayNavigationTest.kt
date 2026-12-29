@@ -161,6 +161,30 @@ class AssistantTrayNavigationTest {
         rule.runOnIdle { assertEquals(listOf(TrayDraft.Inbox(draft)), fixture.sends) }
     }
 
+    @Test fun longInboxDraftShowsExpandableFullBodyPreview() {
+        val long = AssistantInboxDraft(
+            "long-draft", "Reply to the release discussion",
+            InboxSuggestion(version = 2, kind = "reply", text = (1..6).joinToString("\n") { "Draft body line $it" }),
+        )
+        val fixture = Fixture(drafts = listOf(long))
+        show(fixture)
+        fun lines(tag: String): Int {
+            val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+            val ok = rule.onNodeWithTag(tag)
+                .fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action!!(layouts)
+            assertTrue(ok)
+            return layouts.last().lineCount
+        }
+        assertEquals(2, lines("assistant-draft-preview-long-draft"))
+        rule.onNodeWithTag("assistant-draft-expand-long-draft").assertIsDisplayed().performClick()
+        settle()
+        assertEquals(6, lines("assistant-draft-preview-long-draft"))
+        assertTrue(fixture.sends.isEmpty())
+        rule.onNodeWithTag("assistant-draft-expand-long-draft").assertIsDisplayed().performClick()
+        settle()
+        assertEquals(2, lines("assistant-draft-preview-long-draft"))
+    }
+
     @Test fun disabledTitlesAndButtonsDoNotNavigateOrApprove() {
         val fixture = Fixture(sessions = listOf(agent), requests = listOf(permission), plans = listOf(plan))
         show(fixture, enabled = false)

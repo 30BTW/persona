@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="chat_outbound_preview_to">&#x53D1;&#x7ED9;</string>
+    <string name="chat_outbound_preview_mentions">@ &#x63D0;&#x53CA;</string>
+    <string name="chat_outbound_preview_sender">&#x53D1;&#x9001;&#x8EAB;&#x4EFD;</string>
+    <string name="chat_outbound_preview_attachments">&#x9644;&#x4EF6;</string>
+    <string name="chat_outbound_preview_reply">&#x5F15;&#x7528;&#x56DE;&#x590D;</string>
+    <string name="chat_outbound_preview_body">&#x6D88;&#x606F;&#x5185;&#x5BB9;</string>
+    <string name="chat_tasks_message_destination_fallback">&#x8FD9;&#x4E2A;&#x4F1A;&#x8BDD;</string>
+</resources>

@@ -113,7 +113,9 @@ internal fun InboxDraftSheet(
             }
             if (senderSelection.hasOptions || senderSelection.loading) OutboundSenderPicker(senders, enabled = state.canEdit)
             ReplyComposerField(state, composer::update, onSend = {
-                if (!state.checksResult && state.draft.ai) confirming = true else submit()
+                // AI drafts and an unclear prior result always confirm through SendAsYouDialog;
+                // only a user's own typed reply with a ready result goes as typed.
+                if (state.draft.ai || state.checksResult) confirming = true else submit()
             }, placeholder = stringResource(R.string.inbox_reply_placeholder), sendEnabled = senderSelection.canSend, probePage = record.item.title)
             InboxAiDraftRow(repository, record.item.id, composer)
         }

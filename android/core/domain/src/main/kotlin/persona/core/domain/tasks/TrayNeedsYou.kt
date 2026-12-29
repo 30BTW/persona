@@ -13,6 +13,8 @@ sealed interface TrayDraft {
     val id: String
     val title: String
     val text: String
+    /** Every tray Send is outward; the full body is confirmed in a dialog or shown on the card before sending. */
+    val requiresFullBodyConfirmation: Boolean get() = true
     data class Inbox(val draft: AssistantInboxDraft) : TrayDraft {
         override val id get() = draft.itemId
         override val title get() = draft.title

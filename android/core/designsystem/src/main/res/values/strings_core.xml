@@ -639,4 +639,11 @@
     <string name="designsystem_core_archived_badge">Archived</string>
     <string name="designsystem_core_archive_restore">Restore</string>
     <string name="designsystem_core_archive_restored">Restored</string>
+    <string name="designsystem_core_outbound_preview_truncated">Part of this message is hidden (%1$s). The full text is %2$d characters.</string>
+    <string name="designsystem_core_outbound_preview_truncated_count">Part of this message is hidden. The full text is %1$d characters.</string>
+    <string name="designsystem_core_outbound_preview_truncated_generic">Part of this message is hidden. Open details to read the full text.</string>
+    <string name="designsystem_core_outbound_preview_truncation_transport_cap">cut for transport</string>
+    <string name="designsystem_core_outbound_preview_truncation_preview_cap">message too long for the preview</string>
+    <string name="designsystem_core_outbound_preview_truncation_summary_cap">message too long for the summary</string>
+    <string name="designsystem_core_outbound_preview_truncation_card_cap">message too long for the card</string>
 </resources>

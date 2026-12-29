@@ -565,6 +565,13 @@ data class CoreText(val key: Key, val args: List<Any> = emptyList()) {
         ArchivedBadge("Archived"),
         ArchiveRestore("Restore"),
         ArchiveRestored("Restored"),
+        OutboundPreviewTruncated("Part of this message is hidden (%1\$s). The full text is %2\$d characters."),
+        OutboundPreviewTruncatedCount("Part of this message is hidden. The full text is %1\$d characters."),
+        OutboundPreviewTruncatedGeneric("Part of this message is hidden. Open details to read the full text."),
+        OutboundPreviewTruncationTransportCap("cut for transport"),
+        OutboundPreviewTruncationPreviewCap("message too long for the preview"),
+        OutboundPreviewTruncationSummaryCap("message too long for the summary"),
+        OutboundPreviewTruncationCardCap("message too long for the card"),
     }
 
     /** The English words with [args] filled in, for logs and messages; the screen uses the app's resources. */
