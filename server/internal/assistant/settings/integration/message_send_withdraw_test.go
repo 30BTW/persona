@@ -586,7 +586,6 @@ func callWithdraw(ctx context.Context, svc *assistant.Service, session, id, reas
 }
 
 func TestMessageSendWithdrawOwnCardHTTP410AndFeishuNoCheckmark(t *testing.T) {
-	skipWithoutLarkLayer(t)
 	st := newWithdrawMemStore(t)
 	g.Put(t, st, settings.ProfileKey, assistant.Settings{PinnedDirectionsMigrated: true, MachineID: "server", Main: "main-1"})
 	env := newWithdrawBusEnv(t, st)
@@ -652,22 +651,25 @@ func TestMessageSendWithdrawOwnCardHTTP410AndFeishuNoCheckmark(t *testing.T) {
 		t.Fatalf("late HTTP Allow after withdraw sent %d messages", env.sendCount.Load())
 	}
 
-	// Late Feishu callback returns warning toast + closed card without checkmark.
-	ev, _ := json.Marshal(map[string]any{
-		"action":  map[string]any{"value": map[string]any{"a": "ix", "id": card.ID, "allow": "1"}},
-		"context": map[string]any{"open_message_id": "om_wd_cb", "open_chat_id": "oc_wd"},
+	t.Run("late Feishu callback after withdrawal", func(t *testing.T) {
+		skipWithoutLarkLayer(t)
+		// Late Feishu callback returns warning toast + closed card without checkmark.
+		ev, _ := json.Marshal(map[string]any{
+			"action":  map[string]any{"value": map[string]any{"a": "ix", "id": card.ID, "allow": "1"}},
+			"context": map[string]any{"open_message_id": "om_wd_cb", "open_chat_id": "oc_wd"},
+		})
+		resp, err := env.svc.FeishuAction(t.Context(), assistant.FeishuAction{Event: ev, Action: "owner_wd"})
+		if err != nil || resp == nil || resp.Toast == nil || resp.Card == nil {
+			t.Fatalf("FeishuAction after withdraw = (%+v, %v)", resp, err)
+		}
+		if resp.Toast.Type != "warning" || resp.Toast.Content != "This card was withdrawn" {
+			t.Fatalf("withdrawn toast = %+v", resp.Toast)
+		}
+		rawCard, _ := json.Marshal(resp.Card.Data)
+		if cs := string(rawCard); strings.Contains(cs, "✓") || !strings.Contains(cs, "This card was withdrawn") {
+			t.Fatalf("withdrawn card = %s", cs)
+		}
 	})
-	resp, err := env.svc.FeishuAction(t.Context(), assistant.FeishuAction{Event: ev, Action: "owner_wd"})
-	if err != nil || resp == nil || resp.Toast == nil || resp.Card == nil {
-		t.Fatalf("FeishuAction after withdraw = (%+v, %v)", resp, err)
-	}
-	if resp.Toast.Type != "warning" || resp.Toast.Content != "This card was withdrawn" {
-		t.Fatalf("withdrawn toast = %+v", resp.Toast)
-	}
-	rawCard, _ := json.Marshal(resp.Card.Data)
-	if cs := string(rawCard); strings.Contains(cs, "✓") || !strings.Contains(cs, "This card was withdrawn") {
-		t.Fatalf("withdrawn card = %s", cs)
-	}
 }
 
 func TestMessageSendWithdrawOwnerEngagedAlreadySentDeniedAndWhitelist(t *testing.T) {

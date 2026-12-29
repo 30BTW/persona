@@ -19,7 +19,6 @@ import (
 )
 
 func TestOptInUpgradePreservesRecordingAndHealthLifecycle(t *testing.T) {
-	requireBuiltinModules(t, "health", "recording")
 	ctx := t.Context()
 
 	boot := func(st *platformtest.MemStore) *assistant.Service {
@@ -107,6 +106,7 @@ func TestOptInUpgradePreservesRecordingAndHealthLifecycle(t *testing.T) {
 	})
 
 	t.Run("existing deployment upgrade preserves recording and health and stays idempotent", func(t *testing.T) {
+		requireBuiltinModules(t, "health", "recording")
 		st := &platformtest.MemStore{}
 		if err := st.PutSetting(ctx, "extension_sandbox", map[string]any{"seeded": true}); err != nil {
 			t.Fatal(err)
@@ -146,6 +146,7 @@ func TestOptInUpgradePreservesRecordingAndHealthLifecycle(t *testing.T) {
 	})
 
 	t.Run("existing deployment explicit disable is never overwritten on upgrade", func(t *testing.T) {
+		requireBuiltinModules(t, "health", "recording")
 		st := &platformtest.MemStore{}
 		if err := st.PutSetting(ctx, db.BuiltinPriorManagerKey, true); err != nil {
 			t.Fatal(err)
