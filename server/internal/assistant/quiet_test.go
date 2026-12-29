@@ -168,6 +168,7 @@ func TestQuietNoticesMerge(t *testing.T) {
 	s3, f3 := newQuietService(t)
 	startedTask(t, s3, f3)
 	agentTurn(s3, f3, proto.StatusBlocked, "", 1)
+	putPending(s3, &pending{ix: ix})
 	s3.InteractionRaised(context.Background(), InteractionRaised{Interaction: ix})
 	waitFor(t, "the question's notice", func() bool { return len(f3.notices()) == 1 })
 	if n := f3.notices()[0]; !strings.Contains(n, "Agent 在等回答") || !strings.Contains(n, "用户没收到推送") ||

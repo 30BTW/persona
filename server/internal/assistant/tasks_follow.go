@@ -1183,7 +1183,7 @@ func (s *Service) settleTurnReporting(ctx context.Context, machine, sid, unheard
 		skipZero = true
 	}
 	s.observeTaskSoftFail(cctx, t, last, items, false, skipZero)
-	s.taskNoticeOf(cctx, t, name, "done", "", clipMarkdown(text, 1500), 0, files)
+	s.taskNoticeOfStart(cctx, t, name, "done", "", clipMarkdown(text, 1500), 0, files, nil, false, "")
 	if s.advanceTaskReplyAt(cctx, t, last.MachineID, last.SessionID, text, replyAt) {
 		s.tasks.turns.judging.Go(ctx, t.ID, func(ctx context.Context) { s.askAcceptance(ctx, t, last.MachineID, last.SessionID, text) }) // verified, by the supervising assistant or the user (acceptance.go)
 	}

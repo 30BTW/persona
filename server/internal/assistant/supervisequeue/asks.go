@@ -3,8 +3,11 @@ package supervisequeue
 import (
 	"cmp"
 	"slices"
+	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
+	"github.com/nwverse/persona/server/internal/assistant/fleetstate"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/textfmt"
@@ -73,4 +76,22 @@ func (list HeldAsks) Render(machineName func(string) string, notice func(proto.I
 			Text: notice(h.ix), Raised: h.step > 0, Reminded: h.reminded})
 	}
 	return out
+}
+
+// WaitingCards renders one line per live card. Including its ID distinguishes repeated
+// questions with identical wording in the supervision delivery fingerprint.
+func WaitingCards(views []fleetstate.ActiveCardView, now time.Time, linked func(string, string) bool, notice func(proto.Interaction) string) string {
+	var lines []string
+	for _, v := range views {
+		if v.Claimed() || v.Expired() || v.GraceEnded() || v.PreparedTerminal() || !linked(v.MachineID(), v.SessionID()) {
+			continue
+		}
+		ix := v.Display()
+		if !ix.ExpiresAt.IsZero() && !now.Before(ix.ExpiresAt) {
+			continue
+		}
+		lines = append(lines, "interaction_id="+ix.ID+" "+textfmt.OneLine(notice(ix)+cardpolicy.AlertedNote(ix)))
+	}
+	slices.Sort(lines)
+	return strings.Join(lines, "\n")
 }
