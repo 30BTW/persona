@@ -25,6 +25,7 @@ type app struct {
 	lastOK   time.Time
 	lastErr  error
 	timezone string // the user's time zone at start, for tool output when the hub cannot be asked
+	now      func() time.Time
 }
 
 type hubNotifier interface{ Invalidate(string) error }
@@ -144,7 +145,11 @@ func (a *app) status() map[string]any {
 		lastErr = c.err
 	}
 	if lastErr != nil {
-		message := c.redact(lastErr.Error())
+		token := ""
+		if c != nil {
+			token = c.token
+		}
+		message := redactSecrets(lastErr.Error(), token)
 		out["error"] = clipText(message, 200)
 		switch {
 		case errors.Is(lastErr, errToken), errors.Is(lastErr, errBadToken):
@@ -192,7 +197,11 @@ func (a *app) connector(ctx context.Context, method string, raw json.RawMessage)
 	case "actions.list":
 		return map[string]any{"tools": actionTools}, nil
 	case "actions.describe":
-		return describeAction(in.Name, in.Args)
+		token := ""
+		if c := a.api(); c != nil {
+			token = c.token
+		}
+		return describeActionWithToken(in.Name, in.Args, token)
 	case "actions.do":
 		if !validRequestID(in.RequestID) {
 			return nil, errInvalidReceiptID

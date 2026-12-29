@@ -64,6 +64,10 @@ func (in statusArgs) validate() error {
 }
 
 func describeAction(name string, raw json.RawMessage) (map[string]any, error) {
+	return describeActionWithToken(name, raw, "")
+}
+
+func describeActionWithToken(name string, raw json.RawMessage, token string) (map[string]any, error) {
 	var summary string
 	switch name {
 	case "clickup_create_task":
@@ -74,9 +78,9 @@ func describeAction(name string, raw json.RawMessage) (map[string]any, error) {
 		if err := in.validate(); err != nil {
 			return nil, err
 		}
-		summary = "Create ClickUp task in list " + in.ListID + "\nTitle: " + in.Name
+		summary = "Create ClickUp task in list " + redactedInline(in.ListID, token) + "\nTitle: " + redactedInline(in.Name, token)
 		if in.Description != "" {
-			summary += "\nDescription: " + in.Description
+			summary += "\nDescription: " + redactedMultiline(in.Description, token)
 		}
 	case "clickup_update_status":
 		var in statusArgs
@@ -86,7 +90,7 @@ func describeAction(name string, raw json.RawMessage) (map[string]any, error) {
 		if err := in.validate(); err != nil {
 			return nil, err
 		}
-		summary = "Update ClickUp task " + in.TaskID + " to status " + in.Status
+		summary = "Update ClickUp task " + redactedInline(in.TaskID, token) + " to status " + redactedInline(in.Status, token)
 	default:
 		return nil, fmt.Errorf("unknown action %q", name)
 	}
@@ -133,7 +137,7 @@ func (a *app) doAction(ctx context.Context, requestID, name string, raw json.Raw
 				return "", err
 			}
 			a.recordFor(c, nil)
-			return "Created ClickUp task " + item.ID + ": " + item.Name, nil
+			return "Created ClickUp task " + redactedInline(item.ID, c.token) + ": " + redactedInline(item.Name, c.token), nil
 		}
 	case "clickup_update_status":
 		var in statusArgs
@@ -150,7 +154,7 @@ func (a *app) doAction(ctx context.Context, requestID, name string, raw json.Raw
 				return "", err
 			}
 			a.recordFor(c, nil)
-			return "Updated ClickUp task " + in.TaskID + " to status " + in.Status, nil
+			return "Updated ClickUp task " + redactedInline(in.TaskID, c.token) + " to status " + redactedInline(in.Status, c.token), nil
 		}
 	default:
 		return nil, fmt.Errorf("unknown action %q", name)

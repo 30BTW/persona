@@ -64,44 +64,11 @@ func validAPIToken(token string) error {
 }
 
 func (c *client) redact(text string) string {
-	text = redactURLUserinfo(text)
-	if c != nil && c.token != "" {
-		text = strings.ReplaceAll(text, c.token, "[redacted]")
+	token := ""
+	if c != nil {
+		token = c.token
 	}
-	return text
-}
-
-// redactURLUserinfo scans the original bytes, so mixed-case schemes and
-// multibyte runes cannot shift a replacement offset or expose userinfo.
-func redactURLUserinfo(text string) string {
-	if !strings.Contains(text, "://") || !strings.Contains(text, "@") {
-		return text
-	}
-	var out strings.Builder
-	out.Grow(len(text))
-	for i := 0; i < len(text); {
-		idx := strings.Index(text[i:], "://")
-		if idx < 0 {
-			out.WriteString(text[i:])
-			break
-		}
-		authStart := i + idx + 3
-		out.WriteString(text[i:authStart])
-		rest := text[authStart:]
-		end := strings.IndexAny(rest, "/?# \t\r\n\"'<>()")
-		if end < 0 {
-			end = len(rest)
-		}
-		authority := rest[:end]
-		if at := strings.LastIndexByte(authority, '@'); at >= 0 {
-			out.WriteString("[redacted]@")
-			out.WriteString(authority[at+1:])
-		} else {
-			out.WriteString(authority)
-		}
-		i = authStart + end
-	}
-	return out.String()
+	return redactSecrets(text, token)
 }
 
 func (c *client) do(ctx context.Context, method, path string, query url.Values, in, out any) error {
@@ -139,13 +106,7 @@ func (c *client) do(ctx context.Context, method, path string, query url.Values, 
 	}
 	res, err := c.http.Do(req)
 	if err != nil {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return fmt.Errorf("%w: %w", errUnavailable, ctxErr)
-		}
-		if errors.Is(err, context.DeadlineExceeded) {
-			return fmt.Errorf("%w: %w", errUnavailable, context.DeadlineExceeded)
-		}
-		return fmt.Errorf("%w: %s", errUnavailable, clipText(c.redact(err.Error()), 300))
+		return sanitizeTransportError(ctx, err, c.token)
 	}
 	defer res.Body.Close()
 	if res.StatusCode >= 300 && res.StatusCode < 400 {
@@ -156,16 +117,7 @@ func (c *client) do(ctx context.Context, method, path string, query url.Values, 
 		return errors.New("ClickUp returned an oversized response")
 	}
 	if err != nil {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return fmt.Errorf("%w: %w", errUnavailable, ctxErr)
-		}
-		if errors.Is(err, context.Canceled) {
-			return fmt.Errorf("%w: %w", errUnavailable, context.Canceled)
-		}
-		if errors.Is(err, context.DeadlineExceeded) {
-			return fmt.Errorf("%w: %w", errUnavailable, context.DeadlineExceeded)
-		}
-		return errUnavailable
+		return sanitizeTransportError(ctx, err, c.token)
 	}
 	switch res.StatusCode {
 	case http.StatusOK, http.StatusCreated:
@@ -299,6 +251,19 @@ func safeTaskLink(raw string) string {
 		return ""
 	}
 	return raw
+}
+
+// safeRedactedTaskLink drops links that are unsafe or would carry a credential
+// in their userinfo, query or path.
+func safeRedactedTaskLink(raw, token string) string {
+	link := safeTaskLink(raw)
+	if link == "" {
+		return ""
+	}
+	if redactSecrets(link, token) != link {
+		return ""
+	}
+	return link
 }
 
 func clipText(text string, limit int) string {
