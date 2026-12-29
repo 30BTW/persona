@@ -298,6 +298,11 @@ func (r *Runner) runWithRedactions(ctx context.Context, timeoutS, maxOut int, ex
 	}
 	res.OK = true
 	res.ExitCode = 0
+	if len(extraPaths) > 0 {
+		r.redactResultHostText(&res, bin, extraPaths...)
+	} else if res.Stderr != "" {
+		res.Stderr = r.redactHostText(res.Stderr, bin)
+	}
 	return res
 }
 

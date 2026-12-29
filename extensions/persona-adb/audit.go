@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 
@@ -211,15 +212,15 @@ func readTailEntries(path string, maxBytes int64, limit int) []auditEntry {
 		// Drop partial leading line when seek landed mid-record.
 		lines = lines[1:]
 	}
-	if len(lines) > limit {
-		lines = lines[len(lines)-limit:]
-	}
-	out := make([]auditEntry, 0, len(lines))
-	for _, ln := range lines {
+	out := make([]auditEntry, 0, min(len(lines), limit))
+	for i := len(lines) - 1; i >= 0 && len(out) < limit; i-- {
 		var e auditEntry
-		if json.Unmarshal(ln, &e) == nil {
+		if json.Unmarshal(lines[i], &e) == nil {
 			out = append(out, e)
 		}
+	}
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
 	}
 	return out
 }
@@ -242,13 +243,16 @@ func splitLines(b []byte) [][]byte {
 }
 
 var (
-	rePEMBlock      = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)
-	reURLUserInfo   = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://[^/\s:@]+:)([^/\s@]+)(@)`)
-	reAuthScheme    = regexp.MustCompile(`(?i)\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{4,}`)
-	reSensitiveHdr  = regexp.MustCompile(`(?i)\b(Authorization|Proxy-Authorization|X-Api-Key|Cookie|Set-Cookie)(\s*:\s*)([^\r\n'"]+)`)
-	reSensitiveKV   = regexp.MustCompile(`(?i)(--?(?:password|passwd|pwd|secret|token|api[-_]?key|access[-_]?key|private[-_]?key|auth(?:orization)?|cookie|otp|pin)|\b(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|auth[_-]?token|cookie|session[_-]?id|otp|pin))(\s*[:=]\s*|\s+)('[^']*'|"[^"]*"|[^\s'"]+)`)
-	rePwdAssign     = regexp.MustCompile(`(?i)(\bpwd)(\s*[:=]\s*)('[^']*'|"[^"]*"|[^\s'"]+)`)
-	reKnownTokenLit = regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]{8,}|sk-[A-Za-z0-9_-]{8,}|AKIA[0-9A-Z]{16})\b`)
+	rePEMBlock           = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)
+	reURLUserInfo        = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://[^/\s:@]+:)([^/\s@]+)(@)`)
+	reAuthScheme         = regexp.MustCompile(`(?i)\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{4,}`)
+	reSensitiveHdr       = regexp.MustCompile(`(?i)\b(Authorization|Proxy-Authorization|X-Api-Key|Cookie|Set-Cookie)(\s*:\s*)([^\r\n'"]+)`)
+	reSensitiveKV        = regexp.MustCompile(`(?i)(--?(?:password|passwd|pwd|secret|token|api[-_]?key|access[-_]?key|private[-_]?key|auth(?:orization)?|cookie|otp|pin)|\b(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|auth[_-]?token|cookie|session[_-]?id|otp|pin))(\s*[:=]\s*|\s+)('[^']*'|"[^"]*"|[^\s'"]+)`)
+	rePwdAssign          = regexp.MustCompile(`(?i)(\bpwd)(\s*[:=]\s*)('[^']*'|"[^"]*"|[^\s'"]+)`)
+	reKnownTokenLit      = regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]{8,}|sk-[A-Za-z0-9_-]{8,}|AKIA[0-9A-Z]{16})\b`)
+	reSensitiveArgFlag   = regexp.MustCompile(`(?i)^--?(?:password|passwd|pwd|secret|token|api[-_]?key|access[-_]?key|private[-_]?key|auth(?:orization)?|cookie|otp|pin)$`)
+	reSensitiveArgHeader = regexp.MustCompile(`(?i)^(?:authorization|proxy-authorization|x-api-key|cookie|set-cookie):$`)
+	reAuthSchemeTok      = regexp.MustCompile(`(?i)^(?:bearer|basic)$`)
 )
 
 func redactSensitive(s string) string {
@@ -269,6 +273,43 @@ func clipAuditField(s string) string {
 	return adbwire.ClipUTF8(redactSensitive(s), maxAuditFieldBytes, "…")
 }
 
+func redactArgv(argv []string) []string {
+	n := len(argv)
+	if n == 0 {
+		return nil
+	}
+	if n > maxAuditArgItems {
+		n = maxAuditArgItems
+	}
+	clean := make([]string, n)
+	redactNext := false
+	allowAuthScheme := false
+	for i := 0; i < n; i++ {
+		tok := argv[i]
+		trimmed := strings.TrimSpace(tok)
+		if redactNext {
+			if allowAuthScheme && i+1 < n && reAuthSchemeTok.MatchString(trimmed) {
+				clean[i] = adbwire.ClipUTF8(tok, maxAuditArgBytes, "…")
+				allowAuthScheme = false
+				continue
+			}
+			clean[i] = "[REDACTED]"
+			redactNext = false
+			allowAuthScheme = false
+			continue
+		}
+		clean[i] = adbwire.ClipUTF8(redactSensitive(tok), maxAuditArgBytes, "…")
+		if reSensitiveArgHeader.MatchString(trimmed) {
+			redactNext = true
+			allowAuthScheme = true
+		} else if reSensitiveArgFlag.MatchString(trimmed) || reAuthSchemeTok.MatchString(trimmed) {
+			redactNext = true
+			allowAuthScheme = false
+		}
+	}
+	return clean
+}
+
 func sanitizeAuditEntry(e auditEntry) auditEntry {
 	e.Tool = clipAuditField(e.Tool)
 	e.Op = clipAuditField(e.Op)
@@ -276,17 +317,7 @@ func sanitizeAuditEntry(e auditEntry) auditEntry {
 	e.Machine = clipAuditField(e.Machine)
 	e.ConfirmMode = clipAuditField(e.ConfirmMode)
 	e.SessionID = clipAuditField(e.SessionID)
-	if len(e.Argv) > 0 {
-		n := len(e.Argv)
-		if n > maxAuditArgItems {
-			n = maxAuditArgItems
-		}
-		clean := make([]string, n)
-		for i := 0; i < n; i++ {
-			clean[i] = adbwire.ClipUTF8(redactSensitive(e.Argv[i]), maxAuditArgBytes, "…")
-		}
-		e.Argv = clean
-	}
+	e.Argv = redactArgv(e.Argv)
 	if e.Error != "" {
 		e.Error = adbwire.ClipUTF8(redactSensitive(e.Error), maxAuditErrorBytes, "…")
 	}

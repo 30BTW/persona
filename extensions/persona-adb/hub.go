@@ -68,6 +68,19 @@ func (c hubConfig) allowedSerials() []string {
 	return out
 }
 
+func (c hubConfig) isSerialAllowed(serial string) bool {
+	allowed := c.allowedSerials()
+	if len(allowed) == 0 {
+		return true
+	}
+	for _, s := range allowed {
+		if s == serial {
+			return true
+		}
+	}
+	return false
+}
+
 // hubApp holds the hub-side runtime state.
 // Lock order: mu is never held while acquiring leases.mu, ledger.mu, audit.mu,
 // or performing RPC/filesystem I/O.
@@ -108,8 +121,10 @@ func hubProgram() ext.Program {
 			app.mu.Lock()
 			app.cfg = cfg
 			app.hub = hub
+			if app.audit == nil || app.dataDir != dataDir {
+				app.audit = newAuditLog(dataDir)
+			}
 			app.dataDir = dataDir
-			app.audit = newAuditLog(dataDir)
 			if app.leases == nil {
 				app.leases = newLeaseTable()
 			}

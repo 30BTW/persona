@@ -202,7 +202,7 @@ func (a *hubApp) callTool(ctx context.Context, name string, raw json.RawMessage,
 	case "personaadb_install":
 		result, resolvedSerial, callErr = a.install(ctx, args)
 	case "personaadb_connect":
-		result, callErr = a.connect(ctx, args)
+		result, resolvedSerial, callErr = a.connect(ctx, args)
 	case "personaadb_disconnect":
 		result, resolvedSerial, callErr = a.disconnect(ctx, args)
 	default:
@@ -649,26 +649,6 @@ func (a *hubApp) install(ctx context.Context, args toolArgs) (any, string, error
 	return res, resolved, nil
 }
 
-// nodeOnlyCall forwards a device-independent node op (connect/disconnect).
-// It must not go through authorizeSerial, which resolves an empty serial
-// against the online device set and would reject connect when zero devices
-// are currently listed (the exact situation wireless reconnect fixes).
-func (a *hubApp) nodeOnlyCall(ctx context.Context, call adbwire.Call) (adbwire.Result, error) {
-	if err := ctx.Err(); err != nil {
-		return nodeCallErrResult(ctx, err), err
-	}
-	cfg, _, _ := a.snapshot()
-	machine := cfg.machine()
-	if machine == "" {
-		return adbwire.Result{OK: false, ExitCode: -1, Error: "no_machine", Message: "no ADB jump node configured"}, nil
-	}
-	res := a.nodeCall(ctx, machine, call)
-	if err := ctx.Err(); err != nil {
-		return res, err
-	}
-	return res, nil
-}
-
 func (a *hubApp) mdns(ctx context.Context) (any, error) {
 	if err := ctx.Err(); err != nil {
 		return adbwire.MDNSResult{Result: nodeCallErrResult(ctx, err)}, err
@@ -685,28 +665,136 @@ func (a *hubApp) mdns(ctx context.Context) (any, error) {
 	return res, nil
 }
 
-func (a *hubApp) connect(ctx context.Context, args toolArgs) (any, error) {
+func (a *hubApp) connect(ctx context.Context, args toolArgs) (any, string, error) {
+	if err := ctx.Err(); err != nil {
+		return nodeCallErrResult(ctx, err), "", err
+	}
 	address, err := adbwire.ValidateEndpoint(args.Address)
 	if err != nil {
-		return adbwire.Result{OK: false, ExitCode: -1, Error: "bad_args", Message: err.Error()}, nil
+		return adbwire.Result{OK: false, ExitCode: -1, Error: "bad_args", Message: err.Error()}, "", nil
 	}
-	return a.nodeOnlyCall(ctx, adbwire.Call{Op: "connect", Address: address})
+	cfg, _, _ := a.snapshot()
+	if !cfg.isSerialAllowed(address) {
+		return adbwire.Result{
+			OK: false, ExitCode: -1, Error: "device_error",
+			Message: fmt.Sprintf("serial %q is not in allowed_serials", address),
+		}, address, nil
+	}
+	machine := cfg.machine()
+	if machine == "" {
+		return adbwire.Result{OK: false, ExitCode: -1, Error: "no_machine", Message: "no ADB jump node configured"}, address, nil
+	}
+	leases := a.leaseTable()
+	owner := leases.nextOwner()
+	opCtx, opCancel := context.WithCancel(ctx)
+	defer opCancel()
+	if !leases.acquireWithCancel(address, owner, opCancel) {
+		return adbwire.Result{
+			OK: false, ExitCode: -1, Error: "device_busy",
+			Message: "another persona-adb call holds the device lease; wait or cancel it",
+		}, address, nil
+	}
+	stopKeeper := leases.startLeaseKeeper(opCtx, address, owner, a.leaseRenewInterval(), opCancel)
+	defer func() {
+		stopKeeper()
+		leases.release(address, owner)
+	}()
+	res := a.nodeCall(opCtx, machine, adbwire.Call{Op: "connect", Address: address})
+	if err := ctx.Err(); err != nil {
+		return res, address, err
+	}
+	if opCtx.Err() != nil {
+		return adbwire.Result{
+			OK: false, ExitCode: -1, Error: "lease_revoked",
+			Message: "device lease was revoked while call was in flight",
+		}, address, nil
+	}
+	return res, address, nil
 }
 
 func (a *hubApp) disconnect(ctx context.Context, args toolArgs) (any, string, error) {
+	if err := ctx.Err(); err != nil {
+		return nodeCallErrResult(ctx, err), "", err
+	}
+	cfg, _, _ := a.snapshot()
 	serial := strings.TrimSpace(args.Serial)
 	if serial != "" {
 		endpoint, err := adbwire.ValidateEndpoint(serial)
 		if err != nil {
 			return adbwire.Result{OK: false, ExitCode: -1, Error: "bad_args", Message: "disconnect serial must be a valid host:port wireless endpoint"}, "", nil
 		}
-		res, callErr := a.nodeOnlyCall(ctx, adbwire.Call{Op: "disconnect", Address: endpoint})
-		a.leaseTable().revoke(endpoint)
-		return res, endpoint, callErr
+		if !cfg.isSerialAllowed(endpoint) {
+			return adbwire.Result{
+				OK: false, ExitCode: -1, Error: "device_error",
+				Message: fmt.Sprintf("serial %q is not in allowed_serials", endpoint),
+			}, endpoint, nil
+		}
+		machine := cfg.machine()
+		if machine == "" {
+			return adbwire.Result{OK: false, ExitCode: -1, Error: "no_machine", Message: "no ADB jump node configured"}, endpoint, nil
+		}
+		_, doneDrain := a.leaseTable().beginDisconnect(endpoint)
+		defer doneDrain()
+		res := a.nodeCall(ctx, machine, adbwire.Call{Op: "disconnect", Address: endpoint})
+		if err := ctx.Err(); err != nil {
+			return res, endpoint, err
+		}
+		return res, endpoint, nil
 	}
-	res, callErr := a.nodeOnlyCall(ctx, adbwire.Call{Op: "disconnect"})
-	a.leaseTable().revokeAll()
-	return res, "", callErr
+	machine := cfg.machine()
+	if machine == "" {
+		return adbwire.Result{OK: false, ExitCode: -1, Error: "no_machine", Message: "no ADB jump node configured"}, "", nil
+	}
+	_, doneDrain := a.leaseTable().beginDisconnectAll()
+	defer doneDrain()
+
+	allowed := cfg.allowedSerials()
+	if len(allowed) > 0 {
+		var endpoints []string
+		seen := map[string]bool{}
+		for _, s := range allowed {
+			if ep, err := adbwire.ValidateEndpoint(s); err == nil && !seen[ep] {
+				seen[ep] = true
+				endpoints = append(endpoints, ep)
+			}
+		}
+		if len(endpoints) == 0 {
+			return adbwire.Result{
+				OK:       true,
+				ExitCode: 0,
+				Message:  "released all device leases (no wireless endpoints in allowed_serials)",
+			}, "", nil
+		}
+		var firstFail adbwire.Result
+		var hasFail bool
+		var outs []string
+		for _, ep := range endpoints {
+			if err := ctx.Err(); err != nil {
+				return nodeCallErrResult(ctx, err), "", err
+			}
+			r := a.nodeCall(ctx, machine, adbwire.Call{Op: "disconnect", Address: ep})
+			if err := ctx.Err(); err != nil {
+				return r, "", err
+			}
+			if !r.OK && !hasFail {
+				firstFail = r
+				hasFail = true
+			}
+			if s := strings.TrimSpace(r.Stdout); s != "" {
+				outs = append(outs, s)
+			}
+		}
+		if hasFail {
+			return firstFail, "", nil
+		}
+		return adbwire.Result{OK: true, ExitCode: 0, Stdout: strings.Join(outs, "\n")}, "", nil
+	}
+
+	res := a.nodeCall(ctx, machine, adbwire.Call{Op: "disconnect"})
+	if err := ctx.Err(); err != nil {
+		return res, "", err
+	}
+	return res, "", nil
 }
 
 func (a *hubApp) doctor(ctx context.Context) (doctorResult, error) {
@@ -773,6 +861,18 @@ func (a *hubApp) describeAction(ctx context.Context, name string, raw json.RawMe
 	if err != nil {
 		return describeActionResult{}, err
 	}
+	cfg, _, _ := a.snapshot()
+	if name != "personaadb_connect" && name != "personaadb_disconnect" {
+		if s := strings.TrimSpace(args.Serial); s != "" {
+			validSerial, sErr := adbwire.ValidateSerial(s)
+			if sErr != nil {
+				return describeActionResult{}, fmt.Errorf("invalid serial: %w", sErr)
+			}
+			if !cfg.isSerialAllowed(validSerial) {
+				return describeActionResult{}, fmt.Errorf("serial %q is not in allowed_serials", validSerial)
+			}
+		}
+	}
 	summary := fmt.Sprintf("ADB write action %s.", name)
 	cats := []string{}
 	switch name {
@@ -799,6 +899,9 @@ func (a *hubApp) describeAction(ctx context.Context, name string, raw json.RawMe
 		if addrErr != nil {
 			return describeActionResult{}, addrErr
 		}
+		if !cfg.isSerialAllowed(addr) {
+			return describeActionResult{}, fmt.Errorf("serial %q is not in allowed_serials", addr)
+		}
 		cats = []string{"connect"}
 		summary = "Connect wireless ADB endpoint on the node: " + addr
 	case "personaadb_disconnect":
@@ -807,6 +910,9 @@ func (a *hubApp) describeAction(ctx context.Context, name string, raw json.RawMe
 			addr, addrErr := adbwire.ValidateEndpoint(s)
 			if addrErr != nil {
 				return describeActionResult{}, errors.New("disconnect serial must be a valid host:port wireless endpoint")
+			}
+			if !cfg.isSerialAllowed(addr) {
+				return describeActionResult{}, fmt.Errorf("serial %q is not in allowed_serials", addr)
 			}
 			summary = "Disconnect wireless ADB endpoint " + addr + " and release its device lease."
 		} else {
@@ -820,17 +926,16 @@ func (a *hubApp) describeAction(ctx context.Context, name string, raw json.RawMe
 	}, nil
 }
 
-func actionFingerprint(name string, raw json.RawMessage) string {
-	trimmed := bytes.TrimSpace(raw)
-	var compact bytes.Buffer
-	if len(trimmed) > 0 && json.Compact(&compact, trimmed) == nil {
-		trimmed = compact.Bytes()
+func actionFingerprint(name string, args toolArgs) (string, error) {
+	canonical, err := json.Marshal(args)
+	if err != nil {
+		return "", err
 	}
-	buf := make([]byte, 0, len(name)+1+len(trimmed))
+	buf := make([]byte, 0, len(name)+1+len(canonical))
 	buf = append(buf, name...)
 	buf = append(buf, 0)
-	buf = append(buf, trimmed...)
-	return hashBytes(buf)
+	buf = append(buf, canonical...)
+	return hashBytes(buf), nil
 }
 
 func (a *hubApp) doAction(ctx context.Context, requestID, name string, raw json.RawMessage) (doActionResult, error) {
@@ -840,11 +945,18 @@ func (a *hubApp) doAction(ctx context.Context, requestID, name string, raw json.
 	if !isWriteTool(name) {
 		return doActionResult{}, fmt.Errorf("unknown action tool %q", name)
 	}
+	args, err := parseArgs(raw)
+	if err != nil {
+		return doActionResult{}, err
+	}
 	// The hub only routes here after the owner approved the card. Deduplicate
 	// retries by request_id and detach execution from the leader's request
 	// context with a bounded timeout so leader cancellation never aborts an
 	// already-started phone write or poisons coalesced waiters and retries.
-	fp := actionFingerprint(name, raw)
+	fp, err := actionFingerprint(name, args)
+	if err != nil {
+		return doActionResult{}, err
+	}
 	baseCtx := context.WithoutCancel(ctx)
 	timeout := a.actionWriteTimeout()
 	text, err := a.writeLedger().do(ctx, requestID, fp, func() (string, error) {

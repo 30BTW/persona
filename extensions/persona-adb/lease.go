@@ -18,11 +18,13 @@ const (
 // agent calls in this hub process from driving the same phone concurrently.
 // Lock discipline: mu is never held while invoking cancel callbacks.
 type leaseTable struct {
-	mu    sync.Mutex
-	holds map[string]lease
-	seq   uint64
-	now   func() time.Time
-	ttl   time.Duration
+	mu          sync.Mutex
+	holds       map[string]lease
+	draining    map[string]int
+	drainingAll int
+	seq         uint64
+	now         func() time.Time
+	ttl         time.Duration
 }
 
 type lease struct {
@@ -34,9 +36,10 @@ type lease struct {
 
 func newLeaseTable() *leaseTable {
 	return &leaseTable{
-		holds: map[string]lease{},
-		now:   time.Now,
-		ttl:   leaseTTL,
+		holds:    map[string]lease{},
+		draining: map[string]int{},
+		now:      time.Now,
+		ttl:      leaseTTL,
 	}
 }
 
@@ -69,9 +72,13 @@ func (l *leaseTable) acquire(serial, owner string) bool {
 	return l.acquireWithCancel(serial, owner, nil)
 }
 
+func (l *leaseTable) isDrainingLocked(serial string) bool {
+	return l.drainingAll > 0 || l.draining[serial] > 0
+}
+
 // acquireWithCancel tries to take the serial lease. Any live lease (even with
-// the same owner string) returns false; expired leases are pruned and their
-// cancel hooks are invoked outside l.mu.
+// the same owner string) or active disconnect drain fence returns false;
+// expired leases are pruned and their cancel hooks are invoked outside l.mu.
 func (l *leaseTable) acquireWithCancel(serial, owner string, cancel context.CancelFunc) bool {
 	if serial == "" || owner == "" {
 		return false
@@ -83,6 +90,11 @@ func (l *leaseTable) acquireWithCancel(serial, owner string, cancel context.Canc
 	}
 	now := l.nowTime()
 	staleCancels = l.pruneExpiredLocked(now)
+	if l.isDrainingLocked(serial) {
+		l.mu.Unlock()
+		invokeCancels(staleCancels)
+		return false
+	}
 	if cur, ok := l.holds[serial]; ok && cur.expires.After(now) {
 		l.mu.Unlock()
 		invokeCancels(staleCancels)
@@ -99,8 +111,8 @@ func (l *leaseTable) acquireWithCancel(serial, owner string, cancel context.Canc
 	return true
 }
 
-// renew extends the lease only if it is still live and held by owner. Expired,
-// stolen, or revoked leases are never resurrected.
+// renew extends the lease only if it is still live, not draining, and held by
+// owner. Expired, draining, stolen, or revoked leases are never resurrected.
 func (l *leaseTable) renew(serial, owner string) bool {
 	if serial == "" || owner == "" {
 		return false
@@ -113,7 +125,7 @@ func (l *leaseTable) renew(serial, owner string) bool {
 		l.mu.Unlock()
 		return false
 	}
-	if !cur.expires.After(now) {
+	if l.isDrainingLocked(serial) || !cur.expires.After(now) {
 		delete(l.holds, serial)
 		staleCancel = cur.cancel
 		l.mu.Unlock()
@@ -162,6 +174,73 @@ func (l *leaseTable) revoke(serial string) int {
 		cur.cancel()
 	}
 	return 1
+}
+
+// beginDisconnect revokes any active lease for serial and raises a refcounted
+// drain fence so concurrent writes/connects on serial fail closed until the
+// returned idempotent done callback runs. Cancel hooks execute outside l.mu.
+func (l *leaseTable) beginDisconnect(serial string) (int, func()) {
+	if serial == "" {
+		return 0, func() {}
+	}
+	l.mu.Lock()
+	if l.draining == nil {
+		l.draining = map[string]int{}
+	}
+	l.draining[serial]++
+	cur, ok := l.holds[serial]
+	if ok {
+		delete(l.holds, serial)
+	}
+	l.mu.Unlock()
+	if ok && cur.cancel != nil {
+		cur.cancel()
+	}
+	var once sync.Once
+	done := func() {
+		once.Do(func() {
+			l.mu.Lock()
+			if n := l.draining[serial]; n <= 1 {
+				delete(l.draining, serial)
+			} else {
+				l.draining[serial] = n - 1
+			}
+			l.mu.Unlock()
+		})
+	}
+	if ok {
+		return 1, done
+	}
+	return 0, done
+}
+
+// beginDisconnectAll revokes every active lease and raises a global refcounted
+// drain fence so no new write/connect lease can be acquired until the returned
+// idempotent done callback runs. Cancel hooks execute outside l.mu.
+func (l *leaseTable) beginDisconnectAll() (int, func()) {
+	l.mu.Lock()
+	l.drainingAll++
+	n := len(l.holds)
+	var cancels []context.CancelFunc
+	for k, v := range l.holds {
+		if v.cancel != nil {
+			cancels = append(cancels, v.cancel)
+		}
+		delete(l.holds, k)
+	}
+	l.mu.Unlock()
+	invokeCancels(cancels)
+	var once sync.Once
+	done := func() {
+		once.Do(func() {
+			l.mu.Lock()
+			if l.drainingAll > 0 {
+				l.drainingAll--
+			}
+			l.mu.Unlock()
+		})
+	}
+	return n, done
 }
 
 // revokeAll drops every active lease and cancels all in-flight operations.

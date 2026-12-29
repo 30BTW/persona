@@ -17,33 +17,45 @@ import (
 // TestLeaseTableStateMachineProperty checks leaseTable against an independent
 // reference model over bounded deterministic seeded transition sequences,
 // asserting mutual exclusion, monotonic unique owners, no resurrection after
-// expiry/revocation, lock-free cancel invocation, and anti-vacuity coverage.
+// expiry/revocation, refcounted disconnect drain fences, idempotent drain
+// completion, lock-free cancel invocation, and anti-vacuity coverage.
 func TestLeaseTableStateMachineProperty(t *testing.T) {
 	type modelHold struct {
 		owner   string
 		expires time.Time
 		id      int
 	}
+	type serialDrain struct {
+		serial string
+		done   func()
+	}
 	serials := []string{"s0", "s1", "s2", "s3"}
 	const (
 		numSeeds = 24
-		numSteps = 250
+		numSteps = 320
 		ttl      = 90 * time.Second
 	)
 
 	var (
-		acquires         int
-		acquireRejects   int
-		renewsOK         int
-		renewsFailExp    int
-		renewsFailOwner  int
-		releasesOK       int
-		releasesMiss     int
-		expiryThefts     int
-		revokes          int
-		revokeAlls       int
-		cancelsTriggered int
-		clockAdvances    int
+		acquires            int
+		acquireRejects      int
+		drainAcquireRejects int
+		renewsOK            int
+		renewsFailExp       int
+		renewsFailOwner     int
+		releasesOK          int
+		releasesMiss        int
+		expiryThefts        int
+		revokes             int
+		revokeAlls          int
+		beginDisconnects    int
+		endDisconnects      int
+		beginDisconnectAlls int
+		endDisconnectAlls   int
+		overlappingDrains   int
+		idempotentDoneCalls int
+		cancelsTriggered    int
+		clockAdvances       int
 	)
 
 	for seed := int64(1); seed <= numSeeds; seed++ {
@@ -55,6 +67,10 @@ func TestLeaseTableStateMachineProperty(t *testing.T) {
 		lt.now = func() time.Time { return now }
 
 		model := map[string]modelHold{}
+		modelDraining := map[string]int{}
+		modelDrainingAll := 0
+		var activeSerialDrains []serialDrain
+		var activeGlobalDrains []func()
 		seenOwners := map[string]bool{}
 		canceled := map[int]int{}
 		nextCancelID := 0
@@ -81,12 +97,16 @@ func TestLeaseTableStateMachineProperty(t *testing.T) {
 			return expiredIDs
 		}
 
+		isDrainingModel := func(serial string) bool {
+			return modelDrainingAll > 0 || modelDraining[serial] > 0
+		}
+
 		for step := 0; step < numSteps; step++ {
 			serial := serials[rng.Intn(len(serials))]
 			op := rng.Intn(100)
 
 			switch {
-			case op < 30:
+			case op < 26:
 				// Acquire (sometimes reusing a previous owner to verify non-reentrancy).
 				var owner string
 				if len(knownOwners) > 0 && rng.Intn(5) == 0 {
@@ -105,12 +125,13 @@ func TestLeaseTableStateMachineProperty(t *testing.T) {
 				}
 				expiredIDs := pruneModel()
 				_, liveBefore := model[serial]
+				drainingBefore := isDrainingModel(serial)
 				nextCancelID++
 				cid := nextCancelID
 				got := lt.acquireWithCancel(serial, owner, makeCancel(serial, owner, cid))
-				want := !liveBefore
+				want := !liveBefore && !drainingBefore
 				if got != want {
-					t.Fatalf("seed=%d step=%d acquire(%s,%s) = %v, want %v", seed, step, serial, owner, got, want)
+					t.Fatalf("seed=%d step=%d acquire(%s,%s) = %v, want %v (live=%v draining=%v)", seed, step, serial, owner, got, want, liveBefore, drainingBefore)
 				}
 				for eid := range expiredIDs {
 					if canceled[eid] != 1 {
@@ -125,9 +146,12 @@ func TestLeaseTableStateMachineProperty(t *testing.T) {
 					model[serial] = modelHold{owner: owner, expires: now.Add(ttl), id: cid}
 				} else {
 					acquireRejects++
+					if drainingBefore {
+						drainAcquireRejects++
+					}
 				}
 
-			case op < 55:
+			case op < 48:
 				// Renew (either current owner or random known owner).
 				owner := "missing-owner"
 				if cur, ok := model[serial]; ok && rng.Intn(3) != 0 {
@@ -142,13 +166,13 @@ func TestLeaseTableStateMachineProperty(t *testing.T) {
 						t.Fatalf("seed=%d step=%d renew(%s,%s) succeeded for wrong/missing owner", seed, step, serial, owner)
 					}
 					renewsFailOwner++
-				} else if !cur.expires.After(now) {
+				} else if isDrainingModel(serial) || !cur.expires.After(now) {
 					if got {
-						t.Fatalf("seed=%d step=%d renew(%s,%s) resurrected expired lease", seed, step, serial, owner)
+						t.Fatalf("seed=%d step=%d renew(%s,%s) resurrected expired/draining lease", seed, step, serial, owner)
 					}
 					delete(model, serial)
 					if canceled[cur.id] != 1 {
-						t.Fatalf("seed=%d step=%d expired renew cancel count = %d, want 1", seed, step, canceled[cur.id])
+						t.Fatalf("seed=%d step=%d expired/draining renew cancel count = %d, want 1", seed, step, canceled[cur.id])
 					}
 					renewsFailExp++
 				} else {
@@ -160,7 +184,7 @@ func TestLeaseTableStateMachineProperty(t *testing.T) {
 					renewsOK++
 				}
 
-			case op < 72:
+			case op < 60:
 				// Release.
 				owner := "missing-owner"
 				if cur, ok := model[serial]; ok && rng.Intn(3) != 0 {
@@ -181,13 +205,13 @@ func TestLeaseTableStateMachineProperty(t *testing.T) {
 					releasesMiss++
 				}
 
-			case op < 85:
+			case op < 72:
 				// Advance virtual clock (sometimes across TTL boundary).
 				delta := time.Duration(rng.Intn(120)+1) * time.Second
 				now = now.Add(delta)
 				clockAdvances++
 
-			case op < 95:
+			case op < 76:
 				// Targeted revoke.
 				cur, exists := model[serial]
 				got := lt.revoke(serial)
@@ -206,7 +230,7 @@ func TestLeaseTableStateMachineProperty(t *testing.T) {
 					}
 				}
 
-			default:
+			case op < 79:
 				// Global revokeAll.
 				expectedIDs := make([]int, 0, len(model))
 				for _, h := range model {
@@ -225,16 +249,132 @@ func TestLeaseTableStateMachineProperty(t *testing.T) {
 						t.Fatalf("seed=%d step=%d revokeAll cancel count for %d = %d, want 1", seed, step, id, canceled[id])
 					}
 				}
+
+			case op < 84:
+				// Begin targeted disconnect drain fence.
+				cur, exists := model[serial]
+				if modelDraining[serial] > 0 || modelDrainingAll > 0 {
+					overlappingDrains++
+				}
+				got, done := lt.beginDisconnect(serial)
+				want := 0
+				if exists {
+					want = 1
+					delete(model, serial)
+				}
+				if got != want {
+					t.Fatalf("seed=%d step=%d beginDisconnect(%s) = %d, want %d", seed, step, serial, got, want)
+				}
+				modelDraining[serial]++
+				activeSerialDrains = append(activeSerialDrains, serialDrain{serial: serial, done: done})
+				beginDisconnects++
+				if exists && canceled[cur.id] != 1 {
+					t.Fatalf("seed=%d step=%d beginDisconnect cancel count = %d, want 1", seed, step, canceled[cur.id])
+				}
+
+			case op < 91:
+				// End one active targeted disconnect drain fence (and call done twice to verify idempotency).
+				if len(activeSerialDrains) > 0 {
+					idx := rng.Intn(len(activeSerialDrains))
+					d := activeSerialDrains[idx]
+					activeSerialDrains = append(activeSerialDrains[:idx], activeSerialDrains[idx+1:]...)
+					d.done()
+					d.done()
+					idempotentDoneCalls++
+					if modelDraining[d.serial] <= 1 {
+						delete(modelDraining, d.serial)
+					} else {
+						modelDraining[d.serial]--
+					}
+					endDisconnects++
+				}
+
+			case op < 94:
+				// Begin global disconnect drain fence.
+				expectedIDs := make([]int, 0, len(model))
+				for _, h := range model {
+					expectedIDs = append(expectedIDs, h.id)
+				}
+				if modelDrainingAll > 0 || len(modelDraining) > 0 {
+					overlappingDrains++
+				}
+				got, done := lt.beginDisconnectAll()
+				if got != len(model) {
+					t.Fatalf("seed=%d step=%d beginDisconnectAll() = %d, want %d", seed, step, got, len(model))
+				}
+				clear(model)
+				modelDrainingAll++
+				activeGlobalDrains = append(activeGlobalDrains, done)
+				beginDisconnectAlls++
+				for _, id := range expectedIDs {
+					if canceled[id] != 1 {
+						t.Fatalf("seed=%d step=%d beginDisconnectAll cancel count for %d = %d, want 1", seed, step, id, canceled[id])
+					}
+				}
+
+			default:
+				// End one active global disconnect drain fence (twice to verify idempotency).
+				if len(activeGlobalDrains) > 0 {
+					idx := rng.Intn(len(activeGlobalDrains))
+					done := activeGlobalDrains[idx]
+					activeGlobalDrains = append(activeGlobalDrains[:idx], activeGlobalDrains[idx+1:]...)
+					done()
+					done()
+					idempotentDoneCalls++
+					modelDrainingAll--
+					endDisconnectAlls++
+				}
 			}
 
-			// Invariant: exact map size parity with reference model.
+			// Invariants: exact parity with reference model on holds, drainingAll,
+			// per-serial drain refcounts, and mutual exclusion (no held lease may
+			// coexist with an active drain fence on its serial).
 			lt.mu.Lock()
 			gotLen := len(lt.holds)
+			gotDrainingAll := lt.drainingAll
+			gotDrainingLen := len(lt.draining)
+			drainingMismatch := gotDrainingAll != modelDrainingAll || gotDrainingLen != len(modelDraining)
+			if !drainingMismatch {
+				for k, v := range modelDraining {
+					if lt.draining[k] != v {
+						drainingMismatch = true
+						break
+					}
+				}
+			}
+			leaseUnderDrain := false
+			for k := range lt.holds {
+				if lt.drainingAll > 0 || lt.draining[k] > 0 {
+					leaseUnderDrain = true
+					break
+				}
+			}
 			lt.mu.Unlock()
 			if gotLen != len(model) {
 				t.Fatalf("seed=%d step=%d holds len = %d, model len = %d", seed, step, gotLen, len(model))
 			}
+			if drainingMismatch {
+				t.Fatalf("seed=%d step=%d drain fence mismatch: got all=%d mapLen=%d, want all=%d mapLen=%d",
+					seed, step, gotDrainingAll, gotDrainingLen, modelDrainingAll, len(modelDraining))
+			}
+			if leaseUnderDrain {
+				t.Fatalf("seed=%d step=%d invariant violation: live lease coexists with active drain fence", seed, step)
+			}
 		}
+
+		// Cleanup any remaining open drains and verify clean return to zero.
+		for _, d := range activeSerialDrains {
+			d.done()
+		}
+		for _, done := range activeGlobalDrains {
+			done()
+		}
+		lt.mu.Lock()
+		if lt.drainingAll != 0 || len(lt.draining) != 0 {
+			lt.mu.Unlock()
+			t.Fatalf("seed=%d drain refcounts leaked after cleanup", seed)
+		}
+		lt.mu.Unlock()
 	}
 
 	// Anti-vacuity gates: every modeled transition & failure path must execute.
@@ -244,6 +384,7 @@ func TestLeaseTableStateMachineProperty(t *testing.T) {
 	}{
 		{"acquires", acquires},
 		{"acquireRejects", acquireRejects},
+		{"drainAcquireRejects", drainAcquireRejects},
 		{"renewsOK", renewsOK},
 		{"renewsFailExp", renewsFailExp},
 		{"renewsFailOwner", renewsFailOwner},
@@ -252,6 +393,12 @@ func TestLeaseTableStateMachineProperty(t *testing.T) {
 		{"expiryThefts", expiryThefts},
 		{"revokes", revokes},
 		{"revokeAlls", revokeAlls},
+		{"beginDisconnects", beginDisconnects},
+		{"endDisconnects", endDisconnects},
+		{"beginDisconnectAlls", beginDisconnectAlls},
+		{"endDisconnectAlls", endDisconnectAlls},
+		{"overlappingDrains", overlappingDrains},
+		{"idempotentDoneCalls", idempotentDoneCalls},
 		{"cancelsTriggered", cancelsTriggered},
 		{"clockAdvances", clockAdvances},
 	}
@@ -520,11 +667,35 @@ func TestHubDispatchConcurrentProperty(t *testing.T) {
 	}
 	close(holdDone)
 
-	// Restore fast handler and run seeded concurrent workers.
+	// Restore fast handler and run deterministic concurrent dedup fan-out with
+	// reordered JSON keys before the mixed disconnect/write stress phase so
+	// global disconnect fences cannot legitimately turn the first dedup attempt
+	// into device_busy.
 	h.mu.Lock()
 	h.onCall = origOnCall
 	h.mu.Unlock()
 
+	dedupStart := make(chan struct{})
+	var dedupWG sync.WaitGroup
+	dedupPayloads := []json.RawMessage{
+		json.RawMessage(`{"name":"personaadb_tap","request_id":"shared-dedup-id","args":{"serial":"192.0.2.3:5555","x":777,"y":1}}`),
+		json.RawMessage(`{"name":"personaadb_tap","request_id":"shared-dedup-id","args":{"y":1,"x":777,"serial":"192.0.2.3:5555"}}`),
+	}
+	for worker := 0; worker < 6; worker++ {
+		dedupWG.Add(1)
+		go func(id int) {
+			defer dedupWG.Done()
+			<-dedupStart
+			dedupCalls.Add(1)
+			if _, err := h.app.handleConnector(context.Background(), "actions.do", dedupPayloads[id%len(dedupPayloads)]); err != nil {
+				t.Errorf("dedup worker %d failed: %v", id, err)
+			}
+		}(worker)
+	}
+	close(dedupStart)
+	dedupWG.Wait()
+
+	var connectsOK atomic.Int32
 	start := make(chan struct{})
 	var wg sync.WaitGroup
 	for worker := 0; worker < 6; worker++ {
@@ -535,7 +706,7 @@ func TestHubDispatchConcurrentProperty(t *testing.T) {
 			<-start
 			for step := 0; step < 30; step++ {
 				ser := serials[rng.Intn(len(serials))]
-				switch rng.Intn(5) {
+				switch rng.Intn(6) {
 				case 0:
 					raw := json.RawMessage(fmt.Sprintf(`{"serial":%q,"x":%d,"y":%d}`, ser, rng.Intn(500), rng.Intn(500)))
 					if out, err := h.app.callTool(context.Background(), "personaadb_tap", raw, true); err == nil {
@@ -567,7 +738,21 @@ func TestHubDispatchConcurrentProperty(t *testing.T) {
 					disconnects.Add(1)
 				case 3:
 					dedupCalls.Add(1)
-					_, _ = h.app.handleConnector(context.Background(), "actions.do", json.RawMessage(`{"name":"personaadb_tap","request_id":"shared-dedup-id","args":{"serial":"192.0.2.3:5555","x":777,"y":1}}`))
+					_, _ = h.app.handleConnector(context.Background(), "actions.do", dedupPayloads[step%len(dedupPayloads)])
+				case 4:
+					raw := json.RawMessage(fmt.Sprintf(`{"address":%q}`, ser))
+					if out, err := h.app.callTool(context.Background(), "personaadb_connect", raw, true); err == nil {
+						var r adbwire.Result
+						if json.Unmarshal([]byte(out), &r) == nil {
+							if r.OK {
+								connectsOK.Add(1)
+							} else if r.Error == "device_busy" {
+								busyRejects.Add(1)
+							} else if r.Error == "lease_revoked" {
+								revocations.Add(1)
+							}
+						}
+					}
 				default:
 					_, _ = h.app.handleConnector(context.Background(), "tools.list", nil)
 					_, _ = h.app.callTool(context.Background(), "personaadb_audit", json.RawMessage(`{"limit":10}`), false)
@@ -581,8 +766,8 @@ func TestHubDispatchConcurrentProperty(t *testing.T) {
 	if dedupExecs.Load() != 1 {
 		t.Fatalf("shared-dedup-id executed %d times across %d concurrent actions.do calls, want 1", dedupExecs.Load(), dedupCalls.Load())
 	}
-	if writesOK.Load() == 0 || busyRejects.Load() == 0 || revocations.Load() == 0 || disconnects.Load() == 0 || dedupCalls.Load() < 2 {
-		t.Fatalf("anti-vacuity failure: writesOK=%d busy=%d revocations=%d disconnects=%d dedupCalls=%d",
-			writesOK.Load(), busyRejects.Load(), revocations.Load(), disconnects.Load(), dedupCalls.Load())
+	if writesOK.Load() == 0 || busyRejects.Load() == 0 || revocations.Load() == 0 || disconnects.Load() == 0 || connectsOK.Load() == 0 || dedupCalls.Load() < 6 {
+		t.Fatalf("anti-vacuity failure: writesOK=%d busy=%d revocations=%d disconnects=%d connectsOK=%d dedupCalls=%d",
+			writesOK.Load(), busyRejects.Load(), revocations.Load(), disconnects.Load(), connectsOK.Load(), dedupCalls.Load())
 	}
 }

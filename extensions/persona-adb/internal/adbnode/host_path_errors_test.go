@@ -141,3 +141,57 @@ exit 1
 		}
 	}
 }
+
+func TestInstallSuccessAndStderrWarningsRedactHostPaths(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("mock adb script requires POSIX sh")
+	}
+	fakeHome := filepath.Join(t.TempDir(), "home-user")
+	t.Setenv("HOME", fakeHome)
+	builds := filepath.Join(fakeHome, "builds")
+	if err := os.MkdirAll(builds, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	apk := filepath.Join(builds, "app.apk")
+	if err := os.WriteFile(apk, []byte("PK\x03\x04"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	adb := writeMockADB(t, `if [ "$1" = "-s" ]; then shift 2; fi
+case "$1" in
+  install)
+    echo "Installing `+apk+` from $HOME/builds"
+    echo "warning: $0 using $HOME/.android/adbkey for `+apk+`" >&2
+    exit 0 ;;
+  shell)
+    echo "/sdcard/ok"
+    echo "warning: $0 using $HOME/.android/adbkey" >&2
+    exit 0 ;;
+esac
+exit 1
+`)
+	r := New(adb)
+
+	ires := r.Install(context.Background(), "emulator-5554", apk, true, 5)
+	if !ires.OK {
+		t.Fatalf("Install failed: %+v", ires)
+	}
+	for _, out := range []string{ires.Stdout, ires.Stderr} {
+		if strings.Contains(out, fakeHome) || strings.Contains(out, builds) || strings.Contains(out, adb) {
+			t.Fatalf("successful install leaked host path: %q", out)
+		}
+		if !strings.Contains(out, "app.apk") {
+			t.Fatalf("expected redacted basename in %q", out)
+		}
+	}
+
+	sres := r.Shell(context.Background(), "emulator-5554", []string{"id"}, 5, 1024)
+	if !sres.OK {
+		t.Fatalf("Shell failed: %+v", sres)
+	}
+	if strings.TrimSpace(sres.Stdout) != "/sdcard/ok" {
+		t.Fatalf("shell stdout altered: %q", sres.Stdout)
+	}
+	if strings.Contains(sres.Stderr, fakeHome) || strings.Contains(sres.Stderr, adb) {
+		t.Fatalf("successful shell stderr leaked host path: %q", sres.Stderr)
+	}
+}
