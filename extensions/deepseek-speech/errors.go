@@ -150,12 +150,7 @@ func extractErrorMessage(raw []byte, trimmed string) string {
 	return trimmed
 }
 
-// readErrorMessage extracts a human-readable error message from OpenAI-style JSON
-// (`{"error":{"message":...}}`, `{"error":"..."}`, `{"detail":"..."}`) or plain text.
-// Known secrets and generic credential patterns are scrubbed before truncating to
-// 200 runes so a credential straddling the cutoff cannot leak a partial slice or
-// delimiter-split suffix.
-func readErrorMessage(body io.Reader, tokens ...string) string {
+func readRawErrorMessage(body io.Reader) string {
 	if body == nil {
 		return ""
 	}
@@ -164,7 +159,39 @@ func readErrorMessage(body io.Reader, tokens ...string) string {
 	if trimmed == "" {
 		return ""
 	}
-	return cutRedactedMessage(extractErrorMessage(raw, trimmed), 200, tokens...)
+	return extractErrorMessage(raw, trimmed)
+}
+
+// classifyAndCutErrorMessage classifies an extracted upstream error message
+// before secret redaction can mask auth keywords (for example, "Basic
+// authentication failed" or "Bearer unauthorized"), then scrubs and truncates
+// the text to 200 runes for storage and display.
+func classifyAndCutErrorMessage(status int, rawMsg string, tokens ...string) (kind, msg string) {
+	kind = classifyHTTP(status, rawMsg)
+	if rawMsg == "" {
+		return kind, ""
+	}
+	return kind, cutRedactedMessage(rawMsg, 200, tokens...)
+}
+
+// readClassifiedErrorMessage extracts an upstream error message, classifies it
+// from the unredacted text, and returns only the scrubbed, 200-rune-bounded
+// message so callers never store or expose unredacted upstream text.
+func readClassifiedErrorMessage(status int, body io.Reader, tokens ...string) (kind, msg string) {
+	return classifyAndCutErrorMessage(status, readRawErrorMessage(body), tokens...)
+}
+
+// readErrorMessage extracts a human-readable error message from OpenAI-style JSON
+// (`{"error":{"message":...}}`, `{"error":"..."}`, `{"detail":"..."}`) or plain text.
+// Known secrets and generic credential patterns are scrubbed before truncating to
+// 200 runes so a credential straddling the cutoff cannot leak a partial slice or
+// delimiter-split suffix.
+func readErrorMessage(body io.Reader, tokens ...string) string {
+	rawMsg := readRawErrorMessage(body)
+	if rawMsg == "" {
+		return ""
+	}
+	return cutRedactedMessage(rawMsg, 200, tokens...)
 }
 
 func cut(s string, n int) string {

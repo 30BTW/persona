@@ -61,10 +61,10 @@ func synthesize(ctx context.Context, client *http.Client, endpoint, key, voice, 
 	defer resp.Body.Close()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		msg := readErrorMessage(resp.Body, key)
+		kind, msg := readClassifiedErrorMessage(resp.StatusCode, resp.Body, key)
 		return scrubError(&failure{
 			service: serviceTTS,
-			kind:    classifyHTTP(resp.StatusCode, msg),
+			kind:    kind,
 			status:  resp.StatusCode,
 			msg:     msg,
 		}, key)
@@ -139,13 +139,13 @@ func checkTTSContentType(resp *http.Response, tokens ...string) error {
 	if mediaType == "application/json" || strings.HasSuffix(mediaType, "+json") ||
 		mediaType == "application/xml" || strings.HasSuffix(mediaType, "+xml") ||
 		strings.HasPrefix(mediaType, "text/") {
-		msg := readErrorMessage(resp.Body, tokens...)
+		kind, msg := readClassifiedErrorMessage(resp.StatusCode, resp.Body, tokens...)
 		if msg == "" {
 			msg = fmt.Sprintf("unexpected %s response", mediaType)
 		}
 		return &failure{
 			service: serviceTTS,
-			kind:    classifyHTTP(resp.StatusCode, msg),
+			kind:    kind,
 			status:  resp.StatusCode,
 			msg:     msg,
 		}
