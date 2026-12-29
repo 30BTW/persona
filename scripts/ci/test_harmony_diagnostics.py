@@ -20,6 +20,10 @@ diag = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(diag)
 
 WARNING = diag.INVALID_MONITOR
+DUPLICATE_WARNING = (
+    b'The current component id "session.files.more" is duplicate with '
+    b"harmony/entry/src/main/ets/components/SessionTools.ets:1451:68."
+)
 
 
 class ChunkedStream:
@@ -52,6 +56,14 @@ class ForwardTests(unittest.TestCase):
             count = diag.forward(ChunkedStream(chunks))
             stdout.flush()
         return count, raw_out.getvalue()
+
+    def _run_forward_diagnostics(self, chunks):
+        raw_out = io.BytesIO()
+        stdout = io.TextIOWrapper(raw_out, encoding="utf-8")
+        with mock.patch.object(sys, "stdout", stdout):
+            counts = diag.forward_diagnostics(ChunkedStream(chunks))
+            stdout.flush()
+        return counts, raw_out.getvalue()
 
     def test_counts_diagnostic_split_across_read1_chunks_and_preserves_stdout(self):
         split_at = len(WARNING) // 2
@@ -92,6 +104,52 @@ class ForwardTests(unittest.TestCase):
         self.assertEqual(count, 1)
         self.assertEqual(emitted, WARNING)
 
+    def test_counts_duplicate_id_split_across_read1_chunks_and_preserves_stdout(self):
+        split_at = DUPLICATE_WARNING.index(b"is duplicate with ") + 9
+        chunks = [b"compiling\n", DUPLICATE_WARNING[:split_at], DUPLICATE_WARNING[split_at:], b"\ndone\n"]
+        (invalid, duplicate_ids), emitted = self._run_forward_diagnostics(chunks)
+        self.assertEqual(invalid, 0)
+        self.assertEqual(duplicate_ids, 1)
+        self.assertEqual(emitted, b"".join(chunks))
+
+    def test_counts_duplicate_id_with_split_ansi_sequences(self):
+        marker_start = DUPLICATE_WARNING.index(b"is duplicate with ")
+        chunks = [
+            b"\x1b[33m",
+            DUPLICATE_WARNING[:15],
+            b"\x1b[1;33m",
+            DUPLICATE_WARNING[15:marker_start + 5],
+            b"\x1b[",
+            b"1;31m",
+            DUPLICATE_WARNING[marker_start + 5:marker_start + 12],
+            b"\x1b[?25h",
+            DUPLICATE_WARNING[marker_start + 12:],
+            b"\x1b[0m\n",
+        ]
+        (invalid, duplicate_ids), emitted = self._run_forward_diagnostics(chunks)
+        self.assertEqual(invalid, 0)
+        self.assertEqual(duplicate_ids, 1)
+        self.assertEqual(emitted, b"".join(chunks))
+
+    def test_counts_duplicate_id_across_carriage_return_and_eof_without_newline(self):
+        chunks = [b"step 1\r", DUPLICATE_WARNING, b"\r", DUPLICATE_WARNING]
+        (invalid, duplicate_ids), emitted = self._run_forward_diagnostics(chunks)
+        self.assertEqual(invalid, 0)
+        self.assertEqual(duplicate_ids, 2)
+        self.assertEqual(emitted, b"".join(chunks))
+
+    def test_ignores_unrelated_is_duplicate_with_log_text(self):
+        unrelated = b"note: cached asset entry is duplicate with earlier mirror\n"
+        (invalid, duplicate_ids), emitted = self._run_forward_diagnostics([unrelated])
+        self.assertEqual((invalid, duplicate_ids), (0, 0))
+        self.assertEqual(emitted, unrelated)
+
+    def test_zero_warnings_returns_zero_counts(self):
+        chunks = [b"ArkTS:INFO compiling entry\nBUILD SUCCESSFUL\n"]
+        (invalid, duplicate_ids), emitted = self._run_forward_diagnostics(chunks)
+        self.assertEqual((invalid, duplicate_ids), (0, 0))
+        self.assertEqual(emitted, b"".join(chunks))
+
 
 class MainTests(unittest.TestCase):
     def _run_main(self, process=None, popen_error=None):
@@ -117,9 +175,31 @@ class MainTests(unittest.TestCase):
         code, _, err = self._run_main(FakeProcess([b"\x1b[33m", WARNING, b"\x1b[0m\n"], 0))
         self.assertEqual(code, 1)
         self.assertIn("1 invalid @Monitor diagnostics", err)
+        self.assertNotIn("duplicate ArkUI ID diagnostics", err)
 
-    def test_nonzero_exit_takes_precedence_over_monitor_diagnostic(self):
-        code, _, err = self._run_main(FakeProcess([WARNING, b"\n"], 7))
+    def test_zero_exit_with_duplicate_id_fails(self):
+        code, _, err = self._run_main(FakeProcess([b"\x1b[33m", DUPLICATE_WARNING, b"\x1b[0m\n"], 0))
+        self.assertEqual(code, 1)
+        self.assertIn("harmony-native: FAIL 1 duplicate ArkUI ID diagnostics", err)
+        self.assertNotIn("invalid @Monitor diagnostics", err)
+
+    def test_zero_exit_with_unrelated_is_duplicate_with_text_passes(self):
+        unrelated = b"info: value is duplicate with fallback cache\nBUILD SUCCESSFUL\n"
+        code, emitted, err = self._run_main(FakeProcess([unrelated], 0))
+        self.assertEqual(code, 0)
+        self.assertEqual(emitted, unrelated)
+        self.assertEqual(err, "")
+
+    def test_zero_exit_with_combined_monitor_and_duplicate_id_reports_both(self):
+        chunks = [WARNING, b"\n", DUPLICATE_WARNING, b"\n", DUPLICATE_WARNING, b"\n"]
+        code, emitted, err = self._run_main(FakeProcess(chunks, 0))
+        self.assertEqual(code, 1)
+        self.assertEqual(emitted, b"".join(chunks))
+        self.assertIn("harmony-native: FAIL 1 invalid @Monitor diagnostics", err)
+        self.assertIn("harmony-native: FAIL 2 duplicate ArkUI ID diagnostics", err)
+
+    def test_nonzero_exit_takes_precedence_over_monitor_and_duplicate_id_diagnostics(self):
+        code, _, err = self._run_main(FakeProcess([WARNING, b"\n", DUPLICATE_WARNING, b"\n"], 7))
         self.assertEqual(code, 7)
         self.assertEqual(err, "")
 
