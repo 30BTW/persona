@@ -45,7 +45,18 @@ import {
   type U7ProjectedEntry,
 } from "./chat-timeline-u7";
 
-export type TaskWorkspace = "new" | "none" | { existing: string } | { new: { branch?: string } };
+export type TaskWorkspaceMode = "new" | "existing" | "none" | "scratch" | "backend" | "container" | "space";
+export type TaskWorkspace =
+  | "new"
+  | "none"
+  | "scratch"
+  | { existing: string; queue?: boolean }
+  | { new: { branch?: string } }
+  | { backend: { operation_id: string; host?: string } }
+  | { container: { selected_repo_ids?: string[]; operation_id?: string; host?: string } }
+  | { mode: "space"; space: string; target_subpath?: string }
+  | { none: true }
+  | { scratch: true };
 export interface TaskWorkspaceResolved { machine: string; path: string; branch?: string; workspace_id?: string; created?: boolean; reused?: boolean }
 
 export type PlanTaskDispatchReason =
