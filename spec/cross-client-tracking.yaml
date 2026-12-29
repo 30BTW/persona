@@ -24,11 +24,11 @@ items:
         status: gap
         note: "Not yet implemented; follow the iOS Chats first contract (#42803, #43491) in `docs/design/DESIGN_SYSTEM.md`."
       harmony:
-        status: gap
-        note: "Not yet implemented; follow the iOS Chats first contract (#42803, #43491) in `docs/design/DESIGN_SYSTEM.md`."
+        status: experiment
+        note: "Opt-in HarmonyOS compact-phone trial behind Settings › Labs › This Device › Chats first (#49078, following iOS #42803/#43491): scoped chat/draft/reading resume, full-screen stationary-chat history with pinned Unpin-only swipe guard, editable up-to-four-shortcut More strip and lossless rollback. Host/domain tests pass; DevEco API 26 HAP build and device light/dark verification remain pending SDK/device access."
     exit_bar: Android and HarmonyOS ship the opt-in device-local Chats first trial matching the iOS reference contract (history layer, stationary chat, four-shortcut More bar, reversible rollback) with light/dark verification.
     evidence:
-      issues: [42803, 43491, 48955]
+      issues: [42803, 43491, 48955, 49078]
       paths:
         - docs/design/DESIGN_SYSTEM.md
         - apple/Persona/App/PhoneChatResume.swift
@@ -38,6 +38,10 @@ items:
         - apple/Persona/Views/Shell/MoreTab.swift
         - apple/Persona/Views/Shell/PhoneBarEditor.swift
         - apple/Persona/Views/Shell/PhoneChatTabs.swift
+        - harmony/entry/src/main/ets/core/PhoneChats.ts
+        - harmony/entry/src/main/ets/models/PhoneChatsController.ets
+        - harmony/entry/src/main/ets/components/settings/PhoneFirstTrialViews.ets
+        - harmony/entry/src/main/ets/components/LabsSettingsPage.ets
   - id: inbox-twin-computer-and-retry
     title: Choose a computer for the AI twin and retry failed Inbox items
     priority: P2

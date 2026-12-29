@@ -1053,6 +1053,17 @@
       }
     },
     {
+      "client": "harmony",
+      "surface": "settings-navigation",
+      "adapter": "arkui",
+      "binding": {
+        "harmony/entry/src/main/ets/components/SettingsV2View.ets": {
+          "containers": ["SettingsV2Home"],
+          "bindings": ["categoryRow"]
+        }
+      }
+    },
+    {
       "client": "harmonyos",
       "surface": "navigation",
       "adapter": "arkui",
