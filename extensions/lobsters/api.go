@@ -372,6 +372,61 @@ func hasAmbiguousUserinfo(authority string) bool {
 	return !isValidPortDigits(trimmed[colon+1:])
 }
 
+func precedingBackslashes(s string, pos int) int {
+	n := 0
+	for pos-1-n >= 0 && s[pos-1-n] == '\\' {
+		n++
+	}
+	return n
+}
+
+func hasEscapedClosingQuote(s string, pos int, quote byte, quoteBS int) bool {
+	if quote == 0 || quoteBS <= 0 || pos >= len(s) {
+		return false
+	}
+	if pos > 0 && s[pos-1] == '\\' {
+		return false
+	}
+	if pos+quoteBS >= len(s) || s[pos+quoteBS] != quote {
+		return false
+	}
+	for k := range quoteBS {
+		if s[pos+k] != '\\' {
+			return false
+		}
+	}
+	return true
+}
+
+func startsAuthHeaderAt(s string, pos int) bool {
+	if _, _, ok := matchAuthHeader(s, pos); ok {
+		return true
+	}
+	// Also stop before an opening quote or backslash-escaped quote that begins
+	// an Authorization / Proxy-Authorization header marker.
+	if pos > 0 && s[pos-1] == '\\' {
+		return false
+	}
+	k := pos
+	for k < len(s) && s[k] == '\\' {
+		k++
+	}
+	if k < len(s) && (s[k] == '"' || s[k] == '\'') {
+		_, _, ok := matchAuthHeader(s, k+1)
+		return ok
+	}
+	return false
+}
+
+func findAuthHeaderInRange(s string, start, end int) int {
+	for j := start; j < end; j++ {
+		if startsAuthHeaderAt(s, j) {
+			return j
+		}
+	}
+	return -1
+}
+
 func redactURLUserinfo(s string) string {
 	var b strings.Builder
 	b.Grow(len(s))
@@ -388,6 +443,14 @@ func redactURLUserinfo(s string) string {
 			authEnd++
 		}
 		authEnd = trimTrailingScheme(s, authStart, authEnd)
+
+		hdrPos := findAuthHeaderInRange(s, authStart, authEnd)
+		atAfterHdr := false
+		if hdrPos >= 0 {
+			atAfterHdr = strings.IndexByte(s[hdrPos:authEnd], '@') >= 0
+			authEnd = hdrPos
+		}
+
 		authority := s[authStart:authEnd]
 		if at := strings.LastIndexByte(authority, '@'); at >= 0 {
 			b.WriteString(s[i:authStart])
@@ -396,17 +459,24 @@ func redactURLUserinfo(s string) string {
 			i = authEnd
 			continue
 		}
-		if hasAmbiguousUserinfo(authority) {
+		if len(authority) > 0 && (atAfterHdr || hasAmbiguousUserinfo(authority)) {
 			// Fail closed on ambiguous userinfo: if '@' appears later on the
-			// same line before '/', '?', or '#', redact up to that '@';
-			// otherwise redact the ambiguous authority up to trailing wrappers.
+			// same line before '/', '?', '#', or an intervening auth header
+			// marker, redact up to that '@'; otherwise redact the ambiguous
+			// authority up to trailing wrappers (leaving any following auth
+			// header marker intact for the header pass).
 			lineAt := -1
-			for j := authEnd; j < len(s); j++ {
-				switch s[j] {
-				case '\r', '\n', '/', '?', '#':
-					j = len(s)
-				case '@':
-					lineAt = j
+			if hdrPos < 0 {
+				for j := authEnd; j < len(s); j++ {
+					if startsAuthHeaderAt(s, j) {
+						break
+					}
+					switch s[j] {
+					case '\r', '\n', '/', '?', '#':
+						j = len(s)
+					case '@':
+						lineAt = j
+					}
 				}
 			}
 			b.WriteString(s[i:authStart])
@@ -441,19 +511,28 @@ func matchAuthHeader(s string, pos int) (prefixEnd int, outerQuote byte, ok bool
 		}
 		k := pos + len(name)
 		var q byte
-		if pos > 0 && (s[pos-1] == '"' || s[pos-1] == '\'') && !(pos >= 2 && s[pos-2] == '\\') {
+		var quoteBS int
+		if pos > 0 && (s[pos-1] == '"' || s[pos-1] == '\'') {
 			q = s[pos-1]
+			quoteBS = precedingBackslashes(s, pos-1)
 		}
 		keyQuoted := false
-		if q != 0 && k < len(s) && s[k] == q {
-			k++
-			keyQuoted = true
+		if q != 0 {
+			if quoteBS%2 == 0 {
+				if k < len(s) && s[k] == q {
+					k++
+					keyQuoted = true
+				}
+			} else if hasEscapedClosingQuote(s, k, q, quoteBS) {
+				k += quoteBS + 1
+				keyQuoted = true
+			}
 		}
 		for k < len(s) && (s[k] == ' ' || s[k] == '\t') {
 			k++
 		}
 		if k < len(s) && s[k] == ':' {
-			if keyQuoted {
+			if keyQuoted || quoteBS%2 != 0 {
 				return k + 1, 0, true
 			}
 			return k + 1, q, true
@@ -490,6 +569,18 @@ func skipHeaderValueEnd(s string, start int, outerQuote byte) int {
 	escaped := false
 	for j := start; j < len(s); j++ {
 		c := s[j]
+		if c == '\r' || c == '\n' {
+			next := j + 1
+			if c == '\r' && next < len(s) && s[next] == '\n' {
+				next++
+			}
+			if next < len(s) && (s[next] == ' ' || s[next] == '\t') {
+				j = next
+				escaped = false
+				continue
+			}
+			return j
+		}
 		if quote != 0 {
 			if escaped {
 				escaped = false
@@ -508,19 +599,8 @@ func skipHeaderValueEnd(s string, start int, outerQuote byte) int {
 			j++
 			continue
 		}
-		switch c {
-		case '"', '\'':
+		if c == '"' || c == '\'' {
 			quote = c
-		case '\r', '\n':
-			next := j + 1
-			if c == '\r' && next < len(s) && s[next] == '\n' {
-				next++
-			}
-			if next < len(s) && (s[next] == ' ' || s[next] == '\t') {
-				j = next
-				continue
-			}
-			return j
 		}
 	}
 	return len(s)

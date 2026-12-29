@@ -681,28 +681,208 @@ func TestPageNilRequestStateBoundsTitlesAndMonotonicClock(t *testing.T) {
 	}
 }
 
+func TestRedactNetworkErrorCompositeAndEscapedJSON(t *testing.T) {
+	cases := []struct {
+		name     string
+		in       string
+		forbid   []string
+		mustKeep []string
+	}{
+		{
+			name:     "quoted truncated ambiguous URL before Digest header with at-sign",
+			in:       `Get "http://alice:p1" Authorization: Digest username=a@b, response=secret_tok_99`,
+			forbid:   []string{"alice", "p1", "a@b", "secret_tok_99"},
+			mustKeep: []string{`Get "http://[REDACTED]"`, "Authorization: [REDACTED]"},
+		},
+		{
+			name:     "unquoted truncated ambiguous URL before Digest header with at-sign",
+			in:       `dial http://alice:p1 Authorization: Digest username=a@b, response=secret_tok_99`,
+			forbid:   []string{"alice", "p1", "a@b", "secret_tok_99"},
+			mustKeep: []string{"dial http://[REDACTED]", "Authorization: [REDACTED]"},
+		},
+		{
+			name:     "unquoted truncated ambiguous URL before Proxy-Authorization Digest header",
+			in:       `proxyconnect http://alice:p1 Proxy-Authorization: Digest username=u@corp.example, response=proxy_secret_88`,
+			forbid:   []string{"alice", "p1", "u@corp.example", "proxy_secret_88"},
+			mustKeep: []string{"proxyconnect http://[REDACTED]", "Proxy-Authorization: [REDACTED]"},
+		},
+		{
+			name:     "quoted URL with space in password and no path before Digest header",
+			in:       `Get "http://alice:p1 z2@host.internal:8080" Authorization: Digest username=a@b, response=secret_tok_99`,
+			forbid:   []string{"alice", "p1", "z2", "a@b", "secret_tok_99"},
+			mustKeep: []string{`Get "http://[REDACTED]@host.internal:8080"`, "Authorization: [REDACTED]"},
+		},
+		{
+			name:     "unquoted URL with space in password and no path before Digest header",
+			in:       `dial http://alice:p1 z2@host.internal:8080 Authorization: Digest username=a@b, response=secret_tok_99`,
+			forbid:   []string{"alice", "p1", "z2", "a@b", "secret_tok_99"},
+			mustKeep: []string{"dial http://[REDACTED]@host.internal:8080", "Authorization: [REDACTED]"},
+		},
+		{
+			name:     "JSON object with truncated URL followed by Authorization key",
+			in:       `{"url":"http://alice:p1","Authorization":"Bearer secret_tok_99"}`,
+			forbid:   []string{"alice", "p1", "secret_tok_99"},
+			mustKeep: []string{`"url":"http://[REDACTED]"`, `"Authorization": [REDACTED]`},
+		},
+		{
+			name:     "JSON object with full URL and Digest Authorization containing at-sign",
+			in:       `{"url":"http://alice:p1@host.example","Authorization":"Digest username=a@b, response=secret_tok_99"}`,
+			forbid:   []string{"alice", "p1", "a@b", "secret_tok_99"},
+			mustKeep: []string{`"url":"http://[REDACTED]@host.example"`, `"Authorization": [REDACTED]`},
+		},
+		{
+			name:     "JSON object with truncated URL and spaceless Digest Authorization containing at-sign",
+			in:       `{"url":"http://alice:p1","Authorization":"Digest_u=a@b,response=secret_tok_99"}`,
+			forbid:   []string{"alice", "p1", "a@b", "secret_tok_99"},
+			mustKeep: []string{`"url":"http://[REDACTED]"`, `"Authorization": [REDACTED]`},
+		},
+		{
+			name:     "comma-glued unquoted ambiguous URL and Authorization header",
+			in:       `http://alice:p1,Authorization:Bearer secret_tok_99`,
+			forbid:   []string{"alice", "p1", "secret_tok_99"},
+			mustKeep: []string{"http://[REDACTED],Authorization: [REDACTED]"},
+		},
+		{
+			name:     "escaped JSON Authorization key with Bearer token",
+			in:       `proxy error: "{\"Authorization\": \"Bearer secret_tok_99\"}"` + "\r\nX-Keep: ok",
+			forbid:   []string{"secret_tok_99"},
+			mustKeep: []string{`\"Authorization\": [REDACTED]`, "\r\nX-Keep: ok"},
+		},
+		{
+			name:     "escaped JSON Proxy-Authorization key with Digest credentials",
+			in:       `proxy error: "{\"Proxy-Authorization\" : \"Digest username=\\\"alice\\\", response=\\\"secret_tok_99\\\"\"}"` + "\r\nX-Keep: ok",
+			forbid:   []string{"alice", "secret_tok_99"},
+			mustKeep: []string{`\"Proxy-Authorization\" : [REDACTED]`, "\r\nX-Keep: ok"},
+		},
+		{
+			name:     "double-escaped JSON Authorization key",
+			in:       `nested: "{\\\"Authorization\\\": \\\"Bearer secret_tok_99\\\"}"` + "\r\nX-Keep: ok",
+			forbid:   []string{"secret_tok_99"},
+			mustKeep: []string{`\\\"Authorization\\\": [REDACTED]`, "\r\nX-Keep: ok"},
+		},
+		{
+			name:     "escaped JSON object with truncated URL and escaped Authorization key",
+			in:       `wrapped: "{\"url\":\"http://alice:p1\",\"Authorization\":\"Bearer secret_tok_99\"}"`,
+			forbid:   []string{"alice", "p1", "secret_tok_99"},
+			mustKeep: []string{`\"url\":\"http://[REDACTED]`, `\"Authorization\": [REDACTED]`},
+		},
+		{
+			name:     "parenthesized quoted truncated URL before Digest header",
+			in:       `Get ("http://alice:p1") Authorization: Digest username=a@b, response=secret_tok_99`,
+			forbid:   []string{"alice", "p1", "a@b", "secret_tok_99"},
+			mustKeep: []string{`Get ("http://[REDACTED]")`, "Authorization: [REDACTED]"},
+		},
+		{
+			name:     "single-quoted URL with apostrophe in password redacts full password",
+			in:       `Get 'http://user:abc'def@proxy.example:8080/'`,
+			forbid:   []string{"user", "abc", "def"},
+			mustKeep: []string{`Get 'http://[REDACTED]@proxy.example:8080/'`},
+		},
+		{
+			name:     "single-quoted URL with apostrophe before space in password redacts full password",
+			in:       `Get 'http://user:abc' def@proxy.example/'`,
+			forbid:   []string{"user", "abc", "def"},
+			mustKeep: []string{`Get 'http://[REDACTED]@proxy.example/'`},
+		},
+		{
+			name:     "single-quoted URL with space and interior apostrophe in password redacts full password",
+			in:       `Get 'http://user:p1 p2'p3@proxy.example:8080/hottest.json'`,
+			forbid:   []string{"user", "p1", "p2", "p3"},
+			mustKeep: []string{`Get 'http://[REDACTED]@proxy.example:8080/hottest.json'`},
+		},
+		{
+			name:     "single-quoted truncated URL with interior apostrophe before Digest header",
+			in:       `Get 'http://user:abc'def' Authorization: Digest username=a@b, response=secret_tok_99`,
+			forbid:   []string{"user", "abc", "def", "a@b", "secret_tok_99"},
+			mustKeep: []string{`Get 'http://[REDACTED]'`, "Authorization: [REDACTED]"},
+		},
+		{
+			name:     "header-like text inside numeric-prefix URL password redacts full userinfo",
+			in:       `http://user:1234,Authorization:secret@proxy.example/`,
+			forbid:   []string{"user", "1234", "secret"},
+			mustKeep: []string{`http://[REDACTED],Authorization: [REDACTED]`},
+		},
+		{
+			name:     "quoted header-like text inside single-quoted numeric-prefix URL password redacts full userinfo",
+			in:       `Get 'http://user:1234','Authorization':secret@proxy.example/'`,
+			forbid:   []string{"user", "1234", "secret"},
+			mustKeep: []string{`Get 'http://[REDACTED]','Authorization': [REDACTED]`},
+		},
+		{
+			name:     "Authorization marker immediately after scheme does not leak token",
+			in:       `http://Authorization:Bearer secret_tok_99`,
+			forbid:   []string{"secret_tok_99"},
+			mustKeep: []string{`http://Authorization: [REDACTED]`},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := redactNetworkError(tc.in)
+			for _, bad := range tc.forbid {
+				if strings.Contains(got, bad) {
+					t.Errorf("leaked %q: in=%q out=%q", bad, tc.in, got)
+				}
+			}
+			for _, keep := range tc.mustKeep {
+				if !strings.Contains(got, keep) {
+					t.Errorf("missing expected %q: in=%q out=%q", keep, tc.in, got)
+				}
+			}
+			if twice := redactNetworkError(got); twice != got {
+				t.Errorf("not idempotent: once=%q twice=%q", got, twice)
+			}
+		})
+	}
+}
+
 func TestRedactNetworkErrorRapid(t *testing.T) {
 	rapid.Check(t, func(rt *rapid.T) {
 		prefix := rapid.SampledFrom([]string{"", "dial tcp ", "İznik error: ", "ß-check: ", "proxyconnect "}).Draw(rt, "prefix")
 		ordinary := rapid.StringMatching(`[a-z0-9._-]{4,12}`).Draw(rt, "ordinary")
 		secretUser := "u_" + rapid.StringMatching(`[a-zA-Z0-9]{6,10}`).Draw(rt, "user")
-		punct := rapid.SampledFrom([]string{"", ")", "]", "'", ",", ";", `\"`, ">", " "}).Draw(rt, "punct")
-		secretTail := "p_" + rapid.StringMatching(`[a-zA-Z0-9]{6,10}`).Draw(rt, "pass")
-		secretPass := secretTail + punct + "z" + rapid.StringMatching(`[a-zA-Z0-9]{4,8}`).Draw(rt, "pass2")
+		punct := rapid.SampledFrom([]string{"", ")", "]", "'", "' ", ",", ";", `\"`, ">", " "}).Draw(rt, "punct")
+		secretHead := "p_" + rapid.StringMatching(`[a-zA-Z0-9]{6,10}`).Draw(rt, "pass")
+		secretSuffix := "q_" + rapid.StringMatching(`[a-zA-Z0-9]{6,10}`).Draw(rt, "pass2")
+		secretPass := secretHead + punct + secretSuffix
 		secretTok := "tok_" + rapid.StringMatching(`[a-zA-Z0-9]{8,14}`).Draw(rt, "tok")
 		host := rapid.SampledFrom([]string{
 			rapid.StringMatching(`[a-z]{3,8}\.internal:8080`).Draw(rt, "host"),
 			"[2001:db8::1]:8080",
 		}).Draw(rt, "hostKind")
-		hdrName := rapid.SampledFrom([]string{"Authorization:", "authorization:", "Proxy-Authorization:", "PROXY-AUTHORIZATION:", `"Authorization":`}).Draw(rt, "hdr")
-		hdrFormat := rapid.IntRange(0, 4).Draw(rt, "hdrFormat")
+		hdrName := rapid.SampledFrom([]string{
+			"Authorization:",
+			"authorization:",
+			"Proxy-Authorization:",
+			"PROXY-AUTHORIZATION:",
+			`"Authorization":`,
+			`\"Authorization\":`,
+			`\"Proxy-Authorization\":`,
+			`\\\"Authorization\\\":`,
+		}).Draw(rt, "hdr")
+		hdrFormat := rapid.IntRange(0, 5).Draw(rt, "hdrFormat")
 		withURL := rapid.Bool().Draw(rt, "withURL")
+		urlFormat := rapid.IntRange(0, 4).Draw(rt, "urlFormat")
 		withHdr := rapid.Bool().Draw(rt, "withHdr")
 
 		var parts []string
 		parts = append(parts, prefix+"marker_"+ordinary)
 		if withURL {
-			parts = append(parts, fmt.Sprintf(`Get "http://%s:%s@%s/hottest.json"`, secretUser, secretPass, host))
+			switch urlFormat {
+			case 0:
+				parts = append(parts, fmt.Sprintf(`Get "http://%s:%s@%s/hottest.json"`, secretUser, secretPass, host))
+			case 1:
+				parts = append(parts, fmt.Sprintf(`Get "http://%s:%s@%s"`, secretUser, secretPass, host))
+			case 2:
+				// Truncated quoted URL without '@' (must not cross into following auth header).
+				parts = append(parts, fmt.Sprintf(`Get "http://%s:%s"`, secretUser, secretHead))
+			case 3:
+				// Truncated unquoted URL without '@' (must not cross into following auth header).
+				parts = append(parts, fmt.Sprintf(`http://%s:%s`, secretUser, secretHead))
+			case 4:
+				// Single-quoted URL with punctuated password (including "' " and interior apostrophe).
+				parts = append(parts, fmt.Sprintf(`Get 'http://%s:%s@%s/hottest.json'`, secretUser, secretPass, host))
+			}
 		}
 		if withHdr {
 			switch hdrFormat {
@@ -716,6 +896,9 @@ func TestRedactNetworkErrorRapid(t *testing.T) {
 				parts = append(parts, fmt.Sprintf("%s Digest username=\"%s\",\r\n\tresponse=\"%s\"\r\nX-Keep: ok", hdrName, secretUser, secretTok))
 			case 4:
 				parts = append(parts, fmt.Sprintf("\"Authorization: Bearer %s\"\r\nX-Keep: ok", secretTok))
+			case 5:
+				// Digest header carrying an '@' inside username (exercises ambiguous URL lookahead boundary).
+				parts = append(parts, fmt.Sprintf(`%s Digest username=%s@corp.example, response=%s`, hdrName, secretUser, secretTok))
 			}
 		}
 		msg := strings.Join(parts, " ")
@@ -728,15 +911,20 @@ func TestRedactNetworkErrorRapid(t *testing.T) {
 			rt.Fatalf("ordinary text lost: in=%q out=%q", msg, got)
 		}
 		if withURL {
-			if strings.Contains(got, secretTail) || strings.Contains(got, secretUser) {
+			if strings.Contains(got, secretUser) || strings.Contains(got, secretHead) {
 				rt.Fatalf("URL userinfo leaked: in=%q out=%q", msg, got)
 			}
-			if !strings.Contains(got, "http://[REDACTED]@"+host) {
-				rt.Fatalf("host not preserved after URL redaction: in=%q out=%q", msg, got)
+			if urlFormat == 0 || urlFormat == 1 || urlFormat == 4 {
+				if strings.Contains(got, secretPass) || strings.Contains(got, secretSuffix) {
+					rt.Fatalf("URL full password/suffix leaked: in=%q out=%q", msg, got)
+				}
+				if !strings.Contains(got, "http://[REDACTED]@"+host) {
+					rt.Fatalf("host not preserved after URL redaction: in=%q out=%q", msg, got)
+				}
 			}
 		}
 		if withHdr {
-			if strings.Contains(got, secretTok) || ((hdrFormat == 2 || hdrFormat == 3) && strings.Contains(got, secretUser)) {
+			if strings.Contains(got, secretTok) || ((hdrFormat == 2 || hdrFormat == 3 || hdrFormat == 5) && strings.Contains(got, secretUser)) {
 				rt.Fatalf("auth header secret leaked: in=%q out=%q", msg, got)
 			}
 			if (hdrFormat == 3 || hdrFormat == 4) && !strings.Contains(got, "\r\nX-Keep: ok") {
