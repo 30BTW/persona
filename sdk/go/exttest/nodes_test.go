@@ -85,7 +85,7 @@ func TestNodesCallRefusedWithoutManifestNode(t *testing.T) {
 				return map[string]any{"ok": true}, nil
 			})
 
-			err := hub.NodesCall(context.Background(), "m1", "demo.ping", map[string]any{"x": 1}, nil)
+			err := hub.NodesCall(context.Background(), wire.HubMachineID("m1"), "demo.ping", map[string]any{"x": 1}, nil)
 			var wireErr *ext.Error
 			if !errors.As(err, &wireErr) || wireErr.Code != wire.ErrorCodePermissionDenied {
 				t.Fatalf("NodesCall err = %v, want %s", err, wire.ErrorCodePermissionDenied)
@@ -99,7 +99,7 @@ func TestNodesCallRefusedWithoutManifestNode(t *testing.T) {
 
 func TestNodesCallDefaultsToOfflineWithoutAnswer(t *testing.T) {
 	_, hub := startNodeProgram(t, []byte(nodeManifest))
-	err := hub.NodesCall(context.Background(), "m1", "demo.ping", map[string]any{"seq": 1}, nil)
+	err := hub.NodesCall(context.Background(), wire.HubMachineID("m1"), "demo.ping", map[string]any{"seq": 1}, nil)
 	var wireErr *ext.Error
 	if !errors.As(err, &wireErr) || wireErr.Code != wire.NodesErrorCodeOffline {
 		t.Fatalf("default nodes.call err = %v, want %s", err, wire.NodesErrorCodeOffline)
@@ -128,7 +128,7 @@ func TestNodesCallMissingMachineOrMethodReturnsUnsupported(t *testing.T) {
 				return struct{}{}, nil
 			})
 
-			err := hub.NodesCall(context.Background(), tc.machine, tc.method, map[string]any{}, nil)
+			err := hub.NodesCall(context.Background(), wire.HubMachineID(tc.machine), tc.method, map[string]any{}, nil)
 			var wireErr *ext.Error
 			if !errors.As(err, &wireErr) || wireErr.Code != wire.ErrorCodeUnsupported {
 				t.Fatalf("NodesCall(%q, %q) err = %v, want %s", tc.machine, tc.method, err, wire.ErrorCodeUnsupported)
@@ -152,7 +152,7 @@ func TestNodesCallAnsweredWithHostAnswer(t *testing.T) {
 			return nil, err
 		}
 		if req.Machine != "m1" {
-			return nil, &ext.Error{Code: wire.NodesErrorCodeOffline, Message: "offline " + req.Machine}
+			return nil, &ext.Error{Code: wire.NodesErrorCodeOffline, Message: "offline " + string(req.Machine)}
 		}
 		switch req.Method {
 		case "demo.items":
@@ -171,7 +171,7 @@ func TestNodesCallAnsweredWithHostAnswer(t *testing.T) {
 	})
 
 	var items []string
-	if err := hub.NodesCall(context.Background(), "m1", "demo.items", map[string]string{"tag": "v1"}, &items); err != nil {
+	if err := hub.NodesCall(context.Background(), wire.HubMachineID("m1"), "demo.items", map[string]string{"tag": "v1"}, &items); err != nil {
 		t.Fatalf("NodesCall(demo.items): %v", err)
 	}
 	if len(items) != 2 || items[0] != "v1-a" || items[1] != "v1-b" {
@@ -182,19 +182,19 @@ func TestNodesCallAnsweredWithHostAnswer(t *testing.T) {
 		OK        bool `json:"ok"`
 		HasParams bool `json:"has_params"`
 	}
-	if err := hub.NodesCall(context.Background(), "m1", "demo.ping", nil, &ping); err != nil {
+	if err := hub.NodesCall(context.Background(), wire.HubMachineID("m1"), "demo.ping", nil, &ping); err != nil {
 		t.Fatalf("NodesCall(demo.ping, nil): %v", err)
 	}
 	if !ping.OK || ping.HasParams {
 		t.Fatalf("ping = %+v", ping)
 	}
 
-	err := hub.NodesCall(context.Background(), "m2", "demo.ping", nil, nil)
+	err := hub.NodesCall(context.Background(), wire.HubMachineID("m2"), "demo.ping", nil, nil)
 	if !ext.IsNodeOffline(err) {
 		t.Fatalf("m2 err = %v, want offline", err)
 	}
 
-	err = hub.NodesCall(context.Background(), "m1", "demo.stopped", nil, nil)
+	err = hub.NodesCall(context.Background(), wire.HubMachineID("m1"), "demo.stopped", nil, nil)
 	var wireErr *ext.Error
 	if !errors.As(err, &wireErr) || wireErr.Code != wire.NodesErrorCodeNotRunning {
 		t.Fatalf("stopped err = %v, want %s", err, wire.NodesErrorCodeNotRunning)

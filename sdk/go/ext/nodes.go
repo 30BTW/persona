@@ -12,7 +12,7 @@ import (
 // docs/extensions/extensions.md "Programs running on computers") and decodes the JSON answer into out.
 // It requires a node section in the manifest and no extra permissions.hub scope. Errors carry
 // wire.NodesErrorCode* (offline, not_running) or wire.ErrorCode* (permission_denied, unsupported).
-func (h *Hub) NodesCall(ctx context.Context, machine, method string, params, out any) error {
+func (h *Hub) NodesCall(ctx context.Context, machine wire.HubMachineID, method string, params, out any) error {
 	var payload wire.NodesCallPayload
 	if params != nil {
 		raw, err := json.Marshal(params)

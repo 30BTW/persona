@@ -12655,8 +12655,7 @@ export type NodesCallPayload = unknown;
  * method on this extension's program running on an enabled computer.
  */
 export interface NodesCallParams {
-  /** The target computer's hub machine id. */
-  machine: string;
+  machine: HubMachineID;
   /** The extension-protocol method answered by the computer's program. */
   method: string;
   params?: NodesCallPayload;

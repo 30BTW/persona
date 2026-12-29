@@ -570,10 +570,7 @@ func refuses(m *wire.Manifest, config json.RawMessage, method string, params jso
 		}
 	case "nodes":
 		if rest == "call" {
-			var p struct {
-				Machine string `json:"machine"`
-				Method  string `json:"method"`
-			}
+			var p wire.NodesCallParams
 			if json.Unmarshal(params, &p) != nil || p.Machine == "" || p.Method == "" {
 				return &ext.Error{Code: wire.ErrorCodeUnsupported, Message: "nodes.call: machine and method"}
 			}

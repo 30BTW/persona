@@ -11,6 +11,7 @@ import (
 
 	op "github.com/1password/onepassword-sdk-go"
 	"github.com/nwverse/persona/sdk/go/ext"
+	"github.com/nwverse/persona/sdk/go/wire"
 )
 
 // nodeCaller calls a method of the program on a computer: the hub's nodes.call, or a fake in tests.
@@ -18,7 +19,7 @@ type nodeCaller func(ctx context.Context, machine, method string, params, out an
 
 func hubNodeCaller(hub *ext.Hub) nodeCaller {
 	return func(ctx context.Context, machine, method string, params, out any) error {
-		return hub.NodesCall(ctx, machine, method, params, out)
+		return hub.NodesCall(ctx, wire.HubMachineID(machine), method, params, out)
 	}
 }
 

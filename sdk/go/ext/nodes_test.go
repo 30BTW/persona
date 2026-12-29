@@ -29,7 +29,7 @@ func TestHubNodesCallEncodesParamsAndDecodesResult(t *testing.T) {
 	})
 
 	var out respPayload
-	if err := h.NodesCall(context.Background(), "mac-1", "op.items", reqPayload{Vault: "dev", Quiet: true}, &out); err != nil {
+	if err := h.NodesCall(context.Background(), wire.HubMachineID("mac-1"), "op.items", reqPayload{Vault: "dev", Quiet: true}, &out); err != nil {
 		t.Fatalf("NodesCall: %v", err)
 	}
 	if gotMethod != "nodes.call" {
@@ -61,7 +61,7 @@ func TestHubNodesCallNilParamsAndNilOut(t *testing.T) {
 		return map[string]any{"ok": true}, nil
 	})
 
-	if err := h.NodesCall(context.Background(), "m1", "node.ping", nil, nil); err != nil {
+	if err := h.NodesCall(context.Background(), wire.HubMachineID("m1"), "node.ping", nil, nil); err != nil {
 		t.Fatalf("NodesCall(nil params, nil out): %v", err)
 	}
 	if err := wire.ValidateParams("nodes.call", gotRaw); err != nil {
@@ -82,7 +82,7 @@ func TestHubNodesCallMarshalErrorDoesNotSendFrame(t *testing.T) {
 		called = true
 		return struct{}{}, nil
 	})
-	if err := h.NodesCall(context.Background(), "m1", "node.ping", func() {}, nil); err == nil {
+	if err := h.NodesCall(context.Background(), wire.HubMachineID("m1"), "node.ping", func() {}, nil); err == nil {
 		t.Fatal("expected marshal error for function params")
 	}
 	if called {
@@ -105,7 +105,7 @@ func TestHubNodesCallPropagatesErrorsAndCancellation(t *testing.T) {
 			h := scriptedHub(t, func(string, json.RawMessage) (any, *Error) {
 				return nil, &Error{Code: tc.code, Message: "refused: " + tc.code}
 			})
-			err := h.NodesCall(context.Background(), "m1", "demo.op", map[string]any{}, nil)
+			err := h.NodesCall(context.Background(), wire.HubMachineID("m1"), "demo.op", map[string]any{}, nil)
 			var wireErr *Error
 			if !errors.As(err, &wireErr) || wireErr.Code != tc.code {
 				t.Fatalf("err = %v, want *Error code %q", err, tc.code)
@@ -122,7 +122,7 @@ func TestHubNodesCallPropagatesErrorsAndCancellation(t *testing.T) {
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := h.NodesCall(ctx, "m1", "demo.op", nil, nil); !errors.Is(err, context.Canceled) {
+	if err := h.NodesCall(ctx, wire.HubMachineID("m1"), "demo.op", nil, nil); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled err = %v, want context.Canceled", err)
 	}
 }
@@ -156,18 +156,18 @@ func TestHubNodesCallConcurrentRace(t *testing.T) {
 		go func(seq int) {
 			defer wg.Done()
 			if seq%4 == 0 {
-				err := h.NodesCall(context.Background(), "offline-node", "demo.echo", map[string]int{"seq": seq}, nil)
+				err := h.NodesCall(context.Background(), wire.HubMachineID("offline-node"), "demo.echo", map[string]int{"seq": seq}, nil)
 				if !IsNodeOffline(err) {
 					errs <- fmt.Errorf("worker %d: expected offline error, got %v", seq, err)
 				}
 				return
 			}
-			machine := fmt.Sprintf("m-%d", seq)
+			machine := wire.HubMachineID(fmt.Sprintf("m-%d", seq))
 			method := fmt.Sprintf("demo.op_%d", seq)
 			var out struct {
-				Machine string `json:"machine"`
-				Method  string `json:"method"`
-				Seq     int    `json:"seq"`
+				Machine wire.HubMachineID `json:"machine"`
+				Method  string            `json:"method"`
+				Seq     int               `json:"seq"`
 			}
 			if err := h.NodesCall(context.Background(), machine, method, map[string]int{"seq": seq}, &out); err != nil {
 				errs <- fmt.Errorf("worker %d: %w", seq, err)

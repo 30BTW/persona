@@ -12254,8 +12254,7 @@ func (v *NodesCallPayload) UnmarshalJSON(data []byte) error {
 // NodesCallParams: nodes.call (requires a node section in the manifest, no extra permissions.hub scope): call one
 // extension-protocol method on this extension's program running on an enabled computer.
 type NodesCallParams struct {
-	// The target computer's hub machine id.
-	Machine string `json:"machine"`
+	Machine HubMachineID `json:"machine"`
 	// The extension-protocol method answered by the computer's program.
 	Method string           `json:"method"`
 	Params NodesCallPayload `json:"params,omitempty"`

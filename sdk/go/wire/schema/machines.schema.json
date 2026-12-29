@@ -150,7 +150,7 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "machine": {"type": "string", "minLength": 1, "description": "The target computer's hub machine id."},
+        "machine": {"$ref": "#/$defs/HubMachineID"},
         "method": {"type": "string", "minLength": 1, "description": "The extension-protocol method answered by the computer's program."},
         "params": {"$ref": "#/$defs/NodesCallPayload"}
       },
