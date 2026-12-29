@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/memoryapp"
 	"github.com/nwverse/persona/server/internal/assistant/memrecall"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/codemode"
 	"github.com/nwverse/persona/server/internal/extmgr"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/kb/kbrel"
@@ -1647,4 +1648,58 @@ func TestLocalDecisionsScopedProjectsBeyondScanLimit(t *testing.T) {
 	if len(got) != 2 || !strings.Contains(got[0].Assistant("").Text, "z-bound") || !strings.Contains(got[1].Assistant("").Text, "z-named") {
 		t.Fatalf("expected bound and named decisions in order, got %d", len(got))
 	}
+}
+
+func TestKBSearchStructuredMemoryInCodeExec(t *testing.T) {
+	h := newHost(t)
+	if _, err := h.e.ApplyUser(kb.KindProject, "warehouse", kb.UserUpdate{}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := WithMemoryPersonal(kbrel.WithCaller(t.Context(), kbrel.Caller{Known: true}), true)
+	reader := semanticReadFunc(func(wire.MemoryEntriesParams, bool) []wire.MemoryEntriesResult {
+		return []wire.MemoryEntriesResult{{Tagged: true, Entries: []wire.MemoryEntry{
+			{ID: "choice", Text: "Deliver on Tuesday", SourceRef: "entity:projects:warehouse", Status: "active"},
+		}}}
+	})
+	check := func(t *testing.T, tool *Component, visible bool) {
+		t.Helper()
+		call := codemode.CallerFunc(func(ctx context.Context, name string, args json.RawMessage) (json.RawMessage, error) {
+			out, err := tool.Tool(ctx, name, args)
+			return json.RawMessage(out), err
+		})
+		exec := codemode.NewExecutor(call, []codemode.ToolSpec{codemode.NewToolSpec("kb_search", codemode.AccessRead, "Search")})
+		req := codemode.NewRequest(`
+			const params = {query: "warehouse", limit: 1};
+			const text = tools.kb_search({...params, format: "text"});
+			const header = JSON.parse(text.split("\n")[0]);
+			const result = tools.kb_search({...params, format: "structured"});
+			if (!Array.isArray(result.hits)) throw Error("missing hits");
+			for (const key of ["stop_reason", "stop_cause", "partial"]) {
+				if (header[key] !== result[key]) throw Error(key);
+			}
+			if (args.visible) {
+				const rows = result.semantic_results;
+				if (rows?.length !== 1 || rows[0].text !== "Deliver on Tuesday") throw Error("missing memory");
+				for (const key of ["engine", "id", "text", "path"]) {
+					if (rows[0][key] !== header.semantic_results[0][key]) throw Error(key);
+				}
+			} else if (header.semantic_results || result.semantic_results || text.includes("Deliver on Tuesday") || JSON.stringify(result).includes("Deliver on Tuesday")) {
+				throw Error("unexpected memory");
+			}
+			return true;
+		`).WithArgs(map[string]any{"visible": visible})
+		out, err := exec.Execute(ctx, req)
+		if err != nil || !out.OK() {
+			t.Fatalf("script failed: %v %s", err, out.Error())
+		}
+	}
+	tool := NewWithSync(h, reader)
+	t.Run("visible", func(t *testing.T) { check(t, tool, true) })
+	t.Run("unavailable", func(t *testing.T) {
+		check(t, NewWithSync(h, factRead{{Err: context.DeadlineExceeded}}), false)
+	})
+	if _, err := h.e.ApplyUser(kb.KindProject, "warehouse", kb.UserUpdate{SensitiveCategories: []string{"finance"}}); err != nil {
+		t.Fatal(err)
+	}
+	t.Run("hidden", func(t *testing.T) { check(t, tool, false) })
 }
