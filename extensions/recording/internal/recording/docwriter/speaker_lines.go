@@ -124,14 +124,18 @@ func (s *Service) LabelSpeakers(ctx context.Context, id string, segs []Segment, 
 }
 
 // SpeakersForMinutes reads recording id's speakers for a save of its minutes. unchanged goes into that save: it changes
-// nothing, and has the save refused when the speakers changed since they were read.
+// nothing, and has the save refused when meeting.json (including transcription mode or speakers) changed since it was
+// read. Always include the DocMeeting CAS part even when speakers are not yet supported or meeting.json does not yet
+// exist (token 0 is a no-op when meeting.json stays absent, and conflicts if meeting.json is concurrently created or
+// upgraded to hub transcription with speakers).
 func (s *Service) SpeakersForMinutes(ctx context.Context, id kbdoc.DomainID) (sp *Speakers, unchanged []kbdoc.DocPart, err error) {
 	rec, err := s.readRecord(ctx, id)
 	if err != nil {
 		return nil, nil, err
 	}
+	unchanged = rec.meetingCommit(id).Docs
 	if !rec.speakerSupported() {
-		return newSpeakers(false, nil, nil), nil, nil
+		return newSpeakers(false, nil, nil), unchanged, nil
 	}
 	block, err := rec.speakersBlock()
 	if err != nil {
@@ -142,9 +146,6 @@ func (s *Service) SpeakersForMinutes(ctx context.Context, id kbdoc.DomainID) (sp
 		if turns, err = s.readSpeakerTurns(ctx, id); err != nil {
 			return nil, nil, err
 		}
-	}
-	if rec.hasMeet {
-		unchanged = rec.meetingCommit(id).Docs
 	}
 	return newSpeakers(true, block, turns), unchanged, nil
 }
