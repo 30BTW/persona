@@ -205,7 +205,7 @@ import { containsInput } from "../../../lib/user-input-entry";
 import type { IndexedJump } from "../../chat/ChatNavRail";
 import { useChatScrollbar } from "../../chat/useChatScrollbar";
 import { ChatLineView, closedRecap, closeRecap, dismissedError, dismissError, ErrorBanner, errorKey, OpenRecapLine, RefusalUpdatesPausedLine } from "../../chat/Lines";
-import { ItemsLoadErrorHint, ItemsLoadErrorNotice } from "../../chat/ItemsLoadErrorNotice";
+import { ItemsLoadErrorHint, ItemsLoadErrorNotice } from "../../after-paint";
 import { DeliveryStatusRow } from "../../chat/DeliveryStatusRow";
 import { useTranscript } from "../../chat/useTranscript";
 import { DIRECTION_CLEAR_FEATURE, useDirectionClear } from "../../chat/useDirectionClear";

@@ -32,9 +32,10 @@ startLanguageSync();
 whenStartupSidebar(startBrowserTimezoneSync);
 // Show the what's-new card after a Hub/frontend upgrade (#26677).
 startWhatsNew();
-// The rare parts the page draws (views/after-paint.tsx), so they draw at once when their moment comes; with Data Saver
-// on, as for every other prefetch (lib/lazy-page.ts preloadPages), they load when drawn.
-if (!dataSaverEnabled()) void preloadAfterPaint().catch(() => {});
+// The rare parts the page draws (views/after-paint.tsx), so they draw at once when their moment comes. With Data Saver
+// on, as for every other prefetch (lib/lazy-page.ts preloadPages), they load when drawn, but for the load-error notice,
+// which is drawn when a fetch of its own would likely fail too.
+void preloadAfterPaint(dataSaverEnabled() ? "notice" : undefined).catch(() => {});
 // Start owner-scoped UI placement usage counting off the first screen (#40301).
 whenFirstMessages(() => {
   void import("./lib/ui-placement-usage").then((m) => m.startPlacementUsage()).catch(() => {});

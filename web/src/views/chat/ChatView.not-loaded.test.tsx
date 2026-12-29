@@ -24,6 +24,8 @@ const { setToken, READ_TIMEOUT_MS } = await import("../../lib/api");
 const { t } = await import("../../i18n");
 const { ChatView } = await import("../shell/chat/ChatView");
 const { resetStalePullsForTests } = await import("./useTranscript");
+// The load-error notice comes in a chunk app-after-render.ts asks for right after the first render (views/after-paint.tsx).
+await (await import("../after-paint")).preloadAfterPaint();
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const MID = "computer-a";
