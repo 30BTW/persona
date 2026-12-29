@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -361,7 +362,7 @@ func TestTodosV2BlockersMergedIntoSharedBlockersAndDedup(t *testing.T) {
 func TestTodosV2BlockersProjectionWithSavedOptOut(t *testing.T) {
 	st := newMemBlockerStore()
 	s, _ := newQuietServiceOn(t, st)
-	setSettings(t, s, func(v *Settings) { v.TodosV2, v.TasksKernel.state = ptr(false), labsOff })
+	setSettings(t, s, func(v *Settings) { v.TodosV2, v.Retired = ptr(false), savedtest.Retired("tasks_kernel", false) })
 	ctx := context.Background()
 
 	todoA := mustCreateTodo(t, ctx, s, "Task A", "")

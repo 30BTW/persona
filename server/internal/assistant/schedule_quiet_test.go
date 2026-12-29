@@ -307,7 +307,10 @@ func TestScheduleRunQuietWatcherRecordsTheRun(t *testing.T) {
 				s := New(Options{Hub: f, Logf: testLogf(t)})
 				endWatchers(t)
 				setSettings(t, s, func(v *Settings) {
-					v.Main, v.OrchestrationPolicy, v.ScheduleConclusionRelay = "main-1", c.policy, map[bool]*bool{true: new(true)}[c.relayOn]
+					v.Main, v.OrchestrationPolicy = "main-1", c.policy
+					if c.relayOn {
+						v.Schedules.Turn(schedule.ConclusionRelayKey, true)
+					}
 				})
 				s.schedule().SetTurnPoll(time.Second)
 				s.runRetry = time.Minute

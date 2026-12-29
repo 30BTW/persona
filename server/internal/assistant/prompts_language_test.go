@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 )
 
 func TestGoldenInboxTriageLanguage(t *testing.T) {
@@ -86,7 +88,7 @@ func TestGoldenSessionTitleLanguage(t *testing.T) {
 		{"ja", "修复 | 検索欄と上部バー", "1101 | 修复 | 検索欄と上部バー"},
 	} {
 		f := newFakeHub()
-		f.settings = &Settings{Timezone: "Asia/Shanghai"}
+		f.settings = &Settings{Zone: timezone.Named("Asia/Shanghai")}
 		f.hello.Locale = c.locale
 		f.replies = []string{"invalid title", c.reply}
 		s := newTestService(t, f)

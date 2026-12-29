@@ -185,7 +185,7 @@ func TestAgentCardSupervisionDefaultMainOnly(t *testing.T) {
 		off := false
 		v.AgentCardSupervision = ""
 		v.AgentCardsToOwner = nil
-		v.MainTasksQuiet = &off // push cards from closed main-originated tasks too
+		v.TaskQuiet.Turn(off) // push cards from closed main-originated tasks too
 	})
 	if scope, legacy := e.s.agentCardSupervision(ctx), e.s.agentCardsToOwner(ctx); scope != agentCardSupervisionMainOnly || legacy {
 		t.Fatalf("default supervision = (%q, %v), want main_only with the legacy switch off", scope, legacy)
@@ -503,7 +503,7 @@ func TestAgentCardSupervisionNarrowingReleasesOnlyOutOfScopeHeldCards(t *testing
 	ctx := context.Background()
 	setSettings(t, e.s, func(v *Settings) {
 		off := false
-		v.MainTasksQuiet = &off // push main-originated task cards when released to owner
+		v.TaskQuiet.Turn(off) // push main-originated task cards when released to owner
 	})
 	mainTodo, err := e.s.createTodo(ctx, "Main task", "from main", "conv1", "")
 	if err != nil {

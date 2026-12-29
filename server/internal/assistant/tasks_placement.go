@@ -680,7 +680,8 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 		}
 		prompt += "\n\n" + prompts.RenderWorkspaceRepositories(string(rows), answerLanguage(s.hello(ctx).Locale))
 	}
-	slim := t.Role != roleLeader && s.promptWorkerSlimOn(ctx)
+	cfg := s.settings(ctx)
+	slim := t.Role != roleLeader && cfg.Prompt.WorkerSlim(cfg.promptAutonomous())
 	current, ok := s.todoNow(t.TodoID)
 	investigation := t.Readonly || t.MultiIssueReport || ok && current.Supervision != nil && !current.Supervision.Investigation.unreportedEmpty()
 	var rules []string

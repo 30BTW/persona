@@ -99,7 +99,7 @@ func (s *Service) applyTodosV2PushAttention(ctx context.Context, n *Notification
 	now := s.todosV2AttentionNow()
 	if qh := cfg.todosV2QuietHours(); qh != "" {
 		if win, ok := settings.ParseQuietHours(qh); ok {
-			if win.Contains(now.In(zoneOf(cfg.Timezone))) {
+			if win.Contains(now.In(cfg.Zone.Location())) {
 				n.Level = trackdispatch.CappedLevel(n.Kind, n.Level, assistantwire.LevelP2)
 				return
 			}

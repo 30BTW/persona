@@ -229,7 +229,7 @@ func TestNotQuietTasksAreNotTold(t *testing.T) {
 		told       bool
 	}{
 		{"side conversation", func(v *Settings) { v.Main = "conv-main" }, "conv1", true},
-		{"setting off", func(v *Settings) { v.MainTasksQuiet = new(false) }, "conv1", true},
+		{"setting off", func(v *Settings) { v.TaskQuiet.Turn(false) }, "conv1", true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s, f := newQuietService(t)
@@ -304,7 +304,7 @@ func TestAgentStartFromTheMainConversation(t *testing.T) {
 	}{{"conv2", false}, {"conv1", true}} {
 		s, _ := newQuietService(t)
 		if c.off {
-			setSettings(t, s, func(v *Settings) { v.MainTasksQuiet = new(false) })
+			setSettings(t, s, func(v *Settings) { v.TaskQuiet.Turn(false) })
 		}
 		if _, err := s.runTool(context.Background(), "server", c.conv, "agent_start", args); err != nil {
 			t.Fatal(err)
@@ -382,7 +382,7 @@ func TestReportingConversationIsToldItsTasks(t *testing.T) {
 	}
 
 	s2, _ := newQuietService(t)
-	setSettings(t, s2, func(v *Settings) { v.MainTasksQuiet = new(false) }) // the main conversation's setting: not this one's
+	setSettings(t, s2, func(v *Settings) { v.TaskQuiet.Turn(false) }) // the main conversation's setting: not this one's
 	s2.markReporter(ctx, "server", "lark1")
 	args := json.RawMessage(`{"machine":"box","cwd":"/code/app","prompt":"提个 MR 修掉它"}`)
 	if _, err := s2.runTool(ctx, "server", "lark1", "agent_start", args); err != nil {

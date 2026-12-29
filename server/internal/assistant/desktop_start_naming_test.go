@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/assistant/agentnaming"
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -298,10 +299,10 @@ func TestADesktopStartIsNamedOnce(t *testing.T) {
 
 	// The automatic-naming switch off, a start with nothing to name it from, an old hub's report with no session.
 	s3, f3, calls3 := desktopNamingFixture(t, func(w http.ResponseWriter, r *http.Request) { namingReply(w, "修复 PDF 导出丢图") })
-	setSettings(t, s3, func(v *Settings) { off := false; v.AgentAutoNaming = &off })
+	setSettings(t, s3, func(v *Settings) { v.Naming.Turn(false) })
 	desktopStarted(t, s3, "report", desktopFirst)
 	s3.agentNaming().NamingPasses().Wait()
-	setSettings(t, s3, func(v *Settings) { v.AgentAutoNaming = nil })
+	setSettings(t, s3, func(v *Settings) { v.Naming = agentnaming.NamingSettings{} })
 	desktopStarted(t, s3, "report", "   ")
 	s3.models().StartEnded(context.Background(), StartEnded{MachineID: "server", Launcher: "claude-desktop", OK: true})
 	s3.agentNaming().NamingPasses().Wait()
@@ -408,7 +409,7 @@ func TestADesktopSessionTheManagerStartsIsNamedByTheModel(t *testing.T) {
 	t.Cleanup(model.Close)
 	f := newFakeHub()
 	f.sessions["box"] = nil
-	f.settings = &Settings{Timezone: "Asia/Shanghai"}
+	f.settings = &Settings{Zone: timezone.Named("Asia/Shanghai")}
 	f.ownModels = true
 	f.hello.Models.AI = ai.Config{BaseURL: model.URL, APIKey: "fixture", Model: "processing"}
 	f.hello.Models.TriageAI = &ai.Config{BaseURL: model.URL, APIKey: "fixture", Model: "sorting", ReasoningEffort: "off"}

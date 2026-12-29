@@ -270,7 +270,7 @@ func TestZeroTurnPlaceholderSwitchRecoversWithoutDeadlock(t *testing.T) {
 	}{{"not_found", false}, {"empty", false}, {"empty", true}} {
 		t.Run(fmt.Sprintf("%s/reference=%t", tc.mode, tc.reference), func(t *testing.T) {
 			rig := setupZeroTurnPlaceholderRig(t, 6, tc.mode, false)
-			setSettings(t, rig.s, func(v *Settings) { v.SwitchReferenceHandoff = new(tc.reference) })
+			setSettings(t, rig.s, func(v *Settings) { v.Carry.Turn(tc.reference) })
 			ctx := t.Context()
 			placeholder, known := rig.s.nodeSession("server", "side-chat")
 			if !known || !placeholder.LogicalPlaceholder || !placeholder.Assistant {

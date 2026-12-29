@@ -145,7 +145,7 @@ func (s *Service) snapshotTasksIncludingRecent(ctx context.Context, web string, 
 	var all []livesnapshot.RankedTask
 	now := time.Now()
 	cfg := s.settings(ctx)
-	loc := zoneOf(cfg.Timezone)
+	loc := cfg.Zone.Location()
 	asks := s.todoAsksInZone(ctx, loc, nil)
 	var blockersByTodo map[string][]assistantwire.TodoActiveBlocker
 	hasPrerequisites := make(map[string]bool)

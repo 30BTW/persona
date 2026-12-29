@@ -30,16 +30,11 @@ func TestSyncResidentSeatsDepartsBeforePromotionsAtCap(t *testing.T) {
 	// In the same batch: "z-leaving" leaves "work", while "a-entering" enters "work".
 	nextRecords.put("mac", "a-entering", []string{"work"}, "user")
 
-	var pins []assistantwire.ConversationPin
-	var placed []assistantwire.ConversationPlacement
 	tr, err := SyncResidentSeats(
 		context.Background(), "main", "bg",
 		groups, groups, prevRecords, nextRecords,
 		[]string{"a-entering", "z-leaving"},
-		&leaders, &pins, &placed, capLimit,
-		func(*[]assistantwire.ConversationPin, string) bool { return false },
-		func([]assistantwire.ConversationPin, string) bool { return false },
-		func(*[]assistantwire.ConversationPlacement, string) bool { return false },
+		&leaders, noPins{}, capLimit,
 		func(ls *[]string, id string) bool {
 			if !slices.Contains(*ls, id) {
 				return false
@@ -80,10 +75,7 @@ func TestSyncResidentSeatsDepartsBeforePromotionsAtCap(t *testing.T) {
 		context.Background(), "main", "bg",
 		groups, groups, nextRecords, nextRecords2,
 		[]string{"b-over-cap"},
-		&leaders, &pins, &placed, capLimit,
-		func(*[]assistantwire.ConversationPin, string) bool { return false },
-		func([]assistantwire.ConversationPin, string) bool { return false },
-		func(*[]assistantwire.ConversationPlacement, string) bool { return false },
+		&leaders, noPins{}, capLimit,
 		func(ls *[]string, id string) bool { return false },
 		func(id string) (string, bool, error) { return "mac", true, nil },
 		func(string) (bool, error) { return false, nil },
@@ -99,17 +91,12 @@ func TestSyncResidentSeatsPropagatesTransientCanPromoteError(t *testing.T) {
 	nextRecords := Records{}
 	nextRecords.put("mac", "chat-1", []string{"work"}, "user")
 	leaders := []string{}
-	var pins []assistantwire.ConversationPin
-	var placed []assistantwire.ConversationPlacement
 
 	_, err := SyncResidentSeats(
 		context.Background(), "main", "bg",
 		groups, groups, prevRecords, nextRecords,
 		[]string{"chat-1"},
-		&leaders, &pins, &placed, 200,
-		func(*[]assistantwire.ConversationPin, string) bool { return false },
-		func([]assistantwire.ConversationPin, string) bool { return false },
-		func(*[]assistantwire.ConversationPlacement, string) bool { return false },
+		&leaders, noPins{}, 200,
 		func(*[]string, string) bool { return false },
 		func(string) (string, bool, error) { return "", false, ErrResidentUnavailable },
 		func(string) (bool, error) { return false, nil },
@@ -136,3 +123,10 @@ func TestBookIsGroupedFailsClosedWhenUnreadable(t *testing.T) {
 		t.Fatalf("no effective groups: IsGrouped = (%v, %v), want (false, true)", grouped, ok)
 	}
 }
+
+// noPins has nothing pinned or placed.
+type noPins struct{}
+
+func (noPins) Has(string) bool           { return false }
+func (noPins) Drop(string) bool          { return false }
+func (noPins) DropPlacement(string) bool { return false }

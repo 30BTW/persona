@@ -100,15 +100,15 @@ func (s *Service) agyNodeConfigureCall(ctx context.Context, machine string) (dev
 		return devicewire.NodeCall{}, false
 	}
 	cfg := s.effective(ctx, saved)
-	policy := cfg.IdleCompact.AgyPolicy(mainCompactWindowOf(cfg))
+	policy := cfg.IdleCompact.AgyPolicy(cfg.MainCompact.Window())
 	policy.MainCompactSessions = s.agyMainCompactSessions(ctx, cfg)[machine]
 	encoded, err := json.Marshal(policy)
 	if err != nil {
 		return devicewire.NodeCall{}, false
 	}
 	pending := s.pendingInteractionSessionsFor(machine)
-	wbc := cfg.on(featurechannel.FeatureWorktreeBuildCache())
-	nextSug := quietOn(cfg.NextSuggestions)
+	wbc := cfg.Features.On(featurechannel.FeatureWorktreeBuildCache())
+	nextSug := cfg.NextStep.On()
 	raw, err := json.Marshal(map[string]any{
 		"agy_idle_compaction":          json.RawMessage(encoded),
 		"pending_interaction_sessions": pending,
@@ -142,14 +142,14 @@ func (s *Service) syncAgyIdleCompactionToNodes(ctx context.Context) {
 		return
 	}
 	cfg := s.effective(ctx, saved)
-	policy := cfg.IdleCompact.AgyPolicy(mainCompactWindowOf(cfg))
+	policy := cfg.IdleCompact.AgyPolicy(cfg.MainCompact.Window())
 	sessions := s.agyMainCompactSessions(ctx, cfg)
-	wbc := cfg.on(featurechannel.FeatureWorktreeBuildCache())
+	wbc := cfg.Features.On(featurechannel.FeatureWorktreeBuildCache())
 	wbcTag := "0"
 	if wbc {
 		wbcTag = "1"
 	}
-	nextSug := quietOn(cfg.NextSuggestions)
+	nextSug := cfg.NextStep.On()
 	nextSugTag := "0"
 	if nextSug {
 		nextSugTag = "1"

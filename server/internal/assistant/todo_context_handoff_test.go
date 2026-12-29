@@ -669,7 +669,7 @@ func TestTodoContextHandoffPostgresPersistence(t *testing.T) {
 	e, todo, _ := setupHandoffFixture(t, database, "claude", "claude", "default", proto.Session{
 		SessionID: "agent01", Status: proto.StatusDone, State: proto.StateIdle,
 	})
-	setSettings(t, e.s, func(v *Settings) { on := true; v.UsageTaskOutcomes = &on })
+	setSettings(t, e.s, func(v *Settings) { v.UsageOutcomes.Turn(true) })
 	service := e.s
 	plancheck.OwnerReplay(t, database, todo.ID, func(method, path, body string) *httptest.ResponseRecorder {
 		return todoHandoffHTTPReq(t, service, method, path, body, "")
@@ -1564,14 +1564,14 @@ func qualityHandoffFixture(t *testing.T) (*db.DB, *threadEnv, Todo, briefs.TaskB
 func TestDispatchQualityBindingPostgres(t *testing.T) {
 	database, e, todo, _, replace := qualityHandoffFixture(t)
 	plancheck.QualityBinding(t, database, todo.ID, func(on bool) {
-		setSettings(t, e.s, func(v *Settings) { v.UsageTaskOutcomes = &on })
+		setSettings(t, e.s, func(v *Settings) { v.UsageOutcomes.Turn(on) })
 	}, replace)
 }
 
 func TestQualityHandoffCarriesAppendedCriteriaOnce(t *testing.T) {
 	database, e, todo, brief, replace := qualityHandoffFixture(t)
 	on := true
-	setSettings(t, e.s, func(v *Settings) { v.UsageTaskOutcomes = &on })
+	setSettings(t, e.s, func(v *Settings) { v.UsageOutcomes.Turn(on) })
 	ctx := t.Context()
 	amend := func(criteria []string) []string {
 		_, err := e.s.applyScope(ctx, todoNow(e.s, todo.ID), scopeChange{
@@ -1658,7 +1658,7 @@ func TestDispatchRetryAndReplacementExchangePostgres(t *testing.T) {
 	e, todo, _ := setupHandoffFixture(t, plancheck.Exchanges(database), "claude", "claude", "default", proto.Session{SessionID: "agent01", Status: proto.StatusDone, State: proto.StateIdle})
 	setCollaborationRoles(t, e.s, true)
 	on := true
-	setSettings(t, e.s, func(v *Settings) { v.UsageTaskOutcomes = &on })
+	setSettings(t, e.s, func(v *Settings) { v.UsageOutcomes.Turn(on) })
 	plancheck.RetryExchange(t, database, todo.ID, func(ctx context.Context) error {
 		_, err := e.s.sendTaskInputTo(ctx, todo, proto.Session{MachineID: "box", SessionID: "agent01", Status: proto.StatusIdle}, "retry", true, nil, false, nil)
 		return err

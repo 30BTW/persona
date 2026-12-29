@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -94,7 +95,7 @@ func TestRoutineContributionWithoutBriefing(t *testing.T) {
 		return withSettings(t, f, New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t), Modules: []modapi.Module{}}))
 	}
 	s := makeService()
-	setSettings(t, s, func(v *Settings) { v.Timezone = "Asia/Tokyo" })
+	setSettings(t, s, func(v *Settings) { v.Zone = timezone.Named("Asia/Tokyo") })
 	ext := &routineProviderFixture{entries: []modapi.RoutineContribution{fixtureRoutineContribution()}}
 	s.SetExtensions(ext)
 	at := time.Date(2026, 11, 27, 22, 0, 0, 0, time.UTC)

@@ -71,7 +71,7 @@ func (s *Service) observeTodoWrite(ctx context.Context, id, newParent string, co
 }
 
 func (s *Service) projectTodoWriteWindow(ctx context.Context, obs *todoWriteObservation) ([]listedTodo, todoProjection, error) {
-	rows, err := s.collectTodoRows(ctx, false, obs.ids, zoneOf(obs.cfg.Timezone))
+	rows, err := s.collectTodoRows(ctx, false, obs.ids, obs.cfg.Zone.Location())
 	if err != nil {
 		return nil, todoProjection{}, err
 	}

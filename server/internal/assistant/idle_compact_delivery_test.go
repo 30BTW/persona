@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/maincompact"
 	"github.com/nwverse/persona/server/internal/assistant/settings/idlecompact"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -23,7 +24,7 @@ func TestIdleCompactPolicyReachesMainDeliveryPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := assistantwire.IdleCompaction{Enabled: true, IdleMinutes: 30, ContextTokens: 300000}
-	wantWindow := defaultMainCompactWindow
+	wantWindow := maincompact.DefaultWindow
 	check := func(params map[string]any) {
 		t.Helper()
 		raw, _ := json.Marshal(params["idle_compaction"])
@@ -58,7 +59,7 @@ func TestIdleCompactPolicyReachesMainDeliveryPaths(t *testing.T) {
 		v.IdleCompact.SetInt(idlecompact.MinutesKey, minutes)
 		v.IdleCompact.SetInt(idlecompact.TokensKey, tokens)
 		v.IdleCompact.SetInt(idlecompact.ReleaseKey, release)
-		v.MainCompactWindow = &wantWindow
+		v.MainCompact.SetWindow(wantWindow)
 	})
 	// Saved, the tokens are also the release-time threshold (#12008), with the switch off too.
 	want = assistantwire.IdleCompaction{Enabled: false, IdleMinutes: minutes, ContextTokens: tokens, ReleaseMinutes: release, ReleaseTokens: tokens}

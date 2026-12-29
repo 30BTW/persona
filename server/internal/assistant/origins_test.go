@@ -15,6 +15,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistant/webpublishadapt"
 	"github.com/nwverse/persona/server/internal/assistant/webpublishadapt/integration"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -46,7 +47,7 @@ func titleIn(f *fakeHub, id string) string {
 func TestOriginNotedAtStart(t *testing.T) {
 	ctx := context.Background()
 	f := newFakeHub().withMachine()
-	f.settings = &Settings{MachineID: "server", Timezone: "Asia/Shanghai"}
+	f.settings = &Settings{MachineID: "server", Zone: timezone.Named("Asia/Shanghai")}
 	s := newTestService(t, f)
 
 	app, err := s.Start(ctx, StartParams{Text: "帮我看看明天的会"})

@@ -59,7 +59,7 @@ func seedModelRoles(t testing.TB, s *Service, roles map[string]assistantwire.Mod
 func enablePipelineOffline(t testing.TB, s *Service) {
 	t.Helper()
 	on := true
-	setSettings(t, s, func(v *Settings) { v.CollaborationRoles = &on })
+	setSettings(t, s, func(v *Settings) { v.Features.Try("collaboration_roles", &on) })
 }
 
 // saveTestPipeline normalizes stages against the test roles and saves the document, for a service without a store.
@@ -76,7 +76,7 @@ func saveTestPipeline(t testing.TB, s *Service, todo Todo, stages []assistantwir
 func enablePipeline(t testing.TB, s *Service, extra map[string]assistantwire.ModelTier) {
 	t.Helper()
 	on := true
-	setSettings(t, s, func(v *Settings) { v.CollaborationRoles = &on })
+	setSettings(t, s, func(v *Settings) { v.Features.Try("collaboration_roles", &on) })
 	roles := testModelRoles()
 	maps.Copy(roles, extra)
 	seedModelRoles(t, s, roles)
@@ -335,7 +335,7 @@ func TestTodoRolePipelineSummaryProjectionAndLiveUpdates(t *testing.T) {
 		t.Fatalf("summary rework: %+v", rp)
 	}
 	off := false
-	setSettings(t, s, func(v *Settings) { v.CollaborationRoles = &off })
+	setSettings(t, s, func(v *Settings) { v.Features.Try("collaboration_roles", &off) })
 	list, _ = s.listedTodos(t.Context(), false)
 	require(t, !(list[0].RolePipeline != nil), "summary while off: %+v", list[0].RolePipeline)
 	if raw, _ := json.Marshal(list[0].Todo); strings.Contains(string(raw), `"role_pipeline"`) {
@@ -597,7 +597,7 @@ func TestPlanStartCreatesAndProjectsRolePipeline(t *testing.T) {
 				plan.Tasks[0].Readonly, plan.Tasks[0].Permission = false, "default"
 			}
 			require(t, s.savePlan(ctx, plan) == nil, "save plan")
-			setSettings(t, s, func(v *Settings) { v.CollaborationRoles = tc.labs })
+			setSettings(t, s, func(v *Settings) { v.Features.Try("collaboration_roles", tc.labs) })
 			_, err := s.startPlan(ctx, plan.ID, nil, false)
 			require(t, err == nil, "%v", err)
 			waitFor(t, "one linked agent", func() bool { return len(onlyTodo(s).Agents) == 1 })
@@ -825,7 +825,7 @@ func TestCoreTaskListAndDetailProjectRolePipelineOnlyWhenOn(t *testing.T) {
 			t.Fatalf("tasks revision did not change with the pipeline: before %q after %q", before, after)
 		}
 		off := false
-		setSettings(t, e.s, func(v *Settings) { v.CollaborationRoles = &off })
+		setSettings(t, e.s, func(v *Settings) { v.Features.Try("collaboration_roles", &off) })
 		w := e.must(http.MethodGet, "/api/v1/tasks", "")
 		list = decodeTaskReply[assistantwire.TaskList](t, w)
 		if len(list.Tasks) != 1 || list.Tasks[0].RolePipeline != nil {
@@ -1217,7 +1217,7 @@ func TestRolePipelineReportToolDoesNotInterceptWhileOff(t *testing.T) {
 	})
 	s.bindTestRoleStage(t.Context(), todo.ID, 0, "box", "s1", "claude", "", "/code/app", false, false, time.Now())
 	off := false
-	setSettings(t, s, func(v *Settings) { v.CollaborationRoles = &off })
+	setSettings(t, s, func(v *Settings) { v.Features.Try("collaboration_roles", &off) })
 	if out := s.rolePipelineReport(t.Context(), todoNow(s, todo.ID), "", "", upReportDone, "", "", "", "done", nil, nil, time.Now()); out.Handled {
 		t.Fatalf("rolePipelineReport intercepted while off: %+v", out)
 	}

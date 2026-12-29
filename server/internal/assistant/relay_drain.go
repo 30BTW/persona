@@ -100,7 +100,7 @@ func relayKind(msg relayMsg) string {
 }
 
 func mainBackgroundHoldApplies(cfg Settings, to string, msg relayMsg) bool {
-	return cfg.mainBackgroundHoldsTurn() && to != "" && to == cfg.Main && msg.TodoDeliveryID == "" && (msg.Tool != superviseTool || !supervisequeue.HasDeliveryTrackedSignal(msg.Signals)) && supervisequeue.HoldsMainTurn(msg.Tool, msg.State, msg.Card, msg.Urgent || relaypriority.IsUrgent(msg.Priority, false), msg.Quote != nil || msg.Handover != "", msg.Answers != "", msg.Interject, msg.Owner)
+	return cfg.MainBackground.HoldsTurn() && to != "" && to == cfg.Main && msg.TodoDeliveryID == "" && (msg.Tool != superviseTool || !supervisequeue.HasDeliveryTrackedSignal(msg.Signals)) && supervisequeue.HoldsMainTurn(msg.Tool, msg.State, msg.Card, msg.Urgent || relaypriority.IsUrgent(msg.Priority, false), msg.Quote != nil || msg.Handover != "", msg.Answers != "", msg.Interject, msg.Owner)
 }
 
 // Once the hold applies, a failed keep must never fall through to waking main.

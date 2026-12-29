@@ -180,10 +180,10 @@ func (f *groupDeliveryFixture) committedRename(t *testing.T, before [2]grouptest
 	requireNoError(t, json.Unmarshal([]byte(after[1].JSON), &members))
 	a, b := members[grouptest.Main], members[grouptest.Other]
 	if after[0].Rev != before[0].Rev+1 || after[1].Rev != before[1].Rev+1 ||
-		!slices.Equal(profile.ConversationGroups, []assistantwire.ConversationGroup{{Tag: "plans", Color: "blue"}}) ||
-		!slices.Equal(profile.ConversationTagFilters, []string{"plans", "trip"}) || a == nil || b == nil ||
+		!slices.Equal(profile.Groups.SavedGroups(), []assistantwire.ConversationGroup{{Tag: "plans", Color: "blue"}}) ||
+		!slices.Equal(profile.Groups.Filters(), []string{"plans", "trip"}) || a == nil || b == nil ||
 		!slices.Equal(a.Tags, []string{"plans", "misc"}) || !slices.Equal(b.Tags, []string{"plans", "keep"}) {
-		t.Fatalf("incomplete rename: revisions %d/%d -> %d/%d, groups=%v filters=%v members=%v", before[0].Rev, before[1].Rev, after[0].Rev, after[1].Rev, profile.ConversationGroups, profile.ConversationTagFilters, members)
+		t.Fatalf("incomplete rename: revisions %d/%d -> %d/%d, groups=%v filters=%v members=%v", before[0].Rev, before[1].Rev, after[0].Rev, after[1].Rev, profile.Groups.SavedGroups(), profile.Groups.Filters(), members)
 	}
 }
 

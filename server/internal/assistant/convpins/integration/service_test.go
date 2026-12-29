@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/archive"
 	"github.com/nwverse/persona/server/internal/assistant/convpins"
+	"github.com/nwverse/persona/server/internal/assistant/convpins/pintest"
 	"github.com/nwverse/persona/server/internal/assistant/convtags"
 	g "github.com/nwverse/persona/server/internal/assistant/convtags/grouptest"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
@@ -124,8 +125,8 @@ func wantPins(t *testing.T, value assistant.Settings, ids ...string) {
 	for _, id := range ids {
 		want = append(want, w.ConversationPin{ConversationID: wireids.ConversationID(id), MachineID: "mac"})
 	}
-	if !slices.Equal(value.PinnedConversations, want) {
-		t.Fatalf("pins = %+v; want %+v", value.PinnedConversations, want)
+	if !slices.Equal(value.Lists.Pins(), want) {
+		t.Fatalf("pins = %+v; want %+v", value.Lists.Pins(), want)
 	}
 }
 
@@ -139,19 +140,16 @@ func view(t *testing.T, service http.Handler, role string, trusted, supported bo
 	}
 	response := httptest.NewRecorder()
 	service.ServeHTTP(response, request)
+	var profile assistant.Settings
 	var result struct {
-		profileFields
 		Supported  *bool `json:"conversation_pins_supported"`
 		Orthogonal *bool `json:"conversation_pins_orthogonal"`
 	}
-	if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &result) != nil || result.Supported == nil || *result.Supported != supported || result.Orthogonal == nil || *result.Orthogonal != supported {
+	if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &result) != nil || json.Unmarshal(response.Body.Bytes(), &profile) != nil || result.Supported == nil || *result.Supported != supported || result.Orthogonal == nil || *result.Orthogonal != supported {
 		t.Fatalf("profile: %d, support %v; want %v; %.350s", response.Code, result.Supported, supported, response.Body.String())
 	}
-	return assistant.Settings(result.profileFields)
+	return profile
 }
-
-// profileFields is the profile without its codec, which would hide a response's other fields.
-type profileFields assistant.Settings
 
 func edit(t *testing.T, service http.Handler, method, path string, changed bool) {
 	t.Helper()
@@ -176,7 +174,7 @@ func editWithEnded(t *testing.T, service http.Handler, method, path string, chan
 
 func TestManagerProjectionAndSnapshotReplay(t *testing.T) {
 	store := new(g.CompositeStore)
-	seed(t, store, assistant.Settings{Leaders: []string{"existing"}, PinnedDirectionsMigrated: true})
+	seed(t, store, assistant.Settings{Leaders: []string{"existing"}, Lists: pintest.Migrated()})
 	service, host := manager(store)
 	wantPins(t, view(t, service, "full", true, true))
 	edit(t, service, "POST", pin, true)
@@ -187,7 +185,7 @@ func TestManagerProjectionAndSnapshotReplay(t *testing.T) {
 		t.Fatalf("missing explicit Keep or invalidation included sidebar: %+v, %t", published, sidebar)
 	}
 	wantPins(t, view(t, service, "full", false, false), g.Other)
-	stale := g.JSON(t, map[string]any{"pinned_conversations": profile(t, store).PinnedConversations, "notes": "older client"})
+	stale := g.JSON(t, map[string]any{"pinned_conversations": profile(t, store).Lists.Pins(), "notes": "older client"})
 	full := new(g.Trace).Do(t, service, "GET", g.Root, "", 200).Body.String()
 	edit(t, service, "POST", otherPin, true)
 	edit(t, service, "POST", pin, false)
@@ -216,7 +214,7 @@ func TestManagerProjectionAndSnapshotReplay(t *testing.T) {
 
 func TestOlderManagerPreservesUnknownPinsAcrossPromotion(t *testing.T) {
 	store := new(g.Store)
-	seed(t, store, assistant.Settings{ConversationOrder: []string{g.Other, second}})
+	seed(t, store, assistant.Settings{Lists: pintest.Ordered(g.Other, second)})
 	service, _ := manager(store)
 	edit(t, service, "POST", pin, true)
 	edit(t, service, "POST", otherPin, true)
@@ -232,7 +230,7 @@ func TestOlderManagerPreservesUnknownPinsAcrossPromotion(t *testing.T) {
 	value := profile(t, store)
 	wantPins(t, value, second, g.Other)
 	wantStoredDirectionIDs(t, store, g.Other)
-	if !slices.Equal(value.ConversationOrder, []string{g.Other, second}) {
+	if !slices.Equal(value.Lists.Order(), []string{g.Other, second}) {
 		t.Fatal("upgrade reordered conversations")
 	}
 	new(g.Trace).Do(t, upgraded, "PATCH", g.Root, `{"main":"`+second+`"}`, 200)
@@ -250,7 +248,7 @@ func (store unreadableLedger) Setting(ctx context.Context, key string, out any) 
 
 func TestUnreadableEvidenceCannotPublishAnEmptyKeep(t *testing.T) {
 	store := unreadableLedger{new(g.Store)}
-	seed(t, store, assistant.Settings{PinnedConversations: []w.ConversationPin{{MachineID: "mac", ConversationID: g.Other}}})
+	seed(t, store, assistant.Settings{Lists: pintest.Pinned(w.ConversationPin{MachineID: "mac", ConversationID: g.Other})})
 	service, host := manager(store)
 	new(g.Trace).Do(t, service, "GET", g.Root, "", 503)
 	service.Resync(t.Context())
@@ -287,12 +285,12 @@ func TestSelectedManagerScopesDataCapabilityAndEvents(t *testing.T) {
 		var projection struct {
 			Supported  bool `json:"conversation_pins_supported"`
 			Orthogonal bool `json:"conversation_pins_orthogonal"`
-			profileFields
 		}
-		if json.Unmarshal(result.Body.Bytes(), &projection) != nil || !projection.Supported || !projection.Orthogonal {
+		var saved assistant.Settings
+		if json.Unmarshal(result.Body.Bytes(), &projection) != nil || json.Unmarshal(result.Body.Bytes(), &saved) != nil || !projection.Supported || !projection.Orthogonal {
 			t.Fatalf("missing capability on %s", step.method)
 		}
-		wantPins(t, assistant.Settings(projection.profileFields), g.Other)
+		wantPins(t, saved, g.Other)
 	}
 	other, _ := manager(&platformtest.MemStore{})
 	wantPins(t, view(t, other, "full", true, false))
@@ -363,7 +361,7 @@ func TestMigrationOnFirstProfileReadOrWrite(t *testing.T) {
 			service, _ := manager(store)
 			if method == "GET" {
 				got := view(t, service, "full", true, true)
-				if got.PinnedDirectionsMigrated {
+				if got.Lists.Migrated() {
 					t.Fatal("leaked the internal marker")
 				}
 				wantPins(t, got, g.Other)
@@ -371,7 +369,7 @@ func TestMigrationOnFirstProfileReadOrWrite(t *testing.T) {
 				new(g.Trace).Do(t, service, method, g.Root, `{"pinned_directions_migrated":true,"pinned_conversations":[],"notes":"new"}`, 200)
 			}
 			saved := profile(t, store)
-			if !saved.PinnedDirectionsMigrated {
+			if !saved.Lists.Migrated() {
 				t.Fatal("migration marker missing")
 			}
 			wantPins(t, saved, g.Other)
@@ -407,7 +405,7 @@ func TestPromotionPinsOnceAndEndPreservesChoice(t *testing.T) {
 func fullProfile(leads ...string) assistant.Settings {
 	initial := assistant.Settings{Leaders: leads}
 	for index := range convpins.Limit {
-		initial.PinnedConversations = append(initial.PinnedConversations, w.ConversationPin{ConversationID: wireids.ConversationID(fmt.Sprintf("pin-%d", index)), MachineID: "mac"})
+		initial.Lists.SetPins(append(initial.Lists.Pins(), w.ConversationPin{ConversationID: wireids.ConversationID(fmt.Sprintf("pin-%d", index)), MachineID: "mac"}))
 	}
 	return initial
 }
@@ -421,7 +419,7 @@ func TestPromotionAtPinLimit(t *testing.T) {
 	restarted, _ := manager(store)
 	v := view(t, restarted, "full", true, true)
 	wantActiveDirection(t, restarted, g.Other, true)
-	if !slices.Equal(v.PinnedConversations, initial.PinnedConversations) {
+	if !slices.Equal(v.Lists.Pins(), initial.Lists.Pins()) {
 		t.Fatal("full list blocked promotion or changed across restart")
 	}
 	edit(t, restarted, "DELETE", g.Root+"/conversations/pin-0/pin", true)
@@ -431,7 +429,7 @@ func TestPromotionAtPinLimit(t *testing.T) {
 func TestFullConversionAndRefusalsDoNotPublish(t *testing.T) {
 	store := new(g.Store)
 	initial := fullProfile(g.Other)
-	initial.PinnedDirectionsMigrated = true
+	initial.Lists.SetMigrated(true)
 	seed(t, store, initial)
 	service, host := manager(store)
 	before := g.ReadRow(t, store, settings.ProfileKey)
@@ -503,7 +501,7 @@ func TestMenuSaveRacingFirstUnpin(t *testing.T) {
 		editWithEnded(t, peer, "DELETE", pin, true, true)
 	}}
 	trace.Refusal(t, service, "PUT", g.Root, body)
-	if saved := profile(t, store); !saved.PinnedDirectionsMigrated || saved.MainContextMenu != w.LabOff {
+	if saved := profile(t, store); !saved.Lists.Migrated() || saved.Features.Labs().MainContextMenu != w.LabOff {
 		t.Fatal("late migration replaced the peer's choice")
 	}
 	wantPins(t, profile(t, store))
@@ -513,7 +511,7 @@ func TestMenuSaveRacingFirstUnpin(t *testing.T) {
 	retry.WantEvents(t, 0, w.AssistantID)
 	restarted, _ := manager(store)
 	wantPins(t, view(t, restarted, "full", true, true))
-	if saved := profile(t, store); !saved.PinnedDirectionsMigrated || saved.MainContextMenu != w.LabOn {
+	if saved := profile(t, store); !saved.Lists.Migrated() || saved.Features.Labs().MainContextMenu != w.LabOn {
 		t.Fatal("steady menu save failed")
 	}
 }
@@ -588,8 +586,8 @@ func TestUnpinEndsActiveDirectionRecordsEndedAtAndRejectsOutside(t *testing.T) {
 		outside: map[string]db.OutsideDirection{"dir-outside": {MachineID: "mac", SessionID: "agent-1"}},
 	}
 	seed(t, store, assistant.Settings{
-		Leaders:             []string{g.Other, "dir-outside"},
-		PinnedConversations: []w.ConversationPin{{ConversationID: wireids.ConversationID(g.Other), MachineID: "mac"}},
+		Leaders: []string{g.Other, "dir-outside"},
+		Lists:   pintest.Pinned(w.ConversationPin{ConversationID: wireids.ConversationID(g.Other), MachineID: "mac"}),
 	})
 	g.Put(t, store, settings.DirectionsKey, map[string]any{
 		g.Other:       map[string]any{"machine_id": "mac", "name": "Release Direction"},
@@ -720,8 +718,8 @@ func TestUnifiedResidentGroupingAtomicTransitionsAndProtection(t *testing.T) {
 		outside: map[string]db.OutsideDirection{"dir-outside": {MachineID: "mac", SessionID: "agent-1"}},
 	}
 	seed(t, store, assistant.Settings{
-		Leaders:            []string{"dir-outside"},
-		ConversationGroups: []w.ConversationGroup{{Tag: "work", Color: "blue"}, {Tag: "travel", Color: "green"}},
+		Leaders: []string{"dir-outside"},
+		Groups:  g.Grouped([]w.ConversationGroup{{Tag: "work", Color: "blue"}, {Tag: "travel", Color: "green"}}, nil),
 	})
 	g.Put(t, store, settings.DirectionsKey, map[string]any{
 		"dir-outside": map[string]any{"name": "Outside Direction"},
@@ -818,7 +816,7 @@ func TestUngroupLeavesOpenTasksUnderSideSupervision(t *testing.T) {
 	if _, err := st.Setting(t.Context(), settings.ProfileKey, &cfg); err != nil {
 		t.Fatal(err)
 	}
-	cfg.ConversationGroups = []w.ConversationGroup{{Tag: "focus", Color: "blue"}}
+	cfg.Groups = g.Grouped([]w.ConversationGroup{{Tag: "focus", Color: "blue"}}, nil)
 	if err := st.PutSetting(t.Context(), settings.ProfileKey, cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -858,7 +856,7 @@ func TestUngroupLeavesOpenTasksUnderSideSupervision(t *testing.T) {
 func TestDeleteGroupedConversationFailsClosedOnUnreadableTagBook(t *testing.T) {
 	store := new(g.Store)
 	seed(t, store, assistant.Settings{
-		ConversationGroups: []w.ConversationGroup{{Tag: "work", Color: "blue"}},
+		Groups: g.Grouped([]w.ConversationGroup{{Tag: "work", Color: "blue"}}, nil),
 	})
 	service, _ := manager(store)
 	// Put g.Other into "work" first so the persisted tag book has a grouped entry.
@@ -890,7 +888,7 @@ func TestDeleteGroupedConversationFailsClosedOnUnreadableTagBook(t *testing.T) {
 func TestGroupPromotionPropagatesTransientUnavailableError(t *testing.T) {
 	store := new(g.Store)
 	seed(t, store, assistant.Settings{
-		ConversationGroups: []w.ConversationGroup{{Tag: "work", Color: "blue"}},
+		Groups: g.Grouped([]w.ConversationGroup{{Tag: "work", Color: "blue"}}, nil),
 	})
 	// Fail direction book reads so resolveEditableConversation returns convpins.ErrUnavailable.
 	store.FailKey(settings.DirectionsKey, errors.New("synthetic directions unavailable"))
@@ -916,7 +914,7 @@ func TestFilterDrivenGroupEditsSyncResidentsWhenConversationGroupsNil(t *testing
 	// conversation_groups stays nil so effective sidebar groups fall back to conversation_tag_filters.
 	// Also keep PinnedDirectionsMigrated=false to verify first-time migration does not auto-pin a grouped leader.
 	seed(t, store, assistant.Settings{
-		ConversationTagFilters: []string{"work"},
+		Groups: g.Grouped(nil, []string{"work"}),
 	})
 	service, _ := manager(store)
 	// Tag g.Other with "work" (entering effective group "work" -> promoted to leader).
@@ -930,8 +928,8 @@ func TestFilterDrivenGroupEditsSyncResidentsWhenConversationGroupsNil(t *testing
 	// while conversation_groups remains nil: g.Other must exit leaders and second must be promoted.
 	new(g.Trace).Do(t, service, http.MethodPut, g.Root, `{"conversation_tag_filters":["travel"]}`, 200)
 	saved := profile(t, store)
-	if saved.ConversationGroups != nil {
-		t.Fatalf("filter-only edit unexpectedly froze conversation_groups: %#v", saved.ConversationGroups)
+	if saved.Groups.SavedGroups() != nil {
+		t.Fatalf("filter-only edit unexpectedly froze conversation_groups: %#v", saved.Groups.SavedGroups())
 	}
 	wantStoredDirectionIDs(t, store, second)
 	wantActiveDirection(t, service, second, true)

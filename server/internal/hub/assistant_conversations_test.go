@@ -26,7 +26,7 @@ func conversationsHub(t *testing.T) (*Hub, *assistantNode) {
 	h.store = &settingsStore{vals: map[string][]byte{}}
 	n := newAssistantNode(t, h)
 	n.m.info.Home = "/home/me"
-	if err := h.store.PutSetting(context.Background(), "assistant", assistant.Settings{MachineID: "server", Main: "main-0001", Timezone: "Asia/Shanghai"}); err != nil {
+	if err := h.store.PutSetting(context.Background(), "assistant", assistant.Settings{MachineID: "server", Main: "main-0001", Zone: zoneNamed("Asia/Shanghai")}); err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()

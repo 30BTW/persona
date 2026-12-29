@@ -45,7 +45,7 @@ func TestLegacyConversationGroupList(t *testing.T) {
 			Groups      []w.ConversationGroup `json:"conversation_groups"`
 			Conditional bool                  `json:"conversation_groups_conditional"`
 		}
-		if err := json.Unmarshal(out.Body.Bytes(), &got); err != nil || !got.Conditional || g.JSON(t, got.Groups) != list || g.JSON(t, profile(t, st).ConversationGroups) != list {
+		if err := json.Unmarshal(out.Body.Bytes(), &got); err != nil || !got.Conditional || g.JSON(t, got.Groups) != list || g.JSON(t, profile(t, st).Groups.SavedGroups()) != list {
 			t.Fatalf("list %s: received %+v, error %v", list, got, err)
 		}
 		if !slices.Equal(book(t, st)[g.Other].Tags, initial) {

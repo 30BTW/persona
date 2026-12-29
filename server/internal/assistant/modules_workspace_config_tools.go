@@ -51,7 +51,7 @@ func (p workspaceConfigPort) ProposeProfile(ctx context.Context, call modapi.Too
 			}
 			beforeJSON, _ := json.Marshal(workspaceProfile(p.Manager(), before))
 			afterJSON, _ := json.Marshal(workspaceProfile(p.Manager(), after))
-			if before.WorkspaceRules == after.WorkspaceRules && before.TaskWorkspacePreference == after.TaskWorkspacePreference {
+			if before.Workspaces == after.Workspaces && before.TaskWorkspacePreference == after.TaskWorkspacePreference {
 				return &ownChange{summary: string(afterJSON)}, nil
 			}
 			return &ownChange{
@@ -60,11 +60,11 @@ func (p workspaceConfigPort) ProposeProfile(ctx context.Context, call modapi.Too
 				applyChecksProposal: true,
 				apply: func(ctx context.Context) (string, error) {
 					cfg, err := p.s.updateSettingsChecked(ctx, func(v *Settings) error {
-						v.WorkspaceRules = after.WorkspaceRules
+						v.Workspaces = after.Workspaces
 						v.TaskWorkspacePreference = after.TaskWorkspacePreference
 						return nil
 					}, func(v Settings) error {
-						if v.WorkspaceRules != before.WorkspaceRules || v.TaskWorkspacePreference != before.TaskWorkspacePreference {
+						if v.Workspaces != before.Workspaces || v.TaskWorkspacePreference != before.TaskWorkspacePreference {
 							return approvalops.ErrStale
 						}
 						return nil

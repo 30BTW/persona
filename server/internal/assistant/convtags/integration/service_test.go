@@ -40,7 +40,7 @@ func mac(t *testing.T, st assistant.Store, profile assistant.Settings) *assistan
 }
 func atomicManager(t *testing.T, st assistant.Store) *assistant.Service {
 	t.Helper()
-	s := mac(t, st, assistant.Settings{ConversationGroups: []w.ConversationGroup{{Tag: "planning", Color: "blue"}}, ConversationTagFilters: []string{"planning", "trip"}})
+	s := mac(t, st, assistant.Settings{Groups: g.Grouped([]w.ConversationGroup{{Tag: "planning", Color: "blue"}}, []string{"planning", "trip"})})
 	new(g.Trace).Edit(t, s, http.MethodPut, g.Root+"/conversations/"+g.Main+"/tags", `{"tags":["planning","misc"]}`, 200, true)
 	// Tagging g.Other into a sidebar group also promotes it into resident leaders (writing the profile too).
 	new(g.Trace).Do(t, s, http.MethodPut, g.Root+"/conversations/"+g.Other+"/tags", `{"tags":["planning","keep"]}`, 200)

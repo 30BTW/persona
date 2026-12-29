@@ -16,6 +16,8 @@ import (
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/kbtools/kbtoolstest"
+	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -78,7 +80,7 @@ func TestSettingsAndTheProfile(t *testing.T) {
 	}
 	notes := "我自己写的"
 	setSettings(t, s, func(v *Settings) {
-		v.MachineID, v.Main, v.Notes, v.Timezone = "gone", "main-1", &notes, "Asia/Shanghai"
+		v.MachineID, v.Main, v.Notes, v.Zone = "gone", "main-1", &notes, timezone.Named("Asia/Shanghai")
 		v.Former = []FormerMain{{MachineID: "box", SessionID: "old-1"}}
 	})
 	if v := s.settings(ctx); v.MachineID != "server" || s.notes(ctx) != notes || s.location(ctx).String() != "Asia/Shanghai" {
@@ -203,7 +205,7 @@ func TestPickedTimezoneStays(t *testing.T) {
 		if out["timezone"] != st.zone || out["timezone_picked"] != st.picked {
 			t.Fatalf("%s: timezone %v, timezone_picked %v; want %s, %v", st.body, out["timezone"], out["timezone_picked"], st.zone, st.picked)
 		}
-		if got := s.settings(context.Background()).Timezone; got != st.zone {
+		if got := s.settings(context.Background()).Zone.Name(); got != st.zone {
 			t.Fatalf("%s: the hub reads %s", st.body, got)
 		}
 	}
@@ -396,7 +398,7 @@ func TestSettingsTool(t *testing.T) {
 		return assistantwire.SettingsCatalog{Settings: []Setting{{Key: "notifications.low_distraction"}}}, nil
 	})
 	s := newTestService(t, f)
-	setSettings(t, s, func(v *Settings) { v.SettingsV2.state = labsOff })
+	setSettings(t, s, func(v *Settings) { v.Retired = savedtest.Retired("settings_v2", false) })
 	setModel(t, s, "assistant", ModelBinding{Provider: "launcher.claude", Model: "chosen", Effort: "high"})
 	tool := func(args string) string {
 		r := s.Tool(ctx, ToolCall{Name: "persona_settings", Arguments: json.RawMessage(args), MachineID: "server", SessionID: "c1"})
@@ -701,7 +703,7 @@ func TestLabsSeenSettingsRouteAndBroadcast(t *testing.T) {
 	if got := readLabsSeen(t, e.do("PUT", path, `{"main_tasks_quiet":false}`)); !slices.Equal(got, want) {
 		t.Fatalf("unrelated settings update lost receipts: %v, want %v", got, want)
 	}
-	if v := s.settings(context.Background()); v.RecentTaskChats == nil || !*v.RecentTaskChats {
+	if v := s.settings(context.Background()); v.Lists.SavedRecentTasks() == nil || !*v.Lists.SavedRecentTasks() {
 		t.Fatal("mixed update did not apply the other setting")
 	}
 }

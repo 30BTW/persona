@@ -86,7 +86,7 @@ func newU8World(t *testing.T, c needsyoutest.Case, state *needsyoutest.Replay) *
 	if err := e.s.ensureTodosLoaded(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	setSettings(t, e.s, func(v *Settings) { v.Main = treeMain; on := true; v.CollaborationRoles = &on })
+	setSettings(t, e.s, func(v *Settings) { v.Main = treeMain; on := true; v.Features.Try("collaboration_roles", &on) })
 	e.title("conv_lead_a", "Android parity")
 	e.title("conv_lead_b", "Push relay")
 	e.leaders("conv_lead_a", "conv_lead_b")

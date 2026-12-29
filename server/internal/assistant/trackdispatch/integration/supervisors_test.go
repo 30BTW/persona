@@ -35,7 +35,9 @@ func TestSupervisorRoutes(t *testing.T) {
 	check(err)
 	defer store.Close()
 	book := assistantwire.RulebookConfig{Slug: "lead-common", Title: "Shared rules", Audience: assistantwire.RulebookAudience{Roles: []string{"leader"}, InjectSnapshot: true}}
-	check(store.PutSetting(ctx, "assistant", assistant.Settings{MachineID: "node-a", Main: "main-1", Leaders: []string{"lead-dir-1"}, Rulebooks: []assistantwire.RulebookConfig{book}}))
+	profile := assistant.Settings{MachineID: "node-a", Main: "main-1", Leaders: []string{"lead-dir-1"}}
+	profile.Rulebooks.Save([]assistantwire.RulebookConfig{book})
+	check(store.PutSetting(ctx, "assistant", profile))
 	const rule = "Check the review date before dispatch."
 	_, err = store.AppendAssistantEntry(ctx, proto.AssistantEntry{ID: "rule-alpha", At: time.Now().UTC(), Type: "rule", Text: rule, By: "agent", Trust: "agent", Status: "active", Scope: proto.AssistantEntryScope{Executor: "assistant"}, Rule: &proto.AssistantEntryRule{Rulebook: book.Slug, Key: "review"}})
 	check(err)

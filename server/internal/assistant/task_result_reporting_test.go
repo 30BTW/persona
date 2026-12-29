@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings/mainbackground"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -274,7 +275,7 @@ func TestTaskResultFromPriorRunCannotBeSent(t *testing.T) {
 func TestMainBackgroundHoldsTurnExemptsTaskResultDigest(t *testing.T) {
 	s, f, todo := newSupervisedService(t)
 	ctx := t.Context()
-	setSettings(t, s, func(v *Settings) { v.MainBackgroundHoldsTurn = new(true) })
+	setSettings(t, s, func(v *Settings) { v.MainBackground.Turn(mainbackground.HoldsTurnKey, true) })
 	clock := &fakeClock{now: time.Now()}
 	s.taskActivity.now = clock.Now
 	s.UserSpoke(ctx, SessionRef{MachineID: "box", SessionID: "s1"})

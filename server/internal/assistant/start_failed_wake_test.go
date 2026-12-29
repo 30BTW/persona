@@ -17,7 +17,7 @@ import (
 // assistant's snapshot lists it first as a failed start to handle.
 func TestFailedStartWakesTheMainConversationAtOnce(t *testing.T) {
 	s, f := newQuietService(t)
-	setSettings(t, s, func(v *Settings) { v.MainTasksQuiet = new(false) }) // not quiet: the incident's main-conversation task
+	setSettings(t, s, func(v *Settings) { v.TaskQuiet.Turn(false) }) // not quiet: the incident's main-conversation task
 	s.taskRetry = 20 * time.Millisecond
 	// Every other signal waits an hour after the last message; one just went out.
 	s.superviseTimes = superviseTimings{gather: 20 * time.Millisecond, every: time.Hour, urgent: time.Hour}

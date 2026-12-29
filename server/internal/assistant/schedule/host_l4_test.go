@@ -288,15 +288,11 @@ func (h *hostL4) KeepWorkoutReceipt(ctx context.Context, t Task) error {
 // default); no session has work recorded or a transient turn error. Each is fixed: a test moved here later that saves
 // or sets what the root method reads must give this host the root's logic for it.
 
-// ScheduleConclusionRelay is the root's guided tier with assistant.schedule_conclusion_relay stored on when a test turns
-// it on, else unset.
-func (h *hostL4) ScheduleConclusionRelay(context.Context) (string, *bool) {
+// ScheduleConclusionRelay is on when a test turns it on.
+func (h *hostL4) ScheduleConclusionRelay(context.Context) bool {
 	h.f.mu.Lock()
 	defer h.f.mu.Unlock()
-	if !h.f.conclusionRelay {
-		return "", nil
-	}
-	return "", new(true)
+	return h.f.conclusionRelay
 }
 
 func (h *hostL4) MainBackgroundToNotifications(context.Context) bool {

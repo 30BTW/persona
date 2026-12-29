@@ -31,22 +31,6 @@ const (
 	DeliveryGateLive   = "live"
 )
 
-func DeliveryFloor(configured *string, legacy *bool) string {
-	if configured != nil {
-		switch *configured {
-		case DeliveryGateOff, DeliveryGateMerged, DeliveryGateLive:
-			return *configured
-		}
-	}
-	if legacy == nil {
-		return DeliveryGateMerged
-	}
-	if *legacy {
-		return DeliveryGateLive
-	}
-	return DeliveryGateOff
-}
-
 func EffectiveDeliveryGate(floor string, mode assistantwire.CompletionMode) string {
 	if mode == assistantwire.CompletionModeVerified || floor == DeliveryGateLive {
 		return DeliveryGateLive

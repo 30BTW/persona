@@ -64,8 +64,3 @@ func SetAgentReplyWakeDefault[S any](
 		},
 	}, nil
 }
-
-// FormatAgentReplyWakeDefault projects the stored raw value onto a valid mode.
-func FormatAgentReplyWakeDefault(raw string) string {
-	return agentwait.DefaultPolicy(raw).Mode().String()
-}

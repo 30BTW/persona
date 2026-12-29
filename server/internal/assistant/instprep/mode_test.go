@@ -3,6 +3,8 @@ package instprep
 import (
 	"encoding/json"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/assistant/settings/describe"
 )
 
 func TestExtensionInstructionsModeValidation(t *testing.T) {
@@ -48,5 +50,12 @@ func TestExtensionInstructionsModeValidation(t *testing.T) {
 	}
 	if _, err := ParseExtensionInstructionsModeSetting(json.RawMessage(`123`)); err == nil {
 		t.Fatalf("ParseSetting(123) succeeded, want error")
+	}
+}
+
+func TestExtensionInstructionsModeIsDescribed(t *testing.T) {
+	entry, card, ok := describe.Lookup(ModeKey)
+	if !ok || entry.Meta.Title == "" || entry.Meta.About == "" || card != "title_extension_instructions_mode" {
+		t.Fatalf("catalog entry = %+v, card title %q, %t", entry, card, ok)
 	}
 }

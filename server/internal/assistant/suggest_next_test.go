@@ -30,7 +30,7 @@ func newSuggestTest(t *testing.T, on bool) *suggestTest {
 	ft := newFleetTestOn(t, &memStore{})
 	ft.f.fakeModel(t)
 	if !on {
-		setSettings(t, ft.s, func(v *Settings) { v.NextSuggestions = &on })
+		setSettings(t, ft.s, func(v *Settings) { v.NextStep.Turn(on) })
 	}
 	st := &suggestTest{fleetTest: ft, done: make(chan string, 8)}
 	st.items = []proto.Item{
@@ -413,6 +413,13 @@ func TestReportedNextStepReadsTheFullAnswer(t *testing.T) {
 func TestSuggestNextDefaultOnAndExplicitOff(t *testing.T) {
 	// Fresh untouched settings have NextSuggestions == nil -> effective true.
 	st := newSuggestTest(t, true)
+	pushed := func(want string) { // what a connecting computer is told
+		t.Helper()
+		if call, ok := st.s.agyNodeConfigureCall(t.Context(), "mac"); !ok || !strings.Contains(string(call.Params), `"next_suggestions":`+want) {
+			t.Fatalf("node.configure %t %s, want next_suggestions %s", ok, call.Params, want)
+		}
+	}
+	pushed("true")
 	if !st.s.view(t.Context(), false, "").NextSuggestions {
 		t.Fatal("fresh profile NextSuggestions = false, want true")
 	}
@@ -424,8 +431,8 @@ func TestSuggestNextDefaultOnAndExplicitOff(t *testing.T) {
 	}
 
 	// Explicit false disables model-generated suggestions.
-	off := false
-	setSettings(t, st.s, func(v *Settings) { v.NextSuggestions = &off })
+	setSettings(t, st.s, func(v *Settings) { v.NextStep.Turn(false) })
+	pushed("false")
 	if st.s.view(t.Context(), false, "").NextSuggestions {
 		t.Fatal("explicit false NextSuggestions = true, want false")
 	}

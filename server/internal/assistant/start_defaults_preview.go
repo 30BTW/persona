@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/agentprompt"
 	"github.com/nwverse/persona/server/internal/apierr"
+	dc "github.com/nwverse/persona/server/internal/assistant/dispatch/dispatchcontrol"
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/startdefaults"
@@ -22,7 +23,7 @@ import (
 
 // startDefaultsPreviewRoutes serves POST /api/v1/assistant/start-defaults/preview: what a policy would do for a
 // task, read-only. Matching, goal, candidate selection and the effective agent are the same a real start resolves
-// (matchStartDefaults, startGoalSource, chooseStartPreset, the caller's or candidate's launcher), so a preview never
+// (fitStartDefaults, startGoalSource, chooseStartPreset, the caller's or candidate's launcher), so a preview never
 // advertises a value the start would not set. Nothing is written: no settings change, no task or plan, no Agent
 // start, no admission claim, no note. A draft policy in the body is only decoded and validated, never stored, so it
 // needs no expires_at; an empty draft previews the no-policy start (it does not clear the stored policy). Registered
@@ -52,11 +53,16 @@ func (s *Service) startDefaultsPreviewRoutes() {
 				Ultracode *bool   `json:"ultracode,omitempty"`
 				AgyMode   *string `json:"agy_mode,omitempty"`
 			} `json:"caller"`
-			StartDefaults *StartDefaultsPolicy `json:"start_defaults,omitempty"`
+			StartDefaults json.RawMessage `json:"start_defaults,omitempty"`
 		}
-		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, startDefaultsBodyLimit))
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, startdefaults.BodyLimit))
 		dec.DisallowUnknownFields()
 		if err := dec.Decode(&in); err != nil {
+			apierr.Write(w, http.StatusBadRequest, err)
+			return
+		}
+		policy, drafted, err := startdefaults.ReadPolicy(in.StartDefaults)
+		if err != nil {
 			apierr.Write(w, http.StatusBadRequest, err)
 			return
 		}
@@ -70,15 +76,15 @@ func (s *Service) startDefaultsPreviewRoutes() {
 			apierr.Write(w, http.StatusNotFound, models.ErrUnknownMachine)
 			return
 		}
-		if in.Task.Role != "" && !slices.Contains(startDefaultsRoles, in.Task.Role) {
+		if in.Task.Role != "" && !slices.Contains(startdefaults.Roles(), in.Task.Role) {
 			apierr.Write(w, http.StatusBadRequest, i18n.ErrEnglish("assistant-start_defaults_preview.field_one_of", i18n.Args{
-				"field": i18n.Verbatim("task.role"), "values": i18n.Verbatim(strings.Join(startDefaultsRoles, ", ")),
+				"field": i18n.Verbatim("task.role"), "values": i18n.Verbatim(strings.Join(startdefaults.Roles(), ", ")),
 			}))
 			return
 		}
-		if in.Task.Supervisor != "" && !slices.Contains(dispatchClasses, in.Task.Supervisor) {
+		if in.Task.Supervisor != "" && !slices.Contains(dc.Classes(), in.Task.Supervisor) {
 			apierr.Write(w, http.StatusBadRequest, i18n.ErrEnglish("assistant-start_defaults_preview.field_one_of", i18n.Args{
-				"field": i18n.Verbatim("task.supervisor"), "values": i18n.Verbatim(strings.Join(dispatchClasses, ", ")),
+				"field": i18n.Verbatim("task.supervisor"), "values": i18n.Verbatim(strings.Join(dc.Classes(), ", ")),
 			}))
 			return
 		}
@@ -121,11 +127,11 @@ func (s *Service) startDefaultsPreviewRoutes() {
 			return
 		}
 		if in.Task.Direction != "" && !startdefaults.ValidMatcherID(in.Task.Direction) {
-			apierr.Write(w, http.StatusBadRequest, fmt.Errorf("task.direction must be 1 to %d valid identifier characters", startDefaultsMaxMatcherIDBytes))
+			apierr.Write(w, http.StatusBadRequest, fmt.Errorf("task.direction must be 1 to %d valid identifier characters", startdefaults.MaxMatcherIDBytes))
 			return
 		}
 		if in.Task.Project != "" && !startdefaults.ValidMatcherID(in.Task.Project) {
-			apierr.Write(w, http.StatusBadRequest, fmt.Errorf("task.project must be 1 to %d valid identifier characters", startDefaultsMaxMatcherIDBytes))
+			apierr.Write(w, http.StatusBadRequest, fmt.Errorf("task.project must be 1 to %d valid identifier characters", startdefaults.MaxMatcherIDBytes))
 			return
 		}
 		var callerAgyMode *string
@@ -139,19 +145,18 @@ func (s *Service) startDefaultsPreviewRoutes() {
 			}
 			callerAgyMode = &v
 		}
-		policy := in.StartDefaults
-		if policy != nil {
+		if drafted {
 			// A draft is never stored: validate it as the owner's write would, but with no expiry requirement. An empty
 			// rules list is the clear operation the PUT accepts, and previewing it must work too: it means the
 			// no-policy start, not a validation error, and it leaves the stored policy untouched.
-			if len(policy.Rules) > 0 {
-				if err := policy.validate(true, time.Now().UTC()); err != nil {
+			if !policy.Empty() {
+				if err := policy.Check(dc.Classes(), true, time.Now().UTC()); err != nil {
 					apierr.Write(w, http.StatusBadRequest, err)
 					return
 				}
 			}
 		} else {
-			policy = s.activeStartDefaults(ctx)
+			policy = s.settings(ctx).StartDefaults.InForce(time.Now().UTC())
 		}
 		facts := StartFacts{
 			// roleOf: an ordinary task is a worker; only a task leader is a leader. An omitted role is a worker, exactly
@@ -178,21 +183,17 @@ func (s *Service) startDefaultsPreviewRoutes() {
 	})
 }
 
-// previewStartDefaults answers the preview body. A nil or empty policy, or no fitting rule, reports matched=false,
+// previewStartDefaults answers the preview body. An empty policy, or no fitting rule, reports matched=false,
 // which is exactly the no-policy start (the Codex default goal still applies). The illustrative start goes through the
 // same read-only resolve -> machine fit -> speed validation as a plan edit, so goal, effort and ultracode follow the
 // fitted agent. It performs only reads; the nonzero status accompanies an error and is otherwise zero.
-func (s *Service) previewStartDefaults(ctx context.Context, policy *StartDefaultsPolicy, facts StartFacts, launcher, model, tier, effort string, ultracode *bool, agyMode *string) (map[string]any, int, error) {
-	out := map[string]any{"matched": false}
-	var d StartDefaults
-	matched := false
-	if policy != nil {
-		if policy.By != "" {
-			out["by"] = policy.By
-		}
-		d, matched = matchStartDefaults(policy, facts)
+func (s *Service) previewStartDefaults(ctx context.Context, policy startdefaults.Policy, facts StartFacts, launcher, model, tier, effort string, ultracode *bool, agyMode *string) (map[string]any, int, error) {
+	start, matched := fitStartDefaults(policy, facts)
+	d := startDefaultsOf(start)
+	out := map[string]any{"matched": matched}
+	if by := policy.Author(); by != "" {
+		out["by"] = by
 	}
-	out["matched"] = matched
 
 	// Resolve candidates first: the sampled pick's launcher decides the agent a start would actually run, so the
 	// extras below are computed for that agent, not for an assumed one.
@@ -262,15 +263,7 @@ func (s *Service) previewStartDefaults(ctx context.Context, policy *StartDefault
 	if !matched {
 		return out, http.StatusOK, nil
 	}
-	ruleIndex := -1
-	for i, r := range policy.Rules {
-		if startDefaultsMatch(r.When, facts) {
-			ruleIndex = i
-			break
-		}
-	}
-	out["rule_index"] = ruleIndex
-	out["applies_when"] = policy.Rules[ruleIndex].When
+	out["rule_index"], out["applies_when"] = start.Rule(), start.AppliesWhen()
 	if d.PlanFirst {
 		out["plan_first"] = true
 	}

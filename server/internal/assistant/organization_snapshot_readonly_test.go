@@ -5,6 +5,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/db"
 	"maps"
 	"net/http"
@@ -31,7 +32,7 @@ func TestOrganizationSnapshotPostgresColdAndWarmReadsDoNotWrite(t *testing.T) {
 	database := todoTestDB(t)
 	seed := newTodoEventEnv(t, database)
 	seed.s.tpush.SetAfter(seed.clock.After)
-	setSettings(t, seed.s, func(v *Settings) { v.Main, v.Timezone = "conv_main", "UTC" })
+	setSettings(t, seed.s, func(v *Settings) { v.Main, v.Zone = "conv_main", timezone.Named("UTC") })
 	todo, err := seed.s.createTodo(context.Background(), "Postgres worker", "", "conv_main", "")
 	if err != nil {
 		t.Fatal(err)

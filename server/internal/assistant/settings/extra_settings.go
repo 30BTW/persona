@@ -12,6 +12,8 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/idleclose"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
+	"github.com/nwverse/persona/server/internal/assistant/settings/featurechoice"
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistant/todo/radar"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -50,9 +52,10 @@ const (
 // package stays flat.
 func BindAllLabsAndExtra[P, C, T any](
 	c LabCatalog[P, C],
-	uiLabs func(*P) *assistantwire.UILabs,
+	features func(*P) *featurechoice.Settings,
+	zone func(*P) *timezone.Settings,
+	density OwnedField[P, string],
 	bools func(string, *P) **bool,
-	strs func(string, *P) *string,
 	ownerAliases func(*P) *[]string,
 	ints func(string, *P) **int,
 	ownedInts map[string]OwnedField[P, int],
@@ -63,26 +66,25 @@ func BindAllLabsAndExtra[P, C, T any](
 	bind func(assistantwire.Setting, func(i18n.Lang) string, func(P) string, func(context.Context) (string, error), func(context.Context, json.RawMessage) (C, error)) T,
 ) []T {
 	b := func(name string) func(*P) **bool { return func(p *P) **bool { return bools(name, p) } }
-	s := func(name string) func(*P) *string { return func(p *P) *string { return strs(name, p) } }
 	i := func(name string) func(*P) **int { return func(p *P) **int { return ints(name, p) } }
-	entries := append(c.UI(uiLabs),
-		c.Bool("timeline_highlights", b("timeline_highlights"), false),
-		c.Bool("agents_highlights", b("agents_highlights"), false),
-		c.Density(s("visual_answers_density")),
-		c.Bool("intelligent_ui_v1", b("intelligent_ui_v1"), false),
-		c.Bool("visual_answers_lane2b", b("visual_answers_lane2b"), false),
-		c.Bool("workspace_checkpoint_rewind", b("workspace_checkpoint_rewind"), false),
-		c.Bool("collaboration_roles", b("collaboration_roles"), false),
-		c.Bool("worktree_build_cache", b("worktree_build_cache"), false),
-		c.Bool("readable_work_rows", b("readable_work_rows"), false),
-		c.Bool("covered_by_task", b("covered_by_task"), false),
-		c.Bool("health_strength_atlas", b("health_strength_atlas"), false),
+	entries := append(c.UI(features),
+		c.trial("timeline_highlights", features),
+		c.trial("agents_highlights", features),
+		c.Density(density),
+		c.trial("intelligent_ui_v1", features),
+		c.trial("visual_answers_lane2b", features),
+		c.trial("workspace_checkpoint_rewind", features),
+		c.trial("collaboration_roles", features),
+		c.trial("worktree_build_cache", features),
+		c.trial("readable_work_rows", features),
+		c.trial("covered_by_task", features),
+		c.trial("health_strength_atlas", features),
 		c.Approval(b("auto_approve_reversible_settings")),
-		c.featureChannelEntry(s("feature_channel")),
-		c.timezoneEntry(s("timezone"), b("timezone_picked")),
+		c.featureChannelEntry(features),
+		c.timezoneEntry(zone),
 		c.ownerAliasesEntry(ownerAliases),
-		c.profileBoolEntry(NextSuggestionsKey, "next_suggestions", b("next_suggestions"), true),
-		c.profileBoolEntry(WorkGuideKey, "work_guide", b("work_guide"), true),
+		c.ownedBoolEntry(NextSuggestionsKey, "next_suggestions", ownedBools["next_suggestions"], true),
+		c.ownedBoolEntry(WorkGuideKey, "work_guide", ownedBools["work_guide"], true),
 		c.profileBoolEntry(RestartAutoResumeKey, "restart_auto_resume", b("restart_auto_resume"), false),
 		c.ownedIntEntry(IdleCloseHoursKey, "idle_close_hours", ownedInts["idle_close_hours"], idleclose.DefaultIdleCloseHours, 0, idleclose.MaxIdleCloseHours),
 		c.ownedIntEntry(ArchiveClosedDaysKey, "archive_closed_days", ownedInts["archive_closed_days"], 3, 0, 3650),
@@ -91,10 +93,10 @@ func BindAllLabsAndExtra[P, C, T any](
 		c.profileIntEntry(StaleTodoUnstartedAfterMinutesKey, "stale_todo_unstarted_after_minutes", i("stale_todo_unstarted_after_minutes"), 360, radar.MinThresholdMinutes, radar.MaxThresholdMinutes),
 		c.profileBoolEntry(ApprovalInlinePreviewKey, "approval_inline_preview", b("approval_inline_preview"), true),
 		c.approvalPreviewMaxCharsEntry(i("approval_inline_preview_max_chars")),
-		c.profileBoolEntry(AgentAutoNamingKey, "agent_auto_naming", b("agent_auto_naming"), true),
+		c.ownedBoolEntry(AgentAutoNamingKey, "agent_auto_naming", ownedBools["agent_auto_naming"], true),
 		c.profileBoolEntry(InboxTriageEnabledKey, "inbox_triage_enabled", b("inbox_triage_enabled"), true),
 		c.profileBoolEntry(InboxTranslateEnabledKey, "inbox_translate_enabled", b("inbox_translate_enabled"), true),
-		c.profileBoolEntry(SchedulesPausedKey, "schedules_paused", b("schedules_paused"), false),
+		c.ownedBoolEntry(SchedulesPausedKey, "schedules_paused", ownedBools["schedules_paused"], false),
 		c.profileBoolEntry(RuleSuggestionsEnabledKey, "rule_suggestions_enabled", b("rule_suggestions_enabled"), true),
 		c.profileBoolEntry(SupervisionDigestEnabledKey, "supervision_digest_enabled", b("supervision_digest_enabled"), false),
 		c.profileBoolEntry(SupervisionDirectionDenoiseKey, "supervision_direction_denoise", b("supervision_direction_denoise"), false),
@@ -112,7 +114,7 @@ func BindAllLabsAndExtra[P, C, T any](
 	return out
 }
 
-func (c LabCatalog[P, C]) featureChannelEntry(field func(*P) *string) Lab[P, C] {
+func (c LabCatalog[P, C]) featureChannelEntry(features func(*P) *featurechoice.Settings) Lab[P, C] {
 	title := func(l i18n.Lang) string { return i18n.T(l, "assistant-settings_tool.title_feature_channel") }
 	effective := func(raw string) string {
 		switch strings.ToLower(strings.TrimSpace(raw)) {
@@ -130,7 +132,7 @@ func (c LabCatalog[P, C]) featureChannelEntry(field func(*P) *string) Lab[P, C] 
 			if !ok {
 				return "", c.unread
 			}
-			return effective(*field(&v)), nil
+			return effective(features(&v).Channel()), nil
 		},
 		set: func(ctx context.Context, raw json.RawMessage) (C, error) {
 			var next string
@@ -148,30 +150,19 @@ func (c LabCatalog[P, C]) featureChannelEntry(field func(*P) *string) Lab[P, C] 
 				var zero C
 				return zero, c.unread
 			}
-			before := effective(*field(&v))
+			before := effective(features(&v).Channel())
 			storedNext := next
 			if storedNext == "stable" {
 				storedNext = ""
 			}
-			return c.prepare(newLabChange(FeatureChannelKey, fieldValue(field), v, storedNext,
-				func(p *P) { *field(p) = storedNext }, before, next, false, title))
+			return c.prepare(newLabChange(FeatureChannelKey, func(p P) json.RawMessage { return SettingJSON(features(&p).Channel()) }, v, storedNext,
+				func(p *P) { features(p).SaveChannel(storedNext) }, before, next, false, title))
 		},
 	}
 }
 
-func (c LabCatalog[P, C]) timezoneEntry(tzField func(*P) *string, pickedField func(*P) **bool) Lab[P, C] {
+func (c LabCatalog[P, C]) timezoneEntry(field func(*P) *timezone.Settings) Lab[P, C] {
 	title := func(l i18n.Lang) string { return i18n.T(l, "assistant-settings_tool.title_timezone") }
-	type tzState struct {
-		Timezone string `json:"timezone"`
-		Picked   bool   `json:"picked"`
-	}
-	snapshot := func(p P) json.RawMessage {
-		picked := *pickedField(&p)
-		return SettingJSON(tzState{
-			Timezone: strings.TrimSpace(*tzField(&p)),
-			Picked:   picked != nil && *picked,
-		})
-	}
 	return Lab[P, C]{
 		spec:  ManagerEntry(TimezoneKey, []string{"get", "set"}),
 		title: title,
@@ -180,7 +171,7 @@ func (c LabCatalog[P, C]) timezoneEntry(tzField func(*P) *string, pickedField fu
 			if !ok {
 				return "", c.unread
 			}
-			return *tzField(&v), nil
+			return field(&v).Name(), nil
 		},
 		set: func(ctx context.Context, raw json.RawMessage) (C, error) {
 			var next string
@@ -200,22 +191,16 @@ func (c LabCatalog[P, C]) timezoneEntry(tzField func(*P) *string, pickedField fu
 				var zero C
 				return zero, c.unread
 			}
-			before := strings.TrimSpace(*tzField(&v))
-			current := fieldValue(tzField)
+			before := strings.TrimSpace(field(&v).Name())
+			current := func(p P) json.RawMessage { return SettingJSON(field(&p).Name()) }
 			var after any = next
 			if bytes.Equal(current(v), SettingJSON(next)) {
-				current = snapshot
-				after = tzState{Timezone: next, Picked: next != ""}
+				current = func(p P) json.RawMessage { return field(&p).Choice() }
+				var picked timezone.Settings
+				picked.Pick(next)
+				after = picked.Choice()
 			}
-			return c.prepare(newLabChange(TimezoneKey, current, v, after, func(p *P) {
-				*tzField(p) = next
-				if next == "" {
-					*pickedField(p) = nil
-				} else {
-					picked := true
-					*pickedField(p) = &picked
-				}
-			}, before, next, false, title))
+			return c.prepare(newLabChange(TimezoneKey, current, v, after, func(p *P) { field(p).Pick(next) }, before, next, false, title))
 		},
 	}
 }
@@ -274,6 +259,13 @@ func NewOwnedField[P, V any](image func(P) json.RawMessage, write func(*P, V)) O
 
 func pointerField[P, V any](field func(*P) **V) OwnedField[P, V] {
 	return NewOwnedField(fieldValue(field), func(p *P, v V) { *field(p) = &v })
+}
+
+// value is the stored value as it is, the zero T when there is none.
+func (f OwnedField[P, T]) value(p P) T {
+	var v T
+	_ = json.Unmarshal(f.image(p), &v)
+	return v
 }
 
 // saved is the stored value as it is, even one out of range, or fallback when there is none.

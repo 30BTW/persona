@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
+	"github.com/nwverse/persona/server/internal/assistant/settings/promptprofile"
 	"github.com/nwverse/persona/server/internal/assistant/supervisionrole"
+	"github.com/nwverse/persona/server/internal/assistant/topics"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -24,7 +26,7 @@ func TestPromptRuntimeSlim(t *testing.T) {
 	ctx := t.Context()
 
 	defaultSlim := s.claudeMD(ctx, "server", false)
-	setSettings(t, s, func(v *Settings) { v.PromptRuntimeSlim = new(false) })
+	setSettings(t, s, func(v *Settings) { v.Prompt.Turn(promptprofile.RuntimeSlimKey, false) })
 	golden(t, "assistant_claude_md.bare", strings.ReplaceAll(s.claudeMD(ctx, "server", false), s.knowledge.Dir(), "<hub>/data"))
 	s.noBackground = false
 	golden(t, "assistant_claude_md.background", strings.ReplaceAll(s.claudeMD(ctx, "server", false), s.knowledge.Dir(), "<hub>/data"))
@@ -52,7 +54,7 @@ func TestPromptRuntimeSlim(t *testing.T) {
 		}
 	}
 
-	setSettings(t, s, func(v *Settings) { v.PromptRuntimeSlim = new(true) })
+	setSettings(t, s, func(v *Settings) { v.Prompt.Turn(promptprofile.RuntimeSlimKey, true) })
 	if s.claudeMD(ctx, "server", false) != defaultSlim {
 		t.Fatal("explicit PromptRuntimeSlim=true differs from the unset default")
 	}
@@ -123,7 +125,7 @@ func TestPromptRuntimeSlimSupervisionBoundary(t *testing.T) {
 	s := newTestService(t, newFakeHub().withMachine())
 	ctx := t.Context()
 	slim := s.claudeMD(ctx, "server", false)
-	setSettings(t, s, func(v *Settings) { v.PromptRuntimeSlim = new(false) })
+	setSettings(t, s, func(v *Settings) { v.Prompt.Turn(promptprofile.RuntimeSlimKey, false) })
 	legacy := s.claudeMD(ctx, "server", false)
 	const duplicated = "信号、卡片、启动补救、验收、取消跟随督办者"
 	if !strings.Contains(legacy, duplicated) || strings.Contains(slim, duplicated) {
@@ -140,16 +142,23 @@ func TestPromptRuntimeSlimSettings(t *testing.T) {
 		defaultOn bool
 		saved     func(Settings) *bool
 	}{
-		{"prompt_runtime_slim", true, func(v Settings) *bool { return v.PromptRuntimeSlim }},
-		{"conversation_topics_context", false, func(v Settings) *bool { return v.ConversationTopicsContext }},
-		{"conversation_topics_auto", false, func(v Settings) *bool { return v.ConversationTopicsAuto }},
+		{"prompt_runtime_slim", true, func(v Settings) *bool { return v.Prompt.Sent(promptprofile.RuntimeSlimKey) }},
+		{"conversation_topics_context", false, func(v Settings) *bool { return savedBool(v.Topics.Image(topics.ContextKey)) }},
+		{"conversation_topics_auto", false, func(v Settings) *bool { return savedBool(v.Topics.Image(topics.AutoKey)) }},
 		{"approval_plain_explain", false, func(v Settings) *bool { return v.ApprovalPlainExplain }},
 		{"agent_notes_dispatch", false, func(v Settings) *bool { return v.AgentNotesDispatch }},
-		{"agent_background_search", false, func(v Settings) *bool { return v.AgentBackgroundSearch }},
+		{"agent_background_search", false, func(v Settings) *bool { return savedBool(v.Knowledge.Image()) }},
 		{"agent_memory_search", false, func(v Settings) *bool { return v.AgentMemorySearch }},
 	} {
 		t.Run(tc.field, func(t *testing.T) { testBoolToolSetting(t, tc.field, tc.defaultOn, tc.saved) })
 	}
+}
+
+// savedBool is a switch's saved value, nil when it was never set.
+func savedBool(image json.RawMessage) *bool {
+	var on *bool
+	_ = json.Unmarshal(image, &on)
+	return on
 }
 
 func testBoolToolSetting(t *testing.T, field string, defaultOn bool, saved func(Settings) *bool) {

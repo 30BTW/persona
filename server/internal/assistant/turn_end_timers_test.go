@@ -11,6 +11,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -72,7 +73,7 @@ func TestTaskReceiptAndRetryAfterTheWindow(t *testing.T) {
 		f := newFakeHub()
 		f.sessions["box"] = nil
 		f.ownModels = true
-		f.settings = &Settings{Timezone: "Asia/Shanghai"}
+		f.settings = &Settings{Zone: timezone.Named("Asia/Shanghai")}
 		s := newStorelessService(t, f)
 		startedTask(t, s, f)
 		const delay = time.Minute

@@ -481,7 +481,7 @@ func TestAssistantLarkInjectsPolicyAndForwardsToOtherMachine(t *testing.T) {
 			t.Fatalf("other machine leaked %q: %s", secret, wire)
 		}
 	}
-	setSettings(t, s, func(v *Settings) { m := proto.OutboundVoiceGateModeStrict; v.OutboundVoiceGate = &m })
+	setSettings(t, s, func(v *Settings) { v.OutboundVoice.SetMode(proto.OutboundVoiceGateModeStrict) })
 	if pStrict, err := s.assistantLark(ctx, "server"); err != nil || pStrict.OutboundVoiceGate != proto.OutboundVoiceGateModeStrict {
 		t.Fatalf("primary strict voice gate = %q, err=%v", pStrict.OutboundVoiceGate, err)
 	}

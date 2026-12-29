@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
@@ -57,9 +58,9 @@ func (p workspaceConfigPort) Profile(ctx context.Context) (modapi.WorkspaceProfi
 }
 
 func workspaceProfile(manager modapi.WorkspaceManagerID, cfg Settings) modapi.WorkspaceProfile {
-	effective, _ := workspacenaming.Effective(cfg.WorkspaceRules, workspacenaming.Rules{})
+	effective, _ := workspacenaming.Effective(cfg.Workspaces.Rules(), workspacenaming.Rules{})
 	return modapi.WorkspaceProfile{
-		Manager: manager, Rules: modapi.WorkspaceRules(cfg.WorkspaceRules), EffectiveRules: modapi.WorkspaceRules(effective),
+		Manager: manager, Rules: modapi.WorkspaceRules(cfg.Workspaces.Rules()), EffectiveRules: modapi.WorkspaceRules(effective),
 		SystemDefaults: modapi.WorkspaceRules(workspacenaming.Defaults()), NamingVersion: workspacenaming.Version,
 		Preference: modapi.WorkspacePreference(workspacePreferenceOf(cfg)),
 	}
@@ -81,11 +82,9 @@ func editWorkspaceProfile(cfg *Settings, edit modapi.WorkspaceProfileEdit) error
 	if edit.Preference != nil && !validWorkspacePreference(string(*edit.Preference)) {
 		return modapi.ErrWorkspaceConfigInvalid
 	}
-	rules, err := workspacenaming.Patch(cfg.WorkspaceRules, edit.Rules)
-	if err != nil {
+	if err := cfg.Workspaces.Patch(json.RawMessage(edit.Rules)); err != nil {
 		return err
 	}
-	cfg.WorkspaceRules = rules
 	if edit.Preference != nil {
 		cfg.TaskWorkspacePreference = string(*edit.Preference)
 	}

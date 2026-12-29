@@ -17,6 +17,9 @@ type stored = struct {
 	// MainAutoCompactTurnEnd is opt-in: alongside idle_auto_compact, an over-threshold main conversation compacts shortly
 	// after its turn ends and ahead of preemptible unattended supervision wakes.
 	MainAutoCompactTurnEnd *bool `json:"main_auto_compact_turn_end,omitempty"`
+	// MainCompactWindow is the window, in tokens, the main and leader conversations are held to when their launcher
+	// declares a larger one (#7314, #15318); nil is DefaultWindow, 0 follows the launcher.
+	MainCompactWindow *int `json:"main_compact_window,omitempty"`
 }
 
 var _ settingshape.Segment = (*Settings)(nil)
@@ -49,6 +52,17 @@ func (s *Settings) SetTokens(n int) {
 // CompactAtTurnEnd saves the turn-end switch.
 func (s *Settings) CompactAtTurnEnd(on bool) { s.v.MainAutoCompactTurnEnd = &on }
 
+// Window is the window in effect, 0 for the launcher's own.
+func (s Settings) Window() int { return GlobalWindow(s.v.MainCompactWindow) }
+
+// WindowInvalid reports whether this patch holds a window that may not be saved.
+func (s Settings) WindowInvalid() bool {
+	return s.v.MainCompactWindow != nil && !ValidWindow(*s.v.MainCompactWindow)
+}
+
+// SetWindow saves a window ValidWindow accepts.
+func (s *Settings) SetWindow(tokens int) { s.v.MainCompactWindow = &tokens }
+
 // Apply takes every member patch sets.
 func (s *Settings) Apply(patch Settings) {
 	if n := patch.v.MainAutoCompactTokens; n != nil {
@@ -57,10 +71,12 @@ func (s *Settings) Apply(patch Settings) {
 	if on := patch.v.MainAutoCompactTurnEnd; on != nil {
 		s.v.MainAutoCompactTurnEnd = on
 	}
+	settingshape.Take(&s.v.MainCompactWindow, patch.v.MainCompactWindow)
 }
 
-// TokensImage and TurnEndImage are the saved values as an undo compares them: null tells "never set" from a default.
+// TokensImage, TurnEndImage and WindowImage are the saved values as an undo compares them: null tells "never set" from a default.
 func (s Settings) TokensImage() json.RawMessage { return settingshape.Image(s.v.MainAutoCompactTokens) }
 func (s Settings) TurnEndImage() json.RawMessage {
 	return settingshape.Image(s.v.MainAutoCompactTurnEnd)
 }
+func (s Settings) WindowImage() json.RawMessage { return settingshape.Image(s.v.MainCompactWindow) }

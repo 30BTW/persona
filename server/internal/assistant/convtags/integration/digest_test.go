@@ -94,7 +94,7 @@ func TestProfileGroupWritersHeldDigestRead(t *testing.T) {
 			digestHTTP(t, ctx, s, http.MethodGet, run.Minutes, status)
 			st.FailKey(g.DigestRow, nil)
 			digestHTTP(t, t.Context(), s, http.MethodGet, run.Minutes, http.StatusOK)
-			if got := g.JSON(t, profile(t, st).ConversationGroups); got != run.Groups {
+			if got := g.JSON(t, profile(t, st).Groups.SavedGroups()); got != run.Groups {
 				t.Fatalf("committed groups %s, want %s", got, run.Groups)
 			}
 		})

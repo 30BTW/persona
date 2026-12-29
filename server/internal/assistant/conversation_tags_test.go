@@ -130,7 +130,7 @@ func TestConversationGroupsAtomicInFlightDigestRead(t *testing.T) {
 					t.Fatalf("stale reader returned %v, %v", got, err)
 				}
 				last, ok := s.settingsLastGood(ctx)
-				if !ok || g.JSON(t, last.ConversationGroups) != run.Groups || last.todosV2DigestWindowMinutes() != 60 {
+				if !ok || g.JSON(t, last.Groups.SavedGroups()) != run.Groups || last.todosV2DigestWindowMinutes() != 60 {
 					t.Fatal("outage lost the last committed groups or last-good digest")
 				}
 				st.FailKey(g.DigestRow, nil)

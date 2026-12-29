@@ -39,7 +39,7 @@ func (s *Service) taskManagerID() assistantwire.TaskManagerID {
 }
 
 func (s *Service) readTaskListProjection(ctx context.Context, cfg Settings) ([]listedTodo, todoProjection, error) {
-	rows, err := s.collectTodoReadRows(ctx, false, false, nil, zoneOf(cfg.Timezone))
+	rows, err := s.collectTodoReadRows(ctx, false, false, nil, cfg.Zone.Location())
 	if err != nil {
 		return nil, todoProjection{}, err
 	}

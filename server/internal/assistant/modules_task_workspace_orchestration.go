@@ -54,7 +54,7 @@ func (p workspaceOrchestrationPort) Hierarchy(ctx context.Context, task modapi.W
 		return out, nil
 	}
 	cfg, _ := s.settingsLastGood(ctx)
-	rows, err := s.collectTodoReadRows(ctx, false, false, ids, zoneOf(cfg.Timezone))
+	rows, err := s.collectTodoReadRows(ctx, false, false, ids, cfg.Zone.Location())
 	if err != nil {
 		return modapi.WorkspaceHierarchy{}, p.readError(err)
 	}

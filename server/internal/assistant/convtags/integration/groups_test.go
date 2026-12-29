@@ -16,7 +16,7 @@ import (
 
 func TestConversationGroupsThroughTheBook(t *testing.T) {
 	st := new(g.Store)
-	s := mac(t, st, assistant.Settings{ConversationTagFilters: []string{"planning"}})
+	s := mac(t, st, assistant.Settings{Groups: g.Grouped(nil, []string{"planning"})})
 	edit := func(method, path, body string) { t.Helper(); new(g.Trace).Edit(t, s, method, path, body, 200, true) }
 	edit(http.MethodPut, g.Root+"/conversations/"+g.Main+"/tags", `{"tags":["planning","misc"]}`)
 	edit(http.MethodPut, g.Move, g.Trip)
@@ -33,8 +33,8 @@ func TestConversationGroupsThroughTheBook(t *testing.T) {
 	v := view(t, s, "")
 	a, b := v.row(t, g.Main).Tags, v.row(t, g.Other).Tags
 	p := profile(t, st)
-	if a == nil || !slices.Equal(*a, []string{"plans", "misc"}) || b == nil || !slices.Equal(*b, []string{"trip"}) || p.ConversationGroups[0].Tag != "plans" || p.ConversationTagFilters[0] != "plans" {
-		t.Fatalf("rename: %v, %v; profile=%+v", a, b, p.ConversationGroups)
+	if a == nil || !slices.Equal(*a, []string{"plans", "misc"}) || b == nil || !slices.Equal(*b, []string{"trip"}) || p.Groups.SavedGroups()[0].Tag != "plans" || p.Groups.Filters()[0] != "plans" {
+		t.Fatalf("rename: %v, %v; profile=%+v", a, b, p.Groups.SavedGroups())
 	}
 }
 func TestConversationGroupsAtomicRoutesCommitSettingsAndTags(t *testing.T) {
@@ -51,8 +51,8 @@ func TestConversationGroupsAtomicRoutesCommitSettingsAndTags(t *testing.T) {
 	new(g.Trace).Do(t, s, "POST", g.Root+"/conversations/"+g.Other+"/archive", "", 200)
 	new(g.Trace).Edit(t, s, "POST", g.Rename, `{"from":"trip","to":"travel","expected_conversation_groups":`+groups+`}`, 200, true)
 	p, b := profile(t, st), book(t, st)
-	if !slices.Equal(p.ConversationGroups, []w.ConversationGroup{{Tag: "planning", Color: "blue"}, {Tag: "travel", Color: "pink"}}) || !slices.Equal(p.ConversationTagFilters, []string{"planning", "travel"}) {
-		t.Fatalf("rename: %v %v", p.ConversationGroups, p.ConversationTagFilters)
+	if !slices.Equal(p.Groups.SavedGroups(), []w.ConversationGroup{{Tag: "planning", Color: "blue"}, {Tag: "travel", Color: "pink"}}) || !slices.Equal(p.Groups.Filters(), []string{"planning", "travel"}) {
+		t.Fatalf("rename: %v %v", p.Groups.SavedGroups(), p.Groups.Filters())
 	}
 	for id, ordinary := range map[string]string{g.Main: "misc", g.Other: "keep"} {
 		r := b[id]
@@ -87,7 +87,7 @@ func TestConversationGroupsAtomicNoOpAndRefusals(t *testing.T) {
 	}
 	new(g.Trace).Edit(t, s, "PUT", g.Groups, g.Clear, 200, true)
 	new(g.Trace).Edit(t, s, "PUT", g.Groups, `{"expected_conversation_groups":[],"conversation_groups":[]}`, 200, false)
-	if got := profile(t, st).ConversationGroups; got == nil || len(got) != 0 {
+	if got := profile(t, st).Groups.SavedGroups(); got == nil || len(got) != 0 {
 		t.Fatalf("saved empty groups = %#v", got)
 	}
 }
@@ -120,7 +120,7 @@ func TestConversationGroupsFirstCreate(t *testing.T) {
 	p := new(g.Trace)
 	out := p.Do(t, s, http.MethodPut, g.Groups, body, http.StatusOK)
 	var answer w.ConversationGroupAnswer
-	saved := profile(t, st).ConversationGroups
+	saved := profile(t, st).Groups.SavedGroups()
 	if err := json.Unmarshal(out.Body.Bytes(), &answer); err != nil || !answer.OK || !answer.Changed || p.Calls != 1 || g.JSON(t, saved) != g.Planning || !slices.Equal(view(t, s, "").Groups, saved) {
 		t.Fatalf("first create: response=%s CAS calls=%d saved=%v", out.Body, p.Calls, saved)
 	}
@@ -139,7 +139,7 @@ func TestConversationGroupsAtomicExpectedSnapshot(t *testing.T) {
 		t.Fatal("refusal rewrote group state")
 	}
 	new(g.Trace).Edit(t, s, "PUT", g.Move, `{"group":"trip","expected_conversation_groups":[]}`, 200, true)
-	if !slices.Equal(profile(t, st).ConversationGroups, []w.ConversationGroup{{Tag: "trip", Color: "blue"}}) || !slices.Equal(book(t, st)[g.Other].Tags, []string{"planning", "keep", "trip"}) {
+	if !slices.Equal(profile(t, st).Groups.SavedGroups(), []w.ConversationGroup{{Tag: "trip", Color: "blue"}}) || !slices.Equal(book(t, st)[g.Other].Tags, []string{"planning", "keep", "trip"}) {
 		t.Fatal("empty saved list must not project the old filters")
 	}
 }
@@ -182,7 +182,7 @@ func TestConversationGroupsAtomicRejectProfileEcho(t *testing.T) {
 	}
 	new(g.Trace).Do(t, other, "PATCH", g.Root, `{"notes":"new note"}`, 200)
 	p := profile(t, st)
-	if p.Notes == nil || *p.Notes != "new note" || len(p.ConversationGroups) != 2 || p.ConversationGroups[1].Tag != "trip" || g.Pair(t, st)[1] != before[1] {
+	if p.Notes == nil || *p.Notes != "new note" || len(p.Groups.SavedGroups()) != 2 || p.Groups.SavedGroups()[1].Tag != "trip" || g.Pair(t, st)[1] != before[1] {
 		t.Fatal("unrelated profile edit lost winning groups or changed member tags")
 	}
 }
@@ -207,8 +207,8 @@ func TestConversationGroupsUnrelatedProfileEditDoesNotFreezeFilters(t *testing.T
 			}
 			new(g.Trace).Do(t, s, "PATCH", g.Root, `{"notes":"ordinary edit"}`, 200)
 			p := profile(t, st)
-			if p.Notes == nil || *p.Notes != "ordinary edit" || len(p.ConversationGroups) != 0 || (p.ConversationGroups != nil) != tc.empty || !slices.Equal(p.ConversationTagFilters, []string{"planning"}) {
-				t.Fatalf("ordinary edit changed the saved group state: groups=%#v, filters=%v", p.ConversationGroups, p.ConversationTagFilters)
+			if p.Notes == nil || *p.Notes != "ordinary edit" || len(p.Groups.SavedGroups()) != 0 || (p.Groups.SavedGroups() != nil) != tc.empty || !slices.Equal(p.Groups.Filters(), []string{"planning"}) {
+				t.Fatalf("ordinary edit changed the saved group state: groups=%#v, filters=%v", p.Groups.SavedGroups(), p.Groups.Filters())
 			}
 			if groups := view(t, s, "").Groups; !slices.Equal(groups, want) {
 				t.Fatalf("effective groups after PATCH=%v, want %v", groups, want)
@@ -307,9 +307,9 @@ func TestConversationGroupsApplyPlanAndUndo(t *testing.T) {
 	const both = `[{"tag":"planning","color":"blue"},{"tag":"trip","color":"pink"}]`
 	new(g.Trace).Edit(t, s, "POST", apply, `{"expected_conversation_groups":`+g.Planning+`,"conversation_groups":`+both+`,"moves":[{"conversation_id":"`+g.Main+`","group":"trip"}]}`, 200, true)
 	p, b := profile(t, st), book(t, st)
-	if !slices.Equal(p.ConversationGroups, []w.ConversationGroup{{Tag: "planning", Color: "blue"}, {Tag: "trip", Color: "pink"}}) ||
+	if !slices.Equal(p.Groups.SavedGroups(), []w.ConversationGroup{{Tag: "planning", Color: "blue"}, {Tag: "trip", Color: "pink"}}) ||
 		!slices.Equal(b[g.Main].Tags, []string{"misc", "trip"}) || !slices.Equal(b[g.Other].Tags, []string{"planning", "keep"}) {
-		t.Fatalf("applied: %v; main %v, other %v", p.ConversationGroups, b[g.Main].Tags, b[g.Other].Tags)
+		t.Fatalf("applied: %v; main %v, other %v", p.Groups.SavedGroups(), b[g.Main].Tags, b[g.Other].Tags)
 	}
 	// The same plan again changes nothing; a group the plan does not list is refused before anything changes.
 	new(g.Trace).Edit(t, s, "POST", apply, `{"expected_conversation_groups":`+both+`,"conversation_groups":`+both+`,"moves":[{"conversation_id":"`+g.Main+`","group":"trip"}]}`, 200, false)
@@ -318,8 +318,8 @@ func TestConversationGroupsApplyPlanAndUndo(t *testing.T) {
 	undo := `{"expected_conversation_groups":` + both + `,"conversation_groups":` + g.Planning + `,"moves":[{"conversation_id":"` + g.Main + `","group":"planning"}]}`
 	new(g.Trace).Edit(t, s, "POST", apply, undo, 200, true)
 	p, b = profile(t, st), book(t, st)
-	if !slices.Equal(p.ConversationGroups, []w.ConversationGroup{{Tag: "planning", Color: "blue"}}) || !slices.Equal(b[g.Main].Tags, []string{"misc", "planning"}) {
-		t.Fatalf("undone: %v; main %v", p.ConversationGroups, b[g.Main].Tags)
+	if !slices.Equal(p.Groups.SavedGroups(), []w.ConversationGroup{{Tag: "planning", Color: "blue"}}) || !slices.Equal(b[g.Main].Tags, []string{"misc", "planning"}) {
+		t.Fatalf("undone: %v; main %v", p.Groups.SavedGroups(), b[g.Main].Tags)
 	}
 	// A second Undo meets a list that is no longer the one it expects.
 	new(g.Trace).Do(t, s, "POST", apply, undo, http.StatusConflict)

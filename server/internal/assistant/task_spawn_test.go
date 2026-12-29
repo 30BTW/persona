@@ -13,6 +13,7 @@ import (
 	directionowner "github.com/nwverse/persona/server/internal/assistant/conversation/direction"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs/briefstest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -88,7 +89,7 @@ func spawnKBFixture(t *testing.T) (*Service, *fakeHub, Todo) {
 	t.Helper()
 	f := newFakeHub()
 	f.sessions["box"] = nil
-	f.settings = &Settings{Timezone: "Asia/Shanghai"}
+	f.settings = &Settings{Zone: timezone.Named("Asia/Shanghai")}
 	f.hello.KB = &KBSettings{}
 	s := withSettings(t, f, New(Options{Hub: f, Logf: testLogf(t), KB: &knowledge.Options{Dir: t.TempDir()}}))
 	t.Cleanup(s.knowledge.End)

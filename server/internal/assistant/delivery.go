@@ -187,18 +187,10 @@ const (
 	deliveryGateLive   = taskapp.DeliveryGateLive
 )
 
-var deliveryGates = []string{deliveryGateOff, deliveryGateMerged, deliveryGateLive}
-
-// deliveryGateOf resolves the effective delivery closeout tier from v, preserving backward compatibility with the
-// legacy boolean done_needs_delivery setting (true -> live, explicit false -> off, both unset -> merged).
-func deliveryGateOf(v Settings) string {
-	return taskapp.DeliveryFloor(v.DeliveryGate, v.DoneNeedsDelivery)
-}
-
 // deliveryGate is the effective delivery closeout gate (off, merged or live; merged by default).
 func (s *Service) deliveryGate(ctx context.Context) string {
 	settings, _ := s.settingsLastGood(ctx)
-	return deliveryGateOf(settings)
+	return settings.Delivery.Gate()
 }
 
 func (t Todo) observedDeploymentWait() bool {

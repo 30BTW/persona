@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
@@ -45,8 +46,10 @@ func TestExternalDefaults(t *testing.T) {
 				c.Context() || c.Extensions() || c.Language() || len(c.Launchers()) != 0 {
 				t.Fatalf("change %+v, explanation %+v -> %+v", c, was, now)
 			}
-			notes, voice := "", proto.OutboundVoiceGateModeOff
-			masked := Compare(base, in, Saved("b", "saved", &notes, &voice))
+			notes := ""
+			var voice outboundvoice.Settings
+			voice.SetMode(proto.OutboundVoiceGateModeOff)
+			masked := Compare(base, in, Saved("b", "saved", &notes, voice))
 			if masked.View() || masked.Profile() || masked.MCP() || masked.SetupRelays() {
 				t.Fatalf("masked fallback: %+v", masked)
 			}
@@ -58,7 +61,7 @@ func TestExternalDefaults(t *testing.T) {
 	}
 	h.Assistant.Machines[1] = "c"
 	dropped := merge("{}")
-	if c := Compare(base, dropped, Saved("b", "", nil, nil)); !c.Profile() || !c.Inventory() || !c.Context() || !c.MCP() || !c.SetupRelays() {
+	if c := Compare(base, dropped, Saved("b", "", nil, outboundvoice.Settings{})); !c.Profile() || !c.Inventory() || !c.Context() || !c.MCP() || !c.SetupRelays() {
 		t.Fatalf("lost prior inventory: %+v", c)
 	}
 }
@@ -73,7 +76,7 @@ func TestSourceConsumers(t *testing.T) {
 	base := merge()
 	h.Assistant.Launcher = "second"
 	next := merge()
-	v := Saved("", "", nil, nil)
+	v := Saved("", "", nil, outboundvoice.Settings{})
 	before, oldWhy := v.resolve(base)
 	after, newWhy := v.resolve(next)
 	if c := Compare(base, next, v); before == after || oldWhy != newWhy || !c.Profile() || c.MCP() || !c.SetupRelays() {

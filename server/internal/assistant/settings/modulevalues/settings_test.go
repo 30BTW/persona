@@ -1,13 +1,13 @@
-package settings
+package modulevalues
 
 import (
 	"encoding/json"
 	"testing"
 )
 
-func TestModuleValueNullIsNeverSet(t *testing.T) {
+func TestValueNullIsNeverSet(t *testing.T) {
 	var v struct {
-		Module ModuleValue `json:"module,omitempty"`
+		Module Value `json:"module,omitempty"`
 	}
 	for _, stored := range []string{`{"stalled_minutes":25}`, "false"} {
 		raw := `{"module":` + stored + `}`
@@ -23,5 +23,21 @@ func TestModuleValueNullIsNeverSet(t *testing.T) {
 	}
 	if got, err := json.Marshal(v); err != nil || string(got) != `{}` {
 		t.Fatalf("a never-set value was written: %s (%v)", got, err)
+	}
+}
+
+func TestOfReadsOnlyWhatThisPackageKeeps(t *testing.T) {
+	var s Settings
+	s.Save(BriefingWaitsKey, json.RawMessage(`{"a":1}`))
+	if string(s.Of(BriefingWaitsKey)) != `{"a":1}` || s.Of("module.with-its-own-row") != nil {
+		t.Fatalf("read %s and %s", s.Of(BriefingWaitsKey), s.Of("module.with-its-own-row"))
+	}
+	if err := s.Edit("module.with-its-own-row", func(v *Value) error {
+		if v != nil {
+			t.Fatal("a place was offered for a value kept elsewhere")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

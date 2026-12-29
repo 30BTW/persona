@@ -316,12 +316,10 @@ func (s *Service) suggestNext() *suggestnext.Component {
 		FullItem: func(ctx context.Context, machine, sid, id string) (proto.Item, error) {
 			return channelpace.NewTranscript(s.call, machine, sid).Full(ctx, id)
 		},
-		LastTurn: func(items []proto.Item) []proto.Item { _, last := splitLastTurn(items); return last },
-		Models:   s.models,
-		NextSuggestionsOn: func(ctx context.Context) bool {
-			return quietOn(s.settings(ctx).NextSuggestions)
-		},
-		PublishSessions: s.publishSessions,
+		LastTurn:          func(items []proto.Item) []proto.Item { _, last := splitLastTurn(items); return last },
+		Models:            s.models,
+		NextSuggestionsOn: func(ctx context.Context) bool { return s.settings(ctx).NextStep.On() },
+		PublishSessions:   s.publishSessions,
 		SessionWatched: func(machine, sid string) bool {
 			return s.devs != nil && s.devs.Watched(machine, sid)
 		},

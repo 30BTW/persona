@@ -49,7 +49,7 @@ func TestWaitUntilExternalDeploymentWakesExactWorker(t *testing.T) {
 	if r := s.agentTool(t.Context(), "box", "s1", "wait_until", args); !r.IsError || !strings.Contains(resultText(r), "local_hub, nwverse/persona") {
 		t.Fatalf("external deployment did not get the default local-only refusal: %+v", r)
 	}
-	setSettings(t, s, func(v *Settings) { v.ExternalDeployVerifiers = ptr(true) })
+	setSettings(t, s, func(v *Settings) { v.DeployVerify.Turn(true) })
 	if r := s.agentTool(t.Context(), "box", "s1", "wait_until", args); r.IsError {
 		t.Fatalf("external wait: %s", resultText(r))
 	}
@@ -330,7 +330,7 @@ func TestWaitUntilDiscoveryIsOptInAndSessionBound(t *testing.T) {
 	if !strings.Contains(check("box", "s1", false, true), `"const":"local_hub"`) {
 		t.Fatal("default discovery lost the local-only deployment schema")
 	}
-	setSettings(t, s, func(v *Settings) { v.ExternalDeployVerifiers = ptr(true) })
+	setSettings(t, s, func(v *Settings) { v.DeployVerify.Turn(true) })
 	if !strings.Contains(check("box", "s1", false, true), `"pattern":"^[a-z][a-z0-9_-]{0,63}$"`) {
 		t.Fatal("external deployment setting did not expose external wait targets")
 	}

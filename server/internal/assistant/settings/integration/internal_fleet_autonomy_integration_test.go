@@ -1689,7 +1689,7 @@ func TestGuidedTier1AutonomousSettingKeepsEngineRollback(t *testing.T) {
 		t.Fatalf("rollback failed: %s", rb.Body)
 	}
 	var restored assistant.Settings
-	if ok, err := store.Setting(t.Context(), "assistant", &restored); err != nil || !ok || restored.RecentTaskChats == nil || *restored.RecentTaskChats {
+	if ok, err := store.Setting(t.Context(), "assistant", &restored); err != nil || !ok || restored.Lists.SavedRecentTasks() == nil || *restored.Lists.SavedRecentTasks() {
 		t.Fatalf("setting not restored: %v", err)
 	}
 }

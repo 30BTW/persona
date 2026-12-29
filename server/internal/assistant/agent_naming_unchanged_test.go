@@ -15,7 +15,7 @@ import (
 func TestAgentNamePeriodicReturningRawTitleCountsChange(t *testing.T) {
 	s, f, calls := namingFixture(t, func(w http.ResponseWriter, r *http.Request) { namingReply(w, "Fix export") })
 	hours, maximum := 24, 2
-	setSettings(t, s, func(v *Settings) { v.AgentAutoNamingIntervalHours = &hours; v.AgentAutoNamingMax = &maximum })
+	setSettings(t, s, func(v *Settings) { v.Naming.Limit(maximum, hours) })
 	f.sessions["server"][0].Title = "Fix export"
 	f.sessions["server"][0].Agent = "claude"
 	c := f.sessions["server"][0]
@@ -36,7 +36,7 @@ func TestAgentNameConcisePromptUnchangedDoesNotRetry(t *testing.T) {
 			s, f, calls := namingFixture(t, func(w http.ResponseWriter, r *http.Request) { namingReply(w, "Fix export") })
 			if periodic {
 				hours := 24
-				setSettings(t, s, func(v *Settings) { v.AgentAutoNamingIntervalHours = &hours })
+				setSettings(t, s, func(v *Settings) { v.Naming.Limit(v.Naming.Max(), hours) })
 			}
 			f.sessions["server"][0].Title = "Fix export"
 			f.sessions["server"][0].Agent = "claude"
@@ -63,7 +63,7 @@ func TestAgentNameConcisePromptUnchangedDoesNotRetry(t *testing.T) {
 			c.SetOutputTokens(int(c.OutputTokensValue()) + 1)
 			c.UpdatedAt = now.Add(25 * time.Hour)
 			c.Status = proto.StatusWorking
-			if agentnaming.Due(namingPrefs(s.settings(context.Background())), rec, c, now.Add(25*time.Hour)) != periodic {
+			if agentnaming.Due(s.settings(context.Background()).Naming.Prefs(), rec, c, now.Add(25*time.Hour)) != periodic {
 				t.Fatal("unchanged title did not respect periodic opt-in")
 			}
 		})

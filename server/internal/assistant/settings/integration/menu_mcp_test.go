@@ -10,10 +10,12 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/convpins/pintest"
 	g "github.com/nwverse/persona/server/internal/assistant/convtags/grouptest"
 	"github.com/nwverse/persona/server/internal/assistant/dbpools/pooltest"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/featurechoice/choicetest"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/link"
@@ -98,7 +100,7 @@ func newMenuManager(t *testing.T, store assistant.Store, restart bool) (*assista
 func newMenuMCP(t *testing.T, auto bool) (*assistant.Service, *menuMCPHub, *menuMCPStore) {
 	t.Helper()
 	st := &menuMCPStore{labsTestStore: &labsTestStore{durableBatchMemStore: newDurableBatchMemStore()}}
-	g.Put(t, st, settings.ProfileKey, assistant.Settings{PinnedDirectionsMigrated: true, AutoApproveReversibleSettings: &auto})
+	g.Put(t, st, settings.ProfileKey, assistant.Settings{AutoApproveReversibleSettings: &auto, Lists: pintest.Migrated()})
 	if auto {
 		seedGuidedOwner(t, st, "conv1")
 	}
@@ -111,8 +113,8 @@ func (st *menuMCPStore) check(t *testing.T, h *menuMCPHub, writes, events int32,
 	var saved assistant.Settings
 	rev, _, err := st.SettingWithRevision(t.Context(), settings.ProfileKey, &saved)
 	t.Logf("profile revision=%d conditional writes=%d events=%d snapshots=%d", rev, st.writes.Load(), h.events.Load(), h.snapshots.Load())
-	if err != nil || rev != revision || saved.MainContextMenu != want || st.writes.Load() != writes || h.events.Load() != events || h.snapshots.Load() != 0 {
-		t.Fatalf("menu=%v, want %v with %d writes and %d events at revision %d, err=%v", saved.MainContextMenu, want, writes, events, revision, err)
+	if err != nil || rev != revision || saved.Features.Labs().MainContextMenu != want || st.writes.Load() != writes || h.events.Load() != events || h.snapshots.Load() != 0 {
+		t.Fatalf("menu=%v, want %v with %d writes and %d events at revision %d, err=%v", saved.Features.Labs().MainContextMenu, want, writes, events, revision, err)
 	}
 }
 
@@ -194,7 +196,7 @@ func TestMCPMenuStaleApproval(t *testing.T) {
 		var writes int32
 		if args == menuBatch {
 			// A peer edit leaves a fresh but outdated profile in the local cache.
-			g.Put(t, st, settings.ProfileKey, assistant.Settings{PinnedDirectionsMigrated: true, UILabs: w.UILabs{MainContextMenu: w.LabOff}})
+			g.Put(t, st, settings.ProfileKey, assistant.Settings{Features: choicetest.Labs(w.UILabs{MainContextMenu: w.LabOff}), Lists: pintest.Migrated()})
 		} else {
 			// The approval waiter must leave the local writer available.
 			out := labsProfileRequest(t, s, "PATCH", w.AssistantID, "full", `{"main_context_menu":false}`)
@@ -269,7 +271,7 @@ func TestMCPMenuAutomaticRecheck(t *testing.T) {
 				t.Fatal("missing audit")
 			}
 			// Another writer changed the row without refreshing this manager's cache.
-			g.Put(t, st, settings.ProfileKey, assistant.Settings{PinnedDirectionsMigrated: true, AutoApproveReversibleSettings: &tc.enabled, UILabs: w.UILabs{MainContextMenu: tc.choice}})
+			g.Put(t, st, settings.ProfileKey, assistant.Settings{AutoApproveReversibleSettings: &tc.enabled, Features: choicetest.Labs(w.UILabs{MainContextMenu: tc.choice}), Lists: pintest.Migrated()})
 			close(st.resolvedInsertGate)
 			if got := <-done; !got.IsError || !strings.Contains(labResultText(got), "stale") {
 				t.Fatal(labResultText(got))
@@ -305,7 +307,7 @@ func TestMCPMenuCASConflict(t *testing.T) {
 		s, h, st := newMenuMCP(t, false)
 		card, done := pendingMenu(t, t.Context(), s, h, args)
 		st.beforeCAS = func() {
-			g.Put(t, st, settings.ProfileKey, assistant.Settings{PinnedDirectionsMigrated: true, UILabs: w.UILabs{MainContextMenu: w.LabOff}})
+			g.Put(t, st, settings.ProfileKey, assistant.Settings{Features: choicetest.Labs(w.UILabs{MainContextMenu: w.LabOff}), Lists: pintest.Migrated()})
 		}
 		answerCardExpectEnded(t, t.Context(), s, card.ID, true)
 		if text := labResultText(<-done); !strings.Contains(text, "fresh approval") {
@@ -367,7 +369,7 @@ func TestMCPMenuRestartPostgres(t *testing.T) {
 			}
 			wantState, wantMenu, count := db.PreparedApprovalCompleted, w.LabOn, int32(1)
 			if tc.stale {
-				g.Put(t, st, settings.ProfileKey, assistant.Settings{PinnedDirectionsMigrated: true, UILabs: w.UILabs{MainContextMenu: w.LabOff}})
+				g.Put(t, st, settings.ProfileKey, assistant.Settings{Features: choicetest.Labs(w.UILabs{MainContextMenu: w.LabOff}), Lists: pintest.Migrated()})
 				wantState, wantMenu, count = db.PreparedApprovalCancelled, w.LabOff, 0
 			}
 			restarted, hub := newMenuManager(t, st, true)
@@ -392,8 +394,8 @@ func TestMCPMenuRestartPostgres(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Logf("revision=%d writes=%d events=%d snapshots=%d", revision, st.writes.Load(), hub.events.Load()-eventsBefore, hub.snapshots.Load())
-			if revision != 2 || profile.MainContextMenu != wantMenu || st.writes.Load() != count || hub.events.Load()-eventsBefore != count || hub.snapshots.Load() != 0 {
-				t.Fatalf("restored menu=%v, want %v", profile.MainContextMenu, wantMenu)
+			if revision != 2 || profile.Features.Labs().MainContextMenu != wantMenu || st.writes.Load() != count || hub.events.Load()-eventsBefore != count || hub.snapshots.Load() != 0 {
+				t.Fatalf("restored menu=%v, want %v", profile.Features.Labs().MainContextMenu, wantMenu)
 			}
 			if saved, err := st.Setting(ctx, "web.fonts.sans", new(json.RawMessage)); err != nil || saved != (tc.args == menuBatch && !tc.stale) {
 				t.Fatalf("font saved=%t, err=%v", saved, err)

@@ -13,7 +13,6 @@ import (
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
-	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/visualanswers"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/modapi"
@@ -105,7 +104,7 @@ func TestVisualAnswersAndIntelligentUISettingsLifecycle(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("GET default: code=%d", w.Code)
 	}
-	if state.VisualAnswersDensity != settings.VisualAnswersDensityAuto || state.IntelligentUIV1 || state.VisualAnswersLane2B {
+	if state.VisualAnswersDensity != visualanswers.DensityAuto || state.IntelligentUIV1 || state.VisualAnswersLane2B {
 		t.Fatalf("unexpected defaults: density=%q intelligent_ui_v1=%t lane2b=%t",
 			state.VisualAnswersDensity, state.IntelligentUIV1, state.VisualAnswersLane2B)
 	}
@@ -126,7 +125,7 @@ func TestVisualAnswersAndIntelligentUISettingsLifecycle(t *testing.T) {
 		"expected_visual_answers_lane2b": false
 	}`, http.StatusOK)
 	w, state = req(http.MethodGet, "assistant", "full", "")
-	if w.Code != http.StatusOK || state.VisualAnswersDensity != settings.VisualAnswersDensityCompact || !state.IntelligentUIV1 || !state.VisualAnswersLane2B {
+	if w.Code != http.StatusOK || state.VisualAnswersDensity != visualanswers.DensityCompact || !state.IntelligentUIV1 || !state.VisualAnswersLane2B {
 		t.Fatalf("GET after update: code=%d density=%q intelligent_ui_v1=%t lane2b=%t",
 			w.Code, state.VisualAnswersDensity, state.IntelligentUIV1, state.VisualAnswersLane2B)
 	}
@@ -159,7 +158,7 @@ func TestVisualAnswersAndIntelligentUISettingsLifecycle(t *testing.T) {
 		"expected_visual_answers_lane2b": true
 	}`, http.StatusOK)
 	w, state = req(http.MethodGet, "assistant", "full", "")
-	if w.Code != http.StatusOK || state.VisualAnswersDensity != settings.VisualAnswersDensityTextOnly || state.IntelligentUIV1 || state.VisualAnswersLane2B {
+	if w.Code != http.StatusOK || state.VisualAnswersDensity != visualanswers.DensityTextOnly || state.IntelligentUIV1 || state.VisualAnswersLane2B {
 		t.Fatalf("GET after rollback: code=%d density=%q intelligent_ui_v1=%t lane2b=%t",
 			w.Code, state.VisualAnswersDensity, state.IntelligentUIV1, state.VisualAnswersLane2B)
 	}
@@ -175,19 +174,19 @@ func TestAssistantClaudeMDVisualAnswersDensity(t *testing.T) {
 					Language: locale.language, VisualAnswersDensity: density, FullViewGuide: full,
 				})
 			}
-			auto := render(settings.VisualAnswersDensityAuto, true)
-			if auto != render(settings.VisualAnswersDensityMode(""), true) {
+			auto := render(visualanswers.DensityAuto, true)
+			if auto != render(visualanswers.DensityMode(""), true) {
 				t.Error("explicit auto density diverged from unset default")
 			}
-			compact := render(settings.VisualAnswersDensityCompact, true)
+			compact := render(visualanswers.DensityCompact, true)
 			if compact == auto {
 				t.Error("compact density did not change the guide")
 			}
 			if autoCards, compactCards := len(wire.AssistantViewBlocks(auto)), len(wire.AssistantViewBlocks(compact)); autoCards != 1 || compactCards != 1 {
 				t.Errorf("full guides have %d auto and %d compact examples, want one each", autoCards, compactCards)
 			}
-			textOnly := render(settings.VisualAnswersDensityTextOnly, false)
-			if full := render(settings.VisualAnswersDensityTextOnly, true); full != textOnly {
+			textOnly := render(visualanswers.DensityTextOnly, false)
+			if full := render(visualanswers.DensityTextOnly, true); full != textOnly {
 				t.Error("text-only guidance depends on full guide availability")
 			}
 			if blocks := wire.AssistantViewBlocks(textOnly); len(blocks) != 0 {

@@ -87,7 +87,7 @@ func TestOwnerBuiltinFiveItemsAdvanceCatalogAndSwitchRollback(t *testing.T) {
 	if current, err := s.models().ModelRecord(ctx, "agent.new"); err != nil || current.Binding.Model != "performance-batch" {
 		t.Fatalf("switch did not apply the profile edited earlier in the same batch: %+v %v", current, err)
 	}
-	if got := limitFallbacksOf(s.settings(ctx)); !reflect.DeepEqual(got, []string{"gw"}) {
+	if got := s.settings(ctx).Fallbacks.Launchers(); !reflect.DeepEqual(got, []string{"gw"}) {
 		t.Fatalf("ordinary setting in the batch = %v", got)
 	}
 	stored, _, err := book.Batch(ctx, batch.ID)

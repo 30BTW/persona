@@ -26,7 +26,7 @@ func TestOrganizeReadsCurrentGroupMembership(t *testing.T) {
 			for i := range n.Rows {
 				n.Rows[i].UpdatedAt = time.Now().UTC()
 			}
-			g.Put(t, st, settings.ProfileKey, assistant.Settings{MachineID: "mac", Main: g.Main, ConversationGroups: []w.ConversationGroup{{Tag: "trip", Color: "pink"}}})
+			g.Put(t, st, settings.ProfileKey, assistant.Settings{MachineID: "mac", Main: g.Main, Groups: g.Grouped([]w.ConversationGroup{{Tag: "trip", Color: "pink"}}, nil)})
 			devs := assistant.Devices(nil)
 			if fleet {
 				devs = n.Fleet()

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -30,6 +31,8 @@ type assistantView struct {
 	NotesEffective string          `json:"notes_effective"`
 	MainTasksQuiet bool            `json:"main_tasks_quiet"`
 }
+
+var zoneNamed = timezone.Named // the zone of a stored profile
 
 // putAssistantSettings saves the assistant's own settings in h's store the way the assistant keeps them (a store
 // in memory when h has none); a connected assistant reads them again and reports them (helloChanged).

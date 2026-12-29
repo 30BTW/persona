@@ -552,12 +552,12 @@ func TestRoundStopReadsOnlyTheRoundsOwnTurn(t *testing.T) {
 			want, why = true, "the round's last turn wrote and shows no end"
 		}
 		if got.Refuses() != want {
-			t.Fatalf("refuses %v (%q), want %v: %s\nround since item %d, released %v, page from item %d, items:\n%s", got.Refuses(), got.reason(), want, why, turns[first].from, released, from, describe(items))
+			t.Fatalf("refuses %v (%q), want %v: %s\nround since item %d, released %v, page from item %d, items:\n%s", got.Refuses(), got.reason(), want, why, turns[first].from, released, from, describeStop(items))
 		}
 	})
 }
 
-func describe(items []proto.Item) string {
+func describeStop(items []proto.Item) string {
 	var b strings.Builder
 	for i, it := range items {
 		end := ""

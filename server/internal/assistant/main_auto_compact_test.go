@@ -196,7 +196,7 @@ func TestMainAutoCompactTriggersOnIdleTurnEndForAgyAndHonorsSettings(t *testing.
 	advance(maincompact.DefaultCooldown + time.Minute)
 
 	// With main_compact_window = 0 (follow 1M model window -> 786,432 threshold), 350k does not trigger; 800k does.
-	setSettings(t, s, func(v *Settings) { v.MainCompactWindow = ptr(0) })
+	setSettings(t, s, func(v *Settings) { v.MainCompact.SetWindow(0) })
 	f.setSessions("server", proto.Session{
 		SessionID: mainID, Assistant: true, Agent: "agy", Launcher: "agy",
 		Status: proto.StatusDone, Rev: 30, ContextTokens: 350_000, ContextWindow: 1_048_576,
@@ -319,7 +319,7 @@ func TestMainAutoCompactThresholdDecoupledFromIdleTokens(t *testing.T) {
 	if policy := s.settings(ctx).IdleCompact.MainPolicy(); policy.ContextTokens != 200_000 || policy.ReleaseTokens != 200_000 {
 		t.Fatalf("idleCompactionPolicy = %+v, want ContextTokens=200000 ReleaseTokens=200000", policy)
 	}
-	if agyPolicy := s.settings(ctx).IdleCompact.AgyPolicy(mainCompactWindowOf(s.settings(ctx))); agyPolicy.AssistantContextTokens != 200_000 {
+	if agyPolicy := s.settings(ctx).IdleCompact.AgyPolicy(s.settings(ctx).MainCompact.Window()); agyPolicy.AssistantContextTokens != 200_000 {
 		t.Fatalf("agyIdleCompactionPolicy = %+v, want AssistantContextTokens=200000", agyPolicy)
 	}
 
@@ -358,7 +358,7 @@ func TestMainAutoCompactThresholdDecoupledFromIdleTokens(t *testing.T) {
 	if policy := s.settings(ctx).IdleCompact.MainPolicy(); policy.ContextTokens != 200_000 || policy.ReleaseTokens != 200_000 {
 		t.Fatalf("idleCompactionPolicy changed when main_auto_compact_tokens was set: %+v", policy)
 	}
-	if agyPolicy := s.settings(ctx).IdleCompact.AgyPolicy(mainCompactWindowOf(s.settings(ctx))); agyPolicy.AssistantContextTokens != 200_000 {
+	if agyPolicy := s.settings(ctx).IdleCompact.AgyPolicy(s.settings(ctx).MainCompact.Window()); agyPolicy.AssistantContextTokens != 200_000 {
 		t.Fatalf("agyIdleCompactionPolicy changed when main_auto_compact_tokens was set: %+v", agyPolicy)
 	}
 

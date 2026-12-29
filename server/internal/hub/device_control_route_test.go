@@ -88,7 +88,7 @@ func TestDeviceControlUnifiedEscalationChainOverBus(t *testing.T) {
 		Main:                 "main-1",
 		BackgroundSupervisor: "bg-1",
 		Leaders:              []string{"lead-infra"},
-		Timezone:             "UTC",
+		Zone:                 zoneNamed("UTC"),
 	}); err != nil {
 		t.Fatal(err)
 	}

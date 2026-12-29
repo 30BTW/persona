@@ -176,16 +176,15 @@ func (s *directionStore) todoCount() int {
 func newDirectionDispatchFixture(t *testing.T, rolesOn bool) (*assistant.Service, *directionStore) {
 	t.Helper()
 	ctx := t.Context()
-	boolPtr := func(b bool) *bool { return &b }
 	node := grouptest.Inventory("server", "conv1", "dir-lead")
 	f := newEvidenceFixture(t, nil, "")
 	st := &directionStore{evidenceStore: f.store}
 	cfg := assistant.Settings{
-		MachineID:          "server",
-		Main:               "conv1",
-		Leaders:            []string{"dir-lead"},
-		CollaborationRoles: boolPtr(rolesOn),
+		MachineID: "server",
+		Main:      "conv1",
+		Leaders:   []string{"dir-lead"},
 	}
+	cfg.Features.Try("collaboration_roles", &rolesOn)
 	cfg.Tools.UseSurface("", assistantwire.ToolSurfaceUpdate{Mode: assistantwire.ToolSurfaceCompact, ExpectedMode: assistantwire.ToolSurfaceLegacy})
 	if err := st.PutSetting(ctx, "assistant", cfg); err != nil {
 		t.Fatal(err)

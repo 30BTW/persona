@@ -86,7 +86,7 @@ func TestAcceptanceRejectsPersistedDeliveryChangesDuringVerification(t *testing.
 			s.deploy.forge = scopeChangeForge{forge, func() {
 				var err error
 				if strings.HasPrefix(change, "floor") {
-					err = st.PutSetting(ctx, settingsKey, Settings{DeliveryGate: new(deliveryGateLive)})
+					err = st.PutSetting(ctx, settingsKey, liveDelivery())
 					changed = err == nil
 				} else if change == "legacy stage" {
 					err = st.PutSetting(ctx, reportStagesKey, map[string]todoStage{todo.ID: {PR: foreignPR, PRs: []string{ownDeliveryPR}}})
@@ -462,4 +462,9 @@ func TestAdvanceTaskReplyClassifiesReferenceProse(t *testing.T) {
 	if got := todoNow(s, todo.ID).PRURL; got != ownDeliveryPR {
 		t.Fatalf("legacy delivery PR = %q, want %q", got, ownDeliveryPR)
 	}
+}
+
+func liveDelivery() (v Settings) {
+	v.Delivery.SetGate(deliveryGateLive)
+	return v
 }

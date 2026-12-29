@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
@@ -26,7 +27,7 @@ import (
 
 func enableCoreTaskReads(t *testing.T, s *Service) {
 	t.Helper()
-	setSettings(t, s, func(v *Settings) { v.TasksKernel = labsPreference{state: labsOn} })
+	setSettings(t, s, func(v *Settings) { v.Retired = savedtest.Retired("tasks_kernel", true) })
 }
 
 func createLegacyTask(t *testing.T, e *todoEnv, title string) Todo {
@@ -38,7 +39,7 @@ func createLegacyTask(t *testing.T, e *todoEnv, title string) Todo {
 
 func TestCoreTaskReadsShareTheTodoLedger(t *testing.T) {
 	todoStores(t, func(t *testing.T, e *todoEnv, _ *db.DB) {
-		setSettings(t, e.s, func(v *Settings) { v.TasksKernel.state = labsOff })
+		setSettings(t, e.s, func(v *Settings) { v.Retired = savedtest.Retired("tasks_kernel", false) })
 		clock := newFakeClock()
 		e.s.tpush.SetAfter(clock.After)
 		e.s.viewBook.SetClockForTest(nil, clock.After)

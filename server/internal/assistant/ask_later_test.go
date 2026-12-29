@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook/cardbooktest"
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -327,7 +328,7 @@ func TestAskUserNoWaitCardIsClaimedBackAfterARestart(t *testing.T) {
 
 func TestGoldenAskLater(t *testing.T) {
 	e := newAskTodoEnv(t, nil)
-	setSettings(t, e.s, func(v *Settings) { v.Timezone = "UTC" })
+	setSettings(t, e.s, func(v *Settings) { v.Zone = timezone.Named("UTC") })
 	ix := proto.Interaction{ID: "ix_0a1b2c", ToolName: "ask_user", ToolInput: json.RawMessage(`{"why_owner":"priority"}`), CreatedAt: time.Date(2026, 11, 8, 15, 4, 0, 0, time.UTC),
 		ExpiresAt: time.Now().Add(time.Hour), Questions: []proto.Question{{Question: "Merge the release PR now?"}, {Question: "Tag it?"}}}
 	ctx := context.Background()

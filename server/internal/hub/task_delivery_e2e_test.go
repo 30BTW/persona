@@ -60,7 +60,7 @@ func TestTaskDeliveryTrackingOverTheBus(t *testing.T) {
 	n.known["main-1"], n.known["side-2"], n.items = true, true, []proto.Item{{Role: "user", Kind: proto.KindText, Text: "Verify side delivery"}}
 	taskNode := connectTaskNode(t, h, "box")
 	taskNode.nextID = "agent-old-1"
-	if err := store.PutSetting(ctx, "assistant", assistant.Settings{MachineID: "server", Main: "main-1", Timezone: "Asia/Shanghai"}); err != nil {
+	if err := store.PutSetting(ctx, "assistant", assistant.Settings{MachineID: "server", Main: "main-1", Zone: zoneNamed("Asia/Shanghai")}); err != nil {
 		t.Fatal(err)
 	} else if err := store.PutSetting(ctx, "assistant.origins", map[string]any{"side-2": map[string]any{"machine_id": "server", "origin": "user", "by": "start", "at": now}}); err != nil {
 		t.Fatal(err)

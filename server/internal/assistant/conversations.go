@@ -145,7 +145,7 @@ func (p archiveSeat) IsMain() bool         { return p.v.Main == p.id }
 func (p archiveSeat) IsBackground() bool   { return p.v.BackgroundSupervisor == p.id }
 func (p archiveSeat) LeadsDirection() bool { return slices.Contains(*p.leaders, p.id) }
 func (p archiveSeat) StepDown()            { convpins.End(p.leaders, p.id) }
-func (p archiveSeat) Unpin() bool          { return convpins.DropPin(&p.v.PinnedConversations, p.id) }
+func (p archiveSeat) Unpin() bool          { return p.v.Lists.Drop(p.id) }
 
 var sessionIDRe = lazyre.New(`^[A-Za-z0-9._-]{1,128}$`)
 var legacySuperviseEntryIDRe = lazyre.New(`(?m)^\d+\.\s+任务「[^\n]*?」（(todo_[A-Za-z0-9]+)(，链接 [^\n]+)?）：`) // i18n-ignore: pre-signals rendered entry header, not display copy

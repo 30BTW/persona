@@ -704,7 +704,7 @@ func ownerAskedPushHub(t *testing.T, device, token, session string) (*Hub, *http
 		return []proto.Session{{SessionID: session, Cwd: convDir, Title: "Main", UpdatedAt: time.Now().UTC()}}
 	})
 	n.known[session] = true
-	if err := store.PutSetting(ctx, "assistant", assistant.Settings{MachineID: "server", Main: session, Timezone: "UTC"}); err != nil {
+	if err := store.PutSetting(ctx, "assistant", assistant.Settings{MachineID: "server", Main: session, Zone: zoneNamed("UTC")}); err != nil {
 		t.Fatal(err)
 	}
 	dialAssistant(t, h, srv.URL, false)

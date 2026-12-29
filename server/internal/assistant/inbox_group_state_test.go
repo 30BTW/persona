@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -162,7 +163,7 @@ func requireInboxGroupStatePending(t *testing.T, it *record.InboxItem, name, tex
 func TestInboxGroupStateHandledRepliedNotifiesOnce(t *testing.T) {
 	h := inboxGroupStateTestHub(t, true)
 	h.f.hello.Owner = "示例用户"
-	setSettings(t, h.Service, func(v *Settings) { v.Timezone = "Asia/Shanghai" })
+	setSettings(t, h.Service, func(v *Settings) { v.Zone = timezone.Named("Asia/Shanghai") })
 	it := inboxGroupStateTestItem(h, "event-replied", true)
 	before := inboxGroupStateContentOf(it)
 	report := inboxGroupStateReport(it, true, connector.DoneReplied)
@@ -221,7 +222,7 @@ func TestInboxGroupStateHandledRepliedNotifiesOnce(t *testing.T) {
 func TestInboxGroupStateRepliedOnceAfterChainEviction(t *testing.T) {
 	ctx := context.Background()
 	h := inboxGroupStateTestHub(t, true)
-	setSettings(t, h.Service, func(v *Settings) { v.Timezone = "UTC" })
+	setSettings(t, h.Service, func(v *Settings) { v.Zone = timezone.Named("UTC") })
 	it := inboxGroupStateTestItem(h, "event-replied-evicted", true)
 	report := inboxGroupStateReport(it, false, connector.DoneReplied)
 
@@ -573,7 +574,7 @@ func TestInboxGroupStateAcceptsNestedConversation(t *testing.T) {
 // Source rules on a state report are required by some connectors but are not new triage input for the item.
 func TestInboxGroupStateProcessesReportWithRules(t *testing.T) {
 	h := inboxGroupStateTestHub(t, true)
-	setSettings(t, h.Service, func(v *Settings) { v.Timezone = "UTC" })
+	setSettings(t, h.Service, func(v *Settings) { v.Zone = timezone.Named("UTC") })
 	it := inboxGroupStateTestItem(h, "event-rules", true)
 	before := inboxGroupStateContentOf(it)
 	report := inboxGroupStateReport(it, false, connector.DoneReplied)

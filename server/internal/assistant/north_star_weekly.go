@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/northstar"
 	"github.com/nwverse/persona/server/internal/assistant/northstarweekly"
 	"github.com/nwverse/persona/server/internal/assistant/ownconfig"
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/managerconf"
@@ -45,7 +46,7 @@ func NorthStarWeeklyAt(ctx context.Context, manager, hub *db.DB, date, tz string
 	if _, err := manager.Setting(ctx, settingsKey, &stored); err != nil {
 		return northstarweekly.Report{}, err
 	}
-	loc := zoneOf(stored.Timezone)
+	loc := timezone.Location(stored.Timezone)
 	if tz != "" {
 		l, err := time.LoadLocation(tz)
 		if err != nil {

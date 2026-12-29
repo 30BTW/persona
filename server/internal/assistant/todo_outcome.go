@@ -844,7 +844,7 @@ func (s *Service) renderProjectContexts(ctx context.Context, e *kb.Engine, proje
 	language := answerLanguage(s.hello(ctx).Locale)
 	var blocks []string
 	for _, p := range projects {
-		lookup := s.knowledge.WorkerLookup(p.Slug, s.workerMemoryEnabled(ctx), s.settings(ctx).AgentBackgroundSearch)
+		lookup := s.knowledge.WorkerLookup(p.Slug, s.workerMemoryEnabled(ctx), s.settings(ctx).Knowledge.BackgroundSearch())
 		block := s.renderProjectMemory(ctx, e, p, language, fromExtensions[p.Slug], lookup)
 		if block == "" {
 			block = s.renderLegacyProject(e, p, language, fromExtensions[p.Slug], lookup)

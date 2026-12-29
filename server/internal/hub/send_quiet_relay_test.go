@@ -45,7 +45,7 @@ func quietRelayHub(t *testing.T) (*Hub, *assistantNode) {
 	if err := h.store.PutSetting(context.Background(), "assistant", assistant.Settings{
 		MachineID: "server",
 		Main:      "main-0001",
-		Timezone:  "Asia/Shanghai",
+		Zone:      zoneNamed("Asia/Shanghai"),
 	}); err != nil {
 		t.Fatal(err)
 	}

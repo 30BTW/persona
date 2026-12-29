@@ -141,7 +141,8 @@ func TestAgentStartIsATaskFromAnyConversation(t *testing.T) {
 	}{{"conv2", startToldMain, "conv1"}, {"lead1", startToldHere, "lead1"}, {"conv1", startToldHere, "conv1"}} {
 		s, _ := newQuietService(t)
 		setSettings(t, s, func(v *Settings) {
-			v.AgentTasks, v.MainTasksQuiet, v.Leaders = new(true), new(false), []string{"lead1"}
+			v.AgentTasks, v.Leaders = new(true), []string{"lead1"}
+			v.TaskQuiet.Turn(false)
 		})
 		res, err := s.runTool(ctx, "server", c.conv, "agent_start", args)
 		if err != nil {

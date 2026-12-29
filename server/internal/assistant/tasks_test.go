@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/settings/promptprofile"
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -929,7 +931,7 @@ func TestTaskStartTimingOutStillEndsTheTask(t *testing.T) {
 		ctx := context.Background()
 		f := newFakeHub()
 		f.sessions["box"] = nil
-		f.settings = &Settings{Timezone: "Asia/Shanghai"}
+		f.settings = &Settings{Zone: timezone.Named("Asia/Shanghai")}
 		f.slowStart = true
 		s := newStorelessService(t, f)
 		if database != nil {
@@ -1088,7 +1090,7 @@ func TestPlanTasksFailingTogetherAllKeepTheirError(t *testing.T) {
 	st := newGatedPlanStore()
 	f := newFakeHub()
 	f.sessions["box"] = nil
-	f.settings = &Settings{Timezone: "Asia/Shanghai"}
+	f.settings = &Settings{Zone: timezone.Named("Asia/Shanghai")}
 	f.failStart = &rpc.Error{Code: proto.CodeLauncherMissing, Message: "terminal has no launcher", Data: json.RawMessage(`{"where":"terminal","launcher":"work"}`)}
 	h := &startTogetherHub{fakeHub: f, n: n, all: make(chan struct{})}
 	s := withSettings(t, f, New(Options{Hub: h, Store: func() Store { return st }, Logf: testLogf(t)}))
@@ -1539,7 +1541,10 @@ func TestNextMainSnapshotAfterOwnerStartsPlan(t *testing.T) {
 			if _, err := s.toolTaskPlan(ctx, "main1", planArgs(false)); err != nil {
 				t.Fatal(err)
 			}
-			setSettings(t, s, func(v *Settings) { v.OrchestrationPolicy = orchestrationAutonomous; v.PromptDirect = &direct })
+			setSettings(t, s, func(v *Settings) {
+				v.OrchestrationPolicy = orchestrationAutonomous
+				v.Prompt.Turn(promptprofile.DirectKey, direct)
+			})
 			if s.settings(ctx).directPromptOn() != direct {
 				t.Fatal("wrong profile")
 			}

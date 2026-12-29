@@ -147,7 +147,9 @@ func TestToolCardsNameTheTurnThatWroteThem(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, database := openTailService(t, chat)
-			must(t, database.PutSetting(t.Context(), "assistant", assistant.Settings{Main: chat, MachineID: machine, Dashboards: new(true)}))
+			profile := assistant.Settings{Main: chat, MachineID: machine}
+			profile.Pages.Turn(true)
+			must(t, database.PutSetting(t.Context(), "assistant", profile))
 			store := repositorystore.New(database)
 			told := &toldCards{}
 			service := assistant.New(assistant.Options{Hub: turnHub{turn: tc.turn, told: told}, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})

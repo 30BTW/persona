@@ -31,7 +31,7 @@ type toolHost interface {
 
 type labsHost interface {
 	EnsureSettingsReadable(context.Context) error
-	UpdateLabsSeen(context.Context, func([]string) ([]string, error)) ([]string, error)
+	AcknowledgeLabs(ctx context.Context, receipts []string) (seen []string, added bool, err error)
 	BroadcastLabsSeen(context.Context, assistantwire.LabsSeenEvent)
 }
 

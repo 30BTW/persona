@@ -37,7 +37,7 @@ func TestNodeRequestLarkSent(t *testing.T) {
 	if meta, ok := connectorwire.NodeSentContextFrom(nodeSentCtx(s, ctx, "mac", params)); !ok || meta.OriginKind != connectorwire.SentOriginMain || !meta.SkipVoiceLint {
 		t.Fatalf("main default-off nodeSentCtx = %+v ok=%v", meta, ok)
 	}
-	setSettings(t, s, func(v *Settings) { m := proto.OutboundVoiceGateModeAdvisory; v.OutboundVoiceGate = &m })
+	setSettings(t, s, func(v *Settings) { v.OutboundVoice.SetMode(proto.OutboundVoiceGateModeAdvisory) })
 	if meta, ok := connectorwire.NodeSentContextFrom(nodeSentCtx(s, ctx, "mac", json.RawMessage(`{"session_id":"s_lead"}`))); !ok || meta.OriginKind != connectorwire.SentOriginLeader || meta.SkipVoiceLint {
 		t.Fatalf("leader advisory nodeSentCtx = %+v ok=%v", meta, ok)
 	}

@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs/briefstest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -36,7 +37,7 @@ func orgSnapshotFromTreeCase(t *testing.T, fixture testkit.OrgTreeFixture, index
 	testCase := fixture.Cases[index]
 	input := testCase.Input
 	e := directionEnv(t, &memStore{})
-	setSettings(t, e.s, func(v *Settings) { v.Main, v.Timezone = input.Main, input.TimeZone })
+	setSettings(t, e.s, func(v *Settings) { v.Main, v.Zone = input.Main, timezone.Named(input.TimeZone) })
 	for _, direction := range input.Directions {
 		e.title(direction, "Direction "+strings.TrimPrefix(direction, "conv_lead_"))
 	}
@@ -302,7 +303,7 @@ func TestOrganizationSnapshotStateMappingFixtures(t *testing.T) {
 func orgRegressionEnv(t *testing.T, store *memStore) *todoEventEnv {
 	t.Helper()
 	e := directionEnv(t, store)
-	setSettings(t, e.s, func(v *Settings) { v.Main, v.Timezone = "conv_main", "UTC" })
+	setSettings(t, e.s, func(v *Settings) { v.Main, v.Zone = "conv_main", timezone.Named("UTC") })
 	e.title("conv_lead_a", "Direction A")
 	e.title("conv_lead_b", "Direction B")
 	e.leaders("conv_lead_a", "conv_lead_b")
@@ -602,7 +603,7 @@ func TestOrganizationSnapshotOwnerUsesFinishedMainState(t *testing.T) {
 func TestOrganizationSnapshotOwnerOnlyMethodsAndRepeatedReads(t *testing.T) {
 	store := &memStore{}
 	e := directionEnv(t, store)
-	setSettings(t, e.s, func(v *Settings) { v.Main, v.Timezone = "conv_main", "UTC" })
+	setSettings(t, e.s, func(v *Settings) { v.Main, v.Zone = "conv_main", timezone.Named("UTC") })
 	e.title("conv_lead_a", "Direction A")
 	e.title("conv_lead_b", "Direction B")
 	e.leaders("conv_lead_a", "conv_lead_b")

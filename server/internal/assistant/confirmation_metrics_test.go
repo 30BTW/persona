@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -80,7 +81,7 @@ func TestConfirmationMetricsDatabase(t *testing.T) {
 	if got := countIn(t, dsn, `SELECT count(*) FROM interactions WHERE id = 'automatic' AND authorization_id = 'grant-merge'`); got != 1 {
 		t.Fatal("first grant attribution was overwritten")
 	}
-	setSettings(t, s, func(v *Settings) { v.Timezone = "Asia/Tokyo" })
+	setSettings(t, s, func(v *Settings) { v.Zone = timezone.Named("Asia/Tokyo") })
 	if !s.briefingOn() {
 		return
 	}

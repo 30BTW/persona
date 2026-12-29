@@ -42,7 +42,7 @@ func TestRulebookWriteWithdrawAndRead(t *testing.T) {
 	e.f.setSessions("box", proto.Session{SessionID: "main-example", Assistant: true}, proto.Session{SessionID: "side-example", Assistant: true})
 	if _, err := e.s.updateSettings(ctx, func(v *Settings) error {
 		v.Main = "main-example"
-		v.Rulebooks = []assistantwire.RulebookConfig{exampleRulebook()}
+		v.Rulebooks.Save([]assistantwire.RulebookConfig{exampleRulebook()})
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -192,7 +192,7 @@ func TestRulebookWriteStrictUnknownFields(t *testing.T) {
 	e.f.setSessions("box", proto.Session{SessionID: "main-example", Assistant: true})
 	if _, err := e.s.updateSettings(ctx, func(v *Settings) error {
 		v.Main = "main-example"
-		v.Rulebooks = []assistantwire.RulebookConfig{exampleRulebook()}
+		v.Rulebooks.Save([]assistantwire.RulebookConfig{exampleRulebook()})
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -240,10 +240,10 @@ func TestFactbookRPCWiring(t *testing.T) {
 	e.f.setSessions("box", proto.Session{SessionID: "main-example", Assistant: true})
 	if _, err := e.s.updateSettings(ctx, func(v *Settings) error {
 		v.Main = "main-example"
-		v.Factbooks = []assistantwire.FactbookConfig{
+		v.Factbooks.Save([]assistantwire.FactbookConfig{
 			{Slug: "example-facts", Title: "Example facts", ExtensionSelfWrite: true},
 			{Slug: "closed-facts", Title: "Closed facts"},
-		}
+		})
 		return nil
 	}); err != nil {
 		t.Fatal(err)

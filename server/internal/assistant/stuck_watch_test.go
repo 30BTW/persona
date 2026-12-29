@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings/mainbackground"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue/integration"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -259,7 +260,7 @@ func TestStuckEscalationUsesOriginalWakeReceipt(t *testing.T) {
 					simulateSupervisionRestart(t, s)
 					s.restoreSupervisePending(ctx)
 				}, func() bool {
-					setSettings(t, s, func(v *Settings) { v.MainBackgroundHoldsTurn = new(true) })
+					setSettings(t, s, func(v *Settings) { v.MainBackground.Turn(mainbackground.HoldsTurnKey, true) })
 					return s.deliverDigest(ctx, s.settings(ctx), main.SessionID, up, "", time.Now(), time.Time{}) && f.sentTo(main.SessionID) == 1
 				})
 			}

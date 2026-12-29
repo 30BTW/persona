@@ -258,15 +258,15 @@ func TestTaskWorkspaceConfigToolWritesAwaitTheOwnerPostgres(t *testing.T) {
 	const profileEdit = `{"edit":{"workspace_rules":{"branch_template":"review/{task-id}"},"task_workspace_preference":"prefer-new"}}`
 	for _, allowed := range []bool{false, true} {
 		out := approve("workspace_profiles", profileEdit, allowed, func() {
-			if cfg := e.s.settings(ctx); cfg.WorkspaceRules.BranchTemplate != "" || workspacePreferenceOf(cfg) != preferExisting {
-				t.Fatalf("profile changed before approval: %+v", cfg.WorkspaceRules)
+			if cfg := e.s.settings(ctx); cfg.Workspaces.Rules().BranchTemplate != "" || workspacePreferenceOf(cfg) != preferExisting {
+				t.Fatalf("profile changed before approval: %+v", cfg.Workspaces.Rules())
 			}
 		})
 		want := ""
 		if allowed {
 			want = "review/{task-id}"
 		}
-		if got := e.s.settings(ctx).WorkspaceRules.BranchTemplate; out.IsError || got != want {
+		if got := e.s.settings(ctx).Workspaces.Rules().BranchTemplate; out.IsError || got != want {
 			t.Fatalf("profile after allow=%v: got %q, want %q (%+v)", allowed, got, want, out)
 		}
 	}

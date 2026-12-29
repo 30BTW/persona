@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/readiness"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -81,7 +82,7 @@ func TestRoutineWaitsUntilTheMainConversationIsReady(t *testing.T) {
 	main := "main-" + randomHex(6)
 
 	f := newFakeHub()
-	f.settings = &Settings{Timezone: loc.String(), Main: main}
+	f.settings = &Settings{Zone: timezone.Named(loc.String()), Main: main}
 	s := newServiceOn(t, f, st)
 	setTasks(s, schedule.Task{ID: "morning", Title: "早报", Prompt: "x", Repeat: schedule.RepeatDaily, Time: "09:00", Weekdays: []int{1, 2, 3, 4, 5},
 		Enabled: true, LastRun: day(0).Add(-72 * time.Hour)})
@@ -151,7 +152,7 @@ func TestRoutineOnAWorkingSetupRunsAsBefore(t *testing.T) {
 	at := time.Date(2026, 11, 2, 9, 1, 0, 0, loc)
 	main := "main-" + randomHex(6)
 	f := readyHub()
-	f.settings = &Settings{Timezone: loc.String(), Main: main}
+	f.settings = &Settings{Zone: timezone.Named(loc.String()), Main: main}
 	s := newServiceOn(t, f, st)
 	setTasks(s, schedule.Task{ID: "morning", Title: "早报", Prompt: "x", Repeat: schedule.RepeatDaily, Time: "09:00", Enabled: true, LastRun: at.Add(-24 * time.Hour)})
 	s.schedule().RunDue(ctx, at)
@@ -174,7 +175,7 @@ func TestRoutineNotReadySkipsNeverPush(t *testing.T) {
 			st := readyStore(t)
 			ctx := context.Background()
 			f := readyHub()
-			f.settings = &Settings{Timezone: "UTC", Main: "main-" + randomHex(6)}
+			f.settings = &Settings{Zone: timezone.Named("UTC"), Main: "main-" + randomHex(6)}
 			if scenario == "signed_out" {
 				f.auth = map[string]proto.ClaudeAuthStatus{"server/claude": {State: proto.ClaudeNotLoggedIn, AuthMethod: "none"}}
 			}
@@ -226,7 +227,7 @@ func TestRoutineWaitsOnlyForWhatItNeeds(t *testing.T) {
 	f.sessions["laptop"] = []proto.Session{{SessionID: "c1"}}
 	f.known["c1"] = true // the listed source conversation has a resumable transcript
 	f.devices = []Device{{ID: "server", Name: "server"}, {ID: "laptop", Name: "laptop", Online: true, Reachable: true}}
-	f.settings = &Settings{Timezone: "UTC"}
+	f.settings = &Settings{Zone: timezone.Named("UTC")}
 	s := newStorelessService(t, f)
 	ctx := context.Background()
 	at := time.Date(2026, 11, 2, 9, 1, 0, 0, time.UTC)
@@ -257,7 +258,7 @@ func TestOneOffIsNotHeldBack(t *testing.T) {
 	ctx := context.Background()
 	at := time.Date(2026, 11, 2, 15, 0, 30, 0, time.UTC)
 	f := readyHub()
-	f.settings = &Settings{Timezone: "UTC", Main: "main-" + randomHex(6)}
+	f.settings = &Settings{Zone: timezone.Named("UTC"), Main: "main-" + randomHex(6)}
 	f.auth = map[string]proto.ClaudeAuthStatus{"server/claude": {State: proto.ClaudeNotLoggedIn, AuthMethod: "none"}}
 	s := newServiceOn(t, f, st)
 	if r := s.readiness().Assess(ctx, false, readiness.WaitGet); r.Mode == readiness.ReadinessFull {

@@ -87,7 +87,8 @@ func newRoutineStartService(t *testing.T) (*Service, *fakeHub, *routineStartStor
 	s, hub := newQuietServiceOn(t, st)
 	setSettings(t, s, func(v *Settings) {
 		on := true
-		v.MachineID, v.MainMachineID, v.Dashboards = "server", "server", &on
+		v.MachineID, v.MainMachineID = "server", "server"
+		v.Pages.Turn(on)
 	})
 	return s, hub, st
 }
@@ -446,7 +447,8 @@ func TestPageRoutineAuthorizationLogsOnlyMetadata(t *testing.T) {
 	}})
 	setSettings(t, s, func(v *Settings) {
 		on := true
-		v.MachineID, v.MainMachineID, v.Dashboards = "server", "server", &on
+		v.MachineID, v.MainMachineID = "server", "server"
+		v.Pages.Turn(on)
 	})
 	putRoutineStartFixture(t, s, st, "rt_logs", "pg_0000000000000006", "old", time.Now().Add(-3*time.Hour).UTC())
 	s.originSet(context.Background(), "server", "old", OriginTask, "rt_logs", "")

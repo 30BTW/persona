@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -103,13 +102,8 @@ func UnmarshalSegments(data []byte, fields any, segments []Segment) error {
 	for _, seg := range segments {
 		data := data
 		if slices.ContainsFunc(seg.SegmentKeys(), hidden) {
-			var members map[string]json.RawMessage
-			if err := json.Unmarshal(data, &members); err != nil {
-				return err
-			}
-			maps.DeleteFunc(members, func(name string, _ json.RawMessage) bool { return hidden(name) })
 			var err error
-			if data, err = json.Marshal(members); err != nil {
+			if data, err = dropMembers(data, hidden); err != nil {
 				return err
 			}
 		}
@@ -118,6 +112,38 @@ func UnmarshalSegments(data []byte, fields any, segments []Segment) error {
 		}
 	}
 	return nil
+}
+
+// dropMembers copies the object data without the members drop names. The others keep their order and their repeats, so
+// they decode as they would from data itself. Data that is no object is returned as it is.
+func dropMembers(data []byte, drop func(string) bool) ([]byte, error) {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	if start, err := dec.Token(); err != nil || start != json.Delim('{') {
+		return data, err
+	}
+	out := []byte{'{'}
+	for dec.More() {
+		name, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+		var value json.RawMessage
+		if err := dec.Decode(&value); err != nil {
+			return nil, err
+		}
+		if drop(name.(string)) {
+			continue
+		}
+		key, err := json.Marshal(name)
+		if err != nil {
+			return nil, err
+		}
+		if len(out) > 1 {
+			out = append(out, ',')
+		}
+		out = append(append(append(out, key...), ':'), value...)
+	}
+	return append(out, '}'), nil
 }
 
 func unmarshalSegment(data []byte, seg Segment) error {

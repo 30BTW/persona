@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -61,7 +62,7 @@ func TestNotReadySkipsNeitherCountNorEndAStreak(t *testing.T) {
 func TestScheduleStoreForgetsEarlierSettings(t *testing.T) {
 	first := scheduleStore(t)
 	f := newFakeHub()
-	f.settings = &Settings{Timezone: "UTC", Main: "main-left-behind"}
+	f.settings = &Settings{Zone: timezone.Named("UTC"), Main: "main-left-behind"}
 	newServiceOn(t, f, first)
 	s := newServiceOn(t, newFakeHub(), scheduleStore(t))
 	if got := s.settings(context.Background()).Main; got != "" {

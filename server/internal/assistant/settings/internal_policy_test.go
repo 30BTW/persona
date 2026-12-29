@@ -34,7 +34,7 @@ func TestInternalFleetAllowlistAndHardLocks(t *testing.T) {
 		"assistant.supervised_tasks_quiet_unread",
 		"assistant.fold_routine_relay_replies",
 		"assistant.prompt_runtime_slim",
-		PromptWorkerSlimKey,
+		"assistant.prompt_worker_slim",
 		"assistant.prompt_context_dedup",
 		"assistant.interject_background",
 		"assistant.task_workspace_preference",

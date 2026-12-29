@@ -390,7 +390,7 @@ func TestReferenceCarry(t *testing.T) {
 	for _, source := range []proto.HandoffSummarySource{proto.HandoffSummaryPersisted, proto.HandoffSummaryRuntime, proto.HandoffSummaryNone} {
 		t.Run(string(source), func(t *testing.T) {
 			r := newFreshAgyRig(t, "")
-			setSettings(t, r.s, func(v *Settings) { v.SwitchReferenceHandoff = new(true) })
+			setSettings(t, r.s, func(v *Settings) { v.Carry.Turn(true) })
 			r.f.setHello(logicalhistorytest.SummaryModel(t, false))
 			r.f.answerNode(DeviceAssistantHandoff, logicalhistorytest.ReferenceSource(t, r.d, source))
 			todo, err := r.s.createTodo(t.Context(), "Review the draft", "", "agy-chat", "")

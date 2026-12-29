@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
@@ -255,7 +254,7 @@ func TestScheduleLauncherFallbackHost(t *testing.T) {
 	h, ctx := postHub(t), context.Background()
 	host := scheduleHost{s: h.Service}
 	setSettings(t, h.Service, func(v *Settings) { v.OrchestrationPolicy = settings.OrchestrationAutonomous })
-	if !autonomy.ScheduleLauncherFallbackSetting(host.ScheduleLauncherFallback(ctx)) {
+	if !host.ScheduleLauncherFallback(ctx) {
 		t.Fatal("Full autonomy should turn the fallback on")
 	}
 	host.EscalateScheduleFailure(ctx, "m1", "s1", "CI needs a look", "It failed twice in a row.")

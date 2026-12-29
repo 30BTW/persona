@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -343,7 +344,7 @@ func reportsState(s *Service) (n int, timer bool) {
 func reportBubble(t *testing.T, on bool, delay, retry time.Duration, fn func(t *testing.T, s *Service, f *fakeHub, posts func() []string)) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newFakeHub()
-		f.sessions["box"], f.settings, f.ownModels = nil, &Settings{Timezone: "Asia/Shanghai"}, true
+		f.sessions["box"], f.settings, f.ownModels = nil, &Settings{Zone: timezone.Named("Asia/Shanghai")}, true
 		s := newServiceOn(t, f, nil)
 		endFleetQueue(t, s)
 		s.reports.mu.Lock()

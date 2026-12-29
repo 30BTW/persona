@@ -211,7 +211,7 @@ func TestIdleCloseRetiresNonPaneRuntimesAndProtectsUnsafeSessions(t *testing.T) 
 	}
 	setSettings(t, s, func(v *Settings) {
 		v.Main, v.MainMachineID, v.BackgroundSupervisor, v.BackgroundSupervisorMachineID = "desktop-agy-main", "box", "desktop-agy-sup", "box"
-		v.PinnedConversations = []assistantwire.ConversationPin{{MachineID: "box", ConversationID: "desktop-agy-cpin"}}
+		v.Lists.SetPins([]assistantwire.ConversationPin{{MachineID: "box", ConversationID: "desktop-agy-cpin"}})
 	})
 	s.agentPrefs().SetPins(assistantwire.Pins{Sessions: []string{"box/agy-alias-pin"}})
 	putTodo(s, Todo{ID: "todo-open", Origin: "conv1", UpdatedAt: now, Agents: []TodoAgent{{MachineID: "box", SessionID: "desktop-agy-todo"}}})

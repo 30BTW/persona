@@ -11,6 +11,8 @@ import (
 	g "github.com/nwverse/persona/server/internal/assistant/convtags/grouptest"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/featurechoice/choicetest"
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/settingshape"
@@ -130,7 +132,7 @@ func TestProfileUpgradeEditRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	next := upgrade.Value()
-	next.Future, next.Timezone = []int64{42, 9007199254740993}, "UTC"
+	next.Future, next.Zone = []int64{42, 9007199254740993}, timezone.Named("UTC")
 	if err := store.PutSetting(t.Context(), "assistant", upgrade.With(next)); err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +187,7 @@ func TestMenuRollingProfile(t *testing.T) {
 	}
 	s, _ := menuService(store)
 	new(g.Trace).Do(t, s, "PUT", g.Root, `{"main_context_menu":false}`, 200)
-	want.MainContextMenu = w.LabOff
+	want.Features = choicetest.Labs(w.UILabs{MainContextMenu: w.LabOff})
 	check()
 	editOld("older writer")
 	restarted, _ := menuService(store)
@@ -194,10 +196,10 @@ func TestMenuRollingProfile(t *testing.T) {
 	if json.Unmarshal(out.Body.Bytes(), &reply) != nil || reply["client_only"] != nil || reply["future_policy"] != nil {
 		t.Fatal("unknown fields in response")
 	}
-	want.MainContextMenu = w.LabOn
+	want.Features = choicetest.Labs(w.UILabs{MainContextMenu: w.LabOn})
 	check()
 	new(g.Trace).Do(t, restarted, "PATCH", g.Root, `{"main_context_menu":null,"expected_ui_labs":{"main_context_menu":true}}`, 200)
-	want.MainContextMenu = w.LabUnset
+	want.Features = choicetest.Labs(w.UILabs{MainContextMenu: w.LabUnset})
 	check()
 	editOld("rollback")
 }

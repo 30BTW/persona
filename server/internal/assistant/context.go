@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/clientapps"
 	"github.com/nwverse/persona/server/internal/assistant/convpins"
+	"github.com/nwverse/persona/server/internal/assistant/featurechannel"
 	"github.com/nwverse/persona/server/internal/assistant/feed"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxread"
@@ -45,7 +46,7 @@ func (s *Service) compactionProfile(ctx context.Context, p ContextParams) compac
 	_ = s.ensureTodosLoaded(ctx)
 	_, worker := s.openTodoOfAgent(p.MachineID, p.SessionID)
 	seat, ok := s.activeSupervisor(ctx, p.SessionID)
-	pinned := convpins.HasPin(s.settings(ctx).PinnedConversations, p.SessionID)
+	pinned := s.settings(ctx).Lists.Has(p.SessionID)
 	return compaction.Select(worker || (ok && seat.IsSpace()) || pinned || s.isMain(ctx, p.SessionID) || s.isLeader(ctx, p.SessionID) || s.isBackgroundSession(ctx, p.SessionID))
 }
 
@@ -121,7 +122,7 @@ func (s *Service) Context(ctx context.Context, p ContextParams) ContextResult {
 	s.beginRecallTurn(ctx, p, dedup)
 	contextbudget.Step(ctx, "directions")
 	modelLed := s.modelLedOrchestration(ctx)
-	c := prompts.AssistantContext{ScheduledWorkPlan: cleanRound && s.settings(ctx).workGuideOn(), ModelLed: modelLed, Autonomous: s.autonomousOrchestration(ctx), Snapshot: snapshot, Owner: s.owner(ctx),
+	c := prompts.AssistantContext{ScheduledWorkPlan: cleanRound && s.settings(ctx).Prompt.WorkGuide(), ModelLed: modelLed, Autonomous: s.autonomousOrchestration(ctx), Snapshot: snapshot, Owner: s.owner(ctx),
 		Main: s.isMain(ctx, p.SessionID), Leader: s.isLeader(ctx, p.SessionID), Background: background, Direct: direct || leaderDirect, Language: answerLanguage(s.hello(ctx).Locale)}
 	c.Ordinary = !c.Main && !c.Leader && !background && !cleanRound && p.SessionID != "" && !s.hasPlanSupervisionRole(ctx, p.MachineID, p.SessionID) && !s.runsScheduledTask(ctx, p.SessionID)
 	_, toneOwner, _, toneOwnerCleared := s.toneSessionBlock(ctx, p.MachineID, p.SessionID, nil, true) // its own section, sent again only when it changes (H4)
@@ -183,13 +184,13 @@ func (s *Service) directionClearSnapshot(ctx context.Context, machine, session s
 
 func (s *Service) directionClearSnapshotWith(ctx context.Context, machine, session string, dedup *memrecall.TurnDedup) string {
 	cfg := s.settings(ctx)
-	loc := zoneOf(cfg.Timezone)
+	loc := cfg.Zone.Location()
 	web := s.webBase(ctx)
 	open, total := s.snapshotOpenTodos(ctx, web)
 	snapshot := prompts.Snapshot{Now: time.Now().In(loc), Zone: loc.String(), NoPhone: true,
 		Language: answerLanguage(s.hello(ctx).Locale),
 		Tasks:    s.snapshotTasksIncludingRecent(ctx, web, false), OpenTodos: open, OpenTodosTotal: total, OpenTodosLoaded: open != nil}
-	if cfg.collaborationRolesOn() {
+	if cfg.Features.On(featurechannel.FeatureCollaborationRoles()) {
 		s.addSnapshotRoles(ctx, &snapshot)
 	}
 	if s.isMain(ctx, session) {
@@ -313,7 +314,7 @@ func (s *Service) contextSnapshotRev(ctx context.Context, scope string, backgrou
 	viewer, _ := s.activeSupervisor(ctx, self)
 	hidden := s.privateSeats(ctx, self)
 	out := livesnapshot.Visible(*snap, hidden, func(slug string) bool { return slug != viewer.Space && s.privateSupervisor(ctx, slug) })
-	loc := zoneOf(cfg.Timezone)
+	loc := cfg.Zone.Location()
 	out.Now = time.Now().In(loc)
 	out.Language = answerLanguage(s.hello(ctx).Locale)
 	outward := isOutwardReader(ctx) || s.outwardReader(ctx, machine, self)
@@ -356,7 +357,7 @@ func (s *Service) contextSnapshotRev(ctx context.Context, scope string, backgrou
 		return prompts.RenderSnapshotDirect(models.BriefingHintsSnapshot(ctx, s.models(), livesnapshot.KeepMissed(livesnapshot.Direct(out, scope, true), false)), out.Language), rev
 	}
 	visitor := s.visitor(ctx, machine, self)
-	if cfg.collaborationRolesOn() {
+	if cfg.Features.On(featurechannel.FeatureCollaborationRoles()) {
 		s.addSnapshotRoles(ctx, &out)
 	} else {
 		if out.ModelProfile = s.modelProfileContext(ctx); out.ModelProfile != nil && len(out.ModelProfile.Tiers) > 0 && lookup != nil {

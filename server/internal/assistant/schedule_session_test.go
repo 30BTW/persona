@@ -17,6 +17,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/donealert"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistantskills"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -131,7 +132,7 @@ func TestFreshEachRunOnRescheduleUsesFinalRepeat(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			node := readyHub()
-			node.settings = &Settings{Main: "main", Timezone: "UTC"}
+			node.settings = &Settings{Main: "main", Zone: timezone.Named("UTC")}
 			s := newStorelessService(t, node)
 			const origin = "origin-chat"
 			node.known[origin] = true

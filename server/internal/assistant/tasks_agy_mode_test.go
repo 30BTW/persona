@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/startdefaults"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -92,14 +93,8 @@ func TestStartDefaultsAgyModeRouteValidationAndMerge(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("GET start-defaults: %d %s", rec.Code, rec.Body.String())
 		}
-		var got struct {
-			StartDefaults StartDefaultsPolicy `json:"start_defaults"`
-		}
-		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
-			t.Fatal(err)
-		}
-		if len(got.StartDefaults.Rules) != 1 || got.StartDefaults.Rules[0].Then.AgyMode != mode {
-			t.Fatalf("round-trip agy_mode = %+v, want %q", got.StartDefaults.Rules, mode)
+		if n := strings.Count(rec.Body.String(), `"agy_mode":"`+mode+`"`); n != 1 {
+			t.Fatalf("round-trip agy_mode %q: %s", mode, rec.Body)
 		}
 	}
 
@@ -178,13 +173,13 @@ func TestStartDefaultsPreviewAgyModeAndGuardrails(t *testing.T) {
 		body       string
 		wantReason string
 	}{
-		{name: "non-agy claude launcher", body: `{"task":{"machine":"box"},"caller":{"launcher":"claude"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"boost"}}]}}`, wantReason: agyModeIgnoredNonAgy},
-		{name: "non-agy codex launcher", body: `{"task":{"machine":"box"},"caller":{"launcher":"cx"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"teamwork"}}]}}`, wantReason: agyModeIgnoredNonAgy},
-		{name: "origin:inbox blocked for teamwork", body: `{"task":{"machine":"box","origin":"inbox"},"caller":{"launcher":"agy"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"teamwork"}}]}}`, wantReason: agyModeIgnoredOriginInbox},
-		{name: "origin:inbox blocked for boost", body: `{"task":{"machine":"box","origin":"inbox"},"caller":{"launcher":"agy","agy_mode":"goal"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"boost"}}]}}`, wantReason: agyModeIgnoredOriginInbox},
-		{name: "guest session blocked", body: `{"task":{"machine":"box","guest":true},"caller":{"launcher":"agy"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"boost"}}]}}`, wantReason: agyModeIgnoredGuestSession},
-		{name: "research work_mode blocks teamwork", body: `{"task":{"machine":"box","work_mode":"research"},"caller":{"launcher":"agy"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"teamwork"}}]}}`, wantReason: agyModeIgnoredReadonly},
-		{name: "lightweight workload blocks teamwork", body: `{"task":{"machine":"box","workload":"light"},"caller":{"launcher":"agy"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"teamwork"}}]}}`, wantReason: agyModeIgnoredLightweight},
+		{name: "non-agy claude launcher", body: `{"task":{"machine":"box"},"caller":{"launcher":"claude"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"boost"}}]}}`, wantReason: startdefaults.AgyModeIgnoredNonAgy},
+		{name: "non-agy codex launcher", body: `{"task":{"machine":"box"},"caller":{"launcher":"cx"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"teamwork"}}]}}`, wantReason: startdefaults.AgyModeIgnoredNonAgy},
+		{name: "origin:inbox blocked for teamwork", body: `{"task":{"machine":"box","origin":"inbox"},"caller":{"launcher":"agy"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"teamwork"}}]}}`, wantReason: startdefaults.AgyModeIgnoredOriginInbox},
+		{name: "origin:inbox blocked for boost", body: `{"task":{"machine":"box","origin":"inbox"},"caller":{"launcher":"agy","agy_mode":"goal"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"boost"}}]}}`, wantReason: startdefaults.AgyModeIgnoredOriginInbox},
+		{name: "guest session blocked", body: `{"task":{"machine":"box","guest":true},"caller":{"launcher":"agy"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"boost"}}]}}`, wantReason: startdefaults.AgyModeIgnoredGuestSession},
+		{name: "research work_mode blocks teamwork", body: `{"task":{"machine":"box","work_mode":"research"},"caller":{"launcher":"agy"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"teamwork"}}]}}`, wantReason: startdefaults.AgyModeIgnoredReadonly},
+		{name: "lightweight workload blocks teamwork", body: `{"task":{"machine":"box","workload":"light"},"caller":{"launcher":"agy"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"teamwork"}}]}}`, wantReason: startdefaults.AgyModeIgnoredLightweight},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			code, out := postAgyPreview(t, s, tc.body)

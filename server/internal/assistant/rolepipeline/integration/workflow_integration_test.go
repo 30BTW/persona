@@ -15,6 +15,8 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/kernel"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
+	"github.com/nwverse/persona/server/internal/assistant/settings/featurechoice/choicetest"
+	"github.com/nwverse/persona/server/internal/assistant/settings/promptprofile"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -261,9 +263,9 @@ func newReviewService(t *testing.T, hub *roleTestHub) (*assistant.Service, *plat
 	t.Helper()
 	ctx := context.Background()
 	mem := &platformtest.MemStore{}
-	on, off := true, false
+	on := true
 	if err := mem.PutSetting(ctx, "assistant", assistant.Settings{
-		MachineID: "server", Main: "conv1", CollaborationRoles: &on, PromptDirect: &off,
+		MachineID: "server", Main: "conv1", Features: choicetest.Trial("collaboration_roles", on), Prompt: standardPrompt(),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -678,13 +680,20 @@ func TestOwnerUserCheckPassCompletesPipeline(t *testing.T) {
 	}
 }
 
+// standardPrompt keeps the standard prompt under autonomous.
+func standardPrompt() promptprofile.Settings {
+	var s promptprofile.Settings
+	s.Turn(promptprofile.DirectKey, false)
+	return s
+}
+
 func TestWorkingToIdleSessionPushUpdatesPipelineEffectiveState(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now().UTC()
-	on, off := true, false
+	on := true
 	mem := &platformtest.MemStore{}
 	if err := mem.PutSetting(ctx, "assistant", assistant.Settings{
-		MachineID: "server", Main: "conv1", CollaborationRoles: &on, PromptDirect: &off,
+		MachineID: "server", Main: "conv1", Features: choicetest.Trial("collaboration_roles", on), Prompt: standardPrompt(),
 	}); err != nil {
 		t.Fatal(err)
 	}

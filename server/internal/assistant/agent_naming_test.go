@@ -39,7 +39,7 @@ func TestAgentNameLedgerPersists(t *testing.T) {
 	if got.Title != rec.Title || got.Changes != 1 || got.NamedOutput != 100 || got.NextAttempt.IsZero() {
 		t.Fatalf("lost durable state: %+v", got)
 	}
-	if agentnaming.Due(namingPrefs(Settings{}), got, proto.Session{SessionID: "s1", Title: "Claude Code", TitleSource: proto.TitleSourcePrompt}, time.Now()) {
+	if agentnaming.Due(Settings{}.Naming.Prefs(), got, proto.Session{SessionID: "s1", Title: "Claude Code", TitleSource: proto.TitleSourcePrompt}, time.Now()) {
 		t.Fatal("restart repeated one-shot call")
 	}
 }
@@ -66,7 +66,7 @@ func TestAgentNameManualAndSettingsRace(t *testing.T) {
 					t.Fatal(err)
 				}
 			} else {
-				setSettings(t, s, func(v *Settings) { off := false; v.AgentAutoNaming = &off })
+				setSettings(t, s, func(v *Settings) { v.Naming.Turn(false) })
 			}
 			close(release)
 			select {
@@ -88,7 +88,7 @@ func TestAgentNameManualAndSettingsRace(t *testing.T) {
 func TestAgentNamePeriodicRefreshUsesNewOutputAndTotalLimit(t *testing.T) {
 	s, f, calls := namingFixture(t, func(w http.ResponseWriter, r *http.Request) { namingReply(w, "修复 PDF 导出图片") })
 	maximum, hours := 2, 24
-	setSettings(t, s, func(v *Settings) { v.AgentAutoNamingMax = &maximum; v.AgentAutoNamingIntervalHours = &hours })
+	setSettings(t, s, func(v *Settings) { v.Naming.Limit(maximum, hours) })
 	c := f.sessions["server"][0]
 	rec := agentnaming.Record{Machine: "server", Session: c.SessionID, Title: "整理导出文档", RawTitle: c.Title, Changes: 1, NamedAt: time.Now().Add(-25 * time.Hour), NamedOutput: int(c.OutputTokensValue())}
 	putAgentNameRecord(t, s, rec)
@@ -111,7 +111,7 @@ func TestAgentNamePeriodicRefreshUsesNewOutputAndTotalLimit(t *testing.T) {
 func TestAgentNameUnchangedResultKeepsConfiguredInterval(t *testing.T) {
 	s, f, calls := namingFixture(t, func(w http.ResponseWriter, r *http.Request) { namingReply(w, "修复 PDF 导出图片") })
 	maximum, hours := 5, 24
-	setSettings(t, s, func(v *Settings) { v.AgentAutoNamingMax = &maximum; v.AgentAutoNamingIntervalHours = &hours })
+	setSettings(t, s, func(v *Settings) { v.Naming.Limit(maximum, hours) })
 	c := f.sessions["server"][0]
 	key := agentnaming.Key("server", c.SessionID)
 	rec := agentnaming.Record{Machine: "server", Session: c.SessionID, Title: "修复 PDF 导出图片", RawTitle: c.Title, Changes: 1, NamedAt: time.Now().Add(-25 * time.Hour), NamedOutput: int(c.OutputTokensValue()) - 1}
@@ -127,11 +127,11 @@ func TestAgentNameUnchangedResultKeepsConfiguredInterval(t *testing.T) {
 	c.SetOutputTokens(int(c.OutputTokensValue()) + 1)
 	c.UpdatedAt = now.Add(2 * time.Hour)
 	v := s.settings(context.Background())
-	if agentnaming.Due(namingPrefs(v), got, c, now.Add(2*time.Hour)) {
+	if agentnaming.Due(v.Naming.Prefs(), got, c, now.Add(2*time.Hour)) {
 		t.Fatal("daily setting retried an unchanged name after only two hours")
 	}
 	c.UpdatedAt = now.Add(25 * time.Hour)
-	if !agentnaming.Due(namingPrefs(v), got, c, now.Add(25*time.Hour)) {
+	if !agentnaming.Due(v.Naming.Prefs(), got, c, now.Add(25*time.Hour)) {
 		t.Fatal("daily refresh never became due again")
 	}
 }
@@ -190,19 +190,19 @@ func TestAgentNameContextBoundsAndGolden(t *testing.T) {
 func TestAgentNameSkipsAgentIntroducedAndSubagent(t *testing.T) {
 	now := time.Now()
 	base := proto.Session{SessionID: "s1", Title: "Claude Code", TitleSource: proto.TitleSourcePrompt, Status: proto.StatusWorking, UpdatedAt: now}
-	if !agentnaming.Due(namingPrefs(Settings{}), agentnaming.Record{}, base, now) {
+	if !agentnaming.Due(Settings{}.Naming.Prefs(), agentnaming.Record{}, base, now) {
 		t.Fatal("baseline user session should be eligible")
 	}
 
 	sub := base
 	sub.IsSubagent = true
-	if agentnaming.Due(namingPrefs(Settings{}), agentnaming.Record{}, sub, now) {
+	if agentnaming.Due(Settings{}.Naming.Prefs(), agentnaming.Record{}, sub, now) {
 		t.Fatal("subagent session must not be due for auto-naming")
 	}
 
 	intro := base
 	intro.SetAgentIntroduced(true)
-	if agentnaming.Due(namingPrefs(Settings{}), agentnaming.Record{}, intro, now) {
+	if agentnaming.Due(Settings{}.Naming.Prefs(), agentnaming.Record{}, intro, now) {
 		t.Fatal("agent_introduced session must not be due for auto-naming")
 	}
 
@@ -303,7 +303,7 @@ func TestRequestedAgentNameIgnoresBackgroundLimits(t *testing.T) {
 		}
 		namingReply(w, "修复 PDF 导出图片")
 	})
-	setSettings(t, s, func(v *Settings) { off := false; v.AgentAutoNaming = &off })
+	setSettings(t, s, func(v *Settings) { v.Naming.Turn(false) })
 	c := f.sessions["server"][0]
 	putAgentNameRecord(t, s, agentnaming.Record{Machine: "server", Session: "s1", Title: "整理导出文档", RawTitle: c.Title, Changes: 1, NamedAt: time.Now().Add(-time.Hour), Failures: 2, LastFailure: "invalid_name", NextAttempt: time.Now().Add(time.Hour)})
 	if s.agentNaming().TryName(context.Background(), "server", c, time.Now()) || calls.Load() != 0 {
@@ -716,7 +716,7 @@ func TestAgentNameUsesHerdrTabAndProtectsManualRename(t *testing.T) {
 	ctx := context.Background()
 	interval, limit := 1, 3
 	setSettings(t, s, func(v *Settings) {
-		v.AgentAutoNamingIntervalHours, v.AgentAutoNamingMax = &interval, &limit
+		v.Naming.Limit(limit, interval)
 	})
 	c := f.sessions["server"][0]
 	c.SpaceKind, c.SlotID, c.SlotName = "herdr", "w1:t1", "agent-1"

@@ -160,7 +160,7 @@ func (s *Service) todoViewsCheck(gen, writes uint64, ids map[string]bool, now ti
 // related-work keys in the book so they read as the whole list has them.
 func (s *Service) todoViewsOf(ctx context.Context, ids map[string]bool, now time.Time) (todoProjection, error) {
 	cfg, _ := s.settingsLastGood(ctx)
-	list, err := s.collectTodoRows(ctx, false, ids, zoneOf(cfg.Timezone))
+	list, err := s.collectTodoRows(ctx, false, ids, cfg.Zone.Location())
 	if err != nil {
 		return todoProjection{}, err
 	}

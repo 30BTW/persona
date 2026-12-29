@@ -171,16 +171,16 @@ func TestMainAutoRotateCarriesSummaryTasksAndGrants(t *testing.T) {
 	s, f := newQuietServiceOn(t, st)
 	now := time.Now().UTC().Truncate(time.Second)
 	row := idleRotationFixture(t, s, f, now)
-	setSettings(t, s, func(v *Settings) { v.ConversationTagFilters = []string{"planning"} })
+	setSettings(t, s, func(v *Settings) { v.Groups.Set(nil, []string{"planning"}) })
 	checkProjection := func(step string) {
 		t.Helper()
 		var saved Settings
 		if ok, err := st.Setting(ctx, settingsKey, &saved); err != nil || !ok {
 			t.Fatalf("%s: read saved profile: present=%v err=%v", step, ok, err)
 		}
-		shown := s.settings(ctx).ConversationGroups
-		if saved.ConversationGroups != nil || len(shown) != 1 || shown[0].Tag != "planning" {
-			t.Fatalf("%s: filter-derived groups should be visible but not saved: saved=%#v shown=%v", step, saved.ConversationGroups, shown)
+		shown := s.settings(ctx).Groups.SavedGroups()
+		if saved.Groups.SavedGroups() != nil || len(shown) != 1 || shown[0].Tag != "planning" {
+			t.Fatalf("%s: filter-derived groups should be visible but not saved: saved=%#v shown=%v", step, saved.Groups.SavedGroups(), shown)
 		}
 	}
 	row.SetStartedAt(now.Add(-8 * 24 * time.Hour))

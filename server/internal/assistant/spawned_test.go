@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings/mainbackground"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -43,7 +44,10 @@ func TestSpawnedConversationFailureTellsParent(t *testing.T) {
 
 func TestMainBackgroundHoldsTurnSpawnNoticeDelivery(t *testing.T) {
 	h := newSpawnHarness(t)
-	setSettings(t, h.s, func(v *Settings) { v.Main = h.parent.SessionID; v.MainBackgroundHoldsTurn = new(true) })
+	setSettings(t, h.s, func(v *Settings) {
+		v.Main = h.parent.SessionID
+		v.MainBackground.Turn(mainbackground.HoldsTurnKey, true)
+	})
 	failID := h.spawn(t)
 	h.ended(proto.Session{SessionID: failID, MachineID: "server", Assistant: true, Status: proto.StatusDone,
 		Title: "竞品定价", TurnError: "API Error: 503", TurnErrorKind: proto.TurnErrorTransient, UpdatedAt: time.Now()})

@@ -10,23 +10,17 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
-const defaultMainCompactWindow = maincompact.DefaultWindow
-
-func validMainCompactWindow(w int) bool { return maincompact.ValidWindow(w) }
-
-func mainCompactWindowOf(v Settings) int { return maincompact.GlobalWindow(v.MainCompactWindow) }
-
 func putMainCompactWindow(ctx context.Context, s *Service, cfg Settings, machine, sid string, p map[string]any, tracked bool) {
-	s.models().PutMainCompactWindow(ctx, mainCompactWindowOf(cfg), machine, sid, p, tracked)
+	s.models().PutMainCompactWindow(ctx, cfg.MainCompact.Window(), machine, sid, p, tracked)
 }
 
 func (s *Service) setMainCompactWindow(ctx context.Context, v json.RawMessage) (*ownChange, error) {
 	var n *int // null is refused, not read as 0: that would turn the cap off
-	if err := json.Unmarshal(v, &n); err != nil || n == nil || !validMainCompactWindow(*n) {
+	if err := json.Unmarshal(v, &n); err != nil || n == nil || !maincompact.ValidWindow(*n) {
 		return nil, maincompact.ErrInvalidWindow
 	}
 	w := *n
-	before := mainCompactWindowOf(s.settings(ctx))
+	before := s.settings(ctx).MainCompact.Window()
 	if w == before {
 		return &ownChange{summary: "assistant.main_compact_window is unchanged"}, nil
 	}
@@ -44,13 +38,13 @@ func (s *Service) setMainCompactWindow(ctx context.Context, v json.RawMessage) (
 		return i18n.T(l, "assistant-settings_tool.change_main_compact_window", i18n.Args{"before": label(l, before), "after": label(l, w)})
 	},
 		apply: func(ctx context.Context) (string, error) {
-			if _, err := s.updateSettings(ctx, func(v *Settings) error { v.MainCompactWindow = &w; return nil }); err != nil {
+			if _, err := s.updateSettings(ctx, func(v *Settings) error { v.MainCompact.SetWindow(w); return nil }); err != nil {
 				return "", err
 			}
 			s.settingsChanged(ctx)
 			return savedMsg, nil
 		},
-		reversible: s.settingsReversible(ctx, before, w, func(v Settings) any { return v.MainCompactWindow },
-			func(v *Settings) error { v.MainCompactWindow = &w; return nil }, savedMsg, nil),
+		reversible: s.settingsReversible(ctx, before, w, func(v Settings) any { return v.MainCompact.WindowImage() },
+			func(v *Settings) error { v.MainCompact.SetWindow(w); return nil }, savedMsg, nil),
 	}, nil
 }

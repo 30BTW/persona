@@ -8,7 +8,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/safetyrefusal"
 	"github.com/nwverse/persona/server/internal/assistant/scheduledrun"
@@ -42,8 +41,8 @@ const (
 
 // LauncherFallbackHost is what the fallback needs from the root. It is optional: a host without it never falls back.
 type LauncherFallbackHost interface {
-	// ScheduleLauncherFallback is the tier and the stored switch, for autonomy.ScheduleLauncherFallbackSetting.
-	ScheduleLauncherFallback(ctx context.Context) (policy string, stored *bool)
+	// ScheduleLauncherFallback is the switch in effect (Settings.LauncherFallback).
+	ScheduleLauncherFallback(ctx context.Context) bool
 	// FallbackLaunchers lists what tier ("" for the assistant's current default launcher followed by the default
 	// collaboration role) can start on machine for a scheduled conversation, in order, without launchers whose health
 	// or gateway catalog says they cannot start now.
@@ -80,7 +79,7 @@ func (b *fallbackBook) first(id string) bool {
 // launcherFallbackHost is the host when the switch is in effect.
 func (c *Component) launcherFallbackHost(ctx context.Context) (LauncherFallbackHost, bool) {
 	h, ok := c.host.(LauncherFallbackHost)
-	if !ok || !autonomy.ScheduleLauncherFallbackSetting(h.ScheduleLauncherFallback(ctx)) {
+	if !ok || !h.ScheduleLauncherFallback(ctx) {
 		return nil, false
 	}
 	return h, true

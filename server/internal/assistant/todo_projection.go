@@ -93,7 +93,7 @@ func (s *Service) projectTodoReads(ctx context.Context, list []listedTodo, now t
 	if err := s.populateTodoStartWaits(ctx, list, states, now, bounded, queueIDs); err != nil {
 		return todoProjection{err: err}
 	}
-	facts, err := s.todoFactsOf(ctx, list, zoneOf(cfg.Timezone), now)
+	facts, err := s.todoFactsOf(ctx, list, cfg.Zone.Location(), now)
 	if err != nil {
 		return todoProjection{err: err}
 	}
@@ -145,7 +145,7 @@ func (s *Service) projectTodoReads(ctx context.Context, list []listedTodo, now t
 		work := row.classifyTask(bf.HasCriteria() || len(reposByTodo[row.ID]) > 0)
 		p.tasks[i].listed = assistantwire.ListedTaskRow(row.hasChildren, work, checklist, row.isConcern(), isAskTodo(row.ID), assistantwire.OwnerRowsEnabled(ctx))
 		p.tasks[i].own = row.isConcern() || isAskTodo(row.ID)
-		f.RequiresDeployment = taskapp.EffectiveDeliveryGate(deliveryGateOf(cfg), mode) == deliveryGateLive
+		f.RequiresDeployment = taskapp.EffectiveDeliveryGate(cfg.Delivery.Gate(), mode) == deliveryGateLive
 	}
 	manager, lang := s.taskManagerID(), string(i18n.From(ctx).Or(s.lang(ctx)))
 	visitTask := func(i int, view assistantwire.TodoSummary, wait *assistantwire.TodoWait, _ string, blocker assistantwire.TodoBlockerID) {

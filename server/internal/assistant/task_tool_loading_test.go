@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/toolfold"
 )
@@ -21,7 +22,7 @@ func TestCoreTaskToolLoading(t *testing.T) {
 		v.Main = "main0001"
 		v.Leaders = []string{"lead0001"}
 		v.Tools.Fold(false) // exercise DeferLoading marks
-		v.TasksKernel.state = labsOff
+		v.Retired = savedtest.Retired("tasks_kernel", false)
 		v.TodosV2 = new(false)
 	})
 	discover := func(ctx context.Context, session string) []proto.Tool {

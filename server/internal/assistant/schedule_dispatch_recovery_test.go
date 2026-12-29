@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -193,7 +194,7 @@ func TestRunDueRestartBetweenStartedAndDispatch(t *testing.T) {
 			t.Run("timely daily dispatches within catch-up window", func(t *testing.T) {
 				st := backend.make(t)
 				n := readyHub()
-				n.settings = &Settings{Timezone: "UTC"}
+				n.settings = &Settings{Zone: timezone.Named("UTC")}
 				first := newServiceOn(t, n, st)
 				due := time.Now().UTC().Add(-2 * time.Minute).Truncate(time.Minute)
 				admitAt := due.Add(time.Second)
@@ -231,7 +232,7 @@ func TestRunDueRestartBetweenStartedAndDispatch(t *testing.T) {
 			t.Run("stale daily records visible skip after long outage", func(t *testing.T) {
 				st := backend.make(t)
 				n := readyHub()
-				n.settings = &Settings{Timezone: "UTC"}
+				n.settings = &Settings{Zone: timezone.Named("UTC")}
 				first := newServiceOn(t, n, st)
 				due := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Minute)
 				admitAt := due.Add(time.Minute)

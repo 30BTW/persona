@@ -1560,7 +1560,7 @@ func newSupervisedEnvWith(t *testing.T, background bool, agentDirs *memAgentDirs
 	setSettings(t, s, func(v *Settings) {
 		v.Main, v.MachineID, v.Leaders = "conv1", "server", []string{"lead1"}
 		off := false
-		v.MainTasksQuiet = &off
+		v.TaskQuiet.Turn(off)
 		if background {
 			v.BackgroundSupervisor, v.BackgroundSupervisorMachineID = "bg1", "server"
 		} else {

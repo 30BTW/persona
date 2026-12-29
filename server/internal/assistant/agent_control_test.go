@@ -13,6 +13,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -465,7 +466,7 @@ func TestAgentInterruptReportsOnlyAnEndedTurnAsStopped(t *testing.T) {
 	// In a bubble the settle waits that run out pass on its clock, and a list that catches up lands before they end.
 	synctest.Test(t, func(t *testing.T) {
 		f := newFakeHub() // newQuietService's, with no model server: its accept loop would hold the bubble's clock
-		f.sessions["box"], f.settings, f.ownModels = nil, &Settings{Timezone: "Asia/Shanghai"}, true
+		f.sessions["box"], f.settings, f.ownModels = nil, &Settings{Zone: timezone.Named("Asia/Shanghai")}, true
 		s := newQuietServiceOnHub(t, f, nil, shortSuperviseTimings, Options{})
 		endFleetQueue(t, s)
 		working := proto.Session{SessionID: "s1abcdef", MachineID: "box", Cwd: "/code/app", Agent: "pi",

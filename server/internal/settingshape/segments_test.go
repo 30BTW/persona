@@ -2,6 +2,8 @@ package settingshape
 
 import (
 	"encoding/json"
+	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -74,6 +76,42 @@ func TestDeclaredFieldKeepsItsMemberFromSegment(t *testing.T) {
 		t.Errorf("segment did not read its member: %v, %v", seg.v.One, err)
 	}
 }
+
+// Leaving out a member the request declares must not change how the others decode: sent twice, in another case, or null.
+func TestHiddenMemberLeavesRepeatsAsSent(t *testing.T) {
+	type stored struct {
+		One    *bool           `json:"one"`
+		Number json.RawMessage `json:"number"`
+		Hidden *bool           `json:"hidden"`
+	}
+	var request struct {
+		Hidden json.RawMessage `json:"hidden"`
+	}
+	for _, data := range []string{
+		`{"one":true,"ONE":false,"hidden":1}`,
+		`{"ONE":false,"hidden":1,"one":true}`,
+		`{"hidden":1,"one":1,"one":false}`,
+		`{"one":false,"HIDDEN":1,"ONE":null}`,
+		`{"Hidden":1,"\u006fne":true,"number":12345678901234567890}`,
+		`{"hidden":1}`, `{}`, `null`, `[true]`,
+	} {
+		seg := &segOf[stored]{}
+		err := UnmarshalSegments([]byte(data), &request, []Segment{seg})
+		var want stored
+		wantErr := json.Unmarshal([]byte(hiddenMember.ReplaceAllString(data, `"unknown":`)), &want)
+		if (err == nil) != (wantErr == nil) || !reflect.DeepEqual(seg.v, want) {
+			t.Errorf("%s: %+v, %v; want %+v, %v", data, seg.v, err, want, wantErr)
+		}
+	}
+}
+
+var hiddenMember = regexp.MustCompile(`(?i)"hidden":`)
+
+type segOf[T any] struct{ v T }
+
+func (s segOf[T]) MarshalJSON() ([]byte, error)  { return json.Marshal(s.v) }
+func (s *segOf[T]) UnmarshalJSON(b []byte) error { return json.Unmarshal(b, &s.v) }
+func (*segOf[T]) SegmentKeys() []string          { return Keys[T]() }
 
 func TestWrongTypeLeavesOtherMembersDecoded(t *testing.T) {
 	for _, data := range []string{`{"two":"x","one":true,"three":3}`, `{"two":2,"bad":0,"one":true,"three":3}`} {

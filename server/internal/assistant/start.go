@@ -21,6 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/callerror"
 	directionowner "github.com/nwverse/persona/server/internal/assistant/conversation/direction"
 	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
+	"github.com/nwverse/persona/server/internal/assistant/featurechannel"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistant/instprep"
 	"github.com/nwverse/persona/server/internal/assistant/larkxdm"
@@ -30,6 +31,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/sessionauth/sessionprofile"
 	assistantsettings "github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/settings/processpolicy"
+	"github.com/nwverse/persona/server/internal/assistant/settings/promptprofile"
 	"github.com/nwverse/persona/server/internal/assistant/sharedelegation"
 	"github.com/nwverse/persona/server/internal/assistant/startops"
 	"github.com/nwverse/persona/server/internal/assistant/supervisionrole"
@@ -89,10 +91,10 @@ func (s *Service) assistantPrompt(ctx context.Context, here string, larkCLI bool
 	hello := s.hello(ctx)
 	compact := assistantsettings.ReadCompact(ctx, s.store())
 	d := prompts.AssistantClaudeMD{ModelLed: settings.modelLedOn(), Autonomous: settings.autonomousOn(), Owner: strings.TrimSpace(hello.Owner), Assistant: hello.AssistantName, Notes: s.notes(ctx), ExtraDirs: s.knowledge.ExtraDirs(ctx),
-		KnowledgeDir: s.knowledge.Dir(), LarkCLI: larkCLI, Language: answerLanguage(hello.Locale), VisualAnswersDensity: assistantsettings.VisualAnswersDensityMode(settings.VisualAnswersDensity),
+		KnowledgeDir: s.knowledge.Dir(), LarkCLI: larkCLI, Language: answerLanguage(hello.Locale), VisualAnswersDensity: settings.Visual.Density(),
 		BackgroundSupervisor: s.backgroundOn(settings), UrgentCall: s.urgentcall().Prompt(ctx),
-		CollaborationRoles: settings.collaborationRolesOn(), SOTAToolSurface: s.sotaToolSurfaceOn(ctx), WriteBoundary: !s.commandGate.Features().Boundary().IsZero(),
-		PromptRuntimeSlim: settings.promptRuntimeSlimOn(), Direct: settings.directPromptOn(), AutoMemoryOff: hello.Assistant.AutoMemoryOff, PrimaryMemoryWriter: s.knowledge.MemoryRetainConfigured(), CompactMode: compact.Mode, CompactCustom: compact.Custom}
+		CollaborationRoles: settings.Features.On(featurechannel.FeatureCollaborationRoles()), SOTAToolSurface: s.sotaToolSurfaceOn(ctx), WriteBoundary: !s.commandGate.Features().Boundary().IsZero(),
+		PromptRuntimeSlim: settings.Prompt.RuntimeSlim(settings.promptAutonomous()), Direct: settings.directPromptOn(), AutoMemoryOff: hello.Assistant.AutoMemoryOff, PrimaryMemoryWriter: s.knowledge.MemoryRetainConfigured(), CompactMode: compact.Mode, CompactCustom: compact.Custom}
 	phoneTools := s.phoneTools(ctx)
 	phoneNames := make([]string, len(phoneTools))
 	for i, tool := range phoneTools {
@@ -189,7 +191,7 @@ func (s *Service) prepareSpaceOnce(ctx context.Context, machine, space string, o
 	settings := s.settings(ctx)
 	if tmpl == trackTemplateAssistant {
 		d := s.assistantPrompt(ctx, machine, conns.LarkCLI, settings)
-		workGuide := settings.workGuideOn() || d.Direct // the direct instructions leave the rest to the persona-work skill
+		workGuide := settings.Prompt.WorkGuide() || d.Direct // the direct instructions leave the rest to the persona-work skill
 		variants := instprep.RenderInstructionVariants(d, workGuide)
 		own, onDemand, viewsGuide = variants.Full, variants.WorkGuide, variants.Views
 		d.NonClaude = true
@@ -197,7 +199,7 @@ func (s *Service) prepareSpaceOnce(ctx context.Context, machine, space string, o
 		sum := sha256.Sum256([]byte(own))
 		pluginParams["base_digest"] = hex.EncodeToString(sum[:16])
 		supervisionRef = prompts.RenderSupervisionReference(settings.supervisionParts(supervisionrole.RoleMain()))
-		promptProfile = assistantsettings.PromptProfileFor(d.Direct, d.PromptRuntimeSlim && !settings.autonomousOn())
+		promptProfile = promptprofile.ProfileFor(d.Direct, d.PromptRuntimeSlim && !settings.autonomousOn())
 	}
 	if err := s.appCall(ctx, AppPlugins, PluginsAssistant, pluginParams, &plugins); err != nil {
 		return "", false, err
@@ -208,12 +210,12 @@ func (s *Service) prepareSpaceOnce(ctx context.Context, machine, space string, o
 	var prepExt instprep.PreparedExtensions
 	switch tmpl {
 	case trackTemplateAssistant:
-		prepExt = instprep.PrepareExtensionInstructions(settings.ExtensionInstructionsMode, plugins.Instructions, plugins.InstructionBlocks)
+		prepExt = instprep.PrepareExtensionInstructions(settings.Instructions.Mode(), plugins.Instructions, plugins.InstructionBlocks)
 	case trackTemplateHealth:
 		own, viewsGuide = prompts.RenderAssistantHealthClaudeMDVariants(s.healthPrompt(ctx, machine))
 	case trackTemplateSpace:
 		own = s.spaceClaudeMD(ctx, machine, track, false)
-		if settings.workGuideOn() {
+		if settings.Prompt.WorkGuide() {
 			onDemand = s.spaceClaudeMD(ctx, machine, track, true)
 		}
 	}

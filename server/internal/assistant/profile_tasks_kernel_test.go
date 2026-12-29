@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 )
@@ -19,9 +21,13 @@ func TestTasksGASettingsLifecycle(t *testing.T) {
 	check := func(s *Service, method, body, zone string) {
 		t.Helper()
 		response, state := permissionSettingsRequest(t, s, method, "/api/v1/assistant", s.id, "full", body)
-		if response.Code != http.StatusOK || !state.TasksKernel || state.Timezone != zone {
+		var wire timezone.Settings
+		if err := json.Unmarshal(response.Body.Bytes(), &wire); err != nil {
+			t.Fatal(err)
+		}
+		if response.Code != http.StatusOK || !state.TasksKernel || wire.Name() != zone {
 			t.Fatalf("%s %s: HTTP %d, task-kernel=%t, timezone %q, want 200, task-kernel on and timezone %q",
-				method, body, response.Code, state.TasksKernel, state.Timezone, zone)
+				method, body, response.Code, state.TasksKernel, wire.Name(), zone)
 		}
 		assertProfileWireAbsent(t, response, "todos_v2", "settings_v2", "integrations_v2")
 		if method == http.MethodPut {
@@ -73,7 +79,7 @@ func TestTasksKernelSettingsValidation(t *testing.T) {
 			}
 		})
 	}
-	if saved, ok := s.savedSettings(t.Context()); !ok || saved.TasksKernel.isSet() || saved.TodosV2 != nil {
+	if saved, ok := s.savedSettings(t.Context()); !ok || strings.Contains(rawSetting(t, s, settingsKey), "tasks_kernel") || saved.TodosV2 != nil {
 		t.Fatal("a rejected patch changed the saved preferences")
 	}
 }
@@ -99,14 +105,11 @@ func TestSettingsV2ShellRetired(t *testing.T) {
 
 				hub := newFakeHub().withMachine()
 				s := newServiceOn(t, hub, store)
-				getW, view := permissionSettingsRequest(t, s, http.MethodGet, path, s.managerIdentity(), "full", "")
+				getW, _ := permissionSettingsRequest(t, s, http.MethodGet, path, s.managerIdentity(), "full", "")
 				if getW.Code != http.StatusOK {
 					t.Fatalf("GET: %d %s", getW.Code, getW.Body)
 				}
 				assertProfileWireAbsent(t, getW, "settings_v2")
-				if view.SettingsV2.isSet() {
-					t.Fatalf("promoted settings_v2 must be scrubbed from the view, got %+v", view.SettingsV2)
-				}
 				if rawSetting(t, s, settingsKey) != string(initial) {
 					t.Fatal("reading the profile changed the stored preference")
 				}

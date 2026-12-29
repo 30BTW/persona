@@ -57,7 +57,7 @@ func (s *Service) healthStrengthAtlasView(v Settings) *bool {
 	if !s.healthOn() {
 		return nil
 	}
-	on := v.on(featurechannel.FeatureHealthStrengthAtlas())
+	on := v.Features.On(featurechannel.FeatureHealthStrengthAtlas())
 	return &on
 }
 

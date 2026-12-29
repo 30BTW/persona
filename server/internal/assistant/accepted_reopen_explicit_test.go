@@ -14,6 +14,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -66,7 +67,7 @@ func inBubble(may bool, fn func(t *testing.T)) func(t *testing.T) {
 	}
 	return func(t *testing.T) {
 		f := newFakeHub()
-		f.sessions["box"], f.settings = nil, &Settings{Timezone: "Asia/Shanghai"}
+		f.sessions["box"], f.settings = nil, &Settings{Zone: timezone.Named("Asia/Shanghai")}
 		f.fakeModel(t)
 		model, _ := url.Parse(f.hello.Models.AI.BaseURL)
 		proxy := httptest.NewServer(httputil.NewSingleHostReverseProxy(model))

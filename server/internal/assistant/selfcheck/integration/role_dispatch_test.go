@@ -8,22 +8,22 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/convtags/grouptest"
 	"github.com/nwverse/persona/server/internal/assistant/kernel"
+	"github.com/nwverse/persona/server/internal/assistant/settings/featurechoice/choicetest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func TestTaskDispatchRolePipelineSurfaceAndGating(t *testing.T) {
 	ctx := t.Context()
-	boolPtr := func(b bool) *bool { return &b }
 
 	newService := func(rolesOn bool) *assistant.Service {
 		t.Helper()
 		node := grouptest.Inventory("server", "conv1")
 		f := newEvidenceFixture(t, nil, "")
 		cfg := assistant.Settings{
-			MachineID:          "server",
-			Main:               "conv1",
-			CollaborationRoles: boolPtr(rolesOn),
+			MachineID: "server",
+			Main:      "conv1",
+			Features:  choicetest.Trial("collaboration_roles", rolesOn),
 		}
 		cfg.Tools.UseSurface("", assistantwire.ToolSurfaceUpdate{Mode: assistantwire.ToolSurfaceCompact, ExpectedMode: assistantwire.ToolSurfaceLegacy})
 		if err := f.store.PutSetting(ctx, "assistant", cfg); err != nil {

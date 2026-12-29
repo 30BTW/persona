@@ -23,7 +23,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/promisecheck"
 	"github.com/nwverse/persona/server/internal/assistant/reconcile"
 	"github.com/nwverse/persona/server/internal/assistant/segmentrotate"
-	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/undeliveredbg"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -1140,7 +1139,7 @@ func (s *Service) advanceLogicalSwitch(ctx context.Context, st logicalhistory.Lo
 		} else if len(handoff) == 0 {
 			// Resolve once for both forwarding and creation. The original carry still controls explicit rotation.
 			carry := p.Carry
-			if carry == assistantwire.SegmentCarryUnset && settings.BoolOn(s.settings(ctx).SwitchReferenceHandoff) {
+			if carry == assistantwire.SegmentCarryUnset && s.settings(ctx).Carry.ByReference() {
 				carry = assistantwire.SegmentCarryReference
 			}
 			summaryTarget := s.convswitch().SummaryTarget(ctx, c.MachineID, c.SessionID, op.OperationID)
@@ -1162,7 +1161,7 @@ func (s *Service) advanceLogicalSwitch(ctx context.Context, st logicalhistory.Lo
 					return err
 				}
 				h.OpenTodos = s.segmentTodos(ctx, c.SessionID, c.MachineID, h.Summary)
-				if s.settings(ctx).workGuideOn() {
+				if s.settings(ctx).Prompt.WorkGuide() {
 					h.WorkflowProtocols = segmentrotate.FormatWorkflowProtocols([]string{segmentrotate.DefaultWorkGuideProtocolSummary(string(s.lang(ctx)))})
 				}
 				handoff, err = json.Marshal(boundLogicalHandoff(h))

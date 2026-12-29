@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -227,7 +228,7 @@ func TestGoldenAssistantSnapshotCloseout(t *testing.T) {
 	s := ft.s
 	ft.f.devices = []Device{{ID: "server", Name: "服务器", Online: true, Reachable: true}}
 	ft.d.add("server", "服务器")
-	setSettings(t, s, func(v *Settings) { v.Timezone = "Asia/Shanghai" })
+	setSettings(t, s, func(v *Settings) { v.Zone = timezone.Named("Asia/Shanghai") })
 	at := time.Now().Add(-10 * time.Minute).UTC()
 	ft.d.setSessions("server", []proto.Session{
 		{SessionID: "aaaaaaaa-1", Cwd: "/code/demo", Title: "修登录", Status: proto.StatusDone, UpdatedAt: at},

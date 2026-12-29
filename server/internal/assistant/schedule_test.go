@@ -15,13 +15,14 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/schedulebackoff"
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
 func TestDueTasksRunOnceAndStaleDailyOnesAreSkipped(t *testing.T) {
 	f := newFakeHub()
-	f.settings = &Settings{Timezone: "Asia/Shanghai"}
+	f.settings = &Settings{Zone: timezone.Named("Asia/Shanghai")}
 	h := newStorelessService(t, f)
 	loc, _ := time.LoadLocation("Asia/Shanghai")
 	at := func(hh, mm int) time.Time { return time.Date(2026, 10, 26, hh, mm, 0, 0, loc) }
@@ -80,7 +81,7 @@ func TestDueTasksRunOnceAndStaleDailyOnesAreSkipped(t *testing.T) {
 // back two minutes only, and the run was dropped without a trace).
 func TestWeekdayTaskCatchesUpOnMonday(t *testing.T) {
 	f := readyHub() // a set-up computer: a skip here is a missed time, not one for want of a computer
-	f.settings = &Settings{Timezone: "Asia/Shanghai"}
+	f.settings = &Settings{Zone: timezone.Named("Asia/Shanghai")}
 	h := newStorelessService(t, f)
 	loc, _ := time.LoadLocation("Asia/Shanghai")
 	friday := time.Date(2026, 10, 30, 9, 0, 0, 0, loc)
@@ -121,7 +122,7 @@ func TestWeekdayTaskCatchesUpOnMonday(t *testing.T) {
 // turns it into one task every 30 minutes, with the launcher and mode the user picked, and later ones change nothing.
 func TestARunReschedulingItselfKeepsOneTask(t *testing.T) {
 	f := newFakeHub()
-	f.settings = &Settings{Timezone: "Asia/Shanghai"}
+	f.settings = &Settings{Zone: timezone.Named("Asia/Shanghai")}
 	h := newStorelessService(t, f)
 	m := "server"
 	prompt := "按手册巡检一次，最后用 schedule_followup（new_conversation=true，at=30m，prompt 和本条相同）安排下一次。"
@@ -183,7 +184,7 @@ func TestARunReschedulingItselfKeepsOneTask(t *testing.T) {
 // back, and another conversation's run of the same task's text is not confused with it (#4792).
 func TestARunOfADeletedTaskDoesNotBringItBack(t *testing.T) {
 	f := newFakeHub()
-	f.settings = &Settings{Timezone: "Asia/Shanghai"}
+	f.settings = &Settings{Zone: timezone.Named("Asia/Shanghai")}
 	h := newStorelessService(t, f)
 	prompt := "按手册巡检一次，最后用 schedule_followup（new_conversation=true，at=30m，prompt 和本条相同）安排下一次。"
 	setTasks(h, schedule.Task{ID: "fu_1", Title: "30 分钟巡检", Prompt: prompt, Repeat: schedule.RepeatOnce, At: time.Now().Add(-time.Minute),
@@ -243,7 +244,7 @@ func TestARunThatCancelsItsOwnTaskCanScheduleItAgain(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFakeHub()
-			f.settings = &Settings{Timezone: "Asia/Shanghai"}
+			f.settings = &Settings{Zone: timezone.Named("Asia/Shanghai")}
 			h := newStorelessService(t, f)
 			setTasks(h, schedule.Task{ID: "fu_1", Title: title, Prompt: "Look at how the work is going.", Repeat: schedule.RepeatCron, Cron: "30 12 * * *",
 				Enabled: true, LastRun: time.Now().Add(-27 * time.Minute), MachineID: "server", SessionID: "run-1"})
@@ -331,7 +332,7 @@ func TestScheduleFollowupRejectsIntervalOverAWeek(t *testing.T) {
 
 func TestScheduleRoutineTool(t *testing.T) {
 	f := newFakeHub()
-	f.settings = &Settings{Timezone: "Asia/Shanghai"}
+	f.settings = &Settings{Zone: timezone.Named("Asia/Shanghai")}
 	h := newStorelessService(t, f)
 	attestScheduleOwnerTurn(t, h, f, "server", "s1", "每天定时帮我新建或修改这个周期任务")
 	out, err := h.schedule().ToolScheduleRoutine(context.Background(), "server", "s1", json.RawMessage(`{"title":"周报","prompt":"起草周报","time":"17:00","weekdays":[5],"user_requested":true}`))
@@ -374,7 +375,7 @@ func TestScheduleAcrossHubRestart(t *testing.T) {
 	at := func(h, m int) time.Time { return time.Date(2026, 10, 26, h, m, 0, 0, loc) }
 	boot := func() *Service {
 		f := newFakeHub()
-		f.settings = &Settings{Timezone: "Asia/Shanghai"}
+		f.settings = &Settings{Zone: timezone.Named("Asia/Shanghai")}
 		return newServiceOn(t, f, store)
 	}
 	h1 := boot()
@@ -562,7 +563,7 @@ func TestScheduleReadFailureNeverOverwrites(t *testing.T) {
 // Retimed to later today it still runs today; a hub that really was down still records the miss.
 func TestNoMissRecordedForARunBeforeTheTaskWasArmed(t *testing.T) {
 	f := readyHub() // a set-up computer: a skip here is a missed time, not one for want of a computer
-	f.settings = &Settings{Timezone: "Asia/Shanghai"}
+	f.settings = &Settings{Zone: timezone.Named("Asia/Shanghai")}
 	h := newStorelessService(t, f)
 	loc, _ := time.LoadLocation("Asia/Shanghai")
 	wed := func(hh, mm int) time.Time { return time.Date(2026, 11, 4, hh, mm, 0, 0, loc) }
@@ -621,7 +622,7 @@ func TestNoMissRecordedForARunBeforeTheTaskWasArmed(t *testing.T) {
 // try it (review of #3915: armed at 10:05:20 it waited until tomorrow). Through the app's routes, as the app does it.
 func TestTaskArmedDuringItsMinuteRunsToday(t *testing.T) {
 	f := readyHub() // a set-up computer: a skip here is a missed time, not one for want of a computer
-	f.settings = &Settings{Timezone: "Asia/Shanghai"}
+	f.settings = &Settings{Zone: timezone.Named("Asia/Shanghai")}
 	h := newStorelessService(t, f)
 	loc, _ := time.LoadLocation("Asia/Shanghai")
 	at := time.Date(2026, 11, 4, 10, 5, 20, 0, loc)

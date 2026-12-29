@@ -60,7 +60,7 @@ func todoRevisionPrefsOf(v Settings) todoRevisionPrefs {
 	return todoRevisionPrefs{
 		V2: true, FoldChildren: v.todosV2FoldChildrenOn(),
 		PendingReview: v.todosV2PendingReviewSLAHours(), CanWait: v.todosV2CanWaitSLAHours(),
-		Timezone: v.Timezone, AutoSeen: v.todosV2AutoSeenMode(), QuietHours: v.todosV2QuietHours(),
+		Timezone: v.Zone.Name(), AutoSeen: v.todosV2AutoSeenMode(), QuietHours: v.todosV2QuietHours(),
 		DigestMinutes: v.todosV2DigestWindowMinutes(), RestartResume: v.restartAutoResumeOn(),
 		PrioritizeOwnerRequests: prioritizeOwnerRequestsOf(v), RuleSuggestions: quietOn(v.RuleSuggestionsEnabled),
 	}
@@ -85,7 +85,7 @@ func (s *Service) todoCountRevision(writes uint64, cfg Settings, counts assistan
 // GET /todos board stamps into count_revision. Write receipts fingerprint these full-board totals so a base
 // revision names the snapshot the bounded write delta is applied to; the delta itself stays window-scoped.
 func (s *Service) todoBoardCountsAt(ctx context.Context, now time.Time, cfg Settings) (assistantwire.TodoBoardCounts, error) {
-	rows, err := s.collectTodoRows(ctx, false, nil, zoneOf(cfg.Timezone))
+	rows, err := s.collectTodoRows(ctx, false, nil, cfg.Zone.Location())
 	if err != nil {
 		return assistantwire.TodoBoardCounts{}, err
 	}

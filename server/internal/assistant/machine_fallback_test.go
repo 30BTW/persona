@@ -34,7 +34,8 @@ func offlineMain(t *testing.T) *machineFallbackTestRig {
 	r := newMachineFallbackRig(t)
 	setSettings(t, r.s, func(cfg *Settings) {
 		cfg.MachineID, cfg.MainMachineID, cfg.Main, cfg.Launcher = "server", "server", "main-chat", "claude"
-		cfg.MachineFallbacks, cfg.MachineFallbackMinutes = []string{"backup-a", "backup-b"}, ptr(5)
+		cfg.Fallbacks.SetMachines([]string{"backup-a", "backup-b"})
+		cfg.Fallbacks.SetMachineMinutes(5)
 	})
 	r.setOnline("server", false)
 	r.s.noteNodeOffline("server", time.Now().Add(-10*time.Minute))
@@ -79,7 +80,7 @@ func (r *machineFallbackTestRig) moveFromAlias(t *testing.T, id, target, summary
 		t.Fatalf("wrong failover route: %+v", b)
 	}
 	// Only the configured name changes between admission and preparation.
-	setSettings(t, r.s, func(cfg *Settings) { cfg.MachineFallbacks = []string{"old-backup"} })
+	setSettings(t, r.s, func(cfg *Settings) { cfg.Fallbacks.SetMachines([]string{"old-backup"}) })
 	conversationSwitchTestDrive(t, r.s, b[0].ID, map[string]string{id: convswitch.Switched})
 	r.s.undeliveredPass(ctx, time.Now())
 	waitFor(t, "backlog to reach "+target, func() bool {
@@ -172,7 +173,7 @@ func TestMachineFallbackReconnectNoSplitBrainAndEpochFenceProtectsManualChange(t
 	}
 
 	// Reconnecting the public root does not move the active segment back.
-	setSettings(t, r.s, func(cfg *Settings) { cfg.MachineFallbacks = []string{"backup-a", "backup-b", "server"} })
+	setSettings(t, r.s, func(cfg *Settings) { cfg.Fallbacks.SetMachines([]string{"backup-a", "backup-b", "server"}) })
 	r.s.machineFallbackSweep(ctx, time.Now())
 	if len(machineFallbackBatches(t, r.s)) != len(state.Batches) {
 		t.Fatal("moved back to the reconnected root")
@@ -230,7 +231,7 @@ func TestMachineFallbackRevalidation(t *testing.T) {
 					r.s.noteNodeOnline("server", time.Now().Add(-8*time.Minute))
 					r.s.noteNodeOffline("server", time.Now().Add(-7*time.Minute))
 				case "revoked":
-					setSettings(t, r.s, func(cfg *Settings) { cfg.MachineFallbacks = nil })
+					setSettings(t, r.s, func(cfg *Settings) { cfg.Fallbacks.SetMachines(nil) })
 				case "changed main":
 					setSettings(t, r.s, func(cfg *Settings) { cfg.Main = "new-main" })
 				case "moved main":
@@ -323,7 +324,10 @@ func TestMachineFallbackDoesNotMove(t *testing.T) {
 	}{{"empty list", nil, 5}, {"below threshold", []string{"backup-a"}, 20}} {
 		t.Run(tc.name, func(t *testing.T) {
 			r, ctx := offlineMain(t), t.Context()
-			setSettings(t, r.s, func(cfg *Settings) { cfg.MachineFallbacks, cfg.MachineFallbackMinutes = tc.backups, &tc.minutes })
+			setSettings(t, r.s, func(cfg *Settings) {
+				cfg.Fallbacks.SetMachines(tc.backups)
+				cfg.Fallbacks.SetMachineMinutes(tc.minutes)
+			})
 			r.seedHistory(t, "server", "main-chat", "Context.")
 			r.s.machineFallbackSweep(ctx, time.Now())
 			if batches := machineFallbackBatches(t, r.s); len(batches) != 0 {
@@ -338,7 +342,7 @@ func TestMachineFallbackDoesNotMove(t *testing.T) {
 
 func TestMachineFallbackScheduleRoutineFallback(t *testing.T) {
 	r, ctx := offlineMain(t), t.Context()
-	setSettings(t, r.s, func(cfg *Settings) { cfg.MachineFallbacks = []string{"work-pc", "backup-a", "backup-b"} })
+	setSettings(t, r.s, func(cfg *Settings) { cfg.Fallbacks.SetMachines([]string{"work-pc", "backup-a", "backup-b"}) })
 	// Unbound routine falls back to work-pc (legacy WorkMachines is treated as personal).
 	if got := r.s.schedule().TaskMachine(ctx, schedule.Task{ID: "unbound"}); got != "work-pc" {
 		t.Fatalf("expected unbound routine to fall back to work-pc, got %q", got)
@@ -365,7 +369,7 @@ func TestMachineFallbackSettingsValidation(t *testing.T) {
 	}
 	_, err = ch.apply(ctx)
 	mustDo(t, err)
-	if got := machineFallbacksOf(r.s.settings(ctx)); len(got) != 2 || got[0] != "backup-a" || got[1] != "backup-b" {
+	if got := r.s.settings(ctx).Fallbacks.Machines(); len(got) != 2 || got[0] != "backup-a" || got[1] != "backup-b" {
 		t.Fatalf("saved machine_fallbacks: %+v", got)
 	}
 	if _, err := r.s.setMachineFallbackMinutes(ctx, json.RawMessage(`0`)); err == nil {
@@ -380,7 +384,7 @@ func TestMachineFallbackSettingsValidation(t *testing.T) {
 	}
 	_, err = mch.apply(ctx)
 	mustDo(t, err)
-	if got := machineFallbackMinutesOf(r.s.settings(ctx)); got != 7 {
+	if got := r.s.settings(ctx).Fallbacks.MachineMinutes(); got != 7 {
 		t.Fatalf("saved machine_fallback_minutes: got %d, want 7", got)
 	}
 }

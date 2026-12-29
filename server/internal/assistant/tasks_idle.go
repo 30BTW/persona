@@ -135,7 +135,7 @@ func (s *Service) closeIdleAgents(ctx context.Context, refused taskCloseRefused,
 	if (idle <= 0 && done <= 0) || !s.todosLoaded() {
 		return
 	}
-	fleetPins, convPins := s.pinsNow().Sessions, cfg.PinnedConversations
+	fleetPins, convPins := s.pinsNow().Sessions, cfg.Lists.Pins()
 	now := s.taskActivityNow()
 	running := map[[2]string]bool{}
 	closedTasks := map[[2]string]bool{}
@@ -223,7 +223,7 @@ func (s *Service) sessionMemoryReclaimEligible(ctx context.Context, machineID st
 		return false
 	}
 	cfg := s.settings(ctx)
-	if idleclose.SessionOrAliasPinned(machineID, c, s.pinsNow().Sessions, cfg.PinnedConversations, s.sameMachine) {
+	if idleclose.SessionOrAliasPinned(machineID, c, s.pinsNow().Sessions, cfg.Lists.Pins(), s.sameMachine) {
 		return false
 	}
 	if idleclose.AnySessionID(c, func(sid string) bool {

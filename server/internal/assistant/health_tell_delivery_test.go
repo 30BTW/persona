@@ -12,6 +12,8 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/healthtell"
+	"github.com/nwverse/persona/server/internal/assistant/settings/featurechoice/choicetest"
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -138,7 +140,7 @@ func TestHealthTellContinuesTodaysChat(t *testing.T) {
 	s, f, st := healthTellService(t)
 	tellNodeListsStarts(f)
 	ctx := t.Context()
-	setSettings(t, s, func(v *Settings) { v.Timezone = "Asia/Tokyo" })
+	setSettings(t, s, func(v *Settings) { v.Zone = timezone.Named("Asia/Tokyo") })
 	// Two receipt dates straddle Tokyo's midnight while staying in the same UTC date.
 	now := time.Now().UTC()
 	midnight := time.Date(now.Year(), now.Month(), now.Day(), 15, 0, 0, 0, time.UTC)
@@ -331,7 +333,9 @@ func TestHealthTellRepliesPushFixedText(t *testing.T) {
 func TestHealthMainChatFromAppStart(t *testing.T) {
 	s, f, st := healthTellService(t)
 	tellNodeListsStarts(f)
-	setSettings(t, s, func(v *Settings) { v.HealthMainChat = assistantwire.LabOn })
+	setSettings(t, s, func(v *Settings) {
+		v.Features = choicetest.Labs(assistantwire.UILabs{HealthMainChat: assistantwire.LabOn})
+	})
 	create := func() string {
 		t.Helper()
 		w := serve(s, "POST", "/api/v1/assistant/conversations", `{"space":"health","prompt":"How did I sleep?"}`)

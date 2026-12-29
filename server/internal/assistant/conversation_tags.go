@@ -46,11 +46,11 @@ func (h tagsHost) Model(ctx context.Context) (*ai.Client, error) {
 func (tagsHost) ValidConversationID(id string) bool { return validSessionID(id) }
 func (tagsHost) GroupFields(record storedSettings) ([]assistantwire.ConversationGroup, []string) {
 	v := record.Value()
-	return v.ConversationGroups, v.ConversationTagFilters
+	return v.Groups.SavedGroups(), v.Groups.Filters()
 }
 func (tagsHost) WithGroupFields(record storedSettings, groups []assistantwire.ConversationGroup, filters []string) storedSettings {
 	v := record.Value()
-	v.ConversationGroups, v.ConversationTagFilters = groups, filters
+	v.Groups.Set(groups, filters)
 	return record.With(v)
 }
 
@@ -61,7 +61,7 @@ func (s *Service) stageConversationDefaultTagsLocked(ctx context.Context, st Sto
 }
 
 func (h tagsHost) LegacyGroups(ctx context.Context) []assistantwire.ConversationGroup {
-	return h.s.settings(ctx).ConversationGroups
+	return h.s.settings(ctx).Groups.SavedGroups()
 }
 
 func (tagsHost) CompareGroupRename(ctx context.Context, st convtags.GroupStore, expected map[string]int64, values map[string]any, from, to string) (map[string]int64, bool, error) {
@@ -110,15 +110,16 @@ func (h tagsHost) SyncResidents(ctx context.Context, profile *storedSettings, pr
 }
 
 func (s *Service) syncResidentsInMemory(ctx context.Context, v *Settings, prevGroups, nextGroups []assistantwire.ConversationGroup, prevRecords, nextRecords convtags.Records, touchedIDs []string) (convtags.ResidentTransition, error) {
-	v.PinnedConversations = v.normalizedPins()
+	v.Lists.SetPins(v.normalizedPins())
 	isOutside := convtags.NewOutsideChecker(ctx, s.store(), func(id string) bool { d := s.directions().Of(id); return d != nil && d.Outside != nil })
 	var tr convtags.ResidentTransition
 	_, err := s.updateProfile(ctx, nil, profileEditOptions{
 		inMemory: v,
 		leaders: func(seats *[]string, _ settings.ProfileEdit) error {
 			var err error
+			lists := v.Lists
 			tr, err = convtags.SyncResidentSeats(ctx, v.Main, v.BackgroundSupervisor, prevGroups, nextGroups, prevRecords, nextRecords, touchedIDs,
-				seats, &v.PinnedConversations, &v.AgentConversations, leadersMost, convpins.DropPin, convpins.HasPin, convpins.DropPlacement, convpins.End,
+				seats, &lists, leadersMost, convpins.End,
 				func(id string) (string, bool, error) {
 					if s.archive().Has(id) || isRouterSessionRestricted(ctx, s, id) {
 						return "", false, nil
@@ -129,6 +130,9 @@ func (s *Service) syncResidentsInMemory(ctx context.Context, v *Settings, prevGr
 				isOutside, func(limit int) error {
 					return convpins.WrapLocalized(convtags.ErrResidentLimit, convpins.DirectionLimitError(limit))
 				})
+			if err == nil {
+				v.Lists = lists
+			}
 			return err
 		},
 	})

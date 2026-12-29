@@ -7,7 +7,7 @@ import (
 )
 
 func TestMCPToolSettingsCodeModeRotatesCursor(t *testing.T) {
-	base := NewMCPToolSettings(false, false, nil, nil, nil, false, false,
+	base := NewMCPToolSettings(false, false, true, false, nil, false, false,
 		"m", "main", "m", "bg", "m", nil)
 	if base.codeModeLevel != assistantwire.CodeModeLevelOff {
 		t.Fatal("code mode must default off")

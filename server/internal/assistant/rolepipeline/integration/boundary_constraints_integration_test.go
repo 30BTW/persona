@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/kernel"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
+	"github.com/nwverse/persona/server/internal/assistant/settings/featurechoice/choicetest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devices"
@@ -363,9 +364,9 @@ func TestRolePipelineWorkerInheritsBoundaryConstraints(t *testing.T) {
 		{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle, Cwd: "/home/server/.persona/assistant"},
 	})
 	mem := &platformtest.MemStore{}
-	on, off := true, false
+	on := true
 	if err := mem.PutSetting(ctx, "assistant", assistant.Settings{
-		MachineID: "server", Main: "conv1", CollaborationRoles: &on, PromptDirect: &off,
+		MachineID: "server", Main: "conv1", Features: choicetest.Trial("collaboration_roles", on), Prompt: standardPrompt(),
 	}); err != nil {
 		t.Fatal(err)
 	}

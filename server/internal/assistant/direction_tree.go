@@ -812,7 +812,7 @@ func (s *Service) directionTreeParts(ctx context.Context, now time.Time) (*treeB
 	lists, reached := s.agentSessionLists(ctx, undone)
 	cards := s.todoRunCards(wantCards)
 	heldOnly := s.heldOnlySessions()
-	loc := zoneOf(cfg.Timezone)
+	loc := cfg.Zone.Location()
 	tb, pipelineErr := newTreeBuild(ctx, s, cfg.Main, leads, all, lists, cards, heldOnly, reached, now, loc, cfg, states)
 	if pipelineErr != nil {
 		s.logf("direction tree role pipelines: %v", pipelineErr)

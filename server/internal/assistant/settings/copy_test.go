@@ -133,7 +133,7 @@ func TestSettingsCopyDefaultOmitsFoldWhileExplicitLegacyRequestStillWorks(t *tes
 			func(ctx context.Context, fn func(*sampleSettings, ProfileEdit) error) error {
 				return fn(&state, ProfileEdit{})
 			},
-			func(v *sampleSettings) **bool { return &v.MainBackgroundFolded },
+			func(v *sampleSettings) BackgroundFold { return pointerFold{&v.MainBackgroundFolded} },
 			func(context.Context, *bool) bool {
 				return state.MainBackgroundFolded == nil || *state.MainBackgroundFolded
 			},
@@ -168,3 +168,9 @@ func TestSettingsCopyDefaultOmitsFoldWhileExplicitLegacyRequestStillWorks(t *tes
 		t.Fatalf("different-value copy: apply=%d publish=%d state=%v", applyCalls, publishCalls, state.MainBackgroundFolded)
 	}
 }
+
+// pointerFold is the fold of a sample profile that keeps it as a plain member.
+type pointerFold struct{ saved **bool }
+
+func (f pointerFold) SavedFold() *bool  { return *f.saved }
+func (f pointerFold) SaveFold(on *bool) { *f.saved = on }

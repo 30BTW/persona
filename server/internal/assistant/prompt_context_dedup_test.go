@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings/promptprofile"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -96,11 +97,11 @@ func TestPromptContextDedupSuperviseWakeup(t *testing.T) {
 	count(grouped, "signal=idle", 2)
 	count(grouped, untasked.Title, 2)
 	count(grouped, conflict.Last, 0)
-	setSettings(t, s, func(v *Settings) { v.PromptContextDedup = ptr(true) })
+	setSettings(t, s, func(v *Settings) { v.Prompt.Turn(promptprofile.ContextDedupKey, true) })
 	if got := render(); got != grouped {
 		t.Fatalf("explicitly enabling deduplication differed from the default wakeup:\n%s", got)
 	}
-	setSettings(t, s, func(v *Settings) { v.PromptContextDedup = ptr(false) })
+	setSettings(t, s, func(v *Settings) { v.Prompt.Turn(promptprofile.ContextDedupKey, false) })
 	legacy := render()
 	count(legacy, "todo_one", 2)
 	count(legacy, idle.Asked, 2)

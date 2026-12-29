@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/modulevalues"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -41,7 +42,7 @@ func TestBriefingLegacySwitchThroughAssistant(test *testing.T) {
 				test.Fatalf("%s disagrees with HTTP %+v: %+v", key, view, result)
 			}
 		}
-		waits := callSettingsTool(ctx, service, "conversation", map[string]string{"action": "get", "key": settings.BriefingWaitsKey})
+		waits := callSettingsTool(ctx, service, "conversation", map[string]string{"action": "get", "key": modulevalues.BriefingWaitsKey})
 		if waits.IsError == enabled {
 			test.Fatalf("wait setting: enabled=%t got %+v", enabled, waits)
 		}
@@ -57,7 +58,7 @@ func TestBriefingLegacySwitchThroughAssistant(test *testing.T) {
 		test.Helper()
 		done := make(chan proto.ToolResult, 1)
 		go func() {
-			done <- callSettingsTool(ctx, service, "conversation", map[string]any{"action": "set", "key": settings.BriefingWaitsKey, "value": json.RawMessage(raw)})
+			done <- callSettingsTool(ctx, service, "conversation", map[string]any{"action": "set", "key": modulevalues.BriefingWaitsKey, "value": json.RawMessage(raw)})
 		}()
 		card := awaitBatchCard(test, hub)
 		answerCard(test, ctx, service, card.ID, true)
@@ -69,7 +70,7 @@ func TestBriefingLegacySwitchThroughAssistant(test *testing.T) {
 	check("PUT", `{"module":"briefing","state":"disabled"}`, false)
 	check("PUT", `{"module":"briefing","state":"enabled"}`, true)
 	get := func() string {
-		result := callSettingsTool(ctx, service, "conversation", map[string]string{"action": "get", "key": settings.BriefingWaitsKey})
+		result := callSettingsTool(ctx, service, "conversation", map[string]string{"action": "get", "key": modulevalues.BriefingWaitsKey})
 		if result.IsError || len(result.Content) != 1 {
 			test.Fatalf("get waits: %+v", result)
 		}

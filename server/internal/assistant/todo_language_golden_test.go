@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -94,7 +95,7 @@ func TestGoldenTodoDecisionLanguage(t *testing.T) {
 			e.f.mu.Lock()
 			e.f.hello.Locale = locale
 			e.f.mu.Unlock()
-			setSettings(t, e.s, func(v *Settings) { v.Timezone = "UTC" })
+			setSettings(t, e.s, func(v *Settings) { v.Zone = timezone.Named("UTC") })
 			todo, err := e.s.createTodo(ctx, "Example \"to-do\"", "", "m1", "")
 			if err != nil {
 				t.Fatal(err)

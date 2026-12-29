@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/convpins"
+	"github.com/nwverse/persona/server/internal/assistant/convpins/pintest"
 	g "github.com/nwverse/persona/server/internal/assistant/convtags/grouptest"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
@@ -164,9 +165,7 @@ func TestPhase2MainSnapshotIncludesPinnedAndActiveConversations(t *testing.T) {
 		Main:      "main-0001",
 		MachineID: "mac",
 		Leaders:   []string{"lead-0001"},
-		PinnedConversations: []w.ConversationPin{
-			{ConversationID: wireids.ConversationID("pin-0001"), MachineID: wireids.MachineID("mac")},
-		},
+		Lists:     pintest.Pinned(w.ConversationPin{ConversationID: wireids.ConversationID("pin-0001"), MachineID: wireids.MachineID("mac")}),
 	}
 	g.Put(t, st, settings.ProfileKey, profile)
 	g.Put(t, st, "assistant.titles", map[string]any{
@@ -321,10 +320,7 @@ func TestPhase2BriefingIncludesPinnedAndActiveConversationsAndSkipsQuietOnes(t *
 		Main:      "main-0001",
 		MachineID: "mac",
 		Leaders:   []string{"lead-0001"},
-		PinnedConversations: []w.ConversationPin{
-			{ConversationID: wireids.ConversationID("pin-active-0001"), MachineID: wireids.MachineID("mac")},
-			{ConversationID: wireids.ConversationID("pin-quiet-0001"), MachineID: wireids.MachineID("mac")},
-		},
+		Lists:     pintest.Pinned(w.ConversationPin{ConversationID: wireids.ConversationID("pin-active-0001"), MachineID: wireids.MachineID("mac")}, w.ConversationPin{ConversationID: wireids.ConversationID("pin-quiet-0001"), MachineID: wireids.MachineID("mac")}),
 	})
 	g.Put(t, st, "assistant.titles", map[string]any{
 		"lead-0001":       map[string]any{"title": "Platform", "machine_id": "mac", "at": now},

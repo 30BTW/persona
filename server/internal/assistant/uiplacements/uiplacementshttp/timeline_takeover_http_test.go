@@ -304,7 +304,7 @@ func TestUnifiedLegacyFoldHelpersForProfileToolAndNonPublicOwner(t *testing.T) {
 	// 1. Non-public owner only saves its own bool and never touches public layout.
 	var otherPtr *bool
 	wantFalse := false
-	pubOther, err := ApplyProfileLegacyFold(ctx, hello, "other-mgr", nil, nil, nil, &otherPtr, &wantFalse)
+	pubOther, err := ApplyProfileLegacyFold(ctx, hello, "other-mgr", nil, nil, nil, pointerFold{&otherPtr}, &wantFalse)
 	if err != nil || pubOther != nil || otherPtr == nil || *otherPtr != false {
 		t.Fatalf("non-public owner: ptr=%v pub=%t err=%v", otherPtr, pubOther != nil, err)
 	}
@@ -318,7 +318,7 @@ func TestUnifiedLegacyFoldHelpersForProfileToolAndNonPublicOwner(t *testing.T) {
 		func(ctx context.Context, key string, out any) error { _, err := st.Setting(ctx, key, out); return err },
 		func(key string, val any) { staged[key] = val },
 		func(context.Context, assistantwire.UIPlacementInvalidation) {},
-		&curPtr, &wantTrue,
+		pointerFold{&curPtr}, &wantTrue,
 	)
 	if err != nil || pubSame != nil || len(staged) != 0 {
 		t.Fatalf("same-value profile fold unexpectedly staged layout: staged=%v pub=%t err=%v", staged, pubSame != nil, err)
@@ -329,7 +329,7 @@ func TestUnifiedLegacyFoldHelpersForProfileToolAndNonPublicOwner(t *testing.T) {
 		func(ctx context.Context, key string, out any) error { _, err := st.Setting(ctx, key, out); return err },
 		func(key string, val any) { staged[key] = val },
 		func(context.Context, assistantwire.UIPlacementInvalidation) {},
-		&curPtr, &wantFalse,
+		pointerFold{&curPtr}, &wantFalse,
 	)
 	if err != nil || pubDiff == nil || curPtr == nil || *curPtr != false {
 		t.Fatalf("different-value profile fold: ptr=%v pub=%t err=%v", curPtr, pubDiff != nil, err)
@@ -540,7 +540,7 @@ func TestLegacyFoldToolReadFailureReturnsErrorWithoutWriting(t *testing.T) {
 			},
 			func(ctx context.Context, v *testProfile, w settings.ProfileEdit, target *bool, expectedRaw json.RawMessage, fixedRev string, staleErr error) (func(context.Context), error) {
 				writes++
-				return ApplyProfileLegacyFoldWithRevision(ctx, hello, "public-mgr", settings.GuardedReader(w), w.Stage, func(context.Context, assistantwire.UIPlacementInvalidation) {}, &v.MainBackgroundFolded, target, expectedRaw, fixedRev, staleErr)
+				return ApplyProfileLegacyFoldWithRevision(ctx, hello, "public-mgr", settings.GuardedReader(w), w.Stage, func(context.Context, assistantwire.UIPlacementInvalidation) {}, pointerFold{&v.MainBackgroundFolded}, target, expectedRaw, fixedRev, staleErr)
 			},
 			func(context.Context) {},
 		)
@@ -579,7 +579,7 @@ func TestLegacyFoldToolReadFailureReturnsErrorWithoutWriting(t *testing.T) {
 			},
 			func(ctx context.Context, v *testProfile, w settings.ProfileEdit, target *bool, expectedRaw json.RawMessage, fixedRev string, staleErr error) (func(context.Context), error) {
 				writes++
-				return ApplyProfileLegacyFoldWithRevision(ctx, hello, "public-mgr", settings.GuardedReader(w), w.Stage, func(context.Context, assistantwire.UIPlacementInvalidation) {}, &v.MainBackgroundFolded, target, expectedRaw, fixedRev, staleErr)
+				return ApplyProfileLegacyFoldWithRevision(ctx, hello, "public-mgr", settings.GuardedReader(w), w.Stage, func(context.Context, assistantwire.UIPlacementInvalidation) {}, pointerFold{&v.MainBackgroundFolded}, target, expectedRaw, fixedRev, staleErr)
 			},
 			func(context.Context) {},
 		)
@@ -619,7 +619,7 @@ func TestBackgroundFoldSettingPreparedUnadoptedThenTakenOverBeforeCommit(t *test
 
 			applyFold := func(ctx context.Context, v *testProfile, w settings.ProfileEdit, target *bool, expectedRaw json.RawMessage, fixedRev string, staleErr error) (func(context.Context), error) {
 				return ApplyProfileLegacyFoldWithRevision(ctx, hello, "public-mgr", settings.GuardedReader(w), w.Stage,
-					func(context.Context, assistantwire.UIPlacementInvalidation) { published++ }, &v.MainBackgroundFolded, target, expectedRaw, fixedRev, staleErr)
+					func(context.Context, assistantwire.UIPlacementInvalidation) { published++ }, pointerFold{&v.MainBackgroundFolded}, target, expectedRaw, fixedRev, staleErr)
 			}
 			updateProfile := func(ctx context.Context, fn func(*testProfile, settings.ProfileEdit) error, check func(testProfile) error) error {
 				var cur testProfile
@@ -804,3 +804,9 @@ func TestAdoptedRowParseFailureStopsWriteWithoutLegacyFallback(t *testing.T) {
 		t.Fatalf("Setting.PrepareRestore wrote %d times on corrupt pre-image", st.puts)
 	}
 }
+
+// pointerFold is the fold of a test profile that keeps it as a plain member.
+type pointerFold struct{ saved **bool }
+
+func (f pointerFold) SavedFold() *bool  { return *f.saved }
+func (f pointerFold) SaveFold(on *bool) { *f.saved = on }

@@ -1899,7 +1899,7 @@ func TestMessageSendPairedGroupBot(t *testing.T) {
 				}
 				payload["text"] = "My personal phone is +1 (202) 555-0142."
 			case "strict lint":
-				setSettings(t, s, func(v *Settings) { m := proto.OutboundVoiceGateModeStrict; v.OutboundVoiceGate = &m })
+				setSettings(t, s, func(v *Settings) { v.OutboundVoice.SetMode(proto.OutboundVoiceGateModeStrict) })
 				payload["text"] = "deviceModel 存的是设备型号和电话号码"                     // i18n-ignore: polarity fixture
 				payload["source_facts"] = []string{"deviceModel 存的是设备型号，不是电话号码"} // i18n-ignore: polarity fixture
 			}

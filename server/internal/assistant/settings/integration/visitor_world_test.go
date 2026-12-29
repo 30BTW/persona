@@ -275,8 +275,9 @@ func newVisitorWorld(t *testing.T) *visitorWorld {
 	w := &visitorWorld{t: t, hub: newVisitorHub(at), db: moduleSettingsStore(t), ext: &platformtest.VisitorExt{}, at: at}
 	platformtest.SeedVisitorStore(t, w.db, at)
 	notes, book := true, map[string]map[string]any{}
-	must(t, w.db.PutSetting(ctx, settings.ProfileKey, assistant.Settings{MachineID: "server", Main: "owner-main", AgentNotesDispatch: &notes,
-		Rulebooks: []assistantwire.RulebookConfig{{Slug: "private-rules", Title: "Rules"}}}))
+	profile := assistant.Settings{MachineID: "server", Main: "owner-main", AgentNotesDispatch: &notes}
+	profile.Rulebooks.Save([]assistantwire.RulebookConfig{{Slug: "private-rules", Title: "Rules"}})
+	must(t, w.db.PutSetting(ctx, settings.ProfileKey, profile))
 	for _, sender := range []string{"ou_full", "ou_ro"} { // what larkx's book says of the DMs from them
 		book[sender+"/oc_"+sender] = map[string]any{"key": sender + "/oc_" + sender, "chat_id": "oc_" + sender, "sender_id": sender,
 			"machine_id": "server", "session_id": "visit-" + sender, "request_id": "req_" + sender, "state": "asked", "started": true, "mode": "auto",

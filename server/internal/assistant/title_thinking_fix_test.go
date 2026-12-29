@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 )
 
 // A cut-off chain-of-thought line coming back from any of the three short naming purposes is dropped at its own
@@ -93,7 +94,7 @@ func titleCaptureService(t *testing.T) (*Service, *[]map[string]any, *sync.Mutex
 		t.Fatal(err)
 	}
 	f := newFakeHub()
-	f.settings = &Settings{Timezone: "Asia/Shanghai"}
+	f.settings = &Settings{Zone: timezone.Named("Asia/Shanghai")}
 	f.hello.Models.AI = ai.Config{BaseURL: srv.URL, APIKeyFile: key, Model: "claude-haiku-5-5"}
 	return newTestService(t, f), &bodies, &mu
 }

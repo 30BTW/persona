@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -676,7 +677,7 @@ func restartCardlessClaim(t *testing.T, store Store) (*Service, *fakeHub) {
 func restartCardlessClaimWithManualDigest(t *testing.T, store *cardlessClaimStore) (*Service, *fakeHub) {
 	t.Helper()
 	f := newFakeHub().withMachine()
-	f.settings = &Settings{Main: "conv1", Timezone: "Asia/Shanghai"}
+	f.settings = &Settings{Main: "conv1", Zone: timezone.Named("Asia/Shanghai")}
 	f.known["conv1"] = true
 	f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle})
 	f.setSessions("box", proto.Session{SessionID: "s1", MachineID: "box", Status: proto.StatusIdle, State: "idle"})

@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devices"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -119,7 +120,7 @@ func newOutageSupervisedService(t *testing.T, st Store) (*Service, *fakeHub, *ou
 	t.Helper()
 	f := newFakeHub()
 	f.sessions["box"] = nil
-	f.settings = &Settings{Timezone: "Asia/Shanghai"}
+	f.settings = &Settings{Zone: timezone.Named("Asia/Shanghai")}
 	f.judge = `{"verdict":"done","reason":"PR merged"}`
 	d := &outageTestDevices{hub: f}
 	s := newQuietServiceOnHub(t, f, st, shortSuperviseTimings, Options{Devices: d})

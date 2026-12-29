@@ -19,7 +19,7 @@ import (
 func TestClarifiedApprovalRejectsStaleSetting(t *testing.T) {
 	ft := newFleetTest(t)
 	preparedTestConversation(ft)
-	setSettings(t, ft.s, func(v *Settings) { on := true; v.MainTasksQuiet = &on })
+	setSettings(t, ft.s, func(v *Settings) { v.TaskQuiet.Turn(true) })
 	toolDone := make(chan proto.ToolResult, 1)
 	go func() {
 		toolDone <- ft.s.Tool(context.Background(), ToolCall{Name: "persona_settings", MachineID: "mac", SessionID: "s1",
@@ -42,7 +42,7 @@ func TestClarifiedApprovalRejectsStaleSetting(t *testing.T) {
 	}
 	// The current value changes after the visible before→after proposal was
 	// prepared. Rebuilding now yields no change, so the old apply must not run.
-	setSettings(t, ft.s, func(v *Settings) { off := false; v.MainTasksQuiet = &off })
+	setSettings(t, ft.s, func(v *Settings) { v.TaskQuiet.Turn(false) })
 	allow := true
 	if err := ft.s.resolve(cards[0].ID, proto.Resolution{Allow: &allow}); !errors.Is(err, cardanswer.ErrNotPending) {
 		t.Fatalf("stale resolve err = %v, want cardanswer.ErrNotPending", err)

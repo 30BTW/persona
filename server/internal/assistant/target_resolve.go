@@ -88,7 +88,7 @@ func (s *Service) resolveBotTarget(ctx context.Context, t botTarget) (resolvedTa
 			if t.Kind == targetPersona && t.Space != "" && !s.schedule().TaskSpaceAllowed(ctx, t.Space) {
 				return resolvedTarget{}, botcard.WrapUserError("unknown_space", i18n.T(l, "assistant-schedule.unknown_space"))
 			}
-			if t.Kind == targetPersona && t.Space != "" && t.MachineID == "" && len(cfg.MachineFallbacks) > 0 && !d.Online && !d.Reachable {
+			if t.Kind == targetPersona && t.Space != "" && t.MachineID == "" && cfg.Fallbacks.HasMachines() && !d.Online && !d.Reachable {
 				d = s.spaceRoute(cfg).Pick(ctx, t, d, time.Now(), s.spaceConversationDispatch(ctx, t.Space), s.models())
 				r.machine, r.machineName = d.ID, d.Name
 			}
@@ -120,7 +120,7 @@ func (s *Service) targetLabel(ctx context.Context, t botTarget) string {
 }
 
 func (s *Service) spaceRoute(cfg Settings) devicelist.SpaceRoute {
-	return devicelist.NewSpaceRoute(cfg.MachineID, machineFallbacksOf(cfg), machineFallbackThreshold(cfg),
+	return devicelist.NewSpaceRoute(cfg.MachineID, cfg.Fallbacks.Machines(), machineFallbackThreshold(cfg),
 		s.nodeOfflineSince, s.machineLink, s.physicalSameMachine, s.trackSpaceNode,
 		func(ctx context.Context, space string) bool {
 			_, ok := s.spaceTrack(ctx, space)
@@ -128,7 +128,7 @@ func (s *Service) spaceRoute(cfg Settings) devicelist.SpaceRoute {
 		}, s.resolveDeviceForTarget, func(ctx context.Context, machine, required string) string {
 			candidates := []string{required}
 			if required == "" {
-				candidates = s.models().MachineFallbackCandidates(ctx, machine, "", cfg.Launcher, limitFallbacksOf(cfg))
+				candidates = s.models().MachineFallbackCandidates(ctx, machine, "", cfg.Launcher, cfg.Fallbacks.Launchers())
 			}
 			selected, _ := s.compatibleFallbackLauncher(ctx, machine, candidates, true)
 			return selected

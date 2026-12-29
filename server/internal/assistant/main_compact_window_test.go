@@ -10,7 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/maincompact"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -31,7 +33,7 @@ func TestMainCompactWindowGoesWithTheMainConversation(t *testing.T) {
 		{"saved", ptr(250_000), 250_000},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			setSettings(t, s, func(v *Settings) { v.Main, v.MainCompactWindow = "", tt.set })
+			setSettings(t, s, func(v *Settings) { v.Main, v.MainCompact = "", savedtest.Window(tt.set) })
 			sess, err := s.start(ctx, StartParams{Main: true, Text: "hello"})
 			if err != nil {
 				t.Fatal(err)
@@ -60,7 +62,7 @@ func TestMainCompactWindowGoesWithTheMainConversation(t *testing.T) {
 			}
 		})
 	}
-	setSettings(t, s, func(v *Settings) { v.MainCompactWindow = nil })
+	setSettings(t, s, func(v *Settings) { v.MainCompact = maincompact.Settings{} })
 	side, err := s.start(ctx, StartParams{Text: "side"})
 	if err != nil {
 		t.Fatal(err)
@@ -107,7 +109,7 @@ func TestMainCompactWindowGoesWithSessionSendAndWarm(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.setSessions("server", proto.Session{SessionID: main.SessionID, Assistant: true}, proto.Session{SessionID: side.SessionID, Assistant: true})
-	setSettings(t, s, func(v *Settings) { v.Main, v.MainCompactWindow = main.SessionID, ptr(250_000) })
+	setSettings(t, s, func(v *Settings) { v.Main = main.SessionID; v.MainCompact.SetWindow(250_000) })
 	if err := s.call(ctx, "server", DeviceSessionSend, map[string]any{"session_id": main.SessionID, "text": "A task finished."}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +168,7 @@ func TestMainCompactWindowSetting(t *testing.T) {
 	if _, err := c.apply(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if got := mainCompactWindowOf(s.settings(ctx)); got != 0 {
+	if got := s.settings(ctx).MainCompact.Window(); got != 0 {
 		t.Fatalf("after 0: %d", got)
 	}
 	if status, _ := serveJSON(t, s, "PUT", "/api/v1/assistant", "en", `{"main_compact_window":50000}`); status != http.StatusBadRequest {
@@ -175,11 +177,11 @@ func TestMainCompactWindowSetting(t *testing.T) {
 	if status, body := serveJSON(t, s, "PUT", "/api/v1/assistant", "en", `{"main_compact_window":300000}`); status != http.StatusOK {
 		t.Fatalf("PUT 300000: %d %v", status, body)
 	}
-	if got := mainCompactWindowOf(s.settings(ctx)); got != 300_000 {
+	if got := s.settings(ctx).MainCompact.Window(); got != 300_000 {
 		t.Fatalf("after PUT: %d", got)
 	}
 	// A saved value out of range (written by hand) is not sent on: the default is.
-	if got := mainCompactWindowOf(Settings{MainCompactWindow: ptr(5)}); got != defaultMainCompactWindow {
+	if got := savedtest.Window(ptr(5)).Window(); got != maincompact.DefaultWindow {
 		t.Fatalf("an out-of-range saved value: %d", got)
 	}
 }

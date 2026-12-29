@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/settings/retired"
+	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -59,9 +61,9 @@ func TestModelGroupSettingsListAndGet(t *testing.T) {
 	key := putModelGroupProviders(t, s, "https://provider.invalid")
 	setModel(t, s, "kb", ModelBinding{Provider: "launcher.old-provider", Model: "old-model", Effort: "low"})
 
-	for _, state := range []uint8{labsOff, labsUnset} {
+	for _, state := range []string{`{"settings_v2":false}`, `{}`} {
 		const args = `{"action":"list","category":"model_config"}`
-		setSettings(t, s, func(v *Settings) { v.SettingsV2.state = state })
+		setSettings(t, s, func(v *Settings) { v.Retired = savedtest.From[retired.Settings](state) })
 		listed := s.Tool(context.Background(), ToolCall{Name: "persona_settings", MachineID: "server", Arguments: json.RawMessage(args)})
 		if listed.IsError {
 			t.Fatal(modelGroupResultText(listed))
@@ -69,7 +71,7 @@ func TestModelGroupSettingsListAndGet(t *testing.T) {
 		listText := modelGroupResultText(listed)
 		for _, settingKey := range modelGroupSettingKeys {
 			if !strings.Contains(listText, settingKey) {
-				t.Errorf("stored Labs state %d: model category does not expose %s", state, settingKey)
+				t.Errorf("stored Labs state %s: model category does not expose %s", state, settingKey)
 			}
 		}
 	}

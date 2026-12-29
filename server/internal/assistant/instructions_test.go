@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings/retired"
+	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 )
 
@@ -201,11 +203,13 @@ func TestRefreshInstructionsSkillChanged(t *testing.T) {
 	mainDir, healthDir := s.assistantRel(), s.healthRel()
 	for _, step := range []struct {
 		digest     string
-		preference uint8
+		preference string
 	}{
-		{"v1", labsUnset}, {"v2", labsOff}, {"v3", labsOn},
+		{"v1", `{}`}, {"v2", `{"settings_v2":false}`}, {"v3", `{"settings_v2":true}`},
 	} {
-		setSettings(t, s, func(v *Settings) { v.MachineID, v.SettingsV2.state = "server", step.preference })
+		setSettings(t, s, func(v *Settings) {
+			v.MachineID, v.Retired = "server", savedtest.From[retired.Settings](step.preference)
+		})
 		n.digest, n.prepares = step.digest, nil
 		s.refreshInstructions(t.Context())
 		s.refreshInstructions(t.Context())

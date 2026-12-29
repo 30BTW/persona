@@ -51,7 +51,7 @@ func TestNotifyUserFeishuCopyFollowsPushGradingOverTheBus(t *testing.T) {
 	})
 	n.known["main-1"], n.known["side-2"] = true, true
 	n.items = []proto.Item{{Seq: 1, Role: "user", Kind: proto.KindText, Text: ownerAskedNotice, TS: now}} // once per conversation
-	if err := store.PutSetting(ctx, "assistant", assistant.Settings{MachineID: "server", Main: "main-1", Timezone: "UTC"}); err != nil {
+	if err := store.PutSetting(ctx, "assistant", assistant.Settings{MachineID: "server", Main: "main-1", Zone: zoneNamed("UTC")}); err != nil {
 		t.Fatal(err)
 	}
 	// The Feishu bot, paired with its pushes switch on: it records the cards it is asked to post.

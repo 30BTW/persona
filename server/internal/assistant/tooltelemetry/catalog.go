@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/foldadapt"
-	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/toolbudget"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -30,8 +30,8 @@ type Catalog struct {
 }
 
 // WithBudgets gives the compact projection the saved tool budgets (zero keeps the shipped defaults).
-func (c Catalog) WithBudgets(b assistantwire.ToolBudgets) Catalog {
-	c.startupBudget, c.discoveryBudget = settings.SavedToolBudgets(b)
+func (c Catalog) WithBudgets(b toolbudget.Settings) Catalog {
+	c.startupBudget, c.discoveryBudget = b.Saved()
 	return c
 }
 

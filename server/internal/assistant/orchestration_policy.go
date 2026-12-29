@@ -14,10 +14,10 @@ import (
 	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/dispatchcap"
-	"github.com/nwverse/persona/server/internal/assistant/featurechannel"
 	"github.com/nwverse/persona/server/internal/assistant/reworkescalation"
 	"github.com/nwverse/persona/server/internal/assistant/sessionauth"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/featurechoice"
 	"github.com/nwverse/persona/server/internal/assistant/tododir"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -63,12 +63,18 @@ func orchestrationPolicyOf(v Settings) string {
 func (v Settings) modelLedOn() bool {
 	return settings.UsesModelLedOrchestration(orchestrationPolicyOf(v))
 }
+
+// promptAutonomous is the tier the prompt switches follow: the saved policy itself, without what the permission tier makes
+// of it (autonomousOn).
+func (v Settings) promptAutonomous() bool {
+	return settings.IsAutonomousOrchestration(v.OrchestrationPolicy)
+}
 func (v Settings) autonomousOn() bool {
 	return settings.IsAutonomousOrchestration(orchestrationPolicyOf(v))
 }
 
 // retireModelLedPolicy moves a stored model_led to guided once on start (settings.RetireStoredModelLed, audited when
-// the store keeps the decision history), and records the feature stages it sees (settings.SeeFeatureStages), under the
+// the store keeps the decision history), and records the feature stages it sees (featurechoice.SeeStages), under the
 // settings write lock so no change is lost. Reads never depend on it: a model_led it could not rewrite reads as guided.
 func (s *Service) retireModelLedPolicy(ctx context.Context) {
 	st := s.store()
@@ -77,7 +83,7 @@ func (s *Service) retireModelLedPolicy(ctx context.Context) {
 	}
 	s.prefs.change.Lock()
 	defer s.prefs.change.Unlock()
-	settings.SeeFeatureStages(ctx, st, settingsKey, func() { s.prefs.profile.Invalidate(nil) }, s.logf)
+	featurechoice.SeeStages(ctx, st, settingsKey, func() { s.prefs.profile.Invalidate(nil) }, s.logf)
 	moved, err := settings.RetireStoredModelLed(ctx, st, settingsKey, func() string { return "ix_" + randomHex(6) }, s.logf)
 	if err != nil {
 		s.logf("assistant: settings: retiring model_led: %v", err)
@@ -507,10 +513,6 @@ func (s *Service) setReworkEscalation(ctx context.Context, raw json.RawMessage) 
 		apply:   func(ctx context.Context) (string, error) { return reworkescalation.SaveToolChange(ctx, s.store(), raw) },
 	}, nil
 }
-
-// coveredByTaskOn reports whether the opt-in covered-by relation (#31238) is enabled. Nil/false keeps the historical
-// follow-up and internal-date-park behavior exactly.
-func coveredByTaskOn(v Settings) bool { return v.on(featurechannel.FeatureCoveredByTask()) }
 
 func (s *Service) verifiedOwnerRequestTurn(ctx context.Context, machine, session string) bool {
 	if machine == "" || session == "" || ctx.Value(asideCallerKey{}) != nil || isOutwardReader(ctx) ||

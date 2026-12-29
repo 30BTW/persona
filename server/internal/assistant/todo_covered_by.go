@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/featurechannel"
 	"github.com/nwverse/persona/server/internal/assistant/watchstall"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -91,7 +92,7 @@ func coveredByScopeFingerprint(target Todo) string {
 // an unknown JSON field was on older hubs, so behavior is unchanged (#31238).
 func (s *Service) resolveCoveredByRegistration(ctx context.Context, sourceID, id string) (coveredByRegistration, error) {
 	id = strings.TrimSpace(id)
-	if id == "" || !coveredByTaskOn(s.settings(ctx)) {
+	if id == "" || !s.settings(ctx).Features.On(featurechannel.FeatureCoveredByTask()) {
 		return coveredByRegistration{}, nil
 	}
 	target, err := s.validateCoveredByTarget(sourceID, id)

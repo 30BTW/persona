@@ -26,7 +26,7 @@ func limitStartFixture(t *testing.T) (*Service, *fakeHub) {
 	putLaunchers(t, s,
 		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "gw", BaseURL: "https://gw.example", Model: "m1"}},
 		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "gw2", BaseURL: "https://gw2.example", Model: "m2"}})
-	setSettings(t, s, func(v *Settings) { v.LimitFallbacks = []string{"gw2"} })
+	setSettings(t, s, func(v *Settings) { v.Fallbacks.SetLaunchers([]string{"gw2"}) })
 	return s, f
 }
 
@@ -103,7 +103,7 @@ func TestNewConversationStartsOnABackupWhileItsLauncherIsLimited(t *testing.T) {
 	})
 	t.Run("setting off", func(t *testing.T) {
 		s, f := limitStartFixture(t)
-		setSettings(t, s, func(v *Settings) { v.LimitFallbacks, v.LimitFallbacksOff = nil, true })
+		setSettings(t, s, func(v *Settings) { v.Fallbacks.SetLaunchers(nil) })
 		setLimitHealth(s, "gw", time.Now().Add(2*time.Hour))
 		startApp(t, s, `{"prompt":"plan the trip"}`)
 		if p := f.lastSend(t); p["launcher"] != "gw" {

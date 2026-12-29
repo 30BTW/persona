@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/featurechannel"
 	"github.com/nwverse/persona/server/internal/assistant/fleetlive"
 	"github.com/nwverse/persona/server/internal/assistant/kernel/assembly"
 	"github.com/nwverse/persona/server/internal/assistant/ports"
@@ -109,7 +110,7 @@ func (s *Service) tellTrays(agents, quiet []fleetlive.Input, ixs []proto.Interac
 	ctx := context.Background()
 	gen, rows := s.fleet.live.counts.todos.tracker.Snapshot()
 	cfg := s.settings(ctx)
-	in := traytell.BuildInput(cfg.Main, cfg.BackgroundSupervisor, cfg.Channel(), cfg.UILabs, cfg.Record, ixs, time.Now())
+	in := traytell.BuildInput(cfg.Main, cfg.BackgroundSupervisor, cfg.Features.On(featurechannel.FeatureMainTrayExcludeDirections()), ixs, time.Now())
 	plans := func(ids []string) map[string]assistantwire.TrayPlan {
 		if st := s.store(); st != nil { // a plan is decoded again only once its row changed (#34657)
 			return traytell.PlanMap(ctx, &s.fleet.live.trays, ids, st.TaskPlansByID)
@@ -117,7 +118,7 @@ func (s *Service) tellTrays(agents, quiet []fleetlive.Input, ixs []proto.Interac
 		raw, _ := s.planReads().byID(ctx, ids)
 		return traytell.PlansFrom(raw, trayPlanFrom)
 	}
-	for _, ev := range s.fleet.live.trays.Round(gen, rows, plans, in, traytell.Sessions(agents, quiet), zoneOf(cfg.Timezone)) {
+	for _, ev := range s.fleet.live.trays.Round(gen, rows, plans, in, traytell.Sessions(agents, quiet), cfg.Zone.Location()) {
 		s.conversationEvent(ctx, string(ev.Conversation), assistantwire.ConversationTrayEvent{Type: assistantwire.ConversationTrayChanged, Conversation: ev.Conversation, Tray: ev.Tray})
 	}
 }
@@ -238,7 +239,7 @@ func (s *Service) countTodosLight(ctx context.Context) error {
 	}
 	defer s.todos.window.Pin()()
 	cfg, _ := s.settingsLastGood(ctx)
-	now, loc := s.viewBook.Now(), zoneOf(cfg.Timezone)
+	now, loc := s.viewBook.Now(), cfg.Zone.Location()
 	lister, _ := s.store().(traytell.CanonicalLifecycleLister)
 	stateLister, _ := s.store().(traytell.TodoStateLister)
 	nonClosed, err := traytell.LoadNonClosedLifecycles(ctx, lister, stateLister, func() []string {

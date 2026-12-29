@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
+	"github.com/nwverse/persona/server/internal/assistant/settings/featurechoice/choicetest"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/modapi"
 )
@@ -21,7 +22,7 @@ func TestProjectionExposesValidatedDecisionLinksOnAskAndView(t *testing.T) {
 	st := &projectionStore{MemStore: &platformtest.MemStore{}}
 	now := time.Now().UTC().Truncate(time.Second)
 	enabled := true
-	if err := st.PutSetting(t.Context(), "assistant", assistant.Settings{CollaborationRoles: &enabled}); err != nil {
+	if err := st.PutSetting(t.Context(), "assistant", assistant.Settings{Features: choicetest.Trial("collaboration_roles", enabled)}); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.PutSetting(t.Context(), "assistant.acceptance", map[string]any{

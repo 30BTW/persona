@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
@@ -13,9 +14,9 @@ import (
 func recencyEnv(t *testing.T) *todoEventEnv {
 	t.Helper()
 	e := directionEnv(t, &memStore{})
-	setSettings(t, e.s, func(v *Settings) { v.Main = "conv_main"; v.Timezone = "UTC" })
+	setSettings(t, e.s, func(v *Settings) { v.Main = "conv_main"; v.Zone = timezone.Named("UTC") })
 	e.leaders("conv_lead_a")
-	setSettings(t, e.s, func(v *Settings) { v.Main = "conv_main"; v.Timezone = "UTC" })
+	setSettings(t, e.s, func(v *Settings) { v.Main = "conv_main"; v.Zone = timezone.Named("UTC") })
 	e.syncLeaders()
 	return e
 }

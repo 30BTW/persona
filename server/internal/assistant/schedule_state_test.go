@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/schedule/scheduletest"
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -32,7 +33,7 @@ func TestTaskStateSurvivesRestartAndSkippedRun(t *testing.T) {
 
 func TestTaskStateRecurringFollowupLeavesMainChat(t *testing.T) {
 	node := readyHub()
-	node.settings = &Settings{Main: "main", Timezone: "UTC"}
+	node.settings = &Settings{Main: "main", Zone: timezone.Named("UTC")}
 	s := newStorelessService(t, node)
 	before := len(s.schedule().TasksView(t.Context(), nil))
 	attestScheduleOwner(t, s, "server", "main")

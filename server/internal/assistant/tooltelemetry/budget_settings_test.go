@@ -5,12 +5,19 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings/toolbudget"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/toolfold"
 )
 
-func intp(v int) *int { return &v }
+func budgets(bytes map[string]int) toolbudget.Settings {
+	var s toolbudget.Settings
+	for name, n := range bytes {
+		s.SetBytes(name, n)
+	}
+	return s
+}
 
 func TestConfiguredBudgetsReachTheCompactProjection(t *testing.T) {
 	now := time.Now()
@@ -22,7 +29,7 @@ func TestConfiguredBudgetsReachTheCompactProjection(t *testing.T) {
 		t.Fatalf("default budgets changed: startup=%d profiles=%+v", def.state.BudgetBytes(), def.budget.Profiles)
 	}
 	// Saved budgets: startup 12,000, discovery 30,000 (caps Antigravity at 26,000 and Claude Code at 30,000).
-	configured := base.WithMainSurface(nil, true, "", "en", nil).WithBudgets(assistantwire.ToolBudgets{ToolStartupBudgetBytes: intp(12_000), ToolDiscoveryBudgetBytes: intp(30_000)}).projectSOTASurface(toolfold.SceneMain, nil, nil, now)
+	configured := base.WithMainSurface(nil, true, "", "en", nil).WithBudgets(budgets(map[string]int{toolbudget.StartupKey: 12_000, toolbudget.DiscoveryKey: 30_000})).projectSOTASurface(toolfold.SceneMain, nil, nil, now)
 	if configured.state.BudgetBytes() != 12_000 {
 		t.Fatalf("configured startup = %d, want 12000", configured.state.BudgetBytes())
 	}
@@ -30,7 +37,7 @@ func TestConfiguredBudgetsReachTheCompactProjection(t *testing.T) {
 		t.Fatalf("configured discovery profiles = %+v", configured.budget.Profiles)
 	}
 	// load_all_tools on: no compact projection is produced at all (the legacy path decides every tool direct).
-	loadAll := NewCatalog(tools, nil, &assistantwire.ToolVisibilityPolicies{}, true, true, "exclude").WithSOTASurface(nil, true, "", "en", nil).WithBudgets(assistantwire.ToolBudgets{ToolStartupBudgetBytes: intp(12_000), ToolDiscoveryBudgetBytes: intp(30_000)})
+	loadAll := NewCatalog(tools, nil, &assistantwire.ToolVisibilityPolicies{}, true, true, "exclude").WithSOTASurface(nil, true, "", "en", nil).WithBudgets(budgets(map[string]int{toolbudget.StartupKey: 12_000, toolbudget.DiscoveryKey: 30_000}))
 	if loadAll.compactSurface(toolfold.SceneMain) && loadAll.loadAll {
 		t.Fatal("load_all_tools must keep the surface legacy")
 	}
@@ -50,8 +57,8 @@ func TestPinnedSkillsCarrySavedBudgets(t *testing.T) {
 	if out := c.PinnedSkills(t.Context(), false, "en"); out.LimitBytes != 0 || out.ItemLimitBytes != 0 {
 		t.Fatalf("unset budgets were sent: %+v", out)
 	}
-	c.WithToolBudgets(func(context.Context) assistantwire.ToolBudgets {
-		return assistantwire.ToolBudgets{PinnedSkillSummaryBytes: intp(12 << 10), PinnedSkillSummaryItemBytes: intp(3 << 10)}
+	c.WithToolBudgets(func(context.Context) toolbudget.Settings {
+		return budgets(map[string]int{toolbudget.SkillSummaryKey: 12 << 10, toolbudget.SkillSummaryItemKey: 3 << 10})
 	})
 	if out := c.PinnedSkills(t.Context(), false, "en"); out.LimitBytes != 12<<10 || out.ItemLimitBytes != 3<<10 {
 		t.Fatalf("saved budgets were not sent: %+v", out)
@@ -65,8 +72,8 @@ func TestConfiguredBudgetsReachDiscoveryReply(t *testing.T) {
 	if b, ok := reply["sota_budgets"]; ok && b != nil {
 		t.Fatalf("unset budgets sent: %+v", b)
 	}
-	c.WithToolBudgets(func(context.Context) assistantwire.ToolBudgets {
-		return assistantwire.ToolBudgets{ToolStartupBudgetBytes: intp(12_000), ToolDiscoveryBudgetBytes: intp(30_000)}
+	c.WithToolBudgets(func(context.Context) toolbudget.Settings {
+		return budgets(map[string]int{toolbudget.StartupKey: 12_000, toolbudget.DiscoveryKey: 30_000})
 	})
 	c.ApplyMainSurface(t.Context(), reply, assistantwire.ToolVisibilityDecision{Mode: assistantwire.ToolVisibilityOpen}, "session", "en", nil, nil)
 	b, ok := reply["sota_budgets"].(*assistantwire.SOTAToolBudgets)

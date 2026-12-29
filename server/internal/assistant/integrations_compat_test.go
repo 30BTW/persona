@@ -90,7 +90,7 @@ func TestIntegrationsV2ShellWriteValidation(t *testing.T) {
 			t.Errorf("validation for %s (role=%s): %d %s, want %d", tc.patch, tc.role, w.Code, w.Body, tc.status)
 		}
 	}
-	if saved, ok := s.savedSettings(t.Context()); !ok || saved.IntegrationsV2 != nil {
+	if strings.Contains(rawSetting(t, s, settingsKey), "integrations_v2") {
 		t.Fatal("a rejected patch changed the saved integrations_v2 preference")
 	}
 }

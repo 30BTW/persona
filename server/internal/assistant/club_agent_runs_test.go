@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/clubagentread"
 	"github.com/nwverse/persona/server/internal/assistant/rolepipeline"
+	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -294,7 +295,7 @@ func TestClubAgentTrackingIsOptional(t *testing.T) {
 		}
 		return ""
 	}
-	setSettings(t, s, func(v *Settings) { v.TodosV2, v.TasksKernel.state = ptr(false), labsOff })
+	setSettings(t, s, func(v *Settings) { v.TodosV2, v.Retired = ptr(false), savedtest.Retired("tasks_kernel", false) })
 	if got := schema(); !strings.Contains(got, `"todo_id"`) || !strings.Contains(got, `"todo_title"`) || !strings.Contains(got, `"account_id"`) ||
 		!strings.Contains(got, `"required":["account_id","text"]`) {
 		t.Fatalf("schema with saved Tasks Labs opt-outs: %s", got)

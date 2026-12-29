@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/keptwatch"
+	"github.com/nwverse/persona/server/internal/assistant/settings/mainbackground"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -735,7 +736,7 @@ func TestMainBackgroundHoldsTurnKeepsBackgroundWorkOutOfTheMainRound(t *testing.
 		t.Run(map[bool]string{true: "switch on", false: "off (the default)"}[on], func(t *testing.T) {
 			s, f := newQuietServiceOn(t, &memStore{})
 			if on {
-				setSettings(t, s, func(v *Settings) { v.MainBackgroundHoldsTurn = ptr(true) })
+				setSettings(t, s, func(v *Settings) { v.MainBackground.Turn(mainbackground.HoldsTurnKey, true) })
 			}
 			f.mu.Lock()
 			f.known["conv2"] = true
@@ -787,7 +788,7 @@ func TestMainBackgroundHoldsTurnExemptsTodoDeliveryOutbox(t *testing.T) {
 	st := newCASTestStore()
 	s, f := newQuietServiceOn(t, st)
 	t.Cleanup(func() { stopRelayTimer(s, "conv1") })
-	setSettings(t, s, func(v *Settings) { v.MainBackgroundHoldsTurn = ptr(true) })
+	setSettings(t, s, func(v *Settings) { v.MainBackground.Turn(mainbackground.HoldsTurnKey, true) })
 	busy := proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusWorking}
 	idle := proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle}
 	f.setSessions("server", busy)

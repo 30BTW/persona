@@ -11,6 +11,9 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
+
+	"github.com/nwverse/persona/server/internal/assistant/settings/promptprofile"
+	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 )
 
 func TestWorkGuideFreshChatSettings(t *testing.T) {
@@ -92,7 +95,7 @@ func TestWorkGuidePrepareTracksToolAvailability(t *testing.T) {
 			f, st := newFakeHub().withMachine(), &memStore{}
 			s := withSettings(t, f, New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t), ModulesOff: off}))
 			ctx := t.Context()
-			setSettings(t, s, func(v *Settings) { v.TasksKernel.state = labsOff })
+			setSettings(t, s, func(v *Settings) { v.Retired = savedtest.Retired("tasks_kernel", false) })
 			if _, wrote, err := s.prepareSpaceIf(ctx, "server", "", true); err != nil || !wrote {
 				t.Fatalf("first prepare: wrote %t, %v", wrote, err)
 			}
@@ -152,7 +155,7 @@ func TestWorkGuideLinkedDispatchAndApproval(t *testing.T) {
 		child, _ = todoByTitle(s, "Draft checklist.md")
 		return child.PartOf == parent.ID && len(child.Agents) == 1
 	})
-	setSettings(t, s, func(v *Settings) { v.WorkGuide = ptr(false) })
+	setSettings(t, s, func(v *Settings) { v.Prompt.Turn(promptprofile.WorkGuideKey, false) })
 	if len(f.started()) != 1 || todoCount(s) != 2 || !reflect.DeepEqual(todoNow(s, parent.ID), parent) || !reflect.DeepEqual(todoNow(s, child.ID), child) {
 		t.Fatal("unexpected starts or changed task after rollback")
 	}
@@ -196,7 +199,7 @@ func TestWorkGuideConcurrentPrepareAfterRollback(t *testing.T) {
 	}
 	earlier := start()
 	<-first
-	setSettings(t, s, func(v *Settings) { v.WorkGuide = ptr(false) })
+	setSettings(t, s, func(v *Settings) { v.Prompt.Turn(promptprofile.WorkGuideKey, false) })
 	later := start()
 	// Observe the new prepare waiting for the same directory before letting the old render finish.
 	waited := false

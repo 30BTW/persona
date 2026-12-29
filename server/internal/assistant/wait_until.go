@@ -247,7 +247,7 @@ func (s *Service) waitUntilPark(ctx context.Context, a waitUntilArgs, now time.T
 		deployCommit = d.Commit
 		cfg, ok := s.savedSettings(ctx)
 		verifier, _ := s.ext.(deployverify.Verifier)
-		deployAdmission = deployverify.AdmitWait(ctx, verifier, *d, ok && deployverify.Enabled(cfg.ExternalDeployVerifiers))
+		deployAdmission = deployverify.AdmitWait(ctx, verifier, *d, ok && cfg.DeployVerify.On())
 	}
 	target, err := taskapp.ValidateWaitUntilCondition(a.Watch != nil, watchMachine, a.URL, a.PREvent,
 		githubIssueURL(a.URL) != "", a.DeployContains != nil, deployCommit, a.Target)

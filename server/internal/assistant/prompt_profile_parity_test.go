@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/assistant/settings/promptprofile"
 )
 
 // stableContextRe masks what the fixture varies between runs: the time, random to-do ids and the computers' map order.
@@ -26,7 +28,7 @@ func stableContext(text string) string {
 }
 
 // standardUnderAutonomous keeps the standard prompt profile under the autonomous tier.
-func standardUnderAutonomous(v *Settings) { off := false; v.PromptDirect = &off }
+func standardUnderAutonomous(v *Settings) { v.Prompt.Turn(promptprofile.DirectKey, false) }
 
 // The standard prompt profile is byte for byte the build before the direct profile (docs/assistant/assistant.md
 // "Prompt profiles"): under guided, and under autonomous with the direct profile switched off, the main conversation's,

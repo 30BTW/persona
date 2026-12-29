@@ -45,13 +45,13 @@ const (
 )
 
 func outboundVoiceGateMode(s *Service, ctx context.Context) proto.OutboundVoiceGateMode {
-	return outboundvoice.ResolveGateMode(s.settings(ctx).OutboundVoiceGate, s.hello(ctx).Assistant.OutboundVoiceGate)
+	return s.settings(ctx).OutboundVoice.Mode(s.hello(ctx).Assistant.OutboundVoiceGate)
 }
 func outboundComposeMode(s *Service, ctx context.Context) outboundcompose.Mode {
-	return outboundcompose.ResolveMode(s.settings(ctx).OutboundComposeMode, s.hello(ctx).Assistant.OutboundComposeMode)
+	return s.settings(ctx).OutboundCompose.Compose(s.hello(ctx).Assistant.OutboundComposeMode)
 }
 func outboundDocBriefMode(s *Service, ctx context.Context) outboundcompose.Mode {
-	return outboundcompose.ResolveMode(s.settings(ctx).OutboundDocBriefMode, s.hello(ctx).Assistant.OutboundDocBriefMode)
+	return s.settings(ctx).OutboundCompose.DocBrief(s.hello(ctx).Assistant.OutboundDocBriefMode)
 }
 
 type outboundComposeHost struct {

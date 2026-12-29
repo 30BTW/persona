@@ -346,7 +346,7 @@ func TestVisitorRoleStagesAreTheirs(t *testing.T) {
 	_, err := w.db.Setting(ctx, settings.ProfileKey, &cfg)
 	must(t, err)
 	on := true
-	cfg.CollaborationRoles = &on
+	cfg.Features.Try("collaboration_roles", &on)
 	must(t, w.db.PutSetting(ctx, settings.ProfileKey, cfg))
 	roles := map[string]assistantwire.ModelTier{"codeinsight": {Launcher: "claude", DisplayName: "Code Insight"},
 		"review": {Launcher: "claude", DisplayName: "Reviewer"}, "fast": {Launcher: "codex", DisplayName: "Fast Fixer"}}

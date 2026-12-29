@@ -139,7 +139,7 @@ func snapshotHubOn(t *testing.T, full bool, store Store) *Hub {
 		h.store = store
 	}
 	h.cfg.PublicURL = "http://hub.example.com:18660" // the default names this machine, and it shows in the links
-	putAssistantSettings(t, h, assistant.Settings{Timezone: "Asia/Shanghai"})
+	putAssistantSettings(t, h, assistant.Settings{Zone: zoneNamed("Asia/Shanghai")})
 	goldenMachines(h)
 	if !full { // no live state: chats and calendar left out
 		connectAssistant(t, h)
@@ -208,7 +208,7 @@ func TestGoldenAssistantContextMain(t *testing.T) {
 	}
 	t.Cleanup(func() { clearAssistantSettings(store) })
 	h := snapshotHubOn(t, false, store)
-	putAssistantSettings(t, h, assistant.Settings{Main: "main-session", Timezone: "Asia/Shanghai"})
+	putAssistantSettings(t, h, assistant.Settings{Main: "main-session", Zone: zoneNamed("Asia/Shanghai")})
 	setManagerJSON(t, h, "assistant.owner", "示例用户")
 	raw, _ := json.Marshal(map[string]string{"session_id": "main-session"})
 	res, err := nodeAsks(ctx, h.byID["server"], "assistant.context", raw)

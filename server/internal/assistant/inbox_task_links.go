@@ -50,7 +50,7 @@ func (s *Service) inboxTodoBacklinks(ctx context.Context, ids []string) ([]db.In
 func (s *Service) inboxTodoSummaries(ctx context.Context, ids, backlinks map[string]bool) (inboxview.TaskBatch, error) {
 	ctx = s.moduleRuntime.Capture(ctx)
 	cfg, _ := s.settingsLastGood(ctx)
-	rows, err := s.collectTodoReadRows(ctx, false, false, ids, zoneOf(cfg.Timezone))
+	rows, err := s.collectTodoReadRows(ctx, false, false, ids, cfg.Zone.Location())
 	if err != nil {
 		return inboxview.TaskBatch{}, err
 	}

@@ -10,7 +10,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
-	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/promptprofile"
+	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	"github.com/nwverse/persona/server/internal/assistant/supervisionrole"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -50,8 +51,10 @@ func TestDirectPromptProfileMainSupervisionFlow(t *testing.T) {
 		policy string
 		direct *bool
 	}{{orchestrationAutonomous, &off}, {orchestrationGuided, nil}} {
-		setSettings(t, s, func(v *Settings) { v.OrchestrationPolicy, v.PromptDirect = step.policy, step.direct })
-		if got := sendMainPolicy(t, s, f); got != (Settings{OrchestrationPolicy: step.policy, PromptDirect: step.direct}).supervisionPolicyFor(supervisionrole.RoleMain()) ||
+		setSettings(t, s, func(v *Settings) {
+			v.OrchestrationPolicy, v.Prompt = step.policy, savedtest.Prompt(map[string]*bool{promptprofile.DirectKey: step.direct})
+		})
+		if got := sendMainPolicy(t, s, f); got != (Settings{OrchestrationPolicy: step.policy, Prompt: savedtest.Prompt(map[string]*bool{promptprofile.DirectKey: step.direct})}).supervisionPolicyFor(supervisionrole.RoleMain()) ||
 			strings.Contains(got, prompts.SupervisionReferenceFile) {
 			t.Fatalf("%s with prompt_direct %v did not restore the complete main policy", step.policy, step.direct)
 		}
@@ -68,7 +71,9 @@ func TestDirectPromptProfilePrepareAndContext(t *testing.T) {
 	f.setSessions("server", proto.Session{SessionID: "main-1", MachineID: "server", Assistant: true}, proto.Session{SessionID: "side-1", MachineID: "server", Assistant: true})
 	setSettings(t, s, func(v *Settings) { v.Main, v.MachineID = "main-1", "server" })
 	prepared := func(policy string, direct *bool) (map[string]any, string) {
-		setSettings(t, s, func(v *Settings) { v.OrchestrationPolicy, v.PromptDirect = policy, direct })
+		setSettings(t, s, func(v *Settings) {
+			v.OrchestrationPolicy, v.Prompt = policy, savedtest.Prompt(map[string]*bool{promptprofile.DirectKey: direct})
+		})
 		if _, err := s.prepare(ctx, "server"); err != nil {
 			t.Fatal(err)
 		}
@@ -91,7 +96,7 @@ func TestDirectPromptProfilePrepareAndContext(t *testing.T) {
 	p, md := prepared(orchestrationAutonomous, nil)
 	ref := prompts.RenderSupervisionReference(s.settings(ctx).supervisionParts(supervisionrole.RoleMain()))
 	if md == guided || md == slim || !strings.HasPrefix(md, "# Persona\n") || len(md) > 3*1024 || p["work_guide_md"] != md || p["views_guide_md"] != md ||
-		p["prompt_profile"] != settings.PromptProfileDirect || p["supervision_reference"] != ref || strings.Contains(ref, prompts.SupervisionReferenceFile) {
+		p["prompt_profile"] != promptprofile.ProfileDirect || p["supervision_reference"] != ref || strings.Contains(ref, prompts.SupervisionReferenceFile) {
 		t.Fatalf("autonomous prepare = %d bytes, profile %v", len(md), p["prompt_profile"])
 	}
 	main := s.Context(ctx, ContextParams{MachineID: "server", SessionID: "main-1"}).Text
@@ -102,7 +107,7 @@ func TestDirectPromptProfilePrepareAndContext(t *testing.T) {
 	if logged, _ := s.live.profiles.Load("main-1"); logged != "direct main" {
 		t.Fatalf("logged prompt profile %v", logged)
 	}
-	if p, md := prepared(orchestrationAutonomous, &off); md != slim || p["prompt_profile"] != settings.PromptProfileStandard || p["supervision_reference"] != ref {
+	if p, md := prepared(orchestrationAutonomous, &off); md != slim || p["prompt_profile"] != promptprofile.ProfileStandard || p["supervision_reference"] != ref {
 		t.Fatalf("prompt_direct = false under autonomous did not prepare standard profile with reference: profile=%v ref=%v", p["prompt_profile"], p["supervision_reference"] != nil)
 	}
 	if p, md := prepared(orchestrationGuided, nil); md != guided || p["prompt_profile"] != nil || p["supervision_reference"] != guidedRef {

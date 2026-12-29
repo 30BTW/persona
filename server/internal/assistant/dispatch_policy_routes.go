@@ -7,20 +7,17 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	dc "github.com/nwverse/persona/server/internal/assistant/dispatch/dispatchcontrol"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
 // dispatchPolicyRoutes serves GET/PUT /api/v1/assistant/dispatch-policy. Full devices read and write it like any
 // assistant setting; an extension whose token grants the assistant.dispatch_policy hub scope reaches it too, and a
-// policy it writes must expire within dispatchPolicyMaxExpiry, so a stopped or uninstalled extension leaves nothing
+// policy it writes must expire within an hour, so a stopped or uninstalled extension leaves nothing
 // in force.
 func (s *Service) dispatchPolicyRoutes() {
 	s.handle("GET /api/v1/assistant/dispatch-policy", func(w http.ResponseWriter, r *http.Request) {
-		policy := s.activeDispatchPolicy(r.Context())
-		if policy == nil {
-			policy = &DispatchPolicy{Rules: []DispatchRule{}}
-		}
-		apierr.WriteJSON(w, map[string]any{"dispatch_policy": policy})
+		apierr.WriteJSON(w, map[string]any{"dispatch_policy": s.settings(r.Context()).DispatchPolicy.InForce(time.Now().UTC())})
 	})
 
 	s.handle("PUT /api/v1/assistant/dispatch-policy", func(w http.ResponseWriter, r *http.Request) {
@@ -32,7 +29,7 @@ func (s *Service) dispatchPolicyRoutes() {
 			return
 		}
 		var in struct {
-			DispatchPolicy *DispatchPolicy `json:"dispatch_policy"`
+			DispatchPolicy *dc.Policy `json:"dispatch_policy"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 			apierr.Write(w, http.StatusBadRequest, err)
@@ -42,23 +39,15 @@ func (s *Service) dispatchPolicyRoutes() {
 			apierr.Write(w, http.StatusBadRequest, errors.New("the body must name dispatch_policy"))
 			return
 		}
-		fromExtension := role == roleExtension
-		clearing := len(in.DispatchPolicy.Rules) == 0
-		if !clearing {
-			if err := in.DispatchPolicy.validate(!fromExtension, time.Now().UTC()); err != nil {
-				apierr.Write(w, http.StatusBadRequest, err)
-				return
-			}
+		saved := *in.DispatchPolicy
+		if saved.Empty() {
+			saved = dc.NoPolicy()
+		} else if err := saved.Check(role != roleExtension, time.Now().UTC()); err != nil {
+			apierr.Write(w, http.StatusBadRequest, err)
+			return
 		}
-		var saved DispatchPolicy
 		_, err := s.updateSettings(r.Context(), func(v *Settings) error {
-			if clearing {
-				v.DispatchPolicy = nil
-				saved = DispatchPolicy{Rules: []DispatchRule{}}
-				return nil
-			}
-			v.DispatchPolicy = in.DispatchPolicy
-			saved = *in.DispatchPolicy
+			v.DispatchPolicy.Save(saved)
 			return nil
 		})
 		if err != nil {

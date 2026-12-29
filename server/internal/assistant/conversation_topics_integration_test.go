@@ -318,7 +318,11 @@ func TestConversationTopicsOrdinarySingleSegmentLifecycleAndSwitchInheritance(t 
 		name  string
 		value *bool
 	}{{"unset", nil}, {"false", new(false)}} {
-		setSettings(t, s, func(v *Settings) { v.ConversationTopicsAuto = off.value })
+		setSettings(t, s, func(v *Settings) {
+			if off.value != nil {
+				v.Topics.Turn(topics.AutoKey, *off.value)
+			}
+		})
 		s.topics().TurnSettled(ctx, "server", ordinaryID)
 		workers := s.topics().WorkersState()
 		workers.Mu.Lock()
@@ -336,7 +340,7 @@ func TestConversationTopicsOrdinarySingleSegmentLifecycleAndSwitchInheritance(t 
 		{Goal: "Roll out safely", Topics: []topics.ModelTopic{{ID: "ord-t2", Title: "Review monitoring thresholds", Status: "needs_action", SourceItemID: "ord-2"}}},
 		{Goal: "Roll out safely", Topics: []topics.ModelTopic{{ID: "ord-t3", Title: "Confirm the fallback plan", Status: "needs_action", SourceItemID: assistantwire.ConversationItemID(proto.SegmentItemID("seg-two", "seg2-1"))}}},
 	}
-	setSettings(t, s, func(v *Settings) { v.ConversationTopicsAuto = new(true) })
+	setSettings(t, s, func(v *Settings) { v.Topics.Turn(topics.AutoKey, true) })
 	s.topics().TurnSettled(ctx, "server", ordinaryID)
 	waitForCondition(t, 10*time.Second, "ordinary conversation first automatic organization", func() bool {
 		board := readTopics().Board
@@ -348,7 +352,7 @@ func TestConversationTopicsOrdinarySingleSegmentLifecycleAndSwitchInheritance(t 
 	}
 
 	// Manual refresh still picks up appended history after auto is turned off again.
-	setSettings(t, s, func(v *Settings) { v.ConversationTopicsAuto = new(false) })
+	setSettings(t, s, func(v *Settings) { v.Topics.Turn(topics.AutoKey, false) })
 	segMu.Lock()
 	seg1Items = append(seg1Items, proto.Item{ID: "ord-2", Seq: 2, TS: time.Now().UTC(), Role: "assistant", Kind: proto.KindText, Text: "Review monitoring thresholds"})
 	ordinary.Rev++

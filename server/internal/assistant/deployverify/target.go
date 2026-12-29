@@ -17,9 +17,6 @@ import (
 
 var externalEnvironment = lazyre.New(`^[a-z][a-z0-9_-]{0,63}$`)
 
-// Enabled reports whether the default-off deployment verifier setting is on.
-func Enabled(saved *bool) bool { return saved != nil && *saved }
-
 type Target = ledger.Target
 
 // ValidTarget checks the saved shape. The registry validates and authorizes external repositories during routing.

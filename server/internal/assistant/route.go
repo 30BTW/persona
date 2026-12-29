@@ -161,10 +161,7 @@ func (s *Service) makeDirection(ctx context.Context, id, project, newProject, ti
 			return convpins.ErrRole
 		}
 		var err error
-		added, err = convpins.Promote(ctx, write, &v.PinnedConversations, &v.Leaders, id, machine, leadersMost, s.sameMachine)
-		if err == nil && convpins.DropPlacement(&v.AgentConversations, id) {
-			added = true
-		}
+		added, err = v.Lists.Promote(ctx, write, &v.Leaders, id, machine, leadersMost, s.sameMachine)
 		return err
 	}, profileEditOptions{changed: &added}); err != nil {
 		return nil, err
@@ -392,9 +389,7 @@ func (s *Service) routeRoutes() {
 	convpins.RegisterAll(s.handle, s.managerIdentity(), validSessionID, s.editPin, func(ctx context.Context, id string, listed bool) (receipt assistantwire.ConversationPlacementReceipt, err error) {
 		var touched string
 		_, err = s.updateProfile(ctx, func(value *Settings, write settings.ProfileEdit) error {
-			value.PinnedConversations = value.normalizedPins()
-			value.AgentConversations = convpins.NormalizePlacements(value.AgentConversations, value.Main, value.BackgroundSupervisor, validSessionID)
-			receipt, touched, err = convpins.ApplyPlacementWithChannel(ctx, write, &value.AgentConversations, &value.PinnedConversations, s.supervisors(ctx).ActiveIDs(ctx), value.Main, value.BackgroundSupervisor, id, listed, false, s.sameMachine, func(id string) (string, string, string, error) {
+			receipt, touched, err = value.Lists.Place(ctx, write, s.supervisors(ctx).ActiveIDs(ctx), value.Main, value.BackgroundSupervisor, id, listed, validSessionID, s.sameMachine, func(id string) (string, string, string, error) {
 				return resolveEditableConversation(ctx, s, *value, id, convpins.ErrPlacementRole, convpins.ErrPlacementRole)
 			}, func(ref string) bool {
 				v, ok := s.pluginChannel(ctx, ref)
@@ -447,8 +442,7 @@ func (s *Service) editPin(ctx context.Context, command convpins.Command) (receip
 	var committedTags convtags.Records
 	_, err = s.updateProfile(ctx, func(value *Settings, write settings.ProfileEdit) error {
 		committedTags = nil
-		value.PinnedConversations = value.normalizedPins()
-		receipt, err = command.ApplyTrackedWithLimit(ctx, write, &value.PinnedConversations, &value.Leaders, value.Main, value.BackgroundSupervisor, leadersMost, s.sameMachine, func(id string) (string, error) {
+		receipt, err = value.Lists.Edit(ctx, command, write, &value.Leaders, value.Main, value.BackgroundSupervisor, leadersMost, validSessionID, s.sameMachine, func(id string) (string, error) {
 			if isRouterSessionRestricted(ctx, s, id) {
 				return "", convpins.ErrRole
 			}
@@ -458,11 +452,11 @@ func (s *Service) editPin(ctx context.Context, command convpins.Command) (receip
 		if err != nil {
 			return err
 		}
-		if (receipt.Pinned || command.IsInternal()) && convpins.DropPlacement(&value.AgentConversations, string(receipt.ConversationID)) {
+		if (receipt.Pinned || command.IsInternal()) && value.Lists.DropPlacement(string(receipt.ConversationID)) {
 			receipt.Changed = true
 		}
 		if command.IsPin() {
-			if book, stripped, err := convtags.StripGroupsForPin(ctx, write, string(receipt.ConversationID), convtags.Groups(value.ConversationGroups, value.ConversationTagFilters)); err != nil {
+			if book, stripped, err := convtags.StripGroupsForPin(ctx, write, string(receipt.ConversationID), value.Groups.Groups()); err != nil {
 				return err
 			} else if stripped {
 				committedTags, receipt.Changed = book, true
@@ -583,7 +577,7 @@ func (h directionHandoffHost) CommitSwap(ctx context.Context, oldID, oldMachine,
 		if !archiveOld {
 			return nil
 		}
-		convpins.DropPin(&v.PinnedConversations, oldID)
+		v.Lists.Drop(oldID)
 		var err error
 		filed, err = s.archive().StageEntry(ctx, write, archive.NewEntry(oldMachine, oldID, now, titleByUser))
 		return err

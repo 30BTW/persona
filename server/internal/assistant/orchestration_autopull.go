@@ -220,7 +220,7 @@ func (s *Service) recoverSupervisor(ctx context.Context, cfg Settings, now time.
 		s.autopull.ObserveDecision(id, acceptance.CardKey(id, a.AskedAt), a.AskedAt, a.AcceptedAt, a.WithdrawnAt, a.ByDefault)
 	}
 	recipient := func(id string) (string, proto.Session, bool) {
-		if id == cfg.Main && cfg.mainBackgroundHoldsTurn() {
+		if id == cfg.Main && cfg.MainBackground.HoldsTurn() {
 			return "", proto.Session{}, false
 		}
 		machine := s.conversationMachineWithSettings(ctx, cfg, id)
@@ -1122,7 +1122,7 @@ func (s *Service) autopullPrerequisites(ctx context.Context, todo Todo, task Pla
 }
 
 func autopullInQuietHours(cfg Settings, now time.Time) (string, bool) {
-	return autopull.InQuietHours(cfg.todosV2QuietHours(), zoneOf(cfg.Timezone), now)
+	return autopull.InQuietHours(cfg.todosV2QuietHours(), cfg.Zone.Location(), now)
 }
 
 func (s *Service) autopullDirectionBoundRepos(ctx context.Context, dir autopullDirection) autopull.BoundRepos {

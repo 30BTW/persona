@@ -202,12 +202,20 @@ func NewOutsideChecker(ctx context.Context, store any, directionOutside func(str
 	}
 }
 
+// ResidentPins are the pins and Agents placements a resident change may drop (convpins.Settings).
+type ResidentPins interface {
+	Has(id string) bool
+	Drop(id string) bool
+	DropPlacement(id string) bool
+}
+
 // SyncResidentSeats aligns leaders, pins, and placements with sidebar group membership in one CAS proposal.
 // It processes departures before promotions so a full resident roster swapping seats in one batch does not
 // trip maxLeaders due to candidate ID ordering. Chats entering a sidebar group are unpinned while staying
 // continuously in leaders (or promoted when eligible), and chats leaving all sidebar groups exit leaders
 // non-destructively (unless pinned or an outside reporting direction). Transient lookup errors from
 // canPromote are propagated to abort the CAS rather than silently skipping promotion.
+// pins is changed as it goes: the caller passes a copy and keeps it only when there is no error.
 func SyncResidentSeats(
 	ctx context.Context,
 	mainID, bgID string,
@@ -215,12 +223,8 @@ func SyncResidentSeats(
 	prevRecords, nextRecords Records,
 	touchedIDs []string,
 	leaders *[]string,
-	pins *[]assistantwire.ConversationPin,
-	placed *[]assistantwire.ConversationPlacement,
+	pins ResidentPins,
 	maxLeaders int,
-	dropPin func(*[]assistantwire.ConversationPin, string) bool,
-	hasPin func([]assistantwire.ConversationPin, string) bool,
-	dropPlacement func(*[]assistantwire.ConversationPlacement, string) bool,
 	endLeader func(*[]string, string) bool,
 	canPromote func(string) (string, bool, error),
 	isOutside func(string) (bool, error),
@@ -254,8 +258,6 @@ func SyncResidentSeats(
 
 	tr.prevSeats = slices.Clone(*leaders)
 	nextLeaders := slices.Clone(*leaders)
-	nextPins := slices.Clone(*pins)
-	nextPlaced := slices.Clone(*placed)
 	changed := false
 
 	// Pass 1: remove departing residents first so freed seats are available to promotions in the same batch.
@@ -270,7 +272,7 @@ func SyncResidentSeats(
 			entering = append(entering, id)
 			continue
 		}
-		if prevGroup != "" && slices.Contains(nextLeaders, id) && !hasPin(nextPins, id) {
+		if prevGroup != "" && slices.Contains(nextLeaders, id) && !pins.Has(id) {
 			ext, err := isOutside(id)
 			if err != nil {
 				return ResidentTransition{}, err
@@ -284,11 +286,11 @@ func SyncResidentSeats(
 
 	// Pass 2: unpin/clear placements and promote eligible entering residents against maxLeaders.
 	for _, id := range entering {
-		if dropPin(&nextPins, id) {
+		if pins.Drop(id) {
 			tr.unpinned = append(tr.unpinned, id)
 			changed = true
 		}
-		if dropPlacement(&nextPlaced, id) {
+		if pins.DropPlacement(id) {
 			changed = true
 		}
 		if slices.Contains(nextLeaders, id) {
@@ -314,8 +316,6 @@ func SyncResidentSeats(
 
 	if changed {
 		*leaders = nextLeaders
-		*pins = nextPins
-		*placed = nextPlaced
 		tr.profileChanged = true
 	}
 	tr.nextSeats = slices.Clone(*leaders)

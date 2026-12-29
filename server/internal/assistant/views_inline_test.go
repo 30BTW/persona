@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistant/views"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
@@ -254,7 +255,7 @@ func TestInlineTurnRegistersFinalIDAfterSettleAndIsIdempotent(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newFakeHub().withMachine()
 		f.ownModels = true
-		f.settings = &Settings{Timezone: "Asia/Shanghai"}
+		f.settings = &Settings{Zone: timezone.Named("Asia/Shanghai")}
 		st := newMemInlineViewStore()
 		s := newServiceOn(t, f, st)
 		const delay = time.Minute
@@ -315,7 +316,7 @@ func TestInlineTurnRegistersPreviousTurnFinalIDAfterImmediateBackgroundWake(t *t
 	synctest.Test(t, func(t *testing.T) {
 		f := newFakeHub().withMachine()
 		f.ownModels = true
-		f.settings = &Settings{Timezone: "Asia/Shanghai"}
+		f.settings = &Settings{Zone: timezone.Named("Asia/Shanghai")}
 		st := newMemInlineViewStore()
 		s := newServiceOn(t, f, st)
 		const delay = time.Minute
@@ -712,7 +713,7 @@ func TestInlineViewQueuedWorkingUnlocksSettledTurnViaReconcileAndPageRepair(t *t
 		ctx := context.Background()
 		f := newFakeHub().withMachine()
 		f.ownModels = true
-		f.settings = &Settings{Timezone: "Asia/Shanghai"}
+		f.settings = &Settings{Zone: timezone.Named("Asia/Shanghai")}
 		const delay = time.Minute
 		f.mu.Lock()
 		f.hello.DoneDelayMS = delay.Milliseconds()
@@ -820,7 +821,7 @@ func TestFleetWorkingToWorkingQueuedTurnsReconcilePriorInlineViewAndCoalesce(t *
 	synctest.Test(t, func(t *testing.T) {
 		f := newFakeHub()
 		f.ownModels = true
-		f.settings = &Settings{Timezone: "Asia/Shanghai"}
+		f.settings = &Settings{Zone: timezone.Named("Asia/Shanghai")}
 		h := &recordingInlineHub{Hub: f}
 		d := newFleetDevs()
 		d.add("mac", "Mac")
@@ -1008,7 +1009,7 @@ func TestInlineViewDelayedRetryCoalescesWithInFlightWorkingScan(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newFakeHub()
 		f.ownModels = true
-		f.settings = &Settings{Timezone: "Asia/Shanghai"}
+		f.settings = &Settings{Zone: timezone.Named("Asia/Shanghai")}
 		rec := &recordingInlineHub{Hub: f}
 		h := &gatedInlineHub{recordingInlineHub: rec}
 		d := newFleetDevs()
@@ -1172,7 +1173,7 @@ func TestLogicalMultiSegmentInlineViewUnlockWhileWorking(t *testing.T) {
 		ctx := context.Background()
 		f := newFakeHub().withMachine()
 		f.ownModels = true
-		f.settings = &Settings{Timezone: "Asia/Shanghai"}
+		f.settings = &Settings{Zone: timezone.Named("Asia/Shanghai")}
 		h := &recordingInlineHub{Hub: f}
 
 		const (

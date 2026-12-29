@@ -204,7 +204,7 @@ func (s *Service) activeConversationLineIDs(ctx context.Context, cfg Settings, b
 		}
 	}
 	s.todos.mu.RUnlock()
-	return convpins.ActiveConversationIDs(cfg.Main, cfg.BackgroundSupervisor, base, cfg.PinnedConversations, taskSups, hidden, func(id string) bool {
+	return convpins.ActiveConversationIDs(cfg.Main, cfg.BackgroundSupervisor, base, cfg.Lists.Pins(), taskSups, hidden, func(id string) bool {
 		if s.archive().Has(id) {
 			return false
 		}

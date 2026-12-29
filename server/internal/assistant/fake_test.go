@@ -1564,7 +1564,7 @@ func setSettings(t testing.TB, s *Service, fn func(*Settings)) {
 
 func setCollaborationRoles(t testing.TB, s *Service, on bool) {
 	t.Helper()
-	if _, err := s.updateSettings(context.Background(), func(v *Settings) error { v.CollaborationRoles = &on; return nil }); err != nil {
+	if _, err := s.updateSettings(context.Background(), func(v *Settings) error { v.Features.Try("collaboration_roles", &on); return nil }); err != nil {
 		t.Fatal(err)
 	}
 }

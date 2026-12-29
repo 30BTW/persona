@@ -13,6 +13,8 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/mainbackground"
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -305,12 +307,12 @@ func TestRoutineRelayPushMigrationMatrixAndIdempotency(t *testing.T) {
 				name := "relay=" + relayBoolLabel(relay) + "/folded=" + relayBoolLabel(folded) + "/strict=" + relayBoolLabel(new(strictMain))
 				t.Run(name, func(t *testing.T) {
 					seed := assistant.Settings{
-						MachineID:                     "server",
-						Main:                          "main-1",
-						FoldRoutineRelayReplies:       relay,
-						MainBackgroundFolded:          folded,
-						MainBackgroundToNotifications: new(strictMain),
+						MachineID:               "server",
+						Main:                    "main-1",
+						FoldRoutineRelayReplies: relay,
+						MainBackground:          backgroundFold(folded),
 					}
+					seed.MainBackground.Turn(mainbackground.ToNotificationsKey, strictMain)
 					wantQuietPush := (relay != nil && *relay) && (folded == nil || *folded)
 					wantPushed := !(wantQuietPush || strictMain)
 
@@ -336,8 +338,8 @@ func TestRoutineRelayPushMigrationMatrixAndIdempotency(t *testing.T) {
 						if !relayBoolEqual(saved.FoldRoutineRelayReplies, relay) {
 							t.Fatalf("migration rewrote FoldRoutineRelayReplies: got %s, want %s", relayBoolLabel(saved.FoldRoutineRelayReplies), relayBoolLabel(relay))
 						}
-						if !relayBoolEqual(saved.MainBackgroundFolded, folded) {
-							t.Fatalf("migration rewrote MainBackgroundFolded: got %s, want %s", relayBoolLabel(saved.MainBackgroundFolded), relayBoolLabel(folded))
+						if !relayBoolEqual(saved.MainBackground.SavedFold(), folded) {
+							t.Fatalf("migration rewrote MainBackgroundFolded: got %s, want %s", relayBoolLabel(saved.MainBackground.SavedFold()), relayBoolLabel(folded))
 						}
 						if _, ok := rawObj["routine_relay_push_quiet"]; !ok {
 							t.Fatalf("routine_relay_push_quiet missing from stored profile JSON: %v", rawObj)
@@ -388,7 +390,7 @@ func TestRoutineRelayPushStartupRunMigrates(t *testing.T) {
 		MachineID:               "server",
 		Main:                    "main-1",
 		FoldRoutineRelayReplies: new(true),
-		MainBackgroundFolded:    new(false),
+		MainBackground:          backgroundFold(new(false)),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -438,7 +440,7 @@ func TestRoutineRelayPushDecoupledFromBackgroundFoldAndLayout(t *testing.T) {
 		MachineID:               "server",
 		Main:                    "main-1",
 		FoldRoutineRelayReplies: new(true),
-		MainBackgroundFolded:    new(true),
+		MainBackground:          backgroundFold(new(true)),
 	}
 	if err := st.PutSetting(ctx, settings.ProfileKey, seed); err != nil {
 		t.Fatal(err)
@@ -508,8 +510,8 @@ func TestRoutineRelayPushDecoupledFromBackgroundFoldAndLayout(t *testing.T) {
 		if saved.FoldRoutineRelayReplies == nil || !*saved.FoldRoutineRelayReplies {
 			t.Fatalf("%s mutated FoldRoutineRelayReplies: %s", step, relayBoolLabel(saved.FoldRoutineRelayReplies))
 		}
-		if saved.MainBackgroundFolded == nil || *saved.MainBackgroundFolded != wantFold {
-			t.Fatalf("%s MainBackgroundFolded = %s, want %v", step, relayBoolLabel(saved.MainBackgroundFolded), wantFold)
+		if saved.MainBackground.SavedFold() == nil || *saved.MainBackground.SavedFold() != wantFold {
+			t.Fatalf("%s MainBackgroundFolded = %s, want %v", step, relayBoolLabel(saved.MainBackground.SavedFold()), wantFold)
 		}
 	}
 
@@ -682,7 +684,7 @@ func TestRoutineRelayPushSyncedAcrossAllWritePaths(t *testing.T) {
 		seed := assistant.Settings{
 			MachineID:               "server",
 			Main:                    "main-1",
-			MainBackgroundFolded:    new(false),
+			MainBackground:          backgroundFold(new(false)),
 			FoldRoutineRelayReplies: new(true),
 		}
 		if err := st.PutSetting(ctx, settings.ProfileKey, seed); err != nil {
@@ -736,7 +738,7 @@ func TestRoutineRelayPushSyncedAcrossAllWritePaths(t *testing.T) {
 		seed := assistant.Settings{
 			MachineID:             "server",
 			Main:                  "main-1",
-			MainBackgroundFolded:  new(false),
+			MainBackground:        backgroundFold(new(false)),
 			RoutineRelayPushQuiet: new(false),
 		}
 		if err := st.PutSetting(ctx, settings.ProfileKey, seed); err != nil {
@@ -814,7 +816,7 @@ func TestRoutineRelayPushSyncedAcrossAllWritePaths(t *testing.T) {
 		seed := assistant.Settings{
 			MachineID:             "server",
 			Main:                  "main-1",
-			MainBackgroundFolded:  new(true),
+			MainBackground:        backgroundFold(new(true)),
 			RoutineRelayPushQuiet: new(false),
 			OrchestrationPolicy:   "autonomous",
 		}
@@ -840,8 +842,8 @@ func TestRoutineRelayPushSyncedAcrossAllWritePaths(t *testing.T) {
 			t.Fatalf("batch failed: %+v", res)
 		}
 		saved, _ := relayReadStoredProfile(t, st)
-		if saved.MainBackgroundFolded == nil || *saved.MainBackgroundFolded {
-			t.Fatalf("batch did not save main_background_folded=false: %s", relayBoolLabel(saved.MainBackgroundFolded))
+		if saved.MainBackground.SavedFold() == nil || *saved.MainBackground.SavedFold() {
+			t.Fatalf("batch did not save main_background_folded=false: %s", relayBoolLabel(saved.MainBackground.SavedFold()))
 		}
 		if saved.FoldRoutineRelayReplies == nil || !*saved.FoldRoutineRelayReplies || saved.RoutineRelayPushQuiet == nil || !*saved.RoutineRelayPushQuiet {
 			t.Fatalf("batch did not sync RoutineRelayPushQuiet: fold=%s push=%s", relayBoolLabel(saved.FoldRoutineRelayReplies), relayBoolLabel(saved.RoutineRelayPushQuiet))
@@ -856,7 +858,7 @@ func TestRoutineRelayPushSyncedAcrossAllWritePaths(t *testing.T) {
 		seed := assistant.Settings{
 			MachineID:             "server",
 			Main:                  "main-1",
-			MainBackgroundFolded:  new(false),
+			MainBackground:        backgroundFold(new(false)),
 			RoutineRelayPushQuiet: new(false),
 			OrchestrationPolicy:   "autonomous",
 		}
@@ -911,7 +913,7 @@ func TestRoutineRelayPushSyncedAcrossAllWritePaths(t *testing.T) {
 		seed := assistant.Settings{
 			MachineID:             "server",
 			Main:                  "main-1",
-			MainBackgroundFolded:  new(false),
+			MainBackground:        backgroundFold(new(false)),
 			RoutineRelayPushQuiet: new(false),
 		}
 		if err := st.PutSetting(ctx, settings.ProfileKey, seed); err != nil {
@@ -948,7 +950,7 @@ func TestRoutineRelayPushLegacyDowngradeReMigrates(t *testing.T) {
 			MachineID:               "server",
 			Main:                    "main-1",
 			FoldRoutineRelayReplies: new(true),
-			MainBackgroundFolded:    new(true),
+			MainBackground:          backgroundFold(new(true)),
 		}
 		if err := st.PutSetting(ctx, settings.ProfileKey, seed); err != nil {
 			t.Fatal(err)
@@ -973,7 +975,7 @@ func TestRoutineRelayPushLegacyDowngradeReMigrates(t *testing.T) {
 			MachineID:               "server",
 			Main:                    "main-1",
 			FoldRoutineRelayReplies: new(true),
-			MainBackgroundFolded:    new(true),
+			MainBackground:          backgroundFold(new(true)),
 		}
 		if err := st.PutSetting(ctx, settings.ProfileKey, seed); err != nil {
 			t.Fatal(err)
@@ -1009,7 +1011,7 @@ func TestRoutineRelayPushMigrationConcurrentWritePreserved(t *testing.T) {
 			MachineID:               "server",
 			Main:                    "main-1",
 			FoldRoutineRelayReplies: new(true),
-			MainBackgroundFolded:    new(true),
+			MainBackground:          backgroundFold(new(true)),
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -1017,9 +1019,9 @@ func TestRoutineRelayPushMigrationConcurrentWritePreserved(t *testing.T) {
 			_ = st.fleetTestStore.PutSetting(ctx, settings.ProfileKey, assistant.Settings{
 				MachineID:               "server",
 				Main:                    "main-1",
-				Timezone:                "Asia/Tokyo",
+				Zone:                    timezone.Named("Asia/Tokyo"),
 				FoldRoutineRelayReplies: new(true),
-				MainBackgroundFolded:    new(true),
+				MainBackground:          backgroundFold(new(true)),
 			})
 		}
 		svc := assistant.New(assistant.Options{
@@ -1031,8 +1033,8 @@ func TestRoutineRelayPushMigrationConcurrentWritePreserved(t *testing.T) {
 		})
 		svc.MigrateRoutineRelayPushQuiet(ctx)
 		saved, _ := relayReadStoredProfile(t, st)
-		if saved.Timezone != "Asia/Tokyo" {
-			t.Fatalf("migration overwrote concurrent Timezone edit: got %q, want Asia/Tokyo", saved.Timezone)
+		if saved.Zone.Name() != "Asia/Tokyo" {
+			t.Fatalf("migration overwrote concurrent Timezone edit: got %q, want Asia/Tokyo", saved.Zone.Name())
 		}
 		if saved.RoutineRelayPushQuiet == nil || !*saved.RoutineRelayPushQuiet {
 			t.Fatalf("migration did not persist RoutineRelayPushQuiet after retry: %s", relayBoolLabel(saved.RoutineRelayPushQuiet))
@@ -1045,7 +1047,7 @@ func TestRoutineRelayPushMigrationConcurrentWritePreserved(t *testing.T) {
 			MachineID:               "server",
 			Main:                    "main-1",
 			FoldRoutineRelayReplies: new(true),
-			MainBackgroundFolded:    new(false),
+			MainBackground:          backgroundFold(new(false)),
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -1054,7 +1056,7 @@ func TestRoutineRelayPushMigrationConcurrentWritePreserved(t *testing.T) {
 				MachineID:               "server",
 				Main:                    "main-1",
 				FoldRoutineRelayReplies: new(true),
-				MainBackgroundFolded:    new(false),
+				MainBackground:          backgroundFold(new(false)),
 				RoutineRelayPushQuiet:   new(true),
 			})
 		}

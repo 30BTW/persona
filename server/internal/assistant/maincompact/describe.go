@@ -29,4 +29,17 @@ func init() {
 		Scope: assistantwire.SettingScopeAccount, Exposure: assistantwire.SettingExposureExperimental,
 		Risk: assistantwire.SettingRiskMedium, Default: "bool:false",
 	}})
+	describe.Setting("title_main_compact_window", modapi.Setting{Key: "assistant.main_compact_window", Meta: &modapi.SettingMeta{
+		Title: "Compaction window for the main chat and directions",
+		About: "400000 (the default): the main conversation and each leader conversation (a direction's lead, " +
+			"assistant.leaders) are compacted at about this many tokens (and sent /compact when idle at 75% of it) instead " +
+			"of their model's whole window, when they run on a launcher Persona manages that declares a larger one; fewer " +
+			"tokens re-read every turn and rewritten after a long pause, while early details stay in the task ledger and the " +
+			"old conversation. 0: the launcher's window, as for every other conversation and Agent. Applies from each one's " +
+			"next message while it is idle. On Antigravity every Assistant conversation, not only these, also compacts " +
+			"silently between turns at this size",
+		Value: "0, or a whole number of tokens, 100000–10000000",
+		Scope: assistantwire.SettingScopeAccount, Exposure: assistantwire.SettingExposureAdvanced,
+		Risk: assistantwire.SettingRiskMedium, Default: "int:400000",
+	}})
 }

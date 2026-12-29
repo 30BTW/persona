@@ -647,14 +647,6 @@ func callDirectionSetting(s *Service, session, args string) directionSettingCall
 	return directionSettingCall{text: r.Content[0].Text, isErr: r.IsError}
 }
 
-func setDirectionSetting(s *Service, session, value string) chan directionSettingCall {
-	done := make(chan directionSettingCall, 1)
-	go func() {
-		done <- callDirectionSetting(s, session, `{"action":"set","key":"direction.conv_lead.prompt","value":`+value+`}`)
-	}()
-	return done
-}
-
 func answerDirectionSettingCard(t *testing.T, s *Service, id string, allow bool, want ...string) {
 	t.Helper()
 	if _, err := s.Action(context.Background(), Action{Op: "answer", InteractionID: id, Answer: standingJSON(t, proto.Resolution{Allow: &allow})}); !answerEnded(err, strings.Join(want, "")) {

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
@@ -140,7 +141,7 @@ func TestARunInProgressDoesNotShowTheLastRunsFailure(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := readyHub()
-			f.settings = &Settings{Timezone: "Asia/Shanghai"}
+			f.settings = &Settings{Zone: timezone.Named("Asia/Shanghai")}
 			h := newStorelessService(t, f)
 			setTasks(h, inProgressTask(prev))
 			h.schedule().RecordRun(schedule.ScheduleRun{RefID: "brief", SpaceAtRun: new(""), Of: prev, At: prev, Status: schedule.RunFailed, Error: inProgressPrevErr})
@@ -205,7 +206,7 @@ func TestARunCutShortByARestartDoesNotShowTheLastRunsFailure(t *testing.T) {
 	start := time.Date(2026, 11, 16, 8, 45, 5, 0, loc)
 	store := &flakyScheduleStore{data: map[string][]byte{}}
 	f1 := readyHub()
-	f1.settings = &Settings{Timezone: "Asia/Shanghai"}
+	f1.settings = &Settings{Zone: timezone.Named("Asia/Shanghai")}
 	h1 := newServiceOn(t, f1, store)
 	sc := h1.schedule().LoadSchedule(context.Background())
 	sc.Mu.Lock()
@@ -237,7 +238,7 @@ func TestARunCutShortByARestartDoesNotShowTheLastRunsFailure(t *testing.T) {
 	}
 
 	f2 := newFakeHub()
-	f2.settings = &Settings{Timezone: "Asia/Shanghai"}
+	f2.settings = &Settings{Zone: timezone.Named("Asia/Shanghai")}
 	h2 := newServiceOn(t, f2, store)
 	later := start.Add(time.Hour)
 	snap, text := snapshotShown(t, h2, loc, later)

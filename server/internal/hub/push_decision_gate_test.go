@@ -200,11 +200,7 @@ func TestDecisionGateEndToEndAssistantAndHub(t *testing.T) {
 
 	now := time.Now().UTC()
 	st := &settingsStore{vals: map[string][]byte{}}
-	if err := st.PutSetting(ctx, "assistant", assistant.Settings{
-		MachineID: "mac",
-		Main:      "main-conv",
-		Timezone:  "UTC",
-	}); err != nil {
+	if err := st.PutSetting(ctx, "assistant", assistant.Settings{MachineID: "mac", Main: "main-conv", Zone: zoneNamed("UTC")}); err != nil {
 		t.Fatal(err)
 	}
 	// Seed one owner-created watch task ("new mail alert") and one supervised to-do patrol task.
@@ -432,11 +428,7 @@ func TestMainConversationNotifyUserGateWhenPushGradingOn(t *testing.T) {
 
 	now := time.Now().UTC()
 	st := &settingsStore{vals: map[string][]byte{}}
-	if err := st.PutSetting(ctx, "assistant", assistant.Settings{
-		MachineID: "mac",
-		Main:      "main-conv",
-		Timezone:  "UTC",
-	}); err != nil {
+	if err := st.PutSetting(ctx, "assistant", assistant.Settings{MachineID: "mac", Main: "main-conv", Zone: zoneNamed("UTC")}); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.PutSetting(ctx, "assistant.tasks", []schedule.Task{

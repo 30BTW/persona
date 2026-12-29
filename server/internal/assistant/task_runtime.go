@@ -197,7 +197,7 @@ func (s *Service) runtimeInputs(ctx context.Context, id string) (runtimeInputs, 
 	in.gate = func() string {
 		brief, _ := s.tbriefs.CommittedOfTodo(s, id)
 		settings, _ := s.cachedSettingsRead()
-		return taskapp.EffectiveDeliveryGate(deliveryGateOf(settings), brief.CompletionModeNow)
+		return taskapp.EffectiveDeliveryGate(settings.Delivery.Gate(), brief.CompletionModeNow)
 	}
 	var err error
 	in.bound, err = s.todoRepositoryBindings(ctx, id)

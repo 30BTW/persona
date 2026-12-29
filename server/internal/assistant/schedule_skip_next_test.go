@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 )
 
 func skipFixture(t *testing.T, task schedule.Task) (*Service, *fakeHub, *memOver, *atomic.Bool) {
@@ -31,7 +32,7 @@ func skipFixture(t *testing.T, task schedule.Task) (*Service, *fakeHub, *memOver
 		t.Fatal(err)
 	}
 	f := readyHub()
-	f.settings = &Settings{Timezone: "UTC"}
+	f.settings = &Settings{Zone: timezone.Named("UTC")}
 	return newServiceOn(t, f, st), f, st, failBatch
 }
 

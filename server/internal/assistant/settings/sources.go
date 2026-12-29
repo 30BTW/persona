@@ -110,13 +110,13 @@ type SavedDefaults struct {
 	machine  wireids.MachineID
 	launcher string
 	notes    *string
-	voice    *proto.OutboundVoiceGateMode
+	voice    outboundvoice.Settings
 
 	dreaming     *bool
 	batchMinutes *int
 }
 
-func Saved(machine, launcher string, notes *string, voice *proto.OutboundVoiceGateMode) SavedDefaults {
+func Saved(machine, launcher string, notes *string, voice outboundvoice.Settings) SavedDefaults {
 	return SavedDefaults{machine: wireids.MachineID(machine), launcher: launcher, notes: notes, voice: voice}
 }
 
@@ -162,8 +162,8 @@ func (s SavedDefaults) resolve(in DomainInputs) (defaults, explanation) {
 	if s.notes != nil {
 		v.notes, why.notes = strings.TrimSpace(*s.notes), explicit
 	}
-	v.voice = outboundvoice.ResolveGateMode(s.voice, v.voice)
-	if s.voice != nil && s.voice.Valid() {
+	v.voice = s.voice.Mode(v.voice)
+	if s.voice.Usable() {
 		why.voice = explicit
 	} else if in.defaults.voice == "" {
 		why.voice = builtin
@@ -173,7 +173,7 @@ func (s SavedDefaults) resolve(in DomainInputs) (defaults, explanation) {
 
 // Placement uses the same resolution as a source change, without reading a file.
 func Placement(machine, launcher string, p assistantwire.Placement) (string, string) {
-	v, _ := Saved(machine, launcher, nil, nil).placement(DomainInputs{
+	v, _ := Saved(machine, launcher, nil, outboundvoice.Settings{}).placement(DomainInputs{
 		machines: p.Machines, defaults: defaults{machine: wireids.MachineID(p.MachineID), launcher: p.Launcher},
 	})
 	return v.machine.String(), v.launcher

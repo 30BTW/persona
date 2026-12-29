@@ -77,9 +77,9 @@ func TestDispatchedAgentKnowledge(t *testing.T) {
 		platformtest.AssertToolText(t, find(t, map[string]string{"query": query, "extra": "ignored"}), `{"paths":[],"truncated":false}`)
 	})
 	t.Run("publish, search, read and revoke", func(t *testing.T) {
-		defer setSettings(t, s, func(v *Settings) { v.AgentBackgroundSearch = nil })
+		defer setSettings(t, s, func(v *Settings) { v.Knowledge = knowledge.BackgroundSearchSettings{} })
 		kbtoolstest.CheckPublishedNotes(t, archive, agentKnowledgeToolNames, func() {
-			setSettings(t, s, func(v *Settings) { v.AgentBackgroundSearch = new(true) })
+			setSettings(t, s, func(v *Settings) { v.Knowledge.Turn(true) })
 		}, func(machine, session string) []string {
 			return platformtest.ToolNames(t, ctx, s.NodeRequest, machine, session, false)
 		}, call)

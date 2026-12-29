@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -37,7 +38,7 @@ func briefingPreflightFixture(t *testing.T, routine string, opts Options, edit f
 		}
 	}
 	f := readyHub()
-	f.settings = &Settings{Timezone: loc.String()}
+	f.settings = &Settings{Zone: timezone.Named(loc.String())}
 	st := &selfCheckTestStore{memStore: &memStore{}}
 	if err := st.PutSetting(t.Context(), schedule.TasksKey, tasks); err != nil {
 		t.Fatal(err)

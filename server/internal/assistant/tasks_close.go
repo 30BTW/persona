@@ -275,7 +275,7 @@ func (seen doneSeen) prune(keep map[[2]string]bool) {
 func (s *Service) autoRetireBlocked(ctx context.Context, refused taskCloseRefused, machine string, c proto.Session, now time.Time, excludeTodo string) bool {
 	if (runtimeCanClose(c) && !idleclose.RuntimeCanAutoRetire(c)) ||
 		s.assistantsConversation(ctx, machine, c) || s.sessionTodoProtection(machine, c, excludeTodo).HasActiveOrUnknownTask() ||
-		idleclose.SessionOrAliasPinned(machine, c, s.pinsNow().Sessions, s.settings(ctx).PinnedConversations, s.sameMachine) ||
+		idleclose.SessionOrAliasPinned(machine, c, s.pinsNow().Sessions, s.settings(ctx).Lists.Pins(), s.sameMachine) ||
 		idleclose.AnySessionID(c, func(sid string) bool { return s.sessionActivityReason(ctx, machine, sid, now) != "" }) {
 		return true
 	}
@@ -378,7 +378,7 @@ func (s *Service) retireAgent(ctx context.Context, refused taskCloseRefused, who
 	cause, excludeTodo := idleclose.RetireCauseAndExclude(who)
 	tp := s.sessionTodoProtection(machine, c, excludeTodo)
 	if cctx.Err() != nil || s.assistantsConversation(ctx, machine, c) || tp.BlocksIdle() || (who != "idle" && tp.HasActiveOrUnknownTask()) ||
-		idleclose.SessionOrAliasPinned(machine, c, s.pinsNow().Sessions, s.settings(ctx).PinnedConversations, s.sameMachine) || idleclose.Busy(c) {
+		idleclose.SessionOrAliasPinned(machine, c, s.pinsNow().Sessions, s.settings(ctx).Lists.Pins(), s.sameMachine) || idleclose.Busy(c) {
 		return false
 	}
 	if idleclose.RuntimeCanAutoRetire(c) {

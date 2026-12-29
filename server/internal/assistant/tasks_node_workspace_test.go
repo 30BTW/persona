@@ -193,8 +193,8 @@ func TestTaskDispatchPreparesWorkspaceOnNode(t *testing.T) {
 				if tc.preferNew {
 					set.TaskWorkspacePreference = preferNew
 				}
-				set.WorkspaceRules = workspacenaming.Rules{BaseDirectory: "{home}/projects",
-					TaskDirectoryTemplate: "dispatch/{task-id}", BranchTemplate: "review/{base-branch}/{task-id}"}
+				set.Workspaces.SetRules(workspacenaming.Rules{BaseDirectory: "{home}/projects",
+					TaskDirectoryTemplate: "dispatch/{task-id}", BranchTemplate: "review/{base-branch}/{task-id}"})
 				return nil
 			}); err != nil {
 				t.Fatal(err)

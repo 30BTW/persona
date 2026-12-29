@@ -29,7 +29,7 @@ func (s *Service) attachViews(views *fleetcountadapt.Views, machine string, list
 		defer s.fleet.rep.mu.RUnlock()
 		v, inBook := s.fleet.rep.sessions[id]
 		_, ow := s.fleet.rep.originWork[id]
-		return fleetinventory.AssistantProtected(id, cfg.Main, cfg.BackgroundSupervisor, mainTitle, cfg.PinnedConversations, s.fleet.rep.profile, s.fleet.rep.got && !s.fleet.rep.stalePartial, cfgOK, inBook, s.fleet.rep.inbox[id], ow, v)
+		return fleetinventory.AssistantProtected(id, cfg.Main, cfg.BackgroundSupervisor, mainTitle, cfg.Lists.Pins(), s.fleet.rep.profile, s.fleet.rep.got && !s.fleet.rep.stalePartial, cfgOK, inBook, s.fleet.rep.inbox[id], ow, v)
 	})
 	return fleetinventory.EarliestDue(snoozeDue, settleDue)
 }

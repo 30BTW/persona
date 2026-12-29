@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/agentwait"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -25,7 +26,7 @@ func newReplyWakeWorld(t *testing.T, setting string) *replyWakeWorld {
 	agentTasks := true
 	store := &platformtest.MemStore{}
 	if err := store.PutSetting(ctx, "assistant", assistant.Settings{
-		MachineID: "server", Main: "owner-main", AgentReplyWakeDefault: setting, AgentTasks: &agentTasks,
+		MachineID: "server", Main: "owner-main", ReplyWake: replyWake(setting), AgentTasks: &agentTasks,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +141,7 @@ func TestAgentReplyWakeDefaultExplicitValueWinsEndToEnd(t *testing.T) {
 func TestAgentReplyWakeDefaultWithoutTaskStaysImmediateEndToEnd(t *testing.T) {
 	store := &platformtest.MemStore{}
 	if err := store.PutSetting(context.Background(), "assistant", assistant.Settings{
-		MachineID: "server", Main: "owner-main", AgentReplyWakeDefault: "none",
+		MachineID: "server", Main: "owner-main", ReplyWake: replyWake("none"),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -193,4 +194,9 @@ func TestAgentReplyWakeDefaultSettingAPIEndToEnd(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("invalid PUT = %d: %s", rec.Code, rec.Body.String())
 	}
+}
+
+func replyWake(mode string) (s agentwait.Settings) {
+	s.SetMode(mode)
+	return s
 }

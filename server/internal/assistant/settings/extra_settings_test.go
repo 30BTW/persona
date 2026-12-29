@@ -8,6 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/spendcap"
 	"github.com/nwverse/persona/server/internal/workflowbudget"
@@ -103,14 +104,13 @@ func TestExtraSettingsValidationAndPersistence(t *testing.T) {
 
 func TestExtraProfileBoundsDefaultsAndTimezonePinning(t *testing.T) {
 	type stubProfile struct {
-		Timezone                       string
-		TimezonePicked                 *bool
+		Zone                           timezone.Settings
 		IdleCloseHours                 *int
 		ArchiveClosedDays              *int
 		StaleTodoUnstartedAfterMinutes *int
 		ApprovalInlinePreviewMaxChars  *int
 	}
-	prof := stubProfile{Timezone: "UTC"}
+	prof := stubProfile{Zone: timezone.Named("UTC")}
 	cat := NewLabCatalog(
 		func(context.Context) (stubProfile, bool) { return prof, true },
 		func(context.Context) (stubProfile, bool) { return prof, true },
@@ -172,7 +172,7 @@ func TestExtraProfileBoundsDefaultsAndTimezonePinning(t *testing.T) {
 	}
 
 	// 5. timezone: setting the same zone when TimezonePicked is nil/false must NOT report unchanged, and must pin it.
-	tz := cat.timezoneEntry(func(p *stubProfile) *string { return &p.Timezone }, func(p *stubProfile) **bool { return &p.TimezonePicked })
+	tz := cat.timezoneEntry(func(p *stubProfile) *timezone.Settings { return &p.Zone })
 	ch, err = tz.set(t.Context(), json.RawMessage(`"UTC"`))
 	if err != nil {
 		t.Fatalf("timezone UTC set failed: %v", err)
@@ -181,7 +181,7 @@ func TestExtraProfileBoundsDefaultsAndTimezonePinning(t *testing.T) {
 		t.Fatal("setting same timezone when timezone_picked is unset must not be treated as unchanged")
 	}
 	_ = ch.Assign(&prof)
-	if prof.TimezonePicked == nil || !*prof.TimezonePicked {
+	if string(prof.Zone.Choice()) != `{"timezone":"UTC","picked":true}` {
 		t.Fatal("timezone explicit set did not pin TimezonePicked=true")
 	}
 	ch, err = tz.set(t.Context(), json.RawMessage(`"UTC"`))

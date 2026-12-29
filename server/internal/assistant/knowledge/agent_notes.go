@@ -33,8 +33,8 @@ func (c *Component) AppendAgentNotes(ctx context.Context, m assistantwire.Device
 }
 
 // WorkerLookup describes optional search results and only advertises a note the read tool accepts.
-func (c *Component) WorkerLookup(project string, memory bool, background *bool) prompts.WorkerLookup {
-	lookup := prompts.WorkerLookup{Memory: memory, Background: background != nil && *background}
+func (c *Component) WorkerLookup(project string, memory, background bool) prompts.WorkerLookup {
+	lookup := prompts.WorkerLookup{Memory: memory, Background: background}
 	if project != "" {
 		path := kb.KindProject + "/" + project + "/agent-notes.md"
 		if _, err := kb.ReadAgentNote(c.Dir(), path); err == nil {

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 )
 
 // scheduleWriteStore rejects just one setting, without disrupting model settings or reads.
@@ -182,7 +183,7 @@ func TestScheduleDueAdmissionWriteFailure(t *testing.T) {
 	for _, repeat := range []string{schedule.RepeatOnce, schedule.RepeatInterval, schedule.RepeatDaily, "stale daily"} {
 		t.Run(repeat, func(t *testing.T) {
 			s, f, st := scheduleStorageFixture(t)
-			if _, err := s.updateSettings(t.Context(), func(v *Settings) error { v.Timezone = "UTC"; return nil }); err != nil {
+			if _, err := s.updateSettings(t.Context(), func(v *Settings) error { v.Zone = timezone.Named("UTC"); return nil }); err != nil {
 				t.Fatal(err)
 			}
 			task := schedule.Task{ID: "due", Title: "Due", Prompt: "Example", Repeat: repeat, Enabled: true,

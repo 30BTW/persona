@@ -312,7 +312,7 @@ func TestNotifyUserSaysWhetherADeviceGotItOverTheBus(t *testing.T) {
 		return []proto.Session{{SessionID: "main-1", Cwd: convDir, Title: "Main", UpdatedAt: time.Now().UTC()}}
 	})
 	n.known["main-1"] = true
-	if err := store.PutSetting(ctx, "assistant", assistant.Settings{MachineID: "server", Main: "main-1", Timezone: "UTC"}); err != nil {
+	if err := store.PutSetting(ctx, "assistant", assistant.Settings{MachineID: "server", Main: "main-1", Zone: zoneNamed("UTC")}); err != nil {
 		t.Fatal(err)
 	}
 	dialAssistant(t, h, srv.URL, false)

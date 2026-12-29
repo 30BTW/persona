@@ -12,6 +12,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -30,7 +31,7 @@ func newFastSettleFixture(t *testing.T, delay time.Duration) *fastSettleFixture 
 	f := newFakeHub()
 	f.sessions["box"] = nil
 	f.ownModels = true
-	f.settings = &Settings{Timezone: "Asia/Shanghai"}
+	f.settings = &Settings{Zone: timezone.Named("Asia/Shanghai")}
 	f.judge = `{"verdict":"done","reason":"verified"}`
 	f.mu.Lock()
 	f.hello.DoneDelayMS = delay.Milliseconds()
@@ -831,7 +832,7 @@ func TestStopTaskSettleTimersCancelsBlockedCallback(t *testing.T) {
 		f := newFakeHub()
 		f.sessions["box"] = nil
 		f.ownModels = true
-		f.settings = &Settings{Timezone: "Asia/Shanghai"}
+		f.settings = &Settings{Zone: timezone.Named("Asia/Shanghai")}
 		f.mu.Lock()
 		f.hello.DoneDelayMS = 0
 		f.mu.Unlock()

@@ -81,7 +81,7 @@ func (s *Service) mainAutoCompactTurnSettled(ctx context.Context, machine, sid s
 }
 
 func mainAutoCompactPolicyOf(cfg Settings) maincompact.Policy {
-	return maincompact.NewPolicy(cfg.IdleCompact.On(idlecompact.OnKey), cfg.MainCompact.TurnEnd(), cfg.MainCompact.Tokens(), mainCompactWindowOf(cfg))
+	return maincompact.NewPolicy(cfg.IdleCompact.On(idlecompact.OnKey), cfg.MainCompact.TurnEnd(), cfg.MainCompact.Tokens(), cfg.MainCompact.Window())
 }
 
 // isMainSession reports whether (machine, sid) is the currently configured main conversation.
@@ -105,7 +105,7 @@ func (s *Service) compactSpaces(ctx context.Context, machine, sid string) []stri
 
 func (s *Service) compactRole(ctx context.Context, cfg Settings, machine, sid string) string {
 	leader := slices.Contains(cfg.Leaders, sid)
-	pinned := !leader && convpins.HasPin(cfg.PinnedConversations, sid)
+	pinned := !leader && cfg.Lists.Has(sid)
 	onMachine := (leader || pinned) && s.directionMachine(ctx, cfg, sid) == machine
 	isSpace := !leader && !pinned && sid != cfg.Main && len(s.compactSpaces(ctx, machine, sid)) != 0
 	return convpins.ResolveCompactRole(machine, sid, cfg.Main, cfg.BackgroundSupervisor, isMainSession(cfg, machine, sid), leader, pinned, onMachine, isSpace)
@@ -117,7 +117,7 @@ func (s *Service) mainAutoCompactSessions(ctx context.Context, machine string, l
 		return
 	}
 	sids := convpins.TrackedCompactSessions(machine, cfg.Main, cfg.BackgroundSupervisor, isMainSession(cfg, machine, cfg.Main),
-		cfg.Leaders, cfg.PinnedConversations, s.compactSpaces(ctx, machine, ""), func(id string) bool { return s.directionMachine(ctx, cfg, id) == machine })
+		cfg.Leaders, cfg.Lists.Pins(), s.compactSpaces(ctx, machine, ""), func(id string) bool { return s.directionMachine(ctx, cfg, id) == machine })
 	s.autoCompact().ObserveSessions(ctx, machine, sids, list)
 }
 

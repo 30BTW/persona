@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings/modulevalues"
 	"github.com/nwverse/persona/server/internal/modapi"
 )
 
@@ -14,7 +15,7 @@ import (
 
 func TestLegacyModuleSettingKeysAreFixed(t *testing.T) {
 	want := []string{
-		BriefingWaitsKey,
+		modulevalues.BriefingWaitsKey,
 		WeeklyReviewKey,
 		modapi.OwnerWordsProgressAwayKey,
 		modapi.OwnerWordsTriageEnabledKey,
@@ -38,7 +39,7 @@ var legacyCatalogEntries = map[string]struct {
 	about string
 	value string
 }{
-	BriefingWaitsKey: {
+	modulevalues.BriefingWaitsKey: {
 		title: "Briefing wait rows",
 		about: "thresholds for the deterministic per-direction wait rows in morning/evening facts. Defaults come from the existing " +
 			"supervision floors: stalled_minutes=20 (superviseStallMin), silent_minutes=120 (superviseSilentMin), orphan_minutes=10 " +
@@ -91,7 +92,7 @@ func TestLegacyModuleSettingCatalogEntriesByteIdentical(t *testing.T) {
 // weekly card path and is not in profileSettings.
 func TestLegacyProfileCardCopyPins(t *testing.T) {
 	want := map[string]string{
-		BriefingWaitsKey:                  "change_briefing_waits",
+		modulevalues.BriefingWaitsKey:     "change_briefing_waits",
 		modapi.OwnerWordsProgressAwayKey:  "change_progress_away",
 		modapi.OwnerWordsTriageEnabledKey: "change_owner_words_triage",
 		modapi.OwnerWordsTriageEveryKey:   "change_owner_words_triage_every",

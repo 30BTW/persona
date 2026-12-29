@@ -11,7 +11,7 @@ import (
 func enableCoveredByTask(t *testing.T, s *Service) {
 	t.Helper()
 	on := true
-	setSettings(t, s, func(v *Settings) { v.CoveredByTask = &on })
+	setSettings(t, s, func(v *Settings) { v.Features.Try("covered_by_task", &on) })
 }
 
 // seedCoveringTask creates a second open todo carrying an active Agent, so it is a valid cover target.

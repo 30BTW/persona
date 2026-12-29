@@ -8,6 +8,7 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
+	"github.com/nwverse/persona/server/internal/assistant/settings/promptprofile"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -35,7 +36,7 @@ func TestAssistantInstructionsKeepTaskReviewWithItsPlanningLead(t *testing.T) {
 	if text := s.claudeMD(context.Background(), "server", false); strings.Contains(text, "新任务统一由主对话督办") || !strings.Contains(text, "主管派的任务归该主管，主对话派的归主对话") {
 		t.Fatal("the default slim platform instructions disagree with direction ownership")
 	}
-	setSettings(t, s, func(v *Settings) { v.PromptRuntimeSlim = ptr(false) })
+	setSettings(t, s, func(v *Settings) { v.Prompt.Turn(promptprofile.RuntimeSlimKey, false) })
 	if legacy := s.claudeMD(context.Background(), "server", false); strings.Contains(legacy, "新任务统一由主对话督办") || !strings.Contains(legacy, "主管派的任务归该主管") || !strings.Contains(legacy, "主对话不直接指挥主管的 Agent") {
 		t.Fatal("the legacy platform instructions disagree with direction ownership")
 	}
@@ -54,19 +55,19 @@ func TestGoldenAssistantClaudeMD(t *testing.T) {
 	})
 	s := newTestService(t, f)
 	s.knowledge = newKnowledge(s, &knowledge.Options{Dir: t.TempDir()})
-	setSettings(t, s, func(v *Settings) { v.PromptRuntimeSlim = ptr(false) })
+	setSettings(t, s, func(v *Settings) { v.Prompt.Turn(promptprofile.RuntimeSlimKey, false) })
 	golden(t, "assistant_claude_md.full", strings.ReplaceAll(s.claudeMD(ctx, "server", false), s.knowledge.Dir(), "<hub>/data"))
 
 	bare := claudeMDHub(Device{ID: "server", Name: "服务器", Kind: "local"})
 	s = newTestService(t, bare)
 	s.knowledge = newKnowledge(s, &knowledge.Options{Dir: t.TempDir()})
-	setSettings(t, s, func(v *Settings) { v.PromptRuntimeSlim = ptr(false) })
+	setSettings(t, s, func(v *Settings) { v.Prompt.Turn(promptprofile.RuntimeSlimKey, false) })
 	golden(t, "assistant_claude_md.bare", strings.ReplaceAll(s.claudeMD(ctx, "server", false), s.knowledge.Dir(), "<hub>/data"))
 	// lark-cli (docs/plans/plan-lark-cli.md).
 	golden(t, "assistant_claude_md.lark_cli", strings.ReplaceAll(s.claudeMD(ctx, "server", true), s.knowledge.Dir(), "<hub>/data"))
 
 	// With the work guide off, prepare writes the views-only guide with the machine's lark-cli setting.
-	setSettings(t, s, func(v *Settings) { v.WorkGuide = ptr(false) })
+	setSettings(t, s, func(v *Settings) { v.Prompt.Turn(promptprofile.WorkGuideKey, false) })
 	bare.larkCLI = true
 	if _, err := s.prepare(ctx, "server"); err != nil {
 		t.Fatal(err)

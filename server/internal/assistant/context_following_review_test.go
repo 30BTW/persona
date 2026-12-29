@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
@@ -24,7 +25,7 @@ func followingReviewItem(id string, follow *InboxFollow, handling *InboxHandling
 // selects and nothing else.
 func TestSnapshotFollowingThroughTheSnapshot(t *testing.T) {
 	h := newInboxHub(t)
-	setSettings(t, h.Service, func(v *Settings) { v.Timezone = "Asia/Shanghai" })
+	setSettings(t, h.Service, func(v *Settings) { v.Zone = timezone.Named("Asia/Shanghai") })
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent.Enabled = true })
 	checkAt := time.Date(2026, 11, 14, 3, 30, 0, 0, time.UTC) // 11:30 in Shanghai
 	waiting := followingReviewItem("lark:f1:1", &InboxFollow{Who: "张工", Next: "再问一次进度", CheckAt: &checkAt},
@@ -61,7 +62,7 @@ func TestSnapshotFollowingThroughTheSnapshot(t *testing.T) {
 // section. After that, taking the snapshot again writes nothing and changes no item.
 func TestSnapshotFollowingLoadsColdInboxAndWritesNothing(t *testing.T) {
 	h := newInboxHub(t)
-	setSettings(t, h.Service, func(v *Settings) { v.Timezone = "Asia/Shanghai" })
+	setSettings(t, h.Service, func(v *Settings) { v.Zone = timezone.Named("Asia/Shanghai") })
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent.Enabled = true })
 	checkAt := time.Date(2026, 11, 14, 3, 30, 0, 0, time.UTC)
 	it := followingReviewItem("lark:f1:1", &InboxFollow{Who: "张工", Next: "再问一次", CheckAt: &checkAt},
@@ -215,7 +216,7 @@ func TestSnapshotFollowingRowWithoutFollow(t *testing.T) {
 
 func TestSnapshotFollowingSaysNoneWhenTheLastMatterEnds(t *testing.T) {
 	h := newInboxHub(t)
-	setSettings(t, h.Service, func(v *Settings) { v.Timezone = "Asia/Shanghai" })
+	setSettings(t, h.Service, func(v *Settings) { v.Zone = timezone.Named("Asia/Shanghai") })
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent.Enabled = true })
 	at := time.Date(2026, 11, 14, 3, 30, 0, 0, time.UTC)
 	it := followingReviewItem("lark:f1:1", &InboxFollow{Who: "张工", Next: "再问一次", CheckAt: &at},

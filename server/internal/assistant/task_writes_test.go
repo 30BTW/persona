@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -18,7 +19,7 @@ import (
 
 func TestCoreTaskWritesShareTheTodoLedger(t *testing.T) {
 	e, st := topologyPostgres(t)
-	setSettings(t, e.s, func(v *Settings) { v.TasksKernel.state = labsOff })
+	setSettings(t, e.s, func(v *Settings) { v.Retired = savedtest.Retired("tasks_kernel", false) })
 	const tasks = "/api/v1/tasks"
 	created := decodeTaskReply[assistantwire.TaskWriteReply](t, e.must(http.MethodPost, tasks, `{"title":"Review the schedule","notes":"Initial draft"}`)).Task
 	if created.ID == "" || created.Manager != assistantwire.AssistantID {

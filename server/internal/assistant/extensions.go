@@ -101,7 +101,7 @@ func (s *Service) startReviewConversation(ctx context.Context, review assistantw
 func (host appointmentHost) request(ctx context.Context, method string, params json.RawMessage) (any, error) {
 	store, _ := host.service.store().(appointments.Store)
 	cfg := host.service.settings(ctx)
-	return appointments.Request(ctx, method, params, host, store, cfg.todosV2QuietHours(), zoneOf(cfg.Timezone), host.service.lang(ctx))
+	return appointments.Request(ctx, method, params, host, store, cfg.todosV2QuietHours(), cfg.Zone.Location(), host.service.lang(ctx))
 }
 
 func (host appointmentHost) Ask(ctx context.Context, summary string, raw json.RawMessage) (string, error) {
@@ -280,7 +280,7 @@ func (b *BusHub) askPreparedHub(ctx context.Context, ix proto.Interaction, repla
 func (s *Service) mainMachine(ctx context.Context) string { return s.settings(ctx).MachineID }
 
 // userTZ is the user's time zone by name, "" while it is not known.
-func (s *Service) userTZ() string { return s.settings(context.Background()).Timezone }
+func (s *Service) userTZ() string { return s.settings(context.Background()).Zone.Name() }
 
 // toolsNow are the assistant's tools (a connector's may not shadow one).
 func (s *Service) toolsNow() []proto.Tool {

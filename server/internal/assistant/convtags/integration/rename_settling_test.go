@@ -94,7 +94,7 @@ func TestConversationGroupsReadWhileRenameSettles(t *testing.T) {
 			st := &settlingWrite{RevisionStore: repositorystore.New(database), database: database, observer: observer, done: make(chan error, 1)}
 			var s *assistant.Service
 			if tc.firstTag {
-				s = mac(t, st, assistant.Settings{ConversationGroups: []w.ConversationGroup{{Tag: "planning", Color: "blue"}}})
+				s = mac(t, st, assistant.Settings{Groups: g.Grouped([]w.ConversationGroup{{Tag: "planning", Color: "blue"}}, nil)})
 			} else {
 				s = atomicManager(t, st)
 			}

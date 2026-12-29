@@ -13,6 +13,8 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/settings/promptprofile"
+	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	"github.com/nwverse/persona/server/internal/assistant/supervisionrole"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -24,7 +26,7 @@ func TestSupervisionPolicyUsesTaskKernelWithSavedOptOut(t *testing.T) {
 	const kernelRule = "Use bare `task_review(verdict=\"accepted\")` after absorbing `audience: autonomous` research or review findings, or independently verifying merged engineering PRs (including Web/UI). " +
 		"Use `needs_user` for owner decisions. Use `user_check: true` only for results the owner must read or confirm (`audience: human` reports, design evaluations, requested personal review) or active-work close confirmation."
 	role := supervisionrole.RoleMain()
-	legacyProfile := Settings{TasksKernel: labsPreference{state: labsOff}}
+	legacyProfile := Settings{Retired: savedtest.Retired("tasks_kernel", false)}
 	if got := legacyProfile.supervisionPolicyFor(role); !strings.Contains(got, kernelRule) || supervisionPolicy(role) != got {
 		t.Error("the Task Kernel user_check rule must apply to a saved opt-out")
 	}
@@ -599,7 +601,10 @@ func TestGuidedSlimPreparesMainPolicyWithoutChangingAuthority(t *testing.T) {
 	s, f := newQuietService(t)
 	full := mustSupervisionRole(t, supervisionrole.RoleMain())
 	for _, slim := range []bool{false, true, false} {
-		setSettings(t, s, func(v *Settings) { v.OrchestrationPolicy, v.PromptRuntimeSlim = orchestrationGuided, &slim })
+		setSettings(t, s, func(v *Settings) {
+			v.OrchestrationPolicy = orchestrationGuided
+			v.Prompt.Turn(promptprofile.RuntimeSlimKey, slim)
+		})
 		if _, err := s.prepare(t.Context(), "server"); err != nil {
 			t.Fatal(err)
 		}

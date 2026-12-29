@@ -25,7 +25,7 @@ func TestConversationOrderSetting(t *testing.T) {
 	if code != http.StatusOK || !reflect.DeepEqual(out["conversation_order"], []any{"second", "first", "archived-but-valid"}) {
 		t.Fatalf("normalized order: %d %v", code, out)
 	}
-	if got := s.settings(t.Context()).ConversationOrder; !reflect.DeepEqual(got, []string{"second", "first", "archived-but-valid"}) {
+	if got := s.settings(t.Context()).Lists.Order(); !reflect.DeepEqual(got, []string{"second", "first", "archived-but-valid"}) {
 		t.Fatalf("saved order: %v", got)
 	}
 	// An unrelated write and an omitted field leave the order alone, including an id not currently listed.
@@ -34,11 +34,11 @@ func TestConversationOrderSetting(t *testing.T) {
 		t.Fatalf("unrelated write keeps order: %d %v", code, out)
 	}
 	code, out = put(`{"conversation_order":["first","bad id"]}`)
-	if code != http.StatusBadRequest || !reflect.DeepEqual(s.settings(t.Context()).ConversationOrder, []string{"second", "first", "archived-but-valid"}) {
+	if code != http.StatusBadRequest || !reflect.DeepEqual(s.settings(t.Context()).Lists.Order(), []string{"second", "first", "archived-but-valid"}) {
 		t.Fatalf("invalid write changes nothing: %d %v", code, out)
 	}
 	code, out = put(`{"conversation_order":[]}`)
-	if code != http.StatusOK || out["conversation_order"] != nil || len(s.settings(t.Context()).ConversationOrder) != 0 {
+	if code != http.StatusOK || out["conversation_order"] != nil || len(s.settings(t.Context()).Lists.Order()) != 0 {
 		t.Fatalf("empty order restores activity time: %d %v", code, out)
 	}
 }

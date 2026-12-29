@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/archive"
 	"github.com/nwverse/persona/server/internal/assistant/convpins"
+	"github.com/nwverse/persona/server/internal/assistant/convpins/pintest"
 	g "github.com/nwverse/persona/server/internal/assistant/convtags/grouptest"
 	"github.com/nwverse/persona/server/internal/assistant/dbpools/pooltest"
 	"github.com/nwverse/persona/server/internal/assistant/logicalrow"
@@ -32,7 +33,7 @@ func postgres(t *testing.T) (*repositorystore.Store, *pgx.Conn, string) {
 	t.Helper()
 	database, observer, url := pooltest.OpenObserved(t, pooltest.Migrated(t, db.ManagerSet, true))
 	store := repositorystore.New(database)
-	seed(t, store, assistant.Settings{PinnedDirectionsMigrated: true})
+	seed(t, store, assistant.Settings{Lists: pintest.Migrated()})
 	return store, observer, url
 }
 
@@ -428,7 +429,7 @@ func TestPostgresExplicitKeepSurvivesSegmentChangeAndExtraLimit(t *testing.T) {
 		id := fmt.Sprintf("extra-%03d", index)
 		store.rows = append(store.rows, db.LogicalConversation{MachineID: "mac", SessionID: id, UpdatedAt: time.Unix(int64(index+1), 0), Segments: []logwire.Segment{segment("mac", id, id, "active", 1)}})
 	}
-	seed(t, store, assistant.Settings{PinnedConversations: []w.ConversationPin{{MachineID: "mac", ConversationID: g.Other}}})
+	seed(t, store, assistant.Settings{Lists: pintest.Pinned(w.ConversationPin{MachineID: "mac", ConversationID: g.Other})})
 	host := &node{Node: g.Inventory("mac", g.Main, second, "active-segment")}
 	service := assistant.New(assistant.Options{Store: func() assistant.Store { return store }, Hub: g.ObservedHub{Hub: host}, Devices: aliases{host.Fleet()}, Modules: []modapi.Module{}})
 	service.Resync(t.Context())
@@ -465,12 +466,12 @@ func TestPostgresDirectionsMigrateOnce(t *testing.T) {
 	before := observed(t, observer)
 	service, _ := manager(store)
 	got := view(t, service, "full", true, true)
-	want := append(slices.Clone(initial.PinnedConversations), w.ConversationPin{ConversationID: g.Other, MachineID: "mac"}, w.ConversationPin{ConversationID: "remote", MachineID: "other"})
+	want := append(slices.Clone(initial.Lists.Pins()), w.ConversationPin{ConversationID: g.Other, MachineID: "mac"}, w.ConversationPin{ConversationID: "remote", MachineID: "other"})
 	after := observed(t, observer)
 	saved := profile(t, store)
 	wantStoredDirectionIDs(t, store, ids...)
-	if !slices.Equal(got.PinnedConversations, want) || !slices.Equal(saved.PinnedConversations, want) || !saved.PinnedDirectionsMigrated || after[0].Rev != before[0].Rev+1 {
-		t.Fatalf("migration lost order, rewrote leaders or failed to persist in one edit: %+v, migrated=%t", got.PinnedConversations, saved.PinnedDirectionsMigrated)
+	if !slices.Equal(got.Lists.Pins(), want) || !slices.Equal(saved.Lists.Pins(), want) || !saved.Lists.Migrated() || after[0].Rev != before[0].Rev+1 {
+		t.Fatalf("migration lost order, rewrote leaders or failed to persist in one edit: %+v, migrated=%t", got.Lists.Pins(), saved.Lists.Migrated())
 	}
 	answer := new(g.Trace).Do(t, service, "POST", otherPin, "", 409)
 	if !strings.Contains(answer.Body.String(), "conversation_pin_limit") {
@@ -487,7 +488,7 @@ func TestPostgresDirectionsMigrateOnce(t *testing.T) {
 	restarted, _ := manager(repositorystore.New(peer))
 	got = view(t, restarted, "full", true, true)
 	wantStoredDirectionIDs(t, store, afterUnpin...)
-	if !slices.Equal(got.PinnedConversations, slices.Delete(want, convpins.Limit, convpins.Limit+1)) || observed(t, observer) != before || !profile(t, store).PinnedDirectionsMigrated {
+	if !slices.Equal(got.Lists.Pins(), slices.Delete(want, convpins.Limit, convpins.Limit+1)) || observed(t, observer) != before || !profile(t, store).Lists.Migrated() {
 		t.Fatal("restart repeated migration or changed supervision")
 	}
 	edit(t, restarted, "POST", g.Root+"/directions/remote/end-and-pin", true)

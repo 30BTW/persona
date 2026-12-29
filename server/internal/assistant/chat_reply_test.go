@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/db"
@@ -38,7 +39,7 @@ func newChatReplyHarness(t *testing.T, convs ...proto.Session) *chatReplyHarness
 	t.Helper()
 	f := newFakeHub().withMachine()
 	on := true // the relay is off by default; these tests are about what it does on
-	f.settings = &Settings{MachineID: "server", Timezone: "Asia/Shanghai", ChatReplyRelay: &on}
+	f.settings = &Settings{MachineID: "server", Zone: timezone.Named("Asia/Shanghai"), ChatReplyRelay: &on}
 	st := &replyLedger{memStore: &memStore{}}
 	h := &chatReplyHarness{f: f, st: st}
 	h.s = withSettings(t, f, New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t)}))

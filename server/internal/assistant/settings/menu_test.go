@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings/featurechoice"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
@@ -110,12 +111,12 @@ func TestMenuPatch(t *testing.T) {
 }
 
 func TestResolveMenuCatalog(t *testing.T) {
-	type profile struct{ assistantwire.UILabs }
+	type profile struct{ Features featurechoice.Settings }
 	var current profile
 	read := func(context.Context) (profile, bool) { return current, true }
 	prepare := func(c LabChange[profile]) (LabChange[profile], error) { return c, nil }
 	catalog := NewLabCatalog(read, read, nil, prepare, nil)
-	for _, lab := range catalog.UI(func(v *profile) *assistantwire.UILabs { return &v.UILabs }) {
+	for _, lab := range catalog.UI(func(v *profile) *featurechoice.Settings { return &v.Features }) {
 		if lab.spec.Key != "labs.main_context_menu" {
 			continue
 		}
@@ -132,7 +133,7 @@ func TestResolveMenuCatalog(t *testing.T) {
 			if state.Saved() != tc.saved || state.Effective() != tc.effective || state.Explanation() != tc.source {
 				t.Fatalf("saved %v resolved to %v, %t, %+v", tc.saved, state.Saved(), state.Effective(), state.Explanation())
 			}
-			current.MainContextMenu = tc.saved
+			_ = current.Features.EditLabs(func(labs *assistantwire.UILabs) error { labs.MainContextMenu = tc.saved; return nil })
 			want := fmt.Sprintf("Current: %t. Default: false. Tier: 1. Reversible: true.", state.Effective())
 			got, err := lab.get(t.Context())
 			if err != nil || got != want || lab.catalogValue(current) != want {

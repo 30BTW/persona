@@ -22,6 +22,8 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/readiness"
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
+	"github.com/nwverse/persona/server/internal/assistant/startdefaults"
 	"github.com/nwverse/persona/server/internal/assistant/tonecards"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -1210,7 +1212,7 @@ func saveTiers(t *testing.T, s *Service, tiers map[string]models.ModelTier) {
 // fullDefaults asks for everything: ultracode, effort max, a goal from done_when, and these presets in order.
 func fullDefaults(presets ...string) StartDefaults {
 	on := true
-	d := StartDefaults{Ultracode: &on, Effort: "max", Goal: GoalFromDoneWhen, By: "Example"}
+	d := StartDefaults{Ultracode: &on, Effort: "max", Goal: startdefaults.GoalFromDoneWhen, By: "Example"}
 	for _, p := range presets {
 		d.Presets = append(d.Presets, PresetChoice{Name: p})
 	}
@@ -1451,7 +1453,7 @@ func launcherRetryHub(t *testing.T) (*Service, *fakeHub) {
 	f.launcherList = []proto.Launcher{{Name: "work"}, {Name: "work2"}, {Name: "cx", Agent: "codex"}}
 	f.checks = map[string]proto.LauncherCheck{}
 	f.hello.Agents.LauncherHealth.Enabled = new(true)
-	f.settings = &Settings{Timezone: "Asia/Shanghai"}
+	f.settings = &Settings{Zone: timezone.Named("Asia/Shanghai")}
 	return newStorelessService(t, f), f
 }
 

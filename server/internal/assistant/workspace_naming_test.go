@@ -214,7 +214,7 @@ func TestWorkspaceNamingSettingsPersistAndOldClientsKeepWorking(t *testing.T) {
 		t.Fatal(w.Code, w.Body)
 	}
 	restarted := newServiceOn(t, f, database)
-	if got := restarted.settings(t.Context()); got.WorkspaceRules.BranchTemplate != "custom/{task-id}" || got.TaskWorkspacePreference != "prefer-new" {
+	if got := restarted.settings(t.Context()); got.Workspaces.Rules().BranchTemplate != "custom/{task-id}" || got.TaskWorkspacePreference != "prefer-new" {
 		t.Fatal(got)
 	}
 	if w := put(`{"workspace_rules":{"branch_template":null}}`, true); w.Code != 200 {
@@ -272,7 +272,7 @@ func TestWorkspaceNamingAndDispatchPolicySettingsAreAtomic(t *testing.T) {
 		t.Fatal(w.Code, w.Body)
 	}
 	got := newServiceOn(t, f, database).settings(t.Context())
-	if got.WorkspaceRules != (workspacenaming.Rules{}) || got.DispatchPolicy != nil || got.Notes == nil || *got.Notes != "Before" {
+	if got.Workspaces.Rules() != (workspacenaming.Rules{}) || !got.DispatchPolicy.InForce(time.Time{}).Empty() || got.Notes == nil || *got.Notes != "Before" {
 		t.Fatalf("clearing both settings did not persist: %+v", got)
 	}
 }

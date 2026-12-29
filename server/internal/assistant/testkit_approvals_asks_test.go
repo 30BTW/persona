@@ -437,7 +437,7 @@ func newRouteEnvBuilt(t *testing.T, st Store, leaders bool, server func(convs []
 			v.Leaders, supervisor = []string{"lead1"}, "lead1"
 		} else {
 			off := false
-			v.MainTasksQuiet = &off // its card is pushed, as any non-quiet task's
+			v.TaskQuiet.Turn(off) // its card is pushed, as any non-quiet task's
 		}
 	})
 	todo, err := s.createTodo(ctx, "修登录崩溃", "iPad 横屏时登录页崩溃", supervisor, "")

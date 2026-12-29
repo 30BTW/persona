@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant"
 	g "github.com/nwverse/persona/server/internal/assistant/convtags/grouptest"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 )
 
@@ -43,7 +44,7 @@ func TestSnapshotProfilePublication(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			wait := name == "waiting for build"
 			st := new(buildGateStore)
-			g.Put(t, st, settings.ProfileKey, assistant.Settings{Main: g.Main, Timezone: "UTC"})
+			g.Put(t, st, settings.ProfileKey, assistant.Settings{Main: g.Main, Zone: timezone.Named("UTC")})
 			h := &snapshotStallHub{Node: g.Inventory("server", g.Main, g.Other), entered: make(chan struct{}), release: make(chan struct{})}
 			s := assistant.New(assistant.Options{Hub: profileHub{h}, Store: func() assistant.Store { return st }, Logf: t.Logf})
 			t.Cleanup(s.Close)
@@ -103,7 +104,7 @@ func TestSnapshotProfilePublication(t *testing.T) {
 				}
 			}
 			// A menu-only edit installs the whole updated row without publishing.
-			g.Put(t, st, settings.ProfileKey, assistant.Settings{Main: g.Other, Timezone: "Asia/Tokyo"})
+			g.Put(t, st, settings.ProfileKey, assistant.Settings{Main: g.Other, Zone: timezone.Named("Asia/Tokyo")})
 			new(g.Trace).Do(t, s, "PATCH", g.Root, `{"main_context_menu":true}`, http.StatusOK)
 			releaseBuild()
 			newer := receive(publish(ctx))
@@ -177,7 +178,7 @@ func (h *slimSnapshotHub) Snapshot(ctx context.Context, snap w.Snapshot) (w.Snap
 
 func TestSnapshotSlimDedupeAndUnlockBeforeRPC(t *testing.T) {
 	st := new(g.CompositeStore)
-	g.Put(t, st, settings.ProfileKey, assistant.Settings{Main: g.Main, Timezone: "UTC"})
+	g.Put(t, st, settings.ProfileKey, assistant.Settings{Main: g.Main, Zone: timezone.Named("UTC")})
 	node := g.Inventory("server", g.Main, g.Other)
 	stall := &snapshotStallHub{Node: node, entered: make(chan struct{}), release: make(chan struct{})}
 	h := &slimSnapshotHub{snapshotStallHub: stall, slim: true}

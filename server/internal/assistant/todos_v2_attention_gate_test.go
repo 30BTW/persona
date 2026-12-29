@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -213,7 +214,7 @@ func TestTodosV2AttentionPushGateQuietHoursAndImmunity(t *testing.T) {
 	win30 := 30
 	if _, err := s.updateSettings(ctx, func(v *Settings) error {
 		v.TodosV2 = &off
-		v.Timezone = "Asia/Shanghai"
+		v.Zone = timezone.Named("Asia/Shanghai")
 		v.TodosV2QuietHours = "22:00-08:00"
 		v.TodosV2DigestWindowMinutes = &win30
 		return nil

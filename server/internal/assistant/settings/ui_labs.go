@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings/featurechoice"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
@@ -110,9 +111,16 @@ func PatchUILabs(current *assistantwire.UILabs, patch assistantwire.UILabs, expe
 	return nil
 }
 
-// UILabsChanged distinguishes an explicit opt-out from an unset preference.
-func UILabsChanged(before, after assistantwire.UILabs) bool {
-	return before != after
+// PatchLabs is PatchUILabs on features, then the edit's feature channel and per-feature choices
+// (featurechoice.Settings.Edit). A stale expected value is ErrLabsConflict, and the caller drops features.
+func PatchLabs(features *featurechoice.Settings, patch assistantwire.UILabs, expected map[string]*bool, resets map[string]bool, e assistantwire.FeatureEdit) error {
+	if err := features.EditLabs(func(labs *assistantwire.UILabs) error { return PatchUILabs(labs, patch, expected, resets) }); err != nil {
+		return err
+	}
+	if err := features.Edit(e); err != nil {
+		return fmt.Errorf("%w: %v", ErrLabsConflict, err)
+	}
+	return nil
 }
 
 // HasPatchKey reports whether top-level JSON object raw contains key, using case-insensitive

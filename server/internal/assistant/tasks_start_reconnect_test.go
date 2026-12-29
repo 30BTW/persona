@@ -99,7 +99,7 @@ func TestPlannedStartReconnectKeepsKeyAcrossManagerRestart(t *testing.T) {
 	reconnectDevice(old, h, true)
 	p := reconnectPlan(t, old)
 	task := p.Tasks[0]
-	setSettings(t, old, func(v *Settings) { on := true; v.UsageTaskOutcomes = &on })
+	setSettings(t, old, func(v *Settings) { v.UsageOutcomes.Turn(true) })
 	task.dispatchActionKey = dispatchcontrol.Digest("original proposal")
 	var launchedKey proto.StartIdempotencyKey
 	h.mu.Lock()

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 )
 
 func TestScheduledCatalogWorkoutDoesNotDispatchDefaultRoutine(t *testing.T) {
@@ -21,7 +22,7 @@ func TestScheduledCatalogWorkoutDoesNotDispatchDefaultRoutine(t *testing.T) {
 					time.Sleep(schedule.RunWatchTimeout + time.Second) // sleep-ok: advances synctest's virtual clock to drain fake turn watchers
 					synctest.Wait()
 				})
-				setSettings(t, s, func(v *Settings) { v.Timezone = "UTC" })
+				setSettings(t, s, func(v *Settings) { v.Zone = timezone.Named("UTC") })
 				setModel(t, s, "assistant", ModelBinding{Provider: "launcher.shared", Model: model, Effort: "xhigh"})
 				// Any morning routine leaked by the fixture is due now, on every day of the virtual clock.
 				// Settle both dispatches before counting; waiting for the first run can hide the second.

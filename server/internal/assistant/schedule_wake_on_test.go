@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -134,7 +135,7 @@ func TestOneOffFollowupLinksTodo(t *testing.T) {
 // read now, and in a group the people whose reply it waits for.
 func TestScheduleFollowupWakeOnIsChecked(t *testing.T) {
 	f := newFakeHub()
-	f.settings = &Settings{Timezone: "Asia/Shanghai"}
+	f.settings = &Settings{Zone: timezone.Named("Asia/Shanghai")}
 	h := newStorelessService(t, f)
 	chat := &wakeChat{}
 	chat.answer(f)
@@ -199,7 +200,7 @@ func TestScheduleFollowupWakeOnIsChecked(t *testing.T) {
 // run it again, after a restart either; the run happens once and the follow-up is then done.
 func TestAFollowupWaitingForAReplyRunsWhenItComes(t *testing.T) {
 	f := newFakeHub().withMachine()
-	f.settings = &Settings{Timezone: "Asia/Shanghai"}
+	f.settings = &Settings{Zone: timezone.Named("Asia/Shanghai")}
 	st := &memStore{}
 	h := newServiceOn(t, f, st)
 	chat := &wakeChat{}
@@ -263,7 +264,7 @@ func TestAFollowupWaitingForAReplyRunsWhenItComes(t *testing.T) {
 // No reply: it runs at its time as any one-off, told Persona saw none; a reply by then is in its message.
 func TestAFollowupWaitingForAReplyRunsAtItsTimeWithoutOne(t *testing.T) {
 	f := newFakeHub().withMachine()
-	f.settings = &Settings{Timezone: "Asia/Shanghai"}
+	f.settings = &Settings{Zone: timezone.Named("Asia/Shanghai")}
 	h := newServiceOn(t, f, &memStore{})
 	chat := &wakeChat{}
 	chat.answer(f)
@@ -296,7 +297,7 @@ func TestAFollowupWaitingForAReplyRunsAtItsTimeWithoutOne(t *testing.T) {
 // longer waits.
 func TestAWokenRunWaitingAgainSkipsTheReplyThatWokeIt(t *testing.T) {
 	f := newFakeHub()
-	f.settings = &Settings{Timezone: "Asia/Shanghai"}
+	f.settings = &Settings{Zone: timezone.Named("Asia/Shanghai")}
 	h := newStorelessService(t, f)
 	chat := &wakeChat{}
 	chat.answer(f)

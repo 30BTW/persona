@@ -76,7 +76,8 @@ func (w *visitorWorld) labs() {
 	_, err := w.db.Setting(ctx, settings.ProfileKey, &cfg)
 	must(w.t, err)
 	on := true
-	cfg.CollaborationRoles, cfg.WorkspaceCheckpointRewind = &on, &on
+	cfg.Features.Try("collaboration_roles", &on)
+	cfg.Features.Try("workspace_checkpoint_rewind", &on)
 	must(w.t, w.db.PutSetting(ctx, settings.ProfileKey, cfg))
 	roles := map[string]assistantwire.ModelTier{"review": {Launcher: "claude", DisplayName: "Reviewer"}, "fast": {Launcher: "codex", DisplayName: "Fast Fixer"}}
 	must(w.t, w.db.PutSetting(ctx, models.ModelProfilesKey, models.ModelProfiles{Revision: 1, Profiles: []assistantwire.ModelProfile{{ID: "test", Name: "Test", Tiers: roles}}}))

@@ -12,15 +12,12 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-func (s *Service) promiseCheckEnabled(ctx context.Context) bool {
-	v := s.settings(ctx).PromiseCheck
-	return v == nil || *v
-}
+func (s *Service) promiseCheckEnabled(ctx context.Context) bool { return s.settings(ctx).Promises.On() }
 
 func (s *Service) setPromiseCheck(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
-	return s.setBoolSetting(ctx, raw, s.promiseCheckEnabled, "assistant.promise_check is unchanged", func(l i18n.Lang, before, after string) string {
+	return s.setBoolSettingWith(ctx, raw, s.promiseCheckEnabled, "assistant.promise_check is unchanged", func(l i18n.Lang, before, after string) string {
 		return i18n.T(l, "assistant-settings_tool.change_promise_check", i18n.Args{"before": before, "after": after})
-	}, func(v *Settings) **bool { return &v.PromiseCheck }, "assistant.promise_check is %t")
+	}, func(v Settings) any { return v.Promises.Image() }, func(v *Settings, on bool) { v.Promises.Turn(on) }, "assistant.promise_check is %t")
 }
 
 // promiseCheckEligible applies the switch and the conversation scope. Only the main chat and a non-outside direction

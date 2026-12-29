@@ -18,8 +18,8 @@ import (
 
 func setAnyPathSetting(t *testing.T, f *evidenceFixture, on bool) {
 	t.Helper()
-	v := on
-	settings := assistant.Settings{MachineID: "server", Main: "conv1", VisualEvidenceAnyPath: &v}
+	settings := assistant.Settings{MachineID: "server", Main: "conv1"}
+	settings.Evidence.Turn(on)
 	if err := f.store.MemStore.PutSetting(context.Background(), "assistant", settings); err != nil {
 		t.Fatal(err)
 	}

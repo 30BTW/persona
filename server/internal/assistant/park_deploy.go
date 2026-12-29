@@ -19,7 +19,7 @@ type parkDeploymentObservation = deployverify.Observation
 type parkDeploymentAdmission = deployverify.WaitAdmission
 
 func (s *Service) externalDeploymentVerifier(ctx context.Context) deployverify.Verifier {
-	if settings, ok := s.savedSettings(ctx); ok && deployverify.Enabled(settings.ExternalDeployVerifiers) {
+	if settings, ok := s.savedSettings(ctx); ok && settings.DeployVerify.On() {
 		verifier, _ := s.ext.(deployverify.Verifier)
 		return verifier
 	}

@@ -55,7 +55,7 @@ func newHeldInbox() *inboxBook {
 // startInboxAgent starts the item's conversation with prompt, as the queue does once the item is being started.
 func (s *Service) startInboxAgent(ctx context.Context, cfg InboxAgentConfig, it *record.InboxItem, prompt string) (machineID, sessionID string, err error) {
 	settings := s.settings(ctx)
-	target := s.models().InboxMachine(ctx, cfg.Machine, settings.MachineID, machineFallbacksOf(settings), s.machineLink)
+	target := s.models().InboxMachine(ctx, cfg.Machine, settings.MachineID, settings.Fallbacks.Machines(), s.machineLink)
 	return s.startInboxAgentAuthorized(ctx, cfg, s.inbox.look().Reservation(it), prompt, target)
 }
 

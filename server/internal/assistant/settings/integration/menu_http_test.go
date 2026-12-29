@@ -10,10 +10,12 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/convpins/pintest"
 	g "github.com/nwverse/persona/server/internal/assistant/convtags/grouptest"
 	"github.com/nwverse/persona/server/internal/assistant/dbpools/pooltest"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/featurechoice/choicetest"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/modapi"
@@ -77,8 +79,8 @@ func TestHTTPMenuOnly(t *testing.T) {
 				t.Errorf("menu reached defaults or runtime: hello=%d device=%d app=%d", a, b, c)
 			}
 			saved := g.Read[assistant.Settings](t, store, settings.ProfileKey)
-			if saved.MachineID != "" || saved.Launcher != "" || g.JSON(t, saved.MainContextMenu) != tc.want {
-				t.Errorf("persisted machine=%q launcher=%q choice=%v", saved.MachineID, saved.Launcher, saved.MainContextMenu)
+			if saved.MachineID != "" || saved.Launcher != "" || g.JSON(t, saved.Features.Labs().MainContextMenu) != tc.want {
+				t.Errorf("persisted machine=%q launcher=%q choice=%v", saved.MachineID, saved.Launcher, saved.Features.Labs().MainContextMenu)
 			}
 			if tc.from != tc.want {
 				trace.WantCAS(t, 1, map[string]int64{settings.ProfileKey: 1}, settings.ProfileKey)
@@ -138,12 +140,12 @@ func TestHTTPMenuMixed(t *testing.T) {
 	trace.WantCAS(t, 1, map[string]int64{settings.ProfileKey: 1}, settings.ProfileKey)
 	trace.WantEvents(t, 1, w.AssistantID)
 	var reply assistant.Settings
-	if json.Unmarshal(out.Body.Bytes(), &reply) != nil || reply.Notes == nil || *reply.Notes != "edited" || reply.MainContextMenu != w.LabOn {
+	if json.Unmarshal(out.Body.Bytes(), &reply) != nil || reply.Notes == nil || *reply.Notes != "edited" || reply.Features.Labs().MainContextMenu != w.LabOn {
 		t.Fatalf("mixed reply: %s", out.Body)
 	}
 	saved := g.Read[assistant.Settings](t, store, settings.ProfileKey)
-	if store.Puts() != puts+1 || saved.MainContextMenu != w.LabOn || saved.Notes == nil || *saved.Notes != "edited" || saved.MachineID != "default-machine" || saved.Launcher == "" {
-		t.Fatalf("mixed edit writes=%d menu=%v machine=%q launcher=%q", store.Puts()-puts, saved.MainContextMenu, saved.MachineID, saved.Launcher)
+	if store.Puts() != puts+1 || saved.Features.Labs().MainContextMenu != w.LabOn || saved.Notes == nil || *saved.Notes != "edited" || saved.MachineID != "default-machine" || saved.Launcher == "" {
+		t.Fatalf("mixed edit writes=%d menu=%v machine=%q launcher=%q", store.Puts()-puts, saved.Features.Labs().MainContextMenu, saved.MachineID, saved.Launcher)
 	}
 	// A menu repeat cannot suppress another field, even when its edit is a reset.
 	g.Put(t, store, settings.ProfileKey, json.RawMessage(`{"main_context_menu":true,"code_projects":true,"pinned_directions_migrated":true}`))
@@ -151,7 +153,7 @@ func TestHTTPMenuMixed(t *testing.T) {
 	trace.Do(t, s, "PUT", g.Root, `{"main_context_menu":true,"code_projects":null,"expected_ui_labs":{"code_projects":true}}`, 200)
 	trace.WantCAS(t, 1, map[string]int64{settings.ProfileKey: 3}, settings.ProfileKey)
 	trace.WantEvents(t, 1, w.AssistantID)
-	if saved := g.Read[assistant.Settings](t, store, settings.ProfileKey); saved.CodeProjects != w.LabUnset || saved.MainContextMenu != w.LabOn {
+	if saved := g.Read[assistant.Settings](t, store, settings.ProfileKey); saved.Features.Labs().CodeProjects != w.LabUnset || saved.Features.Labs().MainContextMenu != w.LabOn {
 		t.Fatal("mixed edit skipped the sibling reset")
 	}
 	before := g.ReadRow(t, store, settings.ProfileKey)
@@ -219,7 +221,7 @@ func TestHTTPMenuMigrationMarkerOnly(t *testing.T) {
 	trace.WantCAS(t, 1, map[string]int64{settings.ProfileKey: 0}, settings.ProfileKey)
 	trace.WantEvents(t, 0)
 	saved := g.Read[assistant.Settings](t, store, settings.ProfileKey)
-	if !saved.PinnedDirectionsMigrated || saved.MainContextMenu != w.LabUnset || saved.MachineID != "" || saved.Launcher != "" {
+	if !saved.Lists.Migrated() || saved.Features.Labs().MainContextMenu != w.LabUnset || saved.MachineID != "" || saved.Launcher != "" {
 		t.Fatal("expected only the migration marker")
 	}
 }
@@ -235,7 +237,7 @@ func TestHTTPMenuFirstPinMigration(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := new(g.Store)
-			g.Put(t, store, settings.ProfileKey, assistant.Settings{UILabs: w.UILabs{MainContextMenu: w.LabOn}, Leaders: []string{g.Other}})
+			g.Put(t, store, settings.ProfileKey, assistant.Settings{Features: choicetest.Labs(w.UILabs{MainContextMenu: w.LabOn}), Leaders: []string{g.Other}})
 			g.Put(t, store, settings.DirectionsKey, map[string]any{g.Other: map[string]string{"machine_id": "default-machine"}})
 			s, _ := menuService(store)
 			if tc.snapshots != 0 {
@@ -246,8 +248,8 @@ func TestHTTPMenuFirstPinMigration(t *testing.T) {
 			trace.Do(t, s, "PUT", g.Root, tc.body, 200)
 			trace.WantEvents(t, tc.snapshots, w.AssistantID)
 			saved := g.Read[assistant.Settings](t, store, settings.ProfileKey)
-			if trace.Calls != 1 || store.Puts() != puts+1 || !saved.PinnedDirectionsMigrated || len(saved.PinnedConversations) != 1 || saved.PinnedConversations[0].ConversationID != g.Other {
-				t.Fatalf("first save calls=%d puts=%d pins=%v", trace.Calls, store.Puts(), saved.PinnedConversations)
+			if trace.Calls != 1 || store.Puts() != puts+1 || !saved.Lists.Migrated() || len(saved.Lists.Pins()) != 1 || saved.Lists.Pins()[0].ConversationID != g.Other {
+				t.Fatalf("first save calls=%d puts=%d pins=%v", trace.Calls, store.Puts(), saved.Lists.Pins())
 			}
 			if tc.snapshots == 0 {
 				trace = new(g.Trace)
@@ -309,8 +311,8 @@ func TestHTTPMenuPostgres(t *testing.T) {
 		var profile assistant.Settings
 		var kept bool
 		err := observer.QueryRow(t.Context(), "SELECT revision, value, value @> $2::jsonb FROM settings WHERE key=$1", settings.ProfileKey, menuProfile).Scan(&revision, &profile, &kept)
-		if err != nil || revision != tc.revision || !kept || profile.MainContextMenu != tc.choice || profile.MachineID != "" || profile.Launcher != "" {
-			t.Fatalf("%s: revision=%d kept=%t menu=%v machine=%q launcher=%q err=%v", tc.body, revision, kept, profile.MainContextMenu, profile.MachineID, profile.Launcher, err)
+		if err != nil || revision != tc.revision || !kept || profile.Features.Labs().MainContextMenu != tc.choice || profile.MachineID != "" || profile.Launcher != "" {
+			t.Fatalf("%s: revision=%d kept=%t menu=%v machine=%q launcher=%q err=%v", tc.body, revision, kept, profile.Features.Labs().MainContextMenu, profile.MachineID, profile.Launcher, err)
 		}
 	}
 }
@@ -324,7 +326,7 @@ func TestMenuSavedChoiceMatrix(t *testing.T) {
 				for _, method := range []string{"PUT", "PATCH"} {
 					for _, expected := range choices {
 						store := new(g.Store)
-						g.Put(t, store, settings.ProfileKey, assistant.Settings{PinnedDirectionsMigrated: true, UILabs: w.UILabs{MainContextMenu: from}})
+						g.Put(t, store, settings.ProfileKey, assistant.Settings{Features: choicetest.Labs(w.UILabs{MainContextMenu: from}), Lists: pintest.Migrated()})
 						s, _ := menuService(store)
 						status, want := 200, to
 						if from != expected {
@@ -339,14 +341,14 @@ func TestMenuSavedChoiceMatrix(t *testing.T) {
 							trace.WantCAS(t, 1, map[string]int64{settings.ProfileKey: 1}, settings.ProfileKey)
 							trace.WantEvents(t, 0, w.AssistantID)
 						}
-						if got := g.Read[assistant.Settings](t, store, settings.ProfileKey).MainContextMenu; got != want || store.Puts() != 1+trace.Calls {
+						if got := g.Read[assistant.Settings](t, store, settings.ProfileKey).Features.Labs().MainContextMenu; got != want || store.Puts() != 1+trace.Calls {
 							t.Fatalf("%s expected %v: saved %v, want %v, puts=%d", method, expected, got, want, store.Puts())
 						}
 					}
 				}
 
 				s, h, st := newMenuMCP(t, true)
-				g.Put(t, st, settings.ProfileKey, assistant.Settings{PinnedDirectionsMigrated: true, AutoApproveReversibleSettings: new(true), UILabs: w.UILabs{MainContextMenu: from}})
+				g.Put(t, st, settings.ProfileKey, assistant.Settings{AutoApproveReversibleSettings: new(true), Features: choicetest.Labs(w.UILabs{MainContextMenu: from}), Lists: pintest.Migrated()})
 				got := callLabSetting(t.Context(), s, "set", menuKey, next)
 				if got.IsError {
 					t.Fatal(labResultText(got))

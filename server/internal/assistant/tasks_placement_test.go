@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	placementrank "github.com/nwverse/persona/server/internal/assistant/placement"
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -476,7 +477,7 @@ func TestRetryOfFlexibleDefaultTaskOnUsageLimitedLauncher(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			f := newFakeHub()
 			f.sessions["box"] = nil
-			f.settings = &Settings{Timezone: "Asia/Shanghai"}
+			f.settings = &Settings{Zone: timezone.Named("Asia/Shanghai")}
 			f.hello.Agents.LauncherHealth.Enabled = new(true)
 			s := newServiceOnOpts(t, f, nil, Options{})
 			ctx := t.Context()

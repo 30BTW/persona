@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue/queuetest"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
@@ -534,7 +535,7 @@ func TestAllStoppedBackoff(t *testing.T) {
 	for _, scenario := range []string{"transfer-sent", "restart-reassign", "ack-cancelled", "ack-commit", "ack-interrupted", "ack-interleaved", "stale-release-read", "stale-release-write", "stale-doubted", "stale-deferred-same", "stale-deferred-later", "ack-watch", "sibling-slow", "route-queued", "restart", "ack", "ack-write", "reserved", "busy", "sibling", "withdraw", "queued-ack", "doubted", "watch", "disabled", "moved", "handoff"} {
 		runBubble(t, scenario, func(t *testing.T) {
 			f := newFakeHub()
-			f.sessions["box"], f.settings, f.ownModels = nil, &Settings{Timezone: "Asia/Shanghai"}, true
+			f.sessions["box"], f.settings, f.ownModels = nil, &Settings{Zone: timezone.Named("Asia/Shanghai")}, true
 			s, task := newSupervisedServiceOnHub(t, f, newOutagePlanStore(), Options{})
 			s.noBackground = false
 			presenceTimes(t, 0, 0)
@@ -1815,7 +1816,7 @@ func TestAllStoppedJournal(t *testing.T) {
 		runStopRecovery(t, mode, func(t *testing.T, reverse bool) {
 			ctx, now := context.Background(), time.Now().UTC()
 			f := newFakeHub()
-			f.sessions["box"], f.settings, f.ownModels = nil, &Settings{Timezone: "Asia/Shanghai"}, true
+			f.sessions["box"], f.settings, f.ownModels = nil, &Settings{Zone: timezone.Named("Asia/Shanghai")}, true
 			s, task := newSupervisedServiceOnHub(t, f, newOutagePlanStore(), Options{})
 			s.noBackground = false
 			presenceTimes(t, 0, 0)

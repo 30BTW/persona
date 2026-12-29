@@ -13,6 +13,8 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook/cardbooktest"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/modulevalues"
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/orphans"
 	"github.com/nwverse/persona/server/internal/assistant/task/orphans/orphantest"
@@ -248,7 +250,7 @@ func TestBriefDirectionsUseHubZoneNamesAndTaskLinks(t *testing.T) {
 	until := time.Date(2030, 1, 3, 1, 30, 0, 0, time.UTC)
 	e := newTodoEventEnv(t, nil)
 	const main, lead = "conv_main", "conv_lead_a"
-	setSettings(t, e.s, func(v *Settings) { v.Main, v.Leaders, v.Timezone = main, []string{lead}, "Asia/Shanghai" })
+	setSettings(t, e.s, func(v *Settings) { v.Main, v.Leaders, v.Zone = main, []string{lead}, timezone.Named("Asia/Shanghai") })
 	e.title(lead, "Platform")
 	parked := e.leaderTask("Parked until tomorrow", lead)
 	linkedAt, releasedAt := now.Add(-2*time.Hour), now.Add(-time.Hour)
@@ -427,8 +429,8 @@ func TestBriefingWaitsSettingUsesSupervisionDefaultsAndApprovalChange(t *testing
 	if got := inForce(); got != custom {
 		t.Fatalf("applied = %+v, want %+v", got, custom)
 	}
-	if string(s.settings(ctx).BriefingWaits) != string(raw) {
-		t.Fatalf("stored %s, want %s", s.settings(ctx).BriefingWaits, raw)
+	if string(s.settings(ctx).Modules.Of(modulevalues.BriefingWaitsKey)) != string(raw) {
+		t.Fatalf("stored %s, want %s", s.settings(ctx).Modules.Of(modulevalues.BriefingWaitsKey), raw)
 	}
 	if again, err := registered.set(ctx, raw); err != nil || again.apply != nil {
 		t.Fatalf("unchanged value prepared another approval: %+v, %v", again, err)
@@ -440,8 +442,8 @@ func TestBriefingWaitsSettingUsesSupervisionDefaultsAndApprovalChange(t *testing
 	if _, err := reset.apply(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if got := inForce(); got != defaults || s.settings(ctx).BriefingWaits != nil {
-		t.Fatalf("null reset = %+v, saved %s", got, s.settings(ctx).BriefingWaits)
+	if got := inForce(); got != defaults || s.settings(ctx).Modules.Of(modulevalues.BriefingWaitsKey) != nil {
+		t.Fatalf("null reset = %+v, saved %s", got, s.settings(ctx).Modules.Of(modulevalues.BriefingWaitsKey))
 	}
 }
 

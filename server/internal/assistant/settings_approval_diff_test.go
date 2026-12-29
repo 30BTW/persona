@@ -391,3 +391,11 @@ func TestModelTiersSettingRejectsStaleApproval(t *testing.T) {
 		t.Fatal("a stale approval removed the tier")
 	}
 }
+
+func setDirectionSetting(s *Service, session, value string) chan directionSettingCall {
+	done := make(chan directionSettingCall, 1)
+	go func() {
+		done <- callDirectionSetting(s, session, `{"action":"set","key":"direction.conv_lead.prompt","value":`+value+`}`)
+	}()
+	return done
+}

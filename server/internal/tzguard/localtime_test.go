@@ -22,7 +22,7 @@ var allowed = map[string]string{
 	"internal/node/machineops/doctor/doctor_sandbox.go":  "a node runs on the user's own computer, its doctor showing sandbox check times in their zone (moved from internal/node/, #35902)",
 	"internal/hub/usertz.go":                             "userLocation / userTZName: the hub's zone only while the user's is unknown",
 	"internal/extmgr/usertz.go":                          "userLocation: the hub's zone only while the user's is unknown (as hub/usertz.go)",
-	"internal/assistant/settings/zone.go":                "Zone: the hub's zone only while the user's is unknown (as userLocation)",
+	"internal/assistant/settings/timezone/settings.go":   "Location: the hub's zone only while the user's is unknown (as userLocation)",
 	"internal/kb/zone.go":                                "the archive's zone before it is set, and files written before zones were recorded",
 	"internal/devices/metrics.go":                        "Usage: the machine's zone only without Options.Location (the manager passes the user's, assistant/main.go)",
 	"internal/modules/lark/connector/larkcli/clizone.go": "cliLocation: lark-cli prints wall-clock times in the zone of the machine running it, the hub's",

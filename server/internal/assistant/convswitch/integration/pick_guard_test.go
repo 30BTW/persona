@@ -33,7 +33,9 @@ func testAutomaticReturn(t *testing.T, segmented bool, choice string) {
 	ctx := t.Context()
 	d, observer, _ := pooltest.OpenObserved(t, pooltest.Migrated(t, db.ManagerSet, true))
 	const machine, id = "server", "chat"
-	must(t, d.PutSetting(ctx, settings.ProfileKey, assistant.Settings{MachineID: machine, Main: id, LimitFallbacks: []string{"claude"}}))
+	profile := assistant.Settings{MachineID: machine, Main: id}
+	profile.Fallbacks.SetLaunchers([]string{"claude"})
+	must(t, d.PutSetting(ctx, settings.ProfileKey, profile))
 	now := time.Now().UTC()
 	reset := now.Add(time.Hour)
 	hub := newHandoffTestHub()

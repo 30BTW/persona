@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/assistant/settings/featurechoice"
+	"github.com/nwverse/persona/server/internal/assistant/visualanswers"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -44,11 +46,16 @@ func BindLab[P, C, T any](lab Lab[P, C], bind func(assistantwire.Setting, func(i
 }
 
 // UI builds the settings entries for the shared Web Labs.
-func (c LabCatalog[P, C]) UI(field func(*P) *assistantwire.UILabs) []Lab[P, C] {
+func (c LabCatalog[P, C]) UI(features func(*P) *featurechoice.Settings) []Lab[P, C] {
 	entries := make([]Lab[P, C], 0, len(uiLabFields))
 	for _, lab := range uiLabFields {
 		entries = append(entries, labEntry(c, "labs."+lab.id,
-			func(v *P) *assistantwire.LabChoice { return lab.field(field(v)) },
+			NewOwnedField(func(v P) json.RawMessage {
+				labs := features(&v).Labs()
+				return SettingJSON(*lab.field(&labs))
+			}, func(v *P, next assistantwire.LabChoice) {
+				_ = features(v).EditLabs(func(labs *assistantwire.UILabs) error { *lab.field(labs) = next; return nil })
+			}),
 			lab.effective, lab.effective(assistantwire.LabUnset), "true, false or null", nil, lab.menuIntent))
 	}
 	return entries
@@ -71,8 +78,8 @@ func (lab *uiLabField) effective(choice assistantwire.LabChoice) bool {
 }
 
 // Density builds the visual answers density entry, including its unset restore value.
-func (c LabCatalog[P, C]) Density(field func(*P) *string) Lab[P, C] {
-	return labEntry(c, "labs.visual_answers_density", field, VisualAnswersDensityMode, VisualAnswersDensityAuto,
+func (c LabCatalog[P, C]) Density(field OwnedField[P, string]) Lab[P, C] {
+	return labEntry(c, "labs.visual_answers_density", field, visualanswers.DensityMode, visualanswers.DensityAuto,
 		`"auto", "compact" or "text_only"`, validateDensityLab, nil)
 }
 
@@ -82,29 +89,25 @@ func SettingJSON(value any) json.RawMessage {
 	return raw
 }
 
-// Bool builds a Labs entry for a persisted optional boolean.
-func (c LabCatalog[P, C]) Bool(id string, field func(*P) **bool, fallback bool) Lab[P, C] {
+// trial builds the Labs entry of a feature with a setting of its own. It is off until the owner turns it on.
+func (c LabCatalog[P, C]) trial(id string, features func(*P) *featurechoice.Settings) Lab[P, C] {
 	key := "labs." + id
 	input := "true or false"
 	if ReversibleSettingAutoApproved(key) {
 		input = "true, false or null"
 	}
-	return labEntry(c, key, field, func(v *bool) bool {
-		if v == nil {
-			return fallback
-		}
-		return *v
-	}, fallback, input, nil, nil)
+	field := NewOwnedField(func(v P) json.RawMessage { return SettingJSON(features(&v).Trial(id)) }, func(v *P, on *bool) { features(v).Try(id, on) })
+	return labEntry(c, key, field, BoolOn, false, input, nil, nil)
 }
 
 func validateDensityLab(raw json.RawMessage, density string) error {
-	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) || !ValidVisualAnswersDensity(density) {
+	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) || !visualanswers.ValidDensity(density) {
 		return errors.New("value must be auto, compact or text_only (an empty string restores the unset value)")
 	}
 	return nil
 }
 
-func labEntry[P, C, T any, V comparable](c LabCatalog[P, C], key string, field func(*P) *T, effective func(T) V, defaultValue V,
+func labEntry[P, C, T any, V comparable](c LabCatalog[P, C], key string, field OwnedField[P, T], effective func(T) V, defaultValue V,
 	input string, validate func(json.RawMessage, T) error, menu func(T, T) *MenuIntent) Lab[P, C] {
 	reversible := ReversibleSettingAutoApproved(key)
 	tier := 2
@@ -118,14 +121,14 @@ func labEntry[P, C, T any, V comparable](c LabCatalog[P, C], key string, field f
 	}
 	return Lab[P, C]{
 		spec:         assistantwire.Setting{Key: key, Category: "labs", Title: title(i18n.Default), About: "Set with " + input, Actions: []string{"get", "set"}},
-		catalogValue: func(v P) string { return valueInfo(effective(*field(&v))) },
+		catalogValue: func(v P) string { return valueInfo(effective(field.value(v))) },
 		title:        title,
 		get: func(ctx context.Context) (string, error) {
 			v, ok := c.read(ctx)
 			if !ok {
 				return "", c.unread
 			}
-			return valueInfo(effective(*field(&v))), nil
+			return valueInfo(effective(field.value(v))), nil
 		},
 		set: func(ctx context.Context, raw json.RawMessage) (C, error) {
 			var next T
@@ -148,8 +151,8 @@ func labEntry[P, C, T any, V comparable](c LabCatalog[P, C], key string, field f
 				var zero C
 				return zero, c.unread
 			}
-			before := *field(&v)
-			change := newLabChange(key, fieldValue(field), v, next, func(v *P) { *field(v) = next },
+			before := field.value(v)
+			change := newLabChange(key, field.image, v, next, func(v *P) { field.write(v, next) },
 				effective(before), effective(next), reversible, title)
 			if menu != nil {
 				change.menu = menu(before, next)
@@ -212,7 +215,7 @@ func labValueLabel(l i18n.Lang, value any) string {
 		return i18n.T(l, "assistant-settings_tool.on")
 	case false:
 		return i18n.T(l, "assistant-settings_tool.off")
-	case VisualAnswersDensityAuto, VisualAnswersDensityCompact, VisualAnswersDensityTextOnly:
+	case visualanswers.DensityAuto, visualanswers.DensityCompact, visualanswers.DensityTextOnly:
 		return i18n.T(l, "assistant-settings_tool.labs_density_"+fmt.Sprint(value))
 	default:
 		return fmt.Sprint(value)

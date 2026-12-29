@@ -23,6 +23,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/settings/processpolicy"
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistant/views"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -105,7 +106,8 @@ func pagesTestService(t *testing.T, also ...func(string, ...any)) (*Service, *pa
 	s := withSettings(t, f, New(Options{Hub: &hubOver{Hub: f, broadcast: hub.broadcast, appCall: hub.appCall}, Store: func() Store { return st }, Logf: logf}))
 	setSettings(t, s, func(v *Settings) {
 		on := true
-		*v = Settings{MachineID: "server", MainMachineID: "server", Main: "main-1", Timezone: "UTC", Dashboards: &on}
+		*v = Settings{MachineID: "server", MainMachineID: "server", Main: "main-1", Zone: timezone.Named("UTC")}
+		v.Pages.Turn(on)
 	})
 	return s, hub, database
 }
@@ -460,7 +462,7 @@ func TestPageTapRedirectAndRetry(t *testing.T) {
 // The switch: off until the owner turns it on, from a device with full access; each change tells the apps.
 func TestPagesSwitch(t *testing.T) {
 	s, hub, _ := pagesTestService(t)
-	setSettings(t, s, func(v *Settings) { v.Dashboards = nil })
+	setSettings(t, s, func(v *Settings) { v.Pages = views.DashboardSettings{} })
 	request := func(method, body, role string) (int, map[string]any) {
 		r := httptest.NewRequest(method, "/api/v1/assistant", strings.NewReader(body))
 		if role != "" {
@@ -665,7 +667,7 @@ func TestPageToolCallers(t *testing.T) {
 	s.id = ""
 	// Dashboards off: nobody; an open conversation's list is made again (its discovery cursor moves)
 	on := guardDiscoveryCursorForTest(s, ctx, "server", "main-1", true, "base")
-	setSettings(t, s, func(v *Settings) { v.Dashboards = nil })
+	setSettings(t, s, func(v *Settings) { v.Pages = views.DashboardSettings{} })
 	if pageListed(s, "server", "main-1") {
 		t.Fatal("listed while Dashboards are off")
 	}
@@ -975,7 +977,7 @@ func TestPageOfferChoices(t *testing.T) {
 
 	// Dashboards off: nothing kept, the card not answered
 	off, offCard := createPage(t, s, database, "conv-2", "Plants")
-	setSettings(t, s, func(v *Settings) { v.Dashboards = nil })
+	setSettings(t, s, func(v *Settings) { v.Pages = views.DashboardSettings{} })
 	if code, out := postCardAction(t, s, "conv-2", offCard, views.PageOfferKeep); code != http.StatusConflict || out["code"] != "dashboards_off" {
 		t.Fatalf("off: %d %v", code, out)
 	}

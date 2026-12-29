@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/cardanswer"
+	"github.com/nwverse/persona/server/internal/assistant/convpins/pintest"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	publishingtest "github.com/nwverse/persona/server/internal/assistant/webpublishadapt/integration"
@@ -943,7 +944,7 @@ func TestPersonaSettingsBatchChatRelay(t *testing.T) {
 			ctx := t.Context()
 			st := &menuMCPStore{labsTestStore: &labsTestStore{durableBatchMemStore: newDurableBatchMemStore()}}
 			on := true
-			profile := assistant.Settings{ChatReplyRelay: &on, PinnedDirectionsMigrated: true}
+			profile := assistant.Settings{ChatReplyRelay: &on, Lists: pintest.Migrated()}
 			if err := st.PutSettings(ctx, map[string]any{"assistant": profile, "assistant.relay": json.RawMessage(`{"queue":{"target":[{"tool":"chat_reply"},{"tool":"conversation_send"}]}}`)}); err != nil {
 				t.Fatal(err)
 			}

@@ -594,9 +594,9 @@ func TestDeliveryGateSettingsAndBackwardCompat(t *testing.T) {
 		}
 	}
 	checkGate(deliveryGateMerged)
-	setSettings(t, s, func(v *Settings) { v.DoneNeedsDelivery = new(true) })
+	setSettings(t, s, func(v *Settings) { v.Delivery.SetDoneNeedsDelivery(true) })
 	checkGate(deliveryGateLive)
-	setSettings(t, s, func(v *Settings) { v.DoneNeedsDelivery = new(false) })
+	setSettings(t, s, func(v *Settings) { v.Delivery.SetDoneNeedsDelivery(false) })
 	checkGate(deliveryGateOff)
 
 	// persona_settings get/set for assistant.delivery_gate.

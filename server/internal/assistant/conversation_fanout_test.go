@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/keptwatch"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -36,7 +37,7 @@ func newFanoutTestService(t *testing.T, st Store, f *fakeHub, ids ...string) (*S
 		f = newFakeHub().withMachine()
 	}
 	q := newFakeHub() // newQuietServiceOn's hub, with no model server: its accept loop would hold a bubble's clock
-	q.sessions["box"], q.settings, q.ownModels = nil, &Settings{Timezone: "Asia/Shanghai"}, true
+	q.sessions["box"], q.settings, q.ownModels = nil, &Settings{Zone: timezone.Named("Asia/Shanghai")}, true
 	s := newQuietServiceOnHub(t, q, st, shortSuperviseTimings, Options{})
 	s.hub = f
 	ctx, cancel := context.WithCancel(context.Background())

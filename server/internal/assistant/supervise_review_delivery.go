@@ -62,10 +62,10 @@ func (p *reviewDelivery) checkCompletion(row db.TaskBriefRow, raw json.RawMessag
 		return err
 	}
 	mode := brief.EffectiveContract().CompletionMode
-	if mode != p.CompletionMode || !taskapp.DeliveryGateCovers(p.Gate, taskapp.EffectiveDeliveryGate(deliveryGateOf(settings), mode)) {
+	if mode != p.CompletionMode || !taskapp.DeliveryGateCovers(p.Gate, taskapp.EffectiveDeliveryGate(settings.Delivery.Gate(), mode)) {
 		return db.ErrTodoDeliveryChanged
 	}
-	if p.Gate == deliveryGateLive && p.ExternalDeploy != deployverify.Enabled(settings.ExternalDeployVerifiers) {
+	if p.Gate == deliveryGateLive && p.ExternalDeploy != settings.DeployVerify.On() {
 		return db.ErrTodoDeliveryChanged
 	}
 	if p.DeliveryPRWaived && settings.PRValidation.RequireDeliveryPR() {
@@ -80,8 +80,8 @@ func (s *Service) deliveryProof(ctx context.Context, t Todo, mode assistantwire.
 		return nil, errors.New("delivery settings could not be read; retry the review")
 	}
 	return &reviewDelivery{
-		Gate:             taskapp.EffectiveDeliveryGate(deliveryGateOf(profile.Value()), mode),
-		ExternalDeploy:   deployverify.Enabled(profile.Value().ExternalDeployVerifiers),
+		Gate:             taskapp.EffectiveDeliveryGate(profile.Value().Delivery.Gate(), mode),
+		ExternalDeploy:   profile.Value().DeployVerify.On(),
 		DeliveryPRWaived: !profile.Value().PRValidation.RequireDeliveryPR(),
 		CompletionMode:   mode,
 		RepoRevision:     revision,

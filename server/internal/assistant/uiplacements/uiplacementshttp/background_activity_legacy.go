@@ -264,6 +264,12 @@ func PrepareLegacyFoldToolWithBatch(
 	}, nil
 }
 
+// Fold is the profile\'s own fold: its saved value, nil when never set, and how to save one (mainbackground.Settings).
+type Fold interface {
+	SavedFold() *bool
+	SaveFold(on *bool)
+}
+
 // ApplyProfileLegacyFold executes the single unified legacy fold write rule inside a profile edit transaction.
 // It updates *currentPtr in place, stages the updated layout row when needed, and returns an optional post-commit
 // invalidation callback.
@@ -274,10 +280,10 @@ func ApplyProfileLegacyFold(
 	readGuarded func(context.Context, string, any) error,
 	stage func(string, any),
 	publish func(context.Context, assistantwire.UIPlacementInvalidation),
-	currentPtr **bool,
+	current Fold,
 	target *bool,
 ) (func(context.Context), error) {
-	return ApplyProfileLegacyFoldWithRevision(ctx, hello, manager, readGuarded, stage, publish, currentPtr, target, nil, "", nil)
+	return ApplyProfileLegacyFoldWithRevision(ctx, hello, manager, readGuarded, stage, publish, current, target, nil, "", nil)
 }
 
 // ApplyProfileLegacyFoldWithRevision executes ApplyProfileLegacyFold, and when fixedRev is non-empty verifies
@@ -290,7 +296,7 @@ func ApplyProfileLegacyFoldWithRevision(
 	readGuarded func(context.Context, string, any) error,
 	stage func(string, any),
 	publish func(context.Context, assistantwire.UIPlacementInvalidation),
-	currentPtr **bool,
+	current Fold,
 	target *bool,
 	expectedRaw json.RawMessage,
 	fixedRev string,
@@ -298,7 +304,7 @@ func ApplyProfileLegacyFoldWithRevision(
 ) (func(context.Context), error) {
 	owner, key, ok := PublicOwner(hello, manager)
 	if !ok || readGuarded == nil {
-		*currentPtr = target
+		current.SaveFold(target)
 		return nil, nil
 	}
 	var raw json.RawMessage
@@ -311,18 +317,19 @@ func ApplyProfileLegacyFoldWithRevision(
 		}
 		return nil, ErrLayoutChanged
 	}
-	profileFold := *currentPtr == nil || **currentPtr
+	saved := current.SavedFold()
+	profileFold := saved == nil || *saved
 	wantFold := target == nil || *target
 	plan, err := PlanLegacyFoldWriteWithRevision(raw, owner, profileFold, wantFold, assistantwire.UIPlacementRevision(fixedRev))
 	if err != nil {
 		return nil, err
 	}
 	if !plan.adopted {
-		*currentPtr = target
+		current.SaveFold(target)
 		return nil, nil
 	}
 	derived := plan.derivedFold
-	*currentPtr = &derived
+	current.SaveFold(&derived)
 	if !plan.changed {
 		return nil, nil
 	}

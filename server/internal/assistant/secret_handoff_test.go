@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook"
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extmgr"
@@ -161,7 +162,7 @@ func newHandoffRig(t *testing.T, configure ...func(*handoffRig)) *handoffRig {
 	r := &handoffRig{t: t, f: newFakeHub(), secrets: &handoffSecretsFake{}}
 	r.f.sessions["box"], r.f.sessions["server"] = nil, nil
 	r.f.devices = []Device{{ID: "server", Name: "Server", Online: true, Reachable: true}, {ID: "box", Name: "Box", Online: true, Reachable: true}}
-	r.f.settings = &Settings{Timezone: "Asia/Shanghai"}
+	r.f.settings = &Settings{Zone: timezone.Named("Asia/Shanghai")}
 	r.f.hello.SecretHandoffGate = true
 	r.devs = &handoffDevs{fleetDevs: newFleetDevs(), without: map[string]bool{}, foreign: map[string]bool{}, older: map[string]bool{},
 		stdio: map[string]bool{}, pending: map[string]bool{}}

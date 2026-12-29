@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/settings/modulevalues"
+	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -31,9 +33,9 @@ type reversibleSettingCase struct {
 }
 
 var reversibleSettingCases = []reversibleSettingCase{
-	{key: "assistant.main_background_folded", value: `false`, raw: func(v Settings) any { return v.MainBackgroundFolded }},
-	{key: "assistant.recent_task_chats", value: `true`, raw: func(v Settings) any { return v.RecentTaskChats }},
-	{key: "assistant.briefing_waits", value: reversibleBriefingValue, raw: func(v Settings) any { return v.BriefingWaits }},
+	{key: "assistant.main_background_folded", value: `false`, raw: func(v Settings) any { return v.MainBackground.SavedFold() }},
+	{key: "assistant.recent_task_chats", value: `true`, raw: func(v Settings) any { return v.Lists.SavedRecentTasks() }},
+	{key: "assistant.briefing_waits", value: reversibleBriefingValue, raw: func(v Settings) any { return v.Modules.Of(modulevalues.BriefingWaitsKey) }},
 }
 
 func newReversibleSettingService(t *testing.T, on bool) (*Service, *fleetMem) {
@@ -169,15 +171,17 @@ func putReversibleRaw(t *testing.T, st *fleetMem, tc reversibleSettingCase, raw 
 	if raw != `null` {
 		switch tc.key {
 		case "assistant.main_background_folded", "assistant.recent_task_chats":
-			target := &saved.MainBackgroundFolded
-			if tc.key == "assistant.recent_task_chats" {
-				target = &saved.RecentTaskChats
-			}
-			if err := json.Unmarshal([]byte(raw), target); err != nil {
+			var on *bool
+			if err := json.Unmarshal([]byte(raw), &on); err != nil {
 				t.Fatal(err)
 			}
+			if tc.key == "assistant.recent_task_chats" {
+				saved.Lists.ListRecentTasks(on)
+			} else {
+				saved.MainBackground.SaveFold(on)
+			}
 		case "assistant.briefing_waits":
-			saved.BriefingWaits = moduleValue(json.RawMessage(raw))
+			saved.Modules = savedtest.BriefingWaits(string(raw))
 		default:
 			t.Fatalf("unknown reversible setting %q", tc.key)
 		}
@@ -258,9 +262,9 @@ func TestReversibleBooleanNullMatchesLegacyWhenSwitchOff(t *testing.T) {
 		card    bool
 	}{
 		{name: "main default becomes false", setting: reversibleSettingCases[0], raw: `null`, card: true},
-		{name: "main explicit false is unchanged", setting: reversibleSettingCases[0], initial: Settings{MainBackgroundFolded: ptr(false)}, raw: `false`},
+		{name: "main explicit false is unchanged", setting: reversibleSettingCases[0], initial: folded(false), raw: `false`},
 		{name: "recent default is unchanged", setting: reversibleSettingCases[1], raw: `null`},
-		{name: "recent explicit true becomes false", setting: reversibleSettingCases[1], initial: Settings{RecentTaskChats: ptr(true)}, raw: `true`, card: true},
+		{name: "recent explicit true becomes false", setting: reversibleSettingCases[1], initial: recentTasks(true), raw: `true`, card: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, st := newReversibleSettingService(t, false)
@@ -288,7 +292,7 @@ func TestReversibleBooleanNullMatchesLegacyWhenSwitchOff(t *testing.T) {
 func TestBriefingWaitsExplicitDefaultNullNoopWhenSwitchOff(t *testing.T) {
 	needsBriefingModule(t)
 	s, st := newReversibleSettingService(t, false)
-	initial := Settings{BriefingWaits: moduleValue(json.RawMessage(reversibleBriefingDefaultValue))}
+	initial := Settings{Modules: savedtest.BriefingWaits(string(reversibleBriefingDefaultValue))}
 	if err := st.PutSetting(context.Background(), settingsKey, initial); err != nil {
 		t.Fatal(err)
 	}
@@ -412,9 +416,9 @@ func TestReversibleSettingsRestoreExplicitBeforeImages(t *testing.T) {
 		initial Settings
 		undo    string
 	}{
-		{reversibleSettingCase: reversibleSettingCases[0], initial: Settings{MainBackgroundFolded: ptr(true)}, undo: `true`},
-		{reversibleSettingCase: reversibleSettingCases[1], initial: Settings{RecentTaskChats: ptr(false)}, undo: `false`},
-		{reversibleSettingCase: reversibleSettingCases[2], initial: Settings{BriefingWaits: moduleValue(json.RawMessage(customRaw))}, undo: customRaw},
+		{reversibleSettingCase: reversibleSettingCases[0], initial: folded(true), undo: `true`},
+		{reversibleSettingCase: reversibleSettingCases[1], initial: recentTasks(false), undo: `false`},
+		{reversibleSettingCase: reversibleSettingCases[2], initial: Settings{Modules: savedtest.BriefingWaits(string(customRaw))}, undo: customRaw},
 	} {
 		t.Run(tc.key, func(t *testing.T) {
 			if tc.key == "assistant.briefing_waits" {
@@ -436,9 +440,9 @@ func TestReversibleNullClearsExplicitDefaults(t *testing.T) {
 		initial  Settings
 		explicit string
 	}{
-		{reversibleSettingCase: reversibleSettingCases[0], initial: Settings{MainBackgroundFolded: ptr(true)}, explicit: `true`},
-		{reversibleSettingCase: reversibleSettingCases[1], initial: Settings{RecentTaskChats: ptr(false)}, explicit: `false`},
-		{reversibleSettingCase: reversibleSettingCases[2], initial: Settings{BriefingWaits: moduleValue(json.RawMessage(reversibleBriefingDefaultValue))}, explicit: `{"stalled_minutes":20,"silent_minutes":120,"orphan_minutes":10,"card_minutes":3,"max_rows":15}`},
+		{reversibleSettingCase: reversibleSettingCases[0], initial: folded(true), explicit: `true`},
+		{reversibleSettingCase: reversibleSettingCases[1], initial: recentTasks(false), explicit: `false`},
+		{reversibleSettingCase: reversibleSettingCases[2], initial: Settings{Modules: savedtest.BriefingWaits(string(reversibleBriefingDefaultValue))}, explicit: `{"stalled_minutes":20,"silent_minutes":120,"orphan_minutes":10,"card_minutes":3,"max_rows":15}`},
 	} {
 		t.Run(tc.key, func(t *testing.T) {
 			if tc.key == "assistant.briefing_waits" {
@@ -528,7 +532,7 @@ func TestAutomaticReversibleSettingRejectsConcurrentEdit(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("automatic history write did not start")
 	}
-	if _, err := s.updateSettings(ctx, func(v *Settings) error { v.MainBackgroundFolded = ptr(true); return nil }); err != nil {
+	if _, err := s.updateSettings(ctx, func(v *Settings) error { v.MainBackground.SaveFold(ptr(true)); return nil }); err != nil {
 		t.Fatal(err)
 	}
 	close(st.resolvedInsertGate)
@@ -755,4 +759,14 @@ func TestSpecialSensitiveSettingsStillRequireApprovalWhenSwitchOn(t *testing.T) 
 		setModel(t, s, "assistant", ModelBinding{Provider: "launcher.claude", Model: "old-model"})
 		requireReversibleApproval(t, s, "assistant.launcher", `"fast"`, false)
 	})
+}
+
+func folded(on bool) (v Settings) {
+	v.MainBackground.SaveFold(&on)
+	return v
+}
+
+func recentTasks(on bool) (v Settings) {
+	v.Lists.ListRecentTasks(&on)
+	return v
 }

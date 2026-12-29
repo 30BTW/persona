@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -385,7 +386,7 @@ func TestAcceptanceReloadedAsks(t *testing.T) {
 	needsLarkLayer(t)
 	ctx := context.Background()
 	f := newFakeHub()
-	f.settings = &Settings{Timezone: "Asia/Shanghai"}
+	f.settings = &Settings{Zone: timezone.Named("Asia/Shanghai")}
 	st := &memStore{}
 	// Stored before the service starts, as after a restart (since #39257 its first work count reads the book).
 	asked := time.Now().UTC().Add(-5 * time.Minute)

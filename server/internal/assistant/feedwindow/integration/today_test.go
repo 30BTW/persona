@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/db"
@@ -51,7 +52,7 @@ func postToday(t *testing.T, service *assistant.Service, id string, made bool) (
 func TestTodayCardRecoversStoredMissingCalendar(t *testing.T) {
 	_, database := openTailService(t, chat)
 	ctx := t.Context()
-	must(t, database.PutSetting(ctx, "assistant", assistant.Settings{Main: chat, MachineID: machine, Timezone: "Asia/Tokyo"}))
+	must(t, database.PutSetting(ctx, "assistant", assistant.Settings{Main: chat, MachineID: machine, Zone: timezone.Named("Asia/Tokyo")}))
 	loc, err := time.LoadLocation("Asia/Tokyo")
 	must(t, err)
 	now := time.Now().In(loc)

@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgproto3"
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/convpins/pintest"
 	g "github.com/nwverse/persona/server/internal/assistant/convtags/grouptest"
 	"github.com/nwverse/persona/server/internal/assistant/dbpools/pooltest"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
@@ -69,7 +70,7 @@ func TestMenuAuditCommitPostgres(t *testing.T) {
 			defer cancel()
 			database, observer, _ := pooltest.OpenObserved(t, pooltest.Migrated(t, db.ManagerSet, true), db.WithMaxConns(1))
 			st := &menuPGStore{Store: repositorystore.New(database)}
-			g.Put(t, st, settings.ProfileKey, assistant.Settings{PinnedDirectionsMigrated: true, AutoApproveReversibleSettings: new(true)})
+			g.Put(t, st, settings.ProfileKey, assistant.Settings{AutoApproveReversibleSettings: new(true), Lists: pintest.Migrated()})
 			seedGuidedOwner(t, st, "conv1")
 			s, h := newMenuManager(t, st, false)
 			var stream menuCommitStream
@@ -117,7 +118,7 @@ func TestMenuAuditCommitPostgres(t *testing.T) {
 			row := g.ObservedOptionalPair(t, observer)[0]
 			var profile assistant.Settings
 			if json.Unmarshal([]byte(row.JSON), &profile) != nil || row.Rev != tc.revision ||
-				(unknown && profile.MainContextMenu != w.LabOn) || (!unknown && profile.MainContextMenu != w.LabUnset) {
+				(unknown && profile.Features.Labs().MainContextMenu != w.LabOn) || (!unknown && profile.Features.Labs().MainContextMenu != w.LabUnset) {
 				t.Fatalf("durable profile: %+v", row)
 			}
 			record := menuHistory(t, database, tc.outcome)[0]
@@ -149,7 +150,7 @@ func TestMenuCrossEntryPostgres(t *testing.T) {
 			database, observer, url := pooltest.OpenObserved(t, pooltest.Migrated(t, db.ManagerSet, true))
 			other, _, _ := pooltest.OpenObserved(t, url)
 			st := &menuPGStore{Store: repositorystore.New(database)}
-			g.Put(t, st, settings.ProfileKey, assistant.Settings{PinnedDirectionsMigrated: true, AutoApproveReversibleSettings: &tc.automatic})
+			g.Put(t, st, settings.ProfileKey, assistant.Settings{AutoApproveReversibleSettings: &tc.automatic, Lists: pintest.Migrated()})
 			if tc.name == "batch" {
 				g.Put(t, st, "web.fonts.sans", json.RawMessage(`{"preset":"default"}`))
 			}
@@ -209,7 +210,7 @@ func TestMenuCrossEntryPostgres(t *testing.T) {
 			}
 			winner := g.ObservedOptionalPair(t, observer)[0]
 			var saved assistant.Settings
-			if json.Unmarshal([]byte(winner.JSON), &saved) != nil || saved.MainContextMenu != w.LabOff || saved.Notes == nil || *saved.Notes != "peer" ||
+			if json.Unmarshal([]byte(winner.JSON), &saved) != nil || saved.Features.Labs().MainContextMenu != w.LabOff || saved.Notes == nil || *saved.Notes != "peer" ||
 				winner.Rev != 2+int64(writes) || st.writes.Load() != writes+1 || h.events.Load() != events || h.snapshots.Load() != 0 || st.waits.Load() != 0 {
 				t.Fatalf("winner=%+v writes=%d events=%d snapshots=%d waits=%d", winner, st.writes.Load(), h.events.Load(), h.snapshots.Load(), st.waits.Load())
 			}
@@ -217,8 +218,8 @@ func TestMenuCrossEntryPostgres(t *testing.T) {
 			st.beforeWrite = nil
 			new(g.Trace).Do(t, s, "PATCH", g.Root, `{"main_context_menu":true,"expected_ui_labs":{"main_context_menu":false}}`, 200)
 			next := g.Read[assistant.Settings](t, st, settings.ProfileKey)
-			if next.MainContextMenu != w.LabOn || next.Notes == nil || *next.Notes != "peer" || st.writes.Load() != writes+2 || h.events.Load() != events+1 || st.waits.Load() != 0 {
-				t.Fatalf("recomputed menu=%v writes=%d events=%d waits=%d", next.MainContextMenu, st.writes.Load(), h.events.Load(), st.waits.Load())
+			if next.Features.Labs().MainContextMenu != w.LabOn || next.Notes == nil || *next.Notes != "peer" || st.writes.Load() != writes+2 || h.events.Load() != events+1 || st.waits.Load() != 0 {
+				t.Fatalf("recomputed menu=%v writes=%d events=%d waits=%d", next.Features.Labs().MainContextMenu, st.writes.Load(), h.events.Load(), st.waits.Load())
 			}
 		})
 	}
@@ -269,7 +270,7 @@ func TestMenuCompetingApprovalsPostgres(t *testing.T) {
 		wantRev, wantFont = 2, "inter"
 	}
 	var saved assistant.Settings
-	if row.Rev != 2 || json.Unmarshal([]byte(row.JSON), &saved) != nil || saved.MainContextMenu != w.LabOn ||
+	if row.Rev != 2 || json.Unmarshal([]byte(row.JSON), &saved) != nil || saved.Features.Labs().MainContextMenu != w.LabOn ||
 		st.writes.Load() != 2 || st.waits.Load() != 0 || font.Rev != wantRev || !strings.Contains(font.JSON, wantFont) {
 		t.Fatalf("profile=%+v font=%+v writes=%d waits=%d", row, font, st.writes.Load(), st.waits.Load())
 	}
@@ -293,7 +294,7 @@ func TestMenuBatchRollbackPostgres(t *testing.T) {
 	}
 	row := g.ObservedOptionalPair(t, observer)[0]
 	var saved assistant.Settings
-	if row.Rev != 1 || json.Unmarshal([]byte(row.JSON), &saved) != nil || saved.MainContextMenu != w.LabUnset || h.events.Load() != 0 {
+	if row.Rev != 1 || json.Unmarshal([]byte(row.JSON), &saved) != nil || saved.Features.Labs().MainContextMenu != w.LabUnset || h.events.Load() != 0 {
 		t.Fatalf("failed batch: profile=%+v events=%d", row, h.events.Load())
 	}
 }

@@ -197,6 +197,6 @@ func (v Settings) supervisionParts(role supervisionrole.Role) prompts.Supervisio
 		ModelLed:         v.modelLedOn(),
 		Autonomous:       v.autonomousOn(),
 		TasksKernel:      true,
-		LeaderAcceptance: v.LeaderAcceptancePrompt,
+		LeaderAcceptance: v.SupervisionPrompts.LeaderAcceptance(),
 	}
 }

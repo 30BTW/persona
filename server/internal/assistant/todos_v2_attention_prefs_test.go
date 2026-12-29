@@ -350,7 +350,7 @@ func TestTodosV2AttentionPrefsFoldChildrenWithSavedOptOut(t *testing.T) {
 		s, _, _ := briefService(t, "Board projection fold_children preference")
 		setTodosV2Enabled(t, s, false)
 		quietOn := quiet
-		setSettings(t, s, func(v *Settings) { v.MainTasksQuiet = &quietOn })
+		setSettings(t, s, func(v *Settings) { v.TaskQuiet.Turn(quietOn) })
 
 		if out, bad := tool(t, s, "todo_create", map[string]any{"title": "Goal Fold Pref"}); bad {
 			t.Fatal(out)

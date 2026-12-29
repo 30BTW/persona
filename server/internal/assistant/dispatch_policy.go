@@ -2,7 +2,6 @@ package assistant
 
 import (
 	"context"
-	"slices"
 	"time"
 
 	dc "github.com/nwverse/persona/server/internal/assistant/dispatch/dispatchcontrol"
@@ -16,86 +15,15 @@ import (
 // stored policy, or one past its expiry, every conversation behaves as without the feature. The owner sets it with
 // the assistant settings (GET/PUT /api/v1/assistant); an installed extension granted the assistant.dispatch_policy
 // hub scope may also write one through GET/PUT /api/v1/assistant/dispatch-policy, and a policy written that way must
-// expire within dispatchPolicyMaxExpiry so a stopped or uninstalled extension leaves nothing enforced.
+// expire within an hour so a stopped or uninstalled extension leaves nothing enforced.
 
-// Conversation classes a policy rule can name.
-const (
-	dispatchClassMain                 = "main"
-	dispatchClassLeader               = "leader"
-	dispatchClassBackgroundSupervisor = "background_supervisor"
-	dispatchClassScheduled            = "scheduled"
-	dispatchClassOther                = "other"
-	dispatchPolicyMaxRules            = 10
-	dispatchPolicyMaxMessageRunes     = 300
-	dispatchPolicyMaxExpiry           = time.Hour
-)
-
-// Actions a rule can deny.
-const (
-	dispatchActionTaskPlan          = "task_plan"
-	dispatchActionAgentStart        = "agent_start"
-	dispatchActionStartConversation = "start_conversation"
-	dispatchActionSendToMain        = "send_to_main"
-	dispatchActionSendToLeader      = "send_to_leader"
-)
-
-var (
-	dispatchClasses = []string{
-		dispatchClassMain, dispatchClassLeader, dispatchClassBackgroundSupervisor,
-		dispatchClassScheduled, dispatchClassOther,
+// classLimit is what the policy in force says about the conversation's class.
+func (s *Service) classLimit(ctx context.Context, machine, self string) dc.Limit {
+	policy := s.settings(ctx).DispatchPolicy.InForce(time.Now().UTC())
+	if policy.Empty() {
+		return dc.Limit{}
 	}
-	dispatchActions = []string{
-		dispatchActionTaskPlan, dispatchActionAgentStart, dispatchActionStartConversation,
-		dispatchActionSendToMain, dispatchActionSendToLeader,
-	}
-)
-
-// DispatchRule denies the listed actions of one conversation class. Message, when set, is shown to the model after
-// the generic refusal line, for example where findings should be written instead.
-type DispatchRule struct {
-	ConversationClass string   `json:"conversation_class"`
-	Deny              []string `json:"deny"`
-	Message           string   `json:"message,omitempty"`
-}
-
-// DispatchPolicy is the stored policy. ExpiresAt is optional for the owner's own setting; a policy an extension
-// writes must carry one no more than dispatchPolicyMaxExpiry ahead. An expired policy is treated as absent.
-type DispatchPolicy struct {
-	Rules     []DispatchRule `json:"rules"`
-	ExpiresAt *time.Time     `json:"expires_at,omitempty"`
-}
-
-// validate checks the shape without touching the store. allowNoExpiry is true for the owner's own settings write.
-func (p *DispatchPolicy) validate(allowNoExpiry bool, now time.Time) error {
-	if p == nil {
-		return nil
-	}
-	return dc.ValidateRules(len(p.Rules), func(i int) (string, []string, string) {
-		r := p.Rules[i]
-		return r.ConversationClass, r.Deny, r.Message
-	}, p.ExpiresAt, allowNoExpiry, now, dispatchClasses, dispatchActions, dispatchPolicyMaxRules, dispatchPolicyMaxMessageRunes, dispatchPolicyMaxExpiry)
-}
-
-// activeDispatchPolicy returns the stored policy while it is in force. An absent or expired policy is no policy.
-func (s *Service) activeDispatchPolicy(ctx context.Context) *DispatchPolicy {
-	p := s.settings(ctx).DispatchPolicy
-	if p == nil || len(p.Rules) == 0 {
-		return nil
-	}
-	if p.ExpiresAt != nil && !p.ExpiresAt.After(time.Now().UTC()) {
-		return nil
-	}
-	return p
-}
-
-// ruleFor returns the rule that names the conversation's class, or nil.
-func (p *DispatchPolicy) ruleFor(class string) *DispatchRule {
-	for i := range p.Rules {
-		if p.Rules[i].ConversationClass == class {
-			return &p.Rules[i]
-		}
-	}
-	return nil
+	return policy.Limits(s.dispatchConversationClass(ctx, machine, self))
 }
 
 // dispatchConversationClass names the class of sid on machine. The checks run most specific first: a conversation a
@@ -105,7 +33,7 @@ func (p *DispatchPolicy) ruleFor(class string) *DispatchRule {
 // book alone would fail open in those windows.
 func (s *Service) dispatchConversationClass(ctx context.Context, machine, sid string) string {
 	if sid == "" {
-		return dispatchClassOther
+		return dc.ClassOther
 	}
 	cfg := s.settings(ctx)
 	if s.devs != nil {
@@ -133,22 +61,18 @@ func (s *Service) originIsTaskOn(machine, sid string) bool {
 // the model's entry point (Service.Tool): the hub's own runTool calls never reach it.
 func (s *Service) dispatchToolGuard(ctx context.Context, machine, self, tool string) error {
 	action := map[string]string{
-		"task_plan":        dispatchActionTaskPlan,
-		"agent_start":      dispatchActionAgentStart,
-		"conversation_new": dispatchActionStartConversation,
+		"task_plan":        dc.ActionTaskPlan,
+		"agent_start":      dc.ActionAgentStart,
+		"conversation_new": dc.ActionStartConversation,
 	}[tool]
 	if action == "" {
 		return nil
 	}
-	policy := s.activeDispatchPolicy(ctx)
-	if policy == nil {
+	limit := s.classLimit(ctx, machine, self)
+	if !limit.Denies(action) {
 		return nil
 	}
-	rule := policy.ruleFor(s.dispatchConversationClass(ctx, machine, self))
-	if rule == nil || !slices.Contains(rule.Deny, action) {
-		return nil
-	}
-	return s.dispatchRefusal(ctx, rule, "refused_dispatch", i18n.Args{"action": action})
+	return s.dispatchRefusal(ctx, limit, "refused_dispatch", i18n.Args{"action": action})
 }
 
 // toolCallerMachine is the machine the model's tool call came from, stored on the context in Service.Tool. The
@@ -171,15 +95,11 @@ func (s *Service) dispatchNewConversationGuard(ctx context.Context, self string)
 // on the exact denied actions: a limited conversation must not be able to change the schedule that gives it its
 // class, regardless of which actions its rule names.
 func (s *Service) dispatchScheduleGuard(ctx context.Context, machine, self string) error {
-	policy := s.activeDispatchPolicy(ctx)
-	if policy == nil {
+	limit := s.classLimit(ctx, machine, self)
+	if !limit.Any() {
 		return nil
 	}
-	rule := policy.ruleFor(s.dispatchConversationClass(ctx, machine, self))
-	if rule == nil {
-		return nil
-	}
-	return s.dispatchRefusal(ctx, rule, "refused_schedule", nil)
+	return s.dispatchRefusal(ctx, limit, "refused_schedule", nil)
 }
 
 // dispatchSendGuard refuses conversation_send to the main or a leader conversation when the policy limits the
@@ -196,44 +116,36 @@ func (s *Service) dispatchSendGuard(ctx context.Context, self, targetMachine, ta
 func (s *Service) dispatchRelayGuard(ctx context.Context, machine, self, targetClass, text string) error {
 	var action string
 	switch targetClass {
-	case dispatchClassMain:
-		action = dispatchActionSendToMain
-	case dispatchClassLeader:
-		action = dispatchActionSendToLeader
+	case dc.ClassMain:
+		action = dc.ActionSendToMain
+	case dc.ClassLeader:
+		action = dc.ActionSendToLeader
 	default:
 		return nil
 	}
-	policy := s.activeDispatchPolicy(ctx)
-	if policy == nil {
+	limit := s.classLimit(ctx, machine, self)
+	if !limit.Denies(action) {
 		return nil
 	}
-	rule := policy.ruleFor(s.dispatchConversationClass(ctx, machine, self))
-	if rule == nil || !slices.Contains(rule.Deny, action) {
-		return nil
-	}
-	if targetClass == dispatchClassMain {
+	if targetClass == dc.ClassMain {
 		allowed, err := s.ownerWordsRelay(ctx, machine, self, text)
 		if err != nil {
-			return s.dispatchRefusal(ctx, rule, "refused_unreadable", nil)
+			return s.dispatchRefusal(ctx, limit, "refused_unreadable", nil)
 		}
 		if allowed {
 			return nil
 		}
 	}
 	key := "refused_send_leader"
-	if targetClass == dispatchClassMain {
+	if targetClass == dc.ClassMain {
 		key = "refused_send_main"
 	}
-	return s.dispatchRefusal(ctx, rule, key, nil)
+	return s.dispatchRefusal(ctx, limit, key, nil)
 }
 
 // dispatchRefusal builds the localized refusal line and appends the rule's own note when it has one.
-func (s *Service) dispatchRefusal(ctx context.Context, rule *DispatchRule, key string, args i18n.Args) error {
-	note := ""
-	if rule != nil {
-		note = rule.Message
-	}
-	return dc.Refusal(s.lang(ctx), key, args, note)
+func (s *Service) dispatchRefusal(ctx context.Context, limit dc.Limit, key string, args i18n.Args) error {
+	return dc.Refusal(s.lang(ctx), key, args, limit.Note())
 }
 
 // ownerWordsRelay delegates the owner-words relay decision to dispatchcontrol.

@@ -19,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/logicalhistory"
 	"github.com/nwverse/persona/server/internal/assistant/logicalhistory/logicalhistorytest"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/settings/featurechoice/choicetest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -1506,7 +1507,9 @@ func TestHealthMainChatFollowsActiveLogicalSegment(t *testing.T) {
 	f.setSessions("server",
 		proto.Session{SessionID: "side-chat", Assistant: true, Space: SpaceHealth, Cwd: cwd, Agent: "claude", Rev: 100},
 		proto.Session{SessionID: "target-chat", Assistant: true, Space: SpaceHealth, Cwd: cwd, Agent: "codex", Rev: 100})
-	setSettings(t, s, func(v *Settings) { v.HealthMainChat = assistantwire.LabOn })
+	setSettings(t, s, func(v *Settings) {
+		v.Features = choicetest.Labs(assistantwire.UILabs{HealthMainChat: assistantwire.LabOn})
+	})
 	if err := d.PutSetting(ctx, "health.main_chat", SessionRef{MachineID: "server", SessionID: "side-chat"}); err != nil {
 		t.Fatal(err)
 	}

@@ -6,6 +6,8 @@ import (
 	"context"
 	"strings"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/assistant/settings/promptprofile"
 )
 
 // A conversation in a space reads the owner's standing memory as the assembler lets it through for its track (#13586
@@ -85,7 +87,7 @@ func TestSpacePrepareSendsSharedWorkGuide(t *testing.T) {
 	}
 
 	off := false
-	setSettings(t, s, func(v *Settings) { v.WorkGuide = &off })
+	setSettings(t, s, func(v *Settings) { v.Prompt.Turn(promptprofile.WorkGuideKey, off) })
 	f.prepared = nil
 	if _, err := s.prepareSpace(ctx, "server", "qa-plain"); err != nil {
 		t.Fatal(err)

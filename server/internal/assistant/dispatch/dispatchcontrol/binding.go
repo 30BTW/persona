@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/dispatchcatalog"
 	"github.com/nwverse/persona/server/internal/assistant/todo/visual"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -39,10 +40,8 @@ func RequestTarget(ctx context.Context, store any, params map[string]any) *Recei
 	}
 	ctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
 	defer cancel()
-	var cfg struct {
-		Enabled bool `json:"usage_task_outcomes"`
-	}
-	if found, err := st.Setting(ctx, settings.ProfileKey, &cfg); err != nil || !found || !cfg.Enabled || ctx.Err() != nil {
+	var cfg dispatchcatalog.Settings
+	if found, err := st.Setting(ctx, settings.ProfileKey, &cfg); err != nil || !found || !cfg.On() || ctx.Err() != nil {
 		return nil
 	}
 	model, _ := params["model"].(string)

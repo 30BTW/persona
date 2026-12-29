@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -280,7 +281,7 @@ func TestInboxWaitingStepInTheUsersLanguageAndZone(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			h, _, it := handledHub(t)
-			setSettings(t, h.Service, func(v *Settings) { v.Timezone = "Asia/Shanghai" })
+			setSettings(t, h.Service, func(v *Settings) { v.Zone = timezone.Named("Asia/Shanghai") })
 			speak(&h.Service.inbox, c.lang)
 			args := `{"recap":"等回话","follow":{"next":"等确认","check_in":"4h"}}`
 			if c.who != "" {

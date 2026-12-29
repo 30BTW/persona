@@ -25,7 +25,7 @@ func TestLimitFallbackAgyQuota(t *testing.T) {
 	t.Run("configured order and continuation", func(t *testing.T) {
 		r, sends := newLimitFallbackRig(t)
 		ctx := context.Background()
-		setSettings(t, r.s, func(cfg *Settings) { cfg.LimitFallbacks = []string{"unusable", "limited", "sub", "backup"} })
+		setSettings(t, r.s, func(cfg *Settings) { cfg.Fallbacks.SetLaunchers([]string{"unusable", "limited", "sub", "backup"}) })
 		setGatewayHealth(r.s, "server", "unusable")
 		setLimitHealth(r.s, "limited", time.Now().Add(3*time.Hour))
 		limitRow(r, "main-chat", gatewayFailureTurn(at, agyQuotaFailure))
@@ -51,7 +51,7 @@ func TestLimitFallbackAgyQuota(t *testing.T) {
 			t.Fatalf("the same failed turn started another fallback: %+v", fallbacks)
 		}
 		after := r.s.settings(ctx)
-		if after.Launcher != before.Launcher || !slices.Equal(after.LimitFallbacks, before.LimitFallbacks) {
+		if after.Launcher != before.Launcher || !slices.Equal(after.Fallbacks.SavedLaunchers(), before.Fallbacks.SavedLaunchers()) {
 			t.Fatalf("fallback changed global settings: before=%+v after=%+v", before, after)
 		}
 	})
@@ -118,7 +118,7 @@ func TestLimitFallbackUnknownModelFailureStaysVisible(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r, sends := newLimitFallbackRig(t)
 			ctx := context.Background()
-			setSettings(t, r.s, func(cfg *Settings) { cfg.LimitFallbacks = tc.fallbacks })
+			setSettings(t, r.s, func(cfg *Settings) { cfg.Fallbacks.SetLaunchers(tc.fallbacks) })
 			setGatewayHealth(r.s, "server", "unusable")
 			setLimitHealth(r.s, "limited", time.Now().Add(3*time.Hour))
 			limitRow(r, "main-chat", gatewayFailureTurn(time.Now().Add(-time.Minute), unknownModelError))

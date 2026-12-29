@@ -4,61 +4,44 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"strings"
-	"unicode"
-	"unicode/utf8"
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/supervisionprompt"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
-const (
-	leaderAcceptancePromptKey = "assistant.leader_acceptance_prompt"
-	autoReviewFocusPromptKey  = "assistant.auto_review_focus_prompt"
-	supervisionPromptMaxBytes = 2048
-)
-
-func (s *Service) supervisionPromptSetting(key, title, about, effect string, actions []string, field func(*Settings) *string) ownSetting {
+func (s *Service) supervisionPromptSetting(member string, actions []string) ownSetting {
+	key := "assistant." + member
 	return ownSetting{
-		Setting: Setting{Key: key, Title: title, About: about, Actions: actions,
-			Value: fmt.Sprintf("plain text, up to %d bytes; empty text restores the built-in instructions", supervisionPromptMaxBytes)},
+		Setting: supervisionprompt.Entry(member, actions),
 		get: func(ctx context.Context) (string, error) {
 			v, ok := s.savedSettings(ctx)
 			if !ok {
 				return "", errAssistantSettingsUnread
 			}
-			return *field(&v), nil
+			return v.SupervisionPrompts.Text(member), nil
 		},
 		set: func(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
-			var text *string
-			invalid := i18n.Err("assistant-settings_tool.bad_supervision_prompt", i18n.Args{"max": supervisionPromptMaxBytes})
-			if !utf8.Valid(raw) || json.Unmarshal(raw, &text) != nil || text == nil {
-				return nil, invalid
-			}
-			normalized := strings.ReplaceAll(*text, "\r\n", "\n")
-			after := strings.TrimSpace(normalized)
-			if len(after) > supervisionPromptMaxBytes || strings.ContainsFunc(normalized, func(r rune) bool {
-				return unicode.IsControl(r) && r != '\n' && r != '\t'
-			}) {
-				return nil, invalid
+			after, ok := supervisionprompt.Clean(raw)
+			if !ok {
+				return nil, i18n.Err("assistant-settings_tool.bad_supervision_prompt", i18n.Args{"max": supervisionprompt.MaxBytes})
 			}
 			v, ok := s.savedSettings(ctx)
 			if !ok {
 				return nil, errAssistantSettingsUnread
 			}
-			before := *field(&v)
+			before := v.SupervisionPrompts.Text(member)
 			if before == after {
 				return &ownChange{summary: i18n.T(s.lang(ctx), "assistant-settings_tool.supervision_prompt_unchanged")}, nil
 			}
 			if s.store() == nil {
 				return nil, errors.New("no database on this hub")
 			}
-			assign := func(v *Settings) error { *field(v) = after; return nil }
+			assign := func(v *Settings) error { v.SupervisionPrompts.SetText(member, after); return nil }
 			applyFn := func(ctx context.Context) (string, error) {
 				_, err := s.updateSettingsChecked(ctx, assign, func(v Settings) error {
-					if *field(&v) != before {
+					if v.SupervisionPrompts.Text(member) != before {
 						return approvalops.ErrStale
 					}
 					return nil
@@ -76,7 +59,7 @@ func (s *Service) supervisionPromptSetting(key, title, about, effect string, act
 				cardText: func(l i18n.Lang) string {
 					return i18n.T(l, "assistant-settings_tool.change_supervision_prompt", i18n.Args{
 						"title":  i18n.T(l, "assistant-settings_tool."+settings.CardTitleKey(key)),
-						"before": clipped(l, before), "after": clipped(l, after), "effect": i18n.T(l, effect),
+						"before": clipped(l, before), "after": clipped(l, after), "effect": i18n.T(l, "assistant-settings_tool.effect_"+member),
 					})
 				},
 				apply:      applyFn,

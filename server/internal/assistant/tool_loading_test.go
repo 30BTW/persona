@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings/promptprofile"
+	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/toolfold"
@@ -95,7 +97,7 @@ func TestToolLoadingMarksAssistantTools(t *testing.T) {
 	none("a guest", list("g1", true, true))
 	none("a guest the node did not name", list("g1", true, false))
 	none("an agent", list("a1", false, false))
-	setSettings(t, s, func(v *Settings) { v.SettingsV2.state = labsOff })
+	setSettings(t, s, func(v *Settings) { v.Retired = savedtest.Retired("settings_v2", false) })
 	if deferred, listed := list("o1", true, false)["persona_settings"]; !listed || !deferred {
 		t.Fatal("a stored Settings v2 opt-out should keep persona_settings deferred")
 	}
@@ -200,7 +202,9 @@ func TestToolLoadingUsesTheConversationRole(t *testing.T) {
 
 func TestWorkGuideLoadingScopeAndScheduledGrant(t *testing.T) {
 	s := newFleetTest(t).s
-	set := func(on, all bool) { setSettings(t, s, func(v *Settings) { v.WorkGuide = &on; v.Tools.LoadAll(all) }) }
+	set := func(on, all bool) {
+		setSettings(t, s, func(v *Settings) { v.Prompt.Turn(promptprofile.WorkGuideKey, on); v.Tools.LoadAll(all) })
+	}
 	ctx := t.Context()
 	tools := []proto.Tool{{Name: "todo_get"}, {Name: "task_plan"}, {Name: "todo_extension"}, {Name: "ask_user"}}
 	s.schedule().NoteCleanRound("scheduled", "task-1")
@@ -251,7 +255,7 @@ func TestWorkGuideScheduledPreflightKeepsOriginalTools(t *testing.T) {
 		tools = append(tools, proto.Tool{Name: name})
 	}
 	on := s.withToolLoading(ctx, "grant", tools, true)
-	setSettings(t, s, func(v *Settings) { v.WorkGuide = ptr(false) })
+	setSettings(t, s, func(v *Settings) { v.Prompt.Turn(promptprofile.WorkGuideKey, false) })
 	off := s.withToolLoading(ctx, "grant", tools, true)
 	onJSON, _ := json.Marshal(on)
 	offJSON, _ := json.Marshal(off)

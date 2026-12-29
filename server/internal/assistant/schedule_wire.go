@@ -140,7 +140,7 @@ func (h scheduleHost) KnownMain(ctx context.Context) (string, bool) { return h.s
 
 func (h scheduleHost) SchedulesPaused(ctx context.Context) bool {
 	v, _ := h.s.settingsLastGood(ctx)
-	return schedulesPausedOf(v)
+	return v.Schedules.Paused()
 }
 
 func (h scheduleHost) LastTurnItems(ctx context.Context, machine string, sid string) ([]proto.Item, bool) {
@@ -240,13 +240,13 @@ func (h scheduleHost) HealthWorkoutsDisabled() bool {
 	return !h.s.healthClaimed(context.Background())
 }
 
-func (h scheduleHost) ScheduleConclusionRelay(ctx context.Context) (string, *bool) {
+func (h scheduleHost) ScheduleConclusionRelay(ctx context.Context) bool {
 	v, _ := h.s.settingsLastGood(ctx) // not settings: its hello would ask the nodes after every run
-	return v.OrchestrationPolicy, v.ScheduleConclusionRelay
+	return v.Schedules.ConclusionRelay(v.promptAutonomous())
 }
 func (h scheduleHost) MainBackgroundToNotifications(ctx context.Context) bool {
 	v, _ := h.s.settingsLastGood(ctx)
-	return v.mainBackgroundToNotifications()
+	return v.MainBackground.ToNotifications()
 }
 
 func (h scheduleHost) ConversationLink(ctx context.Context, machine, sid string) (string, string) {
@@ -257,9 +257,9 @@ func (h scheduleHost) KeepConclusionLater(to, src, title, text, onceID string) (
 	return h.s.keepRelayLater(to, relayMsg{From: src, FromTitle: title, Tool: src, Text: text, OnceID: onceID, At: time.Now().UTC()})
 }
 
-func (h scheduleHost) ScheduleLauncherFallback(ctx context.Context) (string, *bool) {
+func (h scheduleHost) ScheduleLauncherFallback(ctx context.Context) bool {
 	v, _ := h.s.settingsLastGood(ctx) // not settings: its hello would ask the nodes on every failed run
-	return v.OrchestrationPolicy, v.ScheduleLauncherFallback
+	return v.Schedules.LauncherFallback(v.promptAutonomous())
 }
 
 func (h scheduleHost) FallbackLaunchers(ctx context.Context, tier, machine string) []assistantwire.ModelBinding {

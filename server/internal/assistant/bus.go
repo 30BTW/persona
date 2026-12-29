@@ -676,8 +676,8 @@ func (b *BusHub) mergeHello(ctx context.Context, s *Service, h Hello, reconnect 
 	} else {
 		changes = s.prefs.profile.RefreshSources(ctx, oldInputs, newInputs, s.store, withProfileDigest, s.logf, func(record storedSettings) settings.SavedDefaults {
 			v := record.Value()
-			return settings.Saved(v.MachineID, v.Launcher, v.Notes, v.OutboundVoiceGate).
-				WithMain(v.Main, v.MainMachineID, v.Timezone).WithPreferences(v.MemoryDreaming, v.SupervisionBatchMinutes)
+			return settings.Saved(v.MachineID, v.Launcher, v.Notes, v.OutboundVoice).
+				WithMain(v.Main, v.MainMachineID, v.Zone.Name()).WithPreferences(v.MemoryDreaming, v.SupervisionBatchMinutes)
 		})
 	}
 	s.refreshToolVisibility(ctx, reconnect, changes.MCP(), keep)

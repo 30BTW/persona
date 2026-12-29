@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 )
@@ -24,7 +25,7 @@ func TestPersonalTodoDelegationCreatesOneCoreTask(t *testing.T) {
 	d := todoTestDB(t)
 	st := repositorystore.New(d)
 	setPersonalModule(t, st, true, ModuleSwitch{Enabled: []string{personalModuleID}})
-	if err := st.PutSetting(t.Context(), settingsKey, Settings{Main: "owner", TasksKernel: labsPreference{state: labsOn}}); err != nil {
+	if err := st.PutSetting(t.Context(), settingsKey, Settings{Main: "owner", Retired: savedtest.Retired("tasks_kernel", true)}); err != nil {
 		t.Fatal(err)
 	}
 	e := personalTodoEnv(t, st)

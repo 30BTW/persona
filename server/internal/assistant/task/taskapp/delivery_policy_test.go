@@ -18,7 +18,7 @@ func TestDeliveryFloor(t *testing.T) {
 		{new("merged"), new(false), "merged"}, {new("off"), new(true), "off"},
 		{new("live"), new(false), "live"}, {new("unknown"), new(true), "live"},
 	} {
-		if got := DeliveryFloor(test.configured, test.legacy); got != test.want {
+		if got := (DeliverySettings{v: storedDelivery{DeliveryGate: test.configured, DoneNeedsDelivery: test.legacy}}).Gate(); got != test.want {
 			t.Errorf("floor = %q, want %q", got, test.want)
 		}
 	}

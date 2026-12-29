@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/channelroute"
+	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -19,10 +20,7 @@ import (
 
 func seedIntegrationsV2Preference(t *testing.T, s *Service, on bool) {
 	t.Helper()
-	setSettings(t, s, func(v *Settings) {
-		b := on
-		v.IntegrationsV2 = &b
-	})
+	setSettings(t, s, func(v *Settings) { v.Retired = savedtest.Retired("integrations_v2", on) })
 }
 
 func TestChannelRoutingModes(t *testing.T) {

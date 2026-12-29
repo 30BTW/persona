@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -183,7 +184,7 @@ func TestAdoptFailsClosedWhenTheTodoBookCannotLoad(t *testing.T) {
 	st := newFailTodoLoadStore()
 	f := newFakeHub()
 	f.sessions["box"] = nil
-	f.settings = &Settings{Timezone: "Asia/Shanghai"}
+	f.settings = &Settings{Zone: timezone.Named("Asia/Shanghai")}
 	s := newServiceOn(t, f, st)
 	dev := Device{ID: "box"}
 	known := map[string]bool{}
@@ -205,7 +206,7 @@ func TestTaskStartFinalAdoptionBoundsTheTodoLoad(t *testing.T) {
 	st := newFailTodoLoadStore()
 	f := newFakeHub()
 	f.sessions["box"] = nil
-	f.settings = &Settings{Timezone: "Asia/Shanghai"}
+	f.settings = &Settings{Zone: timezone.Named("Asia/Shanghai")}
 	s := newServiceOn(t, f, st)
 	// Block only the final reconciliation's read, not service initialization.
 	st.block = release

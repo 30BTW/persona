@@ -37,6 +37,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/dispatchguard"
 	"github.com/nwverse/persona/server/internal/assistant/duphints"
 	"github.com/nwverse/persona/server/internal/assistant/exttools"
+	"github.com/nwverse/persona/server/internal/assistant/featurechannel"
 	"github.com/nwverse/persona/server/internal/assistant/fleetcount/fleetcountadapt"
 	"github.com/nwverse/persona/server/internal/assistant/kbtools"
 	"github.com/nwverse/persona/server/internal/assistant/kernel/assembly"
@@ -118,9 +119,9 @@ func (s *Service) Tools(ctx context.Context) []proto.Tool {
 		cfg = s.settings(ctx)
 	}
 	tools := prompts.WireAssistantTools(assembly.ToolNames(toolNames), prompts.AssistantWireToolOptions{
-		Lang: s.toolLanguage(ctx), CollaborationRoles: cfg.collaborationRolesOn(),
-		WorkspaceFork: cfg.workspaceCheckpointRewindOn(), ExecutionPools: s.poolsOn(),
-		CoveredByTask: coveredByTaskOn(cfg), ActiveMemoryRecall: memrecall.ActiveRecallEnabled(os.Getenv),
+		Lang: s.toolLanguage(ctx), CollaborationRoles: cfg.Features.On(featurechannel.FeatureCollaborationRoles()),
+		WorkspaceFork: cfg.Features.On(featurechannel.FeatureWorkspaceCheckpointRewind()), ExecutionPools: s.poolsOn(),
+		CoveredByTask: cfg.Features.On(featurechannel.FeatureCoveredByTask()), ActiveMemoryRecall: memrecall.ActiveRecallEnabled(os.Getenv),
 	})
 	if s.knowledge.MemoryRetainConfigured() {
 		tools = append(tools, toolsNamed([]string{"memory_remember"})...)

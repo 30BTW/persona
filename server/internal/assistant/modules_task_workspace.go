@@ -27,9 +27,8 @@ type workspaceRead struct {
 func (port briefTodoPort) readWorkspaceRows(ctx context.Context) (workspaceRead, error) {
 	s := port.s
 	cfg := s.todoListSettings(ctx)
-	cfg.TasksKernel = labsPreference{state: labsOn}
 	ctx = db.WithTerminalHeaders(records.WithHeaderOnly(ctx))
-	rows, err := s.collectTodoReadRows(ctx, false, false, nil, zoneOf(cfg.Timezone))
+	rows, err := s.collectTodoReadRows(ctx, false, false, nil, cfg.Zone.Location())
 	if err != nil {
 		return workspaceRead{}, err
 	}
@@ -69,7 +68,7 @@ func (port briefTodoPort) WorkspaceBoardRevision(ctx context.Context, query moda
 	}
 	cfg := s.todoListSettings(ctx)
 	return workspace.BoardRevisionDigest(ctx, s.todoListSource(ctx).WithTaskChanges(s.revision.Writes(), s.viewBook.Moves()),
-		s.revision.Instance(), s.viewBook.Now(), zoneOf(cfg.Timezone), todoRevisionPrefsOf(cfg), s.todoDirectionLabels(ctx, cfg), views)
+		s.revision.Instance(), s.viewBook.Now(), cfg.Zone.Location(), todoRevisionPrefsOf(cfg), s.todoDirectionLabels(ctx, cfg), views)
 }
 
 func (port briefTodoPort) WorkspaceBoard(ctx context.Context, query modapi.WorkspaceBoardQuery) (*modapi.WorkspaceBoard, error) {

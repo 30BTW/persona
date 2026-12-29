@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/modulevalues"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/modapi"
 )
@@ -63,7 +64,7 @@ func (h *catalogGuardHub) resetCalls() {
 // once the module is enabled the same binding lists and reads it. A new catalog key that should be tool-managed must
 // not be added here — bind it instead.
 var catalogListExemptWhenModulesOff = map[string]string{
-	settings.BriefingWaitsKey:         "briefing module off: bindModuleSetting hides it and get reports the module unavailable until enabled",
+	modulevalues.BriefingWaitsKey:     "briefing module off: bindModuleSetting hides it and get reports the module unavailable until enabled",
 	settings.WeeklyReviewKey:          "weekly review module off: ModuleValues.Hidden hides it until the weekly review module is enabled",
 	modapi.OwnerWordsProgressAwayKey:  "owner-words module off: its progress/away setting is module-gated and hidden until the module loads",
 	modapi.OwnerWordsTriageEnabledKey: "owner-words module off: triage enable is module-gated and hidden until the module loads",

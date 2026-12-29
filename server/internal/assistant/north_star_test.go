@@ -21,6 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/pushgrade"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -287,7 +288,7 @@ func TestNorthStarBriefingOpensWithIt(t *testing.T) {
 	ctx := context.Background()
 	s, database, _ := northStarDB(t)
 	loc := shanghai(t)
-	setSettings(t, s, func(v *Settings) { v.Timezone = "Asia/Shanghai" })
+	setSettings(t, s, func(v *Settings) { v.Zone = timezone.Named("Asia/Shanghai") })
 	midnight := time.Date(2026, 11, 11, 0, 0, 0, 0, loc)
 	now := midnight.Add(9 * time.Hour)
 	mustDo(t, database.PutSetting(ctx, northstar.RecordingStartKey, northstar.RecordingStart{At: midnight.Add(-48 * time.Hour), Build: "b1"}))
@@ -384,7 +385,7 @@ func TestGoldenNorthStarBriefFacts(t *testing.T) {
 func TestNorthStarCommandReadsReadOnly(t *testing.T) {
 	ctx := context.Background()
 	s, _, dsn := northStarDB(t)
-	setSettings(t, s, func(v *Settings) { v.Timezone = "Asia/Shanghai" })
+	setSettings(t, s, func(v *Settings) { v.Zone = timezone.Named("Asia/Shanghai") })
 	loc := shanghai(t)
 	hubURL := newMigratedDatabase(t, db.HubSet)
 	hubDB, err := db.Open(ctx, hubURL, db.HubSet)

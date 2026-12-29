@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/convpins/pintest"
 	"github.com/nwverse/persona/server/internal/assistant/convtags/grouptest"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
@@ -189,7 +190,7 @@ func TestInteractiveTurnReceiptKeepsRequestLanguageAndComputer(t *testing.T) {
 				t.Fatalf("admission = %d %s", w.Code, w.Body)
 			}
 			if tc.mainChanged {
-				grouptest.Put(t, st, settings.ProfileKey, assistant.Settings{MainSelection: "new-selection", PinnedDirectionsMigrated: true})
+				grouptest.Put(t, st, settings.ProfileKey, assistant.Settings{MainSelection: "new-selection", Lists: pintest.Migrated()})
 				s = assistant.New(opts) // the worker picks up the queued turn with the new profile
 			}
 			ctx, cancel := context.WithCancel(t.Context())

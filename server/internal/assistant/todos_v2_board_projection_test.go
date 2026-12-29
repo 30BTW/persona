@@ -89,7 +89,7 @@ func TestTodosV2BoardProjectionHTTPWithSavedOptOut(t *testing.T) {
 		setTodosV2Enabled(t, s, false)
 		// todo_create takes only a direction_id that names a current direction (#25905).
 		quietOn := quiet
-		setSettings(t, s, func(v *Settings) { v.Leaders = append(v.Leaders, "dir_alpha"); v.MainTasksQuiet = &quietOn })
+		setSettings(t, s, func(v *Settings) { v.Leaders = append(v.Leaders, "dir_alpha"); v.TaskQuiet.Turn(quietOn) })
 
 		// An empty list includes an empty board.
 		emptyOff := doTodoHTTP(s, http.MethodGet, "/api/v1/todos", "")

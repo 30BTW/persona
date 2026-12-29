@@ -638,7 +638,7 @@ func (s *Service) taskDirScope(ctx context.Context, machine string) (key func(st
 	if effective := s.effectiveBoardMachine(machine); !ok && effective != machine {
 		m, _ = s.machineByName(ctx, effective)
 	}
-	return managedworkspace.DirScope(s.settings(ctx).WorkspaceRules, m.Home, m.HomeReal)
+	return managedworkspace.DirScope(s.settings(ctx).Workspaces.Rules(), m.Home, m.HomeReal)
 }
 
 func (s *Service) taskDirKey(ctx context.Context, machine string) func(string) string {

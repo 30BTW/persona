@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/convattention"
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -20,7 +21,7 @@ func attentionFleet(t *testing.T) *fleetTest {
 	ft.f.sessions["server"] = nil
 	ft.f.hello.Assistant.MachineID = "server"
 	// In the first settings: without the hub's profile the inventory reads the route once (convattention's MainRoute).
-	ft.f.settings = &Settings{Timezone: "Asia/Shanghai", Main: "conv1", MachineID: "server"}
+	ft.f.settings = &Settings{Zone: timezone.Named("Asia/Shanghai"), Main: "conv1", MachineID: "server"}
 	withSettings(t, ft.f, ft.s)
 	ft.f.known["conv1"] = true
 	return ft

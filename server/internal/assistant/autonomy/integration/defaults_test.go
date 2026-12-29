@@ -30,41 +30,11 @@ func TestBoolSettingDefaultsByTier(t *testing.T) {
 				t.Errorf("%q %s: a saved value did not win", policy, key)
 			}
 		}
-		// Every other off-by-default setting stays off when unset, whatever the tier; the prompt-slimming switches go
-		// through PromptSlimSetting instead.
-		for _, key := range []string{"assistant.conversation_topics_context", "assistant.approval_plain_explain", "assistant.prompt_runtime_slim", settings.PromptWorkerSlimKey, ""} {
+		// Every other off-by-default setting stays off when unset, whatever the tier.
+		for _, key := range []string{"assistant.conversation_topics_context", "assistant.approval_plain_explain", "assistant.prompt_runtime_slim", "assistant.prompt_worker_slim", ""} {
 			if autonomy.BoolSetting(policy, key, nil) {
 				t.Errorf("%q %s unset is on", policy, key)
 			}
-		}
-	}
-}
-
-// The prompt-slimming switches are on under autonomous whatever is saved, and exactly what is saved otherwise.
-func TestPromptSlimSettingIsSavedOrAutonomous(t *testing.T) {
-	on, off := true, false
-	for _, policy := range allPolicies {
-		for _, saved := range []*bool{nil, &off, &on} {
-			want := isAutonomous(policy) || saved == &on
-			if got := autonomy.PromptSlimSetting(policy, saved); got != want {
-				t.Errorf("%q saved %v = %v, want %v", policy, saved, got, want)
-			}
-		}
-	}
-	for _, tc := range []struct {
-		policy string
-		saved  *bool
-		want   string
-	}{
-		{settings.OrchestrationAutonomous, nil, "true (effective: true, source: orchestration_policy=autonomous, stored: unset)"},
-		{settings.OrchestrationAutonomous, &off, "true (effective: true, source: orchestration_policy=autonomous, stored: false)"},
-		{settings.OrchestrationAutonomous, &on, "true (effective: true, source: setting+orchestration_policy=autonomous, stored: true)"},
-		{settings.OrchestrationGuided, &on, "true (effective: true, source: setting, stored: true)"},
-		{settings.LegacyOrchestrationModelLed, &off, "false (effective: false, source: setting, stored: false)"},
-		{"", nil, "false (effective: false, source: default, stored: unset)"},
-	} {
-		if got := autonomy.PromptSlimStatus(tc.policy, tc.saved); got != tc.want {
-			t.Errorf("PromptSlimStatus(%q, %v) = %q, want %q", tc.policy, tc.saved, got, tc.want)
 		}
 	}
 }
@@ -149,38 +119,6 @@ func TestParkedStallStaysWithSupervisorByTier(t *testing.T) {
 		}
 		if autonomy.ParkedStallStaysWithSupervisor(policy, false) {
 			t.Errorf("%q: a to-do not parked externally stays with the supervisor", policy)
-		}
-	}
-}
-
-// The default-on prompt-slimming switches (prompt_runtime_slim, prompt_context_dedup) are on when unset across all
-// tiers, honor explicit false under guided, and stay on under autonomous whatever is stored.
-func TestPromptSlimDefaultOnSettingAndStatus(t *testing.T) {
-	on, off := true, false
-	for _, policy := range allPolicies {
-		for _, saved := range []*bool{nil, &off, &on} {
-			want := isAutonomous(policy) || saved == nil || *saved
-			if got := autonomy.PromptSlimDefaultOnSetting(policy, saved); got != want {
-				t.Errorf("%q saved %v = %v, want %v", policy, saved, got, want)
-			}
-		}
-	}
-	for _, tc := range []struct {
-		policy string
-		saved  *bool
-		want   string
-	}{
-		{settings.OrchestrationAutonomous, nil, "true (effective: true, source: orchestration_policy=autonomous, stored: unset)"},
-		{settings.OrchestrationAutonomous, &off, "true (effective: true, source: orchestration_policy=autonomous, stored: false)"},
-		{settings.OrchestrationAutonomous, &on, "true (effective: true, source: setting+orchestration_policy=autonomous, stored: true)"},
-		{settings.OrchestrationGuided, &on, "true (effective: true, source: setting, stored: true)"},
-		{settings.OrchestrationGuided, &off, "false (effective: false, source: setting, stored: false)"},
-		{settings.LegacyOrchestrationModelLed, &off, "false (effective: false, source: setting, stored: false)"},
-		{settings.OrchestrationGuided, nil, "true (effective: true, source: default, stored: unset)"},
-		{"", nil, "true (effective: true, source: default, stored: unset)"},
-	} {
-		if got := autonomy.PromptSlimDefaultOnStatus(tc.policy, tc.saved); got != tc.want {
-			t.Errorf("PromptSlimDefaultOnStatus(%q, %v) = %q, want %q", tc.policy, tc.saved, got, tc.want)
 		}
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
@@ -29,7 +30,7 @@ func mustZone(t *testing.T, name string) *time.Location {
 // down runs if it is less than 30 minutes ago and is skipped and recorded otherwise.
 func TestSchedulerRunsCronTasks(t *testing.T) {
 	f := readyHub()
-	f.settings = &Settings{Timezone: "Asia/Taipei"}
+	f.settings = &Settings{Zone: timezone.Named("Asia/Taipei")}
 	h := newStorelessService(t, f)
 	tpe := mustZone(t, "Asia/Taipei")
 	at := func(d, hh, mm int) time.Time { return time.Date(2026, 11, d, hh, mm, 0, 0, tpe) }
@@ -147,7 +148,7 @@ func TestSchedulerRunsCronTasks(t *testing.T) {
 
 func TestCronTaskRoutes(t *testing.T) {
 	f := newFakeHub()
-	f.settings = &Settings{Timezone: "Asia/Taipei"}
+	f.settings = &Settings{Zone: timezone.Named("Asia/Taipei")}
 	h := newStorelessService(t, f)
 	setTasks(h, schedule.Task{ID: "morning", Title: "早报", Prompt: "x", Repeat: schedule.RepeatDaily, Time: "09:00", Enabled: true})
 	type answer struct {
@@ -241,7 +242,7 @@ func TestCronTaskRoutes(t *testing.T) {
 
 func TestCronInTheTools(t *testing.T) {
 	f := newFakeHub()
-	f.settings = &Settings{Timezone: "Asia/Taipei"}
+	f.settings = &Settings{Zone: timezone.Named("Asia/Taipei")}
 	h := newStorelessService(t, f)
 	ctx := context.Background()
 	for at, want := range map[time.Time]string{ // the expectation helper itself, before it reads the real clock

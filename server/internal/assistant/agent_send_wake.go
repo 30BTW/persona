@@ -14,7 +14,7 @@ import (
 func (s *Service) resolveSendReplyWake(ctx context.Context, self, machine, session string, omitted, handoff bool, target proto.Session) (agentwait.ReplyWakePolicy, bool) {
 	cfg := s.settings(ctx)
 	facts := agentwait.NewDefaultReplyWakeFacts(
-		omitted, handoff, false, cfg.AgentReplyWakeDefault, s.supervisionMode(ctx), false, target.Loop != nil)
+		omitted, handoff, false, cfg.ReplyWake.Saved(), s.supervisionMode(ctx), false, target.Loop != nil)
 	if t, ok := s.taskOf(ctx, machine, session); ok {
 		facts = facts.WithSupervisedTask(s.effectiveSupervisor(ctx, cfg, t) == self, t.Supervision.parking() != nil)
 	}

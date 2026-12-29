@@ -10,33 +10,23 @@ import (
 	"testing"
 	"time"
 
+	dc "github.com/nwverse/persona/server/internal/assistant/dispatch/dispatchcontrol"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // scheduledPolicy denies every guardable action of a scheduled conversation, with the rule's own note.
-func scheduledPolicy(expiry *time.Time) *DispatchPolicy {
-	return &DispatchPolicy{
-		Rules: []DispatchRule{{
-			ConversationClass: dispatchClassScheduled,
-			Deny: []string{
-				dispatchActionTaskPlan, dispatchActionAgentStart, dispatchActionStartConversation,
-				dispatchActionSendToMain, dispatchActionSendToLeader,
-			},
-			Message: "Write the finding into the matching leader's requirement-pool file instead.",
-		}},
-		ExpiresAt: expiry,
-	}
-}
+const scheduledPolicy = `{"rules":[{"conversation_class":"scheduled","deny":["task_plan","agent_start","start_conversation","send_to_main","send_to_leader"],
+	"message":"Write the finding into the matching leader's requirement-pool file instead."}]}`
 
 func TestDispatchPolicyClassifiesConversations(t *testing.T) {
 	d := newDispatchPolicyHarness(t)
 	ctx := context.Background()
 	cases := map[string]string{
-		d.mainID:   dispatchClassMain,
-		d.leaderID: dispatchClassLeader,
-		d.bgID:     dispatchClassBackgroundSupervisor,
-		d.patrolID: dispatchClassScheduled,
-		d.sideID:   dispatchClassOther,
+		d.mainID:   dc.ClassMain,
+		d.leaderID: dc.ClassLeader,
+		d.bgID:     dc.ClassBackgroundSupervisor,
+		d.patrolID: dc.ClassScheduled,
+		d.sideID:   dc.ClassOther,
 	}
 	for id, want := range cases {
 		if got := d.s.dispatchConversationClass(ctx, "server", id); got != want {
@@ -48,17 +38,17 @@ func TestDispatchPolicyClassifiesConversations(t *testing.T) {
 	// not drop to "other" after the task is deleted mid-run, nor in the window before the run session is adopted.
 	originOnly := "origin-only-1"
 	d.s.originSet(ctx, "server", originOnly, OriginTask, "task_gone", "")
-	if got := d.s.dispatchConversationClass(ctx, "server", originOnly); got != dispatchClassScheduled {
+	if got := d.s.dispatchConversationClass(ctx, "server", originOnly); got != dc.ClassScheduled {
 		t.Fatalf("a task-origin conversation classified as %q, want scheduled", got)
 	}
-	if got := d.s.dispatchConversationClass(ctx, "other-machine", originOnly); got != dispatchClassOther {
+	if got := d.s.dispatchConversationClass(ctx, "other-machine", originOnly); got != dc.ClassOther {
 		t.Fatalf("the origin's machine is not checked: got %q", got)
 	}
 }
 
 func TestDispatchPolicyRefusesScheduledConversationDispatch(t *testing.T) {
 	d := newDispatchPolicyHarness(t)
-	d.putPolicy(t, scheduledPolicy(nil))
+	d.putPolicy(t, scheduledPolicy)
 
 	refused := []struct {
 		name string
@@ -133,7 +123,7 @@ func TestDispatchPolicyRefusesScheduledConversationDispatch(t *testing.T) {
 	sc.Tasks = nil
 	sc.Mu.Unlock()
 	d.s.originSet(context.Background(), "server", d.patrolID, OriginTask, "task_patrol", "")
-	if got := d.s.dispatchConversationClass(context.Background(), "server", d.patrolID); got != dispatchClassScheduled {
+	if got := d.s.dispatchConversationClass(context.Background(), "server", d.patrolID); got != dc.ClassScheduled {
 		t.Fatalf("the turn dropped to %q after its task was deleted", got)
 	}
 	res := d.tool(t, d.patrolID, "task_plan", `{}`)
@@ -144,7 +134,7 @@ func TestDispatchPolicyRefusesScheduledConversationDispatch(t *testing.T) {
 
 func TestDispatchPolicyDoesNotLimitOtherClasses(t *testing.T) {
 	d := newDispatchPolicyHarness(t)
-	d.putPolicy(t, scheduledPolicy(nil))
+	d.putPolicy(t, scheduledPolicy)
 
 	// The main conversation, a leader and the background supervisor keep their tools. The guard runs before the
 	// tools' own validation, so any later error must not be the policy refusal.
@@ -160,8 +150,8 @@ func TestDispatchPolicyDoesNotLimitOtherClasses(t *testing.T) {
 	// The main conversation's task_plan without a supervisor passes the guard and gains no start options: the
 	// guard never rewrites arguments, and no rule names the main class. Assert the path is open with an empty
 	// supervisor argument exactly as a simple one-off task sends it.
-	if rule := d.s.activeDispatchPolicy(context.Background()).ruleFor(dispatchClassMain); rule != nil {
-		t.Fatalf("the main conversation has a policy rule: %+v", rule)
+	if d.s.classLimit(context.Background(), "server", d.mainID).Any() {
+		t.Fatal("the main conversation has a policy rule")
 	}
 }
 
@@ -176,20 +166,19 @@ func TestDispatchPolicyWithoutPolicyLeavesEverythingAlone(t *testing.T) {
 	}
 
 	// An expired policy is treated as absent.
-	past := time.Now().Add(-time.Minute).UTC()
-	d.putPolicy(t, scheduledPolicy(&past))
+	d.putPolicy(t, `{"expires_at":"2026-01-02T03:04:05Z",`+scheduledPolicy[1:])
 	res = d.tool(t, d.patrolID, "conversation_new", `{"text":"open another one"}`)
 	if res.IsError && strings.Contains(res.Content[0].Text, "organization policy") {
 		t.Fatalf("an expired policy still refuses: %+v", res)
 	}
-	if d.s.activeDispatchPolicy(context.Background()) != nil {
+	if d.s.classLimit(context.Background(), "server", d.patrolID).Any() {
 		t.Fatal("an expired policy is reported as active")
 	}
 }
 
 func TestDispatchPolicyOwnerWordsStillReachMain(t *testing.T) {
 	d := newDispatchPolicyHarness(t)
-	d.putPolicy(t, scheduledPolicy(nil))
+	d.putPolicy(t, scheduledPolicy)
 	ctx := context.Background()
 
 	// A Persona notice without a client message id is not the owner: the send stays refused.
@@ -247,47 +236,8 @@ func TestDispatchPolicyOwnerWordsStillReachMain(t *testing.T) {
 	}
 
 	// Direct helper check on the classification used above.
-	if d.s.activeDispatchPolicy(ctx) == nil {
+	if !d.s.classLimit(ctx, "server", d.patrolID).Any() {
 		t.Fatal("the policy is no longer active")
-	}
-}
-
-func TestDispatchPolicyValidation(t *testing.T) {
-	now := time.Now().UTC()
-	rule := func(class string, deny ...string) DispatchRule {
-		return DispatchRule{ConversationClass: class, Deny: deny}
-	}
-	cases := []struct {
-		name          string
-		policy        DispatchPolicy
-		allowNoExpiry bool
-		wantErr       bool
-	}{
-		{"owner policy without expiry", DispatchPolicy{Rules: []DispatchRule{rule(dispatchClassScheduled, dispatchActionTaskPlan)}}, true, false},
-		{"extension policy must expire", DispatchPolicy{Rules: []DispatchRule{rule(dispatchClassScheduled, dispatchActionTaskPlan)}}, false, true},
-		{"expiry within the hour", DispatchPolicy{Rules: []DispatchRule{rule(dispatchClassOther, dispatchActionSendToMain)}, ExpiresAt: ptr(now.Add(30 * time.Minute))}, false, false},
-		{"extension expiry over the hour", DispatchPolicy{Rules: []DispatchRule{rule(dispatchClassOther, dispatchActionSendToMain)}, ExpiresAt: ptr(now.Add(2 * time.Hour))}, false, true},
-		{"owner expiry over the hour is allowed", DispatchPolicy{Rules: []DispatchRule{rule(dispatchClassOther, dispatchActionSendToMain)}, ExpiresAt: ptr(now.Add(2 * time.Hour))}, true, false},
-		{"expiry past", DispatchPolicy{Rules: []DispatchRule{rule(dispatchClassOther, dispatchActionSendToMain)}, ExpiresAt: ptr(now.Add(-time.Minute))}, false, true},
-		{"unknown class", DispatchPolicy{Rules: []DispatchRule{rule("side", dispatchActionTaskPlan)}}, true, true},
-		{"unknown action", DispatchPolicy{Rules: []DispatchRule{rule(dispatchClassMain, "delete_everything")}}, true, true},
-		{"empty deny", DispatchPolicy{Rules: []DispatchRule{rule(dispatchClassMain)}}, true, true},
-		{"duplicate class", DispatchPolicy{Rules: []DispatchRule{rule(dispatchClassMain, dispatchActionTaskPlan), rule(dispatchClassMain, dispatchActionAgentStart)}}, true, true},
-		{"no rules", DispatchPolicy{}, true, true},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			err := tc.policy.validate(tc.allowNoExpiry, now)
-			if (err != nil) != tc.wantErr {
-				t.Fatalf("validate: %v, wantErr %v", err, tc.wantErr)
-			}
-		})
-	}
-
-	long := DispatchPolicy{Rules: []DispatchRule{rule(dispatchClassScheduled, dispatchActionTaskPlan)}}
-	long.Rules[0].Message = strings.Repeat("字", dispatchPolicyMaxMessageRunes+1)
-	if err := long.validate(true, now); err == nil {
-		t.Fatal("an over-long rule message was accepted")
 	}
 }
 
@@ -311,7 +261,7 @@ func TestDispatchPolicyRoute(t *testing.T) {
 	if w := put(roleExtension, body); w.Code != http.StatusOK {
 		t.Fatalf("extension PUT: %d %s", w.Code, w.Body.String())
 	}
-	if d.s.activeDispatchPolicy(context.Background()) == nil {
+	if !d.s.classLimit(context.Background(), "server", d.patrolID).Any() {
 		t.Fatal("the extension's policy is not active")
 	}
 
@@ -348,7 +298,7 @@ func TestDispatchPolicyRoute(t *testing.T) {
 	if w := put(roleExtension, `{"dispatch_policy":{"rules":[]}}`); w.Code != http.StatusOK {
 		t.Fatalf("extension clear: %d %s", w.Code, w.Body.String())
 	}
-	if d.s.activeDispatchPolicy(context.Background()) != nil {
+	if d.s.classLimit(context.Background(), "server", d.patrolID).Any() {
 		t.Fatal("clearing left a policy active")
 	}
 }

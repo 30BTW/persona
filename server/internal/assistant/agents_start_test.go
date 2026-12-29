@@ -25,8 +25,8 @@ func TestLocalTabName(t *testing.T) {
 		tab := localTabName(tc.prompt)
 		wantDue := tc.want == "persona"
 		c := proto.Session{SessionID: "s1", SpaceKind: "herdr", TabID: "t1", SlotName: tab}
-		if tab != tc.want || unchosenTabName(c) != wantDue || agentnaming.Due(namingPrefs(Settings{}), agentnaming.Record{}, c, time.Now(), c.HerdrTabName()) != wantDue {
-			t.Fatalf("localTabName(%q) = %q (want %q), unchosen=%v due=%v", tc.prompt, tab, tc.want, unchosenTabName(c), agentnaming.Due(namingPrefs(Settings{}), agentnaming.Record{}, c, time.Now(), c.HerdrTabName()))
+		if tab != tc.want || unchosenTabName(c) != wantDue || agentnaming.Due(Settings{}.Naming.Prefs(), agentnaming.Record{}, c, time.Now(), c.HerdrTabName()) != wantDue {
+			t.Fatalf("localTabName(%q) = %q (want %q), unchosen=%v due=%v", tc.prompt, tab, tc.want, unchosenTabName(c), agentnaming.Due(Settings{}.Naming.Prefs(), agentnaming.Record{}, c, time.Now(), c.HerdrTabName()))
 		}
 	}
 }

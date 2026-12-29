@@ -27,7 +27,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/phonetools"
 	"github.com/nwverse/persona/server/internal/assistant/pushgrade"
 	"github.com/nwverse/persona/server/internal/assistant/secondopinionadapt"
-	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/spacereview"
 	"github.com/nwverse/persona/server/internal/assistant/task/gates"
 	"github.com/nwverse/persona/server/internal/assistant/toolscope"
@@ -229,7 +228,7 @@ func (s *Service) sessionMCPToolsVisible(ctx context.Context, machine, session s
 		if !assistant {
 			tools = readAccess(s).Append(ctx, s.canonical(machine), session, tools)
 			if s.waitUntilAvailable(ctx, machine, session) {
-				tools = append(tools, prompts.WaitUntilTool(language, settings.BoolOn(s.settings(ctx).ExternalDeployVerifiers)))
+				tools = append(tools, prompts.WaitUntilTool(language, s.settings(ctx).DeployVerify.On()))
 			}
 			if enabled, err := s.agentCommunicationEnabled(ctx); err == nil && enabled {
 				tools = append(tools, toolsNamed([]string{"agent_communication"})...)
@@ -453,7 +452,7 @@ func (s *Service) mcpCallWithOrigin(ctx context.Context, machine, session, name 
 			return proto.TextResult("unknown tool "+name, true)
 		}
 		cfg := s.settings(ctx)
-		background := cfg.AgentBackgroundSearch != nil && *cfg.AgentBackgroundSearch
+		background := cfg.Knowledge.BackgroundSearch()
 		typed := (background || cfg.NotesEnabled()) && s.agentKnowledgeDestination(ctx, machine)
 		var search knowledge.MemorySearch
 		if s.workerMemoryEnabled(ctx) {

@@ -72,8 +72,8 @@ func TestPhase1ConversationDirectionNotesPolicyAndProgress(t *testing.T) {
 	if policyRec.Code != http.StatusOK {
 		t.Fatalf("ordinary conversation auto-review-policy PUT = %d: %s", policyRec.Code, policyRec.Body)
 	}
-	if saved := g.Read[assistant.Settings](t, st, settings.ProfileKey); len(saved.PinnedConversations) != 0 {
-		t.Fatalf("notes/policy write unexpectedly pinned conversation: %+v", saved.PinnedConversations)
+	if saved := g.Read[assistant.Settings](t, st, settings.ProfileKey); len(saved.Lists.Pins()) != 0 {
+		t.Fatalf("notes/policy write unexpectedly pinned conversation: %+v", saved.Lists.Pins())
 	}
 
 	// 2. Saved notes are injected into the ordinary conversation's own role policy via SendParams when idle.

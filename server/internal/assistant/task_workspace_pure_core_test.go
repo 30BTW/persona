@@ -16,6 +16,8 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -41,7 +43,7 @@ func pureCoreStore(t *testing.T, leaders ...string) *repositorystore.Store {
 	t.Helper()
 	st := repositorystore.New(taskRecoveryDatabase(t))
 	mustDo(t, st.PutSetting(t.Context(), settingsKey, Settings{
-		Main: "conv1", Timezone: "UTC", Leaders: leaders, TasksKernel: labsPreference{state: labsOn},
+		Main: "conv1", Zone: timezone.Named("UTC"), Leaders: leaders, Retired: savedtest.Retired("tasks_kernel", true),
 	}))
 	mustDo(t, st.PutSetting(t.Context(), modulesKey, ModuleSwitch{Disabled: []string{taskWorkspaceID}}))
 	return st

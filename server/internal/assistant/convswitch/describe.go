@@ -19,4 +19,11 @@ func init() {
 		Scope: assistantwire.SettingScopeAccount, Exposure: assistantwire.SettingExposureAdvanced,
 		Risk: assistantwire.SettingRiskMedium, Default: "bool:false",
 	}})
+	describe.Setting("title_switch_reference_handoff", modapi.Setting{Key: "assistant.switch_reference_handoff", Meta: &modapi.SettingMeta{
+		Title: "Lightweight handoff when switching",
+		About: "When switching tools, computers or accounts without an explicit handoff choice, use recent conversation turns, open to-dos, workflow instructions and links to previous sessions. Skip saved summaries and summary generation. Turn off to restore the usual handoff without losing history.",
+		Value: "true or false (default false)",
+		Scope: assistantwire.SettingScopeAccount, Exposure: assistantwire.SettingExposureAdvanced,
+		Risk: assistantwire.SettingRiskMedium, Default: "bool:false",
+	}})
 }

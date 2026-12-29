@@ -29,7 +29,7 @@ func TestSessionlessPreparedSettingUsesOneShotFallback10515(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ft := newFleetTest(t)
 			preparedTestConversation(ft) // another live conversation must never receive this outcome
-			setSettings(t, ft.s, func(v *Settings) { on := true; v.MainTasksQuiet = &on })
+			setSettings(t, ft.s, func(v *Settings) { v.TaskQuiet.Turn(true) })
 			done := make(chan proto.ToolResult, 2)
 			go func() {
 				done <- ft.s.Tool(context.Background(), ToolCall{Name: "persona_settings", MachineID: tc.machine, SessionID: tc.session,

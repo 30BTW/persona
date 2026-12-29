@@ -86,7 +86,7 @@ func (h managedWorkspaceHost) PrepareWithMirrors(ctx context.Context, req taskwo
 }
 func (h managedWorkspaceHost) NamingSettings(ctx context.Context) (workspacenaming.Rules, string, bool) {
 	cfg, ok := h.s.savedSettings(ctx)
-	return cfg.WorkspaceRules, cfg.Timezone, ok
+	return cfg.Workspaces.Rules(), cfg.Zone.Name(), ok
 }
 func (h managedWorkspaceHost) TaskTitle(ctx context.Context, id string) (string, error) {
 	if err := h.s.ensureTodosLoaded(ctx); err != nil {

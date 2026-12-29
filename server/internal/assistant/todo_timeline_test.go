@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/todo/timeline/history"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -35,7 +36,7 @@ import (
 // It answers the to-do's id and its rounds' ids, oldest first.
 func todoHistory(t *testing.T, e *todoEnv, database *db.DB) (string, []string) {
 	t.Helper()
-	setSettings(t, e.s, func(v *Settings) { v.Timezone = "Asia/Tokyo" })
+	setSettings(t, e.s, func(v *Settings) { v.Zone = timezone.Named("Asia/Tokyo") })
 	began := time.Now().UTC().Add(-time.Minute)
 	e.sessions("server", proto.Session{SessionID: "s1", Title: "Hedge trimming", Status: proto.StatusWorking,
 		State: proto.StateWorking, StateSince: began, UpdatedAt: began, Activity: "measuring the hedge"})

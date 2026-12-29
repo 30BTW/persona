@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/scheduledrun"
 	"github.com/nwverse/persona/server/internal/assistant/schedulewatch"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -21,7 +20,7 @@ const (
 
 // ConclusionRelayHost reads schedule conclusion relay settings and builds conversation links beyond Host.
 type ConclusionRelayHost interface {
-	ScheduleConclusionRelay(ctx context.Context) (policy string, stored *bool)
+	ScheduleConclusionRelay(ctx context.Context) bool
 	ConversationLink(ctx context.Context, machine, sid string) (label, web string)
 	KeepConclusionLater(to, src, title, text, onceID string) (int, bool)
 }
@@ -109,8 +108,7 @@ func (c *Component) relayConclusionVerified(ctx context.Context, t Task, run Sch
 	h, hasRelayHost := c.host.(ConclusionRelayHost)
 	relayEnabled := false
 	if hasRelayHost {
-		policy, stored := h.ScheduleConclusionRelay(ctx)
-		relayEnabled = autonomy.ScheduleConclusionRelaySetting(policy, stored)
+		relayEnabled = h.ScheduleConclusionRelay(ctx)
 	}
 	if !relayEnabled && !(detached && failure == "") {
 		return true

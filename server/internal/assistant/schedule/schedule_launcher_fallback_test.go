@@ -55,19 +55,9 @@ func (h *fallbackHost) WorkEntry(k [2]string) (db.SessionWork, bool) {
 
 type keptFallback struct{ to, src, title, text string }
 
-func (h *fallbackHost) ScheduleLauncherFallback(context.Context) (string, *bool) {
-	if h.on {
-		return "", new(true)
-	}
-	return "", nil
-}
+func (h *fallbackHost) ScheduleLauncherFallback(context.Context) bool { return h.on }
 
-func (h *fallbackHost) ScheduleConclusionRelay(context.Context) (string, *bool) {
-	if h.relay {
-		return "", new(true)
-	}
-	return "", nil
-}
+func (h *fallbackHost) ScheduleConclusionRelay(context.Context) bool { return h.relay }
 
 func (h *fallbackHost) ConversationLink(_ context.Context, machine, sid string) (string, string) {
 	return machine + "/" + sid, ""

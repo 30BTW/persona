@@ -346,11 +346,11 @@ func (s *Service) deleteConversationWithOptions(ctx context.Context, machine, id
 	cfg := s.settings(ctx)
 	seat, _ := s.activeSupervisor(ctx, id)
 	isLead := seat.IsDirection() || s.isLeader(ctx, id)
-	isGrouped, err := s.tags.GroupedForDelete(ctx, s, cfg.ConversationGroups, cfg.ConversationTagFilters, id, s.archive().Has(id))
+	isGrouped, err := s.tags.GroupedForDelete(ctx, s, cfg.Groups.SavedGroups(), cfg.Groups.Filters(), id, s.archive().Has(id))
 	if err != nil {
 		return false, err
 	}
-	if key := convpins.DeleteProtectionKeyForWithGroup(cfg.Main == id || s.isBackground(ctx, id), isLead, convpins.HasPin(cfg.PinnedConversations, id), isGrouped, endDirection); key != "" {
+	if key := convpins.DeleteProtectionKeyForWithGroup(cfg.Main == id || s.isBackground(ctx, id), isLead, cfg.Lists.Has(id), isGrouped, endDirection); key != "" {
 		return false, &rpc.Error{Code: "conversation_protected", Message: i18n.T(s.lang(ctx), key)}
 	}
 	var d directionowner.Direction
@@ -468,7 +468,7 @@ func (s *Service) finishDeletedConversation(ctx context.Context, machine, id str
 	if err := s.supervisors(ctx).EndSpaceConversation(ctx, id, "deleted"); err != nil {
 		return err
 	}
-	if pins, placed := slices.Clone(s.settings(ctx).PinnedConversations), slices.Clone(s.settings(ctx).AgentConversations); convpins.DropPin(&pins, id) || convpins.DropPlacement(&placed, id) { // no pin/placement: profile and cache stay as they are
+	if lists := s.settings(ctx).Lists; lists.Drop(id) || lists.DropPlacement(id) { // no pin/placement: profile and cache stay as they are
 		if _, err := s.editPin(ctx, convpins.Cleanup(id)); errors.Is(err, settings.ErrProfileConflict) {
 			return &rpc.Error{Code: "cleanup_conflict", Message: i18n.T(s.lang(ctx), "extension-status.settings_moved")}
 		} else if err != nil {
@@ -503,11 +503,11 @@ func (s *Service) commitConversationDeletion(ctx context.Context, row deletedCon
 	machine, id := row.Machine, row.ID
 	cfg := s.settings(ctx)
 	isLead := s.isLeader(ctx, id)
-	isGrouped, err := s.tags.GroupedForDelete(ctx, s, cfg.ConversationGroups, cfg.ConversationTagFilters, id, s.archive().Has(id))
+	isGrouped, err := s.tags.GroupedForDelete(ctx, s, cfg.Groups.SavedGroups(), cfg.Groups.Filters(), id, s.archive().Has(id))
 	if err != nil {
 		return err
 	}
-	if key := convpins.DeleteProtectionKeyWithGroup(false, isLead, convpins.HasPin(cfg.PinnedConversations, id), isGrouped); key != "" {
+	if key := convpins.DeleteProtectionKeyWithGroup(false, isLead, cfg.Lists.Has(id), isGrouped); key != "" {
 		return &rpc.Error{Code: "conversation_protected", Message: i18n.T(s.lang(ctx), key)}
 	}
 	st := s.store()

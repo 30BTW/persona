@@ -160,7 +160,7 @@ func healthManager(t *testing.T, st assistant.Store, groups []w.ConversationGrou
 	n.Rows[1].Title = "1105 | 研究 | 工作的事"
 	n.Rows[2].Cwd, n.Rows[2].Space = "/home/u/.persona/health", "health"
 	n.Rows[3].Cwd = "/home/u/.persona/health"
-	g.Put(t, st, settings.ProfileKey, assistant.Settings{MachineID: "server", Main: n.Rows[0].SessionID, ConversationGroups: groups})
+	g.Put(t, st, settings.ProfileKey, assistant.Settings{MachineID: "server", Main: n.Rows[0].SessionID, Groups: g.Grouped(groups, nil)})
 	return manager(st, n, nil), n
 }
 

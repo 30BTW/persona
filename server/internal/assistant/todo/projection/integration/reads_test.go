@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/rolepipeline"
+	"github.com/nwverse/persona/server/internal/assistant/settings/featurechoice/choicetest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/modapi"
@@ -116,7 +117,7 @@ func (s *deletingStore) DeleteTodoRolePipeline(context.Context, string) error {
 func newProjectionService(t *testing.T, hub *projectionHub, store assistant.Store) *assistant.Service {
 	t.Helper()
 	enabled := true
-	if err := store.PutSetting(t.Context(), "assistant", assistant.Settings{CollaborationRoles: &enabled}); err != nil {
+	if err := store.PutSetting(t.Context(), "assistant", assistant.Settings{Features: choicetest.Trial("collaboration_roles", enabled)}); err != nil {
 		t.Fatal(err)
 	}
 	svc := assistant.New(assistant.Options{Hub: hub, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})

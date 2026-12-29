@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/nwverse/persona/server/internal/assistant/settings/toolbudget"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/toolfold"
 )
@@ -41,7 +42,7 @@ type Component struct {
 	observer  sessionObserver
 	budget    mainBudgetCache
 	// toolBudgets returns the manager's saved budget settings; nil keeps the shipped defaults.
-	toolBudgets func(context.Context) assistantwire.ToolBudgets
+	toolBudgets func(context.Context) toolbudget.Settings
 
 	mu      sync.Mutex
 	pending map[bucketKey]dailyRow
@@ -53,7 +54,7 @@ func New(managerID string, database func() Database, logf func(string, ...any)) 
 }
 
 // WithToolBudgets sets the saved budget provider read for compact discovery and pinned skills.
-func (c *Component) WithToolBudgets(fn func(context.Context) assistantwire.ToolBudgets) *Component {
+func (c *Component) WithToolBudgets(fn func(context.Context) toolbudget.Settings) *Component {
 	c.toolBudgets = fn
 	return c
 }

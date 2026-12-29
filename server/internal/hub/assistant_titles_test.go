@@ -60,7 +60,7 @@ func replies(t *testing.T, out ...string) (ai.Config, func() []capturedCall) {
 // conversation from before (not noted) is left alone; the list the apps get shows the title.
 func TestAConversationIsNamedOnceAfterItsFirstTurn(t *testing.T) {
 	h := newTestHub(t)
-	putAssistantSettings(t, h, assistant.Settings{Timezone: "Asia/Shanghai"})
+	putAssistantSettings(t, h, assistant.Settings{Zone: zoneNamed("Asia/Shanghai")})
 	n := newAssistantNode(t, h)
 	n.m.info.Home = "/home/me"
 	n.items = []proto.Item{{Role: "user", Kind: proto.KindText, Text: "帮我查一下竞品的定价"},
@@ -130,7 +130,7 @@ func TestAConversationIsNamedOnceAfterItsFirstTurn(t *testing.T) {
 // in a header or in the body, renames as the user (#3758).
 func TestAnExtensionsRenameIsOnlyAHint(t *testing.T) {
 	h := newTestHub(t)
-	putAssistantSettings(t, h, assistant.Settings{Timezone: "Asia/Shanghai"})
+	putAssistantSettings(t, h, assistant.Settings{Zone: zoneNamed("Asia/Shanghai")})
 	n := newAssistantNode(t, h)
 	n.m.info.Home = "/home/me"
 	n.items = []proto.Item{{Role: "user", Kind: proto.KindText, Text: "帮我查一下竞品的定价"},
@@ -185,7 +185,7 @@ func TestAnExtensionsRenameIsOnlyAHint(t *testing.T) {
 // A scheduled task's conversation is "MMDD | scheduled | task name" (in Chinese) from its first run, with no model call, and keeps it.
 func TestATaskConversationIsTitledAfterTheTask(t *testing.T) {
 	h := newTestHub(t)
-	putAssistantSettings(t, h, assistant.Settings{Timezone: "Asia/Shanghai"})
+	putAssistantSettings(t, h, assistant.Settings{Zone: zoneNamed("Asia/Shanghai")})
 	n := newAssistantNode(t, h)
 	n.m.mu.Lock()
 	n.m.online = true // runTask's execution guard sees this in-process peer as an online machine.

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook/cardbooktest"
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -463,7 +464,7 @@ func TestTodosListLineageAsEachHasIt(t *testing.T) {
 // bubble: there its accept loop does not hold the bubble's clock; its calls close their connections, whose reads would.
 func taskStepHub(tb testing.TB) *fakeHub {
 	f := newFakeHub()
-	f.sessions["box"], f.settings = nil, &Settings{Timezone: "Asia/Shanghai"}
+	f.sessions["box"], f.settings = nil, &Settings{Zone: timezone.Named("Asia/Shanghai")}
 	f.fakeModel(tb)
 	f.hello.Models.AI.Headers = map[string]string{"Connection": "close"}
 	return f

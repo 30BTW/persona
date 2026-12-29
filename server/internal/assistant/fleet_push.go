@@ -305,8 +305,8 @@ func (s *Service) quietBackgroundReply(machine string, sess proto.Session) bool 
 	defer cancel()
 	cfg := s.settings(ctx)
 	isMain := sess.SessionID != "" && sess.SessionID == cfg.Main
-	strictMain := isMain && cfg.mainBackgroundToNotifications()
-	foldRelay := isMain && (settings.RoutineRelayPushQuietEffective(cfg.RoutineRelayPushQuiet, cfg.FoldRoutineRelayReplies, cfg.MainBackgroundFolded) || strictMain)
+	strictMain := isMain && cfg.MainBackground.ToNotifications()
+	foldRelay := isMain && (settings.RoutineRelayPushQuietEffective(cfg.RoutineRelayPushQuiet, cfg.FoldRoutineRelayReplies, cfg.MainBackground.SavedFold()) || strictMain)
 	// Only the native agents reliably distinguish an empty turn from a service failure. A different runtime
 	// can skip an alert only for an opted-in relay with an actual successful answer in its transcript.
 	knownFinish := assistantwire.SupervisedFinish(sess, true)

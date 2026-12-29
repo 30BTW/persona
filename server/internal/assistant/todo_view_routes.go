@@ -292,7 +292,7 @@ func (s *Service) readTodoList(ctx context.Context, briefs bool) (todoListSnapsh
 	cfg := s.todoListSettings(sctx)
 	read(-1)
 	cctx, collected := telemetry.ListPhase(ctx, telemetry.ListTodos, telemetry.PhaseCollect)
-	list, err := s.collectTodoRows(cctx, briefs, nil, zoneOf(cfg.Timezone))
+	list, err := s.collectTodoRows(cctx, briefs, nil, cfg.Zone.Location())
 	collected(len(list))
 	if err != nil {
 		return todoListSnapshot{}, err
@@ -343,7 +343,7 @@ func (s *Service) viewedTodoRuns(ctx context.Context, id string, extension, lega
 	if ids == nil {
 		return listedTodo{}, nil, false, nil
 	}
-	list, err := s.collectTodoRows(ctx, false, ids, zoneOf(cfg.Timezone))
+	list, err := s.collectTodoRows(ctx, false, ids, cfg.Zone.Location())
 	if err != nil {
 		return listedTodo{}, nil, false, err
 	}

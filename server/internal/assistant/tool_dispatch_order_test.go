@@ -54,7 +54,7 @@ func dispatchOrderHarness(t *testing.T, state string) (*dispatchPolicyHarness, *
 			d.s.meetingHooks().TurnStarted("server", self, true)
 		case "policy":
 			self = d.patrolID
-			d.putPolicy(t, &DispatchPolicy{Rules: []DispatchRule{{ConversationClass: dispatchClassScheduled, Deny: []string{dispatchActionTaskPlan}, Message: "Write the finding into the matching leader's requirement-pool file instead."}}})
+			d.putPolicy(t, `{"rules":[{"conversation_class":"scheduled","deny":["task_plan"],"message":"Write the finding into the matching leader's requirement-pool file instead."}]}`)
 		case "compact": // the main conversation's
 			self = d.mainID
 			setSettings(t, d.s, func(v *Settings) {

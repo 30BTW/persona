@@ -605,8 +605,7 @@ func TestOrchestrationPolicyClassAHardGuardrailsMatrix(t *testing.T) {
 		s, _, todo := newSupervisedService(t)
 		setSettings(t, s, func(v *Settings) {
 			v.OrchestrationPolicy = orchestrationAutonomous
-			gate := deliveryGateMerged
-			v.DeliveryGate = &gate
+			v.Delivery.SetGate(deliveryGateMerged)
 		})
 		s.deploy.forge = &fakeForge{merged: false}
 		s.deploy.listPaths = []string{}

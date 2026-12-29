@@ -72,7 +72,7 @@ func (s *Service) compactRecoverySource(ctx context.Context, p ContextParams) co
 			slugs = append(slugs, d.Project)
 		}
 	}
-	if (main || leader) && cfg.workGuideOn() {
+	if (main || leader) && cfg.Prompt.WorkGuide() {
 		out.Rules = append(out.Rules, prompts.RecoveryEntry{
 			Source: "protocol/persona-work",
 			Text:   segmentrotate.DefaultWorkGuideProtocolSummary(answerLanguage(s.hello(ctx).Locale)),
@@ -239,7 +239,8 @@ func (s *Service) compactRecoveryContext(ctx context.Context, p ContextParams) C
 		data.Promises = promisecheck.Recovery(ctx, s.store(), p.MachineID, p.SessionID, string(s.lang(ctx)))
 	}
 	data.Evidence = compaction.Restore(p.Checkpoint, s.compactionProfile(ctx, p))
-	return ContextResult{RecoveryID: p.RecoveryID, Recovery: truth.Assemble(answerLanguage(s.hello(ctx).Locale), p.RecoveryID, data, budget, s.promptContextDedupOn(ctx))}
+	cfg := s.settings(ctx)
+	return ContextResult{RecoveryID: p.RecoveryID, Recovery: truth.Assemble(answerLanguage(s.hello(ctx).Locale), p.RecoveryID, data, budget, cfg.Prompt.ContextDedup(cfg.promptAutonomous()))}
 }
 
 type waitHost struct {

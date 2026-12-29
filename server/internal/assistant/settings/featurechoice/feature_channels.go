@@ -1,9 +1,8 @@
-package settings
+package featurechoice
 
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"maps"
 	"net/http"
 	"slices"
@@ -11,15 +10,16 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/featurechannel"
 	"github.com/nwverse/persona/server/internal/assistant/featurechannel/featurechanneladapt"
+	"github.com/nwverse/persona/server/internal/assistant/settings/modulevalues"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
-// AcceptFeatureEdit checks a profile patch's feature channel and per-feature choices before anything is written, health
+// AcceptEdit checks a profile patch's feature channel and per-feature choices before anything is written, health
 // saying whether the manager runs the Health module (featurechanneladapt.Check), and refuses a choice the same patch
 // also sets through its own setting (feature_set_twice). It writes the refusal, 409 for a removed feature and 400
 // otherwise, and says false.
-func AcceptFeatureEdit(w http.ResponseWriter, fields ProfileFields, e assistantwire.FeatureEdit, health bool) bool {
+func AcceptEdit(w http.ResponseWriter, sent func(name string) bool, e assistantwire.FeatureEdit, health bool) bool {
 	rejection, refused := assistantwire.FeatureEditRejection{}, false
 	var modules []featurechannel.Module
 	if health {
@@ -27,7 +27,7 @@ func AcceptFeatureEdit(w http.ResponseWriter, fields ProfileFields, e assistantw
 	}
 	featurechanneladapt.Check(e, modules...).Match(func(r assistantwire.FeatureEditRejection) { rejection, refused = r, true }, func() {})
 	for _, id := range slices.Sorted(maps.Keys(e.FeatureOverrides)) {
-		if !refused && fields.Has(id) {
+		if !refused && sent(id) {
 			rejection, refused = assistantwire.FeatureEditRejection{Code: "feature_set_twice", Feature: id}, true
 		}
 	}
@@ -51,7 +51,7 @@ func AcceptFeatureEdit(w http.ResponseWriter, fields ProfileFields, e assistantw
 	case "feature_set_twice":
 		err = i18n.Err("assistant-profile.feature_set_twice", args)
 	case "feature_module_off":
-		err = UnavailableModuleSetting(rejection.Feature)
+		err = modulevalues.Unavailable(rejection.Feature)
 	default:
 		err = i18n.Err("assistant-profile.feature_not_per_manager", args)
 	}
@@ -59,26 +59,16 @@ func AcceptFeatureEdit(w http.ResponseWriter, fields ProfileFields, e assistantw
 	return false
 }
 
-// PatchLabs is PatchUILabs on labs, then the edit's feature channel and per-feature choices on labs and r
-// (featurechanneladapt.Edit). A stale expected value in the edit is ErrLabsConflict, and nothing changes.
-func PatchLabs(labs *assistantwire.UILabs, r *featurechanneladapt.Record, patch assistantwire.UILabs,
-	expected map[string]*bool, resets map[string]bool, e assistantwire.FeatureEdit) error {
-	if err := PatchUILabs(labs, patch, expected, resets); err != nil {
-		return err
-	}
-	edited, record, err := featurechanneladapt.Edit(*labs, *r, e)
-	if err != nil {
-		return fmt.Errorf("%w: %v", ErrLabsConflict, err)
-	}
-	*labs, *r = edited, record
-	return nil
+type profileStore interface {
+	Setting(ctx context.Context, key string, out any) (bool, error)
+	PutSetting(ctx context.Context, key string, v any) error
 }
 
-// SeeFeatureStages records, once on start, the stage this manager sees for each feature and the previous behaviors it
+// SeeStages records, once on start, the stage this manager sees for each feature and the previous behaviors it
 // keeps (featurechanneladapt.SeeStages), in the assistant settings stored under key. Only feature_seen_stage and
 // feature_kept_previous change, and only when they differ; a store without settings is left alone. changed runs after
 // a write, and a failure is logged and leaves the settings as they were.
-func SeeFeatureStages(ctx context.Context, st SettingsStore, key string, changed func(), logf func(string, ...any)) {
+func SeeStages(ctx context.Context, st profileStore, key string, changed func(), logf func(string, ...any)) {
 	var stored map[string]json.RawMessage
 	found, err := st.Setting(ctx, key, &stored)
 	if err != nil || !found {
@@ -87,10 +77,7 @@ func SeeFeatureStages(ctx context.Context, st SettingsStore, key string, changed
 		}
 		return
 	}
-	var typed struct {
-		assistantwire.UILabs
-		featurechanneladapt.Record
-	}
+	var typed Settings
 	raw, err := json.Marshal(stored)
 	if err == nil {
 		err = json.Unmarshal(raw, &typed)
@@ -99,11 +86,11 @@ func SeeFeatureStages(ctx context.Context, st SettingsStore, key string, changed
 		logf("assistant: settings: recording feature stages: %v", err)
 		return
 	}
-	next := featurechanneladapt.SeeStages(typed.UILabs, typed.Record)
-	if maps.Equal(next.FeatureSeenStage, typed.FeatureSeenStage) && slices.Equal(next.FeatureKeptPrevious, typed.FeatureKeptPrevious) {
+	stages := typed.stages()
+	if stages == nil {
 		return
 	}
-	for name, value := range map[string]any{"feature_seen_stage": next.FeatureSeenStage, "feature_kept_previous": next.FeatureKeptPrevious} {
+	for name, value := range stages {
 		if stored[name], err = json.Marshal(value); err != nil {
 			logf("assistant: settings: recording feature stages: %v", err)
 			return

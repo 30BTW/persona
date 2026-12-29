@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/nwverse/persona/server/internal/assistant/checkpointfork"
+	"github.com/nwverse/persona/server/internal/assistant/featurechannel"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
@@ -21,7 +22,7 @@ func (s *Service) sessionCheckpointRoutes() {
 }
 func (s *Service) LabsOn(ctx context.Context) (rewind, roles bool) {
 	v, _ := s.settingsLastGood(ctx)
-	return v.workspaceCheckpointRewindOn(), v.collaborationRolesOn()
+	return v.Features.On(featurechannel.FeatureWorkspaceCheckpointRewind()), v.Features.On(featurechannel.FeatureCollaborationRoles())
 }
 func (s *Service) ResolveRoleLaunch(ctx context.Context, machine, role string) (checkpointfork.RoleLaunch, error) {
 	pick, err := s.models().PickTierCandidate(ctx, role, models.TierFacts{Machine: machine, TaskDispatch: true})

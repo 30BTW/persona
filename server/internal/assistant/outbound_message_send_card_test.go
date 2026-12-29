@@ -136,7 +136,8 @@ func TestMessageSendCardSetsEditableTextAndSendsEditedBodyWithAudit(t *testing.T
 		h, st, _, _ := outboundTestHub(t)
 		setSettings(t, h.Service, func(v *Settings) {
 			m := proto.OutboundVoiceGateModeStrict
-			v.Main, v.MainMachineID, v.MachineID, v.OutboundVoiceGate = "s_main", "server", "server", &m
+			v.Main, v.MainMachineID, v.MachineID = "s_main", "server", "server"
+			v.OutboundVoice.SetMode(m)
 		})
 		if err := st.PutSetting(context.Background(), outboundIdentityKey, "user"); err != nil {
 			t.Fatal(err)
@@ -1112,7 +1113,7 @@ func TestMessageSendStructuredBriefVoiceGate(t *testing.T) {
 		no, yes := false, true
 		_, _ = h.Service.Action(context.Background(), Action{Op: "answer", InteractionID: cardOff.ID, Answer: standingJSON(t, proto.Resolution{Allow: &no})})
 		<-doneOff
-		setSettings(t, h.Service, func(v *Settings) { m := proto.OutboundVoiceGateModeAdvisory; v.OutboundVoiceGate = &m })
+		setSettings(t, h.Service, func(v *Settings) { v.OutboundVoice.SetMode(proto.OutboundVoiceGateModeAdvisory) })
 		cardAdv, doneAdv := startMessageSendCard(t, h.Service, "server", "s1", `{"channel":"larkcli","target":"oc_example_group","text":"要不我先帮你改一下文档。","idempotency_key":"brief-adv-card"}`) // i18n-ignore: test fixture
 		if cardAdv.LintReport == nil || len(cardAdv.LintReport.HardBlocks) != 0 || len(cardAdv.LintReport.SoftHints) == 0 {
 			t.Fatalf("advisory card must downgrade hard blocks to soft hints: %+v", cardAdv.LintReport)
@@ -1130,7 +1131,7 @@ func TestMessageSendStructuredBriefVoiceGate(t *testing.T) {
 
 	t.Run("source_facts polarity flip blocks standing grant and re-lints edits", func(t *testing.T) {
 		h, st, c, _ := outboundTestHub(t)
-		setSettings(t, h.Service, func(v *Settings) { m := proto.OutboundVoiceGateModeStrict; v.OutboundVoiceGate = &m })
+		setSettings(t, h.Service, func(v *Settings) { v.OutboundVoice.SetMode(proto.OutboundVoiceGateModeStrict) })
 		putMessageGrant(t, st, "assistant_message")
 		raw := `{"channel":"larkcli","target":"oc_example_group","text":"deviceModel 存的是设备型号和电话号码","idempotency_key":"brief-pol-1","msg_type":"reply","source_facts":["deviceModel 存的是设备型号，不是电话号码"]}` // i18n-ignore: test fixture
 		card, done := startMessageSendCard(t, h.Service, "server", "s1", raw)
@@ -1158,7 +1159,7 @@ func TestMessageSendStructuredBriefVoiceGate(t *testing.T) {
 
 	t.Run("notify ask-tail and allow_long wired on user card", func(t *testing.T) {
 		h, st, _, _ := outboundTestHub(t)
-		setSettings(t, h.Service, func(v *Settings) { m := proto.OutboundVoiceGateModeStrict; v.OutboundVoiceGate = &m })
+		setSettings(t, h.Service, func(v *Settings) { v.OutboundVoice.SetMode(proto.OutboundVoiceGateModeStrict) })
 		_ = st.PutSetting(context.Background(), outboundIdentityKey, "user")
 		card, done := startMessageSendCard(t, h.Service, "server", "s1",
 			`{"channel":"larkcli","target":"oc_example_group","text":"发布完成了，你看下行吗？","idempotency_key":"brief-notify","msg_type":"notify"}`) // i18n-ignore: test fixture

@@ -269,7 +269,7 @@ func TestWorkerLookupPublishedNotesAndSearchModes(t *testing.T) {
 	for _, project := range []string{"example", "other", "broken", ""} {
 		for _, memory := range []bool{false, true} {
 			for _, background := range []bool{false, true} {
-				lookup := c.WorkerLookup(project, memory, &background)
+				lookup := c.WorkerLookup(project, memory, background)
 				for _, got := range []string{
 					prompts.RenderTodoDirection(prompts.DirectionNotes{Notes: "Original", Lookup: lookup}),
 					prompts.RenderTodoProject(prompts.TodoProject{OneLine: "Original", Lookup: lookup}),

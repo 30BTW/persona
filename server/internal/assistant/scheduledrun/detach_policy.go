@@ -12,26 +12,6 @@ import (
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
-// MainBackgroundToNotificationsKey is the opt-in manager setting key (default false) that routes eligible routine
-// background rounds and verified routine scheduled-task conclusions out of Main Chat.
-const MainBackgroundToNotificationsKey = "assistant.main_background_to_notifications"
-
-// SettingCatalogEntry returns the manager settings catalog entry for MainBackgroundToNotificationsKey.
-func SettingCatalogEntry() assistantwire.Setting {
-	return assistantwire.Setting{
-		Title: "Keep routine updates in Scheduled tasks",
-		About: "off (the default): routine background rounds stay on the main chat timeline (folded when enabled) and " +
-			"scheduled-task conclusions follow the existing relay setting. on: eligible non-owner background rounds " +
-			"(patrols, scheduled tasks, titled scheduled follow-ups, routine conversation relays, quiet supervision, " +
-			"informational extension events, and completed task notices) move out of the main chat timeline into " +
-			"Background activity and Scheduled tasks with a cross-device seen watermark, and verified routine " +
-			"asked-only scheduled conclusions stay in Scheduled tasks instead of being copied into the main chat. " +
-			"Questions, approvals, explicit owner notifications, failures, errors, and owner continuations always " +
-			"stay in the main chat. Turning it off restores every round to the timeline without data loss",
-		Value: "true or false",
-	}
-}
-
 var (
 	errInvalidSurface    = errors.New("surface must be main or routines")
 	errMissingObservedAt = errors.New("observed_at is required")

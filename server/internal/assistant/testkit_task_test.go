@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	dc "github.com/nwverse/persona/server/internal/assistant/dispatch/dispatchcontrol"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -25,6 +26,8 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
@@ -258,9 +261,9 @@ func newDispatchPolicyHarnessOn(t *testing.T, st Store) *dispatchPolicyHarness {
 	return d
 }
 
-func (d *dispatchPolicyHarness) putPolicy(t *testing.T, p *DispatchPolicy) {
+func (d *dispatchPolicyHarness) putPolicy(t *testing.T, policy string) {
 	t.Helper()
-	setSettings(t, d.s, func(v *Settings) { v.DispatchPolicy = p })
+	setSettings(t, d.s, func(v *Settings) { v.DispatchPolicy.Save(savedtest.From[dc.Policy](policy)) })
 }
 
 func (d *dispatchPolicyHarness) tool(t *testing.T, session, name string, args string) proto.ToolResult {
@@ -279,7 +282,7 @@ func newDispatchService(t *testing.T, on bool) (*Service, *fakeHub, *memStore) {
 	f := newFakeHub()
 	f.sessions["mac"] = []proto.Session{{SessionID: "caller-0001", Title: "fix the build", Status: proto.StatusWorking, Cwd: "/code/app"}}
 	f.sessions["box"] = nil
-	f.settings = &Settings{Timezone: "UTC"}
+	f.settings = &Settings{Zone: timezone.Named("UTC")}
 	if on {
 		f.hello.Agents.Dispatch.Enabled = &on
 	}
@@ -469,7 +472,7 @@ func newSpawnHarness(t *testing.T) *spawnHarness {
 func newSpawnHarnessOn(t *testing.T, st Store) *spawnHarness {
 	t.Helper()
 	h := &spawnHarness{f: newFakeHub().withMachine()}
-	h.f.settings = &Settings{MachineID: "server", Timezone: "Asia/Shanghai"}
+	h.f.settings = &Settings{MachineID: "server", Zone: timezone.Named("Asia/Shanghai")}
 	h.s = withSettings(t, h.f, New(Options{Hub: h.f, Store: func() Store { return st }, Logf: func(format string, args ...any) {
 		h.mu.Lock()
 		h.logs = append(h.logs, fmt.Sprintf(format, args...))
@@ -1458,7 +1461,7 @@ func stillTurns(t *testing.T, what string, want turnCounts, s *Service, todo str
 // in it. The fake model's server starts outside (its accept loop would hold the clock); each call closes its connection.
 func turnBubble(t *testing.T, fn func(t *testing.T, s *Service, f *fakeHub, todo Todo)) {
 	f := newFakeHub()
-	f.sessions["box"], f.settings = nil, &Settings{Timezone: "Asia/Shanghai"}
+	f.sessions["box"], f.settings = nil, &Settings{Zone: timezone.Named("Asia/Shanghai")}
 	f.fakeModel(t)
 	f.hello.Models.AI.Headers = map[string]string{"Connection": "close"} // a custom header: model errors here read "close" as "***"
 	synctest.Test(t, func(t *testing.T) {
@@ -2589,7 +2592,7 @@ func fleetTaskTest(t *testing.T, ft *fleetTest) *fleetTest {
 	ft.d.add("box", "box")
 	ft.d.add("server", "server")
 	ft.f.sessions["box"], ft.f.sessions["server"] = nil, nil
-	ft.f.settings = &Settings{Timezone: "Asia/Shanghai"}
+	ft.f.settings = &Settings{Zone: timezone.Named("Asia/Shanghai")}
 	withSettings(t, ft.f, ft.s)
 	shortSupervise(t, ft.s)
 	ft.f.hello.Assistant.MachineID = "server"
@@ -2737,7 +2740,7 @@ func stoppedTaskOnGate(t *testing.T) (*Service, *successorGateHub, Todo) {
 	t.Cleanup(func() { quietNoticeDelay = old })
 	f := newFakeHub()
 	f.sessions["box"] = nil
-	f.settings = &Settings{Timezone: "Asia/Shanghai"}
+	f.settings = &Settings{Zone: timezone.Named("Asia/Shanghai")}
 	// No fake model server: its listener would never count as durably blocked in the test's bubble, and nothing here
 	// asks a model.
 	f.ownModels = true
@@ -2865,7 +2868,7 @@ func newTaskServiceWithOpts(t testing.TB, st Store, opts Options) (*Service, *fa
 	t.Helper()
 	f := newFakeHub()
 	f.sessions["box"] = nil
-	f.settings = &Settings{Timezone: "Asia/Shanghai"}
+	f.settings = &Settings{Zone: timezone.Named("Asia/Shanghai")}
 	return newServiceOnOpts(t, f, st, opts), f
 }
 

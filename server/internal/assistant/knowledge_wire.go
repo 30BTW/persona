@@ -65,7 +65,7 @@ func (h knowledgeHost) SavedZone(ctx context.Context) (*time.Location, bool) {
 	if !ok {
 		return nil, false
 	}
-	return zoneOf(v.Timezone), true
+	return v.Zone.Location(), true
 }
 func (h knowledgeHost) SavedOwnerAliases(ctx context.Context) ([]string, bool) {
 	v, ok := h.s.savedSettings(ctx)

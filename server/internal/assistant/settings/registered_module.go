@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/kernel"
 	"github.com/nwverse/persona/server/internal/assistant/settings/describe"
+	"github.com/nwverse/persona/server/internal/assistant/settings/modulevalues"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modapi"
@@ -87,7 +88,7 @@ func RegisteredSettingUnavailable(k *kernel.Kernel, key string) error {
 	}
 	for _, info := range k.Manifests() {
 		if slices.Contains(info.Settings, key) {
-			return UnavailableModuleSetting(key)
+			return modulevalues.Unavailable(key)
 		}
 	}
 	return nil

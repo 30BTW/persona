@@ -442,7 +442,7 @@ func TestInboxSuggestionSelectedSenderDispatchRetryAndGuards(t *testing.T) {
 	})
 
 	t.Run("advisory suggestion strips telemetry_lint_report on wire and persists raw hard_blocks in sent_as_user", func(t *testing.T) {
-		setSettings(t, h.Service, func(v *Settings) { m := proto.OutboundVoiceGateModeAdvisory; v.OutboundVoiceGate = &m })
+		setSettings(t, h.Service, func(v *Settings) { v.OutboundVoice.SetMode(proto.OutboundVoiceGateModeAdvisory) })
 		const draft = "要不我直接帮你把配置改掉" // i18n-ignore: Chinese unprompted-commitment fixture
 		h.Service.inbox.Hold()
 		it := &record.InboxItem{ID: "lark:adv", Source: "lark", Kind: KindGroup, Last: "700999", UpdatedAt: now, Lark: &InboxLark{AccountID: 2, FeedID: "700123456", ReplyTo: "700999"}, Agent: &record.InboxAgent{MachineID: "server", SessionID: "s_adv"}}

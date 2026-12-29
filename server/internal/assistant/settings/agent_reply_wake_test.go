@@ -79,13 +79,3 @@ func TestSetAgentReplyWakeDefault(t *testing.T) {
 		}
 	})
 }
-
-func TestFormatAgentReplyWakeDefault(t *testing.T) {
-	for raw, want := range map[string]string{
-		"": "immediate", "immediate": "immediate", "deferred": "deferred", "none": "none", "junk": "immediate",
-	} {
-		if got := FormatAgentReplyWakeDefault(raw); got != want {
-			t.Fatalf("Format(%q) = %q, want %q", raw, got, want)
-		}
-	}
-}

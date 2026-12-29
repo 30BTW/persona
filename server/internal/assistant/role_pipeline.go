@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/agentnaming"
 	"github.com/nwverse/persona/server/internal/assistant/dispatchcap"
+	"github.com/nwverse/persona/server/internal/assistant/featurechannel"
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/rolepipeline"
@@ -37,7 +38,7 @@ func (s *Service) collaborationRoles(ctx context.Context) []assistantwire.Collab
 	return rolepipeline.Catalog(profile.Tiers, models.SuperviseRole)
 }
 func (s *Service) rolePipelineOn(ctx context.Context) bool {
-	return s.settings(ctx).collaborationRolesOn()
+	return s.settings(ctx).Features.On(featurechannel.FeatureCollaborationRoles())
 }
 func (s *Service) checkRolePipelineMachine(ctx context.Context, t PlanTask, machine string, checkPresence, allowOffline bool) error {
 	if !s.rolePipelineOn(ctx) || t.RolePipeline == nil || !t.RolePipeline.Enabled || machine == "" {
@@ -540,7 +541,7 @@ func (s *Service) readRolePipelineTask(ctx context.Context, id string, doc *assi
 		return unavailable, nil
 	}
 	legacy := !rolepipeline.TaskRoute(ctx)
-	list, err := s.collectTodoReadRows(ctx, false, false, ids, zoneOf(cfg.Timezone))
+	list, err := s.collectTodoReadRows(ctx, false, false, ids, cfg.Zone.Location())
 	if err != nil {
 		return unavailable, nil
 	}

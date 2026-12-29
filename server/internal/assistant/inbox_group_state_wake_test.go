@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -26,7 +27,7 @@ const (
 // supersedes. It checks the common B-13 record, follow-up reset, suggestion cleanup and same-position idempotence.
 func inboxGroupStateWakeApplyReplied(t *testing.T, h *inboxHub, it *record.InboxItem, initialState string) {
 	t.Helper()
-	setSettings(t, h.Service, func(v *Settings) { v.Timezone = "UTC" })
+	setSettings(t, h.Service, func(v *Settings) { v.Zone = timezone.Named("UTC") })
 	h.Service.inbox.Hold()
 	oldCheck := time.Now().UTC().Add(time.Hour)
 	it.Follow = &InboxFollow{Who: inboxGroupStateWakeWho, Next: inboxGroupStateWakeNext, CheckAt: &oldCheck, Checks: 2, Due: true}

@@ -427,7 +427,7 @@ func TestMachineFallbackLauncherOrder(t *testing.T) {
 	s.models().RecordHealth(ctx, "backup", "agy", models.HealthResult{Agent: "agy", Model: "agy-default", Err: "API Error: Individual quota reached. Resets in 12h.", Source: models.HealthSourceCheck})
 	check("agy-default-quota", "claude", Settings{})
 	// Explicit user limit_fallbacks remain respected ahead of auto-discovered launchers.
-	check("explicit limit_fallbacks", "codex", Settings{LimitFallbacks: []string{"codex"}})
+	check("explicit limit_fallbacks", "codex", fallbackTo("codex"))
 }
 
 func TestReadonlyLaunchersOnIncludesAgyCompanionAndOrdersPriority(t *testing.T) {
@@ -450,4 +450,9 @@ func TestReadonlyLaunchersOnIncludesAgyCompanionAndOrdersPriority(t *testing.T) 
 	if !slices.Equal(got, want) {
 		t.Fatalf("readonlyLaunchersOn = %v, want %v", got, want)
 	}
+}
+
+func fallbackTo(launchers ...string) (v Settings) {
+	v.Fallbacks.SetLaunchers(launchers)
+	return v
 }

@@ -643,7 +643,7 @@ func TestAskTickEmptyLadderAndQuietNoticeRefusedDoNotPushInternalPermission(t *t
 	t.Run("quietNoticeRefused_skips_routed_and_reroutes_internal_permissions", func(t *testing.T) {
 		e := newRouteEnv(t, nil, false)
 		on := true
-		setSettings(t, e.s, func(v *Settings) { v.MainTasksQuiet = &on })
+		setSettings(t, e.s, func(v *Settings) { v.TaskQuiet.Turn(on) })
 		now := time.Now().UTC()
 
 		// 1. Already supervisor-routed card referenced by msg.Card: must not push.

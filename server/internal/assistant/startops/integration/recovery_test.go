@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/convpins/pintest"
 	"github.com/nwverse/persona/server/internal/assistant/convtags/grouptest"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/startops"
@@ -57,7 +58,7 @@ func TestMainStartSelectionPostgres(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, d := t.Context(), database(t)
-			grouptest.Put(t, d, settings.ProfileKey, assistant.Settings{MachineID: "first", Main: "original", MainMachineID: "first", PinnedDirectionsMigrated: true})
+			grouptest.Put(t, d, settings.ProfileKey, assistant.Settings{MachineID: "first", Main: "original", MainMachineID: "first", Lists: pintest.Migrated()})
 			var sends, probes atomic.Int32
 			h := peer{Node: grouptest.Inventory("first", "original", "chosen")}
 			choose := func() {

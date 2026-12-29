@@ -74,7 +74,7 @@ func (s *Service) workouts() *workouts.Component {
 func (s *Service) healthBridge() *healthtell.Bridge {
 	return healthtell.NewBridge(s.healthTell(), s.workouts(), func(ctx context.Context) assistantwire.HealthStateResult {
 		hello := s.hello(ctx)
-		return assistantwire.HealthStateResult{Enabled: s.healthOn(), Claimed: s.healthClaimed(ctx), Standby: hello.Assistant.Standby, Quiet: hello.QuietPush, Timezone: s.settings(ctx).Timezone}
+		return assistantwire.HealthStateResult{Enabled: s.healthOn(), Claimed: s.healthClaimed(ctx), Standby: hello.Assistant.Standby, Quiet: hello.QuietPush, Timezone: s.settings(ctx).Zone.Name()}
 	})
 }
 

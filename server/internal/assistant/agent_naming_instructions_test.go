@@ -18,7 +18,7 @@ func TestAgentNameTextEvidenceAndProvenance(t *testing.T) {
 	for _, source := range []proto.TitleSource{proto.TitleSourceAuto, proto.TitleSourceRuntime, proto.TitleSourcePrompt} {
 		c := proto.Session{SessionID: "s1", Title: "增加每周备份", TitleSource: source}
 		want := source == proto.TitleSourcePrompt
-		if got := agentnaming.Due(namingPrefs(Settings{}), agentnaming.Record{}, c, time.Now()); got != want {
+		if got := agentnaming.Due(Settings{}.Naming.Prefs(), agentnaming.Record{}, c, time.Now()); got != want {
 			t.Errorf("copied first-message provenance %s: due=%v want=%v", source, got, want)
 		}
 	}

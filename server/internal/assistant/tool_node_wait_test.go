@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistant/toolnodewait"
 	"io"
 	"net"
@@ -34,7 +35,7 @@ func connectedSilentNode(t *testing.T) *rpc.Peer {
 func TestToolNodeCallsToASilentNodeEnd(t *testing.T) {
 	f := newFakeHub()
 	f.sessions["box"] = nil
-	f.settings = &Settings{Timezone: "Asia/Shanghai"}
+	f.settings = &Settings{Zone: timezone.Named("Asia/Shanghai")}
 	// The hub passes the methods in silent to a real RPC connection whose other end reads every request and never
 	// answers: a computer that still reads as connected while its node no longer responds (#13196).
 	peer, silent := connectedSilentNode(t), map[string]bool{DeviceSessionItems: true, DeviceSessionSend: true, "session.interrupt": true}

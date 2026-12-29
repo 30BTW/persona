@@ -32,12 +32,12 @@ func TestReviewLeftWaitingByASideConversationGoesToTheMainConversation(t *testin
 	s.superviseWatch(ctx, time.Now().Add(10*time.Minute))
 	requireSupervisionEqual(t, supervisor(), "side1", "handed to %q after 10 minutes: the side conversation still has time to review")
 	setSettings(t, s, func(v *Settings) {
-		v.PinnedConversations = []assistantwire.ConversationPin{{ConversationID: "side1", MachineID: "server"}}
+		v.Lists.SetPins([]assistantwire.ConversationPin{{ConversationID: "side1", MachineID: "server"}})
 	})
 	listSide(f, proto.StatusIdle)
 	s.superviseWatch(ctx, time.Now().Add(time.Hour))
 	requireSupervisionEqual(t, supervisor(), "side1", "handed pinned side conversation to %q")
-	setSettings(t, s, func(v *Settings) { v.PinnedConversations = nil })
+	setSettings(t, s, func(v *Settings) { v.Lists.SetPins(nil) })
 	listSide(f, proto.StatusWorking)
 	s.superviseWatch(ctx, time.Now().Add(time.Hour))
 	requireSupervisionEqual(t, supervisor(), "side1", "handed to %q while the side conversation is in a turn")

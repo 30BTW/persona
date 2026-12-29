@@ -12,6 +12,7 @@ import (
 
 	titlebook "github.com/nwverse/persona/server/internal/assistant/conversation/titles"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -93,7 +94,7 @@ func shortTitleCalls(t *testing.T, d time.Duration) {
 func titleService(t *testing.T, replies []string, answers ...fakeAnswer) (*Service, *fakeHub) {
 	t.Helper()
 	f := newFakeHub().withMachine()
-	f.settings = &Settings{Timezone: "Asia/Shanghai"}
+	f.settings = &Settings{Zone: timezone.Named("Asia/Shanghai")}
 	f.replies, f.answers = replies, answers
 	return newTestService(t, f), f
 }

@@ -637,7 +637,7 @@ func (s *Service) selfCheckRoutes() {
 		if lang == "" && s.hub != nil {
 			lang = s.models().RequestCtxLang(r.Context())
 		}
-		rep := s.selfCheckAt(r.Context(), time.Now(), zoneOf(selfCheckSettings(r.Context(), s).Timezone), lang, hours)
+		rep := s.selfCheckAt(r.Context(), time.Now(), selfCheckSettings(r.Context(), s).Zone.Location(), lang, hours)
 		apierr.WriteJSON(w, rep)
 	})
 }

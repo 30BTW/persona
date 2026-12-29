@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/livesnapshot/snapshottest"
+	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistant/views"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -26,7 +28,7 @@ func TestSnapshotIsNowAndDoesNotWait(t *testing.T) {
 			t.Fatalf("snapshotWait %s, snapshotSlowest %s, want 1.5s and 5s", snapshotWait, snapshotSlowest)
 		}
 		f := newFakeHub()
-		f.settings, f.ownModels = &Settings{Timezone: "Asia/Shanghai"}, true // no model server: its accept loop would hold a bubble's clock
+		f.settings, f.ownModels = &Settings{Zone: timezone.Named("Asia/Shanghai")}, true // no model server: its accept loop would hold a bubble's clock
 		f.slowSnapshots = 4 * time.Second
 		s := newStorelessService(t, f)
 		s.live.wait = testSnapshotWait // the slow source still comes far later than the bound below
@@ -55,7 +57,7 @@ func TestSnapshotTaskListHintUsesGraduatedKernel(t *testing.T) {
 	e := newTodoEnv(t, nil)
 	e.create("Review the plan")
 	s := e.s
-	setSettings(t, s, func(cfg *Settings) { cfg.TasksKernel.state = labsOff })
+	setSettings(t, s, func(cfg *Settings) { cfg.Retired = savedtest.Retired("tasks_kernel", false) })
 	cached := &prompts.Snapshot{OpenTodosLoaded: true, OpenTodosTotal: 2,
 		OpenTodos: []prompts.SnapshotOpenTodo{{ID: "todo_first", Title: "Review the plan"}}}
 	s.live.cache.Publish(cached, nil, false, 0, time.Now())
@@ -74,7 +76,7 @@ func TestSnapshotTaskListHintUsesGraduatedKernel(t *testing.T) {
 // meetings from that answer: each ask has every connector program build its whole state (#2885).
 func TestSnapshotAsksTheConnectorsOnce(t *testing.T) {
 	f := newFakeHub()
-	f.settings = &Settings{Timezone: "Asia/Shanghai"}
+	f.settings = &Settings{Zone: timezone.Named("Asia/Shanghai")}
 	now := time.Now()
 	f.liveStates = []any{connector.SnapshotData{
 		Chats:    &connector.SnapshotChats{AtMe: []connector.SnapshotChat{{Name: "发布群", Unread: 2, Preview: "明天上线"}}},
@@ -173,7 +175,7 @@ func TestGoldenSnapshotAndAgentsListUltracode(t *testing.T) {
 
 func TestContextSnapshotIncludesDefaultCodingAgent(t *testing.T) {
 	f := newFakeHub()
-	f.settings = &Settings{Timezone: "Asia/Shanghai"}
+	f.settings = &Settings{Zone: timezone.Named("Asia/Shanghai")}
 	s := newServiceOn(t, f, &memStore{})
 	ctx := context.Background()
 	loc := s.location(ctx)
@@ -449,7 +451,7 @@ const testSnapshotWait, testSnapshotSlowest = 500 * time.Millisecond, 2 * time.S
 func snapshotWaitTest(t *testing.T, took, lastRead, delay time.Duration, chat string) (*Service, *fakeHub) {
 	t.Helper()
 	f := newFakeHub()
-	f.settings, f.ownModels = &Settings{Timezone: "Asia/Shanghai"}, true // no model server: its accept loop would hold a bubble's clock
+	f.settings, f.ownModels = &Settings{Zone: timezone.Named("Asia/Shanghai")}, true // no model server: its accept loop would hold a bubble's clock
 	f.liveStates = []any{connector.SnapshotData{Chats: &connector.SnapshotChats{AtMe: []connector.SnapshotChat{{Name: chat, Unread: 1}}}}}
 	f.liveDelay = delay
 	s := newStorelessService(t, f)
@@ -541,7 +543,7 @@ func (d *usageDevs) UsageAccounts(context.Context) []proto.UsageAccount {
 // allowance in one row (#44062); a slow usage refresh never holds the read up: the last accounts stay, folded as well.
 func TestSnapshotQuotaFromDevices(t *testing.T) {
 	f := newFakeHub()
-	f.settings = &Settings{Timezone: "UTC"}
+	f.settings = &Settings{Zone: timezone.Named("UTC")}
 	s := newStorelessService(t, f)
 	resets := time.Now().Add(3 * time.Hour)
 	devs := &usageDevs{fakeDevices: &fakeDevices{}, accounts: append(snapshottest.AntigravityUsage(time.Now(), resets), proto.UsageAccount{

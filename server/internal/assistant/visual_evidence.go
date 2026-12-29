@@ -13,7 +13,6 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/cardreport"
 	"github.com/nwverse/persona/server/internal/assistant/localimage"
-	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/visualevidence"
 	"github.com/nwverse/persona/server/internal/botcard"
@@ -675,7 +674,7 @@ func (s *Service) readVisualScreenshotBytes(ctx context.Context, t Todo, ss acce
 	// evidence path. It must not silently skip the scratch allow-list (#28964).
 	targetsHub := reqMachine == "" || hubMachine != "" && s.sameMachine(reqMachine, hubMachine)
 	// Owner-gated arbitrary host path (#33507): off by default; content/size/symlink/credential checks apply.
-	if targetsHub && settings.BoolOn(s.settings(ctx).VisualEvidenceAnyPath) {
+	if targetsHub && s.settings(ctx).Evidence.AnyPath() {
 		return localimage.ReadArbitraryHub(cleanPath, s.decisionScratchRoot, s.visualEvidenceRoot)
 	}
 	// When a hub-local artifact root is configured and the request targets the local hub (either

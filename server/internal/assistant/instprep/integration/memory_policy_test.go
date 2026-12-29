@@ -14,6 +14,8 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/promptprofile"
+	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -51,7 +53,8 @@ func TestMemoryOffTurnAndCatalogBytes(t *testing.T) {
 				{SessionID: "worker", MachineID: "server"},
 			}}}
 			store := &platformtest.MemStore{}
-			cfg := assistant.Settings{Main: "main-1", Leaders: []string{"lead-1"}, MachineID: "server", OrchestrationPolicy: "autonomous", PromptDirect: &direct, Timezone: "UTC"}
+			cfg := assistant.Settings{Main: "main-1", Leaders: []string{"lead-1"}, MachineID: "server", OrchestrationPolicy: "autonomous", Zone: timezone.Named("UTC")}
+			cfg.Prompt.Turn(promptprofile.DirectKey, direct)
 			if err := store.PutSetting(ctx, settings.ProfileKey, cfg); err != nil {
 				t.Fatal(err)
 			}
@@ -134,7 +137,8 @@ func TestPrimaryWriterPrepareAndDiscover(t *testing.T) {
 					{SessionID: "worker", MachineID: "server"},
 				}}}, off: off, prepared: make(chan json.RawMessage, 1)}
 				store := &platformtest.MemStore{}
-				cfg := assistant.Settings{Main: "main-1", Leaders: []string{"lead-1"}, MachineID: "server", OrchestrationPolicy: "autonomous", PromptDirect: &direct, Timezone: "UTC"}
+				cfg := assistant.Settings{Main: "main-1", Leaders: []string{"lead-1"}, MachineID: "server", OrchestrationPolicy: "autonomous", Zone: timezone.Named("UTC")}
+				cfg.Prompt.Turn(promptprofile.DirectKey, direct)
 				if err := store.PutSetting(ctx, settings.ProfileKey, cfg); err != nil {
 					t.Fatal(err)
 				}

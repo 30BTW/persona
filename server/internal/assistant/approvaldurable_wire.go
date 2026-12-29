@@ -23,6 +23,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/relay"
+	dc "github.com/nwverse/persona/server/internal/assistant/dispatch/dispatchcontrol"
 	"github.com/nwverse/persona/server/internal/assistant/outboundtext"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistant/ownercard"
@@ -426,7 +427,7 @@ func (p resolvePort) WaitingWindow() time.Duration { return approvalWaitingWindo
 func (p resolvePort) PauseBudget() time.Duration { return clarificationPauseBudget }
 
 func (p resolvePort) DispatchConversationScheduled(ctx context.Context, machine, session string) bool {
-	return p.s.dispatchConversationClass(ctx, machine, session) == dispatchClassScheduled
+	return p.s.dispatchConversationClass(ctx, machine, session) == dc.ClassScheduled
 }
 
 func (p resolvePort) StartApprovalJournal(ctx context.Context, ix proto.Interaction, waitingUntil time.Time) error {

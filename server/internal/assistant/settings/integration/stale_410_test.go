@@ -13,10 +13,12 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/convpins/pintest"
 	g "github.com/nwverse/persona/server/internal/assistant/convtags/grouptest"
 	"github.com/nwverse/persona/server/internal/assistant/fleetview"
 	"github.com/nwverse/persona/server/internal/assistant/ports"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/featurechoice/choicetest"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/bus"
@@ -58,7 +60,7 @@ func newStale410Store(t *testing.T) *stale410Store {
 		outcomes:     map[string]stale410Outcome{},
 	}
 	auto := false
-	g.Put(t, st, settings.ProfileKey, assistant.Settings{PinnedDirectionsMigrated: true, AutoApproveReversibleSettings: &auto})
+	g.Put(t, st, settings.ProfileKey, assistant.Settings{AutoApproveReversibleSettings: &auto, Lists: pintest.Migrated()})
 	return st
 }
 
@@ -323,7 +325,7 @@ func TestStaleResolveHTTP410ConcurrentDoubleClickAndPostFinish(t *testing.T) {
 		close(enteredApply)
 		<-releaseApply
 		// Mutate profile while Click 1 is inside op.Apply so CAS loses with ErrStale.
-		g.Put(t, st, settings.ProfileKey, assistant.Settings{PinnedDirectionsMigrated: true, UILabs: w.UILabs{MainContextMenu: w.LabOff}})
+		g.Put(t, st, settings.ProfileKey, assistant.Settings{Features: choicetest.Labs(w.UILabs{MainContextMenu: w.LabOff}), Lists: pintest.Migrated()})
 	}
 
 	type httpRes struct {
@@ -386,7 +388,7 @@ func TestStaleResolveChannelCallbackAndPostFinishSecondClick(t *testing.T) {
 	card, done := env.pendingMenu(t, t.Context(), menuSet)
 
 	// Make the pending approval stale before the channel callback runs.
-	g.Put(t, st, settings.ProfileKey, assistant.Settings{PinnedDirectionsMigrated: true, UILabs: w.UILabs{MainContextMenu: w.LabOff}})
+	g.Put(t, st, settings.ProfileKey, assistant.Settings{Features: choicetest.Labs(w.UILabs{MainContextMenu: w.LabOff}), Lists: pintest.Migrated()})
 
 	ev, err := json.Marshal(map[string]any{
 		"action":  map[string]any{"value": map[string]any{"a": "ix", "id": card.ID, "allow": "1"}},
@@ -563,7 +565,7 @@ func TestOneShotPreparedApprovalRefusesStaleAndExpiredAllow(t *testing.T) {
 				t.Fatalf("session %q card.CanClarify = %v, want %v", session, card.CanClarify, wantClarify)
 			}
 			// Mutate profile while the card is pending so Apply fails with ErrStale.
-			g.Put(t, st, settings.ProfileKey, assistant.Settings{PinnedDirectionsMigrated: true, UILabs: w.UILabs{MainContextMenu: w.LabOff}})
+			g.Put(t, st, settings.ProfileKey, assistant.Settings{Features: choicetest.Labs(w.UILabs{MainContextMenu: w.LabOff}), Lists: pintest.Migrated()})
 
 			code, body := env.httpResolve(t, card.ID, "en", `{"allow":true}`)
 			assertGone410Body(t, session+" stale allow", code, body, "approval_stale", "stale", "Not applied (request is no longer current)")

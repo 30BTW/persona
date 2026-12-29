@@ -25,7 +25,7 @@ func (s *Service) withToolFolding(ctx context.Context, self string, scene toolfo
 }
 func (s *Service) loadToolPlan(ctx context.Context, self string, tools []proto.Tool, deferring, folding bool, scene toolfold.Scene) ([]proto.Tool, bool) {
 	cfg := s.settings(ctx)
-	guide := deferring && cfg.workGuideOn() && toolSetOf(ctx) == ""
+	guide := deferring && cfg.Prompt.WorkGuide() && toolSetOf(ctx) == ""
 	cleanRound := guide && s.schedule().CleanRoundSession(self)
 	loadAll := cfg.Tools.LoadsAll()
 	deferring = deferring && !loadAll

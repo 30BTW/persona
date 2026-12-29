@@ -237,7 +237,7 @@ func (s *Service) directionContext(ctx context.Context, lead string, slugs []str
 			continue
 		}
 		d := s.directionPrompt(ctx, id)
-		d.Lookup = s.knowledge.WorkerLookup(d.ProjectSlug, s.workerMemoryEnabled(ctx), cfg.AgentBackgroundSearch)
+		d.Lookup = s.knowledge.WorkerLookup(d.ProjectSlug, s.workerMemoryEnabled(ctx), cfg.Knowledge.BackgroundSearch())
 		if block := prompts.RenderTodoDirection(d); block != "" {
 			blocks = append(blocks, block)
 		}

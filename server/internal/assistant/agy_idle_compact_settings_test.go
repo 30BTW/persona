@@ -166,11 +166,11 @@ func TestAgyWarmCompactionConfigTracksActiveSessionAndSettings(t *testing.T) {
 	check("second", 400_000, "agy-active")
 
 	window := 520_000
-	setSettings(t, s, func(v *Settings) { v.MainCompactWindow = &window })
+	setSettings(t, s, func(v *Settings) { v.MainCompact.SetWindow(window) })
 	check("second", 520_000, "agy-active")
 	setSettings(t, s, func(v *Settings) { v.Leaders = nil })
 	check("server", 520_000)
 	off := 0
-	setSettings(t, s, func(v *Settings) { v.MainCompactWindow = &off })
+	setSettings(t, s, func(v *Settings) { v.MainCompact.SetWindow(off) })
 	check("second", 0, "agy-active")
 }

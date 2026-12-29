@@ -492,8 +492,7 @@ func channelManagerForGroups(t *testing.T, gate *grouptest.AdmissionGate, aliase
 		Handler: s, Admit: admit, Release: node.release, Entered: node.entered, Starts: &node.starts, Cached: s.tags.Cached, Changed: errChannelAdmissionChanged,
 		Configure: func(groups []assistantwire.ConversationGroup) {
 			setSettings(t, s, func(p *Settings) {
-				p.ConversationGroups = slices.Clone(groups)
-				p.ConversationTagFilters = []string{"old"}
+				p.Groups.Set(slices.Clone(groups), []string{"old"})
 			})
 		},
 		ProfileLocked: func() bool {

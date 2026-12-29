@@ -18,6 +18,7 @@ import (
 	directionowner "github.com/nwverse/persona/server/internal/assistant/conversation/direction"
 	"github.com/nwverse/persona/server/internal/assistant/matter/truth"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistant/settings/promptprofile"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/kb"
@@ -242,11 +243,11 @@ func TestPromptContextDedupCompactRecovery(t *testing.T) {
 	if strings.Contains(got, "assistant/about") || strings.Contains(got, "Use my local time.") || len(got) > compactRecoveryBytes {
 		t.Fatalf("default recovery repeated About Me or exceeded its budget:\n%s", got)
 	}
-	setSettings(t, s, func(v *Settings) { v.PromptContextDedup = ptr(true) })
+	setSettings(t, s, func(v *Settings) { v.Prompt.Turn(promptprofile.ContextDedupKey, true) })
 	if s.compactRecoveryContext(ctx, p).Recovery != got {
 		t.Fatal("explicit true recovery differed from default")
 	}
-	setSettings(t, s, func(v *Settings) { v.PromptContextDedup = ptr(false) })
+	setSettings(t, s, func(v *Settings) { v.Prompt.Turn(promptprofile.ContextDedupKey, false) })
 	if legacy := s.compactRecoveryContext(ctx, p).Recovery; !strings.Contains(legacy, "[rule | assistant/about]\nUse my local time.\n") || !strings.Contains(legacy, "[rule | assistant/about]\nAsk before publishing.\n") || strings.Contains(legacy, decision) {
 		t.Fatalf("disabled recovery did not restore its original rules and decision budget:\n%s", legacy)
 	}

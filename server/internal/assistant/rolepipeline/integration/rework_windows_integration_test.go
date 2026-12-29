@@ -163,10 +163,9 @@ func TestRolePipelineWindowsVerdictChangesReworkReusesWorktree(t *testing.T) {
 	}})
 
 	mem := &platformtest.MemStore{}
-	on, off := true, false
-	if err := mem.PutSetting(ctx, "assistant", assistant.Settings{
-		MachineID: "server", Main: "conv1", CollaborationRoles: &on, PromptDirect: &off,
-		PermissionTier: dispatchcap.TierFullAccess, DefaultPermissionMode: dispatchcap.TierFullAccess,
+	if err := mem.PutSetting(ctx, "assistant", map[string]any{
+		"machine_id": "server", "main": "conv1", "collaboration_roles": true, "prompt_direct": false,
+		"permission_tier": dispatchcap.TierFullAccess, "default_permission_mode": dispatchcap.TierFullAccess,
 	}); err != nil {
 		t.Fatal(err)
 	}

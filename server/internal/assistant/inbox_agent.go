@@ -274,7 +274,7 @@ func (s *Service) startInboxAgents(ctx context.Context, cfg InboxAgentConfig, on
 		}
 		cctx, cancel := context.WithTimeout(timing.Dispatch(ctx), inboxAgentStartWait)
 		settings := s.settings(cctx)
-		target := s.models().InboxMachine(cctx, jobCfg.Agent.Machine, settings.MachineID, machineFallbacksOf(settings), s.machineLink)
+		target := s.models().InboxMachine(cctx, jobCfg.Agent.Machine, settings.MachineID, settings.Fallbacks.Machines(), s.machineLink)
 		machineID, sessionID, reused, authChanged := tryReuseInboxChatSession(cctx, s, target, jobCfg, r, now, func(prevTitle string) string { return prompt(true, prevTitle) })
 		var err error
 		if authChanged {

@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/settings/promptprofile"
+	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -130,7 +132,7 @@ func TestWorkGuideScheduledGrant(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			g := newGrantFixture(t, granted(depsTask()))
-			setSettings(t, g.s, func(v *Settings) { v.WorkGuide = tc.guide })
+			setSettings(t, g.s, func(v *Settings) { v.Prompt = savedtest.Prompt(map[string]*bool{promptprofile.WorkGuideKey: tc.guide}) })
 			machine, session := g.round("deps", nil, toolUse(tc.tool), toolResult())
 			if !g.s.schedule().CleanRoundSession(session) {
 				t.Fatal("expected the scheduler to start a separate granted round")

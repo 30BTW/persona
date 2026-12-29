@@ -78,10 +78,10 @@ func TestRulebookWriterCheck(t *testing.T) {
 	ctx := context.Background()
 	if _, err := s.updateSettings(ctx, func(v *Settings) error {
 		v.Main = "main-example"
-		v.Rulebooks = []assistantwire.RulebookConfig{
+		v.Rulebooks.Save([]assistantwire.RulebookConfig{
 			{Slug: "shared-rules", Title: "Shared rules", Writers: assistantwire.RulebookWriters{Roles: []string{"main"}}},
 			{Slug: "app-only", Title: "App only", Writers: assistantwire.RulebookWriters{AppUI: true}},
-		}
+		})
 		return nil
 	}); err != nil {
 		t.Fatal(err)

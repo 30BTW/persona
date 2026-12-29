@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/convpins"
+	"github.com/nwverse/persona/server/internal/assistant/convpins/pintest"
 	g "github.com/nwverse/persona/server/internal/assistant/convtags/grouptest"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
@@ -105,15 +106,9 @@ func TestAssistantLeadersAutoPinsNewDirectionsOnce(t *testing.T) {
 		outside: map[string]db.OutsideDirection{"dir-outside": {MachineID: "mac", SessionID: "agent-1"}},
 	}
 	seed(t, store, assistant.Settings{
-		Leaders:                  []string{"dir-outside"},
-		PinnedDirectionsMigrated: true,
-		PinnedConversations: []w.ConversationPin{
-			{ConversationID: wireids.ConversationID(third), MachineID: "mac"},
-			{ConversationID: wireids.ConversationID(second), MachineID: "mac"},
-		},
-		AgentConversations: []w.ConversationPlacement{
-			{ConversationID: wireids.ConversationID(g.Other), MachineID: "mac"},
-		},
+		Leaders: []string{"dir-outside"},
+		Lists: pintest.Listed(pintest.Migrated(w.ConversationPin{ConversationID: wireids.ConversationID(third), MachineID: "mac"}, w.ConversationPin{ConversationID: wireids.ConversationID(second), MachineID: "mac"}),
+			w.ConversationPlacement{ConversationID: wireids.ConversationID(g.Other), MachineID: "mac"}),
 	})
 	g.Put(t, store, settings.DirectionsKey, map[string]any{
 		"dir-outside": map[string]any{"name": "Outside Direction"},
@@ -136,8 +131,8 @@ func TestAssistantLeadersAutoPinsNewDirectionsOnce(t *testing.T) {
 	approveLeadersSetting(t, svc, host.Cards, []string{"dir-outside", g.Other, second})
 	wantStoredDirectionIDs(t, store, "dir-outside", g.Other, second)
 	wantPins(t, profile(t, store), g.Other, third, second)
-	if len(profile(t, store).AgentConversations) != 0 {
-		t.Fatalf("newly added leader kept AgentConversations placement: %+v", profile(t, store).AgentConversations)
+	if len(profile(t, store).Lists.Placements()) != 0 {
+		t.Fatalf("newly added leader kept AgentConversations placement: %+v", profile(t, store).Lists.Placements())
 	}
 	if nonSidebar, _ := host.settingsEventCounts(); nonSidebar == 0 {
 		t.Fatal("expected assistant_settings broadcast without sidebar")
@@ -158,7 +153,7 @@ func TestAssistantLeadersAutoPinsNewDirectionsOnce(t *testing.T) {
 	// Seed a profile where fourth is already an unpinned active leader (e.g., created while at pin limit).
 	restartedStore := new(g.Store)
 	atCap := fullProfile()
-	atCap.PinnedDirectionsMigrated = true
+	atCap.Lists.SetMigrated(true)
 	seed(t, restartedStore, atCap)
 	capHost := &node{Node: g.Inventory("mac", g.Main, g.Other, second, fourth)}
 	capSvc := assistant.New(assistant.Options{
@@ -169,7 +164,7 @@ func TestAssistantLeadersAutoPinsNewDirectionsOnce(t *testing.T) {
 	// At capacity (50/50): adding fourth succeeds without blocking and leaves all 50 pins intact.
 	approveLeadersSetting(t, capSvc, capHost.Cards, []string{fourth})
 	wantStoredDirectionIDs(t, restartedStore, fourth)
-	if !slices.Equal(profile(t, restartedStore).PinnedConversations, atCap.PinnedConversations) {
+	if !slices.Equal(profile(t, restartedStore).Lists.Pins(), atCap.Lists.Pins()) {
 		t.Fatal("adding leader at pin capacity mutated full pin list")
 	}
 	// Free two slots, then add g.Other and reorder fourth behind g.Other:
@@ -179,19 +174,19 @@ func TestAssistantLeadersAutoPinsNewDirectionsOnce(t *testing.T) {
 	approveLeadersSetting(t, capSvc, capHost.Cards, []string{g.Other, fourth})
 	wantStoredDirectionIDs(t, restartedStore, g.Other, fourth)
 	after := profile(t, restartedStore)
-	if len(after.PinnedConversations) != convpins.Limit-1 ||
-		after.PinnedConversations[0].ConversationID != wireids.ConversationID(g.Other) ||
-		convpins.HasPin(after.PinnedConversations, fourth) {
+	if len(after.Lists.Pins()) != convpins.Limit-1 ||
+		after.Lists.Pins()[0].ConversationID != wireids.ConversationID(g.Other) ||
+		convpins.HasPin(after.Lists.Pins(), fourth) {
 		t.Fatalf("unexpected pins after adding g.Other with pre-existing unpinned fourth: len=%d first=%+v hasFourth=%v",
-			len(after.PinnedConversations), after.PinnedConversations[0], convpins.HasPin(after.PinnedConversations, fourth))
+			len(after.Lists.Pins()), after.Lists.Pins()[0], convpins.HasPin(after.Lists.Pins(), fourth))
 	}
 
 	// Verify state survives restart without re-pinning fourth.
 	restarted, _ := manager(restartedStore)
 	restartedView := view(t, restarted, "full", true, true)
-	if restartedView.PinnedConversations[0].ConversationID != wireids.ConversationID(g.Other) ||
-		convpins.HasPin(restartedView.PinnedConversations, fourth) {
-		t.Fatalf("restart changed pin state: first=%+v hasFourth=%v", restartedView.PinnedConversations[0], convpins.HasPin(restartedView.PinnedConversations, fourth))
+	if restartedView.Lists.Pins()[0].ConversationID != wireids.ConversationID(g.Other) ||
+		convpins.HasPin(restartedView.Lists.Pins(), fourth) {
+		t.Fatalf("restart changed pin state: first=%+v hasFourth=%v", restartedView.Lists.Pins()[0], convpins.HasPin(restartedView.Lists.Pins(), fourth))
 	}
 }
 
@@ -266,7 +261,7 @@ func (f *multiMachineFleet) Canonical(id string) string { return id }
 func TestAssistantLeadersAutoPinMultiMachine(t *testing.T) {
 	const remoteConv = "conv-remote-01"
 	store := new(g.Store)
-	seed(t, store, assistant.Settings{PinnedDirectionsMigrated: true})
+	seed(t, store, assistant.Settings{Lists: pintest.Migrated()})
 	host := &node{Node: g.Inventory("mac", g.Main)}
 	fleet := &multiMachineFleet{
 		Devices: host.Fleet(),
@@ -289,7 +284,7 @@ func TestAssistantLeadersAutoPinMultiMachine(t *testing.T) {
 	approveLeadersSetting(t, svc, host.Cards, []string{remoteConv})
 	wantStoredDirectionIDs(t, store, remoteConv)
 	want := []w.ConversationPin{{ConversationID: wireids.ConversationID(remoteConv), MachineID: "mac-2"}}
-	if got := profile(t, store).PinnedConversations; !slices.Equal(got, want) {
+	if got := profile(t, store).Lists.Pins(); !slices.Equal(got, want) {
 		t.Fatalf("multi-machine pins = %+v, want %+v", got, want)
 	}
 }
@@ -319,7 +314,7 @@ func TestConversationNewPinAutoPinsOnApproval(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			ctx := t.Context()
 			store := newMemTodoStore()
-			seed(t, store, assistant.Settings{PinnedDirectionsMigrated: true})
+			seed(t, store, assistant.Settings{Lists: pintest.Migrated()})
 			base := g.Inventory("mac", g.Main)
 			base.Rows = []proto.Session{idleAssistant(g.Main)}
 			hn := &handoffNode{Node: base, nextStartID: "spawn-dir-01"}
@@ -387,7 +382,7 @@ func TestConversationNewPinAutoPinsOnApproval(t *testing.T) {
 			for {
 				leaders := readLeaderIDs(t, store)
 				saved := profile(t, store)
-				if slices.Contains(leaders, spawnedID) && convpins.HasPin(saved.PinnedConversations, spawnedID) {
+				if slices.Contains(leaders, spawnedID) && convpins.HasPin(saved.Lists.Pins(), spawnedID) {
 					wantStoredDirectionIDs(t, store, spawnedID)
 					wantPins(t, saved, spawnedID)
 					return
@@ -395,7 +390,7 @@ func TestConversationNewPinAutoPinsOnApproval(t *testing.T) {
 				select {
 				case <-ticker.C:
 				case <-timeout.C:
-					t.Fatalf("allow=true: final leaders=%v pins=%+v", readLeaderIDs(t, store), profile(t, store).PinnedConversations)
+					t.Fatalf("allow=true: final leaders=%v pins=%+v", readLeaderIDs(t, store), profile(t, store).Lists.Pins())
 				}
 			}
 		})

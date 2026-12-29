@@ -73,14 +73,6 @@ func plainProfileGET(r *http.Request) bool {
 	return r.Method == http.MethodGet && (len(q) == 0 || len(q) == 1 && q.Has("manager"))
 }
 
-// ZoneWritten preserves a picked timezone during device synchronization. An empty zone changes nothing.
-func ZoneWritten(saved string, savedPicked *bool, zone string, picked *bool) string {
-	if zone == "" || (picked == nil && savedPicked != nil && *savedPicked) {
-		return saved
-	}
-	return zone
-}
-
 // WantsMainRoute opts only an unfiltered, full-device chat preload into a route
 // hint. Older clients still get the complete startup profile.
 func WantsMainRoute(r *http.Request, full bool) bool {
