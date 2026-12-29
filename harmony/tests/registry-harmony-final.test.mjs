@@ -17,6 +17,8 @@ const { HARMONY_UI_PLACEMENTS_RELEASED } =
   await import('../entry/src/main/ets/core/UIPlacementsReleasedGen.ts');
 const { regionActionVisibility } =
   await import('../entry/src/main/ets/core/ConversationPlacements.ts');
+const { secondaryPlacementLayout: inboxSecondaryLayout } =
+  await import('../entry/src/main/ets/core/SecondaryPlacements.ts');
 
 const REPO_ROOT = new URL('../../', import.meta.url);
 const readSrc = (path) => readFileSync(new URL(path, REPO_ROOT), 'utf8');
@@ -191,4 +193,112 @@ test('Settings exposes the new shell and device groups with all fifteen rows', (
     assert.match(secondary, new RegExp(`option\\('${id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}'`), id);
     assert.match(secondary, new RegExp(`region\\('[a-zA-Z]+', '(?:shell|devices|inbox)', '${region.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}'`), region);
   }
+});
+
+const INBOX_COMPOSE_REGION = 'core/inbox.list-toolbar';
+const INBOX_COMPOSE_ID = 'core/inbox.compose';
+
+// Mirrors the mountFor closure of InboxWorkspacePage.inboxListPlacement.
+function inboxComposeMountFor(activeTab) {
+  return (id) => {
+    if (id === 'core/inbox.history') return 'toolbar';
+    if (activeTab !== 'inbox' || id === 'core/inbox.history-refresh') return '';
+    return id === 'core/inbox.folders' ? '' : 'toolbar';
+  };
+}
+
+// Builds the read from the shipped released rows, so the no-layout-data case
+// uses the directory's real projection data rather than a hand-written value.
+function releasedInboxRead(form, mutate) {
+  const read = {
+    layout: { owner: OWNER, revision: 'r-1', baseline: [], overrides: [] },
+    recommendation: { digest: 'd-1', baseline: [] },
+    resolved: HARMONY_UI_PLACEMENTS_RELEASED
+      .filter((row) => row.scope === `harmony:${form}`)
+      .map((row) => ({
+        scope: row.scope,
+        region_id: row.regionId,
+        count_rule: row.countRule,
+        entries: row.entries.map((entry) => ({ id: entry.id, visibility: entry.visibility, source: 'released' })),
+      })),
+  };
+  if (mutate) mutate(read);
+  return read;
+}
+
+for (const activeTab of ['inbox', 'history']) {
+  for (const form of FORMS) {
+    test(`inbox compose stays visible with no layout data, old Hub or shipped release (${form}, ${activeTab} tab)`, () => {
+      const noLayout = inboxSecondaryLayout(undefined, form, 'inboxList', inboxComposeMountFor(activeTab));
+      assert.notEqual(noLayout.visibility.get(INBOX_COMPOSE_ID), 'hidden');
+
+      const oldHub = readWith(form, INBOX_COMPOSE_REGION, INBOX_COMPOSE_ID, { oldHub: true });
+      const oldHubLayout = inboxSecondaryLayout(oldHub, form, 'inboxList', inboxComposeMountFor(activeTab));
+      assert.notEqual(oldHubLayout.visibility.get(INBOX_COMPOSE_ID), 'hidden');
+
+      const released = inboxSecondaryLayout(
+        releasedInboxRead(form), form, 'inboxList', inboxComposeMountFor(activeTab),
+      );
+      assert.notEqual(released.visibility.get(INBOX_COMPOSE_ID), 'hidden');
+    });
+
+    test(`inbox compose hides on an explicit override and returns after restore (${form}, ${activeTab} tab)`, () => {
+      const hiddenRead = releasedInboxRead(form, (read) => {
+        const bucket = read.resolved.find((row) => row.region_id === INBOX_COMPOSE_REGION);
+        const entry = bucket.entries.find((item) => item.id === INBOX_COMPOSE_ID);
+        entry.visibility = 'hidden';
+        entry.source = 'override';
+      });
+      const hidden = inboxSecondaryLayout(hiddenRead, form, 'inboxList', inboxComposeMountFor(activeTab));
+      assert.equal(hidden.visibility.get(INBOX_COMPOSE_ID), 'hidden');
+
+      const restored = inboxSecondaryLayout(
+        releasedInboxRead(form), form, 'inboxList', inboxComposeMountFor(activeTab),
+      );
+      assert.notEqual(restored.visibility.get(INBOX_COMPOSE_ID), 'hidden');
+    });
+  }
+}
+
+test('the wide inbox filter menu reads core/inbox.compose at the compose builder call site', () => {
+  const page = readSrc('harmony/entry/src/main/ets/components/InboxWorkspacePage.ets');
+  const filtersStart = page.indexOf('@Builder inboxFilters()');
+  const filtersEnd = page.indexOf('@Builder', filtersStart + '@Builder'.length);
+  assert.notEqual(filtersStart, -1);
+  assert.notEqual(filtersEnd, -1);
+  const filters = page.slice(filtersStart, filtersEnd);
+  assert.match(
+    filters,
+    /if \(this\.inboxListPlacement\.visibility\.get\('core\/inbox\.compose'\) !== 'hidden'\) this\.mailComposeMenuItem\(\)/,
+  );
+  // The compose item keeps the original two-layer condition chain inside its own builder.
+  assert.doesNotMatch(filters, /tr\('compose'\)/);
+  const builderStart = page.indexOf('@Builder', filtersEnd);
+  const builderEnd = page.indexOf('@Builder', builderStart + '@Builder'.length);
+  assert.notEqual(builderStart, -1);
+  const builder = page.slice(builderStart, builderEnd === -1 ? page.length : builderEnd);
+  assert.match(
+    builder,
+    /private mailComposeMenuItem\(\) \{\s*if \(!this\.toolbarActions\) \{\s*if \(this\.model\.mailModuleAllowed\(\)\) MenuItem\(\{content:tr\('compose'\)\}\)/,
+  );
+  // Refresh stays untouched and only exists for the wide (toolbarActions=false) menu.
+  assert.match(
+    filters,
+    /if \(!this\.toolbarActions\) \{\s*MenuItem\(\{content:tr\('refresh'\)\}\)\.enabled\(!this\.workspace\.loading\)/,
+  );
+});
+
+test('the compact inbox filter menu keeps both refresh and compose behind the wide-menu flag', () => {
+  const page = readSrc('harmony/entry/src/main/ets/components/InboxWorkspacePage.ets');
+  // The compose item only exists inside mailComposeMenuItem, whose first guard is !toolbarActions.
+  const builderStart = page.indexOf('private mailComposeMenuItem()');
+  assert.notEqual(builderStart, -1);
+  const builderEnd = page.indexOf('private visibleInboxRows', builderStart);
+  const builder = page.slice(builderStart, builderEnd);
+  assert.match(builder, /^[\s\S]*?if \(!this\.toolbarActions\) \{\s*if \(this\.model\.mailModuleAllowed\(\)\) MenuItem/);
+  // Refresh is directly inside the same wide-only branch of inboxFilters.
+  const filtersStart = page.indexOf('@Builder inboxFilters()');
+  const filtersEnd = page.indexOf('@Builder', filtersStart + '@Builder'.length);
+  const filters = page.slice(filtersStart, filtersEnd);
+  assert.match(filters, /if \(!this\.toolbarActions\) \{\s*MenuItem\(\{content:tr\('refresh'\)\}\)\.enabled/);
 });

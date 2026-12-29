@@ -143,7 +143,8 @@ struct TaskDetailSheet: View {
                                 ReadinessCard(title: String(localized: "The agent didn't start"), detail: summary, tone: .danger,
                                               details: summary == failure ? [] : [failure])
                                 if let task = store.planTask(todo) { TaskShellQuestion(todo: todo, task: task) }
-                                TaskRetryButtons(todo: todo, remove: { store.askRemove(todo, pending: $removing) })
+                                TaskRetryButtons(todo: todo, remove: SecondaryLayout<HeaderOverflowPlacement>(AppModel.shared.hub).isVisible(.panelRemoveTask)
+                                    ? { store.askRemove(todo, pending: $removing) } : nil)
                             }
                             .padding(Theme.Space.page)
                             .frame(maxWidth: .infinity, alignment: .leading)

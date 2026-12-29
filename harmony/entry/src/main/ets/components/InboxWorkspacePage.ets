@@ -1395,9 +1395,17 @@ export struct InboxWorkspacePage {
         .id('inbox.menu.folder_settings')
       if (!this.toolbarActions) {
         MenuItem({content:tr('refresh')}).enabled(!this.workspace.loading).onClick(() => this.refreshList())
-        if (this.model.mailModuleAllowed()) MenuItem({content:tr('compose')}).enabled(this.workspace.canComposeMail()).onClick(() => this.openMailCompose())
       }
+      // The placement gate stays at the call site so the item keeps its original condition chain.
+      if (this.inboxListPlacement.visibility.get('core/inbox.compose') !== 'hidden') this.mailComposeMenuItem()
     }.width(Tokens.popupWidth)
+  }
+
+  @Builder
+  private mailComposeMenuItem() {
+    if (!this.toolbarActions) {
+      if (this.model.mailModuleAllowed()) MenuItem({content:tr('compose')}).enabled(this.workspace.canComposeMail()).onClick(() => this.openMailCompose())
+    }
   }
 
   private visibleInboxRows(): ResourceRow[] {
