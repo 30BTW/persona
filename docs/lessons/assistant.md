@@ -2221,3 +2221,20 @@ The Today card is stored on first open. A date-only row used to turn a slow cale
 nothing was scheduled. Preserve an explicit empty meeting list across JSON, keep a missing list unknown, and
 complete the existing feed row under its date lock. Test a second open during the read and a reload from Postgres.
 Personal deadlines also need their own selection because a manually created to-do has no task origin.
+
+## What a supervisor's message deals with is one Agent's (#48903)
+
+A task can have several Agents, and the turn ledger keeps one turn per task. A cutoff, a retraction or a handled mark
+kept by task alone lets a message to one Agent take away another's question.
+
+- Key what a supervisor dealt with by the Agent it wrote to (computer and session). Keep the task-wide value for a
+  verdict and for stored data that has no Agent, and read it as before.
+- Take the moment at the event (the computer's answer to the send), not after its bookkeeping. The bookkeeping waits
+  for locks and writes, and a report made meanwhile is from after the message. The same holds for the time a handled
+  mark gets.
+- Striking one signal from a queued message regathers the rest. The queue's admission already counted the rest as
+  told, so release those deduplication entries or the rest is dropped as said.
+- Where a signal names no session and nothing places it, tell it once more. Do not let it retire or hold back
+  anything.
+- Test with two Agents and every place a signal waits (gathering, queued, stored), across a restart, and with a hook
+  that holds the bookkeeping. A property test over both Agents found the second-order cases here.

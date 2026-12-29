@@ -1444,6 +1444,9 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 	}
 	res, err := larkxComponent(s).FirstMessage(device, method, params, s.nodeSession, func() (json.RawMessage, error) {
 		res, err := s.callDevice(cctx, p)
+		if err == nil && sessionSend {
+			s.tasks.sendsTaken.Took(device, params, time.Now()) // before any bookkeeping of the answer (agentSendNote.sent)
+		}
 		pass.Used(err == nil || relayInDoubt(err) || sendUnknown(err))
 		return res, err
 	})

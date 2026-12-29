@@ -33,6 +33,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/rolepipeline"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/supervisepure"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/permconfirm"
@@ -1358,12 +1359,12 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 	s.forgetSupervisePendingPrefix(extPrefix)
 	b.mu.Unlock()
 	if verdict == reviewAccepted || verdict == reviewCancelled {
-		s.recordTurnDirective(ctx, t.ID, reviewedAt)
-		_ = s.retractSupervisedTurnSignals(ctx, t.ID, reviewedAt, true)
+		s.recordTurnDirective(ctx, t.ID, supervisequeue.TurnAgent{}, reviewedAt) // a verdict is on the whole task
+		_ = s.retractSupervisedTurnSignals(ctx, t.ID, supervisequeue.DirectiveRetraction(supervisequeue.TurnAgent{}, reviewedAt))
 	} else if verdict == reviewRework {
 		// Retract pre-review queued/pending signals at review time without stamping a future
 		// directive cutoff until the supervisor dispatches an actual instruction via agent_send.
-		_ = s.retractSupervisedTurnSignals(ctx, t.ID, reviewedAt, true)
+		_ = s.retractSupervisedTurnSignals(ctx, t.ID, supervisequeue.DirectiveRetraction(supervisequeue.TurnAgent{}, reviewedAt))
 	}
 	dismissFor := self
 	if verdict == reviewAccepted || verdict == reviewCancelled {
