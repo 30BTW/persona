@@ -152,6 +152,14 @@ export const WEB_UI_PLACEMENT_REGISTRY = {
     },
     {
       ...items(
+        "core/conversation.nav-rail-bucket",
+        "core/conversation.nav-rail-bucket-jump",
+        "core/conversation.nav-rail-bucket-retry",
+      ),
+      migratedHosts: ["web/src/views/chat/NavRail.tsx"],
+    },
+    {
+      ...items(
         "core/conversation.checkpoint-fork",
         "core/conversation.checkpoint-fork-adopt",
         "core/conversation.checkpoint-fork-discard",

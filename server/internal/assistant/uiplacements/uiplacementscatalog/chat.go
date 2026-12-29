@@ -264,6 +264,13 @@ func chatRegionDecls() []regionDecl {
 			},
 		},
 		{
+			id: "core/conversation.nav-rail-bucket", domain: "chat", countRule: CountRuleNone,
+			entries: []entryDecl{
+				webEntry("core/conversation.nav-rail-bucket-jump", pinned),
+				webEntry("core/conversation.nav-rail-bucket-retry", pinned),
+			},
+		},
+		{
 			id: "core/conversation.checkpoint-fork", domain: "chat", countRule: CountRuleNone,
 			entries: []entryDecl{
 				webEntry("core/conversation.checkpoint-fork-adopt", hidden).webPreAdoptionMount(pinned),

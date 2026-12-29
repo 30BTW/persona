@@ -3794,6 +3794,89 @@
       ]
     },
     {
+      "region_id": "core/conversation.nav-rail-bucket",
+      "domain": "chat",
+      "count_rule": "none",
+      "scopes": {
+        "web:compact": {
+          "released": {
+            "count_rule": "none",
+            "order": [
+              "core/conversation.nav-rail-bucket-jump",
+              "core/conversation.nav-rail-bucket-retry"
+            ]
+          },
+          "recommended": {
+            "count_rule": "none",
+            "order": [
+              "core/conversation.nav-rail-bucket-jump",
+              "core/conversation.nav-rail-bucket-retry"
+            ]
+          }
+        },
+        "web:regular": {
+          "released": {
+            "count_rule": "none",
+            "order": [
+              "core/conversation.nav-rail-bucket-jump",
+              "core/conversation.nav-rail-bucket-retry"
+            ]
+          },
+          "recommended": {
+            "count_rule": "none",
+            "order": [
+              "core/conversation.nav-rail-bucket-jump",
+              "core/conversation.nav-rail-bucket-retry"
+            ]
+          }
+        }
+      },
+      "entries": [
+        {
+          "id": "core/conversation.nav-rail-bucket-jump",
+          "scopes": {
+            "web:compact": {
+              "released": {
+                "visibility": "pinned"
+              },
+              "recommended": {
+                "visibility": "pinned"
+              }
+            },
+            "web:regular": {
+              "released": {
+                "visibility": "pinned"
+              },
+              "recommended": {
+                "visibility": "pinned"
+              }
+            }
+          }
+        },
+        {
+          "id": "core/conversation.nav-rail-bucket-retry",
+          "scopes": {
+            "web:compact": {
+              "released": {
+                "visibility": "pinned"
+              },
+              "recommended": {
+                "visibility": "pinned"
+              }
+            },
+            "web:regular": {
+              "released": {
+                "visibility": "pinned"
+              },
+              "recommended": {
+                "visibility": "pinned"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
       "region_id": "core/conversation.checkpoint-fork",
       "domain": "chat",
       "count_rule": "none",
