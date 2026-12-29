@@ -1160,6 +1160,7 @@ class AgentTopicTest(unittest.TestCase):
                 "command_hook_context",
                 "command_hook_quote",
                 "message_retention_days",
+                "keep_recalled_messages",
                 "perspective_enabled",
                 "perspective_mode",
                 "perspective_profile_file",

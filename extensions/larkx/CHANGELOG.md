@@ -1,5 +1,11 @@
 # larkx changelog
 
+## 0.22.0 - 2026-12-29
+
+- Expose recalled message state in the messaging API with `recalled: true` and `reply_to.recalled` for quoted recalled parents. The new advanced setting `keep_recalled_messages` (default `false`) controls whether the retained body and quoted summary are returned; when off, recalled messages carry no retained parts or text and conversation previews show the recalled notice in the hub language (`en`, `zh-Hans` or `ja`, defaulting to `zh-Hans`).
+- Mark recalled rows in `larkx_messages` and `larkx_context` lines with `recalled=true` metadata and in thread pages with `recalled: true`. When `keep_recalled_messages` is off, media downloads for recalled messages are refused. Existing filters that skip recalled messages for triggers, forwarding and editing are unchanged.
+- Add `keep_recalled_messages` (advanced, default `false`) with English, Simplified Chinese and Japanese labels, and document it in the README.
+
 ## 0.21.0 - 2026-12-29
 
 - Extend `larkx_messages` with `ids` (1–50 specific message ids of that chat; missing ones are fetched from Feishu and stored), `unread: true` (only the chat's unread non-system messages, using its synced read position or unread count) and `thread_reply_count: true` (adds `replies=N` to topic roots, omitted when the lookup fails).

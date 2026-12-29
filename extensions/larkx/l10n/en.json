@@ -197,6 +197,10 @@
         }
       }
     },
+    "keep_recalled_messages": {
+      "title": "Show retained content of recalled messages",
+      "description": "Off by default. When on, the Messages API returns the text and attachments a recalled message kept, together with the recalled mark, so the client displays them as recalled. When off, only the recalled state is returned and retained content is hidden; conversation previews show a recalled notice. Recalled messages are still skipped by triggers, forwarding and editing filters."
+    },
     "perspective_enabled": {
       "title": "Enable Owner Perspective guidance",
       "description": "Off by default (zero behavior change on upgrade). When on, injects an opt-in Owner Perspective advisory section into /agent and trusted-sender turns structured as Decision before Style across four layers (Persona, Perspective heuristics, Relationship scope, and Style). Does not apply to isolated guest_dm_* turns. Immutable security, chat permission scope, anti-prompt-injection, outbound confirmation gates, and AI disclosure suffixes always override Perspective guidance."
