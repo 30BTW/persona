@@ -322,7 +322,6 @@ func (s *Service) checkParkWatch(ctx context.Context, st parkWatchStore, row db.
 	next := routinecheck.ObserveWatch(w, prev, result, runErr, time.Now().UTC())
 	s.logf("task %s: watch observation park=%s checked=%s baseline=%t hit=%t failures=%d terminal=%t error=%q", row.TodoID,
 		row.ParkAt.Format(time.RFC3339Nano), next.CheckedAt.Format(time.RFC3339Nano), next.Baseline != "", next.Hit, next.Failures, next.FailureTerminal, next.FailureMessage())
-	interval := max(60, w.Interval)
 	decision := routinecheck.DecideEpisode(next, prev, p.AgentWait != nil && p.AgentWait.Outcome == "")
 	if decision.Alert() {
 		next.FailureTold = true
@@ -330,7 +329,7 @@ func (s *Service) checkParkWatch(ctx context.Context, st parkWatchStore, row db.
 	if decision.FailedWait() || decision.TerminalStop() {
 		row.Stopped = true
 	}
-	row.NextAt = time.Now().UTC().Add(time.Duration(interval) * time.Second)
+	row.NextAt = time.Now().UTC().Add(decision.NextDelay(w.Interval))
 	row.Observation, _ = json.Marshal(next)
 	if decision.WakeKey() != "" && row.WakeKey == "" {
 		row.WakeKey = decision.WakeKey()

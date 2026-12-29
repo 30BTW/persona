@@ -7,11 +7,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -328,5 +331,196 @@ func TestServeWatchControlAuthorization(t *testing.T) {
 				t.Fatalf("sweepCalls = %d, want %d", h.sweepCalls, tc.wantSweeps)
 			}
 		})
+	}
+}
+
+type capabilityDevices struct {
+	known     map[string]bool
+	canonical map[string]string
+	connected []string
+	caps      map[string]bool
+	onCheck   func()
+}
+
+func (d *capabilityDevices) Has(id string) bool { return d.known[id] }
+func (d *capabilityDevices) Canonical(id string) string {
+	if c := d.canonical[id]; c != "" {
+		return c
+	}
+	return id
+}
+func (d *capabilityDevices) ConnectedNodeIDs() []string { return d.connected }
+func (d *capabilityDevices) NodeAnnounced(id, capability string) bool {
+	if d.onCheck != nil {
+		d.onCheck()
+	}
+	return d.caps[d.Canonical(id)+" "+capability]
+}
+
+func TestRequireWatchCapabilitiesDistinguishesOfflineFromUnsupported(t *testing.T) {
+	w := db.ParkWatchCondition{Machine: "box", Command: "gh pr checks 1", Trigger: "match_regex", MatchRegex: "pass"}
+
+	// Known node currently disconnected -> transient ErrWatchNodeOffline (still matches ErrWatchUnavailable).
+	disconnected := &capabilityDevices{known: map[string]bool{"box": true}}
+	err := RequireWatchCapabilities(&w, disconnected)
+	if !errors.Is(err, ErrWatchNodeOffline) || !errors.Is(err, ErrWatchUnavailable) || !IsTransientOffline(err) {
+		t.Fatalf("disconnected node err = %v, want transient ErrWatchNodeOffline", err)
+	}
+	if err := PreflightWatch(w, proto.RoutineCheckResult{}, err); err != nil {
+		t.Fatalf("preflight must defer disconnected node: %v", err)
+	}
+
+	// Alias of a known disconnected node -> ErrWatchNodeOffline.
+	aliased := &capabilityDevices{
+		known:     map[string]bool{"alias": true},
+		canonical: map[string]string{"alias": "box"},
+	}
+	aliasWatch := w
+	aliasWatch.Machine = "alias"
+	if err := RequireWatchCapabilities(&aliasWatch, aliased); !errors.Is(err, ErrWatchNodeOffline) {
+		t.Fatalf("aliased disconnected node err = %v, want ErrWatchNodeOffline", err)
+	}
+
+	// Known node connected right now without ParkWatch -> bare ErrWatchUnavailable (not transient offline).
+	unsupported := &capabilityDevices{known: map[string]bool{"box": true}, connected: []string{"box"}}
+	err = RequireWatchCapabilities(&w, unsupported)
+	if !errors.Is(err, ErrWatchUnavailable) || IsTransientOffline(err) {
+		t.Fatalf("online unsupported node err = %v, want non-transient ErrWatchUnavailable", err)
+	}
+
+	// Known node connected with base ParkWatch but lacking match_regex -> errWatchUpgradeRequired (not transient offline).
+	oldNode := &capabilityDevices{
+		known:     map[string]bool{"box": true},
+		connected: []string{"box"},
+		caps:      map[string]bool{"box " + nodeproto.ParkWatch: true},
+	}
+	err = RequireWatchCapabilities(&w, oldNode)
+	if !errors.Is(err, errWatchUpgradeRequired) || IsTransientOffline(err) {
+		t.Fatalf("online old node err = %v, want errWatchUpgradeRequired", err)
+	}
+	if preErr := PreflightWatch(w, proto.RoutineCheckResult{}, err); preErr == nil || !strings.Contains(preErr.Error(), "upgrade the node") {
+		t.Fatalf("preflight on old node = %v, want upgrade error", preErr)
+	}
+
+	// Unknown machine -> bare ErrWatchUnavailable (not transient offline).
+	unknown := &capabilityDevices{known: map[string]bool{}}
+	if err := RequireWatchCapabilities(&w, unknown); !errors.Is(err, ErrWatchUnavailable) || IsTransientOffline(err) {
+		t.Fatalf("unknown node err = %v, want non-transient ErrWatchUnavailable", err)
+	}
+
+	// Reconnect handshake race: first NodeAnnounced sees false, node connects before ConnectedNodeIDs, second check succeeds.
+	calls := 0
+	var racing *capabilityDevices
+	racing = &capabilityDevices{
+		known:     map[string]bool{"box": true},
+		connected: []string{"box"},
+		caps:      map[string]bool{},
+		onCheck: func() {
+			calls++
+			if calls == 2 {
+				racing.caps["box "+nodeproto.ParkWatch] = true
+				racing.caps["box "+nodeproto.ParkWatchPatterns] = true
+			}
+		},
+	}
+	if err := RequireWatchCapabilities(&w, racing); err != nil {
+		t.Fatalf("reconnect race err = %v, want nil", err)
+	}
+}
+
+func TestObserveAndDecideTransientOfflineGraceAndRecovery(t *testing.T) {
+	now := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+	baseHash := strings.Repeat("a", 64)
+	w := db.ParkWatchCondition{Machine: "box", Command: "gh pr checks 42", Trigger: "changed", Interval: 300, Timeout: 30}
+	baseline := ObserveWatch(w, db.ParkWatchObservation{}, proto.RoutineCheckResult{OutputHash: baseHash}, nil, now)
+
+	// 1. Multiple transient disconnects across brief LAN blips stay inside WatchOfflineGrace:
+	//    never alert, never stop AgentWait, and schedule short reconnect retries.
+	offlineErrs := []error{
+		ErrWatchNodeOffline,
+		rpc.NotSent(apierr.ErrOffline),
+		rpc.ErrClosed,
+		syscall.ECONNRESET,
+		&rpc.Error{Code: devicewire.CodeMachineOffline, Message: "read: connection reset by peer"},
+	}
+	prev := baseline
+	for i, err := range offlineErrs {
+		if !IsTransientOffline(err) {
+			t.Fatalf("case %d (%v): IsTransientOffline = false, want true", i, err)
+		}
+		at := now.Add(time.Duration(i+1) * 15 * time.Second)
+		next := ObserveWatch(w, prev, proto.RoutineCheckResult{}, err, at)
+		if next.Failure == nil || next.Failure.Code != assistantwire.TodoWaitWatchFailureCodeUnavailable {
+			t.Fatalf("probe %d: failure = %+v, want unavailable", i+1, next.Failure)
+		}
+		if next.FailureTerminal || next.Failures != i+1 || !next.OfflineSince.Equal(now.Add(15*time.Second)) {
+			t.Fatalf("probe %d: unexpected observation %+v", i+1, next)
+		}
+		if next.Baseline != baseHash {
+			t.Fatalf("probe %d: baseline lost: %q", i+1, next.Baseline)
+		}
+		for _, agentWait := range []bool{false, true} {
+			d := DecideEpisode(next, prev, agentWait)
+			if d.Alert() || d.FailedWait() || d.TerminalStop() || d.WakeKey() != "" {
+				t.Fatalf("probe %d (agentWait=%t) escalated inside grace: %+v", i+1, agentWait, d)
+			}
+			wantDelay := WatchOfflineRetryShort
+			if at.Sub(next.OfflineSince) >= time.Minute {
+				wantDelay = WatchOfflineRetryMax
+			}
+			if got := d.NextDelay(w.Interval); got != wantDelay {
+				t.Fatalf("probe %d delay = %v, want %v", i+1, got, wantDelay)
+			}
+		}
+		prev = next
+	}
+
+	// OfflineSince survives JSON round-trip (hub restart).
+	raw, err := json.Marshal(prev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var roundTripped db.ParkWatchObservation
+	if err := json.Unmarshal(raw, &roundTripped); err != nil || !roundTripped.OfflineSince.Equal(prev.OfflineSince) {
+		t.Fatalf("OfflineSince lost across JSON round-trip: %+v err=%v", roundTripped, err)
+	}
+
+	// 2. Node reconnects and poll succeeds -> resets failures and OfflineSince completely.
+	recovered := ObserveWatch(w, prev, proto.RoutineCheckResult{OutputHash: baseHash}, nil, now.Add(2*time.Minute))
+	if recovered.Failures != 0 || recovered.Failure != nil || !recovered.OfflineSince.IsZero() || recovered.FailureTold {
+		t.Fatalf("recovery did not reset offline state: %+v", recovered)
+	}
+	if got := DecideEpisode(recovered, prev, false).NextDelay(w.Interval); got != 300*time.Second {
+		t.Fatalf("post-recovery delay = %v, want 300s", got)
+	}
+
+	// 3. Node reconnects after 2 offline probes and hits a single real command error ->
+	//    Failures resets to 1 (does not combine offline blips into a 3rd command failure).
+	cmdFailAfterOffline := ObserveWatch(w, prev, proto.RoutineCheckResult{ExitCode: 1, OutputHash: baseHash}, nil, now.Add(2*time.Minute))
+	if !cmdFailAfterOffline.OfflineSince.IsZero() || cmdFailAfterOffline.Failures != 1 {
+		t.Fatalf("command failure after offline = %+v, want Failures=1 and zero OfflineSince", cmdFailAfterOffline)
+	}
+	if d := DecideEpisode(cmdFailAfterOffline, prev, false); d.Alert() || d.WakeKey() != "" {
+		t.Fatalf("first command error after offline escalated prematurely: %+v", d)
+	}
+
+	// 4. Sustained outage past WatchOfflineGrace (>= 10m and >= 3 probes) escalates cleanly with offline wording.
+	longDown := ObserveWatch(w, prev, proto.RoutineCheckResult{}, ErrWatchNodeOffline, now.Add(15*time.Second+WatchOfflineGrace))
+	dSup := DecideEpisode(longDown, prev, false)
+	if !dSup.Alert() || dSup.WakeKey() != "failures" || dSup.TerminalStop() || dSup.FailedWait() {
+		t.Fatalf("sustained offline supervisor decision = %+v", dSup)
+	}
+	dAgent := DecideEpisode(longDown, prev, true)
+	if !dAgent.FailedWait() || dAgent.WakeKey() != "" {
+		t.Fatalf("sustained offline AgentWait decision = %+v", dAgent)
+	}
+	detail := FailureAlertDetail(longDown, 3, 600)
+	if !strings.Contains(detail, "stayed offline") || strings.Contains(detail, "command may be broken") {
+		t.Fatalf("sustained offline detail = %q, want offline wording", detail)
+	}
+
+	// 5. PreflightWatch defers rpc machine-offline error.
+	if err := PreflightWatch(w, proto.RoutineCheckResult{}, &rpc.Error{Code: devicewire.CodeMachineOffline, Message: "offline"}); err != nil {
+		t.Fatalf("PreflightWatch must defer CodeMachineOffline: %v", err)
 	}
 }

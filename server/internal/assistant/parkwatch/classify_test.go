@@ -146,3 +146,16 @@ func TestPreflightAllowsPredicateStatusButRejectsMatchFailure(t *testing.T) {
 		t.Fatalf("unavailable preflight = %v", err)
 	}
 }
+
+func TestObserveNodeOfflineUnwrapsToUnavailable(t *testing.T) {
+	if !errors.Is(ErrNodeOffline, ErrUnavailable) {
+		t.Fatalf("ErrNodeOffline must unwrap to ErrUnavailable")
+	}
+	if got := ErrNodeOffline.Error(); got != "computer is offline or reconnecting" {
+		t.Fatalf("ErrNodeOffline.Error() = %q", got)
+	}
+	got := Observe("changed", 0, testHash, proto.RoutineCheckResult{}, ErrNodeOffline)
+	if got.FailureCode() != assistantwire.TodoWaitWatchFailureCodeUnavailable || got.Terminal() || got.Hit() || got.Baseline() != "" {
+		t.Fatalf("offline verdict = %+v, want non-terminal unavailable failure", got)
+	}
+}

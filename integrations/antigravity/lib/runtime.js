@@ -14,6 +14,7 @@ import {
   createTurnCompletions,
   explicitInput,
   explicitInputs,
+  hasForegroundWork,
   isRelevantTurnStep,
   joinedTurnFailure,
   lastRelevantStep,
@@ -1103,21 +1104,17 @@ function detectStuckIdleSession(rawId, acp = acpOf(rawId), { now = Date.now(), a
   if (!isSingleSessionWorker(acp, rawId)) return null;
   const stuck = acp.stuckIdleState?.(rawId, acp.proc, now);
   if (!stuck || !(stuck.count > 0)) return null;
+  const rawNative = rawNativeStateOf(rawId);
+  if (rawNative?.killed) return null;
+  const nativeIdle = rawNative?.status === "CASCADE_RUN_STATUS_IDLE";
   const runner = activeTurns.get(pid);
   if (runner) {
     if (runner.acp !== acp || runner.setupPending) return null;
     const turn = runner.turn;
     const settledOrCancelled = released(turn) || runner.waiting || turn?.cancelled || turn?.cancelUnconfirmed;
-    if (!settledOrCancelled && turn) {
-      if (turn.activeThoughtStep != null || turn.pendingThought?.trim() || turn.liveSteps?.some(step => {
-        const st = typeof step?.status === "string" ? step.status.trim().toUpperCase().replace(/^CORTEX_STEP_STATUS_/, "") : "";
-        return (st === "RUNNING" || st === "PENDING" || st === "IN_PROGRESS" || st === "QUEUED") && !!step.tool_calls?.length;
-      })) return null;
-    }
+    if (!settledOrCancelled && !nativeIdle && turn && hasForegroundWork(turn)) return null;
   }
   if (hasActiveBackgroundWork(rawId, acp)) return null;
-  const rawNative = rawNativeStateOf(rawId);
-  if (rawNative?.killed) return null;
   const postCancel = allowCancelUnconfirmed || !!runner?.turn?.cancelUnconfirmed ||
     (stuck.cancelledAt > 0 && now - stuck.cancelledAt >= stuckIdleCancelGraceMs);
   const requiredQuietMs = postCancel ? stuckIdleCancelGraceMs : stuckIdleQuietMs;
@@ -1125,7 +1122,9 @@ function detectStuckIdleSession(rawId, acp = acpOf(rawId), { now = Date.now(), a
   if (!(fileActivityAt > 0)) return null;
   const loadedAt = acp.loadedSessions.get(rawId)?.loadedAt || 0;
   const activityFloor = Math.max(fileActivityAt, acp.startedAt || 0, loadedAt, stuck.lastProgressAt || 0);
+  const singleQuietMs = stuckIdleQuietMs > 0 ? Math.min(staleNativeWorkingMs || Infinity, stuckIdleQuietMs * 2) : staleNativeWorkingMs;
   const countMet = postCancel || stuck.count >= stuckIdleMinRepeats ||
+    (nativeIdle && singleQuietMs > 0 && now - activityFloor >= singleQuietMs) ||
     (staleNativeWorkingMs > 0 && now - activityFloor >= staleNativeWorkingMs);
   if (!countMet || now - activityFloor < requiredQuietMs) return null;
   return { acp, child: acp.proc, stuck, rawNative, postCancel };

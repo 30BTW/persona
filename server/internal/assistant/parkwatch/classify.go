@@ -17,11 +17,19 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
+type nodeOfflineError struct{}
+
+func (nodeOfflineError) Error() string { return "computer is offline or reconnecting" }
+func (nodeOfflineError) Unwrap() error { return ErrUnavailable }
+
 var (
 	// ErrInvalidResult means the node returned a result that cannot be an observation.
 	ErrInvalidResult = errors.New("node returned an invalid observation or execution failure")
 	// ErrUnavailable means no capable online node executed the watch.
 	ErrUnavailable = errors.New("computer is offline or does not support command watches")
+	// ErrNodeOffline means a known computer is currently disconnected or reconnecting.
+	// It unwraps to ErrUnavailable so unavailability checks still match it.
+	ErrNodeOffline error = nodeOfflineError{}
 )
 
 // Verdict is one evaluation of a watch result. Its fields are exposed through accessors so the package adds no

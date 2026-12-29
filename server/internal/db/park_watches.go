@@ -46,6 +46,9 @@ type ParkWatchObservation struct {
 	// LastChangeAt is the latest successful observation whose OutputHash differed from the previous one.
 	// The first successful observation stamps it; a repeated hash leaves it unchanged.
 	LastChangeAt time.Time `json:"last_change_at,omitzero"`
+	// OfflineSince stamps when the current continuous transient-offline episode began.
+	// Any observation that reaches the node (success or real command failure) clears it.
+	OfflineSince time.Time `json:"offline_since,omitzero"`
 }
 
 // Older observations stored a string error. Only storage reads accept that shape;

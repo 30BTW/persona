@@ -118,6 +118,27 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     const step = nextStep(sid)
     record({ event: 'prompt_plan', sessionId: sid, text, step })
 
+    if (step.streamThought) {
+      send({
+        method: 'session/update',
+        params: { sessionId: sid, update: { sessionUpdate: 'agent_thought_chunk', content: { text: step.streamThought } } },
+      })
+    }
+    if (step.streamToolCall) {
+      send({
+        method: 'session/update',
+        params: {
+          sessionId: sid,
+          update: {
+            sessionUpdate: 'tool_call',
+            toolCallId: step.streamToolCall.id || 'tc-' + req.id,
+            name: step.streamToolCall.name || 'persona_tool',
+            status: 'in_progress',
+            rawInput: step.streamToolCall.input || {},
+          },
+        },
+      })
+    }
     if (step.streamReply) {
       send({
         method: 'session/update',
@@ -842,4 +863,167 @@ test('false-positive guards: transient steer with subsequent progress, pending p
   writeFileSync(releaseTransient, 'go')
   await until('healthy turn finishes cleanly', () => transientFx.runtime.idle() && transientFx.row(SESSION_A)?.last_text === 'Healthy steer finished.', SLOW)
   assert.equal(transientFx.runtime._debugAcp(RAW_A)?.proc?.pid, transientPid)
+})
+
+test('single missing-inputs log line with CASCADE_RUN_STATUS_IDLE recovers in 2x stuckIdleQuietMs before foreground deadline', async (t) => {
+  const fx = await setupHarness(t, {
+    sessions: [RAW_A],
+    runtimeOpts: {
+      bgWaitGraceMs: 60_000,
+      quietSettleMs: 60_000,
+      foregroundLimitMs: 60_000,
+      staleNativeWorkingMs: 60_000,
+      stuckIdleQuietMs: 120,
+      stuckIdleMinRepeats: 2,
+    },
+  })
+  fx.setPlan(RAW_A, {
+    prompts: [
+      {
+        holdForever: true,
+        ignoreCancel: true,
+        emitStuckLog: { count: 1 },
+      },
+      { reply: 'Recovered from single-line wedge.' },
+    ],
+  })
+
+  await fx.node.peer.call('session.send', { session_id: SESSION_A, text: 'Relay during reconnect', assistant: true })
+  await until('prompt reached worker', () => fx.events().some((e) => e.event === 'prompt_plan' && e.sessionId === RAW_A), SLOW)
+  const firstPid = fx.runtime._debugAcp(RAW_A)?.proc?.pid
+  assert.ok(firstPid > 0)
+
+  const oldIso = fx.ageFiles(RAW_A, 60_000)
+  fx.setSummary(RAW_A, 'CASCADE_RUN_STATUS_IDLE', 3, { notFullyIdle: 1, modifiedAt: oldIso })
+
+  // Must self-heal well before the 60s foregroundLimitMs / staleNativeWorkingMs fallback.
+  await until(
+    'single-line stuck worker automatically recycled',
+    () => isPidDead(firstPid) && fx.runtime.idle(),
+    5_000,
+  )
+  assert.ok(
+    fx.runtimeLogs.some((line) => line.includes('"event":"agy_stuck_idle_recovery"') && line.includes('"repeats":1')),
+    'must log agy_stuck_idle_recovery with repeats=1',
+  )
+  assert.equal(
+    fx.runtimeLogs.some((line) => line.includes('"event":"agy_foreground_deadline"')),
+    false,
+    'must recover before agy_foreground_deadline fires',
+  )
+
+  await fx.node.peer.call('session.send', { session_id: SESSION_A, text: 'Follow-up after recovery', assistant: true })
+  await until(
+    'follow-up completes on fresh worker',
+    () => fx.runtime.idle() && fx.row(SESSION_A)?.last_text === 'Recovered from single-line wedge.',
+    SLOW,
+  )
+  const prompts = fx.events().filter((e) => e.event === 'prompt_plan' && e.sessionId === RAW_A)
+  assert.notEqual(prompts[1].pid, firstPid)
+})
+
+test('unsettled turn with stale activeThoughtStep or unclosed RUNNING live tool_call recovers once DB is CASCADE_RUN_STATUS_IDLE, while RUNNING stays protected', async (t) => {
+  for (const variant of [
+    { name: 'stale activeThoughtStep', prompt: { streamThought: 'Thinking before wedge...', holdForever: true, ignoreCancel: true, emitStuckLog: { count: 2, delayMs: 20 } } },
+    { name: 'unclosed RUNNING tool_call', prompt: { streamToolCall: { id: 'tc-relay', name: 'persona_status' }, holdForever: true, ignoreCancel: true, emitStuckLog: { count: 1, delayMs: 20 } } },
+  ]) {
+    await t.test(variant.name, async (st) => {
+      const fx = await setupHarness(st, {
+        sessions: [RAW_A],
+        runtimeOpts: {
+          bgWaitGraceMs: 60_000,
+          quietSettleMs: 60_000,
+          foregroundLimitMs: 60_000,
+          staleNativeWorkingMs: 60_000,
+          stuckIdleQuietMs: 120,
+          stuckIdleMinRepeats: 2,
+        },
+      })
+      fx.setPlan(RAW_A, {
+        prompts: [
+          variant.prompt,
+          { reply: `Recovered (${variant.name}).` },
+        ],
+      })
+
+      await fx.node.peer.call('session.send', { session_id: SESSION_A, text: `Start ${variant.name}`, assistant: true })
+      await until('prompt reached worker', () => fx.events().some((e) => e.event === 'prompt_plan' && e.sessionId === RAW_A), SLOW)
+      const firstPid = fx.runtime._debugAcp(RAW_A)?.proc?.pid
+      assert.ok(firstPid > 0)
+
+      // Wait briefly so the thought/tool_call update and subsequent stuck log line both land.
+      await new Promise((r) => setTimeout(r, 60))
+      const oldIso = fx.ageFiles(RAW_A, 60_000)
+      fx.setSummary(RAW_A, 'CASCADE_RUN_STATUS_IDLE', 4, { notFullyIdle: 1, modifiedAt: oldIso })
+
+      await until(
+        `wedged worker with ${variant.name} recycled before foreground deadline`,
+        () => isPidDead(firstPid) && fx.runtime.idle(),
+        5_000,
+      )
+      assert.ok(
+        fx.runtimeLogs.some((line) => line.includes('"event":"agy_stuck_idle_recovery"')),
+        'must emit agy_stuck_idle_recovery',
+      )
+      assert.equal(
+        fx.runtimeLogs.some((line) => line.includes('"event":"agy_foreground_deadline"')),
+        false,
+        'must not wait for agy_foreground_deadline',
+      )
+
+      await fx.node.peer.call('session.send', { session_id: SESSION_A, text: 'After recovery', assistant: true })
+      await until(
+        'subsequent turn succeeds on fresh worker',
+        () => fx.runtime.idle() && fx.row(SESSION_A)?.last_text === `Recovered (${variant.name}).`,
+        SLOW,
+      )
+    })
+  }
+
+  // False-positive guard: when summary DB still reports CASCADE_RUN_STATUS_RUNNING, active foreground
+  // thought/tool work stays protected even if a stray missing-inputs line appeared.
+  await t.test('CASCADE_RUN_STATUS_RUNNING with active live tool_call stays protected', async (st) => {
+    const fx = await setupHarness(st, {
+      sessions: [RAW_A],
+      runtimeOpts: {
+        bgWaitGraceMs: 60_000,
+        quietSettleMs: 60_000,
+        foregroundLimitMs: 60_000,
+        staleNativeWorkingMs: 60_000,
+        stuckIdleQuietMs: 100,
+        stuckIdleMinRepeats: 2,
+      },
+    })
+    const release = join(fx.home, 'release-running')
+    fx.setPlan(RAW_A, {
+      prompts: [
+        {
+          streamToolCall: { id: 'tc-active', name: 'persona_long_tool' },
+          holdUntilFile: release,
+          emitStuckLog: { count: 3, delayMs: 20 },
+          finishReply: 'Active tool finished.',
+        },
+      ],
+    })
+
+    await fx.node.peer.call('session.send', { session_id: SESSION_A, text: 'Long tool turn', assistant: true })
+    await until('prompt reached worker', () => fx.events().some((e) => e.event === 'prompt_plan' && e.sessionId === RAW_A), SLOW)
+    const activePid = fx.runtime._debugAcp(RAW_A)?.proc?.pid
+    assert.ok(activePid > 0)
+
+    await new Promise((r) => setTimeout(r, 50))
+    const oldIso = fx.ageFiles(RAW_A, 60_000)
+    fx.setSummary(RAW_A, 'CASCADE_RUN_STATUS_RUNNING', 4, { notFullyIdle: 0, modifiedAt: oldIso })
+
+    await new Promise((r) => setTimeout(r, 320))
+    assert.equal(isPidDead(activePid), false, 'RUNNING foreground tool_call must not be killed')
+
+    writeFileSync(release, 'go')
+    await until(
+      'active turn finishes on same worker',
+      () => fx.runtime.idle() && fx.row(SESSION_A)?.last_text === 'Active tool finished.',
+      SLOW,
+    )
+    assert.equal(fx.runtime._debugAcp(RAW_A)?.proc?.pid, activePid)
+  })
 })

@@ -214,9 +214,32 @@ type parkWatchIntegrationDevices struct {
 	hash       string
 	summary    string
 	exitCode   int
+	offline    bool
+}
+
+func (d *parkWatchIntegrationDevices) setOffline(v bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.offline = v
+}
+
+func (d *parkWatchIntegrationDevices) ConnectedNodeIDs() []string {
+	d.mu.Lock()
+	off := d.offline
+	d.mu.Unlock()
+	if off {
+		return nil
+	}
+	return d.autonomyTestDevices.ConnectedNodeIDs()
 }
 
 func (d *parkWatchIntegrationDevices) NodeAnnounced(_, capability string) bool {
+	d.mu.Lock()
+	off := d.offline
+	d.mu.Unlock()
+	if off {
+		return false
+	}
 	return capability == nodeproto.ParkWatch || capability == nodeproto.ParkWatchPatterns || capability == nodeproto.ParkWatchSinkRedirects
 }
 
@@ -933,4 +956,93 @@ func TestAutonomousParkWatchForbiddenAndStoreErrorFailClosed(t *testing.T) {
 	if !logs.has("manual watch check authorization failed (approval_store_error)") {
 		t.Fatalf("expected approval_store_error log")
 	}
+}
+
+func TestParkWatchSurvivesTransientNodeReconnectBlipsAndResumes(t *testing.T) {
+	ctx := context.Background()
+	svc, st, devs, _, _ := seedParkWatchService(t, settings.OrchestrationAutonomous, false)
+
+	todoID, _ := spawnSupervisedTodo(t, svc, devs, "Wait for PR checks to merge")
+	until := time.Now().UTC().Add(time.Hour).Format(time.RFC3339)
+	const cmd = "gh pr checks 49283"
+	parkArgs := mustJSON(t, map[string]any{
+		"todo_id":    todoID,
+		"verdict":    "parked",
+		"waiting_on": "external_event",
+		"until":      until,
+		"reason":     "Wait for PR checks to complete",
+		"evidence": map[string]any{
+			"kind":       "watch",
+			"target":     "PR #49283",
+			"wake":       "Checks change",
+			"next_actor": "external",
+			"watch": map[string]any{
+				"machine":    "server",
+				"command":    cmd,
+				"trigger":    "changed",
+				"interval_s": 300,
+				"timeout_s":  10,
+			},
+		},
+	})
+	if res := svc.Tool(ctx, assistant.ToolCall{Name: "task_review", MachineID: "server", SessionID: "main-sess", Arguments: parkArgs}); res.IsError {
+		t.Fatalf("park watch failed: %+v", res)
+	}
+	parkAt := watchParkAtFromTodo(t, svc, todoID)
+	waitUntilTrue(t, "initial baseline observation", func() bool {
+		row, ok := st.rowFor(todoID, parkAt)
+		if !ok {
+			return false
+		}
+		var obs db.ParkWatchObservation
+		return json.Unmarshal(row.Observation, &obs) == nil && obs.Baseline != ""
+	})
+
+	// Simulate 3 consecutive polls landing during brief LAN disconnect/reconnect blips.
+	devs.setOffline(true)
+	for i := 1; i <= 3; i++ {
+		beforeFinishes := st.finishes()
+		st.makeDue(todoID, parkAt, time.Now().UTC().Add(-time.Second))
+		requestManualWatchCheckUntil(t, svc, todoID, parkAt, fmt.Sprintf("offline probe %d recorded", i), func() bool {
+			return st.finishes() > beforeFinishes
+		})
+		row, ok := st.rowFor(todoID, parkAt)
+		if !ok || row.Stopped || row.WakeKey != "" {
+			t.Fatalf("offline probe %d prematurely ended watch: %+v", i, row)
+		}
+		if row.NextAt.Sub(time.Now().UTC()) > 30*time.Second {
+			t.Fatalf("offline probe %d did not schedule short retry delay: next_at=%v", i, row.NextAt)
+		}
+		var obs db.ParkWatchObservation
+		if err := json.Unmarshal(row.Observation, &obs); err != nil || obs.Failures != i || obs.OfflineSince.IsZero() {
+			t.Fatalf("offline probe %d observation = %+v err=%v", i, obs, err)
+		}
+		item := fetchTodoView(t, svc, todoID)
+		sup, _ := item["supervision"].(map[string]any)
+		if sup["state"] != "parked" {
+			t.Fatalf("offline probe %d bounced parked task to state=%v", i, sup["state"])
+		}
+	}
+
+	// Node reconnects and output changes -> resets offline failure streak and wakes review on real hit.
+	devs.setOffline(false)
+	devs.setOutput(strings.Repeat("b", 64), "all checks green", 0)
+	beforeFinishes := st.finishes()
+	st.makeDue(todoID, parkAt, time.Now().UTC().Add(-time.Second))
+	requestManualWatchCheckUntil(t, svc, todoID, parkAt, "post-reconnect hit wakes watch", func() bool {
+		return st.finishes() > beforeFinishes
+	})
+	row, ok := st.rowFor(todoID, parkAt)
+	if !ok || !strings.HasPrefix(row.WakeKey, "hit@") {
+		t.Fatalf("post-reconnect row = %+v, want hit wake", row)
+	}
+	var obs db.ParkWatchObservation
+	if err := json.Unmarshal(row.Observation, &obs); err != nil || !obs.Hit || obs.Failures != 0 || !obs.OfflineSince.IsZero() {
+		t.Fatalf("post-reconnect observation = %+v err=%v", obs, err)
+	}
+	waitUntilTrue(t, "hit transitions supervision to pending_review", func() bool {
+		item := fetchTodoView(t, svc, todoID)
+		sup, _ := item["supervision"].(map[string]any)
+		return sup["state"] == "pending_review"
+	})
 }
