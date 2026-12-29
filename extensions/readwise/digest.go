@@ -316,13 +316,16 @@ func formatDigestBudget(scan digestScan, req digestRequest, token string, maxRun
 	}
 	worstHeader := digestHeaderLine(req, queryDisplay, categoryDisplay, scan.Pages, len(scan.Docs), len(scoped),
 		unread, inProgress, finished, unknown, withNotes, len(matched), len(matched), scan.HasMore)
-	worstTail := digestCapFooter(len(matched), len(matched))
-	worstLimitMore := digestLimitFooter(req, len(matched), len(matched)) + digestMoreFooter(req.Pages, scan.HasMore)
-	if len(worstLimitMore) > len(worstTail) {
-		worstTail = worstLimitMore
+	worstCap := digestCapFooter(len(matched), len(matched))
+	worstLimit := ""
+	if len(matched) > req.Limit {
+		worstLimit = digestLimitFooter(req, len(candidates), len(matched))
 	}
-	budgetRunes := maxRunes - utf8.RuneCountInString(worstHeader) - utf8.RuneCountInString(worstTail)
-	budgetBytes := maxBytes - len(worstHeader) - len(worstTail)
+	worstLimitMore := worstLimit + digestMoreFooter(req.Pages, scan.HasMore)
+	worstTailRunes := max(utf8.RuneCountInString(worstCap), utf8.RuneCountInString(worstLimitMore))
+	worstTailBytes := max(len(worstCap), len(worstLimitMore))
+	budgetRunes := maxRunes - utf8.RuneCountInString(worstHeader) - worstTailRunes
+	budgetBytes := maxBytes - len(worstHeader) - worstTailBytes
 	emitted, usedRunes, usedBytes := 0, 0, 0
 	capReached := false
 	if budgetRunes < 0 || budgetBytes < 0 {

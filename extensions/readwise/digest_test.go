@@ -912,6 +912,116 @@ func TestDigestQueryAllowsOrdinaryWordWithDigits(t *testing.T) {
 	}
 }
 
+func TestDigestBudgetLimitAndMoreFooterNearOutputCap(t *testing.T) {
+	token := testToken
+	req := digestRequest{Location: "new", Status: "all", Pages: 1, Limit: maxDigestLimit}
+	const totalDocs = 60
+	buildDocs := func(urlPad, firstExtra int) []document {
+		docs := make([]document, totalDocs)
+		for i := range docs {
+			pad := urlPad
+			if i == 0 {
+				pad += firstExtra
+			}
+			docs[i] = document{
+				ID:              fmt.Sprintf("doc-%02d", i+1),
+				Title:           fmt.Sprintf("%02d ", i+1) + strings.Repeat("阅", 400),
+				Author:          "Author",
+				SiteName:        "Site",
+				SourceURL:       "https://example.com/" + strings.Repeat("a", pad),
+				ReadingProgress: 0.5,
+				LastMovedAt:     "2026-12-01T00:00:00Z",
+			}
+		}
+		return docs
+	}
+	fullLen := func(docs []document) int {
+		scan := digestScan{Docs: docs, Pages: 1, HasMore: true}
+		return len(formatDigestBudget(scan, req, token, 1<<20, 1<<20))
+	}
+	baseLen := fullLen(buildDocs(0, 0))
+	// Fit case: header + 50 complete docs + limit footer + more footer fit
+	// just under the 90000-byte cap, with no clip and both footers intact.
+	targetFit := maxDigestOutputBytes - 5
+	delta := targetFit - baseLen
+	if delta <= 0 {
+		t.Fatalf("base digest too large: %d", baseLen)
+	}
+	basePad, rem := delta/maxDigestLimit, delta%maxDigestLimit
+	if basePad+rem > 900 {
+		t.Fatalf("fit padding too large: pad=%d rem=%d", basePad, rem)
+	}
+	fitDocs := buildDocs(basePad, rem)
+	if got := fullLen(fitDocs); got != targetFit {
+		t.Fatalf("fit full output bytes = %d, want %d", got, targetFit)
+	}
+	fitScan := digestScan{Docs: fitDocs, Pages: 1, HasMore: true}
+	fitOut := formatDigestBudget(fitScan, req, token, maxDigestOutputRunes, maxDigestOutputBytes)
+	if len(fitOut) > maxDigestOutputBytes || utf8.RuneCountInString(fitOut) > maxDigestOutputRunes {
+		t.Fatalf("fit output exceeded limits: %d bytes %d runes", len(fitOut), utf8.RuneCountInString(fitOut))
+	}
+	if len(fitOut) != targetFit || strings.Contains(fitOut, digestTruncatedNote) {
+		t.Fatalf("fit output was clipped: len=%d want=%d", len(fitOut), targetFit)
+	}
+	if got := strings.Count(fitOut, "\n- "); got != maxDigestLimit {
+		t.Fatalf("fit emitted docs = %d, want %d", got, maxDigestLimit)
+	}
+	if h := parseDigestHeader(t, fitOut); h["showing"] != strconv.Itoa(maxDigestLimit) || h["matched"] != strconv.Itoa(totalDocs) || h["more pages"] != "yes" {
+		t.Fatalf("fit header = %+v", h)
+	}
+	if !strings.Contains(fitOut, "Showing first 50 of 60 matched documents; narrow the filters (location, category, query or status) to see more.\n") {
+		t.Fatalf("fit output missing limit footer:\n%s", fitOut[max(0, len(fitOut)-300):])
+	}
+	if !strings.Contains(fitOut, "More pages remain unscanned; increase pages (up to 5) or narrow the filters.\n") {
+		t.Fatalf("fit output missing more-pages footer:\n%s", fitOut[max(0, len(fitOut)-300):])
+	}
+	if strings.Contains(strings.ToLower(fitOut), "raise limit") || strings.Contains(fitOut, "(output cap reached)") {
+		t.Fatalf("fit output has unexpected limit/cap wording:\n%s", fitOut[max(0, len(fitOut)-300):])
+	}
+
+	// Near-cap case: size the 50 candidates so an empty limit-footer
+	// reservation would emit 50 docs and overflow 90000 bytes into
+	// clipDigestOutput (cutting the tail). The fixed reservation must stop at
+	// 49 complete docs with a complete cap footer and no clip notice.
+	limitMore := digestLimitFooter(req, maxDigestLimit, totalDocs) + digestMoreFooter(req.Pages, true)
+	capWorst := digestCapFooter(totalDocs, totalDocs)
+	gap := len(limitMore) - len(capWorst)
+	if gap <= 0 {
+		t.Fatalf("expected non-empty limit+more footer reserve, gap=%d", gap)
+	}
+	targetOver := maxDigestOutputBytes + gap - 10
+	deltaOver := targetOver - baseLen
+	basePadOver, remOver := deltaOver/maxDigestLimit, deltaOver%maxDigestLimit
+	if basePadOver+remOver > 900 {
+		t.Fatalf("over padding too large: pad=%d rem=%d", basePadOver, remOver)
+	}
+	overDocs := buildDocs(basePadOver, remOver)
+	if got := fullLen(overDocs); got != targetOver || got <= maxDigestOutputBytes {
+		t.Fatalf("over full output bytes = %d, want %d (> %d)", got, targetOver, maxDigestOutputBytes)
+	}
+	overScan := digestScan{Docs: overDocs, Pages: 1, HasMore: true}
+	overOut := formatDigestBudget(overScan, req, token, maxDigestOutputRunes, maxDigestOutputBytes)
+	if len(overOut) > maxDigestOutputBytes || utf8.RuneCountInString(overOut) > maxDigestOutputRunes {
+		t.Fatalf("over output exceeded limits: %d bytes %d runes", len(overOut), utf8.RuneCountInString(overOut))
+	}
+	if strings.Contains(overOut, digestTruncatedNote) {
+		t.Fatalf("over output was clipped mid-tail:\n%s", overOut[max(0, len(overOut)-300):])
+	}
+	emitted := strings.Count(overOut, "\n- ")
+	if emitted != maxDigestLimit-1 {
+		t.Fatalf("over emitted docs = %d, want %d", emitted, maxDigestLimit-1)
+	}
+	if h := parseDigestHeader(t, overOut); h["showing"] != strconv.Itoa(emitted) || h["matched"] != strconv.Itoa(totalDocs) || h["more pages"] != "yes" {
+		t.Fatalf("over header = %+v", h)
+	}
+	if wantCap := digestCapFooter(emitted, totalDocs); !strings.HasSuffix(overOut, wantCap) {
+		t.Fatalf("over output missing complete cap footer %q, tail=%q", wantCap, overOut[max(0, len(overOut)-200):])
+	}
+	if strings.Contains(overOut, "ID: doc-50") {
+		t.Fatal("over output included an incomplete candidate beyond emitted count")
+	}
+}
+
 func TestDigestRedactsSecretsAndSkipsSecretIDs(t *testing.T) {
 	docs := []document{
 		{
