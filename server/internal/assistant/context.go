@@ -353,7 +353,7 @@ func (s *Service) contextSnapshotRev(ctx context.Context, scope string, backgrou
 	if leaderDirect && !main && !background {
 		// A direction leader under the direct prompt profile (leaderDirectOn): the direct snapshot of the tasks its scope
 		// shows. Without a main conversation the scope is "" and the leader sees every task, as under the standard profile.
-		return prompts.RenderSnapshotDirect(models.BriefingHintsSnapshot(ctx, s.models(), livesnapshot.Direct(out, scope, true)), out.Language), rev
+		return prompts.RenderSnapshotDirect(models.BriefingHintsSnapshot(ctx, s.models(), livesnapshot.KeepMissed(livesnapshot.Direct(out, scope, true), false)), out.Language), rev
 	}
 	visitor := s.visitor(ctx, machine, self)
 	if cfg.collaborationRolesOn() {
@@ -371,7 +371,7 @@ func (s *Service) contextSnapshotRev(ctx context.Context, scope string, backgrou
 	} else if !main && scope == "" && self != "" && (cfg.Main != "" || s.runsScheduledTask(ctx, self)) {
 		out.NoOverview = true
 	}
-	out = livesnapshot.Scope(out, scope)
+	out = livesnapshot.KeepMissed(livesnapshot.Scope(out, scope), main && !background)
 	if out.NoOverview && s.live.phone.Active(machine, self, out.Now) && (!background || backgroundKeepsContext(cfg)) {
 		out.NoPhone, out.Apps = false, snap.Apps
 	}
