@@ -138,6 +138,8 @@ CREATE INDEX todo_decisions_card_lookup ON public.todo_decisions USING btree (to
 CREATE UNIQUE INDEX todo_decisions_pkey ON public.todo_decisions USING btree (id)
 CREATE UNIQUE INDEX todo_decisions_todo_ask_id ON public.todo_decisions USING btree (todo_id, ask_id) WHERE (ask_id <> ''::text)
 CREATE UNIQUE INDEX todo_freshness_signals_todo_id_source_kind_source_ref_key ON public.todo_freshness_signals USING btree (todo_id, source_kind, source_ref)
+CREATE UNIQUE INDEX todo_history_segments_pkey ON public.todo_history_segments USING btree (kind, entity_id, version, seq)
+CREATE UNIQUE INDEX todo_history_segments_kind_entity_id_position_key ON public.todo_history_segments USING btree (kind, entity_id, "position")
 CREATE UNIQUE INDEX todo_images_pkey ON public.todo_images USING btree (todo_id, id)
 CREATE UNIQUE INDEX todo_images_todo_id_position_key ON public.todo_images USING btree (todo_id, "position")
 CREATE UNIQUE INDEX todo_imports_pkey ON public.todo_imports USING btree (source, external_id)
@@ -191,6 +193,7 @@ reference assistant_custody.todo_id
 reference checkpoint_forks.parent_todo_id
 reference dispatch_wait_records.todo_id
 reference dispatch_wait_wake_outbox.todo_id
+reference interaction_prior_metadata.todo_id
 reference interactions.todo_id
 reference model_routing.todo_id
 reference overview_outline_nodes.source_todo_id
@@ -237,6 +240,8 @@ todo_context_handoffs.todo_context_handoffs_todo_id_fkey FOREIGN KEY (todo_id) R
 todo_decisions.todo_decisions_supersedes_id_fkey FOREIGN KEY (supersedes_id) REFERENCES todo_decisions(id) ON DELETE SET NULL
 todo_decisions.todo_decisions_todo_id_fkey FOREIGN KEY (todo_id) REFERENCES todos(id) ON DELETE CASCADE
 todo_freshness_signals.todo_freshness_signals_todo_id_fkey FOREIGN KEY (todo_id) REFERENCES todos(id) ON DELETE CASCADE
+todo_history_segments.todo_history_segments_brief_id_fkey FOREIGN KEY (brief_id) REFERENCES task_briefs(id) ON DELETE CASCADE
+todo_history_segments.todo_history_segments_todo_id_fkey FOREIGN KEY (todo_id) REFERENCES todos(id) ON DELETE CASCADE
 todo_images.todo_images_todo_id_fkey FOREIGN KEY (todo_id) REFERENCES todos(id) ON DELETE CASCADE
 todo_imports.todo_imports_todo_id_fkey FOREIGN KEY (todo_id) REFERENCES todos(id) ON DELETE SET NULL
 todo_pr_followups.todo_pr_followups_todo_id_fkey FOREIGN KEY (todo_id) REFERENCES todos(id) ON DELETE CASCADE

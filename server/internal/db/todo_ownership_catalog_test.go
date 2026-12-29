@@ -28,7 +28,7 @@ func TestTodoOwnershipCoversTheSchema(t *testing.T) {
 	// (dispatch_wait_wake_outbox, project_todo_*), and notes of a conversation or a direction that mention it. A mention
 	// may name a plain personal to-do, so it cannot make one a task. Where it is read only while its to-do exists, as
 	// assistant_conversation_topics is, the split has to look in both tables. State that only a task has is no mention.
-	mentions := strings.Fields(`agent_placements assistant_custody interactions model_routing supervision_triage todo_instance_events
+	mentions := strings.Fields(`agent_placements assistant_custody interactions interaction_prior_metadata model_routing supervision_triage todo_instance_events
 		dispatch_wait_wake_outbox project_todo_adopt_evidence project_todo_followups project_todo_mappings project_todo_projections
 		assistant_conversation_topics overview_outline_nodes todo_source_keys`)
 

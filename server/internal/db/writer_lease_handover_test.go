@@ -357,7 +357,7 @@ func TestManagerWriterLeaseHandoverConcurrencyNoDeadlock(t *testing.T) {
 		overlay := []SettingOverlayOp{
 			{Key: "assistant.acceptance", Value: []byte(`"acc"`)},
 			{Key: "assistant.tasks", Value: []byte(`[]`)},
-			{Key: "assistant.todo_stages", Value: []byte(`{}`)},
+			{Key: "assistant.todo_categories", Value: []byte(`{}`)},
 			{Key: "race.z_key", Value: []byte(`"z"`)},
 			{Key: "race.a_key", Value: []byte(`"a"`)},
 		}

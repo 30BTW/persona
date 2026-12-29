@@ -130,8 +130,10 @@ func TestPostgresWholeInstallRoundTrip(t *testing.T) {
 			`INSERT INTO schema_migrations VALUES ($1, $2, $3)`,
 			`CREATE TABLE backup_sample (id integer PRIMARY KEY, value text)`,
 			`INSERT INTO backup_sample VALUES (1, 'original')`,
+			// Restore merges memory-purge tombstones through the settings table.
+			`CREATE TABLE settings (key text PRIMARY KEY, value jsonb NOT NULL, updated_at timestamptz DEFAULT now())`,
 		}
-		params := [][]any{{}, {item.version, "0001_test.sql", item.part}, {}, {}}
+		params := [][]any{{}, {item.version, "0001_test.sql", item.part}, {}, {}, {}}
 		if item.target.Part == "manager" {
 			statements = append(statements, `CREATE TABLE sealing_key (fingerprint text)`, `INSERT INTO sealing_key VALUES ($1)`)
 			params = append(params, []any{}, []any{secretkey.Fingerprint(managerKey)})

@@ -237,6 +237,24 @@ func TestPutNodeSessionSQLParameterConsistency(t *testing.T) {
 				}
 				valExpr = strings.TrimSuffix(when, guard) + " THEN " + branch
 			}
+			if key == "enforce_readonly_os_sandbox" {
+				// #45675 compares the persisted runtime with the incoming one so a runtime change
+				// tightens the sandbox; the comparison uses the runtime INSERT parameter ($87::text),
+				// while the sandbox value itself is this key's INSERT parameter ($88::boolean).
+				// Exempt only that runtime-change comparison, never another reference.
+				runtime := singleParam("enforce_readonly_runtime")
+				sandbox := singleParam(key)
+				normalized := strings.Join(strings.Fields(valExpr), " ")
+				expected := "CASE WHEN NULLIF(settings.value->>'enforce_readonly_runtime', '') IS NULL THEN " +
+					sandbox + "::boolean ELSE COALESCE((settings.value->>'enforce_readonly_os_sandbox')::boolean, false) " +
+					"AND (settings.value->>'enforce_readonly_runtime' <> " + runtime + "::text OR " +
+					sandbox + "::boolean) END"
+				if normalized != expected {
+					t.Fatalf("unexpected enforce_readonly_os_sandbox runtime comparison: %s", normalized)
+				}
+				valExpr = strings.Replace(normalized,
+					"settings.value->>'enforce_readonly_runtime' <> "+runtime+"::text OR ", "", 1)
+			}
 			refs := optCastRe.FindAllStringSubmatch(valExpr, -1)
 			if key == "started_at_unknown" {
 				// started_at_unknown checks $6::timestamptz (started_at) to preserve legacy unknown starts.

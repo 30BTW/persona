@@ -26,20 +26,20 @@ func TestPostgresMergeMemoryPurgeTombstones(t *testing.T) {
 		}}}
 	raw, err := json.Marshal(current)
 	if err != nil {
-		t.Fatal(err)
+		fatal(t, err)
 	}
 	it.exec(t, it.manager, `INSERT INTO settings(key,value) VALUES($1,$2)`, memorypurge.SettingKey, raw)
 	if err := it.backend.MergeMemoryPurge(it.ctx, it.manager, it.hub.Database); err != nil {
-		t.Fatal(err)
+		fatal(t, err)
 	}
 	conn, err := it.backend.connect(it.ctx, it.hub, it.hub.Database)
 	if err != nil {
-		t.Fatal(err)
+		fatal(t, err)
 	}
 	defer closeConn(it.ctx, conn)
 	restored, err := readPurgeLedger(it.ctx, conn)
 	if err != nil || restored.Epoch <= current.Epoch || !memorypurge.ArchiveBlocked(restored) ||
 		!memorypurge.TargetBlocked(restored, target) || restored.Intents[id].Phase != assistantwire.PurgeFenced {
-		t.Fatalf("restored ledger: %+v %v", restored, err)
+		fatalf(t, "restored ledger: %+v %v", restored, err)
 	}
 }
