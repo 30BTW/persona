@@ -59,15 +59,7 @@ public struct TaskTransport: Sendable {
     }
 
     package static func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .custom { decoder in
-            let value = try decoder.singleValueContainer()
-            guard let date = JSON.parseDate(try value.decode(String.self)) else {
-                throw DecodingError.dataCorruptedError(in: value, debugDescription: "Expected an RFC 3339 timestamp")
-            }
-            return date
-        }
-        return try decoder.decode(type, from: data)
+        try JSON.strictDecoder.decode(type, from: data)
     }
 
     package struct Response: Sendable {
@@ -76,7 +68,7 @@ public struct TaskTransport: Sendable {
 
         package func checked() throws -> Response {
             guard (200..<300).contains(http.statusCode) else {
-                let error = try? JSONDecoder().decode(ErrorBody.self, from: data)
+                let error = try? JSON.plainDecoder.decode(ErrorBody.self, from: data)
                 throw TaskRequestError.http(status: http.statusCode, code: error?.code, message: error?.error)
             }
             return self

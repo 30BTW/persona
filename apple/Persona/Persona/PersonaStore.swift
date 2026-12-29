@@ -209,7 +209,7 @@ final class PersonaStore {
         _ = NativeStateMigration.defaults(defaults)
         frameCache.countLimit = 6
         imageCache.countLimit = 32 // avatars: a few personas, each at a few sizes
-        if let data = try? Data(contentsOf: indexURL), let list = try? JSONDecoder().decode([PersonaInfo].self, from: data) {
+        if let data = try? Data(contentsOf: indexURL), let list = try? JSON.plainDecoder.decode([PersonaInfo].self, from: data) {
             offered = Persona.builtins + list.filter(Self.supportedPackage).map(Persona.init(info:))
         }
         var saved = PersonaSelection.resolve(NativeStateMigration.readPersonaID(from: defaults))
@@ -220,7 +220,7 @@ final class PersonaStore {
             launchChoice = saved
         }
         #endif
-        if let data = try? Data(contentsOf: shownURL), let info = try? JSONDecoder().decode(PersonaInfo.self, from: data),
+        if let data = try? Data(contentsOf: shownURL), let info = try? JSON.plainDecoder.decode(PersonaInfo.self, from: data),
            info.id == saved, Self.supportedPackage(info), isOnPhone(Persona(info: info)) {
             current = Persona(info: info)
         } else if let p = offered.first(where: { $0.id == saved }), isOnPhone(p) {
@@ -242,7 +242,7 @@ final class PersonaStore {
     private func remember(_ p: Persona) {
         guard let m = p.manifest else { try? FileManager.default.removeItem(at: shownURL); return }
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        try? JSONEncoder().encode(PersonaInfo(id: p.id, rev: p.rev, bytes: 0, manifest: m)).write(to: shownURL, options: .atomic)
+        try? JSON.plainEncoder.encode(PersonaInfo(id: p.id, rev: p.rev, bytes: 0, manifest: m)).write(to: shownURL, options: .atomic)
     }
 
     func directory(_ p: Persona) -> URL { root.appending(path: p.id).appending(path: p.rev, directoryHint: .isDirectory) }
@@ -476,7 +476,7 @@ final class PersonaStore {
                 }
                 offered = Persona.builtins + list.packages.map(Persona.init(info:))
                 try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-                try? JSONEncoder().encode(list.packages).write(to: indexURL, options: .atomic)
+                try? JSON.plainEncoder.encode(list.packages).write(to: indexURL, options: .atomic)
                 return apply(.listChoice(request, api, list.current))
             }
 
@@ -898,7 +898,7 @@ nonisolated extension APIClient {
     /// it lists its packages at /api/v1/personas, and the choice stays the device's.
     func looks() async throws -> LookList? {
         do {
-            return try JSONDecoder().decode(LookList.self, from: try await request("GET", "/api/v1/looks"))
+            return try JSON.plainDecoder.decode(LookList.self, from: try await request("GET", "/api/v1/looks"))
         } catch let e as APIError where e.status == 404 {
             return nil
         }
@@ -916,13 +916,13 @@ nonisolated extension APIClient {
             }
         }
         let data = try await request("PUT", "/api/v1/looks/current", body: Body(id: id, ifUnset: ifUnset ? true : nil))
-        return (try? JSONDecoder().decode(LookCurrent.self, from: data)) ?? LookCurrent(id: id, effective: id)
+        return (try? JSON.plainDecoder.decode(LookCurrent.self, from: data)) ?? LookCurrent(id: id, effective: id)
     }
 
     /// GET /api/v1/personas: the packages on the hub that check out (docs/protocol/protocol.md「REST (App → hub)」).
     func personas() async throws -> [PersonaInfo] {
         struct List: Decodable { var personas: [PersonaInfo] }
-        return try JSONDecoder().decode(List.self, from: try await request("GET", "/api/v1/personas")).personas
+        return try JSON.plainDecoder.decode(List.self, from: try await request("GET", "/api/v1/personas")).personas
     }
 
     /// A file of a package (`PersonaManifest.files`), past the system's URL cache: the store keeps it on disk.

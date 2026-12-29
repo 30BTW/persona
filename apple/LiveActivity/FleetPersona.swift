@@ -1,5 +1,6 @@
 import Foundation
 import OSLog
+import PersonaWire
 import SwiftUI
 import UIKit
 
@@ -39,13 +40,13 @@ nonisolated extension FleetLook {
     static var saved: FleetLook {
         let store = FleetLookStore.shared
         let data = store.read(FleetLookStore.lookFile)
-        let look = data.flatMap { try? JSONDecoder().decode(FleetLook.self, from: $0) }
+        let look = data.flatMap { try? JSON.plainDecoder.decode(FleetLook.self, from: $0) }
         FleetLookReport.note { $0.saved(store.root != nil, look) }
         return look ?? standard
     }
 
     static func load(_ store: FleetLookStore) -> FleetLook {
-        store.read(FleetLookStore.lookFile).flatMap { try? JSONDecoder().decode(FleetLook.self, from: $0) } ?? standard
+        store.read(FleetLookStore.lookFile).flatMap { try? JSON.plainDecoder.decode(FleetLook.self, from: $0) } ?? standard
     }
 
     /// The package's picture for a state at the size it is drawn, as saved, when this look is a package's; read on its
@@ -78,7 +79,7 @@ nonisolated extension FleetLook {
         } else {
             _ = store.save(nil) // a built-in: no picture of the user's left behind
         }
-        if look != load(store), let data = try? JSONEncoder().encode(look), store.write(data, FleetLookStore.lookFile) {
+        if look != load(store), let data = try? JSON.plainEncoder.encode(look), store.write(data, FleetLookStore.lookFile) {
             changed = true
         }
         return changed
@@ -392,7 +393,7 @@ nonisolated struct FleetLookReport: Codable, Hashable, Sendable {
 
     /// What the extension wrote last; nil when it never did (or this bundle cannot read it).
     static var seen: FleetLookReport? {
-        FleetLookStore.shared.read(FleetLookStore.seenFile).flatMap { try? JSONDecoder().decode(FleetLookReport.self, from: $0) }
+        FleetLookStore.shared.read(FleetLookStore.seenFile).flatMap { try? JSON.plainDecoder.decode(FleetLookReport.self, from: $0) }
     }
 
     nonisolated(unsafe) private static var current = FleetLookReport()
@@ -413,7 +414,7 @@ nonisolated struct FleetLookReport: Codable, Hashable, Sendable {
         }
         guard let due else { return }
         FleetLookStore.log.notice("extension drew \(due.content ?? "no look in the content", privacy: .public); container \(due.container == true ? "yes" : "no", privacy: .public), saved \(due.saved ?? "-", privacy: .public), face \(due.facesPackage ?? "-", privacy: .public) \(due.faceFile ?? "none", privacy: .public) \(due.faceBytes ?? 0) bytes")
-        if let data = try? JSONEncoder().encode(due) { _ = FleetLookStore.shared.write(data, FleetLookStore.seenFile) }
+        if let data = try? JSON.plainEncoder.encode(due) { _ = FleetLookStore.shared.write(data, FleetLookStore.seenFile) }
     }
 }
 

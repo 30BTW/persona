@@ -337,7 +337,7 @@ enum MediaTool {
             throw ToolFailure(.unavailable, recentError ?? playlistError ?? "Apple Music returned no music.")
         }
         return Output.json(Output.object([
-            ("synced_at", .string(ISO8601DateFormatter().string(from: Date()))),
+            ("synced_at", .string(JSON.formatISO8601(Date()))),
             ("now_playing", now),
             ("recent", .array(recent)),
             ("playlists", .array(playlists)),
@@ -355,7 +355,7 @@ enum MediaTool {
             ("artwork_url", Output.opt(song.artwork?.url(width: 400, height: 400)?.absoluteString)),
             ("url", Output.opt(song.url?.absoluteString)),
             ("isrc", Output.opt(song.isrc)),
-            ("played_at", Output.opt(song.lastPlayedDate.map { ISO8601DateFormatter().string(from: $0) })),
+            ("played_at", Output.opt(song.lastPlayedDate.map { JSON.formatISO8601($0) })),
         ])
     }
 

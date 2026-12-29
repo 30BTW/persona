@@ -84,9 +84,7 @@ nonisolated struct ShellQuestion: Hashable, Sendable {
         defaultChoice = args?["default"].flatMap { $0.isEmpty ? nil : $0 }
         keptUntil = args?["kept_until"].flatMap { $0.isEmpty ? nil : $0 }
         if let keptUntil {
-            let formatter = ISO8601DateFormatter()
-            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-            keptAt = formatter.date(from: keptUntil) ?? ISO8601DateFormatter().date(from: keptUntil)
+            keptAt = JSON.parseDate(keptUntil)
             keptClock = keptAt?.formatted(date: .omitted, time: .shortened)
         }
     }

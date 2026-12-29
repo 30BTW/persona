@@ -38,8 +38,8 @@ enum SideSessionSamples {
             let fields: [String: Any] = [
                 "machine_id": p.machineID, "session_id": prefix + sample.id, "title": sample.title, "cwd": p.cwd,
                 "status": sample.id == "done" ? "offline" : "idle", "state": sample.state, "agent": "claude", "agent_surface": "desktop",
-                "updated_at": ISO8601DateFormatter().string(from: now.addingTimeInterval(-sample.ago)),
-                "state_since": ISO8601DateFormatter().string(from: now.addingTimeInterval(-sample.ago)),
+                "updated_at": JSON.formatISO8601(now.addingTimeInterval(-sample.ago)),
+                "state_since": JSON.formatISO8601(now.addingTimeInterval(-sample.ago)),
                 "parent_agent_id": p.sessionID, "folded_under": p.sessionID, "folded_as": SideFold.side,
                 "pending_interactions": sample.id == "asks" ? 1 : 0, "started_by_persona": false, "assistant": false,
             ]

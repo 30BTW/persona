@@ -875,18 +875,14 @@ nonisolated enum AgentSharingSiteOrigin {
 
 /// RFC3339 date parsing and cached display formatting off `body`.
 nonisolated enum AgentShareDates {
-    private static let isoFractional = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
-    private static let isoStandard = Date.ISO8601FormatStyle(includingFractionalSeconds: false)
-
     static func parseISO(_ raw: String) -> Date? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        if let parsed = try? isoFractional.parse(trimmed) { return parsed }
-        return try? isoStandard.parse(trimmed)
+        return JSON.parseDate(trimmed)
     }
 
     static func formatISO(_ date: Date) -> String {
-        isoStandard.format(date)
+        JSON.formatISO8601(date)
     }
 
     static func displayTime(_ iso: String) -> String {

@@ -91,6 +91,14 @@ import PersonaWire
         #expect(PersonalAgentCharge(nil) == nil)
         let resets = PersonalAgentCharge(PersonalAgentQuota(state: "ok", percent: 50, resetsAt: .number(1_800_000_000_000)))
         #expect(resets?.resetsAt == Date(timeIntervalSince1970: 1_800_000_000))
+        let rfcWhole = PersonalAgentCharge(PersonalAgentQuota(state: "ok", percent: 50, resetsAt: .string("2026-12-29T12:30:00Z")))
+        #expect(rfcWhole?.resetsAt == JSON.parseDate("2026-12-29T12:30:00Z"))
+        let rfcNano = PersonalAgentCharge(PersonalAgentQuota(state: "ok", percent: 50, resetsAt: .string("2026-12-29T12:30:00.123456789Z")))
+        #expect(rfcNano?.resetsAt == JSON.parseDate("2026-12-29T12:30:00.123456789Z"))
+        let rfcOffsetNano = PersonalAgentCharge(PersonalAgentQuota(state: "ok", percent: 50, resetsAt: .string("2026-12-29T20:30:00.987654321+08:00")))
+        #expect(rfcOffsetNano?.resetsAt == JSON.parseDate("2026-12-29T12:30:00.987Z"))
+        let badReset = PersonalAgentCharge(PersonalAgentQuota(state: "ok", percent: 50, resetsAt: .string("not-a-timestamp")))
+        #expect(badReset?.resetsAt == nil)
     }
 
     @Test func aQuotaInAnotherShapeNeverBreaksTheList() throws {

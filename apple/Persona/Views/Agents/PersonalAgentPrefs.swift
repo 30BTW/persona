@@ -221,23 +221,23 @@ final class PersonalAgentPrefsStore {
         cachedOwner = defaults.string(forKey: Self.cachedOwnerKey)
         hasUnownedCache = saved != nil && cachedOwner == nil
         if let migrationData = defaults.data(forKey: Self.legacyMigrationKey),
-           let decoded = try? JSONDecoder().decode(PersonalAgentPrefs.self, from: migrationData) {
+           let decoded = try? JSON.plainDecoder.decode(PersonalAgentPrefs.self, from: migrationData) {
             legacyMigrationCache = decoded
         } else if hasUnownedCache, let saved {
             legacyMigrationCache = saved
-            if let data = try? JSONEncoder().encode(saved) {
+            if let data = try? JSON.plainEncoder.encode(saved) {
                 defaults.set(data, forKey: Self.legacyMigrationKey)
             }
         }
         if let data = defaults.data(forKey: Self.localPrefsByOwnerKey),
-           let decoded = try? JSONDecoder().decode([String: PersonalAgentPrefs].self, from: data) {
+           let decoded = try? JSON.plainDecoder.decode([String: PersonalAgentPrefs].self, from: data) {
             localPrefsByOwner = decoded
         }
     }
 
     private func cache(_ p: PersonalAgentPrefs, owner: HubKey? = nil) {
         prefs = p
-        if let d = try? JSONEncoder().encode(p) { NativeStateMigration.writePrefs(d, defaults: defaults) }
+        if let d = try? JSON.plainEncoder.encode(p) { NativeStateMigration.writePrefs(d, defaults: defaults) }
         if let owner {
             let key = owner.ownerKey
             cachedOwner = key
@@ -248,7 +248,7 @@ final class PersonalAgentPrefsStore {
 
     private func persistLocalPrefs(_ p: PersonalAgentPrefs, for hub: HubKey) {
         localPrefsByOwner[hub.ownerKey] = p
-        if let data = try? JSONEncoder().encode(localPrefsByOwner) {
+        if let data = try? JSON.plainEncoder.encode(localPrefsByOwner) {
             defaults.set(data, forKey: Self.localPrefsByOwnerKey)
         }
     }

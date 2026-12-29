@@ -1,6 +1,7 @@
 // i18n-ignore-file: DEBUG screenshot samples (made-up captions, runs and cards)
 #if DEBUG
 import SwiftUI
+import PersonaWire
 
 /// The voice mode's screenshot switches (docs/assistant/voice.md 6.8):
 /// - `-showVoiceSample listening|speaking|working|paused|asking|approval|refused|plan_feedback|unprompted|ended|setup`: a
@@ -85,7 +86,7 @@ enum VoiceSample: String, CaseIterable {
     }
 
     private static func run(_ id: String, _ task: String, _ state: String, started: TimeInterval = 150, extra: [String: Any] = [:]) -> String {
-        let at = ISO8601DateFormatter().string(from: .now.addingTimeInterval(-started))
+        let at = JSON.formatISO8601(.now.addingTimeInterval(-started))
         return json(["type": "run", "id": id, "task": task, "state": state, "msg_ids": [id], "base_seq": 812, "started_at": at]
             .merging(extra) { $1 })
     }

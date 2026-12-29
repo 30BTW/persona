@@ -1,6 +1,7 @@
 // i18n-ignore-file: DEBUG-only page; its sample content is data, not interface text.
 #if DEBUG
 import SwiftUI
+import PersonaWire
 
 extension View {
     /// `-showCloseoutSample confirmed|contradicted|blocked|rows|orphaned|decision|armed`: one state of the closeout
@@ -105,7 +106,7 @@ private struct CloseoutSamplePage: View {
         let fields: [String: Any] = ["machine_id": "example", "session_id": id, "title": title, "cwd": "/example/app",
                                      "status": "done", "state": state, "agent": "claude", "pending_interactions": 0,
                                      "last_text": last, "work": work,
-                                     "updated_at": ISO8601DateFormatter().string(from: Date().addingTimeInterval(-600))]
+                                     "updated_at": JSON.formatISO8601(Date().addingTimeInterval(-600))]
         guard let data = try? JSONSerialization.data(withJSONObject: fields) else { return nil }
         return try? JSON.decoder.decode(Session.self, from: data)
     }
@@ -135,8 +136,8 @@ private struct CloseoutSamplePage: View {
     ]
 
     private static let task = TodoItem(id: "d1", title: "Release 2.4")
-    private static let askedAt = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-3600))
-    private static let deadline = ISO8601DateFormatter().string(from: Date().addingTimeInterval(5 * 3600))
+    private static let askedAt = JSON.formatISO8601(Date().addingTimeInterval(-3600))
+    private static let deadline = JSON.formatISO8601(Date().addingTimeInterval(5 * 3600))
 
     private static func ask(why: String) -> TodoAsk {
         let irreversible = why == "irreversible"

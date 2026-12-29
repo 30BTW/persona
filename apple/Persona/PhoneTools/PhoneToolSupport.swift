@@ -148,10 +148,7 @@ nonisolated enum ToolDate {
     }
 
     static func string(_ date: Date, timeZone: TimeZone) -> String {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime]
-        formatter.timeZone = timeZone
-        return formatter.string(from: date)
+        JSON.formatISO8601(date, timeZone: timeZone)
     }
 
     static func day(_ date: Date) -> String {

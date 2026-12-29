@@ -1040,7 +1040,7 @@ nonisolated enum HubStore {
     static func read(_ kc: KeychainAccess = .system, defaults: UserDefaults = .standard) -> Loaded {
         switch kc.read(account) {
         case .found(let data):
-            guard let r = try? JSONDecoder().decode(HubRegistry.self, from: data) else { return .unreadable }
+            guard let r = try? JSON.plainDecoder.decode(HubRegistry.self, from: data) else { return .unreadable }
             return .registry(r)
         case .failed:
             return .unreadable
@@ -1066,7 +1066,7 @@ nonisolated enum HubStore {
             dropLegacy(kc, defaults: defaults)
             return true
         }
-        guard let data = try? JSONEncoder().encode(registry), kc.write(data, account),
+        guard let data = try? JSON.plainEncoder.encode(registry), kc.write(data, account),
               case .found(let back) = kc.read(account), back == data else { return false }
         dropLegacy(kc, defaults: defaults)
         return true
@@ -1088,12 +1088,12 @@ nonisolated enum HubStore {
         case .missing: return .registry(HubRegistry())
         case .failed: return .unreadable
         case .found(let data):
-            guard let c = try? JSONDecoder().decode(ServerConfig.self, from: data) else { return .registry(HubRegistry()) }
+            guard let c = try? JSON.plainDecoder.decode(ServerConfig.self, from: data) else { return .registry(HubRegistry()) }
             legacy = c
         }
         var watch: ServerConfig?
         switch kc.read(Keychain.legacyWatchAccount) {
-        case .found(let data): watch = try? JSONDecoder().decode(ServerConfig.self, from: data)
+        case .found(let data): watch = try? JSON.plainDecoder.decode(ServerConfig.self, from: data)
         case .missing: watch = nil
         case .failed: return .unreadable // not now: the watch's credential would be lost
         }

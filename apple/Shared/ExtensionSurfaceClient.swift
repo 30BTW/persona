@@ -120,7 +120,7 @@ nonisolated struct ExtensionSurfaceClient: Sendable {
         clientMetadata.apply(to: &request)
         request.setValue(ExtensionUIContext.appLocale, forHTTPHeaderField: "Accept-Language")
         if let body {
-            request.httpBody = try JSONEncoder().encode(body)
+            request.httpBody = try JSON.plainEncoder.encode(body)
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
         let data: Data
@@ -137,12 +137,12 @@ nonisolated struct ExtensionSurfaceClient: Sendable {
         guard let response = response as? HTTPURLResponse, (200..<300).contains(response.statusCode) else {
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             let code = data.count <= 65_536
-                ? try? JSONDecoder().decode(ExtensionSurfaceErrorEnvelope.self, from: data).code
+                ? try? JSON.plainDecoder.decode(ExtensionSurfaceErrorEnvelope.self, from: data).code
                 : nil
             throw ExtensionSurfaceHTTPError(status: status, code: code)
         }
         guard data.count <= 1_048_576 else { throw URLError(.dataLengthExceedsMaximum) }
-        return try JSONDecoder().decode(T.self, from: data)
+        return try JSON.plainDecoder.decode(T.self, from: data)
     }
 
     /// Read capabilities without refreshing or revoking unrelated extension catalogs.
@@ -228,7 +228,7 @@ nonisolated struct ExtensionSurfaceClient: Sendable {
             @unknown default: throw URLError(.cannotParseResponse)
             }
             guard data.count <= 1_048_576 else { throw URLError(.dataLengthExceedsMaximum) }
-            let hello = try JSONDecoder().decode(ExtensionSurfaceHello.self, from: data)
+            let hello = try JSON.plainDecoder.decode(ExtensionSurfaceHello.self, from: data)
             guard hello.type == "hello" else { throw URLError(.cannotParseResponse) }
             return Set(hello.features)
         } catch {

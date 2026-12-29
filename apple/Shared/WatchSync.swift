@@ -26,12 +26,12 @@ nonisolated extension WatchConfigs {
 
     static func stored(_ defaults: UserDefaults = .standard) -> WatchConfigs? {
         switch Keychain.read(account: keychainAccount) {
-        case .found(let data): return try? JSONDecoder().decode(Self.self, from: data)
+        case .found(let data): return try? JSON.plainDecoder.decode(Self.self, from: data)
         case .failed: return nil // not readable yet (before the first unlock): leave the old copy for next time
         case .missing: break
         }
-        let old = defaults.data(forKey: "configs").flatMap { try? JSONDecoder().decode(Self.self, from: $0) }
-            ?? defaults.data(forKey: "config").flatMap { try? JSONDecoder().decode(ServerConfig.self, from: $0) }
+        let old = defaults.data(forKey: "configs").flatMap { try? JSON.plainDecoder.decode(Self.self, from: $0) }
+            ?? defaults.data(forKey: "config").flatMap { try? JSON.plainDecoder.decode(ServerConfig.self, from: $0) }
                 .map { WatchConfigs(configs: ["": $0]) }
         old?.store(defaults)
         return old
@@ -39,7 +39,7 @@ nonisolated extension WatchConfigs {
 
     /// Saves to the keychain and drops the plain copy older builds left in defaults.
     func store(_ defaults: UserDefaults = .standard) {
-        guard let data = try? JSONEncoder().encode(self), Keychain.save(data, account: Self.keychainAccount) else { return }
+        guard let data = try? JSON.plainEncoder.encode(self), Keychain.save(data, account: Self.keychainAccount) else { return }
         defaults.removeObject(forKey: "configs")
         defaults.removeObject(forKey: "config")
     }
@@ -309,8 +309,8 @@ final class WatchSync: NSObject, WCSessionDelegate {
     /// yet; `config` (the first group's) stays for a watch app from before several hubs. Sent with no credentials too
     /// (#1185): a watch still holding one the phone no longer gives it drops it.
     func push(_ all: WatchConfigs) {
-        var values: [String: Any] = ["configs": (try? JSONEncoder().encode(all)) ?? Data()]
-        if let first = all.configs[""] ?? all.configs.values.first { values["config"] = (try? JSONEncoder().encode(first)) ?? Data() }
+        var values: [String: Any] = ["configs": (try? JSON.plainEncoder.encode(all)) ?? Data()]
+        if let first = all.configs[""] ?? all.configs.values.first { values["config"] = (try? JSON.plainEncoder.encode(first)) ?? Data() }
         update(values, removing: values["config"] == nil ? ["config"] : [])
         #if os(iOS) || os(visionOS)
         // Application context only keeps the latest state; user info is queued and delivered even if the watch app
@@ -606,9 +606,9 @@ final class WatchSync: NSObject, WCSessionDelegate {
         }
         #endif
         if let persona = ctx["persona"] as? String { onPersona?(persona) }
-        if let data = ctx["configs"] as? Data, let all = try? JSONDecoder().decode(WatchConfigs.self, from: data) {
+        if let data = ctx["configs"] as? Data, let all = try? JSON.plainDecoder.decode(WatchConfigs.self, from: data) {
             onConfigs?(all)
-        } else if let data = ctx["config"] as? Data, let cfg = try? JSONDecoder().decode(ServerConfig.self, from: data) {
+        } else if let data = ctx["config"] as? Data, let cfg = try? JSON.plainDecoder.decode(ServerConfig.self, from: data) {
             onConfig?(cfg)
         }
         if let data = ctx["summary"] as? Data, let s = try? JSON.decoder.decode(WatchSummary.self, from: data) {
@@ -780,8 +780,8 @@ final class WatchSync: NSObject, WCSessionDelegate {
         if routeDay(message, reply: { @Sendable answer in reply(answer) }) { return }
         Task { @MainActor in
             var answer: [String: Any] = [:]
-            if let cfg = self.configProvider?(), let data = try? JSONEncoder().encode(cfg) { answer["config"] = data }
-            if let all = self.configsProvider?(), let data = try? JSONEncoder().encode(all) { answer["configs"] = data }
+            if let cfg = self.configProvider?(), let data = try? JSON.plainEncoder.encode(cfg) { answer["config"] = data }
+            if let all = self.configsProvider?(), let data = try? JSON.plainEncoder.encode(all) { answer["configs"] = data }
             reply(answer)
         }
     }

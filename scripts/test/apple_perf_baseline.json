@@ -2,9 +2,6 @@
  "apple/LiveActivity/FleetIslandViews.swift": {
   "localized-lookup": 4
  },
- "apple/Modules/Voice/VoiceSample.swift": {
-  "formatter-instance": 1
- },
  "apple/Packages/BeautifulUI/Sources/BeautifulUI/Components/InsightCards.swift": {
   "formatter-instance": 1
  },
@@ -14,26 +11,11 @@
  "apple/Persona/App/DemoKBSample.swift": {
   "formatter-instance": 1
  },
- "apple/Persona/Debug/SideSessionSamples.swift": {
-  "formatter-instance": 2
- },
  "apple/Persona/DesignSystem/Toasts.swift": {
   "window-frame": 1
  },
- "apple/Persona/PhoneTools/HealthIntakeSync.swift": {
-  "formatter-instance": 1
- },
- "apple/Persona/PhoneTools/MediaTool.swift": {
-  "formatter-instance": 2
- },
  "apple/Persona/PhoneTools/PhoneToolSupport.swift": {
-  "formatter-instance": 3
- },
- "apple/Persona/PhoneTools/RemindersImport.swift": {
-  "formatter-instance": 1
- },
- "apple/Persona/Views/Agents/PersonalAgentQuota.swift": {
-  "formatter-instance": 1
+  "formatter-instance": 2
  },
  "apple/Persona/Views/Assistant/Tasks/SentViews.swift": {
   "window-frame": 1
@@ -47,14 +29,8 @@
  "apple/Persona/Views/Chat/ChatView.swift": {
   "window-frame": 4
  },
- "apple/Persona/Views/Chat/CloseoutSamples.swift": {
-  "formatter-instance": 1
- },
  "apple/Persona/Views/Chat/DocumentScanner.swift": {
   "formatter-instance": 1
- },
- "apple/Persona/Views/Chat/FileEditModel.swift": {
-  "formatter-instance": 2
  },
  "apple/Persona/Views/Chat/InjectedLine.swift": {
   "window-frame": 2
@@ -68,9 +44,6 @@
  "apple/Persona/Views/Chat/MessageViews.swift": {
   "window-frame": 1
  },
- "apple/Persona/Views/Chats/AgentSortProjection.swift": {
-  "formatter-instance": 1
- },
  "apple/Persona/Views/Chats/AgentsHeader.swift": {
   "window-frame": 1
  },
@@ -81,18 +54,9 @@
   "window-frame": 1
  },
  "apple/Persona/Views/Knowledge/KnowledgeView.swift": {
-  "formatter-instance": 2
+  "formatter-instance": 1
  },
  "apple/Persona/Views/Settings/ExtensionFieldValues.swift": {
-  "formatter-instance": 1
- },
- "apple/Persona/Views/Settings/LarkSyncModel.swift": {
-  "formatter-instance": 1
- },
- "apple/Persona/Views/Settings/LayoutSettingsPage.swift": {
-  "formatter-instance": 1
- },
- "apple/Persona/Views/Settings/TriageExamples.swift": {
   "formatter-instance": 1
  },
  "apple/Persona/Views/SplitNavigation.swift": {
@@ -124,9 +88,6 @@
  },
  "apple/Shared/PasswordLogin.swift": {
   "localized-lookup": 7
- },
- "apple/Shared/StartRemedies.swift": {
-  "formatter-instance": 2
  },
  "apple/Shared/StateNames.swift": {
   "localized-lookup": 16

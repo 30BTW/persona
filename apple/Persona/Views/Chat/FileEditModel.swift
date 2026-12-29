@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import PersonaWire
 
 // Editing a text file from the preview (#5829, docs/apple/ios.md "Editing a file"): UTF-8 text up to 1 MB opens in the
 // editor; Save writes it back only while the file on the computer is still the version opened (its revision, or the same
@@ -115,9 +116,7 @@ final class FileEditModel {
     /// A time as the hub writes it (RFC 3339, with or without fractions of a second).
     nonisolated static func date(_ s: String?) -> Date? {
         guard let s else { return nil }
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return f.date(from: s) ?? ISO8601DateFormatter().date(from: s)
+        return JSON.parseDate(s)
     }
 
     /// Saves edited beside the file as "name 2.ext" (the first free one); returns its name.

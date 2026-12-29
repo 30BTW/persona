@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import os
+import PersonaWire
 
 /// Recordings are not a cache to clear. Each gets its own directory and the index is written atomically; shared by phone and watch.
 @Observable
@@ -31,7 +32,7 @@ final class RecordingLibrary {
         do {
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
             if let data = try? Data(contentsOf: root.appendingPathComponent("deleted.json")),
-               let ids = try? JSONDecoder().decode(Set<UUID>.self, from: data) { deleted = ids }
+               let ids = try? JSON.plainDecoder.decode(Set<UUID>.self, from: data) { deleted = ids }
             let tombstoned = deleted
             tombstones.withLock { $0 = tombstoned }
             let dirs = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
@@ -48,7 +49,7 @@ final class RecordingLibrary {
                     if (error as? CocoaError)?.code == .fileReadNoSuchFile { unnamed.append(dir) }
                     return nil
                 }
-                guard let entry = try? JSONDecoder().decode(RecordingEntry.self, from: data),
+                guard let entry = try? JSON.plainDecoder.decode(RecordingEntry.self, from: data),
                       entry.id.uuidString == dir.lastPathComponent else { return nil }
                 return entry
             }.sorted { $0.createdAt > $1.createdAt }
@@ -98,7 +99,7 @@ final class RecordingLibrary {
         entry.updatedAt = max(Date.now, floor)
         if entry.isDay, entry.nextSeq != nil { entry.nextSeq = syncSeqCounter(entry) }
         try FileManager.default.createDirectory(at: folder(entry.id), withIntermediateDirectories: true)
-        try JSONEncoder().encode(entry).write(to: folder(entry.id).appendingPathComponent(Self.entryFileName), options: .atomic)
+        try JSON.plainEncoder.encode(entry).write(to: folder(entry.id).appendingPathComponent(Self.entryFileName), options: .atomic)
         entries.removeAll { $0.id == entry.id }
         entries.append(entry)
         entries.sort { $0.createdAt > $1.createdAt }
@@ -110,7 +111,7 @@ final class RecordingLibrary {
     /// in DEBUG the screenshots' and UI tests'.
     func restore(_ id: UUID) {
         guard deleted.remove(id) != nil else { return }
-        try? JSONEncoder().encode(deleted).write(to: root.appendingPathComponent("deleted.json"), options: .atomic)
+        try? JSON.plainEncoder.encode(deleted).write(to: root.appendingPathComponent("deleted.json"), options: .atomic)
     }
 
     /// Whether this id was deleted here (its tombstone stops late watch segments from recreating it).
@@ -126,7 +127,7 @@ final class RecordingLibrary {
         guard let index = entries.firstIndex(where: { $0.id == id }), entries[index].hubName != name, !deleted.contains(id) else { return }
         var entry = entries[index]
         entry.hubName = name
-        guard (try? JSONEncoder().encode(entry).write(to: folder(id).appendingPathComponent(Self.entryFileName), options: .atomic)) != nil
+        guard (try? JSON.plainEncoder.encode(entry).write(to: folder(id).appendingPathComponent(Self.entryFileName), options: .atomic)) != nil
         else { return }
         entries[index] = entry
     }
@@ -207,7 +208,7 @@ final class RecordingLibrary {
 
     func remove(_ id: UUID) throws {
         var next = deleted; next.insert(id)
-        try JSONEncoder().encode(next).write(to: root.appendingPathComponent("deleted.json"), options: .atomic)
+        try JSON.plainEncoder.encode(next).write(to: root.appendingPathComponent("deleted.json"), options: .atomic)
         deleted = next
         if FileManager.default.fileExists(atPath: folder(id).path) { try FileManager.default.removeItem(at: folder(id)) }
         entries.removeAll { $0.id == id }

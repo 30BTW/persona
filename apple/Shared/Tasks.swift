@@ -2325,7 +2325,7 @@ nonisolated extension APIClient {
             query = ["cursor": cursor]
         } else {
             query = ["paginate": "1"]
-            if let since { query["since"] = Self.feedTime.string(from: since) }
+            if let since { query["since"] = JSON.formatISO8601(since, fractional: true) }
         }
         if beforeClear { query["before_clear"] = "1" }
         if timelineMeta { query["timeline_meta"] = "1" }
@@ -2846,10 +2846,4 @@ nonisolated extension APIClient {
         let id = conversation.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? conversation
         return try await post("/api/v1/assistant/conversations/\(id)/route", body: Body(todoID: todoID, text: text), as: ItemResponse.self).item
     }
-
-    nonisolated(unsafe) private static let feedTime: ISO8601DateFormatter = {
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return f
-    }()
 }

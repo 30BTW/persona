@@ -405,9 +405,9 @@ nonisolated struct APIClient: Sendable {
         comps.percentEncodedPath = base + Self.encodedPath(path)
         let items = query.filter { !$0.value.isEmpty }.map { URLQueryItem(name: $0.key, value: $0.value) }.sorted { $0.name < $1.name } + repeated
         if !items.isEmpty { comps.queryItems = items }
-        // URLQueryItem leaves literal plus signs intact, but the hub decodes them as spaces.
-        if query["machine_id"]?.contains("+") == true {
-            comps.percentEncodedQuery = comps.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        // URLQueryItem leaves literal plus signs intact, but Go's form query parser decodes them as spaces.
+        if let encodedQuery = comps.percentEncodedQuery, encodedQuery.contains("+") {
+            comps.percentEncodedQuery = encodedQuery.replacingOccurrences(of: "+", with: "%2B")
         }
         return direct ? comps.url! : HubTransport.resolve(comps.url!, hub: config.url)
     }
@@ -557,20 +557,100 @@ nonisolated struct APIClient: Sendable {
         }
     }
 
+    /// Uses `Self.uncachedSession` when talking over the default shared session, while preserving custom test sessions.
+    private var uncachedClientSession: URLSession { session === URLSession.shared ? Self.uncachedSession : session }
+
+    private func mergedLocalHeaders(
+        _ path: String,
+        query: [String: String],
+        opID: UUID? = nil,
+        includeRouting: Bool = true,
+        extraHeaders: [String: String] = [:]
+    ) -> [String: String] {
+        var headers = clientMetadata.headers
+        if let opID { headers[OpRetry.header] = opID.uuidString.lowercased() }
+        if includeRouting {
+            for (name, value) in routing(path, query) { headers[name] = value }
+        }
+        for (name, value) in extraHeaders { headers[name] = value }
+        return headers
+    }
+
+    private func prepareURLRequest(
+        _ method: String,
+        _ path: String,
+        query: [String: String] = [:],
+        repeated: [URLQueryItem] = [],
+        timeout: TimeInterval,
+        opID: UUID? = nil,
+        extraHeaders: [String: String] = [:],
+        body: Data? = nil,
+        contentType: String? = nil,
+        includeAcceptLanguage: Bool = true,
+        includeRouting: Bool = true,
+        includeTraceparent: Bool = true
+    ) -> (request: URLRequest, requestID: String) {
+        var req = URLRequest(url: url(path, query: query, repeated: repeated), timeoutInterval: timeout)
+        req.httpMethod = method
+        authorize(&req)
+        if !includeTraceparent {
+            req.setValue(nil, forHTTPHeaderField: RequestClientMetadata.traceparentHeader)
+        }
+        if includeAcceptLanguage {
+            req.setValue(LanguageStore.shared.launched, forHTTPHeaderField: "Accept-Language")
+        }
+        // The caller's own id when it names one (a page that shows it, to match the hub's log), else a new one.
+        let requestID = extraHeaders["X-Client-Request-Id"] ?? String(UUID().uuidString.prefix(8)).lowercased()
+        req.setValue(requestID, forHTTPHeaderField: "X-Client-Request-Id")
+        if let opID {
+            req.setValue(opID.uuidString.lowercased(), forHTTPHeaderField: OpRetry.header)
+        }
+        if includeRouting {
+            for (name, value) in routing(path, query) { req.setValue(value, forHTTPHeaderField: name) }
+        }
+        for (name, value) in extraHeaders { req.setValue(value, forHTTPHeaderField: name) }
+        if let contentType {
+            req.setValue(contentType, forHTTPHeaderField: "Content-Type")
+        }
+        if let body {
+            req.httpBody = body
+        }
+        return (req, requestID)
+    }
+
+    private func responseHeaders(_ http: HTTPURLResponse?, names: [String]) -> [String: String] {
+        var out: [String: String] = [:]
+        for name in names {
+            if let value = http?.value(forHTTPHeaderField: name) { out[name] = value }
+        }
+        return out
+    }
+
+    private func checkStreamingStatus(_ bytes: URLSession.AsyncBytes, _ resp: URLResponse, requestID: String, path: String) async throws -> HTTPURLResponse {
+        guard let http = resp as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        if !(200..<300).contains(http.statusCode) {
+            var errorBody = Data()
+            for try await byte in bytes {
+                errorBody.append(byte)
+                if errorBody.count >= 16 << 10 { break }
+            }
+            _ = try checked(errorBody, resp, requestID: requestID, path: path)
+        }
+        return http
+    }
+
     private func sendRequest(_ method: String, _ path: String, query: [String: String], repeated: [URLQueryItem], body: (any Encodable)?,
                              timeout: TimeInterval, opID: UUID?, extraHeaders: [String: String], followRedirects: Bool,
                              maxResponseBytes: Int?) async throws -> Data {
         let query = larkScoped(path, query)
         try Self.refuseReplayed(path, query)
-        let operationHeaders = opID.map { [OpRetry.header: $0.uuidString.lowercased()] } ?? [:]
-        let headers = clientMetadata.headers.merging(operationHeaders) { _, operation in operation }
-            .merging(routing(path, query)) { _, manager in manager }
-            .merging(extraHeaders) { _, extra in extra }
+        let encodedBody = try body.map { try JSON.encoder.encode(AnyEncodable($0)) }
         if let answer = transport ?? (config.isDemo ? Self.local : nil) {
+            let headers = mergedLocalHeaders(path, query: query, opID: opID, extraHeaders: extraHeaders)
             let data: Data
             do {
                 data = try await answer(LocalRequest(method: method, path: path, query: query.filter { !$0.value.isEmpty }, repeated: repeated,
-                                                     body: try body.map { try JSON.encoder.encode(AnyEncodable($0)) }, headers: headers, timeout: timeout))
+                                                     body: encodedBody, headers: headers, timeout: timeout))
             } catch var error as APIError {
                 if let body = error.rawBody {
                     error.fields.merge(APIError.fields(in: body)) { _, wire in wire }
@@ -585,19 +665,11 @@ nonisolated struct APIClient: Sendable {
             return data
         }
         if config.isDemo { throw APIError(status: 503, message: String(localized: "Demo mode isn't available")) }
-        var req = URLRequest(url: url(path, query: query, repeated: repeated), timeoutInterval: timeout)
-        req.httpMethod = method
-        config.authorize(&req)
-        req.setValue(LanguageStore.shared.launched, forHTTPHeaderField: "Accept-Language")
-        clientMetadata.apply(to: &req)
-        // The caller's own id when it names one (a page that shows it, to match the hub's log), else a new one.
-        let requestID = headers["X-Client-Request-Id"] ?? String(UUID().uuidString.prefix(8)).lowercased()
-        req.setValue(requestID, forHTTPHeaderField: "X-Client-Request-Id")
-        for (name, value) in headers { req.setValue(value, forHTTPHeaderField: name) }
-        if let body {
-            req.httpBody = try JSON.encoder.encode(AnyEncodable(body))
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        }
+        let (req, requestID) = prepareURLRequest(
+            method, path, query: query, repeated: repeated, timeout: timeout,
+            opID: opID, extraHeaders: extraHeaders,
+            body: encodedBody, contentType: encodedBody != nil ? "application/json" : nil
+        )
         let delegate: URLSessionTaskDelegate = followRedirects ? redirects : HubNoRedirects.instance
         let connection = config.session(for: req, otherwise: session)
         let (data, resp): (Data, URLResponse)
@@ -643,7 +715,7 @@ nonisolated struct APIClient: Sendable {
         onIncompatibility?(compat, trimmed.isEmpty ? nil : trimmed)
     }
 
-    private func checked(_ data: Data, _ resp: URLResponse, requestID: String, path: String? = nil) throws -> Data {
+    private func checked(_ data: Data, _ resp: URLResponse, requestID: String, path: String) throws -> Data {
         try CloudflareAccessError.check(resp, body: data, access: config.access)
         let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
@@ -670,11 +742,8 @@ nonisolated struct APIClient: Sendable {
                                    extraHeaders: [String: String]) async throws -> (status: Int, data: Data) {
         let query = larkScoped(path, [:])
         try Self.refuseReplayed(path, query)
-        let operationHeaders = opID.map { [OpRetry.header: $0.uuidString.lowercased()] } ?? [:]
-        let headers = clientMetadata.headers.merging(operationHeaders) { _, operation in operation }
-            .merging(routing(path, query)) { _, manager in manager }
-            .merging(extraHeaders) { _, extra in extra }
         if let answer = transport ?? (config.isDemo ? Self.local : nil) {
+            let headers = mergedLocalHeaders(path, query: query, opID: opID, extraHeaders: extraHeaders)
             do {
                 let data = try await answer(LocalRequest(method: "POST", path: path, query: query.filter { !$0.value.isEmpty },
                                                          repeated: [], body: payload,
@@ -692,16 +761,10 @@ nonisolated struct APIClient: Sendable {
             }
         }
         if config.isDemo { throw APIError(status: 503, message: String(localized: "Demo mode isn't available")) }
-        var req = URLRequest(url: url(path, query: query, repeated: []), timeoutInterval: timeout)
-        req.httpMethod = "POST"
-        config.authorize(&req)
-        req.setValue(LanguageStore.shared.launched, forHTTPHeaderField: "Accept-Language")
-        clientMetadata.apply(to: &req)
-        let requestID = headers["X-Client-Request-Id"] ?? String(UUID().uuidString.prefix(8)).lowercased()
-        req.setValue(requestID, forHTTPHeaderField: "X-Client-Request-Id")
-        for (name, value) in headers { req.setValue(value, forHTTPHeaderField: name) }
-        req.httpBody = payload
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let (req, _) = prepareURLRequest(
+            "POST", path, query: query, timeout: timeout, opID: opID, extraHeaders: extraHeaders,
+            body: payload, contentType: "application/json"
+        )
         let (data, resp) = try await config.session(for: req, otherwise: session).data(for: req, delegate: redirects)
         try CloudflareAccessError.check(resp, body: data, access: config.access)
         let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
@@ -727,9 +790,9 @@ nonisolated struct APIClient: Sendable {
 
     private func sendEnvelope(_ path: String, body: Data, gzipped: Bool, timeout: TimeInterval) async throws
         -> (status: Int, headers: [String: String]) {
-        var headers = clientMetadata.headers.merging(routing(path, [:])) { _, manager in manager }
-        if gzipped { headers["Content-Encoding"] = "gzip" }
+        let extraHeaders = gzipped ? ["Content-Encoding": "gzip"] : [:]
         if let answer = transport ?? (config.isDemo ? Self.local : nil) {
+            let headers = mergedLocalHeaders(path, query: [:], extraHeaders: extraHeaders)
             do {
                 _ = try await answer(LocalRequest(method: "POST", path: path, query: [:], body: body, headers: headers, timeout: timeout))
                 return (200, [:])
@@ -738,23 +801,15 @@ nonisolated struct APIClient: Sendable {
             }
         }
         if config.isDemo { throw APIError(status: 503, message: String(localized: "Demo mode isn't available")) }
-        var req = URLRequest(url: url(path), timeoutInterval: timeout)
-        req.httpMethod = "POST"
-        config.authorize(&req)
-        clientMetadata.apply(to: &req)
-        req.setValue(nil, forHTTPHeaderField: RequestClientMetadata.traceparentHeader)
-        req.setValue(String(UUID().uuidString.prefix(8)).lowercased(), forHTTPHeaderField: "X-Client-Request-Id")
-        for (name, value) in headers { req.setValue(value, forHTTPHeaderField: name) }
-        req.setValue("application/x-sentry-envelope", forHTTPHeaderField: "Content-Type")
-        req.httpBody = body
+        let (req, _) = prepareURLRequest(
+            "POST", path, timeout: timeout, extraHeaders: extraHeaders,
+            body: body, contentType: "application/x-sentry-envelope",
+            includeAcceptLanguage: false, includeTraceparent: false
+        )
         let (data, resp) = try await config.session(for: req, otherwise: session).data(for: req, delegate: redirects)
         try CloudflareAccessError.check(resp, body: data, access: config.access)
         let http = resp as? HTTPURLResponse
-        var out: [String: String] = [:]
-        for name in ["Retry-After", "X-Sentry-Rate-Limits"] {
-            if let value = http?.value(forHTTPHeaderField: name) { out[name] = value }
-        }
-        return (http?.statusCode ?? 0, out)
+        return (http?.statusCode ?? 0, responseHeaders(http, names: ["Retry-After", "X-Sentry-Rate-Limits"]))
     }
 
     private nonisolated static func encodedErrorBody(_ error: APIError) -> Data {
@@ -792,6 +847,7 @@ nonisolated struct APIClient: Sendable {
             let routed = try await preparedForRequest()
             return try await routed.conditionalGet(path, query: query, etag: etag, headers: headers, timeout: timeout)
         }
+        let query = larkScoped(path, query)
         try Self.refuseReplayed(path, query)
         if transport != nil || config.isDemo {
             var q = query
@@ -799,20 +855,11 @@ nonisolated struct APIClient: Sendable {
             let extra = transportResponseHeaders?(path, q) ?? [:]
             do { return (try await request("GET", path, query: q, timeout: timeout), nil, extra) } catch let e as APIError where e.status == 304 { return (nil, etag, extra) }
         }
-        var req = URLRequest(url: url(path, query: query), timeoutInterval: timeout)
-        config.authorize(&req)
-        req.setValue(LanguageStore.shared.launched, forHTTPHeaderField: "Accept-Language")
-        clientMetadata.apply(to: &req)
-        let requestID = String(UUID().uuidString.prefix(8)).lowercased()
-        req.setValue(requestID, forHTTPHeaderField: "X-Client-Request-Id")
-        if let etag { req.setValue(etag, forHTTPHeaderField: "If-None-Match") }
-        for (name, value) in routing(path, query) { req.setValue(value, forHTTPHeaderField: name) }
-        let (data, resp) = try await config.session(for: req, otherwise: Self.uncachedSession).data(for: req, delegate: redirects) // our own cache: URLSession's would hide the 304
+        let extraHeaders = etag.map { ["If-None-Match": $0] } ?? [:]
+        let (req, requestID) = prepareURLRequest("GET", path, query: query, timeout: timeout, extraHeaders: extraHeaders)
+        let (data, resp) = try await config.session(for: req, otherwise: uncachedClientSession).data(for: req, delegate: redirects) // our own cache: URLSession's would hide the 304
         let http = resp as? HTTPURLResponse
-        var extra: [String: String] = [:]
-        for name in headers {
-            if let value = http?.value(forHTTPHeaderField: name) { extra[name] = value }
-        }
+        let extra = responseHeaders(http, names: headers)
         if http?.statusCode == 304 { return (nil, etag, extra) }
         return (try checked(data, resp, requestID: requestID, path: path), http?.value(forHTTPHeaderField: "ETag"), extra)
     }
@@ -826,30 +873,16 @@ nonisolated struct APIClient: Sendable {
             let routed = try await preparedForRequest()
             return try await routed.streamed(method, path, body: body, timeout: timeout)
         }
-        try Self.refuseReplayed(path, [:])
+        let query = larkScoped(path, [:])
+        try Self.refuseReplayed(path, query)
         if transport != nil || config.isDemo { throw APIError(status: 501, message: "Streaming isn't available here") }
-        var req = URLRequest(url: url(path, query: [:]), timeoutInterval: timeout)
-        req.httpMethod = method
-        config.authorize(&req)
-        req.setValue(LanguageStore.shared.launched, forHTTPHeaderField: "Accept-Language")
-        clientMetadata.apply(to: &req)
-        let requestID = String(UUID().uuidString.prefix(8)).lowercased()
-        req.setValue(requestID, forHTTPHeaderField: "X-Client-Request-Id")
-        for (name, value) in routing(path, [:]) { req.setValue(value, forHTTPHeaderField: name) }
-        if let body {
-            req.httpBody = try JSON.encoder.encode(AnyEncodable(body))
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        }
+        let encodedBody = try body.map { try JSON.encoder.encode(AnyEncodable($0)) }
+        let (req, requestID) = prepareURLRequest(
+            method, path, query: query, timeout: timeout,
+            body: encodedBody, contentType: encodedBody != nil ? "application/json" : nil
+        )
         let (bytes, resp) = try await config.session(for: req, otherwise: session).bytes(for: req, delegate: redirects)
-        guard let http = resp as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-        if !(200..<300).contains(http.statusCode) {
-            var data = Data()
-            for try await byte in bytes {
-                data.append(byte)
-                if data.count >= 16 << 10 { break }
-            }
-            _ = try checked(data, resp, requestID: requestID, path: path)
-        }
+        let http = try await checkStreamingStatus(bytes, resp, requestID: requestID, path: path)
         return (http, bytes)
     }
 
@@ -875,6 +908,7 @@ nonisolated struct APIClient: Sendable {
                 countNDJSONLines: countNDJSONLines
             )
         }
+        let query = larkScoped(path, query)
         try Self.refuseReplayed(path, query)
         if transport != nil || config.isDemo {
             let extra = transportResponseHeaders?(path, query) ?? [:]
@@ -884,28 +918,10 @@ nonisolated struct APIClient: Sendable {
             let lineCount = countNDJSONLines ? HealthHistory.countNDJSONLines(data) : 0
             return (extra, Int64(data.count), lineCount)
         }
-        var req = URLRequest(url: url(path, query: query), timeoutInterval: timeout)
-        req.httpMethod = "GET"
-        config.authorize(&req)
-        req.setValue(LanguageStore.shared.launched, forHTTPHeaderField: "Accept-Language")
-        clientMetadata.apply(to: &req)
-        let requestID = String(UUID().uuidString.prefix(8)).lowercased()
-        req.setValue(requestID, forHTTPHeaderField: "X-Client-Request-Id")
-        for (name, value) in routing(path, query) { req.setValue(value, forHTTPHeaderField: name) }
-        let (bytes, resp) = try await config.session(for: req, otherwise: Self.uncachedSession).bytes(for: req, delegate: redirects)
-        guard let http = resp as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-        if !(200..<300).contains(http.statusCode) {
-            var errorBody = Data()
-            for try await byte in bytes {
-                errorBody.append(byte)
-                if errorBody.count >= 16 << 10 { break }
-            }
-            _ = try checked(errorBody, resp, requestID: requestID, path: path)
-        }
-        var extra: [String: String] = [:]
-        for name in wantedHeaders {
-            if let value = http.value(forHTTPHeaderField: name) { extra[name] = value }
-        }
+        let (req, requestID) = prepareURLRequest("GET", path, query: query, timeout: timeout)
+        let (bytes, resp) = try await config.session(for: req, otherwise: uncachedClientSession).bytes(for: req, delegate: redirects)
+        let http = try await checkStreamingStatus(bytes, resp, requestID: requestID, path: path)
+        let extra = responseHeaders(http, names: wantedHeaders)
         guard FileManager.default.createFile(atPath: destination.path, contents: nil) else {
             throw CocoaError(.fileWriteUnknown)
         }
@@ -949,8 +965,8 @@ nonisolated struct APIClient: Sendable {
         let query = larkScoped(path, query)
         try Self.refuseReplayed(path, query)
         if config.isDemo { throw APIError(status: 403, message: DemoText.notSent) }
-        let headers = clientMetadata.headers.merging(routing(path, query)) { _, manager in manager }
         if let transport {
+            let headers = mergedLocalHeaders(path, query: query)
             do {
                 return try await transport(LocalRequest(method: "PUT", path: path, query: query, body: data, headers: headers, timeout: timeout,
                                                         wifiOnly: wifiOnly, allowConstrained: allowConstrained))
@@ -960,16 +976,8 @@ nonisolated struct APIClient: Sendable {
                 throw error
             }
         }
-        var req = URLRequest(url: url(path, query: query), timeoutInterval: timeout)
-        req.httpMethod = "PUT"
+        var (req, requestID) = prepareURLRequest("PUT", path, query: query, timeout: timeout, contentType: "application/octet-stream")
         req.keepOnWiFi(wifiOnly, allowConstrained: allowConstrained)
-        config.authorize(&req)
-        req.setValue(LanguageStore.shared.launched, forHTTPHeaderField: "Accept-Language")
-        clientMetadata.apply(to: &req)
-        req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
-        let requestID = String(UUID().uuidString.prefix(8)).lowercased()
-        req.setValue(requestID, forHTTPHeaderField: "X-Client-Request-Id")
-        for (name, value) in headers { req.setValue(value, forHTTPHeaderField: name) }
         let (body, response) = try await config.session(for: req, otherwise: session).upload(for: req, from: data, delegate: redirects)
         return try checked(body, response, requestID: requestID, path: path)
     }
@@ -985,23 +993,11 @@ nonisolated struct APIClient: Sendable {
         try Self.refuseReplayed(path, query)
         if config.isDemo { throw APIError(status: 403, message: DemoText.notSent) }
         if let transport {
-            var headers = clientMetadata.headers.merging(routing(path, query)) { _, manager in manager }
-            headers["Content-Type"] = contentType
+            let headers = mergedLocalHeaders(path, query: query, extraHeaders: ["Content-Type": contentType])
             return try await transport(LocalRequest(method: "POST", path: path, query: query, body: Data(contentsOf: file),
                                                     headers: headers, timeout: timeout))
         }
-        // Go's form query parser turns a bare plus into a space, including in titles and file names.
-        var uploadURL = URLComponents(url: url(path, query: query), resolvingAgainstBaseURL: false)!
-        uploadURL.percentEncodedQuery = uploadURL.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
-        var req = URLRequest(url: uploadURL.url!, timeoutInterval: timeout)
-        req.httpMethod = "POST"
-        config.authorize(&req)
-        req.setValue(LanguageStore.shared.launched, forHTTPHeaderField: "Accept-Language")
-        clientMetadata.apply(to: &req)
-        req.setValue(contentType, forHTTPHeaderField: "Content-Type")
-        let requestID = String(UUID().uuidString.prefix(8)).lowercased()
-        req.setValue(requestID, forHTTPHeaderField: "X-Client-Request-Id")
-        for (name, value) in routing(path, query) { req.setValue(value, forHTTPHeaderField: name) }
+        let (req, requestID) = prepareURLRequest("POST", path, query: query, timeout: timeout, contentType: contentType)
         let (data, response) = try await config.session(for: req, otherwise: session).upload(for: req, fromFile: file, delegate: redirects)
         return try checked(data, response, requestID: requestID, path: path)
     }
@@ -1023,25 +1019,28 @@ nonisolated struct APIClient: Sendable {
             return try await routed.upload(file: file, name: name, machine: machine, dest: dest, query: extra, progress: progress)
         }
         if config.isDemo { throw APIError(status: 403, message: DemoText.notSent) }
+        let path = "/api/v1/machines/\(machine)/files"
         var query = extra.merging(["name": name]) { _, new in new }
         if let dest { query["dest"] = dest }
         if let transport { // unit tests (FakeHub): the whole file in one request
             let body = try Data(contentsOf: file)
-            let out = try await transport(LocalRequest(method: "POST", path: "/api/v1/machines/\(machine)/files", query: query, body: body, headers: clientMetadata.headers))
-            progress(Int64(body.count))
-            return try JSON.decoder.decode(UploadedFile.self, from: out)
+            do {
+                let out = try await transport(LocalRequest(method: "POST", path: path, query: query, body: body, headers: clientMetadata.headers))
+                progress(Int64(body.count))
+                return try JSON.decoder.decode(UploadedFile.self, from: out)
+            } catch var error as APIError {
+                error.requestPath = path
+                notifyIfIncompatible(error)
+                throw error
+            }
         }
-        var req = URLRequest(url: url("/api/v1/machines/\(machine)/files", query: query), timeoutInterval: 120)
-        req.httpMethod = "POST"
-        config.authorize(&req)
-        req.setValue(LanguageStore.shared.launched, forHTTPHeaderField: "Accept-Language")
-        clientMetadata.apply(to: &req)
-        let requestID = String(UUID().uuidString.prefix(8)).lowercased()
-        req.setValue(requestID, forHTTPHeaderField: "X-Client-Request-Id")
-        req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
-        let (data, resp) = try await config.session(for: req, otherwise: Self.uncachedSession)
+        let (req, requestID) = prepareURLRequest(
+            "POST", path, query: query, timeout: 120,
+            contentType: "application/octet-stream", includeRouting: false
+        )
+        let (data, resp) = try await config.session(for: req, otherwise: uncachedClientSession)
             .upload(for: req, fromFile: file, delegate: UploadProgress(progress, sameOriginOnly: sameOriginOnly))
-        return try JSON.decoder.decode(UploadedFile.self, from: try checked(data, resp, requestID: requestID))
+        return try JSON.decoder.decode(UploadedFile.self, from: try checked(data, resp, requestID: requestID, path: path))
     }
 
     /// The file at `path` saved to `destination` (which must not exist), with the bytes so far and the total (-1: not
@@ -1088,23 +1087,17 @@ nonisolated struct APIClient: Sendable {
     /// One request of `download`: the rest of the file after what the lease keeps.
     private func downloadOnce(_ path: String, query: [String: String], lease: DownloadParts.Lease, to destination: URL,
                               progress: @escaping @Sendable (Int64, Int64) -> Void) async throws {
-        var req = URLRequest(url: url(path, query: query), timeoutInterval: 120)
-        config.authorize(&req)
-        req.setValue(LanguageStore.shared.launched, forHTTPHeaderField: "Accept-Language")
-        clientMetadata.apply(to: &req)
-        let requestID = String(UUID().uuidString.prefix(8)).lowercased()
-        req.setValue(requestID, forHTTPHeaderField: "X-Client-Request-Id")
-        for (name, value) in routing(path, query) { req.setValue(value, forHTTPHeaderField: name) }
         // The bytes as they are on the computer: a compressed answer has no length to show and no strong ETag to go
         // on from (the hub gzips text types).
-        req.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        var extraHeaders = ["Accept-Encoding": "identity"]
         let kept = lease.resumePoint()
         if let kept {
-            req.setValue("bytes=\(kept.received)-", forHTTPHeaderField: "Range")
-            req.setValue(kept.etag, forHTTPHeaderField: "If-Range")
+            extraHeaders["Range"] = "bytes=\(kept.received)-"
+            extraHeaders["If-Range"] = kept.etag
         }
+        let (req, requestID) = prepareURLRequest("GET", path, query: query, timeout: 120, extraHeaders: extraHeaders)
         let attempt = DownloadAttempt(lease: lease, kept: kept, sameOriginOnly: sameOriginOnly, report: progress)
-        switch await attempt.run(req, on: config.session(for: req, otherwise: downloadSession)) {
+        switch await attempt.run(req, on: config.session(for: req, otherwise: uncachedClientSession)) {
         case .restart:
             lease.discard()
             throw DownloadRetry.Restart()
@@ -1120,10 +1113,6 @@ nonisolated struct APIClient: Sendable {
             progress(received, received)
         }
     }
-
-    /// Downloads go through the hub's pinned session when it has one (`ServerConfig.session`), else this: a client
-    /// made with a session of its own (tests) uses that one.
-    private var downloadSession: URLSession { session === URLSession.shared ? Self.uncachedSession : session }
 
     /// How far an unfinished `download` of `path` got, nil when it kept nothing (or is running now).
     @concurrent func keptDownload(_ path: String, query: [String: String]) async -> DownloadParts.Kept? {
@@ -1154,6 +1143,21 @@ nonisolated struct APIClient: Sendable {
     func post(_ path: String, body: (any Encodable)? = nil, timeout: TimeInterval = 30, opID: UUID? = nil,
               extraHeaders: [String: String] = [:]) async throws -> Data {
         try await request("POST", path, body: body ?? [String: String](), timeout: timeout, opID: opID, extraHeaders: extraHeaders)
+    }
+
+    func put<T: Decodable>(_ path: String, query: [String: String] = [:], body: (any Encodable)? = nil,
+                           timeout: TimeInterval = 30, as: T.Type = T.self) async throws -> T {
+        try JSON.decoder.decode(T.self, from: try await request("PUT", path, query: query, body: body, timeout: timeout))
+    }
+
+    func patch<T: Decodable>(_ path: String, query: [String: String] = [:], body: (any Encodable)? = nil,
+                             timeout: TimeInterval = 30, as: T.Type = T.self) async throws -> T {
+        try JSON.decoder.decode(T.self, from: try await request("PATCH", path, query: query, body: body, timeout: timeout))
+    }
+
+    func delete<T: Decodable>(_ path: String, query: [String: String] = [:], body: (any Encodable)? = nil,
+                              timeout: TimeInterval = 30, as: T.Type = T.self) async throws -> T {
+        try JSON.decoder.decode(T.self, from: try await request("DELETE", path, query: query, body: body, timeout: timeout))
     }
 
     func delete(_ path: String) async throws {

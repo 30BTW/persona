@@ -5,12 +5,9 @@ import PersonaWire
 /// Pure formatting, derivation, and wire-request helpers for Switch all models and direction pins (`model-switch-all`,
 /// `model-pick-pin`), kept off SwiftUI `body` (P4) and unit-tested directly without UI dependencies.
 nonisolated enum ModelSwitchAllLogic {
-    private static let isoWithFraction = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
-    private static let isoBasic = Date.ISO8601FormatStyle(includingFractionalSeconds: false)
-
     static func parseDate(_ raw: String?) -> Date? {
         guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
-        return (try? isoWithFraction.parse(raw)) ?? (try? isoBasic.parse(raw))
+        return JSON.parseDate(raw)
     }
 
     static func friendlyModelName(_ raw: String?) -> String? {

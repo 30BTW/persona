@@ -119,11 +119,11 @@ import PersonaWire
         guard visible, ready, let tree, displayed == nil || displayed == displayedRevision else { throw Raw.Failure.version }
         let slots = tree.slots(action: action.id)
         guard slots.count == 1, let slot = slots.first,
-              try JSONDecoder().decode(ExtensionAction.self, from: slot.saved.data) == action else { throw Raw.Failure.topology }
+              try JSON.plainDecoder.decode(ExtensionAction.self, from: slot.saved.data) == action else { throw Raw.Failure.topology }
         let interaction = ExtensionUIStreamEvent(protocol: 1, session: tree.session, epoch: tree.epoch, version: tree.version,
             eventId: UUID().uuidString, key: slot.key, action: action.id, event: event ?? slot.event,
             value: .object(values.mapValues(JSONValue.string)))
-        let raw = try Raw.parse(JSONEncoder().encode(interaction), limit: 65_536)
+        let raw = try Raw.parse(JSON.plainEncoder.encode(interaction), limit: 65_536)
         try ExtensionStreamSchema.check(raw, definition: "UIStreamEvent")
         return Frozen(generation: generation, interaction: interaction, action: action, chosen: values)
     }
@@ -173,10 +173,10 @@ import PersonaWire
               interaction.sessionID == tree?.session, interaction.secret != true, !interaction.requiresInput,
               interaction.expiresAt.map({ $0 > Date() }) ?? true,
               answeredHostConfirmations[interaction.id] == nil, answeredHostConfirmations.count < 64,
-              let input = interaction.toolInput, let data = try? JSONEncoder().encode(input),
+              let input = interaction.toolInput, let data = try? JSON.plainEncoder.encode(input),
               let raw = try? Raw.parse(data, limit: 65_536),
               (try? ExtensionStreamSchema.check(raw, definition: "Action", file: "view.schema.json")) != nil,
-              let action = try? JSONDecoder().decode(ExtensionAction.self, from: data),
+              let action = try? JSON.plainDecoder.decode(ExtensionAction.self, from: data),
               action.confirm?.isEmpty == false, interaction.summary == action.confirm,
               let resolve = resolveHostConfirmation else { return }
         let pending = events.values.filter { $0.confirmed && $0.frozen.action == action && isCurrent($0.frozen) }
@@ -205,7 +205,7 @@ import PersonaWire
             else if manager == nil, correlated { manager = incomingManager }
             if correlated, correlation == snapshotRequest { failedSnapshotRequest = correlation }
             try ExtensionStreamSchema.check(raw, definition: "UIStreamServerEnvelope")
-            let envelope = try JSONDecoder().decode(ExtensionUIStreamServerEnvelope.self, from: data)
+            let envelope = try JSON.plainDecoder.decode(ExtensionUIStreamServerEnvelope.self, from: data)
             switch envelope {
             case .snapshot(let frame):
                 let unsolicited = correlation == nil && snapshotRequest == nil && ready && tree?.session == frame.snapshot.session
@@ -351,7 +351,7 @@ import PersonaWire
     private func send(_ request: ExtensionUIStreamRequest) {
         guard connection.state == .connected else { return }
         let envelope = ExtensionUIStreamClientEnvelope(type: "extension_ui_stream", manager: manager, request: request)
-        guard let data = try? JSONEncoder().encode(envelope), data.count <= 65_536,
+        guard let data = try? JSON.plainEncoder.encode(envelope), data.count <= 65_536,
               let raw = try? Raw.parse(data, limit: 65_536), (try? ExtensionStreamSchema.check(raw, definition: "UIStreamClientEnvelope")) != nil else { return }
         connection.send(encodable: envelope)
     }

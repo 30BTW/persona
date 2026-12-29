@@ -1,4 +1,5 @@
 import Foundation
+import PersonaWire
 
 // All-day recording between the watch and the phone (docs/assistant/day-recap.md「Watch to phone」): the contract's
 // constants and keys, the chunk header and its envelope, the control events, acknowledgements, the phone's erase and
@@ -157,10 +158,10 @@ nonisolated protocol RecordingDayMessage: Codable, Sendable {
 
 nonisolated extension RecordingDayMessage {
     /// The JSON; empty only for a value no JSON can hold.
-    var data: Data { (try? JSONEncoder().encode(self)) ?? Data() }
+    var data: Data { (try? JSON.plainEncoder.encode(self)) ?? Data() }
 
     init?(data: Data?) {
-        guard let data, let value = try? JSONDecoder().decode(Self.self, from: data), value.valid else { return nil }
+        guard let data, let value = try? JSON.plainDecoder.decode(Self.self, from: data), value.valid else { return nil }
         self = value
     }
 }
@@ -207,7 +208,7 @@ nonisolated extension RecordingDayHeader {
     }
 
     /// The header as JSON (what `chunkKey` carries); empty only for a header no JSON can hold (a non-finite duration).
-    var json: Data { (try? JSONEncoder().encode(self)) ?? Data() }
+    var json: Data { (try? JSON.plainEncoder.encode(self)) ?? Data() }
 
     /// A `transferFile`'s metadata.
     var userInfo: [String: Any] { [RecordingDayContract.chunkKey: json] }
@@ -215,7 +216,7 @@ nonisolated extension RecordingDayHeader {
     /// From a `transferFile`'s metadata; nil when it holds no valid header.
     init?(userInfo: [String: Any]?) {
         guard let data = userInfo?[RecordingDayContract.chunkKey] as? Data,
-              let header = try? JSONDecoder().decode(Self.self, from: data), header.valid else { return nil }
+              let header = try? JSON.plainDecoder.decode(Self.self, from: data), header.valid else { return nil }
         self = header
     }
 
@@ -236,7 +237,7 @@ nonisolated extension RecordingDayHeader {
         let length = data.prefix(4).reduce(0) { $0 << 8 | Int($1) }
         let start = data.startIndex + 4
         guard length > 0, length <= maxHeaderBytes, data.count - 4 >= length,
-              let header = try? JSONDecoder().decode(Self.self, from: data.subdata(in: start..<start + length)),
+              let header = try? JSON.plainDecoder.decode(Self.self, from: data.subdata(in: start..<start + length)),
               header.valid else { return nil }
         return (header, data.subdata(in: start + length..<data.endIndex))
     }
@@ -805,13 +806,11 @@ nonisolated extension RecordingDayWatchState {
 
     /// The same state always gives the same bytes (sorted keys), so the watch can skip a push that changes nothing.
     var data: Data? {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = .sortedKeys
-        return try? encoder.encode(self)
+        try? JSON.sortedEncoder.encode(self)
     }
 
     init?(data: Data?) {
-        guard let data, let value = try? JSONDecoder().decode(Self.self, from: data) else { return nil }
+        guard let data, let value = try? JSON.plainDecoder.decode(Self.self, from: data) else { return nil }
         self = value
     }
 }

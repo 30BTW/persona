@@ -138,7 +138,7 @@ private enum LayoutSamples {
             "machine_id": "layout", "session_id": id, "title": title, "cwd": "/", "status": state == "working" ? "working" : "blocked",
             "state": state, "space_name": "weather", "slot_name": slot, "pane_id": "p-" + id, "last_text": words,
             "attention_reason": state == "needs_you" ? words : "",
-            "updated_at": ISO8601DateFormatter().string(from: Date.now.addingTimeInterval(TimeInterval(-60 * minutesAgo))),
+            "updated_at": JSON.formatISO8601(Date.now.addingTimeInterval(TimeInterval(-60 * minutesAgo))),
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: fields) else { return nil }
         return try? JSON.decoder.decode(Session.self, from: data)

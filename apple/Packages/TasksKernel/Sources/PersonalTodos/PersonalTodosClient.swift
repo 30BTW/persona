@@ -152,7 +152,7 @@ public actor PersonalTodosClient {
     }
 
     public func importReminders(_ items: [PersonalReminderImport]) async throws -> PersonalReminderImportResult {
-        let body = try JSONEncoder().encode(["items": items])
+        let body = try JSON.plainEncoder.encode(["items": items])
         return try await transport.request(prefix + ["import", "reminders"], method: "POST", manager: manager, body: body)
             .decode(PersonalReminderImportResult.self)
     }
@@ -162,14 +162,14 @@ public actor PersonalTodosClient {
     private func itemReply(
         _ path: [String], id: PersonalTodoID? = nil, method: String = "GET", input: (any Encodable)? = nil
     ) async throws -> PersonalTodoItem {
-        let body = try input.map { try JSONEncoder().encode($0) }
+        let body = try input.map { try JSON.plainEncoder.encode($0) }
         let response = try await transport.request(path, method: method, manager: manager, body: body).decode(ItemReply.self)
         if let id, response.item.id != id { throw TaskRequestError.invalidResponse }
         return response.item
     }
 
     private func handoff(_ id: PersonalTodoID, _ input: HandoffInput) async throws -> PersonalTodoHandoffResult {
-        let body = try JSONEncoder().encode(input)
+        let body = try JSON.plainEncoder.encode(input)
         let response = try await transport.request(itemPath(id) + ["handoff"], method: "POST", manager: manager, body: body)
             .decode(PersonalTodoHandoffResult.self)
         guard response.item.id == id else { throw TaskRequestError.invalidResponse }

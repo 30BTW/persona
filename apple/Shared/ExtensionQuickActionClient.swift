@@ -144,13 +144,12 @@ nonisolated struct ExtensionQuickActionStore: Sendable {
             if let current = values[value.operationID], current.phase == .confirmed, current.receipt != nil,
                value.phase != .confirmed { return }
             values[value.operationID] = value
-            let encoder = JSONEncoder()
             let sorted = values.values.sorted { $0.updatedAt < $1.updatedAt }
             for old in sorted where old.phase == .confirmed || old.phase == .blocked {
-                if (try? encoder.encode(values).count) ?? .max <= 900_000 { break }
+                if (try? JSON.plainEncoder.encode(values).count) ?? .max <= 900_000 { break }
                 values.removeValue(forKey: old.operationID)
             }
-            guard try encoder.encode(values).count <= 900_000 else { throw CocoaError(.fileWriteUnknown) }
+            guard try JSON.plainEncoder.encode(values).count <= 900_000 else { throw CocoaError(.fileWriteUnknown) }
         }
     }
 
@@ -186,7 +185,7 @@ nonisolated struct ExtensionQuickActionStore: Sendable {
         if fm.fileExists(atPath: file.path) {
             let data = try Data(contentsOf: file)
             guard data.count <= 1_048_576 else { throw CocoaError(.fileReadTooLarge) }
-            operations = try JSONDecoder().decode([String: ExtensionQuickOperation].self, from: data)
+            operations = try JSON.plainDecoder.decode([String: ExtensionQuickOperation].self, from: data)
         }
         let result = try body(&operations)
         if write {
@@ -194,7 +193,7 @@ nonisolated struct ExtensionQuickActionStore: Sendable {
             #if os(iOS) || os(watchOS) || os(visionOS)
             options.insert(.completeFileProtectionUntilFirstUserAuthentication)
             #endif
-            try JSONEncoder().encode(operations).write(to: file, options: options)
+            try JSON.plainEncoder.encode(operations).write(to: file, options: options)
             try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
         }
         return result
@@ -541,14 +540,13 @@ nonisolated struct ExtensionQuickActionClient: Sendable {
     }
 
     private static func stableInput(_ input: ExtensionQuickInput?) -> String {
-        guard let input, let data = try? JSONEncoder().encode(input),
+        guard let input, let data = try? JSON.plainEncoder.encode(input),
               let text = String(data: data, encoding: .utf8) else { return "" }
         return text
     }
 
     static func fingerprint(_ spec: ExtensionQuickActionSpec) -> String {
-        let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
-        let data = (try? encoder.encode(spec)) ?? Data()
+        let data = (try? JSON.sortedEncoder.encode(spec)) ?? Data()
         return data.base64EncodedString()
     }
 

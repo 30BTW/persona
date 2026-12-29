@@ -221,11 +221,7 @@ enum LarkSyncText {
     /// The hub's RFC 3339 times, with or without fractions of a second.
     static func date(_ s: String?) -> Date? {
         guard let s, !s.isEmpty else { return nil }
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let d = f.date(from: s) { return d }
-        f.formatOptions = [.withInternetDateTime]
-        return f.date(from: s)
+        return JSON.parseDate(s)
     }
 }
 

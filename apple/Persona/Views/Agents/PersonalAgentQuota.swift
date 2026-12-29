@@ -75,7 +75,7 @@ nonisolated struct PersonalAgentCharge: Hashable, Sendable {
         tone = q.stale == true || q.state == "stale" ? .stale : level <= 0 ? .exhausted : (level <= 0.2 || q.state == "low") ? .low : .ok
         switch q.resetsAt {
         case .number(let ms) where ms > 0: resetsAt = Date(timeIntervalSince1970: ms / 1000)
-        case .string(let s): resetsAt = ISO8601DateFormatter().date(from: s)
+        case .string(let s): resetsAt = JSON.parseDate(s)
         default: resetsAt = nil
         }
     }

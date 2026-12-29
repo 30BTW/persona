@@ -59,7 +59,7 @@ enum TriageExample {
     private static func session(_ id: String, title: String, state: String, now: Date, extra: [String: Any]) -> Session? {
         var fields: [String: Any] = ["machine_id": "example", "session_id": id, "title": title, "cwd": "/example/app",
                                      "status": "idle", "state": state, "agent": "claude", "pending_interactions": 0,
-                                     "updated_at": ISO8601DateFormatter().string(from: now.addingTimeInterval(-120))]
+                                     "updated_at": JSON.formatISO8601(now.addingTimeInterval(-120))]
         fields.merge(extra) { $1 }
         guard let data = try? JSONSerialization.data(withJSONObject: fields) else { return nil }
         return try? JSON.decoder.decode(Session.self, from: data)

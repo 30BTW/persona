@@ -28,8 +28,7 @@ actor HealthIntakeHealthStore: HealthIntakeWriting {
     }
 
     nonisolated static func sample(_ entry: HealthIntake.Entry) throws -> HKQuantitySample {
-        guard let date = ISO8601DateFormatter().date(from: entry.at)
-                ?? ISO8601DateFormatter.withFractions.date(from: entry.at),
+        guard let date = JSON.parseDate(entry.at),
               entry.amount.isFinite, entry.amount > 0 else { throw HealthIntakeSyncError.invalidEntry }
         return HKQuantitySample(type: type(entry.kind),
                                 quantity: HKQuantity(unit: entry.kind == .water ? .literUnit(with: .milli) : .gram(),
@@ -50,14 +49,6 @@ actor HealthIntakeHealthStore: HealthIntakeWriting {
         } else {
             try await store.save(Self.sample(entry))
         }
-    }
-}
-
-private nonisolated extension ISO8601DateFormatter {
-    static var withFractions: ISO8601DateFormatter {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter
     }
 }
 

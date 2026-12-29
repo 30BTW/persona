@@ -2005,12 +2005,9 @@ struct ItemFacts {
         return f.string(from: d)
     }
 
-    /// RFC 3339 with or without fractions (Go writes nanoseconds).
-    /// The fraction is dropped (ISO8601DateFormatter does not take nine digits); Go's zero time counts as none.
+    /// RFC 3339 with or without fractions (Go writes nanoseconds); Go's zero time counts as none.
     static func parse(_ s: String) -> Date? {
-        let whole = s.replacingOccurrences(of: #"\.\d+"#, with: "", options: .regularExpression)
-        let d = ISO8601DateFormatter().date(from: whole)
-        return d.flatMap { $0.timeIntervalSince1970 > 0 ? $0 : nil }
+        JSON.parseDate(s).flatMap { $0.timeIntervalSince1970 > 0 ? $0 : nil }
     }
 }
 

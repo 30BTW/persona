@@ -9,9 +9,7 @@ import PersonaCore
 /// The production Agents-list projection. Swift remains authoritative; the DEBUG shadow can only report a difference.
 nonisolated struct AgentSortProjectionAdapter: Sendable {
     static func coreTimestamp(_ date: Date) -> String {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter.string(from: date)
+        JSON.formatISO8601(date, fractional: true)
     }
 
     static func scopeKey(_ scope: RuntimeSessionLists.Scope) -> String {

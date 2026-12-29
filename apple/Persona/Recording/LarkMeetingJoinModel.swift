@@ -232,8 +232,7 @@ nonisolated enum LarkMeetingJoinRules {
 
     static func parseISO8601(_ raw: String?) -> Date? {
         guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
-        if let date = try? Date(raw, strategy: .iso8601) { return date }
-        return try? Date(raw, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+        return JSON.parseDate(raw)
     }
 
     /// Formats an ISO 8601 timestamp using the locale clock (adding abbreviated date when not today).
