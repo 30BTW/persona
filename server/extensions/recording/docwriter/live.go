@@ -785,7 +785,7 @@ func (s *Service) FillLiveFromDevice(ctx context.Context, id string) (l Live, ad
 	if err != nil {
 		return Live{}, 0, err
 	}
-	said := t.Timeline.Spoken()
+	spoken := t.Timeline.Spoken()
 	l, at, err := s.extendLive(ctx, id, func(l Live) (add []LiveSegment) {
 		var hub [][2]float64
 		after := 0.0
@@ -800,8 +800,8 @@ func (s *Service) FillLiveFromDevice(ctx context.Context, id string) (l Live, ad
 		}
 		union := unionFloatSpans(hub)
 		for _, sg := range device {
-			if sg.End <= after || sg.Text == "" || sg.Echo || coveredByFloatUnion(sg.Start, sg.End, union) > 0.5 ||
-				t.Timeline.roleAt(sg.End, rec.attendanceRole()) == "off" || echo.Of(said, sg.Start, sg.End, sg.Text) {
+			if sg.End <= after || coveredByFloatUnion(sg.Start, sg.End, union) > 0.5 ||
+				!deviceSegmentIsMeetingSpeech(sg, t.Timeline, rec.attendanceRole(), spoken) {
 				continue
 			}
 			add = append(add, cleanLive(LiveSegment{Start: sg.Start, End: sg.End, Text: sg.Text, Source: sourceDevice}))
@@ -813,6 +813,62 @@ func (s *Service) FillLiveFromDevice(ctx context.Context, id string) (l Live, ad
 		added = len(l.Segments) - at
 	}
 	return l, added, err
+}
+
+// deviceSegmentIsMeetingSpeech reports whether an uploaded segment is the
+// meeting's own words: the phone did not mark it as Persona's echo, the role at
+// its end was not off, and the speaking timeline (computed once by the caller)
+// does not know it as Persona's echo. The timeline may be nil; the role then
+// falls back to the recording's attendance.
+func deviceSegmentIsMeetingSpeech(sg Segment, timeline *timelineInfo, fallbackRole string, spoken echo.Timeline) bool {
+	if sg.Text == "" || sg.Echo {
+		return false
+	}
+	if timeline.roleAt(sg.End, fallbackRole) == "off" {
+		return false
+	}
+	return !echo.Of(spoken, sg.Start, sg.End, sg.Text)
+}
+
+// MeetingSpeechSegments returns the phone's uploaded segments that start after
+// after (the job's content position, in recording seconds) and count as the
+// meeting's own speech (empty/echo-marked, timeline echo and off-role segments
+// excluded), in upload order. FillLiveFromDevice applies the same predicate
+// together with its live-log coverage rules.
+func (s *Service) MeetingSpeechSegments(ctx context.Context, id string, after float64) ([]Segment, error) {
+	did, err := domainID(id)
+	if err != nil {
+		return nil, ErrNotFound
+	}
+	rec, err := s.readRecord(ctx, did)
+	if err != nil {
+		return nil, err
+	}
+	device, err := s.loadSegments(ctx, did)
+	if err != nil {
+		return nil, err
+	}
+	t, err := rec.transcription()
+	if err != nil {
+		return nil, err
+	}
+	var timeline *timelineInfo
+	var spoken echo.Timeline
+	if t != nil {
+		timeline = t.Timeline
+		spoken = timeline.Spoken()
+	}
+	role := rec.attendanceRole()
+	out := make([]Segment, 0, len(device))
+	for _, sg := range device {
+		if sg.Start <= after {
+			continue
+		}
+		if deviceSegmentIsMeetingSpeech(sg, timeline, role, spoken) {
+			out = append(out, sg)
+		}
+	}
+	return out, nil
 }
 
 // FallbackTo is how far the phone's text of recording id reaches; on says that it

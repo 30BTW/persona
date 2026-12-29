@@ -41,6 +41,12 @@ func (s *Service) handlePut(w http.ResponseWriter, r *http.Request, id string) {
 	// leaves the current projection untouched.
 	var told docwriter.MeetingTimeline
 	defer func() { s.TimelineTold(r.Context(), id, told, true) }() // after the lock: the sentences' own comes before it
+	var uploaded bool
+	defer func() {
+		if uploaded { // after unlock: the check takes the recording lock itself
+			s.checkSilentJob(r.Context(), id, s.now(), s.uploadAttached(id))
+		}
+	}()
 	unlock := s.lockRecording(id)
 	defer unlock()
 
@@ -156,7 +162,7 @@ func (s *Service) handlePut(w http.ResponseWriter, r *http.Request, id string) {
 	rec := *st
 	s.recMu.Unlock()
 	if !stale && rec.transcription == docwriter.TranscriptionHub {
-		s.deviceUploaded(r.Context(), id)
+		uploaded = s.deviceUploaded(r.Context(), id)
 	}
 
 	resp := putResponse{

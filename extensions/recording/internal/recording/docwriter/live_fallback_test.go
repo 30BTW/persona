@@ -161,3 +161,48 @@ func TestALateSentenceLeavesTheFinalTextAlone(t *testing.T) {
 		t.Fatalf("the final text = %+v, %v", doc, err)
 	}
 }
+
+func TestMeetingSpeechSegmentsFiltersAfterRoleAndEcho(t *testing.T) {
+	ctx := context.Background()
+	_, svc := newMemService(t)
+	hubMeeting(t, svc, "hub", false,
+		materialalgo.Segment{Start: 0, End: 5, Text: "before the content position"},
+		materialalgo.Segment{Start: 11, End: 15, Text: "valid meeting speech"},
+		materialalgo.Segment{Start: 40, End: 44, Text: "Persona said this answer"},
+		materialalgo.Segment{Start: 50, End: 52, Text: "spoken while the role was off"},
+		materialalgo.Segment{Start: 60, End: 62, Text: "phone marked echo", Echo: true},
+	)
+	if err := svc.MergeTranscriptionTimeline(ctx, testDomain, &docwriter.MeetingTimeline{
+		Roles:    []docwriter.TimelineRole{{At: 49, Attendance: "off"}, {At: 55, Attendance: "listener"}},
+		Speaking: []docwriter.SpokenSpan{{Start: 40, End: 44, Text: "Persona said this answer"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := svc.MeetingSpeechSegments(ctx, testDomain, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Start != 11 || got[0].Text != "valid meeting speech" {
+		t.Fatalf("MeetingSpeechSegments = %+v, want only the segment after 10 s that is meeting speech", got)
+	}
+}
+
+// A line of no length is still something that was said: the fallback writes it.
+func TestTheFallbackTakesALineOfNoLength(t *testing.T) {
+	ctx := context.Background()
+	_, svc := newMemService(t)
+	hubMeeting(t, svc, "hub", false,
+		materialalgo.Segment{Start: 11, End: 15, Text: "timed words"},
+		materialalgo.Segment{Start: 20, End: 20, Text: "words of no length"},
+	)
+	if on, err := svc.StartLiveFallback(ctx, testDomain); err != nil || !on {
+		t.Fatalf("fallback = %v, %v", on, err)
+	}
+	if _, _, err := svc.FillLiveFromDevice(ctx, testDomain); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"device: timed words", "device: words of no length"}
+	if got := liveTexts(t, svc); !slices.Equal(got, want) {
+		t.Fatalf("live log = %q, want %q", got, want)
+	}
+}

@@ -2,6 +2,7 @@ package capturelive
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"slices"
 	"sync"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/nwverse/persona-extensions/extensions/recording/internal/recording/docwriter"
 	"github.com/nwverse/persona-extensions/extensions/recording/internal/recording/kbport"
+	"github.com/nwverse/persona-extensions/extensions/recording/internal/recording/materialalgo"
 )
 
 // oneRecordStore holds one recording's documents, as much of the store as the
@@ -78,7 +80,9 @@ func (s *oneRecordStore) AuxWrite(_ context.Context, _, file string, data []byte
 // countedDocs is the real document writer, counting how often the fallback starts.
 type countedDocs struct {
 	*docwriter.Service
-	starts int
+	starts       int
+	meetingReads int
+	readHook     func()
 }
 
 func (d *countedDocs) StartLiveFallback(ctx context.Context, id string) (bool, error) {
@@ -86,12 +90,21 @@ func (d *countedDocs) StartLiveFallback(ctx context.Context, id string) (bool, e
 	return d.Service.StartLiveFallback(ctx, id)
 }
 
+func (d *countedDocs) MeetingSpeechSegments(ctx context.Context, id string, after float64) ([]docwriter.Segment, error) {
+	d.meetingReads++
+	if d.readHook != nil {
+		d.readHook()
+	}
+	return d.Service.MeetingSpeechSegments(ctx, id, after)
+}
+
 // hangRig is a meeting whose audio comes at the speed it is said.
 type hangRig struct {
 	*liveRig
-	docs  *countedDocs
-	dials []time.Time // when each job was opened
-	phone []segmentWire
+	docs    *countedDocs
+	dials   []time.Time // when each job was opened
+	phone   []segmentWire
+	settled float64 // the last mark settle sent
 }
 
 func newHangRig(t *testing.T) *hangRig {
@@ -133,14 +146,55 @@ func (r *hangRig) hang() {
 	r.p.deaf = true
 }
 
-// upload stores the phone's whole text so far, with segs added.
+// upload stores the phone's whole text so far, with segs appended.
 func (r *hangRig) upload(t *testing.T, segs ...segmentWire) {
 	t.Helper()
+	r.uploadDevice(t, "listener", "", segs...)
+}
+
+// uploadDevice persists through the real document writer and invokes the
+// exported DeviceUploaded path (the public PUT route's post-unlock check),
+// instead of the internal /capture PUT handler.
+func (r *hangRig) uploadDevice(t *testing.T, attendance, timeline string, segs ...segmentWire) {
+	t.Helper()
 	r.phone = append(r.phone, segs...)
-	rec := doJSON(t, r.s.Handler(), http.MethodPut, "/capture/recordings/rec", testToken, putRequest{
+	up := materialalgo.Upload{
+		Revision: int64(len(r.phone) + 1), StartedAt: r.s.now(), Device: "phone", Kind: "meeting",
+	}
+	for _, sg := range r.phone {
+		up.Segments = append(up.Segments, materialalgo.Segment{Start: sg.Start, End: sg.End, Text: sg.Text, Echo: sg.Echo})
+	}
+	room := &docwriter.RoomUpload{Attendance: attendance}
+	req := docwriter.PutRecordingRequest{
+		ID: docwriter.RecordID("rec"), Upload: up, Transcription: "hub",
+		Attendance: attendance, Room: room,
+	}
+	if _, err := r.docs.PutRecording(context.Background(), req); err != nil {
+		t.Fatalf("PutRecording: %v", err)
+	}
+	if timeline != "" {
+		if tl, ok := docwriter.ParseTimeline(json.RawMessage(timeline)); ok {
+			if err := r.docs.MergeTranscriptionTimeline(context.Background(), "rec", &tl); err != nil {
+				t.Fatalf("MergeTranscriptionTimeline: %v", err)
+			}
+		}
+	}
+	r.s.DeviceUploaded(context.Background(), "rec")
+}
+
+// uploadTimeline stores the whole text with the given room attendance and
+// timeline JSON (speaking spans / role changes).
+func (r *hangRig) uploadTimeline(t *testing.T, attendance, timeline string, segs ...segmentWire) {
+	t.Helper()
+	r.phone = append(r.phone, segs...)
+	req := putRequest{
 		Revision: int64(len(r.phone) + 1), StartedAt: r.s.now(), Device: "phone", Kind: "meeting", Transcription: "hub",
-		Room: &roomWire{Attendance: "listener"}, Segments: r.phone,
-	})
+		Room: &roomWire{Attendance: attendance}, Segments: r.phone,
+	}
+	if timeline != "" {
+		req.Timeline = json.RawMessage(timeline)
+	}
+	rec := doJSON(t, r.s.Handler(), http.MethodPut, "/capture/recordings/rec", testToken, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("upload = %d %s", rec.Code, rec.Body)
 	}
@@ -594,115 +648,350 @@ func TestContentArrivingDuringSegmentReadCancelsTheFailure(t *testing.T) {
 	}
 }
 
-// The rule is driven by the real sweep with random phone segments, captions,
-// sentences, cold audio and service switches. The oracle is the recording
-// clock and the segments the test itself uploaded: content within the last
-// 30 sent seconds, or no new speech, must never trip it; continuous speech
-// with no content and 30 s of new segments must trip it.
-func TestSilentJobRulePropertyThroughTheSweep(t *testing.T) {
+type tickTB interface {
+	Helper()
+	Fatalf(format string, args ...any)
+}
+
+// liveTick feeds one second, waits for the job to acknowledge it (so the
+// backpressure/hung rule is not reached by a fast test loop), and runs a sweep.
+func liveTick(tb tickTB, r *liveRig) {
+	tb.Helper()
+	r.hear(1)
+	lt := storedLiveRun(r.s, "rec")
+	for {
+		lt.mu.Lock()
+		caughtUp := lt.ackedTo >= lt.sentTo || lt.closed || lt.degraded
+		lt.mu.Unlock()
+		if caughtUp {
+			break
+		}
+		select {
+		case <-time.After(time.Millisecond):
+		case <-time.After(5 * time.Second):
+			tb.Fatalf("the test job never caught up its acknowledgements")
+		}
+	}
+	r.pass(time.Second)
+}
+
+// The silent-job check is upload-driven: a quiet sweep reads no upload, and each
+// upload triggers at most one meeting-segment read.
+func TestSilentCheckRunsOncePerUploadNotOnTheSweep(t *testing.T) {
+	r := newLiveRig(t, &liveProvider{})
+	r.hear(1)
+	r.job(t, 0)
+	docs := r.docs
+
+	// 31 s of audio with no upload yet: no mark, and nothing is read.
+	for range 31 {
+		liveTick(t, r)
+	}
+	if docs.meetingReads != 0 {
+		t.Fatalf("reads before the first upload = %d, want 0", docs.meetingReads)
+	}
+
+	docs.segments = []docwriter.Segment{{Start: 2, End: 4, Text: "short words"}}
+	r.s.DeviceUploaded(context.Background(), "rec")
+	if docs.meetingReads != 1 {
+		t.Fatalf("reads after the first upload = %d, want 1", docs.meetingReads)
+	}
+
+	// Ten minutes of quiet room with audio still flowing and no new upload.
+	for range 600 {
+		liveTick(t, r)
+	}
+	if docs.meetingReads != 1 {
+		t.Fatalf("reads after 10 minutes without uploads = %d, want 1", docs.meetingReads)
+	}
+
+	docs.segments = []docwriter.Segment{{Start: 2, End: 4, Text: "short words"}}
+	r.s.DeviceUploaded(context.Background(), "rec")
+	if docs.meetingReads != 2 {
+		t.Fatalf("reads after the second upload = %d, want 2", docs.meetingReads)
+	}
+	r.pass(time.Second)
+	r.pass(time.Second)
+	if docs.meetingReads != 2 {
+		t.Fatalf("sweeps read %d times after the upload, want no more than 2", docs.meetingReads)
+	}
+}
+
+// Speech Persona says but the phone does not mark Echo is excluded through the
+// speaking timeline, and speech while the role is off is excluded too.
+func TestTimelineEchoAndOffRoleAreNotMeetingSpeech(t *testing.T) {
+	spanText := "Persona speaks this answer now"
+	t.Run("timeline echo", func(t *testing.T) {
+		r := newHangRig(t)
+		r.live(t, 10)
+		sg := segmentWire{Start: 8, End: 10, Text: "hub sentence"}
+		r.p.session(t, 0).frames <- wire.TranscriptionFrame{Type: wire.TFSentence, Start: &sg.Start, End: &sg.End, Text: &sg.Text}
+		r.w.waitEvent(t, "line")
+		r.live(t, 30) // 40 s sent, content position at 10 s
+
+		timeline := `{"speaking":[{"start":10,"end":50,"text":"` + spanText + `"}]}`
+		r.uploadDevice(t, "listener", timeline, segmentWire{Start: 11, End: 51, Text: spanText})
+		r.pass(time.Second)
+		r.wantState(t, "timeline echo excluded", "", false, 1)
+	})
+
+	t.Run("role off", func(t *testing.T) {
+		r := newHangRig(t)
+		r.live(t, 10)
+		sg := segmentWire{Start: 8, End: 10, Text: "hub sentence"}
+		r.p.session(t, 0).frames <- wire.TranscriptionFrame{Type: wire.TFSentence, Start: &sg.Start, End: &sg.End, Text: &sg.Text}
+		r.w.waitEvent(t, "line")
+		r.live(t, 30)
+
+		r.uploadDevice(t, "off", "", segmentWire{Start: 11, End: 51, Text: "spoken while off"})
+		r.pass(time.Second)
+		r.wantState(t, "off role excluded", "", false, 1)
+	})
+}
+
+// Lines whose times say nothing of how long they took neither fill the window of
+// speech nor take from it, and join the live log like any other.
+func TestLinesOfNoLengthAddNoSpeechButJoinTheLog(t *testing.T) {
+	r := newHangRig(t)
+	r.live(t, 10)
+	sg := segmentWire{Start: 8, End: 10, Text: "hub sentence"}
+	r.p.session(t, 0).frames <- wire.TranscriptionFrame{Type: wire.TFSentence, Start: &sg.Start, End: &sg.End, Text: &sg.Text}
+	r.w.waitEvent(t, "line")
+	r.live(t, 40)
+
+	r.upload(t,
+		segmentWire{Start: 11, End: 40, Text: "29 s of speech"},
+		segmentWire{Start: 41, End: 41, Text: "words of no length"},
+		segmentWire{Start: 45, End: 42, Text: "words that end before they start"},
+	)
+	r.wantState(t, "29 s of speech", "", false, 1)
+	r.upload(t, segmentWire{Start: 46, End: 47, Text: "the 30th second"})
+	r.wantState(t, "30 s of speech", problemFailed, true, 1)
+	r.wantLog(t,
+		"hub: hub sentence",
+		"device: 29 s of speech",
+		"device: words of no length",
+		"device: words that end before they start",
+		"device: the 30th second",
+	)
+}
+
+// silentModel is what the silent-job rule may go by, kept by the test itself. All
+// positions are recording seconds.
+type silentModel struct {
+	sent    float64       // the end of the audio the job was given
+	content float64       // where the audio stood at the job's last content, or where a seek went
+	phone   []segmentWire // everything the phone uploaded
+	roles   []roleChange  // in time order; the meeting begins as a listener's
+	said    []segmentWire // what Persona said, in time order and never overlapping
+}
+
+type roleChange struct {
+	at  float64
+	off bool
+}
+
+// meetings reports whether sg is the meeting's own words: not marked as an echo
+// by the phone, said while the role was not off, and not what Persona was saying
+// within half a second of then.
+func (m *silentModel) meetings(sg segmentWire) bool {
+	off := false
+	for _, c := range m.roles {
+		if c.at <= sg.End {
+			off = c.off
+		}
+	}
+	echoed := slices.ContainsFunc(m.said, func(a segmentWire) bool {
+		return a.Text == sg.Text && sg.End >= a.Start-0.5 && sg.Start <= a.End+0.5
+	})
+	return !sg.Echo && !off && !echoed
+}
+
+// judge applies the rule: 30 s of audio since the last content, and 30 s of the
+// meeting's words that began after it. excluded reports that only whose words
+// they are keeps the job.
+func (m *silentModel) judge() (due, excluded bool) {
+	var all, own float64
+	for _, sg := range m.phone {
+		if sg.Start <= m.content {
+			continue
+		}
+		all += sg.End - sg.Start
+		if m.meetings(sg) {
+			own += sg.End - sg.Start
+		}
+	}
+	full := m.sent-m.content >= 30
+	return full && own >= 30, full && all >= 30 && own < 30
+}
+
+// settle waits until the job's reader is through with every frame sent so far.
+func (r *hangRig) settle(t *testing.T) {
+	t.Helper()
+	r.settled++
+	mark := r.settled
+	r.p.session(t, 0).frames <- wire.TranscriptionFrame{Type: wire.TFFlushed, At: &mark}
+	lt := storedLiveRun(r.s, "rec")
+	for deadline := time.Now().Add(5 * time.Second); ; <-time.After(time.Millisecond) {
+		lt.mu.Lock()
+		done := lt.settled >= mark
+		lt.mu.Unlock()
+		if done {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the job's frames were not read")
+		}
+	}
+}
+
+// send gives the job n seconds of audio at once from second from on, and lets
+// that time pass.
+func (r *hangRig) send(t *testing.T, from float64, n int) {
+	t.Helper()
+	r.s.writeLiveAudio(context.Background(), "rec", int64(from*audioRate), make([]byte, n*audioRate*2))
+	r.settle(t)
+	r.pass(time.Duration(n) * time.Second)
+}
+
+// say has the service send a sentence or a caption.
+func (r *hangRig) say(t *testing.T, typ string, start, end float64) {
+	t.Helper()
+	text := "the hub's words"
+	f := wire.TranscriptionFrame{Type: typ, Start: &start, Text: &text}
+	if typ == wire.TFSentence {
+		f.End = &end
+	}
+	r.p.session(t, 0).frames <- f
+	r.settle(t)
+}
+
+// Any order of audio, uploads, content, seeks, role changes and Persona's own
+// answers: an upload ends the job exactly when the rule, applied by a model that
+// asks nothing of the code under test, says so; nothing else ends it or reads the
+// phone's text; and content that comes while that text is read keeps the job.
+func TestSilentJobPropertyOnUpload(t *testing.T) {
+	const (
+		audio   = "audio"
+		upload  = "upload"
+		content = "content"
+		seek    = "seek"
+		role    = "role"
+		answer  = "answer"
+	)
+	// How often each is drawn, so that 30 s without content are common, and so are
+	// answers the phone heard.
+	actions := []string{audio, upload, answer, audio, upload, audio, upload, role, answer, audio, upload, content, seek}
+	answers := []string{"rain is likely tomorrow", "flight nine boards at gate six"}
+	texts := append(slices.Clone(answers), "we should ship it on monday", "who has the budget")
+	var triggered, excluded, raced int
 	rapid.Check(t, func(rt *rapid.T) {
-		r := newLiveRig(t, &liveProvider{})
+		// Quarter seconds add up exactly.
+		seconds := func(most float64, what string) float64 {
+			return float64(rapid.IntRange(0, int(most*4)).Draw(rt, what)) / 4
+		}
+		contentType := rapid.SampledFrom([]string{wire.TFSentence, wire.TFInterim})
+		r := newHangRig(t)
+		m := &silentModel{}
 		r.hear(1)
 		r.job(t, 0)
-		docs := r.docs
-		var segs []docwriter.Segment
-		edge := 0 // seconds of audio sent
-		contentAt := 0.0
-		newJob := func() {
-			if err := r.s.CloseLiveTranscription(context.Background(), "rec"); err != nil {
-				rt.Fatalf("close: %v", err)
+		r.say(t, wire.TFInterim, 0, 0) // the job's first content, once it has the first second
+		m.sent, m.content = 1, 1
+		job := r.p.session(t, 0)
+		check := func(after string, due bool) {
+			problem, fallback := r.standing()
+			closed := false
+			select {
+			case <-job.closed:
+				closed = true
+			default:
 			}
-			r.hear(1)
-			edge++
-			r.job(t, len(r.p.sessions)-1)
-			contentAt = float64(edge) // ready initializes the content position
-		}
-		upload := func() {
-			n := rapid.IntRange(1, 3).Draw(rt, "segments")
-			for range n {
-				start := float64(rapid.IntRange(0, edge).Draw(rt, "start"))
-				dur := float64(rapid.IntRange(1, 20).Draw(rt, "duration"))
-				text := "speech"
-				segs = append(segs, docwriter.Segment{Start: start, End: start + dur, Text: text})
+			if (problem == problemFailed) != due || (problem != "") != due || fallback != due || closed != due {
+				rt.Fatalf("after %s: problem = %q, fallback = %v, closed = %v; want given up = %v\nmodel: %+v", after, problem, fallback, closed, due, *m)
 			}
-			docs.segments = slices.Clone(segs)
-			r.s.DeviceUploaded(context.Background(), "rec")
-		}
-		sendContent := func(interim bool) {
-			sess := r.p.session(t, len(r.p.sessions)-1)
-			sg := segmentWire{Start: 1, End: 2, Text: "content"}
-			if interim {
-				sess.frames <- wire.TranscriptionFrame{Type: wire.TFInterim, Start: &sg.Start, Text: &sg.Text}
-			} else {
-				sess.frames <- wire.TranscriptionFrame{Type: wire.TFSentence, Start: &sg.Start, End: &sg.End, Text: &sg.Text}
-			}
-			r.w.waitEvent(t, map[bool]string{true: "interim", false: "line"}[interim])
-			contentAt = float64(edge)
-		}
-		seek := func() {
-			delta := int64(rapid.IntRange(5, 20).Draw(rt, "seek-seconds"))
-			from := int64(edge)*audioRate + delta*audioRate
-			r.s.writeLiveAudio(context.Background(), "rec", from, make([]byte, audioRate*2))
-			edge = int(from/audioRate) + 1
-			r.pos = int64(edge) * audioRate
-			contentAt = float64(from / audioRate) // the skipped span is not silence
 		}
 
-		upload() // create the mark and the first phone text
-		for step := range 80 {
-			age := float64(edge) - contentAt
-			newSpeech := 0.0
-			for _, sg := range segs {
-				if sg.Text != "" && !sg.Echo && sg.Start > contentAt && sg.End > sg.Start {
-					newSpeech += sg.End - sg.Start
-				}
-			}
-			due := age >= liveFallbackAfter.Seconds() && newSpeech >= liveFallbackAfter.Seconds()
-
-			action := rapid.IntRange(0, 6).Draw(rt, "action")
+		for range rapid.IntRange(15, 60).Draw(rt, "steps") {
+			action := rapid.SampledFrom(actions).Draw(rt, "action")
+			reads := r.docs.meetingReads
 			switch action {
-			case 0, 1: // audio of a cold room, or simply the next second
-				r.hear(1)
-				edge++
-			case 2:
-				sendContent(true)
-			case 3:
-				sendContent(false)
-			case 4:
-				if step > 0 {
-					newJob()
+			case audio:
+				n := 20 - rapid.IntRange(0, 19).Draw(rt, "audio short of 20 s")
+				r.send(t, m.sent, n)
+				m.sent += float64(n)
+			case seek:
+				m.content = m.sent + 0.25 + seconds(30, "skipped")
+				r.send(t, m.content, 1)
+				m.sent = m.content + 1
+			case content:
+				start := m.sent - seconds(m.sent, "content from")
+				r.say(t, contentType.Draw(rt, "content"), start, m.sent)
+				m.content = m.sent
+			case role:
+				word := rapid.SampledFrom([]string{"listener", "off", "listener"}).Draw(rt, "role")
+				if err := r.docs.MergeTranscriptionTimeline(context.Background(), "rec", &docwriter.MeetingTimeline{
+					Roles: []docwriter.TimelineRole{{At: m.sent, Attendance: word}}}); err != nil {
+					t.Fatal(err)
 				}
-				upload()
-			case 5: // jump over audio the service never received
-				seek()
-			default: // content arrives while ReadSegments is in flight
-				if due {
-					docs.readHook = func() {
-						sendContent(rapid.IntRange(0, 1).Draw(rt, "race-interim") == 0)
+				m.roles = append(m.roles, roleChange{at: m.sent, off: word == "off"})
+			case answer:
+				free := 0.0 // Persona says one thing at a time
+				if len(m.said) > 0 {
+					free = m.said[len(m.said)-1].End + 0.25
+				}
+				if free >= m.sent {
+					continue
+				}
+				longest := min(m.sent-free, 20)
+				a := segmentWire{Start: m.sent - longest + seconds(longest, "answer short of the longest"), End: m.sent, Text: rapid.SampledFrom(answers).Draw(rt, "answer text")}
+				if err := r.docs.MergeTranscriptionTimeline(context.Background(), "rec", &docwriter.MeetingTimeline{
+					Speaking: []docwriter.SpokenSpan{{Start: a.Start, End: a.End, Text: a.Text}}}); err != nil {
+					t.Fatal(err)
+				}
+				m.said = append(m.said, a)
+			case upload:
+				var segs []segmentWire
+				for range rapid.IntRange(1, 3).Draw(rt, "segments") {
+					start := m.sent - seconds(m.sent, "segment ago")
+					segs = append(segs, segmentWire{Start: start, End: start + 20 - seconds(20, "segment short of 20 s"),
+						Text: rapid.SampledFrom(texts).Draw(rt, "segment text"), Echo: rapid.IntRange(0, 5).Draw(rt, "marked echo") == 5})
+				}
+				came := false
+				if rapid.Bool().Draw(rt, "content during the read") {
+					typ := contentType.Draw(rt, "content")
+					r.docs.readHook = func() {
+						came = true
+						r.say(t, typ, m.sent, m.sent)
 					}
 				}
-			}
-			r.pass(time.Second)
-			docs.readHook = nil
-
-			age = float64(edge) - contentAt
-			newSpeech = 0.0
-			for _, sg := range segs {
-				if sg.Text != "" && !sg.Echo && sg.Start > contentAt && sg.End > sg.Start {
-					newSpeech += sg.End - sg.Start
+				r.uploadDevice(t, "listener", "", segs...)
+				r.docs.readHook = nil
+				m.phone = append(m.phone, segs...)
+				due, kept := m.judge()
+				if kept {
+					excluded++
 				}
-			}
-			problem, fallback, _ := docs.standing()
-			due = age >= liveFallbackAfter.Seconds() && newSpeech >= liveFallbackAfter.Seconds()
-			if fallback || problem == problemFailed {
-				if !due {
-					rt.Fatalf("tripped with age %.0f s and new speech %.0f s (step %d)", age, newSpeech, step)
+				check(action, due && !came)
+				if due && !came {
+					triggered++
+					return
 				}
-				return // the rule fired exactly when due; recovery is covered elsewhere
+				if due {
+					raced++
+				}
+				if came {
+					m.content = m.sent
+				}
+				continue
 			}
-			if due {
-				rt.Fatalf("not tripped although age %.0f s and new speech %.0f s (step %d)", age, newSpeech, step)
+			check(action, false)
+			if r.docs.meetingReads != reads {
+				rt.Fatalf("%s read the phone's text", action)
 			}
 		}
 	})
+	t.Logf("property counts: triggered=%d excluded=%d raced=%d", triggered, excluded, raced)
+	if triggered == 0 || excluded == 0 || raced == 0 {
+		t.Fatal("the property did not reach every outcome")
+	}
 }

@@ -26,6 +26,7 @@ func newLiveRig(t *testing.T, p *liveProvider, opts ...Option) *liveRig {
 	t.Helper()
 	r := &liveRig{p: p, w: newEventWaiter()}
 	r.s, _, r.docs = newTestService(t, append(opts, WithTranscriber(p), WithLiveEventSink(r.w.sink))...)
+	r.s.attachedPhone = func(string) bool { return !r.away }
 	r.clock = newTestClock(r.s)
 	return r
 }

@@ -219,13 +219,15 @@ type fakeDocs struct {
 	stopErr   error
 	stopOut   *docwriter.WriteOutcome
 
-	attendance map[string]string
-	pageTokens map[string]string
-	cards      map[string][2]string
-	live       map[string][]docwriter.LiveSegment
-	segments   []docwriter.Segment
-	readHook   func() // run before ReadSegments returns; tests inject a content frame
-	cmdErr     error
+	attendance   map[string]string
+	pageTokens   map[string]string
+	cards        map[string][2]string
+	live         map[string][]docwriter.LiveSegment
+	segments     []docwriter.Segment
+	readHook     func() // run before MeetingSpeechSegments returns; tests inject a content frame
+	meetingReads int    // calls to MeetingSpeechSegments
+	speechFilter func([]docwriter.Segment) []docwriter.Segment
+	cmdErr       error
 
 	problem  string
 	fallback bool
@@ -381,12 +383,29 @@ func (d *fakeDocs) AppendHubLive(ctx context.Context, id string, sg docwriter.Li
 func (d *fakeDocs) FallbackTo(context.Context, string) (float64, bool, error) { return 0, false, nil }
 
 func (d *fakeDocs) ReadSegments(_ context.Context, _ string) ([]docwriter.Segment, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.Clone(d.segments), nil
+}
+
+// MeetingSpeechSegments mirrors the docwriter seam the silent-job rule uses.
+func (d *fakeDocs) MeetingSpeechSegments(_ context.Context, _ string, after float64) ([]docwriter.Segment, error) {
+	d.meetingReads++
 	if d.readHook != nil {
 		d.readHook()
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return slices.Clone(d.segments), nil
+	segs := make([]docwriter.Segment, 0, len(d.segments))
+	for _, sg := range d.segments {
+		if sg.Start > after {
+			segs = append(segs, sg)
+		}
+	}
+	if d.speechFilter != nil {
+		segs = d.speechFilter(segs)
+	}
+	return segs, nil
 }
 
 func (d *fakeDocs) RoleAt(context.Context, string, float64) (string, error) { return "listener", nil }

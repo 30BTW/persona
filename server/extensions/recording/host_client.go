@@ -219,6 +219,7 @@ func newRuntimeApp(hub *ext.Hub, token string) (*runtimeApp, error) {
 			st, err := app.recordingState(ctx, id)
 			return err == nil && st != nil && st.Meta != nil && st.Meta.Stopped()
 		}),
+		capturelive.WithAttachedPhone(app.hasAttachedPhone),
 		capturelive.WithHubSegments(func(ctx context.Context, id string) ([]livealgo.TranscriptSegment, livealgo.TranscriptTiming, error) {
 			h, err := docs.ReadHubTranscript(ctx, id)
 			return algoSegments(h.Segments), livealgo.TranscriptTiming(h.Timing), err

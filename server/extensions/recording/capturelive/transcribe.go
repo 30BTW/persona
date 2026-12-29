@@ -328,10 +328,11 @@ func (s *Service) checkFallback(ctx context.Context, id string, now time.Time, a
 	s.fillLive(ctx, docs, id)
 }
 
-// uploadedSegmentsReader reads the phone's whole-state transcript. The
-// production document writer satisfies it; tests inject the same narrow seam.
+// uploadedSegmentsReader returns the uploaded segments that count as the
+// meeting's own speech (echo and off-role segments already excluded by the
+// docwriter, shared with FillLiveFromDevice).
 type uploadedSegmentsReader interface {
-	ReadSegments(ctx context.Context, id string) ([]docwriter.Segment, error)
+	MeetingSpeechSegments(ctx context.Context, id string, after float64) ([]docwriter.Segment, error)
 }
 
 // checkSilentJob gives up a job whose connection stays up and whose audio is
@@ -376,21 +377,20 @@ func (s *Service) checkSilentJob(ctx context.Context, id string, now time.Time, 
 	if sentTo-contentAt < int64(liveFallbackAfter.Seconds()*audioRate) {
 		return
 	}
+	pos := float64(contentAt) / audioRate
 	reader, ok := s.docs.(uploadedSegmentsReader)
 	if !ok {
 		return
 	}
-	segs, err := reader.ReadSegments(ctx, id)
+	// The docwriter has already dropped segments at or before pos and all
+	// non-meeting-speech segments; sum the durations of what remains.
+	segs, err := reader.MeetingSpeechSegments(ctx, id, pos)
 	if err != nil {
 		return
 	}
-	pos := float64(contentAt) / audioRate
 	var newSpeech float64
 	for _, sg := range segs {
-		if sg.Text == "" || sg.Echo || sg.Start <= pos || sg.End <= sg.Start {
-			continue // a segment crossing the content position is not new speech
-		}
-		newSpeech += sg.End - sg.Start
+		newSpeech += max(sg.End-sg.Start, 0) // a line of no length, or that ends before it starts, adds none
 	}
 	if newSpeech < liveFallbackAfter.Seconds() {
 		return
@@ -408,15 +408,30 @@ func (s *Service) checkSilentJob(ctx context.Context, id string, now time.Time, 
 // DeviceUploaded is told that an upload of recording id, which the hub
 // transcribes, was stored. The phone's text in it fills the live log during the
 // fallback; and a phone that uploads but brings no audio is waited for from now.
+// The silent-job check runs after the recording lock is released: setLiveProblem
+// and the fallback take that same non-reentrant lock.
 func (s *Service) DeviceUploaded(ctx context.Context, id string) {
 	unlock := s.lockRecording(id)
-	defer unlock()
-	s.deviceUploaded(ctx, id)
+	stored := s.deviceUploaded(ctx, id)
+	unlock()
+	if stored {
+		s.checkSilentJob(ctx, id, s.now(), s.uploadAttached(id))
+	}
 }
 
-func (s *Service) deviceUploaded(ctx context.Context, id string) {
+// uploadAttached is the attachment check for an upload-triggered inspection:
+// an open capture feed or the host's phone-audio registry. Without a registry
+// only an open feed counts; tests inject WithAttachedPhone.
+func (s *Service) uploadAttached(id string) bool {
+	if s.hasActiveFeed(id) {
+		return true
+	}
+	return s.attachedPhone != nil && s.attachedPhone(id)
+}
+
+func (s *Service) deviceUploaded(ctx context.Context, id string) bool {
 	if !s.stillThere(ctx, id) {
-		return
+		return false
 	}
 	s.markMu.Lock()
 	if _, known := s.liveMarks[id]; !known {
@@ -426,6 +441,7 @@ func (s *Service) deviceUploaded(ctx context.Context, id string) {
 	if docs, err := s.liveDocs(); docs != nil && err == nil {
 		s.fillLive(ctx, docs, id)
 	}
+	return true
 }
 
 // stillThere reports whether recording id, whose upload was stored a moment
@@ -860,9 +876,8 @@ func (s *Service) SweepIdleLiveTranscriptions(ctx context.Context, now time.Time
 	ids := slices.Collect(maps.Keys(s.liveMarks))
 	s.markMu.Unlock()
 	for _, id := range ids {
-		// The phone's text can show a connected job has stopped producing
-		// content before either the ack stall or the standing problem does.
-		s.checkSilentJob(ctx, id, now, isAttached(id))
+		// The silent-job check runs after each upload (DeviceUploaded), not on
+		// the idle sweep: phone text arrives only with uploads.
 		s.checkFallback(ctx, id, now, isAttached(id))
 	}
 	return len(expired)

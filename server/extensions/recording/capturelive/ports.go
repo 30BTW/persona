@@ -90,6 +90,7 @@ type config struct {
 	speechChanged   func(id string)
 	openCaptures    func(ctx context.Context) ([]string, error)
 	stopped         func(ctx context.Context, id string) bool
+	attachedPhone   func(id string) bool
 	maxRequestBytes int64
 }
 
@@ -179,6 +180,12 @@ func WithOpenCaptures(open func(ctx context.Context) ([]string, error)) Option {
 // WithStopped says whether a recording is stored as stopped by the hub: a bot that connects then is told to leave.
 func WithStopped(stopped func(ctx context.Context, id string) bool) Option {
 	return func(c *config) { c.stopped = stopped }
+}
+
+// WithAttachedPhone supplies the host's phone-uplink attachment check used by
+// the upload-triggered silent-job rule (the same registry as the idle sweep).
+func WithAttachedPhone(attached func(id string) bool) Option {
+	return func(c *config) { c.attachedPhone = attached }
 }
 
 // WithMaxRequestBytes overrides the request body cap (tests).
