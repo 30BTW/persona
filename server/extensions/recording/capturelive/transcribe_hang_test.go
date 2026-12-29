@@ -516,6 +516,84 @@ func TestDisconnectedUplinkKeepsItsDownFallbackPath(t *testing.T) {
 	}
 }
 
+// A seek skips audio that is never sent to the job: that span must not count as
+// silence, and phone text inside it must not be evidence. Real silence after the
+// seek still trips once 30 s of new audio and new segments accumulate.
+func TestSeekDoesNotCountSkippedAudioAsSilence(t *testing.T) {
+	r := newHangRig(t)
+	r.live(t, 10)
+	sg := segmentWire{Start: 8, End: 10, Text: "hub sentence"}
+	r.p.session(t, 0).frames <- wire.TranscriptionFrame{Type: wire.TFSentence, Start: &sg.Start, End: &sg.End, Text: &sg.Text}
+	r.w.waitEvent(t, "line")
+	r.live(t, 19) // edge 29 s, no content since 10 s
+
+	// Phone text inside the span the upcoming seek skips.
+	r.upload(t, segmentWire{Start: 12, End: 42, Text: "text in the skipped span"})
+
+	seek := func(fromSec float64) {
+		r.s.writeLiveAudio(context.Background(), "rec", int64(fromSec*audioRate), make([]byte, audioRate*2))
+		r.pos = int64((fromSec + 1) * audioRate)
+	}
+	seek(40) // jump over 11 s; content position resets to 40 s
+	r.pass(time.Second)
+	r.wantState(t, "after the seek", "", false, 1)
+
+	r.live(t, 30) // 41 s to 71 s of real audio, still no service content
+	r.upload(t, segmentWire{Start: 41, End: 71, Text: "new speech after seek"})
+	r.pass(time.Second)
+	r.wantState(t, "silence after the seek", problemFailed, true, 1)
+}
+
+// Content arriving while ReadSegments is in flight cancels the degradation:
+// the content position is rechecked under the same lock that would mark the
+// run, and the connection is left open.
+func TestContentArrivingDuringSegmentReadCancelsTheFailure(t *testing.T) {
+	for _, interim := range []bool{false, true} {
+		name := "sentence"
+		if interim {
+			name = "caption"
+		}
+		t.Run(name, func(t *testing.T) {
+			r := newLiveRig(t, &liveProvider{})
+			r.hear(1)
+			r.job(t, 0)
+			r.s.DeviceUploaded(context.Background(), "rec") // create the mark
+			for range 31 {
+				r.hear(1)
+				r.pass(time.Second)
+			}
+			r.docs.segments = []docwriter.Segment{{Start: 2, End: 32, Text: "new speech"}}
+
+			sess := r.p.session(t, 0)
+			r.docs.readHook = func() {
+				frame := wire.TranscriptionFrame{Type: wire.TFSentence}
+				if interim {
+					frame.Type = wire.TFInterim
+				}
+				start, text := 30.0, "late content"
+				frame.Start, frame.Text = &start, &text
+				sess.frames <- frame
+				if interim {
+					r.w.waitEvent(t, "interim")
+				} else {
+					r.w.waitEvent(t, "line")
+				}
+			}
+			r.pass(time.Second)
+			r.docs.readHook = nil
+
+			if problem, fallback, starts := r.docs.standing(); problem != "" || fallback || starts != 0 {
+				t.Fatalf("problem=%q fallback=%v starts=%d; want no failure", problem, fallback, starts)
+			}
+			select {
+			case <-sess.closed:
+				t.Fatal("the job connection was closed after content arrived")
+			default:
+			}
+		})
+	}
+}
+
 // The rule is driven by the real sweep with random phone segments, captions,
 // sentences, cold audio and service switches. The oracle is the recording
 // clock and the segments the test itself uploaded: content within the last
@@ -561,10 +639,27 @@ func TestSilentJobRulePropertyThroughTheSweep(t *testing.T) {
 			r.w.waitEvent(t, map[bool]string{true: "interim", false: "line"}[interim])
 			contentAt = float64(edge)
 		}
+		seek := func() {
+			delta := int64(rapid.IntRange(5, 20).Draw(rt, "seek-seconds"))
+			from := int64(edge)*audioRate + delta*audioRate
+			r.s.writeLiveAudio(context.Background(), "rec", from, make([]byte, audioRate*2))
+			edge = int(from/audioRate) + 1
+			r.pos = int64(edge) * audioRate
+			contentAt = float64(from / audioRate) // the skipped span is not silence
+		}
 
 		upload() // create the mark and the first phone text
-		for step := range 60 {
-			action := rapid.IntRange(0, 4).Draw(rt, "action")
+		for step := range 80 {
+			age := float64(edge) - contentAt
+			newSpeech := 0.0
+			for _, sg := range segs {
+				if sg.Text != "" && !sg.Echo && sg.Start > contentAt && sg.End > sg.Start {
+					newSpeech += sg.End - sg.Start
+				}
+			}
+			due := age >= liveFallbackAfter.Seconds() && newSpeech >= liveFallbackAfter.Seconds()
+
+			action := rapid.IntRange(0, 6).Draw(rt, "action")
 			switch action {
 			case 0, 1: // audio of a cold room, or simply the next second
 				r.hear(1)
@@ -573,23 +668,32 @@ func TestSilentJobRulePropertyThroughTheSweep(t *testing.T) {
 				sendContent(true)
 			case 3:
 				sendContent(false)
-			default:
+			case 4:
 				if step > 0 {
 					newJob()
 				}
 				upload()
+			case 5: // jump over audio the service never received
+				seek()
+			default: // content arrives while ReadSegments is in flight
+				if due {
+					docs.readHook = func() {
+						sendContent(rapid.IntRange(0, 1).Draw(rt, "race-interim") == 0)
+					}
+				}
 			}
 			r.pass(time.Second)
+			docs.readHook = nil
 
-			age := float64(edge) - contentAt
-			newSpeech := 0.0
+			age = float64(edge) - contentAt
+			newSpeech = 0.0
 			for _, sg := range segs {
 				if sg.Text != "" && !sg.Echo && sg.Start > contentAt && sg.End > sg.Start {
 					newSpeech += sg.End - sg.Start
 				}
 			}
 			problem, fallback, _ := docs.standing()
-			due := age >= liveFallbackAfter.Seconds() && newSpeech >= liveFallbackAfter.Seconds()
+			due = age >= liveFallbackAfter.Seconds() && newSpeech >= liveFallbackAfter.Seconds()
 			if fallback || problem == problemFailed {
 				if !due {
 					rt.Fatalf("tripped with age %.0f s and new speech %.0f s (step %d)", age, newSpeech, step)

@@ -396,10 +396,13 @@ func (s *Service) checkSilentJob(ctx context.Context, id string, now time.Time, 
 		return
 	}
 	redialAt := openedAt.Add(liveRedialWait)
-	if lt.markDegraded(problemFailed, redialAt) {
+	// Recheck under the same lock that marks the run degraded: a sentence,
+	// caption or seek that moved contentAt while the segments were read means
+	// the service is producing again. Leave the connection alone.
+	if lt.markDegradedAt(problemFailed, redialAt, contentAt) {
 		s.setLiveProblem(id, problemFailed, true)
+		_ = lt.Close()
 	}
-	_ = lt.Close()
 }
 
 // DeviceUploaded is told that an upload of recording id, which the hub
@@ -775,6 +778,9 @@ func (lt *LiveTranscriber) WriteAudio(ctx context.Context, from int64, pcm []byt
 			return err
 		}
 		lt.ackedTo += from - lt.sentTo // what the seek passes over is not waited for
+		// The skipped audio was never sent: do not count it as silence, and do
+		// not let its phone segments count as new speech for this job.
+		lt.contentAt = from
 	}
 	lt.sentTo = from + int64(len(pcm)/2)
 	return lt.session.SendAudio(ctx, pcm)
@@ -1017,15 +1023,22 @@ func (lt *LiveTranscriber) drop() {
 // longer chosen ends says nothing of the one chosen now. The audio ranges already
 // persisted through AudioStore remain the source for the final pass.
 func (lt *LiveTranscriber) markDegraded(code string, redialAt time.Time) bool {
+	return lt.markDegradedAt(code, redialAt, -1)
+}
+
+// markDegradedAt is markDegraded's locked body with one extra condition: when
+// expectContentAt is non-negative, the content position must still equal it, so
+// content that arrived while segments were read cancels the degradation.
+func (lt *LiveTranscriber) markDegradedAt(code string, redialAt time.Time, expectContentAt int64) bool {
 	lt.mu.Lock()
-	if lt.closed || lt.degraded || lt.replaced {
-		lt.mu.Unlock()
+	defer lt.mu.Unlock()
+	if lt.closed || lt.degraded || lt.replaced ||
+		(expectContentAt >= 0 && lt.contentAt != expectContentAt) {
 		return false
 	}
 	lt.s.holdRedial(lt.id, redialAt) // before the run reads as broken: the next frame may come now
 	lt.degraded = true
 	lt.problem = code
-	lt.mu.Unlock()
 	return true
 }
 
