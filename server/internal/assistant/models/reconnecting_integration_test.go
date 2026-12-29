@@ -153,11 +153,9 @@ func TestModelPickAndRestoreRoutesPassThroughNodeReconnecting(t *testing.T) {
 			pickNode:      pickNode{g.Inventory("server", "main")},
 			machineName:   "node-alpha",
 			listLaunchers: []proto.Launcher{{Name: "entry-other", Source: "zshrc"}},
-			// After DeviceLaunchersList (cached across ProjectPick -> ModelPickRefusal):
-			// #1 LauncherAgent/MachineLaunchersFrom, #2 PickModelWithSource device check,
-			// #3 MainChatFitState/MachineLaunchersFrom, #4 MainChatFitState online check,
-			// #5 ModelPickRefusal's final online guard.
-			offlineAfterListed: 5,
+			// Event-invalidated devicelist caching serves intermediate reads; ModelPickRefusal's final
+			// live online guard is the single post-list devices.list call.
+			offlineAfterListed: 1,
 		}
 		n.Rows[0].Launcher = "claude"
 		svc := assistant.New(assistant.Options{ID: "assistant", Hub: n, Store: func() assistant.Store { return store }})
@@ -198,7 +196,7 @@ func TestModelPickAndRestoreRoutesPassThroughNodeReconnecting(t *testing.T) {
 			pickNode:           pickNode{g.Inventory("server", "main")},
 			machineName:        "node-alpha",
 			listLaunchers:      []proto.Launcher{{Name: "entry-other", Source: "zshrc"}},
-			offlineAfterListed: 3,
+			offlineAfterListed: 1,
 		}
 		n.Rows[0].Launcher = "claude"
 		svc := assistant.New(assistant.Options{ID: "assistant", Hub: n, Store: func() assistant.Store { return store }})
@@ -229,7 +227,7 @@ func TestStartMainRetainsCarriedPickOnNodeReconnecting(t *testing.T) {
 		pickNode:           pickNode{g.Inventory("server")},
 		machineName:        "node-alpha",
 		listLaunchers:      []proto.Launcher{{Name: "entry-other", Source: "zshrc"}},
-		offlineAfterListed: 3,
+		offlineAfterListed: 2,
 	}
 	svc := assistant.New(assistant.Options{ID: "assistant", Hub: n, Store: func() assistant.Store { return store }})
 

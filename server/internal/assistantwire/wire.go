@@ -135,6 +135,10 @@ type Hello struct {
 	// PushGrading carries the effective and owner-only base rules a manager needs for local notifications to reach
 	// the same verdict as notify_user. Nil from an older hub or while push grading is off for the manager.
 	PushGrading *PushGradingSnapshot `json:"push_grading,omitempty"`
+	// CacheInvalidationEvents means this hub emits EventPhoneToolsChanged and EventDevicesChanged on
+	// every mutation that can affect phone.tools or devices.list. Older hubs omit it; managers then fall
+	// back to the legacy bounded cache windows.
+	CacheInvalidationEvents bool `json:"cache_invalidation_events,omitempty"`
 }
 
 // PushGradingSnapshot is the per-manager push grading configuration for local notification decisions. Base excludes

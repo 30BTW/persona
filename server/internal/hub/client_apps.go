@@ -118,8 +118,14 @@ func (h *Hub) writeClientAppsLoaded(ctx context.Context, batch []clientAppUpdate
 		}
 	}
 	store := h.store
-	if !save || store == nil {
+	if !save {
 		a.mu.Unlock()
+		return
+	}
+	if store == nil {
+		a.mu.Unlock()
+		h.devicesChanged()
+		h.phoneToolsChanged()
 		return
 	}
 	snapshot := maps.Clone(a.byCred)
@@ -128,6 +134,8 @@ func (h *Hub) writeClientAppsLoaded(ctx context.Context, batch []clientAppUpdate
 		saved[k] = v.SeenAt
 	}
 	a.mu.Unlock()
+	h.devicesChanged()
+	h.phoneToolsChanged()
 
 	if err := store.PutSetting(ctx, clientAppsSetting, snapshot); err != nil {
 		h.logf("save %s: %v", clientAppsSetting, err)

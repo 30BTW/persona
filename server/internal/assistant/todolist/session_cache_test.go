@@ -15,7 +15,7 @@ func TestTodoListCacheRemoteSnapshot(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var cache SessionSnapshots
 		now := time.Now()
-		cache.machines.Store("server", devicelist.New[map[string]proto.Session](func() time.Time { return now }))
+		cache.machines.Store("server", devicelist.NewWithTTL[map[string]proto.Session](func() time.Time { return now }, sessionSnapshotTTL))
 		var calls atomic.Int32
 		gate := make(chan struct{})
 		fetch := func(ctx context.Context, _ string) ([]proto.Session, map[string]bool, error) {

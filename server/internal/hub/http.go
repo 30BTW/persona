@@ -2772,6 +2772,7 @@ func (h *Hub) onClientMessage(ctx context.Context, c *client, data []byte) {
 		h.phoneReadyLocked(c, msg.Platform)
 		h.mu.Unlock()
 		h.noteClientAppSimulator(c, simulator)
+		h.devicesChanged()
 		if strings.HasPrefix(c.device, "pair_") {
 			// Pairing registrations are transient. The device re-registers after exchanging its token.
 			return

@@ -873,6 +873,11 @@ func (s *Service) FleetEvent(ctx context.Context, name string, params json.RawMe
 		if json.Unmarshal(params, &p) == nil && p.InteractionID != "" {
 			s.markInteractionSeen(ctx, string(p.InteractionID))
 		}
+	case assistantwire.EventPhoneToolsChanged:
+		s.phoneKept.Invalidate()
+		s.mcpChanges.Notify()
+	case assistantwire.EventDevicesChanged:
+		s.invalidateDevicesList()
 	case assistantwire.EventArtifactDraftSettled, assistantwire.EventArtifactStateSettled:
 		// Settlement belongs to the manager's port, including work admitted before a live switch.
 		if wp := s.origins.publishing; wp != nil {

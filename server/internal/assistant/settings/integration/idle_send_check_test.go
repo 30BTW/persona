@@ -163,43 +163,50 @@ func TestIdleSendCheckTakesOnlyThePhoneToolsFromTheLastList(t *testing.T) {
 			t.Fatalf("hiding an eager tool did not move the digest or decision: %+v", tightened)
 		}
 
-		time.Sleep(5*time.Second + time.Nanosecond) // sleep-ok: the bubble's clock, now 45 seconds after the list
+		time.Sleep(5*time.Second + time.Nanosecond) // sleep-ok: the bubble's clock, 45s later: still cached until invalidated
+		if digest := discover(idleSendCheck, 0).CatalogDigest; digest != tightened.CatalogDigest {
+			t.Fatalf("cached phone tools moved the advertised digest: %s after %s", digest, tightened.CatalogDigest)
+		}
+		// Event invalidation drops the cached list immediately across all query shapes.
+		if !s.FleetEvent(t.Context(), assistantwire.EventPhoneToolsChanged, nil) {
+			t.Fatal("EventPhoneToolsChanged was not handled")
+		}
 		if digest := discover(idleSendCheck, 1).CatalogDigest; digest != tightened.CatalogDigest {
 			t.Fatalf("deferred phone tools changed the advertised digest: %s after %s", digest, tightened.CatalogDigest)
 		}
-		// An eager visibility tightening still differs: the idle probe and the unmarked confirmation both say so.
-		if !stale(hidden.CatalogDigest, 1) {
+		// An eager visibility tightening still differs without extra hub phone-tool calls.
+		if !stale(hidden.CatalogDigest, 0) {
 			t.Fatal("an eager visibility tightening is not stale")
 		}
 
 		unmarked := idleSendCheck
 		unmarked.IdleSendCheck = false // a start's check, a spare's or an older node's
-		startup := discover(unmarked, 1).CatalogDigest
+		startup := discover(unmarked, 0).CatalogDigest
 		list := unmarked
 		list.CatalogOnly = false
-		full := discover(list, 1)
+		full := discover(list, 0)
 		wantTools(t, full, "phone_reminders_create")
 		list.Revision = full.Revision
-		if reply := discover(list, 2); !reply.Unchanged { // at once and after the heartbeat
+		if reply := discover(list, 0); !reply.Unchanged { // cached across revision checks too
 			t.Fatalf("the tool watch: %+v", reply)
 		}
 		time.Sleep(44 * time.Second) // sleep-ok: the bubble's clock
-		if stale(startup, 0) {       // the watch's list is recent
+		if stale(startup, 0) {
 			t.Fatal("an unchanged catalog is stale")
 		}
 
-		// The phones' tools change while a watch lists them and change back. The kept list differs, but it is
-		// fold-deferred, so the advertised digest and the idle decision stay stable: the check does not even ask the
-		// hub for a confirmation (#41245).
+		// When the hub reports a phone-tool change, the next discovery refreshes from the hub.
 		hub.tool.Store("phone_notify")
+		s.FleetEvent(t.Context(), assistantwire.EventPhoneToolsChanged, nil)
 		list.Revision = ""
 		wantTools(t, discover(list, 1), "phone_notify")
 		hub.tool.Store("phone_reminders_create")
 		if stale(startup, 0) || stale(startup, 0) {
 			t.Fatal("tools that changed and changed back make the catalog stale")
 		}
-		// They change for good; the full list notices, but the advertised digest and idle staleness stay stable.
+		// Another phone-tool event invalidates and lets the full list pick up the change.
 		hub.tool.Store("phone_notify")
+		s.FleetEvent(t.Context(), assistantwire.EventPhoneToolsChanged, nil)
 		wantTools(t, discover(list, 1), "phone_notify")
 		if stale(startup, 0) {
 			t.Fatal("deferred phone tool changes made the catalog stale")

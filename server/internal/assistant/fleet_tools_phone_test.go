@@ -16,13 +16,12 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// flakyPhoneHub fails the phone's tool list while fails is not 0 (counting down; below 0: always), then lists tools.
 type flakyPhoneHub struct {
-	Hub   Hub
-	mu    sync.Mutex
-	fails int
-	asked int
-	tools []proto.Tool
+	Hub          Hub
+	mu           sync.Mutex
+	fails, asked int
+	tools        []proto.Tool
+	onChange     func()
 }
 
 func (h *flakyPhoneHub) appCall(ctx context.Context, p AppCall) (json.RawMessage, error) {
@@ -42,6 +41,9 @@ func (h *flakyPhoneHub) appCall(ctx context.Context, p AppCall) (json.RawMessage
 }
 
 func (h *flakyPhoneHub) set(fails int, tools ...string) {
+	if h.onChange != nil {
+		defer h.onChange()
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.fails, h.asked, h.tools = fails, 0, []proto.Tool{}
@@ -62,7 +64,9 @@ func flakyPhoneService(t *testing.T) (*Service, *flakyPhoneHub) {
 	phoneToolRetry = time.Millisecond
 	t.Cleanup(func() { phoneToolRetry = retry })
 	h := &flakyPhoneHub{Hub: newFakeHub()}
-	return New(Options{Hub: &hubOver{Hub: h.Hub, appCall: h.appCall}, Logf: t.Logf}), h
+	s := New(Options{Hub: &hubOver{Hub: h.Hub, appCall: h.appCall}, Logf: t.Logf})
+	h.onChange = s.phoneKept.Invalidate
+	return s, h
 }
 
 func phoneToolNames(tools []proto.Tool) []string {
@@ -233,25 +237,21 @@ func TestPhoneCreateResultsNameExecutingDevice(t *testing.T) {
 	}{
 		{
 			name: "Android calendar", tool: "phone_calendar_create_event",
-			payload:        `{"id":"E1","title":"Dentist","start":"2026-11-13T15:30:00Z","end":"2026-11-13T16:00:00Z","calendar":"Personal"}`,
-			sourceName:     "Pixel 9",
-			sourcePlatform: "android",
+			payload:    `{"id":"E1","title":"Dentist","start":"2026-11-13T15:30:00Z","end":"2026-11-13T16:00:00Z","calendar":"Personal"}`,
+			sourceName: "Pixel 9", sourcePlatform: "android",
 		},
 		{
 			name: "iOS reminder", tool: "phone_reminders_create",
-			payload:        `{"id":"R1","title":"Call","due":"2026-11-13T15:30:00Z","list":"Personal"}`,
-			sourceName:     "Work iPhone",
-			sourcePlatform: "ios",
+			payload:    `{"id":"R1","title":"Call","due":"2026-11-13T15:30:00Z","list":"Personal"}`,
+			sourceName: "Work iPhone", sourcePlatform: "ios",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newFakeHub()
 			h.answerApp(assistantwire.AppPhone, assistantwire.PhoneCall, func(json.RawMessage) (any, error) {
 				return map[string]any{
-					"content":                []proto.Content{{Type: "text", Text: tc.payload}},
-					"is_error":               false,
-					"source_device_name":     tc.sourceName,
-					"source_device_platform": tc.sourcePlatform,
+					"content": []proto.Content{{Type: "text", Text: tc.payload}}, "is_error": false,
+					"source_device_name": tc.sourceName, "source_device_platform": tc.sourcePlatform,
 				}, nil
 			})
 			s := newTestService(t, h)

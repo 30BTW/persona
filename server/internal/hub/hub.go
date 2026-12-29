@@ -467,9 +467,12 @@ func runHub(ctx context.Context, b update.Build, cfg *Config, budget *shutdownBu
 	h.push.userLoc = h.userLocation
 	h.defaultOwnerForBroadcast(ctx) // whose time zone that is: read once now, for two seconds at most, afterwards only in the background (lastDefaultOwner)
 	h.push.attention = h.attentionMode
-	h.push.privateOnly = cfg.Security.PrivateNetworkOnly          // own APNs key only, sealed (push.go relayed, push_send.go)
-	h.push.devicesChanged = func() { go h.fleetClientsChanged() } // a phone that takes MCP forms by push (fleet_link.go)
-	h.push.onZeroAccepted = h.pushZeroAccepted                    // zero-acceptance alert push report to originating manager
+	h.push.privateOnly = cfg.Security.PrivateNetworkOnly // own APNs key only, sealed (push.go relayed, push_send.go)
+	h.push.devicesChanged = func() {
+		go h.fleetClientsChanged()
+		h.phoneToolsChanged()
+	} // a phone that takes MCP forms by push (fleet_link.go)
+	h.push.onZeroAccepted = h.pushZeroAccepted // zero-acceptance alert push report to originating manager
 	h.push.drQuarantined = h.drQuarantined
 	go h.projectReviewOwnerLoop(ctx)
 	go h.push.maintenanceLoop(ctx)
@@ -566,6 +569,7 @@ func (h *Hub) broadcastMachines() {
 	h.machineEventsMu.Unlock()
 	h.peerComponent().MeshTouch() // a member's record says which of its computers the center can reach through it
 	h.assistantUpdated()
+	h.devicesChanged()
 }
 
 // sessionsChanged sends the apps the machine's list as the hub has it (the manager's last, fleet_link.go).
@@ -675,14 +679,16 @@ func (h *Hub) writePhoneTools(registration db.PhoneToolRegistration) {
 		}
 	}
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	// Revoked while the rows were written: revoked() already cleared this device under h.mu, so it must not come back.
 	if registration.CredentialID != "" && h.isDeviceRevoked(registration.CredentialID) {
+		h.mu.Unlock()
 		return
 	}
 	registration.UpdatedAt = time.Now()
 	putEntry(&h.phoneTools, registration.DeviceID, registration)
 	taskcaps.DropReplacedRegistrations(h.phoneTools, registration)
+	h.mu.Unlock()
+	h.phoneToolsChanged()
 }
 
 // phoneToolList is the phones' tools, one of each name (the longest description wins): what the manager lists

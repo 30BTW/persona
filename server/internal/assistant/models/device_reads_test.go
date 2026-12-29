@@ -233,6 +233,7 @@ func recentInventoryFixture(t *testing.T) (*Component, *recentInventoryHost) {
 	f.hello.Assistant.MachineID = ""
 	h := &recentInventoryHost{inventoryHost: f, t: t, now: time.Now()}
 	h.cache = devicelist.New[[]assistantwire.Device](func() time.Time { return h.now })
+	h.cache.SetEventDriven(false)
 	h.has(onlineComputer("server"))
 	s.host = h
 	return s, h

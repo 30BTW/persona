@@ -93,22 +93,18 @@ func contextInventoryReads(t *testing.T, s *assistant.Service, sid string) int32
 	return reads.Load()
 }
 
-// A message to a warm conversation reads the inventory for what its pick runs (not for a managed channel's own model)
-// and for its launcher's permission modes (not for plain claude). A shell wrapper reads it three times more, for what
-// only the computer knows: that it still runs the main chat, and twice which agent it starts; one on a plugin's gateway
-// once more, for that preset's models. The context reads it only for the space the conversation belongs to, which a manager
-// with node connections of its own finds in their sessions: the models it shows come from the inventory just read.
+// A message to a warm conversation reuses the event-invalidated device inventory cache instead of issuing
+// repeated devices.list hub RPCs for both send preparation and context assembly.
 func TestMessageDeviceReads(t *testing.T) {
 	plugin := []models.LauncherPreset{{ID: "team/gw", Extension: "team", Kind: "launcher", BaseURL: "https://gw.example.com", Models: []extension.ProviderModel{{ID: "claude-opus-5-5"}}}}
 	for _, tc := range []struct {
 		name, launcher, channel, model string
 		presets                        []models.LauncherPreset
-		reads                          int32
 	}{
-		{"claude", "claude", proto.NativeChannel("claude"), "opus", nil, 1},
-		{"managed", "gw", "gw", "claude-opus-5-5", nil, 1},
-		{"shell wrapper", "claude-gw", proto.ShellChannel("claude-gw"), "claude-opus-5-5", nil, 5},
-		{"shell wrapper on a plugin's gateway", "claude-gw", proto.ShellChannel("claude-gw"), "claude-opus-5-5", plugin, 6},
+		{"claude", "claude", proto.NativeChannel("claude"), "opus", nil},
+		{"managed", "gw", "gw", "claude-opus-5-5", nil},
+		{"shell wrapper", "claude-gw", proto.ShellChannel("claude-gw"), "claude-opus-5-5", nil},
+		{"shell wrapper on a plugin's gateway", "claude-gw", proto.ShellChannel("claude-gw"), "claude-opus-5-5", plugin},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) { // its clock stands still while a message is on its way
@@ -116,23 +112,23 @@ func TestMessageDeviceReads(t *testing.T) {
 				if r := putPick(t, s, "side", `{"launcher":"`+tc.launcher+`","model":"`+tc.model+`","effort":"high"}`); r.Code != http.StatusOK {
 					t.Fatalf("pick: %d %s", r.Code, r.Body)
 				}
-				message(t, s, "side") // the first message fills the launcher, model and snapshot caches
+				message(t, s, "side") // the first message fills the launcher, model and inventory caches
 				p, sent, shown := message(t, s, "side")
 				turn, _ := p["exec"].(proto.ExecTurn)
 				want := proto.ExecutionSpec{Runtime: "claude", Channel: tc.channel, Model: tc.model, Effort: "high"}
 				if turn.Spec != want || p["launcher"] != tc.launcher || p["model"] != tc.model || p["effort"] != "high" || p[assistantwire.DefaultPermissionModeParam] != proto.ModeBypass {
 					t.Errorf("message goes out as %+v, want %+v in %s", p, want, proto.ModeBypass)
 				}
-				if sent != tc.reads || shown != 1 {
-					t.Errorf("devices.list calls: %d for the message and %d for its context, want %d and 1", sent, shown, tc.reads)
+				if sent != 0 || shown != 0 {
+					t.Errorf("devices.list calls: %d for the message and %d for its context, want 0 and 0", sent, shown)
 				}
 			})
 		})
 	}
 }
 
-// The main conversation is in the main space, so the context of a message to it looks no computer up. It shows the model
-// profile, or the collaboration roles, on the inventory the message has just read, for 3 seconds.
+// The main conversation reuses the event-invalidated device inventory across sends and contexts past 3 seconds,
+// and refreshes immediately once the hub reports fleet.devices_changed.
 func TestMainContextReadsNoInventory(t *testing.T) {
 	for _, roles := range []string{"false", "true"} {
 		t.Run("collaboration roles "+roles, func(t *testing.T) {
@@ -145,12 +141,16 @@ func TestMainContextReadsNoInventory(t *testing.T) {
 					t.Fatalf("pick: %d %s", r.Code, r.Body)
 				}
 				message(t, s, "main")
-				if _, sent, shown := message(t, s, "main"); sent != 1 || shown != 0 {
-					t.Errorf("devices.list calls: %d for the message and %d for its context, want 1 and 0", sent, shown)
+				if _, sent, shown := message(t, s, "main"); sent != 0 || shown != 0 {
+					t.Errorf("devices.list calls: %d for the message and %d for its context, want 0 and 0", sent, shown)
 				}
-				time.Sleep(3 * time.Second) // sleep-ok: on the bubble's clock, past the kept list's 3 seconds
+				time.Sleep(3 * time.Second) // sleep-ok: on the bubble's clock, still valid past the legacy 3s window
+				if shown := contextInventoryReads(t, s, "main"); shown != 0 {
+					t.Errorf("devices.list calls for a context 3 seconds later: %d, want 0", shown)
+				}
+				s.FleetEvent(t.Context(), assistantwire.EventDevicesChanged, nil)
 				if shown := contextInventoryReads(t, s, "main"); shown != 1 {
-					t.Errorf("devices.list calls for a context 3 seconds later: %d, want 1", shown)
+					t.Errorf("devices.list calls after EventDevicesChanged: %d, want 1", shown)
 				}
 			})
 		})

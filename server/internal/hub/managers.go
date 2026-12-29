@@ -248,6 +248,7 @@ func (h *Hub) builtinManager(id string) bool {
 func (h *Hub) managersChanged() {
 	h.ownersChanged() // the default may be another one now (ownership.go)
 	h.tellManagers()
+	h.phoneToolsChanged()
 	h.peerComponent().MeshTouch()
 }
 
@@ -305,6 +306,7 @@ func init() {
 		}
 		if h.updateManagerStatus(c, p) {
 			h.tellManagers()
+			h.phoneToolsChanged()
 		}
 	})
 }

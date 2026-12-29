@@ -63,6 +63,12 @@ const (
 	EventSeen = "fleet.seen"
 	// EventInteractionSeen: an app displayed a pending interaction card to the user (FleetInteractionSeen).
 	EventInteractionSeen = "fleet.interaction_seen"
+	// EventPhoneToolsChanged notifies managers that the hub's phone tool catalog changed so their
+	// event-invalidated phonetools caches invalidate immediately.
+	EventPhoneToolsChanged = "fleet.phone_tools_changed"
+	// EventDevicesChanged notifies managers that the hub's device inventory (machines, phone_online,
+	// or client apps) changed so their event-invalidated devicelist caches invalidate immediately.
+	EventDevicesChanged = "fleet.devices_changed"
 )
 
 // The hub's apps the manager calls for what is still the hub's to run (app.call).

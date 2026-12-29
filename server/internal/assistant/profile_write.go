@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/convpins"
 	"github.com/nwverse/persona/server/internal/assistant/convtags"
+	"github.com/nwverse/persona/server/internal/assistant/devicelist"
 	"github.com/nwverse/persona/server/internal/assistant/directionwake/daemonalert"
 	"github.com/nwverse/persona/server/internal/assistant/featurechannel"
 	"github.com/nwverse/persona/server/internal/assistant/instprep"
@@ -309,7 +310,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	machine := before.MachineID
 	if in.MachineID != "" {
-		if _, ok := s.device(ctx, in.MachineID); !ok {
+		if _, ok := s.device(devicelist.Live(ctx), in.MachineID); !ok {
 			apierr.Write(w, http.StatusBadRequest, errors.New("unknown machine"))
 			return
 		}

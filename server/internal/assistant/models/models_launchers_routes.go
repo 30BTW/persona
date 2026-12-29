@@ -654,7 +654,9 @@ func (c *Component) MachineLauncherRoutes() {
 		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 		defer cancel()
 		refresh := queryRefresh(r)
-		if !refresh {
+		if refresh {
+			ctx, _ = devicelist.LiveContext(ctx)
+		} else {
 			ctx = devicelist.WithCachedDevices(ctx)
 		}
 		ctx = c.host.WithRequestDeviceMemo(ctx)
@@ -814,7 +816,9 @@ func (c *Component) MachineLauncherRoutes() {
 		ctx, cancel := context.WithTimeout(WithLauncherPurpose(r.Context(), r.URL.Query().Get("purpose")), 70*time.Second)
 		defer cancel()
 		refresh := r.URL.Query().Get("refresh") == "1"
-		if !refresh {
+		if refresh {
+			ctx, _ = devicelist.LiveContext(ctx)
+		} else {
 			ctx = devicelist.WithCachedDevices(ctx)
 		}
 		ctx = c.host.WithRequestDeviceMemo(ctx)

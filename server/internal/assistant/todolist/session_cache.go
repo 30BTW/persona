@@ -10,7 +10,10 @@ import (
 )
 
 // One budget covers every machine, including a list validation followed by a rebuild.
-const todoRunReadTimeout = 750 * time.Millisecond
+const (
+	todoRunReadTimeout = 750 * time.Millisecond
+	sessionSnapshotTTL = 3 * time.Second
+)
 
 type todoRunDeadlineKey struct{}
 
@@ -82,7 +85,7 @@ func (snapshots *SessionSnapshots) Lists(ctx context.Context, want map[string]ma
 }
 
 func (snapshots *SessionSnapshots) read(ctx context.Context, request *runRequest, machine string, want map[string]bool, fetch sessionFetch) ([]proto.Session, error) {
-	entry, _ := snapshots.machines.LoadOrStore(machine, devicelist.New[map[string]proto.Session](time.Now))
+	entry, _ := snapshots.machines.LoadOrStore(machine, devicelist.NewWithTTL[map[string]proto.Session](time.Now, sessionSnapshotTTL))
 	if index, ok := request.indexes.Load(entry); ok {
 		return selectRows(index.(map[string]proto.Session), want), nil
 	}

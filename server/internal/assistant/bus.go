@@ -255,6 +255,7 @@ func NewBusHub(o BusOptions) *BusHub {
 			b.sourceMu.Unlock()
 			if svc := b.service(); svc != nil {
 				svc.phoneKept.Reconnected() // the phones may have changed while the hub was away (#40169)
+				svc.invalidateDevicesList()
 			}
 			return func(event string, params json.RawMessage) {
 				// Credential revocation goes to both managers and can write to their stores.
@@ -668,6 +669,8 @@ func (b *BusHub) mergeHello(ctx context.Context, s *Service, h Hello, reconnect 
 		keep()
 		return h, changes
 	}
+	s.phoneKept.SetEventDriven(h.CacheInvalidationEvents)
+	s.devicesList.SetEventDriven(h.CacheInvalidationEvents)
 	if reconnect && b.keptConn == 0 {
 		s.prefs.profile.Invalidate(nil)
 	} else {
@@ -1415,6 +1418,8 @@ func (b *BusHub) event(ctx context.Context, ev busEvent) error {
 			return err
 		}
 		if p.ID != "" {
+			s.phoneKept.Invalidate()
+			s.invalidateDevicesList()
 			s.keptMessages().CredentialRevoked(ctx, p.ID)
 			if b.opts.Devices != nil {
 				b.opts.Devices.Event(ev.name, ev.params)

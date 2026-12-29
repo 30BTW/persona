@@ -546,6 +546,28 @@ func (h *Hub) markInteractionSeen(id string) {
 		assistantwire.FleetInteractionSeen{InteractionID: wireids.InteractionID(id)})
 }
 
+// phoneToolsChanged tells connected managers that the hub's phone tool catalog changed so their
+// event-invalidated phonetools caches drop any stale entry immediately.
+func (h *Hub) phoneToolsChanged() {
+	if h == nil {
+		return
+	}
+	go func() {
+		_ = h.notifyManagers(assistantwire.EventPhoneToolsChanged, struct{}{})
+	}()
+}
+
+// devicesChanged tells connected managers that the hub's device inventory (machines, phone_online,
+// or client apps) changed so their event-invalidated devicelist caches drop any stale entry immediately.
+func (h *Hub) devicesChanged() {
+	if h == nil {
+		return
+	}
+	go func() {
+		_ = h.notifyManagers(assistantwire.EventDevicesChanged, struct{}{})
+	}()
+}
+
 // mutesChanged tells every manager the muted spaces / agents (the hub's settings mutes) after a change and after a
 // machine moved; each also gets them in its hello's answer (assistant_link.go). They are the hub's: a manager never
 // reads them from a database. Each manager's fleet.mutes has its own machines' only (mutesFor). Mutes that could not

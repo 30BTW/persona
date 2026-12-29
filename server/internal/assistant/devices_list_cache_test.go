@@ -325,19 +325,18 @@ func TestDevicesListCacheReadRoutes(t *testing.T) {
 	}{
 		{"launchers", "/api/v1/launchers", `"sync":`, false},
 		{"machine-launchers", "/api/v1/machines/server/launchers", `"launchers":`, false},
-		{"readiness", "/api/v1/assistant/readiness", `"name":"host-b"`, true},
+		{"readiness", "/api/v1/assistant/readiness", `"name":"host-a"`, false},
 		{"models", "/api/v1/machines/server/launchers/claude/models", "example-model", false},
 		{"readiness-probe", "/api/v1/assistant/readiness?probe=1", `"name":"host-b"`, true},
 		{"models-refresh", "/api/v1/machines/server/launchers/claude/models?refresh=1", "example-model", true},
-		{"launcher-detail", "/api/v1/launchers/claude", `"launcher":`, true},
+		{"launcher-detail", "/api/v1/launchers/claude", `"launcher":`, false},
 	} {
 		t.Run(route.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				s, h, f := newDevicesCacheService(t)
 				f.withMachine()
 				f.devices = []Device{{ID: "server", Name: "host-a", Online: true, Reachable: true, Version: "old"}}
-				f.launcherList = []proto.Launcher{{Name: "claude"}}
-				f.agentModels = map[string][]proto.AgentModel{"claude": {{ID: "example-model", Name: "Example Model"}}}
+				f.launcherList, f.agentModels = []proto.Launcher{{Name: "claude"}}, map[string][]proto.AgentModel{"claude": {{ID: "example-model", Name: "Example Model"}}}
 				check := func(w *httptest.ResponseRecorder) {
 					t.Helper()
 					if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), route.want) {
@@ -385,7 +384,7 @@ func TestDevicesListCacheItemsRelay(t *testing.T) {
 	}{
 		{"physical", devicewire.MethodReadCall, DeviceSessionItems, "h1", `"history":"h1"`, 1},
 		{"logical", devicewire.MethodReadCall, DeviceSessionItems, "logical-h1", `"history":"logical-h1"`, 1},
-		{"other-device-call", devicewire.MethodCall, DeviceAssistantHandoff, "logical-h1", `"text":"hello"`, 2},
+		{"other-device-call", devicewire.MethodCall, DeviceAssistantHandoff, "logical-h1", `"text":"hello"`, 1},
 	} {
 		t.Run(variant.name, func(t *testing.T) {
 			s, h, f := newDevicesCacheService(t)
@@ -452,6 +451,7 @@ func TestDevicesListCacheProviderModelsSelectsLiveMachine(t *testing.T) {
 	f.launcherList = []proto.Launcher{{Name: "claude"}}
 	for i, machine := range []string{"server", "other"} {
 		f.devices = []Device{{ID: machine, Online: true}}
+		s.invalidateDevicesList()
 		w := serve(s, http.MethodGet, "/api/v1/model-config/providers/launcher.claude/models?machine=server", "")
 		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"machine":"`+machine+`"`) {
 			t.Fatalf("provider models = %d %s; want machine %q", w.Code, w.Body, machine)

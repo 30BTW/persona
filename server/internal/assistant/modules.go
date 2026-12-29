@@ -76,6 +76,7 @@ func (s *Service) loadModules(mods []modapi.Module, off []string) {
 				ext.SyncModules(s.moduleRuntime.Current().Switch())
 			}
 			if toolsChanged {
+				s.phoneKept.Invalidate()
 				s.mcpChanges.Notify()
 			}
 			if !slices.Equal(before.Kernel().Modules(), s.moduleRuntime.Current().Kernel().Modules()) {

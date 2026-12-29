@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/devicelist"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/requestrole"
@@ -343,8 +344,11 @@ func (c *Component) RoutesOn(r platform.Routes) {
 		q := r.URL.Query().Get("probe")
 		// A probe spends tokens: only a full device starts one (the hub relays this route for full devices alone).
 		probe := (q == "1" || q == "true") && requestrole.Full(r)
-		// The hub can apply a connection report before the local callback clears the cache.
-		apierr.WriteJSON(w, c.Assess(r.Context(), probe, WaitGet))
+		ctx := r.Context()
+		if probe {
+			ctx, _ = devicelist.LiveContext(ctx)
+		}
+		apierr.WriteJSON(w, c.Assess(ctx, probe, WaitGet))
 	})
 	r.Handle("POST /api/v1/assistant/readiness/dismiss", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
