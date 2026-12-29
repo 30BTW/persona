@@ -598,6 +598,10 @@ such an interface.
 
 ## A cancelled RPC test must acknowledge cancellation before releasing work (#10342)
 
+For launcher checks, observe cancellation on both the node and the runtime connection (#48971).
+A direct SDK call can pass even when the devices manager or node omits the method from its cancellation
+list. Keep a second probe open on the same connection to confirm that only the intended request stops.
+
 A local context cancellation only starts delivery of `rpc.cancel`; it does not prove the node has processed it. A test that releases a held file write immediately can let the operation finish as `done`, after which polling for `cancelled` times out and the original destination is not restored. Keep the write held until a following `file.operation` request on the same ordered connection has been answered, then release it. Exercise cancellation and normal completion in the same command, and keep the existing deadline, cleanup and restoration assertions.
 
 ## Connected Link status does not acknowledge the hub's initial writes (#10409)
