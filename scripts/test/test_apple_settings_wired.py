@@ -182,6 +182,36 @@ def check_quick_actions_and_window_width() -> list[str]:
     return failures
 
 
+def check_archive_swipe_uses_same_placement() -> list[str]:
+    """Archive's swipe action, long-press menu and drawer gesture mark share one gate."""
+    path = ROOT / "apple/Persona/Views/Assistant/AssistantSidebar.swift"
+    text = read(path)
+    failures: list[str] = []
+    row_match = re.search(r"^    (?:private )?func row\(_ s: Session\b", text, re.M)
+    if not row_match:
+        return ["sidebar conversation row function was not found; archive guard cannot inspect the implementation"]
+
+    next_func = re.search(r"^    (?:private )?func \w+", text[row_match.end():], re.M)
+    if not next_func:
+        return ["next sidebar function boundary was not found; archive guard refuses to scan the whole file"]
+
+    row = text[row_match.start():row_match.end() + next_func.start()]
+
+    if "let menuLayout = ConversationMenuLayout(model.hub)" not in row:
+        failures.append("sidebar archive menu must read ConversationMenuLayout")
+    if "let archiveVisible = menuLayout.shows(.archive)" not in row:
+        failures.append("sidebar archive swipe must derive archiveVisible from ConversationMenuLayout.archive")
+    if "else if archiveVisible {" not in row or "archive.tint(Theme.accent)" not in row:
+        failures.append("sidebar swipe Actions must use archiveVisible")
+    if "if archiveVisible {" not in row:
+        failures.append("sidebar long-press Archive must use the same archiveVisible gate")
+    if "hasTrailingSwipe = historySection == .pinned ? target != nil : archiveVisible" not in row:
+        failures.append("SwipeRowMark must follow the same archive swipe condition")
+    if ".background { if !kept && hasTrailingSwipe { SwipeRowMark() } }" not in row:
+        failures.append("SwipeRowMark must be attached only when a trailing swipe action exists")
+    return failures
+
+
 def main() -> int:
     settings_text = read(SETTINGS)
     module_text = read(MODULE)
@@ -232,6 +262,13 @@ def main() -> int:
     if quick_action_failures:
         print("Apple quick-action/window-width failures:")
         for item in quick_action_failures:
+            print(f"  - {item}")
+        return 1
+
+    archive_swipe_failures = check_archive_swipe_uses_same_placement()
+    if archive_swipe_failures:
+        print("Apple archive swipe placement failures:")
+        for item in archive_swipe_failures:
             print(f"  - {item}")
         return 1
 

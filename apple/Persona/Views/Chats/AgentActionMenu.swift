@@ -52,6 +52,7 @@ nonisolated struct AgentActionFacts: Equatable, Sendable {
     var terminalResume: TerminalResume
     var terminalPlacement: UIPlacementVisibility
     var headerProjection: UIPlacementProjection?
+    var headerActionProjection: UIPlacementProjection?
     var rowProjection: UIPlacementProjection?
     var workspaceProjection: UIPlacementProjection?
     var autoRename: Bool
@@ -65,7 +66,9 @@ nonisolated struct AgentActionFacts: Equatable, Sendable {
     @MainActor
     fileprivate init(session: Session, model: AppModel, currentPane: SessionPane = .chat, hosted: Bool = false,
                      showsSpace: Bool = true, showsLinkedTodo: Bool = true, sides: SideSessions? = nil,
-                     headerProjection: UIPlacementProjection? = nil, rowProjection: UIPlacementProjection? = nil,
+                     headerProjection: UIPlacementProjection? = nil,
+                     headerActionProjection: UIPlacementProjection? = nil,
+                     rowProjection: UIPlacementProjection? = nil,
                      workspaceProjection: UIPlacementProjection? = nil) {
         self.init(session: session,
                   pinned: model.isPinned(session.key), muted: model.isMuted(session.key),
@@ -82,6 +85,7 @@ nonisolated struct AgentActionFacts: Equatable, Sendable {
                     ? session.terminalResume(on: model.machine(session.key.machineRef)) : .hidden,
                   terminalPlacement: headerProjection?.visibility(of: ConversationHeaderPlacement.terminal.id) ?? .more,
                   headerProjection: headerProjection,
+                  headerActionProjection: headerActionProjection,
                   rowProjection: rowProjection,
                   workspaceProjection: workspaceProjection,
                   autoRename: model.features(session.group).contains(APIClient.agentAutonameFeature),
@@ -97,6 +101,7 @@ nonisolated struct AgentActionFacts: Equatable, Sendable {
          preview: Bool = false, screen: Bool = false, todoHub: Bool = false, showsLinkedTodo: Bool = true, sideCount: Int = 0,
          hosted: Bool = false, showsSpace: Bool = true, terminalResume: TerminalResume = .hidden,
          terminalPlacement: UIPlacementVisibility = .more, headerProjection: UIPlacementProjection? = nil,
+         headerActionProjection: UIPlacementProjection? = nil,
          rowProjection: UIPlacementProjection? = nil,
          workspaceProjection: UIPlacementProjection? = nil,
          autoRename: Bool = false, canShare: Bool = false, phone: Bool = false,
@@ -122,6 +127,7 @@ nonisolated struct AgentActionFacts: Equatable, Sendable {
         self.terminalResume = terminalResume
         self.terminalPlacement = terminalPlacement
         self.headerProjection = headerProjection
+        self.headerActionProjection = headerActionProjection
         self.rowProjection = rowProjection
         self.workspaceProjection = workspaceProjection
         self.autoRename = autoRename && !session.assistant
@@ -137,6 +143,7 @@ nonisolated struct AgentActionFacts: Equatable, Sendable {
             && a.hosted == b.hosted && a.showsSpace == b.showsSpace && a.offersTakeover == b.offersTakeover
             && a.offersContinuation == b.offersContinuation && a.terminalResume == b.terminalResume && a.phone == b.phone && a.autoRename == b.autoRename
             && a.canShare == b.canShare && a.terminalPlacement == b.terminalPlacement && a.headerProjection == b.headerProjection
+            && a.headerActionProjection == b.headerActionProjection
             && a.rowProjection == b.rowProjection
             && a.workspaceProjection == b.workspaceProjection
             && a.session.state == b.session.state && a.session.status == b.session.status
@@ -203,7 +210,9 @@ nonisolated struct AgentActionFacts: Equatable, Sendable {
         }
         if session.loop != nil { add(.stopLoop, .session) }
         add(.handToPersona, .session)
-        if screen { add(.screen, .session) }
+        if screen, HeaderActionPlacement.screen.shows(in: headerActionProjection) {
+            add(.screen, .session)
+        }
         add(.copyDirectory, .utilities)
         if session.canTerminal {
             if terminalPlacement != .hidden { add(.terminal, .utilities) }
@@ -393,11 +402,16 @@ struct AgentActionMenuReader: View {
     var body: some View {
         let link = model.link(session.group)
         let projection = usesHeaderPlacements ? link?.uiPlacementProjection : nil
+        let headerActionProjection = usesHeaderPlacements
+            ? link?.uiPlacementProjection(in: HeaderActionPlacement.region.id)
+            : nil
         let rowProjection = usesHeaderPlacements ? nil : link?.uiPlacementProjection(in: AgentRowPlacement.region.id)
         let workspaceProjection = usesHeaderPlacements ? link?.uiPlacementProjection(in: FileWorkspacePlacement.region.id) : nil
         AgentActionMenu(facts: AgentActionFacts(session: session, model: model, currentPane: currentPane, hosted: hosted,
                                                 showsSpace: showsSpace, showsLinkedTodo: showsLinkedTodo, sides: sides,
-                                                headerProjection: projection, rowProjection: rowProjection, workspaceProjection: workspaceProjection),
+                                                headerProjection: projection,
+                                                headerActionProjection: headerActionProjection,
+                                                rowProjection: rowProjection, workspaceProjection: workspaceProjection),
                         fromWorktreeSubmenu: fromWorktreeSubmenu, pinnedOrder: pinnedOrder, handlers: handlers)
             .equatable()
     }

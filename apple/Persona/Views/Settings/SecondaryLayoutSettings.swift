@@ -4,13 +4,15 @@ import PersonaWire
 import SwiftUI
 
 enum SecondaryLayoutPage: String, CaseIterable, Identifiable {
-    case conversation, inbox, tasks, agents, terminal, files, webPreview
+    case conversation, conversationHeader, navigation, inbox, tasks, agents, terminal, files, webPreview
 
     var id: Self { self }
 
     var title: LocalizedStringResource {
         switch self {
         case .conversation: "Conversation Menu"
+        case .conversationHeader: "Conversation Header"
+        case .navigation: "Sidebar"
         case .inbox: "Inbox"
         case .tasks: "Tasks"
         case .agents: "Agents"
@@ -23,6 +25,8 @@ enum SecondaryLayoutPage: String, CaseIterable, Identifiable {
     var regions: [SecondaryPlacementRegion] {
         switch self {
         case .conversation: [.conversationMenu]
+        case .conversationHeader: [.headerActions, .headerOverflow, .conversationChrome]
+        case .navigation: [.sidebarFooter]
         case .inbox: [.inboxList, .inboxDetail]
         case .tasks: [.taskList, .taskBoard, .taskDetail]
         case .agents: [.agentDirectory, .agentRow, .agentWorktree, .agentHistory]
@@ -139,6 +143,10 @@ extension SecondaryPlacementRegion {
         switch self {
         case .sidebarConversations: "Conversation Rows"
         case .conversationMenu: "Conversation Menu"
+        case .headerActions: "Header Actions"
+        case .headerOverflow: "Conversation Overflow Menu"
+        case .conversationChrome: "Conversation Status Bars"
+        case .sidebarFooter: "Sidebar Footer"
         case .inboxList: "List Controls"
         case .inboxDetail: "Item Actions"
         case .taskBoard: "Board Controls"
@@ -162,6 +170,10 @@ extension SecondaryPlacementRegion {
         // The badge region has no settings page after #44883; keep its declaration for parity but no rows.
         case .sidebarConversations: []
         case .conversationMenu: ConversationMenuPlacement.allCases.map { LayoutAction(action: $0, title: $0.title) }
+        case .headerActions: HeaderActionPlacement.allCases.map { LayoutAction(action: $0, title: $0.title) }
+        case .headerOverflow: HeaderOverflowPlacement.allCases.map { LayoutAction(action: $0, title: $0.title) }
+        case .conversationChrome: ConversationChromePlacement.allCases.map { LayoutAction(action: $0, title: $0.title) }
+        case .sidebarFooter: SidebarFooterPlacement.allCases.map { LayoutAction(action: $0, title: $0.title) }
         case .inboxList: InboxListPlacement.allCases.map { LayoutAction(action: $0, title: $0.title) }
         case .inboxDetail: InboxDetailPlacement.allCases.map { LayoutAction(action: $0, title: $0.title) }
         case .taskBoard: TaskBoardPlacement.allCases.map { LayoutAction(action: $0, title: $0.title) }
@@ -276,6 +288,39 @@ private extension ConversationMenuPlacement {
         case .newMain: "New Main Chat…"
         case .archive: "Archive"
         case .delete: "Delete"
+        }
+    }
+}
+
+private extension HeaderActionPlacement {
+    var title: LocalizedStringResource {
+        switch self {
+        case .screen: "Remote Screen"
+        }
+    }
+}
+
+private extension HeaderOverflowPlacement {
+    var title: LocalizedStringResource {
+        switch self {
+        case .panelRemoveTask: "Remove Task"
+        case .botmuxDisplayMode: "BotMux Display Mode"
+        }
+    }
+}
+
+private extension ConversationChromePlacement {
+    var title: LocalizedStringResource {
+        switch self {
+        case .goalBar: "Goal Bar"
+        }
+    }
+}
+
+private extension SidebarFooterPlacement {
+    var title: LocalizedStringResource {
+        switch self {
+        case .newSpace: "New space"
         }
     }
 }

@@ -133,6 +133,45 @@ import PersonaWire
         #expect(edited.items.map(\.id) == original.items.map(\.id).filter { !removed.contains($0) })
     }
 
+    @Test func screenPlacementHidesOnlyInTheConversationHeader() throws {
+        let s = try session()
+        let region = try #require(SecondaryPlacementRegion.registrations(on: .iPhone).first {
+            $0.id == HeaderActionPlacement.region.id
+        })
+        let released = UIPlacementBucket(
+            scope: UIPlacementScope("global"),
+            regionId: region.id,
+            entries: [UIPlacementEntry(id: HeaderActionPlacement.screen.id,
+                                       binding: .init(hosts: ["ios"]),
+                                       visibility: .hidden)]
+        )
+        let hiddenBucket = UIPlacementBucket(
+            scope: UIPlacementScope(AppleUIPlacementScope.iPhone.rawValue),
+            regionId: region.id,
+            entries: [UIPlacementEntry(id: HeaderActionPlacement.screen.id, visibility: .hidden)]
+        )
+        let hiddenProjection = UIPlacementProjection(
+            layout: .init(baseline: [released], overrides: [hiddenBucket]),
+            recommendation: .init(baseline: [released]),
+            scope: .iPhone,
+            region: region
+        )
+        let restoredProjection = UIPlacementProjection(
+            layout: .init(baseline: [released], overrides: []),
+            recommendation: .init(baseline: [released]),
+            scope: .iPhone,
+            region: region
+        )
+
+        let rowMenu = AgentActionFacts(session: s, screen: true)
+        let headerHidden = AgentActionFacts(session: s, screen: true, headerActionProjection: hiddenProjection)
+        let headerRestored = AgentActionFacts(session: s, screen: true, headerActionProjection: restoredProjection)
+
+        #expect(rowMenu.items.contains { $0.id == .screen })
+        #expect(!headerHidden.items.contains { $0.id == .screen })
+        #expect(headerRestored.items.contains { $0.id == .screen })
+    }
+
     @Test func shareAppearsFirstInMoreMenuForAgentSessionsOnly() throws {
         let agent = try session()
         let withShare = AgentActionFacts(session: agent, canShare: true)

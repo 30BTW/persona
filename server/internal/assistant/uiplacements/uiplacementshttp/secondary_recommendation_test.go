@@ -350,6 +350,7 @@ func TestPublicRecommendationProjectsNativeSecondaryPages(t *testing.T) {
 		{region: "core/conversation.header-overflow", android: `
 			todo-detail=hidden attach-live=hidden side-sessions=hidden resume-terminal=hidden take-over=hidden
 			continue-takeover=hidden review-session=hidden review-session-with=hidden peers=hidden fork-session=hidden`,
+			ios:     "panel-remove-task=hidden botmux-display-mode=hidden",
 			harmony: "review-session=hidden review-session-with=hidden"},
 	} {
 		t.Run(tc.region.String(), func(t *testing.T) {

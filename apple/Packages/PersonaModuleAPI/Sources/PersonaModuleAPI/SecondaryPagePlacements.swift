@@ -31,6 +31,10 @@ public extension SecondaryPlacementAction {
 public enum SecondaryPlacementRegion: String, CaseIterable, Sendable {
     case sidebarConversations = "core/navigation.sidebar-conversations"
     case conversationMenu = "core/navigation.sidebar-conversation-menu"
+    case headerActions = "core/conversation.header-actions"
+    case headerOverflow = "core/conversation.header-overflow"
+    case conversationChrome = "core/conversation.chrome"
+    case sidebarFooter = "core/navigation.sidebar-footer"
     case inboxList = "core/inbox.list-toolbar"
     case inboxDetail = "core/inbox.detail-toolbar"
     case taskBoard = "core/tasks.board-toolbar"
@@ -65,6 +69,10 @@ public enum SecondaryPlacementRegion: String, CaseIterable, Sendable {
         switch self {
         case .sidebarConversations: SidebarConversationPlacement.allCases
         case .conversationMenu: ConversationMenuPlacement.allCases
+        case .headerActions: HeaderActionPlacement.allCases
+        case .headerOverflow: HeaderOverflowPlacement.allCases
+        case .conversationChrome: ConversationChromePlacement.allCases
+        case .sidebarFooter: SidebarFooterPlacement.allCases
         case .inboxList: InboxListPlacement.allCases
         case .inboxDetail: InboxDetailPlacement.allCases
         case .taskBoard: TaskBoardPlacement.allCases
@@ -137,6 +145,55 @@ public enum ConversationMenuPlacement: String, CaseIterable, SecondaryPlacementA
     /// stay authoritative, and the placement only hides an action after those conditions pass.
     public func isShown(in projection: UIPlacementProjection?, available: Bool) -> Bool {
         available && shows(in: projection)
+    }
+}
+
+public enum HeaderActionPlacement: String, CaseIterable, SecondaryPlacementAction {
+    case screen = "core/conversation.screen"
+
+    public static let region = SecondaryPlacementRegion.headerActions
+    public var defaultVisibility: UIPlacementVisibility { .hidden }
+    public var nativeVisibility: UIPlacementVisibility { .more }
+
+    public func shows(in projection: UIPlacementProjection?) -> Bool {
+        visibility(in: projection, native: nativeVisibility) != .hidden
+    }
+}
+
+public enum HeaderOverflowPlacement: String, CaseIterable, SecondaryPlacementAction {
+    case panelRemoveTask = "core/conversation.panel-remove-task"
+    case botmuxDisplayMode = "core/conversation.botmux-display-mode"
+
+    public static let region = SecondaryPlacementRegion.headerOverflow
+    public var defaultVisibility: UIPlacementVisibility { .hidden }
+    public var nativeVisibility: UIPlacementVisibility { .more }
+
+    public func shows(in projection: UIPlacementProjection?) -> Bool {
+        visibility(in: projection, native: nativeVisibility) != .hidden
+    }
+}
+
+public enum ConversationChromePlacement: String, CaseIterable, SecondaryPlacementAction {
+    case goalBar = "core/conversation.goal-bar"
+
+    public static let region = SecondaryPlacementRegion.conversationChrome
+    public var defaultVisibility: UIPlacementVisibility { .hidden }
+    public var nativeVisibility: UIPlacementVisibility { .pinned }
+
+    public func shows(in projection: UIPlacementProjection?) -> Bool {
+        visibility(in: projection, native: nativeVisibility) != .hidden
+    }
+}
+
+public enum SidebarFooterPlacement: String, CaseIterable, SecondaryPlacementAction {
+    case newSpace = "core/navigation.sidebar-new-space"
+
+    public static let region = SecondaryPlacementRegion.sidebarFooter
+    public var defaultVisibility: UIPlacementVisibility { .hidden }
+    public var nativeVisibility: UIPlacementVisibility { .pinned }
+
+    public func shows(in projection: UIPlacementProjection?) -> Bool {
+        visibility(in: projection, native: nativeVisibility) != .hidden
     }
 }
 

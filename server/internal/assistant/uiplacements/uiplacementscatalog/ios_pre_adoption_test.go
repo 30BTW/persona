@@ -15,6 +15,10 @@ func TestIOSPreAdoptionKeepsShippedVisibility(t *testing.T) {
 	const detailRegion assistantwire.UIPlacementRegionID = "core/tasks.detail-toolbar"
 	const listRegion assistantwire.UIPlacementRegionID = "core/tasks.list-toolbar"
 	const boardRegion assistantwire.UIPlacementRegionID = "core/tasks.board-toolbar"
+	const headerActionsRegion assistantwire.UIPlacementRegionID = "core/conversation.header-actions"
+	const headerOverflowRegion assistantwire.UIPlacementRegionID = "core/conversation.header-overflow"
+	const chromeRegion assistantwire.UIPlacementRegionID = "core/conversation.chrome"
+	const sidebarFooterRegion assistantwire.UIPlacementRegionID = "core/navigation.sidebar-footer"
 
 	want := map[assistantwire.UIPlacementRegionID]map[assistantwire.UIPlacementID]assistantwire.UIPlacementVisibility{
 		menuRegion: {
@@ -25,6 +29,19 @@ func TestIOSPreAdoptionKeepsShippedVisibility(t *testing.T) {
 			"core/navigation.conversation-new-main":  more,
 			"core/navigation.conversation-archive":   more,
 			"core/navigation.conversation-delete":    more,
+		},
+		headerActionsRegion: {
+			"core/conversation.screen": more,
+		},
+		headerOverflowRegion: {
+			"core/conversation.panel-remove-task":   more,
+			"core/conversation.botmux-display-mode": more,
+		},
+		chromeRegion: {
+			"core/conversation.goal-bar": pinned,
+		},
+		sidebarFooterRegion: {
+			"core/navigation.sidebar-new-space": pinned,
 		},
 		detailRegion: {
 			"core/tasks.edit":       more,

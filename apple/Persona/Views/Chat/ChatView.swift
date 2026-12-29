@@ -5314,6 +5314,10 @@ struct ChatView: View {
     }
     #endif
 
+    private var overflowLayout: SecondaryLayout<HeaderOverflowPlacement> { SecondaryLayout(model.link(key.group)) }
+    private var headerActionLayout: SecondaryLayout<HeaderActionPlacement> { SecondaryLayout(model.link(key.group)) }
+    private var chromeLayout: SecondaryLayout<ConversationChromePlacement> { SecondaryLayout(model.link(key.group)) }
+
     /// ⋯ and its menu, in the open header and in the folded slim bar (#7962): one menu, so an item added to
     /// `moreMenuItems` shows in both. `label` is how each draws the button (the open one in glass, the slim bar's bare).
     func moreMenu<Look: View>(@ViewBuilder label: () -> Look) -> some View {
@@ -5336,7 +5340,7 @@ struct ChatView: View {
             Button { model.markSeen(key) } label: { Label("Mark as Read", systemImage: Theme.Icon.success).lineLimit(1) }
                 .accessibilityIdentifier("chat-mark-read")
         }
-        if isBotmuxSession { BotmuxModePicker(mode: $botmuxMode) }
+        if isBotmuxSession, overflowLayout.isVisible(.botmuxDisplayMode) { BotmuxModePicker(mode: $botmuxMode) }
         #if os(iOS)
         if horizontalSizeClass == .regular {
             if headerShellPlacements.effectiveHeaderVisibility(.find) != .hidden {
@@ -5384,7 +5388,9 @@ struct ChatView: View {
             if status.isActive, session?.canInterrupt == true {
                 Button { Task { await model.interrupt(key) } } label: { Label("Interrupt [Composer Buttons f9d193]", systemImage: Theme.Icon.interrupt) }
             }
-            ModuleViews(place: .chatMenu, context: .init(recent: computerActivity?.machine, from: key))
+            if headerActionLayout.isVisible(.screen) {
+                ModuleViews(place: .chatMenu, context: .init(recent: computerActivity?.machine, from: key))
+            }
             if let s = session {
                 Button { UIPasteboard.general.string = s.cwd } label: { Label("Copy Directory", systemImage: Theme.Icon.folder) }
                 if s.status.isLive && s.canClose {
@@ -5483,8 +5489,10 @@ struct ChatView: View {
                     Label(model.isMuted(key) ? String(localized: "Unmute [Chat View 3834f9]") : String(localized: "Mute"), systemImage: model.isMuted(key) ? Theme.Icon.unmute : Theme.Icon.mute)
                 }
             }
-            ModuleViews(place: .chatMenu, context: .init(machine: session?.assistant == true ? nil : key.machineRef,
-                                                         recent: computerActivity?.machine, from: key))
+            if headerActionLayout.isVisible(.screen) {
+                ModuleViews(place: .chatMenu, context: .init(machine: session?.assistant == true ? nil : key.machineRef,
+                                                             recent: computerActivity?.machine, from: key))
+            }
             Divider()
             if let s = session {
                 if s.canTerminal {
@@ -5729,7 +5737,7 @@ struct ChatView: View {
     /// A goal, a loop or background work: a small mark each in a hosted header's one row (#3255).
     var hostedMarks: some View {
             HStack(spacing: Theme.Space.flush) {
-                if let goal = session?.goal {
+                if let goal = session?.goal, chromeLayout.isVisible(.goalBar) {
                     Button { Haptics.tap(); showGoal = true } label: {
                         ThemedIcon(Theme.Icon.goal)
                             .font(Theme.Font.labelHeavy)
@@ -6148,7 +6156,7 @@ struct ChatView: View {
                 }
                 .modifier(ChromeBar(chrome: chrome) { scratch.lastActivity = .now })
                 // The goal it works toward (docs/integrations/agent-goal.md): a tap shows all of it.
-                if host == nil, let goal = session?.goal { headerGoal(goal) }
+                if host == nil, let goal = session?.goal, chromeLayout.isVisible(.goalBar) { headerGoal(goal) }
                 if hasWorkflows { headerWorkflows() }
                 // What the agent said of its own work as it stopped (#3612): above the transcript, never inside it.
                 if shownCloseout != nil { headerCloseout() }
@@ -6268,7 +6276,7 @@ struct ChatView: View {
         let mode = headerModeSession
         let sides = self.sides
         if tabs || hasActivity || mode != nil || !sides.isEmpty { contextRow(tabs: tabs, activity: hasActivity, mode: mode, sides: sides) }
-        if let goal = session?.goal { GoalBar(goal: goal) }
+        if let goal = session?.goal, chromeLayout.isVisible(.goalBar) { GoalBar(goal: goal) }
         workflowBar
         closeoutCard
         if let ports = session?.ports, !ports.isEmpty { SessionPortChips(machine: key.machineRef, ports: ports) }

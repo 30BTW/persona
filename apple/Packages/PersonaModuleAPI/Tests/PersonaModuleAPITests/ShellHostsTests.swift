@@ -45,6 +45,12 @@ struct ShellHostsTests {
             #expect(reader.projection(in: MessageProcessBlock.regionID) != nil)
             #expect(reader.projection(in: SidebarConversationPlacement.region.id) != nil)
             #expect(reader.projection(in: SecondaryPlacementRegion.inboxList.id) != nil)
+            if scope != .mac {
+                #expect(reader.projection(in: SecondaryPlacementRegion.headerActions.id) != nil)
+                #expect(reader.projection(in: SecondaryPlacementRegion.headerOverflow.id) != nil)
+                #expect(reader.projection(in: SecondaryPlacementRegion.conversationChrome.id) != nil)
+                #expect(reader.projection(in: SecondaryPlacementRegion.sidebarFooter.id) != nil)
+            }
             #expect(reader.projection(in: SecondaryPlacementRegion.agentDirectory.id) != nil)
             #expect((reader.projection(in: MessageFooterPlacement.region.id) != nil) == (scope != .mac))
             #expect((reader.projection(in: ComposerActionPlacement.region.id) != nil) == (scope != .mac))

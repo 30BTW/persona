@@ -229,6 +229,8 @@ func TestPublicRecommendationInitializesWebCatalog(t *testing.T) {
 				"core/conversation.background-activity":            {"web", "android", "harmony"},
 				"core/conversation.peers":                          {"android"},
 				"core/conversation.fork-session":                   {"android"},
+				"core/conversation.botmux-display-mode":            {"ios"},
+				"core/navigation.sidebar-new-space":                {"ios"},
 			}
 			if hosts, ok := androidExpanded[entry.ID]; ok {
 				want = hosts

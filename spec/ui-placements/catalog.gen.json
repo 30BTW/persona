@@ -1620,6 +1620,34 @@
             ]
           }
         },
+        "ios:compact": {
+          "released": {
+            "count_rule": "none",
+            "order": [
+              "core/conversation.screen"
+            ]
+          },
+          "recommended": {
+            "count_rule": "none",
+            "order": [
+              "core/conversation.screen"
+            ]
+          }
+        },
+        "ios:regular": {
+          "released": {
+            "count_rule": "none",
+            "order": [
+              "core/conversation.screen"
+            ]
+          },
+          "recommended": {
+            "count_rule": "none",
+            "order": [
+              "core/conversation.screen"
+            ]
+          }
+        },
         "web:compact": {
           "released": {
             "count_rule": "none",
@@ -1739,6 +1767,32 @@
                 "mounts": {
                   "pre_adoption": {
                     "visibility": "pinned"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "ios:compact": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "ios:regular": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
                   }
                 }
               },
@@ -2125,6 +2179,38 @@
             ]
           }
         },
+        "ios:compact": {
+          "released": {
+            "count_rule": "none",
+            "order": [
+              "core/conversation.panel-remove-task",
+              "core/conversation.botmux-display-mode"
+            ]
+          },
+          "recommended": {
+            "count_rule": "none",
+            "order": [
+              "core/conversation.panel-remove-task",
+              "core/conversation.botmux-display-mode"
+            ]
+          }
+        },
+        "ios:regular": {
+          "released": {
+            "count_rule": "none",
+            "order": [
+              "core/conversation.panel-remove-task",
+              "core/conversation.botmux-display-mode"
+            ]
+          },
+          "recommended": {
+            "count_rule": "none",
+            "order": [
+              "core/conversation.panel-remove-task",
+              "core/conversation.botmux-display-mode"
+            ]
+          }
+        },
         "web:compact": {
           "released": {
             "count_rule": "none",
@@ -2309,6 +2395,32 @@
         {
           "id": "core/conversation.panel-remove-task",
           "scopes": {
+            "ios:compact": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "ios:regular": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
             "web:compact": {
               "released": {
                 "visibility": "hidden",
@@ -2327,6 +2439,37 @@
                 "visibility": "hidden",
                 "mounts": {
                   "fixed": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            }
+          }
+        },
+        {
+          "id": "core/conversation.botmux-display-mode",
+          "scopes": {
+            "ios:compact": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "ios:regular": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
                     "visibility": "more"
                   }
                 }
@@ -3565,6 +3708,34 @@
       "domain": "chat",
       "count_rule": "none",
       "scopes": {
+        "ios:compact": {
+          "released": {
+            "count_rule": "none",
+            "order": [
+              "core/conversation.goal-bar"
+            ]
+          },
+          "recommended": {
+            "count_rule": "none",
+            "order": [
+              "core/conversation.goal-bar"
+            ]
+          }
+        },
+        "ios:regular": {
+          "released": {
+            "count_rule": "none",
+            "order": [
+              "core/conversation.goal-bar"
+            ]
+          },
+          "recommended": {
+            "count_rule": "none",
+            "order": [
+              "core/conversation.goal-bar"
+            ]
+          }
+        },
         "web:compact": {
           "released": {
             "count_rule": "none",
@@ -3710,6 +3881,32 @@
         {
           "id": "core/conversation.goal-bar",
           "scopes": {
+            "ios:compact": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "pinned"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "ios:regular": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "pinned"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
             "web:compact": {
               "released": {
                 "visibility": "pinned"
@@ -11547,6 +11744,34 @@
       "domain": "navigation",
       "count_rule": "none",
       "scopes": {
+        "ios:compact": {
+          "released": {
+            "count_rule": "none",
+            "order": [
+              "core/navigation.sidebar-new-space"
+            ]
+          },
+          "recommended": {
+            "count_rule": "none",
+            "order": [
+              "core/navigation.sidebar-new-space"
+            ]
+          }
+        },
+        "ios:regular": {
+          "released": {
+            "count_rule": "none",
+            "order": [
+              "core/navigation.sidebar-new-space"
+            ]
+          },
+          "recommended": {
+            "count_rule": "none",
+            "order": [
+              "core/navigation.sidebar-new-space"
+            ]
+          }
+        },
         "web:compact": {
           "released": {
             "count_rule": "none",
@@ -11602,6 +11827,37 @@
               "recommended": {
                 "visibility": "pinned",
                 "variant": "icon-label"
+              }
+            }
+          }
+        },
+        {
+          "id": "core/navigation.sidebar-new-space",
+          "scopes": {
+            "ios:compact": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "pinned"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "ios:regular": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "pinned"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
               }
             }
           }

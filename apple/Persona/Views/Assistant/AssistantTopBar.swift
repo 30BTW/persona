@@ -1,8 +1,6 @@
 import SwiftUI
 import PersonaWire
-#if os(iOS)
 import PersonaModuleAPI
-#endif
 
 /// The listed row for a saved pick: exact IDs before the hub's folded aliases, without adding an "Other Model" row.
 nonisolated func assistantModelOption(_ id: String?, in models: [AgentModelOption]) -> AgentModelOption? {
@@ -1347,7 +1345,9 @@ struct AssistantTopBar: View {
                     }
                     .accessibilityIdentifier("background-activity-menu")
                 }
-                ModuleViews(place: .chatMenu) // a Mac's live screen, whether or not the model is operating it (#1343)
+                if SecondaryLayout<HeaderActionPlacement>(key.map { model.link($0.group) } ?? model.hub).isVisible(.screen) {
+                    ModuleViews(place: .chatMenu) // a Mac's live screen, whether or not the model is operating it (#1343)
+                }
                 if let main = model.assistantMain, key != main {
                     Button {
                         withAnimation(Theme.Motion.standard) { model.assistantCurrent = main }

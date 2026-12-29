@@ -1,5 +1,6 @@
 import BeautifulUI
 import PersonaKit
+import PersonaModuleAPI
 import SwiftUI
 import UIKit
 import PersonaWire
@@ -24,6 +25,7 @@ extension AssistantSidebar {
     /// One row per space (`SpaceStore.sidebar`, worked out when the tracks change), then New space. Health keeps its own
     /// row among the places.
     @ViewBuilder var spaceRows: some View {
+        let footerLayout = SecondaryLayout<SidebarFooterPlacement>(envModel.hub)
         if let openSpace {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(SpaceStore.shared.sidebar) { track in
@@ -33,7 +35,7 @@ extension AssistantSidebar {
                     }
                     .id(SpaceSidebarDisclosure.key(track.slug, hub: envModel.hub?.group ?? ""))
                 }
-                if let openNewSpace {
+                if let openNewSpace, footerLayout.isVisible(.newSpace) {
                     action(String(localized: "New space"), Theme.Icon.add, id: "sidebar-new-space", place: .newSpace, run: openNewSpace)
                 }
             }

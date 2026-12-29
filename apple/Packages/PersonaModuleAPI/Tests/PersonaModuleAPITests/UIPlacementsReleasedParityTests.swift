@@ -18,6 +18,10 @@ struct UIPlacementsReleasedParityTests {
         "core/files.preview-toolbar": .overflow,
         "core/navigation.sidebar-conversations": .content,
         "core/navigation.sidebar-conversation-menu": .overflow,
+        "core/conversation.header-actions": .none,
+        "core/conversation.header-overflow": .none,
+        "core/conversation.chrome": .none,
+        "core/navigation.sidebar-footer": .none,
         "core/navigation.mobile-tab-bar": .protectedTotal,
         "core/inbox.list-toolbar": .truncate,
         "core/agents.directory-actions": .overflow,
@@ -267,6 +271,22 @@ struct UIPlacementsReleasedParityTests {
                     expectedVis = Dictionary(uniqueKeysWithValues: ConversationMenuPlacement.allCases.map {
                         ($0.id.rawValue, $0.nativeVisibility)
                     })
+                case HeaderActionPlacement.region.id.rawValue:
+                    expectedVis = Dictionary(uniqueKeysWithValues: HeaderActionPlacement.allCases.map {
+                        ($0.id.rawValue, $0.nativeVisibility)
+                    })
+                case HeaderOverflowPlacement.region.id.rawValue:
+                    expectedVis = Dictionary(uniqueKeysWithValues: HeaderOverflowPlacement.allCases.map {
+                        ($0.id.rawValue, $0.nativeVisibility)
+                    })
+                case ConversationChromePlacement.region.id.rawValue:
+                    expectedVis = Dictionary(uniqueKeysWithValues: ConversationChromePlacement.allCases.map {
+                        ($0.id.rawValue, $0.nativeVisibility)
+                    })
+                case SidebarFooterPlacement.region.id.rawValue:
+                    expectedVis = Dictionary(uniqueKeysWithValues: SidebarFooterPlacement.allCases.map {
+                        ($0.id.rawValue, $0.nativeVisibility)
+                    })
                 case TaskBoardPlacement.region.id.rawValue:
                     expectedVis = Dictionary(uniqueKeysWithValues: TaskBoardPlacement.allCases.map {
                         ($0.id.rawValue, $0.nativeVisibility)
@@ -313,6 +333,6 @@ struct UIPlacementsReleasedParityTests {
         }
 
         #expect(checkedRegions.union(Self.skippedRegions.keys) == Set(UIPlacementsReleasedGen.regions.keys))
-        #expect(checkedRegions.count == 23)
+        #expect(checkedRegions.count == 27)
     }
 }
