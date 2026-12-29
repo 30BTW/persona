@@ -29,7 +29,27 @@ export interface OnboardPresetPreview {
   undo_supported?: boolean;
   revision?: string;
 }
-export interface OnboardPresetApplyResponse { preview: OnboardPresetPreview; applied: boolean }
+export type OnboardPresetUnsetValue = { kind: "unset" };
+export type OnboardPresetConditionalValue = OnboardPresetValue | OnboardPresetUnsetValue;
+export interface OnboardPresetConditionalChange {
+  key: OnboardPresetKey;
+  before: OnboardPresetConditionalValue;
+  after: OnboardPresetConditionalValue;
+}
+export interface OnboardPresetConditionalRequest { changes: OnboardPresetConditionalChange[] }
+export interface OnboardPresetConditionalResponse {
+  applied: boolean;
+  undo: OnboardPresetConditionalRequest;
+}
+export interface OnboardPresetConflict {
+  key: OnboardPresetKey;
+  expected: OnboardPresetConditionalValue;
+  actual: OnboardPresetConditionalValue;
+}
+export type ConditionalProbeResult = { kind: "supported" } | { kind: "version1" } | { kind: "unsupported" };
+export type ConditionalApplyResult =
+  | { status: "applied"; response: OnboardPresetConditionalResponse }
+  | { status: "conflict"; conflicts: OnboardPresetConflict[] };
 
 export type CapabilityMatrixState = "ok" | "degraded" | "blocked";
 export type CapabilityMatrixId = "model" | "launcher" | "hub" | "push" | "channel";
@@ -191,10 +211,88 @@ function parsePresetPreview(v: unknown): OnboardPresetPreview | null {
   };
 }
 
-function parsePresetApplyResponse(v: unknown): OnboardPresetApplyResponse | null {
-  if (!isObj(v) || typeof v.applied !== "boolean") return null;
-  const preview = parsePresetPreview(v.preview);
-  return preview ? { applied: v.applied, preview } : null;
+const hasOnlyKeys = (v: Record<string, unknown>, allowed: readonly string[]): boolean =>
+  Object.keys(v).every((key) => allowed.includes(key));
+
+function allowedPresetTextValues(key: OnboardPresetKey): readonly string[] | null {
+  switch (key) {
+    case "assistant.readonly_mode": return ["sandbox", "prompt"];
+    case "assistant.task_workspace_preference": return ["prefer-existing", "prefer-new"];
+    case "assistant.auto_supervision_mode": return ["all", "outcomes", "off"];
+    default: return null;
+  }
+}
+
+const isConditionalValue = (v: unknown): v is OnboardPresetConditionalValue => {
+  if (!isObj(v) || typeof v.kind !== "string") return false;
+  if (v.kind === "unset") return hasOnlyKeys(v, ["kind"]);
+  if (v.kind === "text") {
+    return hasOnlyKeys(v, ["kind", "text"]) && typeof v.text === "string" && v.text.length > 0;
+  }
+  if (v.kind === "boolean") {
+    return hasOnlyKeys(v, ["kind", "boolean"]) && (v.boolean === undefined || typeof v.boolean === "boolean");
+  }
+  return false;
+};
+
+function normalizeConditionalValue(v: OnboardPresetConditionalValue): OnboardPresetConditionalValue {
+  if (v.kind === "unset") return { kind: "unset" };
+  if (v.kind === "text") return { kind: "text", text: v.text };
+  return v.boolean === true ? { kind: "boolean", boolean: true } : { kind: "boolean" };
+}
+
+function conditionalValueMatchesKey(key: OnboardPresetKey, value: OnboardPresetConditionalValue): boolean {
+  if (value.kind === "unset") return true;
+  if (key === "assistant.autopull_idle_directions") return value.kind === "boolean";
+  const allowed = allowedPresetTextValues(key);
+  return value.kind === "text" && allowed !== null && allowed.includes(value.text);
+}
+
+// Strict parse of the conditional contract: only the exact request/response shapes the server accepts or returns.
+export function parseConditionalRequest(v: unknown): OnboardPresetConditionalRequest | null {
+  if (!isObj(v) || !hasOnlyKeys(v, ["changes"]) || !Array.isArray(v.changes)) return null;
+  const changes: OnboardPresetConditionalChange[] = [];
+  const seen = new Set<string>();
+  for (const item of v.changes) {
+    if (!isObj(item) || !hasOnlyKeys(item, ["key", "before", "after"])) return null;
+    if (typeof item.key !== "string" || !isKnownPresetKey(item.key) || seen.has(item.key)) return null;
+    if (!isConditionalValue(item.before) || !isConditionalValue(item.after)) return null;
+    const before = normalizeConditionalValue(item.before);
+    const after = normalizeConditionalValue(item.after);
+    if (!conditionalValueMatchesKey(item.key, before) || !conditionalValueMatchesKey(item.key, after)) return null;
+    seen.add(item.key);
+    changes.push({ key: item.key, before, after });
+  }
+  return { changes };
+}
+
+export function parseConditionalResponse(v: unknown): OnboardPresetConditionalResponse | null {
+  if (!isObj(v) || !hasOnlyKeys(v, ["applied", "undo"]) || typeof v.applied !== "boolean") return null;
+  const undo = parseConditionalRequest(v.undo);
+  if (!undo || v.applied !== (undo.changes.length > 0)) return null;
+  return { applied: v.applied, undo };
+}
+
+export function parseConditionalConflicts(v: unknown): OnboardPresetConflict[] | null {
+  if (!Array.isArray(v) || v.length === 0) return null;
+  const conflicts: OnboardPresetConflict[] = [];
+  const seen = new Set<string>();
+  for (const item of v) {
+    if (!isObj(item) || !hasOnlyKeys(item, ["key", "expected", "actual"])) return null;
+    if (typeof item.key !== "string" || !isKnownPresetKey(item.key) || seen.has(item.key)) return null;
+    if (!isConditionalValue(item.expected) || !isConditionalValue(item.actual)) return null;
+    const expected = normalizeConditionalValue(item.expected);
+    const actual = normalizeConditionalValue(item.actual);
+    if (!conditionalValueMatchesKey(item.key, expected) || !conditionalValueMatchesKey(item.key, actual)) return null;
+    seen.add(item.key);
+    conflicts.push({ key: item.key, expected, actual });
+  }
+  return conflicts;
+}
+
+// Only a 200 JSON object that carries exactly the checked-write capability version 2 unlocks conditional apply/undo.
+export function parseConditionalCapability(v: unknown): boolean {
+  return isObj(v) && hasOnlyKeys(v, ["version"]) && v.version === 2;
 }
 
 const isCapabilityMatrix = (v: unknown): v is CapabilityMatrix =>
@@ -235,7 +333,7 @@ const isAssistantReadiness = (v: unknown): v is AssistantReadiness =>
   (v.launcher === undefined || typeof v.launcher === "string") &&
   (v.probe === undefined || v.probe === null || isReadinessProbe(v.probe));
 
-function scopedCall<T>(scope: SetupScope, path: string, opts: { method?: "GET" | "POST"; json?: unknown; signal?: AbortSignal; timeout?: number } = {}): Promise<T> {
+function scopedCall<T>(scope: SetupScope, path: string, opts: { method?: "GET" | "POST"; json?: unknown; signal?: AbortSignal; timeout?: number; onResponse?: (headers: Headers, status: number) => void } = {}): Promise<T> {
   return api<T>(path, {
     method: opts.method ?? "GET",
     json: opts.json,
@@ -246,6 +344,7 @@ function scopedCall<T>(scope: SetupScope, path: string, opts: { method?: "GET" |
     token: scope.token,
     tokenOwner: scope.owner,
     skipManagerSelection: true,
+    onResponse: opts.onResponse,
     isAuthContextCurrent: () => credentialOwner() === scope.owner && getToken() === scope.token,
   });
 }
@@ -254,16 +353,22 @@ export async function fetchOnboardPresets(scope: SetupScope, signal?: AbortSigna
   const res = await scopedCall<unknown>(scope, "/assistant/onboard-presets", { signal });
   return isPresetCatalog(res) ? res : null;
 }
-// Only hubs advertising GET /api/v1/assistant/onboard-presets/conditional-apply -> 200 {version: 1} support
-// conflict-checked apply/undo; older hubs fall back to preview-only plus manual settings guidance (never blind /apply).
-export async function fetchOnboardPresetConditionalApply(scope: SetupScope, signal?: AbortSignal): Promise<boolean> {
+// Only hubs advertising GET /api/v1/assistant/onboard-presets/conditional-apply -> 200 {version: 2} support
+// conflict-checked apply/undo; older hubs stay preview-only with manual settings guidance (never blind /apply).
+export async function probeOnboardPresetConditionalApply(scope: SetupScope, signal?: AbortSignal): Promise<ConditionalProbeResult> {
+  const observed = { status: 0 };
   try {
-    const res = await scopedCall<unknown>(scope, "/assistant/onboard-presets/conditional-apply", { signal });
-    return isObj(res) && res.version === 1;
+    const res = await scopedCall<unknown>(scope, "/assistant/onboard-presets/conditional-apply", {
+      signal,
+      onResponse: (_headers, status) => { observed.status = status; },
+    });
+    if (observed.status !== 200) return { kind: "unsupported" };
+    if (parseConditionalCapability(res)) return { kind: "supported" };
+    return isObj(res) && res.version === 1 ? { kind: "version1" } : { kind: "unsupported" };
   } catch (err) {
     if (err instanceof DOMException && err.name === "AbortError") throw err;
     if (err instanceof Error && err.name === "AbortError") throw err;
-    return false;
+    return { kind: "unsupported" };
   }
 }
 export async function previewOnboardPreset(scope: SetupScope, req: OnboardPresetRequest, signal?: AbortSignal): Promise<OnboardPresetPreview> {
@@ -272,11 +377,29 @@ export async function previewOnboardPreset(scope: SetupScope, req: OnboardPreset
   if (!parsed || parsed.preset.id !== req.preset) throw new SetupProtocolError("invalid preset preview response");
   return parsed;
 }
-export async function applyOnboardPreset(scope: SetupScope, req: OnboardPresetRequest, signal?: AbortSignal): Promise<OnboardPresetApplyResponse> {
-  const res = await scopedCall<unknown>(scope, "/assistant/onboard-presets/apply", { method: "POST", json: req, signal });
-  const parsed = parsePresetApplyResponse(res);
-  if (!parsed || parsed.preview.preset.id !== req.preset) throw new SetupProtocolError("invalid preset apply response");
-  return parsed;
+export async function applyOnboardPresetConditional(
+  scope: SetupScope,
+  req: OnboardPresetConditionalRequest,
+  signal?: AbortSignal,
+): Promise<ConditionalApplyResult> {
+  const observed = { status: 0 };
+  try {
+    const res = await scopedCall<unknown>(scope, "/assistant/onboard-presets/conditional-apply", {
+      method: "POST", json: req, signal,
+      onResponse: (_headers, status) => { observed.status = status; },
+    });
+    if (observed.status !== 200) throw new SetupProtocolError("unexpected conditional apply status");
+    const parsed = parseConditionalResponse(res);
+    if (!parsed) throw new SetupProtocolError("invalid conditional apply response");
+    return { status: "applied", response: parsed };
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 409 && err.code === "settings_conflict") {
+      const conflicts = parseConditionalConflicts(err.body.conflicts);
+      if (!conflicts) throw new SetupProtocolError("invalid conditional apply conflict");
+      return { status: "conflict", conflicts };
+    }
+    throw err;
+  }
 }
 export async function fetchCapabilityMatrix(scope: SetupScope, signal?: AbortSignal): Promise<CapabilityMatrix | null> {
   const res = await scopedCall<unknown>(scope, "/assistant/capability-matrix", { signal });

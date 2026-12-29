@@ -24,6 +24,17 @@ const flush = async (n = 8) => {
   for (let i = 0; i < n; i++) await act(async () => { await Promise.resolve(); });
 };
 const headerOf = (init: RequestInit | undefined, name: string) => new Headers(init?.headers).get(name);
+const isPost = (init?: RequestInit) => (init?.method ?? "GET").toUpperCase() === "POST";
+const DEFAULT_UNDO = {
+  changes: [
+    { key: "assistant.readonly_mode", before: { kind: "text", text: "sandbox" }, after: { kind: "text", text: "prompt" } },
+    { key: "assistant.autopull_idle_directions", before: { kind: "boolean" }, after: { kind: "boolean", boolean: true } },
+  ],
+};
+const CONDITIONAL_CONFLICTS = [
+  { key: "assistant.readonly_mode", expected: { kind: "text", text: "prompt" }, actual: { kind: "unset" } },
+  { key: "assistant.autopull_idle_directions", expected: { kind: "boolean", boolean: true }, actual: { kind: "boolean" } },
+];
 
 const CATALOG: OnboardPresetCatalog = {
   presets: [
@@ -146,30 +157,32 @@ describe("QuickStartSetupSection", () => {
     expect(host.querySelector('[data-testid="onboarding-start"]')).toBeNull();
   });
 
-  it("previews diff, rolls back apply errors, confirms apply with reversible undo, and handles 403 apply", async () => {
-    let failApply = true;
-    let forbidApply = false;
-    const calls: { path: string; body?: unknown }[] = [];
+  it("previews diff, sends conditional before/after changes, rolls back apply errors, confirms apply with reversible undo, and handles 403 apply", async () => {
+    let applyMode: "fail" | "ok" | "forbid" | "undo_fail" = "fail";
+    const calls: { path: string; method: string; body?: unknown }[] = [];
     const readOnlyChanges = [
       { key: "assistant.readonly_mode", before: { kind: "text", text: "prompt" }, after: { kind: "text", text: "sandbox" } },
       { key: "assistant.autopull_idle_directions", before: { kind: "boolean", boolean: true }, after: { kind: "boolean" } },
     ];
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const p = new URL(String(input), "http://localhost").pathname;
+      const method = (init?.method ?? "GET").toUpperCase();
       const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
-      calls.push({ path: p, body });
+      calls.push({ path: p, method, body });
       if (p.endsWith("/assistant")) return json({ manager: "assistant-a" });
       if (p.endsWith("/onboard-presets")) return json(CATALOG);
-      if (p.endsWith("/onboard-presets/conditional-apply")) return json({ version: 1 });
+      if (p.endsWith("/onboard-presets/conditional-apply")) {
+        if (!isPost(init)) return json({ version: 2 });
+        if (applyMode === "forbid") return json({ error: "paired device required" }, 403);
+        if (applyMode === "fail") return json({ error: "write failed" }, 500);
+        if (applyMode === "undo_fail") return json({ error: "undo failed" }, 500);
+        const isUndo = body?.changes?.[0]?.before?.text === "sandbox";
+        return json({ applied: true, undo: isUndo ? { changes: readOnlyChanges } : DEFAULT_UNDO });
+      }
       if (p.endsWith("/capability-matrix")) return json({}, 404);
       if (p.endsWith("/onboarding")) return json(onboardingReply("not_started", undefined, {}, false));
       if (p.endsWith("/onboard-presets/preview")) {
         return json(body?.preset === "daily" ? { preset: CATALOG.presets[0], changes: [] } : { preset: CATALOG.presets[3], changes: readOnlyChanges });
-      }
-      if (p.endsWith("/onboard-presets/apply")) {
-        if (forbidApply) return json({ error: "paired device required" }, 403);
-        if (failApply) return json({ error: "write failed" }, 500);
-        return json({ applied: true, preview: { preset: CATALOG.presets[3], changes: readOnlyChanges } });
       }
       return json({}, 404);
     }));
@@ -191,40 +204,46 @@ describe("QuickStartSetupSection", () => {
     expect(boolRow?.textContent).toContain("On");
     expect(boolRow?.textContent).toContain("Off");
 
-    // Failed apply rolls back cleanly: stays on preview, no applied banner, shows alert.
+    // Failed apply rolls back cleanly: stays on preview, no applied banner, shows alert, never falls back to legacy /apply.
     await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="preset-apply-confirm"]')!.click());
     await flush();
     expect(host.querySelector("[data-preset-apply-error]")?.textContent).toContain("Could not apply preset");
     expect(host.querySelector("[data-preset-applied]")).toBeNull();
+    expect(calls.some((c) => c.path.endsWith("/onboard-presets/apply"))).toBe(false);
 
-    // Successful apply closes preview, shows applied banner + reversible Undo.
-    failApply = false;
+    // Successful apply sends exact per-field before/after changes and closes preview with reversible Undo.
+    applyMode = "ok";
     await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="preset-apply-confirm"]')!.click());
     await flush();
-    expect(host.querySelector('[data-preset-applied="read_only"]')).not.toBeNull();
-    expect(host.querySelector("[data-preset-preview]")).toBeNull();
-    // A failed undo keeps the applied banner and exposes the error beside a working retry.
-    failApply = true;
-    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="preset-undo"]')!.click());
-    await flush();
-    expect(host.querySelector("[data-preset-apply-error]")).not.toBeNull();
-    expect(host.querySelector('[data-preset-applied="read_only"]')).not.toBeNull();
-
-    // Retrying undo restores the previous settings.
-    failApply = false;
-    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="preset-undo"]')!.click());
-    await flush();
-    expect(calls.filter((c) => c.path.endsWith("/onboard-presets/apply")).at(-1)?.body).toEqual({
-      preset: "read_only",
+    const applyCall = calls.filter((c) => c.method === "POST" && c.path.endsWith("/onboard-presets/conditional-apply")).at(-1);
+    expect(applyCall?.body).toEqual({
       changes: [
-        { key: "assistant.readonly_mode", value: { kind: "text", text: "prompt" } },
-        { key: "assistant.autopull_idle_directions", value: { kind: "boolean", boolean: true } },
+        { key: "assistant.readonly_mode", before: { kind: "text", text: "prompt" }, after: { kind: "text", text: "sandbox" } },
+        { key: "assistant.autopull_idle_directions", before: { kind: "boolean", boolean: true }, after: { kind: "boolean" } },
       ],
     });
+    expect(host.querySelector('[data-preset-applied="read_only"]')).not.toBeNull();
+    expect(host.querySelector("[data-preset-preview]")).toBeNull();
+
+    // A failed undo keeps the applied banner and exposes the error beside a working retry.
+    applyMode = "undo_fail";
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="preset-undo"]')!.click());
+    await flush();
+    expect(host.querySelector("[data-preset-apply-error]")?.textContent).toContain("undo failed");
+    expect(host.querySelector('[data-preset-applied="read_only"]')).not.toBeNull();
+
+    // Retrying undo posts the exact server undo payload verbatim and consumes the handle.
+    applyMode = "ok";
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="preset-undo"]')!.click());
+    await flush();
+    const undoCall = calls.filter((c) => c.method === "POST" && c.path.endsWith("/onboard-presets/conditional-apply")).at(-1);
+    expect(undoCall?.body).toEqual(DEFAULT_UNDO);
     expect(host.querySelector("[data-preset-applied]")).toBeNull();
+    expect(host.querySelector('[data-testid="preset-undo"]')).toBeNull();
+    expect(calls.some((c) => c.path.endsWith("/onboard-presets/apply"))).toBe(false);
 
     // 403 on apply transitions cleanly to read-only notice.
-    forbidApply = true;
+    applyMode = "forbid";
     await act(async () => host.querySelector<HTMLButtonElement>('[data-preset-card="read_only"]')!.click());
     await flush();
     await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="preset-apply-confirm"]')!.click());
@@ -398,17 +417,17 @@ describe("QuickStartSetupSection", () => {
       const p = new URL(String(input), "http://localhost").pathname;
       if (p.endsWith("/assistant")) return Promise.resolve(json({ manager: "assistant-a" }));
       if (p.endsWith("/onboard-presets")) return Promise.resolve(json(CATALOG));
-      if (p.endsWith("/onboard-presets/conditional-apply")) return Promise.resolve(json({ version: 1 }));
+      if (p.endsWith("/onboard-presets/conditional-apply")) {
+        if (!isPost(init)) return Promise.resolve(json({ version: 2 }));
+        applySignal = init?.signal;
+        return new Promise<Response>((resolve) => {
+          finishApply = () => resolve(json({ applied: true, undo: DEFAULT_UNDO }));
+        });
+      }
       if (p.endsWith("/capability-matrix")) return Promise.resolve(json({}, 404));
       if (p.endsWith("/onboarding")) return Promise.resolve(json(onboardingReply("not_started")));
       if (p.endsWith("/onboard-presets/preview")) {
         return Promise.resolve(json({ preset: CATALOG.presets[3], changes }));
-      }
-      if (p.endsWith("/onboard-presets/apply")) {
-        applySignal = init?.signal;
-        return new Promise<Response>((resolve) => {
-          finishApply = () => resolve(json({ applied: true, preview: { preset: CATALOG.presets[3], changes } }));
-        });
       }
       if (p.endsWith("/onboarding/start")) {
         return new Promise<Response>((resolve) => {
@@ -475,7 +494,7 @@ describe("QuickStartSetupSection", () => {
       const p = new URL(String(input), "http://localhost").pathname;
       if (p.endsWith("/assistant")) return json({ manager: "assistant-a" });
       if (p.endsWith("/onboard-presets")) return json(CATALOG);
-      if (p.endsWith("/onboard-presets/conditional-apply")) return json({ version: 1 });
+      if (p.endsWith("/onboard-presets/conditional-apply")) return json({ version: 2 });
       if (p.endsWith("/capability-matrix")) return json({}, 404);
       if (p.endsWith("/onboarding")) return json(onboardingReply("not_started", undefined, {}, false));
       if (p.endsWith("/onboard-presets/preview")) return json({ user_message: "Preview could not be prepared." }, 500);
@@ -501,16 +520,16 @@ describe("QuickStartSetupSection", () => {
       const body = typeof init?.body === "string" ? JSON.parse(init.body) as { preset?: string } : undefined;
       const matched = CATALOG.presets.find((item) => item.id === body?.preset) ?? CATALOG.presets[3];
       if (p.endsWith("/onboard-presets")) return json(CATALOG);
-      if (p.endsWith("/onboard-presets/conditional-apply")) return json({ version: 1 });
+      if (p.endsWith("/onboard-presets/conditional-apply")) {
+        if (!isPost(init)) return json({ version: 2 });
+        applyCalls += 1;
+        if (applyCalls === 1) return json({ applied: true, undo: DEFAULT_UNDO });
+        return json({ error: "write failed" }, 500);
+      }
       if (p.endsWith("/capability-matrix")) return json({}, 404);
       if (p.endsWith("/onboarding")) return json({}, 404);
       if (p.endsWith("/onboard-presets/preview")) {
         return json({ preset: matched, changes });
-      }
-      if (p.endsWith("/onboard-presets/apply")) {
-        applyCalls += 1;
-        if (applyCalls === 1) return json({ applied: true, preview: { preset: matched, changes } });
-        return json({ error: "write failed" }, 500);
       }
       return json({}, 404);
     }));
@@ -949,14 +968,13 @@ describe("QuickStartSetupSection", () => {
       const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
       if (p.endsWith("/assistant")) return json({ manager: "assistant-a" });
       if (p.endsWith("/onboard-presets")) return json(CATALOG);
-      if (p.endsWith("/onboard-presets/conditional-apply")) return json({ version: 1 });
+      if (p.endsWith("/onboard-presets/conditional-apply")) {
+        return isPost(init) ? json({ applied: true, undo: DEFAULT_UNDO }) : json({ version: 2 });
+      }
       if (p.endsWith("/capability-matrix")) return json(MATRIX_MIXED);
       if (p.endsWith("/onboarding")) return json(onboardingReply("in_progress", "computer"));
       if (p.endsWith("/onboard-presets/preview")) {
         return json(body?.preset === "daily" ? { preset: CATALOG.presets[0], changes: [] } : { preset: CATALOG.presets[3], changes: readOnlyChanges });
-      }
-      if (p.endsWith("/onboard-presets/apply")) {
-        return json({ applied: true, preview: { preset: CATALOG.presets[3], changes: readOnlyChanges } });
       }
       return json({}, 404);
     }));
@@ -1117,26 +1135,25 @@ describe("QuickStartSetupSection", () => {
     expect(host.textContent).not.toMatch(jargon);
   });
 
-  // The preview promises undo only where the applied banner can carry one (docs/design/PRINCIPLES.md, "User control":
-  // a reversible action offers Undo). Undo needs every changed setting to have had a value before; a preset that turns a
-  // never-set setting on has nothing to restore, so its summary says what changes and promises nothing.
+  // Conditional apply version 2 returns the exact undo request, including restoring an unset field, so every real
+  // change can promise immediate undo; it never promises an "anytime" undo.
   it.each([
     ["en", "You can undo right after applying", "anytime"],
     ["zh-Hans", "应用后可立即撤销", "随时撤销"],
     ["ja", "適用直後なら元に戻せます", "いつでも元に戻せます"],
-  ])("promises undo in %s only when the preview can be undone, never with an anytime wording", async (lang, honest, anytime) => {
+  ])("promises immediate undo in %s for changed settings (including unset), never with an anytime wording", async (lang, honest, anytime) => {
     await initI18n(lang);
     const undoable: OnboardPresetDiff[] = [{ key: "assistant.readonly_mode", before: { kind: "text", text: "prompt" }, after: { kind: "text", text: "sandbox" } }];
-    // The second setting was never set: its diff has no before, so buildUndoRequest has nothing to restore.
+    // The second setting was never set: conditional apply restores it with an explicit unset undo value.
     const unsetBefore: OnboardPresetDiff[] = [
       { key: "assistant.readonly_mode", before: { kind: "text", text: "prompt" }, after: { kind: "text", text: "sandbox" } },
       { key: "assistant.autopull_idle_directions", after: { kind: "boolean" } },
     ];
     let changes: OnboardPresetDiff[] = undoable;
-    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const p = new URL(String(input), "http://localhost").pathname;
       if (p.endsWith("/onboard-presets")) return json(CATALOG);
-      if (p.endsWith("/onboard-presets/conditional-apply")) return json({ version: 1 });
+      if (p.endsWith("/onboard-presets/conditional-apply")) return isPost(init) ? json({ applied: true, undo: DEFAULT_UNDO }) : json({ version: 2 });
       if (p.endsWith("/capability-matrix")) return json(MATRIX_MIXED);
       if (p.endsWith("/onboarding")) return json(onboardingReply("in_progress", "computer"));
       if (p.endsWith("/onboard-presets/preview")) return json({ preset: CATALOG.presets[3], changes });
@@ -1148,7 +1165,7 @@ describe("QuickStartSetupSection", () => {
     await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="quickstart-advanced-toggle"]')!.click());
     await flush();
 
-    // Every changed setting had a value before: the summary may promise the banner's undo.
+    // Every changed setting had a value before: the summary promises the banner's undo.
     await act(async () => host.querySelector<HTMLButtonElement>('[data-preset-card="read_only"]')!.click());
     await flush();
     const undoableSummary = host.querySelector("[data-preset-preview-summary]")!;
@@ -1157,31 +1174,28 @@ describe("QuickStartSetupSection", () => {
     expect(undoableSummary.textContent).not.toContain(anytime);
     expect(host.querySelector('[data-preview-diff="assistant.readonly_mode"]')).not.toBeNull();
 
-    // One changed setting was never set (before missing): buildUndoRequest returns nothing, so the summary must not
-    // promise an undo the applied banner could not offer.
+    // A never-set setting is restored through an explicit unset undo value, so the summary still promises undo.
     changes = unsetBefore;
     await act(async () => host.querySelector<HTMLButtonElement>('[data-preset-card="daily"]')!.click());
     await flush();
     await act(async () => host.querySelector<HTMLButtonElement>('[data-preset-card="read_only"]')!.click());
     await flush();
-    const plainSummary = host.querySelector("[data-preset-preview-summary]")!;
-    expect(plainSummary.getAttribute("data-preview-undoable")).toBe("false");
-    expect(plainSummary.textContent).not.toContain(honest);
-    expect(plainSummary.textContent).not.toContain(anytime);
-    expect(plainSummary.textContent).not.toContain("撤销");
-    expect(plainSummary.textContent).not.toContain("元に戻");
-    // The diff still says the second setting is not set, and applying still works.
+    const unsetSummary = host.querySelector("[data-preset-preview-summary]")!;
+    expect(unsetSummary.getAttribute("data-preview-undoable")).toBe("true");
+    expect(unsetSummary.textContent).toContain(honest);
+    expect(unsetSummary.textContent).not.toContain(anytime);
     expect(host.querySelector('[data-preview-diff="assistant.autopull_idle_directions"]')).not.toBeNull();
     expect(host.querySelectorAll("[data-preview-diff]")).toHaveLength(2);
     expect(host.querySelector('[data-testid="preset-apply-confirm"]')).not.toBeNull();
   });
 
-  // The honest summary and the plain one ship in all three languages, so no language can keep the old anytime promise,
-  // and the plain summary never gains an undo promise. (The catalog test holds each language's keys and placeholders in
-  // step; zh-Hans and ja word these keys with one _other form, as they do for the rest of the namespace.)
-  it("keeps the preview summary honest in en, zh-Hans and ja", () => {
+  // The honest summary and the conflict copy ship in all three languages, so no language can keep the old anytime
+  // promise, and the plain summary never gains an undo promise. (The catalog test holds each language's keys and
+  // placeholders in step; zh-Hans and ja word these keys with one _other form, as they do for the rest of the namespace.)
+  it("keeps the preview summary and conflict copy honest in en, zh-Hans and ja", () => {
     const undoWords = /undo|撤销|元に戻/;
     const anytime = /anytime|随时撤销|いつでも元に戻せます/;
+    const reloadWords = /Reload latest settings|\u91cd\u65b0\u52a0\u8f7d\u6700\u65b0\u8bbe\u7f6e|\u6700\u65b0\u306e\u8a2d\u5b9a\u3092\u518d\u8aad\u307f\u8fbc\u307f/;
     const copies: [string, Record<string, string>][] = [
       ["en", enQuickStart], ["zh-Hans", zhQuickStart], ["ja", jaQuickStart],
     ];
@@ -1196,6 +1210,12 @@ describe("QuickStartSetupSection", () => {
       }
       expect(copy.preview_summary_other, lang).not.toMatch(undoWords);
       expect(copy.preview_summary_undo_other, lang).toMatch(undoWords);
+      expect(copy.conflict_expected, lang).toContain("{value}");
+      expect(copy.conflict_actual, lang).toContain("{value}");
+      expect(copy.preview_refresh, lang).toMatch(reloadWords);
+      expect(copy.apply_conflict, lang).not.toContain("{");
+      expect(copy.conflict_undo_title, lang).not.toContain("{");
+      expect(copy.conflict_note, lang).not.toContain("{");
     }
     expect(enQuickStart.preview_summary_undo_one).toContain("You can undo right after applying");
     expect(enQuickStart.preview_summary_undo_other).toContain("You can undo right after applying");
@@ -1333,13 +1353,13 @@ describe("QuickStartSetupSection", () => {
       const url = new URL(String(input), "http://localhost");
       const p = url.pathname;
       if (p.endsWith("/onboard-presets")) return Promise.resolve(json(CATALOG));
-      if (p.endsWith("/onboard-presets/conditional-apply")) return Promise.resolve(json({ version: 1 }));
-      if (p.endsWith("/onboard-presets/preview")) return Promise.resolve(json({ preset: CATALOG.presets[3], changes }));
-      if (p.endsWith("/onboard-presets/apply")) {
+      if (p.endsWith("/onboard-presets/conditional-apply")) {
+        if (!isPost(init)) return Promise.resolve(json({ version: 2 }));
         applyCount += 1;
         applySignals.push(init?.signal);
         return new Promise<Response>((resolve) => { finishApply = resolve; });
       }
+      if (p.endsWith("/onboard-presets/preview")) return Promise.resolve(json({ preset: CATALOG.presets[3], changes }));
       if (p.endsWith("/onboarding")) return Promise.resolve(json(onboardingReply("in_progress", "computer")));
       if (p.endsWith("/onboarding/complete")) {
         completeCount += 1;
@@ -1387,7 +1407,7 @@ describe("QuickStartSetupSection", () => {
     expect(host.querySelector('[data-selfcheck-status="checking"]')).not.toBeNull();
 
     await act(async () => {
-      finishApply(json({ applied: true, preview: { preset: CATALOG.presets[3], changes } }));
+      finishApply(json({ applied: true, undo: DEFAULT_UNDO }));
       finishComplete(json(onboardingReply("in_progress", "claude", { computer: "completed" })));
       finishProbe(json({
         ...readinessBase,
@@ -1411,9 +1431,12 @@ describe("QuickStartSetupSection", () => {
       const method = (init?.method ?? "GET").toUpperCase();
       if (method !== "GET") writes.push({ method, path: p });
       if (p.endsWith("/onboard-presets")) return json(CATALOG);
-      if (p.endsWith("/onboard-presets/conditional-apply")) return json({ version: 1 });
+      if (p.endsWith("/onboard-presets/conditional-apply")) {
+        if (!isPost(init)) return json({ version: 2 });
+        if (applyStatus === 409) return json({ code: "settings_conflict", error: "Settings changed", conflicts: CONDITIONAL_CONFLICTS }, 409);
+        return json({ error: "unsupported" }, applyStatus);
+      }
       if (p.endsWith("/onboard-presets/preview")) return json({ preset: CATALOG.presets[3], changes, ...previewExtra });
-      if (p.endsWith("/onboard-presets/apply")) return json({ error: applyStatus === 409 ? "conflict" : "unsupported" }, applyStatus);
       return json({}, 404);
     }));
 
@@ -1426,7 +1449,7 @@ describe("QuickStartSetupSection", () => {
     expect(host.querySelector('[data-preview-diff="assistant.readonly_mode"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="preset-apply-confirm"]')).toBeNull();
     expect(host.querySelector('[data-preset-apply-readonly="true"]')).not.toBeNull();
-    expect(writes.filter((w) => w.path.endsWith("/apply") || w.path.endsWith("/assistant"))).toHaveLength(0);
+    expect(writes.filter((w) => w.path.endsWith("/apply") || w.path.endsWith("/assistant") || w.path.endsWith("/conditional-apply"))).toHaveLength(0);
 
     // 2. Hub reporting conditional_apply: false keeps preview only without apply/undo buttons.
     act(() => root.unmount());
@@ -1465,7 +1488,10 @@ describe("QuickStartSetupSection", () => {
     await flush();
     await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="preset-apply-confirm"]')!.click());
     await flush();
-    expect(host.querySelector("[data-preset-apply-error]")?.textContent).toContain("changed");
+    expect(host.querySelector('[data-preset-conflicts="apply"]')).not.toBeNull();
+    expect(host.querySelector('[data-conflict-row="assistant.readonly_mode"]')?.textContent).toContain("Expected: Ask before editing");
+    expect(host.querySelector('[data-conflict-row="assistant.readonly_mode"]')?.textContent).toContain("Current: Not set");
+    expect(host.querySelector('[data-testid="preset-reload-latest"]')).not.toBeNull();
     expect(host.querySelector("[data-preset-applied]")).toBeNull();
   });
 
@@ -1835,11 +1861,11 @@ describe("QuickStartSetupSection", () => {
     expect(document.body.textContent).toContain("claude");
   });
 
-  it("handles preview 404/503, undo_supported=false, expected_revision on apply & undo, 409 inline refresh, transient 503 apply, and undo while previewing", async () => {
+  it("handles preview 404/503, conditional 409 reload, transient 503 apply, exact undo payload, undo while previewing, and undo drift 409", async () => {
     const applyPayloads: Record<string, unknown>[] = [];
     let previewStatus = 404;
     let previewBody: Record<string, unknown> = {};
-    let applyMode: "ok" | "conflict" | "unavailable" | "undo_fail" = "ok";
+    let applyMode: "ok" | "conflict" | "unavailable" | "undo_fail" | "undo_conflict" = "ok";
     let pendingPreviewResolve: ((r: Response) => void) | null = null;
     const changes: OnboardPresetDiff[] = [
       { key: "assistant.readonly_mode", before: { kind: "text", text: "prompt" }, after: { kind: "text", text: "sandbox" } },
@@ -1849,28 +1875,25 @@ describe("QuickStartSetupSection", () => {
       const p = new URL(String(input), "http://localhost").pathname;
       const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
       if (p.endsWith("/onboard-presets")) return Promise.resolve(json(CATALOG));
-      if (p.endsWith("/onboard-presets/conditional-apply")) return Promise.resolve(json({ version: 1 }));
+      if (p.endsWith("/onboard-presets/conditional-apply")) {
+        if (!isPost(init)) return Promise.resolve(json({ version: 2 }));
+        applyPayloads.push(body);
+        if (applyMode === "conflict") {
+          return Promise.resolve(json({ code: "settings_conflict", error: "Settings changed", conflicts: CONDITIONAL_CONFLICTS }, 409));
+        }
+        if (applyMode === "undo_conflict") {
+          return Promise.resolve(json({ code: "settings_conflict", error: "Settings changed", conflicts: CONDITIONAL_CONFLICTS }, 409));
+        }
+        if (applyMode === "unavailable") return Promise.resolve(json({ error: "busy" }, 503));
+        if (applyMode === "undo_fail") return Promise.resolve(json({ error: "undo failed" }, 500));
+        return Promise.resolve(json({ applied: true, undo: DEFAULT_UNDO }));
+      }
       if (p.endsWith("/onboard-presets/preview")) {
         if (pendingPreviewResolve === null && body?.preset === "daily") {
           return new Promise<Response>((resolve) => { pendingPreviewResolve = resolve; });
         }
         if (previewStatus !== 200) return Promise.resolve(json({ error: "unsupported" }, previewStatus));
         return Promise.resolve(json({ preset: CATALOG.presets[3], changes, ...previewBody }));
-      }
-      if (p.endsWith("/onboard-presets/apply")) {
-        applyPayloads.push(body);
-        if (applyMode === "conflict") return Promise.resolve(json({ error: "conflict" }, 409));
-        if (applyMode === "unavailable") return Promise.resolve(json({ error: "busy" }, 503));
-        if (applyMode === "undo_fail") return Promise.resolve(json({ error: "undo failed" }, 500));
-        return Promise.resolve(json({
-          applied: true,
-          preview: {
-            preset: CATALOG.presets[3],
-            changes,
-            revision: body?.changes ? "rev-3" : "rev-2",
-            ...(previewBody.undo_supported === false ? { undo_supported: false } : {}),
-          },
-        }));
       }
       return Promise.resolve(json({}, 404));
     }));
@@ -1884,18 +1907,22 @@ describe("QuickStartSetupSection", () => {
     expect(host.querySelector("[data-preview-error]")).toBeNull();
     expect(host.querySelector('[data-testid="preset-apply-confirm"]')).toBeNull();
 
-    // 2. Preview undo_supported=false hides undo promise AND applied undo button.
+    // 2. A legacy preview hint never suppresses the real server undo payload from conditional apply v2.
     previewStatus = 200;
     previewBody = { undo_supported: false, revision: "rev-0" };
     await act(async () => host.querySelector<HTMLButtonElement>('[data-preset-card="read_only"]')!.click());
     await flush();
-    expect(host.querySelector("[data-preset-preview-summary]")?.getAttribute("data-preview-undoable")).toBe("false");
+    expect(host.querySelector("[data-preset-preview-summary]")?.getAttribute("data-preview-undoable")).toBe("true");
     await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="preset-apply-confirm"]')!.click());
     await flush();
     expect(host.querySelector('[data-preset-applied="read_only"]')).not.toBeNull();
-    expect(host.querySelector('[data-testid="preset-undo"]')).toBeNull();
+    expect(host.querySelector('[data-testid="preset-undo"]')).not.toBeNull();
+    // Undo it to return to a clean preview for the next checks.
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="preset-undo"]')!.click());
+    await flush();
+    expect(host.querySelector("[data-preset-applied]")).toBeNull();
 
-    // 3. Apply 503 is transient (stays retryable), 409 shows inline Refresh preview button, then apply & undo forward expected_revision.
+    // 3. Apply 503 is transient (stays retryable); 409 shows expected vs current conflicts and reloads latest settings.
     previewBody = { revision: "rev-1" };
     applyMode = "unavailable";
     await act(async () => host.querySelector<HTMLButtonElement>('[data-preset-card="read_only"]')!.click());
@@ -1908,16 +1935,22 @@ describe("QuickStartSetupSection", () => {
     applyMode = "conflict";
     await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="preset-apply-confirm"]')!.click());
     await flush();
-    expect(host.querySelector('[data-testid="preset-refresh-preview"]')).not.toBeNull();
+    expect(host.querySelector('[data-preset-conflicts="apply"]')).not.toBeNull();
+    expect(host.querySelector('[data-conflict-row="assistant.readonly_mode"]')?.textContent).toContain("Expected: Ask before editing");
+    expect(host.querySelector('[data-conflict-row="assistant.readonly_mode"]')?.textContent).toContain("Current: Not set");
+    expect(host.querySelector('[data-testid="preset-apply-confirm"]')).toBeNull();
     previewBody = { revision: "rev-1b" };
-    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="preset-refresh-preview"]')!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="preset-reload-latest"]')!.click());
     await flush();
-    expect(host.querySelector('[data-testid="preset-refresh-preview"]')).toBeNull();
+    expect(host.querySelector("[data-preset-conflicts]")).toBeNull();
+    expect(host.querySelector('[data-testid="preset-apply-confirm"]')).not.toBeNull();
 
     applyMode = "ok";
     await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="preset-apply-confirm"]')!.click());
     await flush();
-    expect(applyPayloads.at(-1)?.expected_revision).toBe("rev-1b");
+    expect(applyPayloads.at(-1)).toEqual({
+      changes: [{ key: "assistant.readonly_mode", before: { kind: "text", text: "prompt" }, after: { kind: "text", text: "sandbox" } }],
+    });
     expect(host.querySelector('[data-testid="preset-undo"]')).not.toBeNull();
 
     // 4. Start previewing another preset (stays pending), then click Undo while it fails: clears preview/spinner & shows Undo error.
@@ -1927,9 +1960,25 @@ describe("QuickStartSetupSection", () => {
     applyMode = "undo_fail";
     await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="preset-undo"]')!.click());
     await flush();
-    expect(applyPayloads.at(-1)?.expected_revision).toBe("rev-2");
+    expect(applyPayloads.at(-1)).toEqual(DEFAULT_UNDO);
     expect(host.querySelector("[data-preset-preview]")).toBeNull();
     expect(host.querySelector("[data-preset-apply-error]")?.textContent).toContain("undo failed");
+
+    // 5. Undo drift 409 keeps the applied banner, shows conflicts, writes nothing, and reload clears the stale handle.
+    applyMode = "undo_conflict";
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="preset-undo"]')!.click());
+    await flush();
+    expect(host.querySelector('[data-preset-conflicts="undo"]')).not.toBeNull();
+    expect(host.querySelector('[data-conflict-row="assistant.readonly_mode"]')?.textContent).toContain("Expected: Ask before editing");
+    expect(host.querySelector('[data-conflict-row="assistant.readonly_mode"]')?.textContent).toContain("Current: Not set");
+    expect(host.querySelector('[data-preset-applied="read_only"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="preset-undo"]')).toBeNull();
+    const postsBeforeReload = applyPayloads.length;
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="preset-reload-latest"]')!.click());
+    await flush();
+    expect(applyPayloads.length).toBe(postsBeforeReload);
+    expect(host.querySelector("[data-preset-conflicts]")).toBeNull();
+    expect(host.querySelector("[data-preset-applied]")).toBeNull();
   });
 
   it("handles WS-down offline state, never resurrects pre-outage passed probe, fences Refresh vs probe and post-probe matrix, and enforces read-only/offline onboarding", async () => {
@@ -2126,9 +2175,10 @@ describe("QuickStartSetupSection", () => {
     expect(host.textContent).not.toMatch(jargon);
   });
 
-  it("refuses blind legacy /apply when conditional-apply capability is absent, offers manual settings jumps, and never labels unsupported zero-diff as already matched", async () => {
+  it("refuses blind legacy /apply when conditional-apply capability is absent or version 1, offers manual settings jumps, and never labels unsupported zero-diff as already matched", async () => {
     const onNavigate = vi.fn();
-    let applyCalls = 0;
+    let conditionalPosts = 0;
+    let legacyApplyCalls = 0;
     let condResponse: () => Response = () => json({ error: "not found" }, 404);
     let previewPayload: Record<string, unknown> = {
       preset: {
@@ -2145,19 +2195,25 @@ describe("QuickStartSetupSection", () => {
       unsupported: [{ key: "assistant.future_flag" }],
     };
 
-    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const p = new URL(String(input), "http://localhost").pathname;
       if (p.endsWith("/onboard-presets")) return json(CATALOG);
-      if (p.endsWith("/onboard-presets/conditional-apply")) return condResponse();
+      if (p.endsWith("/onboard-presets/conditional-apply")) {
+        if (isPost(init)) {
+          conditionalPosts += 1;
+          return json({ applied: true, undo: DEFAULT_UNDO });
+        }
+        return condResponse();
+      }
       if (p.endsWith("/onboard-presets/preview")) return json(previewPayload);
       if (p.endsWith("/onboard-presets/apply")) {
-        applyCalls += 1;
+        legacyApplyCalls += 1;
         return json({ applied: true, preview: previewPayload });
       }
       return json({}, 404);
     }));
 
-    // 1. Current-main hub (404 on /conditional-apply): preview works, Apply/Undo hidden, manual jump links work, 0 /apply calls.
+    // 1. Legacy hub (404 on /conditional-apply): preview works, Apply/Undo hidden, manual jump links work, zero writes.
     await act(async () => root.render(<QuickStartSetupSection manager="assistant-a" onIntegrations={() => {}} onNavigate={onNavigate} />));
     await flush();
     await act(async () => host.querySelector<HTMLButtonElement>('[data-preset-card="read_only"]')!.click());
@@ -2166,23 +2222,26 @@ describe("QuickStartSetupSection", () => {
     expect(host.querySelector('[data-preset-preview-summary]')?.getAttribute("data-preview-undoable")).toBe("false");
     expect(host.querySelector('[data-testid="preset-apply-confirm"]')).toBeNull();
     expect(host.querySelector('[data-preset-apply-unsupported="true"]')).not.toBeNull();
-    expect(applyCalls).toBe(0);
+    expect(conditionalPosts).toBe(0);
+    expect(legacyApplyCalls).toBe(0);
 
     await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="preset-manual-safety"]')!.click());
     expect(onNavigate).toHaveBeenLastCalledWith("safety", { anchor: "assistant-write-boundary" });
     await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="preset-manual-automation"]')!.click());
     expect(onNavigate).toHaveBeenLastCalledWith("automation", { anchor: "dispatch-tasks" });
 
-    // 2. Non-v1 /conditional-apply ({ version: 2 }) still fails closed (no Apply).
+    // 2. Old version 1 capability still fails closed (no Apply, no legacy write).
     act(() => root.unmount());
     root = createRoot(host);
-    condResponse = () => json({ version: 2 });
+    condResponse = () => json({ version: 1 });
     await act(async () => root.render(<QuickStartSetupSection manager="assistant-a" onIntegrations={() => {}} />));
     await flush();
     await act(async () => host.querySelector<HTMLButtonElement>('[data-preset-card="read_only"]')!.click());
     await flush();
     expect(host.querySelector('[data-testid="preset-apply-confirm"]')).toBeNull();
     expect(host.querySelector('[data-preset-apply-unsupported="true"]')).not.toBeNull();
+    expect(conditionalPosts).toBe(0);
+    expect(legacyApplyCalls).toBe(0);
 
     // 3. Zero writable changes + unsupported items MUST NOT show green "Already matches" pill or claim every setting matches.
     previewPayload = {
@@ -2201,7 +2260,8 @@ describe("QuickStartSetupSection", () => {
     expect(countPill.className).not.toContain("green");
     expect(host.querySelector("[data-preview-no-changes-note]")?.textContent).toContain("Unsupported options below are not applied");
     expect(host.querySelector("[data-preview-no-changes-note]")?.textContent).not.toContain("every setting");
-    expect(applyCalls).toBe(0);
+    expect(conditionalPosts).toBe(0);
+    expect(legacyApplyCalls).toBe(0);
   });
 
   it("matches confirm_computer strictly by named machine id and never opens trust dialog for another pending computer", async () => {
@@ -2460,6 +2520,272 @@ describe("QuickStartSetupSection", () => {
     expect(window.location.pathname + window.location.search).toBe("/persona/conv-main?machine=m1&manager=assistant-b");
   });
 
+  it("unlocks conditional apply only for a strict version 2 probe and never posts to legacy /apply", async () => {
+    const changes: OnboardPresetDiff[] = [
+      { key: "assistant.readonly_mode", before: { kind: "text", text: "prompt" }, after: { kind: "text", text: "sandbox" } },
+      { key: "assistant.autopull_idle_directions", after: { kind: "boolean" } },
+    ];
+    const probeReplies: { label: string; reply: () => Promise<Response> }[] = [
+      { label: "version 1", reply: async () => json({ version: 1 }) },
+      { label: "404", reply: async () => json({ error: "missing" }, 404) },
+      { label: "403", reply: async () => json({ error: "forbidden" }, 403) },
+      { label: "503", reply: async () => json({ error: "busy" }, 503) },
+      { label: "extra field", reply: async () => json({ version: 2, extra: true }) },
+      { label: "201 version 2", reply: async () => json({ version: 2 }, 201) },
+      { label: "202 version 2", reply: async () => json({ version: 2 }, 202) },
+      { label: "string version", reply: async () => json({ version: "2" }) },
+      { label: "html 200", reply: async () => new Response("<html>ok</html>", { status: 200, headers: { "Content-Type": "text/html" } }) },
+      { label: "network error", reply: async () => Promise.reject(new TypeError("network down")) },
+    ];
+    for (const probe of probeReplies) {
+      let conditionalPosts = 0;
+      let legacyApplyPosts = 0;
+      vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const p = new URL(String(input), "http://localhost").pathname;
+        if (p.endsWith("/onboard-presets")) return json(CATALOG);
+        if (p.endsWith("/onboard-presets/conditional-apply")) {
+          if (isPost(init)) conditionalPosts += 1;
+          return probe.reply();
+        }
+        if (p.endsWith("/onboard-presets/preview")) return json({ preset: CATALOG.presets[3], changes });
+        if (p.endsWith("/onboard-presets/apply")) {
+          legacyApplyPosts += 1;
+          return json({ applied: true, preview: { preset: CATALOG.presets[3], changes } });
+        }
+        return json({}, 404);
+      }));
+      act(() => root.unmount());
+      root = createRoot(host);
+      await act(async () => root.render(<QuickStartSetupSection manager="assistant-a" onIntegrations={() => {}} />));
+      await flush();
+      await act(async () => host.querySelector<HTMLButtonElement>('[data-preset-card="read_only"]')!.click());
+      await flush();
+      expect(host.querySelector('[data-testid="preset-apply-confirm"]'), probe.label).toBeNull();
+      expect(host.querySelector('[data-preset-apply-unsupported="true"]'), probe.label).not.toBeNull();
+      expect(host.querySelector("[data-preset-preview-summary]")?.getAttribute("data-preview-undoable"), probe.label).toBe("false");
+      expect(conditionalPosts, probe.label).toBe(0);
+      expect(legacyApplyPosts, probe.label).toBe(0);
+    }
+
+    // Strict version 2 unlocks apply; the full apply -> undo loop posts exact payloads and consumes the undo handle.
+    const posts: unknown[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const p = new URL(String(input), "http://localhost").pathname;
+      if (p.endsWith("/onboard-presets")) return json(CATALOG);
+      if (p.endsWith("/onboard-presets/conditional-apply")) {
+        if (!isPost(init)) return json({ version: 2 });
+        posts.push(typeof init?.body === "string" ? JSON.parse(init.body) : undefined);
+        return json({ applied: true, undo: DEFAULT_UNDO });
+      }
+      if (p.endsWith("/onboard-presets/preview")) return json({ preset: CATALOG.presets[3], changes });
+      return json({}, 404);
+    }));
+    act(() => root.unmount());
+    root = createRoot(host);
+    await act(async () => root.render(<QuickStartSetupSection manager="assistant-a" onIntegrations={() => {}} />));
+    await flush();
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-preset-card="read_only"]')!.click());
+    await flush();
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="preset-apply-confirm"]')!.click());
+    await flush();
+    expect(posts).toEqual([{
+      changes: [
+        { key: "assistant.readonly_mode", before: { kind: "text", text: "prompt" }, after: { kind: "text", text: "sandbox" } },
+        { key: "assistant.autopull_idle_directions", before: { kind: "unset" }, after: { kind: "boolean" } },
+      ],
+    }]);
+    expect(host.querySelector('[data-preset-applied="read_only"]')).not.toBeNull();
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="preset-undo"]')!.click());
+    await flush();
+    expect(posts).toHaveLength(2);
+    expect(posts[1]).toEqual(DEFAULT_UNDO);
+    expect(host.querySelector("[data-preset-applied]")).toBeNull();
+    expect(host.querySelector('[data-testid="preset-undo"]')).toBeNull();
+  });
+
+  it("shows conflict details with expected vs current values, reloads the latest snapshot, and single-flights undo", async () => {
+    let conflictMode = true;
+    let previewRound = 1;
+    let undoPending: ((res: Response) => void) | null = null;
+    let undoPosts = 0;
+    let nonConflictPosts = 0;
+    const posts: unknown[] = [];
+    const firstChanges: OnboardPresetDiff[] = [
+      { key: "assistant.readonly_mode", before: { kind: "text", text: "prompt" }, after: { kind: "text", text: "sandbox" } },
+    ];
+    const reloadedChanges: OnboardPresetDiff[] = [
+      { key: "assistant.readonly_mode", before: { kind: "text", text: "sandbox" }, after: { kind: "text", text: "prompt" } },
+    ];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const p = new URL(String(input), "http://localhost").pathname;
+      const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+      if (p.endsWith("/onboard-presets")) return json(CATALOG);
+      if (p.endsWith("/onboard-presets/conditional-apply")) {
+        if (!isPost(init)) return json({ version: 2 });
+        posts.push(body);
+        if (conflictMode) {
+          return json({
+            code: "settings_conflict",
+            error: "Settings changed",
+            conflicts: [
+              { key: "assistant.readonly_mode", expected: { kind: "text", text: "prompt" }, actual: { kind: "text", text: "sandbox" } },
+              { key: "assistant.autopull_idle_directions", expected: { kind: "unset" }, actual: { kind: "boolean", boolean: true } },
+            ],
+          }, 409);
+        }
+        nonConflictPosts += 1;
+        if (nonConflictPosts === 1) return json({ applied: true, undo: DEFAULT_UNDO });
+        undoPosts += 1;
+        return new Promise<Response>((resolve) => { undoPending = resolve; });
+      }
+      if (p.endsWith("/onboard-presets/preview")) {
+        return json({ preset: CATALOG.presets[3], changes: previewRound === 1 ? firstChanges : reloadedChanges });
+      }
+      return json({}, 404);
+    }));
+
+    await act(async () => root.render(<QuickStartSetupSection manager="assistant-a" onIntegrations={() => {}} />));
+    await flush();
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-preset-card="read_only"]')!.click());
+    await flush();
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="preset-apply-confirm"]')!.click());
+    await flush();
+
+    // 409 conflict: expected vs current for every item, zero applied banner, reload button offered.
+    expect(host.querySelector('[data-preset-conflicts="apply"]')).not.toBeNull();
+    const readOnlyConflict = host.querySelector('[data-conflict-row="assistant.readonly_mode"]')?.textContent ?? "";
+    expect(readOnlyConflict).toContain("Expected: Ask before editing");
+    expect(readOnlyConflict).toContain("Current: Safe read-only");
+    const idleConflict = host.querySelector('[data-conflict-row="assistant.autopull_idle_directions"]')?.textContent ?? "";
+    expect(idleConflict).toContain("Expected: Not set");
+    expect(idleConflict).toContain("Current: On");
+    expect(host.querySelector("[data-preset-applied]")).toBeNull();
+    expect(host.querySelector('[data-testid="preset-apply-confirm"]')).toBeNull();
+    expect(posts).toHaveLength(1);
+
+    // Reload latest settings re-previews from the latest snapshot and clears the conflict.
+    previewRound = 2;
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="preset-reload-latest"]')!.click());
+    await flush();
+    expect(host.querySelector("[data-preset-conflicts]")).toBeNull();
+    expect(host.querySelector('[data-preview-diff="assistant.readonly_mode"]')?.textContent).toContain("Safe read-only");
+    expect(host.querySelector('[data-testid="preset-apply-confirm"]')).not.toBeNull();
+
+    // Apply succeeds, then a double-clicked undo sends one request; the consumed handle leaves no second undo button.
+    conflictMode = false;
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="preset-apply-confirm"]')!.click());
+    await flush();
+    expect(host.querySelector('[data-preset-applied="read_only"]')).not.toBeNull();
+    const undoBtn = host.querySelector<HTMLButtonElement>('[data-testid="preset-undo"]')!;
+    await act(async () => { undoBtn.click(); undoBtn.click(); });
+    await flush(2);
+    expect(undoPosts).toBe(1);
+    expect(posts).toHaveLength(3);
+    await act(async () => undoPending?.(json({ applied: true, undo: DEFAULT_UNDO })));
+    await flush();
+    expect(host.querySelector("[data-preset-applied]")).toBeNull();
+    expect(host.querySelector('[data-testid="preset-undo"]')).toBeNull();
+  });
+
+  it("aborts and fences an in-flight conditional apply when switching assistants", async () => {
+    let applySignal: AbortSignal | null | undefined;
+    let resolveApply!: (res: Response) => void;
+    const changes: OnboardPresetDiff[] = [
+      { key: "assistant.readonly_mode", before: { kind: "text", text: "prompt" }, after: { kind: "text", text: "sandbox" } },
+    ];
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const p = new URL(String(input), "http://localhost").pathname;
+      const mgr = headerOf(init, MANAGER_HEADER) ?? "assistant-a";
+      if (p.endsWith("/onboard-presets")) return Promise.resolve(json(CATALOG));
+      if (p.endsWith("/onboard-presets/conditional-apply")) {
+        if (!isPost(init)) return Promise.resolve(json({ version: 2 }));
+        if (mgr === "assistant-a") {
+          applySignal = init?.signal;
+          return new Promise<Response>((resolve) => { resolveApply = resolve; });
+        }
+        return Promise.resolve(json({ applied: true, undo: DEFAULT_UNDO }));
+      }
+      if (p.endsWith("/onboard-presets/preview")) return Promise.resolve(json({ preset: CATALOG.presets[3], changes }));
+      return Promise.resolve(json({}, 404));
+    }));
+
+    await act(async () => root.render(<QuickStartSetupSection onIntegrations={() => {}} />));
+    await flush();
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-preset-card="read_only"]')!.click());
+    await flush();
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="preset-apply-confirm"]')!.click());
+    await flush(2);
+    expect(applySignal?.aborted).toBe(false);
+
+    await act(async () => { chooseManager("assistant-b"); });
+    await flush();
+    expect(applySignal?.aborted).toBe(true);
+    expect(host.querySelector("[data-preset-preview]")).toBeNull();
+    await act(async () => resolveApply(json({ applied: true, undo: DEFAULT_UNDO })));
+    await flush();
+    expect(host.querySelector("[data-preset-applied]")).toBeNull();
+    expect(host.querySelector("[data-preset-preview]")).toBeNull();
+  });
+
+  it("shows clear apply errors for 400, 403, 503 and network failures without legacy fallback", async () => {
+    const changes: OnboardPresetDiff[] = [
+      { key: "assistant.readonly_mode", before: { kind: "text", text: "prompt" }, after: { kind: "text", text: "sandbox" } },
+    ];
+    const modes: { label: string; status?: number; body?: unknown; reject?: boolean; expect: RegExp }[] = [
+      { label: "201", status: 201, body: { applied: true, undo: DEFAULT_UNDO }, expect: /unexpected response/ },
+      { label: "202", status: 202, body: { applied: true, undo: DEFAULT_UNDO }, expect: /unexpected response/ },
+      { label: "400", status: 400, body: { error: "bad request" }, expect: /Could not apply preset/ },
+      { label: "503", status: 503, body: { error: "busy" }, expect: /Could not apply preset/ },
+      { label: "network", reject: true, expect: /Could not apply preset/ },
+    ];
+    for (const mode of modes) {
+      let legacyCalls = 0;
+      vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const p = new URL(String(input), "http://localhost").pathname;
+        if (p.endsWith("/onboard-presets")) return json(CATALOG);
+        if (p.endsWith("/onboard-presets/conditional-apply")) {
+          if (!isPost(init)) return json({ version: 2 });
+          if (mode.reject) throw new TypeError("network down");
+          return json(mode.body, mode.status);
+        }
+        if (p.endsWith("/onboard-presets/preview")) return json({ preset: CATALOG.presets[3], changes });
+        if (p.endsWith("/onboard-presets/apply")) { legacyCalls += 1; return json({}, 500); }
+        return json({}, 404);
+      }));
+      act(() => root.unmount());
+      root = createRoot(host);
+      await act(async () => root.render(<QuickStartSetupSection manager="assistant-a" onIntegrations={() => {}} />));
+      await flush();
+      await act(async () => host.querySelector<HTMLButtonElement>('[data-preset-card="read_only"]')!.click());
+      await flush();
+      await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="preset-apply-confirm"]')!.click());
+      await flush();
+      expect(host.querySelector("[data-preset-apply-error]")?.textContent, mode.label).toMatch(mode.expect);
+      expect(host.querySelector("[data-preset-applied]"), mode.label).toBeNull();
+      expect(host.querySelector('[data-testid="preset-apply-confirm"]'), mode.label).not.toBeNull();
+      expect(legacyCalls, mode.label).toBe(0);
+    }
+
+    // 403 switches to the honest read-only notice and hides the confirm button.
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const p = new URL(String(input), "http://localhost").pathname;
+      if (p.endsWith("/onboard-presets")) return json(CATALOG);
+      if (p.endsWith("/onboard-presets/conditional-apply")) return isPost(init) ? json({ error: "forbidden" }, 403) : json({ version: 2 });
+      if (p.endsWith("/onboard-presets/preview")) return json({ preset: CATALOG.presets[3], changes });
+      return json({}, 404);
+    }));
+    act(() => root.unmount());
+    root = createRoot(host);
+    await act(async () => root.render(<QuickStartSetupSection manager="assistant-a" onIntegrations={() => {}} />));
+    await flush();
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-preset-card="read_only"]')!.click());
+    await flush();
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="preset-apply-confirm"]')!.click());
+    await flush();
+    expect(host.querySelector('[data-preset-apply-readonly="true"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="preset-apply-confirm"]')).toBeNull();
+  });
+
   it("completely invalidates stale preview, errors, applied banner, and busy flags on offline and fences bounded seeded probe/refresh/switch/offline interleavings", async () => {
     const noopRemoval = JSON.stringify(["__noop", "__noop"]);
     const changes: OnboardPresetDiff[] = [
@@ -2499,7 +2825,7 @@ describe("QuickStartSetupSection", () => {
         const p = url.pathname;
         const mgr = headerOf(init, MANAGER_HEADER) ?? "assistant-a";
         if (p.endsWith("/onboard-presets")) return Promise.resolve(json(CATALOG));
-        if (p.endsWith("/onboard-presets/conditional-apply")) return Promise.resolve(json({ version: 1 }));
+        if (p.endsWith("/onboard-presets/conditional-apply")) return Promise.resolve(json({ version: 2 }));
         if (p.endsWith("/onboard-presets/preview")) {
           if (holdPreview) {
             return new Promise<Response>((resolve) => { pendingPreviews.push({ mgr, signal: init?.signal, resolve }); });

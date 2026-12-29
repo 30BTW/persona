@@ -20,17 +20,22 @@ import { Group, SettingsHint } from "../settings/SettingsParts";
 import type { CategoryNavigationOptions } from "./CategoryContent";
 import { plainErrorText } from "./plain-error-text";
 import {
-  applyOnboardPreset, captureSetupScope, classifySetupError, fetchAssistantReadiness, fetchCapabilityMatrix,
-  fetchOnboarding, fetchOnboardPresetConditionalApply, fetchOnboardPresets, isAssistantOfflineError,
+  applyOnboardPresetConditional, captureSetupScope, classifySetupError, fetchAssistantReadiness, fetchCapabilityMatrix,
+  fetchOnboarding, fetchOnboardPresets, isAssistantOfflineError,
   isKnownMatrixAction, isKnownMatrixReason, isKnownPresetKey, isSetupScopeCurrent, makeOnboardingReceiptId,
-  presetBooleanValue, previewOnboardPreset, probeAssistantReadiness, settleOnboardingStep, startOnboarding,
-  SetupProtocolError,
+  presetBooleanValue, previewOnboardPreset, probeAssistantReadiness, probeOnboardPresetConditionalApply,
+  settleOnboardingStep, startOnboarding, SetupProtocolError,
   type AssistantReadiness, type AssistantReadinessProbe, type AssistantReadinessStep, type CapabilityMatrix,
   type CapabilityMatrixAction, type CapabilityMatrixId, type CapabilityMatrixState, type OnboardingAction,
-  type OnboardingState, type OnboardingStepId, type OnboardPreset, type OnboardPresetDiff, type OnboardPresetId,
-  type OnboardPresetKey, type OnboardPresetPreview, type OnboardPresetRequest, type OnboardPresetUnsupported,
-  type OnboardPresetValue, type SetupScope,
+  type OnboardingState, type OnboardingStepId, type OnboardPreset, type OnboardPresetConditionalValue,
+  type OnboardPresetConflict, type OnboardPresetDiff, type OnboardPresetId, type OnboardPresetKey,
+  type OnboardPresetPreview, type OnboardPresetUnsupported, type SetupScope,
 } from "./quick-start-api";
+import {
+  ConditionalMachine, PRODUCTION_CONDITIONAL_POLICY,
+  type ConditionalAction, type ConditionalEffect, type ConditionalState, type FailureState, type MutationFailure,
+  type PreviewFailure,
+} from "./quick-start-conditional-machine";
 import type { V2CategoryId } from "./registry";
 
 const HelpDialog = lazyOverlay(() => import("../assistant/ReadinessHelp").then((m) => m.HelpDialog));
@@ -42,26 +47,12 @@ type ProbeState =
   | { status: "idle" | "checking" | "no_result" | "unsupported" | "forbidden" }
   | { status: "passed"; result: AssistantReadinessProbe; targetSig: string }
   | { status: "failed"; message: string; result?: AssistantReadinessProbe };
-interface AppliedFeedback { presetId: OnboardPresetId; applied: boolean; undoRequest?: OnboardPresetRequest }
 interface SetupViewState {
   presets: Slice<OnboardPreset[]>;
-  conditionalApplySupported: boolean;
   matrix: Slice<CapabilityMatrix>;
   onboarding: Slice<OnboardingState>;
   readiness: ReadinessSlice;
   probe: ProbeState;
-  refreshing: boolean;
-  selectedPreset: OnboardPresetId | null;
-  preview: OnboardPresetPreview | null;
-  previewLoading: boolean;
-  previewError: string;
-  previewUnsupportedRoute: boolean;
-  applying: boolean;
-  applyError: string;
-  applyConflict: boolean;
-  applyReadOnly: boolean;
-  applyUnsupported: boolean;
-  applied: AppliedFeedback | null;
   onboardingBusy: string | null;
   onboardingError: string;
   onboardingNotice: string;
@@ -71,23 +62,10 @@ interface SetupViewState {
 
 const initialState = (): SetupViewState => ({
   presets: { status: "loading" },
-  conditionalApplySupported: false,
   matrix: { status: "loading" },
   onboarding: { status: "loading" },
   readiness: { status: "idle" },
   probe: { status: "idle" },
-  refreshing: false,
-  selectedPreset: null,
-  preview: null,
-  previewLoading: false,
-  previewError: "",
-  previewUnsupportedRoute: false,
-  applying: false,
-  applyError: "",
-  applyConflict: false,
-  applyReadOnly: false,
-  applyUnsupported: false,
-  applied: null,
   onboardingBusy: null,
   onboardingError: "",
   onboardingNotice: "",
@@ -128,25 +106,12 @@ const NON_BLOCKING_PROBLEM_CODES = new Set([
 ]);
 const COMPUTER_HELPER_ACTIONS = new Set(["add_computer", "confirm_computer", "wake_computer", "install_claude", "login_claude"]);
 
-function presetValueLabel(key: OnboardPresetKey, value: OnboardPresetValue | undefined): string {
-  if (!value) return t("settings-quickstart.preview_unset");
+function presetValueLabel(key: OnboardPresetKey, value: OnboardPresetConditionalValue | undefined): string {
+  if (!value || value.kind === "unset") return t("settings-quickstart.preview_unset");
   if (value.kind === "boolean") return t(presetBooleanValue(value) ? "settings-quickstart.val_on" : "settings-quickstart.val_off");
   const mapped = PRESET_TEXT_VALUES[`${key}:${value.text}`];
   return mapped ? t(mapped) : value.text;
 }
-
-const buildUndoRequest = (
-  presetId: OnboardPresetId,
-  changes: readonly OnboardPresetDiff[],
-  revision?: string,
-): OnboardPresetRequest | undefined =>
-  changes.length > 0 && changes.every((c) => Boolean(c.before))
-    ? {
-        preset: presetId,
-        changes: changes.map((c) => ({ key: c.key, value: c.before! })),
-        ...(revision ? { expected_revision: revision } : {}),
-      }
-    : undefined;
 
 function mapSliceError(err: unknown): Slice<never> {
   const kind = classifySetupError(err);
@@ -157,6 +122,40 @@ function mapSliceError(err: unknown): Slice<never> {
 // wording for every language. Real ApiErrors already localize through plainErrorText, without a status tail.
 function setupErrorDetail(err: unknown): string {
   return err instanceof SetupProtocolError ? t("settings-quickstart.response_unexpected") : plainErrorText(err);
+}
+
+function previewFailureFromError(err: unknown): PreviewFailure {
+  if (err instanceof SetupProtocolError) return { kind: "protocol" };
+  const kind = classifySetupError(err);
+  const message = plainErrorText(err);
+  if (kind === "forbidden") return { kind: "forbidden", message };
+  if (kind === "unsupported") return { kind: "unsupported", message, unsupportedRoute: true };
+  if (kind === "unavailable") return { kind: "unavailable", message, unsupportedRoute: !isAssistantOfflineError(err) };
+  return { kind: "error", message };
+}
+
+function mutationFailureFromError(err: unknown): MutationFailure {
+  if (err instanceof SetupProtocolError) return { kind: "protocol" };
+  const kind = classifySetupError(err);
+  const message = plainErrorText(err);
+  if (kind === "forbidden") return { kind: "forbidden", message };
+  if (kind === "unsupported") return { kind: "unsupported", message };
+  if (kind === "unavailable") return { kind: "unavailable", message };
+  if (kind === "conflict") return { kind: "conflict", message };
+  return { kind: "error", message };
+}
+
+function previewFailureText(failure: PreviewFailure): string {
+  if (failure.kind === "protocol") return t("settings-quickstart.response_unexpected");
+  return t("settings-quickstart.preview_error", { error: failure.message || t("settings-quickstart.response_unexpected") });
+}
+
+function mutationFailureText(failure: FailureState): string {
+  if (failure.kind === "forbidden") return t("settings-quickstart.apply_read_only");
+  if (failure.kind === "unsupported") return t("settings-quickstart.apply_unsupported");
+  if (failure.kind === "protocol") return t("settings-quickstart.apply_error", { error: t("settings-quickstart.response_unexpected") });
+  if (failure.kind === "conflict") return t("settings-quickstart.apply_conflict");
+  return t("settings-quickstart.apply_error", { error: failure.message || t("settings-quickstart.response_unexpected") });
 }
 
 function blockingReadinessSteps(readiness: AssistantReadiness | null): AssistantReadinessStep[] {
@@ -296,6 +295,11 @@ export function QuickStartSetupSection({ manager, linkedManager, phone, mainChat
   const [computerDialog, setComputerDialog] = useState<{ confirm?: PendingComputer } | null>(null);
   const patch = useCallback((p: Partial<SetupViewState>) => setView((prev) => ({ ...prev, ...p })), []);
 
+  const machineRef = useRef<ConditionalMachine | null>(null);
+  if (!machineRef.current) machineRef.current = new ConditionalMachine(PRODUCTION_CONDITIONAL_POLICY);
+  const machine = machineRef.current;
+  const cond = useSyncExternalStore(machine.subscribe, machine.getState, machine.getState);
+
   const mountedRef = useRef(true);
   const genRef = useRef(0);
   const targetRef = useRef(targetManager);
@@ -304,21 +308,17 @@ export function QuickStartSetupSection({ manager, linkedManager, phone, mainChat
   isOfflineRef.current = isOffline;
   const readOnlySessionRef = useRef(readOnlySession);
   readOnlySessionRef.current = readOnlySession;
-  const conditionalApplySupportedRef = useRef(false);
-  conditionalApplySupportedRef.current = view.conditionalApplySupported;
 
   const readAbortRef = useRef<AbortController | null>(null);
   const previewAbortRef = useRef<AbortController | null>(null);
   const applyAbortRef = useRef<AbortController | null>(null);
+  const conditionalProbeAbortRef = useRef<AbortController | null>(null);
   const onboardingAbortRef = useRef<AbortController | null>(null);
   const readinessAbortRef = useRef<AbortController | null>(null);
   const probeAbortRef = useRef<AbortController | null>(null);
   const probeMatrixAbortRef = useRef<AbortController | null>(null);
 
   const onboardingMutationSeqRef = useRef(0);
-  const previewSeqRef = useRef(0);
-  const selectedPresetRef = useRef<OnboardPresetId | null>(null);
-  const applyingRef = useRef(false);
   const onboardingBusyRef = useRef(false);
   const matrixSeqRef = useRef(0);
   const readinessSeqRef = useRef(0);
@@ -330,15 +330,21 @@ export function QuickStartSetupSection({ manager, linkedManager, phone, mainChat
     (scope: SetupScope, gen: number) => mountedRef.current && genRef.current === gen && isSetupScopeCurrent(scope, targetRef.current),
     [],
   );
+  const isMachineAlive = useCallback(
+    (scope: SetupScope, generation: number) =>
+      mountedRef.current && machine.getState().generation === generation && isSetupScopeCurrent(scope, targetRef.current),
+    [machine],
+  );
   const abortAll = useCallback(() => {
     readAbortRef.current?.abort();
     previewAbortRef.current?.abort();
     applyAbortRef.current?.abort();
+    conditionalProbeAbortRef.current?.abort();
     onboardingAbortRef.current?.abort();
     readinessAbortRef.current?.abort();
     probeAbortRef.current?.abort();
     probeMatrixAbortRef.current?.abort();
-    readAbortRef.current = previewAbortRef.current = applyAbortRef.current = onboardingAbortRef.current = readinessAbortRef.current = probeAbortRef.current = probeMatrixAbortRef.current = null;
+    readAbortRef.current = previewAbortRef.current = applyAbortRef.current = conditionalProbeAbortRef.current = onboardingAbortRef.current = readinessAbortRef.current = probeAbortRef.current = probeMatrixAbortRef.current = null;
   }, []);
 
   const loadReadiness = useCallback(async (scope: SetupScope, gen: number) => {
@@ -386,8 +392,34 @@ export function QuickStartSetupSection({ manager, linkedManager, phone, mainChat
     }
   }, [isAlive]);
 
+  const runProbeEffect = useCallback(async (generation: number, scope: SetupScope) => {
+    conditionalProbeAbortRef.current?.abort();
+    const controller = new AbortController();
+    conditionalProbeAbortRef.current = controller;
+    try {
+      const result = await probeOnboardPresetConditionalApply(scope, controller.signal);
+      if (!isMachineAlive(scope, generation) || controller.signal.aborted) return;
+      const action: ConditionalAction = result.kind === "supported"
+        ? { type: "probeV2", gen: generation }
+        : result.kind === "version1"
+          ? { type: "probeV1", gen: generation }
+          : { type: "probeFail", gen: generation };
+      machine.dispatch(action);
+    } catch (err) {
+      if (isAbort(err) || !isMachineAlive(scope, generation) || controller.signal.aborted) return;
+      machine.dispatch({ type: "probeFail", gen: generation });
+    } finally {
+      if (conditionalProbeAbortRef.current === controller) conditionalProbeAbortRef.current = null;
+    }
+  }, [isMachineAlive, machine]);
+
   const loadAll = useCallback(async (silent = false) => {
     if (!targetManager) return;
+    const machineGen = machine.getState().generation;
+    if (silent) {
+      const effects = machine.dispatch({ type: "refreshStart", gen: machineGen });
+      if (!effects.some((effect) => effect.type === "refresh")) return;
+    }
     readAbortRef.current?.abort();
     probeMatrixAbortRef.current?.abort();
     probeMatrixAbortRef.current = null;
@@ -397,7 +429,6 @@ export function QuickStartSetupSection({ manager, linkedManager, phone, mainChat
     const mSeq = ++matrixSeqRef.current;
     const scope = captureSetupScope(targetManager);
     const onboardMutationSeq = onboardingMutationSeqRef.current;
-    if (silent) patch({ refreshing: true });
 
     // On an explicit Refresh while active, re-read passive readiness in parallel unless a live probe is in flight.
     if (silent && !probingRef.current) void loadReadiness(scope, gen);
@@ -409,23 +440,17 @@ export function QuickStartSetupSection({ manager, linkedManager, phone, mainChat
     ]);
     if (!isAlive(scope, gen) || controller.signal.aborted) return;
 
-    const next: Partial<SetupViewState> = { refreshing: false };
+    const next: Partial<SetupViewState> = {};
     if (presetRes.status === "fulfilled") next.presets = presetRes.value ? { status: "ready", data: presetRes.value.presets } : { status: "unsupported" };
     else if (!isAbort(presetRes.reason)) next.presets = mapSliceError(presetRes.reason);
     if (next.presets?.status === "ready") {
-      try {
-        const condSupported = await fetchOnboardPresetConditionalApply(scope, controller.signal);
+      const effects = machine.dispatch({ type: "probeStart", gen: machineGen });
+      if (effects.some((effect) => effect.type === "probe")) {
+        await runProbeEffect(machineGen, scope);
         if (!isAlive(scope, gen) || controller.signal.aborted) return;
-        next.conditionalApplySupported = condSupported;
-        conditionalApplySupportedRef.current = condSupported;
-      } catch (err) {
-        if (isAbort(err) || !isAlive(scope, gen) || controller.signal.aborted) return;
-        next.conditionalApplySupported = false;
-        conditionalApplySupportedRef.current = false;
       }
     } else if (next.presets) {
-      next.conditionalApplySupported = false;
-      conditionalApplySupportedRef.current = false;
+      machine.dispatch({ type: "probeFail", gen: machineGen });
     }
     if (matrixSeqRef.current === mSeq) {
       if (matrixRes.status === "fulfilled") next.matrix = matrixRes.value ? { status: "ready", data: matrixRes.value } : { status: "unsupported" };
@@ -448,6 +473,7 @@ export function QuickStartSetupSection({ manager, linkedManager, phone, mainChat
       next.onboarding = mapSliceError(onboardRes.reason);
     }
     patch(next);
+    if (silent) machine.dispatch({ type: "refreshDone", gen: machineGen });
 
     // Only read /assistant/readiness automatically when at least one opt-in Quick Start route is enabled,
     // avoiding wasted node self-checks when Quick Start stays hidden.
@@ -455,19 +481,17 @@ export function QuickStartSetupSection({ manager, linkedManager, phone, mainChat
     if (!silent && nextAnyReady) {
       void loadReadiness(scope, gen);
     }
-  }, [targetManager, isAlive, patch, loadReadiness]);
+  }, [targetManager, isAlive, patch, loadReadiness, machine, runProbeEffect]);
 
   // Immediately abort, clear, and reload on assistant switch or credential change (ABA-safe via genRef).
   useEffect(() => {
     mountedRef.current = true;
     abortAll();
     genRef.current += 1;
-    previewSeqRef.current += 1;
     matrixSeqRef.current += 1;
     readinessSeqRef.current += 1;
     probeSeqRef.current += 1;
-    selectedPresetRef.current = null;
-    applyingRef.current = false;
+    machine.dispatch({ type: "mount" });
     onboardingBusyRef.current = false;
     probingRef.current = false;
     onboardingMutationSeqRef.current = 0;
@@ -479,182 +503,144 @@ export function QuickStartSetupSection({ manager, linkedManager, phone, mainChat
     return () => {
       abortAll();
       genRef.current += 1;
-      previewSeqRef.current += 1;
       matrixSeqRef.current += 1;
       readinessSeqRef.current += 1;
       probeSeqRef.current += 1;
-      selectedPresetRef.current = null;
-      applyingRef.current = false;
+      machine.dispatch({ type: "unmount" });
       onboardingBusyRef.current = false;
       probingRef.current = false;
     };
-  }, [targetManager, owner, abortAll, loadAll]);
+  }, [targetManager, owner, abortAll, loadAll, machine]);
 
   // Going offline invalidates all in-flight operations and transient state (probe, preview, apply/undo errors, busy
   // flags) so a dead socket cannot hang locks and coming back online never resurrects pre-outage state.
   useEffect(() => {
     if (!isOffline) return;
     abortAll();
-    previewSeqRef.current += 1;
     matrixSeqRef.current += 1;
     readinessSeqRef.current += 1;
     probeSeqRef.current += 1;
     onboardingMutationSeqRef.current += 1;
-    selectedPresetRef.current = null;
-    applyingRef.current = false;
     onboardingBusyRef.current = false;
     probingRef.current = false;
+    machine.dispatch({ type: "offline" });
     setView((prev) => ({
       ...prev,
       readiness: prev.readiness.status === "loading" || prev.readiness.status === "error" || prev.readiness.status === "unavailable"
         ? { status: "idle" }
         : prev.readiness,
       probe: { status: "idle" },
-      refreshing: false,
-      selectedPreset: null,
-      preview: null,
-      previewLoading: false,
-      previewError: "",
-      previewUnsupportedRoute: false,
-      applying: false,
-      applyError: "",
-      applyConflict: false,
-      applied: null,
       onboardingBusy: null,
       onboardingError: "",
       onboardingNotice: "",
     }));
-  }, [isOffline, abortAll]);
+  }, [isOffline, abortAll, machine]);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => { mountedRef.current = false; abortAll(); };
   }, [abortAll]);
 
-  const handleSelectPreset = async (presetId: OnboardPresetId) => {
-    if (!targetManager || applyingRef.current) return;
-    previewAbortRef.current?.abort();
-    const controller = new AbortController();
-    previewAbortRef.current = controller;
-    const gen = genRef.current;
-    const seq = ++previewSeqRef.current;
-    selectedPresetRef.current = presetId;
-    const scope = captureSetupScope(targetManager);
-    patch({
-      selectedPreset: presetId,
-      preview: null,
-      previewError: "",
-      previewUnsupportedRoute: false,
-      applyError: "",
-      applyConflict: false,
-      previewLoading: true,
-    });
-    try {
-      const res = await previewOnboardPreset(scope, { preset: presetId }, controller.signal);
-      if (!isAlive(scope, gen) || previewSeqRef.current !== seq || selectedPresetRef.current !== presetId || controller.signal.aborted) return;
-      if (res.preset.id !== presetId) throw new SetupProtocolError("mismatched preset preview");
-      setView((prev) => ({
-        ...prev,
-        preview: res,
-        previewLoading: false,
-        previewError: "",
-        previewUnsupportedRoute: false,
-      }));
-    } catch (err) {
-      if (isAbort(err) || !isAlive(scope, gen) || previewSeqRef.current !== seq || selectedPresetRef.current !== presetId) return;
-      const kind = classifySetupError(err);
-      const unsupportedRoute = kind === "unsupported" || (kind === "unavailable" && !isAssistantOfflineError(err));
-      setView((prev) => ({
-        ...prev,
-        previewLoading: false,
-        previewUnsupportedRoute: unsupportedRoute,
-        applyReadOnly: prev.applyReadOnly || kind === "forbidden",
-        previewError: unsupportedRoute
-          ? t("settings-quickstart.preview_unsupported_route")
-          : t("settings-quickstart.preview_error", { error: setupErrorDetail(err) }),
-      }));
+  const runConditionalEffects = useCallback((effects: ConditionalEffect[], scope: SetupScope) => {
+    for (const effect of effects) {
+      if (effect.type === "probe") {
+        void runProbeEffect(effect.generation, scope);
+      } else if (effect.type === "refresh") {
+        // loadAll(true) already owns the accepted refresh.
+      } else if (effect.type === "preview" || (effect.type === "reload" && effect.presetId !== null)) {
+        const presetId = effect.type === "preview" ? effect.presetId : effect.presetId!;
+        previewAbortRef.current?.abort();
+        const controller = new AbortController();
+        previewAbortRef.current = controller;
+        void (async () => {
+          try {
+            const res = await previewOnboardPreset(scope, { preset: presetId }, controller.signal);
+            if (!isMachineAlive(scope, effect.generation) || controller.signal.aborted) return;
+            if (res.preset.id !== presetId) throw new SetupProtocolError("mismatched preset preview");
+            machine.dispatch({ type: "previewSuccess", gen: effect.generation, token: effect.token, preview: res });
+          } catch (err) {
+            if (isAbort(err) || !isMachineAlive(scope, effect.generation) || controller.signal.aborted) return;
+            machine.dispatch({ type: "previewFail", gen: effect.generation, token: effect.token, failure: previewFailureFromError(err) });
+          } finally {
+            if (previewAbortRef.current === controller) previewAbortRef.current = null;
+          }
+        })();
+      } else if (effect.type === "reload") {
+        // Undo conflict recovery: the stale undo handle is already cleared; reload the latest settings from the server.
+        void loadAll(true);
+      } else if (effect.type === "apply" || effect.type === "undo") {
+        previewAbortRef.current?.abort();
+        previewAbortRef.current = null;
+        applyAbortRef.current?.abort();
+        const controller = new AbortController();
+        applyAbortRef.current = controller;
+        void (async () => {
+          try {
+            const res = await applyOnboardPresetConditional(scope, effect.request, controller.signal);
+            if (!isMachineAlive(scope, effect.generation) || controller.signal.aborted) return;
+            if (res.status === "conflict") {
+              machine.dispatch(effect.type === "apply"
+                ? { type: "applyConflict409", gen: effect.generation, conflicts: res.conflicts }
+                : { type: "undoConflict409", gen: effect.generation, conflicts: res.conflicts });
+              return;
+            }
+            if (effect.type === "apply") {
+              machine.dispatch({ type: "applySuccess", gen: effect.generation, response: res.response });
+              toast(res.response.applied
+                ? t("settings-quickstart.apply_done", { preset: t(`settings-quickstart.preset_${effect.presetId}_title`) })
+                : t("settings-quickstart.apply_unchanged"), "ok");
+            } else {
+              machine.dispatch({ type: "undoSuccess", gen: effect.generation, response: res.response });
+              toast(t(res.response.applied ? "settings-quickstart.apply_undone" : "settings-quickstart.apply_unchanged"), "ok");
+            }
+            if (!linkedManager) void refreshAssistant().catch(() => {});
+          } catch (err) {
+            if (isAbort(err) || !isMachineAlive(scope, effect.generation) || controller.signal.aborted) return;
+            machine.dispatch(effect.type === "apply"
+              ? { type: "applyError", gen: effect.generation, failure: mutationFailureFromError(err) }
+              : { type: "undoError", gen: effect.generation, failure: mutationFailureFromError(err) });
+          } finally {
+            if (applyAbortRef.current === controller) applyAbortRef.current = null;
+          }
+        })();
+      } else if (effect.type === "legacyApply") {
+        // Never produced by the production policy; kept inert so no legacy unconditional write can run.
+      }
     }
+  }, [isMachineAlive, linkedManager, loadAll, machine, runProbeEffect]);
+
+  const handleSelectPreset = (presetId: OnboardPresetId) => {
+    if (!targetManager) return;
+    const scope = captureSetupScope(targetManager);
+    const gen = machine.getState().generation;
+    runConditionalEffects(machine.dispatch({ type: "preview", gen, presetId }), scope);
   };
 
-  const handleApplyPreset = async (req: OnboardPresetRequest, isUndo = false) => {
-    if (!targetManager || !conditionalApplySupportedRef.current || applyingRef.current || isOfflineRef.current || readOnlySessionRef.current) return;
-    const gen = genRef.current;
-    const scope = captureSetupScope(targetManager);
-    if (!isAlive(scope, gen)) return;
-    const matchingPreview = !isUndo && view.preview?.preset.id === req.preset ? view.preview : null;
-    const previewUndoBlocked = matchingPreview?.undo_supported === false;
-    const expectedRevision = isUndo ? req.expected_revision : (req.expected_revision ?? matchingPreview?.revision);
-    applyingRef.current = true;
+  const closePreview = () => {
     previewAbortRef.current?.abort();
     previewAbortRef.current = null;
-    previewSeqRef.current += 1;
-    applyAbortRef.current?.abort();
-    const controller = new AbortController();
-    applyAbortRef.current = controller;
-    if (isUndo) {
-      selectedPresetRef.current = null;
-      patch({
-        applying: true,
-        applyError: "",
-        applyConflict: false,
-        selectedPreset: null,
-        preview: null,
-        previewLoading: false,
-        previewError: "",
-        previewUnsupportedRoute: false,
-      });
-    } else {
-      patch({ applying: true, applyError: "", applyConflict: false, previewLoading: false });
-    }
-    try {
-      const payload: OnboardPresetRequest = expectedRevision ? { ...req, expected_revision: expectedRevision } : req;
-      const res = await applyOnboardPreset(scope, payload, controller.signal);
-      if (!isAlive(scope, gen) || controller.signal.aborted) return;
-      if (isUndo) {
-        selectedPresetRef.current = null;
-        patch({ applying: false, applied: null, selectedPreset: null, preview: null, applyConflict: false });
-        toast(t(res.applied ? "settings-quickstart.apply_undone" : "settings-quickstart.apply_unchanged"), "ok");
-      } else {
-        if (res.applied) selectedPresetRef.current = null;
-        const undoRequest = res.applied && !previewUndoBlocked && res.preview.undo_supported !== false
-          ? buildUndoRequest(req.preset, res.preview.changes, res.preview.revision)
-          : undefined;
-        patch({
-          applying: false,
-          applyConflict: false,
-          selectedPreset: res.applied ? null : req.preset,
-          preview: res.applied ? null : res.preview,
-          applied: { presetId: req.preset, applied: res.applied, undoRequest },
-        });
-        toast(res.applied ? t("settings-quickstart.apply_done", { preset: t(`settings-quickstart.preset_${req.preset}_title`) }) : t("settings-quickstart.apply_unchanged"), "ok");
-      }
-      if (!linkedManager) void refreshAssistant().catch(() => {});
-    } catch (err) {
-      if (isAbort(err) || !isAlive(scope, gen)) return;
-      const kind = classifySetupError(err);
-      const forbidden = kind === "forbidden";
-      const unsupported = kind === "unsupported";
-      const conflict = kind === "conflict";
-      setView((prev) => ({
-        ...prev,
-        applying: false,
-        applyConflict: conflict && !isUndo,
-        applyReadOnly: prev.applyReadOnly || forbidden,
-        applyUnsupported: prev.applyUnsupported || unsupported,
-        applyError: forbidden
-          ? (isUndo ? t("settings-quickstart.apply_read_only") : "")
-          : unsupported
-            ? (isUndo ? t("settings-quickstart.apply_unsupported") : "")
-            : conflict
-              ? t("settings-quickstart.apply_conflict")
-              : t("settings-quickstart.apply_error", { error: setupErrorDetail(err) }),
-      }));
-    } finally {
-      if (genRef.current === gen && applyAbortRef.current === controller) {
-        applyingRef.current = false;
-        applyAbortRef.current = null;
-      }
-    }
+    machine.dispatch({ type: "closePreview" });
+  };
+
+  const handleApplyPreset = () => {
+    if (!targetManager || isOfflineRef.current || readOnlySessionRef.current) return;
+    const scope = captureSetupScope(targetManager);
+    const gen = machine.getState().generation;
+    runConditionalEffects(machine.dispatch({ type: "apply", gen }), scope);
+  };
+
+  const handleUndoPreset = () => {
+    if (!targetManager || isOfflineRef.current || readOnlySessionRef.current) return;
+    const scope = captureSetupScope(targetManager);
+    const gen = machine.getState().generation;
+    runConditionalEffects(machine.dispatch({ type: "undo", gen }), scope);
+  };
+
+  const handleReloadLatestSettings = () => {
+    if (!targetManager) return;
+    const scope = captureSetupScope(targetManager);
+    const gen = machine.getState().generation;
+    runConditionalEffects(machine.dispatch({ type: "reload", gen }), scope);
   };
 
   const runOnboardingMutation = async (busyKey: string, action: OnboardingAction, stepId?: OnboardingStepId) => {
@@ -948,21 +934,6 @@ export function QuickStartSetupSection({ manager, linkedManager, phone, mainChat
     );
   }
 
-  const closePreview = () => {
-    previewAbortRef.current?.abort();
-    previewSeqRef.current += 1;
-    selectedPresetRef.current = null;
-    patch({
-      selectedPreset: null,
-      preview: null,
-      previewLoading: false,
-      previewError: "",
-      previewUnsupportedRoute: false,
-      applyError: "",
-      applyConflict: false,
-    });
-  };
-
   const effectiveMatrixSlice: Slice<CapabilityMatrix> = view.matrix.status === "ready"
     ? { status: "ready", data: applyOfflineToMatrix(view.matrix.data, isOffline) }
     : view.matrix;
@@ -986,15 +957,16 @@ export function QuickStartSetupSection({ manager, linkedManager, phone, mainChat
   ) : null;
   const presetsBlock = (view.presets.status === "ready" || view.presets.status === "error") ? (
     <PresetsBlock
-      view={view}
+      cond={cond}
       slice={view.presets}
       isOffline={isOffline}
       readOnlySession={readOnlySession}
       onRetry={() => void loadAll(true)}
-      onSelect={(id) => void handleSelectPreset(id)}
+      onSelect={handleSelectPreset}
       onClosePreview={closePreview}
-      onApply={(id) => void handleApplyPreset({ preset: id }, false)}
-      onUndo={(req) => void handleApplyPreset(req, true)}
+      onApply={handleApplyPreset}
+      onUndo={handleUndoPreset}
+      onReloadLatest={handleReloadLatestSettings}
       onOpenManualSettings={openSettingsTarget}
     />
   ) : null;
@@ -1012,7 +984,7 @@ export function QuickStartSetupSection({ manager, linkedManager, phone, mainChat
     <Group
       anchor="quick-start"
       title={t("settings-quickstart.title")}
-      right={<Button size="sm" tone="quiet" icon="retry" busy={view.refreshing} testId="quickstart-refresh" onClick={() => void loadAll(true)}>{t("settings-quickstart.refresh")}</Button>}
+      right={<Button size="sm" tone="quiet" icon="retry" busy={cond.refreshing} testId="quickstart-refresh" onClick={() => void loadAll(true)}>{t("settings-quickstart.refresh")}</Button>}
     >
       <div className="divide-y divide-line" data-quickstart-section="active" data-quickstart-manager={targetManager}>
         {view.onboarding.status === "ready" && (
@@ -1541,33 +1513,65 @@ function CapabilityMatrixBlock({ slice, onRetry, onAction }: {
   );
 }
 
-function PresetsBlock({ view, slice, isOffline, readOnlySession, onRetry, onSelect, onClosePreview, onApply, onUndo, onOpenManualSettings }: {
-  view: SetupViewState;
+function ConflictPanel({ scope, conflicts, busy, onReloadLatest }: {
+  scope: "apply" | "undo";
+  conflicts: OnboardPresetConflict[];
+  busy: boolean;
+  onReloadLatest: () => void;
+}) {
+  return (
+    <div role="alert" data-preset-conflicts={scope} className="space-y-1.5 rounded-control bg-surface px-3 py-2 text-submeta shadow-hairline">
+      <div className="break-words font-medium text-ink">
+        {t(scope === "apply" ? "settings-quickstart.apply_conflict" : "settings-quickstart.conflict_undo_title")}
+      </div>
+      <p className="break-words leading-snug text-ink-3">{t("settings-quickstart.conflict_note")}</p>
+      <ul className="space-y-1" role="list">
+        {conflicts.map((conflict) => (
+          <li key={conflict.key} role="listitem" data-conflict-row={conflict.key} className="break-words leading-snug text-ink-2">
+            <span className="font-medium text-ink">{t(PRESET_KEY_LABEL[conflict.key])}</span>
+            <span className="mx-1 text-ink-3">{"\u00b7"}</span>
+            <span>{t("settings-quickstart.conflict_expected", { value: presetValueLabel(conflict.key, conflict.expected) })}</span>
+            <span className="mx-1 text-ink-3">{"\u00b7"}</span>
+            <span>{t("settings-quickstart.conflict_actual", { value: presetValueLabel(conflict.key, conflict.actual) })}</span>
+          </li>
+        ))}
+      </ul>
+      <div className="pt-1">
+        <Button size="sm" tone="secondary" icon="retry" busy={busy} testId="preset-reload-latest" onClick={onReloadLatest}>
+          {t("settings-quickstart.preview_refresh")}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function PresetsBlock({ cond, slice, isOffline, readOnlySession, onRetry, onSelect, onClosePreview, onApply, onUndo, onReloadLatest, onOpenManualSettings }: {
+  cond: ConditionalState;
   slice: Extract<Slice<OnboardPreset[]>, { status: "ready" | "error" }>;
   isOffline: boolean;
   readOnlySession: boolean;
   onRetry: () => void;
   onSelect: (id: OnboardPresetId) => void;
   onClosePreview: () => void;
-  onApply: (id: OnboardPresetId) => void;
-  onUndo: (req: OnboardPresetRequest) => void;
+  onApply: () => void;
+  onUndo: () => void;
+  onReloadLatest: () => void;
   onOpenManualSettings: (cat: V2CategoryId, opts?: CategoryNavigationOptions) => void;
 }) {
-  const effectiveApplyReadOnly = view.applyReadOnly || readOnlySession || view.preview?.can_apply === false;
-  const effectiveApplyUnsupported = !view.conditionalApplySupported || view.applyUnsupported || view.preview?.conditional_apply === false;
-  // Undo is real only where buildUndoRequest has one to send (every changed setting had a value before), applying is
-  // allowed, and the hub advertises conditional apply/undo. The summary promises it only then, right after applying.
+  const effectiveApplyReadOnly = cond.applyReadOnly || readOnlySession || cond.preview?.can_apply === false;
+  const effectiveApplyUnsupported = cond.capability !== "supported" || cond.applyUnsupported || cond.preview?.conditional_apply === false;
+  // Conditional apply version 2 returns the exact undo request (including restoring unset), so every real change can be
+  // undone right after applying. The summary promises it only when apply itself is enabled and the hub is supported.
   const previewUndoable = Boolean(
-    view.preview
+    cond.preview
     && !effectiveApplyReadOnly
     && !effectiveApplyUnsupported
-    && view.preview.undo_supported !== false
-    && buildUndoRequest(view.preview.preset.id, view.preview.changes, view.preview.revision),
+    && cond.preview.changes.length > 0,
   );
-  const selectedCatalogPreset = slice.status === "ready" && view.selectedPreset
-    ? slice.data.find((item) => item.id === view.selectedPreset)
+  const selectedCatalogPreset = slice.status === "ready" && cond.selectedPreset
+    ? slice.data.find((item) => item.id === cond.selectedPreset)
     : undefined;
-  const breakdown = view.preview ? previewBreakdown(selectedCatalogPreset, view.preview) : null;
+  const breakdown = cond.preview ? previewBreakdown(selectedCatalogPreset, cond.preview) : null;
   const hasUnsupported = Boolean(breakdown && breakdown.unsupported.length > 0);
   const needsManualSafety = Boolean(breakdown?.changes.some((c) => c.key === "assistant.readonly_mode"));
   const needsManualWorkspace = Boolean(breakdown?.changes.some((c) => c.key === "assistant.task_workspace_preference"));
@@ -1576,6 +1580,16 @@ function PresetsBlock({ view, slice, isOffline, readOnlySession, onRetry, onSele
     || c.key === "assistant.auto_supervision_mode"
     || c.key === "assistant.autopull_idle_directions",
   ));
+  const applyConflict = cond.conflicts?.scope === "apply" ? cond.conflicts.items : null;
+  const undoConflict = cond.conflicts?.scope === "undo" ? cond.conflicts.items : null;
+  const showApplyErrorInPreview = Boolean(
+    cond.applyFailure
+    && cond.applyFailure.kind !== "conflict"
+    && cond.applyFailure.kind !== "forbidden"
+    && cond.applyFailure.kind !== "unsupported"
+    && cond.selectedPreset,
+  );
+  const showApplyErrorUnderBanner = Boolean(cond.applied && cond.applyFailure && cond.applyFailure.kind !== "conflict" && !cond.selectedPreset);
 
   return (
     <div className="space-y-3 px-4 py-3.5" data-quickstart-presets="">
@@ -1589,9 +1603,9 @@ function PresetsBlock({ view, slice, isOffline, readOnlySession, onRetry, onSele
         <>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2" data-preset-grid="">
             {slice.data.map((preset) => {
-              const selected = view.selectedPreset === preset.id;
+              const selected = cond.selectedPreset === preset.id;
               return (
-                <button key={preset.id} type="button" aria-pressed={selected} disabled={view.applying} data-preset-card={preset.id} onClick={() => onSelect(preset.id)} className={cx("flex min-w-0 items-start gap-2.5 rounded-control px-3 py-2.5 text-left transition-colors hover:bg-hover disabled:opacity-50", selected ? "bg-accent-tint/40 ring-1 ring-accent" : "bg-inset shadow-hairline")}>
+                <button key={preset.id} type="button" aria-pressed={selected} disabled={cond.applying} data-preset-card={preset.id} onClick={() => onSelect(preset.id)} className={cx("flex min-w-0 items-start gap-2.5 rounded-control px-3 py-2.5 text-left transition-colors hover:bg-hover disabled:opacity-50", selected ? "bg-accent-tint/40 ring-1 ring-accent" : "bg-inset shadow-hairline")}>
                   <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-control bg-surface text-ink-2 shadow-hairline"><Icon name={PRESET_ICON[preset.id]} size={13} /></span>
                   <span className="min-w-0 flex-1">
                     <span className="block text-meta font-medium text-ink">{t(`settings-quickstart.preset_${preset.id}_title`)}</span>
@@ -1601,26 +1615,29 @@ function PresetsBlock({ view, slice, isOffline, readOnlySession, onRetry, onSele
               );
             })}
           </div>
-          {view.applied && (
-            <div role="status" data-preset-applied={view.applied.presetId} className="flex flex-wrap items-center justify-between gap-2 rounded-control bg-green-tint px-3 py-2 text-submeta text-green">
+          {cond.applied && (
+            <div role="status" data-preset-applied={cond.applied.presetId} className="flex flex-wrap items-center justify-between gap-2 rounded-control bg-green-tint px-3 py-2 text-submeta text-green">
               <span className="flex min-w-0 flex-1 items-center gap-1.5">
                 <Icon name="check" size={13} className="shrink-0" />
-                <span className="min-w-0 break-words">{view.applied.applied ? t("settings-quickstart.apply_done", { preset: t(`settings-quickstart.preset_${view.applied.presetId}_title`) }) : t("settings-quickstart.apply_unchanged")}</span>
+                <span className="min-w-0 break-words">{cond.applied.applied ? t("settings-quickstart.apply_done", { preset: t(`settings-quickstart.preset_${cond.applied.presetId}_title`) }) : t("settings-quickstart.apply_unchanged")}</span>
               </span>
-              {view.applied.undoRequest && !effectiveApplyReadOnly && !effectiveApplyUnsupported && !isOffline && (
-                <Button size="sm" tone="secondary" icon="undo" busy={view.applying} testId="preset-undo" onClick={() => onUndo(view.applied!.undoRequest!)}>{t("settings-quickstart.apply_undo")}</Button>
+              {cond.applied.undo && !cond.conflicts && !effectiveApplyReadOnly && !effectiveApplyUnsupported && !isOffline && (
+                <Button size="sm" tone="secondary" icon="undo" busy={cond.applying} testId="preset-undo" onClick={onUndo}>{t("settings-quickstart.apply_undo")}</Button>
               )}
             </div>
           )}
-          {view.applied && view.applyError && !view.selectedPreset && (
-            <p role="alert" className="break-words text-submeta text-red" data-preset-apply-error="">{view.applyError}</p>
+          {undoConflict && (
+            <ConflictPanel scope="undo" conflicts={undoConflict} busy={cond.refreshing} onReloadLatest={onReloadLatest} />
           )}
-          {view.selectedPreset && (
-            <div className="space-y-2.5 rounded-control bg-inset p-3 shadow-hairline" data-preset-preview={view.selectedPreset}>
+          {showApplyErrorUnderBanner && cond.applyFailure && (
+            <p role="alert" className="break-words text-submeta text-red" data-preset-apply-error="">{mutationFailureText(cond.applyFailure)}</p>
+          )}
+          {cond.selectedPreset && (
+            <div className="space-y-2.5 rounded-control bg-inset p-3 shadow-hairline" data-preset-preview={cond.selectedPreset}>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex min-w-0 flex-wrap items-center gap-2">
-                  <span className="text-meta font-semibold text-ink">{t("settings-quickstart.preview_title", { preset: t(`settings-quickstart.preset_${view.selectedPreset}_title`) })}</span>
-                  {view.preview && breakdown && !view.previewLoading && (
+                  <span className="text-meta font-semibold text-ink">{t("settings-quickstart.preview_title", { preset: t(`settings-quickstart.preset_${cond.selectedPreset}_title`) })}</span>
+                  {cond.preview && breakdown && !cond.previewLoading && (
                     <Pill
                       tone={breakdown.changes.length > 0 ? "accent" : hasUnsupported ? "orange" : "green"}
                       data-preview-count={String(breakdown.changes.length)}
@@ -1634,17 +1651,17 @@ function PresetsBlock({ view, slice, isOffline, readOnlySession, onRetry, onSele
                     </Pill>
                   )}
                 </div>
-                <Button size="sm" tone="quiet" disabled={view.applying} onClick={onClosePreview}>{t("common.close")}</Button>
+                <Button size="sm" tone="quiet" disabled={cond.applying} onClick={onClosePreview}>{t("common.close")}</Button>
               </div>
-              {view.previewLoading && <Loading label={t("settings-quickstart.preview_loading")} />}
-              {view.previewError && (
-                view.previewUnsupportedRoute ? (
-                  <p className="break-words text-submeta leading-snug text-ink-3" data-preview-unsupported-route="true">{view.previewError}</p>
+              {cond.previewLoading && <Loading label={t("settings-quickstart.preview_loading")} />}
+              {cond.previewError && (
+                cond.previewUnsupportedRoute ? (
+                  <p className="break-words text-submeta leading-snug text-ink-3" data-preview-unsupported-route="true">{t("settings-quickstart.preview_unsupported_route")}</p>
                 ) : (
-                  <RetryRow text={view.previewError} onRetry={() => onSelect(view.selectedPreset!)} alert testAttr="data-preview-error" />
+                  <RetryRow text={previewFailureText(cond.previewError)} onRetry={() => onSelect(cond.selectedPreset!)} alert testAttr="data-preview-error" />
                 )
               )}
-              {view.preview && breakdown && !view.previewLoading && (
+              {cond.preview && breakdown && !cond.previewLoading && (
                 <>
                   <div className="text-submeta font-medium text-ink-3" data-preview-comparison-header="">
                     {t("settings-quickstart.preview_now_after")}
@@ -1711,15 +1728,13 @@ function PresetsBlock({ view, slice, isOffline, readOnlySession, onRetry, onSele
                       </ul>
                     </div>
                   )}
-                  {view.applyError && !effectiveApplyReadOnly && !effectiveApplyUnsupported && (
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p role="alert" className="min-w-0 flex-1 break-words text-submeta text-red" data-preset-apply-error="">{view.applyError}</p>
-                      {view.applyConflict && (
-                        <Button size="sm" tone="secondary" icon="retry" testId="preset-refresh-preview" onClick={() => onSelect(view.selectedPreset!)}>{t("settings-quickstart.preview_refresh")}</Button>
-                      )}
-                    </div>
+                  {applyConflict && (
+                    <ConflictPanel scope="apply" conflicts={applyConflict} busy={cond.previewLoading} onReloadLatest={onReloadLatest} />
                   )}
-                  {breakdown.changes.length > 0 && (
+                  {showApplyErrorInPreview && cond.applyFailure && (
+                    <p role="alert" className="break-words text-submeta text-red" data-preset-apply-error="">{mutationFailureText(cond.applyFailure)}</p>
+                  )}
+                  {breakdown.changes.length > 0 && !applyConflict && (
                     <div className="flex flex-col gap-2 pt-1">
                       {effectiveApplyReadOnly ? (
                         <p className="min-w-0 flex-1 break-words text-submeta text-ink-3" data-preset-apply-readonly="true">{t("settings-quickstart.apply_read_only")}</p>
@@ -1757,8 +1772,8 @@ function PresetsBlock({ view, slice, isOffline, readOnlySession, onRetry, onSele
                         <p className="min-w-0 flex-1 break-words text-submeta text-ink-3" data-preset-apply-offline="true">{t("settings-quickstart.apply_offline")}</p>
                       ) : (
                         <div className="flex flex-wrap items-center justify-end gap-2">
-                          <Button size="sm" tone="quiet" disabled={view.applying} onClick={onClosePreview}>{t("common.cancel")}</Button>
-                          <Button size="sm" tone="primary" busy={view.applying} testId="preset-apply-confirm" onClick={() => onApply(view.selectedPreset!)}>{t("settings-quickstart.apply_confirm")}</Button>
+                          <Button size="sm" tone="quiet" disabled={cond.applying} onClick={onClosePreview}>{t("common.cancel")}</Button>
+                          <Button size="sm" tone="primary" busy={cond.applying} testId="preset-apply-confirm" onClick={onApply}>{t("settings-quickstart.apply_confirm")}</Button>
                         </div>
                       )}
                     </div>
@@ -1767,8 +1782,8 @@ function PresetsBlock({ view, slice, isOffline, readOnlySession, onRetry, onSele
               )}
             </div>
           )}
-          {view.selectedPreset && !view.preview && !view.previewLoading && view.applyError && (
-            <p role="alert" className="break-words text-submeta text-red" data-preset-apply-error="">{view.applyError}</p>
+          {cond.selectedPreset && !cond.preview && !cond.previewLoading && cond.applyFailure && cond.applyFailure.kind !== "conflict" && !applyConflict && (
+            <p role="alert" className="break-words text-submeta text-red" data-preset-apply-error="">{mutationFailureText(cond.applyFailure)}</p>
           )}
         </>
       )}
