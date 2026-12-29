@@ -139,7 +139,7 @@ func (record Record) fields(types map[string]CustomType) ([]field, error) {
 	if !ok || len(record.Fields) == 0 || record.Sensitivity > L3 {
 		return nil, ErrInvalid
 	}
-	if record.TemplateID == "custom" && record.hasCredential(credential.MatchString) {
+	if record.TemplateID == "custom" && record.hasCredential(customCredential) {
 		return nil, ErrForbidden
 	}
 	_, custom := types[record.TemplateID]

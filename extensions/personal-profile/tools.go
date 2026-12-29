@@ -36,7 +36,10 @@ func (app *vaultApp) toolSnapshot() (openResult, string, error) {
 	return open, locale, nil
 }
 
-func (app *vaultApp) callTool(_ context.Context, raw json.RawMessage) (any, error) {
+func (app *vaultApp) callTool(ctx context.Context, raw json.RawMessage) (any, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	open, _, err := app.toolSnapshot()
 	if err != nil {
 		return nil, err

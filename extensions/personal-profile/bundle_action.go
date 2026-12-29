@@ -90,6 +90,9 @@ func actionData(data any, toast string) (*wire.UIBundleActionResult, error) {
 // Register only with a privileged bundle declaring biometric_or_confirm
 // for copy_sensitive and reveal_sensitive. The host owns the challenge.
 func (app *vaultApp) bundleAction(ctx context.Context, r *ext.UIRequest) (*wire.UIBundleActionResult, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	open, locale := app.snapshot()
 	l := langFor(cmp.Or(r.Locale, locale, "zh-Hans"))
 	switch r.Action {

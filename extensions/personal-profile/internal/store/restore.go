@@ -56,6 +56,13 @@ func (store *Store) ExportBackup() ([]byte, BackupInfo, error) {
 func (store *Store) ExportBackupFile(path string) (BackupInfo, error) {
 	fileMu.Lock()
 	defer fileMu.Unlock()
+	if info, err := os.Lstat(path); err == nil {
+		if !info.Mode().IsRegular() {
+			return BackupInfo{}, ErrCorruptedVault
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return BackupInfo{}, err
+	}
 	raw, info, err := store.exportBackup()
 	if err != nil {
 		return BackupInfo{}, err

@@ -1,0 +1,394 @@
+package vault
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"pgregory.net/rapid"
+)
+
+func TestProjectOneTimePreventsSequentialAndConcurrentReplay(t *testing.T) {
+	svc, _, version := populated(t)
+	sel := Selection{RecordID: "phone", Fields: []string{"phone"}}
+
+	// Rejected requests (invalid selection or L3 secret) must not consume requestID.
+	if _, err := svc.ProjectOneTime(Selection{ProfileID: "delivery", RecipeID: "delivery_full"}, "req_reusable"); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("profile one-time reveal err = %v, want ErrInvalid", err)
+	}
+	version, err := svc.SetSensitivity(ActorOwnerUI, version, SensitivityChange{RecordID: "phone", FieldKey: "phone", Level: L3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ProjectOneTime(sel, "req_reusable"); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("L3 one-time reveal err = %v, want ErrForbidden", err)
+	}
+	version, err = svc.SetSensitivity(ActorOwnerUI, version, SensitivityChange{RecordID: "phone", FieldKey: "phone", Level: L2})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// First legitimate consumption succeeds once.
+	proj, err := svc.ProjectOneTime(sel, "req_reusable")
+	if err != nil || proj.Text != "00012345678" {
+		t.Fatalf("first ProjectOneTime = (%+v, %v), want plaintext", proj, err)
+	}
+	// Mutating the record and replaying the same requestID must fail with ErrReplay.
+	_, version, err = svc.EditRecord(ActorOwnerUI, version, RecordEdit{
+		ID:     "phone",
+		Fields: map[string]string{"phone": "13999998888"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := svc.ProjectOneTime(sel, "req_reusable"); !errors.Is(err, ErrReplay) || got != (Projection{}) {
+		t.Fatalf("replayed ProjectOneTime = (%+v, %v), want ErrReplay", got, err)
+	}
+
+	// Concurrent calls sharing one requestID must yield exactly one plaintext release.
+	const workers = 16
+	start := make(chan struct{})
+	results := make(chan error, workers)
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			got, err := svc.ProjectOneTime(sel, "req_concurrent")
+			if err == nil && got.Text != "13999998888" {
+				results <- fmt.Errorf("unexpected text %q", got.Text)
+				return
+			}
+			results <- err
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(results)
+
+	wins, replays := 0, 0
+	for err := range results {
+		switch {
+		case err == nil:
+			wins++
+		case errors.Is(err, ErrReplay):
+			replays++
+		default:
+			t.Fatalf("unexpected concurrent ProjectOneTime error: %v", err)
+		}
+	}
+	if wins != 1 || replays != workers-1 {
+		t.Fatalf("concurrent ProjectOneTime wins=%d replays=%d, want 1/%d", wins, replays, workers-1)
+	}
+
+	// Verify bounded FIFO retention caps in-memory request tracking.
+	for i := range maxPlaintextRequests + 32 {
+		if _, err := svc.ProjectOneTime(sel, fmt.Sprintf("req_bound_%d", i)); err != nil {
+			t.Fatalf("bounded request %d failed: %v", i, err)
+		}
+	}
+	svc.draftMu.Lock()
+	gotLen := len(svc.plaintextReqs)
+	gotOrder := len(svc.plaintextOrder)
+	svc.draftMu.Unlock()
+	if gotLen != maxPlaintextRequests || gotOrder != maxPlaintextRequests {
+		t.Fatalf("plaintext request map size = (%d, %d), want %d", gotLen, gotOrder, maxPlaintextRequests)
+	}
+	if _, err := svc.ProjectOneTime(sel, fmt.Sprintf("req_bound_%d", maxPlaintextRequests+31)); !errors.Is(err, ErrReplay) {
+		t.Fatalf("most recent requestID was not retained: %v", err)
+	}
+}
+
+func TestDescribeOneTimeRevealAtomicSnapshotAndValidation(t *testing.T) {
+	svc, _, version := populated(t)
+	if _, err := svc.DescribeOneTimeReveal(Selection{ProfileID: "delivery", RecipeID: "delivery_full"}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("profile describe = %v, want ErrInvalid", err)
+	}
+	info, err := svc.DescribeOneTimeReveal(Selection{RecordID: "phone", Fields: []string{"phone"}})
+	if err != nil {
+		t.Fatalf("DescribeOneTimeReveal: %v", err)
+	}
+	if info.Projection.Text != "00012345678" || info.Record.ID != "phone" {
+		t.Fatalf("unexpected reveal info: %+v", info)
+	}
+	for _, f := range info.Record.Fields {
+		if f.PlainValue != "" {
+			t.Fatalf("masked RecordInfo leaked PlainValue: %+v", f)
+		}
+	}
+	if _, err := svc.SetSensitivity(ActorOwnerUI, version, SensitivityChange{RecordID: "phone", FieldKey: "phone", Level: L3}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.DescribeOneTimeReveal(Selection{RecordID: "phone", Fields: []string{"phone"}}); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("L3 DescribeOneTimeReveal = %v, want ErrForbidden", err)
+	}
+}
+
+func TestPrepareDraftBoundedQueueAndClear(t *testing.T) {
+	svc, _, version := populated(t)
+	now := time.Date(2027, 1, 1, 10, 0, 0, 0, time.UTC)
+	svc.now = func() time.Time { return now }
+
+	const total = maxPendingDrafts + 20
+	ids := make([]string, 0, total)
+	for i := range total {
+		now = now.Add(time.Second)
+		draft, err := svc.PrepareDraft(Record{ID: "phone", Fields: map[string]string{"phone": fmt.Sprintf("1380000%04d", i)}})
+		if err != nil {
+			t.Fatalf("PrepareDraft %d: %v", i, err)
+		}
+		ids = append(ids, draft.DraftID)
+	}
+	svc.draftMu.Lock()
+	pendingCount := len(svc.drafts)
+	svc.draftMu.Unlock()
+	if pendingCount != maxPendingDrafts {
+		t.Fatalf("pending draft count = %d, want %d", pendingCount, maxPendingDrafts)
+	}
+	for i := range 20 {
+		if _, err := svc.ValidateDraft(ids[i], version); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("evicted draft %d still valid: %v", i, err)
+		}
+	}
+	for i := 20; i < total; i++ {
+		if _, err := svc.ValidateDraft(ids[i], version); err != nil {
+			t.Fatalf("retained draft %d invalid: %v", i, err)
+		}
+	}
+
+	svc.ClearPendingDrafts()
+	if _, err := svc.ValidateDraft(ids[total-1], version); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("draft survived ClearPendingDrafts: %v", err)
+	}
+}
+
+func TestCustomTemplateRejectsKeyMaterialInAllFields(t *testing.T) {
+	svc, _, version := populated(t)
+	cases := []struct {
+		name   string
+		record Record
+	}{
+		{"title_api_key", Record{ID: "c1", SubjectID: "self", TemplateID: "custom", Title: "My api_key", Fields: map[string]string{"category": "Notes", "value_1": "ok"}}},
+		{"alias_private_key", Record{ID: "c2", SubjectID: "self", TemplateID: "custom", Title: "Notes", Alias: "private_key", Fields: map[string]string{"category": "Notes"}}},
+		{"tag_token", Record{ID: "c3", SubjectID: "self", TemplateID: "custom", Title: "Notes", Tags: []string{"access_token"}, Fields: map[string]string{"category": "Notes"}}},
+		{"category_secret_key", Record{ID: "c4", SubjectID: "self", TemplateID: "custom", Title: "Notes", Fields: map[string]string{"category": "secret_key"}}},
+		{"label_vault_key", Record{ID: "c5", SubjectID: "self", TemplateID: "custom", Title: "Notes", Fields: map[string]string{"label_1": "vault_key", "value_1": "abc"}}},
+		{"value_passphrase", Record{ID: "c6", SubjectID: "self", TemplateID: "custom", Title: "Notes", Fields: map[string]string{"label_1": "Note", "value_1": "my passphrase"}}},
+		{"value_cn_private_key", Record{ID: "c7", SubjectID: "self", TemplateID: "custom", Title: "Notes", Fields: map[string]string{"label_1": "备注", "value_1": "这是私钥内容"}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := svc.Save(ActorOwnerUI, version, Change{Record: &tc.record}); !errors.Is(err, ErrForbidden) {
+				t.Fatalf("custom record %s accepted: %v, want ErrForbidden", tc.name, err)
+			}
+		})
+	}
+}
+
+func TestDerivedTitleHidesL3PhoneMask(t *testing.T) {
+	svc := NewService(&memoryStore{})
+	version := save(t, svc, 0, Change{Subject: &Subject{ID: "self", Kind: Person, Title: "Myself"}})
+	version = save(t, svc, version, Change{Record: &Record{
+		ID: "contact_l3", SubjectID: "self", TemplateID: "contact",
+		Fields: map[string]string{"phone": "13812345678"},
+	}})
+
+	before, err := svc.InspectOwner(ActorOwnerUI, View{Channel: ChannelOwnerUI})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(before.Records) != 1 || before.Records[0].Title != "138****5678" {
+		t.Fatalf("L2 auto title = %+v, want 138****5678", before.Records)
+	}
+
+	version, err = svc.SetSensitivity(ActorOwnerUI, version, SensitivityChange{
+		RecordID: "contact_l3", FieldKey: "phone", Level: L3,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := svc.InspectOwner(ActorOwnerUI, View{Channel: ChannelOwnerUI})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after.Records) != 1 || after.Records[0].Title != "联系方式" || strings.Contains(after.Records[0].Title, "5678") {
+		t.Fatalf("L3 phone auto title leaked mask: %+v", after.Records[0].Title)
+	}
+}
+
+// TestDraftAndPlaintextReplayStateMachineProperty verifies bounded draft queue,
+// one-time plaintext replay protection, and sensitivity isolation against an
+// explicit reference model across rapid-generated transitions.
+func TestDraftAndPlaintextReplayStateMachineProperty(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		svc, _, version := populated(t)
+		now := time.Date(2027, 2, 1, 9, 0, 0, 0, time.UTC)
+		svc.now = func() time.Time { return now }
+
+		type modelDraft struct {
+			id      string
+			version uint64
+			expires time.Time
+			phone   string
+		}
+		modelDrafts := map[string]modelDraft{}
+		consumedPlaintext := map[string]bool{}
+		consumedDraftReqs := map[string]bool{}
+		phoneLevel := L2
+		phoneValue := "00012345678"
+		var knownDraftIDs []string
+		var knownReqIDs []string
+		seq := 0
+
+		steps := rapid.IntRange(25, 45).Draw(rt, "steps")
+		for range steps {
+			op := rapid.IntRange(0, 5).Draw(rt, "op")
+			switch op {
+			case 0: // PrepareDraft
+				seq++
+				nextPhone := fmt.Sprintf("138%08d", seq)
+				draft, err := svc.PrepareDraft(Record{ID: "phone", Fields: map[string]string{"phone": nextPhone}})
+				if phoneLevel == L3 {
+					if !errors.Is(err, ErrForbidden) {
+						rt.Fatalf("PrepareDraft on L3 phone = %v, want ErrForbidden", err)
+					}
+					break
+				}
+				if err != nil {
+					rt.Fatalf("PrepareDraft on L2 phone failed: %v", err)
+				}
+				for id, d := range modelDrafts {
+					if !now.Before(d.expires) {
+						delete(modelDrafts, id)
+					}
+				}
+				for len(modelDrafts) >= maxPendingDrafts {
+					var oldestID string
+					var oldestExp time.Time
+					for id, d := range modelDrafts {
+						if oldestID == "" || d.expires.Before(oldestExp) || (d.expires.Equal(oldestExp) && id < oldestID) {
+							oldestID = id
+							oldestExp = d.expires
+						}
+					}
+					delete(modelDrafts, oldestID)
+				}
+				modelDrafts[draft.DraftID] = modelDraft{id: draft.DraftID, version: version, expires: now.Add(15 * time.Minute), phone: nextPhone}
+				knownDraftIDs = append(knownDraftIDs, draft.DraftID)
+
+			case 1: // CommitDraft
+				if len(knownDraftIDs) == 0 {
+					continue
+				}
+				did := knownDraftIDs[rapid.IntRange(0, len(knownDraftIDs)-1).Draw(rt, "draftIdx")]
+				seq++
+				reqID := fmt.Sprintf("draft_req_%d", seq)
+				if len(consumedDraftReqs) > 0 && rapid.Bool().Draw(rt, "reuseDraftReq") {
+					for existing := range consumedDraftReqs {
+						reqID = existing
+						break
+					}
+				}
+				receipt, err := svc.CommitDraft(did, version, reqID)
+				md, exists := modelDrafts[did]
+				switch {
+				case !exists:
+					if !errors.Is(err, ErrInvalid) {
+						rt.Fatalf("CommitDraft missing draft = %v, want ErrInvalid", err)
+					}
+				case md.version != version:
+					if !errors.Is(err, ErrConflict) {
+						rt.Fatalf("CommitDraft stale version = %v, want ErrConflict", err)
+					}
+				case !now.Before(md.expires):
+					if !errors.Is(err, ErrExpired) {
+						rt.Fatalf("CommitDraft expired = %v, want ErrExpired", err)
+					}
+				case consumedDraftReqs[reqID]:
+					if !errors.Is(err, ErrReplay) {
+						rt.Fatalf("CommitDraft replay = %v, want ErrReplay", err)
+					}
+				default:
+					if phoneLevel == L3 {
+						delete(modelDrafts, did)
+						if !errors.Is(err, ErrForbidden) {
+							rt.Fatalf("CommitDraft on L3 = %v, want ErrForbidden", err)
+						}
+					} else {
+						if err != nil || receipt.Version != version+1 {
+							rt.Fatalf("CommitDraft valid = (%+v, %v), want v%d", receipt, err, version+1)
+						}
+						delete(modelDrafts, did)
+						consumedDraftReqs[reqID] = true
+						phoneValue = md.phone
+						version = receipt.Version
+					}
+				}
+
+			case 2: // ProjectOneTime
+				var reqID string
+				if len(knownReqIDs) > 0 && rapid.Bool().Draw(rt, "replayPlaintext") {
+					reqID = knownReqIDs[rapid.IntRange(0, len(knownReqIDs)-1).Draw(rt, "ptIdx")]
+				} else {
+					seq++
+					reqID = fmt.Sprintf("pt_req_%d", seq)
+					knownReqIDs = append(knownReqIDs, reqID)
+				}
+				got, err := svc.ProjectOneTime(Selection{RecordID: "phone", Fields: []string{"phone"}}, reqID)
+				switch {
+				case consumedPlaintext[reqID]:
+					if !errors.Is(err, ErrReplay) || got != (Projection{}) {
+						rt.Fatalf("ProjectOneTime replay %q = (%+v, %v), want ErrReplay", reqID, got, err)
+					}
+				case phoneLevel == L3:
+					if !errors.Is(err, ErrForbidden) || got != (Projection{}) {
+						rt.Fatalf("ProjectOneTime on L3 = (%+v, %v), want ErrForbidden", got, err)
+					}
+				default:
+					if err != nil || got.Text != phoneValue {
+						rt.Fatalf("ProjectOneTime valid = (%+v, %v), want %q", got, err, phoneValue)
+					}
+					consumedPlaintext[reqID] = true
+				}
+
+			case 3: // Toggle phone sensitivity L2 <-> L3
+				nextLevel := L3
+				if phoneLevel == L3 {
+					nextLevel = L2
+				}
+				nextVer, err := svc.SetSensitivity(ActorOwnerUI, version, SensitivityChange{
+					RecordID: "phone", FieldKey: "phone", Level: nextLevel,
+				})
+				if err != nil || nextVer != version+1 {
+					rt.Fatalf("SetSensitivity(%d) = (%d, %v)", nextLevel, nextVer, err)
+				}
+				version = nextVer
+				phoneLevel = nextLevel
+
+			case 4: // ClearPendingDrafts
+				svc.ClearPendingDrafts()
+				clear(modelDrafts)
+
+			case 5: // Advance clock
+				delta := time.Duration(rapid.IntRange(1, 20).Draw(rt, "mins")) * time.Minute
+				now = now.Add(delta)
+			}
+
+			// Structural invariants after every step.
+			svc.draftMu.Lock()
+			draftCount := len(svc.drafts)
+			ptCount := len(svc.plaintextReqs)
+			svc.draftMu.Unlock()
+			if draftCount > maxPendingDrafts {
+				rt.Fatalf("draft queue exceeded bound: %d > %d", draftCount, maxPendingDrafts)
+			}
+			if ptCount > maxPlaintextRequests {
+				rt.Fatalf("plaintext replay table exceeded bound: %d > %d", ptCount, maxPlaintextRequests)
+			}
+		}
+	})
+}

@@ -65,7 +65,8 @@ func (record Record) derivedTitle(types map[string]CustomType, masked bool) stri
 		values = make(map[string]string)
 		template, _ := lookupTemplate(record.TemplateID, types)
 		for _, spec := range template.Fields {
-			if record.effective(spec) == L1 || spec.Mask != Hidden {
+			level := record.effective(spec)
+			if level == L1 || (spec.Mask != Hidden && !(spec.Mask == PhoneMask && level == L3)) {
 				values[spec.Key] = record.Fields[spec.Key]
 			}
 		}

@@ -55,6 +55,54 @@ func TestBundleOverviewMyCardHidesSensitiveContactMasks(t *testing.T) {
 	}
 }
 
+func TestL3PhoneMasksHiddenAcrossBundleOverviewRecordAndDeclarativeUI(t *testing.T) {
+	seed := func(svc *vault.Service) {
+		v, err := svc.SaveMyCard(vault.ActorOwnerUI, 0, vault.MyCard{
+			Name:  "Example User",
+			Phone: "13812345678",
+			Email: "secret@example.org",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		card, err := svc.MyCard()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, ch := range []vault.SensitivityChange{
+			{RecordID: card.ContactID, FieldKey: "phone", Level: vault.L3},
+			{RecordID: card.ContactID, FieldKey: "email", Level: vault.L3},
+		} {
+			v, err = svc.SetSensitivity(vault.ActorOwnerUI, v, ch)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	app := testBundle(t, seed)
+	overviewRaw := queryData(t, app, "overview", "{}")
+	for _, secret := range []string{"13812345678", "138****5678", "secret@example.org", "s***@example.org"} {
+		if strings.Contains(overviewRaw, secret) {
+			t.Fatalf("bundle overview leaked L3 contact mask %q: %s", secret, overviewRaw)
+		}
+	}
+	var overview bundleOverview
+	if err := json.Unmarshal([]byte(overviewRaw), &overview); err != nil || overview.MyCard == nil {
+		t.Fatalf("overview decode: %v", err)
+	}
+	recordRaw := queryData(t, app, "record", fmt.Sprintf(`{"id":%q}`, overview.MyCard.ContactID))
+	for _, secret := range []string{"13812345678", "138****5678", "secret@example.org", "s***@example.org"} {
+		if strings.Contains(recordRaw, secret) {
+			t.Fatalf("bundle record detail leaked L3 contact mask %q: %s", secret, recordRaw)
+		}
+	}
+
+	h := startVaultHost(t, "en", seed)
+	home := h.render()
+	assertValidView(t, home, "13812345678", "138****5678", "secret@example.org", "s***@example.org")
+}
+
 func TestBundleCopyPreferenceNullFieldsResetsDefault(t *testing.T) {
 	app := testBundle(t, seedSampleVault(t))
 	start := propertyOverview(t, app).Version

@@ -33,6 +33,50 @@ type pendingDraft struct {
 	record Record
 }
 
+const (
+	maxPendingDrafts     = 64
+	maxUncertainRequests = 1024
+)
+
+// ClearPendingDrafts discards all uncommitted in-memory drafts.
+func (service *Service) ClearPendingDrafts() {
+	service.draftMu.Lock()
+	defer service.draftMu.Unlock()
+	clear(service.drafts)
+}
+
+func (service *Service) recordUncertainLocked(requestID string) {
+	if service.uncertain == nil {
+		service.uncertain = make(map[string]bool)
+	}
+	if service.uncertain[requestID] {
+		return
+	}
+	if len(service.uncertainOrder) >= maxUncertainRequests {
+		evict := service.uncertainOrder[0]
+		delete(service.uncertain, evict)
+		copy(service.uncertainOrder, service.uncertainOrder[1:])
+		service.uncertainOrder[len(service.uncertainOrder)-1] = requestID
+	} else {
+		service.uncertainOrder = append(service.uncertainOrder, requestID)
+	}
+	service.uncertain[requestID] = true
+}
+
+func (service *Service) evictOldestDraftLocked() {
+	var oldestID string
+	var oldestExpiry time.Time
+	for id, pending := range service.drafts {
+		if oldestID == "" || pending.ExpiresAt.Before(oldestExpiry) || (pending.ExpiresAt.Equal(oldestExpiry) && id < oldestID) {
+			oldestID = id
+			oldestExpiry = pending.ExpiresAt
+		}
+	}
+	if oldestID != "" {
+		delete(service.drafts, oldestID)
+	}
+}
+
 func (service *Service) PrepareDraft(input Record) (Draft, error) {
 	state, version, err := service.load()
 	if err != nil {
@@ -89,6 +133,9 @@ func (service *Service) PrepareDraft(input Record) (Draft, error) {
 	service.draftMu.Lock()
 	defer service.draftMu.Unlock()
 	maps.DeleteFunc(service.drafts, func(_ string, pending pendingDraft) bool { return !now.Before(pending.ExpiresAt) })
+	for len(service.drafts) >= maxPendingDrafts {
+		service.evictOldestDraftLocked()
+	}
 	service.drafts[draft.DraftID] = pending
 	return draft, nil
 }
@@ -173,10 +220,7 @@ func (service *Service) CommitDraft(id string, expectedVersion uint64, requestID
 		if commitNotWritten(err) {
 			return Receipt{}, err
 		}
-		if service.uncertain == nil {
-			service.uncertain = make(map[string]bool)
-		}
-		service.uncertain[requestID] = true
+		service.recordUncertainLocked(requestID)
 		return Receipt{}, errors.Join(ErrUncertain, err)
 	}
 	return Receipt{RecordID: pending.RecordID, Version: version}, nil

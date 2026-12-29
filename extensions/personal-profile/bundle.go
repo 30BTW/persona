@@ -137,7 +137,10 @@ func bundleError(err error) error {
 	}
 }
 
-func (app *vaultApp) bundleQuery(_ context.Context, r *ext.QueryRequest) (*wire.UIQueryResult, error) {
+func (app *vaultApp) bundleQuery(ctx context.Context, r *ext.QueryRequest) (*wire.UIQueryResult, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	open, locale := app.snapshot()
 	rawLocale := cmp.Or(r.Locale, locale, "zh-Hans")
 	l := langFor(rawLocale)
@@ -316,6 +319,9 @@ func recordSummary(r vault.RecordInfo) bundleSummary {
 		preview = append(preview, val)
 	}
 	for _, f := range r.Fields {
+		if f.EffectiveSensitivity == vault.L3 && f.Type == vault.Phone {
+			continue
+		}
 		if f.MaskedValue != "****" {
 			add(f.MaskedValue)
 		} else if f.PublicValue != "" {
@@ -365,9 +371,13 @@ func projectCopyFields(keys []string, available map[string]vault.FieldInfo) ([]s
 
 func projectField(f vault.FieldInfo, l uiLang, templateID string) bundleField {
 	sensitive := requiresProtectedCopy(f.EffectiveSensitivity)
+	display := cmp.Or(f.PublicValue, f.MaskedValue)
+	if sensitive && f.Type == vault.Phone {
+		display = "****"
+	}
 	return bundleField{
 		Key: f.Key, Label: bundleFieldLabel(l, templateID, f.Key, f.Label), Level: f.EffectiveSensitivity,
-		Display:  cmp.Or(f.PublicValue, f.MaskedValue),
+		Display:  display,
 		Copyable: !sensitive, Sensitive: sensitive,
 	}
 }

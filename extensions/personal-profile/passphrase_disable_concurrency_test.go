@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math/rand/v2"
 	"sync"
 	"testing"
@@ -357,5 +358,529 @@ func TestDisablePassphraseInterleavingProperty(t *testing.T) {
 				t.Fatalf("seed %d (op=%d): state = %v/%v, want ready vault_key", seed, interleaving, st.status, st.store.KeyMode())
 			}
 		}
+	}
+}
+
+func TestTouchActivityAndChangePassphraseEnforceIdleTimeout(t *testing.T) {
+	const (
+		pass    = "session-timeout-pass-1"
+		newPass = "session-timeout-pass-2"
+	)
+	now := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+	app := newVaultApp()
+	app.now = func() time.Time { return now }
+	app.configure(t.Context(), t.TempDir(), testVaultKey, "en", nil)
+
+	open, _ := app.snapshot()
+	if _, err := open.service.Save(vault.ActorOwnerUI, 0, vault.Change{
+		Subject: &vault.Subject{ID: "subj_self", Kind: vault.Person, Title: "Myself"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.enablePassphrase(pass); err != nil {
+		t.Fatal(err)
+	}
+
+	// Capture an open handle right before idle expiry, then advance past idleLockTimeout.
+	openBeforeExpiry, _ := app.snapshot()
+	if openBeforeExpiry.status != vaultReady {
+		t.Fatalf("status before expiry = %v, want vaultReady", openBeforeExpiry.status)
+	}
+	now = now.Add(idleLockTimeout + time.Second)
+
+	// touchActivity must NOT revive an expired session; it must auto-lock and return false.
+	if app.touchActivity(openBeforeExpiry) {
+		t.Fatal("touchActivity revived an expired passphrase session")
+	}
+	if !app.wasAutoLocked() {
+		t.Fatal("touchActivity expiry did not mark autoLocked")
+	}
+	after, _ := app.snapshot()
+	if after.status != vaultLockedPassphrase || !after.store.IsLocked() {
+		t.Fatalf("after expired touchActivity: status=%v locked=%v", after.status, after.store.IsLocked())
+	}
+
+	// Unlock again, let the session expire, and verify changePassphrase fails closed with ErrLocked.
+	if _, err := app.unlock(pass); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(idleLockTimeout + time.Second)
+	if err := app.changePassphrase(pass, newPass); !errors.Is(err, store.ErrLocked) {
+		t.Fatalf("expired changePassphrase = %v, want store.ErrLocked", err)
+	}
+	if !app.wasAutoLocked() {
+		t.Fatal("expired changePassphrase did not record autoLocked")
+	}
+	if _, err := app.unlock(newPass); err == nil {
+		t.Fatal("expired changePassphrase rotated the passphrase despite timeout")
+	}
+	if _, err := app.unlock(pass); err != nil {
+		t.Fatalf("original passphrase should still unlock after rejected change: %v", err)
+	}
+
+	// Also verify touchActivity rejects a zero/empty openResult.
+	if app.touchActivity(openResult{}) {
+		t.Fatal("touchActivity accepted an empty openResult")
+	}
+}
+
+func TestReloadReleasesMutexAcrossHubSecretsRPCAndFencesStaleReload(t *testing.T) {
+	dir := t.TempDir()
+	h := &blockingKeyHost{key: testVaultKey}
+	app := h.start(t, dir, nil)
+
+	entered, release := h.armBlock()
+	reloadDone := make(chan openResult, 1)
+	go func() {
+		reloadDone <- app.reload(t.Context())
+	}()
+
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		close(release)
+		t.Fatal("reload never reached Hub secrets.get RPC")
+	}
+
+	// Concurrent snapshot must complete without deadlocking on app.mu.
+	snapDone := make(chan openResult, 1)
+	go func() {
+		st, _ := app.snapshot()
+		snapDone <- st
+	}()
+	select {
+	case <-snapDone:
+	case <-time.After(2 * time.Second):
+		close(release)
+		t.Fatal("app.snapshot deadlocked while reload held app.mu across Hub secrets.get RPC")
+	}
+
+	// A newer configure advances app.gen; the stale reload finishing later must be fenced out.
+	h.disarm()
+	newDir := t.TempDir()
+	app.configure(t.Context(), newDir, testVaultKey, "en", nil)
+	newer, _ := app.snapshot()
+	if newer.status != vaultReady || newer.store == nil {
+		close(release)
+		t.Fatalf("newer configure status = %v, want vaultReady", newer.status)
+	}
+
+	close(release)
+	select {
+	case <-reloadDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("stale reload did not finish")
+	}
+
+	final, _ := app.snapshot()
+	if final.store != newer.store || final.store.IsLocked() {
+		t.Fatal("stale reload overwrote or locked the newer configured vault")
+	}
+}
+
+func TestPreCanceledContextFailsClosedAcrossEntrypoints(t *testing.T) {
+	const pass = "canceled-ctx-passphrase"
+	app := testBundle(t, seedSampleVault(t))
+	open, _ := app.snapshot()
+	initial, err := open.service.InspectOwner(vault.ActorOwnerUI, vault.View{Channel: vault.ChannelOwnerUI})
+	if err != nil {
+		t.Fatal(err)
+	}
+	draft, err := open.service.PrepareDraft(vault.Record{
+		ID:     "rec_phone",
+		Fields: map[string]string{"phone": "13900001111"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := app.enablePassphrase(pass); err != nil {
+		t.Fatal(err)
+	}
+
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	if _, err := app.bundleQuery(canceled, &ext.QueryRequest{UIQueryParams: wire.UIQueryParams{Query: "overview", Params: json.RawMessage(`{}`)}}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled bundleQuery = %v, want context.Canceled", err)
+	}
+	if _, err := app.bundleAction(canceled, &ext.UIRequest{UIParams: wire.UIParams{Action: "lock", Params: json.RawMessage(`{}`)}}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled bundleAction = %v, want context.Canceled", err)
+	}
+	if _, err := app.render(canceled, &ext.UIRequest{UIParams: wire.UIParams{ViewerDeviceID: testDeviceID}}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled render = %v, want context.Canceled", err)
+	}
+	if _, err := app.action(canceled, &ext.UIRequest{UIParams: wire.UIParams{Action: "lock_now", ViewerDeviceID: testDeviceID}}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled action = %v, want context.Canceled", err)
+	}
+	if _, err := app.callTool(canceled, json.RawMessage(`{"contribution":"personalprofile_lookup","args":{"my_card":true}}`)); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled callTool = %v, want context.Canceled", err)
+	}
+	describeRaw := fmt.Sprintf(`{"contribution":"personalprofile_commit_draft","args":{"draft_id":%q,"expected_version":%d}}`, draft.DraftID, initial.Version)
+	if _, err := app.describeDraft(canceled, json.RawMessage(describeRaw)); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled describeDraft = %v, want context.Canceled", err)
+	}
+	plaintextDo := `{"contribution":"personalprofile_request_plaintext","request_id":"req_canceled_pt","args":{"record_id":"rec_phone","fields":["phone"]}}`
+	if _, err := app.commitDraft(canceled, json.RawMessage(plaintextDo)); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled commitDraft(plaintext) = %v, want context.Canceled", err)
+	}
+	if err := app.disablePassphrase(canceled, pass); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled disablePassphrase = %v, want context.Canceled (must not misreport needs_key)", err)
+	}
+
+	// Vault must remain unlocked and unmutated, and req_canceled_pt must not have been consumed.
+	after, _ := app.snapshot()
+	if after.status != vaultReady || after.store.KeyMode() != store.KeyModePassphrase {
+		t.Fatalf("canceled calls mutated vault state: status=%v mode=%v", after.status, after.store.KeyMode())
+	}
+	if _, err := app.commitDraft(t.Context(), json.RawMessage(plaintextDo)); err != nil {
+		t.Fatalf("request_id was consumed by canceled call: %v", err)
+	}
+}
+
+func TestKeyRotationClearsPendingDrafts(t *testing.T) {
+	const (
+		pass1 = "rotate-clear-pass-1"
+		pass2 = "rotate-clear-pass-2"
+	)
+	app := testBundle(t, seedSampleVault(t))
+	open, _ := app.snapshot()
+	draft1, err := open.service.PrepareDraft(vault.Record{ID: "rec_phone", Fields: map[string]string{"phone": "13911112222"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := app.enablePassphrase(pass1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := open.service.ValidateDraft(draft1.DraftID, draft1.ExpectedVersion+1); !errors.Is(err, vault.ErrInvalid) {
+		t.Fatalf("draft survived enablePassphrase: %v", err)
+	}
+
+	draft2, err := open.service.PrepareDraft(vault.Record{ID: "rec_phone", Fields: map[string]string{"phone": "13911113333"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := app.changePassphrase(pass1, pass2); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := open.service.ValidateDraft(draft2.DraftID, draft2.ExpectedVersion+1); !errors.Is(err, vault.ErrInvalid) {
+		t.Fatalf("draft survived changePassphrase: %v", err)
+	}
+
+	draft3, err := open.service.PrepareDraft(vault.Record{ID: "rec_phone", Fields: map[string]string{"phone": "13911114444"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := app.disablePassphrase(t.Context(), pass2); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := open.service.ValidateDraft(draft3.DraftID, draft3.ExpectedVersion+1); !errors.Is(err, vault.ErrInvalid) {
+		t.Fatalf("draft survived disablePassphrase: %v", err)
+	}
+}
+
+// TestVaultAppSessionStateMachineProperty runs a 20-seed deterministic state
+// machine test comparing vaultApp's passphrase/session lifecycle against an
+// explicit reference model, with anti-vacuity counters covering every transition.
+func TestVaultAppSessionStateMachineProperty(t *testing.T) {
+	type model struct {
+		mode       store.KeyMode
+		locked     bool
+		autoLocked bool
+		passphrase string
+		lastActive time.Time
+		hasDraft   bool
+	}
+	type counts struct {
+		enables        int
+		changes        int
+		changeRejected int
+		disables       int
+		unlocks        int
+		manualLocks    int
+		autoLocks      int
+		touchOK        int
+		touchExpired   int
+		reloads        int
+		draftsCleared  int
+	}
+
+	const seeds = 20
+	for seed := uint64(1); seed <= seeds; seed++ {
+		t.Run(fmt.Sprintf("seed-%02d", seed), func(t *testing.T) {
+			rng := rand.New(rand.NewPCG(seed, seed*6364136223846793005+17))
+			now := time.Date(2026, 12, 29, 8, 0, 0, 0, time.UTC)
+			app := newVaultApp()
+			app.now = func() time.Time { return now }
+			app.configure(t.Context(), t.TempDir(), testVaultKey, "en", nil)
+
+			open, _ := app.snapshot()
+			if _, err := open.service.Save(vault.ActorOwnerUI, 0, vault.Change{
+				Subject: &vault.Subject{ID: "subj_self", Kind: vault.Person, Title: "Myself"},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := open.service.Save(vault.ActorOwnerUI, 1, vault.Change{
+				Record: &vault.Record{
+					ID: "rec_phone", TemplateID: "contact", SubjectID: "subj_self", Title: "Phone",
+					Fields: map[string]string{"phone": "13812345678"},
+				},
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			m := model{mode: store.KeyModeVaultKey}
+			var c counts
+			var lastDraft vault.Draft
+			passSeq := 0
+			nextPass := func() string {
+				passSeq++
+				return fmt.Sprintf("seed-%02d-pass-%02d", seed, passSeq)
+			}
+
+			expired := func() bool {
+				return m.mode == store.KeyModePassphrase && !m.locked && !m.lastActive.IsZero() && now.Sub(m.lastActive) >= idleLockTimeout
+			}
+
+			assertMatches := func(step int) {
+				t.Helper()
+				if expired() {
+					m.locked = true
+					m.autoLocked = true
+					m.lastActive = time.Time{}
+					m.hasDraft = false
+					c.autoLocks++
+				}
+				st, _ := app.snapshot()
+				if m.mode == store.KeyModeVaultKey {
+					if st.status != vaultReady || st.store == nil || st.store.KeyMode() != store.KeyModeVaultKey || st.store.IsLocked() {
+						t.Fatalf("seed %d step %d: expected vault_key ready, got status=%v mode=%v locked=%v",
+							seed, step, st.status, st.store.KeyMode(), st.store.IsLocked())
+					}
+					return
+				}
+				if m.locked {
+					if st.status != vaultLockedPassphrase || st.store == nil || !st.store.IsLocked() || st.store.KeyMode() != store.KeyModePassphrase {
+						t.Fatalf("seed %d step %d: expected locked passphrase, got status=%v locked=%v", seed, step, st.status, st.store.IsLocked())
+					}
+					if app.wasAutoLocked() != m.autoLocked {
+						t.Fatalf("seed %d step %d: autoLocked=%v, want %v", seed, step, app.wasAutoLocked(), m.autoLocked)
+					}
+					return
+				}
+				if st.status != vaultReady || st.store == nil || st.store.IsLocked() || st.store.KeyMode() != store.KeyModePassphrase {
+					t.Fatalf("seed %d step %d: expected unlocked passphrase, got status=%v locked=%v", seed, step, st.status, st.store.IsLocked())
+				}
+			}
+
+			// Structured prefix guarantees every seed exercises all critical transitions,
+			// followed by seeded randomized interleavings.
+			for step := range 40 {
+				var op int
+				switch step {
+				case 0:
+					op = 0 // enablePassphrase (with pending draft cleared)
+				case 1:
+					op = 2 // touchActivity while valid
+				case 2:
+					op = 3 // advanceClock past timeout + touchActivity must auto-lock
+				case 3:
+					op = 4 // unlock
+				case 4:
+					op = 5 // advanceClock past timeout + changePassphrase must fail & auto-lock
+				case 5:
+					op = 4 // unlock
+				case 6:
+					op = 1 // changePassphrase while valid
+				case 7:
+					op = 6 // lockNow
+				case 8:
+					op = 4 // unlock
+				case 9:
+					op = 7 // reload -> locked passphrase
+				case 10:
+					op = 4 // unlock
+				case 11:
+					op = 8 // disablePassphrase
+				default:
+					op = rng.IntN(9)
+				}
+
+				switch op {
+				case 0: // enablePassphrase
+					if m.mode == store.KeyModeVaultKey {
+						cur, _ := app.snapshot()
+						d, err := cur.service.PrepareDraft(vault.Record{ID: "rec_phone", Fields: map[string]string{"phone": "13800009999"}})
+						if err != nil {
+							t.Fatalf("seed %d step %d prepareDraft: %v", seed, step, err)
+						}
+						lastDraft = d
+						m.hasDraft = true
+						p := nextPass()
+						if err := app.enablePassphrase(p); err != nil {
+							t.Fatalf("seed %d step %d enablePassphrase: %v", seed, step, err)
+						}
+						if _, err := cur.service.ValidateDraft(lastDraft.DraftID, lastDraft.ExpectedVersion+1); !errors.Is(err, vault.ErrInvalid) {
+							t.Fatalf("seed %d step %d: draft not cleared on enablePassphrase: %v", seed, step, err)
+						}
+						m.mode = store.KeyModePassphrase
+						m.locked = false
+						m.autoLocked = false
+						m.passphrase = p
+						m.lastActive = now
+						m.hasDraft = false
+						c.enables++
+						c.draftsCleared++
+					} else {
+						if err := app.enablePassphrase(nextPass()); !errors.Is(err, store.ErrKeyMode) {
+							t.Fatalf("seed %d step %d redundant enablePassphrase = %v, want ErrKeyMode", seed, step, err)
+						}
+					}
+
+				case 1: // changePassphrase (valid or expired/locked)
+					p := nextPass()
+					err := app.changePassphrase(m.passphrase, p)
+					if m.mode != store.KeyModePassphrase || m.locked {
+						if !errors.Is(err, store.ErrLocked) {
+							t.Fatalf("seed %d step %d changePassphrase while locked/vault_key = %v, want ErrLocked", seed, step, err)
+						}
+						c.changeRejected++
+					} else if expired() {
+						if !errors.Is(err, store.ErrLocked) {
+							t.Fatalf("seed %d step %d changePassphrase while expired = %v, want ErrLocked", seed, step, err)
+						}
+						m.locked = true
+						m.autoLocked = true
+						m.lastActive = time.Time{}
+						c.autoLocks++
+						c.changeRejected++
+					} else {
+						if err != nil {
+							t.Fatalf("seed %d step %d changePassphrase failed: %v", seed, step, err)
+						}
+						m.passphrase = p
+						m.lastActive = now
+						m.autoLocked = false
+						c.changes++
+					}
+
+				case 2: // touchActivity on current snapshot
+					cur, _ := app.snapshot()
+					if expired() {
+						m.locked = true
+						m.autoLocked = true
+						m.lastActive = time.Time{}
+						c.autoLocks++
+					}
+					if m.mode == store.KeyModePassphrase && !m.locked {
+						now = now.Add(5 * time.Minute)
+						if !app.touchActivity(cur) {
+							t.Fatalf("seed %d step %d touchActivity failed before expiry", seed, step)
+						}
+						m.lastActive = now
+						c.touchOK++
+					}
+
+				case 3: // advance past idle timeout and verify touchActivity auto-locks
+					cur, _ := app.snapshot()
+					if m.mode == store.KeyModePassphrase && !m.locked {
+						now = now.Add(idleLockTimeout + time.Second)
+						if app.touchActivity(cur) {
+							t.Fatalf("seed %d step %d touchActivity revived expired session", seed, step)
+						}
+						m.locked = true
+						m.autoLocked = true
+						m.lastActive = time.Time{}
+						c.autoLocks++
+						c.touchExpired++
+					} else {
+						now = now.Add(time.Minute)
+					}
+
+				case 4: // unlock
+					if m.mode == store.KeyModePassphrase && m.locked {
+						if _, err := app.unlock(m.passphrase); err != nil {
+							t.Fatalf("seed %d step %d unlock failed: %v", seed, step, err)
+						}
+						m.locked = false
+						m.autoLocked = false
+						m.lastActive = now
+						c.unlocks++
+					} else {
+						if _, err := app.unlock("any-passphrase"); !errors.Is(err, store.ErrKeyMode) {
+							t.Fatalf("seed %d step %d unlock while not locked = %v, want ErrKeyMode", seed, step, err)
+						}
+					}
+
+				case 5: // advance past timeout and try changePassphrase without prior snapshot
+					if m.mode == store.KeyModePassphrase && !m.locked {
+						now = now.Add(idleLockTimeout + 2*time.Second)
+						if err := app.changePassphrase(m.passphrase, nextPass()); !errors.Is(err, store.ErrLocked) {
+							t.Fatalf("seed %d step %d expired changePassphrase = %v, want ErrLocked", seed, step, err)
+						}
+						m.locked = true
+						m.autoLocked = true
+						m.lastActive = time.Time{}
+						c.autoLocks++
+						c.changeRejected++
+					}
+
+				case 6: // lockNow
+					locked := app.lockNow()
+					if m.mode == store.KeyModePassphrase && !m.locked {
+						if !locked {
+							t.Fatalf("seed %d step %d lockNow returned false while unlocked", seed, step)
+						}
+						m.locked = true
+						m.autoLocked = false
+						m.lastActive = time.Time{}
+						c.manualLocks++
+					} else if locked {
+						t.Fatalf("seed %d step %d lockNow returned true while already locked or in vault_key mode", seed, step)
+					}
+
+				case 7: // reload
+					app.reload(t.Context())
+					if m.mode == store.KeyModePassphrase {
+						m.locked = true
+						m.autoLocked = false
+						m.lastActive = time.Time{}
+					}
+					c.reloads++
+
+				case 8: // disablePassphrase
+					err := app.disablePassphrase(t.Context(), m.passphrase)
+					if m.mode != store.KeyModePassphrase || m.locked {
+						if !errors.Is(err, store.ErrLocked) {
+							t.Fatalf("seed %d step %d disablePassphrase while locked/vault_key = %v, want ErrLocked", seed, step, err)
+						}
+					} else if expired() {
+						if !errors.Is(err, store.ErrLocked) {
+							t.Fatalf("seed %d step %d disablePassphrase while expired = %v, want ErrLocked", seed, step, err)
+						}
+						m.locked = true
+						m.autoLocked = true
+						m.lastActive = time.Time{}
+						c.autoLocks++
+					} else {
+						if err != nil {
+							t.Fatalf("seed %d step %d disablePassphrase failed: %v", seed, step, err)
+						}
+						m.mode = store.KeyModeVaultKey
+						m.locked = false
+						m.autoLocked = false
+						m.lastActive = time.Time{}
+						c.disables++
+					}
+				}
+				assertMatches(step)
+			}
+
+			// Anti-vacuity gates: every seed must exercise all core session transitions.
+			if c.enables < 1 || c.changes < 1 || c.changeRejected < 1 || c.disables < 1 ||
+				c.unlocks < 4 || c.manualLocks < 1 || c.autoLocks < 2 || c.touchOK < 1 ||
+				c.touchExpired < 1 || c.reloads < 1 || c.draftsCleared < 1 {
+				t.Fatalf("seed %d insufficient state-machine coverage: %+v", seed, c)
+			}
+		})
 	}
 }

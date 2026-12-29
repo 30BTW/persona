@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -37,6 +38,8 @@ type ProbeInfo struct {
 	Version       uint64
 }
 
+const maxVaultFileBytes = 32 << 20
+
 func regularFile(path string) (os.FileInfo, error) {
 	info, err := os.Lstat(path)
 	if err != nil {
@@ -48,19 +51,45 @@ func regularFile(path string) (os.FileInfo, error) {
 	return info, nil
 }
 
+func openRegularVaultFile(path string) (*os.File, os.FileInfo, error) {
+	linfo, err := regularFile(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	finfo, err := file.Stat()
+	if err != nil {
+		file.Close()
+		return nil, nil, err
+	}
+	if !finfo.Mode().IsRegular() || !os.SameFile(linfo, finfo) || finfo.Size() > maxVaultFileBytes {
+		file.Close()
+		return nil, nil, ErrCorruptedVault
+	}
+	return file, finfo, nil
+}
+
 func readVaultFile(path string) ([]byte, error) {
-	if _, err := regularFile(path); err != nil {
+	file, _, err := openRegularVaultFile(path)
+	if err != nil {
 		return nil, err
 	}
-	return os.ReadFile(path)
+	defer file.Close()
+	raw, err := io.ReadAll(io.LimitReader(file, maxVaultFileBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > maxVaultFileBytes {
+		return nil, ErrCorruptedVault
+	}
+	return raw, nil
 }
 
 func probeHeader(path string) (envelopeHeader, error) {
-	info, err := regularFile(path)
-	if err != nil {
-		return envelopeHeader{}, err
-	}
-	file, err := os.Open(path)
+	file, info, err := openRegularVaultFile(path)
 	if err != nil {
 		return envelopeHeader{}, err
 	}
@@ -220,6 +249,9 @@ func writeAtomic(path string, raw []byte) error {
 }
 
 func writeAtomicWithSync(path string, raw []byte, syncDir func(*os.File) error) error {
+	if syncDir == nil {
+		syncDir = (*os.File).Sync
+	}
 	dir, err := os.Open(filepath.Dir(path))
 	if err != nil {
 		return err

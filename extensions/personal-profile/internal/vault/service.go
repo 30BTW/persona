@@ -19,11 +19,14 @@ type SnapshotStore interface {
 var ErrConflict = errors.New("vault version changed")
 
 type Service struct {
-	store     SnapshotStore
-	now       func() time.Time
-	draftMu   sync.Mutex
-	drafts    map[string]pendingDraft
-	uncertain map[string]bool
+	store          SnapshotStore
+	now            func() time.Time
+	draftMu        sync.Mutex
+	drafts         map[string]pendingDraft
+	uncertain      map[string]bool
+	uncertainOrder []string
+	plaintextReqs  map[string]struct{}
+	plaintextOrder []string
 }
 
 func NewService(store SnapshotStore) *Service {
@@ -97,6 +100,7 @@ func (service *Service) load() (*snapshot, uint64, error) {
 	if err != nil {
 		return nil, 0, err
 	}
+	defer clear(payload)
 	if !exists {
 		return &snapshot{Schema: 1, Subjects: map[string]Subject{}, Records: map[string]Record{}, Profiles: map[string]Profile{}}, version, nil
 	}
@@ -181,6 +185,7 @@ func (service *Service) commit(state *snapshot, expectedVersion uint64, actor Ac
 	if err != nil {
 		return 0, ErrInvalid
 	}
+	defer clear(payload)
 	return service.store.Save(expectedVersion, payload)
 }
 
@@ -312,4 +317,82 @@ func (service *Service) Project(selection Selection, view View) (Projection, err
 	}
 	result.RecordID, result.ProfileID = selection.RecordID, selection.ProfileID
 	return result, nil
+}
+
+// OneTimeRevealInfo pairs a chat one-time reveal projection with the masked
+// record metadata resolved from the exact same vault snapshot.
+type OneTimeRevealInfo struct {
+	Projection  Projection
+	Record      RecordInfo
+	CustomTypes []CustomType
+}
+
+// DescribeOneTimeReveal validates a single-record chat one-time reveal and
+// projects both the reveal result and masked record metadata from one snapshot.
+func (service *Service) DescribeOneTimeReveal(selection Selection) (OneTimeRevealInfo, error) {
+	if selection.RecordID == "" || selection.ProfileID != "" {
+		return OneTimeRevealInfo{}, ErrInvalid
+	}
+	state, _, err := service.load()
+	if err != nil {
+		return OneTimeRevealInfo{}, err
+	}
+	fields, err := selection.resolve(state)
+	if err != nil {
+		return OneTimeRevealInfo{}, err
+	}
+	proj, err := project(fields, View{Channel: ChannelChat, OneTimeReveal: true})
+	if err != nil {
+		return OneTimeRevealInfo{}, err
+	}
+	proj.RecordID = selection.RecordID
+	record, ok := state.Records[selection.RecordID]
+	if !ok {
+		return OneTimeRevealInfo{}, ErrInvalid
+	}
+	recInfo, err := buildRecordInfo(record, state.CustomTypes, state.Subjects[record.SubjectID].Title, false)
+	if err != nil {
+		return OneTimeRevealInfo{}, err
+	}
+	customTypes := slices.SortedFunc(maps.Values(state.CustomTypes), func(a, b CustomType) int {
+		return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.ID, b.ID))
+	})
+	return OneTimeRevealInfo{
+		Projection:  proj,
+		Record:      recInfo,
+		CustomTypes: customTypes,
+	}, nil
+}
+
+const maxPlaintextRequests = 1024
+
+// ProjectOneTime executes an owner-approved one-time chat reveal and binds
+// requestID so the same approval cannot be replayed concurrently or later.
+// Rejected requests do not consume requestID.
+func (service *Service) ProjectOneTime(selection Selection, requestID string) (Projection, error) {
+	if strings.TrimSpace(requestID) == "" || selection.RecordID == "" || selection.ProfileID != "" {
+		return Projection{}, ErrInvalid
+	}
+	service.draftMu.Lock()
+	defer service.draftMu.Unlock()
+	if _, used := service.plaintextReqs[requestID]; used {
+		return Projection{}, ErrReplay
+	}
+	proj, err := service.Project(selection, View{Channel: ChannelChat, OneTimeReveal: true})
+	if err != nil {
+		return Projection{}, err
+	}
+	if service.plaintextReqs == nil {
+		service.plaintextReqs = make(map[string]struct{})
+	}
+	if len(service.plaintextOrder) >= maxPlaintextRequests {
+		evict := service.plaintextOrder[0]
+		delete(service.plaintextReqs, evict)
+		copy(service.plaintextOrder, service.plaintextOrder[1:])
+		service.plaintextOrder[len(service.plaintextOrder)-1] = requestID
+	} else {
+		service.plaintextOrder = append(service.plaintextOrder, requestID)
+	}
+	service.plaintextReqs[requestID] = struct{}{}
+	return proj, nil
 }
