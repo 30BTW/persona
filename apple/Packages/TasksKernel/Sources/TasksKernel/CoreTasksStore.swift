@@ -41,6 +41,7 @@ public final class CoreTasksStore {
     private let client: CoreTasksClient
     @ObservationIgnored private var firstPage: TaskList?
     @ObservationIgnored private var firstETag: String?
+    @ObservationIgnored private var cursorPager = CursorPager()
     @ObservationIgnored private var listRequest = UUID()
     @ObservationIgnored private var detailRequest = UUID()
     private static let pageSize = 50
@@ -136,8 +137,13 @@ public final class CoreTasksStore {
         do {
             let result = try await client.list(scope: scope, filter: filter, limit: Self.pageSize, cursor: cursor, search: search)
             guard listRequest == request else { return }
-            guard case .updated(let page, let validators) = result, page.nextCursor != cursor else {
+            guard case .updated(let page, let validators) = result else {
                 throw TaskRequestError.invalidResponse
+            }
+            if let returnedCursor = page.nextCursor {
+                guard returnedCursor != cursor, !cursorPager.hasVisited(returnedCursor.rawValue) else {
+                    throw TaskRequestError.invalidResponse
+                }
             }
             guard let current = validators.revision else {
                 invalidatePagination(previous, error: TaskRequestError.revisionUnavailable)
@@ -149,6 +155,7 @@ public final class CoreTasksStore {
                 invalidatePagination(previous, error: error)
                 return
             }
+            cursorPager.markVisited(cursor.rawValue)
             var seen = Set(previous.rows.map(TaskAddress.init))
             let newRows = page.tasks.filter { seen.insert(TaskAddress($0)).inserted }
             let retained = Array((previous.rows + newRows).suffix(Self.maximumRows))
@@ -164,7 +171,8 @@ public final class CoreTasksStore {
     }
 
     private func firstWindow(_ page: TaskList, revision: TaskRevision?) -> List {
-        List(rows: page.tasks, counts: page.counts, nextCursor: page.nextCursor, revision: revision, requiresRefresh: false)
+        cursorPager.reset()
+        return List(rows: page.tasks, counts: page.counts, nextCursor: page.nextCursor, revision: revision, requiresRefresh: false)
     }
 
     private func invalidatePagination(_ previous: List, error: any Error) {
@@ -203,6 +211,7 @@ public final class CoreTasksStore {
         listRequest = UUID()
         firstPage = nil
         firstETag = nil
+        cursorPager.reset()
         list = .idle
     }
 

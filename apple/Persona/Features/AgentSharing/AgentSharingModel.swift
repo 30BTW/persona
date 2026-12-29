@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import PersonaWire
 
 /// A prerequisite the sharing sheet can explain or offer to fix.
 nonisolated struct AgentSharePrerequisite: Equatable, Sendable {
@@ -117,9 +118,9 @@ final class AgentSharingModel {
     @ObservationIgnored private var disposed = false
     @ObservationIgnored private var epoch: UInt64 = 0
     @ObservationIgnored private var prepared: PreparedPolicy?
-    @ObservationIgnored private var seenCatalogCursors: Set<String> = []
-    @ObservationIgnored private var seenSealedCursors: Set<String> = []
-    @ObservationIgnored private var seenPreviewCursors: Set<String> = []
+    @ObservationIgnored private var catalogPager: CursorPager?
+    @ObservationIgnored private var sealedPager: CursorPager?
+    @ObservationIgnored private var previewPager: CursorPager?
 
     /// Trivial initializer for `@State` (P3).
     init() {}
@@ -198,9 +199,9 @@ final class AgentSharingModel {
         transportWarning = nil
         transportAcknowledged = false
         removedIDs = []
-        seenCatalogCursors.removeAll()
-        seenSealedCursors.removeAll()
-        seenPreviewCursors.removeAll()
+        catalogPager = nil
+        sealedPager = nil
+        previewPager = nil
     }
 
     // MARK: - Local Open-At Memory (P2: read on session setup / create, write only on user choice)
@@ -558,7 +559,7 @@ final class AgentSharingModel {
             selection = .all
             requiresInsecureTransportAck = false
             transportWarning = nil
-            seenCatalogCursors.removeAll()
+            catalogPager = nil
             try await reloadCatalog(using: api)
         }
     }
@@ -570,7 +571,7 @@ final class AgentSharingModel {
         loadingOlderPreview = false
         prepared = nil
         transportAcknowledged = false
-        seenPreviewCursors.removeAll()
+        previewPager = nil
     }
 
     private func setCatalog(_ next: AgentShareCatalog?) {
@@ -880,7 +881,7 @@ final class AgentSharingModel {
             siteErrorCode = nil
             requiresInsecureTransportAck = false
             transportWarning = nil
-            seenCatalogCursors.removeAll()
+            catalogPager = nil
             invalidatePreview()
 
             switch listResult {
@@ -1013,7 +1014,7 @@ final class AgentSharingModel {
             showTools = false
             openAt = loadRememberedOpenAt()
             lifetime = .threeDays
-            seenCatalogCursors.removeAll()
+            catalogPager = nil
             invalidatePreview()
             let cachedExpiry = cached?.expiresAt.flatMap(AgentShareDates.parseISO)
             if cached == nil || (cachedExpiry ?? .distantFuture) <= nowProvider() {
@@ -1033,7 +1034,7 @@ final class AgentSharingModel {
             selection = .all
             requiresInsecureTransportAck = false
             transportWarning = nil
-            seenCatalogCursors.removeAll()
+            catalogPager = nil
             async let sharingSite = try? api.site()
             try await reloadCatalog(using: api)
             let loadedSite = await sharingSite
@@ -1043,42 +1044,34 @@ final class AgentSharingModel {
         }
     }
 
-    func moreCatalog() async {
-        guard !disposed, !busy, !loadingMoreCatalog,
-              let base = catalog,
-              let snapshotID = base.snapshotID,
-              let cursor = base.nextCursor else { return }
-        loadingMoreCatalog = true
+    private func loadMorePage<Page>(
+        loadingFlag: ReferenceWritableKeyPath<AgentSharingModel, Bool>,
+        pager: ReferenceWritableKeyPath<AgentSharingModel, CursorPager?>,
+        cursor: String,
+        currentCount: Int,
+        onLimitExceeded: () -> Void = {},
+        fetch: (any AgentSharingTransport, String) async throws -> Page,
+        apply: (Page) throws -> Void
+    ) async {
+        self[keyPath: loadingFlag] = true
         errorCode = nil
         let captured = epoch
         defer {
-            if !disposed, captured == epoch { loadingMoreCatalog = false }
+            if !disposed, captured == epoch { self[keyPath: loadingFlag] = false }
         }
         do {
             let api = try requireTransport()
-            guard seenCatalogCursors.insert(cursor).inserted, base.messages.count < 10_000 else {
+            var activePager = self[keyPath: pager] ?? CursorPager()
+            let accepted = activePager.markVisited(cursor)
+            self[keyPath: pager] = activePager
+            guard accepted, currentCount < 10_000 else {
+                onLimitExceeded()
                 throw AgentShareError(code: "source_limit")
             }
-            let page = try await api.catalog(snapshotID: snapshotID, cursor: cursor)
+            let page = try await fetch(api, cursor)
             _ = try requireTransport()
-            guard captured == epoch, catalog == base else { return }
-            guard page.snapshotID == base.snapshotID,
-                  page.snapshotVersion == base.snapshotVersion else {
-                throw AgentShareError(code: "revision_conflict")
-            }
-            var merged = page
-            merged.messages = Self.dedupeMessages(base.messages + page.messages)
-            if merged.omissions.isEmpty { merged.omissions = base.omissions }
-            if merged.omissionCounts.isEmpty { merged.omissionCounts = base.omissionCounts }
-            if merged.firstMessageAt == nil { merged.firstMessageAt = base.firstMessageAt }
-            if merged.lastMessageAt == nil { merged.lastMessageAt = base.lastMessageAt }
-            if base.recentMessages?.isEmpty == false { merged.recentMessages = base.recentMessages }
-            if merged.agentLabel == nil { merged.agentLabel = base.agentLabel }
-            merged.automatedSummaryWarning = merged.automatedSummaryWarning || base.automatedSummaryWarning
-            merged.requiresInsecureTransportAck = merged.requiresInsecureTransportAck || base.requiresInsecureTransportAck
-            if merged.transportWarning == nil { merged.transportWarning = base.transportWarning }
-            if merged.messages.count > 10_000 { throw AgentShareError(code: "source_limit") }
-            setCatalog(merged)
+            guard captured == epoch else { return }
+            try apply(page)
         } catch is CancellationError {
             return
         } catch let error as AgentShareError {
@@ -1093,6 +1086,42 @@ final class AgentSharingModel {
         } catch {
             if !disposed, captured == epoch { errorCode = "failure" }
         }
+    }
+
+    func moreCatalog() async {
+        guard !disposed, !busy, !loadingMoreCatalog,
+              let base = catalog,
+              let snapshotID = base.snapshotID,
+              let cursor = base.nextCursor else { return }
+        await loadMorePage(
+            loadingFlag: \.loadingMoreCatalog,
+            pager: \.catalogPager,
+            cursor: cursor,
+            currentCount: base.messages.count,
+            fetch: { api, cursor in
+                try await api.catalog(snapshotID: snapshotID, cursor: cursor)
+            },
+            apply: { page in
+                guard catalog == base else { return }
+                guard page.snapshotID == base.snapshotID,
+                      page.snapshotVersion == base.snapshotVersion else {
+                    throw AgentShareError(code: "revision_conflict")
+                }
+                var merged = page
+                merged.messages = Self.dedupeMessages(base.messages + page.messages)
+                if merged.omissions.isEmpty { merged.omissions = base.omissions }
+                if merged.omissionCounts.isEmpty { merged.omissionCounts = base.omissionCounts }
+                if merged.firstMessageAt == nil { merged.firstMessageAt = base.firstMessageAt }
+                if merged.lastMessageAt == nil { merged.lastMessageAt = base.lastMessageAt }
+                if base.recentMessages?.isEmpty == false { merged.recentMessages = base.recentMessages }
+                if merged.agentLabel == nil { merged.agentLabel = base.agentLabel }
+                merged.automatedSummaryWarning = merged.automatedSummaryWarning || base.automatedSummaryWarning
+                merged.requiresInsecureTransportAck = merged.requiresInsecureTransportAck || base.requiresInsecureTransportAck
+                if merged.transportWarning == nil { merged.transportWarning = base.transportWarning }
+                if merged.messages.count > 10_000 { throw AgentShareError(code: "source_limit") }
+                setCatalog(merged)
+            }
+        )
     }
 
     func edit(shareID: String) async {
@@ -1129,7 +1158,7 @@ final class AgentSharingModel {
                 requiresInsecureTransportAck: detail.requiresInsecureTransportAck,
                 transportWarning: detail.transportWarning
             )
-            seenSealedCursors.removeAll()
+            sealedPager = nil
             invalidatePreview()
 
             let page = try await api.messages(shareID: shareID, cursor: nil)
@@ -1145,44 +1174,28 @@ final class AgentSharingModel {
     func moreSealed() async {
         guard !disposed, !busy, !loadingMoreSealed,
               let base = sealed, let target, let cursor = base.nextCursor else { return }
-        loadingMoreSealed = true
-        errorCode = nil
-        let captured = epoch
-        defer {
-            if !disposed, captured == epoch { loadingMoreSealed = false }
-        }
-        do {
-            let api = try requireTransport()
-            guard seenSealedCursors.insert(cursor).inserted, base.messages.count < 10_000 else {
-                throw AgentShareError(code: "source_limit")
-            }
-            let page = try await api.messages(shareID: target.shareID, cursor: cursor)
-            _ = try requireTransport()
-            guard captured == epoch, sealed == base else { return }
-            guard page.revision == base.revision, page.contentVersion == base.contentVersion else {
-                sealed = nil
-                removedIDs = []
-                throw AgentShareError(code: "revision_conflict")
-            }
-            var merged = page
-            merged.messages = Self.dedupeMessages(base.messages + page.messages)
-            if merged.agentLabel == nil { merged.agentLabel = base.agentLabel }
-            if merged.messages.count > 10_000 { throw AgentShareError(code: "source_limit") }
-            sealed = merged
-        } catch is CancellationError {
-            return
-        } catch let error as AgentShareError {
-            if !disposed, captured == epoch {
-                errorCode = error.code
-                if error.code == "scope_changed" {
-                    publicURL = nil
-                    copiedShareID = nil
-                    invalidatePreview()
+        await loadMorePage(
+            loadingFlag: \.loadingMoreSealed,
+            pager: \.sealedPager,
+            cursor: cursor,
+            currentCount: base.messages.count,
+            fetch: { api, cursor in
+                try await api.messages(shareID: target.shareID, cursor: cursor)
+            },
+            apply: { page in
+                guard sealed == base else { return }
+                guard page.revision == base.revision, page.contentVersion == base.contentVersion else {
+                    sealed = nil
+                    removedIDs = []
+                    throw AgentShareError(code: "revision_conflict")
                 }
+                var merged = page
+                merged.messages = Self.dedupeMessages(base.messages + page.messages)
+                if merged.agentLabel == nil { merged.agentLabel = base.agentLabel }
+                if merged.messages.count > 10_000 { throw AgentShareError(code: "source_limit") }
+                sealed = merged
             }
-        } catch {
-            if !disposed, captured == epoch { errorCode = "failure" }
-        }
+        )
     }
 
     func replaceSelection() async {
@@ -1192,7 +1205,7 @@ final class AgentSharingModel {
             replacing = true
             removedIDs = []
             selection = .all
-            seenCatalogCursors.removeAll()
+            catalogPager = nil
             invalidatePreview()
             let loaded = try await api.catalog(snapshotID: nil, cursor: nil)
             _ = try requireTransport()
@@ -1231,54 +1244,38 @@ final class AgentSharingModel {
     func morePreview() async {
         guard !disposed, !busy, !loadingOlderPreview,
               let base = preview, let cursor = base.nextCursor else { return }
-        loadingOlderPreview = true
-        errorCode = nil
-        let captured = epoch
-        defer {
-            if !disposed, captured == epoch { loadingOlderPreview = false }
-        }
-        do {
-            let api = try requireTransport()
-            guard seenPreviewCursors.insert(cursor).inserted, base.messages.count < 10_000 else {
-                invalidatePreview()
-                throw AgentShareError(code: "source_limit")
-            }
-            let page = try await api.previewPage(previewID: base.previewID, cursor: cursor)
-            _ = try requireTransport()
-            guard captured == epoch, preview == base else { return }
-            guard page.previewID == base.previewID,
-                  page.policyVersion == base.policyVersion,
-                  page.expiresAt == base.expiresAt,
-                  page.requiresInsecureTransportAck == base.requiresInsecureTransportAck else {
-                invalidatePreview()
-                throw AgentShareError(code: "revision_conflict")
-            }
-            var merged = page
-            // Preview pages arrive newest-batch-first (order=desc), so older batches prepend above current messages.
-            merged.messages = Self.dedupeMessages(page.messages + base.messages)
-            if merged.omissions.isEmpty { merged.omissions = base.omissions }
-            if merged.omissionCounts.isEmpty { merged.omissionCounts = base.omissionCounts }
-            merged.automatedSummaryWarning = merged.automatedSummaryWarning || base.automatedSummaryWarning
-            if merged.agentLabel == nil { merged.agentLabel = base.agentLabel }
-            if merged.messages.count > 10_000 {
-                invalidatePreview()
-                throw AgentShareError(code: "source_limit")
-            }
-            preview = merged
-        } catch is CancellationError {
-            return
-        } catch let error as AgentShareError {
-            if !disposed, captured == epoch {
-                errorCode = error.code
-                if error.code == "scope_changed" {
-                    publicURL = nil
-                    copiedShareID = nil
+        await loadMorePage(
+            loadingFlag: \.loadingOlderPreview,
+            pager: \.previewPager,
+            cursor: cursor,
+            currentCount: base.messages.count,
+            onLimitExceeded: { invalidatePreview() },
+            fetch: { api, cursor in
+                try await api.previewPage(previewID: base.previewID, cursor: cursor)
+            },
+            apply: { page in
+                guard preview == base else { return }
+                guard page.previewID == base.previewID,
+                      page.policyVersion == base.policyVersion,
+                      page.expiresAt == base.expiresAt,
+                      page.requiresInsecureTransportAck == base.requiresInsecureTransportAck else {
                     invalidatePreview()
+                    throw AgentShareError(code: "revision_conflict")
                 }
+                var merged = page
+                // Preview pages arrive newest-batch-first (order=desc), so older batches prepend above current messages.
+                merged.messages = Self.dedupeMessages(page.messages + base.messages)
+                if merged.omissions.isEmpty { merged.omissions = base.omissions }
+                if merged.omissionCounts.isEmpty { merged.omissionCounts = base.omissionCounts }
+                merged.automatedSummaryWarning = merged.automatedSummaryWarning || base.automatedSummaryWarning
+                if merged.agentLabel == nil { merged.agentLabel = base.agentLabel }
+                if merged.messages.count > 10_000 {
+                    invalidatePreview()
+                    throw AgentShareError(code: "source_limit")
+                }
+                preview = merged
             }
-        } catch {
-            if !disposed, captured == epoch { errorCode = "failure" }
-        }
+        )
     }
 
     /// Submits the current form, implicitly acknowledging an HTTP sharing address when the user taps the primary button.
@@ -1370,7 +1367,7 @@ final class AgentSharingModel {
                 openAt = updated.effectiveOpenAt
                 editExpiry = .keep
                 expiresAt = updated.expiresAt
-                seenSealedCursors.removeAll()
+                sealedPager = nil
                 let page = try await api.messages(shareID: updated.shareID, cursor: nil)
                 _ = try requireTransport()
                 guard page.revision == updated.revision,

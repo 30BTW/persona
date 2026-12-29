@@ -1,4 +1,5 @@
 import Foundation
+import PersonaWire
 
 /// How the watch's all-day recording reaches the phone (docs/assistant/day-recap.md「Chunks」,「Control events」and
 /// 「Acknowledgements and retries」): which unacknowledged chunk or control event goes now, and which way. Pure and
@@ -398,8 +399,8 @@ nonisolated struct RecordingDayOutbox {
 
     /// The wait after the `failures`th failure in a row: `backoffFirst`, doubling up to `backoffMax`.
     static func backoff(_ failures: Int) -> Double {
-        let doublings = Double(min(max(failures - 1, 0), 30))
-        return min(RecordingDayContract.backoffMax, RecordingDayContract.backoffFirst * pow(2, doublings))
+        ExponentialBackoff(base: RecordingDayContract.backoffFirst, cap: RecordingDayContract.backoffMax)
+            .delay(forAttempt: max(failures - 1, 0))
     }
 
     /// Something the system holds counts as one queued send, last seen there now: a message the session turned into

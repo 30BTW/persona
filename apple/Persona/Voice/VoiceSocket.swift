@@ -41,7 +41,6 @@ nonisolated final class HubVoiceSocket: VoiceSocket, @unchecked Sendable {
     private let lock = NSLock()
     private var handler: (@MainActor @Sendable (VoiceSocketEvent) -> Void)?
     private var done = false
-    private var awaitingPong = false
     private var reader: Task<Void, Never>?
     private var pinger: Task<Void, Never>?
 
@@ -63,28 +62,14 @@ nonisolated final class HubVoiceSocket: VoiceSocket, @unchecked Sendable {
             guard let self else { return }
             await self.read()
         }
-        let pinger = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: Self.pingEvery)
-                guard let self, !Task.isCancelled, !self.isDone else { return }
-                // The last ping had no answer in a whole interval: the link is dead even if nothing failed.
-                guard self.lock.withLock({ () -> Bool in
-                    defer { self.awaitingPong = true }
-                    return !self.awaitingPong
-                }) else {
-                    self.finish(VoiceSocketClose(reason: "no pong"))
-                    return
-                }
-                self.task.sendPing { @Sendable [weak self] error in
-                    guard let self else { return }
-                    if let error {
-                        self.finish(VoiceSocketClose(reason: error.localizedDescription))
-                    } else {
-                        self.lock.withLock { self.awaitingPong = false }
-                    }
-                }
+        let pinger = WebSocketKeepAlive.start(
+            task: task,
+            interval: Self.pingEvery,
+            isClosed: { [weak self] in self?.isDone ?? true },
+            onFailure: { [weak self] reason in
+                self?.finish(VoiceSocketClose(reason: reason))
             }
-        }
+        )
         lock.withLock {
             self.reader = reader
             self.pinger = pinger

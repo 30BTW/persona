@@ -83,13 +83,13 @@ public nonisolated struct QuestionReadsClient: Sendable {
 
     func load(_ session: AgentRef) async throws -> LoadedReads {
         let data = try await send(Request(method: .get, percentEncodedPath: Self.path(for: session), body: nil))
-        return try JSONDecoder().decode(LoadedReads.self, from: data)
+        return try JSON.plainDecoder.decode(LoadedReads.self, from: data)
     }
 
     func post(_ ids: [QuestionReadID], in session: AgentRef) async throws {
         let body = MarkRequest(ids: ids.map(\.rawValue))
         let data = try await send(Request(method: .post, percentEncodedPath: Self.path(for: session), body: body))
-        guard try JSONDecoder().decode(MarkResponse.self, from: data).ok else {
+        guard try JSON.plainDecoder.decode(MarkResponse.self, from: data).ok else {
             throw InvalidResponse.missingAcknowledgement
         }
     }

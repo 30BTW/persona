@@ -71,7 +71,7 @@ nonisolated extension APIClient {
 
     /// `id` escaped for one segment of a path.
     static func todoPath(_ id: String) -> String {
-        id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/?#"))) ?? id
+        HubPath.segment(id)
     }
 
     private struct TodoAnswer: Decodable, Sendable {
@@ -132,7 +132,7 @@ nonisolated extension APIClient {
             } catch let error as APIError where domain == nil && error.status == 404 {
                 // A Personal To-do has no Core task row: try the Personal module when it is on.
                 if taskRouteFeatures.personalTodosRoute == .module {
-                    let data = try await getDecodedOffMain("/api/v1/modules/personal-todos/items/\(path)", as: PersonalTodoReplyWire.self)
+                    let data = try await getDecodedOffMain("/api/v1/modules/personal-todos/items/\(path)", as: PersonalTodoReply.self)
                     let item = try checkedTodoIdentity(data.item.todo(manager: managerID), expected: id)
                     return viewed(item)
                 }
@@ -144,7 +144,7 @@ nonisolated extension APIClient {
             case .module:
                 do {
                     let data = try await getDecodedOffMain("/api/v1/modules/personal-todos/items/\(path)",
-                                                           as: PersonalTodoReplyWire.self)
+                                                           as: PersonalTodoReply.self)
                     let item = try checkedTodoIdentity(data.item.todo(manager: managerID), expected: id)
                     return ViewedTodo(todo: item, view: nil)
                 } catch let error where TaskRouteFallback.isUnavailable(error) {
@@ -186,7 +186,7 @@ nonisolated extension APIClient {
         return try await TaskRouteFallback.personalWrite(api: self) {
             let data = try await request("PUT", "/api/v1/modules/personal-todos/items/\(path)/someday",
                                          body: Body(until: until), opID: opID)
-            let item = try JSON.decoder.decode(PersonalTodoReplyWire.self, from: data).item
+            let item = try JSON.decoder.decode(PersonalTodoReply.self, from: data).item
             return try checkedTodoIdentity(item.todo(manager: managerID), expected: id)
         } legacy: {
             let data = try await request("PUT", "/api/v1/todos/\(path)/someday", body: Body(until: until), opID: opID)
@@ -204,7 +204,7 @@ nonisolated extension APIClient {
         }
         return try await TaskRouteFallback.personalWrite(api: self) {
             let data = try await request("DELETE", "/api/v1/modules/personal-todos/items/\(path)/someday", opID: opID)
-            let item = try JSON.decoder.decode(PersonalTodoReplyWire.self, from: data).item
+            let item = try JSON.decoder.decode(PersonalTodoReply.self, from: data).item
             return try checkedTodoIdentity(item.todo(manager: managerID), expected: id)
         } legacy: {
             let data = try await request("DELETE", "/api/v1/todos/\(path)/someday", opID: opID)
@@ -237,7 +237,7 @@ nonisolated extension APIClient {
                 return try await TaskRouteFallback.twinWrite(canonical: true) {
                     let data = try await request("PATCH", "/api/v1/tasks/\(path)", body: body,
                                                  timeout: timeout, opID: opID)
-                    let reply = try JSON.decoder.decode(CoreTaskWriteReplyWire.self, from: data)
+                    let reply = try JSON.decoder.decode(CoreTaskWriteReply.self, from: data)
                     return TodoWriteReply(todo: try checkedTodoIdentity(reply.task.todo(), expected: id),
                                           stillRunning: reply.stillRunning)
                 } legacy: {
@@ -255,7 +255,7 @@ nonisolated extension APIClient {
             return try await TaskRouteFallback.personalWrite(api: self) {
                 let data = try await request("PATCH", "/api/v1/modules/personal-todos/items/\(path)", body: body,
                                              timeout: timeout, opID: opID)
-                let item = try JSON.decoder.decode(PersonalTodoReplyWire.self, from: data).item
+                let item = try JSON.decoder.decode(PersonalTodoReply.self, from: data).item
                 return TodoWriteReply(todo: try checkedTodoIdentity(item.todo(manager: managerID), expected: id),
                                       stillRunning: nil)
             } legacy: {
@@ -316,7 +316,7 @@ nonisolated extension APIClient {
             if taskWriteRoutes {
                 return try await TaskRouteFallback.twinWrite(canonical: true) {
                     let data = try await request("POST", "/api/v1/tasks", body: body, opID: opID)
-                    return try JSON.decoder.decode(CoreTaskWriteReplyWire.self, from: data).task.todo()
+                    return try JSON.decoder.decode(CoreTaskWriteReply.self, from: data).task.todo()
                 } legacy: {
                     let data = try await request("POST", "/api/v1/todos", body: body, opID: opID)
                     return try JSON.decoder.decode(TodoAnswer.self, from: data).todo
@@ -328,7 +328,7 @@ nonisolated extension APIClient {
             let personal = PersonalBody(title: title, notes: notes, dueAt: dueAt, dueDate: dueDate)
             return try await TaskRouteFallback.personalWrite(api: self) {
                 let data = try await request("POST", "/api/v1/modules/personal-todos/items", body: personal, opID: opID)
-                return try JSON.decoder.decode(PersonalTodoReplyWire.self, from: data).item.todo(manager: managerID)
+                return try JSON.decoder.decode(PersonalTodoReply.self, from: data).item.todo(manager: managerID)
             } legacy: {
                 let data = try await request("POST", "/api/v1/todos", body: body, opID: opID)
                 return try JSON.decoder.decode(TodoAnswer.self, from: data).todo
@@ -356,7 +356,7 @@ nonisolated extension APIClient {
         let path = Self.todoPath(id)
         return try await TaskRouteFallback.personalWrite(api: self) {
             let data = try await request("PUT", "/api/v1/modules/personal-todos/items/\(path)/restored")
-            let item = try JSON.decoder.decode(PersonalTodoReplyWire.self, from: data).item
+            let item = try JSON.decoder.decode(PersonalTodoReply.self, from: data).item
             return try checkedTodoIdentity(item.todo(manager: managerID), expected: id)
         } legacy: {
             let data = try await request("PUT", "/api/v1/todos/\(path)/restored")

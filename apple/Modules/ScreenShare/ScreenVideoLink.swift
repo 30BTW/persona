@@ -1,4 +1,5 @@
 import Foundation
+import PersonaWire
 
 /// The cap the phone puts on the video channel (#3954, docs/extensions/computer-use.md "Adaptation"): the helper's
 /// bandwidth adaptation works under it. 12 Mbit/s on Wi-Fi, 4 on cellular, 1.5 in Low Data Mode; 15 frames a second in
@@ -31,21 +32,26 @@ nonisolated struct ScreenVideoBudget: Equatable, Sendable {
 nonisolated struct ScreenVideoBackoff: Equatable, Sendable {
     let first: Duration
     let longest: Duration
-    private(set) var next: Duration
+    private var state: ExponentialBackoff
+
+    var next: Duration {
+        state.duration(forAttempt: state.attempt)
+    }
 
     init(first: Duration = .seconds(30), longest: Duration = .seconds(300)) {
         self.first = first
         self.longest = longest
-        next = first
+        let firstSeconds = Double(first.components.seconds) + Double(first.components.attoseconds) / 1e18
+        let longestSeconds = Double(longest.components.seconds) + Double(longest.components.attoseconds) / 1e18
+        self.state = ExponentialBackoff(base: firstSeconds, cap: longestSeconds)
     }
 
     /// The wait before this retry; the one after is twice as long.
     mutating func take() -> Duration {
-        defer { next = min(next * 2, longest) }
-        return next
+        state.nextDuration()
     }
 
-    mutating func reset() { next = first }
+    mutating func reset() { state.reset() }
 }
 
 /// Why the page shows VNC while video was chosen (#3954), in words anyone reads: no protocol or codec names.

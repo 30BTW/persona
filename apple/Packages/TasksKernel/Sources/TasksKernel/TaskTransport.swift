@@ -25,33 +25,26 @@ public struct TaskTransport: Sendable {
         body: Data? = nil
     ) async throws -> Response {
         try Task.checkCancellation()
-        guard var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false),
-              components.host != nil,
-              components.scheme == "https" || components.scheme == "http" else {
+        guard let url = HubHTTPRequestBuilder.apiURL(
+            baseURL: baseURL,
+            segments: path,
+            query: query,
+            requireCleanBase: false,
+            validateSegments: true,
+            escapePlusInQuery: true
+        ) else {
             throw TaskRequestError.invalidURL
         }
-        let segmentCharacters = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")
-        let segments = try path.map { segment in
-            guard !segment.isEmpty, segment != ".", segment != "..",
-                  let encoded = segment.addingPercentEncoding(withAllowedCharacters: segmentCharacters) else {
-                throw TaskRequestError.invalidURL
-            }
-            return encoded
-        }
-        let prefix = components.percentEncodedPath.replacingOccurrences(of: "/+$", with: "", options: .regularExpression)
-        components.percentEncodedPath = prefix + "/api/v1/" + segments.joined(separator: "/")
-        components.queryItems = query.isEmpty ? nil : query
-        // Foundation leaves a literal + in queries. Go's form query parser reads it as a space.
-        components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
-        components.fragment = nil
-        guard let url = components.url else { throw TaskRequestError.invalidURL }
 
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
-        request.httpMethod = method
-        request.httpBody = body
-        for (field, value) in headers { request.setValue(value, forHTTPHeaderField: field) }
-        if let body, !body.isEmpty { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
-        if let manager { request.setValue(manager.rawValue, forHTTPHeaderField: "X-Persona-Manager") }
+        let request = HubHTTPRequestBuilder.build(
+            url: url,
+            method: method,
+            body: body,
+            managerID: manager?.rawValue,
+            headers: headers,
+            cachePolicy: .reloadIgnoringLocalCacheData,
+            contentTypeOnEmptyBody: false
+        )
 
         let (data, response) = try await send(request)
         try Task.checkCancellation()
@@ -67,8 +60,8 @@ public struct TaskTransport: Sendable {
         let http: HTTPURLResponse
 
         package func checked() throws -> Response {
-            guard (200..<300).contains(http.statusCode) else {
-                let error = try? JSON.plainDecoder.decode(ErrorBody.self, from: data)
+            guard HubHTTPRequestBuilder.isSuccessStatus(http.statusCode) else {
+                let error = HubHTTPErrorEnvelope.decode(from: data)
                 throw TaskRequestError.http(status: http.statusCode, code: error?.code, message: error?.error)
             }
             return self
@@ -79,11 +72,6 @@ public struct TaskTransport: Sendable {
 
         package func decode<T: Decodable>(_ type: T.Type) throws -> T {
             try TaskTransport.decode(type, from: checked().data)
-        }
-
-        private struct ErrorBody: Decodable {
-            let code: String?
-            let error: String?
         }
     }
 }

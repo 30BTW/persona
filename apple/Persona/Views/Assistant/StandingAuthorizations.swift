@@ -1,3 +1,4 @@
+import PersonaWire
 import SwiftUI
 
 // Standing authorizations (#7002; the web's Settings › Assistant › Standing authorizations, #4509): go-aheads the owner
@@ -92,7 +93,7 @@ extension APIClient {
 
     /// Revokes one. The hub answers `{"ok":true,"revision"}`, also for one that is gone already.
     func revokeStandingAuthorization(_ id: String) async throws {
-        let part = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/?#"))) ?? id
+        let part = HubPath.segment(id)
         _ = try await request("DELETE", "/api/v1/assistant/standing-authorizations/\(part)")
     }
 }

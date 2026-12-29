@@ -539,8 +539,7 @@ nonisolated struct ConversationTopicPatchInput: Encodable, Sendable {
 
 extension APIClient {
     private static func topicSegment(_ raw: String) -> String {
-        let allowed = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/?#%"))
-        return raw.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
+        HubPath.segment(raw)
     }
 
     /// Reads one logical conversation's review board; old-hub 404 and 503 map to unavailable, never zero counts.

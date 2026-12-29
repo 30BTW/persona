@@ -47,17 +47,20 @@ nonisolated struct PasswordLoginRequest: Sendable {
               let code = parts.queryItems?.first(where: { $0.name == "code" })?.value,
               code.range(of: "^[A-Za-z0-9_-]{43}$", options: .regularExpression) != nil
         else { throw APIError(status: 0, message: interfaceText("Invalid sign-in callback. Try again")) }
-        var request = URLRequest(url: server.appending(path: "api/v1/auth/password/exchange"))
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONEncoder().encode(["code": code, "verifier": verifier])
-        let session = URLSession(configuration: .ephemeral, delegate: PasswordLoginRedirectGuard(), delegateQueue: nil)
+        let request = HubHTTPRequestBuilder.build(
+            url: server.appending(path: "api/v1/auth/password/exchange"),
+            method: "POST",
+            body: try JSON.plainEncoder.encode(["code": code, "verifier": verifier]),
+            cachePolicy: .useProtocolCachePolicy,
+            contentTypeOnEmptyBody: true
+        )
+        let session = URLSession(configuration: .ephemeral, delegate: HubRedirectPolicyDelegate.blockAll, delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         let (data, response) = try await session.data(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else {
             throw APIError(status: 0, message: interfaceText("Sign-in authorization has expired. Sign in again"))
         }
-        let credential = try JSONDecoder().decode(Credential.self, from: data)
+        let credential = try JSON.plainDecoder.decode(Credential.self, from: data)
         guard credential.token.hasPrefix("jd_"), credential.id.hasPrefix("dev_") else {
             throw APIError(status: 0, message: interfaceText("Invalid device credential"))
         }
@@ -75,17 +78,5 @@ nonisolated struct PasswordLoginRequest: Sendable {
     private static func encode(_ data: Data) -> String {
         data.base64EncodedString().replacingOccurrences(of: "+", with: "-")
             .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
-    }
-}
-
-private nonisolated final class PasswordLoginRedirectGuard: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
-        completionHandler(nil)
-    }
-
-    func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
-        HubRedirects.finished?(task, metrics)
-        HubRedirects.measured?(task, metrics)
     }
 }

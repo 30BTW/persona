@@ -35,7 +35,8 @@ nonisolated struct LinkDrop: Equatable, Sendable {
     static func retryDelay(attempt: Int, restart: Bool, sinceDrop: TimeInterval, rand: Double) -> TimeInterval {
         if restart && sinceDrop < restartFast { return attempt == 0 ? 0.15 + rand * 0.25 : 0.5 + rand * 0.5 }
         if attempt == 0 { return 0.3 + rand * 0.3 }
-        return min(20, pow(2, Double(attempt - 1))) * (0.8 + rand * 0.4)
+        return ExponentialBackoff(base: 1, cap: 20, factor: 2, jitter: 0.2)
+            .delay(forAttempt: attempt - 1, randomUnit: rand)
     }
 }
 

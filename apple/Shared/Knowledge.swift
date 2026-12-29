@@ -605,10 +605,10 @@ extension APIClient {
         return r.results
     }
     nonisolated static func kbID(_ id: String) -> String {
-        id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(["/"])) ?? id
+        HubPath.segment(id)
     }
     func kbUpdate(_ kind: String, id: String, _ u: KBUpdate) async throws {
-        _ = try await request("PUT", "/api/v1/kb/\(kind)/\(id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(["/"])) ?? id)", body: u)
+        _ = try await request("PUT", "/api/v1/kb/\(kind)/\(Self.kbID(id))", body: u)
     }
     /// Deletes a project softly: it goes to the trash, from where `kbRestore` brings it back.
     func kbDeleteProject(_ id: String) async throws -> KBTrashEntry {

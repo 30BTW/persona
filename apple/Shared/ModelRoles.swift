@@ -247,7 +247,6 @@ extension APIClient {
     }
 
     private static func modelRolePath(_ id: String) -> String {
-        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
-        return modelRolesPath + "/" + (id.addingPercentEncoding(withAllowedCharacters: allowed) ?? id)
+        modelRolesPath + "/" + HubPath.segment(id)
     }
 }

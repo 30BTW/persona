@@ -892,7 +892,7 @@ extension APIClient {
     func inboxSenders(_ id: String, version: Int? = nil) async throws -> OutboundSendersResponse {
         var query: [String: String] = [:]
         if let version { query["version"] = String(version) }
-        let encodedID = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(["/"])) ?? id
+        let encodedID = HubPath.segment(id)
         let data = try await request("GET", "/api/v1/inbox/" + encodedID + "/senders", query: query)
         return try JSON.decoder.decode(OutboundSendersResponse.self, from: data)
     }

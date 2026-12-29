@@ -363,7 +363,7 @@ final class TasksStore {
                   conversationGenerations[conversation, default: 0] == conversationGeneration else { return }
             var since = first
             var cursor = feedCursors[conversation]
-            var seenCursors: Set<String> = []
+            var pager = CursorPager(maxPages: FeedPaging.maxPages, initialCursor: cursor)
             for _ in 0..<FeedPaging.maxPages {
                 let writes = messageWrites
                 let res: APIClient.FeedResponse
@@ -379,6 +379,7 @@ final class TasksStore {
                     cursor = nil
                     since = nil
                     feedCursors[conversation] = nil
+                    pager.reset()
                     continue
                 } catch { return }
                 guard !Task.isCancelled, generation == ticket, feedWindows[conversation] == window,
@@ -394,6 +395,7 @@ final class TasksStore {
                     if since != nil || cursor != nil {
                         since = nil
                         cursor = nil
+                        pager.reset()
                         continue
                     }
                 }
@@ -404,6 +406,7 @@ final class TasksStore {
                 if cursor != nil, res.nextCursor == nil {
                     cursor = nil
                     feedCursors[conversation] = nil
+                    pager.reset()
                     continue
                 }
                 // The cards' snapshot comes whole with every page: what an event missed comes back here.
@@ -423,7 +426,7 @@ final class TasksStore {
                         return
                     }
                     feedRecoveryPending.insert(conversation)
-                    guard next != cursor, seenCursors.insert(next).inserted else {
+                    guard next != cursor, pager.markVisited(next) else {
                         feedCursors[conversation] = nil
                         incompleteFeed()
                         return
@@ -823,19 +826,17 @@ final class TasksStore {
         let ticket = generation
         let conversationGeneration = conversationTicket(conversation)
         Task {
+            var pager = CursorPager(maxPages: FeedPaging.maxPages)
             var cursor: String?
-            var seenCursors: Set<String> = []
             var collected: [TimelineEntryMeta] = []
-            for _ in 0..<FeedPaging.maxPages {
+            while true {
                 guard let res = try? await api.feed(conversation: conversation, since: nil, cursor: cursor,
                                                     timelineMeta: true),
                       !Task.isCancelled, generation == ticket, feedWindows[conversation] == window,
                       conversationGenerations[conversation, default: 0] == conversationGeneration,
                       !isForgotten(conversation, group: group) else { return }
                 if let entries = res.timelineEntries { collected.append(contentsOf: entries) }
-                guard let next = res.nextCursor, !next.isEmpty, next != cursor, seenCursors.insert(next).inserted else {
-                    break
-                }
+                guard case .next(let next) = pager.advance(nextCursor: res.nextCursor) else { break }
                 cursor = next
             }
             recordTimelineEntries(collected, for: conversation, group: group, replace: true)

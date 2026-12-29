@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import PersonaWire
 
 /// Entry availability is independent of the personal list's search, unread filters and removed rows.
 @MainActor @Observable final class PersonalAgentEntryModel {
@@ -139,22 +140,15 @@ import Observation
     /// so bots beyond page 1 are still recognized without adding network traffic to non-bot or single-page lists.
     private func fetchPagedBotChats(_ api: APIClient, configured: Set<String>, group: String) async -> Set<SessionKey> {
         var out: Set<SessionKey> = []
-        var next: String?
-        var cursors = Set<String>()
-        var pages = 0
         do {
-            repeat {
-                let page = try await api.personalAgentListPage(SessionListQuery(provider: "bot"), cursor: next)
-                pages += 1
-                for row in page.sessions where configured.contains(row.source) {
-                    if let chat = row.botChat(group: group) { out.insert(chat) }
+            let pages = try await CursorPager.collectAll(maxPages: 5) { cursor -> ([SessionKey], String?) in
+                let page = try await api.personalAgentListPage(SessionListQuery(provider: "bot"), cursor: cursor)
+                let keys = page.sessions.compactMap { row in
+                    configured.contains(row.source) ? row.botChat(group: group) : nil
                 }
-                if page.hasMore == true, pages < 5, let cursor = page.nextCursor, cursors.insert(cursor).inserted {
-                    next = cursor
-                } else {
-                    next = nil
-                }
-            } while next != nil
+                return (keys, page.hasMore == true ? page.nextCursor : nil)
+            }
+            for keys in pages { out.formUnion(keys) }
         } catch {}
         return out
     }
@@ -218,7 +212,7 @@ import Observation
     private func refreshIncremental(_ api: APIClient, since: String, configured: Set<String>, botSources: Set<String>,
                                     key: Connection, request: UInt64) async throws -> Bool {
         var next: String?
-        var cursors = Set<String>()
+        var pager = CursorPager()
         var upserts: [String: KnownSession] = [:]
         var removals = Set<String>()
         var target: String?
@@ -246,7 +240,7 @@ import Observation
                 removals.formUnion(page.remove ?? [])
                 deltaTotal = page.total ?? deltaTotal
                 if page.hasMore == true {
-                    guard let cursor = page.nextCursor, cursors.insert(cursor).inserted else {
+                    guard case .next(let cursor) = pager.advance(nextCursor: page.nextCursor) else {
                         throw APIError(status: 409, message: "Invalid list cursor")
                     }
                     next = cursor

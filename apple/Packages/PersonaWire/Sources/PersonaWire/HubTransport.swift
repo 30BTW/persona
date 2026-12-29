@@ -67,8 +67,9 @@ public nonisolated enum HubTransport {
         guard let local = via(hub), var comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
               let target = URLComponents(url: local, resolvingAgainstBaseURL: false) else { return url }
         // A WebSocket keeps its kind: ws(s) to the hub is ws through the tunnel (the tunnel itself is plain TCP).
-        let ws = comps.scheme == "ws" || comps.scheme == "wss"
-        comps.scheme = ws ? (target.scheme == "https" ? "wss" : "ws") : target.scheme
+        let scheme = comps.scheme?.lowercased()
+        let ws = scheme == "ws" || scheme == "wss"
+        comps.scheme = ws ? WebSocketKeepAlive.scheme(for: target.scheme) : target.scheme
         comps.host = target.host
         comps.port = target.port
         return comps.url ?? url

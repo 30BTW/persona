@@ -59,8 +59,8 @@ nonisolated struct IntegrationsHubScope: Equatable, Sendable {
 
 /// Keeps redirects disabled so device credentials and manager headers are never forwarded to another host,
 /// and the response always comes from the requested route (`docs/apple/integrations.md`).
-nonisolated final class IntegrationsNoRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-    static let shared = IntegrationsNoRedirectDelegate()
+nonisolated enum IntegrationsNoRedirectDelegate {
+    static let shared: HubRedirectPolicyDelegate = .blockAll
 
     static let session: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
@@ -70,21 +70,6 @@ nonisolated final class IntegrationsNoRedirectDelegate: NSObject, URLSessionTask
         configuration.timeoutIntervalForResource = 60
         return URLSession(configuration: configuration)
     }()
-
-    func urlSession(
-        _ session: URLSession,
-        task: URLSessionTask,
-        willPerformHTTPRedirection response: HTTPURLResponse,
-        newRequest request: URLRequest,
-        completionHandler: @escaping @Sendable (URLRequest?) -> Void
-    ) {
-        completionHandler(nil)
-    }
-
-    func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
-        HubRedirects.finished?(task, metrics)
-        HubRedirects.measured?(task, metrics)
-    }
 }
 
 /// Builds the authenticated, no-redirect transport handed to `IntegrationsClient`.

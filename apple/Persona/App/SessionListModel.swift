@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import PersonaWire
 
 /// One filtered, frozen list window. HTTP work is serialized; changing the query cancels and fences the old work.
 /// Delta upserts outside the window do not become rows. Their overlay only prevents a later frozen page resurrecting
@@ -205,10 +206,10 @@ import Observation
                 let complete = first && self.query.legacy && page.isPaged
                 if complete {
                     // Every frozen page of the same revision, so the copy is complete before `since` follows it.
-                    var cursors = Set<String>()
+                    var pager = CursorPager()
                     while page.hasMore == true {
                         guard let next = page.nextCursor else { throw APIError(status: 0, message: "Missing list cursor") }
-                        guard cursors.insert(next).inserted else { throw APIError(status: 0, message: "Repeated list cursor") }
+                        guard pager.markVisited(next) else { throw APIError(status: 0, message: "Repeated list cursor") }
                         let more = try await self.fetch(self.query, next, nil)
                         try Task.checkCancellation()
                         guard self.generation == gen else { return }
@@ -308,6 +309,7 @@ import Observation
             guard let self else { return }
             do {
                 var next: String?
+                var pager = CursorPager()
                 var upserts: [String: Row] = [:]
                 var removals = Set<String>()
                 var target: String?
@@ -332,8 +334,13 @@ import Observation
                         removals.insert(key)
                     }
                     total = page.total ?? total
-                    next = page.hasMore == true ? page.nextCursor : nil
-                    if page.hasMore == true && next == nil { throw APIError(status: 0, message: "Missing list cursor") }
+                    if page.hasMore == true {
+                        guard let candidate = page.nextCursor else { throw APIError(status: 0, message: "Missing list cursor") }
+                        guard pager.markVisited(candidate) else { throw APIError(status: 0, message: "Repeated list cursor") }
+                        next = candidate
+                    } else {
+                        next = nil
+                    }
                 } while next != nil
                 // A complete copy counts its own rows. A window uses embedded counts or, separately, the hub's own.
                 var counts = embeddedCounts
@@ -396,7 +403,9 @@ import Observation
         guard generation == gen else { return }
         var fresh = unique(first.sessions)
         var page = first
+        var pager = CursorPager()
         while fresh.count < depth, page.hasMore == true, let next = page.nextCursor {
+            guard pager.markVisited(next) else { throw APIError(status: 0, message: "Repeated list cursor") }
             page = try await fetch(query, next, nil)
             try Task.checkCancellation()
             guard generation == gen else { return }

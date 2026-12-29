@@ -343,7 +343,9 @@ nonisolated enum DownloadRetry {
     /// had no network and has one again.
     static func pause(after failures: Int, offline: Bool) async throws {
         if offline, await NetworkReturn.wait(atMost: networkWait) == .cameBack { return try Task.checkCancellation() }
-        try await Task.sleep(for: backoff * (1 << min(max(failures - 1, 0), 2)))
+        let baseSeconds = Double(backoff.components.seconds) + Double(backoff.components.attoseconds) / 1e18
+        let wait = ExponentialBackoff(base: baseSeconds, cap: baseSeconds * 4).duration(forAttempt: max(failures - 1, 0))
+        try await Task.sleep(for: wait)
     }
 }
 

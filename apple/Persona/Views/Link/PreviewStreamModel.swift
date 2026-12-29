@@ -335,7 +335,6 @@ nonisolated final class HubPreviewStreamSocket: PreviewStreamSocket, @unchecked 
     private var delegate: PreviewStreamWSDelegate?
     private var done = false
     private var opened = false
-    private var awaitingPong = false
     private var reader: Task<Void, Never>?
     private var pinger: Task<Void, Never>?
 
@@ -377,27 +376,14 @@ nonisolated final class HubPreviewStreamSocket: PreviewStreamSocket, @unchecked 
             guard let self else { return }
             await self.readLoop()
         }
-        let pinger = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: Self.pingEvery)
-                guard let self, !Task.isCancelled, !self.isDone else { return }
-                guard self.lock.withLock({ () -> Bool in
-                    defer { self.awaitingPong = true }
-                    return !self.awaitingPong
-                }) else {
-                    self.finish(status: nil, reason: "no pong")
-                    return
-                }
-                self.task.sendPing { @Sendable [weak self] error in
-                    guard let self else { return }
-                    if let error {
-                        self.finish(status: nil, reason: error.localizedDescription)
-                    } else {
-                        self.lock.withLock { self.awaitingPong = false }
-                    }
-                }
+        let pinger = WebSocketKeepAlive.start(
+            task: task,
+            interval: Self.pingEvery,
+            isClosed: { [weak self] in self?.isDone ?? true },
+            onFailure: { [weak self] reason in
+                self?.finish(status: nil, reason: reason)
             }
-        }
+        )
         lock.withLock {
             self.reader = reader
             self.pinger = pinger
@@ -632,12 +618,7 @@ nonisolated enum PreviewStreamLogic {
         viewport: PreviewViewport,
         config: ServerConfig
     ) -> URLRequest {
-        var comps = URLComponents(url: config.url, resolvingAgainstBaseURL: false)!
-        var base = comps.percentEncodedPath
-        if base.hasSuffix("/") { base.removeLast() }
-        let encMachine = machine.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? machine
-        comps.percentEncodedPath = base + "/api/v1/machines/\(encMachine)/preview/connect"
-        comps.scheme = config.url.scheme == "https" ? "wss" : "ws"
+        let encMachine = HubPath.segment(machine)
         let dprString = viewport.dpr.rounded() == viewport.dpr ? String(Int(viewport.dpr)) : String(viewport.dpr)
         var items = [
             URLQueryItem(name: "port", value: String(port)),
@@ -649,8 +630,12 @@ nonisolated enum PreviewStreamLogic {
         if viewport.mobile {
             items.append(URLQueryItem(name: "mobile", value: "1"))
         }
-        comps.queryItems = items
-        var req = URLRequest(url: HubTransport.resolve(comps.url!, hub: config.url), timeoutInterval: 40)
+        let wsURL = WebSocketKeepAlive.webSocketURL(
+            from: config.url,
+            percentEncodedPathSuffix: "/api/v1/machines/\(encMachine)/preview/connect",
+            queryItems: items
+        )!
+        var req = URLRequest(url: HubTransport.resolve(wsURL, hub: config.url), timeoutInterval: 40)
         config.authorize(&req)
         req.setValue(LanguageStore.shared.launched, forHTTPHeaderField: "Accept-Language")
         return req
@@ -1150,7 +1135,8 @@ final class PreviewStreamModel {
             }
             reconnectAttempt += 1
             connection = .reconnecting(attempt: reconnectAttempt)
-            let delaySeconds = min(15, 1 << min(reconnectAttempt - 1, 4))
+            let delaySeconds = ExponentialBackoff(base: 1, cap: 15, factor: 2, jitter: 0.2)
+                .delay(forAttempt: reconnectAttempt - 1)
             connectTask?.cancel()
             connectTask = Task { @MainActor [weak self] in
                 do { try await self?.deps.sleep(.seconds(delaySeconds)) } catch { return }

@@ -1,5 +1,6 @@
 import Foundation
 import ImageIO
+import PersonaWire
 
 /// Public extension artwork never shares the hub's authenticated transport.
 /// Decoded thumbnails are bounded and requests for the same URL/pixel size are coalesced.
@@ -69,7 +70,15 @@ import ImageIO
         return Thumbnail(image: image)
     }
 
-    private nonisolated static let redirectPolicy = RedirectPolicy()
+    private nonisolated static let redirectPolicy = HubRedirectPolicyDelegate(
+        policy: .custom { _, request, _ in
+            guard let target = request.url, ExtensionImageCache.url(target.absoluteString) != nil else { return nil }
+            var clean = URLRequest(url: target)
+            clean.httpShouldHandleCookies = false
+            return clean
+        },
+        reportMetrics: false
+    )
     nonisolated static let session: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false
@@ -81,15 +90,4 @@ import ImageIO
         configuration.urlCache = URLCache(memoryCapacity: 8 << 20, diskCapacity: 0)
         return URLSession(configuration: configuration, delegate: redirectPolicy, delegateQueue: nil)
     }()
-
-    private nonisolated final class RedirectPolicy: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-        func urlSession(_ session: URLSession, task: URLSessionTask,
-                        willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
-                        completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
-            guard ExtensionImageCache.url(request.url?.absoluteString) != nil else { completionHandler(nil); return }
-            var clean = URLRequest(url: request.url!)
-            clean.httpShouldHandleCookies = false
-            completionHandler(clean)
-        }
-    }
 }

@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import PersonaWire
 
 /// Child sessions the hub folds under their parent (`folded_under`, docs/protocol/protocol.md "Session hierarchy").
 /// A child is a row of its own only when this list does not hold that parent. The parent's own `state` stays its own
@@ -531,17 +532,19 @@ struct FetchHint: Equatable {
     private func refresh(parent: SessionKey, api: APIClient, retry: Bool, transform: ([Session]) -> [Session]) async {
         let since = revision[parent]
         do {
+            var pager = CursorPager(maxPages: 40)
             var cursor: String?
             var changes: [Session] = []
             var removals: [SessionKey] = []
             var next: String?
-            for _ in 0..<40 {
+            while true {
                 let page = try await api.childSessionPage(machine: parent.machineID, parent: parent.sessionID,
                                                            cursor: cursor, since: cursor == nil ? since : nil)
                 changes += page.sessions
                 removals += (page.remove ?? []).compactMap { SessionListIdentity.runtime($0, group: parent.group) }
                 next = page.revision ?? next
-                guard page.hasMore == true, let more = page.nextCursor, !more.isEmpty else { break }
+                let candidate = page.hasMore == true ? page.nextCursor : nil
+                guard case .next(let more) = pager.advance(nextCursor: candidate) else { break }
                 cursor = more
             }
             let merged = ChildSessions.merge(held: heldNow[parent] ?? [], changes: changes, removals: removals,

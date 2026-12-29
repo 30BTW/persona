@@ -48,7 +48,7 @@ nonisolated struct VideoFileSource: Sendable {
             request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
             // If-Range would turn a changed file into a complete 200 response instead of rejecting it.
             if let revision { request.setValue(revision, forHTTPHeaderField: "If-Match") }
-            let (bytes, response) = try await activeSession.bytes(for: request, delegate: VideoFileRedirectGuard())
+            let (bytes, response) = try await activeSession.bytes(for: request, delegate: HubRedirectPolicyDelegate.blockAll)
             defer { bytes.task.cancel() }
             return try await withTaskCancellationHandler {
                 guard let response = response as? HTTPURLResponse else { throw Self.invalidResponse }
@@ -97,19 +97,6 @@ nonisolated struct VideoFileSource: Sendable {
         if response.expectedContentLength >= 0, response.expectedContentLength != range.count { throw invalidResponse }
         return VideoFileRange(range: range, total: total, revision: etag,
                               mime: response.mimeType ?? "application/octet-stream", data: Data())
-    }
-}
-
-/// File reads must stay at the configured hub; never forward its bearer token through a redirect.
-nonisolated private final class VideoFileRedirectGuard: NSObject, URLSessionTaskDelegate, Sendable {
-    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
-        completionHandler(nil)
-    }
-
-    func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
-        HubRedirects.finished?(task, metrics)
-        HubRedirects.measured?(task, metrics)
     }
 }
 

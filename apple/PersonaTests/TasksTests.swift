@@ -1,5 +1,6 @@
 import Foundation
 import MapKit
+import PersonalTodos
 import Testing
 @testable import Persona
 import PersonaWire
@@ -202,9 +203,9 @@ struct TasksTests {
         #expect(!working.failedToStart)
 
         let narrow = try decode(#"""
-        {"id":"todo_followup","title":"Read-only review","phase":"idle","idle":{"reason":"finished"},
+        {"id":"todo_followup","manager":"work","title":"Read-only review","phase":"idle","idle":{"reason":"finished"},
          "updated_at":"2026-12-01T00:02:00Z"}
-        """#, as: CoreTaskSummaryWire.self).todo()
+        """#, as: TaskSummary.self).todo()
         #expect(narrow.failedToStart == detail.failedToStart)
         let merged = detail.mergingCoreSummary(narrow)
         #expect(!merged.failedToStart)
@@ -218,10 +219,10 @@ struct TasksTests {
          "start_error":"launcher_missing","agents":[]}
         """#, as: TodoItem.self)
         let narrow = try decode(#"""
-        {"id":"todo_initial","title":"Initial launch","phase":"idle","idle":{"reason":"start_failed"},
+        {"id":"todo_initial","manager":"work","title":"Initial launch","phase":"idle","idle":{"reason":"start_failed"},
          "failed_start_superseded":false,"done_at":"2026-12-01T00:01:00Z",
          "updated_at":"2026-12-01T00:01:00Z"}
-        """#, as: CoreTaskSummaryWire.self).todo()
+        """#, as: TaskSummary.self).todo()
         #expect(detail.failedToStart && narrow.failedToStart)
         #expect(TaskState(todo: detail, agents: []) == .failed)
         #expect(TaskState(todo: narrow, agents: []) == .failed)
@@ -231,9 +232,9 @@ struct TasksTests {
         needsRetry.coreIdle = nil
         #expect(needsRetry.failedToStart)
         let narrowRetry = try decode(#"""
-        {"id":"todo_initial","title":"Initial launch","phase":"needs_you","needs":{"kind":"retry"},
+        {"id":"todo_initial","manager":"work","title":"Initial launch","phase":"needs_you","needs":{"kind":"retry"},
          "updated_at":"2026-12-01T00:01:00Z"}
-        """#, as: CoreTaskSummaryWire.self).todo()
+        """#, as: TaskSummary.self).todo()
         #expect(narrowRetry.failedToStart)
         #expect(TaskState(todo: narrowRetry, agents: []) == .failed)
     }
@@ -315,10 +316,10 @@ struct TasksTests {
          "updated_at":"2026-12-01T00:01:00Z","start_error":"launcher_missing","agents":[]}
         """#, as: TodoItem.self)
         let narrow = try decode(#"""
-        {"id":"todo_superseded_initial","title":"Initial launch","phase":"idle","idle":{"reason":"start_failed"},
+        {"id":"todo_superseded_initial","manager":"work","title":"Initial launch","phase":"idle","idle":{"reason":"start_failed"},
          "failed_start_superseded":true,"done_at":"2026-12-01T00:01:00Z",
          "updated_at":"2026-12-01T00:01:00Z"}
-        """#, as: CoreTaskSummaryWire.self).todo()
+        """#, as: TaskSummary.self).todo()
         let merged = detail.mergingCoreSummary(narrow)
         let now = try #require(merged.doneAt)
         let superseded = TodoTriageLogic.supersededFailedStarts([merged], now: now)
@@ -345,10 +346,10 @@ struct TasksTests {
                 "outcome":"decide","options":[{"label":"A"}]}}
         """#, as: TodoItem.self)
         let nextRound = try decode(#"""
-        {"id":"t1","phase":"needs_you","ask_pending":true,
+        {"id":"t1","manager":"work","title":"Ship","phase":"needs_you","ask_pending":true,
          "updated_at":"2026-12-01T00:06:00Z",
          "needs":{"kind":"decision","since":"2026-12-01T01:02:00Z"}}
-        """#, as: CoreTaskSummaryWire.self).todo()
+        """#, as: TaskSummary.self).todo()
 
         let merged = previous.mergingCoreSummary(nextRound)
 
@@ -370,10 +371,10 @@ struct TasksTests {
          "supervision":{"supervisor":"main","state":"pending_review","round":1}}
         """#, as: TodoItem.self)
         let reviewed = try decode(#"""
-        {"id":"t1","phase":"needs_you","ask_pending":true,
+        {"id":"t1","manager":"work","title":"Ship","phase":"needs_you","ask_pending":true,
          "updated_at":"2026-12-01T00:06:00Z",
          "needs":{"kind":"decision","since":"2026-12-01T00:35:22Z"}}
-        """#, as: CoreTaskSummaryWire.self).todo()
+        """#, as: TaskSummary.self).todo()
 
         let merged = working.mergingCoreSummary(reviewed)
 
@@ -395,10 +396,10 @@ struct TasksTests {
                "outcome":"decide","options":[{"label":"A"}]}}
         """#, as: TodoItem.self)
         let sameRound = try decode(#"""
-        {"id":"t1","phase":"needs_you","ask_pending":true,
+        {"id":"t1","manager":"work","title":"Ship","phase":"needs_you","ask_pending":true,
          "updated_at":"2026-12-01T00:06:00Z",
          "needs":{"kind":"decision","since":"2026-12-01T00:35:22Z"}}
-        """#, as: CoreTaskSummaryWire.self).todo()
+        """#, as: TaskSummary.self).todo()
 
         let merged = previous.mergingCoreSummary(sameRound)
 
@@ -417,8 +418,8 @@ struct TasksTests {
         legacy.corePhase = nil
         legacy.askPending = nil
         let working = try decode(#"""
-        {"id":"t1","phase":"working","updated_at":"2026-12-01T00:06:00Z"}
-        """#, as: CoreTaskSummaryWire.self).todo()
+        {"id":"t1","manager":"work","title":"Ship","phase":"working","updated_at":"2026-12-01T00:06:00Z"}
+        """#, as: TaskSummary.self).todo()
 
         let merged = legacy.mergingCoreSummary(working)
 
@@ -630,6 +631,65 @@ struct TasksTests {
         """#, as: FeedItem.self)
         #expect(item.kind == .message && item.ref == "lark:f1:12" && item.todoID == "t1" && item.chat == "发版群")
         #expect(item.sender == "陈晓" && item.text == "能修好吗？" && item.draft == "测试过了" && item.source == "lark")
+    }
+
+    @Test func canonicalTaskSummaryWrittenAndPersonalTodoWireMapToTodoItem() throws {
+        let summary = try decode(#"""
+        {"id":"t_canon","manager":"work","title":"Canonical Task","phase":"pending_review",
+         "created_at":"2026-12-20T08:00:00Z","updated_at":"2026-12-21T08:00:00Z",
+         "seen_at":"2026-12-21T08:05:00Z","reopened_at":"2026-12-20T09:00:00Z",
+         "due_at":"2026-12-25T10:00:00Z","project":"kb","priority":"high","quiet":true,
+         "part_of":"t_parent","direction_id":"dir_explicit","effective_direction_id":"dir_eff",
+         "origin":"conv_origin","supervisor":"conv_sup","ask_pending":true,
+         "wait":{"kind":"date","reason":"waiting"}}
+        """#, as: TaskSummary.self)
+        let mappedSummary = summary.todo()
+        #expect(mappedSummary.id == "t_canon")
+        #expect(mappedSummary.manager == "work")
+        #expect(mappedSummary.title == "Canonical Task")
+        #expect(mappedSummary.itemType == .task)
+        #expect(mappedSummary.corePhase == "pending_review")
+        #expect(mappedSummary.supervision?.supervisor == "conv_sup")
+        #expect(mappedSummary.supervision?.state == "user_check")
+        #expect(mappedSummary.origin == "conv_origin")
+        #expect(mappedSummary.directionID == "dir_explicit")
+        #expect(mappedSummary.effectiveDirectionID == "dir_eff")
+        #expect(mappedSummary.partOf == "t_parent")
+        #expect(mappedSummary.project == "kb")
+        #expect(mappedSummary.priority == "high")
+        #expect(mappedSummary.quiet == true)
+        #expect(mappedSummary.seenAt != nil && mappedSummary.reopenedAt != nil && mappedSummary.dueAt != nil)
+        #expect(mappedSummary.wait?.kind == .date)
+
+        let written = try decode(#"""
+        {"id":"t_canon","manager":"work","title":"Updated Task","notes":"Note body",
+         "created_at":"2026-12-20T08:00:00Z","updated_at":"2026-12-22T08:00:00Z",
+         "seen_at":"2026-12-22T08:10:00Z","project":"kb","priority":"low","quiet":false}
+        """#, as: TaskWritten.self)
+        let mappedWritten = written.todo()
+        #expect(mappedWritten.id == "t_canon" && mappedWritten.title == "Updated Task")
+        #expect(mappedWritten.notes == "Note body" && mappedWritten.priority == "low")
+        #expect(mappedWritten.itemType == .task && mappedWritten.coreWriteReceipt == true)
+        #expect(mappedWritten.seenAt != nil)
+
+        let personalReply = try decode(#"""
+        {"item":{
+          "id":"pt_1","title":"Buy milk","notes":"2L","priority":"high","due_date":"2026-12-30",
+          "created_at":"2026-12-20T08:00:00Z","updated_at":"2026-12-21T08:00:00Z",
+          "remind_at":"2026-12-30T07:00:00Z","schedule_only":false,
+          "checklist":[{"id":"s1","title":"Check expiry","done":true}],
+          "handoffs":[{"machine_id":"m1","session_id":"s1","kind":"agent","title":"Helper","at":"2026-12-21T08:00:00Z"}],
+          "linked_tasks":[{"id":"t_canon","title":"Canonical Task","phase":"pending_review"}]
+        }}
+        """#, as: PersonalTodoReply.self)
+        #expect(personalReply.item.checklist?.count == 1)
+        #expect(personalReply.item.handoffs?.count == 1)
+        #expect(personalReply.item.linkedTasks?.first?.id == TaskID("t_canon"))
+        let mappedPersonal = personalReply.item.todo(manager: "home")
+        #expect(mappedPersonal.id == "pt_1" && mappedPersonal.title == "Buy milk" && mappedPersonal.notes == "2L")
+        #expect(mappedPersonal.itemType == .personal && mappedPersonal.manager == "home")
+        #expect(mappedPersonal.priority == "high" && mappedPersonal.dueDate == "2026-12-30")
+        #expect(mappedPersonal.createdAt != nil && mappedPersonal.updatedAt != nil && mappedPersonal.remindAt != nil)
     }
 }
 

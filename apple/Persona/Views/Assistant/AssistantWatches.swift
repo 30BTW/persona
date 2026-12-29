@@ -158,7 +158,7 @@ extension APIClient {
 
     /// An id as one path segment.
     private static func watchPart(_ id: String) -> String {
-        id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/?#"))) ?? id
+        HubPath.segment(id)
     }
 }
 

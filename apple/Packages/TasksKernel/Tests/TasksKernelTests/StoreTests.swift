@@ -55,6 +55,26 @@ import Testing
 }
 
 @MainActor
+@Test func coreStoreRejectsTwoCycleCursorLoop() async throws {
+    let hub = StubHub([
+        taskPage([coreRow("item-1")], cursor: "cursor-a"),
+        taskPage([coreRow("item-2")], cursor: "cursor-b"),
+        taskPage([coreRow("item-3")], cursor: "cursor-a"),
+    ])
+    let store = CoreTasksStore(client: CoreTasksClient(transport: hub.transport), scope: .manager(primary))
+    await store.send(.refresh)
+    await store.send(.loadNextPage)
+    #expect(store.list.value?.rows.map(\.id.rawValue) == ["item-1", "item-2"])
+    #expect(store.list.value?.nextCursor?.rawValue == "cursor-b")
+    await store.send(.loadNextPage)
+    guard case .failed(let error as TaskRequestError, _) = store.list else {
+        Issue.record("Expected 2-cycle cursor loop to fail with invalidResponse")
+        return
+    }
+    #expect(error == .invalidResponse)
+}
+
+@MainActor
 @Test(arguments: ["rev-2", nil] as [String?])
 func inconsistentContinuationPreservesVisibleDataAndRequiresFreshFirstPage(continuationRevision: String?) async throws {
     let hub = StubHub([

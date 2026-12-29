@@ -454,4 +454,28 @@ struct PreviewStreamModelTests {
         #expect(!state.canOfferStream(hubHasPreview: true))
         #expect(state.streamUnavailable == .noBrowser)
     }
+
+    @Test func webSocketUpgradeURLsHandleUppercaseHTTPSAndEscapedMachineSegments() throws {
+        let upperHTTPS = try #require(URL(string: "HTTPS://hub.example.com/sub/"))
+        let config = ServerConfig(url: upperHTTPS, token: "tok")
+
+        let previewReq = PreviewStreamLogic.connectRequest(
+            machine: "mac/1",
+            port: 3000,
+            path: "/app",
+            viewport: PreviewViewport(width: 390, height: 844, dpr: 2, mobile: true),
+            config: config
+        )
+        #expect(previewReq.url?.scheme == "wss")
+        #expect(previewReq.url?.absoluteString.contains("/sub/api/v1/machines/mac%2F1/preview/connect?") == true)
+
+        let portReq = PortForwarder.connectRequest(PortForwarder.Key(group: "g1", machine: "mac/1", port: 5173), config: config)
+        #expect(portReq.url?.scheme == "wss")
+        #expect(portReq.url?.absoluteString.hasSuffix("/sub/api/v1/machines/mac%2F1/ports/5173/connect") == true)
+
+        let rfbInput = try #require(URL(string: "HTTPS://hub.example.com/api/v1/machines/mac/ports/5900/connect"))
+        let rfbURL = RFBWebSocket.url(rfbInput, pair: "abc123", attach: true)
+        #expect(rfbURL.scheme == "wss")
+        #expect(rfbURL.query?.contains("pair=abc123") == true)
+    }
 }

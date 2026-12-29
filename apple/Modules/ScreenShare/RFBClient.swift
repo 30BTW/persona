@@ -63,7 +63,7 @@ nonisolated final class RFBWebSocket: RFBTransport, @unchecked Sendable {
     /// The WebSocket URL for the hub's `http(s)` one, with `pair` when there is one.
     static func url(_ http: URL, pair: String?, attach: Bool = false) -> URL {
         var comps = URLComponents(url: http, resolvingAgainstBaseURL: false)!
-        comps.scheme = comps.scheme == "https" ? "wss" : "ws"
+        comps.scheme = WebSocketKeepAlive.scheme(for: comps.scheme)
         if let pair, !pair.isEmpty {
             comps.queryItems = (comps.queryItems ?? []) + [URLQueryItem(name: "pair", value: pair)]
                 + (attach ? [URLQueryItem(name: "attach", value: "1")] : [])

@@ -670,7 +670,7 @@ nonisolated struct APIClient: Sendable {
             opID: opID, extraHeaders: extraHeaders,
             body: encodedBody, contentType: encodedBody != nil ? "application/json" : nil
         )
-        let delegate: URLSessionTaskDelegate = followRedirects ? redirects : HubNoRedirects.instance
+        let delegate: URLSessionTaskDelegate = followRedirects ? redirects : HubRedirectPolicyDelegate.blockAll
         let connection = config.session(for: req, otherwise: session)
         let (data, resp): (Data, URLResponse)
         if let maxResponseBytes {
@@ -1432,7 +1432,7 @@ nonisolated struct APIClient: Sendable {
     }
     func removeComputerApp(machine: String, bundleID: String) async throws -> [ComputerApp] {
         struct Out: Decodable { var apps: [ComputerApp] }
-        let id = bundleID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? bundleID
+        let id = HubPath.segment(bundleID)
         return try JSON.decoder.decode(Out.self, from: await request("DELETE", "/api/v1/machines/\(machine)/computer/apps/\(id)")).apps
     }
 
@@ -1551,13 +1551,13 @@ nonisolated struct APIClient: Sendable {
     /// messages run on it, on every device, until it is changed or follows the default again (`deleteConversationModel`).
     func putConversationModel(machine: String, conversation: String, body: ConversationModelBody) async throws {
         _ = try await request("PUT",
-                              "/api/v1/assistant/conversations/\(conversation.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? conversation)/model",
+                              "/api/v1/assistant/conversations/\(HubPath.segment(conversation))/model",
                               body: body)
     }
     /// Pins or unpins a conversation's own model pick (`assistant_model_pick_pin`) without re-sending the model.
     func putConversationModelPin(machine: String, conversation: String, pinned: Bool) async throws {
         _ = try await request("PUT",
-                              "/api/v1/assistant/conversations/\(conversation.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? conversation)/model",
+                              "/api/v1/assistant/conversations/\(HubPath.segment(conversation))/model",
                               body: ConversationModelPinBody(pinned: pinned, machineID: machine))
     }
     /// The conversation follows Model configuration › Main chat again (DELETE …/conversations/{id}/model, #5033).
@@ -1566,8 +1566,7 @@ nonisolated struct APIClient: Sendable {
                               query: ["machine_id": machine])
     }
     private func conversationSwitchPath(_ conversation: String, suffix: String) -> String {
-        let id = conversation.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? conversation
-        return "/api/v1/assistant/conversations/\(id)/\(suffix)"
+        "/api/v1/assistant/conversations/\(HubPath.segment(conversation))/\(suffix)"
     }
     /// Reads the current epoch without writing or sending a message to either engine.
     func conversationSwitchState(machine: String, conversation: String) async throws -> ConversationSwitchState {
@@ -1604,7 +1603,7 @@ nonisolated struct APIClient: Sendable {
     /// ask (a few seconds, kept 10 minutes); refresh asks it again. Assistant purpose asks the shell launcher's list,
     /// even when the computer's Agent engine has a provider of the same name.
     func launcherModels(machine: String, launcher: String, refresh: Bool = false, purpose: String? = nil, host: String? = nil) async throws -> LauncherModels {
-        let path = "/api/v1/machines/\(machine)/launchers/\(launcher.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? launcher)/models"
+        let path = "/api/v1/machines/\(machine)/launchers/\(HubPath.segment(launcher))/models"
         var query = refresh ? ["refresh": "1"] : [:]
         if let purpose { query["purpose"] = purpose }
         if let host, !host.isEmpty { query["host"] = host }
@@ -1614,14 +1613,14 @@ nonisolated struct APIClient: Sendable {
     /// Forgets one model ID typed for this launcher on this computer (#1644, the list's Forget): the hub stops listing
     /// it (`custom: true`). Forgetting one it doesn't remember is fine too.
     func forgetCustomModel(machine: String, launcher: String, model: String) async throws {
-        let path = "/api/v1/machines/\(machine)/launchers/\(launcher.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? launcher)/models/custom"
+        let path = "/api/v1/machines/\(machine)/launchers/\(HubPath.segment(launcher))/models/custom"
         _ = try await request("DELETE", path, query: ["model": model])
     }
     /// Model Settings' list for a launcher provider (`launcher.<name>`, #943), asked on a machine that has the launcher (its
     /// `machine`); nil: an older hub, or a provider without a list (a plugin brings its own, an API has none).
     /// `machine`: the purpose's own (a task, Lark /agent run there), so the list is that machine's launcher.
     func providerModels(_ provider: String, refresh: Bool = false, machine: String? = nil) async throws -> LauncherModels? {
-        let path = "/api/v1/model-config/providers/\(provider.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? provider)/models"
+        let path = "/api/v1/model-config/providers/\(HubPath.segment(provider))/models"
         var query: [String: String] = [:]
         if refresh { query["refresh"] = "1" }
         if let machine, !machine.isEmpty { query["machine"] = machine }
@@ -1651,7 +1650,7 @@ nonisolated struct APIClient: Sendable {
             var linkSwitch: MachineLinkSwitch
             enum CodingKeys: String, CodingKey { case linkSwitch = "link_switch" }
         }
-        let id = machine.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? machine
+        let id = HubPath.segment(machine)
         return try await post("/api/v1/machines/\(id)/link-switch", as: R.self).linkSwitch
     }
 
@@ -1929,7 +1928,7 @@ nonisolated struct APIClient: Sendable {
     func replyPage(ref: String) async throws -> String {
         let parts = ref.split(separator: "/", maxSplits: 2).map(String.init)
         guard parts.count == 3 else { throw APIError(status: 0, message: "bad page ref") }
-        let item = parts[2].addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-._~"))) ?? parts[2]
+        let item = HubPath.segment(parts[2])
         let data = try await request("GET", "/api/v1/sessions/\(parts[0])/\(parts[1])/items/\(item)/visualization", timeout: 60)
         return await Task.detached(priority: .userInitiated) { String(decoding: data, as: UTF8.self) }.value
     }
@@ -1941,7 +1940,7 @@ nonisolated struct APIClient: Sendable {
             return try await routed.fullItem(k, id: id)
         }
         if config.isDemo || transport != nil {
-            let segment = id.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-._~"))) ?? id
+            let segment = HubPath.segment(id)
             return try JSON.decoder.decode(Item.self, from: try await request("GET", sp(k) + "/items/\(segment)/full", extraHeaders: itemHeaders))
         }
         var req = URLRequest(url: itemURL(machine: k.machineID, session: k.sessionID, item: id, "full"), timeoutInterval: 60)
@@ -1961,7 +1960,7 @@ nonisolated struct APIClient: Sendable {
 
     /// …/items/<item id>/<what>. Item ids carry '#' and ':'; appending(path:) would leave '#' to start a fragment.
     private func itemURL(machine: String, session: String, item: String, _ what: String) -> URL {
-        let id = item.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-._~"))) ?? item
+        let id = HubPath.segment(item)
         var comps = URLComponents(url: config.url, resolvingAgainstBaseURL: false)!
         var base = comps.percentEncodedPath
         if base.hasSuffix("/") { base.removeLast() }
@@ -2115,7 +2114,7 @@ nonisolated struct APIClient: Sendable {
     }
 
     private nonisolated static func pathPart(_ s: String) -> String {
-        s.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? s
+        HubPath.segment(s)
     }
     func interrupt(_ k: SessionKey) async throws { try await post(sp(k) + "/interrupt") }
     func attach(_ k: SessionKey) async throws { try await post(sp(k) + "/attach") }
@@ -2347,10 +2346,9 @@ nonisolated struct APIClient: Sendable {
 
     /// Read-only historical branch payload (#18238): `GET /api/v1/assistant/conversations/{mid}/{sid}/branches/{bid}`.
     func conversationBranch(_ k: SessionKey, branchID: String) async throws -> ConversationBranch {
-        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
-        let mid = k.machineID.addingPercentEncoding(withAllowedCharacters: allowed) ?? k.machineID
-        let sid = k.sessionID.addingPercentEncoding(withAllowedCharacters: allowed) ?? k.sessionID
-        let bid = branchID.addingPercentEncoding(withAllowedCharacters: allowed) ?? branchID
+        let mid = HubPath.segment(k.machineID)
+        let sid = HubPath.segment(k.sessionID)
+        let bid = HubPath.segment(branchID)
         let data = try await request("GET", "/api/v1/assistant/conversations/\(mid)/\(sid)/branches/\(bid)",
                                      query: ["fold_work": "1", "lazy_images": "1"])
         return try await Task.detached(priority: .userInitiated) { try JSON.decoder.decode(ConversationBranch.self, from: data) }.value
@@ -3667,7 +3665,7 @@ nonisolated struct APIClient: Sendable {
     }
 
     private func pipelineWrite<Body: Encodable>(todoID: String, manager: String?, tail: String, payload: Body) async throws {
-        let encoded = todoID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? todoID
+        let encoded = HubPath.segment(todoID)
         let extra = manager.flatMap { $0.isEmpty ? nil : [Self.managerHeader: $0] } ?? [:]
         _ = try await TaskRouteFallback.twinWrite(canonical: taskWriteRoutes) {
             try await self.request("POST", "/api/v1/tasks/\(encoded)/pipeline/\(tail)", body: payload, extraHeaders: extra)
@@ -3894,7 +3892,7 @@ nonisolated struct APIClient: Sendable {
     }
     /// `name` is a file name: anything may be in it, so it is escaped here (`encodedPath` leaves a path with escapes alone).
     func deleteHealthReport(name: String, machine: String) async throws {
-        let escaped = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? name
+        let escaped = HubPath.segment(name)
         try await delete("/api/v1/machines/\(machine)/health/reports/\(escaped)")
     }
     /// One "always allow" remembered for an assistant conversation (docs/assistant/assistant.md「Always allow in this session」). The
@@ -3909,7 +3907,7 @@ nonisolated struct APIClient: Sendable {
     struct AlwaysGrantsBody: Decodable { var grants: [AlwaysGrant] }
     struct AlwaysRevoked: Decodable { var restartRequired: Bool?; enum CodingKeys: String, CodingKey { case restartRequired = "restart_required" } }
     private func alwaysPath(_ conversation: String) -> String {
-        let escaped = conversation.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? conversation
+        let escaped = HubPath.segment(conversation)
         return "/api/v1/assistant/conversations/\(escaped)/always"
     }
     func alwaysGrants(conversation: String) async throws -> [AlwaysGrant] {
@@ -4523,7 +4521,7 @@ extension APIClient {
 // MARK: Disk usage map (#14576, docs/server/machine-usage-map.md)
 
 nonisolated extension APIClient {
-    private static func enc(_ s: String) -> String { s.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(["/"])) ?? s }
+    private static func enc(_ s: String) -> String { HubPath.segment(s) }
 
     /// One folder's sizes, or the overview (`path` ""): answers within `waitMS`, `state: "scanning"` while the node goes on.
     func storageUsage(machine: String, path: String, rescan: Bool = false, waitMS: Int = 1500) async throws -> StorageUsageReport {
@@ -4622,15 +4620,6 @@ nonisolated extension APIClient {
 extension Date {
     /// nil for Go's zero time and other placeholder dates the hub sends for "never".
     nonisolated var realDate: Date? { timeIntervalSince1970 > 946_684_800 ? self : nil }
-}
-
-private nonisolated final class HubNoRedirects: HubRedirects, @unchecked Sendable {
-    static let instance = HubNoRedirects()
-
-    override func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                             newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
-        completionHandler(nil)
-    }
 }
 
 private nonisolated final class UploadProgress: HubOriginRedirects, @unchecked Sendable {

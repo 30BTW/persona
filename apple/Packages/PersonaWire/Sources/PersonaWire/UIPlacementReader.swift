@@ -51,9 +51,7 @@ public struct UIPlacementHello: Decodable, Equatable, Sendable {
     }
 
     public static func privatePath(_ manager: UIPlacementManagerID) throws -> String {
-        let id = manager.rawValue
-        let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
-        guard !id.isEmpty, id != ".", id != "..", let segment = id.addingPercentEncoding(withAllowedCharacters: unreserved) else {
+        guard let segment = HubPath.validatedSegment(manager.rawValue) else {
             throw CocoaError(.coderInvalidValue)
         }
         return "/api/v1/managers/\(segment)/navigation/placements"

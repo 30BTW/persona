@@ -1,4 +1,5 @@
 import Foundation
+import PersonaWire
 
 public enum NavigationFailure: Error, Equatable, Sendable {
     case transport
@@ -160,7 +161,7 @@ public struct NavigationClient: Sendable {
     public func writeSidebar(_ edit: SidebarUpdate) async throws(NavigationFailure) -> SidebarPatchReceipt {
         let request = Request(method: .patch, path: "/api/v1/navigation", body: nil, sidebar: edit)
         let response = try await call(request)
-        guard let decoded = try? JSONDecoder().decode(NavigationPreferences.self, from: response.body) else {
+        guard let decoded = try? JSON.plainDecoder.decode(NavigationPreferences.self, from: response.body) else {
             throw .invalidResponse
         }
         switch edit.op {
@@ -181,7 +182,7 @@ public struct NavigationClient: Sendable {
         let request = Request(method: .put, path: "/api/v1/navigation", body: nil, sidebarVisibility: update)
         let response = try await call(request)
         guard !response.body.isEmpty,
-              let decoded = try? JSONDecoder().decode(NavigationPreferences.self, from: response.body)
+              let decoded = try? JSON.plainDecoder.decode(NavigationPreferences.self, from: response.body)
         else { throw .invalidResponse }
         if update.sidebarEnabled != nil && decoded.sidebarEnabled == nil { throw .invalidResponse }
         if update.sidebarOmitted != nil && decoded.sidebarOmitted == nil { throw .invalidResponse }
@@ -197,7 +198,7 @@ public struct NavigationClient: Sendable {
         }
         if method == .put, response.body.isEmpty { return .unavailable }
         do {
-            let saved = try JSONDecoder().decode(NavigationPreferences.self, from: response.body)
+            let saved = try JSON.plainDecoder.decode(NavigationPreferences.self, from: response.body)
             if method == .put, saved.pages == nil { return .unavailable }
             if let pages = saved.pages, saved.isVisibilityOnly {
                 return .visibilityOnly(pages.hidden, sidebarOmitted: saved.sidebarOmitted, sidebarEnabled: saved.sidebarEnabled)
@@ -287,7 +288,7 @@ extension NavigationClient {
         } catch {
             throw .transport
         }
-        guard (200..<300).contains(response.status) else { throw .httpStatus(response.status) }
+        guard HubHTTPRequestBuilder.isSuccessStatus(response.status) else { throw .httpStatus(response.status) }
         return response
     }
 
@@ -295,7 +296,7 @@ extension NavigationClient {
     private func decodeTabs(_ body: Data) throws(NavigationFailure) -> TabsEnvelope? {
         guard !body.isEmpty else { return nil }
         do {
-            return try JSONDecoder().decode(TabsEnvelope.self, from: body)
+            return try JSON.plainDecoder.decode(TabsEnvelope.self, from: body)
         } catch {
             throw .invalidResponse
         }

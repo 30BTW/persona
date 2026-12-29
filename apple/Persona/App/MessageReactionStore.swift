@@ -130,7 +130,7 @@ final class MessageReactionStore {
                 let first = try await read(nil)
                 var page = first
                 var batch = [String: Pair]()
-                var cursors = Set<String>()
+                var pager = CursorPager()
                 var allowed = first.can_write
                 while true {
                     guard current(), epoch == generation else { return false }
@@ -143,9 +143,16 @@ final class MessageReactionStore {
                         default: continue
                         }
                     }
-                    guard let cursor = page.next_cursor, !cursor.isEmpty else { break }
-                    guard cursors.insert(cursor).inserted else { return false }
-                    page = try await read(cursor)
+                    switch pager.advance(nextCursor: page.next_cursor) {
+                    case .finished, .pageLimitReached:
+                        break
+                    case .cycle:
+                        return false
+                    case .next(let cursor):
+                        page = try await read(cursor)
+                        continue
+                    }
+                    break
                 }
                 guard first.history != history || first.revision >= seen else { continue }
                 if history != first.history {

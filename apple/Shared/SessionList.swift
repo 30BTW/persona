@@ -254,10 +254,12 @@ extension APIClient {
         for text in prefix.isEmpty ? [""] : [prefix, ""] {
             var query = SessionListQuery(machine: key.machineID, text: text).parameters
             query["summary"] = "0"
-            for _ in 0..<160 {
+            var pager = CursorPager(maxPages: 160)
+            while true {
                 let page = try await decode(try await request("GET", "/api/v1/sessions", query: query))
                 if let row = match(page) { return SessionDetailAnswer(row: row) }
-                guard page.hasMore == true, let cursor = page.nextCursor else { break }
+                let candidate = page.hasMore == true ? page.nextCursor : nil
+                guard case .next(let cursor) = pager.advance(nextCursor: candidate) else { break }
                 query["cursor"] = cursor
                 try Task.checkCancellation()
             }

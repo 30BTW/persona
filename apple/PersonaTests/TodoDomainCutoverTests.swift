@@ -194,16 +194,17 @@ struct TodoDomainCutoverTests {
                "created_at":"2026-12-20T08:00:00Z","updated_at":"2026-12-21T08:00:00Z",
                "due_at":"2026-12-24T08:00:00Z","priority":"high","project":"kb",
                "wait":{"kind":"date","reason":"paused"},"effective_direction_id":"dir1"},
-              {"id":"dup","title":"Core wins"}
+              {"id":"dup","manager":"work","title":"Core wins","phase":"idle","updated_at":"2026-12-21T08:00:00Z"}
              ],
              "counts":{"open":5,"needs_you":2,"closed":3}}
             """#)
         hub.on("GET", "/api/v1/modules/personal-todos/items", json: #"""
             {"items":[
               {"id":"p1","title":"Milk","notes":"two","due_date":"2026-12-24",
+               "created_at":"2026-12-20T08:00:00Z","updated_at":"2026-12-21T08:00:00Z",
                "remind_at":"2026-12-24T08:00:00Z","priority":"high","schedule_only":false},
-              {"id":"p2","title":"Schedule only","schedule_only":true},
-              {"id":"dup","title":"Personal duplicate"}
+              {"id":"p2","title":"Schedule only","created_at":"2026-12-20T08:00:00Z","updated_at":"2026-12-21T08:00:00Z","schedule_only":true},
+              {"id":"dup","title":"Personal duplicate","created_at":"2026-12-20T08:00:00Z","updated_at":"2026-12-21T08:00:00Z"}
              ],
              "due":{"groups":[{"key":"overdue","total_count":1,"visible_count":1,"todo_ids":["p1"]}]}}
             """#)
@@ -235,7 +236,7 @@ struct TodoDomainCutoverTests {
     @Test func moduleOffListDegradesToCoreTasksOnly() async throws {
         let hub = FakeHub()
         hub.taskRouteFeatures = [coreRead, modules]
-        hub.on("GET", "/api/v1/tasks", json: #"{"tasks":[{"id":"t1","title":"Ship"}],"counts":{"open":1,"needs_you":0}}"#)
+        hub.on("GET", "/api/v1/tasks", json: #"{"tasks":[{"id":"t1","manager":"assistant","title":"Ship","phase":"idle","updated_at":"2026-12-21T08:00:00Z"}],"counts":{"open":1,"closed":0,"needs_you":0}}"#)
         let page = try await hub.client.todos(etag: nil)
         #expect(page.list?.map(\.id) == ["t1"])
         #expect(page.views["t1"] != nil)
@@ -250,12 +251,12 @@ struct TodoDomainCutoverTests {
         hub.taskRouteManagers = ["home": TaskRouteFeatures(features), "work": TaskRouteFeatures(features)]
         hub.taskRouteDefaultManager = "home"
         hub.on("GET", "/api/v1/tasks",
-               json: #"{"tasks":[{"id":"t1","manager":"work","title":"Ship"}],"counts":{"open":1,"needs_you":0}}"#)
+               json: #"{"tasks":[{"id":"t1","manager":"work","title":"Ship","phase":"idle","updated_at":"2026-12-21T08:00:00Z"}],"counts":{"open":1,"closed":0,"needs_you":0}}"#)
         hub.on("GET", "/api/v1/modules/personal-todos/items") { req in
             if req.headers[APIClient.managerHeader] == "work" {
-                return Data(#"{"items":[{"id":"pw","title":"Work personal"}]}"#.utf8)
+                return Data(#"{"items":[{"id":"pw","title":"Work personal","created_at":"2026-12-20T08:00:00Z","updated_at":"2026-12-21T08:00:00Z"}]}"#.utf8)
             }
-            return Data(#"{"items":[{"id":"ph","title":"Home personal"}]}"#.utf8)
+            return Data(#"{"items":[{"id":"ph","title":"Home personal","created_at":"2026-12-20T08:00:00Z","updated_at":"2026-12-21T08:00:00Z"}]}"#.utf8)
         }
         let page = try await hub.client.todos(etag: nil)
         #expect(page.list?.map(\.id) == ["t1", "ph", "pw"])
@@ -271,8 +272,8 @@ struct TodoDomainCutoverTests {
         let hub = FakeHub()
         hub.taskRouteFeatures = [coreRead, personal, modules]
         hub.on("GET", "/api/v1/tasks",
-               json: #"{"tasks":[{"id":"t1","title":"Ship"}],"counts":{"open":1,"needs_you":1}}"#)
-        hub.on("GET", "/api/v1/modules/personal-todos/items", json: #"{"items":[{"id":"p1","title":"Milk"}]}"#)
+               json: #"{"tasks":[{"id":"t1","manager":"assistant","title":"Ship","phase":"idle","updated_at":"2026-12-21T08:00:00Z"}],"counts":{"open":1,"closed":0,"needs_you":1}}"#)
+        hub.on("GET", "/api/v1/modules/personal-todos/items", json: #"{"items":[{"id":"p1","title":"Milk","created_at":"2026-12-20T08:00:00Z","updated_at":"2026-12-21T08:00:00Z"}]}"#)
         let deps = AssistantDeps(api: { hub.client }, report: { _ in }, toast: { _ in }, open: { _ in })
         let page = ContextPickerModel(kind: .todo, deps: deps)
         await page.load(query: "")
@@ -355,7 +356,7 @@ struct TodoDomainCutoverTests {
         hub.on("GET", "/api/v1/tasks/t1",
                json: #"{"task":{"id":"t1","title":"Ship","notes":"N","item_type":"task","manager":"work"}}"#)
         hub.on("GET", "/api/v1/modules/personal-todos/items/p1",
-               json: #"{"item":{"id":"p1","title":"Milk","notes":"two"}}"#)
+               json: #"{"item":{"id":"p1","title":"Milk","notes":"two","created_at":"2026-12-20T08:00:00Z","updated_at":"2026-12-21T08:00:00Z"}}"#)
         let api = hub.client
         let task = try await api.todo(id: "t1", domain: .task)
         #expect(task.todo.id == "t1" && task.todo.title == "Ship" && task.todo.notes == "N")
@@ -372,7 +373,7 @@ struct TodoDomainCutoverTests {
             throw APIError(status: 404, message: "task not found",
                            fields: ["code": "task_not_found", "error": "task not found"])
         }
-        defaultHub.on("GET", "/api/v1/modules/personal-todos/items/p1", json: #"{"item":{"id":"p1","title":"Milk"}}"#)
+        defaultHub.on("GET", "/api/v1/modules/personal-todos/items/p1", json: #"{"item":{"id":"p1","title":"Milk","created_at":"2026-12-20T08:00:00Z","updated_at":"2026-12-21T08:00:00Z"}}"#)
         let found = try await defaultHub.client.todo(id: "p1")
         #expect(found.todo.id == "p1")
         #expect(defaultHub.sent("GET", "/api/v1/tasks/p1").count == 1)
@@ -391,14 +392,14 @@ struct TodoDomainCutoverTests {
         let mismatch = FakeHub()
         mismatch.taskRouteFeatures = features
         mismatch.on("GET", "/api/v1/tasks/t1", json: #"{"task":{"id":"t9","title":"Other"}}"#)
-        mismatch.on("GET", "/api/v1/modules/personal-todos/items/p1", json: #"{"item":{"id":"p9","title":"Other"}}"#)
+        mismatch.on("GET", "/api/v1/modules/personal-todos/items/p1", json: #"{"item":{"id":"p9","title":"Other","created_at":"2026-12-20T08:00:00Z","updated_at":"2026-12-21T08:00:00Z"}}"#)
         await expectIdentityMismatch("task detail") { _ = try await mismatch.client.todo(id: "t1", domain: .task) }
         await expectIdentityMismatch("personal detail") { _ = try await mismatch.client.todo(id: "p1", domain: .personal) }
 
         let managed = FakeHub()
         managed.taskRouteManagers = ["home": TaskRouteFeatures(features), "work": TaskRouteFeatures(features)]
         managed.taskRouteDefaultManager = "home"
-        managed.on("GET", "/api/v1/modules/personal-todos/items/p1", json: #"{"item":{"id":"p1","title":"Milk"}}"#)
+        managed.on("GET", "/api/v1/modules/personal-todos/items/p1", json: #"{"item":{"id":"p1","title":"Milk","created_at":"2026-12-20T08:00:00Z","updated_at":"2026-12-21T08:00:00Z"}}"#)
         let stamped = try await managed.client.manager("work").todo(id: "p1", domain: .personal)
         #expect(stamped.todo.manager == "work")
         #expect(managed.sent("GET", "/api/v1/modules/personal-todos/items/p1").first?.headers[APIClient.managerHeader]
@@ -409,9 +410,9 @@ struct TodoDomainCutoverTests {
         let hub = FakeHub()
         hub.taskRouteFeatures = allFeatures
         hub.on("PATCH", "/api/v1/tasks/t1",
-               json: #"{"task":{"id":"t1","title":"Ship","done_at":"2026-12-22T01:00:00Z"},"still_running":{"machine_id":"m","session_id":"s","agent":"A","kinds":["background"]}}"#)
+               json: #"{"task":{"id":"t1","manager":"assistant","title":"Ship","notes":"","created_at":"2026-12-20T08:00:00Z","updated_at":"2026-12-22T01:00:00Z","done_at":"2026-12-22T01:00:00Z","quiet":false},"still_running":{"machine_id":"m","session_id":"s","agent":"A","kinds":["background"]}}"#)
         hub.on("PATCH", "/api/v1/modules/personal-todos/items/p1",
-               json: #"{"item":{"id":"p1","title":"Milk","done_at":"2026-12-22T01:00:00Z"}}"#)
+               json: #"{"item":{"id":"p1","title":"Milk","created_at":"2026-12-20T08:00:00Z","updated_at":"2026-12-22T01:00:00Z","done_at":"2026-12-22T01:00:00Z"}}"#)
         let api = hub.client
         let op = UUID()
         let task = try await api.setTodoDoneReply(id: "t1", done: true, opID: op, domain: .task)
@@ -431,12 +432,12 @@ struct TodoDomainCutoverTests {
     @Test func createAndPlanWritesRouteByDomainAndStripPersonalProject() async throws {
         let hub = FakeHub()
         hub.taskRouteFeatures = allFeatures
-        hub.on("POST", "/api/v1/tasks", json: #"{"task":{"id":"t1","title":"Ship","project":"kb"}}"#)
-        hub.on("POST", "/api/v1/modules/personal-todos/items", json: #"{"item":{"id":"p1","title":"Milk"}}"#)
+        hub.on("POST", "/api/v1/tasks", json: #"{"task":{"id":"t1","manager":"assistant","title":"Ship","notes":"","created_at":"2026-12-20T08:00:00Z","updated_at":"2026-12-21T08:00:00Z","project":"kb","quiet":false}}"#)
+        hub.on("POST", "/api/v1/modules/personal-todos/items", json: #"{"item":{"id":"p1","title":"Milk","created_at":"2026-12-20T08:00:00Z","updated_at":"2026-12-21T08:00:00Z"}}"#)
         hub.on("PATCH", "/api/v1/tasks/t1",
-               json: #"{"task":{"id":"t1","title":"Ship","project":"kb","priority":"high"}}"#)
+               json: #"{"task":{"id":"t1","manager":"assistant","title":"Ship","notes":"","created_at":"2026-12-20T08:00:00Z","updated_at":"2026-12-21T08:00:00Z","project":"kb","priority":"high","quiet":false}}"#)
         hub.on("PATCH", "/api/v1/modules/personal-todos/items/p1",
-               json: #"{"item":{"id":"p1","title":"Milk","priority":"high"}}"#)
+               json: #"{"item":{"id":"p1","title":"Milk","created_at":"2026-12-20T08:00:00Z","updated_at":"2026-12-21T08:00:00Z","priority":"high"}}"#)
         let api = hub.client
         let op = UUID()
         let task = try await api.createTodo(title: "Ship", notes: nil, dueAt: nil, dueDate: "2026-12-24",
@@ -476,10 +477,10 @@ struct TodoDomainCutoverTests {
         hub.on("DELETE", "/api/v1/tasks/t1", json: "{}")
         hub.on("DELETE", "/api/v1/modules/personal-todos/items/p1", json: "{}")
         hub.on("PUT", "/api/v1/modules/personal-todos/items/p1/someday",
-               json: #"{"item":{"id":"p1","title":"Milk","someday_until":"2026-12-30T00:00:00Z"}}"#)
-        hub.on("DELETE", "/api/v1/modules/personal-todos/items/p1/someday", json: #"{"item":{"id":"p1","title":"Milk"}}"#)
+               json: #"{"item":{"id":"p1","title":"Milk","created_at":"2026-12-20T08:00:00Z","updated_at":"2026-12-21T08:00:00Z","someday_until":"2026-12-30T00:00:00Z"}}"#)
+        hub.on("DELETE", "/api/v1/modules/personal-todos/items/p1/someday", json: #"{"item":{"id":"p1","title":"Milk","created_at":"2026-12-20T08:00:00Z","updated_at":"2026-12-21T08:00:00Z"}}"#)
         hub.on("PUT", "/api/v1/modules/personal-todos/items/p1/restored",
-               json: #"{"item":{"id":"p1","title":"Milk","restored_at":"2026-12-22T01:00:00Z"}}"#)
+               json: #"{"item":{"id":"p1","title":"Milk","created_at":"2026-12-20T08:00:00Z","updated_at":"2026-12-21T08:00:00Z","restored_at":"2026-12-22T01:00:00Z"}}"#)
         let api = hub.client
         let op = UUID()
         try await api.deleteTodo(id: "t1", opID: op, domain: .task)
@@ -517,13 +518,13 @@ struct TodoDomainCutoverTests {
 
         let hub = FakeHub()
         hub.taskRouteFeatures = allFeatures
-        hub.on("POST", "/api/v1/modules/personal-todos/items", json: #"{"item":{"id":"p9","title":"Milk"}}"#)
-        hub.on("POST", "/api/v1/tasks", json: #"{"task":{"id":"t9","title":"Ship","project":"kb"}}"#)
+        hub.on("POST", "/api/v1/modules/personal-todos/items", json: #"{"item":{"id":"p9","title":"Milk","created_at":"2026-12-20T08:00:00Z","updated_at":"2026-12-21T08:00:00Z"}}"#)
+        hub.on("POST", "/api/v1/tasks", json: #"{"task":{"id":"t9","manager":"assistant","title":"Ship","notes":"","created_at":"2026-12-20T08:00:00Z","updated_at":"2026-12-21T08:00:00Z","project":"kb","quiet":false}}"#)
         hub.on("PATCH", "/api/v1/tasks/t1",
-               json: #"{"task":{"id":"t1","title":"Ship","done_at":"2026-12-22T01:00:00Z"}}"#)
+               json: #"{"task":{"id":"t1","manager":"assistant","title":"Ship","notes":"","created_at":"2026-12-20T08:00:00Z","updated_at":"2026-12-22T01:00:00Z","done_at":"2026-12-22T01:00:00Z","quiet":false}}"#)
         hub.on("PATCH", "/api/v1/modules/personal-todos/items/p1",
-               json: #"{"item":{"id":"p1","title":"Milk","done_at":"2026-12-22T01:00:00Z"}}"#)
-        hub.on("PUT", "/api/v1/modules/personal-todos/items/p1/someday", json: #"{"item":{"id":"p1","title":"Milk"}}"#)
+               json: #"{"item":{"id":"p1","title":"Milk","created_at":"2026-12-20T08:00:00Z","updated_at":"2026-12-22T01:00:00Z","done_at":"2026-12-22T01:00:00Z"}}"#)
+        hub.on("PUT", "/api/v1/modules/personal-todos/items/p1/someday", json: #"{"item":{"id":"p1","title":"Milk","created_at":"2026-12-20T08:00:00Z","updated_at":"2026-12-21T08:00:00Z"}}"#)
         hub.on("DELETE", "/api/v1/tasks/t1", json: "{}")
         hub.on("DELETE", "/api/v1/modules/personal-todos/items/p1", json: "{}")
         let store = outboxStore([taskRow, personalRow])
@@ -697,13 +698,15 @@ private final class TodoCutoverHttpHub: @unchecked Sendable {
             }
             return (200, ["ETag": "core-etag", APIClient.tasksRevisionHeader: "r1",
                           APIClient.taskOwnerRowsHeader: "1"],
-                    Data(#"{"tasks":[{"id":"t1","title":"Ship"}],"counts":{"open":1,"needs_you":1,"closed":0}}"#.utf8))
+                    Data(#"{"tasks":[{"id":"t1","manager":"assistant","title":"Ship","phase":"idle","updated_at":"2026-12-21T08:00:00Z"}],"counts":{"open":1,"needs_you":1,"closed":0}}"#.utf8))
         case "/api/v1/modules/personal-todos/items":
             let read = lock.withLock { () -> Int in
                 personalListReads += 1
                 return personalListReads
             }
-            let json = read == 1 ? #"{"items":[{"id":"p1","title":"Milk"}]}"# : #"{"items":[{"id":"p2","title":"Bread"}]}"#
+            let json = read == 1
+                ? #"{"items":[{"id":"p1","title":"Milk","created_at":"2026-12-20T08:00:00Z","updated_at":"2026-12-21T08:00:00Z"}]}"#
+                : #"{"items":[{"id":"p2","title":"Bread","created_at":"2026-12-20T08:00:00Z","updated_at":"2026-12-21T08:00:00Z"}]}"#
             return (200, [:], Data(json.utf8))
         case "/api/v1/tasks/revision":
             if ifNoneMatch == "r1" {

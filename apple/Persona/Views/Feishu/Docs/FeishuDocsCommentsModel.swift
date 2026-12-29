@@ -1,4 +1,5 @@
 import Foundation
+import PersonaWire
 
 // Commenting in the Feishu document reader (#1290): reply to a thread, comment on the whole document or on a passage,
 // resolve and reopen, @ someone. The Feishu plugin serves the routes (feature `lark_doc_comments`); they are the
@@ -49,7 +50,7 @@ extension APIClient: FeishuDocsCommentsAPI {
         return try await get("/api/v1/lark/documents/people", query: ["url": url, "q": query], as: R.self).members
     }
 
-    private static func segment(_ s: String) -> String { s.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(["/"])) ?? s }
+    private static func segment(_ s: String) -> String { HubPath.segment(s) }
 }
 
 /// A document's comment threads and what the user is writing (MVVM, docs/apple/ios.md「Data flow」): loading them, Send to

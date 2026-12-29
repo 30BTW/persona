@@ -33,7 +33,7 @@ nonisolated enum PushRelay {
         req.httpBody = try JSON.plainEncoder.encode(["apns_token": token, "env": env, "topic": topic])
         // A redirect is not followed: URLSession would send the POST on as a GET, which never registers. Its status
         // and target say the relay moved (an old address, builds up to 190, #5998).
-        let (data, resp) = try await session.data(for: req, delegate: NoRedirects())
+        let (data, resp) = try await session.data(for: req, delegate: HubRedirectPolicyDelegate.blockAllSilent)
         struct Answer: Decodable { var grant: String?; var error: String? }
         let answer = try? JSON.plainDecoder.decode(Answer.self, from: data)
         let http = resp as? HTTPURLResponse
@@ -69,13 +69,5 @@ nonisolated enum PushRelay {
     static func outcome(of error: any Error) -> PushHealth.Relay {
         if let e = error as? RelayError { return e.outcome }
         return .unreachable(error.localizedDescription)
-    }
-
-    // The completion-handler form: the async one crashes the compiler (Xcode 27.1) emitting its Objective-C thunk.
-    private final class NoRedirects: NSObject, URLSessionTaskDelegate, Sendable {
-        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                        newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
-            completionHandler(nil)
-        }
     }
 }

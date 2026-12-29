@@ -436,8 +436,6 @@ extension APIClient {
 
     /// One path segment: a session id may hold characters a path cannot carry as they are.
     nonisolated static func directionPathSegment(_ s: String) -> String {
-        var allowed = CharacterSet.urlPathAllowed
-        allowed.remove(charactersIn: "/?#")
-        return s.addingPercentEncoding(withAllowedCharacters: allowed) ?? s
+        HubPath.segment(s)
     }
 }

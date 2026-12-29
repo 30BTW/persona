@@ -33,19 +33,13 @@ nonisolated enum LarkMeetingJoinRules {
 
     private static let allowedHosts = ["feishu.cn", "larksuite.com", "larkoffice.com"]
 
-    private static let pathSegmentAllowed: CharacterSet = {
-        var set = CharacterSet.urlPathAllowed
-        set.remove(charactersIn: "/?#%")
-        return set
-    }()
-
     static func cacheKey(for hubGroup: String) -> String {
         hubGroup.isEmpty ? cachePrefix : "\(cachePrefix)-\(hubGroup)"
     }
 
     /// Percent-encodes an opaque identifier as a single URL path segment.
     static func encodePathSegment(_ raw: String) -> String {
-        raw.addingPercentEncoding(withAllowedCharacters: pathSegmentAllowed) ?? raw
+        HubPath.segment(raw)
     }
 
     static func isAllowedMeetingHost(_ host: String) -> Bool {

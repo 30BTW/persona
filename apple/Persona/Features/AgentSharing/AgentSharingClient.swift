@@ -262,19 +262,6 @@ nonisolated struct HTTPSharingSiteClient: AgentSharingSiteTransport, Sendable {
     }
 }
 
-/// Strict no-redirect delegate using the completion-handler signature (required for Swift 6.4+ compatibility).
-private nonisolated final class AgentSharingNoRedirectDelegate: NSObject, URLSessionTaskDelegate, Sendable {
-    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
-        completionHandler(nil)
-    }
-
-    func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
-        HubRedirects.finished?(task, metrics)
-        HubRedirects.measured?(task, metrics)
-    }
-}
-
 /// Shared bounded HTTP executor used by both Agent-session and Assistant-conversation sharing clients.
 private nonisolated struct AgentSharingHTTPExecutor: Sendable {
     static let maxRequestBytes = 64 * 1024
@@ -283,7 +270,6 @@ private nonisolated struct AgentSharingHTTPExecutor: Sendable {
     static let pageLimit = "25"
     private static let sitePath = "/api/v1/sharing/site"
 
-    private static let noRedirectDelegate = AgentSharingNoRedirectDelegate()
     private static let ephemeralSession: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.urlCache = nil
@@ -292,11 +278,10 @@ private nonisolated struct AgentSharingHTTPExecutor: Sendable {
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         config.timeoutIntervalForRequest = requestTimeout
         config.timeoutIntervalForResource = requestTimeout
-        return URLSession(configuration: config, delegate: noRedirectDelegate, delegateQueue: nil)
+        return URLSession(configuration: config, delegate: HubRedirectPolicyDelegate.blockAll, delegateQueue: nil)
     }()
 
     private static let codeRegex = try! NSRegularExpression(pattern: #"^[a-z][a-z0-9_]{0,63}$"#)
-    private static let pathSegmentAllowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
 
     let api: APIClient
     let manager: String
@@ -308,7 +293,7 @@ private nonisolated struct AgentSharingHTTPExecutor: Sendable {
     }
 
     func encodeSegment(_ raw: String) -> String {
-        raw.addingPercentEncoding(withAllowedCharacters: Self.pathSegmentAllowed) ?? raw
+        HubPath.segment(raw)
     }
 
     func encodeBody<Body: Encodable>(_ value: Body) throws -> Data {
@@ -413,23 +398,26 @@ private nonisolated struct AgentSharingHTTPExecutor: Sendable {
             }
         } else {
             let url = api.url(path, query: query)
-            var request = URLRequest(url: url, timeoutInterval: Self.requestTimeout)
-            request.httpMethod = method
-            request.cachePolicy = .reloadIgnoringLocalCacheData
-            request.httpShouldHandleCookies = false
+            var request = HubHTTPRequestBuilder.build(
+                url: url,
+                method: method,
+                body: body,
+                headers: headers,
+                cachePolicy: .reloadIgnoringLocalCacheData,
+                timeoutInterval: Self.requestTimeout,
+                httpShouldHandleCookies: false,
+                contentTypeOnEmptyBody: true
+            )
             api.authorize(&request)
+            // Re-apply explicit share headers after authorize so manager/accept/cache-control take precedence.
             for (name, value) in headers {
                 request.setValue(value, forHTTPHeaderField: name)
-            }
-            if let body {
-                request.httpBody = body
-                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             }
             let data: Data
             let response: URLResponse
             do {
                 let session = api.config.session(for: request, otherwise: Self.ephemeralSession)
-                (data, response) = try await session.data(for: request, delegate: Self.noRedirectDelegate)
+                (data, response) = try await session.data(for: request, delegate: HubRedirectPolicyDelegate.blockAll)
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
@@ -443,15 +431,16 @@ private nonisolated struct AgentSharingHTTPExecutor: Sendable {
                 throw AgentShareError(code: "invalid_response", status: http.statusCode)
             }
             let contentType = http.value(forHTTPHeaderField: "Content-Type")?.lowercased() ?? ""
-            guard (200..<300).contains(http.statusCode) else {
+            guard HubHTTPRequestBuilder.isSuccessStatus(http.statusCode) else {
                 if contentType.contains("application/json") {
                     let hasShareHeader = http.value(forHTTPHeaderField: "X-Robots-Tag") != nil
                         || http.value(forHTTPHeaderField: "Cross-Origin-Resource-Policy") != nil
+                    let envelope = HubHTTPErrorEnvelope.decode(from: data, maxBytes: Self.maxRequestBytes)
                     let code = mapErrorCode(
-                        extracted: Self.extractErrorCode(from: data),
+                        extracted: Self.sanitizedCode(envelope?.code),
                         status: http.statusCode,
                         missingRouteCode: effectiveMissingRouteCode,
-                        hasRetryableField: Self.hasRetryableField(in: data),
+                        hasRetryableField: envelope?.hasRetryableKey == true,
                         hasShareResponseHeader: hasShareHeader
                     )
                     throw AgentShareError(code: code, status: http.statusCode)
@@ -482,21 +471,9 @@ private nonisolated struct AgentSharingHTTPExecutor: Sendable {
         }
     }
 
-    private static func extractErrorCode(from data: Data) -> String? {
-        guard data.count <= maxRequestBytes,
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let raw = obj["code"] as? String else {
-            return nil
-        }
-        return sanitizedCode(raw)
-    }
-
     private static func hasRetryableField(in data: Data?) -> Bool {
-        guard let data, data.count <= maxRequestBytes,
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return false
-        }
-        return obj["retryable"] != nil
+        guard let data else { return false }
+        return HubHTTPErrorEnvelope.decode(from: data, maxBytes: maxRequestBytes)?.hasRetryableKey == true
     }
 
     private static func sanitizedCode(_ raw: String?) -> String? {

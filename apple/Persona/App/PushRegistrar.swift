@@ -1,4 +1,5 @@
 import Foundation
+import PersonaWire
 import UserNotifications
 import UIKit
 
@@ -89,7 +90,7 @@ final class PushRegistrar {
 
     /// The wait before trying again after `count` failures in a row: 30 s, doubling, at most an hour.
     nonisolated static func backoff(_ count: Int) -> TimeInterval {
-        min(30 * pow(2, Double(max(count, 1) - 1)), 3600)
+        ExponentialBackoff(base: 30, cap: 3600).delay(forAttempt: max(count, 1) - 1)
     }
 
     init(system: System = .live, health: PushHealthStore = .shared) {

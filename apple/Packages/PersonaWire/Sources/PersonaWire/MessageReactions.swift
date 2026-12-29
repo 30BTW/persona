@@ -40,13 +40,10 @@ public enum MessageReactions {
     }
 
     public static func path(machine: String, session: String) throws -> String {
-        func segment(_ raw: String) throws -> String {
-            let safe = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
-            guard !raw.isEmpty, raw != ".", raw != "..", let encoded = raw.addingPercentEncoding(withAllowedCharacters: safe)
-            else { throw CocoaError(.coderInvalidValue) }
-            return encoded
-        }
-        return try "/api/v1/sessions/\(segment(machine))/\(segment(session))/reactions"
+        guard let encodedMachine = HubPath.validatedSegment(machine),
+              let encodedSession = HubPath.validatedSegment(session)
+        else { throw CocoaError(.coderInvalidValue) }
+        return "/api/v1/sessions/\(encodedMachine)/\(encodedSession)/reactions"
     }
 
     /// Logical transcript items qualify both the positional ID and its proof with the same segment.

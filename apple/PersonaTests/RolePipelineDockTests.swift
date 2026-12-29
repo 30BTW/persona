@@ -394,7 +394,7 @@ struct RolePipelineDockTests {
           }
         }
         """#.utf8)
-        let wire = try JSON.decoder.decode(CoreTaskSummaryWire.self, from: payload)
+        let wire = try JSON.decoder.decode(TaskSummary.self, from: payload)
         let item = wire.todo()
         #expect(item.origin == "conv-explore")
         #expect(item.effectiveDirectionID == "dir-eff")
@@ -418,7 +418,7 @@ struct RolePipelineDockTests {
          "role_pipeline":{"state":"running","current":0,"total":1,"rework_rounds":0,"max_rework_rounds":1,
           "stages":[{"id":"s1","kind":"implement","role":"dev","current":true}],"updated_at":"2026-12-23T08:00:00Z"}}
         """#.utf8)
-        let ordinaryItem = try JSON.decoder.decode(CoreTaskSummaryWire.self, from: ordinary).todo()
+        let ordinaryItem = try JSON.decoder.decode(TaskSummary.self, from: ordinary).todo()
         #expect(ordinaryItem.effectiveDirectionID == nil)
         #expect(ordinaryItem.origin == "conv-explore")
         #expect(RolePipelineDockLogic.belongsToConversation(ordinaryItem, conversation: "conv-explore", isMain: false, manager: "assistant"))
@@ -428,7 +428,7 @@ struct RolePipelineDockTests {
         {"id":"t_old","manager":"assistant","title":"Old","phase":"working","updated_at":"2026-12-23T08:00:00Z",
          "effective_direction_id":"dir-legacy"}
         """#.utf8)
-        let oldItem = try JSON.decoder.decode(CoreTaskSummaryWire.self, from: old).todo()
+        let oldItem = try JSON.decoder.decode(TaskSummary.self, from: old).todo()
         #expect(oldItem.origin == "dir-legacy")
         #expect(oldItem.effectiveDirectionID == "dir-legacy")
         #expect(oldItem.supervision == nil)
@@ -437,7 +437,7 @@ struct RolePipelineDockTests {
         {"id":"t_review","manager":"assistant","title":"Review","phase":"pending_review","updated_at":"2026-12-23T08:00:00Z",
          "supervisor":"conv-sup"}
         """#.utf8)
-        let reviewItem = try JSON.decoder.decode(CoreTaskSummaryWire.self, from: review).todo()
+        let reviewItem = try JSON.decoder.decode(TaskSummary.self, from: review).todo()
         #expect(reviewItem.supervision?.supervisor == "conv-sup")
         #expect(reviewItem.supervision?.state == "user_check")
 
@@ -445,7 +445,7 @@ struct RolePipelineDockTests {
         {"id":"t_reviewing","manager":"assistant","title":"Reviewing","phase":"working","updated_at":"2026-12-23T08:00:00Z",
          "supervisor":"conv-sup","working":{"reason":"reviewing"}}
         """#.utf8)
-        let reviewingItem = try JSON.decoder.decode(CoreTaskSummaryWire.self, from: reviewing).todo()
+        let reviewingItem = try JSON.decoder.decode(TaskSummary.self, from: reviewing).todo()
         #expect(reviewingItem.supervision?.supervisor == "conv-sup")
         #expect(reviewingItem.supervision?.state == "pending_review")
     }

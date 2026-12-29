@@ -1,5 +1,8 @@
 import Foundation
 import PersonaWire
+#if os(iOS) && !SHARE_EXTENSION && canImport(PersonalTodos)
+import PersonalTodos
+#endif
 
 // Tasks dispatched from an assistant conversation (docs/assistant/unified-entry.md, #930): a plan the assistant handed the user,
 // the todos it opened (one per task), and the items the hub inserted into the conversation (its feed). The hub's
@@ -907,218 +910,80 @@ nonisolated enum TodoDomain: Equatable, Sendable {
     case personal
 }
 
-/// Core task list summary as `GET /api/v1/tasks` sends it (docs/protocol/protocol.md, TaskList).
-nonisolated struct CoreTaskSummaryWire: Decodable, Sendable {
-    var id: String
-    var manager: String?
-    var title: String?
-    var phase: String?
-    var updatedAt: String?
-    var createdAt: String?
-    var doneAt: String?
-    var cancelledAt: String?
-    var dueAt: String?
-    var project: String?
-    var priority: String?
-    var quiet: Bool?
-    var askPending: Bool?
-    var idle: CoreTaskIdle?
-    var working: CoreTaskWorking?
-    var needs: CoreTaskNeeds?
-    var failedStartSuperseded: Bool?
-    var rolePipeline: RolePipelineSummary?
-    var wait: CoreTaskWait?
-    var effectiveDirectionID: String?
-    var effectiveDirectionName: String?
-    /// The conversation that started the task, when it has one (absent from older managers).
-    var origin: String?
-    /// The conversation supervising the task, when one is set (absent from older managers).
-    var supervisor: String?
-
-    enum CodingKeys: String, CodingKey {
-        case id, manager, title, phase, project, priority, quiet, wait, needs, working, origin, supervisor
-        case updatedAt = "updated_at", createdAt = "created_at", doneAt = "done_at"
-        case cancelledAt = "cancelled_at", dueAt = "due_at", rolePipeline = "role_pipeline"
-        case effectiveDirectionID = "effective_direction_id", effectiveDirectionName = "effective_direction_name"
-        case askPending = "ask_pending", idle, failedStartSuperseded = "failed_start_superseded"
-    }
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.decode(String.self, forKey: .id)
-        manager = try? c.decodeIfPresent(String.self, forKey: .manager)
-        title = try? c.decodeIfPresent(String.self, forKey: .title)
-        phase = try? c.decodeIfPresent(String.self, forKey: .phase)
-        updatedAt = try? c.decodeIfPresent(String.self, forKey: .updatedAt)
-        createdAt = try? c.decodeIfPresent(String.self, forKey: .createdAt)
-        doneAt = try? c.decodeIfPresent(String.self, forKey: .doneAt)
-        cancelledAt = try? c.decodeIfPresent(String.self, forKey: .cancelledAt)
-        dueAt = try? c.decodeIfPresent(String.self, forKey: .dueAt)
-        project = try? c.decodeIfPresent(String.self, forKey: .project)
-        priority = try? c.decodeIfPresent(String.self, forKey: .priority)
-        quiet = try? c.decodeIfPresent(Bool.self, forKey: .quiet)
-        askPending = try? c.decodeIfPresent(Bool.self, forKey: .askPending)
-        idle = try? c.decodeIfPresent(CoreTaskIdle.self, forKey: .idle)
-        working = try? c.decodeIfPresent(CoreTaskWorking.self, forKey: .working)
-        needs = try? c.decodeIfPresent(CoreTaskNeeds.self, forKey: .needs)
-        failedStartSuperseded = try? c.decodeIfPresent(Bool.self, forKey: .failedStartSuperseded)
-        rolePipeline = try? c.decodeIfPresent(RolePipelineSummary.self, forKey: .rolePipeline)
-        wait = try? c.decodeIfPresent(CoreTaskWait.self, forKey: .wait)
-        effectiveDirectionID = try? c.decodeIfPresent(String.self, forKey: .effectiveDirectionID)
-        effectiveDirectionName = try? c.decodeIfPresent(String.self, forKey: .effectiveDirectionName)
-        origin = try? c.decodeIfPresent(String.self, forKey: .origin)
-        supervisor = try? c.decodeIfPresent(String.self, forKey: .supervisor)
-    }
-}
-
-nonisolated struct CoreTaskListCountsWire: Decodable, Sendable {
-    var open: Int?
-    var closed: Int?
-    var needsYou: Int?
-
-    enum CodingKeys: String, CodingKey { case open, closed, needsYou = "needs_you" }
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        open = try? c.decodeIfPresent(Int.self, forKey: .open)
-        closed = try? c.decodeIfPresent(Int.self, forKey: .closed)
-        needsYou = try? c.decodeIfPresent(Int.self, forKey: .needsYou)
-    }
-}
-
-nonisolated struct CoreTaskListWire: Decodable, Sendable {
-    var tasks: [CoreTaskSummaryWire]
-    var counts: CoreTaskListCountsWire?
-    var nextCursor: String?
-
-    enum CodingKeys: String, CodingKey { case tasks, counts, nextCursor = "next_cursor" }
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        tasks = try c.decode([CoreTaskSummaryWire].self, forKey: .tasks)
-        counts = try? c.decodeIfPresent(CoreTaskListCountsWire.self, forKey: .counts)
-        nextCursor = try? c.decodeIfPresent(String.self, forKey: .nextCursor)
-    }
-}
-
-/// The narrow Core Task write receipt (`{task, still_running?}`), docs/protocol/protocol.md TaskWriteReply.
-nonisolated struct CoreTaskWrittenWire: Decodable, Sendable {
-    var id: String
-    var manager: String?
-    var title: String?
-    var notes: String?
-    var createdAt: String?
-    var updatedAt: String?
-    var doneAt: String?
-    var reopenedAt: String?
-    var seenAt: String?
-    var cancelledAt: String?
-    var dueAt: String?
-    var project: String?
-    var priority: String?
-    var quiet: Bool?
-
-    enum CodingKeys: String, CodingKey {
-        case id, manager, title, notes, project, priority, quiet
-        case createdAt = "created_at", updatedAt = "updated_at", doneAt = "done_at"
-        case reopenedAt = "reopened_at", seenAt = "seen_at", cancelledAt = "cancelled_at", dueAt = "due_at"
-    }
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.decode(String.self, forKey: .id)
-        manager = try? c.decodeIfPresent(String.self, forKey: .manager)
-        title = try? c.decodeIfPresent(String.self, forKey: .title)
-        notes = try? c.decodeIfPresent(String.self, forKey: .notes)
-        createdAt = try? c.decodeIfPresent(String.self, forKey: .createdAt)
-        updatedAt = try? c.decodeIfPresent(String.self, forKey: .updatedAt)
-        doneAt = try? c.decodeIfPresent(String.self, forKey: .doneAt)
-        reopenedAt = try? c.decodeIfPresent(String.self, forKey: .reopenedAt)
-        seenAt = try? c.decodeIfPresent(String.self, forKey: .seenAt)
-        cancelledAt = try? c.decodeIfPresent(String.self, forKey: .cancelledAt)
-        dueAt = try? c.decodeIfPresent(String.self, forKey: .dueAt)
-        project = try? c.decodeIfPresent(String.self, forKey: .project)
-        priority = try? c.decodeIfPresent(String.self, forKey: .priority)
-        quiet = try? c.decodeIfPresent(Bool.self, forKey: .quiet)
-    }
-}
-
-nonisolated struct CoreTaskWriteReplyWire: Decodable, Sendable {
-    var task: CoreTaskWrittenWire
+/// Narrow Core Task write reply envelope (`{task, still_running?}`) consuming `PersonaWire.TaskWritten` directly.
+nonisolated struct CoreTaskWriteReply: Decodable, Sendable {
+    var task: TaskWritten
     var stillRunning: StillRunningWork?
 
     enum CodingKeys: String, CodingKey { case task, stillRunning = "still_running" }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        task = try c.decode(CoreTaskWrittenWire.self, forKey: .task)
+        task = try c.decode(TaskWritten.self, forKey: .task)
         stillRunning = (try? c.decodeIfPresent(StillRunningWork.self, forKey: .stillRunning)) ?? nil
     }
 }
 
-/// One Personal To-dos module row, from `GET /items` or an item write reply.
-nonisolated struct PersonalTodoItemWire: Decodable, Sendable {
-    var id: String
-    var title: String?
-    var notes: String?
-    var createdAt: String?
-    var updatedAt: String?
-    var doneAt: String?
-    var dueAt: String?
-    var dueDate: String?
-    var remindAt: String?
-    var remindedAt: String?
-    var priority: String?
-    var somedayUntil: String?
-    var restoredAt: String?
-    var scheduleOnly: Bool?
-    var section: String?
-
-    enum CodingKeys: String, CodingKey {
-        case id, title, notes, priority, section
-        case createdAt = "created_at", updatedAt = "updated_at", doneAt = "done_at"
-        case dueAt = "due_at", dueDate = "due_date", remindAt = "remind_at", remindedAt = "reminded_at"
-        case somedayUntil = "someday_until", restoredAt = "restored_at", scheduleOnly = "schedule_only"
-    }
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.decode(String.self, forKey: .id)
-        title = try? c.decodeIfPresent(String.self, forKey: .title)
-        notes = try? c.decodeIfPresent(String.self, forKey: .notes)
-        createdAt = try? c.decodeIfPresent(String.self, forKey: .createdAt)
-        updatedAt = try? c.decodeIfPresent(String.self, forKey: .updatedAt)
-        doneAt = try? c.decodeIfPresent(String.self, forKey: .doneAt)
-        dueAt = try? c.decodeIfPresent(String.self, forKey: .dueAt)
-        dueDate = try? c.decodeIfPresent(String.self, forKey: .dueDate)
-        remindAt = try? c.decodeIfPresent(String.self, forKey: .remindAt)
-        remindedAt = try? c.decodeIfPresent(String.self, forKey: .remindedAt)
-        priority = try? c.decodeIfPresent(String.self, forKey: .priority)
-        somedayUntil = try? c.decodeIfPresent(String.self, forKey: .somedayUntil)
-        restoredAt = try? c.decodeIfPresent(String.self, forKey: .restoredAt)
-        scheduleOnly = try? c.decodeIfPresent(Bool.self, forKey: .scheduleOnly)
-        section = try? c.decodeIfPresent(String.self, forKey: .section)
-    }
+#if os(iOS) && !SHARE_EXTENSION && canImport(PersonalTodos)
+/// Personal To-dos single-item reply envelope (`{item}`) consuming `PersonalTodos.PersonalTodoItem` directly.
+nonisolated struct PersonalTodoReply: Decodable, Sendable {
+    var item: PersonalTodoItem
 }
 
-nonisolated struct PersonalTodoReplyWire: Decodable, Sendable {
-    var item: PersonalTodoItemWire
-}
-
-nonisolated struct PersonalTodoListWire: Decodable, Sendable {
-    var items: [PersonalTodoItemWire]?
+/// Personal To-dos list envelope (`{items, due?}`) consuming `PersonalTodos.PersonalTodoItem` directly.
+nonisolated struct PersonalTodoListEnvelope: Decodable, Sendable {
+    var items: [PersonalTodoItem]?
     var due: TodoBoardDue?
 
     enum CodingKeys: String, CodingKey { case items, due }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        items = try? c.decodeIfPresent([PersonalTodoItemWire].self, forKey: .items)
+        items = try? c.decodeIfPresent([PersonalTodoItem].self, forKey: .items)
         due = ((try? c.decodeIfPresent(TodoBoardDue.self, forKey: .due)) ?? nil).flatMap {
             $0.groups.contains { TodoBoardDueKey.all.contains($0.key) } ? $0 : nil
         }
     }
 }
+#else
+/// Non-iOS Shared target fallback (Watch / Share / Vision do not link `PersonalTodos`): decode `TodoItem` directly.
+nonisolated struct PersonalTodoReply: Decodable, Sendable {
+    var item: PersonalTodoFallbackItem
+}
+
+nonisolated struct PersonalTodoListEnvelope: Decodable, Sendable {
+    var items: [PersonalTodoFallbackItem]?
+    var due: TodoBoardDue?
+
+    enum CodingKeys: String, CodingKey { case items, due }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        items = try? c.decodeIfPresent([PersonalTodoFallbackItem].self, forKey: .items)
+        due = ((try? c.decodeIfPresent(TodoBoardDue.self, forKey: .due)) ?? nil).flatMap {
+            $0.groups.contains { TodoBoardDueKey.all.contains($0.key) } ? $0 : nil
+        }
+    }
+}
+
+nonisolated struct PersonalTodoFallbackItem: Decodable, Sendable {
+    private let base: TodoItem
+    var scheduleOnly: Bool? { base.scheduleOnly }
+
+    init(from decoder: Decoder) throws {
+        base = try TodoItem(from: decoder)
+    }
+
+    func todo(manager stamp: String? = nil) -> TodoItem {
+        var item = base
+        item.notes = item.notes.flatMap { $0.isEmpty ? nil : $0 }
+        item.priority = todoPriority(item.priority)
+        item.manager = stamp
+        item.itemType = .personal
+        return item
+    }
+}
+#endif
 
 private nonisolated func todoDate(_ text: String?) -> Date? {
     text.flatMap(JSON.parseDate)
@@ -1129,19 +994,21 @@ private nonisolated func todoPriority(_ raw: String?) -> String? {
     return raw
 }
 
-extension CoreTaskSummaryWire {
+private nonisolated func cleanTaskString(_ raw: String?) -> String? {
+    let text = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    return text.isEmpty ? nil : text
+}
+
+extension TaskSummary {
     nonisolated func todo() -> TodoItem {
-        func clean(_ raw: String?) -> String? {
-            let text = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            return text.isEmpty ? nil : text
-        }
-        let direction = clean(effectiveDirectionID)
+        let direction = cleanTaskString(effectiveDirectionId?.rawValue)
         // Server attribution fields win; an older Hub that omits them keeps the resolved direction as the legacy home.
-        let home = clean(origin) ?? direction
-        let supervising = clean(supervisor)
-        let reviewing = phase == "working" && working?.reason == .reviewing
+        let home = cleanTaskString(origin?.rawValue) ?? direction
+        let supervising = cleanTaskString(supervisor?.rawValue)
+        let phaseValue = phase.rawValue
+        let reviewing = phase == .working && working?.reason == .reviewing
         let narrowSupervision: TaskSupervision?
-        if phase == "pending_review" {
+        if phase == .pendingReview {
             narrowSupervision = TaskSupervision(supervisor: supervising ?? direction ?? "", state: "user_check")
         } else if reviewing {
             narrowSupervision = TaskSupervision(supervisor: supervising ?? direction ?? "", state: "pending_review")
@@ -1150,18 +1017,35 @@ extension CoreTaskSummaryWire {
         } else {
             narrowSupervision = nil
         }
-        var item = TodoItem(id: id, title: title ?? "", notes: nil, doneAt: todoDate(doneAt),
-                            createdAt: todoDate(createdAt), updatedAt: todoDate(updatedAt),
-                            cancelledAt: todoDate(cancelledAt), agents: [], quiet: quiet ?? false,
-                            supervision: narrowSupervision,
-                            dueAt: todoDate(dueAt), priority: todoPriority(priority),
-                            manager: manager.flatMap { $0.isEmpty ? nil : $0 },
-                            project: project.flatMap { $0.isEmpty ? nil : $0 },
-                            wait: wait?.todoWait, rolePipeline: rolePipeline,
-                            effectiveDirectionID: direction)
+        var item = TodoItem(
+            id: id.rawValue,
+            title: title.rawValue,
+            notes: nil,
+            doneAt: todoDate(doneAt),
+            createdAt: todoDate(createdAt),
+            updatedAt: todoDate(updatedAt),
+            cancelledAt: todoDate(cancelledAt),
+            agents: [],
+            quiet: quiet ?? false,
+            supervision: narrowSupervision,
+            dueAt: todoDate(dueAt),
+            priority: todoPriority(priority?.rawValue),
+            reopenedAt: todoDate(reopenedAt),
+            manager: cleanTaskString(manager.rawValue),
+            seenAt: todoDate(seenAt),
+            project: cleanTaskString(project),
+            wait: wait?.todoWait,
+            rolePipeline: rolePipeline,
+            directionID: cleanTaskString(directionId?.rawValue),
+            effectiveDirectionID: direction
+        )
         item.origin = home
+        item.doneBy = cleanTaskString(doneBy)
+        item.doneReason = cleanTaskString(doneReason)
+        item.cancelledReason = cleanTaskString(cancelledReason)
+        item.partOf = cleanTaskString(partOf?.rawValue)
         item.itemType = .task
-        item.corePhase = phase
+        item.corePhase = phaseValue.isEmpty ? nil : phaseValue
         item.askPending = askPending
         item.coreIdle = idle
         item.coreNeeds = needs
@@ -1170,16 +1054,26 @@ extension CoreTaskSummaryWire {
     }
 }
 
-extension CoreTaskWrittenWire {
+extension TaskWritten {
     nonisolated func todo() -> TodoItem {
-        let note = notes.flatMap { $0.isEmpty ? nil : $0 }
-        var item = TodoItem(id: id, title: title ?? "", notes: note, doneAt: todoDate(doneAt),
-                            createdAt: todoDate(createdAt), updatedAt: todoDate(updatedAt),
-                            cancelledAt: todoDate(cancelledAt), agents: [], quiet: quiet ?? false,
-                            dueAt: todoDate(dueAt), priority: todoPriority(priority),
-                            reopenedAt: todoDate(reopenedAt),
-                            manager: manager.flatMap { $0.isEmpty ? nil : $0 }, seenAt: todoDate(seenAt),
-                            project: project.flatMap { $0.isEmpty ? nil : $0 })
+        let note = notes.isEmpty ? nil : notes
+        var item = TodoItem(
+            id: id.rawValue,
+            title: title.rawValue,
+            notes: note,
+            doneAt: todoDate(doneAt),
+            createdAt: todoDate(createdAt),
+            updatedAt: todoDate(updatedAt),
+            cancelledAt: todoDate(cancelledAt),
+            agents: [],
+            quiet: quiet,
+            dueAt: todoDate(dueAt),
+            priority: todoPriority(priority?.rawValue),
+            reopenedAt: todoDate(reopenedAt),
+            manager: cleanTaskString(manager.rawValue),
+            seenAt: todoDate(seenAt),
+            project: cleanTaskString(project)
+        )
         item.itemType = .task
         item.coreWriteReceipt = true
         return item
@@ -1191,19 +1085,32 @@ extension CoreTaskWrittenWire {
     }
 }
 
-extension PersonalTodoItemWire {
+#if os(iOS) && !SHARE_EXTENSION && canImport(PersonalTodos)
+extension PersonalTodoItem {
     nonisolated func todo(manager stamp: String? = nil) -> TodoItem {
         let note = notes.flatMap { $0.isEmpty ? nil : $0 }
-        var item = TodoItem(id: id, title: title ?? "", notes: note, doneAt: todoDate(doneAt),
-                            createdAt: todoDate(createdAt), updatedAt: todoDate(updatedAt),
-                            dueAt: todoDate(dueAt), dueDate: dueDate,
-                            remindAt: todoDate(remindAt), remindedAt: todoDate(remindedAt), priority: todoPriority(priority),
-                            manager: stamp, restoredAt: todoDate(restoredAt),
-                            somedayUntil: todoDate(somedayUntil), scheduleOnly: scheduleOnly)
+        var item = TodoItem(
+            id: id.rawValue,
+            title: title,
+            notes: note,
+            doneAt: doneAt,
+            createdAt: createdAt,
+            updatedAt: updatedAt,
+            dueAt: dueAt,
+            dueDate: dueDate,
+            remindAt: remindAt,
+            remindedAt: remindedAt,
+            priority: todoPriority(priority),
+            manager: stamp,
+            restoredAt: restoredAt,
+            somedayUntil: somedayUntil,
+            scheduleOnly: scheduleOnly
+        )
         item.itemType = .personal
         return item
     }
 }
+#endif
 
 /// One read of the to-do list (`APIClient.todos(etag:)`): the rows (nil when the hub said the tagged list did not
 /// change, a 304), each row's `view` by to-do id, the list's `counts` (#10226; neither from an older hub), and its tag.
@@ -2319,7 +2226,7 @@ nonisolated extension APIClient {
     /// A conversation's feed after `since` (nil: all of it), with the plans its `plan` items name.
     func feed(conversation: String, since: Date? = nil, cursor: String? = nil,
               beforeClear: Bool = false, timelineMeta: Bool = false) async throws -> FeedResponse {
-        let id = conversation.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/?#"))) ?? conversation
+        let id = HubPath.segment(conversation)
         var query: [String: String]
         if let cursor {
             query = ["cursor": cursor]
@@ -2391,7 +2298,7 @@ nonisolated extension APIClient {
     }
 
     private nonisolated struct CoreTaskPages: Sendable {
-        var tasks: [CoreTaskSummaryWire]
+        var tasks: [TaskSummary]
         var etag: String?
         var revision: String?
     }
@@ -2424,35 +2331,36 @@ nonisolated extension APIClient {
             return .notModified(etag: kept, revision: revision)
         }
         let firstPage = try await Task.detached(priority: .userInitiated) {
-            try JSON.decoder.decode(CoreTaskListWire.self, from: data)
+            try JSON.decoder.decode(TaskList.self, from: data)
         }.value
         var tasks = firstPage.tasks
-        var pages = 1
-        var cursor = firstPage.nextCursor?.trimmingCharacters(in: .whitespacesAndNewlines)
-        var seenCursors = Set<String>()
-        while let current = cursor, !current.isEmpty {
-            guard seenCursors.insert(current).inserted, pages < Self.coreTaskPageLimit else {
+        var pager = CursorPager(maxPages: Self.coreTaskPageLimit)
+        var step = pager.advance(nextCursor: firstPage.nextCursor?.rawValue)
+        while true {
+            switch step {
+            case .finished:
+                let etagOut = pager.pagesLoaded > 1
+                    ? Self.composeCoreETag(page: first.etag, revision: revision, multiPage: true)
+                    : first.etag
+                return .read(CoreTaskPages(tasks: tasks, etag: etagOut, revision: revision))
+            case .cycle, .pageLimitReached:
                 throw APIError(status: 502,
                                message: String(localized: "The task list couldn't be read completely. [Tasks]"),
                                fields: ["code": "task_list_incomplete"])
+            case .next(let current):
+                let nextQuery = [includeKey: includeValue, limitKey: limitValue, "cursor": current]
+                let next = try await conditionalGet("/api/v1/tasks", query: nextQuery, etag: nil,
+                                                    headers: [Self.taskOwnerRowsHeader, Self.taskOwnerRowsAliasHeader])
+                guard Self.ownerRowsHonored(next.headers), let nextData = next.data else {
+                    return .legacyFallback
+                }
+                let page = try await Task.detached(priority: .userInitiated) {
+                    try JSON.decoder.decode(TaskList.self, from: nextData)
+                }.value
+                tasks += page.tasks
+                step = pager.advance(nextCursor: page.nextCursor?.rawValue)
             }
-            let nextQuery = [includeKey: includeValue, limitKey: limitValue, "cursor": current]
-            let next = try await conditionalGet("/api/v1/tasks", query: nextQuery, etag: nil,
-                                                headers: [Self.taskOwnerRowsHeader, Self.taskOwnerRowsAliasHeader])
-            guard Self.ownerRowsHonored(next.headers), let nextData = next.data else {
-                return .legacyFallback
-            }
-            let page = try await Task.detached(priority: .userInitiated) {
-                try JSON.decoder.decode(CoreTaskListWire.self, from: nextData)
-            }.value
-            tasks += page.tasks
-            pages += 1
-            cursor = page.nextCursor?.trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        let etagOut = pages > 1
-            ? Self.composeCoreETag(page: first.etag, revision: revision, multiPage: true)
-            : first.etag
-        return .read(CoreTaskPages(tasks: tasks, etag: etagOut, revision: revision))
     }
 
     private static let taskIncludeOwnerRows = "owner_rows"
@@ -2509,7 +2417,7 @@ nonisolated extension APIClient {
             // An explicit module-off returns an empty list; an interface failure propagates so the store keeps its old
             // snapshot instead of clearing the user's personal to-dos.
             let reply = try await target.api.getDecodedOffMain("/api/v1/modules/personal-todos/items",
-                                                               as: PersonalTodoListWire.self)
+                                                               as: PersonalTodoListEnvelope.self)
             if let due = reply.due { dues.append(due) }
             for wire in reply.items ?? [] where wire.scheduleOnly != true {
                 items.append(wire.todo(manager: target.stamp))
@@ -2812,12 +2720,12 @@ nonisolated extension APIClient {
     }
 
     private static func pathPart(_ id: String) -> String {
-        id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/?#"))) ?? id
+        HubPath.segment(id)
     }
 
     /// The conversation's Today card for the user's day (made on the first call of the day).
     func today(conversation: String) async throws -> FeedItem {
-        let id = conversation.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? conversation
+        let id = HubPath.segment(conversation)
         return try await post("/api/v1/assistant/conversations/\(id)/today", as: ItemResponse.self).item
     }
 
@@ -2843,7 +2751,7 @@ nonisolated extension APIClient {
             var text: String
             enum CodingKeys: String, CodingKey { case text, todoID = "todo_id" }
         }
-        let id = conversation.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? conversation
+        let id = HubPath.segment(conversation)
         return try await post("/api/v1/assistant/conversations/\(id)/route", body: Body(todoID: todoID, text: text), as: ItemResponse.self).item
     }
 }

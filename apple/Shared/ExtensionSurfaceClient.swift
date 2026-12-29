@@ -40,22 +40,14 @@ private nonisolated struct ExtensionSurfaceHello: Decodable {
 
 private nonisolated struct ExtensionSurfaceAcknowledgement: Decodable {}
 
-private nonisolated struct ExtensionSurfaceErrorEnvelope: Decodable {
-    var code: String?
-}
-
 /// System processes use direct TLS (with pinned SPKI trust when paired against a self-signed hub), never app-only tunnels.
 /// Redirects are refused so the shared device token cannot be forwarded to an unexpected host.
-nonisolated final class ExtensionSurfaceSession: NSObject, URLSessionTaskDelegate, Sendable {
-    static let delegate = ExtensionSurfaceSession(origin: nil, pinSet: nil)
+nonisolated enum ExtensionSurfaceSession {
+    static let delegate: HubRedirectPolicyDelegate = .blockAll
     static let session: URLSession = makeSession(delegate: delegate)
     private static let pinnedCache = SPKIPinSessionCache()
-    private let origin: URL?
-    private let pinSet: SPKIPinSet?
 
-    private init(origin: URL?, pinSet: SPKIPinSet?) { self.origin = origin; self.pinSet = pinSet }
-
-    private static func makeSession(delegate: ExtensionSurfaceSession) -> URLSession {
+    private static func makeSession(delegate: URLSessionDelegate) -> URLSession {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 15; config.timeoutIntervalForResource = 20
         return URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
@@ -63,26 +55,9 @@ nonisolated final class ExtensionSurfaceSession: NSObject, URLSessionTaskDelegat
 
     static func session(for credential: ExtensionSurfaceCredential) -> URLSession {
         guard let pinSet = credential.spkiPinSet else { return session }
-        return pinnedCache.session(for: credential.url, pinSet: pinSet) { makeSession(delegate: ExtensionSurfaceSession(origin: $0, pinSet: $1)) }
-    }
-
-    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) { completionHandler(nil) }
-    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
-                    completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) { decide(challenge, completionHandler) }
-    func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge,
-                    completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) { decide(challenge, completionHandler) }
-
-    func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
-        HubRedirects.finished?(task, metrics)
-        HubRedirects.measured?(task, metrics)
-    }
-
-    private func decide(_ challenge: URLAuthenticationChallenge,
-                        _ completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
-        guard let pinSet else { completionHandler(.performDefaultHandling, nil); return }
-        let (disposition, credential) = pinSet.evaluate(challenge: challenge, pinnedOrigin: origin)
-        completionHandler(disposition, credential)
+        return pinnedCache.session(for: credential.url, pinSet: pinSet) {
+            makeSession(delegate: HubPinnedRedirectDelegate(policy: .blockAll, origin: $0, pinSet: $1))
+        }
     }
 }
 
@@ -102,27 +77,25 @@ nonisolated struct ExtensionSurfaceClient: Sendable {
 
     func request<T: Decodable>(_ path: String, body: (any Encodable & Sendable)? = nil, method: String? = nil,
                                query: [URLQueryItem] = []) async throws -> T {
-        guard ["https", "http"].contains(credential.url.scheme?.lowercased() ?? ""),
-              credential.url.user == nil, credential.url.password == nil,
-              credential.url.host != "demo.invalid", !credential.token.isEmpty,
-              var components = URLComponents(url: credential.url, resolvingAgainstBaseURL: false) else { throw URLError(.badURL) }
-        components.path = components.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/" + path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        if !components.path.hasPrefix("/") { components.path = "/" + components.path }
-        components.queryItems = query.isEmpty ? nil : query; components.fragment = nil
-        guard let url = components.url else { throw URLError(.badURL) }
-        var request = URLRequest(url: url)
-        request.httpMethod = method ?? (body == nil ? "GET" : "POST")
-        request.setValue("Bearer \(credential.token)", forHTTPHeaderField: "Authorization")
-        if let managerID, !managerID.isEmpty {
-            request.setValue(managerID, forHTTPHeaderField: "X-Persona-Manager")
+        guard credential.url.host != "demo.invalid", !credential.token.isEmpty,
+              let url = HubHTTPRequestBuilder.url(baseURL: credential.url, path: path, query: query,
+                                                  requireNoCredentials: true, escapePlusInQuery: false) else {
+            throw URLError(.badURL)
         }
-        CloudflareAccess.apply(credential.access, to: &request, hub: credential.url)
+        let bodyData = try body.map { try JSON.plainEncoder.encode($0) }
+        var request = HubHTTPRequestBuilder.build(
+            url: url,
+            method: method ?? (body == nil ? "GET" : "POST"),
+            body: bodyData,
+            bearerToken: credential.token,
+            managerID: managerID,
+            access: credential.access,
+            accessHubURL: credential.url,
+            acceptLanguage: ExtensionUIContext.appLocale,
+            cachePolicy: .useProtocolCachePolicy,
+            contentTypeOnEmptyBody: true
+        )
         clientMetadata.apply(to: &request)
-        request.setValue(ExtensionUIContext.appLocale, forHTTPHeaderField: "Accept-Language")
-        if let body {
-            request.httpBody = try JSON.plainEncoder.encode(body)
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        }
         let data: Data
         let response: URLResponse
         if let transport {
@@ -134,11 +107,9 @@ nonisolated struct ExtensionSurfaceClient: Sendable {
         }
         // Access, not the hub, turned it away (its own 403 included): not a revoked pairing.
         try CloudflareAccessError.check(response, body: data, access: credential.access)
-        guard let response = response as? HTTPURLResponse, (200..<300).contains(response.statusCode) else {
+        guard let response = response as? HTTPURLResponse, HubHTTPRequestBuilder.isSuccessStatus(response.statusCode) else {
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            let code = data.count <= 65_536
-                ? try? JSON.plainDecoder.decode(ExtensionSurfaceErrorEnvelope.self, from: data).code
-                : nil
+            let code = HubHTTPErrorEnvelope.decode(from: data)?.code
             throw ExtensionSurfaceHTTPError(status: status, code: code)
         }
         guard data.count <= 1_048_576 else { throw URLError(.dataLengthExceedsMaximum) }
@@ -193,18 +164,21 @@ nonisolated struct ExtensionSurfaceClient: Sendable {
     }
 
     private func helloFeatures() async throws -> Set<String> {
-        guard var url = URLComponents(url: credential.url, resolvingAgainstBaseURL: false) else { throw URLError(.badURL) }
-        url.scheme = credential.url.scheme?.lowercased() == "https" ? "wss" : "ws"
-        url.path = "/" + url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/api/v1/ws"
-        if url.path.hasPrefix("//") { url.path.removeFirst() }
-        url.queryItems = nil; url.fragment = nil
-        guard let endpoint = url.url else { throw URLError(.badURL) }
-        var request = URLRequest(url: endpoint, timeoutInterval: 15)
-        request.setValue("Bearer \(credential.token)", forHTTPHeaderField: "Authorization")
-        if let managerID, !managerID.isEmpty {
-            request.setValue(managerID, forHTTPHeaderField: "X-Persona-Manager")
-        }
-        CloudflareAccess.apply(credential.access, to: &request, hub: credential.url)
+        guard let endpoint = WebSocketKeepAlive.webSocketURL(
+            from: credential.url,
+            percentEncodedPathSuffix: "/api/v1/ws",
+            queryItems: []
+        ) else { throw URLError(.badURL) }
+        var request = HubHTTPRequestBuilder.build(
+            url: endpoint,
+            method: "GET",
+            bearerToken: credential.token,
+            managerID: managerID,
+            access: credential.access,
+            accessHubURL: credential.url,
+            cachePolicy: .useProtocolCachePolicy,
+            timeoutInterval: 15
+        )
         clientMetadata.apply(to: &request)
         if let helloTransport { return try await helloTransport(request) }
         let socket = ExtensionSurfaceSession.session(for: credential).webSocketTask(with: request)

@@ -12,6 +12,7 @@ final class MessagingMultiSourceModel {
         var conversations: [LarkConversation] = []
         var pinned: [LarkConversation] = []
         var nextCursor: String?
+        var pager = CursorPager()
         var loadedPages = 1
         var failed = false
         var pageFailed = false
@@ -21,6 +22,7 @@ final class MessagingMultiSourceModel {
     private nonisolated struct RefreshPayload: Sendable {
         let conversations: [LarkConversation]
         let nextCursor: String?
+        let pager: CursorPager
         let loadedPages: Int
         let pinned: [LarkConversation]?
     }
@@ -130,17 +132,27 @@ final class MessagingMultiSourceModel {
                         do {
                             var rows: [LarkConversation] = []
                             var seenKeys = Set<String>()
-                            var seenCursors = Set<String>()
+                            var pager = CursorPager(maxPages: targetPages)
                             var cursor: String?
-                            var fetchedPages = 0
-                            repeat {
+                            var nextCursorAfterTarget: String?
+                            while true {
                                 let page = try await api.messagingConversations(source.id, cursor: cursor, pinned: false)
                                 for item in stamp(page.conversations) where seenKeys.insert(item.key).inserted {
                                     rows.append(item)
                                 }
-                                fetchedPages += 1
-                                cursor = page.nextCursor.flatMap { $0.isEmpty || !seenCursors.insert($0).inserted ? nil : $0 }
-                            } while cursor != nil && fetchedPages < targetPages
+                                switch pager.advance(nextCursor: page.nextCursor) {
+                                case .next(let next):
+                                    cursor = next
+                                case .pageLimitReached:
+                                    nextCursorAfterTarget = CursorPager.normalize(page.nextCursor)
+                                    cursor = nil
+                                case .finished, .cycle:
+                                    nextCursorAfterTarget = nil
+                                    cursor = nil
+                                }
+                                if cursor == nil { break }
+                            }
+                            let fetchedPages = pager.pagesLoaded
 
                             let pinnedList: [LarkConversation]?
                             if caps.hasPinned {
@@ -155,7 +167,8 @@ final class MessagingMultiSourceModel {
                             }
                             return .success(RefreshPayload(
                                 conversations: rows,
-                                nextCursor: cursor,
+                                nextCursor: nextCursorAfterTarget,
+                                pager: pager,
                                 loadedPages: fetchedPages,
                                 pinned: pinnedList
                             ))
@@ -180,6 +193,7 @@ final class MessagingMultiSourceModel {
             case .success(let payload):
                 bucket.conversations = payload.conversations
                 bucket.nextCursor = payload.nextCursor
+                bucket.pager = payload.pager
                 bucket.loadedPages = max(1, payload.loadedPages)
                 if let pins = payload.pinned {
                     bucket.pinned = pins
@@ -233,8 +247,8 @@ final class MessagingMultiSourceModel {
                                 if let stampAccountName { copy.accountName = stampAccountName }
                                 return copy
                             }
-                            let cleanNext = page.nextCursor.flatMap { $0.isEmpty || $0 == cursor ? nil : $0 }
-                            return .success((stamped, cleanNext))
+                            let cleanNext = CursorPager.normalize(page.nextCursor)
+                            return .success((stamped, cleanNext == cursor ? nil : cleanNext))
                         } catch {
                             return .failure(error)
                         }
@@ -259,7 +273,14 @@ final class MessagingMultiSourceModel {
                 for item in items where seen.insert(item.key).inserted {
                     bucket.conversations.append(item)
                 }
-                bucket.nextCursor = next
+                if let current = bucket.nextCursor {
+                    bucket.pager.markVisited(current)
+                }
+                if let next, !bucket.pager.hasVisited(next) {
+                    bucket.nextCursor = next
+                } else {
+                    bucket.nextCursor = nil
+                }
                 bucket.loadedPages += 1
                 bucket.pageFailed = false
             case .failure:

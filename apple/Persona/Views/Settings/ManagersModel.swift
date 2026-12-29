@@ -167,7 +167,7 @@ extension APIClient {
 
     /// One path segment: an id the hub made (`m-…`), escaped all the same.
     nonisolated private static func pathPart(_ s: String) -> String {
-        s.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? s
+        HubPath.segment(s)
     }
 }
 

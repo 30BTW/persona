@@ -647,8 +647,8 @@ struct TaskRouteMigrationTests {
         previous.priority = "high"
         previous.project = "kb"
         previous.dueAt = Date(timeIntervalSince1970: 300)
-        let summaryWire = try JSONDecoder().decode(CoreTaskSummaryWire.self, from: Data(#"""
-            {"id":"t1","title":"Ship","phase":"idle","updated_at":"2026-12-22T08:00:00Z",
+        let summaryWire = try JSONDecoder().decode(TaskSummary.self, from: Data(#"""
+            {"id":"t1","manager":"home","title":"Ship","phase":"idle","updated_at":"2026-12-22T08:00:00Z",
              "idle":{"reason":"stopped"}}
             """#.utf8))
         let modernSummary = previous.mergingCoreSummary(summaryWire.todo(),
@@ -662,9 +662,9 @@ struct TaskRouteMigrationTests {
         var writePrevious = previous
         writePrevious.doneAt = Date(timeIntervalSince1970: 400)
         writePrevious.reopenedAt = Date(timeIntervalSince1970: 350)
-        let writtenWire = try JSONDecoder().decode(CoreTaskWrittenWire.self, from: Data(#"""
-            {"id":"t1","title":"Ship","updated_at":"2026-12-22T08:00:00Z",
-             "reopened_at":"2026-12-22T08:00:00Z","quiet":false}
+        let writtenWire = try JSONDecoder().decode(TaskWritten.self, from: Data(#"""
+            {"id":"t1","manager":"home","title":"Ship","notes":"","created_at":"2026-12-20T08:00:00Z",
+             "updated_at":"2026-12-22T08:00:00Z","reopened_at":"2026-12-22T08:00:00Z","quiet":false}
             """#.utf8))
         let modernWrite = writePrevious.mergingCoreWrite(writtenWire.todo(),
                                                          routes: try #require(mapped.managers["home"]))
