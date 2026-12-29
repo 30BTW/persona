@@ -44,7 +44,8 @@ func (n *Node) cursorChats() []cursor.Chat {
 }
 
 func (n *Node) cursorSnapshot(id string) (*cursor.Snapshot, error) {
-	return n.cursor.history.SnapshotLookup(n.home, id, n.cursor.on.Load())
+	botmux, _ := n.botmuxSessionID(id) // asked at each look: botmux may take up a conversation that is being watched
+	return n.cursor.history.StoredSnapshot(n.home, id, n.cursor.on.Load(), botmux)
 }
 
 func (n *Node) cursorOfflineRows(seen map[string]bool) []proto.Session {
@@ -206,7 +207,7 @@ func (n *Node) pushCursorItems(id string, before, now *cursor.Snapshot) {
 	}
 	if reset {
 		_ = n.peer.NotifyBulk(context.Background(), "session.items",
-			withSpan(map[string]any{"session_id": id, "items": items}, transcript.Span{History: history, To: toSeq}, false))
+			withSpan(map[string]any{"session_id": id, "items": items}, transcript.Span{History: history, From: toSeq, To: toSeq}, true)) // zero-width: read again, not an empty conversation
 		return
 	}
 	_ = n.peer.NotifyBulk(context.Background(), "session.items",

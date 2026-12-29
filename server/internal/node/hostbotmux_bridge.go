@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec/cursor"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost"
 	"github.com/nwverse/persona/server/internal/node/engineport"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -191,7 +192,7 @@ func (n *Node) botmuxOwnerSuggestions(context.Context, struct{}) (proto.BotmuxOw
 // the head) the most recently written. A session whose rollout is not found (none yet, or a CODEX_HOME / TRAE_HOME of
 // its own that this node does not know) is not listed.
 func (n *Node) botmuxThreads(agents []host.Agent) map[string]string {
-	var out map[string]string
+	out := cursor.BotmuxThreads(agents)
 	for _, kind := range []string{"codex", traexAgent} {
 		cwds := map[string]bool{}
 		var mine []host.Agent
@@ -259,9 +260,6 @@ func (n *Node) botmuxThreads(agents []host.Agent) map[string]string {
 			id := h.thread
 			if kind == "codex" {
 				id = n.codexPublicID(h.home, id)
-			}
-			if out == nil {
-				out = map[string]string{}
 			}
 			out[a.PaneID] = id
 		}

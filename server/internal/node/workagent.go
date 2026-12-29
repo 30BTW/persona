@@ -683,6 +683,12 @@ func (n *Node) workAgentCalls(ctx context.Context, method, id string, a host.Age
 	case "session.send":
 		var opts sendOpts
 		_ = json.Unmarshal(params, &opts)
+		if host.ParsePane(a.PaneID).Kind == host.Botmux { // it takes this as its owner's: the checks of the common send (node.go) first
+			guest, room, _, _, _ := n.guestSessionInfo(id, "")
+			if err := nodekit.OwnerSendOnly(params, n.isVisitorSession(id), guest, room, errGuestAgent, errRoomRecord); err != nil {
+				return nil, err, true
+			}
+		}
 		owner, hasOwner := n.workAgentPaneOwner(a)
 		var timing telemetry.NodeSendTiming
 		var sendErr error

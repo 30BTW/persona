@@ -1,5 +1,14 @@
 # Lessons: Claude Code, Codex, and herdr
 
+## A new CLI in a chat bridge needs its senders read back, not only its name listed
+
+In a botmux topic other people and bots write too, and each of their lines is a `user` line of the transcript.
+Listing another CLI makes those lines live conversation. Decorate every way the CLI's items are read (pages, one item,
+navigation, pushes) with `transcript.DecorateBotmux` in the same change, or they read as the owner's words.
+A route of the CLI's own can also return before the common `session.send` checks (visitor, guest). Take the
+conversation from what the bridge reports, never from text in the transcript, which the topic's people write.
+A watch can begin on stored history before the bridge takes the conversation up. Ask at each look, not once when it starts.
+
 ## Check both sides of an enforced read-only launch (#48865)
 
 A runtime can enforce a sandbox and still treat `default` as writable. Check the launcher's advertised modes,

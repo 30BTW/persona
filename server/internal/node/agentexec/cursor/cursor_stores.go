@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // PaneStore holds per-pane Cursor hook reports, launches, open-file probes, transcript path caches,
@@ -20,6 +22,7 @@ type PaneStore struct {
 	paths    map[string]string
 	missing  map[string]time.Time
 	tails    map[string]cursorTail
+	words    map[string]cursorWords
 	linked   map[string]string
 }
 
@@ -231,6 +234,54 @@ func (c *PaneStore) TranscriptEnded(path string) (ended bool, mtime time.Time, o
 	c.tails[path] = cursorTail{size: st.Size(), mtime: st.ModTime(), ended: ended}
 	c.mu.Unlock()
 	return ended, st.ModTime(), true
+}
+
+// cursorWords is an agent's last words in a transcript as it was at size and mtime.
+type cursorWords struct {
+	size  int64
+	mtime time.Time
+	text  string
+}
+
+const (
+	cursorWordsTail = 64 << 10 // how much of a transcript's end is read for the last words
+	cursorWordsMax  = 512      // transcripts whose last words are kept
+)
+
+// DecorateRow is DecoratePaneSession for a list with many panes: rev and updated_at from the file, last_text (when the
+// host gave none) from its end, without parsing the transcript.
+func (c *PaneStore) DecorateRow(s *proto.Session, path string, makeSnippet func(string) string) {
+	st, err := os.Stat(path)
+	if err != nil || !st.Mode().IsRegular() {
+		return
+	}
+	s.Rev = max(s.Rev, st.Size())
+	if s.UpdatedAt.IsZero() || st.ModTime().After(s.UpdatedAt) {
+		s.UpdatedAt = st.ModTime().UTC()
+	}
+	if s.LastText != "" {
+		return
+	}
+	if words := c.lastWords(path, st.Size(), st.ModTime()); words != "" {
+		s.LastText = makeSnippet(words)
+	}
+}
+
+func (c *PaneStore) lastWords(path string, size int64, mtime time.Time) string {
+	c.mu.Lock()
+	w, had := c.words[path]
+	c.mu.Unlock()
+	if had && w.size == size && w.mtime.Equal(mtime) {
+		return w.text
+	}
+	w = cursorWords{size: size, mtime: mtime, text: readLastWords(path, size)}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.words == nil || len(c.words) >= cursorWordsMax {
+		c.words = map[string]cursorWords{}
+	}
+	c.words[path] = w
+	return w.text
 }
 
 func (c *PaneStore) PaneCommand(pane string, now time.Time) string {

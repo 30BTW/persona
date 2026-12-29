@@ -19,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/transcript"
 )
 
 // Pure Cursor pane/transcript/assistant-send helpers extracted from internal/node so node root
@@ -66,6 +67,38 @@ func readTranscriptEnded(path string, size int64) (ended, ok bool) {
 		Type string `json:"type"`
 	}
 	return json.Unmarshal(buf, &rec) == nil && rec.Type == "turn_ended", true
+}
+
+// readLastWords is the agent's last text in the end of a transcript, "" when the end has none. A line that is only
+// botmux's sentinel is not text (transcript.WithoutBotmuxSentinel).
+func readLastWords(path string, size int64) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	off := max(size-cursorWordsTail, 0)
+	buf := make([]byte, size-off)
+	n, err := f.ReadAt(buf, off)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return ""
+	}
+	lines := bytes.Split(buf[:n], []byte{'\n'})
+	if off > 0 {
+		lines = lines[1:] // it starts inside a line
+	}
+	for _, line := range slices.Backward(lines) {
+		rec, ok := parseCursorRecord(line)
+		if !ok || rec.Role != "assistant" {
+			continue
+		}
+		for _, text := range slices.Backward(rec.texts()) {
+			if words := strings.TrimSpace(transcript.WithoutBotmuxSentinel(text)); words != "" {
+				return words
+			}
+		}
+	}
+	return ""
 }
 
 // SanitizeHookTranscriptPath accepts tp only when it is an absolute path inside the Cursor home

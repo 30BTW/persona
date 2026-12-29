@@ -8,6 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/agentjson"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/transcript"
 )
 
 type (
@@ -55,6 +56,18 @@ func NewACPBridge(home string, conn io.ReadWriteCloser, logf func(string, ...any
 
 func ItemsOf(s *Snapshot, raw json.RawMessage) agentjson.Object { return cursorItemsOf(s, raw) }
 func Row(ch Chat) proto.Session                                 { return cursorRow(ch) }
+
+// Botmux is s as a conversation botmux runs: its user lines carry who wrote them (proto.Item.Botmux), read back from
+// botmux's wrapper. Only for a conversation known to be botmux's. The same s gives the same snapshot, so a watcher
+// still tells an unchanged transcript by its pointer. The history is another one than s's: whoever has read s reads the
+// conversation again, now with the senders.
+func (s *Snapshot) Botmux() *Snapshot {
+	s.botmuxOnce.Do(func() {
+		s.botmux = &Snapshot{info: s.info, path: s.path, mtime: s.mtime, size: s.size, length: s.length, digest: s.digest,
+			history: s.history + "-botmux", toSeq: s.toSeq, items: transcript.DecorateBotmux(s.items)}
+	})
+	return s.botmux
+}
 
 func (s *Snapshot) Items() []proto.Item { return s.items }
 func (s *Snapshot) ToSeq() int          { return s.toSeq }

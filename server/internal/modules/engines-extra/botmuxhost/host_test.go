@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // One observe answers the refreshes of a moment; botmux not running is no sessions, not a failure.
@@ -292,5 +293,50 @@ func TestBotmuxScreenRefusal(t *testing.T) {
 		if !errors.Is(err, host.ErrUnsupported) || err.Error() == host.ErrUnsupported.Error() {
 			t.Fatalf("missing terminal refusal or explanation: %v", err)
 		}
+	}
+}
+
+const bmxCursorConv = "d347d7ba-2fc0-455e-b4b4-cc1af2b96f96"
+
+// bmxCursorRow is a Cursor session as botmux observe reports it; conv is the raw cliSessionId, nil before a first turn.
+func bmxCursorRow(id, liveness, turn string, conv any) map[string]any {
+	r := bmxRow(id, "cursor", liveness, turn, false, "topic")
+	r["raw"].(map[string]any)["cliSessionId"] = conv
+	return r
+}
+
+// A Cursor session is listed as the others are, with the conversation botmux names, and none before it has one. What
+// botmux does not drive here stays out: a closed session, one in herdr, a CLI nothing reads.
+func TestBotmuxListsCursorSessions(t *testing.T) {
+	f := newFakeBotmux(t)
+	inHerdr := bmxCursorRow(bmxSIDe, "alive", "idle", bmxCursorConv)
+	inHerdr["backend"] = map[string]any{"type": "herdr"}
+	f.rows = []map[string]any{
+		bmxCursorRow(bmxSIDa, "alive", "working", bmxCursorConv),
+		bmxCursorRow(bmxSIDb, "alive", "idle", nil),
+		bmxCursorRow(bmxSIDc, "not_running", "unknown", bmxCursorConv),
+		bmxCursorRow(bmxSIDd, "closed", "idle", bmxCursorConv),
+		inHerdr,
+		bmxRow(bmxSIDf, "cursor-next", "alive", "idle", false, "another CLI"),
+	}
+	agents, err := (&Host{run: f.run}).Agents(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	type seen struct{ pane, session, status string }
+	var got []seen
+	for _, a := range agents {
+		if a.Agent != "cursor" {
+			t.Fatalf("agent kind %q", a.Agent)
+		}
+		got = append(got, seen{a.PaneID, a.SessionID(), a.AgentStatus})
+	}
+	want := []seen{
+		{"botmux:" + bmxSIDa, bmxCursorConv, proto.StatusWorking},
+		{"botmux:" + bmxSIDb, "", proto.StatusDone},
+		{"botmux:" + bmxSIDc, bmxCursorConv, proto.StatusOffline},
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("agents = %+v, want %+v", got, want)
 	}
 }

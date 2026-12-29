@@ -1045,6 +1045,7 @@ go server/internal/node/assistant/tuisubmit core
 go server/internal/node/assistant/tuisubmit/tuisubmittest core
 go server/internal/node/assistant/turnend core
 go server/internal/node/assistantrecovery core
+go server/internal/node/botmuxcursortest core
 go server/internal/node/checkpointrewind core
 go server/internal/node/clipshare core
 go server/internal/node/codexapptest core

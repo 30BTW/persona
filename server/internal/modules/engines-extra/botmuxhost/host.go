@@ -4,10 +4,10 @@
 // coding CLI that botmux runs (in tmux) and answers in Feishu. It is not an engine to choose: a node on a machine with
 // botmux registers it next to the engine's hosts. A pane is a botmux session, its id the botmux session id: for
 // Claude Code also the Claude session id botmux starts claude with; for Codex and compatible variants the thread is
-// found in their rollouts by the node bridge. Listing and state (one `botmux observe` for every daemon's sessions) and
-// replies, which go to botmux's own delivery (POST /api/trigger on its dashboard: queued while a turn runs, a parked
-// session resumed by botmux) — never typed into the pane, never a `claude --resume` of Persona's. No screens, keys,
-// closing or renaming: those stay in Feishu and on the computer.
+// found in their rollouts by the node bridge; for Cursor botmux names the conversation itself. Listing and state (one
+// `botmux observe` for every daemon's sessions) and replies, which go to botmux's own delivery (POST /api/trigger on its
+// dashboard: queued while a turn runs, a parked session resumed by botmux) — never typed into the pane, never a
+// `claude --resume` of Persona's. No screens, keys, closing or renaming: those stay in Feishu and on the computer.
 //
 // The package imports only the shared host/proto/transcript/lazyre libraries and the standard library; the node root
 // adapts it through engineport so the optional engines-extra module never imports internal/node.
@@ -196,7 +196,10 @@ type row struct {
 	LastActivityAt   int64  `json:"lastActivityAt"` // epoch ms
 	WorkingDirectory string `json:"workingDirectory"`
 	Raw              struct {
-		Title          string `json:"title"`
+		Title string `json:"title"`
+		// CLISessionID is the CLI's own session id as botmux recorded it (a raw field: used only for Cursor, whose
+		// conversation nothing else names).
+		CLISessionID   string `json:"cliSessionId"`
 		AgentAttention *struct {
 			Kind   string `json:"kind"`
 			Reason string `json:"reason"`
@@ -393,7 +396,10 @@ var turns = map[string]string{
 
 // clis are the CLIs whose botmux sessions are listed, as the node's agent kinds. Others (codex-app, which botmux drives
 // through app-server and whose prompts carry no session id, pi, opencode…) are not.
-var clis = map[string]string{"claude-code": "claude", "codex": "codex", "traex": traexAgent}
+var clis = map[string]string{"claude-code": "claude", "codex": "codex", "traex": traexAgent, "cursor": cursorAgent}
+
+// cursorAgent is the Cursor agent kind (the same value the node's cursorAgent has); kept local as traexAgent is.
+const cursorAgent = "cursor"
 
 // traexAgent is the TRAE agent kind (the same value agentexec/codex/traex.Agent uses); kept local so the package needs
 // no node-side import.
@@ -423,7 +429,8 @@ func validSessionID(id string) bool {
 // agent is a session as an agent pane, false for the ones botmux does not drive here: closed ones, ones of a CLI not in
 // clis, ones botmux runs in herdr (herdr's own panes already). A parked one is offline, so that a reply to it goes to
 // botmux, which resumes it; Agents lists it only while its transcript is listed offline. A Claude Code session names
-// its session (the botmux id); a Codex or a compatible CLI one is left for the node to find (botmuxThreads).
+// its session (the botmux id), a Cursor one the conversation botmux says it runs (none before its first turn); a Codex or
+// a compatible CLI one is left for the node to find (botmuxThreads).
 func (r row) agent() (host.Agent, bool) {
 	kind := clis[r.CLI.ID]
 	if kind == "" || r.Backend.Type == "herdr" || r.Closed != false || !validSessionID(r.Identity.SessionID) {
@@ -433,8 +440,11 @@ func (r row) agent() (host.Agent, bool) {
 		Agent: kind, Name: title(r.Raw.Title), Cwd: dir(r.WorkingDirectory), WorkspaceID: workspacePrefix + dir(r.WorkingDirectory),
 		PaneID: host.PaneRef{Kind: host.Botmux, ID: r.Identity.SessionID}.String(),
 	}
-	if kind == "claude" {
+	switch {
+	case kind == "claude":
 		a.AgentSession = &host.AgentSession{Kind: "id", Value: r.Identity.SessionID}
+	case kind == cursorAgent && r.Raw.CLISessionID != "":
+		a.AgentSession = &host.AgentSession{Kind: "id", Value: r.Raw.CLISessionID}
 	}
 	switch {
 	case r.Liveness == "not_running":

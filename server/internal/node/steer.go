@@ -77,10 +77,10 @@ func (n *Node) canSteerClaude(id string) bool {
 	return err == nil && n.refresh(id, f) == nil && f.ClaudeTurnHasProgress()
 }
 
-// steerPane runs under the send's input lock. Recheck the box after Escape.
+// steerPane runs under the send's input lock. Recheck the box after Escape. A host that takes no keys (botmux) queues it.
 func (n *Node) steerPane(ctx context.Context, id, pane, kind string) error {
 	a, live := n.agent(id)
-	if !live || a.AgentStatus != proto.StatusWorking || n.steerBlocked(id) || n.pluginCompactionLive(id, time.Now()) != nil ||
+	if !live || !n.typesInto(pane) || a.AgentStatus != proto.StatusWorking || n.steerBlocked(id) || n.pluginCompactionLive(id, time.Now()) != nil ||
 		kind == "claude" && !n.canSteerClaude(id) {
 		return nil
 	}

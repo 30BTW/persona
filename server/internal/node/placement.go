@@ -543,7 +543,7 @@ func (n *Node) setAgentsAtGen(agents []host.Agent, epoch, gen uint64, heard map[
 	n.mu.Lock()
 	v := n.panes.View()
 	for _, a := range agents {
-		if (a.Agent == "codex" || a.Agent == traexAgent) && host.ParsePane(a.PaneID).Kind == host.Botmux {
+		if (a.Agent == "codex" || a.Agent == traexAgent) && host.ParsePane(a.PaneID).Kind == host.Botmux || cursor.IsBotmux(a) {
 			botmux = append(botmux, a) // after the panes that run their thread themselves
 			continue
 		}
@@ -747,7 +747,7 @@ func (n *Node) setAgentsAtGen(agents []host.Agent, epoch, gen uint64, heard map[
 		m[id] = a
 	}
 	// botmux's Codex and compatible variants sessions, by the thread their rollout names (botmuxThreads), before any guess could take
-	// that rollout for another pane. A parked one gives way to a pane that runs the same thread.
+	// that rollout for another pane, or botmux itself does (Cursor). A parked one gives way to a pane that runs the same thread.
 	for _, a := range botmux {
 		id := botmuxThreads[a.PaneID]
 		if id == "" || (a.AgentStatus == proto.StatusOffline && liveTaken(m, id)) {
@@ -857,7 +857,7 @@ func (n *Node) judgeScanLocked(v panes.View, epoch, gen uint64, found map[string
 			continue
 		}
 		cursorUpgrade, cursorRebind := false, false
-		if a.Agent == cursorAgent {
+		if a.Agent == cursorAgent && !cursor.IsBotmux(a) { // botmux names its own at each look: no binding to keep
 			cursorUpgrade, cursorRebind = cursor.ClassifyPaneTransition(was[a.PaneID], v.Session(a.PaneID), id)
 		}
 		if old := was[a.PaneID]; old != "" && old != id &&

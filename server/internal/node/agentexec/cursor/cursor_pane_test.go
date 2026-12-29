@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/transcript"
 	"pgregory.net/rapid"
 )
 
@@ -430,5 +431,47 @@ func TestNormalizeDefaultModeAndHasACPDiskSession(t *testing.T) {
 	}
 	if !HasACPDiskSession(home, IDPrefix+testPaneConv) {
 		t.Fatal("expected valid ACP disk session to return true")
+	}
+}
+
+// A row of a pane the host lists by the dozen is filled in from the file alone: its size and time, and the agent's last
+// words from the end of it, however long it is. botmux's sentinel is no words, and the host's own words stay.
+func TestDecorateRowReadsOnlyTheEnd(t *testing.T) {
+	says := func(role, text string) string {
+		b, _ := json.Marshal(map[string]any{"role": role, "message": map[string]any{"content": []any{map[string]any{"type": "text", "text": text}}}})
+		return string(b) + "\n"
+	}
+	path := filepath.Join(t.TempDir(), "chat.jsonl")
+	write := func(body string, at time.Time) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	at := time.Date(2026, 12, 28, 10, 0, 0, 0, time.UTC)
+	long := strings.Repeat(says("user", strings.Repeat("x", 1000)), 100) // longer than the tail read
+	same := func(s string) string { return s }
+	var c PaneStore
+	row := func(s proto.Session) proto.Session { c.DecorateRow(&s, path, same); return s }
+
+	write(says("assistant", "too far back")+long, at)
+	if s := row(proto.Session{}); s.LastText != "" || s.Rev < cursorWordsTail || !s.UpdatedAt.Equal(at) {
+		t.Fatalf("words outside the tail: %q rev %d at %s", s.LastText, s.Rev, s.UpdatedAt)
+	}
+	write(long+says("assistant", "All green.\n"+transcript.BotmuxSentinel)+says("assistant", transcript.BotmuxSentinel)+says("user", "thanks")+`{"role":"assis`, at.Add(time.Second))
+	if s := row(proto.Session{}); s.LastText != "All green." || !s.UpdatedAt.Equal(at.Add(time.Second)) {
+		t.Fatalf("last words = %q at %s", s.LastText, s.UpdatedAt)
+	}
+	if s := row(proto.Session{LastText: "from the topic", Rev: 1 << 40, UpdatedAt: at.Add(time.Hour)}); s.LastText != "from the topic" || s.Rev != 1<<40 || !s.UpdatedAt.Equal(at.Add(time.Hour)) {
+		t.Fatalf("the host's own facts must stay: %+v", s)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if s := row(proto.Session{}); s.Rev != 0 || s.LastText != "" {
+		t.Fatalf("no file: %+v", s)
 	}
 }

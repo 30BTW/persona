@@ -1,6 +1,9 @@
 package nodekit
 
-import "context"
+import (
+	"context"
+	"encoding/json"
+)
 
 type visitorRuntimeKey struct{}
 
@@ -49,4 +52,25 @@ func OwnersOnly(ctx context.Context, guest, visitor bool, guests error) error {
 func VisitorElsewhere(ctx context.Context, runtime string) bool {
 	want := VisitorRuntime(ctx)
 	return want != "" && want != runtime
+}
+
+// OwnerSendOnly is why a session.send does not go into a session whose host takes every message as its owner's
+// (botmux), nil when it may: one the hub marks a visitor's goes only into a session that is the visitor's, and none
+// goes into a guest's conversation or a meeting room's this way (guests and rooms are what refuses them).
+func OwnerSendOnly(params json.RawMessage, visitorSession, guest, room bool, guests, rooms error) error {
+	var from struct {
+		Visitor bool `json:"visitor"`
+	}
+	if err := json.Unmarshal(params, &from); err != nil {
+		return err
+	}
+	switch {
+	case from.Visitor && !visitorSession:
+		return ErrVisitorMismatch
+	case room:
+		return rooms
+	case guest:
+		return guests
+	}
+	return nil
 }

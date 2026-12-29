@@ -223,3 +223,77 @@ func TestBotmuxTriggerAnswerCode(t *testing.T) {
 		}
 	}
 }
+
+// Who a message to a Cursor session speaks for is decided exactly as for a Claude Code one: the same requests, byte for
+// byte, and the same refusals, whatever the owner setting, the instance's capabilities and its answer. The target is
+// always the botmux session, never the Cursor conversation.
+func TestBotmuxCursorSendsKeepTheOwnerCheck(t *testing.T) {
+	both := []string{transcript.BotmuxCapOwnerActor, transcript.BotmuxCapOwnerUnionID}
+	for _, tc := range []struct {
+		name           string
+		owner          proto.BotmuxOwnerUnionID
+		caps           []string
+		status         int
+		code           string
+		actor, unionID any
+		refused        string
+		posts          int
+	}{
+		{name: "no owner set", caps: both, posts: 1},
+		{name: "owner", owner: bmxOwner, caps: both, actor: "owner", unionID: string(bmxOwner), posts: 1},
+		{name: "botmux names no owner id", owner: bmxOwner, caps: both[:1], actor: "owner", posts: 1},
+		{name: "botmux takes no owner", owner: bmxOwner, posts: 1},
+		{name: "another person's id", owner: bmxOwner, caps: both, status: http.StatusForbidden, code: "owner_mismatch",
+			actor: "owner", unionID: string(bmxOwner), refused: "owner_mismatch", posts: 1},
+		{name: "owner unresolved", owner: bmxOwner, caps: both, status: http.StatusForbidden, code: "owner_unresolved",
+			actor: "owner", unionID: string(bmxOwner), refused: "owner_unresolved", posts: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			send := func(row map[string]any) ([]map[string]any, error) {
+				fs := newFakeBotmuxTurnsServer(t)
+				fs.caps, fs.triggerStatus, fs.triggerErr = tc.caps, tc.status, tc.code
+				h := fs.makeHost("")
+				h.SetOwner(tc.owner)
+				run := h.run
+				h.run = func(ctx context.Context, args ...string) ([]byte, error) {
+					if args[0] != "observe" {
+						return run(ctx, args...)
+					}
+					return json.Marshal(map[string]any{"schemaVersion": 1, "daemons": []any{map[string]any{
+						"larkAppId": bmxApp, "probe": map[string]any{"status": "ok"}, "sessions": []any{row}}}})
+				}
+				err := h.Prompt(context.Background(), host.PaneRef{Kind: host.Botmux, ID: bmxSIDa}, "hello")
+				return fs.triggers, err
+			}
+			got, err := send(bmxCursorRow(bmxSIDa, "alive", "idle", bmxCursorConv))
+			like, likeErr := send(bmxRow(bmxSIDa, "claude-code", "alive", "idle", false, "topic"))
+			if !reflect.DeepEqual(got, like) || (err == nil) != (likeErr == nil) {
+				t.Fatalf("Cursor sent %+v (%v), Claude Code %+v (%v)", got, err, like, likeErr)
+			}
+			if len(got) != tc.posts {
+				t.Fatalf("%d POSTs, want %d", len(got), tc.posts)
+			}
+			req := got[0]
+			if req["actor"] != tc.actor || req["actorUnionId"] != tc.unionID {
+				t.Fatalf("spoke as %v %v, want %v %v", req["actor"], req["actorUnionId"], tc.actor, tc.unionID)
+			}
+			if env := req["envelope"].(map[string]any); env["trusted"] != false {
+				t.Fatalf("envelope = %v", env)
+			}
+			if target := req["target"].(map[string]any); target["sessionId"] != bmxSIDa || target["botId"] != bmxApp {
+				t.Fatalf("target = %v", target)
+			}
+			kind, isOwner := OwnerRefusalKind(err)
+			if kind != tc.refused || isOwner != (tc.refused != "") || isOwner != errors.Is(err, host.ErrNotDelivered) {
+				t.Fatalf("err = %v, want refusal %q", err, tc.refused)
+			}
+		})
+	}
+
+	// The conversation id is no address: only a session botmux listed takes a message.
+	fs := newFakeBotmuxTurnsServer(t)
+	h := fs.makeHost("")
+	if err := h.Prompt(context.Background(), host.PaneRef{Kind: host.Botmux, ID: bmxCursorConv}, "x"); !errors.Is(err, host.ErrNotDelivered) || len(fs.triggers) != 0 {
+		t.Fatalf("sent by conversation id: %v, %d POSTs", err, len(fs.triggers))
+	}
+}
