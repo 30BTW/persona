@@ -34,9 +34,9 @@ import { TurnUsage } from "../../chat/TurnUsage";
 import type { ReplyTranslation } from "../../../lib/reply-translation";
 import { ReplyTranslationButton } from "../../chat/ReplyTranslationButton";
 import { useChatActions, type ChatActions } from "../../chat/chat-actions";
-import { starrable, useCanStar, useStarAccess, useStarMark, type StarOrigin, type StarSource } from "../../../lib/starred-rows";
+import { numericInputID, starrable, useCanStar, useStarAccess, useStarMark, type StarOrigin, type StarSource } from "../../../lib/starred-rows";
 import { addStar, removeStar } from "../../../lib/starred";
-import { makePinExcerpt, toggleMessagePin, updatePinnedMessageText, useIsMessagePinned, type MessagePinSource } from "../../../lib/message-pins";
+import { makePinExcerpt, toggleMessagePin, updatePinnedMessageText, usePinState, type MessagePinSource } from "../../../lib/message-pins";
 import { starUserText } from "../../chat/star-user-text";
 import type { RewindRestore } from "../../../lib/rewind";
 import { rewindBlockReasonText } from "../../../lib/rewind-edit";
@@ -382,10 +382,13 @@ function useWhileOpen(live: Rewind["block"] | undefined, open: boolean, closed: 
 
 function starSource(origin: StarOrigin | undefined, chat: ChatActions | null): StarSource | undefined {
   if (!chat || !starrable(origin)) return undefined;
+  const user = origin.userInputs?.[0];
+  const numeric = !chat.assistant && numericInputID(origin.item) && (user?.role === "user" || origin.generation || origin.ts);
   return {
     machine_id: origin.mid, session_id: origin.sid, item_id: origin.item,
     conversation: chat.assistant ? "assistant" : "agent",
     source_fingerprint: origin.fingerprint,
+    ...(numeric ? { role: "user", input_generation: origin.generation ?? user?.input_generation, written_at: origin.ts ?? user?.ts } : {}),
   };
 }
 
@@ -409,7 +412,7 @@ export function StarBadge({ origin }: { origin: StarOrigin }) {
 /** Corner badge cluster showing pinned anchor and/or global star side by side without overlapping. */
 export function MessageMarks({ star, pin }: { star?: StarOrigin; pin?: MessagePinSource }) {
   const starMark = useStarMark(starSource(star, useChatActions()));
-  const pinned = useIsMessagePinned(pin?.mid, pin?.sid, pin?.id);
+  const pinned = usePinState(pin) === "pinned";
   const showStar = Boolean(star && (starMark.id || starMark.pending));
   if (!pinned && !showStar) return null;
   return (
@@ -439,18 +442,23 @@ export function MessageMarks({ star, pin }: { star?: StarOrigin; pin?: MessagePi
 }
 
 function usePinControl(pin: MessagePinSource | undefined, text: string, loadFull: (() => Promise<string>) | undefined) {
-  const pinned = useIsMessagePinned(pin?.mid, pin?.sid, pin?.id);
+  const pinned = usePinState(pin) === "pinned";
   if (!pin || !text.trim()) return null;
   const label = t(pinned ? "chat-messagepins.unpin" : "chat-messagepins.pin");
   const toggle = () => {
     const result = toggleMessagePin(pin, text);
+    if (result.action === "other") {
+      openPanel({ kind: "message", mid: pin.mid, sid: pin.sid, ...result.pin });
+      toast(t("starred.source_unavailable"));
+      return;
+    }
     if (result.action === "limit") {
       toast(t("chat-messagepins.limit_reached", { max: result.max }), "info");
       return;
     }
     if (result.action === "pinned" && loadFull) {
       void loadFull().then((fullText) => {
-        if (fullText) updatePinnedMessageText(pin.mid, pin.sid, pin.id, fullText);
+        if (fullText) updatePinnedMessageText(pin.mid, pin.sid, pin.id, fullText, pin);
       }, () => {});
     }
   };
@@ -481,6 +489,7 @@ function sideReadAction(
         text,
         excerpt: makePinExcerpt(text),
         ts: targetTs,
+        generation: pin.generation,
         speaker,
       },
       { push: false },
@@ -488,7 +497,7 @@ function sideReadAction(
     if (loadFull) {
       void loadFull().then((fullText) => {
         if (!fullText) return;
-        updatePinnedMessageText(pin.mid, pin.sid, pin.id, fullText);
+        updatePinnedMessageText(pin.mid, pin.sid, pin.id, fullText, pin);
         const cur = getPanel();
         if (cur?.kind === "message" && cur.mid === pin.mid && cur.sid === pin.sid && cur.id === pin.id && cur.text !== fullText) {
           openPanel({ ...cur, text: fullText, excerpt: makePinExcerpt(fullText) }, { replace: true });

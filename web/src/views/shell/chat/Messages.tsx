@@ -33,14 +33,18 @@ export function MergedBubble({ msg, mid, sid, lineId }: { msg: UserMessage; mid:
   const fallbackCut = canMapParts ? undefined : rawTexts.find((item) => item.full_size);
   const fallbackFull = useFullText(fallbackCut, mid, sid);
   const loadFull = rawTexts.some((item) => item.full_size) && mid && sid ? async () => (
-    await Promise.all(rawTexts.map(async (it) => parseUserText(it.full_size ? (await fullItem(mid, sid, it.id)).text ?? "" : it.text ?? "").text))
+    await Promise.all(rawTexts.map(async (it) => {
+      const block = it.full_size ? await fullItem(mid, sid, it.id) : it;
+      if (block.id !== it.id || block.input_generation !== it.input_generation) throw new Error(t("chat-fulltext.failed"));
+      return parseUserText(block.text ?? "").text;
+    }))
   ).filter(Boolean).join("\n\n") : undefined;
   return (
-    <div className="flex flex-col items-end gap-1.5 pl-[12%]" data-items={msg.id} data-source-fingerprint={msg.rawInput?.[0]?.source_fingerprint}>
+    <div className="flex flex-col items-end gap-1.5 pl-[12%]" data-items={msg.id} data-input-generation={msg.rawInput?.[0]?.input_generation} data-input-time={msg.ts} data-source-fingerprint={msg.rawInput?.[0]?.source_fingerprint}>
       <MessagePictures items={msg.images} raw={msg.rawInput} mid={mid} sid={sid} />
       {msg.photos && <AttachedPhotos paths={msg.photos} raw={msg.rawInput} mid={mid} sid={sid} />}
       {msg.files && <LazyFileCards files={msg.files} mid={mid} />}
-      <MessageActions text={parts.join("\n\n")} loadFull={loadFull} isUser ts={msg.ts} side starSource={{ mid, sid, item: msg.id, fingerprint: msg.rawInput?.[0]?.source_fingerprint, userInputs: msg.rawInput, merged: true }} pinSource={mid && sid && msg.id ? { mid, sid, id: msg.id, lineId, role: "user", ts: msg.ts } : undefined} className="max-w-full">
+      <MessageActions text={parts.join("\n\n")} loadFull={loadFull} isUser ts={msg.ts} side starSource={{ mid, sid, item: msg.id, fingerprint: msg.rawInput?.[0]?.source_fingerprint, userInputs: msg.rawInput, merged: true }} pinSource={mid && sid && msg.id ? { mid, sid, id: msg.id, lineId, role: "user", ts: msg.ts, generation: msg.rawInput?.[0]?.input_generation } : undefined} className="max-w-full">
         <div className="flex max-w-full flex-col gap-2 rounded-[14px] bg-user-bubble px-3.5 py-2 text-[length:var(--chat-secondary)] leading-[1.55] text-ink" title={clock(msg.ts)} aria-label={t("chat-messages.message_count", { count: parts.length })}>
           {parts.map((part, i) => (
             <div key={i} className="flex flex-col gap-2">

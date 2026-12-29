@@ -40,6 +40,10 @@ func TestPositionalStarsStayInTheOverlayForFingerprintChecks(t *testing.T) {
 		star("segment:two:line2#0", "segment:two:00000000000000000000000000000000", 2),
 		star("segment:two:line3#0", "", 3),
 		star("segment:two:stable", "", 0),
+		{StarInput: saved.StarInput{
+			StarSource: saved.StarSource{Machine: "server", Session: "chat", Conversation: "agent", Item: "3#0", InputGeneration: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+			Role:       "user", Seq: 3,
+		}},
 	}
 	if err := store.PutSetting(ctx, saved.StarredKey, map[string][]saved.Star{"stars": stars}); err != nil {
 		t.Fatal(err)

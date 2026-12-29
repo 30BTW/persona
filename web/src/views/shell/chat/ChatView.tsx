@@ -5120,7 +5120,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   }, [mid, sid, savedPins, stale, notFound, tr.items]);
   const jumpToPinnedMessage = useCallback((pin: PinJumpTarget) => {
     const saved = savedPins.find((entry) => entry.id === pin.id);
-    const target = saved && savedInputTarget(saved.id, saved.role, saved.ts);
+    const target = saved && savedInputTarget(saved.id, saved.role, saved.ts, saved.generation);
     if (target && target !== pin.id) return landTarget(target, true, beginNavigation());
     const sc = scroller.current;
     if (sc) {

@@ -963,6 +963,8 @@ export interface Item {
   id: string;
   /** Former address at this position. Saved user inputs must also match the original time. */
   previous_item_id?: string;
+  /** Opaque source generation for an exact numeric user block. */
+  input_generation?: string;
   seq: number;
   ts?: string;
   role: "user" | "assistant" | "system";

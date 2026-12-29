@@ -4,11 +4,12 @@ import { toast } from "../ui/atoms";
 import { api, ApiError, credentialOwner, errorText, fullItem, getToken, subscribeCredentialOwner } from "./api";
 import { chosenManager, defaultKnown, onDefaultManager, onManagerChoice, shownManager, stampedHeaders } from "./manager-choice";
 import { setStarredRows, starKey, starProof, type Star, type StarInput, type StarSource } from "./starred-rows";
+import { starSnapshot } from "./star-snapshot";
 import { setStarredSummary } from "./starred-summary";
 import { onHubEvent } from "./store";
 
 const PATH = "/assistant/starred";
-const MAX_TEXT = 4000;
+
 type Ref = StarSource & { id: string; seq?: number };
 type List = { stars: readonly Star[]; status: "loading" | "ready" | "unsupported" | "failed"; error: string; canWrite: boolean };
 
@@ -150,14 +151,8 @@ export function useStarredList(): List {
 }
 
 function bounded(input: StarInput): StarInput {
-  // Code points keep emoji and CJK intact, and match the manager's rune limit.
-  let text = "";
-  let length = 0;
-  for (const point of input.text) {
-    if (length++ < MAX_TEXT) text += point;
-  }
   const seq = typeof input.seq === "number" && Number.isSafeInteger(input.seq) && input.seq > 0 ? input.seq : undefined;
-  return { ...input, seq, text, omitted_chars: (input.omitted_chars ?? 0) + Math.max(0, length - MAX_TEXT) };
+  return { ...input, seq, ...starSnapshot(input.text, input.omitted_chars) };
 }
 
 /** Preflight positional originals before leaving the snapshot page. The destination checks again when landing. */

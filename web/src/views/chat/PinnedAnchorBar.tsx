@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { t } from "../../i18n";
 import { CHAT_PLACE_BOTTOM_GAP, firstLineInView } from "../../lib/handoff";
+import { matchesPin } from "../../lib/message-pin-store";
 import { unpinMessage, type MessagePin } from "../../lib/message-pins";
 import { togglePanel, usePanel } from "../../lib/panel";
 import { cx, Menu, type MenuItem } from "../../ui/atoms";
@@ -41,6 +42,9 @@ export function locatePinnedElement(scroller: HTMLElement | null, pin: MessagePi
   if (!scroller || !pin) return null;
   const escapedId = escapeSelector(pin.id);
   const matches = scroller.querySelectorAll<HTMLElement>(`[data-items~="${escapedId}"]`);
+  if (pin.role === "user" && /^\d+#\d+$/.test(pin.id)) {
+    return [...matches].find((el) => matchesPin(pin, el.dataset.inputGeneration, el.dataset.inputTime)) ?? null;
+  }
   for (const el of matches) {
     if (el.matches("[data-answer], [data-user-bubble]")) return el;
   }
@@ -103,6 +107,7 @@ export function PinnedSidePanelAction({
           mid,
           sid,
           id: pin.id,
+          generation: pin.generation,
           lineId: pin.lineId,
           role: pin.role,
           text: pin.text,

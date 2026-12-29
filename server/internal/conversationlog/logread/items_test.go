@@ -165,6 +165,19 @@ func TestBoundPreservesOwnerProvenanceInSkeleton(t *testing.T) {
 	}
 }
 
+func TestBoundInputGeneration(t *testing.T) {
+	const generation = "0123456789abcdef0123456789abcdef"
+	item := proto.Item{ID: "8#0", Seq: 8, Role: "user", Kind: proto.KindText, InputGeneration: generation,
+		Text: strings.Repeat("x", logwire.MaxItemBytes)}
+	if row, err := Bound(item); err != nil || row.Complete || row.Item.InputGeneration != generation {
+		t.Fatal("a clipped item lost its input generation")
+	}
+	item.InputGeneration += "f"
+	if row, err := Bound(item); err != nil || row.Item.InputGeneration != "" {
+		t.Fatal("an invalid input generation was truncated into a usable one")
+	}
+}
+
 func TestBoundSourceFingerprint(t *testing.T) {
 	const digest = "0123456789abcdef0123456789ABCDEF"
 	const scoped = "segment:MiXeD-2:"

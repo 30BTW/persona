@@ -99,7 +99,9 @@ func (c *Component) loadSessionStars(ctx context.Context, machine, session strin
 		if star.Machine != machine || star.Session != session {
 			continue
 		}
-		if proto.PositionalItemID(star.Item) && star.SourceFingerprint == "" {
+		// A bare navigation index has no generation for a numeric block.
+		// Only a client with the loaded record can verify that marker.
+		if saved.NumericInput(star.StarInput) || proto.PositionalItemID(star.Item) && star.SourceFingerprint == "" {
 			continue
 		}
 		out = append(out, star)

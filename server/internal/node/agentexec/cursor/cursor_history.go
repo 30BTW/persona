@@ -36,6 +36,7 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 
 	"github.com/nwverse/persona/server/internal/transcript"
+	"github.com/nwverse/persona/server/internal/transcript/diskindex"
 )
 
 const (
@@ -119,6 +120,7 @@ type cursorTitleEntry struct {
 }
 
 type cursorSnapshot struct {
+	info    os.FileInfo
 	path    string
 	mtime   time.Time
 	size    int64
@@ -746,7 +748,9 @@ func readCursorSnapshot(id, path string, prev *cursorSnapshot) (*cursorSnapshot,
 	if st.Size() > cursorTranscriptMax {
 		return nil, &rpc.Error{Code: "transcript_too_large", Message: "Cursor CLI transcript exceeds the supported read size"}
 	}
-	if prev != nil && prev.path == path && prev.size == st.Size() && prev.mtime.Equal(st.ModTime()) {
+	sameFile := prev != nil && prev.path == path && prev.info != nil && os.SameFile(prev.info, st)
+	if sameFile && prev.size == st.Size() && prev.mtime.Equal(st.ModTime()) &&
+		diskindex.FileChangeTime(prev.info).Equal(diskindex.FileChangeTime(st)) {
 		return prev, nil
 	}
 	data, err := io.ReadAll(io.LimitReader(f, cursorTranscriptMax+1))
@@ -754,8 +758,8 @@ func readCursorSnapshot(id, path string, prev *cursorSnapshot) (*cursorSnapshot,
 		return nil, err
 	}
 	data = data[:bytes.LastIndexByte(data, '\n')+1]
-	same := prev != nil && prev.path == path && len(data) >= prev.length && cursorDigest(data[:prev.length]) == prev.digest
-	s := &cursorSnapshot{path: path, mtime: st.ModTime(), size: st.Size(), length: len(data), digest: cursorDigest(data)}
+	same := sameFile && st.Size() > prev.size && len(data) >= prev.length && cursorDigest(data[:prev.length]) == prev.digest
+	s := &cursorSnapshot{info: st, path: path, mtime: st.ModTime(), size: st.Size(), length: len(data), digest: cursorDigest(data)}
 	content := data
 	if same {
 		content = data[prev.length:]
@@ -771,6 +775,7 @@ func readCursorSnapshot(id, path string, prev *cursorSnapshot) (*cursorSnapshot,
 			s.history += "-" + hex.EncodeToString(s.digest[:])[:12]
 		}
 	}
+	generation := proto.InputGeneration(diskindex.InputGeneration(st, s.digest[:]))
 	fallback := st.ModTime().UTC()
 	lines := bytes.Split(content, []byte{'\n'})
 	lines = lines[:len(lines)-1] // the empty piece after the last newline
@@ -795,6 +800,9 @@ func readCursorSnapshot(id, path string, prev *cursorSnapshot) (*cursorSnapshot,
 				}
 			}
 			it := proto.Item{ID: fmt.Sprintf("%d#%d", s.toSeq, i), Seq: s.toSeq, TS: ts, Role: rec.Role, Kind: "text", Text: text}
+			if it.Role == "user" {
+				it.InputGeneration = generation
+			}
 			if part.Type == "tool_use" {
 				it.Kind, it.Text, it.ToolName, it.ToolInput = "tool_use", "", cursorToolName(part.Name), cursorToolInput(part.Input)
 			}

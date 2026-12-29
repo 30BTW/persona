@@ -279,7 +279,7 @@ export function UserBubble({ msg, mid, sid, lineId, pending, sendState, dimmed, 
     const imageOnlyRewind = !editNode && !displayText && forwards.length === 0 && msg.images.length > 0 && !local && !onDelete && Boolean(chat?.rewind?.editInPlace) && !chat?.viewingHistory;
     const imageStrip = msg.images.length > 0 && <MessagePictures items={msg.images} raw={msg.rawInput} mid={mid} sid={sid} />;
     return (
-      <div ref={bubbleRef} className="ml-auto flex max-w-[min(100%,488px)] min-w-0 flex-col items-end gap-1.5 pl-[12%]" style={pending ? { animation: `fade-up 300ms ${EASE} both` } : undefined} data-user-bubble data-source-fingerprint={msg.rawInput?.[0]?.source_fingerprint} data-send-state={sendState} data-items={confirmed ? [msg.id, ...msg.images.map((i) => i.id)].join(" ") : undefined}>
+      <div ref={bubbleRef} className="ml-auto flex max-w-[min(100%,488px)] min-w-0 flex-col items-end gap-1.5 pl-[12%]" style={pending ? { animation: `fade-up 300ms ${EASE} both` } : undefined} data-user-bubble data-input-generation={msg.rawInput?.[0]?.input_generation} data-input-time={msg.ts} data-source-fingerprint={msg.rawInput?.[0]?.source_fingerprint} data-send-state={sendState} data-items={confirmed ? [msg.id, ...msg.images.map((i) => i.id)].join(" ") : undefined}>
         {imageOnlyRewind ? (
           <MessageActions text="" isUser imageOnly userMessage={msg} ts={msg.ts} side messageId={msg.id} images={msg.images} className="max-w-full">
             {imageStrip}
@@ -294,7 +294,7 @@ export function UserBubble({ msg, mid, sid, lineId, pending, sendState, dimmed, 
             ? `${displayContexts.map((c) => contextXML({ ...c, kind: c.kind as ContextRef["kind"], title: c.title ?? "", url: c.url ?? "" })).join("\n")}\n\n${displayText}${displayTrailer}`
             : skillEditText(displayContexts, displayText)} isUser ts={msg.ts} side messageId={onDelete ? undefined : msg.id} userMessage={onDelete ? undefined : msg} onDelete={onDelete}
             starSource={!onDelete && !sendState ? { mid, sid, item: msg.id, fingerprint: msg.rawInput?.[0]?.source_fingerprint, userInputs: msg.rawInput } : undefined}
-            pinSource={!onDelete && confirmed && mid && sid && msg.id ? { mid, sid, id: msg.id, lineId, role: "user", ts: msg.ts } : undefined}
+            pinSource={!onDelete && confirmed && mid && sid && msg.id ? { mid, sid, id: msg.id, lineId, role: "user", ts: msg.ts, generation: msg.rawInput?.[0]?.input_generation } : undefined}
             images={msg.images} photos={msg.photos} disabled={Boolean(local)} className="max-w-full">
             <BlockShareContext.Provider value={shareBlock}>{bubble}</BlockShareContext.Provider>
           </MessageActions>

@@ -34,6 +34,13 @@ const (
 	maxKindLen    = 32
 )
 
+// InputGeneration names an observed disk version for readers without native record IDs.
+// The reader retains this token for earlier blocks only across a verified append.
+func InputGeneration(info os.FileInfo, digest []byte) string {
+	sum := sha256.Sum256(fmt.Appendf(nil, "%d:%d:%d:%x", FileInode(info), FileChangeTime(info).UnixNano(), info.ModTime().UnixNano(), digest))
+	return fmt.Sprintf("%x", sum[:16])
+}
+
 // Meta identifies the source file version a record belongs to. It carries the
 // inode, size, modification and change times, a checksum of sampled bytes, and an
 // opaque tag the caller validates with the payload.

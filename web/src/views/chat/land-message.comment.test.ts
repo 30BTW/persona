@@ -4,7 +4,9 @@ import type { Item } from "../../lib/types";
 import { landComment, landMessage, landSearchHit } from "./land-message";
 import { savedInputTarget } from "../../lib/message-pin-store";
 import { pinMessage, resetMessagePinsForTests } from "../../lib/message-pins";
-import { sha256HexSync } from "../../lib/sha256";
+import { starRoute } from "../StarredMessages";
+import { getPanel, openPanel } from "../../lib/panel";
+import type { Star } from "../../lib/starred-rows";
 import type { Transcript } from "./useTranscript";
 
 const mocks = vi.hoisted(() => ({ fullItem: vi.fn(), loadFold: vi.fn(), toast: vi.fn() }));
@@ -46,24 +48,103 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  openPanel(null);
   resetMessagePinsForTests();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
+function numericStar(text: string, omitted: number, generation?: string): Star {
+  return { id: "saved", machine_id: "demo", session_id: "chat", item_id: "8#0", conversation: "agent", role: "user",
+    title: "Trip", speaker: "", written_at: "2026-12-10T01:00:00Z", starred_at: "2026-12-10T01:00:10Z",
+    input_generation: generation, text, omitted_chars: omitted };
+}
+
+function numericLink(star: Star) {
+  const route = starRoute(star);
+  if (route.name !== "session" || !route.at) throw new Error("Missing numeric jump");
+  return route.at;
+}
+
+describe("numeric input jumps", () => {
+  it.each([3999, 4000, 4001, 4017])("checks %i Unicode code points and the omitted count", async (n) => {
+    const generation = "a".repeat(32);
+    const text = "🧭".repeat(3998) + "a" + (n > 4000 ? " " + "🌍".repeat(n - 4000) : "b".repeat(n - 3999));
+    const snapshot = [...text].slice(0, 4000).join("");
+    const omitted = Math.max(0, n - 4000);
+    const item: Item = { id: "8#0", seq: 8, role: "user", kind: "text", text, ts: "2026-12-10T02:00:00Z", input_generation: generation };
+    const h = harness([item]);
+    const opened = vi.fn(() => true);
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((f) => { f(0); return 1; });
+    const jump = (star: Star) => landMessage({ ...h.options, target: numericLink(star), view: { ...h.options.view, openDetached: opened } });
+    const star = numericStar(snapshot, omitted, generation);
+    await jump(star);
+    expect(opened).toHaveBeenCalledOnce();
+    expect(mocks.fullItem).not.toHaveBeenCalled();
+    h.transcript.items = [{ ...item, text: "clipped", full_size: 50000 }];
+    mocks.fullItem.mockResolvedValue(item);
+    await jump(star);
+    expect(opened).toHaveBeenCalledTimes(2);
+    await jump({ ...star, omitted_chars: omitted + 1 });
+    await jump({ ...star, input_generation: undefined });
+    await jump({ ...star, input_generation: "b".repeat(32) });
+    expect(opened).toHaveBeenCalledTimes(2);
+    expect(mocks.toast).toHaveBeenCalledTimes(3);
+  });
+
+  it("separates missing and epoch times and opens only verified blocks", async () => {
+    const generation = "a".repeat(32);
+    const epoch = "1970-01-01T00:00:00Z";
+    const item: Item = { id: "8#0", seq: 8, role: "user", kind: "text", text: "Train", input_generation: generation };
+    const h = harness([item]);
+    const opened = vi.fn(() => true);
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((f) => { f(0); return 1; });
+    const jump = (target: string) => landMessage({ ...h.options, target, view: { ...h.options.view, openDetached: opened } });
+    const pin = { mid: "demo", sid: "chat", id: item.id, role: "user" } as const;
+    const missing = savedInputTarget(item.id, item.role);
+    const zero = savedInputTarget(item.id, item.role, epoch);
+    expect(missing).not.toBe(zero);
+    pinMessage(pin, "Train");
+    await jump(missing);
+    await jump("input-at:0:8#0");
+    expect(getPanel()).toMatchObject({ kind: "message", text: "Train" });
+    expect(opened).not.toHaveBeenCalled();
+    resetMessagePinsForTests();
+    pinMessage({ ...pin, generation }, "Train");
+    await jump(missing);
+    await jump("input-at:0:8#0");
+    expect(opened).toHaveBeenCalledTimes(2);
+    const replacement = { ...item, input_generation: "b".repeat(32), ts: epoch };
+    h.transcript.items = [replacement];
+    mocks.fullItem.mockResolvedValue(replacement);
+    await jump(missing);
+    expect(opened).toHaveBeenCalledTimes(2);
+    resetMessagePinsForTests();
+    pinMessage({ ...pin, ts: epoch }, "Train");
+    await jump(zero);
+    await jump("input-at:0:8#0");
+    expect(opened).toHaveBeenCalledTimes(4);
+    h.transcript.items = [item];
+    mocks.fullItem.mockResolvedValue(item);
+    await jump(zero);
+    expect(opened).toHaveBeenCalledTimes(4);
+  });
+});
+
 describe("comment jumps through transcript history", () => {
   it("opens an exact numeric ID when reparsing changes only its fallback time", async () => {
-    const item: Item = { id: "8#0", seq: 8, kind: "text", role: "user", ts: "2026-12-10T01:01:00Z", text: "Train" };
+    const generation = "a".repeat(32);
+    const item: Item = { id: "8#0", input_generation: generation, seq: 8, kind: "text", role: "user", ts: "2026-12-10T01:01:00Z", text: "Train" };
     const h = harness([item]);
     const opened = vi.fn(() => true);
     const ts = "2026-12-10T01:00:00Z";
-    pinMessage({ mid: "demo", sid: "chat", id: item.id, role: "user", ts }, "Train");
+    pinMessage({ mid: "demo", sid: "chat", id: item.id, role: "user", ts, generation }, "Train");
     const target = savedInputTarget(item.id, item.role, ts);
     vi.spyOn(window, "requestAnimationFrame").mockImplementation((f) => { f(0); return 1; });
     await landMessage({ ...h.options, target, view: { ...h.options.view, openDetached: opened } });
     expect(opened).toHaveBeenCalledWith(item.id, undefined);
     expect(mocks.fullItem).not.toHaveBeenCalled();
-    const star = savedInputTarget(item.id, item.role, ts, sha256HexSync("Train"));
+    const star = numericLink(numericStar("Train", 0, generation));
     await landMessage({ ...h.options, target: star, view: { ...h.options.view, openDetached: opened } });
     expect(opened).toHaveBeenCalledTimes(2);
     h.transcript.items = [{ ...item, text: "A different message" }];

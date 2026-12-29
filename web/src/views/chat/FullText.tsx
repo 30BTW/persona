@@ -18,7 +18,7 @@ export function useFullText(item: Item | undefined, mid: string | undefined, sid
   more: ReactNode;
   getText: () => Promise<string>;
 } {
-  const key = item?.full_size ? JSON.stringify([mid, sid, item.id, item.text, item.full_size, item.source_fingerprint]) : "";
+  const key = item?.full_size ? JSON.stringify([mid, sid, item.id, item.text, item.full_size, item.source_fingerprint, item.input_generation]) : "";
   const current = useRef(key);
   current.current = key;
   const pending = useRef<{ key: string; promise: Promise<string> } | null>(null);
@@ -34,7 +34,8 @@ export function useFullText(item: Item | undefined, mid: string | undefined, sid
     if (pending.current?.key === key) return pending.current.promise;
     setStatus({ key, state: "loading" });
     const promise = fullItem(mid, sid, item.id).then((it) => {
-      if (item.source_fingerprint && item.source_fingerprint !== it.source_fingerprint) throw new Error(t("chat-fulltext.failed"));
+      if (item.input_generation !== it.input_generation || item.input_generation && item.id !== it.id ||
+          item.source_fingerprint && item.source_fingerprint !== it.source_fingerprint) throw new Error(t("chat-fulltext.failed"));
       const text = it.text ?? "";
       const taskDetail = it.task?.detail;
       if (current.current === key) {

@@ -2125,6 +2125,12 @@ has not detected a same-size rewrite. If a rewrite reuses that line, the replace
 unavailable. Older snapshots without a fingerprint for a line position also stay readable. Star is offered for
 positional messages only when their node supplies the fingerprint.
 
+A numeric user input can carry a generation tied to the exact block. The disk reader uses a native entry ID
+when available, or keeps the observed file generation across an append after checking the previous contents.
+Without a native ID, a cold read after an unobserved append cannot establish continuity. A saved link with
+a different generation or an unverifiable change of time keeps its snapshot. Jump opens the reading panel
+for an older pin without a timestamp or a generation. The Unix epoch is a real timestamp.
+
 The manager keeps up to 300 text snapshots, at most 4,000 Unicode characters each, with a count of text
 left out. New saves retain the visible message text, title, author, and original time when available.
 If a user message was shortened for the chat page, Star fetches the full text blocks and applies the same

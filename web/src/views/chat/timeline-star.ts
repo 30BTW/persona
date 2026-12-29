@@ -2,7 +2,7 @@
 import { lineItemIds } from "../../lib/chat-search";
 import type { NavRailTick } from "../../lib/nav-rail";
 import { tickItemId } from "../../lib/nav-rail-highlights";
-import { matchesStarSource, positionalStar, starrable, verifiedStarSource, type StarInput, type StarMark, type StarOrigin, type StarSource } from "../../lib/starred-rows";
+import { indexStarItem, matchesStarSource, numericInputID, positionalStar, starrable, verifiedStarSource, type StarInput, type StarMark, type StarOrigin, type StarSource } from "../../lib/starred-rows";
 import { parseUserText, type ChatLine, type Segment } from "../../lib/turns";
 import type { Item } from "../../lib/types";
 import type { ChatActions } from "./chat-actions";
@@ -47,7 +47,7 @@ function parseSessionStarRows(
     if (m !== mid || s !== sid || !itemId) continue;
     if (conv !== "assistant" && conv !== "agent") continue;
     const proofStr = typeof proof === "string" ? proof : "";
-    const fp = proofStr && !proofStr.startsWith("saved:") ? proofStr : undefined;
+    const fp = positionalStar(itemId) ? proofStr : undefined;
     out.push({
       ref: {
         id: mark.id ?? "",
@@ -56,6 +56,8 @@ function parseSessionStarRows(
         item_id: itemId,
         conversation: conv,
         ...(fp ? { source_fingerprint: fp } : {}),
+        ...(proofStr.startsWith("generation:") ? { input_generation: proofStr.slice(11) } : {}),
+        ...(proofStr.startsWith("time:") ? { role: "user", written_at: new Date(Number(proofStr.slice(5))).toISOString() } : {}),
         ...(validSeq(mark.seq) ? { seq: mark.seq } : {}),
       },
       proof: proofStr,
@@ -104,6 +106,7 @@ function buildLoadedAddTarget(
           item_id: user.id,
           conversation,
           source_fingerprint: userFp,
+          input_generation: !chat.assistant && numericInputID(user.id) ? user.rawInput?.[0]?.input_generation : undefined,
           role: "user",
           source_manager: chat.sourceManager,
           title: chat.title,
@@ -168,7 +171,7 @@ export function buildTurnStarControl({
 }): TurnStarControl | undefined {
   const itemFingerprints = new Map<string, string>();
   for (const it of items) {
-    if (positionalStar(it.id)) itemFingerprints.set(it.id, it.source_fingerprint ?? "");
+    indexStarItem(itemFingerprints, it);
   }
 
   const seg = findLoadedSegment(tick, lines);
@@ -256,13 +259,14 @@ export function buildTurnStarControl({
       if (pending) return;
       void Promise.all([import("../../lib/starred"), import("../../lib/api")]).then(
         async ([{ addStar }, { fullItem }]) => {
-          const resolveText = async (): Promise<{ text: string; fp?: string; seq?: number; ts?: string; role: "user" | "assistant" }> => {
+          const resolveText = async (): Promise<{ text: string; fp?: string; generation?: string; seq?: number; ts?: string; role: "user" | "assistant" }> => {
             try {
               const whole = await fullItem(mid, sid, rawId);
               if (whole.id === rawId) {
                 const raw = whole.role === "user" ? parseUserText(whole.text ?? "").text : (whole.text ?? "");
                 return {
                   text: raw.trim() || fallbackText,
+                  generation: whole.input_generation,
                   fp: verifiedStarSource(rawId, whole.source_fingerprint) ? whole.source_fingerprint : undefined,
                   seq: validSeq(whole.seq ?? startSeq),
                   ts: isoTime(whole.ts),
@@ -295,6 +299,9 @@ export function buildTurnStarControl({
             return;
           }
 
+          // Fetch a numeric block's generation and time together with its text.
+          // A stable ID can keep its existing optimistic preview while text loads.
+          const numeric = !chat.assistant && isUser && numericInputID(rawId) ? await resolveText() : undefined;
           void addStar(
             {
               machine_id: mid,
@@ -305,10 +312,12 @@ export function buildTurnStarControl({
               source_manager: chat.sourceManager,
               title: chat.title,
               speaker: isUser ? "" : chat.speaker,
-              seq: startSeq,
-              text: fallbackText,
+              seq: numeric?.seq ?? startSeq,
+              text: numeric?.text ?? fallbackText,
+              written_at: numeric?.ts,
+              input_generation: numeric?.generation,
             },
-            async () => (await resolveText()).text,
+            numeric ? undefined : async () => (await resolveText()).text,
           );
         },
       );

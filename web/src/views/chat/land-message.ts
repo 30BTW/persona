@@ -8,8 +8,9 @@ import { starProof } from "../../lib/starred-rows";
 import { plainMarkdown } from "../../lib/plain-markdown";
 import type { BranchRef, Item } from "../../lib/types";
 import { insideFold, parseUserText } from "../../lib/turns";
-import { getMessagePins } from "../../lib/message-pin-store";
-import { sha256HexSync } from "../../lib/sha256";
+import { boundText, getMessagePins } from "../../lib/message-pin-store";
+import { snapshotDigest, starSnapshot } from "../../lib/star-snapshot";
+import { openPanel } from "../../lib/panel";
 import { toast } from "../../ui/atoms";
 import { revealItem } from "./search-reveal";
 import { openFoldRange } from "./expanded";
@@ -216,28 +217,45 @@ export async function landMessage({ target, mid, sid, view, fromLink, current, l
   const { transcript, scope } = view;
   if (!current()) return;
   const saved = readStarTarget(target);
-  const previous = /^input-at:(\d+):(?:([a-f0-9]{64}):)?(\d+#\d+)$/.exec(target);
-  let item = saved?.item ?? previous?.[3] ?? target;
-  const stamp = Number(previous?.[1]);
-  const pin = previous && !previous[2] && getMessagePins(mid, sid).find((p) => p.id === item && p.role === "user" && p.ts && Date.parse(p.ts) === stamp);
+  const previous = /^input-at:(none|epoch|-?\d+):(?:([a-f0-9]{32}):)?(?:([a-f0-9]{64}):)?(\d+#\d+)$/.exec(target);
+  const address = previous?.[4];
+  let item = saved?.item ?? address ?? target;
+  const stamp = previous?.[1] === "epoch" ? 0 : Number(previous?.[1]);
+  const digest = previous?.[3];
+  const pin = !digest && address ? getMessagePins(mid, sid).find((p) => p.id === address && p.role === "user" &&
+    (!previous?.[2] || previous[2] === p.generation) && (p.ts ? Date.parse(p.ts) === stamp : previous?.[1] === "none" || previous?.[1] === "0")) : undefined;
+  const generation = previous?.[2] ?? pin?.generation;
+  // Old links encoded both a missing time and the epoch as zero.
+  const timed = Number.isFinite(stamp) && (previous?.[1] !== "0" || !!pin?.ts);
+  const unavailable = () => {
+    view.endSeek?.();
+    if (pin) openPanel({ kind: "message", mid, sid, ...pin });
+    if (fromLink) toast(t("chat-chatview.search_not_found"));
+  };
+  if (previous && !timed && !generation) return unavailable();
+  const sameInput = (entry: Item) => entry.id === address && entry.role === "user" && entry.kind === "text" &&
+    (generation ? entry.input_generation === generation : timed && !!entry.ts && Date.parse(entry.ts) === stamp);
   const proof: LandingProof | undefined = saved ? {
     matchesRow: (row) => starProof(item, row.dataset.sourceFingerprint) === saved.fingerprint,
     matches: (items) => items.some((entry) => entry.id === item && starProof(item, entry.source_fingerprint) === saved.fingerprint),
     unavailable: () => toast(t("starred.source_unavailable")),
+  } : generation ? {
+    matchesRow: (row) => row.dataset.inputGeneration === generation,
+    matches: (items) => items.some(sameInput),
+    unavailable,
   } : undefined;
   const open = (quiet = false, fold?: Item) => requestAnimationFrame(() => void seekItem(view, item, current, quiet, proof, fold));
   const resolve = (entry: Item) => {
     if (entry.id === item) {
       if (!previous) return true;
-      if (entry.role !== "user") return false;
-      if (stamp && entry.ts && Date.parse(entry.ts) === stamp) return true;
-      // A fallback mtime can change on append. Require the same saved words at this exact address.
+      if (!sameInput(entry)) return false;
+      if (!digest) return !pin || !!entry.full_size || boundText(parseUserText(entry.text ?? "").text) === pin.text;
       if (!entry.text || entry.full_size) return false;
-      const words = parseUserText(entry.text).text.trim();
-      return previous[2] ? sha256HexSync(words) === previous[2] : !!pin && words === pin.text;
+      const snapshot = starSnapshot(parseUserText(entry.text).text);
+      return snapshotDigest(snapshot.text, snapshot.omitted_chars) === digest;
     }
     if (saved || entry.previous_item_id !== item) return false;
-    if (previous && (!stamp || entry.role !== "user" || !entry.ts || Date.parse(entry.ts) !== stamp)) return false;
+    if (previous && (generation || !timed || entry.role !== "user" || !entry.ts || Date.parse(entry.ts) !== stamp)) return false;
     item = entry.id;
     return true;
   };
@@ -279,11 +297,9 @@ export async function landMessage({ target, mid, sid, view, fromLink, current, l
     // A folded reply is not on screen. Open the fold (or archived historical branch) that holds the original.
     const whole = verified ?? await fullItem(mid, sid, item);
     if (!current()) return;
-    if ((previous || whole.previous_item_id === item) && !resolve(whole)) {
-      view.endSeek?.();
-      if (fromLink) toast(t("chat-chatview.search_not_found"));
-      return;
-    }
+    if ((previous || whole.previous_item_id === item) && !resolve(whole)) return unavailable();
+    // A clipped, already loaded page needed the full row only for snapshot validation.
+    if (previous && item === address && transcript().items.some((entry) => entry.full_size && sameInput(entry))) return void open();
     if (await view.openEarlierItem?.(whole, current)) {
       if (current()) open();
       return;
@@ -309,14 +325,15 @@ export async function landMessage({ target, mid, sid, view, fromLink, current, l
     open(false, fold);
   } catch (error) {
     if (!current()) return;
-    const unavailable = error instanceof ApiError && error.status === 404;
-    if (unavailable && !saved && missing) {
+    if (pin) return unavailable();
+    const notFound = error instanceof ApiError && error.status === 404;
+    if (notFound && !saved && missing) {
       if (fromLink) missing();
       return;
     }
     view.endSeek?.();
     if (!fromLink) return;
-    if (saved) toast(t(unavailable ? "starred.source_unavailable" : "starred.source_failed"));
-    else if (unavailable) toast(t("chat-chatview.search_not_found"));
+    if (saved) toast(t(notFound ? "starred.source_unavailable" : "starred.source_failed"));
+    else if (notFound) toast(t("chat-chatview.search_not_found"));
   }
 }

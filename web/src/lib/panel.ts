@@ -155,7 +155,7 @@ export type Panel =
   /** A conversation message opened beside the chat for side-by-side reading (#25420): reads live text from
    *  `useMessagePins(mid, sid)` when pinned, or falls back to the carried snapshot so opening from the message menu
    *  works smoothly without pinning first or extra network calls. Session-scoped: closes on conversation switch. */
-  | { kind: "message"; mid: string; sid: string; id: string; lineId?: string; role?: MessagePinRole; text?: string; excerpt?: string; ts?: string; speaker?: string };
+  | { kind: "message"; mid: string; sid: string; id: string; lineId?: string; generation?: string; role?: MessagePinRole; text?: string; excerpt?: string; ts?: string; speaker?: string };
 
 /** Files and Git state belongs to a directory even when that workspace has no Agent/session ID. */
 export function directoryPanelKey(panel: { mid: string; sid: string; cwd: string }): string {

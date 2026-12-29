@@ -35,6 +35,46 @@ func TestLineItemsMapsMessageAndTool(t *testing.T) {
 	}
 }
 
+func TestLightInputGeneration(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "history.jsonl")
+	cache := NewTranscriptCache()
+	write := func(contents string, mod int64) []proto.Item {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
+			t.Fatal(err)
+		}
+		at := time.Unix(mod, 0)
+		if err := os.Chtimes(path, at, at); err != nil {
+			t.Fatal(err)
+		}
+		items, _, _, err := cache.Read(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return items
+	}
+	native := `{"type":"message","id":"one","message":{"role":"user","content":"Repeat"}}` + "\n"
+	anonymous := `{"type":"message","message":{"role":"user","content":"Repeat"}}` + "\n"
+	replacement := strings.Replace(native, "one", "two", 1)
+	first := write(native+anonymous, 100)
+	more := write(native+anonymous+replacement, 150)
+	for i, item := range first {
+		if item.InputGeneration == "" || item.InputGeneration != more[i].InputGeneration || more[i].TS.Equal(item.TS) {
+			t.Fatal("a verified append lost an earlier record")
+		}
+	}
+	cold, _, _, err := NewTranscriptCache().Read(path)
+	if err != nil || cold[0].InputGeneration != first[0].InputGeneration || cold[1].InputGeneration == first[1].InputGeneration {
+		t.Fatal("a cold read must retain only the native identity across an unobserved append")
+	}
+	reordered := write(replacement+anonymous+native, 200)
+	for i, item := range first {
+		if reordered[i].ID != item.ID || reordered[i].Text != item.Text || reordered[i].InputGeneration == item.InputGeneration {
+			t.Fatal("a reused slot inherited the old record")
+		}
+	}
+}
+
 func TestLineItemsTimestampForms(t *testing.T) {
 	fallback := time.Date(2026, 11, 9, 12, 0, 0, 0, time.UTC)
 	cases := []struct {

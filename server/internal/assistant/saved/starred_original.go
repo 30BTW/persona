@@ -13,7 +13,13 @@ import (
 // An older user input may be saved under <position>#<block>. The numbers alone prove nothing after
 // a rewrite. Ask the original node for that exact block and require its explicit alias and original time.
 func formerInput(in StarInput) bool {
-	if in.Conversation != "agent" || in.Role != "user" || in.WrittenAt == nil || in.WrittenAt.IsZero() || in.SourceFingerprint != "" {
+	return NumericInput(in) && in.InputGeneration == "" && in.WrittenAt != nil && !in.WrittenAt.IsZero() &&
+		(in.Seq == 0 || strings.HasPrefix(in.Item, strconv.Itoa(in.Seq)+"#"))
+}
+
+// NumericInput identifies user saves whose physical address can be reused.
+func NumericInput(in StarInput) bool {
+	if in.Conversation != "agent" || in.Role != "user" || in.SourceFingerprint != "" {
 		return false
 	}
 	place, block, ok := strings.Cut(in.Item, "#")
@@ -22,7 +28,7 @@ func formerInput(in StarInput) bool {
 	}
 	seq, err := strconv.Atoi(place)
 	_, blockErr := strconv.ParseUint(block, 10, 32)
-	return err == nil && seq > 0 && (in.Seq == 0 || in.Seq == seq) && blockErr == nil
+	return err == nil && seq > 0 && strconv.Itoa(seq) == place && blockErr == nil
 }
 
 func (b *starBook) resolve(ctx context.Context, in StarInput) (string, int) {
@@ -41,7 +47,7 @@ func (b *starBook) resolve(ctx context.Context, in StarInput) (string, int) {
 // An add or Undo may be the first access after upgrading. Resolve in either direction before the
 // compare-and-swap, so a duplicate add can keep the original snapshot even without a preceding index read.
 func (b *starBook) resolveAdd(ctx context.Context, in *StarInput) string {
-	if b.h.original == nil || in.Role != "user" || in.Conversation != "agent" || in.WrittenAt == nil {
+	if b.h.original == nil || in.InputGeneration != "" || in.Role != "user" || in.Conversation != "agent" || in.WrittenAt == nil {
 		return ""
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
@@ -124,6 +130,6 @@ func (doc starCollection) hasSource(source StarSource) bool {
 }
 
 func previousSource(star Star, in StarInput) bool {
-	return star.PreviousID != "" && star.PreviousID == in.Item && star.Machine == in.Machine && star.Session == in.Session &&
+	return star.PreviousID != "" && formerInput(in) && star.PreviousID == in.Item && star.Machine == in.Machine && star.Session == in.Session &&
 		star.Conversation == in.Conversation && star.Role == in.Role && star.WrittenAt != nil && in.WrittenAt != nil && star.WrittenAt.Equal(*in.WrittenAt)
 }

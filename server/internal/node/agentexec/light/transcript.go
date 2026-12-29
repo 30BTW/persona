@@ -11,6 +11,7 @@ package light
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -20,6 +21,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/transcript/diskindex"
 )
 
 // transcriptMaxBytes bounds one session file read; larger transcripts are still listed but their items are not
@@ -28,10 +30,10 @@ const transcriptMaxBytes = 64 << 20
 
 // transcriptCacheEntry is a parsed file keyed by its mtime/size stamp.
 type transcriptCacheEntry struct {
-	mtime time.Time
-	size  int64
-	items []proto.Item
-	lines int
+	info   os.FileInfo
+	digest []byte
+	items  []proto.Item
+	lines  int
 }
 
 // TranscriptCache keeps parsed transcripts until the file changes; at most TranscriptCacheMax files.
@@ -61,18 +63,20 @@ func (c *TranscriptCache) Read(path string) ([]proto.Item, int, time.Time, error
 		return nil, 0, st.ModTime(), fmt.Errorf("omp transcript exceeds the supported read size")
 	}
 	c.mu.Lock()
-	if e, ok := c.ByPath[path]; ok && e.mtime.Equal(st.ModTime()) && e.size == st.Size() {
-		items := append([]proto.Item(nil), e.items...)
-		c.mu.Unlock()
-		return items, e.lines, st.ModTime(), nil
-	}
+	prev := c.ByPath[path]
 	c.mu.Unlock()
-	items, lines, err := parseTranscript(path, st.ModTime())
+	if prev.info == nil || !os.SameFile(prev.info, st) {
+		prev = transcriptCacheEntry{}
+	} else if prev.info.ModTime().Equal(st.ModTime()) && prev.info.Size() == st.Size() &&
+		diskindex.FileChangeTime(prev.info).Equal(diskindex.FileChangeTime(st)) {
+		return append([]proto.Item(nil), prev.items...), prev.lines, st.ModTime(), nil
+	}
+	next, err := parseTranscript(path, st, prev)
 	if err != nil {
-		return nil, lines, st.ModTime(), err
+		return nil, next.lines, st.ModTime(), err
 	}
 	c.mu.Lock()
-	c.ByPath[path] = transcriptCacheEntry{mtime: st.ModTime(), size: st.Size(), items: items, lines: lines}
+	c.ByPath[path] = next
 	if len(c.ByPath) > transcriptCacheMax {
 		for k := range c.ByPath {
 			delete(c.ByPath, k)
@@ -80,11 +84,12 @@ func (c *TranscriptCache) Read(path string) ([]proto.Item, int, time.Time, error
 		}
 	}
 	c.mu.Unlock()
-	return append([]proto.Item(nil), items...), lines, st.ModTime(), nil
+	return append([]proto.Item(nil), next.items...), next.lines, st.ModTime(), nil
 }
 
 // entry is the subset of a pi/omp session line the mapper reads.
 type entry struct {
+	ID        json.RawMessage `json:"id"`
 	Type      string          `json:"type"`
 	Timestamp json.RawMessage `json:"timestamp"`
 	Display   *bool           `json:"display"`
@@ -120,28 +125,46 @@ type block struct {
 }
 
 // parseTranscript maps a whole JSONL transcript file.
-func parseTranscript(path string, fallbackTS time.Time) ([]proto.Item, int, error) {
+func parseTranscript(path string, st os.FileInfo, prev transcriptCacheEntry) (transcriptCacheEntry, error) {
+	next := transcriptCacheEntry{info: st}
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, 0, err
+		return next, err
 	}
 	defer f.Close()
-	var out []proto.Item
+	digest := sha256.New()
+	samePrefix := false
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 64*1024), 8<<20)
-	lineNo := 0
 	for sc.Scan() {
 		line := sc.Bytes()
 		if len(bytes.TrimSpace(line)) == 0 {
 			continue
 		}
-		lineNo++
-		out = append(out, lineItems(line, lineNo, fallbackTS)...)
+		next.lines++
+		digest.Write(line)
+		digest.Write([]byte{'\n'})
+		if next.lines == prev.lines {
+			samePrefix = bytes.Equal(prev.digest, digest.Sum(nil))
+		}
+		next.items = append(next.items, lineItems(line, next.lines, st.ModTime())...)
 	}
 	if err := sc.Err(); err != nil {
-		return out, lineNo, err
+		return next, err
 	}
-	return out, lineNo, nil
+	next.digest = digest.Sum(nil)
+	generation := proto.InputGeneration(diskindex.InputGeneration(st, next.digest))
+	for i := range next.items {
+		it := &next.items[i]
+		if it.Role != "user" || it.Kind != proto.KindText || it.InputGeneration != "" {
+			continue
+		}
+		it.InputGeneration = generation
+		if samePrefix && next.lines > prev.lines && i < len(prev.items) {
+			it.InputGeneration = prev.items[i].InputGeneration
+		}
+	}
+	return next, nil
 }
 
 // lineItems maps one JSONL line to zero or more Persona items, mirroring pi's entryItems. k is the within-line
@@ -188,10 +211,18 @@ func lineItems(line []byte, seq int, fallbackTS time.Time) []proto.Item {
 	}
 	switch m.Role {
 	case "user":
+		// A native entry ID survives a cold reparse. Include the entire record
+		// so an edit under that same ID invalidates the old block.
+		var id string
+		var generation proto.InputGeneration
+		if json.Unmarshal(e.ID, &id) == nil && id != "" {
+			sum := sha256.Sum256(line)
+			generation = proto.InputGeneration(fmt.Sprintf("%x", sum[:16]))
+		}
 		for _, b := range blocks(m.Content) {
 			switch {
 			case b.Type == "text" && strings.TrimSpace(b.Text) != "":
-				add(proto.Item{Role: "user", Kind: "text", Text: b.Text, TS: ts})
+				add(proto.Item{Role: "user", Kind: "text", Text: b.Text, TS: ts, InputGeneration: generation})
 			case b.Type == "image":
 				add(proto.Item{Role: "user", Kind: "image", Image: lazyImage(b.MimeType), TS: ts})
 			}

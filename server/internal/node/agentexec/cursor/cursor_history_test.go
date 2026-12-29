@@ -109,6 +109,37 @@ func TestCursorHistoryOfflineRowsAndFallbackTitle(t *testing.T) {
 	}
 }
 
+func TestCursorInputGeneration(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "history.jsonl")
+	var snap *cursorSnapshot
+	write := func(contents string, mod int64) proto.Item {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
+			t.Fatal(err)
+		}
+		at := time.Unix(mod, 0)
+		if err := os.Chtimes(path, at, at); err != nil {
+			t.Fatal(err)
+		}
+		var err error
+		snap, err = readCursorSnapshot("chat", path, snap)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return snap.items[1]
+	}
+	a := testCursorLine("assistant", "First") + "\n"
+	b := testCursorLine("assistant", "Later") + "\n"
+	user := testCursorLine("user", "Repeat") + "\n"
+	first := write(a+user, 100)
+	appended := write(a+user+b, 150)
+	reordered := write(b+user+a, 200)
+	if first.InputGeneration == "" || first.InputGeneration != appended.InputGeneration ||
+		appended.ID != reordered.ID || appended.Text != reordered.Text || reordered.InputGeneration == appended.InputGeneration {
+		t.Fatal("append or replacement lost the source generation")
+	}
+}
+
 // Items are the committed text records: the prompt without its envelope and with the envelope's time, a partial line
 // not shown until its newline, appended records continuing the same history, a rewrite replacing it.
 func TestCursorHistoryItems(t *testing.T) {

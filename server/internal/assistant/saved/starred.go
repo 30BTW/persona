@@ -29,11 +29,12 @@ const (
 // StarSource identifies the original transcript item. Identical item IDs in
 // different conversations or transcripts remain independent.
 type StarSource struct {
-	Machine           string `json:"machine_id"`
-	Session           string `json:"session_id"`
-	Item              string `json:"item_id"`
-	Conversation      string `json:"conversation"`
-	SourceFingerprint string `json:"source_fingerprint,omitempty"`
+	Machine           string                `json:"machine_id"`
+	Session           string                `json:"session_id"`
+	Item              string                `json:"item_id"`
+	Conversation      string                `json:"conversation"`
+	SourceFingerprint string                `json:"source_fingerprint,omitempty"`
+	InputGeneration   proto.InputGeneration `json:"input_generation,omitempty"`
 }
 
 type StarInput struct {
@@ -60,8 +61,10 @@ type Star struct {
 
 type starRef struct {
 	StarSource
-	ID  string `json:"id"`
-	Seq int    `json:"seq,omitempty"`
+	Role      string     `json:"role,omitempty"`
+	WrittenAt *time.Time `json:"written_at,omitempty"`
+	ID        string     `json:"id"`
+	Seq       int        `json:"seq,omitempty"`
 }
 
 type starCollection struct {
@@ -106,6 +109,9 @@ func (in *StarInput) validate() error {
 		(in.Role != "user" && in.Role != "assistant") ||
 		in.Omitted < 0 || in.Omitted > 1_000_000_000 ||
 		in.Seq < 0 || in.Seq > proto.MaxNavigationSeq {
+		return errStarInput
+	}
+	if in.InputGeneration != "" && (!NumericInput(*in) || !in.InputGeneration.Valid()) {
 		return errStarInput
 	}
 	if in.SourceFingerprint != "" {
@@ -184,12 +190,16 @@ func sameStarSource(star Star, in StarInput) bool {
 	if star.Machine != in.Machine || star.Session != in.Session || star.Item != in.Item || star.Conversation != in.Conversation {
 		return false
 	}
-	if !proto.PositionalItemID(in.Item) {
-		// A numeric slot can be reused. A changed fallback time alone is inconclusive, so also
-		// compare the saved content at this exact address before treating the add as a retry.
-		if formerInput(in) && formerInput(star.StarInput) && !star.WrittenAt.Equal(*in.WrittenAt) {
-			return star.Text == in.Text && star.Omitted == in.Omitted
+	if NumericInput(in) || NumericInput(star.StarInput) {
+		if star.Role != in.Role || star.InputGeneration != in.InputGeneration {
+			return false
 		}
+		// A generation covers exactly this slot across verified appends. Older
+		// saves can only replay their original timestamped snapshot.
+		return in.InputGeneration != "" || (formerInput(in) && formerInput(star.StarInput) &&
+			star.WrittenAt.Equal(*in.WrittenAt) && star.Text == in.Text && star.Omitted == in.Omitted)
+	}
+	if !proto.PositionalItemID(in.Item) {
 		return true
 	}
 	if star.SourceFingerprint != in.SourceFingerprint {
@@ -286,7 +296,11 @@ func (b *starBook) list(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if index {
-			refs = append(refs, starRef{StarSource: star.StarSource, ID: star.ID, Seq: star.Seq})
+			ref := starRef{StarSource: star.StarSource, ID: star.ID, Seq: star.Seq}
+			if NumericInput(star.StarInput) && star.InputGeneration == "" {
+				ref.Role, ref.WrittenAt = star.Role, star.WrittenAt
+			}
+			refs = append(refs, ref)
 		} else {
 			stars = append(stars, star)
 		}

@@ -38,6 +38,29 @@ beforeEach(() => {
 });
 
 describe("buildTurnStarControl", () => {
+  it("removes only the loaded numeric generation and lets a replacement be starred", async () => {
+    const item: Item = { id: "8#0", seq: 8, role: "user", kind: "text", text: "Train", input_generation: "a".repeat(32) };
+    const lines = chatLines([item]);
+    const tick: NavRailTick = { id: lines[0].id, lineId: lines[0].id, seq: 8, ordinal: 1, preview: "Train" };
+    const control = (generations: string[]) => buildTurnStarControl({
+      tick, mid: "m", sid: "s", lines, items: [item], chat: { ...chat, assistant: false },
+      starredRows: new Map(generations.map((generation) => [
+        starKey({ machine_id: "m", session_id: "s", item_id: item.id, conversation: "agent", input_generation: generation }),
+        { id: generation, seq: 8 },
+      ])),
+    })!;
+    const other = "b".repeat(32);
+    const add = control([other]);
+    expect(add.starred).toBe(false);
+    add.toggle();
+    await vi.waitFor(() => expect(mocks.addStar).toHaveBeenCalledWith(expect.objectContaining({ input_generation: item.input_generation }), undefined));
+    const remove = control([item.input_generation!, other]);
+    expect(remove.starred).toBe(true);
+    remove.toggle();
+    await vi.waitFor(() => expect(mocks.removeStar).toHaveBeenCalledWith(expect.objectContaining({ id: item.input_generation, input_generation: item.input_generation })));
+    expect(mocks.removeStar).toHaveBeenCalledOnce();
+  });
+
   it("stars a loaded turn with its sequence number and unstarring removes the resolved star record", async () => {
     const items: Item[] = [
       { id: "u1#0", seq: 1, ts: "2026-12-01T09:00:00Z", role: "user", kind: "text", text: "Keep option B." },

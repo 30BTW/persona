@@ -3,11 +3,11 @@ import { t } from "../i18n";
 import { conversationPage, spacePage } from "../lib/conversation-page";
 import { shortTime } from "../lib/format";
 import { savedInputTarget } from "../lib/message-pin-store";
-import { sha256HexSync } from "../lib/sha256";
+import { snapshotDigest } from "../lib/star-snapshot";
 import { healthModuleOff, healthReadOnly } from "../lib/health-archive";
 import { href, navigate, onLinkClick, type Route } from "../lib/router";
 import { restoredStarKey } from "../lib/starred-backup";
-import { positionalStar, starProof, type Star, useStarMark, verifiedStarSource } from "../lib/starred-rows";
+import { numericInputID, positionalStar, starProof, type Star, useStarMark, verifiedStarSource } from "../lib/starred-rows";
 import { checkStarSource, reloadStarred, removeStar, useStarredList } from "../lib/starred";
 import { useStore, type State } from "../lib/store";
 import type { Session } from "../lib/types";
@@ -28,7 +28,9 @@ const PREVIEW_LINES = 6;
 export function starRoute(star: Star, row?: Session): Route {
   const { machine_id: mid, session_id: sid, item_id: item } = star;
   const proof = starProof(item, star.source_fingerprint);
-  const digest = star.role === "user" && /^\d+#\d+$/.test(item) ? sha256HexSync(star.text.trim()) : undefined;
+  const digest = star.role === "user" && numericInputID(item)
+    ? (star.input_generation ? star.input_generation + ":" : "") + snapshotDigest(star.text, star.omitted_chars)
+    : undefined;
   const at = proof === undefined ? undefined : proof ? `star:${proof}:${item}` : savedInputTarget(item, star.role, star.written_at, digest);
   // A stored Health conversation whose module is off opens in the read-only archive, at the starred message; the
   // writer chat its conversation address would open is not there while the module is off.

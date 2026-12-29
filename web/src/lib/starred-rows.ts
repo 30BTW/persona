@@ -10,6 +10,8 @@ export type StarOrigin = {
   item: string;
   seq?: number;
   fingerprint?: string;
+  generation?: string;
+  ts?: string;
   userInputs?: readonly Item[];
   merged?: boolean;
 };
@@ -20,6 +22,9 @@ export interface StarSource {
   item_id: string;
   conversation: "assistant" | "agent";
   source_fingerprint?: string;
+  input_generation?: string;
+  written_at?: string;
+  role?: "user" | "assistant";
 }
 
 export interface StarInput extends StarSource {
@@ -27,7 +32,6 @@ export interface StarInput extends StarSource {
   title: string;
   speaker: string;
   source_manager?: string;
-  written_at?: string;
   /** Optional transcript sequence number for mapping stars onto turns in cold, non-persisted sessions (#19893). */
   seq?: number;
   text: string;
@@ -54,8 +58,21 @@ export function starProof(item: string, fingerprint?: string): string | undefine
 
 export const verifiedStarSource = (item: string, fingerprint?: string) => starProof(item, fingerprint) !== undefined;
 
+export const numericInputID = (id: string) => /^\d+#\d+$/.test(id);
+
+function inputKey(generation?: string, ts?: string) {
+  const stamp = Date.parse(ts ?? "");
+  return generation ? "generation:" + generation : Number.isFinite(stamp) ? "time:" + stamp : undefined;
+}
+
+export function indexStarItem(index: Map<string, string>, item: Item) {
+  if (positionalStar(item.id)) index.set(item.id, item.source_fingerprint ?? "");
+  if (item.role === "user" && numericInputID(item.id)) index.set(item.id, inputKey(item.input_generation, item.ts) ?? "");
+}
+
 /** Cold turns only have the saved index. Loaded positions must still carry the same proof. */
 export function matchesStarSource(item: string, proof: string, loaded: ReadonlyMap<string, string>): boolean {
+  if (numericInputID(item) && proof) return loaded.get(item) === proof;
   const saved = starProof(item, proof);
   return saved !== undefined && (!saved || !loaded.has(item) || starProof(item, loaded.get(item)) === saved);
 }
@@ -64,7 +81,9 @@ export const starrable = (source?: StarOrigin): source is StarOrigin =>
   !!source && verifiedStarSource(source.item, source.fingerprint);
 
 export function starKey(s: StarSource & { id?: string }) {
-  const proof = starProof(s.item_id, s.source_fingerprint) ?? (s.id ? `saved:${s.id}` : s.source_fingerprint ?? "");
+  const numeric = s.conversation === "agent" && numericInputID(s.item_id) && (s.role === "user" || !!s.input_generation);
+  const identity = numeric ? inputKey(s.input_generation, s.written_at) : starProof(s.item_id, s.source_fingerprint);
+  const proof = identity ?? (s.id ? "saved:" + s.id : s.source_fingerprint ?? "");
   return JSON.stringify([s.machine_id, s.session_id, s.item_id, s.conversation, proof]);
 }
 

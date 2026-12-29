@@ -2,7 +2,7 @@
 // and local optimistic overlays for the experimental chat timeline highlights (#18813, #18867).
 import { NAV_RAIL_METRICS as M } from "../ui/nav-rail-metrics";
 import { lineItemIds } from "./chat-search";
-import { matchesStarSource, positionalStar } from "./starred-rows";
+import { indexStarItem, matchesStarSource } from "./starred-rows";
 import type { ChatLine } from "./turns";
 import type { Interaction, Item } from "./types";
 import type { NavRailTick } from "./nav-rail";
@@ -468,7 +468,7 @@ export function overlayLocalHighlights(
   const itemFingerprint = new Map<string, string>();
   if (starredRows.size) {
     for (const it of items) {
-      if (positionalStar(it.id)) itemFingerprint.set(it.id, it.source_fingerprint ?? "");
+      indexStarItem(itemFingerprint, it);
     }
   }
 

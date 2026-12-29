@@ -7,7 +7,7 @@ import { parseCommentBlock, rangeLabel } from "./comments";
 import { splitQuotes, type DraftQuote } from "./drafts";
 import { splitInlineTrailer } from "./inline-mentions";
 import { parseInternalCardReview } from "./internal-card-review";
-import type { MessagePin } from "./message-pins";
+import { matchesPin, type MessagePin } from "./message-pin-store";
 import { isLoopTick, isOwnMessage, parseUserText, type ChatLine, type Segment, type UserMessage } from "./turns";
 import type { Item } from "./types";
 import { hasInputExcerpt, inputEntry, type UserInputIndex, type UserInputPosition } from "./user-input-index";
@@ -439,7 +439,11 @@ export function overlayPinnedTicks(
   if (ticks.length === 0 || pins.length === 0) return ticks as NavRailTick[];
 
   const itemToLine = new Map<string, string>();
+  const inputs = new Map<string, Item>();
   for (const line of lines) {
+    if (line.kind === "segment") {
+      for (const input of line.seg.user?.rawInput ?? []) inputs.set(input.id, input);
+    }
     for (const id of lineItemIds(line)) {
       itemToLine.set(id, line.id);
       itemToLine.set(inputEntry(id), line.id);
@@ -460,6 +464,8 @@ export function overlayPinnedTicks(
 
   const byTick = new Map<number, { latest: MessagePin; count: number }>();
   for (const pin of pins) {
+    const input = inputs.get(pin.id);
+    if (!matchesPin(pin, input?.input_generation, input?.ts)) continue;
     const resolvedLine = itemToLine.get(pin.id) ?? itemToLine.get(inputEntry(pin.id)) ?? pin.lineId;
     const tickIndex =
       (resolvedLine !== undefined ? lineToTick.get(resolvedLine) : undefined) ??
