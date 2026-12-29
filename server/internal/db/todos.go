@@ -1754,16 +1754,19 @@ type KeptLinks struct {
 }
 
 // keepTodoAgentsTx keeps todoID's links through via (machineID's space) that keep names, before the links through it
-// are deleted.
-func keepTodoAgentsTx(ctx context.Context, tx pgx.Tx, todoID, machineID, via string, keep KeptLinks) error {
+// are deleted, and reports how many rows were transitioned.
+func keepTodoAgentsTx(ctx context.Context, tx pgx.Tx, todoID, machineID, via string, keep KeptLinks) (int64, error) {
 	if len(keep.Sessions) == 0 {
-		return nil
+		return 0, nil
 	}
-	_, err := tx.Exec(ctx, `UPDATE todo_agents SET source = 'manual', via = '',
+	tag, err := tx.Exec(ctx, `UPDATE todo_agents SET source = 'manual', via = '',
 			released_at = COALESCE(released_at, $5), dismissed_at = COALESCE(dismissed_at, $5)
 		WHERE todo_id = $1 AND machine_id = $2 AND source = 'space' AND via = $3 AND session_id = ANY($4)`,
 		todoID, machineID, via, keep.Sessions, keep.At.UTC())
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
 }
 
 // LinkTodoSpace links a project space to a todo.
@@ -1779,20 +1782,46 @@ func (d *DB) LinkTodoSpace(ctx context.Context, todoID, machineID, space string,
 
 	var oldTodoID string
 	err = pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
-		var targetDoneAt *time.Time
-		err := tx.QueryRow(ctx, `SELECT done_at FROM `+todosTable+` WHERE id = $1 FOR UPDATE`, todoID).Scan(&targetDoneAt)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrTodoNotFound
+		// Serialize one space's ownership and lock any affected todos in ID order so concurrent transfers cannot deadlock.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(
+			jsonb_build_array('todo-space', $1::text, $2::text)::text, 0))`, machineID, space); err != nil {
+			return err
 		}
+		var curTodoID string
+		err := tx.QueryRow(ctx, `SELECT todo_id FROM todo_spaces WHERE machine_id = $1 AND space = $2`, machineID, space).Scan(&curTodoID)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		lockRows, err := tx.Query(ctx, `SELECT id, done_at FROM `+todosTable+` WHERE id = $1 OR id = $2 ORDER BY id FOR UPDATE`, todoID, curTodoID)
 		if err != nil {
 			return err
+		}
+		foundTarget := false
+		var targetDoneAt *time.Time
+		for lockRows.Next() {
+			var id string
+			var doneAt *time.Time
+			if err := lockRows.Scan(&id, &doneAt); err != nil {
+				lockRows.Close()
+				return err
+			}
+			if id == todoID {
+				foundTarget, targetDoneAt = true, doneAt
+			}
+		}
+		lockRows.Close()
+		if err := lockRows.Err(); err != nil {
+			return err
+		}
+		if !foundTarget {
+			return ErrTodoNotFound
 		}
 		if targetDoneAt != nil {
 			return ErrTodoCompleted
 		}
 
 		// Check if space was linked to another todo
-		var curTodoID string
+		curTodoID = ""
 		err = tx.QueryRow(ctx, `SELECT todo_id FROM todo_spaces WHERE machine_id = $1 AND space = $2 FOR UPDATE`, machineID, space).Scan(&curTodoID)
 		if err == nil {
 			if curTodoID != todoID {
@@ -1801,14 +1830,22 @@ func (d *DB) LinkTodoSpace(ctx context.Context, todoID, machineID, space string,
 					return err
 				}
 				viaKey := machineID + "/" + space
-				if err := keepTodoAgentsTx(ctx, tx, oldTodoID, machineID, viaKey, keep); err != nil {
+				keptRows, err := keepTodoAgentsTx(ctx, tx, oldTodoID, machineID, viaKey, keep)
+				if err != nil {
 					return err
 				}
-				if _, err := tx.Exec(ctx, `DELETE FROM todo_agents WHERE todo_id = $1 AND source = 'space' AND via = $2`, oldTodoID, viaKey); err != nil {
+				tag, err := tx.Exec(ctx, `DELETE FROM todo_agents WHERE todo_id = $1 AND source = 'space' AND via = $2`, oldTodoID, viaKey)
+				if err != nil {
 					return err
 				}
-				if _, err := tx.Exec(ctx, `UPDATE `+todosTable+` SET updated_at = $2 WHERE id = $1`, oldTodoID, linkedAt); err != nil {
-					return err
+				if keptRows > 0 || tag.RowsAffected() > 0 {
+					if err := d.settleTodoWorkIfNoActiveAgentsTx(ctx, tx, oldTodoID, linkedAt); err != nil {
+						return err
+					}
+				} else {
+					if _, err := tx.Exec(ctx, `UPDATE `+todosTable+` SET updated_at = $2 WHERE id = $1`, oldTodoID, linkedAt); err != nil {
+						return err
+					}
 				}
 			}
 		} else if !errors.Is(err, pgx.ErrNoRows) {
@@ -1845,13 +1882,17 @@ func (d *DB) UnlinkTodoSpace(ctx context.Context, todoID, machineID, space strin
 	defer conn.Release()
 
 	return pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
-		var exists bool
-		err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM `+todosTable+` WHERE id = $1)`, todoID).Scan(&exists)
-		if err != nil {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(
+			jsonb_build_array('todo-space', $1::text, $2::text)::text, 0))`, machineID, space); err != nil {
 			return err
 		}
-		if !exists {
+		var exists string
+		err := tx.QueryRow(ctx, `SELECT id FROM `+todosTable+` WHERE id = $1 FOR UPDATE`, todoID).Scan(&exists)
+		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrTodoNotFound
+		}
+		if err != nil {
+			return err
 		}
 
 		tag, err := tx.Exec(ctx, `DELETE FROM todo_spaces WHERE todo_id = $1 AND machine_id = $2 AND space = $3`, todoID, machineID, space)
@@ -1863,14 +1904,19 @@ func (d *DB) UnlinkTodoSpace(ctx context.Context, todoID, machineID, space strin
 		}
 
 		viaKey := machineID + "/" + space
-		if err := keepTodoAgentsTx(ctx, tx, todoID, machineID, viaKey, keep); err != nil {
+		keptRows, err := keepTodoAgentsTx(ctx, tx, todoID, machineID, viaKey, keep)
+		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `DELETE FROM todo_agents WHERE todo_id = $1 AND source = 'space' AND via = $2`, todoID, viaKey); err != nil {
+		delTag, err := tx.Exec(ctx, `DELETE FROM todo_agents WHERE todo_id = $1 AND source = 'space' AND via = $2`, todoID, viaKey)
+		if err != nil {
 			return err
 		}
-
-		_, err = tx.Exec(ctx, `UPDATE `+todosTable+` SET updated_at = now() WHERE id = $1`, todoID)
+		now := time.Now().UTC()
+		if keptRows > 0 || delTag.RowsAffected() > 0 {
+			return d.settleTodoWorkIfNoActiveAgentsTx(ctx, tx, todoID, now)
+		}
+		_, err = tx.Exec(ctx, `UPDATE `+todosTable+` SET updated_at = $2 WHERE id = $1`, todoID, now)
 		return err
 	})
 }
@@ -1888,29 +1934,56 @@ func (d *DB) RenameTodoSpace(ctx context.Context, machineID, oldSpace, newSpace 
 
 	var voided bool
 	err = pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
+		// Serialize both space names in sorted order so concurrent Link/Unlink/Rename transactions cannot invert locks.
+		first, second := oldSpace, newSpace
+		if second < first {
+			first, second = second, first
+		}
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(
+			jsonb_build_array('todo-space', $1::text, $2::text)::text, 0))`, machineID, first); err != nil {
+			return err
+		}
+		if second != first {
+			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(
+				jsonb_build_array('todo-space', $1::text, $2::text)::text, 0))`, machineID, second); err != nil {
+				return err
+			}
+		}
 		// Check if newSpace already exists in todo_spaces for this machine.
 		var existingTodoID string
-		err := tx.QueryRow(ctx, `SELECT todo_id FROM todo_spaces WHERE machine_id = $1 AND space = $2 FOR UPDATE`, machineID, newSpace).Scan(&existingTodoID)
+		err := tx.QueryRow(ctx, `SELECT todo_id FROM todo_spaces WHERE machine_id = $1 AND space = $2`, machineID, newSpace).Scan(&existingTodoID)
 		if err == nil {
 			// Conflict: newSpace is already linked to existingTodoID.
 			// Void old link to avoid violating unique constraint.
 			voided = true
 			oldVia := machineID + "/" + oldSpace
 			var holder string
-			err := tx.QueryRow(ctx, `SELECT todo_id FROM todo_spaces WHERE machine_id = $1 AND space = $2 FOR UPDATE`, machineID, oldSpace).Scan(&holder)
+			err := tx.QueryRow(ctx, `SELECT todo_id FROM todo_spaces WHERE machine_id = $1 AND space = $2`, machineID, oldSpace).Scan(&holder)
 			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return err
 			}
+			var keptRows int64
 			if holder != "" {
-				if err := keepTodoAgentsTx(ctx, tx, holder, machineID, oldVia, keep); err != nil {
+				var locked string
+				if err := tx.QueryRow(ctx, `SELECT id FROM `+todosTable+` WHERE id = $1 FOR UPDATE`, holder).Scan(&locked); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+					return err
+				}
+				keptRows, err = keepTodoAgentsTx(ctx, tx, holder, machineID, oldVia, keep)
+				if err != nil {
 					return err
 				}
 			}
 			if _, err := tx.Exec(ctx, `DELETE FROM todo_spaces WHERE machine_id = $1 AND space = $2`, machineID, oldSpace); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(ctx, `DELETE FROM todo_agents WHERE source = 'space' AND via = $1`, oldVia); err != nil {
+			delTag, err := tx.Exec(ctx, `DELETE FROM todo_agents WHERE source = 'space' AND via = $1`, oldVia)
+			if err != nil {
 				return err
+			}
+			if holder != "" && (keptRows > 0 || delTag.RowsAffected() > 0) {
+				if err := d.settleTodoWorkIfNoActiveAgentsTx(ctx, tx, holder, time.Now().UTC()); err != nil {
+					return err
+				}
 			}
 			return nil
 		} else if !errors.Is(err, pgx.ErrNoRows) {
@@ -2056,7 +2129,7 @@ func (d *DB) autoLinkTodoAgent(ctx context.Context, todoID, machineID, sessionID
 				return err
 			}
 			for _, oid := range releasedTodoIDs {
-				if _, err = tx.Exec(ctx, `UPDATE `+todosTable+` SET updated_at = $2 WHERE id = $1`, oid, linkedAt); err != nil {
+				if err := d.settleTodoWorkIfNoActiveAgentsTx(ctx, tx, oid, linkedAt); err != nil {
 					return err
 				}
 			}
@@ -2199,7 +2272,7 @@ func (d *DB) linkTodoAgentWithSource(ctx context.Context, todoID, machineID, ses
 				return err
 			}
 			for _, oid := range releasedTodoIDs {
-				if _, err = tx.Exec(ctx, `UPDATE `+todosTable+` SET updated_at = $2 WHERE id = $1`, oid, linkedAt); err != nil {
+				if err := d.settleTodoWorkIfNoActiveAgentsTx(ctx, tx, oid, linkedAt); err != nil {
 					return err
 				}
 			}
@@ -2265,8 +2338,7 @@ func (d *DB) ReleaseTodoAgent(ctx context.Context, todoID, machineID, sessionID 
 		if err != nil || tag.RowsAffected() == 0 {
 			return err
 		}
-		_, err = tx.Exec(ctx, `UPDATE `+todosTable+` SET updated_at = $2 WHERE id = $1`, todoID, at.UTC())
-		return err
+		return d.settleTodoWorkIfNoActiveAgentsTx(ctx, tx, todoID, at.UTC())
 	})
 }
 
@@ -2293,19 +2365,63 @@ func (d *DB) UnlinkTodoAgent(ctx context.Context, todoID, machineID, sessionID s
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `UPDATE `+todosTable+` SET updated_at = $2 WHERE id = $1`, todoID, now)
-		return err
+		return d.settleTodoWorkIfNoActiveAgentsTx(ctx, tx, todoID, now)
 	})
 }
 
 // UpdateTodoAgentSnapshot updates the title and start_error snapshot of an active agent link. A link already holding
-// them is not rewritten (no dead tuple, no WAL).
+// them is not rewritten (no dead tuple, no WAL). When start_error transitions from empty to non-empty and leaves the
+// owning open running todo with no remaining active agents, the todo's canonical execution settles back to idle inside
+// the same membership-locked transaction.
 func (d *DB) UpdateTodoAgentSnapshot(ctx context.Context, machineID, sessionID, title, startError string) error {
-	_, err := d.pool.Exec(ctx, `UPDATE todo_agents SET
-		title = CASE WHEN $3 != '' THEN $3 ELSE title END,
-		start_error = $4
-		WHERE machine_id = $1 AND session_id = $2 AND released_at IS NULL
-		AND (title, start_error) IS DISTINCT FROM (CASE WHEN $3 != '' THEN $3 ELSE title END, $4)`,
-		machineID, sessionID, title, startError)
-	return err
+	if startError == "" {
+		_, err := d.pool.Exec(ctx, `UPDATE todo_agents SET
+			title = CASE WHEN $3 != '' THEN $3 ELSE title END,
+			start_error = $4
+			WHERE machine_id = $1 AND session_id = $2 AND released_at IS NULL
+			AND (title, start_error) IS DISTINCT FROM (CASE WHEN $3 != '' THEN $3 ELSE title END, $4)`,
+			machineID, sessionID, title, startError)
+		return err
+	}
+	conn, err := d.pool.Acquire(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Release()
+	return pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(
+			jsonb_build_array('todo-agent', $1::text, $2::text)::text, 0))`, machineID, sessionID); err != nil {
+			return err
+		}
+		var ownerID string
+		err := tx.QueryRow(ctx, `SELECT id FROM `+todosTable+`
+			WHERE id IN (SELECT todo_id FROM todo_agents WHERE machine_id = $1 AND session_id = $2 AND released_at IS NULL)
+			ORDER BY id FOR UPDATE`, machineID, sessionID).Scan(&ownerID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		var prevStartError string
+		err = tx.QueryRow(ctx, `SELECT start_error FROM todo_agents
+			WHERE todo_id = $1 AND machine_id = $2 AND session_id = $3 AND released_at IS NULL AND dismissed_at IS NULL`,
+			ownerID, machineID, sessionID).Scan(&prevStartError)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `UPDATE todo_agents SET
+			title = CASE WHEN $3 != '' THEN $3 ELSE title END,
+			start_error = $4
+			WHERE todo_id = $5 AND machine_id = $1 AND session_id = $2 AND released_at IS NULL AND dismissed_at IS NULL
+			AND (title, start_error) IS DISTINCT FROM (CASE WHEN $3 != '' THEN $3 ELSE title END, $4)`,
+			machineID, sessionID, title, startError, ownerID)
+		if err != nil || tag.RowsAffected() == 0 || prevStartError != "" {
+			return err
+		}
+		return d.settleTodoWorkIfNoActiveAgentsTx(ctx, tx, ownerID, time.Now().UTC())
+	})
 }

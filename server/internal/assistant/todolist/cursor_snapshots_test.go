@@ -229,13 +229,16 @@ func TestOrderAgentsPreservesActiveAndReleasedOrder(t *testing.T) {
 	t1 := time.Date(2026, 12, 25, 1, 0, 0, 0, time.UTC)
 	t2 := t1.Add(time.Hour)
 	t3 := t2.Add(time.Hour)
-	got := todolist.OrderAgents([]agent{
+	got, hadDismissed := todolist.OrderAgentsWithDismissed([]agent{
 		{name: "dismissed", dismissed: true, linked: t3},
 		{name: "past-old", linked: t1, released: &t1},
 		{name: "active-old", linked: t1},
 		{name: "past-new", linked: t1, released: &t3},
 		{name: "active-new", linked: t2},
 	}, func(a agent) bool { return a.dismissed }, func(a agent) time.Time { return a.linked }, func(a agent) *time.Time { return a.released })
+	if !hadDismissed {
+		t.Fatal("hadDismissed = false, want true")
+	}
 	want := []string{"active-new", "active-old", "past-new", "past-old"}
 	if len(got) != len(want) {
 		t.Fatalf("len = %d, want %d", len(got), len(want))
@@ -244,5 +247,48 @@ func TestOrderAgentsPreservesActiveAndReleasedOrder(t *testing.T) {
 		if got[i].name != name {
 			t.Fatalf("got[%d] = %q, want %q", i, got[i].name, name)
 		}
+	}
+	if _, none := todolist.OrderAgentsWithDismissed([]agent{{name: "only", linked: t1}},
+		func(a agent) bool { return a.dismissed }, func(a agent) time.Time { return a.linked }, func(a agent) *time.Time { return a.released }); none {
+		t.Fatal("hadDismissed = true without dismissed rows")
+	}
+}
+
+func TestLookupDismissedAgentsFallsBackToStore(t *testing.T) {
+	type row struct {
+		id     string
+		had    bool
+		closed bool
+	}
+	book := map[string]bool{"dismissed": true, "fresh": false, "closed": true}
+	calls := 0
+	lookup := func(id string) bool {
+		calls++
+		return book[id]
+	}
+	got := todolist.LookupDismissedAgents(
+		[]row{{id: "flagged", had: true}, {id: "dismissed"}, {id: "fresh"}, {id: "closed", closed: true}, {id: "missing"}},
+		func(r row) string { return r.id },
+		func(r row) bool { return r.had },
+		func(r row) bool { return !r.closed },
+		lookup,
+	)
+	if !got[0] || !got[1] || got[2] || got[3] || got[4] {
+		t.Fatalf("got = %v, want [true true false false false]", got)
+	}
+	if calls != 3 {
+		t.Fatalf("lookup calls = %d, want 3 (skipping flagged and closed)", calls)
+	}
+	// When no row needs a fallback read, lookup is not called.
+	calls = 0
+	got = todolist.LookupDismissedAgents(
+		[]row{{id: "flagged", had: true}, {id: "closed", closed: true}},
+		func(r row) string { return r.id },
+		func(r row) bool { return r.had },
+		func(r row) bool { return !r.closed },
+		lookup,
+	)
+	if calls != 0 || !got[0] || got[1] {
+		t.Fatalf("no-lookup calls=%d got=%v, want 0 [true false]", calls, got)
 	}
 }

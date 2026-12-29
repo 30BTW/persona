@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp/roundbind"
+	"github.com/nwverse/persona/server/internal/assistant/todolist"
 	"github.com/nwverse/persona/server/internal/assistant/turnread"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -214,12 +215,9 @@ func (s *Service) taskWorks(ctx context.Context, t Todo, nativeLoop, keepReporte
 				s.goalSync.terminal.Clear(ctx, s.store(), s.logf, codexgoal.Key(s.canonical(a.MachineID), a.SessionID))
 			}
 		}
-		if st, ok := s.store().(interface {
-			StartTodoWork(context.Context, string) error
-		}); ok {
-			if err := st.StartTodoWork(ctx, t.ID); err != nil {
-				s.logf("task %s: record Agent work: %v", t.ID, err)
-			}
+		mid, sid := codereview.TurnStartSourceFrom(ctx)
+		if err := todolist.StartTodoWork(ctx, s.store(), t.ID, mid, sid, s.canonical); err != nil {
+			s.logf("task %s: record Agent work: %v", t.ID, err)
 		}
 	}
 	now := time.Now()

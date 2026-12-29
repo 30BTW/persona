@@ -49,6 +49,11 @@ func (st *turnDuringReviewStore) StartTodoWork(ctx context.Context, id string) e
 	return st.DB.StartTodoWork(ctx, id)
 }
 
+func (st *turnDuringReviewStore) StartTodoWorkForAgent(ctx context.Context, id, machineID, sessionID string) error {
+	st.starts.Add(1)
+	return st.DB.StartTodoWorkForAgent(ctx, id, machineID, sessionID)
+}
+
 const reviewWorker = "01a27901-review-worker"
 
 func taskForReview(t *testing.T, refuse bool) (*assistant.Service, *rrHub, *turnDuringReviewStore, string) {

@@ -254,6 +254,7 @@ func applyTodoProjection(list []listedTodo, p todoProjection) {
 	}
 	for i := range list {
 		list[i].View = &p.views[i]
+		list[i].StateRevision = max(list[i].StateRevision, p.facts[i].StateRevision)
 		list[i].Wait = p.waits[i]
 		list[i].stateSection = p.sections[i]
 		list[i].PrimaryWait = p.primaryWaits[i]

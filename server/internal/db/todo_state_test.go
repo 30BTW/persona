@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"sync"
 	"testing"
 	"time"
 
@@ -529,4 +530,336 @@ func TestTodoExecutionRejectsStaleRunAndAsk(t *testing.T) {
 	if changed, err := d.SettleTodoWork(ctx, id, &current); changed || err != nil {
 		t.Fatalf("idempotent settle = %t, %v; want false, nil", changed, err)
 	}
+}
+
+func TestAgentUnlinkAndReleaseSettleExecutionState(t *testing.T) {
+	d := open(t)
+	ctx := t.Context()
+	at := time.Date(2026, 12, 28, 10, 0, 0, 0, time.UTC)
+
+	t.Run("unlinking last active agent settles running to idle and keeps run_epoch", func(t *testing.T) {
+		const id = "unlink-last"
+		createTodoState(t, d, id, at)
+		if _, err := d.LinkTodoAgent(ctx, id, "box", "s1", "Worker 1", "/repo", "claude", "", at.Add(time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		before := readTodoState(t, d, id)
+		if before.State.ExecutionState != "running" || before.State.RunEpoch != 1 {
+			t.Fatalf("after link = %+v, want running epoch 1", before.State)
+		}
+		if err := d.UnlinkTodoAgent(ctx, id, "box", "s1"); err != nil {
+			t.Fatal(err)
+		}
+		after := readTodoState(t, d, id)
+		if after.State.Lifecycle != "open" || after.State.ExecutionState != "idle" || after.State.RunEpoch != before.State.RunEpoch {
+			t.Fatalf("after unlink last = %+v, want open/idle epoch %d", after.State, before.State.RunEpoch)
+		}
+		if after.revision != before.revision+1 {
+			t.Fatalf("state_revision = %d, want %d", after.revision, before.revision+1)
+		}
+		// Repeat unlink is idempotent and does not bump revision again once already idle.
+		if err := d.UnlinkTodoAgent(ctx, id, "box", "s1"); err != nil {
+			t.Fatal(err)
+		}
+		again := readTodoState(t, d, id)
+		if again.State.ExecutionState != "idle" || again.revision != after.revision {
+			t.Fatalf("repeat unlink = %+v rev=%d, want idle rev=%d", again.State, again.revision, after.revision)
+		}
+	})
+
+	t.Run("unlinking one of multiple active agents keeps running until last is unlinked", func(t *testing.T) {
+		const id = "unlink-multi"
+		createTodoState(t, d, id, at)
+		if _, err := d.LinkTodoAgent(ctx, id, "box", "s1", "Worker 1", "/repo", "claude", "", at.Add(time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.LinkTodoAgent(ctx, id, "box", "s2", "Worker 2", "/repo", "claude", "", at.Add(2*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		before := readTodoState(t, d, id)
+		if err := d.UnlinkTodoAgent(ctx, id, "box", "s1"); err != nil {
+			t.Fatal(err)
+		}
+		mid := readTodoState(t, d, id)
+		if mid.State.ExecutionState != "running" || mid.revision != before.revision {
+			t.Fatalf("after unlinking first of two = %+v rev=%d, want running rev=%d", mid.State, mid.revision, before.revision)
+		}
+		if err := d.UnlinkTodoAgent(ctx, id, "box", "s2"); err != nil {
+			t.Fatal(err)
+		}
+		after := readTodoState(t, d, id)
+		if after.State.ExecutionState != "idle" || after.revision != before.revision+1 {
+			t.Fatalf("after unlinking second = %+v rev=%d, want idle rev=%d", after.State, after.revision, before.revision+1)
+		}
+	})
+
+	t.Run("unlinking last agent preserves non-running execution states", func(t *testing.T) {
+		canWait := false
+		for _, tc := range []struct {
+			name   string
+			target TodoStateRecord
+		}{
+			{"queued", TodoStateRecord{Lifecycle: "open", ExecutionState: "queued", RunEpoch: 2}},
+			{"waiting_owner", TodoStateRecord{Lifecycle: "open", ExecutionState: "waiting_owner", AskID: "ask-1", CanWait: &canWait, RunEpoch: 1}},
+			{"waiting_agent_input", TodoStateRecord{Lifecycle: "open", ExecutionState: "waiting_agent_input", AskID: "ask-2", WaitActor: "owner", RunEpoch: 1}},
+			{"waiting_external", TodoStateRecord{Lifecycle: "open", ExecutionState: "waiting_external", WaitSource: "pull_request", WaitReference: "org/repo#1", Wake: "on_event", RunEpoch: 1}},
+			{"needs_review", TodoStateRecord{Lifecycle: "open", ExecutionState: "needs_review", RunEpoch: 1}},
+			{"start_failed", TodoStateRecord{Lifecycle: "open", ExecutionState: "start_failed", RunEpoch: 1}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				id := "preserve-" + tc.name
+				createTodoState(t, d, id, at)
+				if _, err := d.LinkTodoAgent(ctx, id, "box", "s-"+tc.name, "Worker", "/repo", "claude", "", at.Add(time.Second)); err != nil {
+					t.Fatal(err)
+				}
+				cur := readTodoState(t, d, id)
+				if err := d.WriteTodoState(ctx, cur, tc.target, TodoStateProjection{Todo: cur.Legacy}); err != nil {
+					t.Fatal(err)
+				}
+				before := readTodoState(t, d, id)
+				if err := d.UnlinkTodoAgent(ctx, id, "box", "s-"+tc.name); err != nil {
+					t.Fatal(err)
+				}
+				after := readTodoState(t, d, id)
+				if !reflect.DeepEqual(after.State, before.State) || after.revision != before.revision {
+					t.Fatalf("%s changed on unlink: got %+v rev=%d, want %+v rev=%d", tc.name, after.State, after.revision, before.State, before.revision)
+				}
+			})
+		}
+	})
+
+	t.Run("release, move to another todo, and space unlink/transfer/void settle running to idle", func(t *testing.T) {
+		// 1. ReleaseTodoAgent on sole active agent settles running -> idle.
+		createTodoState(t, d, "rel-sole", at)
+		if _, err := d.LinkTodoAgent(ctx, "rel-sole", "box", "s-rel", "Worker", "/repo", "claude", "", at.Add(time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.ReleaseTodoAgent(ctx, "rel-sole", "box", "s-rel", at.Add(2*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if got := readTodoState(t, d, "rel-sole"); got.State.ExecutionState != "idle" {
+			t.Fatalf("after ReleaseTodoAgent = %+v, want idle", got.State)
+		}
+
+		// 2. Moving sole active agent to another todo settles the source todo running -> idle.
+		createTodoState(t, d, "move-src", at)
+		createTodoState(t, d, "move-dst", at)
+		if _, err := d.LinkTodoAgent(ctx, "move-src", "box", "s-move", "Worker", "/repo", "claude", "", at.Add(time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.LinkTodoAgent(ctx, "move-dst", "box", "s-move", "Worker", "/repo", "claude", "", at.Add(2*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if got := readTodoState(t, d, "move-src"); got.State.ExecutionState != "idle" {
+			t.Fatalf("source todo after agent move = %+v, want idle", got.State)
+		}
+		if got := readTodoState(t, d, "move-dst"); got.State.ExecutionState != "running" {
+			t.Fatalf("dest todo after agent move = %+v, want running", got.State)
+		}
+
+		// 3. UnlinkTodoSpace removing sole space agent settles running -> idle.
+		createTodoState(t, d, "space-unlink", at)
+		if _, err := d.LinkTodoSpace(ctx, "space-unlink", "box", "proj-a", at.Add(time.Second), KeptLinks{}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.LinkTodoAgentWithSource(ctx, "space-unlink", "box", "s-sp-a", "Worker", "/repo", "claude", "", "space", "box/proj-a", at.Add(2*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.UnlinkTodoSpace(ctx, "space-unlink", "box", "proj-a", KeptLinks{}); err != nil {
+			t.Fatal(err)
+		}
+		if got := readTodoState(t, d, "space-unlink"); got.State.ExecutionState != "idle" {
+			t.Fatalf("after UnlinkTodoSpace = %+v, want idle", got.State)
+		}
+
+		// 4. LinkTodoSpace transferring a space away from oldTodo settles oldTodo running -> idle.
+		createTodoState(t, d, "space-old", at)
+		createTodoState(t, d, "space-new", at)
+		if _, err := d.LinkTodoSpace(ctx, "space-old", "box", "proj-b", at.Add(time.Second), KeptLinks{}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.LinkTodoAgentWithSource(ctx, "space-old", "box", "s-sp-b", "Worker", "/repo", "claude", "", "space", "box/proj-b", at.Add(2*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if oldID, err := d.LinkTodoSpace(ctx, "space-new", "box", "proj-b", at.Add(3*time.Second), KeptLinks{}); err != nil || oldID != "space-old" {
+			t.Fatalf("transfer space: oldID=%q err=%v", oldID, err)
+		}
+		if got := readTodoState(t, d, "space-old"); got.State.ExecutionState != "idle" {
+			t.Fatalf("old todo after space transfer = %+v, want idle", got.State)
+		}
+
+		// 5. RenameTodoSpace conflict voiding holder's space settles holder running -> idle.
+		createTodoState(t, d, "space-void", at)
+		createTodoState(t, d, "space-conflict", at)
+		if _, err := d.LinkTodoSpace(ctx, "space-void", "box", "proj-old", at.Add(time.Second), KeptLinks{}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.LinkTodoSpace(ctx, "space-conflict", "box", "proj-taken", at.Add(time.Second), KeptLinks{}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.LinkTodoAgentWithSource(ctx, "space-void", "box", "s-sp-v", "Worker", "/repo", "claude", "", "space", "box/proj-old", at.Add(2*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if voided, err := d.RenameTodoSpace(ctx, "box", "proj-old", "proj-taken", KeptLinks{}); err != nil || !voided {
+			t.Fatalf("rename conflict: voided=%v err=%v", voided, err)
+		}
+		if got := readTodoState(t, d, "space-void"); got.State.ExecutionState != "idle" {
+			t.Fatalf("holder after voided space rename = %+v, want idle", got.State)
+		}
+		// 6. Unlinking an empty space does not settle a running todo that has no space agents removed.
+		createTodoState(t, d, "space-empty", at)
+		if _, err := d.LinkTodoSpace(ctx, "space-empty", "box", "proj-empty", at.Add(time.Second), KeptLinks{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.StartTodoWork(ctx, "space-empty"); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.UnlinkTodoSpace(ctx, "space-empty", "box", "proj-empty", KeptLinks{}); err != nil {
+			t.Fatal(err)
+		}
+		if got := readTodoState(t, d, "space-empty"); got.State.ExecutionState != "running" {
+			t.Fatalf("empty space unlink = %+v, want running untouched", got.State)
+		}
+
+		// 7. KeptLinks (history-preserving space unlink/transfer/void) also settles running -> idle when no active agent remains.
+		for _, tc := range []struct {
+			name string
+			act  func(id, space string) error
+		}{
+			{"unlink", func(id, space string) error {
+				return d.UnlinkTodoSpace(ctx, id, "box", space, KeptLinks{Sessions: []string{"s-kept-" + id}, At: at.Add(3 * time.Second)})
+			}},
+			{"transfer", func(id, space string) error {
+				createTodoState(t, d, id+"-dst", at)
+				_, err := d.LinkTodoSpace(ctx, id+"-dst", "box", space, at.Add(3*time.Second), KeptLinks{Sessions: []string{"s-kept-" + id}, At: at.Add(3 * time.Second)})
+				return err
+			}},
+			{"rename-void", func(id, space string) error {
+				createTodoState(t, d, id+"-taken", at)
+				if _, err := d.LinkTodoSpace(ctx, id+"-taken", "box", space+"-taken", at.Add(time.Second), KeptLinks{}); err != nil {
+					return err
+				}
+				_, err := d.RenameTodoSpace(ctx, "box", space, space+"-taken", KeptLinks{Sessions: []string{"s-kept-" + id}, At: at.Add(3 * time.Second)})
+				return err
+			}},
+		} {
+			id := "space-kept-" + tc.name
+			space := "proj-kept-" + tc.name
+			createTodoState(t, d, id, at)
+			if _, err := d.LinkTodoSpace(ctx, id, "box", space, at.Add(time.Second), KeptLinks{}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := d.LinkTodoAgentWithSource(ctx, id, "box", "s-kept-"+id, "Worker", "/repo", "claude", "", "space", "box/"+space, at.Add(2*time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			if err := tc.act(id, space); err != nil {
+				t.Fatalf("%s: %v", tc.name, err)
+			}
+			if got := readTodoState(t, d, id); got.State.ExecutionState != "idle" {
+				t.Fatalf("kept %s = %+v, want idle", tc.name, got.State)
+			}
+		}
+
+		// 8. Completed and Someday todos: completed stays idle/closed; Someday running settles to idle while keeping someday lifecycle.
+		createTodoState(t, d, "done-unlink", at)
+		if _, err := d.LinkTodoAgent(ctx, "done-unlink", "box", "s-done", "Worker", "/repo", "claude", "", at.Add(time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		done := true
+		if _, err := d.EditTodo(ctx, "done-unlink", TodoEdit{Done: &done}, at.Add(2*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		beforeDone := readTodoState(t, d, "done-unlink")
+		if err := d.UnlinkTodoAgent(ctx, "done-unlink", "box", "s-done"); err != nil {
+			t.Fatal(err)
+		}
+		if afterDone := readTodoState(t, d, "done-unlink"); afterDone.State != beforeDone.State || afterDone.revision != beforeDone.revision {
+			t.Fatalf("completed unlink changed state: got %+v rev=%d, want %+v rev=%d", afterDone.State, afterDone.revision, beforeDone.State, beforeDone.revision)
+		}
+
+		createTodoState(t, d, "someday-unlink", at)
+		later := at.Add(48 * time.Hour)
+		if _, err := d.SetTodoSomeday(ctx, "someday-unlink", &later); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.LinkTodoAgent(ctx, "someday-unlink", "box", "s-someday", "Worker", "/repo", "claude", "", at.Add(time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.UnlinkTodoAgent(ctx, "someday-unlink", "box", "s-someday"); err != nil {
+			t.Fatal(err)
+		}
+		if got := readTodoState(t, d, "someday-unlink"); got.State.Lifecycle != "someday" || got.State.ExecutionState != "idle" {
+			t.Fatalf("someday unlink = %+v, want someday/idle", got.State)
+		}
+
+		// 9. Snapshot start_error on the last active agent settles running -> idle, and StartTodoWorkForAgent ignores an unlinked agent.
+		createTodoState(t, d, "snap-err", at)
+		if _, err := d.LinkTodoAgent(ctx, "snap-err", "box", "s-snap", "Worker", "/repo", "claude", "", at.Add(time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.UpdateTodoAgentSnapshot(ctx, "box", "s-snap", "Worker", "launch failed"); err != nil {
+			t.Fatal(err)
+		}
+		if got := readTodoState(t, d, "snap-err"); got.State.ExecutionState != "idle" {
+			t.Fatalf("after snapshot start_error = %+v, want idle", got.State)
+		}
+		if err := d.StartTodoWorkForAgent(ctx, "snap-err", "box", "s-snap"); err != nil {
+			t.Fatal(err)
+		}
+		if got := readTodoState(t, d, "snap-err"); got.State.ExecutionState != "idle" {
+			t.Fatalf("StartTodoWorkForAgent for errored agent = %+v, want idle", got.State)
+		}
+		createTodoState(t, d, "late-start", at)
+		if _, err := d.LinkTodoAgent(ctx, "late-start", "box", "s-late", "Worker", "/repo", "claude", "", at.Add(time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.UnlinkTodoAgent(ctx, "late-start", "box", "s-late"); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.StartTodoWorkForAgent(ctx, "late-start", "box", "s-late"); err != nil {
+			t.Fatal(err)
+		}
+		if got := readTodoState(t, d, "late-start"); got.State.ExecutionState != "idle" {
+			t.Fatalf("late StartTodoWorkForAgent after unlink = %+v, want idle", got.State)
+		}
+
+		// 10. Concurrent unlink of one agent and link of another must always converge consistently without deadlock or lost state.
+		for i := range 8 {
+			id := "conc-" + string(rune('a'+i))
+			createTodoState(t, d, id, at)
+			if _, err := d.LinkTodoAgent(ctx, id, "box", "s1-"+id, "Worker 1", "/repo", "claude", "", at.Add(time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			var wg sync.WaitGroup
+			errCh := make(chan error, 2)
+			wg.Add(2)
+			go func() {
+				defer wg.Done()
+				if err := d.UnlinkTodoAgent(ctx, id, "box", "s1-"+id); err != nil {
+					errCh <- err
+				}
+			}()
+			go func() {
+				defer wg.Done()
+				if _, err := d.LinkTodoAgent(ctx, id, "box", "s2-"+id, "Worker 2", "/repo", "claude", "", at.Add(2*time.Second)); err != nil {
+					errCh <- err
+				}
+			}()
+			wg.Wait()
+			close(errCh)
+			for err := range errCh {
+				t.Fatalf("concurrent unlink/link %s: %v", id, err)
+			}
+			// s2 is still active regardless of commit order, so canonical execution must be running.
+			if got := readTodoState(t, d, id); got.State.ExecutionState != "running" {
+				t.Fatalf("concurrent unlink/link %s = %+v, want running while s2 is active", id, got.State)
+			}
+			if err := d.UnlinkTodoAgent(ctx, id, "box", "s2-"+id); err != nil {
+				t.Fatal(err)
+			}
+			if got := readTodoState(t, d, id); got.State.ExecutionState != "idle" {
+				t.Fatalf("concurrent unlink/link %s after removing s2 = %+v, want idle", id, got.State)
+			}
+		}
+	})
 }

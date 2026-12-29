@@ -1058,6 +1058,7 @@ func newTreeBuild(ctx context.Context, s *Service, main string, leads []string, 
 	facts := make([]projection.Facts, len(all))
 	for i := range all {
 		f := projectionFacts(all[i], tb.sessions, loc)
+		f.StartInFlight = all[i].DoneAt == nil && !all[i].Cancelled() && s.taskStartInFlight(all[i].ID)
 		applyTodoProjectionSettings(&f, cfg)
 		if canonical, ok := states[f.ID]; ok {
 			f.Canonical = &canonical

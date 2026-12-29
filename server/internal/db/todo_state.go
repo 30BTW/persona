@@ -109,6 +109,9 @@ type TodoStateRow struct {
 	supervisionUpdatedAt               *time.Time
 }
 
+// StateRevision returns the persisted todos.state_revision observed in this state row.
+func (r TodoStateRow) StateRevision() int64 { return r.revision }
+
 // todoStateBasis compares just the facts from which an axis derives. For example, a retitle or a read receipt
 // cannot discard an execution ask. A receipt can acknowledge a delivery for an old client. Use numeric instants so
 // the stored basis stays comparable across connections with different time zones.
@@ -586,12 +589,26 @@ func (d *DB) linkTodoRunTx(ctx context.Context, tx pgx.Tx, id, startError string
 			return nil, nil
 		}
 	}
+	if startError != "" && !edit.completed() && edit.record.ExecutionState == "running" {
+		return nil, d.settleTodoWorkIfNoActiveAgentsTx(ctx, tx, id, linkedAt)
+	}
 	_, err = tx.Exec(ctx, `UPDATE `+todosTable+` SET updated_at = $2 WHERE id = $1`, id, linkedAt)
 	return nil, err
 }
 
 // StartTodoWork records a linked Agent resuming an open, idle todo. A queued launch advances when its Agent links.
 func (d *DB) StartTodoWork(ctx context.Context, id string) error {
+	return d.startTodoWork(ctx, id, "", "")
+}
+
+// StartTodoWorkForAgent records an active linked Agent (machineID/sessionID) resuming an open, idle todo.
+// Checking active membership under the todo row lock prevents a delayed turn-start event from re-entering
+// running after that Agent has already been unlinked, released, or removed.
+func (d *DB) StartTodoWorkForAgent(ctx context.Context, id, machineID, sessionID string) error {
+	return d.startTodoWork(ctx, id, machineID, sessionID)
+}
+
+func (d *DB) startTodoWork(ctx context.Context, id, machineID, sessionID string) error {
 	return d.Transaction(ctx, func(tx pgx.Tx) error {
 		_, edit, err := lockTodoStateEdit(ctx, tx, id, d.todoState)
 		if err != nil {
@@ -599,6 +616,18 @@ func (d *DB) StartTodoWork(ctx context.Context, id string) error {
 		}
 		if edit.completed() || edit.record.ExecutionState != "idle" {
 			return nil
+		}
+		if machineID != "" && sessionID != "" {
+			var linked bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM todo_agents
+				WHERE todo_id = $1 AND machine_id = $2 AND session_id = $3
+				AND released_at IS NULL AND dismissed_at IS NULL AND start_error = '')`,
+				id, machineID, sessionID).Scan(&linked); err != nil {
+				return err
+			}
+			if !linked {
+				return nil
+			}
 		}
 		return edit.write(ctx, tx, TodoStateRecord{ExecutionState: "running"}, "", TodoStateProjection{Todo: edit.row.Legacy})
 	})
@@ -625,6 +654,33 @@ func (d *DB) SettleTodoWork(ctx context.Context, id string, expected *TodoRun) (
 		return nil
 	})
 	return changed && err == nil, err
+}
+
+// settleTodoWorkIfNoActiveAgentsTx settles an open running todo back to idle inside the caller's transaction
+// once its last active agent link has been released, dismissed, or removed. The caller must already hold the
+// todo's row lock (FOR UPDATE). Non-running states (queued, waiting_*, needs_review, start_failed), completed
+// rows, and rows that still have another active agent link keep their execution state and only advance updated_at.
+func (d *DB) settleTodoWorkIfNoActiveAgentsTx(ctx context.Context, tx pgx.Tx, id string, at time.Time) error {
+	if d.todoState != nil {
+		var hasActive bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM todo_agents
+			WHERE todo_id = $1 AND released_at IS NULL AND dismissed_at IS NULL AND start_error = '')`, id).Scan(&hasActive); err != nil {
+			return err
+		}
+		if !hasActive {
+			edit, err := readTodoStateEdit(ctx, tx, id, d.todoState)
+			if err != nil {
+				return err
+			}
+			if !edit.completed() && edit.record.ExecutionState == "running" {
+				legacy := edit.row.Legacy
+				legacy.UpdatedAt = at
+				return edit.write(ctx, tx, TodoStateRecord{ExecutionState: "idle"}, "", TodoStateProjection{Todo: legacy})
+			}
+		}
+	}
+	_, err := tx.Exec(ctx, `UPDATE `+todosTable+` SET updated_at = $2 WHERE id = $1`, id, at)
+	return err
 }
 
 // ProjectTodoAfterTx rewrites after_ids from the live legacy prerequisites in todo_blockers, keeping their order.

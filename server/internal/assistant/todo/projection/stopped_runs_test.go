@@ -451,3 +451,128 @@ func TestParentWithNoStoredStateCarriesFinishedSteps(t *testing.T) {
 		}
 	})
 }
+
+func TestCanonicalRunningWithDismissedOrReleasedAgentsFallback(t *testing.T) {
+	now := stoppedRunsNow()
+	at := now.Add(-2 * time.Hour)
+
+	t.Run("legacy open running row with all agents dismissed settles to todo", func(t *testing.T) {
+		for _, sup := range []*Supervision{nil, {Supervisor: "conv_main", State: "working"}} {
+			f := Facts{
+				ID: "todo_dismissed", Title: "Unlinked task", CreatedAt: at.Add(-time.Hour), UpdatedAt: at,
+				Canonical:          runningRecord(),
+				Supervision:        sup,
+				HasDismissedAgents: true,
+			}
+			row := readRows([]Facts{f}, now)[0]
+			if row.board != "todo" || row.view.Phase != assistantwire.TodoPhaseTodo ||
+				row.view.Section != assistantwire.TodoListSectionTodo || row.view.Reason != assistantwire.TodoReasonRest {
+				t.Fatalf("dismissed (sup=%v) = %s/%+v, want todo/rest", sup != nil, row.board, row.view)
+			}
+			if c := Counts([]Facts{f}, []assistantwire.TodoSummary{row.view}); c.InProgress != 0 {
+				t.Fatalf("dismissed counts = %+v, want InProgress=0", c)
+			}
+		}
+	})
+
+	t.Run("legacy supervised running row with every agent released settles to todo", func(t *testing.T) {
+		released := at.Add(time.Minute)
+		f := taskWithRuns("todo_sup_released", runningRecord(), at, [2]string{"run-1", proto.StateWorking})
+		f.Supervision = &Supervision{Supervisor: "conv_main", State: "working"}
+		f.Agents[0].ReleasedAt = &released
+		row := readRows([]Facts{f}, now)[0]
+		if row.board != "todo" || row.view.Phase != assistantwire.TodoPhaseTodo || row.view.Reason != assistantwire.TodoReasonRest {
+			t.Fatalf("supervised released = %s/%+v, want todo/rest", row.board, row.view)
+		}
+	})
+
+	t.Run("all agents dismissed with repo gate or blocker projects as waiting instead of working", func(t *testing.T) {
+		f := Facts{
+			ID: "todo_dismissed_wait", Title: "Waiting after unlink", CreatedAt: at.Add(-time.Hour), UpdatedAt: at,
+			Canonical:          runningRecord(),
+			HasDismissedAgents: true,
+			RepoGate:           RepoGateWait("project", "https://github.com/example/project/pull/9", ""),
+		}
+		row := readRows([]Facts{f}, now)[0]
+		if row.board != "waiting" || row.view.Phase != assistantwire.TodoPhaseWaiting || row.view.Reason != assistantwire.TodoReasonPrOpen {
+			t.Fatalf("dismissed with repo gate = %s/%+v, want waiting/pr_open", row.board, row.view)
+		}
+	})
+
+	t.Run("negative cases stay working or keep their canonical state", func(t *testing.T) {
+		// 1. StartInFlight keeps working/starting even when prior agents were dismissed.
+		starting := Facts{
+			ID: "todo_starting_again", Title: "Relaunching", CreatedAt: at.Add(-time.Hour), UpdatedAt: at,
+			Canonical:          runningRecord(),
+			HasDismissedAgents: true,
+			StartInFlight:      true,
+		}
+		if row := readRows([]Facts{starting}, now)[0]; row.board != "working" || row.view.Phase != assistantwire.TodoPhaseWorking || row.view.Reason != assistantwire.TodoReasonStarting {
+			t.Fatalf("StartInFlight with dismissed history = %s/%+v, want working/starting", row.board, row.view)
+		}
+
+		// 2. ExternalRun bound on a legacy dismissed-running row follows the external run's own status.
+		for _, tc := range []struct {
+			name      string
+			status    assistantwire.TodoExternalRunStatus
+			wantBoard string
+			wantPhase assistantwire.TodoPhase
+		}{
+			{"running", assistantwire.TodoExternalRunStatusRunning, "working", assistantwire.TodoPhaseWorking},
+			{"waiting", assistantwire.TodoExternalRunStatusWaiting, "needs_you", assistantwire.TodoPhaseNeedsYou},
+			{"done", assistantwire.TodoExternalRunStatusDone, "pending_review", assistantwire.TodoPhaseReady},
+			{"failed", assistantwire.TodoExternalRunStatusFailed, "todo", assistantwire.TodoPhaseTodo},
+			{"cancelled", assistantwire.TodoExternalRunStatusCancelled, "todo", assistantwire.TodoPhaseTodo},
+		} {
+			ext := Facts{
+				ID: "todo_external_dismissed_" + tc.name, Title: "External run " + tc.name, CreatedAt: at.Add(-time.Hour), UpdatedAt: at,
+				Canonical:          runningRecord(),
+				HasDismissedAgents: true,
+				ExternalRun:        &assistantwire.TodoExternalRun{Source: "muse", RunID: "run-1", Status: tc.status, UpdatedAt: at},
+			}
+			if row := readRows([]Facts{ext}, now)[0]; row.board != tc.wantBoard || row.view.Phase != tc.wantPhase {
+				t.Fatalf("ExternalRun (%s) with dismissed history = %s/%+v, want %s/%s", tc.name, row.board, row.view, tc.wantBoard, tc.wantPhase)
+			}
+		}
+
+		// ExternalRun (failed/cancelled) on a legacy dismissed-running row with a RepoGate lifts to waiting.
+		extWait := Facts{
+			ID: "todo_external_dismissed_wait", Title: "External failed with PR gate", CreatedAt: at.Add(-time.Hour), UpdatedAt: at,
+			Canonical:          runningRecord(),
+			HasDismissedAgents: true,
+			ExternalRun:        &assistantwire.TodoExternalRun{Source: "muse", RunID: "run-1", Status: assistantwire.TodoExternalRunStatusFailed, UpdatedAt: at},
+			RepoGate:           RepoGateWait("project", "https://github.com/example/project/pull/10", ""),
+		}
+		if row := readRows([]Facts{extWait}, now)[0]; row.board != "waiting" || row.view.Phase != assistantwire.TodoPhaseWaiting || row.view.Reason != assistantwire.TodoReasonPrOpen {
+			t.Fatalf("ExternalRun failed + RepoGate with dismissed history = %s/%+v, want waiting/pr_open", row.board, row.view)
+		}
+
+		// 3. Multi-agent task where one was dismissed/released but another active agent is still running stays working.
+		multi := taskWithRuns("todo_multi_active", runningRecord(), at, [2]string{"run-live", proto.StateWorking})
+		multi.HasDismissedAgents = true
+		multi.Supervision = &Supervision{Supervisor: "conv_main", State: "working"}
+		if row := readRows([]Facts{multi}, now)[0]; row.board != "working" || row.view.Phase != assistantwire.TodoPhaseWorking || row.view.Reason != assistantwire.TodoReasonAgentRunning {
+			t.Fatalf("multi-agent with live sibling = %s/%+v, want working/agent_running", row.board, row.view)
+		}
+
+		// 4. Non-running canonical states (waiting_external, needs_review, waiting_owner) are unaffected.
+		for _, tc := range []struct {
+			name    string
+			state   *assistantwire.TodoDisplayState
+			wantSec string
+		}{
+			{"waiting_external", &assistantwire.TodoDisplayState{Section: "waiting", Lifecycle: "open", ExecutionState: "waiting_external"}, "waiting"},
+			{"needs_review", &assistantwire.TodoDisplayState{Section: "pending_review", Lifecycle: "open", ExecutionState: "needs_review"}, "pending_review"},
+			{"waiting_owner", &assistantwire.TodoDisplayState{Section: "needs_you", Lifecycle: "open", ExecutionState: "waiting_owner", AskID: "ask-1"}, "needs_you"},
+		} {
+			f := Facts{
+				ID: "todo_" + tc.name, Title: tc.name, CreatedAt: at.Add(-time.Hour), UpdatedAt: at,
+				Canonical:          tc.state,
+				HasDismissedAgents: true,
+			}
+			if row := readRows([]Facts{f}, now)[0]; row.board != tc.wantSec {
+				t.Fatalf("%s with dismissed agents = %s/%+v, want %s", tc.name, row.board, row.view, tc.wantSec)
+			}
+		}
+	})
+}

@@ -50,4 +50,6 @@ type TodoDisplayState struct {
 	WaitSource     string
 	WaitReference  string
 	WakeAt         time.Time
+	// StateRevision carries the authoritative persisted todos.state_revision observed alongside the canonical axes.
+	StateRevision int64
 }

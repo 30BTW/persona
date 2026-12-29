@@ -45,7 +45,9 @@ func ReadDisplay(row db.TodoStateRow, id string, now time.Time) (assistantwire.T
 	if err != nil {
 		return assistantwire.TodoDisplayState{}, err
 	}
-	return stateadapt.DisplayOf(observed.snapshot), nil
+	display := stateadapt.DisplayOf(observed.snapshot)
+	display.StateRevision = row.StateRevision()
+	return display, nil
 }
 
 // ListDisplays restores verified terminal headers without a second state

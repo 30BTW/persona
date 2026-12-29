@@ -26,19 +26,51 @@ var canonicalListSections = map[string]struct {
 	"cancelled":      {assistantwire.TodoPhaseDone, assistantwire.TodoListSectionDone, assistantwire.TodoReasonCanceled},
 }
 
-// unsettledStop reads an open to-do recorded as running once every linked run has stopped: unsupervised to-dos
-// (#27083), and any open to-do whose linked agents the orphan watch confirmed closed/gone (`OrphanReason` "closed"
-// or "error") while no run is live again. Linking an Agent records the run as started whether or not it works, and
+func (r *reading) noActiveLocalLinks() bool {
+	f := r.f
+	hadAgents := len(f.Agents) > 0 || f.HasDismissedAgents
+	return hadAgents && !slices.ContainsFunc(f.Agents, func(a Agent) bool {
+		return a.ReleasedAt == nil && a.DismissedAt == nil && a.StartError == ""
+	})
+}
+
+func (r *reading) applyIdleWaitingLift(section string) (string, int, *assistantwire.TodoWait) {
+	f := r.f
+	blocker := slices.IndexFunc(f.ActiveBlockers, func(b assistantwire.TodoActiveBlocker) bool {
+		return b.State == assistantwire.TodoBlockerStateActive
+	})
+	switch {
+	case f.RepoGate != nil:
+		return "waiting", blocker, copyWait(*f.RepoGate)
+	case blocker >= 0:
+		return "waiting", blocker, nil
+	case len(f.BlockerWaits) > 0:
+		return "waiting", blocker, copyWait(f.BlockerWaits[0])
+	case f.BlockerReadFailed:
+		return "waiting", blocker, nil
+	case f.StartQueuedAt.IsZero() && f.ledgerWait() != nil:
+		return "waiting", blocker, f.ledgerWait()
+	}
+	return section, blocker, nil
+}
+
+// unsettledStop reads an open to-do recorded as running once every linked run has stopped or left: unsupervised to-dos
+// (#27083), any open to-do whose linked agents the orphan watch confirmed closed/gone (`OrphanReason` "closed" or
+// "error") while no run is live again, and legacy open running rows whose linked Agents have all been released or
+// dismissed with no active run remaining. Linking an Agent records the run as started whether or not it works, and
 // normally only a supervisor's judgment of a stop moves the record back to idle (settleSupervisedExecution). When every
-// linked agent is orphaned closed, no stop judgment is coming, so keeping it as running would spin forever. Its runs
-// then say how it stands: stop is the leading stopped run (nil for supervised or orphaned-closed unlisted/error runs,
-// which read as idle in To do); ok is false while any run works, starts, asks, waits or (when not orphaned) was cut off
-// or unlisted, for a to-do bound to an external run (#16160), or for one no Agent was ever linked to.
+// linked agent is orphaned closed or unlinked/released, no stop judgment is coming, so keeping it as running would spin
+// forever. Its runs then say how it stands: stop is the leading stopped run (nil for supervised, unlinked/released, or
+// orphaned-closed unlisted/error runs, which read as idle in To do); ok is false while any run works, starts, asks,
+// waits or (when not orphaned) was cut off or unlisted, while a launch is in flight, for a to-do bound to an external
+// run (#16160), or for one no Agent was ever linked to.
 func (r *reading) unsettledStop() (stop *run, unread, ok bool) {
 	f, state := r.f, r.f.Canonical
 	orphaned := f.OrphanReason == "closed" || f.OrphanReason == "error"
-	if state.Lifecycle != "open" || state.ExecutionState != "running" || f.ExternalRun != nil || len(f.Agents) == 0 ||
-		f.StartInFlight || (r.supervised() && !orphaned) {
+	hadAgents := len(f.Agents) > 0 || f.HasDismissedAgents
+	noActiveLinks := r.noActiveLocalLinks()
+	if state.Lifecycle != "open" || state.ExecutionState != "running" || f.ExternalRun != nil || !hadAgents ||
+		f.StartInFlight || (r.supervised() && !orphaned && !noActiveLinks) {
 		return nil, false, false
 	}
 	recordStop := !r.supervised() && f.OrphanReason != "error"
@@ -200,9 +232,11 @@ func (r *reading) canonicalPlace() placement {
 	section := string(state.Section)
 	blocker := -1
 	var projectedWait *assistantwire.TodoWait // a repository gate, prerequisite or external wait outside the stored axes
-	// Generic bindings record their run status separately from local execution. Only an open, idle local
-	// axis can read from that binding. A persisted local review, wait or close keeps its canonical section.
-	external := f.ExternalRun != nil && state.Lifecycle == "open" && state.ExecutionState == "idle"
+	// Generic bindings record their run status separately from local execution. An open, idle local axis — or a legacy
+	// open running row whose local Agents were all dismissed or released with no launch in flight — reads from that
+	// binding. A live local run, persisted local review, wait, or close keeps its canonical section.
+	externalStaleLocal := state.Lifecycle == "open" && state.ExecutionState == "running" && !f.StartInFlight && r.noActiveLocalLinks()
+	external := f.ExternalRun != nil && state.Lifecycle == "open" && (state.ExecutionState == "idle" || externalStaleLocal)
 	externalDone := external && f.ExternalRun.Status == assistantwire.TodoExternalRunStatusDone
 	externalSeen := externalDone && r.seenSince(f.ExternalRun.UpdatedAt)
 	stop, stopUnread, stopped := r.unsettledStop()
@@ -223,9 +257,13 @@ func (r *reading) canonicalPlace() placement {
 	case external && externalRunActive(f):
 		section = "working"
 	case externalDone:
+		section = "todo"
 		if !externalSeen || r.now.Before(f.SeenAt.Add(justFinishedFor)) {
 			section = "pending_review"
 		}
+	case external && externalStaleLocal:
+		section = "todo"
+		section, blocker, projectedWait = r.applyIdleWaitingLift(section)
 	case state.Lifecycle == "open" && (section == "working" || section == "todo") && liveAsk:
 		// A screen dialog or first-message wait the canonical axes did not record as an ask.
 		section = "needs_you"
@@ -238,6 +276,9 @@ func (r *reading) canonicalPlace() placement {
 		section = "todo"
 		if stopUnread && (!stopSeen || r.now.Before(f.SeenAt.Add(justFinishedFor))) {
 			section = "pending_review"
+		}
+		if section == "todo" && stop == nil {
+			section, blocker, projectedWait = r.applyIdleWaitingLift(section)
 		}
 	case settledFinish: // supervised work settled after its judgment: finished evidence, not "not started"
 		section = "todo"
