@@ -46,6 +46,12 @@ type autonomyTestHub struct {
 	inboxChatTitle func(assistantwire.InboxChatTitleParams) (assistantwire.InboxChatTitleResult, error)
 	sentOutbounds  []assistantwire.InboxOutboundSendParams
 	sentCh         chan assistantwire.InboxOutboundSendParams
+
+	// revProbe, when enabled by a test that needs the sessions.changed projection queue drained, receives the
+	// session id of each completed sessions.revs marker whose id starts with revProbePrefix.
+	revProbe       chan string
+	revProbePrefix string
+	revProbeSeq    atomic.Int64
 }
 
 func newAutonomyTestHub(devices ...assistant.Device) *autonomyTestHub {
@@ -198,6 +204,24 @@ func (h *autonomyTestHub) Tell(event string, payload any) error {
 	if event == assistantwire.EventFleetInteraction {
 		if fi, ok := payload.(assistantwire.FleetInteraction); ok {
 			h.recordCard(fi.Interaction)
+		}
+	}
+	if event == devicewire.EventNode {
+		if node, ok := payload.(devicewire.NodeEvent); ok && node.Event == "sessions.revs" && h.revProbe != nil {
+			var revs struct {
+				Revs map[string]int64 `json:"revs"`
+			}
+			if json.Unmarshal(node.Params, &revs) == nil {
+				for sid := range revs.Revs {
+					if strings.HasPrefix(sid, h.revProbePrefix) {
+						select {
+						case h.revProbe <- sid:
+						default:
+						}
+						return nil
+					}
+				}
+			}
 		}
 	}
 	return nil

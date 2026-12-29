@@ -535,6 +535,12 @@ func TestOutwardWriteCardIsLintedOverEveryVisibleField(t *testing.T) {
 	<-done
 }
 
+// relaySendRecord is one assistant.send observed by relayHub, with the stable once_id and the exact text sent.
+type relaySendRecord struct {
+	onceID string
+	text   string
+}
+
 // relayHub is the test hub noting each message the assistant sends into a conversation (assistant.send).
 // relayHub hands the text of every assistant.send to sent; with queued, the node answers each as queued behind a turn
 // already running in its conversation, else as taken at once (queued: false); with fail, it fails each with that
@@ -552,6 +558,7 @@ type relayHub struct {
 	mu         sync.Mutex
 	last       string
 	onceIDs    []string // the once_id of each message sent, in order
+	sends      []relaySendRecord
 }
 
 // onceID is the once_id the nth message sent went under ("" before it was sent).
@@ -562,6 +569,29 @@ func (h *relayHub) onceID(n int) string {
 		return ""
 	}
 	return h.onceIDs[n]
+}
+
+// sendRecords returns every assistant send in order, including a repeat of the same OnceID with its regenerated text.
+func (h *relayHub) sendRecords() []relaySendRecord {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.sends)
+}
+
+// waitSendAfter waits for the send record after n existing records, or ctx cancellation.
+func (h *relayHub) waitSendAfter(ctx context.Context, n int) (relaySendRecord, bool) {
+	tick := time.NewTicker(5 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		if records := h.sendRecords(); len(records) > n {
+			return records[n], true
+		}
+		select {
+		case <-tick.C:
+		case <-ctx.Done():
+			return relaySendRecord{}, false
+		}
+	}
 }
 
 func (h *relayHub) DeviceCall(ctx context.Context, call assistant.DeviceCall) (json.RawMessage, error) {
@@ -578,6 +608,8 @@ func (h *relayHub) DeviceCall(ctx context.Context, call assistant.DeviceCall) (j
 			h.last = p.Text
 			repeat = p.OnceID != "" && slices.Contains(h.onceIDs, p.OnceID)
 			h.onceIDs = append(h.onceIDs, p.OnceID)
+			record := relaySendRecord{onceID: p.OnceID, text: p.Text}
+			h.sends = append(h.sends, record)
 			h.mu.Unlock()
 			select {
 			case h.sent <- p.Text:

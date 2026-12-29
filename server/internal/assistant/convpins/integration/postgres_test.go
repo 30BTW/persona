@@ -273,14 +273,13 @@ func TestPostgresApprovalRevalidatesIdentity(t *testing.T) {
 			case "archive":
 				new(g.Trace).Do(t, other, "POST", chat+"/archive", "", 200)
 			case "leaders_noop":
-				// Promoting a conversation that is already a resident leader changes nothing, exactly as a repeated
-				// /make does; the captured list still matches, so the pending approval may apply.
-				receipt := new(g.Trace).Do(t, other, "POST", g.Root+"/directions/"+second+"/make", "", 200)
-				var made struct {
-					Changed bool `json:"changed"`
-				}
-				if err := json.Unmarshal(receipt.Body.Bytes(), &made); err != nil || made.Changed {
-					t.Fatalf("repeated promote receipt = %s, want changed=false", receipt.Body)
+				// Promoting a conversation that is already a resident leader leaves the stored profile untouched:
+				// the directions endpoint only reports the resulting leader. Snapshot the three settings rows
+				// (profile, archive and deletion values with their revisions) around the repeated call.
+				beforeNoop := observed(t, observer)
+				new(g.Trace).Do(t, other, "POST", g.Root+"/directions/"+second+"/make", "", 200)
+				if afterNoop := observed(t, observer); afterNoop != beforeNoop {
+					t.Fatalf("repeated promote changed the settings rows: %+v -> %+v", beforeNoop, afterNoop)
 				}
 				unchanged := profile(t, otherStore)
 				wantLeaders(unchanged, []string{g.Other, second})

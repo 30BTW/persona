@@ -35,6 +35,38 @@ func listedQueue(svc *assistant.Service, hub *autonomyTestHub, status string, qu
 	svc.NodeEvent("server", "sessions.changed", json.RawMessage(`{}`))
 }
 
+// listedQueueSynced is listedQueue and, when the test enabled the sessions.revs FIFO probe, waits until the list event
+// and the marker enqueued behind it have both run on the same ordered projection queue. sessions.changed and
+// sessions.revs share logicalhistory's eventQueue, so the marker callback is proof that the list projection (and its
+// turn start/end marks) has finished.
+func listedQueueSynced(t *testing.T, svc *assistant.Service, hub *autonomyTestHub, status string, queued ...string) {
+	t.Helper()
+	if hub.revProbe == nil {
+		listedQueue(svc, hub, status, queued...)
+		return
+	}
+	seq := hub.revProbeSeq.Add(1)
+	marker := fmt.Sprintf("%s%06d", hub.revProbePrefix, seq)
+	hub.mu.Lock()
+	for i := range hub.sessions["server"] {
+		if id := hub.sessions["server"][i].SessionID; id == "main-sess" || id == "main-sess-2" {
+			hub.sessions["server"][i].Status, hub.sessions["server"][i].Queued = status, queued
+		}
+	}
+	hub.mu.Unlock()
+	svc.NodeEvent("server", "sessions.changed", json.RawMessage(`{}`))
+	revPayload, _ := json.Marshal(map[string]any{"revs": map[string]int64{marker: seq}})
+	svc.NodeEvent("server", "sessions.revs", revPayload)
+	select {
+	case got := <-hub.revProbe:
+		if got != marker {
+			t.Fatalf("sessions.revs probe completed out of order: got %q want %q", got, marker)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatalf("sessions.changed projection did not finish after status %q (marker %d)", status, seq)
+	}
+}
+
 // queueHub answers the conversation's session.send_once as a node whose runtime queued the message behind a turn.
 type queueHub struct{ *autonomyTestHub }
 
@@ -48,9 +80,9 @@ func (h queueHub) DeviceCall(ctx context.Context, call assistant.DeviceCall) (js
 // turnAsks runs one listed turn of main-sess and reports whether an outward write in it asked the owner.
 func turnAsks(t *testing.T, ctx context.Context, svc *assistant.Service, hub *autonomyTestHub, id string, queued ...string) bool {
 	t.Helper()
-	listedQueue(svc, hub, proto.StatusWorking, queued...)
+	listedQueueSynced(t, svc, hub, proto.StatusWorking, queued...)
 	asked := askOutward(t, ctx, svc, hub, "main-sess", id)
-	listedQueue(svc, hub, proto.StatusDone)
+	listedQueueSynced(t, svc, hub, proto.StatusDone)
 	return asked
 }
 
@@ -517,13 +549,18 @@ func TestAReportTheHubSendsLateGivesTheMarkBack(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
 			svc, hub, _, _ := relayService(t, relayAnswers{})
-			listedQueue(svc, hub, proto.StatusIdle)
+			// sessions.changed projection and sessions.revs markers share one FIFO in logicalhistory; use the
+			// marker to observe that every list state (turn edges and the queue) has actually been projected
+			// before the late InputQueued report and before each outward-write question.
+			hub.revProbe = make(chan string, 64)
+			hub.revProbePrefix = "rev-probe-"
+			listedQueueSynced(t, svc, hub, proto.StatusIdle)
 			sendOwnerText(t, ctx, svc, "app-1", "Please also run the tests")
 			sendQuote(t, ctx, svc, "quote-1")
-			listedQueue(svc, hub, proto.StatusWorking) // the turn ahead
-			listedQueue(svc, hub, proto.StatusDone)
+			listedQueueSynced(t, svc, hub, proto.StatusWorking) // the turn ahead
+			listedQueueSynced(t, svc, hub, proto.StatusDone)
 			for _, status := range tc.late {
-				listedQueue(svc, hub, status)
+				listedQueueSynced(t, svc, hub, status)
 			}
 			sent := map[string]any{"session_id": "main-sess", "client_msg_id": "app-1", "text": "Please also run the tests"}
 			report, _ := json.Marshal(assistantwire.QueuedInput("server", sent))

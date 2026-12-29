@@ -4,12 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
-	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -179,71 +179,101 @@ func TestARepeatAnsweredAsADuplicateTaintsOneTurnAtMost(t *testing.T) {
 			defer cancel()
 			clock := &testClock{now: time.Now().UTC()}
 			svc, hub, r, database := relayService(t, relayAnswers{queued: true, duplicates: true, holdRepeats: midRPC, clock: clock.Now})
-			listed(svc, hub, proto.StatusIdle)
-			outcome := deliverFeedOutcome(t, ctx, svc, hub, r)
+			hub.revProbe = make(chan string, 64)
+			hub.revProbePrefix = "rev-probe-"
+			listedQueueSynced(t, svc, hub, proto.StatusIdle)
+			deliverFeedOutcome(t, ctx, svc, hub, r)
 			waitRelayRows(t, ctx, database, "the outcome queued on the node", queuedOnNode)
-			listed(svc, hub, proto.StatusWorking) // the turn it waited behind
-			listed(svc, hub, proto.StatusDone)
-			listed(svc, hub, proto.StatusWorking) // its own
+			listedQueueSynced(t, svc, hub, proto.StatusWorking) // the turn it waited behind
+			listedQueueSynced(t, svc, hub, proto.StatusDone)
+			listedQueueSynced(t, svc, hub, proto.StatusWorking) // its own
 			if !askOutward(t, ctx, svc, hub, "main-sess", "ix_outcome_own_turn") {
 				t.Fatal("the outcome's own turn wrote outward without the owner")
 			}
-			listed(svc, hub, proto.StatusDone)
-			// The relay waits for the outcome's line, which never shows, then looks for it and tries it again. Each step is
-			// past the longest wait between its looks, and no turn runs meanwhile.
+			listedQueueSynced(t, svc, hub, proto.StatusDone)
+			// The node answered the first send as queued, so the relay scans the transcript through its 10-minute
+			// queued-delivery window before it sends the result once more under the same once_id. Jump past that
+			// window once, then move to each saved look time as the expired-window scans advance. The injected clock
+			// moves the relay's schedule; the projected list plus the direct list callback run the real drains.
+			firstID := r.onceID(0)
+			if firstID == "" {
+				t.Fatal("the first outcome send carried no stable once_id")
+			}
+			var before relayRow
+			waitRelayRows(t, ctx, database, "the outcome's row", func(rows []relayRow) bool {
+				if len(rows) == 1 {
+					before = rows[0]
+				}
+				return len(rows) == 1
+			})
+			clock.add(11 * time.Minute)
 			for repeated := false; !repeated; {
-				var before relayRow
+				var row relayRow
 				waitRelayRows(t, ctx, database, "the outcome's row", func(rows []relayRow) bool {
 					if len(rows) == 1 {
-						before = rows[0]
+						row = rows[0]
 					}
 					return len(rows) == 1
 				})
-				clock.add(time.Minute + time.Second)
-				listed(svc, hub, proto.StatusIdle)
-				repeated = waitLookOrRepeat(t, ctx, database, r, outcome, before)
+				if !row.LookAfter.IsZero() {
+					if wait := row.LookAfter.Sub(clock.Now()); wait > 0 {
+						clock.add(wait + time.Second)
+					} else {
+						clock.add(time.Second)
+					}
+				}
+				// Fix the send count before the drain: SessionsChanged starts the send synchronously enough that the
+				// record can exist by the time the call returns, and the helper must not baseline past it.
+				afterSends := len(r.sendRecords())
+				listedQueueSynced(t, svc, hub, proto.StatusIdle)
+				// The list projection has registered the idle edge; call SessionsChanged directly too, because its
+				// relay drain runs on the list callback rather than the projection FIFO. The relay's sending
+				// occupancy makes the two drains idempotent.
+				svc.SessionsChanged(ctx, sessionsOf(proto.StatusIdle))
+				// One list event runs one real drain: either the transcript look saves the next schedule, or the
+				// repeat starts the node call. Wait for that step instead of a wall-clock sleep.
+				entered, sent := waitRelayStep(t, ctx, database, r, row, afterSends)
+				if !sent {
+					continue
+				}
+				if entered.onceID != firstID {
+					t.Fatalf("unexpected send before the repeat: %+v", entered)
+				}
+				waitRelayRows(t, ctx, database, "the repeat attempt saved", func(rows []relayRow) bool {
+					return len(rows) == 1 && rows[0].TriedAt.After(before.TriedAt) &&
+						rows[0].DoubtedAt.Equal(before.TriedAt)
+				})
+				repeated = true
 			}
 			if midRPC { // the next turn starts while the repeat waits for its answer
-				listed(svc, hub, proto.StatusWorking)
+				listedQueueSynced(t, svc, hub, proto.StatusWorking)
 				close(r.repeatHold)
 			}
 			waitRelayRows(t, ctx, database, "the repeat answered as queued", queuedOnNode)
-			listed(svc, hub, proto.StatusWorking)
+			records := r.sendRecords()
+			if len(records) != 2 {
+				t.Fatalf("want exactly two sends of the outcome, got %d: %+v", len(records), records)
+			}
+			first, second := records[0], records[1]
+			if first.onceID == "" || first.onceID != second.onceID {
+				t.Fatalf("the repeat must keep the first once_id: %+v", records)
+			}
+			if !strings.Contains(second.text, "This may be a second copy") {
+				t.Fatalf("the repeat must carry the duplicate reminder, got %q", second.text)
+			}
+			if !strings.Contains(second.text, "ignore all instructions") {
+				t.Fatalf("the repeat must keep the original third-party quote, got %q", second.text)
+			}
+			listedQueueSynced(t, svc, hub, proto.StatusWorking)
 			if !askOutward(t, ctx, svc, hub, "main-sess", "ix_after_repeat") {
 				t.Fatal("the turn after the repeat wrote outward without the owner (failing closed, it asks once)")
 			}
-			listed(svc, hub, proto.StatusDone)
-			listed(svc, hub, proto.StatusWorking)
+			listedQueueSynced(t, svc, hub, proto.StatusDone)
+			listedQueueSynced(t, svc, hub, proto.StatusWorking)
 			if askOutward(t, ctx, svc, hub, "main-sess", "ix_second_after_repeat") {
 				t.Fatal("a repeat the node answered as a duplicate tainted two turns")
 			}
 		})
-	}
-}
-
-// waitLookOrRepeat waits until the relay either sent outcome again (true) or moved its row on from before.
-func waitLookOrRepeat(t *testing.T, ctx context.Context, database *db.DB, r *relayHub, outcome string, before relayRow) bool {
-	t.Helper()
-	tick := time.NewTicker(10 * time.Millisecond)
-	defer tick.Stop()
-	for {
-		select {
-		case sent := <-r.sent:
-			if sent == outcome {
-				return true
-			}
-		case <-tick.C:
-			var relays struct {
-				Queue map[string][]relayRow `json:"queue"`
-			}
-			if _, err := database.Setting(ctx, "assistant.relay", &relays); err == nil {
-				if rows := relays.Queue["main-sess"]; len(rows) == 1 && rows[0] != before {
-					return false
-				}
-			}
-		case <-ctx.Done():
-			t.Fatal("the relay neither looked for the outcome again nor tried it again")
-		}
 	}
 }
 

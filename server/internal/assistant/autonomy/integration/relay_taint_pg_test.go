@@ -111,6 +111,7 @@ func deliverFeedOutcome(t *testing.T, ctx context.Context, svc *assistant.Servic
 type relayRow struct {
 	DeliveryQueued bool      `json:"delivery_queued"`
 	TriedAt        time.Time `json:"tried_at"`
+	DoubtedAt      time.Time `json:"doubted_at,omitempty"`
 	Looks          int       `json:"looks"`
 	LookAfter      time.Time `json:"look_after"`
 }
@@ -137,6 +138,42 @@ func waitRelayRows(t *testing.T, ctx context.Context, database *db.DB, what stri
 
 // queuedOnNode: the node answered the outcome as queued, and the row waits for its line.
 func queuedOnNode(rows []relayRow) bool { return len(rows) == 1 && rows[0].DeliveryQueued }
+
+// waitRelayStep waits for the drain a list update triggered to finish one real step: either a new send starts
+// (returns its record and true), or the durable head's look schedule moves past before (returns false). It never
+// waits on a wall-clock timeout to make progress; ctx bounds the test failure.
+func waitRelayStep(t *testing.T, ctx context.Context, database *db.DB, hub *relayHub, before relayRow, after int) (relaySendRecord, bool) {
+	t.Helper()
+	tick := time.NewTicker(5 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		if records := hub.sendRecords(); len(records) > after {
+			return records[after], true
+		}
+		var relays struct {
+			Queue map[string][]relayRow `json:"queue"`
+		}
+		if found, err := database.Setting(ctx, "assistant.relay", &relays); err == nil && found {
+			rows := relays.Queue["main-sess"]
+			if len(rows) == 0 {
+				return relaySendRecord{}, false // the head was retired; the next iteration reads the new state
+			}
+			if len(rows) == 1 && rows[0] != before {
+				return relaySendRecord{}, false
+			}
+		}
+		select {
+		case <-tick.C:
+		case <-ctx.Done():
+			var relays struct {
+				Queue map[string][]relayRow `json:"queue"`
+			}
+			_, _ = database.Setting(context.Background(), "assistant.relay", &relays)
+			t.Fatalf("the relay neither looked for the outcome again nor tried it again: before=%+v rows=%+v sends=%d",
+				before, relays.Queue["main-sess"], len(hub.sendRecords()))
+		}
+	}
+}
 
 func sessionsOf(status string) assistant.DeviceSessions {
 	return assistant.DeviceSessions{MachineID: "server", Sessions: []proto.Session{
@@ -418,33 +455,65 @@ func TestRestoredAndNewMarksShareOneLine(t *testing.T) {
 }
 
 // R5-MF-4a and the owner's parity with main: the node refused the outcome before taking it, so its mark is withdrawn
-// and the owner's next turn writes outward as the owner set it. The outcome stays queued and is tried again when the
-// owner's turn comes; while that try is out its mark rightly taints the conversation (it may land), so the check
-// waits for the try, whose refusal withdraws the mark again.
+// and the owner's next turn writes outward as the owner set it. The outcome stays queued and is tried again once an
+// idle list gives the receiver another chance; the second explicit refusal withdraws the mark again.
 func TestRefusedRelayLeavesNoMarkOnTheOwnersTurn(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	clock := &testClock{now: time.Now().UTC()}
-	svc, hub, r, database := relayService(t, relayAnswers{clock: clock.Now, fail: &rpc.Error{Code: "unknown_conversation_mode", Message: "refused before acceptance", Data: json.RawMessage(`{"delivered":"none"}`)}})
+	svc, hub, r, database := relayService(t, relayAnswers{
+		hold: true, clock: clock.Now,
+		fail: &rpc.Error{Code: "unknown_conversation_mode", Message: "refused before acceptance", Data: json.RawMessage(`{"delivered":"none"}`)},
+	})
+	hub.revProbe = make(chan string, 64)
+	hub.revProbePrefix = "rev-probe-"
+	listedQueueSynced(t, svc, hub, proto.StatusIdle)
 	deliverFeedOutcome(t, ctx, svc, hub, r)
-	waitRelayRows(t, ctx, database, "the refused outcome kept for a later try", func(rows []relayRow) bool { return len(rows) == 1 && !rows[0].DeliveryQueued })
+
+	// The first send is held inside the node call after the manager saved its attempt. Release it into an explicit
+	// refusal and wait for settlement: a refusal adds no doubt and rolls the speculative attempt time back.
+	waitRelayRows(t, ctx, database, "the first attempt saved", func(rows []relayRow) bool {
+		return len(rows) == 1 && !rows[0].TriedAt.IsZero()
+	})
+	firstID := r.onceID(0)
+	if firstID == "" {
+		t.Fatal("the first outcome send carried no stable once_id")
+	}
+	close(r.hold)
+	waitRelayRows(t, ctx, database, "the refusal settled and the result stays queued", func(rows []relayRow) bool {
+		return len(rows) == 1 && !rows[0].DeliveryQueued && rows[0].TriedAt.IsZero() && rows[0].DoubtedAt.IsZero()
+	})
+
+	// The owner's turn after the refusal needs no confirmation: the explicit refusal withdrew this attempt's mark.
 	if _, err := svc.SendParams(ctx, assistant.SendParams{MachineID: "server", SessionID: "main-sess", Human: true,
 		Params: map[string]any{"client_msg_id": "owner-after-refusal", "text": "Send the weekly update"}}); err != nil {
 		t.Fatalf("SendParams: %v", err)
 	}
 	svc.TurnStarted(ctx, mainRef)
-	select {
-	case <-r.sent: // tried again, and refused again
-	case <-ctx.Done():
-		t.Fatal("the refused outcome was not tried again")
+	if askOutward(t, ctx, svc, hub, "main-sess", "ix_owner_after_first_refusal") {
+		t.Fatal("the owner's own turn after the explicit refusal was asked to confirm")
 	}
-	tick := time.NewTicker(10 * time.Millisecond)
-	defer tick.Stop()
-	for i := 0; askOutward(t, ctx, svc, hub, "main-sess", fmt.Sprintf("ix_owner_after_refusal_%d", i)); i++ {
-		if i == 20 {
-			t.Fatal("a refused outcome's mark asked the owner on their own turn")
-		}
-		<-tick.C
+
+	// The owner's turn ended; advance the receiver wait and present the idle list, which gives the queue its retry.
+	svc.TurnEnded(ctx, mainRef)
+	clock.add(31 * time.Second)
+	listedQueueSynced(t, svc, hub, proto.StatusIdle)
+	svc.SessionsChanged(ctx, sessionsOf(proto.StatusIdle)) // drive the relay drain directly after the list projection
+	second, ok := r.waitSendAfter(ctx, 1)
+	if !ok {
+		t.Fatal("the refused outcome was not tried again after the idle list")
+	}
+	if second.onceID != firstID {
+		t.Fatalf("the retry must keep the first once_id: first %q second %q", firstID, second.onceID)
+	}
+	waitRelayRows(t, ctx, database, "the second refusal settled with the result queued", func(rows []relayRow) bool {
+		return len(rows) == 1 && !rows[0].DeliveryQueued && rows[0].TriedAt.IsZero() && rows[0].DoubtedAt.IsZero()
+	})
+
+	// The owner's next turn after the second refusal is clean as well, observed directly rather than by polling asks.
+	svc.TurnStarted(ctx, mainRef)
+	if askOutward(t, ctx, svc, hub, "main-sess", "ix_owner_after_second_refusal") {
+		t.Fatal("the owner's own turn after the second explicit refusal was asked to confirm")
 	}
 }
 
