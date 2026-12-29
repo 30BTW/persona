@@ -71,7 +71,8 @@ func SMTPAuth(a *MailAccount, token string, check func() error) (*SMTPClient, er
 }
 
 // LoginError strips reflected credentials (including a whole SASL initial
-// response) before an upstream error reaches a log or the account list.
+// response, base64-encoded secret, or IMAP-escaped password) before an
+// upstream error reaches a log or the account list.
 func LoginError(a *MailAccount, token string, err error) error {
 	if err == nil {
 		return nil
@@ -84,8 +85,23 @@ func LoginError(a *MailAccount, token string, err error) error {
 	}
 	msg := err.Error()
 	echo := func(value string) bool { return value != "" && strings.Contains(msg, value) }
-	if echo(secret) || echo(base64.StdEncoding.EncodeToString(payload)) || a.OAuth != nil && echo(a.OAuth.RefreshToken) {
+	echoSecret := func(value string) bool {
+		if echo(value) {
+			return true
+		}
+		if len(value) >= 6 && echo(base64.StdEncoding.EncodeToString([]byte(value))) {
+			return true
+		}
+		return false
+	}
+	if echoSecret(secret) || echo(base64.StdEncoding.EncodeToString(payload)) || a.OAuth != nil && echoSecret(a.OAuth.RefreshToken) {
 		return userErr("mail: authentication failed")
+	}
+	if a.Auth != AuthOAuth2 && secret != "" {
+		quoted := quoteIMAP(secret)
+		if inner := quoted[1 : len(quoted)-1]; inner != secret && echo(inner) {
+			return userErr("mail: authentication failed")
+		}
 	}
 	return err
 }

@@ -169,6 +169,9 @@ func (s *IMAP) ReadAttachmentWithValidity(ctx context.Context, accountID string,
 	if uid == 0 {
 		return Attachment{}, errors.New("invalid uid")
 	}
+	if limit < 0 {
+		return Attachment{}, errors.New("invalid attachment limit")
+	}
 	a, err := s.host.Account(accountID)
 	if err != nil {
 		return Attachment{}, err
@@ -195,6 +198,7 @@ func (s *IMAP) ReadAttachmentWithValidity(ctx context.Context, accountID string,
 	defer os.Remove(file.Name())
 	defer file.Close()
 
+	maxBytes := s.maxMessageBytes()
 	var meta Attachment
 	err = s.withConn(ctx, a, "attachment "+mailbox, func(c *imapclient.Client) error {
 		// A reconnect starts a new stream, including a fresh byte budget.
@@ -211,8 +215,25 @@ func (s *IMAP) ReadAttachmentWithValidity(ctx context.Context, accountID string,
 		if validity != 0 && sel.UIDValidity != validity {
 			return FailedAt("select "+mailbox, &UIDValidityError{Mailbox: mailbox, Expected: validity, Actual: sel.UIDValidity})
 		}
+		// Phase 1: check existence and RFC822.SIZE before requesting BODY.PEEK[]
+		// so honest servers never transmit an oversized message and the cached
+		// session stays reusable.
+		reportedSize, found, err := s.fetchMessageSize(a.ID.String(), c, imap.UID(uid), maxBytes)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return errAttachmentNotFound
+		}
+		if reportedSize > maxBytes {
+			return &MessageTooLargeError{Size: reportedSize, Limit: maxBytes}
+		}
+
+		// Phase 2: stream the message with a hard byte bound in case the server
+		// omitted or under-reported RFC822.SIZE, while spooling at most limit
+		// decoded bytes for the requested attachment part.
 		dst := &cappedSpool{file: file, left: limit}
-		part, err := fetchPart(c, imap.UID(uid), index, dst)
+		part, err := s.fetchPartBounded(a.ID.String(), c, imap.UID(uid), index, maxBytes, dst)
 		if err != nil {
 			return err
 		}
@@ -237,35 +258,197 @@ func (s *IMAP) ReadAttachmentWithValidity(ctx context.Context, accountID string,
 	return meta, read(meta, file)
 }
 
-// fetchPart requests only BODY.PEEK, available on IMAP4rev1. A UID can
-// follow the literal, so check it before releasing any of the spooled data.
-func fetchPart(c *imapclient.Client, uid imap.UID, index int, dst io.Writer) (Attachment, error) {
-	fetch := c.Fetch(imap.UIDSetNum(uid), &imap.FetchOptions{UID: true, BodySection: []*imap.FetchItemBodySection{{Peek: true}}})
-	defer fetch.Close()
-	var meta Attachment
-	for message := fetch.Next(); message != nil; message = fetch.Next() {
-		var got imap.UID
-		for item := message.Next(); item != nil; item = message.Next() {
+type boundedLiteralReader struct {
+	r        io.Reader
+	limit    int64
+	hasSize  bool
+	declared int64
+	consumed int64
+	eof      bool
+	exceeded bool
+	readErr  error
+}
+
+func newBoundedLiteralReader(lit io.Reader, limit int64) *boundedLiteralReader {
+	br := &boundedLiteralReader{r: lit, limit: limit}
+	if lr, ok := lit.(imap.LiteralReader); ok {
+		br.hasSize = true
+		br.declared = lr.Size()
+	}
+	return br
+}
+
+func (b *boundedLiteralReader) Read(p []byte) (int, error) {
+	if b.exceeded {
+		return 0, ErrMessageTooLarge
+	}
+	if b.readErr != nil {
+		return 0, b.readErr
+	}
+	if b.eof {
+		return 0, io.EOF
+	}
+	if b.limit < 0 || (b.hasSize && b.declared > b.limit) {
+		b.exceeded = true
+		return 0, ErrMessageTooLarge
+	}
+	if len(p) == 0 {
+		return 0, nil
+	}
+	left := b.limit - b.consumed + 1
+	want := min(int64(len(p)), left)
+	n, err := b.r.Read(p[:int(want)])
+	if n > 0 {
+		b.consumed += int64(n)
+		if b.consumed > b.limit {
+			b.exceeded = true
+			return 0, ErrMessageTooLarge
+		}
+	}
+	if err == io.EOF {
+		if b.hasSize && b.consumed < b.declared {
+			b.readErr = io.ErrUnexpectedEOF
+			return n, io.ErrUnexpectedEOF
+		}
+		b.eof = true
+		return n, io.EOF
+	}
+	if err != nil {
+		b.readErr = err
+		return n, err
+	}
+	return n, nil
+}
+
+// fetchPartBounded requests only BODY.PEEK, available on IMAP4rev1, while
+// enforcing a hard byte limit across every literal in the response. A UID can
+// follow the literal, so verify it before releasing any of the spooled data.
+func (s *IMAP) fetchPartBounded(accountID string, c *imapclient.Client, uid imap.UID, index int, maxBytes int64, dst io.Writer) (Attachment, error) {
+	fetch := c.Fetch(imap.UIDSetNum(uid), &imap.FetchOptions{
+		UID:         true,
+		RFC822Size:  true,
+		BodySection: []*imap.FetchItemBodySection{{Peek: true}},
+	})
+	remaining := maxBytes
+	var (
+		meta     Attachment
+		spoolErr error
+		spooled  bool
+	)
+	oversized := func(litSize int64) error {
+		var reported int64
+		if litSize > maxBytes {
+			reported = litSize
+		}
+		return &MessageTooLargeError{Size: reported, Limit: maxBytes}
+	}
+	for msg := fetch.Next(); msg != nil; msg = fetch.Next() {
+		var (
+			got       imap.UID
+			msgMeta   Attachment
+			msgSpool  bool
+			msgBadErr error
+		)
+		for item := msg.Next(); item != nil; item = msg.Next() {
 			switch item := item.(type) {
 			case imapclient.FetchItemDataUID:
 				got = item.UID
+			case imapclient.FetchItemDataRFC822Size:
+				if item.Size > maxBytes {
+					s.abortFetch(accountID, c, fetch, msg, nil, 0)
+					return Attachment{}, &MessageTooLargeError{Size: item.Size, Limit: maxBytes}
+				}
 			case imapclient.FetchItemDataBodySection:
-				if item.Literal == nil || meta.ID != "" {
-					return Attachment{}, errAttachmentNotFound
+				if item.Literal == nil {
+					if got == 0 || got == uid {
+						msgBadErr = errAttachmentNotFound
+					}
+					continue
 				}
-				part, err := spoolPart(item.Literal, index, dst)
+				// Skip unsolicited messages or duplicate body sections without
+				// touching dst, still bounding literal drainage.
+				if (got != 0 && got != uid) || spooled || msgSpool {
+					_, consumed, exceeded, rerr := readCappedAndDrainLiteral(item.Literal, 0, remaining)
+					if rerr != nil {
+						<-c.Closed()
+						return Attachment{}, FailedAt("fetch", rerr)
+					}
+					if exceeded {
+						s.abortFetch(accountID, c, fetch, msg, item.Literal, consumed)
+						return Attachment{}, oversized(item.Literal.Size())
+					}
+					remaining -= consumed
+					if (got == 0 || got == uid) && msgBadErr == nil {
+						msgBadErr = errAttachmentNotFound
+					}
+					continue
+				}
+				if item.Literal.Size() > remaining {
+					s.abortFetch(accountID, c, fetch, msg, item.Literal, 0)
+					return Attachment{}, oversized(item.Literal.Size())
+				}
+				msgSpool = true
+				br := newBoundedLiteralReader(item.Literal, remaining)
+				part, err := spoolPart(br, index, dst)
+				if !br.eof && !br.exceeded && br.readErr == nil {
+					// Drain any unread tail of this literal through the same bounded
+					// reader so the IMAP stream stays synchronized and within budget.
+					_, _ = io.Copy(io.Discard, br)
+				}
+				if br.exceeded {
+					s.abortFetch(accountID, c, fetch, msg, item.Literal, br.consumed)
+					return Attachment{}, oversized(item.Literal.Size())
+				}
+				if br.readErr != nil {
+					<-c.Closed()
+					return Attachment{}, FailedAt("fetch", br.readErr)
+				}
+				remaining -= br.consumed
 				if err != nil {
-					return Attachment{}, err
+					msgBadErr = err
+				} else {
+					msgMeta = part
 				}
-				meta = part
+			case imapclient.FetchItemDataBinarySection:
+				if item.Literal != nil {
+					_, consumed, exceeded, rerr := readCappedAndDrainLiteral(item.Literal, 0, remaining)
+					if rerr != nil {
+						<-c.Closed()
+						return Attachment{}, FailedAt("fetch", rerr)
+					}
+					if exceeded {
+						s.abortFetch(accountID, c, fetch, msg, item.Literal, consumed)
+						return Attachment{}, oversized(item.Literal.Size())
+					}
+					remaining -= consumed
+				}
 			}
 		}
 		if got != uid {
-			return Attachment{}, errAttachmentNotFound
+			if msgSpool {
+				// The server sent a body literal before UID for an unsolicited
+				// message; fail closed rather than trusting the spooled file.
+				spooled = true
+				spoolErr = errAttachmentNotFound
+				meta = Attachment{}
+			}
+			continue
+		}
+		if msgSpool {
+			spooled = true
+		}
+		if msgBadErr != nil {
+			spoolErr = msgBadErr
+			meta = Attachment{}
+		} else if msgMeta.ID != "" {
+			meta = msgMeta
 		}
 	}
 	if err := fetch.Close(); err != nil {
-		return Attachment{}, err
+		return Attachment{}, FailedAt("fetch", err)
+	}
+	if spoolErr != nil {
+		return Attachment{}, spoolErr
 	}
 	if meta.ID == "" {
 		return Attachment{}, errAttachmentNotFound

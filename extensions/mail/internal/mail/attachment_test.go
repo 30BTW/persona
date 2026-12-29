@@ -81,6 +81,9 @@ func TestAttachmentInterruptedFetch(t *testing.T) {
 					switch {
 					case strings.HasPrefix(cmd, "EXAMINE "):
 						fmt.Fprint(peer, "* 1 EXISTS\r\n")
+					case strings.HasPrefix(cmd, "UID FETCH 1 ") && !strings.Contains(cmd, "BODY.PEEK"):
+						const raw = "Content-Type: application/pdf\r\nContent-Disposition: attachment; filename=test.pdf\r\n\r\nabc"
+						fmt.Fprintf(peer, "* 1 FETCH (UID 1 RFC822.SIZE %d)\r\n", len(raw))
 					case strings.HasPrefix(cmd, "UID FETCH 1 ") && strings.Contains(cmd, "BODY.PEEK"):
 						const raw = "Content-Type: application/pdf\r\nContent-Disposition: attachment; filename=test.pdf\r\n\r\nabc"
 						fmt.Fprintf(peer, "* 1 FETCH (UID 1 BODY[] {%d}\r\n%s", len(raw), raw)
