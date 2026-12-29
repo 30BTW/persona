@@ -453,6 +453,78 @@ func TestFocusToolFiltersQuerySortAndCounts(t *testing.T) {
 	}
 }
 
+func TestFocusMatchesRedactedRemoteFieldsNoOracle(t *testing.T) {
+	clearProxyEnv(t)
+	t.Setenv("HTTPS_PROXY", "http://proxyuser:proxypass@proxy.example:8080")
+	token := testToken
+	split := token[:5] + "\u200b" + token[5:]
+	secret := makeFocusPR(1, "Visible title "+token, "2026-12-28T10:00:00Z")
+	secret.Body = "Body https://user:secretpass@gitea.example.com/x and proxypass"
+	secret.Head.Ref = "feature/" + token
+	secret.Base.Ref = "release-" + token
+	secret.User = user{Login: token, FullName: "Proxy " + token}
+	secret.RequestedReviewers = []user{{Login: "rev-" + token, FullName: "Reviewer proxyuser"}}
+	visible := makeFocusPR(2, "Visible ordinary title", "2026-12-28T11:00:00Z")
+	visible.Body = "Plain description"
+	visible.Head.Ref = "feature/plain"
+	visible.Base.Ref = "main"
+	visible.User = user{Login: "alice", FullName: "Alice Example"}
+	visible.RequestedReviewers = []user{{Login: "bob", FullName: "Bob Reviewer"}}
+	f := newFocusFakeGitea(t, map[int][]pullRequest{1: {secret, visible}})
+	a := f.app(focusTestNow())
+	run := func(args string) string {
+		t.Helper()
+		text, err := a.callTool(t.Context(), "gitea_focus", json.RawMessage(`{"owner":"reading","repo":"notes","limit":50`+args+`}`))
+		if err != nil {
+			t.Fatalf("args %s: %v", args, err)
+		}
+		return text
+	}
+	// Hidden credentials in title, body, branches, author and reviewers must not
+	// be discoverable through query, author or reviewer matching.
+	for _, probe := range []string{
+		`,"query":"` + token + `"`,
+		`,"query":"` + split + `"`,
+		`,"query":"synthetic"`,
+		`,"query":"proxypass"`,
+		`,"query":"proxyuser"`,
+		`,"query":"secretpass"`,
+		`,"query":"user:secretpass"`,
+		`,"author":"` + token + `"`,
+		`,"author":"` + split + `"`,
+		`,"author":"Proxy ` + token + `"`,
+		`,"author":"proxyuser"`,
+		`,"reviewer":"` + token + `"`,
+		`,"reviewer":"rev-` + token + `"`,
+		`,"reviewer":"proxyuser"`,
+	} {
+		got := run(probe)
+		if !strings.Contains(got, "matched: 0 | showing: 0\n") {
+			t.Fatalf("credential probe %s was discoverable:\n%s", probe, got)
+		}
+	}
+	// Ordinary visible text still matches normally.
+	for probe, marker := range map[string]string{
+		`,"query":"ordinary"`:       "- PR #2:",
+		`,"author":"alice"`:         "- PR #2:",
+		`,"author":"ALICE EXAMPLE"`: "- PR #2:",
+		`,"reviewer":"bob"`:         "- PR #2:",
+		`,"query":"visible title"`:  "- PR #1:",
+	} {
+		got := run(probe)
+		if !strings.Contains(got, marker) || !strings.Contains(got, "matched: 1 | showing: 1\n") {
+			t.Fatalf("ordinary probe %s did not match:\n%s", probe, got)
+		}
+	}
+	// Full report output never echoes hidden credentials.
+	all := run(``)
+	for _, leaked := range []string{token, split, "proxypass", "proxyuser", "secretpass", "user:secretpass"} {
+		if strings.Contains(all, leaked) {
+			t.Fatalf("focus report leaked %q:\n%s", leaked, all)
+		}
+	}
+}
+
 func TestFocusToolOutputCapAndLimitNotices(t *testing.T) {
 	now := focusTestNow()
 	t.Run("limit footer raises limit below 50 and narrows filters at 50", func(t *testing.T) {
@@ -639,7 +711,7 @@ func TestFocusPropertyBoundedAndDeterministic(t *testing.T) {
 			if rng.Intn(2) == 0 {
 				args.query = []string{"pull", "字", "alice", "missing"}[rng.Intn(4)]
 			}
-			candidates, counts := summarizeFocus(scan, args, now)
+			candidates, counts := summarizeFocus(scan, args, now, token)
 			if counts.Scanned != len(scan.Items) || counts.Matched != len(candidates) {
 				t.Fatalf("seed %d iter %d inconsistent counts: %+v candidates=%d scanned=%d", seed, iter, counts, len(candidates), len(scan.Items))
 			}
@@ -659,8 +731,8 @@ func TestFocusPropertyBoundedAndDeterministic(t *testing.T) {
 				}
 			}
 			for _, fi := range candidates {
-				if !focusAuthorMatches(fi.item, args.author) || !focusReviewerMatches(fi.item, args.reviewer) ||
-					!focusPRMatchesQuery(fi.item, args.query) || !focusFilterMatches(fi, args.filter, now, args.days) {
+				if !focusAuthorMatches(fi.item, args.author, token) || !focusReviewerMatches(fi.item, args.reviewer, token) ||
+					!focusPRMatchesQuery(fi.item, args.query, token) || !focusFilterMatches(fi, args.filter, now, args.days) {
 					t.Fatalf("seed %d iter %d matched out-of-scope pull request: %+v args=%+v", seed, iter, fi, args)
 				}
 			}

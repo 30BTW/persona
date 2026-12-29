@@ -169,45 +169,53 @@ func focusMatchKey(s string) string {
 	return strings.TrimSpace(cleanInlineText(s))
 }
 
-func focusUserMatches(u user, target string) bool {
+// focusUserMatches compares a redacted user field against the already
+// normalized target. Remote names are redacted first so a configured token or
+// proxy credential can never be probed through author or reviewer matching.
+func focusUserMatches(u user, target, token string) bool {
 	if target == "" {
 		return true
 	}
-	return strings.EqualFold(focusMatchKey(u.Login), target) || strings.EqualFold(focusMatchKey(u.FullName), target)
+	login := focusMatchKey(redactedInline(u.Login, token))
+	fullName := focusMatchKey(redactedInline(u.FullName, token))
+	return strings.EqualFold(login, target) || strings.EqualFold(fullName, target)
 }
 
-func focusAuthorMatches(item pullRequest, author string) bool {
+func focusAuthorMatches(item pullRequest, author, token string) bool {
 	if author == "" {
 		return true
 	}
-	return focusUserMatches(item.User, focusMatchKey(author))
+	return focusUserMatches(item.User, focusMatchKey(author), token)
 }
 
-func focusReviewerMatches(item pullRequest, reviewer string) bool {
+func focusReviewerMatches(item pullRequest, reviewer, token string) bool {
 	if reviewer == "" {
 		return true
 	}
 	target := focusMatchKey(reviewer)
 	for _, u := range item.RequestedReviewers {
-		if focusUserMatches(u, target) {
+		if focusUserMatches(u, target, token) {
 			return true
 		}
 	}
 	return false
 }
 
-func focusPRMatchesQuery(item pullRequest, query string) bool {
+// focusPRMatchesQuery matches a case-insensitive substring over the documented
+// fields after redacting every remote field, so hidden credentials cannot be
+// inferred from matched counts.
+func focusPRMatchesQuery(item pullRequest, query, token string) bool {
 	needle := focusMatchText(query)
 	if needle == "" {
 		return true
 	}
 	fields := [...]string{
 		"#" + strconv.FormatInt(item.Number, 10),
-		item.Title,
-		item.Body,
-		item.Head.Ref,
-		item.Base.Ref,
-		item.User.Login,
+		redactedInline(item.Title, token),
+		redactedMultiline(item.Body, token),
+		redactedInline(item.Head.Ref, token),
+		redactedInline(item.Base.Ref, token),
+		redactedInline(item.User.Login, token),
 	}
 	for _, field := range fields {
 		if strings.Contains(focusMatchText(field), needle) {
@@ -312,17 +320,17 @@ type focusCounts struct {
 // summarizeFocus filters scanned pull requests by author, reviewer, query and
 // filter, sorts matched pull requests deterministically and returns every
 // matched candidate (limit is applied when the report is assembled).
-func summarizeFocus(scan focusScan, args focusArgs, now time.Time) ([]focusPR, focusCounts) {
+func summarizeFocus(scan focusScan, args focusArgs, now time.Time, token string) ([]focusPR, focusCounts) {
 	counts := focusCounts{Scanned: len(scan.Items)}
 	matched := make([]focusPR, 0, len(scan.Items))
 	for _, fi := range scan.Items {
-		if !focusAuthorMatches(fi.item, args.author) {
+		if !focusAuthorMatches(fi.item, args.author, token) {
 			continue
 		}
-		if !focusReviewerMatches(fi.item, args.reviewer) {
+		if !focusReviewerMatches(fi.item, args.reviewer, token) {
 			continue
 		}
-		if !focusPRMatchesQuery(fi.item, args.query) {
+		if !focusPRMatchesQuery(fi.item, args.query, token) {
 			continue
 		}
 		if !focusFilterMatches(fi, args.filter, now, args.days) {

@@ -206,6 +206,6 @@ func (a *app) focusTool(ctx context.Context, raw json.RawMessage) (string, error
 		return "", err
 	}
 	now := a.nowTime()
-	candidates, counts := summarizeFocus(scan, args, now)
+	candidates, counts := summarizeFocus(scan, args, now, clientToken(cli))
 	return formatFocusReport(scan, args, candidates, counts, now, clientToken(cli)), nil
 }
