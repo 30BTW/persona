@@ -59,12 +59,15 @@ type pasteSubmitPorts struct {
 	Now           func() time.Time
 	ShowWait      time.Duration
 	Step          time.Duration
+	// SubmitKey selects the submit key from the confirmed composer screen
+	// (defaults to "enter" when nil or returning "").
+	SubmitKey func(screen.CodexScreen) string
 }
 
-// PasteSubmit pastes text into Codex's box and presses Enter once two consecutive
-// looks show all of it there (BoxShows): the ConPTY keys have stopped coming, so
-// Enter is not taken into the paste. If the box does not show the text within
-// ShowWait, nothing is pressed and delivery is unknown.
+// PasteSubmit pastes text into Codex's box and presses the submit key once two
+// consecutive looks show all of it there (BoxShows): the ConPTY keys have
+// stopped coming, so the key is not taken into the paste. If the box does not
+// show the text within ShowWait, nothing is pressed and delivery is unknown.
 func PasteSubmit(ctx context.Context, pane, text string, p PasteSubmitPorts) error {
 	payload := text
 	if p.InertControls != nil {
@@ -81,6 +84,7 @@ func PasteSubmit(ctx context.Context, pane, text string, p PasteSubmitPorts) err
 		now = time.Now
 	}
 	deadline := now().Add(p.ShowWait)
+	var last screen.CodexScreen
 	for shown := 0; shown < 2; {
 		if !p.Wait(ctx, p.Step) {
 			return p.Uncertain(ctx.Err())
@@ -93,6 +97,7 @@ func PasteSubmit(ctx context.Context, pane, text string, p PasteSubmitPorts) err
 			return p.Uncertain(err)
 		}
 		if s.View == screen.CodexComposer && BoxShows(s.Draft, text) {
+			last = s
 			shown++
 			continue
 		}
@@ -101,7 +106,13 @@ func PasteSubmit(ctx context.Context, pane, text string, p PasteSubmitPorts) err
 			return p.Uncertain(p.PasteUnseen(ctx, p.ShowWait))
 		}
 	}
-	err := p.SendKeys(ctx, pane, "enter")
+	key := "enter"
+	if p.SubmitKey != nil {
+		if chosen := p.SubmitKey(last); chosen != "" {
+			key = chosen
+		}
+	}
+	err := p.SendKeys(ctx, pane, key)
 	if err != nil && p.OnError != nil {
 		p.OnError(pane, err)
 	}

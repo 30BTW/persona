@@ -92,10 +92,17 @@ func (c codexSend) deliver(ctx context.Context, pane string) error {
 	return nil
 }
 
-// codexPasteSubmit pastes text into Codex's box (checked empty by codexReady) and presses Enter once, when two looks in
-// a row show all of it there (codexstart.BoxShows): the keys have stopped coming, so the Enter is not taken into the
-// paste. If the box does not show the text in time, nothing is pressed and delivery is unknown.
+// codexPasteSubmit pastes text into Codex's box (checked empty by codexReady) and presses Enter once two looks in a
+// row show all of it there (codexstart.BoxShows).
 func (n *Node) codexPasteSubmit(ctx context.Context, pane, text string) error {
+	return n.codexPasteSubmitKey(ctx, pane, text, nil)
+}
+
+func (n *Node) codexPasteSubmitKey(ctx context.Context, pane, text string, submitKey func(screen.CodexScreen) string) error {
+	showWait := n.codexPaste.ShowWait(text)
+	if showWait <= 0 {
+		showWait = codexstart.DefaultPasteTiming().ShowWait(text)
+	}
 	return codexstart.PasteSubmit(ctx, pane, text, codexstart.PasteSubmitPorts{
 		SendText:      n.sendText,
 		SendKeys:      n.sendKeys,
@@ -112,9 +119,10 @@ func (n *Node) codexPasteSubmit(ctx context.Context, pane, text string) error {
 			return errors.New(i18n.T(i18n.From(ctx), "node-terminal-input.codex_paste_unseen",
 				i18n.Args{"seconds": max(1, int(wait.Round(time.Second).Seconds()))}))
 		},
-		Wait:     sleepCtx,
-		ShowWait: n.codexPaste.ShowWait(text),
-		Step:     codexStep,
+		Wait:      sleepCtx,
+		ShowWait:  showWait,
+		Step:      codexStep,
+		SubmitKey: submitKey,
 	})
 }
 

@@ -167,3 +167,68 @@ func TestPasteSubmitTimeoutSkipsEnterAndMarksUncertain(t *testing.T) {
 		t.Fatalf("err=%v uncertain=%v sentKeys=%d", err, uncertainCalled, sentKeys)
 	}
 }
+
+func TestPasteSubmitUsesSubmitKeyFromConfirmedScreen(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		firstQueue   bool
+		secondQueue  bool
+		provideKeyFn bool
+		wantKey      string
+	}{
+		{"tab_when_active_queue_footer_persists", true, true, true, "tab"},
+		{"enter_when_turn_finishes_before_second_look", true, false, true, "enter"},
+		{"enter_when_submit_key_nil", true, true, false, "enter"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var sentKeys [][]string
+			looks := 0
+			now := time.Unix(1700000000, 0)
+			var submitKey func(screen.CodexScreen) string
+			if tc.provideKeyFn {
+				submitKey = func(s screen.CodexScreen) string {
+					if s.TabToQueue {
+						return "tab"
+					}
+					return "enter"
+				}
+			}
+			err := codexstart.PasteSubmit(context.Background(), "pane-1", cxWinText, codexstart.PasteSubmitPorts{
+				SendText: func(context.Context, string, string) error { return nil },
+				SendKeys: func(_ context.Context, _ string, keys ...string) error {
+					sentKeys = append(sentKeys, keys)
+					return nil
+				},
+				Screen: func(context.Context, string) (screen.CodexScreen, error) {
+					looks++
+					tabToQueue := tc.firstQueue
+					if looks >= 2 {
+						tabToQueue = tc.secondQueue
+					}
+					return screen.CodexScreen{
+						View:       screen.CodexComposer,
+						Draft:      cxWinText,
+						Working:    tabToQueue,
+						TabToQueue: tabToQueue,
+					}, nil
+				},
+				Uncertain:   func(err error) error { return err },
+				PasteUnseen: func(context.Context, time.Duration) error { return errors.New("unseen") },
+				Wait: func(_ context.Context, d time.Duration) bool {
+					now = now.Add(d)
+					return true
+				},
+				Now:       func() time.Time { return now },
+				ShowWait:  time.Second,
+				Step:      10 * time.Millisecond,
+				SubmitKey: submitKey,
+			})
+			if err != nil {
+				t.Fatalf("PasteSubmit: %v", err)
+			}
+			if len(sentKeys) != 1 || len(sentKeys[0]) != 1 || sentKeys[0][0] != tc.wantKey {
+				t.Fatalf("sentKeys = %v, want [[%s]]", sentKeys, tc.wantKey)
+			}
+		})
+	}
+}
