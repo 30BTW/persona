@@ -47,7 +47,7 @@ func BenchmarkObserveTranscriptFileColdLargeHistory(b *testing.B) {
 		obs := peer.ObserveTranscriptFile(anchor, func(offset int64, content string) bool {
 			return offset == enqueueOff && content == "needle now"
 		}, nil)
-		if !obs.Candidate || !obs.Alive || obs.Started || !obs.Consistent || !obs.SameFile {
+		if !obs.Candidate || !obs.Alive || obs.Started || obs.Consistent || !obs.SameFile || obs.Checkpoint() != nil {
 			b.Fatalf("unexpected observation: %+v", obs)
 		}
 	}
@@ -59,7 +59,7 @@ func BenchmarkObservePluginTranscriptFileColdLargeHistory(b *testing.B) {
 	b.ResetTimer()
 	for b.Loop() {
 		obs := peer.ObservePluginTranscriptFile(anchor, "needle now")
-		if !obs.Candidate || !obs.Seen || !obs.Alive || obs.Started || !obs.Consistent || !obs.SameFile {
+		if !obs.Candidate || !obs.Seen || !obs.Alive || obs.Started || obs.Consistent || !obs.SameFile || obs.Checkpoint() != nil {
 			b.Fatalf("unexpected observation: %+v", obs)
 		}
 	}
@@ -83,7 +83,7 @@ func BenchmarkObservePeerTranscriptFileColdLargeHistory(b *testing.B) {
 	b.ResetTimer()
 	for b.Loop() {
 		obs := peer.ObservePeerTranscriptFile(anchor, "needle now")
-		if !obs.Candidate || !obs.Seen || !obs.Alive || obs.Started || !obs.Consistent || !obs.SameFile {
+		if !obs.Candidate || !obs.Seen || !obs.Alive || obs.Started || obs.Consistent || !obs.SameFile || obs.Checkpoint() != nil {
 			b.Fatalf("unexpected observation: %+v", obs)
 		}
 	}
@@ -96,18 +96,39 @@ func BenchmarkPluginTranscriptCursorFirstPollLargeHistory(b *testing.B) {
 	for b.Loop() {
 		cursor := peer.NewPluginTranscriptCursor("needle now")
 		obs := cursor.Observe(anchor)
-		if !obs.Candidate || !obs.Seen || !obs.Alive || obs.Started || !obs.Consistent || !obs.SameFile {
+		if !obs.Candidate || !obs.Seen || !obs.Alive || obs.Started || obs.Consistent || !obs.SameFile || obs.Checkpoint() != nil {
 			b.Fatalf("unexpected observation: %+v", obs)
 		}
 	}
 }
 
 func BenchmarkObserveTranscriptFileCheckpointedLargeHistory(b *testing.B) {
-	path, anchor, _ := largeHistoryTranscript(b, 8<<20, receiptQueueLine("enqueue", "seed"))
-	seedObs := peer.ObservePluginTranscriptFile(anchor, "seed")
+	path := filepath.Join(b.TempDir(), "large-checkpointed.jsonl")
+	if err := receiptWriteFile(path, receiptQueueLine("enqueue", "seed")); err != nil {
+		b.Fatal(err)
+	}
+	// Grow the transcript to 8 MiB in bounded steps while advancing a verified checkpoint from byte 0.
+	stepLine := `{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tool-step","content":"` + strings.Repeat("A", 256<<10) + `"}]}}` + "\n"
+	anchor := peer.NewTranscriptAnchor(path)
+	if err := receiptWriteFile(path, stepLine); err != nil {
+		b.Fatal(err)
+	}
+	seedObs := peer.ObservePluginTranscriptFile(anchor, "seed-noop")
 	cp := seedObs.Checkpoint()
-	if cp == nil {
+	if cp == nil || !seedObs.Consistent {
 		b.Fatalf("expected seed checkpoint from %+v", seedObs)
+	}
+	for cp.Offset() < 8<<20 {
+		stepAnchor := peer.NewTranscriptAnchor(path)
+		stepAnchor.Checkpoint = cp
+		if err := receiptWriteFile(path, stepLine); err != nil {
+			b.Fatal(err)
+		}
+		stepObs := peer.ObservePluginTranscriptFile(stepAnchor, "step-noop")
+		cp = stepObs.Checkpoint()
+		if cp == nil || !stepObs.Consistent {
+			b.Fatalf("expected stepped checkpoint from %+v", stepObs)
+		}
 	}
 	nextAnchor := peer.NewTranscriptAnchor(path)
 	nextAnchor.Checkpoint = cp
@@ -121,7 +142,7 @@ func BenchmarkObserveTranscriptFileCheckpointedLargeHistory(b *testing.B) {
 		obs := peer.ObserveTranscriptFile(nextAnchor, func(offset int64, content string) bool {
 			return offset == enqueueOff && content == "needle now"
 		}, nil)
-		if !obs.Candidate || !obs.Alive || obs.Started || !obs.Consistent || !obs.SameFile {
+		if !obs.Candidate || !obs.Alive || obs.Started || !obs.Consistent || !obs.SameFile || obs.Checkpoint() == nil {
 			b.Fatalf("unexpected observation: %+v", obs)
 		}
 	}

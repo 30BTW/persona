@@ -296,6 +296,9 @@ func (c *transcriptCursor) observe(ctx context.Context) TranscriptObservation {
 			// Nothing appended after anchor yet; defer bounded pre-anchor scan until bytes arrive.
 			c.identity, c.initialized, c.size, c.offset = st, true, st.Size(), st.Size()
 			c.baselineLoaded = false
+			if !c.canReuseCheckpoint(st) && c.anchor.Offset > coldObserveWindow {
+				c.out.Consistent = false
+			}
 			c.out.SameFile, c.out.Alive, c.out.checkpoint = true, false, nil
 			return c.out
 		}
@@ -360,16 +363,21 @@ func (c *transcriptCursor) observe(ctx context.Context) TranscriptObservation {
 	return c.out
 }
 
-func (c *transcriptCursor) initFromCheckpointOrWindow(st os.FileInfo) {
+func (c *transcriptCursor) canReuseCheckpoint(st os.FileInfo) bool {
 	cp := c.anchor.Checkpoint
-	if cp != nil &&
+	return cp != nil &&
 		cp.path == c.path &&
 		cp.identity != nil &&
 		os.SameFile(cp.identity, st) &&
 		cp.offset >= 0 &&
 		cp.offset <= c.anchor.Offset &&
 		cp.offset <= st.Size() &&
-		c.anchor.Offset-cp.offset <= coldObserveWindow {
+		c.anchor.Offset-cp.offset <= coldObserveWindow
+}
+
+func (c *transcriptCursor) initFromCheckpointOrWindow(st os.FileInfo) {
+	if c.canReuseCheckpoint(st) {
+		cp := c.anchor.Checkpoint
 		c.tracker = transcriptQueueTracker{
 			slots:  slices.Clone(cp.slots),
 			popped: slices.Clone(cp.popped),
@@ -388,6 +396,13 @@ func (c *transcriptCursor) initBoundedStart(limit int64) {
 	c.offset, c.seq = start, 0
 	c.skipPartial = start > 0
 	c.baselineLoaded = true
+	if start > 0 {
+		// Without a valid checkpoint covering [0, start), an older queue entry
+		// enqueued before the cold window may still be live. Keep reads bounded
+		// for delivery detection, but fail closed on queue consistency and never
+		// emit a checkpoint from an incomplete baseline.
+		c.out.Consistent = false
+	}
 }
 
 func (c *transcriptCursor) checkpoint() *transcriptQueueCheckpoint {
