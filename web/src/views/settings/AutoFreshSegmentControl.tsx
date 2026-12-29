@@ -1,6 +1,6 @@
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { t } from "../../i18n";
-import { api } from "../../lib/api";
+import { api, credentialOwner, subscribeCredentialOwner } from "../../lib/api";
 import { MANAGER_HEADER } from "../../lib/manager-choice";
 import { refreshAssistant } from "../../lib/store";
 import type { AssistantInfo, AutoFreshSegmentSettings } from "../../lib/types";
@@ -19,22 +19,53 @@ type AutoFreshSegmentControlProps = {
   onSaved: (value: AutoFreshSegmentSettings) => void;
 };
 
-export function AutoFreshSegmentControl(props: AutoFreshSegmentControlProps) {
-  return <AutoFreshSegmentControlForManager key={props.manager} {...props} />;
-}
-
-function AutoFreshSegmentControlForManager({ value, manager, disabled, onSaved }: AutoFreshSegmentControlProps) {
+export function AutoFreshSegmentControl({ value, manager, disabled, onSaved }: AutoFreshSegmentControlProps) {
+  const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
+  const scopeKey = JSON.stringify([manager, owner]);
+  const [renderedScope, setRenderedScope] = useState(scopeKey);
   const [draft, setDraft] = useState<Partial<Record<Threshold, string>>>({});
   const [saving, setSaving] = useState<SettingPatch>();
   const [result, setResult] = useState<"saved" | "failed">();
-  const mounted = useRef(false);
+
+  if (renderedScope !== scopeKey) {
+    setRenderedScope(scopeKey);
+    setDraft({});
+    setSaving(undefined);
+    setResult(undefined);
+  }
+  const activeDraft = renderedScope === scopeKey ? draft : {};
+  const activeSaving = renderedScope === scopeKey ? saving : undefined;
+  const activeResult = renderedScope === scopeKey ? result : undefined;
+
+  const mountedRef = useRef(false);
+  const prevScopeRef = useRef(scopeKey);
+  const scopeEpochRef = useRef(0);
+  const busyRef = useRef(false);
+  const onSavedRef = useRef(onSaved);
   useLayoutEffect(() => {
-    mounted.current = true;
-    return () => { mounted.current = false; };
+    onSavedRef.current = onSaved;
+  });
+
+  useLayoutEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      scopeEpochRef.current++;
+      busyRef.current = false;
+    };
   }, []);
+
+  useLayoutEffect(() => {
+    if (prevScopeRef.current !== scopeKey) {
+      prevScopeRef.current = scopeKey;
+      scopeEpochRef.current++;
+      busyRef.current = false;
+    }
+  }, [scopeKey]);
+
   const id = useId();
   const title = t("settings-assistantsettings.fresh_section_title");
-  const enabled = saving?.enabled ?? value.enabled;
+  const enabled = activeSaving?.enabled ?? value.enabled;
   const fields = thresholds.flatMap((field) => {
     const current = value[field];
     const max = value[`${field}_max`];
@@ -47,7 +78,7 @@ function AutoFreshSegmentControlForManager({ value, manager, disabled, onSaved }
   const invalid = new Set<Threshold>();
   for (const { field, current, min, max, defaultValue } of fields) {
     defaults[field] = defaultValue;
-    const text = draft[field];
+    const text = activeDraft[field];
     if (text === undefined) continue;
     const number = Number(text);
     if (!text.trim() || !Number.isInteger(number) || number < min || number > max) {
@@ -60,31 +91,45 @@ function AutoFreshSegmentControlForManager({ value, manager, disabled, onSaved }
   const allTriggersOff = triggers.every((field) => value[field] === 0);
   const showThresholds = enabled || allTriggersOff;
   const noTrigger = invalid.size === 0 && triggers.every((field) => (patch[field] ?? value[field]) === 0);
-  const controlsDisabled = disabled || saving !== undefined;
+  const controlsDisabled = disabled || activeSaving !== undefined;
   const canSave = !controlsDisabled && changed && invalid.size === 0 && (!enabled || !noTrigger);
 
   const save = async (next: SettingPatch) => {
-    if (controlsDisabled) return;
+    const saveOwner = credentialOwner();
+    if (!mountedRef.current || busyRef.current || controlsDisabled || saveOwner !== owner) return;
+    const saveEpoch = scopeEpochRef.current;
+    const saveScope = scopeKey;
+    const saveManager = manager;
+    busyRef.current = true;
+    const isCurrent = () =>
+      mountedRef.current
+      && scopeEpochRef.current === saveEpoch
+      && prevScopeRef.current === saveScope
+      && credentialOwner() === saveOwner;
     setResult(undefined);
     setSaving(next);
     try {
       const reply = await api<AssistantInfo>("/assistant", {
-        method: "PUT", headers: { [MANAGER_HEADER]: manager }, json: { auto_fresh_segment: next },
+        method: "PUT", headers: { [MANAGER_HEADER]: saveManager }, json: { auto_fresh_segment: next },
       });
-      // A submitted save belongs to the assistant that was selected when it started.
-      if (!mounted.current) return;
+      if (!isCurrent()) return;
       const confirmed = reply.auto_fresh_segment;
-      if (reply.manager !== manager || !confirmed || Object.entries(next).some(([key, v]) => confirmed[key as keyof SettingPatch] !== v)) {
+      if (reply.manager !== saveManager || !confirmed || Object.entries(next).some(([key, v]) => confirmed[key as keyof SettingPatch] !== v)) {
         throw new Error("Assistant settings reply did not confirm the update");
       }
-      onSaved(confirmed);
-      if (next.enabled === undefined) setDraft({});
-      setResult("saved");
-      void refreshAssistant().catch(() => {});
+      onSavedRef.current(confirmed);
+      if (isCurrent()) {
+        if (next.enabled === undefined) setDraft({});
+        setResult("saved");
+        void refreshAssistant().catch(() => {});
+      }
     } catch {
-      if (mounted.current) setResult("failed");
+      if (isCurrent()) setResult("failed");
     } finally {
-      if (mounted.current) setSaving(undefined);
+      if (scopeEpochRef.current === saveEpoch && prevScopeRef.current === saveScope && credentialOwner() === saveOwner) {
+        busyRef.current = false;
+      }
+      if (isCurrent()) setSaving(undefined);
     }
   };
 
@@ -104,10 +149,10 @@ function AutoFreshSegmentControlForManager({ value, manager, disabled, onSaved }
             <input
               type="number" inputMode="numeric" min={min} max={max} step={1}
               aria-label={label} aria-describedby={hintId} aria-invalid={invalid.has(field) || undefined}
-              value={saving?.[field] ?? draft[field] ?? current} disabled={controlsDisabled}
+              value={activeSaving?.[field] ?? activeDraft[field] ?? current} disabled={controlsDisabled}
               onChange={(e) => {
                 setResult(undefined);
-                setDraft({ ...draft, [field]: e.target.value });
+                setDraft({ ...activeDraft, [field]: e.target.value });
               }}
               onKeyDown={(e) => { if (e.key === "Enter" && canSave) void save(patch); }}
               className={cx(settingsInputClass, "min-h-11 text-right tabular-nums", field === "max_tokens" ? "max-w-32" : "max-w-24")}
@@ -128,9 +173,9 @@ function AutoFreshSegmentControlForManager({ value, manager, disabled, onSaved }
             onClick={() => void save(patch)}>{t("settings-configuration.save")}</Button>
         </div>
       )}
-      {(saving || result) && (
-        <div role={result === "failed" ? "alert" : "status"} className="px-4 py-2.5 text-label text-ink-2">
-          {saving ? t("settings-configuration.saving") : result === "saved" ? t("settings-configuration.saved") : t("settings-assistantsettings.fresh_section_save_failed")}
+      {(activeSaving || activeResult) && (
+        <div role={activeResult === "failed" ? "alert" : "status"} className="px-4 py-2.5 text-label text-ink-2">
+          {activeSaving ? t("settings-configuration.saving") : activeResult === "saved" ? t("settings-configuration.saved") : t("settings-assistantsettings.fresh_section_save_failed")}
         </div>
       )}
     </CompactRowHints.Provider>
