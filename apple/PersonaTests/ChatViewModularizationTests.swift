@@ -15,6 +15,7 @@ struct ChatViewModularizationTests {
         "ChatView.swift",
         "ChatHeaderBar.swift",
         "ChatNavigationLinks.swift",
+        "ChatFooterStack.swift",
         "ChatModalPresenter.swift",
         "ChatLifecycleDriver.swift",
         "ChatChromeModifiers.swift",
@@ -152,5 +153,15 @@ struct ChatViewModularizationTests {
         #expect(modifiers.contains("struct ComposerStateObserversModifier: ViewModifier"))
         #expect(modifiers.contains("struct ComposerPickersModifier: ViewModifier"))
         #expect(modifiers.contains("struct ComposerSheetsAndSyncModifier: ViewModifier"))
+    }
+
+    @Test func chatViewDelegatesFooterStackToFlatChildViewsWithoutAnyView() throws {
+        let footer = try Self.read("ChatFooterStack.swift")
+        #expect(!footer.contains("AnyView(") && !footer.contains("-> AnyView"))
+        #expect(footer.contains("struct ChatFooterStack"))
+        #expect(footer.contains("private struct ChatMainFooterView"))
+        #expect(footer.contains("private struct ChatAssistantTaskFooterView: View"))
+        #expect(footer.contains("private struct ChatFooterPendingCardsView: View"))
+        #expect(footer.contains("private struct ChatFooterComposerView: View"))
     }
 }
