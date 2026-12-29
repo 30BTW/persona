@@ -10,6 +10,8 @@ from .connector import (AGENT_SUFFIX, AGENT_SUFFIX_LEAST, AGENT_SUFFIX_MOST, ID,
                         normalize_agent_prefix, normalize_auto_react_emoji, normalize_exclude_chats,
                         normalize_guest_ids, normalize_locale, normalize_quoted_reply_target,
                         normalize_retention_days)
+from .guest_pace import (COOLDOWN_MOST, COOLDOWN_SECONDS, DEBOUNCE_MOST, DELAY_MOST, IDLE_HOURS, QUESTION_CHARS,
+                         bounded)
 from .guest_rules import GuestRules
 from .hooks import Hooks
 from .perspective import normalize_perspective_config
@@ -122,6 +124,14 @@ class Plugin:
             self.connector.guest_dm_enabled = config.get("guest_dm_enabled", False) is True
             self.connector.guest_dm_allowed_senders = normalize_guest_ids(config.get("guest_dm_allowed_senders"))
             self.connector.guest_dm_allowed_chats = normalize_guest_ids(config.get("guest_dm_allowed_chats"))
+            delay = bounded(config.get("guest_reply_delay_seconds"), 0, DELAY_MOST)
+            if delay:
+                self.connector.configure_guest_pace(
+                    delay,
+                    bounded(config.get("guest_owner_takeover_cooldown_seconds"), COOLDOWN_SECONDS, COOLDOWN_MOST),
+                    bounded(config.get("guest_followup_debounce_seconds"), 0, DEBOUNCE_MOST),
+                    bounded(config.get("guest_dm_conversation_idle_hours"), IDLE_HOURS, 168) or IDLE_HOURS,
+                    bounded(config.get("guest_dm_question_max_chars"), QUESTION_CHARS, 4000) or QUESTION_CHARS)
             self.connector.topics = config.get("agent_group_topics", True) is not False
             self.connector.reply_in_thread = config.get("agent_reply_in_thread", True) is not False
             self.connector.quoted_reply_target = normalize_quoted_reply_target(config.get("agent_quoted_reply_target"))

@@ -291,6 +291,40 @@ When the hub refuses to start a visitor's conversation, it answers `guest_start_
 
 **Guest reply protocol.** `guest_dm_prompt` (optional, up to 4000 characters) customizes the safety protocol given to the generation model. The hub renders the protocol (and the owner answer boundary) inside a leading `<persona-context>` block, which clients fold into the "Context · N items" row, while the visitor's actual question is the visible bubble body; an empty question keeps a short localized placeholder. Empty keeps the compressed built-in protocol: the complete first-turn rules on a new visitor conversation and a 2–3 sentence core reminder on later turns of the same visitor. Custom text replaces only the protocol body; the fixed `Request ID` and the mandatory `larkx_guest_reply` routing floor are always appended and cannot be removed by configuration, so a typo cannot break reply delivery. Hubs older than this setting parse the unknown key as an empty string and keep the previous built-in prompt.
 
+### Give yourself time before visitors are answered
+
+By default a visitor's request goes to the hub at once. Set **访客首次代答前等待** (`guest_reply_delay_seconds`, for example `900` for 15 minutes) to answer only when you do not show up yourself. With the default `0` nothing below applies and requests are handled exactly as before.
+
+| Setting | Default | Range | Meaning |
+| --- | --- | --- | --- |
+| `guest_reply_delay_seconds` | `0` (off) | 0–7200 | How long a first request waits for you. |
+| `guest_owner_takeover_cooldown_seconds` | `1800` | 0–86400 | How long the AI stays out of a conversation after you showed up there. |
+| `guest_followup_debounce_seconds` | `0` | 0–300 | How long a follow-up waits for more messages once the AI is answering. |
+
+Every direct chat, group main stream and topic runs on its own. In a group each visitor also waits separately, while you showing up counts for all of them.
+
+1. **Waiting.** The first request starts the delay. What the visitor adds meanwhile joins the same request, which goes out under the newest message that called the assistant. A message the visitor recalls is left out. Someone still typing at the deadline gets a few debounce periods to finish.
+2. **You show up.** The request is dropped, an answer still being written is not sent, and the conversation stays quiet for the cooldown. Each further message of yours extends it. A request after the cooldown waits from the start. If you missed something, it is still unread in Feishu and in the Persona inbox.
+3. **The AI is answering.** After an AI answer was really sent, follow-ups skip the delay. This ends when you show up, or after `guest_dm_conversation_idle_hours` without messages. A shadow draft or the "one moment" notice is not an answer. A draft you approve is always sent, even after you showed up.
+
+What counts as you showing up:
+
+| Sign | Waiting | AI answering | How it is seen |
+| --- | --- | --- | --- |
+| You write in the conversation, or in a topic opened under one of its messages | Yes | Yes | At once, and looked up again before a request goes out. AI answers are told apart by the message ID kept for each send and by the AI disclosure. Messages you send or confirm through Persona count as yours. |
+| You react to a message of the exchange | Yes | Yes | Checked every 30–60 seconds, every 5 minutes in a quiet conversation, and right before a request goes out. The automatic reaction (`auto_react_enabled`) does not count. |
+| You edit or recall an AI answer | Yes | Yes | Same checks. While a request waits, the last three earlier AI answers in the conversation are watched as well. |
+| You read the message, main stream | Yes | No | The chat's read position (`Chat.readPosition`) reaches the message. A position that something the AI sent into the same chat may have moved does not count. |
+| You read the message, inside a topic | Only if Feishu reports it | No | See below. |
+
+**Reading inside topics.** Replies in a topic do not move along the chat's read position: they share one non-positive position there, and Feishu marks topics read separately (`threadId` with `threadMaxPosition`). The connector therefore never uses the chat's position for a topic. It reads the topic's own `Thread.readPosition` instead and counts it only when it moves from before the waiting message to past it during the wait. If the topic was already read at the first look, because you had it open, or if Feishu returns no position for it, reading cannot be recognized there and only the other signs stop the answer.
+
+**When something cannot be checked.** The connector does not rely on having received every message. Before a request goes out it asks Feishu for the chat's last position and looks up every main-stream message it has not seen, or reads the newest 50 messages of the topic, so an answer you wrote while the computer slept counts. As long as Feishu cannot answer that, or the chat's read position, requests in that conversation are held. After 15 minutes past its time a request is dropped rather than sent over you. Failing reaction or edit checks delay an answer by about a minute, and an unreadable topic position does not delay it.
+
+**Restarts.** Waiting requests, running conversations and cooldowns are kept in the extension's local database, so a restart continues them. A request more than 15 minutes overdue by then is dropped. The hub accepts each request ID once, so none is answered twice. Turning the delay off or signing out forgets everything that waits, and after signing out an answer still being written is not sent either.
+
+**Known limits.** A native forward you confirm in Persona is recorded as a send of the program and does not count as you. If Feishu applied the automatic reaction but its call timed out, that reaction counts as yours and the visitor is left to you.
+
 ## Per-topic conversations
 
 In both groups and direct chats, a new request outside a topic or reply chain starts a fresh assistant conversation. A later request in that topic or reply chain continues the same conversation; sending `/new` with the configured trigger prefix (for example `/agent /new`) there starts that thread over without changing the channel's default target. A topic group works the same way, one conversation per topic. Set **群聊与私聊各开对话** (`agent_group_topics`, enabled by default; key name kept for hub compatibility) to `false` to send both group and direct-chat requests to the channel's target (the main chat by default). This needs a hub with per-thread conversations for extension channels; an older hub sends every request to the target. Note that when **Settings › Labs › `integrations_v2`** is enabled on the hub with an explicit `thread_mode` (`per_topic` or `per_group_and_topic`), the hub currently still routes direct-chat (`chat_kind: "direct"`) requests to the channel's default target.

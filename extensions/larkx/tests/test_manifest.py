@@ -95,6 +95,9 @@ class ManifestTest(unittest.TestCase):
             "guest_dm_question_max_chars": "advanced",
             "guest_dm_max_answer_chars": "advanced",
             "guest_dm_conversation_idle_hours": "advanced",
+            "guest_reply_delay_seconds": "advanced",
+            "guest_owner_takeover_cooldown_seconds": "advanced",
+            "guest_followup_debounce_seconds": "advanced",
             "agent_group_topics": "channel",
             "agent_reply_in_thread": "channel",
             "agent_quoted_reply_target": "channel",
@@ -267,6 +270,24 @@ class ManifestTest(unittest.TestCase):
                 self.assertTrue(labels["description"])
                 self.assertEqual(set(labels["properties"]), set(props))
                 self.assertTrue(all(item["title"] for item in labels["properties"].values()))
+
+    def test_guest_pacing_is_off_by_default_bounded_and_localized(self):
+        from larkx_persona import guest_pace
+        properties = self.manifest["configuration"]["properties"]
+        for name, default, maximum in (
+                ("guest_reply_delay_seconds", 0, guest_pace.DELAY_MOST),
+                ("guest_owner_takeover_cooldown_seconds", guest_pace.COOLDOWN_SECONDS, guest_pace.COOLDOWN_MOST),
+                ("guest_followup_debounce_seconds", 0, guest_pace.DEBOUNCE_MOST)):
+            with self.subTest(name=name):
+                field = properties[name]
+                self.assertEqual((field["type"], field["minimum"], field["default"], field["maximum"]),
+                                 ("integer", 0, default, maximum))
+                for language in ("en", "zh-Hans", "ja"):
+                    path = Path(__file__).resolve().parents[1] / "l10n" / (language + ".json")
+                    labels = json.loads(path.read_text(encoding="utf-8"))["configuration"][name]
+                    self.assertTrue(labels["title"] and labels["description"])
+                    if language == "zh-Hans":
+                        self.assertEqual(labels, {key: field[key] for key in ("title", "description")})
 
     def test_keep_recalled_messages_is_default_off_advanced_and_localized(self):
         field = self.manifest["configuration"]["properties"]["keep_recalled_messages"]

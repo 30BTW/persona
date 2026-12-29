@@ -1353,6 +1353,9 @@ def normalize(msg, extract_key):
     }
     if chat_type not in (1, 2, 3):
         out["chat_kind_unknown"] = True
+    edit = (_positive_int(msg.get("edit_version")), _positive_int(msg.get("edit_time")))
+    if any(edit):
+        out["edit_mark"] = "%d:%d" % edit
     return out
 
 
@@ -1596,7 +1599,7 @@ def _message_dict(value):
     out = {}
     for name in ("id", "type", "fromId", "fromType", "createTime", "createTimeMs", "content", "rootId",
                  "parentId", "chatId", "channelId", "cid", "position", "threadId", "isRemoved",
-                 "isNoTraceRemoved", "isDeleted", "chatType"):
+                 "isNoTraceRemoved", "isDeleted", "chatType", "editVersion", "editTimeMs"):
         if hasattr(value, name):
             out[name] = getattr(value, name)
     for name in ("atOutChatterIds", "atUserIdList"):
@@ -2611,6 +2614,7 @@ class RealBackend:
             "root_id": root_id, "parent_id": _clean_id(v.get("parentId")),
             "position": v.get("position") or pos_fallback,
             "create_time": created, "content": summary, "content_data": data,
+            "edit_version": v.get("editVersion"), "edit_time": v.get("editTimeMs"),
         }, self._extract_key)
         if not norm["at_me"] and me:
             norm["at_me"] = any(
@@ -2763,6 +2767,44 @@ class RealBackend:
             for cid in chunk:
                 out[cid] = parse_chat_read_state(
                     cid, by_id.get(cid), cards_by_id.get(cid), unauthorized=(cid in unauth))
+        return out
+
+    def chat_cursors(self, chat_ids):
+        """(read, last) positions of each chat's main stream (Chat.readPosition, which chat_read_states reads too, and
+        Chat.lastMessagePosition), in one request. A chat the server does not return, or refuses, is left out. Replies
+        inside a topic are not on this scale: see thread_cursors."""
+        from .feed import _int
+        ids = [str(cid).strip() for cid in dict.fromkeys(chat_ids) if cid and str(cid).strip()]
+        out = {}
+        for offset in range(0, len(ids), 50):
+            chunk = ids[offset:offset + 50]
+            resp = self._api_call("chats.PullChatsByIdsRequest", {"chatIds": chunk}) or {}
+            refused = {str(x) for x in (resp.get("unauthorizedChatIds") or [])}
+            chats = resp.get("chats") if isinstance(resp.get("chats"), dict) else {}
+            for key, info in chats.items():
+                cid = str(info.get("id") or key) if isinstance(info, dict) else ""
+                if cid in chunk and cid not in refused:
+                    out[cid] = (max(0, _int(info.get("readPosition"))), max(0, _int(info.get("lastMessagePosition"))))
+        return out
+
+    def thread_cursors(self, thread_ids):
+        """(read, last) positions inside each topic (Thread.readPosition and Thread.lastMessagePosition). A topic keeps
+        its own cursor, apart from the chat's: PutReadMessagesRequest advances the chat by maxPosition and a topic by
+        threadId with threadMaxPosition. A read position the server leaves out counts as nothing read; a topic without
+        a last position is left out."""
+        from .feed import _int
+        ids = [str(tid).strip() for tid in dict.fromkeys(thread_ids) if tid and str(tid).strip()]
+        out = {}
+        for offset in range(0, len(ids), 50):
+            chunk = ids[offset:offset + 50]
+            resp = self._api_call("thread.PullThreadsByIDsRequest", {"threadIds": chunk, "lastMessageCount": 0}) or {}
+            threads = resp.get("threads") if isinstance(resp.get("threads"), dict) else {}
+            for key, thread in threads.items():
+                if not isinstance(thread, dict) or _int(thread.get("lastMessagePosition")) <= 0:
+                    continue
+                for alias in (str(key), str(thread.get("id") or ""), str(thread.get("rootMessageId") or "")):
+                    if alias in chunk:
+                        out[alias] = (max(0, _int(thread.get("readPosition"))), _int(thread["lastMessagePosition"]))
         return out
 
     def search_messages(self, query="", *, chat="", sender="", at_user="", since=0, until=0,

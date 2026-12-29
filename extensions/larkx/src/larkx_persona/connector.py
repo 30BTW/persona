@@ -22,6 +22,7 @@ from .agent_trusted import (
     classify_trusted_chat_kind, format_trusted_requester_context,
     match_trusted_prefix, trusted_scope_rank,
 )
+from .guest_pace import HOLD_NOTICE_REF, GuestPace
 from .guest_rules import GuestRules
 from .hooks import delivery_id
 from .perspective import PerspectiveConfig, build_perspective_section
@@ -139,6 +140,7 @@ AGENT_RETRY_SECONDS = [2, 5, 15]
 # The hub's code for a visitor's conversation it refused; its message is written for the visitor. Any other failure's
 # text may name the owner's computers, so it is only logged.
 GUEST_START_REFUSED = "guest_start_refused"
+GUEST_BUSY = "guest_busy"
 # Reactions the user's own request gets: "on it" as soon as it is handed to the hub, swapped for "done" once the
 # answer is final or the supervised work behind a progress update settles. Feishu's own reaction keys.
 REACT_ON_IT = "OnIt"
@@ -701,6 +703,10 @@ class Connector:
         self.guest_groups = frozenset()
         self.guest_excluded_groups = frozenset()
         self.guest_topic_filter = False
+        # Holds visitor requests back while the owner may still answer (setting guest_reply_delay_seconds). None, the
+        # default, hands each one over as it comes in.
+        self.guest_pace = None
+        self._guest_pacing = False
         # A request (group or direct chat) carries its topic or reply-chain root as the channel message's thread: the
         # hub keeps one conversation per topic/chain (setting agent_group_topics).
         self.topics = True
@@ -799,8 +805,21 @@ class Connector:
         """Forward one existing message through the backend's native single-message operation."""
         return self.backend.forward_message(message_id, target_chat_id, thread_id=thread_id, cid=cid)
 
+    def configure_guest_pace(self, delay, cooldown, debounce, idle_hours, question_chars):
+        """Turns pacing on; called before start, and only with a delay."""
+        self.guest_pace = GuestPace(self, delay, cooldown, debounce, idle_hours, question_chars)
+        self.store.index_sent_messages()
+
+    def guest_watch_ready(self):
+        """Whether Feishu can be asked about the owner at all. The long connection need not be up: what it did not push
+        is looked up before anything is handed over."""
+        with self._lock:
+            return self._signed_in
+
     def start(self):
         """Gets the program going behind the handshake: the hub does not wait for the dependencies or the sign-in."""
+        if self.guest_pace is None:
+            self.store.clear_guest_pace()  # turned off: nothing an earlier run left waiting is answered later
         threading.Thread(target=self._boot, daemon=True).start()
         threading.Thread(target=self._announce, daemon=True).start()
 
@@ -877,6 +896,9 @@ class Connector:
         self._stop = threading.Event()
         self._linked.clear()
         self._dirty.set()
+        if self.guest_pace is not None:
+            self.guest_pace.resume(account["id"])
+            self._start_guest_pace()
         if not self._closed:
             threading.Thread(target=self._listen, args=(self._stop,), name="larkx-listen", daemon=True).start()
         self._linked.wait(LINK_WAIT_SECONDS)
@@ -893,8 +915,27 @@ class Connector:
             with self._worker_lock:
                 self._workers.discard(threading.current_thread())
 
+    def _start_guest_pace(self):
+        """Starts the pacing thread once; close waits for it like for every other worker."""
+        def work():
+            try:
+                self.guest_pace.run()
+            finally:
+                with self._worker_lock:
+                    self._workers.discard(threading.current_thread())
+
+        with self._worker_lock:
+            if self._closed or self._guest_pacing:
+                return
+            self._guest_pacing = True
+            thread = threading.Thread(target=work, name="larkx-guest-pace", daemon=True)
+            self._workers.add(thread)
+            thread.start()
+
     def close(self):
         """Stop receiving and wait for history writes before closing the store; safe to call more than once."""
+        if self.guest_pace is not None:
+            self.guest_pace.close()
         with self._worker_lock:
             self._closed = True
             self._stop.set()
@@ -1102,7 +1143,10 @@ class Connector:
         mine = bool(self._account_id) and m.get("sender") == self._account_id
         name = "" if m.get("type") == "SYSTEM" else self._sender_name(m, mine)
         self.store.touch_chat(m["chat"], m.get("chat_kind") or "group", m.get("at") or 0)
-        if not self.store.add_message(m, name, mine):
+        fresh = self.store.add_message(m, name, mine)
+        if self.guest_pace is not None:
+            self.guest_pace.observe(m, mine, fresh)
+        if not fresh:
             return False
         self._name_chat(m, name, mine)
         with self._lock:
@@ -1137,11 +1181,11 @@ class Connector:
         # Both kinds of answer come back under the signed-in account.
         return text.endswith((self.suffix, self.guest_suffix))
 
-    def _is_outgoing(self, message):
+    def _is_outgoing(self, message, pushed=True):
         text = (message.get("text") or "").rstrip()
         if self._has_reply_suffix(text):
             return True
-        if self._consume_forward_echo(message):
+        if pushed and self._consume_forward_echo(message):
             return True
         # A consumed or reported send id stays outgoing across repeated checks of the same message, even when no
         # local route or hook reply currently tracks sends (an echo consumed by one check must hold for the next).
@@ -1752,20 +1796,30 @@ class Connector:
             root = str(m["root"]).strip()
             if self._same_chat_message(m["chat"], root) is not None:
                 message["topic_root"] = root
+        if self.guest_pace is not None:
+            self.guest_pace.offer(m, trigger, request, message)
+            return
         threading.Thread(target=self._hand_over_guest, args=(m, message), daemon=True).start()
 
-    def _hand_over_guest(self, m, message):
+    def _hand_over_guest(self, m, message, paced=False):
+        """True once the hub took the request, False when it will not be answered. A paced request also stops when the
+        owner takes the conversation over between two tries, and is None when the hub is busy with an earlier one."""
         for wait in AGENT_RETRY_SECONDS + [None]:
+            if paced and self.guest_pace.yielded(m["id"]):
+                return False
             try:
                 self.hub.call(CHANNEL + "receive", {"contribution": ID, "message": message})
             except Exception as e:
                 if isinstance(e, RpcError) and e.code == "guest_topic_ignored":
-                    return
+                    return False
+                if paced and isinstance(e, RpcError) and e.code == GUEST_BUSY:
+                    return None
                 if wait is None:
                     self._log("handing a guest request to the hub failed: %s" % type(e).__name__)
-                    if isinstance(e, RpcError) and e.code == GUEST_START_REFUSED and e.message.strip():
+                    if (isinstance(e, RpcError) and e.code == GUEST_START_REFUSED and e.message.strip()
+                            and not (paced and self.guest_pace.yielded(m["id"]))):
                         self._send_guest_refusal(m, e.message.strip())
-                    return
+                    return False
                 time.sleep(wait)
             else:
                 # Only a successful handover opens the local answer guard. The hub remains the authority on whether
@@ -1774,7 +1828,7 @@ class Connector:
                     self.store.register_guest_request(m["id"], m["chat"], m["sender"], m.get("at") or time.time())
                 except Exception as e:
                     self._log("recording a guest request failed: %s" % type(e).__name__)
-                return
+                return True
 
     def _send_guest_refusal(self, m, reason):
         """Tell the visitor, once and under their request, why the hub did not start their conversation."""
@@ -1782,9 +1836,17 @@ class Connector:
             me = self._account_id
         root = (m.get("root") or "").strip()
         in_topic = root not in ("", "0") and self._in_topic(m, root)
+
+        def send():
+            return self._channel_out("guest-refusal:" + m["id"], m["chat"],
+                                     _append_reply_suffix(reason, self.guest_suffix),
+                                     root if in_topic else m["id"], reply_in_thread=in_topic, account=me)
         try:
-            self._channel_out("guest-refusal:" + m["id"], m["chat"], _append_reply_suffix(reason, self.guest_suffix),
-                              root if in_topic else m["id"], reply_in_thread=in_topic, account=me)
+            if self.guest_pace is None:
+                send()
+                return
+            with self.guest_pace.sending(m) as sent:
+                sent(send().get("message_id") or "")
         except (RpcError, sqlite3.Error) as error:
             self._log("telling a guest their request was refused failed: %s" % type(error).__name__)
 
@@ -2452,9 +2514,38 @@ class Connector:
             self._log("guest answer suppressed: owner replied in the same quote chain")
             return {"suppressed": True}
         text = _append_reply_suffix(raw, self.guest_suffix)
-        out = self._channel_out("channel:" + ref, guest["chat"], text,
-                                root if in_topic else guest["id"], reply_in_thread=in_topic, account=me)
-        self.store.mark_guest_answered(guest["id"])
+
+        def send(render=None):
+            out = self._channel_out("channel:" + ref, guest["chat"], text, root if in_topic else guest["id"],
+                                    reply_in_thread=in_topic, account=me, render=render)
+            self.store.mark_guest_answered(guest["id"])
+            return out
+
+        pace = self.guest_pace
+        if pace is None or request is None:
+            return send()
+        notice = str(ref).startswith(HOLD_NOTICE_REF)
+        if notice:
+            self.store.mark_guest_held(guest["id"])
+            pace.held(request)
+        # An answer that follows a hold notice is a draft the owner approved: their word stands.
+        approved = guest["held"] and not notice
+
+        def taken_over():
+            if approved or not pace.yielded(guest["id"]):
+                return {}
+            self._log("guest answer suppressed: the owner took this conversation over")
+            return {"suppress": True}
+        if taken_over():
+            return {"suppressed": True}
+        again = bool(self.store.send_result("channel:" + ref))
+        with pace.sending(request) as sent:
+            # Asked once more when its turn to send has come: another send may have kept it waiting.
+            out = send(taken_over)
+            if out.get("message_id") and not again:
+                sent(out["message_id"])
+                if not notice:
+                    pace.answered(request, out["message_id"])
         return out
 
     def _in_topic(self, request, root):
@@ -5479,6 +5570,8 @@ class Connector:
                 self._history_chats_synced_at = 0.0
                 self._account_gen += 1
                 self._reaction_failure = None
+            if self.guest_pace is not None:
+                self.guest_pace.forget()
         return {}
 
 

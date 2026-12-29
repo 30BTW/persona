@@ -141,6 +141,18 @@
       "title": "Visitor notice while a reply is held",
       "description": "Up to 500 characters, optional. Sent once to the visitor whenever a draft is routed to owner confirmation: in Auto mode only when rules or the model hold it, while All-confirm sends it for every request (the built-in wording is neutral there). Empty uses the built-in notice in the visitor's language. At most one notice per request; owner approval or dropping the draft is unaffected."
     },
+    "guest_reply_delay_seconds": {
+      "title": "Wait before a first visitor reply (seconds)",
+      "description": "0 to 7200. The default 0 answers visitors right away. Set 900 to leave yourself 15 minutes first: if you write, react, edit or recall an AI reply, or read the message in that time, nothing is sent and the message is left to you. Messages the visitor sends while waiting become one request. Once the AI has actually replied, follow-ups in the same direct chat, group or topic no longer wait, until the conversation has been idle for longer than the visitor conversation idle time. Reading inside a topic is recognized only when Feishu reports how far you have read that topic; the other signs always count."
+    },
+    "guest_owner_takeover_cooldown_seconds": {
+      "title": "Pause after you step in (seconds)",
+      "description": "0 to 86400, 1800 (30 minutes) by default. Applies only when the wait before a first visitor reply is above 0. After you show up in a direct chat, group or topic, visitors there get no AI replies for this long, and each further message of yours extends it. New requests after that wait from the start."
+    },
+    "guest_followup_debounce_seconds": {
+      "title": "Collect visitor follow-ups (seconds)",
+      "description": "0 to 300, 0 by default. Applies only when the wait before a first visitor reply is above 0. In a conversation the AI is already answering, wait this long after a follow-up so that several messages in a row become one request, for example 20."
+    },
     "inbox_exclude_chats": {
       "title": "Excluded chats (skip Inbox and KB)",
       "description": "Up to 100 chat IDs from larkx_chats. Listed direct chats or groups are excluded from the Inbox, live snapshot, knowledge-base archive, history import and automatic reactions."

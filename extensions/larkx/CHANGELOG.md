@@ -1,5 +1,12 @@
 # larkx changelog
 
+## 0.27.0 - 2026-12-30
+
+- Add `guest_reply_delay_seconds` (advanced, 0–7200, default `0` = off, nothing changes) to give the owner time before a visitor gets a first AI answer. Messages a visitor sends while waiting become one request. If the owner writes, reacts, edits or recalls an AI answer, or reads the waiting message, that answer is not given and the conversation stays quiet for `guest_owner_takeover_cooldown_seconds` (default 1800).
+- Once an AI answer was really sent, follow-ups in the same direct chat, group main stream or topic skip the delay and only wait out `guest_followup_debounce_seconds` (default 0), until the owner steps in or the conversation is idle for `guest_dm_conversation_idle_hours`. An answer still being written when the owner steps in is not sent; a draft the owner approves still is.
+- Waiting requests, hosted conversations and cooldowns survive a restart. Before a request goes out Feishu is asked for messages of the owner that were never pushed. While that or the chat's read position cannot be read the request is held, and once long overdue it is left to the owner.
+- Reading is recognized in the main stream of direct chats and groups through the chat's read position. A topic has its own read position in Feishu's protocol, so there it counts only when that position is seen moving past the waiting message; the README lists what is and is not observable.
+
 ## 0.26.1 - 2026-12-30
 
 - Keep the in-progress reaction on an `/agent` request while its conversation supervises open tasks. A compatible manager can finish the reaction after the last task closes without sending another message.

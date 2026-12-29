@@ -27,6 +27,9 @@ CREATE TABLE IF NOT EXISTS pending_reactions (
 CREATE TABLE IF NOT EXISTS guest_requests (
   id TEXT PRIMARY KEY, chat TEXT NOT NULL, sender TEXT NOT NULL, claimed INTEGER NOT NULL DEFAULT 0,
   created_at REAL NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS guest_pace (
+  account TEXT NOT NULL, chat TEXT NOT NULL, topic TEXT NOT NULL DEFAULT '', state TEXT NOT NULL,
+  updated_at REAL NOT NULL DEFAULT 0, PRIMARY KEY (account, chat, topic));
 CREATE TABLE IF NOT EXISTS trusted_requests (
   id TEXT PRIMARY KEY, chat TEXT NOT NULL, sender TEXT NOT NULL, scope TEXT NOT NULL DEFAULT '',
   trigger TEXT NOT NULL DEFAULT '', created_at REAL NOT NULL DEFAULT 0);
@@ -145,6 +148,12 @@ class Store:
             self._db.execute("ALTER TABLE messages ADD COLUMN recalled INTEGER NOT NULL DEFAULT 0")
         if "deleted" not in columns:
             self._db.execute("ALTER TABLE messages ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0")
+        # Set only while guest answers are paced (guest_pace.py): held = a draft of this request went to the owner,
+        # yielded = the owner took the conversation over after the request was handed to the hub.
+        columns = {r["name"] for r in self._db.execute("PRAGMA table_info(guest_requests)")}
+        for col in ("held", "yielded"):
+            if col not in columns:
+                self._db.execute("ALTER TABLE guest_requests ADD COLUMN %s INTEGER NOT NULL DEFAULT 0" % col)
         # Older chats have no verified mute or feed state. Keep their existing inbox behavior until a refresh succeeds.
         columns = {r["name"] for r in self._db.execute("PRAGMA table_info(chats)")}
         if "mute" not in columns:
@@ -479,6 +488,7 @@ class Store:
             self._db.execute("DELETE FROM pending_reactions WHERE request NOT IN (SELECT id FROM messages)")
             self._db.execute("DELETE FROM guest_requests WHERE id NOT IN (SELECT id FROM messages)")
             self._db.execute("DELETE FROM trusted_requests WHERE id NOT IN (SELECT id FROM messages)")
+            self._db.execute("DELETE FROM guest_pace WHERE updated_at < ?", (before_at,))
             self._db.execute("DELETE FROM meta WHERE key GLOB 'route:*' AND substr(key, 7) NOT IN (SELECT id FROM messages)")
             self._db.commit()
             if gone > 0:
@@ -589,6 +599,46 @@ class Store:
     def mark_guest_answered(self, msg_id):
         """Marks that an answer was sent; delivery idempotency itself stays in the sends table keyed by ref."""
         self._do("UPDATE guest_requests SET claimed = 1 WHERE id = ?", msg_id)
+
+    def mark_guest_held(self, msg_id):
+        """A draft for this request waits for the owner: an answer sent for it later is one the owner approved."""
+        self._do("UPDATE guest_requests SET held = 1 WHERE id = ?", msg_id)
+
+    def mark_guest_yielded(self, msg_id):
+        """The owner took the conversation over: an answer still being written for this request is not sent."""
+        self._do("UPDATE guest_requests SET yielded = 1 WHERE id = ?", msg_id)
+
+    def guest_pace(self, account):
+        return self._all("SELECT * FROM guest_pace WHERE account = ? ORDER BY updated_at", account)
+
+    def save_guest_pace(self, account, chat, topic, state, now):
+        """Keeps one conversation's pacing state, or forgets it when state is None."""
+        if state is None:
+            self._do("DELETE FROM guest_pace WHERE account = ? AND chat = ? AND topic = ?", account, chat, topic)
+            return
+        self._do("INSERT INTO guest_pace (account, chat, topic, state, updated_at) VALUES (?, ?, ?, ?, ?)"
+                 " ON CONFLICT (account, chat, topic) DO UPDATE SET state = excluded.state,"
+                 " updated_at = excluded.updated_at",
+                 account, chat, topic, json.dumps(state, ensure_ascii=False), now)
+
+    def clear_guest_pace(self, keep_account=""):
+        self._do("DELETE FROM guest_pace WHERE account != ?", keep_account)
+
+    def own_messages_since(self, chat, at):
+        """The signed-in user's own messages of chat sent at or after at, oldest first; AI answers are among them."""
+        rows = self._all("SELECT * FROM messages WHERE chat = ? AND mine = 1 AND type != 'SYSTEM' AND at >= ?"
+                         " ORDER BY at ASC, seq ASC", chat, float(at or 0))
+        return [_message(r) for r in rows]
+
+    def own_messages(self, chat, limit):
+        """The signed-in user's own newest messages of chat, newest first; AI answers are among them."""
+        return [_message(r) for r in self._all("SELECT * FROM messages WHERE chat = ? AND mine = 1 AND type != 'SYSTEM'"
+                                               " ORDER BY at DESC, seq DESC LIMIT ?", chat, limit)]
+
+    def send_result(self, key):
+        """What the send taken under key ended with ("" while unresolved), or None when there was none."""
+        row = self._one("SELECT result FROM sends WHERE key = ?", key)
+        return None if row is None else row["result"] or ""
 
     def register_trusted_request(self, msg_id, chat, sender, scope, trigger, created_at):
         """Records a trusted-sender full /agent request handed to the hub so channel.send can verify it across restarts."""
