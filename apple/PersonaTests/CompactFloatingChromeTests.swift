@@ -144,6 +144,54 @@ struct CompactFloatingChromeTests {
         #expect(state.isCollapsed(for: idle))
     }
 
+    @MainActor @Test func onlyTheLatestVisibleExpansionCanTakeFocus() async throws {
+        let controller = CompactFloatingController()
+        controller.expandAndFocus()
+        let first = try #require(controller.pendingFocusRequest)
+        #expect(controller.manuallyExpanded && !controller.reservesFooterSpace)
+        controller.expandAndFocus()
+        let second = try #require(controller.pendingFocusRequest)
+        #expect(await !controller.focusAfterExpansion(first))
+        #expect(await controller.focusAfterExpansion(second))
+        #expect(controller.reservesFooterSpace)
+        #expect(await !controller.focusAfterExpansion(second))
+
+        controller.expandAndFocus()
+        let interrupted = try #require(controller.pendingFocusRequest)
+        controller.expandAndAttach()
+        #expect(await !controller.focusAfterExpansion(interrupted))
+        #expect(controller.pendingAttachRequest != nil)
+        #expect(controller.reservesFooterSpace)
+        controller.resetForConversationSwitch()
+        controller.expandAndFocus()
+        let stale = try #require(controller.pendingFocusRequest)
+        controller.resetForConversationSwitch()
+        #expect(await !controller.focusAfterExpansion(stale))
+        #expect(!controller.manuallyExpanded)
+    }
+
+    @MainActor @Test func dragRequiresTwentyFourPointsAndAnIdleComposer() throws {
+        let now = Date.now
+        let afterGrace = now.addingTimeInterval(0.36)
+        let controller = CompactFloatingController()
+        controller.expandAndFocus(now: now)
+        let request = try #require(controller.pendingFocusRequest)
+        for field in [\CompactFloatingChromeInputs.isFocused, \.hasDraft, \.hasAttachments,
+                      \.isDictating, \.hasMentionMenu, \.attachPresented, \.hasBlockingFooterContent] {
+            var inputs = baseInputs()
+            inputs[keyPath: field] = true
+            let crossed = controller.state.recordDrag(delta: 24, userDragging: true, inputs: inputs, now: afterGrace)
+            #expect(!crossed)
+            #expect(controller.state.dragAccumulated == 0)
+        }
+        let idle = baseInputs()
+        controller.state.recordDrag(delta: 23, userDragging: true, inputs: idle, now: afterGrace)
+        #expect(controller.manuallyExpanded)
+        controller.state.recordDrag(delta: 1, userDragging: true, inputs: idle, now: afterGrace)
+        #expect(!controller.manuallyExpanded)
+        #expect(!controller.takeFocus(request))
+    }
+
     @Test func focusEndedCollapsesEmptyComposerAfterGraceWindow() {
         let t0 = Date(timeIntervalSince1970: 1_800_000_000)
         var state = CompactFloatingChromeState()

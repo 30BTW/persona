@@ -1333,6 +1333,13 @@ struct Composer: View, Equatable {
         // is active: from a cold launch the field may be laid out before it can be first responder, so it tries briefly.
         .tabActiveTask(id: model.composerFocus == key) {
             guard model.composerFocus == key else { return }
+            #if os(iOS)
+            if let floatingController {
+                floatingController.expandAndFocus()
+                model.composerFocus = nil
+                return
+            }
+            #endif
             for _ in 0..<10 {
                 focused = true
                 try? await Task.sleep(for: .milliseconds(150))
@@ -1396,20 +1403,11 @@ struct Composer: View, Equatable {
         .onChange(of: attachPanel.shown) { _, shown in
             floatingController?.isAttachPresented = shown
         }
-        .task(id: floatingController?.pendingFocusRequest) {
-            guard let id = floatingController?.pendingFocusRequest,
-                  floatingController?.takeFocus(id) == true else { return }
-            for _ in 0..<8 {
-                focused = true
-                try? await Task.sleep(for: .milliseconds(60))
-                if focused || Task.isCancelled { break }
-            }
-        }
+        .modifier(CompactFloatingFocus(controller: floatingController) { focused = true })
         .task(id: floatingController?.pendingAttachRequest) {
-            guard let id = floatingController?.pendingAttachRequest,
-                  floatingController?.takeAttach(id) == true else { return }
+            guard let floatingController, let id = floatingController.pendingAttachRequest else { return }
             try? await Task.sleep(for: .milliseconds(60))
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, floatingController.takeAttach(id) else { return }
             if let opener = attachOpener {
                 opener(.zero)
             } else {

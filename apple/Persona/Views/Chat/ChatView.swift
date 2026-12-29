@@ -3042,6 +3042,110 @@ struct ChatView: View {
         await AgentMenuRouting.shared.store.load(.init(session: session.key, cwd: session.cwd), api: api)
     }
 
+    // Read the capsule state outside both the pane and the transcript. Changing the overlap
+    // must not resolve the lines again or replace the inverted scroll view.
+    private var chatTranscript: some View {
+        let transcript = ChatRegion(name: "ChatTranscript.body") { chatScroll() }
+        return ChatRegion(name: "ChatTranscriptChrome.body") {
+            let floatingCollapsed = compactFloatingLayoutCollapsed
+            let under = floatingCollapsed ? 0 : underFooter
+            transcript
+                // Run on under the home indicator past the footer (`floatsComposer`) without taking its inset: safe
+                // areas land on the wrong end of the flipped list, which keeps its own room (`underFooter`).
+                .ignoresSafeArea(.container, edges: (floatsComposer || compactFloatingActive) ? .bottom : [])
+                // Use the same overlap as the flipped list's content margin, including the bottom safe area.
+                .overlay(alignment: .bottom) {
+                    if !floatingCollapsed {
+                        Self.footerFog(under: under, floatsComposer: floatsComposer,
+                                       hasStatusRows: style == .assistant || footerPlan != nil, layout: layout)
+                    }
+                }
+                // The navigator and the arrow keep to the part of the list over the footer.
+                .overlay { if layout.on { EdgeScrubOverlay(state: scrub).padding(.bottom, under) } }
+                .modifier(EdgeScrubbing(on: layout.on, band: scrubBand, changed: scrubbed))
+                .stackSegment()
+                .onChange(of: userInputIndexTrigger, initial: true) { _, next in
+                    scratch.inputIndexLoader().note(next)
+                }
+                .tabActiveTask(id: shownKey) {
+                    await runUserInputIndexLoader()
+                }
+                // not `tabActiveTask`: the app coming back to the front asks nothing (#10297)
+                .task(id: "\(shownKey)|\(session?.permissionMode ?? "")|\(session?.bypassPending == true)") {
+                    await loadModeChanges()
+                }
+                .tabActiveTask(id: navigationJump) {
+                    guard let mark = navigationJump else { return }
+                    await jumpToInput(mark)
+                }
+                .stackSegment()
+                .overlay(alignment: .bottomTrailing) {
+                    if !floatingCollapsed { arrowLayer.padding(.bottom, under) }
+                }
+                #if DEBUG
+                .overlay(alignment: .topLeading) { if Self.scrollProbe || streamScrollFixture != nil { scrollState } }
+                .screenProbe("chat", page: style == .assistant ? "assistant" : "agents",
+                             ChatShown(key: shownKey.machineID + "/" + shownKey.sessionID, appeared: appearCount, highlighted: quoteFlash?.line))
+                .overlay(alignment: .topLeading) {
+                    #if DEBUG
+                    if UnfoldTrace.enabled { unfoldProbe } else if ScreenProbe.enabled { rowsProbe }
+                    #else
+                    if ScreenProbe.enabled { rowsProbe }
+                    #endif
+                }
+                #endif
+                // It may get as short as the cards make it while the keyboard is up (its margins set no minimum of their own).
+                .frame(minHeight: .zero)
+                // On behind the top of the footer, which is drawn after it, over it (`underFooter`).
+                .padding(.bottom, -under)
+        }
+    }
+
+    private var chatFooter: some View {
+        ChatRegion(name: "ChatFooter.body") {
+            VStack(alignment: .leading, spacing: 0) {
+                #if os(iOS)
+                directionClearFooter
+                #endif
+                pickOrFooter
+            }
+            .frame(maxWidth: readingMeasure, alignment: .leading)
+            .frame(maxWidth: .infinity)
+        }
+            // Never wider than the page offers, whatever it holds (#18438). Pinning leading alignment keeps
+            // the action bar and composer horizontally anchored across keyboard height transitions (#32101).
+            .frame(minWidth: .zero, maxWidth: .infinity, alignment: .leading)
+            .layoutPriority(usesShellComposer ? 1 : 0)
+            #if os(iOS)
+            .overlay(alignment: .top) { MessageCopyToast(menu: menu) }
+            #endif
+            // What the footer takes of the page: the pending cards grow into the rest while the keyboard is up.
+            // Exact, like the cards' own height inside it (`PendingCards.shown`): the cards take one from the other for
+            // what the footer holds besides them, which must not move with their own height (#1580).
+            .onGeometryChange(for: CGFloat.self) { geometry in
+                #if DEBUG || PERF_SIGNPOST
+                ChatBaseline.count("footerMeasurement")
+                #endif
+                return geometry.size.height
+            } action: { h in
+                if abs(footerRoom.footer - h) >= 0.5 { footerRoom.footer = h }
+            }
+            #if os(iOS)
+            .modifier(CompactFloatingFooter(isCollapsed: { compactFloatingCollapsed },
+                                            usesZeroHeight: { compactFloatingLayoutCollapsed }))
+            #endif
+            #if DEBUG
+            // Where the foot of the conversation actually landed on the window, noted with the shell's events so
+            // a test can read the whole history after a push instead of racing it (#25538): the footer went below
+            // the screen for about a frame as a chat was pushed, which no query made in time could catch.
+            .onGeometryChange(for: CGFloat.self) {
+                $0.frame(in: .global).maxY // perf-ok: DEBUG only, one scalar, no release cost
+            } action: { y in
+                ShellTrace.shared.note("footer \(Int(y.rounded()))")
+            }
+            #endif
+    }
+
     /// The chat is an upside-down list (newest first, flipped back on screen), the way chat apps do it: the newest
     /// message sits at scroll offset 0, so opening the page, following new messages and ↓ are exact jumps to 0 — a
     /// lazy stack never has to estimate its way to the bottom (that is what left pages blank). Older pages load at the
@@ -3049,8 +3153,6 @@ struct ChatView: View {
     @ViewBuilder var chatPane: some View {
         // The list above, the composer below — stacked, not overlaid: with the keyboard up the whole page gets
         // shorter and the newest message (offset 0 of the flipped list) stays right above the composer.
-        let floatingCollapsed = compactFloatingCollapsed
-        let under = floatingCollapsed ? 0 : underFooter
         VStack(spacing: 0) {
             // A hairline above the list: a scroll view touching the top safe area extends under it and adds its
             // inset — at the wrong end once flipped. Not touching it, the list gets no safe area at all (the
@@ -3077,108 +3179,18 @@ struct ChatView: View {
                 )
                 .padding(.top, headerRoom)
             }
-            ChatRegion(name: "ChatTranscript.body") {
-                chatScroll()
-                    // Run on under the home indicator past the footer (`floatsComposer`) without taking its inset: safe
-                    // areas land on the wrong end of the flipped list, which keeps its own room (`underFooter`).
-                    .ignoresSafeArea(.container, edges: (floatsComposer || floatingCollapsed) ? .bottom : [])
-                    // Use the same overlap as the flipped list's content margin, including the bottom safe area.
-                    .overlay(alignment: .bottom) {
-                        if !floatingCollapsed {
-                            Self.footerFog(under: under, floatsComposer: floatsComposer,
-                                           hasStatusRows: style == .assistant || footerPlan != nil, layout: layout)
-                        }
-                    }
-                    // The navigator and the arrow keep to the part of the list over the footer.
-                    .overlay { if layout.on { EdgeScrubOverlay(state: scrub).padding(.bottom, under) } }
-                    .modifier(EdgeScrubbing(on: layout.on, band: scrubBand, changed: scrubbed))
-                    .stackSegment()
-                    .onChange(of: userInputIndexTrigger, initial: true) { _, next in
-                        scratch.inputIndexLoader().note(next)
-                    }
-                    .tabActiveTask(id: shownKey) {
-                        await runUserInputIndexLoader()
-                    }
-                    // not `tabActiveTask`: the app coming back to the front asks nothing (#10297)
-                    .task(id: "\(shownKey)|\(session?.permissionMode ?? "")|\(session?.bypassPending == true)") {
-                        await loadModeChanges()
-                    }
-                    .tabActiveTask(id: navigationJump) {
-                        guard let mark = navigationJump else { return }
-                        await jumpToInput(mark)
-                    }
-                    .stackSegment()
-                    .overlay(alignment: .bottomTrailing) {
-                        if !floatingCollapsed { arrowLayer.padding(.bottom, under) }
-                    }
-                    #if DEBUG
-                    .overlay(alignment: .topLeading) { if Self.scrollProbe || streamScrollFixture != nil { scrollState } }
-                    .screenProbe("chat", page: style == .assistant ? "assistant" : "agents",
-                                 ChatShown(key: shownKey.machineID + "/" + shownKey.sessionID, appeared: appearCount, highlighted: quoteFlash?.line))
-                    .overlay(alignment: .topLeading) {
-                        #if DEBUG
-                        if UnfoldTrace.enabled { unfoldProbe } else if ScreenProbe.enabled { rowsProbe }
-                        #else
-                        if ScreenProbe.enabled { rowsProbe }
-                        #endif
-                    }
-                    #endif
-            }
-            // It may get as short as the cards make it while the keyboard is up (its margins set no minimum of their own).
-            .frame(minHeight: .zero)
-            // On behind the top of the footer, which is drawn after it, over it (`underFooter`).
-            .padding(.bottom, -under)
+            chatTranscript
             // A stack of its own, laid out before the list (which may get as short as nothing): with an attachment over the
             // shell's composer (a photo, a quote) the footer kept its height while the draft grew, and the field held a line
             // and a half of it, cut at its top (#3703, the open iPhone Duo on its side with the keyboard up). Priority on
             // the region alone did not do it. Not the classic composer's island, which takes what it is offered until it
             // has measured itself.
-            if !floatingCollapsed {
-                ChatRegion(name: "ChatFooter.body") {
-                    VStack(alignment: .leading, spacing: 0) {
-                        #if os(iOS)
-                        directionClearFooter
-                        #endif
-                        pickOrFooter
-                    }
-                    .frame(maxWidth: readingMeasure, alignment: .leading)
-                    .frame(maxWidth: .infinity)
-                }
-                    // Never wider than the page offers, whatever it holds (#18438). Pinning leading alignment keeps
-                    // the action bar and composer horizontally anchored across keyboard height transitions (#32101).
-                    .frame(minWidth: .zero, maxWidth: .infinity, alignment: .leading)
-                    .layoutPriority(usesShellComposer ? 1 : 0)
-                    #if os(iOS)
-                    .overlay(alignment: .top) { MessageCopyToast(menu: menu) }
-                    #endif
-                    // What the footer takes of the page: the pending cards grow into the rest while the keyboard is up.
-                    // Exact, like the cards' own height inside it (`PendingCards.shown`): the cards take one from the other for
-                    // what the footer holds besides them, which must not move with their own height (#1580).
-                    .onGeometryChange(for: CGFloat.self) { geometry in
-                        #if DEBUG || PERF_SIGNPOST
-                        ChatBaseline.count("footerMeasurement")
-                        #endif
-                        return geometry.size.height
-                    } action: { h in
-                        if abs(footerRoom.footer - h) >= 0.5 { footerRoom.footer = h }
-                    }
-                    #if DEBUG
-                    // Where the foot of the conversation actually landed on the window, noted with the shell's events so
-                    // a test can read the whole history after a push instead of racing it (#25538): the footer went below
-                    // the screen for about a frame as a chat was pushed, which no query made in time could catch.
-                    .onGeometryChange(for: CGFloat.self) {
-                        $0.frame(in: .global).maxY // perf-ok: DEBUG only, one scalar, no release cost
-                    } action: { y in
-                        ShellTrace.shared.note("footer \(Int(y.rounded()))")
-                    }
-                    #endif
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
+            chatFooter
         }
         #if os(iOS)
         .overlay(alignment: .bottomTrailing) {
-            if floatingCollapsed {
-                compactFloatingBottomOverlay()
+            ChatRegion(name: "ChatCapsule.body") {
+                if compactFloatingCollapsed { compactFloatingBottomOverlay() }
             }
         }
         .background {
@@ -4755,23 +4767,6 @@ struct ChatView: View {
     @inline(never) func buildChatScroll(lines: [ChatLine]) -> AnyView {
         let store = store
         let pending = shownPending
-        let floatingCollapsed = compactFloatingCollapsed
-        let under: CGFloat = {
-            #if os(iOS)
-            floatingCollapsed ? 0 : underFooter
-            #else
-            underFooter
-            #endif
-        }()
-        let bottomContentMargin: CGFloat = {
-            #if os(iOS)
-            floatingCollapsed
-                ? CompactFloatingChromeMetrics.bottomScrollClearance(safeBottom: paneSafeBottom)
-                : underFooter
-            #else
-            underFooter
-            #endif
-        }()
         #if os(iOS)
         let questionLayout = scratch.questionReadLayout(for: shownKey, build: listBuild)
         let drawnThreshold = Double.ulpOfOne
@@ -4821,6 +4816,23 @@ struct ChatView: View {
         }
         .flippedBack() // the scroll view itself upside down; every row above is flipped back
         .coordinateSpace(.named(CodeBarTop.list)) // the list's frame, margins and all: where a pinned code bar's line starts
+        let viewport = ChatRegion(name: "ChatScrollViewport.body") {
+            scrollViewport(list, questionLayout: questionLayout)
+        }
+        return observeChatScroll(viewport, lines: lines, store: store)
+    }
+
+    private func scrollViewport(_ list: some View, questionLayout: ChatQuestionReadLayout?) -> some View {
+        let collapsed = compactFloatingLayoutCollapsed
+        let under: CGFloat = collapsed ? 0 : underFooter
+        #if os(iOS)
+        let bottomContentMargin = collapsed
+            ? CompactFloatingChromeMetrics.bottomScrollClearance(safeBottom: paneSafeBottom)
+            : under
+        #else
+        let bottomContentMargin = under
+        #endif
+        return list
         // Safe areas would land on the wrong ends of a flipped scroll view: ignore them and add the room ourselves.
         // (Content top = the composer side on screen, content bottom = the navigation side.) The newest end has the
         // room that says the conversation ends there (`endRoom`); it scrolls with the rows, so a little way up they still
@@ -4885,7 +4897,7 @@ struct ChatView: View {
             // Not for the keyboard: the newest stays above it, as it always has.
             if old.height > 0, !KeyboardState.shared.isUp { pin.resized(by: frame.edge - oldEdge) }
             #if os(iOS)
-            scratch.observeQuestionReads(questionLayout)
+            if let questionLayout { scratch.observeQuestionReads(questionLayout) }
             #endif
         }
         .scrollDismissesKeyboard(.interactively)
@@ -4900,7 +4912,7 @@ struct ChatView: View {
         }) { old, new in
             guard scratch.presentationActive else { return }
             #if os(iOS)
-            scratch.observeQuestionReads(questionLayout)
+            if let questionLayout { scratch.observeQuestionReads(questionLayout) }
             #endif
             scratch.offsetX = new.x
             #if DEBUG
@@ -4949,6 +4961,9 @@ struct ChatView: View {
         .onScrollPhaseChange { old, phase in
             if scratch.presentationActive || phase == .idle { handleScrollPhaseChange(from: old, to: phase) }
         }
+    }
+
+    @inline(never) private func observeChatScroll(_ list: some View, lines: [ChatLine], store: ChatStore) -> AnyView {
         // In parts: as one expression Xcode 26.0 could not type-check it in time (#2571), and Xcode 26.3 not even in two (#2963).
         let base = list
         .environment(menu)

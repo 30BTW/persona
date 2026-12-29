@@ -165,16 +165,8 @@ extension ChatView {
 
 
     #if os(iOS)
-    var compactFloatingInputs: CompactFloatingChromeInputs {
-        let s = session
-        let autoResumeStopped = s?.isStopped == true && canAutoResumeStopped()
-        let hasBlockingCard = !pendingCards.isEmpty
-            || dock.trayOpen
-            || (s?.isStopped == true && !autoResumeStopped)
-            || s?.isTerminalOnly == true
-            || (s?.canSend == false && !autoResumeStopped && s?.sourceSubtitle != nil)
-            || (s == nil && model.missingSessionReason(key) != nil)
-        return CompactFloatingChromeInputs(
+    private var floatingEligibility: CompactFloatingChromeInputs {
+        CompactFloatingChromeInputs(
             preferenceEnabled: compactFloatingChrome,
             isCompactWidth: horizontalSizeClass == .compact,
             isBackgroundActivity: backgroundActivity,
@@ -183,21 +175,39 @@ extension ChatView {
             isHostedSheet: host != nil,
             isChatPane: pane == .chat,
             isPickMode: pick.on,
-            isSideBars: sideBars,
-            isFocused: composerTyping,
-            hasDraft: floatingChrome.hasDraft,
-            hasAttachments: floatingChrome.hasAttachments,
-            isDictating: floatingChrome.isDictating,
-            hasMentionMenu: mentionOpen,
-            hasBlockingFooterContent: hasBlockingCard,
-            attachPresented: floatingChrome.isAttachPresented
+            isSideBars: sideBars
         )
     }
 
-    var compactFloatingActive: Bool { compactFloatingInputs.isEligible }
+    var compactFloatingInputs: CompactFloatingChromeInputs {
+        var inputs = floatingEligibility
+        guard inputs.isEligible else { return inputs }
+        let s = session
+        let autoResumeStopped = s?.isStopped == true && canAutoResumeStopped()
+        let hasBlockingCard = !pendingCards.isEmpty
+            || dock.trayOpen
+            || (s?.isStopped == true && !autoResumeStopped)
+            || s?.isTerminalOnly == true
+            || (s?.canSend == false && !autoResumeStopped && s?.sourceSubtitle != nil)
+            || (s == nil && model.missingSessionReason(key) != nil)
+        inputs.isFocused = composerTyping
+        inputs.hasDraft = floatingChrome.hasDraft
+        inputs.hasAttachments = floatingChrome.hasAttachments
+        inputs.isDictating = floatingChrome.isDictating
+        inputs.hasMentionMenu = mentionOpen
+        inputs.hasBlockingFooterContent = hasBlockingCard
+        inputs.attachPresented = floatingChrome.isAttachPresented
+        return inputs
+    }
+
+    var compactFloatingActive: Bool { floatingEligibility.isEligible }
 
     var compactFloatingCollapsed: Bool {
-        floatingChrome.state.isCollapsed(for: compactFloatingInputs)
+        !floatingChrome.manuallyExpanded && compactFloatingInputs.canCollapse
+    }
+
+    var compactFloatingLayoutCollapsed: Bool {
+        !floatingChrome.reservesFooterSpace && compactFloatingInputs.canCollapse
     }
 
     @inline(never) func handleCompactFloatingDrag(delta: CGFloat) {
@@ -258,9 +268,8 @@ extension ChatView {
             },
             onExpand: {
                 Haptics.tap()
-                withAnimation(Theme.Motion.reduced ? nil : Theme.Motion.layout) {
-                    floatingChrome.expandAndFocus()
-                }
+                // Show the warm shell at full opacity on the tap frame.
+                floatingChrome.expandAndFocus()
             },
             onScrollToBottom: jumpToEnd
         )
@@ -276,13 +285,6 @@ extension ChatView {
             controller: floatingChrome,
             onDraftOrAttachmentSettled: { settleCompactFloatingIfIdle() }
         )
-        .onChange(of: model.composerFocus == key) { _, wantsFocus in
-            if wantsFocus {
-                withAnimation(Theme.Motion.reduced ? nil : Theme.Motion.layout) {
-                    floatingChrome.expandAndFocus()
-                }
-            }
-        }
         .onChange(of: floatingChrome.isAttachPresented) { _, presented in
             if !presented { settleCompactFloatingIfIdle() }
         }
@@ -305,7 +307,7 @@ extension ChatView {
     }
     #else
     var compactFloatingActive: Bool { false }
-    var compactFloatingCollapsed: Bool { false }
+    var compactFloatingLayoutCollapsed: Bool { false }
     #endif
 
     /// The finger lifted: never stay half folded. At the newest the chrome folds (the page is all chat); elsewhere
