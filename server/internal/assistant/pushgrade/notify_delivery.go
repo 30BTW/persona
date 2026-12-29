@@ -1,6 +1,8 @@
 package pushgrade
 
 import (
+	"cmp"
+	"fmt"
 	"slices"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -89,6 +91,43 @@ func Missed(res assistantwire.NotifyResult) string {
 		return MissedFiltered
 	}
 	return MissedNoDevice
+}
+
+func DecisionPushNotice(receipt *assistantwire.NotifyResult, err error) string {
+	if err != nil {
+		return " The decision push request failed. The server will retry."
+	}
+	if receipt == nil {
+		return ""
+	}
+	result := *receipt
+	missed := Missed(result)
+	if missed == "" && result.Devices == nil {
+		missed = result.Reason
+	}
+	switch missed {
+	case MissedHubAway:
+		return " The decision push is queued in the local outbox. Submission to the push service is not confirmed."
+	case MissedUnknown:
+		return " The decision push was a duplicate. The original outcome is unknown."
+	case MissedHeld:
+		return fmt.Sprintf(" The server held back the decision push (%q).", cmp.Or(result.Reason, "reason not reported"))
+	case ReasonMuted:
+		return " The decision push was suppressed because notifications are muted."
+	case ReasonNotifyCooldown:
+		return " The decision push was suppressed during the notification cooldown."
+	case MissedKept:
+		return " No device was selected now. The decision push was kept for offline devices to reconnect."
+	case MissedFiltered:
+		return " Notification settings filtered out all devices. No decision push went out."
+	case MissedNoDevice:
+		return " No device was available for the decision push. No push went out."
+	case "":
+		return " The server submitted your recommendation to the push pipeline. Device delivery and display are not confirmed. " +
+			"If offered, \"OK\" takes the recommendation and sends it to the task's agent, ending the decision (drop your question about it then)."
+	default:
+		return " The outcome of the decision push is unconfirmed."
+	}
 }
 
 // Delivered reports whether res answers for a notice actually handed to a device route: a positive device

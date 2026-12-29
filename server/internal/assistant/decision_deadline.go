@@ -135,7 +135,7 @@ func (s *Service) handleTaskDeadline(ctx context.Context, id string, asked, now 
 // remindOverdue reminds the owner of task id's decision that cannot be undone and is past its deadline: the decision push again (it says it is overdue), and its card again when it had one.
 func (s *Service) remindOverdue(ctx context.Context, id string, asked, now time.Time) {
 	held, _ := s.accept.Ask(id)
-	if sent, _ := s.pushDecisionAbout(ctx, id, asked); sent && !s.attentionMode().HoldsDecisions(ctx) && s.accept.EndWait(ctx, id, asked, now) {
+	if receipt, _ := s.pushDecisionAbout(ctx, id, asked); receipt != nil && !s.attentionMode().HoldsDecisions(ctx) && s.accept.EndWait(ctx, id, asked, now) {
 		s.askChanged(ctx)
 		if t, ok := s.todoNow(id); ok { // one still held for a briefing is not pushed a second time, and told as when it is
 			s.tellMainOfHeld(ctx, t, &held)

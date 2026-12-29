@@ -97,18 +97,18 @@ func (s *Service) sweepWaitingDecisions(now time.Time) {
 		if cur, ok := s.accept.Ask(id); !ok || !cur.Open(taskFacts(t)) || pushDue(&cur, briefed, last, now) == "" || !cur.AskedAt.Equal(a.AskedAt) {
 			continue // answered, or a briefing brought it to the owner, while the others were pushed
 		}
-		sent, err := s.pushDecisionErr(ctx, id)
+		receipt, err := s.pushDecisionErr(ctx, id)
 		if err != nil {
 			continue // logged where it failed; tried again on the next sweep
 		}
-		if !sent && !a.RaisedAt.IsZero() || !s.accept.EndWait(ctx, id, a.AskedAt, now) {
+		if receipt == nil && !a.RaisedAt.IsZero() || !s.accept.EndWait(ctx, id, a.AskedAt, now) {
 			continue // back in Needs you of a muted conversation: nothing went out, so it is not counted as pushed
 		}
 		s.askChanged(ctx)
 		if !a.RaisedAt.IsZero() {
 			last = now
 		}
-		s.logf("task %s: its decision was pushed: %s", id, why)
+		s.logf("task %s: decision push attempt ended: %s", id, why)
 		s.tellMainOfHeld(ctx, t, &a)
 	}
 }

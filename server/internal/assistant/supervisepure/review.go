@@ -159,7 +159,7 @@ func ValidateReviewPostDecision(verdict string, decided, hasVisual, canWait, has
 // NeedsUserReviewReply formats the tool_result text returned after task_review(verdict="needs_user").
 func NeedsUserReviewReply(
 	todoID, deadlineStr, whyOwner, notHeld, waitBacklogHint, visualNotice string,
-	reversible, grants, over, overSafetyCap, held, briefingOn, heldMainTold, phone, carded, hasRecommend, background bool,
+	reversible, grants, over, overSafetyCap, held, briefingOn, heldMainTold bool, pushNotice string, carded, hasRecommend, background bool,
 	overCount, reworkCap, maxTotalReworkRounds int,
 ) string {
 	pushed := ""
@@ -211,11 +211,10 @@ func NeedsUserReviewReply(
 			todoID, was, where, pushed, heldMainNote) + waitBacklogHint + visualNotice
 	}
 	if notHeld != "" {
-		pushed += " can_wait was ignored (" + notHeld + "): it is pushed as usual."
+		pushed += " can_wait was ignored (" + notHeld + ")."
 	}
-	if phone {
-		pushed += " A push with your recommendation also went to their phone; its \"OK\" takes the recommendation and sends it " +
-			"to the task's agent, which ends the decision too (drop a question of yours about it then)."
+	if pushNotice != "" {
+		pushed += pushNotice + " Don't push it again."
 	}
 	if carded {
 		said := "a card with what they are to decide went to them in Lark, and their answer goes to the task's agent"
@@ -235,8 +234,8 @@ func NeedsUserReviewReply(
 			was = overLabel()
 		}
 		tell := "Push what is to decide, with your recommendation, to the user with notify_user (they do not read this conversation)"
-		if phone {
-			tell = "Don't push it again"
+		if pushNotice != "" {
+			tell = "Leave the decision in Needs you"
 		}
 		return fmt.Sprintf("Task %s%s waits for the user (needs_user), and the main conversation was told. %s; review it again once "+
 			"they decide (that also ends the decision the briefing lists for it).%s", todoID, was, tell, pushed) + visualNotice
@@ -246,8 +245,12 @@ func NeedsUserReviewReply(
 			"still missing and ask how to go on (ask_user or in your answer); review it again once they decide (that also ends the decision "+
 			"the briefing lists for it).%s", todoID, overLabel(), pushed) + waitBacklogHint + visualNotice
 	}
-	return fmt.Sprintf("Task %s waits for the user. Ask them (ask_user, or in your answer, pushed with notify_user if they are away); "+
-		"review it again once they decide (that also ends the decision the briefing lists for it).%s", todoID, pushed) + waitBacklogHint + visualNotice
+	ask := "Ask them (ask_user, or in your answer, pushed with notify_user if they are away)"
+	if pushNotice != "" {
+		ask = "Ask them (ask_user or in your answer)"
+	}
+	return fmt.Sprintf("Task %s waits for the user. %s; "+
+		"review it again once they decide (that also ends the decision the briefing lists for it).%s", todoID, ask, pushed) + waitBacklogHint + visualNotice
 }
 
 // AcceptedReviewReply formats the tool_result text returned after task_review(verdict="accepted") closes a task.

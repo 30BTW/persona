@@ -50,7 +50,7 @@ func TestLegacyTerminalResumeDecisionRemindedOnceAtDeadline(t *testing.T) {
 			if row := e.s.todoAsks(t.Context())["task"]; row.Risk != assistantwire.OwnerAskRiskOpen || row.Default != defaultNever {
 				t.Fatalf("manual recommendation before deadline: risk %q, default %q", row.Risk, row.Default)
 			}
-			if sent, _ := e.s.pushDecisionErr(t.Context(), "task"); !sent {
+			if receipt, _ := e.s.pushDecisionErr(t.Context(), "task"); receipt == nil {
 				t.Fatal("missing initial decision push")
 			}
 			initial := e.f.pushed()[0]
@@ -292,9 +292,9 @@ func TestTerminalResumeOverduePushRechecksRoundAndTask(t *testing.T) {
 			case "replace":
 				acceptancetest.Edit(e.s.accept, "task", func(a *acceptance.Ask) { a.AskedAt = a.AskedAt.Add(time.Minute) })
 			}
-			sent, err := e.s.pushDecisionAbout(t.Context(), "task", checked.AskedAt)
-			if err != nil || sent || deadlinePushes(e.f, "task") != 0 {
-				t.Fatalf("obsolete round sent: %v, error %v, pushes %d", sent, err, deadlinePushes(e.f, "task"))
+			receipt, err := e.s.pushDecisionAbout(t.Context(), "task", checked.AskedAt)
+			if err != nil || receipt != nil || deadlinePushes(e.f, "task") != 0 {
+				t.Fatalf("obsolete round receipt: %v, error %v, pushes %d", receipt, err, deadlinePushes(e.f, "task"))
 			}
 		})
 	}
