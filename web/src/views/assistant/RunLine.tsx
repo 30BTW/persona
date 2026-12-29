@@ -20,15 +20,27 @@ export function RunLine({ run, now, onOpen, showTitle }: { run: Run; now: Date; 
   const sid = origin ? run.origin_session_id : run.session_id;
   const mid = origin ? run.origin_machine_id : run.machine_id;
   const open = sid && onOpen ? () => onOpen(sid, mid) : undefined;
+  const waited = phase === "unconfirmed" && run.waiting_at_exit && !run.delivery_unknown;
+  const evidence = waited || run.progress_saved;
+  const status = runStatusWord(run);
+  const detail = runDetail(run, evidence);
   const body = (
     <>
-      <RunMark phase={phase} label={runStatusWord(run)} />
+      <RunMark phase={phase} label={status} />
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-meta text-ink">{showTitle ? run.title : at ? momentLabel(at, now) : runStatusWord(run)}</span>
-        <span className={cx("block truncate text-submeta", failed ? "text-red" : "text-ink-3")}>
+        <span className="block truncate text-meta text-ink">{showTitle ? run.title : at ? momentLabel(at, now) : status}</span>
+        <span className={cx("block text-submeta", evidence ? "[overflow-wrap:anywhere]" : "truncate", failed ? "text-red" : "text-ink-3")}>
           {showTitle && at ? `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")} · ` : ""}
-          {phase === "succeeded" && !run.quiet && <>{runStatusWord(run)} · </>}
-          {runDetail(run)}
+          {evidence ? (
+            <>
+              {status}
+              {waited && <> · {t("lib-routines.waited_for_reply")}</>}
+              {run.progress_saved && <> · {t("lib-routines.progress_saved")}</>}
+              {detail && <span className="block truncate">{detail}</span>}
+            </>
+          ) : (
+            <>{phase === "succeeded" && !run.quiet && <>{status} · </>}{detail}</>
+          )}
           {origin && <> · {t("assistant-taskeditor.open_source")}</>}
         </span>
       </span>

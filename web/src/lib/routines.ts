@@ -775,17 +775,18 @@ export function runStatusWord(r: RunEvidence): string {
 }
 
 /** "Run manually" / the error / "On time" / "21 seconds late" / "3 minutes late" / "2 hours late". */
-export function runDetail(r: Run): string {
+export function runDetail(r: Run, statusShown = false): string {
   let detail: string;
   const phase = runPhase(r);
-  if (phase === "accepted" || phase === "running" || phase === "unconfirmed") detail = runStatusWord(r);
-  else if (phase === "failed" || phase === "skipped") detail = r.owner_skipped ? runStatusWord(r) : r.error || runStatusWord(r);
-  else if (r.quiet) detail = r.summary ? `${runStatusWord(r)} · ${r.summary}` : runStatusWord(r);
+  const status = statusShown ? "" : runStatusWord(r);
+  if (phase === "accepted" || phase === "running" || phase === "unconfirmed") detail = status;
+  else if (phase === "failed" || phase === "skipped") detail = r.owner_skipped ? status : r.error || status;
+  else if (r.quiet) detail = [status, r.summary].filter(Boolean).join(" · ");
   else if (r.summary) detail = r.summary;
   else if (r.manual) detail = t("lib-routines.run_manual");
   else {
     const at = parseTime(r.at), due = parseTime(r.due);
-    if (!at || !due) detail = runStatusWord(r);
+    if (!at || !due) detail = status;
     else {
       const late = (at.getTime() - due.getTime()) / 1000;
       if (late < 5) detail = t("lib-routines.run_on_time");
@@ -794,14 +795,7 @@ export function runDetail(r: Run): string {
       else detail = t("lib-routines.late_hours", { count: Math.floor(late / 3600) });
     }
   }
-  if (phase === "unconfirmed" && r.waiting_at_exit && !r.delivery_unknown) {
-    detail += ` · ${t("lib-routines.waited_for_reply")}`;
-  }
-  if (r.progress_saved) {
-    const saved = t("lib-routines.progress_saved");
-    detail = phase === "succeeded" ? `${saved} · ${detail}` : `${detail} · ${saved}`;
-  }
-  if (r.compatibility_fallback === "legacy_task_execution") return `${detail} · ${t("lib-routines.run_legacy_fallback")}`;
+  if (r.compatibility_fallback === "legacy_task_execution") return [detail, t("lib-routines.run_legacy_fallback")].filter(Boolean).join(" · ");
   return detail;
 }
 

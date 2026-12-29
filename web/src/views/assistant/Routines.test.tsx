@@ -166,6 +166,14 @@ describe("routine run history loading", () => {
     expect(text()).toContain(t("lib-routines.status_succeeded"));
     expect(text()).toContain(t("lib-routines.progress_saved"));
     expect(text()).not.toContain(t("lib-routines.waited_for_reply"));
+
+    const reason = "Could not load the latest billing statement from the connected account.";
+    runsReply = () => json({ runs: [{ ...run, phase: "failed", status: "failed", progress_saved: true, error: reason }] });
+    await refresh();
+    const error = [...history().querySelectorAll("span")].find(e => e.textContent === reason);
+    expect(error?.classList.contains("truncate")).toBe(true);
+    expect(error?.parentElement?.classList.contains("truncate")).toBe(false);
+    expect(error?.parentElement?.textContent).toContain(t("lib-routines.progress_saved"));
   });
 
   it("keeps receipts, working and unknown outcomes neutral and opens only the recorded chat", async () => {
