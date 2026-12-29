@@ -220,16 +220,24 @@ object MarkdownRenderer {
      * The WebView, made and loaded once per window: behind everything in the window's root, fully transparent (the
      * capture draws it regardless), out of touch and accessibility.
      */
-    @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
     private suspend fun page(host: View): WebView {
         // The activity's own window, also for Markdown in a dialog, a sheet or a popup (their roots come and go, and a
         // popup's root takes no views).
         val activity = host.context.activity() ?: throw Failure(host.context.getString(R.string.designsystem_render_no_window))
         val root = activity.window?.decorView as? FrameLayout ?: throw Failure(activity.getString(R.string.designsystem_render_no_window))
-        web?.let { current ->
-            if (current.isAttachedToWindow && current.parent === root) { loaded?.await(); return current }
+        val view = web?.takeIf { it.isAttachedToWindow && it.parent === root } ?: run { discard(); load(activity, root) }
+        // Cancelled (the block left the screen or changed), only this wait ends: the page goes on loading for the next drawing.
+        val ok = try { withTimeoutOrNull(20_000) { checkNotNull(loaded).await() } != null } catch (_: Failure) { false }
+        if (!ok) {
             discard()
+            throw Failure(activity.getString(R.string.designsystem_render_page_not_loaded))
         }
+        return view
+    }
+
+    /** A new page in [root], still loading. */
+    @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
+    private fun load(activity: Activity, root: FrameLayout): WebView {
         val ready = CompletableDeferred<Unit>()
         val view = WebView(activity).apply {
             alpha = 0f
@@ -267,16 +275,11 @@ object MarkdownRenderer {
             }
         })
         // Laid out as large as a formula's line or a diagram can be, so drawing one rarely has to resize the page.
-        val px = host.resources.displayMetrics.density
+        val px = activity.resources.displayMetrics.density
         root.addView(view, 0, FrameLayout.LayoutParams(((MAX_WIDTH + 128) * px).toInt(), (1024 * px).toInt()))
         web = view
         loaded = ready
         view.loadUrl(PAGE)
-        val ok = runCatching { withTimeoutOrNull(20_000) { ready.await() } }.getOrNull() != null
-        if (!ok) {
-            discard()
-            throw Failure(activity.getString(R.string.designsystem_render_page_not_loaded))
-        }
         return view
     }
 

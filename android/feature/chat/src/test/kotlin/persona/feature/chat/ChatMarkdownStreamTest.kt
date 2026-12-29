@@ -19,7 +19,7 @@ class ChatMarkdownStreamTest {
             for (end in 0..text.length) {
                 val prefix = text.substring(0, end)
                 val actual = stream.parse(prefix, streaming = true, previous = previous)
-                assertEquals("$name, the first $end characters", compileWhole(prefix), actual.render.blocks)
+                assertEquals("$name, the first $end characters", compileWhole(prefix, streaming = true), actual.render.blocks)
                 previous = actual
             }
         }
@@ -27,7 +27,7 @@ class ChatMarkdownStreamTest {
 
     @Test fun aStreamCutAnywhereGoesOnToTheWholeText() {
         for ((name, text) in corpus) {
-            val whole = compileWhole(text)
+            val whole = compileWhole(text, streaming = true)
             for (end in cuts(text)) {
                 val stream = ChatMarkdownStream(::parseWhole)
                 val first = stream.parse(text.substring(0, end), streaming = true)
@@ -35,6 +35,35 @@ class ChatMarkdownStreamTest {
                     stream.parse(text, streaming = true, previous = first).render.blocks)
             }
         }
+    }
+
+    @Test fun aDiagramOrFormulaIsCodeUntilItsFenceCloses() {
+        for ((language, drawn) in listOf("mermaid" to ChatMarkdownContentType.Diagram, "math" to ChatMarkdownContentType.Math)) {
+            val open = "Before\n\n```$language\na\n\nb\n"
+            val text = "$open```\n\nAfter"
+            val stream = ChatMarkdownStream(::parseWhole)
+            var step: ChatMarkdownStep? = null
+            fun fence() = step!!.render.blocks.first { it.content is ChatMarkdownBlockContent.Fenced }
+            for (end in open.indexOf(language) + language.length..text.length) {
+                step = stream.parse(text.substring(0, end), streaming = true, previous = step)
+                val closed = end >= open.length + 3
+                assertEquals("$language, the first $end characters", if (closed) drawn else ChatMarkdownContentType.Code, fence().contentType)
+                assertEquals(!closed, (fence().content as ChatMarkdownBlockContent.Fenced).open)
+            }
+            // A reply that ends without closing it draws what there is.
+            step = stream.parse(open, streaming = false, previous = stream.parse(open, streaming = true))
+            assertEquals(drawn, fence().contentType)
+        }
+    }
+
+    @Test fun aFenceInAListIsOpenUntilItClosesOrTheListEnds() {
+        fun open(text: String, streaming: Boolean = true) =
+            compileWhole(text, streaming).map { it.content }.filterIsInstance<ChatMarkdownBlockContent.Formatted>().map { it.openFence }
+        val item = "- item\n\n  ```mermaid\n  a\n"
+        assertEquals(listOf(true), open(item))
+        assertEquals(listOf(false), open(item, streaming = false))
+        assertEquals(listOf(false), open("$item  ```\n"))
+        assertEquals(listOf(false, false), open("$item\nThe list has ended.\n"))
     }
 
     @Test fun aLongReplyParsesOnlyItsTailWhileItStreams() {
@@ -99,10 +128,10 @@ class ChatMarkdownStreamTest {
     }
 
     companion object {
-        internal fun compileWhole(source: String): List<ChatMarkdownBlock> {
+        internal fun compileWhole(source: String, streaming: Boolean = false): List<ChatMarkdownBlock> {
             val result = parseMarkdown(source, flavour = PersonaGfmFlavourDescriptor()) as? MarkdownResult.Success
                 ?: return emptyList()
-            return compileChatMarkdownBlocks(result.node.children, source, result.referenceLinkHandler)
+            return compileChatMarkdownBlocks(result.node.children, source, result.referenceLinkHandler, streaming = streaming)
         }
 
         /** Where [aStreamCutAnywhereGoesOnToTheWholeText] cuts [text] (a whole parse at every cut of every text is O(n²)):
