@@ -7,6 +7,7 @@ import { AgentTaskGrouping } from '../models/AgentTaskGrouping';
 import { LengthMetrics } from '@kit.ArkUI';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { Colors } from '../design/Colors';
+import { ButtonStyles } from '../design/Controls';
 import { Symbols } from '../design/Symbols';
 import { Tokens } from '../design/Tokens';
 import { PhoneNavigationIcon, PhoneSectionTitle, PhoneStyle } from '../design/PhoneStyle';
@@ -551,8 +552,52 @@ export struct ProjectsPage {
     }.width('100%').padding({ left: 14, right: 14, top: 10, bottom: 10 }).constraintSize({ minHeight: 52 })
       .accessibilityGroup(true).accessibilityText(title + (detail ? ' · ' + detail : '')).onClick(action).id(identity)
   }
+  private showsCatalogUnavailableEmptyCard(): boolean {
+    return (this.page === 'projects' || this.page === 'machine_projects' || (this.page === 'project' && !!this.project())) &&
+      !this.showGroupedResults && this.catalog.partial && !this.lines.length && !this.catalog.loading &&
+      !this.catalog.browser.query && !this.catalog.browser.machine;
+  }
+
   @Builder message(value: string) {
     Text(value).fontSize(Tokens.typeSize('secondary', this.isCompact)).minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary')).fontColor(Colors.secondary).padding(16).width('100%').textAlign(TextAlign.Start)
+  }
+  @Builder private catalogUnavailableCard(retryId: string) {
+    Row({ space: Tokens.spaceM }) {
+      SymbolGlyph($r('sys.symbol.exclamationmark_circle'))
+        .fontSize('18vp')
+        .fontColor([Colors.secondary])
+        .flexShrink(0)
+        .accessibilityLevel('no')
+      Text(tr('project_catalog_unavailable'))
+        .fontSize(Tokens.typeSize('secondary', this.isCompact))
+        .minFontScale(Tokens.typeMinScale('secondary'))
+        .maxFontScale(Tokens.typeMaxScale('secondary'))
+        .fontColor(Colors.secondary)
+        .layoutWeight(1)
+        .textAlign(TextAlign.Start)
+      Button(tr('retry'), { type: ButtonType.Capsule, buttonStyle: ButtonStyleMode.NORMAL })
+        .fontSize(Tokens.typeSize('buttonSecondary', this.isCompact))
+        .minFontScale(Tokens.typeMinScale('buttonSecondary'))
+        .maxFontScale(Tokens.typeMaxScale('buttonSecondary'))
+        .fontWeight(FontWeight.Medium)
+        .fontColor(Colors.link)
+        .backgroundColor(Colors.selection)
+        .constraintSize({ minHeight: 36 })
+        .responseRegion(ButtonStyles.barTouchRegion(36))
+        .padding({ left: Tokens.spaceM, right: Tokens.spaceM })
+        .enabled(!this.catalog.loading)
+        .accessibilityText(tr('retry'))
+        .onClick(() => { Haptics.tap(); this.onRefresh(); })
+        .id(retryId)
+    }
+    .width('100%')
+    .alignItems(VerticalAlign.Center)
+    .padding({ left: Tokens.spaceL, right: Tokens.spaceM, top: Tokens.spaceM, bottom: Tokens.spaceM })
+    .margin({ top: Tokens.spaceXs, bottom: Tokens.spaceM })
+    .backgroundColor(Colors.surface)
+    .borderRadius(PhoneStyle.cardRadius)
+    .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: PhoneStyle.cardBorder(nativeEnvironment.dark), radius: PhoneStyle.cardRadius })
+    .shadow(PhoneStyle.cardElevation(nativeEnvironment.dark))
   }
   @Builder machineMenu() {
     Menu() {
@@ -1056,8 +1101,11 @@ export struct ProjectsPage {
           }.id('projects.repository_summary')
           this.outlineItems()
           if (!this.lines.length && !this.catalog.loading) ListItem() {
-            this.message(tr(this.catalog.browser.query || this.catalog.browser.machine ? 'no_results' :
-              this.catalog.partial ? 'project_catalog_unavailable' : 'project_empty'))
+            if (!this.catalog.browser.query && !this.catalog.browser.machine && this.catalog.partial) {
+              this.catalogUnavailableCard('projects.empty.retry')
+            } else {
+              this.message(tr(this.catalog.browser.query || this.catalog.browser.machine ? 'no_results' : 'project_empty'))
+            }
           }
         }.layoutWeight(1).width('100%').scrollBar(BarState.Off).maintainVisibleContentPosition(true)
           .onAreaChange(() => this.restorePosition())
@@ -1268,7 +1316,8 @@ export struct ProjectsPage {
         this.outlineItems()
         if (!this.lines.length) ListItem() {
           if (this.catalog.loading) LoadingProgress().width(28).height(28).margin(12)
-          else this.message(tr(this.agentFilterActive ? 'no_results' : this.catalog.partial ? 'project_catalog_unavailable' : 'project_empty'))
+          else if (!this.agentFilterActive && this.catalog.partial) this.catalogUnavailableCard('agents.repositories.retry')
+          else this.message(tr(this.agentFilterActive ? 'no_results' : 'project_empty'))
         }
       }.width('100%').padding({left:this.floatingAgentCards?0:4,right:this.floatingAgentCards?0:4}).id('agents.repositories')
         .onAreaChange((_old: Area, area: Area) => {
@@ -1283,7 +1332,7 @@ export struct ProjectsPage {
       if (this.catalog.loading && !this.catalog.projects.length) LoadingProgress().width(29).height(29).margin(14)
       if (this.catalog.startError) this.message(tr('project_start_unavailable'))
       if (this.catalog.notice) Text(this.catalog.notice).fontSize(Tokens.typeSize('secondary', this.isCompact)).minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary')).fontColor(Colors.link).width('100%').padding({ left: 18, right: 18, top: 4, bottom: 7 }).id('tree.result')
-      if (this.catalog.partial) {
+      if (this.catalog.partial && !this.showsCatalogUnavailableEmptyCard()) {
         Row({ space: 6 }) {
           Text(tr('project_catalog_partial')).fontSize(Tokens.typeSize('secondary', this.isCompact)).minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary')).fontColor(Colors.secondary).layoutWeight(1)
           Button(tr('refresh'), { buttonStyle: ButtonStyleMode.TEXTUAL }).fontSize(Tokens.typeSize('buttonSecondary', this.isCompact)).minFontScale(Tokens.typeMinScale('buttonSecondary')).maxFontScale(Tokens.typeMaxScale('buttonSecondary')).constraintSize({ minHeight: Tokens.controlBar }).enabled(!this.catalog.loading).onClick(() => this.onRefresh()).id('projects.retry')

@@ -33,7 +33,7 @@ export struct ComposerHoldHint {
         .fontSize(Tokens.typeSize('secondary', nativeEnvironment.isCompactSlab))
         .minFontScale(0.75)
         .maxFontScale(Tokens.typeMaxScale('secondary'))
-        .fontColor(Colors.tertiary)
+        .fontColor(Colors.secondary)
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .flexShrink(1)

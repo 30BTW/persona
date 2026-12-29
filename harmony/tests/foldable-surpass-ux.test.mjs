@@ -226,7 +226,7 @@ test('QuickCommandSheet, FoldInspectorPanel, SessionTools, and Index wire stage-
   assert.match(index, /this\.phone\.startPhonePan\(event\)/);
   assert.match(phone, /startPhonePan[\s\S]*this\.host\.overlayOpen\(\)/);
   assert.match(index, /overlayOpen:\s*\(\): boolean => this\.anyOverlayOpen\(\)[\s\S]*quickPaletteOpen:\s*this\.quickPaletteOpen/);
-  assert.match(phone, /peerSegmentWidth\(\)[\s\S]*chromeBudget[\s\S]*paletteReserve[\s\S]*topicsReserve/);
+  assert.match(phone, /peerSegmentWidth\(\)[\s\S]*paletteReserve[\s\S]*topicsReserve[\s\S]*chromeBudget/);
   const workstation = readFileSync(new URL('../entry/src/main/ets/models/ShellWorkstation.ets', import.meta.url), 'utf8');
   assert.match(workstation, /resolveFoldKeyboardShortcut\(/);
   assert.match(workstation, /action === 'open_palette'/);

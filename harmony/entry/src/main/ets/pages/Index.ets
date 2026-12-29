@@ -682,7 +682,7 @@ struct Index {
   }
   @Builder placeButton(label:string,index:number,identity:string,action:() => void) {
     if (index === this.compactPeerIndex()) {
-      Button(tr(label),{type:ButtonType.Capsule}).width(this.phone.peerSegmentWidth()).constraintSize({minHeight:this.phone.peerSegmentHeight()}).padding({left:6,right:6})
+      Button(tr(label),{type:ButtonType.Capsule}).width(this.phone.peerSegmentWidth()).constraintSize({minHeight:this.phone.peerSegmentHeight()}).padding({left:this.environment.isCompactSlab ? 4 : 6,right:this.environment.isCompactSlab ? 4 : 6})
         .fontSize(this.phone.peerSegmentFontSize())
         .minFontScale(Tokens.typeMinScale('buttonPrimary'))
         .maxFontScale(Tokens.typeMaxScale('buttonPrimary'))
@@ -692,7 +692,7 @@ struct Index {
         .accessibilitySelected(true).accessibilityDescription(index===1 && this.waitingAgentCount ? tr('needs_you')+' '+this.waitingAgentCount : '')
         .bindMenu(this.selectedPeerMenu(index, this.conversationGroupActions.actionSnapshot())).id(identity)
     } else {
-      Button(tr(label),{type:ButtonType.Capsule}).width(this.phone.peerSegmentWidth()).constraintSize({minHeight:this.phone.peerSegmentHeight()}).padding({left:6,right:6})
+      Button(tr(label),{type:ButtonType.Capsule}).width(this.phone.peerSegmentWidth()).constraintSize({minHeight:this.phone.peerSegmentHeight()}).padding({left:this.environment.isCompactSlab ? 4 : 6,right:this.environment.isCompactSlab ? 4 : 6})
         .fontSize(this.phone.peerSegmentFontSize())
         .minFontScale(Tokens.typeMinScale('buttonPrimary'))
         .maxFontScale(Tokens.typeMaxScale('buttonPrimary'))
@@ -2566,7 +2566,7 @@ struct Index {
     }.padding(Tokens.inset)
   }
   @Builder private wideSidebarMainLabel() {
-    Row({ space: Tokens.inset }) { Image(this.look.avatarUri || $r('app.media.foreground')).width(Tokens.symbol).height(Tokens.symbol).objectFit(ImageFit.Contain); Text(tr('main_chat')).fontSize(Tokens.typeSize('bodyUi',Tokens.isCompactWidth(this.activeFoldLayout.masterWidth))).minFontScale(Tokens.typeMinScale('bodyUi')).maxFontScale(Tokens.typeMaxScale('bodyUi')).fontWeight(FontWeight.Medium).fontColor(Colors.ink).maxLines(1).textOverflow({overflow:TextOverflow.Ellipsis}).layoutWeight(1) }.padding({ left: 12, right: 12, top: Tokens.inset, bottom: Tokens.inset }).constraintSize({ minHeight: Tokens.header }).width('100%')
+    Row({ space: Tokens.inset }) { Image(this.look.avatarUri || $r('app.media.foreground')).width(Tokens.symbol).height(Tokens.symbol).objectFit(ImageFit.Contain); Text(tr('main_chat')).fontSize(Tokens.typeSize('bodyUi',Tokens.isCompactWidth(this.activeFoldLayout.masterWidth))).minFontScale(Tokens.typeMinScale('bodyUi')).maxFontScale(Tokens.typeMaxScale('bodyUi')).fontWeight(FontWeight.Medium).fontColor(Colors.ink).maxLines(1).wordBreak(WordBreak.BREAK_ALL).textOverflow({overflow:TextOverflow.Ellipsis}).layoutWeight(1) }.padding({ left: 12, right: this.sidebarDirectionTree.sidebarConversationTreesEnabled() ? 4 : 12, top: Tokens.inset, bottom: Tokens.inset }).constraintSize({ minHeight: Tokens.header }).width('100%')
   }
   @Builder mainEntry() {
     SidebarDirectionEntry({ model: this.model, tree: this.sidebarDirectionTree, home: 'main', selected: this.routes.isMainChatSelected(),

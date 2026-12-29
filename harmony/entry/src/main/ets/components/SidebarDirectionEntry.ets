@@ -130,7 +130,7 @@ export struct SidebarDirectionEntry {
         }
       }
       .width('100%')
-      .padding({ right: this.showsBranch ? Tokens.spaceS : 0 })
+      .padding({ right: this.showsBranch ? 2 : 0 })
       .onVisibleAreaChange([0, 1], (visible: boolean, ratio: number) => this.onHeaderVisibility(visible, ratio))
       .onDisAppear(() => this.onHeaderVisibility(false, 0))
       if (this.showsBranch && this.tree.isExpanded(this.home, this.homeId)) {

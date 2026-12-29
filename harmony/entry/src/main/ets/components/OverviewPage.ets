@@ -209,6 +209,20 @@ export struct OverviewPage {
     return fleet.cpuPercent !== null || fleet.memoryPercent !== null;
   }
 
+  private hasMeaningfulCpuTrend(): boolean {
+    const trend = this.overview.computers.cpuTrend;
+    let validCount = 0;
+    let hasPositive = false;
+    for (let i = 0; i < trend.length; i++) {
+      const value = trend[i];
+      if (value !== null && Number.isFinite(value)) {
+        validCount++;
+        if (value > 0) hasPositive = true;
+      }
+    }
+    return validCount >= 2 && hasPositive;
+  }
+
   private todayTokensText(): string {
     const today = this.overview.tokens.today;
     return today.source === 'none' ? tr('unknown') : TokenFormat.count(today.todayTokens);
@@ -328,7 +342,7 @@ export struct OverviewPage {
           .fontFeature(Tokens.tabularNumerals)
           .maxLines(1)
 
-        if (this.overview.computers.cpuTrend.length > 0) {
+        if (this.hasMeaningfulCpuTrend()) {
           Row({ space: 1 }) {
             ForEach(this.overview.computers.cpuTrend, (frac: number | null, _idx: number) => {
               Column() {
@@ -362,7 +376,7 @@ export struct OverviewPage {
           Column({ space: 2 }) {
             ForEach(this.overview.computers.previewExceptions, (item: ResourcesFleetException) => {
               if (this.overview.computers.previewExceptions.length === 1 &&
-                !this.hasFleetReading() && this.overview.computers.cpuTrend.length === 0) {
+                !this.hasFleetReading() && !this.hasMeaningfulCpuTrend()) {
                 Column({ space: 2 }) {
                   Row({ space: 4 }) {
                     Circle().width(6).height(6).fill(this.exceptionColor(item)).flexShrink(0)
@@ -659,7 +673,7 @@ export struct OverviewPage {
             .maxFontScale(Tokens.typeMaxScale('cardTitle'))
             .fontWeight(FontWeight.Bold)
             .fontColor(Colors.ink)
-            .maxLines(1)
+            .maxLines(2)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
 
           Text(

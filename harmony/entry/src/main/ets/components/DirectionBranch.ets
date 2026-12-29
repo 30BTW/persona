@@ -52,8 +52,9 @@ export struct DirectionBranchControl {
           chevronSize: Tokens.cappedFontVp('label', this.env.fontScale, this.env.isCompactSlab)
         })
       }
-      .width(Tokens.controlTouch)
+      .width(32)
       .height(Tokens.controlTouch)
+      .responseRegion({ x: -6, y: 0, width: 44, height: Tokens.controlTouch })
       .padding(0)
       .backgroundColor(Color.Transparent)
       .accessibilityText([this.node?.name || tr(this.node?.secretary ? 'main_chat' : 'phone_new_chat_title'),

@@ -14999,6 +14999,10 @@
     {
       "name": "chat_standard_width",
       "value": "Standard Width"
+    },
+    {
+      "name": "mail_detail_unavailable",
+      "value": "Email details are unavailable."
     }
   ]
 }

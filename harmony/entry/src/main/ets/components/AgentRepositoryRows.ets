@@ -116,6 +116,11 @@ export struct AgentRepositoryReclaimRows {
   build() {
     // Emit a single ListItemGroup root so ArkUI List lays out reclaim controls reliably beneath ProjectsPage.
     ListItemGroup() {
+      if (this.reclaimMachines.length > 0) {
+        ListItem() {
+          Divider().strokeWidth(Tokens.divider).color(Colors.divider).margin({ left: Tokens.inset, right: Tokens.inset, top: Tokens.spaceS, bottom: Tokens.spaceXs })
+        }
+      }
       ForEach(this.reclaimMachines, (machine: ResourceRow) => {
         ListItem() {
           MachineWorkspaceReclaim({ owner: this.model.directoryOwnerFor(machine)!, machine: machine,

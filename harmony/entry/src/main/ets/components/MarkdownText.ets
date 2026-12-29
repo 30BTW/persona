@@ -1295,111 +1295,40 @@ export struct MarkdownText {
     return !last || (last.kind !== 'code' && last.kind !== 'table');
   }
 
+  private compactWrappedCodeHeader(): boolean {
+    return this.environment.isCompactSlab && this.environment.fontScale >= 1.25;
+  }
+
   @Builder codeBlockCard(block: MarkdownBlock, blockKey: string) {
     this.codeBlockCardWithMetrics(block, blockKey, this.codeMetrics(block.text))
   }
 
   @Builder codeBlockCardWithMetrics(block: MarkdownBlock, blockKey: string, metrics: CodeBlockMetrics) {
     Column({ space: 0 }) {
-      Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, alignContent: FlexAlign.Center,
-        space: { main: LengthMetrics.vp(Tokens.spaceS), cross: LengthMetrics.vp(Tokens.spaceXs) } }) {
-        Text(formatCodeLanguageBadge(block.language.slice(0, 128)))
-          .fontFamily('monospace')
-          .fontSize(this.fixedType ? Tokens.cappedFontVp('badge', 1, false) : Tokens.typeSize('badge', this.environment.isCompactSlab))
-          .minFontScale(this.fixedType ? 1 : Tokens.typeMinScale('badge'))
-          .maxFontScale(this.fixedType ? 1 : Tokens.typeMaxScale('badge'))
-          .fontWeight(FontWeight.Medium)
-          .letterSpacing(0.6)
-          .fontColor(this.effectiveSecondary())
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-        if (metrics.lineCount > 0) {
-          Text(formatCodeLineCount(metrics.lineCount))
-            .fontFamily('monospace')
-            .fontSize(this.fixedType ? Tokens.cappedFontVp('label', 1, false) : Tokens.typeSize('label', this.environment.isCompactSlab))
-            .minFontScale(this.fixedType ? 1 : Tokens.typeMinScale('label'))
-            .maxFontScale(this.fixedType ? 1 : Tokens.typeMaxScale('label'))
-            .fontFeature(Tokens.tabularNumerals)
-            .fontColor(this.effectiveSecondary())
-            .maxLines(1)
+      if (this.compactWrappedCodeHeader()) {
+        Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, alignContent: FlexAlign.Center,
+          space: { main: LengthMetrics.vp(Tokens.spaceXs), cross: LengthMetrics.vp(Tokens.spaceXs) } }) {
+          this.codeHeaderMeta(block, metrics)
+          Blank().flexGrow(1)
+          this.codeHeaderActions(block, blockKey, metrics)
         }
-        Blank().flexGrow(1)
-        Button({ type: ButtonType.Capsule }) {
-          Row({ space: Tokens.spaceXs }) {
-            SymbolGlyph(this.isCodeWrapped(blockKey) ? $r('sys.symbol.arrow_left_arrow_right') : $r('sys.symbol.textformat'))
-              .fontSize('12vp')
-              .fontColor([this.isCodeWrapped(blockKey) ? this.effectiveLink() : this.effectiveSecondary()])
-            Text(tr(this.isCodeWrapped(blockKey) ? 'code_unwrap_lines' : 'code_wrap_lines'))
-              .fontSize(this.fixedType ? Tokens.cappedFontVp('label', 1, false) : Tokens.typeSize('label', this.environment.isCompactSlab))
-              .minFontScale(this.fixedType ? 1 : Tokens.typeMinScale('label'))
-              .maxFontScale(this.fixedType ? 1 : Tokens.typeMaxScale('label'))
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.isCodeWrapped(blockKey) ? this.effectiveLink() : this.effectiveSecondary())
-              .maxLines(1)
+          .width('100%')
+          .padding({ left: 10, right: 8, top: Tokens.spaceS, bottom: Tokens.spaceS })
+          .backgroundColor(this.effectiveCodeHunk())
+      } else {
+        Row({ space: Tokens.spaceXs }) {
+          Row() {
+            this.codeHeaderMeta(block, metrics)
           }
+            .layoutWeight(1)
+            .alignItems(VerticalAlign.Center)
+          this.codeHeaderActions(block, blockKey, metrics)
         }
-          .constraintSize({ minHeight: 26 })
-          .padding({ left: 9, right: 9, top: 4, bottom: 4 })
-          .backgroundColor(this.isCodeWrapped(blockKey)
-            ? this.effectiveSelection()
-            : Color.Transparent)
-          .border({
-            width: this.isCodeWrapped(blockKey) ? PhoneStyle.surfaceEdgeWidth(0.5) : 0,
-            color: this.isCodeWrapped(blockKey) ? this.effectiveLink() : Color.Transparent,
-            radius: Tokens.radiusCapsule
-          })
-          .responseRegion({ x: 0, y: -9, width: '100%', height: Tokens.controlBar })
-          .accessibilityText(tr(this.isCodeWrapped(blockKey) ? 'code_unwrap_lines' : 'code_wrap_lines'))
-          .bindTips(tr(this.isCodeWrapped(blockKey) ? 'code_unwrap_lines' : 'code_wrap_lines'))
-          .onClick(() => this.toggleCodeWrap(blockKey))
-          .id('markdown.code.wrap')
-        Button({ type: ButtonType.Capsule }) {
-          Row({ space: Tokens.spaceXs }) {
-            SymbolGlyph(this.copiedCodeKey === blockKey ? Symbols.check : IconActions.symbol('copy'))
-              .fontSize('12.5vp')
-              .fontColor([this.copiedCodeKey === blockKey ? this.effectivePositive() : this.effectiveSecondary()])
-              .symbolEffect(new ReplaceSymbolEffect(EffectScope.WHOLE, ReplaceEffectType.CROSS_FADE), !this.environment.reduceMotion && this.copiedCodeKey === blockKey ? 1 : 0)
-            Text(this.copiedCodeKey === blockKey ? tr('copied') : tr('copy'))
-              .fontSize(this.fixedType ? Tokens.cappedFontVp('label', 1, false) : Tokens.typeSize('label', this.environment.isCompactSlab))
-              .minFontScale(this.fixedType ? 1 : Tokens.typeMinScale('label'))
-              .maxFontScale(this.fixedType ? 1 : Tokens.typeMaxScale('label'))
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.copiedCodeKey === blockKey ? this.effectivePositive() : this.effectiveSecondary())
-              .maxLines(1)
-          }
-        }
-          .constraintSize({ minHeight: 26 })
-          .padding({ left: 10, right: 10, top: 4, bottom: 4 })
-          .backgroundColor(this.copiedCodeKey === blockKey
-            ? this.effectiveUnreadWash()
-            : Color.Transparent)
-          .border({
-            width: this.copiedCodeKey === blockKey ? 0.5 : 0,
-            color: this.copiedCodeKey === blockKey
-              ? this.effectivePositive()
-              : Color.Transparent,
-            radius: Tokens.radiusCapsule
-          })
-          .responseRegion({ x: -6, y: -9, width: 76, height: Tokens.controlBar })
-          .scale({
-            x: this.pressedCodeKey === blockKey ? MotionTokens.pressScale : 1,
-            y: this.pressedCodeKey === blockKey ? MotionTokens.pressScale : 1
-          })
-          .animation(Motion.release(this.environment.reduceMotion))
-          .onTouch((event: TouchEvent) => {
-            if (event.type === TouchType.Down) this.pressedCodeKey = blockKey;
-            else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
-              if (this.pressedCodeKey === blockKey) this.pressedCodeKey = '';
-            }
-          })
-          .accessibilityText(tr('copy') + (block.language ? ' ' + block.language : ''))
-          .bindTips(tr('copy'))
-          .onClick(() => this.copyCode(metrics.trimmed, blockKey))
-          .id('markdown.code.copy')
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+          .padding({ left: this.environment.isCompactSlab ? 10 : Tokens.spaceM, right: this.environment.isCompactSlab ? 8 : 10, top: Tokens.spaceS, bottom: Tokens.spaceS })
+          .backgroundColor(this.effectiveCodeHunk())
       }
-        .width('100%')
-        .padding({ left: Tokens.spaceM, right: 10, top: Tokens.spaceS, bottom: Tokens.spaceS })
-        .backgroundColor(this.effectiveCodeHunk())
       Divider().strokeWidth(Tokens.divider).color(this.effectiveDivider())
       if (this.isCodeWrapped(blockKey)) {
         Text() {
@@ -1462,6 +1391,120 @@ export struct MarkdownText {
         radius: Tokens.radiusCard
       })
       .shadow(this.chatReply ? PhoneStyle.cardElevation(this.isDarkTheme()) : { radius: 0, color: Color.Transparent })
+  }
+
+  @Builder private codeHeaderMeta(block: MarkdownBlock, metrics: CodeBlockMetrics) {
+    Row({ space: 6 }) {
+      Text(formatCodeLanguageBadge(block.language.slice(0, 128)))
+        .fontFamily('monospace')
+        .fontSize(this.fixedType ? Tokens.cappedFontVp('badge', 1, false) : Tokens.typeSize('badge', this.environment.isCompactSlab))
+        .minFontScale(this.fixedType ? 1 : Tokens.typeMinScale('badge'))
+        .maxFontScale(this.fixedType ? 1 : Tokens.typeMaxScale('badge'))
+        .fontWeight(FontWeight.Medium)
+        .letterSpacing(0.4)
+        .fontColor(this.effectiveSecondary())
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .flexShrink(1)
+      if (metrics.lineCount > 0) {
+        Text(formatCodeLineCount(metrics.lineCount))
+          .fontFamily('monospace')
+          .fontSize(this.fixedType ? Tokens.cappedFontVp('label', 1, false) : Tokens.typeSize('label', this.environment.isCompactSlab))
+          .minFontScale(this.fixedType ? 1 : Tokens.typeMinScale('label'))
+          .maxFontScale(this.fixedType ? 1 : Tokens.typeMaxScale('label'))
+          .fontFeature(Tokens.tabularNumerals)
+          .fontColor(this.effectiveSecondary())
+          .maxLines(1)
+          .flexShrink(0)
+      }
+    }
+      .alignItems(VerticalAlign.Center)
+      .constraintSize({ maxWidth: '100%' })
+  }
+
+  @Builder private codeHeaderActions(block: MarkdownBlock, blockKey: string, metrics: CodeBlockMetrics) {
+    Row({ space: Tokens.spaceXs }) {
+      Button({ type: ButtonType.Capsule }) {
+        Row({ space: 3 }) {
+          SymbolGlyph(this.isCodeWrapped(blockKey) ? $r('sys.symbol.arrow_left_arrow_right') : $r('sys.symbol.textformat'))
+            .fontSize('12vp')
+            .fontColor([this.isCodeWrapped(blockKey) ? this.effectiveLink() : this.effectiveSecondary()])
+          Text(tr(this.isCodeWrapped(blockKey) ? 'code_unwrap_lines' : 'code_wrap_lines'))
+            .fontSize(this.fixedType ? Tokens.cappedFontVp('label', 1, false) : Tokens.typeSize('label', this.environment.isCompactSlab))
+            .minFontScale(this.fixedType ? 1 : Tokens.typeMinScale('label'))
+            .maxFontScale(this.fixedType ? 1 : Tokens.typeMaxScale('label'))
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.isCodeWrapped(blockKey) ? this.effectiveLink() : this.effectiveSecondary())
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .flexShrink(1)
+        }
+      }
+        .constraintSize({ minHeight: 26 })
+        .padding({ left: this.environment.isCompactSlab ? 7 : 9, right: this.environment.isCompactSlab ? 7 : 9, top: 4, bottom: 4 })
+        .flexShrink(0)
+        .backgroundColor(this.isCodeWrapped(blockKey)
+          ? this.effectiveSelection()
+          : Color.Transparent)
+        .border({
+          width: this.isCodeWrapped(blockKey) ? PhoneStyle.surfaceEdgeWidth(0.5) : 0,
+          color: this.isCodeWrapped(blockKey) ? this.effectiveLink() : Color.Transparent,
+          radius: Tokens.radiusCapsule
+        })
+        .responseRegion({ x: 0, y: -9, width: '100%', height: Tokens.controlBar })
+        .accessibilityText(tr(this.isCodeWrapped(blockKey) ? 'code_unwrap_lines' : 'code_wrap_lines'))
+        .bindTips(tr(this.isCodeWrapped(blockKey) ? 'code_unwrap_lines' : 'code_wrap_lines'))
+        .onClick(() => this.toggleCodeWrap(blockKey))
+        .id('markdown.code.wrap')
+      Button({ type: ButtonType.Capsule }) {
+        Row({ space: 3 }) {
+          SymbolGlyph(this.copiedCodeKey === blockKey ? Symbols.check : IconActions.symbol('copy'))
+            .fontSize('12.5vp')
+            .fontColor([this.copiedCodeKey === blockKey ? this.effectivePositive() : this.effectiveSecondary()])
+            .symbolEffect(new ReplaceSymbolEffect(EffectScope.WHOLE, ReplaceEffectType.CROSS_FADE), !this.environment.reduceMotion && this.copiedCodeKey === blockKey ? 1 : 0)
+          Text(this.copiedCodeKey === blockKey ? tr('copied') : tr('copy'))
+            .fontSize(this.fixedType ? Tokens.cappedFontVp('label', 1, false) : Tokens.typeSize('label', this.environment.isCompactSlab))
+            .minFontScale(this.fixedType ? 1 : Tokens.typeMinScale('label'))
+            .maxFontScale(this.fixedType ? 1 : Tokens.typeMaxScale('label'))
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.copiedCodeKey === blockKey ? this.effectivePositive() : this.effectiveSecondary())
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .flexShrink(1)
+        }
+      }
+        .constraintSize({ minHeight: 26 })
+        .padding({ left: this.environment.isCompactSlab ? 7 : 10, right: this.environment.isCompactSlab ? 7 : 10, top: 4, bottom: 4 })
+        .flexShrink(0)
+        .backgroundColor(this.copiedCodeKey === blockKey
+          ? this.effectiveUnreadWash()
+          : Color.Transparent)
+        .border({
+          width: this.copiedCodeKey === blockKey ? 0.5 : 0,
+          color: this.copiedCodeKey === blockKey
+            ? this.effectivePositive()
+            : Color.Transparent,
+          radius: Tokens.radiusCapsule
+        })
+        .responseRegion({ x: 0, y: -9, width: '100%', height: Tokens.controlBar })
+        .scale({
+          x: this.pressedCodeKey === blockKey ? MotionTokens.pressScale : 1,
+          y: this.pressedCodeKey === blockKey ? MotionTokens.pressScale : 1
+        })
+        .animation(Motion.release(this.environment.reduceMotion))
+        .onTouch((event: TouchEvent) => {
+          if (event.type === TouchType.Down) this.pressedCodeKey = blockKey;
+          else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+            if (this.pressedCodeKey === blockKey) this.pressedCodeKey = '';
+          }
+        })
+        .accessibilityText(tr('copy') + (block.language ? ' ' + block.language : ''))
+        .bindTips(tr('copy'))
+        .onClick(() => this.copyCode(metrics.trimmed, blockKey))
+        .id('markdown.code.copy')
+    }
+      .alignItems(VerticalAlign.Center)
+      .flexShrink(0)
   }
 
   private copyInlineCode(value: string): void {

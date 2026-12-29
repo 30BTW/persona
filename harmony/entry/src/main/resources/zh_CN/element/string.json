@@ -14999,6 +14999,10 @@
     {
       "name": "chat_standard_width",
       "value": "标准宽度"
+    },
+    {
+      "name": "mail_detail_unavailable",
+      "value": "无法加载邮件详情。"
     }
   ]
 }

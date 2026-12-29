@@ -348,6 +348,7 @@ export struct HealthRoutePage {
       .alignItems(HorizontalAlign.Start)
       .padding({ left: this.sidePadding(), right: this.sidePadding(), top: Tokens.spaceS, bottom: Tokens.page })
     }
+    .align(Alignment.TopStart)
     .scrollable(ScrollDirection.Vertical)
     .scrollBar(BarState.Off)
     .layoutWeight(1)
@@ -398,6 +399,7 @@ export struct HealthRoutePage {
             .alignItems(HorizontalAlign.Start)
             .padding({ left: this.sidePadding(), right: this.sidePadding(), top: Tokens.spaceS, bottom: Tokens.page })
           }
+          .align(Alignment.TopStart)
           .scrollable(ScrollDirection.Vertical)
           .scrollBar(BarState.Off)
           .layoutWeight(1)

@@ -106,7 +106,8 @@ export class ShellPhoneNavigation {
     const gap = this.compactChromeGap();
     const symmetricHalf = Math.max(action + gap, this.peerTrailingChromeWidth());
     const centeredBudget = this.compactBarHorizontalPadding() * 2 + symmetricHalf * 2 + 8 + gap * 2;
-    return (this.phoneWidth - centeredBudget) / 2 >= 44;
+    const minCentered = PhoneStyle.formSize(82, 92, this.host.environment.fontScale);
+    return (this.phoneWidth - centeredBudget) / 2 >= minCentered;
   }
   peerSegmentWidth(): number {
     const action = this.peerActionSize();
@@ -123,11 +124,14 @@ export class ShellPhoneNavigation {
     const symmetricHalf = Math.max(leftSide, rightSide);
     const symmetricBudget = this.compactBarHorizontalPadding() * 2 + symmetricHalf * 2 + 8 + gap * 2;
     const centeredRoom = (this.phoneWidth - symmetricBudget) / 2;
-    const chromeBudget = centeredRoom >= 44
+    const minCentered = PhoneStyle.formSize(82, 92, this.host.environment.fontScale);
+    const chromeBudget = centeredRoom >= minCentered
       ? symmetricBudget
-      : this.compactBarHorizontalPadding() * 2 + leftSide + rightSide + paletteReserve + topicsReserve + 8 + gap * 2 - (paletteReserve + topicsReserve);
+      : this.compactBarHorizontalPadding() * 2 + leftSide + rightSide + 8 + gap * 2;
+    if (this.phoneWidth <= 0) return 44;
     const room = (this.phoneWidth - chromeBudget) / 2;
-    return Math.max(44, Math.min(PhoneStyle.formSize(82,96,this.host.environment.fontScale), room));
+    const maxRoom = Math.max(0, (this.phoneWidth - this.compactBarHorizontalPadding() * 2 - leftSide - rightSide - 8) / 2);
+    return Math.max(0, Math.min(PhoneStyle.formSize(88, 98, this.host.environment.fontScale), Math.min(maxRoom, Math.max(44, room))));
   }
   compactFormHeight(): number | SheetSize {
     if (!this.fullHeightPhone()) return SheetSize.LARGE;
