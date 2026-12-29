@@ -68,26 +68,38 @@ func FormatTranscriptRead(head string, items []proto.Item, includeTools bool, ma
 
 	items = pagesNamed(items)
 	var body string
+	var failures summaryErrors
 	switch normalizedMode {
 	case TranscriptModeFinalOnly:
 		body = renderTranscriptFinalOnly(items, itemLinkFn)
 	case TranscriptModeSummary:
-		body = renderTranscriptSummary(items, itemLinkFn)
+		body, failures = renderTranscriptSummary(items, itemLinkFn)
 	default:
 		body = RenderTranscript(items, includeTools, 0, itemLinkFn)
 	}
 
 	if redact != nil {
+		original := body
 		head, body = redact(head), redact(body)
+		if failures.count > 0 && original != body {
+			// The count belongs to the header. The offset also depends on the
+			// exact bytes through the error line, but not on the reply after it.
+			header, _, _ := strings.Cut(original, "\n")
+			if !strings.HasPrefix(body, header+"\n") {
+				failures = summaryErrors{}
+			} else if !strings.HasPrefix(body, original[:failures.end]) {
+				failures.offset = 0
+			}
+		}
 	}
 	if offset <= 0 && len(head)+2+len(body) <= limit {
 		return head + "\n\n" + body
 	}
-	return fitTranscript(head, body, limit, maxBytes, offset)
+	return fitTranscript(head, body, limit, maxBytes, offset, failures)
 }
 
 // fitTranscript is head and the part of body a read returns, behind the notice that says which part it is.
-func fitTranscript(head, body string, limit, requested, offset int) string {
+func fitTranscript(head, body string, limit, requested, offset int, failures summaryErrors) string {
 	total := len(body)
 	budget := transcriptBudget(limit, requested)
 	tail := offset < 0
@@ -95,10 +107,15 @@ func fitTranscript(head, body string, limit, requested, offset int) string {
 		notice := fmt.Sprintf("[PAGE: offset=%d is past the end; the transcript has %d bytes.]\n", offset, total)
 		return notice + strings.TrimSuffix(clipTranscriptHead(head, limit/4), "\n\n")
 	}
+	// Reserve the same guidance we will print, including any error offset.
+	var guide string
+	if tail {
+		guide = failures.tailGuide()
+	}
 	// Room for the notice at its widest: no position in it exceeds total.
-	room := len(transcriptNotice(tail, total, total, total, budget))
+	room := len(transcriptNotice(guide, total, total, total, budget))
 	if !tail {
-		room = max(room, len(transcriptNotice(false, total, total-1, total, budget)))
+		room = max(room, len(transcriptNotice("", total, total-1, total, budget)))
 	}
 	// Most of the budget goes to the conversation even when the session title is long.
 	head = clipTranscriptHead(head, min(limit/4, limit-room-limit/8))
@@ -124,16 +141,35 @@ func fitTranscript(head, body string, limit, requested, offset int) string {
 	if start == 0 && end == total { // only the session line was cut
 		return head + body
 	}
-	return transcriptNotice(tail, start, end, total, budget) + head + body[start:end]
+	return transcriptNotice(guide, start, end, total, budget) + head + body[start:end]
+}
+
+// summaryErrors records the failures in the requested window, including those
+// followed by a successful retry. The excerpt always follows the summary header.
+type summaryErrors struct {
+	count  int
+	offset int // byte position of the last non-empty error, zero if unavailable
+	end    int // byte position just after the error line, including its newline
+}
+
+func (e summaryErrors) tailGuide() string {
+	if e.count == 0 {
+		return "To read them, repeat the call with offset=0, then each page's next offset."
+	}
+	guide := fmt.Sprintf("Tool errors: %d. Read from offset=0.", e.count)
+	if e.offset > 0 {
+		guide += fmt.Sprintf(" Error at offset=%d.", e.offset)
+	}
+	return guide
 }
 
 // transcriptNotice is the first line of a read that does not return the whole transcript: the bytes [start, end) of
-// total returned and how to read the rest. A tail read always ends at total.
-func transcriptNotice(tail bool, start, end, total int, budget string) string {
+// total and how to read the rest. Only a tail read has a guide to the omitted prefix.
+func transcriptNotice(guide string, start, end, total int, budget string) string {
 	switch {
-	case tail:
-		return fmt.Sprintf("[TRUNCATED: showing bytes %d-%d of %d, the newest; bytes 0-%d omitted (%s). "+
-			"To read them, repeat the call with offset=0, then each page's next offset.]\n", start, end, total, start, budget)
+	case guide != "":
+		return fmt.Sprintf("[TRUNCATED: showing bytes %d-%d of %d, the newest; bytes 0-%d omitted (%s). %s]\n",
+			start, end, total, start, budget, guide)
 	case end < total:
 		return fmt.Sprintf("[PAGE: showing bytes %d-%d of %d (%s). Next page: offset=%d.]\n", start, end, total, budget, end)
 	default:
@@ -257,12 +293,12 @@ func renderTranscriptFinalOnly(items []proto.Item, itemLinkFn func(id string) st
 	return b.String()
 }
 
-func renderTranscriptSummary(items []proto.Item, itemLinkFn func(id string) string) string {
+func renderTranscriptSummary(items []proto.Item, itemLinkFn func(id string) string) (string, summaryErrors) {
 	var (
 		userTurns      int
 		assistantTurns int
 		toolCalls      int
-		toolErrors     int
+		failures       summaryErrors
 		lastUser       *proto.Item
 		lastAssistant  *proto.Item
 		lastReplyText  string
@@ -291,7 +327,7 @@ func renderTranscriptSummary(items []proto.Item, itemLinkFn func(id string) stri
 			toolCalls++
 		case proto.KindToolResult:
 			if it.IsError {
-				toolErrors++
+				failures.count++
 				if t := strings.TrimSpace(it.Text); t != "" {
 					lastErr = t
 				}
@@ -300,22 +336,24 @@ func renderTranscriptSummary(items []proto.Item, itemLinkFn func(id string) stri
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "[summary: %d user, %d assistant, %d tool calls", userTurns, assistantTurns, toolCalls)
-	if toolErrors > 0 {
-		fmt.Fprintf(&b, ", %d failed", toolErrors)
+	if failures.count > 0 {
+		fmt.Fprintf(&b, ", %d failed", failures.count)
 	}
 	b.WriteString("]\n")
 	if lastUser != nil {
 		fmt.Fprintf(&b, "%s: %s\n\n", formatSpeaker(*lastUser, itemLinkFn), Clip(OneLine(lastUser.Text), 300))
 	}
 	if lastErr != "" {
+		failures.offset = b.Len()
 		fmt.Fprintf(&b, "✗ %s\n", Clip(OneLine(lastErr), 300))
+		failures.end = b.Len()
 	}
 	if lastAssistant != nil {
 		fmt.Fprintf(&b, "%s: %s\n\n", formatSpeaker(*lastAssistant, itemLinkFn), lastReplyText)
 	} else {
 		b.WriteString("(no assistant reply yet)\n")
 	}
-	return b.String()
+	return b.String(), failures
 }
 
 // RenderTranscript formats transcript items in order. A zero messageRunes leaves message text intact.

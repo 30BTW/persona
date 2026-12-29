@@ -209,6 +209,115 @@ func TestFormatAgentsListPageOversizedSingleRowAndAtomicHeadTailTrade(t *testing
 	}
 }
 
+func TestTruncatedSummaryToolErrors(t *testing.T) {
+	items := []proto.Item{
+		{ID: "q", Kind: proto.KindText, Role: "user", Text: "Check café 🧪"},
+		{Kind: proto.KindToolUse, ToolName: "Bash"},
+		{Kind: proto.KindToolResult, IsError: true, Text: "first error"},
+		{Kind: proto.KindToolUse, ToolName: "Bash"},
+		{Kind: proto.KindToolResult, IsError: true, Text: "second error"},
+		{Kind: proto.KindToolUse, ToolName: "Bash"},
+		{Kind: proto.KindToolResult, IsError: true}, // counts, but has no excerpt
+		{Kind: proto.KindToolUse, ToolName: "Bash"},
+		{Kind: proto.KindToolResult, Text: "ok"},
+		{Kind: proto.KindText, Role: "assistant", Text: strings.Repeat("résumé 🧪", 1200) + "Retry succeeded."},
+	}
+	const head = "Agent"
+	link := func(id string) string { return "https://hub.example/item/" + id }
+	read := func(limit, offset int) string {
+		return FormatTranscriptRead(head, items, false, limit, offset, TranscriptModeSummary, link, nil)
+	}
+	whole := read(MaxTranscriptBytes, TranscriptTail)
+	if whole != read(MaxTranscriptBytes, 0) || !strings.HasPrefix(whole, head+"\n\n[summary:") {
+		t.Fatal("an untruncated summary changed")
+	}
+	body := strings.TrimPrefix(whole, head+"\n\n")
+	want := strings.Index(body, "✗ second error")
+	if want < 0 || !strings.Contains(body, "3 failed]") || !strings.HasSuffix(body, "Retry succeeded.\n\n") {
+		t.Fatal("the complete summary should have the errors and the successful retry")
+	}
+	for _, limit := range []int{MinTranscriptBytes, 512, DefaultTranscriptBytes} {
+		tail := read(limit, TranscriptTail)
+		notice, _, _ := strings.Cut(tail, "\n")
+		if !strings.Contains(notice, "Tool errors: 3.") || !strings.Contains(notice, fmt.Sprintf("Error at offset=%d.", want)) ||
+			!strings.Contains(notice, "offset=0") || !strings.HasSuffix(tail, "Retry succeeded.\n\n") {
+			t.Fatalf("missing summary error count or paging hint at %d bytes: %q", limit, notice)
+		}
+		start, end, total, text := shownRange(t, tail)
+		if len(tail) > limit || !utf8.ValidString(tail) || total != len(body) || end != total || text != head+"\n\n"+body[start:] {
+			t.Fatalf("invalid summary tail at %d bytes: %d-%d of %d", limit, start, end, total)
+		}
+		page := read(limit, want)
+		if !strings.HasPrefix(page, "[PAGE:") || strings.Contains(page, "Tool errors:") || !strings.Contains(page, "\n\n✗ second error") {
+			t.Fatalf("explicit offset %d did not open the error: %.160q", want, page)
+		}
+	}
+}
+
+func TestSummaryErrorOffsetAfterRedaction(t *testing.T) {
+	items := []proto.Item{
+		{Kind: proto.KindText, Role: "user", Text: "Check café"},
+		{Kind: proto.KindToolResult, IsError: true, Text: "build timeout"},
+		{Kind: proto.KindText, Role: "assistant", Text: "Retrying\nprivate note\n" + strings.Repeat("detail ", 200) + "Retry succeeded."},
+	}
+	const head = "Worker"
+	read := func(offset int, redact func(string) string) string {
+		return FormatTranscriptRead(head, items, false, 512, offset, TranscriptModeSummary, nil, redact)
+	}
+	redact := func(s string) string { return strings.ReplaceAll(s, "private note\n", "") }
+	tail := read(TranscriptTail, redact)
+	notice, _, _ := strings.Cut(tail, "\n")
+	_, pos, ok := strings.Cut(notice, "Error at offset=")
+	var offset int
+	if _, err := fmt.Sscanf(pos, "%d", &offset); !ok || err != nil || offset <= 0 {
+		t.Fatalf("redacting only the reply lost the error offset: %q", notice)
+	}
+	page := read(offset, redact)
+	if !strings.Contains(page, head+"\n\n✗ build timeout\n") || strings.Contains(page, "private note") {
+		t.Fatalf("wrong redacted page at %d: %.170q", offset, page)
+	}
+
+	// A replacement of the same length can change the excerpt without moving it.
+	changed := read(TranscriptTail, func(s string) string { return strings.ReplaceAll(s, "build timeout", "build removed") })
+	if strings.Contains(changed, "Error at offset=") || !strings.Contains(changed, "Tool errors: 1.") {
+		t.Fatalf("the excerpt changed: %.170q", changed)
+	}
+}
+
+func TestSummaryErrorHintVisibility(t *testing.T) {
+	items := []proto.Item{
+		{Kind: proto.KindText, Role: "user", Text: "question"},
+		{Kind: proto.KindToolResult, IsError: true, Text: "private error"},
+		{Kind: proto.KindText, Role: "assistant", Text: strings.Repeat("x", 1500)},
+	}
+	read := func(redact func(string) string) string {
+		return FormatTranscriptRead("Agent", items, false, 512, TranscriptTail, TranscriptModeSummary, nil, redact)
+	}
+	for _, remove := range []string{"question", "✗ private error\n"} {
+		got := read(func(s string) string { return strings.ReplaceAll(s, remove, "") })
+		if !strings.Contains(got, "Tool errors: 1.") || strings.Contains(got, "Error at offset=") || strings.Contains(got, "private error") {
+			t.Fatalf("unexpected hint after redaction: %.180q", got)
+		}
+	}
+	withoutHeader := read(func(s string) string {
+		if strings.HasPrefix(s, "[summary:") {
+			_, s, _ = strings.Cut(s, "\n")
+		}
+		return s
+	})
+	if strings.Contains(withoutHeader, "Tool errors:") || strings.Contains(withoutHeader, "Error at offset=") {
+		t.Fatal("the notice restored redacted metadata")
+	}
+	items[1].Text = ""
+	if got := read(nil); !strings.Contains(got, "Tool errors: 1.") || strings.Contains(got, "Error at offset=") {
+		t.Fatalf("failure without an excerpt: %.180q", got)
+	}
+	items[1].IsError = false
+	if got := read(nil); strings.Contains(got, "Tool errors:") || !strings.Contains(got, "repeat the call with offset=0") {
+		t.Fatalf("unexpected change to a summary without failures: %.180q", got)
+	}
+}
+
 func TestTranscriptTextByteLimit(t *testing.T) {
 	const prefix = "head\n\nAgent: "
 	for _, tc := range []struct {

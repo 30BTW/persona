@@ -1,5 +1,9 @@
 # Lessons: assistant (headless Claude / Codex)
 
+- A long reply can push the tool error count out of a summary (#48740). Reserve space for the hint
+  when sizing the truncation notice. Keep the summary body intact so explicit pages still line up,
+  and only reuse the error offset if the prefix through the end of the excerpt survives redaction byte for byte.
+
 - Mirror persisted decisions from the shared `decisionInserted` hook, including post-transaction receipt writers.
   Keep updates that bypass insertion separate, and test duplicate and failed inserts as well as POST and PATCH.
   A callback at individual routes misses internal writers; retaining those callbacks after adding the hook doubles sends.

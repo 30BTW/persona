@@ -3450,6 +3450,12 @@ Assistant MCP tools (`assistant/conversations.go`, descriptions `prompts/mcp/ass
 | `conversation_new` | Start a chat with an opening message, return id immediately without waiting; normal auto-title after first turn, excluding opening source context; optional `tags` apply the same limits and are saved with the new chat before the answer, an invalid set refusing the whole call |
 | `conversation_send` | Send to another chat, not itself |
 
+For `agent_read` and `conversation_read`, a truncated `summary` with tool errors keeps the count in the
+truncation notice (#48740). A later retry may have succeeded. To inspect the last non-empty error excerpt,
+repeat the same read with the suggested byte offset while the transcript is unchanged. The offset remains
+valid when redaction changes only later text. If it changes the excerpt or anything before it, the reader
+omits the offset. Use `offset=0` to page from the start.
+
 - **Archive only hides**: hub settings `assistant.archived` (session id → machine, time, actor), session list `archived: true`;
   `GET /api/v1/assistant` excludes by default, includes with `?archived=1`. No transcript deletion / hard delete. Main chat can't archive (API 400, tool error); replace through "New main chat" ("Compaction" above).
   - **Archive itself**: allowed ("We're done, archive this" in a side chat is natural). Finish the turn normally; an open chat on iOS, Android or the web stays open and is only hidden from lists;
