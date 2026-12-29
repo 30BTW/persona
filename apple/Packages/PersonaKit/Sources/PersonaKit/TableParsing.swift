@@ -29,7 +29,7 @@ public nonisolated struct TableSheet: Sendable, Equatable {
     }
 
     public subscript(row: Int, column: Int) -> String {
-        guard row < rows.count, column < rows[row].count else { return "" }
+        guard rows.indices.contains(row), rows[row].indices.contains(column) else { return "" }
         return rows[row][column]
     }
 
@@ -189,9 +189,9 @@ public nonisolated struct ZipArchive: Sendable {
         guard let e = entries[name] else { return nil }
         let bytes = data
         let h = e.offset
-        guard h + 30 <= bytes.count, Self.u32(bytes, h) == 0x0403_4B50 else { throw Failure.corrupt(name) }
+        guard h >= 0, h + 30 <= bytes.count, Self.u32(bytes, h) == 0x0403_4B50 else { throw Failure.corrupt(name) }
         let start = h + 30 + Int(Self.u16(bytes, h + 26)) + Int(Self.u16(bytes, h + 28))
-        guard start + e.compressed <= bytes.count else { throw Failure.corrupt(name) }
+        guard start <= bytes.count, e.compressed >= 0, e.compressed <= bytes.count - start else { throw Failure.corrupt(name) }
         let raw = bytes.subdata(in: (bytes.startIndex + start)..<(bytes.startIndex + start + e.compressed))
         switch e.method {
         case 0: return raw
@@ -200,14 +200,22 @@ public nonisolated struct ZipArchive: Sendable {
         }
     }
 
+    /// Cap per-entry decompressed allocation so a malformed 32-bit header cannot trigger a multi-GiB OOM.
+    static let maxEntryBytes = 64 * 1024 * 1024
+
     private static func inflate(_ raw: Data, size: Int, name: String) throws -> Data {
+        guard size >= 0 else { throw Failure.corrupt(name) }
         guard size > 0 else { return Data() }
+        guard size <= maxEntryBytes else { throw Failure.unsupported("\(name) (> \(maxEntryBytes / (1024 * 1024)) MiB)") }
+        guard !raw.isEmpty else { throw Failure.corrupt(name) }
         var out = Data(count: size)
-        let written = out.withUnsafeMutableBytes { dst in
-            raw.withUnsafeBytes { src in
+        let written = try out.withUnsafeMutableBytes { dst in
+            try raw.withUnsafeBytes { src in
+                guard let dstBase = dst.bindMemory(to: UInt8.self).baseAddress,
+                      let srcBase = src.bindMemory(to: UInt8.self).baseAddress
+                else { throw Failure.corrupt(name) }
                 // COMPRESSION_ZLIB is raw DEFLATE (no zlib header), which is what zip stores.
-                compression_decode_buffer(dst.bindMemory(to: UInt8.self).baseAddress!, size,
-                                          src.bindMemory(to: UInt8.self).baseAddress!, raw.count, nil, COMPRESSION_ZLIB)
+                return compression_decode_buffer(dstBase, size, srcBase, raw.count, nil, COMPRESSION_ZLIB)
             }
         }
         guard written == size else { throw Failure.corrupt(name) }
@@ -407,6 +415,7 @@ nonisolated private final class SheetCells: NSObject, XMLParserDelegate {
         var any = false
         for u in ref.utf8 {
             guard u >= 65, u <= 90 else { break }
+            if n > 16_384 { return nil }
             n = n * 26 + Int(u - 64)
             any = true
         }
@@ -417,8 +426,11 @@ nonisolated private final class SheetCells: NSObject, XMLParserDelegate {
         switch name {
         case "row":
             flushRow()
-            let r = attributes["r"].flatMap(Int.init).map { $0 - 1 } ?? rowIndex + 1
-            if r > rowIndex + 1, rowIndex >= 0 || r > 0 { sheet.append(Array(repeating: [], count: min(r - rowIndex - 1, TableSheet.maxRows))) }
+            let r = attributes["r"].flatMap(Int.init).flatMap { $0 > 0 ? $0 - 1 : nil }
+                ?? (rowIndex < Int.max ? rowIndex + 1 : rowIndex)
+            if rowIndex < Int.max, r > rowIndex + 1, rowIndex >= 0 || r > 0 {
+                sheet.append(Array(repeating: [], count: min(r - (rowIndex + 1), TableSheet.maxRows)))
+            }
             rowIndex = r
         case "c":
             cellColumn = attributes["r"].flatMap(Self.column) ?? row.count
@@ -439,13 +451,13 @@ nonisolated private final class SheetCells: NSObject, XMLParserDelegate {
         case "c":
             let shown: String
             switch cellType {
-            case "s": shown = Int(value).flatMap { $0 < strings.count ? strings[$0] : nil } ?? ""
+            case "s": shown = Int(value).flatMap { strings.indices.contains($0) ? strings[$0] : nil } ?? ""
             case "b": shown = value == "1" ? "TRUE" : "FALSE"
             case "str", "inlineStr", "e": shown = value
             default:
-                shown = value.isEmpty ? "" : cellStyle < dates.count && dates[cellStyle] ? XLSXReader.date(value) : XLSXReader.number(value)
+                shown = value.isEmpty ? "" : dates.indices.contains(cellStyle) && dates[cellStyle] ? XLSXReader.date(value) : XLSXReader.number(value)
             }
-            guard cellColumn < 16_384 else { return }
+            guard cellColumn >= 0, cellColumn < 16_384 else { return }
             if cellColumn >= row.count { row += Array(repeating: "", count: cellColumn - row.count + 1) }
             row[cellColumn] = shown
         default: break

@@ -87,4 +87,199 @@ struct TableParsingTests {
         #expect(XLSXReader.date("0.25") == "06:00")
     }
 
+    private struct ZipTestEntry {
+        var name: String
+        var method: UInt16 = 0
+        var payload: Data
+        var uncompressedSize: UInt32?
+    }
+
+    private static func makeZip(_ entries: [ZipTestEntry]) -> Data {
+        func appendU16(_ data: inout Data, _ value: UInt16) {
+            data.append(UInt8(value & 0xFF))
+            data.append(UInt8((value >> 8) & 0xFF))
+        }
+        func appendU32(_ data: inout Data, _ value: UInt32) {
+            data.append(UInt8(value & 0xFF))
+            data.append(UInt8((value >> 8) & 0xFF))
+            data.append(UInt8((value >> 16) & 0xFF))
+            data.append(UInt8((value >> 24) & 0xFF))
+        }
+
+        var archive = Data()
+        var central = Data()
+        for entry in entries {
+            let nameData = Data(entry.name.utf8)
+            let offset = UInt32(archive.count)
+            let compressed = UInt32(entry.payload.count)
+            let uncompressed = entry.uncompressedSize ?? compressed
+
+            // Local file header
+            appendU32(&archive, 0x0403_4B50)
+            appendU16(&archive, 20)
+            appendU16(&archive, 0)
+            appendU16(&archive, entry.method)
+            appendU16(&archive, 0)
+            appendU16(&archive, 0)
+            appendU32(&archive, 0)
+            appendU32(&archive, compressed)
+            appendU32(&archive, uncompressed)
+            appendU16(&archive, UInt16(nameData.count))
+            appendU16(&archive, 0)
+            archive.append(nameData)
+            archive.append(entry.payload)
+
+            // Central directory header
+            appendU32(&central, 0x0201_4B50)
+            appendU16(&central, 20)
+            appendU16(&central, 20)
+            appendU16(&central, 0)
+            appendU16(&central, entry.method)
+            appendU16(&central, 0)
+            appendU16(&central, 0)
+            appendU32(&central, 0)
+            appendU32(&central, compressed)
+            appendU32(&central, uncompressed)
+            appendU16(&central, UInt16(nameData.count))
+            appendU16(&central, 0)
+            appendU16(&central, 0)
+            appendU16(&central, 0)
+            appendU16(&central, 0)
+            appendU32(&central, 0)
+            appendU32(&central, offset)
+            central.append(nameData)
+        }
+
+        let centralOffset = UInt32(archive.count)
+        archive.append(central)
+
+        // End of central directory
+        appendU32(&archive, 0x0605_4B50)
+        appendU16(&archive, 0)
+        appendU16(&archive, 0)
+        appendU16(&archive, UInt16(entries.count))
+        appendU16(&archive, UInt16(entries.count))
+        appendU32(&archive, UInt32(central.count))
+        appendU32(&archive, centralOffset)
+        appendU16(&archive, 0)
+        return archive
+    }
+
+    private static func makeWorkbookZip(sheetXML: String, sharedStringsXML: String? = nil, stylesXML: String? = nil) -> Data {
+        let workbookXML = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+          <sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets>
+        </workbook>
+        """
+        var entries: [ZipTestEntry] = [
+            ZipTestEntry(name: "xl/workbook.xml", payload: Data(workbookXML.utf8)),
+            ZipTestEntry(name: "xl/worksheets/sheet1.xml", payload: Data(sheetXML.utf8)),
+        ]
+        if let sharedStringsXML {
+            entries.append(ZipTestEntry(name: "xl/sharedStrings.xml", payload: Data(sharedStringsXML.utf8)))
+        }
+        if let stylesXML {
+            entries.append(ZipTestEntry(name: "xl/styles.xml", payload: Data(stylesXML.utf8)))
+        }
+        return makeZip(entries)
+    }
+
+    @Test func emptyDeflatedEntryThrowsCorrupt() throws {
+        let data = Self.makeZip([
+            ZipTestEntry(name: "xl/workbook.xml", method: 8, payload: Data(), uncompressedSize: 32)
+        ])
+        let zip = try ZipArchive(data)
+        do {
+            _ = try zip.file("xl/workbook.xml")
+            Issue.record("Expected corrupt error for empty deflated payload")
+        } catch ZipArchive.Failure.corrupt {
+            // Expected
+        }
+        #expect(throws: (any Error).self) { try XLSXReader.read(data) }
+    }
+
+    @Test func oversizedDeflatedEntryRejectedWithoutAllocation() throws {
+        for declaredSize in [UInt32(ZipArchive.maxEntryBytes) + 1, UInt32(0x7FFF_FFFF)] {
+            let data = Self.makeZip([
+                ZipTestEntry(name: "xl/workbook.xml", method: 8, payload: Data([0x03, 0x00]), uncompressedSize: declaredSize)
+            ])
+            let zip = try ZipArchive(data)
+            do {
+                _ = try zip.file("xl/workbook.xml")
+                Issue.record("Expected unsupported error for oversized entry \(declaredSize)")
+            } catch ZipArchive.Failure.unsupported {
+                // Expected
+            }
+        }
+    }
+
+    @Test func longColumnReferenceDoesNotOverflow() throws {
+        let sheetXML = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+          <sheetData>
+            <row r="1">
+              <c r="AAAAAAAAAAAAAA1" t="inlineStr"><is><t>overflow</t></is></c>
+              <c r="XFD1"><v>16384</v></c>
+              <c r="ZZZZZZZZZZZZZZZZZZZZ1"><v>7</v></c>
+            </row>
+            <row r="2">
+              <c r="B2"><v>42</v></c>
+            </row>
+          </sheetData>
+        </worksheet>
+        """
+        let sheets = try XLSXReader.read(Self.makeWorkbookZip(sheetXML: sheetXML))
+        #expect(sheets.count == 1)
+        #expect(sheets[0][0, 16_383] == "16384")
+        #expect(sheets[0][1, 1] == "42")
+    }
+
+    @Test func negativeSharedStringStyleAndRowIndicesDoNotTrap() throws {
+        let sharedStringsXML = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+          <si><t>hello</t></si>
+        </sst>
+        """
+        let stylesXML = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+          <cellXfs count="2">
+            <xf numFmtId="0"/>
+            <xf numFmtId="14"/>
+          </cellXfs>
+        </styleSheet>
+        """
+        let sheetXML = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+          <sheetData>
+            <row r="1">
+              <c r="A1" t="s"><v>-1</v></c>
+              <c r="B1" t="s"><v>0</v></c>
+              <c r="C1" s="-1"><v>46326</v></c>
+              <c r="D1" s="1"><v>46326</v></c>
+            </row>
+            <row r="-5">
+              <c r="A2"><v>99</v></c>
+            </row>
+          </sheetData>
+        </worksheet>
+        """
+        let sheets = try XLSXReader.read(
+            Self.makeWorkbookZip(sheetXML: sheetXML, sharedStringsXML: sharedStringsXML, stylesXML: stylesXML)
+        )
+        #expect(sheets.count == 1)
+        let sheet = sheets[0]
+        #expect(sheet[0, 0] == "")
+        #expect(sheet[0, 1] == "hello")
+        #expect(sheet[0, 2] == "46326")
+        #expect(sheet[0, 3] == "2026-10-31")
+        #expect(sheet[1, 0] == "99")
+        #expect(sheet[-1, 0] == "")
+        #expect(sheet[0, -1] == "")
+    }
+
 }
