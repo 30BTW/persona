@@ -73,9 +73,13 @@
    widening its column past 60px so spatial hit-targets never overflow the default 56px (lg:w-14) rail.
    Plain PICO OS 6 Browser tabs keep the native compact rail geometry and tightly anchored badge dots. */
 @media (width >= 64rem) {
+  html[data-spatial-ready="true"] {
+    --sidebar-rail-w: 76px;
+  }
+
   html[data-spatial-ready="true"] [data-sidebar-column]:has([data-sidebar-rail]),
   html[data-spatial-ready="true"] [data-sidebar-column] > div:has(> [data-sidebar-rail]) {
-    width: calc(var(--sp-hit-min) + 16px);
+    width: var(--sidebar-rail-w);
   }
 }
 

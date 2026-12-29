@@ -18,6 +18,7 @@ export interface MacContourDriver {
 }
 
 export const SIDEBAR_RAIL_WIDTH = 56;
+export const SPATIAL_SIDEBAR_RAIL_WIDTH = 76;
 export const SIDEBAR_EXPAND_MS = 240;
 export const SIDEBAR_COLLAPSE_MS = 220;
 const SIDEBAR_EASE = bezier("cubic-bezier(0.22, 1, 0.36, 1)");
@@ -28,8 +29,21 @@ function expandedWidth(column: HTMLElement): number {
   return Number.isFinite(v) && v > 0 ? v : SIDEBAR_DEFAULT;
 }
 
-const targetWidth = (mode: SidebarMode, column: HTMLElement) =>
-  mode === "rail" ? SIDEBAR_RAIL_WIDTH : mode === "hidden" ? 0 : expandedWidth(column);
+/** Wide-screen collapsed rail width: reads `--sidebar-rail-w` when set (e.g. 76px in WebSpatial XR), else 56px. */
+export function sidebarRailWidth(column: HTMLElement): number {
+  const win = column.ownerDocument?.defaultView;
+  if (win) {
+    const raw = win.getComputedStyle(column).getPropertyValue("--sidebar-rail-w").trim();
+    const parsed = parseFloat(raw);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  return column.ownerDocument?.documentElement?.dataset.spatialReady === "true"
+    ? SPATIAL_SIDEBAR_RAIL_WIDTH
+    : SIDEBAR_RAIL_WIDTH;
+}
+
+const targetWidth = (mode: SidebarMode, column: HTMLElement, railW = sidebarRailWidth(column)) =>
+  mode === "rail" ? railW : mode === "hidden" ? 0 : expandedWidth(column);
 
 function clearStyles(
   shell: HTMLElement | null,
@@ -61,6 +75,7 @@ function paintFrame(
   toMode: SidebarMode,
   fromW: number,
   toW: number,
+  railW: number,
   macWindowed: boolean,
   shell: HTMLElement,
   column: HTMLElement,
@@ -74,7 +89,7 @@ function paintFrame(
   column.style.width = `${w.toFixed(2)}px`;
   column.style.overflow = "hidden";
   if (fromMode === "hidden" || toMode === "hidden") {
-    const gap = PANEL_GAP * (1 - clamp01(w / SIDEBAR_RAIL_WIDTH));
+    const gap = PANEL_GAP * (1 - clamp01(w / railW));
     shell.style.paddingLeft = `${gap.toFixed(2)}px`;
   } else {
     shell.style.removeProperty("padding-left");
@@ -217,15 +232,16 @@ export function useSidebarTransition(opts: {
     }
 
     cancelAnimationFrame(raf.current);
+    const railW = sidebarRailWidth(column);
     if (sidebarMotion && typeof column.animate === "function" && !envRef.current.macWindowed) {
       // turned back from a fold drawn in frames (the window's chrome changed since): from the width its last frame drew
-      const fromW = activeRun.current && !moving.current ? liveW.current : targetWidth(state.from, column);
+      const fromW = activeRun.current && !moving.current ? liveW.current : targetWidth(state.from, column, railW);
       activeRun.current = true;
       stylesDirty.current = true;
       const gap = state.from === "hidden" || state.to === "hidden" ? PANEL_GAP : 0;
       moving.current = sidebarMotion.moveSidebar({
-        from: state.from, to: state.to, full: expandedWidth(column), fromW, toW: targetWidth(state.to, column),
-        gap, railW: SIDEBAR_RAIL_WIDTH, shell, column, main: curMain ?? null, fullLayer: fullLayerRef.current, railLayer: railLayerRef.current,
+        from: state.from, to: state.to, full: expandedWidth(column), fromW, toW: targetWidth(state.to, column, railW),
+        gap, railW, shell, column, main: curMain ?? null, fullLayer: fullLayerRef.current, railLayer: railLayerRef.current,
         prev: moving.current,
       }, () => {
         activeRun.current = false;
@@ -243,8 +259,8 @@ export function useSidebarTransition(opts: {
       moving.current = null;
       liveW.current = column.getBoundingClientRect().width;
     }
-    const fromW = activeRun.current ? liveW.current : targetWidth(state.from, column);
-    const toW = targetWidth(state.to, column);
+    const fromW = activeRun.current ? liveW.current : targetWidth(state.from, column, railW);
+    const toW = targetWidth(state.to, column, railW);
     liveW.current = fromW;
     activeRun.current = true;
     stylesDirty.current = true;
@@ -261,6 +277,7 @@ export function useSidebarTransition(opts: {
         state.to,
         fromW,
         toW,
+        railW,
         liveMacWindowed,
         shell,
         column,

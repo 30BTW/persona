@@ -251,6 +251,7 @@ describe("WebApp manifest and spatial styles", () => {
     expect(spatialCssText).toContain('html[data-spatial-ready="true"] :is([data-sidebar-root], [data-side-panel])');
     expect(spatialCssText).toContain('html[data-spatial-ready="true"] [data-sidebar-rail]');
     expect(spatialCssText).not.toMatch(/:is\(html\.is-spatial,\s*html\[data-spatial="true"\]\)\s*\[data-sidebar-rail\]\s*:is\(a,\s*button\)/);
+    expect(spatialCssText).toContain("--sidebar-rail-w: 76px;");
     expect(spatialCssText).toContain('html[data-spatial-ready="true"] [data-sidebar-column]:has([data-sidebar-rail])');
   });
 });

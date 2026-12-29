@@ -8,11 +8,11 @@ vi.hoisted(() => {
 });
 // the motion in transforms (moveSidebar), used only once preloadSidebarMotion() loaded it and the column can animate:
 // what it started, so a test can see what was stopped
-const moved = vi.hoisted(() => ({ runs: [] as { anims: { cancel: () => void }[]; keep: { cancel: () => void }[]; fromW: number }[] }));
+const moved = vi.hoisted(() => ({ runs: [] as { anims: { cancel: () => void }[]; keep: { cancel: () => void }[]; fromW: number; toW: number; railW: number }[] }));
 vi.mock("./sidebar-motion", () => ({
-  moveSidebar: (o: { fromW: number }) => {
+  moveSidebar: (o: { fromW: number; toW: number; railW: number }) => {
     const animation = () => ({ cancel: vi.fn(), finished: new Promise(() => {}) });
-    const run = { anims: [animation()], keep: [animation()], followers: [], fromW: o.fromW };
+    const run = { anims: [animation()], keep: [animation()], followers: [], fromW: o.fromW, toW: o.toW, railW: o.railW };
     moved.runs.push(run);
     return run;
   },
@@ -20,7 +20,7 @@ vi.mock("./sidebar-motion", () => ({
 import { PANEL_GAP, revealSidebar, SIDEBAR_DEFAULT, setSidebarCollapsed, sidebarRail, sidebarShown, takeFocusHandoff, toggleMaximized, toggleSidebarColumn, useLayout } from "./layout";
 import { clearSidebarLocate, getPendingSidebarLocate, locateInSidebar, onSidebarLocate } from "./sidebar-api";
 import { useSidebarLocate } from "./sidebar-locate";
-import { preloadSidebarMotion, SIDEBAR_COLLAPSE_MS, SIDEBAR_EXPAND_MS, SIDEBAR_RAIL_WIDTH, useSidebarTransition, type MacContourDriver, type SidebarMode } from "./sidebar-transition";
+import { preloadSidebarMotion, SIDEBAR_COLLAPSE_MS, SIDEBAR_EXPAND_MS, SIDEBAR_RAIL_WIDTH, SPATIAL_SIDEBAR_RAIL_WIDTH, sidebarRailWidth, useSidebarTransition, type MacContourDriver, type SidebarMode } from "./sidebar-transition";
 import { CollapseButton } from "../views/shell/navigation/SidebarRail";
 import { useSidebarGlide } from "../views/SidebarParts";
 
@@ -628,6 +628,58 @@ describe("useSidebarTransition's motion in transforms", () => {
       expect(moved.runs).toHaveLength(1);
       expect(moved.runs[0]!.fromW).toBeCloseTo(drawn, 1);
     } finally {
+      delete (HTMLElement.prototype as { animate?: unknown }).animate;
+    }
+  });
+
+  it("matches the 76px WebSpatial rail width in frame and transform transitions while keeping plain PICO browser tabs at 56px", async () => {
+    preloadSidebarMotion();
+    await vi.dynamicImportSettled();
+    const rootEl = document.documentElement;
+    try {
+      // Plain PICO Browser tab (data-spatial="true" without data-spatial-ready="true") keeps the 56px rail.
+      rootEl.dataset.spatial = "true";
+      delete rootEl.dataset.spatialReady;
+      act(() => root.render(<Harness mode="expanded" macWindowed />));
+      expect(sidebarRailWidth(host.querySelector<HTMLElement>("[data-sidebar-column]")!)).toBe(SIDEBAR_RAIL_WIDTH);
+      act(() => root.render(<Harness mode="rail" macWindowed />));
+      advanceFrame(SIDEBAR_COLLAPSE_MS, () => {
+        expect(px(host.querySelector<HTMLElement>("[data-sidebar-column]")!.style.width)).toBe(SIDEBAR_RAIL_WIDTH);
+      });
+
+      // Genuine WebSpatial XR window (data-spatial-ready="true") animates to and from 76px with zero snap.
+      rootEl.dataset.spatialReady = "true";
+      act(() => root.render(<Harness mode="expanded" macWindowed />));
+      expect(px(host.querySelector<HTMLElement>("[data-sidebar-column]")!.style.width)).toBe(SPATIAL_SIDEBAR_RAIL_WIDTH);
+      advanceFrame(SIDEBAR_EXPAND_MS);
+
+      act(() => root.render(<Harness mode="rail" macWindowed />));
+      advanceFrame(SIDEBAR_COLLAPSE_MS, () => {
+        expect(px(host.querySelector<HTMLElement>("[data-sidebar-column]")!.style.width)).toBe(SPATIAL_SIDEBAR_RAIL_WIDTH);
+      });
+
+      // Transform path passes the same 76px rail width to moveSidebar in both directions.
+      moved.runs.length = 0;
+      Object.defineProperty(HTMLElement.prototype, "animate", { value: () => ({}), configurable: true, writable: true });
+      act(() => root.render(<Harness mode="expanded" />));
+      expect(moved.runs).toHaveLength(1);
+      expect(moved.runs[0]!.fromW).toBe(SPATIAL_SIDEBAR_RAIL_WIDTH);
+      expect(moved.runs[0]!.toW).toBe(SIDEBAR_DEFAULT);
+      expect(moved.runs[0]!.railW).toBe(SPATIAL_SIDEBAR_RAIL_WIDTH);
+
+      act(() => root.render(<Harness mode="rail" />));
+      expect(moved.runs).toHaveLength(2);
+      expect(moved.runs[1]!.toW).toBe(SPATIAL_SIDEBAR_RAIL_WIDTH);
+      expect(moved.runs[1]!.railW).toBe(SPATIAL_SIDEBAR_RAIL_WIDTH);
+
+      // Explicit --sidebar-rail-w CSS property overrides the fallback width.
+      const colEl = host.querySelector<HTMLElement>("[data-sidebar-column]")!;
+      colEl.style.setProperty("--sidebar-rail-w", "84px");
+      expect(sidebarRailWidth(colEl)).toBe(84);
+      colEl.style.removeProperty("--sidebar-rail-w");
+    } finally {
+      delete rootEl.dataset.spatial;
+      delete rootEl.dataset.spatialReady;
       delete (HTMLElement.prototype as { animate?: unknown }).animate;
     }
   });
