@@ -6,6 +6,8 @@ public nonisolated indirect enum ExtensionStreamJSON: Equatable, Sendable {
     case null, bool(Bool), number(String), string(String), array([Self]), object([String: Self])
 
     public enum Failure: Error { case malformed, bounds, schema, topology, version, unsupported }
+    private static let decoder = JSONDecoder()
+    private static let encoder = JSONEncoder()
     public var object: [String: Self]? { if case .object(let v) = self { v } else { nil } }
     public var array: [Self]? { if case .array(let v) = self { v } else { nil } }
     public var string: String? { if case .string(let v) = self { v } else { nil } }
@@ -55,7 +57,7 @@ public nonisolated indirect enum ExtensionStreamJSON: Equatable, Sendable {
         case .null: Data("null".utf8)
         case .bool(let v): Data((v ? "true" : "false").utf8)
         case .number(let v): Data(v.utf8)
-        case .string(let v): (try? JSONEncoder().encode(v)) ?? Data()
+        case .string(let v): (try? Self.encoder.encode(v)) ?? Data()
         case .array(let v): Data("[".utf8) + v.enumerated().reduce(into: Data()) { out, pair in
             if pair.offset > 0 { out += Data(",".utf8) }; out += pair.element.data
         } + Data("]".utf8)
@@ -87,7 +89,7 @@ public nonisolated indirect enum ExtensionStreamJSON: Equatable, Sendable {
             guard eat(34) else { throw Failure.malformed }
             while index < bytes.count {
                 let b = bytes[index]; index += 1
-                if b == 34 { return try JSONDecoder().decode(String.self, from: Data(bytes[start..<index])) }
+                if b == 34 { return try ExtensionStreamJSON.decoder.decode(String.self, from: Data(bytes[start..<index])) }
                 if b == 92 { guard index < bytes.count else { throw Failure.malformed }; index += 1 }
             }
             throw Failure.malformed
@@ -123,7 +125,7 @@ public nonisolated indirect enum ExtensionStreamJSON: Equatable, Sendable {
                 case "true": return .bool(true)
                 case "false": return .bool(false)
                 default:
-                    guard let number = try? JSONDecoder().decode(Double.self, from: Data(token.utf8)), number.isFinite else {
+                    guard let number = try? ExtensionStreamJSON.decoder.decode(Double.self, from: Data(token.utf8)), number.isFinite else {
                         throw Failure.malformed
                     }
                     return .number(token)

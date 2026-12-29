@@ -27,8 +27,8 @@ public nonisolated struct ExtensionPageActionResult: Decodable, Sendable {
 public nonisolated extension ExtensionView {
     /// Used at disk boundaries. Walk the encoded view, including nested pages and action menus.
     var allowsPersistentCache: Bool {
-        guard noCache != true, let data = try? JSONEncoder().encode(self),
-              let payload = try? JSONDecoder().decode(JSONValue.self, from: data) else { return false }
+        guard noCache != true, let data = try? JSON.plainEncoder.encode(self),
+              let payload = try? JSON.plainDecoder.decode(JSONValue.self, from: data) else { return false }
         return !payload.containsPrivateExtensionContent
     }
 }

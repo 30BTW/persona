@@ -17,7 +17,7 @@ public nonisolated enum AssistantCardText {
     /// Keep complete, cacheable cards intact in offline transcripts. An unfinished card has no privacy decision yet.
     public static func forPersistentCache(_ text: String) -> String {
         replacingCards(text) { _, json in
-            guard let raw = try? JSONDecoder().decode(JSONValue.self, from: Data(json.utf8)),
+            guard let raw = try? JSON.plainDecoder.decode(JSONValue.self, from: Data(json.utf8)),
                   !raw.containsPrivateExtensionContent else { return mark }
             return nil
         }

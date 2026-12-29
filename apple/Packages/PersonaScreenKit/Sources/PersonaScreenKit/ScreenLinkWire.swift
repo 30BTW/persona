@@ -138,13 +138,16 @@ public enum ScreenLinkMessage: Equatable, Sendable {
     case udpReady(ScreenLinkUDPReady)
     case unknown(type: UInt8, body: Data)
 
+    private static let encoder = JSONEncoder()
+    private static let decoder = JSONDecoder()
+
     /// The message with its length prefix, ready to send.
     public func framed() -> Data {
         switch self {
         case let .data(ch, off, bytes): return Self.frame(.data, Self.head(ch, off) + bytes)
         case let .ack(ch, off): return Self.frame(.ack, Self.head(ch, off))
-        case let .paths(p): return Self.frame(.paths, (try? JSONEncoder().encode(p)) ?? Data())
-        case let .attach(token): return Self.frame(.attach, (try? JSONEncoder().encode(["token": token])) ?? Data())
+        case let .paths(p): return Self.frame(.paths, (try? Self.encoder.encode(p)) ?? Data())
+        case let .attach(token): return Self.frame(.attach, (try? Self.encoder.encode(["token": token])) ?? Data())
         case .attached: return Self.frame(.attached, Data())
         case let .ping(t): return Self.frame(.ping, Self.u64(t))
         case let .pong(t, r, s): return Self.frame(.pong, Self.u64(t) + Self.u32(r) + Self.u32(s))
@@ -154,7 +157,7 @@ public enum ScreenLinkMessage: Equatable, Sendable {
         case let .closeAck(ch, off): return Self.frame(.closeAck, Self.head(ch, off))
         case let .reset(ch, off): return Self.frame(.reset, Self.head(ch, off))
         case .udpOpen: return Self.frame(.udpOpen, Data())
-        case let .udpReady(r): return Self.frame(.udpReady, (try? JSONEncoder().encode(r)) ?? Data())
+        case let .udpReady(r): return Self.frame(.udpReady, (try? Self.encoder.encode(r)) ?? Data())
         case let .unknown(type, body): return ScreenVideoWire.frame(type, body: body)
         }
     }
@@ -181,9 +184,9 @@ public enum ScreenLinkMessage: Equatable, Sendable {
             let (ch, off) = try head(b)
             return .reset(channel: ch, offset: off)
         case .paths:
-            do { return .paths(try JSONDecoder().decode(ScreenLinkPaths.self, from: body)) } catch { throw ScreenVideoError.badJSON }
+            do { return .paths(try Self.decoder.decode(ScreenLinkPaths.self, from: body)) } catch { throw ScreenVideoError.badJSON }
         case .attach:
-            guard let token = (try? JSONDecoder().decode([String: String].self, from: body))?["token"] else {
+            guard let token = (try? Self.decoder.decode([String: String].self, from: body))?["token"] else {
                 throw ScreenVideoError.badJSON
             }
             return .attach(token: token)
@@ -202,7 +205,7 @@ public enum ScreenLinkMessage: Equatable, Sendable {
         case .udpOpen:
             return .udpOpen
         case .udpReady:
-            do { return .udpReady(try JSONDecoder().decode(ScreenLinkUDPReady.self, from: body)) } catch { throw ScreenVideoError.badJSON }
+            do { return .udpReady(try Self.decoder.decode(ScreenLinkUDPReady.self, from: body)) } catch { throw ScreenVideoError.badJSON }
         }
     }
 

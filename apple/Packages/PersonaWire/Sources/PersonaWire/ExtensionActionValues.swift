@@ -6,7 +6,7 @@ public nonisolated enum ExtensionActionValues {
         var values: [String: String] = [:]
         if let json, !json.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             guard json.utf8.count <= 16_384, let data = json.data(using: .utf8),
-                  let parsed = try? JSONDecoder().decode([String: String].self, from: data) else { throw ExtensionActionInputError() }
+                  let parsed = try? JSON.plainDecoder.decode([String: String].self, from: data) else { throw ExtensionActionInputError() }
             values = parsed
         }
         let singles: [String: String?] = ["text": text, "number": number.flatMap { $0.isFinite ? String($0) : nil },

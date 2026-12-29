@@ -86,15 +86,15 @@ public nonisolated enum ExtensionV14Expr {
 
     // MARK: - DataModel validation
 
-    private static func makeUnescapedSlashEncoder() -> JSONEncoder {
+    private static let unescapedSlashEncoder: JSONEncoder = {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.withoutEscapingSlashes]
         return encoder
-    }
+    }()
 
     /// Validates a UI v14 `DataModel` dictionary against all size, key, depth, array, primitive and prototype-key limits.
     public static func validateDataModel(_ model: [String: JSONValue]) throws(ExtensionV14Error) {
-        if let data = try? makeUnescapedSlashEncoder().encode(model), data.count > dataModelBytesMost {
+        if let data = try? unescapedSlashEncoder.encode(model), data.count > dataModelBytesMost {
             throw .modelTooLarge(bytes: data.count)
         }
         var totalKeys = 0

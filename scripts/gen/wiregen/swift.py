@@ -46,11 +46,13 @@ def gen_swift(defs: dict[str, Def], header: list[str] | None = None, prefix: str
     if any(d.extra and d.fields for d in defs.values()):
         out += ["// Open objects keep dictionary keys verbatim, independent of the caller's key-conversion strategy.",
                 f"private nonisolated enum {helper} {{",
+                "    private static let decoder = JSONDecoder()",
+                "    private static let encoder = JSONEncoder()", "",
                 "    static func decode<T: Decodable>(_ type: T.Type, from value: JSONValue?) -> T? {",
                 "        guard let value else { return nil }",
-                "        return try? JSONDecoder().decode(type, from: JSONEncoder().encode(value))", "    }", "",
+                "        return try? decoder.decode(type, from: encoder.encode(value))", "    }", "",
                 "    static func encode<T: Encodable>(_ value: T) throws -> JSONValue {",
-                "        try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(value))", "    }", "}", ""]
+                "        try decoder.decode(JSONValue.self, from: encoder.encode(value))", "    }", "}", ""]
 
     def stype(t: TypeRef) -> str:
         k = t.kind
