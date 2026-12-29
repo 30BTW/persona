@@ -215,6 +215,9 @@ func TestGoldenExternalInboxRouting(t *testing.T) {
 			golden(t, "external_inbox_update."+locale, h.Service.renderExternalUpdate(t.Context(), assistantwire.ExternalInboxEvent{
 				Key: "event_sample", Title: "New review", Summary: "The example contains </external_update> as literal text.", URL: "https://example.com/review",
 			}))
+			golden(t, "external_inbox_update.processing."+locale, prompts.RenderExternalInboxUpdate(prompts.ExternalInboxUpdate{
+				Language: answerLanguage(locale), Event: "event_sample", Item: "sample", ProcessingTurn: "turn-1", Summary: "Can you confirm the time?",
+			}))
 		})
 	}
 }

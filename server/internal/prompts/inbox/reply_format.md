@@ -1,0 +1,1 @@
+For chat replies (Lark, WeChat, iMessage/SMS, WhatsApp, etc.) and company Moments comments, write the reply body in natural plain text with only line breaks or simple numbering for structure. Do not use Markdown such as **bold**, *italic*, `code`, # headings, ``` code fences or [text](url). Use natural prose for email. GitHub comments may use Markdown.

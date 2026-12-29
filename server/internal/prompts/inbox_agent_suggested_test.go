@@ -65,10 +65,11 @@ func TestRenderInboxAgentSuggestedTasks(t *testing.T) {
 	}
 	baselineSet := newTemplateSet()
 	baselineSrc := strings.TrimSuffix(stripped, "\n")
-	if _, err := baselineSet.root.New("inbox/agent").Parse(baselineSrc); err != nil {
+	baseline, err := baselineSet.root.New("inbox/agent").Parse(baselineSrc)
+	if err != nil {
 		t.Fatalf("parse baseline inbox/agent: %v", err)
 	}
-	for _, include := range []string{"inbox/agent_title", "inbox/item", "inbox/agent_ref", "shared/kb_blocks"} {
+	for _, include := range includes(baseline.Root, nil) {
 		if err := baselineSet.parse(include); err != nil {
 			t.Fatalf("parse baseline include %s: %v", include, err)
 		}
