@@ -2641,7 +2641,12 @@ func (c *Component) RunDue(ctx context.Context, now time.Time) {
 	pendingDispatches, err := c.admitDueLocked(ctx, sc, batch, now)
 	sc.Mu.Unlock()
 	if err != nil {
-		c.logf("admit scheduled tasks: %v", err)
+		var uncertain *uncertainAdmission
+		if !errors.As(err, &uncertain) {
+			c.logf("admit scheduled tasks: %v", err)
+			return
+		}
+		c.reconcileAdmission(ctx, uncertain, pendingDispatches, batch.skipped)
 		return
 	}
 	for _, r := range batch.skipped {
@@ -3329,6 +3334,7 @@ func (c *Component) pageRoutineRunEvidenceStatus(ctx context.Context, t Task, ru
 // recordScheduledWatchUnknown settles a delivered run whose watcher expired without observing a terminal turn. It
 // deliberately has no retry path: the turn may still finish or may already have performed its side effects.
 func (c *Component) recordScheduledWatchUnknown(ctx context.Context, t Task, run ScheduleRun, m *assistantwire.Device) error {
+	c.logf("schedule_dispatch outcome=no_terminal_result run=%s due=%s", run.ID, run.Due.UTC().Format(time.RFC3339Nano))
 	body := i18n.T(c.host.Lang(ctx), "assistant-schedule.watch_unknown")
 	run.Phase = assistantwire.ScheduleUnconfirmed
 	_, err := c.UpdateRunResultMissing(run, RunFailed, body, true, true)

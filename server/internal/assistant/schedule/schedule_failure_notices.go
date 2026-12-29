@@ -364,12 +364,17 @@ func (c *Component) failureNoticeText(ctx context.Context, p failureNoticePendin
 func (c *Component) FailureNoticeLoop(ctx context.Context) {
 	t := time.NewTicker(FailureNoticeSweepInterval)
 	defer t.Stop()
+	var nextSweep time.Time
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-t.C:
+		case now := <-t.C:
 			c.SweepFailureNotices(ctx, c.failureNoticeNowTime())
+			if !now.Before(nextSweep) {
+				nextSweep = now.Add(dispatchSweepInterval)
+				c.sweepPendingDispatches(ctx)
+			}
 		}
 	}
 }

@@ -249,7 +249,11 @@ func sameReceiptBinding(a, b DelayedWait) bool {
 		a.Receipt.ReconnectConfirm == b.Receipt.ReconnectConfirm && a.Receipt.ConnAt.Equal(b.Receipt.ConnAt)
 }
 
-func (s *Component) ClaimDelayedWait(ctx context.Context, id, token string, now time.Time) (claimed DelayedWait, ok bool, err error) {
+func (s *Component) ClaimDelayedWait(ctx context.Context, id, token string, now time.Time) (DelayedWait, bool, error) {
+	return s.claimDelayedWait(ctx, id, token, now, nil)
+}
+
+func (s *Component) claimDelayedWait(ctx context.Context, id, token string, now time.Time, match func(DelayedWait) bool) (claimed DelayedWait, ok bool, err error) {
 	err = s.UpdateDelayedWaits(ctx, func(doc *DelayedWaitDoc) (bool, error) {
 		claimed, ok = DelayedWait{}, false
 		for i := range doc.Waits {
@@ -258,7 +262,7 @@ func (s *Component) ClaimDelayedWait(ctx context.Context, id, token string, now 
 				continue
 			}
 			claimed = *w
-			if w.Claim != "" || w.Unknown || w.At.After(now) {
+			if w.Claim != "" || w.Unknown || w.At.After(now) || match != nil && !match(*w) {
 				return false, nil
 			}
 			w.Claim = token
@@ -670,8 +674,24 @@ func (s *Component) ReleaseReceiptRecheck(ctx context.Context, w DelayedWait, to
 	return released, err
 }
 
+// The stored deadline uses wall time. A monotonic timer can fire before
+// that deadline after a clock adjustment. A rejected early claim would
+// otherwise leave the wait without a timer. Busy retries allow an idle edge.
+func (sc *Schedule) waitRetryUntil(ctx context.Context, id string, at time.Time, early <-chan struct{}, now func() time.Time) error {
+	at = at.UTC()
+	for {
+		remaining := at.Sub(now())
+		if remaining <= 0 {
+			return ctx.Err()
+		}
+		if err := sc.waitRetry(ctx, id, remaining, early); err != nil || early != nil {
+			return err
+		}
+	}
+}
+
 func (c *Component) waitForRetry(ctx context.Context, taskID string, wait DelayedWait, persisted bool, early <-chan struct{}) bool {
-	err := c.sched.waitRetry(ctx, taskID, time.Until(wait.At), early)
+	err := c.sched.waitRetryUntil(ctx, taskID, wait.At, early, time.Now)
 	if errors.Is(err, errOccurrenceCancelled) && persisted {
 		token := randomHex(16)
 		_, claimed, claimErr := c.claimScheduledWait(ctx, wait.ID, token, wait.At)

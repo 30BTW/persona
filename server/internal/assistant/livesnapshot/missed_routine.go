@@ -2,6 +2,7 @@ package livesnapshot
 
 import (
 	"cmp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -50,6 +51,14 @@ func missedOccurrenceAt(run schedule.ScheduleRun) time.Time {
 	return scheduleRunAt(run)
 }
 
+// A late start may have an earlier due time. Check only suspected gaps
+// with outstanding attempts, then keep looking for later missed slots.
+func (e *routineRunEvidence) hasAttempt(id string, due time.Time, runs []schedule.ScheduleRun) bool {
+	return e != nil && e.unresolved && slices.ContainsFunc(runs, func(r schedule.ScheduleRun) bool {
+		return r.RefID == id && !r.Manual && r.Phase.Unresolved() && cmp.Or(r.Due, r.Of, r.At).Equal(due)
+	})
+}
+
 func missedRoutineGrace(task schedule.Task) time.Duration {
 	grace := missedRoutineDefaultGrace
 	if task.CatchUpMinutes >= 30 {
@@ -69,6 +78,11 @@ func missedRoutineFailures(tasks []schedule.Task, runs []schedule.ScheduleRun, s
 		if e == nil {
 			e = &routineRunEvidence{}
 			evidence[run.RefID] = e
+		}
+		// A late observation of an older attempt belongs to its own slot.
+		// A manual run does not consume an automatic occurrence.
+		if run.Phase.Unresolved() && !run.Manual {
+			at = cmp.Or(run.Due, run.Of, at)
 		}
 		if at.After(e.latestAt) || at.Equal(e.latestAt) && run.ID > e.latest.ID {
 			e.latest, e.latestAt = run, at
@@ -90,16 +104,13 @@ func missedRoutineFailures(tasks []schedule.Task, runs []schedule.ScheduleRun, s
 	out := make([]schedule.RadarFailure, 0)
 	for _, task := range tasks {
 		if !task.Enabled || task.Done() || !task.Calendar() || sending[task.ID] ||
-			task.FailureBackoffUntil.After(now) || task.EmptyAnswerUntil.After(now) || task.LastPhase.Unresolved() {
+			task.FailureBackoffUntil.After(now) || task.EmptyAnswerUntil.After(now) {
 			continue
 		}
 		if !task.Until.IsZero() && !now.Before(task.Until) {
 			continue
 		}
 		e := evidence[task.ID]
-		if e != nil && e.unresolved {
-			continue
-		}
 		if task.Repeat == schedule.RepeatCron {
 			if _, err := schedule.ParseCron(task.Cron); err != nil {
 				at := maxTime(task.ArmedAt, task.CreatedAt)
@@ -113,7 +124,7 @@ func missedRoutineFailures(tasks []schedule.Task, runs []schedule.ScheduleRun, s
 				continue
 			}
 		}
-		if due, ok := unrecordedStartDue(task, e, now); ok {
+		if due, ok := unrecordedStartDue(task, e, now); ok && !e.hasAttempt(task.ID, due, runs) {
 			out = append(out, missedFailure(task, owner(task), schedule.ScheduleRun{}, due, 1))
 			out[len(out)-1].Reason = "unrecorded_start"
 			continue
@@ -190,9 +201,9 @@ func missedRoutineFailures(tasks []schedule.Task, runs []schedule.ScheduleRun, s
 	return out
 }
 
-// unrecordedStartDue recognizes an attempt marked before dispatch but lost across a restart: LastRun advanced while
-// StatusRun still names the previous outcome and no run history starts at LastRun. Active attempts are filtered by
-// sending/unresolved evidence before this helper. Replay the scheduler at the lost start, including first-run catch-up.
+// unrecordedStartDue recognizes an admission without a recorded attempt. LastRun advances
+// before dispatch while StatusRun and LastPhase can still describe the previous occurrence.
+// Replay the scheduler at the lost start, including first-run catch-up.
 func unrecordedStartDue(task schedule.Task, e *routineRunEvidence, now time.Time) (time.Time, bool) {
 	started := task.LastRun
 	if task.CalendarCursor != nil {

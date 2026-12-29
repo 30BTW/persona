@@ -40,10 +40,18 @@ func (sc *Schedule) verifyDispatch(ctx context.Context, store scheduledrun.Store
 		if err != nil {
 			return err
 		}
-		if !slices.ContainsFunc(doc.Waits, func(wait DelayedWait) bool {
+		index := slices.IndexFunc(doc.Waits, func(wait DelayedWait) bool {
 			return wait.ID == dispatch.waitID && wait.Claim == dispatch.token && !wait.Unknown && wait.Dispatch != nil && wait.Dispatch.RunID == ""
-		}) {
+		})
+		if index < 0 {
 			return errDispatchSuperseded
+		}
+		if w := doc.Waits[index]; w.Kind == DelayedScheduledDispatch {
+			// A result can arrive between recovery's snapshot and the send.
+			if _, recorded := findScheduledOccurrenceRun(sc.Runs, w.Dispatch); recorded {
+				return errOccurrenceCancelled
+			}
+			expected[RunsKey] = sc.runsRev
 		}
 		expected[DelayedWaitsKey] = revision
 	}
@@ -79,7 +87,12 @@ func (sc *Schedule) commitDue(ctx context.Context, store admissionStore, batch d
 	}
 	revs, saved, err := store.CompareSettingsRevisions(ctx, expected, values)
 	if err != nil {
-		return err
+		sc.Loaded = false
+		var rollback *db.SettingsRollbackError
+		if errors.As(err, &rollback) || errors.Is(err, db.ErrWriterLeaseLost) {
+			return err
+		}
+		return &uncertainAdmission{cause: err, before: expected, epoch: sc.writerEpoch}
 	}
 	if !saved {
 		sc.Loaded = false
