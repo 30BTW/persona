@@ -11,6 +11,7 @@ import type {
   NotificationFallbackBadge,
   UnifiedHistoryItem
 } from '../core/AssistantNotifications';
+import type { InteractionAnsweredVia } from '../core/SupervisionFleet';
 import { clientLocale } from '../core/ClientLocale';
 import type {
   HistoryDayGroup,
@@ -602,7 +603,7 @@ export struct AssistantNotificationsPage {
         answersText: item.answers
           ? item.answers.map((pair: HistoryAnswerPair): string => pair.label + '=' + (pair.answer || '')).join('\u001f')
           : '',
-        answeredVia: item.answeredVia || '',
+        answeredVia: this.answeredViaFingerprint(item.answeredVia),
         held: item.held,
         heldReasonKey: item.heldReasonKey,
         runStatus: item.runStatus,
@@ -616,6 +617,20 @@ export struct AssistantNotificationsPage {
         fallbackBadgeChannel: item.fallbackBadge ? item.fallbackBadge.channel : ''
       })
     );
+  }
+
+  private answeredViaFingerprint(via: InteractionAnsweredVia | undefined): string {
+    if (!via) return '';
+    return [
+      via.kind,
+      via.deviceId || '',
+      via.device || '',
+      via.platform || '',
+      via.role || '',
+      via.extension || '',
+      via.channel || '',
+      via.owner === undefined ? '' : (via.owner ? '1' : '0')
+    ].join('\u001f');
   }
 
   private stateBadgeLabel(item: UnifiedHistoryItem): string {

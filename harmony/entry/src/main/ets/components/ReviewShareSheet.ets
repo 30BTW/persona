@@ -56,7 +56,7 @@ export struct ReviewShareSheet {
 
   private contextKey(model: ClientModel, draft: ReviewShareDraft): string {
     return model.scope() + '|' + String(model.connectionGeneration()) + '|' + String(model.demo) + '|' +
-      (draft.source_kind || '') + '|' + (draft.source_machine || '') + '|' +
+      (draft.cwd || '') + '|' + (draft.source_machine || '') + '|' +
       (draft.source_session || '') + '|' + (draft.source_item_id || '') + '|' +
       (draft.title || '') + '|' + (draft.markdown || '');
   }

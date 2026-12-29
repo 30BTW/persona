@@ -179,7 +179,7 @@ struct HighlightTickRow {
 export struct ChatEdgeScrubOverlay {
   @Require @Param marks: EdgeScrubMark[];
   @Require @Param gestureScope: string;
-  @Param currentScope?: () => string;
+  @Param currentScope: (() => string) | undefined = undefined;
   @Param viewportHeight: number = 0;
   @Param side: EffectiveHandSide = 'right';
   @Param timelineHighlightsEnabled: boolean = false;

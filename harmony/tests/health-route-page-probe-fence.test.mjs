@@ -301,13 +301,23 @@ test('disconnected or generation-drifted default-manager view settles defaultOwn
   assert.equal(page.selectedTab, 'history');
 });
 
-test('Monitors cover model.demo and defaultOwnerClient.connected so routeMode and selectedTab stay synchronized', async () => {
+test('Monitors cover model.demo and defaultOwnerConnected so routeMode and selectedTab stay synchronized', async () => {
   const { source, HealthRoutePage } = loadHealthRoutePageClass();
   assert.match(source, /@Monitor\([^)]*'model\.demo'[^)]*\)/, 'ownerOrConnectionChanged must monitor model.demo');
   assert.match(
     source,
-    /@Monitor\([^)]*'defaultOwnerClient\.connected'[^)]*\)/,
-    'HealthRoutePage must monitor defaultOwnerClient.connected'
+    /@Computed get defaultOwnerConnected\(\): boolean \{\s*return this\.defaultOwnerClient\?\.connected === true;/,
+    'HealthRoutePage must expose @Computed defaultOwnerConnected reading defaultOwnerClient?.connected'
+  );
+  assert.match(
+    source,
+    /@Monitor\([^)]*'defaultOwnerConnected'[^)]*\)/,
+    'HealthRoutePage must monitor defaultOwnerConnected'
+  );
+  assert.doesNotMatch(
+    source,
+    /@Monitor\([^)]*'defaultOwnerClient\.connected'/,
+    'HealthRoutePage must not monitor union property path defaultOwnerClient.connected directly'
   );
 
   const owner = createFakeClient();

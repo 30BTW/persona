@@ -200,7 +200,8 @@ export struct TodoCalendarDayCard {
   }
 
   private async toggleTodoDone(todo: TodoWorkspaceItem): Promise<void> {
-    if (this.mounted === false || !this.model.connected || this.workspace.saving || todo.scheduleOnly) return;
+    const isMounted = (): boolean => this.mounted !== false;
+    if (!isMounted() || !this.model.connected || this.workspace.saving || todo.scheduleOnly) return;
     const owner = this.model;
     const ws = this.workspace;
     const generation = owner.connectionGeneration();
@@ -208,7 +209,7 @@ export struct TodoCalendarDayCard {
     const nextDone = !todo.isDone() || !!todo.startError;
     if (nextDone) Haptics.success(); else Haptics.tap();
     const undo = await ws.toggleDoneWithUndo(todo, nextDone);
-    if (!undo || this.mounted === false || this.model !== owner || this.workspace !== ws || !owner.owns(generation, scope)) return;
+    if (!undo || !isMounted() || this.model !== owner || this.workspace !== ws || !owner.owns(generation, scope)) return;
     const msg = tr(nextDone ? 'todo_toggled_done_toast' : 'todo_toggled_open_toast').replace('{title}', todo.title);
     toastCenter.success(msg, tr('ks_undo'), () => { void undo(); });
   }

@@ -139,16 +139,10 @@ export default class PersonaRemoteNotificationAbility extends RemoteNotification
     const content: pushCommon.RemoteNotificationContent = {
       title: title,
       text: text,
-      wantAgent: routeUri
-        ? {
-            abilityName: 'EntryAbility',
-            uri: routeUri,
-            parameters: params
-          }
-        : {
-            abilityName: 'EntryAbility',
-            parameters: params
-          }
+      wantAgent: {
+        abilityName: 'EntryAbility',
+        parameters: params
+      }
     };
     if (typeof parsed.badgeNumber === 'number') {
       if (parsed.badgeNumber === 0) {

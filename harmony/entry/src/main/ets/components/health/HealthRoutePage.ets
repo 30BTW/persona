@@ -93,7 +93,11 @@ export struct HealthRoutePage {
     this.syncTabForMode(false);
   }
 
-  @Monitor('defaultOwnerClient', 'defaultOwnerClient.connected')
+  @Computed get defaultOwnerConnected(): boolean {
+    return this.defaultOwnerClient?.connected === true;
+  }
+
+  @Monitor('defaultOwnerClient', 'defaultOwnerConnected')
   defaultOwnerConnectionChanged(): void {
     if (!this.mounted) return;
     this.syncTabForMode(false);

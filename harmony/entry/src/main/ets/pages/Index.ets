@@ -48,7 +48,7 @@ import { PhoneAlarmsSettings } from '../components/PhoneAlarmsSettings';
 import { XiaoYiSettingsPage } from '../components/XiaoYiSettingsPage';
 import { PhoneSettingsDevicePages } from '../components/PhoneSettingsDevicePages';
 import { PhoneDefaultPermissionSection } from '../components/PhoneDefaultPermissionSection';
-import { AllChatActions, ChatDirection, ConversationGroupActions, type GroupActionSnapshot } from '../models/AllChatActions';
+import { AllChatActions, ChatActionTarget, ConversationGroupActions, type GroupActionSnapshot } from '../models/AllChatActions';
 import { PhoneInboxSources } from '../components/PhoneInboxSources';
 import { WorktreeChange } from '../models/WorktreeActions';
 import { ProjectCatalog, ProjectWorktree } from '../models/ProjectCatalog';
@@ -2377,8 +2377,8 @@ struct Index {
         action: () => { if (valid()) this.newConversation(); } });
     }
     const computer = this.selectedComputer();
-    if (owner.connected && owner.selected.kind==='conversation' && owner.repo().isDefaultManager() && this.directionPermissionRoutes.hasFiling() &&
-      this.directionPermissionRoutes.directions.some((direction:ChatDirection)=>direction.id===(owner.selected.session || owner.selected.id))) {
+    if (owner.connected && owner.selected.kind==='conversation' && owner.features.includes('direction_sessions') &&
+      owner.repo().isDefaultManager() && this.directionPermissionRoutes.isDirection(new ChatActionTarget(owner, owner.selected))) {
       sheets.push({title:tr('phone_default_permissions'),identity:'direction-default-permissions',group:'controls',symbol:$r('sys.symbol.checkmark_shield'),
         action:()=>{ if (valid()) { this.routes.directionPermissionsTarget=JSON.stringify([owner.scope(),owner.selected.key()]);
           this.routes.directionPermissionsVisible=true; } }});

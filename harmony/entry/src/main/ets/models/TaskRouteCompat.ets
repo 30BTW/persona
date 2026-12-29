@@ -621,7 +621,7 @@ export async function readLegacyTodoPages(
         (board && e.code === 'invalid_todo_closed_limit')))) {
       return readCompleteCursorPages(path, read);
     }
-    throw error;
+    throw error instanceof Error ? error : new Error(String(error));
   }
   const pages: Record<string, Object>[] = [initial];
   const rows = domainListRows(initial).slice();
@@ -691,11 +691,19 @@ function applyTaskSummaryAttribution(out: Record<string, Object>): void {
   const reviewing = phase === 'working' && !!working && cleanText(working['reason']).trim() === 'reviewing';
   if (asRecord(out['supervision']) !== undefined) return;
   if (phase === 'pending_review') {
-    out['supervision'] = { supervisor: supervisor || direction || '', state: 'user_check' };
+    const sup: Record<string, Object> = {};
+    sup['supervisor'] = supervisor || direction || '';
+    sup['state'] = 'user_check';
+    out['supervision'] = sup;
   } else if (reviewing) {
-    out['supervision'] = { supervisor: supervisor || direction || '', state: 'pending_review' };
+    const sup: Record<string, Object> = {};
+    sup['supervisor'] = supervisor || direction || '';
+    sup['state'] = 'pending_review';
+    out['supervision'] = sup;
   } else if (supervisor) {
-    out['supervision'] = { supervisor };
+    const sup: Record<string, Object> = {};
+    sup['supervisor'] = supervisor;
+    out['supervision'] = sup;
   }
 }
 

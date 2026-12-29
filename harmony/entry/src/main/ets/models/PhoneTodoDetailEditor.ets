@@ -213,11 +213,15 @@ export class PhoneTodoDetailEditor {
     await this.flush(workspace);
   }
 
+  private activeRun(): Promise<void> | undefined { return this.running; }
+
   async flush(workspace: TodoWorkspace): Promise<void> {
     const revision=this.revision;
     if (this.running) {
-      while (this.running && revision===this.revision) {
-        await this.running;
+      while (revision===this.revision) {
+        const current=this.activeRun();
+        if (!current) break;
+        await current;
       }
       if (revision===this.revision && this.pending.length) await this.flush(workspace);
       return;

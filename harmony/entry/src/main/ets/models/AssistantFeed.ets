@@ -1396,7 +1396,7 @@ export class AssistantFeedModel {
         return related.rows;
       }
     } catch (error) {
-      if (received || routeAbsenceEvidenceFromError(error as Object)?.status !== 400) throw error;
+      if (received || routeAbsenceEvidenceFromError(error as Object)?.status !== 400) throw error instanceof Error ? error : new Error(String(error));
       // Older hubs may reject the unknown filter parameter; fall through to the unfiltered ledger.
     }
     const wide = await readLegacyTodoPages(

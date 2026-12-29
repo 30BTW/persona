@@ -9,7 +9,6 @@ import {
   resolveStrictWireOwnership
 } from '../core/QuickApprovalGuard';
 import type { QuickApprovalCardSnapshot } from '../core/QuickApprovalGuard';
-export type { QuickApprovalCardSnapshot } from '../core/QuickApprovalGuard';
 import type { DemoRepository } from './DemoRepository';
 import { DELEGATED_KEPT_MAX, buildOwnerApprovalReplyBody, decodeInteractionDecision, extractOwnerApprovalPhrase, firstBlockingDecision, interactionCanSubmit, interactionCanUseOwnerApprovalPhrase, interactionCreatedAt, interactionRawData, interactionRequiresFullCardReview, interactionResolution, isPersonaAskUserQuestion, parseDelegatedQuestions, parseResolutionInfo, reanswerErrorKey } from './InteractionDecision';
 import type { DelegatedAnswer, DelegatedQuestion } from '../core/DelegateDecisions';
@@ -24,6 +23,7 @@ import type { TranscriptModel } from './TranscriptModel';
 import type { EffectiveSessionCapabilities } from '../core/Domain';
 import type { QuestionReadsSnapshot } from '../core/QuestionReads';
 import type { ClientModel } from './ClientModel';
+export type { QuickApprovalCardSnapshot };
 
 // Statuses that already settled locally or on the hub. A stale snapshot still listing the request as open never reopens them.
 const SETTLED_DECISION_STATUSES: ReadonlySet<string> = new Set<string>([
