@@ -485,7 +485,7 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 		TracksChanged:        svc.tracksChanged,
 		MCPToolsChanged:      svc.extensionToolsChanged,
 		AssistantTools:       svc.toolsNow,
-		AnswerableCalls:      urgentcall.AnswerableCalls(svc.urgentcall(), database, time.Now),
+		AnswerableCalls:      urgentcall.AnswerableCalls(svc.urgentcall(), database, time.Now, svc.extensionReadableSpaces),
 		// The model providers' keys that are references, for their provider extensions' details (launcher_secrets.go).
 		LauncherReferences: svc.models().LauncherReferences,
 		AssistantMachine:   func() string { return svc.mainMachine(context.Background()) },

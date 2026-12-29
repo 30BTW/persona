@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/channelroute"
+	"github.com/nwverse/persona/server/internal/assistant/infoaccess"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -625,9 +627,10 @@ func event(s *Service, id, params string) (assistantwire.AssistantEventResult, e
 // trustMemStore keeps extension trusts and grants, information categories and the track registry in memory.
 type trustMemStore struct {
 	*infoCategoryMemStore
-	tmu    sync.Mutex
-	trusts map[string]db.ExtensionTrust
-	next   int
+	tmu     sync.Mutex
+	trusts  map[string]db.ExtensionTrust
+	readErr error
+	next    int
 }
 
 func (st *trustMemStore) ExtensionTrustOf(_ context.Context, extension string) (string, error) {
@@ -644,19 +647,16 @@ func (st *trustMemStore) ExtensionTrusts(context.Context) (map[string]db.Extensi
 		v.Categories = slices.Clone(v.Categories)
 		out[k] = v
 	}
-	return out, nil
+	return out, st.readErr
 }
 
-func setTestExtensionTrust(t *testing.T, ctx context.Context, st extensionTrustStore, ext, trust string, cats []string) {
+func setTestExtensionTrust(t *testing.T, ctx context.Context, st infoaccess.Store, ext, trust string, cats []string) {
 	t.Helper()
 	all, err := st.ExtensionTrusts(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	revision := db.DefaultExtensionTrustRevision
-	if current, ok := all[ext]; ok {
-		revision = current.Revision
-	}
+	revision := cmp.Or(all[ext].Revision, db.DefaultExtensionTrustRevision)
 	if _, err := st.ReplaceExtensionTrust(ctx, ext, trust, cats, "user", &revision); err != nil {
 		t.Fatal(err)
 	}
@@ -683,10 +683,7 @@ func (st *trustMemStore) SetExtensionGrant(_ context.Context, ext, category stri
 	if granted {
 		cats = append(cats, category)
 	}
-	if current.Trust == "" {
-		current.Trust = assistantwire.ExtensionTrustThirdParty
-	}
-	return st.keepExtensionTrust(ext, current.Trust, cats), nil
+	return st.keepExtensionTrust(ext, cmp.Or(current.Trust, assistantwire.ExtensionTrustThirdParty), cats), nil
 }
 
 func (st *trustMemStore) keepExtensionTrust(ext, trust string, cats []string) db.ExtensionTrust {

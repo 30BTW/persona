@@ -40,7 +40,7 @@ func readerGrant(ctx context.Context) extensionGrant {
 
 // extensionGrantOf is extension ext's grant.
 func (s *Service) extensionGrantOf(ctx context.Context, ext string) extensionGrant {
-	st, ok := s.store().(extensionTrustStore)
+	st, ok := s.store().(infoaccess.Store)
 	if !ok {
 		return extensionGrant{}
 	}
@@ -71,6 +71,18 @@ func (s *Service) trackUse(ctx context.Context, space string) infoUse {
 // sceneExtension, by the track's default categories). Without a grant this is the track's HideFromExtensions.
 func (s *Service) extensionHides(ctx context.Context, space string) bool {
 	return usage(s.trackUse(ctx, space), sceneExtension, readerGrant(ctx)) == usageDeny
+}
+
+// extensionReadableSpaces checks the spaces of a batch of conversations with one grant
+// snapshot. Call binding follows the space even when a chat has accumulated other categories.
+func (s *Service) extensionReadableSpaces(ctx context.Context, ext string, ids []string) map[string]bool {
+	ctx = s.withExtensionReader(ctx, ext)
+	allowed := make(map[string]bool, len(ids))
+	for id, place := range s.conversationSpaces(ctx, ids) {
+		_, registered := s.trackFloor(ctx, place.space)
+		allowed[id] = place.known && registered && !s.extensionHides(ctx, place.space)
+	}
+	return allowed
 }
 
 // extensionHidesConversation: the extension reading in ctx is not shown conversation c, by its categories as a whole
@@ -152,35 +164,10 @@ func userOnly(w http.ResponseWriter, r *http.Request) bool {
 	return infoaccess.UserOnly(w, r)
 }
 
-// The extension trust's routes, the owners cache and a conversation's category routes are internal/assistant/infoaccess
-// (#7891). What the root keeps of them: the store's and the cache's names, which the read gate above, the Service's
-// extOwners field and the tests use; the component on each use; the forwarders under the names bus.go, profile.go and
-// service.go call; and the Host adapter.
-
-// extensionTrustStore keeps the trusts and grants (infoaccess.Store), under the name the read gate and the tests use.
-type extensionTrustStore = infoaccess.Store
-
-// extensionOwnerCache keeps the extension owners between writes (infoaccess.OwnerCache): the Service's extOwners.
-type extensionOwnerCache = infoaccess.OwnerCache
-
 // infoAccess is the extension trust's routes on the Service, made on each use over its extOwners
 // (internal/assistant/infoaccess).
 func (s *Service) infoAccess() *infoaccess.Component {
 	return infoaccess.New(&infoAccessHost{s}, &s.extOwners)
-}
-
-// infoAccessRoutes binds the extension trust's and a conversation's category routes (service.go calls it).
-func (s *Service) infoAccessRoutes() { s.infoAccess().Routes() }
-
-// extensionIsOwner checks the current trust row for a token authenticated by this Assistant's extension manager
-// (bus.go calls it).
-func (s *Service) extensionIsOwner(ctx context.Context, extension string) bool {
-	return s.infoAccess().ExtensionIsOwner(ctx, extension)
-}
-
-// extensionOwners are the extensions the user marked as their own, sorted (profile.go calls it).
-func (s *Service) extensionOwners(ctx context.Context) []string {
-	return s.infoAccess().ExtensionOwners(ctx)
 }
 
 // infoAccessHost is the extension trust's Host: the Service it forwards to, held in a field (platform_host.go says

@@ -1177,7 +1177,7 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 			if method == extwire.MethodAuthorize && err == nil {
 				if a, ok := out.(extwire.Authorized); ok && a.Extension != "" {
 					a.Owner = extwire.OwnerThirdParty
-					if s.extensionIsOwner(ctx, a.Extension) {
+					if s.infoAccess().ExtensionIsOwner(ctx, a.Extension) {
 						a.Owner = extwire.OwnerConfirmed
 					}
 					return a, nil

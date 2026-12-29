@@ -7388,6 +7388,14 @@ An answer more than five minutes old has expired. With no eligible calls the man
 Read-only devices, pairing tokens, other extensions, transcription, meeting audio and avatar sockets receive no call context.
 After forwarding or local fallback, the manager that actually serves the socket makes this decision from its own records.
 
+A provider running with the hub's own credential can see all eligible calls. For an extension credential,
+including one issued by a relayed manager, the assistant checks the provider's current read grant against
+each conversation's space. A call without a conversation belongs to the main space. Tags accumulated by
+a conversation do not change its space. The assistant omits calls from unresolved or unregistered spaces
+and treats an unreadable grant as no grant. If nothing remains, it omits the header. A category grant can
+allow a call here while the session list still hides its target. Binding the target still requires access
+through that list.
+
 `X-Persona-Answerable-Calls` contains a UTF-8 JSON array encoded as unpadded URL-safe base64.
 The encoded value is at most 8192 bytes. Each element carries `call_id` and `conversation_id`, an optional
 RFC 3339 `answered_at`, and only the available speech fields `purpose`, `title`, `opening_line`, `reason`, `body`

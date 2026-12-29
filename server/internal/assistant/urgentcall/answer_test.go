@@ -1,6 +1,7 @@
 package urgentcall
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -19,8 +20,11 @@ func TestPGAnswerableCalls(t *testing.T) {
 	s, _ := bootPGUrgent(t, d, time.UTC)
 	ctx := t.Context()
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	read := AnswerableCalls(s, d, func() time.Time { return now })
-	if read(ctx) != "" {
+	read := AnswerableCalls(s, d, func() time.Time { return now }, func(context.Context, string, []string) map[string]bool {
+		t.Fatal("a hub credential must not require a grant lookup")
+		return nil
+	})
+	if read(ctx, "direct", true) != "" {
 		t.Fatal("empty history emitted a header")
 	}
 	insert := func(id, state string, age time.Duration) {
@@ -40,7 +44,7 @@ func TestPGAnswerableCalls(t *testing.T) {
 	}
 	insert("old", CallAnswered, 5*time.Minute+time.Microsecond)
 	insert("finished", CallEnded, time.Second)
-	if read(ctx) != "" {
+	if read(ctx, "direct", true) != "" {
 		t.Fatal("sent historical calls")
 	}
 	insert("boundary", CallAnswered, 5*time.Minute)
@@ -51,7 +55,7 @@ func TestPGAnswerableCalls(t *testing.T) {
 		s.saveContextPacket(ctx, assistantwire.OutboundCallContextPacket{CallID: assistantwire.UrgentCallID(id),
 			Title: text, OpeningLine: text, Body: text, Reason: text, SourceRef: "private", RuleText: "private", MachineID: "private", InteractionID: "private"})
 	}
-	value := read(ctx)
+	value := read(ctx, "direct", true)
 	if len(value) > 8192 {
 		t.Fatalf("oversize header: %d", len(value))
 	}

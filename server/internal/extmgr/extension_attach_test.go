@@ -424,7 +424,7 @@ func TestOnlyAnAttachedPackageGetsATokenOfEveryScope(t *testing.T) {
 		dir := t.TempDir()
 		p.Record.Remote = &extension.Remote{RPCSocket: filepath.Join(dir, "rpc.sock"), HTTPSocket: filepath.Join(dir, "http.sock"), Package: pkg}
 		spec, err := h.extensions.specOf(t.Context(), p, &hubExtension{id: id})
-		if err != nil || !spec.Attached || spec.Version != "1.0.0" {
+		if err != nil || !spec.Attached || spec.Version != "1.0.0" || h.usesHubCredential(p) {
 			t.Fatal(id, err, spec.Version)
 		}
 		ip, err := spec.Init(t.Context())

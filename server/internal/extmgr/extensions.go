@@ -1669,7 +1669,11 @@ func (ps *extensions) specOf(ctx context.Context, p *extension.Extension, hp *hu
 	if p.Record.Source == extension.SourceDev { // what it logs and the hub's calls to it go to `personad extension dev` too
 		s.Observe = &devObserver{next: s.Observe, taps: &ps.dev, id: id}
 	}
-	hubEnv := ps.hubEnv()
+	// Only a program launched locally with the full grant receives the hub's own credential.
+	var hubEnv []string
+	if ps.h.usesHubCredential(p) {
+		hubEnv = identity.Environment(nil, "PERSONA_HUB_URL="+hubDirectURL(ps.h.cfg.Listen), "PERSONA_HUB_TOKEN="+ps.h.cfg.Token)
+	}
 	var hubToken startToken // its token of the hub's API this start (extension_scopes.go)
 	if ps.h != nil {
 		s.Release = func() { hubToken.release(ps, id) }
@@ -1707,7 +1711,6 @@ func (ps *extensions) specOf(ctx context.Context, p *extension.Extension, hp *hu
 	}
 	// A relayed manager hands its extensions no token of the hub's own: those granted it get one of every scope, through
 	// its relay (hub_relay.go). An extension of a manager other than the built-in one is told whose it is.
-	relayed := ps.h != nil && ps.h.relayed()
 	var managerEnv []string
 	if ps.h != nil && !ps.h.builtin() {
 		managerEnv = []string{"PERSONA_MANAGER=" + ps.h.opts.ManagerID}
@@ -1725,7 +1728,7 @@ func (ps *extensions) specOf(ctx context.Context, p *extension.Extension, hp *hu
 				command = ps.builtinExecutable()
 			}
 			s.Command, s.Args, s.Dir = command, c.Args, expandHome(c.Dir)
-			s.Env = append(slices.Clone(hubEnv), "PERSONA_PLUGIN_ID="+c.ID, "PERSONA_PLUGIN_SOCKET="+hp.socket)
+			s.Env = append(hubEnv, "PERSONA_PLUGIN_ID="+c.ID, "PERSONA_PLUGIN_SOCKET="+hp.socket)
 			s.Env = append(s.Env, managerEnv...)
 			for k, v := range c.Env {
 				s.Env = append(s.Env, k+"="+v)
@@ -1733,7 +1736,7 @@ func (ps *extensions) specOf(ctx context.Context, p *extension.Extension, hp *hu
 			if len(c.Config) > 0 {
 				s.Env = append(s.Env, "PERSONA_PLUGIN_CONFIG="+string(c.Config))
 			}
-			if relayed {
+			if ps.h != nil && ps.h.relayed() {
 				start, err := ps.hubStartEnv(&hubToken, p, true)
 				if err != nil {
 					return s, err
@@ -1814,7 +1817,7 @@ func (ps *extensions) specOf(ctx context.Context, p *extension.Extension, hp *hu
 			s.HTTP, s.Socket = true, hp.socket
 			s.Env = append(s.Env, "PERSONA_PLUGIN_SOCKET="+hp.socket)
 		}
-		if full := p.Record.Granted.FullHub(); full && !relayed {
+		if full := p.Record.Granted.FullHub(); len(hubEnv) != 0 {
 			s.Env = append(s.Env, hubEnv...)
 		} else if (full || len(p.Record.Granted.Hub) > 0) && ps.h != nil && p.SpeechProvider() == nil {
 			start, err := ps.hubStartEnv(&hubToken, p, full)
@@ -2240,16 +2243,10 @@ func connectorManifest(c extension.ConnectorItem) connector.Manifest {
 	return m
 }
 
-// hubEnv is what a plugin granted hub_api (and every hub.json one) gets from the co-located built-in child: the hub's
-// address and token on this machine. A relayed manager's get a token of every scope instead (hubStartEnv): none of
-// the hub's own, even should its directory hold a hub.json with one.
-func (ps *extensions) hubEnv() []string {
-	if ps.h == nil || ps.h.cfg == nil || ps.h.relayed() {
-		return nil
-	}
-	// A plugin granted it is configured or accepted by whoever runs the hub, so it gets the hub's own credential to
-	// call its API with (the knowledge base, the agents, …): like a node, it is part of the hub.
-	return identity.Environment(nil, "PERSONA_HUB_URL="+hubDirectURL(ps.h.cfg.Listen), "PERSONA_HUB_TOKEN="+ps.h.cfg.Token)
+// usesHubCredential applies to the record used at startup. An attached program never
+// gets the hub's own token, even with a full grant on a co-located manager.
+func (h *Manager) usesHubCredential(p *extension.Extension) bool {
+	return h != nil && h.cfg != nil && p.Record.Remote == nil && p.Record.Granted.FullHub() && !h.relayed()
 }
 
 // hubStartEnv is the hub's address and p's new token of the hub's API at each start of its program (all: of every

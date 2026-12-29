@@ -50,7 +50,7 @@ const answerHeader = "X-Persona-Answerable-Calls"
 
 // Build the marketplace executable for the real installed manifest, with the
 // speech service and session directory confined to the test's loopback ports.
-func serveMarketVoice(t *testing.T, d *db.DB, listen string, calls func(context.Context) string) (*extmgr.Manager, string) {
+func serveMarketVoice(t *testing.T, d *db.DB, listen string, calls func(context.Context, string, bool) string) (*extmgr.Manager, string) {
 	t.Helper()
 	ctx := t.Context()
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -109,47 +109,71 @@ func serveMarketVoice(t *testing.T, d *db.DB, listen string, calls func(context.
 	if err := d.PutSetting(ctx, "extension_sandbox", map[string]any{"seeded": true, "on": map[string]bool{m.ID: false}}); err != nil {
 		t.Fatal(err)
 	}
+	socket := answerSocket(t, home)
+	manager := extmgr.New(extmgr.Options{Dir: home, Store: d, Modules: answerModules(), Build: update.Build{Number: 209901010000},
+		Config: &extmgr.Config{Token: "synthetic", Listen: listen,
+			Extensions: []extmgr.ExtensionConfig{{ID: "other", Kind: "utility", Socket: socket}}},
+		AnswerableCalls: func(ctx context.Context, ext string, full bool) string {
+			if ext != m.ID || full {
+				t.Errorf("market provider %q, hub credential %t", ext, full)
+			}
+			return calls(ctx, ext, full)
+		},
+	})
+	startAnswerManager(t, manager)
+	return manager, m.ID
+}
+
+func answerSocket(t *testing.T, home string) string {
+	t.Helper()
+	socket := filepath.Join(home, "listener.sock")
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/ws" {
+			w.Header().Set("Seen", r.Header.Get(answerHeader))
+		}
+	})}
+	go srv.Serve(ln)
+	t.Cleanup(func() { _ = srv.Close() })
+	return socket
+}
+
+func answerModules() moduleswitch.Set {
 	var off []string
 	for _, program := range builtinext.StandardExtensions(moduleswitch.Set{}) {
 		if program.EnabledByDefault {
 			off = append(off, program.Module)
 		}
 	}
-	socket := filepath.Join(home, "other.sock")
-	ln, err := net.Listen("unix", socket)
-	if err != nil {
-		t.Fatal(err)
-	}
-	other := http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/ws" {
-			w.Header().Set("Seen", r.Header.Get(answerHeader))
-		}
-	})}
-	go other.Serve(ln)
-	t.Cleanup(func() { _ = other.Close() })
-	manager := extmgr.New(extmgr.Options{Dir: home, Store: d, Modules: moduleswitch.Off(off...), Build: update.Build{Number: 209901010000},
-		Config: &extmgr.Config{Token: "synthetic", Listen: listen,
-			Extensions: []extmgr.ExtensionConfig{{ID: "other", Kind: "utility", Socket: socket}}},
-		AnswerableCalls: calls,
-	})
-	run, cancel := context.WithCancel(ctx)
+	return moduleswitch.Off(off...)
+}
+
+func startAnswerManager(t *testing.T, manager *extmgr.Manager) {
+	t.Helper()
+	run, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() { done <- manager.Run(run) }()
 	t.Cleanup(func() { cancel(); <-done })
 	<-manager.Started()
-	return manager, m.ID
 }
 
 // The session directory deliberately has no incoming-call lookup route.
 func TestAnswerThroughMarketVoice(t *testing.T) {
 	ctx := t.Context()
 	d := retiredUninstallDB(t)
-	liveCalls := urgentcall.AnswerableCalls(urgentcall.New(answerHost{d: d}), d, time.Now)
+	var hidden atomic.Bool
+	liveCalls := urgentcall.AnswerableCalls(urgentcall.New(answerHost{d: d}), d, time.Now,
+		func(context.Context, string, []string) map[string]bool {
+			return map[string]bool{"a1": !hidden.Load()}
+		})
 	hub := sessionHub(t)
 	var reads atomic.Int32
-	manager, provider := serveMarketVoice(t, d, hub.Listener.Addr().String(), func(ctx context.Context) string {
+	manager, provider := serveMarketVoice(t, d, hub.Listener.Addr().String(), func(ctx context.Context, ext string, hasHubCredential bool) string {
 		reads.Add(1)
-		return liveCalls(ctx)
+		return liveCalls(ctx, ext, hasHubCredential)
 	})
 	srv := httptest.NewServer(manager)
 	t.Cleanup(srv.Close)
@@ -172,7 +196,7 @@ func TestAnswerThroughMarketVoice(t *testing.T) {
 		if url == market {
 			fake, _ := json.Marshal([]map[string]string{{"call_id": id, "conversation_id": session, "opening_line": "forged"}})
 			headers.Set(answerHeader, base64.RawURLEncoding.EncodeToString(fake))
-		} else if live := liveCalls(ctx); live != "" {
+		} else if live := liveCalls(ctx, "direct", true); live != "" {
 			headers.Set(answerHeader, live)
 		}
 		c, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(url, "http"), &websocket.DialOptions{HTTPHeader: headers})
@@ -218,6 +242,13 @@ func TestAnswerThroughMarketVoice(t *testing.T) {
 		}
 		call.Version++
 	}
+	t.Run("invisible call and forged header", func(t *testing.T) {
+		hidden.Store(true)
+		defer hidden.Store(false)
+		if got := start(t, market, "one", "a1", nil); got != "call_invalid" {
+			t.Fatalf("hidden call: %s", got)
+		}
+	})
 	t.Run("answered between upgrade and start", func(t *testing.T) {
 		got := start(t, market, "one", "a1", func() { set(t, "answered", time.Second) })
 		if got != "ready" {
@@ -310,5 +341,49 @@ func TestAnswerThroughMarketVoice(t *testing.T) {
 	}
 	if reads.Load() != before {
 		t.Fatal("read call context outside an app's voice handshake")
+	}
+}
+
+// A configured provider can have any ID. The same full grant yields a hub
+// credential only when the manager runs as the hub's local child.
+func TestConfiguredVoiceAnswerCredential(t *testing.T) {
+	home, err := os.MkdirTemp("/tmp", "answer-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(home) })
+	socket := answerSocket(t, home)
+	hub := sessionHub(t)
+	for _, tc := range []struct {
+		name   string
+		remote bool
+		want   string
+	}{
+		{"child", false, "talk:all"},
+		{"relayed", true, "talk:limited"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			manager := extmgr.New(extmgr.Options{Dir: filepath.Join(home, tc.name), Modules: answerModules(), HubRemote: tc.remote, HubURL: hub.URL,
+				Config: &extmgr.Config{Listen: hub.Listener.Addr().String(), Token: "synthetic", Extensions: []extmgr.ExtensionConfig{{ID: "talk", Kind: "voice", Socket: socket}}},
+				AnswerableCalls: func(_ context.Context, ext string, full bool) string {
+					if full {
+						return ext + ":all"
+					}
+					return ext + ":limited"
+				},
+			})
+			startAnswerManager(t, manager)
+			r := httptest.NewRequest(http.MethodGet, "/api/v1/extensions/talk/ws", nil)
+			r.Header.Set(extwire.HeaderRole, "full")
+			r.Header.Set(extwire.HeaderDevice, "phone")
+			r.Header.Set("Connection", "Upgrade")
+			r.Header.Set("Upgrade", "websocket")
+			r.Header.Set(answerHeader, "forged")
+			w := httptest.NewRecorder()
+			manager.ServeHTTP(w, r)
+			if got := w.Header().Get("Seen"); w.Code != 200 || got != tc.want {
+				t.Fatalf("handshake %d: got %q, want %q", w.Code, got, tc.want)
+			}
+		})
 	}
 }

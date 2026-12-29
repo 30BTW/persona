@@ -189,7 +189,7 @@ type Options struct {
 	// AssistantTools are the assistant's tools now (a connector's tool may not shadow one).
 	AssistantTools func() []proto.Tool
 	// AnswerableCalls supplies live call context for the app's voice handshake.
-	AnswerableCalls func(context.Context) string
+	AnswerableCalls func(ctx context.Context, extensionID string, hasHubCredential bool) string
 	// LauncherReferences are the model providers' keys that hold references, for their providers' details (nil: none).
 	LauncherReferences func(ctx context.Context) []LauncherReference
 	// Lang and Timezone are the user's language and zone ("" when not known).

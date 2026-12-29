@@ -924,7 +924,7 @@ func (h *Manager) extensionRoutes(api *http.ServeMux) {
 		if provider && leaf == "ws" && r.Method == http.MethodGet && strings.EqualFold(r.Header.Get("Upgrade"), "websocket") &&
 			httpguts.HeaderValuesContainsToken(r.Header.Values("Connection"), "upgrade") &&
 			p.Role == roleFull && !p.Paired && p.Extension == "" && h.opts.AnswerableCalls != nil {
-			if calls := h.opts.AnswerableCalls(r.Context()); calls != "" {
+			if calls := h.opts.AnswerableCalls(r.Context(), hp.id, h.usesHubCredential(hp.started)); calls != "" {
 				r.Header.Set("X-Persona-Answerable-Calls", calls)
 			}
 		}

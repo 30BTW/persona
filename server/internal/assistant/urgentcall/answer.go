@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"slices"
 	"strings"
 	"time"
 
@@ -27,11 +28,25 @@ type answerableCall struct {
 }
 
 // AnswerableCalls binds the manager's voice handshake to its own assistant and clock.
-func AnswerableCalls(s *Component, database *db.DB, now func() time.Time) func(context.Context) string {
-	return func(ctx context.Context) string {
+func AnswerableCalls(s *Component, database *db.DB, now func() time.Time,
+	visible func(context.Context, string, []string) map[string]bool) func(context.Context, string, bool) string {
+	return func(ctx context.Context, extensionID string, hasHubCredential bool) string {
 		rows, err := db.UrgentCallsForAnswer(ctx, database, CallRinging, CallAnswered, now().Add(-5*time.Minute))
 		if err != nil || len(rows) == 0 {
 			return ""
+		}
+		if !hasHubCredential {
+			ids := make([]string, len(rows))
+			for i := range rows {
+				ids[i] = strings.TrimSpace(rows[i].Conversation)
+			}
+			allowed := visible(ctx, extensionID, ids)
+			rows = slices.DeleteFunc(rows, func(row db.UrgentCall) bool {
+				return !allowed[strings.TrimSpace(row.Conversation)]
+			})
+			if len(rows) == 0 {
+				return ""
+			}
 		}
 		rt, _ := s.loadRuntime(ctx) // As in the app view, a missing packet can be built from the call.
 		calls := make([]answerableCall, 0, len(rows))

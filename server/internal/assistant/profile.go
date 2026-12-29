@@ -1242,7 +1242,7 @@ func (s *Service) profileWith(ctx context.Context, v Settings, ok bool, tasks []
 		return nil
 	}
 	p := &Profile{MachineID: v.MachineID, Main: v.Main, MainMachineID: v.MainMachineID, Launcher: v.Launcher, Timezone: v.Timezone,
-		ExtensionOwners: s.extensionOwners(ctx), Attention: s.attentionProfile(ctx),
+		ExtensionOwners: s.infoAccess().ExtensionOwners(ctx), Attention: s.attentionProfile(ctx),
 		SupervisedTasksQuietUnread: v.supervisedTasksQuietUnreadOn(), BackgroundSupervisor: &v.BackgroundSupervisor, PinnedConversations: assistantwire.ConversationPinIDs(v.PinnedConversations)}
 	if tasks != nil && todos != nil {
 		if placed, err := s.directionKeep(ctx, v); err != nil {

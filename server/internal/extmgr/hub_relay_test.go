@@ -442,15 +442,15 @@ func TestAnotherManagersConfiguredExtension(t *testing.T) {
 func TestSeparatedBuiltinFullHubExtensionOpensVoiceRoutes(t *testing.T) {
 	h := newTestManager(t)
 	h.opts.ManagerID = assistantwire.AssistantID
+	m := voiceManifest(h, needsVoiceModule(t), "voice", "")
+	p := &extension.Extension{Record: extension.Record{Granted: m.Permissions}}
+	if !m.Permissions.FullHub() || !h.usesHubCredential(p) {
+		t.Fatal("a child starts the built-in voice provider with the hub credential")
+	}
 	h.opts.HubRemote = true
 	h.routes()
-	if !h.relayed() {
-		t.Fatal("a built-in manager running as a service of its own is relayed")
-	}
-	v := needsVoiceModule(t)
-	m := voiceManifest(h, v, "voice", "")
-	if !m.Permissions.FullHub() {
-		t.Fatalf("the built-in voice manifest must carry the legacy full-hub grant: %+v", m.Permissions)
+	if !h.relayed() || h.usesHubCredential(p) {
+		t.Fatal("the same provider on a relayed manager must use an extension credential")
 	}
 	tok := h.extTokens.issueAll("voice", m.Name)
 	for _, c := range []struct{ pattern, path string }{

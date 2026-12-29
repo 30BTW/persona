@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/urgentcall"
+	"github.com/nwverse/persona/server/internal/assistant/urgentcall/urgentcalltest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -24,6 +26,7 @@ func trustService(t *testing.T) (*Service, *trustMemStore) {
 	f.sessions["server"] = []proto.Session{
 		{MachineID: "server", SessionID: "main-0000-0000", Cwd: "/home/me/.persona/assistant", Assistant: true, Title: "Persona", UpdatedAt: convDay.Add(5 * time.Hour)},
 		{MachineID: "server", SessionID: "slee-0000-0000", Cwd: "/home/me/.persona/health", Assistant: true, Space: SpaceHealth, UpdatedAt: convDay.Add(4 * time.Hour)},
+		{MachineID: "server", SessionID: "orphan", Space: "unregistered"},
 	}
 	st := &trustMemStore{infoCategoryMemStore: &infoCategoryMemStore{trackRegistryStore: &trackRegistryStore{memStore: &memStore{}}}}
 	s := newServiceOn(t, f, st)
@@ -31,8 +34,8 @@ func trustService(t *testing.T) (*Service, *trustMemStore) {
 	return s, st
 }
 
-// extensionListedIDs are the conversation ids assistant.conversations shows, asked plainly (ext "") or for extension ext.
-func extensionListedIDs(t *testing.T, s *Service, ext string) string {
+// checkExtensionListedIDs checks a plain read (ext "") or an extension read.
+func checkExtensionListedIDs(t *testing.T, s *Service, ext, want string) {
 	t.Helper()
 	method, params := assistantwire.MethodAssistantConversations, `{"since":"2026-01-02T00:00:00Z"}`
 	if ext != "" {
@@ -47,7 +50,9 @@ func extensionListedIDs(t *testing.T, s *Service, ext string) string {
 	for _, c := range res.Items {
 		ids = append(ids, c.ID)
 	}
-	return strings.Join(ids, ",")
+	if got := strings.Join(ids, ","); got != want {
+		t.Fatalf("extension %q listed %q, want %q", ext, got, want)
+	}
 }
 
 // What an extension reads of the health space (#13246, scene 6): nothing unless the user marked it their own (trust
@@ -56,38 +61,22 @@ func extensionListedIDs(t *testing.T, s *Service, ext string) string {
 func TestExtensionTrustDecidesReads(t *testing.T) {
 	ctx := context.Background()
 	s, st := trustService(t)
-	if got := extensionListedIDs(t, s, ""); got != "main-0000-0000" {
-		t.Fatalf("plain read: %s", got)
-	}
-	if got := extensionListedIDs(t, s, "qa-memory"); got != "main-0000-0000" {
-		t.Fatalf("an extension the user never marked: %s", got)
-	}
+	checkExtensionListedIDs(t, s, "", "main-0000-0000")
+	checkExtensionListedIDs(t, s, "qa-memory", "main-0000-0000")
 	setTestExtensionTrust(t, ctx, st, "qa-memory", assistantwire.ExtensionTrustOwner, nil)
-	if got := extensionListedIDs(t, s, "qa-memory"); got != "main-0000-0000,slee-0000-0000" {
-		t.Fatalf("the user's own extension: %s", got)
-	}
-	if got := extensionListedIDs(t, s, "qa-other"); got != "main-0000-0000" {
-		t.Fatalf("another extension, while one is the user's own: %s", got)
-	}
+	checkExtensionListedIDs(t, s, "qa-memory", "main-0000-0000,slee-0000-0000")
+	checkExtensionListedIDs(t, s, "qa-other", "main-0000-0000")
 	setTestExtensionTrust(t, ctx, st, "qa-other", assistantwire.ExtensionTrustThirdParty, []string{categoryFinance})
-	if got := extensionListedIDs(t, s, "qa-other"); got != "main-0000-0000" {
-		t.Fatalf("a third party granted finance only: %s", got)
-	}
+	checkExtensionListedIDs(t, s, "qa-other", "main-0000-0000")
 	setTestExtensionTrust(t, ctx, st, "qa-other", assistantwire.ExtensionTrustThirdParty, []string{categoryHealth})
-	if got := extensionListedIDs(t, s, "qa-other"); got != "main-0000-0000,slee-0000-0000" {
-		t.Fatalf("a third party granted health: %s", got)
-	}
+	checkExtensionListedIDs(t, s, "qa-other", "main-0000-0000,slee-0000-0000")
 
 	// A main conversation tagged with a sensitive category is hidden from a third party not granted it.
 	if err := s.tagConversation(ctx, "main-0000-0000", []string{categoryFinance}, infoTaggedByModel, ""); err != nil {
 		t.Fatal(err)
 	}
-	if got := extensionListedIDs(t, s, "qa-third"); got != "" {
-		t.Fatalf("a third party, the main conversation tagged finance: %q", got)
-	}
-	if got := extensionListedIDs(t, s, "qa-memory"); got != "main-0000-0000,slee-0000-0000" {
-		t.Fatalf("the user's own extension, the main conversation tagged finance: %s", got)
-	}
+	checkExtensionListedIDs(t, s, "qa-third", "")
+	checkExtensionListedIDs(t, s, "qa-memory", "main-0000-0000,slee-0000-0000")
 	if titles, err := (ownerWordsHost{s, s}).ActivityConversations(s.withExtensionReader(ctx, "qa-memory")); err != nil || len(titles) != 0 {
 		t.Fatalf("activity must exclude Health and sensitive conversations even for owner trust: %v, %v", titles, err)
 	}
@@ -108,6 +97,20 @@ func TestExtensionTrustDecidesReads(t *testing.T) {
 	if _, kept := st.trusts["qa-memory"]; kept || !s.extensionHides(s.withExtensionReader(ctx, "qa-memory"), SpaceHealth) {
 		t.Fatal("a removed extension is still the user's own")
 	}
+
+	// The main chat still carries a finance tag. qa-memory lost its grant and qa-other has health.
+	t.Run("PG voice answers", func(t *testing.T) {
+		d, now := todoTestDB(t), time.Now().UTC().Truncate(time.Microsecond)
+		setTestExtensionTrust(t, ctx, st, "own", assistantwire.ExtensionTrustOwner, nil)
+		read := urgentcall.AnswerableCalls(s.urgentcall(), d, func() time.Time { return now }, s.extensionReadableSpaces)
+		urgentcalltest.CheckAnswerVisibility(t, d, now, read, func(ext, space string) bool {
+			return s.extensionHides(s.withExtensionReader(ctx, ext), space)
+		}, func() {
+			st.tmu.Lock()
+			st.readErr = context.DeadlineExceeded
+			st.tmu.Unlock()
+		})
+	})
 }
 
 // Only the user changes who reads what or what a conversation carries (#13246): an extension's token
@@ -185,27 +188,25 @@ func TestInfoAccessRoutesAreTheUsers(t *testing.T) {
 func TestExtensionOwnersAreKeptBetweenTrustChanges(t *testing.T) {
 	ctx := context.Background()
 	s, st := trustService(t)
-	if got := s.extensionOwners(ctx); len(got) != 0 {
-		t.Fatalf("no trust set: %v", got)
+	checkOwners := func(want ...string) {
+		t.Helper()
+		if got := s.infoAccess().ExtensionOwners(ctx); !slices.Equal(got, want) {
+			t.Fatalf("owners %v, want %v", got, want)
+		}
 	}
+	checkOwners()
 	if w := serve(s, http.MethodPut, "/api/v1/assistant/extension-trust/qa-memory", `{"trust":"owner","expected_revision":"unset"}`); w.Code != http.StatusOK {
 		t.Fatalf("set owner: %d %s", w.Code, w.Body)
 	}
-	if got := s.extensionOwners(ctx); !slices.Equal(got, []string{"qa-memory"}) {
-		t.Fatalf("after the user's change: %v", got)
-	}
+	checkOwners("qa-memory")
 	// A row written behind the assistant's back is not read on the next publish: the owners are kept.
 	setTestExtensionTrust(t, ctx, st, "qa-other", assistantwire.ExtensionTrustOwner, nil)
-	if got := s.extensionOwners(ctx); !slices.Equal(got, []string{"qa-memory"}) {
-		t.Fatalf("kept owners: %v", got)
-	}
+	checkOwners("qa-memory")
 	var none map[string]any
 	if err := askConversations(t, s, assistantwire.MethodExtensionTrustForget, `{"extension":"qa-memory"}`, &none); err != nil {
 		t.Fatal(err)
 	}
-	if got := s.extensionOwners(ctx); !slices.Equal(got, []string{"qa-other"}) {
-		t.Fatalf("after a forget, read again: %v", got)
-	}
+	checkOwners("qa-other")
 }
 
 func TestExtensionTrustHTTPRejectsStaleGrantEdits(t *testing.T) {
