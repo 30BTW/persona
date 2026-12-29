@@ -41,7 +41,19 @@ func openRegularNoFollow(path string) (*os.File, error) {
 	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
 		return nil, errors.New("not a regular file")
 	}
-	return os.Open(path)
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	finfo, err := f.Stat()
+	if err != nil || !finfo.Mode().IsRegular() {
+		_ = f.Close()
+		if err != nil {
+			return nil, err
+		}
+		return nil, errors.New("not a regular file")
+	}
+	return f, nil
 }
 
 func verifyStateDirOwner(os.FileInfo) error {

@@ -2,11 +2,15 @@ package main
 
 import (
 	"encoding/json"
+	"slices"
 	"strconv"
 	"strings"
 )
 
-const codexModelLimit = 128
+const (
+	codexModelLimit      = 128
+	codexMaxToolsPerStep = 512
+)
 
 var codexToolTypes = map[string]bool{
 	"CommandExecution": true,
@@ -137,14 +141,6 @@ func codexReadTools(state map[string]any) []codexToolEntry {
 	return out
 }
 
-func codexWriteTools(state map[string]any, tools []codexToolEntry) {
-	out := make([]any, 0, len(tools))
-	for _, t := range tools {
-		out = append(out, []any{t.Turn, t.Start, t.End, t.Trusted, t.ItemHash})
-	}
-	state["tools"] = out
-}
-
 func codexHandleItemCompleted(state map[string]any, sid string, payload map[string]any) {
 	item := asMap(payload["item"])
 	if item == nil {
@@ -170,10 +166,14 @@ func codexHandleItemCompleted(state map[string]any, sid string, payload map[stri
 			itemHash = UID("codex-item", sid, s)
 		}
 	}
-	tools := codexReadTools(state)
+	rawTools := asSlice(state["tools"])
+	if len(rawTools) >= codexMaxToolsPerStep {
+		return
+	}
 	if itemHash != "" {
-		for _, entry := range tools {
-			if entry.ItemHash == itemHash {
+		for _, entry := range rawTools {
+			arr := asSlice(entry)
+			if len(arr) >= 5 && asString(arr[4]) == itemHash {
 				return
 			}
 		}
@@ -182,17 +182,11 @@ func codexHandleItemCompleted(state map[string]any, sid string, payload map[stri
 	start, hasStart := StrictInt(payload["started_at_ms"])
 	end, hasEnd := StrictInt(payload["completed_at_ms"])
 	trusted := int64(0)
-	if hasStart && hasEnd && start > 0 && end >= start {
+	if hasStart && hasEnd && start > 0 && end >= start && end-start <= MaxIntervalMs {
 		trusted = 1
 	}
-	tools = append(tools, codexToolEntry{
-		Turn:     turn,
-		Start:    start,
-		End:      end,
-		Trusted:  trusted,
-		ItemHash: itemHash,
-	})
-	codexWriteTools(state, tools)
+	rawTools = append(rawTools, []any{turn, start, end, trusted, itemHash})
+	state["tools"] = rawTools
 }
 
 func codexSig(usage map[string]any) [4]any {
@@ -230,11 +224,38 @@ func codexSigEqual(stored any, sig [4]any) bool {
 }
 
 func codexHasOverlap(intervals [][2]int64) int64 {
-	for i := 0; i < len(intervals); i++ {
-		for j := i + 1; j < len(intervals); j++ {
-			if max(intervals[i][0], intervals[j][0]) < min(intervals[i][1], intervals[j][1]) {
-				return 1
+	// Only non-empty intervals (start < end) can satisfy max(s1, s2) < min(e1, e2).
+	valid := make([][2]int64, 0, len(intervals))
+	for _, iv := range intervals {
+		if iv[1] > iv[0] {
+			valid = append(valid, iv)
+		}
+	}
+	if len(valid) < 2 {
+		return 0
+	}
+	slices.SortFunc(valid, func(a, b [2]int64) int {
+		if a[0] != b[0] {
+			if a[0] < b[0] {
+				return -1
 			}
+			return 1
+		}
+		if a[1] < b[1] {
+			return -1
+		}
+		if a[1] > b[1] {
+			return 1
+		}
+		return 0
+	})
+	maxEnd := valid[0][1]
+	for _, iv := range valid[1:] {
+		if iv[0] < maxEnd {
+			return 1
+		}
+		if iv[1] > maxEnd {
+			maxEnd = iv[1]
 		}
 	}
 	return 0
@@ -361,7 +382,7 @@ func codexHandleTaskComplete(state map[string]any, sid string, at int64, payload
 		turn = codexTurnID(sid, nil)
 	}
 	ttft, ok := StrictInt(payload["time_to_first_token_ms"])
-	if !ok || ttft <= 0 || !validCounter(ttft) {
+	if !ok || ttft <= 0 || ttft > MaxIntervalMs || !validCounter(ttft) {
 		return
 	}
 	if at <= 0 {

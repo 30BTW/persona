@@ -240,8 +240,10 @@ func claudeFindFirstTokenMs(record, message map[string]any) (int64, bool) {
 			continue
 		}
 		for _, k := range keys {
-			if v, ok := StrictNumber(container[k]); ok && v > 0 && v <= MaxIntervalMs {
-				return int64(v), true
+			if v, ok := StrictNumber(container[k]); ok && v >= 1 && v <= MaxIntervalMs {
+				if ms := int64(v); ms > 0 && ms <= MaxIntervalMs {
+					return ms, true
+				}
 			}
 		}
 	}
@@ -290,7 +292,7 @@ func claudeBuildMetrics(group map[string]any) Counters {
 	requestAt, _ := StrictInt(group["request_at"])
 	lastAt, _ := StrictInt(group["last_at"])
 
-	if ttft, ok := StrictInt(group["ttft_ms"]); ok {
+	if ttft, ok := StrictInt(group["ttft_ms"]); ok && ttft > 0 && ttft <= MaxIntervalMs {
 		c.TTFTN = 1
 		c.TTFTMs = ttft
 	}

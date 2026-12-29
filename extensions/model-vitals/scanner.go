@@ -83,8 +83,10 @@ func newNodeStore() *NodeStore {
 	}
 }
 
+const maxNodeStoreBytes = 64 << 20
+
 func loadNodeStore(path string) (*NodeStore, error) {
-	f, err := os.Open(path)
+	f, err := openRegularNoFollow(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return newNodeStore(), nil
@@ -93,7 +95,7 @@ func loadNodeStore(path string) (*NodeStore, error) {
 	}
 	defer f.Close()
 	var st NodeStore
-	if err := gob.NewDecoder(f).Decode(&st); err != nil {
+	if err := gob.NewDecoder(io.LimitReader(f, maxNodeStoreBytes)).Decode(&st); err != nil {
 		// Corrupted local cache: start fresh rather than blocking future scans.
 		return newNodeStore(), nil
 	}
@@ -102,6 +104,16 @@ func loadNodeStore(path string) (*NodeStore, error) {
 	}
 	if st.Facts == nil {
 		st.Facts = map[string]Fact{}
+	}
+	for k, cur := range st.Cursors {
+		if cur.Pos < 0 || cur.Bad < 0 {
+			delete(st.Cursors, k)
+		}
+	}
+	for id, fact := range st.Facts {
+		if !countersConsistent(fact.Counters) {
+			delete(st.Facts, id)
+		}
 	}
 	return &st, nil
 }
@@ -398,7 +410,7 @@ func scanOneFile(st *NodeStore, path, runtime string, parser ParserFunc, startMs
 	var bad int64
 	parserState := map[string]any{"file": key}
 
-	if hasPrev && prevCur.Inode == inode && prevCur.Pos <= size {
+	if hasPrev && prevCur.Inode == inode && prevCur.Pos >= 0 && prevCur.Pos <= size && prevCur.Bad >= 0 {
 		fp, fpErr := fileFingerprint(f, prevCur.Pos)
 		if fpErr == nil && fp == prevCur.Fingerprint {
 			pos = prevCur.Pos
@@ -418,13 +430,14 @@ func scanOneFile(st *NodeStore, path, runtime string, parser ParserFunc, startMs
 	}
 
 	// Stage facts per file so an IO failure never commits partial mutations.
-	// Invalid emitted counters are counted as bad records rather than aborting the whole file.
+	// Invalid or inconsistent emitted counters are counted as bad records rather than
+	// aborting the whole file or poisoning daily aggregates at the Hub.
 	staged := map[string]Fact{}
 	emit := func(eventKey string, atMs int64, model, effort string, c Counters) {
 		if atMs < startMs || atMs >= endMs {
 			return
 		}
-		if !c.Valid() {
+		if !countersConsistent(c) {
 			bad++
 			return
 		}
@@ -439,9 +452,11 @@ func scanOneFile(st *NodeStore, path, runtime string, parser ParserFunc, startMs
 	}
 
 	initial := pos
+	var skippedBytes int64
+	budgetExhausted := false
 	reader := bufio.NewReaderSize(f, 64*1024)
 
-	for pos < size && pos-initial < budget {
+	for pos < size && (pos-initial)+skippedBytes < budget {
 		line, complete, tooLong, sawNL, readErr := readBoundedLine(reader, MaxLineBytes)
 		if readErr != nil && !errors.Is(readErr, io.EOF) {
 			return 0, false, readErr
@@ -451,15 +466,19 @@ func scanOneFile(st *NodeStore, path, runtime string, parser ParserFunc, startMs
 		}
 		if tooLong {
 			// Discard the remainder of the oversized line only when its terminating newline
-			// has not already been consumed by the final ReadSlice. Otherwise the next read
-			// starts at the following record and must not be discarded.
+			// has not already been consumed by the final ReadSlice, bounded by remaining scan budget.
 			var discarded int64
 			if !sawNL {
-				d, foundNL, dErr := discardUntilNewline(reader)
+				maxDiscard := max(budget-(pos-initial)-skippedBytes-int64(len(line)), int64(0))
+				d, foundNL, hitLimit, dErr := discardUntilNewline(reader, maxDiscard)
 				if dErr != nil && !errors.Is(dErr, io.EOF) {
 					return 0, false, dErr
 				}
 				if !foundNL {
+					skippedBytes += int64(len(line)) + d
+					if hitLimit || (pos-initial)+skippedBytes >= budget {
+						budgetExhausted = true
+					}
 					break
 				}
 				discarded = d
@@ -511,8 +530,8 @@ func scanOneFile(st *NodeStore, path, runtime string, parser ParserFunc, startMs
 		Bad:         bad,
 	}
 
-	consumed := pos - initial
-	pending := pos < size && consumed >= budget
+	consumed := (pos - initial) + skippedBytes
+	pending := budgetExhausted || (pos < size && consumed >= budget)
 	return consumed, pending, nil
 }
 
@@ -550,21 +569,24 @@ func readBoundedLine(r *bufio.Reader, limit int) (line []byte, complete bool, to
 	}
 }
 
-func discardUntilNewline(r *bufio.Reader) (int64, bool, error) {
+func discardUntilNewline(r *bufio.Reader, maxBytes int64) (int64, bool, bool, error) {
 	var total int64
 	for {
+		if maxBytes >= 0 && total >= maxBytes {
+			return total, false, true, nil
+		}
 		frag, err := r.ReadSlice('\n')
 		total += int64(len(frag))
 		if err == nil {
-			return total, true, nil
+			return total, true, false, nil
 		}
 		if errors.Is(err, bufio.ErrBufferFull) {
 			continue
 		}
 		if errors.Is(err, io.EOF) {
-			return total, false, io.EOF
+			return total, false, false, io.EOF
 		}
-		return total, false, err
+		return total, false, false, err
 	}
 }
 

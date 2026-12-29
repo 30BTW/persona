@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -212,19 +211,19 @@ func cleanMachines(in []string) []string {
 	return out
 }
 
-func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]any, error) {
+func (a *app) init(ctx context.Context, in *ext.Init, hub *ext.Hub) (map[string]any, error) {
+	var cfg configSpec
+	if err := in.Config(&cfg); err != nil {
+		return nil, fmt.Errorf("read model-vitals settings: %w", err)
+	}
+	cfg.Machines = cleanMachines(cfg.Machines)
+	cfg.Timezone = strings.TrimSpace(cfg.Timezone)
+
 	a.mu.Lock()
 	if a.stop != nil {
 		close(a.stop)
 		a.stop = nil
 	}
-	var cfg configSpec
-	if err := in.Config(&cfg); err != nil {
-		a.mu.Unlock()
-		return nil, fmt.Errorf("read model-vitals settings: %w", err)
-	}
-	cfg.Machines = cleanMachines(cfg.Machines)
-	cfg.Timezone = strings.TrimSpace(cfg.Timezone)
 	a.cfg = cfg
 
 	if dir := in.Info().DataDir; dir != "" {
@@ -262,6 +261,7 @@ func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]an
 	a.pressureSkipUntil = time.Time{}
 	a.syncStatus = map[string]machineSyncStatus{}
 	a.initGen++
+	gen := a.initGen
 
 	stop := make(chan struct{})
 	a.stop = stop
@@ -272,17 +272,25 @@ func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]an
 		hc.client.CloseIdleConnections()
 	}
 	if startLoop {
-		go a.syncLoop(stop)
+		go a.syncLoop(ctx, stop, gen)
 	}
 	return nil, nil
 }
 
-func (a *app) syncLoop(stop chan struct{}) {
-	ctx, cancel := context.WithCancel(context.Background())
+func (a *app) syncLoop(parentCtx context.Context, stop <-chan struct{}, gen uint64) {
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
+	ctx, cancel := context.WithCancel(parentCtx)
 	defer cancel()
+	done := make(chan struct{})
+	defer close(done)
 	go func() {
-		<-stop
-		cancel()
+		select {
+		case <-stop:
+			cancel()
+		case <-done:
+		}
 	}()
 
 	first := time.NewTimer(hubInitialSyncDelay)
@@ -304,7 +312,10 @@ func (a *app) syncLoop(stop chan struct{}) {
 		changed := a.syncAll(ctx, hubNodeCallTimeout)
 		if changed {
 			a.mu.Lock()
-			hub := a.hub
+			var hub *ext.Hub
+			if a.initGen == gen {
+				hub = a.hub
+			}
 			a.mu.Unlock()
 			if hub != nil {
 				_ = hub.Invalidate("")
@@ -668,18 +679,16 @@ finish:
 		pruneSyncStatus(a.syncStatus, a.cfg.Machines)
 		if didChange && a.state != nil {
 			curNow := a.now()
-			_, curZone := resolveLocationAt(a.cfg.Timezone, curNow)
+			loc, curZone := resolveLocationAt(a.cfg.Timezone, curNow)
 			pruneHubState(a.state, a.cfg.Machines, curNow, curZone)
 			_ = saveHubState(curDir, a.state)
+			snap := mergeMachineSnapshots(a.cfg.Machines, byID, a.state.Machines, curNow, loc, curZone)
+			_ = saveSnapshotJSON(curDir, snap)
 		}
 	}
 	a.mu.Unlock()
 
-	if didChange && stillCurrent {
-		snap := a.mergedSnapshot(ctx)
-		_ = saveSnapshotJSON(curDir, snap)
-	}
-	return didChange
+	return didChange && stillCurrent
 }
 
 // maybeRefreshOnDemand runs a bounded refresh when queried if cached data is stale or empty.
@@ -920,7 +929,7 @@ func loadHubState(dir string) *hubState {
 	if dir == "" {
 		return newHubState()
 	}
-	f, err := os.Open(filepath.Join(dir, hubStateFileName))
+	f, err := openRegularNoFollow(filepath.Join(dir, hubStateFileName))
 	if err != nil {
 		return newHubState()
 	}

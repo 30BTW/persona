@@ -2,9 +2,11 @@ package main
 
 import (
 	"bytes"
+	"encoding/gob"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -271,5 +273,163 @@ func TestScannerOversizedLineRecoversWithoutSwallowingNextRecord(t *testing.T) {
 				t.Fatalf("expected at least one bad-line error, got errors=%d", res.Errors)
 			}
 		})
+	}
+}
+
+func TestScannerOversizedUnterminatedLineRespectsBudget(t *testing.T) {
+	home := t.TempDir()
+	stateDir := filepath.Join(home, "state")
+	tracePath := filepath.Join(home, ".codex", "sessions", "2026", "12", "27", "giant.jsonl")
+	if err := os.MkdirAll(filepath.Dir(tracePath), 0o700); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	now := time.Date(2026, 12, 27, 15, 0, 0, 0, time.UTC)
+
+	const fileSize = MaxLineBytes + (4 << 20)
+	buf := bytes.Repeat([]byte("x"), fileSize)
+	if err := os.WriteFile(tracePath, buf, 0o600); err != nil {
+		t.Fatalf("write giant file: %v", err)
+	}
+	_ = os.Chtimes(tracePath, now, now)
+
+	const tightBudget = MaxLineBytes + (512 << 10)
+	res, err := RunLocalScan(home, stateDir, syntheticParsers(), now, "UTC", tightBudget)
+	if err != nil {
+		t.Fatalf("RunLocalScan: %v", err)
+	}
+	if !res.Partial {
+		t.Fatalf("oversized unterminated line exceeding budget must set Partial=true, got %+v", res)
+	}
+	if res.Bytes < tightBudget {
+		t.Fatalf("oversized unterminated line must account for read bytes against budget: bytes=%d want>=%d", res.Bytes, tightBudget)
+	}
+}
+
+func TestStateFilesRejectSymlinksAndHealCorruptedFacts(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		dir := t.TempDir()
+		target := filepath.Join(dir, "target.json")
+		validHub := hubState{
+			Version: 1,
+			Machines: map[string]machineRecord{
+				"m-secret": {ID: "m-secret", Name: "Secret"},
+			},
+		}
+		raw, _ := json.Marshal(validHub)
+		if err := os.WriteFile(target, raw, 0o600); err != nil {
+			t.Fatalf("write target: %v", err)
+		}
+		hubDir := filepath.Join(dir, "hub")
+		if err := os.MkdirAll(hubDir, 0o700); err != nil {
+			t.Fatalf("mkdir hub: %v", err)
+		}
+		if err := os.Symlink(target, filepath.Join(hubDir, hubStateFileName)); err != nil {
+			t.Fatalf("symlink hub-state: %v", err)
+		}
+		loadedHub := loadHubState(hubDir)
+		if len(loadedHub.Machines) != 0 {
+			t.Fatalf("loadHubState followed symlink and loaded external state: %+v", loadedHub.Machines)
+		}
+
+		gobTarget := filepath.Join(dir, "external.gob")
+		var gobBuf bytes.Buffer
+		_ = gob.NewEncoder(&gobBuf).Encode(&NodeStore{
+			Version: 1,
+			Cursors: map[string]Cursor{},
+			Facts: map[string]Fact{
+				"ext": {Runtime: RuntimeCodex, Model: "leaked", Effort: "high", AtMs: time.Now().UnixMilli(), Counters: Counters{Steps: 1}},
+			},
+		})
+		if err := os.WriteFile(gobTarget, gobBuf.Bytes(), 0o600); err != nil {
+			t.Fatalf("write gobTarget: %v", err)
+		}
+		nodeDir := filepath.Join(dir, "node")
+		if err := os.MkdirAll(nodeDir, 0o700); err != nil {
+			t.Fatalf("mkdir node: %v", err)
+		}
+		if err := os.Symlink(gobTarget, filepath.Join(nodeDir, "state.gob")); err != nil {
+			t.Fatalf("symlink state.gob: %v", err)
+		}
+		if st, err := loadNodeStore(filepath.Join(nodeDir, "state.gob")); err == nil && len(st.Facts) > 0 {
+			t.Fatalf("loadNodeStore followed symlink and loaded external facts: %+v", st.Facts)
+		}
+
+		outside := filepath.Join(dir, "outside.txt")
+		if err := os.WriteFile(outside, []byte("keep"), 0o600); err != nil {
+			t.Fatalf("write outside: %v", err)
+		}
+		lockDir := filepath.Join(dir, "lockdir")
+		if err := os.MkdirAll(lockDir, 0o700); err != nil {
+			t.Fatalf("mkdir lockdir: %v", err)
+		}
+		if err := os.Symlink(outside, filepath.Join(lockDir, "scan.lock")); err != nil {
+			t.Fatalf("symlink scan.lock: %v", err)
+		}
+		if f, err := acquireScanLock(lockDir); err == nil {
+			releaseScanLock(f)
+			t.Fatalf("acquireScanLock followed symlinked scan.lock")
+		}
+	}
+
+	home := t.TempDir()
+	stateDir := filepath.Join(home, "state-heal")
+	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+		t.Fatalf("mkdir stateDir: %v", err)
+	}
+	now := time.Date(2026, 12, 27, 15, 0, 0, 0, time.UTC)
+	tracePath := filepath.Join(home, ".codex", "sessions", "2026", "12", "27", "heal.jsonl")
+	if err := os.MkdirAll(filepath.Dir(tracePath), 0o700); err != nil {
+		t.Fatalf("mkdir trace: %v", err)
+	}
+	if err := os.WriteFile(tracePath, syntheticLine(t, 1, now.UnixMilli(), 1), 0o600); err != nil {
+		t.Fatalf("write trace: %v", err)
+	}
+	_ = os.Chtimes(tracePath, now, now)
+
+	resolvedTrace, err := filepath.EvalSymlinks(tracePath)
+	if err != nil {
+		t.Fatalf("EvalSymlinks: %v", err)
+	}
+	info, err := os.Stat(resolvedTrace)
+	if err != nil {
+		t.Fatalf("stat trace: %v", err)
+	}
+	inode, _ := fileInodeKey(resolvedTrace, info)
+	emptyFP, _ := fileFingerprint(nil, 0)
+
+	corrupt := &NodeStore{
+		Version: 1,
+		Cursors: map[string]Cursor{
+			UID(RuntimeCodex, resolvedTrace): {
+				Inode:       inode,
+				Pos:         -10,
+				Fingerprint: emptyFP,
+				SeenUnix:    now.Unix(),
+				Bad:         -5,
+			},
+		},
+		Facts: map[string]Fact{
+			"poison": {
+				Runtime:  RuntimeCodex,
+				Model:    "sample",
+				Effort:   "medium",
+				AtMs:     now.UnixMilli(),
+				Counters: Counters{Steps: 1, TTFTN: 1, TTFTMs: 0},
+			},
+		},
+	}
+	if err := saveNodeStore(stateDir, corrupt); err != nil {
+		t.Fatalf("save corrupt store: %v", err)
+	}
+
+	res, err := RunLocalScan(home, stateDir, syntheticParsers(), now, "UTC", DefaultChunk)
+	if err != nil {
+		t.Fatalf("RunLocalScan with corrupted store: %v", err)
+	}
+	if res.Errors != 0 {
+		t.Fatalf("corrupted negative cursor should self-heal without scan error, got errors=%d", res.Errors)
+	}
+	if len(res.Snapshot.Rows) != 1 || res.Snapshot.Rows[0].Steps != 1 || !countersConsistent(res.Snapshot.Rows[0].Counters) {
+		t.Fatalf("corrupted cached fact poisoned scan output: %+v", res.Snapshot.Rows)
 	}
 }

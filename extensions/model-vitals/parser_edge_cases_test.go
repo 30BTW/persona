@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"math"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"strings"
@@ -533,5 +534,162 @@ func TestParserStateSanitizesSecretsAndEmailsBeforePersisting(t *testing.T) {
 		if strings.Contains(string(blobAgy), s) {
 			t.Fatalf("antigravity state leaked %q: %s", s, string(blobAgy))
 		}
+	}
+}
+
+func TestClaudeSubMillisecondTTFTDoesNotDropDailyRowAtHub(t *testing.T) {
+	home := t.TempDir()
+	stateDir := filepath.Join(home, "state")
+	now := time.Date(2026, 12, 27, 15, 0, 0, 0, time.UTC)
+
+	claudePath := filepath.Join(home, ".claude", "projects", "proj-subms", "sess.jsonl")
+	if err := os.MkdirAll(filepath.Dir(claudePath), 0o700); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	lines := []string{
+		`{"type":"assistant","sessionId":"cs-sub","requestId":"r1","timestamp":"2026-12-27T12:00:00Z","message":{"id":"m1","model":"claude-sonnet-4","stop_reason":"end_turn","content":[{"type":"text","text":"a"}],"usage":{"output_tokens":100}}}`,
+		`{"type":"assistant","sessionId":"cs-sub","requestId":"r2","timestamp":"2026-12-27T12:01:00Z","message":{"id":"m2","model":"claude-sonnet-4","stop_reason":"end_turn","content":[{"type":"text","text":"b"}],"usage":{"output_tokens":120}}}`,
+		`{"type":"assistant","sessionId":"cs-sub","requestId":"r3","timestamp":"2026-12-27T12:02:00Z","firstTokenMs":0.5,"message":{"id":"m3","model":"claude-sonnet-4","stop_reason":"end_turn","content":[{"type":"text","text":"c"}],"usage":{"output_tokens":80}}}`,
+	}
+	if err := os.WriteFile(claudePath, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatalf("write claude trace: %v", err)
+	}
+	_ = os.Chtimes(claudePath, now, now)
+
+	summary, err := RunLocalScan(home, stateDir, DefaultParsers(), now, "UTC", DefaultChunk)
+	if err != nil {
+		t.Fatalf("RunLocalScan: %v", err)
+	}
+	if len(summary.Snapshot.Rows) != 1 {
+		t.Fatalf("expected 1 local row, got %+v", summary.Snapshot.Rows)
+	}
+	if !countersConsistent(summary.Snapshot.Rows[0].Counters) {
+		t.Fatalf("local scan emitted inconsistent counters: %+v", summary.Snapshot.Rows[0].Counters)
+	}
+
+	records := map[string]machineRecord{
+		"m-1": {ID: "m-1", Name: "Box", SyncedAt: now, Snapshot: summary.Snapshot},
+	}
+	merged := mergeMachineSnapshots([]string{"m-1"}, map[string]hubMachine{
+		"m-1": {ID: "m-1", Name: "Box", Online: true},
+	}, records, now, time.UTC, "UTC")
+	if len(merged.Rows) != 1 || merged.Rows[0].Steps != 3 || merged.Rows[0].Out != 300 {
+		t.Fatalf("Hub dropped or corrupted daily row due to sub-ms firstTokenMs: %+v", merged.Rows)
+	}
+	if merged.Rows[0].TTFTN != 0 || merged.Rows[0].TTFTMs != 0 {
+		t.Fatalf("sub-ms firstTokenMs must not produce TTFTN>0 with TTFTMs=0: %+v", merged.Rows[0].Counters)
+	}
+}
+
+func TestCodexBoundsTTFTAndToolIntervals(t *testing.T) {
+	t.Run("TTFT above MaxIntervalMs rejected while MaxIntervalMs accepted", func(t *testing.T) {
+		_, sink := runCodex([]map[string]any{
+			codexSessionMeta("sess-ttft-bound"),
+			codexTurnContext("turn-bad", "gpt-test", "high"),
+			codexTaskComplete("turn-bad", int64(MaxIntervalMs+1)),
+			codexTurnContext("turn-huge", "gpt-test", "high"),
+			codexTaskComplete("turn-huge", int64(500_000_000_000)),
+			codexTurnContext("turn-ok", "gpt-test", "high"),
+			codexTaskComplete("turn-ok", int64(MaxIntervalMs)),
+		}, nil)
+		rows := sink.orderedRows()
+		if len(rows) != 1 || rows[0].Counters.TTFTMs != MaxIntervalMs {
+			t.Fatalf("expected only MaxIntervalMs TTFT accepted, got %+v", rows)
+		}
+	})
+
+	t.Run("tool interval above MaxIntervalMs is untrusted and does not fabricate overlap", func(t *testing.T) {
+		_, sink := runCodex([]map[string]any{
+			codexSessionMeta("sess-tool-bound"),
+			codexTurnContext("turn-1", "gpt-test", "high"),
+			codexToolDone("CommandExecution", "a", 1000, 1000+MaxIntervalMs+1, "turn-1"),
+			codexToolDone("McpToolCall", "b", 5000, 6000, "turn-1"),
+			codexTokenCount(20, 5, 20, 5, 100),
+		}, nil)
+		c := sink.orderedRows()[0].Counters
+		if c.Tools != 2 || c.Multi != 1 {
+			t.Fatalf("expected 2 tools / multi=1, got %+v", c)
+		}
+		if c.TimedMulti != 0 || c.Overlap != 0 {
+			t.Fatalf("implausible tool interval (>MaxIntervalMs) must not mark TimedMulti/Overlap: %+v", c)
+		}
+	})
+
+	t.Run("per-step tools list is capped at codexMaxToolsPerStep", func(t *testing.T) {
+		st := map[string]any{"file": "f"}
+		sink := newUpsertSink()
+		ParseCodex(codexSessionMeta("sess-cap"), st, sink.emit)
+		ParseCodex(codexTurnContext("turn-cap", "gpt-test", "high"), st, sink.emit)
+		for i := 0; i < codexMaxToolsPerStep+25; i++ {
+			ParseCodex(codexToolDone("CommandExecution", "id-"+intToStr(int64(i)), int64(1000+i*10), int64(1005+i*10), "turn-cap"), st, sink.emit)
+		}
+		ParseCodex(codexTokenCount(40, 10, 40, 10, 100), st, sink.emit)
+		rows := sink.orderedRows()
+		if len(rows) != 1 || rows[0].Counters.Tools != codexMaxToolsPerStep {
+			t.Fatalf("expected tools capped at %d, got %+v", codexMaxToolsPerStep, rows)
+		}
+	})
+}
+
+func referenceHasOverlap(intervals [][2]int64) int64 {
+	for i := 0; i < len(intervals); i++ {
+		for j := i + 1; j < len(intervals); j++ {
+			if max(intervals[i][0], intervals[j][0]) < min(intervals[i][1], intervals[j][1]) {
+				return 1
+			}
+		}
+	}
+	return 0
+}
+
+func TestCodexHasOverlapPropertyParityAcrossSeeds(t *testing.T) {
+	const numSeeds = 16
+	var (
+		totalCases    int
+		overlapHits   int
+		noOverlapHits int
+		zeroLenHits   int
+		touchingHits  int
+	)
+	for seed := uint64(1); seed <= numSeeds; seed++ {
+		rng := rand.New(rand.NewPCG(seed, seed*0x9e3779b97f4a7c15+7))
+		for trial := 0; trial < 40; trial++ {
+			n := rng.IntN(16)
+			intervals := make([][2]int64, 0, n)
+			for i := 0; i < n; i++ {
+				s := int64(rng.IntN(50))
+				var e int64
+				switch rng.IntN(6) {
+				case 0:
+					e = s
+					zeroLenHits++
+				case 1:
+					e = s - int64(rng.IntN(5)+1)
+				default:
+					e = s + int64(rng.IntN(15)+1)
+				}
+				intervals = append(intervals, [2]int64{s, e})
+			}
+			if trial == 0 {
+				intervals = [][2]int64{{10, 20}, {20, 30}, {15, 15}}
+				touchingHits++
+			}
+			want := referenceHasOverlap(intervals)
+			cp := append([][2]int64(nil), intervals...)
+			got := codexHasOverlap(cp)
+			if got != want {
+				t.Fatalf("seed %d trial %d: codexHasOverlap(%v) = %d, want %d", seed, trial, intervals, got, want)
+			}
+			totalCases++
+			if want == 1 {
+				overlapHits++
+			} else {
+				noOverlapHits++
+			}
+		}
+	}
+	if totalCases == 0 || overlapHits == 0 || noOverlapHits == 0 || zeroLenHits == 0 || touchingHits == 0 {
+		t.Fatalf("anti-vacuity failed: total=%d overlap=%d noOverlap=%d zeroLen=%d touching=%d",
+			totalCases, overlapHits, noOverlapHits, zeroLenHits, touchingHits)
 	}
 }
