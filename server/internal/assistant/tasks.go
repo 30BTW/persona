@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
 	"github.com/nwverse/persona/server/internal/assistant/agentwait"
 	"github.com/nwverse/persona/server/internal/assistant/dbpools"
 	"github.com/nwverse/persona/server/internal/assistant/deliveryverify"
@@ -507,11 +508,12 @@ type tasksState struct {
 	timings       struct {
 		ReportDelay, ReportRetry, AcceptTick, DeployTick, CloseEvery, CloseIdle, QuietMarkKeep time.Duration
 	}
-	budget         atomic.Pointer[workflowbudget.Controller]
-	stopLoss       atomic.Pointer[stoploss.Controller]
-	replyWaits     agentwait.ReplyWaits
-	mu             sync.Mutex
-	closedTurnLogs []closedTurnLog // least recently seen first, protected by mu
+	budget          atomic.Pointer[workflowbudget.Controller]
+	stopLoss        atomic.Pointer[stoploss.Controller]
+	replyWaits      agentwait.ReplyWaits
+	compactFailures agentdelivery.CompactDeliveryBook
+	mu              sync.Mutex
+	closedTurnLogs  []closedTurnLog // least recently seen first, protected by mu
 	// recoverBefore excludes starts admitted by this service before its background loops begin.
 	recoverBefore time.Time
 	// completionMu serializes a resumed turn with committing an earlier judgment.

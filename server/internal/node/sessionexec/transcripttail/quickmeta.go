@@ -1,6 +1,7 @@
 package transcripttail
 
 import (
+	"bufio"
 	"bytes"
 	"io"
 	"os"
@@ -91,6 +92,8 @@ type quickMeta struct {
 	ContextTokens     int
 	ContextWindow     int
 	ContextAt         time.Time
+	ContextCompacted  bool
+	LastCompactAt     time.Time
 	CodexContextTotal int64
 	CacheTTL          proto.PromptCacheTTL
 	ContextStats      transcript.ContextStats
@@ -391,6 +394,7 @@ func ReadQuickMetaSince(path string, st os.FileInfo, prev QuickMeta, hooks ReadH
 	m.ClaudeModelSet, m.ClaudeModelSetAt = tm.ClaudeModelSet, tm.ClaudeModelSetAt
 	m.Version, m.VersionAt, m.Ultracode, m.UltracodeAt = tm.Version, tm.VersionAt, tm.Ultracode, tm.UltracodeAt
 	m.ContextTokens, m.ContextWindow, m.ContextAt, m.CacheTTL = tm.ContextTokens, tm.ContextWindow, tm.ContextAt, tm.CacheTTL
+	m.ContextCompacted, m.LastCompactAt = tm.ContextCompacted, tm.LastCompactAt
 	m.CodexContextTotal = tm.CodexContextTotal
 	if tm.Codex && covered && !rewound && prev.CodexContextTotal > 0 && hooks.CarryCodexContext != nil {
 		m.ContextTokens, m.ContextAt, m.CodexContextTotal = hooks.CarryCodexContext(
@@ -401,14 +405,22 @@ func ReadQuickMetaSince(path string, st os.FileInfo, prev QuickMeta, hooks ReadH
 	}
 	m.ContextStats = tm.ContextStats
 	m.ContextFullWindow = off == 0 || tm.ContextStats.CompactedInWindow
+	if m.LastCompactAt.IsZero() && !rewound && prev.Size > 0 && prev.Size <= st.Size() {
+		m.LastCompactAt = prev.LastCompactAt
+	}
 	if m.ContextTokens == 0 && !tm.ContextCompacted && prev.Size > 0 && prev.Size <= st.Size() {
-		m.ContextTokens, m.ContextWindow, m.ContextAt = prev.ContextTokens, prev.ContextWindow, prev.ContextAt
-		m.CodexContextTotal = prev.CodexContextTotal
+		// Do not carry pre-compaction context tokens across a compaction boundary that fell out of the tail.
+		if (covered && !rewound && prev.ContextCompacted) || (!covered && prev.Size < whole && hasCompactionBetween(f, prev.Size, whole)) {
+			m.ContextCompacted = true
+		} else {
+			m.ContextTokens, m.ContextWindow, m.ContextAt = prev.ContextTokens, prev.ContextWindow, prev.ContextAt
+			m.CodexContextTotal = prev.CodexContextTotal
+		}
 	}
 	if m.CacheTTL == "" && prev.Size > 0 && prev.Size <= st.Size() {
 		m.CacheTTL = prev.CacheTTL
 	}
-	if m.ContextTokens > 0 && m.ContextStats.Empty() && !tm.ContextCompacted && prev.Size > 0 && prev.Size <= st.Size() {
+	if m.ContextTokens > 0 && m.ContextStats.Empty() && !tm.ContextCompacted && !m.ContextCompacted && prev.Size > 0 && prev.Size <= st.Size() {
 		m.ContextStats, m.ContextFullWindow = prev.ContextStats, prev.ContextFullWindow
 	}
 	return m
@@ -496,6 +508,31 @@ func lookBack(f *os.File, end int64, from transcript.Meta, words, exchange, turn
 		}
 	}
 	return b
+}
+
+func hasCompactionBetween(f *os.File, start, end int64) bool {
+	if f == nil || start < 0 || end <= start {
+		return false
+	}
+	const maxGapScan = 64 << 20
+	if end-start > maxGapScan {
+		start = end - maxGapScan
+	}
+	r := bufio.NewReaderSize(io.NewSectionReader(f, start, end-start), 64*1024)
+	for {
+		line, err := r.ReadBytes('\n')
+		if len(line) > 0 {
+			compact := bytes.ReplaceAll(line, []byte(`": "`), []byte(`":"`))
+			if bytes.Contains(compact, []byte(`"subtype":"compact_boundary"`)) ||
+				bytes.Contains(compact, []byte(`"type":"compacted"`)) ||
+				bytes.Contains(compact, []byte(`"type":"context_compacted"`)) {
+				return true
+			}
+		}
+		if err != nil {
+			return false
+		}
+	}
 }
 
 // QuietAsks returns asks for a normal session and drops it for a bot chat: a bot's prose never asks the owner directly,

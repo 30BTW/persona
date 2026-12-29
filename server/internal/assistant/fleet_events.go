@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
 	"github.com/nwverse/persona/server/internal/assistant/approvaldurable"
 	"github.com/nwverse/persona/server/internal/assistant/cardreceipt"
 	"github.com/nwverse/persona/server/internal/assistant/convpins"
@@ -71,6 +72,10 @@ func (s *Service) nodeEvent(machine, event string, params json.RawMessage) bool 
 		// Raw runtime items invalidate an existing review before followedItems filters them for other consumers.
 		s.topics().ItemsChanged(machine, params)
 		s.observeToolItems(machine, params, SessionItems{})
+	}
+	if event == nodeproto.EventCompactDelivery {
+		handleCompactDeliveryEvent(s, machine, params)
+		return false
 	}
 	if !s.fleetOn() {
 		return true
@@ -136,6 +141,37 @@ func (s *Service) nodeEvent(machine, event string, params json.RawMessage) bool 
 		// the hub shows it to the apps (hook_event)
 	}
 	return true
+}
+
+func handleCompactDeliveryEvent(s *Service, machine string, params json.RawMessage) {
+	ev, ok := agentdelivery.ParseCompactDeliveryEvent(params)
+	if !ok {
+		return
+	}
+	sid, msgID, now := string(ev.SessionID), string(ev.ClientMsgID), time.Now()
+	if ev.Delivered {
+		s.progressMade(machine, sid, now)
+		return
+	}
+	detail, ctx := agentdelivery.CompactDeliveryFailureDetail(ev.Error), context.Background()
+	matched := false
+	for _, origin := range matchingParkedHandoffs(s, ctx, machine, sid, msgID) {
+		s.tasks.reviews.acquire(origin.ID)
+		cur, exists := s.todoNow(origin.ID)
+		p := cur.Supervision.parking()
+		if exists && p != nil && p.Handoff != nil {
+			changed, _ := s.finishTaskHandoff(ctx, origin.ID, p.Handoff.ID, "failed", detail, now, true)
+			matched = matched || changed
+		}
+		s.tasks.reviews.release(origin.ID)
+	}
+	if !matched && msgID != "" {
+		s.tasks.compactFailures.Remember(machine, sid, msgID, detail)
+	}
+	if t, ok := s.taskOf(ctx, machine, sid); ok && t.DoneAt == nil && t.Supervision != nil {
+		s.signal(superviseSignal{Todo: t.ID, Kind: sigIdle, Handoff: true, Machine: machine, Session: sid,
+			Key: agentdelivery.CompactDeliveryFailureKey(msgID, sid), Detail: detail, At: now})
+	}
 }
 
 type nodeInteractionEnd struct {

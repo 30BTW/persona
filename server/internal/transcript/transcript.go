@@ -177,6 +177,8 @@ type Meta struct {
 	// ContextCompacted: a compaction came after the latest reply, so the context is not known (ContextTokens 0) until
 	// the next one; the size before it no longer stands (#9207).
 	ContextCompacted bool
+	// LastCompactAt is the newest non-sidechain compaction timestamp observed in the transcript.
+	LastCompactAt time.Time
 	// ContextAt dates the native request usage behind ContextTokens: a Claude reply or a new Codex token_count.
 	// CacheTTL is the lifetime of the latest Claude prompt-cache write (#18249); Codex reports none.
 	ContextAt time.Time
@@ -852,6 +854,9 @@ func parseLine(seq int, line []byte, meta *Meta) []proto.Item {
 			// What the latest reply saw was compacted away, and the boundary's postTokens leaves out the system prompt
 			// and tools (the next reply sees about four times as much, #9207): unknown until that reply.
 			meta.ContextTokens, meta.ContextCompacted = 0, true
+			if !e.Timestamp.IsZero() && e.Timestamp.After(meta.LastCompactAt) {
+				meta.LastCompactAt = e.Timestamp
+			}
 			meta.ContextStats.ResetCompacted()
 		}
 	case e.Type == "system" && !e.IsSidechain && e.ContextBreakdown != nil:

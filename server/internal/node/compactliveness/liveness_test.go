@@ -317,3 +317,43 @@ func TestRapidClipLineAndTrackerDebounce(t *testing.T) {
 		}
 	})
 }
+
+func TestCompactClaudeScreenEvidenceAndRecentCompaction(t *testing.T) {
+	if live, terminal := ClaudeScreenEvidence(false, false, false, true); live || !terminal {
+		t.Fatalf("terminal error = (%v, %v), want (false, true)", live, terminal)
+	}
+	for _, tc := range []struct {
+		name                         string
+		box, spinner, dialog, wantOK bool
+	}{
+		{"empty screen", false, false, false, false},
+		{"input box", true, false, false, true},
+		{"spinner", false, true, false, true},
+		{"dialog", false, false, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			live, terminal := ClaudeScreenEvidence(tc.box, tc.spinner, tc.dialog, false)
+			if live != tc.wantOK || terminal {
+				t.Fatalf("ClaudeScreenEvidence(%v,%v,%v) = (%v,%v), want (%v,false)",
+					tc.box, tc.spinner, tc.dialog, live, terminal, tc.wantOK)
+			}
+		})
+	}
+
+	now := time.Now()
+	if !RecentCompaction(true, time.Time{}, now, 2*time.Minute, false) {
+		t.Fatal("pending ContextCompacted should count as recent compaction")
+	}
+	if !RecentCompaction(false, time.Time{}, now, 2*time.Minute, true) {
+		t.Fatal("compactedSinceHold should count as recent compaction")
+	}
+	if !RecentCompaction(false, now.Add(-30*time.Second), now, 2*time.Minute, false) {
+		t.Fatal("recent compact_boundary within window should count as recent compaction")
+	}
+	if RecentCompaction(false, now.Add(-5*time.Minute), now, 2*time.Minute, false) {
+		t.Fatal("old compact_boundary outside window should not skip compaction")
+	}
+	if RecentCompaction(false, now.Add(time.Second), now, 2*time.Minute, false) {
+		t.Fatal("future compact_boundary timestamp should not match")
+	}
+}

@@ -408,3 +408,27 @@ func TestQuickMetaLateCodexCommandDoesNotMoveTurnActivity(t *testing.T) {
 		})
 	}
 }
+
+func TestQuickMetaDoesNotCarryPreCompactionTokensAcrossLargeGap(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "claude-compact-gap.jsonl")
+	now := time.Date(2026, 12, 28, 10, 0, 0, 0, time.UTC)
+	lines := []string{
+		`{"type":"user","uuid":"u1","timestamp":"2026-12-28T09:50:00Z","message":{"role":"user","content":"start"}}`,
+		`{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2026-12-28T09:51:00Z","message":{"id":"m1","role":"assistant","usage":{"input_tokens":190000},"content":[{"type":"text","text":"working"}]}}`,
+		`{"type":"system","subtype":"turn_duration","uuid":"d1","parentUuid":"a1","timestamp":"2026-12-28T09:51:05Z","durationMs":5000}`,
+	}
+	prev := ReadQuickMeta(path, writeTailLines(t, path, lines))
+	if prev.ContextTokens != 190000 || prev.ContextCompacted {
+		t.Fatalf("initial quickMeta = tokens=%d compacted=%v, want 190000/false", prev.ContextTokens, prev.ContextCompacted)
+	}
+	summary := strings.Repeat("summary ", (Window/8)+1024)
+	lines = append(lines,
+		`{"type":"system","subtype":"compact_boundary","uuid":"cb1","timestamp":"`+now.Format(time.RFC3339)+`","compactMetadata":{"trigger":"auto","preTokens":190000}}`,
+		`{"type":"user","uuid":"s1","parentUuid":"cb1","isCompactSummary":true,"timestamp":"`+now.Add(time.Second).Format(time.RFC3339)+`","message":{"role":"user","content":"`+summary+`"}}`,
+	)
+	st := writeTailLines(t, path, lines)
+	got := ReadQuickMetaSince(path, st, prev, ReadHooks{})
+	if got.ContextTokens != 0 || !got.ContextCompacted {
+		t.Fatalf("after out-of-tail compact_boundary: tokens=%d compacted=%v, want 0/true", got.ContextTokens, got.ContextCompacted)
+	}
+}

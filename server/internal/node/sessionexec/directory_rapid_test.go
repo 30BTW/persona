@@ -3,6 +3,8 @@ package sessionexec
 import (
 	"context"
 	"errors"
+	"runtime"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -271,4 +273,190 @@ func TestQueueWaitsForWhatIsQueued(t *testing.T) {
 	}
 	two()
 	<-done
+}
+
+// TestRapidQueueReserveFIFOAndCancellation models Queue.Reserve across multiple keys
+// under randomized head/middle/tail cancellations, defer-release vs manual-release callers,
+// Pending checks, and Wait drain ordering.
+func TestRapidQueueReserveFIFOAndCancellation(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		var q Queue
+		keys := []string{"s1", "s2", "s3"}
+		n := rapid.IntRange(2, 24).Draw(t, "ops")
+
+		type slot struct {
+			key         string
+			seq         int
+			cancel      bool
+			preCancel   bool
+			deferAlways bool
+			wait        func(context.Context) error
+			release     func()
+			ctx         context.Context
+			cancelFn    context.CancelFunc
+			entered     atomic.Bool
+			done        chan struct{}
+		}
+
+		nextSeq := map[string]int{}
+		slots := make([]*slot, 0, n)
+		// Synchronously reserve every slot first so the expected FIFO order is fixed.
+		for i := 0; i < n; i++ {
+			key := rapid.SampledFrom(keys).Draw(t, "key")
+			seq := nextSeq[key]
+			nextSeq[key] = seq + 1
+			cancel := rapid.Bool().Draw(t, "cancel")
+			preCancel := cancel && rapid.Bool().Draw(t, "preCancel")
+			deferAlways := rapid.Bool().Draw(t, "deferAlways")
+			ctx, cancelFn := context.WithCancel(context.Background())
+			if preCancel {
+				cancelFn()
+			}
+			wait, release := q.Reserve(key)
+			if !q.Pending(key) {
+				t.Fatalf("Pending(%s) = false immediately after Reserve", key)
+			}
+			slots = append(slots, &slot{
+				key:         key,
+				seq:         seq,
+				cancel:      cancel,
+				preCancel:   preCancel,
+				deferAlways: deferAlways,
+				wait:        wait,
+				release:     release,
+				ctx:         ctx,
+				cancelFn:    cancelFn,
+				done:        make(chan struct{}),
+			})
+		}
+
+		var mu sync.Mutex
+		active := map[string]int{}
+		executedSeqs := map[string][]int{}
+		wantSeqs := map[string][]int{}
+		for _, s := range slots {
+			if !s.cancel {
+				wantSeqs[s.key] = append(wantSeqs[s.key], s.seq)
+			}
+		}
+
+		// Launch each slot's waiter concurrently; non-cancelled slots must execute in exact
+		// reservation order per key without overtaking cancelled middle slots.
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		for _, s := range slots {
+			wg.Add(1)
+			go func(s *slot) {
+				defer wg.Done()
+				defer close(s.done)
+				if s.deferAlways {
+					defer s.release()
+				}
+				<-start
+				if err := s.wait(s.ctx); err != nil {
+					if !s.cancel {
+						t.Errorf("non-cancelled slot %s#%d failed wait: %v", s.key, s.seq, err)
+					}
+					return
+				}
+				if !s.deferAlways {
+					defer s.release()
+				}
+				if s.cancel {
+					// Pre-cancelled slots must never enter; live-cancelled slots might finish wait
+					// before cancelFn fires, so only fail if cancelFn fired before wait.
+					if s.preCancel {
+						t.Errorf("pre-cancelled slot %s#%d entered critical section", s.key, s.seq)
+					}
+				}
+				s.entered.Store(true)
+				mu.Lock()
+				active[s.key]++
+				if active[s.key] > 1 {
+					t.Errorf("key %s concurrent active slots = %d", s.key, active[s.key])
+				}
+				executedSeqs[s.key] = append(executedSeqs[s.key], s.seq)
+				mu.Unlock()
+
+				// Yield once while holding the slot so successors/cancellations race against it.
+				runtime.Gosched()
+
+				mu.Lock()
+				active[s.key]--
+				mu.Unlock()
+			}(s)
+		}
+
+		close(start)
+		// Fire non-pre-cancelled cancellations after goroutines start.
+		for _, s := range slots {
+			if s.cancel && !s.preCancel {
+				s.cancelFn()
+			}
+		}
+
+		waitDone := make(chan struct{})
+		go func() {
+			wg.Wait()
+			q.Wait()
+			close(waitDone)
+		}()
+		select {
+		case <-waitDone:
+		case <-time.After(10 * time.Second):
+			t.Fatal("Queue.Reserve workload or Queue.Wait deadlocked")
+		}
+
+		for _, key := range keys {
+			if q.Pending(key) {
+				t.Fatalf("Pending(%s) = true after Queue.Wait drained", key)
+			}
+			got := executedSeqs[key]
+			// Verify strict FIFO order (monotonically increasing reservation seq) and that
+			// every non-cancelled slot ran.
+			if !slices.IsSorted(got) {
+				t.Fatalf("key %s executed out of FIFO order: got=%v", key, got)
+			}
+			for _, want := range wantSeqs[key] {
+				if !slices.Contains(got, want) {
+					t.Fatalf("key %s skipped non-cancelled slot %d: got=%v want>=%v", key, want, got, wantSeqs[key])
+				}
+			}
+			// Verify the queue is immediately reusable after drain.
+			rel, ok := q.TryTake(key)
+			if !ok {
+				t.Fatalf("TryTake(%s) failed after drain", key)
+			}
+			rel()
+			if q.Pending(key) {
+				t.Fatalf("Pending(%s) = true after TryTake release", key)
+			}
+		}
+	})
+}
+
+func TestDirectoryCompactHeldIsolated(t *testing.T) {
+	d := NewDirectory()
+	relWrite, ok := d.Writes().TryTake("s1")
+	if !ok {
+		t.Fatal("Writes TryTake failed")
+	}
+	defer relWrite()
+	relHeld, ok := d.Held().TryTake("s1")
+	if !ok {
+		t.Fatal("Held TryTake failed")
+	}
+	defer relHeld()
+
+	wait, release := d.CompactHeld().Reserve("s1")
+	if !d.CompactHeld().Pending("s1") {
+		t.Fatal("CompactHeld should report pending while reserved")
+	}
+	if err := wait(context.Background()); err != nil {
+		t.Fatalf("CompactHeld wait blocked on Writes/Held: %v", err)
+	}
+	release()
+	if d.CompactHeld().Pending("s1") {
+		t.Fatal("CompactHeld should clear pending after release")
+	}
 }

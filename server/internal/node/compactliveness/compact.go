@@ -121,6 +121,33 @@ func Wait(ctx context.Context, probe func() Progress, poll, grace, deadline time
 	}
 }
 
+// WaitForRecord polls status, transcript, and token usage until a /compact
+// completes, fails, or confirms the agent exited.
+func WaitForRecord(
+	ctx context.Context,
+	path string, off int64, beforeTokens int,
+	poll, grace, deadline time.Duration, goneTicks int,
+	status func() (busy bool, obs Observation),
+	transcriptPath func() string,
+	contextTokens func() int,
+) error {
+	gone := NewTracker(goneTicks)
+	return Wait(ctx, func() Progress {
+		busy, obs := status()
+		live := !gone.Observe(obs)
+		if path == "" && transcriptPath != nil {
+			path = transcriptPath()
+		}
+		compacted, grew, reason := Since(path, off)
+		if !compacted && beforeTokens > 0 && contextTokens != nil {
+			if now := contextTokens(); now > 0 && Shrank(beforeTokens, now) {
+				compacted = true
+			}
+		}
+		return NewProgress(compacted, grew, busy, live, reason)
+	}, poll, grace, deadline)
+}
+
 // marks are the transcript lines a compaction writes: Claude Code's
 // compact_boundary, a Codex rollout's compacted item and its context_compacted event.
 var marks = [][]byte{[]byte(`"subtype":"compact_boundary"`), []byte(`"type":"compacted"`), []byte(`"type":"context_compacted"`)}

@@ -469,6 +469,9 @@ func parseCodexLine(seq int, line []byte, meta *Meta) []proto.Item {
 		return meta.codexGoalUpdated(p.Goal, l.Timestamp, func() proto.Item { return mk(0, "", "system", proto.KindNotice) })
 	case "context_compacted", "compacted":
 		meta.ContextTokens, meta.ContextCompacted, meta.ContextAt = 0, true, time.Time{}
+		if !l.Timestamp.IsZero() && l.Timestamp.After(meta.LastCompactAt) {
+			meta.LastCompactAt = l.Timestamp
+		}
 		meta.ContextStats.ResetCompacted()
 		return nil
 	case "item_completed":
@@ -807,6 +810,9 @@ func codexItemLines(seq int, ts time.Time, turnID string, it *codexItem, meta *M
 	case "ContextCompaction":
 		meta.Compactions++
 		meta.ContextTokens, meta.ContextCompacted, meta.ContextAt = 0, true, time.Time{}
+		if !ts.IsZero() && ts.After(meta.LastCompactAt) {
+			meta.LastCompactAt = ts
+		}
 		meta.ContextStats.ResetCompacted()
 		n := mk(0, it.ID, "system", proto.KindNotice)
 		n.Text = CompactedNotice

@@ -73,15 +73,8 @@ func TestCompactTurnCollisionFromRollout(t *testing.T) {
 func TestCompactLockedDefersActiveTurnWithoutTyping(t *testing.T) {
 	n, _ := newCompactTestNode(cxReady, nil)
 	setAgentStatus(n, "s1", proto.StatusWorking)
-	if err := n.compactLocked(t.Context(), "s1"); !errors.Is(err, errCompactTurnActive) {
-		t.Fatalf("compactLocked with an active turn = %v, want errCompactTurnActive", err)
-	}
-}
-
-func TestClassifyCompactFailure(t *testing.T) {
-	if classifyCompactFailure(errCompactTurnActive) != compactliveness.ClassHoldTurn ||
-		classifyCompactFailure(errors.New("no compaction record within 10m0s")) != compactliveness.ClassOther {
-		t.Fatal("only a turn collision should defer delivery")
+	if err := n.compactLocked(t.Context(), "s1"); !errors.Is(err, compactliveness.ErrTurnActive) {
+		t.Fatalf("compactLocked with an active turn = %v, want ErrTurnActive", err)
 	}
 }
 
@@ -106,7 +99,7 @@ func TestCodexComposerReadyConfirmedExitKeepsQuitClass(t *testing.T) {
 		n.mu.Lock()
 		deleteLiveAgentLocked(n, "s1")
 		n.mu.Unlock()
-		if err := <-done; !errors.As(err, new(*compactConfirmedQuitError)) || classifyCompactFailure(err) != compactliveness.ClassQuit {
+		if err := <-done; !errors.As(err, new(*compactliveness.ConfirmedQuitError)) || compactliveness.ClassifyError(err) != compactliveness.ClassQuit {
 			t.Fatalf("expected a confirmed quit, got %T: %v", err, err)
 		}
 	})

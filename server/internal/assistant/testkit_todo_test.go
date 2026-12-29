@@ -2226,7 +2226,7 @@ func handoffTestTodos(t *testing.T, store Store) (*Service, *fakeHub, Todo, Todo
 				return nil, err
 			}
 			f.agentSent = append(f.agentSent, params)
-			return map[string]bool{"ok": true, "queued": true}, nil
+			return map[string]bool{"ok": true}, nil
 		},
 	}
 	f.mu.Unlock()
