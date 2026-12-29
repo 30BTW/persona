@@ -457,7 +457,7 @@ Each block lists: Severity, Platform, Location, Violates, Problem, Evidence, Fix
 
 #### HIG-046 BeautifulUI loops run without a Reduce Motion check
 - **Severity**: P2. **Platform**: iOS.
-- **Location**: `apple/Packages/BeautifulUI/Sources/BeautifulUI/Components/AgentScreen.swift:192`, `apple/Packages/BeautifulUI/Sources/BeautifulUI/Components/AgentScreen.swift:262`, `apple/Packages/BeautifulUI/Sources/BeautifulUI/Components/RecordsTable.swift:540`, `apple/Packages/BeautifulUI/Sources/BeautifulUI/Components/PromptBar.swift:811`, `apple/Packages/BeautifulUI/Sources/BeautifulUI/Support/SpinningArc.swift:244`.
+- **Location**: `apple/Packages/BeautifulUI/Sources/BeautifulUI/Components/PromptBar.swift:811`, `apple/Packages/BeautifulUI/Sources/BeautifulUI/Support/SpinningArc.swift:244`.
 - **Violates**: [Accessibility][a11y]: reduce automatic and repetitive animation.
 - **Problem**: recording pulse, connecting spinner and a "calculating" dot repeat forever. AgentScreen and RecordsTable have no app caller, so they are latent. The live one is the dictation level meter, a 30 fps timeline (small, only while dictating, carries level information). Spinner, shimmer and others in the package are correctly guarded.
 - **Evidence**: `.onAppear { withAnimation(.easeInOut(duration: 0.55).repeatForever()) { pulse = true } }`.
@@ -545,7 +545,7 @@ Each block lists: Severity, Platform, Location, Violates, Problem, Evidence, Fix
 
 #### HIG-057 Number-pad fields cannot be dismissed
 - **Severity**: P2. **Platform**: iOS.
-- **Location**: `apple/Persona/Views/Mail/MailViews.swift:635`, `apple/Persona/Views/Settings/ProviderWizardView.swift:782`, `apple/Persona/Views/Settings/SSHTunnelView.swift:317`, `apple/Persona/Views/Settings/LocalProxyView.swift:203`, `apple/Persona/Views/Settings/ExtensionsViews.swift:609`, `apple/Persona/Views/Settings/ExtensionComponents.swift:538`, `apple/Persona/Views/Settings/ConnectorSignInViews.swift:575`, `apple/Packages/BeautifulUI/Sources/BeautifulUI/Components/FineTuneCard.swift:266`.
+- **Location**: `apple/Persona/Views/Mail/MailViews.swift:635`, `apple/Persona/Views/Settings/ProviderWizardView.swift:782`, `apple/Persona/Views/Settings/SSHTunnelView.swift:317`, `apple/Persona/Views/Settings/LocalProxyView.swift:203`, `apple/Persona/Views/Settings/ExtensionsViews.swift:609`, `apple/Persona/Views/Settings/ExtensionComponents.swift:538`, `apple/Persona/Views/Settings/ConnectorSignInViews.swift:575`.
 - **Violates**: [Entering data][enter]: general guidance on making entry easy; the page does not mention number-pad Done keys, so this is polish.
 - **Problem**: number and decimal pads have no Return key and no keyboard toolbar with Done exists anywhere. The mail form's Connect button is in the nav bar, so the keyboard does not hide it, and Form scrolling dismisses by default.
 - **Evidence**: `TextField(String(localized: "IMAP port"), text: $form.imapPort).keyboardType(.numberPad)`.

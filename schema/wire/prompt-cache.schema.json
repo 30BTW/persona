@@ -5,10 +5,9 @@
   "description": "When an idle Agent's prompt cache most likely expires and how much the next message writes to it again (#18249, docs/integrations/claude-integration.md \"Expired prompt cache\"), which the node sends as Session.prompt_cache for a large context.",
   "x-out": {
     "go": "server/internal/proto/prompt_cache_gen.go",
-    "ts": "web/src/lib/prompt-cache-wire.ts",
-    "swift": "apple/Packages/PersonaWire/Sources/PersonaWire/PromptCacheWire.swift"
+    "ts": "web/src/lib/prompt-cache-wire.ts"
   },
-  "x-guard": ["kotlin", "arkts", "rust"],
+  "x-guard": ["swift", "kotlin", "arkts", "rust"],
   "$defs": {
     "PromptCacheTTL": {
       "type": "string",

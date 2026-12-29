@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// `SidebarNav`'s pieces for a host that lays out its own sidebar (a drawer with its own sections and row states):
+/// Sidebar pieces for a host that lays out its own sidebar (a drawer with its own sections and row states):
 /// a row, a group label and the search field.
 
 /// A sidebar row: a symbol, the label with an optional line under it (a chat's last message), the host's views at the
@@ -152,5 +152,17 @@ public struct BUISearchField: View {
         } else {
             TextField(prompt, text: $text)
         }
+    }
+}
+
+/// `active:scale-[0.98]` plus the press fill that stands in for hover.
+private struct RowPressScaleStyle: ButtonStyle {
+    @Environment(\.buiTheme) private var theme
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(configuration.isPressed ? theme.colors.hover2 : .clear, in: .rect(cornerRadius: 8))
+            .scaleEffect(configuration.isPressed ? 0.98 : 1)
+            .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
     }
 }

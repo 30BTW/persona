@@ -5,10 +5,10 @@
   "description": "Whether the hub can do the speech that meetings and calls need, and, when it cannot, the speech service the hub recommends with its short setup steps (#23457; docs/extensions/volcengine-speech.md \"Recommending it\"). The manager answers GET /api/v1/extensions/-/speech-setup with SpeechSetup, its words in the request language; POST /api/v1/extensions/-/speech-setup/meetings with {key?} does what the offer's button says (turns the extension on, checks and saves the key, uses it for meetings) and answers SpeechSetup again. The web and the iPhone show the offer where meetings and calls are turned on; they never decide readiness, pick a provider or change its settings themselves.",
   "x-out": {
     "go": "server/internal/extwire/speech_setup_gen.go",
-    "ts": "web/src/lib/speech-setup-wire.ts",
-    "swift": "apple/Packages/PersonaWire/Sources/PersonaWire/SpeechSetupWire.swift"
+    "ts": "web/src/lib/speech-setup-wire.ts"
   },
   "x-guard": [
+    "swift",
     "kotlin",
     "arkts",
     "rust"

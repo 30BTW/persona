@@ -157,24 +157,3 @@ public extension LoadingState where Accessory == EmptyView {
         return String(format: "%dm %.1fs", minutes, rest)
     }
 }
-
-/// The placeholder the original shows in its preview card when the video can't load.
-public struct LoadingPreviewPlaceholder: View {
-    var message: String
-    @Environment(\.buiTheme) private var theme
-
-    public init(_ message: String = "Video unavailable") {
-        self.message = message
-    }
-
-    public var body: some View {
-        VStack(spacing: 6) {
-            PixelLoader(.drive, tint: theme.colors.tooltipForeground)
-            Text(message)
-                .buiFont(BUITextStyle(size: 10, design: .monospaced))
-                .foregroundStyle(theme.colors.tooltipMuted)
-                .padding(.horizontal, 12)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-}
