@@ -89,6 +89,9 @@ func TestManifestVersionSkillContributionAndTierNeutralWording(t *testing.T) {
 			t.Fatalf("SKILL.md must use tier-neutral wording, found %q", forbidden)
 		}
 	}
+	if strings.Contains(lowerSkill, "collection uuid or personal") || !strings.Contains(skillText, "collection UUID from `outline_collections`") {
+		t.Fatal("SKILL.md outline_digest collection_id wording is not UUID-only")
+	}
 
 	lowerTools := strings.ToLower(string(actionTools[0].Description))
 	if strings.Contains(lowerTools, "explicit confirmation") || !strings.Contains(lowerTools, "runtime orchestration tier") || !strings.Contains(lowerTools, "hub gate") || !strings.Contains(lowerTools, "confirm_always") {
@@ -107,6 +110,9 @@ func TestManifestVersionSkillContributionAndTierNeutralWording(t *testing.T) {
 	}
 	if strings.Contains(strings.ToLower(readmeText), "explicit confirmation") {
 		t.Fatal("README still uses explicit confirmation wording")
+	}
+	if strings.Contains(readmeText, "UUID or `personal`") || !strings.Contains(readmeText, "collection UUID from `outline_collections`") {
+		t.Fatal("README outline_digest collection_id wording is not UUID-only")
 	}
 }
 

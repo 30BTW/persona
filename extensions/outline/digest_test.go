@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -142,6 +144,9 @@ func TestDigestToolRegisteredReadOnlyWithStrictSchema(t *testing.T) {
 	if props["pages"].(map[string]any)["maximum"] != maxDigestPages || props["limit"].(map[string]any)["maximum"] != maxDigestLimit {
 		t.Fatalf("unexpected bounds: %+v", props)
 	}
+	if desc, _ := props["collection_id"].(map[string]any)["description"].(string); strings.Contains(strings.ToLower(desc), "personal") || !strings.Contains(desc, "collection UUID") {
+		t.Fatalf("collection_id schema description = %q", desc)
+	}
 	if len(actionTools) != 1 || actionTools[0].Name != "outline_create_document" {
 		t.Fatalf("write actions changed: %+v", actionTools)
 	}
@@ -172,6 +177,8 @@ func TestDigestRejectsMalformedArgumentsBeforeConfiguration(t *testing.T) {
 		`{"query":"a","collection_id":""}`,
 		`{"query":"a","collection_id":null}`,
 		`{"query":"a","collection_id":"../evil"}`,
+		`{"query":"a","collection_id":"personal"}`,
+		`{"query":"a","collection_id":"Personal"}`,
 		`{"query":"a","collection_id":"` + strings.Repeat("x", 129) + `"}`,
 		`{"query":"a","collection_id":123}`,
 		`{"query":"a","status":""}`,
@@ -221,6 +228,9 @@ func TestDigestRejectsMalformedArgumentsBeforeConfiguration(t *testing.T) {
 	}
 	if args, err := decodeDigestArgs(json.RawMessage(`{"query":"a\u0007b"}`)); err != nil || args.Query != "a b" {
 		t.Fatalf("control characters were not cleaned before the nonempty check: %+v %v", args, err)
+	}
+	if _, err := decodeDigestArgs(json.RawMessage(`{"query":"reading","collection_id":"personal"}`)); err == nil || !strings.Contains(err.Error(), "collection UUID from outline_collections") {
+		t.Fatalf("personal alias error = %v", err)
 	}
 	if _, err := unconfigured.callTool(t.Context(), "outline_digest", json.RawMessage(`{"query":"reading"}`)); err == nil || !strings.Contains(err.Error(), "not configured") {
 		t.Fatalf("valid args on unconfigured app = %v", err)
@@ -330,13 +340,14 @@ func TestDigestScansBoundedPagesDeduplicatesAndReportsMore(t *testing.T) {
 func TestDigestCollectionScopeIsolatesRealCounts(t *testing.T) {
 	colA := "11111111-2222-3333-4444-555555555555"
 	colB := "22222222-3333-4444-5555-666666666666"
+	colP := "44444444-5555-6666-7777-888888888888"
 	docs := []searchResult{
 		digestDoc("doc-a1", colA, "A published", "2026-01-05T00:00:00Z", "2026-01-01T00:00:00Z", "a1"),
 		digestDoc("doc-a2", colA, "A draft", "2026-01-04T00:00:00Z", "", "a2"),
 		digestDoc("doc-a3", colA, "A blank published", "2026-01-03T00:00:00Z", " \u200b\u206a\u200c ", "a3"),
 		digestDoc("doc-b1", colB, "B published", "2026-01-02T00:00:00Z", "2026-01-01T00:00:00Z", "b1"),
 		digestDoc("doc-b2", colB, "B draft", "2026-01-01T00:00:00Z", "", "b2"),
-		digestDoc("doc-p1", "personal", "Personal published", "2025-12-31T00:00:00Z", "2025-12-30T00:00:00Z", "p1"),
+		digestDoc("doc-p1", colP, "Personal published", "2025-12-31T00:00:00Z", "2025-12-30T00:00:00Z", "p1"),
 	}
 	d := newDigestServer(t, map[int][]searchResult{0: docs}, nil)
 	a := d.appWithToken(testToken)
@@ -390,9 +401,17 @@ func TestDigestCollectionScopeIsolatesRealCounts(t *testing.T) {
 		t.Fatalf("uppercase UUID collection scope: %v %s", err, text)
 	}
 
-	text, err = a.callTool(t.Context(), "outline_digest", json.RawMessage(`{"query":"reading","collection_id":"personal","status":"published"}`))
+	text, err = a.callTool(t.Context(), "outline_digest", json.RawMessage(`{"query":"reading","collection_id":"`+colP+`","status":"published"}`))
 	if err != nil || !strings.Contains(text, "in scope: 1") || !strings.Contains(text, "matched: 1") || !strings.Contains(text, "doc-p1") || strings.Contains(text, "doc-a1") {
-		t.Fatalf("personal scoped digest: %v %s", err, text)
+		t.Fatalf("real collection UUID scoped digest: %v %s", err, text)
+	}
+
+	beforeRejected := len(d.offsetsCopy())
+	if _, err := a.callTool(t.Context(), "outline_digest", json.RawMessage(`{"query":"reading","collection_id":"personal"}`)); err == nil || !strings.Contains(err.Error(), "collection UUID from outline_collections") {
+		t.Fatalf("personal alias error = %v", err)
+	}
+	if len(d.offsetsCopy()) != beforeRejected {
+		t.Fatal("rejected personal alias still reached the network")
 	}
 
 	emptyCol := "33333333-4444-5555-6666-777777777777"
@@ -473,37 +492,96 @@ func TestDigestLimitDefaultsAndPaginationHints(t *testing.T) {
 	}
 }
 
-func TestDigestOutputCapsRunesAndBytesAndKeepsHint(t *testing.T) {
-	var docs []searchResult
-	for i := 0; i < 60; i++ {
-		docs = append(docs, digestDoc(
-			fmt.Sprintf("doc-%02d", i+1), "col",
-			strings.Repeat("标题", 300),
-			"2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z",
-			strings.Repeat("字", 3000),
-		))
+func parseOutputCapHint(t *testing.T, text string) (int, int) {
+	t.Helper()
+	re := regexp.MustCompile(`Showing first ([0-9]+) of ([0-9]+) matched documents \(output cap reached\); narrow query, collection_id or status to see more\.\n$`)
+	m := re.FindStringSubmatch(text)
+	if len(m) != 3 {
+		start := max(0, len(text)-200)
+		t.Fatalf("output cap hint missing or malformed: tail=%q", clipText(text[start:], 200))
 	}
-	d := newDigestServer(t, map[int][]searchResult{0: docs}, nil)
-	a := d.appWithToken(testToken)
-	text, err := a.callTool(t.Context(), "outline_digest", json.RawMessage(`{"query":"reading","limit":50}`))
-	if err != nil {
-		t.Fatal(err)
+	emitted, err1 := strconv.Atoi(m[1])
+	total, err2 := strconv.Atoi(m[2])
+	if err1 != nil || err2 != nil {
+		t.Fatalf("output cap hint numbers = %q", m[1:])
 	}
-	if len([]rune(text)) > maxDigestOutputRunes || len(text) > maxDigestOutputBytes {
-		t.Fatalf("output exceeded caps: runes=%d bytes=%d", len([]rune(text)), len(text))
+	return emitted, total
+}
+
+func TestDigestOutputCapEmitsCompleteEntriesAndReportsCap(t *testing.T) {
+	cases := []struct {
+		name      string
+		nDocs     int
+		limit     int
+		multibyte bool
+	}{
+		{"limit_above_matched_byte_cap", 30, 50, true},
+		{"limit_below_matched_byte_cap", 60, 50, true},
+		{"limit_above_matched_rune_cap", 50, 50, false},
+		{"default_limit_byte_cap", 30, 0, true},
 	}
-	if !utf8.ValidString(text) || !strings.HasPrefix(text, "Outline digest |") {
-		t.Fatalf("output invalid or header lost: %q", clipText(text, 120))
-	}
-	if strings.Contains(text, "raise limit") || !strings.Contains(text, "Showing first 50 of 60 matched documents; narrow query, collection_id or status") {
-		t.Fatalf("limit=50 hint was clipped or wrong: tail=%q", clipText(text[len(text)-200:], 200))
-	}
-	text, err = a.callTool(t.Context(), "outline_digest", json.RawMessage(`{"query":"reading"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len([]rune(text)) > maxDigestOutputRunes || len(text) > maxDigestOutputBytes || !strings.Contains(text, "raise limit to see more.") {
-		t.Fatalf("default-limit hint was clipped or output exceeded caps: runes=%d bytes=%d", len([]rune(text)), len(text))
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			docs := make([]searchResult, 0, tc.nDocs)
+			for i := 0; i < tc.nDocs; i++ {
+				title, snippet := strings.Repeat("a", 600), strings.Repeat("x", 3000)
+				if tc.multibyte {
+					title, snippet = strings.Repeat("标题", 300), strings.Repeat("字", 3000)
+				}
+				docs = append(docs, digestDoc(fmt.Sprintf("doc-%02d", i+1), "col", title, "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z", snippet))
+			}
+			d := newDigestServer(t, map[int][]searchResult{0: docs}, nil)
+			raw := json.RawMessage(`{"query":"reading"}`)
+			if tc.limit > 0 {
+				raw = json.RawMessage(fmt.Sprintf(`{"query":"reading","limit":%d}`, tc.limit))
+			}
+			text, err := d.appWithToken(testToken).callTool(t.Context(), "outline_digest", raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len([]rune(text)) > maxDigestOutputRunes || len(text) > maxDigestOutputBytes {
+				t.Fatalf("output exceeded caps: runes=%d bytes=%d", len([]rune(text)), len(text))
+			}
+			if !utf8.ValidString(text) || !strings.HasPrefix(text, "Outline digest |") {
+				t.Fatalf("output invalid or header lost: %q", clipText(text, 120))
+			}
+			emitted, total := parseOutputCapHint(t, text)
+			limit := tc.limit
+			if limit == 0 {
+				limit = defaultDigestLimit
+			}
+			shown := min(limit, tc.nDocs)
+			if emitted >= shown || emitted <= 0 || total != tc.nDocs {
+				t.Fatalf("emitted=%d total=%d, want 0<emitted<%d and total=%d", emitted, total, shown, tc.nDocs)
+			}
+			if strings.Contains(text, "raise limit") || strings.Contains(text, fmt.Sprintf("Showing first %d of", shown)) {
+				t.Fatalf("unexpected limit hint under output cap: %q", clipText(text[max(0, len(text)-200):], 200))
+			}
+			if got := strings.Count(text, "- Document "); got != emitted {
+				t.Fatalf("document entries = %d, want emitted %d", got, emitted)
+			}
+			if got := strings.Count(text, "  Snippet: "); got != emitted {
+				t.Fatalf("snippet lines = %d, want emitted %d", got, emitted)
+			}
+			hintStart := strings.LastIndex(text, "Showing first ")
+			if hintStart <= 0 {
+				t.Fatalf("missing hint: %q", clipText(text, 200))
+			}
+			before := text[:hintStart]
+			if got := strings.Count(before, "\n"); got != 1+3*emitted {
+				t.Fatalf("entries were cut mid-entry: newlines=%d, want %d", got, 1+3*emitted)
+			}
+			for i := 1; i <= emitted; i++ {
+				if id := fmt.Sprintf("doc-%02d", i); !strings.Contains(before, "- Document "+id+":") {
+					t.Fatalf("emitted document %s missing", id)
+				}
+			}
+			if emitted < tc.nDocs {
+				if id := fmt.Sprintf("doc-%02d", emitted+1); strings.Contains(text, "- Document "+id+":") {
+					t.Fatalf("document %s past the output cap was partially emitted", id)
+				}
+			}
+		})
 	}
 }
 

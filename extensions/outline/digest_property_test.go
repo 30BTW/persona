@@ -47,8 +47,9 @@ func TestDigestPropertyDeterministicBoundedAndCounted(t *testing.T) {
 	encodedLower := lowerHexEscapes(url.QueryEscape(token))
 	colA := "11111111-2222-3333-4444-555555555555"
 	colB := "22222222-3333-4444-5555-666666666666"
+	colC := "33333333-4444-5555-6666-777777777777"
 	emptyCol := "99999999-8888-7777-6666-555555555555"
-	collections := []string{colA, colB, "personal", colB}
+	collections := []string{colA, colB, colC, colB}
 	statuses := []string{"all", "published", "draft"}
 	limits := []int{1, 3, 20, 50}
 	coverage := map[string]int{}
@@ -112,7 +113,7 @@ func TestDigestPropertyDeterministicBoundedAndCounted(t *testing.T) {
 		d := newDigestServer(t, pages, next)
 		a := d.appWithToken(token)
 
-		collection := []string{"", colA, colB, "personal"}[(seed/4)%4]
+		collection := []string{"", colA, colB, colC}[(seed/4)%4]
 		if seed == 0 {
 			collection = emptyCol
 		}

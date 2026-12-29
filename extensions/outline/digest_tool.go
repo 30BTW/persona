@@ -20,7 +20,7 @@ var digestTool = tool{
 		"required":             []string{"query"},
 		"properties": map[string]any{
 			"query":         map[string]any{"type": "string", "minLength": 1, "maxLength": maxDigestQueryRunes},
-			"collection_id": map[string]any{"type": "string", "minLength": 1, "maxLength": maxDigestCollectionRunes, "description": "Optional collection UUID from outline_collections, or personal"},
+			"collection_id": map[string]any{"type": "string", "minLength": 1, "maxLength": maxDigestCollectionRunes, "description": "Optional collection UUID from outline_collections; omit to scan all collections"},
 			"status":        map[string]any{"type": "string", "enum": []string{"all", "published", "draft"}, "default": "all"},
 			"pages":         map[string]any{"type": "integer", "minimum": 1, "maximum": maxDigestPages, "default": defaultDigestPages},
 			"limit":         map[string]any{"type": "integer", "minimum": 1, "maximum": maxDigestLimit, "default": defaultDigestLimit},
@@ -196,8 +196,8 @@ func validateDigestArgs(raw digestRawArgs) (digestArgs, error) {
 		if id == "" {
 			return args, errors.New("invalid arguments: collection_id must be nonempty")
 		}
-		if len([]rune(id)) > maxDigestCollectionRunes || !validCollectionID(id) {
-			return args, errors.New("invalid arguments: collection_id must be a collection UUID or personal")
+		if len([]rune(id)) > maxDigestCollectionRunes || !uuidPattern.MatchString(id) {
+			return args, errors.New("invalid arguments: collection_id must be a collection UUID from outline_collections")
 		}
 		args.CollectionID = id
 	}

@@ -142,12 +142,9 @@ func sortDigestResults(results []searchResult) {
 	}
 }
 
-// collectionMatches compares a requested collection ID with a document's
-// collection. UUIDs are hexadecimal and case-insensitive; personal is exact.
+// collectionMatches compares a requested collection UUID with a document's
+// collection ID. UUIDs are hexadecimal and case-insensitive.
 func collectionMatches(docCollection, requested string) bool {
-	if requested == "personal" {
-		return docCollection == "personal"
-	}
 	return strings.EqualFold(docCollection, requested)
 }
 
@@ -158,9 +155,32 @@ func yesNo(v bool) string {
 	return "no"
 }
 
+func formatDigestEntry(result searchResult, token string) string {
+	item := result.Document
+	id := clipText(redactInline(item.ID, token), 128)
+	title := clipText(redactInline(item.Title, token), maxDigestTitleRunes)
+	if title == "" {
+		title = id
+	}
+	collectionID := clipText(redactInline(item.CollectionID, token), 128)
+	updated := clipText(redactInline(item.UpdatedAt, token), 100)
+	publishedText := "no"
+	if documentIsPublished(item) {
+		publishedText = "yes"
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "- Document %s: %s\n", id, title)
+	fmt.Fprintf(&b, "  Collection: %s | updated: %s | published: %s\n", collectionID, updated, publishedText)
+	snippet := clipText(redactInline(result.Context, token), maxDigestSnippetRunes)
+	fmt.Fprintf(&b, "  Snippet: %s\n", snippet)
+	return b.String()
+}
+
 // formatDigest renders the deterministic outline_digest summary. All document
-// fields are normalized and redacted before display, and the whole output is
-// clipped to both the rune and byte caps.
+// fields are normalized and redacted before display. Complete document entries
+// are assembled one by one within the rune and byte budgets after reserving the
+// header and the worst-case hint, so an entry is never cut in half and the hint
+// always fits.
 func formatDigest(scan digestScan, args digestArgs, token string) string {
 	totalScanned := len(scan.Results)
 	scope := make([]searchResult, 0, len(scan.Results))
@@ -219,43 +239,41 @@ func formatDigest(scan digestScan, args digestArgs, token string) string {
 		}
 		return clipOutput(b.String(), maxDigestOutputRunes, maxDigestOutputBytes)
 	}
-	var docs strings.Builder
-	for _, result := range shown {
-		item := result.Document
-		id := clipText(redactInline(item.ID, token), 128)
-		title := clipText(redactInline(item.Title, token), maxDigestTitleRunes)
-		if title == "" {
-			title = id
-		}
-		collectionID := clipText(redactInline(item.CollectionID, token), 128)
-		updated := clipText(redactInline(item.UpdatedAt, token), 100)
-		publishedText := "no"
-		if documentIsPublished(item) {
-			publishedText = "yes"
-		}
-		fmt.Fprintf(&docs, "- Document %s: %s\n", id, title)
-		fmt.Fprintf(&docs, "  Collection: %s | updated: %s | published: %s\n", collectionID, updated, publishedText)
-		snippet := clipText(redactInline(result.Context, token), maxDigestSnippetRunes)
-		fmt.Fprintf(&docs, "  Snippet: %s\n", snippet)
-	}
-	hint := ""
+	limitHint := ""
 	if len(matched) > len(shown) {
 		if args.Limit < maxDigestLimit {
-			hint = fmt.Sprintf("Showing first %d of %d matched documents; raise limit to see more.\n", len(shown), len(matched))
+			limitHint = fmt.Sprintf("Showing first %d of %d matched documents; raise limit to see more.\n", len(shown), len(matched))
 		} else {
-			hint = fmt.Sprintf("Showing first %d of %d matched documents; narrow query, collection_id or status to see fewer results.\n", len(shown), len(matched))
+			limitHint = fmt.Sprintf("Showing first %d of %d matched documents; narrow query, collection_id or status to see fewer results.\n", len(shown), len(matched))
 		}
 	}
-	if hint == "" {
-		return clipOutput(header+docs.String(), maxDigestOutputRunes, maxDigestOutputBytes)
-	}
-	availRunes := maxDigestOutputRunes - utf8.RuneCountInString(header) - utf8.RuneCountInString(hint)
-	availBytes := maxDigestOutputBytes - len(header) - len(hint)
+	worstCapHint := fmt.Sprintf("Showing first %d of %d matched documents (output cap reached); narrow query, collection_id or status to see more.\n", len(shown), len(matched))
+	worstHintRunes := max(utf8.RuneCountInString(limitHint), utf8.RuneCountInString(worstCapHint))
+	worstHintBytes := max(len(limitHint), len(worstCapHint))
+	availRunes := maxDigestOutputRunes - utf8.RuneCountInString(header) - worstHintRunes
+	availBytes := maxDigestOutputBytes - len(header) - worstHintBytes
 	if availRunes < 0 {
 		availRunes = 0
 	}
 	if availBytes < 0 {
 		availBytes = 0
 	}
-	return header + clipOutput(docs.String(), availRunes, availBytes) + hint
+	var docs strings.Builder
+	usedRunes, usedBytes, emitted := 0, 0, 0
+	for _, result := range shown {
+		entry := formatDigestEntry(result, token)
+		entryRunes := utf8.RuneCountInString(entry)
+		if usedRunes+entryRunes > availRunes || usedBytes+len(entry) > availBytes {
+			break
+		}
+		docs.WriteString(entry)
+		usedRunes += entryRunes
+		usedBytes += len(entry)
+		emitted++
+	}
+	hint := limitHint
+	if emitted < len(shown) {
+		hint = fmt.Sprintf("Showing first %d of %d matched documents (output cap reached); narrow query, collection_id or status to see more.\n", emitted, len(matched))
+	}
+	return header + docs.String() + hint
 }
