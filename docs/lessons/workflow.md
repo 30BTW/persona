@@ -6,6 +6,9 @@ Pitfalls, odd behavior and the trade-offs made at the time (formerly in `CLAUDE.
   digest in the manifest covers different bytes. Check both architectures and the desktop DMG before
   writing either recipe, since a release can ship CLI archives without the desktop build.
 
+- When documenting Homebrew setup (#48836), distinguish local computer detection from Agent readiness.
+  Setup can detect herdr alone, but starting a terminal session also requires the chosen Agent's CLI.
+
 - A host-wide union of placement IDs missed a phone-only binding moving to tablet and could not detect a changed
   menu default (#28869). Compare each device scope after overlaying binding and visibility independently. Check
   the same projection against the current target branch even when clients and the recommendation change together.

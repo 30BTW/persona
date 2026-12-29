@@ -62,9 +62,11 @@ use the [desktop downloads](https://github.com/nwverse/persona/releases/latest) 
 
 - **To connect to a hub**, on macOS 15 or later run `brew install --cask nwverse/tap/persona`,
   open Persona and pair it. The desktop app has its own updater.
-- **To host a new hub**, start Docker Desktop or OrbStack for PostgreSQL. To run Agents locally,
-  install Claude Code or herdr first. Run `brew install nwverse/tap/personad` and then
-  `personad hub setup`. When the QR code appears, [pair your phone](#connect-your-phone-by-scanning).
+- **To host a new hub**, start Docker Desktop or OrbStack for PostgreSQL and run
+  `brew install nwverse/tap/personad`. If you want to run Agents in a terminal on this Mac,
+  install the Agent's command-line tool, such as Claude Code or Codex CLI. For the default setup,
+  also run `brew install herdr` to install the [terminal host](../integrations/engines.md#two-concepts).
+  Run `personad hub setup`. When the QR code appears, [pair your phone](#connect-your-phone-by-scanning).
   You can skip the shell installer.
 
 Installing the CLI alone starts no services. On a new Mac, setup copies the program to
