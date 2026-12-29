@@ -879,7 +879,10 @@ func TestDistBudget(t *testing.T) {
 	// Exact measured ceiling, zero extra slack.
 	// The Antigravity shutdown receipt and completed-prompt guard in #45678 add 229 B to that archive on main at
 	// c20b376f52 (497,786 B -> 498,015 B, exact measured size, zero extra slack).
-	const budget = 498_015
+	// Cumulative runtime fixes across integrations/ merged on main after #45691 (8e3a3a73f9) through 423740aa2f
+	// (#48699, #48700, #48863, #48875, #48946, #48880, #49182, #49155, #49260)
+	// bring the packed archive to 499,797 B (+1,782 B over 498,015 B, exact measured size, zero extra slack; #49369).
+	const budget = 499_797
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
