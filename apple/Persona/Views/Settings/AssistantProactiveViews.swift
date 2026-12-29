@@ -1519,9 +1519,13 @@ struct AssistantMemoryEntry: Identifiable, Hashable {
 
 struct AssistantMemoryView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.tabIsActive) private var tabIsActive
     @State private var page: AssistantMemoryModel
     @State private var dreaming = MemoryDreamingModel()
     @State private var dreamHistory = MemoryDreamHistoryModel()
+    @State private var dreamProposals = MemoryDreamProposalsModel()
+    @State private var proposalsMounted = false
     /// The health space's memory (Health › Health Memory, docs/assistant/health.md) instead of the assistant's.
     private var health: Bool { page.space == Session.healthSpace }
     private var showDreaming: Bool { !health && dreaming.value != nil }
@@ -1530,6 +1534,24 @@ struct AssistantMemoryView: View {
     private nonisolated struct DreamingScope: Hashable, Sendable {
         var hub: String?
         var assistant: Int
+    }
+
+    private var proposalsScope: MemoryDreamProposalsScope {
+        MemoryDreamProposalsScope(hub: model.hub?.group, assistant: model.assistantSwitches)
+    }
+
+    private struct ProposalsVisibility: Equatable {
+        var mounted: Bool
+        var tabActive: Bool
+        var sceneActive: Bool
+    }
+
+    private var proposalsVisibility: ProposalsVisibility {
+        ProposalsVisibility(
+            mounted: proposalsMounted && showDreaming && !health,
+            tabActive: tabIsActive,
+            sceneActive: VisibleScenePolicy.permits(scenePhase)
+        )
     }
 
     init(space: String? = nil) { _page = State(initialValue: AssistantMemoryModel(space: space)) }
@@ -1557,6 +1579,7 @@ struct AssistantMemoryView: View {
             }
             if showDreaming {
                 MemoryDreamHistorySection(history: dreamHistory, refreshMemory: page.load)
+                MemoryDreamProposalsSection(model: dreamProposals, scope: proposalsScope, api: model.api)
             }
             if !page.entries.isEmpty {
                 Section {
@@ -1619,22 +1642,47 @@ struct AssistantMemoryView: View {
         }
         .navigationDestination(item: $debugOpen) { AssistantMemoryDetail(initial: $0, page: page) }
         .task { await load() }
+        .onAppear {
+            proposalsMounted = true
+            dreamProposals.onApprovedRun = { _ in await dreamHistory.load() }
+            dreamProposals.onMemoryChanged = { await page.load() }
+        }
+        .onDisappear { proposalsMounted = false }
+        .onChange(of: proposalsVisibility, initial: true) { _, visibility in
+            Task {
+                await dreamProposals.updateVisibility(
+                    mounted: visibility.mounted,
+                    tabActive: visibility.tabActive,
+                    sceneActive: visibility.sceneActive,
+                    scope: proposalsScope,
+                    api: model.api
+                )
+            }
+        }
         .refreshable {
             await load()
-            if !health { await dreamHistory.load() }
+            if !health {
+                await dreamHistory.load()
+                await dreamProposals.load(scope: proposalsScope, api: model.api)
+            }
         }
         .tabActiveTask(id: DreamingScope(hub: model.hub?.group, assistant: model.assistantSwitches)) {
             if !health { await dreamHistory.observe() }
         }
+        .tabActiveTask(id: proposalsScope) {
+            if !health { await dreamProposals.observe(scope: proposalsScope, api: model.api) }
+        }
         .onChange(of: DreamingScope(hub: model.hub?.group, assistant: model.assistantSwitches)) {
             dreamHistory.reset()
+            dreamProposals.reset()
             Task {
                 if health {
                     await page.restart()
                 } else {
                     async let memory: Void = page.restart()
                     async let dreamingState: Void = dreaming.restart()
-                    _ = await (memory, dreamingState)
+                    async let proposals: Void = dreamProposals.load(scope: proposalsScope, api: model.api)
+                    _ = await (memory, dreamingState, proposals)
                 }
             }
         }

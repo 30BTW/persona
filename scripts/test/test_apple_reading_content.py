@@ -40,6 +40,7 @@ READING_FILES = {
     "Views/Knowledge/KnowledgeMapView.swift": "a node's text in the knowledge map's detail column",
     "Views/Knowledge/KBRecordingDetailSections.swift": "a recording's transcript sentences on its knowledge page",
     "Views/Knowledge/KBProjectMemoryReader.swift": "a project memory record's full text in its reader",
+    "Views/Settings/MemoryDreamProposals.swift": "a memory organization proposal's before/after and example prose in its detail sheet",
     "Views/Todos/TodoDetailView.swift": "a to-do's notes, read and edited",
     "Recording/MeetingArtifactsView.swift": "a shared meeting material's text, opened from its excerpt",
     "Recording/MeetingThreadView.swift": "a transcript's words in the meeting's thread",
