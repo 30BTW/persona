@@ -18,10 +18,6 @@
   "Persona\/Views\/Inbox\/Lark\/LarkMessageContent.swift" : {
     "hexColor" : 8
   },
-  "Persona\/Views\/Interactions\/InteractionViews.swift" : {
-    "animation" : 1,
-    "padding" : 3
-  },
   "Persona\/Views\/Machines\/MetricCharts.swift" : {
     "hexColor" : 16
   },

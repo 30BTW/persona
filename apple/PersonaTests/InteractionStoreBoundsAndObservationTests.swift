@@ -155,12 +155,10 @@ struct InteractionStoreBoundsAndObservationTests {
         #expect(model.interactions[sessionless.uid] == nil)
 
         // Guard against regressing SessionlessCardSheet back to linear pendingInteractions.contains.
-        let sourceURL = Self.repoRoot.appending(path: "apple/Persona/Views/Interactions/InteractionViews.swift")
+        let sourceURL = Self.repoRoot.appending(path: "apple/Persona/Views/Interactions/InteractionPreviewAndPanel.swift")
         let source = try String(contentsOf: sourceURL, encoding: .utf8)
         let sheetRange = try #require(source.range(of: "struct SessionlessCardSheet"))
-        let sheetSlice = source[sheetRange.lowerBound...]
-        let endRange = sheetSlice.range(of: "extension Interaction {")?.lowerBound ?? sheetSlice.endIndex
-        let sheetBody = String(sheetSlice[..<endRange])
+        let sheetBody = String(source[sheetRange.lowerBound...])
         #expect(sheetBody.contains("model.interactions[interaction.uid] != nil"))
         #expect(!sheetBody.contains("model.pendingInteractions.contains"))
     }
