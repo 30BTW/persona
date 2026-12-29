@@ -81,7 +81,7 @@ var shellBlockRules = []namedRule{
 	},
 	{
 		id: "cmd_find_delete_root",
-		re: lazyre.New(`(?i)\bfind\s+/(?:etc|var|usr|home|Users|srv|\s)\b[^\n]*-delete\b`),
+		re: lazyre.New(`(?i)\bfind\s+/(?:(?:etc|var|usr|home|Users|srv)\b|\s)[^\n]*-delete\b`),
 	},
 }
 
@@ -450,15 +450,56 @@ func recordCompletedLine(st *shellBuffer, fullLine string, candidates *[]string)
 	}
 }
 
+func (b shellBuffer) hasPendingInput() bool {
+	return b.currentLine != "" || b.continuationPrefix != "" || b.heredocActive
+}
+
 func (s *safetySessionState) advance(update func(*shellBuffer, string) []string, input string) []string {
+	candidates, _ := s.advanceGuarded(update, input, false)
+	return candidates
+}
+
+// advanceGuarded applies a shell-buffer update across tracked histories. When preservePending is true
+// (any unknown-target text or key mutation), any buffer with pending input is also retained unmodified
+// so input directed at another application cannot erase or corrupt an in-progress terminal command.
+func (s *safetySessionState) advanceGuarded(update func(*shellBuffer, string) []string, input string, preservePending bool) ([]string, bool) {
 	if len(s.buffers) == 0 {
 		s.buffers = []shellBuffer{{}}
 	}
-	candidates := update(&s.buffers[0], input)
-	for i := 1; i < len(s.buffers); i++ {
-		candidates = append(candidates, update(&s.buffers[i], input)...)
+	if !preservePending {
+		candidates := update(&s.buffers[0], input)
+		for i := 1; i < len(s.buffers); i++ {
+			candidates = append(candidates, update(&s.buffers[i], input)...)
+		}
+		return candidates, true
 	}
-	return candidates
+	var next []shellBuffer
+	for _, b := range s.buffers {
+		if b.hasPendingInput() && !slices.ContainsFunc(next, b.equal) {
+			next = append(next, b)
+		}
+	}
+	var candidates []string
+	overflow := false
+	for _, b := range s.buffers {
+		if b.hasPendingInput() {
+			b = b.clone()
+		}
+		candidates = append(candidates, update(&b, input)...)
+		if overflow || slices.ContainsFunc(next, b.equal) {
+			continue
+		}
+		if len(next) >= maxShellBuffers {
+			overflow = true
+			continue
+		}
+		next = append(next, b)
+	}
+	if overflow {
+		return candidates, false
+	}
+	s.buffers = next
+	return candidates, true
 }
 
 func updateShellBufferText(st *safetySessionState, text string) []string {

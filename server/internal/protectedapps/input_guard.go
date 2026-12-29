@@ -427,12 +427,18 @@ func (p *InputGuard) checkCall(where, sessionID, tool string, args json.RawMessa
 			if act.app != "" && !isTerminalApp("", act.app) {
 				buffer = &safetySessionState{}
 			}
-			cands := updateShellBufferKey(buffer, key)
+			cands, ok := buffer.advanceGuarded((*shellBuffer).pressKey, key, act.app == "")
 			if ruleID, _ := matchShellBlock(cands); ruleID != "" {
 				return Verdict{
 					Why:  fmt.Sprintf("Refused on %s (input_guard/%s): cross-step input assembled a blocked high-risk command.", where, ruleID),
 					Rule: "input_guard_" + ruleID,
 					App:  act.app,
+				}
+			}
+			if !ok {
+				return Verdict{
+					Why:  fmt.Sprintf("Refused on %s: too many possible input histories. Specify the target window before editing the line.", where),
+					Rule: "input_guard_ambiguous_reset",
 				}
 			}
 
@@ -636,7 +642,7 @@ func checkTypedTextLocked(where string, st *safetySessionState, app, text string
 	if app != "" && !isTerminalApp("", app) {
 		st = &safetySessionState{}
 	}
-	cands := updateShellBufferText(st, uni.Skeleton)
+	cands, ok := st.advanceGuarded((*shellBuffer).typeText, uni.Skeleton, app == "")
 	if !slices.Contains(cands, uni.Cleaned) {
 		cands = append([]string{uni.Cleaned}, cands...)
 	}
@@ -651,6 +657,12 @@ func checkTypedTextLocked(where string, st *safetySessionState, app, text string
 			Why:  fmt.Sprintf("Refused on %s (input_guard/%s): blocked high-risk destructive or credential-exfiltration command.", where, ruleID),
 			Rule: "input_guard_" + ruleID,
 			App:  app,
+		}
+	}
+	if !ok {
+		return Verdict{
+			Why:  fmt.Sprintf("Refused on %s: too many possible input histories. Specify the target window before editing the line.", where),
+			Rule: "input_guard_ambiguous_reset",
 		}
 	}
 	return Verdict{}
