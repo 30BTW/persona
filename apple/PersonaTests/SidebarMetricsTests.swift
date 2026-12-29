@@ -11,6 +11,9 @@ struct SidebarMetricsTests {
     static let files = [
         "Persona/Views/Assistant/AssistantSidebar.swift",
         "Persona/Views/Assistant/AssistantSidebarDirections.swift",
+        "Persona/Views/Assistant/AssistantSidebarPlaces.swift",
+        "Persona/Views/Assistant/AssistantSidebarPresenters.swift",
+        "Persona/Views/Assistant/AssistantSidebarFooter.swift",
     ]
 
     private static func source(_ file: String) throws -> String {
