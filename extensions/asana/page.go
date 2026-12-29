@@ -24,6 +24,33 @@ const (
 	maxDetailNoteRunes = 60000
 )
 
+const (
+	// dueFilterActionPrefix, detailActionPrefix and moreActionPrefix carry
+	// values in action ids for apps before UI version 4, which drop
+	// Action.Values.
+	dueFilterActionPrefix = "due-filter:"
+	detailActionPrefix    = "detail:"
+	moreActionPrefix      = "more:"
+	// minActionValuesUIVersion is the first UI version that sends Action.Values.
+	minActionValuesUIVersion = 4
+	// minSegmentedUIVersion and minCodeUIVersion are the first UI versions that
+	// know the segmented and code components.
+	minSegmentedUIVersion  = 2
+	minCodeUIVersion       = 4
+	maxSegmentedTitleRunes = 12
+	maxActionIDRunes       = 128
+	// maxMarkdownRunes and maxMarkdownBytes bound the Markdown task brief to
+	// the view's per-string limit in both characters and bytes.
+	maxMarkdownRunes      = 2000
+	maxMarkdownBytes      = 2000
+	maxMarkdownTitleRunes = 1800
+	maxMarkdownTitleBytes = 1800
+	maxMarkdownDueRunes   = 200
+	maxMarkdownDueBytes   = 400
+	maxMarkdownNameRunes  = 200
+	maxMarkdownNameBytes  = 400
+)
+
 func boundedKey(prefix, raw string) string {
 	key := prefix + raw
 	if len(key) <= 128 {
@@ -45,6 +72,106 @@ type pageState struct {
 	Notes         string   `json:"b,omitempty"`
 	DueOn         string   `json:"e,omitempty"`
 	ProjectGID    string   `json:"p,omitempty"`
+	DueFilter     string   `json:"f,omitempty"`
+	ShowMarkdown  bool     `json:"x,omitempty"`
+}
+
+func encodeViewState(st pageState) (string, error) {
+	raw := ext.EncodeState(st)
+	if raw == "" || len(raw) > wire.StateMost {
+		return "", errors.New("page state exceeds wire limit")
+	}
+	return raw, nil
+}
+
+func encodeBoundedState(st pageState) (string, error) {
+	encoded := ext.EncodeState(st)
+	if len(encoded) > wire.StateMost {
+		return "", errors.New("task draft exceeds page state limit; use the asana_create_task action")
+	}
+	return encoded, nil
+}
+
+// boundStateForView degrades a page state through a safe chain until it fits
+// wire.StateMost, dropping optional presentation fields first and never
+// failing the whole page.
+func boundStateForView(st pageState) (pageState, string) {
+	for len(st.History) > 0 && len(ext.EncodeState(st)) > wire.StateMost {
+		st.History = st.History[1:]
+	}
+	if raw, err := encodeViewState(st); err == nil {
+		return st, raw
+	}
+	clean := st
+	clean.ShowMarkdown = false
+	if raw, err := encodeViewState(clean); err == nil {
+		return clean, raw
+	}
+	clean.Name, clean.Notes, clean.DueOn, clean.ProjectGID = "", "", "", ""
+	if raw, err := encodeViewState(clean); err == nil {
+		return clean, raw
+	}
+	clean.WorkspaceName = ""
+	if raw, err := encodeViewState(clean); err == nil {
+		return clean, raw
+	}
+	clean.History = nil
+	if raw, err := encodeViewState(clean); err == nil {
+		return clean, raw
+	}
+	clean.Offset = ""
+	if raw, err := encodeViewState(clean); err == nil {
+		return clean, raw
+	}
+	clean.DraftID = ""
+	if raw, err := encodeViewState(clean); err == nil {
+		return clean, raw
+	}
+	switch st.Mode {
+	case "detail":
+		candidates := []pageState{
+			{Mode: "detail", WorkspaceGID: st.WorkspaceGID, TaskGID: st.TaskGID, DraftID: st.DraftID, DueFilter: st.DueFilter},
+			{Mode: "detail", WorkspaceGID: st.WorkspaceGID, TaskGID: st.TaskGID, DraftID: st.DraftID},
+			{Mode: "detail", WorkspaceGID: st.WorkspaceGID, TaskGID: st.TaskGID},
+		}
+		for _, cand := range candidates {
+			if raw, err := encodeViewState(cand); err == nil {
+				return cand, raw
+			}
+		}
+	case "tasks":
+		candidates := []pageState{
+			{Mode: "tasks", WorkspaceGID: st.WorkspaceGID, DueFilter: st.DueFilter},
+			{Mode: "tasks", WorkspaceGID: st.WorkspaceGID},
+		}
+		for _, cand := range candidates {
+			if raw, err := encodeViewState(cand); err == nil {
+				return cand, raw
+			}
+		}
+	case "create", "review-create":
+		candidates := []pageState{
+			{Mode: st.Mode, WorkspaceGID: st.WorkspaceGID, DueFilter: st.DueFilter},
+			{Mode: st.Mode, WorkspaceGID: st.WorkspaceGID},
+		}
+		for _, cand := range candidates {
+			if raw, err := encodeViewState(cand); err == nil {
+				return cand, raw
+			}
+		}
+	}
+	fallback := pageState{Mode: st.Mode}
+	raw := ext.EncodeState(fallback)
+	if len(raw) > wire.StateMost {
+		raw = "{}"
+		fallback = pageState{}
+	}
+	return fallback, raw
+}
+
+func encodeStateForView(st pageState) string {
+	_, raw := boundStateForView(st)
+	return raw
 }
 
 func readState(r *ext.UIRequest) (pageState, error) {
@@ -66,6 +193,17 @@ func readState(r *ext.UIRequest) (pageState, error) {
 	switch st.Mode {
 	case "", "tasks", "create", "review-create", "detail":
 	default:
+		return pageState{}, errors.New("invalid page state")
+	}
+	switch st.DueFilter {
+	case "", "overdue", "upcoming":
+	default:
+		return pageState{}, errors.New("invalid page state")
+	}
+	if st.DueFilter != "" && st.Mode == "" {
+		return pageState{}, errors.New("invalid page state")
+	}
+	if st.ShowMarkdown && st.Mode != "detail" {
 		return pageState{}, errors.New("invalid page state")
 	}
 	if (st.WorkspaceGID != "" && validGID(st.WorkspaceGID) != nil) ||
@@ -90,27 +228,10 @@ func readState(r *ext.UIRequest) (pageState, error) {
 	if len(st.History) > 0 && seen[st.Offset] {
 		return pageState{}, errors.New("invalid page state")
 	}
+	if _, err := encodeViewState(st); err != nil {
+		return pageState{}, errors.New("invalid page state")
+	}
 	return st, nil
-}
-
-func trimHistoryToFit(st pageState) (pageState, string, error) {
-	encoded := ext.EncodeState(st)
-	for len(encoded) > wire.StateMost && len(st.History) > 0 {
-		st.History = st.History[1:]
-		encoded = ext.EncodeState(st)
-	}
-	if len(encoded) > wire.StateMost {
-		return pageState{}, "", errors.New("page state exceeds limit")
-	}
-	return st, encoded, nil
-}
-
-func encodeBoundedState(st pageState) (string, error) {
-	encoded := ext.EncodeState(st)
-	if len(encoded) > wire.StateMost {
-		return "", errors.New("task draft exceeds page state limit; use the asana_create_task action")
-	}
-	return encoded, nil
 }
 
 func (a *app) render(ctx context.Context, r *ext.UIRequest) (*wire.View, error) {
@@ -124,6 +245,36 @@ func (a *app) render(ctx context.Context, r *ext.UIRequest) (*wire.View, error) 
 	return a.page(ctx, r, st)
 }
 
+func nextPageState(st pageState, nextOff string) (pageState, bool) {
+	next := st
+	next.ShowMarkdown = false
+	next.History = append(append([]string(nil), st.History...), st.Offset)
+	if len(next.History) > maxHistoryEntries {
+		next.History = next.History[len(next.History)-maxHistoryEntries:]
+	}
+	next.Offset = nextOff
+	if _, err := encodeViewState(next); err != nil {
+		return pageState{}, false
+	}
+	return next, true
+}
+
+func applyMore(st *pageState, nextOff string) error {
+	if err := validOffset(nextOff); err != nil || nextOff == "" || nextOff == st.Offset || slices.Contains(st.History, nextOff) {
+		return errors.New("invalid next offset")
+	}
+	st.History = append(st.History, st.Offset)
+	if len(st.History) > maxHistoryEntries {
+		st.History = st.History[len(st.History)-maxHistoryEntries:]
+	}
+	st.Offset = nextOff
+	st.ShowMarkdown = false
+	for len(st.History) > 0 && len(ext.EncodeState(*st)) > wire.StateMost {
+		st.History = st.History[1:]
+	}
+	return nil
+}
+
 func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult, error) {
 	if a == nil {
 		return nil, errors.New("Asana connector is unavailable")
@@ -131,6 +282,41 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 	st, err := readState(r)
 	if err != nil {
 		return nil, err
+	}
+	if strings.HasPrefix(r.Action, dueFilterActionPrefix) && r.Action != "due-filter" {
+		if st.Mode != "tasks" {
+			return nil, errors.New("due filter is only available in the task list")
+		}
+		filter, ok := dueFilterActionValue(strings.TrimPrefix(r.Action, dueFilterActionPrefix))
+		if !ok {
+			return nil, errors.New("invalid due filter")
+		}
+		st.DueFilter, st.ShowMarkdown = filter, false
+		v, err := a.page(ctx, r, st)
+		return &wire.ActionResult{View: v}, err
+	}
+	if strings.HasPrefix(r.Action, detailActionPrefix) && r.Action != "detail" {
+		if st.Mode != "tasks" {
+			return nil, errors.New("detail is only available in the task list")
+		}
+		gid := strings.TrimPrefix(r.Action, detailActionPrefix)
+		if validGID(gid) != nil {
+			return nil, errors.New("invalid task GID")
+		}
+		st.Mode, st.TaskGID, st.DraftID, st.ShowMarkdown = "detail", gid, "", false
+		st.Name, st.Notes, st.ProjectGID, st.DueOn = "", "", "", ""
+		v, err := a.page(ctx, r, st)
+		return &wire.ActionResult{View: v}, err
+	}
+	if strings.HasPrefix(r.Action, moreActionPrefix) && r.Action != "more" {
+		if st.Mode != "" && st.Mode != "tasks" {
+			return nil, errors.New("invalid pagination state")
+		}
+		if err := applyMore(&st, strings.TrimPrefix(r.Action, moreActionPrefix)); err != nil {
+			return nil, err
+		}
+		v, err := a.page(ctx, r, st)
+		return &wire.ActionResult{View: v}, err
 	}
 	switch r.Action {
 	case "workspace":
@@ -148,17 +334,7 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 		if st.Mode != "" && st.Mode != "tasks" {
 			return nil, errors.New("invalid pagination state")
 		}
-		nextOff := r.Values["offset"]
-		if err := validOffset(nextOff); err != nil || nextOff == "" || nextOff == st.Offset || slices.Contains(st.History, nextOff) {
-			return nil, errors.New("invalid next offset")
-		}
-		st.History = append(st.History, st.Offset)
-		if len(st.History) > maxHistoryEntries {
-			st.History = st.History[len(st.History)-maxHistoryEntries:]
-		}
-		st.Offset = nextOff
-		st, _, err = trimHistoryToFit(st)
-		if err != nil {
+		if err := applyMore(&st, r.Values["offset"]); err != nil {
 			return nil, err
 		}
 	case "previous":
@@ -171,21 +347,41 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 			st.Offset = st.History[len(st.History)-1]
 			st.History = st.History[:len(st.History)-1]
 		}
+		st.ShowMarkdown = false
+	case "due-filter":
+		if st.Mode != "tasks" {
+			return nil, errors.New("due filter is only available in the task list")
+		}
+		filter, ok := dueFilterValue(r.Values["due"])
+		if !ok {
+			return nil, errors.New("invalid due filter")
+		}
+		st.DueFilter, st.ShowMarkdown = filter, false
+	case "clear-due-filter":
+		if st.Mode != "tasks" {
+			return nil, errors.New("due filter is only available in the task list")
+		}
+		st.DueFilter, st.ShowMarkdown = "", false
+	case "markdown", "md":
+		if st.Mode != "detail" || validGID(st.TaskGID) != nil {
+			return nil, errors.New("task detail is required")
+		}
+		st.ShowMarkdown = !st.ShowMarkdown
 	case "detail":
-		if err := validGID(st.WorkspaceGID); err != nil {
-			return nil, err
+		if st.Mode != "tasks" {
+			return nil, errors.New("detail is only available in the task list")
 		}
 		if err := validGID(r.Values["gid"]); err != nil {
 			return nil, err
 		}
-		st.Mode, st.TaskGID, st.DraftID = "detail", r.Values["gid"], ""
+		st.Mode, st.TaskGID, st.DraftID, st.ShowMarkdown = "detail", r.Values["gid"], "", false
 		st.Name, st.Notes, st.ProjectGID, st.DueOn = "", "", "", ""
 	case "create":
 		if err := validGID(st.WorkspaceGID); err != nil {
 			return nil, err
 		}
 		if st.Mode != "review-create" {
-			st = pageState{Mode: "create", WorkspaceGID: st.WorkspaceGID, WorkspaceName: st.WorkspaceName, DraftID: randomID()}
+			st = pageState{Mode: "create", WorkspaceGID: st.WorkspaceGID, WorkspaceName: st.WorkspaceName, DraftID: randomID(), DueFilter: st.DueFilter}
 		} else {
 			st.Mode = "create"
 			if !validDraftID(st.DraftID) {
@@ -196,7 +392,7 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 		if st.WorkspaceGID == "" {
 			st = pageState{}
 		} else {
-			st.Mode, st.TaskGID, st.DraftID = "tasks", "", ""
+			st.Mode, st.TaskGID, st.DraftID, st.ShowMarkdown = "tasks", "", "", false
 			st.Name, st.Notes, st.ProjectGID, st.DueOn = "", "", "", ""
 		}
 	case "review-create":
@@ -255,6 +451,29 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 	return &wire.ActionResult{View: v}, err
 }
 
+func canCarryMoreAction(r *ext.UIRequest, offset string) bool {
+	if r != nil && r.UIVersion < minActionValuesUIVersion {
+		return utf8.RuneCountInString(moreActionPrefix+offset) <= maxActionIDRunes
+	}
+	return true
+}
+
+func moreActionFor(r *ext.UIRequest, offset string) wire.Action {
+	act := wire.Action{ID: "more", Values: map[string]string{"offset": offset}}
+	if r != nil && r.UIVersion < minActionValuesUIVersion {
+		act.ID = moreActionPrefix + offset
+	}
+	return act
+}
+
+func detailRowAction(r *ext.UIRequest, gid string) wire.Action {
+	act := wire.Action{ID: "detail", Values: map[string]string{"gid": gid}}
+	if r != nil && r.UIVersion < minActionValuesUIVersion && utf8.RuneCountInString(detailActionPrefix+gid) <= maxActionIDRunes {
+		act.ID = detailActionPrefix + gid
+	}
+	return act
+}
+
 func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.View, error) {
 	locale := ""
 	if r != nil {
@@ -266,15 +485,12 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 		return &wire.View{Sections: []wire.Section{{Items: []wire.Component{{Type: wire.ComponentEmpty, Title: t.missingConfig}}}}}, nil
 	}
 	if st.Mode == "" {
-		st, encodedState, err := trimHistoryToFit(st)
-		if err != nil {
-			return nil, err
-		}
 		page, err := c.workspaces(ctx, st.Offset)
 		a.record(c, err)
 		if err != nil {
 			return nil, err
 		}
+		st, encodedState := boundStateForView(st)
 		section := wire.Section{Title: t.workspaces}
 		seenWS := map[string]bool{}
 		truncated := false
@@ -282,7 +498,7 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 			if validGID(item.GID) != nil || seenWS[item.GID] {
 				continue
 			}
-			cleanName := sanitizeSingleLine(item.Name)
+			cleanName := redactedInline(item.Name, c.token)
 			if cleanName == "" {
 				continue
 			}
@@ -295,7 +511,7 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 				Type:     wire.ComponentRow,
 				Key:      boundedKey("workspace-", item.GID),
 				Title:    clipText(cleanName, 1800),
-				Subtitle: clipText(item.GID, 1800),
+				Subtitle: clipText(redactedInline(item.GID, c.token), 1800),
 				Action:   &wire.Action{ID: "workspace", Values: map[string]string{"gid": item.GID, "name": clipText(cleanName, maxWorkspaceNameChars)}},
 			})
 		}
@@ -305,8 +521,14 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 		if len(section.Items) == 0 {
 			section.Items = append(section.Items, wire.Component{Type: wire.ComponentEmpty, Title: t.noWorkspaces})
 		}
-		if next, unpaginatable := viewNextOffset(page.NextPage, st); next != "" {
-			section.More = &wire.More{Title: t.more, Action: wire.Action{ID: "more", Values: map[string]string{"offset": next}}}
+		next, unpaginatable := viewNextOffset(page.NextPage, st)
+		if next != "" {
+			if _, ok := nextPageState(st, next); ok && canCarryMoreAction(r, next) {
+				act := moreActionFor(r, next)
+				section.More = &wire.More{Title: t.more, Action: act}
+			} else {
+				section.Items = append(section.Items, wire.Component{Type: wire.ComponentText, Text: t.nextPageUnavailable, Style: wire.TextStyleSecondary})
+			}
 		} else if unpaginatable {
 			section.Items = append(section.Items, wire.Component{Type: wire.ComponentText, Text: t.nextPageUnavailable, Style: wire.TextStyleSecondary})
 		}
@@ -319,60 +541,94 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 		return a.createView(ctx, c, r, st)
 	}
 	if st.Mode == "tasks" {
-		st, encodedState, err := trimHistoryToFit(st)
-		if err != nil {
-			return nil, err
-		}
 		page, err := c.tasks(ctx, st.WorkspaceGID, st.Offset)
 		a.record(c, err)
 		if err != nil {
 			return nil, err
 		}
-		section := wire.Section{Title: t.tasks}
+		now := a.nowTime()
+		st, encodedState := boundStateForView(st)
+		loaded := make([]task, 0, min(len(page.Data), maxViewRecords))
 		seenTasks := map[string]bool{}
-		truncated := false
+		loadedTruncated := false
 		for _, item := range page.Data {
 			if validGID(item.GID) != nil || seenTasks[item.GID] {
 				continue
 			}
-			cleanName := sanitizeSingleLine(item.Name)
-			if cleanName == "" {
+			if sanitizeSingleLine(item.Name) == "" {
 				continue
 			}
 			seenTasks[item.GID] = true
-			if len(section.Items) >= maxViewRecords {
-				truncated = true
+			if len(loaded) >= maxViewRecords {
+				loadedTruncated = true
 				break
 			}
+			loaded = append(loaded, item)
+		}
+		section := wire.Section{Title: t.tasks}
+		matched := 0
+		for _, item := range loaded {
+			if !dueTaskMatchesFilter(dueTaskInfo(item), st.DueFilter, now) {
+				continue
+			}
+			matched++
+			title := clipText(redactedInline(item.Name, c.token), 1800)
+			if strings.TrimSpace(title) == "" {
+				title = clipText(redactedInline(item.GID, c.token), 1800)
+			}
+			subtitle := clipText(redactedInline(taskSummaryLabel(item, t.markdownCompleted), c.token), 1800)
+			rowAction := detailRowAction(r, item.GID)
 			section.Items = append(section.Items, wire.Component{
 				Type:     wire.ComponentRow,
 				Key:      boundedKey("task-", item.GID),
-				Title:    clipText(cleanName, 1800),
-				Subtitle: clipText(taskSummary(item), 1800),
-				Action:   &wire.Action{ID: "detail", Values: map[string]string{"gid": item.GID}},
+				Title:    title,
+				Subtitle: subtitle,
+				Action:   &rowAction,
 			})
 		}
-		if truncated {
-			section.Items = append(section.Items, wire.Component{Type: wire.ComponentText, Text: t.listTruncated, Style: wire.TextStyleSecondary})
+		shown := len(section.Items)
+		if shown == 0 {
+			emptyTitle := t.noTasks
+			if st.DueFilter != "" {
+				emptyTitle = t.noDueMatches
+			}
+			section.Items = append(section.Items, wire.Component{Type: wire.ComponentEmpty, Title: emptyTitle})
 		}
-		if len(section.Items) == 0 {
-			section.Items = append(section.Items, wire.Component{Type: wire.ComponentEmpty, Title: t.noTasks})
+		if loadedTruncated {
+			if st.DueFilter != "" {
+				section.Items = append(section.Items, wire.Component{Type: wire.ComponentText, Text: clipText(fmt.Sprintf(t.filteredTruncated, len(loaded)), 1800), Style: wire.TextStyleSecondary})
+			} else {
+				section.Items = append(section.Items, wire.Component{Type: wire.ComponentText, Text: t.listTruncated, Style: wire.TextStyleSecondary})
+			}
 		}
-		if next, unpaginatable := viewNextOffset(page.NextPage, st); next != "" {
-			section.More = &wire.More{Title: t.more, Action: wire.Action{ID: "more", Values: map[string]string{"offset": next}}}
+		nextOff, unpaginatable := viewNextOffset(page.NextPage, st)
+		if st.DueFilter != "" && shown == 0 && nextOff != "" {
+			section.Items = append(section.Items, wire.Component{Type: wire.ComponentText, Text: t.noDueMatchesMorePages, Style: wire.TextStyleSecondary})
+		}
+		if nextOff != "" {
+			if _, ok := nextPageState(st, nextOff); ok && canCarryMoreAction(r, nextOff) {
+				act := moreActionFor(r, nextOff)
+				section.More = &wire.More{Title: t.more, Action: act}
+			} else {
+				section.Items = append(section.Items, wire.Component{Type: wire.ComponentText, Text: t.nextPageUnavailable, Style: wire.TextStyleSecondary})
+			}
 		} else if unpaginatable {
 			section.Items = append(section.Items, wire.Component{Type: wire.ComponentText, Text: t.nextPageUnavailable, Style: wire.TextStyleSecondary})
 		}
-		wsTitle := clipText(sanitizeSingleLine(st.WorkspaceName), 1800)
+		wsTitle := clipText(redactedInline(st.WorkspaceName, c.token), 1800)
 		if wsTitle == "" {
 			wsTitle = t.tasks
 		}
-		pushState := ext.EncodeState(pageState{Mode: "create", WorkspaceGID: st.WorkspaceGID, WorkspaceName: st.WorkspaceName, DraftID: randomID()})
-		v := &wire.View{Title: wsTitle, State: encodedState, Sections: []wire.Section{section, {Title: t.tasks, Items: []wire.Component{
+		pushState := encodeStateForView(pageState{Mode: "create", WorkspaceGID: st.WorkspaceGID, WorkspaceName: st.WorkspaceName, DraftID: randomID(), DueFilter: st.DueFilter})
+		sections := []wire.Section{section}
+		if filterSection := dueFilterSection(r, t, st.DueFilter, matched); filterSection != nil {
+			sections = append(sections, *filterSection)
+		}
+		sections = append(sections, wire.Section{Title: t.tasks, Items: []wire.Component{
 			{Type: wire.ComponentButton, Title: t.create, Action: &wire.Action{ID: "create", Push: &wire.Push{Title: t.create, State: pushState}}},
 			{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "workspaces"}},
-		}}}}
-		return v, nil
+		}})
+		return &wire.View{Title: wsTitle, State: encodedState, Sections: sections}, nil
 	}
 	if st.Mode != "detail" {
 		return nil, errors.New("invalid task view")
@@ -386,13 +642,85 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 		return nil, err
 	}
 	st.DraftID = randomID()
-	st, encodedState, err := trimHistoryToFit(st)
-	if err != nil {
-		return nil, err
+	return detailViewWithToken(r, st, item, c.token), nil
+}
+
+func dueFilterValue(raw string) (string, bool) {
+	switch raw {
+	case "", "all":
+		return "", true
+	case "overdue", "upcoming":
+		return raw, true
+	default:
+		return "", false
 	}
-	v := detailView(r, st, item)
-	v.State = encodedState
-	return v, nil
+}
+
+func dueFilterActionValue(raw string) (string, bool) {
+	switch raw {
+	case "all":
+		return "", true
+	case "overdue", "upcoming":
+		return raw, true
+	default:
+		return "", false
+	}
+}
+
+func activeDueKey(active string) string {
+	if active == "" {
+		return "all"
+	}
+	return active
+}
+
+// dueFilterSection builds the task list quick filter. On UI version 2 and
+// newer it uses one segmented control when every choice title fits the
+// 12-character limit; older apps and longer titles get buttons instead.
+// Clearing the filter uses the dedicated clear-due-filter action id.
+func dueFilterSection(r *ext.UIRequest, t *texts, active string, matched int) *wire.Section {
+	options := []struct{ value, title string }{
+		{"all", t.allDue},
+		{"overdue", t.overdueDue},
+		{"upcoming", t.upcomingDue},
+	}
+	activeLabel := t.allDue
+	key := activeDueKey(active)
+	for _, opt := range options {
+		if opt.value == key {
+			activeLabel = opt.title
+		}
+	}
+	sec := &wire.Section{Title: t.dueFilter}
+	sec.Items = append(sec.Items, wire.Component{Type: wire.ComponentText, Style: wire.TextStyleSecondary, Text: clipText(fmt.Sprintf(t.activeDueFilter, activeLabel, matched), 1800)})
+	segmented := r != nil && r.UIVersion >= minSegmentedUIVersion
+	if segmented {
+		for _, opt := range options {
+			if utf8.RuneCountInString(opt.title) > maxSegmentedTitleRunes {
+				segmented = false
+				break
+			}
+		}
+	}
+	if segmented {
+		choices := make([]wire.Choice, 0, len(options))
+		for _, opt := range options {
+			choices = append(choices, wire.Choice{Value: opt.value, Title: opt.title})
+		}
+		sec.Items = append(sec.Items, wire.Component{Type: wire.ComponentSegmented, Name: "due", Value: key, Choices: choices, Action: &wire.Action{ID: "due-filter"}})
+	} else {
+		for _, opt := range options {
+			actionID := "due-filter"
+			if r != nil && r.UIVersion < minActionValuesUIVersion {
+				actionID = dueFilterActionPrefix + opt.value
+			}
+			sec.Items = append(sec.Items, wire.Component{Type: wire.ComponentButton, Title: clipText(opt.title, 200), Action: &wire.Action{ID: actionID, Values: map[string]string{"due": opt.value}}})
+		}
+	}
+	if active != "" {
+		sec.Items = append(sec.Items, wire.Component{Type: wire.ComponentButton, Title: t.clearDueFilter, Action: &wire.Action{ID: "clear-due-filter"}})
+	}
+	return sec
 }
 
 func (a *app) createView(ctx context.Context, c *client, r *ext.UIRequest, st pageState) (*wire.View, error) {
@@ -401,18 +729,22 @@ func (a *app) createView(ctx context.Context, c *client, r *ext.UIRequest, st pa
 		locale = r.Locale
 	}
 	t := textsFor(locale)
-	encodedState, err := encodeBoundedState(st)
-	if err != nil {
-		return nil, err
+	token := ""
+	if c != nil {
+		token = c.token
 	}
 	if st.Mode == "review-create" {
 		in := createArgs{WorkspaceGID: st.WorkspaceGID, ProjectGID: st.ProjectGID, Name: st.Name, Notes: st.Notes, DueOn: st.DueOn}
 		if err := in.validate(); err != nil {
 			return nil, err
 		}
-		cleanTitle := sanitizeSingleLine(st.Name)
+		st, encodedState := boundStateForView(st)
+		cleanTitle := redactedInline(st.Name, token)
+		if cleanTitle == "" {
+			cleanTitle = t.create
+		}
 		items := []wire.Component{{Type: wire.ComponentText, Text: clipText(cleanTitle, 1800)}}
-		if notes := sanitizeMultiline(st.Notes); notes != "" {
+		if notes := redactedMultiline(st.Notes, token); notes != "" {
 			items = append(items, capComponents(textComponents(notes), maxNotesItems)...)
 		}
 		items = append(items,
@@ -422,6 +754,7 @@ func (a *app) createView(ctx context.Context, c *client, r *ext.UIRequest, st pa
 		)
 		return &wire.View{Title: t.review, State: encodedState, Sections: []wire.Section{{Title: t.create, Items: items}}}, nil
 	}
+	st, encodedState := boundStateForView(st)
 	projects, err := c.projects(ctx, st.WorkspaceGID, "")
 	a.record(c, err)
 	if err != nil {
@@ -434,7 +767,7 @@ func (a *app) createView(ctx context.Context, c *client, r *ext.UIRequest, st pa
 		if validGID(proj.GID) != nil || seenProj[proj.GID] {
 			continue
 		}
-		cleanName := sanitizeSingleLine(proj.Name)
+		cleanName := redactedInline(proj.Name, token)
 		if cleanName == "" {
 			continue
 		}
@@ -462,36 +795,71 @@ func (a *app) createView(ctx context.Context, c *client, r *ext.UIRequest, st pa
 }
 
 func detailView(r *ext.UIRequest, st pageState, item task) *wire.View {
+	return detailViewWithToken(r, st, item, "")
+}
+
+func detailViewWithToken(r *ext.UIRequest, st pageState, item task, token string) *wire.View {
 	locale := ""
 	if r != nil {
 		locale = r.Locale
 	}
 	t := textsFor(locale)
-	title := sanitizeSingleLine(item.Name)
+	hasContent := hasMarkdownBriefContent(item)
+	if !hasContent {
+		st.ShowMarkdown = false
+	}
+	st, encodedState := boundStateForView(st)
+	var md markdownBrief
+	if st.ShowMarkdown && hasContent {
+		md = buildMarkdownBrief(item, t, token)
+		if md.Text == "" {
+			st.ShowMarkdown = false
+			st, encodedState = boundStateForView(st)
+		}
+	}
+	title := redactedInline(item.Name, token)
 	if title == "" {
-		title = sanitizeSingleLine(item.GID)
+		title = redactedInline(item.GID, token)
 	}
 	if title == "" {
 		title = t.tasks
 	}
 	var items []wire.Component
-	if summary := taskSummary(item); summary != "" {
+	if summary := redactedInline(taskSummaryLabel(item, t.markdownCompleted), token); summary != "" {
 		items = append(items, wire.Component{Type: wire.ComponentText, Text: clipText(summary, 1800)})
 	}
-	if link := safeTaskLink(item.PermalinkURL); link != "" {
+	if link := safeRedactedTaskLink(item.PermalinkURL, token); link != "" {
 		items = append(items, wire.Component{Type: wire.ComponentLink, Title: t.open, URL: link})
 	}
 	if !item.Completed {
 		items = append(items, wire.Component{Type: wire.ComponentButton, Title: t.complete, Action: &wire.Action{ID: "complete", Confirm: clipText(t.complete+"\n"+title, maxConfirmRunes)}})
 	}
+	if hasContent {
+		mdTitle := t.showMarkdown
+		if st.ShowMarkdown {
+			mdTitle = t.hideMarkdown
+		}
+		items = append(items, wire.Component{Type: wire.ComponentButton, Title: mdTitle, Action: &wire.Action{ID: "markdown"}})
+	}
 	items = append(items, wire.Component{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "back"}})
 	sections := []wire.Section{{Title: t.tasks, Items: items}}
-	if notes := sanitizeMultiline(item.Notes); notes != "" {
-		sections = append(sections, wire.Section{Title: t.description, Items: capComponents(textComponents(clipText(notes, maxDetailNoteRunes)), maxNotesItems)})
+	used := len(items)
+	if st.ShowMarkdown && hasContent {
+		mdItems := []wire.Component{markdownComponent(r, md.Text)}
+		if md.Truncated {
+			mdItems = append(mdItems, wire.Component{Type: wire.ComponentText, Style: wire.TextStyleSecondary, Text: clipText(fmt.Sprintf(t.markdownTruncated, md.Shown, md.Total), 1800)})
+		}
+		sections = append(sections, wire.Section{Title: t.markdownTitle, Items: mdItems})
+		used += len(mdItems)
+	}
+	if notes := redactedMultiline(item.Notes, token); notes != "" {
+		budget := min(maxNotesItems, max(1, wire.ItemsMost-used-1))
+		comps := capComponents(textComponents(clipText(notes, maxDetailNoteRunes)), budget)
+		sections = append(sections, wire.Section{Title: t.description, Items: comps})
 	} else {
 		sections = append(sections, wire.Section{Title: t.description, Items: []wire.Component{{Type: wire.ComponentText, Text: t.noNotes, Style: wire.TextStyleSecondary}}})
 	}
-	return &wire.View{Title: clipText(title, 1800), State: ext.EncodeState(st), Sections: sections}
+	return &wire.View{Title: clipText(title, 1800), State: encodedState, Sections: sections}
 }
 
 // maxNotesItems keeps the task view within the hub's 300 component limit, whatever the notes hold.
@@ -499,6 +867,9 @@ const maxNotesItems = 250
 
 // capComponents keeps the first n components and shows the cut on the last one.
 func capComponents(items []wire.Component, n int) []wire.Component {
+	if n <= 0 {
+		return nil
+	}
 	if len(items) <= n {
 		return items
 	}
@@ -508,6 +879,10 @@ func capComponents(items []wire.Component, n int) []wire.Component {
 }
 
 func taskSummary(item task) string {
+	return taskSummaryLabel(item, "completed")
+}
+
+func taskSummaryLabel(item task, completedLabel string) string {
 	var parts []string
 	if dueAt := sanitizeSingleLine(item.DueAt); dueAt != "" {
 		parts = append(parts, dueAt)
@@ -515,7 +890,7 @@ func taskSummary(item task) string {
 		parts = append(parts, dueOn)
 	}
 	if item.Completed {
-		parts = append(parts, "completed")
+		parts = append(parts, completedLabel)
 	}
 	for _, proj := range item.Projects {
 		if name := sanitizeSingleLine(proj.Name); name != "" {
@@ -555,14 +930,207 @@ func viewNextOffset(next *nextPage, st pageState) (string, bool) {
 	return off, false
 }
 
+func markdownComponent(r *ext.UIRequest, text string) wire.Component {
+	if r != nil && r.UIVersion >= minCodeUIVersion {
+		return wire.Component{Type: wire.ComponentCode, Language: "markdown", Text: text}
+	}
+	return wire.Component{Type: wire.ComponentText, Text: text, Style: wire.TextStyleCode}
+}
+
+type markdownBrief struct {
+	Text       string
+	Shown      int
+	Total      int
+	Truncated  bool
+	HasContent bool
+}
+
+func hasVisibleBriefText(s string) bool {
+	if s == "" {
+		return false
+	}
+	if !utf8.ValidString(s) {
+		s = strings.ToValidUTF8(s, "")
+	}
+	for _, r := range s {
+		if !secretMatchSkip(r) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasMarkdownBriefContent checks whether the task has a visible title or
+// notes without building or redacting the full brief.
+func hasMarkdownBriefContent(item task) bool {
+	return hasVisibleBriefText(item.Name) || hasVisibleBriefText(item.Notes)
+}
+
+func clipMarkdownTitle(title string) (string, bool) {
+	if utf8.RuneCountInString(title) <= maxMarkdownTitleRunes && len(title) <= maxMarkdownTitleBytes {
+		return title, false
+	}
+	const ellipsis = "…"
+	limitRunes := maxMarkdownTitleRunes - 1
+	limitBytes := maxMarkdownTitleBytes - len(ellipsis)
+	if limitRunes < 0 || limitBytes < 0 {
+		return clipRunesBytes(title, maxMarkdownTitleRunes, maxMarkdownTitleBytes), true
+	}
+	return clipRunesBytes(title, limitRunes, limitBytes) + ellipsis, true
+}
+
+type briefLineWriter struct {
+	b     strings.Builder
+	shown int
+	total int
+	runes int
+	full  bool
+}
+
+func (w *briefLineWriter) add(line string) {
+	w.total++
+	if w.full {
+		return
+	}
+	lineRunes := utf8.RuneCountInString(line)
+	sepRunes, sepBytes := 0, 0
+	if w.shown > 0 {
+		sepRunes, sepBytes = 1, 1
+	}
+	if w.runes+sepRunes+lineRunes > maxMarkdownRunes || w.b.Len()+sepBytes+len(line) > maxMarkdownBytes {
+		w.full = true
+		return
+	}
+	if w.shown > 0 {
+		w.b.WriteByte('\n')
+	}
+	w.b.WriteString(line)
+	w.runes += sepRunes + lineRunes
+	w.shown++
+}
+
+func (w *briefLineWriter) skipLines(text string) {
+	w.total += strings.Count(text, "\n") + 1
+}
+
+func (w *briefLineWriter) addLines(text string) {
+	if text == "" {
+		return
+	}
+	if w.full {
+		w.skipLines(text)
+		return
+	}
+	for {
+		idx := strings.IndexByte(text, '\n')
+		if idx < 0 {
+			w.add(text)
+			return
+		}
+		w.add(text[:idx])
+		text = text[idx+1:]
+		if w.full {
+			w.skipLines(text)
+			return
+		}
+	}
+}
+
+// buildMarkdownBrief renders a copyable Markdown brief for one task. The
+// title, localized metadata labels (due date, project, status) and notes are
+// normalized and redacted first; whole lines are included only while the text
+// stays within maxMarkdownRunes characters and maxMarkdownBytes bytes.
+func buildMarkdownBrief(item task, t *texts, token string) markdownBrief {
+	if t == nil {
+		t = textsFor("en")
+	}
+	if !hasMarkdownBriefContent(item) {
+		return markdownBrief{}
+	}
+	title := redactedInline(item.Name, token)
+	notes := redactedMultiline(item.Notes, token)
+	var w briefLineWriter
+	headerTitle, titleClipped := clipMarkdownTitle(title)
+	gid := clipRunesBytes(redactedInline(item.GID, token), 64, 128)
+	header := fmt.Sprintf(t.markdownHeaderUntitled, gid)
+	if headerTitle != "" {
+		header = fmt.Sprintf(t.markdownHeader, gid, headerTitle)
+	}
+	if utf8.RuneCountInString(header) > maxMarkdownRunes || len(header) > maxMarkdownBytes {
+		const ellipsis = "…"
+		header = clipRunesBytes(header, maxMarkdownRunes-1, maxMarkdownBytes-len(ellipsis)) + ellipsis
+		titleClipped = true
+	}
+	w.add(header)
+	dueText := t.markdownNone
+	if dt := dueTaskInfo(item); dt.hasDue {
+		if cleaned := redactedInline(dt.source, token); cleaned != "" {
+			dueText = clipRunesBytes(cleaned, maxMarkdownDueRunes, maxMarkdownDueBytes)
+		}
+	}
+	w.add(fmt.Sprintf(t.markdownDue, dueText))
+	projectText := t.markdownNone
+	var projectNames []string
+	seenProj := map[string]bool{}
+	for _, proj := range item.Projects {
+		if seenProj[proj.GID] {
+			continue
+		}
+		seenProj[proj.GID] = true
+		if name := redactedInline(proj.Name, token); name != "" {
+			projectNames = append(projectNames, clipRunesBytes(name, maxMarkdownNameRunes, maxMarkdownNameBytes))
+		}
+	}
+	if len(projectNames) > 0 {
+		projectText = strings.Join(projectNames, ", ")
+	}
+	w.add(fmt.Sprintf(t.markdownProject, projectText))
+	status := t.markdownOpen
+	if item.Completed {
+		status = t.markdownCompleted
+	}
+	w.add(fmt.Sprintf(t.markdownStatus, status))
+	if notes != "" {
+		w.add("")
+		w.add(t.markdownNotes)
+		w.add("")
+		w.addLines(notes)
+	}
+	return markdownBrief{
+		Text:       w.b.String(),
+		Shown:      w.shown,
+		Total:      w.total,
+		Truncated:  w.shown < w.total || titleClipped,
+		HasContent: true,
+	}
+}
+
+const maxTextComponents = 220
+
 func textComponents(text string) []wire.Component {
 	var out []wire.Component
-	for _, line := range strings.Split(text, "\n") {
+	lines := strings.Split(text, "\n")
+	for lineIndex, line := range lines {
 		r := []rune(line)
 		for len(r) > 0 {
 			n := min(len(r), 1800)
 			out = append(out, wire.Component{Type: wire.ComponentText, Text: string(r[:n])})
 			r = r[n:]
+			if len(out) >= maxTextComponents {
+				remaining := len(r) > 0
+				if !remaining {
+					for _, rest := range lines[lineIndex+1:] {
+						if rest != "" {
+							remaining = true
+							break
+						}
+					}
+				}
+				if remaining {
+					out[len(out)-1].Text = clipText(out[len(out)-1].Text, 1700) + " […]"
+				}
+				return out
+			}
 		}
 	}
 	if len(out) == 0 {

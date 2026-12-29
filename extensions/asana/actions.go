@@ -62,6 +62,10 @@ func (in createArgs) validate() error {
 }
 
 func describeAction(name string, raw json.RawMessage) (actionDescription, error) {
+	return describeActionWithToken(name, raw, "")
+}
+
+func describeActionWithToken(name string, raw json.RawMessage, token string) (actionDescription, error) {
 	var summary string
 	switch name {
 	case "asana_create_task":
@@ -72,15 +76,15 @@ func describeAction(name string, raw json.RawMessage) (actionDescription, error)
 		if err := in.validate(); err != nil {
 			return actionDescription{}, err
 		}
-		summary = "Create Asana task assigned to you\nTitle: " + sanitizeSingleLine(in.Name) + "\nWorkspace GID: " + in.WorkspaceGID
+		summary = "Create Asana task assigned to you\nTitle: " + redactedInline(in.Name, token) + "\nWorkspace GID: " + redactedInline(in.WorkspaceGID, token)
 		if in.ProjectGID != "" {
-			summary += "\nProject GID: " + in.ProjectGID
+			summary += "\nProject GID: " + redactedInline(in.ProjectGID, token)
 		}
 		if in.DueOn != "" {
-			summary += "\nDue: " + in.DueOn
+			summary += "\nDue: " + redactedInline(in.DueOn, token)
 		}
 		if in.Notes != "" {
-			summary += "\nNotes: " + sanitizeMultiline(in.Notes)
+			summary += "\nNotes: " + redactedMultiline(in.Notes, token)
 		}
 	case "asana_complete_task":
 		var in completeArgs
@@ -90,7 +94,7 @@ func describeAction(name string, raw json.RawMessage) (actionDescription, error)
 		if err := validGID(in.TaskGID); err != nil {
 			return actionDescription{}, err
 		}
-		summary = "Mark Asana task " + in.TaskGID + " complete"
+		summary = "Mark Asana task " + redactedInline(in.TaskGID, token) + " complete"
 	default:
 		return actionDescription{}, fmt.Errorf("unknown action %q", name)
 	}
@@ -158,9 +162,9 @@ func (a *app) doAction(ctx context.Context, requestID, name string, raw json.Raw
 			if err != nil {
 				return "", err
 			}
-			title := clipText(sanitizeSingleLine(item.Name), maxNameChars)
+			title := clipText(redactedInline(item.Name, c.token), maxNameChars)
 			if title == "" {
-				title = clipText(sanitizeSingleLine(in.Name), maxNameChars)
+				title = clipText(redactedInline(in.Name, c.token), maxNameChars)
 			}
 			return "Created Asana task: " + title, nil
 		}

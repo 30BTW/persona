@@ -2,9 +2,9 @@
   "manifest_version": 1,
   "id": "asana",
   "name": "Asana 任务",
-  "version": "0.1.6",
+  "version": "0.2.0",
   "icon": "assets/icon.png",
-  "description": "在 Persona 里处理 Asana 个人任务：选择工作区，查看分配给自己的任务、截止日期、项目和备注；创建任务或标记完成前在手机上确认。个人访问令牌加密存在 hub，不删除任务，不管理工作区。",
+  "description": "在 Persona 里处理 Asana 个人任务：选择工作区，查看分配给自己的任务、截止日期、项目和备注，只读汇总到期与逾期任务，页面按到期状态快捷筛选并导出可复制 Markdown 任务简报，创建任务或标记完成。个人访问令牌加密存在 hub，不删除任务，不管理工作区。",
   "publisher": "nwverse",
   "homepage": "https://github.com/nwverse/persona-extensions/blob/main/extensions/asana/README.md",
   "tags": ["Asana", "任务", "待办", "项目管理"],
@@ -23,6 +23,7 @@
       "hosts": ["app.asana.com"], "agent_tools": ["asana_*"],
       "confirm_always": ["asana_create_task", "asana_complete_task"]
     }],
+    "skills": [{"id": "asana", "title": "Asana tasks", "dir": "skills/asana"}],
     "ui": [{"id": "asana", "title": "Asana 任务", "placement": "nav_page", "icon": "check"}]
   },
   "configuration": {"type": "object", "properties": {}},

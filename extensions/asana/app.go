@@ -23,6 +23,7 @@ type app struct {
 	receipts *writeStore
 	lastOK   time.Time
 	lastErr  error
+	now      func() time.Time
 }
 
 type hubNotifier interface{ Invalidate(string) error }
@@ -198,7 +199,12 @@ func (a *app) connector(ctx context.Context, method string, raw json.RawMessage)
 	case "actions.list":
 		return toolsResult{Tools: actionTools}, nil
 	case "actions.describe":
-		return describeAction(in.Name, in.Args)
+		c, _, _ := a.snapshot()
+		token := ""
+		if c != nil {
+			token = c.token
+		}
+		return describeActionWithToken(in.Name, in.Args, token)
 	case "actions.do":
 		if !validRequestID(in.RequestID) {
 			return nil, errors.New("actions.do needs a nonempty request_id of at most 128 characters")

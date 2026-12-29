@@ -122,16 +122,6 @@ func (c *client) configError() error {
 	return nil
 }
 
-func classifyTransportError(ctx context.Context, err error) error {
-	if errors.Is(err, context.Canceled) || (ctx != nil && errors.Is(ctx.Err(), context.Canceled)) {
-		return context.Canceled
-	}
-	if errors.Is(err, context.DeadlineExceeded) || (ctx != nil && errors.Is(ctx.Err(), context.DeadlineExceeded)) {
-		return fmt.Errorf("%w: %w", errUnavailable, context.DeadlineExceeded)
-	}
-	return errUnavailable
-}
-
 func asciiLowerByte(b byte) byte {
 	if b >= 'A' && b <= 'Z' {
 		return b + ('a' - 'A')
@@ -143,183 +133,6 @@ func isASCIIWordByte(b byte) bool {
 	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '-'
 }
 
-func hasASCIIFoldPrefixAt(s string, pos int, lowerPrefix string) bool {
-	if pos < 0 || pos+len(lowerPrefix) > len(s) {
-		return false
-	}
-	for i := range len(lowerPrefix) {
-		if asciiLowerByte(s[pos+i]) != lowerPrefix[i] {
-			return false
-		}
-	}
-	return true
-}
-
-func isURLAuthorityTerminator(b byte) bool {
-	switch b {
-	case '/', '?', '#', ' ', '\t', '\r', '\n', '"', '\'', ')', '>', ']', ',', ';':
-		return true
-	default:
-		return false
-	}
-}
-
-func redactURLUserinfo(s string) string {
-	var b strings.Builder
-	b.Grow(len(s))
-	i := 0
-	for i < len(s) {
-		rel := strings.Index(s[i:], "://")
-		if rel < 0 {
-			b.WriteString(s[i:])
-			break
-		}
-		authStart := i + rel + 3
-		authEnd := authStart
-		for authEnd < len(s) && !isURLAuthorityTerminator(s[authEnd]) {
-			authEnd++
-		}
-		authority := s[authStart:authEnd]
-		if at := strings.LastIndexByte(authority, '@'); at >= 0 {
-			b.WriteString(s[i:authStart])
-			b.WriteString("[REDACTED]")
-			b.WriteString(authority[at:])
-			i = authEnd
-			continue
-		}
-		b.WriteString(s[i:authEnd])
-		i = authEnd
-	}
-	return b.String()
-}
-
-func skipHeaderValueEnd(s string, start int) int {
-	j := start
-	for j < len(s) {
-		switch s[j] {
-		case '\r', '\n', '"', '\'', ',', ';', ')':
-			return j
-		}
-		j++
-	}
-	return j
-}
-
-func skipTokenValueEnd(s string, start int) int {
-	j := start
-	for j < len(s) && (s[j] == ' ' || s[j] == '\t') {
-		j++
-	}
-	if j < len(s) && (s[j] == '"' || s[j] == '\'') {
-		quote := s[j]
-		j++
-		for j < len(s) && s[j] != quote {
-			j++
-		}
-		if j < len(s) {
-			j++
-		}
-		return j
-	}
-	for j < len(s) {
-		switch s[j] {
-		case ' ', '\t', '\r', '\n', '"', '\'', ',', ';', ')', '>', ']', '&', '#':
-			return j
-		}
-		j++
-	}
-	return j
-}
-
-// redactSensitiveText removes explicit token occurrences, URL/proxy userinfo,
-// and authorization/credential values using raw byte-offset ASCII folding so
-// multi-byte UTF-8 case expansions (such as U+023A) never shift slice offsets.
-func redactSensitiveText(msg, token string) string {
-	s := msg
-	if token != "" {
-		s = strings.ReplaceAll(s, token, "[REDACTED]")
-		if qe := url.QueryEscape(token); qe != "" && qe != token {
-			s = strings.ReplaceAll(s, qe, "[REDACTED]")
-		}
-		if pe := url.PathEscape(token); pe != "" && pe != token {
-			s = strings.ReplaceAll(s, pe, "[REDACTED]")
-		}
-	}
-	s = redactURLUserinfo(s)
-
-	type headerRule struct {
-		prefix  string
-		display string
-	}
-	headerRules := [...]headerRule{
-		{prefix: "proxy-authorization:", display: "Proxy-Authorization: [REDACTED]"},
-		{prefix: "authorization:", display: "Authorization: [REDACTED]"},
-	}
-	schemeRules := [...]headerRule{
-		{prefix: "bearer ", display: "Bearer [REDACTED]"},
-		{prefix: "bearer\t", display: "Bearer [REDACTED]"},
-		{prefix: "basic ", display: "Basic [REDACTED]"},
-		{prefix: "basic\t", display: "Basic [REDACTED]"},
-	}
-	kvPrefixes := [...]string{
-		"access_token=",
-		"token=",
-		"password=",
-		"passwd=",
-		"secret=",
-	}
-
-	var b strings.Builder
-	b.Grow(len(s))
-	for i := 0; i < len(s); {
-		wordBoundary := i == 0 || !isASCIIWordByte(s[i-1])
-		matched := false
-		if wordBoundary {
-			for _, rule := range headerRules {
-				if hasASCIIFoldPrefixAt(s, i, rule.prefix) {
-					b.WriteString(rule.display)
-					i = skipHeaderValueEnd(s, i+len(rule.prefix))
-					matched = true
-					break
-				}
-			}
-		}
-		if matched {
-			continue
-		}
-		if wordBoundary {
-			for _, rule := range schemeRules {
-				if hasASCIIFoldPrefixAt(s, i, rule.prefix) {
-					b.WriteString(rule.display)
-					i = skipTokenValueEnd(s, i+len(rule.prefix))
-					matched = true
-					break
-				}
-			}
-		}
-		if matched {
-			continue
-		}
-		if wordBoundary {
-			for _, prefix := range kvPrefixes {
-				if hasASCIIFoldPrefixAt(s, i, prefix) {
-					b.WriteString(s[i : i+len(prefix)])
-					b.WriteString("[REDACTED]")
-					i = skipTokenValueEnd(s, i+len(prefix))
-					matched = true
-					break
-				}
-			}
-		}
-		if matched {
-			continue
-		}
-		b.WriteByte(s[i])
-		i++
-	}
-	return b.String()
-}
-
 func (c *client) do(ctx context.Context, method, path string, query url.Values, in, out any) error {
 	if err := c.configError(); err != nil {
 		return err
@@ -328,7 +141,7 @@ func (c *client) do(ctx context.Context, method, path string, query url.Values, 
 		ctx = context.Background()
 	}
 	if err := ctx.Err(); err != nil {
-		return classifyTransportError(ctx, err)
+		return sanitizeTransportError(ctx, err, c.token)
 	}
 	var body io.Reader
 	if in != nil {
@@ -356,7 +169,7 @@ func (c *client) do(ctx context.Context, method, path string, query url.Values, 
 	}
 	res, err := httpClient.Do(req)
 	if err != nil {
-		return classifyTransportError(ctx, err)
+		return sanitizeTransportError(ctx, err, c.token)
 	}
 	defer res.Body.Close()
 	data, err := ext.ReadBounded(res.Body, maxResponseBytes)
@@ -364,7 +177,7 @@ func (c *client) do(ctx context.Context, method, path string, query url.Values, 
 		return errors.New("Asana returned an oversized response")
 	}
 	if err != nil {
-		return classifyTransportError(ctx, err)
+		return sanitizeTransportError(ctx, err, c.token)
 	}
 	switch {
 	case res.StatusCode == http.StatusOK || res.StatusCode == http.StatusCreated:
@@ -557,6 +370,17 @@ func safeTaskLink(raw string) string {
 		return ""
 	}
 	return raw
+}
+
+func safeRedactedTaskLink(raw, token string) string {
+	link := safeTaskLink(raw)
+	if link == "" {
+		return ""
+	}
+	if redactSecrets(link, token) != link {
+		return ""
+	}
+	return link
 }
 
 func clipText(text string, limit int) string {
