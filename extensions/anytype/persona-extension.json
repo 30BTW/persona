@@ -2,13 +2,20 @@
   "manifest_version": 1,
   "id": "anytype",
   "name": "Anytype 知识库",
-  "version": "0.1.11",
+  "version": "0.2.0",
   "icon": "assets/icon.png",
-  "description": "在 Persona 里读取本地 Anytype 知识库：浏览空间、搜索对象、阅读页面正文；在指定空间创建 Markdown 页面前在手机上确认。API key 加密存在 hub，默认只连本机 Anytype API，不启动桌面应用，不删除对象。",
+  "description": "在 Persona 里读取本地 Anytype 知识库：浏览空间、搜索对象、按类型统计与筛选、阅读页面正文并一键复制 Markdown 导出；创建 Markdown 页面或笔记使用 anytype_create_object 并列入 confirm_always，是否弹确认卡由运行时编排档位与 hub gate 决定。API key 加密存在 hub，默认只连本机 Anytype API，不启动桌面应用，不删除对象。",
   "publisher": "nwverse",
   "homepage": "https://github.com/nwverse/persona-extensions/blob/main/extensions/anytype/README.md",
-  "tags": ["Anytype", "知识库", "笔记", "本地"],
-  "engines": {"plugin_protocol": 1},
+  "tags": [
+    "Anytype",
+    "知识库",
+    "笔记",
+    "本地"
+  ],
+  "engines": {
+    "plugin_protocol": 1
+  },
   "runtime": {
     "command": {
       "linux-amd64": "bin/anytype-linux-amd64",
@@ -18,23 +25,62 @@
     }
   },
   "contributes": {
-    "connectors": [{
-      "id": "anytype", "name": "Anytype", "capabilities": ["status", "tools", "actions"],
-      "hosts": [], "agent_tools": ["anytype_*"],
-      "confirm_always": ["anytype_create_object"]
-    }],
-    "ui": [{"id": "anytype", "title": "Anytype 知识库", "placement": "nav_page", "icon": "doc"}]
+    "connectors": [
+      {
+        "id": "anytype",
+        "name": "Anytype",
+        "capabilities": [
+          "status",
+          "tools",
+          "actions"
+        ],
+        "hosts": [],
+        "agent_tools": [
+          "anytype_*"
+        ],
+        "confirm_always": [
+          "anytype_create_object"
+        ]
+      }
+    ],
+    "skills": [
+      {
+        "id": "anytype",
+        "title": "Anytype knowledge",
+        "dir": "skills/anytype"
+      }
+    ],
+    "ui": [
+      {
+        "id": "anytype",
+        "title": "Anytype 知识库",
+        "placement": "nav_page",
+        "icon": "doc"
+      }
+    ]
   },
   "configuration": {
     "type": "object",
     "properties": {
-      "instance_url": {"type": "string", "title": "Anytype API 地址", "description": "默认 http://127.0.0.1:31009；远程 headless 实例必须使用 HTTPS", "format": "uri"}
+      "instance_url": {
+        "type": "string",
+        "title": "Anytype API 地址",
+        "description": "默认 http://127.0.0.1:31009；远程 headless 实例必须使用 HTTPS",
+        "format": "uri"
+      }
     }
   },
-  "secrets": [{
-    "name": "api_key", "title": "Anytype API key",
-    "description": "在 Anytype 桌面设置的 API Keys 中创建；只作为 Bearer 令牌发往配置的本地或 headless API",
-    "required": true
-  }],
-  "permissions": {"network": ["config:instance_url"]}
+  "secrets": [
+    {
+      "name": "api_key",
+      "title": "Anytype API key",
+      "description": "在 Anytype 桌面设置的 API Keys 中创建；只作为 Bearer 令牌发往配置的本地或 headless API",
+      "required": true
+    }
+  ],
+  "permissions": {
+    "network": [
+      "config:instance_url"
+    ]
+  }
 }

@@ -225,38 +225,83 @@ func hasUnsafeBodyChar(r rune) bool {
 }
 
 func sanitizeSingleLine(s string) string {
-	s = strings.ToValidUTF8(s, "")
-	var b strings.Builder
-	b.Grow(len(s))
-	for _, r := range s {
-		switch {
-		case isLineSeparator(r) || r == '\t':
-			b.WriteByte(' ')
-		case unicode.IsControl(r) || isBiDiControl(r):
-			continue
-		default:
-			b.WriteRune(r)
-		}
-	}
-	return strings.TrimSpace(b.String())
+	return strings.TrimSpace(cleanInlineText(s))
 }
 
 func sanitizeMultilineText(s string) string {
-	s = strings.ToValidUTF8(s, "")
-	s = strings.ReplaceAll(s, "\r\n", "\n")
-	var b strings.Builder
-	b.Grow(len(s))
-	for _, r := range s {
-		switch {
-		case r == '\r' || r == '\u0085' || r == '\u2028' || r == '\u2029':
-			b.WriteByte('\n')
-		case r == '\n' || r == '\t':
-			b.WriteRune(r)
-		case unicode.IsControl(r) || isBiDiControl(r):
+	return cleanMultilineText(s)
+}
+
+// hasLoneSurrogateEscape reports whether raw JSON contains a \uXXXX surrogate
+// escape that is not part of a valid high/low pair. Go's JSON decoder replaces
+// lone surrogates with U+FFFD instead of failing, so callers check this first.
+func hasLoneSurrogateEscape(raw []byte) bool {
+	inString := false
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		if !inString {
+			if c == '"' {
+				inString = true
+			}
 			continue
-		default:
-			b.WriteRune(r)
+		}
+		if c == '"' {
+			inString = false
+			continue
+		}
+		if c != '\\' {
+			continue
+		}
+		if i+1 >= len(raw) {
+			return false
+		}
+		esc := raw[i+1]
+		if esc != 'u' {
+			i++
+			continue
+		}
+		if i+5 >= len(raw) {
+			return false
+		}
+		cu, ok := parseHex4(raw[i+2 : i+6])
+		if !ok {
+			return false
+		}
+		i += 5
+		switch {
+		case cu >= 0xD800 && cu <= 0xDBFF:
+			if i+6 >= len(raw) || raw[i+1] != '\\' || raw[i+2] != 'u' {
+				return true
+			}
+			lo, ok := parseHex4(raw[i+3 : i+7])
+			if !ok || lo < 0xDC00 || lo > 0xDFFF {
+				return true
+			}
+			i += 6
+		case cu >= 0xDC00 && cu <= 0xDFFF:
+			return true
 		}
 	}
-	return b.String()
+	return false
+}
+
+func parseHex4(b []byte) (uint16, bool) {
+	if len(b) != 4 {
+		return 0, false
+	}
+	var v uint16
+	for _, c := range b {
+		v <<= 4
+		switch {
+		case c >= '0' && c <= '9':
+			v |= uint16(c - '0')
+		case c >= 'a' && c <= 'f':
+			v |= uint16(c-'a') + 10
+		case c >= 'A' && c <= 'F':
+			v |= uint16(c-'A') + 10
+		default:
+			return 0, false
+		}
+	}
+	return v, true
 }
