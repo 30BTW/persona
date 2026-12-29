@@ -20,6 +20,7 @@ struct MainClearAttachmentMenuTests {
             "Persona/Views/Chat/ChatView.swift",
             "Persona/Views/Chat/ChatComposerHost.swift",
             "Persona/Views/Assistant/AssistantView.swift",
+            "Persona/Views/Assistant/StarterComposerViews.swift",
         ] {
             let text = try String(contentsOf: Self.apple.appending(path: source), encoding: .utf8)
             #expect(!text.contains("attach-main-clear"), "\(source) must not put main clear in +")

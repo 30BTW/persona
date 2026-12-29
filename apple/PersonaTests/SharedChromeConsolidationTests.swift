@@ -216,7 +216,7 @@ struct SharedChromeConsolidationTests {
         #expect(shellSource.contains("struct NewConversationHome<"))
         #expect(shellSource.contains("StartErrorNote(text: error)"))
 
-        let assistantSource = try String(contentsOf: Self.appleRoot.appending(path: "Persona/Views/Assistant/AssistantView.swift"), encoding: .utf8)
+        let assistantSource = try String(contentsOf: Self.appleRoot.appending(path: "Persona/Views/Assistant/AssistantHomeViews.swift"), encoding: .utf8)
         let homeStart = try #require(assistantSource.range(of: "struct AssistantHome: View"))
         let welcomeStart = try #require(assistantSource.range(of: "struct AssistantWelcome: View"))
         let homeBody = String(assistantSource[homeStart.lowerBound..<welcomeStart.lowerBound])

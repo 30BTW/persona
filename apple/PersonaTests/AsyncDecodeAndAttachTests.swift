@@ -123,6 +123,8 @@ struct AsyncDecodeAndAttachTests {
 
         for path in [
             "Persona/Views/Assistant/AssistantView.swift",
+            "Persona/Views/Assistant/StarterComposerViews.swift",
+            "Persona/Views/Assistant/AssistantHomeViews.swift",
             "Persona/Views/Chat/ChatView.swift",
             "Persona/Views/Chat/ChatComposerHost.swift",
             "Persona/Views/Chat/AttachSheet.swift",

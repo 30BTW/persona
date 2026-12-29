@@ -33,7 +33,7 @@ struct ContinuousMotionTests {
         "Persona/Views/Assistant/PersonaFaceMotion.swift": Entry(count: 1, why: "The built-in persona thinking, working or needing you in the render server", stillIn: "Persona/Views/Assistant/AssistantAvatar.swift"),
         "Shared/Design/PersonaFace.swift": Entry(count: 1, why: "The built-in persona's blink", stillIn: "Persona/Views/Assistant/AssistantAvatar.swift"),
         "Persona/Persona/PersonaViews.swift": Entry(count: 1, why: "A downloaded persona's frames for its state", stillIn: "Persona/Persona/PersonaViews.swift"),
-        "Persona/Views/Assistant/AssistantView.swift": Entry(count: 1, why: "The assistant thinking (typing dots)", stillIn: "Persona/Views/Assistant/AssistantView.swift"),
+        "Persona/Views/Assistant/AssistantHomeViews.swift": Entry(count: 1, why: "The assistant thinking (typing dots)", stillIn: "Persona/Views/Assistant/AssistantHomeViews.swift"),
         "Persona/Views/Chat/ChatView.swift": Entry(count: 1, why: "A chat loading (skeleton)", stillIn: "Persona/Views/Chat/ChatView.swift"),
         "Persona/Views/Chat/ImagePager.swift": Entry(count: 1, why: "An image loading (the system spinner)", stillIn: nil),
         "PersonaWatch/WatchPetView.swift": Entry(count: 1, why: "The Milk Frog's page on the watch", stillIn: "PersonaWatch/WatchPetView.swift"),
