@@ -25,10 +25,13 @@ type SourceChat struct {
 
 // SourceMessage is one message as a source returns it.
 type SourceMessage struct {
-	ID         string    `json:"id"`
-	Position   string    `json:"position,omitempty"`
-	SenderID   string    `json:"sender_id,omitempty"`
-	SenderName string    `json:"sender_name,omitempty"`
+	ID         string `json:"id"`
+	Position   string `json:"position,omitempty"`
+	SenderID   string `json:"sender_id,omitempty"`
+	SenderName string `json:"sender_name,omitempty"`
+	// AuthorType is the verified author class from the source's structured metadata
+	// ("human", "bot", "app"); empty when unknown. The hub never defaults it to human.
+	AuthorType string    `json:"author_type,omitempty"`
 	Mine       bool      `json:"mine,omitempty"`
 	Type       string    `json:"type,omitempty"` // TEXT, POST, IMAGE, FILE, CARD, SYSTEM…
 	Text       string    `json:"text,omitempty"`

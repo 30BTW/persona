@@ -48,7 +48,7 @@ func (c *Connector) Changes(ctx context.Context, cursor string, limit int) ([]co
 		}}
 		for _, m := range b.Messages {
 			line := kb.SourceMessage{ID: string(m.ID), SenderID: string(m.SenderID), SenderName: m.SenderName,
-				Mine: m.Mine, Type: string(m.Type), Text: m.Text, At: m.At}
+				AuthorType: string(m.AuthorType), Mine: m.Mine, Type: string(m.Type), Text: m.Text, At: m.At}
 			if m.Type == ghwire.ArchiveText {
 				line.SenderHandles = []kb.Handle{{Kind: kb.HandleGitHub, Value: line.SenderID}}
 			}
