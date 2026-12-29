@@ -13,9 +13,11 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/ext"
+	"github.com/nwverse/persona/sdk/go/wire"
 )
 
 const (
@@ -27,16 +29,18 @@ const (
 	machineStatusCached      = "cached"
 	machineStatusUnavailable = "unavailable"
 
-	hubSyncInterval     = 5 * time.Minute
-	hubInitialSyncDelay = 3 * time.Second
-	hubMachinesCacheTTL = 30 * time.Second
-	hubNodeCallTimeout  = 25 * time.Second
-	hubOnDemandTimeout  = 8 * time.Second
-	hubOnDemandFreshTTL = 15 * time.Second
-	maxHubMachinesBody  = 4 << 20
-	hubStateFileName    = "hub-state.json"
-	hubSnapshotFileName = "snapshot.json"
-	pressureL1SyncGap   = 500 * time.Millisecond
+	hubSyncInterval               = 5 * time.Minute
+	hubInitialSyncDelay           = 3 * time.Second
+	hubMachinesCacheTTL           = 30 * time.Second
+	hubNodeCallTimeout            = 25 * time.Second
+	hubOnDemandTimeout            = 8 * time.Second
+	hubOnDemandFreshTTL           = 15 * time.Second
+	hubMaxSyncConcurrency         = 4
+	syncSustainedFailureThreshold = 3
+	maxHubMachinesBody            = 4 << 20
+	hubStateFileName              = "hub-state.json"
+	hubSnapshotFileName           = "snapshot.json"
+	pressureL1SyncGap             = 500 * time.Millisecond
 )
 
 type configSpec struct {
@@ -137,12 +141,23 @@ func newHubState() *hubState {
 	}
 }
 
+// machineSyncStatus tracks the latest Hub-to-node sync attempt outcome for one computer
+// in memory without mutating persisted snapshots or echoing raw transport errors.
+type machineSyncStatus struct {
+	LastAttemptAt       time.Time
+	FailureSince        time.Time
+	ConsecutiveFailures int64
+	LastErrorCode       wire.SyncReadCode
+	LastErrorSummary    string
+}
+
 type app struct {
 	mu         sync.Mutex
 	syncMu     sync.Mutex
 	dir        string
 	cfg        configSpec
 	state      *hubState
+	syncStatus map[string]machineSyncStatus
 	nodes      nodeCaller
 	lister     machineLister
 	pressure   pressureReader
@@ -157,9 +172,10 @@ type app struct {
 
 func newApp(dir string) *app {
 	return &app{
-		dir:   dir,
-		state: newHubState(),
-		now:   time.Now,
+		dir:        dir,
+		state:      newHubState(),
+		syncStatus: map[string]machineSyncStatus{},
+		now:        time.Now,
 	}
 }
 
@@ -240,6 +256,7 @@ func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]an
 	a.known = nil
 	a.knownAt = time.Time{}
 	a.lastSyncAt = time.Time{}
+	a.syncStatus = map[string]machineSyncStatus{}
 	a.initGen++
 
 	stop := make(chan struct{})
@@ -358,8 +375,81 @@ func (a *app) fetchKnownMachines(ctx context.Context) []hubMachine {
 	return slices.Clone(a.known)
 }
 
+// parseSanitizedNodeScanError accepts only the allowlisted node.go sanitized scan error
+// shapes so arbitrary transport errors or host paths can never pass through.
+func parseSanitizedNodeScanError(msg string) (string, bool) {
+	msg = strings.TrimSpace(msg)
+	if len(msg) > 160 || earliestPathStart(msg) >= 0 {
+		return "", false
+	}
+	if msg == "local scan failed" {
+		return "Local scan failed", true
+	}
+	if rest, ok := strings.CutPrefix(msg, "local scan failed ("); ok {
+		op, reason, found := strings.Cut(rest, "): ")
+		if found && safeOperationRe.MatchString(op) && safeReasonRe.MatchString(reason) {
+			return "Local scan failed (" + op + "): " + reason, true
+		}
+		return "", false
+	}
+	if reason, ok := strings.CutPrefix(msg, "local scan failed: "); ok {
+		if safeReasonRe.MatchString(reason) {
+			return "Local scan failed: " + reason, true
+		}
+		return "", false
+	}
+	return "", false
+}
+
+// classifySyncError maps a nodes.Call failure to a redacted wire.SyncReadCode and safe
+// human summary. Caller-driven parent cancellation is not recorded as a computer failure.
+func classifySyncError(parentErr, callErr, err error) (wire.SyncReadCode, string, bool) {
+	if err == nil {
+		return "", "", false
+	}
+	if errors.Is(parentErr, context.Canceled) {
+		return "", "", false
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(callErr, context.DeadlineExceeded) {
+		return wire.SyncReadCodeTimeout, "Sync timed out", true
+	}
+	msg := err.Error()
+	var extErr *ext.Error
+	if errors.As(err, &extErr) && extErr.Message != "" {
+		msg = extErr.Message
+	}
+	if errors.Is(err, ErrScanBusy) || strings.TrimSpace(msg) == ErrScanBusy.Error() {
+		return wire.SyncReadCodeFailed, "Local scan is already running", true
+	}
+	if summary, ok := parseSanitizedNodeScanError(msg); ok {
+		return wire.SyncReadCodeFailed, summary, true
+	}
+	return wire.SyncReadCodeFailed, "Sync request failed", true
+}
+
+func pruneSyncStatus(status map[string]machineSyncStatus, selected []string) {
+	if len(status) == 0 {
+		return
+	}
+	keep := make(map[string]bool, len(selected))
+	for _, id := range selected {
+		keep[id] = true
+	}
+	for id := range status {
+		if !keep[id] {
+			delete(status, id)
+		}
+	}
+}
+
 // syncAll pulls derived numeric aggregates from every online selected computer via nodes.call.
+// Under normal host pressure (gap == 0), selected computers are synced with bounded concurrency
+// and wave-based fair deadlines so one slow computer cannot stall or starve healthy peers.
+// Under L1 host pressure (gap > 0), calls remain serially paced with gap between computers.
 func (a *app) syncAll(ctx context.Context, callTimeout time.Duration) bool {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	a.syncMu.Lock()
 	defer a.syncMu.Unlock()
 
@@ -392,33 +482,32 @@ func (a *app) syncAll(ctx context.Context, callTimeout time.Duration) bool {
 		}
 		candidates = append(candidates, id)
 	}
+	if len(candidates) == 0 {
+		return false
+	}
 
 	gap := a.pressureSyncGap(ctx)
-	changed := false
+	workers := 1
+	if gap == 0 && len(candidates) > 1 {
+		workers = min(hubMaxSyncConcurrency, len(candidates))
+	}
+	totalWaves := (len(candidates) + workers - 1) / workers
 
-	for idx, id := range candidates {
+	var changed atomic.Bool
+
+	syncOne := func(idx int, id string) {
 		if ctx.Err() != nil {
-			break
+			return
 		}
-		if idx > 0 && gap > 0 {
-			timer := time.NewTimer(gap)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return changed
-			case <-timer.C:
-			}
-		}
-
 		perCall := callTimeout
 		if deadline, ok := ctx.Deadline(); ok {
 			remaining := time.Until(deadline)
 			if remaining <= 0 {
-				break
+				return
 			}
-			left := len(candidates) - idx
-			if left > 1 {
-				share := remaining / time.Duration(left)
+			wavesLeft := totalWaves - idx/workers
+			if wavesLeft > 1 {
+				share := remaining / time.Duration(wavesLeft)
 				if share > 0 && share < perCall {
 					perCall = share
 				}
@@ -428,9 +517,43 @@ func (a *app) syncAll(ctx context.Context, callTimeout time.Duration) bool {
 		cctx, cancel := context.WithTimeout(ctx, perCall)
 		var snap Snapshot
 		err := nodes.Call(cctx, id, "vitals.sync", nodeSyncParams{Timezone: zone}, &snap)
+		callErr := cctx.Err()
 		cancel()
+
 		if err != nil {
-			continue
+			code, summary, recordable := classifySyncError(ctx.Err(), callErr, err)
+			if !recordable {
+				return
+			}
+			a.mu.Lock()
+			if a.initGen != gen || !slices.Contains(a.cfg.Machines, id) {
+				a.mu.Unlock()
+				return
+			}
+			curNow := a.now()
+			_, curZone := resolveLocationAt(a.cfg.Timezone, curNow)
+			if curZone != zone {
+				a.mu.Unlock()
+				return
+			}
+			if a.syncStatus == nil {
+				a.syncStatus = map[string]machineSyncStatus{}
+			}
+			prev := a.syncStatus[id]
+			attemptAt := curNow.UTC()
+			since := prev.FailureSince
+			if prev.ConsecutiveFailures == 0 || since.IsZero() {
+				since = attemptAt
+			}
+			a.syncStatus[id] = machineSyncStatus{
+				LastAttemptAt:       attemptAt,
+				FailureSince:        since,
+				ConsecutiveFailures: satAddNonNeg(prev.ConsecutiveFailures, 1),
+				LastErrorCode:       code,
+				LastErrorSummary:    summary,
+			}
+			a.mu.Unlock()
+			return
 		}
 
 		info, hasInfo := byID[id]
@@ -442,42 +565,92 @@ func (a *app) syncAll(ctx context.Context, callTimeout time.Duration) bool {
 		a.mu.Lock()
 		if a.initGen != gen || !slices.Contains(a.cfg.Machines, id) {
 			a.mu.Unlock()
-			continue
+			return
 		}
 		curNow := a.now()
 		_, curZone := resolveLocationAt(a.cfg.Timezone, curNow)
 		if curZone != zone {
 			a.mu.Unlock()
-			continue
+			return
 		}
 		if a.state == nil {
 			a.state = newHubState()
 		}
-		curDir := a.dir
+		if a.syncStatus == nil {
+			a.syncStatus = map[string]machineSyncStatus{}
+		}
+		attemptAt := curNow.UTC()
 		a.state.Machines[id] = machineRecord{
 			ID:       id,
 			Name:     name,
-			SyncedAt: curNow.UTC(),
+			SyncedAt: attemptAt,
 			Snapshot: snap,
 		}
-		pruneHubState(a.state, a.cfg.Machines, curNow, curZone)
-		_ = saveHubState(curDir, a.state)
+		a.syncStatus[id] = machineSyncStatus{LastAttemptAt: attemptAt}
 		a.lastSyncAt = curNow
 		a.mu.Unlock()
-		changed = true
+		changed.Store(true)
 	}
 
-	if changed {
-		a.mu.Lock()
-		stillCurrent := a.initGen == gen
-		curDir := a.dir
-		a.mu.Unlock()
-		if stillCurrent {
-			snap := a.mergedSnapshot(ctx)
-			_ = saveSnapshotJSON(curDir, snap)
+	if workers == 1 {
+		for idx, id := range candidates {
+			if ctx.Err() != nil {
+				break
+			}
+			if idx > 0 && gap > 0 {
+				timer := time.NewTimer(gap)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					goto finish
+				case <-timer.C:
+				}
+			}
+			syncOne(idx, id)
+		}
+	} else {
+		var nextIdx atomic.Int64
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for w := 0; w < workers; w++ {
+			go func() {
+				defer wg.Done()
+				for {
+					if ctx.Err() != nil {
+						return
+					}
+					idx := int(nextIdx.Add(1) - 1)
+					if idx >= len(candidates) {
+						return
+					}
+					syncOne(idx, candidates[idx])
+				}
+			}()
+		}
+		wg.Wait()
+	}
+
+finish:
+	didChange := changed.Load()
+	a.mu.Lock()
+	stillCurrent := a.initGen == gen
+	curDir := a.dir
+	if stillCurrent {
+		pruneSyncStatus(a.syncStatus, a.cfg.Machines)
+		if didChange && a.state != nil {
+			curNow := a.now()
+			_, curZone := resolveLocationAt(a.cfg.Timezone, curNow)
+			pruneHubState(a.state, a.cfg.Machines, curNow, curZone)
+			_ = saveHubState(curDir, a.state)
 		}
 	}
-	return changed
+	a.mu.Unlock()
+
+	if didChange && stillCurrent {
+		snap := a.mergedSnapshot(ctx)
+		_ = saveSnapshotJSON(curDir, snap)
+	}
+	return didChange
 }
 
 // maybeRefreshOnDemand runs a bounded refresh when queried if cached data is stale or empty.

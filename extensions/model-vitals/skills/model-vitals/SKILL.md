@@ -11,7 +11,7 @@ Call only these read-only tools; there are no write tools:
 
 - `model_vitals_summary` — window summary with a previous equal-length period comparison. Arguments: `window` (`today`, `7d` default, or `30d`), optional `runtime` (`codex`, `claude`, or `agy`), optional `machine` (computer name or ID).
 - `model_vitals_models` — ranked model comparison for a window. Arguments: `window` (default `7d`), `sort_by` (`steps` default, `ttft`, `tps`, `reasoning`, or `parallel_tools`), `limit` (`1..50`, default `10`), optional `runtime`, optional `machine`. `ttft` sorts fastest first and puts models without TTFT samples last; other metrics sort highest first with missing samples last; ties sort deterministically by model name.
-- `model_vitals_nodes` — per-computer collection status (`online`, `offline`, or `pending`), last sync time, retained step counts, parse error count, partial snapshot flag, and a sanitized error summary. Optional `include_offline` (default `true`).
+- `model_vitals_nodes` — per-computer collection status (`online`, `offline`, or `pending`), last sync time, latest sync attempt time (`last_attempt_at`), consecutive sync failure count (`sync_failures`), retained step counts, parse error count, partial snapshot flag, and a sanitized error summary covering parse errors, partial snapshots, and classified sync failures. Optional `include_offline` (default `true`).
 
 ## Metric honesty rules
 

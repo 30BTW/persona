@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/nwverse/persona/sdk/go/wire"
 )
 
 const (
@@ -180,16 +182,21 @@ func normalizeMachineRows(rows []AggRow, cutoff, today string) []AggRow {
 }
 
 type machineState struct {
-	ID          string
-	Name        string
-	HasKnown    bool
-	KnownOnline bool
-	Online      bool
-	HasRecord   bool
-	SyncedAt    time.Time
-	Errors      int64
-	Partial     bool
-	Rows        []AggRow // normalized rows inside retention, labels sanitized, placeholder guard applied
+	ID               string
+	Name             string
+	HasKnown         bool
+	KnownOnline      bool
+	Online           bool
+	HasRecord        bool
+	SyncedAt         time.Time
+	LastAttemptAt    time.Time
+	FailureSince     time.Time
+	SyncFailures     int64
+	SyncErrorCode    wire.SyncReadCode
+	SyncErrorSummary string
+	Errors           int64
+	Partial          bool
+	Rows             []AggRow // normalized rows inside retention, labels sanitized, placeholder guard applied
 }
 
 func (m machineState) status() string {
@@ -231,6 +238,13 @@ func (a *app) buildModelDataset(known []hubMachine) modelDataset {
 			cp := rec
 			cp.Snapshot.Rows = slices.Clone(rec.Snapshot.Rows)
 			records[id] = cp
+		}
+	}
+	syncStatuses := map[string]machineSyncStatus{}
+	if len(a.syncStatus) > 0 {
+		syncStatuses = make(map[string]machineSyncStatus, len(a.syncStatus))
+		for id, st := range a.syncStatus {
+			syncStatuses[id] = st
 		}
 	}
 	lastSync := a.lastSyncAt
@@ -281,6 +295,13 @@ func (a *app) buildModelDataset(known []hubMachine) modelDataset {
 			ms.Errors = min(max(rec.Snapshot.Errors, int64(0)), MaxCounterVal)
 			ms.Partial = rec.Snapshot.Partial
 			ms.Rows = normalizeMachineRows(rec.Snapshot.Rows, cutoff, today)
+		}
+		if st, hasSync := syncStatuses[id]; hasSync {
+			ms.LastAttemptAt = st.LastAttemptAt
+			ms.FailureSince = st.FailureSince
+			ms.SyncFailures = min(max(st.ConsecutiveFailures, int64(0)), MaxCounterVal)
+			ms.SyncErrorCode = st.LastErrorCode
+			ms.SyncErrorSummary = st.LastErrorSummary
 		}
 		ms.Online = hasKnown && km.Online
 		ds.Machines = append(ds.Machines, ms)
@@ -727,6 +748,8 @@ type nodeEntry struct {
 	Online        bool    `json:"online"`
 	Synced        bool    `json:"synced"`
 	SyncedAt      *string `json:"synced_at"`
+	LastAttemptAt *string `json:"last_attempt_at,omitempty"`
+	SyncFailures  int64   `json:"sync_failures,omitempty"`
 	StepsToday    int64   `json:"steps_today"`
 	StepsRetained int64   `json:"steps_retained"`
 	Errors        int64   `json:"errors"`
@@ -858,15 +881,34 @@ func machineDisplayName(ms machineState) string {
 	return name
 }
 
+func formatSyncFailureSummary(ms machineState) string {
+	summary := strings.TrimSpace(ms.SyncErrorSummary)
+	if summary == "" {
+		summary = "Sync request failed"
+	}
+	if ms.SyncFailures > 1 {
+		summary += " (" + strconv.FormatInt(ms.SyncFailures, 10) + " consecutive failures)"
+	}
+	return summary
+}
+
 func buildNodeErrorSummary(ms machineState) *string {
 	var parts []string
 	if !ms.HasRecord {
-		if ms.status() == "offline" {
+		if ms.SyncFailures > 0 {
+			parts = append(parts, formatSyncFailureSummary(ms))
+			if ms.status() == "offline" {
+				parts = append(parts, "Computer is offline and has not synced yet")
+			}
+		} else if ms.status() == "offline" {
 			parts = append(parts, "Computer is offline and has not synced yet")
 		} else {
 			parts = append(parts, "Waiting for the first sync from this computer")
 		}
 	} else {
+		if ms.SyncFailures > 0 {
+			parts = append(parts, formatSyncFailureSummary(ms))
+		}
 		if ms.Errors > 0 {
 			parts = append(parts, strconv.FormatInt(ms.Errors, 10)+" parse error(s) reported during the local scan")
 		}
@@ -879,6 +921,8 @@ func buildNodeErrorSummary(ms machineState) *string {
 			} else {
 				parts = append(parts, "Connection state is unknown; showing cached aggregates")
 			}
+		} else if ms.SyncFailures > 0 {
+			parts = append(parts, "showing cached aggregates")
 		}
 	}
 	if len(parts) == 0 {
@@ -904,7 +948,7 @@ func sumRowSteps(rows []AggRow, date string) int64 {
 	return total
 }
 
-func stepsByMachine(ds modelDataset) (today int64, retained int64, online int, synced int, withErrors int) {
+func stepsByMachine(ds modelDataset) (today int64, retained int64, online int, synced int, withErrors int, withSyncFailures int) {
 	for _, ms := range ds.Machines {
 		if ms.HasRecord {
 			synced++
@@ -912,11 +956,14 @@ func stepsByMachine(ds modelDataset) (today int64, retained int64, online int, s
 				withErrors++
 			}
 		}
+		if ms.SyncFailures > 0 {
+			withSyncFailures++
+		}
 		if ms.status() == "online" {
 			online++
 		}
 		today = satAddNonNeg(today, sumRowSteps(ms.Rows, ds.Today))
 		retained = satAddNonNeg(retained, sumRowSteps(ms.Rows, ""))
 	}
-	return today, retained, online, synced, withErrors
+	return today, retained, online, synced, withErrors, withSyncFailures
 }
