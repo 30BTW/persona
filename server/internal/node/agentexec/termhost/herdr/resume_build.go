@@ -9,6 +9,7 @@
 package herdr
 
 import (
+	"path/filepath"
 	"runtime"
 	"strings"
 
@@ -181,23 +182,51 @@ func ClaudeResumeArgv(d BuildDeps, spec Launch, id string) (argv []string, ok bo
 		return nil, false
 	}
 	args := "--resume " + id + ModeFlags(spec.Mode, spec.Effort) + d.PlanThenFlags(spec.Mode, spec.PlanThen)
-	return ResumeArgv(d, func(q func(string) string) string {
+	return ResumeArgvIn(d, spec.ResumeCwd, func(q func(string) string) string {
 		return d.WithHerdrAgent(ResumeHerdrAgent(d, "claude"),
 			WithVisitorEnv(d, WithDispatchReadonlyEnv(d, ClaudeCommandLine(d, spec, args, q), spec.DispatchReadonly), spec.Visitor))
 	})
+}
+
+func cdResumeCommand(d BuildDeps, dir, cmd string, q func(string) string, shells ...string) string {
+	if dir == "" {
+		return cmd
+	}
+	if d.PSPane(shells...) {
+		return "Set-Location -LiteralPath " + d.PSQuote(dir) + " -ErrorAction Stop; " + cmd
+	}
+	sep := " && "
+	for _, sh := range shells {
+		switch strings.TrimPrefix(filepath.Base(sh), "-") {
+		case "nu", "elvish":
+			sep = "; "
+		}
+	}
+	return "cd " + q(dir) + sep + cmd
 }
 
 // ResumeArgv is the resume_argv that runs command, quoted with q, in the shell
 // herdr opens the restored pane with. A PowerShell pane on Windows gets
 // PowerShellResumeArgv; every other shell gets `eval "<command>"` (Dquote).
 func ResumeArgv(d BuildDeps, command func(q func(string) string) string) (argv []string, ok bool) {
+	return ResumeArgvIn(d, "", command)
+}
+
+// ResumeArgvIn is ResumeArgv, optionally changing into dir first when dir is
+// non-empty (wrapped outside AgentCommand so environment assignments still bind
+// to the agent binary rather than `cd`).
+func ResumeArgvIn(d BuildDeps, dir string, command func(q func(string) string) string) (argv []string, ok bool) {
 	if runtime.GOOS == "windows" && !d.PSPane(d.RestoreShells(d.Home())...) {
 		return nil, false
 	}
 	if shells := d.RestoreShells(d.Home()); d.PSPane(shells...) {
-		return PowerShellResumeArgvIn(d.Dir(), d.AgentStartCommand(command(d.PSQuote), d.PSQuote, shells...))
+		cmd := d.AgentStartCommand(command(d.PSQuote), d.PSQuote, shells...)
+		cmd = cdResumeCommand(d, dir, cmd, d.PSQuote, shells...)
+		return PowerShellResumeArgvIn(d.Dir(), cmd)
 	}
-	cmd := d.AgentCommand(command(Dquote), Dquote, d.PaneShell())
+	shell := d.PaneShell()
+	cmd := d.AgentCommand(command(Dquote), Dquote, shell)
+	cmd = cdResumeCommand(d, dir, cmd, Dquote, shell)
 	if !Sayable(cmd) {
 		return nil, false
 	}

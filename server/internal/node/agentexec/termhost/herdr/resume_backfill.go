@@ -8,7 +8,9 @@
 package herdr
 
 import (
+	"cmp"
 	"context"
+	"path/filepath"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
@@ -135,23 +137,35 @@ func CodexKeptTaskInstructions(channel, text string) string {
 }
 
 type backfillTodo struct {
-	pane string
-	id   string
-	st   BackfillState
-	kind string
-	agy  string
+	pane    string
+	id      string
+	st      BackfillState
+	kind    string
+	agy     string
+	paneCwd string
 }
 
 type backfillHeld struct{ pane, server string }
 type backfillTabMark struct{ pane, id string }
+type backfillDrift struct {
+	pane        string
+	id          string
+	launcher    string
+	recordedCwd string
+	paneCwd     string
+}
 
 // Backfill plans and runs the resume backfill for the given running agents.
 // h is the resolved classic herdr reporter. isCursorID classifies Cursor ids.
-func Backfill(d BackfillDeps, agents []host.Agent, h ResumeReporter, isCursorID func(string) bool) {
+// claudeResumeInfo, when non-nil, resolves a non-default CLAUDE_CONFIG_DIR and
+// cd target directory (when paneCwd drifted from the transcript's project dir)
+// outside the node lock.
+func Backfill(d BackfillDeps, agents []host.Agent, h ResumeReporter, isCursorID func(string) bool, claudeResumeInfo func(id, launcher, recordedCwd, paneCwd string) (configDir, resumeCwd string)) {
 	var work []backfillTodo
 	var recheck []backfillHeld
 	var reports []string
 	var tabMarks []backfillTabMark
+	var drifted []backfillDrift
 	agyByPane := map[string]string{}
 	for _, a := range agents {
 		if a.Agent == "agy" && a.PaneID != "" && host.ParsePane(a.PaneID).Kind == host.Herdr {
@@ -208,6 +222,14 @@ func Backfill(d BackfillDeps, agents []host.Agent, h ResumeReporter, isCursorID 
 				reports = append(reports, a.PaneID)
 				continue
 			}
+			if spec.Agent == "" || spec.Agent == "claude" {
+				if paneCwd := cmp.Or(a.ForegroundCwd, a.Cwd); paneCwd != "" && spec.Cwd != "" && spec.ResumeCwd == "" &&
+					filepath.Clean(paneCwd) != filepath.Clean(spec.Cwd) && paneCwd != spec.driftCheckedCwd {
+					drifted = append(drifted, backfillDrift{
+						pane: a.PaneID, id: id, launcher: spec.Launcher, recordedCwd: spec.Cwd, paneCwd: paneCwd,
+					})
+				}
+			}
 			if spec.Server != "" {
 				recheck = append(recheck, backfillHeld{a.PaneID, spec.Server})
 			}
@@ -233,7 +255,7 @@ func Backfill(d BackfillDeps, agents []host.Agent, h ResumeReporter, isCursorID 
 			ID: id, AgyConversation: agy, TaskInstructions: CodexKeptTaskInstructions(st.TaskInstructionChannel, st.TaskInstructions),
 			TaskInstructionFile: st.TaskInstructionFile, Cwd: st.Cwd, MCPPolicy: recordwire.CloneMCPPolicy(st.MCPPolicy),
 		} // claimed: once
-		work = append(work, backfillTodo{pane: a.PaneID, id: id, st: st, kind: kind, agy: agy})
+		work = append(work, backfillTodo{pane: a.PaneID, id: id, st: st, kind: kind, agy: agy, paneCwd: cmp.Or(a.ForegroundCwd, a.Cwd)})
 	}
 	d.UnlockNode()
 
@@ -255,7 +277,7 @@ func Backfill(d BackfillDeps, agents []host.Agent, h ResumeReporter, isCursorID 
 		}
 		d.UnlockNode()
 	}
-	if len(work) == 0 && len(moved) == 0 && len(reports) == 0 && len(tabMarks) == 0 {
+	if len(work) == 0 && len(moved) == 0 && len(reports) == 0 && len(tabMarks) == 0 && len(drifted) == 0 {
 		return
 	}
 	d.WaitAdd(1)
@@ -284,12 +306,43 @@ func Backfill(d BackfillDeps, agents []host.Agent, h ResumeReporter, isCursorID 
 				ReportResume(d, ctx, h, pane, spec)
 			}
 		}
+		for _, dr := range drifted {
+			var cfgDir, resumeCwd string
+			if claudeResumeInfo != nil {
+				cfgDir, resumeCwd = claudeResumeInfo(dr.id, dr.launcher, dr.recordedCwd, dr.paneCwd)
+			}
+			d.LockNode()
+			cur, ok := d.Launches()[dr.pane]
+			changed := false
+			if ok && cur.ID == dr.id {
+				cur.driftCheckedCwd = dr.paneCwd
+				if resumeCwd != "" && cur.ResumeCwd != resumeCwd {
+					cur.ResumeCwd, changed = resumeCwd, true
+				}
+				if !cur.Visitor && cur.ConfigDir == "" && cfgDir != "" {
+					cur.ConfigDir, changed = cfgDir, true
+				}
+				d.Launches()[dr.pane] = cur
+			}
+			d.UnlockNode()
+			if changed {
+				ReportResume(d, ctx, h, dr.pane, cur)
+			}
+		}
 		for _, w := range work {
 			var spec Launch
 			if w.kind == "claude" || w.kind == "" {
+				configDir := w.st.ConfigDir
+				var tCfgDir, resumeCwd string
+				if claudeResumeInfo != nil {
+					tCfgDir, resumeCwd = claudeResumeInfo(w.id, w.st.Launcher, w.st.Cwd, w.paneCwd)
+				}
+				if configDir == "" && tCfgDir != "" {
+					configDir = tCfgDir
+				}
 				var profile []string
-				if w.st.ConfigDir != "" {
-					profile = []string{w.st.ConfigDir}
+				if configDir != "" {
+					profile = []string{configDir}
 				}
 				managed := d.IsManagedLauncher(w.st.Launcher)
 				refuse := func(what string, err error) {
@@ -305,17 +358,17 @@ func Backfill(d BackfillDeps, agents []host.Agent, h ResumeReporter, isCursorID 
 					continue
 				}
 				spec = Launch{
-					Agent: w.kind, Launcher: w.st.Launcher, ConfigDir: w.st.ConfigDir, Settings: settings, Hooks: hooks,
+					Agent: w.kind, Launcher: w.st.Launcher, ConfigDir: configDir, Settings: settings, Hooks: hooks,
 					Display: d.LiveRepliesPlugin(hooks), TaskInstructionFile: w.st.TaskInstructionFile,
 					Model: d.ClaudeModelArg(w.st.Launcher, w.st.Model), Effort: w.st.ModelEffort, Plugins: d.ClaudeLoadsPlugins(ctx) && !w.st.Visitor,
 					ID: w.id, Mode: backfillModeDeps(d, w.kind, w.st.AppMode, w.st.AppModeExplicit, w.st.DispatchReadonly, d.ValidModes(w.st.AppMode, "") == nil),
 					PlanThen: BackfillPlanThen(w.kind, w.st.PlanThen, w.st.DispatchReadonly), DispatchReadonly: w.st.DispatchReadonly, Visitor: w.st.Visitor,
-					Cwd: w.st.Cwd, MCPPolicy: recordwire.CloneMCPPolicy(w.st.MCPPolicy),
+					Cwd: w.st.Cwd, ResumeCwd: resumeCwd, MCPPolicy: recordwire.CloneMCPPolicy(w.st.MCPPolicy),
 				}
 				if spec.Visitor {
 					spec.Mode, spec.PlanThen, spec.AdditionalDirs = "default", "", nil
 					spec.MCPPolicy = &recordwire.MCPPolicy{Mode: "persona_only"}
-					if vs, vErr := d.VisitorClaudeSettings(w.id, w.st.Cwd, w.st.ConfigDir, spec.Settings, spec.Hooks == ""); vErr != nil {
+					if vs, vErr := d.VisitorClaudeSettings(w.id, w.st.Cwd, configDir, spec.Settings, spec.Hooks == ""); vErr != nil {
 						refuse("visitor settings could not be prepared for "+w.id, vErr)
 						continue
 					} else {

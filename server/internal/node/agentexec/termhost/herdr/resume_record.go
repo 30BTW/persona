@@ -29,8 +29,13 @@ type launchRecord struct {
 	Launcher, Settings, Hooks, Model string
 	ConfigDir                        string // a pinned Claude profile for a fork or takeover
 	// Cwd and MCPPolicy select and describe this launch's third-party MCP exposure.
-	Cwd       string
-	MCPPolicy *recordwire.MCPPolicy
+	Cwd string
+	// ResumeCwd is the Claude transcript project directory to cd into before
+	// `claude --resume` when the pane's current cwd has drifted away from it.
+	// Empty when the pane cwd already matches (no prefix added to resume_argv).
+	ResumeCwd       string
+	driftCheckedCwd string // last pane cwd checked for drift when ResumeCwd stayed empty
+	MCPPolicy       *recordwire.MCPPolicy
 	// Managed says a refresh must run through personad launch even if a later
 	// catalog omits it. Exported so the node's launch map (aliased type) can set it.
 	Managed bool
