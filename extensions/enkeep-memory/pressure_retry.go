@@ -63,5 +63,11 @@ func (a *app) pressureHeld(ctx context.Context, key string, now time.Time) bool 
 	if !ok {
 		return false
 	}
-	return now.Before(st.next) || a.c.Pressure != nil && a.c.Pressure.Read(ctx).Tier == pressure.L2
+	return now.Before(st.next) || a.hostPressureHigh(ctx)
+}
+
+// hostPressureHigh is the pre-start gate for every model-using curation pass.
+// The pressure client fails open when host telemetry is unavailable.
+func (a *app) hostPressureHigh(ctx context.Context) bool {
+	return a.c != nil && a.c.Pressure != nil && a.c.Pressure.Read(ctx).Tier == pressure.L2
 }

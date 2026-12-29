@@ -1155,6 +1155,9 @@ func (a *app) endFast() {
 }
 
 func (a *app) executeFast(ctx context.Context) error {
+	if a.hostPressureHigh(ctx) {
+		return nil
+	}
 	a.ensureLiveDeltaHooks()
 	var err error
 	if a.fastRun != nil {
@@ -1809,11 +1812,15 @@ func (a *app) tick(ctx context.Context) {
 	if a.isDraining() || a.closing.Load() || tickCtx.Err() != nil {
 		return
 	}
+	pressureBlocked := a.hostPressureHigh(tickCtx)
 	if next := a.backfillNext(); next != "" && !a.attempted("backfill@"+next) {
-		if !a.pressureHeld(tickCtx, "backfill@"+next, nowFn()) {
+		if !pressureBlocked && !a.pressureHeld(tickCtx, "backfill@"+next, nowFn()) {
 			a.startPass(ctx, "backfill", next)
+			return
 		}
-		return
+		if !pressureBlocked {
+			return
+		}
 	}
 	dailyAtStr, weeklyAtStr := a.scheduleTimes()
 	// One ordered daily queue: durable unfinished checkpoints, pressure-owed
@@ -1841,13 +1848,13 @@ func (a *app) tick(ctx context.Context) {
 		// A day that is temporarily waiting never blocks another date. The
 		// queue is revisited on the next tick, and yesterday's due slot keeps
 		// its old priority for weekly work only while it remains runnable.
-		if a.dailyInBackoff(day, nowFn()) || a.pressureHeld(tickCtx, day, nowFn()) {
+		if pressureBlocked || a.dailyInBackoff(day, nowFn()) || a.pressureHeld(tickCtx, day, nowFn()) {
 			continue
 		}
 		a.startPass(ctx, "daily", day)
 		return
 	}
-	if yesterdayDue {
+	if yesterdayDue && !pressureBlocked {
 		return
 	}
 	// The weekly pass, once due, goes before the reruns (reruns are the low-priority queue; a long
@@ -1858,19 +1865,21 @@ func (a *app) tick(ctx context.Context) {
 	weeklyAt, weeklyEnabled := curate.ParseScheduleTime(weeklyAtStr, now, c.Loc)
 	weeklyDue := weeklyEnabled && (now.Weekday() != time.Monday || !now.Before(weeklyAt))
 	weeklyDone := a.ran("weekly", lastWeek) && !a.hasPendingWeeklyCheckpoint(lastWeek)
-	if weeklyDue && !weeklyDone {
+	if weeklyDue && !weeklyDone && !pressureBlocked {
 		a.startPass(ctx, "weekly", lastWeek)
 		return
 	}
 	// The periodic overview (overview_app.go): the week's cross-event synthesis once the week's pass has run, and on
 	// the first Monday of a month the month's consolidation; before the report, which carries them, and the reruns.
-	if weeklyDue && weeklyDone && a.overviewDue(lastWeek) {
+	if weeklyDue && weeklyDone && a.overviewDue(lastWeek) && !pressureBlocked {
 		a.startPass(ctx, kindOverview, lastWeek)
 		return
 	}
 	if weeklyDue {
 		if month := a.monthDue(monday, lastWeek); month != "" {
-			a.startPass(ctx, kindOverviewMonth, month)
+			if !pressureBlocked {
+				a.startPass(ctx, kindOverviewMonth, month)
+			}
 			return
 		}
 	}
@@ -1912,14 +1921,14 @@ func (a *app) tick(ctx context.Context) {
 	}
 	// Days queued with force (enkeep_rerun force) run first, although they carry the current prompt's marker.
 	for _, day := range forced {
-		if day >= today || a.attempted(day) || a.dailyInBackoff(day, nowFn()) || a.pressureHeld(tickCtx, day, nowFn()) {
+		if pressureBlocked || day >= today || a.attempted(day) || a.dailyInBackoff(day, nowFn()) || a.pressureHeld(tickCtx, day, nowFn()) {
 			continue
 		}
 		a.startPass(ctx, "daily", day)
 		return
 	}
 	for _, day := range days {
-		if a.reran(day) || a.attempted(day) || a.dailyInBackoff(day, nowFn()) {
+		if pressureBlocked || a.reran(day) || a.attempted(day) || a.dailyInBackoff(day, nowFn()) {
 			continue
 		}
 		if a.pressureHeld(tickCtx, day, nowFn()) {
@@ -1929,7 +1938,7 @@ func (a *app) tick(ctx context.Context) {
 		return
 	}
 	// After the days of rerun_range are digested with the current prompt, their judgements are filed once.
-	if len(days) > 0 && a.reran(days[len(days)-1]) && !a.synthAfterDaily(days[len(days)-1]) && !a.attempted("synth@"+days[len(days)-1]) {
+	if !pressureBlocked && len(days) > 0 && a.reran(days[len(days)-1]) && !a.synthAfterDaily(days[len(days)-1]) && !a.attempted("synth@"+days[len(days)-1]) {
 		a.startPass(ctx, "synth", days[len(days)-1])
 		return
 	}
