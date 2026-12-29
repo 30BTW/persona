@@ -269,6 +269,21 @@ func (c *Component) reconcile(ctx context.Context, t db.TurnExecution, end *prot
 			cause = execution.StopCause
 		}
 	}
+	if !endEvent && t.State == db.TurnResuming {
+		// A cached stop may refer to the original turn. Native execution reads
+		// the current stop record, cleared on input. An external runtime must
+		// identify the interrupted input, even if its row says "restart".
+		cause = execution.StopCause
+		if execution.Source != "native" {
+			cause = proto.StopUnknown
+			if execution.Source == "runtime" && execution.RuntimeConnected && execution.State == proto.ExecutionStopped &&
+				listed && row.Capabilities != nil && (row.Capabilities.StopCause == proto.StopUnknown || row.Capabilities.StopCause == proto.StopRestart) &&
+				(execution.StopCause == proto.StopUnknown || execution.StopCause == proto.StopRestart) &&
+				row.Capabilities.RestartInputHash == fmt.Sprintf("%x", sha256.Sum256([]byte(transcript.AutoResumeClientIDPrefix+t.ClaimToken))) {
+				cause = proto.StopRestart
+			}
+		}
+	}
 	if listed && cause != proto.StopRestart {
 		failure, failureKind = turnerr.LatestTurnError(row)
 	}
@@ -278,7 +293,11 @@ func (c *Component) reconcile(ctx context.Context, t db.TurnExecution, end *prot
 	}
 	assess := func(items []proto.Item) (transcript.TurnResumeBoundary, transcript.TurnResumeReason) {
 		if t.State == db.TurnResuming {
-			return transcript.AssessTurnResumeSettled(items, t.ClientMsgID, int(t.CheckpointSeq), t.OwnerTextHash, transcript.AutoResumeClientIDPrefix+t.ClaimToken)
+			previous := t.ResumeClaims() - 1
+			if t.Reason == db.TurnResumeLastTry {
+				previous-- // the refused first dispatch left no prompt
+			}
+			return transcript.AssessClaimedContinuation(items, t.ClientMsgID, int(t.CheckpointSeq), t.OwnerTextHash, transcript.AutoResumeClientIDPrefix+t.ClaimToken, cause, previous)
 		}
 		// An ordinary missing-reply prompt before restart belongs to the
 		// same owner input. System turns require a fresh opening.
@@ -291,6 +310,14 @@ func (c *Component) reconcile(ctx context.Context, t db.TurnExecution, end *prot
 	}
 	if answerOnly && reason != transcript.TurnResumeAlreadyAnswered {
 		return
+	}
+	if endEvent && reason == transcript.TurnResumeStopped && cause == proto.StopUnknown {
+		// A done or idle row lists no stop cause, so the first list after a restart cannot tell the restart from a
+		// stop. The node's own record can. A restart, or no answer yet, is left to the startup sweep.
+		raw, err := c.host.ReadOnlyPhysical(ctx, active.MachineID, "assistant.execution", map[string]any{"session_id": active.SessionID})
+		if err != nil || json.Unmarshal(raw, &execution) != nil || execution.State == proto.ExecutionUnknown || execution.StopCause == proto.StopRestart {
+			return
+		}
 	}
 	switch reason {
 	case transcript.TurnResumeAlreadyAnswered:
@@ -307,12 +334,27 @@ func (c *Component) reconcile(ctx context.Context, t db.TurnExecution, end *prot
 			c.finish(ctx, t, db.TurnDone, "the continuation reached the owner")
 			return
 		}
-		claimExpired := t.ClaimExpiresAt != nil && time.Now().After(*t.ClaimExpiresAt)
-		if boundary.ContinuationEnded() || !endEvent && (claimExpired || boundary.ContinuationSeen()) &&
-			resumeStallManual(execution.State, time.Since(t.UpdatedAt)) && !c.abandoned(ctx, t, lastActivity(t, boundary)) {
+		if boundary.ContinuationEnded() && !boundary.ContinuationInterrupted() {
 			c.manual(ctx, t, "continuation ended without a final answer", boundary.OwnerItemID())
+			return
 		}
-		return
+		if endEvent {
+			return
+		}
+		restart := reason == transcript.TurnResumeEligible && boundary.ContinuationInterrupted() && t.ClaimToken != "" && t.UpdatedAt.Before(started) &&
+			!row.TurnErrorAfterWork && row.PendingInteractions == 0 && row.State != proto.StateNeedsYou
+		if !restart {
+			claimExpired := t.ClaimExpiresAt != nil && time.Now().After(*t.ClaimExpiresAt)
+			if (claimExpired || boundary.ContinuationSeen()) && resumeStallManual(execution.State, time.Since(t.UpdatedAt)) &&
+				!c.abandoned(ctx, t, lastActivity(t, boundary)) {
+				c.manual(ctx, t, "continuation ended without a final answer", boundary.OwnerItemID())
+			}
+			return
+		}
+		if t.ResumeClaims() >= db.MaxResumeClaims {
+			c.manual(ctx, t, db.TurnClaimBudget, boundary.OwnerItemID())
+			return
+		}
 	}
 	if endEvent {
 		// A stop during teardown leaves the row for startup, as does a synthetic no-output
@@ -334,7 +376,7 @@ func (c *Component) reconcile(ctx context.Context, t db.TurnExecution, end *prot
 		c.awaitInput(ctx, t, pageItems)
 		return
 	}
-	if reason == transcript.TurnResumeEligible && transcript.LastCallReachedUser(boundary.OwnerItems(pageItems)) {
+	if t.State != db.TurnResuming && reason == transcript.TurnResumeEligible && transcript.LastCallReachedUser(boundary.OwnerItems(pageItems)) {
 		c.finish(ctx, t, db.TurnDone, "the turn reached the owner")
 		return
 	}
@@ -384,21 +426,24 @@ func (c *Component) reconcile(ctx context.Context, t db.TurnExecution, end *prot
 			return
 		}
 	}
-	publicLastItemID := active.ItemID(boundary.LastItemID())
-	ref := fmt.Sprintf("%s#%d", publicLastItemID, boundary.LastSeq())
-	kept := "" // only a refused first attempt matters to the claim below
-	if t.Reason == db.TurnResumeRefused {
-		kept = t.Reason
+	if t.State != db.TurnResuming {
+		publicLastItemID := active.ItemID(boundary.LastItemID())
+		ref := fmt.Sprintf("%s#%d", publicLastItemID, boundary.LastSeq())
+		kept := "" // only a refused first attempt matters to the claim below
+		if t.Reason == db.TurnResumeRefused {
+			kept = t.Reason
+		}
+		changed, err := ledger.MarkTurnCheckpoint(ctx, t, int64(boundary.LastSeq()), ref, db.TurnRecoverable, kept)
+		if err != nil || !changed {
+			return
+		}
+		t.CheckpointSeq, t.CheckpointRef, t.State = int64(boundary.LastSeq()), ref, db.TurnRecoverable
 	}
-	changed, err := ledger.MarkTurnCheckpoint(ctx, t, int64(boundary.LastSeq()), ref, db.TurnRecoverable, kept)
-	if err != nil || !changed {
-		return
-	}
-	t.CheckpointSeq, t.CheckpointRef, t.State = int64(boundary.LastSeq()), ref, db.TurnRecoverable
 	fence := db.TurnResumeFence{
 		Machine: t.Machine, Session: t.Session, ClientMsgID: t.ClientMsgID,
 		Epoch: t.Epoch, SegmentID: t.SegmentID, SegmentMachine: t.SegmentMachine, SegmentSession: t.SegmentSession, OwnerGeneration: t.OwnerGeneration,
-		StopGeneration: t.StopGeneration, CheckpointSeq: t.CheckpointSeq, CheckpointRef: ref,
+		StopGeneration: t.StopGeneration, CheckpointSeq: t.CheckpointSeq, CheckpointRef: t.CheckpointRef,
+		PreviousClaimToken: t.ClaimToken,
 	}
 	token := randomTurnToken()
 	claim, err := ledger.ClaimTurnResume(ctx, fence, token, turnResumeClaimTTL)
@@ -628,7 +673,7 @@ func (c *Component) settleLedger(ctx context.Context, machine string, sess proto
 
 func (c *Component) resumeBlocker(ctx context.Context, t db.TurnExecution, conv *db.LogicalConversation, items []proto.Item, b transcript.TurnResumeBoundary) string {
 	switch {
-	case t.ResumeSpent() || b.ContinuationSeen():
+	case t.State != db.TurnResuming && (t.ResumeSpent() || b.ContinuationSeen()):
 		return db.TurnClaimBudget
 	case len(t.ConfigFingerprint) == 32 && string(t.ConfigFingerprint) != string(turnConfigFingerprint(conv)):
 		return "execution configuration changed since the interrupted turn"

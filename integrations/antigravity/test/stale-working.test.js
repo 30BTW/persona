@@ -1654,3 +1654,66 @@ test('a refusal follow-up that only queues behind a recovered head releases the 
   await until('queued-only follow-up releases the owner marker and row settles',
     () => ownerMark(fx) === '' && fx.row()?.status !== 'working', SLOW)
 })
+
+test('continuation receipt requires an active local prompt at shutdown', async (t) => {
+  const { createSessionStateStore } = await import('../lib/session-state.js')
+  const { createHash } = await import('node:crypto')
+  const id = 'turn-resume:current'
+  for (const status of ['RUNNING', 'CANCELING', 'IDLE']) {
+    const fx = await setupSession(t, { triggerStale: 'none', summaryStatus: 'CASCADE_RUN_STATUS_IDLE' })
+    const store = createSessionStateStore(fx.config, { runtime: 'agy', launcher: 'agy', prefix: 'agy-' })
+    store.write(RAW, { created_at: Date.now(), cwd: fx.home, assistant: false, deferred: false, awaiting_first_message: false })
+    await fx.restart()
+    assert.ok(fx.row().started_by_persona)
+    await fx.node.peer.call('session.send', { session_id: SESSION, text: 'Continue', client_msg_id: id })
+    await until('continuation in flight', () => fx.calls().some(c => c.method === 'session/prompt'), SLOW)
+    fx.setSummary('CASCADE_RUN_STATUS_' + status, 5)
+    assert.equal(store.read(RAW).restart_input_hash, undefined)
+    await fx.runtime.stop()
+    const expected = status === 'RUNNING' ? createHash('sha256').update(id).digest('hex') : undefined
+    assert.equal(store.read(RAW).restart_input_hash, expected, status)
+    fx.setSummary('CASCADE_RUN_STATUS_IDLE', 5)
+    await fx.restart()
+    assert.equal(fx.row().capabilities?.restart_input_hash, expected, status)
+  }
+})
+
+test('completed prompt cannot leave a restart receipt during shutdown', async t => {
+  const { createSessionStateStore } = await import('../lib/session-state.js')
+  const { PromptSession } = await import('../lib/prompt-session.js')
+  const fx = await setupSession(t, {
+    triggerStale: 'none', summaryStatus: 'CASCADE_RUN_STATUS_IDLE',
+    promptPlan: [{ holdUntil: 'release', export: true, thinking: 'checked', stopReason: 'end_turn' }],
+  })
+  const store = createSessionStateStore(fx.config, { runtime: 'agy', launcher: 'agy', prefix: 'agy-' })
+  store.write(RAW, { created_at: Date.now(), cwd: fx.home, assistant: false, deferred: false, awaiting_first_message: false })
+  await fx.restart()
+  const run = PromptSession.prototype.run
+  let ended = false
+  t.mock.method(PromptSession.prototype, 'run', async function (...args) {
+    const response = await run.apply(this, args)
+    if (response.result?.stopReason === 'end_turn') {
+      ended = true
+      // Shutdown wins the race with the caller observing the completed prompt.
+      void fx.runtime.stop()
+    }
+    return response
+  })
+  await fx.node.peer.call('session.send', {
+    session_id: SESSION, text: '<persona-answer-again />\nContinue', client_msg_id: 'turn-resume:current',
+  })
+  await until('continuation in flight', () => fx.calls().some(c => c.method === 'session/prompt'), SLOW)
+  fx.setSummary('CASCADE_RUN_STATUS_RUNNING', 6)
+  writeFileSync(join(fx.home, 'release'), 'go')
+  await until('prompt completed', () => ended, SLOW)
+  await fx.runtime.stop()
+  fx.setSummary('CASCADE_RUN_STATUS_IDLE', 6)
+  await fx.restart()
+  const page = await fx.node.peer.call('session.items', { session_id: SESSION, turns: 3, fold_work: false })
+  if (process.env.PERSONA_TEST_AGY_REPLAY) {
+    writeFileSync(process.env.PERSONA_TEST_AGY_REPLAY, JSON.stringify({ row: fx.row(), items: page.items }))
+  }
+  assert.equal(page.items.at(-1).kind, 'thinking')
+  assert.equal(store.read(RAW).restart_input_hash, undefined)
+  assert.equal(fx.row().capabilities?.restart_input_hash, undefined)
+})

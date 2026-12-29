@@ -399,6 +399,9 @@ func ApplyRuntimeRowCapabilities(s *proto.Session, rt, agent, cursorAgent, paseo
 		PermissionModes: permissionModes,
 		StopCause:       own.StopCause,
 	}
+	if localAgy && canSend && !sub && !s.Archived && !s.Starting && len(own.RestartInputHash) == 64 {
+		rowCaps.RestartInputHash = own.RestartInputHash
+	}
 	if own.StopCause != "" {
 		setStopCause(s.SessionID, own.StopCause)
 	} else if s.Status == proto.StatusWorking {

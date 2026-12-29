@@ -547,10 +547,12 @@ func (s *fakeTurnStore) ClaimTurnResume(_ context.Context, f db.TurnResumeFence,
 
 // claimRow is what the ledger's claim leaves in the row.
 func claimRow(r *db.TurnExecution, token string) {
-	r.Reason = ""
-	if r.AutoResumeCount >= 1 {
+	if r.Reason == db.TurnResumeRefused || r.Reason == db.TurnResumeLastTry {
 		r.Reason = db.TurnResumeLastTry
+	} else {
+		r.Reason = ""
 	}
+	r.Attempt++
 	r.State, r.AutoResumeCount, r.ClaimToken = db.TurnResuming, 1, token
 }
 func (s *fakeTurnStore) ReopenRefusedTurn(_ context.Context, t db.TurnExecution) (bool, error) {

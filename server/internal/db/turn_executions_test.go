@@ -3,6 +3,7 @@ package db
 import (
 	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -346,5 +347,157 @@ func TestReopenRefusedTurnAllowsOneMoreClaim(t *testing.T) {
 	}
 	if ok, err := d.ReopenRefusedTurn(ctx, turn); err != nil || ok {
 		t.Fatalf("a stopped turn was reopened: %v %v", ok, err)
+	}
+}
+
+func TestInterruptedContinuationClaimRace(t *testing.T) {
+	d, _ := historyDB(t)
+	ctx := t.Context()
+	_, fence := turnResumeTestRow(t, d, "owner-1")
+	type result struct {
+		token string
+		claim *TurnResumeClaim
+		err   error
+	}
+	var tokens []string
+	for round, candidates := range [][2]string{{"a1", "b1"}, {"a2", "b2"}, {"a3", "b3"}, {"a4", "b4"}} {
+		start := make(chan struct{})
+		results := make(chan result, 2)
+		for _, token := range candidates {
+			go func(f TurnResumeFence, token string) {
+				<-start
+				claim, err := d.ClaimTurnResume(ctx, f, token, time.Minute)
+				results <- result{token, claim, err}
+			}(fence, token)
+		}
+		close(start)
+		winner := ""
+		for range candidates {
+			r := <-results
+			tokens = append(tokens, r.token)
+			if r.err != nil || r.claim == nil {
+				t.Fatalf("round %d: %v, %v", round+1, r.claim, r.err)
+			}
+			if r.claim.Reason == TurnClaimBudget {
+				continue
+			}
+			if r.claim.Reason != TurnClaimOK || winner != "" || r.claim.Turn.ResumeClaims() != round+1 {
+				t.Fatalf("round %d: previous winner %q, claim %+v", round+1, winner, r.claim)
+			}
+			winner = r.token
+		}
+		if (winner != "") != (round < 3) {
+			t.Fatalf("round %d winner=%q", round+1, winner)
+		}
+		if winner != "" {
+			fence.PreviousClaimToken = winner
+		}
+		for _, token := range tokens {
+			ok, err := d.TurnResumeDispatchCurrent(ctx, fence, token)
+			if err != nil || ok != (token == fence.PreviousClaimToken) {
+				t.Fatalf("round %d: token %q dispatch=%t err=%v", round+1, token, ok, err)
+			}
+		}
+		t.Logf("round %d: two contenders, new winner=%q, only %q can dispatch", round+1, winner, fence.PreviousClaimToken)
+	}
+}
+
+func TestReviewLegacyResumeBudget(t *testing.T) {
+	d, _ := historyDB(t)
+	ctx := t.Context()
+	_, f := turnResumeTestRow(t, d, "owner-1")
+	_, err := d.pool.Exec(ctx, `UPDATE conversation_turn_executions SET state='resuming',attempt=0,auto_resume_count=1,claim_token='prior' WHERE client_msg_id='owner-1'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.PreviousClaimToken = "prior"
+	for i := 2; i <= 4; i++ {
+		token := fmt.Sprint("next", i)
+		c, err := d.ClaimTurnResume(ctx, f, token, time.Minute)
+		if err != nil || c == nil {
+			t.Fatal(err)
+		}
+		if i == 4 && c.Reason == TurnClaimBudget {
+			return
+		}
+		if c.Reason != TurnClaimOK {
+			t.Fatal(c.Reason)
+		}
+		ok, err := d.TurnResumeDispatchCurrent(ctx, f, token)
+		if err != nil || !ok {
+			t.Fatal("invalid permission", err)
+		}
+		t.Logf("reservation=%d ledger=%d dispatch=%t", i, c.Turn.ResumeClaims(), ok)
+		var persisted int
+		if err := d.pool.QueryRow(ctx, "SELECT attempt FROM conversation_turn_executions WHERE client_msg_id=$1", f.ClientMsgID).Scan(&persisted); err != nil {
+			t.Fatal(err)
+		}
+		if c.Turn.ResumeClaims() != i || c.Turn.Attempt != persisted || i == 4 {
+			t.Errorf("reservation %d: got %d, persisted %d", i, c.Turn.ResumeClaims(), persisted)
+		}
+		f.PreviousClaimToken = token
+	}
+}
+
+func TestReviewLateRoutedDecision(t *testing.T) {
+	d, _ := historyDB(t)
+	ctx := t.Context()
+	_, f := turnResumeTestRow(t, d, "owner-1")
+	for _, token := range []string{"first", "second"} {
+		c, err := d.ClaimTurnResume(ctx, f, token, time.Minute)
+		if err != nil || c == nil || c.Reason != TurnClaimOK {
+			t.Fatal(c, err)
+		}
+		f.PreviousClaimToken = token
+	}
+	_, err := d.pool.Exec(ctx, `INSERT INTO interactions(id,machine_id,session_id,kind,payload,status) VALUES('pending','other','prior-chat','permission','{}'::jsonb,'pending');
+ INSERT INTO conversation_interaction_routes(interaction_id,logical_machine,logical_session,machine_id,session_id,epoch,pending)
+ VALUES('pending','root-machine','root-chat','other','prior-chat',1,true)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := d.TurnResumeDispatchCurrent(ctx, f, "second")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := d.TurnResumeCheckByToken(ctx, f.Machine, f.Session, f.ClientMsgID, "second")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := d.ClaimTurnResume(ctx, f, "third", time.Minute)
+	if err != nil || c == nil || c.Reason != TurnClaimApproval {
+		t.Fatal(c, err)
+	}
+	if a || b {
+		t.Fatalf("pending routed interaction: claim=%q manager=%t node=%t", c.Reason, a, b)
+	}
+}
+
+func TestReviewRefusedBudgetSQL(t *testing.T) {
+	d, _ := historyDB(t)
+	ctx := t.Context()
+	_, f := turnResumeTestRow(t, d, "owner-1")
+	for i := 1; i <= 4; i++ {
+		token := fmt.Sprint("t", i)
+		c, err := d.ClaimTurnResume(ctx, f, token, time.Minute)
+		if err != nil || c == nil {
+			t.Fatal(err)
+		}
+		if i == 4 {
+			if c.Reason != TurnClaimBudget {
+				t.Fatal("fourth allowed")
+			}
+			return
+		}
+		if c.Reason != TurnClaimOK || c.Turn.ResumeClaims() != i {
+			t.Fatal(c)
+		}
+		if i == 1 {
+			if ok, err := d.ReopenRefusedTurn(ctx, *c.Turn); err != nil || !ok {
+				t.Fatal("refusal", err)
+			}
+		} else {
+			f.PreviousClaimToken = token
+		}
 	}
 }

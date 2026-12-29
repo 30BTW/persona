@@ -55,7 +55,7 @@ func (n *Node) assistantExecution(ctx context.Context, id string) proto.Assistan
 			if n.state.isLoading() {
 				return out
 			}
-			out.State, out.StopCause = proto.ExecutionStopped, n.stopCause(id)
+			out.State, out.Source, out.StopCause = proto.ExecutionStopped, "native", n.stopCause(id)
 		}
 	}
 	return out

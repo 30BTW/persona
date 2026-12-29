@@ -42,6 +42,9 @@ type SessionCapabilities struct {
 	PermissionModes PermissionModeSet `json:"permission_modes,omitempty"`
 	// StopCause qualifies stopped-session recovery; absent/unknown never permits a supervisor resume.
 	StopCause StopCause `json:"stop_cause,omitempty"`
+	// RestartInputHash is the SHA-256 of the exact continuation client message
+	// ID interrupted at runtime shutdown. Older runtimes omit it.
+	RestartInputHash string `json:"restart_input_hash,omitempty"`
 	// A2AWakeOnSend lets a runtime accept task updates for an idle-retired session.
 	A2AWakeOnSend bool `json:"a2a_wake_on_send,omitempty"`
 	// SupervisionPolicy reports that a runtime-hosted session accepts manager-owned supervision_instructions
