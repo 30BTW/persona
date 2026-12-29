@@ -158,4 +158,34 @@ describe("SettingsSelect", () => {
     expect(trigger.dataset.value).toBe("missing");
     expect(trigger.querySelector("span")!.textContent).toBe("");
   });
+
+  it("supports id, fullWidth, and mono props for dialog form fields", () => {
+    const onChange = vi.fn();
+    act(() => {
+      root.render(
+        <SettingsSelect
+          id="model-select"
+          value="m1"
+          options={[{ value: "m1", label: "Model One (m1)" }, { value: "m2", label: "Model Two (m2)" }]}
+          onChange={onChange}
+          ariaLabel="Default model"
+          fullWidth
+          mono
+        />,
+      );
+    });
+
+    const trigger = host.querySelector<HTMLButtonElement>("#model-select")!;
+    expect(trigger).not.toBeNull();
+    expect(trigger.className).toContain("w-full");
+    expect(trigger.className).not.toContain("w-[216px]");
+    expect(trigger.querySelector("span")!.classList.contains("font-mono")).toBe(true);
+
+    act(() => trigger.click());
+    const items = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')];
+    expect(items).toHaveLength(2);
+    expect(items[0]!.querySelector("span")!.classList.contains("font-mono")).toBe(true);
+    act(() => items[1]!.click());
+    expect(onChange).toHaveBeenCalledWith("m2");
+  });
 });

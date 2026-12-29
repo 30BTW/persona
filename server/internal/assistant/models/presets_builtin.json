@@ -138,11 +138,11 @@
     "api": "messages",
     "base_url": "https://ark.cn-beijing.volces.com/api/compatible",
     "auth": "bearer",
-    "model": "doubao-seed-evolving",
+    "model": "coze-2-2-turbo-261215",
     "small_model": "doubao-seed-2-1-lite-260915",
     "models": [
-      {"id": "doubao-seed-evolving", "name": "Doubao Seed Evolving"},
       {"id": "coze-2-2-turbo-261215", "name": "Coze 2.2 Turbo"},
+      {"id": "doubao-seed-evolving", "name": "Doubao Seed Evolving"},
       {"id": "doubao-seed-2-2-turbo-261215", "name": "Doubao Seed 2.2 Turbo"},
       {"id": "doubao-seed-2-1-lite-260915", "name": "Doubao Seed 2.1 Lite"},
       {"id": "deepseek-v4-1-flash-261214", "name": "DeepSeek V4.1 Flash"},

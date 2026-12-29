@@ -720,4 +720,8 @@ func TestProviderTestWithAPresetUsesItsDefaultModel(t *testing.T) {
 	if !ok || PresetModel(pr) != "deepseek-flash" {
 		t.Fatalf("%+v %v", pr, ok)
 	}
+	volc, ok := s.PresetByID(context.Background(), "builtin/volcengine")
+	if !ok || PresetModel(volc) != "coze-2-2-turbo-261215" || len(volc.Models) == 0 || volc.Models[0].ID != "coze-2-2-turbo-261215" {
+		t.Fatalf("builtin/volcengine = %+v %v", volc, ok)
+	}
 }

@@ -185,6 +185,38 @@ describe("ProviderWizard from presets", () => {
     expect(keyTests()[0]!.body).toMatchObject({ preset: "builtin/volcengine-coding" });
   });
 
+  it("uses SettingsSelect for preset default model without closing the wizard or submitting the form", async () => {
+    const onClose = vi.fn();
+    testPresets = [
+      {
+        id: "builtin/volcengine", plugin: "builtin", name: "Volcengine Ark", display_name: "火山方舟",
+        description: "火山引擎方舟平台，豆包等系列模型", kind: "launcher", base_url: "https://ark.example.com/api",
+        auth: "bearer", model: "coze-2-2-turbo-261215",
+        models: [
+          { id: "coze-2-2-turbo-261215", name: "Coze 2.2 Turbo" },
+          { id: "doubao-seed-evolving", name: "Doubao Seed Evolving" },
+        ],
+      },
+    ];
+    act(() => root.render(<ProviderWizard existing="new" onClose={onClose} onSaved={() => {}} />));
+    await flush();
+    act(() => button("火山方舟")!.click());
+    act(() => button("更多选项")!.click());
+    expect(document.body.querySelector("select")).toBeNull();
+    const trigger = document.body.querySelector<HTMLButtonElement>('button[data-settings-select][aria-label="默认模型"]')!;
+    expect(trigger).not.toBeNull();
+    expect(trigger.dataset.value).toBe("coze-2-2-turbo-261215");
+    expect(trigger.className).toContain("w-full");
+
+    act(() => trigger.click());
+    const items = [...document.body.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')];
+    expect(items).toHaveLength(2);
+    act(() => items[1]!.click());
+    expect(trigger.dataset.value).toBe("doubao-seed-evolving");
+    expect(onClose).not.toHaveBeenCalled();
+    expect(calls.some((c) => c.method === "POST" && c.path.endsWith("/launchers"))).toBe(false);
+  });
+
   it("takes only the key, tests it with the preset by itself, and saves it with assign", async () => {
     const saved = await open();
     act(() => button("智谱 GLM")!.click());

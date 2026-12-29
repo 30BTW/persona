@@ -8,6 +8,7 @@ export interface SettingsSelectOption<T extends string = string> {
   value: T;
   label: string;
   lang?: string;
+  mono?: boolean;
   systemFont?: boolean;
   disabled?: boolean;
   hint?: string;
@@ -21,22 +22,28 @@ export const settingsSelectTriggerClass =
 export const settingsSelectWidthClass = "w-[216px] max-sm:w-full";
 
 export function SettingsSelect<T extends string = string>({
+  id,
   value,
   options,
   onChange,
   disabled,
   ariaLabel,
   className,
+  fullWidth,
+  mono,
   align = "right",
   menuWidth,
   testId,
 }: {
+  id?: string;
   value: T;
   options: readonly SettingsSelectOption<T>[];
   onChange: (value: T) => void;
   disabled?: boolean;
   ariaLabel: string;
   className?: string;
+  fullWidth?: boolean;
+  mono?: boolean;
   align?: "left" | "right";
   menuWidth?: number;
   testId?: string;
@@ -54,6 +61,7 @@ export function SettingsSelect<T extends string = string>({
     key: opt.value || "__empty__",
     label: opt.label,
     lang: opt.lang,
+    mono: opt.mono ?? mono,
     systemFont: opt.systemFont,
     hint: opt.hint,
     radio: true,
@@ -67,6 +75,7 @@ export function SettingsSelect<T extends string = string>({
   return (
     <>
       <button
+        id={id}
         ref={triggerRef}
         type="button"
         aria-haspopup="menu"
@@ -89,14 +98,14 @@ export function SettingsSelect<T extends string = string>({
         }}
         className={cx(
           settingsSelectTriggerClass,
-          settingsSelectWidthClass,
+          fullWidth ? "w-full" : !className?.includes("w-") && settingsSelectWidthClass,
           open && "bg-hover shadow-[0_0_0_1px_var(--line-strong)]",
           className,
         )}
       >
         <span
           lang={selected?.lang}
-          className={cx("min-w-0 flex-1 truncate", selected?.systemFont && "font-system")}
+          className={cx("min-w-0 flex-1 truncate", (selected?.mono ?? mono) && "font-mono", selected?.systemFont && "font-system")}
         >
           {selected?.label ?? ""}
         </span>

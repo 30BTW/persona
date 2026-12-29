@@ -60,13 +60,21 @@ function type(el: HTMLInputElement, value: string) {
     el.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
-const tierSelect = (label: string) => input(`select[aria-label="${label}"]`) as unknown as HTMLSelectElement;
+const tierSelect = (label: string) => input(`button[data-settings-select][aria-label="${label}"]`) as unknown as HTMLButtonElement;
+function tierOptions(label: string) {
+  const el = tierSelect(label);
+  act(() => el.click());
+  const labels = [...document.body.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].map((item) => item.textContent?.trim() ?? "");
+  act(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+  return labels;
+}
 function choose(label: string, value: string) {
   const el = tierSelect(label);
-  act(() => {
-    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(el, value);
-    el.dispatchEvent(new Event("change", { bubbles: true }));
-  });
+  act(() => el.click());
+  const items = [...document.body.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')];
+  const target = value === "" ? items[0] : items.find((item) => item.textContent?.trim() === value);
+  expect(target, `${label} -> ${value}`).toBeDefined();
+  act(() => target!.click());
 }
 const summary = () => document.body.querySelector("section dl")?.textContent ?? "";
 const posted = () => calls.find((c) => c.method === "POST" && c.path.endsWith("/launchers"))?.body;
@@ -135,7 +143,7 @@ describe("Claude Code tiers on Choose models", () => {
     expect(hasButton(t("settings-providerwizard.tiers_apply"))).toBe(false);
     // the default model is offered as "the session's model", not again by name (empty already runs it)
     click(t("settings-providerwizard.tiers_adjust"));
-    expect([...tierSelect("Opus").querySelectorAll("option")].map((o) => o.value)).toEqual(["", SONNET, HAIKU]);
+    expect(tierOptions("Opus")).toEqual([t("settings-providerwizard.same_as_default_named", { model: OPUS }), SONNET, HAIKU]);
     await save();
     expect(posted()).toMatchObject({ model: OPUS, sonnet_model: SONNET, small_model: HAIKU });
     expect(posted()).not.toHaveProperty("opus_model");
@@ -151,17 +159,17 @@ describe("Claude Code tiers on Choose models", () => {
     const sonnetRow = document.body.querySelector(`[data-model="${SONNET}"]`)!;
     act(() => [...sonnetRow.querySelectorAll("button")].find((b) => b.textContent === t("settings-providerwizard.set_default"))!.click());
     await flush();
-    expect(tierSelect("Sonnet").value).toBe(HAIKU);
-    expect(tierSelect(t("settings-providerwizard.tier_light")).value).toBe("");
+    expect(tierSelect("Sonnet").dataset.value).toBe(HAIKU);
+    expect(tierSelect(t("settings-providerwizard.tier_light")).dataset.value).toBe("");
     // the Opus tier, still automatic, followed the new default
-    expect(tierSelect("Opus").value).toBe(OPUS);
+    expect(tierSelect("Opus").dataset.value).toBe(OPUS);
     click(t("settings-providerwizard.set_default"));
     await flush();
     // back on Opus as the default: Haiku / small model now runs on it while Haiku is checked
     const hint = text();
     expect(hint).toContain(t("settings-providerwizard.tiers_same_as_opus", { model: OPUS, list: t("settings-providerwizard.tier_pair", { tier: t("settings-providerwizard.tier_light"), model: HAIKU }) }));
     click(t("settings-providerwizard.tiers_apply"));
-    expect(tierSelect(t("settings-providerwizard.tier_light")).value).toBe(HAIKU);
+    expect(tierSelect(t("settings-providerwizard.tier_light")).dataset.value).toBe(HAIKU);
     expect(hasButton(t("settings-providerwizard.tiers_apply"))).toBe(false);
     await save();
     expect(posted()).toMatchObject({ model: OPUS, sonnet_model: HAIKU, small_model: HAIKU });
