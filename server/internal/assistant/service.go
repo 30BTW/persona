@@ -1411,7 +1411,8 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 		defer unlock()
 	}
 	assignmentAt := time.Now().UTC()
-	params = memoryapp.ResolveDispatch(ctx, params)
+	_, bus := s.hub.(*BusHub)
+	ctx, params = memoryapp.DeferDispatchOrResolve(ctx, params, bus)
 	ctx, wireParams := agyRelayWireParams(ctx, device, method, params)
 	raw, err := json.Marshal(larkxComponent(s).PrepareVisitorStart(kept, wireParams))
 	if err != nil {
@@ -1451,12 +1452,13 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 	res, err := larkxComponent(s).FirstMessage(device, method, params, s.nodeSession, func() (json.RawMessage, error) {
 		res, err := s.callDevice(cctx, p)
 		if err == nil && (sessionSend || agentnaming.StartsSession(method)) {
-			s.tasks.sendsTaken.Took(device, params, time.Now()) // before any bookkeeping of the answer (agentSendNote.sent)
+			s.tasks.sendsTaken.Took(device, memoryapp.SyncDispatch(ctx, params), time.Now()) // before any bookkeeping of the answer (agentSendNote.sent)
 		}
 		pass.Used(err == nil || relayInDoubt(err) || sendUnknown(err))
 		return res, err
 	})
 	res, err = larkxComponent(s).KeepAnswer(ctx, kept, device, method, params, res, err, before) // answered under another id: kept theirs too, stopped, or refused (larkxdm/visitor_starts.go; FirstMessage: a waiting Codex's first message, the owner's start)
+	params = memoryapp.SyncDispatch(ctx, params)
 	if err != nil && sessionSend {
 		if sent, ok := params.(map[string]any); ok {
 			id, _ := sent["session_id"].(string)

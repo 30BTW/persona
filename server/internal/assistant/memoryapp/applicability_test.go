@@ -133,8 +133,12 @@ func TestValidateMalformedApplicability(t *testing.T) {
 			if len(drops) != 1 {
 				t.Fatalf("drops = %v, want exactly one dimension/reason", drops)
 			}
-			if where != nil && bad.Where != nil || who != nil && bad.Who != nil || when != nil && bad.When != nil {
+			failClosedTodo := bad.When != nil && bad.When.End != nil && bad.When.End.Event == "todo_closed"
+			if where != nil && bad.Where != nil || who != nil && bad.Who != nil || when != nil && bad.When != nil && !failClosedTodo {
 				t.Fatalf("the invalid dimension was not nulled: where=%+v who=%+v when=%+v", where, who, when)
+			}
+			if failClosedTodo && (when == nil || when.End == nil || when.End.Event != "todo_closed" || when.End.Ref != "") {
+				t.Fatalf("explicit todo_closed window was not kept fail-closed: when=%+v", when)
 			}
 		})
 	}

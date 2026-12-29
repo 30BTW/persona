@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/logicalhistory"
 	"github.com/nwverse/persona/server/internal/assistant/maincompact"
 	"github.com/nwverse/persona/server/internal/assistant/managerhost"
+	"github.com/nwverse/persona/server/internal/assistant/memoryapp"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/saved"
 	"github.com/nwverse/persona/server/internal/assistant/swarmboard"
@@ -665,7 +666,8 @@ func (s *Service) logicalCall(ctx context.Context, machine, method string, raw j
 				p["client_msg_id"] = client
 			}
 			if client != "" {
-				body, e := marshalLogicalInput(ctx, method, p)
+				resolved := memoryapp.ResolveDispatchPreview(ctx, p).(map[string]any)
+				body, e := marshalLogicalInput(ctx, method, resolved)
 				if e != nil {
 					return e
 				}
@@ -675,7 +677,7 @@ func (s *Service) logicalCall(ctx context.Context, machine, method string, raw j
 				}
 				if seen != "" || needsQueue {
 					if seen == "" {
-						payload, e := marshalQueuedInput(ctx, method, logicalhistory.QueuedInputParams(p), false)
+						payload, e := marshalQueuedInput(ctx, method, logicalhistory.QueuedInputParams(resolved), false)
 						if e != nil {
 							return e
 						}
@@ -718,7 +720,7 @@ func (s *Service) logicalCall(ctx context.Context, machine, method string, raw j
 		physical := cloneLogicalParams(p, active)
 		if withDiagnostic && active.MachineID == machine && active.SessionID == id {
 			// This delivery neither queues nor changes the verified recipient, under the same execution lease.
-			physical["text"] = diagnostic.block + diagnostic.plain
+			physical["text"] = diagnostic.block + p["text"].(string)
 		}
 		for _, key := range []string{"at_item_id", "answer_again_after"} {
 			if ref, _ := physical[key].(string); ref != "" {

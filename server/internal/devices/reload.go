@@ -145,8 +145,16 @@ func (m *Machine) callWithSnapshot(ctx context.Context, method string, params an
 				return err
 			}
 		}
+		attemptParams := params
+		if raw, ok := params.(json.RawMessage); ok {
+			resolved, err := devicewire.ResolveNodeParams(ctx, method, raw)
+			if err != nil {
+				return rpc.NotSent(err)
+			}
+			attemptParams = resolved
+		}
 		tries++
-		err := m.callOnce(ctx, method, params, out, snapshot)
+		err := m.callOnce(ctx, method, attemptParams, out, snapshot)
 		if staleManagerEpochError(err) {
 			if m.d.opts.OnStaleManagerEpoch != nil {
 				m.d.opts.OnStaleManagerEpoch()

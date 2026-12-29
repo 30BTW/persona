@@ -14,7 +14,8 @@ import (
 
 // The bounds of the optional applicability triple, as memory.schema.json states
 // them. An invalid block is ignored as that one dimension (ValidateReported):
-// the entry and its other dimensions survive.
+// the entry and its other dimensions survive, except an explicit todo_closed
+// end, which keeps a fail-closed close constraint.
 const (
 	applicabilityPlacesMost    = 32
 	applicabilityExecutorsMost = 4
@@ -46,9 +47,11 @@ var endEvents = map[string]bool{
 // Validate runs the entry-base rules and decodes the optional applicability
 // triple. ok is false only for a base-rule violation (status, entry id, text,
 // space, categories or rank), which drops the whole entry. A malformed
-// dimension is returned nil and does not affect ok; use ValidateReported for
-// its aggregate reason counts. The normalized text/tags mapping stays in the
-// assistant root package, which owns its assembler DTO.
+// dimension is returned nil and does not affect ok; an explicit todo_closed
+// end that fails validation keeps an unresolvable close constraint so it hides
+// when checks are on. Use ValidateReported for its aggregate reason counts.
+// The normalized text/tags mapping stays in the assistant root package, which
+// owns its assembler DTO.
 func Validate(w wire.MemoryEntry) (*proto.AssistantEntryWhere, *proto.AssistantEntryWho, *proto.AssistantEntryWhen, bool) {
 	where, who, when, ok, _ := ValidateReported(w)
 	return where, who, when, ok
@@ -56,8 +59,9 @@ func Validate(w wire.MemoryEntry) (*proto.AssistantEntryWhere, *proto.AssistantE
 
 // ValidateReported is Validate plus per-dimension "dimension/reason" counters.
 // Each of where, who and when is validated independently: an invalid one is nil
-// and counted, while the entry and the other valid dimensions are kept. This is
-// the same with the assembly switch on or off because validation never reads it.
+// and counted, while the entry and the other valid dimensions are kept; an
+// explicit todo_closed end instead keeps a fail-closed close constraint. This
+// is the same with the assembly switch on or off because validation never reads it.
 func ValidateReported(w wire.MemoryEntry) (*proto.AssistantEntryWhere, *proto.AssistantEntryWho, *proto.AssistantEntryWhen, bool, map[string]int) {
 	text := strings.TrimSpace(w.Text)
 	switch {
@@ -73,8 +77,9 @@ func ValidateReported(w wire.MemoryEntry) (*proto.AssistantEntryWhere, *proto.As
 
 // Decode validates and maps the optional where/who/when blocks without the
 // entry-base rules. ok reports whether every present block was valid; an
-// invalid dimension is nil without suppressing the others. Callers that keep
-// the entry regardless use DecodeReported.
+// invalid dimension is nil without suppressing the others, except an explicit
+// todo_closed end, which keeps a fail-closed close constraint. Callers that
+// keep the entry regardless use DecodeReported.
 func Decode(w wire.MemoryEntry) (*proto.AssistantEntryWhere, *proto.AssistantEntryWho, *proto.AssistantEntryWhen, bool) {
 	where, who, when, drops := DecodeReported(w)
 	return where, who, when, len(drops) == 0
@@ -98,6 +103,9 @@ func decodeReported(w wire.MemoryEntry) (*proto.AssistantEntryWhere, *proto.Assi
 	when, reason := whenOfReason(w.When)
 	if reason != "" {
 		when, drops = nil, AddDrop(drops, "when", reason)
+		if w.When != nil && w.When.End != nil && w.When.End.Event == "todo_closed" {
+			when = &proto.AssistantEntryWhen{End: &proto.AssistantEntryWhenEnd{Event: "todo_closed"}}
+		}
 	}
 	return where, who, when, drops
 }

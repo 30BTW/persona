@@ -785,6 +785,10 @@ func (b *BusHub) DeviceCall(ctx context.Context, p DeviceCall) (json.RawMessage,
 	if nodeproto.SupportsRetireCancel(p.Method) {
 		method = assistantwire.DeviceRetireMethod
 	}
+	var err error
+	if p.Params, err = devicewire.ResolveNodeParams(ctx, p.Method, p.Params); err != nil {
+		return nil, beforeNodeWrite(devicewire.SessionPolicyMethod(p.Method), err)
+	}
 	out, err := buswire.Call(ctx, b.client, method, p)
 	var re *rpc.Error
 	if method == assistantwire.DeviceRetireMethod && nodeproto.FallsBackToLegacyCall(p.Method) &&

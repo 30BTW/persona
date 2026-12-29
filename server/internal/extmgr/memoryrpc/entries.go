@@ -192,7 +192,7 @@ func DecodePageFiltered(raw json.RawMessage, most int, drops *map[string]int, al
 		}
 		decodeMemoryDimension(rawEntry.Where, &w.Where, drops, "where")
 		decodeMemoryDimension(rawEntry.Who, &w.Who, drops, "who")
-		decodeMemoryDimension(rawEntry.When, &w.When, drops, "when")
+		decodeMemoryWhen(rawEntry.When, &w.When, drops)
 		page.Entries = append(page.Entries, w)
 	}
 	return page, nil
@@ -208,6 +208,33 @@ func decodeMemoryDimension[T any](raw json.RawMessage, dst **T, drops *map[strin
 		*dst = nil
 		memoryDimensionDrop(drops, dimension, "json_type")
 	}
+}
+
+func decodeMemoryWhen(raw json.RawMessage, dst **wire.MemoryWhen, drops *map[string]int) {
+	if len(raw) == 0 {
+		return
+	}
+	if err := json.Unmarshal(raw, dst); err == nil {
+		return
+	}
+	*dst = todoClosedWhen(raw)
+	memoryDimensionDrop(drops, "when", "json_type")
+}
+
+func todoClosedWhen(raw json.RawMessage) *wire.MemoryWhen {
+	var shape struct {
+		End *struct {
+			Event json.RawMessage `json:"event"`
+		} `json:"end"`
+	}
+	if json.Unmarshal(raw, &shape) != nil || shape.End == nil {
+		return nil
+	}
+	var event string
+	if json.Unmarshal(shape.End.Event, &event) != nil || event != "todo_closed" {
+		return nil
+	}
+	return &wire.MemoryWhen{End: &wire.MemoryWhenEnd{Event: event}}
 }
 
 func memoryDimensionDrop(drops *map[string]int, dimension, reason string) {

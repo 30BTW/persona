@@ -103,11 +103,11 @@ func TestWhenAllowsDatePrecisionsAndTodoEvent(t *testing.T) {
 		return &proto.AssistantEntryWhenEnd{Date: date}
 	}
 	cases := []struct {
-		name   string
-		when   *proto.AssistantEntryWhen
-		now    time.Time
-		closed func(string) bool
-		want   bool
+		name  string
+		when  *proto.AssistantEntryWhen
+		now   time.Time
+		state func(string) int
+		want  bool
 	}{
 		{"year start reached", qaWhen("limited", "2026", nil), qaNow, nil, true},
 		{"year start future", qaWhen("limited", "2027", nil), qaNow, nil, false},
@@ -121,9 +121,11 @@ func TestWhenAllowsDatePrecisionsAndTodoEvent(t *testing.T) {
 		{"month end elapsed", qaWhen("limited", "", dateEnd("2026-11")), qaNow, nil, false},
 		{"day end includes that day", qaWhen("limited", "", dateEnd("2026-12-07")), qaNow, nil, true},
 		{"day end elapsed", qaWhen("limited", "", dateEnd("2026-12-06")), qaNow, nil, false},
-		{"closed todo hides", qaWhen("limited", "", &proto.AssistantEntryWhenEnd{Event: "todo_closed", Ref: "qa-todo"}), qaNow, func(ref string) bool { return ref == "qa-todo" }, false},
-		{"open todo stays", qaWhen("limited", "", &proto.AssistantEntryWhenEnd{Event: "todo_closed", Ref: "qa-todo"}), qaNow, func(string) bool { return false }, true},
-		{"unresolved todo stays", qaWhen("limited", "", &proto.AssistantEntryWhenEnd{Event: "todo_closed", Ref: "qa-todo"}), qaNow, nil, true},
+		{"closed todo hides", qaWhen("limited", "", &proto.AssistantEntryWhenEnd{Event: "todo_closed", Ref: "qa-todo"}), qaNow, func(string) int { return TodoStateClosed }, false},
+		{"open todo stays", qaWhen("limited", "", &proto.AssistantEntryWhenEnd{Event: "todo_closed", Ref: "qa-todo"}), qaNow, func(string) int { return TodoStateOpen }, true},
+		{"unknown todo hides", qaWhen("limited", "", &proto.AssistantEntryWhenEnd{Event: "todo_closed", Ref: "qa-todo"}), qaNow, func(string) int { return TodoStateUnknown }, false},
+		{"unresolved todo hides", qaWhen("limited", "", &proto.AssistantEntryWhenEnd{Event: "todo_closed", Ref: "qa-todo"}), qaNow, nil, false},
+		{"empty todo ref hides", qaWhen("limited", "", &proto.AssistantEntryWhenEnd{Event: "todo_closed", Ref: "  "}), qaNow, func(string) int { return TodoStateOpen }, false},
 		{"any mode still honors an explicit end", qaWhen("any", "", dateEnd("2026-12-06")), qaNow, nil, false},
 		{"malformed start fails open", qaWhen("limited", "2026-1", nil), qaNow, nil, true},
 		{"zero now fails open", qaWhen("limited", "2027", dateEnd("2025")), time.Time{}, nil, true},
@@ -131,7 +133,7 @@ func TestWhenAllowsDatePrecisionsAndTodoEvent(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := Allows(nil, nil, tc.when, CurrentPlace(SystemPersona, "", "", ""), false, "worker", tc.now, tc.closed); got != tc.want {
+			if got := Allows(nil, nil, tc.when, CurrentPlace(SystemPersona, "", "", ""), false, "worker", tc.now, tc.state); got != tc.want {
 				t.Fatalf("Allows = %v, want %v", got, tc.want)
 			}
 		})

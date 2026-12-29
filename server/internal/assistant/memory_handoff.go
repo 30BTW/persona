@@ -77,7 +77,7 @@ func (s *Service) handOffMemory(ctx context.Context, t PlanTask, machine string)
 		}
 		a.Entries, recheck = kbtools.NewWithSync(kbToolsHost{s}, s.ext).PrepareTaskHandoff(ctx, trace, local, t.Title, t.Goal, t.Prompt, t.Project, f.MemoryLang, authorize)
 	}
-	a.dispatch = memoryapp.NewDispatch(a.Entries, local, answerLanguage(s.hello(ctx).Locale), recheck)
+	a.dispatch = memoryapp.NewDispatch(a.Entries, local, answerLanguage(s.hello(ctx).Locale), recheck).WithTodoStateIf(f.MemoryCheck, memoryapp.TodoStateLookup(s.store(), s.location))
 	a.project = t.Project
 	return a
 }

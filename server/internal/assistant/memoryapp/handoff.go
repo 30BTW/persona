@@ -44,10 +44,10 @@ func MemoryExecutor(e proto.AssistantEntry, check bool, role string) string {
 }
 
 // EntryApplicable checks an extension entry's applicability triple. Ledger entries and
-// the switch-off path are unchanged; unknown facts fail open inside Allows.
-func EntryApplicable(e proto.AssistantEntry, check bool, place [4]string, main bool, role string, now time.Time, todoClosed func(string) bool) bool {
+// the switch-off path are unchanged; an unresolved to-do reference fails closed inside Allows.
+func EntryApplicable(e proto.AssistantEntry, check bool, place [4]string, main bool, role string, now time.Time, todoState func(string) int) bool {
 	return !check || !strings.HasPrefix(string(e.ID), ExtensionEntryIDPrefix) ||
-		Allows(e.Where, e.Who, e.When, place, main, role, now, todoClosed)
+		Allows(e.Where, e.Who, e.When, place, main, role, now, todoState)
 }
 
 // OnTopic reports whether every information category is known and carried by

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/assistant/todo/state"
 	"github.com/nwverse/persona/server/internal/assistant/todo/state/stateadapt"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -111,6 +112,15 @@ func restoreAt(now time.Time, record Record, doneAt, seenAt, somedayUntil *time.
 	if record.Lifecycle == "" || record.ExecutionState == "" {
 		seen := doneAt != nil && seenAt != nil && !seenAt.Before(*doneAt)
 		completion = stateadapt.LegacyCompletion(doneAt != nil, doneBy, seen, startError)
+		if supervision == "cancelled" {
+			var latest struct {
+				Verdict string    `json:"verdict"`
+				At      time.Time `json:"at"`
+			}
+			if json.Unmarshal([]byte(review), &latest) == nil && projection.CancelledFailedStart(startError, doneBy, doneAt, latest.Verdict, latest.At) {
+				completion = stateadapt.LegacyCompletion(true, "cancelled", seen, "")
+			}
+		}
 		activity = stateadapt.LegacyActivity(someday, supervision, id, review, wait, ask)
 	}
 	snapshot, err := stateadapt.Restore(stateadapt.Record(record), completion, activity)
