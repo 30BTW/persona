@@ -334,3 +334,42 @@ func TestTranscribeEmptyResponseFailsClosed(t *testing.T) {
 		}
 	}
 }
+
+func TestParseWAVHeaderRejectsMalformedAndNonPCM(t *testing.T) {
+	valid := encodeWAV([]byte{1, 2, 3, 4})
+	off, rate, ok := parseWAVHeader(valid)
+	if !ok || off != 44 || rate != sampleRate {
+		t.Fatalf("valid WAV rejected: off=%d rate=%d ok=%v", off, rate, ok)
+	}
+
+	// data chunk before fmt chunk must be rejected.
+	dataFirst := make([]byte, 44)
+	copy(dataFirst[0:4], "RIFF")
+	copy(dataFirst[8:12], "WAVE")
+	copy(dataFirst[12:16], "data")
+	if _, _, ok := parseWAVHeader(dataFirst); ok {
+		t.Fatal("parseWAVHeader accepted data chunk before fmt")
+	}
+
+	// Non-PCM format (IEEE float = 3), stereo (channels = 2), 8-bit must be rejected.
+	for _, tc := range []struct {
+		name   string
+		mutate func(b []byte)
+	}{
+		{"ieee float format", func(b []byte) { binary.LittleEndian.PutUint16(b[20:22], 3) }},
+		{"stereo channels", func(b []byte) { binary.LittleEndian.PutUint16(b[22:24], 2) }},
+		{"8-bit sample width", func(b []byte) { binary.LittleEndian.PutUint16(b[34:36], 8) }},
+		{"huge junk chunk size", func(b []byte) {
+			copy(b[12:16], "JUNK")
+			binary.LittleEndian.PutUint32(b[16:20], 0x7fffffff)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			buf := append([]byte(nil), valid...)
+			tc.mutate(buf)
+			if _, _, ok := parseWAVHeader(buf); ok {
+				t.Fatalf("parseWAVHeader accepted %s", tc.name)
+			}
+		})
+	}
+}

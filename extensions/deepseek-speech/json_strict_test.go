@@ -219,3 +219,44 @@ func TestSettingsRejectsControlAndBidiSecret(t *testing.T) {
 		t.Fatalf("upstream called %d times for invalid secrets", hits)
 	}
 }
+
+func TestStrictJSONAdditiveLargeNumbersAndLoneSurrogates(t *testing.T) {
+	t.Run("additive unknown fields allow numbers outside float64 while typed fields still reject", func(t *testing.T) {
+		form, err := decodeSettingsConfig(json.RawMessage(`{"voice":"tide","future_huge":1e400}`))
+		if err != nil || form.voice() != voiceTide {
+			t.Fatalf("decodeSettingsConfig rejected additive huge number: form=%+v err=%v", form, err)
+		}
+		if err := validateFrameJSON([]byte(`{"type":"start","future_huge":1e400}`)); err != nil {
+			t.Fatalf("validateFrameJSON rejected additive huge number: %v", err)
+		}
+		if _, err := decodeSettingsConfig(json.RawMessage(`{"advanced":{"live_window_s":1e400}}`)); err == nil {
+			t.Fatal("typed integer field accepted out-of-range number")
+		}
+	})
+
+	t.Run("lone UTF-16 surrogate escapes are rejected while valid surrogate pairs pass", func(t *testing.T) {
+		for _, bad := range []string{
+			`{"text":"\ud800"}`,
+			`{"text":"\udc00"}`,
+			`{"text":"\ud800x"}`,
+			`{"text":"x\udc00"}`,
+			`{"\ud800":"v"}`,
+			`{"text":"\ud800\ud800"}`,
+		} {
+			if err := checkStrictObject([]byte(bad), maxConfigBytes); err == nil {
+				t.Fatalf("accepted lone UTF-16 surrogate: %s", bad)
+			}
+			if _, err := decodeSpeakRequest([]byte(bad)); err == nil {
+				t.Fatalf("decodeSpeakRequest accepted lone surrogate: %s", bad)
+			}
+		}
+		for _, good := range []string{
+			`{"text":"\ud83d\ude00"}`,
+			`{"text":"\\ud800"}`,
+		} {
+			if _, err := decodeSpeakRequest([]byte(good)); err != nil {
+				t.Fatalf("valid JSON %s rejected: %v", good, err)
+			}
+		}
+	})
+}

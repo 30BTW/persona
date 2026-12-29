@@ -314,3 +314,50 @@ func TestSpeakAcceptsLangField(t *testing.T) {
 		t.Fatalf("upstream called %d time(s) for rejected bodies", hits-before)
 	}
 }
+
+func TestSpeakRejectsControlAndBidiCharsWhilePreservingSafeText(t *testing.T) {
+	origURL := deepSeekTTSURL
+	t.Cleanup(func() { deepSeekTTSURL = origURL })
+
+	var hits int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		w.Header().Set("Content-Type", "audio/pcm")
+		_, _ = w.Write([]byte{1, 2, 3, 4})
+	}))
+	defer srv.Close()
+	deepSeekTTSURL = srv.URL + "/v1/tools/tts"
+
+	pl := newPlugin(settingsForm{}, "sk-test-key", "en", nil)
+	h := pl.Handler()
+
+	// Safe whitespace (\n, \t) and ZWJ emoji remain accepted.
+	for _, body := range []string{
+		`{"text":"line 1\nline 2\tok"}`,
+		"{\"text\":\"family \U0001f469\u200d\U0001f467\"}",
+	} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/speech/deepseek/speak", bytes.NewBufferString(body)))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("safe body %q rejected with %d: %s", body, rec.Code, rec.Body.String())
+		}
+	}
+
+	before := hits
+	for _, body := range []string{
+		`{"text":"hello\u0000world"}`,
+		`{"text":"hello\u001b[31m"}`,
+		`{"text":"hello\u202eworld"}`,
+		`{"text":"hello","lang":"en\u202e"}`,
+		`{"text":"hello","lang":"en\nX: 1"}`,
+	} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/speech/deepseek/speak", bytes.NewBufferString(body)))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("unsafe body %q got %d, want 400", body, rec.Code)
+		}
+	}
+	if hits != before {
+		t.Fatalf("upstream called %d times for unsafe speak bodies", hits-before)
+	}
+}

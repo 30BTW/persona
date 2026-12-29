@@ -56,21 +56,21 @@ func synthesize(ctx context.Context, client *http.Client, endpoint, key, voice, 
 	resp, err := client.Do(req)
 	if err != nil {
 		closeResponseBody(resp)
-		return &failure{service: serviceTTS, kind: failNetwork, err: err}
+		return scrubError(&failure{service: serviceTTS, kind: failNetwork, err: err}, key)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		msg := readErrorMessage(resp.Body)
-		return &failure{
+		return scrubError(&failure{
 			service: serviceTTS,
 			kind:    classifyHTTP(resp.StatusCode, msg),
 			status:  resp.StatusCode,
 			msg:     msg,
-		}
+		}, key)
 	}
 	if err := checkTTSContentType(resp); err != nil {
-		return err
+		return scrubError(err, key)
 	}
 
 	var carry byte
@@ -109,7 +109,7 @@ func synthesize(ctx context.Context, client *http.Client, endpoint, key, voice, 
 			if readErr == io.EOF {
 				return nil
 			}
-			return &failure{service: serviceTTS, kind: failNetwork, err: readErr}
+			return scrubError(&failure{service: serviceTTS, kind: failNetwork, err: readErr}, key)
 		}
 	}
 }

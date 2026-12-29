@@ -109,6 +109,7 @@ type Plugin struct {
 
 	cfgMu  sync.RWMutex
 	cfgGen uint64
+	initMu sync.Mutex // serializes initialization generations and board commits
 
 	jobs   atomic.Int64
 	speaks atomic.Int64
@@ -221,23 +222,77 @@ func Program() ext.Program {
 	return ext.Program{
 		ID: ExtensionID, Version: version, Manifest: manifest,
 		Init: func(ctx context.Context, init *ext.Init, hub *ext.Hub) (map[string]any, error) {
-			form, err := decodeSettingsConfig(init.InitializeParams.Config)
-			if err != nil {
-				// Never keep a half-parsed form or the previous credential:
-				// publish a safe empty configuration and close pooled conns.
-				pl.configure(settingsForm{}, "", pl.snapshot().lang, init.InitializeParams.Active)
-				pl.board.load("", "")
-				return nil, &ext.Error{Code: "invalid_params", Message: "invalid extension configuration"}
+			if err := pl.initialize(init); err != nil {
+				return nil, err
 			}
-			key := normalizedSecret(init.InitializeParams.Secrets[SecretKey])
-			lang := language(init.Hub.Locale, pl.snapshot().lang)
-			pl.configure(form, key, lang, init.InitializeParams.Active)
-			pl.board.load(ext.Env().Data, fingerprint(key, form))
 			return nil, nil
 		},
 		Namespaces: map[string]ext.Handler{"settings": pl.settings},
 		UI:         map[string]ext.Page{StatusPage: {Render: pl.renderStatus, Action: pl.statusAction}},
 		HTTP:       pl.Handler(),
+	}
+}
+
+// initialize atomically applies one initialization generation. Invalid or
+// missing configuration clears the previous credentials, client and status so
+// an earlier generation cannot linger.
+func (pl *Plugin) initialize(init *ext.Init) error {
+	pl.initMu.Lock()
+	defer pl.initMu.Unlock()
+	if init == nil {
+		pl.clearRuntimeLocked()
+		return &ext.Error{Code: "invalid_params", Message: "missing initialization parameters"}
+	}
+	form, err := decodeSettingsConfig(init.InitializeParams.Config)
+	if err != nil {
+		pl.clearRuntimeLocked()
+		return &ext.Error{Code: "invalid_params", Message: "invalid extension configuration"}
+	}
+	rawKey := strings.TrimSpace(init.InitializeParams.Secrets[SecretKey])
+	if !validSecret(rawKey) {
+		pl.clearRuntimeLocked()
+		return &ext.Error{Code: "invalid_params", Message: "invalid API key"}
+	}
+
+	prevLang := pl.snapshot().lang
+	lang := language(init.Hub.Locale, prevLang)
+	dataDir := init.Info().DataDir
+	if dataDir == "" {
+		dataDir = ext.Env().Data
+	}
+	print := fingerprint(rawKey, form)
+	path, asr, tts := pl.board.prepare(dataDir, print)
+
+	pl.cfgMu.Lock()
+	oldClient := pl.client
+	pl.form = form
+	pl.key = rawKey
+	pl.lang = lang
+	pl.active = init.InitializeParams.Active
+	pl.client = newAPIClient()
+	pl.cfgGen++
+	pl.board.install(print, path, asr, tts)
+	pl.cfgMu.Unlock()
+
+	if oldClient != nil {
+		oldClient.CloseIdleConnections()
+	}
+	return nil
+}
+
+func (pl *Plugin) clearRuntimeLocked() {
+	pl.cfgMu.Lock()
+	oldClient := pl.client
+	pl.form = settingsForm{}
+	pl.key = ""
+	pl.active = nil
+	pl.client = newAPIClient()
+	pl.cfgGen++
+	pl.board.reset()
+	pl.cfgMu.Unlock()
+
+	if oldClient != nil {
+		oldClient.CloseIdleConnections()
 	}
 }
 
@@ -270,8 +325,6 @@ func (pl *Plugin) settings(ctx context.Context, method string, raw json.RawMessa
 	if rawKey != "" && key != rawKey {
 		return nil, &ext.Error{Code: "invalid_params", Message: "invalid API key"}
 	}
-	ctx, cancel := context.WithTimeout(ctx, checkMost)
-	defer cancel()
 	snap := pl.snapshot()
 	client := snap.client
 	if params.Proxy != "" {

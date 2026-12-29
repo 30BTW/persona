@@ -222,3 +222,37 @@ func TestStrictJSONConcreteCases(t *testing.T) {
 		t.Fatalf("valid speak body rejected: %v", err)
 	}
 }
+
+func TestRapidStrictObjectRejectsLoneSurrogatesAndAcceptsPairs(t *testing.T) {
+	var loneRejected, pairAccepted int
+	rapid.Check(t, func(rt *rapid.T) {
+		prefix := rapid.StringMatching(`[a-z]{0,5}`).Draw(rt, "prefix")
+		suffix := rapid.StringMatching(`[a-z]{0,5}`).Draw(rt, "suffix")
+		hi := rapid.IntRange(0xD800, 0xDBFF).Draw(rt, "hi")
+		lo := rapid.IntRange(0xDC00, 0xDFFF).Draw(rt, "lo")
+
+		// Lone high surrogate must be rejected.
+		loneHi := fmt.Sprintf(`{"text":"%s\u%04x%s"}`, prefix, hi, suffix)
+		if err := checkStrictObject([]byte(loneHi), maxConfigBytes); err == nil {
+			rt.Fatalf("accepted lone high surrogate: %s", loneHi)
+		}
+		loneRejected++
+
+		// Lone low surrogate must be rejected.
+		loneLo := fmt.Sprintf(`{"text":"%s\u%04x%s"}`, prefix, lo, suffix)
+		if err := checkStrictObject([]byte(loneLo), maxConfigBytes); err == nil {
+			rt.Fatalf("accepted lone low surrogate: %s", loneLo)
+		}
+		loneRejected++
+
+		// Valid high+low surrogate pair must be accepted.
+		pair := fmt.Sprintf(`{"text":"%s\u%04x\u%04x%s"}`, prefix, hi, lo, suffix)
+		if err := checkStrictObject([]byte(pair), maxConfigBytes); err != nil {
+			rt.Fatalf("rejected valid surrogate pair %s: %v", pair, err)
+		}
+		pairAccepted++
+	})
+	if loneRejected < 100 || pairAccepted < 50 {
+		t.Fatalf("anti-vacuity: loneRejected=%d pairAccepted=%d", loneRejected, pairAccepted)
+	}
+}

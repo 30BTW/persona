@@ -1,10 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"io"
+	"log"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -98,4 +102,136 @@ func TestCloseResponseBodyIsNilSafeAndClosesOnce(t *testing.T) {
 	}
 	closeResponseBody(nil)
 	closeResponseBody(&http.Response{})
+}
+
+func TestRedactSecretsClosesBlindSpots(t *testing.T) {
+	t.Run("URL passwords with parens/brackets and malformed authority overlap", func(t *testing.T) {
+		cases := map[string]string{
+			`Post "https://user:p)ss@proxy.example:8080/v1"`:          "p)ss",
+			`Post "https://user:p]ss@proxy.example:8080/v1"`:          "p]ss",
+			`proxy(https://user:p)ss@proxy.example:8080/v1)`:          "p)ss",
+			`https://host]https://user:overlap_secret@proxy.example/`: "overlap_secret",
+		}
+		for in, secret := range cases {
+			out := redactSecrets(in, "")
+			if strings.Contains(out, secret) {
+				t.Errorf("input %q leaked %q in %q", in, secret, out)
+			}
+		}
+	})
+
+	t.Run("query credentials and nested query URLs preserve non-secret params", func(t *testing.T) {
+		cases := []struct {
+			in     string
+			secret string
+			keep   string
+		}{
+			{"https://api.example/v1?key=qsec123&mode=live", "qsec123", "mode=live"},
+			{"https://api.example/v1?api_key=aksec123&ok=1", "aksec123", "ok=1"},
+			{"https://api.example/v1?signature=sigsec123&id=9", "sigsec123", "id=9"},
+			{"https://api.example/v1?next=https://x.example?key=nestedsec123&keep=yes", "nestedsec123", "keep=yes"},
+		}
+		for _, tc := range cases {
+			out := redactSecrets(tc.in, "")
+			if strings.Contains(out, tc.secret) {
+				t.Errorf("input %q leaked %q in %q", tc.in, tc.secret, out)
+			}
+			if !strings.Contains(out, tc.keep) {
+				t.Errorf("input %q lost non-secret %q in %q", tc.in, tc.keep, out)
+			}
+		}
+	})
+
+	t.Run("quoted keys/values, JSON, env names, bare Basic and auth schemes", func(t *testing.T) {
+		cases := map[string]string{
+			`{"api_key":"jsonsec123"}`:                              "jsonsec123",
+			`{"password": "pwsec123"}`:                              "pwsec123",
+			`api_key="quotedsec123"`:                                "quotedsec123",
+			`Authorization: "Bearer qtok123"`:                       "qtok123",
+			`"Authorization" : "Basic dXNlcjpwYXNz"`:                "dXNlcjpwYXNz",
+			`DEEPSEEK_API_KEY=envsec123`:                            "envsec123",
+			`proxy rejected Basic dXNlcjpwYXNz`:                     "dXNlcjpwYXNz",
+			`Authorization: Token toksec123`:                        "toksec123",
+			`Authorization: Digest username="u", response="digsec"`: "digsec",
+			`Authorization: OAuth oauth_token="osecret"`:            "osecret",
+			`Authorization: CustomV2 csec123`:                       "csec123",
+			`Authorization: Basic   dXNlcjpwYXNz`:                   "dXNlcjpwYXNz",
+		}
+		for in, secret := range cases {
+			out := redactSecrets(in, "")
+			if strings.Contains(out, secret) {
+				t.Errorf("input %q leaked %q in %q", in, secret, out)
+			}
+		}
+		// Ordinary prose containing "basically" must not be corrupted.
+		if got := redactSecrets("basically fine", ""); got != "basically fine" {
+			t.Errorf("ordinary word corrupted: %q", got)
+		}
+		// Already-redacted markers and compound names must stay idempotent without trailing ']'.
+		for _, tc := range []struct {
+			in, tok, want string
+		}{
+			{"Authorization: Bearer sk-abc123", "sk-abc123", "Authorization: Bearer [REDACTED]"},
+			{"access_token=tok123&ok=1", "", "access_token=[REDACTED]&ok=1"},
+			{"Authorization: Bearer [REDACTED]leaked_suffix", "", "Authorization: Bearer [REDACTED]"},
+		} {
+			if got := redactSecrets(tc.in, tc.tok); got != tc.want {
+				t.Errorf("redactSecrets(%q, %q) = %q, want %q", tc.in, tc.tok, got, tc.want)
+			}
+		}
+	})
+
+	t.Run("path-escaped token and proxy env password", func(t *testing.T) {
+		tok := "custom+tok/abc=1"
+		escaped := url.PathEscape(tok)
+		if out := redactSecrets("path /v1/"+escaped+"/err", tok); strings.Contains(out, escaped) {
+			t.Errorf("path-escaped token leaked: %q", out)
+		}
+		t.Setenv("HTTPS_PROXY", "http://proxyuser:envProxyPass99@127.0.0.1:8080")
+		if out := redactSecrets("proxy failed with envProxyPass99", ""); strings.Contains(out, "envProxyPass99") {
+			t.Errorf("HTTPS_PROXY password leaked: %q", out)
+		}
+	})
+
+	t.Run("non-sk candidate key does not leak in checkSettings logs or upstream errors", func(t *testing.T) {
+		origTTS := deepSeekTTSURL
+		origASR := deepSeekASRURL
+		t.Cleanup(func() {
+			deepSeekTTSURL = origTTS
+			deepSeekASRURL = origASR
+		})
+
+		const customKey = "opaque_candidate_key_98765"
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":{"message":"rejected ` + customKey + `"}}`))
+		}))
+		defer srv.Close()
+		deepSeekTTSURL = srv.URL + "/v1/tools/tts"
+		deepSeekASRURL = srv.URL + "/v1/tools/asr"
+
+		var logBuf bytes.Buffer
+		pl := newPlugin(settingsForm{}, "active-different-key", "en", log.New(&logBuf, "", 0))
+		res := pl.checkSettings(t.Context(), settingsForm{}, customKey, srv.Client())
+		if res.Ok {
+			t.Fatal("expected checkSettings failure")
+		}
+		if strings.Contains(logBuf.String(), customKey) {
+			t.Fatalf("checkSettings log leaked candidate key: %q", logBuf.String())
+		}
+		_, err := transcribeWAV(t.Context(), srv.Client(), deepSeekASRURL, customKey, make([]byte, bytesPerSec/2), 0)
+		if err == nil || strings.Contains(err.Error(), customKey) {
+			t.Fatalf("transcribeWAV error leaked request key: %v", err)
+		}
+		err = synthesize(t.Context(), srv.Client(), deepSeekTTSURL, customKey, voiceStella, "hi", func(int, []byte) error { return nil })
+		if err == nil || strings.Contains(err.Error(), customKey) {
+			t.Fatalf("synthesize error leaked request key: %v", err)
+		}
+	})
+
+	t.Run("validSecret rejects C1 control characters", func(t *testing.T) {
+		if validSecret("sk-ok\u009b31m") {
+			t.Fatal("validSecret accepted C1 CSI control character")
+		}
+	})
 }

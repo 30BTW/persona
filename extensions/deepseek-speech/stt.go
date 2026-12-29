@@ -74,28 +74,29 @@ func transcribeWAV(ctx context.Context, client *http.Client, endpoint, key strin
 	resp, err := client.Do(req)
 	if err != nil {
 		closeResponseBody(resp)
-		return sttResult{}, &failure{service: serviceASR, kind: failNetwork, err: err}
+		return sttResult{}, scrubError(&failure{service: serviceASR, kind: failNetwork, err: err}, key)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		msg := readErrorMessage(resp.Body)
-		return sttResult{}, &failure{
+		return sttResult{}, scrubError(&failure{
 			service: serviceASR,
 			kind:    classifyHTTP(resp.StatusCode, msg),
 			status:  resp.StatusCode,
 			msg:     msg,
-		}
+		}, key)
 	}
 
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, sttResponseLimit+1))
 	if err != nil {
-		return sttResult{}, &failure{service: serviceASR, kind: failNetwork, err: err}
+		return sttResult{}, scrubError(&failure{service: serviceASR, kind: failNetwork, err: err}, key)
 	}
 	if len(raw) > sttResponseLimit {
 		return sttResult{}, &failure{service: serviceASR, kind: failFailed, msg: "transcription response exceeded 4 MiB"}
 	}
-	return parseSTTResponse(raw, resp.StatusCode, chunkStart, chunkDur)
+	res, err := parseSTTResponse(raw, resp.StatusCode, chunkStart, chunkDur)
+	return res, scrubError(err, key)
 }
 
 func isNonEmptyJSONError(raw json.RawMessage) bool {

@@ -443,3 +443,429 @@ func assertServiceOK(rt *rapid.T, label string, got *serviceState, want *bool) {
 		rt.Fatalf("%s: got %+v, want ok=%v", label, got, *want)
 	}
 }
+
+func TestCheckSettingsFencesStaleCandidateAndParentDeadline(t *testing.T) {
+	origTTS := deepSeekTTSURL
+	origCheckMost := checkMost
+	origInterval := testInterval
+	t.Cleanup(func() {
+		deepSeekTTSURL = origTTS
+		checkMost = origCheckMost
+		testInterval = origInterval
+	})
+
+	t.Run("stale candidate checkSettings does not clobber rotated generation on disk", func(t *testing.T) {
+		const (
+			initKey      = "sk-deepseek-gen1-key-0123456789"
+			candidateKey = "sk-deepseek-cand-key-0123456789"
+			rotatedKey   = "sk-deepseek-gen2-key-0123456789"
+		)
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		var enterOnce sync.Once
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Authorization") == "Bearer "+candidateKey {
+				enterOnce.Do(func() { close(entered) })
+				<-release
+			}
+			w.Header().Set("Content-Type", "audio/pcm")
+			_, _ = w.Write([]byte{1, 2, 3, 4})
+		}))
+		defer srv.Close()
+		deepSeekTTSURL = srv.URL + "/v1/tools/tts"
+
+		dataDir := t.TempDir()
+		form := settingsForm{Voice: voiceStella}
+		pl := newPlugin(form, initKey, "en", nil)
+		pl.replaceClient(srv.Client())
+		pl.board.load(dataDir, fingerprint(initKey, form))
+
+		done := make(chan wire.SettingsCheckResult, 1)
+		go func() {
+			done <- pl.checkSettings(t.Context(), form, candidateKey, srv.Client())
+		}()
+		<-entered
+
+		// Rotate to rotatedKey and persist a healthy TTS status while candidateKey check is in flight.
+		rotPrint := fingerprint(rotatedKey, form)
+		pl.configure(form, rotatedKey, "en", nil)
+		pl.board.load(dataDir, rotPrint)
+		pl.board.put(rotPrint, serviceTTS, &serviceState{OK: true, Source: sourceTest})
+
+		close(release)
+		res := <-done
+		if !res.Ok {
+			t.Fatalf("candidate checkSettings failed unexpectedly: %+v", res)
+		}
+
+		// status.json on disk must still belong to rotatedKey, not stale candidateKey.
+		var reloaded board
+		reloaded.load(dataDir, rotPrint)
+		_, diskTTS := reloaded.get()
+		if diskTTS == nil || !diskTTS.OK {
+			t.Fatalf("stale candidate checkSettings clobbered rotated generation status.json: %+v", diskTTS)
+		}
+	})
+
+	t.Run("parent deadline aborts checkSettings and statusAction without poisoning board or cooldown", func(t *testing.T) {
+		const key = "sk-deepseek-deadline-key-012345"
+		testInterval = time.Hour
+		checkMost = 5 * time.Second
+
+		var calls atomic.Int32
+		stopSrv := make(chan struct{})
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if calls.Add(1) <= 2 {
+				select {
+				case <-r.Context().Done():
+				case <-stopSrv:
+				}
+				return
+			}
+			w.Header().Set("Content-Type", "audio/pcm")
+			_, _ = w.Write([]byte{1, 2, 3, 4})
+		}))
+		defer func() {
+			close(stopSrv)
+			srv.Close()
+		}()
+		deepSeekTTSURL = srv.URL + "/v1/tools/tts"
+
+		form := settingsForm{Voice: voiceStella}
+		pl := newPlugin(form, key, "en", nil)
+		pl.replaceClient(srv.Client())
+		pl.board.load(t.TempDir(), fingerprint(key, form))
+		pl.board.put(fingerprint(key, form), serviceTTS, &serviceState{OK: true, Source: sourceTest})
+
+		// 1. Parent deadline on checkSettings must NOT overwrite healthy board.
+		dlCtx1, cancel1 := context.WithTimeout(t.Context(), 25*time.Millisecond)
+		defer cancel1()
+		_ = pl.checkSettings(dlCtx1, settingsForm{Voice: voiceStella}, key, srv.Client())
+		// Force a probe by changing voice or clearing tts first on a second plugin.
+		plCheck := newPlugin(form, key, "en", nil)
+		plCheck.replaceClient(srv.Client())
+		plCheck.board.load(t.TempDir(), fingerprint(key, form))
+		dlCtx2, cancel2 := context.WithTimeout(t.Context(), 25*time.Millisecond)
+		defer cancel2()
+		_ = plCheck.checkSettings(dlCtx2, form, key, srv.Client())
+		if _, tts := plCheck.board.get(); tts != nil {
+			t.Fatalf("parent deadline in checkSettings recorded failure on board: %+v", tts)
+		}
+
+		// 2. Parent deadline on statusAction must NOT overwrite healthy board or consume cooldown.
+		dlCtx3, cancel3 := context.WithTimeout(t.Context(), 25*time.Millisecond)
+		defer cancel3()
+		_, err := pl.statusAction(dlCtx3, &ext.UIRequest{Locale: "en", Action: "test"})
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("parent deadline statusAction err=%v, want DeadlineExceeded", err)
+		}
+		if _, tts := pl.board.get(); tts == nil || !tts.OK {
+			t.Fatalf("parent deadline in statusAction poisoned healthy board: %+v", tts)
+		}
+		// Cooldown was rolled back so an immediate retry probes and succeeds.
+		act, err := pl.statusAction(t.Context(), &ext.UIRequest{Locale: "en", Action: "test"})
+		if err != nil || pl.tests.Load() != 1 || act.Toast != message("en", "toast_ok") {
+			t.Fatalf("parent deadline consumed cooldown: err=%v tests=%d toast=%q", err, pl.tests.Load(), act.Toast)
+		}
+	})
+
+	t.Run("settings RPC records genuine upstream checkMost timeout", func(t *testing.T) {
+		const key = "sk-deepseek-timeout-key-012345"
+		checkMost = 40 * time.Millisecond
+		stopSrv := make(chan struct{})
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			select {
+			case <-r.Context().Done():
+			case <-stopSrv:
+			}
+		}))
+		defer func() {
+			close(stopSrv)
+			srv.Close()
+		}()
+		deepSeekTTSURL = srv.URL + "/v1/tools/tts"
+
+		form := settingsForm{Voice: voiceStella}
+		pl := newPlugin(form, key, "en", nil)
+		pl.replaceClient(srv.Client())
+		pl.board.load(t.TempDir(), fingerprint(key, form))
+
+		rawParams, _ := json.Marshal(wire.SettingsCheckParams{
+			Config:  json.RawMessage(`{"voice":"stella"}`),
+			Secrets: map[string]string{SecretKey: key},
+		})
+		resAny, err := pl.settings(t.Context(), "check", rawParams)
+		if err != nil {
+			t.Fatalf("settings RPC returned unexpected error: %v", err)
+		}
+		res := resAny.(wire.SettingsCheckResult)
+		if res.Ok {
+			t.Fatalf("expected timeout failure, got Ok=true")
+		}
+		_, tts := pl.board.get()
+		if tts == nil || tts.OK || tts.Kind != failNetwork {
+			t.Fatalf("genuine upstream checkMost timeout was not recorded on board: %+v", tts)
+		}
+	})
+
+	t.Run("voice change checkSettings preserves concurrent ASR update", func(t *testing.T) {
+		const key = "sk-deepseek-asr-keep-key-012345"
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			close(entered)
+			<-release
+			w.Header().Set("Content-Type", "audio/pcm")
+			_, _ = w.Write([]byte{1, 2, 3, 4})
+		}))
+		defer srv.Close()
+		deepSeekTTSURL = srv.URL + "/v1/tools/tts"
+
+		dataDir := t.TempDir()
+		form := settingsForm{Voice: voiceStella}
+		pl := newPlugin(form, key, "en", nil)
+		pl.replaceClient(srv.Client())
+		pl.board.load(dataDir, fingerprint(key, form))
+
+		nextForm := settingsForm{Voice: voiceTide}
+		done := make(chan wire.SettingsCheckResult, 1)
+		go func() {
+			done <- pl.checkSettings(t.Context(), nextForm, key, srv.Client())
+		}()
+		<-entered
+
+		// Concurrent ASR success lands while the voice-change TTS probe is in flight.
+		pl.board.recordIfCurrent(fingerprint(key, form), serviceASR, nil, 12*time.Millisecond, sourceUse)
+		close(release)
+		if res := <-done; !res.Ok {
+			t.Fatalf("voice change check failed: %+v", res)
+		}
+
+		var reloaded board
+		reloaded.load(dataDir, fingerprint(key, nextForm))
+		diskASR, diskTTS := reloaded.get()
+		if diskASR == nil || !diskASR.OK || diskTTS == nil || !diskTTS.OK {
+			t.Fatalf("concurrent ASR update lost during voice change check: asr=%+v tts=%+v", diskASR, diskTTS)
+		}
+	})
+}
+
+func TestProgramInitValidationAndSymlinkDirLoad(t *testing.T) {
+	t.Run("nil init fails closed without panicking", func(t *testing.T) {
+		prog := Program()
+		_, err := prog.Init(t.Context(), nil, nil)
+		if err == nil {
+			t.Fatal("Program().Init(nil) succeeded, want invalid_params error")
+		}
+	})
+
+	t.Run("invalid secret in Init fails closed and clears previous key", func(t *testing.T) {
+		prog := Program()
+		if _, err := prog.Init(t.Context(), &ext.Init{
+			InitializeParams: wire.InitializeParams{
+				Config:  json.RawMessage(`{"voice":"tide"}`),
+				Secrets: map[string]string{SecretKey: "sk-valid-key-123"},
+			},
+		}, nil); err != nil {
+			t.Fatalf("valid init failed: %v", err)
+		}
+
+		_, err := prog.Init(t.Context(), &ext.Init{
+			InitializeParams: wire.InitializeParams{
+				Config:  json.RawMessage(`{"voice":"stella"}`),
+				Secrets: map[string]string{SecretKey: "sk-bad\nX-Inject: 1"},
+			},
+		}, nil)
+		if err == nil {
+			t.Fatal("Init accepted invalid secret with newline")
+		}
+		var pe *ext.Error
+		if !errors.As(err, &pe) || pe.Code != "invalid_params" {
+			t.Fatalf("Init invalid secret error=%v, want invalid_params", err)
+		}
+		// Previous credential must be cleared: speech info must report setup=key.
+		rec := httptest.NewRecorder()
+		prog.HTTP.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/speech/deepseek/info", nil))
+		var info wire.SpeechInfo
+		if err := json.Unmarshal(rec.Body.Bytes(), &info); err != nil {
+			t.Fatal(err)
+		}
+		if info.Setup != setupKey {
+			t.Fatalf("after rejected Init, previous key survived: info=%+v", info)
+		}
+	})
+
+	t.Run("board.load refuses symlinked data directory", func(t *testing.T) {
+		realDir := t.TempDir()
+		payload := []byte(`{"print":"fp","tts":{"ok":true,"source":"test"}}`)
+		if err := os.WriteFile(filepath.Join(realDir, statusFile), payload, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		linkDir := filepath.Join(t.TempDir(), "data-link")
+		if err := os.Symlink(realDir, linkDir); err != nil {
+			t.Fatal(err)
+		}
+		var b board
+		b.load(linkDir, "fp")
+		if asr, tts := b.get(); asr != nil || tts != nil {
+			t.Fatalf("board.load followed symlinked data dir: asr=%+v tts=%+v", asr, tts)
+		}
+		if b.path != "" {
+			t.Fatalf("board.load retained path inside symlinked dir: %q", b.path)
+		}
+	})
+}
+
+func TestTranscriptionSessionPinnedToStartGeneration(t *testing.T) {
+	origASR := deepSeekASRURL
+	origRetries := retryDelays
+	t.Cleanup(func() {
+		deepSeekASRURL = origASR
+		retryDelays = origRetries
+	})
+	retryDelays = []time.Duration{0}
+
+	const startKey = "sk-deepseek-start-gen-key"
+	var sawEmptyAuth atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == "" {
+			sawEmptyAuth.Store(true)
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":{"message":"missing api key"}}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"request_id":  "req",
+			"text":        "pinned ok",
+			"duration_ms": 500,
+		})
+	}))
+	defer srv.Close()
+	deepSeekASRURL = srv.URL + "/v1/tools/asr"
+
+	dataDir := t.TempDir()
+	form := settingsForm{Advanced: advancedSettings{VADSilenceMS: 400, LiveWindowS: 10}}
+	pl := newPlugin(form, startKey, "en", nil)
+	pl.replaceClient(srv.Client())
+	pl.board.load(dataDir, fingerprint(startKey, form))
+
+	conn, closeWS := dialTestWS(t, pl)
+	defer closeWS()
+
+	sendFrame(t, conn, wire.TranscriptionFrame{Type: wire.TFStart, Mode: wire.TranscriptionLive})
+	if ready := readFrame(t, conn); ready.Type != wire.TFReady {
+		t.Fatalf("first frame = %+v, want ready", ready)
+	}
+
+	// Clear configuration to empty key while session is active.
+	emptyPrint := fingerprint("", form)
+	pl.configure(form, "", "en", nil)
+	pl.board.load(dataDir, emptyPrint)
+
+	sendAudio(t, conn, makeTonePCM(500*time.Millisecond, 2500))
+	sendAudio(t, conn, makeSilencePCM(500*time.Millisecond))
+	sendFrame(t, conn, wire.TranscriptionFrame{Type: wire.TFEnd})
+
+	for {
+		f := readFrame(t, conn)
+		if f.Type == wire.TFDone || (f.Type == wire.TFError && f.Fatal) {
+			break
+		}
+	}
+	if sawEmptyAuth.Load() {
+		t.Fatal("active transcription worker sent an unauthenticated request after key clear")
+	}
+	if asr, _ := pl.board.get(); asr != nil {
+		t.Fatalf("session from previous generation wrote status onto empty-key generation: %+v", asr)
+	}
+}
+
+func TestConcurrentInitializeAndSnapshotBoardCoherency(t *testing.T) {
+	dataDir := t.TempDir()
+	const (
+		keyA = "sk-deepseek-coherency-a-012345"
+		keyB = "sk-deepseek-coherency-b-012345"
+	)
+	formA := settingsForm{Voice: voiceStella}
+	formB := settingsForm{Voice: voiceTide}
+	printA := fingerprint(keyA, formA)
+	printB := fingerprint(keyB, formB)
+
+	pl := newPlugin(formA, keyA, "en", nil)
+	if err := pl.initialize(&ext.Init{
+		InitializeParams: wire.InitializeParams{
+			Config:    json.RawMessage(`{"voice":"stella"}`),
+			Secrets:   map[string]string{SecretKey: keyA},
+			Extension: &wire.ExtensionInfo{DataDir: dataDir},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var wg sync.WaitGroup
+	var initCount, snapCount, sawA, sawB atomic.Int64
+	for w := 0; w < 2; w++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := 0; i < 30; i++ {
+				if (i+id)%2 == 0 {
+					_ = pl.initialize(&ext.Init{
+						InitializeParams: wire.InitializeParams{
+							Config:    json.RawMessage(`{"voice":"stella"}`),
+							Secrets:   map[string]string{SecretKey: keyA},
+							Extension: &wire.ExtensionInfo{DataDir: dataDir},
+						},
+					})
+					pl.recordIfCurrent(printA, serviceTTS, nil, 10*time.Millisecond, sourceTest)
+				} else {
+					_ = pl.initialize(&ext.Init{
+						InitializeParams: wire.InitializeParams{
+							Config:    json.RawMessage(`{"voice":"tide"}`),
+							Secrets:   map[string]string{SecretKey: keyB},
+							Extension: &wire.ExtensionInfo{DataDir: dataDir},
+						},
+					})
+					pl.recordIfCurrent(printB, serviceASR, nil, 12*time.Millisecond, sourceUse)
+				}
+				initCount.Add(1)
+			}
+		}(w)
+	}
+	for r := 0; r < 4; r++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 60; i++ {
+				snap, asr, tts := pl.snapshotBoard()
+				wantPrint := fingerprint(snap.key, snap.form)
+				switch wantPrint {
+				case printA:
+					sawA.Add(1)
+					if asr != nil {
+						t.Errorf("torn snapshot: gen A config paired with gen B ASR state %+v", asr)
+						return
+					}
+				case printB:
+					sawB.Add(1)
+					if tts != nil {
+						t.Errorf("torn snapshot: gen B config paired with gen A TTS state %+v", tts)
+						return
+					}
+				default:
+					t.Errorf("incoherent snapshot key=%q voice=%q", snap.key, snap.form.voice())
+					return
+				}
+				_ = pl.statusView(snap.lang)
+				snapCount.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	if initCount.Load() != 60 || snapCount.Load() != 240 || sawA.Load() == 0 || sawB.Load() == 0 {
+		t.Fatalf("anti-vacuity: initCount=%d snapCount=%d sawA=%d sawB=%d",
+			initCount.Load(), snapCount.Load(), sawA.Load(), sawB.Load())
+	}
+}
