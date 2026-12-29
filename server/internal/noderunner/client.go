@@ -311,3 +311,6 @@ func (c *Client) Close() error {
 // InSeq is the last numbered input the host had written to the child when this client attached (0 from a host that
 // predates input sequences): a controller numbers its next input above it.
 func (c *Client) InSeq() uint64 { return c.ready.InSeq }
+
+// OutSeq is the last output event the host held when this client attached: what is replayed first ends there.
+func (c *Client) OutSeq() uint64 { return c.ready.Seq }

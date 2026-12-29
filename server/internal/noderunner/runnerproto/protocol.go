@@ -79,11 +79,14 @@ const (
 )
 
 type Request struct {
-	Type   RequestType `json:"type"`
-	Token  string      `json:"token,omitempty"`
-	Data   []byte      `json:"data,omitempty"`
-	Signal string      `json:"signal,omitempty"`
-	Idle   bool        `json:"idle,omitempty"`
+	// HoldReplay on a heartbeat reserves the journal across a resident
+	// handover. Omitted by older peers and ordinary liveness checks.
+	HoldReplay *bool       `json:"hold_replay,omitempty"`
+	Type       RequestType `json:"type"`
+	Token      string      `json:"token,omitempty"`
+	Data       []byte      `json:"data,omitempty"`
+	Signal     string      `json:"signal,omitempty"`
+	Idle       bool        `json:"idle,omitempty"`
 	// Seq numbers an input of the session from 1 (sessionhost.Input). The host writes each sequence to the child at
 	// most once and drops an input at or below the last one it wrote, so a controller may replay its queue after a
 	// handover. 0 is an unnumbered input, always written (a controller from before input sequences).

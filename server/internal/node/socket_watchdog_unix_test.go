@@ -3,7 +3,6 @@
 package node
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,57 +18,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/resident/residenttest"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
-
-type syncLogBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-}
-
-func (b *syncLogBuffer) logf(format string, args ...any) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	fmt.Fprintf(&b.buf, format+"\n", args...)
-}
-
-func (b *syncLogBuffer) count(substr string) int {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return strings.Count(b.buf.String(), substr)
-}
-
-func (b *syncLogBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Write(p)
-}
-
-func (b *syncLogBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.String()
-}
 
 func shortenSocketCheckEvery(t *testing.T, d time.Duration) {
 	t.Helper()
 	old := socketCheckEvery
 	socketCheckEvery = d
 	t.Cleanup(func() { socketCheckEvery = old })
-}
-
-func replaceWithDeadSocket(t *testing.T, path string) os.FileInfo {
-	t.Helper()
-	if err := os.Rename(path, path+".replaced-"+fmt.Sprintf("%d", time.Now().UnixNano())); err != nil {
-		t.Fatal(err)
-	}
-	_ = fixtureSocket(t, path).Close()
-	hold := path + ".held-" + fmt.Sprintf("%d", time.Now().UnixNano())
-	if err := os.Link(path, hold); err != nil {
-		t.Fatal(err)
-	}
-	return socketFile(t, path)
 }
 
 // TestSocketWatchdogRepairsAllResidentListeners verifies the periodic watchdog heals every Unix
@@ -344,9 +302,9 @@ func TestSocketWatchdogLogsRepairAndPersistentFailureOnce(t *testing.T) {
 	shortHome(t)
 	tr := openTestResident(t)
 	rh := testRuntimeHost(t, "test", "")
-	logs := &syncLogBuffer{}
+	logs := &residenttest.LogBuffer{}
 	ctx, cancel := context.WithCancel(t.Context())
-	_, stop := tr.sockets.startLocal(ctx, tr.config, rh, newStandby(nil, logs.logf), logs.logf)
+	_, stop := tr.sockets.startLocal(ctx, tr.config, rh, newStandby(nil, logs.Logf), logs.Logf)
 	t.Cleanup(func() {
 		cancel()
 		stop()
@@ -362,7 +320,7 @@ func TestSocketWatchdogLogsRepairAndPersistentFailureOnce(t *testing.T) {
 	// Let several healthy ticks run and confirm no duplicate repair logs.
 	<-time.After(120 * time.Millisecond)
 	wantReason := fmt.Sprintf("socket %s replaced by one nothing answers on, re-creating", tr.config.RuntimePath)
-	if got := logs.count(wantReason); got != 1 {
+	if got := logs.Count(wantReason); got != 1 {
 		t.Fatalf("repair log count = %d, want 1\nlogs:\n%s", got, logs.String())
 	}
 
@@ -373,7 +331,7 @@ func TestSocketWatchdogLogsRepairAndPersistentFailureOnce(t *testing.T) {
 		return err == nil && !os.SameFile(deadAttach, fi) && tr.sockets.binding(tr.config.AttachPath).matchesPath()
 	})
 	wantAttachReason := fmt.Sprintf("socket %s replaced by one nothing answers on, re-creating", tr.config.AttachPath)
-	if got := logs.count(wantAttachReason); got != 1 {
+	if got := logs.Count(wantAttachReason); got != 1 {
 		t.Fatalf("attach repair log count = %d, want 1\nlogs:\n%s", got, logs.String())
 	}
 
@@ -385,9 +343,9 @@ func TestSocketWatchdogLogsRepairAndPersistentFailureOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	errPrefix := fmt.Sprintf("check socket %s: preserving", tr.config.RuntimePath)
-	waitFor(t, "persistent blocker logged", func() bool { return logs.count(errPrefix) >= 1 })
+	waitFor(t, "persistent blocker logged", func() bool { return logs.Count(errPrefix) >= 1 })
 	<-time.After(150 * time.Millisecond) // 6 ticks
-	if got := logs.count(errPrefix); got != 1 {
+	if got := logs.Count(errPrefix); got != 1 {
 		t.Fatalf("persistent failure logged %d times across multiple ticks, want 1\nlogs:\n%s", got, logs.String())
 	}
 
@@ -404,9 +362,9 @@ func TestSocketWatchdogLogsRepairAndPersistentFailureOnce(t *testing.T) {
 	if err := os.WriteFile(tr.config.RuntimePath, []byte("blocker2"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "second failure logged after recovery", func() bool { return logs.count(errPrefix) >= 2 })
+	waitFor(t, "second failure logged after recovery", func() bool { return logs.Count(errPrefix) >= 2 })
 	<-time.After(120 * time.Millisecond)
-	if got := logs.count(errPrefix); got != 2 {
+	if got := logs.Count(errPrefix); got != 2 {
 		t.Fatalf("after recovery + second failure, error count = %d, want 2\nlogs:\n%s", got, logs.String())
 	}
 }
@@ -438,9 +396,9 @@ func TestSocketWatchdogRealRuntimeSDKReconnects(t *testing.T) {
 	t.Cleanup(tr.Close)
 
 	rh := testRuntimeHost(t, "test", "")
-	logs := &syncLogBuffer{}
+	logs := &residenttest.LogBuffer{}
 	ctx, cancel := context.WithCancel(t.Context())
-	_, stop := tr.sockets.startLocal(ctx, config, rh, newStandby(nil, logs.logf), logs.logf)
+	_, stop := tr.sockets.startLocal(ctx, config, rh, newStandby(nil, logs.Logf), logs.Logf)
 	t.Cleanup(func() {
 		cancel()
 		stop()
@@ -470,7 +428,7 @@ setInterval(() => {}, 1 << 30);
 `, sdkPath, config.RuntimePath)
 
 	cmd := exec.CommandContext(ctx, nodeBin, "--input-type=module", "-e", script)
-	var sdkStderr syncLogBuffer
+	var sdkStderr residenttest.LogBuffer
 	cmd.Stderr = &sdkStderr
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)

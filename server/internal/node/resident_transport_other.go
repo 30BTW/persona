@@ -4,6 +4,7 @@ package node
 
 import (
 	"errors"
+	"os"
 
 	"github.com/nwverse/persona/server/internal/nodeupdate"
 )
@@ -31,6 +32,6 @@ func (*ResidentTransport) PrepareExec(nodeupdate.Check) (*ResidentFiles, error) 
 	return nil, errors.New("resident listener handover requires Unix")
 }
 func (*ResidentFiles) Close() {}
-func (*ResidentFiles) Exec(string, []string, []string) error {
+func (*ResidentFiles) Exec(string, []string, []string, ...*os.File) error {
 	return errors.New("resident listener handover requires Unix")
 }

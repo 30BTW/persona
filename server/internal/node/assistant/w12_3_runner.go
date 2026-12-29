@@ -342,6 +342,8 @@ func W123RunnerHandOff(sink W123RunnerAttachSink, within time.Duration) (uint64,
 		return 0, false
 	}
 	deadline := time.Now().Add(within)
+	hold := true
+	_ = sink.W123Client().Send(runnerproto.Request{Type: runnerproto.RequestHeartbeat, HoldReplay: &hold})
 	_ = sink.W123Client().Close()
 	timer := time.NewTimer(within)
 	select {

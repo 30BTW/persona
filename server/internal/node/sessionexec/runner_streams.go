@@ -1,6 +1,7 @@
 package sessionexec
 
 import (
+	"context"
 	"io"
 	"sync"
 	"time"
@@ -112,6 +113,24 @@ func (s *RunnerStreams) Settle(deadline time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for (s.s[0].pending != 0 && !s.s[0].rclosed || s.s[1].pending != 0 && !s.s[1].rclosed) && time.Now().Before(deadline) {
+		s.cond.Wait()
+	}
+}
+
+// AwaitApplied returns once every event up to seq was applied, or when ctx or within ends: a line still being written
+// has no end to wait for, and an event other than output is never handed over.
+func (s *RunnerStreams) AwaitApplied(ctx context.Context, seq uint64, within time.Duration) {
+	ctx, cancel := context.WithTimeout(ctx, within)
+	defer cancel()
+	stop := context.AfterFunc(ctx, func() {
+		s.mu.Lock()
+		s.cond.Broadcast()
+		s.mu.Unlock()
+	})
+	defer stop()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for s.cursorLocked() < seq && ctx.Err() == nil && !s.closed && !s.halted {
 		s.cond.Wait()
 	}
 }

@@ -60,6 +60,13 @@ func TestCodexProtocolLedgerSettlesOnlyWrittenAnswers(t *testing.T) {
 	if !strings.Contains(stdin.String(), `"result":{"decision":"accept"}`) {
 		t.Fatalf("the answer was not written: %q", stdin.String())
 	}
+	l.asked(codexPendingAsk{ID: json.RawMessage(`8`), Params: json.RawMessage(`{"turnId":"stopped"}`), ExpiresAt: expires})
+	withdrawn := false
+	c.asks["8"] = func() { withdrawn = true }
+	c.dropTurnAsks(l, json.RawMessage(`{"turn":{"id":"stopped"}}`))
+	if c.reply(json.RawMessage(`8`), "late"); !withdrawn || len(l.pending()) != 1 || strings.Contains(stdin.String(), "late") {
+		t.Fatal("a stopped turn's question outlived it")
+	}
 	c.replyError(json.RawMessage(`"b"`), -32601, "refused")
 	if got := l.pending(); len(got) != 0 {
 		t.Fatalf("pending after the error answer = %+v, want none", got)

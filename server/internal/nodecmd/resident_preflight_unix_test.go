@@ -287,3 +287,35 @@ func TestResidentPreflightReadsSocketTicketCapabilities(t *testing.T) {
 		})
 	}
 }
+
+func TestResidentSwapAtAcknowledgement(t *testing.T) {
+	shortResidentHome(t)
+	tr, err := node.OpenResidentTransport(t.Context(), node.DefaultLocalConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tr.Close()
+	path := residentCheckFixture(t, true)
+	bad := residentCheckFixture(t, false)
+	u := nodeupdate.NewForTest("old", path, func(string) {}, nodeupdate.Options{Supervised: true})
+	defer u.Close()
+	p := residentHandoverPlan{updater: u, reload: &node.ResidentReload{}, transport: tr, logger: log.Default(), program: "personad",
+		announce: func(context.Context) error {
+			if err := os.Rename(bad, path); err != nil {
+				t.Fatal(err)
+			}
+			return nil
+		}}
+	files, ok, stop := p.attempt(t.Context(), "deployment", "")
+	if files != nil || ok || stop {
+		t.Fatal("accepted a swapped image")
+	}
+	conn, err := net.Dial("unix", node.AttachSocketPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn.Close()
+	if _, err := os.Stat(bad); !os.IsNotExist(err) {
+		t.Fatal("did not reach acknowledgement")
+	}
+}

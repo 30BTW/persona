@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -23,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/sessionhost"
 	"github.com/nwverse/persona/server/internal/sessionhost/handover"
+	"github.com/nwverse/persona/server/internal/sessionhost/handover/handovertest"
 )
 
 // resetRunnerHandover leaves this process's handover state as a freshly started node has it, now and after the test.
@@ -31,6 +31,7 @@ func resetRunnerHandover(t *testing.T) {
 	reset := func() {
 		stopRunnerExit() // a hot exit's state machine of this test process ends with the test
 		runnerHandover.Lock()
+		runnerHandover.repair = nil
 		runnerHandover.dataDir, runnerHandover.armed, runnerHandover.armedID, runnerHandover.frozen = "", false, "", false
 		runnerHandover.tx, runnerHandover.pending, runnerHandover.adopting, runnerHandover.report = nil, nil, false, nil
 		runnerHandover.Unlock()
@@ -538,28 +539,7 @@ func TestRunnerHandoverNodeProcessA(t *testing.T) {
 // serves the gate socket again and carries a new turn to the same CLI.
 func TestRunnerHandoverAcrossRealNodeProcesses(t *testing.T) {
 	resetRunnerHandover(t)
-	dir, err := os.MkdirTemp("", "nhp-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		_, _ = noderunner.ReclaimAll(ctx, dir)
-		os.RemoveAll(dir)
-	})
-	id := newUUID()
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestRunnerHandoverNodeProcessA$", "-test.count=1")
-	cmd.Env = append(os.Environ(), "PERSONA_TEST_HANDOVER_DIR="+dir, "PERSONA_TEST_HANDOVER_CONV="+id)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("node A: %v\n%s", err, out)
-	}
-	if got, _ := os.ReadFile(filepath.Join(dir, "a.done")); string(got) != id {
-		t.Fatalf("node A did not finish its hot exit:\n%s", out)
-	}
+	dir, id, ctx := replayResident.FirstProcess(t)
 	var rec runnerRecord
 	b, err := os.ReadFile(runnerRecordPath(dir, id))
 	if err == nil {
@@ -833,4 +813,164 @@ func TestRunnerHandoverFailedRestoreReleasesExactlyOnce(t *testing.T) {
 	if n.restoreRunner(t.Context(), h, e, failedStream{owner: h}) || h.closed != 1 || h.released != 1 || n.keeper().sessions.Len() != 0 {
 		t.Fatalf("closed %d, released %d, kept %d", h.closed, h.released, n.keeper().sessions.Len())
 	}
+}
+
+// In these in-process switches the old exit must stay at Spawn. Canceling
+// it before the new image takes over would run the old image's rollback.
+func parkResidentExit(t *testing.T) {
+	runnerHandover.Lock()
+	stop := runnerHandover.exitStop
+	runnerHandover.exitStop = nil
+	runnerHandover.Unlock()
+	if stop == nil {
+		t.Fatal("no exit")
+	}
+	t.Cleanup(stop)
+}
+
+var replayResident = handovertest.Resident{
+	StoreDir: runnerHandoverStoreDir, ID: newUUID, RecordPath: runnerRecordPath, Scan: adoptOrReclaimRunnersIn,
+	Exit: func(t *testing.T) { ArmRunnerHandover(""); newAssistantKeeper().stopAll(); parkResidentExit(t) },
+}
+
+type blockRunnerCommit = handovertest.BlockRunnerCommit
+
+func forwardUnconnected(t *testing.T, dir string, count int) { replayResident.Forward(t, dir, count) }
+
+func TestResidentConsecutiveReplay(t *testing.T) {
+	handovertest.ReplayCases(t, func(t *testing.T, name string, extra int) {
+		resetRunnerHandover(t)
+		dir := shortTempDir(t)
+		a := residentFixture(t, dir, "v1")
+		a.fh.setCatalog("launch", nil)
+		writeScript(t, filepath.Join(os.Getenv("HOME"), "bin", "claude"), "#!/bin/sh\n"+fakeCLI, 0700)
+		id := newUUID()
+		p, e := a.n.spawnClaude(id, t.TempDir(), "claude", false, false, cliExec())
+		if e != nil {
+			t.Fatal(e)
+		}
+		a.n.mu.Lock()
+		a.n.processes.Register(id, "", p)
+		a.n.mu.Unlock()
+		if e := p.control(t.Context(), map[string]any{"subtype": "set_permission_mode", "mode": "default"}); e != nil {
+			t.Fatal(e)
+		}
+		p.mu.Lock()
+		p.busy = true
+		p.mu.Unlock()
+		runnerHandover.Lock()
+		runnerHandover.dataDir = dir
+		runnerHandover.Unlock()
+		meta := p.runner.meta
+		var b *cliFixture
+		store, first, alive := replayResident.Gap(t, dir, id, name, meta, func() { exitHot(t, a, ""); parkResidentExit(t) }, func() {
+			runnerHandover.Lock()
+			runnerHandover.dataDir = ""
+			runnerHandover.Unlock()
+			b = residentFixture(t, dir, "last")
+		})
+		if name == "commit" {
+			marker := filepath.Join(runnerHandoverStoreDir(dir), "committed")
+			adoption := runnerAdoption{dir: dir, version: "middle", logf: t.Logf, restore: b.n.restoreRunner,
+				hosts: func(h sessionhost.Host, _ sessionhost.Snapshot) []sessionhost.Host {
+					return []sessionhost.Host{blockRunnerCommit{Host: h, Path: marker}}
+				}}
+			adoption.install()
+			if err := os.Remove(marker); err != nil {
+				t.Fatal(err)
+			}
+			if !alive() {
+				t.Fatal("failed commit reclaimed a live runner")
+			}
+			runnerHandover.Lock()
+			waiting := runnerHandover.pending != nil
+			runnerHandover.Unlock()
+			if !waiting {
+				t.Fatal("failed commit discarded the pending generation")
+			}
+		}
+		// Restart without a clean exit also covers a crash before connection.
+		if name == "crash" || name == "stale" {
+			adoptOrReclaimRunnersIn(t.Context(), dir, "last", t.Logf)
+		}
+		forwardUnconnected(t, dir, extra)
+		if !alive() {
+			t.Fatal("runner reclaimed before adoption")
+		}
+		var recoverDisk func()
+		if name == "persistent" {
+			recoverDisk = replayResident.BlockStorage(t, dir, func(ctx context.Context) { recordRunners(ctx, b.n.keeper()) })
+		}
+		if name == "during" {
+			// AttachWithTransport joins Serve before draining the keeper.
+			// Drain as soon as the adapter has exposed its restored reader.
+			adoption := runnerAdoption{dir: dir, version: "last", logf: t.Logf,
+				hosts: func(h sessionhost.Host, _ sessionhost.Snapshot) []sessionhost.Host { return []sessionhost.Host{h} },
+				restore: func(ctx context.Context, h sessionhost.Host, e sessionhost.Hosted, s sessionhost.Stream) bool {
+					q, err := (claudeRunner{}).restore(ctx, b.n, e, s.(*runnerHostStream))
+					if err != nil {
+						t.Fatal(err)
+					}
+					r := &ResidentReload{}
+					if err := r.Prepare(ctx); err != nil {
+						t.Fatal(err)
+					}
+					if q.stopped.Load() || !q.registered() {
+						t.Fatal("drain stopped a reader during restore")
+					}
+					ArmRunnerHandover("")
+					return true
+				}}
+			adoption.install()
+		} else {
+			_ = os.Remove(runnerRecordPath(dir, id))
+			runnerRecords.Clear()
+			b.n.installRunnerAdoptions()
+			replayResident.Installed(t, dir, id)
+		}
+		adopted := b.n.keeper().adopt(b.n)
+		if len(adopted) != 1 {
+			t.Fatalf("adopted %d", len(adopted))
+		}
+		b.n.resumeAssistants(adopted)
+		cliWait(t, "gap replay", func() bool { return deltaHellos(b) > 0 })
+		if recoverDisk != nil {
+			recoverDisk()
+		}
+		total := deltaHellos(b)
+		if name == "during" || name == "after" {
+			exitHot(t, b, "")
+			parkResidentExit(t)
+			next, err := store.Current()
+			if err != nil || next.Generation != 2 || len(next.Entries) != 1 || next.Entries[0].OutSeq <= first.Entries[0].OutSeq {
+				t.Fatalf("stale second cut: %v, %v", next.Generation, err)
+			}
+			adoptOrReclaimRunnersIn(t.Context(), dir, "again", t.Logf)
+			c := residentFixture(t, dir, "again")
+			c.n.installRunnerAdoptions()
+			adopted = c.n.keeper().adopt(c.n)
+			if len(adopted) != 1 {
+				t.Fatalf("readopted %d", len(adopted))
+			}
+			c.n.resumeAssistants(adopted)
+			for _, q := range adopted {
+				if err := q.control(t.Context(), map[string]any{"subtype": "set_permission_mode", "mode": "default"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			total += deltaHellos(c)
+		}
+		for _, q := range adopted {
+			defer q.stop()
+		}
+		if total != 1 || !alive() {
+			t.Fatalf("answers=%d alive=%t", total, alive())
+		}
+	})
+}
+
+func TestResidentEmptyAfterCommittedGeneration(t *testing.T) {
+	resetRunnerHandover(t)
+	dir := shortTempDir(t)
+	replayResident.Empty(t, dir)
 }

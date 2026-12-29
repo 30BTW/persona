@@ -70,6 +70,12 @@ func WithClock(now func() time.Time) Option { return func(c *Coordinator) { c.no
 // WithInstance names the node instance that writes snapshots (their from_instance).
 func WithInstance(name string) Option { return func(c *Coordinator) { c.from = name } }
 
+// WithPending forwards a generation the resident has reserved but has not
+// started consuming. The serving goroutines must have joined before Run.
+func WithPending(s sessionhost.Snapshot) Option {
+	return func(c *Coordinator) { c.pending = s }
+}
+
 // WithLimit replaces one stage's time limit; a limit that is not positive is ignored.
 func WithLimit(stage sessionhost.Stage, d time.Duration) Option {
 	return func(c *Coordinator) {
@@ -90,16 +96,21 @@ func WithLimit(stage sessionhost.Stage, d time.Duration) Option {
 // digest of its content and the generation is exactly one above the last committed. One handover runs at a time; a
 // second waits for the freeze limit and is then refused. The zero Coordinator is not ready; New makes one.
 type Coordinator struct {
-	store   Store
-	hosts   map[sessionhost.Kind]sessionhost.Host
-	order   []sessionhost.Kind
-	spawner Spawner
-	locker  Locker
-	verify  VerifyFunc
-	now     func() time.Time
-	from    string
-	limits  map[sessionhost.Stage]time.Duration
-	turn    chan struct{}
+	store Store
+	// A retry owns only its reserved entries. Later admissions have their own readers.
+	retry          bool
+	reserved       *sessionhost.Snapshot
+	persistenceErr error
+	pending        sessionhost.Snapshot
+	hosts          map[sessionhost.Kind]sessionhost.Host
+	order          []sessionhost.Kind
+	spawner        Spawner
+	locker         Locker
+	verify         VerifyFunc
+	now            func() time.Time
+	from           string
+	limits         map[sessionhost.Stage]time.Duration
+	turn           chan struct{}
 
 	mu    sync.Mutex
 	stage sessionhost.Stage
@@ -200,7 +211,7 @@ func (c *Coordinator) Run(ctx context.Context, update sessionhost.UpdateID) (ses
 	}
 
 	c.setStage(sessionhost.StageVerify)
-	report, attached, stage, err := c.reattach(ctx, report, snap.Generation, true)
+	report, attached, stage, err := c.reattach(ctx, report, snap.Generation, true, false)
 	if err != nil {
 		return c.rollback(ctx, report, snap, stage, err)
 	}
@@ -219,7 +230,7 @@ func (c *Coordinator) Resume(ctx context.Context, expected uint64) (sessionhost.
 	defer c.release()
 
 	c.setStage(sessionhost.StageVerify)
-	report, attached, stage, err := c.reattach(ctx, report, expected, true)
+	report, attached, stage, err := c.reattach(ctx, report, expected, true, true)
 	if err == nil {
 		report.Outcome = sessionhost.OutcomeCommitted
 		return report, attached, nil
@@ -252,7 +263,7 @@ func (c *Coordinator) TakeBack(ctx context.Context, expected uint64) (sessionhos
 	defer c.release()
 
 	c.setStage(sessionhost.StageRollback)
-	report, attached, _, err := c.reattach(ctx, report, expected, false)
+	report, attached, _, err := c.reattach(ctx, report, expected, false, true)
 	if err != nil {
 		report.FailedStage = sessionhost.StageRollback
 		report.Outcome = sessionhost.OutcomeRollbackFailed
@@ -294,8 +305,16 @@ func (c *Coordinator) snapshot(ctx context.Context, update sessionhost.UpdateID)
 	sctx, cancel := context.WithTimeout(ctx, c.limits[sessionhost.StageSnapshot])
 	defer cancel()
 	committed, err := c.store.Committed()
+	if err != nil && !errors.Is(err, ErrInvalid) {
+		if latest, e := c.store.Interrupted(); e == nil {
+			committed, err = latest.Generation-1, nil
+		}
+	}
 	if err != nil {
 		return sessionhost.Snapshot{}, nil, err
+	}
+	if c.pending.Generation != 0 && c.pending.Generation != committed+1 {
+		return sessionhost.Snapshot{}, nil, ErrGeneration
 	}
 	var entries, companions []sessionhost.Hosted
 	var detached []detachedEntry
@@ -320,6 +339,29 @@ func (c *Coordinator) snapshot(ctx context.Context, update sessionhost.UpdateID)
 		}
 		if err := sctx.Err(); err != nil {
 			return sessionhost.Snapshot{}, detached, fmt.Errorf("snapshot: %w", err)
+		}
+	}
+	if c.pending.Generation != 0 {
+		// Without a first connection there are no local readers to detach.
+		// Leave both files untouched, even on a read-only filesystem.
+		if len(detached) == 0 {
+			return c.pending, nil, nil
+		}
+		// After a failed commit there may also be new readers. Their
+		// cursors supersede only the matching pending entries.
+		fresh := make(map[entryKey]bool, len(detached))
+		for _, d := range detached {
+			fresh[keyOf(d.entry)] = true
+		}
+		for _, e := range c.pending.Entries {
+			if !fresh[keyOf(e)] {
+				entries = append(entries, e)
+			}
+		}
+		for _, e := range c.pending.Companions {
+			if !fresh[keyOf(e)] {
+				companions = append(companions, e)
+			}
 		}
 	}
 	snap, err := c.store.Write(sessionhost.Snapshot{
@@ -381,7 +423,7 @@ func (c *Coordinator) rollback(ctx context.Context, report sessionhost.Report, s
 	if err := c.spawner.Rollback(rctx, snap, report); err != nil {
 		failures = append(failures, "rollback hook: "+err.Error())
 	}
-	back, attached, _, err := c.reattach(rctx, sessionhost.Report{Update: report.Update}, snap.Generation, false)
+	back, attached, _, err := c.reattach(rctx, sessionhost.Report{Update: report.Update}, snap.Generation, false, false)
 	if err != nil {
 		failures = append(failures, "take back: "+err.Error())
 	}
@@ -410,7 +452,7 @@ func keyOf(h sessionhost.Hosted) entryKey { return entryKey{conv: h.Conv, compan
 // probes and attaches every entry, checks that the hosts hold nothing the snapshot does not list and that every
 // entry is accounted for, runs the VerifyFunc when hook is set, and records the generation. On any failure it lets
 // go of what it attached. It returns the stage that failed.
-func (c *Coordinator) reattach(ctx context.Context, report sessionhost.Report, expected uint64, hook bool) (sessionhost.Report, []sessionhost.Attached, sessionhost.Stage, error) {
+func (c *Coordinator) reattach(ctx context.Context, report sessionhost.Report, expected uint64, hook, installing bool) (sessionhost.Report, []sessionhost.Attached, sessionhost.Stage, error) {
 	limit := c.limits[sessionhost.StageVerify]
 	if !hook {
 		limit = c.limits[sessionhost.StageRollback]
@@ -418,6 +460,11 @@ func (c *Coordinator) reattach(ctx context.Context, report sessionhost.Report, e
 	vctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	snap, after, err := c.store.currentRaw()
+	if c.reserved != nil {
+		snap = *c.reserved
+		after = snap.ComputeDigest()
+		err = Validate(snap)
+	}
 	if err != nil {
 		return report, nil, sessionhost.StageVerify, fmt.Errorf("read the snapshot: %w", err)
 	}
@@ -429,6 +476,13 @@ func (c *Coordinator) reattach(ctx context.Context, report sessionhost.Report, e
 	report.Reattached, report.Finished = 0, 0
 	report.Missing, report.Unexpected = nil, nil
 	committed, err := c.store.Committed()
+	if installing && err != nil && !errors.Is(err, ErrInvalid) {
+		if !c.retry {
+			return report, nil, sessionhost.StageCommit, fmt.Errorf("%w: %w", ErrCommit, err)
+		}
+		// A previous pass checked the generation before failing its final rename.
+		committed, err = expected-1, nil
+	}
 	if err != nil {
 		return report, nil, sessionhost.StageVerify, err
 	}
@@ -446,7 +500,7 @@ func (c *Coordinator) reattach(ctx context.Context, report sessionhost.Report, e
 	var problems []string
 	for _, h := range append(append([]sessionhost.Hosted{}, snap.Entries...), snap.Companions...) {
 		before[keyOf(h)] = true
-		stream, finished, err := c.reattachOne(vctx, h)
+		stream, finished, err := c.reattachOne(vctx, h, installing)
 		switch {
 		case err != nil:
 			report.Missing = append(report.Missing, h.Conv)
@@ -467,7 +521,7 @@ func (c *Coordinator) reattach(ctx context.Context, report sessionhost.Report, e
 			return report, nil, sessionhost.StageVerify, fmt.Errorf("list the %s host: %w", k, err)
 		}
 		for _, h := range listed {
-			if !before[keyOf(h)] {
+			if !before[keyOf(h)] && !(c.retry && k == sessionhost.KindStdio) {
 				report.Unexpected = append(report.Unexpected, h.Conv)
 				problems = append(problems, fmt.Sprintf("%s: held by the %s host but not in the snapshot", h.Conv, k))
 			}
@@ -487,7 +541,18 @@ func (c *Coordinator) reattach(ctx context.Context, report sessionhost.Report, e
 	if hook {
 		c.setStage(sessionhost.StageCommit)
 	}
-	if err := c.store.Commit(snap.Generation); err != nil {
+	err = c.persistenceErr
+	if err == nil && installing {
+		err = c.store.beginInstall(snap)
+	}
+	if err == nil {
+		err = c.store.Commit(snap.Generation)
+	}
+	if err != nil {
+		if c.retry {
+			c.persistenceErr = err
+			return report, attached, sessionhost.StageCommit, nil
+		}
 		c.letGo(attached)
 		return report, nil, sessionhost.StageCommit, err
 	}
@@ -496,7 +561,7 @@ func (c *Coordinator) reattach(ctx context.Context, report sessionhost.Report, e
 
 // reattachOne probes one entry and attaches it from its cursor. finished is a child that exited with evidence; a
 // child the host cannot account for, or a different process under the same session, is an error.
-func (c *Coordinator) reattachOne(ctx context.Context, h sessionhost.Hosted) (sessionhost.Stream, bool, error) {
+func (c *Coordinator) reattachOne(ctx context.Context, h sessionhost.Hosted, installing bool) (sessionhost.Stream, bool, error) {
 	host := c.hosts[h.HostImpl.Kind()]
 	if host == nil {
 		return nil, false, fmt.Errorf("no host for %q", h.HostImpl)
@@ -505,15 +570,15 @@ func (c *Coordinator) reattachOne(ctx context.Context, h sessionhost.Hosted) (se
 	if err != nil {
 		return nil, false, fmt.Errorf("probe: %w", err)
 	}
-	if health.Exited {
-		return nil, true, nil
-	}
-	if !health.Alive {
+	if !health.Alive && !health.Exited {
 		return nil, false, errors.New("neither running nor exited with evidence")
 	}
 	if h.ChildPID != 0 && (health.ChildPID != h.ChildPID || health.ChildStart != h.ChildStart) {
-		return nil, false, fmt.Errorf("child is pid %d started %q, the snapshot has pid %d started %q",
-			health.ChildPID, health.ChildStart, h.ChildPID, h.ChildStart)
+		return nil, false, fmt.Errorf("child is pid %d started %q, the snapshot has pid %d started %q", health.ChildPID, health.ChildStart, h.ChildPID, h.ChildStart)
+	}
+	// An exit beyond the applied cursor is not evidence of delivery.
+	if health.Exited && (!installing || h.Companion || h.HostImpl != sessionhost.ImplNodeRunner || health.OutSeq <= h.OutSeq) {
+		return nil, true, nil
 	}
 	stream, err := host.Attach(ctx, h.Ref(), h.Cursor())
 	if err != nil {

@@ -21,6 +21,10 @@ import (
 
 // The failures a snapshot read can end in; each error wraps one.
 var (
+	// ErrPublish means the sealed generation exists but current did not move.
+	ErrPublish = errors.New("handover: cannot publish generation")
+	// ErrCommit means verification succeeded but the durable cursor did not move.
+	ErrCommit = errors.New("handover: cannot commit generation")
 	// ErrNoSnapshot: the directory has no current snapshot.
 	ErrNoSnapshot = errors.New("handover: no snapshot")
 	// ErrSchema: the snapshot is not persona.handover/v2, or not JSON.
@@ -113,22 +117,27 @@ func decode(data []byte) (sessionhost.Snapshot, error) {
 	return s, nil
 }
 
-// Write seals s, writes it as its generation's file and then points current at it. It returns the sealed snapshot.
+// Write seals s, writes it as its generation's file and then points current at it. It returns the sealed snapshot,
+// with an error too: what could not be published can still be taken over in this process.
 // current moves only once the generation's file is on disk.
 func (st Store) Write(s sessionhost.Snapshot) (sessionhost.Snapshot, error) {
 	s = Seal(s)
 	if err := Validate(s); err != nil {
-		return sessionhost.Snapshot{}, err
+		return s, err
 	}
 	data, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
-		return sessionhost.Snapshot{}, fmt.Errorf("handover: encode snapshot: %w", err)
+		return s, fmt.Errorf("handover: encode snapshot: %w", err)
 	}
 	if err := writeAtomic(st.genPath(s.Generation), append(data, '\n')); err != nil {
-		return sessionhost.Snapshot{}, fmt.Errorf("handover: write generation %d: %w", s.Generation, err)
+		if backup := st.retain(s); backup != nil {
+			err = errors.Join(err, backup)
+		}
+		return s, fmt.Errorf("%w: write generation %d: %w", ErrPublish, s.Generation, err)
 	}
+	st.superseded()
 	if err := writeAtomic(filepath.Join(st.dir, currentFile), genText(s.Generation)); err != nil {
-		return sessionhost.Snapshot{}, fmt.Errorf("handover: point current at generation %d: %w", s.Generation, err)
+		return s, fmt.Errorf("%w %d: %w", ErrPublish, s.Generation, err)
 	}
 	return s, nil
 }
@@ -147,6 +156,27 @@ func (st Store) Read(gen uint64) (sessionhost.Snapshot, error) {
 		return sessionhost.Snapshot{}, fmt.Errorf("%w: gen-%d.json holds generation %d", ErrInvalid, gen, s.Generation)
 	}
 	return s, err
+}
+
+// RecoverPending runs under the resident run lock before serving. A crash
+// between the two renames in Write leaves a complete generation without a
+// pointer. Only the immediate successor of committed can be pending. Never
+// fall back to the committed generation, even if its runners still exist.
+func (st Store) RecoverPending(committed uint64) (sessionhost.Snapshot, error) {
+	gen := committed + 1
+	snap, err := st.Read(gen)
+	if err != nil {
+		return sessionhost.Snapshot{}, err
+	}
+	if current, err := st.CurrentGeneration(); err != nil || current != gen {
+		if err == nil && current > gen {
+			return sessionhost.Snapshot{}, ErrGeneration
+		}
+		if err := writeAtomic(filepath.Join(st.dir, currentFile), genText(gen)); err != nil {
+			return snap, fmt.Errorf("%w %d: %w", ErrPublish, gen, err)
+		}
+	}
+	return snap, nil
 }
 
 // CurrentGeneration is the generation current names, or 0 when there is none.
@@ -198,7 +228,7 @@ func (st Store) currentRaw() (sessionhost.Snapshot, string, error) {
 // interrupted write. Only recording gen can fail it; the cleanup is best effort.
 func (st Store) Commit(gen uint64) error {
 	if err := writeAtomic(filepath.Join(st.dir, committedFile), genText(gen)); err != nil {
-		return fmt.Errorf("handover: commit generation %d: %w", gen, err)
+		return fmt.Errorf("%w %d: %w", ErrCommit, gen, err)
 	}
 	entries, err := os.ReadDir(st.dir)
 	if err != nil {

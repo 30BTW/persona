@@ -582,3 +582,36 @@ func dirNames(t *testing.T, dir string) []string {
 	slices.Sort(names)
 	return names
 }
+
+func TestForwardPendingAlongsideFreshReaders(t *testing.T) {
+	old := snapshotAt(1)
+	old.Entries[0].Conv = "conv-a"
+	old.Entries[1].AdapterBlob = []byte("pending-state")
+	old.Companions[0].Conv = "agy-companion"
+	r := newRig(t, handover.WithPending(old))
+	if _, err := r.store.Write(old); err != nil {
+		t.Fatal(err)
+	}
+	r.spawner.spawn = func(_ context.Context, snap sessionhost.Snapshot) error {
+		if len(snap.Entries) != 5 || len(snap.Companions) != 1 {
+			t.Fatalf("merged inventory %+v", snap)
+		}
+		for _, e := range append(snap.Entries, snap.Companions...) {
+			switch e.Conv {
+			case "conv-a", "agy-companion":
+				if e.OutSeq != uint64(len(e.Conv)) {
+					t.Fatalf("stale cursor for %s", e.Conv)
+				}
+			case "c2":
+				if e.OutSeq != 7 || !bytes.Equal(e.AdapterBlob, old.Entries[1].AdapterBlob) {
+					t.Fatal("lost pending cursor")
+				}
+			}
+		}
+		return nil
+	}
+	report, _, err := r.c.Run(t.Context(), "next")
+	if !errors.Is(err, handover.ErrRolledBack) || report.Before != 6 {
+		t.Fatalf("expected verification to detect missing old sessions: %+v, %v", report, err)
+	}
+}

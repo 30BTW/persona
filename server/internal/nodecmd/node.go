@@ -196,8 +196,16 @@ func runResident(ctx context.Context, b Build, supervised, macService bool) erro
 	// up on this Mac: signed now, and run again before serving, as a rollback is (docs/operations/mac-node-signing.md).
 	signed := !updater.RestartRequired() && updater.SignInstalled(ctx)
 	if updater.RestartRequired() || signed {
-		check, err := residentReplacementInfo(ctx, updater.Executable(), b.Program)
+		image, err := openResidentImage(updater.Executable())
 		if err != nil {
+			return err
+		}
+		defer image.file.Close()
+		check, err := residentReplacementInfo(ctx, image.path, b.Program)
+		if err != nil {
+			return err
+		}
+		if err := image.validate(); err != nil {
 			return err
 		}
 		files, err := prepareResidentRecovery(transport, check)
@@ -205,10 +213,14 @@ func runResident(ctx context.Context, b Build, supervised, macService bool) erro
 			return err
 		}
 		if files == nil {
+			if node.ResidentHandoverSupported {
+				markRestart(log.Default())
+				return (&residentExec{image: image}).exec()
+			}
 			return spawnResidentReplacement(updater.Executable(), dataDir, transport, nil, log.Default())
 		}
 		defer files.Close()
-		return files.Exec(updater.Executable(), os.Args, os.Environ())
+		return (&residentExec{files: files, image: image}).exec()
 	}
 	node.SetResident(b.Program, b.Version)
 	logger := residentLogger()
@@ -229,7 +241,7 @@ func runResident(ctx context.Context, b Build, supervised, macService bool) erro
 	}
 	reload.SetLogger(logger)
 	type residentHandover struct {
-		files    *node.ResidentFiles
+		files    *residentExec
 		updateID string
 	}
 	handover := make(chan residentHandover, 1)
@@ -334,7 +346,7 @@ func runResident(ctx context.Context, b Build, supervised, macService bool) erro
 			return restartErr
 		}
 		logger.Printf("restarting on %s with the retained attach listener", updater.Executable())
-		execErr := ho.files.Exec(updater.Executable(), os.Args, os.Environ())
+		execErr := ho.files.exec()
 		if execErr != nil && ho.updateID != "" {
 			_ = updater.RollbackKeepCurrent(ho.updateID)
 		}
@@ -377,7 +389,7 @@ var residentHandoverUpdateAttempts = 2
 // residentHandoverUpdateAttempts attempts for a fast closed connection; an acknowledgement deadline is terminal on the
 // first attempt so the reported failure stays inside the manager confirmation window. Every terminal outcome rolls the
 // update back and reports the real reason.
-func (p residentHandoverPlan) attempt(ctx context.Context, reason, updateID string) (files *node.ResidentFiles, handover, stop bool) {
+func (p residentHandoverPlan) attempt(ctx context.Context, reason, updateID string) (files *residentExec, handover, stop bool) {
 	gen := uint64(0)
 	if p.reload != nil {
 		gen = p.reload.ServingGen()
@@ -447,7 +459,7 @@ func (p residentHandoverPlan) abortHandover(ctx context.Context, updateID string
 	}
 }
 
-func (p residentHandoverPlan) run(ctx context.Context, reason, updateID string, final bool) (files *node.ResidentFiles, handover, stop bool, announceErr error) {
+func (p residentHandoverPlan) run(ctx context.Context, reason, updateID string, final bool) (files *residentExec, handover, stop bool, announceErr error) {
 	if updateID != "" {
 		target := p.updater.PendingTarget(updateID)
 		if err := p.updater.BeginDrain(updateID); err != nil {
@@ -464,7 +476,24 @@ func (p residentHandoverPlan) run(ctx context.Context, reason, updateID string, 
 	if preflightFn == nil {
 		preflightFn = preflightResidentReplacement
 	}
-	check, err := preflightFn(ctx, p.logger, p.updater.Executable(), p.program)
+	path := p.updater.Executable()
+	var image *residentImage
+	if node.ResidentHandoverSupported {
+		var err error
+		image, err = openResidentImage(path)
+		if err != nil {
+			p.logger.Printf("resident reload: cannot open replacement: %v", err)
+			abortKeepCurrent(err)
+			return nil, false, false, nil
+		}
+		defer func() {
+			if !handover {
+				image.file.Close()
+			}
+		}()
+		path = image.path
+	}
+	check, err := preflightFn(ctx, p.logger, path, p.program)
 	if err != nil {
 		abortKeepCurrent(err)
 		return nil, false, false, nil
@@ -486,13 +515,14 @@ func (p residentHandoverPlan) run(ctx context.Context, reason, updateID string, 
 		if prepareExecFn == nil {
 			prepareExecFn = p.transport.PrepareExec
 		}
-		var err error
-		if files, err = prepareExecFn(*check); err != nil {
+		retained, err := prepareExecFn(*check)
+		if err != nil {
 			p.reload.Resume()
 			abortKeepCurrent(err)
 			p.logger.Printf("resident reload: cannot retain the attach listener; keeping the current node: %v", err)
 			return nil, false, false, nil
 		}
+		files = &residentExec{files: retained}
 	}
 	if ctx.Err() != nil {
 		files.Close()
@@ -525,6 +555,17 @@ func (p residentHandoverPlan) run(ctx context.Context, reason, updateID string, 
 			abortKeepCurrent(handoverErr)
 		}
 		return nil, false, false, err
+	}
+	if image != nil {
+		if err := image.validate(); err != nil {
+			files.Close()
+			p.reload.Resume()
+			p.reload.CancelAnnouncement()
+			p.logger.Printf("resident reload: keeping the current node: %v", err)
+			abortKeepCurrent(err)
+			return nil, false, false, nil
+		}
+		files.image = image
 	}
 	return files, true, false, nil
 }

@@ -24,34 +24,6 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-func socketFile(t *testing.T, path string) os.FileInfo {
-	t.Helper()
-	fi, err := os.Lstat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return fi
-}
-
-// Hold the stale inode through unlink so a new bind cannot reuse its number.
-func holdSocketEntry(t *testing.T, path string) {
-	t.Helper()
-	if err := os.Link(path, path+".held"); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func fixtureSocket(t *testing.T, path string) *net.UnixListener {
-	t.Helper()
-	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ln.SetUnlinkOnClose(false)
-	t.Cleanup(func() { _ = ln.Close() })
-	return ln
-}
-
 func TestSocketOwnerPathReplacement(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -412,54 +384,6 @@ func TestResidentRetainsRuntimeHostAfterInitialBindFails(t *testing.T) {
 }
 
 // listenAt serves node.sock as a live node would (a `node --stdio` serving by itself): every request gets {"live":true}.
-func listenAt(t *testing.T) net.Listener {
-	t.Helper()
-	path := nodeclient.SocketPath()
-	_ = os.MkdirAll(filepath.Dir(path), 0o700)
-	_ = os.Remove(path)
-	ln, err := net.Listen("unix", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ln.(*net.UnixListener).SetUnlinkOnClose(false)
-	go func() {
-		for {
-			c, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			go func() {
-				defer c.Close()
-				buf := make([]byte, 4096)
-				_, _ = c.Read(buf)
-				_, _ = c.Write([]byte(`{"live":true}` + "\n"))
-			}()
-		}
-	}()
-	return ln
-}
-
-func deadAt(t *testing.T) net.Listener {
-	t.Helper()
-	path := nodeclient.SocketPath()
-	_ = os.Remove(path)
-	ln, err := net.Listen("unix", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ln.(*net.UnixListener).SetUnlinkOnClose(false)
-	go func() {
-		for {
-			c, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			defer c.Close()
-		}
-	}()
-	return ln
-}
-
 func answeredBy(t *testing.T) string {
 	t.Helper()
 	line, err := nodeclient.Dial(context.Background(), sockRequest{Kind: "ping"})

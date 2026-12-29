@@ -125,12 +125,15 @@ func (r *runnerProcess) start(ctx context.Context, child runnerproto.Child) erro
 	if err != nil {
 		return err
 	}
-	r.attach(c, meta, 0)
+	nodeassistant.W123RunnerAttach(r, c, meta, 0)
 	return nil
 }
 
 // attach makes c the runner's control connection and reads its events, the first one after cursor base.
 func (r *runnerProcess) attach(c *noderunner.Client, meta runnerproto.Metadata, base uint64) {
+	// A companion can be adopted before its first output (base zero).
+	hold := false
+	_ = c.Send(runnerproto.Request{Type: runnerproto.RequestHeartbeat, HoldReplay: &hold})
 	nodeassistant.W123RunnerAttach(r, c, meta, base)
 }
 
@@ -437,16 +440,29 @@ func recordRunners(ctx context.Context, keeper *assistantKeeper) {
 		case <-tick.C:
 		}
 		runnerHandover.Lock()
-		frozen := runnerHandover.frozen
+		frozen, repair := runnerHandover.frozen, runnerHandover.repair
 		runnerHandover.Unlock()
 		if runnerHandoverPossible() && !frozen {
-			recordRunnersOnce(keeper)
-			recordCompanionsOnce() // sessionhost_external.go
+			recorded := recordHosted(keeper)
+			if repair != nil && repair.Finish(recorded) {
+				runnerHandover.Lock()
+				if runnerHandover.repair == repair {
+					runnerHandover.repair = nil
+				}
+				runnerHandover.Unlock()
+			}
 		}
 	}
 }
 
-func recordRunnersOnce(keeper *assistantKeeper) {
+// recordHosted refreshes every hosted session's record and reports whether all of them are on disk.
+func recordHosted(keeper *assistantKeeper) bool {
+	runners := recordRunnersOnce(keeper)
+	return recordCompanionsOnce() && runners // sessionhost_external.go
+}
+
+func recordRunnersOnce(keeper *assistantKeeper) bool {
+	saved := true
 	liveAssistants.Range(func(k, _ any) bool {
 		p := k.(*assistantProc)
 		if !p.handoverCapable() || !p.registered() {
@@ -455,12 +471,21 @@ func recordRunnersOnce(keeper *assistantKeeper) {
 		o := p.owner.Load()
 		gp := keeper.runnerLeases()
 		rec := p.snapshot(p.runner.appliedCursor(), gp)
+		if adapter, ok := runnerRuntimes[p.runner.runtime].(codexRunner); ok {
+			data, err := adapter.checkpoint(p, rec.LastSeq, gp, false)
+			if err != nil {
+				return true
+			}
+			rec.AppServer = data
+		}
 		// Handed over or ended meanwhile: the final word is not this one's.
 		if err := writeRunnerRecord(o.dir, rec, p.handoverCapable); err != nil {
 			o.logf("runner conv=%s: handover record: %v", short(p.id), err)
+			saved = false
 		}
 		return true
 	})
+	return saved
 }
 
 // handoverInventory is every registered, handover-capable conversation this process runs now, sorted.
@@ -638,7 +663,8 @@ func (claudeRunner) restore(ctx context.Context, n *Node, entry sessionhost.Host
 	}
 	p.partial.WriteString(rec.Partial)
 	p.started() // its CLI started long ago, in the earlier process
-	n.bindOwner(p)
+	// Prepare can stop an unregistered process as soon as it is visible.
+	n.publishSession(p)
 	liveAssistants.Store(p, struct{}{})
 	if cacheProxy != nil && !rec.Visitor {
 		n.cacheWarmPool().put(id, cacheProxy, rec.Launcher, rec.Model, n.executionFingerprint(rec.Launcher, modelExecution{}))
@@ -673,7 +699,6 @@ func (n *Node) restoreRunner(ctx context.Context, host sessionhost.Host, e sessi
 		}
 		return false
 	}
-	n.publishSession(p) // W6-3a F6: keyed view + Resident authority in one direct birth
 	n.logf("runner conv=%s: taken over at seq %d", short(p.id), e.OutSeq)
 	return true
 }
@@ -749,8 +774,12 @@ func (n *Node) installRunnerAdoptions() {
 	adoption := runnerAdoption{dir: n.dir, version: n.Version, logf: n.logf,
 		restore: n.restoreRunner, hosts: func(h sessionhost.Host, snap sessionhost.Snapshot) []sessionhost.Host {
 			return handoverReadHosts(h, snap, herdr)
-		}}
-	adoption.install()
+		}, record: func() bool { return recordHosted(n.keeper()) }}
+	if adoption.install() {
+		// One bounded retry before keeper adoption. Even if storage is still
+		// unavailable, verified streams can resume without confirming the update.
+		adoption.install()
+	}
 }
 
 // W123RunnerAttachSink implementation: the root runner keeps its fields and

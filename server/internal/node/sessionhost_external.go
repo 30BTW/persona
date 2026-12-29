@@ -203,13 +203,16 @@ func recordCompanion(c *hostedCompanion) error {
 }
 
 // recordCompanionsOnce refreshes the record of every companion this process supervises (recordRunners).
-func recordCompanionsOnce() {
+func recordCompanionsOnce() bool {
+	saved := true
 	liveCompanions.Range(func(k, v any) bool {
 		if err := recordCompanion(v.(*hostedCompanion)); err != nil {
 			log.Printf("node: companion %s: handover record: %v", k, err)
+			saved = false
 		}
 		return true
 	})
+	return saved
 }
 
 func readCompanionRecords(dataDir string, logf func(string, ...any)) map[string]companionRecord {

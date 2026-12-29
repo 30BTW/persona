@@ -326,7 +326,14 @@ func (o *socketOwner) quiesce() func() {
 	}
 }
 
-func (f *ResidentFiles) Exec(path string, args, env []string) error {
+// Exec also retains any descriptors a script interpreter must reopen.
+// Startup rollback to a legacy image passes a nil receiver: no listeners.
+func (f *ResidentFiles) Exec(path string, args, env []string, scripts ...*os.File) error {
+	if f == nil {
+		syscall.ForkLock.RLock()
+		defer syscall.ForkLock.RUnlock()
+		return execResidentImage(path, args, env, scripts)
+	}
 	f.owner.mu.Lock()
 	defer f.owner.mu.Unlock()
 	attachBinding, err := f.owner.repairAttachLocked(f.attachPath, "at exec")
@@ -385,6 +392,18 @@ func (f *ResidentFiles) Exec(path string, args, env []string) error {
 				return err
 			}
 		}
+	}
+	return execResidentImage(path, args, clean, scripts)
+}
+
+// Caller holds the fork lock through exec and restoration on failure.
+func execResidentImage(path string, args, clean []string, scripts []*os.File) error {
+	for _, script := range scripts {
+		fd := script.Fd()
+		if _, err := unix.FcntlInt(fd, unix.F_SETFD, 0); err != nil {
+			return err
+		}
+		defer syscall.CloseOnExec(int(fd))
 	}
 	return syscall.Exec(path, args, clean)
 }

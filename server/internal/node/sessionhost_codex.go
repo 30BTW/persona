@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexask"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/noderunner"
 	"github.com/nwverse/persona/server/internal/noderunner/runnerproto"
@@ -97,59 +98,31 @@ type codexHandover struct {
 	SendNowDoubt *codexHandoverSendNowDoubt `json:"send_now_doubt,omitempty"`
 }
 
-// codexProtocolLedger keeps what codexConn itself does not: the method, parameters and expiry of every request of the
-// app-server's own that the node has not answered, from the moment it is read until an answer to it was written.
+// codexProtocolLedger keeps what codexConn itself does not: the app-server's own requests the node has not answered.
 type codexProtocolLedger struct {
-	mu   sync.Mutex
-	asks map[string]codexPendingAsk // by the request's raw id, as codexConn.asks
+	codexask.Ledger[codexPendingAsk]
 }
+
+func (l *codexProtocolLedger) asked(a codexPendingAsk)    { l.Asked(string(a.ID), a.Params, a) }
+func (l *codexProtocolLedger) pending() []codexPendingAsk { return l.Pending() }
 
 // codexLedgers is the ledger of each codexConn that has one (trackCodexProtocol), until its process ended or was
 // handed over.
 var codexLedgers sync.Map // *codexConn -> *codexProtocolLedger
 
-func (l *codexProtocolLedger) asked(a codexPendingAsk) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.asks[string(a.ID)] = a
-}
-
-// wrote notes a line the node wrote to the app-server: an answer (an id, no method) settles that request.
-func (l *codexProtocolLedger) wrote(line []byte) {
-	var m struct {
-		ID     json.RawMessage `json:"id"`
-		Method string          `json:"method"`
-	}
-	if json.Unmarshal(line, &m) != nil || m.Method != "" || len(m.ID) == 0 {
-		return
-	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	delete(l.asks, string(m.ID))
-}
-
-// pending is every unanswered request, ordered by id.
-func (l *codexProtocolLedger) pending() []codexPendingAsk {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	keys := slices.Sorted(maps.Keys(l.asks))
-	out := make([]codexPendingAsk, 0, len(keys))
-	for _, k := range keys {
-		out = append(out, l.asks[k])
-	}
-	return out
-}
-
 // trackCodexProtocol keeps c's ledger: requests of the app-server's own are noted as they are read, before they are
 // served, and settled once their answer was written. Everything else is dispatched as codexConn.receive does.
 func trackCodexProtocol(c *codexConn) *codexProtocolLedger {
-	l := &codexProtocolLedger{asks: map[string]codexPendingAsk{}}
+	l := &codexProtocolLedger{}
 	codexLedgers.Store(c, l)
 	c.writeMessage = func(b []byte) error {
+		if l.Stale(b) {
+			return nil
+		}
 		if err := c.p.write(b); err != nil {
 			return err
 		}
-		l.wrote(b)
+		l.Wrote(b)
 		return nil
 	}
 	c.onMessage = func(m codexMessage) {
@@ -158,10 +131,25 @@ func trackCodexProtocol(c *codexConn) *codexProtocolLedger {
 			l.asked(codexPendingAsk{ID: m.ID, Method: m.Method, Params: m.Params, ExpiresAt: time.Now().Add(nodeclient.HookTimeout).UTC()})
 			c.serve(m)
 		case m.Method != "":
+			if m.Method == "turn/completed" {
+				c.dropTurnAsks(l, m.Params)
+			}
 			c.notification(m.Method, m.Params)
 		}
 	}
 	return l
+}
+
+// dropTurnAsks withdraws the questions of the turn a turn/completed notification ends, a subagent's thread included.
+func (c *codexConn) dropTurnAsks(l *codexProtocolLedger, params json.RawMessage) {
+	ids := l.TurnCompleted(params)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, id := range ids {
+		if cancel := c.asks[id]; cancel != nil {
+			cancel()
+		}
+	}
 }
 
 // forgetCodexLedger drops c's ledger once its process ended.
@@ -176,11 +164,10 @@ func codexLedgerOf(c *codexConn) *codexProtocolLedger {
 
 // resumeCodexAsk asks an approval or question the earlier node process had not answered again, as codexConn.serve does,
 // but waiting no longer than its original expiry: the interaction id is derived from the request, so the hub sees the
-// same card, and one that expired during the handover is answered the way an expired wait is.
-func (c *codexConn) resumeCodexAsk(l *codexProtocolLedger, a codexPendingAsk) {
-	if l != nil {
-		l.asked(a)
-	}
+// same card, and one that expired during the handover is answered the way an expired wait is. It asks only after
+// replayed returns: the output since the saved state can hold the end of the request's turn.
+func (c *codexConn) resumeCodexAsk(l *codexProtocolLedger, a codexPendingAsk, replayed func(context.Context)) {
+	l.asked(a)
 	ctx, cancel := context.WithDeadline(context.Background(), a.ExpiresAt)
 	key := string(a.ID)
 	c.mu.Lock()
@@ -199,6 +186,10 @@ func (c *codexConn) resumeCodexAsk(l *codexProtocolLedger, a codexPendingAsk) {
 			c.mu.Unlock()
 			cancel()
 		}()
+		replayed(ctx)
+		if !l.Open(key) {
+			return
+		}
 		result, err := c.decide(ctx, a.Method, a.Params)
 		if err != nil {
 			c.replyError(a.ID, -32601, err.Error())
@@ -282,6 +273,10 @@ func (r codexRunner) spawn(n *Node, id, cwd, launcher string, resume, spare bool
 }
 
 func (r codexRunner) handOff(_ string, p *assistantProc, cursor uint64, gp runnerLeases) ([]byte, error) {
+	return r.checkpoint(p, cursor, gp, true)
+}
+
+func (r codexRunner) checkpoint(p *assistantProc, cursor uint64, gp runnerLeases, detach bool) ([]byte, error) {
 	c := p.cx
 	if c == nil || p.runner == nil {
 		return nil, errors.New("not an app-server conversation")
@@ -319,7 +314,9 @@ func (r codexRunner) handOff(_ string, p *assistantProc, cursor uint64, gp runne
 		o.mu.Unlock()
 	}
 	// The ledger goes with the state: nothing of this process answers for the conversation any more.
-	forgetCodexLedger(c)
+	if detach {
+		forgetCodexLedger(c)
+	}
 	return json.Marshal(h)
 }
 
@@ -418,14 +415,17 @@ func (r codexRunner) restore(ctx context.Context, n *Node, entry sessionhost.Hos
 		n.pathsAt[id] = time.Now()
 		n.mu.Unlock()
 	}
-	n.bindOwner(p)
+	// Prepare can stop an unregistered process as soon as it is visible.
+	n.publishSession(p)
 	liveAssistants.Store(p, struct{}{})
+	for _, a := range h.Asks { // before anything is read: the end of their turn must find them
+		if h.EndedTurnID == "" || codexask.AskTurn(a.Params) != h.EndedTurnID {
+			c.resumeCodexAsk(ledger, a, func(ctx context.Context) { runner.streams.AwaitApplied(ctx, client.OutSeq(), runnerHandoverWithin) })
+		}
+	}
 	go n.watchCodexStderr(p, r.agent, h.Key, runner.stderr)
 	go c.read(runner.stdout)
 	go n.watchCodexExit(p, c, h.Key, runner.wait, releaseGates)
-	for _, a := range h.Asks {
-		c.resumeCodexAsk(ledger, a)
-	}
 	if len(h.Pending) > 0 {
 		n.logf("runner conv=%s: %d app-server request(s) of the earlier node unanswered: their late answers are dropped", short(id), len(h.Pending))
 	}

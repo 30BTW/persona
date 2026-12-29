@@ -3,10 +3,7 @@
 package node
 
 import (
-	"context"
 	"encoding/json"
-	"errors"
-	"slices"
 	"strings"
 	"testing"
 
@@ -14,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/nodeupdate"
 	"github.com/nwverse/persona/server/internal/sessionhost"
 	"github.com/nwverse/persona/server/internal/sessionhost/handover"
+	"github.com/nwverse/persona/server/internal/sessionhost/handover/handovertest"
 )
 
 // Pure SessionHost, cursor/stream and handover-snapshot white-box tests moved to
@@ -21,49 +19,8 @@ import (
 // keeps the Node-side registration/wiring checks (*herdrHost, (*Node).handoverHerdr,
 // handoverWriteHosts, PTYHandoverSupported and SetHandoverTargetPTY).
 
-type ptyTestStdioHost struct{ entries []sessionhost.Hosted }
-
-func (h ptyTestStdioHost) Kind() sessionhost.Kind { return sessionhost.KindStdio }
-func (h ptyTestStdioHost) Launch(context.Context, sessionhost.LaunchSpec) (sessionhost.Ref, error) {
-	return sessionhost.Ref{}, errors.New("not here")
-}
-func (h ptyTestStdioHost) List(context.Context) ([]sessionhost.Hosted, error) {
-	return slices.Clone(h.entries), nil
-}
-func (h ptyTestStdioHost) Attach(context.Context, sessionhost.Ref, sessionhost.Cursor) (sessionhost.Stream, error) {
-	return ptyTestNopStream{}, nil
-}
-func (h ptyTestStdioHost) Detach(sessionhost.Ref) (sessionhost.Cursor, error) {
-	return sessionhost.Cursor{}, nil
-}
-func (h ptyTestStdioHost) Probe(context.Context, sessionhost.Ref) (sessionhost.Health, error) {
-	return sessionhost.Health{Alive: true}, nil
-}
-func (h ptyTestStdioHost) Release(context.Context, sessionhost.Ref, string) error { return nil }
-
-type ptyTestNopStream struct{}
-
-func (ptyTestNopStream) Next(ctx context.Context) (sessionhost.Frame, error) {
-	<-ctx.Done()
-	return sessionhost.Frame{}, ctx.Err()
-}
-func (ptyTestNopStream) Write(context.Context, sessionhost.Input) error { return nil }
-func (ptyTestNopStream) Close() error                                   { return nil }
-
-type ptyTestSpawner struct{}
-
-func (ptyTestSpawner) Spawn(context.Context, sessionhost.Snapshot) error { return nil }
-func (ptyTestSpawner) Rollback(context.Context, sessionhost.Snapshot, sessionhost.Report) error {
-	return nil
-}
-
-type ptyTestLocker struct{}
-
-func (ptyTestLocker) Freeze(context.Context) error { return nil }
-func (ptyTestLocker) Thaw()                        {}
-
 func TestHandoverSessionHostsRegistersHerdrOnlyWhenDriven(t *testing.T) {
-	stdio := ptyTestStdioHost{}
+	stdio := handovertest.StdioHost{}
 	if hosts := termherdr.HandoverHosts(stdio, nil); len(hosts) != 1 || hosts[0].Kind() != sessionhost.KindStdio {
 		t.Fatalf("without herdr: %d hosts", len(hosts))
 	}
@@ -78,7 +35,7 @@ func TestHandoverSessionHostsRegistersHerdrOnlyWhenDriven(t *testing.T) {
 	if len(hosts) != 2 || hosts[0].Kind() != sessionhost.KindStdio || hosts[1].Kind() != sessionhost.KindPTY {
 		t.Fatalf("with herdr: %d hosts", len(hosts))
 	}
-	if _, err := handover.New(handover.NewStore(t.TempDir()), hosts, ptyTestSpawner{}, ptyTestLocker{}); err != nil {
+	if _, err := handover.New(handover.NewStore(t.TempDir()), hosts, handovertest.Spawner{}, handovertest.Locker{}); err != nil {
 		t.Fatalf("a coordinator over the registered hosts: %v", err)
 	}
 	var n *Node

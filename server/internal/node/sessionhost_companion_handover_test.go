@@ -505,3 +505,24 @@ func TestLocalAgySlotSwitch(t *testing.T) {
 		})
 	}
 }
+
+func TestAgyCompanionConsecutiveHandover(t *testing.T) {
+	resetRunnerHandover(t)
+	co := startHostedAgyCompanion(t)
+	ArmRunnerHandover("")
+	runnerHandover.Lock()
+	runnerHandover.dataDir = co.data
+	runnerHandover.Unlock()
+	newAssistantKeeper().stopAll()
+	parkResidentExit(t)
+	co.host.setAgyBridge(false)
+	adoptOrReclaimRunnersIn(t.Context(), co.data, "middle", t.Logf)
+	forwardUnconnected(t, co.data, 2)
+	next := NewRuntimeHost("test", co.data, co.socket)
+	next.autoCompanions = true
+	next.setAgyBridge(true)
+	t.Cleanup(func() { next.setAgyBridge(false) })
+	n := &Node{runtimeHost: next, dir: co.data, keeperState: newAssistantKeeper()}
+	n.installRunnerAdoptions()
+	co.takenOverBy(t, next)
+}
