@@ -1901,17 +1901,7 @@ func (s *Service) preserveOfflineConversations(ctx context.Context, v Settings, 
 			return s.seenTimesFor(missing)
 		},
 		func(missing []string) map[string]time.Time {
-			feedAt := make(map[string]time.Time, len(missing))
-			s.tasks.mu.Lock()
-			defer s.tasks.mu.Unlock()
-			for _, id := range missing {
-				for _, it := range s.tasks.feed[id] {
-					if it.At.After(feedAt[id]) {
-						feedAt[id] = it.At
-					}
-				}
-			}
-			return feedAt
+			return s.tasks.memory.LastActivity(missing)
 		},
 		convtags.RowTags,
 	).WithOfflineMetadata(

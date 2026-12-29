@@ -150,7 +150,7 @@ func TestHandStartedAgentUnderALeaderGetsItsSignals(t *testing.T) {
 	if v := todoNow(s, todo.ID).Supervision; v == nil || v.Supervisor != "conv1" {
 		t.Fatalf("moved: %+v", v)
 	}
-	if items, _, err := s.feed(context.Background(), "conv1", time.Time{}); err != nil || !slices.ContainsFunc(items, func(it FeedItem) bool { return it.Ref == todo.ID }) {
+	if items, _, err := s.feed(context.Background(), "conv1", time.Time{}); err != nil || !slices.ContainsFunc(items, func(it assistantwire.FeedItem) bool { return it.Ref == todo.ID }) {
 		t.Fatalf("the card did not follow the task: %+v %v", items, err)
 	}
 	if code, _ := doRoute(t, s, http.MethodPost, "/api/v1/assistant/agents/box/nope/supervisor", `{}`, ""); code != http.StatusNotFound {
@@ -214,9 +214,7 @@ func TestLeaderPlanWaitingIsADecision(t *testing.T) {
 		if err := e.s.savePlan(ctx, p); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := e.s.appendFeed(ctx, conv, feedPlan, p.ID, map[string]any{"plan": p}); err != nil {
-			t.Fatal(err)
-		}
+		keepFeed(t, e.s, conv, feedPlan, p.ID, map[string]any{"plan": p}, time.Now())
 		return p
 	}
 	own := put("conv_lead_a", "", planOpen, "Android sidebar groups", "Tablet layout")

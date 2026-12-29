@@ -481,14 +481,12 @@ func TestInboxItemAboutATask(t *testing.T) {
 	if out, err := runTool(s, "s_agent", "inbox_draft", map[string]any{"text": "测试已经过了，十点前提 PR"}); err != nil || !strings.Contains(out, "in the user's inbox") {
 		t.Fatalf("inbox_draft: %s %v", out, err)
 	}
-	var cards []FeedItem // its messages (the task's plan and card are there too)
-	s.tasks.mu.Lock()
-	for _, fi := range s.tasks.feed["conv1"] {
+	var cards []assistantwire.FeedItem // its messages (the task's plan and card are there too)
+	for _, fi := range s.tasks.memory.Since(&s.tasks.planBook, "conv1", time.Time{}) {
 		if fi.Kind == feedMessage {
 			cards = append(cards, fi)
 		}
 	}
-	s.tasks.mu.Unlock()
 	if len(cards) != 1 || cards[0].Ref != it.ID {
 		t.Fatalf("cards = %+v", cards)
 	}

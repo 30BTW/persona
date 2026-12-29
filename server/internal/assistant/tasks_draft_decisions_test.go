@@ -11,10 +11,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/feed"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-func draftAction(t *testing.T, h *inboxHub, card FeedItem, action string, body any) (int, map[string]any) {
+func draftAction(t *testing.T, h *inboxHub, card assistantwire.FeedItem, action string, body any) (int, map[string]any) {
 	t.Helper()
 	raw, err := json.Marshal(body)
 	if err != nil {
@@ -208,7 +210,7 @@ func TestMessageDraftDecisionValidation(t *testing.T) {
 		t.Fatalf("readonly: %d", w.Code)
 	}
 	// The exact card is still pending, not rewritten by an invalid request.
-	if got, err := h.Service.feedItem(context.Background(), card.ID); err != nil || cardDismissalID(*got) != "" {
+	if got, err := h.Service.feedItem(context.Background(), card.ID); err != nil || feed.CardDismissalID(*got) != "" {
 		t.Fatalf("invalid request mutated card: %+v %v", got, err)
 	}
 }

@@ -291,7 +291,7 @@ func TestFeedHistoryAndLivePresentedPlanRecoveryParity(t *testing.T) {
 		t.Fatalf("lazy-loaded task entry = %+v, want settled_dispatch/movable after planPresentation", gotLazy)
 	}
 
-	// Creating a plan via the real task_plan tool triggers appendFeed -> broadcastFeedItem, proving real live
+	// Creating a plan via the real task_plan tool appends the feed item -> broadcastFeedItem, proving real live
 	// push metadata matches a negotiated HTTP history read byte-for-byte.
 	if _, err := runToolJSON(t, s, "conv_live", "task_plan", map[string]any{
 		"tasks": []map[string]any{{

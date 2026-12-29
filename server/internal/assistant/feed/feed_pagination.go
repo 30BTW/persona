@@ -20,7 +20,7 @@ func inFeedWindow(it assistantwire.FeedItem, c feedwindow.Cursor, planAt *time.T
 	within := func(at *time.Time) bool { return at != nil && at.After(c.Since()) && !at.After(c.Until()) }
 	return !it.At.After(c.Until()) && (it.At.After(c.Since()) ||
 		it.Kind == feedPlan && within(planAt) || it.Kind == feedMessage &&
-		(within(cardSentAt(it)) || within(cardChangedAt(it))))
+		(within(CardSentAt(it)) || within(CardChangedAt(it))))
 }
 
 // Page is a page of the conversation's feed in the window now and the clear floor (clearAt, beforeClear)
@@ -51,9 +51,7 @@ func (s *Component) Page(ctx context.Context, conversation string, since time.Ti
 			items = append(items, feedwindow.FeedItemOfRow(row))
 		}
 	} else {
-		items = s.host.KeptFeed(conversation, func(it assistantwire.FeedItem, planAt *time.Time, _ bool) bool {
-			return c.Follows(it.At, it.ID) && inFeedWindow(it, c, planAt)
-		})
+		items, _ = s.host.KeptFeed(conversation, Window{cursor: &c})
 		feedwindow.SortItems(items)
 	}
 	items, next := c.Page(items, feedPage)
@@ -82,14 +80,8 @@ func (s *Component) OpenFeed(ctx context.Context, conversation string, before ti
 			items = append(items, feedwindow.FeedItemOfRow(row))
 		}
 	} else {
-		openPlans := map[string]bool{}
-		items = s.host.KeptFeed(conversation, func(it assistantwire.FeedItem, _ *time.Time, open bool) bool {
-			if it.At.After(after) && !it.At.After(before) {
-				openPlans[it.Ref] = open
-				return true
-			}
-			return false
-		})
+		var openPlans map[string]bool
+		items, openPlans = s.host.KeptFeed(conversation, Window{after: after, before: before})
 		items = slices.DeleteFunc(items, func(it assistantwire.FeedItem) bool {
 			_, todoOpen := s.host.Todo(it.Ref)
 			return !feedwindow.Open(it.Kind, openPlans[it.Ref], todoOpen, it.Body)

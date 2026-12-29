@@ -621,7 +621,7 @@ func handoffCardOf(it *record.InboxItem, g *record.InboxSuggestion, outcome stri
 // postHandoffCard puts the card for item itemID into the conversation it came from. A failure is only logged: the
 // suggestion is on the item either way.
 func (s *Service) postHandoffCard(ctx context.Context, to SessionRef, itemID string, card handoffCard) {
-	if _, err := s.appendFeed(ctx, to.SessionID, feedInboxSuggestion, itemID, card); err != nil {
+	if _, err := s.appendFeedAt(ctx, to.SessionID, feedInboxSuggestion, itemID, card, time.Now()); err != nil {
 		s.logf("inbox %s: card in %s: %v", itemID, short(to.SessionID), err)
 	}
 }

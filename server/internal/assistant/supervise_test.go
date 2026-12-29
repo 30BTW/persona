@@ -1054,7 +1054,7 @@ func TestOwnerResultDeliveryDuringSupervision(t *testing.T) {
 	}
 }
 
-func assertOwnerResultNotice(t *testing.T, s *Service, todo Todo, after time.Time) (notice FeedItem) {
+func assertOwnerResultNotice(t *testing.T, s *Service, todo Todo, after time.Time) (notice assistantwire.FeedItem) {
 	t.Helper()
 	items, err := s.feedItems(t.Context(), todo.Origin, time.Time{})
 	requireSupervisionOK(t, err)

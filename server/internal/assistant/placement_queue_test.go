@@ -427,7 +427,7 @@ func TestPlacementDiagnosticReasonNamesGateAndNumbersAndWaitsForCapacity(t *test
 			t.Errorf("queue reason must not mention require_hub=false: %s", p.Tasks[0].Queue.Reason)
 		}
 		// Task card displays the concrete blocking gate and numbers while waiting.
-		cards, err := e.s.taskCards(ctx, []FeedItem{{Kind: feedPlan, Ref: planID, At: e.clockNow()}}, map[string]*TaskPlan{planID: p})
+		cards, err := e.s.taskCards(ctx, []assistantwire.FeedItem{{Kind: feedPlan, Ref: planID, At: e.clockNow()}}, map[string]*TaskPlan{planID: p})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -936,7 +936,7 @@ func TestPendingPlacementProjectsLatestReason(t *testing.T) {
 		if task.Queue == nil || !strings.Contains(task.Queue.Reason, detail) {
 			t.Fatalf("persisted wait = %+v; want %q", task.Queue, detail)
 		}
-		cards, err := e.s.taskCards(ctx, []FeedItem{{Kind: feedPlan, Ref: planID}}, map[string]*TaskPlan{planID: plan})
+		cards, err := e.s.taskCards(ctx, []assistantwire.FeedItem{{Kind: feedPlan, Ref: planID}}, map[string]*TaskPlan{planID: plan})
 		if err != nil || len(cards) != 1 || cards[0].State != "waiting" || cards[0].Reason != task.Queue.Reason {
 			t.Errorf("task card = %+v, %v; want waiting with %q", cards, err, task.Queue.Reason)
 		}

@@ -754,7 +754,7 @@ func wireFeed(t *testing.T, add func(file, name, description, decoder string, in
 	ix.MachineID, ix.SessionID = "box", "s1"
 	h.asst().InteractionResolved(context.Background(), assistantwire.InteractionResolved{Interaction: ix, Resolution: r, Status: "resolved"})
 	settleAssistant(h)
-	var written []assistant.FeedItem
+	var written []assistantwire.FeedItem
 	all, _ := feed(h, "conv_example")
 	for _, f := range all {
 		if f.Kind == "answered" {
@@ -766,7 +766,7 @@ func wireFeed(t *testing.T, add func(file, name, description, decoder string, in
 	}
 	full := written[0].Body
 	legacy, _ := json.Marshal(map[string]string{"question": "使用 Bash", "answer": "批准了"})
-	items := []assistant.FeedItem{
+	items := []assistantwire.FeedItem{
 		{ID: "feed_1", Conversation: "conv_example", At: now, Kind: "answered", Ref: "todo_example", Body: full},
 		{ID: "feed_2", Conversation: "conv_example", At: now, Kind: "answered", Ref: "todo_example", Body: legacy},
 	}

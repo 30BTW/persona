@@ -109,7 +109,7 @@ func TestTaskRelayRetriesOtherMachineAfterFiltering(t *testing.T) {
 			f.mu.Unlock()
 
 			const decision = "Use the alternative."
-			route := func(ctx context.Context, conversation, todoID, text string, guard func(Todo) bool) (FeedItem, error) {
+			route := func(ctx context.Context, conversation, todoID, text string, guard func(Todo) bool) (assistantwire.FeedItem, error) {
 				return s.relayToTask(ctx, conversation, todoID, text, decision, guard)
 			}
 			var guard func(Todo) bool
@@ -228,12 +228,12 @@ func TestStoppedTaskGoesOnWithANewAgent(t *testing.T) {
 
 type routed struct {
 	text string
-	item FeedItem
+	item assistantwire.FeedItem
 	err  error
 }
 
 // newAgentOf is the new agent a routed feed line names ("" for a message sent to an agent already there).
-func newAgentOf(item FeedItem) string {
+func newAgentOf(item assistantwire.FeedItem) string {
 	var body struct {
 		NewAgent string `json:"new_agent"`
 	}

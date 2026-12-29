@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/feedwindow"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -41,7 +42,7 @@ type briefConfirmations struct {
 
 func (s *Service) briefConfirmationsAt(ctx context.Context, now time.Time, loc *time.Location) briefConfirmations {
 	local := now.In(loc)
-	c := briefConfirmations{Since: dayStart(local), Sources: []db.ConfirmationCount{}}
+	c := briefConfirmations{Since: feedwindow.DayStart(local), Sources: []db.ConfirmationCount{}}
 	st, ok := s.store().(confirmationStore)
 	if !ok {
 		c.Unknown = true

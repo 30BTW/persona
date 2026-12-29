@@ -1132,13 +1132,13 @@ func deliveryOn(t *testing.T, s *Service) {
 	}
 }
 
-func pageItems(t *testing.T, out map[string]any) []FeedItem {
+func pageItems(t *testing.T, out map[string]any) []assistantwire.FeedItem {
 	t.Helper()
 	raw, err := json.Marshal(out["items"])
 	if err != nil {
 		t.Fatal(err)
 	}
-	var items []FeedItem
+	var items []assistantwire.FeedItem
 	if err := json.Unmarshal(raw, &items); err != nil {
 		t.Fatal(err)
 	}
@@ -1349,7 +1349,7 @@ func cardHub(t *testing.T) (*inboxHub, *replierConnector, *record.InboxItem) {
 }
 
 // cards are the message cards of conv1's feed after since, as the app reads it (not its task's plan and card).
-func cards(t *testing.T, h *inboxHub, since time.Time) []FeedItem {
+func cards(t *testing.T, h *inboxHub, since time.Time) []assistantwire.FeedItem {
 	t.Helper()
 	path := "/api/v1/assistant/conversations/conv1/feed"
 	if !since.IsZero() {
@@ -1360,9 +1360,9 @@ func cards(t *testing.T, h *inboxHub, since time.Time) []FeedItem {
 		t.Fatalf("feed: %d", code)
 	}
 	raw, _ := json.Marshal(out["items"])
-	var items []FeedItem
+	var items []assistantwire.FeedItem
 	_ = json.Unmarshal(raw, &items)
-	var cards []FeedItem
+	var cards []assistantwire.FeedItem
 	for _, it := range items {
 		if it.Kind == feedMessage {
 			cards = append(cards, it)
@@ -1371,7 +1371,7 @@ func cards(t *testing.T, h *inboxHub, since time.Time) []FeedItem {
 	return cards
 }
 
-func cardBody(t *testing.T, it FeedItem) MessageCard {
+func cardBody(t *testing.T, it assistantwire.FeedItem) MessageCard {
 	t.Helper()
 	var b MessageCard
 	if err := json.Unmarshal(it.Body, &b); err != nil {

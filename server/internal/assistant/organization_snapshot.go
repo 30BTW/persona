@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/feedwindow"
 	"github.com/nwverse/persona/server/internal/assistant/organization"
 	"github.com/nwverse/persona/server/internal/assistant/supervisors/supervisionstore"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
@@ -455,7 +456,7 @@ func (h *orgHost) Transcript(ctx context.Context, machine, session string, befor
 }
 func (h *orgHost) SessionState(session proto.Session) string        { return todoruntime.ShownState(session) }
 func (h *orgHost) ParseLeaderRef(ref string) (string, string, bool) { return parseLeaderRef(ref) }
-func (h *orgHost) DayStart(at time.Time) time.Time                  { return dayStart(at) }
+func (h *orgHost) DayStart(at time.Time) time.Time                  { return feedwindow.DayStart(at) }
 func (h *orgHost) AwaitingAcceptance(ctx context.Context) []organization.Acceptance {
 	rounds := h.s.awaitingAcceptance(ctx)
 	out := make([]organization.Acceptance, len(rounds))

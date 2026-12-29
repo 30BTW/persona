@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/feed"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -797,7 +798,7 @@ func TestInboxTaskDraftCardSelectedSender(t *testing.T) {
 	if code != http.StatusBadRequest || out["code"] != "invalid_sender_selection" {
 		t.Fatalf("invalid card selected_sender = %d %v", code, out)
 	}
-	if cardSentAt(cards(t, h, time.Time{})[0]) != nil || len(larkCLI.sentList()) != 0 {
+	if feed.CardSentAt(cards(t, h, time.Time{})[0]) != nil || len(larkCLI.sentList()) != 0 {
 		t.Fatalf("invalid card reply marked sent or called transport")
 	}
 
@@ -807,7 +808,7 @@ func TestInboxTaskDraftCardSelectedSender(t *testing.T) {
 	if code != http.StatusOK || out["done_by"] != "replied" {
 		t.Fatalf("card reply with selected_sender = %d %v", code, out)
 	}
-	if len(larkCLI.sentList()) != 1 || cardSentAt(cards(t, h, time.Time{})[0]) == nil {
+	if len(larkCLI.sentList()) != 1 || feed.CardSentAt(cards(t, h, time.Time{})[0]) == nil {
 		t.Fatalf("card reply did not send or mark card sent: sent=%d", len(larkCLI.sentList()))
 	}
 	lastRow, lt := st.lastAudit()

@@ -73,5 +73,5 @@ func (s *Service) healthCardShown(ctx context.Context, c assistantwire.StrengthC
 		s.logf("Health card: %v", err)
 		return
 	}
-	s.broadcastFeedItem(ctx, c.Conversation, views.FillStoredCausal(ctx, s.store(), FeedItem{ID: c.FeedID, Conversation: c.Conversation, At: c.At, Kind: assistantwire.FeedView, Ref: c.ID, Body: body, TurnID: c.TurnID, AfterItemID: c.AfterItemID, CausalSeq: c.CausalSeq, CausalEpoch: c.CausalEpoch}))
+	s.broadcastFeedItem(ctx, c.Conversation, views.FillStoredCausal(ctx, s.store(), assistantwire.FeedItem{ID: c.FeedID, Conversation: c.Conversation, At: c.At, Kind: assistantwire.FeedView, Ref: c.ID, Body: body, TurnID: c.TurnID, AfterItemID: c.AfterItemID, CausalSeq: c.CausalSeq, CausalEpoch: c.CausalEpoch}))
 }

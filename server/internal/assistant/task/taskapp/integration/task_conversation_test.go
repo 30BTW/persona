@@ -360,17 +360,17 @@ func TestTaskConversationSpacePrivacyOnlyStaysOutOfMain(t *testing.T) {
 	t.Cleanup(s.Close)
 	requireCleanupHTTP(t, s, http.MethodPut, "/api/v1/assistant", map[string]string{"machine_id": "server", "main": "conv1"})
 
-	mainFeed := func() []assistant.FeedItem {
+	mainFeed := func() []assistantwire.FeedItem {
 		t.Helper()
 		var out struct {
-			Items []assistant.FeedItem `json:"items"`
+			Items []assistantwire.FeedItem `json:"items"`
 		}
 		if err := json.Unmarshal(requireCleanupHTTP(t, s, http.MethodGet, "/api/v1/assistant/conversations/conv1/feed", nil), &out); err != nil {
 			t.Fatalf("decode main feed: %v", err)
 		}
 		return out.Items
 	}
-	hasFeedTask := func(items []assistant.FeedItem, taskID string) bool {
+	hasFeedTask := func(items []assistantwire.FeedItem, taskID string) bool {
 		for _, item := range items {
 			if item.Kind == "task" && item.Ref == taskID {
 				return true

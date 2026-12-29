@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/supervisepure"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -480,7 +481,7 @@ func TestScheduledTodoCheckDecisionTextGoesToSupervisor(t *testing.T) {
 				if w.Code != http.StatusOK {
 					t.Fatalf("conversation answer: %d %s", w.Code, w.Body)
 				}
-				var response struct{ Item *FeedItem }
+				var response struct{ Item *assistantwire.FeedItem }
 				if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil || response.Item == nil || response.Item.ID != "" {
 					t.Errorf("an answer for the supervisor should have no routed feed item: %s (%v)", w.Body, err)
 				}

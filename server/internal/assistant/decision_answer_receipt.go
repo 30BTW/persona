@@ -511,7 +511,7 @@ func (s *Service) submitDecision(ctx context.Context, t Todo, a *acceptance.Ask,
 	if r.Answer != "" {
 		relay = routedRelay
 	}
-	var item FeedItem
+	var item assistantwire.FeedItem
 	var err error
 	for {
 		switch {

@@ -573,7 +573,7 @@ func (h larkHost) OpenTodo(ctx context.Context, o assistantwire.ChatOpenTodo) (s
 		}
 		return "", err
 	}
-	if _, err := s.appendFeed(ctx, o.Origin, feedTask, todo.ID, nil); err != nil {
+	if _, err := s.appendFeedAt(ctx, o.Origin, feedTask, todo.ID, nil, time.Now()); err != nil {
 		s.logf("task %s: feed: %v", todo.ID, err)
 	}
 	return todo.ID, nil
@@ -615,7 +615,7 @@ func (h larkHost) AlertLarkUndelivered(ctx context.Context, chatID, threadID, me
 	devicelist.AlertUndelivered(s.lang(ctx), main, chatID, threadID, messageID, space, code,
 		space != "" && s.trackPolicy(ctx, space).Redacts(), s.logf,
 		func(body string) error {
-			_, err := s.appendFeed(ctx, main, feedNotice, messageID, noticeBody{Text: body})
+			_, err := s.appendFeedAt(ctx, main, feedNotice, messageID, noticeBody{Text: body}, time.Now())
 			return err
 		},
 		func(title, body string) {

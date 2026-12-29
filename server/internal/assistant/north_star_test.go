@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	directionowner "github.com/nwverse/persona/server/internal/assistant/conversation/direction"
+	"github.com/nwverse/persona/server/internal/assistant/feedwindow"
 	"github.com/nwverse/persona/server/internal/assistant/northstar"
 	"github.com/nwverse/persona/server/internal/assistant/pushgrade"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
@@ -659,7 +660,7 @@ func TestNorthStarProactiveSyncReadAndOmission(t *testing.T) {
 		"fresh": asOf.Add(-time.Hour), "old": asOf.Add(-48 * time.Hour),
 	}}))
 	st := s.store().(northstar.ReadoutStore)
-	ns, err := northstar.ReadQuery(ctx, st, northstar.ReadoutQuery{Since: dayStart(asOf), Until: asOf, Loc: loc, SyncAt: asOf})
+	ns, err := northstar.ReadQuery(ctx, st, northstar.ReadoutQuery{Since: feedwindow.DayStart(asOf), Until: asOf, Loc: loc, SyncAt: asOf})
 	mustDo(t, err)
 	ps := ns.ProactiveSync
 	if ps == nil {
@@ -672,7 +673,7 @@ func TestNorthStarProactiveSyncReadAndOmission(t *testing.T) {
 		t.Fatalf("rate = %v, want 1", ps.Rate)
 	}
 
-	omitted, err := northstar.ReadQuery(ctx, st, northstar.ReadoutQuery{Since: dayStart(asOf), Until: asOf, Loc: loc})
+	omitted, err := northstar.ReadQuery(ctx, st, northstar.ReadoutQuery{Since: feedwindow.DayStart(asOf), Until: asOf, Loc: loc})
 	mustDo(t, err)
 	if omitted.ProactiveSync != nil {
 		t.Fatalf("zero SyncAt must omit ProactiveSync, got %+v", omitted.ProactiveSync)

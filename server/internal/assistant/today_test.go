@@ -12,7 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/feedwindow"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -20,8 +22,8 @@ import (
 )
 
 // sameToday compares Today rows by id, title and time as an instant: JSON gives a time back in another location (#25119).
-func sameToday(got, want []todayTask) bool {
-	return slices.EqualFunc(got, want, func(a, b todayTask) bool { return a.ID == b.ID && a.Title == b.Title && a.At.Equal(b.At) })
+func sameToday(got, want []assistantwire.TodayTask) bool {
+	return slices.EqualFunc(got, want, func(a, b assistantwire.TodayTask) bool { return a.ID == b.ID && a.Title == b.Title && a.At.Equal(b.At) })
 }
 
 func TestTodayCardListsPendingReviewBeforeAgentState(t *testing.T) {
@@ -47,18 +49,16 @@ func TestTodayCardListsPendingReviewBeforeAgentState(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := s.appendFeed(ctx, "conv1", feedReceipt, todo.ID, receiptBody{Title: todo.Title, State: "done"}); err != nil {
-				t.Fatal(err)
-			}
+			keepFeed(t, s, "conv1", feedReceipt, todo.ID, receiptBody{Title: todo.Title, State: "done"}, time.Now())
 			it, made, err := s.ensureToday(ctx, "conv1")
 			if err != nil || !made {
 				t.Fatalf("today made=%v err=%v", made, err)
 			}
-			var body todayBody
+			var body assistantwire.TodayBody
 			if err := json.Unmarshal(it.Body, &body); err != nil {
 				t.Fatal(err)
 			}
-			if want := []todayTask{{ID: wireids.TodoID(todo.ID), Title: todo.Title, At: entered}}; !sameToday(body.PendingReview, want) {
+			if want := []assistantwire.TodayTask{{ID: wireids.TodoID(todo.ID), Title: todo.Title, At: entered}}; !sameToday(body.PendingReview, want) {
 				t.Fatalf("pending review = %+v, want %+v", body.PendingReview, want)
 			}
 			if len(body.Waiting) != 0 || body.Working != 0 || len(body.Done) != 0 {
@@ -73,7 +73,7 @@ func TestTodayCardPendingReviewScopeAndOrder(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now()
 	var sessions []proto.Session
-	var wantReview, wantWaiting []todayTask
+	var wantReview, wantWaiting []assistantwire.TodayTask
 	for i, tc := range []struct {
 		title       string
 		origin      string
@@ -120,10 +120,10 @@ func TestTodayCardPendingReviewScopeAndOrder(t *testing.T) {
 			sessions = append(sessions, proto.Session{MachineID: "box", SessionID: todo.ID, State: tc.agentState, StateSince: at})
 		}
 		if tc.wantReview {
-			wantReview = append(wantReview, todayTask{ID: wireids.TodoID(todo.ID), Title: tc.title, At: at})
+			wantReview = append(wantReview, assistantwire.TodayTask{ID: wireids.TodoID(todo.ID), Title: tc.title, At: at})
 		}
 		if tc.wantWaiting {
-			wantWaiting = append(wantWaiting, todayTask{ID: wireids.TodoID(todo.ID), Title: tc.title, At: at})
+			wantWaiting = append(wantWaiting, assistantwire.TodayTask{ID: wireids.TodoID(todo.ID), Title: tc.title, At: at})
 		}
 	}
 	f.setSessions("box", sessions...)
@@ -131,7 +131,7 @@ func TestTodayCardPendingReviewScopeAndOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var body todayBody
+	var body assistantwire.TodayBody
 	if err := json.Unmarshal(it.Body, &body); err != nil {
 		t.Fatal(err)
 	}
@@ -165,18 +165,15 @@ func TestTodayCardAcrossMainReplacement(t *testing.T) {
 	setSettings(t, s, func(v *Settings) {
 		v.Main, v.Former = "new", []FormerMain{{SessionID: "middle"}, {SessionID: "old"}}
 	})
-	old, err := s.appendFeedAt(ctx, "old", feedToday, "2026-11-10", todayBody{Date: "2026-11-10"}, dayStart(today))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if item, made, err := s.ensureTodayAt(ctx, "new", today); err != nil || made || item.ID != old.ID || item.Conversation != "old" {
+	old := keepFeed(t, s, "old", feedToday, "2026-11-10", assistantwire.TodayBody{Date: "2026-11-10"}, feedwindow.DayStart(today))
+	if item, made, err := s.tasks.memory.EnsureToday(ctx, todayHost{s, s}, "new", today); err != nil || made || item.ID != old.ID || item.Conversation != "old" {
 		t.Fatalf("same day: item=%+v made=%v err=%v", item, made, err)
 	}
-	if item, made, err := s.ensureTodayAt(ctx, "side", today); err != nil || !made || item.Conversation != "side" {
+	if item, made, err := s.tasks.memory.EnsureToday(ctx, todayHost{s, s}, "side", today); err != nil || !made || item.Conversation != "side" {
 		t.Fatalf("side chat: item=%+v made=%v err=%v", item, made, err)
 	}
 	tomorrow := today.Add(10 * time.Minute)
-	if item, made, err := s.ensureTodayAt(ctx, "new", tomorrow); err != nil || !made || item.Ref != "2026-11-11" || item.Conversation != "new" {
+	if item, made, err := s.tasks.memory.EnsureToday(ctx, todayHost{s, s}, "new", tomorrow); err != nil || !made || item.Ref != "2026-11-11" || item.Conversation != "new" {
 		t.Fatalf("next day: item=%+v made=%v err=%v", item, made, err)
 	}
 }
@@ -203,25 +200,20 @@ func TestTodayCardReadsNoPlans(t *testing.T) {
 		if err := e.s.savePlan(ctx, p); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := e.s.appendFeedAt(ctx, conversation, feedPlan, p.ID, map[string]any{"plan": p}, at); err != nil {
-			t.Fatal(err)
-		}
+		keepFeed(t, e.s, conversation, feedPlan, p.ID, map[string]any{"plan": p}, at)
 	}
 	const todayPlans = 20
 	planCard(0, day.Add(-4*time.Hour)) // yesterday 20:00: only the second read has it
-	if _, err := e.s.appendFeedAt(ctx, conversation, feedReceipt, "todo_night",
-		receiptBody{Title: "Overnight fix", State: "done"}, day.Add(-2*time.Hour)); err != nil {
-		t.Fatal(err)
-	}
+	keepFeed(t, e.s, conversation, feedReceipt, "todo_night", receiptBody{Title: "Overnight fix", State: "done"}, day.Add(-2*time.Hour))
 	for i := 1; i <= todayPlans; i++ {
 		planCard(i, now)
 	}
 
-	post := func() (FeedItem, bool) {
+	post := func() (assistantwire.FeedItem, bool) {
 		t.Helper()
 		var res struct {
-			Item FeedItem `json:"item"`
-			New  bool     `json:"new"`
+			Item assistantwire.FeedItem `json:"item"`
+			New  bool                   `json:"new"`
 		}
 		if err := json.Unmarshal(e.must("POST", "/api/v1/assistant/conversations/"+conversation+"/today", "").Body.Bytes(), &res); err != nil {
 			t.Fatal(err)
@@ -237,12 +229,12 @@ func TestTodayCardReadsNoPlans(t *testing.T) {
 	if !made || it.Kind != feedToday || it.Ref != day.Format("2006-01-02") || !it.At.Equal(day) {
 		t.Fatalf("today = %+v new=%v", it, made)
 	}
-	var body todayBody
+	var body assistantwire.TodayBody
 	if err := json.Unmarshal(it.Body, &body); err != nil {
 		t.Fatal(err)
 	}
-	want := todayBody{Date: it.Ref, Done: body.Done} // the row itself, gone from the list, has its receipt's time (#25119)
-	if !reflect.DeepEqual(body, want) || !sameToday(body.Done, []todayTask{{ID: "todo_night", Title: "Overnight fix", At: day.Add(-2 * time.Hour)}}) {
+	want := assistantwire.TodayBody{Date: it.Ref, Done: body.Done} // the row itself, gone from the list, has its receipt's time (#25119)
+	if !reflect.DeepEqual(body, want) || !sameToday(body.Done, []assistantwire.TodayTask{{ID: "todo_night", Title: "Overnight fix", At: day.Add(-2 * time.Hour)}}) {
 		t.Fatalf("body = %+v, want %+v", body, want)
 	}
 
@@ -268,7 +260,7 @@ func TestTodayCardConcurrentOpensMakeOne(t *testing.T) {
 	ctx := context.Background()
 	const callers = 8
 	type result struct {
-		it   FeedItem
+		it   assistantwire.FeedItem
 		made bool
 		err  error
 	}
@@ -317,9 +309,7 @@ func TestTodayCardConcurrentOpensMakeOne(t *testing.T) {
 			t.Fatalf("caller %d got card %s, caller 0 got %s", i, r.it.ID, results[0].it.ID)
 		}
 	}
-	if n := s.tasks.todayLocks.len(); n != 0 {
-		t.Fatalf("%d conversation locks kept after the opens, want none", n)
-	}
+	// Date/calendar key release is covered by feed.TestTodayReleasesDateAndCalendar.
 }
 
 // The "Today" card takes the meetings and the @-me chats from one ask of the connectors (#2885).
@@ -341,7 +331,7 @@ func TestTodayCardAsksTheConnectorsOnce(t *testing.T) {
 	if asks != 1 {
 		t.Fatalf("asked the connectors %d times for one card, want 1", asks)
 	}
-	var body todayBody
+	var body assistantwire.TodayBody
 	_ = json.Unmarshal(it.Body, &body)
 	if len(body.Meetings) != 1 || body.Meetings[0].Title != "周会" || len(body.AtMe) != 1 || body.AtMe[0].Name != "发布群" || body.Unread != 1 {
 		t.Fatalf("body = %+v", body)

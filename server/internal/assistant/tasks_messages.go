@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/feed"
 	"github.com/nwverse/persona/server/internal/assistant/feedwindow"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
@@ -23,28 +24,9 @@ func (s *Service) messageCard(ctx context.Context, itemID string, body MessageCa
 		return
 	}
 	body.ProgressVersion = s.draftProgressVersion(ctx, t)
-	if _, err := s.appendFeed(ctx, t.Origin, feedMessage, itemID, body); err != nil {
+	if _, err := s.appendFeedAt(ctx, t.Origin, feedMessage, itemID, body, time.Now()); err != nil {
 		s.logf("task %s: message card: %v", body.TodoID, err)
 	}
-}
-
-// duplicateDismissedDraft is the store-less producer fence. Caller holds tasks.mu.
-func (s *Service) duplicateDismissedDraft(card FeedItem) bool {
-	var next MessageCard
-	_ = json.Unmarshal(card.Body, &next)
-	for _, list := range s.tasks.feed {
-		for _, old := range list {
-			if old.Kind != feedMessage || old.Ref != card.Ref || cardDismissalID(old) == "" {
-				continue
-			}
-			var b MessageCard
-			_ = json.Unmarshal(old.Body, &b)
-			if b.TodoID == next.TodoID && b.MessageVersion == next.MessageVersion && (next.ProgressVersion == "" || b.ProgressVersion == next.ProgressVersion) {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // draftProgressVersion changes with Agent output, not polling, read receipts or
@@ -85,17 +67,15 @@ func (s *Service) draftProgressVersion(ctx context.Context, t Todo) string {
 // markCardsSent records on the cards about an inbox item put in by at that its reply went out (text: what it said;
 // empty: not known) and tells the clients (tell), which draw them sent; the cards it changed. The inbox says when a
 // reply went out (replyInboxFrom).
-func (s *Service) markCardsSent(ctx context.Context, itemID string, at time.Time, text string, tell bool) []FeedItem {
+func (s *Service) markCardsSent(ctx context.Context, itemID string, at time.Time, text string, tell bool) []assistantwire.FeedItem {
 	at = at.UTC()
 	patch, _ := json.Marshal(struct {
 		SentAt time.Time `json:"sent_at"`
 		Sent   string    `json:"sent,omitempty"`
 	}{at, text})
-	var out []FeedItem
+	var out []assistantwire.FeedItem
 	if st := s.store(); st == nil {
-		s.tasks.mu.Lock()
-		out = feed.MarkMemoryMessageCardsSent(s.tasks.feed, itemID, at, patch)
-		s.tasks.mu.Unlock()
+		out = s.tasks.memory.MarkSent(itemID, at, patch)
 		if tell {
 			for _, it := range out {
 				s.broadcastFeedItem(ctx, it.Conversation, it)
@@ -111,26 +91,21 @@ func (s *Service) markCardsSent(ctx context.Context, itemID string, at time.Time
 	}
 }
 
-// cardSentAt is when a message card's reply went out; nil while it has not.
-func cardSentAt(it FeedItem) *time.Time { return feed.CardSentAt(it) }
-
 // settleCards restores a missing send time from the Inbox's send record. A source reply only files the draft.
-func (s *Service) settleCards(ctx context.Context, items []FeedItem) {
-	feed.SettleMessageCards(ctx, items, s.inboxSentAt, func(ctx context.Context, ref string, at time.Time) []FeedItem {
+func (s *Service) settleCards(ctx context.Context, items []assistantwire.FeedItem) {
+	feed.SettleMessageCards(ctx, items, s.inboxSentAt, func(ctx context.Context, ref string, at time.Time) []assistantwire.FeedItem {
 		return s.markCardsSent(ctx, ref, at, "", false)
 	})
 }
 
 // fileCards adds filed_at to unsent message cards whose inbox item is filed (projected on read, never stored).
-func (s *Service) fileCards(ctx context.Context, items []FeedItem) {
+func (s *Service) fileCards(ctx context.Context, items []assistantwire.FeedItem) {
 	feed.FileMessageCards(ctx, items, s.inboxFiledAt)
 }
 
 func (s *Service) broadcastFiledMessageCards(ctx context.Context, updates feed.FilingUpdate) {
-	if err := feed.BroadcastFiledMessageCards(ctx, s.store(), updates, func(refs []string) []FeedItem {
-		s.tasks.mu.Lock()
-		defer s.tasks.mu.Unlock()
-		return feed.UnsentMemoryMessageCards(s.tasks.feed, refs)
+	if err := feed.BroadcastFiledMessageCards(ctx, s.store(), updates, func(refs []string) []assistantwire.FeedItem {
+		return s.tasks.memory.Unsent(refs)
 	}, s.broadcastFeedItem); err != nil {
 		s.logf("inbox: broadcast filed message cards: %v", err)
 	}
@@ -143,26 +118,21 @@ func (s *Service) cardSent(ctx context.Context, cardID, itemID string) (bool, er
 	if err != nil {
 		return false, err
 	}
-	if card != nil && card.Kind == feedMessage && card.Ref == itemID && cardDismissalID(*card) != "" {
+	if card != nil && card.Kind == feedMessage && card.Ref == itemID && feed.CardDismissalID(*card) != "" {
 		return false, errDraftDismissed
 	}
-	return card != nil && card.Kind == feedMessage && card.Ref == itemID && cardSentAt(*card) != nil, nil
+	return card != nil && card.Kind == feedMessage && card.Ref == itemID && feed.CardSentAt(*card) != nil, nil
 }
 
 // feedItem is one feed item by its id; nil when there is none.
-func (s *Service) feedItem(ctx context.Context, id string) (*FeedItem, error) {
+func (s *Service) feedItem(ctx context.Context, id string) (*assistantwire.FeedItem, error) {
 	st := s.store()
 	if st == nil {
-		s.tasks.mu.Lock()
-		defer s.tasks.mu.Unlock()
-		for _, list := range s.tasks.feed {
-			for _, it := range list {
-				if it.ID == id {
-					return &it, nil
-				}
-			}
+		it, ok := s.tasks.memory.Find(id)
+		if !ok {
+			return nil, nil
 		}
-		return nil, nil
+		return &it, nil
 	}
 	r, err := st.FeedItem(ctx, id)
 	if err != nil || r == nil {

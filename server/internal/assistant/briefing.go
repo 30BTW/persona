@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/briefingadapt"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/modapi"
 )
 
@@ -156,7 +157,7 @@ func (s *Service) briefAsked(f *briefFacts, shown []string) {
 
 // presentBriefAcceptance annotates the response copy of the run's snapshot. Keep unknown
 // sections and row fields intact so that a rolling upgrade can read a newer writer's card.
-func (s *Service) presentBriefAcceptance(ctx context.Context, it FeedItem) FeedItem {
+func (s *Service) presentBriefAcceptance(ctx context.Context, it assistantwire.FeedItem) assistantwire.FeedItem {
 	var body map[string]json.RawMessage
 	var rows []json.RawMessage
 	if json.Unmarshal(it.Body, &body) != nil || json.Unmarshal(body["accept"], &rows) != nil {

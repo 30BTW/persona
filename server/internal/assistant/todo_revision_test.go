@@ -365,7 +365,7 @@ func TestTodoCreatePushPrecedesFeedAndExposesWriteSeq(t *testing.T) {
 	if seq == 0 {
 		t.Fatal("creation did not advance the write sequence")
 	}
-	s.broadcastEvent(ctx, assistantwire.FeedEvent{Type: assistantwire.FeedItemChanged, Item: FeedItem{
+	s.broadcastEvent(ctx, assistantwire.FeedEvent{Type: assistantwire.FeedItemChanged, Item: assistantwire.FeedItem{
 		ID: "feed_test", Conversation: "conv_main", Kind: feedTask, Ref: todo.ID, TodoWriteSeq: seq,
 	}})
 	f.mu.Lock()

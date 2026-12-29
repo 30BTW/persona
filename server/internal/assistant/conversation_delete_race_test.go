@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -99,7 +100,7 @@ func TestDeletePersonaSuppressesStoredConversationBroadcasts(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			send := func(conversation string) {
 				if kind == "assistant_feed" {
-					s.broadcastFeedItem(ctx, conversation, FeedItem{
+					s.broadcastFeedItem(ctx, conversation, assistantwire.FeedItem{
 						ID: "feed_1", Conversation: conversation, Kind: feedNotice,
 						Body: json.RawMessage(`{"text":"synthetic feed payload"}`),
 					})

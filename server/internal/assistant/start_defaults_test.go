@@ -18,6 +18,7 @@ import (
 	directionowner "github.com/nwverse/persona/server/internal/assistant/conversation/direction"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -1109,7 +1110,7 @@ func assertNoFeedNotice(t *testing.T, s *Service, conversations ...string) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if i := slices.IndexFunc(items, func(it FeedItem) bool { return it.Kind == feedNotice }); i >= 0 {
+		if i := slices.IndexFunc(items, func(it assistantwire.FeedItem) bool { return it.Kind == feedNotice }); i >= 0 {
 			t.Fatalf("%s: unexpected feed notice: %+v", conv, items[i])
 		}
 	}
@@ -1380,24 +1381,14 @@ func TestStoredCodexFallbackRowsLeaveConversation(t *testing.T) {
 			todo := Todo{ID: "todo_effort", Origin: "owner"}
 			putTodo(s, todo)
 			text := i18n.T(lang, "assistant-tasks.codex_effort_terminal")
-			if _, err := s.appendFeed(ctx, todo.Origin, feedReport, todo.ID, reportBody{Kind: upReportProgress, Text: text}); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := s.appendFeed(ctx, todo.Origin, feedNotice, todo.ID, noticeBody{Text: text}); err != nil {
-				t.Fatal(err)
-			}
+			keepFeed(t, s, todo.Origin, feedReport, todo.ID, reportBody{Kind: upReportProgress, Text: text}, time.Now())
+			keepFeed(t, s, todo.Origin, feedNotice, todo.ID, noticeBody{Text: text}, time.Now())
 			if _, err := s.appendFeedOnce(ctx, "feed_codex_effort_0011", todo.Origin, feedNotice, todo.ID, noticeBody{Text: "An earlier wording"}); err != nil {
 				t.Fatal(err)
 			}
-			other, err := s.appendFeed(ctx, todo.Origin, feedNotice, todo.ID, noticeBody{Text: "The task moved to another computer."})
-			if err != nil {
-				t.Fatal(err)
-			}
-			done, err := s.appendFeed(ctx, todo.Origin, feedReport, todo.ID, reportBody{Kind: upReportDone, Text: "Export verified."})
-			if err != nil {
-				t.Fatal(err)
-			}
-			check := func(items []FeedItem, err error) {
+			other := keepFeed(t, s, todo.Origin, feedNotice, todo.ID, noticeBody{Text: "The task moved to another computer."}, time.Now())
+			done := keepFeed(t, s, todo.Origin, feedReport, todo.ID, reportBody{Kind: upReportDone, Text: "Export verified."}, time.Now())
+			check := func(items []assistantwire.FeedItem, err error) {
 				t.Helper()
 				if err != nil {
 					t.Fatal(err)

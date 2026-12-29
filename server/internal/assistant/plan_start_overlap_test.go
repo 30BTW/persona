@@ -801,7 +801,7 @@ func TestHTTPPlanStartSkipAndAllowOverlapIndices(t *testing.T) {
 		if ruleStartable(t0) {
 			t.Fatalf("ruleStartable should skip manually skipped task")
 		}
-		cards, err := s.taskCards(ctx, []FeedItem{{Kind: feedPlan, Ref: p.ID}}, map[string]*TaskPlan{p.ID: body.Plan})
+		cards, err := s.taskCards(ctx, []assistantwire.FeedItem{{Kind: feedPlan, Ref: p.ID}}, map[string]*TaskPlan{p.ID: body.Plan})
 		if err != nil {
 			t.Fatal(err)
 		}

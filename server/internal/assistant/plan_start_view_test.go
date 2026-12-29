@@ -116,7 +116,7 @@ func TestPlanStartPresentation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		stored := FeedItem{Kind: feedPlan, Body: raw}
+		stored := assistantwire.FeedItem{Kind: feedPlan, Body: raw}
 		presented := s.presentFeedItem(ctx, stored, nil)
 		if string(stored.Body) != string(raw) {
 			t.Fatal("presenting a feed item mutated its stored body")
@@ -142,7 +142,7 @@ func TestPlanStartPresentation(t *testing.T) {
 			t.Fatal(err)
 		}
 		mustSaveTestPlan(t, s, p)
-		s.tasks.feed[p.Conversation] = []FeedItem{{ID: "feed_plan", Conversation: p.Conversation, At: time.Now().UTC(), Kind: feedPlan, Ref: p.ID, Body: raw}}
+		s.tasks.memory.Append(assistantwire.FeedItem{ID: "feed_plan", Conversation: p.Conversation, At: time.Now().UTC(), Kind: feedPlan, Ref: p.ID, Body: raw}, false)
 		cursor, _ := feedwindow.Start(p.Conversation, time.Time{}, time.Now().UTC().Add(time.Hour), nil, false)
 		queries := map[string]string{
 			"paginate": "?paginate=1",
@@ -155,7 +155,7 @@ func TestPlanStartPresentation(t *testing.T) {
 					t.Fatalf("GET feed: %d %s", w.Code, w.Body.String())
 				}
 				var response struct {
-					Items []FeedItem `json:"items"`
+					Items []assistantwire.FeedItem `json:"items"`
 				}
 				if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
 					t.Fatal(err)

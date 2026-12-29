@@ -2062,7 +2062,7 @@ func TestReviewInvestigationFindingsCoalescesBoundCriteriaFeed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("feed: %v", err)
 	}
-	var closeoutRouted []FeedItem
+	var closeoutRouted []assistantwire.FeedItem
 	for _, it := range items {
 		if it.Ref == todo.ID && it.Kind == feedRouted {
 			closeoutRouted = append(closeoutRouted, it)

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -28,7 +29,7 @@ func parkEvidenceLedger(t *testing.T, s *Service, database *db.DB, id string) st
 	if err != nil {
 		t.Fatal(err)
 	}
-	var reviews []FeedItem
+	var reviews []assistantwire.FeedItem
 	for _, it := range feed {
 		if it.Kind == feedReview {
 			reviews = append(reviews, it)

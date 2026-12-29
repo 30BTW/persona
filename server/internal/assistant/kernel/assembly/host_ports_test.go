@@ -1115,7 +1115,7 @@ func TestAllNonFrozenConstructorsFailFast(t *testing.T) {
 			InteractionStore:           func(string) (feed.InteractionStore, string) { return nil, "" },
 			IsAssistantRow:             func(proto.Session) bool { return false },
 			IsLogicalOfflineRow:        func(proto.Session) bool { return false },
-			KeptFeed:                   func(string, func(assistantwire.FeedItem, *time.Time, bool) bool) []assistantwire.FeedItem { return nil },
+			KeptFeed:                   func(string, feed.Window) ([]assistantwire.FeedItem, map[string]bool) { return nil, nil },
 			LaterTodos:                 func(context.Context) (map[string]string, bool) { return nil, false },
 			LogicalRowSpace:            func(context.Context, proto.Session) (string, bool) { return "", false },
 			MachineAllowed:             func(context.Context, string, string) bool { return true },

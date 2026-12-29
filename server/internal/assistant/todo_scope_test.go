@@ -34,10 +34,8 @@ import (
 // scopeHistory writes what to-do id's run sid was told in the main conversation.
 func scopeHistory(t *testing.T, e *todoEnv, id, sid string) {
 	t.Helper()
-	if _, err := e.s.appendFeedAt(context.Background(), "conv1", feedRouted, id, map[string]string{"text": scopeTold,
-		"machine_id": "server", "session_id": sid}, time.Now().UTC().Add(time.Minute)); err != nil {
-		t.Fatal(err)
-	}
+	keepFeed(t, e.s, "conv1", feedRouted, id, map[string]string{"text": scopeTold,
+		"machine_id": "server", "session_id": sid}, time.Now().UTC().Add(time.Minute))
 }
 
 // The probes of #10941 and of its review: an extension's list and items carry nothing of a to-do whose run works in

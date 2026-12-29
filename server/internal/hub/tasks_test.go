@@ -129,9 +129,9 @@ func assistantGet(h *Hub, path string, out any) int {
 }
 
 // feed is a conversation's feed and the plans it names, as the app reads them.
-func feed(h *Hub, conv string) ([]assistant.FeedItem, map[string]*assistant.TaskPlan) {
+func feed(h *Hub, conv string) ([]assistantwire.FeedItem, map[string]*assistant.TaskPlan) {
 	var got struct {
-		Items []assistant.FeedItem
+		Items []assistantwire.FeedItem
 		Plans map[string]*assistant.TaskPlan
 	}
 	assistantGet(h, "/api/v1/assistant/conversations/"+conv+"/feed", &got)
@@ -668,7 +668,7 @@ func TestTaskAnsweredAndRouted(t *testing.T) {
 	w = httptest.NewRecorder()
 	mux.ServeHTTP(w, r)
 	var got struct {
-		Items []assistant.FeedItem
+		Items []assistantwire.FeedItem
 		Plans map[string]*assistant.TaskPlan
 	}
 	_ = json.Unmarshal(w.Body.Bytes(), &got)

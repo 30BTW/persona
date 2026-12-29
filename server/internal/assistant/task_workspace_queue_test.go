@@ -13,6 +13,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -66,7 +67,7 @@ func TestTaskWorkspaceSerialQueueParksWithoutNeedsYouError(t *testing.T) {
 			t.Fatalf("queued task must not emit a failure receipt: %s", feedKinds(s, "conv1"))
 		}
 		// Task card shows waiting (not failed) with the localized owner-naming reason.
-		items := []FeedItem{{ID: "plan", Kind: feedPlan, Ref: p.ID, At: time.Now()}}
+		items := []assistantwire.FeedItem{{ID: "plan", Kind: feedPlan, Ref: p.ID, At: time.Now()}}
 		cards, err := s.taskCards(ctx, items, map[string]*TaskPlan{p.ID: saved})
 		if err != nil || len(cards) != 1 || cards[0].State != "waiting" || cards[0].Reason != pt.Queue.Reason {
 			t.Fatalf("card = %+v, err=%v; want waiting with %q", cards, err, pt.Queue.Reason)
@@ -115,7 +116,7 @@ func TestTaskWorkspaceSerialQueueFIFOAcrossThreeTasksAndCancellation(t *testing.
 		if loaded2.Tasks[0].Queue != nil {
 			t.Fatalf("cancelled queued task must clear its queue entry: %+v", loaded2.Tasks[0].Queue)
 		}
-		cards2, err := s.taskCards(ctx, []FeedItem{{ID: "plan2", Kind: feedPlan, Ref: p2.ID, At: time.Now()}}, map[string]*TaskPlan{p2.ID: loaded2})
+		cards2, err := s.taskCards(ctx, []assistantwire.FeedItem{{ID: "plan2", Kind: feedPlan, Ref: p2.ID, At: time.Now()}}, map[string]*TaskPlan{p2.ID: loaded2})
 		if err != nil || len(cards2) != 1 || cards2[0].State != "cancelled" {
 			t.Fatalf("cancelled queued card = %+v, err=%v", cards2, err)
 		}

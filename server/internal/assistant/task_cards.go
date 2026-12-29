@@ -19,7 +19,7 @@ type TaskCard = assistantwire.TaskCard
 // the original plan, so resolve its durable todo binding in one batch rather than
 // giving a later receipt another identity. Failed reads leave the projection null
 // and preserve the existing feed response and the client's last known cards.
-func (s *Service) taskCards(ctx context.Context, items []FeedItem, feedPlans map[string]*TaskPlan, activeTodos ...string) ([]TaskCard, error) {
+func (s *Service) taskCards(ctx context.Context, items []assistantwire.FeedItem, feedPlans map[string]*TaskPlan, activeTodos ...string) ([]TaskCard, error) {
 	plans := feedPlans
 	if plans == nil {
 		plans = make(map[string]*TaskPlan)

@@ -1184,13 +1184,15 @@ func TestDashboardsEndToEnd(t *testing.T) {
 	w := httptest.NewRecorder()
 	s.ServeHTTP(w, r)
 	var feed struct {
-		Items []FeedItem `json:"items"`
+		Items []assistantwire.FeedItem `json:"items"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &feed); err != nil || w.Code != http.StatusOK {
 		t.Fatalf("feed: %d %v", w.Code, err)
 	}
 	p, _ := database.AssistantPage(context.Background(), id)
-	if !slices.ContainsFunc(feed.Items, func(it FeedItem) bool { return it.Kind == assistantwire.FeedView && it.Ref == p.OfferView }) {
+	if !slices.ContainsFunc(feed.Items, func(it assistantwire.FeedItem) bool {
+		return it.Kind == assistantwire.FeedView && it.Ref == p.OfferView
+	}) {
 		t.Fatalf("the preview is in the feed: %+v", feed.Items)
 	}
 

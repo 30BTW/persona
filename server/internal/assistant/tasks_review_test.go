@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -77,7 +78,7 @@ func TestTaskReceiptReview(t *testing.T) {
 				if reads == 2 && !receipted {
 					t.Fatal("the judge started reading the turn before the receipt was written")
 				}
-			}, receipt: func(FeedItem) {
+			}, receipt: func(assistantwire.FeedItem) {
 				receipted = true
 				f.mu.Lock()
 				judged := f.judged

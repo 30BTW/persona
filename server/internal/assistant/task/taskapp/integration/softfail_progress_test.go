@@ -70,16 +70,16 @@ func loopingTurnItems(t0 time.Time, turnTag string) []proto.Item {
 	}
 }
 
-func softFailFeedNotices(t *testing.T, s *assistant.Service, conv string) []assistant.FeedItem {
+func softFailFeedNotices(t *testing.T, s *assistant.Service, conv string) []assistantwire.FeedItem {
 	t.Helper()
 	body := requireCleanupHTTP(t, s, http.MethodGet, "/api/v1/assistant/conversations/"+conv+"/feed", nil)
 	var feed struct {
-		Items []assistant.FeedItem `json:"items"`
+		Items []assistantwire.FeedItem `json:"items"`
 	}
 	if err := json.Unmarshal(body, &feed); err != nil {
 		t.Fatalf("decode feed: %v", err)
 	}
-	var out []assistant.FeedItem
+	var out []assistantwire.FeedItem
 	for _, it := range feed.Items {
 		if it.Kind == "notice" && strings.HasPrefix(it.ID, "softfail:") {
 			out = append(out, it)

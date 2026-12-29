@@ -10,6 +10,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/feedwindow"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -17,42 +18,38 @@ import (
 
 type calendarHost struct {
 	platformtest.FakeBase
-	reading  sync.Mutex
-	day      sync.Mutex
-	card     assistantwire.FeedItem
-	updates  int
-	asks     int
-	delay    time.Duration
-	meetings []connector.SnapshotMeeting
+	memory    Memory
+	updates   int
+	asks      int
+	active    int
+	maxActive int
+	readMu    sync.Mutex
+	delay     time.Duration
+	meetings  []connector.SnapshotMeeting
 }
 
-func (h *calendarHost) LockToday(_ string, wait bool) func() {
-	if wait {
-		h.day.Lock()
-		return h.day.Unlock
-	}
-	if !h.reading.TryLock() {
-		return nil
-	}
-	return h.reading.Unlock
+func (h *calendarHost) TodayConversations(context.Context, string) ([]string, bool) {
+	return []string{"main"}, true
 }
 
-func (h *calendarHost) ReadTodayFeed(context.Context, string, time.Time) ([]assistantwire.FeedItem, error) {
-	return []assistantwire.FeedItem{h.card}, nil
+func (h *calendarHost) ReadTodayFeed(_ context.Context, conversation string, _ time.Time) ([]assistantwire.FeedItem, error) {
+	h.memory.mu.Lock()
+	defer h.memory.mu.Unlock()
+	var out []assistantwire.FeedItem
+	for _, it := range h.memory.items[conversation] {
+		out = append(out, copyBody(it))
+	}
+	return out, nil
 }
 
 func (h *calendarHost) AppendToday(_ context.Context, id string, b assistantwire.TodayBody, at time.Time) (assistantwire.FeedItem, error) {
 	data, err := json.Marshal(b)
-	h.card = assistantwire.FeedItem{ID: "first", Kind: feedToday, Conversation: id, At: at, Ref: b.Date, Body: data}
-	return h.card, err
-}
-
-func (h *calendarHost) ReplaceKeptToday(before, after assistantwire.FeedItem) bool {
-	if !slices.Equal(h.card.Body, before.Body) {
-		return false
+	if err != nil {
+		return assistantwire.FeedItem{}, err
 	}
-	h.card = after
-	return true
+	it := assistantwire.FeedItem{ID: "first", Kind: feedToday, Conversation: id, At: at, Ref: b.Date, Body: data}
+	h.memory.Append(it, false)
+	return it, nil
 }
 
 func (h *calendarHost) PublishToday(context.Context, assistantwire.FeedItem) { h.updates++ }
@@ -66,7 +63,18 @@ func (h *calendarHost) TodayDue(context.Context, string, time.Time) ([]assistant
 }
 
 func (h *calendarHost) AppCall(ctx context.Context, _, _ string, _, out any) error {
+	h.readMu.Lock()
 	h.asks++
+	h.active++
+	if h.active > h.maxActive {
+		h.maxActive = h.active
+	}
+	h.readMu.Unlock()
+	defer func() {
+		h.readMu.Lock()
+		h.active--
+		h.readMu.Unlock()
+	}()
 	select {
 	case <-time.After(h.delay):
 	case <-ctx.Done():
@@ -81,8 +89,7 @@ func (h *calendarHost) AppCall(ctx context.Context, _, _ string, _, out any) err
 
 func (h *calendarHost) open(t *testing.T, made bool) assistantwire.TodayBody {
 	t.Helper()
-	defer h.LockToday("day", true)()
-	it, fresh, err := EnsureToday(t.Context(), h, []string{"main"}, true, time.Now().UTC())
+	it, fresh, err := h.memory.EnsureToday(t.Context(), h, "main", time.Now().UTC())
 	if err != nil || fresh != made || it.ID != "first" {
 		t.Fatalf("open: %+v fresh=%v err=%v", it, fresh, err)
 	}
@@ -101,15 +108,25 @@ func TestTodaySlowCalendarCompletesInPlace(t *testing.T) {
 		if b.Calendar != assistantwire.TodayCalendarReading || time.Since(now) > time.Second || len(b.DueToday) != 1 {
 			t.Fatalf("first response after %s: %+v", time.Since(now), b)
 		}
-		at := h.card.At
+		first, ok := h.memory.Find("first")
+		if !ok {
+			t.Fatal("first card missing")
+		}
+		at := first.At
 		h.open(t, false)
 		<-time.After(h.delay)
 		synctest.Wait()
 		if b = h.open(t, false); b.Calendar != assistantwire.TodayCalendarReady || len(b.Meetings) != 1 || len(b.DueToday) != 1 ||
-			h.updates != 1 || !h.card.At.Equal(at) || h.asks != 1 {
+			h.updates != 1 || h.memory.firstTimeChanged(at) || h.asks != 1 {
 			t.Fatalf("late result: %+v updates=%d asks=%d", b, h.updates, h.asks)
 		}
 	})
+}
+
+// firstTimeChanged reports whether the stored first card moved from at or is missing.
+func (m *Memory) firstTimeChanged(at time.Time) bool {
+	it, ok := m.Find("first")
+	return !ok || !it.At.Equal(at)
 }
 
 func TestTodayTimeoutThenConfirmedEmpty(t *testing.T) {
@@ -118,8 +135,9 @@ func TestTodayTimeoutThenConfirmedEmpty(t *testing.T) {
 		h.open(t, true)
 		<-time.After(16 * time.Second)
 		synctest.Wait()
-		if !strings.Contains(string(h.card.Body), `"calendar":"unavailable"`) {
-			t.Fatalf("timed out: %s", h.card.Body)
+		current, ok := h.memory.Find("first")
+		if !ok || !strings.Contains(string(current.Body), `"calendar":"unavailable"`) {
+			t.Fatalf("timed out: %+v", current)
 		}
 		h.delay = 0
 		h.meetings = []connector.SnapshotMeeting{}
@@ -128,6 +146,79 @@ func TestTodayTimeoutThenConfirmedEmpty(t *testing.T) {
 			t.Fatalf("confirmed empty: %+v reads=%d", b, h.asks)
 		}
 	})
+}
+
+func TestTodayReleasesDateAndCalendar(t *testing.T) {
+	// Longer than the one-second fast-read window, so the slow path keeps the
+	// calendar key until its bounded read returns. An explicit empty meeting
+	// list makes the calendar ready (zero events), not unavailable, so a second
+	// opener that arrives after the read cannot legitimately start another one.
+	now := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+	h := &calendarHost{delay: 1500 * time.Millisecond, meetings: []connector.SnapshotMeeting{}}
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, _, err := h.memory.EnsureToday(context.Background(), h, "main", now)
+			if err != nil {
+				t.Errorf("open: %v", err)
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+
+	// The slow reader finishes after the open calls returned and releases the
+	// date then calendar keys. Wait until the table is empty.
+	deadline := time.Now().Add(10 * time.Second)
+	for h.dayCount() != 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond) // sleep-ok: poll until the slow reader releases the date keys
+	}
+	if n := h.dayCount(); n != 0 {
+		t.Fatalf("%d date or calendar keys kept after opens, want none", n)
+	}
+	if h.asks > 1 || h.maxActive > 1 {
+		t.Fatalf("calendar read repeated: asks=%d maxConcurrent=%d", h.asks, h.maxActive)
+	}
+}
+
+// dayCount reports the live date/calendar key count under its table lock.
+func (h *calendarHost) dayCount() int {
+	h.memory.daysMu.Lock()
+	defer h.memory.daysMu.Unlock()
+	return len(h.memory.days)
+}
+
+func TestTodayRejectsReplacedBody(t *testing.T) {
+	ctx := t.Context()
+	h := &calendarHost{}
+	day := time.Now().UTC()
+	h.AppendToday(ctx, "main", assistantwire.TodayBody{Date: day.Format(time.DateOnly)}, feedwindow.DayStart(day))
+	before, ok := h.memory.Find("first")
+	if !ok {
+		t.Fatal("today card not stored")
+	}
+	first := assistantwire.TodayBody{Date: before.Ref, Calendar: assistantwire.TodayCalendarReady, Meetings: []assistantwire.TodayMeeting{{Title: "one"}}}
+	second := assistantwire.TodayBody{Date: before.Ref, Calendar: assistantwire.TodayCalendarReady, Meetings: []assistantwire.TodayMeeting{{Title: "two"}}}
+	if _, err := h.memory.updateToday(ctx, h, before, first); err != nil {
+		t.Fatal(err)
+	}
+	if h.updates != 1 {
+		t.Fatalf("first update published %d times, want 1", h.updates)
+	}
+	if _, err := h.memory.updateToday(ctx, h, before, second); err != nil {
+		t.Fatal(err)
+	}
+	if h.updates != 1 {
+		t.Fatalf("late calendar overwrote card: updates=%d, want 1", h.updates)
+	}
+	current, ok := h.memory.Find("first")
+	if !ok || !strings.Contains(string(current.Body), `"one"`) {
+		t.Fatalf("card body = %s, want the first update kept", current.Body)
+	}
 }
 
 func TestTodayDueFollowsExtensionVisibility(t *testing.T) {

@@ -199,7 +199,7 @@ func TestHistoricalBriefingReadableWithoutModule(t *testing.T) {
 	w := httptest.NewRecorder()
 	s.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/assistant/conversations/chat/feed", nil))
 	var out struct {
-		Items []FeedItem `json:"items"`
+		Items []assistantwire.FeedItem `json:"items"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || w.Code != http.StatusOK || len(out.Items) != 1 ||
 		out.Items[0].ID != "old" || out.Items[0].Kind != "brief" || string(out.Items[0].Body) != string(body) {

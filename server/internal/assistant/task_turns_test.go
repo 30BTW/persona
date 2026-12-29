@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -226,7 +227,7 @@ func TestCompletionAcrossRestart(t *testing.T) {
 			case "before the receipt":
 				nodeListed(s, f, turnRow(proto.StatusWorking, 2, "")) // heard to start; it stops while the manager is down
 			case "before the judgment":
-				f.hookReads(receiptHooks{receipt: func(FeedItem) {
+				f.hookReads(receiptHooks{receipt: func(assistantwire.FeedItem) {
 					f.mu.Lock()
 					f.sessionsFail["box"] = 1000 // the receipt is out; this manager never gets to judge (its link is gone, then it is)
 					f.mu.Unlock()

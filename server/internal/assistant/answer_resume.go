@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/rolepipeline"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -22,10 +23,10 @@ var errOwnerAnswerActiveAgent = errors.New("another Agent is already active on t
 // The second result says the answer was written to the task feed after a successful resume. A returned error may be
 // uncertain; the router then stops rather than risking a second start or a successor.
 func (s *Service) resumeForOwnerAnswer(ctx context.Context, t Todo, c proto.Session, text string,
-	guard func(Todo) bool, answer *ownerDecisionAnswer) (item FeedItem, delivered bool, err error) {
+	guard func(Todo) bool, answer *ownerDecisionAnswer) (item assistantwire.FeedItem, delivered bool, err error) {
 	link, ok := ownerAnswerLink(t, c)
 	if !ok {
-		return FeedItem{}, false, agentUnavailable("assistant-tasks.route_no_agent")
+		return assistantwire.FeedItem{}, false, agentUnavailable("assistant-tasks.route_no_agent")
 	}
 	// The listed row may use a companion id while the task link keeps the pane/placeholder id. The node resolves
 	// that alias on session.start; keeping the stored id also makes supervision lookup and rollback exact.
@@ -37,17 +38,17 @@ func (s *Service) resumeForOwnerAnswer(ctx context.Context, t Todo, c proto.Sess
 	if at, ok := taskDecisionSend(ctx); ok {
 		msgKey = taskapp.DecisionSendClientMsgIDWithImages(t.ID, at, c.SessionID, text, replyDigest)
 	}
-	preflight := func(cause error) (FeedItem, bool, error) {
+	preflight := func(cause error) (assistantwire.FeedItem, bool, error) {
 		if msgKey != "" && answerResumeCanTakeOver(cause) {
 			if saveErr := agentdelivery.RefuseDecisionResume(ctx, c.MachineID, c.SessionID, entity, msgKey); saveErr != nil {
-				return FeedItem{}, false, saveErr
+				return assistantwire.FeedItem{}, false, saveErr
 			}
 		}
-		return FeedItem{}, false, cause
+		return assistantwire.FeedItem{}, false, cause
 	}
 	answer.guard = func() error { return s.checkAnswerResumeGuard(t.ID, guard) }
 	if err := answer.guard(); err != nil {
-		return FeedItem{}, false, err
+		return assistantwire.FeedItem{}, false, err
 	}
 	am, ok := s.device(ctx, c.MachineID)
 	if !ok || !am.Reachable {
@@ -55,7 +56,7 @@ func (s *Service) resumeForOwnerAnswer(ctx context.Context, t Todo, c proto.Sess
 	}
 	if current, ok := s.todoNow(t.ID); ok {
 		if active := s.otherRunningOwnerAnswerAgent(ctx, current, c); active != nil {
-			return FeedItem{}, false, agentdelivery.MarkResumePreflight(fmt.Errorf("%w: %s/%s", errOwnerAnswerActiveAgent,
+			return assistantwire.FeedItem{}, false, agentdelivery.MarkResumePreflight(fmt.Errorf("%w: %s/%s", errOwnerAnswerActiveAgent,
 				active.MachineID, active.SessionID))
 		}
 	}
@@ -89,7 +90,7 @@ func (s *Service) resumeForOwnerAnswer(ctx context.Context, t Todo, c proto.Sess
 	told, _ := taskapp.ApplyReplyImagesToParams(ctx, params, text, decisionTextMax)
 	if msgKey != "" {
 		if err := agentdelivery.PrepareDecisionResume(ctx, c.MachineID, c.SessionID, entity, msgKey); err != nil {
-			return FeedItem{}, false, err
+			return assistantwire.FeedItem{}, false, err
 		}
 		params["client_msg_id"] = msgKey
 	}
@@ -101,17 +102,17 @@ func (s *Service) resumeForOwnerAnswer(ctx context.Context, t Todo, c proto.Sess
 		}
 	}
 	if err := answer.guard(); err != nil {
-		return FeedItem{}, false, err
+		return assistantwire.FeedItem{}, false, err
 	}
 	_, err = s.resumeAndSend(ctx, t.Origin, am, c, params, why, told, "", nil)
 	if err != nil {
 		if answer.startSucceeded {
 			err = agentdelivery.MarkResumeAfterStart(err)
 		}
-		return FeedItem{}, false, err
+		return assistantwire.FeedItem{}, false, err
 	}
 	if answer.feedErr != nil {
-		return FeedItem{}, true, wordsSent{answer.feedErr}
+		return assistantwire.FeedItem{}, true, wordsSent{answer.feedErr}
 	}
 	return answer.item, true, nil
 }
@@ -276,7 +277,7 @@ func (s *Service) preflightUnlistedRefusal(ctx context.Context, t Todo, a *accep
 // noteAnswerTakeover records why the owner's answer could not stay with the original session. The supervisor handoff
 // itself remains the existing decisionNotDelivered path; this line only explains the recovery choice in task history.
 func (s *Service) noteAnswerTakeover(ctx context.Context, conversation, todoID string, c proto.Session, cause error) {
-	_, _ = s.appendFeed(context.WithoutCancel(ctx), conversation, feedRouted, todoID, agentdelivery.AnswerTakeoverNote(s.lang(ctx), c, cause))
+	_, _ = s.appendFeedAt(context.WithoutCancel(ctx), conversation, feedRouted, todoID, agentdelivery.AnswerTakeoverNote(s.lang(ctx), c, cause), time.Now())
 }
 
 func answerResumeUncertain(err error) bool {

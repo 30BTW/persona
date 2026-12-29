@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/feedwindow"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
 func TestFeedPaginationCursorRoundtrip(t *testing.T) {
@@ -18,14 +19,12 @@ func TestFeedPaginationCursorRoundtrip(t *testing.T) {
 	old := time.Now().UTC().Add(-3 * time.Hour)
 	since, changed := old.Add(time.Hour), old.Add(2*time.Hour)
 	body, _ := json.Marshal(map[string]any{"draft": "Old progress", "dismissed_at": changed, "dismissal_id": "synthetic-decision", "dismissal_updated_at": changed})
-	s.tasks.mu.Lock()
 	// Reverse insertion order also verifies store-less (at,id) ordering and
-	// tie-breaking, rather than relying on the map's append order.
+	// tie-breaking, rather than relying on the append order.
 	for i := 499; i >= 0; i-- {
-		s.tasks.feed["page-chat"] = append(s.tasks.feed["page-chat"], FeedItem{ID: fmt.Sprintf("page-%03d", i), Conversation: "page-chat", At: old, Kind: feedMessage, Body: body})
+		s.tasks.memory.Append(assistantwire.FeedItem{ID: fmt.Sprintf("page-%03d", i), Conversation: "page-chat", At: old, Kind: feedMessage, Ref: fmt.Sprintf("synthetic-%03d", i), Body: body}, false)
 	}
-	s.tasks.feed["page-chat"] = append(s.tasks.feed["page-chat"], FeedItem{ID: "new-progress", Conversation: "page-chat", At: since.Add(time.Minute), Kind: feedMessage, Body: json.RawMessage(`{"draft":"New progress"}`)})
-	s.tasks.mu.Unlock()
+	s.tasks.memory.Append(assistantwire.FeedItem{ID: "new-progress", Conversation: "page-chat", At: since.Add(time.Minute), Kind: feedMessage, Body: json.RawMessage(`{"draft":"New progress"}`)}, false)
 	path := "/api/v1/assistant/conversations/page-chat/feed"
 	code, first := inboxCall(t, s, "GET", path+"?paginate=1&since="+url.QueryEscape(since.Format(time.RFC3339Nano)), "")
 	if code != 200 {
@@ -40,9 +39,7 @@ func TestFeedPaginationCursorRoundtrip(t *testing.T) {
 	if err != nil || !window.Since().Equal(since) {
 		t.Fatalf("cursor window: %+v %v", window, err)
 	}
-	s.tasks.mu.Lock()
-	s.tasks.feed["page-chat"] = append(s.tasks.feed["page-chat"], FeedItem{ID: "after-window", Conversation: "page-chat", At: window.Until().Add(time.Second), Kind: feedMessage})
-	s.tasks.mu.Unlock()
+	s.tasks.memory.Append(assistantwire.FeedItem{ID: "after-window", Conversation: "page-chat", At: window.Until().Add(time.Second), Kind: feedMessage}, false)
 	code, second := inboxCall(t, s, "GET", path+"?cursor="+url.QueryEscape(cursor), "")
 	more := pageItems(t, second)
 	if code != 200 || len(more) != 1 || more[0].ID != "new-progress" || second["next_cursor"] != "" {
@@ -67,13 +64,18 @@ func TestFeedWithoutSinceIsBoundedUnlessTheClientClipsIt(t *testing.T) {
 	s, _ := newTaskService(t)
 	old := time.Now().UTC().Add(-2 * feedwindow.Recent)
 	mustSaveTestPlan(t, s, &TaskPlan{ID: "plan-open", Conversation: "window-chat", State: planOpen, CreatedAt: old, UpdatedAt: old})
-	s.tasks.feed["window-chat"] = []FeedItem{{ID: "a-open-plan", Conversation: "window-chat", At: old, Kind: feedPlan, Ref: "plan-open"},
-		{ID: "b-old-answer", Conversation: "window-chat", At: old, Kind: feedAnswered}, {ID: "c-recent", Conversation: "window-chat", At: old.Add(feedwindow.Recent + time.Hour), Kind: feedAnswered}}
+	for _, it := range []assistantwire.FeedItem{
+		{ID: "a-open-plan", Conversation: "window-chat", At: old, Kind: feedPlan, Ref: "plan-open"},
+		{ID: "b-old-answer", Conversation: "window-chat", At: old, Kind: feedAnswered},
+		{ID: "c-recent", Conversation: "window-chat", At: old.Add(feedwindow.Recent + time.Hour), Kind: feedAnswered},
+	} {
+		s.tasks.memory.Append(it, false)
+	}
 	for header, want := range map[string]int{"": 2, feedwindow.Feature: 3} {
 		w, r := httptest.NewRecorder(), httptest.NewRequest("GET", "/api/v1/assistant/conversations/window-chat/feed", nil)
 		r.Header.Set(feedwindow.Header, header)
 		s.ServeHTTP(w, r)
-		var out struct{ Items []FeedItem }
+		var out struct{ Items []assistantwire.FeedItem }
 		if json.Unmarshal(w.Body.Bytes(), &out) != nil || len(out.Items) != want || out.Items[0].ID != "a-open-plan" || out.Items[want-1].ID != "c-recent" {
 			t.Fatalf("features %q: %s", header, w.Body)
 		}
@@ -96,13 +98,11 @@ func TestFeedPaginationSnapshotZeroOmitsRepeatedSnapshotsOnContinuationPages(t *
 	if err := s.savePlan(t.Context(), &TaskPlan{ID: "plan-page-two", Conversation: "page-chat", State: planStarted, CreatedAt: since.Add(time.Minute), UpdatedAt: since.Add(time.Minute)}); err != nil {
 		t.Fatal(err)
 	}
-	s.tasks.mu.Lock()
 	for i := 499; i >= 0; i-- {
-		s.tasks.feed["page-chat"] = append(s.tasks.feed["page-chat"], FeedItem{ID: fmt.Sprintf("page-%03d", i), Conversation: "page-chat", At: old, Kind: feedMessage, Body: body})
+		s.tasks.memory.Append(assistantwire.FeedItem{ID: fmt.Sprintf("page-%03d", i), Conversation: "page-chat", At: old, Kind: feedMessage, Ref: fmt.Sprintf("synthetic-%03d", i), Body: body}, false)
 	}
-	s.tasks.feed["page-chat"] = append(s.tasks.feed["page-chat"], FeedItem{ID: "plan-item-2", Conversation: "page-chat", At: since.Add(time.Minute),
-		Kind: feedPlan, Ref: "plan-page-two", Body: json.RawMessage(`{"plan":{"id":"plan-page-two","conversation":"page-chat","state":"started","tasks":[]}}`)})
-	s.tasks.mu.Unlock()
+	s.tasks.memory.Append(assistantwire.FeedItem{ID: "plan-item-2", Conversation: "page-chat", At: since.Add(time.Minute),
+		Kind: feedPlan, Ref: "plan-page-two", Body: json.RawMessage(`{"plan":{"id":"plan-page-two","conversation":"page-chat","state":"started","tasks":[]}}`)}, false)
 
 	path := "/api/v1/assistant/conversations/page-chat/feed"
 

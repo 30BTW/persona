@@ -2,7 +2,6 @@ package assembly
 
 import (
 	"context"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/feed"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
@@ -24,7 +23,7 @@ type feedPorts struct {
 	InteractionStore           func(machine string) (feed.InteractionStore, string)
 	IsAssistantRow             func(c proto.Session) bool
 	IsLogicalOfflineRow        func(row proto.Session) bool
-	KeptFeed                   func(conversation string, keep func(it assistantwire.FeedItem, planAt *time.Time, planOpen bool) bool) []assistantwire.FeedItem
+	KeptFeed                   func(conversation string, w feed.Window) ([]assistantwire.FeedItem, map[string]bool)
 	LaterTodos                 func(ctx context.Context) (map[string]string, bool)
 	LogicalRowSpace            func(ctx context.Context, row proto.Session) (string, bool)
 	MachineAllowed             func(ctx context.Context, machine string, id string) bool
@@ -101,8 +100,8 @@ func (h feedHost) IsLogicalOfflineRow(row proto.Session) bool {
 	return h.feedPorts.IsLogicalOfflineRow(row)
 }
 
-func (h feedHost) KeptFeed(conversation string, keep func(it assistantwire.FeedItem, planAt *time.Time, planOpen bool) bool) []assistantwire.FeedItem {
-	return h.feedPorts.KeptFeed(conversation, keep)
+func (h feedHost) KeptFeed(conversation string, w feed.Window) ([]assistantwire.FeedItem, map[string]bool) {
+	return h.feedPorts.KeptFeed(conversation, w)
 }
 
 func (h feedHost) LaterTodos(ctx context.Context) (map[string]string, bool) {

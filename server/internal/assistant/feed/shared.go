@@ -98,9 +98,6 @@ func CardSentAt(it assistantwire.FeedItem) *time.Time {
 	return b.SentAt
 }
 
-// cardSentAt is CardSentAt for package-internal callers.
-func cardSentAt(it assistantwire.FeedItem) *time.Time { return CardSentAt(it) }
-
 // CardChangedAt is when a message card's dismissal last changed; nil if it never did.
 func CardChangedAt(it assistantwire.FeedItem) *time.Time {
 	var b struct {
@@ -109,9 +106,6 @@ func CardChangedAt(it assistantwire.FeedItem) *time.Time {
 	_ = json.Unmarshal(it.Body, &b)
 	return b.At
 }
-
-// cardChangedAt is CardChangedAt for package-internal callers.
-func cardChangedAt(it assistantwire.FeedItem) *time.Time { return CardChangedAt(it) }
 
 // CardDismissalID belongs to this card, never to every future draft for its inbox ref.
 func CardDismissalID(it assistantwire.FeedItem) string {

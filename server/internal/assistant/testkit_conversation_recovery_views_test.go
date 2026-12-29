@@ -1486,7 +1486,7 @@ func failOnWork(t *testing.T, s *Service, f *fakeHub, failure error, writable ..
 // retryMoves reports whether conversation's feed records a move of todo's start from launcher from to launcher to.
 func retryMoves(s *Service, conversation, todo, from, to string) bool {
 	items, _, _ := s.feed(context.Background(), conversation, time.Time{})
-	return slices.ContainsFunc(items, func(it FeedItem) bool {
+	return slices.ContainsFunc(items, func(it assistantwire.FeedItem) bool {
 		var b startRemedyBody
 		_ = json.Unmarshal(it.Body, &b)
 		return it.Kind == feedStartRemedy && it.Ref == todo && b.LauncherFrom == from && b.LauncherTo == to

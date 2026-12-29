@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -89,10 +90,7 @@ func TestDispatchedPlanCardRefreshesAnOlderItemInPlace(t *testing.T) {
 	if err := s.savePlan(ctx, p); err != nil {
 		t.Fatal(err)
 	}
-	item, err := s.appendFeedAt(ctx, p.Conversation, feedPlan, p.ID, map[string]any{"plan": p}, at)
-	if err != nil {
-		t.Fatal(err)
-	}
+	item := keepFeed(t, s, p.Conversation, feedPlan, p.ID, map[string]any{"plan": p}, at)
 	p.State, p.Tasks[0].TodoID = planStarted, "todo_existing"
 	if ok, err := s.movePlanVersion(ctx, p, planOpen, nil); err != nil || !ok {
 		t.Fatalf("save start: %v %v", ok, err)
@@ -100,7 +98,7 @@ func TestDispatchedPlanCardRefreshesAnOlderItemInPlace(t *testing.T) {
 	since := url.QueryEscape(at.Add(time.Second).Format(time.RFC3339Nano))
 	for _, query := range []string{"", "?since=" + since, "?paginate=1&since=" + since} {
 		w := request(s, http.MethodGet, "/api/v1/assistant/conversations/conv1/feed"+query, "")
-		var body struct{ Items []FeedItem }
+		var body struct{ Items []assistantwire.FeedItem }
 		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &body) != nil || len(body.Items) != 1 {
 			t.Fatalf("feed %q: %d %s", query, w.Code, w.Body)
 		}
@@ -138,14 +136,14 @@ func TestStartDispatchedPlanReturnsExistingHandoff(t *testing.T) {
 	}
 }
 
-func singleHandoffCard(t *testing.T, service *Service, query string) (FeedItem, *TaskPlan) {
+func singleHandoffCard(t *testing.T, service *Service, query string) (assistantwire.FeedItem, *TaskPlan) {
 	t.Helper()
 	feed := request(service, http.MethodGet, "/api/v1/assistant/conversations/conv1/feed"+query, "")
-	var body struct{ Items []FeedItem }
+	var body struct{ Items []assistantwire.FeedItem }
 	if feed.Code != http.StatusOK || json.Unmarshal(feed.Body.Bytes(), &body) != nil {
 		t.Fatalf("feed %q: %d %s", query, feed.Code, feed.Body)
 	}
-	cards := slices.DeleteFunc(body.Items, func(item FeedItem) bool { return item.Kind != feedPlan })
+	cards := slices.DeleteFunc(body.Items, func(item assistantwire.FeedItem) bool { return item.Kind != feedPlan })
 	if len(cards) != 1 {
 		t.Fatalf("feed %q has %d plan cards, want one", query, len(cards))
 	}
@@ -368,7 +366,7 @@ func TestAutomaticAdmissionCancellationAfterSaveSettlesCard(t *testing.T) {
 		t.Fatal("cancelled admission created work")
 	}
 	w := request(s, http.MethodGet, "/api/v1/assistant/conversations/conv1/feed", "")
-	var body struct{ Items []FeedItem }
+	var body struct{ Items []assistantwire.FeedItem }
 	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &body) != nil || len(body.Items) != 1 || body.Items[0].Kind != feedPlan {
 		t.Fatalf("expected a failure card after cancellation: %d %s", w.Code, w.Body)
 	}

@@ -86,17 +86,13 @@ func TestConversationFeedToAnExtension(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := e.s.appendFeed(ctx, "conv1", feedTask, task.ID, nil); err != nil {
-				t.Fatal(err)
-			}
+			keepFeed(t, e.s, "conv1", feedTask, task.ID, nil, time.Now())
 			e.must("PUT", "/api/v1/todos/"+task.ID+"/agents/server/"+sid, "")
 			return task.ID
 		}
 		feed := func(conversation, kind, ref string, body any) {
 			t.Helper()
-			if _, err := e.s.appendFeed(ctx, conversation, kind, ref, body); err != nil {
-				t.Fatal(err)
-			}
+			keepFeed(t, e.s, conversation, kind, ref, body, time.Now())
 		}
 		plan := func(id string, tasks ...PlanTask) {
 			t.Helper()
@@ -158,11 +154,11 @@ func TestConversationFeedToAnExtension(t *testing.T) {
 				t.Errorf("%s: the message card about the to-do it is shown is gone: %s", path, w.Body)
 			}
 			var out struct {
-				Items     []FeedItem `json:"items"`
-				TaskCards []TaskCard `json:"task_cards"`
+				Items     []assistantwire.FeedItem `json:"items"`
+				TaskCards []TaskCard               `json:"task_cards"`
 			}
 			_ = json.Unmarshal(w.Body.Bytes(), &out)
-			if q == "?plans=ref" && !slices.ContainsFunc(out.Items, func(item FeedItem) bool {
+			if q == "?plans=ref" && !slices.ContainsFunc(out.Items, func(item assistantwire.FeedItem) bool {
 				return item.Kind == feedPlan && item.Ref == "plan_shown" && len(item.Body) == 0
 			}) {
 				t.Errorf("%s: extension should see the visible plan by reference: %s", path, w.Body)
@@ -196,16 +192,13 @@ func TestConversationFeedToAnExtension(t *testing.T) {
 func TestFeedOfAHealthChatUnderASessionStartedUnderItsID(t *testing.T) {
 	const notice = "Switched to the sleep-clinic model for the follow-up"
 	todoStores(t, func(t *testing.T, e *todoEnv, database *db.DB) {
-		ctx := context.Background()
 		setSettings(t, e.s, func(v *Settings) { v.Main = "conv1" })
 		main, h0 := scopeSession("conv1", "Persona", ""), scopeSession("h0", "Sleep", identity.HealthDir("/home/owner"))
 		main.Assistant, h0.Assistant = true, true
 		e.sessions("server", main, h0) // h0 noted in the space; h1 never noted
 		waitFor(t, "the notes written", e.s.listedSpacesWritten)
 		for _, id := range []string{"h0", "h1", "conv1"} {
-			if _, err := e.s.appendFeedAt(ctx, id, feedNotice, "", map[string]string{"text": notice}, time.Now().UTC()); err != nil {
-				t.Fatal(err)
-			}
+			keepFeed(t, e.s, id, feedNotice, "", map[string]string{"text": notice}, time.Now().UTC())
 		}
 		if database != nil { // the manager starts again: what it noted is read from the store
 			e = newTodoEnv(t, database)
@@ -240,10 +233,7 @@ func TestFeedPlanRefreshChecksStoredVisibilityBeforeProjection(t *testing.T) {
 	if err := e.s.savePlan(ctx, plan); err != nil {
 		t.Fatal(err)
 	}
-	item, err := e.s.appendFeedAt(ctx, plan.Conversation, feedPlan, plan.ID, map[string]any{"plan": plan}, at)
-	if err != nil {
-		t.Fatal(err)
-	}
+	item := keepFeed(t, e.s, plan.Conversation, feedPlan, plan.ID, map[string]any{"plan": plan}, at)
 	plan.Tasks[0] = PlanTask{Title: "Check the public checklist", Cwd: "/home/owner/checklist"}
 	plan.State = planStarted
 	if moved, err := e.s.movePlanVersion(ctx, plan, planOpen, nil); err != nil || !moved {
@@ -286,9 +276,7 @@ func TestFeedOfNeverNotedChatIsNotToldByAnotherComputersAssistantRow(t *testing.
 
 		e.s.originSet(ctx, "studio", "conv_far", OriginLarkAgent, "", "")
 		for _, id := range []string{"h1", "conv_far", "conv1"} {
-			if _, err := e.s.appendFeedAt(ctx, id, feedNotice, "", map[string]string{"text": notice}, time.Now().UTC()); err != nil {
-				t.Fatal(err)
-			}
+			keepFeed(t, e.s, id, feedNotice, "", map[string]string{"text": notice}, time.Now().UTC())
 		}
 
 		devs.setSessions("server", []proto.Session{main})
@@ -350,7 +338,6 @@ func TestConversationFeedViewsToAnExtension(t *testing.T) {
 	}
 	e := newTodoEnv(t, st)
 	e.sessions("server", scopeListed()...)
-	ctx := context.Background()
 	for _, entry := range []struct {
 		conv, ref string
 		body      any
@@ -360,9 +347,7 @@ func TestConversationFeedViewsToAnExtension(t *testing.T) {
 		{"conv1", "", map[string]any{"view": map[string]any{"title": "Missing ref view"}}},
 		{"h0", healthChatID, map[string]any{"view": map[string]any{"id": healthChatID, "title": "Sleep review"}}},
 	} {
-		if _, err := e.s.appendFeedAt(ctx, entry.conv, assistantwire.FeedView, entry.ref, entry.body, at); err != nil {
-			t.Fatal(err)
-		}
+		keepFeed(t, e.s, entry.conv, assistantwire.FeedView, entry.ref, entry.body, at)
 	}
 
 	for _, q := range []string{"", "?paginate=1"} {
@@ -379,7 +364,7 @@ func TestConversationFeedViewsToAnExtension(t *testing.T) {
 				t.Fatalf("%s (%s): %d %s", path, role, w.Code, w.Body)
 			}
 			var out struct {
-				Items       []FeedItem                 `json:"items"`
+				Items       []assistantwire.FeedItem   `json:"items"`
 				Views       map[string]json.RawMessage `json:"views"`
 				ViewActions map[string]json.RawMessage `json:"view_actions"`
 				ViewBlocks  []string                   `json:"view_blocks"`
@@ -387,7 +372,9 @@ func TestConversationFeedViewsToAnExtension(t *testing.T) {
 			if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
 				t.Fatalf("%s (%s): unmarshal: %v", path, role, err)
 			}
-			if !slices.ContainsFunc(out.Items, func(it FeedItem) bool { return it.Kind == assistantwire.FeedView && it.Ref == shownViewID }) {
+			if !slices.ContainsFunc(out.Items, func(it assistantwire.FeedItem) bool {
+				return it.Kind == assistantwire.FeedView && it.Ref == shownViewID
+			}) {
 				t.Errorf("%s (%s): missing %s feedView item: %+v", path, role, shownViewID, out.Items)
 			}
 			if _, ok := out.Views[shownViewID]; !ok {
@@ -517,16 +504,16 @@ func TestConversationFeedDigestsFilteredForExtension(t *testing.T) {
 	e.s.later.mu.Unlock()
 
 	// Append Today item mixing visible, hidden, empty-id, and unknown rows.
-	today := todayBody{
+	today := assistantwire.TodayBody{
 		Date:          "2026-12-03",
 		Working:       2,
-		Done:          []todayTask{{ID: wireids.TodoID(shownTodo), Title: "Renew passport"}, {ID: wireids.TodoID(hiddenTodo), Title: "Track blood pressure"}, {ID: "", Title: "Unidentified done"}},
-		PendingReview: []todayTask{{ID: wireids.TodoID(shownTodo), Title: "Review passport form"}, {ID: wireids.TodoID(hiddenTodo), Title: "Review lab panel"}},
-		Waiting:       []todayTask{{ID: wireids.TodoID(shownTodo), Title: "Passport signature"}, {ID: wireids.TodoID(hiddenTodo), Title: "Clinic follow-up"}},
-		Meetings:      []todayMeeting{{Start: at, End: at.Add(time.Hour), Title: "Design sync"}},
-		AtMe:          []todayChat{{Name: "Team", Unread: 1, Preview: "See you at 10"}},
+		Done:          []assistantwire.TodayTask{{ID: wireids.TodoID(shownTodo), Title: "Renew passport"}, {ID: wireids.TodoID(hiddenTodo), Title: "Track blood pressure"}, {ID: "", Title: "Unidentified done"}},
+		PendingReview: []assistantwire.TodayTask{{ID: wireids.TodoID(shownTodo), Title: "Review passport form"}, {ID: wireids.TodoID(hiddenTodo), Title: "Review lab panel"}},
+		Waiting:       []assistantwire.TodayTask{{ID: wireids.TodoID(shownTodo), Title: "Passport signature"}, {ID: wireids.TodoID(hiddenTodo), Title: "Clinic follow-up"}},
+		Meetings:      []assistantwire.TodayMeeting{{Start: at, End: at.Add(time.Hour), Title: "Design sync"}},
+		AtMe:          []assistantwire.TodayChat{{Name: "Team", Unread: 1, Preview: "See you at 10"}},
 		Unread:        3,
-		Failed: []todayFailed{
+		Failed: []assistantwire.TodayFailed{
 			{Kind: "task", ID: assistantwire.TodayFailureID(shownTodo), Title: "Visible task failure", At: at},
 			{Kind: "task", ID: assistantwire.TodayFailureID(hiddenTodo), Title: "Hidden task failure", At: at},
 			{Kind: "routine", ID: "routine_shown", Title: "Visible routine failure", At: at},
@@ -535,9 +522,7 @@ func TestConversationFeedDigestsFilteredForExtension(t *testing.T) {
 		},
 		FailedTotal: 5,
 	}
-	if _, err := e.s.appendFeedAt(ctx, "conv1", feedToday, "2026-12-03", today, at); err != nil {
-		t.Fatal(err)
-	}
+	keepFeed(t, e.s, "conv1", feedToday, "2026-12-03", today, at)
 
 	// Append Brief item exercising every section, including handled accept row and provider contributions.
 	brief := extBriefBody{
@@ -629,20 +614,12 @@ func TestConversationFeedDigestsFilteredForExtension(t *testing.T) {
 			},
 		},
 	}
-	if _, err := e.s.appendFeedAt(ctx, "conv1", modapi.FeedKindBrief, "routine_shown", json.RawMessage(append(mustMarshal(brief)[:len(mustMarshal(brief))-1], []byte(`,"topic_progress":[{"conversation_id":"conv1","topic_id":"topic-private","title":"Private topic","changed":"Private topic delta"}]}`)...)), at.Add(time.Second)); err != nil {
-		t.Fatal(err)
-	}
+	keepFeed(t, e.s, "conv1", modapi.FeedKindBrief, "routine_shown", json.RawMessage(append(mustMarshal(brief)[:len(mustMarshal(brief))-1], []byte(`,"topic_progress":[{"conversation_id":"conv1","topic_id":"topic-private","title":"Private topic","changed":"Private topic delta"}]}`)...)), at.Add(time.Second))
 	// A brief whose ref belongs to a hidden-space routine must be omitted whole.
-	if _, err := e.s.appendFeedAt(ctx, "conv1", modapi.FeedKindBrief, "routine_health", extBriefBody{Title: "Health routine brief title"}, at.Add(2*time.Second)); err != nil {
-		t.Fatal(err)
-	}
+	keepFeed(t, e.s, "conv1", modapi.FeedKindBrief, "routine_health", extBriefBody{Title: "Health routine brief title"}, at.Add(2*time.Second))
 	// Malformed digest bodies must fail closed.
-	if _, err := e.s.appendFeedAt(ctx, "conv1", feedToday, "2026-12-04", json.RawMessage(`"not-an-object"`), at.Add(3*time.Second)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.s.appendFeedAt(ctx, "conv1", modapi.FeedKindBrief, "bad_brief", json.RawMessage(`"not-an-object"`), at.Add(4*time.Second)); err != nil {
-		t.Fatal(err)
-	}
+	keepFeed(t, e.s, "conv1", feedToday, "2026-12-04", json.RawMessage(`"not-an-object"`), at.Add(3*time.Second))
+	keepFeed(t, e.s, "conv1", modapi.FeedKindBrief, "bad_brief", json.RawMessage(`"not-an-object"`), at.Add(4*time.Second))
 
 	hiddenWords := []string{
 		hiddenTodo,
@@ -678,17 +655,17 @@ func TestConversationFeedDigestsFilteredForExtension(t *testing.T) {
 		noneOf(t, "extension "+path, w.Body.Bytes(), hiddenWords...)
 
 		var out struct {
-			Items []FeedItem `json:"items"`
+			Items []assistantwire.FeedItem `json:"items"`
 		}
 		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
 			t.Fatalf("%s: unmarshal: %v", path, err)
 		}
-		var gotToday *todayBody
+		var gotToday *assistantwire.TodayBody
 		var gotBrief *extBriefBody
 		for _, it := range out.Items {
 			switch it.Kind {
 			case feedToday:
-				var tb todayBody
+				var tb assistantwire.TodayBody
 				if err := json.Unmarshal(it.Body, &tb); err != nil {
 					t.Fatalf("%s: unmarshal today: %v", path, err)
 				}

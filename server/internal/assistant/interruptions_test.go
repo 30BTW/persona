@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -72,8 +74,8 @@ func TestInterruptedReceiptCancelled(t *testing.T) {
 	t.Cleanup(func() { interruptRefreshDelay = old })
 	s, f := newTaskService(t)
 	var mu sync.Mutex
-	var sent []FeedItem
-	f.readHooks.receipt = func(it FeedItem) {
+	var sent []assistantwire.FeedItem
+	f.readHooks.receipt = func(it assistantwire.FeedItem) {
 		mu.Lock()
 		sent = append(sent, it)
 		mu.Unlock()
@@ -159,10 +161,7 @@ func TestInterruptedReceiptResumedAcceptedDone(t *testing.T) {
 
 	// After a restart the hub no longer remembers the turn: the later receipt says it went on.
 	later := cutTask(t, s, "写文档", "mlx", gatewayDown)
-	if _, err := s.appendFeedAt(ctx, "conv1", feedReceipt, later.ID,
-		receiptBody{Title: "写文档", State: "done", Summary: "好了"}, interruptedAt(t, s, later).Add(time.Nanosecond)); err != nil {
-		t.Fatal(err)
-	}
+	keepFeed(t, s, "conv1", feedReceipt, later.ID, receiptBody{Title: "写文档", State: "done", Summary: "好了"}, interruptedAt(t, s, later).Add(time.Nanosecond))
 	items, _, _ := s.feed(ctx, "conv1", time.Time{})
 	for _, it := range items {
 		if rb, ok := interruptedBody(it); ok && it.Ref == later.ID && rb.Resolution != resolutionResumed {
@@ -184,70 +183,74 @@ func TestInterruptedReceiptResumedAcceptedDone(t *testing.T) {
 // Interruptions with the same cause in one conversation within ten minutes are one batch: the first carries it, the
 // others name it; another cause, or one after the window, starts its own.
 func TestInterruptedReceiptsBatch(t *testing.T) {
+	// Construct the service (and any real test HTTP listener) outside the
+	// bubble: a network accept goroutine inside would stop fake time from
+	// advancing. The triggers below run inside and use the bubble clock.
 	s, _ := newTaskService(t)
-	ctx := context.Background()
-	a := cutTask(t, s, "任务一", "mlx", gatewayDown)
-	b := cutTask(t, s, "任务二", "mlx", "API Error: 503 upstream unavailable")
-	c := cutTask(t, s, "任务三", "mlx", "API Error: Connection lost mid-response.")
-	other := cutTask(t, s, "任务四", "mlx", "API Error: 429 Too Many Requests")
-	now := time.Now().UTC()
-	changeTodo(s, a.ID, func(x *Todo) { x.CancelledAt, x.DoneAt, x.DoneBy = &now, &now, db.DoneByCancelled })
-	changeTodo(s, b.ID, func(x *Todo) { x.DoneAt, x.DoneBy = &now, db.DoneByReview })
+	synctest.Test(t, func(t *testing.T) {
+		ctx := context.Background()
+		a := cutTask(t, s, "任务一", "mlx", gatewayDown)
+		// Advance between triggers so equal timestamps cannot reorder the batch.
+		time.Sleep(time.Microsecond) // sleep-ok: synctest fake clock preserves trigger order
+		b := cutTask(t, s, "任务二", "mlx", "API Error: 503 upstream unavailable")
+		time.Sleep(time.Microsecond) // sleep-ok: synctest fake clock preserves trigger order
+		c := cutTask(t, s, "任务三", "mlx", "API Error: Connection lost mid-response.")
+		time.Sleep(time.Microsecond) // sleep-ok: synctest fake clock preserves trigger order
+		other := cutTask(t, s, "任务四", "mlx", "API Error: 429 Too Many Requests")
+		now := time.Now().UTC()
+		changeTodo(s, a.ID, func(x *Todo) { x.CancelledAt, x.DoneAt, x.DoneBy = &now, &now, db.DoneByCancelled })
+		changeTodo(s, b.ID, func(x *Todo) { x.DoneAt, x.DoneBy = &now, db.DoneByReview })
 
-	got := receiptsOf(t, s)
-	head := got[a.ID]
-	if head.Group != "" || head.Batch == nil {
-		t.Fatalf("the head: %+v", head)
-	}
-	if bt := head.Batch; bt.Total != 3 || bt.Resolved != 2 || bt.Pending != 1 || bt.Cause != causeModelError || bt.Machine != "mlx" ||
-		len(bt.Tasks) != 3 || bt.Tasks[0].TodoID != a.ID || bt.Tasks[2].TodoID != c.ID || bt.Tasks[2].Resolution != resolutionPending {
-		t.Fatalf("the batch: %+v", bt)
-	}
-	items, _, _ := s.feed(ctx, "conv1", time.Time{})
-	headID := ""
-	for _, it := range items {
-		if it.Ref == a.ID {
-			headID = it.ID
+		got := receiptsOf(t, s)
+		head := got[a.ID]
+		if head.Group != "" || head.Batch == nil {
+			t.Fatalf("the head: %+v", head)
 		}
-	}
-	if got[b.ID].Group != headID || got[c.ID].Group != headID || got[b.ID].Batch != nil {
-		t.Fatalf("members: %+v %+v", got[b.ID], got[c.ID])
-	}
-	if o := got[other.ID]; o.Group != "" || o.Batch != nil || o.Cause != causeRateLimited {
-		t.Fatalf("another cause: %+v", o)
-	}
+		if bt := head.Batch; bt.Total != 3 || bt.Resolved != 2 || bt.Pending != 1 || bt.Cause != causeModelError || bt.Machine != "mlx" ||
+			len(bt.Tasks) != 3 || bt.Tasks[0].TodoID != a.ID || bt.Tasks[2].TodoID != c.ID || bt.Tasks[2].Resolution != resolutionPending {
+			t.Fatalf("the batch: %+v", bt)
+		}
+		items, _, _ := s.feed(ctx, "conv1", time.Time{})
+		headID := ""
+		for _, it := range items {
+			if it.Ref == a.ID {
+				headID = it.ID
+			}
+		}
+		if got[b.ID].Group != headID || got[c.ID].Group != headID || got[b.ID].Batch != nil {
+			t.Fatalf("members: %+v %+v", got[b.ID], got[c.ID])
+		}
+		if o := got[other.ID]; o.Group != "" || o.Batch != nil || o.Cause != causeRateLimited {
+			t.Fatalf("another cause: %+v", o)
+		}
 
-	// A page read after the head still brings the head with its counts up to date.
-	var cAt time.Time
-	for _, it := range items {
-		if it.Ref == c.ID {
-			cAt = it.At
+		// A page read after the head still brings the head with its counts up to date.
+		var cAt time.Time
+		for _, it := range items {
+			if it.Ref == c.ID {
+				cAt = it.At
+			}
 		}
-	}
-	page, _, _ := s.feed(ctx, "conv1", cAt.Add(-time.Nanosecond))
-	found := false
-	for _, it := range page {
-		if it.ID == headID {
-			var rb receiptBody
-			_ = json.Unmarshal(it.Body, &rb)
-			found = rb.Batch != nil && rb.Batch.Total == 3
+		page, _, _ := s.feed(ctx, "conv1", cAt.Add(-time.Nanosecond))
+		found := false
+		for _, it := range page {
+			if it.ID == headID {
+				var rb receiptBody
+				_ = json.Unmarshal(it.Body, &rb)
+				found = rb.Batch != nil && rb.Batch.Total == 3
+			}
 		}
-	}
-	if !found {
-		t.Fatal("a page after the head left it out")
-	}
+		if !found {
+			t.Fatal("a page after the head left it out")
+		}
 
-	// After the window a new interruption starts its own batch.
-	s.tasks.mu.Lock()
-	for i, it := range s.tasks.feed["conv1"] {
-		it.At = it.At.Add(-interruptBatchWindow - time.Minute)
-		s.tasks.feed["conv1"][i] = it
-	}
-	s.tasks.mu.Unlock()
-	late := cutTask(t, s, "任务五", "mlx", gatewayDown)
-	if rb := receiptsOf(t, s)[late.ID]; rb.Group != "" {
-		t.Fatalf("after the window: %+v", rb)
-	}
+		// After the window a new interruption starts its own batch.
+		time.Sleep(interruptBatchWindow + time.Minute) // sleep-ok: advance synctest fake clock past the batch window
+		late := cutTask(t, s, "任务五", "mlx", gatewayDown)
+		if rb := receiptsOf(t, s)[late.ID]; rb.Group != "" {
+			t.Fatalf("after the window: %+v", rb)
+		}
+	})
 }
 
 // One task cut off twice in the window counts once in a batch; alone, it is no batch, and both receipts are drawn.

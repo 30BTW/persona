@@ -1388,7 +1388,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 	if background { // it took no turn of t.Origin: the apps may draw this entry there as the only word of it
 		body.By = reviewByBackground
 	}
-	_, _ = s.appendFeed(ctx, cmp.Or(t.Origin, v.Supervisor), feedReview, t.ID, body)
+	_, _ = s.appendFeedAt(ctx, cmp.Or(t.Origin, v.Supervisor), feedReview, t.ID, body, time.Now())
 	if wasNeedsUser && !(verdict == reviewNeedsUser && priorReply != nil) {
 		// Supersede and clear any previous pending needs_user card across clients before posting any replacement card (#13112).
 		s.supersedeDecision(ctx, t.ID, supersededReason)
@@ -2007,9 +2007,7 @@ func (s *Service) reviewDoneTodoLocked(ctx context.Context, id string, close *ta
 		return nil, nil, nil
 	}
 	if notice != nil && !persisted {
-		s.tasks.mu.Lock()
-		s.tasks.feed[notice.Conversation] = append(s.tasks.feed[notice.Conversation], feedwindow.FeedItemOfRow(*notice))
-		s.tasks.mu.Unlock()
+		s.tasks.memory.RecordReviewNotice(feedwindow.FeedItemOfRow(*notice))
 	}
 	return &row, func() {
 		if notice != nil {
@@ -2167,8 +2165,8 @@ func (s *Service) sendTaskInputTo(ctx context.Context, t Todo, c proto.Session, 
 		}
 		codereview.NotifyReworkDelivered(ctx, c)
 		dc.RetrySent(ctx, s.store(), t.ID, c.MachineID, c.SessionID)
-		_, err := s.appendFeed(ctx, cmp.Or(t.Origin, supervisorOf(t)), feedRouted, t.ID, map[string]string{"text": text, "from": routedFromAssistant,
-			"machine_id": c.MachineID, "session_id": c.SessionID}) // the run it told (#10465)
+		_, err := s.appendFeedAt(ctx, cmp.Or(t.Origin, supervisorOf(t)), feedRouted, t.ID, map[string]string{"text": text, "from": routedFromAssistant,
+			"machine_id": c.MachineID, "session_id": c.SessionID}, time.Now()) // the run it told (#10465)
 		if err != nil && (event != nil || rework) {
 			// The node already accepted this event/rework; a feed failure cannot revoke delivery.
 			s.logf("task %s: delivery feed: %v", t.ID, err)

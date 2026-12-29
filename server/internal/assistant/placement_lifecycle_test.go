@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
 func newPlacementLifecycleEnv(t *testing.T) *placementTestEnv {
@@ -560,7 +561,7 @@ func TestPlacementLifecycleReadersAndLegacyView(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		cards, err := e.s.taskCards(ctx, []FeedItem{{Kind: feedPlan, Ref: plan.ID}}, map[string]*TaskPlan{plan.ID: plan})
+		cards, err := e.s.taskCards(ctx, []assistantwire.FeedItem{{Kind: feedPlan, Ref: plan.ID}}, map[string]*TaskPlan{plan.ID: plan})
 		if err != nil {
 			t.Fatalf("taskCards: %v", err)
 		}

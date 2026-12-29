@@ -264,7 +264,7 @@ func (s *Service) toolAgentInterrupt(ctx context.Context, machine, self string, 
 	}
 	if t, ok := s.taskOf(ctx, am.ID, c.SessionID); ok && (t.Origin == self || t.Supervision != nil && t.Supervision.Supervisor == self) {
 		// The conversation shows what it told its task, as for agent_send to a task (routed); marked when it cut in, and
-		if _, err := s.appendFeed(ctx, self, feedRouted, t.ID, map[string]any{"text": then, "interrupted": working && !over, "from": routedFromAssistant, "machine_id": am.ID, "session_id": c.SessionID}); err != nil {
+		if _, err := s.appendFeedAt(ctx, self, feedRouted, t.ID, map[string]any{"text": then, "interrupted": working && !over, "from": routedFromAssistant, "machine_id": am.ID, "session_id": c.SessionID}, time.Now()); err != nil {
 			s.logf("task %s: routed feed: %v", t.ID, err)
 		}
 	}
@@ -817,7 +817,7 @@ func (h *handedTask) sent(ctx context.Context, s *Service, text string) string {
 		}
 		_ = s.reopenTodo(ctx, h.todo.ID) // #28527 new work leaves user_check; no-op otherwise
 	}
-	if _, err := s.appendFeed(ctx, h.self, feedRouted, h.todo.ID, map[string]string{"text": text, "from": routedFromAssistant, "machine_id": h.run.MachineID, "session_id": h.run.SessionID}); err != nil {
+	if _, err := s.appendFeedAt(ctx, h.self, feedRouted, h.todo.ID, map[string]string{"text": text, "from": routedFromAssistant, "machine_id": h.run.MachineID, "session_id": h.run.SessionID}, time.Now()); err != nil {
 		s.logf("task %s: routed feed: %v", h.todo.ID, err)
 	}
 	if !h.made {
@@ -853,7 +853,7 @@ func (s *Service) taskCard(ctx context.Context, self, id, wake string) {
 	if wake != "" {
 		body = taskCardBody{Wake: wake}
 	}
-	if _, err := s.appendFeed(ctx, self, feedTask, id, body); err != nil {
+	if _, err := s.appendFeedAt(ctx, self, feedTask, id, body, time.Now()); err != nil {
 		s.logf("task %s: feed: %v", id, err)
 	}
 }
@@ -1061,7 +1061,7 @@ func (s *Service) appendReportFeed(ctx context.Context, conversation, todo strin
 		_, err := s.appendFeedOnce(ctx, supervisequeue.ReportFeedID(key), conversation, feedReport, todo, body)
 		return err
 	}
-	_, err := s.appendFeed(ctx, conversation, feedReport, todo, body)
+	_, err := s.appendFeedAt(ctx, conversation, feedReport, todo, body, time.Now())
 	return err
 }
 

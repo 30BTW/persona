@@ -30,7 +30,7 @@ func TestTaskCardsKeepPlanningSlotThroughProgressAndAcceptance(t *testing.T) {
 	s, hub := newTaskService(t)
 	at := time.Date(2026, 11, 10, 9, 0, 0, 0, time.UTC)
 	plan := cardPlan(t, s, at, planOpen, PlanTask{Title: "Improve search"})
-	items := []FeedItem{{ID: "first", Kind: feedPlan, Ref: plan.ID, At: at}}
+	items := []assistantwire.FeedItem{{ID: "first", Kind: feedPlan, Ref: plan.ID, At: at}}
 	cards, err := s.taskCards(t.Context(), items, map[string]*TaskPlan{plan.ID: plan})
 	if err != nil || len(cards) != 1 || cards[0].State != "not_started" || cards[0].Index == nil || *cards[0].Index != 0 {
 		t.Fatalf("planned: %+v, %v", cards, err)
@@ -45,21 +45,21 @@ func TestTaskCardsKeepPlanningSlotThroughProgressAndAcceptance(t *testing.T) {
 	hub.mu.Lock()
 	hub.sessions["box"] = []proto.Session{{SessionID: "session_card", State: proto.StateWorking, UpdatedAt: at.Add(time.Minute)}}
 	hub.mu.Unlock()
-	items = append(items, FeedItem{ID: "started", Kind: feedTask, Ref: todo.ID, At: at.Add(time.Minute)}, FeedItem{ID: "progress", Kind: feedReport, Ref: todo.ID, At: at.Add(2 * time.Minute)})
+	items = append(items, assistantwire.FeedItem{ID: "started", Kind: feedTask, Ref: todo.ID, At: at.Add(time.Minute)}, assistantwire.FeedItem{ID: "progress", Kind: feedReport, Ref: todo.ID, At: at.Add(2 * time.Minute)})
 	if cards, err = s.taskCards(t.Context(), items, map[string]*TaskPlan{plan.ID: plan}); err != nil || len(cards) != 1 || cards[0].ID != id || cards[0].State != "working" || !cards[0].At.Equal(at) || cards[0].ReportID != "progress" {
 		t.Fatalf("working: %+v, %v", cards, err)
 	}
 	done := at.Add(3 * time.Minute)
 	todo.DoneAt, todo.DoneBy, todo.Supervision.State, todo.Audience, todo.OwnerRequested = &done, db.DoneByReview, reviewAccepted, db.AudienceHuman, true
 	putTodo(s, todo)
-	items = append(items, FeedItem{ID: "accepted", Kind: feedReceipt, Ref: todo.ID, At: done})
+	items = append(items, assistantwire.FeedItem{ID: "accepted", Kind: feedReceipt, Ref: todo.ID, At: done})
 	plan.Tasks[0].Error, plan.Tasks[0].ErrorCode = "stale launch error", "launcher_missing"
 	plans := map[string]*TaskPlan{plan.ID: plan}
 	if cards, err = s.taskCards(t.Context(), items, plans); err != nil || len(cards) != 1 || cards[0].ID != id || cards[0].State != "accepted" || cards[0].ReceiptID != "accepted" || !cards[0].At.Equal(at) || cards[0].Audience != assistantwire.TaskAudienceHuman || !cards[0].OwnerRequested || plans[plan.ID].Tasks[0].Error != "" || plans[plan.ID].Tasks[0].ErrorCode != "" {
 		t.Fatalf("accepted: cards=%+v plan=%+v err=%v", cards, plans[plan.ID], err)
 	}
 	// A review-only since page has no plan event, but keeps the original slot and anchor.
-	if cards, err = s.taskCards(t.Context(), []FeedItem{{ID: "review", Kind: feedReview, Ref: todo.ID, At: done}}, nil); err != nil || len(cards) != 1 || cards[0].ID != id || cards[0].PlanID != plan.ID || !cards[0].At.Equal(at) || cards[0].Audience != assistantwire.TaskAudienceHuman || !cards[0].OwnerRequested {
+	if cards, err = s.taskCards(t.Context(), []assistantwire.FeedItem{{ID: "review", Kind: feedReview, Ref: todo.ID, At: done}}, nil); err != nil || len(cards) != 1 || cards[0].ID != id || cards[0].PlanID != plan.ID || !cards[0].At.Equal(at) || cards[0].Audience != assistantwire.TaskAudienceHuman || !cards[0].OwnerRequested {
 		t.Fatalf("since: %+v, %v", cards, err)
 	}
 }
@@ -70,7 +70,7 @@ func TestTaskCardsDeduplicateEventsAndRetainLatestEvidence(t *testing.T) {
 	plan := cardPlan(t, s, at, planStarted, PlanTask{Title: "Search", TodoID: "one"}, PlanTask{Title: "Index", TodoID: "two"})
 	putTodo(s, Todo{ID: "one", PlanID: plan.ID, CreatedAt: at})
 	putTodo(s, Todo{ID: "two", PlanID: plan.ID, CreatedAt: at})
-	items := []FeedItem{{ID: "p2", Kind: feedPlan, Ref: plan.ID, At: at.Add(time.Hour)}, {ID: "p1", Kind: feedPlan, Ref: plan.ID, At: at}, {ID: "r_new", Kind: feedReceipt, Ref: "one", At: at.Add(3 * time.Minute)},
+	items := []assistantwire.FeedItem{{ID: "p2", Kind: feedPlan, Ref: plan.ID, At: at.Add(time.Hour)}, {ID: "p1", Kind: feedPlan, Ref: plan.ID, At: at}, {ID: "r_new", Kind: feedReceipt, Ref: "one", At: at.Add(3 * time.Minute)},
 		{ID: "r_old", Kind: feedReceipt, Ref: "one", At: at.Add(time.Minute)}, {ID: "report", Kind: feedReport, Ref: "one", At: at.Add(2 * time.Minute)}, {ID: "message", Kind: feedMessage, Ref: "one", At: at.Add(time.Hour)}}
 	if cards, err := s.taskCards(t.Context(), items, map[string]*TaskPlan{plan.ID: plan}); err != nil || len(cards) != 2 || cards[0].ID == cards[1].ID || cards[0].ReceiptID != "r_new" || cards[0].ReportID != "report" || !cards[0].At.Equal(at) || !cards[1].At.Equal(at) {
 		t.Fatalf("deduplicated: %+v, %v", cards, err)
@@ -92,7 +92,7 @@ func TestTaskCardsDoNotCallCancellationAcceptanceOrDeleteOnEmptyPage(t *testing.
 		t.Run(tc.name, func(t *testing.T) {
 			tc.todo.ID, tc.todo.CreatedAt = "standalone", at
 			putTodo(s, tc.todo)
-			if cards, err := s.taskCards(t.Context(), []FeedItem{{Kind: feedReceipt, Ref: "standalone", ID: "receipt", At: at}}, nil); err != nil || len(cards) != 1 || cards[0].ID != "todo:standalone" || cards[0].State != tc.state || cards[0].Audience != assistantwire.ParseTaskAudience(tc.todo.Audience) || cards[0].OwnerRequested != tc.todo.OwnerRequested {
+			if cards, err := s.taskCards(t.Context(), []assistantwire.FeedItem{{Kind: feedReceipt, Ref: "standalone", ID: "receipt", At: at}}, nil); err != nil || len(cards) != 1 || cards[0].ID != "todo:standalone" || cards[0].State != tc.state || cards[0].Audience != assistantwire.ParseTaskAudience(tc.todo.Audience) || cards[0].OwnerRequested != tc.todo.OwnerRequested {
 				t.Fatalf("%+v, %v", cards, err)
 			}
 		})
@@ -102,13 +102,13 @@ func TestTaskCardsDoNotCallCancellationAcceptanceOrDeleteOnEmptyPage(t *testing.
 	}
 }
 
-func feedCardsHTTP(t *testing.T, s *Service, conv string) ([]FeedItem, []TaskCard) {
+func feedCardsHTTP(t *testing.T, s *Service, conv string) ([]assistantwire.FeedItem, []TaskCard) {
 	t.Helper()
 	w := httptest.NewRecorder()
 	s.ServeHTTP(w, httptest.NewRequest("GET", "/api/v1/assistant/conversations/"+conv+"/feed", nil))
 	var out struct {
-		Items []FeedItem `json:"items"`
-		Cards []TaskCard `json:"task_cards"`
+		Items []assistantwire.FeedItem `json:"items"`
+		Cards []TaskCard               `json:"task_cards"`
 	}
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &out) != nil {
 		t.Fatalf("HTTP %d: %s", w.Code, w.Body.String())
@@ -119,9 +119,7 @@ func feedCardsHTTP(t *testing.T, s *Service, conv string) ([]FeedItem, []TaskCar
 func TestFeedHTTPAddsTaskCardsWithoutReplacingAuditItems(t *testing.T) {
 	s, _ := newTaskService(t)
 	plan := cardPlan(t, s, time.Now().UTC().Truncate(time.Microsecond), planOpen, PlanTask{Title: "Improve search"})
-	if _, err := s.appendFeedAt(t.Context(), plan.Conversation, feedPlan, plan.ID, nil, plan.CreatedAt); err != nil {
-		t.Fatal(err)
-	}
+	keepFeed(t, s, plan.Conversation, feedPlan, plan.ID, nil, plan.CreatedAt)
 	if items, cards := feedCardsHTTP(t, s, plan.Conversation); len(items) != 1 || len(cards) != 1 || items[0].Kind != feedPlan {
 		t.Fatalf("items=%+v cards=%+v", items, cards)
 	}
@@ -132,7 +130,7 @@ func TestTaskCardsReuseOnlyCurrentPlan(t *testing.T) {
 	at := time.Now().UTC()
 	old, current := &TaskPlan{ID: "old", State: planStarted, CreatedAt: at, Tasks: []PlanTask{{TodoID: "reused"}}}, &TaskPlan{ID: "current", State: planStarted, CreatedAt: at, Tasks: []PlanTask{{TodoID: "reused"}}}
 	putTodo(s, Todo{ID: "reused", PlanID: current.ID, CreatedAt: at})
-	if cards, err := s.taskCards(t.Context(), []FeedItem{{Kind: feedPlan, Ref: old.ID}, {Kind: feedPlan, Ref: current.ID}}, map[string]*TaskPlan{old.ID: old, current.ID: current}); err != nil || len(cards) != 1 || cards[0].PlanID != current.ID {
+	if cards, err := s.taskCards(t.Context(), []assistantwire.FeedItem{{Kind: feedPlan, Ref: old.ID}, {Kind: feedPlan, Ref: current.ID}}, map[string]*TaskPlan{old.ID: old, current.ID: current}); err != nil || len(cards) != 1 || cards[0].PlanID != current.ID {
 		t.Fatalf("reused task appeared twice: %+v, %v", cards, err)
 	}
 }
@@ -145,7 +143,7 @@ func TestTaskCardsReadEachMachineOnceAndKeepFailuresUnknown(t *testing.T) {
 	hub.mu.Lock()
 	hub.sessions["box"], hub.calls = []proto.Session{{SessionID: "one", State: proto.StateWorking}, {SessionID: "two", State: proto.StateNeedsYou}}, nil
 	hub.mu.Unlock()
-	items := []FeedItem{{Kind: feedTask, Ref: "one"}, {Kind: feedTask, Ref: "two"}}
+	items := []assistantwire.FeedItem{{Kind: feedTask, Ref: "one"}, {Kind: feedTask, Ref: "two"}}
 	if cards, err := s.taskCards(t.Context(), items, nil); err != nil || len(cards) != 2 {
 		t.Fatalf("projection: %+v, %v", cards, err)
 	}
@@ -165,13 +163,13 @@ func TestTaskCardsReadEachMachineOnceAndKeepFailuresUnknown(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		parent, cancel := context.WithCancel(context.Background())
 		defer cancel()
-		s.broadcastFeedItem(parent, "card_chat", FeedItem{ID: "live_timeout", Kind: feedTask, Ref: "one", At: at})
+		s.broadcastFeedItem(parent, "card_chat", assistantwire.FeedItem{ID: "live_timeout", Kind: feedTask, Ref: "one", At: at})
 		parentErr = parent.Err()
 	})
 	s.todos.mu.Lock()
 	s.todos.loaded = false
 	s.todos.mu.Unlock()
-	s.broadcastFeedItem(context.Background(), "card_chat", FeedItem{ID: "live_cold", Kind: feedTask, Ref: "one", At: at})
+	s.broadcastFeedItem(context.Background(), "card_chat", assistantwire.FeedItem{ID: "live_cold", Kind: feedTask, Ref: "one", At: at})
 	hub.mu.Lock()
 	emitted := len(slices.DeleteFunc(slices.Clone(hub.events), func(e string) bool { return e != string(assistantwire.FeedItemChanged) }))
 	hub.mu.Unlock()
@@ -183,9 +181,7 @@ func TestTaskCardsReadEachMachineOnceAndKeepFailuresUnknown(t *testing.T) {
 func TestFeedTaskCardReadFailurePreservesOriginalEvents(t *testing.T) {
 	s, hub := newTaskService(t)
 	putTodo(s, Todo{ID: "one", CreatedAt: time.Now().UTC(), Agents: []TodoAgent{{MachineID: "box", SessionID: "one"}}})
-	if _, err := s.appendFeedAt(t.Context(), "card_chat", feedTask, "one", nil, time.Now().UTC()); err != nil {
-		t.Fatal(err)
-	}
+	keepFeed(t, s, "card_chat", feedTask, "one", nil, time.Now().UTC())
 	hub.mu.Lock()
 	hub.sessionsFail["box"] = 1
 	hub.mu.Unlock()

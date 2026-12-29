@@ -207,13 +207,13 @@ func initBriefFallbackState(s *Service) {
 	s.fleetUp.Store(true)
 }
 
-func (e *briefRunEnv) briefItems() []FeedItem {
+func (e *briefRunEnv) briefItems() []assistantwire.FeedItem {
 	e.t.Helper()
 	items, _, err := e.s.feed(context.Background(), e.sess.SessionID, time.Time{})
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	var out []FeedItem
+	var out []assistantwire.FeedItem
 	for _, it := range items {
 		if it.Kind == feedBrief {
 			out = append(out, it)

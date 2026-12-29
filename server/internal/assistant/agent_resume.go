@@ -448,9 +448,9 @@ func (s *Service) resumeAndSend(ctx context.Context, self string, am Device, c p
 			}
 			body["delivery"] = "resumed_same_session"
 			var feedErr error
-			owner.item, feedErr = s.appendFeed(sctx, self, feedRouted, t.ID, body)
+			owner.item, feedErr = s.appendFeedAt(sctx, self, feedRouted, t.ID, body, time.Now())
 			owner.feedErr = feedErr
-		} else if _, err := s.appendFeed(sctx, self, feedRouted, t.ID, body); err != nil {
+		} else if _, err := s.appendFeedAt(sctx, self, feedRouted, t.ID, body, time.Now()); err != nil {
 			s.logf("task %s: routed feed: %v", t.ID, err)
 		}
 		s.noteResume(sctx, self, t.ID, am.ID, c.SessionID, note)
@@ -468,8 +468,8 @@ func (s *Service) resumeNote(ctx context.Context, c proto.Session, am Device, wh
 // noteResume puts the resume's note on task id's card in conversation self, as Persona's, naming the run it resumed
 // (machine, sid; #10465).
 func (s *Service) noteResume(ctx context.Context, self, id, machine, sid, note string) {
-	if _, err := s.appendFeed(ctx, self, feedRouted, id, map[string]string{"text": note, "from": routedFromAssistant,
-		"machine_id": machine, "session_id": sid}); err != nil {
+	if _, err := s.appendFeedAt(ctx, self, feedRouted, id, map[string]string{"text": note, "from": routedFromAssistant,
+		"machine_id": machine, "session_id": sid}, time.Now()); err != nil {
 		s.logf("task %s: resume feed: %v", id, err)
 	}
 }

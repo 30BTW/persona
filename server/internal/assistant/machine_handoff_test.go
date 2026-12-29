@@ -48,10 +48,10 @@ func TestMachineHandoffBackgroundJob(t *testing.T) {
 	}
 	request, err := json.Marshal(in)
 	mustDo(t, err)
-	post := func(role string, body []byte) (FeedItem, assistantwire.MachineHandoffJob, int) {
+	post := func(role string, body []byte) (assistantwire.FeedItem, assistantwire.MachineHandoffJob, int) {
 		t.Helper()
 		w := todoHandoffHTTPReq(t, e.s, "POST", "/api/v1/assistant/machine-handoffs", string(body), role)
-		var item FeedItem
+		var item assistantwire.FeedItem
 		var job assistantwire.MachineHandoffJob
 		if w.Code == http.StatusAccepted {
 			if err := json.Unmarshal(w.Body.Bytes(), &item); err != nil {

@@ -1397,7 +1397,7 @@ func (s *Service) recordTodoForwardAudit(ctx context.Context, it *record.InboxIt
 	if reason != "" {
 		body["reason"] = reason
 	}
-	if _, err := s.appendFeed(ctx, conv, feedRouted, t.ID, body); err != nil {
+	if _, err := s.appendFeedAt(ctx, conv, feedRouted, t.ID, body, time.Now()); err != nil {
 		s.logf("task %s: todo forward audit feed: %v", t.ID, err)
 	}
 }

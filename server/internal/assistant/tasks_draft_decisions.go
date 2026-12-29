@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/feed"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -18,11 +19,6 @@ var (
 	errDraftStale     = i18n.ErrEnglish("assistant-tasks.draft_changed")
 	errDraftDismissed = i18n.ErrEnglish("assistant-tasks.draft_dismissed")
 )
-
-// cardDismissalID belongs to this card, never to every future draft for its inbox ref.
-func cardDismissalID(it FeedItem) string { return feed.CardDismissalID(it) }
-
-func cardChangedAt(it FeedItem) *time.Time { return feed.CardChangedAt(it) }
 
 func (s *Service) draftDecisionRoutes() {
 	for _, undo := range []bool{false, true} {
@@ -63,7 +59,7 @@ func (s *Service) draftDecisionRoutes() {
 			default:
 				out := map[string]any{"item": item}
 				if !undo {
-					out["dismissal_id"] = cardDismissalID(item)
+					out["dismissal_id"] = feed.CardDismissalID(item)
 				}
 				apierr.WriteJSON(w, out)
 			}
@@ -73,28 +69,28 @@ func (s *Service) draftDecisionRoutes() {
 
 // decideDraft records only the user's decision on this immutable draft version.
 // It neither files the inbox item nor sends, stops, closes or completes its task.
-func (s *Service) decideDraft(ctx context.Context, id string, draft *string, undoID string) (FeedItem, error) {
+func (s *Service) decideDraft(ctx context.Context, id string, draft *string, undoID string) (assistantwire.FeedItem, error) {
 	s.inbox.cardSends.acquire(id) // the same lock as Send: a dismissed card cannot send from a stale page
 	defer s.inbox.cardSends.release(id)
 	if err := s.inboxReady(ctx); err != nil {
-		return FeedItem{}, err
+		return assistantwire.FeedItem{}, err
 	}
 	for range 2 { // another manager may have committed the same decision first
 		card, err := s.feedItem(ctx, id)
 		if err != nil {
-			return FeedItem{}, err
+			return assistantwire.FeedItem{}, err
 		}
 		if card == nil || card.Kind != feedMessage {
-			return FeedItem{}, errDraftNotFound
+			return assistantwire.FeedItem{}, errDraftNotFound
 		}
 		var b MessageCard
 		if err := json.Unmarshal(card.Body, &b); err != nil {
-			return FeedItem{}, err
+			return assistantwire.FeedItem{}, err
 		}
 		if b.TodoID == "" {
-			return FeedItem{}, errDraftNotFound
+			return assistantwire.FeedItem{}, errDraftNotFound
 		}
-		projected := feed.PresentMessageCards(ctx, []FeedItem{*card}, s.inboxCardDoneAt)[0]
+		projected := feed.PresentMessageCards(ctx, []assistantwire.FeedItem{*card}, s.inboxCardDoneAt)[0]
 		if draft != nil && *draft != b.Draft {
 			return projected, errDraftStale
 		}
@@ -104,9 +100,9 @@ func (s *Service) decideDraft(ctx context.Context, id string, draft *string, und
 		messageVersion := s.inboxLastMessage(card.Ref)
 		var body map[string]json.RawMessage
 		if err := json.Unmarshal(card.Body, &body); err != nil {
-			return FeedItem{}, err
+			return assistantwire.FeedItem{}, err
 		}
-		active := cardDismissalID(*card)
+		active := feed.CardDismissalID(*card)
 		if undoID == "" && active != "" {
 			return *card, nil
 		}
@@ -116,10 +112,10 @@ func (s *Service) decideDraft(ctx context.Context, id string, draft *string, und
 		at := decisionNow()
 		todo, ok, err := s.todo(ctx, b.TodoID)
 		if err != nil {
-			return FeedItem{}, err
+			return assistantwire.FeedItem{}, err
 		}
 		if !ok {
-			return FeedItem{}, db.ErrTodoNotFound
+			return assistantwire.FeedItem{}, db.ErrTodoNotFound
 		}
 		// The immutable card's generation, not current Agent activity, is what
 		// the user is declining. Only legacy cards need a baseline established.
@@ -142,7 +138,7 @@ func (s *Service) decideDraft(ctx context.Context, id string, draft *string, und
 			decision.SupersedesID = undoID
 			decision.Choice = i18n.T(s.lang(ctx), "assistant-tasks.draft_decision_undo")
 			// Postgres compares decision timestamps at microsecond precision.
-			if changed := cardChangedAt(*card); changed != nil && !at.After(*changed) {
+			if changed := feed.CardChangedAt(*card); changed != nil && !at.After(*changed) {
 				at = changed.Add(time.Microsecond)
 				decision.CreatedAt = at
 			}
@@ -151,7 +147,7 @@ func (s *Service) decideDraft(ctx context.Context, id string, draft *string, und
 		raw, _ := json.Marshal(body)
 		changed, err := s.applyDraftDecision(ctx, *card, raw, decision, at)
 		if err != nil {
-			return FeedItem{}, err
+			return assistantwire.FeedItem{}, err
 		}
 		if !changed {
 			continue
@@ -162,9 +158,9 @@ func (s *Service) decideDraft(ctx context.Context, id string, draft *string, und
 		return *card, nil
 	}
 	if latest, err := s.feedItem(ctx, id); err == nil && latest != nil && latest.Kind == feedMessage {
-		return feed.PresentMessageCards(ctx, []FeedItem{*latest}, s.inboxCardDoneAt)[0], errDraftStale
+		return feed.PresentMessageCards(ctx, []assistantwire.FeedItem{*latest}, s.inboxCardDoneAt)[0], errDraftStale
 	}
-	return FeedItem{}, errDraftStale
+	return assistantwire.FeedItem{}, errDraftStale
 }
 
 // feedDecisionStore is optional for older test stores; a configured store lacking
@@ -173,7 +169,7 @@ type feedDecisionStore interface {
 	ApplyFeedDecision(context.Context, db.FeedRow, json.RawMessage, db.TodoDecisionRow, time.Time) (bool, error)
 }
 
-func (s *Service) applyDraftDecision(ctx context.Context, before FeedItem, body json.RawMessage, decision db.TodoDecisionRow, at time.Time) (bool, error) {
+func (s *Service) applyDraftDecision(ctx context.Context, before assistantwire.FeedItem, body json.RawMessage, decision db.TodoDecisionRow, at time.Time) (bool, error) {
 	if st := s.store(); st != nil {
 		ds, ok := st.(feedDecisionStore)
 		if !ok {
@@ -184,21 +180,5 @@ func (s *Service) applyDraftDecision(ctx context.Context, before FeedItem, body 
 	}
 	// Store-less unit tests use the same compare-and-replace rule. Only Undo
 	// requires the latest card; dismissing an older card cannot change a new one.
-	s.tasks.mu.Lock()
-	defer s.tasks.mu.Unlock()
-	if decision.SupersedesID != "" {
-		for _, it := range s.tasks.feed[before.Conversation] {
-			if it.Kind == feedMessage && it.Ref == before.Ref && (it.At.After(before.At) || it.At.Equal(before.At) && it.ID > before.ID) {
-				return false, nil
-			}
-		}
-	}
-	for i, it := range s.tasks.feed[before.Conversation] {
-		if it.ID == before.ID && string(it.Body) == string(before.Body) {
-			it.Body = body
-			s.tasks.feed[before.Conversation][i] = it
-			return true, nil
-		}
-	}
-	return false, nil
+	return s.tasks.memory.DecideDraft(before, body, decision.SupersedesID != ""), nil
 }

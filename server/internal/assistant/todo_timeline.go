@@ -1,7 +1,6 @@
 package assistant
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -226,7 +225,7 @@ func (s *Service) todoFeed(ctx context.Context, id string, ext bool) ([]timeline
 	if ext {
 		kinds = slices.DeleteFunc(kinds, func(k string) bool { return k == feedAnswered })
 	}
-	var items []FeedItem
+	var items []assistantwire.FeedItem
 	if st := s.store(); st != nil {
 		rows, err := st.FeedByRef(ctx, id, kinds, todoTimelineFeedCap)
 		if err != nil {
@@ -234,17 +233,7 @@ func (s *Service) todoFeed(ctx context.Context, id string, ext bool) ([]timeline
 		}
 		items = feedwindow.FeedItemsOfRows(rows, id)
 	} else {
-		s.tasks.mu.Lock()
-		for _, list := range s.tasks.feed {
-			for _, it := range list {
-				if it.Ref == id && slices.Contains(kinds, it.Kind) {
-					items = append(items, it)
-				}
-			}
-		}
-		s.tasks.mu.Unlock()
-		slices.SortFunc(items, func(a, b FeedItem) int { return cmp.Or(b.At.Compare(a.At), strings.Compare(b.ID, a.ID)) })
-		items = items[:min(len(items), todoTimelineFeedCap)]
+		items = s.tasks.memory.Timeline(id, kinds, todoTimelineFeedCap)
 	}
 	out := make([]timelinewire.FeedItem, 0, len(items))
 	for _, it := range items {

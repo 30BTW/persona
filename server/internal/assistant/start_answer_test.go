@@ -119,7 +119,7 @@ func TestTaskStartAnswerTypesAndStartsInTheKeptTab(t *testing.T) {
 		t.Fatalf("not the same to-do, reopened: %+v", got)
 	}
 	items, _, _ := s.feed(context.Background(), "conv1", time.Time{})
-	if !slices.ContainsFunc(items, func(it FeedItem) bool {
+	if !slices.ContainsFunc(items, func(it assistantwire.FeedItem) bool {
 		var b startRemedyBody
 		_ = json.Unmarshal(it.Body, &b)
 		return it.Kind == feedStartRemedy && it.Ref == todo.ID && b.Action == "answer" && b.By == "user" && b.Choice == "n" && b.Text == "" && len(b.Keys) == 0

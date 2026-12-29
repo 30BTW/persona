@@ -77,7 +77,7 @@ func TestAdmissionQueueCardShowsWaiting(t *testing.T) {
 	busyOverloaded(d)
 	p, _ := queuedStart(t, s, "busy")
 
-	items := []FeedItem{{ID: "plan", Kind: feedPlan, Ref: p.ID, At: time.Now()}}
+	items := []assistantwire.FeedItem{{ID: "plan", Kind: feedPlan, Ref: p.ID, At: time.Now()}}
 	cards, err := s.taskCards(context.Background(), items, map[string]*TaskPlan{p.ID: p})
 	if err != nil {
 		t.Fatal(err)

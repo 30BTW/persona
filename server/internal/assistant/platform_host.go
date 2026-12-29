@@ -576,20 +576,8 @@ func (s *Service) logicalHistory() *logicalhistory.Component {
 		return c
 	}
 	c := assembly.NewLogicalHistory(s, s, assembly.LogicalHistoryPorts{
-		CachedFeed: func(conversation string, ids []proto.FeedID) []FeedItem {
-			want := make(map[string]bool, len(ids))
-			for _, id := range ids {
-				want[string(id)] = true
-			}
-			var items []FeedItem
-			s.tasks.mu.Lock()
-			for _, it := range s.tasks.feed[conversation] {
-				if want[it.ID] {
-					items = append(items, it)
-				}
-			}
-			s.tasks.mu.Unlock()
-			return items
+		CachedFeed: func(conversation string, ids []proto.FeedID) []assistantwire.FeedItem {
+			return s.tasks.memory.History(conversation, ids)
 		},
 		Canonical:             s.canonical,
 		ConversationAvailable: s.conversationAvailable,
@@ -624,7 +612,7 @@ func (s *Service) logicalHistory() *logicalhistory.Component {
 		PhysicalDevices: func() ports.Devices {
 			return s.logicalHistory().PhysicalDevices()
 		},
-		PresentFeed: func(ctx context.Context, items []FeedItem) {
+		PresentFeed: func(ctx context.Context, items []assistantwire.FeedItem) {
 			for i, item := range items {
 				items[i] = s.presentFeedItem(ctx, item, nil)
 			}

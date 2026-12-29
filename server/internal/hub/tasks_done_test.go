@@ -399,7 +399,7 @@ func TestTaskInterruptedByAPIError(t *testing.T) {
 	if !inbox {
 		t.Fatal("an interrupted task is not going on for the inbox")
 	}
-	var today struct{ Item assistant.FeedItem }
+	var today struct{ Item assistantwire.FeedItem }
 	if code := assistantPost(h, "/api/v1/assistant/conversations/conv1/today", &today); code != http.StatusOK {
 		t.Fatalf("today: %d", code)
 	}

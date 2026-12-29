@@ -471,9 +471,6 @@ func planResolution(p *TaskPlan) string {
 	return planResolutionCovered
 }
 
-// FeedItem is the conversation feed item shared by live events and feed reads.
-type FeedItem = assistantwire.FeedItem
-
 const (
 	feedPlan     = "plan"     // ref: the plan id
 	feedTask     = "task"     // ref: the todo id; body: taskCardBody, a wake for a task that did not start its Agent (taskCard)
@@ -520,7 +517,7 @@ type tasksState struct {
 	completionMu   sync.Mutex
 	planApprovalMu sync.Mutex // serialize pending-plan snapshots without nesting fleet and todo locks
 	planBook       records.Plans
-	feed           map[string][]FeedItem
+	memory         feed.Memory
 	// working: when one of a task's agents last started a turn; receipted: when its last receipt went out. A
 	// receipt is due when the task settles after working since the last one.
 	working      map[string]time.Time
@@ -576,10 +573,8 @@ type tasksState struct {
 	outcomeRuns sync.WaitGroup
 	// terminalRuns are the terminal cleanups an owner's Pass started (goFinishTaskTerminal; the tests wait on them).
 	terminalRuns sync.WaitGroup
-	// todayLocks serializes a local day's Today-card writes, including across a main-chat replacement.
-	todayLocks cardLocks
-	planStarts cardLocks
-	reviews    cardLocks
+	planStarts   cardLocks
+	reviews      cardLocks
 	// trustMu serializes the read-modify-writes of tasks.trust (trustKinds, forgetTrust), so that two plans
 	// remembered at once, or a forget racing a remember, do not drop each other's kinds.
 	trustMu    sync.Mutex
@@ -599,7 +594,7 @@ type tasksState struct {
 }
 
 func newTasksState() tasksState {
-	return tasksState{recoverBefore: time.Now(), planBook: records.NewPlans(), feed: map[string][]FeedItem{}, sendFailures: taskapp.NewSendFailureWatch(),
+	return tasksState{recoverBefore: time.Now(), planBook: records.NewPlans(), sendFailures: taskapp.NewSendFailureWatch(),
 		working: map[string]time.Time{}, receipted: map[string]time.Time{}, starts: taskapp.NewStartClaims(),
 		outcomes: map[string]time.Time{}, sendsOut: map[[2]string]*sendsOut{},
 		workspaces:      managedworkspace.NewOccupancy(),
@@ -857,18 +852,14 @@ func (e *planTaskPatch) PublishSaved(ctx context.Context, row db.TaskPlanRow) {
 	e.s.publishTaskPlan(ctx, p)
 }
 
-// appendFeed adds an item to a conversation's feed and tells the clients.
-func (s *Service) appendFeed(ctx context.Context, conversation, kind, ref string, body any) (FeedItem, error) {
-	return s.appendFeedAt(ctx, conversation, kind, ref, body, time.Now())
-}
-
-// appendFeedAt is appendFeed for an item that belongs at another time (a Today card or carried-over task).
-func (s *Service) appendFeedAt(ctx context.Context, conversation, kind, ref string, body any, at time.Time) (FeedItem, error) {
+// appendFeedAt appends an item at at and tells the clients. Most callers use time.Now(); a Today card or carried-over
+// task supplies its own time.
+func (s *Service) appendFeedAt(ctx context.Context, conversation, kind, ref string, body any, at time.Time) (assistantwire.FeedItem, error) {
 	it, _, err := s.appendFeedItem(ctx, "feed_"+randomHex(8), false, conversation, kind, ref, body, at)
 	return it, err
 }
 
-// appendFeedOnce is appendFeed for an item that has one id whoever writes it and however often (a turn's receipt,
+// appendFeedOnce appends an item with one id whoever writes it and however often (a turn's receipt,
 // receiptID): fresh is false when the feed has it already, and nothing is written or told then.
 func (s *Service) appendFeedOnce(ctx context.Context, id, conversation, kind, ref string, body any) (fresh bool, err error) {
 	_, fresh, err = s.appendFeedItem(ctx, id, true, conversation, kind, ref, body, time.Now())
@@ -876,39 +867,32 @@ func (s *Service) appendFeedOnce(ctx context.Context, id, conversation, kind, re
 }
 
 // appendFeedItem appends the item under id; once: unless the feed has that id already (fresh false).
-func (s *Service) appendFeedItem(ctx context.Context, id string, once bool, conversation, kind, ref string, body any, at time.Time) (it FeedItem, fresh bool, err error) {
+func (s *Service) appendFeedItem(ctx context.Context, id string, once bool, conversation, kind, ref string, body any, at time.Time) (it assistantwire.FeedItem, fresh bool, err error) {
 	if s.isLeaderRef(conversation) { // a task leader's agent is no conversation: nobody reads a feed there (task_leader.go)
-		return FeedItem{}, true, nil
+		return assistantwire.FeedItem{}, true, nil
 	}
-	it = FeedItem{ID: id, Conversation: conversation, At: at.UTC(), Kind: kind, Ref: ref}
+	it = assistantwire.FeedItem{ID: id, Conversation: conversation, At: at.UTC(), Kind: kind, Ref: ref}
 	if kind == feedTask || kind == feedPlan {
 		it.TodoWriteSeq = s.revision.Writes()
 	}
 	if body != nil {
 		raw, err := json.Marshal(body)
 		if err != nil {
-			return FeedItem{}, false, err
+			return assistantwire.FeedItem{}, false, err
 		}
 		it.Body = raw
 	}
 	st := s.store()
 	if it, err = feedwindow.ResolveWrite(ctx, kind, it, st); err != nil {
-		return FeedItem{}, false, err
+		return assistantwire.FeedItem{}, false, err
 	}
 	if st == nil {
-		s.tasks.mu.Lock()
-		if kind == feedMessage && s.duplicateDismissedDraft(it) {
-			s.tasks.mu.Unlock()
-			return FeedItem{}, true, nil
+		fresh, proceed := s.tasks.memory.Append(it, once)
+		if !proceed {
+			return assistantwire.FeedItem{}, fresh, nil
 		}
-		if once && slices.ContainsFunc(s.tasks.feed[conversation], func(have FeedItem) bool { return have.ID == id }) {
-			s.tasks.mu.Unlock()
-			return FeedItem{}, false, nil
-		}
-		s.tasks.feed[conversation] = append(s.tasks.feed[conversation], it)
-		s.tasks.mu.Unlock()
 	} else if fresh, proceed, err := feedwindow.AppendStored(ctx, st, it, body, once); err != nil || !proceed {
-		return FeedItem{}, fresh, err
+		return assistantwire.FeedItem{}, fresh, err
 	}
 	s.fleet.told.Wrote(toldHost{s}, kind, ref, conversation)
 	s.broadcastFeedItem(ctx, conversation, s.presentFeedItem(ctx, it, nil))
@@ -921,7 +905,7 @@ func (s *Service) appendFeedItem(ctx context.Context, id string, once bool, conv
 // broadcastFeedItem tells the apps of a feed item, unless its conversation is deleted (as event does). The message is a
 // literal with its event type, so the hub's TestBroadcastTypes reads it. A plan or task item also carries the same
 // source-authoritative timeline projection a feed read reports, so live clients share the settled-dispatch verdict.
-func (s *Service) broadcastFeedItem(ctx context.Context, conversation string, item FeedItem) {
+func (s *Service) broadcastFeedItem(ctx context.Context, conversation string, item assistantwire.FeedItem) {
 	if s.conversationIDAvailable(ctx, conversation) != nil {
 		return
 	}
@@ -929,10 +913,10 @@ func (s *Service) broadcastFeedItem(ctx context.Context, conversation string, it
 	if item.Kind == feedPlan || item.Kind == feedTask {
 		projCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		defer cancel()
-		plans := s.feedPlans(projCtx, []FeedItem{item})
+		plans := s.feedPlans(projCtx, []assistantwire.FeedItem{item})
 		var cards []TaskCard
 		if projCtx.Err() == nil && s.todosLoaded() {
-			cards, _ = s.taskCards(records.OptionalInventory(projCtx), []FeedItem{item}, plans)
+			cards, _ = s.taskCards(records.OptionalInventory(projCtx), []assistantwire.FeedItem{item}, plans)
 		}
 		ev.TimelineEntries = feed.LiveTimelineEntries(item, plans, cards)
 	}
@@ -942,7 +926,7 @@ func (s *Service) broadcastFeedItem(ctx context.Context, conversation string, it
 const feedPage = 500
 
 // presentFeedItem reconciles action cards with the current records before sending them to clients.
-func (s *Service) presentFeedItem(ctx context.Context, it FeedItem, current *TaskPlan) FeedItem {
+func (s *Service) presentFeedItem(ctx context.Context, it assistantwire.FeedItem, current *TaskPlan) assistantwire.FeedItem {
 	if it.Kind == modapi.FeedKindBrief {
 		return s.presentBriefAcceptance(ctx, it)
 	}
@@ -970,7 +954,7 @@ func (s *Service) presentFeedItem(ctx context.Context, it FeedItem, current *Tas
 
 // feedItems is a conversation's items after since, oldest first (with the message cards sent after since: the client
 // has them, not that they went out), without the plans they name: for readers that look only at the items.
-func (s *Service) feedItems(ctx context.Context, conversation string, since time.Time) ([]FeedItem, error) {
+func (s *Service) feedItems(ctx context.Context, conversation string, since time.Time) ([]assistantwire.FeedItem, error) {
 	items, err := s.rawFeed(ctx, conversation, since)
 	if err != nil {
 		return nil, err
@@ -979,7 +963,7 @@ func (s *Service) feedItems(ctx context.Context, conversation string, since time
 }
 
 // rawFeedAll is rawFeed without the 500-row store cap, for historical branch attribution.
-func (s *Service) rawFeedAll(ctx context.Context, conversation string, since time.Time) ([]FeedItem, error) {
+func (s *Service) rawFeedAll(ctx context.Context, conversation string, since time.Time) ([]assistantwire.FeedItem, error) {
 	if st := s.store(); st != nil {
 		return feedwindow.AllFeedItems(ctx, st, conversation, since)
 	}
@@ -987,14 +971,10 @@ func (s *Service) rawFeedAll(ctx context.Context, conversation string, since tim
 }
 
 // rawFeed is feedItems as stored, with nothing worked out on reading.
-func (s *Service) rawFeed(ctx context.Context, conversation string, since time.Time) ([]FeedItem, error) {
-	var items []FeedItem
+func (s *Service) rawFeed(ctx context.Context, conversation string, since time.Time) ([]assistantwire.FeedItem, error) {
+	var items []assistantwire.FeedItem
 	if st := s.store(); st == nil {
-		items = s.feedKept(conversation, func(it FeedItem, planAt *time.Time, _ bool) bool {
-			at, changed := cardSentAt(it), cardChangedAt(it)
-			return it.At.After(since) || it.Kind == feedPlan && planAt != nil && planAt.After(since) ||
-				it.Kind == feedMessage && (at != nil && at.After(since) || changed != nil && changed.After(since))
-		})
+		items = s.tasks.memory.Since(&s.tasks.planBook, conversation, since)
 		// Cards can be appended with earlier timestamps, so match the database's (at, id) order.
 		feedwindow.SortItems(items)
 	} else {
@@ -1010,7 +990,7 @@ func (s *Service) rawFeed(ctx context.Context, conversation string, since time.T
 }
 
 // feed is feedItems and the plans they name.
-func (s *Service) feed(ctx context.Context, conversation string, since time.Time) ([]FeedItem, map[string]*TaskPlan, error) {
+func (s *Service) feed(ctx context.Context, conversation string, since time.Time) ([]assistantwire.FeedItem, map[string]*TaskPlan, error) {
 	items, err := s.feedItems(ctx, conversation, since)
 	if err != nil {
 		return nil, nil, err
@@ -1020,7 +1000,7 @@ func (s *Service) feed(ctx context.Context, conversation string, since time.Time
 
 // feedPlans are the plans items' plan cards name, by id. A plan that is gone is left out, and so is every plan when
 // reading them fails: the cards still show. The database reads them all in one query, not one per card.
-func (s *Service) feedPlans(ctx context.Context, items []FeedItem, refs ...string) map[string]*TaskPlan {
+func (s *Service) feedPlans(ctx context.Context, items []assistantwire.FeedItem, refs ...string) map[string]*TaskPlan {
 	ids := feedwindow.PlanRefs(items, refs)
 	plans := make(map[string]*TaskPlan, len(ids))
 	if len(ids) == 0 {
@@ -1503,7 +1483,7 @@ func (s *Service) taskRoutes() {
 			apierr.Write(w, http.StatusServiceUnavailable, err)
 			return
 		}
-		var items []FeedItem
+		var items []assistantwire.FeedItem
 		var nextCursor string
 		var tail feedwindow.TailPage
 		store := s.store()
@@ -1590,7 +1570,7 @@ func (s *Service) taskRoutes() {
 			}
 		}
 		if items == nil {
-			items = []FeedItem{}
+			items = []assistantwire.FeedItem{}
 		}
 		var cards []TaskCard
 		projectionPlans := maps.Clone(plans)

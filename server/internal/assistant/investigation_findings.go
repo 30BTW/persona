@@ -932,10 +932,10 @@ func (s *Service) reviewInvestigationFindings(ctx context.Context, t Todo, in *f
 		return "", problem
 	}
 	if summary := taskapp.FormatCloseoutBoundCriteria(boundNotes); summary != "" {
-		_, _ = s.appendFeed(ctx, cmp.Or(t.Origin, supervisorOf(t)), feedRouted, t.ID, map[string]string{
+		_, _ = s.appendFeedAt(ctx, cmp.Or(t.Origin, supervisorOf(t)), feedRouted, t.ID, map[string]string{
 			"text": i18n.T(i18n.From(ctx), "assistant-tasks.investigation_closeout_acceptance_prefix") + summary,
 			"from": routedFromAssistant,
-		})
+		}, time.Now())
 	}
 	if in == nil {
 		if report.unreportedEmpty() {

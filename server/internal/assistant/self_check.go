@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/codereview"
+	"github.com/nwverse/persona/server/internal/assistant/feedwindow"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistant/selfcheck"
@@ -219,8 +220,8 @@ func (s *Service) collectSelfCheckInterventions(ctx context.Context, rep *assist
 
 	// Card ledger counts across the local date(s) overlapping [since, until).
 	daySet := map[string]bool{}
-	endDay := dayStart(until.Add(-time.Nanosecond).In(loc))
-	for d := dayStart(since.In(loc)); !d.After(endDay); d = d.AddDate(0, 0, 1) {
+	endDay := feedwindow.DayStart(until.Add(-time.Nanosecond).In(loc))
+	for d := feedwindow.DayStart(since.In(loc)); !d.After(endDay); d = d.AddDate(0, 0, 1) {
 		daySet[d.Format(time.DateOnly)] = true
 		if len(daySet) >= cardLedgerDays {
 			break

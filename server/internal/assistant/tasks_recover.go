@@ -103,8 +103,8 @@ func (s *Service) recoverTaskStarts(ctx context.Context, before time.Time) error
 			s.tasks.mu.Lock()
 			s.tasks.receipted[pt.TodoID] = time.Now()
 			s.tasks.mu.Unlock()
-			if _, err := s.appendFeed(ctx, p.Conversation, feedReceipt, pt.TodoID, receiptBody{Title: pt.Title, State: "failed",
-				Summary: i18n.T(s.lang(ctx), "assistant-tasks.failed_start", i18n.Args{"reason": reason})}); err != nil {
+			if _, err := s.appendFeedAt(ctx, p.Conversation, feedReceipt, pt.TodoID, receiptBody{Title: pt.Title, State: "failed",
+				Summary: i18n.T(s.lang(ctx), "assistant-tasks.failed_start", i18n.Args{"reason": reason})}, time.Now()); err != nil {
 				failures = append(failures, err)
 			}
 			if todo, ok := s.todoNow(pt.TodoID); ok {

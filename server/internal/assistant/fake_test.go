@@ -1010,8 +1010,8 @@ func (f *fakeHub) NotifyRequest(_ context.Context, p NotifyRequest) (NotifyResul
 }
 func (f *fakeHub) Broadcast(_ context.Context, b Broadcast) {
 	var ev struct {
-		Type string   `json:"type"`
-		Item FeedItem `json:"item"`
+		Type string                 `json:"type"`
+		Item assistantwire.FeedItem `json:"item"`
 	}
 	_ = json.Unmarshal(b.Message, &ev)
 	f.mu.Lock()

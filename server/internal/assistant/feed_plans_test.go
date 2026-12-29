@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -72,7 +73,7 @@ func TestFeedReadsPlansInOneQuery(t *testing.T) {
 	conversation, ids := seedFeedPlans(t, s, 20)
 	// The first plan's card once more, and a card whose plan is gone.
 	for _, ref := range []string{ids[0], "plan_gone"} {
-		if _, err := s.appendFeed(ctx, conversation, feedPlan, ref, nil); err != nil {
+		if _, err := s.appendFeedAt(ctx, conversation, feedPlan, ref, nil, time.Now()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -83,8 +84,8 @@ func TestFeedReadsPlansInOneQuery(t *testing.T) {
 		t.Fatalf("feed: %d %s", w.Code, w.Body.String())
 	}
 	var out struct {
-		Items []FeedItem           `json:"items"`
-		Plans map[string]*TaskPlan `json:"plans"`
+		Items []assistantwire.FeedItem `json:"items"`
+		Plans map[string]*TaskPlan     `json:"plans"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
 		t.Fatal(err)
@@ -150,8 +151,8 @@ func TestFeedPlanReferencesKeepEmbeddedFallback(t *testing.T) {
 		t.Run(query, func(t *testing.T) {
 			w := request(s, http.MethodGet, "/api/v1/assistant/conversations/"+conversation+"/feed?"+query, "")
 			var out struct {
-				Items []FeedItem           `json:"items"`
-				Plans map[string]*TaskPlan `json:"plans"`
+				Items []assistantwire.FeedItem `json:"items"`
+				Plans map[string]*TaskPlan     `json:"plans"`
 			}
 			if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &out) != nil || len(out.Items) != 4 {
 				t.Fatalf("feed: %d %s", w.Code, w.Body)

@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook/cardbooktest"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -226,10 +227,7 @@ func TestBriefFeedReadsCurrentAcceptanceRounds(t *testing.T) {
 	rows := []round{{"closed", old, "kept"}, {"again", old, "kept"}, {"again", fresh, "kept"},
 		{"reopened", old, "kept"}, {"accepted", old, "kept"}, {"automatic", old, "kept"},
 		{"retry", old, "kept"}, {"deleted", old, "kept"}}
-	saved, err := s.appendFeedAt(ctx, "brief-chat", feedBrief, "routine", map[string]any{"accept": rows, "future": true}, closed)
-	if err != nil {
-		t.Fatal(err)
-	}
+	saved := keepFeed(t, s, "brief-chat", feedBrief, "routine", map[string]any{"accept": rows, "future": true}, closed)
 	for _, query := range []string{"", "?paginate=1"} {
 		code, response := inboxCall(t, s, "GET", "/api/v1/assistant/conversations/brief-chat/feed"+query, "")
 		items := pageItems(t, response)
@@ -264,7 +262,7 @@ func TestBriefFeedReadsCurrentAcceptanceRounds(t *testing.T) {
 func TestBriefFeedUnreadableAcceptanceIsRetryable(t *testing.T) {
 	s, _, st := modelService(t)
 	st.failing(true)
-	item := FeedItem{Kind: feedBrief, Body: json.RawMessage(`{"accept":[{"id":"example","asked_at":"2026-01-01T08:00:00Z"}]}`)}
+	item := assistantwire.FeedItem{Kind: feedBrief, Body: json.RawMessage(`{"accept":[{"id":"example","asked_at":"2026-01-01T08:00:00Z"}]}`)}
 	if got := s.presentFeedItem(t.Context(), item, nil); string(got.Body) != string(item.Body) {
 		t.Fatalf("unreadable book settled a row: %s", got.Body)
 	}

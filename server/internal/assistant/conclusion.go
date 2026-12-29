@@ -472,10 +472,10 @@ type conclusionInput struct {
 }
 
 // ownerResultNotice uses the ordinary conversation feed, which keeps notices outside supervision folds.
-func (s *Service) ownerResultNotice(ctx context.Context, t Todo, result string) *FeedItem {
+func (s *Service) ownerResultNotice(ctx context.Context, t Todo, result string) *assistantwire.FeedItem {
 	title := i18n.T(s.lang(ctx), "assistant-reports.verdict_title", i18n.Args{"task": clip(oneLine(t.Title), 80)})
 	body, _ := json.Marshal(noticeBody{Text: title + "\n" + clip(result, 2000)})
-	return new(feedwindow.Anchored(ctx, FeedItem{ID: "feed_" + randomHex(8), Conversation: cmp.Or(t.Origin, supervisorOf(t)), Kind: feedNotice, Ref: t.ID, Body: body}))
+	return new(feedwindow.Anchored(ctx, assistantwire.FeedItem{ID: "feed_" + randomHex(8), Conversation: cmp.Or(t.Origin, supervisorOf(t)), Kind: feedNotice, Ref: t.ID, Body: body}))
 }
 
 // askConclusion keeps supervised task t's conclusion as its ask and posts its card when the bot can; true when the card

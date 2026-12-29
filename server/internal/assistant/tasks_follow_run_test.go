@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -79,7 +80,7 @@ func TestReceiptNamesItsRun(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				var receipts []FeedItem
+				var receipts []assistantwire.FeedItem
 				for _, it := range items {
 					if it.Kind == feedReceipt && it.Ref == todo.ID {
 						receipts = append(receipts, it)
@@ -146,7 +147,7 @@ func TestRoutedItemNamesItsRun(t *testing.T) {
 				NewAgent        string `json:"new_agent"`
 				NewAgentMachine string `json:"new_agent_machine"`
 			}
-			bodyOf := func(it FeedItem) routed {
+			bodyOf := func(it assistantwire.FeedItem) routed {
 				t.Helper()
 				var b routed
 				if err := json.Unmarshal(it.Body, &b); err != nil {

@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/feedwindow"
 	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
 	"github.com/nwverse/persona/server/internal/assistant/outboundonce"
 	"github.com/nwverse/persona/server/internal/assistant/sceneuse"
@@ -389,9 +388,7 @@ func (s *Service) todoFeedConversations(ctx context.Context, ids []string) (map[
 		}
 		return fc.FeedConversations(ctx, ids, kinds)
 	}
-	s.tasks.mu.Lock()
-	defer s.tasks.mu.Unlock()
-	return feedwindow.ConversationsAbout(s.tasks.feed, ids, kinds), nil
+	return s.tasks.memory.ConversationsAbout(ids, kinds), nil
 }
 
 // extensionRows are the rows of list (GET /api/v1/todos, p its projection) an extension's token is shown: those of

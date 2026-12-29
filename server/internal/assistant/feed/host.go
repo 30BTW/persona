@@ -13,7 +13,6 @@ package feed
 
 import (
 	"context"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -49,10 +48,9 @@ type Host interface {
 	// IsLogicalOfflineRow says whether row is an offline logical conversation's placeholder, with no directory or
 	// space of its own.
 	IsLogicalOfflineRow(row proto.Session) bool
-	// KeptFeed is the cards of the conversation's feed the assistant keeps without a database that keep takes, in the
-	// feed's order. keep runs under the feed's lock with each card, the last change of the plan its ref names (nil: no
-	// plan) and whether that plan is open.
-	KeptFeed(conversation string, keep func(it assistantwire.FeedItem, planAt *time.Time, planOpen bool) bool) []assistantwire.FeedItem
+	// KeptFeed is the cards of the conversation's feed the assistant keeps without a database that Window keeps,
+	// in the feed's order. In open-read mode it also returns whether each plan ref is open.
+	KeptFeed(conversation string, w Window) ([]assistantwire.FeedItem, map[string]bool)
 	// LaterTodos is the to-do each ask put off for later was made for, by the ask's id; false when the later asks cannot
 	// be read.
 	LaterTodos(ctx context.Context) (map[string]string, bool)

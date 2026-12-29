@@ -82,8 +82,12 @@ func (h *fakeHost) IsAssistantRow(c proto.Session) bool { return h.assistantRows
 
 func (h *fakeHost) IsLogicalOfflineRow(proto.Session) bool { return false }
 
-func (h *fakeHost) KeptFeed(conversation string, keep func(assistantwire.FeedItem, *time.Time, bool) bool) []assistantwire.FeedItem {
+func (h *fakeHost) KeptFeed(conversation string, w Window) ([]assistantwire.FeedItem, map[string]bool) {
 	var items []assistantwire.FeedItem
+	var openPlans map[string]bool
+	if w.cursor == nil {
+		openPlans = map[string]bool{}
+	}
 	for _, it := range h.kept {
 		if it.Conversation != conversation {
 			continue
@@ -93,11 +97,11 @@ func (h *fakeHost) KeptFeed(conversation string, keep func(assistantwire.FeedIte
 		if ok {
 			at = &p.at
 		}
-		if keep(it, at, ok && p.open) {
+		if w.keep(it, at, ok && p.open, openPlans) {
 			items = append(items, it)
 		}
 	}
-	return items
+	return items, openPlans
 }
 
 func (h *fakeHost) LaterTodos(context.Context) (map[string]string, bool) {

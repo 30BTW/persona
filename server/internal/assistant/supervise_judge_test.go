@@ -412,10 +412,7 @@ func TestMissingReplyKeepsSavedCompletionEvidence(t *testing.T) {
 	if check.reasonKey != checkReasonNoReply {
 		t.Fatalf("missing reply got %q", check.reasonKey)
 	}
-	if _, err := s.appendFeed(ctx, todo.Supervision.Supervisor, feedReport, todo.ID,
-		reportBody{Kind: upReportDone, Text: "Durable completion report", Evidence: []string{"Persisted artifact"}}); err != nil {
-		t.Fatal(err)
-	}
+	keepFeed(t, s, todo.Supervision.Supervisor, feedReport, todo.ID, reportBody{Kind: upReportDone, Text: "Durable completion report", Evidence: []string{"Persisted artifact"}}, time.Now())
 	s.clearDoneProgress(ctx, todo.ID)
 	entry, ok = s.digestEntry(ctx, g, "")
 	failSupervisionIf(t, !ok || entry.Said != "Durable completion report" || !slices.Contains(entry.Evidence, "Persisted artifact"), "missing durable report in supervisor entry: %+v", entry)

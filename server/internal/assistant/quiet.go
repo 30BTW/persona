@@ -344,12 +344,12 @@ func (s *Service) prepareAgentTask(ctx context.Context, conversation string, m D
 			return Todo{}, "", false
 		}
 	}
-	if _, err := s.appendFeed(ctx, conversation, feedTask, todo.ID, binding); err != nil {
+	if _, err := s.appendFeedAt(ctx, conversation, feedTask, todo.ID, binding, time.Now()); err != nil {
 		s.logf("task %s: feed: %v", todo.ID, err)
 	}
 	told := startToldHere
 	if supervisor != "" && supervisor != conversation {
-		if _, err := s.appendFeed(ctx, supervisor, feedTask, todo.ID, binding); err != nil {
+		if _, err := s.appendFeedAt(ctx, supervisor, feedTask, todo.ID, binding, time.Now()); err != nil {
 			s.logf("task %s: main feed: %v", todo.ID, err)
 		}
 		told = startToldMain

@@ -94,7 +94,7 @@ func TestInventoryCleanupStartsFromOneCard(t *testing.T) {
 		task.Brief.Criteria[0] != inventoryCleanupPrompt {
 		t.Fatalf("the Start card does not show the proposed scope: %+v", task)
 	}
-	var feed struct{ Items []assistant.FeedItem }
+	var feed struct{ Items []assistantwire.FeedItem }
 	body := requireCleanupHTTP(t, s, http.MethodGet, "/api/v1/assistant/conversations/conv1/feed", nil)
 	if err := json.Unmarshal(body, &feed); err != nil || len(feed.Items) != 1 ||
 		feed.Items[0].Kind != "plan" || feed.Items[0].Ref != card.Plan.ID {

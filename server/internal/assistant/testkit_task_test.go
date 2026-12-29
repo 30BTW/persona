@@ -1040,7 +1040,7 @@ func queuedCard(t *testing.T, s *Service, planID string) TaskCard {
 	if err != nil {
 		t.Fatal(err)
 	}
-	items := []FeedItem{{ID: "plan", Kind: feedPlan, Ref: planID, At: time.Now()}}
+	items := []assistantwire.FeedItem{{ID: "plan", Kind: feedPlan, Ref: planID, At: time.Now()}}
 	cards, err := s.taskCards(context.Background(), items, map[string]*TaskPlan{planID: loaded})
 	if err != nil || len(cards) != 1 {
 		t.Fatalf("cards %+v, %v", cards, err)
@@ -2246,7 +2246,7 @@ func statRequestPath(t *testing.T, raw json.RawMessage) string {
 	return in.Paths[0]
 }
 
-func dispatchedCardPlan(t *testing.T, item FeedItem) *TaskPlan {
+func dispatchedCardPlan(t *testing.T, item assistantwire.FeedItem) *TaskPlan {
 	t.Helper()
 	var body struct{ Plan *TaskPlan }
 	if err := json.Unmarshal(item.Body, &body); err != nil || body.Plan == nil {
@@ -2537,7 +2537,7 @@ type receiptHooks struct {
 	beforeCall func(DeviceCall) // only a test that must distinguish the node from the main conversation's relay reads
 	after      func(read int)
 	afterCall  func(DeviceCall)
-	receipt    func(FeedItem)
+	receipt    func(assistantwire.FeedItem)
 }
 
 func (f *fakeHub) hookReads(h receiptHooks) {

@@ -136,7 +136,7 @@ func (s *Service) noteReady(ctx context.Context, t schedule.Task) {
 	if s.trackPolicy(ctx, t.Space).Redacts() { // the main conversation does not name a task of a space that redacts either (redactedNotice)
 		text = i18n.T(l, "assistant-schedule.ready_again_unnamed")
 	}
-	if _, err := s.appendFeed(ctx, main, feedNotice, "", noticeBody{Text: text}); err != nil {
+	if _, err := s.appendFeedAt(ctx, main, feedNotice, "", noticeBody{Text: text}, time.Now()); err != nil {
 		s.logf("assistant: ready notice: %v", err)
 	}
 }

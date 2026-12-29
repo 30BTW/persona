@@ -640,7 +640,7 @@ func (s *Service) snapshotPlansLive(ctx context.Context, loc *time.Location, now
 			}), err
 		}, func(main string, since time.Time) ([]livesnapshot.PlanView, error) {
 			items, plans, err := s.feed(ctx, main, since)
-			return livesnapshot.MapFeedOpenPlans(items, func(it FeedItem) (string, livesnapshot.PlanView, bool) {
+			return livesnapshot.MapFeedOpenPlans(items, func(it assistantwire.FeedItem) (string, livesnapshot.PlanView, bool) {
 				if p := plans[it.Ref]; it.Kind == feedPlan && p != nil && p.State == planOpen {
 					return it.Ref, s.planViewOf(p, false), true
 				}

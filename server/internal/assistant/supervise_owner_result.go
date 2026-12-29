@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/reviewgate"
 	"github.com/nwverse/persona/server/internal/assistant/task/supervision"
 	"github.com/nwverse/persona/server/internal/assistant/turnread"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/conversationlog/logread"
 	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -46,7 +47,7 @@ type ownerResultDelivery struct {
 	archived  map[SessionRef]ownerResultArchivedProof
 	replyID   string
 	replyText string
-	notice    *FeedItem
+	notice    *assistantwire.FeedItem
 }
 
 // ownerResultArchivedProof is a settled session that has left the live

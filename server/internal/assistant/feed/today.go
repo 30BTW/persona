@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/feedwindow"
@@ -19,19 +20,62 @@ import (
 // TodayHost supplies conversation-local facts and the main chat's personal deadlines.
 type TodayHost interface {
 	platform.Base
-	LockToday(key string, wait bool) func()
+	// TodayConversations returns the main conversation first, then the former
+	// mains to read, and whether conversation is the current main. The date
+	// key is already held when it is called.
+	TodayConversations(ctx context.Context, conversation string) ([]string, bool)
 	ReadTodayFeed(context.Context, string, time.Time) ([]assistantwire.FeedItem, error)
 	AppendToday(context.Context, string, assistantwire.TodayBody, time.Time) (assistantwire.FeedItem, error)
-	ReplaceKeptToday(before, after assistantwire.FeedItem) bool
 	PublishToday(context.Context, assistantwire.FeedItem)
 	TodayLocal(context.Context, string, time.Time) assistantwire.TodayBody
 	TodayDue(context.Context, string, time.Time) ([]assistantwire.TodayTask, error)
 }
 
-// EnsureToday runs under the owner's date lock. A former main retains its original snapshot.
-func EnsureToday(ctx context.Context, h TodayHost, conversations []string, main bool, now time.Time) (assistantwire.FeedItem, bool, error) {
-	day, date := feedwindow.DayStart(now), now.Format(time.DateOnly)
-	conversation := conversations[0]
+// dayLock is one date or calendar key and how many holders or waiters it has.
+type dayLock struct {
+	mu sync.Mutex
+	n  int
+}
+
+// takeDay acquires key's lock, waiting when wait is true. A non-waiting call
+// fails immediately while another holder exists. The days table mutex is
+// released before the key's own lock is taken.
+func (m *Memory) takeDay(key string, wait bool) func() {
+	m.daysMu.Lock()
+	if m.days == nil {
+		m.days = map[string]*dayLock{}
+	}
+	l := m.days[key]
+	if l != nil && !wait {
+		m.daysMu.Unlock()
+		return nil
+	}
+	if l == nil {
+		l = &dayLock{}
+		m.days[key] = l
+	}
+	l.n++
+	m.daysMu.Unlock()
+	l.mu.Lock()
+	return func() {
+		m.daysMu.Lock()
+		defer m.daysMu.Unlock()
+		current := m.days[key]
+		current.mu.Unlock()
+		if current.n--; current.n == 0 {
+			delete(m.days, key)
+		}
+	}
+}
+
+// EnsureToday runs under the owner's date key, which is taken before reading the
+// main and former-main conversations. A former main retains its original snapshot.
+func (m *Memory) EnsureToday(ctx context.Context, h TodayHost, conversation string, now time.Time) (assistantwire.FeedItem, bool, error) {
+	date := now.Format(time.DateOnly)
+	release := m.takeDay(date, true)
+	defer release()
+	conversations, main := h.TodayConversations(ctx, conversation)
+	day := feedwindow.DayStart(now)
 	item, err := findToday(ctx, h, conversations, date, day)
 	if err != nil || item.ID != "" && (!main || item.Conversation != conversation) {
 		return item, false, err
@@ -57,7 +101,7 @@ func EnsureToday(ctx context.Context, h TodayHost, conversations []string, main 
 			body.DueToday = due
 		}
 		if body.Calendar != assistantwire.TodayCalendarReady && len(body.Meetings) == 0 {
-			readTodayCalendar(h, conversation, &body, now)
+			m.readTodayCalendar(h, conversation, &body, now)
 		}
 	}
 	if fresh {
@@ -68,7 +112,7 @@ func EnsureToday(ctx context.Context, h TodayHost, conversations []string, main 
 		slices.Equal(previous.DueToday, body.DueToday) && slices.Equal(previous.AtMe, body.AtMe) && previous.Unread == body.Unread {
 		return item, false, nil
 	}
-	it, err := updateToday(ctx, h, item, body)
+	it, err := m.updateToday(ctx, h, item, body)
 	return it, false, err
 }
 
@@ -164,13 +208,15 @@ func applyTodaySnapshot(body *assistantwire.TodayBody, live []connector.Snapshot
 	}
 }
 
-// Called under the date lock. A slow provider gets one bounded read shared by
+// Called under the date key. A slow provider gets one bounded read shared by
 // concurrent opens. The local card can render while that read is still running.
-func readTodayCalendar(h TodayHost, conversation string, body *assistantwire.TodayBody, now time.Time) {
+// The calendar key is taken without waiting: a busy calendar read keeps the old
+// one running and this open does not queue.
+func (m *Memory) readTodayCalendar(h TodayHost, conversation string, body *assistantwire.TodayBody, now time.Time) {
 	date := body.Date
 	key := "calendar:" + date + ":" + conversation
-	release := h.LockToday(key, false)
-	if release == nil {
+	releaseCalendar := m.takeDay(key, false)
+	if releaseCalendar == nil {
 		return
 	}
 	started := time.Now()
@@ -180,14 +226,17 @@ func readTodayCalendar(h TodayHost, conversation string, body *assistantwire.Tod
 	}()
 	select {
 	case live := <-result:
-		release()
+		// Fast path: release the calendar key before applying the snapshot.
+		releaseCalendar()
 		applyTodaySnapshot(body, live, now)
 	case <-time.After(time.Second):
 		body.Calendar = assistantwire.TodayCalendarReading
 		go func() {
-			defer release()
+			// Release the date key first, then the calendar key, on exit.
+			defer releaseCalendar()
 			live := <-result
-			defer h.LockToday(date, true)()
+			releaseDate := m.takeDay(date, true)
+			defer releaseDate()
 			ctx, cancel := context.WithTimeout(h.RunCtx(), 3*time.Second)
 			defer cancel()
 			item, err := findToday(ctx, h, []string{conversation}, date, feedwindow.DayStart(now))
@@ -201,7 +250,7 @@ func readTodayCalendar(h TodayHost, conversation string, body *assistantwire.Tod
 				live = nil
 			}
 			applyTodaySnapshot(&current, live, at)
-			if _, err := updateToday(ctx, h, item, current); err != nil {
+			if _, err := m.updateToday(ctx, h, item, current); err != nil {
 				h.Logf("assistant: update Today calendar: %v", err)
 			}
 		}()
@@ -209,7 +258,7 @@ func readTodayCalendar(h TodayHost, conversation string, body *assistantwire.Tod
 }
 
 // Update the original card, keeping its position and any fields from a newer writer.
-func updateToday(ctx context.Context, h TodayHost, item assistantwire.FeedItem, body assistantwire.TodayBody) (assistantwire.FeedItem, error) {
+func (m *Memory) updateToday(ctx context.Context, h TodayHost, item assistantwire.FeedItem, body assistantwire.TodayBody) (assistantwire.FeedItem, error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(item.Body, &fields); err != nil {
 		return item, err
@@ -239,11 +288,25 @@ func updateToday(ctx context.Context, h TodayHost, item assistantwire.FeedItem, 
 		if changed, err := store.UpdateTodayFeed(ctx, item.ID, item.Body, updated.Body, time.Now()); err != nil || !changed {
 			return item, err
 		}
-	} else if !h.ReplaceKeptToday(item, updated) {
+	} else if !m.replaceToday(item, updated) {
 		return item, nil
 	}
 	h.PublishToday(ctx, updated)
 	return updated, nil
+}
+
+// replaceToday overwrites the same card in place only when its body is still
+// the one the update was built from. It never inserts a missing card.
+func (m *Memory) replaceToday(before, after assistantwire.FeedItem) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i, item := range m.items[before.Conversation] {
+		if item.ID == before.ID && slices.Equal(item.Body, before.Body) {
+			m.items[before.Conversation][i] = copyBody(after)
+			return true
+		}
+	}
+	return false
 }
 
 // ReadConnectors shares a single request for today's meetings and unread chats.

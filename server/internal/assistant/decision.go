@@ -561,27 +561,27 @@ func (s *Service) chooseOptionLocked(ctx context.Context, id, asked, label strin
 }
 
 // routeDecisionAnswer is an explicitly addressed chat answer, not an inference from arbitrary conversation text. The original round fences stale tabs. A recurring check's answer is recorded for the supervisor and returns no routed item.
-func (s *Service) routeDecisionAnswer(ctx context.Context, conversation, id, asked, text string) (FeedItem, assistantwire.TodoAskAnswered, error) {
+func (s *Service) routeDecisionAnswer(ctx context.Context, conversation, id, asked, text string) (assistantwire.FeedItem, assistantwire.TodoAskAnswered, error) {
 	var out assistantwire.TodoAskAnswered // what came of the answer: delivered and its delivery_ref (#25289)
 	turn := s.accept.BeginTurn(id)
 	defer turn.End()
 	st := s.todoDB()
 	if st == nil {
-		return FeedItem{}, out, acceptance.ErrStore
+		return assistantwire.FeedItem{}, out, acceptance.ErrStore
 	}
 	if err := s.ensureTodosLoaded(ctx); err != nil {
-		return FeedItem{}, out, err
+		return assistantwire.FeedItem{}, out, err
 	}
 	t, ok := s.todoNow(id)
 	if !ok || t.Origin != conversation {
-		return FeedItem{}, out, i18n.Err("assistant-tasks.route_no_task")
+		return assistantwire.FeedItem{}, out, i18n.Err("assistant-tasks.route_no_task")
 	}
-	var item FeedItem
+	var item assistantwire.FeedItem
 	var result acceptResult
 	b, err := s.blockedDecisionAnswer(ctx, id, asked)
 	switch {
 	case err != nil:
-		return FeedItem{}, out, err
+		return assistantwire.FeedItem{}, out, err
 	case b != nil: // a blocked round takes only its recorded answer, sent again (#25534)
 		storedImgs, _, _ := taskapp.DecisionReplyImagesFromContext(ctx)
 		result, _, err = s.replayDecisionAnswer(ctx, id, asked, taskapp.DecisionReplyChoice(text, len(storedImgs), decisionTextMax, s.botLang(ctx)), text)
@@ -648,29 +648,29 @@ func manualTerminalAnswer(a *acceptance.Ask, text string, agents []TodoAgent) bo
 }
 
 // answerDecisionTextLocked records the owner's text and ends the round under t's action lock. For a recurring check it signals the supervisor. For an ordinary decision it relays to the Agent, using the routed item as the record's source. If undeliverable is true, words no Agent can take are recorded for the supervisor. A zero result means the round is over.
-func (s *Service) answerDecisionTextLocked(ctx context.Context, st todoStore, t Todo, asked, text string, undeliverable bool) (FeedItem, acceptResult, error) {
+func (s *Service) answerDecisionTextLocked(ctx context.Context, st todoStore, t Todo, asked, text string, undeliverable bool) (assistantwire.FeedItem, acceptResult, error) {
 	id := t.ID
 	a, err := s.askRound(ctx, id, asked)
 	if err != nil || a == nil {
-		return FeedItem{}, acceptResult{}, err
+		return assistantwire.FeedItem{}, acceptResult{}, err
 	}
 	storedImgs, _, _ := taskapp.DecisionReplyImagesFromContext(ctx)
 	if a.OutsideID != "" {
 		if len(storedImgs) > 0 {
-			return FeedItem{}, acceptResult{}, errDecisionOption
+			return assistantwire.FeedItem{}, acceptResult{}, errDecisionOption
 		}
 		result, err := s.answerOutside(ctx, id, asked, assistantwire.OutsideDecisionAnswer{Text: decisionText(text)}, false)
-		return FeedItem{}, result, err
+		return assistantwire.FeedItem{}, result, err
 	}
 	if manualTerminalAnswer(a, text, t.Agents) {
-		return FeedItem{}, acceptResult{}, i18n.Err("assistant-reports.manual_terminal_resume")
+		return assistantwire.FeedItem{}, acceptResult{}, i18n.Err("assistant-reports.manual_terminal_resume")
 	}
 	if hasFindingDropOption(a.Options) {
-		return FeedItem{}, acceptResult{}, errFindingDropOwnerRequired
+		return assistantwire.FeedItem{}, acceptResult{}, errFindingDropOwnerRequired
 	}
 	if a.IsFindingDrop() {
 		if len(storedImgs) > 0 {
-			return FeedItem{}, acceptResult{}, errDecisionOption
+			return assistantwire.FeedItem{}, acceptResult{}, errDecisionOption
 		}
 		choice := decisionText(text)
 		leadsTo := ""
@@ -678,11 +678,11 @@ func (s *Service) answerDecisionTextLocked(ctx context.Context, st todoStore, t 
 			leadsTo = fullOptionLeadsTo(a, option)
 		}
 		result, err := s.settleFindingDrop(ctx, t, a, choice, leadsTo)
-		return FeedItem{}, result, err
+		return assistantwire.FeedItem{}, result, err
 	}
 	completeDismissal, err := s.dismissals.Answering(ctx, t.ID, currentDecisionReview(t))
 	if err != nil {
-		return FeedItem{}, acceptResult{}, err
+		return assistantwire.FeedItem{}, acceptResult{}, err
 	}
 	s.accept.AnsweredElsewhere(ctx, id, a.AskedAt)
 	at := decisionNow()
@@ -695,30 +695,30 @@ func (s *Service) answerDecisionTextLocked(ctx context.Context, st todoStore, t 
 	if a.Check == "" {
 		result, _, err := s.takeRecordedDecisionAnswer(ctx, id, t, a, row, text, "")
 		if err != nil {
-			return FeedItem{}, acceptResult{}, err
+			return assistantwire.FeedItem{}, acceptResult{}, err
 		}
 		completeDismissal()
-		var item FeedItem
+		var item assistantwire.FeedItem
 		if answered, _ := s.storedDecisionAnswer(ctx, id, a.AskedAt.Format(timeKeyLayout)); answered != nil && answered.Answer != nil {
 			item.ID = answered.Answer.FeedItemID
 		}
 		return item, result, nil
 	}
 	if _, err := s.insertDecision(ctx, st, row); err != nil {
-		return FeedItem{}, acceptResult{}, err
+		return assistantwire.FeedItem{}, acceptResult{}, err
 	}
 	if err := s.tasks.replyImages.Save(ctx, s.store(), id, taskapp.DecisionReplyAskKey(a.AskedAt), storedImgs); err != nil {
-		return FeedItem{}, acceptResult{}, acceptance.ErrStore
+		return assistantwire.FeedItem{}, acceptResult{}, acceptance.ErrStore
 	}
 	completeDismissal()
 	s.decisionsChanged(ctx, id, at)
 	if err := s.checkDecided(ctx, t, a, row.Choice, false); err != nil {
-		return FeedItem{}, acceptResult{}, err
+		return assistantwire.FeedItem{}, acceptResult{}, err
 	}
 	if err := s.endAsk(ctx, id, a.AskedAt, "", row.Choice, acceptance.TextRecorded, nil); err != nil {
-		return FeedItem{}, acceptResult{}, err
+		return assistantwire.FeedItem{}, acceptResult{}, err
 	}
-	return FeedItem{}, acceptSucceeded(), nil
+	return assistantwire.FeedItem{}, acceptSucceeded(), nil
 }
 
 // endAsk ends task id's decision asked at with the owner's answer and does what follows an answer.

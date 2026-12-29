@@ -28,7 +28,7 @@ func PresentMessageCards(ctx context.Context, items []assistantwire.FeedItem, do
 	}
 	sent := done(ctx, ids, true)
 	for i, it := range items {
-		if it.Kind != feedMessage || cardSentAt(it) != nil {
+		if it.Kind != feedMessage || CardSentAt(it) != nil {
 			continue
 		}
 		if at, ok := sent[it.Ref]; ok && !at.Before(it.At) {
@@ -50,7 +50,7 @@ func FileMessageCards(ctx context.Context, items []assistantwire.FeedItem, filed
 	}
 	filed := filedAt(ctx, ids)
 	for i, it := range items {
-		if it.Kind != feedMessage || cardSentAt(it) != nil {
+		if it.Kind != feedMessage || CardSentAt(it) != nil {
 			continue
 		}
 		if at, ok := filed[it.Ref]; ok {
@@ -472,7 +472,7 @@ func BroadcastFiledMessageCards(
 		defer tracker.emitMu.Unlock()
 	}
 	for _, it := range cards {
-		if it.Kind != feedMessage || cardSentAt(it) != nil {
+		if it.Kind != feedMessage || CardSentAt(it) != nil {
 			continue
 		}
 		tr, ok := updates.transitions[it.Ref]
@@ -492,15 +492,18 @@ func BroadcastFiledMessageCards(
 	return nil
 }
 
-// MarkMemoryMessageCardsSent merges patch into every unsent in-memory message card about ref created at or before at
-// and returns the updated cards. Caller holds the feed map lock.
-func MarkMemoryMessageCardsSent(feeds map[string][]assistantwire.FeedItem, ref string, at time.Time, patch json.RawMessage) []assistantwire.FeedItem {
+// MarkSent merges patch into every unsent message card about ref created at or
+// before at and returns the changed cards as independent copies. An empty set
+// changes nothing.
+func (m *Memory) MarkSent(ref string, at time.Time, patch json.RawMessage) []assistantwire.FeedItem {
 	var p map[string]json.RawMessage
 	_ = json.Unmarshal(patch, &p)
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	var out []assistantwire.FeedItem
-	for c, list := range feeds {
+	for c, list := range m.items {
 		for i, it := range list {
-			if it.Kind != feedMessage || it.Ref != ref || it.At.After(at) || cardSentAt(it) != nil {
+			if it.Kind != feedMessage || it.Ref != ref || it.At.After(at) || CardSentAt(it) != nil {
 				continue
 			}
 			var body map[string]json.RawMessage
@@ -512,21 +515,23 @@ func MarkMemoryMessageCardsSent(feeds map[string][]assistantwire.FeedItem, ref s
 				body[k] = v
 			}
 			it.Body, _ = json.Marshal(body)
-			feeds[c][i] = it
-			out = append(out, it)
+			m.items[c][i] = it
+			out = append(out, copyBody(it))
 		}
 	}
 	return out
 }
 
-// UnsentMemoryMessageCards collects all unsent message cards about refs from an in-memory feed map.
-// Caller holds the feed map lock.
-func UnsentMemoryMessageCards(feeds map[string][]assistantwire.FeedItem, refs []string) []assistantwire.FeedItem {
+// Unsent collects all unsent message cards about refs, with detached bodies so
+// callers can project filing information onto the copies.
+func (m *Memory) Unsent(refs []string) []assistantwire.FeedItem {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	var out []assistantwire.FeedItem
-	for _, list := range feeds {
+	for _, list := range m.items {
 		for _, it := range list {
-			if it.Kind == feedMessage && slices.Contains(refs, it.Ref) && cardSentAt(it) == nil {
-				out = append(out, it)
+			if it.Kind == feedMessage && slices.Contains(refs, it.Ref) && CardSentAt(it) == nil {
+				out = append(out, copyBody(it))
 			}
 		}
 	}
@@ -546,7 +551,7 @@ func SettleMessageCards(
 	}
 	sent := sentAt(ctx, ids)
 	for _, it := range items {
-		if it.Kind != feedMessage || cardSentAt(it) != nil {
+		if it.Kind != feedMessage || CardSentAt(it) != nil {
 			continue
 		}
 		at, ok := sent[it.Ref]
@@ -567,7 +572,7 @@ func SettleMessageCards(
 func unsentCardRefs(items []assistantwire.FeedItem) []string {
 	var ids []string
 	for _, it := range items {
-		if it.Kind == feedMessage && cardSentAt(it) == nil && !slices.Contains(ids, it.Ref) {
+		if it.Kind == feedMessage && CardSentAt(it) == nil && !slices.Contains(ids, it.Ref) {
 			ids = append(ids, it.Ref)
 		}
 	}

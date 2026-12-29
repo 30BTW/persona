@@ -1287,7 +1287,7 @@ func taskLedger(t *testing.T, s *Service, convs ...string) string {
 	}
 	s.todos.mu.RUnlock()
 	slices.SortFunc(todos, func(a, b Todo) int { return strings.Compare(a.ID, b.ID) })
-	feeds := map[string][]FeedItem{}
+	feeds := map[string][]assistantwire.FeedItem{}
 	for _, c := range convs {
 		items, _, err := s.feed(t.Context(), c, time.Time{})
 		if err != nil {

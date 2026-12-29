@@ -276,10 +276,8 @@ func TestOutcomeLineOfAQuietHealthFeedConversation(t *testing.T) {
 	}
 	e.must("PUT", "/api/v1/todos/"+task.ID+"/agents/server/s2", "")
 	e.must("PATCH", "/api/v1/todos/"+task.ID, `{"project":"诊断能力"}`)
-	if _, err := e.s.appendFeedAt(ctx, "h1", feedRouted, task.ID, map[string]string{"text": "Resting heart rate was 48",
-		"machine_id": "server", "session_id": "s2"}, time.Now().UTC().Add(time.Minute)); err != nil {
-		t.Fatal(err)
-	}
+	keepFeed(t, e.s, "h1", feedRouted, task.ID, map[string]string{"text": "Resting heart rate was 48",
+		"machine_id": "server", "session_id": "s2"}, time.Now().UTC().Add(time.Minute))
 	e.must("PATCH", "/api/v1/todos/"+task.ID, `{"done":true}`)
 	e.s.tasks.outcomeRuns.Wait()
 	if log := kbEng(t, e.s).Store.Log("诊断能力", 10); len(log) != 0 {
@@ -427,10 +425,7 @@ func TestNeverNotedConversationsAreListedUntilNoted(t *testing.T) {
 		e.must("PATCH", "/api/v1/todos/"+gone.ID, `{"done":true}`)
 		// A done task of the main conversation another quiet chat wrote to (its history).
 		told := task("Pay the deposit", "conv1")
-		if _, err := e.s.appendFeedAt(ctx, "conv_told", feedRouted, told.ID, map[string]string{"text": "Paid by card"},
-			time.Now().UTC()); err != nil {
-			t.Fatal(err)
-		}
+		keepFeed(t, e.s, "conv_told", feedRouted, told.ID, map[string]string{"text": "Paid by card"}, time.Now().UTC())
 		e.must("PATCH", "/api/v1/todos/"+told.ID, `{"done":true}`)
 		all := []Todo{done, open, gone, fromMain, told}
 		quiet := []string{"conv_old", "conv_gone", "conv_told"}

@@ -422,10 +422,10 @@ func (s *Service) deliverPREventToAgent(ctx context.Context, t Todo, ev prRouted
 		// churn (#34981). The Agent send above is durable and unaffected.
 		verdict := s.prCoalesceVerdict(ev, !ev.ParkAt.IsZero())
 		if cur.Origin != "" && verdict == coalesce.VerdictEmit {
-			if _, err := s.appendFeed(sctx, cur.Origin, feedRouted, cur.ID, map[string]string{
+			if _, err := s.appendFeedAt(sctx, cur.Origin, feedRouted, cur.ID, map[string]string{
 				"text": prompt, "from": routedFromAssistant,
 				"machine_id": am.ID, "session_id": c.SessionID,
-			}); err != nil {
+			}, time.Now()); err != nil {
 				s.logf("task %s: PR event delivery feed: %v", cur.ID, err)
 			}
 		}
