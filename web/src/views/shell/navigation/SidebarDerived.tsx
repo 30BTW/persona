@@ -1002,7 +1002,6 @@ export function SidebarDerived({ route, onSearch: rawOnSearch, onNewAgent, onNav
                                       isHiddenFiledSession={isHiddenFiledSession}
                                       activeId={activeDirectionId(orthogonalPinnedEntries, revealKey)}
                                       counts={counts}
-                                      maxVisible={0}
                                       onCreateDirection={canCreateDirection ? openCreateDirection : undefined}
                                       createPlacementId={NAV_CONVERSATION_CREATE_DIRECTION}
                                       arrangeGroup={canPinDrag ? PINNED_DROP_TARGET : undefined}

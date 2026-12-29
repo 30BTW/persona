@@ -18,7 +18,6 @@ import {
   ChatWidthRows,
   ConversationTopicsBarRow,
   MessageReactionsRow,
-  DirectionsCountRow,
   DirectionsOrderRow,
   FontRows,
   NavRailSideRow,
@@ -105,7 +104,6 @@ export function AppearancePage({ onOpenInterfaceLayout }: { onOpenInterfaceLayou
       <Group title={t("ui-look.icons_and_nav")} anchor="icons-nav" collapsible>
         <AgentIconStyleRows />
         <SidebarIconsRow />
-        <DirectionsCountRow />
         <DirectionsOrderRow />
         <RecentChatsRow />
         <SidebarTimeSortRow />

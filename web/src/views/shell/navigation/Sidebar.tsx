@@ -51,10 +51,10 @@ import { availableConversation } from "../../../lib/conversation-deleted";
 import { groupsSupported, PINNED_DROP_TARGET, useGroupPreview } from "../../../lib/conversation-groups";
 import { isBackgroundSupervisor } from "../../../lib/background-supervisor";
 import { type AlwaysKind, useRecentCount } from "../../../lib/sidebar-recent";
-import { activeDirectionId, applyPinnedOrder, useDirectionsMaxVisible, useOrderedSidebarDirections, usePinnedOrder, visibleDirectionSectionCounts } from "../../../lib/sidebar-directions";
+import { activeDirectionId, applyPinnedOrder, useOrderedSidebarDirections, usePinnedOrder } from "../../../lib/sidebar-directions";
 import { useDirectionsOrder } from "../../../lib/sidebar-time-sort";
 import { useTagGroupFolds } from "../../../lib/use-tag-group-folds";
-import { countsLabel, conversationDirectionCounts, directionHint, directionLabel, useDirectionNames, useLeaderCounts, userCheckLabel } from "../../../lib/direction-names";
+import { countsLabel, conversationDirectionCounts, directionHint, directionLabel, useDirectionNames, useLeaderCounts, userCheckLabel, visibleSectionCounts } from "../../../lib/direction-names";
 import { useDirectionSessionsOn } from "../../../lib/direction-sessions-gate";
 import { mergeLeaderCountsWithSubtasks } from "../../../lib/conversation-subtask-status";
 import { useConversationSubtaskStatuses } from "../../use-conversation-subtask-status";
@@ -323,8 +323,6 @@ function SidebarDefault({ route, onSearch: rawOnSearch, onNewAgent, onNavigate, 
   // a wide screen lists the pages in groups, as Lark does (SidebarPageList); a phone's drawer keeps the icons
   const pageList = useMemo(() => arrangePageList(sections, gridMore, order), [sections, gridMore, order]);
   const mainWaiting = useMainWaiting(active ? mainConversation : undefined);
-  const directionsMaxVisible = useDirectionsMaxVisible();
-  const [directionsOverflowOpen, setDirectionsOverflowOpen] = useState(false);
   const directionTree = useDirectionTree();
   const conversationTreeEnabled = useSidebarConversationTreeEnabled();
   const unifiedTree = conversationTreeEnabled && hasConversationHomes(directionTree) ? directionTree : undefined;
@@ -629,10 +627,8 @@ function SidebarDefault({ route, onSearch: rawOnSearch, onNewAgent, onNavigate, 
     [directions, revealKey],
   );
   const directionSectionRows = showDirectionsSubsection ? directions : showPinnedChatsSubsection ? externalDirections : [];
-  const sectionMaxVisible = showDirectionsSubsection ? directionsMaxVisible : 0;
-  const sectionOverflowOpen = showDirectionsSubsection && directionsOverflowOpen;
   const directionSectionIds = directionSectionRows.map((d) => d.id);
-  const leaderTotal = visibleDirectionSectionCounts(counts, directionSectionRows, sectionMaxVisible, sectionOverflowOpen, activeDirection, visibleChatIds);
+  const leaderTotal = visibleSectionCounts(counts, directionSectionIds, visibleChatIds);
   const homes = sidebarHomes(directionTree, conversationNodes, new Set([...directionSectionIds, ...visibleChatIds]), assistant?.background_supervisor);
   const rawMainScope = mainScopeCounts(secretary, mainWaiting, homes);
   const mainCounts = useMemo(
@@ -951,7 +947,6 @@ function SidebarDefault({ route, onSearch: rawOnSearch, onNewAgent, onNavigate, 
                           isHiddenFiledSession={isHiddenFiledSession}
                           activeId={activeDirectionId(orthogonalPinnedEntries, revealKey)}
                           counts={counts}
-                          maxVisible={0}
                           onCreateDirection={canCreateDirection ? openCreateDirection : undefined}
                           createPlacementId={NAV_CONVERSATION_CREATE_DIRECTION}
                           arrangeGroup={canPinDrag ? PINNED_DROP_TARGET : undefined}
@@ -972,8 +967,6 @@ function SidebarDefault({ route, onSearch: rawOnSearch, onNewAgent, onNavigate, 
                               isHiddenFiledSession={isHiddenFiledSession}
                               activeId={activeDirection}
                               counts={counts}
-                              overflowOpen={directionsOverflowOpen}
-                              onOverflowOpenChange={setDirectionsOverflowOpen}
                               onCreateDirection={canCreateDirection ? openCreateDirection : undefined}
                               createPlacementId={NAV_CONVERSATION_CREATE_DIRECTION}
                             />

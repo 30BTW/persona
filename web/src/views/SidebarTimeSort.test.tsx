@@ -23,7 +23,6 @@ import { useStabilizedActivityOrder } from "../lib/agent-sort";
 import { resetDirectionNames } from "../lib/direction-names";
 import { resetDirectionTree, type DirectionTree } from "../lib/direction-tree";
 import { writeSidebarDerivedNav } from "../lib/labs";
-import { resetDirectionsMaxVisible, setDirectionsMaxVisible } from "../lib/sidebar-directions";
 import { resetSidebarRowDisplay } from "../lib/sidebar-display";
 import {
   DIRECTIONS_ORDER_KEY,
@@ -80,7 +79,6 @@ const flush = async () => {
 beforeEach(() => {
   localStorage.clear();
   screen.narrow = false;
-  resetDirectionsMaxVisible();
   resetDirectionsOrder();
   resetSidebarTimeSort();
   resetSidebarRowDisplay();
@@ -97,7 +95,6 @@ afterEach(() => {
   writeSidebarDerivedNav(false);
   resetDirectionNames();
   resetDirectionTree();
-  resetDirectionsMaxVisible();
   resetDirectionsOrder();
   resetSidebarTimeSort();
   resetSidebarRowDisplay();
@@ -205,8 +202,8 @@ describe("Settings › Appearance controls for Directions order and Steady time 
   });
 });
 
-describe("Sidebar integration: Directions recent order + folding + stabilized Recent chats + Agents", () => {
-  it("keeps Directions manual with drag handles by default, sorts by subtree activity in recent mode, disables drag, and respects maxVisible folding", async () => {
+describe("Sidebar integration: Directions recent order + stabilized Recent chats + Agents", () => {
+  it("keeps Directions manual with drag handles by default, sorts by subtree activity in recent mode, and disables drag", async () => {
     const tree: DirectionTree = {
       directions: [
         { id: "dir-1", name: "Alpha", counts: { working: 0, needs_you: 0, stuck: 0, review: 0 }, running: false, tasks: [] },
@@ -259,24 +256,15 @@ describe("Sidebar integration: Directions recent order + folding + stabilized Re
     expect(dirIds()).toEqual(["dir-1", "dir-2", "dir-3", "dir-4"]);
     expect(host.querySelectorAll("[data-direction-drag-handle]").length).toBe(4);
 
-    // Switch to recent order + maxVisible = 2:
-    // Order becomes Gamma (12:00 subtree), Delta (11:00), Beta (10:00), Alpha (08:00).
-    // With maxVisible = 2, only Gamma and Delta are visible; drag-to-reorder is cleanly disabled.
+    // Switch to recent order:
+    // Order becomes Gamma (12:00 subtree), Delta (11:00), Beta (10:00), Alpha (08:00), and drag-to-reorder is disabled.
     act(() => {
       setDirectionsOrder("recent");
-      setDirectionsMaxVisible(2);
     });
     await flush();
-    expect(dirIds()).toEqual(["dir-3", "dir-4"]);
+    expect(dirIds()).toEqual(["dir-3", "dir-4", "dir-2", "dir-1"]);
     expect(host.querySelectorAll("[data-direction-drag-handle]").length).toBe(0);
-    expect(host.querySelector("[data-directions-overflow-toggle]")).not.toBeNull();
-
-    // Navigating to folded dir-1 keeps it reachable even while recent-sorted + folded.
-    act(() => {
-      root.render(<Sidebar route={{ name: "persona", sid: "dir-1" }} onSearch={() => {}} onNewAgent={() => {}} />);
-    });
-    await flush();
-    expect(dirIds()).toEqual(["dir-3", "dir-4", "dir-1"]);
+    expect(host.querySelector("[data-directions-overflow-toggle]")).toBeNull();
   });
 
   it("stabilizes Recent chats intra-bucket order and settles cross-hour updates after 15s while updating live row status", async () => {

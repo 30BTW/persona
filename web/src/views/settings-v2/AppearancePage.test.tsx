@@ -81,7 +81,6 @@ const deepLinks = [
     "agent-icon-backdrop",
     "agent-engine-badge",
     "sidebar-icons",
-    "directions-max-visible",
     "directions-order",
     "recent-chats",
     "sidebar-time-sort",

@@ -4,16 +4,9 @@ import type { SidebarDirectionEntry } from "./direction-conversations";
 import type { LeaderCounts } from "./direction-names";
 import {
   activeDirectionId,
-  DIRECTIONS_MAX_VISIBLE_DEFAULT,
-  DIRECTIONS_MAX_VISIBLE_KEY,
-  DIRECTIONS_MAX_VISIBLE_PRESETS,
   directionFoldedCounts,
   directionRowKey,
-  getDirectionsMaxVisible,
-  parseDirectionsMaxVisible,
   partitionVisibleDirections,
-  resetDirectionsMaxVisible,
-  setDirectionsMaxVisible,
 } from "./sidebar-directions";
 import type { Session } from "./types";
 
@@ -32,66 +25,10 @@ const conv = (session_id: string, extra: Partial<Session> = {}): Session => ({
 
 beforeEach(() => {
   localStorage.clear();
-  resetDirectionsMaxVisible();
 });
 
 afterEach(() => {
   localStorage.clear();
-  resetDirectionsMaxVisible();
-});
-
-describe("sidebar directions max-visible preference", () => {
-  it("defaults to 0 (no limit) without writing to localStorage", () => {
-    expect(DIRECTIONS_MAX_VISIBLE_DEFAULT).toBe(0);
-    expect(DIRECTIONS_MAX_VISIBLE_PRESETS).toContain(0);
-    expect(getDirectionsMaxVisible()).toBe(0);
-    expect(localStorage.getItem(DIRECTIONS_MAX_VISIBLE_KEY)).toBeNull();
-  });
-
-  it("persists positive limits, removes storage at default 0, and rejects invalid values", () => {
-    setDirectionsMaxVisible(5);
-    expect(getDirectionsMaxVisible()).toBe(5);
-    expect(localStorage.getItem(DIRECTIONS_MAX_VISIBLE_KEY)).toBe("5");
-
-    setDirectionsMaxVisible(7);
-    expect(getDirectionsMaxVisible()).toBe(7);
-    expect(localStorage.getItem(DIRECTIONS_MAX_VISIBLE_KEY)).toBe("7");
-
-    const previous = resetDirectionsMaxVisible();
-    expect(previous).toBe(7);
-    expect(getDirectionsMaxVisible()).toBe(0);
-    expect(localStorage.getItem(DIRECTIONS_MAX_VISIBLE_KEY)).toBeNull();
-
-    setDirectionsMaxVisible(-4);
-    expect(getDirectionsMaxVisible()).toBe(0);
-    expect(localStorage.getItem(DIRECTIONS_MAX_VISIBLE_KEY)).toBeNull();
-
-    expect(parseDirectionsMaxVisible(null)).toBe(0);
-    expect(parseDirectionsMaxVisible("")).toBe(0);
-    expect(parseDirectionsMaxVisible("0")).toBe(0);
-    expect(parseDirectionsMaxVisible("-2")).toBe(0);
-    expect(parseDirectionsMaxVisible("3.5")).toBe(0);
-    expect(parseDirectionsMaxVisible("abc")).toBe(0);
-    expect(parseDirectionsMaxVisible(" 8 ")).toBe(8);
-  });
-
-  it("syncs updates and storage clears across tabs via storage events", () => {
-    localStorage.setItem(DIRECTIONS_MAX_VISIBLE_KEY, "3");
-    window.dispatchEvent(new StorageEvent("storage", { key: DIRECTIONS_MAX_VISIBLE_KEY }));
-    expect(getDirectionsMaxVisible()).toBe(3);
-
-    localStorage.removeItem(DIRECTIONS_MAX_VISIBLE_KEY);
-    window.dispatchEvent(new StorageEvent("storage", { key: DIRECTIONS_MAX_VISIBLE_KEY }));
-    expect(getDirectionsMaxVisible()).toBe(0);
-
-    localStorage.setItem(DIRECTIONS_MAX_VISIBLE_KEY, "10");
-    window.dispatchEvent(new StorageEvent("storage", { key: DIRECTIONS_MAX_VISIBLE_KEY }));
-    expect(getDirectionsMaxVisible()).toBe(10);
-
-    localStorage.clear();
-    window.dispatchEvent(new StorageEvent("storage", { key: null }));
-    expect(getDirectionsMaxVisible()).toBe(0);
-  });
 });
 
 describe("partitionVisibleDirections", () => {
