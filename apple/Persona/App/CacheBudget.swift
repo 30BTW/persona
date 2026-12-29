@@ -18,10 +18,14 @@ nonisolated enum CacheBudget {
     static let folders = [
         Folder(name: "chat-images", limit: 200 << 20, target: 150 << 20),
         Folder(name: "lark-media", limit: 200 << 20, target: 150 << 20),
+        Folder(name: "file-thumbnails", limit: 100 << 20, target: 75 << 20),
+        Folder(name: "markdown-render", limit: 50 << 20, target: 35 << 20),
     ]
     /// Over this, WebKit's disk cache is cleared (WebKit has no public API to trim part of it).
     static let webLimit: Int64 = 200 << 20
     static let defaultInterval: TimeInterval = 6 * 3600
+    /// Temporary `lark-*` preview folders older than this are removed on trim passes.
+    static let larkTempMaxAge: TimeInterval = 24 * 3600
 
     @MainActor private static var lastTrim: Date? = nil
     @MainActor private static var running = false
@@ -31,8 +35,8 @@ nonisolated enum CacheBudget {
         return now.timeIntervalSince(last) >= minInterval
     }
 
-    /// Trims oversized media folders and WebKit disk caches at most once per `minInterval` per process.
-    /// Cookies, local storage and logins stay.
+    /// Trims oversized media folders, expired temporary Lark previews, and WebKit disk caches at most once per
+    /// `minInterval` per process. Cookies, local storage and logins stay.
     @MainActor static func trimIfNeeded(minInterval: TimeInterval = defaultInterval) {
         let now = Date()
         guard !running, shouldTrim(last: lastTrim, now: now, minInterval: minInterval) else { return }
@@ -42,12 +46,45 @@ nonisolated enum CacheBudget {
             defer { running = false }
             let web = await Task.detached(priority: .utility) {
                 for f in folders { trim(URL.cachesDirectory.appending(path: f.name), limit: f.limit, target: f.target) }
+                trimExpiredLarkTemp()
                 return webCacheSize()
             }.value
             guard web > webLimit else { return }
             let types: Set<String> = [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeFetchCache]
             await WKWebsiteDataStore.default().removeData(ofTypes: types, modifiedSince: .distantPast)
         }
+    }
+
+    /// Removes expired `lark-*` temporary preview directories created for Quick Look. Returns the bytes removed.
+    @discardableResult static func trimExpiredLarkTemp(
+        in dir: URL = URL.temporaryDirectory,
+        now: Date = Date(),
+        maxAge: TimeInterval = larkTempMaxAge
+    ) -> Int64 {
+        guard let entries = try? FileManager.default.contentsOfDirectory(
+            at: dir,
+            includingPropertiesForKeys: [.contentModificationDateKey],
+            options: []
+        ) else { return 0 }
+        var removed: Int64 = 0
+        for entry in entries where entry.lastPathComponent.hasPrefix("lark-") {
+            let newest = newestModificationDate(of: entry)
+            guard now.timeIntervalSince(newest) >= maxAge else { continue }
+            let bytes = StorageUsage.size(of: entry)
+            if (try? FileManager.default.removeItem(at: entry)) != nil { removed += bytes }
+        }
+        return removed
+    }
+
+    private static func newestModificationDate(of url: URL) -> Date {
+        let keys: Set<URLResourceKey> = [.contentModificationDateKey]
+        var newest = (try? url.resourceValues(forKeys: keys).contentModificationDate) ?? .distantPast
+        guard let e = FileManager.default.enumerator(at: url, includingPropertiesForKeys: Array(keys)) else { return newest }
+        for case let child as URL in e {
+            guard let date = try? child.resourceValues(forKeys: keys).contentModificationDate else { continue }
+            if date > newest { newest = date }
+        }
+        return newest
     }
 
     /// Removes the files of `dir` with the oldest modification dates until at most `target` bytes are left, when it

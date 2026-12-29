@@ -100,6 +100,12 @@ final class MarkdownRenderer {
         images.object(forKey: Self.key(kind, source, dark: dark, points: points) as NSString)
     }
 
+    /// Settings › Storage cleared the files: drop the decoded copies and cached diagnostics too.
+    func clearMemory() {
+        images.removeAllObjects()
+        failures.removeAllObjects()
+    }
+
     /// The picture, drawn when no copy is kept; throws with KaTeX's or Mermaid's message when the source is wrong.
     /// `cancellable`: when the asking task is cancelled (its view went away, or asks for another source now), it stops
     /// waiting with `CancellationError`, and a drawing nobody waits for any more is not begun. One already begun is

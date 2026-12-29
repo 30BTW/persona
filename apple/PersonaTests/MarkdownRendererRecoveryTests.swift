@@ -162,6 +162,25 @@ struct MarkdownRendererRecoveryTests {
         #expect(page.renderSources == [source])
     }
 
+    @Test func clearMemoryDropsCachedImagesAndPermanentFailures() async throws {
+        let syntax = MarkdownRenderer.Failure(message: "Syntax error", isRetryable: false)
+        let page = Page(firstFailure: syntax)
+        let renderer = renderer(pages: [page])
+        let brokenSource = "graph TD; A--"
+        let okSource = "graph TD; A-->B"
+
+        _ = try await failure(of: Attempt(renderer, brokenSource))
+        _ = try await result(of: Attempt(renderer, okSource)).get()
+        #expect(renderer.cached(.mermaid, okSource, dark: false, points: 14) != nil)
+
+        renderer.clearMemory()
+
+        #expect(renderer.cached(.mermaid, okSource, dark: false, points: 14) == nil)
+        let recovered = try await result(of: Attempt(renderer, brokenSource)).get()
+        #expect(recovered === page.image)
+        #expect(page.renderSources == [brokenSource, okSource, brokenSource])
+    }
+
     @Test func cancellingAWaitingBlockDoesNotRenderItOrInterruptTheActiveDraw() async throws {
         let page = Page(blocking: .load)
         let renderer = renderer(pages: [page])

@@ -54,4 +54,58 @@ struct CacheBudgetTests {
         #expect(!CacheBudget.shouldTrim(last: t0, now: t0.addingTimeInterval(60), minInterval: CacheBudget.defaultInterval))
         #expect(CacheBudget.shouldTrim(last: t0, now: t0.addingTimeInterval(CacheBudget.defaultInterval), minInterval: CacheBudget.defaultInterval))
     }
+
+    @Test func thumbnailAndMarkdownCachesHaveExplicitDiskBudgets() {
+        let byName = Dictionary(uniqueKeysWithValues: CacheBudget.folders.map { ($0.name, $0) })
+        #expect(byName["file-thumbnails"]?.limit == 100 << 20)
+        #expect(byName["file-thumbnails"]?.target == 75 << 20)
+        #expect(byName["markdown-render"]?.limit == 50 << 20)
+        #expect(byName["markdown-render"]?.target == 35 << 20)
+    }
+
+    @Test func trimExpiredLarkTempRemovesOnlyStaleLarkEntries() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let now = Date(timeIntervalSince1970: 2_000_000)
+        let staleDate = now.addingTimeInterval(-(CacheBudget.larkTempMaxAge + 60))
+        let freshDate = now.addingTimeInterval(-60)
+
+        let staleDir = root.appending(path: "lark-stale", directoryHint: .isDirectory)
+        let staleFile = staleDir.appending(path: "doc.pdf")
+        try FileManager.default.createDirectory(at: staleDir, withIntermediateDirectories: true)
+        try Data(repeating: 1, count: 16 << 10).write(to: staleFile)
+        try FileManager.default.setAttributes([.modificationDate: staleDate], ofItemAtPath: staleFile.path)
+        try FileManager.default.setAttributes([.modificationDate: staleDate], ofItemAtPath: staleDir.path)
+
+        let freshChildDir = root.appending(path: "lark-fresh-child", directoryHint: .isDirectory)
+        let freshChildFile = freshChildDir.appending(path: "report.pdf")
+        try FileManager.default.createDirectory(at: freshChildDir, withIntermediateDirectories: true)
+        try Data(repeating: 2, count: 16 << 10).write(to: freshChildFile)
+        try FileManager.default.setAttributes([.modificationDate: freshDate], ofItemAtPath: freshChildFile.path)
+        try FileManager.default.setAttributes([.modificationDate: staleDate], ofItemAtPath: freshChildDir.path)
+
+        let freshDir = root.appending(path: "lark-fresh", directoryHint: .isDirectory)
+        let freshFile = freshDir.appending(path: "notes.txt")
+        try FileManager.default.createDirectory(at: freshDir, withIntermediateDirectories: true)
+        try Data(repeating: 3, count: 8 << 10).write(to: freshFile)
+        try FileManager.default.setAttributes([.modificationDate: freshDate], ofItemAtPath: freshFile.path)
+        try FileManager.default.setAttributes([.modificationDate: freshDate], ofItemAtPath: freshDir.path)
+
+        let unrelatedDir = root.appending(path: "other-temp", directoryHint: .isDirectory)
+        let unrelatedFile = unrelatedDir.appending(path: "keep.bin")
+        try FileManager.default.createDirectory(at: unrelatedDir, withIntermediateDirectories: true)
+        try Data(repeating: 4, count: 8 << 10).write(to: unrelatedFile)
+        try FileManager.default.setAttributes([.modificationDate: staleDate], ofItemAtPath: unrelatedFile.path)
+        try FileManager.default.setAttributes([.modificationDate: staleDate], ofItemAtPath: unrelatedDir.path)
+
+        let expectedRemoved = StorageUsage.size(of: staleDir)
+        let removed = CacheBudget.trimExpiredLarkTemp(in: root, now: now)
+        #expect(removed == expectedRemoved)
+        #expect(!FileManager.default.fileExists(atPath: staleDir.path))
+        #expect(FileManager.default.fileExists(atPath: freshChildDir.path))
+        #expect(FileManager.default.fileExists(atPath: freshDir.path))
+        #expect(FileManager.default.fileExists(atPath: unrelatedDir.path))
+    }
 }
