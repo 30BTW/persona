@@ -200,6 +200,10 @@ type Placement struct {
 	// outbound side effects and outbox delivery until cleared.
 	DRQuarantine         bool                        `json:"dr_quarantine,omitempty"`
 	MemoryDreaming       bool                        `json:"memory_dreaming,omitempty"`
+	// MemoryDreamingOff: manager.json explicitly set "assistant.memory_dreaming": false. Default (false) leaves
+	// memory dreaming on unless a saved setting turns it off. MemoryDreaming above stays for rolling-upgrade wire
+	// compatibility with older hubs/managers.
+	MemoryDreamingOff    bool                        `json:"memory_dreaming_off,omitempty"`
 	OutboundVoiceGate    proto.OutboundVoiceGateMode `json:"outbound_voice_gate,omitempty"`
 	OutboundComposeMode  string                      `json:"outbound_compose_mode,omitempty"`
 	OutboundDocBriefMode string                      `json:"outbound_doc_brief_mode,omitempty"`

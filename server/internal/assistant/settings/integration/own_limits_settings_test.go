@@ -88,7 +88,7 @@ func TestTheAssistantNeverWidensItsOwnLimitsByItself(t *testing.T) {
 			t.Errorf("the limit before the test: %v", err)
 		}
 	})
-	const grants, low = "assistant.standing_authorizations", `{"action":"set","key":"assistant.task_lessons","value":true}`
+	const grants, low = "assistant.standing_authorizations", `{"action":"set","key":"assistant.task_lessons","value":false}`
 	set := func(key, value string) string {
 		return `{"action":"set","key":"` + key + `","value":` + value + `}`
 	}

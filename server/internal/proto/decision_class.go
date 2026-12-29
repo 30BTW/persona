@@ -164,7 +164,6 @@ func SettingDecisionClass(key, action string, hasFields bool) DecisionClass {
 		key == "assistant.interject_background",
 		strings.HasPrefix(key, "assistant.todos_v2_"),
 		strings.HasPrefix(key, "assistant.todos_v2."),
-		key == "assistant.kb_topics",
 		key == "assistant.meeting_attendance_default",
 		key == "assistant.task_workspace_preference",
 		key == "assistant.agent_reply_wake_default",

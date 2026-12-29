@@ -28,6 +28,7 @@ type Cap = {
   group: GroupId;
   purposes: string[];
   switchKey?: string;
+  alwaysOn?: boolean;
   invert?: boolean;
   switchKind?: "bool" | "supervision";
   noMaster?: boolean;
@@ -47,7 +48,6 @@ const USAGE_PURPOSES: Record<string, string[]> = {
 const PROFILE_SWITCH_KEYS = new Set([
   "agent_auto_naming",
   "idle_auto_compact",
-  "kb_topics",
   "memory_dreaming",
   "timeline_highlights",
   "auto_supervision_mode",
@@ -99,7 +99,7 @@ const CAPS: Cap[] = [
   { id: "auto_naming", group: "supervision", purposes: ["agent.naming", "assistant.title"], switchKey: "agent_auto_naming" },
   { id: "auto_compact", group: "supervision", purposes: [], switchKey: "idle_auto_compact", usageNote: true },
   { id: "memory_dreaming", group: "memory", purposes: ["kb"], switchKey: "memory_dreaming", usageNote: true },
-  { id: "kb_topics", group: "memory", purposes: ["kb.topics", "kb"], switchKey: "kb_topics" },
+  { id: "kb_topics", group: "memory", purposes: ["kb.topics", "kb"], alwaysOn: true },
   { id: "weekly_review", group: "review", purposes: [], source: "weekly_review", usageNote: true },
   { id: "project_review", group: "review", purposes: [], switchKey: "project_review_enabled", source: "manager_readonly", usageNote: true },
   { id: "fleet_autonomy", group: "other", purposes: [], switchKey: "internal_fleet_autonomy", source: "manager_owner", usageNote: true },
@@ -145,12 +145,12 @@ function supervisionModeOf(profile: AssistantProfile): string {
 }
 
 function capEnabled(cap: Cap, profile: AssistantProfile): boolean {
+  if (cap.alwaysOn) return true;
   if (!cap.switchKey || EXTERNAL_SWITCH_KEYS.has(cap.switchKey)) return false;
   if (cap.switchKind === "supervision") {
     const mode = supervisionModeOf(profile);
     return mode === "all" || mode === "outcomes";
   }
-  if (cap.switchKey === "kb_topics") return profile.kb_topics !== false;
   return profile[cap.switchKey] === true;
 }
 
@@ -626,16 +626,13 @@ export function BackgroundAiPage() {
                       const supervisionMode = cap.switchKind === "supervision" ? supervisionModeOf(state.profile) : "";
                       const legacySupervision = cap.switchKey === "auto_supervision_mode" && typeof state.profile.auto_supervision_mode !== "string";
                       const master = masterOf(cap, state.purposes);
-                      const known = master ? true : !state.profileLoaded
+                      const known = cap.alwaysOn ? true : master ? true : !state.profileLoaded
                         ? false
-                        : cap.switchKey === "kb_topics"
-                          ? true
-                          : cap.switchKind === "supervision"
-                            ? SUPERVISION_MODES.includes(supervisionMode as (typeof SUPERVISION_MODES)[number])
-                            : typeof raw === "boolean";
-                      const on = master ? !master.disabled : cap.switchKind === "supervision"
+                        : cap.switchKind === "supervision"
+                          ? SUPERVISION_MODES.includes(supervisionMode as (typeof SUPERVISION_MODES)[number])
+                          : typeof raw === "boolean";
+                      const on = cap.alwaysOn ? true : master ? !master.disabled : cap.switchKind === "supervision"
                         ? supervisionMode === "all" || supervisionMode === "outcomes"
-                        : cap.switchKey === "kb_topics" ? raw !== false
                         : cap.invert ? raw !== true : raw === true;
                       const targetIds = UNCONFIRMED_MODEL_CAPS.has(cap.id) ? [] : cap.purposes;
                       const modelPurposes = targetIds
@@ -661,13 +658,15 @@ export function BackgroundAiPage() {
                                 <span className="text-card-title font-medium text-ink">{capTitle}</span>
                                 <span className={
                                   "rounded-chip px-2 py-0.5 text-submeta " +
-                                  (!cap.switchKey
-                                    ? "bg-inset text-ink-3"
-                                    : externalManaged
+                                  (cap.alwaysOn
+                                    ? "bg-green-tint text-green"
+                                    : !cap.switchKey
                                       ? "bg-inset text-ink-3"
-                                      : known && on ? "bg-green-tint text-green" : known ? "bg-inset text-ink-3" : "bg-orange-tint text-orange")
+                                      : externalManaged
+                                        ? "bg-inset text-ink-3"
+                                        : known && on ? "bg-green-tint text-green" : known ? "bg-inset text-ink-3" : "bg-orange-tint text-orange")
                                 }>
-                                  {!cap.switchKey ? t("background-ai.badge_no_master") : externalManaged ? t("background-ai.badge_external") : known ? (on ? t("background-ai.badge_on") : t("background-ai.badge_off")) : NEW_GATE_KEYS.has(cap.switchKey ?? "") ? t("background-ai.badge_needs_hub_update") : t("background-ai.badge_pending")}
+                                  {cap.alwaysOn ? t("background-ai.badge_on") : !cap.switchKey ? t("background-ai.badge_no_master") : externalManaged ? t("background-ai.badge_external") : known ? (on ? t("background-ai.badge_on") : t("background-ai.badge_off")) : NEW_GATE_KEYS.has(cap.switchKey ?? "") ? t("background-ai.badge_needs_hub_update") : t("background-ai.badge_pending")}
                                 </span>
                                 {cap.source ? <span className="text-submeta text-ink-3">{t(`background-ai.source_${cap.source}`)}</span> : null}
                               </div>

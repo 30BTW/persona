@@ -240,7 +240,10 @@ func (c Config) Over(h assistantwire.Hello) assistantwire.Hello {
 	h.Assistant.AutoApproveReversibleSettings = c.Assistant != nil && c.Assistant.AutoApproveReversibleSettings
 	h.Assistant.InternalFleetAutonomy = c.Assistant != nil && c.Assistant.InternalFleetAutonomy
 	if a := c.Assistant; a != nil {
-		h.Assistant.MemoryDreaming = a.MemoryDreaming != nil && *a.MemoryDreaming
+		if a.MemoryDreaming != nil {
+			h.Assistant.MemoryDreaming = *a.MemoryDreaming
+			h.Assistant.MemoryDreamingOff = !*a.MemoryDreaming
+		}
 		h.Assistant.OutboundVoiceGate = a.OutboundVoiceGate
 		h.Assistant.OutboundComposeMode = a.OutboundComposeMode
 		h.Assistant.OutboundDocBriefMode = a.OutboundDocBriefMode

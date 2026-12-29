@@ -108,6 +108,31 @@ func TestOwnConfigAutoMemorySwitch(t *testing.T) {
 	}
 }
 
+// assistant.memory_dreaming defaults to on when omitted or null, and turns off only when manager.json sets false.
+func TestOwnConfigMemoryDreamingDefaultOn(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "manager.json")
+	for _, tc := range []struct {
+		body string
+		off  bool
+	}{
+		{`{"assistant":{"owner":"Example"}}`, false},
+		{`{"assistant":{"memory_dreaming":true}}`, false},
+		{`{"assistant":{"memory_dreaming":null}}`, false},
+		{`{"assistant":{"memory_dreaming":false}}`, true},
+	} {
+		if err := os.WriteFile(file, []byte(tc.body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		c, err := Read(file, maxBatch)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.body, err)
+		}
+		if got := c.Over(assistantwire.Hello{}).Assistant.MemoryDreamingOff; got != tc.off {
+			t.Errorf("%s: MemoryDreamingOff = %v, want %v", tc.body, got, tc.off)
+		}
+	}
+}
+
 func TestOwnConfigKBProjectsExistingOnly(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "manager.json")
 	if err := os.WriteFile(file, []byte(`{"kb":{"projects_existing_only":true}}`), 0o600); err != nil {

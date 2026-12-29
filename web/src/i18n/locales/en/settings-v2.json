@@ -85,7 +85,6 @@
   "translate_target_hint": "Saved in this browser; your phone keeps its own translation language",
   "notify_urgent_hint": "Also ring your computers for urgent calls, alongside phones",
   "notify_quiet_active_hint": "{start} – {end} (this browser's time zone); agent finishes pause and alerts stay silent",
-  "knowledge_topics_hint": "Pull durable concepts, decisions, and facts into topics in the background",
   "knowledge_map_hint": "Browse and inspect organized knowledge topics",
   "knowledge_messages_hint": "Evaluated top to bottom; blank days follow default text retention",
   "knowledge_docs_hint": "Evaluated top to bottom; only explicit days schedule document pruning",

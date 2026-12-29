@@ -26,7 +26,7 @@ import { hubHasExt } from "../../lib/extension-api";
 import { navigate } from "../../lib/router";
 import { integrationHref } from "../../lib/settings-href";
 import { onHubEvent, useStore } from "../../lib/store";
-import { Button, Loading, toast } from "../../ui/atoms";
+import { Button, Loading } from "../../ui/atoms";
 import { ConfigurationManager } from "../settings/ConfigurationManager";
 import { SourceRuleOverrides } from "../settings/KnowledgeSourceOverrides";
 import { Group, Row, RowFailed, settingsInputClass, Switch } from "../settings/SettingsParts";
@@ -40,7 +40,7 @@ export function KnowledgePage({ manager }: { manager?: string }) {
     <ConfigurationManager manager={manager}>
       {(target) => (
         <>
-          <KnowledgeTopicsCard key={`topics/${owner}/${target}`} manager={target} />
+          <KnowledgeTopicsCard key={`topics/${owner}/${target}`} />
           <KnowledgeSelectionV2 key={`${owner}/${target}`} manager={target} owner={owner} />
         </>
       )}
@@ -48,52 +48,9 @@ export function KnowledgePage({ manager }: { manager?: string }) {
   );
 }
 
-function KnowledgeTopicsCard({ manager }: { manager: string }) {
-  const [on, setOn] = useState<boolean | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const headers = { [MANAGER_HEADER]: manager };
-
-  useEffect(() => {
-    const ac = new AbortController();
-    api<{ kb_topics?: boolean }>("/assistant", { headers, signal: ac.signal }).then(
-      (r) => setOn(r.kb_topics ?? true),
-      (e) => !ac.signal.aborted && setError(plainErrorText(e)),
-    );
-    return () => ac.abort();
-    // Wrapper remounts when manager changes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const change = async (next: boolean) => {
-    setBusy(true);
-    setOn(next);
-    try {
-      const r = await api<{ kb_topics?: boolean }>("/assistant", { method: "PUT", json: { kb_topics: next }, headers });
-      setOn(r.kb_topics ?? next);
-    } catch (e) {
-      setOn(!next);
-      toast(t("settings-knowledgetopics.save_failed", { error: plainErrorText(e) }), "error");
-    } finally {
-      setBusy(false);
-    }
-  };
-
+function KnowledgeTopicsCard() {
   return (
     <Group title={text("topics_title")} anchor="knowledge-topics">
-      <Row
-        anchor="knowledge-topics-switch"
-        label={text("topics_switch")}
-        hint={error ? t("settings-knowledgetopics.load_failed", { error }) : t("settings-v2.knowledge_topics_hint")}
-        wrapHint
-      >
-        <Switch
-          on={on ?? true}
-          onChange={(v) => void change(v)}
-          disabled={on === null || busy}
-          label={text("topics_switch")}
-        />
-      </Row>
       <Row
         anchor="knowledge-map"
         label={t("settings-knowledgetopics.open_map")}

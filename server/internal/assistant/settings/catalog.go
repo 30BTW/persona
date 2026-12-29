@@ -539,13 +539,6 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 				"forever). 0 (or forever) keeps minutes until the user deletes them, which is the default",
 			Value: "0 or forever, or a whole number of days, 1–3650",
 		},
-		"assistant.kb_topics": {
-			Title: "Organize knowledge points by topic",
-			About: "on (the default): the knowledge base pulls durable knowledge (concepts, decisions, practices, pitfalls, facts, open " +
-				"questions) out of the projects' timelines and the chats' summaries and files it by topic (kind topics), a few model calls " +
-				"a round on the knowledge base's model; off: no more calls, the topics already written stay",
-			Value: "true or false",
-		},
 		"assistant.main_background_folded": {
 			Title: "Fold background rounds",
 			About: "on (the default): in the apps, a main-conversation round the user did not start (another conversation's " +
@@ -705,13 +698,13 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 		},
 		"assistant.task_lessons": {
 			Title: "Learn from finished tasks",
-			About: "off (the default): nothing is learned from accepted tasks. on: when the supervisor accepts a task that needed " +
+			About: "on (the default): when the supervisor accepts a task that needed " +
 				"corrections (a rework round, a criterion not met, the user's answer to one of its questions, a scope change, far " +
 				"more time than estimated), a background model (Information processing) writes up to three lessons for the task's " +
 				"project (a mistake that came back, background the user had to add, a step that wasted time, a better way to work), " +
 				"and every new Agent of that project gets the most repeated ones before its first prompt. A smooth task makes no " +
 				"model call. The user sees, edits and deletes the lessons on the project's page in Knowledge; a deleted one is not " +
-				"learned again. Applies from the next acceptance and the next new Agent",
+				"learned again. off: nothing is learned from accepted tasks. Applies from the next acceptance and the next new Agent",
 			Value: "true or false",
 		},
 		"assistant.accept_goal_landing_check": {
@@ -741,8 +734,7 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 		},
 		"assistant.memory_dreaming": {
 			Title: "Consolidate preferences into memory",
-			About: "off (the default, or follows manager.json's assistant.memory_dreaming until changed here): nothing runs in the background. " +
-				"on: while the main chat on a personal computer is idle, a background pass (at most once a day, using the Information processing model) " +
+			About: "on (the default, or follows manager.json's assistant.memory_dreaming until changed here): while the main chat on a personal computer is idle, a background pass (at most once a day, using the Information processing model) " +
 				"summarizes durable preferences and explicit corrections from recent user messages into an editable dreaming.md note in Memory, " +
 				"excluding Health, other chats, tool output, and automated messages. Turning off stops future passes while keeping existing notes. " +
 				"Applies from the next idle check",
@@ -1458,7 +1450,6 @@ var CardTitleKeys = map[string]string{
 	MeetingPrivateAskEnabledKey:                     "title_meeting_private_ask_enabled",
 	MeetingPrivateAskModeKey:                        "title_meeting_private_ask_mode",
 	"assistant.minutes_days":                        "title_minutes_days",
-	"assistant.kb_topics":                           "title_kb_topics",
 	"assistant.main_background_folded":              "title_main_background_folded",
 	"assistant.fold_routine_relay_replies":          "title_fold_routine_relay_replies",
 	"assistant.main_background_holds_turn":          "title_main_background_holds_turn",

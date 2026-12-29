@@ -62,7 +62,7 @@ func domainInputs(h assistantwire.Hello, own ownconfig.Config) DomainInputs {
 		machines: slices.Clone(p.Machines), launchers: h.Models.Launchers,
 		defaults: defaults{
 			machine: wireids.MachineID(p.MachineID), launcher: p.Launcher,
-			notes: strings.TrimSpace(h.OwnerNotes), voice: p.OutboundVoiceGate, dreaming: p.MemoryDreaming,
+			notes: strings.TrimSpace(h.OwnerNotes), voice: p.OutboundVoiceGate, dreaming: !p.MemoryDreamingOff,
 		},
 		language: i18n.Lang(h.Locale).Or(i18n.Default), owner: strings.TrimSpace(h.Owner), name: h.AssistantName,
 		standby: p.Standby, drQuarantine: p.DRQuarantine, occurrences: h.NotifyOccurrences,

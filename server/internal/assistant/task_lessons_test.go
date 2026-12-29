@@ -33,8 +33,8 @@ func lessonsEnv(t *testing.T, on bool) (*Service, *fakeHub, Todo) {
 	f.lessons = lessonsAnswer
 	setSettings(t, s, func(v *Settings) {
 		v.Main = "conv1" // #5732: acceptance comes from the supervising main conversation, not Origin alone.
-		if on {
-			v.TaskLessons = new(true)
+		if !on {
+			v.TaskLessons = new(false)
 		}
 	})
 	s.superviseTodo(context.Background(), todo.ID, "conv1", []string{"横屏不再崩溃"}, 0)

@@ -87,8 +87,9 @@ var catalog = sync.OnceValue(func() assistantwire.SettingsMetadataCatalog {
 	add(account, advanced, medium, "int:2", settings.EmptyTurnNudgeMaxAttemptsKey)
 	add(followAccount, advanced, medium, "empty:list", settings.UIPlacementsUsageKey)
 	assistant(experimental, medium, off,
-		"wait_until", "conversation_topics_context", "conversation_topics_auto", "prioritize_owner_requests", "main_background_holds_turn", "agent_tasks", "task_lessons", "accept_goal_landing_check", "accept_unlanded_followup_required", "handoff_requires_structure", "supervision_triage", "pr_events_route_to_agent", "urgent_relay", "relay_no_interrupt_owner_turn", "dashboards",
+		"wait_until", "conversation_topics_context", "conversation_topics_auto", "prioritize_owner_requests", "main_background_holds_turn", "agent_tasks", "accept_goal_landing_check", "accept_unlanded_followup_required", "handoff_requires_structure", "supervision_triage", "pr_events_route_to_agent", "urgent_relay", "relay_no_interrupt_owner_turn", "dashboards",
 	)
+	assistant(experimental, medium, on, "task_lessons")
 	add(account, experimental, medium, on,
 		settings.PromptRuntimeSlimKey, settings.PromptContextDedupKey,
 	)
@@ -119,8 +120,9 @@ var catalog = sync.OnceValue(func() assistantwire.SettingsMetadataCatalog {
 		settings.PinnedSkillSummaryItemBytesKey,
 	)
 	assistant(experimental, high, off,
-		"space_local_review_enabled", "approval_plain_explain", "autopull_idle_directions", "autopull_replenish_idle_directions", "memory_dreaming", "memory_dreaming_leaders", "chat_reply_relay", "memory_entity_non_main", "memory_applicability", "memory_handoff_standing",
+		"space_local_review_enabled", "approval_plain_explain", "autopull_idle_directions", "autopull_replenish_idle_directions", "memory_dreaming_leaders", "chat_reply_relay", "memory_entity_non_main", "memory_applicability", "memory_handoff_standing",
 	)
+	assistant(experimental, high, on, "memory_dreaming")
 	add(account, experimental, high, off, "inbox.todo_forward.enabled")
 	add(account, advanced, medium, off, "tasks.require_owner_acceptance")
 	add(account, advanced, medium, "int:10", "inbox.triage_cooldown_minutes")
@@ -139,7 +141,7 @@ var catalog = sync.OnceValue(func() assistantwire.SettingsMetadataCatalog {
 	add(account, advanced, medium, "empty:text", settings.CompactInstructionsCustomKey)
 	assistant(basic, medium, on, "main_tasks_quiet", "approval_mirror_main")
 	assistant(advanced, medium, on,
-		"promise_check", "kb_topics", "auto_supervision_messages", "stale_todo_enabled",
+		"promise_check", "auto_supervision_messages", "stale_todo_enabled",
 	)
 	assistant(advanced, high, on, "start_requested_tasks")
 	assistant(basic, medium, off, "supervised_tasks_quiet_unread", "fold_routine_relay_replies", "main_background_to_notifications")

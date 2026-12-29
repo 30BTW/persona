@@ -367,7 +367,6 @@ const SHARED_INDEX: SearchGroup[] = [
   { tab: "agents", group: "Grok", anchor: "settings-grok" },
   ...AGENT_SETTINGS.flatMap(({ name, anchor, keys }) => keys.map((key): SearchGroup => ({ tab: "agents", group: path(name, t(`lib-agent-settings.setting_${key}`)), anchor }))),
   { tab: "knowledge", group: t("settings-knowledge.topics_title"), anchor: "knowledge-topics" },
-  { tab: "knowledge", group: t("settings-knowledge.topics_switch"), anchor: "knowledge-topics-switch" },
   { tab: "knowledge", group: t("settings-knowledge.items"), anchor: "knowledge-items" },
   { tab: "knowledge", group: t("settings-knowledge.messages"), hint: words(t("settings-knowledge.include_all"), t("settings-knowledge.context")), anchor: "knowledge-messages" },
   { tab: "knowledge", group: t("settings-knowledge.docs"), anchor: "knowledge-docs" },

@@ -85,7 +85,6 @@
   "translate_target_hint": "このブラウザに保存されます（スマートフォンの設定とは独立）",
   "notify_urgent_hint": "緊急コール時にスマートフォンだけでなくコンピュータでも鳴らします",
   "notify_quiet_active_hint": "{start} – {end}（このブラウザのタイムゾーン）、完了通知を停止し音を鳴らしません",
-  "knowledge_topics_hint": "プロジェクトやチャットから重要な知識をバックグラウンドでトピック整理します",
   "knowledge_map_hint": "整理済みのナレッジトピックを一覧表示します",
   "knowledge_messages_hint": "上から順に評価され、空欄の日数は既定のテキスト保持期間に従います",
   "knowledge_docs_hint": "上から順に評価され、日数を指定した場合のみ自動削除されます",

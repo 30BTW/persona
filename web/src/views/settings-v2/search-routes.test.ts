@@ -64,7 +64,7 @@ const owners: readonly [tab: Tab, route: SettingsV2Route, anchors: readonly stri
     "quiet-unread-origins", "quiet-unread-prefixes", "quiet-unread-settle-hours", "settings-herdr-sessions", "hide-dispatched-agents",
   ]],
   ["knowledge", { category: "knowledge" }, [
-    "knowledge-topics", "knowledge-topics-switch", "knowledge-items", "knowledge-messages", "knowledge-docs", "knowledge-source-overrides",
+    "knowledge-topics", "knowledge-items", "knowledge-messages", "knowledge-docs", "knowledge-source-overrides",
   ]],
   ["messaging", { category: "notifications" }, ["messages-entry", "messages-sources", "messages-collab", "messages-agents"]],
   ["notifications", { category: "notifications" }, [

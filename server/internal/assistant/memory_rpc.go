@@ -112,11 +112,11 @@ func (s *Service) memoryDreams() *memorydream.Component {
 	return s.backgroundComponents.memoryDream.Load()
 }
 
-// memoryDreamingOn says whether memory dreaming is on in settings v: a saved choice wins over the manager's default,
-// which is false unless configured.
+// memoryDreamingOn says whether memory dreaming is on in settings v: a saved choice wins over manager.json's
+// assistant.memory_dreaming, which defaults to true unless explicitly set to false.
 func (s *Service) memoryDreamingOn(ctx context.Context, v Settings) bool {
 	if v.MemoryDreaming != nil {
 		return *v.MemoryDreaming
 	}
-	return s.hello(ctx).Assistant.MemoryDreaming
+	return !s.hello(ctx).Assistant.MemoryDreamingOff
 }

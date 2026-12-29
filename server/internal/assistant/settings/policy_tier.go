@@ -227,7 +227,6 @@ func fleetSetting(key string) bool {
 		"assistant.agent_tasks",
 		"assistant.task_lessons",
 		"assistant.sidebar_derived_nav",
-		"assistant.kb_topics",
 		"assistant.memory_dreaming",
 		"assistant.memory_dreaming_leaders",
 		MemoryTurnDisplayKey,

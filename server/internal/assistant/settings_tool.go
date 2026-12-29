@@ -545,8 +545,6 @@ func (s *Service) allOwnSettings(ctx context.Context) []ownSetting {
 				return minutesDaysLabel(s.lang(ctx), s.minutesDays(ctx)), nil
 			},
 			set: s.setMinutesDays},
-		{Setting: settings.ManagerEntry("assistant.kb_topics", getSet), set: s.setKBTopics,
-			get: func(ctx context.Context) (string, error) { return fmt.Sprint(s.kbTopics(ctx)), nil }},
 		{Setting: settings.ManagerEntry(settings.KBRewritePacingKey, getSet), get: settings.KBRewritePacingGet(s.Store), set: settings.KBRewritePacingSet(s.Store, adaptSettingsChange)},
 		{Setting: settings.ManagerEntry("assistant.main_background_folded", getSet), get: func(ctx context.Context) (string, error) { return fmt.Sprint(s.mainBackgroundFolded(ctx)), nil }, set: s.setMainBackgroundFolded},
 		{Setting: settings.ManagerEntry("assistant.fold_routine_relay_replies", getSet), get: func(ctx context.Context) (string, error) {
@@ -1890,10 +1888,6 @@ func (s *Service) boolSettingRow(key, cardKey string, field func(*Settings) **bo
 
 func (s *Service) setRecentTaskChats(ctx context.Context, v json.RawMessage) (*ownChange, error) {
 	return s.setReversibleBoolSetting(ctx, v, false, s.recentTaskChats, "assistant.recent_task_chats is unchanged", settings.BoolChangeCard("change_recent_task_chats"), func(v *Settings) **bool { return &v.RecentTaskChats }, "assistant.recent_task_chats is %v; the apps' sidebar Recent follows it on every device.")
-}
-
-func (s *Service) setKBTopics(ctx context.Context, v json.RawMessage) (*ownChange, error) {
-	return s.setBoolSetting(ctx, v, s.kbTopics, "assistant.kb_topics is unchanged", settings.BoolChangeCard("change_kb_topics"), func(v *Settings) **bool { return &v.KBTopics }, "assistant.kb_topics is %v from the knowledge base's next round on.")
 }
 
 // parseRetentionDays reads a retention value of persona_settings: 0 or "forever", or 1–3650 days.

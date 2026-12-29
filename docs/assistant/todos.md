@@ -2175,10 +2175,10 @@ mistakes came back, what background the owner had to add, which steps wasted tim
 go better. The answers become lessons that new tasks of the same project get by themselves, so nobody has to remember
 them.
 
-- **Switch**: "Learn from finished tasks" (Settings › Persona; `task_lessons` in `GET/PUT /api/v1/assistant`;
-  `persona_settings` key `assistant.task_lessons`, approved on the phone), **off by default**. Off, nothing here runs: no
-  model call, no lesson written, and every first prompt is byte for byte what it was. Lessons learned before stay on
-  their projects' pages, where they can still be edited or deleted.
+- **Switch**: "Learn from finished tasks" (Settings › Memory; `task_lessons` in `GET/PUT /api/v1/assistant`;
+  `persona_settings` key `assistant.task_lessons`, approved on the phone), **on by default**. Turning it off stops future
+  retrospectives and prompt injection: no model call, no lesson written, and every first prompt omits learned lessons.
+  Lessons learned before stay on their projects' pages, where they can still be edited or deleted.
 - **When**: a supervised task (one with a supervision ledger) is accepted (`task_review` `accepted`, in `reviewDoneTodo`
   beside the outcome and the learned estimate). It runs in the background, so the acceptance answer never waits for it.
   A rework round triggers nothing by itself: its review is read when the task is accepted. Cancelled tasks, failed

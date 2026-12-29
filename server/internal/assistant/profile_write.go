@@ -755,8 +755,8 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		if in.MinutesDays != nil {
 			v.MinutesDays = in.MinutesDays
 		}
+		// kb_topics is accepted on PUT for rolling-upgrade compatibility with older clients, but topic curation stays always on.
 		settings.ApplyOptionalBools(
-			settings.CopyBool(&v.KBTopics, in.KBTopics),
 			settings.CopyBool(&v.Dashboards, in.Dashboards),
 			settings.CopyBool(&v.MainBackgroundHoldsTurn, in.MainBackgroundHoldsTurn),
 			settings.CopyBool(&v.MainBackgroundToNotifications, in.MainBackgroundToNotifications),

@@ -67,13 +67,12 @@ func TestMemoryDreamProcessesIdleMainOnce(t *testing.T) {
 	setSettings(t, s, func(v *Settings) {
 		v.Main, v.MainMachineID, v.MachineID = "main", "server", "server"
 	})
+	f.setHello(func(h *Hello) { h.Assistant.MemoryDreamingOff = true })
 	s.memoryDreams().DreamPreferencesNow(ctx)
 	if f.judged != 0 {
 		t.Fatal("disabled dreaming called the model")
 	}
-	f.mu.Lock()
-	f.hello.Assistant.MemoryDreaming = true
-	f.mu.Unlock()
+	f.setHello(func(h *Hello) { h.Assistant.MemoryDreamingOff = false })
 	s.memoryDreams().DreamPreferencesNow(ctx)
 	if f.judged != 0 || len(h.writes) != 0 {
 		t.Fatal("a transcript with only injected text triggered memory dreaming")
@@ -202,14 +201,17 @@ func TestMemoryDreamSettingHTTP(t *testing.T) {
 		}
 		return v
 	}
-	if get().MemoryDreaming {
-		t.Fatal("default memory_dreaming = true, want false")
+	if !get().MemoryDreaming {
+		t.Fatal("default memory_dreaming = false, want true")
 	}
 
-	// manager.json fallback applies while Settings.MemoryDreaming is nil.
-	f.setHello(func(h *Hello) { h.Assistant.MemoryDreaming = true })
+	f.setHello(func(h *Hello) { h.Assistant.MemoryDreamingOff = true })
+	if get().MemoryDreaming {
+		t.Fatal("manager.json false fallback did not surface in GET")
+	}
+	f.setHello(func(h *Hello) { h.Assistant.MemoryDreamingOff = false })
 	if !get().MemoryDreaming {
-		t.Fatal("manager.json fallback did not surface in GET")
+		t.Fatal("manager.json default-on fallback did not surface in GET")
 	}
 
 	// Explicit manager target required and read-only rejected.
@@ -229,17 +231,11 @@ func TestMemoryDreamSettingHTTP(t *testing.T) {
 		t.Fatal("rejected PUT mutated memory_dreaming")
 	}
 
-	// Saved false overrides manager.json true, and saved true overrides manager.json false.
+	// Saved false overrides manager.json default/true, and saved true overrides manager.json false.
 	for _, want := range []bool{false, true} {
-		if !want {
-			f.mu.Lock()
-			f.hello.Assistant.MemoryDreaming = true
-			f.mu.Unlock()
-		} else {
-			f.mu.Lock()
-			f.hello.Assistant.MemoryDreaming = false
-			f.mu.Unlock()
-		}
+		f.mu.Lock()
+		f.hello.Assistant.MemoryDreamingOff = want
+		f.mu.Unlock()
 		w, view := permissionSettingsRequest(t, s, http.MethodPut, "/api/v1/assistant", s.managerIdentity(), "full",
 			map[bool]string{false: `{"memory_dreaming":false}`, true: `{"memory_dreaming":true}`}[want])
 		if w.Code != http.StatusOK || view.MemoryDreaming != want || get().MemoryDreaming != want || s.memoryDreamingOn(ctx, s.settings(ctx)) != want {
@@ -305,7 +301,7 @@ func TestMemoryDreamApprovalTitleLocalized(t *testing.T) {
 			}
 			done := make(chan result, 1)
 			go func() {
-				out, err := s.ownSettingAction(ctx, ToolCall{MachineID: "server", SessionID: "c1"}, setting, "set", json.RawMessage(`true`))
+				out, err := s.ownSettingAction(ctx, ToolCall{MachineID: "server", SessionID: "c1"}, setting, "set", json.RawMessage(`false`))
 				done <- result{out, err}
 			}()
 			card, ok := awaitCard(s)
@@ -317,7 +313,7 @@ func TestMemoryDreamApprovalTitleLocalized(t *testing.T) {
 				t.Fatal(err)
 			}
 			wantTitle := i18n.T(lang, "assistant-settings_tool.title_memory_dreaming")
-			wantChange := i18n.T(lang, "assistant-settings_tool.change_memory_dreaming", i18n.Args{"before": i18n.T(lang, "assistant-settings_tool.off"), "after": i18n.T(lang, "assistant-settings_tool.on")})
+			wantChange := i18n.T(lang, "assistant-settings_tool.change_memory_dreaming", i18n.Args{"before": i18n.T(lang, "assistant-settings_tool.on"), "after": i18n.T(lang, "assistant-settings_tool.off")})
 			if shown.Setting != wantTitle || cardChange(card.Summary) != wantChange {
 				t.Fatalf("title = %q (want %q), summary = %q (want %q)", shown.Setting, wantTitle, cardChange(card.Summary), wantChange)
 			}
@@ -348,7 +344,7 @@ func TestMemoryDreamReviewRouteRecoversLostApplyAndUndoReplies(t *testing.T) {
 	st := &memStore{}
 	h := &dreamTestHub{Hub: f}
 	s := newServiceOnOpts(t, f, st, Options{Hub: &hubOver{Hub: f, deviceCall: h.deviceCall}})
-	setSettings(t, s, func(v *Settings) { v.Main, v.MainMachineID, v.MachineID = "main", "server", "server" })
+	setSettings(t, s, func(v *Settings) { off := false; v.Main, v.MainMachineID, v.MachineID, v.MemoryDreaming = "main", "server", "server", &off })
 	read := func() map[string]any {
 		t.Helper()
 		code, body := serveJSON(t, s, http.MethodGet, "/api/v1/assistant/memory/dreams", "", "")

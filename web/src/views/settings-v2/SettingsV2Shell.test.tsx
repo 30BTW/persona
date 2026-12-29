@@ -766,6 +766,14 @@ describe("Settings v2 shell behavior", () => {
     expect(detectModifiedCategories({ stale_todo_owner_after_minutes: 20000 }).has("automation")).toBe(true);
   });
 
+  it("marks Memory modified only when memory_dreaming or task_lessons is disabled, and never marks Knowledge modified for kb_topics", () => {
+    expect(detectModifiedCategories({ memory_dreaming: true, task_lessons: true, kb_topics: true }).has("memory")).toBe(false);
+    expect(detectModifiedCategories({ memory_dreaming: true, task_lessons: true, kb_topics: true }).has("knowledge")).toBe(false);
+    expect(detectModifiedCategories({ kb_topics: false }).has("knowledge")).toBe(false);
+    expect(detectModifiedCategories({ memory_dreaming: false }).has("memory")).toBe(true);
+    expect(detectModifiedCategories({ task_lessons: false }).has("memory")).toBe(true);
+  });
+
   it("ignores retired settings_v2, todos_v2, and tasks_kernel flags when detecting modified Labs settings", () => {
     expect(detectModifiedCategories({}).has("labs")).toBe(false);
     expect(detectModifiedCategories({ settings_v2: true }).has("labs")).toBe(false);

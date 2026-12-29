@@ -249,7 +249,8 @@ type Settings struct {
 	// MinutesDays: how many days a meeting's minutes stay once its transcript went with RecordingTextDays (#3780,
 	// kb/recording_trim.go); nil or 0 means forever. Finite windows are never fewer than the text's (kb.MinutesDaysFor).
 	MinutesDays *int `json:"minutes_days,omitempty"`
-	// KBTopics: the knowledge base organizes knowledge points by topic (#3783, kb/topics.go). nil is on (the default).
+	// KBTopics is retained on Settings for rolling-upgrade compatibility with older stored profiles and PUT payloads;
+	// knowledge point organization by topic is always on.
 	KBTopics *bool `json:"kb_topics,omitempty"`
 	// Dashboards: conversations may draft pages the owner keeps in the sidebar (#15017, views/pages_ui.go). nil is off
 	// (the default); only the owner changes it (a device with full access).
@@ -388,7 +389,7 @@ type Settings struct {
 	// default).
 	AgentTasks *bool `json:"agent_tasks,omitempty"`
 	// TaskLessons: a supervised task accepted after friction teaches its project's next Agents what it learned
-	// (#12295, task_lessons.go). nil is off (the default): no model call, no lesson written, no prompt changed.
+	// (#12295, task_lessons.go). nil is on (the default); set false to disable.
 	TaskLessons *bool `json:"task_lessons,omitempty"`
 	// WaitUntil lets an execution Agent yield on a durable external condition instead of polling. nil is off.
 	WaitUntil                         *bool `json:"wait_until,omitempty"`
@@ -399,7 +400,7 @@ type Settings struct {
 	// SpaceLocalReview is spacereview.SettingKey: an isolated space's tool-free draft review. nil is off.
 	SpaceLocalReview *bool `json:"space_local_review_enabled,omitempty"`
 	// MemoryDreaming consolidates durable preferences and explicit corrections from the idle main chat into
-	// dreaming.md (memory_dream.go). nil falls back to manager.json's assistant.memory_dreaming (default off).
+	// dreaming.md (memory_dream.go). nil falls back to manager.json's assistant.memory_dreaming (default on).
 	MemoryDreaming *bool `json:"memory_dreaming,omitempty"`
 	// MemoryTurnDisplay shows per-turn automatically injected reference memories above assistant replies (default false).
 	MemoryTurnDisplay *bool `json:"memory_turn_display,omitempty"`
@@ -1180,8 +1181,8 @@ func (s *Service) minutesDaysNow() int {
 	return minutesDaysSetting(v)
 }
 
-// kbTopics: the knowledge base organizes knowledge points by topic (kb_topics, on by default).
-func (s *Service) kbTopics(ctx context.Context) bool { return quietOn(s.settings(ctx).KBTopics) }
+// kbTopics: the knowledge base always organizes knowledge points by topic.
+func (s *Service) kbTopics(context.Context) bool { return true }
 
 func (s *Service) mainBackgroundFolded(ctx context.Context) bool {
 	return s.resolvedMainBackgroundFolded(ctx, quietOn(s.settings(ctx).MainBackgroundFolded))
@@ -1207,14 +1208,8 @@ func (s *Service) MigrateRoutineRelayPushQuiet(ctx context.Context) {
 		func(v *Settings, quiet bool) { v.RoutineRelayPushQuiet = new(quiet) }, errAssistantSettingsUnread, s.logf)
 }
 
-// kbTopicsNow is kbTopics for the knowledge base loop, from the last settings read well: a database that does not
-// answer neither starts nor stops the curation.
-func (s *Service) kbTopicsNow() bool {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	v, ok := s.settingsLastGood(ctx)
-	return !ok || quietOn(v.KBTopics)
-}
+// kbTopicsNow is kbTopics for the knowledge base loop: topic curation is always on.
+func (s *Service) kbTopicsNow() bool { return true }
 
 // launcherNow is the launcher new conversations start with: Model configuration › Main chat's, else the assistant's own.
 func (s *Service) launcherNow(ctx context.Context) string {
@@ -1418,7 +1413,7 @@ type assistantView struct {
 	GitHubAuthStatus   *assistantwire.GitHubAuthStatus `json:"github_auth_status,omitempty"`
 	// MinutesDays is in effect: 0 means forever (the default); otherwise never fewer than RecordingTextDays.
 	MinutesDays int `json:"minutes_days"`
-	// KBTopics is in effect, like MainTasksQuiet.
+	// KBTopics is always true: topic curation is always on; kept on the wire for older clients.
 	KBTopics bool `json:"kb_topics"`
 	// Dashboards is in effect (off until the owner turns it on).
 	Dashboards                    bool                          `json:"dashboards"`
@@ -1507,14 +1502,14 @@ type assistantView struct {
 	OwnerApprovalPhrases       []string `json:"owner_reply_approval_phrases"`
 	// AgentTasks is in effect, like DoneNeedsDelivery.
 	AgentTasks bool `json:"agent_tasks"`
-	// TaskLessons is in effect, like DoneNeedsDelivery.
+	// TaskLessons is in effect (default true unless turned off).
 	TaskLessons bool `json:"task_lessons"`
 	// WaitUntil is in effect for execution-agent MCP discovery and calls.
 	WaitUntil                      bool `json:"wait_until"`
 	AcceptGoalLandingCheck         bool `json:"accept_goal_landing_check"`
 	AcceptUnlandedFollowupRequired bool `json:"accept_unlanded_followup_required"`
 	HandoffRequiresStructure       bool `json:"handoff_requires_structure"`
-	// MemoryDreaming is in effect (saved setting, else manager.json's assistant.memory_dreaming; default false).
+	// MemoryDreaming is in effect (saved setting, else manager.json's assistant.memory_dreaming; default true).
 	MemoryDreaming bool `json:"memory_dreaming"`
 	// MemoryTurnDisplay is in effect (false by default).
 	MemoryTurnDisplay bool `json:"memory_turn_display"`
@@ -1651,7 +1646,7 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		AutoFreshSegment:   s.autoFreshSegmentView(v.FreshSegment),
 		AgyIdleAutoCompact: v.IdleCompact.On(idlecompact.AgyOnKey), AgyIdleAutoCompactMinutes: v.IdleCompact.Int(idlecompact.AgyMinutesKey), AgyIdleAutoCompactTokens: v.IdleCompact.Int(idlecompact.AgyTokensKey),
 		CacheKeepalive: keepalive.Enabled, CacheKeepaliveMinutes: keepalive.IntervalMinutes, CacheKeepaliveMax: keepalive.MaxRequests, CacheKeepaliveCloudCode: keepalive.CloudCode,
-		IdleReleaseMinutes: v.IdleCompact.Int(idlecompact.ReleaseKey), MeetingAttendanceDefault: meetingAttendanceOf(v), KBTopics: quietOn(v.KBTopics),
+		IdleReleaseMinutes: v.IdleCompact.Int(idlecompact.ReleaseKey), MeetingAttendanceDefault: meetingAttendanceOf(v), KBTopics: true,
 		Dashboards:                  v.Dashboards != nil && *v.Dashboards,
 		MeetingTranscriptionDefault: meetingTranscriptionDefaultOf(v), MeetingGlossary: meetingGlossaryOf(v),
 		MeetingTranscriptionExtension: meetingTranscriptionExtensionOf(v), MeetingTranscriptionReady: meetingReady,
@@ -1734,7 +1729,7 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		PersistentOwnerActionCards:      persistentOwnerActionCardsOn(v),
 		OwnerApprovalPhrases:            settings.OwnerApprovalPhrasesForView(v.OwnerApprovalPhrases, defaultOwnerApprovalPhrases),
 		AgentTasks:                      v.AgentTasks != nil && *v.AgentTasks,
-		TaskLessons:                     v.TaskLessons != nil && *v.TaskLessons,
+		TaskLessons:                     quietOn(v.TaskLessons),
 		WaitUntil:                       v.WaitUntil != nil && *v.WaitUntil,
 		AcceptGoalLandingCheck:          v.AcceptGoalLandingCheck != nil && *v.AcceptGoalLandingCheck,
 		AcceptUnlandedFollowupRequired:  v.AcceptUnlandedFollowupRequired != nil && *v.AcceptUnlandedFollowupRequired,

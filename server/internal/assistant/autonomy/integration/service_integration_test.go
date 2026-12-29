@@ -654,7 +654,7 @@ func TestAutonomousPersonaSettingsCardlessAuditRollbackAndTierRegression(t *test
 					Name:      "persona_settings",
 					MachineID: "server",
 					SessionID: "main-sess",
-					Arguments: json.RawMessage(`{"action":"set","key":"assistant.task_lessons","value":true}`),
+					Arguments: json.RawMessage(`{"action":"set","key":"assistant.task_lessons","value":false}`),
 				})
 			}()
 			select {
@@ -891,7 +891,7 @@ func TestAutonomousBlocksUntrustedCallersAndAllowsCoreTools(t *testing.T) {
 					Name:      "persona_settings",
 					MachineID: "server",
 					SessionID: tc.sessionID,
-					Arguments: json.RawMessage(`{"action":"set","key":"assistant.task_lessons","value":true}`),
+					Arguments: json.RawMessage(`{"action":"set","key":"assistant.task_lessons","value":false}`),
 				})
 			}()
 			res := <-done
@@ -902,7 +902,7 @@ func TestAutonomousBlocksUntrustedCallersAndAllowsCoreTools(t *testing.T) {
 				SessionID: "main-sess",
 				Arguments: json.RawMessage(`{"action":"get","key":"assistant.task_lessons"}`),
 			})
-			if got.Content[0].Text == "true" {
+			if got.Content[0].Text == "false" {
 				t.Fatalf("untrusted %s mutated assistant.task_lessons under autonomous! res=%+v", tc.name, res)
 			}
 		})

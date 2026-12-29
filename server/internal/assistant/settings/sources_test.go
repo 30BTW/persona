@@ -116,18 +116,19 @@ func TestSourceMCPRoute(t *testing.T) {
 func TestSourceViewAndSupervisionPin(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "manager.json")
 	var files SourceFiles
-	merge := func(dream bool, minutes *int, local string) DomainInputs {
+	merge := func(dreamOff bool, minutes *int, local string) DomainInputs {
 		t.Helper()
 		if err := os.WriteFile(file, []byte(local), 0600); err != nil {
 			t.Fatal(err)
 		}
-		h := assistantwire.Hello{Assistant: assistantwire.Placement{MemoryDreaming: dream, SupervisionBatchMinutes: minutes}}
+		h := assistantwire.Hello{Assistant: assistantwire.Placement{MemoryDreamingOff: dreamOff, SupervisionBatchMinutes: minutes}}
 		_, in := files.Merge(h, file, 1440, t.Logf)
 		return in
 	}
 	off, on, halfHour, zero := false, true, 30, 0
 	base := merge(false, nil, "{}")
-	memory := merge(true, nil, "{}")
+	memoryOff := merge(true, nil, "{}")
+	localOn := merge(false, nil, `{"assistant":{"memory_dreaming":true}}`)
 	localOff := merge(false, nil, `{"assistant":{"memory_dreaming":false}}`)
 	pin := merge(false, &halfHour, "{}")
 	local := merge(false, nil, `{"assistant":{"supervision_batch_minutes":30}}`)
@@ -139,10 +140,11 @@ func TestSourceViewAndSupervisionPin(t *testing.T) {
 		saved          SavedDefaults
 		view, schedule bool
 	}{
-		{"memory fallback", base, memory, saved, true, false},
-		{"same value from file", base, localOff, saved, true, false},
-		{"saved off", base, memory, saved.WithPreferences(&off, nil), false, false},
-		{"saved on", memory, localOff, saved.WithPreferences(&on, nil), false, false},
+		{"memory fallback off", base, memoryOff, saved, true, false},
+		{"same value from file", base, localOn, saved, true, false},
+		{"file disables default", base, localOff, saved, true, false},
+		{"saved off", base, memoryOff, saved.WithPreferences(&off, nil), false, false},
+		{"saved on", memoryOff, localOff, saved.WithPreferences(&on, nil), false, false},
 		{"pin over equal saved value", base, pin, saved, true, true},
 		{"same pin from file", pin, local, saved, true, true},
 		{"hub masked by file", local, merge(false, &zero, `{"assistant":{"supervision_batch_minutes":30}}`), saved, false, false},

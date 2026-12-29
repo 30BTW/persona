@@ -144,11 +144,12 @@ func TestLeaderKBMemoryAndLessonsSnapshotAndPrivacy(t *testing.T) {
 		{ID: "p1", TodoID: "t1", Type: kb.ProjectMemoryPitfall, Conclusion: "Guard nil map on cold start", Verification: kb.ProjectMemoryAccepted, RecordedAt: now},
 		{ID: "l1", TodoID: "t1", Type: kb.ProjectMemoryLesson, Kind: kb.LessonRepeatedMistake, Conclusion: "Run -race before merge", Verification: kb.ProjectMemoryAccepted, Seen: 2, FirstSeenAt: now, LastSeenAt: now, RecordedAt: now},
 	})
+	no := false
+	setSettings(t, s, func(v *Settings) { v.TaskLessons = &no })
 	if s1, s2 := s.Context(ctx, ContextParams{MachineID: "server", SessionID: "conv_lead"}).Text, s.Context(ctx, ContextParams{MachineID: "server", SessionID: "conv_lead"}).Text; s1 != s2 || !strings.Contains(s1, "Memory LRU") || !strings.Contains(s1, "Guard nil map on cold start") || strings.Contains(s1, "Run -race before merge") {
 		t.Fatalf("leader KB memory (task_lessons=off) mismatch:\n%s", s1)
 	}
-	yes := true
-	setSettings(t, s, func(v *Settings) { v.TaskLessons = &yes })
+	setSettings(t, s, func(v *Settings) { v.TaskLessons = nil })
 	snapOn := s.Context(ctx, ContextParams{MachineID: "server", SessionID: "conv_lead", RecoveryID: "lead-kb-rec-1"})
 	for _, want := range []string{"Memory LRU", "Guard nil map on cold start", "Run -race before merge"} {
 		if !strings.Contains(snapOn.Text, want) || !strings.Contains(snapOn.Recovery, want) {

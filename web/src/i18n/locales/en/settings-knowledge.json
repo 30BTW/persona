@@ -72,6 +72,5 @@
   "source_overrides_for": "Overrides for {source}",
   "remove_source_overrides": "Remove all overrides for this source",
   "reset_rule": "Reset to global",
-  "topics_title": "Knowledge points",
-  "topics_switch": "Organize knowledge points by topic"
+  "topics_title": "Knowledge points"
 }

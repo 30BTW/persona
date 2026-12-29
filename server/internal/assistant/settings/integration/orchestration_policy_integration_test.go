@@ -326,7 +326,7 @@ func TestOrchestrationPolicyMCPToolOwnerConfirmedSwitch(t *testing.T) {
 		batchDenyDone <- callTool(map[string]any{
 			"action": "batch",
 			"changes": []map[string]any{
-				{"action": "set", "key": "assistant.task_lessons", "value": true},
+				{"action": "set", "key": "assistant.task_lessons", "value": false},
 				{"action": "set", "key": settings.OrchestrationPolicyKey, "value": settings.OrchestrationAutonomous},
 			},
 		})
@@ -340,7 +340,7 @@ func TestOrchestrationPolicyMCPToolOwnerConfirmedSwitch(t *testing.T) {
 	if batchDenyCard.DecisionClass != proto.DecisionInPerson {
 		t.Fatalf("batch escalation card class = %q, want %q", batchDenyCard.DecisionClass, proto.DecisionInPerson)
 	}
-	if tl := callTool(map[string]any{"action": "get", "key": "assistant.task_lessons"}); tl.Content[0].Text != "false" {
+	if tl := callTool(map[string]any{"action": "get", "key": "assistant.task_lessons"}); tl.Content[0].Text != "true" {
 		t.Fatalf("unconfirmed batch leaked task_lessons=%q", tl.Content[0].Text)
 	}
 	if got := readPolicyHTTP(t, svc, "assistant"); got != settings.OrchestrationGuided {
@@ -355,7 +355,7 @@ func TestOrchestrationPolicyMCPToolOwnerConfirmedSwitch(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("batch did not return after denial")
 	}
-	if tl := callTool(map[string]any{"action": "get", "key": "assistant.task_lessons"}); tl.Content[0].Text != "false" {
+	if tl := callTool(map[string]any{"action": "get", "key": "assistant.task_lessons"}); tl.Content[0].Text != "true" {
 		t.Fatalf("denied batch leaked task_lessons=%q", tl.Content[0].Text)
 	}
 	if got := readPolicyHTTP(t, svc, "assistant"); got != settings.OrchestrationGuided {
@@ -367,7 +367,7 @@ func TestOrchestrationPolicyMCPToolOwnerConfirmedSwitch(t *testing.T) {
 		batchAllowDone <- callTool(map[string]any{
 			"action": "batch",
 			"changes": []map[string]any{
-				{"action": "set", "key": "assistant.task_lessons", "value": true},
+				{"action": "set", "key": "assistant.task_lessons", "value": false},
 				{"action": "set", "key": settings.OrchestrationPolicyKey, "value": settings.OrchestrationAutonomous},
 			},
 		})
@@ -387,7 +387,7 @@ func TestOrchestrationPolicyMCPToolOwnerConfirmedSwitch(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("batch did not return after allow")
 	}
-	if tl := callTool(map[string]any{"action": "get", "key": "assistant.task_lessons"}); tl.Content[0].Text != "true" {
+	if tl := callTool(map[string]any{"action": "get", "key": "assistant.task_lessons"}); tl.Content[0].Text != "false" {
 		t.Fatalf("approved batch did not persist task_lessons=%q", tl.Content[0].Text)
 	}
 	if got := readPolicyHTTP(t, svc, "assistant"); got != settings.OrchestrationAutonomous {

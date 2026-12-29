@@ -15,7 +15,7 @@ import (
 )
 
 // Lessons learned from accepted tasks (#12295, docs/assistant/todos.md "Lessons from accepted tasks"). With
-// assistant.task_lessons on (off by default), a supervised task accepted with friction gets a background retrospective.
+// assistant.task_lessons on (on by default), a supervised task accepted with friction gets a background retrospective.
 // Legacy friction is a rework round, an unmet criterion, an owner answer, a scope change, or a large estimate overrun.
 // With both memorylab task-loop switches on, an owner answer is sufficient; otherwise rework or needs_user must join
 // an unmet check, so scope or overrun alone cannot produce a lesson. The model (kb.project) reads the task's story and
@@ -38,10 +38,9 @@ const (
 	lessonFieldMax      = 300  // runes of a note, an evidence or a scope change
 )
 
-// taskLessons is assistant.task_lessons in effect: off unless the owner turned it on.
+// taskLessons is assistant.task_lessons in effect: on by default unless the owner turned it off.
 func (s *Service) taskLessons(ctx context.Context) bool {
-	v := s.settings(ctx).TaskLessons
-	return v != nil && *v
+	return quietOn(s.settings(ctx).TaskLessons)
 }
 
 // goLearnTaskLessons learns what task t, accepted at doneAt, taught, in the background (counted in tasks.outcomeRuns,

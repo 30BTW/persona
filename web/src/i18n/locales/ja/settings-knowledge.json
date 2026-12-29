@@ -72,6 +72,5 @@
   "source_overrides_for": "{source} の上書き",
   "remove_source_overrides": "このソースの上書きをすべて削除",
   "reset_rule": "グローバルに戻す",
-  "topics_title": "ナレッジポイント",
-  "topics_switch": "ナレッジポイントをトピックごとに整理"
+  "topics_title": "ナレッジポイント"
 }

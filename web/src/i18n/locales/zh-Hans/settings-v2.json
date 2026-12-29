@@ -85,7 +85,6 @@
   "translate_target_hint": "仅保存在当前浏览器；手机端保留各自的翻译语言设置",
   "notify_urgent_hint": "加急来电时除手机外，电脑端也会同步响铃",
   "notify_quiet_active_hint": "{start} – {end}（当前浏览器时区），Agent 完成静默且不播放提示音",
-  "knowledge_topics_hint": "在后台从项目时间线与聊天中提取长期知识点并按主题归档",
   "knowledge_map_hint": "浏览和查看已整理的知识主题图谱",
   "knowledge_messages_hint": "按优先级自上而下匹配，留空天数沿用默认文本保留策略",
   "knowledge_docs_hint": "按优先级自上而下匹配，仅明确填写天数时按期清理文档",

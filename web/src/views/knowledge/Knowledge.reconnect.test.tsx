@@ -114,13 +114,11 @@ describe("the knowledge map", () => {
   it("reads a map that failed while the hub was away again on the next hello", async () => {
     act(() => root.render(<KnowledgeMap onToggleSidebar={() => {}} />));
     await fail(pending("/kb/topics")[0]);
-    await answer(pending("/assistant")[0], {});
     expect(offline()).toBe(true);
 
     await hello();
     expect(pending("/kb/topics")).toHaveLength(2);
     await answer(pending("/kb/topics")[1], { items: [] });
-    await answer(pending("/assistant")[1], { kb_topics: true });
     expect(offline()).toBe(false);
     expect(host.textContent).toContain("暂无主题");
 
@@ -134,7 +132,6 @@ describe("the knowledge map", () => {
     const detail = (id: string) => ({ detail: { kind: "topics", id, path: "", meta: {}, summary: "" } });
     const missing = () => host.textContent?.includes("有 1 个主题无法读取") ?? false;
     act(() => root.render(<KnowledgeMap onToggleSidebar={() => {}} />));
-    await answer(pending("/assistant")[0], {});
     await answer(pending("/kb/topics")[0], topics);
     await answer(pending("/kb/topics/alpha")[0], detail("alpha"));
     await fail(pending("/kb/topics/beta")[0]);
@@ -148,13 +145,11 @@ describe("the knowledge map", () => {
     expect(host.textContent).toContain("Alpha topic");
     // a read that fails again keeps the map as it was
     await fail(pending("/kb/topics")[1]);
-    await answer(pending("/assistant")[1], {});
     expect(offline()).toBe(false);
     expect(missing()).toBe(true);
 
     await hello();
     expect(pending("/kb/topics")).toHaveLength(3);
-    await answer(pending("/assistant")[2], {});
     await answer(pending("/kb/topics")[2], topics);
     await answer(pending("/kb/topics/alpha")[1], detail("alpha"));
     await answer(pending("/kb/topics/beta")[1], detail("beta"));

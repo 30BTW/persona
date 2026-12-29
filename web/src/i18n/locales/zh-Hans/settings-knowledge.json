@@ -72,6 +72,5 @@
   "source_overrides_for": "「{source}」的覆盖规则",
   "remove_source_overrides": "清除该来源的全部覆盖",
   "reset_rule": "恢复全局",
-  "topics_title": "知识点",
-  "topics_switch": "按主题整理知识点"
+  "topics_title": "知识点"
 }

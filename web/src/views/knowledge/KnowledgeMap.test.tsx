@@ -90,23 +90,14 @@ describe("the knowledge map", () => {
   it("says curation fills it in when there are no topics yet", async () => {
     act(() => root.render(<KnowledgeMap onToggleSidebar={() => {}} />));
     await answer("/api/v1/kb/topics", empty);
-    await answer("/api/v1/assistant", { kb_topics: true });
     expect(host.textContent).toContain("No topics yet");
     expect(host.textContent).not.toContain("Open Settings");
-  });
-
-  it("says where to turn curation on when it is off", async () => {
-    act(() => root.render(<KnowledgeMap onToggleSidebar={() => {}} />));
-    await answer("/api/v1/kb/topics", empty);
-    await answer("/api/v1/assistant", { kb_topics: false });
-    expect(host.textContent).toContain("Knowledge points are off");
-    expect(host.textContent).toContain("Open Settings");
+    expect(requests.some((r) => r.url.endsWith("/api/v1/assistant"))).toBe(false);
   });
 
   it("draws the topics and opens a point in the panel", async () => {
     act(() => root.render(<KnowledgeMap onToggleSidebar={() => {}} />));
     await answer("/api/v1/kb/topics", { items: [{ kind: "topics", id: "search", name: "Search", relevance: 0, extra: "3" }] });
-    await answer("/api/v1/assistant", {});
     await answer("/api/v1/kb/topics/search", topic);
     const svg = host.querySelector("svg[data-map]")!;
     expect(svg.getAttribute("aria-label")).toBe("Mind map: Knowledge");
@@ -129,7 +120,6 @@ describe("the knowledge map", () => {
     const words: KBDetailResponse = { detail: { kind: "topics", id: "cache", path: "", meta: { name: "Cache" }, points: [{ id: "e", kind: "fact", text: english }, { id: "c", kind: "fact", text: chinese }] } };
     act(() => root.render(<KnowledgeMap onToggleSidebar={() => {}} />));
     await answer("/api/v1/kb/topics", { items: [{ kind: "topics", id: "cache", name: "Cache", relevance: 0 }] });
-    await answer("/api/v1/assistant", {});
     await answer("/api/v1/kb/topics/cache", words);
     // the card's lines, after its kind tag
     const lines = (text: string) => [...host.querySelector(`svg[data-map] g[aria-label="Fact: ${text}"]`)!.querySelectorAll("text")].slice(1).map((t) => t.textContent!);
@@ -152,7 +142,6 @@ describe("the knowledge map", () => {
     act(() => root.render(<KnowledgeMap onToggleSidebar={() => {}} />));
     centred();
     await answer("/api/v1/kb/topics", empty);
-    await answer("/api/v1/assistant", {});
     for (const name of ["Projects", "Project tree"]) {
       act(() => [...host.querySelectorAll<HTMLButtonElement>("[role=radio]")].find((b) => b.textContent === name)!.click());
       centred();
@@ -162,7 +151,6 @@ describe("the knowledge map", () => {
   it("switches to the projects view", async () => {
     act(() => root.render(<KnowledgeMap onToggleSidebar={() => {}} />));
     await answer("/api/v1/kb/topics", empty);
-    await answer("/api/v1/assistant", {});
     const tab = [...host.querySelectorAll<HTMLButtonElement>("[role=radio]")].find((b) => b.textContent === "Projects")!;
     act(() => tab.click());
     await answer("/api/v1/kb/projects", { items: [{ kind: "projects", id: "alpha", name: "Project Alpha", relevance: 0, importance: "P1", extra: "short · active" }] });
@@ -176,7 +164,6 @@ describe("zooming and panning the map", () => {
   const draw = async () => {
     act(() => root.render(<KnowledgeMap onToggleSidebar={() => {}} />));
     await answer("/api/v1/kb/topics", { items: [{ kind: "topics", id: "search", name: "Search", relevance: 0, extra: "3" }] });
-    await answer("/api/v1/assistant", {});
     await answer("/api/v1/kb/topics/search", topic);
     const svg = host.querySelector<SVGSVGElement>("svg[data-map]")!;
     const view = svg.parentElement!.parentElement as HTMLDivElement;
@@ -292,7 +279,6 @@ describe("zooming and panning the map", () => {
     const sync: KBDetailResponse = { detail: { kind: "topics", id: "sync", path: "", meta: { name: "Sync" }, points: facts("Conflicts", 8, "A conflict between two devices is settled by the newest write, kept short") } };
     act(() => root.render(<KnowledgeMap onToggleSidebar={() => {}} />));
     await answer("/api/v1/kb/topics", { items: [{ kind: "topics", id: "search", name: "Search", relevance: 0 }, { kind: "topics", id: "sync", name: "Sync", relevance: 0 }] });
-    await answer("/api/v1/assistant", {});
     await answer("/api/v1/kb/topics/search", search);
     await answer("/api/v1/kb/topics/sync", sync);
     const svg = host.querySelector<SVGSVGElement>("svg[data-map]")!;
@@ -332,7 +318,6 @@ describe("zooming and panning the map", () => {
     const sync: KBDetailResponse = { detail: { kind: "topics", id: "sync", path: "", meta: { name: "Sync" }, points: facts("Conflicts", 8) } };
     act(() => root.render(<KnowledgeMap onToggleSidebar={() => {}} />));
     await answer("/api/v1/kb/topics", { items: [{ kind: "topics", id: "search", name: "Search", relevance: 0 }, { kind: "topics", id: "sync", name: "Sync", relevance: 0 }] });
-    await answer("/api/v1/assistant", {});
     await answer("/api/v1/kb/topics/search", search);
     await answer("/api/v1/kb/topics/sync", sync);
     const svg = host.querySelector<SVGSVGElement>("svg[data-map]")!;
@@ -376,26 +361,11 @@ describe("zooming and panning the map", () => {
   });
 });
 
-describe("the knowledge points switch", () => {
-  it("reads the setting as on when unset, and writes the change", async () => {
+describe("the knowledge points card", () => {
+  it("opens the knowledge map without rendering a kb_topics toggle or calling /assistant", async () => {
     act(() => root.render(<KnowledgeTopicsSwitch manager="assistant" />));
-    await answer("/api/v1/assistant", {});
-    const sw = host.querySelector<HTMLButtonElement>("[role=switch]")!;
-    expect(sw.getAttribute("aria-checked")).toBe("true");
-    act(() => sw.click());
-    const put = requests.find((r) => r.init.method === "PUT")!;
-    expect(JSON.parse(put.init.body as string)).toEqual({ kb_topics: false });
-    expect(new Headers(put.init.headers).get("X-Persona-Manager")).toBe("assistant");
-    await reply(put, { kb_topics: false });
-    expect(sw.getAttribute("aria-checked")).toBe("false");
-  });
-
-  it("puts the switch back when the write fails", async () => {
-    act(() => root.render(<KnowledgeTopicsSwitch manager="assistant" />));
-    await answer("/api/v1/assistant", { kb_topics: false });
-    const sw = host.querySelector<HTMLButtonElement>("[role=switch]")!;
-    act(() => sw.click());
-    await reply(requests.find((r) => r.init.method === "PUT")!, { error: "nope" }, 500);
-    expect(sw.getAttribute("aria-checked")).toBe("false");
+    expect(host.querySelector("[role=switch]")).toBeNull();
+    expect(requests.some((r) => r.url.endsWith("/api/v1/assistant"))).toBe(false);
+    expect(host.textContent).toContain("Open the knowledge map");
   });
 });
