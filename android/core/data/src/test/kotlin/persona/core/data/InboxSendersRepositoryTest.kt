@@ -3,17 +3,21 @@ package persona.core.data
 import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -58,6 +62,8 @@ class InboxSendersRepositoryTest {
         var failSuggestion400 = false
         var failOutbound400 = false
         var failOutboundError: Throwable? = null
+        var inboxSendersHandler: (suspend (Int, String, Long?) -> JsonObject)? = null
+        var messagingSendersHandler: (suspend (Int, String, String, String?, String?, Boolean) -> JsonObject)? = null
 
         override suspend fun inbox(): JsonObject = buildJsonObject { put("items", JsonArray(emptyList())) }
         override suspend fun setDone(itemId: String, done: Boolean) = buildJsonObject { put("ok", true) }
@@ -77,10 +83,11 @@ class InboxSendersRepositoryTest {
             return buildJsonObject { put("ok", true); put("message_id", "m-1") }
         }
         override suspend fun inboxSenders(itemId: String, version: Long?): JsonObject {
-            inboxSenderCalls.incrementAndGet()
+            val callIndex = inboxSenderCalls.incrementAndGet()
             val ctx = currentCoroutineContext()
             val mgr = ctx[RequestManager]?.id ?: ctx[ManagerPins]?.manager(listOf("inbox", itemId, "senders"))
             recordedInboxManagers += mgr
+            inboxSendersHandler?.let { return it(callIndex, itemId, version) }
             if (failInboxSenders404) throw HubFailure(HubError.Server, "Not found", status = 404)
             if (failInboxSenders502) throw HubFailure(HubError.Server, "Bad gateway", status = 502)
             return buildJsonObject {
@@ -98,10 +105,11 @@ class InboxSendersRepositoryTest {
             }
         }
         override suspend fun messagingSenders(source: String, conversationId: String, account: String?, replyTo: String?, thread: Boolean): JsonObject {
-            messagingSenderCalls.incrementAndGet()
+            val callIndex = messagingSenderCalls.incrementAndGet()
             val ctx = currentCoroutineContext()
             val mgr = ctx[RequestManager]?.id ?: ctx[ManagerPins]?.manager(listOf("messaging", source, "conversations", conversationId, "senders"))
             recordedMessagingManagers += mgr
+            messagingSendersHandler?.let { return it(callIndex, source, conversationId, account, replyTo, thread) }
             return buildJsonObject {
                 put("default_sender", "user:${mgr ?: "default"}")
                 putJsonArray("options") {
@@ -374,6 +382,353 @@ class InboxSendersRepositoryTest {
             transport.failInboxSenders502 = true
             val transientErr = runCatching { repo.inboxSenders("item-m", version = 1L, force = true) }.exceptionOrNull()
             assertTrue("Expected transient 502 to propagate instead of returning null", transientErr is HubFailure && transientErr.status == 502)
+        } finally {
+            owner.coroutineContext[Job]!!.cancelAndJoin()
+            dir.deleteRecursively()
+        }
+    }
+
+    private fun sendersJson(defaultKey: String, label: String): JsonObject = buildJsonObject {
+        put("default_sender", defaultKey)
+        putJsonArray("options") {
+            add(buildJsonObject {
+                put("key", defaultKey)
+                put("label", label)
+                put("connector", "lark")
+                put("identity", "user")
+                put("disabled", false)
+            })
+        }
+    }
+
+    @Test
+    fun staleInFlightAfterInvalidateAndRefreshNeverOverwritesFreshCache() = runBlocking {
+        val dir = Files.createTempDirectory("inbox-senders-stale-overwrite-test").toFile()
+        val owner = CoroutineScope(coroutineContext + SupervisorJob())
+        try {
+            val transport = RecordingInboxTransport()
+            val inboxAStarted = CompletableDeferred<Unit>()
+            val inboxARelease = CompletableDeferred<JsonObject>()
+            transport.inboxSendersHandler = { callIndex, _, _ ->
+                if (callIndex == 1) {
+                    inboxAStarted.complete(Unit)
+                    inboxARelease.await()
+                } else {
+                    sendersJson("user:fresh-inbox", "Fresh Inbox")
+                }
+            }
+
+            val msgAStarted = CompletableDeferred<Unit>()
+            val msgARelease = CompletableDeferred<JsonObject>()
+            transport.messagingSendersHandler = { callIndex, _, _, _, _, _ ->
+                if (callIndex == 1) {
+                    msgAStarted.complete(Unit)
+                    msgARelease.await()
+                } else {
+                    sendersJson("user:fresh-msg", "Fresh Msg")
+                }
+            }
+
+            val conn = object : InboxAssistantConnection {
+                override val current: StateFlow<InboxAssistantTransport?> = MutableStateFlow(transport)
+            }
+            val hub = FakeConnection()
+            hub.state.value = ConnectionState.Online
+            val repo = RealInboxRepository(
+                connection = conn,
+                journal = InboxReplyJournal(dir.resolve("replies"), "hub/generation"),
+                sessions = FakeSessions(),
+                interactions = emptyInteractions(),
+                scope = owner,
+                hubConnection = hub,
+                download = { _, _ -> "" },
+            )
+
+            // 1. Inbox senders: A suspends -> invalidate -> B completes fresh -> A completes late.
+            val inboxA = owner.async { repo.inboxSenders("item-race", version = 1L) }
+            inboxAStarted.await()
+            repo.invalidateInboxSenders("item-race")
+
+            val inboxB = repo.inboxSenders("item-race", version = 1L)!!
+            assertEquals("user:fresh-inbox", inboxB.defaultSender)
+            assertEquals("user:fresh-inbox", repo.peekInboxSenders("item-race", version = 1L)?.defaultSender)
+
+            inboxARelease.complete(sendersJson("bot:stale-inbox", "Stale Inbox"))
+            assertEquals("bot:stale-inbox", inboxA.await()?.defaultSender)
+
+            assertEquals("user:fresh-inbox", repo.peekInboxSenders("item-race", version = 1L)?.defaultSender)
+            val inboxAfter = repo.inboxSenders("item-race", version = 1L)!!
+            assertEquals("user:fresh-inbox", inboxAfter.defaultSender)
+            assertEquals(2, transport.inboxSenderCalls.get())
+
+            // 2. Messaging senders: A suspends -> force refresh B completes fresh -> A completes late.
+            val msgA = owner.async { repo.messagingSenders("lark", "conv-race") }
+            msgAStarted.await()
+
+            val msgB = repo.messagingSenders("lark", "conv-race", force = true)!!
+            assertEquals("user:fresh-msg", msgB.defaultSender)
+            assertEquals("user:fresh-msg", repo.peekMessagingSenders("lark", "conv-race")?.defaultSender)
+
+            msgARelease.complete(sendersJson("bot:stale-msg", "Stale Msg"))
+            assertEquals("bot:stale-msg", msgA.await()?.defaultSender)
+
+            assertEquals("user:fresh-msg", repo.peekMessagingSenders("lark", "conv-race")?.defaultSender)
+            val msgAfter = repo.messagingSenders("lark", "conv-race")!!
+            assertEquals("user:fresh-msg", msgAfter.defaultSender)
+            assertEquals(2, transport.messagingSenderCalls.get())
+        } finally {
+            owner.coroutineContext[Job]!!.cancelAndJoin()
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun staleInFlightAfterInvalidateAloneNeverRepopulatesCache() = runBlocking {
+        val dir = Files.createTempDirectory("inbox-senders-invalidate-alone-test").toFile()
+        val owner = CoroutineScope(coroutineContext + SupervisorJob())
+        try {
+            val transport = RecordingInboxTransport()
+            val inboxAStarted = CompletableDeferred<Unit>()
+            val inboxARelease = CompletableDeferred<JsonObject>()
+            transport.inboxSendersHandler = { callIndex, _, _ ->
+                if (callIndex == 1) {
+                    inboxAStarted.complete(Unit)
+                    inboxARelease.await()
+                } else {
+                    sendersJson("user:reloaded-inbox", "Reloaded Inbox")
+                }
+            }
+
+            val msgAStarted = CompletableDeferred<Unit>()
+            val msgARelease = CompletableDeferred<JsonObject>()
+            transport.messagingSendersHandler = { callIndex, _, _, _, _, _ ->
+                if (callIndex == 1) {
+                    msgAStarted.complete(Unit)
+                    msgARelease.await()
+                } else {
+                    sendersJson("user:reloaded-msg", "Reloaded Msg")
+                }
+            }
+
+            val conn = object : InboxAssistantConnection {
+                override val current: StateFlow<InboxAssistantTransport?> = MutableStateFlow(transport)
+            }
+            val hub = FakeConnection()
+            hub.state.value = ConnectionState.Online
+            val repo = RealInboxRepository(
+                connection = conn,
+                journal = InboxReplyJournal(dir.resolve("replies"), "hub/generation"),
+                sessions = FakeSessions(),
+                interactions = emptyInteractions(),
+                scope = owner,
+                hubConnection = hub,
+                download = { _, _ -> "" },
+            )
+
+            val inboxA = owner.async { repo.inboxSenders("item-inv", version = 3L) }
+            inboxAStarted.await()
+            repo.invalidateInboxSenders("item-inv")
+            inboxARelease.complete(sendersJson("bot:stale-inbox", "Stale Inbox"))
+            assertEquals("bot:stale-inbox", inboxA.await()?.defaultSender)
+
+            assertNull(repo.peekInboxSenders("item-inv", version = 3L))
+            val inboxFresh = repo.inboxSenders("item-inv", version = 3L)!!
+            assertEquals("user:reloaded-inbox", inboxFresh.defaultSender)
+            assertEquals(2, transport.inboxSenderCalls.get())
+
+            val msgA = owner.async { repo.messagingSenders("lark", "conv-inv") }
+            msgAStarted.await()
+            repo.invalidateMessagingSenders("lark", "conv-inv")
+            msgARelease.complete(sendersJson("bot:stale-msg", "Stale Msg"))
+            assertEquals("bot:stale-msg", msgA.await()?.defaultSender)
+
+            assertNull(repo.peekMessagingSenders("lark", "conv-inv"))
+            val msgFresh = repo.messagingSenders("lark", "conv-inv")!!
+            assertEquals("user:reloaded-msg", msgFresh.defaultSender)
+            assertEquals(2, transport.messagingSenderCalls.get())
+        } finally {
+            owner.coroutineContext[Job]!!.cancelAndJoin()
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun staleInFlightFailureOrCancellationNeverClearsNewerInFlight() = runBlocking {
+        val dir = Files.createTempDirectory("inbox-senders-inflight-identity-test").toFile()
+        val owner = CoroutineScope(coroutineContext + SupervisorJob())
+        try {
+            val transport = RecordingInboxTransport()
+
+            // Part 1: Inbox A fails with 502 while B is in-flight after invalidation.
+            val inboxAStarted = CompletableDeferred<Unit>()
+            val inboxARelease = CompletableDeferred<JsonObject>()
+            val inboxBStarted = CompletableDeferred<Unit>()
+            val inboxBRelease = CompletableDeferred<JsonObject>()
+            transport.inboxSendersHandler = { callIndex, _, _ ->
+                when (callIndex) {
+                    1 -> {
+                        inboxAStarted.complete(Unit)
+                        inboxARelease.await()
+                    }
+                    2 -> {
+                        inboxBStarted.complete(Unit)
+                        inboxBRelease.await()
+                    }
+                    else -> sendersJson("bot:unexpected-third", "Unexpected")
+                }
+            }
+
+            // Part 2: Messaging A is cancelled while force-refreshed B is in-flight.
+            val msgAStarted = CompletableDeferred<Unit>()
+            val msgARelease = CompletableDeferred<JsonObject>()
+            val msgBStarted = CompletableDeferred<Unit>()
+            val msgBRelease = CompletableDeferred<JsonObject>()
+            transport.messagingSendersHandler = { callIndex, _, _, _, _, _ ->
+                when (callIndex) {
+                    1 -> {
+                        msgAStarted.complete(Unit)
+                        msgARelease.await()
+                    }
+                    2 -> {
+                        msgBStarted.complete(Unit)
+                        msgBRelease.await()
+                    }
+                    else -> sendersJson("bot:unexpected-third", "Unexpected")
+                }
+            }
+
+            val conn = object : InboxAssistantConnection {
+                override val current: StateFlow<InboxAssistantTransport?> = MutableStateFlow(transport)
+            }
+            val hub = FakeConnection()
+            hub.state.value = ConnectionState.Online
+            val repo = RealInboxRepository(
+                connection = conn,
+                journal = InboxReplyJournal(dir.resolve("replies"), "hub/generation"),
+                sessions = FakeSessions(),
+                interactions = emptyInteractions(),
+                scope = owner,
+                hubConnection = hub,
+                download = { _, _ -> "" },
+            )
+
+            val inboxA = owner.async { repo.inboxSenders("item-err", version = 1L) }
+            inboxAStarted.await()
+            repo.invalidateInboxSenders("item-err")
+
+            val inboxB = owner.async { repo.inboxSenders("item-err", version = 1L) }
+            inboxBStarted.await()
+
+            inboxARelease.completeExceptionally(HubFailure(HubError.Server, "stale failure", status = 502))
+            val inboxAErr = runCatching { inboxA.await() }.exceptionOrNull()
+            assertTrue("Expected stale A failure to surface as HubFailure 502", inboxAErr is HubFailure && inboxAErr.status == 502)
+
+            val inboxC = owner.async { repo.inboxSenders("item-err", version = 1L) }
+            repeat(4) { yield() }
+            assertEquals("Stale A failure must not clear B's in-flight entry", 2, transport.inboxSenderCalls.get())
+
+            inboxBRelease.complete(sendersJson("user:fresh-b", "Fresh B"))
+            assertEquals("user:fresh-b", inboxB.await()?.defaultSender)
+            assertEquals("user:fresh-b", inboxC.await()?.defaultSender)
+            assertEquals(2, transport.inboxSenderCalls.get())
+            assertEquals("user:fresh-b", repo.peekInboxSenders("item-err", version = 1L)?.defaultSender)
+
+            // Part 2: CancellationException must propagate and must not clear newer force-refreshed in-flight.
+            val msgA = owner.async { repo.messagingSenders("lark", "conv-cancel") }
+            msgAStarted.await()
+
+            val msgB = owner.async { repo.messagingSenders("lark", "conv-cancel", force = true) }
+            msgBStarted.await()
+
+            msgARelease.completeExceptionally(CancellationException("stale cancelled"))
+            val msgAErr = runCatching { msgA.await() }.exceptionOrNull()
+            assertTrue("Expected CancellationException to be rethrown, not swallowed", msgAErr is CancellationException)
+
+            val msgC = owner.async { repo.messagingSenders("lark", "conv-cancel") }
+            repeat(4) { yield() }
+            assertEquals("Stale A cancellation must not clear B's in-flight entry", 2, transport.messagingSenderCalls.get())
+
+            msgBRelease.complete(sendersJson("user:fresh-msg-b", "Fresh Msg B"))
+            assertEquals("user:fresh-msg-b", msgB.await()?.defaultSender)
+            assertEquals("user:fresh-msg-b", msgC.await()?.defaultSender)
+            assertEquals(2, transport.messagingSenderCalls.get())
+            assertEquals("user:fresh-msg-b", repo.peekMessagingSenders("lark", "conv-cancel")?.defaultSender)
+        } finally {
+            owner.coroutineContext[Job]!!.cancelAndJoin()
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun sameGenerationConcurrentRequestsCoalesceAndTransportSwitchDropsStaleWriteback() = runBlocking {
+        val dir = Files.createTempDirectory("inbox-senders-coalesce-switch-test").toFile()
+        val owner = CoroutineScope(coroutineContext + SupervisorJob())
+        try {
+            val transport1 = RecordingInboxTransport()
+            val t1Started = CompletableDeferred<Unit>()
+            val t1Release = CompletableDeferred<JsonObject>()
+            val t1SwitchStarted = CompletableDeferred<Unit>()
+            val t1SwitchRelease = CompletableDeferred<JsonObject>()
+            transport1.inboxSendersHandler = { callIndex, itemId, _ ->
+                if (itemId == "item-coalesce" && callIndex == 1) {
+                    t1Started.complete(Unit)
+                    t1Release.await()
+                } else {
+                    t1SwitchStarted.complete(Unit)
+                    t1SwitchRelease.await()
+                }
+            }
+
+            val transport2 = RecordingInboxTransport()
+            transport2.inboxSendersHandler = { _, _, _ ->
+                sendersJson("user:transport2", "Transport 2")
+            }
+
+            val currentTransport = MutableStateFlow<InboxAssistantTransport?>(transport1)
+            val conn = object : InboxAssistantConnection {
+                override val current: StateFlow<InboxAssistantTransport?> = currentTransport
+            }
+            val hub = FakeConnection()
+            hub.state.value = ConnectionState.Online
+            val repo = RealInboxRepository(
+                connection = conn,
+                journal = InboxReplyJournal(dir.resolve("replies"), "hub/generation"),
+                sessions = FakeSessions(),
+                interactions = emptyInteractions(),
+                scope = owner,
+                hubConnection = hub,
+                download = { _, _ -> "" },
+            )
+
+            // Same-generation concurrent callers coalesce into one network fetch and populate cache.
+            val req1 = owner.async { repo.inboxSenders("item-coalesce", version = 1L) }
+            t1Started.await()
+            val req2 = owner.async { repo.inboxSenders("item-coalesce", version = 1L) }
+            val req3 = owner.async { repo.inboxSenders("item-coalesce", version = 1L) }
+            repeat(4) { yield() }
+            assertEquals(1, transport1.inboxSenderCalls.get())
+
+            t1Release.complete(sendersJson("user:coalesced", "Coalesced"))
+            assertEquals("user:coalesced", req1.await()?.defaultSender)
+            assertEquals("user:coalesced", req2.await()?.defaultSender)
+            assertEquals("user:coalesced", req3.await()?.defaultSender)
+            assertEquals("user:coalesced", repo.inboxSenders("item-coalesce", version = 1L)?.defaultSender)
+            assertEquals(1, transport1.inboxSenderCalls.get())
+
+            // Transport/credential switch invalidates cache and blocks stale writeback even with identical scope.
+            val staleOnT1 = owner.async { repo.inboxSenders("item-switch", version = 1L) }
+            t1SwitchStarted.await()
+            currentTransport.value = transport2
+            repeat(4) { yield() }
+            assertNull(repo.peekInboxSenders("item-coalesce", version = 1L))
+
+            t1SwitchRelease.complete(sendersJson("bot:stale-t1", "Stale T1"))
+            assertEquals("bot:stale-t1", staleOnT1.await()?.defaultSender)
+            assertNull(repo.peekInboxSenders("item-switch", version = 1L))
+
+            val freshOnT2 = repo.inboxSenders("item-switch", version = 1L)!!
+            assertEquals("user:transport2", freshOnT2.defaultSender)
+            assertEquals(1, transport2.inboxSenderCalls.get())
         } finally {
             owner.coroutineContext[Job]!!.cancelAndJoin()
             dir.deleteRecursively()

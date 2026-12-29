@@ -185,10 +185,26 @@ class RealInboxRepository(
     private val personaRequests = mutableMapOf<String, String>()
     private val sendersLock = Any()
     private data class SendersCacheEntry(val atMs: Long, val data: OutboundSendersSnapshot)
-    private val inboxSendersCache = LinkedHashMap<String, SendersCacheEntry>()
-    private val inboxSendersInFlight = mutableMapOf<String, Deferred<OutboundSendersSnapshot?>>()
-    private val messagingSendersCache = LinkedHashMap<String, SendersCacheEntry>()
-    private val messagingSendersInFlight = mutableMapOf<String, Deferred<OutboundSendersSnapshot?>>()
+    private class SendersCacheState {
+        val cache = LinkedHashMap<String, SendersCacheEntry>()
+        val inFlight = mutableMapOf<String, Deferred<OutboundSendersSnapshot?>>()
+        var generation = 0L
+
+        fun invalidateMatching(needle: String) {
+            cache.keys.removeAll { needle in it }
+            inFlight.keys.removeAll { needle in it }
+            generation++
+        }
+
+        fun invalidateAll() {
+            cache.clear()
+            inFlight.clear()
+            generation++
+        }
+    }
+    private var sendersOwner: InboxAssistantTransport? = null
+    private val inboxSenders = SendersCacheState()
+    private val messagingSenders = SendersCacheState()
     private val agentHandOffLock = Mutex()
     /** A synchronous read-through cache of the journal; the real outbox commits new delivery evidence before publishing. */
     private val agentHandOffs = mutableMapOf<String, InboxAgentHandOff>()
@@ -266,6 +282,9 @@ class RealInboxRepository(
             connection.current.collect { transport ->
                 synchronized(taskLinkInFlightLock) {
                     if (connection.current.value === transport) prepareTaskLinkOwner(transport)
+                }
+                synchronized(sendersLock) {
+                    if (connection.current.value === transport) prepareSendersOwner(transport)
                 }
             }
         }
@@ -976,13 +995,21 @@ class RealInboxRepository(
         return "$scope\u0000$manager\u0000$source\u0000$conversationId\u0000$trimmedAccount\u0000$trimmedReplyTo\u0000$effectiveThread"
     }
 
+    /** Under [sendersLock]. A transport switch drops cached senders and invalidates in-flight writebacks. */
+    private fun prepareSendersOwner(transport: InboxAssistantTransport?) {
+        if (sendersOwner === transport) return
+        sendersOwner = transport
+        inboxSenders.invalidateAll()
+        messagingSenders.invalidateAll()
+    }
+
     override fun peekInboxSenders(itemId: String, version: Long?, manager: String?): OutboundSendersSnapshot? {
         val transport = connection.current.value ?: return null
         val old = recordOf(itemId)
         val hubId = old?.hubItemId ?: InboxItemKey.hubId(itemId)
         val effectiveManager = old?.manager ?: manager.orEmpty()
         val key = inboxSendersKey(transport.scope, effectiveManager, hubId, version)
-        return peekCachedSenders(inboxSendersCache, key)
+        return peekCachedSenders(inboxSenders, transport, key)
     }
 
     override suspend fun inboxSenders(itemId: String, version: Long?, force: Boolean): OutboundSendersSnapshot? {
@@ -995,7 +1022,7 @@ class RealInboxRepository(
             ?: caller[ManagerPins]?.manager(listOf("inbox", hubId, "senders"))
             ?: ""
         val key = inboxSendersKey(transport.scope, effectiveManager, hubId, version)
-        return cachedSenders(inboxSendersCache, inboxSendersInFlight, key, force) {
+        return cachedSenders(inboxSenders, transport, key, force) {
             asItem(old) { transport.inboxSenders(hubId, version) }
         }
     }
@@ -1004,8 +1031,7 @@ class RealInboxRepository(
         val hubId = recordOf(itemId)?.hubItemId ?: InboxItemKey.hubId(itemId)
         val needle = "\u0000$hubId\u0000"
         synchronized(sendersLock) {
-            inboxSendersCache.keys.removeAll { needle in it }
-            inboxSendersInFlight.keys.removeAll { needle in it }
+            inboxSenders.invalidateMatching(needle)
         }
     }
 
@@ -1023,7 +1049,7 @@ class RealInboxRepository(
             ?: current.value.records.filter { it.feedId == conversationId }.singleOrNull()?.manager
             ?: ""
         val key = messagingSendersKey(transport.scope, effectiveManager, source, conversationId, account, replyTo, thread)
-        return peekCachedSenders(messagingSendersCache, key)
+        return peekCachedSenders(messagingSenders, transport, key)
     }
 
     override suspend fun messagingSenders(
@@ -1047,7 +1073,7 @@ class RealInboxRepository(
         } else null
         val effectiveManager = callerPinned ?: fallbackManager ?: ""
         val key = messagingSendersKey(transport.scope, effectiveManager, source, conversationId, trimmedAccount, trimmedReplyTo, effectiveThread)
-        return cachedSenders(messagingSendersCache, messagingSendersInFlight, key, force) {
+        return cachedSenders(messagingSenders, transport, key, force) {
             if (callerPinned == null && !fallbackManager.isNullOrBlank()) {
                 asManager(fallbackManager) {
                     transport.messagingSenders(source, conversationId, trimmedAccount, trimmedReplyTo, effectiveThread)
@@ -1061,26 +1087,28 @@ class RealInboxRepository(
     override fun invalidateMessagingSenders(source: String, conversationId: String) {
         val needle = "\u0000$source\u0000$conversationId\u0000"
         synchronized(sendersLock) {
-            messagingSendersCache.keys.removeAll { needle in it }
-            messagingSendersInFlight.keys.removeAll { needle in it }
+            messagingSenders.invalidateMatching(needle)
         }
     }
 
     private fun peekCachedSenders(
-        cache: LinkedHashMap<String, SendersCacheEntry>,
+        state: SendersCacheState,
+        transport: InboxAssistantTransport,
         key: String,
     ): OutboundSendersSnapshot? = synchronized(sendersLock) {
-        val entry = cache[key] ?: return@synchronized null
+        if (!owns(transport)) return@synchronized null
+        prepareSendersOwner(transport)
+        val entry = state.cache[key] ?: return@synchronized null
         if (System.currentTimeMillis() - entry.atMs < SENDERS_TTL_MS) entry.data
         else {
-            cache.remove(key)
+            state.cache.remove(key)
             null
         }
     }
 
     private suspend fun cachedSenders(
-        cache: LinkedHashMap<String, SendersCacheEntry>,
-        inFlight: MutableMap<String, Deferred<OutboundSendersSnapshot?>>,
+        state: SendersCacheState,
+        transport: InboxAssistantTransport,
         key: String,
         force: Boolean,
         fetch: suspend () -> JsonObject,
@@ -1089,53 +1117,86 @@ class RealInboxRepository(
         val caller = currentCoroutineContext()
         val managerContext = (caller[ManagerPins] ?: kotlin.coroutines.EmptyCoroutineContext) +
             (caller[RequestManager] ?: kotlin.coroutines.EmptyCoroutineContext)
+        var started: CompletableDeferred<OutboundSendersSnapshot?>? = null
+        var requestGeneration = 0L
         val existing: Deferred<OutboundSendersSnapshot?> = synchronized(sendersLock) {
+            if (!owns(transport)) throw CancellationException("Pairing changed")
+            prepareSendersOwner(transport)
             if (!force) {
-                cache[key]?.let { entry ->
+                state.cache[key]?.let { entry ->
                     if (now - entry.atMs < SENDERS_TTL_MS) return entry.data
-                    cache.remove(key)
+                    state.cache.remove(key)
                 }
-                inFlight[key]?.let { return@synchronized it }
+                state.inFlight[key]?.let { return@synchronized it }
             } else {
-                cache.remove(key)
-                inFlight.remove(key)
+                state.cache.remove(key)
+                state.inFlight.remove(key)
+                state.generation++
             }
-            val started = CompletableDeferred<OutboundSendersSnapshot?>()
-            inFlight[key] = started
-            scope.launch(managerContext) {
+            val created = CompletableDeferred<OutboundSendersSnapshot?>()
+            started = created
+            requestGeneration = state.generation
+            state.inFlight[key] = created
+            created
+        }
+        val own = started
+        if (own != null) {
+            val job = scope.launch(managerContext) {
+                var snapshot: OutboundSendersSnapshot? = null
+                var succeeded = false
+                var cancellation: CancellationException? = null
+                var failure: Exception? = null
                 try {
                     val raw = fetch()
                     val parsed = JsonCodec.decodeFromJsonElement(OutboundSendersResponse.serializer(), raw)
-                    val snapshot = OutboundSendersSnapshot(parsed.options, parsed.defaultSender)
-                    synchronized(sendersLock) {
-                        if (inFlight[key] === started) inFlight.remove(key)
-                        cache.remove(key)
-                        while (cache.size >= MAX_SENDERS_CACHE_ENTRIES) {
-                            val oldest = cache.keys.firstOrNull() ?: break
-                            cache.remove(oldest)
-                        }
-                        cache[key] = SendersCacheEntry(System.currentTimeMillis(), snapshot)
-                    }
-                    started.complete(snapshot)
+                    snapshot = OutboundSendersSnapshot(parsed.options, parsed.defaultSender)
+                    succeeded = true
                 } catch (cancelled: CancellationException) {
-                    synchronized(sendersLock) {
-                        if (inFlight[key] === started) inFlight.remove(key)
-                    }
-                    started.cancel(cancelled)
+                    cancellation = cancelled
                     throw cancelled
                 } catch (error: Exception) {
+                    failure = error
+                } finally {
                     synchronized(sendersLock) {
-                        if (inFlight[key] === started) inFlight.remove(key)
+                        if (state.inFlight[key] === own) state.inFlight.remove(key)
+                        val fresh = snapshot
+                        if (succeeded && fresh != null && state.generation == requestGeneration && owns(transport)) {
+                            state.cache.remove(key)
+                            while (state.cache.size >= MAX_SENDERS_CACHE_ENTRIES) {
+                                val oldest = state.cache.keys.firstOrNull() ?: break
+                                state.cache.remove(oldest)
+                            }
+                            state.cache[key] = SendersCacheEntry(System.currentTimeMillis(), fresh)
+                        }
                     }
-                    val unsupported = error is UnsupportedOperationException || hubCodedFailure(error)?.status in setOf(404, 405)
-                    if (unsupported) {
-                        started.complete(null)
-                    } else {
-                        started.completeExceptionally(error)
+                    when {
+                        succeeded -> own.complete(snapshot)
+                        cancellation != null -> own.cancel(cancellation)
+                        failure != null -> {
+                            val err = failure
+                            val unsupported = err is UnsupportedOperationException || hubCodedFailure(err)?.status in setOf(404, 405)
+                            if (unsupported) {
+                                own.complete(null)
+                            } else {
+                                own.completeExceptionally(err)
+                            }
+                        }
+                        else -> own.cancel()
                     }
                 }
             }
-            started
+            job.invokeOnCompletion { cause ->
+                if (!own.isCompleted) {
+                    synchronized(sendersLock) {
+                        if (state.inFlight[key] === own) state.inFlight.remove(key)
+                    }
+                    when (cause) {
+                        is CancellationException -> own.cancel(cause)
+                        null -> own.cancel()
+                        else -> own.completeExceptionally(cause)
+                    }
+                }
+            }
         }
         return existing.await()
     }
