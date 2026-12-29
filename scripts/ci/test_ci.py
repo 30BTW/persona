@@ -325,7 +325,8 @@ class PullRequestBaseTests(unittest.TestCase):
                     self.assertIn(path, result.stdout)
                 else:
                     self.assertIn("::notice::core-change-check: this PR changes Persona Core", result.stdout)
-                    self.assertIn("does not need a label to merge", result.stdout)
+                    self.assertIn("Managed review requires the `core-change` label", result.stdout)
+                    self.assertNotIn("does not need a label to merge", result.stdout)
                     self.assertIn(path, result.stdout)
 
         # Single source of truth (#33297): if the base core-change-check.py evaluate() returns ok=False,

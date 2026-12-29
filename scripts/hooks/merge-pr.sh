@@ -5,11 +5,11 @@
 # with this machine's private values (docs/operations/testing.md "Privacy scan"), then squash-merges exactly the head
 # and the message it scanned and deletes the branch. CI cannot do this: it does not have the values.
 # It also refuses a merge that would leave the fixed-sleep or web font ratchet failing on main for a file the PR changes
-# (scripts/ci/changed_ratchets.py, #7977): CI runs those on main only on a schedule. A PR that changes Persona Core gets
-# strict Core review instead of a required label (scripts/hooks/core-change-check.py, advisory since #17195), and one that
-# adds a weak type to the contract packages or the hub's handlers is refused, counted on the merge result
-# (scripts/ci/merge_wire_types.py). It refuses a description that links no issue and a title or description that is not
-# English (scripts/hooks/pr_text_check.py, #22564), and a merge that raises any ratchet baseline (changed_ratchets.py)
+# (scripts/ci/changed_ratchets.py, #7977): CI runs those on main only on a schedule. The local Core notice is advisory
+# (scripts/hooks/core-change-check.py, #17195). A PR that adds a weak type to the contract packages or the hub's
+# handlers is refused, counted on the merge result (scripts/ci/merge_wire_types.py). It refuses a description that links
+# no issue and a title or description that is not English (scripts/hooks/pr_text_check.py, #22564), and a merge
+# that raises any ratchet baseline (changed_ratchets.py)
 # or adds assistant root package files or Service fields without allowance rows (scripts/ci/merge_assistant_root.py).
 # A PR that changes a doc also gets the docs checks on its merge (scripts/ci/merge_docs_checks.py, #23256).
 # The Go files it changes must be gofmt-formatted (scripts/ci/merge_gofmt.py).
@@ -152,11 +152,11 @@ if [ "$voice_record" -eq 1 ]; then
 elif [ "$voice_record" -ne 0 ]; then
   echo "merge-pr: #$pr not merged: the voice package record check could not run (above); fix that and run merge-pr.sh again" >&2; exit 1
 fi
-# A PR that changes Persona Core gets strict Core review instead of a required label (#17195). The core-change check
-# is advisory: it reports which core files changed and whether a label / reason section is present, but does not block
-# the merge. The label and description come from the snapshot above; the changed files from the diff of the verified
+# The local check reports missing metadata and exits 0 (#17195). Managed review requires the core-change label
+# and substantive Q1-Q3 answers under "## Why this must change the core" for changes classified as Core.
+# The label and description come from the snapshot above, the changed files from the diff of the verified
 # head itself (no renames: a moved file lists both names), never from the PR files API, which follows the PR if it moves.
-# Module-only, docs-only and tests-only PRs pass untouched.
+# Explicit guard entries in schema/core-paths.txt count even when they are tests.
 git -C "$root" diff --no-renames --name-only -z "$base_sha...$head" > "$tmp/changed-files" \
   || { echo "merge-pr: could not list the files #$pr changes" >&2; exit 1; }
 if python3 -c 'import sys; sys.exit(0 if any(p.startswith(b"integrations/antigravity/") for p in open(sys.argv[1], "rb").read().split(b"\0")) else 1)' "$tmp/changed-files"; then

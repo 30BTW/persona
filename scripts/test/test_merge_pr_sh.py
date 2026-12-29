@@ -140,8 +140,8 @@ class MergePrTests(unittest.TestCase):
         calls = [json.loads(line) for line in self.log.read_text(encoding="utf-8").splitlines()] if self.log.exists() else []
         return result, calls
 
-    def test_a_core_change_merges_without_the_label_advisory(self):
-        """core-change-check.py (#17195): a PR that changes a core path merges without the label; the check is advisory."""
+    def test_local_core_notice_does_not_block_the_wrapper(self):
+        """core-change-check.py (#17195): the local wrapper reports metadata independently of managed review."""
         core = ["server/internal/hub/hub.go"]
         why = "Fixes #6\n\n## Why this must change the core\n\nThe hub must route the new frame.\n"
         for name, labels, body in (("no label, no section", (), "Fixes #6"), ("no label", (), why),

@@ -4,15 +4,12 @@
     scripts/hooks/core-change-check.py [--snapshot <file>] [--files-from <file>] <PR number>
 
 Reads the PR's changed files, labels and description through the GitHub CLI (merge-pr.sh passes the changed files of the exact
-head it verified with --files-from, so they cannot differ from what it merges). Persona Core has no UI: the check covers
-tier `core` of schema/core-paths.txt only (the server core, the clients' headless code, the foundation interfaces). A PR
-that changes only the default panel (the clients' interface code), modules, docs or tests passes untouched. When it changes
-a tier-core path (a test-only change does not count) the PR must carry the label `core-change` and its description
-must have a `## Why this must change the core` section with at least one real line. Anything else passes untouched:
-module-only, docs-only and tests-only PRs. Exit 0 = ok, 1 = the PR needs the label or the section, 2 = could not read the PR.
+head it verified with --files-from). Classify paths using schema/core-paths.txt. Ordinary tests are exempt,
+but explicit guard entries count as Core even when they are tests.
 
-The PR text is data: it is only searched, never run. scripts/hooks/merge-pr.sh calls this before it merges, and a workflow
-may call it the same way (the proposal is in the issue).
+The local check reports missing metadata and exits 0 (#17195). Invalid arguments or unreadable inputs exit 2.
+Managed review requires the `core-change` label and substantive Q1-Q3 answers under `## Why this must change the core`.
+The PR text is data. Only check for the first non-placeholder line here and leave the assessment to reviewers.
 """
 import json
 from pathlib import Path
@@ -44,7 +41,10 @@ CORE_REASON_QUESTIONS = (
     "Q3 Confirm the change does not hardcode one channel, one vendor or one vertical workflow into Core; name the domain-neutral capability.",
 )
 GUIDANCE = "\n".join(
-    ["Extension-first triage (#34326): the `## Why this must change the core` answer should address all three falsifiable questions.",
+    ["This local check is advisory (#17195). Managed review requires the `core-change` label, Core owners' review, "
+     "and substantive answers to Q1-Q3 under `## Why this must change the core`.",
+     "Ordinary tests are exempt, but explicit guard entries in schema/core-paths.txt count even when they are tests.",
+     "Extension-first triage (#34326)",
      "  " + TRIAGE_LADDER]
     + ["  " + question for question in CORE_REASON_QUESTIONS]
 )
@@ -82,12 +82,10 @@ def reason(body):
 def evaluate(files, labels, body):
     """(ok, message) for a PR with these changed files (renames: both names), label names and description.
 
-    Advisory only (#17195): a Core change no longer needs the `core-change` label or a reason section to merge.
-    The reviewer applies the Core rules strictly instead. This still reports which core files changed and whether
-    a label / reason section is present, for visibility; `ok` is always True."""
+    The local notice always returns True. Finding a reason line does not establish that the answers satisfy managed review."""
     touched = core_paths.core_files(files)
     if not touched:
-        return True, "core-change-check: no tier-core path changed (panel, module, docs and test changes are free); nothing to add"
+        return True, "core-change-check: no tier-core path changed; nothing to add"
     missing = []
     if LABEL not in labels:
         missing.append(f"the label `{LABEL}`")
@@ -97,8 +95,7 @@ def evaluate(files, labels, body):
     more = f"\n  … and {len(touched) - LISTED} more" if len(touched) > LISTED else ""
     listing = f"{len(touched)} tier-core file{'s' * (len(touched) != 1)} changed (tier core of schema/core-paths.txt):\n{shown}{more}"
     if missing:
-        return True, ("core-change-check: this PR changes Persona Core (tier core: no UI); it gets strict Core review "
-                      "(#17195) and does not need a label to merge. For visibility you may still add: "
+        return True, ("core-change-check: this PR changes Persona Core (tier core: no UI). Missing: "
                       + "; ".join(missing) + ".\n" + listing + "\n" + GUIDANCE)
     return True, "core-change-check: core change with label and reason.\n" + listing + "\n" + GUIDANCE
 
