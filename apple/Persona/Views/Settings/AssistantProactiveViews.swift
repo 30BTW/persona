@@ -1519,13 +1519,10 @@ struct AssistantMemoryEntry: Identifiable, Hashable {
 
 struct AssistantMemoryView: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.tabIsActive) private var tabIsActive
     @State private var page: AssistantMemoryModel
     @State private var dreaming = MemoryDreamingModel()
     @State private var dreamHistory = MemoryDreamHistoryModel()
     @State private var dreamProposals = MemoryDreamProposalsModel()
-    @State private var proposalsMounted = false
     /// The health space's memory (Health › Health Memory, docs/assistant/health.md) instead of the assistant's.
     private var health: Bool { page.space == Session.healthSpace }
     private var showDreaming: Bool { !health && dreaming.value != nil }
@@ -1538,20 +1535,6 @@ struct AssistantMemoryView: View {
 
     private var proposalsScope: MemoryDreamProposalsScope {
         MemoryDreamProposalsScope(hub: model.hub?.group, assistant: model.assistantSwitches)
-    }
-
-    private struct ProposalsVisibility: Equatable {
-        var mounted: Bool
-        var tabActive: Bool
-        var sceneActive: Bool
-    }
-
-    private var proposalsVisibility: ProposalsVisibility {
-        ProposalsVisibility(
-            mounted: proposalsMounted && showDreaming && !health,
-            tabActive: tabIsActive,
-            sceneActive: VisibleScenePolicy.permits(scenePhase)
-        )
     }
 
     init(space: String? = nil) { _page = State(initialValue: AssistantMemoryModel(space: space)) }
@@ -1643,21 +1626,16 @@ struct AssistantMemoryView: View {
         .navigationDestination(item: $debugOpen) { AssistantMemoryDetail(initial: $0, page: page) }
         .task { await load() }
         .onAppear {
-            proposalsMounted = true
             dreamProposals.onApprovedRun = { _ in await dreamHistory.load() }
             dreamProposals.onMemoryChanged = { await page.load() }
         }
-        .onDisappear { proposalsMounted = false }
-        .onChange(of: proposalsVisibility, initial: true) { _, visibility in
-            Task {
-                await dreamProposals.updateVisibility(
-                    mounted: visibility.mounted,
-                    tabActive: visibility.tabActive,
-                    sceneActive: visibility.sceneActive,
-                    scope: proposalsScope,
-                    api: model.api
-                )
-            }
+        .background {
+            MemoryDreamProposalsVisibilityWatcher(
+                proposals: dreamProposals,
+                enabled: showDreaming,
+                scope: proposalsScope,
+                api: model.api
+            )
         }
         .refreshable {
             await load()
@@ -1715,6 +1693,86 @@ struct AssistantMemoryView: View {
             debugOpen = page.entries.first
         }
         #endif
+    }
+}
+
+/// Isolates `@Environment(\.scenePhase)` and `@Environment(\.tabIsActive)` reads from `AssistantMemoryView`
+/// so tab and scene transitions only update proposal visibility without invalidating the memory `List`.
+struct MemoryDreamProposalsVisibilityWatcher: View {
+    let proposals: MemoryDreamProposalsModel
+    let enabled: Bool
+    let scope: MemoryDreamProposalsScope
+    let api: APIClient?
+
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.tabIsActive) private var tabIsActive
+    @State private var mounted = false
+
+    struct Snapshot: Equatable, Sendable {
+        var mounted: Bool
+        var tabActive: Bool
+        var sceneActive: Bool
+    }
+
+    static func snapshot(
+        mounted: Bool,
+        enabled: Bool,
+        tabActive: Bool,
+        scenePhase: ScenePhase
+    ) -> Snapshot {
+        Snapshot(
+            mounted: mounted && enabled,
+            tabActive: tabActive,
+            sceneActive: VisibleScenePolicy.permits(scenePhase)
+        )
+    }
+
+    private var proposalsVisibility: Snapshot {
+        Self.snapshot(
+            mounted: mounted,
+            enabled: enabled,
+            tabActive: tabIsActive,
+            scenePhase: scenePhase
+        )
+    }
+
+    var body: some View {
+        Color.clear
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .onAppear { mounted = true }
+            .onDisappear {
+                let wasMounted = mounted
+                mounted = false
+                if wasMounted && enabled {
+                    let hidden = Self.snapshot(
+                        mounted: false,
+                        enabled: enabled,
+                        tabActive: tabIsActive,
+                        scenePhase: scenePhase
+                    )
+                    Task {
+                        await proposals.updateVisibility(
+                            mounted: hidden.mounted,
+                            tabActive: hidden.tabActive,
+                            sceneActive: hidden.sceneActive,
+                            scope: scope,
+                            api: api
+                        )
+                    }
+                }
+            }
+            .onChange(of: proposalsVisibility, initial: true) { _, visibility in
+                Task {
+                    await proposals.updateVisibility(
+                        mounted: visibility.mounted,
+                        tabActive: visibility.tabActive,
+                        sceneActive: visibility.sceneActive,
+                        scope: scope,
+                        api: api
+                    )
+                }
+            }
     }
 }
 

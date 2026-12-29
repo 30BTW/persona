@@ -1567,6 +1567,74 @@ private struct ProposalsSeededRNG {
     return driver.violations
 }
 
+#if canImport(UIKit)
+@Observable @MainActor private final class ProposalsWatcherEnvState {
+    var tabActive = true
+    var scenePhase: ScenePhase = .active
+    var enabled = true
+    var mounted = true
+}
+
+@MainActor private final class ProposalsWatcherBodyCounter {
+    var count = 0
+}
+
+private struct ProposalsWatcherIsolatedHost: View, Equatable {
+    let counter: ProposalsWatcherBodyCounter
+    let proposals: MemoryDreamProposalsModel
+    let enabled: Bool
+    let scope: MemoryDreamProposalsScope
+    let api: APIClient
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.counter === rhs.counter
+            && lhs.proposals === rhs.proposals
+            && lhs.enabled == rhs.enabled
+            && lhs.scope == rhs.scope
+    }
+
+    var body: some View {
+        counter.count += 1
+        return Color.clear
+            .background {
+                MemoryDreamProposalsVisibilityWatcher(
+                    proposals: proposals,
+                    enabled: enabled,
+                    scope: scope,
+                    api: api
+                )
+            }
+    }
+}
+
+private struct ProposalsWatcherContainer: View {
+    let env: ProposalsWatcherEnvState
+    let counter: ProposalsWatcherBodyCounter
+    let proposals: MemoryDreamProposalsModel
+    let scope: MemoryDreamProposalsScope
+    let api: APIClient
+
+    var body: some View {
+        Group {
+            if env.mounted {
+                ProposalsWatcherIsolatedHost(
+                    counter: counter,
+                    proposals: proposals,
+                    enabled: env.enabled,
+                    scope: scope,
+                    api: api
+                )
+                .equatable()
+            } else {
+                Color.clear
+            }
+        }
+        .environment(\.tabIsActive, env.tabActive)
+        .environment(\.scenePhase, env.scenePhase)
+    }
+}
+#endif
+
 @MainActor
 struct MemoryDreamProposalsModelTests {
     private static let repoRoot = URL(fileURLWithPath: #filePath)
@@ -3225,15 +3293,421 @@ struct MemoryDreamProposalsModelTests {
         let proactiveURL = Self.repoRoot.appending(path: "apple/Persona/Views/Settings/AssistantProactiveViews.swift")
         let proactiveSource = try String(contentsOf: proactiveURL, encoding: .utf8)
         #expect(proactiveSource.contains("MemoryDreamProposalsSection(model: dreamProposals, scope: proposalsScope, api: model.api)"))
+        #expect(proactiveSource.contains("MemoryDreamProposalsVisibilityWatcher("))
         #expect(proactiveSource.contains("dreamProposals.onApprovedRun"))
         #expect(proactiveSource.contains("dreamProposals.onMemoryChanged"))
-        #expect(proactiveSource.contains("dreamProposals.updateVisibility"))
+        #expect(proactiveSource.contains("proposals.updateVisibility("))
         #expect(proactiveSource.contains("dreamProposals.observe"))
         #expect(proactiveSource.contains("dreamProposals.reset()"))
         #expect(proactiveSource.contains("VisibleScenePolicy.permits(scenePhase)"))
         #expect(proactiveSource.contains("proposalsVisibility"))
         #expect(proactiveSource.contains("proposalsScope"))
     }
+
+    @Test func loadTicketAndLoadingClearOnCancellationAfterGetReturns() async throws {
+        // 1. Pull-to-refresh recovers after a cancelled load returns past the GET.
+        let refreshHub = ManualProposalsHub(url: mdpAlphaURL)
+        let refreshModel = makeProposalsModel(refreshHub)
+        let (firstTask, firstFlag) = startProposalsTask {
+            await refreshModel.load(scope: Self.alphaScope, api: refreshHub.client)
+        }
+        let firstGet = try #require(await waitForNewProposalsPending(refreshHub, method: "GET", path: mdpPath, excluding: []))
+        #expect(refreshModel.loading)
+        firstTask.cancel()
+        refreshHub.complete(firstGet.id, json: mdpResponseJSON(mdpListA, regressionCount: 2))
+        #expect(await waitForProposalsFlag(firstFlag))
+        _ = await firstTask.result
+        #expect(!refreshModel.loading, "cancelled early-return must clear loading")
+        #expect(!refreshModel.loaded)
+        #expect(refreshModel.proposals.isEmpty)
+
+        let (retryTask, retryFlag) = startProposalsTask {
+            await refreshModel.load(scope: Self.alphaScope, api: refreshHub.client)
+        }
+        let retryGet = await waitForNewProposalsPending(refreshHub, method: "GET", path: mdpPath, excluding: [firstGet.id])
+        #expect(retryGet != nil, "pull-to-refresh must issue a new GET instead of coalescing behind a stale ticket")
+        if let retryGet {
+            refreshHub.complete(retryGet.id, json: mdpResponseJSON(mdpListA, regressionCount: 2))
+        }
+        #expect(await waitForProposalsFlag(retryFlag))
+        _ = await retryTask.result
+        #expect(refreshModel.loaded)
+        #expect(!refreshModel.loading)
+        #expect(refreshModel.proposals.map(\.id.rawValue) == ["prop-a", "prop-b"])
+
+        // 2. Visibility transitions recover after a cancelled load returns past the GET.
+        let visibilityHub = ManualProposalsHub(url: mdpAlphaURL)
+        let visibilityModel = makeProposalsModel(visibilityHub)
+        await visibilityModel.updateVisibility(mounted: true, tabActive: true, sceneActive: false, scope: Self.alphaScope, api: visibilityHub.client)
+        let (visTask, visFlag) = startProposalsTask {
+            await visibilityModel.updateVisibility(sceneActive: true, scope: Self.alphaScope, api: visibilityHub.client)
+        }
+        let visFirstGet = try #require(await waitForNewProposalsPending(visibilityHub, method: "GET", path: mdpPath, excluding: []))
+        visTask.cancel()
+        visibilityHub.complete(visFirstGet.id, json: mdpResponseJSON(mdpListA, regressionCount: 1))
+        #expect(await waitForProposalsFlag(visFlag))
+        _ = await visTask.result
+        #expect(!visibilityModel.loading)
+
+        await visibilityModel.updateVisibility(tabActive: false, scope: Self.alphaScope, api: visibilityHub.client)
+        let (visRecoverTask, visRecoverFlag) = startProposalsTask {
+            await visibilityModel.updateVisibility(tabActive: true, scope: Self.alphaScope, api: visibilityHub.client)
+        }
+        let visSecondGet = await waitForNewProposalsPending(visibilityHub, method: "GET", path: mdpPath, excluding: [visFirstGet.id])
+        #expect(visSecondGet != nil, "visibility update must issue a fresh GET after cancelled early-return")
+        if let visSecondGet {
+            visibilityHub.complete(visSecondGet.id, json: mdpResponseJSON(mdpListB, regressionCount: 1))
+        }
+        #expect(await waitForProposalsFlag(visRecoverFlag))
+        _ = await visRecoverTask.result
+        #expect(visibilityModel.loaded)
+        #expect(!visibilityModel.loading)
+        #expect(visibilityModel.proposals.map(\.id.rawValue) == ["prop-b", "prop-c"])
+
+        // 3. Subsequent observe polling recovers after a cancelled observe returns past the GET.
+        let pollHub = ManualProposalsHub(url: mdpAlphaURL)
+        let pollModel = makeProposalsModel(pollHub)
+        let (obsTask1, obsFlag1) = startProposalsTask {
+            await pollModel.observe(scope: Self.alphaScope, api: pollHub.client)
+        }
+        let pollFirstGet = try #require(await waitForNewProposalsPending(pollHub, method: "GET", path: mdpPath, excluding: []))
+        obsTask1.cancel()
+        pollHub.complete(pollFirstGet.id, json: mdpResponseJSON(mdpListA, regressionCount: 1))
+        #expect(await waitForProposalsFlag(obsFlag1))
+        _ = await obsTask1.result
+        #expect(!pollModel.loading)
+
+        let (obsTask2, obsFlag2) = startProposalsTask {
+            await pollModel.observe(scope: Self.alphaScope, api: pollHub.client)
+        }
+        let pollSecondGet = await waitForNewProposalsPending(pollHub, method: "GET", path: mdpPath, excluding: [pollFirstGet.id])
+        #expect(pollSecondGet != nil, "later observe loop must issue a fresh GET instead of coalescing behind a stale ticket")
+        if let pollSecondGet {
+            pollHub.complete(pollSecondGet.id, json: mdpResponseJSON(mdpListAOnlyA, regressionCount: 0))
+        }
+        #expect(await pumpProposals({ pollModel.loaded && !pollModel.loading }))
+        obsTask2.cancel()
+        #expect(await waitForProposalsFlag(obsFlag2))
+        _ = await obsTask2.result
+        #expect(pollModel.proposals.map(\.id.rawValue) == ["prop-a"])
+    }
+
+    @Test func cancelledLoadWithQueuedTrailingLoadClearsTicketAndRecovers() async throws {
+        let hub = ManualProposalsHub(url: mdpAlphaURL)
+        let model = makeProposalsModel(hub)
+
+        let (firstTask, firstFlag) = startProposalsTask {
+            await model.load(scope: Self.alphaScope, api: hub.client)
+        }
+        let firstGet = try #require(await waitForNewProposalsPending(hub, method: "GET", path: mdpPath, excluding: []))
+        #expect(model.loading)
+
+        let (coalescedTask, coalescedFlag) = startProposalsTask {
+            await model.load(scope: Self.alphaScope, api: hub.client)
+        }
+        #expect(await waitForProposalsFlag(coalescedFlag))
+        _ = await coalescedTask.result
+        #expect(hub.sentCount("GET", path: mdpPath) == 1)
+
+        firstTask.cancel()
+        hub.complete(firstGet.id, json: mdpResponseJSON(mdpListA, regressionCount: 1))
+        #expect(await waitForProposalsFlag(firstFlag))
+        _ = await firstTask.result
+
+        #expect(!model.loading, "cancelled load with queued trailing flag must clear loading")
+        #expect(hub.sentCount("GET", path: mdpPath) == 1, "cancelled task must not launch a doomed trailing GET")
+
+        let (freshTask, freshFlag) = startProposalsTask {
+            await model.load(scope: Self.alphaScope, api: hub.client)
+        }
+        let freshGet = await waitForNewProposalsPending(hub, method: "GET", path: mdpPath, excluding: [firstGet.id])
+        #expect(freshGet != nil, "fresh load after cancelled trailing load must issue a GET")
+        if let freshGet {
+            hub.complete(freshGet.id, json: mdpResponseJSON(mdpListB, regressionCount: 1))
+        }
+        #expect(await waitForProposalsFlag(freshFlag))
+        _ = await freshTask.result
+        #expect(hub.sentCount("GET", path: mdpPath) == 2, "stale trailing flag must not cause a duplicate GET")
+        #expect(model.loaded)
+        #expect(!model.loading)
+        #expect(model.proposals.map(\.id.rawValue) == ["prop-b", "prop-c"])
+    }
+
+    @Test func staleCancelledLoadDoesNotClearNewerTicketOrLoading() async throws {
+        // 1. Scope switch + newer load in flight: stale cancelled load must not clear newer ticket or loading.
+        let hubA = ManualProposalsHub(url: mdpAlphaURL, firstID: 100)
+        let hubB = ManualProposalsHub(url: mdpBetaURL, firstID: 200)
+        let model = MemoryDreamProposalsModel(
+            deps: AssistantDeps(api: { nil }, report: { _ in }, toast: { _ in }, open: { _ in })
+        )
+
+        let (oldTask, oldFlag) = startProposalsTask {
+            await model.load(scope: Self.alphaScope, api: hubA.client)
+        }
+        let oldGet = try #require(await waitForNewProposalsPending(hubA, method: "GET", path: mdpPath, excluding: []))
+        #expect(model.loading)
+
+        let (newTask, newFlag) = startProposalsTask {
+            await model.load(scope: Self.betaScope, api: hubB.client)
+        }
+        let newGet = try #require(await waitForNewProposalsPending(hubB, method: "GET", path: mdpPath, excluding: []))
+        #expect(model.loading)
+
+        oldTask.cancel()
+        hubA.complete(oldGet.id, json: mdpResponseJSON(mdpListA, regressionCount: 2))
+        #expect(await waitForProposalsFlag(oldFlag))
+        _ = await oldTask.result
+
+        #expect(model.loading, "stale cancelled load must not clear newer scope loading state")
+        let (coalescedTask, coalescedFlag) = startProposalsTask {
+            await model.load(scope: Self.betaScope, api: hubB.client)
+        }
+        let coalescedSettled = await waitForProposalsFlag(coalescedFlag)
+        #expect(coalescedSettled, "stale cancelled load must not clear newer activeLoadTicket")
+        if !coalescedSettled {
+            coalescedTask.cancel()
+            for req in hubB.pending where req.id != newGet.id {
+                hubB.complete(req.id, error: URLError(.cancelled))
+            }
+        }
+        _ = await coalescedTask.result
+        #expect(hubB.sentCount("GET", path: mdpPath) == 1, "stale cancelled load must not clear newer activeLoadTicket")
+
+        hubB.complete(newGet.id, json: mdpResponseJSON(mdpListB, regressionCount: 1))
+        if let trailingGet = await waitForNewProposalsPending(hubB, method: "GET", path: mdpPath, excluding: [newGet.id]) {
+            hubB.complete(trailingGet.id, json: mdpResponseJSON(mdpListBOnly, regressionCount: 0))
+        }
+        if !(await waitForProposalsFlag(newFlag)) {
+            newTask.cancel()
+            for req in hubB.pending { hubB.complete(req.id, error: URLError(.cancelled)) }
+        }
+        _ = await newTask.result
+        #expect(model.loaded)
+        #expect(!model.loading)
+        #expect(model.proposals.map(\.id.rawValue) == ["prop-b"])
+
+        // 2. Same-scope decision reload takeover: stale cancelled load must not clear decision reload ticket.
+        let sameHub = ManualProposalsHub(url: mdpAlphaURL, firstID: 300)
+        let sameModel = makeProposalsModel(sameHub)
+        let (seedTask, seedFlag) = startProposalsTask {
+            await sameModel.load(scope: Self.alphaScope, api: sameHub.client)
+        }
+        let seedGet = try #require(await waitForNewProposalsPending(sameHub, method: "GET", path: mdpPath, excluding: []))
+        sameHub.complete(seedGet.id, json: mdpResponseJSON(mdpListA, regressionCount: 1))
+        #expect(await waitForProposalsFlag(seedFlag))
+        _ = await seedTask.result
+
+        let (staleTask, staleFlag) = startProposalsTask {
+            await sameModel.load(scope: Self.alphaScope, api: sameHub.client)
+        }
+        let staleGet = try #require(await waitForNewProposalsPending(sameHub, method: "GET", path: mdpPath, excluding: [seedGet.id]))
+
+        let (decideTask, decideFlag) = startProposalsTask {
+            await sameModel.decide(MemoryDreamProposalID("prop-a"), action: .reject)
+        }
+        let postReq = try #require(await waitForNewProposalsPending(sameHub, method: "POST", path: "\(mdpPath)/prop-a/reject", excluding: []))
+        sameHub.complete(postReq.id, json: mdpDecisionJSON(id: "prop-a", action: "reject"))
+        let reloadGet = try #require(await waitForNewProposalsPending(sameHub, method: "GET", path: mdpPath, excluding: [seedGet.id, staleGet.id]))
+        #expect(sameModel.loading)
+
+        staleTask.cancel()
+        sameHub.complete(staleGet.id, json: mdpResponseJSON(mdpListA, regressionCount: 1))
+        #expect(await waitForProposalsFlag(staleFlag))
+        _ = await staleTask.result
+
+        #expect(sameModel.loading, "stale cancelled load must not clear decision reload loading state")
+        let (probeTask, probeFlag) = startProposalsTask {
+            await sameModel.load(scope: Self.alphaScope, api: sameHub.client)
+        }
+        let probeSettled = await waitForProposalsFlag(probeFlag)
+        #expect(probeSettled, "probe load must coalesce behind active decision reload ticket")
+        if !probeSettled {
+            probeTask.cancel()
+            for req in sameHub.pending where req.id != reloadGet.id {
+                sameHub.complete(req.id, error: URLError(.cancelled))
+            }
+        }
+        _ = await probeTask.result
+        #expect(sameHub.sentCount("GET", path: mdpPath) == 3, "probe load must coalesce behind active decision reload ticket")
+
+        sameHub.complete(reloadGet.id, json: mdpResponseJSON(mdpListBOnly, regressionCount: 0))
+        if let postTrailingGet = await waitForNewProposalsPending(sameHub, method: "GET", path: mdpPath, excluding: [seedGet.id, staleGet.id, reloadGet.id]) {
+            sameHub.complete(postTrailingGet.id, json: mdpResponseJSON(mdpListBOnly, regressionCount: 0))
+        }
+        if !(await waitForProposalsFlag(decideFlag)) {
+            decideTask.cancel()
+            for req in sameHub.pending { sameHub.complete(req.id, error: URLError(.cancelled)) }
+        }
+        _ = await decideTask.result
+        #expect(!sameModel.loading)
+        #expect(sameModel.proposals.map(\.id.rawValue) == ["prop-b"])
+    }
+
+    @Test func assistantMemoryViewIsolatesVisibilityReadsIntoWatcher() throws {
+        let proactiveURL = Self.repoRoot.appending(path: "apple/Persona/Views/Settings/AssistantProactiveViews.swift")
+        let proactiveSource = try String(contentsOf: proactiveURL, encoding: .utf8)
+
+        let viewStart = try #require(proactiveSource.range(of: "struct AssistantMemoryView: View {"))
+        let viewEnd = try #require(proactiveSource.range(of: "\n}\n", range: viewStart.upperBound..<proactiveSource.endIndex))
+        let memoryViewSlice = String(proactiveSource[viewStart.lowerBound..<viewEnd.upperBound])
+
+        #expect(!memoryViewSlice.contains("@Environment(\\.scenePhase)"), "AssistantMemoryView must not read scenePhase directly")
+        #expect(!memoryViewSlice.contains("@Environment(\\.tabIsActive)"), "AssistantMemoryView must not read tabIsActive directly")
+        #expect(!memoryViewSlice.contains("scenePhase"), "AssistantMemoryView must not reference scenePhase")
+        #expect(!memoryViewSlice.contains("tabIsActive"), "AssistantMemoryView must not reference tabIsActive")
+        #expect(!memoryViewSlice.contains("proposalsMounted"), "AssistantMemoryView must not track proposalsMounted in view state")
+        #expect(memoryViewSlice.contains("MemoryDreamProposalsVisibilityWatcher("), "AssistantMemoryView must delegate visibility observation to a dedicated watcher")
+
+        let watcherStart = try #require(proactiveSource.range(of: "struct MemoryDreamProposalsVisibilityWatcher: View {"))
+        let watcherTail = String(proactiveSource[watcherStart.lowerBound..<proactiveSource.endIndex])
+        #expect(watcherTail.contains("@Environment(\\.scenePhase)"))
+        #expect(watcherTail.contains("@Environment(\\.tabIsActive)"))
+        #expect(watcherTail.contains("VisibleScenePolicy.permits(scenePhase)"))
+        #expect(watcherTail.contains("proposals.updateVisibility("))
+    }
+
+    @Test func visibilityWatcherSnapshotBoundaries() {
+        let visible = MemoryDreamProposalsVisibilityWatcher.snapshot(
+            mounted: true,
+            enabled: true,
+            tabActive: true,
+            scenePhase: .active
+        )
+        #expect(visible == .init(mounted: true, tabActive: true, sceneActive: true))
+
+        let disabled = MemoryDreamProposalsVisibilityWatcher.snapshot(
+            mounted: true,
+            enabled: false,
+            tabActive: true,
+            scenePhase: .active
+        )
+        #expect(disabled == .init(mounted: false, tabActive: true, sceneActive: true))
+
+        let unmounted = MemoryDreamProposalsVisibilityWatcher.snapshot(
+            mounted: false,
+            enabled: true,
+            tabActive: true,
+            scenePhase: .active
+        )
+        #expect(unmounted == .init(mounted: false, tabActive: true, sceneActive: true))
+
+        let hiddenTab = MemoryDreamProposalsVisibilityWatcher.snapshot(
+            mounted: true,
+            enabled: true,
+            tabActive: false,
+            scenePhase: .active
+        )
+        #expect(hiddenTab == .init(mounted: true, tabActive: false, sceneActive: true))
+
+        let backgroundScene = MemoryDreamProposalsVisibilityWatcher.snapshot(
+            mounted: true,
+            enabled: true,
+            tabActive: true,
+            scenePhase: .background
+        )
+        #expect(backgroundScene == .init(mounted: true, tabActive: true, sceneActive: false))
+
+        let inactiveScene = MemoryDreamProposalsVisibilityWatcher.snapshot(
+            mounted: true,
+            enabled: true,
+            tabActive: true,
+            scenePhase: .inactive
+        )
+        #expect(inactiveScene == .init(mounted: true, tabActive: true, sceneActive: VisibleScenePolicy.permits(.inactive)))
+    }
+
+    #if canImport(UIKit)
+    @Test @MainActor func visibilityWatcherDrivesProposalLoadingWithoutInvalidatingParentBody() async throws {
+        let hub = ManualProposalsHub(url: mdpAlphaURL)
+        let model = makeProposalsModel(hub)
+        let env = ProposalsWatcherEnvState()
+        let counter = ProposalsWatcherBodyCounter()
+
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let host = UIHostingController(
+            rootView: ProposalsWatcherContainer(
+                env: env,
+                counter: counter,
+                proposals: model,
+                scope: Self.alphaScope,
+                api: hub.client
+            )
+        )
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 320, height: 240)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+        let firstGet = try #require(await waitForNewProposalsPending(hub, method: "GET", path: mdpPath, excluding: []))
+        hub.complete(firstGet.id, json: mdpResponseJSON(mdpListA, regressionCount: 1))
+        #expect(await pumpProposals({ model.loaded && !model.loading }))
+        try await Task.sleep(for: .milliseconds(80))
+        let baselineBodies = counter.count
+        #expect(baselineBodies >= 1)
+
+        @MainActor func probeGatedLoad(expectedSentCount: Int, message: Comment) async {
+            let existing = Set(hub.pending.map(\.id))
+            let (probeTask, probeFlag) = startProposalsTask {
+                await model.load(scope: Self.alphaScope, api: hub.client)
+            }
+            let settled = await waitForProposalsFlag(probeFlag, limit: 200)
+            #expect(settled, message)
+            #expect(hub.sentCount("GET", path: mdpPath) == expectedSentCount, message)
+            if !settled {
+                probeTask.cancel()
+                for req in hub.pending where !existing.contains(req.id) {
+                    hub.complete(req.id, error: URLError(.cancelled))
+                }
+            }
+            _ = await probeTask.result
+        }
+
+        // Switching tabIsActive must update proposal gating without re-evaluating parent body.
+        env.tabActive = false
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(80))
+        await probeGatedLoad(expectedSentCount: 1, message: "hidden tab must gate proposal loads")
+        #expect(counter.count == baselineBodies, "tabIsActive false must not re-evaluate parent body")
+
+        env.tabActive = true
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+        let tabResumeGet = try #require(await waitForNewProposalsPending(hub, method: "GET", path: mdpPath, excluding: [firstGet.id]))
+        hub.complete(tabResumeGet.id, json: mdpResponseJSON(mdpListB, regressionCount: 1))
+        #expect(await pumpProposals({ !model.loading && model.proposals.map(\.id.rawValue) == ["prop-b", "prop-c"] }))
+        #expect(counter.count == baselineBodies, "tabIsActive true must not re-evaluate parent body")
+
+        // Switching scenePhase must update proposal gating without re-evaluating parent body.
+        env.scenePhase = .background
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(80))
+        await probeGatedLoad(expectedSentCount: 2, message: "background scene must gate proposal loads")
+        #expect(counter.count == baselineBodies, "scenePhase background must not re-evaluate parent body")
+
+        env.scenePhase = .active
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+        let sceneResumeGet = try #require(await waitForNewProposalsPending(hub, method: "GET", path: mdpPath, excluding: [firstGet.id, tabResumeGet.id]))
+        hub.complete(sceneResumeGet.id, json: mdpResponseJSON(mdpListAOnlyA, regressionCount: 0))
+        #expect(await pumpProposals({ !model.loading && model.proposals.map(\.id.rawValue) == ["prop-a"] }))
+        #expect(counter.count == baselineBodies, "scenePhase active must not re-evaluate parent body")
+
+        // Unmounting watcher (onDisappear) must mark proposals unmounted and gate loads.
+        env.mounted = false
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(80))
+        await probeGatedLoad(expectedSentCount: 3, message: "unmounted watcher must gate proposal loads")
+    }
+    #endif
 
     @Test func seededRandomInterleavingsMatchIndependentOracle() async {
         let violations = await runSeededProposalsDesk(policy: MemoryDreamProposalsPolicy())

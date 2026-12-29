@@ -176,6 +176,16 @@ nonisolated struct MemoryDreamProposalsPolicy: Equatable, Sendable {
             return
         }
         await performLoad(api: resolvedAPI, epoch: epoch)
+        if Task.isCancelled {
+            if epoch == scopeEpoch, trailingLoad, trailingLoadEpoch == epoch {
+                trailingLoad = false
+                trailingLoadEpoch = nil
+                if policy.gatesLoadsByVisibility && policy.rechecksTrailingVisibility && !gate.isVisible {
+                    gate.pending = true
+                }
+            }
+            return
+        }
         guard policy.queuesTrailingLoad,
               epoch == scopeEpoch,
               trailingLoad,
@@ -421,6 +431,12 @@ nonisolated struct MemoryDreamProposalsPolicy: Equatable, Sendable {
         activeLoadTicket = ticket
         loading = true
         failed = false
+        defer {
+            if activeLoadTicket == ticket {
+                activeLoadTicket = nil
+                loading = false
+            }
+        }
         do {
             let data = try await api.request("GET", path, timeout: 8)
             if policy.respectsGeneration {
@@ -428,10 +444,8 @@ nonisolated struct MemoryDreamProposalsPolicy: Equatable, Sendable {
             }
             let response = try JSON.decoder.decode(MemoryDreamProposalsResponse.self, from: data)
             if policy.respectsGeneration {
-                guard ticket == revision, epoch == scopeEpoch else { return }
+                guard ticket == revision, epoch == scopeEpoch, !Task.isCancelled else { return }
             }
-            if activeLoadTicket == ticket { activeLoadTicket = nil }
-            loading = activeLoadTicket != nil
             setProposals(response.proposals)
             regressionCount = response.regressionCount
             preferenceEvidence = response.preferenceEvidence
@@ -444,15 +458,11 @@ nonisolated struct MemoryDreamProposalsPolicy: Equatable, Sendable {
             failed = false
         } catch {
             if error.isCancellation || Task.isCancelled {
-                if activeLoadTicket == ticket { activeLoadTicket = nil }
-                loading = activeLoadTicket != nil
                 return
             }
             if policy.respectsGeneration {
                 guard ticket == revision, epoch == scopeEpoch else { return }
             }
-            if activeLoadTicket == ticket { activeLoadTicket = nil }
-            loading = activeLoadTicket != nil
             if let apiError = error as? APIError, apiError.status == 404 || apiError.status == 405 {
                 if policy.degradesMissingRoutes {
                     unavailable = true
