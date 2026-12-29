@@ -415,8 +415,12 @@ internal fun KnowledgeDetailScreen(
     val machineFlow = remember(model) { model.sessions?.machines ?: flowOf(emptyList<Machine>()) }
     val sessionRows by sessionFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     val machineRows by machineFlow.collectAsStateWithLifecycle(initialValue = emptyList())
-    val meetingTargets = remember(sessionRows, machineRows, model.namespace) {
-        meetingHandoffTargets(sessionRows, machineRows, model.namespace)
+    val assistant = currentAssistant()
+    val meetingOwner = model.owner?.takeIf { it.isNotBlank() } ?: assistant.id
+    val defaultManagerId = assistant.roster?.takeIf { assistant.group == model.namespace }?.defaultManagerId
+        ?: assistant.choice.defaultId
+    val meetingTargets = remember(sessionRows, machineRows, model.namespace, meetingOwner, defaultManagerId) {
+        meetingHandoffTargets(sessionRows, machineRows, model.namespace, meetingOwner, defaultManagerId)
     }
     val listState = rememberLazyListState()
     val scrolls = rememberCoroutineScope()

@@ -26,6 +26,7 @@ import persona.core.contracts.JsonCodec
 import persona.core.contracts.Machine
 import persona.core.contracts.Session
 import persona.core.contracts.api.KnowledgeDetail
+import persona.core.contracts.api.ManagerRoster
 import persona.core.contracts.api.MeetingHandoff
 import persona.core.contracts.parseTime
 import persona.core.designsystem.GroupPosition
@@ -60,10 +61,16 @@ internal fun meetingHandoffTargets(
     sessions: List<Session>,
     machines: List<Machine>,
     namespace: String? = null,
+    owner: String? = null,
+    defaultManagerId: String = ManagerRoster.ASSISTANT_MANAGER,
 ): List<Session> {
+    val defaultOwner = defaultManagerId.ifBlank { ManagerRoster.ASSISTANT_MANAGER }
+    val targetOwner = owner?.takeIf { it.isNotBlank() } ?: defaultOwner
     val online = machines.filter { it.online && GroupKeys.namespaceOf(it.id) == namespace }.associate { it.id to it.displayName }
     val eligible = sessions.filter {
+        val sessionOwner = it.manager?.takeIf { manager -> manager.isNotBlank() } ?: defaultOwner
         GroupKeys.namespaceOf(it.machineId) == namespace && online.containsKey(it.machineId) &&
+            sessionOwner == targetOwner &&
             !it.isSubagent && it.status != "interrupted" && it.permissionMode != "bypassPermissions"
     }
     val byKey = eligible.associateBy { it.key.path }
