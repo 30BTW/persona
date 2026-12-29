@@ -1,4 +1,4 @@
-package nodekit
+package program
 
 import (
 	"sync"
@@ -9,7 +9,7 @@ import (
 
 func TestBoundaryBeforeAtAndAfterPluginLeaseDeadline(t *testing.T) {
 	base := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
-	until := PluginLeaseDeadline(60, base)
+	until := leaseDeadline(60, base)
 	for _, tc := range []struct {
 		name string
 		now  time.Time
@@ -25,7 +25,7 @@ func TestBoundaryBeforeAtAndAfterPluginLeaseDeadline(t *testing.T) {
 			if tc.name == "missing deadline" {
 				deadline = time.Time{}
 			}
-			if got := PluginLeaseAlive(false, false, deadline, tc.now); got != tc.want {
+			if got := leaseAlive(false, false, deadline, tc.now); got != tc.want {
 				t.Fatalf("Alive at %s = %v, want %v", tc.now, got, tc.want)
 			}
 		})
@@ -34,16 +34,16 @@ func TestBoundaryBeforeAtAndAfterPluginLeaseDeadline(t *testing.T) {
 
 func TestLateRenewCannotRevive(t *testing.T) {
 	base := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
-	until := PluginLeaseDeadline(60, base)
+	until := leaseDeadline(60, base)
 	expired := false
-	if next, ok := PluginLeaseRenew(&expired, false, until, 60, until.Add(-time.Second)); !ok || !next.Equal(until.Add(59*time.Second)) {
+	if next, ok := leaseRenew(&expired, false, until, 60, until.Add(-time.Second)); !ok || !next.Equal(until.Add(59*time.Second)) {
 		t.Fatalf("early renewal: %s %v", next, ok)
 	}
 	expired = false
-	if _, ok := PluginLeaseRenew(&expired, false, until, 60, until); ok || !expired {
+	if _, ok := leaseRenew(&expired, false, until, 60, until); ok || !expired {
 		t.Fatal("a renewal at the exact deadline revived the run")
 	}
-	if next, ok := PluginLeaseRenew(&expired, false, until, 60, until.Add(time.Hour)); ok || !next.IsZero() {
+	if next, ok := leaseRenew(&expired, false, until, 60, until.Add(time.Hour)); ok || !next.IsZero() {
 		t.Fatal("a later renewal revived an expired run")
 	}
 }
@@ -51,17 +51,17 @@ func TestLateRenewCannotRevive(t *testing.T) {
 func TestAlwaysDoesNotPluginLeaseExpire(t *testing.T) {
 	base := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
 	expired := false
-	if PluginLeaseExpire(&expired, true, base, base.Add(48*time.Hour)) || expired {
+	if leaseExpire(&expired, true, base, base.Add(48*time.Hour)) || expired {
 		t.Fatal("an always-on lease expired")
 	}
-	if _, ok := PluginLeaseRenew(&expired, true, base, 60, base.Add(48*time.Hour)); !ok || expired {
+	if _, ok := leaseRenew(&expired, true, base, 60, base.Add(48*time.Hour)); !ok || expired {
 		t.Fatal("an always-on renewal was refused")
 	}
 }
 
 func TestOnlyFirstObserverOwnsStop(t *testing.T) {
 	base := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
-	until := PluginLeaseDeadline(60, base)
+	until := leaseDeadline(60, base)
 	now := until.Add(time.Second)
 	var mu sync.Mutex
 	expired := false
@@ -72,7 +72,7 @@ func TestOnlyFirstObserverOwnsStop(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			mu.Lock()
-			owned := PluginLeaseExpire(&expired, false, until, now)
+			owned := leaseExpire(&expired, false, until, now)
 			mu.Unlock()
 			if owned {
 				stops.Add(1)
@@ -87,18 +87,18 @@ func TestOnlyFirstObserverOwnsStop(t *testing.T) {
 
 func TestRestartGetsANewGeneration(t *testing.T) {
 	base := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
-	oldUntil := PluginLeaseDeadline(60, base)
+	oldUntil := leaseDeadline(60, base)
 	oldExpired := false
-	if !PluginLeaseExpire(&oldExpired, false, oldUntil, oldUntil) {
+	if !leaseExpire(&oldExpired, false, oldUntil, oldUntil) {
 		t.Fatal("the old generation did not expire at its deadline")
 	}
 	restartedAt := oldUntil.Add(time.Second)
-	newUntil := PluginLeaseDeadline(60, restartedAt)
+	newUntil := leaseDeadline(60, restartedAt)
 	newExpired := false
-	if !PluginLeaseAlive(newExpired, false, newUntil, restartedAt) || PluginLeaseExpire(&newExpired, false, newUntil, restartedAt) {
+	if !leaseAlive(newExpired, false, newUntil, restartedAt) || leaseExpire(&newExpired, false, newUntil, restartedAt) {
 		t.Fatal("a fresh start did not get a live deadline")
 	}
-	if _, ok := PluginLeaseRenew(&oldExpired, false, oldUntil, 60, restartedAt); ok {
+	if _, ok := leaseRenew(&oldExpired, false, oldUntil, 60, restartedAt); ok {
 		t.Fatal("the old generation was renewed after restart")
 	}
 }

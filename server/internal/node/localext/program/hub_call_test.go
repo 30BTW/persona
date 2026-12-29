@@ -1,4 +1,4 @@
-package node
+package program
 
 import (
 	"context"
@@ -20,15 +20,15 @@ func TestNodeProgramHubCalls(t *testing.T) {
 		call   proto.PluginNodeHubCall
 	}
 	var got []sent
-	ph := &pluginHost{running: map[string]*pluginRun{}, now: time.Now, logf: t.Logf}
-	ph.hubCaller = func(_ context.Context, method string, params, out any) error {
+	h := &Host{running: map[string]*run{}, now: time.Now, logf: t.Logf}
+	h.hubCaller = func(_ context.Context, method string, params, out any) error {
 		got = append(got, sent{method, params.(proto.PluginNodeHubCall)})
 		return json.Unmarshal([]byte(`{"id":"r1"}`), out)
 	}
-	r := &pluginRun{spec: proto.PluginNodeStart{ID: "example-helper", Revision: 42, Keep: extension.KeepLease},
+	r := &run{spec: proto.PluginNodeStart{ID: "example-helper", Revision: 42, Keep: extension.KeepLease},
 		leaseUntil: time.Now().Add(time.Hour)}
-	ph.running["example-helper"] = r
-	handle := ph.programCalls(r)
+	h.running["example-helper"] = r
+	handle := h.programCalls(r)
 	out, err := handle(context.Background(), "kb.put_recording", json.RawMessage(`{"id":"x"}`))
 	if err != nil || string(out.(json.RawMessage)) != `{"id":"r1"}` {
 		t.Fatalf("an allowlisted call: %v %v", out, err)
@@ -53,7 +53,7 @@ func TestNodeProgramHubCalls(t *testing.T) {
 	if _, err := handle(context.Background(), "kb.get", json.RawMessage(`{}`)); err == nil {
 		t.Fatal("a program whose lease ran out reached the hub")
 	}
-	ph.running["example-helper"] = &pluginRun{spec: r.spec}
+	h.running["example-helper"] = &run{spec: r.spec}
 	r.expired = false
 	if _, err := handle(context.Background(), "kb.get", json.RawMessage(`{}`)); err == nil {
 		t.Fatal("a replaced program reached the hub")

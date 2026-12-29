@@ -1,4 +1,4 @@
-package node
+package program
 
 import (
 	"os"
@@ -31,17 +31,17 @@ func TestPluginPruneArbitraryPrecisionVersionOrder(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ph := &pluginHost{dir: t.TempDir()}
+			h := &Host{dir: t.TempDir()}
 			for _, version := range append([]string{tc.current}, tc.older...) {
-				if err := os.MkdirAll(filepath.Join(ph.dir, "notes", version), 0o700); err != nil {
+				if err := os.MkdirAll(filepath.Join(h.dir, "notes", version), 0o700); err != nil {
 					t.Fatal(err)
 				}
 			}
 
-			ph.prune("notes", tc.current)
+			h.prune("notes", tc.current)
 
 			for _, version := range append([]string{tc.current}, tc.older...) {
-				_, err := os.Stat(filepath.Join(ph.dir, "notes", version))
+				_, err := os.Stat(filepath.Join(h.dir, "notes", version))
 				want := version == tc.current || version == tc.rollback
 				if (err == nil) != want {
 					t.Errorf("version %s exists = %v, want %v (stat error: %v)", version, err == nil, want, err)
