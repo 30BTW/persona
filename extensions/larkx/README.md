@@ -20,6 +20,8 @@ Use Feishu as yourself through [LarkAgentX](https://github.com/cv-cat/LarkAgentX
   - Adds the read-only `larkx_read_doc` assistant tool to read Feishu `docx`, `wiki` (pointing to docx or legacy doc), and legacy `docs` bodies as clean Markdown with outline and permission flags.
 - **Scoped trusted sender rules (`agent_trusted_rules`, 0.8.0; `require_mention`, 0.9.0; `allow_bot`, 0.12.0; wildcard `sender_id: "*"`, 0.13.0).**
   - Adds structured `agent_trusted_rules` (up to 64 rules, default empty) so authorized non-owner senders—either exact sender IDs or the single-character wildcard `"*"` for any non-owner human sender—can trigger the full `/agent` assistant by exact `chat`, all `dm`, all `group`, or `all` chats with per-rule `prefixes` (default `/agent`), opt-in `allow_mention` (default `false`; forbidden for `"*"`), opt-in `require_mention` (default `false`, required for `"*"`, requiring both a structured `@me` mention and an allowed prefix such as `@owner /agent task`), and opt-in `allow_bot` (default `false`; exact sender IDs only, forbidden for `"*"`, allowing a specific bot/agent sender on that rule while keeping anti-loop guards enforced), while keeping `guest_dm_*` fallback intact for non-matching DMs. See [Trusted sender rules](#trusted-sender-rules-080).
+- **Opt-in Owner Perspective guidance (`perspective_*`, 0.14.0).**
+  - Adds five default-off advanced settings (`perspective_enabled`, `perspective_mode`, `perspective_profile_file`, `perspective_inline_notes`, `perspective_use_memory_hints`) to inject a Decision-before-Style Owner Perspective advisory layer (Persona, Perspective heuristics, Relationship scope, Style) while keeping security, guest airlock, anti-prompt-injection, `guest_dm_review`, and confirmation gates strictly authoritative. See [Owner Perspective](#owner-perspective-0140).
 
 ## Persona Messages
 
@@ -285,3 +287,26 @@ For a user-id resolution, the connector additionally reads the conversation's ch
 The hub checks the exact Agent session, recipient allowlist, expiry, revocation, task lifetime and group permission before calling this transport and records its audit. The connector does not create or enlarge grants. `thread.page` already reads the conversation's locally received messages, including new long-connection events; it does not mark messages read. It is not a promise of an immediate remote-history refresh during connection loss.
 
 Tests use synthetic backends only. Installing, activating the hub setting, creating a grant and sending to a real recipient are separate owner-approved steps; source/mock test success is not live end-to-end acceptance.
+
+## Owner Perspective (0.14.0)
+
+Owner Perspective is strictly **opt-in** (`perspective_enabled: false` by default, zero behavior change on upgrade). All five settings live under the **Advanced** section:
+
+| Setting | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `perspective_enabled` | `boolean` | `false` | Master toggle enabling the Owner Perspective advisory section in `/agent` and delegate reply guidance. |
+| `perspective_mode` | `string` (`draft_confirm` \| `direct`) | `"draft_confirm"` | `draft_confirm` holds uncertain, sensitive, or commitment-bearing replies for owner confirmation and never weakens `guest_dm_mode`, `guest_dm_review`, or phone confirmation gates; `direct` applies Perspective framing directly while still obeying every security and confirmation gate. |
+| `perspective_profile_file` | `string` (max 200 chars) | `""` | Relative path inside the `larkx` private data directory (for example `perspective.md` or `profiles/owner.md`). Absolute paths, `..` traversal, symlinks, group/world-writable files, non-regular files, and secret/database files (`larkx.db`, `routes.json`, `.env*`, keys) are rejected; loaded content is bounded to 8,000 characters (32 KiB read cap) and skipped safely with metadata-only logging if missing or unreadable. |
+| `perspective_inline_notes` | `string` (max 4,000 chars) | `""` | Optional inline four-layer Owner Perspective heuristics for owners who prefer not to manage a separate file. |
+| `perspective_use_memory_hints` | `boolean` | `true` | Effective only while `perspective_enabled` is `true`. Instructs the assistant to consult available authorized Persona memory/relationship hints (such as `enkeep-memory` when installed and same-chat history) strictly within authorized scope and defer final wording calibration to `outbound-style` when present, without cross-extension code dependencies. |
+
+### Four-layer Decision-before-Style model
+
+When enabled, `larkx` injects an advisory `## Owner Perspective (Opt-In Advisory Layer)` section **after** immutable security, context, trusted-requester, guest-airlock, disclosure-footer, and anti-prompt-injection rules (explicitly declaring that those safety and review rules always override Perspective notes):
+
+1. **Perspective (Decision first):** Decide the owner's likely *action* before phrasing—answer directly, ask one targeted clarifying question, push back or flag risk, escalate to the owner / hold for confirmation, decline an out-of-scope commitment, or stay silent where appropriate.
+2. **Relationship:** Apply per-peer context strictly within the authorized chat scope; never leak cross-chat facts or fabricate commitments.
+3. **Persona & Style:** Match role framing, tone, and rhythm without copying literal facts from exemplars, while preserving configured AI disclosure suffixes (`agent_reply_suffix` / `guest_dm_reply_suffix`).
+4. **Memory & Outbound-Style Coordination:** Optionally reference authorized `enkeep-memory` / same-chat signals and defer final phrasing polish to `outbound-style`.
+
+Guest DM wire payloads retain their exact strict hub contract (`id`, `text`, `chat_id`, `chat_kind`, `owner`, `guest`, plus `topic_root` for groups) so guest airlock validation and `guest_dm_review` are never weakened. See [`assistant/perspective-guide.md`](assistant/perspective-guide.md) for the full 4-layer Markdown template, history distillation steps, blind testing, and draft-edit calibration workflow.

@@ -196,6 +196,30 @@
           "description": "默认关闭（sender_id 为 * 时不可开启）：拦截机器人或应用发送人（sender_type 为 bot/agent 或群成员标记为 bot）以及机器人 1:1 会话，避免自动化循环。开启后，仅此精确发送者规则中指定的机器人发送人在满足生效范围、前缀与 @我 要求时可触发完整 Agent；AI 回复末尾、撤回与系统消息等防循环护栏仍严格生效。"
         }
       }
+    },
+    "perspective_enabled": {
+      "title": "启用本人视角（Perspective）指引",
+      "description": "默认关闭（升级零变化）。开启后，在 /agent 与受委托回复指引中注入可选的「本人视角」建议块，按「先判断动作、再调整语气」的四层结构（Persona 身份角色、Perspective 决策启发式、Relationship 关系范围、Style 措辞节奏）辅助组织回复。安全规则、访客隔离、反提示注入、审核确认闸门与 AI 代答末尾始终优先于本人视角指引。"
+    },
+    "perspective_mode": {
+      "title": "本人视角生效模式",
+      "description": "仅在开启本人视角指引后生效。默认 draft_confirm：保留全部审核与确认闸门（绝不弱化 guest_dm_mode、guest_dm_review 或手机确认），对不确定、敏感或涉及外部承诺的回复优先保守起草并待本人确认；direct 直接按本人视角组织回复，仍严格遵守全部安全边界与确认闸门。",
+      "choices": {
+        "draft_confirm": "草稿优先 / 保留确认（推荐）",
+        "direct": "直接应用视角（仍遵守全部安全闸门）"
+      }
+    },
+    "perspective_profile_file": {
+      "title": "本人视角档案文件（相对路径）",
+      "description": "可选，最多 200 字符。填写位于插件私有数据目录内的相对 Markdown 路径（如 perspective.md 或 profiles/owner.md）。禁止绝对路径、.. 越界、符号链接及凭据或数据库文件，内容上限 8000 字符（超长截断）；缺失或不可读时安全跳过，不影响正常回复。"
+    },
+    "perspective_inline_notes": {
+      "title": "本人视角内联要点",
+      "description": "可选，最多 4000 字。无需单独维护文件时，可直接填写四层本人视角要点（身份角色、判断决策启发式、关系边界、表达风格）。仅在开启本人视角总开关时生效，且优先级始终低于安全协议、审阅与确认闸门。"
+    },
+    "perspective_use_memory_hints": {
+      "title": "结合记忆与外发风格提示",
+      "description": "开启本人视角后默认启用（总开关关闭时不生效）。指示助手在已授权范围内参考可用的记忆与关系线索（如已安装时的 enkeep-memory 与同会话历史），并在存在 outbound-style 时将最终措辞与排版微调交由其协同处理，无跨插件硬依赖。"
     }
   }
 }

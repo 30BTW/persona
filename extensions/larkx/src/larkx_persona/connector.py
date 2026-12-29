@@ -22,6 +22,7 @@ from .agent_trusted import (
 )
 from .guest_rules import GuestRules
 from .hooks import delivery_id
+from .perspective import PerspectiveConfig, append_perspective_to_prompt, build_perspective_section
 from .real import (
     HistoryUnreadableError, RateLimitedError, SendPreparationError, SendRejectedError, UploadError,
     _post_blocks, parse_markdown_rich_text,
@@ -448,6 +449,8 @@ class Connector:
         self._reacted_done = set()
         # The user's own /commands that go to their own address instead of the assistant (hooks.Hooks), or None.
         self.hooks = None
+        # Opt-in Owner Perspective guidance (disabled by default; zero change when off).
+        self.perspective = PerspectiveConfig()
         # Directories no picture or file may be sent from: the program's data directory (main.py sets it).
         self.private_dirs = ()
         # The files each confirmation card showed (CARD_SECONDS, CARD_MOST): {card key: (shown at, [fingerprint])}.
@@ -1540,6 +1543,15 @@ class Connector:
             context = self._trusted_requester_notice(m, trusted_scope)
         else:
             context = None
+        if self.perspective.enabled:
+            perspective_block = build_perspective_section(
+                self.perspective,
+                surface="agent",
+                reply_suffix=self.suffix,
+                log=self._log,
+            )
+            if perspective_block:
+                context = (context.rstrip() + "\n\n" + perspective_block) if context else perspective_block
         if context:
             message["forward"] = context
         parent_id = str(m.get("parent") or "").strip()
@@ -1848,6 +1860,17 @@ class Connector:
         name = ((stored or {}).get("sender_name") or m.get("sender_name")
                 or self.store.name(str(m.get("sender") or "")) or "")
         return format_trusted_requester_context(m, name, trusted_scope)
+
+    def compose_guest_perspective_prompt(self, base_prompt, *, guest_review=""):
+        """Compose a guest/delegate reply prompt with opt-in Owner Perspective placed strictly after base rules."""
+        return append_perspective_to_prompt(
+            base_prompt,
+            self.perspective,
+            surface="guest",
+            reply_suffix=self.guest_suffix,
+            guest_review=guest_review,
+            log=self._log,
+        )
 
     def _agent_context(self, m, trigger=None, *, trusted_scope="", generation=None):
         """Where the request was written, for the assistant: the chat (its name, or the other person in a direct chat),

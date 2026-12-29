@@ -1160,6 +1160,11 @@ class AgentTopicTest(unittest.TestCase):
                 "command_hook_context",
                 "command_hook_quote",
                 "message_retention_days",
+                "perspective_enabled",
+                "perspective_mode",
+                "perspective_profile_file",
+                "perspective_inline_notes",
+                "perspective_use_memory_hints",
             ],
         )
         self.assertEqual(props["message_retention_days"]["default"], 30)

@@ -80,6 +80,11 @@ class ManifestTest(unittest.TestCase):
             "command_hook_context": "advanced",
             "command_hook_quote": "advanced",
             "message_retention_days": "advanced",
+            "perspective_enabled": "advanced",
+            "perspective_mode": "advanced",
+            "perspective_profile_file": "advanced",
+            "perspective_inline_notes": "advanced",
+            "perspective_use_memory_hints": "advanced",
         }
         self.assertEqual(actual, expected)
 
@@ -237,3 +242,57 @@ class ManifestTest(unittest.TestCase):
                 self.assertTrue(labels["description"])
                 self.assertEqual(set(labels["properties"]), set(props))
                 self.assertTrue(all(item["title"] for item in labels["properties"].values()))
+
+    def test_perspective_options_are_default_off_bounded_and_localized(self):
+        props = self.manifest["configuration"]["properties"]
+        self.assertEqual(props["perspective_enabled"]["type"], "boolean")
+        self.assertIs(props["perspective_enabled"]["default"], False)
+        self.assertEqual(props["perspective_enabled"]["section"], "advanced")
+
+        mode = props["perspective_mode"]
+        self.assertEqual(mode["type"], "string")
+        self.assertEqual(mode["default"], "draft_confirm")
+        self.assertEqual(mode["section"], "advanced")
+        self.assertEqual([choice["const"] for choice in mode["oneOf"]], ["draft_confirm", "direct"])
+
+        profile_file = props["perspective_profile_file"]
+        self.assertEqual(profile_file["type"], "string")
+        self.assertEqual(profile_file["default"], "")
+        self.assertEqual(profile_file["maxLength"], 200)
+        self.assertEqual(profile_file["section"], "advanced")
+
+        inline_notes = props["perspective_inline_notes"]
+        self.assertEqual(inline_notes["type"], "string")
+        self.assertEqual(inline_notes["default"], "")
+        self.assertEqual(inline_notes["maxLength"], 4000)
+        self.assertEqual(inline_notes["section"], "advanced")
+
+        memory_hints = props["perspective_use_memory_hints"]
+        self.assertEqual(memory_hints["type"], "boolean")
+        self.assertIs(memory_hints["default"], True)
+        self.assertEqual(memory_hints["section"], "advanced")
+
+        keys = (
+            "perspective_enabled",
+            "perspective_mode",
+            "perspective_profile_file",
+            "perspective_inline_notes",
+            "perspective_use_memory_hints",
+        )
+        for language in ("en", "zh-Hans", "ja"):
+            with self.subTest(language=language):
+                path = Path(__file__).resolve().parents[1] / "l10n" / (language + ".json")
+                cfg = json.loads(path.read_text(encoding="utf-8"))["configuration"]
+                for key in keys:
+                    self.assertIn(key, cfg)
+                    self.assertTrue(cfg[key]["title"])
+                    self.assertTrue(cfg[key]["description"])
+                self.assertEqual(set(cfg["perspective_mode"]["choices"]), {"draft_confirm", "direct"})
+                self.assertTrue(all(cfg["perspective_mode"]["choices"].values()))
+
+        import sys
+        scripts_dir = Path(__file__).resolve().parents[3] / "scripts" / "extensions"
+        if str(scripts_dir) not in sys.path:
+            sys.path.insert(0, str(scripts_dir))
+        import config_form
+        config_form.check(self.manifest)

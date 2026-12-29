@@ -196,6 +196,30 @@
           "description": "Off by default (forbidden when sender_id is *): blocks bot/agent senders (sender_type bot/agent or group members marked as bot) and 1:1 bot chats to prevent automated loops. Turn on for an exact sender rule to allow that specific bot sender to trigger the full assistant when scope, chat_id, prefixes, and mention rules match; reply-suffix, recall, and system-message anti-loop guards remain enforced."
         }
       }
+    },
+    "perspective_enabled": {
+      "title": "Enable Owner Perspective guidance",
+      "description": "Off by default (zero behavior change on upgrade). When on, injects an opt-in Owner Perspective advisory section into /agent and delegate reply guidance structured as Decision before Style across four layers (Persona, Perspective heuristics, Relationship scope, and Style). Immutable security, guest airlock, anti-prompt-injection, review/confirmation gates, and AI disclosure suffixes always override Perspective guidance."
+    },
+    "perspective_mode": {
+      "title": "Owner Perspective mode",
+      "description": "Applies only when Owner Perspective guidance is enabled. Default draft_confirm preserves all review and confirmation gates (never weakening guest_dm_mode, guest_dm_review, or phone confirmation) and holds uncertain, sensitive, or commitment-bearing replies for owner confirmation. Direct applies Perspective heuristics directly to reply framing while still obeying every security, review, and confirmation gate.",
+      "choices": {
+        "draft_confirm": "Draft & confirm (recommended)",
+        "direct": "Direct (still obeys all safety gates)"
+      }
+    },
+    "perspective_profile_file": {
+      "title": "Owner Perspective profile file",
+      "description": "Optional relative path (up to 200 characters) to a Markdown profile inside the extension data directory (for example perspective.md or profiles/owner.md). Absolute paths, parent traversal (..), symlinks, and credential or database files are rejected; content is bounded to 8000 characters. Missing or unreadable files are skipped safely without blocking replies."
+    },
+    "perspective_inline_notes": {
+      "title": "Owner Perspective inline notes",
+      "description": "Optional inline notes (up to 4000 characters) for quick four-layer Perspective heuristics (Persona, Perspective decision rules, Relationship boundaries, Style) without managing a separate file. Active only when Owner Perspective guidance is enabled, and always subordinate to security, review, and confirmation rules."
+    },
+    "perspective_use_memory_hints": {
+      "title": "Coordinate with memory and outbound style hints",
+      "description": "Enabled by default when Owner Perspective guidance is on (inactive while Perspective is off). Instructs the assistant to consult available authorized memory and relationship hints (such as enkeep-memory when installed and same-chat history) strictly within authorized scope and defer final phrasing calibration to outbound-style when present, with no cross-extension code dependency."
     }
   }
 }
