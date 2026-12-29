@@ -274,42 +274,6 @@ func usageCard(_ usage: UsageSummary, cost: TurnCost?, ms: Int64? = nil, text: U
         lowCache: lowCache(usage))
 }
 
-/// The card's lines in English, in the web's order. The apps draw the same lines from their own strings.
-func usageLinesEn(_ usage: UsageSummary, _ cost: TurnCost?, ms: Int64? = nil) -> [String] {
-    let card = usageCard(usage, cost: cost, ms: ms)
-    var lines: [String] = []
-    if let cost = card.cost {
-        lines.append("Request details")
-        lines.append("Token value this turn: \(cost)")
-    }
-    if !card.modelCosts.isEmpty {
-        lines.append("By model:")
-        for (name, share) in card.modelCosts { lines.append("· \(name) \(share)") }
-    }
-    lines.append("Tokens: \(card.total) total · input \(card.input) · output \(card.output)")
-    if let rate = card.rate {
-        lines.append("Cache breakdown: read \(card.cacheRead) · write \(card.cacheWrite) · hit rate \(rate)")
-    } else {
-        lines.append("Cache breakdown: read \(card.cacheRead) · write \(card.cacheWrite)")
-    }
-    if let duration = card.duration { lines.append("Time \(duration)") }
-    if let name = card.singleModel { lines.append("Model: \(name)") }
-    else if card.modelCount > 1 { lines.append("Model: \(card.modelCount) models") }
-    if card.lowCache { lines.append("Suggestion: Cache hit rate is low; more context was billed again this turn") }
-    if card.cost == nil { lines.append("Cost unavailable for this turn; showing usage only") }
-    return lines
-}
-
-/// A Persona conversation's lines: the cost in plain words, and each model's share when there were several.
-func personaLinesEn(_ cost: TurnCost) -> [String] {
-    var lines = ["About \(formatCost(cost.total)) for this reply, estimated at list prices"]
-    if cost.models.count >= 2 {
-        lines.append("By model:")
-        for m in cost.models { lines.append("· \(replyModelName(m.model)) \(formatCost(m.cost))") }
-    }
-    return lines
-}
-
 enum ReplyLabelKind { case worth, tokens, approx }
 
 struct ReplyLabel: Equatable {
@@ -348,11 +312,6 @@ private struct Seg {
     var cut = false
     var first = false
     func usage() -> TurnUsage? { entries.isEmpty ? nil : TurnUsage(entries: entries, first: first) }
-}
-
-/// What each exchange carries on its own items, before reports are placed and before the first round is marked.
-func segmentUsage(_ items: [Item]) -> [TurnUsage?] {
-    split(readingOrder(items)).map { $0.usage() }
 }
 
 /// What each exchange used once reports sit in the exchange that launched them, and which reply the label belongs to.
@@ -617,59 +576,6 @@ func replyUsageMillis(_ lines: [ReplyTiming]) -> [String: Int64] {
         }
     }
     return out
-}
-
-// MARK: - Usage key
-
-/// The usage as one string. The same usage is the same string. `first` is omitted when it is false.
-func usageKey(_ usage: TurnUsage?) -> String? {
-    guard let usage else { return nil }
-    var object: [String: Any] = ["entries": usage.entries.map(entryObject)]
-    if usage.first { object["first"] = true }
-    guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) else { return nil }
-    return String(data: data, encoding: .utf8)
-}
-
-func parseUsage(_ key: String?) -> UsageSummary? {
-    guard let key, !key.isEmpty else { return nil }
-    guard let usage = try? decodeUsage(key) else { return nil }
-    return summarize(usage)
-}
-
-func decodeUsage(_ key: String) throws -> TurnUsage {
-    guard let data = key.data(using: .utf8),
-          let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-          let rows = object["entries"] as? [[String: Any]] else { throw UsageKeyError.entries }
-    let entries = rows.map { row in
-        TokenUsage(id: row["id"] as? String, model: row["model"] as? String, input: jsonInt(row["in"]), output: jsonInt(row["out"]),
-                   cacheRead: jsonInt(row["cache_read"]), cacheWrite: jsonInt(row["cache_write"]),
-                   cacheWrite1h: jsonInt(row["cache_write_1h"]), fast: (row["fast"] as? Bool) == true)
-    }
-    return TurnUsage(entries: entries, first: (object["first"] as? Bool) == true)
-}
-
-private enum UsageKeyError: Error { case entries }
-
-private func entryObject(_ u: TokenUsage) -> [String: Any] {
-    var row: [String: Any] = [:]
-    if let id = u.id, !id.isEmpty { row["id"] = id }
-    if let model = u.model, !model.isEmpty { row["model"] = model }
-    if u.input > 0 { row["in"] = NSNumber(value: u.input) }
-    if u.output > 0 { row["out"] = NSNumber(value: u.output) }
-    if u.cacheRead > 0 { row["cache_read"] = NSNumber(value: u.cacheRead) }
-    if u.cacheWrite > 0 { row["cache_write"] = NSNumber(value: u.cacheWrite) }
-    if u.cacheWrite1h > 0 { row["cache_write_1h"] = NSNumber(value: u.cacheWrite1h) }
-    if u.fast { row["fast"] = true }
-    return row
-}
-
-private func jsonInt(_ value: Any?) -> Int64 {
-    let n: Int64
-    if let v = value as? Int64 { n = v }
-    else if let v = value as? Int { n = Int64(v) }
-    else if let v = value as? NSNumber { n = v.int64Value }
-    else { return 0 }
-    return n > 0 ? n : 0
 }
 
 // MARK: - Prices

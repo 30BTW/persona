@@ -390,9 +390,5 @@ import Testing
         let genericBody = SecondOpinionErrorBody(code: .unknown("internal"), error: "raw internal trace")
         #expect(SecondOpinionPresentation.classifyError(body: genericBody, fallbackMessage: "Service error (request req-42)") == .other("Service error (request req-42)"))
         #expect(SecondOpinionPresentation.classifyError(body: genericBody, fallbackMessage: "   ") == .other("raw internal trace"))
-
-        let statusRaw = #"{"configured":true,"provider":"openai","model":"o3","daily_limit":10,"provider_repo_allowlist_count":2}"#
-        let status = try JSON.decoder.decode(SecondOpinionStatus.self, from: Data(statusRaw.utf8))
-        #expect(status.configured && status.dailyLimit == 10 && status.providerRepoAllowlistCount == 2)
     }
 }

@@ -7,9 +7,8 @@ import PersonaWire
 @MainActor struct ExtensionSystemAPITests {
     @Test func widgetRequestsUseTheFamilyAndNewPath() async throws {
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/extensions/-/widgets", json: #"{"widgets":[{"extension":"sample","id":"today","title":"今天","families":["small"],"refresh_minutes":30}]}"#)
         hub.on("POST", "/api/v1/extensions/sample/-/widget/today", json: #"{"view":{"sections":[{"items":[{"type":"metric","title":"用量","value":"12"}]}]},"expires_at":"2040-01-01T00:00:00Z"}"#)
-        let place = try #require(try await hub.client.extensionWidgets().first)
+        let place = ExtensionWidgetPlace(extension: "sample", id: "today", title: "今天", families: ["small"], refreshMinutes: 30)
         let answer = try await hub.client.extensionWidget(place, family: "small")
         #expect(answer.expiration != nil && answer.view.sections.count == 1)
         let data = try #require(hub.sent("POST", "/api/v1/extensions/sample/-/widget/today").first?.body)
@@ -26,10 +25,9 @@ import PersonaWire
 
     @Test func shortcutsAndReportsReuseGeneratedWireTypes() async throws {
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/extensions/-/shortcuts", json: #"{"shortcuts":[{"extension":"sample","id":"budget","title":"设预算"}]}"#)
         hub.on("POST", "/api/v1/extensions/sample/-/shortcut/budget", json: #"{"text":"已设预算"}"#)
         hub.on("PUT", "/api/v1/devices/device/widgets", json: #"{"widgets":[]}"#)
-        let shortcut = try #require(try await hub.client.extensionShortcuts().first)
+        let shortcut = ExtensionShortcutPlace(extension: "sample", id: "budget", title: "设预算")
         let answer = try await hub.client.runExtensionShortcut(shortcut, values: ["amount": "100", "enabled": "true"])
         #expect(answer.text == "已设预算")
         let request = try #require(hub.sent("POST", "/api/v1/extensions/sample/-/shortcut/budget").first)

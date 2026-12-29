@@ -126,7 +126,6 @@ struct AssistantSidebar: View {
     var isDuoRegular: Bool { isDuoRegularSidebar }
     var duoSafeBottom: CGFloat? { duoLandscapeSafeBottom }
     var isShellLayout: Bool { isShell }
-    var isTabDrawer: Bool { tabDrawer }
     var usesDrawerFoot: Bool { usesDrawerFooter }
     var isVerticalRailFoot: Bool { isVerticalRailFooter }
     var hasHealthPlace: Bool { hasHealth }
@@ -1134,14 +1133,6 @@ extension AssistantSidebar {
                                                    @ViewBuilder badge: () -> Badge) -> some View {
         sidebarActionRow(title, symbol: symbol, selected: selected, iconTint: iconTint, tintOnDuoRegular: true, run: run, badge: badge)
             .accessibilityIdentifier(id ?? "sidebar-" + title)
-    }
-
-    func plainAction(_ title: String, _ symbol: String, id: String? = nil, count: Int? = nil,
-                     badgeLook: CountBadge.Look, selected: Bool = false, iconTint: Color = .primary,
-                     run: @escaping () -> Void) -> some View {
-        plainActionWithBadge(title, symbol, id: id, selected: selected, iconTint: iconTint, run: run) {
-            if let count, count > 0 { CountBadge(count: count, look: badgeLook) }
-        }
     }
 
     func plainActionWithBadge<Badge: View>(_ title: String, _ symbol: String, id: String? = nil,

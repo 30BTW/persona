@@ -3104,16 +3104,6 @@ nonisolated struct APIClient: Sendable {
         }
     }
 
-    private struct ConversationGroupsUpdateBody: Encodable {
-        var conversationGroups: [ConversationGroup]
-        var expectedConversationGroups: [ConversationGroup]
-
-        enum CodingKeys: String, CodingKey {
-            case conversationGroups = "conversation_groups"
-            case expectedConversationGroups = "expected_conversation_groups"
-        }
-    }
-
     /// Moves a conversation into `group` (empty string removes it from its current sidebar group) with CAS
     /// `expected_conversation_groups` (`PUT /api/v1/assistant/conversations/{id}/group`, #25940, #45539).
     /// Moving a pinned chat atomically unpins and groups it on the hub while preserving resident leader status.
@@ -3128,19 +3118,6 @@ nonisolated struct APIClient: Sendable {
         let body = ConversationGroupMoveBody(group: group, color: color, expectedConversationGroups: expected)
         let data = try await request("PUT", "/api/v1/assistant/conversations/\(TodosLogic.pathComponent(id))/group",
                                      body: body, opID: opID)
-        return try JSON.decoder.decode(ConversationGroupAnswer.self, from: data)
-    }
-
-    /// Replaces the ordered sidebar conversation group list with CAS `expected_conversation_groups`
-    /// (`PUT /api/v1/assistant/conversation-groups`, #25940).
-    @discardableResult
-    func replaceConversationGroups(
-        _ groups: [ConversationGroup],
-        expected: [ConversationGroup],
-        opID: UUID? = nil
-    ) async throws -> ConversationGroupAnswer {
-        let body = ConversationGroupsUpdateBody(conversationGroups: groups, expectedConversationGroups: expected)
-        let data = try await request("PUT", "/api/v1/assistant/conversation-groups", body: body, opID: opID)
         return try JSON.decoder.decode(ConversationGroupAnswer.self, from: data)
     }
 
@@ -4628,13 +4605,6 @@ nonisolated extension APIClient {
         let data = try await request("POST", "/api/v1/sessions/\(Self.enc(machine))/\(Self.enc(session))/review",
                                      body: body, timeout: 60)
         return try JSON.decoder.decode(SessionReviewStartResponse.self, from: data)
-    }
-
-    /// Reads whether `review.plan` second opinions are configured and the active quota/allowlist policy summary.
-    func secondOpinionStatus(manager: String? = nil) async throws -> SecondOpinionStatus {
-        let scoped = manager != nil ? self.manager(manager) : currentAssistantSettings()
-        let data = try await scoped.request("GET", "/api/v1/modules/second-opinion/status")
-        return try JSON.decoder.decode(SecondOpinionStatus.self, from: data)
     }
 
     /// Requests an independent advisory second opinion on a task plan or pending decision.

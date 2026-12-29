@@ -579,39 +579,6 @@ public nonisolated struct SecondOpinionResponse: Codable, Hashable, Identifiable
     }
 }
 
-/// Response body for `GET /api/v1/modules/second-opinion/status`.
-public nonisolated struct SecondOpinionStatus: Codable, Hashable, Sendable {
-    public var configured: Bool
-    public var provider: String?
-    public var model: String?
-    public var dailyLimit: Int
-    public var providerRepoAllowlistCount: Int
-
-    enum CodingKeys: String, CodingKey {
-        case configured, provider, model
-        case dailyLimit = "daily_limit"
-        case providerRepoAllowlistCount = "provider_repo_allowlist_count"
-    }
-
-    public init(configured: Bool, provider: String? = nil, model: String? = nil,
-                dailyLimit: Int = 0, providerRepoAllowlistCount: Int = 0) {
-        self.configured = configured
-        self.provider = provider
-        self.model = model
-        self.dailyLimit = dailyLimit
-        self.providerRepoAllowlistCount = providerRepoAllowlistCount
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        configured = (try? c.decodeIfPresent(Bool.self, forKey: .configured)) ?? false
-        provider = try? c.decodeIfPresent(String.self, forKey: .provider)
-        model = try? c.decodeIfPresent(String.self, forKey: .model)
-        dailyLimit = (try? c.decodeIfPresent(Int.self, forKey: .dailyLimit)) ?? 0
-        providerRepoAllowlistCount = (try? c.decodeIfPresent(Int.self, forKey: .providerRepoAllowlistCount)) ?? 0
-    }
-}
-
 /// Typed error code from `SecondOpinionPort` with N+1 unknown tolerance.
 public nonisolated enum SecondOpinionErrorCode: Codable, Hashable, Sendable {
     case notConfigured

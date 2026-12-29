@@ -53,18 +53,13 @@ struct TaskCardsFusionTests {
         #expect(!session(resets: 60, work: ["phase": "blocked", "wake_at": iso(-61)]).usageLimitContinues)
     }
 
-    @Test func theLabelSaysResumesOrResetsWithTheClock() throws {
+    @Test func theWhenLineSaysResumesOrResetsWithTheClock() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "UTC")!
         calendar.locale = Locale(identifier: "en_US_POSIX")
         // the words follow the device's language: compare with the same strings, not with English
         let time = Session.usageLimitClock(now.addingTimeInterval(120 * 60), now: now, calendar: calendar)
-        let resumes = try #require(session(resets: 120, resumes: true).usageLimitLabel(now: now, calendar: calendar))
-        #expect(resumes == String(localized: "Usage Limit · resumes \(time)"))
-        let resets = try #require(session(resets: 120).usageLimitLabel(now: now, calendar: calendar))
-        #expect(resets == String(localized: "Usage Limit · resets \(time)"))
-        #expect(resumes != resets)
-        #expect(session(kind: "other").usageLimitLabel(now: now) == nil)
+        #expect(session(kind: "other").usageLimitWhen(now: now, calendar: calendar) == nil)
         #expect(session(resets: 120).usageLimitWhen(now: now, calendar: calendar) == String(localized: "Resets \(time)"))
         #expect(session(resets: 120, resumes: true).usageLimitWhen(now: now, calendar: calendar) == String(localized: "Resumes \(time)"))
         #expect(session(resets: -60).usageLimitWhen(now: now, calendar: calendar) == nil)

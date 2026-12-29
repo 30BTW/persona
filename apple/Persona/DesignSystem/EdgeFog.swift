@@ -130,23 +130,6 @@ struct BarFog: View {
     }
 }
 
-/// The fog under a floating bar at a known `solidHeight` and `fadeHeight`.
-struct TopFog: View {
-    var solidHeight: CGFloat
-    var fadeHeight: CGFloat
-    var opaqueSolid: Bool = false
-
-    var body: some View {
-        EdgeFog(
-            edge: .top,
-            color: Theme.pageBackground,
-            solidHeight: solidHeight,
-            fadeHeight: fadeHeight,
-            usesMaterial: !opaqueSolid
-        )
-    }
-}
-
 /// Surface-matched `EdgeFogBackdrop` extending under the top safe area strictly within its owning column.
 struct DuoColumnTopFog: View {
     typealias Metrics = EdgeFog.Metrics

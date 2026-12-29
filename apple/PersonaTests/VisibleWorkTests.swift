@@ -52,7 +52,7 @@ struct VisiblePeriodicScheduleTests {
     }
 
     @Test func visibilityRequiresAllOwnersAndUnmountResetsScrollState() {
-        var state = VisibleWorkState()
+        var state = BUIVisibleWorkState()
         #expect(!state.eligible(tabActive: true, sceneActive: true))
         state.mounted = true
         #expect(state.eligible(tabActive: true, sceneActive: true), "non-scroll content defaults to visible")

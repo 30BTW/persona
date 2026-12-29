@@ -437,7 +437,6 @@ struct ManagerSwitchTests {
 
         model.selectAssistantManager("m-1")
         #expect(model.assistantConversations.map(\.sessionID) == ["w1"] && model.assistantCurrent?.sessionID == "w1")
-        #expect(model.defaultAssistantConversations.map(\.sessionID) == ["a1"], "a channel's targets stay the default's")
         model.openAssistantConversation(SessionKey(machineID: "box", sessionID: "a1"))
         model.selectAssistantManager("m-2")
         #expect(model.assistantCurrent?.sessionID != "a1", "switching leaves another assistant's conversation")

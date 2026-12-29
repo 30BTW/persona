@@ -40,18 +40,6 @@ extension Session {
 
     nonisolated private static let clockMemo = TextMemo<String>(limit: 64)
 
-
-    /// The line for rows and cards; nil when this is not a usage-limit wait, so callers keep the interrupted text.
-    nonisolated func usageLimitLabel(now: Date = Date(), calendar: Calendar = .current) -> String? {
-        guard isUsageLimited(now: now) else { return nil }
-        let goesOn = usageLimitContinues
-        guard let at = usageLimitResetsAt else {
-            return goesOn ? String(localized: "Usage Limit · resumes after the reset") : String(localized: "Usage Limit")
-        }
-        let time = Session.usageLimitClock(at, now: now, calendar: calendar)
-        return goesOn ? String(localized: "Usage Limit · resumes \(time)") : String(localized: "Usage Limit · resets \(time)")
-    }
-
     /// Only the time half of the line, for a row that already says "Usage Limit": "Resets 13:05", "Resumes 13:05" or "Resumes
     /// after the reset"; nil when it is not a usage-limit wait, or nothing says when.
     nonisolated func usageLimitWhen(now: Date = Date(), calendar: Calendar = .current) -> String? {

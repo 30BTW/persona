@@ -1113,26 +1113,6 @@ extension AppModel {
     /// "Background supervisor"): its row has no Archive, End or Pin (the hub refuses the first and the last).
     func isBackgroundSupervisor(_ id: String) -> Bool { assistantConfig?.isBackgroundSupervisor(id) ?? false }
 
-    /// Settings › Assistant › Main Chat Supervises Its Own Tasks (#5083): on, the main conversation follows up the
-    /// tasks no leader supervises instead of the background supervisor. Shown at once, put back if the hub says no;
-    /// supervision messages already sent stay where they went.
-    func setMainSupervisesOwnTasks(_ on: Bool) async {
-        guard let api, var shown = assistantConfig else { return }
-        let was = shown.mainSupervisesOwnTasks
-        shown.mainSupervisesOwnTasks = on
-        assistantConfig = shown
-        do {
-            let st = try await api.setAssistant(mainSupervisesOwnTasks: on)
-            guard showsPage(of: api) else { return }
-            assistantConfig = st
-        } catch {
-            if showsPage(of: api) { assistantConfig?.mainSupervisesOwnTasks = was }
-            show(error)
-        }
-    }
-
-
-
     /// Another group was picked for the hub-level pages: their data starts over from that group's.
     func hubChanged() {
         assistantPageGeneration += 1
@@ -1293,17 +1273,6 @@ extension AppModel {
     /// The default manager's Persona settings, whichever manager the page shows.
     var defaultAssistant: APIClient.AssistantState? {
         assistantManagerID == nil ? assistantConfig : assistantByGroup[hub?.group ?? ""]
-    }
-
-    /// The default manager's main conversation and open conversations, whichever manager the Persona page shows: what
-    /// the hub's own settings the default answers for pick from (a channel's target).
-    var defaultAssistantMain: SessionKey? {
-        guard let st = defaultAssistant, let id = st.main, !id.isEmpty else { return nil }
-        return SessionKey(group: hub?.group ?? "", machineID: st.machineID, sessionID: id)
-    }
-    var defaultAssistantConversations: [Session] {
-        guard assistantManagerID != nil, let roster = managerRoster else { return assistantConversations }
-        return AssistantLists(allSessions, group: hub?.group ?? "", shown: .init(roster: roster, manager: roster.defaultID)).open
     }
 
     // MARK: Badges

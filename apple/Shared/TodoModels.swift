@@ -873,12 +873,7 @@ extension APIClient {
         var done: Bool?
     }
 
-    public func updateTodo(id: String, title: String? = nil, notes: String? = nil, done: Bool? = nil,
-                           domain: TodoDomain? = nil) async throws -> TodoItem {
-        try await updateTodoReply(id: id, title: title, notes: notes, done: done, domain: domain).todo
-    }
-
-    /// `updateTodo` with what a closed to-do's Agent still runs (#25811). A hub since #25875 closes it at once; an older one
+    /// Updates a to-do and returns what a closed to-do's Agent still runs (#25811). A hub since #25875 closes it at once; an older one
     /// may still wait for the owner's confirmation in the main chat, so the long wait stays. Task rows use the narrow
     /// Core receipt (`{task, still_running?}`); personal rows use the module item (`{item}`).
     func updateTodoReply(id: String, title: String? = nil, notes: String? = nil, done: Bool? = nil,

@@ -2460,13 +2460,6 @@ struct ChatView: View {
         #endif
     }
 
-    /// Bound on consecutive automatic top-fill pages per scroll gesture, so a folded viewport that stays blank cannot
-    /// page forever without user interaction.
-    nonisolated static let autoOlderPageLimit = ChatOlderPagingBudget.defaultLimit
-    nonisolated static func autoOlderFillAllowed(used: Int, hasMore: Bool, loading: Bool) -> Bool {
-        ChatOlderPagingBudget.autoFillAllowed(used: used, hasMore: hasMore, loading: loading, limit: autoOlderPageLimit)
-    }
-
     /// Requests a wider turn window when the oldest visible row is a collapsed background fold so older hubs that
     /// slice `turns` before background folding clear consecutive background runs cleanly.
     static func olderPageTurns(for lines: [ChatLine]) -> Int {

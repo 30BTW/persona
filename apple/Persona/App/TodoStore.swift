@@ -1308,9 +1308,6 @@ final class TodoStore {
         }
     }
 
-    /// Whether the minute clock for rows filed by the app's own rules runs (tests read it).
-    var rulesClockRuns: Bool { rulesClock != nil }
-
     /// Counts again while V1 is on (nothing reads the numbers before).
     private func recount() {
         guard v1.isOn() else { return }

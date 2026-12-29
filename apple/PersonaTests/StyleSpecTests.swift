@@ -263,7 +263,7 @@ struct StyleSpecTests {
     }
 
     /// A to-do's ask card (#10465, `AskCard`) sits on the inset well (`Theme.Fill.well`) inside a To-dos row, whose cell
-    /// is the system's grouped cell in every style (`sectionCards()`): its exits' words in the accent ≥ 3:1 (the link
+    /// is the system's grouped cell in every style (`listStyle(.insetGrouped)`): its exits' words in the accent ≥ 3:1 (the link
     /// floor) and its own words ≥ 4.5:1 on that well, in every style and color, light and dark (DESIGN_SYSTEM 6.3: a
     /// composite ground is tested).
     @Test func anAskCardsWordsReadOnItsWell() {

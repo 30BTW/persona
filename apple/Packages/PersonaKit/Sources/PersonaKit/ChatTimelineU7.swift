@@ -1245,13 +1245,6 @@ public nonisolated enum U7 {
             if !received.contains(card.id) { received[card.id] = card }
         }
 
-        public func deliverTranscriptItem(_ item: Item) {
-            if U7.itemCausalSeq(item) >= clearFloor && !transcript.contains(item.id) {
-                transcript[item.id] = item
-            }
-            reconcileTranscriptChange(earlierHistoryPending: nil)
-        }
-
         public func prependTranscriptPage(_ items: [Item], earlierHistoryPending: Bool? = nil) {
             for item in items where U7.itemCausalSeq(item) >= clearFloor {
                 if !transcript.contains(item.id) { transcript[item.id] = item }

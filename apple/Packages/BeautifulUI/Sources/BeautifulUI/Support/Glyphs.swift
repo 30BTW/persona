@@ -36,7 +36,6 @@ public extension BUIGlyph {
     static let close = BUIGlyph("M18 6L6 18M6 6l12 12")
     static let plus = BUIGlyph("M12 5v14M5 12h14")
     static let arrowUp = BUIGlyph("M12 19V5M5 12l7-7 7 7")
-    static let arrowRight = BUIGlyph("M5 12h14M13 6l6 6-6 6")
     static let copy = BUIGlyph(rect(9, 9, 12, 12, rx: 2.5) + "M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1")
     static let retry = BUIGlyph("M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6")
     static let thumbUp = BUIGlyph("M7 10v12M15 5.88L14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88z")

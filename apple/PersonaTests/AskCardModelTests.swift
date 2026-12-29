@@ -355,10 +355,6 @@ struct AskCardModelTests {
         blocked.delivery = "blocked"
         blocked.chosen = "Kaede"
         #expect(h.model.mark(blocked, todo: "t01") == .notReached("Kaede"))
-        var view = try #require(h.store.views["t01"])
-        view.asks = [blocked]
-        let answers = try #require(TodoRowAnswersLogic.answers(view, section: TodoListSection.needsYou, closed: false, mark: .notReached("Kaede")))
-        #expect(answers.primary == nil && answers.options)
         #expect(APIError.fields(in: Data(#"{"code":"dialog_open","delivered":"none","recorded":true}"#.utf8))["recorded"] == "true")
     }
 
@@ -551,53 +547,8 @@ struct AskCardModelTests {
         try await waitForAnswers { h.store.countsSource.needsYou == 2 }
     }
 
-    /// "OK: ‹option›" while it fits 260 pt at the text size, else "OK": from its length and the scale, never measured.
-    @Test func theOKSaysOKWhenItsWordsWouldNotFit() throws {
-        let view = TodoSummary(phase: TodoPhase.needsYou, section: TodoListSection.needsYou, reason: TodoReason.ownerDecides,
-                               asks: [OwnerAsk(id: "a", kind: OwnerAskKind.decision, home: OwnerAskHome.todo, round: "r", recommend: "Ryokan Hanami",
-                                               options: [.init(label: "Ryokan Hanami"), .init(label: "Kaede")], risk: OwnerAskRisk.safe)])
-        let answers = try #require(TodoRowAnswersLogic.answers(view, section: TodoListSection.needsYou, closed: false, mark: nil))
-        #expect(answers.primary == .ok(option: "Ryokan Hanami") && answers.options)
-        #expect(answers.okTitle(scale: 1) == TodoRowAnswers.okLong("Ryokan Hanami"))
-        #expect(answers.okTitle(scale: 3) == String(localized: "OK [To-dos Answers]"), "the largest sizes")
-        var long = answers
-        long.primary = .ok(option: String(repeating: "Ryokan ", count: 6))
-        long.okWidth = TodoRowAnswers.width(TodoRowAnswers.okLong(String(repeating: "Ryokan ", count: 6)))
-        #expect(long.okTitle(scale: 1) == String(localized: "OK [To-dos Answers]"))
-        #expect(TodoRowAnswers.width("京都旅馆") > TodoRowAnswers.width("abcd"), "a wide character is an em")
-        // An open decision, an ask without a risk (an older manager's), and a plan offer nothing on the row.
-        let quiet: [(String, String?)] = [(OwnerAskKind.decision, OwnerAskRisk.open), (OwnerAskKind.decision, nil),
-                                          (OwnerAskKind.plan, OwnerAskRisk.open)]
-        for (kind, risk) in quiet {
-            var other = view
-            other.asks?[0].kind = kind
-            other.asks?[0].risk = risk
-            #expect(TodoRowAnswersLogic.answers(other, section: TodoListSection.needsYou, closed: false, mark: nil) == nil)
-        }
-        #expect(TodoRowAnswersLogic.answers(view, section: TodoListSection.working, closed: false, mark: nil) == nil,
-                "only where it needs the owner")
-    }
-
-    /// A run's ask offers nothing on the row, a safe question with its card included: its home is its session, and the
-    /// row's tap opens the to-do, where it is. A failed start offers Retry and Options; nothing on a closed row.
-    @Test func aRunsAskOffersNothingOnTheRow() throws {
-        let run = TodoRunRef(machineId: MachineID("macbook"), sessionId: SessionID("s1"), title: "Widget")
-        let question = OwnerAsk(id: "run:macbook/s1@x", kind: OwnerAskKind.question, home: OwnerAskHome.run, text: "Which icon set?",
-                                run: run, risk: OwnerAskRisk.safe, interaction: InteractionID("ix1"))
-        let view = { (ask: OwnerAsk) in
-            TodoSummary(phase: TodoPhase.needsYou, section: TodoListSection.needsYou, reason: TodoReason.agentAsks, asks: [ask])
-        }
-        #expect(TodoRowAnswersLogic.answers(view(question), section: TodoListSection.needsYou, closed: false, mark: nil) == nil)
-        let retry = OwnerAsk(id: "todo:retry@x", kind: OwnerAskKind.retry, home: OwnerAskHome.todo, risk: OwnerAskRisk.safe)
-        let started = try #require(TodoRowAnswersLogic.answers(view(retry), section: TodoListSection.needsYou, closed: false, mark: nil))
-        #expect(started.primary == .retry && started.options)
-        #expect(TodoRowAnswersLogic.answers(view(retry), section: TodoListSection.needsYou, closed: true, mark: nil) == nil,
-                "nothing on a closed row")
-    }
-
-    /// A decision without a recommendation offers Options alone, its card draws every option alike, two to a row, and
-    /// says "Persona decides …", never taking the first option for the recommended one; with one, the others, a fourth
-    /// included, are all on the card.
+    /// A decision without a recommendation draws every option alike, two to a row, never taking the first option for the
+    /// recommended one; with one, the others, a fourth included, are all on the card.
     @Test func everyOptionIsOnTheCardAndOnlyTheHubsRecommendationIsMarked() throws {
         let labels = ["Ryokan Hanami", "Kaede", "Tsuki", "Hoshi"]
         var ask = OwnerAsk(id: "a", kind: OwnerAskKind.decision, home: OwnerAskHome.todo, round: "r", recommend: "Ryokan Hanami",
@@ -606,9 +557,6 @@ struct AskCardModelTests {
         ask.recommend = nil
         #expect(ask.recommendedOption == nil)
         #expect(AskCard.optionRows(ask) == [["Ryokan Hanami", "Kaede"], ["Tsuki", "Hoshi"]])
-        let view = TodoSummary(phase: TodoPhase.needsYou, section: TodoListSection.needsYou, reason: TodoReason.ownerDecides, asks: [ask])
-        let answers = try #require(TodoRowAnswersLogic.answers(view, section: TodoListSection.needsYou, closed: false, mark: nil))
-        #expect(answers.primary == nil && answers.options)
         ask.recommend = "Somewhere else"
         #expect(ask.recommendedOption == nil, "a recommendation that is none of the options")
     }
@@ -629,12 +577,6 @@ struct AskCardModelTests {
         var other = ask
         other.options = [.init(label: "Tea", leadsTo: "calm")]
         #expect(h.model.about(other, todo: "t02", now: now).first != about.first, "kept per to-do")
-    }
-
-    /// A safe decision's OK estimates its width generously for capitals, so a label in capitals says "OK" sooner.
-    @Test func capitalsCountWider() {
-        #expect(TodoRowAnswers.width("RYOKAN HANAMI") > TodoRowAnswers.width("ryokan hanami"))
-        #expect(TodoRowAnswers.width("WWW") > TodoRowAnswers.width("AAA"))
     }
 
     /// A retry's round is its id, which is never parsed as a time: the key keeps it as it is.

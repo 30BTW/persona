@@ -74,7 +74,6 @@ struct TurnUsageTests {
         ])
         #expect(exchanges[0].usage?.first == true)
         #expect(exchanges[1].usage == nil)
-        #expect(segmentUsage(items)[0]?.entries.count == 5)
     }
 
     @Test func aSubagentCountsOnceAtItsLargestCounts() {
@@ -215,15 +214,6 @@ struct TurnUsageTests {
         #expect(exchanges.map(\.answerID) == [answer(2, "").id, answer(4, "").id, answer(6, "").id])
     }
 
-    @Test func theUsageKeyIsStableAndParsesBack() {
-        let one = segmentUsage([user(1, "a"), answer(2, "b", usage: [opus(input: 1)])])[0]
-        let two = segmentUsage([user(1, "a"), answer(2, "b", usage: [opus(input: 1)])])[0]
-        #expect(usageKey(one) == usageKey(two))
-        #expect(parseUsage(usageKey(one)) == UsageSummary(models: [tokens(input: 1)]))
-        #expect(parseUsage(nil) == nil)
-        #expect(parseUsage("{") == nil)
-    }
-
     @Test func usageOnTheItemAndItsFoldDecodes() throws {
         let item = try JSONDecoder().decode(Item.self, from: Data("""
         {"id":"a#0","seq":1,"role":"assistant","kind":"text","usage":[{"model":"claude-opus-5-5","in":2,"out":3,"cache_read":4,"cache_write":5,"cache_write_1h":1,"fast":true}]}
@@ -294,28 +284,29 @@ struct TurnUsageTests {
         #expect(turnCost([tokens(output: 5000), tokens(output: 1, fast: true)], price: prices) == nil)
     }
 
-    @Test func theCardLinesFollowTheWeb() {
+    @Test func theCardFieldsFollowTheWeb() {
         let one = UsageSummary(models: [tokens(input: 2, output: 3400, cacheRead: 1_200_000, cacheWrite: 9000)])
-        #expect(usageLinesEn(one, TurnCost(total: 0.1234, models: [ModelShare(model: opusID, cost: 0.1234)]), ms: 65_000) == [
-            "Request details", "Token value this turn: $0.12",
-            "Tokens: 1.21M total · input 2 · output 3.4K",
-            "Cache breakdown: read 1.2M · write 9K · hit rate 99.3%",
-            "Time 1m 5s", "Model: Opus 5.5",
-        ])
+        let oneCard = usageCard(one, cost: TurnCost(total: 0.1234, models: [ModelShare(model: opusID, cost: 0.1234)]), ms: 65_000)
+        #expect(oneCard.cost == "$0.12")
+        #expect(oneCard.modelCosts.isEmpty)
+        #expect([oneCard.total, oneCard.input, oneCard.output] == ["1.21M", "2", "3.4K"])
+        #expect([oneCard.cacheRead, oneCard.cacheWrite, oneCard.rate] == ["1.2M", "9K", "99.3%"])
+        #expect(oneCard.duration == "1m 5s" && oneCard.singleModel == "Opus 5.5" && oneCard.modelCount == 1 && !oneCard.lowCache)
+
         let two = UsageSummary(models: [tokens(output: 5000), tokens(output: 2000, model: sonnetID)])
-        #expect(usageLinesEn(two, TurnCost(total: 0.12, models: [ModelShare(model: opusID, cost: 0.1), ModelShare(model: sonnetID, cost: 0.02)])) == [
-            "Request details", "Token value this turn: $0.12", "By model:",
-            "· Opus 5.5 $0.10", "· Sonnet 5.5 $0.02",
-            "Tokens: 7K total · input 0 · output 7K",
-            "Cache breakdown: read 0 · write 0",
-        ])
+        let twoCard = usageCard(two, cost: TurnCost(total: 0.12, models: [ModelShare(model: opusID, cost: 0.1), ModelShare(model: sonnetID, cost: 0.02)]))
+        #expect(twoCard.cost == "$0.12")
+        #expect(twoCard.modelCosts.map { "\($0.0) \($0.1)" } == ["Opus 5.5 $0.10", "Sonnet 5.5 $0.02"])
+        #expect([twoCard.total, twoCard.input, twoCard.output] == ["7K", "0", "7K"])
+        #expect(twoCard.cacheRead == "0" && twoCard.cacheWrite == "0" && twoCard.rate == nil)
+        #expect(twoCard.singleModel == nil && twoCard.modelCount == 0)
+
         let unpriced = UsageSummary(models: [tokens(input: 100, output: 23_300), tokens(output: 10, model: "claude-haiku-5-5")])
-        #expect(usageLinesEn(unpriced, nil) == [
-            "Tokens: 23.4K total · input 100 · output 23.3K",
-            "Cache breakdown: read 0 · write 0 · hit rate 0%",
-            "Model: 2 models",
-            "Cost unavailable for this turn; showing usage only",
-        ])
+        let unpricedCard = usageCard(unpriced, cost: nil)
+        #expect(unpricedCard.cost == nil && unpricedCard.modelCosts.isEmpty)
+        #expect([unpricedCard.total, unpricedCard.input, unpricedCard.output] == ["23.4K", "100", "23.3K"])
+        #expect([unpricedCard.cacheRead, unpricedCard.cacheWrite, unpricedCard.rate] == ["0", "0", "0%"])
+        #expect(unpricedCard.singleModel == nil && unpricedCard.modelCount == 2)
     }
 
     @Test func aLowCacheIsSuggestedExceptOnTheFirstRound() {
@@ -324,17 +315,7 @@ struct TurnUsageTests {
         #expect(!lowCache(UsageSummary(models: missed, first: true)))
         #expect(!lowCache(UsageSummary(models: [tokens(input: 40_000, cacheRead: 5000)])))
         #expect(!lowCache(UsageSummary(models: [tokens(input: 30_000, cacheRead: 30_000)])))
-        let lines = usageLinesEn(UsageSummary(models: missed), nil)
-        #expect(lines[lines.count - 2] == "Suggestion: Cache hit rate is low; more context was billed again this turn")
-    }
-
-    @Test func aPersonaConversationSaysTheCostInPlainWords() {
-        #expect(personaLinesEn(TurnCost(total: 0.12, models: [ModelShare(model: opusID, cost: 0.12)])) ==
-            ["About $0.12 for this reply, estimated at list prices"])
-        #expect(personaLinesEn(TurnCost(total: 0.12, models: [ModelShare(model: opusID, cost: 0.1), ModelShare(model: sonnetID, cost: 0.02)])) == [
-            "About $0.12 for this reply, estimated at list prices", "By model:",
-            "· Opus 5.5 $0.10", "· Sonnet 5.5 $0.02",
-        ])
+        #expect(usageCard(UsageSummary(models: missed), cost: nil).lowCache)
     }
 
     @Test func pricesAreAskedOnceAndAFailureIsNotRetriedAtOnce() async throws {

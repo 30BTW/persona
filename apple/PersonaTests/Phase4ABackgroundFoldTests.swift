@@ -712,11 +712,11 @@ struct Phase4ABackgroundFoldTests {
     }
 
     @Test func automaticEarlierPagingIsBoundedAgainstFoldedBlankLoops() {
-        #expect(ChatView.autoOlderFillAllowed(used: 0, hasMore: true, loading: false))
-        #expect(ChatView.autoOlderFillAllowed(used: ChatView.autoOlderPageLimit - 1, hasMore: true, loading: false))
-        #expect(!ChatView.autoOlderFillAllowed(used: ChatView.autoOlderPageLimit, hasMore: true, loading: false))
-        #expect(!ChatView.autoOlderFillAllowed(used: 0, hasMore: true, loading: true))
-        #expect(!ChatView.autoOlderFillAllowed(used: 0, hasMore: false, loading: false))
+        #expect(ChatOlderPagingBudget.autoFillAllowed(used: 0, hasMore: true, loading: false))
+        #expect(ChatOlderPagingBudget.autoFillAllowed(used: ChatOlderPagingBudget.defaultLimit - 1, hasMore: true, loading: false))
+        #expect(!ChatOlderPagingBudget.autoFillAllowed(used: ChatOlderPagingBudget.defaultLimit, hasMore: true, loading: false))
+        #expect(!ChatOlderPagingBudget.autoFillAllowed(used: 0, hasMore: true, loading: true))
+        #expect(!ChatOlderPagingBudget.autoFillAllowed(used: 0, hasMore: false, loading: false))
 
         let fold = backgroundFold(1, through: 8, rounds: 3, categories: [FoldCategoryCount(kind: "supervision", count: 3)])
         let group = ChatLine.backgroundGroup(

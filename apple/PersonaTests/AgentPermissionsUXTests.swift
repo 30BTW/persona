@@ -155,22 +155,6 @@ import PersonaWire
         #expect(answer.body.executionRevision == "r1")
     }
 
-    @Test func rowAnswersSuppressesQuickOKWhenExecutionOfferIsPresent() throws {
-        let json = """
-        {"asks":[{
-          "id":"todo:decision@1","kind":"decision","home":"todo","risk":"safe","recommend":"Start fixes",
-          "options":[
-            {"label":"Start fixes","execution_permission":{"revision":"r1","mode":"auto","source":"agent","allowed_modes":["default","auto"]}},
-            {"label":"Cancel"}
-          ]
-        }]}
-        """
-        let view = try JSON.decoder.decode(TodoSummary.self, from: Data(json.utf8))
-        let row = TodoRowAnswersLogic.answers(view, section: .needsYou, closed: false, mark: nil)
-        #expect(row?.primary == nil)
-        #expect(row?.options == true)
-    }
-
     @Test func taskPlanDecodesDeferredTasksAndRoutesPermissionStart() async throws {
         let planJSON = """
         {"id":"p1","conversation":"c1","state":"started",

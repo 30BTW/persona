@@ -68,40 +68,6 @@ struct BackgroundSupervisorTests {
 
     // MARK: Settings › Assistant
 
-    @Test func theSwitchShowsAtOnceAndKeepsWhatTheHubSays() async throws {
-        let chosen = UserDefaults.standard.object(forKey: "assistant.current") // reading the settings picks the main chat
-        defer { UserDefaults.standard.set(chosen, forKey: "assistant.current") }
-        let hub = FakeHub()
-        hub.on("GET", "/api/v1/assistant", json: Self.state(own: false))
-        let model = try model(hub)
-        var seen: Bool?
-        hub.on("PUT", "/api/v1/assistant") { _ in
-            seen = model.assistantConfig?.mainSupervisesOwnTasks
-            return Data(Self.state(own: true).utf8)
-        }
-        await model.refreshAssistant()
-        #expect(model.assistantConfig?.mainSupervisesOwnTasks == false && model.isBackgroundSupervisor("bg-1"))
-        await model.setMainSupervisesOwnTasks(true)
-        #expect(seen == true, "the switch moved before the hub answered")
-        #expect(model.assistantConfig?.mainSupervisesOwnTasks == true)
-        #expect(model.isBackgroundSupervisor("bg-1"), "switched off, the conversation it has stays the built-in one")
-        let put = try #require(hub.sent("PUT", "/api/v1/assistant").first?.body)
-        let body = try #require(try JSONSerialization.jsonObject(with: put) as? [String: Any])
-        #expect(body["main_supervises_own_tasks"] as? Bool == true && body.count == 1)
-    }
-
-    @Test func aRefusedChangePutsTheOldValueBack() async throws {
-        let chosen = UserDefaults.standard.object(forKey: "assistant.current") // reading the settings picks the main chat
-        defer { UserDefaults.standard.set(chosen, forKey: "assistant.current") }
-        let hub = FakeHub()
-        hub.on("GET", "/api/v1/assistant", json: Self.state(own: false))
-        hub.on("PUT", "/api/v1/assistant") { _ in throw APIError(status: 500, message: "写不进设置") }
-        let model = try model(hub)
-        await model.refreshAssistant()
-        await model.setMainSupervisesOwnTasks(true)
-        #expect(model.assistantConfig?.mainSupervisesOwnTasks == false)
-    }
-
     @Test func anOlderHubHasNoSwitchAndNoBuiltInConversation() async throws {
         let chosen = UserDefaults.standard.object(forKey: "assistant.current") // reading the settings picks the main chat
         defer { UserDefaults.standard.set(chosen, forKey: "assistant.current") }

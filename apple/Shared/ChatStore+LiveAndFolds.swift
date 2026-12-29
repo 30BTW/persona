@@ -226,8 +226,4 @@ extension ChatStore {
         return ordered(Array(byID.values))
     }
 
-    /// Live preview: the lines Claude is currently printing, cut above the input box.
-    var livePreview: [String] { ScreenParser.activity(screen) }
-    var spinnerLine: String? { ScreenParser.spinner(screen) }
-
 }

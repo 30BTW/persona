@@ -4,11 +4,6 @@ import PersonaWire
 /// System-level placements exist only on the new paths; reuses the schema types without pulling the app's view models into system extensions.
 #if !WIDGET_EXTENSION
 nonisolated extension APIClient {
-    func extensionWidgets() async throws -> [ExtensionWidgetPlace] {
-        let answer: ExtensionWidgetPlaces = try await get("/api/v1/extensions/-/widgets")
-        return answer.widgets
-    }
-
     func extensionWidget(_ place: ExtensionWidgetPlace, family: String) async throws -> ExtensionWidgetAnswer {
         guard place.families.contains(family), ExtensionWidgetFamily.all.contains(family) else {
             throw APIError(status: 400, message: String(localized: "This extension doesn't support this widget size"))
@@ -20,11 +15,6 @@ nonisolated extension APIClient {
 
     func reportExtensionWidgets(device: String, widgets: [ExtensionDeviceWidget]) async throws {
         _ = try await request("PUT", "/api/v1/devices/\(device)/widgets", body: ExtensionDeviceWidgets(widgets: widgets))
-    }
-
-    func extensionShortcuts() async throws -> [ExtensionShortcutPlace] {
-        let answer: ExtensionShortcutPlaces = try await get("/api/v1/extensions/-/shortcuts")
-        return answer.shortcuts
     }
 
     func runExtensionShortcut(_ place: ExtensionShortcutPlace, values: [String: String]) async throws -> ExtensionShortcutResult {

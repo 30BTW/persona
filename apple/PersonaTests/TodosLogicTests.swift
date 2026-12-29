@@ -994,7 +994,7 @@ struct TodosLogicTests {
         #expect(sent.timeout > 300)
     }
 
-    /// Closing a to-do (`setTodoDone(done: true)`, `updateTodo(done: true)`) and accepting a review (`acceptTodo`) wait
+    /// Closing a to-do (`setTodoDone(done: true)`, `updateTodoReply(done: true)`) and accepting a review (`acceptTodo`) wait
     /// past the hub's 45 s `confirmOwnerTaskClose` window, while non-close edits and reopens keep the 30 s default.
     @Test func closeAndAcceptRequestsWaitPastHubConfirmationWindow() async throws {
         let hub = FakeHub()
@@ -1003,9 +1003,9 @@ struct TodosLogicTests {
 
         _ = try await hub.client.setTodoDone(id: "t1", done: true, opID: UUID())
         _ = try await hub.client.setTodoDone(id: "t1", done: false, opID: UUID())
-        _ = try await hub.client.updateTodo(id: "t1", done: true)
-        _ = try await hub.client.updateTodo(id: "t1", title: "Renamed")
-        _ = try await hub.client.updateTodo(id: "t1", done: false)
+        _ = try await hub.client.updateTodoReply(id: "t1", done: true)
+        _ = try await hub.client.updateTodoReply(id: "t1", title: "Renamed")
+        _ = try await hub.client.updateTodoReply(id: "t1", done: false)
         try await hub.client.acceptTodo("t1", askedAt: "2026-11-18T10:00:00Z")
 
         let patches = hub.sent("PATCH", "/api/v1/todos/t1")

@@ -129,7 +129,6 @@ extension View {
 }
 
 typealias VisibleScenePolicy = BUIVisibleScenePolicy
-typealias VisibleWorkState = BUIVisibleWorkState
 typealias VisibleWork<Content: View> = BUIVisibleWork<Content>
 
 /// A paused display clock emits its current entry once, then finishes: no hidden periodic timer is retained.

@@ -16,7 +16,7 @@ import PersonaWire
                        taken: BriefCardTests.Counter? = nil) -> BriefActions {
         BriefActions(api: { _ in hub.client }, failed: { failures?.messages.append($0) },
                      taken: { taken?.n += 1 }, complete: { id, api in
-                         _ = try await api.updateTodo(id: id, done: true)
+                         _ = try await api.updateTodoReply(id: id, done: true)
                      })
     }
 
