@@ -9,14 +9,15 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 )
 
 // ErrPathEscape is returned when a path cannot be confined to a designated
 // root: the root is empty, a fragment is absolute or contains NUL bytes, a
-// relative ".." sequence climbs out of the root, or a symbolic link in the
-// resolved path points outside the root. Callers can use errors.Is to treat
-// every confinement failure uniformly while keeping their own user-facing
-// error mapping.
+// relative ".." sequence climbs out of the root, a symbolic link in the
+// resolved path points outside the root, or an ancestor cannot be inspected.
+// Callers can use errors.Is to treat every confinement failure uniformly while
+// keeping their own user-facing error mapping.
 var ErrPathEscape = errors.New("pluginkit: path escapes the allowed root")
 
 // escapeError wraps ErrPathEscape with a concrete reason so logs and tests can
@@ -75,15 +76,24 @@ func normalizeRoot(root string) (string, error) {
 // then resolves it with EvalSymlinks. Walking up instead of requiring the full
 // path to exist lets the last component be a file or directory that has not
 // been created yet.
-func existingAncestor(p string) string {
+//
+// Only os.ErrNotExist and syscall.ENOTDIR allow climbing to the parent
+// directory. Any other os.Lstat failure (such as permission denied or a
+// symlink loop) is returned immediately so callers fail closed instead of
+// treating an uninspectable subtree as non-existent.
+func existingAncestor(p string) (string, error) {
 	cur := filepath.Clean(p)
 	for {
-		if _, err := os.Lstat(cur); err == nil {
-			return cur
+		_, err := os.Lstat(cur)
+		if err == nil {
+			return cur, nil
+		}
+		if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+			return "", err
 		}
 		parent := filepath.Dir(cur)
 		if parent == cur {
-			return cur
+			return "", err
 		}
 		cur = parent
 	}
@@ -94,7 +104,10 @@ func existingAncestor(p string) string {
 // path whose existing components are the real paths the operating system would
 // use. It never requires the final component to exist.
 func canonicalPath(p string) (string, error) {
-	existing := existingAncestor(p)
+	existing, err := existingAncestor(p)
+	if err != nil {
+		return "", err
+	}
 	real, err := filepath.EvalSymlinks(existing)
 	if err != nil {
 		return "", err

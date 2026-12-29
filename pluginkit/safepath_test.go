@@ -4,7 +4,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -352,5 +354,171 @@ func TestRootWithNULRejected(t *testing.T) {
 		} else {
 			requireEscape(t, err)
 		}
+	}
+}
+
+func TestSafePathUnreadableDirFailsClosed(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("chmod 0o000 directory permissions are not enforced for root or Windows")
+	}
+
+	base := t.TempDir()
+	root := filepath.Join(base, "root")
+	outside := filepath.Join(base, "outside")
+	locked := filepath.Join(root, "locked")
+	mustMkdir(t, locked)
+	mustMkdir(t, outside)
+
+	outsideFile := filepath.Join(outside, "secret.txt")
+	if err := os.WriteFile(outsideFile, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	escapeLink := filepath.Join(locked, "escape")
+	if err := os.Symlink(outsideFile, escapeLink); err != nil {
+		t.Skipf("symlinks unsupported: %v", err)
+	}
+
+	if err := os.Chmod(locked, 0o000); err != nil {
+		t.Fatalf("chmod 0o000 %q: %v", locked, err)
+	}
+	t.Cleanup(func() {
+		_ = os.Chmod(locked, 0o700)
+	})
+
+	if _, err := os.Lstat(escapeLink); !errors.Is(err, os.ErrPermission) {
+		t.Skipf("unreadable directory did not return permission error (got %v)", err)
+	}
+
+	if _, err := existingAncestor(escapeLink); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("existingAncestor(%q) err = %v, want os.ErrPermission", escapeLink, err)
+	}
+	if _, err := JoinUnder(root, "locked", "escape"); err == nil {
+		t.Fatal("JoinUnder accepted escaping symlink inside unreadable directory")
+	} else {
+		requireEscape(t, err)
+	}
+	if _, err := JoinUnder(root, "locked", "missing", "deep.txt"); err == nil {
+		t.Fatal("JoinUnder accepted nested path inside unreadable directory")
+	} else {
+		requireEscape(t, err)
+	}
+	if _, err := ResolveUnder(root, escapeLink); err == nil {
+		t.Fatal("ResolveUnder accepted absolute escaping symlink inside unreadable directory")
+	} else {
+		requireEscape(t, err)
+	}
+	if _, err := ResolveUnder(root, filepath.Join("locked", "escape")); err == nil {
+		t.Fatal("ResolveUnder accepted relative escaping symlink inside unreadable directory")
+	} else {
+		requireEscape(t, err)
+	}
+}
+
+func TestSafePathSymlinkLoopFailsClosed(t *testing.T) {
+	root := t.TempDir()
+	loopA := filepath.Join(root, "loop-a")
+	loopB := filepath.Join(root, "loop-b")
+	if err := os.Symlink(loopB, loopA); err != nil {
+		t.Skipf("symlinks unsupported: %v", err)
+	}
+	if err := os.Symlink(loopA, loopB); err != nil {
+		t.Skipf("symlinks unsupported: %v", err)
+	}
+
+	child := filepath.Join(loopA, "child.txt")
+	if _, err := existingAncestor(child); err == nil {
+		t.Fatalf("existingAncestor(%q) succeeded on symlink loop", child)
+	} else if runtime.GOOS != "windows" && !errors.Is(err, syscall.ELOOP) {
+		t.Fatalf("existingAncestor(%q) err = %v, want syscall.ELOOP", child, err)
+	}
+
+	for _, elems := range [][]string{
+		{"loop-a"},
+		{"loop-a", "child.txt"},
+		{"loop-a", "nested", "child.txt"},
+	} {
+		if _, err := JoinUnder(root, elems...); err == nil {
+			t.Fatalf("JoinUnder(%v) accepted symlink loop", elems)
+		} else {
+			requireEscape(t, err)
+		}
+	}
+
+	for _, target := range []string{
+		loopA,
+		child,
+		filepath.Join("loop-a", "child.txt"),
+	} {
+		if _, err := ResolveUnder(root, target); err == nil {
+			t.Fatalf("ResolveUnder(%q) accepted symlink loop", target)
+		} else {
+			requireEscape(t, err)
+		}
+	}
+}
+
+func TestSafePathNonExistentAndNotDirAncestors(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "root")
+	outside := filepath.Join(base, "outside")
+	mustMkdir(t, root)
+	mustMkdir(t, outside)
+
+	// Normal multi-level non-existent paths under root remain allowed.
+	wantNested := filepath.Join(root, "missing", "nested", "file.txt")
+	if got, err := JoinUnder(root, "missing", "nested", "file.txt"); err != nil {
+		t.Fatalf("JoinUnder nested non-existent path: %v", err)
+	} else if got != wantNested {
+		t.Fatalf("JoinUnder nested non-existent path = %q, want %q", got, wantNested)
+	}
+	if got, err := ResolveUnder(root, filepath.Join("missing", "nested", "file.txt")); err != nil {
+		t.Fatalf("ResolveUnder nested non-existent path: %v", err)
+	} else if got != wantNested {
+		t.Fatalf("ResolveUnder nested non-existent path = %q, want %q", got, wantNested)
+	}
+
+	// A regular file inside root causes ENOTDIR when stating descendants;
+	// existingAncestor climbs to the file and confirms it stays within root.
+	regularFile := filepath.Join(root, "regular.txt")
+	if err := os.WriteFile(regularFile, []byte("ok"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wantNotDir := filepath.Join(root, "regular.txt", "child.txt")
+	if got, err := JoinUnder(root, "regular.txt", "child.txt"); err != nil {
+		t.Fatalf("JoinUnder ENOTDIR child: %v", err)
+	} else if got != wantNotDir {
+		t.Fatalf("JoinUnder ENOTDIR child = %q, want %q", got, wantNotDir)
+	}
+	wantDeepNotDir := filepath.Join(root, "regular.txt", "deep", "child.txt")
+	if got, err := JoinUnder(root, "regular.txt", "deep", "child.txt"); err != nil {
+		t.Fatalf("JoinUnder deep ENOTDIR child: %v", err)
+	} else if got != wantDeepNotDir {
+		t.Fatalf("JoinUnder deep ENOTDIR child = %q, want %q", got, wantDeepNotDir)
+	}
+	if got, err := ResolveUnder(root, wantNotDir); err != nil {
+		t.Fatalf("ResolveUnder ENOTDIR child: %v", err)
+	} else if got != wantNotDir {
+		t.Fatalf("ResolveUnder ENOTDIR child = %q, want %q", got, wantNotDir)
+	}
+
+	// An escaping file symlink as a non-directory parent must still be caught
+	// once existingAncestor climbs past ENOTDIR to the symlink itself.
+	outsideFile := filepath.Join(outside, "secret.txt")
+	if err := os.WriteFile(outsideFile, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outsideFileLink := filepath.Join(root, "outside-file-link")
+	if err := os.Symlink(outsideFile, outsideFileLink); err != nil {
+		t.Skipf("symlinks unsupported: %v", err)
+	}
+	if _, err := JoinUnder(root, "outside-file-link", "child.txt"); err == nil {
+		t.Fatal("JoinUnder accepted ENOTDIR descendant through escaping file symlink")
+	} else {
+		requireEscape(t, err)
+	}
+	if _, err := ResolveUnder(root, filepath.Join(outsideFileLink, "child.txt")); err == nil {
+		t.Fatal("ResolveUnder accepted ENOTDIR descendant through escaping file symlink")
+	} else {
+		requireEscape(t, err)
 	}
 }
