@@ -168,18 +168,17 @@ func (pl *Plugin) redactError(err error) string {
 
 // redactErrorWith scrubs err using both any caller-supplied keys (such as the
 // key actually used on an in-flight request or settings check) and the active
-// plugin key.
+// plugin key before generic redaction runs on any wrapped failure.
 func (pl *Plugin) redactErrorWith(err error, extraTokens ...string) string {
 	if err == nil {
 		return ""
 	}
-	text := err.Error()
-	for _, tok := range extraTokens {
-		if tok != "" {
-			text = redactSecrets(text, tok)
-		}
+	tokens := make([]string, 0, len(extraTokens)+1)
+	tokens = append(tokens, extraTokens...)
+	if activeKey := pl.snapshot().key; activeKey != "" {
+		tokens = append(tokens, activeKey)
 	}
-	return redactSecrets(text, pl.snapshot().key)
+	return renderErrorWithTokens(err, tokens...)
 }
 
 // clientMessage is the bounded, scrubbed text sent to the manager over the

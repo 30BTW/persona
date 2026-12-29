@@ -29,18 +29,23 @@ type failure struct {
 }
 
 func (f *failure) Error() string {
+	return f.renderWithTokens()
+}
+
+func (f *failure) renderWithTokens(tokens ...string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s %s", f.service, f.kind)
 	if f.status != 0 {
 		fmt.Fprintf(&b, ", status %d", f.status)
 	}
 	if f.msg != "" {
-		fmt.Fprintf(&b, ": %s", cut(f.msg, 200))
+		msg := redactSecretsWithTokens(f.msg, tokens...)
+		fmt.Fprintf(&b, ": %s", cut(msg, 200))
 	}
 	if f.err != nil {
-		fmt.Fprintf(&b, ": %v", f.err)
+		fmt.Fprintf(&b, ": %s", renderErrorWithTokens(f.err, tokens...))
 	}
-	return redactSecrets(b.String(), "")
+	return redactSecretsWithTokens(b.String(), tokens...)
 }
 
 func (f *failure) Unwrap() error { return f.err }

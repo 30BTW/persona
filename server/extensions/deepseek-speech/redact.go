@@ -1,8 +1,10 @@
 package deepseekspeech
 
 import (
+	"errors"
 	"net/url"
 	"os"
+	"sort"
 	"strings"
 )
 
@@ -78,6 +80,45 @@ func isSecretStop(b byte) bool {
 	}
 }
 
+func isSecretOuterBoundary(text string, i int) bool {
+	for i < len(text) && (text[i] == ')' || text[i] == ']') {
+		i++
+	}
+	if i >= len(text) {
+		return true
+	}
+	return text[i] != '&' && isSecretStop(text[i])
+}
+
+func scanUnquotedSecret(text string, start int) int {
+	end := start
+	brackets := 0
+	for end < len(text) {
+		if text[end] == '[' {
+			brackets++
+			end++
+			continue
+		}
+		if text[end] == ']' {
+			if brackets > 0 {
+				brackets--
+				end++
+				continue
+			}
+			if isSecretOuterBoundary(text, end) {
+				break
+			}
+			end++
+			continue
+		}
+		if isSecretStop(text[end]) {
+			break
+		}
+		end++
+	}
+	return end
+}
+
 func isAuthorityHardTerminator(b byte) bool {
 	switch b {
 	case '/', '?', '#', '\\', ' ', '\t', '\r', '\n', '"', '\'':
@@ -144,9 +185,32 @@ func redactURLUserInfo(text string) string {
 	return b.String()
 }
 
-func isQueryStop(b byte) bool {
+func isQueryHardStop(b byte) bool {
 	switch b {
-	case ' ', '\t', '\r', '\n', '"', '\'', ')', ']', '#', '<', '>', '`', '\\':
+	case ' ', '\t', '\r', '\n', '"', '\'', '#', '<', '>', '`', '\\':
+		return true
+	default:
+		return false
+	}
+}
+
+func isQueryStop(b byte) bool {
+	return b == ')' || b == ']' || isQueryHardStop(b)
+}
+
+// isQueryOuterBoundary reports whether closing delimiters starting at i sit at
+// the outer edge of an embedded URL (followed only by more closing delimiters
+// and then end-of-text or a non-URL hard boundary) rather than inside a
+// credential value.
+func isQueryOuterBoundary(text string, i int) bool {
+	for i < len(text) && (text[i] == ')' || text[i] == ']') {
+		i++
+	}
+	if i >= len(text) {
+		return true
+	}
+	switch text[i] {
+	case ' ', '\t', '\r', '\n', '"', '\'', '<', '>', '`', '\\':
 		return true
 	default:
 		return false
@@ -178,18 +242,42 @@ func redactQuerySecrets(text string) string {
 			i++
 			if secret {
 				brackets := 0
+				parens := 0
+			scanSecret:
 				for i < len(text) && text[i] != '&' {
-					if text[i] == '[' {
+					switch text[i] {
+					case '[':
 						brackets++
 						i++
 						continue
-					}
-					if text[i] == ']' && brackets > 0 {
-						brackets--
+					case ']':
+						if brackets > 0 {
+							brackets--
+							i++
+							continue
+						}
+						if isQueryOuterBoundary(text, i) {
+							break scanSecret
+						}
+						i++
+						continue
+					case '(':
+						parens++
+						i++
+						continue
+					case ')':
+						if parens > 0 {
+							parens--
+							i++
+							continue
+						}
+						if isQueryOuterBoundary(text, i) {
+							break scanSecret
+						}
 						i++
 						continue
 					}
-					if isQueryStop(text[i]) {
+					if isQueryHardStop(text[i]) {
 						break
 					}
 					i++
@@ -245,20 +333,20 @@ func isKnownAuthScheme(word string) bool {
 	}
 }
 
+// looksLikeAuthScheme reports whether word has RFC 9110 auth-scheme token
+// syntax starting with an ASCII letter. HTTP auth schemes are case-insensitive,
+// so lowercase custom schemes such as "hmac" or "hawk" are recognized alongside
+// mixed-case and hyphenated schemes while "[REDACTED]" (starting with '[') is not.
 func looksLikeAuthScheme(word string) bool {
 	if word == "" || !isASCIILetter(word[0]) {
 		return false
 	}
-	if isKnownAuthScheme(word) {
-		return true
-	}
-	for i := 0; i < len(word); i++ {
-		c := word[i]
-		if c < 'a' || c > 'z' {
-			return true
+	for i := 1; i < len(word); i++ {
+		if !isSchemeByte(word[i]) {
+			return false
 		}
 	}
-	return false
+	return true
 }
 
 func isMultiTokenAuthScheme(word string) bool {
@@ -340,9 +428,7 @@ func redactHeaderValue(text, keyword string) string {
 						end++
 					}
 				} else {
-					for end < len(text) && !isSecretStop(text[end]) {
-						end++
-					}
+					end = scanUnquotedSecret(text, secretStart)
 				}
 				if end > secretStart {
 					b.WriteString(text[i:secretStart])
@@ -390,9 +476,7 @@ func redactBareScheme(text, scheme string) string {
 						end++
 					}
 				} else {
-					for end < len(text) && !isSecretStop(text[end]) {
-						end++
-					}
+					end = scanUnquotedSecret(text, start)
 				}
 				if end > start {
 					b.WriteString(text[i:start])
@@ -448,9 +532,7 @@ func redactNamedAssignment(text, name string) string {
 						end++
 					}
 				} else {
-					for end < len(text) && !isSecretStop(text[end]) {
-						end++
-					}
+					end = scanUnquotedSecret(text, k)
 				}
 				if end > k {
 					b.WriteString(text[i:k])
@@ -534,24 +616,95 @@ func redactSecrets(text, token string) string {
 	return text
 }
 
+func scrubLiteralSecrets(text string, secrets ...string) string {
+	var nonEmpty []string
+	for _, s := range secrets {
+		if s != "" {
+			nonEmpty = append(nonEmpty, s)
+		}
+	}
+	if len(nonEmpty) > 1 {
+		sort.Slice(nonEmpty, func(i, j int) bool {
+			return len(nonEmpty[i]) > len(nonEmpty[j])
+		})
+	}
+	for _, s := range nonEmpty {
+		text = scrubLiteralSecret(text, s)
+	}
+	return text
+}
+
+// redactSecretsWithTokens strips all known literal tokens (longest first)
+// before running generic pattern redaction so delimiter-containing keys are
+// never fractured before literal matching.
+func redactSecretsWithTokens(text string, tokens ...string) string {
+	text = scrubLiteralSecrets(text, tokens...)
+	return redactSecrets(text, "")
+}
+
 // redactedError keeps the original error chain (so errors.Is and errors.As
 // keep working) while exposing a credential-free message.
 type redactedError struct {
 	err  error
 	text string
+	keys []string
 }
 
 func (e *redactedError) Error() string { return e.text }
 func (e *redactedError) Unwrap() error { return e.err }
+
+// renderErrorWithTokens renders err while scrubbing tokens before any generic
+// redaction inside *failure so keys containing delimiters (such as '&') are
+// removed whole rather than partially rewritten by generic patterns.
+func renderErrorWithTokens(err error, tokens ...string) string {
+	if err == nil {
+		return ""
+	}
+	switch e := err.(type) {
+	case *redactedError:
+		merged := make([]string, 0, len(e.keys)+len(tokens))
+		merged = append(merged, e.keys...)
+		merged = append(merged, tokens...)
+		return renderErrorWithTokens(e.err, merged...)
+	case *failure:
+		return e.renderWithTokens(tokens...)
+	}
+	raw := err.Error()
+	var re *redactedError
+	if errors.As(err, &re) && re != nil {
+		if rendered := renderErrorWithTokens(re, tokens...); rendered != "" {
+			if fallback := re.Error(); fallback != "" && fallback != rendered {
+				raw = strings.ReplaceAll(raw, fallback, rendered)
+			}
+		}
+	} else {
+		var f *failure
+		if errors.As(err, &f) && f != nil {
+			if rendered := f.renderWithTokens(tokens...); rendered != "" {
+				if fallback := f.Error(); fallback != "" && fallback != rendered {
+					raw = strings.ReplaceAll(raw, fallback, rendered)
+				}
+			}
+		}
+	}
+	return redactSecretsWithTokens(raw, tokens...)
+}
 
 // scrubError redacts key from err's message without breaking its unwrap chain.
 func scrubError(err error, key string) error {
 	if err == nil {
 		return nil
 	}
-	text := redactSecrets(err.Error(), key)
+	text := renderErrorWithTokens(err, key)
 	if text == err.Error() {
 		return err
 	}
-	return &redactedError{err: err, text: text}
+	var keys []string
+	if prev, ok := err.(*redactedError); ok && len(prev.keys) > 0 {
+		keys = append(keys, prev.keys...)
+	}
+	if key != "" {
+		keys = append(keys, key)
+	}
+	return &redactedError{err: err, text: text, keys: keys}
 }
