@@ -177,7 +177,7 @@ type blindItem struct {
 
 func loadDraft(st *store.Store, key string) (*cards.Draft, error) {
 	var d cards.Draft
-	if err := st.Load(store.Card(key), &d); err != nil {
+	if _, err := st.LoadOrQuarantine(store.Card(key), &d); err != nil {
 		return nil, err
 	}
 	if d.Key == "" {
@@ -186,32 +186,63 @@ func loadDraft(st *store.Store, key string) (*cards.Draft, error) {
 	return &d, nil
 }
 
-func loadVersions(st *store.Store) []versionEntry {
+func loadVersionsErr(st *store.Store) ([]versionEntry, error) {
 	var v []versionEntry
-	_ = st.Load(store.Versions, &v)
+	if _, err := st.LoadOrQuarantine(store.Versions, &v); err != nil {
+		return nil, err
+	}
+	return v, nil
+}
+
+func loadVersions(st *store.Store) []versionEntry {
+	v, _ := loadVersionsErr(st)
 	return v
+}
+
+func loadPendingErr(st *store.Store) ([]pendingSave, error) {
+	var v []pendingSave
+	if _, err := st.LoadOrQuarantine(store.Pending, &v); err != nil {
+		return nil, err
+	}
+	return v, nil
 }
 
 func loadPending(st *store.Store) []pendingSave {
-	var v []pendingSave
-	_ = st.Load(store.Pending, &v)
+	v, _ := loadPendingErr(st)
 	return v
 }
 
-func loadWatermarks(st *store.Store) watermarks {
+func loadWatermarksErr(st *store.Store) (watermarks, error) {
 	var w watermarks
-	_ = st.Load(store.Watermarks, &w)
+	if _, err := st.LoadOrQuarantine(store.Watermarks, &w); err != nil {
+		return watermarks{}, err
+	}
 	if w.Assistant == nil {
 		w.Assistant = map[string]time.Time{}
 	}
 	if w.Chats == nil {
 		w.Chats = map[string]string{}
 	}
+	return w, nil
+}
+
+func loadWatermarks(st *store.Store) watermarks {
+	w, err := loadWatermarksErr(st)
+	if err != nil {
+		return watermarks{Assistant: map[string]time.Time{}, Chats: map[string]string{}}
+	}
 	return w
 }
 
-func loadProposals(st *store.Store) proposals {
+func loadProposalsErr(st *store.Store) (proposals, error) {
 	var p proposals
-	_ = st.Load(store.Proposals, &p)
+	if _, err := st.LoadOrQuarantine(store.Proposals, &p); err != nil {
+		return proposals{}, err
+	}
+	return p, nil
+}
+
+func loadProposals(st *store.Store) proposals {
+	p, _ := loadProposalsErr(st)
 	return p
 }

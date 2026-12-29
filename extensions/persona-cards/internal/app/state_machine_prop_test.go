@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -1180,6 +1181,330 @@ func TestChatWatermarkCommitStateMachineProperty(t *testing.T) {
 	for _, c := range checks {
 		if c.count == 0 {
 			t.Errorf("anti-vacuity failure: observed transition %q was exercised 0 times", c.name)
+		}
+	}
+}
+
+// TestDraftConcurrencyAndCorruptionRecoveryProperty runs a bounded seeded property test over concurrent draft
+// updates (scan mergeDraft vs applied/proposeSave/acceptProposals under pendingMu -> cardMu) and store corruption
+// quarantine vs fail-closed non-decode errors, enforcing anti-vacuity counters across every transition class.
+func TestDraftConcurrencyAndCorruptionRecoveryProperty(t *testing.T) {
+	const (
+		numSeeds = 16
+		steps    = 24
+	)
+	var (
+		totalConcurrentScanApply    int
+		totalConcurrentScanSave     int
+		totalConcurrentScanAccept   int
+		totalCorruptQuarantined     int
+		totalCorruptBackupCapped    int
+		totalOversizedFailClosed    int
+		totalSavedPreservedAfterRMW int
+	)
+
+	countBackups := func(dir, prefix string) int {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return 0
+		}
+		n := 0
+		for _, e := range entries {
+			if strings.HasPrefix(e.Name(), prefix) {
+				n++
+			}
+		}
+		return n
+	}
+
+	for seed := int64(1); seed <= numSeeds; seed++ {
+		rng := rand.New(rand.NewSource(2000 + seed))
+		dir := t.TempDir()
+		st, err := store.Open(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hub := newPropHub()
+		curNow := testNow
+		var nowMu sync.Mutex
+		pl := New(nil)
+		pl.now = func() time.Time {
+			nowMu.Lock()
+			defer nowMu.Unlock()
+			return curNow
+		}
+		pl.mu.Lock()
+		pl.ctx = context.Background()
+		pl.hub = hub
+		pl.st = st
+		pl.lang = i18n.En
+		pl.tz = time.UTC
+		pl.granted = map[string]bool{"style.read": true, "style.write": true, "models": true}
+		pl.styleOK = true
+		pl.mu.Unlock()
+
+		s, err := pl.state()
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		seedDraft := func(saved string, rule string) {
+			if err := st.Save(store.Card(cards.ToOwner), &cards.Draft{
+				Key:        cards.ToOwner,
+				Name:       "To me",
+				Lang:       "en",
+				Source:     "from_history",
+				DefaultUse: "owner",
+				Rules:      []cards.Rule{{ID: "r0", Text: rule}},
+				Saved:      saved,
+				At:         pl.now(),
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		seedDraft("", "initial rule")
+
+		knownSaved := ""
+		ruleSeq := 0
+		for step := 0; step < steps; step++ {
+			nowMu.Lock()
+			curNow = curNow.Add(time.Minute)
+			stepNow := curNow
+			nowMu.Unlock()
+
+			switch rng.Intn(6) {
+			case 0:
+				// Concurrent scan mergeDraft vs applied() setting d.Saved.
+				ruleSeq++
+				freshRule := fmt.Sprintf("scanned rule %d", ruleSeq)
+				fresh := &cards.Draft{
+					Key: cards.ToOwner, Name: "To me", Lang: "en", Source: "from_history",
+					DefaultUse: "owner", Rules: []cards.Rule{{ID: fmt.Sprintf("r%d", ruleSeq), Text: freshRule}}, At: stepNow,
+				}
+				ps := pendingSave{ApprovalID: fmt.Sprintf("ix_ap_%d", step), Revision: 1, How: "save", Summary: "s", Drafts: []string{cards.ToOwner}, Status: "applied"}
+				// Clear versions so applied() runs the draft update path.
+				_ = st.Remove(store.Versions)
+				gate := make(chan struct{})
+				var wg sync.WaitGroup
+				wg.Add(2)
+				go func() {
+					defer wg.Done()
+					<-gate
+					_ = pl.mergeDraft(st, fresh.Key, func(old *cards.Draft) (*cards.Draft, bool) {
+						if old != nil {
+							fresh.Saved = old.Saved
+						}
+						return fresh, true
+					})
+				}()
+				go func() {
+					defer wg.Done()
+					<-gate
+					pl.pendingMu.Lock()
+					_ = pl.applied(context.Background(), s, ps)
+					pl.pendingMu.Unlock()
+				}()
+				close(gate)
+				wg.Wait()
+				got, err := loadDraft(st, cards.ToOwner)
+				if err != nil || got == nil {
+					t.Fatalf("seed=%d step=%d: loadDraft after scan+applied: %v %+v", seed, step, err, got)
+				}
+				if got.Saved != "tc_0000000000000001" {
+					t.Fatalf("seed=%d step=%d: scan+applied lost Saved id: %q", seed, step, got.Saved)
+				}
+				if len(got.Rules) != 1 || got.Rules[0].Text != freshRule {
+					t.Fatalf("seed=%d step=%d: scan+applied clobbered fresh draft: %+v", seed, step, got.Rules)
+				}
+				knownSaved = got.Saved
+				totalConcurrentScanApply++
+				totalSavedPreservedAfterRMW++
+
+			case 1:
+				// Concurrent scan mergeDraft vs proposeSave editing draft rules.
+				if len(waiting(loadPending(st))) >= maxWaiting {
+					for _, ps := range waiting(loadPending(st)) {
+						hub.settle(ps.ApprovalID, "declined")
+					}
+					pl.refreshPending(context.Background(), s)
+				}
+				ruleSeq++
+				fresh := &cards.Draft{
+					Key: cards.ToOwner, Name: "To me", Lang: "en", Source: "from_history",
+					DefaultUse: "owner", Rules: []cards.Rule{{ID: fmt.Sprintf("r%d", ruleSeq), Text: fmt.Sprintf("scan %d", ruleSeq)}}, At: stepNow,
+				}
+				gate := make(chan struct{})
+				var wg sync.WaitGroup
+				wg.Add(2)
+				go func() {
+					defer wg.Done()
+					<-gate
+					_ = pl.mergeDraft(st, fresh.Key, func(old *cards.Draft) (*cards.Draft, bool) {
+						if old != nil {
+							fresh.Saved = old.Saved
+						}
+						return fresh, true
+					})
+				}()
+				go func() {
+					defer wg.Done()
+					<-gate
+					_, _, _ = pl.proposeSave(context.Background(), s, saveArgs{
+						Cards:  []cardEdit{{ID: cards.ToOwner, Rules: fmt.Sprintf("- edited %d", ruleSeq)}},
+						Reason: "concurrent edit",
+					}, nil)
+				}()
+				close(gate)
+				wg.Wait()
+				got, err := loadDraft(st, cards.ToOwner)
+				if err != nil || got == nil {
+					t.Fatalf("seed=%d step=%d: loadDraft after scan+save: %v %+v", seed, step, err, got)
+				}
+				if knownSaved != "" && got.Saved != knownSaved {
+					t.Fatalf("seed=%d step=%d: scan+save lost Saved id %q -> %q", seed, step, knownSaved, got.Saved)
+				}
+				totalConcurrentScanSave++
+
+			case 2:
+				// Concurrent scan mergeDraft vs acceptProposals.
+				if len(waiting(loadPending(st))) >= maxWaiting {
+					for _, ps := range waiting(loadPending(st)) {
+						hub.settle(ps.ApprovalID, "declined")
+					}
+					pl.refreshPending(context.Background(), s)
+				}
+				ruleSeq++
+				_, _ = pl.mergeProposals(st, []proposal{{
+					Card: cards.ToOwner, Kind: "add", Rule: cards.Rule{Text: fmt.Sprintf("Prop rule %d", ruleSeq)}, Created: stepNow, Status: "pending",
+				}}, stepNow)
+				pend := pendingProposals(loadProposals(st))
+				if len(pend) > 0 {
+					pid := pend[len(pend)-1].ID
+					fresh := &cards.Draft{
+						Key: cards.ToOwner, Name: "To me", Lang: "en", Source: "from_history",
+						DefaultUse: "owner", Rules: []cards.Rule{{ID: fmt.Sprintf("r%d", ruleSeq), Text: fmt.Sprintf("scan accept %d", ruleSeq)}}, At: stepNow,
+					}
+					gate := make(chan struct{})
+					var wg sync.WaitGroup
+					wg.Add(2)
+					go func() {
+						defer wg.Done()
+						<-gate
+						_ = pl.mergeDraft(st, fresh.Key, func(old *cards.Draft) (*cards.Draft, bool) {
+							if old != nil {
+								fresh.Saved = old.Saved
+							}
+							return fresh, true
+						})
+					}()
+					go func() {
+						defer wg.Done()
+						<-gate
+						_, _ = pl.acceptProposals(context.Background(), s, []string{pid}, "")
+					}()
+					close(gate)
+					wg.Wait()
+					got, err := loadDraft(st, cards.ToOwner)
+					if err != nil || got == nil {
+						t.Fatalf("seed=%d step=%d: loadDraft after scan+accept: %v %+v", seed, step, err, got)
+					}
+					if knownSaved != "" && got.Saved != knownSaved {
+						t.Fatalf("seed=%d step=%d: scan+accept lost Saved id %q -> %q", seed, step, knownSaved, got.Saved)
+					}
+					totalConcurrentScanAccept++
+				}
+
+			case 3:
+				// Inject corrupt proposals.json and verify quarantine + clean recovery.
+				if err := os.WriteFile(filepath.Join(dir, store.Proposals), []byte(`{"items":[{"id":`), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				ruleSeq++
+				n, err := pl.mergeProposals(st, []proposal{{
+					Card: cards.ToOwner, Kind: "add", Rule: cards.Rule{Text: fmt.Sprintf("Recovered %d", ruleSeq)}, Created: stepNow, Status: "pending",
+				}}, stepNow)
+				if err != nil || n != 1 {
+					t.Fatalf("seed=%d step=%d: mergeProposals after corrupt = (%d, %v)", seed, step, n, err)
+				}
+				b := countBackups(dir, "proposals.json.corrupt.")
+				if b == 0 || b > 3 {
+					t.Fatalf("seed=%d step=%d: proposals quarantine count = %d, want 1..3", seed, step, b)
+				}
+				totalCorruptQuarantined++
+				if b == 3 {
+					totalCorruptBackupCapped++
+				}
+
+			case 4:
+				// Inject corrupt watermarks.json and verify quarantine + clean recovery.
+				if err := os.WriteFile(filepath.Join(dir, store.Watermarks), []byte(`{"chats":123`), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if err := pl.mergeWatermarks(st, func(w *watermarks) {
+					w.LastWeekly = stepNow
+				}); err != nil {
+					t.Fatalf("seed=%d step=%d: mergeWatermarks after corrupt: %v", seed, step, err)
+				}
+				b := countBackups(dir, "watermarks.json.corrupt.")
+				if b == 0 || b > 3 {
+					t.Fatalf("seed=%d step=%d: watermarks quarantine count = %d, want 1..3", seed, step, b)
+				}
+				totalCorruptQuarantined++
+
+			case 5:
+				// Inject oversized pending.json and verify proposeSave fails closed without replacing the file.
+				pendingPath := filepath.Join(dir, store.Pending)
+				savedPending, _ := os.ReadFile(pendingPath)
+				if err := os.WriteFile(pendingPath, []byte("[]"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Truncate(pendingPath, (64<<20)+1); err != nil {
+					t.Skipf("sparse truncate unsupported: %v", err)
+				}
+				hub.mu.Lock()
+				beforeHub := hub.proposedCnt
+				hub.mu.Unlock()
+				if _, _, err := pl.proposeSave(context.Background(), s, saveArgs{
+					Cards:  []cardEdit{{ID: cards.ToOwner, Rules: "- fail closed"}},
+					Reason: "oversized pending check",
+				}, nil); err == nil {
+					t.Fatalf("seed=%d step=%d: proposeSave succeeded with oversized pending.json", seed, step)
+				}
+				hub.mu.Lock()
+				afterHub := hub.proposedCnt
+				hub.mu.Unlock()
+				if afterHub != beforeHub {
+					t.Fatalf("seed=%d step=%d: oversized pending.json still sent style.propose", seed, step)
+				}
+				// Restore previous pending.json so subsequent steps continue cleanly.
+				_ = os.Remove(pendingPath)
+				if len(savedPending) > 0 {
+					_ = os.WriteFile(pendingPath, savedPending, 0o600)
+				}
+				totalOversizedFailClosed++
+			}
+
+			if w := waiting(loadPending(st)); len(w) > maxWaiting {
+				t.Fatalf("seed=%d step=%d: waiting saves %d > maxWaiting %d", seed, step, len(w), maxWaiting)
+			}
+		}
+	}
+
+	checks := []struct {
+		name  string
+		count int
+	}{
+		{"concurrent_scan_apply", totalConcurrentScanApply},
+		{"concurrent_scan_save", totalConcurrentScanSave},
+		{"concurrent_scan_accept", totalConcurrentScanAccept},
+		{"corrupt_quarantined", totalCorruptQuarantined},
+		{"corrupt_backup_capped", totalCorruptBackupCapped},
+		{"oversized_fail_closed", totalOversizedFailClosed},
+		{"saved_preserved_after_rmw", totalSavedPreservedAfterRMW},
+	}
+	for _, c := range checks {
+		if c.count == 0 {
+			t.Errorf("anti-vacuity failure: draft/store transition %q was exercised 0 times", c.name)
 		}
 	}
 }

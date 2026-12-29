@@ -222,3 +222,72 @@ func TestOpenErrorDoesNotLeakPath(t *testing.T) {
 		t.Fatalf("Open error leaked the path: %v", err)
 	}
 }
+
+func TestLoadOrQuarantineRecoversCorruptAndFailsClosedOnOversized(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	type doc struct {
+		Name  string `json:"name"`
+		Count int    `json:"count"`
+	}
+
+	// Corrupt JSON with partial type mismatch must zero v, quarantine the file, and allow clean recovery.
+	target := filepath.Join(dir, "state.json")
+	if err := os.WriteFile(target, []byte(`{"name":"partial","count":"bad"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := doc{Name: "preset", Count: 9}
+	quarantined, err := s.LoadOrQuarantine("state.json", &got)
+	if err != nil || !quarantined {
+		t.Fatalf("LoadOrQuarantine(corrupt) = (%v, %v), want (true, nil)", quarantined, err)
+	}
+	if got != (doc{}) {
+		t.Fatalf("LoadOrQuarantine did not zero partially decoded target: %+v", got)
+	}
+	if _, statErr := os.Stat(target); !os.IsNotExist(statErr) {
+		t.Fatalf("original corrupt file still exists: %v", statErr)
+	}
+
+	// Repeated corruptions cap retained backups at maxQuarantineFiles.
+	for i := 0; i < maxQuarantineFiles+2; i++ {
+		if err := os.WriteFile(target, []byte("{truncated"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		q, err := s.LoadOrQuarantine("state.json", &got)
+		if err != nil || !q {
+			t.Fatalf("iter %d: LoadOrQuarantine = (%v, %v), want (true, nil)", i, q, err)
+		}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backups := 0
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), "state.json.corrupt.") {
+			backups++
+		}
+	}
+	if backups != maxQuarantineFiles {
+		t.Fatalf("retained quarantine files = %d, want %d", backups, maxQuarantineFiles)
+	}
+
+	// Oversized file must fail closed without quarantining.
+	huge := filepath.Join(dir, "huge.json")
+	if err := os.WriteFile(huge, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(huge, maxFileBytes+1); err != nil {
+		t.Skipf("sparse truncate unsupported: %v", err)
+	}
+	if q, err := s.LoadOrQuarantine("huge.json", &got); err == nil || q {
+		t.Fatalf("LoadOrQuarantine(oversized) = (%v, %v), want (false, error)", q, err)
+	}
+	if _, statErr := os.Stat(huge); statErr != nil {
+		t.Fatalf("oversized file should remain untouched on fail-closed: %v", statErr)
+	}
+}

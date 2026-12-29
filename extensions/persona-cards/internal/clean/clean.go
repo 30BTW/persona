@@ -48,8 +48,8 @@ var (
 	moneyRe      = regexp.MustCompile(`[$¥￥€£]\s*[0-9０-９][0-9０-９,.]*`)
 	numberRe     = regexp.MustCompile(`[0-9０-９]+(?:[.,:：][0-9０-９]+)*\s*[%％]?`)
 	bigNumberRe  = regexp.MustCompile(`[0-9０-９]{3,}(?:[.,:：][0-9０-９]+)*\s*[%％]?|[0-9０-９]+(?:[.,][0-9０-９]+)+\s*[%％]?|[0-9０-９]+\s*[%％]`)
-	attachmentRe = regexp.MustCompile(`^(?:\s*[\[【](?:图片|视频|文件|语音|附件|表情|贴纸|image|photo|file|video|voice|audio|sticker|attachment)[\]】]\s*)+$`)
-	voiceTagRe   = regexp.MustCompile(`^\s*[\[【](?:语音|voice|audio|音声)[\]】]`)
+	attachmentRe = regexp.MustCompile(`(?i)^(?:\s*[\[【](?:图片|视频|文件|语音|附件|表情|贴纸|image|photo|file|video|voice|audio|sticker|attachment)[\]】]\s*)+$`)
+	voiceTagRe   = regexp.MustCompile(`(?i)^\s*[\[【](?:语音|voice|audio|音声)[\]】]`)
 	slashRe      = regexp.MustCompile(`^/[A-Za-z]`)
 	pastedRe     = regexp.MustCompile(`(?s)<pasted_content[^>]*>.*?(</pasted_content[^>]*>|$)`)
 	dayLineRe    = regexp.MustCompile(`(?s)^\s*(\d{1,2}:\d{2})\s+([^:：\n]{1,64}?)\s*[:：]\s?(.*)$`)
@@ -332,7 +332,7 @@ func compileNames(in []string) []compiledName {
 	out := make([]compiledName, len(raw))
 	for i, n := range raw {
 		cn := compiledName{raw: n, ascii: isASCII(n)}
-		if cn.ascii {
+		if cn.ascii || strings.ToLower(n) != strings.ToUpper(n) {
 			cn.re = regexp.MustCompile("(?i)" + regexp.QuoteMeta(n))
 		}
 		out[i] = cn
@@ -409,9 +409,59 @@ func replaceNameSegments(segs []scrubSegment, list []compiledName, with string) 
 			segs = replaceASCIIWordSegments(segs, n.re, with)
 			continue
 		}
+		if n.re != nil {
+			segs = replaceCasedNameSegments(segs, n.raw, n.re, with)
+			continue
+		}
 		segs = replaceLiteralSegments(segs, n.raw, with)
 	}
 	return segs
+}
+
+// replaceCasedNameSegments replaces case-insensitive occurrences of a non-ASCII name that contains cased letters
+// (such as "Renée" or "Bluebird项目"), honoring ASCII word boundaries on any ASCII-word edge while leaving already
+// protected placeholder segments untouched.
+func replaceCasedNameSegments(segs []scrubSegment, raw string, re *regexp.Regexp, with string) []scrubSegment {
+	leftASCII := len(raw) > 0 && raw[0] < utf8.RuneSelf && isASCIIWordByte(raw[0])
+	rightASCII := len(raw) > 0 && raw[len(raw)-1] < utf8.RuneSelf && isASCIIWordByte(raw[len(raw)-1])
+	var out []scrubSegment
+	for _, seg := range segs {
+		if seg.protected || seg.text == "" {
+			out = append(out, seg)
+			continue
+		}
+		s := seg.text
+		copied, pos := 0, 0
+		matched := false
+		for pos < len(s) {
+			loc := re.FindStringIndex(s[pos:])
+			if loc == nil {
+				break
+			}
+			start := pos + loc[0]
+			end := pos + loc[1]
+			leftOK := !leftASCII || start == 0 || !isASCIIWordByte(s[start-1])
+			rightOK := !rightASCII || end == len(s) || !isASCIIWordByte(s[end])
+			if leftOK && rightOK {
+				matched = true
+				if start > copied {
+					out = append(out, scrubSegment{text: s[copied:start]})
+				}
+				out = append(out, scrubSegment{text: with, protected: true})
+				copied = end
+				pos = end
+				continue
+			}
+			_, w := utf8.DecodeRuneInString(s[start:])
+			pos = start + max(w, 1)
+		}
+		if !matched {
+			out = append(out, seg)
+		} else if copied < len(s) {
+			out = append(out, scrubSegment{text: s[copied:]})
+		}
+	}
+	return out
 }
 
 func replaceLiteralSegments(segs []scrubSegment, name, with string) []scrubSegment {
@@ -496,10 +546,12 @@ func isASCIILetterByte(b byte) bool {
 var hostPathPrefixes = [...]string{"/home/", "/var/", "/private/", "/tmp/", "/etc/", "/opt/", "/root/", "/mnt/", "/volumes/", "/usr/", "/srv/", "/library/", "/applications/", "/system/", "/run/"}
 
 const (
-	macUsersPrefix     = "/Users/"
-	homeEnvPrefix      = "$HOME/"
-	userProfilePrefix  = `%USERPROFILE%\`
-	windowsUsersPrefix = `\Users\`
+	macUsersPrefix         = "/Users/"
+	homeEnvPrefix          = "$HOME/"
+	homeBraceEnvPrefix     = "${HOME}/"
+	userProfilePrefix      = `%USERPROFILE%\`
+	userProfileSlashPrefix = `%USERPROFILE%/`
+	windowsUsersPrefix     = `\Users\`
 )
 
 // replaceHostPathSegments replaces local host filesystem paths in unprotected segments with a placeholder, leaving
@@ -552,7 +604,7 @@ func matchHostPathAt(s string, pos int) (int, bool) {
 				return consumeHostPath(s, pos+len(prefix)), true
 			}
 		}
-	case s[pos] == '~' && pos+1 < len(s) && s[pos+1] == '/':
+	case s[pos] == '~' && pos+1 < len(s) && (s[pos+1] == '/' || s[pos+1] == '\\'):
 		return consumeHostPath(s, pos+2), true
 	case s[pos] == '~' && pos+1 < len(s) && isHostPathByte(s[pos+1]):
 		for k := pos + 1; k < len(s); k++ {
@@ -565,7 +617,9 @@ func matchHostPathAt(s string, pos int) (int, bool) {
 		}
 	case s[pos] == '$' && len(s)-pos >= len(homeEnvPrefix) && strings.EqualFold(s[pos:pos+len(homeEnvPrefix)], homeEnvPrefix):
 		return consumeHostPath(s, pos+len(homeEnvPrefix)), true
-	case s[pos] == '%' && len(s)-pos >= len(userProfilePrefix) && strings.EqualFold(s[pos:pos+len(userProfilePrefix)], userProfilePrefix):
+	case s[pos] == '$' && len(s)-pos >= len(homeBraceEnvPrefix) && strings.EqualFold(s[pos:pos+len(homeBraceEnvPrefix)], homeBraceEnvPrefix):
+		return consumeHostPath(s, pos+len(homeBraceEnvPrefix)), true
+	case s[pos] == '%' && len(s)-pos >= len(userProfilePrefix) && (strings.EqualFold(s[pos:pos+len(userProfilePrefix)], userProfilePrefix) || strings.EqualFold(s[pos:pos+len(userProfileSlashPrefix)], userProfileSlashPrefix)):
 		return consumeHostPath(s, pos+len(userProfilePrefix)), true
 	case s[pos] == '\\' && pos+1 < len(s) && s[pos+1] == '\\':
 		if pos+3 < len(s) && (s[pos+2] == '?' || s[pos+2] == '.') && s[pos+3] == '\\' {

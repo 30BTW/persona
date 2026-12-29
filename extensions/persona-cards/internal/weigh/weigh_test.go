@@ -192,3 +192,34 @@ func TestDecayUsesOwnerCalendarDays(t *testing.T) {
 		t.Fatalf("decay across DST = %v, want %v", got, want2)
 	}
 }
+
+func TestDecayGuardsNaNAndInfHalfLife(t *testing.T) {
+	for _, hl := range []float64{math.NaN(), math.Inf(1), math.Inf(-1), 0, -10} {
+		g := Group{Rule: "short", Items: []Item{item("2026-12-01", StyleCorrection)}}
+		s := Score(g, 0, Policy{Now: now, HalfLifeDays: hl, Threshold: 4, MaxRules: 8})
+		if math.IsNaN(s.Score) || math.IsInf(s.Score, 0) || s.Score != WeightCorrection {
+			t.Fatalf("HalfLifeDays=%v produced score=%v, want %v", hl, s.Score, WeightCorrection)
+		}
+	}
+}
+
+func TestScoreIgnoresEmptyDatesAndUnquotableCannotSupersede(t *testing.T) {
+	g := Group{Rule: "brief", Items: []Item{
+		{ID: "empty", Date: "", Label: StyleCorrection, Text: "shorter", Source: "persona_chat"},
+		item("2026-12-05", StyleCorrection),
+	}}
+	s := Score(g, 0, DefaultPolicy(now))
+	if s.Days != 1 || s.FirstSeen != "2026-12-05" || s.LastSeen != "2026-12-05" {
+		t.Fatalf("empty date polluted score: days=%d first=%q last=%q", s.Days, s.FirstSeen, s.LastSeen)
+	}
+
+	// An unquotable later long-term group (empty Text -> no quotes) must not supersede and delete a valid opposing rule.
+	groups := []Group{
+		{Rule: "use bullet lists", Opposes: []int{1}, Items: []Item{item("2026-11-01", ExplicitStyle, longTerm)}},
+		{Rule: "no bullet lists", Opposes: []int{0}, Items: []Item{{ID: "no-text", Date: "2026-12-08", Label: ExplicitStyle, Generalizer: true, Text: ""}}},
+	}
+	out := Decide(groups, DefaultPolicy(now))
+	if len(out.Rules) != 1 || out.Rules[0].Rule != "use bullet lists" {
+		t.Fatalf("unquotable group should not supersede valid rule: rules=%+v superseded=%+v", out.Rules, out.Superseded)
+	}
+}

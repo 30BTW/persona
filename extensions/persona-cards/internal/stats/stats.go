@@ -5,6 +5,7 @@ package stats
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"sort"
 	"strings"
@@ -59,13 +60,15 @@ func Compute(lines []Line) Profile {
 	var zh, en, endPeriod, noEnd, exclaim, question, ellipsis, tilde, emoji, mixed, list, multi, enCap int
 	particle := map[string]int{}
 	for _, l := range lines {
-		days[l.Date] = true
+		if strings.TrimSpace(l.Date) != "" {
+			days[l.Date] = true
+		}
 		n := utf8.RuneCountInString(l.Text)
 		lengths = append(lengths, n)
 		total += n
 		t := strings.TrimSpace(l.Text)
 		last, _ := utf8.DecodeLastRuneInString(t)
-		if !unicode.IsPunct(last) && !isEmoji(last) && !unicode.IsSymbol(last) {
+		if t != "" && !unicode.IsPunct(last) && !isEmoji(last) && !unicode.IsSymbol(last) {
 			noEnd++
 		}
 		if strings.ContainsAny(t, "!！") {
@@ -136,7 +139,7 @@ func Compute(lines []Line) Profile {
 	return p
 }
 
-func round(f float64) float64 { return float64(int(f*100+0.5)) / 100 }
+func round(f float64) float64 { return math.Round(f*100) / 100 }
 
 func isList(t string) bool {
 	for _, line := range strings.Split(t, "\n") {
@@ -176,7 +179,22 @@ func hasEmoji(t string) bool {
 			return true
 		}
 	}
-	return strings.Contains(t, "[") && strings.Contains(t, "]") && strings.ContainsAny(t, "笑哭赞捂脸")
+	for rest := t; ; {
+		open := strings.IndexByte(rest, '[')
+		if open < 0 {
+			return false
+		}
+		rest = rest[open+1:]
+		closeIdx := strings.IndexByte(rest, ']')
+		if closeIdx < 0 {
+			return false
+		}
+		token := rest[:closeIdx]
+		if !strings.ContainsAny(token, " \t\r\n") && strings.ContainsAny(token, "笑哭赞捂脸") {
+			return true
+		}
+		rest = rest[closeIdx+1:]
+	}
 }
 
 // Summary is the profile in one compact line of numbers for the drafting model (shares are 0–1).

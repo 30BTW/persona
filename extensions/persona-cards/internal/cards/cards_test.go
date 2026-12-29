@@ -214,3 +214,31 @@ func TestVisibleParityWithCorePlain(t *testing.T) {
 		}
 	}
 }
+
+func TestCompileAndTextResolveBCP47LangTags(t *testing.T) {
+	zhDraft := Draft{
+		Key:      AsOwnerCasual,
+		Lang:     "zh-CN",
+		Baseline: true,
+		Rules:    []Rule{{Text: "先说结论", Surface: "voice"}},
+	}
+	gotZh := Compile(zhDraft)
+	if !strings.Contains(gotZh, "（只在语音里）") || !strings.Contains(gotZh, "熟人场合写法底线") {
+		t.Fatalf("Compile(zh-CN) fell back to wrong language:\n%s", gotZh)
+	}
+	zhDraft.RulesText = "- 先说结论"
+	if gotEdited := zhDraft.Text(); !strings.Contains(gotEdited, "熟人场合写法底线") {
+		t.Fatalf("Text(zh-CN) fell back to wrong language:\n%s", gotEdited)
+	}
+
+	jaDraft := Draft{
+		Key:      AsOwnerFormal,
+		Lang:     "ja-JP",
+		Baseline: true,
+		Rules:    []Rule{{Text: "結論から話す", Surface: "voice"}},
+	}
+	gotJa := Compile(jaDraft)
+	if !strings.Contains(gotJa, BaselineTitle(AsOwnerFormal, i18n.Ja)) {
+		t.Fatalf("Compile(ja-JP) fell back to wrong language:\n%s", gotJa)
+	}
+}

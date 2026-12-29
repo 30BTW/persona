@@ -166,13 +166,13 @@ func Score(g Group, index int, p Policy) Scored {
 	longTerm, corrections, quotable := false, map[string]bool{}, false
 	for _, it := range g.Items {
 		w := it.Weight()
-		if w > byDay[it.Date] {
+		if it.Date != "" && w > byDay[it.Date] {
 			byDay[it.Date] = w
 		}
 		if it.LongTerm() {
 			longTerm = true
 		}
-		if it.Label == StyleCorrection || it.Label == ExplicitStyle {
+		if it.Date != "" && (it.Label == StyleCorrection || it.Label == ExplicitStyle) {
 			corrections[it.Date] = true
 		}
 		if it.Quotable() {
@@ -207,7 +207,7 @@ func Score(g Group, index int, p Policy) Scored {
 }
 
 func decay(day string, p Policy) float64 {
-	if p.HalfLifeDays <= 0 {
+	if p.HalfLifeDays <= 0 || math.IsNaN(p.HalfLifeDays) || math.IsInf(p.HalfLifeDays, 0) {
 		return 1
 	}
 	t, err := time.Parse(time.DateOnly, day)
@@ -284,7 +284,7 @@ func adopted(s Scored, p Policy) (bool, string) {
 		if it.Emotional {
 			emotional = true
 		}
-		if it.Label == StyleCorrection || it.Label == ExplicitStyle {
+		if it.Date != "" && (it.Label == StyleCorrection || it.Label == ExplicitStyle) {
 			corrections[it.Date] = true
 		}
 		if it.Label != Inferred {
@@ -357,10 +357,10 @@ func Decide(groups []Group, p Policy) Outcome {
 			a, b := i, j
 			la, lb := lastLongTerm(groups[a]), lastLongTerm(groups[b])
 			switch {
-			case la != "" && la > lastDate(groups[b]):
+			case la != "" && len(scored[a].Quotes) > 0 && la > lastDate(groups[b]):
 				// a's explicit instruction came after everything b said: a wins.
 				supersede(&out, scored, ok, gone, a, b, la)
-			case lb != "" && lb > lastDate(groups[a]):
+			case lb != "" && len(scored[b].Quotes) > 0 && lb > lastDate(groups[a]):
 				supersede(&out, scored, ok, gone, b, a, lb)
 			case ok[a] && ok[b]:
 				q := groups[a].Question

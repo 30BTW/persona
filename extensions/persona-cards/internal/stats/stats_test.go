@@ -37,3 +37,22 @@ func TestCompute(t *testing.T) {
 		t.Error("empty")
 	}
 }
+
+func TestComputeBoundaryEmptyDateBlankLineAndPlaceholderBrackets(t *testing.T) {
+	lines := []Line{
+		{Text: "   ", Date: "", Lang: "zh", Kind: "dm"},
+		{Text: "[someone] 笑了。", Date: "2026-12-01", Lang: "zh", Kind: "dm"},
+		{Text: "太好了[捂脸]", Date: "2026-12-02", Lang: "zh", Kind: "dm"},
+	}
+	p := Compute(lines)
+	if p.Days != 2 {
+		t.Fatalf("Days = %d, want 2 (empty date must not count as a day)", p.Days)
+	}
+	if p.NoEndPunct != 0 {
+		t.Fatalf("NoEndPunct = %v, want 0 (blank line must not count as missing end punctuation)", p.NoEndPunct)
+	}
+	// Only the third line has a bracketed emoji ([捂脸]); "[someone] 笑了。" must not trigger hasEmoji.
+	if p.Emoji != 0.33 {
+		t.Fatalf("Emoji = %v, want 0.33", p.Emoji)
+	}
+}

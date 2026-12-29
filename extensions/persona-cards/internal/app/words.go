@@ -112,9 +112,12 @@ func describeSet(l i18n.Lang, tz *time.Location, set wire.StyleSet) string {
 }
 
 // describeDraft writes a draft with every rule's evidence, the watching list and the questions.
-func describeDraft(l i18n.Lang, d *cards.Draft) string {
+func describeDraft(l i18n.Lang, tz *time.Location, d *cards.Draft) string {
+	if tz == nil {
+		tz = time.UTC
+	}
 	var b strings.Builder
-	b.WriteString(i18n.T(l, "draft_head", i18n.Args{"name": d.Name, "key": d.Key, "at": d.At.Format("2006-01-02")}))
+	b.WriteString(i18n.T(l, "draft_head", i18n.Args{"name": d.Name, "key": d.Key, "at": d.At.In(tz).Format("2006-01-02")}))
 	if d.Saved != "" {
 		b.WriteString(i18n.T(l, "draft_saved", i18n.Args{"id": d.Saved}))
 	}

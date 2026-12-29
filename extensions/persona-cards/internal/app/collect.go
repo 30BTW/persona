@@ -161,6 +161,9 @@ func collectAsOwner(ctx context.Context, s state, since time.Time, wm *watermark
 			}
 		}
 		lines, newest, ownerDays, chatComplete := readChat(ctx, s, c, kind, floor, incremental, rep)
+		if err := ctx.Err(); err != nil {
+			return out, false, err
+		}
 		if !chatComplete {
 			complete = false
 		}
@@ -172,6 +175,9 @@ func collectAsOwner(ctx context.Context, s state, since time.Time, wm *watermark
 		}
 		rep.count("chats_read", 1)
 		setting := chatSetting(ctx, s, c, kind, ownerDays, rep)
+		if err := ctx.Err(); err != nil {
+			return out, false, err
+		}
 		for i := range lines {
 			lines[i].Setting = setting
 		}
@@ -306,21 +312,36 @@ func readChat(ctx context.Context, s state, c wire.KBEntry, kind, floor string, 
 	latest := s.day(ownerNow.AddDate(0, 0, 2))
 	needOwnerDays := s.styleOK && s.granted["style.read"]
 	written := map[string]bool{}
+	seenDays := map[string]bool{}
 	complete = true
 	n := 0
 	for ; n < maxChatDays && day != ""; n++ {
+		if ctx.Err() != nil {
+			complete = false
+			break
+		}
 		collect := day > floor || !incremental && day == floor
 		if !collect && (!incremental || !needOwnerDays || day < recent || len(lines) == 0) {
 			break
 		}
 		res, err := kbDay(ctx, s.hub, c.ID, day)
 		if err != nil {
-			rep.count("days_unreadable", 1)
+			if ctx.Err() == nil {
+				rep.count("days_unreadable", 1)
+			}
 			complete = false
 			break
 		}
 		if res.Day != "" {
 			day = res.Day
+		}
+		if seenDays[day] {
+			break
+		}
+		seenDays[day] = true
+		collect = day > floor || !incremental && day == floor
+		if !collect && (!incremental || !needOwnerDays || day < recent || len(lines) == 0) {
+			break
 		}
 		if len(res.Messages) > 0 {
 			if collect {
@@ -346,7 +367,7 @@ func readChat(ctx context.Context, s state, c wire.KBEntry, kind, floor string, 
 				}
 			}
 		}
-		if res.Prev == "" || res.Prev >= day {
+		if res.Prev == "" || res.Prev >= day || seenDays[res.Prev] {
 			break
 		}
 		day = res.Prev

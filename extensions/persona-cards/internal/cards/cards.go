@@ -165,8 +165,8 @@ func (d Draft) Text() string {
 		return Compile(d)
 	}
 	if d.Baseline {
-		l := i18n.Lang(d.Lang)
-		if i18n.Resolve(d.Lang) == "" {
+		l := i18n.Resolve(d.Lang)
+		if l == "" {
 			l = i18n.Default
 		}
 		if title := BaselineTitle(d.Key, l); !strings.Contains(edited, title) {
@@ -205,8 +205,8 @@ func baselineBlock(key string, l i18n.Lang) string {
 // Compile writes the rules one per line with their scope and, for an overridden rule, since when; then the outward
 // baseline. Lowest-weighted rules go first when the text would pass the hub's limit.
 func Compile(d Draft) string {
-	l := i18n.Lang(d.Lang)
-	if i18n.Resolve(d.Lang) == "" {
+	l := i18n.Resolve(d.Lang)
+	if l == "" {
 		l = i18n.Default
 	}
 	rules := d.Rules

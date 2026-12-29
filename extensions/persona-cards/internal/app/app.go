@@ -114,6 +114,7 @@ type Plugin struct {
 	refresh *scanJob // a running proposals refresh
 
 	pendingMu sync.Mutex // serializes saves, proposal decisions, and pending refresh
+	cardMu    sync.Mutex // short file RMW lock for cards/*.json (lock order: pendingMu -> cardMu)
 	propMu    sync.Mutex // short file RMW lock for proposals.json (lock order: pendingMu -> propMu)
 	wmMu      sync.Mutex // short file RMW lock for watermarks.json
 }

@@ -326,3 +326,43 @@ func TestScrubberKeepsLowercaseSpacedPaths(t *testing.T) {
 		t.Errorf("Rule lowercase spaced paths = %q", got)
 	}
 }
+
+func TestOwnerTextDropsCaseInsensitiveVoiceAndAttachments(t *testing.T) {
+	cases := map[string]Reason{
+		"[Voice] meet at 3pm": Voice,
+		"[AUDIO] transcript":  Voice,
+		"[Image]":             Attachment,
+		"[PHOTO] [FILE]":      Attachment,
+		"[Attachment]":        Attachment,
+		"【VOICE】 hello there": Voice,
+	}
+	for in, want := range cases {
+		if got, why := OwnerText(in); why != want {
+			t.Errorf("OwnerText(%q) = (%q, %q), want reason %q", in, got, why, want)
+		}
+	}
+}
+
+func TestScrubberRemovesShellAndWindowsHomePaths(t *testing.T) {
+	s := NewScrubber("en", nil, nil, nil)
+	cases := []struct{ in, want string }{
+		{"see ${HOME}/work/secret.txt now", "see [path] now"},
+		{"see %USERPROFILE%/Documents/secret.txt now", "see [path] now"},
+		{`see ~\Documents\secret.txt now`, "see [path] now"},
+		{"see ${home}/My Documents/notes.md", "see [path]"},
+	}
+	for _, c := range cases {
+		if got := s.Text(c.in); got != c.want {
+			t.Errorf("Text(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+func TestScrubberCaseInsensitiveMixedAndAccentedNames(t *testing.T) {
+	s := NewScrubber("en", []string{"Renée"}, []string{"Alpha讨论群"}, []string{"Bluebird项目"})
+	got := s.Text("Ask renée in alpha讨论群 about bluebird项目")
+	want := "Ask [someone] in [a group] about [a project]"
+	if got != want {
+		t.Fatalf("Text() = %q, want %q", got, want)
+	}
+}

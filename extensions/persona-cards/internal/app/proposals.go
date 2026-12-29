@@ -126,10 +126,11 @@ func (p *Plugin) findProposals(ctx context.Context, s state) (int, error) {
 		for i := range items {
 			items[i].New = true
 		}
+		today, _ := time.Parse(time.DateOnly, s.day(now))
 		var old []weigh.Item
 		for _, it := range ev.Items {
 			it.New = false
-			if t, err := time.Parse(time.DateOnly, it.Date); err == nil && now.Sub(t) < 180*24*time.Hour {
+			if t, err := time.Parse(time.DateOnly, it.Date); err == nil && today.Sub(t) < 180*24*time.Hour {
 				old = append(old, it)
 			}
 		}
@@ -281,7 +282,10 @@ func (p *Plugin) mergeProposals(st *store.Store, incoming []proposal, now time.T
 	}
 	p.propMu.Lock()
 	defer p.propMu.Unlock()
-	all := loadProposals(st)
+	all, err := loadProposalsErr(st)
+	if err != nil {
+		return 0, err
+	}
 	added := 0
 	for _, pr := range incoming {
 		if addProposal(&all, pr, now) {
@@ -362,7 +366,10 @@ func (p *Plugin) reopenProposals(st *store.Store, ids []string) {
 	}
 	p.propMu.Lock()
 	defer p.propMu.Unlock()
-	all := loadProposals(st)
+	all, err := loadProposalsErr(st)
+	if err != nil {
+		return
+	}
 	changed := false
 	for i := range all.Items {
 		if slices.Contains(ids, all.Items[i].ID) && all.Items[i].Status == "accepted" {
@@ -474,7 +481,10 @@ func declineProposals(p *Plugin, s state, ids []string) (string, error) {
 	defer p.pendingMu.Unlock()
 	p.propMu.Lock()
 	defer p.propMu.Unlock()
-	all := loadProposals(s.st)
+	all, err := loadProposalsErr(s.st)
+	if err != nil {
+		return "", err
+	}
 	n := 0
 	for i := range all.Items {
 		if slices.Contains(ids, all.Items[i].ID) && all.Items[i].Status == "pending" {
@@ -503,12 +513,19 @@ func (p *Plugin) acceptProposals(ctx context.Context, s state, ids []string, sco
 	callCtx, cancel := context.WithTimeout(ctx, saveTimeout)
 	defer cancel()
 	p.refreshPendingLocked(callCtx, s)
-	if n := len(waiting(loadPending(s.st))); n >= maxWaiting {
+	pending, err := loadPendingErr(s.st)
+	if err != nil {
+		return "", err
+	}
+	if n := len(waiting(pending)); n >= maxWaiting {
 		return "", coded("tone_busy", s.t("save_busy"))
 	}
 	p.propMu.Lock()
-	all := loadProposals(s.st)
+	all, err := loadProposalsErr(s.st)
 	p.propMu.Unlock()
+	if err != nil {
+		return "", err
+	}
 	var picked []proposal
 	for _, pr := range all.Items {
 		if slices.Contains(ids, pr.ID) && pr.Status == "pending" {
@@ -566,21 +583,24 @@ func (p *Plugin) acceptProposals(ctx context.Context, s state, ids []string, sco
 	reason := s.t("proposal_reason", i18n.Args{"rules": strings.Join(summary, s.t("list_sep"))})
 	text, _, err := p.proposeSaveLocked(callCtx, s, saveArgs{Cards: edits, Reason: clean.Clip(reason, 500)}, acceptedIDs, func(approvalID string) {
 		for key, rules := range acceptedRules {
-			if d, _ := loadDraft(s.st, key); d != nil {
-				if trimmed := strings.TrimSpace(rules); d.RulesText != trimmed {
-					d.RulesText = trimmed
-					_ = s.st.Save(store.Card(key), d)
+			trimmed := strings.TrimSpace(rules)
+			_ = p.mergeDraft(s.st, key, func(d *cards.Draft) (*cards.Draft, bool) {
+				if d == nil || d.RulesText == trimmed {
+					return d, false
 				}
-			}
+				d.RulesText = trimmed
+				return d, true
+			})
 		}
 		p.propMu.Lock()
-		latest := loadProposals(s.st)
-		for i := range latest.Items {
-			if slices.Contains(acceptedIDs, latest.Items[i].ID) && latest.Items[i].Status == "pending" {
-				latest.Items[i].Status, latest.Items[i].ApprovalID, latest.Items[i].Decided = "accepted", approvalID, p.now()
+		if latest, err := loadProposalsErr(s.st); err == nil {
+			for i := range latest.Items {
+				if slices.Contains(acceptedIDs, latest.Items[i].ID) && latest.Items[i].Status == "pending" {
+					latest.Items[i].Status, latest.Items[i].ApprovalID, latest.Items[i].Decided = "accepted", approvalID, p.now()
+				}
 			}
+			_ = s.st.Save(store.Proposals, latest)
 		}
-		_ = s.st.Save(store.Proposals, latest)
 		p.propMu.Unlock()
 	})
 	if err != nil {

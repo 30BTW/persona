@@ -78,7 +78,7 @@ func (p *Plugin) startScan(s state, months int, keys []string) (*scanJob, error)
 	if jobRunning(p.refresh) {
 		return nil, coded("busy", s.t("refresh_running"))
 	}
-	job := &scanJob{done: make(chan struct{}), report: scanReport{Started: p.now(), Months: months, Phase: "starting", Cards: keys}}
+	job := &scanJob{done: make(chan struct{}), report: scanReport{Started: p.now(), Months: months, Phase: "starting", Cards: slices.Clone(keys)}}
 	p.job = job
 	go func() {
 		defer close(job.done)
@@ -169,10 +169,13 @@ func (p *Plugin) runScan(ctx context.Context, s state, job *scanJob, months int,
 	}
 	askQuestions(drafts, s.lang, rep.Counts["chats_reach_unknown"] > 0)
 	for _, d := range drafts {
-		if old, _ := loadDraft(s.st, d.Key); old != nil {
-			d.Saved = old.Saved
-		}
-		if err := s.st.Save(store.Card(d.Key), d); err != nil {
+		draft := d
+		if err := p.mergeDraft(s.st, draft.Key, func(old *cards.Draft) (*cards.Draft, bool) {
+			if old != nil {
+				draft.Saved = old.Saved
+			}
+			return draft, true
+		}); err != nil {
 			return err
 		}
 	}
@@ -212,12 +215,31 @@ func (p *Plugin) runScan(ctx context.Context, s state, job *scanJob, months int,
 	return nil
 }
 
+// mergeDraft updates cards/<key>.json atomically under cardMu so concurrent scans and save/apply transitions never
+// clobber each other's draft contents or Saved card id.
+func (p *Plugin) mergeDraft(st *store.Store, key string, update func(*cards.Draft) (*cards.Draft, bool)) error {
+	p.cardMu.Lock()
+	defer p.cardMu.Unlock()
+	cur, err := loadDraft(st, key)
+	if err != nil {
+		return err
+	}
+	next, save := update(cur)
+	if !save || next == nil {
+		return nil
+	}
+	return st.Save(store.Card(key), next)
+}
+
 // mergeWatermarks updates watermarks.json atomically under wmMu so concurrent scans or refreshes never clobber
 // each other's per-conversation or per-chat progress.
 func (p *Plugin) mergeWatermarks(st *store.Store, update func(*watermarks)) error {
 	p.wmMu.Lock()
 	defer p.wmMu.Unlock()
-	wm := loadWatermarks(st)
+	wm, err := loadWatermarksErr(st)
+	if err != nil {
+		return err
+	}
 	update(&wm)
 	return st.Save(store.Watermarks, wm)
 }
