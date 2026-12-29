@@ -279,7 +279,7 @@ test('InboxWorkspacePage uses Stack + HitTestMode.None overlays for status choic
   const choiceBar = src.slice(choiceBarStart, choiceBarEnd);
   assert.match(choiceBar, /Stack\(\{\s*alignContent:\s*Alignment\.Center\s*\}\)\s*\{\s*Scroll\(this\.choiceScroller\)/);
   assert.match(choiceBar, /this\.choiceEdgeOverlay\(\)/);
-  assert.match(choiceBar, /\.layoutWeight\(1\)\.height\(PhoneStyle\.sidebarMetric\(44,\s*this\.environment\.fontScale\)\)/);
+  assert.match(choiceBar, /\.layoutWeight\(1\)\.height\(Math\.max\(44,\s*PhoneStyle\.sidebarMetric\(44,\s*this\.environment\.fontScale\)\)\)/);
   assert.doesNotMatch(choiceBar, /\.overlay\(/);
 
   // Inbox list Refresh + inboxBottomScrim wrapped in Stack({ alignContent: Alignment.Bottom })

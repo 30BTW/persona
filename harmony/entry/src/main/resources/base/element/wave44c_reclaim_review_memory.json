@@ -35,6 +35,7 @@
     {"name": "w44c_review_mark_all_read", "value": "Mark all comments as read"},
     {"name": "w44c_review_receipt_unknown", "value": "The change wasn’t confirmed. Refresh this review to check."},
     {"name": "w44c_event_details", "value": "Show details"},
-    {"name": "w44c_resend_answer", "value": "Send “{answer}” again"}
+    {"name": "w44c_resend_answer", "value": "Send “{answer}” again"},
+    {"name": "agent_workspace_maintenance", "value": "Workspace maintenance"}
   ]
 }

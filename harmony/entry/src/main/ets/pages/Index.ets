@@ -160,7 +160,7 @@ import { NativeFloatWindow, nativeFloatWindow } from '../platform/NativeFloatWin
 import { clipboardOfferWatcher, NativeClipboardOfferWatcher } from '../platform/NativeClipboardOffer';
 import { ConversationTopicsSection } from '../components/ConversationTopicsSection';
 import type { ConversationHeaderLayout } from '../core/ConversationPlacements';
-import { headerMenuActionVisible, regionActionVisibility } from '../core/ConversationPlacements';
+import { compactPinnedExtraCount, headerMenuActionVisible, regionActionVisibility } from '../core/ConversationPlacements';
 import type { UIPlacementFormFactor } from '../core/UIPlacementProjection';
 import { toastCenter } from '../models/ToastCenter';
 import { SessionReviewMenuState } from '../models/SessionReviewMenuState';
@@ -741,6 +741,7 @@ struct Index {
     model: this.model, look: this.look, environment: this.environment,
     detail: (): ClientModel => this.detailModel, phoneTop: (): string => this.phoneTop,
     pinnedCount: (): number => this.pinnedChatActions(this.phoneTop, this.phoneParam).length + (this.compactSwarmStatus ? 1 : 0) + (this.compactPersonaMainMore() ? 1 : 0),
+    peerPinnedBaseline: (): number => this.compactPeerPinnedBaseline(),
     getUIContext: (): UIContext => this.windowUI(), wide: (): boolean => this.wide(),
     phoneAtRoot: (): boolean => this.phoneAtRoot, phonePeer: (): boolean => this.phonePeer(),
     overlayOpen: (): boolean => this.anyOverlayOpen(), spacesShown: (): boolean => this.spacesShown,
@@ -907,6 +908,9 @@ struct Index {
   }
   private compactTitleSidePadding(): number { return Math.max(PhoneStyle.bar, this.phone.peerActionSize()) + this.phone.compactChromeGap() + (this.compactSwarmStatus ? 56 : 0); }
   private compactPeerSegmentPadding(): Padding { return resolveCompactPeerSegmentPadding(this.phone.peerSegmentFitsCentered(), this.phone.peerActionSize(), this.phone.compactChromeGap(), this.phone.peerTrailingChromeWidth()); }
+  private compactPeerPinnedBaseline(): number {
+    return 1 + compactPinnedExtraCount(this.chatHeaderLayout) + (this.compactSwarmStatus ? 1 : 0);
+  }
   private compactPersonaMainMore(): boolean { return this.compactPaletteOnRight() && this.compactChatMenu(this.phoneTop) && this.phoneTop === 'conversation' && this.mainDestination(this.phoneTop, this.phoneParam); }
   @Builder compactPlaces() {
     Column() {

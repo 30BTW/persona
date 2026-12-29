@@ -95,11 +95,13 @@ test('100 rapid cover, expanded, hover and book samples preserve one session and
     assert.equal(session.swarmSelection, 'machine:session');
     metrics.syncFoldFrame(f);
     metrics.syncCallOverlay(true, show, true, cover ? 32 : 0);
-    metrics.reserveInspector(owner, show ? foldInspectorWidth(layout.inspectorWidth, width, 64, 320) : 0);
+    const expectedInspector = !show ? 0 : (status === half && !hover ? Math.floor(width / 2) : 268);
+    assert.equal(show ? foldInspectorWidth(layout.inspectorWidth, width, 64, layout.detailMin) : 0, expectedInspector);
+    metrics.reserveInspector(owner, expectedInspector);
     metrics.setDemoStripHeight(42.25 + i % 17);
     metrics.setCallPillHeight(i % 2 ? 52.5 : 113.75);
     const c = metrics.clearance();
-    assert.equal(c.inspectorWidthVp, show ? 268 : 0);
+    assert.equal(c.inspectorWidthVp, expectedInspector);
     assert.equal(c.callTopVp, metrics.callReturnPillTopPadding());
     assert.equal(c.recordingTopVp, metrics.demoStripHeightVp + metrics.activeRecordingBannerTopPadding());
     assert.ok(c.recordingTopVp >= c.callTopVp + metrics.callPillHeightVp + 8);

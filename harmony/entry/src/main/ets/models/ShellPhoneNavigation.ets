@@ -26,6 +26,7 @@ export interface ShellPhoneHost {
   detail: () => ClientModel;
   phoneTop: () => string;
   pinnedCount: () => number;
+  peerPinnedBaseline?: () => number;
   getUIContext: () => UIContext;
   wide: () => boolean;
   phoneAtRoot: () => boolean;
@@ -86,7 +87,8 @@ export class ShellPhoneNavigation {
     if (owner.selected.kind !== 'conversation') return false;
     const convId = owner.selected.session || owner.selected.id;
     if (!convId) return false;
-    if (!(this.host.phonePeer() && this.compactPeerIndex() === 0 || this.host.phoneTop() === 'conversation')) return false;
+    const narrowCover = this.host.environment.isCompactSlab || (this.phoneWidth > 0 && this.phoneWidth <= 380);
+    if (!(this.host.phonePeer() && (!narrowCover || this.compactPeerIndex() === 0) || this.host.phoneTop() === 'conversation')) return false;
     const groupId = owner.profile.id || (owner.demo ? 'demo' : '');
     return conversationTopicsStore.cell(groupId, convId).badge.shown;
   }
@@ -95,9 +97,14 @@ export class ShellPhoneNavigation {
     const gap = this.compactChromeGap();
     const shortcutGap = Math.max(gap, Tokens.spaceS);
     const shortcutSize = Math.max(action, Tokens.touch);
+    const narrowCover = this.host.environment.isCompactSlab || (this.phoneWidth > 0 && this.phoneWidth <= 380);
     const topicsReserve = this.hasCompactTopicsBadge() ? (this.host.environment.isCompactSlab ? 38 : Tokens.controlBar) + shortcutGap : 0;
-    const showPinned = this.host.phonePeer() && this.compactPeerIndex() === 0 || this.host.phoneTop() === 'conversation';
-    const pinnedCount = showPinned ? this.host.pinnedCount() : 0;
+    const showPinned = this.host.phonePeer() && (!narrowCover || this.compactPeerIndex() === 0) || this.host.phoneTop() === 'conversation';
+    const rawPinned = showPinned ? this.host.pinnedCount() : 0;
+    const sharedFloor = this.host.peerPinnedBaseline ? Math.max(1, this.host.peerPinnedBaseline()) : 1;
+    // Share the full trailing geometry budget (pinned baseline + visible Topics) across regular-phone
+    // peer tabs (>380vp) so switching between Assistant and Agents never shifts the segmented pill.
+    const pinnedCount = !narrowCover && this.host.phonePeer() ? Math.max(sharedFloor, rawPinned) : rawPinned;
     const pinnedReserve = pinnedCount * (shortcutSize + shortcutGap);
     return action + gap + topicsReserve + pinnedReserve;
   }
@@ -106,27 +113,22 @@ export class ShellPhoneNavigation {
     const gap = this.compactChromeGap();
     const symmetricHalf = Math.max(action + gap, this.peerTrailingChromeWidth());
     const centeredBudget = this.compactBarHorizontalPadding() * 2 + symmetricHalf * 2 + 8 + gap * 2;
-    const minCentered = PhoneStyle.formSize(82, 92, this.host.environment.fontScale);
+    const narrowCover = this.host.environment.isCompactSlab || (this.phoneWidth > 0 && this.phoneWidth <= 380);
+    const minCentered = narrowCover
+      ? PhoneStyle.formSize(82, 92, this.host.environment.fontScale)
+      : PhoneStyle.formSize(74, 84, this.host.environment.fontScale);
     return (this.phoneWidth - centeredBudget) / 2 >= minCentered;
   }
   peerSegmentWidth(): number {
     const action = this.peerActionSize();
     const gap = this.compactChromeGap();
-    const shortcutGap = Math.max(gap, Tokens.spaceS);
-    const shortcutSize = Math.max(action, Tokens.touch);
-    const paletteReserve = 0; // Compact headers omit the duplicate quick-palette button.
-    const topicsReserve = this.hasCompactTopicsBadge() ? (this.host.environment.isCompactSlab ? 38 : Tokens.controlBar) + shortcutGap : 0;
-    const showPinned = this.host.phonePeer() && this.compactPeerIndex() === 0 || this.host.phoneTop() === 'conversation';
-    const pinnedCount = showPinned ? this.host.pinnedCount() : 0;
-    const pinnedReserve = pinnedCount * (shortcutSize + shortcutGap);
     const leftSide = action + gap;
-    const rightSide = leftSide + paletteReserve + topicsReserve + pinnedReserve;
+    const paletteReserve = 0; // Compact headers omit the duplicate quick-palette button.
+    // topicsReserve & pinnedReserve are accounted for by peerTrailingChromeWidth().
+    const rightSide = this.peerTrailingChromeWidth() + paletteReserve;
     const symmetricHalf = Math.max(leftSide, rightSide);
-    const symmetricBudget = this.compactBarHorizontalPadding() * 2 + symmetricHalf * 2 + 8 + gap * 2;
-    const centeredRoom = (this.phoneWidth - symmetricBudget) / 2;
-    const minCentered = PhoneStyle.formSize(82, 92, this.host.environment.fontScale);
-    const chromeBudget = centeredRoom >= minCentered
-      ? symmetricBudget
+    const chromeBudget = this.peerSegmentFitsCentered()
+      ? this.compactBarHorizontalPadding() * 2 + symmetricHalf * 2 + 8 + gap * 2
       : this.compactBarHorizontalPadding() * 2 + leftSide + rightSide + 8 + gap * 2;
     if (this.phoneWidth <= 0) return 44;
     const room = (this.phoneWidth - chromeBudget) / 2;

@@ -830,6 +830,13 @@ export class ConversationTranscriptReading {
     observer.on('didLayout',afterLayout);
     return true;
   }
+  // Reserves top clearance below the 28vp ShellTopScrim & 20vp top fog so short
+  // conversations never clip line 1 of the first message bubble, without shifting
+  // List.contentStartOffset or ScrollAlign.START anchor geometry on long histories.
+  transcriptStartInset(): number {
+    if (!this.lines.length) return 0;
+    return 32;
+  }
   // The dock (including task and queue rows) is a sibling, so the List viewport
   // already excludes its full measured height. Keep a stable lane inside that
   // viewport; changing the inset when the arrow appears would move the reader.

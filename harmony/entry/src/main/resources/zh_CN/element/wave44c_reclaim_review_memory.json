@@ -35,6 +35,7 @@
     {"name": "w44c_review_mark_all_read", "value": "将所有评论标为已读"},
     {"name": "w44c_review_receipt_unknown", "value": "尚未确认更改是否生效。请刷新此评审查看结果。"},
     {"name": "w44c_event_details", "value": "查看详情"},
-    {"name": "w44c_resend_answer", "value": "再次发送“{answer}”"}
+    {"name": "w44c_resend_answer", "value": "再次发送“{answer}”"},
+    {"name": "agent_workspace_maintenance", "value": "工作区维护"}
   ]
 }

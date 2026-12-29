@@ -35,6 +35,7 @@
     {"name": "w44c_review_mark_all_read", "value": "すべてのコメントを既読にする"},
     {"name": "w44c_review_receipt_unknown", "value": "変更を確認できませんでした。このレビューを再読み込みして確認してください。"},
     {"name": "w44c_event_details", "value": "詳細を表示"},
-    {"name": "w44c_resend_answer", "value": "「{answer}」を再送信"}
+    {"name": "w44c_resend_answer", "value": "「{answer}」を再送信"},
+    {"name": "agent_workspace_maintenance", "value": "ワークスペース管理"}
   ]
 }

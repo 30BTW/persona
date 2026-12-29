@@ -1,5 +1,8 @@
 import { restingComposerSize } from './ComposerSize';
+import { BOOK_HALF_OPEN_DETAIL_MIN_VP, resolveBookModeInspectorWidthVp } from './FoldPosture';
 import type { FoldPostureKind } from './FoldPosture';
+
+export { BOOK_HALF_OPEN_DETAIL_MIN_VP, resolveBookModeInspectorWidthVp };
 
 /**
  * Accepts both Harmony's canonical `FoldPostureKind` values and cross-platform posture aliases

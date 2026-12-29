@@ -342,6 +342,7 @@ test('Wave 17 P1-03/P1-6/P1-7: Inbox 1.45x filter never erases All under fade ma
   assert.doesNotMatch(choiceBlock, /this\.choices\.length <= 2/);
   assert.match(choiceBlock, /computeHorizontalEdgeFade\(this\.choiceScrollX, this\.choiceContentW, this\.choiceViewportW, 14\)/);
   assert.match(choiceBlock, /\.constraintSize\(\{minWidth:44\}\)/);
+  assert.doesNotMatch(choiceBlock, /\.responseRegion\(/);
   assert.match(choiceBlock, /\.padding\(\{left:4,right:4\}\)/);
   assert.match(inboxPage, /EdgeFadeScroller\(\{\s*fadeColor:\s*Colors\.grouped,\s*fadeEdgeVp:\s*20,\s*identity:\s*'inbox\.sources'\s*\}\)/);
 

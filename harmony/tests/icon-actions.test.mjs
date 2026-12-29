@@ -99,7 +99,7 @@ test('magnified Inbox filters can grow and row icons keep their layout slots', (
   const list = source.slice(source.indexOf('@Builder sectionHeading('), source.indexOf('@Builder header()'));
 
   assert.match(filters, /Text\(tr\(inboxTierLabel\(choice\.key\)\)\)\.fontSize\(Tokens\.typeSize\('secondary', this\.listCompact\(\)\)\)\.maxFontScale\(Tokens\.navigationTextMaxScale\)/);
-  assert.match(filters, /height\(PhoneStyle\.sidebarMetric\(44,this.environment.fontScale\)\)/);
+  assert.match(filters, /height\(Math\.max\(44,\s*PhoneStyle\.sidebarMetric\(44,\s*this\.environment\.fontScale\)\)\)/);
   assert.equal((filters.match(/responseRegion\(this\.chipTouchRegion\(\)\)/g) || []).length, 2);
   assert.match(filters, /const height = PhoneStyle\.sidebarMetric\(44, this.environment.fontScale\)/);
   assert.doesNotMatch(filters, /\.height\(34\)/);

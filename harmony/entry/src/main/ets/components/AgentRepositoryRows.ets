@@ -7,9 +7,11 @@ import { ResourceRow, Wire } from '../models/Wire';
 import { WorktreeActions, WorktreeChange } from '../models/WorktreeActions';
 import { ProjectsPage } from './ProjectsPage';
 import { Colors } from '../design/Colors';
+import { PhoneStyle } from '../design/PhoneStyle';
 import { tr, trError } from '../design/Strings';
+import { Symbols } from '../design/Symbols';
 import { Tokens } from '../design/Tokens';
-import { nativeEnvironment } from '../platform/NativeEnvironment';
+import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
 import { HttpFailure } from '../platform/HubTransport';
 import type { WorkspaceStorageItem } from '../core/AgentWorktree';
 import { reclaimBlockerKey } from '../core/AgentWorktree';
@@ -118,7 +120,17 @@ export struct AgentRepositoryReclaimRows {
     ListItemGroup() {
       if (this.reclaimMachines.length > 0) {
         ListItem() {
-          Divider().strokeWidth(Tokens.divider).color(Colors.divider).margin({ left: Tokens.inset, right: Tokens.inset, top: Tokens.spaceS, bottom: Tokens.spaceXs })
+          Column({ space: Tokens.spaceS }) {
+            Divider().strokeWidth(Tokens.divider).color(Colors.divider)
+            Text(tr('agent_workspace_maintenance'))
+              .fontSize(Tokens.typeSize('sectionHeader', nativeEnvironment.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('sectionHeader'))
+              .maxFontScale(Tokens.typeMaxScale('sectionHeader'))
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Colors.secondary)
+              .width('100%')
+          }.width('100%').alignItems(HorizontalAlign.Start)
+            .padding({ left: Tokens.page, right: Tokens.page, top: Tokens.spaceS, bottom: Tokens.spaceXs })
         }
       }
       ForEach(this.reclaimMachines, (machine: ResourceRow) => {
@@ -144,6 +156,7 @@ struct MachineWorkspaceReclaim {
   @Local private retention: string = '';
   @Local private error: string = '';
   @Local private receipt: string = '';
+  @Local private env: NativeEnvironment = nativeEnvironment;
   private ownsPreview?: () => boolean;
   private retentionRead?: () => boolean;
   private alive: boolean = false;
@@ -287,11 +300,62 @@ struct MachineWorkspaceReclaim {
       .fontColor(Colors.secondary).width('100%')
   }
 
-  @Builder action(label: string, run: () => void) {
-    Button(label, { type: ButtonType.Capsule })
-      .fontSize(Tokens.typeSize('buttonSecondary', nativeEnvironment.isCompactSlab))
-      .minFontScale(Tokens.typeMinScale('buttonSecondary')).maxFontScale(Tokens.typeMaxScale('buttonSecondary'))
-      .constraintSize({ minHeight: Tokens.touch }).accessibilityText(label).enabled(!this.busy).onClick(run)
+  @Builder action(label: string, run: () => void, style: 'card' | 'secondary' | 'destructive' = 'secondary') {
+    Button({ type: style === 'card' ? ButtonType.Normal : ButtonType.Capsule }) {
+      if (style === 'card') {
+        Row({ space: Tokens.spaceM }) {
+          Stack({ alignContent: Alignment.Center }) {
+            SymbolGlyph(Symbols.folder)
+              .fontSize('16vp')
+              .fontColor([Colors.secondary])
+          }
+          .width(32)
+          .height(32)
+          .borderRadius(Tokens.radiusControl)
+          .backgroundColor(Colors.control)
+          .flexShrink(0)
+          Text(label)
+            .fontSize(Tokens.typeSize('bodyUi', this.env.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('bodyUi'))
+            .maxFontScale(Tokens.typeMaxScale('bodyUi'))
+            .fontWeight(FontWeight.Medium)
+            .fontColor(Colors.ink)
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+          SymbolGlyph(this.expanded ? Symbols.down : Symbols.expand)
+            .fontSize('12vp')
+            .fontColor([Colors.secondary])
+            .flexShrink(0)
+        }
+        .width('100%')
+        .padding({ left: Tokens.spaceM, right: Tokens.spaceM, top: Tokens.spaceS + 2, bottom: Tokens.spaceS + 2 })
+        .alignItems(VerticalAlign.Center)
+      } else {
+        Text(label)
+          .fontSize(Tokens.typeSize('buttonSecondary', this.env.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('buttonSecondary'))
+          .maxFontScale(Tokens.typeMaxScale('buttonSecondary'))
+          .fontWeight(style === 'destructive' ? 600 : FontWeight.Medium)
+          .fontColor(style === 'destructive' ? Colors.onAction : Colors.link)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+    }
+    .width(style === 'card' ? '100%' : 'auto')
+    .constraintSize({ minHeight: Tokens.touch })
+    .padding(style === 'card' ? 0 : { left: Tokens.page, right: Tokens.page, top: Tokens.gap, bottom: Tokens.gap })
+    .backgroundColor(style === 'card' ? Colors.surface : style === 'destructive' ? Colors.danger : Colors.control)
+    .borderRadius(style === 'card' ? PhoneStyle.cardRadius : Tokens.capsule)
+    .border({
+      width: style === 'destructive' ? 0 : PhoneStyle.surfaceEdgeWidth(0.5),
+      color: style === 'card' ? PhoneStyle.cardBorder(this.env.dark) : Colors.divider,
+      radius: style === 'card' ? PhoneStyle.cardRadius : Tokens.capsule
+    })
+    .shadow(style === 'card' ? PhoneStyle.cardElevation(this.env.dark) : { radius: 0, color: Color.Transparent })
+    .accessibilityText(label)
+    .enabled(!this.busy)
+    .onClick(run)
   }
 
   build() {
@@ -299,7 +363,7 @@ struct MachineWorkspaceReclaim {
       this.action(tr('w44c_workspace_cleanup').replace('{machine}', this.machine.title || this.machine.id), () => {
         if (this.expanded) this.reset();
         else { this.expanded = true; void this.load(); }
-      })
+      }, 'card')
       if (this.expanded) {
         if (this.retention) this.note(this.retentionText())
         if (this.receipt) this.note(this.receipt)
@@ -320,7 +384,7 @@ struct MachineWorkspaceReclaim {
               if (this.preview?.id === item.id) {
                 this.note(this.workspaceText('w44c_confirm_reclaim', item.path))
                 this.action(tr('cancel'), () => { this.preview = undefined; this.ownsPreview = undefined; })
-                this.action(tr('w44c_reclaim'), () => { void this.confirm(item); })
+                this.action(tr('w44c_reclaim'), () => { void this.confirm(item); }, 'destructive')
               } else {
                 this.action(tr('w44c_preview'), () => { void this.prepare(item); })
               }
@@ -330,6 +394,6 @@ struct MachineWorkspaceReclaim {
         }, (item: WorkspaceStorageItem): string => [item.id, item.title, item.path, item.blocker,
           String(item.eligible), String(this.sequence)].map((part: string) => part.length + ':' + part).join(''))
       }
-    }.width('100%').alignItems(HorizontalAlign.Start).padding(Tokens.inset)
+    }.width('100%').alignItems(HorizontalAlign.Start).padding({ left: Tokens.page, right: Tokens.page, top: Tokens.spaceXs, bottom: Tokens.spaceS })
   }
 }

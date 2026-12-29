@@ -1593,9 +1593,8 @@ export class ShellRoutes {
     else { this.routeRevision++; this.markDetailReady(this.activeChild); if (name === 'resources') this.model.listResources(param as string); }
   }
   deviceTitleGap(name: string, param: Object): number {
-    if (name !== 'settings' || this.destinationBackHidden(name, param)) return 0;
-    const page = this.settingsKind(param);
-    return page === 'devices' || page === 'machines' ? Tokens.inset : 0;
+    if (this.destinationBackHidden(name, param)) return 0;
+    return name === 'settings' ? Tokens.inset : Tokens.spaceS;
   }
   destinationBackHidden(name: string, param: Object): boolean {
     if (this.mainDestination(name, param) || name === 'session' && Wire.bool(this.routeRow(param).readData(), 'navigation_root') && this.wide() && this.model.section === 1) return true;

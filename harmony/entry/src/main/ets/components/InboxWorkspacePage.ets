@@ -2115,10 +2115,10 @@ export struct InboxWorkspacePage {
   @Builder choiceBar() {
     Stack({ alignContent: Alignment.Center }) {
       Scroll(this.choiceScroller) {
-        Row({space:4}) {
+        Row({space:2}) {
           ForEach(this.choices,(choice:InboxQuickFilter) => {
             Button({type:ButtonType.Capsule}) {
-              Row({space:5}) {
+              Row({space:this.environment.fontScale >= 1.3 ? 3 : 4}) {
                 Text(tr(inboxTierLabel(choice.key))).fontSize(Tokens.typeSize('secondary', this.listCompact())).maxFontScale(Tokens.navigationTextMaxScale).minFontScale(Tokens.typeMinScale('secondary')).maxLines(1)
                   .fontWeight(!Colors.systemControls && this.workspace.statusFilter === choice.key ? 600 : FontWeight.Medium)
                   .fontColor(this.workspace.statusFilter === choice.key ? Colors.selectedFilterInk : Colors.ink).id('inbox.choice.label.' + choice.key)
@@ -2126,13 +2126,13 @@ export struct InboxWorkspacePage {
                   .fontSize(Tokens.typeSize('label', this.listCompact())).minFontScale(Tokens.typeMinScale('label'))
                   .maxFontScale(Tokens.navigationTextMaxScale).fontFeature(Tokens.tabularNumerals).maxLines(1).fontWeight(600)
                   .fontColor(this.countInk(choice.key))
-                  .textAlign(TextAlign.Center).padding({left:6,right:6})
-                  .constraintSize({minWidth:PhoneStyle.formSize(20.3,23,this.environment.fontScale),minHeight:PhoneStyle.formSize(17.7,25.7,this.environment.fontScale)})
+                  .textAlign(TextAlign.Center).padding(this.environment.fontScale >= 1.3 ? {left:5,right:5} : {left:6,right:6})
+                  .constraintSize({minWidth:this.environment.fontScale >= 1.3 ? PhoneStyle.formSize(18,20,this.environment.fontScale) : PhoneStyle.formSize(20.3,23,this.environment.fontScale),minHeight:PhoneStyle.formSize(17.7,25.7,this.environment.fontScale)})
                   .backgroundColor(this.countFill(choice.key)).borderRadius(Tokens.radiusCapsule)
-              }.padding({left:8,right:8}).constraintSize({minHeight:PhoneStyle.formSize(26.3,33.7,this.environment.fontScale)}).borderRadius(Tokens.radiusCapsule)
+              }.padding({left:6,right:6}).constraintSize({minHeight:PhoneStyle.formSize(26.3,33.7,this.environment.fontScale)}).borderRadius(Tokens.radiusCapsule)
                 .backgroundColor(this.workspace.statusFilter === choice.key ? Colors.selectedFilterFill : Color.Transparent)
                 .animation(Motion.state(this.environment.reduceMotion))
-            }.height(PhoneStyle.sidebarMetric(44,this.environment.fontScale))
+            }.height(Math.max(44, PhoneStyle.sidebarMetric(44, this.environment.fontScale)))
               .constraintSize({minWidth:44}).padding(0).backgroundColor(Color.Transparent)
               .accessibilityText([tr(inboxTierLabel(choice.key)),choice.count ? String(choice.count) : ''].filter((v:string) => !!v).join(' · '))
               .accessibilitySelected(this.workspace.statusFilter === choice.key).onClick(() => this.pickChoice(choice.key)).id('inbox.choice.'+choice.key)
@@ -2153,7 +2153,7 @@ export struct InboxWorkspacePage {
         .onDidScroll(() => { this.syncChoiceScroll(); })
         .onScrollStop(() => { this.syncChoiceScroll(); })
       this.choiceEdgeOverlay()
-    }.layoutWeight(1).height(PhoneStyle.sidebarMetric(44, this.environment.fontScale))
+    }.layoutWeight(1).height(Math.max(44, PhoneStyle.sidebarMetric(44, this.environment.fontScale)))
   }
   private chipTouchRegion(): Rectangle {
     const height = PhoneStyle.sidebarMetric(44, this.environment.fontScale);
@@ -2425,7 +2425,8 @@ export struct InboxWorkspacePage {
         Flex({
           direction: FlexDirection.Row,
           wrap: this.splitFilterToolbar() ? FlexWrap.Wrap : FlexWrap.NoWrap,
-          alignItems: ItemAlign.Center
+          alignItems: ItemAlign.Center,
+          alignContent: FlexAlign.Center
         }) {
           if (this.inboxListControlShown('core/inbox.filters')) {
             if (this.splitFilterToolbar()) {
@@ -2439,7 +2440,7 @@ export struct InboxWorkspacePage {
               this.choiceBar()
             }
           } else if (!this.splitFilterToolbar()) {
-            Blank().layoutWeight(1)
+            Blank().flexGrow(1)
           }
           if (this.inboxListControlShown('core/inbox.filters')) {
             if (this.splitFilterToolbar()) {

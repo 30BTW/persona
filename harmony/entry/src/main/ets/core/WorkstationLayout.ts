@@ -7,7 +7,7 @@
  * detent crossing, and serialization case deterministically.
  */
 
-import { NARROW_STACK_MAX_WIDTH_VP } from './FoldPosture.ts';
+import { BOOK_HALF_OPEN_DETAIL_MIN_VP, NARROW_STACK_MAX_WIDTH_VP } from './FoldPosture.ts';
 import type { FoldPostureKind, FoldWidthClass } from './FoldPosture.ts';
 
 export const WORKSTATION_LAYOUT_STORAGE_KEY: string = 'workstation.layout';
@@ -620,10 +620,16 @@ export function solveThreePaneBudget(input: ThreePaneBudgetInput): ThreePaneBudg
   const scale = input.fontScale !== undefined && Number.isFinite(input.fontScale) ? Math.min(2, Math.max(1, input.fontScale)) : 1;
   const growth = scale - 1;
   const railW = Number.isFinite(input.railWidthVp) && input.railWidthVp > 0 ? Math.round(input.railWidthVp) : 64;
+  const defaultDetailMin = input.posture === 'book_half_open'
+    ? BOOK_HALF_OPEN_DETAIL_MIN_VP
+    : INSPECTOR_DEFAULT_CHAT_MIN_VP;
   const detailBase = Number.isFinite(input.detailMinVp) && input.detailMinVp > 0
     ? Math.round(input.detailMinVp)
-    : INSPECTOR_DEFAULT_CHAT_MIN_VP;
-  const detailMin = Math.max(detailBase, INSPECTOR_DEFAULT_CHAT_MIN_VP) + Math.ceil(120 * growth);
+    : defaultDetailMin;
+  const detailFloor = input.posture === 'book_half_open'
+    ? Math.max(240, detailBase)
+    : Math.max(detailBase, INSPECTOR_DEFAULT_CHAT_MIN_VP);
+  const detailMin = detailFloor + Math.ceil(120 * growth);
   const inspBase = Number.isFinite(input.inspectorMinVp) && (input.inspectorMinVp as number) > 0
     ? Math.round(input.inspectorMinVp as number)
     : INSPECTOR_MIN_WIDTH_VP;

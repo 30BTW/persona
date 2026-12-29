@@ -47,6 +47,32 @@ export interface FoldAdaptiveLayout {
 }
 
 export const NARROW_STACK_MAX_WIDTH_VP = 560;
+/** Minimum chat pane width on vertical-hinge book mode (`book_half_open`) so the chat/inspector seam aligns cleanly to the 50% physical crease without starving the composer (`>= Tokens.composerNarrowActions`). */
+export const BOOK_HALF_OPEN_DETAIL_MIN_VP = 280;
+
+/**
+ * Snaps the Live Inspector width on half-folded vertical-hinge book mode (`book_half_open`,
+ * e.g. Mate X7 at 736vp / 707vp) to the physical 50% hinge midpoint so the chat column and
+ * composer never straddle the fold crease, while safely clamping to valid pane bounds.
+ */
+export function resolveBookModeInspectorWidthVp(
+  windowWidthVp: number,
+  railWidthVp: number = 64,
+  detailMinVp: number = BOOK_HALF_OPEN_DETAIL_MIN_VP,
+  inspectorMinVp: number = 240,
+  inspectorMaxVp: number = 640
+): number {
+  const winW = Number.isFinite(windowWidthVp) && windowWidthVp > 0 ? Math.floor(windowWidthVp) : 0;
+  if (winW <= 0) return 352;
+  const rail = Number.isFinite(railWidthVp) && railWidthVp > 0 ? Math.round(railWidthVp) : 64;
+  const chatMin = Number.isFinite(detailMinVp) && detailMinVp > 0 ? Math.round(detailMinVp) : BOOK_HALF_OPEN_DETAIL_MIN_VP;
+  const minInsp = Number.isFinite(inspectorMinVp) && inspectorMinVp > 0 ? Math.round(inspectorMinVp) : 240;
+  const maxInsp = Number.isFinite(inspectorMaxVp) && inspectorMaxVp >= minInsp ? Math.floor(inspectorMaxVp) : 640;
+  const maxAllowed = Math.min(maxInsp, Math.max(0, winW - rail - chatMin));
+  if (maxAllowed < minInsp) return maxAllowed;
+  const hingeHalf = Math.floor(winW / 2);
+  return Math.max(minInsp, Math.min(maxAllowed, hingeHalf));
+}
 
 // HarmonyOS API 26 `display.FoldStatus` values
 export const FOLD_STATUS_UNKNOWN = 0;
@@ -278,9 +304,11 @@ export function resolveFoldLayout(input: FoldPostureInput): FoldAdaptiveLayout {
   if (posture === 'dual_unfolded' || posture === 'book_half_open' || (hoverMode && width >= NARROW_STACK_MAX_WIDTH_VP)) {
     // Mate X7 unfolded (~707vp) and Mate XT 2-screen (~680vp):
     // True HarmonyOS dual-pane split (master 268vp + live detail 439vp) with toggleable inspector.
-    // When half-folded as a book, align the split to the 50% hinge crease.
+    // When half-folded as a book, 2-pane uses up to 48% (344vp cap) for master while 3-pane snaps
+    // the chat/inspector seam cleanly to the physical 50% vertical hinge crease.
+    const isBook = posture === 'book_half_open';
     const masterMax = width === 0 ? 360 : Math.min(360, Math.round(width * 0.48), Math.floor(width) - 320);
-    const masterWidth = posture === 'book_half_open'
+    const masterWidth = isBook
       ? Math.min(344, Math.round(width * 0.48))
       : width >= 760
         ? 296
@@ -292,14 +320,14 @@ export function resolveFoldLayout(input: FoldPostureInput): FoldAdaptiveLayout {
       masterWidth: Math.min(masterWidth, masterMax),
       masterMin: Math.min(244, masterMax),
       masterMax: masterMax,
-      detailMin: 320,
+      detailMin: isBook ? BOOK_HALF_OPEN_DETAIL_MIN_VP : 320,
       // Keep capability through small resizes of an open foldable. The pane
       // budget already hides it when rail + chat + inspector cannot fit;
       // dropping capability here also clears the workstation's open intent.
       supportsInspector: input.isFoldable ? width >= NARROW_STACK_MAX_WIDTH_VP : width >= 660,
       autoShowInspector: false,
       collapseRailForInspector: true,
-      inspectorWidth: 268,
+      inspectorWidth: isBook ? resolveBookModeInspectorWidthVp(width) : 268,
       readingMaxWidth: 720,
       hoverMode: hoverMode,
       cardColumns: 2

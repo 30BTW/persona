@@ -65,6 +65,14 @@ export interface ConversationHeaderLayout {
   limit: number;
 }
 
+export function compactPinnedExtraCount(header: ConversationHeaderLayout): number {
+  let extras = 0;
+  for (const id of header.pinned) {
+    if (id !== NEW_CHAT_PLACEMENT) extras += 1;
+  }
+  return Math.min(Math.max(0, header.limit), extras);
+}
+
 export function conversationHeaderLayout(read: UIPlacementRead | undefined,
   formFactor: UIPlacementFormFactor): ConversationHeaderLayout {
   const actions = headerActions(formFactor);

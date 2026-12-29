@@ -1896,13 +1896,15 @@ export struct Conversation {
   }
 
   @LocalBuilder transcriptNoticeSlot() {
-    if ((this.feed.error && this.feed.error !== this.model.error) || this.readingFailed) {
-      TranscriptNotice({
-        error: this.feed.error !== this.model.error ? this.feed.error : '',
-        refresh: (): Promise<void> => this.feed.refresh(),
-        retryReading: (): void => this.retryReading()
-      })
-    }
+    Column() {
+      if ((this.feed.error && this.feed.error !== this.model.error) || this.readingFailed) {
+        TranscriptNotice({
+          error: this.feed.error !== this.model.error ? this.feed.error : '',
+          refresh: (): Promise<void> => this.feed.refresh(),
+          retryReading: (): void => this.retryReading()
+        })
+      }
+    }.width('100%').padding({ top: this.reading.transcriptStartInset() })
   }
   @LocalBuilder transcriptWelcomeSlot() {
     AssistantWelcome({ model: this.model, canAsk: this.dock.welcomeCanAsk(), onPlace: (name: string): void => this.onPlace(name),
