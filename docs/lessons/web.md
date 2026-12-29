@@ -2759,3 +2759,7 @@ Measure visible conversation content and list rows separately from the sidebar.
   on every tick and the reload never came. Every mocked test passed, because no mock looked at the header.
 - 503 `assistant_offline` is not the 409 of a restart. It means the manager is not connected, so show the error and close
   creation at once. Keep the held rows and the bounded retry, since a restart can pass through it for a moment.
+- 409 `tasks_contracts_unavailable` has two meanings. A restart gives it for seconds; an older manager, or one with the
+  setting off, gives it for good. Only time tells them apart, so the readiness gate accepts it after five steady minutes
+  with every other read answering, and starts the wait again when the answer changes.
+- When a bounded retry ends in an alert, clear the alert on every later success, not only on a manual refresh.

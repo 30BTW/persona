@@ -999,7 +999,7 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
       {trayPanel}
       {pipelinePanel}
       {recovering && (
-        <p role="status" data-testid="assistant-tray-recovering" className="px-1 text-[11px] leading-tight text-ink-3">
+        <p role="status" data-testid="assistant-tray-recovering" className="px-1 text-submeta leading-tight text-ink-3">
           {t("app.reconnecting")}
         </p>
       )}

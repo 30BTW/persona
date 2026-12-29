@@ -767,6 +767,46 @@ describe("TasksBasicPage", () => {
     }
   });
 
+  it.each(["new rows", "an unchanged list"])("takes back the failed-recovery alert when a later background read brings %s", async (answer) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const roster = { default: "assistant", managers: [{ id: "assistant", name: "Default", online: true, tasks_contracts_v1: true }] };
+      const list = (title: string) => new Response(JSON.stringify({
+        tasks: [{ id: "todo_keep", manager: "assistant", title, phase: "working", updated_at: "2026-12-01T10:00:00Z" }],
+        counts: { open: 1, closed: 0, needs_you: 0 },
+      }), { headers: { "Content-Type": "application/json", ETag: '"one"' } });
+      let calls = 0;
+      let down = false;
+      vi.stubGlobal("fetch", vi.fn((url: string) => {
+        if (url === "/api/v1/managers") return json(roster);
+        if (!url.startsWith("/api/v1/tasks")) return json({});
+        calls += 1;
+        if (down) return json({ code: "tasks_contracts_unavailable", error: "off" }, 409);
+        if (calls === 1) return Promise.resolve(list("Before restart"));
+        return Promise.resolve(answer === "new rows" ? list("After restart") : new Response(null, { status: 304, headers: { ETag: '"one"' } }));
+      }));
+      const failed = () => host.querySelector('[data-testid="tasks-list-recovery-failed"]');
+      act(() => root.render(<TasksBasicPage />));
+      await flush();
+
+      down = true;
+      act(() => todoReadsChanged());
+      await flush();
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+      expect(failed()).not.toBeNull(); // every automatic retry is spent
+      expect(host.textContent).toContain("Before restart");
+
+      // The page itself reads again on a push, without a filter change or a manual refresh.
+      down = false;
+      act(() => todoReadsChanged());
+      await flush();
+      expect(host.textContent).toContain(answer === "new rows" ? "After restart" : "Before restart");
+      expect(failed()).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("closes creation at once when the manager goes offline over a held list, keeps the rows, and reopens by itself", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {

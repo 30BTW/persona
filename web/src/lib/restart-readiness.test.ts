@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createReadinessGate, listsRecovered, reserveReload } from "./restart-readiness";
 import { clientCompatRefusal, resetClientCompatRefusal, setToken } from "./api";
 import type { Calm } from "./new-version";
@@ -141,6 +141,48 @@ describe("createReadinessGate", () => {
     status = 200;
     for (; now < 90_000; now += 15_000) expect(await gate.gate(calm)).toBe(false);
     expect(await gate.gate(calm)).toBe(true);
+  });
+
+  describe("a manager that does not offer Core Tasks", () => {
+    const unavailable = { code: "tasks_contracts_unavailable", error: "off" };
+    let now = 0;
+    let tasks: () => Response;
+    const start = () => {
+      now = 0;
+      vi.stubGlobal("fetch", vi.fn(async (url: string) => url.includes("/tasks?limit=1") ? tasks() : Response.json({})));
+      return createReadinessGate(() => now, listsRecovered);
+    };
+    afterEach(() => vi.unstubAllGlobals());
+
+    it.each([true, false])("updates once that answer has held for five minutes (hidden=%s)", async (hidden) => {
+      tasks = () => Response.json(unavailable, { status: 409 });
+      const gate = start();
+      for (; now < 300_000; now += 15_000) expect(await gate.gate({ ...calm, hidden })).toBe(false);
+      expect(await gate.gate({ ...calm, hidden })).toBe(true);
+    });
+
+    it("never counts a restart's temporary 409 toward the wait for recovered lists", async () => {
+      tasks = () => Response.json(unavailable, { status: 409 });
+      const gate = start();
+      for (; now < 240_000; now += 15_000) expect(await gate.gate(calm)).toBe(false);
+      tasks = () => Response.json({});
+      const recovered = now;
+      for (; now < recovered + 90_000; now += 15_000) expect(await gate.gate(calm)).toBe(false);
+      expect(await gate.gate(calm)).toBe(true);
+    });
+
+    it("starts the five minutes again after an outage, and never accepts another 409", async () => {
+      tasks = () => Response.json(unavailable, { status: 409 });
+      const gate = start();
+      for (; now < 285_000; now += 15_000) expect(await gate.gate(calm)).toBe(false);
+      tasks = () => Response.json({ code: "assistant_offline" }, { status: 503 });
+      expect(await gate.gate(calm)).toBe(false);
+      tasks = () => Response.json(unavailable, { status: 409 });
+      now += 15_000;
+      expect(await gate.gate(calm)).toBe(false);
+      tasks = () => Response.json({ code: "revision_expired" }, { status: 409 });
+      for (let i = 0; i < 30; i++, now += 15_000) expect(await gate.gate(calm)).toBe(false);
+    });
   });
 
   it("does not start a second probe while one is in flight", async () => {

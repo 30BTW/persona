@@ -349,6 +349,7 @@ export function TasksBasicPage({ selectedId, manager: routeManager, standalone, 
         retry.reset();
         gapRetry.reset();
         setGapRetrying(false);
+        setGapFailed(false);
         setScopedListError(null);
         setSettledScope(requestScope);
       } catch (err) {
