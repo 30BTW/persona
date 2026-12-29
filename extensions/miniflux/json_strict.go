@@ -233,6 +233,42 @@ func checkTopLevelKeyCase(raw []byte, allowedKeys ...string) error {
 	return nil
 }
 
+// rejectNullFields rejects an explicit JSON null for any named top-level
+// field. It runs after decodeStrictObject has already validated the object.
+func rejectNullFields(raw json.RawMessage, names ...string) error {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil
+	}
+	wanted := make(map[string]struct{}, len(names))
+	for _, name := range names {
+		wanted[name] = struct{}{}
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	tok, err := dec.Token()
+	if err != nil || tok != json.Delim('{') {
+		return errStrictJSON
+	}
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return errStrictJSON
+		}
+		key, ok := tok.(string)
+		if !ok {
+			return errStrictJSON
+		}
+		var value json.RawMessage
+		if err := dec.Decode(&value); err != nil {
+			return errStrictJSON
+		}
+		if _, check := wanted[key]; check && bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+			return fmt.Errorf("field %q must not be null", key)
+		}
+	}
+	return nil
+}
+
 // decodeStrictEnvelope rejects malformed envelopes and exact or Unicode-folded
 // duplicate keys but accepts additive fields from newer hubs. An empty or
 // null envelope is treated as an empty params object so a parameterless handoff

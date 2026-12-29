@@ -21,7 +21,7 @@ func TestReadFailsClosedOnEmptyBody(t *testing.T) {
 	}))
 	defer srv.Close()
 	c := newClient(srv.URL, "tok")
-	if _, err := c.entries(context.Background(), "unread", "", 0); err == nil {
+	if _, err := c.entries(context.Background(), "unread", "", 0, 0); err == nil {
 		t.Fatal("empty 200 read body accepted")
 	}
 }
@@ -60,7 +60,7 @@ func TestRedirectIsRefusedAndTargetNotCalled(t *testing.T) {
 	defer source.Close()
 
 	c := newClient(source.URL, "tok")
-	if _, err := c.entries(context.Background(), "unread", "", 0); err == nil {
+	if _, err := c.entries(context.Background(), "unread", "", 0, 0); err == nil {
 		t.Fatal("redirect response accepted")
 	}
 	if targetCalls.Load() != 0 {
@@ -74,7 +74,7 @@ func TestResponseBodyIsBounded(t *testing.T) {
 	}))
 	defer srv.Close()
 	c := newClient(srv.URL, "tok")
-	_, err := c.entries(context.Background(), "unread", "", 0)
+	_, err := c.entries(context.Background(), "unread", "", 0, 0)
 	if err == nil || !strings.Contains(err.Error(), "oversized") {
 		t.Fatalf("oversized body error = %v", err)
 	}
@@ -95,7 +95,7 @@ func TestTransportErrorDoesNotLeakProxyCredentials(t *testing.T) {
 	c.http.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) {
 		return nil, proxyErr
 	})
-	_, err := c.entries(context.Background(), "unread", "", 0)
+	_, err := c.entries(context.Background(), "unread", "", 0, 0)
 	if err == nil {
 		t.Fatal("expected transport error")
 	}
