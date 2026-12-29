@@ -180,7 +180,11 @@ func lowerPercentHex(s string) string {
 }
 
 func addSecretVariants(dst map[string]struct{}, s string) {
-	if s == "" {
+	addSecretVariantsDepth(dst, s, 0)
+}
+
+func addSecretVariantsDepth(dst map[string]struct{}, s string, depth int) {
+	if s == "" || depth > 2 {
 		return
 	}
 	dst[s] = struct{}{}
@@ -190,8 +194,51 @@ func addSecretVariants(dst map[string]struct{}, s string) {
 	if p := url.PathEscape(s); p != "" {
 		dst[p] = struct{}{}
 	}
-	if cleaned := cleanInlineText(s); cleaned != "" && cleaned != s {
-		dst[cleaned] = struct{}{}
+	for _, cleaned := range []string{cleanInlineText(s), cleanMultilineText(s)} {
+		if cleaned != "" && cleaned != s {
+			addSecretVariantsDepth(dst, cleaned, depth+1)
+		}
+	}
+}
+
+const minProxySecretRunes = 5
+
+func proxySecretStrongEnough(s string) bool {
+	if s == "" {
+		return false
+	}
+	if utf8.RuneCountInString(s) < minProxySecretRunes {
+		return false
+	}
+	if utf8.RuneCountInString(cleanInlineText(s)) < minProxySecretRunes {
+		return false
+	}
+	if len(flattenSecretRunes(s)) < minProxySecretRunes {
+		return false
+	}
+	return true
+}
+
+// addProxySecretVariants registers a proxy credential component and its
+// normalized and percent-encoded variants only when each variant stays long
+// enough (at least minProxySecretRunes runes before and after de-formatting),
+// so a credential such as "pa\u200bss" never registers the common word "pass".
+func addProxySecretVariants(dst map[string]struct{}, s string, depth int) {
+	if s == "" || depth > 2 {
+		return
+	}
+	if proxySecretStrongEnough(s) {
+		dst[s] = struct{}{}
+	}
+	for _, encoded := range []string{url.QueryEscape(s), url.PathEscape(s)} {
+		if encoded != "" && encoded != s && proxySecretStrongEnough(encoded) {
+			dst[encoded] = struct{}{}
+		}
+	}
+	for _, cleaned := range []string{cleanInlineText(s), cleanMultilineText(s)} {
+		if cleaned != "" && cleaned != s {
+			addProxySecretVariants(dst, cleaned, depth+1)
+		}
 	}
 }
 
@@ -205,22 +252,17 @@ func collectProxyURLSecrets(dst map[string]struct{}, raw string) {
 	}
 	if u, err := url.Parse(raw); err == nil && u != nil && u.User != nil {
 		if rawUI := u.User.String(); rawUI != "" {
-			dst[rawUI] = struct{}{}
-			addSecretVariants(dst, rawUI)
+			addProxySecretVariants(dst, rawUI, 0)
 			if uPart, pPart, ok := strings.Cut(rawUI, ":"); ok {
-				if len(uPart) >= 5 {
-					addSecretVariants(dst, uPart)
-				}
-				if pPart != "" {
-					addSecretVariants(dst, pPart)
-				}
+				addProxySecretVariants(dst, uPart, 0)
+				addProxySecretVariants(dst, pPart, 0)
 			}
 		}
-		if user := u.User.Username(); len(user) >= 5 {
-			addSecretVariants(dst, user)
+		if user := u.User.Username(); user != "" {
+			addProxySecretVariants(dst, user, 0)
 		}
 		if pass, ok := u.User.Password(); ok && pass != "" {
-			addSecretVariants(dst, pass)
+			addProxySecretVariants(dst, pass, 0)
 		}
 	}
 	rest := raw
@@ -233,15 +275,10 @@ func collectProxyURLSecrets(dst map[string]struct{}, raw string) {
 	if at := strings.LastIndexByte(rest, '@'); at > 0 {
 		auth := rest[:at]
 		if auth != "" {
-			dst[auth] = struct{}{}
-			addSecretVariants(dst, auth)
+			addProxySecretVariants(dst, auth, 0)
 			if uPart, pPart, ok := strings.Cut(auth, ":"); ok {
-				if len(uPart) >= 5 {
-					addSecretVariants(dst, uPart)
-				}
-				if pPart != "" {
-					addSecretVariants(dst, pPart)
-				}
+				addProxySecretVariants(dst, uPart, 0)
+				addProxySecretVariants(dst, pPart, 0)
 			}
 		}
 	}
@@ -530,7 +567,7 @@ func collectURLUserinfoSpans(spans *[]byteSpan, text string) {
 var authHeaderNames = [...]string{"proxy-authorization", "authorization", "x-api-key", "x-auth-token"}
 
 func startsWithAuthScheme(value string) bool {
-	for _, scheme := range []string{"digest", "negotiate"} {
+	for _, scheme := range []string{"bearer", "basic", "digest", "negotiate"} {
 		if asciiWordAt(value, 0, scheme) {
 			if len(value) == len(scheme) {
 				return true
@@ -544,13 +581,19 @@ func startsWithAuthScheme(value string) bool {
 	return false
 }
 
+// isAuthHeaderNameByte reports whether b continues a header name token, so a
+// name such as "Authorization" inside "X-Not-Authorization" is not a header.
+func isAuthHeaderNameByte(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '-'
+}
+
 // collectAuthHeaderSpans redacts the complete value after a colon auth header
 // (Authorization, Proxy-Authorization, X-API-Key, X-Auth-Token), on the same
 // line or on the next line, covering Bearer, Basic, Digest, Negotiate and
 // multi-parameter schemes.
 func collectAuthHeaderSpans(spans *[]byteSpan, text string) {
 	for i := 0; i < len(text); {
-		if i > 0 && isASCIIWordByte(text[i-1]) {
+		if i > 0 && isAuthHeaderNameByte(text[i-1]) {
 			i++
 			continue
 		}
@@ -642,17 +685,19 @@ func isBareTokenStop(b byte) bool {
 }
 
 // looksLikeCredentialToken reports whether value after a bare Bearer or Basic
-// keyword looks like a credential rather than ordinary prose. A single '.' or
-// '-' is never a strong feature, so prose such as "Basic guide.md" or "Basic
-// setup instructions" stays intact.
+// keyword looks like a credential rather than ordinary prose. A single digit,
+// a single '.' or '-', or an ordinary path or filename such as "notes/plan.md",
+// "readme_v2.md", "phase1" or "2026-01" is never enough, while base64 padding,
+// strong symbols, high-entropy mixed tokens, hex strings and three-segment
+// JWTs are still recognized.
 func looksLikeCredentialToken(value string) bool {
 	if len(value) < 6 {
 		return false
 	}
-	hasDigit, hasUpper, hasLower, hasSpecial := false, false, false, false
-	dots := 0
+	hasUpper, hasLower := false, false
+	digits, strongSym, weakSym, dots := 0, 0, 0, 0
 	var prevClass byte
-	transitions := 0
+	caseTransitions := 0
 	for i := 0; i < len(value); i++ {
 		c := value[i]
 		var class byte
@@ -664,12 +709,13 @@ func looksLikeCredentialToken(value string) bool {
 			hasUpper = true
 			class = 2
 		case c >= '0' && c <= '9':
-			hasDigit = true
+			digits++
 			class = 3
-		case c == '+' || c == '=' || c == '/' || c == '_' || c == '~':
-			hasSpecial = true
+		case c == '+' || c == '=' || c == '~':
+			strongSym++
 			class = 4
-		case c == '-' || c == '.':
+		case c == '/' || c == '_' || c == '-' || c == '.':
+			weakSym++
 			if c == '.' {
 				dots++
 			}
@@ -678,14 +724,46 @@ func looksLikeCredentialToken(value string) bool {
 			return false
 		}
 		if i > 0 && (class == 1 || class == 2) && (prevClass == 1 || prevClass == 2) && class != prevClass {
-			transitions++
+			caseTransitions++
 		}
 		prevClass = class
 	}
-	if hasDigit || hasSpecial {
+	if strongSym > 0 {
+		if strings.HasSuffix(value, "=") && len(value) >= 8 {
+			trimmed := strings.TrimRight(value, "=")
+			if len(value)-len(trimmed) <= 2 && len(trimmed) >= 6 && !strings.Contains(trimmed, "=") {
+				return true
+			}
+		}
+		if (strings.Contains(value, "+") || strings.Contains(value, "~")) && len(value) >= 8 {
+			return true
+		}
+		return false
+	}
+	if hasUpper && hasLower {
+		if digits > 0 && len(value) >= 10 {
+			return true
+		}
+		if caseTransitions >= 4 && len(value) >= 12 && weakSym == 0 {
+			return true
+		}
+		if len(value) >= 20 && weakSym <= 1 {
+			return true
+		}
+	}
+	if digits >= 4 && len(value) >= 12 && weakSym == 0 {
 		return true
 	}
-	if dots >= 2 && len(value) >= 24 {
+	if digits == len(value) && digits >= 16 {
+		return true
+	}
+	if digits >= 3 && len(value) >= 16 && weakSym <= 1 && (hasUpper || hasLower) {
+		return true
+	}
+	if digits >= 2 && len(value) >= 12 && (hasUpper || hasLower) && weakSym <= 2 && !strings.ContainsAny(value, "./_") {
+		return true
+	}
+	if dots >= 2 && len(value) >= 24 && hasUpper && hasLower && digits > 0 {
 		segs := strings.Split(value, ".")
 		if len(segs) >= 3 {
 			ok := true
@@ -695,15 +773,15 @@ func looksLikeCredentialToken(value string) bool {
 					break
 				}
 			}
-			if ok && hasUpper && hasLower {
+			if ok {
 				return true
 			}
 		}
 	}
-	if hasUpper && hasLower && transitions >= 4 && len(value) >= 12 {
+	if len(value) >= 32 && weakSym <= 1 {
 		return true
 	}
-	return len(value) >= 32
+	return false
 }
 
 // collectBareSchemeSpans redacts the single credential-shaped token after a

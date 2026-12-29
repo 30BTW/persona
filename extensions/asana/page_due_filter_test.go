@@ -1066,3 +1066,33 @@ func TestMoreButtonRequiresCompleteNextHistoryState(t *testing.T) {
 		t.Fatalf("view state exceeds StateMost: %d", len(v.State))
 	}
 }
+
+func TestBoundStateFallbackUsesRootState(t *testing.T) {
+	huge := strings.Repeat("x", wire.StateMost+100)
+	for _, mode := range []string{"tasks", "detail", "create", "review-create"} {
+		st := pageState{Mode: mode, WorkspaceGID: huge, TaskGID: huge, DraftID: "draft-1", DueFilter: "overdue", ShowMarkdown: mode == "detail", Name: "Draft", Notes: strings.Repeat("n", 500)}
+		got, raw := boundStateForView(st)
+		if got.Mode != "" || got.WorkspaceGID != "" || got.TaskGID != "" || raw != "{}" {
+			t.Fatalf("%s fallback = %+v raw=%q, want root state", mode, got, raw)
+		}
+		if len(raw) > wire.StateMost {
+			t.Fatalf("%s fallback raw exceeds StateMost: %d", mode, len(raw))
+		}
+		decoded, err := readState(&ext.UIRequest{UIParams: wire.UIParams{State: raw}})
+		if err != nil {
+			t.Fatalf("%s fallback state rejected by readState: %v", mode, err)
+		}
+		if decoded.Mode != "" || decoded.WorkspaceGID != "" {
+			t.Fatalf("%s fallback decoded = %+v", mode, decoded)
+		}
+		v := &wire.View{Title: "Root", State: raw, Sections: []wire.Section{{Items: []wire.Component{{Type: wire.ComponentEmpty, Title: "root"}}}}}
+		if err := wire.CheckView(v); err != nil {
+			t.Fatalf("%s fallback view CheckView: %v", mode, err)
+		}
+	}
+	// States that fit keep their mode and required workspace.
+	ok, raw := boundStateForView(pageState{Mode: "tasks", WorkspaceGID: "workspace-1", WorkspaceName: "Personal", DueFilter: "overdue"})
+	if ok.Mode != "tasks" || ok.WorkspaceGID != "workspace-1" || ok.DueFilter != "overdue" || raw == "{}" {
+		t.Fatalf("valid state was degraded: %+v raw=%q", ok, raw)
+	}
+}

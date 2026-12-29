@@ -189,7 +189,7 @@ func TestRedactSecretsShortAndKeywordSecrets(t *testing.T) {
 	}{
 		{"A", "Authorization: Bearer my-secret-99", "Authorization: [REMOVED]"},
 		{"Bearer", "Authorization: Bearer my-secret-99", "Authorization: [REDACTED]"},
-		{"Basic", "Basic abc123", "[REDACTED] [REDACTED]"},
+		{"Basic", "Basic dXNlcjpwYXNz", "[REDACTED] [REDACTED]"},
 		{"http", "http://user:pass@example.com/path", "[REDACTED]://[REDACTED]@example.com/path"},
 	}
 	for _, tc := range cases {
@@ -305,6 +305,14 @@ func TestRedactSecretsAuthHeaderVariants(t *testing.T) {
 		{"X-API-Key:\n  abcdef", []string{"abcdef"}, "X-API-Key:\n  [REDACTED]"},
 		{"Authorization:\n  abcdef", []string{"abcdef"}, "Authorization:\n  [REDACTED]"},
 		{"X-Auth-Token:\n  ABCDEFGHIJKLMNOP", []string{"ABCDEFGHIJKLMNOP"}, "X-Auth-Token:\n  [REDACTED]"},
+		{"Authorization: Bearer\n  secret", []string{"secret"}, "Authorization: [REDACTED]\n[REDACTED]"},
+		{"Authorization: Basic\n  dXNlcjpwYXNz", []string{"dXNlcjpwYXNz"}, "Authorization: [REDACTED]\n[REDACTED]"},
+		{"Proxy-Authorization: Bearer\n  my-secret-pat", []string{"my-secret-pat"}, "Proxy-Authorization: [REDACTED]\n[REDACTED]"},
+		{`X-Not-Authorization: Digest username="u", realm="r"`, nil, `X-Not-Authorization: Digest username="u", realm="r"`},
+		{"X-Not-Authorization: dXNlcjpwYXNz", nil, "X-Not-Authorization: dXNlcjpwYXNz"},
+		{"X-Not-Authorization: Bearer\n  secret", nil, "X-Not-Authorization: Bearer\n  secret"},
+		{"Not-Authorization: dXNlcjpwYXNz", nil, "Not-Authorization: dXNlcjpwYXNz"},
+		{"foo_Authorization: dXNlcjpwYXNz", nil, "foo_Authorization: dXNlcjpwYXNz"},
 	}
 	for _, tc := range cases {
 		out := redactSecretsMultiline(tc.input, "unrelated-token")
@@ -317,8 +325,8 @@ func TestRedactSecretsAuthHeaderVariants(t *testing.T) {
 			}
 		}
 	}
-	if out := redactSecretsMultiline("Authorization: Bearer abc\n  note: keep", "unrelated-token"); out != "Authorization: [REDACTED]\n  note: keep" {
-		t.Fatalf("bearer continuation swallowed next line: %q", out)
+	if out := redactSecretsMultiline("Authorization: Bearer abc\nnote: keep", "unrelated-token"); out != "Authorization: [REDACTED]\nnote: keep" {
+		t.Fatalf("bearer value swallowed unindented next line: %q", out)
 	}
 }
 
@@ -442,6 +450,11 @@ func TestRedactSecretsBareSchemeTokenShapes(t *testing.T) {
 		"Basic setup instructions",
 		"Basic guide.md",
 		"Basic Report.Final.Draft",
+		"Basic notes/plan.md",
+		"Basic readme_v2.md",
+		"Basic phase1",
+		"Basic 2026-01",
+		"Basic version.2026.01.release",
 		"Bearer token overview",
 		"Bearer example.domain.name",
 	} {
@@ -449,11 +462,77 @@ func TestRedactSecretsBareSchemeTokenShapes(t *testing.T) {
 			t.Fatalf("ordinary text %q changed to %q", sample, got)
 		}
 	}
-	for _, credential := range []string{"abc123", "aBcDeFgHiJkLmN", "token_with_underscore", "abc+def=", "token/with/slash"} {
+	for _, credential := range []string{
+		"dXNlcjpwYXNz",
+		"aBcDeFgHiJkLmN",
+		"ghp_16C7e42F292c6912E7710c838347Ae178B4a",
+		"abc+def=",
+		"dXNlcjpwYXNz==",
+		"abcdef0123456789abcdef0123456789",
+		"Zx9Qw8Er7Tz6",
+		"quoted-secret-99",
+		"12345678901234567890",
+	} {
 		got := redactSecrets("Bearer "+credential+" next", "unrelated-token")
 		if strings.Contains(got, credential) || got != "Bearer [REDACTED] next" {
 			t.Fatalf("credential-shaped token %q not redacted: %q", credential, got)
 		}
+	}
+}
+
+func TestSecretVariantsCoverCleanedAndPercentEncodedForms(t *testing.T) {
+	clearProxyEnv(t)
+	set := map[string]struct{}{}
+	addSecretVariants(set, "sec\u200bret token")
+	for _, want := range []string{"secret+token", "secret%20token", "sec%E2%80%8Bret+token"} {
+		if _, ok := set[want]; !ok {
+			t.Fatalf("addSecretVariants missed %q: %v", want, set)
+		}
+	}
+	if got := redactSecrets("x secret+token y", "sec\u200bret token"); got != "x [REDACTED] y" {
+		t.Fatalf("cleaned percent-encoded variant leaked: %q", got)
+	}
+	multi := map[string]struct{}{}
+	addSecretVariants(multi, "alpha\u2028beta")
+	if _, ok := multi["alpha%0Abeta"]; !ok {
+		t.Fatalf("addSecretVariants missed multiline percent-encoded variant: %v", multi)
+	}
+	if got := redactSecrets("x alpha%0Abeta y", "alpha\u2028beta"); got != "x [REDACTED] y" {
+		t.Fatalf("multiline percent-encoded variant leaked: %q", got)
+	}
+}
+
+func TestProxyCredentialVariantsRespectLengthThreshold(t *testing.T) {
+	clearProxyEnv(t)
+	t.Setenv("HTTPS_PROXY", "http://u:pa\u200bss@proxy.example:8080")
+	secrets := map[string]bool{}
+	for _, s := range collectKnownSecrets("unrelated-token") {
+		secrets[s] = true
+	}
+	if secrets["pass"] || secrets["pa\u200bss"] {
+		t.Fatalf("short cleaned proxy variant was registered: %v", secrets)
+	}
+	if got := redactSecrets("please pass this along", "unrelated-token"); got != "please pass this along" {
+		t.Fatalf("short cleaned proxy variant mis-redacted prose: %q", got)
+	}
+	if got := redactSecrets("proxy failed for u:pass", "unrelated-token"); got != "proxy failed for [REDACTED]" {
+		t.Fatalf("long proxy auth pair was not redacted: %q", got)
+	}
+
+	clearProxyEnv(t)
+	t.Setenv("HTTPS_PROXY", "http://u:pa\u200bss1@proxy.example:8080")
+	secrets = map[string]bool{}
+	for _, s := range collectKnownSecrets("unrelated-token") {
+		secrets[s] = true
+	}
+	if !secrets["pass1"] {
+		t.Fatalf("long cleaned proxy variant was not registered: %v", secrets)
+	}
+	if got := redactSecrets("proxy failed for pass1", "unrelated-token"); got != "proxy failed for [REDACTED]" {
+		t.Fatalf("long cleaned proxy variant leaked: %q", got)
+	}
+	if got := redactSecrets("please pass this along", "unrelated-token"); got != "please pass this along" {
+		t.Fatalf("long proxy variant mis-redacted prose: %q", got)
 	}
 }
 

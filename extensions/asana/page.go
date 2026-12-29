@@ -160,13 +160,8 @@ func boundStateForView(st pageState) (pageState, string) {
 			}
 		}
 	}
-	fallback := pageState{Mode: st.Mode}
-	raw := ext.EncodeState(fallback)
-	if len(raw) > wire.StateMost {
-		raw = "{}"
-		fallback = pageState{}
-	}
-	return fallback, raw
+	fallback := pageState{}
+	return fallback, ext.EncodeState(fallback)
 }
 
 func encodeStateForView(st pageState) string {

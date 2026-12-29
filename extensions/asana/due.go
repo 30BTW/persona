@@ -264,11 +264,15 @@ func formatDueProjects(item task, token string) string {
 			continue
 		}
 		seen[proj.GID] = true
+		gid := redactedInline(proj.GID, token)
+		if gid == "" {
+			gid = "[REDACTED]"
+		}
 		name := clipText(redactedInline(proj.Name, token), 200)
 		if name == "" {
-			name = proj.GID
+			name = gid
 		} else {
-			name = name + " (" + proj.GID + ")"
+			name = name + " (" + gid + ")"
 		}
 		parts = append(parts, name)
 	}
@@ -278,49 +282,104 @@ func formatDueProjects(item task, token string) string {
 	return strings.Join(parts, ", ")
 }
 
+// formatDueTaskBlock renders one complete task entry. Every dynamic field is
+// normalized and redacted exactly once from its own source text.
+func formatDueTaskBlock(dt dueTask, now time.Time, days int, token string) string {
+	var b strings.Builder
+	gid := redactedInline(dt.item.GID, token)
+	if gid == "" {
+		gid = "[REDACTED]"
+	}
+	title := redactedInline(dt.item.Name, token)
+	if title == "" {
+		title = gid
+	}
+	fmt.Fprintf(&b, "- Task %s: %s\n", gid, clipText(title, 500))
+	dueText := "none"
+	if dt.hasDue {
+		if cleaned := redactedInline(dt.source, token); cleaned != "" {
+			dueText = cleaned
+		}
+	}
+	fmt.Fprintf(&b, "  Due: %s | state: %s | projects: %s\n",
+		clipText(dueText, 64), dueStateLabel(dt, now, days), formatDueProjects(dt.item, token))
+	if notes := redactedMultiline(dt.item.Notes, token); notes != "" {
+		flat := strings.Join(strings.Fields(notes), " ")
+		fmt.Fprintf(&b, "  Notes: %s\n", clipText(flat, 500))
+	}
+	return b.String()
+}
+
 // formatDueReport renders only counts derived from the scanned pages and the
-// matched tasks sorted by due time then GID. All task text is normalized and
-// redacted before output, and the result is bounded in both characters and
-// bytes with room for the trailing truncation ellipsis.
+// matched tasks sorted by due time then GID. Every dynamic field is
+// normalized and redacted once on its own, never as a second pass over the
+// assembled report. Complete task blocks are emitted one by one within a
+// budget that reserves the header and worst-case tail notice, the header
+// reports the actual emitted count, and hitting the output cap is disclosed
+// with "(output cap reached)".
 func formatDueReport(scan dueScan, args dueArgs, shown []dueTask, counts dueCounts, now time.Time, token string) string {
+	workspace := redactedInline(args.workspaceGID, token)
 	project := "all"
 	if args.projectGID != "" {
-		project = args.projectGID
+		project = redactedInline(args.projectGID, token)
 	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "Asana due | bucket: %s | workspace: %s | project: %s | tasks scanned: %d | pages scanned: %d | has more pages: %s | scoped tasks: %d | overdue: %d | due today: %d | upcoming within %d days: %d | no due date: %d | matched: %d | showing: %d\n",
-		args.bucket, args.workspaceGID, project, len(scan.Items), scan.Pages, yesNo(scan.HasMore), counts.Scoped, counts.Overdue, counts.Today, args.days, counts.Upcoming, counts.NoDue, counts.Matched, counts.Shown)
+	headerFor := func(emitted int) string {
+		return fmt.Sprintf("Asana due | bucket: %s | workspace: %s | project: %s | tasks scanned: %d | pages scanned: %d | has more pages: %s | scoped tasks: %d | overdue: %d | due today: %d | upcoming within %d days: %d | no due date: %d | matched: %d | showing: %d\n",
+			args.bucket, workspace, project, len(scan.Items), scan.Pages, yesNo(scan.HasMore), counts.Scoped, counts.Overdue, counts.Today, args.days, counts.Upcoming, counts.NoDue, counts.Matched, emitted)
+	}
 	if len(shown) == 0 {
+		var b strings.Builder
+		b.WriteString(headerFor(0))
 		fmt.Fprintf(&b, "No tasks match bucket %q in the scanned pages.\n", args.bucket)
-		return clipOutput(redactSecretsMultiline(b.String(), token), maxDueOutputRunes, maxDueOutputBytes)
+		return b.String()
 	}
-	for _, dt := range shown {
-		title := redactedInline(dt.item.Name, token)
-		if title == "" {
-			title = dt.item.GID
+	tailFor := func(emitted int, capReached bool) string {
+		if capReached {
+			return fmt.Sprintf("Showing first %d of %d matched tasks; (output cap reached).\n", emitted, counts.Matched)
 		}
-		fmt.Fprintf(&b, "- Task %s: %s\n", dt.item.GID, clipText(title, 500))
-		dueText := "none"
-		if dt.hasDue {
-			if cleaned := redactedInline(dt.source, token); cleaned != "" {
-				dueText = cleaned
+		if counts.Matched > emitted {
+			if args.limit < maxDueLimit {
+				return fmt.Sprintf("Showing first %d of %d matched tasks; raise limit to see more.\n", emitted, counts.Matched)
 			}
+			return fmt.Sprintf("Showing first %d of %d matched tasks; narrow project_gid or bucket to see more.\n", emitted, counts.Matched)
 		}
-		fmt.Fprintf(&b, "  Due: %s | state: %s | projects: %s\n",
-			clipText(dueText, 64), dueStateLabel(dt, now, args.days), formatDueProjects(dt.item, token))
-		if notes := redactedMultiline(dt.item.Notes, token); notes != "" {
-			flat := strings.Join(strings.Fields(notes), " ")
-			fmt.Fprintf(&b, "  Notes: %s\n", clipText(flat, 500))
-		}
+		return ""
 	}
-	if counts.Matched > counts.Shown {
-		if args.limit < maxDueLimit {
-			fmt.Fprintf(&b, "Showing first %d of %d matched tasks; raise limit to see more.\n", counts.Shown, counts.Matched)
-		} else {
-			fmt.Fprintf(&b, "Showing first %d of %d matched tasks; narrow project_gid or bucket to see more.\n", counts.Shown, counts.Matched)
-		}
+	maxHeader := headerFor(len(shown))
+	maxTail := tailFor(len(shown), true)
+	if other := tailFor(len(shown), false); utf8.RuneCountInString(other) > utf8.RuneCountInString(maxTail) || len(other) > len(maxTail) {
+		maxTail = other
 	}
-	return clipOutput(redactSecretsMultiline(b.String(), token), maxDueOutputRunes, maxDueOutputBytes)
+	budgetRunes := maxDueOutputRunes - utf8.RuneCountInString(maxHeader) - utf8.RuneCountInString(maxTail)
+	budgetBytes := maxDueOutputBytes - len(maxHeader) - len(maxTail)
+	if budgetRunes < 0 {
+		budgetRunes = 0
+	}
+	if budgetBytes < 0 {
+		budgetBytes = 0
+	}
+	blocks := make([]string, 0, len(shown))
+	usedRunes, usedBytes := 0, 0
+	capReached := false
+	for _, dt := range shown {
+		block := formatDueTaskBlock(dt, now, args.days, token)
+		blockRunes, blockBytes := utf8.RuneCountInString(block), len(block)
+		if usedRunes+blockRunes > budgetRunes || usedBytes+blockBytes > budgetBytes {
+			capReached = true
+			break
+		}
+		blocks = append(blocks, block)
+		usedRunes += blockRunes
+		usedBytes += blockBytes
+	}
+	emitted := len(blocks)
+	var b strings.Builder
+	b.WriteString(headerFor(emitted))
+	for _, block := range blocks {
+		b.WriteString(block)
+	}
+	b.WriteString(tailFor(emitted, capReached))
+	return b.String()
 }
 
 // clipRunesBytes clips s to at most maxRunes runes and maxBytes UTF-8 bytes.

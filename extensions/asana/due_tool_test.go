@@ -643,8 +643,147 @@ func TestDueToolOutputBounds(t *testing.T) {
 	if len([]rune(out)) > maxDueOutputRunes || len(out) > maxDueOutputBytes {
 		t.Fatalf("tool output bounds exceeded: runes=%d bytes=%d", len([]rune(out)), len(out))
 	}
-	if out == "" || !strings.Contains(out, "- Task task-1:") || !strings.HasSuffix(out, "…") {
-		t.Fatalf("tool output was not meaningfully clipped: prefix=%q suffix=%q", clipText(out, 80), out[max(0, len(out)-20):])
+	if out == "" || !strings.Contains(out, "- Task task-1:") || !strings.Contains(out, "(output cap reached)") {
+		t.Fatalf("tool output was not capped with a clear notice: prefix=%q suffix=%q", clipText(out, 80), out[max(0, len(out)-40):])
+	}
+	emitted := strings.Count(out, "\n- Task ")
+	if emitted == 0 || emitted >= 50 {
+		t.Fatalf("emitted = %d, want 0 < emitted < 50", emitted)
+	}
+	if !strings.Contains(out, fmt.Sprintf("matched: 50 | showing: %d\n", emitted)) {
+		t.Fatalf("header showing does not match emitted %d:\n%s", emitted, out[:min(len(out), 400)])
+	}
+	if got := strings.Count(out, "  Due: "); got != emitted {
+		t.Fatalf("Due lines = %d, want %d complete task blocks", got, emitted)
+	}
+	if !strings.HasSuffix(out, "(output cap reached).\n") {
+		t.Fatalf("capped output tail = %q", out[max(0, len(out)-60):])
+	}
+	for _, line := range strings.Split(strings.TrimSuffix(out, "\n"), "\n") {
+		if strings.HasPrefix(line, "  Due: ") && !strings.Contains(line, " | state: ") {
+			t.Fatalf("partial task block emitted: %q", line)
+		}
+	}
+}
+
+func TestDueToolOutputCapKeepsWholeTasksAndAccurateHeader(t *testing.T) {
+	tasks := make([]task, 50)
+	for i := range tasks {
+		tasks[i] = task{
+			GID:      fmt.Sprintf("task-%d", i+1),
+			Name:     fmt.Sprintf("Task %d ", i+1) + strings.Repeat("名", 600),
+			Notes:    strings.Repeat("注", 700),
+			Projects: []resource{{GID: "project-1", Name: strings.Repeat("项", 300)}},
+			DueOn:    "2026-12-28",
+		}
+	}
+	f := newDueServer(t, map[string][]task{"": tasks}, nil)
+	a := f.app(dueTestNow())
+	out, err := a.callTool(t.Context(), "asana_due", json.RawMessage(`{"workspace_gid":"workspace-1","pages":1,"limit":50}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len([]rune(out)) > maxDueOutputRunes || len(out) > maxDueOutputBytes {
+		t.Fatalf("capped output bounds exceeded: runes=%d bytes=%d", len([]rune(out)), len(out))
+	}
+	emitted := strings.Count(out, "\n- Task ")
+	if emitted == 0 || emitted >= 50 {
+		t.Fatalf("emitted = %d, want 0 < emitted < 50", emitted)
+	}
+	if !strings.Contains(out, fmt.Sprintf("matched: 50 | showing: %d\n", emitted)) {
+		t.Fatalf("header showing wrong for emitted %d", emitted)
+	}
+	if !strings.Contains(out, fmt.Sprintf("Showing first %d of 50 matched tasks; (output cap reached).\n", emitted)) {
+		t.Fatalf("cap notice wrong:\n%s", out[max(0, len(out)-200):])
+	}
+	if strings.Contains(out, "raise limit") || strings.Contains(out, "narrow project_gid") {
+		t.Fatal("capped output suggested raising limit or narrowing")
+	}
+	if strings.Count(out, "  Due: ") != emitted || strings.Count(out, "  Notes: ") != emitted {
+		t.Fatalf("task blocks incomplete: due=%d notes=%d emitted=%d", strings.Count(out, "  Due: "), strings.Count(out, "  Notes: "), emitted)
+	}
+	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+	blocks := 0
+	for i, line := range lines {
+		if strings.HasPrefix(line, "- Task ") {
+			blocks++
+			if i+2 >= len(lines) || !strings.HasPrefix(lines[i+1], "  Due: ") || !strings.HasPrefix(lines[i+2], "  Notes: ") {
+				t.Fatalf("block %d incomplete at line %d: %q", blocks, i, lines[max(0, i-1):min(len(lines), i+3)])
+			}
+		}
+	}
+	if blocks != emitted {
+		t.Fatalf("blocks = %d, emitted = %d", blocks, emitted)
+	}
+	// Small outputs are not capped and keep the limit hint.
+	small := make([]task, 3)
+	for i := range small {
+		small[i] = task{GID: fmt.Sprintf("task-%d", i+1), Name: fmt.Sprintf("Small %d", i+1), DueOn: "2026-12-28"}
+	}
+	sf := newDueServer(t, map[string][]task{"": small}, nil)
+	smallOut, err := sf.app(dueTestNow()).callTool(t.Context(), "asana_due", json.RawMessage(`{"workspace_gid":"workspace-1","pages":1,"limit":2}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(smallOut, "matched: 3 | showing: 2\n") || !strings.Contains(smallOut, "Showing first 2 of 3 matched tasks; raise limit to see more.") || strings.Contains(smallOut, "output cap reached") {
+		t.Fatalf("small output notice wrong:\n%s", smallOut)
+	}
+}
+
+func TestDueToolReportRedactsFieldsWithoutSecondPass(t *testing.T) {
+	clearProxyEnv(t)
+	token := testToken
+	tasks := []task{{
+		GID:      token,
+		Name:     "Title " + token + " Authorization: Bearer dXNlcjpwYXNz",
+		Notes:    "Notes https://user:secretpass@asana.example/x\nSecond " + token,
+		DueOn:    "2026-12-31",
+		Projects: []resource{{GID: token, Name: "Project " + token}},
+	}}
+	f := newDueServer(t, map[string][]task{"": tasks}, nil)
+	out, err := f.app(dueTestNow()).callTool(t.Context(), "asana_due", json.RawMessage(`{"workspace_gid":"`+token+`","project_gid":"`+token+`"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, leaked := range []string{token, "dXNlcjpwYXNz", "secretpass", "user:secretpass"} {
+		if strings.Contains(out, leaked) {
+			t.Fatalf("due report leaked %q:\n%s", leaked, out)
+		}
+	}
+	if !strings.Contains(out, "workspace: [REDACTED]") || !strings.Contains(out, "project: [REDACTED]") {
+		t.Fatalf("header did not redact workspace/project GIDs:\n%s", out)
+	}
+	if !strings.Contains(out, "- Task [REDACTED]:") || !strings.Contains(out, "projects: Project [REDACTED] ([REDACTED])") {
+		t.Fatalf("task/project GIDs not redacted:\n%s", out)
+	}
+	if !strings.Contains(out, "Authorization: [REDACTED]") || !strings.Contains(out, "https://[REDACTED]@asana.example/x") {
+		t.Fatalf("field redaction missing:\n%s", out)
+	}
+	if strings.Contains(out, "[REDACTED] [REDACTED]") {
+		t.Fatalf("double redaction artifact:\n%s", out)
+	}
+
+	// A short numeric token must not rewrite report counters or the header in a second pass.
+	single := []task{{GID: "task", Name: "Alpha", DueOn: "2026-12-31", Projects: []resource{{GID: "proj", Name: "Reading"}}}}
+	sf := newDueServer(t, map[string][]task{"": single}, nil)
+	shortClient := &client{base: sf.srv.URL, token: "1", http: newClient(sf.srv.URL, "1").http}
+	sf.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer 1" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(page[task]{Data: single})
+	})
+	sa := &app{client: shortClient, receipts: newWriteStore(""), now: func() time.Time { return dueTestNow() }}
+	shortOut, err := sa.callTool(t.Context(), "asana_due", json.RawMessage(`{"workspace_gid":"workspace-1"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"tasks scanned: 1", "scoped tasks: 1", "matched: 1 | showing: 1\n", "- Task task: Alpha"} {
+		if !strings.Contains(shortOut, want) {
+			t.Fatalf("short token rewrote report counters, missing %q:\n%s", want, shortOut)
+		}
 	}
 }
 
