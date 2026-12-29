@@ -12,8 +12,6 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
-
-	"github.com/nwverse/persona/sdk/go/ext"
 )
 
 const (
@@ -170,6 +168,19 @@ func isValidDNSName(host string) bool {
 	return true
 }
 
+// canonicalEndpointHost normalizes a DNS host from a URL for validation and
+// comparison: ASCII lower-case and at most one trailing root dot are accepted.
+// Additional trailing dots create empty labels and are rejected, so the checked
+// name matches the host string that is actually resolved and dialed.
+func canonicalEndpointHost(host string) (string, bool) {
+	host = strings.ToLower(host)
+	host = strings.TrimSuffix(host, ".")
+	if !isValidDNSName(host) {
+		return "", false
+	}
+	return host, true
+}
+
 // isExplicitLoopbackAddr matches only canonical 127.0.0.1 or ::1 (excluding 127.0.0.2,
 // IPv4-mapped ::ffff:127.0.0.1, and any zoned IPv6 literal).
 func isExplicitLoopbackAddr(addr netip.Addr) bool {
@@ -305,8 +316,8 @@ func validateEndpointURL(raw string) (validatedEndpoint, error) {
 		if strings.Contains(rawHost, ":") {
 			return validatedEndpoint{}, errInvalidEndpointURL
 		}
-		canonHost := ext.CanonicalHost(rawHost)
-		if !isValidDNSName(canonHost) {
+		canonHost, ok := canonicalEndpointHost(rawHost)
+		if !ok {
 			return validatedEndpoint{}, errInvalidEndpointURL
 		}
 		if canonHost == "localhost" {
@@ -363,7 +374,10 @@ func normalizeTargetURL(raw string) string {
 			return ""
 		}
 	} else {
-		if strings.Contains(rawHost, ":") || !isValidDNSName(ext.CanonicalHost(rawHost)) {
+		if strings.Contains(rawHost, ":") {
+			return ""
+		}
+		if _, ok := canonicalEndpointHost(rawHost); !ok {
 			return ""
 		}
 	}
@@ -501,13 +515,13 @@ func (v *Verifier) safeDialContext(ctx context.Context, network, addr string) (n
 		if len(addrs) == 0 {
 			return nil, errors.New("no resolved addresses")
 		}
-		canonHost := ext.CanonicalHost(host)
+		canonHost, validHost := canonicalEndpointHost(host)
 		validated = make([]netip.Addr, 0, len(addrs))
 		for _, a := range addrs {
 			if !a.IsValid() || a.Zone() != "" {
 				return nil, errEndpointHostBlocked
 			}
-			if canonHost == "localhost" && policy.allowDirectLoopback {
+			if validHost && canonHost == "localhost" && policy.allowDirectLoopback {
 				if !isExplicitLoopbackAddr(a) {
 					return nil, errEndpointHostBlocked
 				}
