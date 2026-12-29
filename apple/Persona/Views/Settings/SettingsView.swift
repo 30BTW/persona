@@ -1235,11 +1235,15 @@ struct AppGlyph: View {
     var size: CGFloat
     /// Scaled with the text size, as a mark in a row (`BrandMark`); the headers' are a fixed size.
     var scaled = false
+    @State private var loadedFace: (key: String, image: UIImage)?
 
     var body: some View {
         let p = model.persona
+        let faceKey = "\(p.id)|\(p.rev)|\(Int(size))|\(Int(displayScale))|\(model.personas.pictures)"
+        let cached = p.isBuiltin ? nil : model.personas.cachedAvatar(p, points: size, scale: displayScale)
+        let face = cached ?? (loadedFace?.key == faceKey ? loadedFace?.image : nil)
         Group {
-            if !p.isBuiltin, let face = model.personas.avatar(p, points: size, scale: displayScale) {
+            if !p.isBuiltin, let face {
                 Image(uiImage: face).resizable().interpolation(.high).scaledToFill()
             } else {
                 let icon = p.appIcon
@@ -1253,6 +1257,11 @@ struct AppGlyph: View {
         .clipShape(AppIconShape())
         .overlay(AppIconShape().stroke(Theme.cardStroke, lineWidth: scaled ? Theme.Size.hairline : Theme.Size.line))
         .accessibilityHidden(true) // decoration: Persona's name is beside it
+        .task(id: faceKey) {
+            guard !p.isBuiltin, model.personas.cachedAvatar(p, points: size, scale: displayScale) == nil else { return }
+            guard let decoded = await model.personas.loadAvatar(p, points: size, scale: displayScale), !Task.isCancelled else { return }
+            loadedFace = (faceKey, decoded)
+        }
     }
 
     /// Under Match System the page's look (read here so the glyph redraws when the system's changes); else the screen's.

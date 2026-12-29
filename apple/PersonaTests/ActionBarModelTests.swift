@@ -290,4 +290,114 @@ struct ActionBarModelTests {
         #expect(AssistantActionBar.work(primary).running.map(\.id) == ["task:t1"])
         #expect(AssistantActionBar.work(secondary).running.isEmpty, "unstamped default task stays out of secondary manager")
     }
+
+    private func pipelineTodo(
+        id: String,
+        state: String,
+        effectiveState: String? = nil,
+        current: Int = 0,
+        attentionState: String? = nil
+    ) throws -> TodoItem {
+        var rp: [String: Any] = [
+            "state": state,
+            "current": current,
+            "total": 2,
+            "rework_rounds": 0,
+            "max_rework_rounds": 2,
+            "stages": [
+                ["id": "s1", "kind": "investigate", "role": "scout", "current": current == 0, "done": current > 0],
+                ["id": "s2", "kind": "implement", "role": "coder", "current": current == 1, "done": state == "completed"]
+            ],
+            "updated_at": "2027-01-15T08:00:00Z"
+        ]
+        if let effectiveState { rp["effective_state"] = effectiveState }
+        if let attentionState { rp["attention_state"] = attentionState }
+        let json: [String: Any] = [
+            "id": id,
+            "title": "Pipeline \(id)",
+            "origin": "main",
+            "created_at": "2027-01-15T07:55:00Z",
+            "updated_at": "2027-01-15T08:00:00Z",
+            "role_pipeline": rp
+        ]
+        return try JSON.decoder.decode(TodoItem.self, from: JSONSerialization.data(withJSONObject: json))
+    }
+
+    @Test func precomputesRolePipelinesAndWrapUpInBackground() async throws {
+        let source = Source()
+        let running = try pipelineTodo(id: "p-run", state: "running", effectiveState: "running", current: 0, attentionState: "auto_processing")
+        let needs = try pipelineTodo(id: "p-need", state: "needs_user", effectiveState: "needs_user", current: 1, attentionState: "owner_action_required")
+        source.todos = [running, needs]
+
+        // Roles disabled -> empty pipeline snapshot even when todos carry rolePipeline metadata.
+        var disabledInputs = inputs("main", source)
+        disabledInputs.rolesEnabled = false
+        disabledInputs.hasWrapUp = false
+        let disabledContent = AssistantActionBar.work(disabledInputs)
+        #expect(disabledContent.pipeline == .empty)
+        #expect(!disabledContent.hasWrapUp)
+
+        // Roles enabled -> precomputes urgency-sorted items, activeCount, needsCount, and wrap-up flag.
+        var enabledInputs = inputs("main", source)
+        enabledInputs.rolesEnabled = true
+        enabledInputs.hasWrapUp = true
+        let enabledContent = AssistantActionBar.work(enabledInputs)
+        #expect(enabledContent.pipeline.items.map(\.id) == ["p-need", "p-run"])
+        #expect(enabledContent.pipeline.activeCount == 2)
+        #expect(enabledContent.pipeline.needsCount == 1)
+        #expect(enabledContent.pipeline.stageSnapshots.count == 2)
+        #expect(enabledContent.hasWrapUp)
+    }
+
+    @Test func pipelineStageHandoffFlashAndCompletionLingerRunInsideModel() async throws {
+        let source = Source()
+        source.todos = [
+            try pipelineTodo(id: "p1", state: "running", effectiveState: "running", current: 0, attentionState: "auto_processing")
+        ]
+        let model = ActionBarModel { [self] in
+            var i = inputs("main", source)
+            i.rolesEnabled = true
+            return i
+        }
+        model.pipelineFlashDuration = .milliseconds(80)
+        model.pipelineLingerDuration = 0.08
+        model.appeared()
+        let initial = model.current()
+        #expect(initial.pipeline.items.map(\.id) == ["p1"])
+        #expect(model.pipelineHandoffFlash == nil)
+        try await settle(model)
+
+        // Advancing from stage 0 -> stage 1 sets handoff flash inside ActionBarModel and clears automatically.
+        source.todos = [
+            try pipelineTodo(id: "p1", state: "running", effectiveState: "running", current: 1, attentionState: "auto_processing")
+        ]
+        try await settle(model)
+        #expect(model.pipelineHandoffFlash != nil)
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(model.pipelineHandoffFlash == nil)
+
+        // Completing a previously active pipeline keeps it lingering briefly, then removes it and bumps revision.
+        source.todos = [
+            try pipelineTodo(id: "p1", state: "completed", effectiveState: "completed", current: 1, attentionState: "terminal")
+        ]
+        try await settle(model)
+        #expect(model.content?.pipeline.items.map(\.id) == ["p1"], "completed pipeline lingers briefly for feedback")
+        let revWhileLingering = model.revision
+        try await Task.sleep(for: .milliseconds(180))
+        #expect(model.content?.pipeline.items.isEmpty == true, "completed pipeline leaves after linger expires")
+        #expect(model.revision > revWhileLingering)
+    }
+
+    @Test func handoffWrapUpHasItemsMatchesItems() throws {
+        let openItem = try JSON.decoder.decode(InboxItem.self, from: Data(#"""
+        {"id":"in-1","source":"mail","kind":"dm","account":"mail","account_name":"Mail","title":"Follow up","preview":"","count":1,"tier":"action","status":"action","handoffs":[{"machine_id":"server","session_id":"main","at":"2027-01-15T08:00:00Z"}]}
+        """#.utf8))
+        let doneItem = try JSON.decoder.decode(InboxItem.self, from: Data(#"""
+        {"id":"in-2","source":"mail","kind":"dm","account":"mail","account_name":"Mail","title":"Done","preview":"","count":1,"tier":"action","done_at":"2027-01-15T08:02:00Z","handoffs":[{"machine_id":"server","session_id":"main","at":"2027-01-15T08:01:00Z"}]}
+        """#.utf8))
+        #expect(HandoffWrapUp.hasItems([openItem, doneItem], sessionID: "main"))
+        #expect(!HandoffWrapUp.hasItems([doneItem], sessionID: "main"))
+        #expect(!HandoffWrapUp.hasItems([openItem], sessionID: "other"))
+        #expect(HandoffWrapUp.hasItems([openItem, doneItem], sessionID: "main") == !HandoffWrapUp.items([openItem, doneItem], sessionID: "main").isEmpty)
+    }
 }

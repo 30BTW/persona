@@ -747,14 +747,56 @@ final class PersonaStore {
 
     // MARK: Pictures
 
+    private func avatarCacheKey(_ p: Persona, file: String) -> NSString {
+        "\(p.id)|\(p.rev)|\(file)|\(pictures)" as NSString
+    }
+
+    private func frameCacheKey(_ p: Persona, file: String) -> NSString {
+        "\(p.id)|\(p.rev)|\(file)|\(pictures)" as NSString
+    }
+
+    /// Returns an already-decoded face from memory without disk I/O or main-thread decoding.
+    func cachedAvatar(_ p: Persona, points: CGFloat, scale: CGFloat) -> UIImage? {
+        _ = pictures
+        guard let file = p.manifest?.avatarFile(points: points, scale: scale) else { return nil }
+        return imageCache.object(forKey: avatarCacheKey(p, file: file))
+    }
+
+    /// Returns the cached face immediately, or decodes and prepares it off `@MainActor` via `decodedFace` and caches it.
+    func loadAvatar(_ p: Persona, points: CGFloat, scale: CGFloat) async -> UIImage? {
+        guard let file = p.manifest?.avatarFile(points: points, scale: scale) else { return nil }
+        let key = avatarCacheKey(p, file: file)
+        if let img = imageCache.object(forKey: key) { return img }
+        guard let img = await decodedFace(p, points: points, scale: scale) else { return nil }
+        imageCache.setObject(img, forKey: key)
+        return img
+    }
+
+    /// Returns already-decoded dot frames from memory without disk I/O or main-thread decoding.
+    func cachedFrames(_ p: Persona, _ state: PersonaState) -> PersonaFrames? {
+        _ = pictures
+        guard let spec = p.manifest?.dotState(state) else { return nil }
+        return frameCache.object(forKey: frameCacheKey(p, file: spec.file))
+    }
+
+    /// Returns cached dot frames immediately, or decodes them off `@MainActor` via `decodedFrames` and caches them.
+    func loadFrames(_ p: Persona, _ state: PersonaState) async -> PersonaFrames? {
+        guard let spec = p.manifest?.dotState(state) else { return nil }
+        let key = frameCacheKey(p, file: spec.file)
+        if let f = frameCache.object(forKey: key) { return f }
+        guard let loaded = await decodedFrames(p, [state])[state] else { return nil }
+        frameCache.setObject(loaded, forKey: key)
+        return loaded
+    }
+
     /// The face `points` wide, from the package, or its thumbnail while the package is not on the phone (nil for the
     /// built-in, or when there is neither).
     func avatar(_ p: Persona, points: CGFloat, scale: CGFloat) -> UIImage? {
         _ = pictures
         guard let file = p.manifest?.avatarFile(points: points, scale: scale) else { return nil }
-        let url = isOnPhone(p) ? directory(p).appending(path: file) : thumbnail(p)
-        let key = url.path(percentEncoded: false) as NSString
+        let key = avatarCacheKey(p, file: file)
         if let img = imageCache.object(forKey: key) { return img }
+        let url = isOnPhone(p) ? directory(p).appending(path: file) : thumbnail(p)
         guard let raw = UIImage(contentsOfFile: url.path(percentEncoded: false)) else { return nil }
         let img = raw.preparingForDisplay() ?? raw
         imageCache.setObject(img, forKey: key)
@@ -765,16 +807,15 @@ final class PersonaStore {
     func frames(_ p: Persona, _ state: PersonaState) -> PersonaFrames? {
         _ = pictures
         guard let spec = p.manifest?.dotState(state), isOnPhone(p) else { return nil }
-        let url = directory(p).appending(path: spec.file)
-        let key = url.path(percentEncoded: false) as NSString
+        let key = frameCacheKey(p, file: spec.file)
         if let f = frameCache.object(forKey: key) { return f }
+        let url = directory(p).appending(path: spec.file)
         guard let f = PersonaFrames(url: url, fps: spec.fps) else { return nil }
         frameCache.setObject(f, forKey: key)
         return f
     }
 }
 
-#if os(iOS)
 extension PersonaStore {
     /// A package's dot frames for `states`, read and decoded off the main actor, each file once (the call's pages keep
     /// them: `CallAssistant`); a state whose file is missing is left out. Nothing for a built-in or a package not on the
@@ -819,7 +860,6 @@ private nonisolated struct CallFramesFile: Sendable {
     var url: URL
     var fps: Double?
 }
-#endif
 
 /// A dot state's frames and the time one loop takes.
 final class PersonaFrames: Sendable {

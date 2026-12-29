@@ -137,8 +137,16 @@ final class AttachPanel {
 final class AttachLibrary {
     enum Access { case unknown, full, limited, denied }
     private(set) var access: Access = .unknown
-    private(set) var assets: [PHAsset] = []
+    private(set) var assets: [PHAsset] = [] {
+        didSet {
+            assetsByID = Dictionary(assets.map { ($0.localIdentifier, $0) }, uniquingKeysWith: { first, _ in first })
+        }
+    }
+    @ObservationIgnored private var assetsByID: [String: PHAsset] = [:]
     @ObservationIgnored private let manager = PHCachingImageManager()
+
+    /// O(1) in-memory lookup for assets already fetched into the attach grid (zero Photos XPC on `@MainActor`).
+    func cachedAsset(_ id: String) -> PHAsset? { assetsByID[id] }
     private static var warmed = false
 
     /// Opens the Photos library once, off the main thread, so the first 「+」 doesn't wait for it: the first query in a
@@ -231,14 +239,14 @@ final class AttachLibrary {
         }
     }
 
-    /// The whole picture, downloaded from iCloud if it has to be.
-    static func picture(_ asset: PHAsset) async -> UIImage? {
+    /// Raw image bytes for the whole picture, downloaded from iCloud if needed, ready for off-main-actor decoding.
+    static func pictureData(_ asset: PHAsset) async -> Data? {
         let options = PHImageRequestOptions()
         options.isNetworkAccessAllowed = true
         options.deliveryMode = .highQualityFormat
         return await withCheckedContinuation { c in
             PHImageManager.default().requestImageDataAndOrientation(for: asset, options: options) { @Sendable data, _, _, _ in
-                c.resume(returning: data.flatMap(UIImage.init(data:)))
+                c.resume(returning: data)
             }
         }
     }
@@ -292,8 +300,20 @@ final class AttachLibrary {
         }
     }
 
-    static func asset(_ id: String) -> PHAsset? {
-        PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject
+    private struct AssetMap: @unchecked Sendable { let byID: [String: PHAsset] }
+
+    /// Batch-fetches Photos assets off `@MainActor` so multi-selection never stalls on per-item Photos XPC.
+    nonisolated static func assets(for ids: [String]) async -> [String: PHAsset] {
+        guard !ids.isEmpty else { return [:] }
+        return await Task.detached(priority: .userInitiated) {
+            let result = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil)
+            var byID: [String: PHAsset] = [:]
+            byID.reserveCapacity(result.count)
+            result.enumerateObjects { asset, _, _ in
+                byID[asset.localIdentifier] = asset
+            }
+            return AssetMap(byID: byID)
+        }.value.byID
     }
 }
 
@@ -470,7 +490,7 @@ private struct AttachSheet: View {
         let id = asset.localIdentifier
         panel.edited[id] = edit.edits.isEmpty ? nil : edit
         if !panel.picked.contains(id) {
-            guard AttachGrid.hasRoom(for: asset, picked: panel.picked, photoRoom: state.photoRoom, videoRoom: state.videoRoom) else {
+            guard AttachGrid.hasRoom(for: asset, picked: panel.picked, library: panel.library, photoRoom: state.photoRoom, videoRoom: state.videoRoom) else {
                 AppModel.shared.toast = Toast(AttachGrid.noRoom(for: asset), style: .error)
                 return
             }
@@ -808,7 +828,7 @@ private struct AttachGrid: View {
     private static func toggle(_ asset: PHAsset, panel: AttachPanel, state: AttachSheetState) {
         let id = asset.localIdentifier
         if let i = panel.picked.firstIndex(of: id) { panel.picked.remove(at: i); return }
-        guard hasRoom(for: asset, picked: panel.picked, photoRoom: state.photoRoom, videoRoom: state.videoRoom) else {
+        guard hasRoom(for: asset, picked: panel.picked, library: panel.library, photoRoom: state.photoRoom, videoRoom: state.videoRoom) else {
             AppModel.shared.toast = Toast(noRoom(for: asset), style: .error)
             return
         }
@@ -817,9 +837,9 @@ private struct AttachGrid: View {
     }
 
     /// The composer takes one more of `asset`'s kind (photos and videos are counted apart).
-    static func hasRoom(for asset: PHAsset, picked: [String], photoRoom: Int, videoRoom: Int) -> Bool {
+    static func hasRoom(for asset: PHAsset, picked: [String], library: AttachLibrary, photoRoom: Int, videoRoom: Int) -> Bool {
         let video = asset.mediaType == .video
-        let same = picked.compactMap(AttachLibrary.asset).filter { ($0.mediaType == .video) == video }.count
+        let same = picked.compactMap { library.cachedAsset($0) }.filter { ($0.mediaType == .video) == video }.count
         return same < (video ? videoRoom : photoRoom)
     }
 
@@ -1795,18 +1815,24 @@ extension ComposerAttachments {
     func addPicked(_ picks: AttachPicks, machine: MachineRef, model: AppModel, limits: ImageLimits, dest: String? = nil) async {
         var failed = 0
         let spill = MessagePhotos.spill(into: files, machine: machine, model: model, dest: dest)
+        let uneditedIDs = picks.ids.filter { picks.edited[$0] == nil }
+        let fetchedAssets = await AttachLibrary.assets(for: uneditedIDs)
         for id in picks.ids {
             if let edit = picks.edited[id] {
-                add(edit, model: model, limits: limits, spill: spill)
+                await addAsync(edit, model: model, limits: limits, spill: spill)
                 continue
             }
-            guard let asset = AttachLibrary.asset(id) else { failed += 1; continue }
+            guard let asset = fetchedAssets[id] else { failed += 1; continue }
             if asset.mediaType == .video {
                 guard let url = await AttachLibrary.movie(asset) else { failed += 1; continue }
                 videos.start(staged: url, machine: machine, model: model)
             } else {
-                guard let picture = await AttachLibrary.picture(asset) else { failed += 1; continue }
-                MessagePhotos.add(picture, to: &images, model: model, limits: limits, spill: spill)
+                guard let data = await AttachLibrary.pictureData(asset),
+                      let pair = await MessagePhotos.decodeAndEncodeAsync(data, maxSide: CGFloat(limits.maxSide)) else {
+                    failed += 1
+                    continue
+                }
+                MessagePhotos.addPreencoded(pair.encoded, original: pair.original, to: &images, model: model, limits: limits, spill: spill)
             }
         }
         if failed > 0 {

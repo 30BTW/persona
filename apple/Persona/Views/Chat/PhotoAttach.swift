@@ -32,6 +32,20 @@ import SwiftUI
         }
     }
 
+    /// Scales and JPEG/Base64-encodes `img` off `@MainActor` so callers never block the UI thread.
+    static func encodeAsync(_ img: UIImage, maxSide: CGFloat = maxSide) async -> (UIImage, ImagePayload)? {
+        await Task.detached(priority: .userInitiated) {
+            payload(img, maxSide: maxSide)
+        }.value
+    }
+
+    /// Decodes, scales, and JPEG/Base64-encodes raw image bytes off `@MainActor`.
+    static func decodeAndEncodeAsync(_ data: Data, maxSide: CGFloat = maxSide) async -> (original: UIImage, encoded: (UIImage, ImagePayload))? {
+        await Task.detached(priority: .userInitiated) {
+            decodeAndPayload(data, maxSide: maxSide)
+        }.value
+    }
+
     /// img after images when it fits `limits` (#12973). One past them is not dropped: `spill` sends it as a file to the
     /// session's computer (true when it took it) and a toast says which limit it was; with no `spill`, or one that could
     /// not take it, the toast says it was not added.

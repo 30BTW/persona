@@ -72,24 +72,6 @@
       "main" : 1
     }
   },
-  "apple/Persona/Views/Assistant/AssistantView.swift" : {
-    "image-decode" : {
-      "main" : 1
-    }
-  },
-  "apple/Persona/Views/Chat/AttachSheet.swift" : {
-    "image-decode" : {
-      "unknown" : 1
-    },
-    "photos-fetch" : {
-      "main" : 1
-    }
-  },
-  "apple/Persona/Views/Chat/PhotoAttach.swift" : {
-    "image-decode" : {
-      "main" : 1
-    }
-  },
   "apple/Persona/Views/Chat/VideoAttach.swift" : {
     "directory-listing" : {
       "main" : 2

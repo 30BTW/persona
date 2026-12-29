@@ -2182,8 +2182,17 @@ struct StarterComposer: View {
     private var limits: ImageLimits { model.imageLimits(machine.group) }
 
     private func add(_ img: UIImage) {
-        MessagePhotos.add(img, to: &draft.held.images, model: model, limits: limits,
-                          spill: MessagePhotos.spill(into: files, machine: machine, model: model, dest: uploadDest))
+        let currentLimits = limits
+        let currentMachine = machine
+        let currentDest = uploadDest
+        let held = draft.held
+        let targetFiles = files
+        let appModel = model
+        Task { @MainActor in
+            guard let encoded = await MessagePhotos.encodeAsync(img, maxSide: CGFloat(currentLimits.maxSide)) else { return }
+            MessagePhotos.addPreencoded(encoded, original: img, to: &held.images, model: appModel, limits: currentLimits,
+                                        spill: MessagePhotos.spill(into: targetFiles, machine: currentMachine, model: appModel, dest: currentDest))
+        }
     }
 
     /// A scan's pages: the next message's photos while they fit, else one PDF uploaded as a picked file is (#3720).
@@ -2683,8 +2692,17 @@ struct BeautifulStarterComposer: View {
     private var limits: ImageLimits { model.imageLimits(machine.group) }
 
     private func add(_ img: UIImage) {
-        MessagePhotos.add(img, to: &images, model: model, limits: limits,
-                          spill: MessagePhotos.spill(into: files, machine: machine, model: model, dest: uploadDest))
+        let currentLimits = limits
+        let currentMachine = machine
+        let currentDest = uploadDest
+        let held = draft.held
+        let targetFiles = files
+        let appModel = model
+        Task { @MainActor in
+            guard let encoded = await MessagePhotos.encodeAsync(img, maxSide: CGFloat(currentLimits.maxSide)) else { return }
+            MessagePhotos.addPreencoded(encoded, original: img, to: &held.images, model: appModel, limits: currentLimits,
+                                        spill: MessagePhotos.spill(into: targetFiles, machine: currentMachine, model: appModel, dest: currentDest))
+        }
     }
 
     private var launcherMachine: String { defaultManager ? model.healthMachineID : model.assistantConfig?.machineID ?? model.hubMachineID }
@@ -2786,12 +2804,15 @@ struct BeautifulStarterComposer: View {
                 guard !items.isEmpty else { return }
                 let movies = items.filter(PickedMovie.isVideo) // sent as files (VideoAttach.swift)
                 if !movies.isEmpty { videos.start(movies, machine: machine, model: model) }
-                for item in items where !PickedMovie.isVideo(item) {
-                    guard let data = try? await item.loadTransferable(type: Data.self), let img = UIImage(data: data) else {
-                        AppModel.shared.toast = Toast(String(localized: "Couldn't read some photos (they may still be downloading from iCloud)"), style: .error)
-                        continue
-                    }
-                    add(img) // held to the hub's pictures like every other way in (#12973)
+                let currentLimits = limits
+                let currentMachine = machine
+                let currentDest = uploadDest
+                let held = draft.held
+                let targetFiles = files
+                let appModel = model
+                await MessagePhotos.loadEncoded(items.filter { !PickedMovie.isVideo($0) }, maxSide: CGFloat(currentLimits.maxSide), model: appModel) { original, encoded in
+                    MessagePhotos.addPreencoded(encoded, original: original, to: &held.images, model: appModel, limits: currentLimits,
+                                                spill: MessagePhotos.spill(into: targetFiles, machine: currentMachine, model: appModel, dest: currentDest))
                 }
                 picks = []
             }

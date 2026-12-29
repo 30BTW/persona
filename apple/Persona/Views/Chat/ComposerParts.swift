@@ -146,23 +146,36 @@ final class ComposerAttachments {
     func edits(of image: UIImage) -> EditedImage? { edited.first { $0.result === image } }
 
     /// `image` in the strip becomes `edit`'s result, in its place, and remembers how it was made; nothing when it is gone
-    /// (another window on the same chat took it out).
+    /// (another window on the same chat took it out). Encodes off `@MainActor` before mutating `images`.
     func replace(_ image: UIImage, with edit: EditedImage) {
-        guard edit.result !== image, let i = images.firstIndex(where: { $0.0 === image }), let p = MessagePhotos.payload(edit.result) else { return }
-        var kept = edit
-        kept.result = p.0
-        images[i] = p
-        edited.append(kept)
+        guard edit.result !== image, images.contains(where: { $0.0 === image }) else { return }
+        Task { @MainActor [weak self] in
+            guard let self, let p = await MessagePhotos.encodeAsync(edit.result) else { return }
+            guard let i = self.images.firstIndex(where: { $0.0 === image }) else { return }
+            var kept = edit
+            kept.result = p.0
+            self.images[i] = p
+            self.edited.append(kept)
+        }
     }
 
-    /// An edited picture after the photos while they fit `limits`; past them it goes through `spill` (`MessagePhotos.add`).
-    func add(_ edit: EditedImage, model: AppModel, limits: ImageLimits, spill: ((UIImage) -> Bool)?) {
+    /// An edited picture after the photos while they fit `limits`; past them it goes through `spill`.
+    /// Encodes off `@MainActor` before appending.
+    func addAsync(_ edit: EditedImage, model: AppModel, limits: ImageLimits, spill: ((UIImage) -> Bool)?) async {
+        guard let encoded = await MessagePhotos.encodeAsync(edit.result, maxSide: CGFloat(limits.maxSide)) else { return }
         let before = images.count
-        MessagePhotos.add(edit.result, to: &images, model: model, limits: limits, spill: spill)
+        MessagePhotos.addPreencoded(encoded, original: edit.result, to: &images, model: model, limits: limits, spill: spill)
         guard images.count > before, let added = images.last?.0 else { return }
         var kept = edit
         kept.result = added
         edited.append(kept)
+    }
+
+    /// An edited picture after the photos while they fit `limits`; past them it goes through `spill`.
+    func add(_ edit: EditedImage, model: AppModel, limits: ImageLimits, spill: ((UIImage) -> Bool)?) {
+        Task { @MainActor [weak self] in
+            await self?.addAsync(edit, model: model, limits: limits, spill: spill)
+        }
     }
 }
 

@@ -94,6 +94,11 @@ nonisolated enum HandoffWrapUp {
             .prefix(max)
             .map(\.0)
     }
+
+    /// Whether there is at least one open item handed off to `sessionID` (avoids sorting/allocating for chip visibility).
+    static func hasItems(_ items: [InboxItem], sessionID: String) -> Bool {
+        items.contains { !$0.isDone && $0.handoffs?.contains(where: { $0.sessionID == sessionID }) == true }
+    }
 }
 
 extension FeedItem {

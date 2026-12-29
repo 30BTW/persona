@@ -10,11 +10,15 @@ struct PersonaAvatar: View {
     var persona: Persona?
     /// The built-in's eyes look around while it works.
     var working = false
+    @State private var loadedFace: (key: String, image: UIImage)?
 
     var body: some View {
         let p = persona ?? model.persona
+        let faceKey = "\(p.id)|\(p.rev)|\(Int(size))|\(Int(scale))|\(model.personas.pictures)"
+        let cached = p.isBuiltin ? nil : model.personas.cachedAvatar(p, points: size, scale: scale)
+        let img = cached ?? (loadedFace?.key == faceKey ? loadedFace?.image : nil)
         Group {
-            if !p.isBuiltin, let img = model.personas.avatar(p, points: size, scale: scale) {
+            if !p.isBuiltin, let img {
                 Image(uiImage: img)
                     .resizable()
                     .interpolation(.high)
@@ -29,6 +33,11 @@ struct PersonaAvatar: View {
         }
         .frame(width: size, height: size)
         .accessibilityHidden(true)
+        .task(id: faceKey) {
+            guard !p.isBuiltin, model.personas.cachedAvatar(p, points: size, scale: scale) == nil else { return }
+            guard let decoded = await model.personas.loadAvatar(p, points: size, scale: scale), !Task.isCancelled else { return }
+            loadedFace = (faceKey, decoded)
+        }
     }
 }
 
@@ -43,12 +52,16 @@ struct PersonaDot: View {
     var persona: Persona?
     /// Holds still whatever the state (a call on hold, muted or over: `CallAvatar`).
     var still = false
+    @State private var loadedFrames: (key: String, frames: PersonaFrames)?
 
     var body: some View {
         let p = persona ?? model.persona
         let still = still || reduceMotion || ProcessInfo.processInfo.isLowPowerModeEnabled
+        let frameKey = "\(p.id)|\(p.rev)|\(state.rawValue)|\(model.personas.pictures)"
+        let cached = p.isBuiltin ? nil : model.personas.cachedFrames(p, state)
+        let frames = cached ?? (loadedFrames?.key == frameKey ? loadedFrames?.frames : nil)
         Group {
-            if !p.isBuiltin, let frames = model.personas.frames(p, state) {
+            if !p.isBuiltin, let frames {
                 VisibleWork { eligible in
                     PersonaFramesView(frames: frames, animating: !still, eligible: eligible)
                 }
@@ -58,6 +71,11 @@ struct PersonaDot: View {
         }
         .frame(width: size, height: size)
         .accessibilityHidden(true)
+        .task(id: frameKey) {
+            guard !p.isBuiltin, model.personas.cachedFrames(p, state) == nil else { return }
+            guard let decoded = await model.personas.loadFrames(p, state), !Task.isCancelled else { return }
+            loadedFrames = (frameKey, decoded)
+        }
     }
 }
 
