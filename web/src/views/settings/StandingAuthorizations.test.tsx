@@ -3,8 +3,14 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { initI18n, t } from "../../i18n";
-import { setToken } from "../../lib/api";
+import { handleUnauthorized, setToken } from "../../lib/api";
+import { reloadForSignIn } from "../../lib/edge-auth";
 import { MANAGER_HEADER } from "../../lib/manager-choice";
+
+vi.mock("../../lib/edge-auth", async (original) => ({
+  ...(await original<typeof import("../../lib/edge-auth")>()),
+  reloadForSignIn: vi.fn(),
+}));
 import { sourceLabel, StandingAuthorizations } from "./StandingAuthorizations";
 
 const path = "/assistant/standing-authorizations";
@@ -14,12 +20,13 @@ const grant = {
   quote: "Merge changes after the checks pass without asking again.", source: "Main conversation",
   granted_at: "2026-11-11T07:36:00Z", reversible: true,
 };
-type Call = { path: string; init: RequestInit; answer: (body: unknown, status?: number) => void };
+type Call = { path: string; init: RequestInit; answer: (body: unknown, status?: number) => void; answerResponse: (res: Response) => void };
 let calls: Call[], host: HTMLDivElement, root: Root;
 const text = () => document.body.textContent ?? "";
 const buttons = (label: string) => [...document.body.querySelectorAll("button")].filter(b => b.textContent?.trim() === label);
 const click = (label: string) => act(async () => { expect(buttons(label)[0], label).toBeTruthy(); buttons(label)[0].click(); });
 const answer = (call: Call, body: unknown, status = 200) => act(async () => call.answer(body, status));
+const answerResponse = (call: Call, res: Response) => act(async () => call.answerResponse(res));
 const writes = () => calls.filter(call => call.init.method === "DELETE");
 async function render(manager = "example-manager", key = manager) {
   await act(async () => root.render(<StandingAuthorizations key={key} manager={manager} />));
@@ -31,14 +38,21 @@ async function loaded(authorizations: unknown[] = [grant]) {
 beforeEach(async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   await initI18n("en"); setToken("synthetic-token"); calls = [];
+  vi.mocked(reloadForSignIn).mockClear();
+  handleUnauthorized(() => {});
   vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   vi.stubGlobal("fetch", vi.fn((url: string, init: RequestInit) => new Promise<Response>(resolve => {
-    calls.push({ path: url.split("/api/v1")[1], init, answer: (body, status = 200) => resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } })) });
+    calls.push({
+      path: url.split("/api/v1")[1], init,
+      answer: (body, status = 200) => resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } })),
+      answerResponse: (res) => resolve(res),
+    });
   })));
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
 });
 afterEach(async () => {
   act(() => root.unmount()); host.remove(); document.body.innerHTML = "";
+  handleUnauthorized(() => {});
   vi.unstubAllGlobals(); await initI18n("zh-Hans");
 });
 
@@ -186,4 +200,60 @@ it("shows the task hint only for current grants and removes it on revocation", a
   expect(writes()[0].path).toBe(path + "/active");
   await answer(writes()[0], { ok: true, revision: 2 });
   expect(host.textContent).toBe("");
+});
+
+it("fences global 401 sign-out and sign-in reload for retired GET and DELETE requests while keeping live auth handling", async () => {
+  const unauthorized = vi.fn();
+  handleUnauthorized(unauthorized);
+  const edgeLogin = () => new Response("<html><body>Sign in</body></html>", { status: 401, headers: { "Content-Type": "text/html" } });
+
+  // Retired GET returning Hub 401 after switching manager with the same credential must not sign out.
+  await render("manager-a", "same-key");
+  const retiredGet401 = calls[0];
+  await render("manager-b", "same-key");
+  await answer(retiredGet401, { error: "expired" }, 401);
+  expect(unauthorized).not.toHaveBeenCalled();
+  expect(reloadForSignIn).not.toHaveBeenCalled();
+
+  // Retired GET returning an edge sign-in challenge after switching manager must not reload.
+  const retiredGetEdge = calls[1];
+  await render("manager-c", "same-key");
+  await answerResponse(retiredGetEdge, edgeLogin());
+  expect(unauthorized).not.toHaveBeenCalled();
+  expect(reloadForSignIn).not.toHaveBeenCalled();
+
+  // Start DELETE under manager-c, then switch manager in place; late 401 must not sign out or reload.
+  await answer(calls[2], { revision: 1, authorizations: [grant] });
+  await click("Revoke…");
+  await click("Revoke authorization");
+  const retiredDel401 = writes()[0];
+  await render("manager-d", "same-key");
+  await answer(retiredDel401, { error: "expired" }, 401);
+  expect(unauthorized).not.toHaveBeenCalled();
+  expect(reloadForSignIn).not.toHaveBeenCalled();
+
+  // Start DELETE under manager-d, then unmount; late edge sign-in challenge must not reload.
+  await answer(calls.at(-1)!, { revision: 2, authorizations: [grant] });
+  await click("Revoke…");
+  await click("Revoke authorization");
+  const unmountedDelEdge = writes()[1];
+  await act(async () => root.unmount());
+  await answerResponse(unmountedDelEdge, edgeLogin());
+  expect(unauthorized).not.toHaveBeenCalled();
+  expect(reloadForSignIn).not.toHaveBeenCalled();
+
+  // Current view still triggers global 401 handling when its active GET or DELETE fails with 401.
+  root = createRoot(host);
+  await render("manager-e", "live-key");
+  await answer(calls.at(-1)!, { error: "expired" }, 401);
+  expect(unauthorized).toHaveBeenCalledTimes(1);
+  expect(reloadForSignIn).not.toHaveBeenCalled();
+
+  await render("manager-f", "live-delete-key");
+  await answer(calls.at(-1)!, { revision: 3, authorizations: [grant] });
+  await click("Revoke…");
+  await click("Revoke authorization");
+  await answer(writes().at(-1)!, { error: "expired" }, 401);
+  expect(unauthorized).toHaveBeenCalledTimes(2);
+  expect(reloadForSignIn).not.toHaveBeenCalled();
 });

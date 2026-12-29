@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { formatDate, formatList, t } from "../../i18n";
-import { api, ApiError, enc } from "../../lib/api";
+import { api, ApiError, credentialOwner, enc, subscribeCredentialOwner } from "../../lib/api";
 import { MANAGER_HEADER } from "../../lib/manager-choice";
 import { Button, Dialog, Loading, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
@@ -70,47 +70,126 @@ export function sourceLabel(source: string): string {
 /** The parent is keyed by both manager and credential generation, like the other Persona settings. */
 export type DelegationContext = { todoId?: string; machineId?: string; sessionId?: string };
 export function StandingAuthorizations({ manager, context, compact }: { manager: string; context?: DelegationContext; compact?: boolean }) {
-  const [managing, setManaging] = useState(false);
-  const [list, setList] = useState<ListState>({ kind: "loading" });
+  const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
   const [reload, setReload] = useState(0);
+  const scopeKey = JSON.stringify([manager, owner]);
+  const loadKey = JSON.stringify([manager, owner, reload]);
+
+  const [renderedScope, setRenderedScope] = useState(scopeKey);
+  const [renderedLoad, setRenderedLoad] = useState(loadKey);
+  const [managing, setManaging] = useState(false);
+  const [listState, setList] = useState<ListState>({ kind: "loading" });
   const [revocation, setRevocation] = useState<Revocation>(null);
-  const live = useRef(false);
-  const writing = useRef(false);
-  useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
-  useEffect(() => {
-    const controller = new AbortController();
+
+  if (renderedScope !== scopeKey) {
+    setRenderedScope(scopeKey);
+    setManaging(false);
+    setRevocation(null);
+  }
+  if (renderedLoad !== loadKey) {
+    setRenderedLoad(loadKey);
     setList({ kind: "loading" });
-    api<Registry>("/assistant/standing-authorizations", { headers: { [MANAGER_HEADER]: manager }, signal: controller.signal }).then(
-      registry => {
-        if (controller.signal.aborted) return;
-        setList(Array.isArray(registry.authorizations) && typeof registry.revision === "number"
-          ? { kind: "ready", registry } : { kind: "failed", forbidden: false });
-      },
-      error => { if (!controller.signal.aborted) setList({ kind: "failed", forbidden: error instanceof ApiError && error.status === 403 }); },
-    );
-    return () => controller.abort();
-  }, [manager, reload]);
+    setRevocation(null);
+  }
+
+  const activeManaging = renderedScope === scopeKey ? managing : false;
+  const list: ListState = renderedLoad === loadKey ? listState : { kind: "loading" };
+  const activeRevocation: Revocation = renderedScope === scopeKey && renderedLoad === loadKey ? revocation : null;
+
+  const mountedRef = useRef(false);
+  const scopeEpochRef = useRef(0);
+  const writing = useRef(false);
+  const getCtrlRef = useRef<AbortController | null>(null);
+
+  useLayoutEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      scopeEpochRef.current++;
+      writing.current = false;
+      getCtrlRef.current?.abort();
+      getCtrlRef.current = null;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    scopeEpochRef.current++;
+    writing.current = false;
+    getCtrlRef.current?.abort();
+    getCtrlRef.current = null;
+    return () => {
+      scopeEpochRef.current++;
+      writing.current = false;
+      getCtrlRef.current?.abort();
+      getCtrlRef.current = null;
+    };
+  }, [loadKey, owner]);
+
+  useEffect(() => {
+    if (credentialOwner() !== owner) return;
+    const started = scopeEpochRef.current;
+    const controller = new AbortController();
+    getCtrlRef.current = controller;
+    const current = () =>
+      !controller.signal.aborted &&
+      mountedRef.current &&
+      started === scopeEpochRef.current &&
+      credentialOwner() === owner;
+
+    api<Registry>("/assistant/standing-authorizations", {
+      headers: { [MANAGER_HEADER]: manager }, signal: controller.signal, isAuthContextCurrent: current,
+    })
+      .then(
+        (registry) => {
+          if (!current()) return;
+          setList(Array.isArray(registry.authorizations) && typeof registry.revision === "number"
+            ? { kind: "ready", registry } : { kind: "failed", forbidden: false });
+        },
+        (error) => {
+          if (current()) setList({ kind: "failed", forbidden: error instanceof ApiError && error.status === 403 });
+        },
+      )
+      .finally(() => {
+        if (getCtrlRef.current === controller) getCtrlRef.current = null;
+      });
+    return () => {
+      controller.abort();
+      if (getCtrlRef.current === controller) getCtrlRef.current = null;
+    };
+  }, [manager, owner, loadKey]);
 
   const revoke = async () => {
-    if (!revocation || writing.current) return;
+    if (!activeRevocation || writing.current || credentialOwner() !== owner) return;
+    const started = scopeEpochRef.current;
+    const targetOwner = owner;
+    const targetManager = manager;
+    const grant = activeRevocation.grant;
+    const current = () =>
+      mountedRef.current &&
+      started === scopeEpochRef.current &&
+      credentialOwner() === targetOwner;
+
     writing.current = true;
-    const grant = revocation.grant;
+    getCtrlRef.current?.abort();
+    getCtrlRef.current = null;
     setRevocation({ grant, status: "busy" });
     try {
       const result = await api<{ ok: boolean; revision: number }>(`/assistant/standing-authorizations/${enc(grant.id)}`, {
-        method: "DELETE", headers: { [MANAGER_HEADER]: manager },
+        method: "DELETE", headers: { [MANAGER_HEADER]: targetManager }, isAuthContextCurrent: current,
       });
       if (!result.ok) throw new Error("Revocation was not acknowledged");
-      if (!live.current) return;
+      if (!current()) return;
       setList(previous => previous.kind === "ready" ? { kind: "ready", registry: {
         revision: result.revision, authorizations: previous.registry.authorizations.filter(entry => entry.id !== grant.id),
       } } : previous);
       setRevocation(null);
       toast(t("settings-standing.revoked"), "ok");
     } catch {
-      if (live.current) setRevocation({ grant, status: "failed" });
+      if (current()) setRevocation({ grant, status: "failed" });
     } finally {
-      writing.current = false;
+      if (started === scopeEpochRef.current && credentialOwner() === targetOwner) {
+        writing.current = false;
+      }
     }
   };
   const close = () => { if (!writing.current) setRevocation(null); };
@@ -124,7 +203,7 @@ export function StandingAuthorizations({ manager, context, compact }: { manager:
   }) : [];
   const content = <>
     <Group anchor="standing-authorizations" title={t(context ? "settings-outbound.agent_communication" : "settings-standing.title")} footer={t("settings-standing.footer")}
-      right={<Button className="min-h-11" icon="retry" disabled={list.kind === "loading" || !!revocation} onClick={() => setReload(n => n + 1)}>{t("settings-standing.refresh")}</Button>}>
+      right={<Button className="min-h-11" icon="retry" disabled={list.kind === "loading" || !!activeRevocation} onClick={() => setReload(n => n + 1)}>{t("settings-standing.refresh")}</Button>}>
       <SettingsHint>{t(context ? "settings-standing.delegation_description" : "settings-standing.description")}</SettingsHint>
       {list.kind === "loading" ? <div className="p-4"><Loading /></div>
         : list.kind === "failed" ? <SettingsHint alert>{t(list.forbidden ? "settings-standing.forbidden" : "settings-standing.load_failed")}</SettingsHint>
@@ -132,7 +211,7 @@ export function StandingAuthorizations({ manager, context, compact }: { manager:
         : grants.map(grant => <article key={grant.id} aria-label={grant.messages?.delegation?.topic || grant.messages?.target || grant.directory} className="space-y-3 p-4">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <h3 className="min-w-0 flex-1 break-words font-mono text-sm text-ink [overflow-wrap:anywhere]">{grant.messages ? `${grant.messages.channel} / ${messageScopeLabel(grant.messages)}` : grant.directory}</h3>
-            <Button className="min-h-11" disabled={!!revocation} onClick={() => setRevocation({ grant, status: "confirm" })}>{t("settings-standing.revoke")}</Button>
+            <Button className="min-h-11" disabled={!!activeRevocation} onClick={() => setRevocation({ grant, status: "confirm" })}>{t("settings-standing.revoke")}</Button>
           </div>
           <dl className="grid min-w-0 grid-cols-1 gap-3 text-sm text-ink sm:grid-cols-2">
             {grant.messages ? <>
@@ -154,19 +233,19 @@ export function StandingAuthorizations({ manager, context, compact }: { manager:
           </dl>
         </article>)}
     </Group>
-    <Dialog open={!!revocation} onClose={close} title={t("settings-standing.confirm_title")} footer={<>
-      <Button className="min-h-11" disabled={revocation?.status === "busy"} onClick={close}>{t("common.cancel")}</Button>
-      <Button className="min-h-11" tone="danger" busy={revocation?.status === "busy"} onClick={() => void revoke()}>{t("settings-standing.confirm_revoke")}</Button>
+    <Dialog open={!!activeRevocation} onClose={close} title={t("settings-standing.confirm_title")} footer={<>
+      <Button className="min-h-11" disabled={activeRevocation?.status === "busy"} onClick={close}>{t("common.cancel")}</Button>
+      <Button className="min-h-11" tone="danger" busy={activeRevocation?.status === "busy"} onClick={() => void revoke()}>{t("settings-standing.confirm_revoke")}</Button>
     </>}>
-      {revocation && <div className="space-y-3 break-words text-meta text-ink [overflow-wrap:anywhere]">
+      {activeRevocation && <div className="space-y-3 break-words text-meta text-ink [overflow-wrap:anywhere]">
         <p>{t("settings-standing.confirm_effect")}</p>
-        <p className="font-mono">{revocation.grant.messages
-          ? `${revocation.grant.messages.channel} / ${messageScopeLabel(revocation.grant.messages)}${revocation.grant.messages.scenario ? ` / ${t(`settings-outbound.${revocation.grant.messages.scenario}`)}` : ""} / ${t(`settings-outbound.${revocation.grant.messages.identity}`)}`
-          : `${revocation.grant.machine_id} · ${revocation.grant.directory}`}</p>
-        {revocation.grant.messages?.delegation && <dl className="space-y-3"><DelegationDetails scope={revocation.grant.messages.delegation} /></dl>}
-        <p>{formatList(revocation.grant.actions.map(actionLabel))}</p>
-        <p className="whitespace-pre-wrap text-ink-2">{revocation.grant.quote}</p>
-        {revocation.status === "failed" && <p role="alert" className="text-red">{t("settings-standing.delete_failed")}</p>}
+        <p className="font-mono">{activeRevocation.grant.messages
+          ? `${activeRevocation.grant.messages.channel} / ${messageScopeLabel(activeRevocation.grant.messages)}${activeRevocation.grant.messages.scenario ? ` / ${t(`settings-outbound.${activeRevocation.grant.messages.scenario}`)}` : ""} / ${t(`settings-outbound.${activeRevocation.grant.messages.identity}`)}`
+          : `${activeRevocation.grant.machine_id} · ${activeRevocation.grant.directory}`}</p>
+        {activeRevocation.grant.messages?.delegation && <dl className="space-y-3"><DelegationDetails scope={activeRevocation.grant.messages.delegation} /></dl>}
+        <p>{formatList(activeRevocation.grant.actions.map(actionLabel))}</p>
+        <p className="whitespace-pre-wrap text-ink-2">{activeRevocation.grant.quote}</p>
+        {activeRevocation.status === "failed" && <p role="alert" className="text-red">{t("settings-standing.delete_failed")}</p>}
       </div>}
     </Dialog>
   </>;
@@ -178,7 +257,7 @@ export function StandingAuthorizations({ manager, context, compact }: { manager:
     <button type="button" className="touch-hit text-accent-ink hover:underline" onClick={() => setManaging(true)}>
       {t("tasks-core.manage_scopes")}
     </button>
-    <Dialog open={managing} title={t("settings-outbound.agent_communication")} width={560} onClose={() => setManaging(false)}>
+    <Dialog open={activeManaging} title={t("settings-outbound.agent_communication")} width={560} onClose={() => setManaging(false)}>
       {content}
     </Dialog>
   </div>;
