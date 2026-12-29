@@ -1,5 +1,12 @@
 # Lessons: Claude Code, Codex, and herdr
 
+## A Codex startup review can precede the first user message (#48770)
+
+In isolated Codex 0.177.4 terminals, both eight and thirteen sample hooks stopped the CLI before it wrote a turn.
+After the owner chose to continue without trust, the CLI submitted its original argument once. Pasting it again
+would duplicate the task. A prepared thread follows a different path and still needs its first turn after review.
+Test both paths with the owner acting in the terminal while an app answer is in flight.
+
 ## A history refresh cannot update a saved address (#48658)
 
 Test a changed item ID against both the browser's reading anchors and the manager's saved snapshots.

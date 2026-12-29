@@ -616,7 +616,18 @@ The entry point is the same as Claude's (machine, directory, launcher); subseque
   followed by the last screen lines of that tab (falling back to the visible screen when the bottom rows are blank). If the launcher cannot run (command not found), fail as soon as a `personad codex-start:` line appears, without waiting the full timeout. codex-start's notes that it goes on after (the agent sandbox not wrapping the start) say `personad codex-start (note):` instead, so the Codex after them is not taken for a failure.
   If the terminal still reports Codex running, the error carries `agent_start_stalled`: the hub neither counts it as a broken launcher nor retries or reroutes the task automatically.
   **Not signed in**: Codex shows its sign-in screen in place of its input box when it has no login on that computer, and no wait gets past it. A start that sees that screen (with or without a first message) fails at the next look, presses no key on it, and answers `codex_not_logged_in` with the screen's last lines (`codexSignInScreen`, `codexNotLoggedIn`). The screen is known by a "Sign in with …" choice under the cursor ("Sign in with ChatGPT", "Sign in with Device Code"), not by its numbers or the other choices ("Provide your own API key" in older versions, "Sign in another way" in newer ones), and never while the input box is drawn. The hub words it in the user's language, naming the computer and the fix (run `codex login` in a terminal there), and launcher health records it as `auth` from its code, never as a stalled start (`docs/server/launcher-health.md`). The new tab is closed as below; if closing fails, the error keeps `codex_not_logged_in` and adds the cleanup's words.
-  **Hooks need review** (#44082): a fresh local Codex can also pause on its native "Hooks need review" prompt before the composer appears. Both startup waiters (`waitCodexBox` for prepared and no-message starts, and `waitCodexThread` for unprepared starts) check `screen.CodexHooksReview` (requiring the full heading and all three choices, never a generic footer alone) before answering any startup dialog, fail promptly with `agent_start_stalled` and a localized reason (`node-codex-start.hooks_review`), press no key, withhold any queued prompt, and run the normal failed-start tab and prepared-thread cleanup.
+  **Hooks need review** (#44082, #48770). When a fresh local Agent stops at the complete review before its first turn,
+  the node keeps the original start pending for up to ten minutes. The owner can review in the original terminal,
+  continue without trusting (those hooks will not run), or cancel the start. Trust stays in the terminal.
+  Only the owner's explicit continue choice can send Escape, once, after checking the original process,
+  terminal and complete dialog again. A footer alone cannot trigger a review or authorize a key.
+  A prepared thread waits for an empty, ready composer and a check that nobody has taken a turn.
+  An ordinary launch already gave Codex the message as an argument. The node waits for that message in its
+  new rollout and never types it again. An empty start returns a waiting row once ready.
+  A keyed task keeps its start receipt through the wait and reconnects to the same question.
+  Cancellation and expiry use the failed-start cleanup while the pane is still ours and delivery is known absent.
+  A replacement or possible delivery stops recovery without closing another session or replaying the message.
+  A start without an owner connection retains the localized `agent_start_stalled` refusal.
   Only after this wait returns a failure (including cancellation), the node closes the new pane to stop a Codex still waiting on a screen from later executing its queued prompt without a linked task.
   If that pane explicitly identifies a fresh thread, or its unique Codex writer holds the fresh rollout, cleanup also asks Codex to archive that thread natively after the pane closes (#11145). This removes an already-published orphan from the Agent list while retaining its transcript. A directory, title or matching first line never authorizes archive; adopted panes remain untouched. Native archive failure is retained with the failed-pane cleanup for retry.
   This uses the terminal's existing close operation instead of keeping a background start waiting indefinitely for a thread. The last screen lines remain in the error.
@@ -783,7 +794,7 @@ A partial inventory or an unreadable rollout keeps the same question pending and
 Once the user submits, the hub stores the selection before sending. The node reports each native answer or
 withdrawal by thread, call, occurrence and question index, including answers delivered together or after the
 delivery timeout. The hub reconciles those reports without resending an uncertain submission. A submitted
-question leaves the owner's actionable count immediately. A Codex hook trust review remains in its original terminal.
+question leaves the owner's actionable count immediately. For an already running Agent, a hook trust review remains in its original terminal.
 
 When the owner interrupts a turn to deliver an already queued selection, the hub records that authorization
 with the original selection. A native `turn_aborted` can precede the actual answer. The hub keeps waiting for

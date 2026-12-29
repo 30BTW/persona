@@ -147,6 +147,37 @@ func (h *Host) PinBox(ctx context.Context, pane host.PaneRef) (PinnedBox, error)
 	return orcaBox{c: h.c, t: t.Target()}, nil
 }
 
+// PinStartDialog fences a startup decision to the terminal we created and
+// the foreground process in it. Unlike PinBox this expects a dialog. Never
+// follow a replacement terminal, even when it has the same pane key.
+func (h *Host) PinStartDialog(ctx context.Context, pane host.PaneRef, agent, resume string) (PinnedBox, int, error) {
+	made, ok := h.Created(pane.ID)
+	if !ok || made.Handle == "" || made.IncarnationID == "" {
+		return nil, 0, ErrBoxUnfenced
+	}
+	t, err := h.Terminal(ctx, pane.ID, true)
+	if err != nil {
+		return nil, 0, err
+	}
+	if t.Handle != made.Handle || t.IncarnationID != made.IncarnationID || !t.Writable || !t.IsLocal() {
+		return nil, 0, ErrBoxUnfenced
+	}
+	procs, err := h.local.Processes(0)
+	if err != nil {
+		return nil, 0, err
+	}
+	ps := h.procsIn(procs, pane.ID)
+	if len(ps) == 0 || ps[0].agent != agent {
+		return nil, 0, errNotInFront
+	}
+	if resume != "" {
+		if session := h.updateSession(ps); session == nil || session.Value != resume {
+			return nil, 0, ErrBoxUnfenced
+		}
+	}
+	return orcaBox{c: h.c, t: made.Target()}, ps[0].pid, nil
+}
+
 // orcaBox is one Orca terminal pinned for the box probe.
 type orcaBox struct {
 	c *orcart.Client

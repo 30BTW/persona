@@ -122,3 +122,36 @@ func TestOrcaStartTypingOnlyInItsOwnTab(t *testing.T) {
 		t.Fatalf("typed %q", got)
 	}
 }
+
+func TestStartDialogPinsCreatedOrcaTerminal(t *testing.T) {
+	ctx := t.Context()
+	fake, h, local := plainHost(t)
+	created, err := h.CreateSlot(ctx, "repo::"+orcaCwd, orcaCwd, "agent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := created.Pane.ID
+	local.table = map[string][]Process{key: {{agent: "codex", pid: 88}}}
+	box, pid, err := h.PinStartDialog(ctx, created.Pane, "codex", "")
+	if err != nil || pid != 88 || local.maxAge != 0 {
+		t.Fatalf("pin: pid=%d err=%v age=%v", pid, err, local.maxAge)
+	}
+	if err := box.Type(ctx, "\x1b"); err != nil {
+		t.Fatal(err)
+	}
+	local.table[key][0].agent = "claude"
+	if _, _, err := h.PinStartDialog(ctx, created.Pane, "codex", ""); err == nil {
+		t.Fatal("accepted another foreground agent")
+	}
+	local.table[key][0].agent = "codex"
+	fake.Update("term_fake_2", map[string]any{"incarnationId": "replacement"})
+	if _, _, err := h.PinStartDialog(ctx, created.Pane, "codex", ""); err == nil {
+		t.Fatal("pinned a replacement")
+	}
+	if err := box.Type(ctx, "\x1b"); err == nil {
+		t.Fatal("old target wrote through a replacement")
+	}
+	if got := orcaWrites(fake, "term_fake_2"); !slices.Equal(got, []string{"\x1b"}) {
+		t.Fatalf("writes: %q", got)
+	}
+}

@@ -3,6 +3,7 @@ package codexstart
 import (
 	"context"
 	"fmt"
+	"iter"
 	"strings"
 	"time"
 
@@ -70,33 +71,32 @@ func WaitThread(ctx context.Context, pane, cwd, prompt string, began time.Time, 
 		now = time.Now
 	}
 	deadline := now().Add(p.MaxWait)
-	resolved := cwd
-	if r, err := p.EvalSymlinks(cwd); err == nil {
-		resolved = r
-	}
-	for now().Before(deadline) {
-		wait := min(time.Until(deadline), p.Poll)
+	matches := matchingRollouts(pane, cwd, prompt, began, p)
+	// Use one clock for both the deadline and the next poll. Mixing in
+	// wall time can leave the waiter spinning without observing cancellation.
+	for left := deadline.Sub(now()); left > 0; left = deadline.Sub(now()) {
+		wait := min(left, p.Poll)
 		if wait > 0 && !p.Sleep(ctx, wait) {
 			return "", ctx.Err()
 		}
-		scanBy := now().Add(p.HomeBudget())
-		for _, home := range p.Homes(pane) {
-			for _, r := range p.Rollouts(home, scanBy) {
-				if r.Mtime.Before(began.Add(-time.Second)) || !sameCwd(r.Cwd, cwd, resolved, p.SameDir) {
-					continue
-				}
-				// A thread begun by this launch (not one resumed in the same
-				// directory) whose first message is ours.
-				at, first := p.ThreadStart(r.Path)
-				if !at.Before(began.Add(-2*time.Second)) && strings.TrimSpace(first) == strings.TrimSpace(prompt) {
-					id := p.PublicID(home, r.ID)
-					if p.Claim(pane, id) {
-						return id, nil
-					}
-				}
+		// A matching rollout in this directory can belong to a concurrent
+		// launch. Never adopt one over a live startup review.
+		text, err := p.ReadPane(ctx, pane)
+		if err == nil && screen.CodexHooksReview(text) {
+			if p.HooksReviewError != nil {
+				return "", PauseReview(text, p.HooksReviewError)
+			}
+			msg := i18n.T(i18n.Default, "node-codex-start.hooks_review")
+			if p.StallError != nil {
+				return "", p.StallError(msg)
+			}
+			return "", fmt.Errorf("%s", msg)
+		}
+		for id := range matches {
+			if p.Claim(pane, id) {
+				return id, nil
 			}
 		}
-		text, err := p.ReadPane(ctx, pane)
 		if err != nil {
 			continue
 		}
@@ -105,16 +105,6 @@ func WaitThread(ctx context.Context, pane, cwd, prompt string, began time.Time, 
 		}
 		if SignInScreen(text) {
 			return "", p.SignInError
-		}
-		if screen.CodexHooksReview(text) {
-			if p.HooksReviewError != nil {
-				return "", p.HooksReviewError
-			}
-			msg := i18n.T(i18n.Default, "node-codex-start.hooks_review")
-			if p.StallError != nil {
-				return "", p.StallError(msg)
-			}
-			return "", fmt.Errorf("%s", msg)
 		}
 		if keys := TrustKeys(text); keys != nil {
 			_ = p.SendKeys(ctx, pane, keys...)
@@ -140,4 +130,34 @@ func sameCwd(candidate, requested, resolved string, sameDir func(left, right str
 		return true
 	}
 	return sameDir != nil && (sameDir(candidate, requested) || sameDir(candidate, resolved))
+}
+
+func matchingRollouts(pane, cwd, prompt string, began time.Time, p ThreadWaitPorts) iter.Seq[string] {
+	resolved := cwd
+	if r, err := p.EvalSymlinks(cwd); err == nil {
+		resolved = r
+	}
+	now := p.Now
+	if now == nil {
+		now = time.Now
+	}
+	return func(yield func(string) bool) {
+		scanBy := now().Add(p.HomeBudget())
+		for _, home := range p.Homes(pane) {
+			for _, r := range p.Rollouts(home, scanBy) {
+				if r.Mtime.Before(began.Add(-time.Second)) || !sameCwd(r.Cwd, cwd, resolved, p.SameDir) {
+					continue
+				}
+				// A thread begun by this launch (not one resumed in the same
+				// directory) whose first message is ours.
+				at, first := p.ThreadStart(r.Path)
+				if !at.Before(began.Add(-2*time.Second)) && strings.TrimSpace(first) == strings.TrimSpace(prompt) {
+					id := p.PublicID(home, r.ID)
+					if !yield(id) {
+						return
+					}
+				}
+			}
+		}
+	}
 }
