@@ -2360,4 +2360,207 @@ describe("Settings v2 SkillsPage", () => {
     expect(host.querySelector('[data-cap-mcp-row="ext-search"]')?.getAttribute("data-disabled")).toBe("true");
     expect(host.querySelector('[data-testid="cap-mcp-open-ext-ext-search"]')).toBeNull();
   });
+
+  it("displays Claude Code instead of a custom provider display_name while querying the representative launcher", async () => {
+    const { requests } = installHubFetch({
+      onAssistant: () =>
+        json({
+          manager: "assistant",
+          machine_id: "mac-studio",
+          launcher: "volc",
+          cwd: "/workspace/persona",
+        }),
+      onLaunchers: () =>
+        json({
+          default: { provider: "launcher.volc" },
+          launchers: [
+            {
+              name: "volc",
+              display_name: "Volcengine Ark",
+              agent_type: "claude",
+              assistant: true,
+              source: "persona",
+            },
+          ],
+        }),
+      onSkills: (launcher) =>
+        launcher === "volc"
+          ? json({
+              catalog_version: 1,
+              complete: true,
+              skills: [{ id: "v1", name: "review-pr", description: "Review pull requests.", source: "user" }],
+            })
+          : undefined,
+    });
+    history.replaceState(null, "", "/settings?tab=skills");
+
+    await act(async () => {
+      root.render(
+        <Suspense fallback={null}>
+          <SettingsV2Shell onToggleSidebar={() => {}} />
+        </Suspense>,
+      );
+    });
+    await flush();
+    await expandCliCapabilities();
+
+    const tabs = [...host.querySelectorAll<HTMLButtonElement>('[data-testid^="skills-cli-tab-"]')];
+    expect(tabs).toHaveLength(1);
+    expect(tabs[0]!.dataset.tab).toBe("claude");
+    expect(tabs[0]!.textContent).toBe("Claude Code");
+    expect(tabs[0]!.textContent).not.toContain("Volcengine Ark");
+
+    expect(requests).toContainEqual(
+      expect.objectContaining({
+        method: "GET",
+        path: "/api/v1/assistant/skills?machine_id=mac-studio&launcher=volc",
+        manager: "assistant",
+      }),
+    );
+    expect(requests).toContainEqual(
+      expect.objectContaining({
+        method: "GET",
+        path: "/api/v1/assistant/cli-capabilities?machine_id=mac-studio&launcher=volc",
+        manager: "assistant",
+      }),
+    );
+
+    // Inline skill detail panel shows the agent engine name ("Claude Code"), not the provider name.
+    const skillBtn = host.querySelector<HTMLButtonElement>('[data-cli-skill="review-pr"]')!;
+    await act(async () => skillBtn.click());
+    await flush();
+    const detail = host.querySelector('[data-cli-skill-detail="review-pr"]')!;
+    expect(detail.textContent).toContain("Claude Code");
+    expect(detail.textContent).not.toContain("Volcengine Ark");
+
+    // Inspect drawer also displays the agent engine name while querying with launcher=volc.
+    const inspectBtn = host.querySelector<HTMLButtonElement>('[data-testid="cli-skill-inspect-review-pr"]')!;
+    await act(async () => inspectBtn.click());
+    await flush();
+    expect(requests).toContainEqual(
+      expect.objectContaining({
+        method: "GET",
+        path: "/api/v1/assistant/capabilities/inspect?kind=skill&name=review-pr&scope=cli&machine_id=mac-studio&launcher=volc",
+        manager: "assistant",
+      }),
+    );
+    const drawer = document.body.querySelector('[data-cap-inspect-drawer="skill"]')!;
+    const meta = drawer.querySelector("[data-inspect-skill-meta]")!;
+    expect(meta.textContent).toContain("CLI · Claude Code");
+    expect(meta.textContent).not.toContain("Volcengine Ark");
+  });
+
+  it("deduplicates multiple launchers sharing the same CLI agent engine, selects the default engine, and prefers native launcher for non-default groups", async () => {
+    const { requests } = installHubFetch({
+      onAssistant: () =>
+        json({
+          manager: "assistant",
+          machine_id: "mac-studio",
+          launcher: "deepseek-claude",
+          cwd: "/workspace/persona",
+        }),
+      onLaunchers: () =>
+        json({
+          default: { provider: "launcher.deepseek-claude" },
+          launchers: [
+            { name: "volc-claude", display_name: "Ark Gateway", agent_type: "claude", assistant: true, source: "persona" },
+            { name: "deepseek-claude", display_name: "DeepSeek Gateway", agent_type: "claude", assistant: true, source: "persona" },
+            { name: "claude", agent_type: "claude", source: "builtin" },
+            { name: "relay-codex", display_name: "Relay Codex", agent_type: "codex", assistant: true, source: "persona" },
+            { name: "codex", agent_type: "codex", source: "builtin" },
+            { name: "agy", display_name: "Antigravity Custom", agent_type: "agy", assistant: true },
+          ],
+        }),
+      onSkills: (launcher) => {
+        if (launcher === "deepseek-claude") {
+          return json({
+            catalog_version: 1,
+            complete: true,
+            skills: [{ id: "c-ds", name: "claude-dedup-skill", description: "Claude skill.", source: "user" }],
+          });
+        }
+        if (launcher === "codex") {
+          return json({
+            catalog_version: 1,
+            complete: true,
+            skills: [{ id: "x-native", name: "codex-native-skill", description: "Codex skill.", source: "user" }],
+          });
+        }
+        if (launcher === "agy") {
+          return json({
+            catalog_version: 1,
+            complete: true,
+            skills: [{ id: "a-native", name: "agy-skill", description: "Antigravity skill.", source: "user" }],
+          });
+        }
+        return undefined;
+      },
+    });
+    history.replaceState(null, "", "/settings?tab=skills");
+
+    await act(async () => {
+      root.render(
+        <Suspense fallback={null}>
+          <SettingsV2Shell onToggleSidebar={() => {}} />
+        </Suspense>,
+      );
+    });
+    await flush();
+    await expandCliCapabilities();
+
+    const tabs = [...host.querySelectorAll<HTMLButtonElement>('[data-testid^="skills-cli-tab-"]')];
+    expect(tabs.map((b) => b.dataset.tab)).toEqual(["claude", "codex", "agy"]);
+    expect(tabs[0]!.textContent).toContain("Claude Code");
+    expect(tabs[0]!.textContent).toContain("Default");
+    expect(tabs[0]!.getAttribute("aria-selected")).toBe("true");
+    expect(tabs[1]!.textContent).toBe("Codex");
+    expect(tabs[2]!.textContent).toBe("Antigravity");
+
+    // Claude group uses the resolved default launcher ("deepseek-claude") for both endpoints.
+    expect(requests).toContainEqual(
+      expect.objectContaining({
+        method: "GET",
+        path: "/api/v1/assistant/skills?machine_id=mac-studio&launcher=deepseek-claude",
+      }),
+    );
+    expect(requests).toContainEqual(
+      expect.objectContaining({
+        method: "GET",
+        path: "/api/v1/assistant/cli-capabilities?machine_id=mac-studio&launcher=deepseek-claude",
+      }),
+    );
+    expect(host.querySelector('[data-cli-skill="claude-dedup-skill"]')).not.toBeNull();
+
+    // Switching to Codex prefers the native built-in launcher ("codex") over "relay-codex".
+    const codexTab = host.querySelector<HTMLButtonElement>('[data-testid="skills-cli-tab-codex"]')!;
+    await act(async () => codexTab.click());
+    await flush();
+    expect(codexTab.getAttribute("aria-selected")).toBe("true");
+    expect(requests).toContainEqual(
+      expect.objectContaining({
+        method: "GET",
+        path: "/api/v1/assistant/skills?machine_id=mac-studio&launcher=codex",
+      }),
+    );
+    expect(requests).toContainEqual(
+      expect.objectContaining({
+        method: "GET",
+        path: "/api/v1/assistant/cli-capabilities?machine_id=mac-studio&launcher=codex",
+      }),
+    );
+    expect(host.querySelector('[data-cli-skill="codex-native-skill"]')).not.toBeNull();
+
+    // Switching to Antigravity queries launcher=agy and labels the tab "Antigravity".
+    const agyTab = host.querySelector<HTMLButtonElement>('[data-testid="skills-cli-tab-agy"]')!;
+    await act(async () => agyTab.click());
+    await flush();
+    expect(agyTab.getAttribute("aria-selected")).toBe("true");
+    expect(requests).toContainEqual(
+      expect.objectContaining({
+        method: "GET",
+        path: "/api/v1/assistant/skills?machine_id=mac-studio&launcher=agy",
+      }),
+    );
+    expect(host.querySelector('[data-cli-skill="agy-skill"]')).not.toBeNull();
+  });
 });

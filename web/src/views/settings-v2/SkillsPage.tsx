@@ -7,15 +7,16 @@
 // 5. Active CLI Capabilities (anchor="cli-skills"): per-CLI engine tabs with Skills / Built-in Tools / Local MCP sub-views & bounded scroll.
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { t } from "../../i18n";
+import { agentId, agentName, isMarked, isTraeCli, markId, providerAgent } from "../../lib/agent-kind";
 import { api, credentialOwner, isAbort, subscribeCredentialOwner } from "../../lib/api";
 import { runsAssistant } from "../../lib/assistant-chat";
 import { canonicalLauncher } from "../../lib/assistant-models";
 import { machineLaunchers } from "../../lib/launcher-models";
 import { MANAGER_HEADER } from "../../lib/manager-choice";
-import { providerTitle } from "../../lib/provider-names";
+import { runtimeName } from "../../lib/route-axes";
 import type { MentionSkill, SkillCatalog } from "../../lib/skill-mentions";
 import { useStore } from "../../lib/store";
-import type { Launcher } from "../../lib/types";
+import type { DriverDescriptorWire, Launcher } from "../../lib/types";
 import { Button, IconButton, Loading, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { SearchField } from "../../ui/SearchField";
@@ -73,10 +74,17 @@ interface CliSkillCatalog extends Omit<SkillCatalog, "skills"> {
   skills: CliSkillEntry[];
 }
 
-interface LauncherOption {
+interface LauncherCandidate {
   name: string;
-  display_name?: string;
   agent?: string;
+  driver?: DriverDescriptorWire;
+}
+
+interface CliEngineOption {
+  engine: string;
+  label: string;
+  launcher: string;
+  isDefault: boolean;
 }
 
 type SourceBucket = "workspace" | "user" | "builtin" | "other";
@@ -88,6 +96,83 @@ function isSkillCapableLauncher(l: Launcher): boolean {
   if (runsAssistant(l)) return true;
   const agent = (l.agent_type || l.agent || "").toLowerCase();
   return agent === "agy" || l.name === "agy";
+}
+
+function normalizeCliEngineId(raw: string | undefined, launcherName: string, driver?: DriverDescriptorWire): string {
+  const fromAgent = raw ? providerAgent(raw, launcherName).trim() : "";
+  const explicit = fromAgent || driver?.family?.trim() || "";
+  if (explicit) {
+    if (isTraeCli(explicit)) return "traex";
+    const id = agentId(explicit);
+    const marked = markId(id, undefined, driver);
+    return marked === "agy" ? "agy" : id;
+  }
+  const baseName = canonicalLauncher(launcherName.trim()).split("@", 1)[0];
+  if (baseName) {
+    if (isTraeCli(baseName)) return "traex";
+    const id = agentId(baseName);
+    const marked = markId(id, undefined, driver);
+    if (marked === "agy") return "agy";
+    if (isMarked(id) || id === "omp") return id;
+    const lowered = baseName.toLowerCase();
+    for (const token of lowered.split(/[\s._-]+/)) {
+      if (!token) continue;
+      if (isTraeCli(token)) return "traex";
+      const tokenId = agentId(token);
+      const tokenMarked = markId(tokenId);
+      if (tokenMarked === "agy") return "agy";
+      if (isMarked(tokenId) || tokenId === "omp") return tokenId;
+    }
+  }
+  return "claude";
+}
+
+function cliEngineLabel(engine: string, driver?: DriverDescriptorWire): string {
+  const descName = driver?.display_name?.trim();
+  if (descName) return descName;
+  const known = runtimeName(engine);
+  return known && known !== engine ? known : agentName(engine, undefined, driver);
+}
+
+function isNativeEngineLauncher(launcherName: string, engine: string): boolean {
+  const bare = canonicalLauncher(launcherName.trim()).toLowerCase();
+  return bare === engine || (engine === "traex" && isTraeCli(bare));
+}
+
+function buildCliEngineOptions(candidates: readonly LauncherCandidate[], resolvedDefault: string): CliEngineOption[] {
+  const groups = new Map<string, { engine: string; items: LauncherCandidate[]; driver?: DriverDescriptorWire }>();
+  for (const item of candidates) {
+    if (!item.name) continue;
+    const engine = normalizeCliEngineId(item.agent, item.name, item.driver);
+    let group = groups.get(engine);
+    if (!group) {
+      group = { engine, items: [], driver: item.driver };
+      groups.set(engine, group);
+    } else if (!group.driver && item.driver) {
+      group.driver = item.driver;
+    }
+    if (!group.items.some((existing) => existing.name === item.name)) {
+      group.items.push(item);
+    }
+  }
+  if (groups.size === 0) {
+    const fallbackName = resolvedDefault || "claude";
+    const engine = normalizeCliEngineId(undefined, fallbackName);
+    groups.set(engine, { engine, items: [{ name: fallbackName }] });
+  }
+  const options: CliEngineOption[] = [];
+  for (const group of groups.values()) {
+    const defaultMatch = resolvedDefault ? group.items.find((item) => item.name === resolvedDefault) : undefined;
+    const nativeMatch = group.items.find((item) => isNativeEngineLauncher(item.name, group.engine));
+    const representative = defaultMatch ?? nativeMatch ?? group.items[0]!;
+    options.push({
+      engine: group.engine,
+      label: cliEngineLabel(group.engine, representative.driver ?? group.driver),
+      launcher: representative.name,
+      isDefault: Boolean(defaultMatch),
+    });
+  }
+  return options;
 }
 
 function classifySkillSource(rawSource: string): { bucket: SourceBucket; location?: string } {
@@ -645,10 +730,9 @@ function CliCapabilitiesCard({
   const [infoLoaded, setInfoLoaded] = useState(false);
   const [infoLoading, setInfoLoading] = useState(true);
   const [infoError, setInfoError] = useState("");
-  const [launchers, setLaunchers] = useState<LauncherOption[]>([]);
+  const [engines, setEngines] = useState<CliEngineOption[]>([]);
   const [launchersLoading, setLaunchersLoading] = useState(false);
-  const [defaultLauncher, setDefaultLauncher] = useState("");
-  const [activeLauncher, setActiveLauncher] = useState("");
+  const [activeEngine, setActiveEngine] = useState("");
 
   const [subView, setSubView] = useState<CliSubView>("skills");
   const [cliSearch, setCliSearch] = useState("");
@@ -730,14 +814,13 @@ function CliCapabilitiesCard({
   const machineOffline = Boolean(machine && !machine.online);
   const infoDefaultLauncher = canonicalLauncher(info?.launcher?.trim() || "");
 
-  // 2. Discover available CLI launchers on the assistant's machine.
+  // 2. Discover available CLI launchers on the assistant's machine, deduplicated by CLI agent engine.
   useEffect(() => {
     if (!infoLoaded || infoLoading) return;
     launchersAbort.current?.abort();
     if (!machineId || machineOffline) {
-      setLaunchers([]);
-      setDefaultLauncher("");
-      setActiveLauncher("");
+      setEngines([]);
+      setActiveEngine("");
       setCatalog(null);
       setCliCaps(null);
       onPinnedSummariesChange(null);
@@ -754,37 +837,46 @@ function CliCapabilitiesCard({
         if (ac.signal.aborted) return;
         const resolvedDefault = canonicalLauncher(res.default?.provider?.trim() || infoDefaultLauncher || "");
         const seen = new Set<string>();
-        const opts: LauncherOption[] = [];
+        const candidates: LauncherCandidate[] = [];
         for (const item of res.launchers ?? []) {
           if (!item.name || seen.has(item.name) || !isSkillCapableLauncher(item)) continue;
           seen.add(item.name);
-          opts.push({ name: item.name, display_name: item.display_name, agent: item.agent_type || item.agent });
+          candidates.push({ name: item.name, agent: item.agent_type || item.agent, driver: item.driver });
         }
         if (resolvedDefault && !seen.has(resolvedDefault)) {
-          opts.unshift({ name: resolvedDefault });
+          const rawDefault = (res.launchers ?? []).find((item) => item.name === resolvedDefault);
+          candidates.unshift({
+            name: resolvedDefault,
+            agent: rawDefault ? rawDefault.agent_type || rawDefault.agent : undefined,
+            driver: rawDefault?.driver,
+          });
           seen.add(resolvedDefault);
         }
-        if (opts.length === 0) {
-          opts.push({ name: resolvedDefault || "claude" });
-        }
-        const initial = (resolvedDefault && opts.some((o) => o.name === resolvedDefault)) ? resolvedDefault : opts[0].name;
-        setLaunchers(opts);
-        setDefaultLauncher(initial);
-        setActiveLauncher((cur) => (cur && opts.some((o) => o.name === cur) ? cur : initial));
+        const opts = buildCliEngineOptions(candidates, resolvedDefault);
+        const initial = opts.find((o) => o.isDefault)?.engine ?? opts[0]!.engine;
+        setEngines(opts);
+        setActiveEngine((cur) => (cur && opts.some((o) => o.engine === cur) ? cur : initial));
         setLaunchersLoading(false);
       },
       (e) => {
         if (ac.signal.aborted || isAbort(e)) return;
         const fallbackName = infoDefaultLauncher || "claude";
-        setLaunchers([{ name: fallbackName }]);
-        setDefaultLauncher(fallbackName);
-        setActiveLauncher((cur) => cur || fallbackName);
+        const opts = buildCliEngineOptions([{ name: fallbackName }], fallbackName);
+        setEngines(opts);
+        setActiveEngine((cur) => (cur && opts.some((o) => o.engine === cur) ? cur : opts[0]!.engine));
         setLaunchersLoading(false);
       },
     );
 
     return () => ac.abort();
   }, [infoLoaded, infoLoading, infoDefaultLauncher, launcherReloadTick, machineId, machineOffline, manager, onPinnedSummariesChange]);
+
+  const activeOption = useMemo(
+    () => engines.find((e) => e.engine === activeEngine) ?? engines[0] ?? null,
+    [activeEngine, engines],
+  );
+  const activeLauncher = activeOption?.launcher ?? "";
+  const activeLabel = activeOption?.label ?? "";
 
   // 3. Query GET /api/v1/assistant/skills?machine_id=<machine>&launcher=<launcher>.
   useEffect(() => {
@@ -882,22 +974,16 @@ function CliCapabilitiesCard({
     setReloadTick((n) => n + 1);
   }, []);
 
-  const selectLauncher = useCallback(
+  const selectEngine = useCallback(
     (next: string) => {
-      if (next !== activeLauncher) {
+      if (next !== activeEngine) {
         setCatalog(null);
         setCliCaps(null);
-        setActiveLauncher(next);
+        setActiveEngine(next);
       }
     },
-    [activeLauncher],
+    [activeEngine],
   );
-
-  const activeOption = useMemo(
-    () => launchers.find((l) => l.name === activeLauncher) ?? (activeLauncher ? { name: activeLauncher } : null),
-    [activeLauncher, launchers],
-  );
-  const activeLabel = activeOption ? providerTitle(activeOption) : activeLauncher;
 
   const q = cliSearch.trim().toLowerCase();
 
@@ -976,18 +1062,18 @@ function CliCapabilitiesCard({
           : t("settings-v2.skills_cli_footer")
       }
     >
-      {launchers.length > 0 && (
+      {engines.length > 0 && (
         <div className="sv2-engine-bar">
           <Tabs
             label={t("settings-v2.skills_cli_tablist")}
-            value={activeLauncher}
-            onChange={selectLauncher}
+            value={activeEngine}
+            onChange={selectEngine}
             elementIds={SKILLS_IDS}
-            items={launchers.map((opt) => ({
-              id: opt.name,
-              label: providerTitle(opt),
-              testId: `skills-cli-tab-${opt.name}`,
-              trailing: opt.name === defaultLauncher && launchers.length > 1
+            items={engines.map((opt) => ({
+              id: opt.engine,
+              label: opt.label,
+              testId: `skills-cli-tab-${opt.engine}`,
+              trailing: opt.isDefault && engines.length > 1
                 ? <span className="sv2-skill-default-tag">{t("settings-v2.skills_cli_default_badge")}</span>
                 : undefined,
             }))}
@@ -1001,10 +1087,10 @@ function CliCapabilitiesCard({
       )}
 
       <div
-        id={activeLauncher ? `skills-cli-panel-${activeLauncher}` : undefined}
+        id={activeEngine ? `skills-cli-panel-${activeEngine}` : undefined}
         role="tabpanel"
-        aria-labelledby={activeLauncher ? `skills-cli-tab-${activeLauncher}` : undefined}
-        data-skills-cli-panel={activeLauncher || undefined}
+        aria-labelledby={activeEngine ? `skills-cli-tab-${activeEngine}` : undefined}
+        data-skills-cli-panel={activeEngine || undefined}
       >
         {!infoLoaded ? (
           <div className="px-4 py-4">
@@ -1163,8 +1249,8 @@ function CliCapabilitiesCard({
                                     <dt>{t("settings-v2.skills_detail_engine")}</dt>
                                     <dd>
                                       {activeLabel}
-                                      {activeOption && activeLabel.toLowerCase() !== activeOption.name.toLowerCase() && (
-                                        <span className="ml-1.5 font-mono text-ink-3">({activeOption.name})</span>
+                                      {activeOption && activeLabel.toLowerCase() !== activeOption.engine.toLowerCase() && (
+                                        <span className="ml-1.5 font-mono text-ink-3">({activeOption.engine})</span>
                                       )}
                                     </dd>
                                     {resolvedLocation && (
