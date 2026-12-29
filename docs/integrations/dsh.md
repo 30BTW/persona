@@ -209,7 +209,7 @@ Offline sessions listed by the companion (when DSH is not running) omit subagent
 ## Verification
 
 - `go test ./internal/node -run 'TestRuntime|TestPollAgentsPublishesWithoutHerdr|TestLauncherModelsKnowsRuntimeLaunchers'`, `./internal/assistant/models -run TestRuntimeLauncherKeepsItsSource`
-  (the DSH launcher keeps its `dsh` source in the new-chat picker and is not listed under Settings › Models).
+  (the DSH launcher keeps its `dsh` source and is not a model account). When DSH can run Assistant chats on the selected computer, **Settings › Models › By purpose › Conversation defaults** and **Main chat** can select it (#49394).
 - `cd integrations/dsh && npm test`: mapping, pagination, sending, watch continuity, streaming, authorization / questions / plans / late answers, reconnection; archiving and closing, hello / card ids after renaming,
   phone-tool registration and calls (`dsh.test.js`); companion offline lists, pagination, wakeup and handover, rejection of old nodes (`files.test.js`).
 - Workspace creation contract: `DSH_API_ROOT=<isolated DSH backend package root> node integrations/dsh/e2e/workspace.mjs` loads published DSH registry/controller/session-storage packages and sends Persona runtime RPCs. It checks exact and symlinked directories, normalization, unmatched/child directories, new-directory creation, non-ENOENT lookup failure without partial creation, and durable workspace membership. The Agent factory and node peer are fixtures; no model, browser or existing DSH instance is used. Tested with the DSH backend packages at `0.1.2-alpha.2`; this is not a full DSH application/browser acceptance run. The script removes its fixture by default; `KEEP=1` retains the synthetic storage for inspection.

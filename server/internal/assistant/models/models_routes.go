@@ -28,7 +28,7 @@ func (c *Component) ModelPurpose(ctx context.Context, id string, providers []Mod
 	return p, err
 }
 
-func (c *Component) modelPurpose(ctx context.Context, p ModelPurpose, providers []ModelProvider) (ModelPurpose, modelEvaluation, error) {
+func (c *Component) modelPurpose(ctx context.Context, p ModelPurpose, providers []ModelProvider, pickerProviders ...ModelProvider) (ModelPurpose, modelEvaluation, error) {
 	stored, known := c.StoredLaunchersKnown(ctx)
 	if known {
 		ctx = WithManagedSnapshot(ctx, stored)
@@ -38,10 +38,10 @@ func (c *Component) modelPurpose(ctx context.Context, p ModelPurpose, providers 
 	if err != nil {
 		return p, resolution, err
 	}
-	return c.describeModelPurpose(ctx, p, providers, stored, resolution), resolution, nil
+	return c.describeModelPurpose(ctx, p, providers, stored, resolution, pickerProviders...), resolution, nil
 }
 
-func (c *Component) describeModelPurpose(ctx context.Context, p ModelPurpose, providers []ModelProvider, stored []StoredLauncher, resolution modelEvaluation) ModelPurpose {
+func (c *Component) describeModelPurpose(ctx context.Context, p ModelPurpose, providers []ModelProvider, stored []StoredLauncher, resolution modelEvaluation, pickerProviders ...ModelProvider) ModelPurpose {
 	id, recordID := p.ID, ModelRecordID(p)
 	p.Launch = p.LaunchForm()
 	r := resolution.record
@@ -56,6 +56,11 @@ func (c *Component) describeModelPurpose(ctx context.Context, p ModelPurpose, pr
 	p.Effective = resolution.effective
 	if p.CanDisable = assistantwire.PurposeCanDisable(id); p.CanDisable {
 		p.Disabled = c.PurposeDisabled(ctx, id)
+	}
+	// These launchers passed the machine's Assistant picker rules, which use live capabilities not in the catalog.
+	catalogProviders := providers
+	if len(pickerProviders) > 0 {
+		providers = append(slices.Clone(providers), pickerProviders...)
 	}
 	p.InheritedFrom = inheritedLabel(c.RequestCtxLang(ctx), p, resolution, providers)
 	if modelCandidatePurpose(p) && !readOnly {
@@ -72,7 +77,10 @@ func (c *Component) describeModelPurpose(ctx context.Context, p ModelPurpose, pr
 		roomHere = c.roomLaunchers(ctx, p.MachineID, "", false)
 	}
 	p.Fields = []string{"provider", "model"}
-	p.ProviderIDs = c.purposeProviderIDs(p, providers, stored, roomHere)
+	p.ProviderIDs = c.purposeProviderIDs(p, catalogProviders, stored, roomHere)
+	for _, v := range pickerProviders {
+		p.ProviderIDs = append(p.ProviderIDs, v.ID)
+	}
 	var effectiveProvider ModelProvider
 	for _, v := range providers {
 		if v.ID == p.Effective.Provider && !c.registeredElsewhere(v, stored, p.MachineID) {
@@ -477,8 +485,13 @@ func (c *Component) ModelConfigRoutes() {
 		providers := c.ModelProviders(ctx)
 		p, err := c.ModelPurposeDef(ctx, r.PathValue("id"))
 		var evaluated modelEvaluation
+		var pickerProviders []ModelProvider
+		_, snapshotOnly := inheritanceSnapshotFrom(ctx)
 		if err == nil {
-			p, evaluated, err = c.modelPurpose(ctx, p, providers)
+			if r.Method == http.MethodGet && !snapshotOnly && assistantPickerFullRequest(r) && (p.ID == "assistant" || p.ID == PurposeMain) {
+				pickerProviders = c.assistantRuntimePickerProviders(ctx, p.MachineID, c.host.RequestLang(r), providers)
+			}
+			p, evaluated, err = c.modelPurpose(ctx, p, providers, pickerProviders...)
 		}
 		if err != nil {
 			status := http.StatusInternalServerError
@@ -489,7 +502,6 @@ func (c *Component) ModelConfigRoutes() {
 			return
 		}
 		if r.Method == http.MethodGet {
-			_, snapshotOnly := inheritanceSnapshotFrom(ctx)
 			if !snapshotOnly {
 				ctx = c.withInheritanceSnapshot(ctx)
 				// The legacy fields can open credentials or discover a task's launcher. The reset preview uses
@@ -505,7 +517,7 @@ func (c *Component) ModelConfigRoutes() {
 		sv := c.host.Settings(ctx)
 		body := map[string]any{
 			"purpose":                 p,
-			"providers":               c.shownProviders(ctx, providers),
+			"providers":               append(c.shownProviders(ctx, providers), pickerProviders...),
 			"default_permission_mode": sv.defaultPermissionMode,
 		}
 		if tier := sv.WirePermissionTier(); tier != "" {

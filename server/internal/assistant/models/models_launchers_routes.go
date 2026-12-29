@@ -870,10 +870,50 @@ func (c *Component) pickMachine(ctx context.Context, has []string, want string) 
 	return "", false
 }
 
-// providerModels is GET /api/v1/model-config/providers/{id}/models: a launcher provider's /model list for Model configuration
-// (docs/assistant/model-config.md "Choosing a model in model configuration"). Model configuration is not one machine's, so the list comes from a machine that has the
-// launcher (pickMachine), and the answer says which. Other providers have no list to ask for: a plugin's comes with
-// it, an API connection has none.
+func assistantPickerFullRequest(r *http.Request) bool {
+	return slices.Equal(r.Header.Values(assistantwire.RoleHeader), []string{"full"}) && len(r.Header.Values(assistantwire.ExtensionHeader)) == 0
+}
+
+// assistantRuntimePickerProviders supplies runtime launchers missing from Model Providers but pickable in Assistant.
+// It uses the native picker's capability and health rules, never an external inventory or a different computer.
+func (c *Component) assistantRuntimePickerProviders(ctx context.Context, machine string, lang i18n.Lang, catalog []ModelProvider) []ModelProvider {
+	if machine == "" {
+		return nil
+	}
+	d, ok := c.host.Device(ctx, machine)
+	if !ok || !d.Online || d.ExternalInventory {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, LauncherSyncTimeout+2*PickerSlack())
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+	ctx = context.WithValue(ctx, PickerDiscoveryDeadline{}, deadline)
+	_, fit, _, err := c.AssistantPickerLaunchers(ctx, d, false, lang)
+	if err != nil {
+		return nil
+	}
+	stored := c.StoredLaunchers(ctx)
+	fit = slices.DeleteFunc(slices.Clone(fit), func(l assistantwire.ConfiguredLauncher) bool {
+		return l.Name == "" || proto.IsExternalLauncher(l.Name) || l.Source == proto.ExternalLauncherSource ||
+			!RuntimeSource(l.Source) || listedRCLauncher(l.Launcher) || ownUnderRegisteredName(stored, l.Name, l.Source)
+	})
+	shown, _ := c.WithHealthForPurpose(ctx, d, "assistant", fit, "", false)
+	var out []ModelProvider
+	for _, l := range shown {
+		id := "launcher." + l.Name
+		if slices.ContainsFunc(catalog, func(v ModelProvider) bool { return v.ID == id }) ||
+			slices.ContainsFunc(out, func(v ModelProvider) bool { return v.ID == id }) {
+			continue
+		}
+		// The launcher's Model may be a display label. Resolve defaults from model rows or local settings instead.
+		out = append(out, ModelProvider{ID: id, Name: cmp.Or(l.DisplayName, l.Name), Kind: "launcher",
+			Source: l.Source, Agent: cmp.Or(l.AgentType, l.Agent), Machines: []string{machine}, PermissionModes: l.PermissionModes})
+	}
+	return out
+}
+
+// providerModels serves the model list for a launcher. Catalog providers can use any online machine that offers them
+// (pickMachine); a runtime-only Assistant choice can only be resolved on its exact machine with full credentials.
 func (c *Component) providerModels(w http.ResponseWriter, r *http.Request) {
 	extension := r.Header.Get(assistantwire.RoleHeader) == roleExtension
 	ctx, cancel := context.WithTimeout(r.Context(), 70*time.Second)
@@ -914,24 +954,31 @@ func (c *Component) providerModels(w http.ResponseWriter, r *http.Request) {
 		p, ok := c.claudeDesktopProvider(ctx, c.ZshrcLaunchers(ctx, false), nil)
 		found, has = ok, p.Machines
 	}
-	if !found {
-		apierr.Write(w, http.StatusNotFound, i18n.Err("assistant-models_launchers.err_no_provider"))
-		return
-	}
-	if everywhere {
-		has = has[:0]
-		for _, d := range c.host.DeviceList(ctx) {
-			has = append(has, d.ID)
-		}
-	}
 	wantMachine := r.URL.Query().Get("machine")
-	if extension {
-		wantMachine = "" // The extension gets the default online reader, never a machine of its choosing.
-	}
-	machine, ok := c.pickMachine(ctx, has, wantMachine)
-	if !ok {
-		apierr.Write(w, http.StatusServiceUnavailable, i18n.Err("assistant-models_launchers.err_all_offline"))
-		return
+	var machine string
+	if !found {
+		if !assistantPickerFullRequest(r) || proto.IsExternalLauncher(name) || wantMachine == "" || wantMachine != c.host.Settings(ctx).machineID ||
+			!slices.ContainsFunc(c.assistantRuntimePickerProviders(ctx, wantMachine, c.host.RequestLang(r), nil), func(v ModelProvider) bool { return v.ID == r.PathValue("id") }) {
+			apierr.Write(w, http.StatusNotFound, i18n.Err("assistant-models_launchers.err_no_provider"))
+			return
+		}
+		machine = wantMachine
+		ctx = WithLauncherPurpose(ctx, "assistant")
+	} else {
+		if everywhere {
+			has = has[:0]
+			for _, d := range c.host.DeviceList(ctx) {
+				has = append(has, d.ID)
+			}
+		}
+		if extension {
+			wantMachine = "" // The extension gets the default online reader, never a machine of its choosing.
+		}
+		machine, ok = c.pickMachine(ctx, has, wantMachine)
+		if !ok {
+			apierr.Write(w, http.StatusServiceUnavailable, i18n.Err("assistant-models_launchers.err_all_offline"))
+			return
+		}
 	}
 	res, err := c.AskLauncherModels(ctx, machine, name, r.URL.Query().Get("refresh") == "1")
 	if err != nil {
