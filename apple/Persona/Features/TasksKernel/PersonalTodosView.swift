@@ -102,7 +102,7 @@ struct PersonalTodosView: View {
                     listContent
                 } else {
                     listContent
-                        .pageSearchable(text: $query, placement: TodoListView.searchPlacement,
+                        .pageSearchable(text: $query, placement: TodoSearch.searchPlacement,
                                         prompt: String(localized: "Search Personal To-dos [Tasks Kernel]"))
                 }
             }

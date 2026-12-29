@@ -77,16 +77,6 @@ struct VoiceTailFollow: ViewModifier {
     }
 }
 
-/// What steps aside while a call is on (docs/assistant/voice.md 6.2「During call」): the main conversation's task dock and route chip.
-struct VoiceCallHides<Content: View>: View {
-    let key: SessionKey
-    @ViewBuilder var content: Content
-
-    var body: some View {
-        if !VoiceCalls.shared.isLive(on: key) { content }
-    }
-}
-
 /// On the card the voice is asking about (the `ask` frame): Asking by Voice, so a tap and an answer said aloud are not
 /// taken for two questions (docs/assistant/voice.md 1.2 H).
 struct VoiceAskMark: View {

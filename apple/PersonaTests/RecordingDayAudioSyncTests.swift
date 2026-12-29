@@ -309,6 +309,12 @@ private final class FakeDayAudioHub: Sendable {
     }
 }
 
+/// Always-in-foreground app state for tests.
+@MainActor final class RecordingDayForeground: RecordingDayAppState {
+    var inForeground: Bool { true }
+    func beginGrant(named name: String, onExpiry: @escaping @MainActor () -> Void) -> RecordingDayGrant? { nil }
+}
+
 /// Background launch app state with no foreground visibility or UIKit grant, matching `BGProcessingTask` cold start.
 @MainActor private final class ColdBackgroundAppState: RecordingDayAppState {
     var inForeground: Bool { false }

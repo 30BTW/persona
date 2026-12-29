@@ -152,14 +152,6 @@ struct TasksTests {
         #expect(!Session.sameApartFromTicks(lead, leadChanged))
     }
 
-    /// A step's time reads in minutes and is drawn again often enough for them.
-    @Test func aStepSaysHowLongItHasGoneOn() {
-        let start = Date(timeIntervalSince1970: 1_793_755_213)
-        #expect(TaskClock.since(start, now: start.addingTimeInterval(20)) == "刚开始")
-        #expect(TaskClock.since(start, now: start.addingTimeInterval(7 * 60 + 5)) == "7 分钟")
-        #expect(TaskClock.tick <= 60)
-    }
-
     @Test func stateFollowsTheAgents() {
         let todo = TodoItem(id: "t", title: "t")
         #expect(TaskState(todo: todo, agents: []) == .notStarted)

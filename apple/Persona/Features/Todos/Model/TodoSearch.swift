@@ -1,5 +1,8 @@
 import Foundation
 import PersonaWire
+#if os(iOS)
+import SwiftUI
+#endif
 
 /// A sentence of a to-do's notes that the search matched (DESIGN_SYSTEM 3.4 "List controls", a row found by what is
 /// inside it): the row says it as its line 2, the words marked (`TodoFoundText`).
@@ -81,3 +84,15 @@ nonisolated enum TodoSearch {
         return marks.isEmpty ? nil : TodoFoundLine(text: text, marks: marks)
     }
 }
+
+#if os(iOS)
+extension TodoSearch {
+    /// Where the search field is: iOS 26's foot toolbar (the system's); before it, the drawer under the title, always
+    /// shown, since under an inline title the system's drawer starts folded away until a pull, and a calm list would
+    /// show no way to search at all. Core Tasks and Personal To-dos lists share this placement.
+    static var searchPlacement: SearchFieldPlacement? {
+        if #available(iOS 26.0, *) { return nil }
+        return .navigationBarDrawer(displayMode: .always)
+    }
+}
+#endif

@@ -1,5 +1,4 @@
-import BeautifulUI
-import SwiftUI
+import Foundation
 
 // Pages grouped by manager (docs/assistant/managers.md "Grouping"; the web's groupByManager, Android's ManagerRoster.groups):
 // with more than one installed manager, a merged list's items go under each manager's name, the default first and then
@@ -150,42 +149,5 @@ extension ManagerRoster {
             out[manager.id] = features
         }
         return (out, defaultID)
-    }
-}
-
-/// A group's heading on a page grouped by manager: its dot, its name and how many (none for a list it couldn't read), and
-/// while it is offline when it last synced (from the roster's `last_seen`). The name as the user wrote it, never in
-/// capitals.
-struct ManagerHeading: View {
-    var manager: HubManager
-    var count: Int?
-
-    var body: some View {
-        let status = ManagersText.status(manager, now: .now)
-        let offline = manager.online ? nil : status.text
-        Group {
-            if AppStyle.current.usesBeautifulUI {
-                BUISectionHeading(manager.name, count: count) {
-                    if let offline {
-                        HStack(spacing: Theme.Space.sm) {
-                            managerDot(status.tone)
-                            Text(offline).font(Theme.Font.label).foregroundStyle(.secondary).lineLimit(1)
-                        }
-                    }
-                }
-            } else {
-                HStack(spacing: Theme.Space.sm) {
-                    managerDot(status.tone)
-                    Text(manager.name).lineLimit(1).layoutPriority(1)
-                    if let count { Text("\(count)").monospacedDigit().foregroundStyle(.secondary) }
-                    Spacer(minLength: Theme.Space.s)
-                    if let offline { Text(offline).lineLimit(1) }
-                }
-            }
-        }
-        .textCase(nil)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
-        .accessibilityIdentifier("manager-heading-\(manager.id)")
     }
 }

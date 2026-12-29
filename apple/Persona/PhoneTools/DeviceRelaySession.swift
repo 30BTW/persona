@@ -113,13 +113,6 @@ private struct CallFrame: Sendable {
     let payload: [String: DeviceRelayJSON]
 }
 
-private struct CancelFrame: Sendable {
-    let callID: String
-    let reason: String
-    let origin: DeviceRelayJSON?
-    let hasOrigin: Bool
-}
-
 actor DeviceRelaySession {
     private let route: DeviceRelayRoute
     private let deviceName: String

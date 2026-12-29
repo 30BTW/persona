@@ -21,7 +21,7 @@
   "app-style-read": 4
  },
  "apple/Persona/Views/Assistant/AssistantSidebar.swift": {
-  "app-style-read": 6
+  "app-style-read": 4
  },
  "apple/Persona/Views/Assistant/AssistantView.swift": {
   "app-style-read": 5
@@ -45,7 +45,7 @@
   "app-style-read": 1
  },
  "apple/Persona/Views/Chat/ToolViews.swift": {
-  "app-style-read": 5
+  "app-style-read": 4
  },
  "apple/Persona/Views/Chats/ChatsView.swift": {
   "app-style-read": 6
@@ -81,7 +81,7 @@
   "app-style-read": 6
  },
  "apple/Persona/Views/Settings/ChannelsViews.swift": {
-  "app-style-read": 2
+  "app-style-read": 1
  },
  "apple/Persona/Views/Settings/ConnectorSignInViews.swift": {
   "secure-field": 1
@@ -102,9 +102,6 @@
   "app-style-read": 1
  },
  "apple/Persona/Views/Settings/LayoutSettingsPage.swift": {
-  "app-style-read": 1
- },
- "apple/Persona/Views/Settings/ManagerGroups.swift": {
   "app-style-read": 1
  },
  "apple/Persona/Views/Settings/ManagersView.swift": {

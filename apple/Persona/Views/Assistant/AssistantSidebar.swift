@@ -940,8 +940,6 @@ struct AssistantSidebar: View {
     @StoredValue("sidebar.fold.chats") private var chatsFolded = false
     @StoredValue("sidebar.fold.spaces") private var spacesFolded = false
     @StoredValue("sidebar.fold.directions") private var directionsFolded = false
-    /// The To-dos places under the To-dos row (#10465), folded by the owner only: open at first, never by itself.
-    @StoredValue("sidebar.fold.todos") private var todosFolded = false
     @State private var own = AssistantSidebarUI()
     private var ui: AssistantSidebarUI { shared ?? own }
     /// Whether Recent is folded, kept on this device (#6228): default open, the choice survives relaunches.
@@ -1634,14 +1632,7 @@ struct AssistantSidebar: View {
             HStack(spacing: Theme.Space.xs) {
                 if inbox > 0 { CountBadge(count: inbox, look: .needs, label: String(localized: "Inbox")) }
                 if let todos, todos > 0 {
-                    if TodosV1.shared.isOn {
-                        // The V1 list's N, readable by its tests (#10465); today's tally stays as it was.
-                        CountBadge(count: todos, look: .needs, label: String(localized: "To-dos"))
-                            .accessibilityValue(String(todos))
-                            .accessibilityIdentifier("sidebar-fold-places.todos")
-                    } else {
-                        CountBadge(count: todos, look: .needs, label: String(localized: "To-dos"))
-                    }
+                    CountBadge(count: todos, look: .needs, label: String(localized: "To-dos"))
                 }
             }
         }
@@ -2754,79 +2745,11 @@ extension AssistantSidebar {
         }
     }
 
-    /// To-dos: on the V1 path (#10465) with its places folded under it (`TodoPlaceRows`), else the one row it always was.
+    /// To-dos entry in the sidebar.
     @ViewBuilder private func todosRow(run: @escaping () -> Void) -> some View {
-        #if os(iOS)
-        if TodosV1.shared.isOn && !TodoWorkspace.shared.holdsToday {
-            TodoPlaceRows(shown: shownPlace == .todos, open: run, folded: $todosFolded) { selected, run, fold in
-                todosHead(selected: selected, run: run, fold: fold)
-            } row: { item in
-                todoPlaceRow(item)
-            }
-        } else {
-            action(String(localized: "To-dos"), Theme.Icon.todo, id: "sidebar-todos", count: model.todoNavigationCount,
-                   badgeLook: .needs, place: .todos, iconTint: Theme.Hue.amber, run: run)
-        }
-        #else
         action(String(localized: "To-dos"), Theme.Icon.todo, id: "sidebar-todos", count: model.todoNavigationCount,
                badgeLook: .needs, place: .todos, iconTint: Theme.Hue.amber, run: run)
-        #endif
     }
-
-    #if os(iOS)
-    /// The To-dos row over its places: its chevron beside it, not in it (the row keeps its own tap), and one shade
-    /// across both, as a Pinned direction's row (`AssistantSidebarDirection`). In BeautifulUI the chevron lies over the
-    /// row's end, where the row keeps room for it, so the row keeps its siblings' height.
-    @ViewBuilder private func todosHead(selected: Bool, run: @escaping () -> Void, fold: TodoPlacesFold?) -> some View {
-        let title = String(localized: "To-dos")
-        let count = model.todoNavigationCount
-        if let fold {
-            if AppStyle.current.usesBeautifulUI {
-                BUISidebarRow(title, symbol: Theme.Icon.styled(Theme.Icon.todo), isActive: selected, action: run) {
-                    if let count, count > 0 { CountBadge(count: count, look: .needs) }
-                    Color.clear.scaledFrame(width: Theme.Size.tapTarget)
-                }
-                .accessibilityIdentifier("sidebar-todos")
-                .overlay(alignment: .trailing) { fold.overRow() }
-            } else {
-                plainAction(title, Theme.Icon.todo, id: "sidebar-todos", count: count, badgeLook: .needs, run: run)
-                    .accessibilityAddTraits(selected ? .isSelected : [])
-                    .safeAreaInset(edge: .trailing, spacing: Theme.Space.flush) { fold }
-                    .background {
-                        if selected { SidebarSelectedShade() }
-                    }
-            }
-        } else {
-            action(title, Theme.Icon.todo, id: "sidebar-todos", count: count, badgeLook: .needs, place: .todos, run: run)
-        }
-    }
-
-    /// A To-dos place under To-dos: the sidebar's row, set in so its symbol is where To-dos' words start (BeautifulUI's
-    /// row by its own measures), its part of N said in words. Its own function, so the rows every sidebar draws keep
-    /// their stack frames (`MainPagesStackTests`).
-    @ViewBuilder private func todoPlaceRow(_ item: TodoPlaceRowItem) -> some View {
-        let count = item.count > 0 ? StateName.count(.needsYou, item.count) : ""
-        Group {
-            if AppStyle.current.usesBeautifulUI {
-                BUISidebarRow(item.title, symbol: Theme.Icon.styled(item.symbol), isActive: item.selected, indent: 1, action: item.run) {
-                    if item.count > 0 { CountBadge(count: item.count, look: .needs) }
-                }
-                .accessibilityLabel(item.title)
-                .accessibilityValue(count)
-                .accessibilityIdentifier(item.identifier)
-            } else {
-                HStack(spacing: Theme.Sidebar.gap) {
-                    Color.clear.scaledFrame(width: Theme.Sidebar.glyphColumn)
-                    plainAction(item.title, item.symbol, id: item.identifier, count: item.count,
-                                badgeLook: .needs, selected: item.selected, run: item.run)
-                        .accessibilityLabel(item.title)
-                        .accessibilityValue(count)
-                }
-            }
-        }
-        .padding(.top, item.gapBefore ? Theme.Space.m : Theme.Space.flush)
-    }
-    #endif
 
     /// A place to go; `place`: what it shows beside the Sidebar layout's sidebar, its row shaded while it does.
     @ViewBuilder private func action(_ title: String, _ symbol: String, id: String? = nil, count: Int? = nil,

@@ -359,7 +359,6 @@ struct AskCardModelTests {
         view.asks = [blocked]
         let answers = try #require(TodoRowAnswersLogic.answers(view, section: TodoListSection.needsYou, closed: false, mark: .notReached("Kaede")))
         #expect(answers.primary == nil && answers.options)
-        #expect(TodoListRow.answersShown(answers))
         #expect(APIError.fields(in: Data(#"{"code":"dialog_open","delivered":"none","recorded":true}"#.utf8))["recorded"] == "true")
     }
 

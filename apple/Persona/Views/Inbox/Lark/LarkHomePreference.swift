@@ -91,6 +91,3 @@ import SwiftUI
     /// Independent of any single connector extension: turning on Messages immediately shows the Messages entry.
     var shows: Bool { enabled }
 }
-
-/// Backward-compatible alias for existing callers and tests.
-typealias LarkHomePreference = MessagesPreference

@@ -5929,14 +5929,6 @@ nonisolated struct MailMessage: Codable, Hashable, Sendable {
     }
 }
 
-nonisolated struct Mailbox: Codable, Hashable, Sendable, Identifiable {
-    var name: String
-    var role: String?
-    var unseen: Int?
-    var total: Int?
-    var id: String { name }
-}
-
 /// A terminal dialog read on the hub (server/internal/screen): what the card shows, and `rev`, which the node checks
 /// before pressing anything for the answer.
 nonisolated struct ScreenDialog: Codable, Hashable, Sendable {

@@ -510,9 +510,6 @@ nonisolated extension RecordingMinutes {
 
 // MARK: Referenced shared material
 
-/// Top-level alias matching the hub wire contract's `MinutesReference`.
-typealias MinutesReference = RecordingMinutes.Reference
-
 nonisolated extension RecordingMinutes {
     /// One entry in a meeting's "Referenced material" list at the end of its minutes (`detail.minutes.references`).
     nonisolated struct Reference: Codable, Hashable, Identifiable, Sendable {

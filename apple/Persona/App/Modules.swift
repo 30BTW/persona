@@ -71,9 +71,6 @@ enum PersonaHostApp: ModuleHost {
     }
 }
 
-/// A view of an active module at one of the app's places.
-typealias ModulePlaceView = ModuleView<PersonaHostApp>
-
 /// A page of an active module in the app's shell (`ModuleSlot.shellPlaces`).
 typealias ModuleShellPlace = ModuleShellPage<PersonaHostApp>
 

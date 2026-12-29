@@ -175,13 +175,3 @@ struct FeishuAppIcon: View {
             .background(LarkColor.hue(hue).gradient, in: .rect(cornerRadius: size * 0.26, style: .continuous))
     }
 }
-
-nonisolated enum FeishuTime {
-    /// Milliseconds (number or numeric string) or ISO text → Date.
-    static func date(_ v: JSONValue?) -> Date? {
-        guard let v else { return nil }
-        if let s = v.string, s.contains("-") || s.contains("T") { return JSON.parseDate(s) }
-        guard let n = v.double, n > 0 else { return nil }
-        return Date(timeIntervalSince1970: n > 1e11 ? n / 1000 : n)
-    }
-}

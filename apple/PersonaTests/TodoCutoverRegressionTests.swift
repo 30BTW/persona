@@ -382,22 +382,6 @@ struct TodoCutoverRegressionTests {
         #expect(taskItem.allowsProjectEdit && !taskItem.allowsSomedayAction)
         #expect(!personalItem.allowsProjectEdit && personalItem.allowsSomedayAction)
 
-        let taskFiled = TodoFiled(id: "t1", manager: nil, section: .todo, closed: false, rank: 0, inactive: false,
-                                  byView: true, quiet: false, partOf: nil, project: "kb", asks: [])
-        let personalFiled = TodoFiled(id: "p1", manager: nil, section: .todo, closed: false, rank: 0, inactive: false,
-                                      byView: true, quiet: false, partOf: nil, project: nil, asks: [])
-        let taskContent = TodoRowContentLogic.content(taskFiled, item: taskItem,
-                                                      view: CoreTaskViewBuilder.view(for: taskItem), now: .now)
-        let personalContent = TodoRowContentLogic.content(personalFiled, item: personalItem, view: nil, now: .now)
-        #expect(taskContent.projectEditable && !taskContent.somedayAllowed)
-        #expect(!TodoRowActionList.menu(taskContent).contains(.someday))
-        #expect(TodoRowActionList.menu(taskContent).contains(.project))
-        #expect(!TodoRowActionList.swipe(taskContent).contains(.someday))
-        #expect(!personalContent.projectEditable && personalContent.somedayAllowed)
-        #expect(!TodoRowActionList.menu(personalContent).contains(.project))
-        #expect(TodoRowActionList.menu(personalContent).contains(.someday))
-        #expect(TodoRowActionList.swipe(personalContent).contains(.someday))
-
         let hub = FakeHub()
         hub.taskRouteFeatures = features
         let store = TodoStore(cachedTodos: [personalItem], cacheWriter: nil, hubListChanged: {},

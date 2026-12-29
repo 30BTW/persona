@@ -1192,7 +1192,7 @@ struct BackgroundTasksStrip: View {
 /// "⟳ 13:24 │ ⚙ 2" at the end of the chat header's second row: what keeps an agent going, in one neutral pill as tall
 /// as the tabs beside it. The background work is a count by a neutral gear: whether it works or only waits is the
 /// agent's state, which the title's line says once (#3719; it used to draw the state's clock or amber gear here too).
-/// The loop's arrows keep their color; the words are in its VoiceOver label and its sheet (`ActivitySheet`). At the
+/// The loop's arrows keep their color; the words are in its VoiceOver label and the session overview sheet. At the
 /// largest text sizes, with both there, the loop is only its arrows so the pill leaves the tabs some room.
 struct ActivityChips: View {
     var loop: LoopInfo?
@@ -1259,33 +1259,6 @@ struct ActivityChips: View {
         if let next = loop.nextAt, next > now { return String(localized: "Next \(next.formatted(date: .omitted, time: .shortened)) [Session Panes 0881ca]") }
         if loop.nextAt != nil { return String(localized: "Loop running") }
         return loop.cadence ?? String(localized: "Looping")
-    }
-}
-
-/// The chips opened: the loop (with its stop button) and every background task (with its output).
-struct ActivitySheet: View {
-    @Environment(\.dismiss) private var dismiss
-    var loop: LoopInfo?
-    var background: [BackgroundTask]
-    var stopLoop: () -> Void
-    var openOutput: (BackgroundTask) -> Void
-
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: Theme.Space.m) {
-                    if let loop { LoopStrip(loop: loop, stop: stopLoop, expanded: true) }
-                    if !background.isEmpty { BackgroundTasksStrip(tasks: background, openOutput: openOutput, expanded: true) }
-                }
-                .padding(Theme.Space.l)
-            }
-            .background(Theme.pageBackground)
-            .navigationTitle(loop != nil && background.isEmpty ? String(localized: "Loop") : loop == nil ? String(localized: "Background Task") : String(localized: "Loop & Background Tasks"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { SheetClose { dismiss() } }
-        }
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
     }
 }
 

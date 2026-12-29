@@ -211,12 +211,6 @@ nonisolated enum RecordingDayRuns {
     func beginGrant(named name: String, onExpiry: @escaping @MainActor () -> Void) -> RecordingDayGrant?
 }
 
-/// Always in front: the Mac, and tests.
-@MainActor final class RecordingDayForeground: RecordingDayAppState {
-    var inForeground: Bool { true }
-    func beginGrant(named name: String, onExpiry: @escaping @MainActor () -> Void) -> RecordingDayGrant? { nil }
-}
-
 /// The app's real state.
 @MainActor enum RecordingDaySystemState {
     static let shared: RecordingDayAppState = {

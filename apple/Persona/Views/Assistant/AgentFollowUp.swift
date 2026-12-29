@@ -336,29 +336,6 @@ import SwiftUI
     }
 }
 
-/// The shared new-conversation permission control. Settings › Agent and a direction's title menu use this same picker,
-/// backed by the manager's `default_permission_mode`; neither place creates a second setting.
-struct DefaultPermissionPicker: View {
-    let page: AgentFollowUpModel
-    let mode: String
-
-    var body: some View {
-        Picker(selection: Binding(get: { mode }, set: { value in
-            guard value != mode else { return }
-            Task { await page.set(.defaultPermission(value)) }
-        })) {
-            ForEach(SessionModes.listed(SessionModes.assistantModes, current: mode)) { option in
-                Text(option.title).lineLimit(1).tag(option.id)
-            }
-        } label: {
-            Label { Text("New Conversation Permissions").lineLimit(2) } icon: { ThemedIcon(Theme.Icon.permissions) }
-        }
-        .pickerStyle(.menu)
-        .disabled(page.saving.contains(.defaultPermission))
-        .accessibilityIdentifier("default-permission-mode")
-    }
-}
-
 /// Unified Settings › Permissions section backed by the manager's Agent default permission, supervisor approval
 /// routing, dispatch role exceptions, and Persona's own permissions.
 struct DefaultPermissionsSettingsSection: View {
