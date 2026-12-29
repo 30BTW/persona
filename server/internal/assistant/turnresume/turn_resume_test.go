@@ -595,6 +595,8 @@ type fakeTurnHost struct {
 	sentParams     []map[string]any
 	sendErr        error
 	appCalls       int
+	appMethods     []string
+	appParams      []map[string]any
 	restartNotices []db.TurnExecution
 }
 
@@ -650,8 +652,12 @@ func (h *fakeTurnHost) Call(_ context.Context, _, method string, params, _ any) 
 	}
 	return h.sendErr
 }
-func (h *fakeTurnHost) AppCall(_ context.Context, _, _ string, _, _ any) error {
+func (h *fakeTurnHost) AppCall(_ context.Context, _, method string, params, _ any) error {
 	h.appCalls++
+	h.appMethods = append(h.appMethods, method)
+	if p, ok := params.(map[string]any); ok {
+		h.appParams = append(h.appParams, p)
+	}
 	return nil
 }
 func (h *fakeTurnHost) FinishRestart(ctx context.Context, t db.TurnExecution, reason, _ string) (bool, error) {

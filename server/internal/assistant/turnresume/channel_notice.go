@@ -2,6 +2,9 @@ package turnresume
 
 import (
 	"context"
+	"net/url"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -11,32 +14,44 @@ import (
 )
 
 // channelState is the narrow slice of the assistant's persisted channels.state
-// the interruption notice needs: the durable reply anchors. It is read through
-// the platform Store so this component stays in its own package and the
-// assistant root package keeps its line ratchet.
+// the interruption notice needs: the live runs and the durable reply anchors
+// (latest plus previous). It is read through the platform Store so this
+// component stays in its own package and the assistant root package keeps its
+// line ratchet.
 type channelState struct {
 	Runs          []channelRun             `json:"runs,omitempty"`
 	ChannelAnchor map[string]channelAnchor `json:"channel_anchor,omitempty"`
 }
 
 type channelRun struct {
-	MachineID string `json:"machine_id"`
-	SessionID string `json:"session_id"`
-	Recalled  bool   `json:"recalled,omitempty"`
+	MachineID      string           `json:"machine_id"`
+	SessionID      string           `json:"session_id"`
+	Channel        string           `json:"channel,omitempty"`
+	ReplyTo        string           `json:"reply_to,omitempty"`
+	MsgIDs         []string         `json:"msg_ids,omitempty"`
+	Folded         []channel.Folded `json:"folded,omitempty"`
+	Recalled       bool             `json:"recalled,omitempty"`
+	ReceiptPending bool             `json:"receipt_pending,omitempty"`
+	Held           bool             `json:"held,omitempty"`
 }
 
 type channelAnchor struct {
-	Contribution string `json:"contribution"`
-	ReplyTo      string `json:"reply_to"`
-	ChatID       string `json:"chat_id,omitempty"`
-	TopicID      string `json:"topic_id,omitempty"`
+	Contribution string          `json:"contribution"`
+	ReplyTo      string          `json:"reply_to"`
+	ChatID       string          `json:"chat_id,omitempty"`
+	TopicID      string          `json:"topic_id,omitempty"`
+	Private      bool            `json:"private,omitempty"`
+	Sequence     int64           `json:"sequence,omitempty"`
+	Previous     []channelAnchor `json:"previous,omitempty"`
+	Shared       bool            `json:"shared,omitempty"`
 }
 
 // notifyInterruptedChannel posts one short visible notice to the originating
 // channel topic when a turn can never be auto-resumed. It is best-effort and a
-// no-op for conversations with no durable channel anchor. A still-waiting channel
-// run owns its own ending notice, so callers only invoke this for a turn the
-// recovery cannot continue.
+// no-op for turns that did not originate from a durable channel anchor: an
+// App/Web/CLI/system turn (or an empty client message id) never matches an
+// anchor's channel client_msg_id, so it can never leak into a historical DM or
+// group anchor.
 func (c *Component) notifyInterruptedChannel(ctx context.Context, t db.TurnExecution) {
 	store := c.host.Store()
 	if store == nil {
@@ -47,15 +62,8 @@ func (c *Component) notifyInterruptedChannel(ctx context.Context, t db.TurnExecu
 		c.host.Logf("turn resume %s: read channel anchors: %v", shortID(t.Session), err)
 		return
 	}
-	// A live run still watches the conversation and owns its own ending notice;
-	// posting here too would duplicate the topic message.
-	for _, r := range state.Runs {
-		if r.MachineID == t.Machine && r.SessionID == t.Session && !r.Recalled {
-			return
-		}
-	}
-	anchor, ok := state.ChannelAnchor[anchorKey(t.Machine, t.Session)]
-	if !ok || anchor.Contribution == "" || anchor.ReplyTo == "" {
+	anchor, ok := interruptedChannelNotice(state, t)
+	if !ok {
 		return
 	}
 	lang := i18n.Lang(c.host.Lang(ctx).Name())
@@ -74,8 +82,107 @@ func (c *Component) notifyInterruptedChannel(ctx context.Context, t db.TurnExecu
 	}
 }
 
+// interruptedChannelNotice decides whether t is a channel-origin turn and
+// returns its anchor. The turn must carry the exact channel client_msg_id the
+// anchor wrote, the anchor may be the latest or any previous one, and a live
+// non-recalled run on the same (machine, session) that still owns the message
+// suppresses the notice because it posts its own ending.
+func interruptedChannelNotice(state channelState, t db.TurnExecution) (channelAnchor, bool) {
+	if t.ClientMsgID == "" || t.Machine == "" || t.Session == "" {
+		return channelAnchor{}, false
+	}
+	var target channelAnchor
+	found := false
+	for _, anchor := range anchorsFor(state.ChannelAnchor, t.Machine, t.Session) {
+		if anchor.Contribution == "" || anchor.ReplyTo == "" {
+			continue
+		}
+		if channel.ClientMsgID(anchor.Contribution, anchor.ReplyTo) != t.ClientMsgID {
+			continue
+		}
+		target, found = anchor, true
+		break
+	}
+	if !found {
+		return channelAnchor{}, false
+	}
+	for _, r := range state.Runs {
+		if r.MachineID != t.Machine || r.SessionID != t.Session || r.Recalled {
+			continue
+		}
+		if runOwnsChannelTurn(r, target, t.ClientMsgID) {
+			return channelAnchor{}, false
+		}
+	}
+	return target, true
+}
+
+func runOwnsChannelTurn(r channelRun, anchor channelAnchor, clientMsgID string) bool {
+	if r.Channel != "" && r.Channel != anchor.Contribution {
+		return false
+	}
+	if r.ReplyTo != "" && r.ReplyTo == anchor.ReplyTo {
+		return true
+	}
+	if slices.Contains(r.MsgIDs, clientMsgID) {
+		return true
+	}
+	for _, f := range r.Folded {
+		if f.ReplyTo != "" && f.ReplyTo == anchor.ReplyTo {
+			return true
+		}
+	}
+	return false
+}
+
+func anchorsFor(anchors map[string]channelAnchor, machine, session string) []channelAnchor {
+	latest, ok := lookupChannelAnchor(anchors, machine, session)
+	if !ok {
+		return nil
+	}
+	out := make([]channelAnchor, 0, 1+len(latest.Previous))
+	out = append(out, latest)
+	out = append(out, latest.Previous...)
+	return out
+}
+
+func lookupChannelAnchor(anchors map[string]channelAnchor, machine, session string) (channelAnchor, bool) {
+	if len(anchors) == 0 || machine == "" || session == "" {
+		return channelAnchor{}, false
+	}
+	if a, ok := anchors[anchorKey(machine, session)]; ok {
+		return a, true
+	}
+	// Older persisted state could carry the raw unescaped key.
+	if raw := machine + "/" + session; raw != anchorKey(machine, session) {
+		if a, ok := anchors[raw]; ok {
+			return a, true
+		}
+	}
+	for key, a := range anchors {
+		if km, ks, ok := splitAnchorKey(key); ok && km == machine && ks == session {
+			return a, true
+		}
+	}
+	return channelAnchor{}, false
+}
+
 func anchorKey(machine, session string) string {
-	return machine + "/" + session
+	return url.PathEscape(machine) + "/" + url.PathEscape(session)
+}
+
+func splitAnchorKey(key string) (machine, session string, ok bool) {
+	machine, session, ok = strings.Cut(key, "/")
+	if !ok {
+		return "", "", false
+	}
+	if decoded, err := url.PathUnescape(machine); err == nil {
+		machine = decoded
+	}
+	if decoded, err := url.PathUnescape(session); err == nil {
+		session = decoded
+	}
+	return machine, session, true
 }
 
 // AdoptChannelStart returns the session-binding fields a newly started channel
