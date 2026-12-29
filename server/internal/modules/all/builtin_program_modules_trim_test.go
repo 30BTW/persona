@@ -18,7 +18,7 @@ func TestComputerUseProgramOwnershipKeptButProviderTrimmed(t *testing.T) {
 			t.Fatalf("BuiltinProgramModule(%q) = %q, %v; want computer-use, true even in a trimmed build", id, mod, ok)
 		}
 	}
-	if builtinext.BuiltinProgramModulePresent("computer-use") {
+	if _, present := builtinext.BuiltinProgramModulePresent("computer-use"); present {
 		t.Fatal("computer-use provider must not be marked present when its tagged composition file is compiled out")
 	}
 }

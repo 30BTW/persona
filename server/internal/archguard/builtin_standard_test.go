@@ -46,7 +46,7 @@ func TestBuiltinStandardRegistrations(t *testing.T) {
 		"internal/modules/all/provide.go kernel.Provide":                    1,
 		"internal/extmgr/standard_builtin.go addStandardBuiltin":            1,
 		"internal/extmgr/standard_builtin.go AddStandardBuiltin":            1,
-		"internal/extmgr/extensions.go AddBuiltinTranslated":                3,
+		"internal/extmgr/builtin_program_registry.go AddBuiltinTranslated":  1,
 		"internal/extmgr/imessage_extension.go AddBuiltinTranslated":        1,
 		"internal/extmgr/voice_extension.go AddBuiltinTranslated":           2,
 		"internal/extension/registry.go addBuiltin":                         3,

@@ -14,8 +14,9 @@ import (
 // build-tag-free builtin_program_modules.go still records ego/cua ownership.
 func init() {
 	modules = append(modules, computeruse.Module{})
-	// The provider is linked in this build, so tell the neutral seam the owner is present. The ego/cua ->
-	// computer-use ownership itself is registered by builtin_program_modules.go without a build tag; extmgr gates on
-	// both presence and the runtime switch (extmgr/AGENTS.md "Must Not": no computer-use-specific case in Core).
-	builtinext.RegisterBuiltinProgramModulePresent("computer-use")
+	// The provider is linked in this build, so tell the neutral seam the owner is present and how it defines its
+	// programs. The ego/cua -> computer-use ownership itself is registered by builtin_program_modules.go without a build
+	// tag; extmgr gates on both presence and the runtime switch (extmgr/AGENTS.md "Must Not": no computer-use-specific
+	// case in Core).
+	builtinext.RegisterBuiltinProgramModulePresent("computer-use", computeruse.Programs())
 }

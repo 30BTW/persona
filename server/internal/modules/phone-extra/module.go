@@ -7,14 +7,29 @@
 package phoneextra
 
 import (
-	_ "embed"
+	"embed"
 	"encoding/json"
+	"io/fs"
 
 	"github.com/nwverse/persona/server/internal/modapi"
 )
 
 //go:embed module.json
 var manifest []byte
+
+//go:embed programs
+var programs embed.FS
+
+// Programs define the built-in program that operates the iPhones (iphone), in a directory of its name: what the manager
+// lists it as, its settings form, and both in the other languages (builtinext.RegisterBuiltinProgramModulePresent). The
+// manager stores the settings, under the program's id.
+func Programs() fs.FS {
+	sub, err := fs.Sub(programs, "programs")
+	if err != nil {
+		panic("phone-extra: programs: " + err.Error()) // embedded: never at run time
+	}
+	return sub
+}
 
 // Module is the iPhone control module's manager side.
 type Module struct{}

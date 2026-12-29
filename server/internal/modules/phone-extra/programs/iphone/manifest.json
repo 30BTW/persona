@@ -1,0 +1,72 @@
+{
+  "manifest_version": 1,
+  "id": "iphone",
+  "name": "Phone control",
+  "description": "Lets the assistant operate the iPhones paired with your computers: see the screen, tap, swipe, type and take screenshots. Pair the iPhone with that computer, and allow it in that iPhone’s Persona app.",
+  "node": {
+    "command": "builtin",
+    "machines": "machines"
+  },
+  "contributes": {
+    "iphone": [
+      {
+        "id": "iphone",
+        "name": "iPhone"
+      }
+    ]
+  },
+  "configuration": {
+    "type": "object",
+    "properties": {
+      "machines": {
+        "description": "The assistant operates an iPhone only through a computer turned on here that is paired with it. Takes effect at once; the same as “Allow the assistant to operate iPhones through this computer” on the computer’s page",
+        "items": {
+          "format": "machine",
+          "type": "string",
+          "x-os": [
+            "darwin",
+            "linux"
+          ]
+        },
+        "title": "Computers that may operate iPhones",
+        "type": "array",
+        "uniqueItems": true
+      },
+      "phones": {
+        "description": "Each iPhone adds itself here once allowed in its own Persona › Settings › Devices & Persona Server › This iPhone; the assistant never operates an iPhone not listed",
+        "items": {
+          "type": "string"
+        },
+        "title": "iPhones that allowed it",
+        "type": "array",
+        "uniqueItems": true
+      },
+      "confirm": {
+        "default": false,
+        "description": "When on, the assistant asks you before every tap, swipe and typing; when off, only sensitive actions such as paying, sending and deleting are asked",
+        "title": "Ask on the phone before every action",
+        "type": "boolean"
+      },
+      "self_apps": {
+        "items": {
+          "maxLength": 200,
+          "type": "string"
+        },
+        "maxItems": 16,
+        "title": "Persona's app on the iPhones",
+        "type": "array",
+        "uniqueItems": true
+      },
+      "self_names": {
+        "items": {
+          "maxLength": 200,
+          "type": "string"
+        },
+        "maxItems": 16,
+        "title": "Persona's app name on the iPhones",
+        "type": "array",
+        "uniqueItems": true
+      }
+    }
+  }
+}

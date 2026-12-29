@@ -12,5 +12,5 @@ import (
 // registration out, while builtin_program_modules.go still records who owns the iphone program.
 func init() {
 	modules = append(modules, phoneextra.Module{})
-	builtinext.RegisterBuiltinProgramModulePresent("phone-extra")
+	builtinext.RegisterBuiltinProgramModulePresent("phone-extra", phoneextra.Programs())
 }

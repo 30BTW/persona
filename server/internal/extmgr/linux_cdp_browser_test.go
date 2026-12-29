@@ -215,11 +215,6 @@ func TestLinuxCDPVisibilityScreenPathAndJobs(t *testing.T) {
 			t.Fatalf("Linux unreachable GET /browser (%s) = %d %+v, want 200 note %q", lang, code, out, want)
 		}
 	}
-
-	// Config schema advertises both darwin and linux.
-	if !strings.Contains(string(egoConfigSchema()), `"x-os":["darwin","linux"]`) {
-		t.Fatalf("egoConfigSchema missing linux: %s", egoConfigSchema())
-	}
 }
 
 func TestLinuxOnlyFleetExposesBrowserMCPTools(t *testing.T) {

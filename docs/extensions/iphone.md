@@ -17,8 +17,9 @@ Not verified on a real iPhone yet: everything here is tested against a fake node
 
 ## Settings and switches
 
-The manifest is written in English and translated into Simplified Chinese and Japanese from the hub's catalog
-(`hub-iphone.manifest_*`; a built-in has no package to read `l10n/` from, `Registry.AddBuiltinTranslated`).
+The `phone-extra` module defines the extension: its manifest in English and its text in Simplified Chinese and Japanese
+are in `server/internal/modules/phone-extra/programs/iphone`, laid out as an extension package. The manager stores the
+settings.
 
 ### Switches
 

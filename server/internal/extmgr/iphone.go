@@ -36,47 +36,6 @@ const iphoneExtensionID = "iphone"
 // iphoneSystems are the computers the device bridge runs on.
 var iphoneSystems = []string{"darwin", "linux"}
 
-// iphoneConfig is the extension's settings in l: the computers whose paired iPhones may be operated (each machine page's
-// switch), the iPhones that consented (each from its own app) and whether every action is asked first.
-func iphoneConfig(l i18n.Lang) json.RawMessage {
-	t := func(key string) string { return i18n.T(l, "hub-iphone.manifest_"+key) }
-	type field = map[string]any
-	machines, _ := json.Marshal(field{"type": "array", "title": t("machines_title"), "description": t("machines_description"),
-		"items": field{"type": "string", "format": "machine", "x-os": iphoneSystems}, "uniqueItems": true})
-	phones, _ := json.Marshal(field{"type": "array", "title": t("phones_title"), "description": t("phones_description"),
-		"items": field{"type": "string"}, "uniqueItems": true})
-	confirm, _ := json.Marshal(field{"type": "boolean", "title": t("confirm_title"), "description": t("confirm_description"), "default": false})
-	selfApps, _ := json.Marshal(field{"type": "array", "title": t("self_apps_title"), "items": field{"type": "string", "maxLength": 200}, "uniqueItems": true, "maxItems": 16})
-	selfNames, _ := json.Marshal(field{"type": "array", "title": t("self_names_title"), "items": field{"type": "string", "maxLength": 200}, "uniqueItems": true, "maxItems": 16})
-	// Joined by hand to keep the properties in this order: the form follows it.
-	return json.RawMessage(`{"type":"object","properties":{"machines":` + string(machines) + `,"phones":` + string(phones) +
-		`,"confirm":` + string(confirm) + `,"self_apps":` + string(selfApps) + `,"self_names":` + string(selfNames) + `}}`)
-}
-
-// iphoneManifest is the extension's manifest in English, with iphoneTranslations for the other languages.
-func iphoneManifest(h *Manager) *extension.Manifest {
-	items, _ := json.Marshal([]extension.ComputerItem{{ID: iphoneExtensionID, Name: "iPhone"}})
-	return &extension.Manifest{ManifestVersion: extension.ManifestVersion, ID: iphoneExtensionID,
-		Name: i18n.T(i18n.En, "hub-iphone.manifest_name"), Version: h.version, Description: i18n.T(i18n.En, "hub-iphone.manifest_description"),
-		Contributes: map[string]json.RawMessage{"iphone": items}, Configuration: iphoneConfig(i18n.En), Node: builtinNode("machines")}
-}
-
-// iphoneTranslations are the manifest's name, description and settings in every language but English.
-func iphoneTranslations() extension.Translations {
-	out := extension.Translations{}
-	for _, l := range []i18n.Lang{i18n.ZhHans, i18n.Ja} {
-		t := func(key string) string { return i18n.T(l, "hub-iphone.manifest_"+key) }
-		out[l] = &extension.Translation{Name: t("name"), Description: t("description"), Configuration: map[string]*extension.FieldText{
-			"machines":   {Title: t("machines_title"), Description: t("machines_description")},
-			"phones":     {Title: t("phones_title"), Description: t("phones_description")},
-			"self_apps":  {Title: t("self_apps_title")},
-			"self_names": {Title: t("self_names_title")},
-			"confirm":    {Title: t("confirm_title"), Description: t("confirm_description")},
-		}}
-	}
-	return out
-}
-
 // iphoneSettings is the extension's state: On when it is on, its computers, the iPhones that consented, whether to ask first.
 type iphoneSettings struct {
 	On       bool     `json:"-"`

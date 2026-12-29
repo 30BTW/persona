@@ -3,14 +3,6 @@
   "err_off": "操控手机的扩展没打开，或这台电脑连不了 iPhone",
   "err_consent_device": "只有你自己登录的 Persona App 能同意操控 iPhone",
   "err_no_device": "没说是哪台 iPhone",
-  "manifest_name": "操控手机",
-  "manifest_description": "让助手经你的电脑操控和它配对过的 iPhone：看屏幕、点按、滑动、输入、截图。要在那台电脑上和 iPhone 配对，并在那台 iPhone 的 Persona 里同意。",
-  "manifest_machines_title": "能操控手机的电脑",
-  "manifest_machines_description": "助手只经这里打开、并和 iPhone 配对过的电脑操控它。开关即时生效，和电脑机器页上的「允许助手经这台电脑操控 iPhone」是同一个",
-  "manifest_phones_title": "同意被操控的 iPhone",
-  "manifest_phones_description": "每台 iPhone 在自己的 Persona › 设置 › 设备与 Persona 服务器 › 这台 iPhone 里同意后加进来；不在这里的 iPhone 助手不会操控",
-  "manifest_confirm_title": "每次操作前在手机上确认",
-  "manifest_confirm_description": "打开后，助手每次点按、滑动、输入之前都先问你；关着时只有付款、发送、删除这类敏感操作才问",
   "err_not_enabled": "操控手机没有对这台电脑打开",
   "err_no_helper": "发布里还没有这台电脑能用的 iPhone 助手程序",
   "err_helper_unreachable": "连不上发布站点，找不到 iPhone 助手程序：稍后再试",
@@ -91,7 +83,5 @@
   "card_act_launch": "打开 {app}",
   "card_act_terminate": "关闭 {app}",
   "card_act_wait": "等待",
-  "card_act_type_count": "输入 {count} 个字符",
-  "manifest_self_apps_title": "iPhone 上的 Persona App",
-  "manifest_self_names_title": "iPhone 上 Persona App 的名字"
+  "card_act_type_count": "输入 {count} 个字符"
 }

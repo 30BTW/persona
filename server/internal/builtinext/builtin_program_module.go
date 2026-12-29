@@ -24,6 +24,7 @@ package builtinext
 // gate (programModuleOn) only consults this registry for the seam-migrated ego, cua and iphone programs.
 
 import (
+	"io/fs"
 	"sync"
 
 	"github.com/nwverse/persona/server/internal/moduleswitch"
@@ -34,9 +35,10 @@ var (
 	builtinProgramModules  = map[string]string{
 		"imessage": "imessage",
 	}
-	// builtinProgramModulePresent names the owner modules whose provider is compiled into this binary. A module absent
-	// from the map is not present in the build (or is a legacy default that does not use the presence gate).
-	builtinProgramModulePresent = map[string]bool{}
+	// builtinProgramModulePresent holds the owner modules whose provider is compiled into this binary, with their
+	// programs' definitions. A module absent from the map is not present in the build (or is a legacy default that does
+	// not use the presence gate).
+	builtinProgramModulePresent = map[string]fs.FS{}
 )
 
 // RegisterBuiltinProgramModule records that the built-in node program programID is provided by moduleID. Composition
@@ -63,26 +65,32 @@ func BuiltinProgramModule(programID string) (string, bool) {
 // composition file for a module calls this only in builds that include the module; a trimmed build omits the call.
 // Idempotent, so the composition root and a test harness may both register the full-build state.
 //
+// programs are the module's own definitions of the programs it owns, a directory for each named by the program id: its
+// manifest.json, in English and without a version (the host's is used), and its text in the other languages in
+// l10n/<language>.json, the layout of an extension package. The extension host lists the programs from them.
+//
 // The first registration also records the module's seam (moduleswitch.Provided): the programs it owns are available
 // while it is present and switched on, and withdrawn once it is switched off, the rule extmgr's programModuleOn
 // applies. internal/moduleswitch/switchtest checks the composition root against it.
-func RegisterBuiltinProgramModulePresent(moduleID string) {
+func RegisterBuiltinProgramModulePresent(moduleID string, programs fs.FS) {
 	builtinProgramModuleMu.Lock()
 	defer builtinProgramModuleMu.Unlock()
-	if builtinProgramModulePresent[moduleID] {
+	if _, ok := builtinProgramModulePresent[moduleID]; ok {
 		return
 	}
-	builtinProgramModulePresent[moduleID] = true
+	builtinProgramModulePresent[moduleID] = programs
 	moduleswitch.Provided("builtinext.RegisterBuiltinProgramModulePresent", moduleID, func(s moduleswitch.Set) bool {
-		return BuiltinProgramModulePresent(moduleID) && s.On(moduleID)
+		_, present := BuiltinProgramModulePresent(moduleID)
+		return present && s.On(moduleID)
 	})
 }
 
-// BuiltinProgramModulePresent reports whether moduleID's provider is compiled into this binary. It returns false for
-// a module the build trimmed away and for one that never registered presence; callers that still serve legacy
-// ownership defaults must not use it as a build gate.
-func BuiltinProgramModulePresent(moduleID string) bool {
+// BuiltinProgramModulePresent reports whether moduleID's provider is compiled into this binary, with the definitions of
+// its programs (RegisterBuiltinProgramModulePresent). It returns false for a module the build trimmed away and for one
+// that never registered presence; callers that still serve legacy ownership defaults must not use it as a build gate.
+func BuiltinProgramModulePresent(moduleID string) (programs fs.FS, present bool) {
 	builtinProgramModuleMu.RLock()
 	defer builtinProgramModuleMu.RUnlock()
-	return builtinProgramModulePresent[moduleID]
+	programs, present = builtinProgramModulePresent[moduleID]
+	return programs, present
 }

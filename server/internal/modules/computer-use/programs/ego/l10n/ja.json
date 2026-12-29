@@ -1,0 +1,14 @@
+{
+  "name": "ブラウザー（ego lite）",
+  "description": "アシスタントがあなたのコンピューターのブラウザー（Mac は ego lite、Linux はローカルループバックの Chromium CDP）を使ってウェブページを開き、クリック、フォーム入力、スクリーンショットを行います。ログイン済みのサイトをそのまま使えます。Mac では ego lite をインストールして初回セットアップを完了し、Linux では PERSONA_BROWSER_CDP_PORT または PERSONA_BROWSER_CDP_URL を設定してください。",
+  "configuration": {
+    "confirm": {
+      "title": "操作前にスマートフォンで確認",
+      "description": "オンにすると、ブラウザで実行するスクリプト（ページを開く、クリック、フォーム入力）のたびにスマートフォンで確認します。オフの場合は直接実行し、Persona サーバーのログに記録します。"
+    },
+    "machines": {
+      "title": "使用できるブラウザ",
+      "description": "ここでオンにしたコンピューターでだけ、アシスタントはブラウザーを使えます（Mac は ego lite、Linux はローカルループバックの Chromium CDP）。スイッチはすぐに反映され、そのコンピューターのページにあるブラウザー利用許可と同じ設定です。"
+    }
+  }
+}

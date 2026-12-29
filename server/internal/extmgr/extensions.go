@@ -742,15 +742,7 @@ func (h *Manager) attachExtensions(ctx context.Context) {
 	// a reserved connector (the lark sync handover). The composition supplies the declarations and source rule.
 	reg.HostClaim, reg.MayRemove = h.successorRule().HostClaim(h.hostManagedToolName), syncsucc.MayRemove(h.savedSyncOwner)
 	// No agent_sources id is reserved: the hub has no personal agents source of its own (extension_agents.go).
-	if err := reg.AddBuiltinTranslated(cuaManifest(h), "", false, cuaTranslations()); err != nil { // off until the user turns it on (computer.go)
-		h.logf("plugin cua: %v", err)
-	}
-	if err := reg.AddBuiltinTranslated(egoManifest(h), "", false, egoTranslations()); err != nil { // the same, for ego lite (browser.go)
-		h.logf("plugin ego: %v", err)
-	}
-	if err := reg.AddBuiltinTranslated(iphoneManifest(h), "", false, iphoneTranslations()); err != nil { // the same, for paired iPhones (iphone.go)
-		h.logf("plugin iphone: %v", err)
-	}
+	h.addModulePrograms(reg)             // computer, browser and iPhone control (builtin_program_registry.go)
 	h.addVoiceExtension(ctx, reg, store) // `personad voice`, taking hub.json's entry of it over (voice_extension.go)
 	for _, m := range modapi.ExtensionModules() {
 		reg.HoldModule(string(m.ID), !h.modules().On(string(m.ID)))

@@ -16,7 +16,7 @@ func TestComputerUseProgramSeamPresentInFullBuild(t *testing.T) {
 			t.Fatalf("BuiltinProgramModule(%q) = %q, %v; want computer-use, true", id, mod, ok)
 		}
 	}
-	if !builtinext.BuiltinProgramModulePresent("computer-use") {
+	if _, present := builtinext.BuiltinProgramModulePresent("computer-use"); !present {
 		t.Fatal("computer-use provider must be marked present in a full build")
 	}
 }

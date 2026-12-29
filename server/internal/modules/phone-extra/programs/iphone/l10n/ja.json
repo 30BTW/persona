@@ -1,0 +1,24 @@
+{
+  "name": "iPhone操作",
+  "description": "コンピューターとペアリングしたiPhoneをアシスタントが操作できるようにします：画面の確認、タップ、スワイプ、入力、スクリーンショット。そのコンピューターでiPhoneをペアリングし、そのiPhoneのPersonaで許可してください。",
+  "configuration": {
+    "confirm": {
+      "title": "操作のたびにスマートフォンで確認",
+      "description": "オンにすると、タップ、スワイプ、入力のたびに確認します。オフのときは支払い、送信、削除など重要な操作だけ確認します"
+    },
+    "machines": {
+      "title": "iPhoneを操作できるコンピューター",
+      "description": "アシスタントは、ここでオンにしたコンピューターのうちiPhoneとペアリング済みのものを通してだけ操作します。すぐに反映され、コンピューターのページの「このコンピューターを通してアシスタントにiPhoneを操作させる」と同じです"
+    },
+    "phones": {
+      "title": "操作を許可したiPhone",
+      "description": "各iPhoneは、自身のPersona › 設定 › デバイスと Persona サーバー › このiPhoneで許可するとここに追加されます。ここにないiPhoneをアシスタントが操作することはありません"
+    },
+    "self_apps": {
+      "title": "iPhone上のPersonaアプリ"
+    },
+    "self_names": {
+      "title": "iPhone上のPersonaアプリの名前"
+    }
+  }
+}

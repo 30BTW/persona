@@ -453,25 +453,6 @@ func TestIPhoneSystems(t *testing.T) {
 	}
 }
 
-// The manifest is English with its own translations, and its settings are the form the plugin page draws.
-func TestIPhoneManifest(t *testing.T) {
-	h, _ := extensionTestHub(t)
-	p := h.extensions.reg.Snapshot(iphoneExtensionID)
-	if p == nil || p.Manifest.Name != "Phone control" || p.L10n.Name(i18n.ZhHans, p.Manifest.Name) != i18n.T(i18n.ZhHans, "hub-iphone.manifest_name") {
-		t.Fatalf("%+v", p)
-	}
-	var cfg struct {
-		Properties map[string]any `json:"properties"`
-	}
-	if err := json.Unmarshal(p.Manifest.Configuration, &cfg); err != nil || len(cfg.Properties) != 5 {
-		t.Fatalf("%v %s", err, p.Manifest.Configuration)
-	}
-	if order := string(p.Manifest.Configuration); strings.Index(order, `"machines"`) > strings.Index(order, `"phones"`) ||
-		strings.Index(order, `"phones"`) > strings.Index(order, `"confirm"`) {
-		t.Fatal(order)
-	}
-}
-
 func TestIPhoneToolsGolden(t *testing.T) {
 	var tools []proto.Tool
 	for _, n := range []string{"iphone_status", "iphone_look", "iphone_do"} {

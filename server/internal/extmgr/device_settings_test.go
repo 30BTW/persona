@@ -122,8 +122,13 @@ func TestDeviceSettingsWriteTheSameRow(t *testing.T) {
 		if code, out := call(t, mux, "PUT", step.path, step.token, step.body); code != 200 {
 			t.Fatalf("PUT %s %s: %d %v", step.path, step.body, code, out)
 		}
-		if row := store.row(step.id); string(row.Config) != step.want || !row.Enabled {
+		row := store.row(step.id)
+		if string(row.Config) != step.want || !row.Enabled {
 			t.Errorf("PUT %s %s wrote\n%s, want\n%s", step.path, step.body, row.Config, step.want)
+		}
+		// An earlier release reads only a built-in's row of this very id.
+		if row.ID != step.id || row.StorageKey() != step.id || row.Source != extension.SourceBuiltin {
+			t.Errorf("PUT %s %s wrote a row an earlier release does not read: %+v", step.path, step.body, row)
 		}
 	}
 	// The old addresses read what the pages wrote.

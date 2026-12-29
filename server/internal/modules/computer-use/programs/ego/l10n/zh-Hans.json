@@ -1,0 +1,14 @@
+{
+  "name": "浏览器（ego lite）",
+  "description": "让助手在你的电脑上通过浏览器打开网页、点按、填表和截图（Mac 使用 ego lite，Linux 使用本地回环 Chromium CDP），复用你已登录的网站。Mac 需安装 ego lite 并完成首次设置；Linux 需配置 PERSONA_BROWSER_CDP_PORT 或 PERSONA_BROWSER_CDP_URL。",
+  "configuration": {
+    "confirm": {
+      "title": "操作前在手机上确认",
+      "description": "打开后，助手每次在浏览器里跑脚本（打开网页、点按、填表）之前先在手机上问你；关着时直接做，记进 Persona 服务器的日志"
+    },
+    "machines": {
+      "title": "能用的浏览器",
+      "description": "只有在这里打开的电脑上，助手才能使用浏览器（Mac 用 ego lite，Linux 用本地回环 Chromium CDP）。开关即时生效，和该电脑机器页上的「允许助手用这台的浏览器」是同一个。"
+    }
+  }
+}

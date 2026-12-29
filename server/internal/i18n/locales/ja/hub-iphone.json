@@ -3,14 +3,6 @@
   "err_off": "iPhone操作の拡張機能がオフか、このコンピューターはiPhoneに接続できません",
   "err_consent_device": "iPhoneの操作を許可できるのは、サインイン済みのご自身のPersonaアプリだけです",
   "err_no_device": "どのiPhoneか指定されていません",
-  "manifest_name": "iPhone操作",
-  "manifest_description": "コンピューターとペアリングしたiPhoneをアシスタントが操作できるようにします：画面の確認、タップ、スワイプ、入力、スクリーンショット。そのコンピューターでiPhoneをペアリングし、そのiPhoneのPersonaで許可してください。",
-  "manifest_machines_title": "iPhoneを操作できるコンピューター",
-  "manifest_machines_description": "アシスタントは、ここでオンにしたコンピューターのうちiPhoneとペアリング済みのものを通してだけ操作します。すぐに反映され、コンピューターのページの「このコンピューターを通してアシスタントにiPhoneを操作させる」と同じです",
-  "manifest_phones_title": "操作を許可したiPhone",
-  "manifest_phones_description": "各iPhoneは、自身のPersona › 設定 › デバイスと Persona サーバー › このiPhoneで許可するとここに追加されます。ここにないiPhoneをアシスタントが操作することはありません",
-  "manifest_confirm_title": "操作のたびにスマートフォンで確認",
-  "manifest_confirm_description": "オンにすると、タップ、スワイプ、入力のたびに確認します。オフのときは支払い、送信、削除など重要な操作だけ確認します",
   "err_not_enabled": "このコンピューターではiPhone操作がオンになっていません",
   "err_no_helper": "このコンピューター用のiPhoneヘルパーはまだリリースにありません",
   "err_helper_unreachable": "リリースのサイトに接続できず、iPhoneヘルパーが見つかりません。しばらくしてからもう一度お試しください",
@@ -91,7 +83,5 @@
   "card_act_launch": "{app} を開く",
   "card_act_terminate": "{app} を終了",
   "card_act_wait": "待機",
-  "card_act_type_count": "{count} 文字を入力",
-  "manifest_self_apps_title": "iPhone上のPersonaアプリ",
-  "manifest_self_names_title": "iPhone上のPersonaアプリの名前"
+  "card_act_type_count": "{count} 文字を入力"
 }

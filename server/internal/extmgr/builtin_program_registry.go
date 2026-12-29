@@ -10,9 +10,15 @@ package extmgr
 // gates (browser.go / computer.go / iphone.go) use the Manager methods below.
 
 import (
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"maps"
 	"slices"
 
 	"github.com/nwverse/persona/server/internal/builtinext"
+	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -43,7 +49,56 @@ func (h *Manager) programModuleOn(programID string) bool {
 	if !ok {
 		return true // no owner registered: core-provided, not switch- or build-gated
 	}
-	return programModuleEnabled(true, builtinext.BuiltinProgramModulePresent(mod), h.modules().On(mod))
+	_, present := builtinext.BuiltinProgramModulePresent(mod)
+	return programModuleEnabled(true, present, h.modules().On(mod))
+}
+
+// addModulePrograms puts the built-in programs the manager calls on the computers (builtinPrefixes) in the registry, each
+// as its module defines it, off until the user turns it on. The registry keeps each one's switch and settings in its
+// extension row and shows them under its id to the extension routes and the extension.<id> setting. A module switched
+// off keeps its programs here, so what is stored can still be read and a consent taken back; programModuleOn withdraws
+// what they offer. A build without the module has no definition and lists no such extension: Load sets a saved row aside
+// unread and unchanged, for a build that has the module.
+func (h *Manager) addModulePrograms(reg *extension.Registry) {
+	for _, id := range slices.Sorted(maps.Values(builtinPrefixes)) {
+		owner, _ := builtinProgramModule(id)
+		programs, ok := builtinext.BuiltinProgramModulePresent(owner)
+		if !ok {
+			continue
+		}
+		if err := h.addModuleProgram(reg, programs, id); err != nil {
+			h.logf("plugin %s: %v", id, err)
+		}
+	}
+}
+
+func (h *Manager) addModuleProgram(reg *extension.Registry, programs fs.FS, id string) error {
+	raw, err := fs.ReadFile(programs, id+"/manifest.json")
+	if err != nil {
+		return err
+	}
+	var m extension.Manifest
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return err
+	}
+	if m.ID != id || !m.Node.Builtin() {
+		return fmt.Errorf("its module defines %q, not this built-in program", m.ID)
+	}
+	m.Version = h.version
+	translations := extension.Translations{}
+	for _, lang := range i18n.Langs {
+		if lang == i18n.En { // the manifest's own text
+			continue
+		}
+		raw, err := fs.ReadFile(programs, id+"/"+extension.L10nDir+"/"+string(lang)+".json")
+		if err != nil {
+			return err
+		}
+		if translations[lang], err = extension.ParseTranslation(raw); err != nil {
+			return fmt.Errorf("%s/%s.json: %w", extension.L10nDir, lang, err)
+		}
+	}
+	return reg.AddBuiltinTranslated(&m, "", false, translations)
 }
 
 // modernBuiltinProgramInfo reports whether info comes from a node new enough that an empty builtin_programs list is

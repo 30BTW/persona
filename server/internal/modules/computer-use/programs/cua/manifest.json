@@ -1,0 +1,129 @@
+{
+  "manifest_version": 1,
+  "id": "cua",
+  "name": "Computer use (Cua)",
+  "description": "Let the assistant control your Mac: see windows and the screen, click, type and take screenshots. It uses Cua Driver or LCU (amontlabs/lcu, which needs the official ChatGPT desktop app). Approvals happen on your phone and on the web.",
+  "homepage": "https://github.com/trycua/cua",
+  "node": {
+    "command": "builtin",
+    "machines": "machines"
+  },
+  "contributes": {
+    "computer": [
+      {
+        "id": "cua",
+        "name": "Cua Driver"
+      }
+    ]
+  },
+  "configuration": {
+    "type": "object",
+    "properties": {
+      "machines": {
+        "type": "array",
+        "title": "Computers that may be controlled",
+        "description": "The assistant can control only a Mac switched on here. The switch takes effect at once and is the same control as “Allow the assistant to control this computer” on that computer's page.",
+        "items": {
+          "type": "string",
+          "format": "machine",
+          "x-os": [
+            "darwin"
+          ]
+        },
+        "uniqueItems": true
+      },
+      "backend": {
+        "type": "string",
+        "title": "Control backend",
+        "description": "Cua Driver uses cua.ai's driver. LCU uses the local amontlabs/lcu (it needs the runtime supplied by an installed official ChatGPT desktop app; Persona neither downloads nor signs in to it). Approvals happen on the phone and the web, not inside Claude or Codex. Auto uses LCU when LCU and ChatGPT are installed, otherwise Cua Driver. Click sounds and the Agent cursor apply to Cua Driver only.",
+        "oneOf": [
+          {
+            "const": "cua",
+            "title": "Cua Driver"
+          },
+          {
+            "const": "lcu",
+            "title": "LCU"
+          },
+          {
+            "const": "auto",
+            "title": "Auto"
+          }
+        ],
+        "default": "cua"
+      },
+      "confirm": {
+        "type": "boolean",
+        "title": "Ask on the phone before acting",
+        "description": "When on, the assistant asks you on your phone before every click, typing, key press, or app open/close; when off, it acts directly and records the action in the Persona server's log.",
+        "default": false
+      },
+      "app_approval": {
+        "type": "boolean",
+        "title": "Ask the first time an app is operated",
+        "description": "The first time the assistant operates an app on a Mac (or views the whole screen), it asks once on the phone; choosing “Always allow” remembers it and it can be removed on the computer's page. Terminal, System Settings, Keychain Access, password managers and Persona are asked every time.",
+        "default": true
+      },
+      "no_auto_lock": {
+        "type": "array",
+        "title": "Do not auto-lock while the extension is on",
+        "description": "A switched-on Mac stays awake and does not idle-lock while the extension is on (Persona on that Mac holds caffeinate and changes no system settings); it returns to normal 30 minutes after disconnecting from the Persona server. Manual lock and closing the lid still work.",
+        "items": {
+          "type": "string",
+          "format": "machine",
+          "x-os": [
+            "darwin"
+          ]
+        },
+        "uniqueItems": true,
+        "x-confirm": "With this on, the Mac stays awake and never idle-locks while the extension is on, so anyone sitting in front of it can use it directly. It returns to normal 30 minutes after disconnecting from the Persona server."
+      },
+      "screen_x264": {
+        "type": "array",
+        "title": "Encode the live screen with x264",
+        "description": "On a direct LAN connection, the live screen is encoded with your own ffmpeg (with libx264, e.g. from Homebrew): about 6 ms faster per frame but more CPU. Persona does not bundle x264 or ffmpeg; if they are missing, the LAN is not direct, or the encoder cannot keep up, the system encoder is used.",
+        "items": {
+          "type": "string",
+          "format": "machine",
+          "x-os": [
+            "darwin"
+          ]
+        },
+        "uniqueItems": true,
+        "x-confirm": "With this on, the Mac encodes the live screen with your own ffmpeg over a direct LAN. x264 is GPL software that Persona does not bundle; it uses more CPU and falls back to the system encoder automatically if it cannot keep up."
+      },
+      "keep_awake": {
+        "type": "boolean",
+        "title": "Keep awake while operating or viewing VNC",
+        "description": "While the assistant operates that Mac or someone is viewing its screen, it does not sleep or idle-lock; the hold is removed 10 minutes after the last operation or after the screen view closes. No system settings are changed.",
+        "default": true
+      },
+      "click_sound": {
+        "type": "string",
+        "title": "Click sound",
+        "description": "When the assistant clicks or types on a Mac, that Mac plays a system sound so people nearby can hear it moving. Foreground clicks raise the window and move the real mouse; background clicks do not move the cursor.",
+        "oneOf": [
+          {
+            "const": "none",
+            "title": "None"
+          },
+          {
+            "const": "foreground",
+            "title": "Foreground clicks only"
+          },
+          {
+            "const": "all",
+            "title": "Foreground and background clicks"
+          }
+        ],
+        "default": "none"
+      },
+      "show_cursor": {
+        "type": "boolean",
+        "title": "Show the Agent cursor",
+        "description": "When the assistant and the computer's Agent operate through Cua Driver, a cursor is drawn on the screen so you can see where it clicks during VNC viewing. Changing this restarts the Cua Driver background process on switched-on Macs and may interrupt an operation briefly.",
+        "default": true
+      }
+    }
+  }
+}

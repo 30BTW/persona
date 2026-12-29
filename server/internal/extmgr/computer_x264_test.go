@@ -39,24 +39,3 @@ func TestScreenX264Switch(t *testing.T) {
 		t.Fatalf("the Mac's switch off: x264 must be too: %+v", c)
 	}
 }
-
-// The plugin's settings form offers it per Mac, asking first, like no_auto_lock.
-func TestScreenX264IsAPerMacListThatAsksFirst(t *testing.T) {
-	var schema struct {
-		Properties map[string]struct {
-			Type    string `json:"type"`
-			Confirm string `json:"x-confirm"`
-			Items   struct {
-				Format string   `json:"format"`
-				OS     []string `json:"x-os"`
-			} `json:"items"`
-		} `json:"properties"`
-	}
-	if err := json.Unmarshal([]byte(string(cuaConfigSchema())), &schema); err != nil {
-		t.Fatal(err)
-	}
-	p, ok := schema.Properties["screen_x264"]
-	if !ok || p.Type != "array" || p.Confirm == "" || p.Items.Format != "machine" || len(p.Items.OS) != 1 || p.Items.OS[0] != "darwin" {
-		t.Fatalf("screen_x264 = %+v", p)
-	}
-}

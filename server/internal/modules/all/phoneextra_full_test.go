@@ -13,7 +13,7 @@ func TestPhoneExtraProgramSeamPresentInFullBuild(t *testing.T) {
 	if mod, ok := builtinext.BuiltinProgramModule("iphone"); !ok || mod != "phone-extra" {
 		t.Fatalf("BuiltinProgramModule(iphone) = %q, %v; want phone-extra, true", mod, ok)
 	}
-	if !builtinext.BuiltinProgramModulePresent("phone-extra") {
+	if _, present := builtinext.BuiltinProgramModulePresent("phone-extra"); !present {
 		t.Fatal("phone-extra provider must be marked present in a full build")
 	}
 }
