@@ -18,17 +18,64 @@ func TestReviewCreateStateMostCreateViewBackLongDescAndDraftID(t *testing.T) {
 	f := newFakeYouTrack(t)
 	a := f.app()
 
-	t.Run("review-create rejects description exceeding wire.StateMost", func(t *testing.T) {
+	t.Run("review-create degrades oversized core state to safe root", func(t *testing.T) {
 		res, err := a.action(t.Context(), &ext.UIRequest{UIParams: wire.UIParams{
 			Locale: "zh-Hans", UIVersion: 6, Action: "review-create",
 			State:  ext.EncodeState(pageState{Mode: "create", ProjectID: "0-7", ProjectName: "Reading", DraftID: "draft-big"}),
 			Values: map[string]string{"project_id": "0-7", "summary": "Big draft", "description": strings.Repeat("文", 6000)},
 		}})
-		if err == nil {
-			if res == nil || res.View == nil || wire.CheckView(res.View) != nil {
-				t.Fatalf("review-create returned an oversized View without error: %v", wire.CheckView(res.View))
+		if err != nil {
+			t.Fatalf("review-create failed instead of degrading state: %v", err)
+		}
+		if res == nil || res.View == nil {
+			t.Fatal("review-create returned no view")
+		}
+		if err := wire.CheckView(res.View); err != nil {
+			t.Fatalf("review-create returned an invalid View: %v", err)
+		}
+		if res.View.State != "{}" {
+			t.Fatalf("oversized review state = %q, want safe root {}", res.View.State)
+		}
+		// The draft stays visible on the review page even though the state
+		// fell back to the safe root.
+		items := res.View.Sections[0].Items
+		if len(items) == 0 || items[0].Text != "Big draft" {
+			t.Fatalf("oversized review lost the pending summary: %+v", items)
+		}
+		foundDesc := false
+		for _, item := range items {
+			if strings.Contains(item.Text, "文") {
+				foundDesc = true
+				break
 			}
-			t.Fatal("expected error for >16KB review state")
+		}
+		if !foundDesc {
+			t.Fatalf("oversized review lost the pending description: %+v", items)
+		}
+	})
+
+	t.Run("create form keeps raw draft fields when state falls back to safe root", func(t *testing.T) {
+		desc := strings.Repeat("文", maxDescriptionChars)
+		v, err := a.page(t.Context(), &ext.UIRequest{UIParams: wire.UIParams{Locale: "en", UIVersion: 6}}, pageState{
+			Mode: "create", ProjectID: "0-7", ProjectName: "Reading", DraftID: "draft-big", Summary: "Big draft", Description: desc,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := wire.CheckView(v); err != nil {
+			t.Fatal(err)
+		}
+		if v.State != "{}" {
+			t.Fatalf("oversized create state = %q, want safe root {}", v.State)
+		}
+		fields := map[string]string{}
+		for _, item := range v.Sections[0].Items {
+			if item.Type == wire.ComponentField {
+				fields[item.Name] = item.Value
+			}
+		}
+		if fields["project_id"] != "0-7" || fields["summary"] != "Big draft" || !strings.HasPrefix(fields["description"], "文") {
+			t.Fatalf("create form dropped raw draft fields: project=%q summary=%q descLen=%d", fields["project_id"], fields["summary"], len([]rune(fields["description"])))
 		}
 	})
 
