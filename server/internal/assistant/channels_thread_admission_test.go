@@ -222,7 +222,7 @@ func TestChannelReceiveDualTopicKeepsOrderWhenAliasArrives(t *testing.T) {
 
 func receiveAdmissionMessage(t *testing.T, s *Service, id, text, thread string) {
 	t.Helper()
-	raw, err := json.Marshal(map[string]string{"id": id, "text": text, "thread": thread, "forward": "synthetic preceding context", "quote": "synthetic quoted message"})
+	raw, err := json.Marshal(map[string]any{"owner": true, "id": id, "text": text, "thread": thread, "forward": "synthetic preceding context", "quote": "synthetic quoted message"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -288,7 +288,7 @@ func TestChannelReceiveLegacyResetOrdersStructuredTopic(t *testing.T) {
 		}
 	}
 	dual := testDualThreadMessage()
-	dual.ID, dual.Text = "dual", "/new"
+	dual.ID, dual.Text, dual.Owner = "dual", "/new", new(true)
 	receive(dual)
 	waitAdmissionDrained(t, s)
 	before := s.storedThreadBindingForTest("examplechat", testTopicThreadKey)
@@ -307,7 +307,7 @@ func TestChannelReceiveLegacyResetOrdersStructuredTopic(t *testing.T) {
 		return s.chans.bindings.Tail(channelpace.NewBindingKey(before.channel, before.topic, before.channelGeneration))
 	}
 	start := tail()
-	receive(channel.Message{ID: "legacy-reset", Text: "/new", Thread: testLegacyThreadKey})
+	receive(channel.Message{Owner: new(true), ID: "legacy-reset", Text: "/new", Thread: testLegacyThreadKey})
 	if reset := tail(); start == nil || reset == nil || reset == start {
 		t.Fatal("legacy /new did not join the structured delivery's queue")
 	}
@@ -483,7 +483,7 @@ func TestChannelReceiveClaimReservesBeforePersistence(t *testing.T) {
 	receive := func(id, text string) <-chan error {
 		done := make(chan error, 1)
 		go func() {
-			raw, _ := json.Marshal(map[string]string{"id": id, "text": text, "thread": "topic"})
+			raw, _ := json.Marshal(map[string]any{"owner": true, "id": id, "text": text, "thread": "topic"})
 			done <- s.ChannelReceive(context.Background(), ChannelReceive{Channel: "examplechat", Message: raw})
 		}()
 		return done

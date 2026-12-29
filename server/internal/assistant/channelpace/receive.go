@@ -74,13 +74,19 @@ func Receive(ctx context.Context, b ReceiveBook, data botcard.CommandData, bindi
 	// message waits, so a private chat loses nothing.
 	refused := notOwners(m)
 	if m.Owner == nil && !refused {
-		refused = plugin().Kind == channel.KindMention
+		refused = plugin().Kind != channel.KindIM || strings.HasPrefix(strings.TrimSpace(m.Text), "/")
 		if pluginErr != nil {
 			return nil, false, NewRetry(pluginErr)
 		}
 	}
 	if refused {
 		return nil, false, errors.New(i18n.T(b.BotLang(ctx), "assistant-channels_plugin.mention_owner_required"))
+	}
+	// Older IM plugins may deliver ordinary text without an attestation.
+	// Never consume that text as an owner command or an answer to a pending card.
+	if !m.VerifiedOwner() {
+		run, err := hooks.forward(m, plugin())
+		return run, false, err
 	}
 	text := strings.TrimSpace(m.Text)
 	if strings.HasPrefix(text, "/") && len(m.Images) == 0 && len(m.Files) == 0 {

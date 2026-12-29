@@ -14,6 +14,7 @@ import (
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/approvaldurable"
+	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -553,11 +554,11 @@ func TestFeishuOwnerSendDetachesPendingCommandApproval(t *testing.T) {
 	preparedTestConversation(ft)
 
 	feishuDone := startDetachedTest(t, ft, detachedTestCard("ix_feishu_owner_detach"))
-	rt := resolvedTarget{
-		machine: "mac",
-		session: proto.Session{MachineID: "mac", SessionID: "s1", Assistant: true},
-	}
-	if err := ft.s.startBotRun(context.Background(), rt, botTarget{Kind: targetMain}, "om_owner_1", "om_owner_1", "飞书发来的新消息", nil, "", "", nil, nil); err != nil {
+	rt := resolvedTarget{machine: "mac", session: proto.Session{MachineID: "mac", SessionID: "s1", Assistant: true}}
+	var ev botcard.MessageEvent
+	ev.Message.MessageID, ev.Sender.SenderType, ev.Sender.SenderID.OpenID = "om_owner_1", "user", "ou_owner"
+	ctx := botcard.WithMessageOwner(t.Context(), ev, "ou_owner")
+	if err := ft.s.startBotRun(ctx, rt, botTarget{Kind: targetMain}, "om_owner_1", "om_owner_1", "A new message", nil, "", "", nil, nil); err != nil {
 		t.Fatalf("startBotRun: %v", err)
 	}
 	select {

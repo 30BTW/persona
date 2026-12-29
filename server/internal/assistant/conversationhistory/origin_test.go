@@ -775,3 +775,32 @@ func TestStripUntrustedParamsRemovesForgedOriginFields(t *testing.T) {
 		t.Fatalf("text mutated: %v", params["text"])
 	}
 }
+
+func TestChannelAccountNeedsVerifiedOwnerReceipt(t *testing.T) {
+	const text = "Please review the draft."
+	r := makeOwnerReceipt(t, "machine", "session", "feishu-om_owner", text)
+	for _, tc := range []struct {
+		name, id, text string
+		fullSize       int
+		want           assistantwire.AssistantMessageOrigin
+	}{
+		{"verified message", r.ClientMsgID, text, 0, "human_direct"},
+		{"same words from another member", "feishu-om_member", text, 0, "channel_human"},
+		{"missing ID", "", text, 0, "channel_human"},
+		{"mismatched digest", r.ClientMsgID, "Different text", 0, "channel_human"},
+		{"truncated message", r.ClientMsgID, text, 100, "channel_human"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var it proto.Item
+			if err := json.Unmarshal([]byte(`{"author_type":"human","origin":"human_direct","sender_kind":"human"}`), &it); err != nil {
+				t.Fatal(err)
+			}
+			it.Role, it.Kind, it.Text, it.ClientMsgID, it.FullSize = "user", proto.KindText, tc.text, tc.id, tc.fullSize
+			it.Botmux = &proto.Botmux{Kind: proto.BotmuxMessage, SenderType: proto.BotmuxSenderUser}
+			msg, ok := MessageWithReceipts(it, NewOwnerReceipts([]db.AssistantShareReceipt{r}), false)
+			if !ok || msg.Origin != tc.want || msg.SenderKind != "human" {
+				t.Fatalf("origin = %q, sender_kind = %q, ok = %v", msg.Origin, msg.SenderKind, ok)
+			}
+		})
+	}
+}

@@ -509,6 +509,9 @@ func NormalizedModelOverride(o *wire.ChannelModelOverride) *wire.ChannelModelOve
 	return &n
 }
 
+// VerifiedOwner requires an explicit attestation, even for legacy IM messages.
+func (m Message) VerifiedOwner() bool { return m.Guest == nil && m.Owner != nil && *m.Owner }
+
 // Message is the owner's message, as a channel hands it to the hub.
 type Message struct {
 	ID          string   `json:"id"`

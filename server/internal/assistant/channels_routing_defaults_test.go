@@ -119,7 +119,7 @@ func TestUnconfiguredChannelKeepsLegacyGroupRouting(t *testing.T) {
 	registerAssistantSession(f, "existing")
 	receive := func(id, text string) {
 		t.Helper()
-		m := channel.Message{ID: id, Text: text, ChatID: "group", ChatKind: channel.ChatKindGroup, Thread: key}
+		m := channel.Message{Owner: new(true), ID: id, Text: text, ChatID: "group", ChatKind: channel.ChatKindGroup, Thread: key}
 		raw, err := json.Marshal(m)
 		if err != nil {
 			t.Fatal(err)

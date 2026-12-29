@@ -188,7 +188,7 @@ type routing[R any] struct {
 
 func (r *routing[R]) message(thread, text string) channel.Message {
 	r.messages++
-	return channel.Message{ID: fmt.Sprint("m", r.messages), Thread: thread, Text: text}
+	return channel.Message{ID: fmt.Sprint("m", r.messages), Thread: thread, Text: text, Owner: new(true)}
 }
 
 func (r *routing[R]) admit(t *rapid.T, p place) held[R] {

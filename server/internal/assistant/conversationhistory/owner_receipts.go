@@ -119,12 +119,12 @@ func (r OwnerReceipts) Matches(it proto.Item, allowFirstTurn bool) bool {
 		}
 	}
 	if allowFirstTurn && it.ClientMsgID == "" && r.hasFirstTurn {
-		return firstTurnDigestMatches(it, r.firstTurnDigest)
+		return strictReceiptDigestMatches(it, r.firstTurnDigest)
 	}
 	return false
 }
 
-func firstTurnDigestMatches(it proto.Item, wantDigest string) bool {
+func strictReceiptDigestMatches(it proto.Item, wantDigest string) bool {
 	if wantDigest == "" || it.FullSize > 0 {
 		return false
 	}

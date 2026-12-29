@@ -838,16 +838,30 @@ func TestUIConcurrentActiveMeetingsRenderAndPreciseLeave(t *testing.T) {
 	}
 	assertValidSplitView(t, actRes.View)
 
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if len(svc.meeting.ActiveMeetings(bot.ID)) == 1 {
-			break
+	// Leave cancels a watcher. It leaves the active set after saving its final record.
+	waitActive := func(want int) []store.MeetingRecord {
+		t.Helper()
+		tick := time.NewTicker(5 * time.Millisecond)
+		defer tick.Stop()
+		timeout := time.After(2 * time.Second)
+		for {
+			active := svc.meeting.ActiveMeetings(bot.ID)
+			if len(active) == want {
+				return active
+			}
+			select {
+			case <-tick.C:
+			case <-timeout:
+				t.Fatalf("got %d active meetings, want %d", len(active), want)
+			}
 		}
-		time.Sleep(5 * time.Millisecond)
 	}
-	remaining := svc.meeting.ActiveMeetings(bot.ID)
+	remaining := waitActive(1)
 	if len(remaining) != 1 || remaining[0].MeetingID != rec2.MeetingID {
 		t.Fatalf("expected only Meeting Two to remain active after UI leave on Meeting One, got %+v", remaining)
 	}
-	_ = svc.meeting.Leave(ctx, bot.ID, rec2.MeetingID)
+	if err := svc.meeting.Leave(ctx, bot.ID, rec2.MeetingID); err != nil {
+		t.Fatal(err)
+	}
+	waitActive(0)
 }

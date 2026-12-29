@@ -22,10 +22,8 @@ import (
 // the Feishu message the answer threads under; it defaults to messageID. Card button replies carry a stable synthetic
 // messageID (idempotent client identity) while threading the answer under the real card message via replyTo.
 func (s *Service) startBotRun(ctx context.Context, rt resolvedTarget, t botTarget, messageID, replyTo, text string, images []proto.Image, probe, reaction string, ext map[string]string, start *proto.ExecutionSpec) error {
-	if replyTo == "" {
-		replyTo = messageID
-	}
-	run := &channel.Run{ID: "fb_" + messageID, Channel: channel.Feishu, ReplyTo: replyTo, Started: time.Now().UTC(), Label: rt.label,
+	owner := botcard.IsOwnerMessage(ctx, messageID)
+	run := &channel.Run{ID: "fb_" + messageID, Channel: channel.Feishu, ReplyTo: firstNonEmpty(replyTo, messageID), Started: time.Now().UTC(), Label: rt.label,
 		Probe: probe, Ext: ext}
 	if run.Ext == nil {
 		run.Ext = map[string]string{}
@@ -68,8 +66,10 @@ func (s *Service) startBotRun(ctx context.Context, rt resolvedTarget, t botTarge
 		if err != nil {
 			return err
 		}
-		sharedelegation.RecordAssistantOwnerText(ctx, s.store(), sess.MachineID, sess.SessionID, "", text)
-		run.MachineID, run.SessionID, run.TargetKind, run.Probe = s.turnResumeComponent().AdoptFeishuStart(sess.MachineID, sess.SessionID, messageID, text, targetPersona)
+		if owner {
+			sharedelegation.RecordAssistantOwnerText(ctx, s.store(), sess.MachineID, sess.SessionID, "", text)
+		}
+		run.MachineID, run.SessionID, run.TargetKind, run.Probe = s.turnResumeComponent().AdoptFeishuStart(sess.MachineID, sess.SessionID, messageID, text, targetPersona, owner)
 		if t.Task {
 			run.MsgIDs, run.Probe = []string{taskapp.ConversationMessageID(sess)}, ""
 		}
@@ -95,14 +95,19 @@ func (s *Service) startBotRun(ctx context.Context, rt resolvedTarget, t botTarge
 			p["images"] = images
 		}
 		if !t.Agent() {
-			s.UserSpoke(ctx, SessionRef{MachineID: rt.machine, SessionID: sid})
+			if owner {
+				s.UserSpoke(ctx, SessionRef{MachineID: rt.machine, SessionID: sid})
+			}
 			var err error
-			if p, err = s.SendParams(ctx, SendParams{MachineID: rt.machine, SessionID: sid, Params: p, ChannelOwner: true}); err != nil {
+			if p, err = s.messageParams(ctx, SendParams{MachineID: rt.machine, SessionID: sid, Params: p, ChannelOwner: owner}, owner); err != nil {
 				return err
 			}
 		}
 		if err := s.sendOnce(ctx, rt.machine, p); err != nil {
 			return err
+		}
+		if t.Agent() && owner {
+			sharedelegation.RecordAssistantOwnerText(ctx, s.store(), rt.machine, sid, id, text)
 		}
 	}
 	s.startChannelRun(run)

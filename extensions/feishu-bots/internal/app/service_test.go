@@ -431,3 +431,52 @@ func TestSummaryOnlyGroupStaysSilentOnBotAddedAndGroupMessages(t *testing.T) {
 		t.Fatalf("expected bot to stay completely silent in unconfigured summary group, got hubStarts=%d feishuOutgoing=%d", gotHub, gotOut)
 	}
 }
+
+func TestOnlyVerifiedOwnerCanGrantChatAccess(t *testing.T) {
+	for _, tc := range []struct {
+		name, owner, sender, kind string
+		allowed                   bool
+	}{
+		{"paired user", "ou_owner", "ou_owner", "user", true},
+		{"unpaired bot", "", "ou_member", "user", false},
+		{"missing identities", "", "", "user", false},
+		{"blank identities", " ", " ", "user", false},
+		{"other member", "ou_owner", "ou_member", "user", false},
+		{"missing sender", "ou_owner", "", "user", false},
+		{"unknown account type", "ou_owner", "ou_owner", "", false},
+		{"app with matching ID", "ou_owner", "ou_owner", "app", false},
+		{"bot with matching ID", "ou_owner", "ou_owner", "bot", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st, err := store.Open(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := st.UpsertBot(store.BotConfig{
+				ID: "example", Name: "Example", Enabled: true, AppID: "cli_example",
+				OwnerOpenID: tc.owner, PermitMode: store.PermitOwnerOnly,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if !tc.allowed {
+					t.Error("unverified sender triggered an API call")
+				}
+				w.WriteHeader(http.StatusForbidden)
+			}))
+			defer api.Close()
+			s := New("test", nil)
+			s.store = st
+			runner := &botRunner{cfg: cfg, client: feishu.NewClient(cfg.AppID, "example", "feishu").WithBaseURL(api.URL)}
+			var ev feishu.MessageEvent
+			ev.Sender.SenderType, ev.Sender.SenderID.OpenID = tc.kind, tc.sender
+			ev.Message.MessageID, ev.Message.ChatID, ev.Message.ChatType = "om_request", "oc_example", "p2p"
+			ev.Message.MessageType, ev.Message.Content = "text", `{"text":"/permit allow_chat"}`
+			s.handleMessageEvent(runner, ev)
+			if got := st.IsPermitted(cfg.ID, ev.Message.ChatID, "ou_visitor"); got != tc.allowed {
+				t.Fatalf("chat access = %v, want %v", got, tc.allowed)
+			}
+		})
+	}
+}

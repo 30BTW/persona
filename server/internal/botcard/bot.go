@@ -41,6 +41,23 @@ func FromOfficialConnection(ctx context.Context) bool {
 	return ctx.Value(officialConnectionKey{}) == true
 }
 
+type ownerMessageKey struct{}
+
+// WithMessageOwner binds the paired user's verified identity to this event alone.
+// Synthetic replies and other messages sharing the same context cannot inherit it.
+func WithMessageOwner(ctx context.Context, ev MessageEvent, owner string) context.Context {
+	id := ""
+	if ev.Sender.SenderType == "user" && strings.TrimSpace(owner) != "" && ev.Sender.SenderID.OpenID == owner {
+		id = ev.Message.MessageID
+	}
+	return context.WithValue(ctx, ownerMessageKey{}, id)
+}
+
+// IsOwnerMessage is independent of the stronger proof required for card actions.
+func IsOwnerMessage(ctx context.Context, id string) bool {
+	return id != "" && ctx.Value(ownerMessageKey{}) == id
+}
+
 type verifiedOwnerProofKey struct{}
 
 // WithVerifiedOwnerProof marks a card press the bot manager verified as the paired owner through the official

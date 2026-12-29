@@ -229,7 +229,7 @@ func TestIntegrationsGALegacyPluginThreadOnlyMatrix(t *testing.T) {
 			}
 
 			// /new in legacy thread resets only that thread binding without moving default channel target.
-			receive(json.RawMessage(`{"id":"leg_new","text":"/new","thread":"legacy:thread_42"}`))
+			receive(json.RawMessage(`{"id":"leg_new","owner":true,"text":"/new","thread":"legacy:thread_42"}`))
 			if boundThread(s, "legacy:thread_42") != "" {
 				t.Fatal("/new did not unbind legacy thread")
 			}

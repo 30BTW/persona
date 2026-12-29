@@ -18,7 +18,7 @@ func TestChannelNewSaveFailurePreservesThread(t *testing.T) {
 	s.store().(*memStore).FailPuts(errors.New("synthetic thread reset write failure"))
 
 	ctx := context.Background()
-	message := channel.Message{ID: "reset", Thread: thread, Text: "/new next message"}
+	message := channel.Message{Owner: new(true), ID: "reset", Thread: thread, Text: "/new next message"}
 	binding, _, err := s.threadBindingForTest(ctx, "examplechat", message)
 	if err != nil {
 		t.Fatal(err)

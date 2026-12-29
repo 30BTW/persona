@@ -67,7 +67,8 @@ func (s core) feishuRead(ev botcard.MessageEvent, st FeishuStatus) {
 	ctx, cancel := s.inboundCtx(ev.Message.MessageID)
 	defer cancel()
 	msg := ev.Message
-	if ev.Sender.SenderType != "user" || st.Owner == "" || ev.Sender.SenderID.OpenID != st.Owner {
+	ctx = botcard.WithMessageOwner(ctx, ev, st.Owner)
+	if !botcard.IsOwnerMessage(ctx, msg.MessageID) {
 		s.logf("bots: a /read that was not the owner's was dropped")
 		return
 	}

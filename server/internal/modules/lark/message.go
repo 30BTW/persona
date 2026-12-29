@@ -114,6 +114,7 @@ func (s core) feishuMessage(ev botcard.MessageEvent, st FeishuStatus, action str
 func (s core) feishuMessageOpt(ev botcard.MessageEvent, st FeishuStatus, action string, allowTopLevel, answerOnly bool) {
 	ctx, cancel := s.inboundCtx(ev.Message.MessageID)
 	defer cancel()
+	ctx = botcard.WithMessageOwner(ctx, ev, st.Owner)
 	msg := ev.Message
 	if s.botRecalled(msg.MessageID) {
 		s.finishForward(msg.MessageID)

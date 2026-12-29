@@ -83,18 +83,20 @@ func anchorKey(machine, session string) string {
 // ledger. The assistant root package replaces its original one-line assignment
 // with this one call, keeping the root line ratchet flat; all coordination lives
 // in this subpackage.
-func (c *Component) AdoptChannelStart(machine, session, contribution, replyTo, text string) (m, s, probe string, head bool) {
-	go c.RecordChannelFirstTurn(context.WithoutCancel(context.Background()), machine, session,
-		channel.ClientMsgID(contribution, replyTo), text)
+func (c *Component) AdoptChannelStart(machine, session, contribution, replyTo, text string, owner bool) (m, s, probe string, head bool) {
+	if owner {
+		go c.RecordChannelFirstTurn(context.Background(), machine, session, channel.ClientMsgID(contribution, replyTo), text)
+	}
 	return machine, session, "", true
 }
 
 // AdoptFeishuStart is the one-line replacement for the legacy built-in Feishu
 // new-conversation binding; it keeps the assistant root line ratchet flat while
 // vouching the first turn in the recovery ledger.
-func (c *Component) AdoptFeishuStart(machine, session, messageID, text, targetKind string) (m, s, kind, probe string) {
-	go c.RecordChannelFirstTurn(context.WithoutCancel(context.Background()), machine, session,
-		channel.ClientMsgID(channel.Feishu, messageID), text)
+func (c *Component) AdoptFeishuStart(machine, session, messageID, text, targetKind string, owner bool) (m, s, kind, probe string) {
+	if owner {
+		go c.RecordChannelFirstTurn(context.Background(), machine, session, channel.ClientMsgID(channel.Feishu, messageID), text)
+	}
 	return machine, session, targetKind, ""
 }
 

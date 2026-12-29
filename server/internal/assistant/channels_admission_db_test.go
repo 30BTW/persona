@@ -278,7 +278,7 @@ func TestPluginChannelAdmissionCrashHelper(t *testing.T) {
 	m := testDualThreadMessage()
 	m.ID, m.Text = "bridge", "Bridge request."
 	receiveDBAdmission(t, s, m)
-	m.Thread, m.ID, m.Text = "", "reset", "/new Fresh request."
+	m.Thread, m.ID, m.Text, m.Owner = "", "reset", "/new Fresh request.", new(true)
 	receiveDBAdmission(t, s, m)
 	m.ID, m.Text = "after", "After the reset."
 	receiveDBAdmission(t, s, m)
@@ -352,7 +352,7 @@ func TestPluginChannelReplaysDeliveryCheckpoint(t *testing.T) {
 			m := channel.Message{ID: "one", Thread: "topic", Text: "A follow-up."}
 			want, generation := "prior", uint64(1)
 			if kind == "first turn after reset" {
-				m.Text, want, generation = "/new A first turn.", "s1", 2
+				m.Text, m.Owner, want, generation = "/new A first turn.", new(true), "s1", 2
 			}
 			receiveDBAdmission(t, before, m)
 			var seq int64

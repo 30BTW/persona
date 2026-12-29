@@ -26,7 +26,7 @@ const threadHintsKeep = 200
 func (s core) threadMessage(ctx context.Context, ev botcard.MessageEvent, st FeishuStatus, content botcard.Content, action string, allowTopLevel, answerOnly bool) {
 	msg := ev.Message
 	// The hub checks the sender before handoff. A topic may reach an Agent, so check again here.
-	if ev.Sender.SenderType != "user" || st.Owner == "" || ev.Sender.SenderID.OpenID != st.Owner {
+	if !botcard.IsOwnerMessage(ctx, msg.MessageID) {
 		s.logf("bots: a group message not from the owner was dropped")
 		return
 	}

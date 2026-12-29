@@ -738,7 +738,7 @@ func (s *Service) handleMessageEvent(runner *botRunner, ev feishu.MessageEvent) 
 	}
 
 	isDM := ev.Message.ChatType == "p2p"
-	isOwner := cfg.OwnerOpenID == "" || senderOpenID == cfg.OwnerOpenID
+	isOwner := ev.Sender.SenderType == "user" && strings.TrimSpace(cfg.OwnerOpenID) != "" && senderOpenID == cfg.OwnerOpenID
 
 	// Slash commands (always owner-only).
 	if isOwner && (isDM || mentionedBot) && strings.HasPrefix(text, "/") {

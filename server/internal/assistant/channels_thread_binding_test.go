@@ -222,7 +222,7 @@ func TestThreadBindingQueuedNewKeepsAdmittedRoute(t *testing.T) {
 	receive := func(id, text string) {
 		t.Helper()
 		m := testDualThreadMessage()
-		m.ID, m.Text, m.Thread = id, text, ""
+		m.ID, m.Text, m.Thread, m.Owner = id, text, "", new(true)
 		receiveThreadMessage(t, s, m)
 	}
 	receive("first", "First topic message")
