@@ -532,15 +532,49 @@ func TestStateDegradationPreservesIdentityAndFallbackRoot(t *testing.T) {
 
 	createHuge := pageState{Mode: "create", TeamID: "team-1", ListID: "list-1", DraftID: "draft-1", Name: "Draft", Description: strings.Repeat("详", 30000)}
 	bound, raw = boundStateForView(createHuge)
-	if len(raw) > wire.StateMost || bound.Mode != "create" || bound.TeamID != "team-1" || bound.ListID != "list-1" || bound.DraftID != "draft-1" || bound.Description != "" {
-		t.Fatalf("create degraded = %+v raw=%d", bound, len(raw))
+	if raw != "{}" || bound.Mode != "" || bound.Description != "" {
+		t.Fatalf("oversized create draft = %+v raw=%q, want root state", bound, raw)
 	}
 	if _, err := readState(&ext.UIRequest{UIParams: wire.UIParams{State: raw}}); err != nil {
-		t.Fatalf("degraded create state rejected: %v", err)
+		t.Fatalf("fallback create state rejected: %v", err)
 	}
 	createView, err := a.page(t.Context(), r, bound)
 	if err != nil || wire.CheckView(createView) != nil {
-		t.Fatalf("next create page: %v %v", err, wire.CheckView(createView))
+		t.Fatalf("next root page after create fallback: %v %v", err, wire.CheckView(createView))
+	}
+
+	reviewCreateDisplay := pageState{Mode: "review-create", TeamID: "team-1", ListID: "list-1", DraftID: "draft-1", Name: "Keep title", Description: "Keep body", TeamName: strings.Repeat("N", wire.StateMost)}
+	bound, raw = boundStateForView(reviewCreateDisplay)
+	if len(raw) > wire.StateMost || bound.Mode != "review-create" || bound.Name != "Keep title" || bound.Description != "Keep body" || bound.TeamName != "" {
+		t.Fatalf("review-create display degradation = %+v raw=%d", bound, len(raw))
+	}
+	if _, err := readState(&ext.UIRequest{UIParams: wire.UIParams{State: raw}}); err != nil {
+		t.Fatalf("degraded review-create state rejected: %v", err)
+	}
+	reviewCreateView, err := a.page(t.Context(), r, bound)
+	if err != nil || wire.CheckView(reviewCreateView) != nil {
+		t.Fatalf("review-create view: %v %v", err, wire.CheckView(reviewCreateView))
+	}
+	reviewCreateHuge := pageState{Mode: "review-create", TeamID: "team-1", ListID: "list-1", DraftID: "draft-1", Name: strings.Repeat("题", 500), Description: strings.Repeat("详", 30000)}
+	if _, raw := boundStateForView(reviewCreateHuge); raw != "{}" {
+		t.Fatalf("oversized review-create core = %q, want {}", raw)
+	}
+
+	reviewEditDisplay := pageState{Mode: "review-edit", TeamID: "team-1", TaskID: "task-1", DraftID: "draft-1", Status: "in progress", TeamName: strings.Repeat("N", wire.StateMost)}
+	bound, raw = boundStateForView(reviewEditDisplay)
+	if len(raw) > wire.StateMost || bound.Mode != "review-edit" || bound.Status != "in progress" || bound.TeamName != "" {
+		t.Fatalf("review-edit display degradation = %+v raw=%d", bound, len(raw))
+	}
+	if _, err := readState(&ext.UIRequest{UIParams: wire.UIParams{State: raw}}); err != nil {
+		t.Fatalf("degraded review-edit state rejected: %v", err)
+	}
+	reviewEditView, err := a.page(t.Context(), r, bound)
+	if err != nil || wire.CheckView(reviewEditView) != nil {
+		t.Fatalf("review-edit view: %v %v", err, wire.CheckView(reviewEditView))
+	}
+	reviewEditHuge := pageState{Mode: "review-edit", TeamID: "team-1", TaskID: "task-1", DraftID: "draft-1", Status: strings.Repeat("s", wire.StateMost)}
+	if _, raw := boundStateForView(reviewEditHuge); raw != "{}" {
+		t.Fatalf("oversized review-edit core = %q, want {}", raw)
 	}
 
 	listsHuge := pageState{Mode: "lists", TeamID: "team-1", SpaceID: "space-1", SpaceName: strings.Repeat("N", wire.StateMost)}

@@ -329,14 +329,13 @@ func TestBareBearerBasicCredentialShapes(t *testing.T) {
 		"Basic cHJveHk6cGFzcw==",
 		"Basic dXNlcjpwYXNz",
 		"Basic dXNlcjpwYXNz==",
-		"Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abc123",
+		"Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abc12345",
 		"Bearer 123456",
 		"Basic 12345678",
 		`Basic "cHJveHk6cGFzcw=="`,
 		"Bearer abc123456789 tail",
 		"Bearer sk_live_abc12345.xyz987654",
 		"Bearer Ab3dEf9h.Gh1jKl2m",
-		"Basic my_live_token_abcdefgh.xyzabcdefgh",
 		"Bearer deadbeefcafebabe",
 		"Bearer aB3dE5fG",
 		"Bearer abc+defghijkl",
@@ -346,7 +345,7 @@ func TestBareBearerBasicCredentialShapes(t *testing.T) {
 		if !strings.Contains(out, "[redacted]") {
 			t.Fatalf("bare credential not redacted: %q -> %q", text, out)
 		}
-		for _, part := range []string{token, "cHJveHk6cGFzcw==", "dXNlcjpwYXNz", "eyJhbGciOiJIUzI1NiJ9", "123456", "12345678", "abc123456789", "sk_live_abc12345", "xyz987654", "Ab3dEf9h", "Gh1jKl2m", "my_live_token_abcdefgh", "deadbeefcafebabe", "aB3dE5fG", "abc+defghijkl"} {
+		for _, part := range []string{token, "cHJveHk6cGFzcw==", "dXNlcjpwYXNz", "eyJhbGciOiJIUzI1NiJ9", "123456", "12345678", "abc123456789", "sk_live_abc12345", "xyz987654", "Ab3dEf9h", "Gh1jKl2m", "deadbeefcafebabe", "aB3dE5fG", "abc+defghijkl"} {
 			if strings.Contains(out, part) {
 				t.Fatalf("bare credential leaked %q: %q -> %q", part, text, out)
 			}
@@ -384,6 +383,72 @@ func TestBareBearerBasicCredentialShapes(t *testing.T) {
 	}
 }
 
+func TestBareBearerBasicDottedJWTAndProse(t *testing.T) {
+	clickupClearProxyEnv(t)
+	for _, jwt := range []string{
+		"AbCdEfGhIjKlMnOp.QrStUvWxYzAbCdEf.MnOpQrStUvWxYzAb",
+		"eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJhbGljZSJ9.AbCdEfGhIjKlMnOp",
+		"eyJhbGciOiJub25lIn0.eyJzdWIiOiJhbGljZSJ9.AbCdEfGhIjKlMnOp",
+		"eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJhbGljZSJ9.eyJhdWQiOiJhc2FuYSJ9",
+	} {
+		for _, scheme := range []string{"Bearer", "Basic"} {
+			for _, text := range []string{scheme + " " + jwt + " next", scheme + " \"" + jwt + "\" next"} {
+				out := redactSecrets(text, "unrelated-token")
+				if strings.Contains(out, jwt) || strings.Contains(out, "AbCdEfGhIjKlMnOp") || strings.Contains(out, "eyJhbGci") {
+					t.Fatalf("%s token %q leaked in %q", scheme, jwt, out)
+				}
+				if !strings.Contains(out, "[redacted]") || !strings.HasSuffix(out, " next") {
+					t.Fatalf("%s token %q output wrong: %q", scheme, jwt, out)
+				}
+			}
+		}
+	}
+	for _, sample := range []string{
+		"Basic version.2026.01.release",
+		"Basic Version.Release.Candidate",
+		"Basic Configuration.Settings.Development",
+		"Basic architecture.planning.document",
+		"Basic Report.Final.Draft",
+		"Basic notes/plan.md",
+		"Basic readme_v2.md",
+		"Basic phase1",
+		"Basic 2026-01",
+		"Bearer service." + "internal" + ".example",
+		"Bearer alpha.beta.gamma",
+		"Bearer example.domain.name",
+		"Bearer Release.Candidate.Notes",
+		"Basic some_very_long_variable_name",
+		"Basic note_v1.2.md",
+		"Basic my_live_token_abcdefgh.xyzabcdefgh",
+	} {
+		if got := redactSecrets(sample, "unrelated-token"); got != sample {
+			t.Fatalf("ordinary dotted or identifier text %q changed to %q", sample, got)
+		}
+	}
+	for _, token := range []string{
+		"Configuration.Settings.Development",
+		"Short.AbcDefGhIjKlMnOp.QrStUvWxYzAbCdEf",
+		"AbCdEfGhIjKlMnOp.QrStUvWxYzAbCdEf.Shortword",
+		"AbCdEfGhIjKlMnOp.QrStUvWxYzAbCdEf.MnOpQrStUvWxYzAb.Extra",
+		"some_very_long_variable_name",
+	} {
+		if looksLikeCredentialToken(token) {
+			t.Fatalf("dotted prose or identifier token %q matched the credential heuristic", token)
+		}
+	}
+	if !looksLikeCredentialToken("AbCdEfGhIjKlMnOp.QrStUvWxYzAbCdEf.MnOpQrStUvWxYzAb") {
+		t.Fatal("no-digit base64url JWT did not match the credential heuristic")
+	}
+	for _, tc := range []struct{ in, want string }{
+		{"Bearer ab+cdefg", "Bearer [redacted]"},
+		{"Bearer abc~defgh", "Bearer [redacted]"},
+	} {
+		if got := redactSecrets(tc.in, "unrelated-token"); got != tc.want {
+			t.Fatalf("strong symbol token %q -> %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
 func TestAuthHeadersSameLineAndAcrossLines(t *testing.T) {
 	clickupClearProxyEnv(t)
 	token := "synthetic-plane-api-key"
@@ -401,6 +466,9 @@ func TestAuthHeadersSameLineAndAcrossLines(t *testing.T) {
 		"Authorization:\n  Bearer secret-789":                       "Authorization:\n  [redacted]",
 		"Authorization: Digest username=\"a\",\n  nonce=\"secret\"": "Authorization: [redacted]",
 		"Authorization: Digest username=\"a\",\nnonce=\"secret\"":   "Authorization: [redacted]",
+		"Authorization: \"Bearer\" secret_tail":                     "Authorization: [redacted]",
+		"Authorization: 'Bearer' secret_tail":                       "Authorization: [redacted]",
+		"Authorization: \"Bearer\", next":                           "Authorization: [redacted], next",
 	}
 	for input, want := range cases {
 		if got := redactSecretsMultiline(input, token); got != want {
@@ -808,5 +876,8 @@ func TestPageHidesSecretIDsInKeysActionsAndState(t *testing.T) {
 	}
 	if focusFind(detail.Sections[0].Items, func(c wire.Component) bool { return c.Action != nil && c.Action.ID == "edit" }) != nil {
 		t.Fatal("detail with secret ID still offered edit push state")
+	}
+	if focusFind(detail.Sections[0].Items, func(c wire.Component) bool { return c.Action != nil && c.Action.ID == "markdown" }) != nil {
+		t.Fatal("detail with secret ID still offered markdown toggle")
 	}
 }

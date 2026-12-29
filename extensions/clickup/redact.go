@@ -750,6 +750,15 @@ func findAuthHeaderSpans(text string) []redactSpan {
 				}
 				p++
 			}
+			if quoted {
+				after := spanEnd
+				for after < lineEnd && (text[after] == ' ' || text[after] == '\t') {
+					after++
+				}
+				if after < lineEnd && !strings.ContainsRune(",}])", rune(text[after])) {
+					quoted = false
+				}
+			}
 		}
 		switch {
 		case quoted:
@@ -826,29 +835,80 @@ func looksLikeFileNameToken(tok string) bool {
 	return true
 }
 
-// looksLikeJWTToken reports a three-or-more-part dotted token whose long
-// base64url-like segments resemble a JWT.
-func looksLikeJWTToken(tok string) bool {
-	parts := strings.Split(tok, ".")
-	if len(parts) < 3 {
+// isBase64URLTokenSegment reports whether seg looks like one base64url
+// segment of a token (JWT header, payload or signature) rather than an
+// ordinary dotted phrase word: at least 8 ASCII base64url characters, with a
+// digit or URL-safe symbol, or at least two case transitions that mixed-case
+// random base64url text has and title-case prose words do not.
+func isBase64URLTokenSegment(seg string) bool {
+	if len(seg) < 8 {
 		return false
 	}
-	longParts, total := 0, 0
-	for _, part := range parts {
-		if part == "" {
+	transitions := 0
+	prevUpper, prevLower := false, false
+	hasDigitOrSymbol := false
+	for i := 0; i < len(seg); i++ {
+		c := seg[i]
+		switch {
+		case c >= 'A' && c <= 'Z':
+			if prevLower {
+				transitions++
+			}
+			prevUpper, prevLower = true, false
+		case c >= 'a' && c <= 'z':
+			if prevUpper {
+				transitions++
+			}
+			prevUpper, prevLower = false, true
+		case c >= '0' && c <= '9', c == '-', c == '_':
+			hasDigitOrSymbol = true
+			prevUpper, prevLower = false, false
+		default:
 			return false
 		}
-		total += len(part)
-		if utf8.RuneCountInString(part) >= 8 {
-			longParts++
+	}
+	return hasDigitOrSymbol || transitions >= 2
+}
+
+// looksLikeJWTToken reports a strict three-segment base64url token whose long
+// segments resemble a JWT, while ordinary dotted phrases stay untouched.
+func looksLikeJWTToken(tok string) bool {
+	parts := strings.Split(tok, ".")
+	if len(parts) != 3 || len(tok) < 24 {
+		return false
+	}
+	hasUpper, hasLower := false, false
+	for _, part := range parts {
+		if !isBase64URLTokenSegment(part) {
+			return false
 		}
-		for _, r := range part {
-			if !(unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || r == '-') {
-				return false
+		for i := 0; i < len(part); i++ {
+			switch c := part[i]; {
+			case c >= 'A' && c <= 'Z':
+				hasUpper = true
+			case c >= 'a' && c <= 'z':
+				hasLower = true
 			}
 		}
 	}
-	return longParts >= 2 && total >= 20
+	return hasUpper && hasLower
+}
+
+func hasMixedAlnumSegment(tok string) bool {
+	for _, part := range strings.Split(tok, ".") {
+		hasLetter, hasDigit := false, false
+		for _, r := range part {
+			if unicode.IsLetter(r) {
+				hasLetter = true
+			} else if unicode.IsDigit(r) {
+				hasDigit = true
+			}
+		}
+		if hasLetter && hasDigit {
+			return true
+		}
+	}
+	return false
 }
 
 // isPaddedBase64Token reports a base64-shaped token with = padding and at
@@ -963,7 +1023,9 @@ func looksLikeCredentialToken(tok string) bool {
 		return false
 	}
 	if digits >= 3 && letters >= 3 && !looksLikeYearSuffix(tok) {
-		return true
+		if !strings.Contains(tok, ".") || hasMixedAlnumSegment(tok) {
+			return true
+		}
 	}
 	if digits >= 6 && letters == 0 && weakPunct == 0 {
 		return true
@@ -971,16 +1033,16 @@ func looksLikeCredentialToken(tok string) bool {
 	if upper >= 1 && lower >= 1 && digits >= 2 && runes >= 8 && transitions >= 2 {
 		return true
 	}
-	if strong > 0 && runes >= 12 {
+	if strong > 0 && runes >= 8 {
 		return true
 	}
-	if upper >= 12 && lower == 0 && digits == 0 && strong == 0 {
+	if upper >= 12 && lower == 0 && digits == 0 && strong == 0 && weakPunct == 0 {
 		return true
 	}
-	if lower >= 24 && upper == 0 && digits == 0 && strong == 0 {
+	if lower >= 24 && upper == 0 && digits == 0 && strong == 0 && weakPunct == 0 {
 		return true
 	}
-	return upper >= 2 && lower >= 2 && runes >= 12 && transitions >= 2
+	return upper >= 2 && lower >= 2 && runes >= 12 && transitions >= 2 && weakPunct == 0
 }
 
 // findBareBearerBasicSpans collects a single credential-shaped token after a

@@ -111,12 +111,13 @@ func encodeViewState(st pageState) (string, error) {
 }
 
 // boundStateForView keeps a page state within wire.StateMost by dropping
-// optional fields in a fixed hierarchy: draft fields first, then pagination,
-// filter and markdown presentation flags, then display names and extra IDs,
-// while always keeping the identity each mode needs (TeamID for the task list,
-// TeamID and TaskID for detail, and the list or task plus draft for editors).
-// Only when even the minimal identity state cannot fit does it fall back to
-// the empty root state pageState{}.
+// optional display fields in a fixed hierarchy: display names and extra IDs,
+// filter, pagination and markdown presentation flags, while always keeping
+// the identity each mode needs (TeamID for the task list, TeamID and TaskID
+// for detail, and the list or task plus draft for editors). Create, edit and
+// review states keep the user's pending Name, Description and Status payload;
+// only when even that core state cannot fit does it fall back to the empty
+// root state pageState{}.
 func boundStateForView(st pageState) (pageState, string) {
 	identityOK := func(c pageState) bool {
 		switch c.Mode {
@@ -204,31 +205,38 @@ func boundStateForView(st pageState) (pageState, string) {
 		dropSpace.SpaceID, dropSpace.SpaceName = "", ""
 		dropPage := dropSpace
 		dropPage.Page = 0
-		dropDesc := dropPage
-		dropDesc.Description = ""
-		dropText := dropDesc
-		dropText.Name, dropText.Description, dropText.Status = "", "", ""
-		minimal := pageState{Mode: st.Mode, TeamID: st.TeamID, ListID: st.ListID, DraftID: st.DraftID}
-		if c, raw, ok := try(st, names, dropFilter, dropSpace, dropPage, dropDesc, dropText, minimal); ok {
+		core := pageState{
+			Mode:        st.Mode,
+			TeamID:      st.TeamID,
+			ListID:      st.ListID,
+			DraftID:     st.DraftID,
+			Name:        st.Name,
+			Description: st.Description,
+			Status:      st.Status,
+		}
+		if c, raw, ok := try(st, names, dropFilter, dropSpace, dropPage, core); ok {
 			return c, raw
 		}
 	case "edit", "review-edit":
 		names := st
-		names.TeamName, names.SpaceName, names.ListName = "", "", ""
+		names.TeamName, names.SpaceName, names.ListName, names.ListID = "", "", "", ""
 		names.ShowMarkdown = false
 		dropFilter := names
 		dropFilter.DueFilter = ""
-		dropPage := dropFilter
+		dropSpace := dropFilter
+		dropSpace.SpaceID, dropSpace.SpaceName = "", ""
+		dropPage := dropSpace
 		dropPage.Page = 0
-		dropText := dropPage
-		dropText.Name, dropText.Description = "", ""
-		dropStatus := dropText
-		dropStatus.Status = ""
-		minimal := pageState{Mode: st.Mode, TeamID: st.TeamID, TaskID: st.TaskID, DraftID: st.DraftID}
-		if st.Mode == "review-edit" {
-			minimal.Status = st.Status
+		core := pageState{
+			Mode:        st.Mode,
+			TeamID:      st.TeamID,
+			TaskID:      st.TaskID,
+			DraftID:     st.DraftID,
+			Name:        st.Name,
+			Description: st.Description,
+			Status:      st.Status,
 		}
-		if c, raw, ok := try(st, names, dropFilter, dropPage, dropText, dropStatus, minimal); ok {
+		if c, raw, ok := try(st, names, dropFilter, dropSpace, dropPage, core); ok {
 			return c, raw
 		}
 	default:
@@ -980,7 +988,7 @@ func detailViewWithToken(r *ext.UIRequest, st pageState, item task, token string
 	if link := safeRedactedTaskLink(item.URL, token); link != "" {
 		items = append(items, wire.Component{Type: wire.ComponentLink, Title: t.open, URL: link})
 	}
-	if hasContent {
+	if hasContent && !secretID {
 		mdTitle := t.showMarkdown
 		if st.ShowMarkdown {
 			mdTitle = t.hideMarkdown
