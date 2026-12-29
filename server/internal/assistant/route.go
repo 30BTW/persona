@@ -470,7 +470,7 @@ func resolveEditableConversation(ctx context.Context, s *Service, value Settings
 		}
 		session, ok := s.devs.Session(machine, id)
 		host, known := s.fleetMachine(machine)
-		return convpins.ClassifyAssistant(session, ok && known, func() bool { return host.isAssistant(session) })
+		return convpins.ClassifyAssistant(session, ok && known, func() bool { return fleetIsAssistant(host, session) })
 	}
 	inspect := func(machine string, row proto.Session) (string, string, string, bool, bool, bool) {
 		_, guest, guestErr := s.guestOf(ctx, machine, id)

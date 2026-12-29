@@ -173,8 +173,8 @@ func TestA2ADiscoverAndReadableAssistantWithoutDB(t *testing.T) {
 	ft.d.setSessions("mac", []proto.Session{
 		{MachineID: "mac", SessionID: "caller-1", Agent: "claude", Status: proto.StatusIdle, State: proto.StateIdle},
 		{MachineID: "mac", SessionID: "worker-1", Title: "Worker", Agent: "codex", Status: proto.StatusIdle, State: proto.StateIdle},
-		{MachineID: "mac", SessionID: "assist-1", Title: "Main chat", Cwd: machine.assistantCwd(), Status: proto.StatusIdle, State: proto.StateIdle, Assistant: true},
-		{MachineID: "mac", SessionID: "assist-arch", Title: "Archived chat", Cwd: machine.assistantCwd(), Status: proto.StatusOffline, State: proto.StateOffline, Assistant: true},
+		{MachineID: "mac", SessionID: "assist-1", Title: "Main chat", Cwd: machine.AssistantCwd(), Status: proto.StatusIdle, State: proto.StateIdle, Assistant: true},
+		{MachineID: "mac", SessionID: "assist-arch", Title: "Archived chat", Cwd: machine.AssistantCwd(), Status: proto.StatusOffline, State: proto.StateOffline, Assistant: true},
 	})
 	if _, err := ft.s.archive().Set(context.Background(), "mac", "assist-arch", true, "user"); err != nil {
 		t.Fatal(err)

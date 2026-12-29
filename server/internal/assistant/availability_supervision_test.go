@@ -188,7 +188,7 @@ func TestSupervisorRuns(t *testing.T) {
 	ctx := context.Background()
 	m, _ := s.fleetMachine("mac")
 	ft.f.hello.Assistant.MachineID = "mac"
-	reviewer := proto.Session{SessionID: "bg", Agent: "claude", Cwd: m.assistantCwd(), Status: proto.StatusIdle, Model: "listed-model", Effort: "high"}
+	reviewer := proto.Session{SessionID: "bg", Agent: "claude", Cwd: m.AssistantCwd(), Status: proto.StatusIdle, Model: "listed-model", Effort: "high"}
 	reviewer.SetOutputTokens(1234)
 	ft.sessions("mac", reviewer)
 	waitUntil(t, func() bool { _, ok := s.nodeSession("mac", "bg"); return ok })

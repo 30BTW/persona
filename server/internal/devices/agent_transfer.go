@@ -53,6 +53,9 @@ type AgentTransfer struct {
 	Direction           string // send or fetch, as the tool was called
 	BoundaryConstraints *proto.BoundaryConstraints
 	SessionCwd          string
+	// AssistantMigration is set only by the owner-confirmed assistant settings migration. It permits one exact file
+	// beneath the manager's own assistant directory, which ordinary Agent and phone uploads still cannot write.
+	AssistantMigration bool
 }
 
 // AgentTransferResult is what a done transfer moved: a file or a folder (Kind), its name and path on the source, where
@@ -179,6 +182,9 @@ func (d *Devices) AgentTransfer(ctx context.Context, t AgentTransfer) (res Agent
 			params["conflict"] = proto.UploadConflictReplace
 		}
 	}
+	if t.AssistantMigration {
+		params["assistant_migration"] = true
+	}
 	if bcActive {
 		params[proto.ParamBoundaryConstraints] = t.BoundaryConstraints
 		if sid := strings.TrimSpace(t.CallerSession); sid != "" {
@@ -198,6 +204,7 @@ func (d *Devices) AgentTransfer(ctx context.Context, t AgentTransfer) (res Agent
 		SHA256              bool   `json:"sha256"`
 		Unpack              bool   `json:"unpack"`
 		BoundaryConstraints bool   `json:"boundary_constraints"`
+		AssistantMigration  bool   `json:"assistant_migration"`
 	}
 	if err := callStep(ctx, to, "file.upload.begin", params, &begin); err != nil {
 		var re *rpc.Error
@@ -208,7 +215,8 @@ func (d *Devices) AgentTransfer(ctx context.Context, t AgentTransfer) (res Agent
 	}
 	// A node from before these would put the bytes elsewhere, keep ones that do not match, keep a folder's zip,
 	// or skip receiving-side symlink boundary checks.
-	if begin.Dest != params["dest"] || !begin.SHA256 || dir && !begin.Unpack || bcActive && !begin.BoundaryConstraints {
+	if begin.Dest != params["dest"] || !begin.SHA256 || dir && !begin.Unpack || bcActive && !begin.BoundaryConstraints ||
+		t.AssistantMigration && !begin.AssistantMigration {
 		abortUpload(to, begin.UploadID)
 		return res, nodeOutdated(to)
 	}

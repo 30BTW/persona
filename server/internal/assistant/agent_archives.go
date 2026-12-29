@@ -356,7 +356,7 @@ func (svc *Service) listArchivedSessions(w http.ResponseWriter, r *http.Request)
 	}
 	out := []proto.Session{}
 	ext := r.Header.Get(RoleHeader) == roleExtension // never a conversation of a space hidden from extensions (docs/extensions/extensions.md)
-	for _, m := range svc.strictFleetMachines() {
+	for _, m := range svc.listFleetMachines(false) {
 		if ctx.Err() != nil {
 			return
 		}

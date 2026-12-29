@@ -10,10 +10,13 @@ import (
 // Other callers retain their existing path-based fallback on Windows.
 func RenameExclusive(from, to string) error { return RenameIfFree(from, to) }
 
-func RenameNoReplace(from, to string) error { return ErrNoReplaceRename }
+func RenameNoReplace(from, to string) error { return moveNoReplace(from, to) }
 
 func RootRenameNoReplace(root *os.Root, from, to string) error {
-	source, dest := filepath.Join(root.Name(), from), filepath.Join(root.Name(), to)
+	return moveNoReplace(filepath.Join(root.Name(), from), filepath.Join(root.Name(), to))
+}
+
+func moveNoReplace(source, dest string) error {
 	fromPath, err := windows.UTF16PtrFromString(source)
 	if err != nil {
 		return err

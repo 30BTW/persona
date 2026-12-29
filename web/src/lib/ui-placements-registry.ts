@@ -772,6 +772,10 @@ export const WEB_UI_PLACEMENT_REGISTRY = {
         "web/src/views/settings/integrations/MeetingRules.tsx",
       ],
     },
+    {
+      ...items("core/settings.assistant-migration", "core/assistant-migration"),
+      migratedHosts: ["web/src/views/settings-v2/AssistantPage.tsx"],
+    },
   ],
   "settings.navigation-and-layout-editors": [
     protectedSurface("core/settings.navigation-editor"),

@@ -40,7 +40,7 @@ func TestPersonalTodoHandoffOffers(t *testing.T) {
 		{SessionID: "offline-agent", Status: proto.StatusOffline, UpdatedAt: now},
 	}
 	for i, id := range []string{"main", "supervisor", "planning", "research", "design", "notes"} {
-		rows = append(rows, proto.Session{SessionID: id, Title: id, Cwd: m.assistantCwd(),
+		rows = append(rows, proto.Session{SessionID: id, Title: id, Cwd: m.AssistantCwd(),
 			Status: proto.StatusIdle, UpdatedAt: now.Add(-time.Duration(i) * time.Minute)})
 	}
 	d.setSessions("server", rows)

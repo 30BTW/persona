@@ -23813,6 +23813,64 @@
       ]
     },
     {
+      "region_id": "core/settings.assistant-migration",
+      "domain": "secondary",
+      "count_rule": "none",
+      "scopes": {
+        "web:compact": {
+          "released": {
+            "count_rule": "none",
+            "order": [
+              "core/assistant-migration"
+            ]
+          },
+          "recommended": {
+            "count_rule": "none",
+            "order": [
+              "core/assistant-migration"
+            ]
+          }
+        },
+        "web:regular": {
+          "released": {
+            "count_rule": "none",
+            "order": [
+              "core/assistant-migration"
+            ]
+          },
+          "recommended": {
+            "count_rule": "none",
+            "order": [
+              "core/assistant-migration"
+            ]
+          }
+        }
+      },
+      "entries": [
+        {
+          "id": "core/assistant-migration",
+          "scopes": {
+            "web:compact": {
+              "released": {
+                "visibility": "hidden"
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "web:regular": {
+              "released": {
+                "visibility": "hidden"
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
       "region_id": "core/media.online-meetings",
       "domain": "secondary",
       "count_rule": "none",

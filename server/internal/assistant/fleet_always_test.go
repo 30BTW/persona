@@ -407,13 +407,13 @@ func TestAGYRuntimeAlwaysAllowLifecycleAndRevocation(t *testing.T) {
 	m, _ := s.fleetMachine("mac")
 	ft.sessions("mac", proto.Session{
 		SessionID: agySid, Agent: "antigravity", AgentLabel: "Antigravity",
-		Cwd: m.assistantCwd(), Status: proto.StatusWorking,
+		Cwd: m.AssistantCwd(), Status: proto.StatusWorking,
 	})
 
 	agyCard := func(id, tool string, keys ...string) proto.Interaction {
 		return proto.Interaction{
 			ID: id, MachineID: "mac", SessionID: agySid, Kind: proto.IxPermission, OutwardWrite: true,
-			Agent: "antigravity", AgentLabel: "Antigravity", Cwd: m.assistantCwd(),
+			Agent: "antigravity", AgentLabel: "Antigravity", Cwd: m.AssistantCwd(),
 			ToolName: tool, ExpiresAt: time.Now().Add(time.Hour), Resumable: true, AlwaysKeys: keys,
 		}
 	}
@@ -486,7 +486,7 @@ func TestAGYRuntimeAlwaysAllowLifecycleAndRevocation(t *testing.T) {
 	}
 	inboxCard := proto.Interaction{
 		ID: "ix_agy_inbox_rt", MachineID: "mac", SessionID: inboxSid, Kind: proto.IxPermission, OutwardWrite: true,
-		Agent: "antigravity", AgentLabel: "Antigravity", Cwd: m.assistantCwd(),
+		Agent: "antigravity", AgentLabel: "Antigravity", Cwd: m.AssistantCwd(),
 		ToolName: "Bash", ExpiresAt: time.Now().Add(time.Hour), Resumable: true,
 		AlwaysKeys: []string{"runtime:antigravity:tool:Bash"},
 	}
@@ -545,7 +545,7 @@ func TestAGYRuntimeAlwaysAllowLifecycleAndRevocation(t *testing.T) {
 	}
 	nonSpaceSibling := proto.Interaction{
 		ID: "ix_agy_nonspace", MachineID: "mac", SessionID: siblingSid, Kind: proto.IxPermission,
-		Agent: "antigravity", AgentLabel: "Antigravity", Cwd: m.assistantCwd(),
+		Agent: "antigravity", AgentLabel: "Antigravity", Cwd: m.AssistantCwd(),
 		ToolName: "Write", ExpiresAt: time.Now().Add(time.Hour), Resumable: true,
 		AlwaysKeys: []string{"tool:Edit(//tmp/work/**)"},
 	}

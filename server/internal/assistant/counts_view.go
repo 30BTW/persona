@@ -51,7 +51,7 @@ func (s *Service) fleetLive() *fleetlive.Component {
 			return s.decoratedInto(machine, buf, inventoryOption{round: &roundCutoffs{m: cutoffs}})
 		},
 		FleetMachines: func() []fleetlive.Machine {
-			machines := s.fleetMachines()
+			machines := s.listFleetMachines(true)
 			out := make([]fleetlive.Machine, len(machines))
 			for i, m := range machines {
 				out[i] = fleetlive.NewMachine(m.ID, m.Name)

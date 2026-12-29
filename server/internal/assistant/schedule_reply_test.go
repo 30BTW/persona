@@ -39,7 +39,7 @@ func TestProseReplyQuietFreshRunDoesNotBecomeBusy(t *testing.T) {
 	s, f, d := scheduledReplyFleet(t, nil)
 	x := newQuietFixture(t, s, f, func(task *schedule.Task) { task.FreshEachRun = true })
 	machine, _ := s.fleetMachine("server")
-	x.done.Cwd = machine.assistantCwd()
+	x.done.Cwd = machine.AssistantCwd()
 	working := x.done
 	working.Status = proto.StatusWorking
 	d.setSessions("server", []proto.Session{working})
@@ -93,7 +93,7 @@ func inferredCardLegacyUpgrade(t *testing.T, by string) {
 	machine, _ := s.fleetMachine("server")
 	now := time.Now().UTC()
 	const sid = "previous-scheduled-run"
-	done := proto.Session{SessionID: sid, Cwd: machine.assistantCwd(), Status: proto.StatusDone, UpdatedAt: now}
+	done := proto.Session{SessionID: sid, Cwd: machine.AssistantCwd(), Status: proto.StatusDone, UpdatedAt: now}
 	f.setSessions("server", done)
 	d.setSessions("server", []proto.Session{done})
 	task := schedule.Task{ID: "routine", Title: "Patrol", Prompt: "Check for changes.", Repeat: schedule.RepeatInterval, EveryMinutes: 30, Enabled: true, FreshEachRun: true, RunMachineID: "server", RunSessionID: sid, RunLauncher: "claude"}
@@ -137,7 +137,7 @@ func inferredCardLegacyUpgrade(t *testing.T, by string) {
 func TestProseReplyFreshRunStillWaitsForRealApproval(t *testing.T) {
 	s, f, d := scheduledReplyFleet(t, nil)
 	machine, _ := s.fleetMachine("server")
-	done := proto.Session{SessionID: "approval-run", Cwd: machine.assistantCwd(), Status: proto.StatusDone, UpdatedAt: time.Now()}
+	done := proto.Session{SessionID: "approval-run", Cwd: machine.AssistantCwd(), Status: proto.StatusDone, UpdatedAt: time.Now()}
 	f.setSessions("server", done)
 	d.setSessions("server", []proto.Session{done})
 	setTasks(s, schedule.Task{ID: "routine", Title: "Patrol", Prompt: "Check for changes.", Repeat: schedule.RepeatInterval, EveryMinutes: 30, Enabled: true, FreshEachRun: true, RunMachineID: "server", RunSessionID: done.SessionID, RunLauncher: "claude"})

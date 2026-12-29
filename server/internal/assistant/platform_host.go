@@ -484,7 +484,7 @@ func (s *Service) models() *models.Component {
 		ProfileChanged:   s.ProfileChanged,
 		ModelPickChanged: func(ctx context.Context, sid string) { s.resumeSetupRelays(ctx, "", sid) },
 		ReportedModelsChanged: func(context.Context, string) {
-			for _, m := range s.fleetMachines() {
+			for _, m := range s.listFleetMachines(true) {
 				s.publishSessions(m.ID)
 			}
 		},
@@ -545,7 +545,7 @@ func (s *Service) agentNaming() *agentnaming.Component {
 			if !ok {
 				return "", nil, false
 			}
-			return m.ID, m.isAssistant, true
+			return m.ID, func(sess proto.Session) bool { return fleetIsAssistant(m, sess) }, true
 		},
 		FleetOn: s.fleetOn,
 		InteractionPages: func() agentnaming.InteractionPager {

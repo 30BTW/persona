@@ -38,7 +38,7 @@ func (s *Service) inventoryAssistant(machine string, c proto.Session) bool {
 		return true
 	}
 	m, ok := s.fleetMachine(machine)
-	return ok && m.isAssistant(c)
+	return ok && fleetIsAssistant(m, c)
 }
 
 func (s *Service) cacheKeepaliveRefs(ctx context.Context, v Settings) []SessionRef {

@@ -197,7 +197,7 @@ func TestCacheKeepaliveAcceptsNodeListedAssistantRows(t *testing.T) {
 	if !ok {
 		t.Fatal("no fleet machine")
 	}
-	dir := m.assistantCwd()
+	dir := m.AssistantCwd()
 	d.setSessions("server", []proto.Session{
 		{SessionID: "main", Agent: "claude", Cwd: dir},
 		{SessionID: "lead", Agent: "claude", Cwd: dir},

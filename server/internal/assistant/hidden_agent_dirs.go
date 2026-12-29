@@ -52,7 +52,7 @@ func (s *Service) hiddenByDirectory(machine string, sess proto.Session) bool {
 		return false
 	}
 	m, _ := s.fleetMachine(machine)
-	if m.isAssistant(sess) {
+	if fleetIsAssistant(m, sess) {
 		return false
 	}
 	if home == "" {
@@ -121,7 +121,7 @@ func (s *Service) getHiddenAgentDirs(ctx context.Context) (string, error) {
 		return "No machines.", nil
 	}
 	var b strings.Builder
-	for _, m := range s.strictFleetMachines() {
+	for _, m := range s.listFleetMachines(false) {
 		rules, home, err := s.agentDirs.HiddenAgentDirs(ctx, m.ID)
 		if err != nil {
 			return "", err

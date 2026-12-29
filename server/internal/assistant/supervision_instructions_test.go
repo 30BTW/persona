@@ -427,7 +427,7 @@ func TestStyleInstructionsNeverInjected(t *testing.T) {
 	m, _ := s.fleetMachine("server")
 	var list []proto.Session
 	for id := range rows {
-		if o, cwd := origins[id], m.assistantCwd(); id != "gone" {
+		if o, cwd := origins[id], m.AssistantCwd(); id != "gone" {
 			if id == "worker" {
 				cwd = "/code/app"
 			}

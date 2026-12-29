@@ -3,14 +3,13 @@ package extmgr
 import (
 	"cmp"
 	"encoding/json"
-	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/extmgr/agentprefix"
 )
 
 // inboxAgentPrefixes returns the active trigger prefixes configured on enabled connector extensions
@@ -36,7 +35,7 @@ func (h *Manager) inboxAgentPrefixes() (prefixes []string, unreadable bool) {
 	var out []string
 	seen := map[string]bool{}
 	for _, p := range h.extensions.reg.Snapshots() {
-		if !p.Record.Enabled || p.Problem != "" || !isAgentPrefixExtension(p) {
+		if !p.Record.Enabled || p.Problem != "" || !agentprefix.IsExtension(p) {
 			continue
 		}
 		var saved, effective json.RawMessage
@@ -81,62 +80,4 @@ func (h *Manager) inboxAgentPrefixes() (prefixes []string, unreadable bool) {
 		return cmp.Compare(out[i], out[j]) < 0
 	})
 	return out, false
-}
-
-// isAgentPrefixExtension reports whether p participates in /agent trigger prefix protection:
-// either any connector extension declaring the standard agent (boolean) + agent_prefix (string)
-// configuration schema, or a legacy Lark connector/API/messaging extension.
-func isAgentPrefixExtension(p *extension.Extension) bool {
-	if p == nil {
-		return false
-	}
-	m := p.Full
-	if m == nil {
-		m = p.Manifest
-	}
-	if m == nil {
-		return false
-	}
-	if len(m.Items("connectors")) > 0 && declaresAgentPrefixSchema(p.Schema, m.Configuration) {
-		return true
-	}
-	if slices.Contains(m.Items("connectors"), connector.Lark) {
-		return true
-	}
-	for _, api := range m.APIs() {
-		if api.Prefix == connector.Lark {
-			return true
-		}
-	}
-	for _, ms := range m.Messaging() {
-		if ms.ID == connector.Lark {
-			return true
-		}
-	}
-	return false
-}
-
-func declaresAgentPrefixSchema(schema *extension.Schema, rawConfig json.RawMessage) bool {
-	if schema == nil && len(rawConfig) > 0 {
-		if parsed, err := extension.ParseSchema(rawConfig); err == nil {
-			schema = parsed
-		}
-	}
-	if schema == nil {
-		return false
-	}
-	var hasAgent, hasPrefix bool
-	for _, f := range schema.Fields {
-		switch f.Name {
-		case "agent":
-			if f.Type == "boolean" {
-				hasAgent = true
-			}
-		case "agent_prefix":
-			if f.Type == "string" {
-				hasPrefix = true
-			}
-		}
-	}
-	return hasAgent && hasPrefix
 }

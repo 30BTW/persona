@@ -325,7 +325,7 @@ func (s *Service) activeLeaderMachines(ctx context.Context, cfg Settings) []stri
 func (s *Service) assistantMachines(ctx context.Context, cfg Settings) []string {
 	raw := append([]string{cfg.MachineID, cfg.MainMachineID}, s.activeLeaderMachines(ctx, cfg)...)
 	if s.devs != nil {
-		for _, m := range s.strictFleetMachines() {
+		for _, m := range s.listFleetMachines(false) {
 			raw = append(raw, m.ID)
 		}
 	} else {
@@ -640,12 +640,12 @@ func (s *Service) conversationMachineWithSettings(ctx context.Context, cfg Setti
 func (s *Service) lookupConversationMachine(ctx context.Context, cfg Settings, sid string, mode int) (string, bool, error) {
 	find := func(strict bool) ([]proto.Session, bool) {
 		if s.devs != nil {
-			return swarmboard.CollectSessions(s.strictFleetMachines(), func(m fleetMachine) (string, proto.Session, bool, bool) {
+			return swarmboard.CollectSessions(s.listFleetMachines(false), func(m fleetMachine) (string, proto.Session, bool, bool) {
 				sess, ok := s.devs.Session(m.ID, sid)
 				if ok {
 					m.ID = s.rootMachine(m.ID, sid) // every id of its computer finds a root
 				}
-				return m.ID, sess, m.isAssistant(sess) || sess.LogicalPlaceholder && sess.Assistant, ok
+				return m.ID, sess, fleetIsAssistant(m, sess) || sess.LogicalPlaceholder && sess.Assistant, ok
 			}, s.isAssistantRow, strict)
 		}
 		return swarmboard.CollectSessions(append([]Device{{ID: cfg.MachineID}}, s.devices(ctx)...), func(d Device) (string, proto.Session, bool, bool) {

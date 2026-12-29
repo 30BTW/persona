@@ -897,7 +897,12 @@ func New(o Options) *Service {
 		s.extensionReaderRequest,
 		s.entityHidesSession,
 		todoWriter,
-		func(ctx context.Context) (string, string) { cfg := s.settings(ctx); return cfg.MachineID, cfg.Main },
+		assembly.NewMachinePorts(
+			func(ctx context.Context) (string, string) { cfg := s.settings(ctx); return cfg.MachineID, cfg.Main },
+			s.savedSettings, s.updateSettingsChecked,
+			func(v *Settings, id string) { v.MachineID = id }, func(v Settings) string { return v.MachineID }, func() string { return s.id },
+			s.mainLauncherNow, s.models, s.convswitch, s.conversationSwitchResolver, s.schedule,
+			func() any { return s.ext }, func() any { return s.logicalHistory().PhysicalDevices() }),
 		s.spaceCwd)
 	assembly.RegisterReporting(reg, s.availability(), s.northStar(), nil, s.skillImport())
 	assembly.RegisterConvSwitch(reg, s.convswitch())

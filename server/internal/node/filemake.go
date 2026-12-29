@@ -151,7 +151,7 @@ func (n *Node) writeText(p fileMakeParams) (*fileWritten, error) {
 		if err := n.writable(filepath.Join(real, name)); err != nil {
 			return nil, err
 		}
-		path, err := reserveNumbered(real, name, false)
+		path, err := workspace.ReserveNumbered(real, name, false)
 		if err != nil {
 			return nil, err
 		}

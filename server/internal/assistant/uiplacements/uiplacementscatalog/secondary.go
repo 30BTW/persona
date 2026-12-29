@@ -290,6 +290,12 @@ func secondaryPageRegionDecls() []regionDecl {
 			},
 		},
 		{
+			id: "core/settings.assistant-migration", domain: "secondary", countRule: CountRuleNone,
+			entries: []entryDecl{
+				webEntry("core/assistant-migration", hidden),
+			},
+		},
+		{
 			id: "core/media.online-meetings", domain: "secondary", countRule: CountRuleNone,
 			entries: []entryDecl{
 				webEntry("module/recording/online-meetings", hidden),

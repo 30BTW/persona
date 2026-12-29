@@ -68,7 +68,7 @@ func (s *Service) assistantCaller(ctx context.Context, machine, session string) 
 	} // its tool whitelist and no-context rule are enforced separately
 	if known && sess.Cwd != "" {
 		m, ok := s.fleetMachine(machine)
-		if ok && m.isAssistant(sess) {
+		if ok && fleetIsAssistant(m, sess) {
 			return true
 		}
 		// A background supervisor or its forked round branch (no host pane) keeps its assistant tool

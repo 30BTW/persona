@@ -164,7 +164,7 @@ func (s *Service) setSessionsFromNode(machine string, list []proto.Session, p lo
 			after(func() { go s.workTurnEnded(context.Background(), ref.MachineID, ref.SessionID) })
 		}
 		// Register inline persona-view blocks when an assistant session advances without a normal turn-end settle:   - stopped -> stopped (for example an unexported runtime turn flushing final persisted item ids), or   - working -> working / stopped -> working (continuous queued turns or wakes keeping StatusWorking).
-		isAsst := sess.Assistant || (hasMachine && fm.isAssistant(sess))
+		isAsst := sess.Assistant || (hasMachine && fleetIsAssistant(fm, sess))
 		if hasInlineStore && isAsst {
 			if (prev == proto.StatusDone || prev == proto.StatusIdle) &&
 				(sess.Status == proto.StatusDone || sess.Status == proto.StatusIdle) &&
@@ -728,7 +728,7 @@ func (s *Service) decorateInventory(machine string, list []proto.Session, comple
 	}
 	// A done turn nobody has seen is Just finished when it ended after this (#9751).
 	finishedSince := time.Now().Add(-justFinishedFor(s.triageCfg(context.Background())))
-	dir := m.assistantCwd() // once, not a path.Join for each row
+	dir := m.AssistantCwd() // once, not a path.Join for each row
 	asks := s.fleet.asks.Reader(machine, complete)
 	defer asks.Done()
 	suggested := s.suggestNext().Suggestions(machine)
@@ -753,7 +753,7 @@ func (s *Service) decorateInventory(machine string, list []proto.Session, comple
 			list[i].PendingInteractions = freshCards
 		}
 		if !list[i].LogicalPlaceholder {
-			list[i].Assistant = isAssistantSession(&list[i], dir, m.manager) || startedMatch.Matches(&list[i])
+			list[i].Assistant = isAssistantSession(&list[i], dir, m.Manager) || startedMatch.Matches(&list[i])
 		}
 		if !list[i].Assistant && bgMatch.matches(&list[i]) {
 			list[i].Assistant = true
@@ -773,7 +773,7 @@ func (s *Service) decorateInventory(machine string, list []proto.Session, comple
 			list[i].Channels = ch // where its messages came from (docs/extensions/channels.md "Source markers")
 		}
 		list[i].Origin, list[i].OriginRef, list[i].OpenedBy = v.Origin, v.OriginRef, v.OpenedBy // origins.go
-		fleetinventory.NormalizeAssistantSubagent(&list[i], dir, m.manager, v.Origin == OriginSubagent)
+		fleetinventory.NormalizeAssistantSubagent(&list[i], dir, m.Manager, v.Origin == OriginSubagent)
 		if list[i].Assistant {
 			list[i].Archived = v.Archived
 			if fleetinventory.ApplyPublishedAssistantTags(&list[i], v.Tags, publish, tagsKnown) {

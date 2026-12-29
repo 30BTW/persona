@@ -33,7 +33,7 @@ func TestPermissionNoHandBackIsTheManagersWord(t *testing.T) {
 
 	ft.sessions("mac",
 		proto.Session{SessionID: "term-claude", Agent: "claude", Cwd: "/work/repo", PaneID: "%1", Status: proto.StatusWorking},
-		proto.Session{SessionID: "asst-codex", Agent: "codex", Cwd: m.assistantCwd(), Status: proto.StatusWorking},
+		proto.Session{SessionID: "asst-codex", Agent: "codex", Cwd: m.AssistantCwd(), Status: proto.StatusWorking},
 		proto.Session{SessionID: "asst-flagged", Agent: "claude", Cwd: "/work/other", Assistant: true, Status: proto.StatusWorking},
 		proto.Session{SessionID: "agy-agent", Agent: "agy", SourceKind: proto.SourceRuntime, SourceInstanceID: "agy", Cwd: "/work/repo", Status: proto.StatusWorking},
 		proto.Session{SessionID: "agy-custom", Agent: "agy", SourceKind: proto.SourceRuntime, SourceInstanceID: "agy-work", Cwd: "/work/repo", Status: proto.StatusWorking},
@@ -139,7 +139,7 @@ func TestPermissionNoHandBackIsTheManagersWord(t *testing.T) {
 	}{
 		{
 			name: "claude headless assistant by cwd",
-			ix:   proto.Interaction{ID: "ix_asst_cwd", MachineID: "mac", SessionID: "conv-claude", Cwd: m.assistantCwd(), Kind: proto.IxPermission, ToolName: "Bash"},
+			ix:   proto.Interaction{ID: "ix_asst_cwd", MachineID: "mac", SessionID: "conv-claude", Cwd: m.AssistantCwd(), Kind: proto.IxPermission, ToolName: "Bash"},
 		},
 		{
 			name: "codex headless assistant by listed row",
@@ -151,7 +151,7 @@ func TestPermissionNoHandBackIsTheManagersWord(t *testing.T) {
 		},
 		{
 			name: "outward write command gate",
-			ix:   proto.Interaction{ID: "ix_gate_outward", MachineID: "mac", SessionID: "conv-gate", Cwd: m.assistantCwd(), Kind: proto.IxPermission, ToolName: "飞书", OutwardWrite: true},
+			ix:   proto.Interaction{ID: "ix_gate_outward", MachineID: "mac", SessionID: "conv-gate", Cwd: m.AssistantCwd(), Kind: proto.IxPermission, ToolName: "飞书", OutwardWrite: true},
 		},
 		{
 			name: "agy acp listed runtime",
@@ -197,8 +197,8 @@ func TestPermissionNoHandBackIsTheManagersWord(t *testing.T) {
 
 	// Detached assistant command-gate card keeps CanClarify and sets NoHandBack.
 	detached := detachedTestCard("ix_detached_no_hand_back")
-	detached.Cwd = m.assistantCwd()
-	detached.ExecutionCwd = m.assistantCwd()
+	detached.Cwd = m.AssistantCwd()
+	detached.ExecutionCwd = m.AssistantCwd()
 	doneDetached := startDetachedTest(t, ft, detached)
 	gotDetached := ft.waitPending(1)[0]
 	if !gotDetached.NoHandBack || !gotDetached.CanClarify {
@@ -294,7 +294,7 @@ func TestPermissionNoHandBackIsTheManagersWord(t *testing.T) {
 	resumable := []proto.Interaction{
 		{ID: "ix_restore_grok", MachineID: "mac", SessionID: "grok-chat-agent", Cwd: "/work/repo", Kind: proto.IxPermission, Secret: true, ToolName: "Bash", Agent: "grok", Resumable: true, ExpiresAt: exp},
 		{ID: "ix_restore_opencode_acp", MachineID: "mac", SessionID: "opencode-acp", Cwd: "/work/repo", Kind: proto.IxPermission, Secret: true, ToolName: "Bash", Agent: "opencode", Resumable: true, ExpiresAt: exp},
-		{ID: "ix_restore_asst", MachineID: "mac", SessionID: "conv-claude", Cwd: m.assistantCwd(), Kind: proto.IxPermission, Secret: true, ToolName: "Bash", Resumable: true, ExpiresAt: exp},
+		{ID: "ix_restore_asst", MachineID: "mac", SessionID: "conv-claude", Cwd: m.AssistantCwd(), Kind: proto.IxPermission, Secret: true, ToolName: "Bash", Resumable: true, ExpiresAt: exp},
 		{ID: "ix_restore_term", MachineID: "mac", SessionID: "term-claude", Cwd: "/work/repo", Kind: proto.IxPermission, Secret: true, ToolName: "Bash", Resumable: true, ExpiresAt: exp},
 		{ID: "ix_restore_opencode_tui", MachineID: "mac", SessionID: "opencode-tui", Cwd: "/work/repo", Kind: proto.IxPermission, Secret: true, ToolName: "Bash", Agent: "opencode", Resumable: true, ExpiresAt: exp},
 	}

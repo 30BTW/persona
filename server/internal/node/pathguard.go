@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/localpath"
 	"github.com/nwverse/persona/server/internal/node/machineops/local/machinefile"
+	"github.com/nwverse/persona/server/internal/node/workspace"
 )
 
 // What a client may look at by a path a conversation names (fs.stat, file.read, fs.list, downloads): anything the
@@ -314,7 +315,7 @@ func (n *Node) dataDirs() []string {
 		}
 		dir = filepath.Clean(dir)
 		n.dataDirList = []string{fold(dir)}
-		if real := evalExistingPrefix(dir); real != "" && fold(real) != fold(dir) {
+		if real := workspace.EvalExistingPrefix(dir); real != "" && fold(real) != fold(dir) {
 			n.dataDirList = append(n.dataDirList, fold(real))
 		}
 	})

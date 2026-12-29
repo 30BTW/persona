@@ -1693,6 +1693,24 @@ export const WEB_UI_PLACEMENTS_RELEASED: Readonly<Record<string, Readonly<Partia
       ],
     },
   },
+  "core/settings.assistant-migration": {
+    "web:compact": {
+      region_id: "core/settings.assistant-migration",
+      scope: "web:compact",
+      count_rule: "none",
+      entries: [
+        { id: "core/assistant-migration", visibility: "hidden" },
+      ],
+    },
+    "web:regular": {
+      region_id: "core/settings.assistant-migration",
+      scope: "web:regular",
+      count_rule: "none",
+      entries: [
+        { id: "core/assistant-migration", visibility: "hidden" },
+      ],
+    },
+  },
   "core/media.online-meetings": {
     "web:compact": {
       region_id: "core/media.online-meetings",

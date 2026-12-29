@@ -74,7 +74,7 @@ func (s *Service) agentsHighlightsAt(ctx context.Context, nowTime time.Time, now
 	var records []agenthighlightsadapt.Record
 	var originErr error // retry a failed origin-book load on the next request
 
-	for _, m := range s.strictFleetMachines() { // fleet machine IDs are already canonical
+	for _, m := range s.listFleetMachines(false) { // fleet machine IDs are already canonical
 		mark := s.archiveMark()
 		shown, _, _ := s.decoratedApart(m.ID, mark)
 		roundForks := s.hiddenBackgroundRoundForks(ctx, m.ID, shown)

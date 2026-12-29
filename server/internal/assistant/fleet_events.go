@@ -798,7 +798,7 @@ func (s *Service) fleetUpReset(ctx context.Context, resetSent bool) {
 	s.reconcilePhoneAsks(reviewInteractions, func(id string) bool { return complete && s.sessionReviewPossible(id) })
 	s.pubMu.Unlock()
 	s.seedFleetSessionViews(ctx)
-	for _, m := range s.fleetMachines() {
+	for _, m := range s.listFleetMachines(true) {
 		s.publishSessions(m.ID)
 	}
 	s.fleetLive().LiveChanged(true)
@@ -842,7 +842,7 @@ func (s *Service) FleetEvent(ctx context.Context, name string, params json.RawMe
 			return true // not the mutes (a hub from before they came with the event): the ones handed over last stay
 		}
 		s.setMutes(*p.Mutes)
-		for _, m := range s.fleetMachines() {
+		for _, m := range s.listFleetMachines(true) {
 			s.publishSessions(m.ID)
 		}
 		s.fleetLive().LiveChanged(false)
@@ -856,7 +856,7 @@ func (s *Service) FleetEvent(ctx context.Context, name string, params json.RawMe
 		// A pinned session counts for no space (spaceorder): each list is told again with its spaces in the new order
 		// (only the ones that changed go out), so a pin or unpin moves spaces at once. Pinned spaces order nothing.
 		if !slices.Equal(before, s.pinsNow().Sessions) {
-			for _, m := range s.fleetMachines() {
+			for _, m := range s.listFleetMachines(true) {
 				s.publishSessions(m.ID)
 			}
 		}
@@ -866,7 +866,7 @@ func (s *Service) FleetEvent(ctx context.Context, name string, params json.RawMe
 			return true // an older hub's or empty: the ones handed over last stay
 		}
 		if s.setHubDeleted(*p.Deleted) {
-			for _, m := range s.fleetMachines() {
+			for _, m := range s.listFleetMachines(true) {
 				s.publishSessions(m.ID)
 			}
 		}

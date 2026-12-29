@@ -340,6 +340,8 @@ machines.read        GET /api/v1/assistant/machine-resources
 -                    GET /api/v1/assistant/memory/dreams/proposals
 -                    GET /api/v1/assistant/memory/quality-report
 -                    GET /api/v1/assistant/memory/settings
+-                    GET /api/v1/assistant/migration-batches
+-                    GET /api/v1/assistant/migration-batches/{id}
 -                    GET /api/v1/assistant/modules
 -                    GET /api/v1/assistant/north-star
 -                    GET /api/v1/assistant/notifications
@@ -996,6 +998,9 @@ leaders.write        POST /api/v1/assistant/directions/{id}/progress
 -                    POST /api/v1/assistant/memory/dreams/proposals/{id}/approve
 -                    POST /api/v1/assistant/memory/dreams/proposals/{id}/reject
 -                    POST /api/v1/assistant/memory/dreams/{id}/undo
+-                    POST /api/v1/assistant/migration-batches
+-                    POST /api/v1/assistant/migration-batches/{id}/retry
+-                    POST /api/v1/assistant/migration-batches/{id}/undo
 -                    POST /api/v1/assistant/notifications/seen
 -                    POST /api/v1/assistant/notifications/{id}/ack
 -                    POST /api/v1/assistant/onboard-presets/apply

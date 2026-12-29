@@ -38,7 +38,7 @@ func newManagerCardRun(t *testing.T) *managerCardRun {
 	machine, _ := s.fleetMachine("server")
 	sid := x.task.RunSessionID
 	f.known[sid] = true // its transcript is there for resume_only
-	x.done.Cwd = machine.assistantCwd()
+	x.done.Cwd = machine.AssistantCwd()
 	working := x.done
 	working.Status = proto.StatusWorking
 	d.setSessions("server", []proto.Session{working})

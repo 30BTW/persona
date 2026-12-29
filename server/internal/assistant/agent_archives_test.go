@@ -216,7 +216,7 @@ func TestAgentSessionArchiveValidation(t *testing.T) {
 		row  proto.Session
 		want int
 	}{
-		{proto.Session{SessionID: "assistant", Agent: "claude", Cwd: machine.assistantCwd()}, 400},
+		{proto.Session{SessionID: "assistant", Agent: "claude", Cwd: machine.AssistantCwd()}, 400},
 		// every runtime archives the same way (a manager-owned record): pi, opencode, DSH, a Codex App thread…
 		{proto.Session{SessionID: "pi", Agent: "pi", SourceKind: "runtime", Status: proto.StatusIdle}, 200},
 		{proto.Session{SessionID: "opencode", Agent: "opencode", Status: proto.StatusDone}, 200},

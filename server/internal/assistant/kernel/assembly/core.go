@@ -27,19 +27,20 @@ import (
 // rather than captured, so replacing the assistant's store after New keeps the components on the current one. base is
 // the platform port they share; the functions are the few questions the root alone can answer, supplied as functions
 // rather than a root Host type.
-func Register(reg *seam.Registry, store func() platform.Store, base platform.Base,
+func Register[S any](reg *seam.Registry, store func() platform.Store, base platform.Base,
 	naming *agentnaming.Component, readiness *readiness.Component,
 	fleetMachine func(id string) (string, bool),
 	extensionReader func(r *http.Request) *http.Request,
 	hidesSession func(ctx context.Context, c proto.Session) bool,
 	todoWriter func(r *http.Request) bool,
-	machineAndMain func(ctx context.Context) (machine, main string),
+	machines MachinePorts[S],
 	spaceCwd func(ctx context.Context, d assistantwire.Device, space string) string,
 ) {
 	reg.Register(savedplaces.New(store)) // /api/v1/assistant/places, list_places and save_place
 	reg.Register(questionReadsModule{base: base, fleetMachine: fleetMachine})
 	reg.Register(entityLinksModule{base: base, extensionReader: extensionReader, hidesSession: hidesSession, todoWriter: todoWriter})
-	reg.Register(memorymerge.New(memoryMergeHost{Base: base, machineAndMain: machineAndMain, spaceCwd: spaceCwd}))
+	reg.Register(memorymerge.New(memoryMergeHost{Base: base, machineAndMain: machines.machineAndMain, spaceCwd: spaceCwd}))
+	registerMigration(reg, store, base, machines)
 	reg.Register(agentNamingRoutes{component: naming})
 	reg.Register(readinessRoutes{component: readiness})
 }

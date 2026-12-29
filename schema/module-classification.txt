@@ -557,6 +557,7 @@ go server/internal/assistant/settings/cachekeepalive core
 go server/internal/assistant/settings/doneclose core
 go server/internal/assistant/settings/idlecompact core
 go server/internal/assistant/settings/integration core
+go server/internal/assistant/settings/migrate core
 go server/internal/assistant/settings/modelprose core
 go server/internal/assistant/settings/processpolicy core
 go server/internal/assistant/settings/prvalidation core
@@ -798,6 +799,7 @@ go server/internal/extension/serve core
 go server/internal/extension/sourcevalidate core
 go server/internal/extension/uistream core
 go server/internal/extmgr core
+go server/internal/extmgr/agentprefix core
 go server/internal/extmgr/aggregatecursor core
 go server/internal/extmgr/autohandoff core
 go server/internal/extmgr/botguard core
@@ -819,6 +821,7 @@ go server/internal/extmgr/procdrain core
 go server/internal/extmgr/settingspatch core
 go server/internal/extmgr/sourcesubs core
 go server/internal/extmgr/storage core
+go server/internal/extmgr/twinmigrate core
 go server/internal/extmgr/xcall core
 go server/internal/extsignal core
 go server/internal/extwire core

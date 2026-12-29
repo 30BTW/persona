@@ -2762,6 +2762,32 @@ export const WORKBENCH_REGIONS: readonly WorkbenchRegionDef[] = [
     ],
   },
   {
+    id: "core/settings.assistant-migration",
+    domain: "workspace",
+    scene: "overview",
+    containerKind: "ordered_pinned",
+    owner: "ui_placements",
+    titleKey: "settings-ui-layout.slot_assistant_migration",
+    descKey: "settings-ui-layout.slot_assistant_migration_desc",
+    icon: "retry",
+    clients: ["web"],
+    variants: [],
+    items: [
+      {
+        id: "core/assistant-migration",
+        titleKey: "settings-ui-layout.item_assistant_migration",
+        descKey: "settings-ui-layout.item_assistant_migration_desc",
+        icon: "retry",
+        defaultVisibility: "hidden",
+        management: {
+          labelKey: "settings-ui-layout.link_assistants",
+          route: { category: "assistant" },
+          assistantScoped: true,
+        },
+      },
+    ],
+  },
+  {
     id: "core/media.online-meetings",
     domain: "workspace",
     scene: "overview",

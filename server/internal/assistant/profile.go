@@ -1852,7 +1852,7 @@ func (s *Service) viewConversations(ctx context.Context, v Settings, withArchive
 func (s *Service) publishSidebar(ctx context.Context) {
 	s.prefs.profileFlight.Invalidate()
 	var devices []Device
-	for _, m := range s.fleetMachines() {
+	for _, m := range s.listFleetMachines(true) {
 		devices = append(devices, Device{ID: m.ID, Home: m.Home, DataDir: m.DataDir})
 	}
 	ctx = withRequestDevices(ctx, devices...)

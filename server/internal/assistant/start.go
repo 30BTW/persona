@@ -404,9 +404,9 @@ func (s *Service) refreshInstructions(ctx context.Context) {
 	}
 	targets := map[string][]string{machine: spaces}
 	archived, known := s.archive().Machines()
-	for _, m := range s.strictFleetMachines() {
+	for _, m := range s.listFleetMachines(false) {
 		if open, _ := s.nodeSessionsWhere(m.ID, func(c *proto.Session) bool {
-			return sessionauth.OpenInAssistantDir(c, m.assistantCwd(), m.manager, archived)
+			return sessionauth.OpenInAssistantDir(c, m.AssistantCwd(), m.Manager, archived)
 		}); known && len(open) > 0 && !s.sameMachine(m.ID, machine) {
 			targets[m.ID] = []string{""}
 		}
@@ -1879,7 +1879,7 @@ func (s *Service) externalSessionScope(ctx context.Context, machine, sid string)
 		}
 		if sess.Cwd != "" {
 			m, known := s.fleetMachine(machine)
-			if !known || !m.isAssistant(sess) {
+			if !known || !fleetIsAssistant(m, sess) {
 				return false
 			}
 		}

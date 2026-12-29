@@ -140,7 +140,7 @@ func (s *Service) followedItems(machine string, params json.RawMessage) {
 			return
 		}
 		conversation, known := s.nodeSession(machine, p.SessionID)
-		if !known || !m.isAssistant(conversation) {
+		if !known || !fleetIsAssistant(m, conversation) {
 			return
 		}
 		var cards []proto.Item

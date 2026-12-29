@@ -282,7 +282,7 @@ func (s *Service) todoMachineNames(ctx context.Context, feed []timelinewire.Feed
 	}
 	names := map[string]string{}
 	if s.fleetOn() {
-		for _, m := range s.strictFleetMachines() {
+		for _, m := range s.listFleetMachines(false) {
 			names[m.ID] = m.Name
 		}
 		return names

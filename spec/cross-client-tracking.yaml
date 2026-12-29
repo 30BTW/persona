@@ -3410,3 +3410,39 @@ items:
         - apple/Persona/Views/Assistant/Tasks/TaskViews.swift
         - android/core/contracts/src/main/kotlin/persona/core/contracts/Tasks.kt
         - harmony/tests/assistant-feed.test.mjs
+  - id: assistant-computer-migration
+    title: Move an assistant setup between computers with preview and rollback
+    priority: P1
+    kind: feature
+    client_changes:
+      - Expose read-only preflight, durable progress, safe retries and conditional rollback through the manager API.
+      - Add a lazy Web wizard under Assistant Runs on, with explicit personal-file opt-in and preserved copies on undo.
+      - Add the iOS default-computer selector and native migration wizard in the second slice.
+    impact: Owners can move conversations, scheduled tasks, the Inbox execution computer and selected personal notes without editing internal settings.
+    rollout: PR1 ships the server and Web surface behind the governed experimental entry; iOS follows in PR2, and Android and HarmonyOS remain later slices.
+    clients:
+      server:
+        status: experiment
+        note: Migration batches, snapshots, retries and rollback are implemented for the experimental owner-confirmed flow.
+      web:
+        status: experiment
+        note: The lazy settings wizard covers preflight, confirmation, progress, retry and undo behind the governed entry.
+      ios:
+        status: gap
+        note: PR2 will add the default-computer selector and native wizard against the same contract.
+      android:
+        status: gap
+        note: No migration entry or client flow is implemented yet.
+      harmony:
+        status: gap
+        note: No migration entry or client flow is implemented yet.
+    exit_bar: Every supported client presents the same server-computed readiness, failure and rollback states, and the optional entries are explicitly enabled.
+    evidence:
+      issues: [48620]
+      paths:
+        - server/internal/assistant/settings/migrate/state.go
+        - server/internal/assistant/settings/migrate/migrate_rapid_test.go
+        - server/internal/assistantwire/migration.go
+        - web/src/views/settings-v2/AssistantPage.tsx
+        - web/src/views/settings-v2/AssistantMigrationWizard.tsx
+        - spec/cross-client-tracking.yaml

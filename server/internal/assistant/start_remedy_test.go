@@ -428,7 +428,7 @@ func TestSideSupervisorRetriesItsFailedStart(t *testing.T) {
 	if !ok {
 		t.Fatal("the hub machine is not in the device layer")
 	}
-	cwd := server.assistantCwd()
+	cwd := server.AssistantCwd()
 	conversations := []proto.Session{
 		{SessionID: "conv1", MachineID: "server", Assistant: true, Cwd: cwd, Status: proto.StatusIdle},
 		{SessionID: "side1", MachineID: "server", Assistant: true, Cwd: cwd, Status: proto.StatusIdle},

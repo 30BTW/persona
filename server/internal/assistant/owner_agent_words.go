@@ -217,5 +217,5 @@ func (h ownerWordsHost) HandToMain(ctx context.Context, text, key string) (strin
 
 // assistantRow: c is an assistant conversation, by its flag or fm's directory (the devices' rows do not mark them).
 func assistantRow(c proto.Session, fm fleetMachine, known bool) bool {
-	return c.Assistant || known && fm.isAssistant(c)
+	return c.Assistant || known && fleetIsAssistant(fm, c)
 }

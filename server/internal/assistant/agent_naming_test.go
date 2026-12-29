@@ -677,7 +677,7 @@ func TestRequestedAgentNameUpdatesTheSessionList(t *testing.T) {
 	}
 	ft.sessions("mac",
 		proto.Session{SessionID: "custom", Title: "我选的名字", TitleSource: proto.TitleSourceManual, TitleManual: true, Cwd: "/work/example-project", Status: proto.StatusIdle},
-		proto.Session{SessionID: "own", Title: "Persona", TitleSource: proto.TitleSourcePrompt, Cwd: m.assistantCwd(), Status: proto.StatusIdle})
+		proto.Session{SessionID: "own", Title: "Persona", TitleSource: proto.TitleSourcePrompt, Cwd: m.AssistantCwd(), Status: proto.StatusIdle})
 	titleOf := func(id string) (proto.Session, bool) {
 		for _, c := range ft.lastList("mac") {
 			if c.SessionID == id {
@@ -990,7 +990,7 @@ func TestAgentAutonameToolRefusesBeforeConfirmation(t *testing.T) {
 			if tc.name == "assistant conversation" {
 				m, _ := ft.s.fleetMachine("personal")
 				ft.d.setSessions("mac", append(ft.d.machines["mac"].sessions,
-					proto.Session{SessionID: "own-conversation", Agent: "claude", Title: "Persona", Cwd: m.assistantCwd(), Status: proto.StatusIdle}))
+					proto.Session{SessionID: "own-conversation", Agent: "claude", Title: "Persona", Cwd: m.AssistantCwd(), Status: proto.StatusIdle}))
 				tc.args = `{"machine":"mac","session_id":"own-conversation"}`
 			}
 			res := ft.s.mcpCall(context.Background(), "personal", "assistant-conversation", "agent_autoname", json.RawMessage(tc.args), true)

@@ -211,7 +211,7 @@ func (tb *treeBuild) treeConversationNames(ctx context.Context, cfg Settings, or
 		}
 	}
 	machines = append(machines, look.ListedMachines()...)
-	for _, m := range tb.s.fleetMachines() {
+	for _, m := range tb.s.listFleetMachines(true) {
 		machines = append(machines, m.ID)
 	}
 	return look.ConversationNames(ctx, wanted, machines, tb.s.canonical,

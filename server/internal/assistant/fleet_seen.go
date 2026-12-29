@@ -219,7 +219,7 @@ func (s *Service) retrySeen(ctx context.Context) {
 	if !s.loadSeen(ctx) {
 		return
 	}
-	for _, m := range s.fleetMachines() {
+	for _, m := range s.listFleetMachines(true) {
 		s.publishSessions(m.ID)
 	}
 }

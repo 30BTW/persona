@@ -176,7 +176,7 @@ func TestInboxConversationOffersBelongToTheItemsManager(t *testing.T) {
 	}
 	conversation := func(h *inboxHub, id string, minutes int) proto.Session {
 		m, _ := h.Service.fleetMachine("server")
-		return proto.Session{SessionID: id, Title: id, Cwd: m.assistantCwd(), Status: proto.StatusIdle, UpdatedAt: now.Add(time.Duration(minutes) * time.Minute)}
+		return proto.Session{SessionID: id, Title: id, Cwd: m.AssistantCwd(), Status: proto.StatusIdle, UpdatedAt: now.Add(time.Duration(minutes) * time.Minute)}
 	}
 	if _, err := owner.Service.updateSettings(t.Context(), func(cfg *Settings) error {
 		cfg.Main, cfg.BackgroundSupervisor = "main", "supervisor"

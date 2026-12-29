@@ -2377,7 +2377,7 @@ func (s *Service) ixInAssistant(ctx context.Context, ix proto.Interaction) bool 
 			sess = c
 		}
 	}
-	return m.isAssistant(sess)
+	return fleetIsAssistant(m, sess)
 }
 
 func honest(ix proto.Interaction, r proto.Resolution) proto.Resolution {

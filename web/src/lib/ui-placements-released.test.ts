@@ -114,6 +114,7 @@ import { projectFileBrowserToolbar, projectTouchedOnlyPlacement } from "../views
 import { projectFilePreviewToolbar } from "../views/session/files/file-preview-toolbar-placements";
 import { projectWorkspaceTabs } from "../views/session/files/workspace-tabs-placements";
 import { projectMeetingAutoJoin } from "../views/settings/integrations/meeting-auto-join-placements";
+import { projectAssistantMigration } from "../views/settings-v2/assistant-migration-placements";
 import {
   releasedSidebarConversationMenuSpec,
   resolveSidebarConversationMenuPlacements,
@@ -821,6 +822,14 @@ describe("Web secondary placement projectors (placements = undefined) vs ui-plac
     assertObservedCountRule(gen.count_rule, lim.shown ? "none" : "truncate");
   });
 
+  // 30b. core/settings.assistant-migration
+  checkSecondary("core/settings.assistant-migration", ({ formFactor, gen, limitProbe }) => {
+    const res = projectAssistantMigration(undefined, formFactor);
+    assertBooleanVisibility(gen, { "core/assistant-migration": res.shown });
+    const lim = projectAssistantMigration(limitProbe, formFactor);
+    assertObservedCountRule(gen.count_rule, lim.shown ? "none" : "truncate");
+  });
+
   // 31. core/media.online-meetings
   checkSecondary("core/media.online-meetings", ({ formFactor, gen, limitProbe }) => {
     const res = projectOnlineMeetings(undefined, formFactor);
@@ -943,6 +952,7 @@ const SECONDARY_PROJECTORS: ReadonlyArray<
   ["core/projects.spaces-actions", projectSpacesActions],
   ["core/messages.workspace-toolbar", projectMessagesWorkspaceToolbar],
   ["core/settings.meeting-auto-join", projectMeetingAutoJoin],
+  ["core/settings.assistant-migration", projectAssistantMigration],
   ["core/media.online-meetings", projectOnlineMeetings],
   ["core/media.health-starter", projectHealthStarter],
   ["core/web-and-document-preview.toolbar", projectWebPreviewToolbar],

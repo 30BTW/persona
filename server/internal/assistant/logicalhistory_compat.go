@@ -66,7 +66,7 @@ func (s *Service) durableHistory() *durablehistory.Component {
 				}
 				if m, ok := s.fleetMachine(machine); ok {
 					for i := range list {
-						list[i].Assistant = m.isAssistant(list[i])
+						list[i].Assistant = fleetIsAssistant(m, list[i])
 					}
 				}
 				return list, true

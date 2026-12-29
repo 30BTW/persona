@@ -383,7 +383,7 @@ func TestAgentModesTargetAndSafetyRefusals(t *testing.T) {
 		ft := agentModesRig(t)
 		macDev, _ := ft.s.fleetMachine("mac")
 		asst := runningAgentSession("a1abcdef01")
-		asst.Cwd = macDev.assistantCwd()
+		asst.Cwd = macDev.AssistantCwd()
 		asst.Assistant = true
 
 		stopped := runningAgentSession("s2abcdef01")

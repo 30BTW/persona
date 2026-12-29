@@ -844,7 +844,7 @@ func (s *Service) ordinaryAnswerTarget(ctx context.Context, machine, to string) 
 	c, ok := s.session(ctx, machine, to)
 	o, read := s.originOf(ctx, to)
 	_, guest, err := s.guestOf(ctx, machine, to)
-	return listed && (s.devs == nil || found && !m.isAssistant(row)) && ok && read && o == nil && err == nil && !guest &&
+	return listed && (s.devs == nil || found && !fleetIsAssistant(m, row)) && ok && read && o == nil && err == nil && !guest &&
 		supervisequeue.OrdinaryAnswerRows(to, row, c, s.isAssistantRow)
 }
 

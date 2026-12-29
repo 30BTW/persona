@@ -32,7 +32,7 @@ func (h agentPrefsHost) BotmuxOwner() agentprefs.Owner { return h.s.botmuxOwner(
 
 func (h agentPrefsHost) UnreadChanged(list bool) {
 	if list {
-		for _, machine := range h.s.fleetMachines() {
+		for _, machine := range h.s.listFleetMachines(true) {
 			h.s.publishSessions(machine.ID)
 		}
 	}

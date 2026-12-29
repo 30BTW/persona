@@ -8,6 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy"
+	"github.com/nwverse/persona/server/internal/node/workspace"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/writeboundary"
 )
@@ -63,7 +64,7 @@ func secretIn(dir, base string, dirs, names []string) bool {
 		if fold(c) == d {
 			return true
 		}
-		if real := evalExistingPrefix(c); real != "" && fold(real) == d {
+		if real := workspace.EvalExistingPrefix(c); real != "" && fold(real) == d {
 			return true
 		}
 	}

@@ -40,7 +40,7 @@ func BenchmarkSnapshotTasksOrigin(b *testing.B) {
 	d := s.devs.(*fleetDevs)
 	m, _ := s.fleetMachine("mac")
 	d.setSessions("mac", append(d.machines["mac"].sessions,
-		proto.Session{SessionID: "c1", Agent: "claude", Cwd: m.assistantCwd(), Title: "First chat"}))
+		proto.Session{SessionID: "c1", Agent: "claude", Cwd: m.AssistantCwd(), Title: "First chat"}))
 	b.ReportAllocs()
 	for b.Loop() {
 		s.snapshotTasks(context.Background(), "")
@@ -82,8 +82,8 @@ func TestSnapshotTasksLooksUpEachOriginOnce(t *testing.T) {
 	d := s.devs.(*fleetDevs)
 	m, _ := s.fleetMachine("mac")
 	d.setSessions("mac", append(d.machines["mac"].sessions,
-		proto.Session{SessionID: "c1", Agent: "claude", Cwd: m.assistantCwd(), Title: "First chat"},
-		proto.Session{SessionID: "c2", Agent: "claude", Cwd: m.assistantCwd(), Title: "Second chat"}))
+		proto.Session{SessionID: "c1", Agent: "claude", Cwd: m.AssistantCwd(), Title: "First chat"},
+		proto.Session{SessionID: "c2", Agent: "claude", Cwd: m.AssistantCwd(), Title: "Second chat"}))
 	counted := &lookupDevs{fleetDevs: d, looked: map[string]int{}}
 	s.devs = counted
 	tasks := s.snapshotTasks(context.Background(), "")

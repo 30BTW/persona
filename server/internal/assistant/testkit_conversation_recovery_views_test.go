@@ -1544,7 +1544,7 @@ func styleFleet(s *Service, machine string, list ...proto.Session) *fleetDevs {
 	s.devs = &styleNodes{fleetDevs: fd}
 	m, _ := s.fleetMachine(machine)
 	for i := range list {
-		list[i].Cwd, list[i].Assistant = m.assistantCwd(), true
+		list[i].Cwd, list[i].Assistant = m.AssistantCwd(), true
 	}
 	fd.setSessions(machine, list)
 	storeToneSentinels(s)

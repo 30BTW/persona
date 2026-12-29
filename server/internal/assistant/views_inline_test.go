@@ -879,7 +879,7 @@ func TestFleetWorkingToWorkingQueuedTurnsReconcilePriorInlineViewAndCoalesce(t *
 
 		// Poll 1: Turn 1 starts working.
 		ft.sessions("mac", proto.Session{
-			SessionID: sid, Agent: "agy", Cwd: machine.assistantCwd(),
+			SessionID: sid, Agent: "agy", Cwd: machine.AssistantCwd(),
 			Status: proto.StatusWorking, Rev: 100, UpdatedAt: t0,
 		})
 		synctest.Wait()
@@ -889,7 +889,7 @@ func TestFleetWorkingToWorkingQueuedTurnsReconcilePriorInlineViewAndCoalesce(t *
 		transcript = []proto.Item{u1, a1Temp, u2, a2Streaming}
 		mu.Unlock()
 		ft.sessions("mac", proto.Session{
-			SessionID: sid, Agent: "agy", Cwd: machine.assistantCwd(),
+			SessionID: sid, Agent: "agy", Cwd: machine.AssistantCwd(),
 			Status: proto.StatusWorking, Rev: 102, LastText: "Options", UpdatedAt: t0.Add(2 * time.Second),
 		})
 		synctest.Wait()
@@ -928,13 +928,13 @@ func TestFleetWorkingToWorkingQueuedTurnsReconcilePriorInlineViewAndCoalesce(t *
 		mu.Unlock()
 
 		ft.sessions("mac", proto.Session{
-			SessionID: sid, Agent: "agy", Cwd: machine.assistantCwd(),
+			SessionID: sid, Agent: "agy", Cwd: machine.AssistantCwd(),
 			Status: proto.StatusWorking, Rev: 200, LastText: "Options", UpdatedAt: t0.Add(5 * time.Second),
 		})
 		<-entered
 		for i := 1; i <= 20; i++ {
 			ft.sessions("mac", proto.Session{
-				SessionID: sid, Agent: "agy", Cwd: machine.assistantCwd(),
+				SessionID: sid, Agent: "agy", Cwd: machine.AssistantCwd(),
 				Status: proto.StatusWorking, Rev: int64(200 + i), LastText: "Options", UpdatedAt: t0.Add(time.Duration(5+i) * time.Second),
 			})
 		}
@@ -946,7 +946,7 @@ func TestFleetWorkingToWorkingQueuedTurnsReconcilePriorInlineViewAndCoalesce(t *
 		}
 		elapse(10 * time.Second)
 		ft.sessions("mac", proto.Session{
-			SessionID: sid, Agent: "agy", Cwd: machine.assistantCwd(),
+			SessionID: sid, Agent: "agy", Cwd: machine.AssistantCwd(),
 			Status: proto.StatusWorking, Rev: 221, LastText: "Options", UpdatedAt: t0.Add(30 * time.Second),
 		})
 		synctest.Wait()
@@ -1049,7 +1049,7 @@ func TestInlineViewDelayedRetryCoalescesWithInFlightWorkingScan(t *testing.T) {
 
 		// Poll 1: Turn 1 starts working.
 		ft.sessions("mac", proto.Session{
-			SessionID: sid, Agent: "agy", Cwd: machine.assistantCwd(), Title: "turn 1", // titled, as a real row: the origins backfill reads no transcript of it (#25360)
+			SessionID: sid, Agent: "agy", Cwd: machine.AssistantCwd(), Title: "turn 1", // titled, as a real row: the origins backfill reads no transcript of it (#25360)
 			Status: proto.StatusWorking, Rev: 100, UpdatedAt: t0,
 		})
 		synctest.Wait()
@@ -1063,7 +1063,7 @@ func TestInlineViewDelayedRetryCoalescesWithInFlightWorkingScan(t *testing.T) {
 		h.gateRelease = release
 		h.gmu.Unlock()
 		ft.sessions("mac", proto.Session{
-			SessionID: sid, Agent: "agy", Cwd: machine.assistantCwd(), Title: "turn 1",
+			SessionID: sid, Agent: "agy", Cwd: machine.AssistantCwd(), Title: "turn 1",
 			Status: proto.StatusWorking, Rev: 102, LastText: "Options", UpdatedAt: t0.Add(2 * time.Second),
 		})
 		<-entered

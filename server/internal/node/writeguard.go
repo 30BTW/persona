@@ -135,31 +135,6 @@ func pathIsOrContains(dir, target string) bool {
 	return target == dir || strings.HasPrefix(target, dir+"/")
 }
 
-// evalExistingPrefix resolves symlinks in the longest existing prefix of path and rejoins the remaining tail so paths
-// under a symlinked root (e.g. /var -> /private/var on macOS) match even before the target directory exists on disk.
-func evalExistingPrefix(path string) string {
-	path = filepath.Clean(path)
-	if !filepath.IsAbs(path) {
-		return ""
-	}
-	var tail []string
-	cur := path
-	for {
-		if real, err := localpath.EvalPathLinks(cur); err == nil {
-			for i := len(tail) - 1; i >= 0; i-- {
-				real = filepath.Join(real, tail[i])
-			}
-			return real
-		}
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			return ""
-		}
-		tail = append(tail, filepath.Base(cur))
-		cur = parent
-	}
-}
-
 func (n *Node) protectedTargetUnder(p, rel string, hasRel bool, target string) bool {
 	tf := fold(target)
 	if isHome(tf, n.home) {
@@ -173,7 +148,7 @@ func (n *Node) protectedTargetUnder(p, rel string, hasRel bool, target string) b
 			return true
 		}
 	}
-	if resolved := evalExistingPrefix(target); resolved != "" {
+	if resolved := workspace.EvalExistingPrefix(target); resolved != "" {
 		rf := fold(resolved)
 		if !isHome(rf, n.home) && pathIsOrContains(p, rf) {
 			return true
@@ -252,7 +227,8 @@ func realHome(home string) string { return localpath.RealHome(home) }
 
 // writableDir resolves a folder to write into like a listing does (~/, relative to cwd) and checks it is an
 // existing directory a client may change. shown is the path as the app knows it, real the one behind its links.
-func (n *Node) writableDir(path, cwd string) (shown, real string, err error) {
+// An optional check replaces the ordinary data-dir guard for the narrowly scoped assistant migration exception.
+func (n *Node) writableDir(path, cwd string, checks ...func(string) error) (shown, real string, err error) {
 	if strings.TrimSpace(path) == "" {
 		return "", "", errors.New("empty path")
 	}
@@ -260,7 +236,11 @@ func (n *Node) writableDir(path, cwd string) (shown, real string, err error) {
 	if err != nil {
 		return "", "", err
 	}
-	if err := n.writable(real); err != nil {
+	check := n.writable
+	if len(checks) > 0 && checks[0] != nil {
+		check = checks[0]
+	}
+	if err := check(real); err != nil {
 		return "", "", err
 	}
 	st, err := os.Stat(real)
@@ -271,6 +251,22 @@ func (n *Node) writableDir(path, cwd string) (shown, real string, err error) {
 		return "", "", fmt.Errorf("%s is not a folder", shown)
 	}
 	return shown, real, nil
+}
+
+// assistantMigrationWritable allows the migration exception only in the trusted manager's own assistant directory.
+// The policy checks the exact identity and physical path; off-limits secrets and agent-startup protection still run.
+func (n *Node) assistantMigrationWritable(real string) error {
+	absolute := absPath(real)
+	if err := workspace.CheckAssistantMigrationPath(n.assistantManagerID.Load(), n.dataDirs(), absolute, n.realPath); err != nil {
+		if errors.Is(err, workspace.ErrAssistantMigrationDenied) {
+			return errReadOnly(absolute)
+		}
+		return explainDenied(absolute, n.home, err)
+	}
+	if err := n.offLimitsResolved(absolute); err != nil {
+		return err
+	}
+	return n.agentWritable(absolute)
 }
 
 // errExists: a file of that name is already in the folder; the app asks to replace it or keep both.

@@ -40,7 +40,7 @@ func (s *Service) interactionSessionIsAssistant(machine string, sess proto.Sessi
 	if sess.Assistant {
 		return true
 	}
-	if m, ok := s.fleetMachine(machine); ok && m.isAssistant(sess) {
+	if m, ok := s.fleetMachine(machine); ok && fleetIsAssistant(m, sess) {
 		return true
 	}
 	return false
@@ -223,7 +223,7 @@ func (s *Service) interactionSpacePolicyBlocked(ctx context.Context, hintMachine
 			}
 		}
 	}
-	for _, m := range s.strictFleetMachines() {
+	for _, m := range s.listFleetMachines(false) {
 		if checkMachine(m.ID) {
 			return true, true
 		}
@@ -544,7 +544,7 @@ func (s *Service) feishuAgentPlaceParts(ctx context.Context, ix proto.Interactio
 	sess, listed := s.nodeSession(ix.MachineID, ix.SessionID)
 	if listed {
 		if m, found := s.fleetMachine(ix.MachineID); found {
-			sess.Assistant = m.isAssistant(sess)
+			sess.Assistant = fleetIsAssistant(m, sess)
 		}
 		if sess.HerdrTabName() != "" {
 			preferTab := s.useHerdrTabName(ctx)

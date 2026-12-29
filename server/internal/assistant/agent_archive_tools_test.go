@@ -149,7 +149,7 @@ func TestAgentArchiveTool(t *testing.T) {
 		t.Fatalf("unknown session: %v", err)
 	}
 	machine, _ := ft.s.fleetMachine("mac")
-	conv := proto.Session{SessionID: "persona-conv", Agent: "claude", Cwd: machine.assistantCwd(), Status: proto.StatusIdle,
+	conv := proto.Session{SessionID: "persona-conv", Agent: "claude", Cwd: machine.AssistantCwd(), Status: proto.StatusIdle,
 		UpdatedAt: time.Now().Add(-time.Hour)}
 	ft.d.setSessions("mac", []proto.Session{row, conv})
 	if _, err := archiveTool(t, ft, "agent_archive", map[string]any{"machine": "mac", "session_id": conv.SessionID}); err == nil ||

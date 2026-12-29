@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/buswire"
 	"github.com/nwverse/persona/server/internal/extmgr/inboxsettings"
+	"github.com/nwverse/persona/server/internal/extmgr/twinmigrate"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -49,6 +50,8 @@ var (
 
 type inboxTwinSetting struct {
 	Machine                       string `json:"machine"`
+	configuredMachine             string
+	machineOverridden             bool
 	Enabled                       bool   `json:"enabled"`
 	AutoStartAgent                bool   `json:"auto_start_agent"`
 	AutoStartDelayMinutes         int    `json:"auto_start_delay_minutes"`
@@ -67,6 +70,7 @@ type inboxTwinSetting struct {
 
 type inboxTwinPatch struct {
 	Machine                       *string
+	MachineClear                  bool
 	Enabled                       *bool
 	AutoStartAgent                *bool
 	AutoStartDelayMinutes         *int
@@ -79,6 +83,10 @@ type inboxTwinPatch struct {
 	DMDebounceSeconds             *int
 	ActiveChatCooldownSeconds     *int
 	SessionReuseWindowMinutes     *int
+	// checkCurrent runs under twinMu after the latest settings decode and before any write. skip reports an
+	// idempotent no-op and may adjust the machine patch for provenance-preserving rollback. It lets migration
+	// compare-and-set through this same locked write path.
+	checkCurrent func(patch *inboxTwinPatch, current inboxTwinSetting) (skip bool, err error)
 }
 
 var twinKeys = []string{inboxTwinKey, inboxTwinMachineKey, inboxTwinAutoStartAgentKey, inboxTwinAutoStartDelayKey, inboxTwinAutoStartDelaySecondsKey, inboxTwinAutoStartOffHoursOnlyKey, inboxTwinAutoStartOffHoursDelayKey, inboxTwinConcurrencyKey, inboxTwinGroupDebounceKey, inboxTwinDMDebounceKey, inboxTwinActiveChatCooldownKey, inboxTwinSessionReuseKey, "inbox.rules", "inbox.agent_rules"}
@@ -106,6 +114,7 @@ func (h *Manager) decodeTwin(values inboxsettings.Values) (inboxTwinSetting, err
 	if h.cfg != nil {
 		out.Enabled = h.cfg.Inbox.Agent.Enabled
 		out.Machine = h.cfg.Inbox.Agent.Machine
+		out.configuredMachine = out.Machine
 		out.AutoStartAgent = h.cfg.Inbox.Agent.AutoStartAgent
 		out.AutoStartDelaySeconds = h.cfg.Inbox.Agent.EffectiveAutoStartDelaySeconds()
 		out.AutoStartDelayMinutes = h.cfg.Inbox.Agent.EffectiveAutoStartDelayMinutes()
@@ -140,7 +149,7 @@ func (h *Manager) decodeTwin(values inboxsettings.Values) (inboxTwinSetting, err
 			}
 		}
 		if machine != nil {
-			out.Machine, out.Source = *machine, "database"
+			out.Machine, out.Source, out.machineOverridden = *machine, "database", true
 		}
 		if override != nil {
 			out.Enabled, out.Source = *override, "database"
@@ -203,6 +212,37 @@ func (h *Manager) decodeTwin(values inboxsettings.Values) (inboxTwinSetting, err
 	return out, nil
 }
 
+// InboxTwinMigration exposes the migration component without adding four forwarding methods to the root package.
+func (h *Manager) InboxTwinMigration() *twinmigrate.Service {
+	current := func(state inboxTwinSetting) twinmigrate.Current {
+		return twinmigrate.NewCurrent(state.Machine, state.configuredMachine, state.machineOverridden, state.Writable)
+	}
+	return twinmigrate.New(
+		func(ctx context.Context) (twinmigrate.Current, error) {
+			h.inbox.twinMu.Lock()
+			defer h.inbox.twinMu.Unlock()
+			state, err := h.inboxTwin(ctx)
+			return current(state), err
+		},
+		func(ctx context.Context, target string, check twinmigrate.Check) (twinmigrate.Current, error) {
+			patch := inboxTwinPatch{Machine: &target}
+			patch.checkCurrent = func(patch *inboxTwinPatch, state inboxTwinSetting) (bool, error) {
+				decision, err := check(current(state))
+				if err != nil || decision.Skip() {
+					return decision.Skip(), err
+				}
+				if decision.Clear() {
+					patch.Machine, patch.MachineClear = nil, true
+				}
+				return false, nil
+			}
+			state, err := h.setInboxTwinPatch(ctx, patch)
+			return current(state), err
+		},
+		func() string { return ss(h.userLang(), "title_inbox_twin") },
+	)
+}
+
 // Keep writes and notifications in order, so a quick off/on still returns unfinished work before handling resumes.
 func (h *Manager) setInboxTwin(ctx context.Context, enabled bool) (inboxTwinSetting, error) {
 	return h.setInboxTwinPatch(ctx, inboxTwinPatch{Enabled: &enabled})
@@ -246,11 +286,26 @@ func (h *Manager) setInboxTwinPatch(ctx context.Context, patch inboxTwinPatch) (
 	if err != nil {
 		return inboxTwinSetting{}, err
 	}
-	if patch.Machine != nil {
+	if patch.checkCurrent != nil {
+		skip, checkErr := patch.checkCurrent(&patch, state)
+		if checkErr != nil {
+			return inboxTwinSetting{}, checkErr
+		}
+		if skip {
+			return state, nil
+		}
+	}
+	if patch.MachineClear {
+		var machine *string
+		if err := h.store.PutSetting(ctx, inboxTwinMachineKey, machine); err != nil {
+			return inboxTwinSetting{}, err
+		}
+		state.Machine, state.machineOverridden = state.configuredMachine, false
+	} else if patch.Machine != nil {
 		if err := h.store.PutSetting(ctx, inboxTwinMachineKey, *patch.Machine); err != nil {
 			return inboxTwinSetting{}, err
 		}
-		state.Machine = *patch.Machine
+		state.Machine, state.machineOverridden = *patch.Machine, true
 	}
 	if patch.Enabled != nil {
 		if err := h.store.PutSetting(ctx, inboxTwinKey, *patch.Enabled); err != nil {

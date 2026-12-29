@@ -16,7 +16,7 @@ func TestPersonaCardsLiveRoundIsolatesQuietAgents(t *testing.T) {
 	mac, _ := s.fleetMachine("mac")
 	at := time.Now().Add(-time.Hour).UTC()
 	rows := []proto.Session{
-		{SessionID: "persona", Cwd: mac.assistantCwd(), Status: proto.StatusIdle, UpdatedAt: at},
+		{SessionID: "persona", Cwd: mac.AssistantCwd(), Status: proto.StatusIdle, UpdatedAt: at},
 		{SessionID: "worker", Status: proto.StatusIdle, UpdatedAt: at},
 		{SessionID: "quiet-side", Status: proto.StatusIdle, UpdatedAt: at},
 		{SessionID: "quiet-parent", Status: proto.StatusIdle, UpdatedAt: at},
