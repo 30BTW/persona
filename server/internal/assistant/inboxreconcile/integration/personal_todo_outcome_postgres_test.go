@@ -102,6 +102,10 @@ func TestPersonalTodoOutcomeFieldsFromLegacyRowsPostgres(t *testing.T) {
 	if open := byID["outcome_project"]; open.Project != "weather" {
 		t.Fatalf("open row lost its project: %+v", open)
 	}
+	plain, ok := byID["outcome_open"]
+	if !ok || !plain.DoneAt.IsZero() || !plain.CancelledAt.IsZero() || !plain.ReopenedAt.IsZero() || plain.Project != "" {
+		t.Fatalf("listed plain row carries outcome fields: found=%t %+v", ok, plain)
+	}
 
 	code, body = get(modapi.PersonalTodosPath + "/items/outcome_canceled")
 	if code != http.StatusOK {
@@ -122,7 +126,7 @@ func TestPersonalTodoOutcomeFieldsFromLegacyRowsPostgres(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("open detail status=%d body=%s", code, body)
 	}
-	for _, field := range []string{`"cancelled_at"`, `"reopened_at"`, `"project"`} {
+	for _, field := range []string{`"done_at"`, `"cancelled_at"`, `"reopened_at"`, `"project"`} {
 		if strings.Contains(string(body), field) {
 			t.Fatalf("open row carries %s: %s", field, body)
 		}

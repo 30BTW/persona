@@ -221,7 +221,7 @@ func TestPersonalTodoDetailsOnLegacyAndNewItems(t *testing.T) {
 			t.Fatalf("%s %s: %d %s, want %d with %s", req.method, req.path, w.Code, w.Body, req.status, want)
 		}
 	}
-	if w := e.do("GET", personalItems, ""); w.Code != 200 || strings.Count(w.Body.String(), want) != 2 {
+	if w := e.do("GET", personalItems, ""); w.Code != 200 || strings.Count(w.Body.String(), want) != 2 || strings.Count(w.Body.String(), `"section":"Errands"`) != 2 {
 		t.Fatalf("list did not read both sets of details: %d %s", w.Code, w.Body)
 	}
 	if w := e.do("PATCH", oldURL, `{"title":"Must not be saved","checklist":[{"id":"x","title":"  "}]}`); w.Code != 400 {
