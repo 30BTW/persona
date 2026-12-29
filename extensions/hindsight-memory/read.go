@@ -703,6 +703,9 @@ func (e *engine) answerEntries(ctx context.Context, env entriesEnvelope) (entrie
 	if len(a.Scopes) == 0 {
 		return out, nil
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	ctx, cancel := context.WithTimeout(ctx, entriesInteractiveTimeout)
 	defer cancel()
 	res, err := e.recall(ctx, recallRequest{access: a, Query: p.Query, Limit: 500})
@@ -917,6 +920,16 @@ func (e *engine) recallRPC(ctx context.Context, raw json.RawMessage) (any, error
 				return nil, errDenied
 			}
 			legacy.projects = []string{legacy.Project}
+		}
+		if legacy.Topic != "" && !validCoordinate(legacy.Topic) {
+			return nil, errDenied
+		}
+		if strings.HasPrefix(legacy.SpaceID, "guest-") {
+			for _, v := range legacy.Visibility {
+				if canonicalVisibility(v) != "shared" {
+					return nil, errDenied
+				}
+			}
 		}
 		legacy.topic = legacy.Topic
 		legacy.separate = legacy.Project != "" || legacy.Topic != ""

@@ -1,5 +1,7 @@
 package main
 
+import "slices"
+
 // The host revision is the stream position, not an ordering of random
 // epoch IDs. Keep the last completed fence during the next partial snapshot.
 type epochProgress struct {
@@ -8,6 +10,15 @@ type epochProgress struct {
 	Pending  []string `json:"pending,omitempty"`
 	Active   string   `json:"active,omitempty"`
 	Fence    uint64   `json:"fence,omitempty"`
+	Retired  []string `json:"retired,omitempty"`
+}
+
+func recordRetiredEpoch(p *epochProgress, epoch string) {
+	if epoch == "" || epoch == p.Active || slices.Contains(p.Retired, epoch) {
+		return
+	}
+	p.Retired = append(p.Retired, epoch)
+	slices.Sort(p.Retired)
 }
 
 func (s *bankState) noteSnapshot(d documentRecord, segments []string) {
@@ -43,17 +54,25 @@ func (s bankState) retireEpochs() {
 			}
 		}
 		if complete {
+			prevActive := p.Active
 			p.Active, p.Fence, p.Pending = p.Epoch, p.Revision, nil
+			if prevActive != "" && prevActive != p.Active {
+				recordRetiredEpoch(&p, prevActive)
+			}
 			s.Epochs[source] = p
 		}
 	}
 	for id, d := range s.Documents {
-		p := s.Epochs[d.Source.ID]
+		p, hasEpoch := s.Epochs[d.Source.ID]
 		// Legacy records lack proof of epoch membership. They require a
 		// separate migration, never a guess based on a segment hash.
 		if d.committed() && d.Epoch != "" && d.Epoch != p.Active && d.Source.Revision < p.Fence {
 			d.Superseded = true
 			s.Documents[id] = d
+		}
+		if hasEpoch && d.Superseded && d.Epoch != "" && p.Active != "" && d.Epoch != p.Active {
+			recordRetiredEpoch(&p, d.Epoch)
+			s.Epochs[d.Source.ID] = p
 		}
 	}
 }
@@ -61,9 +80,12 @@ func (s bankState) retireEpochs() {
 // A delayed snapshot can name a different day from every retired segment.
 // Check generation membership before it can advance the active fence.
 func (s bankState) retiredEpoch(d documentRecord) bool {
-	active := s.Epochs[d.Source.ID].Active
-	if d.Epoch == "" || active == "" || active == d.Epoch {
+	p := s.Epochs[d.Source.ID]
+	if d.Epoch == "" || p.Active == "" || p.Active == d.Epoch {
 		return false
+	}
+	if slices.Contains(p.Retired, d.Epoch) || d.Source.Revision < p.Fence {
+		return true
 	}
 	for _, old := range s.Documents {
 		if old.Superseded && old.Source.ID == d.Source.ID && old.Epoch == d.Epoch {

@@ -112,6 +112,9 @@ func (e *engine) retainRPC(ctx context.Context, raw json.RawMessage) (any, error
 	if p.Scope.Kind == "project" && (p.Project != "" && p.Project != p.Scope.ID || p.legacyProject != "" && p.legacyProject != p.Scope.ID) {
 		return nil, errDenied
 	}
+	if strings.HasPrefix(p.SpaceID, "guest-") && canonicalVisibility(p.Visibility) != "shared" {
+		return nil, errDenied
+	}
 	return e.retain(ctx, p)
 }
 

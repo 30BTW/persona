@@ -385,6 +385,7 @@ func (b *bank) loadState() (bankState, error) {
 		return bankState{}, stateError()
 	}
 	state.retirePrivateSummaries()
+	state.retireEpochs()
 	return state, nil
 }
 
@@ -508,7 +509,13 @@ func (b *bank) previous(id, fingerprint string, s scope, v string) (receipt, boo
 }
 
 func (b *bank) pending(reason string) receipt {
-	p := b.state.Intent
+	return b.pendingFor(b.state.Intent, reason)
+}
+
+func (b *bank) pendingFor(p *intent, reason string) receipt {
+	if p == nil {
+		return receipt{BankID: b.id, Status: "pending", Pending: []string{reason}, RebuildRequired: b.state.Rebuild}
+	}
 	r := receipt{OperationID: p.ID, BankID: b.id, Status: "pending", DocumentID: p.DocumentID, ProviderOperation: p.ProviderID, Pending: []string{reason}, RebuildRequired: b.state.Rebuild}
 	if p.Document != nil {
 		r.Revision = p.Document.Source.Revision

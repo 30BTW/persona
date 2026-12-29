@@ -15,7 +15,7 @@ func (e *engine) supersedeSummary(ctx context.Context, p ext.MemoryRetainParams)
 	private := p.Visibility == "private" && p.Scope == (ext.MemoryRetainScope{Kind: "global", ID: "main"})
 	shared := kind == "project" && p.Visibility == "shared" && p.Scope == (ext.MemoryRetainScope{Kind: "project", ID: id})
 	if !ok || !validCoordinate(id) || !src.valid() || !validCoordinate(p.OperationID) ||
-		!private && !shared || p.Space != "main" || p.SpaceID != p.Space || p.DatasetID != e.cfg.DatasetID ||
+		!private && !shared || p.Space != "main" || p.SpaceID != p.Space || p.DatasetID != e.currentConfig().DatasetID ||
 		p.Content != "" || p.Context != "" || len(p.Categories) != 0 ||
 		(p.Topic != "" && (kind != "topic" || p.Topic != id)) ||
 		!supportedSummaryKind(kind) ||

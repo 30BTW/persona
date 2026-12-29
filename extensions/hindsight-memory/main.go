@@ -186,8 +186,15 @@ func (e *engine) operationReceipt(ctx context.Context, p receiptRequest) (receip
 	if p.SpaceID == "" {
 		p.SpaceID = "main"
 	}
+	if (p.Project != "" && !validCoordinate(p.Project)) || (p.Topic != "" && !validCoordinate(p.Topic)) {
+		return receipt{}, errDenied
+	}
 	for i, v := range p.Visibility {
-		p.Visibility[i] = canonicalVisibility(v)
+		// Normalize legacy worker sharing without widening assistant_only to
+		// owner_only via canonical "private".
+		if v == "shared_with_workers" {
+			p.Visibility[i] = "shared"
+		}
 	}
 	if err := p.access.validate(); err != nil {
 		return receipt{}, err
@@ -300,9 +307,12 @@ func (e *engine) forgetScoped(ctx context.Context, p ext.MemoryForgetParams, pro
 	part := partition{p.OwnerID, p.SpaceID, p.DatasetID}
 	src := sourceRef(p.Source)
 	sc := scope(p.Scope)
-	if !validCoordinate(p.PurgeID) || !src.valid() || !sc.valid() || !validVisibility(p.Visibility) {
+	if !validCoordinate(p.PurgeID) || !src.valid() || !sc.valid() || !validVisibility(p.Visibility) ||
+		(project != "" && !validCoordinate(project)) || (topic != "" && !validCoordinate(topic)) {
 		return ext.MemoryForgetResult{}, errDenied
 	}
+	ctx, cancel := e.deadline(ctx)
+	defer cancel()
 	remaining := 1
 	result := ext.MemoryForgetResult{ID: p.PurgeID, Remaining: &remaining}
 	b, err := e.openBank(ctx, part, true)
@@ -326,7 +336,7 @@ func (e *engine) forgetScoped(ctx context.Context, p ext.MemoryForgetParams, pro
 		if b.state.Rebuild {
 			return result, errBusy
 		}
-		if b.state.Created && !b.absent(ctx, b.path+"/documents/"+id) {
+		if b.state.Created && !b.absent(ctx, "/documents/"+id) {
 			return result, nil
 		}
 		if !b.state.Created {

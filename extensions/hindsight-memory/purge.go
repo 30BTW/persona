@@ -327,9 +327,17 @@ func (e *engine) purge(ctx context.Context, p purgeRequest) (receipt, error) {
 }
 
 func (b *bank) finishPurge(source sourceRef, doc documentRecord, verified []string) (receipt, error) {
-	// Keep only a tombstone, not source text, content hash or old receipts' payloads.
+	// Keep only a tombstone and its coordinates, not source text, content hash
+	// or old receipts' payloads. Preserve retired epoch fences across tombstones
+	// so delayed snapshots from a retired epoch cannot revive it after purge.
 	id := source.documentID()
-	b.state.Documents[id] = documentRecord{Source: source, Scope: doc.Scope, Visibility: doc.Visibility, Purged: true}
+	if doc.Epoch != "" && b.state.Epochs != nil {
+		if p, ok := b.state.Epochs[doc.Source.ID]; ok && (doc.Superseded || (p.Active != "" && doc.Epoch != p.Active)) {
+			recordRetiredEpoch(&p, doc.Epoch)
+			b.state.Epochs[doc.Source.ID] = p
+		}
+	}
+	b.state.Documents[id] = documentRecord{Project: doc.Project, Topic: doc.Topic, Source: source, Scope: doc.Scope, Visibility: doc.Visibility, Purged: true}
 	b.state.Generation++
 	return b.finish(receipt{DocumentID: id, Revision: source.Revision, Verified: verified})
 }

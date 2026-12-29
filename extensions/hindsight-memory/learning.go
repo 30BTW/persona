@@ -188,43 +188,37 @@ func (e *engine) retain(ctx context.Context, p retainRequest) (receipt, error) {
 	p.OperationID = ""
 	async := p.Async
 	p.Async = false
-	if p.fromRPC {
-		// An older host omitted snapshot fields. Preserve its in-flight
-		// fingerprint when the same operation is retried after an upgrade.
-		if p.Epoch != "" {
-			legacy := p
-			legacy.Epoch, legacy.EpochSegments = "", nil
-			legacy = b.normalizeRetain(legacy, key, id)
-			fp := digest(legacy)
-			if b.state.Receipts[key].Fingerprint == fp || b.state.Intent != nil && b.state.Intent.ID == key && b.state.Intent.Fingerprint == fp {
-				p = legacy
+	normalize := func() (retainRequest, string) {
+		req := p
+		if req.fromRPC {
+			// An older host omitted snapshot fields. Preserve its in-flight
+			// fingerprint when the same operation is retried after an upgrade.
+			if req.Epoch != "" {
+				legacy := req
+				legacy.Epoch, legacy.EpochSegments = "", nil
+				legacy = b.normalizeRetain(legacy, key, id)
+				fp := digest(legacy)
+				if b.state.Receipts[key].Fingerprint == fp || b.state.Intent != nil && b.state.Intent.ID == key && b.state.Intent.Fingerprint == fp {
+					req = legacy
+				}
 			}
+			req = b.normalizeRetain(req, key, id)
 		}
-		p = b.normalizeRetain(p, key, id)
+		return req, digest(req)
 	}
-	fingerprint := digest(p)
-	if saved, ok := b.state.Receipts[key]; ok && saved.Result.Status == "failed" {
-		if saved.Fingerprint != fingerprint || saved.Scope != p.Scope || saved.Visibility != p.Visibility {
-			return receipt{}, errConflict
-		}
-		delete(b.state.Receipts, key)
-	}
+	norm, fingerprint := normalize()
 	if saved, ok := b.state.Receipts[key]; ok && saved.Result.Status == "submitted" {
-		if saved.Fingerprint != fingerprint || saved.Scope != p.Scope || saved.Visibility != p.Visibility {
+		if saved.Fingerprint != fingerprint || saved.Scope != norm.Scope || saved.Visibility != norm.Visibility {
 			return receipt{}, errConflict
 		}
 		return b.pollSubmission(ctx, saved)
-	}
-	for _, other := range b.state.Receipts {
-		if other.Result.Status == "submitted" && other.Result.DocumentID == id {
-			return receipt{}, errBusy
-		}
 	}
 	if in := b.state.Intent; in != nil {
 		if in.Kind != "retain" {
 			return receipt{}, errBusy
 		}
 		retry := in.ID == key && in.Fingerprint == fingerprint
+		inCopy := *in
 		b.release()
 		retryable, err := b.reconcileRetainUnlocked(ctx, retry)
 		if err != nil {
@@ -236,7 +230,7 @@ func (e *engine) retain(ctx context.Context, p retainRequest) (receipt, error) {
 					return receipt{}, err
 				}
 			} else if retry {
-				return b.pending("retain_operation"), nil
+				return b.pendingFor(&inCopy, "retain_operation"), nil
 			} else {
 				return receipt{}, errBusy
 			}
@@ -246,6 +240,27 @@ func (e *engine) retain(ctx context.Context, p retainRequest) (receipt, error) {
 				return receipt{}, err
 			}
 		}
+		// Recompute against the freshly locked ledger after releasing the lock
+		// for reconciliation so concurrent submissions or failed retries cannot
+		// bypass guards or resurrect a stale failed receipt.
+		norm, fingerprint = normalize()
+		if cur := b.state.Intent; cur != nil && (cur.Kind != "retain" || cur.ID != key || cur.Fingerprint != fingerprint) {
+			return receipt{}, errBusy
+		}
+		if saved, ok := b.state.Receipts[key]; ok && saved.Result.Status == "submitted" {
+			if saved.Fingerprint != fingerprint || saved.Scope != norm.Scope || saved.Visibility != norm.Visibility {
+				return receipt{}, errConflict
+			}
+			return b.pollSubmission(ctx, saved)
+		}
+	}
+	p = norm
+	clearFailed := false
+	if saved, ok := b.state.Receipts[key]; ok && saved.Result.Status == "failed" {
+		if saved.Fingerprint != fingerprint || saved.Scope != p.Scope || saved.Visibility != p.Visibility {
+			return receipt{}, errConflict
+		}
+		clearFailed = true
 	}
 	d := documentRecord{DocumentOnly: b.client.documentOnly, SourceScoped: true, Epoch: p.Epoch, Project: p.Project, Topic: p.Topic, Source: p.Source, Scope: p.Scope, Visibility: p.Visibility, Categories: p.Categories, Digest: fingerprint, ContentHash: fmt.Sprintf("%x", sha256.Sum256([]byte(p.Content)))}
 	old, exists := b.state.Documents[id]
@@ -263,13 +278,27 @@ func (e *engine) retain(ctx context.Context, p retainRequest) (receipt, error) {
 		old.Source.Revision == p.Source.Revision && old.Digest != fingerprint) {
 		return receipt{}, errConflict
 	}
+	if clearFailed {
+		delete(b.state.Receipts, key)
+	}
 	if r, replay, err := b.previous(key, fingerprint, p.Scope, p.Visibility); replay || err != nil {
 		return r, err
+	}
+	// A superseded document cannot be resurrected at the same revision via a
+	// fresh operation ID; only a strictly newer revision may replace a non-epoch
+	// summary, while retired epochs remain permanently fenced.
+	if exists && old.Superseded && d.Source.Revision <= old.Source.Revision {
+		return receipt{}, errConflict
 	}
 	// A segment belongs to one generation. A retry may return its old
 	// receipt above, but a new operation cannot erase its retirement fence.
 	if (old.Epoch != "" && (old.Superseded || old.Epoch != d.Epoch)) || b.state.retiredEpoch(d) {
 		return receipt{}, errConflict
+	}
+	for _, other := range b.state.Receipts {
+		if other.Result.Status == "submitted" && other.Result.DocumentID == id {
+			return receipt{}, errBusy
+		}
 	}
 	if b.state.Intent == nil {
 		d.Operations = old.Operations
@@ -282,9 +311,16 @@ func (e *engine) retain(ctx context.Context, p retainRequest) (receipt, error) {
 		// Replay with a different host operation ID still consumes no new work.
 		return b.finish(receipt{DocumentID: id, Revision: d.Source.Revision, Verified: []string{"revision_already_applied"}})
 	}
+	expected := *b.state.Intent
 	b.release()
 	if err := b.ensureCreated(ctx); err != nil {
-		return b.pending("bank_create"), nil
+		if b.state.Rebuild {
+			return b.pendingFor(&expected, "bank_create"), nil
+		}
+		if b.state.Intent == nil || b.state.Intent.ID != expected.ID || b.state.Intent.Fingerprint != expected.Fingerprint {
+			return receipt{}, errBusy
+		}
+		return b.pendingFor(&expected, "bank_create"), nil
 	}
 	// Revalidate the persisted intent under the ledger lock and keep the lock
 	// across the submission. A concurrent purge or reconcile must not abandon
@@ -313,6 +349,7 @@ func (e *engine) retain(ctx context.Context, p retainRequest) (receipt, error) {
 			return receipt{}, err
 		}
 	}
+	expected = *in
 	d = *in.Document
 	item := map[string]any{"content": p.Content, "document_id": id, "update_mode": "replace", "metadata": d.metadata(), "tags": d.tags(), "observation_scopes": [][]string{d.observationTags()}}
 	if p.Context != "" {
@@ -334,14 +371,14 @@ func (e *engine) retain(ctx context.Context, p retainRequest) (receipt, error) {
 	err = b.client.request(ctx, http.MethodPost, b.path+"/memories", map[string]any{"items": []any{item}, "async": true, "operation_id": in.ProviderID}, &submitted)
 	b.release()
 	if err != nil || !submitted.Success || submitted.BankID != b.id || submitted.OperationID != in.ProviderID || len(submitted.OperationIDs) > 1 {
-		return b.pending("retain_submission"), nil
+		return b.pendingFor(&expected, "retain_submission"), nil
 	}
 	if async {
-		return b.saveSubmission(ctx, in)
+		return b.saveSubmission(ctx, &expected)
 	}
-	op, err := b.client.waitOperation(ctx, b.path, in.ProviderID)
+	op, err := b.client.waitOperation(ctx, b.path, expected.ProviderID)
 	if err != nil {
-		return b.pending("retain_operation"), nil
+		return b.pendingFor(&expected, "retain_operation"), nil
 	}
 	return b.finishRetain(ctx, op)
 }
@@ -435,12 +472,12 @@ func (b *bank) abandonRetain(op providerOperation) error {
 
 func (b *bank) finishRetain(ctx context.Context, op providerOperation) (receipt, error) {
 	in := b.state.Intent
-	if in.Document == nil || in.DocumentID != in.Document.Source.documentID() {
+	if in == nil || in.Document == nil || in.DocumentID != in.Document.Source.documentID() {
 		return receipt{}, stateError()
 	}
 	d := *in.Document
 	if _, err := b.readDocument(ctx, d); err != nil {
-		return b.pending("document_readback"), nil
+		return b.pendingFor(in, "document_readback"), nil
 	}
 	var result receipt
 	err := b.update(ctx, func() error {
