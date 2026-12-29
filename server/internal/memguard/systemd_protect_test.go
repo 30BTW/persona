@@ -398,8 +398,8 @@ func TestAgentSliceTasksMaxValue(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := AgentSliceTasksMaxValue(read(tt.vals)); got != tt.want {
-				t.Fatalf("AgentSliceTasksMaxValue() = %q, want %q", got, tt.want)
+			if got := agentSliceTasksMaxValue(read(tt.vals)); got != tt.want {
+				t.Fatalf("agentSliceTasksMaxValue() = %q, want %q", got, tt.want)
 			}
 		})
 	}
@@ -457,7 +457,10 @@ func setPropertyArgs(calls [][]string) []string {
 
 func TestConfigureAgentSliceAppliesIntegerTasksMaxAndRemovesScaleDropin(t *testing.T) {
 	rt := t.TempDir()
-	scaleDir := filepath.Join(rt, "systemd", "user.control", AgentSlice+".slice.d")
+	// The real systemd runtime directory for the slice is named after the unit with its ".slice" suffix
+	// already included in AgentSlice, so the drop-in directory is "app-persona-agents.slice.d".
+	// Hard-code the literal here on purpose: building it from AgentSlice would repeat a production typo.
+	scaleDir := filepath.Join(rt, "systemd", "user.control", "app-persona-agents.slice.d")
 	if err := os.MkdirAll(scaleDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -620,20 +623,6 @@ func TestConfigureAgentSliceOmitsTasksMaxWhenSysctlsUnreadable(t *testing.T) {
 		if !slices.Contains(args, want) {
 			t.Fatalf("other properties must still be applied; missing %q in %v", want, args)
 		}
-	}
-}
-
-func TestLegacyTasksMaxScaleDropinPathFallsBackToRunUser(t *testing.T) {
-	var removed []string
-	e := hostEnv{
-		uid:        1001,
-		xdgRt:      "",
-		removeFile: func(p string) error { removed = append(removed, p); return nil },
-	}
-	e.removeLegacyTasksMaxScaleDropin()
-	want := filepath.Join("/run/user/1001", "systemd", "user.control", AgentSlice+".slice.d", agentSliceTasksMaxScaleDropin)
-	if !slices.Equal(removed, []string{want}) {
-		t.Fatalf("removed = %v, want [%s]", removed, want)
 	}
 }
 

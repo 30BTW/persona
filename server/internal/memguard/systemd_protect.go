@@ -79,11 +79,11 @@ const (
 	OptionalSvcMemLow    = "256M"
 	AgentSliceCPU        = "10"
 	AgentSliceIO         = "10"
-	// agentSliceTasksMaxPercent is the share of the kernel task/thread ceiling applied to the Agent slice.
-	// The persistent protect drop-in writes AgentSliceTasksMax literally (systemd reads unit-file percentages
-	// correctly); runtime `set-property --runtime` must instead receive the computed absolute integer.
+	// AgentSliceTasksMax is the share of the kernel task/thread ceiling written to the persistent
+	// protect drop-in. Unit files read the percentage correctly; runtime `set-property --runtime`
+	// must instead receive the computed absolute integer (see agentSliceTasksMaxValue).
 	AgentSliceTasksMax = "25%"
-	// agentSliceTasksMaxPercent is the integer share used when computing the runtime TasksMax value.
+	// agentSliceTasksMaxPercent is the share used when computing the runtime TasksMax value.
 	agentSliceTasksMaxPercent = 25
 	// agentSliceTasksMaxScaleDropin is the runtime drop-in systemd 255 writes for a percentage TasksMax.
 	// It stores a rescaled absolute value and overrides the integer drop-in on daemon-reload because its
@@ -457,22 +457,10 @@ func (e hostEnv) userManagerAvailable() bool {
 	return false
 }
 
-// runtimeDir returns the per-user systemd runtime directory, falling back to /run/user/<uid> when
-// XDG_RUNTIME_DIR is empty (the directory a user manager normally sets, but a node started without it may lack).
-func (e hostEnv) runtimeDir() string {
-	if e.xdgRt != "" {
-		return e.xdgRt
-	}
-	return filepath.Join("/run/user", strconv.Itoa(e.uid))
-}
-
-// AgentSliceTasksMaxValue computes the absolute task/thread ceiling for AgentSlice from the smaller of the kernel
-// pid_max and threads-max, scaled by AgentSliceTasksMaxPercent. It returns "" when either sysctl is missing or
+// agentSliceTasksMaxValue computes the absolute task/thread ceiling for AgentSlice from the smaller of the kernel
+// pid_max and threads-max, scaled by agentSliceTasksMaxPercent. It returns "" when either sysctl is missing or
 // unparseable so callers omit TasksMax from set-property while applying the remaining properties.
-func AgentSliceTasksMaxValue(readFile func(string) ([]byte, error)) string {
-	if readFile == nil {
-		readFile = os.ReadFile
-	}
+func agentSliceTasksMaxValue(readFile func(string) ([]byte, error)) string {
 	ceiling := int64(0)
 	for _, path := range []string{"/proc/sys/kernel/pid_max", "/proc/sys/kernel/threads-max"} {
 		raw, err := readFile(path)
@@ -497,16 +485,14 @@ func AgentSliceTasksMaxValue(readFile func(string) ([]byte, error)) string {
 // removeLegacyTasksMaxScaleDropin deletes the stale runtime 50-TasksMaxScale.conf left by older Persona versions
 // (and written by systemd 255 for percentage TasksMax). Only that single file is removed; a missing file is fine.
 // It must run after a successful integer set-property, because the stale file otherwise keeps overriding it on
-// daemon-reload thanks to its later filename sort order.
+// daemon-reload thanks to its later filename sort order. The caller has already confirmed the user manager is
+// reachable, which requires a non-empty XDG_RUNTIME_DIR.
 func (e hostEnv) removeLegacyTasksMaxScaleDropin() {
-	remove := e.removeFile
-	if remove == nil {
-		remove = os.Remove
-	}
-	path := filepath.Join(e.runtimeDir(), "systemd", "user.control", AgentSlice+".slice.d", agentSliceTasksMaxScaleDropin)
+	// AgentSlice already ends in ".slice", so the runtime drop-in directory is "<AgentSlice>.d", not ".slice.d".
+	path := filepath.Join(e.xdgRt, "systemd", "user.control", AgentSlice+".d", agentSliceTasksMaxScaleDropin)
 	// Best effort: a missing file is the normal case, and any removal failure must not block startup;
 	// the next successful configure retries the cleanup. Only this one legacy file is ever touched.
-	_ = remove(path)
+	_ = e.removeFile(path)
 }
 
 func (e hostEnv) systemdVersion(ctx context.Context) int {
@@ -803,7 +789,7 @@ func configureAgentSliceWith(ctx context.Context, e hostEnv) (ProtectionStatus, 
 		"CPUWeight=" + AgentSliceCPU,
 		"IOWeight=" + AgentSliceIO,
 	}
-	if tasksMax := AgentSliceTasksMaxValue(e.readFile); tasksMax != "" {
+	if tasksMax := agentSliceTasksMaxValue(e.readFile); tasksMax != "" {
 		props = append(props, "TasksMax="+tasksMax)
 	}
 	if st.cgroupMode == CgroupModeV2 && st.memoryDelegated {
