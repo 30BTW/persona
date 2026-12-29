@@ -846,7 +846,7 @@ struct PhoneDataView: View {
             if PhoneExtraModule.controlEntry.isOffered { IPhoneSetupEntry() }
             #endif
             Section {
-                ForEach(PhoneDataSource.onThisDevice.filter { $0 != .health || model.loadsHealth }) { s in
+                ForEach(Self.visibleSources(allowsPhoneHealth: model.allowsPhoneHealth)) { s in
                     HStack(spacing: Theme.Space.m) {
                         SourceIcon(source: s)
                         VStack(alignment: .leading, spacing: Theme.Space.xxs) {
@@ -944,9 +944,14 @@ struct PhoneDataView: View {
         }
         // Re-read if background HealthKit lost-flag recovery restores access while this page is open.
         .onReceive(NotificationCenter.default.publisher(for: .phoneAccessAnswered)) { _ in refresh() }
+        .onChange(of: model.allowsPhoneHealth) { refresh() }
         .onReceive(NotificationCenter.default.publisher(for: .healthRelayConsentChanged)) { _ in
             Task { await reloadRelayConsent() }
         }
+    }
+
+    static func visibleSources(allowsPhoneHealth: Bool) -> [PhoneDataSource] {
+        PhoneDataSource.onThisDevice.filter { $0 != .health || allowsPhoneHealth }
     }
 
     private var relayConsentPreview: Bool {
@@ -984,7 +989,7 @@ struct PhoneDataView: View {
     }
 
     private func refresh() {
-        for s in PhoneDataSource.onThisDevice where s != .health || model.loadsHealth { statuses[s] = PhoneAuthorization.status(s) }
+        for s in Self.visibleSources(allowsPhoneHealth: model.allowsPhoneHealth) { statuses[s] = PhoneAuthorization.status(s) }
     }
 
     @MainActor
@@ -1008,7 +1013,7 @@ struct PhoneDataView: View {
     }
 
     private func set(_ s: PhoneDataSource, _ on: Bool) async {
-        guard s != .health || model.loadsHealth else { return }
+        guard s != .health || model.allowsPhoneHealth else { return }
         defer {
             model.registerPhone() // what the hub may call follows the switch
             #if os(iOS)
@@ -1038,7 +1043,7 @@ struct PhoneDataView: View {
             asking = nil
             statuses[s] = st
         }
-        guard s != .health || model.loadsHealth else { return }
+        guard s != .health || model.allowsPhoneHealth else { return }
         if st.isUsable {
             s.isEnabled = true
             enabled[s] = true

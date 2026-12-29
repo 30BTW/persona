@@ -16,7 +16,11 @@ enum ConnectorText {
     }
 
     static func deviceSummary() -> String {
-        let on = PhoneDataSource.onThisDevice.filter { $0.isEnabled && ($0 != .health || AppModel.shared.loadsHealth) }.count
+        deviceSummary(allowsPhoneHealth: AppModel.shared.allowsPhoneHealth)
+    }
+
+    static func deviceSummary(allowsPhoneHealth: Bool) -> String {
+        let on = PhoneDataSource.onThisDevice.filter { $0.isEnabled && ($0 != .health || allowsPhoneHealth) }.count
         return on == 0 ? String(localized: "Off [Connectors Views a0a4c7]") : String(localized: "\(on) on [Connectors Views 8df743]")
     }
 

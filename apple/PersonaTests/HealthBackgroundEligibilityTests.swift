@@ -443,5 +443,140 @@ struct HealthBackgroundEligibilityTests {
         model.endBackgroundWake(staleLease, isBackground: { true })
         #expect(!link.live.suspended)
     }
+
+    /// Unclaimed `phone_health` keeps phone health background observers (summary + sample watcher) eligible across
+    /// background suspends without enabling extension-only workout reports (`module.health`), and revokes cleanly
+    /// when Health is switched off (#49498).
+    @Test func unclaimedPhoneHealthKeepsPhoneObserversEligibleWithoutWorkoutReports() async throws {
+        let dir = makeTempDir("eligibility-phone-health")
+        let workoutDir = makeTempDir("eligibility-phone-health-workouts")
+        let (defaults, suite) = makeDefaults()
+        let (watcherDefaults, watcherSuite) = makeDefaults()
+        defer {
+            try? FileManager.default.removeItem(at: dir)
+            try? FileManager.default.removeItem(at: workoutDir)
+            defaults.removePersistentDomain(forName: suite)
+            watcherDefaults.removePersistentDomain(forName: watcherSuite)
+        }
+
+        let hubA = PairedHub(
+            id: "hub-a-pairing",
+            config: ServerConfig(url: URL(string: "https://hub-a.invalid")!, token: "token-a"),
+            group: "",
+            hubID: "hub-a"
+        )
+        let model = makeModel(hubs: [hubA])
+        let link = try #require(model.hub)
+
+        let eligibility = HealthBackgroundEligibility(directory: dir, defaults: defaults, isLocalHealthEnabled: { true })
+        let coordinator = HealthBackgroundDeliveryCoordinator(backend: NoopDeliveryBackend(), deliversInBackground: { true })
+        let summaryObserver = HealthSummaryObserver(
+            deliveryCoordinator: coordinator,
+            isEligible: { eligibility.isEligibleForActiveScope },
+            isHealthDataAvailable: { true },
+            healthAccessStatus: { .granted },
+            deliversInBackground: { true },
+            registersObservers: false
+        )
+        watcherDefaults.set(["heart_rate"], forKey: "health.watchedTypes")
+        let sampleWatcher = HealthSampleWatcher(
+            store: FakeSampleStore(),
+            defaults: watcherDefaults,
+            registersObservers: false,
+            isLoaded: { eligibility.isEligibleForActiveScope },
+            isHealthDataAvailable: { true },
+            deliveryCoordinator: coordinator
+        )
+        let persistedWorkout = WorkoutReports.ServerState(enabledAt: Date(), group: "", hubID: "hub-a")
+        try FileManager.default.createDirectory(at: workoutDir, withIntermediateDirectories: true)
+        try JSON.encoder.encode(WorkoutReports.State(servers: [persistedWorkout])).write(to: workoutDir.appending(path: "state.json"))
+        let workoutPlatform = MockWorkoutPlatform()
+        let workoutReports = WorkoutReports(
+            folder: workoutDir,
+            deliversInBackground: true,
+            hooks: workoutPlatform.hooks(),
+            eligibility: eligibility,
+            deliveryCoordinator: coordinator
+        )
+
+        // 1. Unclaimed Health with switch ON (`phone_health` without `module.health`).
+        let phoneOnlyHello = HubHello(features: ["modules", "phone_health"], hubID: "hub-a")
+        link.received(phoneOnlyHello)
+        eligibility.recordHello(group: link.group, hubID: phoneOnlyHello.hubID, features: Set(phoneOnlyHello.features), isActiveHub: true)
+        summaryObserver.sync()
+        sampleWatcher.start()
+        workoutReports.syncObservation(for: model)
+        await summaryObserver.flushDeliveryChanges()
+        await sampleWatcher.flushDeliveryChanges()
+        await workoutReports.flushDeliveryChanges()
+
+        #expect(!model.loadsHealth)
+        #expect(model.allowsPhoneHealth)
+        #expect(eligibility.isEligibleForActiveScope)
+        #expect(eligibility.activeHealthModuleScope == nil)
+        #expect(summaryObserver.isObserving)
+        #expect(sampleWatcher.isObserving)
+        #expect(!workoutReports.observerActive)
+
+        // 2. Background suspend preserves phone health observers and still keeps workout reports off.
+        model.suspendLinks()
+        summaryObserver.sync()
+        sampleWatcher.start()
+        workoutReports.syncObservation(for: model)
+        await summaryObserver.flushDeliveryChanges()
+        await sampleWatcher.flushDeliveryChanges()
+        await workoutReports.flushDeliveryChanges()
+
+        #expect(eligibility.isEligibleForActiveScope)
+        #expect(eligibility.activeHealthModuleScope == nil)
+        #expect(summaryObserver.isObserving)
+        #expect(sampleWatcher.isObserving)
+        #expect(!workoutReports.observerActive)
+
+        // 3. Explicit hello with Health OFF revokes phone health eligibility and stops observers.
+        let offHello = HubHello(features: ["modules"], hubID: "hub-a")
+        link.received(offHello)
+        eligibility.recordHello(group: link.group, hubID: offHello.hubID, features: Set(offHello.features), isActiveHub: true)
+        summaryObserver.sync()
+        sampleWatcher.start()
+        workoutReports.syncObservation(for: model)
+        await summaryObserver.flushDeliveryChanges()
+        await sampleWatcher.flushDeliveryChanges()
+        await workoutReports.flushDeliveryChanges()
+
+        #expect(!eligibility.isEligibleForActiveScope)
+        #expect(eligibility.activeHealthModuleScope == nil)
+        #expect(!summaryObserver.isObserving)
+        #expect(!sampleWatcher.isObserving)
+        #expect(!workoutReports.observerActive)
+
+        // 4. Claimed Health extension enables both phone health and workout report observation.
+        let claimedHello = HubHello(features: ["modules", "module.health", "phone_health"], hubID: "hub-a")
+        link.received(claimedHello)
+        eligibility.recordHello(group: link.group, hubID: claimedHello.hubID, features: Set(claimedHello.features), isActiveHub: true)
+        summaryObserver.sync()
+        sampleWatcher.start()
+        workoutReports.syncObservation(for: model)
+        await summaryObserver.flushDeliveryChanges()
+        await sampleWatcher.flushDeliveryChanges()
+        await workoutReports.flushDeliveryChanges()
+
+        #expect(model.loadsHealth && model.allowsPhoneHealth)
+        #expect(eligibility.isEligibleForActiveScope)
+        #expect(eligibility.activeHealthModuleScope == HealthHubScope(group: "", hubID: "hub-a"))
+        #expect(summaryObserver.isObserving)
+        #expect(sampleWatcher.isObserving)
+        #expect(workoutReports.observerActive)
+    }
+
+    @Test func legacyPersistedEligibilityEntryDefaultsPhoneHealthToModuleEnabled() throws {
+        let legacyJSON = Data(#"{"group":"","hubID":"hub-legacy","healthModuleEnabled":true,"updatedAt":"2026-12-28T00:00:00Z"}"#.utf8)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let entry = try decoder.decode(HealthBackgroundEligibilityEntry.self, from: legacyJSON)
+        #expect(entry.healthModuleEnabled)
+        #expect(entry.phoneHealthEnabled == nil)
+        #expect(entry.allowsPhoneHealth)
+    }
 }
 #endif

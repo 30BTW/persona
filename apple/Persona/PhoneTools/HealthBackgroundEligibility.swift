@@ -6,15 +6,22 @@ nonisolated struct HealthHubScope: Hashable, Codable, Sendable {
     let hubID: String
 }
 
-/// Persisted Health module eligibility for one verified hub scope.
+/// Persisted Health background eligibility for one verified hub scope.
 nonisolated struct HealthBackgroundEligibilityEntry: Codable, Equatable, Sendable {
     var group: String
     var hubID: String
     var healthModuleEnabled: Bool
+    /// Whether the hub allows phone health tools (`phone_health` or `module.health`). Nil in legacy on-disk entries
+    /// saved before `phone_health` was decoupled from `module.health`, where it falls back to `healthModuleEnabled`.
+    var phoneHealthEnabled: Bool? = nil
     var updatedAt: Date
 
     var scope: HealthHubScope {
         HealthHubScope(group: group, hubID: hubID)
+    }
+
+    var allowsPhoneHealth: Bool {
+        phoneHealthEnabled ?? healthModuleEnabled
     }
 }
 
@@ -84,9 +91,12 @@ actor HealthBackgroundEligibilityStore {
 }
 
 /// Decouples durable background Health observation eligibility from the transient foreground WebSocket
-/// handshake (`AppModel.loadsHealth` / `HubLink.currentFeatures`).
+/// handshake (`AppModel.allowsPhoneHealth` / `AppModel.loadsHealth` / `HubLink.currentFeatures`).
 ///
-/// - Enabled only when a verified `hello` for `(group, hubID)` includes `modules` and `module.health`.
+/// - Phone health observation (`isEligibleForActiveScope`) is enabled when a verified `hello` for `(group, hubID)`
+///   includes `modules` and either `phone_health` or `module.health`.
+/// - Extension-backed background features (`activeHealthModuleScope`, e.g. workout reports and offline cache sync)
+///   additionally require `module.health`.
 /// - Revoked only on:
 ///   1. an explicit verified `hello` for the same scope that does not grant Health,
 ///   2. unpairing / removing the hub or group, or
@@ -152,11 +162,18 @@ final class HealthBackgroundEligibility {
         state
     }
 
-    /// The currently active verified scope if it is durably eligible for background Health observation
-    /// and the local Apple Health data source switch is enabled.
+    /// The currently active verified scope if it is durably eligible for background phone health observation
+    /// (`phone_health` or `module.health`) and the local Apple Health data source switch is enabled.
     var activeEligibleScope: HealthHubScope? {
         guard isLocalHealthEnabled(), let scope = resolvedActiveScope() else { return nil }
         return isScopeGranted(scope) ? scope : nil
+    }
+
+    /// The currently active verified scope when the hub also loads the Health extension (`module.health`),
+    /// required by server-backed background features such as workout reports and offline cache sync.
+    var activeHealthModuleScope: HealthHubScope? {
+        guard isLocalHealthEnabled(), let scope = resolvedActiveScope() else { return nil }
+        return isHealthModuleGranted(scope) ? scope : nil
     }
 
     /// Whether background Health observers and local snapshot refreshes are allowed for the active hub.
@@ -197,11 +214,24 @@ final class HealthBackgroundEligibility {
             return
         }
         let scope = HealthHubScope(group: group, hubID: trimmed)
-        let enabled = features.loadsHealth
-        if enabled {
-            upsert(HealthBackgroundEligibilityEntry(group: group, hubID: trimmed, healthModuleEnabled: true, updatedAt: now))
+        let moduleEnabled = features.loadsHealth
+        let phoneEnabled = features.allowsPhoneHealth
+        if phoneEnabled || moduleEnabled {
+            upsert(HealthBackgroundEligibilityEntry(
+                group: group,
+                hubID: trimmed,
+                healthModuleEnabled: moduleEnabled,
+                phoneHealthEnabled: phoneEnabled,
+                updatedAt: now
+            ))
         } else if features.contains("modules") || state.entry(for: scope) != nil {
-            upsert(HealthBackgroundEligibilityEntry(group: group, hubID: trimmed, healthModuleEnabled: false, updatedAt: now))
+            upsert(HealthBackgroundEligibilityEntry(
+                group: group,
+                hubID: trimmed,
+                healthModuleEnabled: false,
+                phoneHealthEnabled: false,
+                updatedAt: now
+            ))
         }
         if isActiveHub {
             state.activeGroup = group
@@ -264,7 +294,13 @@ final class HealthBackgroundEligibility {
     /// Explicitly revokes eligibility for the active scope when the local Health data source toggle is turned off.
     func revokeActiveScope(now: Date = Date()) {
         guard let scope = resolvedActiveScope() else { return }
-        upsert(HealthBackgroundEligibilityEntry(group: scope.group, hubID: scope.hubID, healthModuleEnabled: false, updatedAt: now))
+        upsert(HealthBackgroundEligibilityEntry(
+            group: scope.group,
+            hubID: scope.hubID,
+            healthModuleEnabled: false,
+            phoneHealthEnabled: false,
+            updatedAt: now
+        ))
         persist()
     }
 
@@ -275,6 +311,10 @@ final class HealthBackgroundEligibility {
     }
 
     private func isScopeGranted(_ scope: HealthHubScope) -> Bool {
+        state.entry(for: scope)?.allowsPhoneHealth == true
+    }
+
+    private func isHealthModuleGranted(_ scope: HealthHubScope) -> Bool {
         state.entry(for: scope)?.healthModuleEnabled == true
     }
 

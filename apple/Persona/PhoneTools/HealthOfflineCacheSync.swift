@@ -193,7 +193,7 @@ final class HealthOfflineCacheSync {
            let hubID = hub.hello.hubID?.trimmingCharacters(in: .whitespacesAndNewlines), !hubID.isEmpty {
             return HealthHubScope(group: hub.group, hubID: hubID)
         }
-        if let eligible = HealthBackgroundEligibility.shared.activeEligibleScope {
+        if let eligible = HealthBackgroundEligibility.shared.activeHealthModuleScope {
             return eligible
         }
         let eligibilityState = HealthBackgroundEligibility.shared.snapshot()

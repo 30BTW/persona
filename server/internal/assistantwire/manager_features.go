@@ -39,6 +39,11 @@ var managerFeatureDecls = []ManagerFeatureDecl{
 		Capabilities: []string{CapabilityHealthItems},
 		ManagerOnly:  true,
 	},
+	{
+		Feature:      CapabilityPhoneHealth,
+		Capabilities: []string{CapabilityPhoneHealth},
+		ManagerOnly:  true,
+	},
 }
 
 // ManagerFeatures derives the declared features available to clients from the default manager's hello. With no

@@ -197,12 +197,12 @@ final class WorkoutReports {
             if let cap = activeHub.surfaceCapabilitiesConfig, cap != activeHub.config { return nil }
             // Only fall back to durable eligibility while awaiting a handshake (suspended/cold wake).
             guard activeHub.isAwaitingHello else { return nil }
-            guard let durable = eligibility.activeEligibleScope, durable.group == activeHub.group else { return nil }
+            guard let durable = eligibility.activeHealthModuleScope, durable.group == activeHub.group else { return nil }
             let scope = HubScope(group: durable.group, hubID: durable.hubID)
             return serverState(for: scope)?.enabledAt != nil ? scope : nil
         }
         // Cold launch before AppModel.start() populates links.
-        guard let durable = eligibility.activeEligibleScope else { return nil }
+        guard let durable = eligibility.activeHealthModuleScope else { return nil }
         let scope = HubScope(group: durable.group, hubID: durable.hubID)
         return serverState(for: scope)?.enabledAt != nil ? scope : nil
     }

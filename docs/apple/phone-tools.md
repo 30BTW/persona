@@ -54,7 +54,10 @@ Each call goes to one of them (`callPhoneWithWait` in `server/internal/hub/hub.g
   `ReplacePhoneTools`).
 - **Health and workout tools follow the owner's Health switch**: while it is off, or while the default manager is not
   connected, the hub neither lists nor calls them. Installing or claiming the Health extension is not required
-  (`docs/architecture/core-and-modules.md`, "Health").
+  (`docs/architecture/core-and-modules.md`, "Health"). The hub advertises the manager-only `phone_health` feature while
+  the switch is on, and iOS gates the Apple Health toggle and `phone_health_*` / `phone_workout*` / `phone_medications`
+  registration on `allowsPhoneHealth` (`modules` plus either `phone_health` or `module.health` for older hubs), keeping
+  Health extension pages and routes gated on `loadsHealth` (`module.health`).
 - **Health and workout tools prefer iOS and skip iPadOS**: HealthKit tools (`phone_health_*`, `phone_workouts_*`,
   `phone_workout_*`, `phone_medications`) skip `iPadOS` devices (identified from `client_hello.os.name`, saved `hub.client_apps`, or push
   device kind) and prefer `iOS` (iPhone) devices for both live routing and silent-push wake (`server/internal/hub/phone_tool_policy.go`, `server/internal/hub/phone_primary.go`).

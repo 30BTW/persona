@@ -248,7 +248,7 @@ enum HealthTool {
     ) async -> HealthSnapshot? {
         let eligible: @MainActor () -> Bool = isEligible ?? {
             PhoneDataSource.health.isEnabled
-                && (AppModel.shared.loadsHealth || HealthBackgroundEligibility.shared.isEligibleForActiveScope)
+                && (AppModel.shared.allowsPhoneHealth || HealthBackgroundEligibility.shared.isEligibleForActiveScope)
         }
         guard eligible(), isHealthAvailable(), accessStatus() == .granted, isDataAvailable() else { return nil }
         if let fresh = await snapshotStore.cachedIfFresh(now: now) { return fresh }

@@ -1,6 +1,7 @@
 import Foundation
 import HealthKit
 import os
+import PersonaWire
 import Testing
 @testable import Persona
 
@@ -193,6 +194,163 @@ struct HealthAccessTests {
             let names = Set(PhoneToolRegistry.enabledSpecs(healthLoaded: true).map(\.name))
             #expect(!names.contains { $0.hasPrefix("phone_health_") || $0.hasPrefix("phone_workout") })
             #expect(names.contains("phone_device_info"))
+        }
+    }
+
+    /// Upgrading to a hub whose Health switch is on without a claimed Health extension advertises `phone_health`
+    /// instead of `module.health`: Apple Health stays visible in This iPhone and `phone_health_*` / `phone_workout*`
+    /// register and run, while Health extension settings stay hidden until `module.health` is claimed (#49498).
+    @Test func phoneHealthFollowsPhoneHealthOrModuleHealthIndependentlyOfExtensionClaim() async throws {
+        guard HKHealthStore.isHealthDataAvailable() else { return }
+        try await HealthAccessTestLock.withLock {
+            let flag = UserDefaults.standard.object(forKey: askedKey)
+            let savedAvailable = HealthAccess.isHealthDataAvailable
+            let savedProbe = HealthAccess.askedByHealthKit
+            let enabled = PhoneDataSource.health.isEnabled
+            HealthAccess.resetRecoveryForTesting()
+            UserDefaults.standard.set(true, forKey: askedKey)
+            HealthAccess.isHealthDataAvailable = { true }
+            HealthAccess.askedByHealthKit = { true }
+            PhoneDataSource.health.isEnabled = true
+            defer {
+                HealthAccess.resetRecoveryForTesting()
+                if let flag { UserDefaults.standard.set(flag, forKey: askedKey) } else { UserDefaults.standard.removeObject(forKey: askedKey) }
+                HealthAccess.isHealthDataAvailable = savedAvailable
+                HealthAccess.askedByHealthKit = savedProbe
+                PhoneDataSource.health.isEnabled = enabled
+            }
+
+            let hub = FakeHub()
+            let folder = FileManager.default.temporaryDirectory.appending(path: "phone-health-gate-" + UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let model = AppModel(stateFolder: folder)
+            model.linkHooksForTests = (transport: try #require(hub.client.transport), socket: { SyncSocket() })
+            model.connectOnly(ServerConfig(url: URL(string: "http://127.0.0.1:1")!, token: "synthetic"))
+            let link = try #require(model.hub)
+            let healthSettingsEntry = try #require(SettingsCatalog.entries.first { $0.id == "health" })
+
+            // Before hello: fail-closed.
+            #expect(!model.loadsHealth)
+            #expect(!model.allowsPhoneHealth)
+            #expect(!PhoneDataView.visibleSources(allowsPhoneHealth: model.allowsPhoneHealth).contains(.health))
+            #expect(!PhoneToolRegistry.enabledSpecs(healthLoaded: model.allowsPhoneHealth).contains { $0.name == "phone_health_summary" })
+
+            let cases: [(features: [String], loadsHealth: Bool, allowsPhoneHealth: Bool)] = [
+                (["file_upload"], false, false),
+                (["phone_health"], false, false),
+                (["module.health"], false, false),
+                (["modules"], false, false),
+                (["modules", "module.recording"], false, false),
+                (["modules", "phone_health"], false, true),
+                (["modules", "module.health"], true, true),
+                (["modules", "module.health", "phone_health"], true, true),
+                (["modules"], false, false),
+            ]
+            for tc in cases {
+                model.handle(.hello(HubHello(features: tc.features, hubID: "hub-health-test")), group: "")
+                #expect(model.loadsHealth == tc.loadsHealth, "loadsHealth for \(tc.features)")
+                #expect(model.allowsPhoneHealth == tc.allowsPhoneHealth, "allowsPhoneHealth for \(tc.features)")
+                #expect(healthSettingsEntry.shows(in: model) == tc.loadsHealth, "health settings row for \(tc.features)")
+
+                let visible = PhoneDataView.visibleSources(allowsPhoneHealth: model.allowsPhoneHealth)
+                #expect(visible.contains(.health) == tc.allowsPhoneHealth, "Apple Health toggle for \(tc.features)")
+                if tc.allowsPhoneHealth {
+                    let locationIdx = try #require(visible.firstIndex(of: .location))
+                    let healthIdx = try #require(visible.firstIndex(of: .health))
+                    let photosIdx = try #require(visible.firstIndex(of: .photos))
+                    #expect(locationIdx < healthIdx && healthIdx < photosIdx)
+                }
+
+                let names = Set(PhoneToolRegistry.enabledSpecs(healthLoaded: model.allowsPhoneHealth).map(\.name))
+                #expect(names.contains("phone_health_summary") == tc.allowsPhoneHealth, "phone_health_summary for \(tc.features)")
+                #expect(names.contains("phone_workouts_recent") == tc.allowsPhoneHealth, "phone_workouts_recent for \(tc.features)")
+                #expect(names.contains("phone_device_info"))
+
+                let callResult = await PhoneToolRegistry.call(
+                    name: "phone_health_write_sample",
+                    args: .object([:]),
+                    autonomous: true,
+                    healthLoaded: { model.allowsPhoneHealth }
+                ) { _ in false }
+                let hubOffText = String(localized: "Health is switched off.")
+                let gotHubOff = callResult.content.compactMap(\.text).contains(hubOffText)
+                #expect(gotHubOff == !tc.allowsPhoneHealth, "call gate for \(tc.features): \(callResult)")
+            }
+
+            // Connector summary reflects Apple Health when allowed and enabled.
+            #expect(ConnectorText.deviceSummary(allowsPhoneHealth: true) != ConnectorText.deviceSummary(allowsPhoneHealth: false))
+
+            // Disconnect clears both live grants (fail-closed).
+            model.handle(.hello(HubHello(features: ["modules", "phone_health"], hubID: "hub-health-test")), group: "")
+            #expect(model.allowsPhoneHealth)
+            link.live.disconnect()
+            #expect(!model.loadsHealth)
+            #expect(!model.allowsPhoneHealth)
+        }
+    }
+
+    /// Live `features_changed` updates (e.g. toggling the hot-reloadable Health switch) re-register and withdraw
+    /// `phone_health_*` tools without waiting for a reconnect (#49498).
+    @Test func liveFeaturesChangedRegistersAndWithdrawsPhoneHealthTools() async throws {
+        guard HKHealthStore.isHealthDataAvailable() else { return }
+        try await HealthAccessTestLock.withLock {
+            let flag = UserDefaults.standard.object(forKey: askedKey)
+            let savedAvailable = HealthAccess.isHealthDataAvailable
+            let savedProbe = HealthAccess.askedByHealthKit
+            let enabled = PhoneDataSource.health.isEnabled
+            HealthAccess.resetRecoveryForTesting()
+            UserDefaults.standard.set(true, forKey: askedKey)
+            HealthAccess.isHealthDataAvailable = { true }
+            HealthAccess.askedByHealthKit = { true }
+            PhoneDataSource.health.isEnabled = true
+            defer {
+                HealthAccess.resetRecoveryForTesting()
+                if let flag { UserDefaults.standard.set(flag, forKey: askedKey) } else { UserDefaults.standard.removeObject(forKey: askedKey) }
+                HealthAccess.isHealthDataAvailable = savedAvailable
+                HealthAccess.askedByHealthKit = savedProbe
+                PhoneDataSource.health.isEnabled = enabled
+            }
+
+            let hub = FakeHub()
+            let socket = SyncSocket()
+            let (registrations, yieldRegistration) = AsyncStream.makeStream(of: Set<String>.self)
+            socket.onReceive = { msg in
+                guard msg["type"] as? String == "register_phone",
+                      let tools = msg["tools"] as? [[String: Any]] else { return }
+                let names = Set(tools.compactMap { $0["name"] as? String })
+                yieldRegistration.yield(names)
+            }
+            defer { yieldRegistration.finish() }
+
+            let folder = FileManager.default.temporaryDirectory.appending(path: "phone-health-live-" + UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let model = AppModel(stateFolder: folder)
+            model.linkHooksForTests = (transport: try #require(hub.client.transport), socket: { socket })
+            model.connectOnly(ServerConfig(url: URL(string: "http://127.0.0.1:1")!, token: "synthetic"))
+
+            var iter = registrations.makeAsyncIterator()
+
+            // Initial hello: unclaimed Health extension with Health switch ON (`phone_health`).
+            model.handle(.hello(HubHello(features: ["modules", "phone_health"], hubID: "hub-live")), group: "")
+            let first = try #require(await iter.next())
+            #expect(first.contains("phone_health_summary"))
+            #expect(!model.loadsHealth && model.allowsPhoneHealth)
+
+            // Live switch OFF via features_changed -> withdraws health tools immediately.
+            model.handle(.featuresChanged(["modules"], uiPlacementsOwner: nil), group: "")
+            let second = try #require(await iter.next())
+            #expect(!second.contains("phone_health_summary"))
+            #expect(!model.loadsHealth && !model.allowsPhoneHealth)
+
+            // Live switch ON again via features_changed -> re-registers health tools immediately.
+            model.handle(.featuresChanged(["modules", "phone_health"], uiPlacementsOwner: nil), group: "")
+            let third = try #require(await iter.next())
+            #expect(third.contains("phone_health_summary"))
+            #expect(!model.loadsHealth && model.allowsPhoneHealth)
+
+            // Claiming Health adds `module.health` while keeping phone health active.
+            model.handle(.featuresChanged(["modules", "module.health", "phone_health"], uiPlacementsOwner: nil), group: "")
+            #expect(model.loadsHealth && model.allowsPhoneHealth)
         }
     }
 }

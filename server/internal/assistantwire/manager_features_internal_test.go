@@ -41,8 +41,37 @@ func TestManagerOnlyFeatureComesFromDecls(t *testing.T) {
 			t.Fatalf("%s: table and lookup disagree", decl.Feature)
 		}
 	}
+	if !ManagerOnlyFeature(CapabilityPhoneHealth) {
+		t.Fatal("phone_health must be reserved for the default manager's hello")
+	}
 	if ManagerOnlyFeature("meeting_attendance") {
 		t.Fatal("a feature without a ManagerOnly row must not be reserved by this table")
+	}
+}
+
+func TestManagerFeaturesIncludesPhoneHealth(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		connected bool
+		caps      []string
+		want      []string
+	}{
+		{"offline", false, []string{CapabilityPhoneHealth}, nil},
+		{"switch off", true, []string{CapabilityConfigOwn}, nil},
+		{"unclaimed switch on", true, []string{CapabilityConfigOwn, CapabilityPhoneHealth}, []string{CapabilityPhoneHealth}},
+		{
+			"claimed switch on",
+			true,
+			[]string{CapabilityPhoneHealth, CapabilityHealthIntake, CapabilityHealthTell, CapabilityHealthStrength, CapabilityHealthItems},
+			[]string{CapabilityHealthIntake, CapabilityHealthTell, CapabilityHealthStrength, CapabilityHealthItems, CapabilityPhoneHealth},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := ManagerFeatures(tc.connected, tc.caps)
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("ManagerFeatures = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 

@@ -100,6 +100,8 @@ enum PhoneToolRegistry {
     /// The tool definitions announced to the hub in `register_phone`; `eventKit`: calendar's and reminders'
     /// authorizations asked already (off the main thread, `CalendarAccess.statusesOffMain`). Each source is asked once.
     /// A source iOS hasn't asked about yet is offered when its first use asks (`PhoneDataSource.offered`, #7659).
+    /// `healthLoaded`: whether the connected hub allows phone health tools (`HubLink.allowsPhoneHealth` — `phone_health`
+    /// or `module.health` alongside `modules`).
     static func enabledSpecs(eventKit: (events: PhoneAuthStatus, reminders: PhoneAuthStatus)? = nil, healthLoaded: Bool = false) -> [ToolSpec] {
         var active: [PhoneDataSource: Bool] = [:]
         func usable(_ source: PhoneDataSource) -> Bool {
