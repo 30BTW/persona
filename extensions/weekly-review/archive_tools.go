@@ -161,12 +161,16 @@ func (svc *service) historyCall(ctx context.Context, method string, params json.
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
 	lang := language(svc.lang)
+	loc := svc.loc
 	canDisplay := false
 	if info, err := svc.hub.RuntimeInfo(ctx); err == nil {
 		lang = language(info.Locale)
+		if info.Timezone != "" {
+			loc = location(info.Timezone)
+		}
 		canDisplay = slices.Contains(info.Capabilities, "tool_views")
 	}
-	points, err := loadHistory(ctx, svc, opts.query)
+	points, err := loadHistoryIn(ctx, svc, loc, opts.query)
 	if err != nil {
 		if errors.Is(err, errBadPeriod) {
 			return nil, &ext.Error{Code: "invalid_params", Message: errBadPeriod.Error()}

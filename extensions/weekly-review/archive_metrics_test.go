@@ -225,3 +225,119 @@ func TestRepeatedLabelsAreEvidenceOnlyForWhatWasVisible(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestRhythmOfRejectsPostCutoffAfterFallbackWhilePreservingRepeatedHours(t *testing.T) {
+	ny, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	havana, err := time.LoadLocation("America/Havana")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	makeReview := func(end time.Time, loc *time.Location, lastDayHour int) reviewData {
+		from, to, id, _ := windowAt(end, loc)
+		inputs := facts{
+			assistantOn: true,
+			messages: []wire.ActivityHour{
+				{Date: from.In(loc).Format(time.DateOnly), Hour: 9, Count: 3},
+				{Date: to.Add(-time.Nanosecond).In(loc).Format(time.DateOnly), Hour: 0, Count: 4},
+			},
+		}
+		pages, sources := pagesOf("en", loc, from, to, inputs)
+		rev := reviewData{
+			ID: id, State: reviewStateReady, Version: 1,
+			From: stamp(from, loc), To: stamp(to, loc),
+			Title: "Week", UpdatedAt: stamp(to, loc),
+			Pages: pages, Sources: sources,
+		}
+		// Move the final-day count onto lastDayHour while keeping totals aligned so
+		// rhythmOf's cutoff guard is the sole discriminator.
+		day := &pageForReview(t, rev, reviewPageKindRhythm).Days[windowDays-1]
+		day.Hours[0] = 0
+		day.Hours[lastDayHour] = 4
+		return rev
+	}
+
+	rejectCases := []struct {
+		name string
+		end  time.Time
+		loc  *time.Location
+		hour int
+	}{
+		{"NY 17:00 EST rejects Hour=17", time.Date(2026, 11, 1, 17, 0, 0, 0, ny), ny, 17},
+		{"NY 17:30 EST rejects Hour=18", time.Date(2026, 11, 1, 17, 30, 0, 0, ny), ny, 18},
+		{"NY repeated 01:00 EST rejects Hour=2", time.Date(2026, 11, 1, 6, 0, 0, 0, time.UTC).In(ny), ny, 2},
+		{"Havana repeated 00:00 CST rejects Hour=1", time.Date(2026, 11, 1, 5, 0, 0, 0, time.UTC).In(havana), havana, 1},
+	}
+	for _, tc := range rejectCases {
+		t.Run(tc.name, func(t *testing.T) {
+			rev := makeReview(tc.end, tc.loc, tc.hour)
+			point := extractPoint(rev)
+			if point.value(activeDays).known() || point.value(weekendMessages).known() || point.hours != nil {
+				t.Fatalf("rhythmOf accepted post-cutoff hour %d for %s..%s: active=%v hours=%v", tc.hour, rev.From, rev.To, point.value(activeDays), point.hours != nil)
+			}
+		})
+	}
+
+	acceptCases := []struct {
+		name string
+		end  time.Time
+		loc  *time.Location
+		hour int
+	}{
+		{"NY repeated 01:00 EST preserves Hour=1", time.Date(2026, 11, 1, 6, 0, 0, 0, time.UTC).In(ny), ny, 1},
+		{"Havana repeated 00:00 CST preserves Hour=0", time.Date(2026, 11, 1, 5, 0, 0, 0, time.UTC).In(havana), havana, 0},
+	}
+	for _, tc := range acceptCases {
+		t.Run(tc.name, func(t *testing.T) {
+			rev := makeReview(tc.end, tc.loc, tc.hour)
+			point := extractPoint(rev)
+			if point.state != "ready" || point.value(activeDays) != observed(2) || point.hours == nil || point.hours[windowDays-1][tc.hour] != 4 {
+				t.Fatalf("rhythmOf rejected valid repeated hour %d for %s..%s: state=%s active=%v hours=%v", tc.hour, rev.From, rev.To, point.state, point.value(activeDays), point.hours)
+			}
+			// Matching location agrees with fixed-offset extraction.
+			inLoc := extractPointIn(rev, tc.loc)
+			if inLoc.state != "ready" || inLoc.value(activeDays) != observed(2) || inLoc.hours == nil || inLoc.hours[windowDays-1][tc.hour] != 4 {
+				t.Fatalf("extractPointIn rejected valid repeated hour %d in %s: %+v", tc.hour, tc.loc, inLoc)
+			}
+		})
+	}
+
+	// When the matching location is supplied (as in live archive tool calls),
+	// non-repeated overnight hours after the fall-back day/hour are also rejected
+	// via activityWindowBounds, while a mismatched travel zone falls back safely.
+	for _, tc := range []struct {
+		name string
+		end  time.Time
+		hour int
+	}{
+		{"NY Sunday 02:00 EST rejects Hour=2 in NY", time.Date(2026, 11, 1, 2, 0, 0, 0, ny), 2},
+		{"NY Monday 01:00 EST rejects Hour=1 in NY", time.Date(2026, 11, 2, 1, 0, 0, 0, ny), 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rev := makeReview(tc.end, ny, tc.hour)
+			point := extractPointIn(rev, ny)
+			if point.value(activeDays).known() || point.hours != nil {
+				t.Fatalf("extractPointIn(%s) accepted post-cutoff hour %d for %s..%s", ny, tc.hour, rev.From, rev.To)
+			}
+		})
+	}
+	tokyo, err := time.LoadLocation("Asia/Tokyo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nyRepeated := makeReview(time.Date(2026, 11, 1, 6, 0, 0, 0, time.UTC).In(ny), ny, 1)
+	if point := extractPointIn(nyRepeated, tokyo); point.state != "ready" || point.hours == nil || point.hours[windowDays-1][1] != 4 {
+		t.Fatalf("mismatched travel zone broke saved NY repeated hour: %+v", point)
+	}
+
+	// End-to-end loadHistoryIn wires location through archive reads.
+	mondayBad := makeReview(time.Date(2026, 11, 2, 1, 0, 0, 0, ny), ny, 1)
+	source := newHistory(mondayBad)
+	points, err := loadHistoryIn(t.Context(), source, ny, historyQuery{end: mondayBad.ID, length: 2})
+	if err != nil || len(points) != 2 || points[1].value(activeDays).known() || points[1].hours != nil {
+		t.Fatalf("loadHistoryIn(%s) accepted post-cutoff Monday 01:00 hour: err=%v points=%+v", ny, err, points)
+	}
+}

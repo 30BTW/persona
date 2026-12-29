@@ -119,6 +119,10 @@ const maxCount = 1_000_000_000
 // Keep only numeric fields and the explicitly displayed stalled titles.
 // Narrative pages, model scripts and appointment data never enter analysis.
 func extractPoint(d reviewData) reviewPoint {
+	return extractPointIn(d, nil)
+}
+
+func extractPointIn(d reviewData, loc *time.Location) reviewPoint {
 	p := reviewPoint{id: d.ID, version: d.Version, state: d.State.String(), measures: make(map[measureName]metric)}
 	if d.State != reviewStateReady {
 		if d.State != reviewStatePreparing && d.State != reviewStateFailed {
@@ -143,7 +147,7 @@ func extractPoint(d reviewData) reviewPoint {
 	}
 	p.readTasks(d.Sources, pages)
 	p.projects = projectCounts(pages[reviewPageKindEffort], p.value(workedOn))
-	p.readActivity(d.Sources, pages)
+	p.readActivity(d.Sources, pages, loc)
 	return p
 }
 
@@ -240,7 +244,7 @@ func validLabel(s string) bool {
 		strings.IndexFunc(s, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) < 0
 }
 
-func (p *reviewPoint) readActivity(sources []reviewSourceUse, pages map[reviewPageKind]*reviewPage) {
+func (p *reviewPoint) readActivity(sources []reviewSourceUse, pages map[reviewPageKind]*reviewPage, loc *time.Location) {
 	activityKeys := []measureName{ownerMessages, activeDays, weekendMessages}
 	quality, total := sourceCoverage(sources, reviewSourceAssistant)
 	if quality != measured {
@@ -258,7 +262,7 @@ func (p *reviewPoint) readActivity(sources []reviewSourceUse, pages map[reviewPa
 		p.omit(activityKeys[1:], missing)
 		return
 	}
-	n, weekends, peak, valid := rhythmOf(page.Days, p.window, total)
+	n, weekends, peak, valid := rhythmOf(page.Days, p.window, total, loc)
 	if !valid {
 		p.omit(activityKeys[1:], inconsistent)
 		return
@@ -274,21 +278,58 @@ func (p *reviewPoint) readActivity(sources []reviewSourceUse, pages map[reviewPa
 	p.peak = peak
 }
 
+func windowMatchesLocation(w weekWindow, loc *time.Location) bool {
+	if loc == nil {
+		return false
+	}
+	fromIn := w.from.In(loc)
+	toIn := w.to.In(loc)
+	_, fromOff := w.from.Zone()
+	_, toOff := w.to.Zone()
+	_, locFromOff := fromIn.Zone()
+	_, locToOff := toIn.Zone()
+	return locFromOff == fromOff && locToOff == toOff &&
+		civilDate(fromIn).Equal(w.first) &&
+		civilDate(toIn.Add(-time.Nanosecond)).Equal(w.last)
+}
+
+// rhythmLastHour returns the highest valid hour bucket on w.last.
+// When loc matches the stored offsets and civil dates, reuse activityWindowBounds
+// so archive validation matches build and gather exactly. When only fixed-offset
+// RFC3339 timestamps are available, permit the repeated clock hour only at
+// whole-hour overnight fall-back boundaries (00:00..03:00 or 21:00..23:00) so
+// later daytime cutoffs in a fall-back week still reject post-cutoff hours.
+func rhythmLastHour(w weekWindow, loc *time.Location) int {
+	if w.cutoff >= 1440 {
+		return 23
+	}
+	if windowMatchesLocation(w, loc) {
+		_, _, _, lastHour, _, _ := activityWindowBounds(loc, w.from, w.to)
+		return lastHour
+	}
+	lastHour := -1
+	if w.cutoff > 0 {
+		lastHour = (w.cutoff - 1) / 60
+	}
+	_, fromOffset := w.from.Zone()
+	_, toOffset := w.to.Zone()
+	if fromOffset-toOffset == 3600 {
+		hour, minute := w.cutoff/60, w.cutoff%60
+		if minute == 0 && (hour <= 3 || hour >= 21) {
+			return hour
+		}
+	}
+	return lastHour
+}
+
 // A peak is one non-wrapping three-hour local interval. Match the original
 // review's tie break by considering earlier hours first. Never report a
 // "peak at midnight" when there were no messages.
-func rhythmOf(days []reviewDay, w weekWindow, total int) (active, weekend int, peak *hourPeak, valid bool) {
+func rhythmOf(days []reviewDay, w weekWindow, total int, loc *time.Location) (active, weekend int, peak *hourPeak, valid bool) {
 	if len(days) != windowDays {
 		return
 	}
-	limitSeconds := w.cutoff * 60
-	if w.cutoff < 1440 {
-		_, fromOffset := w.from.Zone()
-		_, toOffset := w.to.Zone()
-		if delta := fromOffset - toOffset; delta > 0 && delta <= 2*3600 {
-			limitSeconds += delta
-		}
-	}
+	lastHour := rhythmLastHour(w, loc)
 	var byHour [24]int
 	observedTotal := 0
 	for i, day := range days {
@@ -301,7 +342,7 @@ func rhythmOf(days []reviewDay, w weekWindow, total int) (active, weekend int, p
 			if count < 0 || count > total-observedTotal {
 				return
 			}
-			if i == windowDays-1 && hour*3600 >= limitSeconds && count > 0 {
+			if i == windowDays-1 && hour > lastHour && count > 0 {
 				return
 			}
 			byHour[hour] += count

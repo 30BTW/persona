@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"time"
 )
 
 // Only indexed records may be inspected. The existing review transaction
@@ -64,6 +65,10 @@ func (q historyQuery) selectIDs(index reviewList) ([]reviewID, map[reviewID]revi
 }
 
 func loadHistory(ctx context.Context, reader archiveReader, q historyQuery) ([]reviewPoint, error) {
+	return loadHistoryIn(ctx, reader, nil, q)
+}
+
+func loadHistoryIn(ctx context.Context, reader archiveReader, loc *time.Location, q historyQuery) ([]reviewPoint, error) {
 	ctx, cancel := context.WithTimeout(ctx, recordTimeout)
 	defer cancel()
 	for range 2 {
@@ -81,7 +86,7 @@ func loadHistory(ctx context.Context, reader archiveReader, q historyQuery) ([]r
 		if rev == "" {
 			return nil, errInvalidArchive
 		}
-		points, problem := readPoints(ctx, reader, ids, byID)
+		points, problem := readPoints(ctx, reader, loc, ids, byID)
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
@@ -100,7 +105,7 @@ func loadHistory(ctx context.Context, reader archiveReader, q historyQuery) ([]r
 	return nil, errArchiveChanged
 }
 
-func readPoints(ctx context.Context, reader archiveReader, ids []reviewID, index map[reviewID]reviewSummary) ([]reviewPoint, error) {
+func readPoints(ctx context.Context, reader archiveReader, loc *time.Location, ids []reviewID, index map[reviewID]reviewSummary) ([]reviewPoint, error) {
 	points := make([]reviewPoint, 0, len(ids))
 	for _, id := range ids {
 		if err := ctx.Err(); err != nil {
@@ -126,7 +131,7 @@ func readPoints(ctx context.Context, reader archiveReader, ids []reviewID, index
 		if saved.revision == "" || summaryOf(saved.reviewData) != line {
 			return nil, errInvalidArchive
 		}
-		points = append(points, extractPoint(saved.reviewData))
+		points = append(points, extractPointIn(saved.reviewData, loc))
 	}
 	return points, nil
 }
