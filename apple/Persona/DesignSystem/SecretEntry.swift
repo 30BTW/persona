@@ -16,16 +16,19 @@ struct SecretField: View {
     var identifier: String?
     /// Optional character limit enforced on both the displayed `UITextField` and the bound value.
     var maxLength: Int?
+    /// Draws the standard UIKit rounded-rect border (matching `.textFieldStyle(.roundedBorder)` outside a `Form`).
+    var roundedBorder: Bool
     var onSubmitAction: (() -> Void)?
     var onFocusAction: ((Bool) -> Void)?
 
     init(_ placeholder: String, filled: String = String(localized: "Filled in"), text: Binding<String>,
-         identifier: String? = nil, maxLength: Int? = nil) {
+         identifier: String? = nil, maxLength: Int? = nil, roundedBorder: Bool = false) {
         self.placeholder = placeholder
         self.filled = filled
         _text = text
         self.identifier = identifier
         self.maxLength = maxLength
+        self.roundedBorder = roundedBorder
     }
 
     /// Runs `action` when Return is pressed in the field, passed through to the real input control on every platform.
@@ -44,7 +47,7 @@ struct SecretField: View {
 
     var body: some View {
         SecretTextField(placeholder: placeholder, filled: filled, identifier: identifier, maxLength: maxLength,
-                        text: $text, onSubmit: onSubmitAction, onFocus: onFocusAction)
+                        roundedBorder: roundedBorder, text: $text, onSubmit: onSubmitAction, onFocus: onFocusAction)
     }
 }
 
@@ -53,6 +56,7 @@ private struct SecretTextField: UIViewRepresentable {
     var filled: String
     var identifier: String?
     var maxLength: Int?
+    var roundedBorder: Bool
     @Binding var text: String
     var onSubmit: (() -> Void)?
     var onFocus: ((Bool) -> Void)?
@@ -60,6 +64,7 @@ private struct SecretTextField: UIViewRepresentable {
     func makeUIView(context: Context) -> EmptyingSecureTextField {
         let f = EmptyingSecureTextField()
         f.isSecureTextEntry = true
+        f.borderStyle = roundedBorder ? .roundedRect : .none
         f.textContentType = .oneTimeCode
         f.autocapitalizationType = .none
         f.autocorrectionType = .no
@@ -92,6 +97,7 @@ private struct SecretTextField: UIViewRepresentable {
     func updateUIView(_ f: EmptyingSecureTextField, context: Context) {
         context.coordinator.field = self
         f.accessibilityIdentifier = identifier
+        f.borderStyle = roundedBorder ? .roundedRect : .none
         f.tintColor = UIColor(Theme.accent)
         let enabled = context.environment.isEnabled
         f.isEnabled = enabled
@@ -103,7 +109,7 @@ private struct SecretTextField: UIViewRepresentable {
         case .center: .center
         case .trailing: f.effectiveUserInterfaceLayoutDirection == .rightToLeft ? .left : .right
         }
-        if !f.isFirstResponder && !(f.text ?? "").isEmpty { f.text = "" }
+        if (!f.isFirstResponder || (text.isEmpty && f.markedTextRange == nil)) && !(f.text ?? "").isEmpty { f.text = "" }
         context.coordinator.refresh(f)
     }
 

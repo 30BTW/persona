@@ -112,9 +112,11 @@ struct LarkEncryptionUnlockSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    SecureField(unified ? String(localized: "Lark gateway password") : String(localized: "Keystore password"), text: $password)
-                        .textContentType(.password)
-                        .accessibilityIdentifier("lark.encryption.password")
+                    SecretField(
+                        unified ? String(localized: "Lark gateway password") : String(localized: "Keystore password"),
+                        text: $password,
+                        identifier: "lark.encryption.password"
+                    )
                     if let problem { Text(problem).font(Theme.Font.secondary).foregroundStyle(Theme.danger) }
                     Button {
                         let input = password

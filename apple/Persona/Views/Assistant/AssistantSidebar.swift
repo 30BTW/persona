@@ -1007,18 +1007,19 @@ extension AssistantSidebar {
         run: @escaping () -> Void,
         @ViewBuilder badge: () -> Badge
     ) -> some View {
-        if AppStyle.current.usesBeautifulUI {
+        let badgeContent = badge()
+        StyleAdaptiveView {
             BUISidebarRow(title, symbol: Theme.Icon.styled(symbol), isActive: selected, action: run) {
-                badge()
+                badgeContent
             }
-        } else {
+        } plain: {
             let tint = (tintOnDuoRegular && isDuoRegularSidebar) ? (selected ? Theme.accent : iconTint) : Color.primary
             sidebarButtonRow(selected: selected, drawsShade: true, action: run) {
                 sidebarSymbolGlyph(symbol, tint: tint)
             } title: {
                 Text(title).font(Theme.Font.body).foregroundStyle(Color.primary).lineLimit(1)
             } trailing: {
-                badge()
+                badgeContent
             }
             .accessibilityAddTraits(selected ? .isSelected : [])
         }
@@ -1438,8 +1439,8 @@ extension AssistantSidebar {
 
     /// A section's name, small and gray, with its ⋯ menu on the right when it has one.
     @ViewBuilder func heading<Menu: View>(_ text: String, @ViewBuilder menu: () -> Menu) -> some View {
-        if AppStyle.current.usesBeautifulUI {
-            let items = menu()
+        let items = menu()
+        StyleAdaptiveView {
             BUISidebarHeading(text) {
                 if !HeadingMenu.isEmpty(items) {
                     SwiftUI.Menu { items } label: {
@@ -1455,14 +1456,13 @@ extension AssistantSidebar {
             .scaledFrame(minHeight: HeadingMenu.minHeight(Menu.self))
             .padding(.top, Theme.Space.l)
             .padding(.bottom, Theme.Space.xs)
-        } else {
-            plainHeading(text, menu: menu)
+        } plain: {
+            plainHeading(text, items: items)
         }
     }
 
-    private func plainHeading<Menu: View>(_ text: String, @ViewBuilder menu: () -> Menu) -> some View {
-        let items = menu()
-        return HStack {
+    private func plainHeading<Menu: View>(_ text: String, items: Menu) -> some View {
+        HStack {
             Text(text).font(Theme.Font.caption).foregroundStyle(Color.secondary).accessibilityAddTraits(.isHeader)
             Spacer(minLength: 0)
             if !HeadingMenu.isEmpty(items) {

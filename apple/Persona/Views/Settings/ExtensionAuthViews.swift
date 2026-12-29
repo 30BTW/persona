@@ -231,7 +231,6 @@ struct ExtensionAuthSection: View {
         let text = Binding(get: { model.values[f.name] ?? "" }, set: { model.values[f.name] = $0 })
         VStack(alignment: .leading, spacing: Theme.Space.xs) {
             Text(f.label).font(Theme.Font.label).foregroundStyle(.secondary).lineLimit(1)
-            #if os(iOS) || os(visionOS)
             if f.secret == true {
                 SecretField(f.placeholder ?? f.label, filled: String(localized: "Filled in"), text: text, identifier: "extension-auth-field-" + f.name)
             } else {
@@ -240,17 +239,6 @@ struct ExtensionAuthSection: View {
                     .autocorrectionDisabled()
                     .accessibilityIdentifier("extension-auth-field-" + f.name)
             }
-            #else
-            Group {
-                if f.secret == true {
-                    SecureField(f.label, text: text, prompt: Text(f.placeholder ?? f.label))
-                } else {
-                    TextField(f.label, text: text, prompt: Text(f.placeholder ?? f.label))
-                }
-            }
-            .autocorrectionDisabled()
-            .accessibilityIdentifier("extension-auth-field-" + f.name)
-            #endif
         }
     }
 }

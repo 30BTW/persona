@@ -1067,8 +1067,8 @@ final class AppModel {
         #endif
         personas = store ?? PersonaStore()
         appearance = AppearanceStore(
-            style: AppStyle.current,
-            onStyleChange: { AppStyle.current = $0 }
+            style: StyleDispatch.currentStyle,
+            onStyleChange: { StyleDispatch.currentStyle = $0 }
         )
         RetiredPreferences.clear(from: .standard)
         Task.detached(priority: .utility) { LarkAttachment.staging.sweep() }

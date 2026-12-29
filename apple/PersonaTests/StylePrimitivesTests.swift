@@ -19,6 +19,28 @@ struct StylePrimitivesTests {
         #expect(StyleDispatch.bareListRowVerticalInset(usesBeautifulUI: false) == nil)
     }
 
+    @Test func styleDispatchCurrentStyleRoundTripsThroughAppStyle() {
+        let original = StyleDispatch.currentStyle
+        defer { StyleDispatch.currentStyle = original }
+
+        for style in AppStyle.allCases {
+            StyleDispatch.currentStyle = style
+            #expect(StyleDispatch.currentStyle == style)
+            #expect(AppStyle.current == style)
+            #expect(StyleDispatch.usesBeautifulUI() == style.usesBeautifulUI)
+        }
+    }
+
+    @Test func secretFieldConstructsWithRoundedBorderAndSubmit() {
+        var text = ""
+        let binding = Binding(get: { text }, set: { text = $0 })
+        let field = SecretField("Password", text: binding, identifier: "test-secret", roundedBorder: true)
+            .onSubmit {}
+        #expect(field.roundedBorder)
+        #expect(field.identifier == "test-secret")
+        _ = field.body
+    }
+
     @Test func composerInkResolvesPrimarySendAndSurfaceTokensPerStyle() {
         let theme = BUITheme.standard
         #expect(ComposerInk.primary(theme, usesBeautifulUI: true) == theme.colors.ink)

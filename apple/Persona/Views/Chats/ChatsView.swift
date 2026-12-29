@@ -2424,11 +2424,11 @@ struct AgentsList: View {
         guard context else { return nil }
         if forHighlights {
             guard machineFilter.isEmpty else { return nil }
-            if listRowStyle != nil, !AppStyle.current.usesBeautifulUI, machines.count <= 1 { return nil }
+            if listRowStyle != nil, !StyleDispatch.usesBeautifulUI(), machines.count <= 1 { return nil }
             return machine(s.machineRef)?.title
         }
         guard grouping != .machine, machineFilter.isEmpty else { return nil }
-        if listRowStyle != nil, !AppStyle.current.usesBeautifulUI, lookup.projection?.byHost == false { return nil }
+        if listRowStyle != nil, !StyleDispatch.usesBeautifulUI(), lookup.projection?.byHost == false { return nil }
         return machine(s.machineRef)?.title
     }
 
@@ -2467,7 +2467,7 @@ struct AgentsList: View {
 
     /// BeautifulUI's capsules: the agents as cards of their own on the page (no list card, line or system chevron), in
     /// that style's own components; not Compact List.
-    var capsules: Bool { !compact && AppStyle.current.usesBeautifulUI }
+    var capsules: Bool { !compact && StyleDispatch.usesBeautifulUI() }
 
     /// The rows float on the page, each its own card: the capsules, or the State Cards row style (#2530), which takes
     /// their list (plain, on the page's color, every row on the page's edges, a section's title its first row) and
@@ -2856,11 +2856,13 @@ struct QuickFilterBar: View, Equatable {
     private var chipsBar: some View {
         // Each candidate measured once (`MeasuredOnce`): the row's graph asks for its size again on every frame the page
         // slides, and `ViewThatFits` measured all of them, every chip's text, each time (#5438).
-        ViewThatFits(in: .horizontal) {
-            if AppStyle.current.usesBeautifulUI {
+        StyleAdaptiveView {
+            ViewThatFits(in: .horizontal) {
                 MeasuredOnce { HStack(spacing: Theme.Space.xs) { chips } }
                 MeasuredOnce { FlowLayoutRow(spacing: Theme.Space.xs, lineSpacing: Theme.Space.sm) { chips } }
-            } else {
+            }
+        } plain: {
+            ViewThatFits(in: .horizontal) {
                 MeasuredOnce { HStack(spacing: Theme.Space.s) { plainChips(padding: Theme.Space.m) } }
                 MeasuredOnce { HStack(spacing: Theme.Space.sm) { plainChips(padding: Theme.Space.s) } }
                 MeasuredOnce { FlowLayoutRow(spacing: Theme.Space.sm, lineSpacing: Theme.Space.s) { plainChips(padding: Theme.Space.s) } }
@@ -3033,55 +3035,55 @@ nonisolated struct SlotRow: View, Equatable {
         #if DEBUG || PERF_SIGNPOST
         let _ = PerfTrace.body("SlotRow")
         #endif
-        Group {
-            if AppStyle.current.usesBeautifulUI {
-                TaskRow(TaskItem(id: session.key.sessionID, title: rowTitle,
-                                 subtitle: rowPreview, footnote: meta,
-                                 status: .pending(step: 0)),
-                        shape: taskShape(), isOpen: session.leadWorkflow != nil || sideUnread != nil || session.workingRowStalledSince != nil,
-                        accessory: surface == .none || Self.endsInTime ? .none : .disclosure, titleLines: 2, subtitleLines: 1) {
-                    // The badge's column is 24 pt: only the badge goes there (#3004); the source tag is under the time (#3043).
-                    if dot { AgentStateBadge(state: session.state, waiting: session.waitsInBackground, justFinished: session.showsJustFinished(muted: muted)).padding(.leading, indented ? Theme.Space.l : 0) }
-                } trailing: {
-                    HStack(alignment: .top, spacing: Theme.Space.s) {
-                        VStack(alignment: .trailing, spacing: Theme.Space.xs) {
-                            AgentTimeText(time: time, fallback: session.updatedAt, font: Theme.Font.label)
-                            if session.isBot { SessionBotMark() }
-                            sourceLabel
-                            if session.agentView.phase == .needsYou && !muted && !hideState && !pendingCount { BUIPill(AgentViewWords.needsYou, tone: .custom(ink: StatusPalette.needsYou.text, fill: StatusPalette.needsYou.tint)) }
-                            if showsReviewWord {
-                                let tone = session.stateTone(muted: muted)
-                                BUIPill(session.stateLabel(muted: muted), tone: .custom(ink: tone.text, fill: tone.tint))
-                            }
-                            if waitingWord {
-                                let tone = StatusPalette.backgroundWaiting
-                                BUIPill(session.stateLabel, tone: .custom(ink: tone.text, fill: tone.tint))
-                            }
-                            if highlightPinned {
-                                ThemedIcon(Theme.Icon.pinned).font(Theme.Font.label).foregroundStyle(Theme.accent).accessibilityLabel(String(localized: "Pinned [Personal Agent List View fb47db]"))
-                            }
-                            if muted {
-                                ThemedIcon(Theme.Icon.muted).font(Theme.Font.label).foregroundStyle(.secondary).accessibilityLabel("Notifications muted")
-                            }
+        StyleAdaptiveView {
+            TaskRow(TaskItem(id: session.key.sessionID, title: rowTitle,
+                             subtitle: rowPreview, footnote: meta,
+                             status: .pending(step: 0)),
+                    shape: taskShape(), isOpen: session.leadWorkflow != nil || sideUnread != nil || session.workingRowStalledSince != nil,
+                    accessory: surface == .none || Self.endsInTime ? .none : .disclosure, titleLines: 2, subtitleLines: 1) {
+                // The badge's column is 24 pt: only the badge goes there (#3004); the source tag is under the time (#3043).
+                if dot { AgentStateBadge(state: session.state, waiting: session.waitsInBackground, justFinished: session.showsJustFinished(muted: muted)).padding(.leading, indented ? Theme.Space.l : 0) }
+            } trailing: {
+                HStack(alignment: .top, spacing: Theme.Space.s) {
+                    VStack(alignment: .trailing, spacing: Theme.Space.xs) {
+                        AgentTimeText(time: time, fallback: session.updatedAt, font: Theme.Font.label)
+                        if session.isBot { SessionBotMark() }
+                        sourceLabel
+                        if session.agentView.phase == .needsYou && !muted && !hideState && !pendingCount { BUIPill(AgentViewWords.needsYou, tone: .custom(ink: StatusPalette.needsYou.text, fill: StatusPalette.needsYou.tint)) }
+                        if showsReviewWord {
+                            let tone = session.stateTone(muted: muted)
+                            BUIPill(session.stateLabel(muted: muted), tone: .custom(ink: tone.text, fill: tone.tint))
+                        }
+                        if waitingWord {
+                            let tone = StatusPalette.backgroundWaiting
+                            BUIPill(session.stateLabel, tone: .custom(ink: tone.text, fill: tone.tint))
+                        }
+                        if highlightPinned {
+                            ThemedIcon(Theme.Icon.pinned).font(Theme.Font.label).foregroundStyle(Theme.accent).accessibilityLabel(String(localized: "Pinned [Personal Agent List View fb47db]"))
+                        }
+                        if muted {
+                            ThemedIcon(Theme.Icon.muted).font(Theme.Font.label).foregroundStyle(.secondary).accessibilityLabel("Notifications muted")
                         }
                     }
-                } detail: {
-                    if let sideUnread { SideUnreadLine(parent: session.key, summary: sideUnread) }
-                    if !session.runningWorkflows.isEmpty { WorkflowLine(runs: session.runningWorkflows) }
-                    RunningChildrenCaption(session: session)
-                    backgroundStallHint
                 }
-                // The badge's column holds the state alone (#3004): the agent's mark leads the title (#6390), with
-                // ultracode's mark after it while that is on (#1307; the library's row has no slot after the title).
-                .titleLeading(session.assistant ? nil : {
-                    HStack(spacing: Theme.Space.xs) {
-                        AgentMark(session)
-                        if ultracodeMark { UltracodeMark().transition(.opacity) }
-                    }
-                    .animation(UltracodeMark.motion, value: ultracodeMark)
-                })
-                // Over the room left for it at the row's end (inside the row's inset), centered on the row's height.
-            } else if let rowStyle {
+            } detail: {
+                if let sideUnread { SideUnreadLine(parent: session.key, summary: sideUnread) }
+                if !session.runningWorkflows.isEmpty { WorkflowLine(runs: session.runningWorkflows) }
+                RunningChildrenCaption(session: session)
+                backgroundStallHint
+            }
+            // The badge's column holds the state alone (#3004): the agent's mark leads the title (#6390), with
+            // ultracode's mark after it while that is on (#1307; the library's row has no slot after the title).
+            .titleLeading(session.assistant ? nil : {
+                HStack(spacing: Theme.Space.xs) {
+                    AgentMark(session)
+                    if ultracodeMark { UltracodeMark().transition(.opacity) }
+                }
+                .animation(UltracodeMark.motion, value: ultracodeMark)
+            })
+            // Over the room left for it at the row's end (inside the row's inset), centered on the row's height.
+        } plain: {
+            if let rowStyle {
                 // The Agents list's chosen style (#2530): A avatar, B two lines, C state cards.
                 styled(rowStyle, dense: dense)
             } else {
@@ -3372,12 +3374,10 @@ nonisolated struct CompactSlotRow: View, Equatable {
         HStack(spacing: CompactList.gap) {
             // The agent's mark before its state (#6390).
             if !session.assistant { AgentMark(session) }
-            Group {
-                if AppStyle.current.usesBeautifulUI {
-                    AgentStateBadge(state: session.state, waiting: session.waitsInBackground, justFinished: session.showsJustFinished(muted: muted)).scaleEffect(0.8)
-                } else {
-                    StatusDot(state: session.state, size: Theme.Size.dot, waiting: session.waitsInBackground, justFinished: session.showsJustFinished(muted: muted))
-                }
+            StyleAdaptiveView {
+                AgentStateBadge(state: session.state, waiting: session.waitsInBackground, justFinished: session.showsJustFinished(muted: muted)).scaleEffect(0.8)
+            } plain: {
+                StatusDot(state: session.state, size: Theme.Size.dot, waiting: session.waitsInBackground, justFinished: session.showsJustFinished(muted: muted))
             }
             .scaledFrame(width: CompactList.mark)
             HStack(alignment: .firstTextBaseline, spacing: CompactList.gap) {

@@ -3,6 +3,11 @@ import SwiftUI
 
 /// Centralized style-dispatch helpers inside `DesignSystem` so business views avoid reading `AppStyle.current` directly.
 nonisolated enum StyleDispatch {
+    static var currentStyle: AppStyle {
+        get { AppStyle.current }
+        set { AppStyle.current = newValue }
+    }
+
     static func usesBeautifulUI(for style: AppStyle = .current) -> Bool {
         style.usesBeautifulUI
     }

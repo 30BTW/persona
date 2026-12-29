@@ -1041,11 +1041,8 @@ struct VNCSignIn: View {
                 .autocorrectionDisabled()
                 .textFieldStyle(.roundedBorder)
                 .accessibilityIdentifier("vnc-account")
-            SecureField(String(localized: "Password"), text: $password)
-                .textContentType(.password)
-                .textFieldStyle(.roundedBorder)
+            SecretField(String(localized: "Password"), text: $password, identifier: "vnc-password", roundedBorder: true)
                 .onSubmit(go)
-                .accessibilityIdentifier("vnc-password")
             Toggle(ScreenKeep.label, isOn: $remember).font(Theme.Font.secondary).accessibilityIdentifier("vnc-remember")
             Button(action: go) { Text("Connect [V N C Page a55741]").font(Theme.Font.labelStrong).lineLimit(1).frame(maxWidth: .infinity) }
                 .themedButton(prominent: true)
