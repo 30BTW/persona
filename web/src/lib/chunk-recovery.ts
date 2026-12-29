@@ -51,7 +51,43 @@ export function reloadClearingShell(reload: () => void = reloadPage): void {
   else reload();
 }
 
-/** Reloads once when a hashed chunk fails to load (e.g. after a hub redeploy); returns true when a reload was started. */
+/** How long the server gets to say whether the build is gone before the reload goes ahead without clearing. */
+const ASK_MS = 4000;
+
+/** Whether to drop the cached shell before the reload: only when this page's build is gone from the server (a redeploy:
+ *  the file the error names, else the page's entry script, answers 404 or 410). When the file cannot be had at all (the
+ *  server out of reach while the browser reports itself online) the reload must find the service worker's copy, so the
+ *  shell stays. index.html's boot guard asks the same way (askServer). */
+export async function staleBuild(error: unknown): Promise<boolean> {
+  const msg = error instanceof Error ? error.message : String(error);
+  const named = /(?:https?:\/\/[^\s'")]+)?\/assets\/[^\s'"?#)]+/.exec(msg)?.[0];
+  const page = typeof document === "undefined" ? undefined : document;
+  const target = named ?? page?.querySelector<HTMLScriptElement>('script[type="module"][src*="assets/"]')?.src;
+  if (!target || typeof fetch !== "function") return false;
+  try {
+    const signal = typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(ASK_MS) : undefined;
+    const r = await fetch(new URL(target, page?.baseURI), { method: "HEAD", cache: "no-store", credentials: "same-origin", signal });
+    return r.status === 404 || r.status === 410;
+  } catch {
+    return false;
+  }
+}
+
+/** The query parameters the app takes off the address on the same page (the chat's ?at=, a sign-in link's ?token=, the
+ *  boot guard's ?_boot_r=); the rest of the query is part of the route (lib/router.ts: /s/…?view=term). */
+const TRANSIENT_PARAMS = ["at", "token", "_boot_r"];
+
+/** The page the address shows: its path and route query, without the parameters the app removes on the same page. */
+function pageAddress(): string {
+  if (typeof location === "undefined") return "";
+  const q = new URLSearchParams(location.search);
+  for (const name of TRANSIENT_PARAMS) q.delete(name);
+  q.sort();
+  return `${location.pathname}?${q.toString()}`;
+}
+
+/** Reloads once when a hashed chunk fails to load (e.g. after a hub redeploy); returns true when a reload was started.
+ *  The cached shell is dropped first only when the server says the build is gone (staleBuild). */
 export function reloadForStaleChunk(
   error: unknown,
   reload: () => void = reloadPage,
@@ -73,6 +109,18 @@ export function reloadForStaleChunk(
       : undefined;
     if (nav?.type === "reload") return false;
   }
-  reloadClearingShell(reload);
+  // The page the error broke; if the user has gone to another meanwhile (a page boundary resets on a new route), that
+  // page is not reloaded, and the reload this would have been is given back.
+  const at = pageAddress();
+  void staleBuild(error)
+    .then((stale) => (stale ? clearShellCache() : undefined))
+    .finally(() => {
+      if (pageAddress() === at) return reload();
+      try {
+        sessionStorage.removeItem(RELOADED);
+      } catch {
+        // storage blocked: nothing was kept
+      }
+    });
   return true;
 }

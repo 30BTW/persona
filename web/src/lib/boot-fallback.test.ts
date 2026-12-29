@@ -19,6 +19,9 @@ function installBootGuard(options: {
   dark?: boolean;
   entrySrc?: string;
   controller?: boolean;
+  /** What the server answers a HEAD for a file (the boot guard asks before it clears anything): a status, or "down" for
+   *  a server out of reach. Unreachable unless a test says otherwise. */
+  server?: number | "down";
 } = {}) {
   expect(bootScript).toBeDefined();
   document.documentElement.classList.toggle("dark", Boolean(options.dark));
@@ -41,6 +44,7 @@ function installBootGuard(options: {
   const deletedCaches: string[] = [];
   const beacons: { url: string; payload: Record<string, unknown> }[] = [];
   const navigated: string[] = [];
+  const asked: { url: string; method: string; cache: string; redirect: string }[] = [];
 
   Object.defineProperty(navigator, "serviceWorker", {
     configurable: true,
@@ -77,6 +81,13 @@ function installBootGuard(options: {
     },
   });
 
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    asked.push({ url: String(input), method: init?.method ?? "GET", cache: init?.cache ?? "", redirect: init?.redirect ?? "follow" });
+    const server = options.server ?? "down";
+    if (server === "down") throw new TypeError("Failed to fetch");
+    return new Response(null, { status: server });
+  }));
+
   const w = window as BootWindow;
   w.__personaBootNavigate = (url: string) => {
     navigated.push(url);
@@ -84,7 +95,7 @@ function installBootGuard(options: {
 
   new Function(bootScript!)();
 
-  return { unregistered, deletedCaches, beacons, navigated, w };
+  return { unregistered, deletedCaches, beacons, navigated, asked, w };
 }
 
 beforeEach(() => {
@@ -117,6 +128,7 @@ describe("index.html zero-dependency boot guard", () => {
       lang: "zh-CN",
       entrySrc: "./assets/index-old123.js",
       controller: true,
+      server: 404, // a redeploy: the old build's files are gone
     });
 
     const script = document.createElement("script");
@@ -127,6 +139,7 @@ describe("index.html zero-dependency boot guard", () => {
 
     await vi.waitFor(() => expect(first.navigated).toHaveLength(1));
     await vi.waitFor(() => expect(first.beacons).toHaveLength(1));
+    expect(first.asked).toEqual([{ url: "http://localhost:3000/assets/index-old123.js?token=jd_secret123456", method: "HEAD", cache: "no-store", redirect: "manual" }]);
     expect(first.unregistered).toEqual(["sw-1"]);
     expect(first.deletedCaches).toEqual(["persona-shell-v2", "persona-assets-v1"]);
     expect(first.navigated[0]).toContain("_boot_r=");
@@ -151,6 +164,7 @@ describe("index.html zero-dependency boot guard", () => {
       lang: "zh-CN",
       entrySrc: "./assets/index-old123.js",
       controller: false,
+      server: 404,
     });
     const script2 = document.createElement("script");
     script2.type = "module";
@@ -171,6 +185,139 @@ describe("index.html zero-dependency boot guard", () => {
     expect(panel?.textContent).toContain("页面未能正常加载");
     expect(panel?.querySelector('[data-boot-action="reload"]')).not.toBeNull();
     expect(panel?.querySelector('[data-boot-action="reset"]')).not.toBeNull();
+  });
+
+  it("keeps the caches and the service worker when an optional preload fails with the server out of reach", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    // the browser reports itself online, the server cannot be reached: what a hub restart or a lost VPN looks like
+    const env = installBootGuard({ lang: "en-US", entrySrc: "./assets/main-1.js", controller: true, server: "down" });
+    for (const file of ["error-reports-start-2.js", "freeze-watch-3.js"]) {
+      const link = document.createElement("link");
+      link.rel = "modulepreload";
+      link.href = `http://localhost:3000/assets/${file}`;
+      document.head.appendChild(link);
+      link.dispatchEvent(new Event("error", { bubbles: false }));
+    }
+    await vi.waitFor(() => expect(env.asked).toHaveLength(1));
+    expect(env.asked[0]).toMatchObject({ url: "http://localhost:3000/assets/error-reports-start-2.js", method: "HEAD", cache: "no-store" });
+    await vi.advanceTimersByTimeAsync(3000);
+    expect({ unregistered: env.unregistered, deleted: env.deletedCaches, navigated: env.navigated }).toEqual({ unregistered: [], deleted: [], navigated: [] });
+    expect(document.getElementById("persona-boot-fallback")).toBeNull();
+    expect(sessionStorage.getItem("persona.chunkReload")).toBeNull(); // the one reload a minute is still free
+
+    // the app mounts from the cache: nothing was taken away
+    env.w.__personaBootOk?.();
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(document.getElementById("persona-boot-fallback")).toBeNull();
+    expect({ unregistered: env.unregistered, deleted: env.deletedCaches, navigated: env.navigated }).toEqual({ unregistered: [], deleted: [], navigated: [] });
+  });
+
+  it("leaves a failure the server does not confirm as a new build to the watchdog", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    // the file is there (200) or the server errs (502): not a redeploy
+    for (const server of [200, 502]) {
+      const env = installBootGuard({ lang: "en-US", entrySrc: "./assets/main-1.js", controller: true, server });
+      const script = document.createElement("script");
+      script.type = "module";
+      script.src = "http://localhost:3000/assets/main-1.js";
+      document.head.appendChild(script);
+      script.dispatchEvent(new Event("error", { bubbles: false }));
+      await vi.waitFor(() => expect(env.asked).toHaveLength(1));
+      await vi.advanceTimersByTimeAsync(3000);
+      expect({ unregistered: env.unregistered, deleted: env.deletedCaches, navigated: env.navigated }).toEqual({ unregistered: [], deleted: [], navigated: [] });
+      expect(document.getElementById("persona-boot-fallback")).toBeNull();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(document.getElementById("persona-boot-fallback")).not.toBeNull(); // the watchdog's
+      env.w.__personaBootOk?.();
+      document.getElementById("persona-boot-fallback")?.remove();
+    }
+  });
+
+  it("reloads once without clearing anything when a sign-in layer answers, and not again within a minute", async () => {
+    for (const status of [401, 403]) {
+      sessionStorage.clear();
+      // an expired sign-in in front of the hub: the reload takes the browser to the sign-in page, the offline copy stays
+      const first = installBootGuard({ lang: "en-US", entrySrc: "./assets/main-1.js", controller: true, server: status });
+      const script = document.createElement("script");
+      script.type = "module";
+      script.src = "http://localhost:3000/assets/main-1.js";
+      document.head.appendChild(script);
+      script.dispatchEvent(new Event("error", { bubbles: false }));
+      await vi.waitFor(() => expect(first.navigated).toHaveLength(1));
+      expect(first.navigated[0]).toContain("_boot_r=");
+      await new Promise((r) => setTimeout(r, 50));
+      expect({ unregistered: first.unregistered, deleted: first.deletedCaches }).toEqual({ unregistered: [], deleted: [] });
+      first.w.__personaBootOk?.();
+
+      // the same answer again within the minute: no second reload, nothing cleared, the fallback instead
+      const second = installBootGuard({ lang: "en-US", entrySrc: "./assets/main-1.js", controller: true, server: status });
+      const again = document.createElement("script");
+      again.type = "module";
+      again.src = "http://localhost:3000/assets/main-1.js";
+      document.head.appendChild(again);
+      again.dispatchEvent(new Event("error", { bubbles: false }));
+      await vi.waitFor(() => expect(document.getElementById("persona-boot-fallback")).not.toBeNull());
+      await new Promise((r) => setTimeout(r, 50));
+      expect({ navigated: second.navigated, unregistered: second.unregistered, deleted: second.deletedCaches }).toEqual({ navigated: [], unregistered: [], deleted: [] });
+      second.w.__personaBootOk?.();
+    }
+  });
+
+  it("reads every form of a sign-in layer's answer as one: a challenge, a portal, an HTML page in place of the file", async () => {
+    const answers: [string, () => Response][] = [
+      ["407", () => new Response(null, { status: 407, headers: { "Proxy-Authenticate": "Basic" } })],
+      ["511", () => new Response(null, { status: 511 })],
+      // a redirect to a sign-in page on another origin, read with redirect: "manual"
+      ["opaqueredirect", () => Object.defineProperty(new Response(null, { status: 200 }), "type", { value: "opaqueredirect" })],
+      ["200 html", () => new Response("<html>sign in</html>", { status: 200, headers: { "Content-Type": "text/html; charset=utf-8" } })],
+    ];
+    for (const [name, answer] of answers) {
+      sessionStorage.clear();
+      const env = installBootGuard({ lang: "en-US", entrySrc: "./assets/main-1.js", controller: true });
+      vi.stubGlobal("fetch", vi.fn(async () => answer()));
+      const script = document.createElement("script");
+      script.type = "module";
+      script.src = "http://localhost:3000/assets/main-1.js";
+      document.head.appendChild(script);
+      script.dispatchEvent(new Event("error", { bubbles: false }));
+      await vi.waitFor(() => expect(env.navigated, name).toHaveLength(1));
+      await new Promise((r) => setTimeout(r, 50));
+      expect({ name, unregistered: env.unregistered, deleted: env.deletedCaches }).toEqual({ name, unregistered: [], deleted: [] });
+      env.w.__personaBootOk?.();
+    }
+  });
+
+  it("does not leave a page that mounted while the server was asked, even for a new build", async () => {
+    let answer: (r: Response) => void = () => {};
+    const env = installBootGuard({ lang: "en-US", entrySrc: "./assets/main-1.js", controller: true });
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => (answer = resolve))));
+    const link = document.createElement("link");
+    link.rel = "modulepreload";
+    link.href = "http://localhost:3000/assets/app-after-render-2.js";
+    document.head.appendChild(link);
+    link.dispatchEvent(new Event("error", { bubbles: false }));
+    env.w.__personaBootOk?.(); // the app drew before the answer came
+    answer(new Response(null, { status: 404 }));
+    await new Promise((r) => setTimeout(r, 1800));
+    expect({ unregistered: env.unregistered, deleted: env.deletedCaches, navigated: env.navigated }).toEqual({ unregistered: [], deleted: [], navigated: [] });
+  });
+
+  it("does not leave a page that mounts while the caches are being cleared", async () => {
+    const env = installBootGuard({ lang: "en-US", entrySrc: "./assets/main-1.js", controller: true, server: 404 });
+    let listed: (names: string[]) => void = () => {};
+    vi.stubGlobal("caches", { keys: () => new Promise<string[]>((resolve) => (listed = resolve)), delete: async () => true });
+    const script = document.createElement("script");
+    script.type = "module";
+    script.src = "http://localhost:3000/assets/main-1.js";
+    document.head.appendChild(script);
+    script.dispatchEvent(new Event("error", { bubbles: false }));
+    await vi.waitFor(() => expect(env.beacons).toHaveLength(1)); // the clearing has started
+    env.w.__personaBootOk?.();
+    listed(["persona-shell-v2"]);
+    await new Promise((r) => setTimeout(r, 1800));
+    expect(env.navigated).toEqual([]);
+    // no reload happened, so the one a minute is given back for a later failure
+    expect(sessionStorage.getItem("persona.chunkReload")).toBeNull();
   });
 
   it("ignores non-critical icon link failures", async () => {

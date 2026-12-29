@@ -43,8 +43,10 @@ beforeEach(() => {
   reset();
   setToken("chunk-fixture");
   localStorage.setItem("persona.agentGrouping", "repo");
-  vi.stubGlobal("fetch", vi.fn((url: string) => {
+  vi.stubGlobal("fetch", vi.fn((url: string | URL, init?: RequestInit) => {
     const path = new URL(url, "http://fixture").pathname;
+    // chunk recovery asks before it reloads: the stale file is gone (a redeploy)
+    if (init?.method === "HEAD" && path.startsWith("/assets/")) return Promise.resolve(new Response(null, { status: 404 }));
     const body = path.endsWith("/machines") ? { machines: [{ id: "m1", name: "Computer A", online: true }] }
       : path.endsWith("/sessions") ? { sessions: [] }
       : path.endsWith("/workspaces") ? { workspaces: [] }

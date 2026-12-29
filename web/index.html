@@ -134,6 +134,8 @@
         ];
         var mounted = false;
         var recovering = false;
+        var checking = false; // asking the server what became of the build (askServer)
+        var notStale = false; // it answered that it is not
         var fallbackShown = false;
         var reportsSent = 0;
         var lastRejectionMsg = "";
@@ -303,13 +305,12 @@
           Promise.all(tasks).then(finish, finish);
         }
 
-        function canAutoReload() {
+        // Whether the one automatic reload a minute is still free (it is taken by markAutoReload once a reload starts).
+        function mayAutoReload() {
           var now = Date.now();
           try {
             var prev = Number(sessionStorage.getItem(RELOAD_KEY));
-            if (Number.isFinite(prev) && prev > 0 && now - prev <= RELOAD_WINDOW_MS) return false;
-            sessionStorage.setItem(RELOAD_KEY, String(now));
-            return true;
+            return !(Number.isFinite(prev) && prev > 0 && now - prev <= RELOAD_WINDOW_MS);
           } catch (_) {
             try {
               if (new URLSearchParams(location.search).has("_boot_r")) return false;
@@ -317,6 +318,38 @@
               if (nav && nav.type === "reload") return false;
             } catch (_) {}
             return true;
+          }
+        }
+
+        function markAutoReload() {
+          try {
+            sessionStorage.setItem(RELOAD_KEY, String(Date.now()));
+          } catch (_) {}
+        }
+
+        // What the server says of the failed file (else the page's entry script), so that only a build gone from it clears
+        // the caches: "gone" (404 / 410, a redeploy: clear and reload), "signin" (a redirect, 401 / 403: a sign-in layer in
+        // front of the hub, so reload once without clearing and let it take the browser to its page), or "" (no answer or
+        // anything else: the server out of reach while the browser reports itself online, where clearing would take
+        // away the service worker's offline copy). src/lib/chunk-recovery.ts staleBuild asks the same way.
+        function askServer(url, answer) {
+          var entry = document.querySelector('script[type="module"][src*="assets/"]');
+          var target = url || (entry && entry.src) || "";
+          if (!target || typeof fetch !== "function") { answer(""); return; }
+          try {
+            // manual: a sign-in layer's redirect to another origin stays readable (an opaqueredirect) instead of failing
+            fetch(new URL(target, document.baseURI).toString(), { method: "HEAD", cache: "no-store", credentials: "same-origin", redirect: "manual" }).then(
+              function (r) {
+                // a sign-in layer's answers, as src/lib/sw-shell.ts mustFollow and src/lib/edge-auth.ts intercepted read
+                // them; an HTML page in place of a hashed file is one too
+                var signin = r.type === "opaqueredirect" || r.redirected || r.status === 0 || (r.status >= 300 && r.status < 400) ||
+                  [401, 403, 407, 511].indexOf(r.status) !== -1 || (r.ok && /^text\/html/i.test(r.headers.get("Content-Type") || ""));
+                answer(r.status === 404 || r.status === 410 ? "gone" : signin ? "signin" : "");
+              },
+              function () { answer(""); }
+            );
+          } catch (_) {
+            answer("");
           }
         }
 
@@ -453,14 +486,29 @@
           attachPanel(wrap);
         }
 
-        function handleFailure(reason, message, assetPath, isChunk) {
+        function handleFailure(reason, message, assetPath, isChunk, assetUrl) {
           if (mounted || recovering) return;
           var online = typeof navigator === "undefined" || navigator.onLine !== false;
-          if (isChunk && online && !noBootReload() && canAutoReload()) {
-            recovering = true;
-            if (timer !== null) { clearTimeout(timer); timer = null; }
-            sendReport("chunk_error", message, assetPath, true);
-            clearShellAndCaches(false, navigateReload);
+          if (isChunk && online && !noBootReload() && (checking || notStale || mayAutoReload())) {
+            // Otherwise the failure is left to the watchdog, and so are later ones before mount (an optional preload, the
+            // server out of reach).
+            if (checking || notStale) return;
+            checking = true;
+            askServer(assetUrl || assetPath, function (said) {
+              checking = false;
+              if (!said) { notStale = true; return; }
+              if (mounted || recovering) return;
+              recovering = true;
+              markAutoReload();
+              if (timer !== null) { clearTimeout(timer); timer = null; }
+              sendReport("chunk_error", message, assetPath, true);
+              if (said === "signin") navigateReload();
+              else clearShellAndCaches(false, function () {
+                if (!mounted) { navigateReload(); return; }
+                // the page drew meanwhile: no reload happened, so a later failure may still have one
+                try { sessionStorage.removeItem(RELOAD_KEY); } catch (_) {}
+              });
+            });
             return;
           }
           sendReport(reason, message, assetPath, false);
@@ -477,7 +525,7 @@
               var rawUrl = target.src || target.href || "";
               var assetPath = scrubPath(rawUrl);
               var isChunk = assetPath.indexOf("/assets/") !== -1;
-              handleFailure(isChunk ? "chunk_error" : "resource_error", "Failed to load " + tag.toLowerCase() + (assetPath ? " " + assetPath : ""), assetPath, isChunk);
+              handleFailure(isChunk ? "chunk_error" : "resource_error", "Failed to load " + tag.toLowerCase() + (assetPath ? " " + assetPath : ""), assetPath, isChunk, rawUrl);
             }
             return;
           }
