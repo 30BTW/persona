@@ -1,5 +1,6 @@
 package persona.core.designsystem
 
+import android.util.LruCache
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -14,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
@@ -34,7 +36,7 @@ import java.util.Collections
 
 /**
  * Thumbnails of a machine's files (the hub's `file/thumb`, iOS `FileThumbnails`): decoded pictures kept in memory
- * (process wide, the last 96), and the files the machine could not draw this launch, so a list scrolling back does not
+ * (process wide, up to [MAX_BYTES]), and the files the machine could not draw this launch, so a list scrolling back does not
  * ask again. Which files are worth asking is by extension: pictures, documents with a first page, videos.
  */
 object FileThumbnails {
@@ -54,11 +56,17 @@ object FileThumbnails {
 
     fun isVideo(name: String): Boolean = extension(name) in videos
 
-    /** The last pictures decoded, at most this many. */
-    internal const val KEEP = 96
-    private val images: MutableMap<String, ImageBitmap> = Collections.synchronizedMap(object : LinkedHashMap<String, ImageBitmap>(64, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap>?) = size > KEEP
-    })
+    /**
+     * The last pictures decoded, by size. On a 3x screen a file row's icon takes about 17 KiB, a document card's page 57 KiB,
+     * and the largest, the tile of a single picture a turn looked at, up to 576 KiB.
+     */
+    internal const val MAX_BYTES = 16 * 1024 * 1024
+    // Lazy: what is asked of a name alone is also asked in tests without Android.
+    private val images by lazy {
+        object : LruCache<String, ImageBitmap>(MAX_BYTES) {
+            override fun sizeOf(key: String, value: ImageBitmap) = value.asAndroidBitmap().allocationByteCount
+        }
+    }
     private val failed: MutableSet<String> = Collections.synchronizedSet(mutableSetOf())
     /** Three requests at a time, as iOS: each document's first page may start LibreOffice on the machine. */
     private val gate = Semaphore(3)
@@ -66,7 +74,7 @@ object FileThumbnails {
     private class Pending { val lock = Mutex(); var users = 0 }
     private val pending = HashMap<String, Pending>()
 
-    fun cached(key: String): ImageBitmap? = images[key]
+    fun cached(key: String): ImageBitmap? = images.get(key)
 
     /**
      * The picture for [key], loading it with [load] (the bytes at the pixel size asked; null: the machine has none)
@@ -77,12 +85,12 @@ object FileThumbnails {
         picture(key, pixels, load) { bytes -> withContext(Dispatchers.Default) { decodePicture(bytes, pixels).asImageBitmap() } }
 
     internal suspend fun picture(key: String, pixels: Int, load: suspend (Int) -> ByteArray?, decode: suspend (ByteArray) -> ImageBitmap?): ImageBitmap? {
-        images[key]?.let { return it }
+        cached(key)?.let { return it }
         if (key in failed) return null
         val entry = synchronized(pending) { pending.getOrPut(key) { Pending() }.also { it.users++ } }
         try {
             return entry.lock.withLock {
-                images[key]?.let { return@withLock it }
+                cached(key)?.let { return@withLock it }
                 if (key in failed) return@withLock null
                 var definitive = true
                 val bytes = try {
@@ -97,7 +105,7 @@ object FileThumbnails {
                 }
                 // Bytes that don't decode are definitive (ImageDecoder's DecodeException is an IOException too).
                 val image = bytes?.let { try { decode(it) } catch (e: CancellationException) { throw e } catch (_: Exception) { null } }
-                if (image != null) images[key] = image else if (definitive) failed += key
+                if (image != null) images.put(key, image) else if (definitive) failed += key
                 image
             }
         } finally {
@@ -105,8 +113,11 @@ object FileThumbnails {
         }
     }
 
+    /** Lets go of the pictures; the machine is asked again when one is shown. */
+    fun trimMemory() = images.evictAll()
+
     /** For tests: forget everything. */
-    fun clear() { images.clear(); failed.clear() }
+    fun clear() { images.evictAll(); failed.clear() }
 }
 
 /**

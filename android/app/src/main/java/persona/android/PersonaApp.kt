@@ -106,6 +106,7 @@ class PersonaApp : Application() {
         agentListAdapter
         persona.core.domain.answer.AnswerAdapters.install(AnswerSelection.choose(this))
         super.onCreate()
+        PictureMemory.start(this)
         developingPersona.start()
         persona.platform.phonetools.control.PrivacySafePauseStore.initialize(this)
         // Shared accessibility recovery: one notification for the capsule and remote control, and a watcher that

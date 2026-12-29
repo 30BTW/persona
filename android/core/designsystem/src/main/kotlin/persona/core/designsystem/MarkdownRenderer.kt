@@ -124,6 +124,9 @@ object MarkdownRenderer {
         return bitmap
     }
 
+    /** Lets go of the pictures in memory; those on disk are read again when shown. */
+    fun trimMemory() = images.evictAll()
+
     /** For tests: a picture as if drawn, or ([bitmap] null) KaTeX's or Mermaid's [error] for the source. */
     @VisibleForTesting
     fun put(kind: Kind, source: String, dark: Boolean, points: Float, density: Float, bitmap: Bitmap?, error: String = "") {

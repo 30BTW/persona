@@ -79,7 +79,7 @@ internal class AttachedPhotos(private val files: SessionFiles, private val machi
         private val cachedBytes = ByteBudget<ByteArray>(8 * 1024 * 1024) { it.size }
         private val cachedThumbnails = ByteBudget<ImageBitmap>(16 * 1024 * 1024) { it.asAndroidBitmap().allocationByteCount }
 
-        /** For tests: forget every photo. */
+        /** Lets go of every photo; the computer is asked again when one is shown. */
         internal fun clearCaches() {
             cachedBytes.clear()
             cachedThumbnails.clear()

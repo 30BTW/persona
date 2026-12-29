@@ -68,11 +68,27 @@ class FileThumbnailsTest {
         assertSame(picture, FileThumbnails.picture("gone", 64, { byteArrayOf(1) }, decode))
     }
 
-    @Test fun theLastNinetySixStay() = runTest {
-        repeat(FileThumbnails.KEEP + 1) { i -> FileThumbnails.picture("k$i", 64, { byteArrayOf(1) }, decode) }
-        assertNull(FileThumbnails.cached("k0"))
-        assertNotNull(FileThumbnails.cached("k1"))
-        assertNotNull(FileThumbnails.cached("k${FileThumbnails.KEEP}"))
+    @Test fun theLastOnesStayUpToAByteBudget() = runTest {
+        // The largest on a 3x screen, the tile of a single picture a turn looked at: 384 x 384 take 576 KiB, so 28 fit.
+        val fit = FileThumbnails.MAX_BYTES / (384 * 384 * 4)
+        repeat(fit + 1) { i -> FileThumbnails.picture("tile$i", 384, { byteArrayOf(1) }) { ImageBitmap(384, 384) } }
+        assertNull(FileThumbnails.cached("tile0"))
+        assertNotNull(FileThumbnails.cached("tile1"))
+        assertNotNull(FileThumbnails.cached("tile$fit"))
+        FileThumbnails.clear()
+        // File rows' icons are far smaller, so more of them fit than the 96 there were before.
+        repeat(200) { i -> FileThumbnails.picture("icon$i", 66, { byteArrayOf(1) }) { ImageBitmap(66, 66) } }
+        assertEquals(200, (0 until 200).count { FileThumbnails.cached("icon$it") != null })
+    }
+
+    @Test fun trimmingLetsGoOfPicturesButNotOfWhatCouldNotBeDrawn() = runTest {
+        val asks = AtomicInteger()
+        assertSame(picture, FileThumbnails.picture("a", 64, { byteArrayOf(1) }, decode))
+        assertNull(FileThumbnails.picture("b", 64, { asks.incrementAndGet(); null }, decode))
+        FileThumbnails.trimMemory()
+        assertNull(FileThumbnails.cached("a"))
+        assertNull(FileThumbnails.picture("b", 64, { asks.incrementAndGet(); null }, decode))
+        assertEquals(1, asks.get())
     }
 
     @Test fun threeAtATimeAndOneRequestPerFile() = runTest {
