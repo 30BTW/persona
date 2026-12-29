@@ -298,7 +298,7 @@ import { groupAssistantLines, HandoffFeedRun, HandoffGroupStateContext, InboxFor
 import { decisionKey, taskDecisionCards, type DecisionCard } from "../../../lib/decision-pager";
 import { isConversationReplyCard } from "../../../lib/conversation-reply-card";
 import { currentLanguage, t } from "../../../i18n";
-import { lazyDialog, lazyOverlay } from "../../LazyOverlay";
+import { lazyDialog, lazyOverlay, OverlayBoundary } from "../../LazyOverlay";
 import type { ReviewDraftInput } from "../../../sharing/ReviewShareDialog";
 import { AssistantUpdateSlot } from "../../chat/AssistantUpdateSlot";
 import { SwarmBoardSlot, SwarmHeaderOwnerContext } from "../../chat/SwarmBoardSlot";
@@ -938,7 +938,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     void import("../../../lib/timeline-policy").then(({ timelineReadPolicy }) => {
       timelineReadPolicyCache = timelineReadPolicy;
       if (current) setTimelinePolicyLoaded(true);
-    });
+    }, () => {});
     return () => { current = false; };
   }, [timelineEffective]);
   const timelinePolicy: TimelineReadPolicy | undefined = timelineEffective && timelineReadPolicyCache
@@ -3501,7 +3501,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     let gone = false;
     void import("../../assistant/urgent-calls").then((m) => {
       if (!gone) stop = m.watchCalls(sid, setCalls);
-    });
+    }, () => {});
     return () => {
       gone = true;
       stop?.();
@@ -6618,17 +6618,19 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
               </Suspense>
             ) : <ChatTail {...slotPage} />}
           </div>
-          <Suspense fallback={null}><CommentMarks scroller={scroller} scrollEl={scrollEl} jump={landRow} visitMessage={visitCommentMessage} onAddImages={commentImagePicker} /></Suspense>
+          <OverlayBoundary open onClose={() => {}} ownNotice><Suspense fallback={null}><CommentMarks scroller={scroller} scrollEl={scrollEl} jump={landRow} visitMessage={visitCommentMessage} onAddImages={commentImagePicker} /></Suspense></OverlayBoundary>
         </div>
         {/* NavRail uses the natural right gutter beside the centered transcript, where the user's own messages sit. */}
         {railOn && chromePlacements.showNavRail && (
-          <Suspense fallback={null}>
-            <ChatNavRail mid={mid} sid={sid} lines={lines} items={earlier.liveItems} retained={detached ? live.items : undefined}
-              history={live.history} replaceEpoch={live.replaceEpoch} includeBeforeClear={live.beforeClear} stretchStart={stretchStart} reload={recheckTranscript}
-              scroller={scrollEl} onJump={railJump} questionsOn={questionsOn} loading={live.loading} historyLoading={tr.loading || earlier.loadingEarlier || loadingLater} busy={busySegment}
-              retainedBusy={detached && working && !backgroundOnly} highlightsOn={timelineHighlightsOn}
-              drawerOpen={importantOpen} onCloseDrawer={closeImportant} />
-          </Suspense>
+          <OverlayBoundary open onClose={() => {}} ownNotice>
+            <Suspense fallback={null}>
+              <ChatNavRail mid={mid} sid={sid} lines={lines} items={earlier.liveItems} retained={detached ? live.items : undefined}
+                history={live.history} replaceEpoch={live.replaceEpoch} includeBeforeClear={live.beforeClear} stretchStart={stretchStart} reload={recheckTranscript}
+                scroller={scrollEl} onJump={railJump} questionsOn={questionsOn} loading={live.loading} historyLoading={tr.loading || earlier.loadingEarlier || loadingLater} busy={busySegment}
+                retainedBusy={detached && working && !backgroundOnly} highlightsOn={timelineHighlightsOn}
+                drawerOpen={importantOpen} onCloseDrawer={closeImportant} />
+            </Suspense>
+          </OverlayBoundary>
         )}
         </ChatActionsContext.Provider>
         {jumpText && !jumpInDock && !jumpByDecision && <JumpPill label={jumpText} onClick={toEnd} />}

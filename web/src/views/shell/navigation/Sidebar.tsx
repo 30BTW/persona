@@ -190,7 +190,6 @@ export { SidebarRail } from "./SidebarRail";
 // the chunk is in, never suspending: a Suspense here would hold the sidebar's other updates (a navigation) while it
 // loads. A chunk that will not load is reported, and the next mount asks again.
 const HerdrNoticesContent = lazyPage(() => import("../../agents/HerdrNotices").then((m) => m.HerdrNotices));
-const SidebarSpacesLazy = lazy(() => import("../../SidebarSpaces").then((m) => ({ default: m.SidebarSpaces })));
 /** A lazy part of the sidebar drawn only once its chunk is in, never suspending (see HerdrNotices above). */
 function drawnWhenIn<P extends object>(Content: LazyPageComponent<P>, report: string) {
   return memo(function DrawnWhenIn(props: P) {
@@ -210,6 +209,7 @@ function drawnWhenIn<P extends object>(Content: LazyPageComponent<P>, report: st
   });
 }
 export const HerdrNotices = drawnWhenIn(HerdrNoticesContent, "herdr_notices");
+export const SidebarSpacesSlot = drawnWhenIn(lazyPage(() => import("../../SidebarSpaces").then((m) => m.SidebarSpaces)), "sidebar_spaces");
 
 // Skip parent pushes with unchanged props; each leaf still receives its own state and subscription updates.
 const HubNoticeLine = memo(HubNoticeLineContent);
@@ -873,7 +873,7 @@ function SidebarDefault({ route, onSearch: rawOnSearch, onNewAgent, onNavigate, 
         ) : (
           <SidebarPageList list={pageList} reg={reg} hover={hover} activeKey={activeKey} go={go} />
         )}
-        {footerPlacement.showSpaces && <Suspense fallback={null}><SidebarSpacesLazy route={route} reg={reg} hover={hover} activeKey={activeKey} go={go} onNavigate={onNavigate} variant={footerPlacement.spacesVariant} /></Suspense>}
+        {footerPlacement.showSpaces && <SidebarSpacesSlot route={route} reg={reg} hover={hover} activeKey={activeKey} go={go} onNavigate={onNavigate} variant={footerPlacement.spacesVariant} />}
         {narrow && sections
           .filter((g) => g.id && g.pages.length > 0)
           .map((g) => <PageGroup key={g.id} group={g} reg={reg} hover={hover} activeKey={activeKey} go={go} />)}

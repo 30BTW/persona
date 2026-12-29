@@ -147,3 +147,22 @@ it("does not fetch the old language's rest when its gate opens after an init", a
   await oldLoad;
   expect(rest.load).not.toHaveBeenCalled();
 });
+
+it("gates chat-slot module entries and module-code on early strings instead of rest (#48635)", async () => {
+  const { startI18n } = await import("./index");
+  const { deferMainRestCatalog, openFirstScreenGate } = await import("../lib/first-screen-gate");
+  await startI18n("en", deferMainRestCatalog);
+  const voiceSlots = lazyImport("/web/src/modules/voice/chat/slots.tsx", () => "slots");
+  const moduleCode = lazyImport("/web/src/core/module-code.ts", () => "validator");
+  const voiceCall = lazyImport("/web/src/modules/voice/chat/VoiceCall.tsx", () => "call");
+  void voiceSlots.catch(() => {});
+  void moduleCode.catch(() => {});
+  void voiceCall.catch(() => {});
+  early.resolve();
+  await expect(voiceSlots).resolves.toBe("slots");
+  await expect(moduleCode).resolves.toBe("validator");
+  expect(rest.load).not.toHaveBeenCalled();
+  openFirstScreenGate();
+  rest.resolve();
+  await expect(voiceCall).resolves.toBe("call");
+});

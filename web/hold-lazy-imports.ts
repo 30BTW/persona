@@ -6,12 +6,18 @@ import earlyEntries from "./src/i18n/early-entries.json";
 const sourceDir = join(dirname(fileURLToPath(import.meta.url)), "src");
 export const earlyEntryIds = new Set(earlyEntries.map((entry) => join(sourceDir, entry).replace(/\\/g, "/")));
 
+/** Chat-slot module entries (`src/modules/<id>/chat/slots.tsx`) and the host validator (`src/core/module-code.ts`) load
+ *  on `/` startup after `loadModule()` adds the module's own locale catalog; gating them on `__personaI18nEarly` avoids
+ *  blocking offline startup on the uncached `client-rest` catalog while `startup-preload` verifies no rest key is read. */
+const CHAT_SLOT_EARLY = /\/src\/(?:core\/module-code\.ts|modules\/[^/]+\/chat\/slots\.tsx)$/;
+
 /** The strings a lazy import waits for, by the module that imports and the module it loads: none for the admin page,
- *  a catalog or a module's standalone page, the early catalog for an early entry, the rest for any other lazy import
- *  but main.tsx's own (main.tsx loads App and the first screen's pieces before any catalog but the startup one). */
+ *  a catalog or a module's standalone page, the early catalog for an early entry (or chat-slot module entry), the rest
+ *  for any other lazy import but main.tsx's own (main.tsx loads App and the first screen's pieces before any catalog
+ *  but the startup one). */
 export function holdGate(moduleId: string, targetModuleId: string | null): "__personaI18nEarly" | "__personaI18nRest" | null {
   if (moduleId.includes("/src/admin/") || targetModuleId?.startsWith("\0i18n-catalog:") || /\/src\/modules\/[^/]+\/standalone\.tsx$/.test(targetModuleId ?? "")) return null;
-  const early = earlyEntryIds.has(targetModuleId ?? "");
+  const early = earlyEntryIds.has(targetModuleId ?? "") || CHAT_SLOT_EARLY.test(targetModuleId ?? "");
   if (!early && moduleId.endsWith("/src/main.tsx")) return null;
   return early ? "__personaI18nEarly" : "__personaI18nRest";
 }

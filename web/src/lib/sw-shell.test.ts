@@ -609,4 +609,69 @@ describe("the chunk the page asks for right after its first render (afterPaintIn
     expect(assets.store.has("/assets/after-paint-old.js")).toBe(true);
     expect(assets.store.has("/assets/after-paint-new.js")).toBe(false);
   });
+
+  it("caches every `/` startup lazy chunk (SidebarSpaces, urgent-calls, voice slots) on keep-shell and survives partial failure (#48635)", async () => {
+    const startupChunks = [
+      "assets/SidebarSpaces-new.js",
+      "assets/tracks-new.js",
+      "assets/urgent-calls-new.js",
+      "assets/chat-early-new.js",
+      "assets/slots-new.js",
+      "assets/module-code-new.js",
+      "assets/_meta.json-voice-en.js",
+      "assets/MainRuntimeBadge-new.js",
+      "assets/CommentMarks-new.js",
+      "assets/ItemsLoadErrorNotice-new.js",
+    ];
+    const deployed = shellWithDynamicChunks("new").replace("</head>", `${afterPaintTag(startupChunks)}</head>`);
+    expect(afterPaintIn(deployed)).toEqual(startupChunks.map((f) => `/${f}`));
+    for (const f of startupChunks) expect(assetsIn(deployed)).not.toContain(`/${f}`);
+
+    // Full keep-shell after a deploy: all startup chunks are fetched (bounded concurrency) and cached before any new page runs.
+    const shells = memoryCache();
+    const assets = memoryCache();
+    let inFlight = 0;
+    let peak = 0;
+    const ok = await keepCompleteShell(
+      html(deployed),
+      shells,
+      assets,
+      async (u) => {
+        if (startupChunks.some((f) => u === `/${f}`)) {
+          peak = Math.max(peak, ++inFlight);
+          await Promise.resolve();
+          inFlight--;
+        }
+        return js();
+      },
+      ASSET_LIMIT,
+      assetsIn,
+      afterPaintIn,
+    );
+    expect(ok).toBe(true);
+    expect(peak).toBeLessThanOrEqual(6);
+    for (const f of startupChunks) expect(assets.store.has(`/${f}`), f).toBe(true);
+
+    // Partial failure in one after-paint chunk still caches all remaining startup chunks and keeps the shell bootable offline.
+    const shells2 = memoryCache();
+    const assets2 = memoryCache();
+    const ok2 = await keepCompleteShell(
+      html(deployed),
+      shells2,
+      assets2,
+      async (u) => {
+        if (u === "/assets/CommentMarks-new.js") throw new TypeError("Failed to fetch");
+        return js();
+      },
+      ASSET_LIMIT,
+      assetsIn,
+      afterPaintIn,
+    );
+    expect(ok2).toBe(true);
+    expect(assets2.store.has("/assets/CommentMarks-new.js")).toBe(false);
+    expect(assets2.store.has("/assets/SidebarSpaces-new.js")).toBe(true);
+    expect(assets2.store.has("/assets/urgent-calls-new.js")).toBe(true);
+    expect(assets2.store.has("/assets/slots-new.js")).toBe(true);
+    expect(await verifiedCachedShell(shells2, assets2, assetsIn)).toBeDefined();
+  });
 });

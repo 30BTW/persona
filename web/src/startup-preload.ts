@@ -58,6 +58,88 @@ export function standalonePages(dir = fileURLToPath(new URL("./modules/", import
     });
 }
 
+/** Lazy entries mounted or imported automatically on `/` startup (sidebar, main conversation, post-render hook) so a
+ *  kept shell opens `/` offline or with static assets unreachable (#48635). Paths are relative to `web/src/`. */
+export const STARTUP_AFTER_PAINT: readonly string[] = [
+  "app-after-render.ts",
+  "lib/feed-cache-idb.ts",
+  "ui/toast-lift.tsx",
+  "views/SidebarSpaces.tsx",
+  "views/SidebarTagGroups.tsx",
+  "views/UsageBars.tsx",
+  "views/agents/AgentIntroducedUnreadControl.tsx",
+  "views/agents/ClearSeenButton.tsx",
+  "views/agents/HerdrNotices.tsx",
+  "views/agents/PinnedQuickChip.tsx",
+  "views/assistant/AssistantLoadFailed.tsx",
+  "views/assistant/MainChatAgentNotice.tsx",
+  "views/assistant/MainRuntimeBadge.tsx",
+  "views/assistant/urgent-calls.ts",
+  "views/chat/ChatEmptyState.tsx",
+  "views/chat/ChatNavRail.tsx",
+  "views/chat/CommentMarks.tsx",
+  "views/chat/ConversationTopicsBar.tsx",
+  "views/shell/navigation/PhoneTabBar.tsx",
+];
+
+/** Feature modules (src/modules/<id>/module.ts) that declare `chatSlots`, loaded when a chat page mounts. */
+export function chatSlotModules(dir = fileURLToPath(new URL("./modules/", import.meta.url))): string[] {
+  return readdirSync(dir, { withFileTypes: true })
+    .filter((e) => e.isDirectory() && existsSync(join(dir, e.name, "module.ts")))
+    .filter((e) => {
+      const list = /\bchatSlots:\s*\[([^\]]*)\]/.exec(readFileSync(join(dir, e.name, "module.ts"), "utf8"))?.[1];
+      return Boolean(list && /["'][^"']+["']/.test(list));
+    })
+    .map((e) => e.name)
+    .sort();
+}
+
+export interface BundleChunk {
+  readonly fileName: string;
+  readonly facadeModuleId?: string | null;
+  readonly moduleIds: readonly string[];
+  readonly imports: readonly string[];
+  readonly viteMetadata?: { readonly importedCss: ReadonlySet<string> };
+}
+
+/** The /assets/ files kept with the shell beyond its boot files (src/lib/sw-routes.ts afterPaintTag): each root
+ *  module's facade and body chunks plus their transitive static JS/CSS dependencies, skipping files already in
+ *  `loaded`. Capturing facade chunks explicitly matters when a lazy entry coalesces into a shared bucket such as
+ *  `chat-early`, because `import()` fetches the small re-export facade first. */
+export function afterPaintFiles(
+  roots: Iterable<string>,
+  chunks: readonly BundleChunk[],
+  loaded: ReadonlySet<string>,
+): string[] {
+  const byName = new Map(chunks.map((c) => [c.fileName, c]));
+  const seen = new Set(loaded);
+  const files: string[] = [];
+  const visit = (chunk: BundleChunk) => {
+    if (seen.has(chunk.fileName)) return;
+    seen.add(chunk.fileName);
+    files.push(chunk.fileName);
+    for (const css of chunk.viteMetadata?.importedCss ?? []) {
+      if (!seen.has(css)) {
+        seen.add(css);
+        files.push(css);
+      }
+    }
+    for (const name of chunk.imports) {
+      const dep = byName.get(name);
+      if (dep) visit(dep);
+    }
+  };
+  for (const root of roots) {
+    const matched = chunks.filter(
+      (c) => (c.facadeModuleId != null && (c.facadeModuleId === root || c.facadeModuleId.endsWith(root)))
+        || c.moduleIds.some((id) => id === root || id.endsWith(root)),
+    );
+    if (!matched.length) throw new Error(`startup-preload: no chunk holds after-paint root ${root}`);
+    for (const chunk of matched) visit(chunk);
+  }
+  return files;
+}
+
 /** The files main.tsx loads before it draws that no tag or preload list names, for the service worker to keep with the
  *  shell (src/lib/sw-routes.ts bootTag): its lazy imports that bring nothing beyond the files already started (Rolldown's
  *  small chunks that only re-export a startup chunk: react, the client, the PWA helper, App…), and the early part of each

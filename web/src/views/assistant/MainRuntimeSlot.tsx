@@ -7,6 +7,7 @@ import { useProjectWorkspace } from "../../lib/project-workspace";
 import type { Session } from "../../lib/types";
 import { useStore } from "../../lib/store";
 import { Icon } from "../../ui/icons";
+import { OverlayBoundary } from "../LazyOverlay";
 
 // Keep the execution query and tooltip out of the shared startup bundle.
 const Badge = lazy(() => import("./MainRuntimeBadge").then((m) => ({ default: m.MainRuntimeBadge })));
@@ -15,7 +16,7 @@ const RotationNotice = lazy(() => import("./MainRotationNotice").then((m) => ({ 
 const SectionNotice = lazy(() => import("./SectionNotice").then((m) => ({ default: m.SectionNotice })));
 
 export function MainRuntimeSlot({ portal, ...props }: { sid?: string; starting?: boolean; inline?: boolean; portal?: Element | null }) {
-  const content = <Suspense fallback={null}><Badge {...props} /></Suspense>;
+  const content = <OverlayBoundary open onClose={() => {}} ownNotice><Suspense fallback={null}><Badge {...props} /></Suspense></OverlayBoundary>;
   if (portal !== undefined) return portal ? createPortal(content, portal) : null;
   return content;
 }

@@ -23,7 +23,7 @@ import type { HeaderMenuItem } from "../chat/fixed-chat-placements";
 import { copyText, Spinner, type MenuItem } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { assistantContextItems, conversationArchiveItem } from "../ConversationMenu";
-import { lazyDialog } from "../LazyOverlay";
+import { lazyDialog, OverlayBoundary } from "../LazyOverlay";
 import { PageBoundary } from "../PageBoundary";
 import { PersonaDot, usePersona } from "./Persona";
 import { t } from "../../i18n";
@@ -149,9 +149,11 @@ function PersistentAgentNoticeHost({ session }: { session: Session }) {
   if (!isMain && !direction) return null;
   return (
     <>
-      <Suspense fallback={null}>
-        <MainChatAgentNotice session={session} isMain={isMain} onNewMain={isMain && canNewMain ? () => setOpen(true) : undefined} />
-      </Suspense>
+      <OverlayBoundary open onClose={() => {}} ownNotice>
+        <Suspense fallback={null}>
+          <MainChatAgentNotice session={session} isMain={isMain} onNewMain={isMain && canNewMain ? () => setOpen(true) : undefined} />
+        </Suspense>
+      </OverlayBoundary>
       {isMain && canNewMain && <NewMainDialog open={open} onClose={() => setOpen(false)} session={session} />}
     </>
   );

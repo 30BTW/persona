@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { defineConfig, minify, normalizePath, type Logger, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
-import { brotliCopies, earlyCatalogBytes, EARLY_CATALOG_BUDGET, firstScreenBytes, firstScreenOverBudget, firstScreenRoom, fontStartupScript, gzipBytes, IDLE_TIER_BUDGET, idleImports, bootFiles, localeDirs, preloadAfterBase, preloadScript, standalonePages, startupGaps, startupSurplus, stylesheetScript, type PreloadFiles } from "./src/startup-preload";
+import { afterPaintFiles, brotliCopies, chatSlotModules, earlyCatalogBytes, EARLY_CATALOG_BUDGET, firstScreenBytes, firstScreenOverBudget, firstScreenRoom, fontStartupScript, gzipBytes, IDLE_TIER_BUDGET, idleImports, bootFiles, localeDirs, preloadAfterBase, preloadScript, standalonePages, STARTUP_AFTER_PAINT, startupGaps, startupSurplus, stylesheetScript, type PreloadFiles } from "./src/startup-preload";
 import { codeSplitting } from "./src/chunk-groups";
 import { preloadLists } from "./src/preload-lists";
 import { firstScreenCss, FRAMES } from "./src/first-screen-css";
@@ -113,9 +113,11 @@ function startupPreload(idle: Set<string>): Plugin {
   let coalescedFiles: string[] = []; // post-paint coalesced chunks (chat-rare) that also get .br copies
   let earlyCatalogs: [string, string][] = [];
   let idleFiles: string[] = []; // their files beyond the first screen's, set by transformIndexHtml
-  // What src/views/after-paint.tsx loads (app-after-render.ts asks for it right after the first render): the service
-  // worker keeps its files with the shell (src/lib/sw-routes.ts afterPaintTag), so a page opened offline has them too.
+  // Lazy chunks `/` loads right after its first render (views/after-paint.tsx, startup lazy entries, and chat-slot
+  // feature modules): the service worker keeps them with the shell (src/lib/sw-routes.ts afterPaintTag) so a kept
+  // shell opens `/` offline or with static assets unreachable (#48635).
   const afterPaint = new Set<string>();
+  const chatSlotCode = new Set<string>();
   let partCss: { file: string; whole: string; css: string } | undefined; // the first screen's part of the stylesheet
   let logger: Logger | undefined;
   return {
@@ -143,9 +145,24 @@ function startupPreload(idle: Set<string>): Plugin {
       if (!building || error) return;
       // read from the module graph, so it holds however the imports are written, and anew on every build
       afterPaint.clear();
+      chatSlotCode.clear();
+      const slotDescriptors = CORE_ONLY ? [] : chatSlotModules().map((id) => `/src/modules/${id}/module.ts`);
       for (const id of this.getModuleIds()) {
-        if (id.endsWith(AFTER_PAINT)) for (const target of this.getModuleInfo(id)?.dynamicallyImportedIds ?? []) afterPaint.add(target);
+        if (id.endsWith(AFTER_PAINT)) {
+          for (const target of this.getModuleInfo(id)?.dynamicallyImportedIds ?? []) afterPaint.add(target);
+        }
+        if (slotDescriptors.some((suffix) => id.endsWith(suffix))) {
+          for (const target of this.getModuleInfo(id)?.dynamicallyImportedIds ?? []) {
+            afterPaint.add(target);
+            if (!target.startsWith("\0i18n-catalog:")) chatSlotCode.add(target);
+          }
+        }
       }
+      if (slotDescriptors.length) {
+        afterPaint.add(MODULE_CODE);
+        chatSlotCode.add(MODULE_CODE);
+      }
+      for (const id of STARTUP_AFTER_PAINT_IDS) afterPaint.add(id);
       for (const id of earlyEntryIds) {
         if (!this.getModuleInfo(id)?.dynamicImporters.length) {
           this.error(`startup-preload: ${id} is no longer a lazy entry; remove it from src/i18n/early-entries.json`);
@@ -265,7 +282,12 @@ function startupPreload(idle: Set<string>): Plugin {
         }
         const early = new Set(group([...earlyEntryIds].map(find), new Set(first)));
         earlyFiles = [...early];
-        const earlyGaps = startupGaps(chunks.filter((c) => early.has(c.fileName)).map((c) => c.code), keys, [...startupKeys, ...earlyEntries(meta("en"))]);
+        const chatSlotFiles = new Set(afterPaintFiles(chatSlotCode, chunks, first));
+        const earlyGaps = startupGaps(
+          chunks.filter((c) => early.has(c.fileName) || chatSlotFiles.has(c.fileName)).map((c) => c.code),
+          keys,
+          [...startupKeys, ...earlyEntries(meta("en"))],
+        );
         if (earlyGaps.length) {
           throw new Error(`startup-preload: the main conversation's early entries read ${earlyGaps.join(", ")} before the rest of the catalog is in: add them to src/i18n/early-namespaces.json (a key there takes every key that begins with it, a namespace all of it)`);
         }
@@ -338,7 +360,8 @@ function startupPreload(idle: Set<string>): Plugin {
         // which cannot start offline without them
         const boot = bootFiles(ctx.chunk, chunks, new Set([...entry, ...shared, ...files.app]), Object.values(earlyCatalogFiles));
         if (boot.length) html = html.replace("</head>", () => `${bootTag(boot)}</head>`);
-        const later = group([...afterPaint].map(find), new Set([...first, ...startup]));
+        const cachedUpFront = new Set([...entry, ...shared, ...files.app, ...own, ...Object.values(files.catalogs), ...Object.values(earlyCatalogFiles), file, ...boot]);
+        const later = afterPaintFiles(afterPaint, chunks, cachedUpFront);
         if (later.length) html = html.replace("</head>", () => `${afterPaintTag(later)}</head>`);
         return {
           html: preloadAfterBase(html, await compact(preloadScript(files, { earlyAssistant: true }))),
@@ -402,6 +425,8 @@ const IDLE_PAGES = new Set<string>();
 // The module whose lazy imports app-after-render.ts asks for right after the first render (startupPreload keeps their
 // files with the service worker's shell).
 const AFTER_PAINT = "/src/views/after-paint.tsx";
+const MODULE_CODE = src("core/module-code.ts");
+const STARTUP_AFTER_PAINT_IDS = STARTUP_AFTER_PAINT.map(src);
 // Heavy or Markdown-parser early entries that stay in their own chunks rather than coalescing into chat-early.
 const HEAVY_EARLY_EXCLUDES = [
   src("ui/Markdown.tsx"),

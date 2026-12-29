@@ -166,14 +166,17 @@ export async function keepCompleteShell(
   if (complete) {
     // what the kept shell's page asks for after its first render: best effort, a file that fails is left to the page
     const later = extractKept(html);
+    const queue = later[Symbol.iterator]();
     await Promise.all(
-      later.map(async (u) => {
-        if (await assetCache.match(u, { ignoreVary: true })) return;
-        try {
-          const r = await fetcher(u);
-          if (isCacheableAsset(r)) await assetCache.put(u, r);
-        } catch {
-          // the shell is kept without it
+      Array.from({ length: Math.min(6, later.length) }, async () => {
+        for (const u of queue) {
+          if (await assetCache.match(u, { ignoreVary: true })) continue;
+          try {
+            const r = await fetcher(u);
+            if (isCacheableAsset(r)) await assetCache.put(u, r);
+          } catch {
+            // the shell is kept without it
+          }
         }
       }),
     );
