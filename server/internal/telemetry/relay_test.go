@@ -18,9 +18,10 @@ import (
 )
 
 const (
-	relayParentTrace = "4bf92f3577b34da6a3ce929d0e0e4736"
-	relayParentSpan  = "00f067aa0ba902b7"
-	relayParent      = "00-" + relayParentTrace + "-" + relayParentSpan + "-01"
+	relayParentTrace     = "4bf92f3577b34da6a3ce929d0e0e4736"
+	relayParentSpan      = "00f067aa0ba902b7"
+	relayParent          = "00-" + relayParentTrace + "-" + relayParentSpan + "-01"
+	relayParentUnsampled = "00-" + relayParentTrace + "-" + relayParentSpan + "-00"
 )
 
 // freshRelay gives the test a node relay of its own on a clock it moves.
@@ -43,26 +44,32 @@ func take(t *testing.T) wire.RelaySpans {
 	return got
 }
 
-// A node with no Collector of its own creates no span of a send until its manager asks; then the send's span waits
-// for the next call, under the hub's trace and parent, its phases as integer attributes, through the egress.
+// A relay-only node ignores missing/invalid/unsampled parents without arming its relay, and arms on demand as soon as
+// a valid sampled traceparent arrives (even before any manager pull): the send's span waits for the next call, under
+// the hub's trace and parent, its phases as integer attributes, through the egress.
 func TestNodeRelaysItsSpansThroughItsManager(t *testing.T) {
 	quietEnv(t)
-	freshRelay(t)
+	rel, _ := freshRelay(t)
 	r := StartNode("v1", nil, t.Logf)
 	if r == nil || !r.relayOnly {
 		t.Fatalf("StartNode with no Collector = %+v, want a relay-only run", r)
 	}
 	defer r.Stop()
 	t0 := time.Now()
-	if s := startNodeSend(relayParent, t0); s != nil {
-		t.Fatal("a span was started while no manager asks for them")
-	}
-	if got := take(t); len(got.Spans) != 0 || got.Dropped != 0 {
-		t.Fatalf("first call = %+v, want nothing", got)
+	for _, bad := range []string{"", "not-a-traceparent", relayParentUnsampled} {
+		if s := startNodeSend(bad, t0); s != nil {
+			t.Fatalf("startNodeSend(%q) started a span on an unarmed relay-only node", bad)
+		}
+		if rel.armed() {
+			t.Fatalf("startNodeSend(%q) armed nodeRelay", bad)
+		}
 	}
 	s := startNodeSend(relayParent, t0)
 	if s == nil {
-		t.Fatal("no span once the manager asks")
+		t.Fatal("valid sampled parent did not auto-arm and start span on relay-only node")
+	}
+	if !rel.armed() {
+		t.Fatal("valid sampled parent did not arm nodeRelay")
 	}
 	s.phase("typing_locked", 3*time.Millisecond, true)
 	s.phase(phaseInputWritten, 9*time.Millisecond, true)
@@ -88,6 +95,71 @@ func TestNodeRelaysItsSpansThroughItsManager(t *testing.T) {
 	if got := take(t); len(got.Spans) != 0 {
 		t.Errorf("a span was handed over twice: %+v", got)
 	}
+}
+
+// StartNodeRPC auto-arms a relay-only node on a valid sampled parent, ignores unsampled/invalid parents without
+// arming, and never arms nodeRelay when the node has its own local OTLP Collector (!relayOnly).
+func TestNodeRelayAutoArmRPCAndCollectorIsolation(t *testing.T) {
+	t.Run("relay_only_rpc_auto_arms_only_when_sampled", func(t *testing.T) {
+		quietEnv(t)
+		rel, advance := freshRelay(t)
+		r := StartNode("v1", nil, t.Logf)
+		if r == nil || !r.relayOnly {
+			t.Fatalf("StartNode with no Collector = %+v, want relay-only", r)
+		}
+		defer r.Stop()
+
+		for _, bad := range []string{"", "garbage", relayParentUnsampled} {
+			StartNodeRPC(SpanNodeSessionItems, bad)(nil)
+			if rel.armed() {
+				t.Fatalf("StartNodeRPC with %q unexpectedly armed nodeRelay", bad)
+			}
+		}
+
+		StartNodeRPC(SpanNodeSessionItems, relayParent)(nil)
+		if !rel.armed() {
+			t.Fatal("StartNodeRPC with valid sampled parent did not arm nodeRelay")
+		}
+		if err := r.spans.ForceFlush(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		got := take(t)
+		if len(got.Spans) != 1 || got.Spans[0].Name != SpanNodeSessionItems || got.Spans[0].TraceID != relayParentTrace {
+			t.Fatalf("relayed spans = %+v, want 1 %s span", got.Spans, SpanNodeSessionItems)
+		}
+		advance(relayArmed)
+		if rel.armed() {
+			t.Fatal("relay stayed armed past relayArmed without pulls")
+		}
+	})
+
+	t.Run("local_collector_node_is_not_auto_armed", func(t *testing.T) {
+		quietEnv(t)
+		rel, _ := freshRelay(t)
+		rc, url := newReceiver(t)
+		r := StartNode("v1", map[string]string{envEndpoint: url}, t.Logf)
+		if r == nil || r.relayOnly {
+			t.Fatalf("StartNode with Collector = %+v, want !relayOnly", r)
+		}
+		defer r.Stop()
+
+		StartNodeRPC(SpanNodeSessionInfo, relayParent)(nil)
+		if rel.armed() {
+			t.Fatal("local-collector node armed nodeRelay without a manager pull")
+		}
+		if err := r.spans.ForceFlush(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		rc.mu.Lock()
+		gotDirect := len(rc.bodies["/v1/traces"])
+		rc.mu.Unlock()
+		if gotDirect != 1 {
+			t.Fatalf("local collector got %d trace batches, want 1", gotDirect)
+		}
+		if got := take(t); len(got.Spans) != 0 {
+			t.Fatalf("relay queued %d spans before manager pull, want 0", len(got.Spans))
+		}
+	})
 }
 
 // A node with a Collector of its own sends there while its manager does not ask, and only to its manager while it

@@ -338,3 +338,212 @@ func TestNodeSpansHubCalls(t *testing.T) {
 		t.Errorf("the hub's trace noted as handed to box until %v (%v)", until, ok)
 	}
 }
+
+// hasActiveTraces matches take's nodeTraceKeep expiry boundary and prunes expired trace entries cleanly.
+func TestNodeSpanRelayHasActiveTraces(t *testing.T) {
+	base := time.Date(2026, 12, 29, 14, 0, 0, 0, time.UTC)
+	var r nodeSpanRelay
+	if r.hasActiveTraces("box", base) {
+		t.Fatal("empty relay reported active traces")
+	}
+	r.handed("box", spansHandedT, base)
+	if !r.hasActiveTraces("box", base) {
+		t.Fatal("handed trace not active at t=0")
+	}
+	if !r.hasActiveTraces("box", base.Add(nodeTraceKeep-time.Nanosecond)) {
+		t.Fatal("handed trace expired early")
+	}
+	if r.hasActiveTraces("other", base) {
+		t.Fatal("unrelated machine reported active traces")
+	}
+	// Hand a second trace halfway through; expiring the first prunes only the first.
+	second := "00-" + otherTrace + "-" + spansParent + "-01"
+	r.handed("box", second, base.Add(5*time.Minute))
+	if !r.hasActiveTraces("box", base.Add(nodeTraceKeep)) {
+		t.Fatal("second trace should keep machine active after first expires")
+	}
+	if got := len(r.traces["box"]); got != 1 {
+		t.Fatalf("expected expired first trace pruned, got %d entries", got)
+	}
+	if r.hasActiveTraces("box", base.Add(5*time.Minute+nodeTraceKeep)) {
+		t.Fatal("machine still active after all traces expired")
+	}
+	if _, ok := r.traces["box"]; ok {
+		t.Fatal("empty machine trace map was not pruned")
+	}
+}
+
+type fakeRelayClock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func (c *fakeRelayClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *fakeRelayClock) Advance(d time.Duration) time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = c.now.Add(d)
+	return c.now
+}
+
+// A node announcing telemetry_relay_on_demand is skipped completely while idle (0 RPCs), polled at the normal 10s
+// cadence once a trace is handed (exporting its spans), and skipped again once all handed traces expire past
+// nodeTraceKeep.
+func TestPullNodeSpansOnDemandSkipsIdleAndResumesOnTrace(t *testing.T) {
+	tracesOn(t)
+	d := New(Options{})
+	clk := &fakeRelayClock{now: time.Date(2026, 12, 29, 14, 0, 0, 0, time.UTC)}
+	d.nodeSpans.now = clk.Now
+
+	boxNode := &spanNode{}
+	box := newMachine(d, MachineConfig{ID: "box", Name: "box", Kind: "ssh"})
+	d.addEntry(box)
+	boxNode.connect(t, box, nodeproto.TelemetryRelay, nodeproto.TelemetryRelayOnDemand)
+
+	// (a) No active traces: multiple rounds issue zero RPCs.
+	d.pullNodeSpans(t.Context())
+	clk.Advance(nodeSpansEvery)
+	d.pullNodeSpans(t.Context())
+	clk.Advance(time.Minute)
+	d.pullNodeSpans(t.Context())
+	if asked, _ := boxNode.askedNow(); asked != 0 {
+		t.Fatalf("idle on-demand node asked %d times, want 0", asked)
+	}
+
+	// (b) Hand a trace: polling activates immediately and exports the node's span.
+	// Use wall-clock time.Now() for the span timestamp so telemetry.NodeSpans' pulledPast check always passes.
+	d.handedTrace("box", spansHandedT)
+	boxNode.mu.Lock()
+	boxNode.answers = []proto.RelaySpans{{Spans: []proto.RelaySpan{spanOf(spansTrace, "b7ad6b7169203331", time.Now())}}}
+	boxNode.mu.Unlock()
+
+	d.pullNodeSpans(t.Context())
+	if asked, _ := boxNode.askedNow(); asked != 1 {
+		t.Fatalf("active on-demand node asked %d times on first round, want 1", asked)
+	}
+	d.nodeSpans.mu.Lock()
+	exported := 0
+	if tally := d.nodeSpans.told["box"]; tally != nil {
+		exported = tally.exported
+	}
+	d.nodeSpans.mu.Unlock()
+	if exported != 1 {
+		t.Fatalf("exported %d spans, want 1", exported)
+	}
+
+	// Still within nodeTraceKeep: 10s cadence remains unchanged.
+	clk.Advance(nodeSpansEvery)
+	d.pullNodeSpans(t.Context())
+	if asked, _ := boxNode.askedNow(); asked != 2 {
+		t.Fatalf("active on-demand node asked %d times after 10s, want 2", asked)
+	}
+
+	// Just before expiry: still polled.
+	clk.Advance(nodeTraceKeep - nodeSpansEvery - time.Second)
+	d.pullNodeSpans(t.Context())
+	if asked, _ := boxNode.askedNow(); asked != 3 {
+		t.Fatalf("active on-demand node asked %d times before expiry, want 3", asked)
+	}
+
+	// (c) At and past nodeTraceKeep: polling stops cleanly again.
+	clk.Advance(time.Second)
+	d.pullNodeSpans(t.Context())
+	clk.Advance(nodeSpansEvery)
+	d.pullNodeSpans(t.Context())
+	if asked, _ := boxNode.askedNow(); asked != 3 {
+		t.Fatalf("expired on-demand node asked %d times, want still 3", asked)
+	}
+}
+
+// An older node announcing only telemetry_relay (without telemetry_relay_on_demand) is pulled once on connect to arm
+// its 1-minute relay window, then slowed to nodeSpansIdleKeepAlive (45s) while idle, restored to full 10s polling
+// while active traces exist, and immediately re-armed on reconnect with a new peer.
+func TestPullNodeSpansLegacyKeepAliveAndActiveResume(t *testing.T) {
+	tracesOn(t)
+	d := New(Options{})
+	clk := &fakeRelayClock{now: time.Date(2026, 12, 29, 14, 0, 0, 0, time.UTC)}
+	d.nodeSpans.now = clk.Now
+
+	legacyNode := &spanNode{}
+	legacy := newMachine(d, MachineConfig{ID: "legacy", Name: "legacy", Kind: "ssh"})
+	d.addEntry(legacy)
+	legacyNode.connect(t, legacy, nodeproto.TelemetryRelay)
+
+	// First round arms the newly connected legacy node immediately.
+	d.pullNodeSpans(t.Context())
+	if asked, _ := legacyNode.askedNow(); asked != 1 {
+		t.Fatalf("initial legacy pull count = %d, want 1", asked)
+	}
+
+	// Idle ticks within nodeSpansIdleKeepAlive (45s) are skipped.
+	for range 4 { // +10s, +20s, +30s, +40s
+		clk.Advance(nodeSpansEvery)
+		d.pullNodeSpans(t.Context())
+	}
+	if asked, _ := legacyNode.askedNow(); asked != 1 {
+		t.Fatalf("legacy node pulled during <45s idle window: %d, want 1", asked)
+	}
+
+	// At +50s (>= 45s): one keep-alive pull refreshes the 1m relayArmed window.
+	clk.Advance(nodeSpansEvery)
+	d.pullNodeSpans(t.Context())
+	if asked, _ := legacyNode.askedNow(); asked != 2 {
+		t.Fatalf("legacy keep-alive pull count = %d, want 2", asked)
+	}
+
+	// Next idle tick (+10s) is skipped again.
+	clk.Advance(nodeSpansEvery)
+	d.pullNodeSpans(t.Context())
+	if asked, _ := legacyNode.askedNow(); asked != 2 {
+		t.Fatalf("legacy node pulled 10s after keep-alive: %d, want 2", asked)
+	}
+
+	// Hand a trace: full 10s polling resumes immediately and exports spans.
+	d.handedTrace("legacy", spansHandedT)
+	legacyNode.mu.Lock()
+	legacyNode.answers = []proto.RelaySpans{{Spans: []proto.RelaySpan{spanOf(spansTrace, "c7ad6b7169203331", time.Now())}}}
+	legacyNode.mu.Unlock()
+
+	d.pullNodeSpans(t.Context())
+	clk.Advance(nodeSpansEvery)
+	d.pullNodeSpans(t.Context())
+	if asked, _ := legacyNode.askedNow(); asked != 4 {
+		t.Fatalf("active legacy node asked %d times, want 4", asked)
+	}
+	d.nodeSpans.mu.Lock()
+	legacyExported := 0
+	if tally := d.nodeSpans.told["legacy"]; tally != nil {
+		legacyExported = tally.exported
+	}
+	d.nodeSpans.mu.Unlock()
+	if legacyExported != 1 {
+		t.Fatalf("legacy exported %d spans, want 1", legacyExported)
+	}
+
+	// Advance to just before expiry (+9m50s after tHanded) for one last active pull, then expire (+10s):
+	// since the last pull was only 10s ago (<45s), the first idle tick is skipped until 45s elapse.
+	clk.Advance(nodeTraceKeep - 2*nodeSpansEvery)
+	d.pullNodeSpans(t.Context()) // active pull at tHanded + 9m50s
+	if asked, _ := legacyNode.askedNow(); asked != 5 {
+		t.Fatalf("final active pull count = %d, want 5", asked)
+	}
+	clk.Advance(nodeSpansEvery) // tHanded + 10m00s: expired, only 10s since last pull
+	d.pullNodeSpans(t.Context())
+	if asked, _ := legacyNode.askedNow(); asked != 5 {
+		t.Fatalf("legacy node pulled 10s after active->idle transition: %d, want 5", asked)
+	}
+
+	// Reconnect with a fresh peer: immediately armed even though <45s elapsed since the old peer's last pull.
+	reconnected := &spanNode{}
+	reconnected.connect(t, legacy, nodeproto.TelemetryRelay)
+	clk.Advance(nodeSpansEvery)
+	d.pullNodeSpans(t.Context())
+	if asked, _ := reconnected.askedNow(); asked != 1 {
+		t.Fatalf("reconnected legacy peer asked %d times, want 1 immediate arm pull", asked)
+	}
+}

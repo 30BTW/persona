@@ -134,6 +134,15 @@ func TestTelemetryRelayIsAnnounced(t *testing.T) {
 	if slices.Contains(Required, TelemetryRelay) {
 		t.Fatal("telemetry_relay is required: managers must keep driving nodes from before it")
 	}
+	if TelemetryRelayOnDemand != "telemetry_relay_on_demand" {
+		t.Fatalf("TelemetryRelayOnDemand = %q, want telemetry_relay_on_demand", TelemetryRelayOnDemand)
+	}
+	if !slices.Contains(Announced, TelemetryRelayOnDemand) {
+		t.Fatalf("Announced lacks %q", TelemetryRelayOnDemand)
+	}
+	if slices.Contains(Required, TelemetryRelayOnDemand) {
+		t.Fatalf("%q is required: managers must keep driving older nodes without it", TelemetryRelayOnDemand)
+	}
 }
 
 func TestNodeInstanceIsAnnounced(t *testing.T) {

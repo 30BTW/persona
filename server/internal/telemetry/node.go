@@ -193,17 +193,21 @@ type nodeSend struct {
 }
 
 // startNodeSend starts the node's span of a send at start, under parent: the traceparent the hub's call carried. It is
-// nil while traces are off, when parent is "" or not a traceparent (the node starts no trace of its own for a send),
-// when the sampler does not record it (the hub's span was not sampled), and when the node has no Collector of its own
-// and its manager is not asking for its spans (relay.go).
+// nil while traces are off, when parent is "" or not a valid sampled traceparent (the node starts no trace of its own
+// for a send), or when the sampler does not record it. On a relay-only node (no local Collector), a valid sampled
+// parent arms nodeRelay on demand so cold-start and post-idle spans wait for the manager's next pull (relay.go).
 func startNodeSend(parent string, start time.Time) *nodeSend {
 	r := current.Load()
-	if r == nil || r.tracer == nil || parent == "" || r.relayOnly && !nodeRelay.armed() { // nowhere it would go
+	if r == nil || r.tracer == nil || parent == "" {
 		return nil
 	}
 	ctx := propagation.TraceContext{}.Extract(context.Background(), propagation.MapCarrier{"traceparent": parent})
-	if !trace.SpanContextFromContext(ctx).IsValid() {
+	sc := trace.SpanContextFromContext(ctx)
+	if !sc.IsValid() || !sc.IsSampled() {
 		return nil
+	}
+	if r.relayOnly {
+		nodeRelay.arm()
 	}
 	_, span := r.tracer.Start(ctx, spanNode, trace.WithTimestamp(start), trace.WithSpanKind(trace.SpanKindServer))
 	if !span.IsRecording() {
@@ -252,8 +256,9 @@ var noOpErr = func(error) {}
 
 // StartNodeRPC starts the node's server span for one high-value RPC (SpanNodeSessionItems, SpanNodeSessionInfo,
 // SpanNodeMachineHerdr) under parent, the traceparent the manager's call carried. It returns a no-op when traces are
-// off, name is not one of the listed node RPC spans, parent is absent/unsampled, or the node has no Collector of its
-// own and its manager is not pulling spans (relay.go).
+// off, name is not one of the listed node RPC spans, or parent is absent/invalid/unsampled. On a relay-only node (no
+// local Collector), a valid sampled parent arms nodeRelay on demand so cold-start and post-idle spans wait for the
+// manager's next pull (relay.go).
 func StartNodeRPC(name, parent string) func(error) {
 	switch name {
 	case SpanNodeSessionItems, SpanNodeSessionInfo, SpanNodeMachineHerdr:
@@ -261,12 +266,16 @@ func StartNodeRPC(name, parent string) func(error) {
 		return noOpErr
 	}
 	r := current.Load()
-	if r == nil || r.tracer == nil || parent == "" || r.relayOnly && !nodeRelay.armed() {
+	if r == nil || r.tracer == nil || parent == "" {
 		return noOpErr
 	}
 	ctx := propagation.TraceContext{}.Extract(context.Background(), propagation.MapCarrier{"traceparent": parent})
-	if sc := trace.SpanContextFromContext(ctx); !sc.IsValid() || !sc.IsSampled() {
+	sc := trace.SpanContextFromContext(ctx)
+	if !sc.IsValid() || !sc.IsSampled() {
 		return noOpErr
+	}
+	if r.relayOnly {
+		nodeRelay.arm()
 	}
 	_, span := r.tracer.Start(ctx, name, trace.WithSpanKind(trace.SpanKindServer))
 	if !span.IsRecording() {

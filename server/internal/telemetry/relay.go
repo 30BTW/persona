@@ -18,8 +18,10 @@ import (
 // Collector of its own, or a way to the operator's, so its manager asks it for its spans (proto.MethodTelemetrySpans,
 // TakeRelayed) and exports them itself. A call arms the relay for relayArmed: while armed, the spans the node ends,
 // already through its egress (spanExporter), wait in a queue for the next call, and none goes to the node's own
-// Collector as well; unarmed, they go to that Collector as before, if there is one. A node with neither creates no span
-// of a send (startNodeSend). Nothing is kept on disk, sent again or kept past relayArmed without a call.
+// Collector as well; unarmed, they go to that Collector as before, if there is one. A relay-only node (no Collector
+// of its own) also arms on demand when a call arrives with a valid sampled traceparent (startNodeSend, StartNodeRPC),
+// so the manager can skip idle polls without losing cold-start spans. Nothing is kept on disk, sent again or kept past
+// relayArmed without a call.
 
 // nodeProgram is a node's service.name.
 const nodeProgram = "persona-node"
@@ -50,6 +52,16 @@ type relay struct {
 
 // nodeRelay is the node's: one per process, as its spans are.
 var nodeRelay = &relay{now: time.Now}
+
+// arm keeps the relay armed for at least relayArmed from now, used by relay-only nodes when a valid sampled
+// traceparent arrives so cold-start and post-idle spans are queued without waiting for a prior polling call.
+func (r *relay) arm() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if until := r.now().Add(relayArmed); until.After(r.until) {
+		r.until = until
+	}
+}
 
 // armed says whether a call came within relayArmed. Past it, what waits is let go.
 func (r *relay) armed() bool {
