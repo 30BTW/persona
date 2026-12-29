@@ -1,6 +1,7 @@
 package screencard
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -274,5 +275,57 @@ func TestHeldCard(t *testing.T) {
 	}
 	if a, b := Dialog(other, "", i18n.En), WithHeld(Dialog(other, "", i18n.En), sent, i18n.En); b.Held != nil || b.Question != a.Question || b.Detail != a.Detail {
 		t.Fatalf("another dialog changed: %+v", b)
+	}
+}
+
+func TestMultiBoxScreenCardAndLegacyFallback(t *testing.T) {
+	S, D, H := func(n int) string { return strings.Repeat("─", n) }, func(n int) string { return strings.Repeat("╌", n) }, func(n int) string { return strings.Repeat("-", n) }
+	build := func(open, divider, close, word, clock string) string {
+		return S(80) + "\n Bash command\n Verify multi-box card\n" + D(80) + "\n │ echo wide\n" + D(80) + "\n" +
+			open + "\n" + divider + "\n │ echo " + word + "\n" + close + "\n" +
+			" │ Dangerous rm operation on target: $SCRATCH_DIR\n" +
+			" ⚠ Claude Code will automatically block this request in " + clock + ", to avoid holding up an unattended session\n\n" +
+			" Do you want to proceed?\n ❯ 1. Yes\n   2. No\n"
+	}
+	for name, tc := range map[string]struct{ open, divider, close string }{
+		"wide_then_narrow":          {D(40), " │ --------", D(40)},
+		"indented_inner_35_divider": {D(40), " " + D(35), D(36)},
+		"mixed_rune_inner_divider":  {D(40), D(1) + H(35), D(36)},
+		"narrow_19_with_8_divider":  {D(19), D(8), D(19)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			alpha, tick, beta := build(tc.open, tc.divider, tc.close, "alpha", "1:46"), build(tc.open, tc.divider, tc.close, "alpha", "1:12"), build(tc.open, tc.divider, tc.close, "beta", "1:46")
+			pa, pt, pb := screen.ParseDialog(alpha), screen.ParseDialog(tick), screen.ParseDialog(beta)
+			if pa == nil || pt == nil || pb == nil {
+				t.Fatalf("nil parse: pa=%v pt=%v pb=%v", pa, pt, pb)
+			}
+			for _, mode := range []struct {
+				name             string
+				aRev, tRev, bRev string
+			}{
+				{"modern", pa.Rev, pt.Rev, pb.Rev},
+				{"legacy", "", "", ""},
+			} {
+				card := Dialog(alpha, mode.aRev, i18n.En)
+				if card == nil || !strings.Contains(card.Command, "echo alpha") || card.Risk != screen.RiskDelete ||
+					card.DeadlineAction != screen.DeadlineDeny || card.DeadlineAt.IsZero() || card.Question != "Do you want to proceed?" {
+					t.Fatalf("%s card misparsed: %+v", mode.name, card)
+				}
+				ix := Interaction("mac", proto.Session{SessionID: "s1"}, alpha, card, time.Now())
+				var rt proto.Interaction
+				if raw, err := json.Marshal(ix); err != nil || json.Unmarshal(raw, &rt) != nil {
+					t.Fatalf("%s interaction JSON round-trip failed: err=%v", mode.name, err)
+				}
+				if payload, err := Answer(rt.SessionID, rt.Dialog, proto.Resolution{Option: "1"}); err != nil || payload["rev"] != card.Rev {
+					t.Fatalf("%s answer payload: err=%v payload=%v", mode.name, err, payload)
+				}
+				if tickCard := Dialog(tick, mode.tRev, i18n.En); tickCard == nil || tickCard.Rev != card.Rev {
+					t.Fatalf("%s countdown tick changed card rev: %s -> %+v", mode.name, card.Rev, tickCard)
+				}
+				if betaCard := Dialog(beta, mode.bRev, i18n.En); betaCard == nil || betaCard.Rev == card.Rev || betaCard.Rev == pa.Rev || betaCard.Rev == pa.LegacyRev {
+					t.Fatalf("%s changed command collided with stale card rev: alpha=%s beta=%+v", mode.name, card.Rev, betaCard)
+				}
+			}
+		})
 	}
 }

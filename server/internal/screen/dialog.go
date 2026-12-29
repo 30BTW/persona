@@ -499,17 +499,31 @@ func describe(d *Dialog, lines []string, first int) {
 	above := -1     // how many plain rows were above that box (-1: no box)
 	afterCommand := 0
 	rows := lines[top:first]
+	rules := scanDashedRules(rows)
+	var canCloseSuffix []bool
+	lastRule := -1
+	if len(rules) > 0 {
+		canCloseSuffix = buildCanCloseSuffix(rules)
+		lastRule = rules[len(rules)-1].rowIdx
+	}
+	ruleIdx := 0
 	for i := 0; i < len(rows); i++ {
 		l := rows[i]
 		t := strings.TrimSpace(l)
-		if dashedRE.MatchString(t) {
-			ruleRune := []rune(t)[0]
+		if ruleIdx < len(rules) && rules[ruleIdx].rowIdx == i {
+			cand := rules[ruleIdx]
+			k := ruleIdx
+			ruleIdx++
 			if box.open {
-				// Close the command box only on a rule matching the opening dash rune and width so literal dashed lines
-				// (such as ASCII `--------`) inside a Unicode `╌╌╌` command box stay part of the command.
-				if ruleRune == box.rule && (box.width < 20 || displayWidth(l) >= box.width-4) {
+				// Close the command box only on a uniform rule matching the active box's dash rune and net width (and
+				// preferring a later matching close when closing here would leave the remaining rules unbalanced), so
+				// short, mixed, or inner dividers stay part of the command while a narrower subsequent box closes
+				// against its own openWidth rather than the cumulative max width.
+				if cand.rule == box.rule && canCloseWidth(box.openWidth, cand.width) &&
+					(canCloseSuffix[k+1] || !hasLaterBalancedClose(rules, canCloseSuffix, k+1, box.rule, box.openWidth)) {
 					box.open = false
-					box.width = max(box.width, displayWidth(l))
+					box.openWidth = 0
+					box.width = max(box.width, cand.lineWidth)
 					sawBlank = false
 					continue
 				}
@@ -536,8 +550,9 @@ func describe(d *Dialog, lines []string, first int) {
 					above = len(plain)
 				}
 				box.open = true
-				box.rule = ruleRune
-				box.width = max(box.width, displayWidth(l))
+				box.rule = cand.rule
+				box.openWidth = cand.width
+				box.width = max(box.width, cand.lineWidth)
 				sawBlank = false
 				continue
 			}
@@ -552,6 +567,23 @@ func describe(d *Dialog, lines []string, first int) {
 				plainRaw = append(plainRaw, l)
 				plainAfterBlank = append(plainAfterBlank, false)
 			}
+			continue
+		}
+		if above >= 0 && i < lastRule {
+			// Rows between dashed command boxes stay in screen order in Command, Detail, Rev, and LegacyRev rather
+			// than being treated as a trailing warning or countdown.
+			if t == "" {
+				sawBlank = true
+				continue
+			}
+			row := strings.TrimSpace(strings.TrimPrefix(t, "│"))
+			box.rows = append(box.rows, row)
+			if row != "" {
+				plain = append(plain, row)
+				plainRaw = append(plainRaw, l)
+				plainAfterBlank = append(plainAfterBlank, sawBlank && len(plain) > 1)
+			}
+			sawBlank = false
 			continue
 		}
 		if text, n := deadlineRows(rows[i:]); n > 0 {
@@ -937,19 +969,91 @@ func borderlessCommand(rows []string) (cmd []string, n int) {
 		}
 		cmd = append(cmd, strings.TrimPrefix(row, " "))
 	}
-	if len(cmd) > 0 && slices.ContainsFunc(rows[n:], func(l string) bool { return dashedRE.MatchString(strings.TrimSpace(l)) }) {
+	if len(cmd) > 0 && slices.ContainsFunc(rows[n:], func(l string) bool { return isDashedRule(strings.TrimSpace(l)) }) {
 		return nil, 0
 	}
 	return cmd, n
 }
 
-// command is the box a permission prompt draws a command in: its rows, and the width of the rules around it (the
-// pane's).
+// command is the box a permission prompt draws a command in: its rows, the widest rule line seen across its boxes
+// (the pane's, for wrap reconstruction), and the active box's opening net dash width.
 type command struct {
-	rows  []string
-	width int
-	rule  rune
-	open  bool
+	rows      []string
+	width     int
+	openWidth int
+	rule      rune
+	open      bool
+}
+
+type dashedRuleInfo struct {
+	rowIdx, width, lineWidth int
+	rule                     rune
+}
+
+// dashedRule reports the uniform dash rune and net dash width of a trimmed rule row made of 8 or more identical dash
+// runes. Mixed rows (such as `╌-------` or `-------╌`) return false so they stay ordinary command text.
+func dashedRule(t string) (rune, int, bool) {
+	var want rune
+	n := 0
+	for _, r := range t {
+		if n == 0 {
+			if !strings.ContainsRune("╌┄┈╍┅┉-", r) {
+				return 0, 0, false
+			}
+			want = r
+		} else if r != want {
+			return 0, 0, false
+		}
+		n++
+	}
+	return want, n, n >= 8
+}
+
+func isDashedRule(t string) bool {
+	_, _, ok := dashedRule(t)
+	return ok
+}
+
+// canCloseWidth checks net-width compatibility for a box opened at openWidth: ±4 columns at >= 20 cols, scaling down
+// to ±0 at width 8 so narrow inner dividers stay command text and much wider rules do not close a narrower box.
+func canCloseWidth(openWidth, closeWidth int) bool {
+	m := min(4, max(0, (openWidth-8)/3))
+	return closeWidth >= openWidth-m && closeWidth <= openWidth+m
+}
+
+func scanDashedRules(rows []string) []dashedRuleInfo {
+	var rules []dashedRuleInfo
+	for i, l := range rows {
+		if r, w, ok := dashedRule(strings.TrimSpace(l)); ok {
+			rules = append(rules, dashedRuleInfo{rowIdx: i, rule: r, width: w, lineWidth: displayWidth(strings.TrimRightFunc(l, unicode.IsSpace))})
+		}
+	}
+	return rules
+}
+
+// buildCanCloseSuffix reports for each rule index i whether rules[i:] can be partitioned into closed dashed boxes.
+func buildCanCloseSuffix(rules []dashedRuleInfo) []bool {
+	m := len(rules)
+	suffix := make([]bool, m+1)
+	suffix[m] = true
+	for i := m - 1; i >= 0; i-- {
+		for j := i + 1; j < m; j++ {
+			if suffix[j+1] && rules[j].rule == rules[i].rule && canCloseWidth(rules[i].width, rules[j].width) {
+				suffix[i] = true
+				break
+			}
+		}
+	}
+	return suffix
+}
+
+func hasLaterBalancedClose(rules []dashedRuleInfo, suffix []bool, from int, rule rune, openWidth int) bool {
+	for j := from; j < len(rules); j++ {
+		if suffix[j+1] && rules[j].rule == rule && canCloseWidth(openWidth, rules[j].width) {
+			return true
+		}
+	}
+	return false
 }
 
 // text is the command with the rows the terminal wrapped joined back: a row was wrapped when the next row's first
@@ -1045,13 +1149,11 @@ func legacyHash(d *Dialog, question, detail, window string) {
 }
 
 // The countdown Claude Code adds when it will answer for the user (auto mode: "⚠ Claude Code will automatically
-// block this request in 1:59, to avoid holding up an unattended session"; earlier builds say deny), and the dashed
-// rules it draws around the command asked about.
+// block this request in 1:59, to avoid holding up an unattended session"; earlier builds say deny).
 var (
 	deadlineRE = lazyre.New(`(?i)^⚠?\s*.*\bwill automatically (block|deny|allow|approve|accept|reject)\b.*\bin (\d+):(\d{2})\b`)
 	// deadlineEndRE ends its sentence.
 	deadlineEndRE = lazyre.New(`(?i)(\bunattended session|\.)$`)
-	dashedRE      = lazyre.New(`^[╌┄┈╍┅┉-]{8,}$`)
 )
 
 // deadlineRows reads the countdown from the first of rows, the rows of it a narrow pane wrapped it onto with it: its
@@ -1065,7 +1167,7 @@ func deadlineRows(rows []string) (string, int) {
 	var parts []string
 	for n, l := range rows[:min(len(rows), 4)] {
 		t := strings.TrimSpace(l)
-		if n > 0 && (t == "" || isRule(t) || dashedRE.MatchString(t) || strings.HasPrefix(t, "⚠") ||
+		if n > 0 && (t == "" || isRule(t) || isDashedRule(t) || strings.HasPrefix(t, "⚠") ||
 			strings.HasPrefix(t, "│") || strings.HasPrefix(t, "|") || strings.ContainsAny(t, "?？")) {
 			break
 		}

@@ -1498,3 +1498,198 @@ func TestSameDialogRejectsCommandBodyCollisionsWithPickerAndDashedLines(t *testi
 		}
 	}
 }
+
+func TestParseDialogMultiBoxOpenWidth(t *testing.T) {
+	const (
+		// 70 cols (" │ "+prev = 73) + 1 + 5 ("omega") = 79 > 80-2 (joins with ' ' iff box.width <= 80).
+		wideSoftPrev = "echo wide-soft-wrap-0123456789abcdefghijklmnopqrstuvwxyz0123456789abcd"
+		wideSoftNext = "omega --flag"
+		// 69 cols (" │ "+prev = 72) + 1 + 5 ("check") = 78 <= 80-2 (keeps '\n' iff box.width >= 80).
+		wideHardPrev = "echo wide-hard-line-0123456789abcdefghijklmnopqrstuvwxyz0123456789abc"
+		wideHardNext = "check --strict"
+	)
+	sameDialog := func(d *Dialog, rev string) bool {
+		return d != nil && rev != "" && (d.Rev == rev || d.LegacyRev == rev)
+	}
+	assertDistinctRevs := func(t *testing.T, a, b *Dialog) {
+		t.Helper()
+		if a == nil || b == nil {
+			t.Fatalf("dialog did not parse: a=%v b=%v", a, b)
+		}
+		if sameDialog(b, a.Rev) || sameDialog(b, a.LegacyRev) || sameDialog(a, b.Rev) || sameDialog(a, b.LegacyRev) {
+			t.Fatalf("stale card matched changed command: a=(%s,%s) b=(%s,%s)", a.Rev, a.LegacyRev, b.Rev, b.LegacyRev)
+		}
+	}
+	S := func(n int) string { return strings.Repeat("─", n) }
+	D := func(n int) string { return strings.Repeat("╌", n) }
+	H := func(n int) string { return strings.Repeat("-", n) }
+	meta := func(clock string) string {
+		return " │ Dangerous rm operation on target: $SCRATCH_DIR\n" +
+			" ⚠ Claude Code will automatically block this request in " + clock + ", to avoid holding up an unattended session\n\n"
+	}
+	ask := " Do you want to proceed?\n ❯ 1. Yes\n   2. No\n"
+	mkSecondBox := func(open, divider, close, word, clock string) string {
+		return S(80) + "\n Bash command\n Verify\n" + D(80) + "\n │ echo wide\n" + D(80) + "\n" +
+			open + "\n" + divider + "\n │ echo " + word + "\n" + close + "\n" + meta(clock) + ask
+	}
+
+	t.Run("wide_then_narrow_preserves_max_width_and_post_box", func(t *testing.T) {
+		build := func(narrowCmd, clock string) string {
+			return S(80) + "\n Bash command\n Verify wide then narrow boxes\n" +
+				D(80) + "\n │ " + wideSoftPrev + "\n │ " + wideSoftNext + "\n │ " + wideHardPrev + "\n │ " + wideHardNext +
+				"\n │ --------\n │ " + D(12) + "\n" + D(80) + "\n" +
+				D(40) + "\n │ " + narrowCmd + "\n │ --------\n │ " + D(12) + "\n" + D(40) + "\n" + meta(clock) + ask
+		}
+		d := ParseDialog(build("echo narrow-second-box", "1:46"))
+		wantCmd := wideSoftPrev + " " + wideSoftNext + "\n" + wideHardPrev + "\n" + wideHardNext +
+			"\n--------\n" + D(12) + "\necho narrow-second-box\n--------\n" + D(12)
+		if d == nil || d.Command != wantCmd || d.Description != "Verify wide then narrow boxes" ||
+			d.Risk != RiskDelete || d.DeadlineAction != DeadlineDeny || d.DeadlineIn != 106 ||
+			d.Question != "Do you want to proceed?" || len(d.Options) != 2 || strings.Contains(d.Detail, D(40)) {
+			t.Fatalf("unexpected parse: %+v", d)
+		}
+		if later := ParseDialog(build("echo narrow-second-box", "1:12")); later == nil || later.Rev != d.Rev || later.LegacyRev != d.LegacyRev {
+			t.Fatalf("countdown tick mutated revision: d=(%s,%s) later=%+v", d.Rev, d.LegacyRev, later)
+		}
+		assertDistinctRevs(t, d, ParseDialog(build("echo narrow-changed-box", "1:46")))
+		readPane, whole := DialogRead("⏺ Preparing multi-box verification\n\n" + build("echo narrow-second-box", "1:46"))
+		if fromRead := ParseDialog(readPane); whole || fromRead == nil || fromRead.Command != wantCmd || fromRead.Rev != d.Rev {
+			t.Fatalf("DialogRead round-trip mismatch: whole=%v fromRead=%+v", whole, fromRead)
+		}
+	})
+
+	t.Run("narrow_then_wide_ultra_narrow_and_82_col_max_width", func(t *testing.T) {
+		d1 := ParseDialog(S(80) + "\n Bash command\n Verify narrow then wide\n" +
+			D(40) + "\n │ echo narrow\n │ --------\n │ " + D(12) + "\n" + D(40) + "\n" +
+			D(80) + "\n │ " + D(40) + "\n │ " + wideSoftPrev + "\n │ " + wideSoftNext + "\n │ " + wideHardPrev + "\n │ " + wideHardNext + "\n" + D(80) + "\n" +
+			meta("1:46") + ask)
+		want1 := "echo narrow\n--------\n" + D(12) + "\n" + D(40) + "\n" + wideSoftPrev + " " + wideSoftNext + "\n" + wideHardPrev + "\n" + wideHardNext
+		if d1 == nil || d1.Command != want1 || d1.Risk != RiskDelete || d1.DeadlineIn != 106 || d1.Question != "Do you want to proceed?" {
+			t.Fatalf("narrow-then-wide: %+v", d1)
+		}
+		// Box 1 opens at 80 and closes at 82 (box.width=82); Box 2 opens at 40, keeps 35-col divider, closes at 36.
+		const (
+			soft82Prev = "echo soft82-wrap-0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghi" // 72 cols -> 75+1+5 = 81 > 80
+			hard82Prev = "echo hard82-line-0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefgh"  // 71 cols -> 74+1+5 = 80 <= 80
+		)
+		d2 := ParseDialog(S(80) + "\n Bash command\n Threshold\n" +
+			D(80) + "\n │ " + soft82Prev + "\n │ " + wideSoftNext + "\n │ " + hard82Prev + "\n │ " + wideHardNext + "\n" + D(82) + "\n" +
+			D(40) + "\n" + D(35) + "\n │ echo inside\n" + D(36) + "\n" + ask)
+		if want2 := soft82Prev + " " + wideSoftNext + "\n" + hard82Prev + "\n" + wideHardNext + "\n" + D(35) + "\necho inside"; d2 == nil || d2.Command != want2 || d2.Question != "Do you want to proceed?" {
+			t.Fatalf("threshold/max-width: %+v", d2)
+		}
+		for _, w := range []int{12, 8} {
+			if d := ParseDialog(S(80) + "\n Bash command\n Tiny\n" + D(80) + "\n │ echo wide\n" + D(80) + "\n" +
+				D(w) + "\n │ echo tiny\n │ --------\n" + D(w) + "\n" + ask); d == nil || d.Command != "echo wide\necho tiny\n--------" || d.Question != "Do you want to proceed?" {
+				t.Fatalf("wide-then-%d: %+v", w, d)
+			}
+		}
+	})
+
+	t.Run("second_box_inner_dividers_keep_command_and_refuse_stale_cards", func(t *testing.T) {
+		for name, tc := range map[string]struct{ open, divider, close string }{
+			"leading_space_35_in_40_box":              {D(40), " " + D(35), D(36)},
+			"trailing_tab_35_in_40_box":               {D(40), D(35) + "\t", D(36)},
+			"trailing_ideographic_space_35_in_40_box": {D(40), D(35) + "\u3000", D(36)},
+			"indented_open_40_inner_35_close_36":      {" " + D(40), " " + D(35), D(36)},
+			"mixed_unicode_then_ascii_divider":        {D(40), D(1) + H(35), D(36)},
+			"mixed_ascii_then_unicode_divider":        {D(40), H(35) + D(1), D(36)},
+			"mixed_unicode_dash_runes_divider":        {D(40), "╌┄" + D(34), D(36)},
+			"ascii_divider_inside_unicode_box":        {D(40), H(40), D(36)},
+			"narrow_19_box_with_8_divider":            {D(19), D(8), D(19)},
+			"narrow_20_box_with_8_divider":            {D(20), D(8), D(20)},
+			"narrow_12_box_with_8_divider":            {D(12), D(8), D(12)},
+			"box_40_with_36_inner_divider":            {D(40), D(36), D(40)},
+			"box_8_with_8_inner_divider":              {D(8), D(8), D(8)},
+		} {
+			t.Run(name, func(t *testing.T) {
+				a, b := ParseDialog(mkSecondBox(tc.open, tc.divider, tc.close, "alpha", "1:46")), ParseDialog(mkSecondBox(tc.open, tc.divider, tc.close, "beta", "1:46"))
+				if a == nil || !strings.Contains(a.Command, "echo alpha") || a.Risk != RiskDelete || a.DeadlineIn != 106 || a.Question != "Do you want to proceed?" {
+					t.Fatalf("alpha misparsed: %+v", a)
+				}
+				assertDistinctRevs(t, a, b)
+				if tick := ParseDialog(mkSecondBox(tc.open, tc.divider, tc.close, "alpha", "1:12")); tick == nil || tick.Rev != a.Rev || tick.LegacyRev != a.LegacyRev {
+					t.Fatalf("countdown tick drifted: a=(%s,%s) tick=%+v", a.Rev, a.LegacyRev, tick)
+				}
+			})
+		}
+		// Indented 79-dash rule retains right-trimmed display width 80 for soft-wrap reconstruction; pure ASCII second box closes cleanly.
+		if d := ParseDialog(S(80) + "\n Bash command\n Indented wide\n " + D(79) + "\n │ " + wideSoftPrev + "\n │ " + wideSoftNext +
+			"\n │ " + wideHardPrev + "\n │ " + wideHardNext + "\n " + D(79) + "\n" + ask); d == nil || d.Command != wideSoftPrev+" "+wideSoftNext+"\n"+wideHardPrev+"\n"+wideHardNext {
+			t.Fatalf("indented 79-dash soft-wrap: %+v", d)
+		}
+		if d := ParseDialog(S(80) + "\n Bash command\n Verify\n" + D(80) + "\n │ echo wide\n" + D(80) + "\n" +
+			H(40) + "\n │ echo ascii\n" + H(40) + "\n" + meta("1:46") + ask); d == nil || d.Command != "echo wide\necho ascii" || d.Risk != RiskDelete || d.DeadlineIn != 106 {
+			t.Fatalf("pure ASCII second box failed: %+v", d)
+		}
+	})
+
+	t.Run("between_box_row_order_fake_clock_and_unclosed_wider_rule", func(t *testing.T) {
+		mkFakeClock := func(word, clock string) string {
+			return S(80) + "\n Bash command\n Verify\n " + D(60) + "\n" + D(56) +
+				"\n │ echo " + word + " 'will automatically block in 1:46'\n" + D(60) + "\n" +
+				D(80) + "\n │ echo wide\n" + D(80) + "\n" + meta(clock) + ask
+		}
+		fa, fb := ParseDialog(mkFakeClock("alpha", "1:58")), ParseDialog(mkFakeClock("beta", "1:58"))
+		if fa == nil || !strings.Contains(fa.Command, "echo alpha") || fa.Risk != RiskDelete || fa.DeadlineIn != 118 {
+			t.Fatalf("fake-clock inner divider misparsed: %+v", fa)
+		}
+		assertDistinctRevs(t, fa, fb)
+		if ft := ParseDialog(mkFakeClock("alpha", "1:12")); ft == nil || ft.Rev != fa.Rev || ft.LegacyRev != fa.LegacyRev {
+			t.Fatalf("real countdown tick drifted: fa=(%s,%s) ft=%+v", fa.Rev, fa.LegacyRev, ft)
+		}
+		for name, wrap := range map[string]func(r1, r2 string) string{
+			"indented_60_56_before_wide": func(r1, r2 string) string {
+				return S(80) + "\n Bash command\n Verify\n " + D(60) + "\n" + D(56) + "\n" + r1 + "\n" + r2 + "\n" + D(60) + "\n" + D(80) + "\n │ echo wide\n" + D(80) + "\n" + ask
+			},
+			"four_equal_40_rules": func(r1, r2 string) string {
+				return S(80) + "\n Bash command\n Verify\n" + D(40) + "\n │ echo first\n" + D(40) + "\n" + r1 + "\n" + r2 + "\n" + D(40) + "\n │ echo third\n" + D(40) + "\n" + ask
+			},
+		} {
+			ab, ba := ParseDialog(wrap(" │ echo A", " echo B")), ParseDialog(wrap(" echo B", " │ echo A"))
+			assertDistinctRevs(t, ab, ba)
+			if !strings.Contains(ab.Command, "echo A\necho B") || !strings.Contains(ba.Command, "echo B\necho A") {
+				t.Fatalf("%s row order lost: ab=%q ba=%q", name, ab.Command, ba.Command)
+			}
+		}
+		// Unclosed narrow box followed by a much wider lone rule must not drop trailing commands into Warning.
+		mkUnclosedWide := func(word string) string {
+			return S(80) + "\n Bash command\n Verify\n" + D(40) + "\n │ echo start\n" + D(80) + "\n │ echo " + word + "\n" + meta("1:46") + ask
+		}
+		assertDistinctRevs(t, ParseDialog(mkUnclosedWide("alpha")), ParseDialog(mkUnclosedWide("beta")))
+	})
+}
+
+func BenchmarkParseDialogMultiBoxShort(b *testing.B) {
+	screen := strings.Repeat("─", 80) + "\n Bash command\n Verify\n" +
+		strings.Repeat("╌", 80) + "\n │ echo wide\n" + strings.Repeat("╌", 80) + "\n" +
+		strings.Repeat("╌", 40) + "\n │ echo narrow\n" + strings.Repeat("╌", 40) + "\n" +
+		" │ Dangerous rm operation on target: $SCRATCH_DIR\n" +
+		" ⚠ Claude Code will automatically block this request in 1:46, to avoid holding up an unattended session\n\n" +
+		" Do you want to proceed?\n ❯ 1. Yes\n   2. No\n"
+	b.ReportAllocs()
+	for b.Loop() {
+		if d := ParseDialog(screen); d == nil {
+			b.Fatal("nil dialog")
+		}
+	}
+}
+
+func BenchmarkParseDialogDenseRules393(b *testing.B) {
+	var sb strings.Builder
+	sb.WriteString(strings.Repeat("─", 80) + "\n Bash command\n Verify\n")
+	for i := 0; i < 350; i++ {
+		sb.WriteString(strings.Repeat("-", 8+i%20) + "\n")
+	}
+	for i := 0; i < 36; i++ {
+		sb.WriteString(" │ a\n")
+	}
+	sb.WriteString(strings.Repeat("╌", 8) + "\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n")
+	screen := sb.String()
+	b.ReportAllocs()
+	for b.Loop() {
+		if d := ParseDialog(screen); d == nil {
+			b.Fatal("nil dialog")
+		}
+	}
+}
