@@ -29,15 +29,19 @@ import { endPull, pullKey as gateKeyOf, pullWait, resetPullGatesForTests, startP
 import { archivedNow } from "../../lib/agent-archive-state";
 import { createItemCoalescer, type ItemCoalescer } from "../../lib/item-coalescer";
 
+import type { Carried } from "./carry-over";
+
 type ReconcileModule = typeof import("../../lib/transcript-reconcile");
 let cachedReconcile: ReconcileModule["reconcileHistoryTail"] | undefined;
+let cachedCarry: typeof import("./carry-over") | undefined;
 let followingWindowStart: ReconcileModule["followingWindowStart"] | undefined;
 let reconcileLoad: Promise<ReconcileModule | undefined> | undefined;
 
 function loadReconcile(): Promise<ReconcileModule | undefined> {
-  return reconcileLoad ??= import("../../lib/transcript-reconcile").then(
-    (m) => {
+  return reconcileLoad ??= Promise.all([import("../../lib/transcript-reconcile"), import("./carry-over")]).then(
+    ([m, carry]) => {
       cachedReconcile = m.reconcileHistoryTail;
+      cachedCarry = carry;
       followingWindowStart = m.followingWindowStart;
       return m;
     },
@@ -270,6 +274,8 @@ export interface Transcript {
   liveUpdatedAfterPage?: boolean;
   /** A history rewrite / full-page replacement is currently in flight. */
   replacing?: boolean;
+  /** After a history rewrite: what goes on from the old rows (carry-over.ts). */
+  carried?: Carried;
   loading: boolean;
   /** The hub's first page came or failed: until then a cached page says nothing about what went in since. */
   firstRead: boolean;
@@ -415,6 +421,9 @@ export function useTranscript(mid: string, sid: string, opts: {
   onNewestItemsRequested?: () => void;
   onFirstItemsRead?: () => void;
   isFollowing?: () => boolean;
+  /** The items at the top of the reader's view, the likeliest first; none while they are at the end. A history told anew
+   *  is read back to them before it takes the old rows' place. */
+  reading?: () => readonly string[] | undefined;
   /** How far down the row named after a message's block is (`followingWindowStart`). */
   viewsDown?: (block: string) => number | undefined;
 } = {}): Transcript {
@@ -476,9 +485,11 @@ export function useTranscript(mid: string, sid: string, opts: {
   const catchUp = useRef<Transcript["catchUp"]>(undefined);
   const replacing = useRef(false);
   const [isReplacing, setIsReplacing] = useState(false);
+  const replaced = useRef<(() => void)[]>([]); // who waits for the new history to be shown
   const setReplacing = useCallback((next: boolean) => {
     replacing.current = next;
     setIsReplacing(next);
+    if (!next) for (const go of replaced.current.splice(0)) go();
   }, []);
   const [notLive, setNotLive] = useState(false);
   const [reloading, setReloading] = useState(false);
@@ -527,6 +538,9 @@ export function useTranscript(mid: string, sid: string, opts: {
   const landed = useRef<{ before: number; rows: Item[] }>(undefined);
   const following = useRef(opts.isFollowing);
   following.current = opts.isFollowing;
+  const reading = useRef(opts.reading);
+  reading.current = opts.reading;
+  const carried = useRef<Transcript["carried"]>(undefined);
   const viewsDown = useRef(opts.viewsDown);
   viewsDown.current = opts.viewsDown;
   const pendingInput = useRef(opts.pendingInput);
@@ -1083,6 +1097,7 @@ export function useTranscript(mid: string, sid: string, opts: {
         const bytes = overlapBytes(b, MAX_OVERLAP_BYTES - pendingBytes + 1);
         if (pendingFrames.length >= MAX_OVERLAP_FRAMES || pendingItemCount + b.length > MAX_OVERLAP_ITEMS || pendingBytes + bytes > MAX_OVERLAP_BYTES) {
           pageHub.invalidThrough = ticket;
+          back?.stop();
           pendingFrames = [];
           pendingItemCount = 0;
           pendingBytes = 0;
@@ -1688,7 +1703,8 @@ export function useTranscript(mid: string, sid: string, opts: {
       }
       if (e.history && known && e.history !== known) {
         if (e.fallback && itemsRef.current.length > 0) { markPartial(true); return; }
-        if (!replacing.current && e.has_more !== undefined && !e.fallback && !e.more_after && !(e.from_seq === 0 && e.has_more)) {
+        // Away from the end, the page is read over HTTP instead: it may have to be read back to the reader first.
+        if (!replacing.current && !reading.current?.() && e.has_more !== undefined && !e.fallback && !e.more_after && !(e.from_seq === 0 && e.has_more)) {
           commitPage(e, true);
           if (pageHub.reading.size) pendingHistory = e.history;
           endRefused();
@@ -1902,6 +1918,14 @@ export function useTranscript(mid: string, sid: string, opts: {
       },
     });
 
+    // A history told anew, for the chat itself: read back to its reader before it takes the old rows' place.
+    let back: ReturnType<NonNullable<typeof cachedCarry>["carryOver"]> | undefined;
+    const carrier = () => back ??= cachedCarry?.carryOver({
+      chat: `${mid}/${sid}`, path: pageReadKey, items: itemsRef, reading, opened: expanded, history, hasMore: hasMoreRef, covered: committedWatermark, replacing,
+      sure: (p) => (authoritative || everAuthoritative) && !expandedClear.current && (p.clear_floor_seq === undefined || p.clear_floor_seq === clearFloor.current),
+      begin: (told) => { pendingHistory = told; setReplacing(true); },
+    });
+
     function commitPage(p: ItemsPage, fromWs = false, ticket?: number) {
       const isFallback = Boolean(p.fallback);
       const batch = p.items ?? [];
@@ -2057,6 +2081,7 @@ export function useTranscript(mid: string, sid: string, opts: {
             backgroundFoldCacheRef.current = new Map(kept);
             setBackgroundFoldCache(new Map(kept));
           }
+          carried.current = carrier()?.carry(reconciled.items);
           setItems(() => reconciled.items);
           if (p.tail_branches !== undefined) applyTailBranches(p.tail_branches);
           else applyTailBranches(NO_TAIL_BRANCHES);
@@ -2113,12 +2138,15 @@ export function useTranscript(mid: string, sid: string, opts: {
       const buffered = replace ? (itemCoalescer.cancel(), []) : itemCoalescer.drain();
       const gap = (active || (everAuthoritative && covered.current > 0)) && !replace && batch.length > 0 && batch[0].seq > covered.current + 1;
       if (replace) disownReads();
+      back?.shown();
       if (replacing.current || changed || clearChanged || skips || (replace && !batch.length && !isFallback && itemsRef.current.length > 0)) {
         setReplaceEpoch((n) => n + 1);
       }
       const refreshed = (have: Item[], page: Item[]) => mergeItems(mergeItems(replace ? [] : withoutFolded(have, page), page), withoutFolded(pushes, page));
       const visible = active ? keepExpanded(batch) : batch;
-      if (replace) comes(refreshed([], visible)[0]?.seq);
+      const next = replace ? refreshed([], visible) : undefined;
+      if (next) comes(next[0]?.seq);
+      carried.current = next && !clearChanged ? carrier()?.carry(next) : undefined;
       setItems(have => refreshed(buffered.length ? mergeItems(have, buffered) : have, visible));
       if (p.tail_branches !== undefined) applyTailBranches(p.tail_branches);
       else if (replace) applyTailBranches(NO_TAIL_BRANCHES);
@@ -2188,6 +2216,10 @@ export function useTranscript(mid: string, sid: string, opts: {
       if (dead) return;
       if (!p.fallback && pendingHistory && p.history && pendingHistory !== p.history) {
         rewritten(); // Take a fresh snapshot after both conflicting observations.
+        return;
+      }
+      if (carrier()?.missed(p)) { // its own read is older now
+        rewritten(p.history);
         return;
       }
       commitPage(p, false, ticket);
@@ -2341,6 +2373,11 @@ export function useTranscript(mid: string, sid: string, opts: {
         if (catchUpSignal && (pageCtl.signal.aborted || p.fallback || !p.items?.length)) return false;
         if (ticket <= pageHub.invalidThrough || pageReadSuperseded(pageReadHubKey, ticket)) return false;
         receivedItems = Boolean(p.items?.length);
+        if (reading.current?.()?.length && (replacing.current || p.history !== history.current)) {
+          await loadReconcile();
+          p = await carrier()?.readBack(p, pageQuery, pageCtl.signal) ?? p;
+        }
+        if (dead || version !== pageRequest || ticket <= pageHub.invalidThrough || pageReadSuperseded(pageReadHubKey, ticket)) return false;
         publishPageRead(pageReadHubKey, ticket, p);
         if (dead || version !== pageRequest) return false;
         if (p.fallback || emptyConfirmTimer !== undefined) {
@@ -2824,7 +2861,16 @@ export function useTranscript(mid: string, sid: string, opts: {
     },
     [mid, sid, apply],
   );
-  const expandFold = useCallback((fold: Item) => readFold(fold), [readFold]);
+  const expandFold = useCallback(async (fold: Item) => {
+    // The old rows stay up while a history told anew is read back to the reader. Its steps are read once it shows, if
+    // the placeholder is still there; under another name it opens by itself (lib/history-carry.ts).
+    if (replacing.current && reading.current?.()) {
+      await new Promise<void>((go) => replaced.current.push(go));
+      await new Promise((go) => setTimeout(go));
+      if (!itemsRef.current.some((item) => item.id === fold.id && item.fold?.through_seq === fold.fold?.through_seq)) return false;
+    }
+    return readFold(fold);
+  }, [readFold]);
 
   const trackFoldRead = useCallback((p: Promise<ItemsPage>): Promise<ItemsPage> => {
     foldReads.current.add(p);
@@ -2893,7 +2939,7 @@ export function useTranscript(mid: string, sid: string, opts: {
   useEffect(() => recheckOutdated.current(), [mid, sid, opts.updatedAt]);
 
   const cacheRefreshing = hydratedRaw.current !== null && feedCacheStale(hydratedRaw.current, liveMeta());
-  return { items, history: history.current, clearFloorSeq: clearFloor.current, beforeClear, applyClear, replaceEpoch, reconcileEpoch, roundLocks, pageEpoch, liveUpdatedAfterPage, replacing: isReplacing, loading, firstRead, onFirstVisibleItems, partial, error, pageError, pageErrorKind, anchored, retrying, autoRetryPending, hasMore, loadingEarlier, earlierPage,
+  return { items, history: history.current, clearFloorSeq: clearFloor.current, beforeClear, applyClear, replaceEpoch, reconcileEpoch, carried: carried.current, roundLocks, pageEpoch, liveUpdatedAfterPage, replacing: isReplacing, loading, firstRead, onFirstVisibleItems, partial, error, pageError, pageErrorKind, anchored, retrying, autoRetryPending, hasMore, loadingEarlier, earlierPage,
     loadEarlier, expandFold, expandBackgroundFold, expandBackgroundInnerFold, backgroundFoldCache, streaming, streamingInput, retiredPreviews, streamEnded: streamEndedThrough !== undefined, streamEndedThrough, notLive, reloading, tailBranches, cacheRefreshing, savedCopyAt,
     reload: () => { void reread.current(false); }, refresh: () => reread.current(true), catchUp: catchUp.current };
 }

@@ -9,7 +9,7 @@
 import { startTransition, useEffect, useState } from "react";
 import type { WorkNode } from "../../lib/work-groups";
 import { whenIdle } from "../../ui/stream/idle";
-import { onOpenedOutside } from "./expanded";
+import { drawnTo, onOpenedOutside } from "./expanded";
 
 /** Steps drawn with the tap: more than a tall window's worth of rows. */
 export const FIRST_STEPS = 60;
@@ -58,7 +58,8 @@ export function withinBudget(nodes: WorkNode[], limit: number | undefined): { sh
  * group, whose outer group keeps the budget.
  */
 export function useStepBudget(key: string | undefined, open: boolean, total: number, live: boolean): { drawn: number | undefined; showAll: () => void } {
-  const [budget, setBudget] = useState(live ? Infinity : FIRST_STEPS);
+  // mounted under another name while the reader is deep in it (a history told anew): drawn past where they are
+  const [budget, setBudget] = useState(() => (live ? Infinity : FIRST_STEPS + (drawnTo.steps?.(key) ?? 0)));
   // a search hit or a jump asked for every step: until the group closes (either may open it in the same update)
   const [all, setAll] = useState(false);
   useEffect(() => (key ? onOpenedOutside((keys) => keys.has(key) && setAll(true)) : undefined), [key]);
