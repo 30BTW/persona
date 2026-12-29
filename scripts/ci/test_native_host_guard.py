@@ -676,6 +676,76 @@ final class Editor {
             with self.subTest(expr=expr):
                 self.blocked(CHAT, expr, expr.replace(' }', ' && enabled }'), 'filter' if 'filter' in expr else 'sorted')
 
+    def test_choice_in_conversation_layout_row_editor(self):
+        path = ETS + 'components/ConversationLayoutSettings.ets'
+        source = read(path)
+        for call in ('editConversationHeader(this.formFactor, row.id as ConversationHeaderAction, choice)',
+                     'editConversationActions(this.formFactor, section, row.id, choice)'):
+            with self.subTest(call=call):
+                self.assertEqual(source.count(call), 1)
+                after = source.replace(call, call.replace('choice)', 'row.visibility)'))
+                self.blocked(path, source, after, 'lost visibility or ordering source choice')
+        other = 'timelineInactiveChoiceLabelKeys(choice)'
+        self.assertIn(other, source)
+        after = source.replace(other, 'timelineInactiveChoiceLabelKeys(item)')
+        self.assertEqual(guard.compare({path: source}, {path: after}), [])
+
+    def test_choice_in_conversation_placement_row_filters(self):
+        path = 'android/feature/settings/src/main/kotlin/persona/feature/settings/ConversationPlacementSettings.kt'
+        source = read(path)
+        for old, new in [(' && it.choice != UIPlacementVisibility.Hidden', ''),
+                         ('it.choice == row.choice', 'it.id == row.id'),
+                         ('.filter { it.choice == row.choice }', '')]:
+            with self.subTest(old=old):
+                self.assertEqual(source.count(old), 1)
+                failures = guard.compare({path: source}, {path: source.replace(old, new)})
+                for kind in ('choice', 'filter'):
+                    self.assertIn('lost visibility or ordering source ' + kind, '\n'.join(failures))
+        for label in ('row.choiceLabels?.get(row.choice)', 'labels.getValue(row.choice)'):
+            with self.subTest(label=label):
+                self.blocked(path, source, source.replace(label, 'fallback'),
+                             'lost visibility or ordering source choice')
+
+    def test_choice_in_typed_row_scopes(self):
+        for path, before, old in [
+            (guard.COMPOSER, 'private edit(i: number, entry: UIPlacementRow): void {'
+             ' const choice = this.choices(entry)[i]; save(choice); }', 'save(choice)'),
+            (SCREEN, 'fun edit(item: PlacementRow) { val choice = pick(item); save(choice) }', 'save(choice)'),
+            (SCREEN, 'fun show() { val item: PlacementRow = get(); use(item.choice) }', 'item.choice'),
+            (CHAT, 'func visible() { if entry.choice == .more { show() } }', 'entry.choice'),
+        ]:
+            with self.subTest(before=before):
+                self.blocked(path, before, before.replace(old, old.replace('choice', 'other')),
+                             'lost visibility or ordering source choice')
+        for predicate in ('it.choice == entry.choice', 'entry.choice != it.choice'):
+            with self.subTest(predicate=predicate):
+                before = f'fun peers(entry: PlacementRow) {{ items.filter {{ {predicate} }} }}'
+                self.blocked(SCREEN, before, before.replace('it.choice', 'it.id'),
+                             'lost visibility or ordering source choice')
+                after = before.replace(predicate, predicate + ' && enabled')
+                self.blocked(SCREEN, before, after, 'lost visibility or ordering source filter')
+
+    def test_choice_row_receiver_is_local_to_its_block(self):
+        before = '''
+            fun edit(row: PlacementRow) {
+                use(row.choice, failedStart.choice, other.row.choice)
+                use(row.choice == failedStart.choice(model), row.choice == failedStart.choice.visibility)
+            }
+            fun show(row: Other) {
+                if (ready) { val item: PlacementRow = get(); use(item.choice) }
+                items.filter { it.choice == row.choice }
+                use(item.choice, row.choice)
+            }
+            fun labels(rows: List<PlacementRow>) {
+                rows.map { entry -> label(entry.choice) }
+                others.map { entry -> log(entry.choice) }
+            }
+        '''
+        after = before.replace('failedStart.choice', 'failedStart.other').replace('other.row.choice', 'other.value')
+        after = after.replace('it.choice == row.choice', 'true').replace('item.choice, row.choice', 'a, b')
+        after = after.replace('log(entry.choice)', 'log(entry.id)')
+        self.assertEqual(guard.compare({SCREEN: before}, {SCREEN: after}), [])
+
     def test_choice_in_native_placement_helpers(self):
         for path, before, old in [
             (CHAT, 'func menu() { func choice(_ id: ID) -> UIPlacementVisibility? { nil }; use(choice(id)) }',

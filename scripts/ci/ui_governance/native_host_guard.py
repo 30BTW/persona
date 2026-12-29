@@ -5,7 +5,7 @@ IDs and placement keys distinguish substitutions without comparing closure bodie
 compare() takes two path-to-text snapshots. check() reads the relevant Git blobs
 for a changed_ratchets.Change, including the result of merging onto the base.
 """
-from collections import Counter
+from collections import Counter, defaultdict
 from functools import lru_cache
 import re
 
@@ -676,12 +676,18 @@ def _in_spans(index, spans):
 
 CHOICE_SCOPE = re.compile(r'Placement|Visibility|^placement|^visibility')
 CHOICE_MEMBERS = {'placementID', 'placementId', 'visibility', 'pinned', 'hidden', 'order', 'shows', 'inMore', 'placed'}
+ROW_TYPES = {'PlacementRow', 'UIPlacementRow'}
+
+
+def _enclosing_block(source, index):
+    return max((a for a, b in source.ends.items() if source.words[a] == '{' and a < index < b), default=None)
 
 
 def _choice_scopes(source):
     """Keep editor parameters and local visibility lookups within their declaring blocks."""
     w = source.words
     editors, lookups = [], []
+    row_scopes, row_lists = defaultdict(list), defaultdict(list)
     for start, end in source.ends.items():
         if w[start] != '(' or not start:
             continue
@@ -691,20 +697,47 @@ def _choice_scopes(source):
             declaration = start == 1 or w[start - 2] != '.'
         if declaration and name == 'choice' and 'UIPlacementVisibility' in w[end + 1:end + 4]:
             # MessageMenu also tests the result of its local choice(...) helper against nil.
-            owner = max((a for a, b in source.ends.items() if w[a] == '{' and a < start < b), default=None)
+            owner = _enclosing_block(source, start)
             if owner is not None:
                 lookups.append((owner, source.ends[owner]))
         if not declaration:
             if CHOICE_SCOPE.search(name) or w[start - 3:start - 1] == ['uiPlacements', '.']:
                 editors.append((start, end))
             continue
-        if CHOICE_SCOPE.search(name) or any(
-                w[j:j + 2] == ['choice', ':'] and w[j + 2] in ('UIPlacementChoice', 'UIPlacementVisibility')
-                for j in source.direct(start) if j + 2 < end):
-            body = source.body(start - 1)
-            if body is not None:
-                editors.append((body, source.ends[body]))
-    return editors, lookups
+        editor = bool(CHOICE_SCOPE.search(name))
+        rows, lists = [], []
+        for j in source.direct(start):
+            if j + 2 >= end or w[j + 1] != ':':
+                continue
+            if w[j + 2] in ROW_TYPES:
+                rows.append(w[j])
+            elif w[j + 2:j + 4] == ['List', '<'] and w[j + 4] in ROW_TYPES and w[j + 5:j + 6] == ['>']:
+                lists.append(w[j])
+            elif w[j] == 'choice' and w[j + 2] in ('UIPlacementChoice', 'UIPlacementVisibility'):
+                editor = True
+        if not (editor or rows or lists):
+            continue
+        body = source.body(start - 1)
+        if body is None:
+            continue
+        span = body, source.ends[body]
+        if editor or rows:
+            editors.append(span)
+        for key in rows:
+            row_scopes[key].append(span)
+        for key in lists:
+            row_lists[key].append(span)
+
+    for i, word in enumerate(w):
+        if word in ROW_TYPES and i >= 3 and w[i - 1] == ':' and w[i - 3] in ('val', 'var', 'let', 'const'):
+            owner = _enclosing_block(source, i)
+            if owner is not None:
+                row_scopes[w[i - 2]].append((i, source.ends[owner]))
+        # Kotlin's rows.map { row -> ... } binds the element only inside the lambda.
+        if (word in row_lists and w[i + 1:i + 4] == ['.', 'map', '{'] and w[i + 5:i + 7] == ['-', '>']
+                and _in_spans(i, row_lists[word])):
+            row_scopes[w[i + 4]].append((i + 3, source.ends[i + 3]))
+    return editors, lookups, row_scopes
 
 
 def _choice_lookup(w, index, end, starts):
@@ -730,17 +763,33 @@ def _placement_choices(source):
     w = source.words
     if 'choice' not in w:
         return {}
-    editors, lookups = _choice_scopes(source)
+    editors, lookups, row_scopes = _choice_scopes(source)
     starts = {end: start for start, end in source.ends.items()}
+
+    def row_member(index):
+        return (index >= 2 and w[index - 1] == '.' and (index < 3 or w[index - 3] not in ('.', '::'))
+                and _in_spans(index, row_scopes.get(w[index - 2], ())))
+
     choices = {}
     for i, word in enumerate(w):
         if word != 'choice':
             continue
         end = source.after(i + 1, '(')
+        comparison = end < len(w) and w[end] in ('==', '!=')
+        compares_visibility = comparison and (
+            w[end + 1:end + 2] == ['UIPlacementVisibility'] or
+            w[end + 1:end + 3] in (['.', 'hidden'], ['.', 'more'], ['.', 'pinned']))
         if i and w[i - 1] in ('.', '::'):
             # A qualified member belongs to its receiver, even inside a placement editor.
-            if _choice_lookup(w, i, end, starts):
+            on_row = row_member(i)
+            if on_row or compares_visibility or _choice_lookup(w, i, end, starts):
                 choices[i] = 'choice'
+            # In either order, a typed row identifies both reads in it.choice == row.choice.
+            if comparison and end == i + 1 and w[i - 1] == '.':
+                peer = end + 3
+                if (w[peer - 1:peer + 1] == ['.', 'choice'] and w[peer + 1:peer + 2] not in (['('], ['.'])
+                        and (on_row or row_member(peer))):
+                    choices[i] = choices[peer] = 'choice'
             continue
         following = w[i + 1] if i + 1 < len(w) else ''
         dot = i + 2 if following in ('?', '!') else i + 1
@@ -751,9 +800,6 @@ def _placement_choices(source):
         if following in (':', 'in', '=>', '=') or w[i + 1:i + 3] == ['-', '>']:
             continue
         lookup = following == '(' and (_in_spans(i, lookups) or _choice_lookup(w, i, end, starts))
-        compares_visibility = end < len(w) and w[end] in ('==', '!=') and (
-            w[end + 1:end + 2] == ['UIPlacementVisibility'] or
-            w[end + 1:end + 3] in (['.', 'hidden'], ['.', 'more'], ['.', 'pinned']))
         if lookup or compares_visibility or _in_spans(i, editors):
             choices[i] = 'choice'
     return choices
