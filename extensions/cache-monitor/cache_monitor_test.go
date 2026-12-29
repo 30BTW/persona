@@ -82,26 +82,27 @@ func TestAggregateGapOverflowAndMalformedRecords(t *testing.T) {
 		t.Fatalf("addCount(MaxInt64-5, 100) = %d, want MaxInt64", got)
 	}
 
-	// Verify directly constructed metrics with negative or zero-total counters reject hit computation.
+	// Verify directly constructed zero-total metrics reject hit computation, and negative operands clamp to zero.
 	for _, m := range []metrics{
 		{},
-		{input: -50, read: 100},
-		{write: -1, read: 100},
-		{input: 200, read: -10},
+		{input: u128FromInt64(-50)},
+		{write: u128FromInt64(-1)},
+		{read: u128FromInt64(-10)},
 	} {
 		if ratio, ok := m.hit(); ok || ratio != 0 {
 			t.Fatalf("metrics%+v.hit() = (%v, %v), want (0, false)", m, ratio, ok)
 		}
 	}
-	// Verify extreme non-negative counters (including MaxInt64) yield finite ratios in [0, 1].
+	// Verify extreme non-negative counters (including MaxInt64 and MaxUint128) yield finite ratios in [0, 1].
 	for _, tc := range []struct {
 		m       metrics
 		wantMin float64
 		wantMax float64
 	}{
-		{metrics{input: math.MaxInt64}, 0, 0},
-		{metrics{read: math.MaxInt64}, 1, 1},
-		{metrics{input: math.MaxInt64, write: math.MaxInt64, read: math.MaxInt64}, 0.33, 0.34},
+		{metrics{input: u128FromInt64(math.MaxInt64)}, 0, 0},
+		{metrics{read: u128FromInt64(math.MaxInt64)}, 1, 1},
+		{metrics{input: u128FromInt64(math.MaxInt64), write: u128FromInt64(math.MaxInt64), read: u128FromInt64(math.MaxInt64)}, 0.33, 0.34},
+		{metrics{input: u128{hi: math.MaxUint64, lo: math.MaxUint64}, write: u128{hi: math.MaxUint64, lo: math.MaxUint64}, read: u128{hi: math.MaxUint64, lo: math.MaxUint64}}, 0.33, 0.34},
 	} {
 		ratio, ok := tc.m.hit()
 		if !ok || math.IsNaN(ratio) || math.IsInf(ratio, 0) || ratio < tc.wantMin || ratio > tc.wantMax {

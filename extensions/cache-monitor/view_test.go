@@ -26,7 +26,7 @@ func TestWindowsAndColdWakeBoundaries(test *testing.T) {
 		test.Fatalf("first request counted as a cold wake: %+v", day.total)
 	}
 	week := aggregate(entries, 7*24*time.Hour)
-	if week.total.steps != 7 || week.total.cold != 5 || week.total.coldInput != 250000 {
+	if week.total.steps != 7 || week.total.cold != 5 || week.total.coldInput != u128FromInt64(250000) {
 		test.Fatalf("week totals: %+v", week.total)
 	}
 	for index, bucket := range week.gaps[1:] {
