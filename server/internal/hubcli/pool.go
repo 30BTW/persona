@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/sdk/go/ext"
 	"github.com/nwverse/persona/server/internal/clitext"
 	"github.com/nwverse/persona/server/internal/hubclient"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -58,6 +59,18 @@ type poolChange struct {
 type poolSaveBody struct {
 	proto.ExecutionPoolConfig
 	Revision *int64 `json:"revision,omitempty"`
+}
+
+// poolHubError turns a route-level 404 into an actionable hint when the execution-pools
+// module is switched off. The hub then mounts no /api/v1/execution/pools routes and answers
+// with the pre-handler fallback (plain ServeMux text or the standard status JSON). When the
+// module is on, a missing pool id is a structured business 404, which passes through unchanged.
+func poolHubError(err error) error {
+	var he *hubclient.HTTPError
+	if errors.As(err, &he) && ext.PreHandlerRouteAbsent(he.Status, he.Code, he.Detail, he.Body) {
+		return errors.New(`execution pools are off on this hub; turn on the execution-pools module to use "personad pool"`)
+	}
+	return err
 }
 
 // Pool runs `personad pool list|show|resolve|save|delete|rollback …`.
@@ -156,7 +169,7 @@ func pool(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer,
 	case "list":
 		var cat proto.ExecutionPoolCatalogView
 		if _, err := client.JSON(ctx, http.MethodGet, poolsPath, nil, poolMaxRespBytes, &cat); err != nil {
-			return err
+			return poolHubError(err)
 		}
 		pools := filterPools(cat.Pools, kind)
 		if *asJSON {
@@ -166,7 +179,7 @@ func pool(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer,
 	case "show":
 		var view proto.ExecutionPoolView
 		if _, err := client.JSON(ctx, http.MethodGet, poolsPath+"/"+url.PathEscape(id), nil, poolMaxRespBytes, &view); err != nil {
-			return err
+			return poolHubError(err)
 		}
 		if *asJSON {
 			return encodeIndentedJSON(stdout, view)
@@ -187,7 +200,7 @@ func pool(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer,
 		}
 		var res proto.ExecutionPoolResolveResult
 		if err := client.WriteJSON(ctx, http.MethodPost, poolsPath+"/resolve", nil, body, poolMaxRespBytes, &res); err != nil {
-			return err
+			return poolHubError(err)
 		}
 		if *asJSON {
 			return encodeIndentedJSON(stdout, res)
@@ -196,7 +209,7 @@ func pool(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer,
 	case "save":
 		var out poolChange
 		if err := client.WriteJSON(ctx, http.MethodPut, poolsPath+"/"+url.PathEscape(id), nil, saveBody, poolMaxRespBytes, &out); err != nil {
-			return err
+			return poolHubError(err)
 		}
 		return printPoolChange(stdout, *asJSON, out, "saved pool "+id)
 	case "delete":
@@ -206,7 +219,7 @@ func pool(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer,
 		}
 		var out poolChange
 		if err := client.WriteJSON(ctx, http.MethodDelete, poolsPath+"/"+url.PathEscape(id), q, nil, poolMaxRespBytes, &out); err != nil {
-			return err
+			return poolHubError(err)
 		}
 		return printPoolChange(stdout, *asJSON, out, "deleted pool "+id)
 	default: // rollback
@@ -218,7 +231,7 @@ func pool(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer,
 		}
 		var out poolChange
 		if err := client.WriteJSON(ctx, http.MethodPost, poolsPath+"/rollback", nil, body, poolMaxRespBytes, &out); err != nil {
-			return err
+			return poolHubError(err)
 		}
 		return printPoolChange(stdout, *asJSON, out, "rolled back pools")
 	}

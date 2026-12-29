@@ -28,7 +28,11 @@ type fakePoolHub struct {
 	mu    sync.Mutex
 	calls []poolCall
 	reply map[string]any // "METHOD path" -> JSON body
-	srv   *httptest.Server
+	// missingBody, when non-empty, replaces the structured business 404 for unregistered
+	// routes with the raw fallback body a hub writes when the module is not mounted.
+	missingBody string
+	missingJSON bool
+	srv         *httptest.Server
 }
 
 func newFakePoolHub(t *testing.T, reply map[string]any) *fakePoolHub {
@@ -41,6 +45,16 @@ func newFakePoolHub(t *testing.T, reply map[string]any) *fakePoolHub {
 		f.mu.Unlock()
 		out, ok := f.reply[r.Method+" "+r.URL.EscapedPath()]
 		if !ok {
+			if f.missingBody != "" {
+				if f.missingJSON {
+					w.Header().Set("Content-Type", "application/json")
+				} else {
+					w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+				}
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = io.WriteString(w, f.missingBody)
+				return
+			}
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = io.WriteString(w, `{"error":"pool not found","code":"not_found"}`)
@@ -166,6 +180,70 @@ func TestPoolShowHubErrorSurfaces(t *testing.T) {
 	var he *hubclient.HTTPError
 	if !errors.As(err, &he) || he.Status != http.StatusNotFound {
 		t.Fatalf("err = %v, want a 404 HTTPError", err)
+	}
+}
+
+// poolDisabledArgs covers every pool subcommand; save needs a payload that is validated before contact.
+func poolDisabledArgs() [][]string {
+	return [][]string{
+		{"list"},
+		{"show", "missing"},
+		{"resolve", "missing"},
+		{"save", "missing", "--file", "-"},
+		{"delete", "missing"},
+		{"rollback"},
+	}
+}
+
+func TestPoolModuleOffPlainMux404GivesActionableHint(t *testing.T) {
+	for _, args := range poolDisabledArgs() {
+		f := newFakePoolHub(t, map[string]any{})
+		f.missingBody = "404 page not found\n"
+		stdin := ""
+		if args[0] == "save" {
+			stdin = `{}`
+		}
+		_, err := runPool(t, f, stdin, args...)
+		var he *hubclient.HTTPError
+		if errors.As(err, &he) {
+			t.Fatalf("%v: err = %v, want the module-off hint instead of a raw HTTPError", args, err)
+		}
+		if err == nil || !strings.Contains(err.Error(), "execution pools are off") ||
+			!strings.Contains(err.Error(), `turn on the execution-pools module to use "personad pool"`) {
+			t.Fatalf("%v: err = %v, want the actionable module-off hint", args, err)
+		}
+	}
+}
+
+func TestPoolModuleOffStandardJSON404GivesActionableHint(t *testing.T) {
+	// A hub route fallback can write the standard localized status JSON instead of plain text.
+	f := newFakePoolHub(t, map[string]any{"GET /api/v1/execution/pools": samplePools()})
+	f.missingBody = `{"error":"Not Found","code":"not_found"}`
+	f.missingJSON = true
+	_, err := runPool(t, f, "", "show", "missing")
+	if err == nil || !strings.Contains(err.Error(), "execution pools are off") {
+		t.Fatalf("err = %v, want the module-off hint", err)
+	}
+}
+
+func TestPoolActiveModuleMissingPool404Preserved(t *testing.T) {
+	// With the module mounted, unknown ids and missing rollback points are structured business 404s,
+	// not pre-handler route absences, so their hub error stays intact.
+	for _, args := range [][]string{
+		{"show", "missing"},
+		{"resolve", "missing"},
+		{"delete", "missing"},
+		{"rollback"},
+	} {
+		f := newFakePoolHub(t, map[string]any{})
+		_, err := runPool(t, f, "", args...)
+		var he *hubclient.HTTPError
+		if !errors.As(err, &he) || he.Status != http.StatusNotFound {
+			t.Fatalf("%v: err = %v, want the structured 404 HTTPError", args, err)
+		}
+		if !strings.Contains(he.Detail, "pool not found") {
+			t.Fatalf("%v: detail = %q, want the pool-not-found message preserved", args, he.Detail)
+		}
 	}
 }
 
