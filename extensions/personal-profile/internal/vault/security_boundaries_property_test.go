@@ -1,13 +1,22 @@
 package vault
 
 import (
+	"crypto/aes"
+	"crypto/cipher"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona-extensions/extensions/personal-profile/internal/store"
 	"pgregory.net/rapid"
 )
 
@@ -292,6 +301,130 @@ func TestLegacyCustomRecordWithKeyMaterialRemainsReadableWhileNewWritesRejected(
 	}
 	if _, err := svc.Delete(ActorOwnerUI, version, DeleteTarget{RecordID: "rec_legacy"}); err != nil {
 		t.Fatalf("Delete legacy custom record failed: %v", err)
+	}
+}
+
+func writeLegacyVaultKeyFileForService(t *testing.T, dir, keyHex string, payload []byte) {
+	t.Helper()
+	keyBytes, err := hex.DecodeString(keyHex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type header struct {
+		Magic   [4]byte
+		Format  uint32
+		KeyMode uint8
+		ID      [16]byte
+		Version uint64
+	}
+	var id [16]byte
+	id[0] = 0x77
+	meta := header{Magic: [4]byte{'P', 'V', 'L', 'T'}, Format: 1, KeyMode: 1, ID: id, Version: 1}
+	aad, err := binary.Append(nil, binary.BigEndian, meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dek := make([]byte, 32)
+	dek[0] = 0x55
+	wrapBlock, err := aes.NewCipher(keyBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrapper, err := cipher.NewGCMWithRandomNonce(wrapBlock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dataBlock, err := aes.NewCipher(dek)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dataGCM, err := cipher.NewGCMWithRandomNonce(dataBlock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrapped := wrapper.Seal(nil, nil, dek, aad)
+	sealed := dataGCM.Seal(nil, nil, payload, aad)
+	raw := slices.Concat(aad, wrapped, sealed)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "vault.pv"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLegacyOversizedVaultAllowsIncrementalRecordDeletion(t *testing.T) {
+	dir := t.TempDir()
+	keyHex := strings.Repeat("ab", 32)
+	// Build a pre-existing ~34.5 MiB vault with multiple records so deleting one
+	// record still leaves the vault > 32 MiB and requires incremental cleanup.
+	baseNote := strings.Repeat("n", 30<<20)
+	chunkNote := strings.Repeat("x", (1536 << 10)) // 1.5 MiB each
+	snap := snapshot{
+		Schema: 1,
+		Subjects: map[string]Subject{
+			"subj_self": {ID: "subj_self", Kind: Person, Title: "Myself"},
+		},
+		Records: map[string]Record{
+			"rec_base": {ID: "rec_base", SubjectID: "subj_self", TemplateID: "utility_account", Title: "Base", Fields: map[string]string{"note": baseNote}},
+			"rec_1":    {ID: "rec_1", SubjectID: "subj_self", TemplateID: "utility_account", Title: "Chunk 1", Fields: map[string]string{"note": chunkNote}},
+			"rec_2":    {ID: "rec_2", SubjectID: "subj_self", TemplateID: "utility_account", Title: "Chunk 2", Fields: map[string]string{"note": chunkNote}},
+			"rec_3":    {ID: "rec_3", SubjectID: "subj_self", TemplateID: "utility_account", Title: "Chunk 3", Fields: map[string]string{"note": chunkNote}},
+		},
+		Profiles: map[string]Profile{},
+	}
+	payload, err := json.Marshal(&snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeLegacyVaultKeyFileForService(t, dir, keyHex, payload)
+
+	st, err := store.Open(dir, keyHex)
+	if err != nil {
+		t.Fatalf("store.Open oversized legacy vault: %v", err)
+	}
+	svc := NewService(st)
+
+	owner, err := svc.InspectOwner(ActorOwnerUI, View{Channel: ChannelOwnerUI})
+	if err != nil || len(owner.Records) != 4 || owner.Version != 1 {
+		t.Fatalf("InspectOwner oversized legacy vault = (records=%d, v=%d, err=%v)", len(owner.Records), owner.Version, err)
+	}
+
+	// Adding a new record while already oversized must be rejected with ErrVaultTooLarge.
+	if _, err := svc.Save(ActorOwnerUI, owner.Version, Change{Record: &Record{
+		ID: "rec_grow", SubjectID: "subj_self", TemplateID: "contact", Title: "Extra",
+		Fields: map[string]string{"phone": "13800138000"},
+	}}); !errors.Is(err, store.ErrVaultTooLarge) {
+		t.Fatalf("Save growing oversized legacy vault = %v, want store.ErrVaultTooLarge", err)
+	}
+
+	// Deleting rec_1 shrinks ~34.5 MiB -> ~33.0 MiB (still > 32 MiB) and must succeed.
+	v, err := svc.Delete(ActorOwnerUI, owner.Version, DeleteTarget{RecordID: "rec_1"})
+	if err != nil || v != 2 {
+		t.Fatalf("first Delete on oversized legacy vault = (%d, %v), want (2, nil)", v, err)
+	}
+	// Deleting rec_2 shrinks ~33.0 MiB -> ~31.5 MiB (<= 32 MiB, converged) and must succeed.
+	v, err = svc.Delete(ActorOwnerUI, v, DeleteTarget{RecordID: "rec_2"})
+	if err != nil || v != 3 {
+		t.Fatalf("second Delete converging legacy vault = (%d, %v), want (3, nil)", v, err)
+	}
+
+	// Once converged below 32 MiB, trying to add a 1.5 MiB record that pushes it back
+	// above 32 MiB must be strictly rejected.
+	if _, err := svc.Save(ActorOwnerUI, v, Change{Record: &Record{
+		ID: "rec_regrow", SubjectID: "subj_self", TemplateID: "utility_account", Title: "Regrow",
+		Fields: map[string]string{"note": chunkNote},
+	}}); !errors.Is(err, store.ErrVaultTooLarge) {
+		t.Fatalf("Save regrowing converged vault above 32MiB = %v, want store.ErrVaultTooLarge", err)
+	}
+
+	// Normal small writes within 32 MiB work again after convergence.
+	v, err = svc.Save(ActorOwnerUI, v, Change{Record: &Record{
+		ID: "rec_small", SubjectID: "subj_self", TemplateID: "contact", Title: "Primary",
+		Fields: map[string]string{"phone": "13800138000"},
+	}})
+	if err != nil || v != 4 {
+		t.Fatalf("normal Save after convergence = (%d, %v), want (4, nil)", v, err)
 	}
 }
 

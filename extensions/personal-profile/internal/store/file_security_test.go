@@ -228,6 +228,152 @@ func TestStoreReadsExportsAndTrimsLegacyVaultBetween32And64MiB(t *testing.T) {
 	}
 }
 
+func TestStoreAllowsIncrementalShrinkingSavesOfLegacyVault(t *testing.T) {
+	fastKDF(t)
+	startPayload := bytes.Repeat([]byte("S"), maxVaultFileBytes+(2<<20)) // ~34 MiB (> 32 MiB)
+
+	runMode := func(t *testing.T, passphraseMode bool) {
+		t.Helper()
+		dir := t.TempDir()
+		keyHex := randomKey()
+		var (
+			st        *Store
+			rawBackup []byte
+		)
+		if passphraseMode {
+			pk, err := newPassphraseKey(testPassphrase)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer pk.wipe()
+			rawBackup = writeLegacyVaultFile(t, dir, pk, startPayload)
+			st, err = OpenWithPassphrase(dir, testPassphrase)
+			if err != nil {
+				t.Fatalf("OpenWithPassphrase legacy ~34MiB vault: %v", err)
+			}
+		} else {
+			vk, err := parseKey(keyHex)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer vk.wipe()
+			rawBackup = writeLegacyVaultFile(t, dir, vk, startPayload)
+			st, err = Open(dir, keyHex)
+			if err != nil {
+				t.Fatalf("Open legacy ~34MiB vault: %v", err)
+			}
+		}
+
+		vaultPath := filepath.Join(dir, "vault.pv")
+		beforeBytes, err := os.ReadFile(vaultPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// 1. Growing or equal-size rewrites on an oversized legacy vault must be rejected
+		//    with ErrVaultTooLarge without modifying the on-disk file.
+		if _, err := st.Save(1, bytes.Repeat([]byte("G"), len(startPayload)+1024)); !errors.Is(err, ErrVaultTooLarge) {
+			t.Fatalf("Save growing legacy vault = %v, want ErrVaultTooLarge", err)
+		}
+		if _, err := st.Save(1, bytes.Repeat([]byte("E"), len(startPayload))); !errors.Is(err, ErrVaultTooLarge) {
+			t.Fatalf("Save equal-size legacy vault = %v, want ErrVaultTooLarge", err)
+		}
+		afterRejectedBytes, err := os.ReadFile(vaultPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(beforeBytes, afterRejectedBytes) {
+			t.Fatal("rejected grow/equal Save modified on-disk vault bytes")
+		}
+
+		// 2. Incremental shrinking saves that remain > 32 MiB must each succeed as long
+		//    as every step strictly shrinks the serialized vault file.
+		step1 := bytes.Repeat([]byte("1"), maxVaultFileBytes+(1<<20)) // ~33 MiB (still > 32 MiB)
+		v, err := st.Save(1, step1)
+		if err != nil || v != 2 {
+			t.Fatalf("first incremental shrink (~34MiB -> ~33MiB) = (%d, %v), want (2, nil)", v, err)
+		}
+		step2 := bytes.Repeat([]byte("2"), maxVaultFileBytes+4096) // ~32 MiB + 4 KiB (still > 32 MiB)
+		v, err = st.Save(v, step2)
+		if err != nil || v != 3 {
+			t.Fatalf("second incremental shrink (~33MiB -> ~32MiB+4KiB) = (%d, %v), want (3, nil)", v, err)
+		}
+		// Attempting to grow back to step1 size while still > 32 MiB must fail.
+		if _, err := st.Save(v, step1); !errors.Is(err, ErrVaultTooLarge) {
+			t.Fatalf("Save regrowing oversized legacy vault = %v, want ErrVaultTooLarge", err)
+		}
+		// Passphrase rotation while still > 32 MiB remains rejected.
+		if passphraseMode {
+			if _, err := st.ChangePassphrase(testPassphrase, "new-passphrase-456"); !errors.Is(err, ErrVaultTooLarge) {
+				t.Fatalf("ChangePassphrase while still >32MiB = %v, want ErrVaultTooLarge", err)
+			}
+		} else {
+			if _, err := st.EnablePassphrase(testPassphrase); !errors.Is(err, ErrVaultTooLarge) {
+				t.Fatalf("EnablePassphrase while still >32MiB = %v, want ErrVaultTooLarge", err)
+			}
+		}
+
+		// 3. Final shrink converges below maxVaultFileBytes (<= 32 MiB).
+		step3 := bytes.Repeat([]byte("3"), maxVaultFileBytes-(1<<20)) // ~31 MiB
+		v, err = st.Save(v, step3)
+		if err != nil || v != 4 {
+			t.Fatalf("converging shrink (~32MiB+4KiB -> ~31MiB) = (%d, %v), want (4, nil)", v, err)
+		}
+		loaded, gotVer, exists, err := st.Load()
+		if err != nil || !exists || gotVer != 4 || !bytes.Equal(loaded, step3) {
+			t.Fatalf("Load after convergence = (len=%d, v=%d, exists=%v, err=%v)", len(loaded), gotVer, exists, err)
+		}
+
+		// 4. Once back within <= 32 MiB, growing above 32 MiB is strictly rejected again.
+		if _, err := st.Save(v, step2); !errors.Is(err, ErrVaultTooLarge) {
+			t.Fatalf("Save growing converged vault above 32MiB = %v, want ErrVaultTooLarge", err)
+		}
+
+		// 5. External backup restore continues to reject oversized (> 32 MiB) backups.
+		if passphraseMode {
+			if info, err := RestoreBackupWithPassphrase(filepath.Join(t.TempDir(), "restore-pass"), rawBackup, testPassphrase, testPassphrase); !errors.Is(err, ErrVaultTooLarge) || info != (BackupInfo{}) {
+				t.Fatalf("RestoreBackupWithPassphrase oversized = (%+v, %v), want ErrVaultTooLarge", info, err)
+			}
+		} else {
+			if info, err := RestoreBackup(filepath.Join(t.TempDir(), "restore-vk"), rawBackup, keyHex, keyHex); !errors.Is(err, ErrVaultTooLarge) || info != (BackupInfo{}) {
+				t.Fatalf("RestoreBackup oversized = (%+v, %v), want ErrVaultTooLarge", info, err)
+			}
+		}
+	}
+
+	t.Run("vault_key", func(t *testing.T) { runMode(t, false) })
+	t.Run("passphrase", func(t *testing.T) { runMode(t, true) })
+
+	t.Run("symlink_never_relaxes_write_limit", func(t *testing.T) {
+		dir := t.TempDir()
+		keyHex := randomKey()
+		vk, err := parseKey(keyHex)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer vk.wipe()
+
+		st := openStore(t, dir, keyHex)
+		save(t, st, 0, testPayload)
+
+		targetDir := t.TempDir()
+		writeLegacyVaultFile(t, targetDir, vk, startPayload)
+		targetPath := filepath.Join(targetDir, "vault.pv")
+		vaultPath := filepath.Join(dir, "vault.pv")
+		if err := os.Remove(vaultPath); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(targetPath, vaultPath); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+
+		smallerOversized := bytes.Repeat([]byte("z"), maxVaultFileBytes+(1<<20))
+		if _, err := st.Save(1, smallerOversized); !errors.Is(err, ErrCorruptedVault) {
+			t.Fatalf("Save through symlink to oversized file = %v, want ErrCorruptedVault", err)
+		}
+	})
+}
+
 func TestExportBackupFileRejectsSymlinkAndDirectory(t *testing.T) {
 	dir := t.TempDir()
 	keyHex := randomKey()

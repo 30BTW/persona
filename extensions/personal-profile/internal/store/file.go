@@ -190,18 +190,39 @@ func (store *Store) FormatVersion() uint32 {
 	return formatVersion
 }
 
-func (store *Store) read() (*snapshot, error) {
+func (store *Store) readWithSize() (*snapshot, int64, error) {
 	if store.key.material == nil {
-		return nil, ErrLocked
+		return nil, 0, ErrLocked
 	}
 	raw, err := readVaultFile(store.path)
 	if errors.Is(err, os.ErrNotExist) && store.key.mode == KeyModeVaultKey {
-		return nil, nil
+		return nil, 0, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	return decodeEnvelope(store.key, raw)
+	state, err := decodeEnvelope(store.key, raw)
+	if err != nil {
+		return nil, 0, err
+	}
+	return state, int64(len(raw)), nil
+}
+
+func (store *Store) read() (*snapshot, error) {
+	state, _, err := store.readWithSize()
+	return state, err
+}
+
+// saveWriteLimit returns the maximum serialized vault size permitted for Save.
+// Normal and newly created vaults are capped at maxVaultFileBytes. An existing
+// regular legacy vault already in (maxVaultFileBytes, maxLegacyVaultFileBytes]
+// may only write strictly smaller files so owners can incrementally delete or
+// trim records until the vault converges back within maxVaultFileBytes.
+func saveWriteLimit(existingSize int64) int {
+	if existingSize > maxVaultFileBytes && existingSize <= maxLegacyVaultFileBytes {
+		return int(existingSize - 1)
+	}
+	return maxVaultFileBytes
 }
 
 func (store *Store) Load() ([]byte, uint64, bool, error) {
@@ -225,10 +246,10 @@ func (store *Store) Save(expectedVersion uint64, payload []byte) (uint64, error)
 	if store.key.material == nil {
 		return 0, ErrLocked
 	}
-	if len(payload) > maxVaultFileBytes {
+	if len(payload) > maxLegacyVaultFileBytes {
 		return 0, ErrVaultTooLarge
 	}
-	state, err := store.read()
+	state, existingSize, err := store.readWithSize()
 	if err != nil {
 		return 0, err
 	}
@@ -247,13 +268,17 @@ func (store *Store) Save(expectedVersion uint64, payload []byte) (uint64, error)
 	if state.id != store.id || state.version != expectedVersion || expectedVersion == math.MaxUint64 {
 		return 0, ErrVersionConflict
 	}
+	writeLimit := saveWriteLimit(existingSize)
+	if len(payload) > writeLimit {
+		return 0, ErrVaultTooLarge
+	}
 	state.version++
 	state.payload = payload
 	raw, err := state.encode(store.key)
 	if err != nil {
 		return 0, err
 	}
-	if err := writeAtomicWithSync(store.path, raw, store.syncDir); err != nil {
+	if err := writeAtomicWithLimit(store.path, raw, store.syncDir, writeLimit); err != nil {
 		return 0, err
 	}
 	return state.version, nil
