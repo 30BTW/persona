@@ -16,6 +16,7 @@ type taskRuntimeBlock struct {
 	Reason   string     `json:"reason"`
 	Target   string     `json:"target,omitempty"`
 	Since    time.Time  `json:"since"`
+	Rev      int64      `json:"rev,omitempty"` // transcript revision at Since when reported by the node
 	Due      time.Time  `json:"due,omitzero"`
 	Closeout bool       `json:"closeout,omitempty"` // Since identifies the recovered native stop, not a tool report.
 	Recheck  bool       `json:"recheck,omitempty"`  // unsupported target, subject to the default timeout
@@ -25,7 +26,7 @@ func sameRuntimeBlock(a, b *taskRuntimeBlock) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
-	return a.sameWait(*b) && a.Reason == b.Reason && a.Since.Equal(b.Since) && a.Due.Equal(b.Due) && a.Closeout == b.Closeout
+	return a.sameWait(*b) && a.Reason == b.Reason && a.Since.Equal(b.Since) && a.Rev == b.Rev && a.Due.Equal(b.Due) && a.Closeout == b.Closeout
 }
 
 func (b taskRuntimeBlock) sameWait(other taskRuntimeBlock) bool {

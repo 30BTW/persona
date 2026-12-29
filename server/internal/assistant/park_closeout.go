@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"net/url"
@@ -11,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/parkwatch"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp/roundbind"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/closeout"
 	"github.com/nwverse/persona/server/internal/lazyre"
@@ -475,7 +477,12 @@ func (s *Service) parkCloseout(ctx context.Context, t Todo, c proto.Session, now
 	latest, present := s.session(ctx, c.MachineID, c.SessionID)
 	recoveredStop := false
 	if b := t.currentRuntimeBlock(); b != nil && t.WaitState != nil {
-		recoveredStop = b.Agent.MachineID == c.MachineID && b.Agent.SessionID == c.SessionID && b.Since.Equal(c.UpdatedAt)
+		sameAgent := b.Agent.MachineID == c.MachineID && b.Agent.SessionID == c.SessionID
+		if b.Closeout {
+			recoveredStop, _ = roundbind.CloseoutStop(sameAgent, b.Since, b.Rev, c.UpdatedAt, c.Rev, sameTurn(c, b.Since), "", false)
+		} else {
+			recoveredStop = sameAgent && b.Since.Equal(c.UpdatedAt)
+		}
 	}
 	if !present || !sameTurn(latest, c.UpdatedAt) || (latest.Status != proto.StatusDone && !(recoveredStop && latest.Status == proto.StatusIdle)) ||
 		latest.State == proto.StateWorking || latest.State == proto.StateNeedsYou ||
@@ -636,7 +643,9 @@ func (s *Service) backfillStoppedWait(ctx context.Context, t Todo, agents []prot
 		return t, false
 	}
 	latest, exists := s.session(ctx, primary.MachineID, primary.SessionID)
-	if !exists || !sameTurn(latest, primary.UpdatedAt) || latest.State == proto.StateWorking || latest.PendingInteractions > 0 || len(latest.Queued) != 0 {
+	if !exists || (primary.Rev > 0 && latest.Rev > 0 && latest.Rev != primary.Rev) ||
+		((primary.Rev <= 0 || latest.Rev <= 0) && !sameTurn(latest, primary.UpdatedAt)) ||
+		latest.State == proto.StateWorking || latest.PendingInteractions > 0 || len(latest.Queued) != 0 {
 		return t, false
 	}
 	declaration := co.Waiting
@@ -688,6 +697,7 @@ func (s *Service) backfillStoppedWait(ctx context.Context, t Todo, agents []prot
 	}
 	block, _ := newTaskRuntimeBlock(t, SessionRef{MachineID: primary.MachineID, SessionID: primary.SessionID}, wait, "", co.Waiting, primary.UpdatedAt)
 	block.Closeout = true
+	block.Rev = cmp.Or(primary.Rev, latest.Rev)
 	if err := s.recordTaskRuntimeReport(ctx, t, primary.MachineID, primary.SessionID, upReportBlocked, phase, wait, "", block, primary.UpdatedAt); err != nil {
 		return t, false
 	}

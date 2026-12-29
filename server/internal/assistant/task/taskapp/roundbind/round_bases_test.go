@@ -112,6 +112,72 @@ func TestRapidAutomaticReviewFollowsTurn(t *testing.T) {
 	})
 }
 
+// A stop of the closeout's own session is the closeout's stop (keep) or a newer one, never both; another session's stop
+// is neither. When both transcript revisions are known, an equal revision stays the same stop even across timestamp
+// drift, while a higher revision is a newer stop even within the same-turn timestamp window; without both revisions,
+// sub-two-second timestamp jitter stays the same stop and only an updatedAt outside the same-turn window after since is
+// newer. A newer stop is moot only while the closeout's automatic park is the review that holds: in another state (a
+// timeout intent, a needs-user or timed-out review) or after another latest review, the automatic review after the turn
+// is kept as before. The recorded example failed before: the turn stopped a minute after the closeout's stop and ended
+// just before its automatic park was written, and its recovered start kept that park as the review after it.
+func TestRapidCloseoutStop(t *testing.T) {
+	since := time.Unix(1_800_000_000, 0)
+	sameSkew := func(updatedAt, turnAt time.Time) bool {
+		d := updatedAt.Sub(turnAt)
+		return d > -2*time.Second && d < 2*time.Second
+	}
+	if keep, moot := CloseoutStop(true, since, 0, since.Add(time.Minute), 0, false, "parked", true); keep || !moot {
+		t.Fatalf("a newer stop of the same session under its closeout's park: keep %t, moot %t", keep, moot)
+	}
+	if keep, moot := CloseoutStop(true, since, 0, since.Add(time.Second), 0, true, "parked", true); !keep || moot {
+		t.Fatalf("sub-two-second timestamp jitter without rev: keep %t, moot %t", keep, moot)
+	}
+	if keep, moot := CloseoutStop(true, since, 42, since.Add(10*time.Second), 42, false, "parked", true); !keep || moot {
+		t.Fatalf("unchanged rev with later metadata timestamp: keep %t, moot %t", keep, moot)
+	}
+	if keep, moot := CloseoutStop(true, since, 42, since.Add(500*time.Millisecond), 43, true, "parked", true); keep || !moot {
+		t.Fatalf("higher rev within same-turn skew: keep %t, moot %t", keep, moot)
+	}
+	if keep, moot := CloseoutStop(true, since, 42, since, 43, true, "parked", true); keep || !moot {
+		t.Fatalf("higher rev with unchanged timestamp: keep %t, moot %t", keep, moot)
+	}
+	if keep, moot := CloseoutStop(true, since, 42, since.Add(time.Second), 41, true, "parked", true); keep || moot {
+		t.Fatalf("lower rev within same-turn skew should be stale, not keep or moot: keep %t, moot %t", keep, moot)
+	}
+	rapid.Check(t, func(t *rapid.T) {
+		since := time.Unix(rapid.Int64Range(0, 2_000_000_000).Draw(t, "closeout stop"), 0)
+		offset := rapid.OneOf(
+			rapid.Just(int64(0)),
+			rapid.Int64Range(-int64(time.Hour), -int64(2*time.Second)),
+			rapid.Int64Range(-int64(2*time.Second)+1, -1),
+			rapid.Int64Range(1, int64(2*time.Second)-1),
+			rapid.Int64Range(int64(2*time.Second), int64(time.Hour)),
+		).Draw(t, "stop offset (ns)")
+		updatedAt := since.Add(time.Duration(offset))
+		sinceRev := rapid.OneOf(rapid.Just(int64(0)), rapid.Int64Range(1, 100)).Draw(t, "since rev")
+		updatedRev := rapid.OneOf(rapid.Just(int64(0)), rapid.Just(sinceRev), rapid.Int64Range(1, 100)).Draw(t, "updated rev")
+		same, park := rapid.Bool().Draw(t, "same session"), rapid.Bool().Draw(t, "latest review is the closeout's park")
+		state := rapid.SampledFrom([]string{"parked", "timed_out", "timeout_closing", "needs_user", "rework", ""}).Draw(t, "state")
+		st := sameSkew(updatedAt, since)
+		keep, moot := CloseoutStop(same, since, sinceRev, updatedAt, updatedRev, st, state, park)
+		var wantKeep, wantNewer bool
+		if same {
+			if sinceRev > 0 && updatedRev > 0 {
+				wantKeep = updatedRev == sinceRev
+				wantNewer = updatedRev > sinceRev || updatedRev < sinceRev && !st && offset > 0
+			} else {
+				wantKeep = st
+				wantNewer = !st && offset > 0
+			}
+		}
+		wantMoot := wantNewer && state == "parked" && park
+		if keep != wantKeep || moot != wantMoot || keep && moot {
+			t.Fatalf("CloseoutStop(%t, %v, rev=%d, %+d ns, rev=%d, sameTurn=%t, %q, %t) = keep %t, moot %t; want keep %t, moot %t",
+				same, since, sinceRev, offset, updatedRev, st, state, park, keep, moot, wantKeep, wantMoot)
+		}
+	})
+}
+
 func TestTimeoutIntentFollowsTurn(t *testing.T) {
 	end := time.Unix(123, 0)
 	for _, tc := range []struct {

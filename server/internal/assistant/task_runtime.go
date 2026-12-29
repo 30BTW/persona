@@ -121,7 +121,7 @@ func (s *Service) recordTaskRuntimeReport(ctx context.Context, t Todo, machine, 
 		wasStructured := st.hasTaskRuntime()
 		if block != nil || phase != "" {
 			if old := st.BlockedReport; block != nil && old != nil && block.sameWait(*old) {
-				block.Since = old.Since
+				block.Since, block.Rev = old.Since, old.Rev
 				if !block.Due.IsZero() && !old.Due.IsZero() && (wait == nil || wait.Until.IsZero()) {
 					block.Due = old.Due
 				}

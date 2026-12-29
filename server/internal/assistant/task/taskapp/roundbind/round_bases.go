@@ -45,6 +45,36 @@ func AutomaticReviewFollowsTurn(state string, endAt, reviewAt time.Time, verdict
 	}
 }
 
+// CloseoutStop compares the stop (updatedAt, updatedRev) of a turn whose start nobody heard with the native stop a
+// recovered closeout wait stands for (since, sinceRev), when both are the same session's (same). When both revisions
+// are known (> 0), an equal revision identifies the same unchanged transcript regardless of timestamp jitter, while a
+// higher revision (or a lower revision strictly after the same-turn skew window) identifies a newer stop. When either
+// revision is unknown, sameTurn (within the session's same-turn timestamp skew) identifies the same stop, and only an
+// updatedAt strictly after since outside sameTurn counts as newer. keep: it is that stop, and the wait its closeout
+// reported stays. moot: a newer stop while the review state is "parked" and the latest review is that closeout's
+// automatic park (closeoutPark). The turn is work the park never judged, so the park is not the review after it
+// (AutomaticReviewFollowsTurn) even when it was written after the turn ended. Any other review that follows the turn,
+// and a timeout intent, still do.
+func CloseoutStop(same bool, since time.Time, sinceRev int64, updatedAt time.Time, updatedRev int64, sameTurn bool, state string, closeoutPark bool) (keep, moot bool) {
+	if !same {
+		return false, false
+	}
+	mootIfParked := state == "parked" && closeoutPark
+	if sinceRev > 0 && updatedRev > 0 {
+		if updatedRev == sinceRev {
+			return true, false
+		}
+		if updatedRev > sinceRev {
+			return false, mootIfParked
+		}
+		return false, !sameTurn && !since.IsZero() && updatedAt.After(since) && mootIfParked
+	}
+	if sameTurn {
+		return true, false
+	}
+	return false, !since.IsZero() && updatedAt.After(since) && mootIfParked
+}
+
 // TimeoutIntentFollowsTurn reports whether supervision recorded its timeout intent at or after the turn ended.
 // The intent is durable before the system can finish stopping the agent and append a timeout review.
 func TimeoutIntentFollowsTurn(state string, endAt, updatedAt time.Time) bool {
