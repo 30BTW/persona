@@ -251,7 +251,7 @@ type Entry struct {
 	Category            string            `json:"category,omitempty"`
 	Sensitive           bool              `json:"sensitive,omitempty"`
 	Extra               string            `json:"extra,omitempty"` // projects: short / long · status; chats: dm / group…
-	ProjectStatus       string            `json:"-"`               // Internal tool filtering only.
+	ProjectStatus       ProjectStatus     `json:"-"`               // Internal tool filtering only.
 	ProjectMode         string            `json:"project_mode,omitempty"`
 	Freshness           *ProjectFreshness `json:"freshness,omitempty"`
 	Sources             []ProjectSource   `json:"sources,omitempty"`
@@ -354,11 +354,11 @@ type ToolSearchEvidence struct {
 }
 
 type SearchCitation struct {
-	Path    string     `json:"path"`
-	Kind    string     `json:"kind,omitempty"`
-	ID      EntryRefID `json:"id,omitempty"`
-	Start   int        `json:"start_line"`
-	End     int        `json:"end_line"`
-	Snippet string     `json:"snippet"`
-	Layer   string     `json:"layer"`
+	Path    string        `json:"path"`
+	Kind    CitationKind  `json:"kind,omitempty"`
+	ID      EntryRefID    `json:"id,omitempty"`
+	Start   int           `json:"start_line"`
+	End     int           `json:"end_line"`
+	Snippet string        `json:"snippet"`
+	Layer   CitationLayer `json:"layer"`
 }

@@ -47,16 +47,16 @@ func (f entryFilters) predicate(scoped bool) (func(kb.Entry) bool, error) {
 		return nil, fmt.Errorf("since must precede until")
 	}
 	f.Source = strings.TrimSpace(f.Source)
-	f.Status = strings.TrimSpace(f.Status)
-	switch f.Status {
-	case "", "active", "paused", "done", "ignored":
+	status := kbwire.ProjectStatus(strings.TrimSpace(f.Status))
+	switch status {
+	case "", kbwire.ProjectStatusActive, kbwire.ProjectStatusPaused, kbwire.ProjectStatusDone, kbwire.ProjectStatusIgnored:
 	default:
 		return nil, fmt.Errorf("invalid project status")
 	}
 	if !kbwire.ValidBodyFilter(f.BodyState) {
 		return nil, fmt.Errorf("invalid body_state")
 	}
-	if since == nil && until == nil && f.Source == "" && f.Status == "" && f.Tag == "" && len(f.BodyState) == 0 {
+	if since == nil && until == nil && f.Source == "" && status == "" && f.Tag == "" && len(f.BodyState) == 0 {
 		return nil, nil
 	}
 	return func(x kb.Entry) bool {
@@ -78,6 +78,6 @@ func (f entryFilters) predicate(scoped bool) (func(kb.Entry) bool, error) {
 			}
 		}
 		return (since == nil || !x.Updated.Before(*since)) && (until == nil || x.Updated.Before(*until)) &&
-			(f.Status == "" || x.ProjectStatus == f.Status) && (f.Tag == "" || slices.Contains(x.Tags, f.Tag))
+			(status == "" || x.ProjectStatus.Known() == status) && (f.Tag == "" || slices.Contains(x.Tags, f.Tag))
 	}, nil
 }

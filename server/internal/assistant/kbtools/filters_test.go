@@ -140,3 +140,22 @@ func TestKBStructuredScopeAndValidation(t *testing.T) {
 		t.Fatal("accepted invalid format")
 	}
 }
+
+func TestKBSearchWireBytes(t *testing.T) {
+	h := newHost(t)
+	if err := h.e.Store.PutProject(&kb.Project{Slug: "sample", Name: "Sample", Status: "paused"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.e.Store.PutSummary(kb.KindProject, "sample", "heading\n\nneedle-id"); err != nil {
+		t.Fatal(err)
+	}
+	// Captured from the untyped tool before changing the three field types.
+	for _, tc := range []struct{ args, want string }{
+		{`{"query":"needle-id","kind":"projects","status":"paused","format":"structured"}`, `{"hits":[{"path":"projects/sample/summary.md","kind":"projects","id":"sample","start_line":3,"end_line":3,"snippet":"needle-id","layer":"derived"}],"index_ready":false,"matched_bodyless":[],"stop_cause":"none","stop_reason":"complete","sync_warnings":[],"total_candidates":1,"truncated_by_limit":false}`},
+		{`{"query":"needle-id","kind":"projects","status":"paused"}`, `{"index_ready":false,"matched_bodyless":[],"stop_cause":"none","stop_reason":"complete","sync_warnings":[],"total_candidates":1,"truncated_by_limit":false}` + "\nprojects/sample/summary.md: needle-id\n"},
+	} {
+		if got := h.tool(t, t.Context(), "kb_search", tc.args); got != tc.want {
+			t.Fatalf("wire bytes changed for %s: got %q, want %q", tc.args, got, tc.want)
+		}
+	}
+}

@@ -345,11 +345,14 @@ func structuredHits(report searchReport) kbwire.ToolSearchEvidence {
 	hits := make([]kbwire.SearchCitation, 0, len(report.Hits))
 	for _, h := range report.Hits {
 		k, id, _ := searchEntryOf(h.Path)
-		layer := "original"
-		if h.Layer == layerDerived {
-			layer = "derived"
+		layer := kbwire.CitationLayerUnknown
+		switch h.Layer {
+		case layerOriginal:
+			layer = kbwire.CitationLayerOriginal
+		case layerDerived:
+			layer = kbwire.CitationLayerDerived
 		}
-		hits = append(hits, kbwire.SearchCitation{Path: h.Path, Kind: k, ID: kbwire.EntryRefID(id), Start: h.startLine, End: h.endLine, Snippet: h.Line, Layer: layer})
+		hits = append(hits, kbwire.SearchCitation{Path: h.Path, Kind: kbwire.CitationKind(k), ID: kbwire.EntryRefID(id), Start: h.startLine, End: h.endLine, Snippet: h.Line, Layer: layer})
 	}
 	return kbwire.ToolSearchEvidence{Hits: hits, Fallback: report.Fallback, Hybrid: report.Hybrid, SkippedExtraDirs: report.SkippedExtraDirs}
 }
