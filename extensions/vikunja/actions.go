@@ -113,7 +113,8 @@ func (a *app) doAction(ctx context.Context, requestID, name string, raw json.Raw
 				return "", err
 			}
 			onCommitted()
-			return fmt.Sprintf("Created Vikunja task #%d: %s", item.ID, item.Title), nil
+			title := clipText(redactSecrets(cleanInlineText(item.Title), cl.token), 500)
+			return fmt.Sprintf("Created Vikunja task #%d: %s", item.ID, title), nil
 		}
 	case "vikunja_complete_task":
 		var in struct {

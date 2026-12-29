@@ -58,7 +58,11 @@ type projectPage struct {
 // due is the task's due date. Vikunja sends the zero time 0001-01-01T00:00:00Z, not null, for a task that has none;
 // that reads as "".
 func (t task) due() string {
-	if parsed, err := time.Parse(time.RFC3339, t.DueDate); err == nil && parsed.Year() <= 1 {
+	if t.DueDate == "" {
+		return ""
+	}
+	parsed, err := time.Parse(time.RFC3339, t.DueDate)
+	if err != nil || parsed.Year() <= 1 {
 		return ""
 	}
 	return t.DueDate

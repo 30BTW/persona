@@ -9,8 +9,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -52,7 +50,7 @@ func (c *client) do(ctx context.Context, method, path string, query url.Values, 
 	}
 	req, err := http.NewRequestWithContext(ctx, method, c.base+path, body)
 	if err != nil {
-		return nil, err
+		return nil, sanitizeTransportError(ctx, err, c.token)
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Set("Accept", "application/json")
@@ -218,52 +216,4 @@ func clipText(text string, limit int) string {
 		return string(r[:max(0, limit-1)]) + "…"
 	}
 	return text
-}
-
-var (
-	authHeaderSecretRe = regexp.MustCompile(`(?i)(authorization\s*[:=]\s*(?:bearer|basic)\s+)[^\s"']+`)
-	apiKeySecretRe     = regexp.MustCompile(`(?i)(x-api-key\s*[:=]\s*)[^\s"']+`)
-	bearerSecretRe     = regexp.MustCompile(`(?i)\b(?:bearer|basic)\s+[^\s"']+`)
-	urlCredentialsRe   = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)[^/\s@]+@`)
-)
-
-func redactSecrets(text, token string) string {
-	if token != "" {
-		text = strings.ReplaceAll(text, token, "[REDACTED]")
-		if escaped := url.QueryEscape(token); escaped != token {
-			text = strings.ReplaceAll(text, escaped, "[REDACTED]")
-		}
-	}
-	for _, envName := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"} {
-		raw := strings.TrimSpace(os.Getenv(envName))
-		if raw == "" {
-			continue
-		}
-		if proxyURL, err := url.Parse(raw); err == nil && proxyURL.User != nil {
-			if password, ok := proxyURL.User.Password(); ok && password != "" {
-				text = strings.ReplaceAll(text, password, "[REDACTED]")
-				if escaped := url.QueryEscape(password); escaped != password {
-					text = strings.ReplaceAll(text, escaped, "[REDACTED]")
-				}
-			}
-		}
-	}
-	text = authHeaderSecretRe.ReplaceAllString(text, "${1}[REDACTED]")
-	text = apiKeySecretRe.ReplaceAllString(text, "${1}[REDACTED]")
-	text = bearerSecretRe.ReplaceAllString(text, "[REDACTED]")
-	text = urlCredentialsRe.ReplaceAllString(text, "${1}[REDACTED]@")
-	return text
-}
-
-func sanitizeTransportError(ctx context.Context, err error, token string) error {
-	if err == nil {
-		return nil
-	}
-	if errors.Is(err, context.DeadlineExceeded) || (ctx != nil && errors.Is(ctx.Err(), context.DeadlineExceeded)) {
-		return fmt.Errorf("%w: %w", errUnavailable, context.DeadlineExceeded)
-	}
-	if errors.Is(err, context.Canceled) || (ctx != nil && errors.Is(ctx.Err(), context.Canceled)) {
-		return fmt.Errorf("%w: %w", errUnavailable, context.Canceled)
-	}
-	return fmt.Errorf("%w: %s", errUnavailable, redactSecrets(err.Error(), token))
 }
