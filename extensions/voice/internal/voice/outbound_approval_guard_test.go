@@ -376,7 +376,7 @@ func TestOutboundApprovalEchoTrustProperty(t *testing.T) {
 		typedRuns, voiceRuns, cardRuns        atomic.Int32
 		readbackRuns, trustedRuns, closeRuns  atomic.Int32
 		delayedEchoRuns, heldEchoRuns         atomic.Int32
-		heldTrustedRuns                       atomic.Int32
+		heldTrustedRuns, poisonedDeltaRuns    atomic.Int32
 	)
 	var fakeNow time.Time
 	setVar(t, &clock, func() time.Time { return fakeNow })
@@ -487,7 +487,7 @@ func TestOutboundApprovalEchoTrustProperty(t *testing.T) {
 		}
 		echoRuns.Add(1)
 
-		base := []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10}
+		base := []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}
 		for i := len(base) - 1; i > 0; i-- {
 			j := rapid.IntRange(0, i).Draw(rt, fmt.Sprintf("shuffle-%d", i))
 			base[i], base[j] = base[j], base[i]
@@ -495,7 +495,7 @@ func TestOutboundApprovalEchoTrustProperty(t *testing.T) {
 		ops := append([]int(nil), base...)
 		extra := rapid.IntRange(0, 8).Draw(rt, "extra")
 		for i := 0; i < extra; i++ {
-			ops = append(ops, rapid.IntRange(0, 10).Draw(rt, fmt.Sprintf("extra-op-%d", i)))
+			ops = append(ops, rapid.IntRange(0, 11).Draw(rt, fmt.Sprintf("extra-op-%d", i)))
 		}
 
 		for i, op := range ops {
@@ -623,6 +623,39 @@ func TestOutboundApprovalEchoTrustProperty(t *testing.T) {
 					rt.Fatalf("delayed caption %q was not marked echoed", text)
 				}
 				delayedEchoRuns.Add(1)
+			case 11: // later delta on an echoed open line
+				if open {
+					c.closeUser()
+					closeOpen()
+				}
+				c.updateEchoCancellation(false)
+				echoes = true
+				echoesEndedAt = time.Time{}
+				fakeNow = now
+				c.updateEchoCancellation(true)
+				echoes = false
+				echoesEndedAt = now
+				if c.gate.echoes {
+					rt.Fatal("AEC on left echoes true")
+				}
+				now = now.Add(500 * time.Millisecond)
+				fakeNow = now
+				text := fmt.Sprintf("open-echo-%d", i)
+				applyCaption(text, false, time.Time{})
+				if !echoTokens[text] {
+					rt.Fatalf("open delayed caption %q was not marked echoed", text)
+				}
+				now = now.Add(500 * time.Millisecond)
+				fakeNow = now
+				if !c.captionLineEchoed(now, now) {
+					rt.Fatalf("later delta on echoed open line %q was not echoed", text)
+				}
+				next := fmt.Sprintf("open-echo-delta-%d", i)
+				applyCaption(next, true, now)
+				if !echoTokens[next] {
+					rt.Fatalf("final delta on echoed open line %q was not marked echoed", next)
+				}
+				poisonedDeltaRuns.Add(1)
 			case 9, 10: // first untimestamped caption inside / after captionHeldMost
 				if open {
 					c.closeUser()
@@ -694,11 +727,12 @@ func TestOutboundApprovalEchoTrustProperty(t *testing.T) {
 	if echoRuns.Load() == 0 || toggleOnRuns.Load() == 0 || toggleOffRuns.Load() == 0 ||
 		typedRuns.Load() == 0 || voiceRuns.Load() == 0 || cardRuns.Load() == 0 ||
 		readbackRuns.Load() == 0 || trustedRuns.Load() == 0 || closeRuns.Load() == 0 ||
-		delayedEchoRuns.Load() == 0 || heldEchoRuns.Load() == 0 || heldTrustedRuns.Load() == 0 {
-		t.Fatalf("anti-vacuity: echo=%d on=%d off=%d typed=%d voice=%d card=%d readback=%d trusted=%d close=%d delayed=%d heldEcho=%d heldTrusted=%d",
+		delayedEchoRuns.Load() == 0 || heldEchoRuns.Load() == 0 || heldTrustedRuns.Load() == 0 ||
+		poisonedDeltaRuns.Load() == 0 {
+		t.Fatalf("anti-vacuity: echo=%d on=%d off=%d typed=%d voice=%d card=%d readback=%d trusted=%d close=%d delayed=%d heldEcho=%d heldTrusted=%d poisonedDelta=%d",
 			echoRuns.Load(), toggleOnRuns.Load(), toggleOffRuns.Load(), typedRuns.Load(), voiceRuns.Load(),
 			cardRuns.Load(), readbackRuns.Load(), trustedRuns.Load(), closeRuns.Load(), delayedEchoRuns.Load(),
-			heldEchoRuns.Load(), heldTrustedRuns.Load())
+			heldEchoRuns.Load(), heldTrustedRuns.Load(), poisonedDeltaRuns.Load())
 	}
 }
 
@@ -803,6 +837,40 @@ func TestDelayedEchoCaptionThroughEventPathWithMonotonicClock(t *testing.T) {
 		defer tr.lateMu.Unlock()
 		if tr.late.id != "run-late" {
 			t.Fatalf("old-spoke delayed echo caption triggered lateWords: late=%+v", tr.late)
+		}
+	})
+
+	t.Run("poisoned open line later delta does not pollute gate or lateWords", func(t *testing.T) {
+		fakeNow = t0
+		c := newGateConv(true)
+		c.updateEchoCancellation(true)
+		ended := fakeNow
+		fakeNow = ended.Add(time.Second)
+		c.mu.Lock()
+		c.handleLocked(0, event{kind: evUser, text: "echo", replace: true, final: false})
+		openEchoed := c.user != nil && c.user.echoed
+		c.mu.Unlock()
+		if !openEchoed {
+			t.Fatal("first delayed non-final frame did not open an echoed line")
+		}
+		fakeNow = ended.Add(2 * time.Second)
+		tr := lateTracker(c, t0)
+		c.mu.Lock()
+		c.runs = tr
+		c.handleLocked(0, event{kind: evUser, text: "echo-confirm", replace: true, final: true})
+		c.mu.Unlock()
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if len(c.history) != 1 || !c.history[0].echoed {
+			t.Fatalf("final frame of echoed line was not marked echoed: history=%+v", c.history)
+		}
+		if !c.gate.user.IsZero() || c.gate.openSince(ended, fakeNow) {
+			t.Fatalf("later delta of echoed line polluted gate.user: %v", c.gate.user)
+		}
+		tr.lateMu.Lock()
+		defer tr.lateMu.Unlock()
+		if tr.late.id != "run-late" {
+			t.Fatalf("later delta of echoed line triggered lateWords: late=%+v", tr.late)
 		}
 	})
 

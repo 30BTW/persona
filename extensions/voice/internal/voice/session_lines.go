@@ -234,8 +234,11 @@ func (c *conversation) userTextWithIDSource(upstreamID, text string, replace, fi
 }
 
 // captionLineEchoed reports whether a caption for spoke arriving at now is echoed (mu held), using an open line's
-// original speech start when one exists.
+// original speech start when one exists; a line already marked echoed stays echoed for every later delta.
 func (c *conversation) captionLineEchoed(now, spoke time.Time) bool {
+	if c.user != nil && c.user.echoed {
+		return true
+	}
 	startedAt := c.speechStartAt(now, spoke)
 	if c.user != nil && !c.user.startedAt.IsZero() {
 		startedAt = c.user.startedAt
