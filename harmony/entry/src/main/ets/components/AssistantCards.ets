@@ -86,6 +86,7 @@ import type { ConversationTray } from '../models/ConversationTrayWire';
 import {
   acceptConversationTray,
   assistantBoardRows,
+  needsTrayCount,
   parseConversationTray,
   projectTrayWithServerEntries,
   TaskTrayRow,
@@ -1889,6 +1890,7 @@ export struct AssistantCards {
     await presentation.performPageAction(found.key, spec.id, found.page, false).catch(() => {});
   }
   private trayCount(bucket: string): number {
+    if (bucket === 'needs') return needsTrayCount(this.trayRows);
     if (bucket === 'progress' && this.trayProjection.running.fromServer) return this.trayProjection.running.n;
     if (bucket === 'verify' && this.trayProjection.verify.fromServer) return this.trayProjection.verify.n;
     if (bucket === 'parked' && this.trayProjection.parked.fromServer) return this.trayProjection.parked.n;

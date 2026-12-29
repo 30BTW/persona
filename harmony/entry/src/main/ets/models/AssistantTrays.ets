@@ -62,6 +62,186 @@ function heldForBriefing(todo:TodoWorkspaceItem):boolean {
   return todo.hubView?.reason !== 'owner_decides';
 }
 
+function decisionDismissed(todo: TodoWorkspaceItem): boolean {
+  const review = todo.decisionReview;
+  const dismissal = Wire.text(review, 'dismissal_id').trim();
+  if (!dismissal) return false;
+  const reviews = Wire.rows(todo.supervision, 'reviews');
+  const latest = reviews.length ? Wire.text(reviews[reviews.length - 1], 'at') : '';
+  const roundAt = Wire.text(review, 'review_at');
+  return roundAt === (latest || roundAt);
+}
+
+function activeDecisionLater(todo: TodoWorkspaceItem): boolean {
+  const later = todo.decisionLater;
+  const roundAt = Wire.text(later, 'round_at').trim();
+  if (!roundAt) return false;
+  if (Wire.text(todo.decisionReview, 'dismissal_id').trim()) return false;
+  const askAt = Wire.text(todo.ask, 'asked_at').trim();
+  const reviewAt = Wire.text(todo.decisionReview, 'review_at').trim();
+  const current = askAt || reviewAt;
+  return !!current && roundAt === current;
+}
+
+function wireObjectPresent(data: Record<string, Object>, key: string): boolean {
+  const value = data[key];
+  return Wire.has(data, key) && value !== undefined && value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function recheckDecision(todo: TodoWorkspaceItem): boolean {
+  const data = todo.data();
+  if (Wire.text(data, 'freshness') !== 'recheck') return false;
+  if (wireObjectPresent(data, 'view')) {
+    const view = Wire.object(data, 'view');
+    const reason = Wire.text(view, 'reason');
+    if (reason !== 'owner_decides' && reason !== 'can_wait') return false;
+    const asks = Wire.rows(view, 'asks');
+    for (const ask of asks) {
+      if (Wire.text(ask, 'kind') !== 'decision' || Wire.text(ask, 'home') !== 'todo') return false;
+    }
+  } else if (wireObjectPresent(data, 'needs')) {
+    return Wire.text(Wire.object(data, 'needs'), 'kind') === 'decision';
+  }
+  const askPending = Wire.bool(data, 'ask_pending');
+  const askPresent = wireObjectPresent(data, 'ask');
+  const supervision = Wire.object(data, 'supervision');
+  return askPending || askPresent || Wire.text(supervision, 'state') === 'needs_user';
+}
+
+function isParkedTask(todo: TodoWorkspaceItem): boolean {
+  return Wire.text(todo.supervision, 'state') === 'parked' || todo.hubView?.section === 'waiting';
+}
+
+function todoHeldDelivery(todo: TodoWorkspaceItem): boolean {
+  return !todo.isDone() && !todo.cancelledAt && Wire.text(todo.delivery, 'unblock') === 'user' &&
+    ['pr', 'merged', 'off'].includes(Wire.text(todo.delivery, 'state'));
+}
+
+function isRolePipelineVisible(todo: TodoWorkspaceItem): boolean {
+  const rp = todo.rolePipeline;
+  if (!Object.keys(rp).length) return false;
+  if (todo.cancelledAt || todo.failedStartSuperseded === true || todo.phase === 'done' || todo.phase === 'cancelled') return false;
+  const state = Wire.text(rp, 'effective_state') || Wire.text(rp, 'state');
+  if (todo.isDone() && state !== 'failed') return false;
+  if (Wire.has(rp, 'visible_in_dock')) return Wire.bool(rp, 'visible_in_dock');
+  return !!state && !['completed', 'cancelled', 'closed', 'task_waiting'].includes(state);
+}
+
+function rolePipelineAttention(todo: TodoWorkspaceItem): string {
+  const rp = todo.rolePipeline;
+  if (!Object.keys(rp).length) return 'terminal';
+  const attention = Wire.text(rp, 'attention_state');
+  if (attention) return attention;
+  const state = Wire.text(rp, 'effective_state') || Wire.text(rp, 'state');
+  if (!state || ['completed', 'cancelled', 'closed', 'task_waiting'].includes(state)) return 'terminal';
+  if (Wire.has(rp, 'owner_action_required')) {
+    return Wire.bool(rp, 'owner_action_required') ? 'owner_action_required' : 'auto_processing';
+  }
+  return ['needs_user', 'blocked', 'failed', 'interrupted'].includes(state) ? 'owner_action_required' : 'auto_processing';
+}
+
+function rolePipelineParked(todo: TodoWorkspaceItem): boolean {
+  if (Wire.text(todo.supervision, 'state') === 'parked' || (Wire.has(todo.supervision, 'parked') && !!todo.supervision['parked'])) return true;
+  if (todo.hubView?.section === 'can_wait') return true;
+  return todo.wait !== undefined && Wire.text(todo.supervision, 'state') !== 'needs_user';
+}
+
+export function rolePipelineNeedsOwner(todo: TodoWorkspaceItem): boolean {
+  if (!isRolePipelineVisible(todo)) return false;
+  const rp = todo.rolePipeline;
+  if (rolePipelineAttention(todo) !== 'owner_action_required') return false;
+  if (rolePipelineParked(todo)) return false;
+  const effective = Wire.text(rp, 'effective_state') || Wire.text(rp, 'state');
+  if (!Wire.text(rp, 'attention_state') && typeof rp['owner_action_required'] !== 'boolean' &&
+    effective === 'needs_user' && Wire.text(todo.supervision, 'state') === 'needs_user' &&
+    (decisionDismissed(todo) || activeDecisionLater(todo))) return false;
+  return true;
+}
+
+function rolePipelineHasTrayTaskRequest(todo: TodoWorkspaceItem): boolean {
+  if (todoHeldDelivery(todo)) return true;
+  if (todo.quiet || heldForBriefing(todo) || todo.isDone() || !!todo.cancelledAt ||
+    decisionDismissed(todo) || activeDecisionLater(todo) || recheckDecision(todo)) return false;
+  if (todo.hubView?.section === 'needs_you') return true;
+  if (!todo.hubView) {
+    const outcome = Wire.text(todo.ask, 'outcome');
+    const ask = !!Wire.text(todo.ask, 'verdict') && !!Wire.text(todo.ask, 'asked_at');
+    return ask && outcome === 'decide';
+  }
+  return false;
+}
+
+export function rolePipelineDockOwnsCount(todo: TodoWorkspaceItem, hasLiveAsk: boolean = false): boolean {
+  if (!rolePipelineNeedsOwner(todo)) return false;
+  if (hasLiveAsk || rolePipelineHasTrayTaskRequest(todo)) return false;
+  const home = todo.origin.trim() || todo.effectiveDirectionId.trim() || todo.directionId.trim() ||
+    Wire.text(todo.data(), 'conversation_id').trim() || Wire.text(todo.supervision, 'supervisor').trim();
+  return !home;
+}
+
+function todoHasOpenDecision(todo: TodoWorkspaceItem): boolean {
+  if (todo.isDone() || !!todo.cancelledAt || isParkedTask(todo)) return false;
+  if (decisionDismissed(todo) || activeDecisionLater(todo) || heldForBriefing(todo) || recheckDecision(todo)) return false;
+  const review = Wire.text(todo.supervision, 'state');
+  const ask = !!Wire.text(todo.ask, 'verdict') && !!Wire.text(todo.ask, 'asked_at');
+  return ask || ['needs_user', 'user_check'].includes(review) || (!todo.failedStartSuperseded && rolePipelineNeedsOwner(todo));
+}
+
+function todoDirectDecision(todo: TodoWorkspaceItem, review: string, ask: boolean, outcome: string): boolean {
+  return !todo.isDone() && (['user_check', 'needs_user'].includes(review) ||
+    ask && (!!Wire.text(todo.ask, 'question') || (Array.isArray(todo.ask['options']) && (todo.ask['options'] as Object[]).length > 0) ||
+      !outcome || outcome === 'decide' || !!Wire.text(todo.ask, 'why_owner')));
+}
+
+function canCarryParent(parent: TodoWorkspaceItem, includedById: Map<string, TodoWorkspaceItem>, conversation: string, main: string,
+  isMain: boolean): boolean {
+  if (parent.isDone() || !!parent.cancelledAt || isParkedTask(parent) || parent.quiet) return false;
+  if (!todoHasOpenDecision(parent) && !todoHeldDelivery(parent)) return false;
+  if (rolePipelineDockOwnsCount(parent, false)) return false;
+  const inCurrentOrMain = includedById.has(parent.id) || (!isMain && !!main && parent.origin === main);
+  if (!inCurrentOrMain) return false;
+  const review = Wire.text(parent.supervision, 'state');
+  const ask = !!Wire.text(parent.ask, 'verdict') && !!Wire.text(parent.ask, 'asked_at');
+  const outcome = Wire.text(parent.ask, 'outcome');
+  const direct = todoDirectDecision(parent, review, ask, outcome);
+  const pipeline = rolePipelineNeedsOwner(parent);
+  const canWait = heldForBriefing(parent) && parent.hubView?.section === 'can_wait';
+  const held = todoHeldDelivery(parent);
+  const failed = !!parent.startError;
+  const mainConv = isMain ? conversation : main;
+  const mainRoutesOut = failed ? parent.origin !== mainConv : (!held && !direct && !pipeline && !canWait);
+  if ((isMain || (!isMain && !!main && parent.origin === main)) && mainRoutesOut) return false;
+  return true;
+}
+
+function visibleWaitingParentId(step: TodoWorkspaceItem, byId: Map<string, TodoWorkspaceItem>, includedById: Map<string, TodoWorkspaceItem>,
+  conversation: string, main: string, isMain: boolean): string {
+  if (!step.partOf || step.partOf === step.id || step.id.startsWith('todo_od_') || step.isDone()) return '';
+  if (!todoHasOpenDecision(step)) return '';
+  const seen = new Set<string>();
+  seen.add(step.id);
+  let root: string = '';
+  let id: string = step.partOf;
+  while (id && !seen.has(id)) {
+    seen.add(id);
+    const parent = byId.get(id);
+    if (!parent) break;
+    if (parent.isDone()) break;
+    if (canCarryParent(parent, includedById, conversation, main, isMain)) root = id;
+    if (id.startsWith('todo_od_')) break;
+    id = parent.partOf;
+  }
+  return root;
+}
+
+export function needsTrayCount(rows: TaskTrayRow[]): number {
+  let count: number = 0;
+  for (const row of rows) {
+    if (row.bucket === 'needs' && !row.uncounted) count++;
+  }
+  return count;
+}
+
 function statusOf(todo:TodoWorkspaceItem, agents:TodoWorkspaceAgent[], lookup:Map<string,ResourceRow>):string {
   if (todo.startError) return 'failed';
   if (todo.isDone()) return 'done';
@@ -283,6 +463,8 @@ export function assistantTrayRows(directory:Fields[], sessions:ResourceRow[], it
   }
   const cards=new Map<string,string>(), slots=new Map<string,string>(), dates=new Map<string,number>(), todoPlans=new Map<string,Fields>();
   const todos=directory.filter((t:Fields) => !!Wire.text(t,'id') && Wire.text(t,'manager',manager)===manager).map((t:Fields) => new TodoWorkspaceItem(t,manager));
+  const todosById=new Map<string,TodoWorkspaceItem>();
+  for (const todo of todos) todosById.set(todo.id,todo);
   for (const id of Object.keys(plans).sort()) {
     const plan=Wire.record(plans[id]);
     if (Wire.text(plan,'conversation')!==conversation) continue;
@@ -293,6 +475,8 @@ export function assistantTrayRows(directory:Fields[], sessions:ResourceRow[], it
   }
   for (const item of items) if (['task','receipt','report','review'].includes(Wire.text(item,'kind'))) cards.set(Wire.text(item,'ref'),Wire.text(item,'at'));
   const included=todos.filter((t:TodoWorkspaceItem) => isMain || t.origin===conversation || slots.has(t.id) || cards.has(t.id));
+  const includedById=new Map<string,TodoWorkspaceItem>();
+  for (const todo of included) includedById.set(todo.id,todo);
   const when=(t:TodoWorkspaceItem):number => dates.get(t.id) ?? (date(t.createdAt) || date(cards.get(t.id) || ''));
   const slot=(t:TodoWorkspaceItem):string => slots.get(t.id) || 'task:'+t.id;
   const home=new Map<string,string>(), folded=new Set<string>();
@@ -312,6 +496,10 @@ export function assistantTrayRows(directory:Fields[], sessions:ResourceRow[], it
   }
   for (const todo of included) {
     const active=todo.isDone() ? [] : todo.activeAgents(), own=active.filter((a:TodoWorkspaceAgent) => home.get(pair(a.machineId,a.sessionId))===todo.id);
+    if (visibleWaitingParentId(todo,todosById,includedById,conversation,main,isMain)) {
+      for (const agent of active) folded.add(pair(agent.machineId,agent.sessionId));
+      continue;
+    }
     let status=statusOf(todo,active,lookup);
     if (status==='not_started' && !todo.isDone()) {
       const rolled=activeChildTrayStatus(todo.id,todos,lookup);
@@ -324,7 +512,8 @@ export function assistantTrayRows(directory:Fields[], sessions:ResourceRow[], it
     const nowAsks=own.map((a:TodoWorkspaceAgent) => asking.get(pair(a.machineId,a.sessionId))).filter((at:number|undefined):boolean => at!==undefined);
     const heldDelivery=todo.isDone() ? false : Wire.text(todo.delivery,'unblock')==='user' && ['pr','merged','off'].includes(Wire.text(todo.delivery,'state'));
     const briefingHeld=heldForBriefing(todo) && !nowAsks.length && !heldDelivery;
-    if (briefingHeld && !['working','waiting'].includes(status)) {
+    const canWaitListed=briefingHeld && todo.hubView?.section === 'can_wait';
+    if (briefingHeld && !canWaitListed && !['working','waiting'].includes(status)) {
       for (const agent of active) folded.add(pair(agent.machineId,agent.sessionId));
       continue;
     }
@@ -333,24 +522,35 @@ export function assistantTrayRows(directory:Fields[], sessions:ResourceRow[], it
     const reviewing=!todo.isDone() && review==='pending_review' && reviewAt>0 && now-reviewAt<hour;
     const ask=!todo.isDone() && !!Wire.text(todo.ask,'verdict') && !!Wire.text(todo.ask,'asked_at');
     const outcome=Wire.text(todo.ask,'outcome');
-    const directDecision=!todo.isDone() && (['user_check','needs_user'].includes(review) ||
-      ask && (!!Wire.text(todo.ask,'question') || (Array.isArray(todo.ask['options']) && (todo.ask['options'] as Object[]).length>0) ||
-        !outcome || outcome==='decide' || !!Wire.text(todo.ask,'why_owner')));
-    const decide=!briefingHeld && (ask || !todo.isDone() && (['user_check','needs_user'].includes(review) || review==='pending_review' && !reviewing));
+    const parked=isParkedTask(todo);
+    const ownerActionDeferred=decisionDismissed(todo) || activeDecisionLater(todo);
+    const quiet=todo.quiet;
+    const pipeline=rolePipelineNeedsOwner(todo);
+    const dockOwned=pipeline && rolePipelineDockOwnsCount(todo, nowAsks.length > 0);
+    const directDecision=todoDirectDecision(todo,review,ask,outcome);
     const held=!todo.isDone() && Wire.text(todo.delivery,'unblock')==='user' && ['pr','merged','off'].includes(Wire.text(todo.delivery,'state'));
+    const recheckHidden=!held && !nowAsks.length && recheckDecision(todo);
+    const pipelineActive=pipeline && !briefingHeld && !ownerActionDeferred && !recheckHidden && !todo.failedStartSuperseded;
+    const pipelineTray=dockOwned || pipelineActive;
+    const decide=!briefingHeld && !parked && !ownerActionDeferred && !recheckHidden && (ask || !todo.isDone() && (['user_check','needs_user'].includes(review) || review==='pending_review' && !reviewing));
     const failed=status==='failed', supervised=!!Wire.text(sup,'supervisor').trim();
     const sessionKeys=own.map((a:TodoWorkspaceAgent)=>pair(a.machineId,a.sessionId));
     const supervisorHoldsAll=supervised && sessionKeys.some((key:string)=>routed.has(key)) &&
       !sessionKeys.some((key:string)=>userCards.has(key));
-    const legacyWaits=briefingHeld ? false : failed ? !supervised : ['needs_you','interrupted'].includes(status) && !supervisorHoldsAll;
+    const supervisedInterrupted=status==='interrupted' && supervised;
+    const legacyWaits=recheckHidden ? false : briefingHeld || parked ? false : failed ? !supervised && !todo.failedStartSuperseded :
+      ['needs_you','interrupted'].includes(status) && !supervisorHoldsAll && !supervisedInterrupted &&
+        !ownerActionDeferred && !todo.failedStartSuperseded;
     const replaced=failed && relatedTodoMembers(todos,todo).some((other:TodoWorkspaceItem) => other.id!==todo.id && !!other.doneAt && !other.startError);
     const stale=todo.hubView?.section==='shelved' || (!todo.hubView && todo.kind!=='concern' && (todo.origin || todo.agents.length) &&
       !(todo.dueBy>=now) && ['not_started','followup','waiting'].includes(status) && !todo.prUrl && !review && now-last>=48*hour);
     let bucket='progress', order=4;
     if (nowAsks.length && (!isMain || !failed)) { bucket='needs'; order=0; }
-    else if (legacyWaits || held || decide) {
-      // These entries belong to Needs You in a regular conversation. Its main supervisor only shows direct decisions.
-      if (isMain && (failed || !held && !directDecision)) {
+    else if (legacyWaits || held || decide || pipelineTray || canWaitListed) {
+      // These entries belong to Needs You in a regular conversation. Its main supervisor only shows direct decisions,
+      // its own failed starts, and cardless pipeline owner actions.
+      const mainRoutesOut=failed ? todo.origin!==conversation : (!held && !directDecision && !pipelineTray && !canWaitListed);
+      if (isMain && mainRoutesOut) {
         for (const agent of active) folded.add(pair(agent.machineId,agent.sessionId));
         continue;
       }
@@ -363,6 +563,7 @@ export function assistantTrayRows(directory:Fields[], sessions:ResourceRow[], it
     const raw=Wire.parse(todo.raw), resource=ResourceRow.from(raw,'todo'); resource.manager=manager; resource.group=group;
     const linked:ResourceRow[]=[]; for(const a of active) { const row=lookup.get(pair(a.machineId,a.sessionId)); if(row) linked.push(row); }
     const row=new TaskTrayRow('todo',todo.id,bucket,held ? 'needs_you' : status,todo.title,taskNote(todo,linked),raw,resource);
+    if (bucket === 'needs') row.uncounted = canWaitListed || quiet || dockOwned;
     row.agentCount=active.length;
     if (row.status === 'needs_you') {
       const request = requests.filter((req:TrayRequest) => !req.delegating && active.some((agent:TodoWorkspaceAgent) =>

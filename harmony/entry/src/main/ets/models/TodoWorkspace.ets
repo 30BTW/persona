@@ -506,6 +506,11 @@ export class TodoWorkspaceItem implements PrerequisiteTodoInput {
   spaces: TodoWorkspaceSpace[] = [];
   ask: Record<string, Object> = {};
   supervision: Record<string, Object> = {};
+  decisionReview: Record<string, Object> = {};
+  decisionLater: Record<string, Object> = {};
+  rolePipeline: Record<string, Object> = {};
+  quiet: boolean = false;
+  failedStartSuperseded: boolean = false;
   delivery: Record<string, Object> = {};
   check: Record<string, Object> = {};
   thread: Record<string, Object> = {};
@@ -513,6 +518,7 @@ export class TodoWorkspaceItem implements PrerequisiteTodoInput {
   brief: Record<string, Object> = {};
   lineage: Record<string, Object>[] = [];
   section: string = '';
+  phase: string = '';
   steps: string[] = [];
   scheduleOnly: boolean = false;
   somedayUntil: string = '';
@@ -577,6 +583,11 @@ export class TodoWorkspaceItem implements PrerequisiteTodoInput {
     this.spaces = Wire.rows(data, 'spaces').map((item: Record<string, Object>) => new TodoWorkspaceSpace(item));
     this.ask = Wire.object(data, 'ask');
     this.supervision = Wire.object(data, 'supervision');
+    this.decisionReview = Wire.object(data, 'decision_review');
+    this.decisionLater = Wire.object(data, 'decision_later');
+    this.rolePipeline = Wire.object(data, 'role_pipeline');
+    this.quiet = Wire.bool(data, 'quiet');
+    this.failedStartSuperseded = Wire.bool(data, 'failed_start_superseded');
     this.autoReviewRunning = Wire.bool(this.supervision, 'auto_review_running');
     this.autoReview = parseTodoAutoReview(Wire.object(this.supervision, 'auto_review'));
     this.delivery = Wire.object(data, 'delivery');
@@ -586,6 +597,7 @@ export class TodoWorkspaceItem implements PrerequisiteTodoInput {
     this.brief = Wire.object(data, 'brief');
     this.lineage = Wire.rows(data, 'lineage');
     this.section = Wire.text(data, 'section').trim();
+    this.phase = Wire.text(data, 'phase').trim();
     this.scheduleOnly = Wire.bool(data, 'schedule_only');
     this.somedayUntil = Wire.text(data, 'someday_until');
     const stepList: string[] = [];
