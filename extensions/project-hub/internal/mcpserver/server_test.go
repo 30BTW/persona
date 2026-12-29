@@ -124,7 +124,7 @@ func TestProtocolLifecycleAndErrors(t *testing.T) {
 	}
 	initRes := replies[0]["result"].(map[string]any)
 	info := initRes["serverInfo"].(map[string]any)
-	if initRes["protocolVersion"] != ProtocolVersion || info["name"] != "projecthub" || info["version"] != "0.9.2" {
+	if initRes["protocolVersion"] != ProtocolVersion || info["name"] != "projecthub" || info["version"] != "0.9.3" {
 		t.Fatalf("initialize 返回不符：%+v", initRes)
 	}
 	if _, ok := replies[1]["result"]; !ok || replies[1]["id"] != "p2" {

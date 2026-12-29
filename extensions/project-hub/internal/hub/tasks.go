@@ -521,14 +521,14 @@ func updateTodoMap(req ext.UpdateTodoRequest) map[string]any {
 	return body
 }
 
-// endOfLocalDay is the next calendar day minus one second in the hub timezone, avoiding a 24h
-// assumption across DST.
+// endOfLocalDay is 23:59:59 of the day in the hub timezone. It is built from the date, because a
+// zone that changes clocks at midnight has days without a 00:00 to count from.
 func endOfLocalDay(zone *time.Location, day string) (time.Time, error) {
-	when, err := time.ParseInLocation(time.DateOnly, day, zone)
+	when, err := time.Parse(time.DateOnly, day)
 	if err != nil {
 		return time.Time{}, err
 	}
-	return when.AddDate(0, 0, 1).Add(-time.Second), nil
+	return time.Date(when.Year(), when.Month(), when.Day(), 23, 59, 59, 0, zone), nil
 }
 
 func taskUpdateBody(req ext.UpdateTodoRequest, zone *time.Location) (ext.UpdateTaskRequest, error) {

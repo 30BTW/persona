@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/sdk/go/ext"
 )
@@ -537,3 +538,34 @@ func TestNewOpIDIsUUID(t *testing.T) {
 }
 
 func ptrString(v string) *string { return &v }
+
+// An owner who switches the personal module off must not have its rows edited through another route.
+func TestPersonalWriteWithModuleOffDoesNotUseOtherRoutes(t *testing.T) {
+	c, calls := newTaskHub(t, func(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) })
+	c.setGeneration(genTasks)
+	title := "清单"
+	if _, _, err := c.UpdateTodo(t.Context(), "person-1", DomainPersonal, ext.UpdateTodoRequest{Title: &title}, nil); err == nil {
+		t.Fatal("want the module's refusal")
+	}
+	if len(*calls) != 1 || (*calls)[0].method != http.MethodPatch || (*calls)[0].path != personalItemsPath+"/person-1" {
+		t.Fatalf("calls = %+v, want only the personal item PATCH", *calls)
+	}
+}
+
+// Havana and Beirut skip 00:00 when clocks go forward; Nuuk skips the last hour of the day before.
+func TestEndOfLocalDayStaysOnTheDay(t *testing.T) {
+	for _, name := range []string{"UTC", "Asia/Shanghai", "America/New_York", "America/Nuuk", "America/Havana", "Asia/Beirut"} {
+		zone, err := time.LoadLocation(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for day := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC); day.Year() == 2026; day = day.AddDate(0, 0, 1) {
+			want := day.Format(time.DateOnly)
+			got, err := endOfLocalDay(zone, want)
+			next := day.AddDate(0, 0, 1).Format(time.DateOnly)
+			if err != nil || got.Format(time.DateOnly) != want || (got.Format(time.TimeOnly) != "23:59:59" && got.Add(time.Second).Format(time.DateOnly) != next) {
+				t.Fatalf("%s %s: got %v err=%v", name, want, got, err)
+			}
+		}
+	}
+}
