@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"html"
 	"io"
+	"io/fs"
 	"mime"
 	"net/http"
 	"net/url"
@@ -212,67 +213,85 @@ func signInAvatarURL(prefix, variant, rev string) string {
 }
 
 func (h *Hub) resolveSignInIdentity(ctx context.Context, lang i18n.Lang, prefix string) resolvedSignInIdentity {
-	lookSwapMu.RLock()
-	defer lookSwapMu.RUnlock()
-	return h.resolveSignInIdentityLocked(ctx, lang, prefix)
+	res, _ := h.resolveSignInIdentityWithFile(ctx, lang, prefix, "")
+	return res
 }
 
-func (h *Hub) resolveSignInIdentityLocked(ctx context.Context, lang i18n.Lang, prefix string) resolvedSignInIdentity {
+// resolveSignInIdentityWithFile resolves the sign-in branding and, when variant is "light" or "dark", opens that
+// avatar file. Local looks are read under lookSwapMu.RLock; extension looks live in memory (MapFS) and may fetch
+// from a manager on cache miss, so they run outside lookSwapMu to avoid stalling swaps.
+func (h *Hub) resolveSignInIdentityWithFile(ctx context.Context, lang i18n.Lang, prefix, variant string) (resolvedSignInIdentity, fs.File) {
 	res := resolvedSignInIdentity{
-		identity: signInIdentity{
-			AssistantName: defaultBrandName,
-			LookID:        extension.DefaultLook,
-		},
+		customName: h.customDefaultManagerName(ctx),
+		identity:   signInIdentity{AssistantName: defaultBrandName, LookID: extension.DefaultLook},
 	}
-	customName := h.customDefaultManagerName(ctx)
-	res.customName = customName
-
 	chosenID := extension.DefaultLook
 	if c, err := h.lookChoice(ctx); err == nil && c != nil {
 		if norm := compat.Looks(c.ID); norm != "" {
 			chosenID = norm
 		}
 	}
-	if chosenID != extension.DefaultLook {
-		if pkg, err := h.personaPackageLocked(chosenID); err == nil && pkg != nil {
-			if info, err := h.personaInfo(pkg); err == nil {
-				var m signInLookManifest
-				if json.Unmarshal(info.Manifest, &m) == nil {
-					lightCand := pickSignInAvatarFile(m, signInAvatarTargetPx, false)
-					if lightFile, err := pkg.file(lightCand); err == nil {
-						darkCand := pickSignInAvatarFile(m, signInAvatarTargetPx, true)
-						darkFile, err := pkg.file(darkCand)
-						if err != nil {
-							darkFile = lightFile
-						}
-						res.pkg = pkg
-						res.lightFile = lightFile
-						res.darkFile = darkFile
-						res.lightSVG = strings.HasSuffix(strings.ToLower(lightFile), ".svg")
-						res.darkSVG = strings.HasSuffix(strings.ToLower(darkFile), ".svg")
-						res.lookName = strings.TrimSpace(m.Name)
-						if len(m.Names) > 0 {
-							res.lookNames = m.Names
-						}
-						res.identity.LookID = pkg.id
-						res.identity.LookRev = info.Rev
-						res.identity.AvatarLight = signInAvatarURL(prefix, "light", info.Rev)
-						res.identity.AvatarDark = signInAvatarURL(prefix, "dark", info.Rev)
-						res.identity.Accent = extractSignInAccent(m)
-					}
-				}
+	applyPkg := func(pkg *personaPackage) fs.File {
+		info, err := h.personaInfo(pkg)
+		var m signInLookManifest
+		if err != nil || json.Unmarshal(info.Manifest, &m) != nil {
+			return nil
+		}
+		lightFile, err := pkg.file(pickSignInAvatarFile(m, signInAvatarTargetPx, false))
+		if err != nil {
+			return nil
+		}
+		darkFile, err := pkg.file(pickSignInAvatarFile(m, signInAvatarTargetPx, true))
+		if err != nil {
+			darkFile = lightFile
+		}
+		var opened fs.File
+		if variant != "" {
+			target := lightFile
+			if variant == "dark" {
+				target = darkFile
+			}
+			if opened, err = pkg.fsys.Open(target); err != nil {
+				return nil
+			}
+		}
+		res.pkg, res.lightFile, res.darkFile = pkg, lightFile, darkFile
+		res.lightSVG = strings.HasSuffix(strings.ToLower(lightFile), ".svg")
+		res.darkSVG = strings.HasSuffix(strings.ToLower(darkFile), ".svg")
+		res.lookName = strings.TrimSpace(m.Name)
+		if len(m.Names) > 0 {
+			res.lookNames = m.Names
+		}
+		res.identity = signInIdentity{
+			AssistantName: defaultBrandName, LookID: pkg.id, LookRev: info.Rev,
+			AvatarLight: signInAvatarURL(prefix, "light", info.Rev),
+			AvatarDark:  signInAvatarURL(prefix, "dark", info.Rev),
+			Accent:      extractSignInAccent(m),
+		}
+		return opened
+	}
+	var opened fs.File
+	if chosenID != extension.DefaultLook && personaIDPattern.MatchString(chosenID) {
+		var local bool
+		lookSwapMu.RLock()
+		if pkg, err := h.localPersonaPackageLocked(chosenID); err == nil && pkg != nil {
+			local, opened = true, applyPkg(pkg)
+		}
+		lookSwapMu.RUnlock()
+		if !local {
+			if ext := h.extensionLookByID(chosenID); ext != nil {
+				opened = applyPkg(ext)
 			}
 		}
 	}
-
-	if customName != "" {
-		res.identity.AssistantName = customName
+	if res.customName != "" {
+		res.identity.AssistantName = res.customName
 	} else if res.identity.LookID != extension.DefaultLook {
 		if loc := localizedLookName(res.lookName, res.lookNames, lang); loc != "" {
 			res.identity.AssistantName = loc
 		}
 	}
-	return res
+	return res, opened
 }
 
 // meshSignInIdentity builds the center hub's compact sign-in branding for hubRecord. Returns nil when the hub
@@ -411,10 +430,11 @@ func (h *Hub) serveSignInAvatar(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	lookSwapMu.RLock()
-	res := h.resolveSignInIdentityLocked(r.Context(), i18n.Default, "")
-	if res.pkg == nil {
-		lookSwapMu.RUnlock()
+	res, f := h.resolveSignInIdentityWithFile(r.Context(), i18n.Default, "", variant)
+	if res.pkg == nil || f == nil {
+		if f != nil {
+			_ = f.Close()
+		}
 		http.NotFound(w, r)
 		return
 	}
@@ -422,14 +442,7 @@ func (h *Hub) serveSignInAvatar(w http.ResponseWriter, r *http.Request) {
 	if variant == "dark" {
 		file = res.darkFile
 	}
-	f, err := res.pkg.fsys.Open(file)
-	if err != nil {
-		lookSwapMu.RUnlock()
-		http.NotFound(w, r)
-		return
-	}
 	rev := res.identity.LookRev
-	lookSwapMu.RUnlock()
 	defer f.Close()
 
 	ct := mime.TypeByExtension(path.Ext(file))

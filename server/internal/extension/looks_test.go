@@ -2,12 +2,15 @@ package extension
 
 import (
 	"bytes"
+	"encoding/json"
 	"image"
 	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/extwire"
 )
 
 func examplePackage() string {
@@ -322,5 +325,60 @@ func TestLookRefCacheDetectsOnDiskChanges(t *testing.T) {
 	d2, _, err := cache.ReadRef("k", dir, l)
 	if err != nil || d2 == "" || d2 == d1 {
 		t.Fatalf("edited SVG did not change cached digest: d1=%q d2=%q err=%v", d1, d2, err)
+	}
+}
+
+func TestBuildLookRefsAndReadLookBundle(t *testing.T) {
+	exDir := t.TempDir()
+	if err := os.CopyFS(exDir, os.DirFS(filepath.Join("..", "..", "..", "schema", "extension", "examples", "example-looks"))); err != nil {
+		t.Fatal(err)
+	}
+	customDir := filepath.Join("..", "..", "..", "extensions", "custom-looks")
+	load := func(dir string) *Extension {
+		t.Helper()
+		raw, err := os.ReadFile(filepath.Join(dir, ManifestFile))
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, err := Parse(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &Extension{Dir: dir, Record: Record{ID: m.ID, Version: m.Version}, Full: m, Manifest: m}
+	}
+	exExt, customExt := load(exDir), load(customDir)
+	var cache LookRefCache
+	refs := append(cache.BuildLookRefs(exExt, nil), cache.BuildLookRefs(customExt, nil)...)
+	if len(refs) != 9 {
+		t.Fatalf("BuildLookRefs = %d, want 9", len(refs))
+	}
+	raw, err := json.Marshal(refs)
+	if err != nil || len(raw) >= 64<<10 {
+		t.Fatalf("LookRefs payload = %d bytes (err=%v), want < 64 KiB", len(raw), err)
+	}
+	byID := map[string]extwire.LookRef{}
+	for _, r := range refs {
+		var item struct{ ID string }
+		_ = json.Unmarshal(r.Item, &item)
+		byID[item.ID] = r
+	}
+	if !byID["nwverse"].Tiered || byID["aurora"].Tiered {
+		t.Fatalf("unexpected Tiered flags: nwverse=%v aurora=%v", byID["nwverse"].Tiered, byID["aurora"].Tiered)
+	}
+	svgPath := filepath.Join(exDir, "looks", "aurora", "avatar.svg")
+	origSVG, err := os.ReadFile(svgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(svgPath, []byte(strings.Replace(string(origSVG), "<title>", `<script>void 0</script><title>`, 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bAurora, ok := ReadLookBundle(exExt, "aurora", nil)
+	if !ok || bAurora.Digest != byID["aurora"].Digest || strings.Contains(string(bAurora.Files["looks/aurora/avatar.svg"]), "script") {
+		t.Fatalf("aurora bundle: ok=%v digest=%q want=%q", ok, bAurora.Digest, byID["aurora"].Digest)
+	}
+	bNW, ok := ReadLookBundle(customExt, "nwverse", nil)
+	if !ok || bNW.Digest != byID["nwverse"].Digest || len(bNW.Files["tiers/cosmic/persona.json"]) == 0 || len(bNW.Files["pet/idle.png"]) == 0 {
+		t.Fatalf("nwverse bundle: ok=%v digest=%q want=%q", ok, bNW.Digest, byID["nwverse"].Digest)
 	}
 }

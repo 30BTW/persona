@@ -245,20 +245,6 @@ func (h *Hub) localPersonaPackageLocked(id string) (*personaPackage, error) {
 	return nil, dirErr
 }
 
-func (h *Hub) personaPackageLocked(id string) (*personaPackage, error) {
-	if !personaIDPattern.MatchString(id) {
-		return nil, fmt.Errorf("no persona %q", id)
-	}
-	p, dirErr := h.localPersonaPackageLocked(id)
-	if dirErr == nil {
-		return p, nil
-	}
-	if ext := h.extensionLookByID(id); ext != nil {
-		return ext, nil
-	}
-	return nil, dirErr
-}
-
 // personas lists the packages that check out, each as a phone sees it (a tiered one at its current tier).
 func (h *Hub) personas() []personaInfo {
 	extPkgs := h.extensionLooks()
