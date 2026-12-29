@@ -75,6 +75,9 @@ func (e *Engine) ackStandaloneLocked(kind, id string, uu UserUpdate) (string, er
 	uu.AckTimelineThrough, uu.AckTimelineHash, uu.Name = nil, "", ""
 	// Caller metadata is not part of the standalone acknowledgment payload.
 	uu.NotOwner, uu.SensitiveCategories = false, nil
+	// LocalOnly is a server-side routing flag (json:"-"), set after raw-arg validation; it is not a caller field
+	// and must not make the standalone payload look combined.
+	uu.LocalOnly = false
 	if !reflect.ValueOf(uu).IsZero() {
 		return "", errAckOtherFields
 	}
