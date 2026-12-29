@@ -316,26 +316,39 @@ func (s *IMAP) withConnTimeoutRetry(ctx context.Context, a *MailAccount, op stri
 				return nil
 			}
 			step = ""
-			// A try past its time or given up on closed the connection itself: that is no news about the server.
-			// Intentional size-limit aborts (not requesting a fallback reconnect), size-probe protocol anomalies,
-			// and deterministic UIDVALIDITY conflicts also must not retry or mask the error as UnreachableError.
-			var fallback *reconnectForFallback
-			isFallback := errors.As(err, &fallback)
-			if errors.Is(err, ErrUIDValidityChanged) || errors.Is(err, ErrUnexpectedFetchResponse) {
+			var responseTooLarge *ResponseTooLargeError
+			if errors.As(err, &responseTooLarge) || isResponseBudgetError(err) {
 				if ConnEnded(c, err) {
 					why = s.Discard(a.ID.String(), c)
 				}
-			} else if !errors.Is(err, ErrTimedOut) && (!errors.Is(err, ErrMessageTooLarge) || isFallback) && ctx.Err() == nil && ConnEnded(c, err) {
-				why = s.Discard(a.ID.String(), c)
-				retryable = true
-				lost = !errors.Is(err, ErrMessageTooLarge)
-				if isFallback && maxTries < maxFallbackTries {
-					maxTries++
+				err = &ResponseTooLargeError{}
+			} else {
+				// A try past its time or given up on closed the connection itself: that is no news about the server.
+				// Intentional size-limit aborts (not requesting a fallback reconnect), size-probe protocol anomalies,
+				// and deterministic UIDVALIDITY conflicts also must not retry or mask the error as UnreachableError.
+				var fallback *reconnectForFallback
+				isFallback := errors.As(err, &fallback)
+				if errors.Is(err, ErrUIDValidityChanged) || errors.Is(err, ErrUnexpectedFetchResponse) {
+					if ConnEnded(c, err) {
+						why = s.Discard(a.ID.String(), c)
+					}
+				} else if !errors.Is(err, ErrTimedOut) && (!errors.Is(err, ErrMessageTooLarge) || isFallback) && ctx.Err() == nil && ConnEnded(c, err) {
+					why = s.Discard(a.ID.String(), c)
+					retryable = true
+					lost = !errors.Is(err, ErrMessageTooLarge)
+					if isFallback && maxTries < maxFallbackTries {
+						maxTries++
+					}
 				}
 			}
 		} else {
-			retryable = IsConnError(err)
-			lost = retryable && NetworkError(err)
+			var responseTooLarge *ResponseTooLargeError
+			if errors.As(err, &responseTooLarge) || isResponseBudgetError(err) {
+				err = &ResponseTooLargeError{}
+			} else {
+				retryable = IsConnError(err)
+				lost = retryable && NetworkError(err)
+			}
 		}
 		retry := retryable && try < maxTries && opCtx.Err() == nil && (canRetry == nil || canRetry())
 		// A refused login is logged when it starts or its answer changes, not again on every round.
@@ -442,6 +455,10 @@ func NetworkError(err error) bool {
 // reconnect is worth trying.
 func IsConnError(err error) bool {
 	if err == nil {
+		return false
+	}
+	var responseTooLarge *ResponseTooLargeError
+	if errors.As(err, &responseTooLarge) || isResponseBudgetError(err) {
 		return false
 	}
 	var ie *imap.Error

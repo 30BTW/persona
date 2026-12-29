@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"pgregory.net/rapid"
 )
 
 var placeholderPattern = regexp.MustCompile(`\{[a-zA-Z0-9_]+\}`)
@@ -51,6 +53,8 @@ func TestCatalogTrilingualParityAndOversizedErrorKeys(t *testing.T) {
 		{"mail-errors.message_too_large_sized", Args{"size": "60 MiB", "limit": "50 MiB"}},
 		{"mail-errors.attachment_too_large", nil},
 		{"mail-errors.response_too_large", nil},
+		{"mail-errors.list_too_large", nil},
+		{"mail-errors.list_incomplete", nil},
 	}
 	for _, tc := range requiredOversized {
 		enText := T(En, tc.key, tc.args)
@@ -63,4 +67,33 @@ func TestCatalogTrilingualParityAndOversizedErrorKeys(t *testing.T) {
 			t.Fatalf("key %q fell back to English: en=%q zh=%q ja=%q", tc.key, enText, zhText, jaText)
 		}
 	}
+}
+
+func TestCatalogRapidTrilingualKeys(t *testing.T) {
+	keys := make([]string, 0, len(messages[En]))
+	for k := range messages[En] {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	rapid.Check(t, func(rt *rapid.T) {
+		key := rapid.SampledFrom(keys).Draw(rt, "key")
+		args := Args{}
+		for _, ph := range placeholderPattern.FindAllString(messages[En][key], -1) {
+			name := strings.TrimSuffix(strings.TrimPrefix(ph, "{"), "}")
+			if _, ok := args[name]; !ok {
+				args[name] = rapid.StringMatching(`[a-z0-9]{1,8}`).Draw(rt, "arg_"+name)
+			}
+		}
+		for _, lang := range []Lang{En, Ja, ZhHans} {
+			got := T(lang, key, args)
+			if strings.TrimSpace(got) == "" {
+				rt.Fatalf("%s %q rendered empty", lang, key)
+			}
+			for name := range args {
+				if strings.Contains(got, "{"+name+"}") {
+					rt.Fatalf("%s %q left placeholder {%s} in %q", lang, key, name, got)
+				}
+			}
+		}
+	})
 }

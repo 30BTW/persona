@@ -386,10 +386,12 @@ func (s *IMAP) listOne(ctx context.Context, a *MailAccount, mailbox string, limi
 		// otherwise run the page past its deadline. Once little time is left the page ends here and the rest comes
 		// with the next one.
 		fetch := s.pageFetchLimits()
+		requestedEnd := len(uids)
 		for i := nextBatch; i < len(uids); i += fetch.Batch {
 			// The first batch on a connection is new work or the retry of an already started batch.
 			if i > nextBatch && time.Now().After(deadline.Add(-fetch.Reserve)) {
 				res.HasMore, res.NextBeforeUID = true, uint32(uids[i-1])
+				requestedEnd = i
 				break
 			}
 			batchUIDs := uids[i:min(i+fetch.Batch, len(uids))]
@@ -486,6 +488,9 @@ func (s *IMAP) listOne(ctx context.Context, a *MailAccount, mailbox string, limi
 				appendSummaries(msgs, nil)
 			}
 		}
+		if missing := missingFetchUIDCount(uids, doneUIDs, requestedEnd); missing > 0 {
+			return FailedAt("fetch", &MissingFetchUIDError{Missing: missing})
+		}
 		sort.SliceStable(res.Messages, func(i, j int) bool {
 			return res.Messages[i].UID > res.Messages[j].UID
 		})
@@ -495,6 +500,24 @@ func (s *IMAP) listOne(ctx context.Context, a *MailAccount, mailbox string, limi
 		return nil, err
 	}
 	return res, nil
+}
+
+// missingFetchUIDCount reports how many requested UIDs among uids[:requestedEnd]
+// were not recorded as returned.
+func missingFetchUIDCount(uids []imap.UID, done map[imap.UID]struct{}, requestedEnd int) int {
+	if requestedEnd < 0 {
+		requestedEnd = 0
+	}
+	if requestedEnd > len(uids) {
+		requestedEnd = len(uids)
+	}
+	missing := 0
+	for _, u := range uids[:requestedEnd] {
+		if _, ok := done[u]; !ok {
+			missing++
+		}
+	}
+	return missing
 }
 
 // fetchListBatch streams one summary batch with FetchCommand.Next(), capping

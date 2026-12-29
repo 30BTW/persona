@@ -13,11 +13,16 @@ var (
 	ErrMessageTooLarge         = portable.ErrMessageTooLarge
 	ErrUIDValidityChanged      = portable.ErrUIDValidityChanged
 	ErrUnexpectedFetchResponse = portable.ErrUnexpectedFetchResponse
+	ErrListTooLarge            = portable.ErrListTooLarge
+	ErrMissingFetchUID         = portable.ErrMissingFetchUID
+	ErrResponseTooLarge        = portable.ErrResponseTooLarge
 )
 
 type (
-	MessageTooLargeError = portable.MessageTooLargeError
-	UIDValidityError     = portable.UIDValidityError
+	MessageTooLargeError  = portable.MessageTooLargeError
+	UIDValidityError      = portable.UIDValidityError
+	ListTooLargeError     = portable.ListTooLargeError
+	ResponseTooLargeError = portable.ResponseTooLargeError
 )
 
 // UnknownAccountError names an account that is no longer connected to this manager. It keeps the expected
@@ -49,6 +54,20 @@ func (*IncompleteSearchError) Text(l i18n.Lang) string {
 
 func (*IncompleteSearchError) Code() string    { return "mail_search_incomplete" }
 func (*IncompleteSearchError) HTTPStatus() int { return http.StatusBadGateway }
+
+// IncompleteListError means a mailbox listing response omitted one or more
+// requested messages. It deliberately excludes upstream details.
+type IncompleteListError struct{}
+
+func (*IncompleteListError) Error() string { return i18n.T(i18n.En, "mail-errors.list_incomplete") }
+
+// Text describes the incomplete list in the client's language.
+func (*IncompleteListError) Text(l i18n.Lang) string {
+	return i18n.T(l, "mail-errors.list_incomplete")
+}
+
+func (*IncompleteListError) Code() string    { return "mail_list_incomplete" }
+func (*IncompleteListError) HTTPStatus() int { return http.StatusBadGateway }
 
 // UnreachableError is an account whose server could not be reached, or whose connection ended under the operation,
 // on the first try and again on the one reconnect (withConnAt). It says so in words; the raw error is in the log and
@@ -102,6 +121,30 @@ func (e localizedAttachmentTooLarge) Text(l i18n.Lang) string {
 }
 
 func (e localizedAttachmentTooLarge) Unwrap() error { return e.err }
+
+type localizedListTooLarge struct {
+	err *ListTooLargeError
+}
+
+func (e localizedListTooLarge) Error() string { return e.Text(i18n.En) }
+
+func (e localizedListTooLarge) Text(l i18n.Lang) string {
+	return i18n.T(l, "mail-errors.list_too_large")
+}
+
+func (e localizedListTooLarge) Unwrap() error { return e.err }
+
+type localizedResponseTooLarge struct {
+	err *ResponseTooLargeError
+}
+
+func (e localizedResponseTooLarge) Error() string { return e.Text(i18n.En) }
+
+func (e localizedResponseTooLarge) Text(l i18n.Lang) string {
+	return i18n.T(l, "mail-errors.response_too_large")
+}
+
+func (e localizedResponseTooLarge) Unwrap() error { return e.err }
 
 func formatByteSize(n int64) string {
 	if n < 0 {

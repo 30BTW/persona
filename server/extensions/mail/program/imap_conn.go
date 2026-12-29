@@ -98,6 +98,8 @@ func hostError(err error) error {
 		return ErrTimedOut
 	case errors.Is(err, portable.ErrIncompleteSearch):
 		return &IncompleteSearchError{}
+	case errors.Is(err, portable.ErrMissingFetchUID):
+		return &IncompleteListError{}
 	case errors.Is(err, portable.ErrLoginRefused):
 		return loginRefusal{err}
 	}

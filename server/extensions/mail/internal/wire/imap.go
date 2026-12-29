@@ -18,6 +18,60 @@ var ErrUIDValidityChanged = errors.New("mail: mailbox was renumbered")
 // unexpected literal data exceeding the probe safety bound.
 var ErrUnexpectedFetchResponse = errors.New("mail: unexpected literal in message size probe")
 
+// ErrListTooLarge reports a message list rejected before JSON encoding.
+var ErrListTooLarge = errors.New("mail: list response too large")
+
+// ListTooLargeError describes a message list rejected before JSON encoding
+// because one row or the whole page exceeds its encoded byte budget.
+type ListTooLargeError struct {
+	Size  int64 // encoded bytes measured before JSON encoding
+	Limit int64
+	Row   bool // true when a single row exceeded the per-row budget
+}
+
+func (e *ListTooLargeError) Error() string {
+	unit := "list response"
+	if e.Row {
+		unit = "list row"
+	}
+	return fmt.Sprintf("%s: %s is %d bytes, the limit is %d", ErrListTooLarge, unit, e.Size, e.Limit)
+}
+
+func (e *ListTooLargeError) Unwrap() error { return ErrListTooLarge }
+
+func (*ListTooLargeError) Code() string    { return "mail_list_too_large" }
+func (*ListTooLargeError) HTTPStatus() int { return http.StatusRequestEntityTooLarge }
+
+// ErrMissingFetchUID reports an IMAP FETCH response that omitted requested UIDs.
+var ErrMissingFetchUID = errors.New("mail: fetch response missing requested messages")
+
+// MissingFetchUIDError describes an IMAP FETCH response that omitted one or
+// more requested UIDs.
+type MissingFetchUIDError struct {
+	Missing int
+}
+
+func (e *MissingFetchUIDError) Error() string {
+	return fmt.Sprintf("%s: %d requested messages missing", ErrMissingFetchUID, e.Missing)
+}
+
+func (e *MissingFetchUIDError) Unwrap() error { return ErrMissingFetchUID }
+
+// ErrResponseTooLarge reports an IMAP server response rejected for exceeding
+// the connection's cumulative read byte budget.
+var ErrResponseTooLarge = errors.New("mail: imap response exceeded byte budget")
+
+// ResponseTooLargeError describes an IMAP response rejected for exceeding the
+// connection's cumulative read byte budget before it could be decoded.
+type ResponseTooLargeError struct{}
+
+func (*ResponseTooLargeError) Error() string { return ErrResponseTooLarge.Error() }
+
+func (*ResponseTooLargeError) Unwrap() error { return ErrResponseTooLarge }
+
+func (*ResponseTooLargeError) Code() string    { return "mail_response_too_large" }
+func (*ResponseTooLargeError) HTTPStatus() int { return http.StatusRequestEntityTooLarge }
+
 // UIDValidityError describes an operation refused because the selected
 // mailbox's UIDVALIDITY did not match the caller's expected value.
 type UIDValidityError struct {

@@ -25,6 +25,13 @@ const (
 	// HTTP response so pathological escaping or metadata cannot exhaust memory
 	// or exceed the mail.http RPC frame budget.
 	maxMessageResponseBytes = 16 << 20
+	// maxListSummaryBytes caps the encoded JSON size of one message list row
+	// before the page is encoded.
+	maxListSummaryBytes = 256 << 10
+	// maxListResponseBytes caps the encoded JSON size of one message list page
+	// before the page is encoded, so a large list cannot exhaust memory or
+	// exceed the RPC frame budget.
+	maxListResponseBytes = 16 << 20
 )
 
 // Handler returns the HTTP handler for /api/v1/mail/... . Authentication is
@@ -203,8 +210,11 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 func writeError(w http.ResponseWriter, status int, err error) {
 	var unknown *UnknownAccountError
 	var incomplete *IncompleteSearchError
+	var incompleteList *IncompleteListError
 	var unreachable *UnreachableError
 	var tooLarge *MessageTooLargeError
+	var listTooLarge *ListTooLargeError
+	var responseTooLarge *ResponseTooLargeError
 	var validity *UIDValidityError
 	switch {
 	case errors.As(err, &unknown):
@@ -213,11 +223,20 @@ func writeError(w http.ResponseWriter, status int, err error) {
 	case errors.As(err, &incomplete):
 		writeCode(w, status, incomplete.Code(), incomplete)
 		return
+	case errors.As(err, &incompleteList):
+		writeCode(w, status, incompleteList.Code(), incompleteList)
+		return
 	case errors.As(err, &unreachable):
 		writeCode(w, status, unreachable.Code(), unreachable)
 		return
 	case errors.As(err, &tooLarge):
 		writeCode(w, status, tooLarge.Code(), localizedMessageTooLarge{tooLarge})
+		return
+	case errors.As(err, &listTooLarge):
+		writeCode(w, status, listTooLarge.Code(), localizedListTooLarge{listTooLarge})
+		return
+	case errors.As(err, &responseTooLarge):
+		writeCode(w, status, responseTooLarge.Code(), localizedResponseTooLarge{responseTooLarge})
 		return
 	case errors.Is(err, ErrMessageTooLarge):
 		writeCode(w, status, "mail_message_too_large", localizedMessageTooLarge{&MessageTooLargeError{Limit: portable.MaxMessageBytes}})
@@ -241,18 +260,27 @@ func statusFor(err error) int {
 	var ue userError
 	var unknown *UnknownAccountError
 	var incomplete *IncompleteSearchError
+	var incompleteList *IncompleteListError
 	var unreachable *UnreachableError
 	var tooLarge *MessageTooLargeError
+	var listTooLarge *ListTooLargeError
+	var responseTooLarge *ResponseTooLargeError
 	var validity *UIDValidityError
 	switch {
 	case errors.As(err, &unknown):
 		return unknown.HTTPStatus()
 	case errors.As(err, &incomplete):
 		return incomplete.HTTPStatus()
+	case errors.As(err, &incompleteList):
+		return incompleteList.HTTPStatus()
 	case errors.As(err, &unreachable):
 		return unreachable.HTTPStatus()
 	case errors.As(err, &tooLarge):
 		return tooLarge.HTTPStatus()
+	case errors.As(err, &listTooLarge):
+		return listTooLarge.HTTPStatus()
+	case errors.As(err, &responseTooLarge):
+		return responseTooLarge.HTTPStatus()
 	case errors.As(err, &validity):
 		return validity.HTTPStatus()
 	case errors.Is(err, ErrUIDValidityChanged):
@@ -487,6 +515,10 @@ func (s *Service) handleListMessages(w http.ResponseWriter, r *http.Request) {
 	if res.Messages == nil {
 		res.Messages = []MailSummary{}
 	}
+	if err := listResponseBudgetError(res, false); err != nil {
+		s.fail(w, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, res)
 }
 
@@ -545,6 +577,79 @@ func encodedMessageResponseLen(msg *MailMessage, escapeHTML bool) int64 {
 		n += int64(len(`,"open_url":`)) + jsonStringLen(msg.OpenURL, escapeHTML)
 	}
 	return n
+}
+
+// encodedSummaryResponseLen returns the exact byte length that json.NewEncoder
+// (with SetEscapeHTML(escapeHTML)) writes for one message list row.
+func encodedSummaryResponseLen(m MailSummary, escapeHTML bool) int64 {
+	n := int64(2) // '{' and '}'
+	n += int64(len(`"account_id":`)) + jsonStringLen(m.AccountID.String(), escapeHTML)
+	n += int64(len(`,"mailbox":`)) + jsonStringLen(m.Mailbox, escapeHTML)
+	n += int64(len(`,"uid":`)) + jsonUintLen(uint64(m.UID))
+	n += int64(len(`,"message_id":`)) + jsonStringLen(m.MessageID.String(), escapeHTML)
+	n += int64(len(`,"subject":`)) + jsonStringLen(m.Subject, escapeHTML)
+	n += int64(len(`,"from":`)) + jsonAddressLen(m.From, escapeHTML)
+	n += int64(len(`,"to":`)) + jsonAddressesLen(m.To, escapeHTML)
+	n += int64(len(`,"date":`)) + jsonStringLen(m.Date, escapeHTML)
+	n += int64(len(`,"snippet":`)) + jsonStringLen(m.Snippet, escapeHTML)
+	n += int64(len(`,"seen":`)) + jsonBoolLen(m.Seen)
+	n += int64(len(`,"answered":`)) + jsonBoolLen(m.Answered)
+	n += int64(len(`,"flagged":`)) + jsonBoolLen(m.Flagged)
+	n += int64(len(`,"has_attachments":`)) + jsonBoolLen(m.HasAttach)
+	return n
+}
+
+// encodedListResponseLen returns the exact byte length that json.NewEncoder
+// (with SetEscapeHTML(escapeHTML)) writes for res, without allocating an
+// intermediate JSON buffer.
+func encodedListResponseLen(res *ListResult, escapeHTML bool) int64 {
+	if res == nil {
+		return int64(len("null") + 1)
+	}
+	const wrapperLen = int64(len(`{"messages":,"has_more":}`) + 1) // includes trailing '\n'
+	n := wrapperLen + jsonBoolLen(res.HasMore)
+	if res.NextBeforeUID != 0 {
+		n += int64(len(`,"next_before_uid":`)) + jsonUintLen(uint64(res.NextBeforeUID))
+	}
+	if res.UIDValidity != 0 {
+		n += int64(len(`,"uid_validity":`)) + jsonUintLen(uint64(res.UIDValidity))
+	}
+	if res.HeadersOnly {
+		n += int64(len(`,"headers_only":`)) + 4
+	}
+	if res.Messages == nil {
+		n += 4
+	} else {
+		n += 2
+		for i, m := range res.Messages {
+			if i > 0 {
+				n++
+			}
+			n += encodedSummaryResponseLen(m, escapeHTML)
+		}
+	}
+	return n
+}
+
+// listResponseBudgetError returns a ListTooLargeError when any row or the whole
+// encoded page would exceed the pre-encoding JSON budget.
+func listResponseBudgetError(res *ListResult, escapeHTML bool) error {
+	return listResponseBudgetErrorWithin(res, escapeHTML, maxListSummaryBytes, maxListResponseBytes)
+}
+
+func listResponseBudgetErrorWithin(res *ListResult, escapeHTML bool, rowLimit, pageLimit int64) error {
+	if res == nil {
+		return nil
+	}
+	for _, m := range res.Messages {
+		if n := encodedSummaryResponseLen(m, escapeHTML); n > rowLimit {
+			return &ListTooLargeError{Size: n, Limit: rowLimit, Row: true}
+		}
+	}
+	if n := encodedListResponseLen(res, escapeHTML); n > pageLimit {
+		return &ListTooLargeError{Size: n, Limit: pageLimit}
+	}
+	return nil
 }
 
 func jsonBoolLen(b bool) int64 {

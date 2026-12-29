@@ -160,6 +160,18 @@ func toolError(ctx context.Context, err error) string {
 	if errors.As(err, &incomplete) {
 		return i18n.Localize(incomplete, i18n.From(ctx))
 	}
+	var incompleteList *IncompleteListError
+	if errors.As(err, &incompleteList) {
+		return i18n.Localize(incompleteList, i18n.From(ctx))
+	}
+	var listTooLarge *ListTooLargeError
+	if errors.As(err, &listTooLarge) {
+		return i18n.Localize(localizedListTooLarge{listTooLarge}, i18n.From(ctx))
+	}
+	var responseTooLarge *ResponseTooLargeError
+	if errors.As(err, &responseTooLarge) {
+		return i18n.Localize(localizedResponseTooLarge{responseTooLarge}, i18n.From(ctx))
+	}
 	var unreachable *UnreachableError
 	if errors.As(err, &unreachable) {
 		return i18n.Localize(unreachable, i18n.From(ctx))
@@ -199,9 +211,16 @@ func (s *Service) search(ctx context.Context, args json.RawMessage) (*ListResult
 	if req.Limit == 0 {
 		req.Limit = 20
 	}
-	return s.ListMessages(ctx, ListOptions{
+	res, err := s.ListMessages(ctx, ListOptions{
 		AccountID: MailAccountID(req.AccountID), Mailbox: req.Mailbox, Query: req.Query, Limit: req.Limit, BeforeUID: req.BeforeUID,
 	})
+	if err != nil {
+		return nil, err
+	}
+	if err := listResponseBudgetError(res, true); err != nil {
+		return nil, err
+	}
+	return res, nil
 }
 
 // CallRef is Call that also says the Message-ID of the mail mail_send handed to the transport (SendMessage, without the

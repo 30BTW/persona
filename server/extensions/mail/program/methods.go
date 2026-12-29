@@ -159,7 +159,16 @@ func (s *Service) Methods() ext.Handler {
 		"mail.folders": strictMethod(false, true, func(ctx context.Context, p mailwire.MessageRef) ([]string, error) {
 			return s.IntakeMailboxes(ctx, p.Account.String())
 		}),
-		"mail.list": strictMethod(false, true, s.ListMessages),
+		"mail.list": strictMethod(false, true, func(ctx context.Context, p ListOptions) (*ListResult, error) {
+			res, err := s.ListMessages(ctx, p)
+			if err != nil {
+				return nil, err
+			}
+			if err := listResponseBudgetError(res, true); err != nil {
+				return nil, err
+			}
+			return res, nil
+		}),
 		"mail.message": strictMethod(false, true, func(ctx context.Context, p messageRefParams) (mailwire.Body, error) {
 			validity, err := p.validity()
 			if err != nil {

@@ -33,6 +33,26 @@ var ErrUIDValidityChanged = wire.ErrUIDValidityChanged
 // unexpected literal data exceeding the probe safety bound.
 var ErrUnexpectedFetchResponse = wire.ErrUnexpectedFetchResponse
 
+// ErrListTooLarge reports a message list rejected before JSON encoding.
+var ErrListTooLarge = wire.ErrListTooLarge
+
+// ErrMissingFetchUID reports an IMAP FETCH response that omitted requested UIDs.
+var ErrMissingFetchUID = wire.ErrMissingFetchUID
+
+// ErrResponseTooLarge reports an IMAP server response rejected for exceeding
+// the connection's cumulative read byte budget.
+var ErrResponseTooLarge = wire.ErrResponseTooLarge
+
+// ListTooLargeError describes a message list rejected before JSON encoding.
+type ListTooLargeError = wire.ListTooLargeError
+
+// MissingFetchUIDError describes an IMAP FETCH response that omitted requested UIDs.
+type MissingFetchUIDError = wire.MissingFetchUIDError
+
+// ResponseTooLargeError describes an IMAP response rejected for exceeding the
+// connection's cumulative read byte budget.
+type ResponseTooLargeError = wire.ResponseTooLargeError
+
 // MessageTooLargeError describes a message rejected for exceeding a byte limit.
 type MessageTooLargeError = wire.MessageTooLargeError
 

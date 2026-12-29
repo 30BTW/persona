@@ -41,7 +41,9 @@
     "mail-errors.message_too_large": "This email exceeds the size limit ({limit}).",
     "mail-errors.message_too_large_sized": "This email is too large ({size}; limit {limit}).",
     "mail-errors.attachment_too_large": "This attachment is too large to download.",
-    "mail-errors.response_too_large": "The response is too large to return."
+    "mail-errors.response_too_large": "The response is too large to return.",
+    "mail-errors.list_too_large": "The message list is too large to return.",
+    "mail-errors.list_incomplete": "Couldn't load the complete message list. Try again."
   },
   "ja": {
     "mail-preset.guide_qq": "QQメールにはQQのパスワードではなく認証コードが必要です。Web版 {site} で 設定 › アカウントとセキュリティ › セキュリティ設定 を開き、「POP3/IMAP/SMTP/Exchange/CardDAVサービス」をオンにし、案内に従って認証したあと「認証コードを生成」をクリックして、16文字の認証コードをパスワードとして使ってください",
@@ -85,7 +87,9 @@
     "mail-errors.message_too_large": "このメールはサイズ上限（{limit}）を超えています。",
     "mail-errors.message_too_large_sized": "このメールは大きすぎます（{size}、上限 {limit}）。",
     "mail-errors.attachment_too_large": "この添付ファイルは大きすぎてダウンロードできません。",
-    "mail-errors.response_too_large": "応答が大きすぎて返せません。"
+    "mail-errors.response_too_large": "応答が大きすぎて返せません。",
+    "mail-errors.list_too_large": "メール一覧が大きすぎて返せません。",
+    "mail-errors.list_incomplete": "メール一覧をすべて読み込めませんでした。もう一度お試しください。"
   },
   "zh-Hans": {
     "mail-preset.guide_qq": "QQ 邮箱要用授权码，不是 QQ 密码：在网页版 {site} 打开 设置 › 账号与安全 › 安全设置，开启「POP3/IMAP/SMTP/Exchange/CardDAV 服务」，按提示验证后点「生成授权码」，用这个 16 位授权码当密码",
@@ -129,6 +133,8 @@
     "mail-errors.message_too_large": "这封邮件超出了大小限制（{limit}）。",
     "mail-errors.message_too_large_sized": "这封邮件太大（{size}，上限 {limit}）。",
     "mail-errors.attachment_too_large": "这个附件太大，无法下载。",
-    "mail-errors.response_too_large": "响应内容太大，无法返回。"
+    "mail-errors.response_too_large": "响应内容太大，无法返回。",
+    "mail-errors.list_too_large": "邮件列表太大，无法返回。",
+    "mail-errors.list_incomplete": "未能加载完整的邮件列表。请重试。"
   }
 }
