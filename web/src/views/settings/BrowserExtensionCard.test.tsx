@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -58,5 +60,27 @@ describe("Browser extension setup", () => {
     await act(async () => button("settings-browser-extension.copy_chrome_page").click());
     await act(async () => button("settings-browser-extension.copy_hub_address").click());
     expect(writeText.mock.calls).toEqual([["chrome://extensions"], [`${location.origin}/persona`]]);
+  });
+
+  it("keeps desktop button sizing compact and applies 44px touch targets only on coarse pointers", () => {
+    act(() => button("settings-browser-extension.setup").click());
+    const keys = [
+      "settings-browser-extension.download",
+      "settings-browser-extension.setup",
+      "settings-browser-extension.copy_chrome_page",
+      "settings-browser-extension.copy_hub_address",
+    ];
+    for (const key of keys) {
+      const classes = button(key).className.split(/\s+/);
+      expect(classes, key).toContain("min-h-7");
+      expect(classes, key).toContain("pointer-coarse:min-h-11");
+      expect(classes, key).not.toContain("min-h-11");
+    }
+    expect(button("settings-browser-extension.download").className).not.toContain("bg-ink");
+
+    const css = readFileSync(resolve(import.meta.dirname, "browser-extension-card.css"), "utf8");
+    expect(css).toMatch(/@media\s*\(\s*pointer\s*:\s*coarse\s*\)\s*\{[\s\S]*\[data-settings-group="browser-extension"\]\s+button/);
+    const outsideCoarse = css.replace(/@media\s*\(\s*pointer\s*:\s*coarse\s*\)\s*\{[\s\S]*?\}\s*\}/, "");
+    expect(outsideCoarse).not.toContain("min-block-size");
   });
 });

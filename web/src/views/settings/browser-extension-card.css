@@ -1,4 +1,6 @@
-/* Keep the shared RowConfirm controls touch-sized here without changing existing Devices rows or the eager stylesheet. */
-[data-settings-group="browser-extension"] button {
-  min-block-size: calc(var(--spacing) * 11);
+/* Keep the shared RowConfirm controls touch-sized on coarse pointers without inflating desktop buttons or the eager stylesheet. */
+@media (pointer: coarse) {
+  [data-settings-group="browser-extension"] button {
+    min-block-size: calc(var(--spacing) * 11);
+  }
 }
