@@ -119,6 +119,7 @@ func secondaryPageRegionDecls() []regionDecl {
 					recAt("harmony:compact", hidden, "harmony").
 					recAt("harmony:regular", hidden, "harmony").
 					hostPreAdoption("harmony", pinned),
+				webEntry("module/task-workspace/board-mode", hidden).webPreAdoptionMount(pinned),
 			},
 		},
 		{
@@ -283,6 +284,82 @@ func secondaryPageRegionDecls() []regionDecl {
 			id: "core/conversation.delivery-actions", domain: "secondary", countRule: CountRuleNone,
 			entries: []entryDecl{
 				hostedEntry("core/conversation.stop-background-and-send", hidden, "android"),
+			},
+		},
+	}
+}
+
+// webFixedRegionDecls lists Web controls that keep their place: a layout only shows or hides them, and each stays where
+// it has always been until someone chooses.
+func webFixedRegionDecls() []regionDecl {
+	return []regionDecl{
+		{
+			id: "core/composer.attachment-preview-tools", domain: "chat", countRule: CountRuleNone,
+			entries: []entryDecl{
+				webEntry("core/composer.attachment-annotate-box", hidden).webPreAdoptionMount(pinned),
+				webEntry("core/composer.attachment-annotate-pen", hidden).webPreAdoptionMount(pinned),
+				webEntry("core/composer.attachment-crop", hidden).webPreAdoptionMount(pinned),
+			},
+		},
+		{
+			id: "core/message.attachment-actions", domain: "chat", countRule: CountRuleNone,
+			entries: []entryDecl{
+				webEntry("core/message.attachment-edit", hidden).webPreAdoptionMount(pinned),
+				webEntry("core/message.attachment-download", hidden).webPreAdoptionMount(pinned),
+				webEntry("core/message.attachment-comment", hidden).webPreAdoptionMount(pinned),
+				webEntry("core/message.attachment-open-in-files", hidden).webPreAdoptionMount(pinned),
+			},
+		},
+		{
+			id: "core/conversation.side-chat-actions", domain: "chat", countRule: CountRuleNone,
+			entries: []entryDecl{
+				webEntry("core/conversation.side-chat-new", hidden).webPreAdoptionMount(pinned),
+				webEntry("core/conversation.side-chat-history", hidden).webPreAdoptionMount(pinned),
+				webEntry("core/conversation.derived-chat-search", hidden).webPreAdoptionMount(pinned),
+				webEntry("core/conversation.derived-chat-filter", hidden).webPreAdoptionMount(pinned),
+			},
+		},
+		{
+			id: "core/conversation.search-topics-and-pins", domain: "chat", countRule: CountRuleNone,
+			entries: []entryDecl{
+				webEntry("core/conversation.pins-share", hidden).webPreAdoptionMount(pinned),
+			},
+		},
+		{
+			id: "core/extensions.published-pages-toolbar", domain: "secondary", countRule: CountRuleNone,
+			entries: []entryDecl{
+				webEntry("core/extensions.published-refresh", hidden).webPreAdoptionMount(pinned),
+				webEntry("core/extensions.published-filter", hidden).webPreAdoptionMount(pinned),
+				webEntry("core/extensions.published-sign-out", hidden).webPreAdoptionMount(pinned),
+				webEntry("core/extensions.published-delete", hidden).webPreAdoptionMount(pinned),
+			},
+		},
+		{
+			id: "core/knowledge.toolbar", domain: "secondary", countRule: CountRuleNone,
+			entries: []entryDecl{
+				webEntry("core/knowledge.search", hidden).webPreAdoptionMount(pinned),
+				webEntry("core/knowledge.filter-kind", hidden).webPreAdoptionMount(pinned),
+			},
+		},
+		{
+			id: "core/execution.pool-studio-actions", domain: "secondary", countRule: CountRuleNone,
+			entries: []entryDecl{
+				webEntry("core/execution.pool-usage", hidden).webPreAdoptionMount(pinned),
+				webEntry("core/execution.pool-definitions", hidden).webPreAdoptionMount(pinned),
+				webEntry("core/execution.topology-zones", hidden).webPreAdoptionMount(pinned),
+			},
+		},
+		{
+			id: "core/devices.screen-sharing-toolbar", domain: "secondary", countRule: CountRuleNone,
+			entries: []entryDecl{
+				webEntry("core/devices.screen-share-mode", hidden).webPreAdoptionMount(pinned),
+			},
+		},
+		{
+			id: "core/shell.desktop-and-spatial-chrome", domain: "navigation", countRule: CountRuleNone,
+			entries: []entryDecl{
+				webEntry("core/shell.desktop-search", hidden).webPreAdoptionMount(pinned),
+				webEntry("core/shell.split-stage-presets", hidden).webPreAdoptionMount(pinned),
 			},
 		},
 	}

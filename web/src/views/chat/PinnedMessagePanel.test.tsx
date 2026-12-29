@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { placeEntries } from "../../test/placed-entries";
+import { placedEntries, placeEntries } from "../../test/placed-entries";
 import { act, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -1018,4 +1018,21 @@ describe("PinnedMessagePanel", () => {
       unregister();
     }
   });
+});
+
+it("shares a block of the pinned message until the layout hides it", () => {
+  pinMessage({ mid: "m", sid: "s", id: "a1#0", lineId: "seg:u1#0", role: "assistant", ts: "2026-12-07T10:15:00Z" }, "```ts\nconst ready = true;\n```", 10);
+  const panel: MessagePanel = { kind: "message", mid: "m", sid: "s", id: "a1#0", speaker: "Persona" };
+  const draw = () => act(() => root.render(<PinnedMessagePanel panel={panel} onClose={() => {}} />));
+  const share = () => host.querySelector("[data-code-share]");
+  const read = placeEntries({});
+  draw();
+  expect(share()).not.toBeNull();
+  read.mockReturnValue(placedEntries({ "core/conversation.pins-share": "hidden" }));
+  draw();
+  expect(share()).toBeNull();
+  expect(host.querySelector("pre")).not.toBeNull();
+  read.mockReturnValue(undefined);
+  draw();
+  expect(share()).not.toBeNull();
 });

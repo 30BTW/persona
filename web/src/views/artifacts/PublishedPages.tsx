@@ -36,6 +36,7 @@ import {
   type ArtifactVersionDTO,
 } from "../../lib/artifacts";
 import { shortTime } from "../../lib/format";
+import { useFixedPlacements } from "../../lib/ui-placements-fixed";
 import { Button, copyText, cx, Dialog, IconButton, Loading, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { SearchField } from "../../ui/SearchField";
@@ -43,6 +44,7 @@ import { onSegmentKey } from "../../ui/Segmented";
 import { ArtifactPreviewFrame } from "./ArtifactPreviewFrame";
 import { ArtifactStateDialog } from "./ArtifactStateDialog";
 import { ArtifactOriginLine, DraftWarningsBox, expiryChoiceLabel, ExpirySelectionNote, networkHint, networkLabel, NetworkBadge, versionKindLabel } from "./artifact-labels";
+import { publishedPagesPlacementBinding } from "./published-pages-placements";
 
 type StatusFilter = "all" | "active" | "expired" | "revoked";
 
@@ -63,6 +65,7 @@ export function PublishedPages({
   onToggleSidebar?: () => void;
   initialDraftId?: string;
 }) {
+  const placed = useFixedPlacements(publishedPagesPlacementBinding);
   const [config, setConfig] = useState<ArtifactConfigResponse | null>(null);
   const [artifacts, setArtifacts] = useState<ArtifactDTO[]>([]);
   const [drafts, setDrafts] = useState<ArtifactDraftDTO[]>([]);
@@ -74,7 +77,8 @@ export function PublishedPages({
   // with owner_enrollment_required, and the page explains what to do instead of showing an error.
   const [needsApproval, setNeedsApproval] = useState(false);
   const [query, setQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+  const [chosenStatus, setStatusFilter] = useState<StatusFilter>("all");
+  const statusFilter = placed["core/extensions.published-filter"] ? chosenStatus : "all";
 
   // Preview modal state
   const [previewModal, setPreviewModal] = useState<{ title: string; url: string; allowDownloads: boolean } | null>(null);
@@ -291,7 +295,7 @@ export function PublishedPages({
         <div className="flex shrink-0 items-center gap-1.5">
           {config?.enabled && (
             <>
-              <span className="hidden sm:inline-flex">
+              {placed["core/extensions.published-sign-out"] && <span className="hidden sm:inline-flex">
                 <Button
                   tone="secondary"
                   icon="logout"
@@ -303,13 +307,13 @@ export function PublishedPages({
                 >
                   {t("artifacts.sign_out_all_pages_action")}
                 </Button>
-              </span>
+              </span>}
               <Button tone="primary" icon="plus" data-action="open-upload" onClick={() => setUploadOpen(true)}>
                 {t("artifacts.upload_action")}
               </Button>
             </>
           )}
-          <IconButton icon="retry" label={t("artifacts.refresh")} disabled={loading || refreshing} onClick={() => void loadAll(true)} />
+          {placed["core/extensions.published-refresh"] && <IconButton icon="retry" label={t("artifacts.refresh")} disabled={loading || refreshing} onClick={() => void loadAll(true)} />}
         </div>
       </header>
 
@@ -363,7 +367,7 @@ export function PublishedPages({
                 ) : (
                   <span />
                 )}
-                <Button
+                {placed["core/extensions.published-sign-out"] && <Button
                   size="sm"
                   tone="secondary"
                   icon="logout"
@@ -374,7 +378,7 @@ export function PublishedPages({
                   }}
                 >
                   {t("artifacts.sign_out_all_pages_action")}
-                </Button>
+                </Button>}
               </div>
 
               {globallyPaused && (
@@ -421,7 +425,7 @@ export function PublishedPages({
                 <div className="min-w-48 flex-1">
                   <SearchField size="md" value={query} onChange={setQuery} placeholder={t("artifacts.search_placeholder")} />
                 </div>
-                <div className="flex flex-wrap items-center gap-1" role="radiogroup" aria-label={t("artifacts.filter_label")}>
+                {placed["core/extensions.published-filter"] && <div className="flex flex-wrap items-center gap-1" role="radiogroup" aria-label={t("artifacts.filter_label")}>
                   {(["all", "active", "expired", "revoked"] as const).map((st, i, all) => {
                     const active = statusFilter === st;
                     const label = st === "all"
@@ -450,7 +454,7 @@ export function PublishedPages({
                       </button>
                     );
                   })}
-                </div>
+                </div>}
               </div>
 
               {!filtered.length ? (
@@ -473,11 +477,11 @@ export function PublishedPages({
                       onPreview={() => void openPreview(art)}
                       onOpenState={() => setStateArtifactId(art.artifact_id)}
                       onUploadNewVersion={() => setUpdatingArtifact(art)}
-                      onRequestPermanentDelete={() => {
+                      onRequestPermanentDelete={placed["core/extensions.published-delete"] ? () => {
                         setDeletingArtifactId(art.artifact_id);
                         setDeleteExportDone(false);
                         setDeleteError("");
-                      }}
+                      } : undefined}
                     />
                   ))}
                 </ol>
@@ -676,7 +680,7 @@ function ArtifactCard({
   onPreview: () => void;
   onOpenState: () => void;
   onUploadNewVersion: () => void;
-  onRequestPermanentDelete: () => void;
+  onRequestPermanentDelete?: () => void;
 }) {
   const status = effectiveStatus(artifact);
   const [busy, setBusy] = useState<string | null>(null);
@@ -1097,7 +1101,7 @@ function ArtifactCard({
                 {t("artifacts.revoke_action")}
               </Button>
             )
-          ) : (
+          ) : onRequestPermanentDelete && (
             <Button
               size="sm"
               tone="quiet"

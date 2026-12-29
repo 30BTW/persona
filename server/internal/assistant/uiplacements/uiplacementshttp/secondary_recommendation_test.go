@@ -89,7 +89,7 @@ func TestPublicRecommendationProjectsWebSecondaryPages(t *testing.T) {
 			core/inbox.filters=pinned core/inbox.search=pinned core/inbox.folders=pinned core/inbox.source-scopes=pinned
 			core/inbox.history=pinned core/inbox.history-refresh=pinned core/inbox.selection-actions=pinned`, ""},
 		{"core/overview.header", "core/overview.follow-all=pinned", ""},
-		{"core/tasks.board-toolbar", "core/tasks.board-find=pinned core/tasks.open-detail=pinned", ""},
+		{"core/tasks.board-toolbar", "core/tasks.board-find=pinned core/tasks.open-detail=pinned module/task-workspace/board-mode=hidden", ""},
 		{"core/tasks.direction-okr", "module/task-workspace/direction-okr=pinned module/task-workspace/direction-okr-collection=hidden", ""},
 		{"core/tasks.detail-toolbar", `
 			core/tasks.split=hidden core/tasks.merge=hidden core/tasks.parent=hidden
@@ -130,7 +130,29 @@ func TestPublicRecommendationProjectsWebSecondaryPages(t *testing.T) {
 			core/messages.settings=pinned core/messages.collaboration-mentions=pinned
 			core/messages.collaboration-quarantine=pinned core/messages.collaboration-next-round=hidden
 			core/messages.collaboration-chair-advice=hidden core/messages.collaboration-result-links=hidden`},
-		{"core/web-and-document-preview.toolbar", "core/web-and-document-preview.copy-link=more core/web-and-document-preview.open-tab=pinned", ""},
+		{"core/web-and-document-preview.toolbar", `
+			core/web-and-document-preview.copy-link=more core/web-and-document-preview.open-tab=pinned
+			core/web-and-document-preview.reload=hidden core/web-and-document-preview.outline=hidden
+			core/web-and-document-preview.comments=hidden`, ""},
+		{"core/composer.attachment-preview-tools", `
+			core/composer.attachment-annotate-box=hidden core/composer.attachment-annotate-pen=hidden
+			core/composer.attachment-crop=hidden`, ""},
+		{"core/message.attachment-actions", `
+			core/message.attachment-edit=hidden core/message.attachment-download=hidden
+			core/message.attachment-comment=hidden core/message.attachment-open-in-files=hidden`, ""},
+		{"core/conversation.side-chat-actions", `
+			core/conversation.side-chat-new=hidden core/conversation.side-chat-history=hidden
+			core/conversation.derived-chat-search=hidden core/conversation.derived-chat-filter=hidden`, ""},
+		{"core/conversation.search-topics-and-pins", "core/conversation.pins-share=hidden", ""},
+		{"core/extensions.published-pages-toolbar", `
+			core/extensions.published-refresh=hidden core/extensions.published-filter=hidden
+			core/extensions.published-sign-out=hidden core/extensions.published-delete=hidden`, ""},
+		{"core/knowledge.toolbar", "core/knowledge.search=hidden core/knowledge.filter-kind=hidden", ""},
+		{"core/execution.pool-studio-actions", `
+			core/execution.pool-usage=hidden core/execution.pool-definitions=hidden
+			core/execution.topology-zones=hidden`, ""},
+		{"core/devices.screen-sharing-toolbar", "core/devices.screen-share-mode=hidden", ""},
+		{"core/shell.desktop-and-spatial-chrome", "core/shell.desktop-search=hidden core/shell.split-stage-presets=hidden", ""},
 	} {
 		t.Run(tc.region.String(), func(t *testing.T) {
 			// A shared bucket serves Web regular. Only Web compact can inherit the phone menu defaults.

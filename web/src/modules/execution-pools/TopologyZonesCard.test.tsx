@@ -8,6 +8,7 @@ import { addCatalogs, initI18n, t } from "../../i18n";
 import type { ExecutionTopologyView } from "./api";
 import { executionPools } from "./module";
 import { TopologyZonesCard } from "./TopologyZonesCard";
+import { placedEntries, placeEntries } from "../../test/placed-entries";
 
 const toast = vi.hoisted(() => vi.fn());
 vi.mock("../../ui/atoms", async (orig) => ({ ...(await orig<typeof import("../../ui/atoms")>()), toast }));
@@ -204,4 +205,17 @@ describe("TopologyZonesCard", () => {
     expect(toast).not.toHaveBeenCalled();
     expect(getCount).toBe(1);
   });
+});
+
+it("goes away when the layout hides computer groups, and comes back", async () => {
+  const card = () => host.querySelector('[data-settings-group="execution-zones"]');
+  const read = placeEntries({});
+  await renderCard();
+  expect(card()).not.toBeNull();
+  read.mockReturnValue(placedEntries({ "core/execution.topology-zones": "hidden" }));
+  await renderCard();
+  expect(card()).toBeNull();
+  read.mockReturnValue(undefined);
+  await renderCard();
+  expect(card()).not.toBeNull();
 });

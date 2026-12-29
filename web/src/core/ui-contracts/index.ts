@@ -42,15 +42,12 @@ export type ShellRegion = ShellHost["region"];
 
 type EntryID<Entry> = Entry extends { id: infer ID } ? ID : Entry;
 type Entries<R> = R extends { access: "editable"; entries: readonly (infer E)[] } ? EntryID<E> : never;
-// Board mode already ships in Tasks, ahead of its adoption by the public toolbar.
-type BoardMode<R> = Extract<WebUIPlacementRegion, { id: R }> extends { pendingEntries: readonly (infer E)[] }
-  ? Extract<EntryID<E>, "module/task-workspace/board-mode"> : never;
 type BoundID = { [R in WebUIPlacementRegion as R["id"]]: Entries<R> };
 
 // Distribute over hosts to keep each role paired with its own region and registered entries.
 // Whole surfaces and protected paths belong to the host and offer no optional entries.
 type Contribution<H extends ShellHost> = H extends ShellHost ? H & {
-  readonly id: H["role"] extends "module-slot" ? Extract<BoundID[H["region"]] | BoardMode<H["region"]>, `module/${string}/${string}`>
+  readonly id: H["role"] extends "module-slot" ? Extract<BoundID[H["region"]], `module/${string}/${string}`>
     : H["role"] extends "row-decoration" ? Extract<BoundID[H["region"]], `core/navigation.conversation-row-${string}`>
     : H["role"] extends "display-mode" ? Extract<BoundID[H["region"]], "core/message.turn-usage" | BoundID["core/message.process-blocks"]>
     : BoundID[H["region"]];

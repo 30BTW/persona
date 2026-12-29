@@ -1407,6 +1407,7 @@ export const WEB_UI_PLACEMENTS_RELEASED: Readonly<Record<string, Readonly<Partia
       entries: [
         { id: "core/tasks.board-find", visibility: "pinned" },
         { id: "core/tasks.open-detail", visibility: "pinned" },
+        { id: "module/task-workspace/board-mode", visibility: "pinned" },
       ],
     },
     "web:regular": {
@@ -1416,6 +1417,7 @@ export const WEB_UI_PLACEMENTS_RELEASED: Readonly<Record<string, Readonly<Partia
       entries: [
         { id: "core/tasks.board-find", visibility: "pinned" },
         { id: "core/tasks.open-detail", visibility: "pinned" },
+        { id: "module/task-workspace/board-mode", visibility: "pinned" },
       ],
     },
   },
@@ -1737,6 +1739,9 @@ export const WEB_UI_PLACEMENTS_RELEASED: Readonly<Record<string, Readonly<Partia
       entries: [
         { id: "core/web-and-document-preview.copy-link", visibility: "more" },
         { id: "core/web-and-document-preview.open-tab", visibility: "pinned" },
+        { id: "core/web-and-document-preview.reload", visibility: "more" },
+        { id: "core/web-and-document-preview.outline", visibility: "pinned" },
+        { id: "core/web-and-document-preview.comments", visibility: "pinned" },
       ],
     },
     "web:regular": {
@@ -1746,6 +1751,201 @@ export const WEB_UI_PLACEMENTS_RELEASED: Readonly<Record<string, Readonly<Partia
       entries: [
         { id: "core/web-and-document-preview.copy-link", visibility: "more" },
         { id: "core/web-and-document-preview.open-tab", visibility: "pinned" },
+        { id: "core/web-and-document-preview.reload", visibility: "more" },
+        { id: "core/web-and-document-preview.outline", visibility: "pinned" },
+        { id: "core/web-and-document-preview.comments", visibility: "pinned" },
+      ],
+    },
+  },
+  "core/composer.attachment-preview-tools": {
+    "web:compact": {
+      region_id: "core/composer.attachment-preview-tools",
+      scope: "web:compact",
+      count_rule: "none",
+      entries: [
+        { id: "core/composer.attachment-annotate-box", visibility: "pinned" },
+        { id: "core/composer.attachment-annotate-pen", visibility: "pinned" },
+        { id: "core/composer.attachment-crop", visibility: "pinned" },
+      ],
+    },
+    "web:regular": {
+      region_id: "core/composer.attachment-preview-tools",
+      scope: "web:regular",
+      count_rule: "none",
+      entries: [
+        { id: "core/composer.attachment-annotate-box", visibility: "pinned" },
+        { id: "core/composer.attachment-annotate-pen", visibility: "pinned" },
+        { id: "core/composer.attachment-crop", visibility: "pinned" },
+      ],
+    },
+  },
+  "core/message.attachment-actions": {
+    "web:compact": {
+      region_id: "core/message.attachment-actions",
+      scope: "web:compact",
+      count_rule: "none",
+      entries: [
+        { id: "core/message.attachment-edit", visibility: "pinned" },
+        { id: "core/message.attachment-download", visibility: "pinned" },
+        { id: "core/message.attachment-comment", visibility: "pinned" },
+        { id: "core/message.attachment-open-in-files", visibility: "pinned" },
+      ],
+    },
+    "web:regular": {
+      region_id: "core/message.attachment-actions",
+      scope: "web:regular",
+      count_rule: "none",
+      entries: [
+        { id: "core/message.attachment-edit", visibility: "pinned" },
+        { id: "core/message.attachment-download", visibility: "pinned" },
+        { id: "core/message.attachment-comment", visibility: "pinned" },
+        { id: "core/message.attachment-open-in-files", visibility: "pinned" },
+      ],
+    },
+  },
+  "core/conversation.side-chat-actions": {
+    "web:compact": {
+      region_id: "core/conversation.side-chat-actions",
+      scope: "web:compact",
+      count_rule: "none",
+      entries: [
+        { id: "core/conversation.side-chat-new", visibility: "pinned" },
+        { id: "core/conversation.side-chat-history", visibility: "pinned" },
+        { id: "core/conversation.derived-chat-search", visibility: "pinned" },
+        { id: "core/conversation.derived-chat-filter", visibility: "pinned" },
+      ],
+    },
+    "web:regular": {
+      region_id: "core/conversation.side-chat-actions",
+      scope: "web:regular",
+      count_rule: "none",
+      entries: [
+        { id: "core/conversation.side-chat-new", visibility: "pinned" },
+        { id: "core/conversation.side-chat-history", visibility: "pinned" },
+        { id: "core/conversation.derived-chat-search", visibility: "pinned" },
+        { id: "core/conversation.derived-chat-filter", visibility: "pinned" },
+      ],
+    },
+  },
+  "core/conversation.search-topics-and-pins": {
+    "web:compact": {
+      region_id: "core/conversation.search-topics-and-pins",
+      scope: "web:compact",
+      count_rule: "none",
+      entries: [
+        { id: "core/conversation.pins-share", visibility: "pinned" },
+      ],
+    },
+    "web:regular": {
+      region_id: "core/conversation.search-topics-and-pins",
+      scope: "web:regular",
+      count_rule: "none",
+      entries: [
+        { id: "core/conversation.pins-share", visibility: "pinned" },
+      ],
+    },
+  },
+  "core/extensions.published-pages-toolbar": {
+    "web:compact": {
+      region_id: "core/extensions.published-pages-toolbar",
+      scope: "web:compact",
+      count_rule: "none",
+      entries: [
+        { id: "core/extensions.published-refresh", visibility: "pinned" },
+        { id: "core/extensions.published-filter", visibility: "pinned" },
+        { id: "core/extensions.published-sign-out", visibility: "pinned" },
+        { id: "core/extensions.published-delete", visibility: "pinned" },
+      ],
+    },
+    "web:regular": {
+      region_id: "core/extensions.published-pages-toolbar",
+      scope: "web:regular",
+      count_rule: "none",
+      entries: [
+        { id: "core/extensions.published-refresh", visibility: "pinned" },
+        { id: "core/extensions.published-filter", visibility: "pinned" },
+        { id: "core/extensions.published-sign-out", visibility: "pinned" },
+        { id: "core/extensions.published-delete", visibility: "pinned" },
+      ],
+    },
+  },
+  "core/knowledge.toolbar": {
+    "web:compact": {
+      region_id: "core/knowledge.toolbar",
+      scope: "web:compact",
+      count_rule: "none",
+      entries: [
+        { id: "core/knowledge.search", visibility: "pinned" },
+        { id: "core/knowledge.filter-kind", visibility: "pinned" },
+      ],
+    },
+    "web:regular": {
+      region_id: "core/knowledge.toolbar",
+      scope: "web:regular",
+      count_rule: "none",
+      entries: [
+        { id: "core/knowledge.search", visibility: "pinned" },
+        { id: "core/knowledge.filter-kind", visibility: "pinned" },
+      ],
+    },
+  },
+  "core/execution.pool-studio-actions": {
+    "web:compact": {
+      region_id: "core/execution.pool-studio-actions",
+      scope: "web:compact",
+      count_rule: "none",
+      entries: [
+        { id: "core/execution.pool-usage", visibility: "pinned" },
+        { id: "core/execution.pool-definitions", visibility: "pinned" },
+        { id: "core/execution.topology-zones", visibility: "pinned" },
+      ],
+    },
+    "web:regular": {
+      region_id: "core/execution.pool-studio-actions",
+      scope: "web:regular",
+      count_rule: "none",
+      entries: [
+        { id: "core/execution.pool-usage", visibility: "pinned" },
+        { id: "core/execution.pool-definitions", visibility: "pinned" },
+        { id: "core/execution.topology-zones", visibility: "pinned" },
+      ],
+    },
+  },
+  "core/devices.screen-sharing-toolbar": {
+    "web:compact": {
+      region_id: "core/devices.screen-sharing-toolbar",
+      scope: "web:compact",
+      count_rule: "none",
+      entries: [
+        { id: "core/devices.screen-share-mode", visibility: "pinned" },
+      ],
+    },
+    "web:regular": {
+      region_id: "core/devices.screen-sharing-toolbar",
+      scope: "web:regular",
+      count_rule: "none",
+      entries: [
+        { id: "core/devices.screen-share-mode", visibility: "pinned" },
+      ],
+    },
+  },
+  "core/shell.desktop-and-spatial-chrome": {
+    "web:compact": {
+      region_id: "core/shell.desktop-and-spatial-chrome",
+      scope: "web:compact",
+      count_rule: "none",
+      entries: [
+        { id: "core/shell.desktop-search", visibility: "pinned" },
+        { id: "core/shell.split-stage-presets", visibility: "pinned" },
+      ],
+    },
+    "web:regular": {
+      region_id: "core/shell.desktop-and-spatial-chrome",
+      scope: "web:regular",
+      count_rule: "none",
+      entries: [
+        { id: "core/shell.desktop-search", visibility: "pinned" },
+        { id: "core/shell.split-stage-presets", visibility: "pinned" },
       ],
     },
   },

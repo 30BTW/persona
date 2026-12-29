@@ -32,8 +32,11 @@ import { useStore } from "../../lib/store";
 import { stateName } from "../../lib/state-labels";
 import type { Todo } from "../../lib/todos";
 import type { Session } from "../../lib/types";
+import { usePublicUIPlacements } from "../../lib/ui-placements-client";
 import { useChildSessions } from "../../lib/use-child-sessions";
 import { cx } from "../../ui/atoms";
+import { NARROW, useMedia } from "../../ui/media-query";
+import { DERIVED_CHAT_FILTER, projectDerivedChats } from "../chat/side-chat-placements";
 import { SidebarFilterSegments } from "../SidebarFilterSegments";
 import { Icon } from "../../ui/icons";
 import { StatusMark } from "../../ui/StatusMark";
@@ -87,9 +90,13 @@ export function DerivedChatsPopover({ open, onClose, anchor, target, conversatio
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
-  const [query, setQuery] = useState("");
+  const derived = projectDerivedChats(usePublicUIPlacements(), useMedia(NARROW) ? "compact" : "regular");
+  const [typed, setQuery] = useState("");
+  const query = derived.showSearch ? typed : "";
   const [composingSearch, setComposingSearch] = useState(false);
   const [filter, setFilter] = useState<FilterKind>("active");
+  // Without the filter nothing is left out.
+  useEffect(() => setFilter(derived.showFilter ? "active" : "all"), [derived.showFilter]);
   const [olderOpen, setOlderOpen] = useState(false);
   const [at, setAt] = useState(0);
   const [place, setPlace] = useState<{ left: number; top: number; maxHeight: number } | null>(null);
@@ -311,7 +318,7 @@ export function DerivedChatsPopover({ open, onClose, anchor, target, conversatio
 
   const positioned = place !== null;
   useLayoutEffect(() => {
-    if (open && positioned) input.current?.focus();
+    if (open && positioned) (input.current ?? panel.current)?.focus();
   }, [open, positioned, targetKey]);
 
   usePopoverPointerLeave({
@@ -446,10 +453,11 @@ export function DerivedChatsPopover({ open, onClose, anchor, target, conversatio
     <div
       ref={panel}
       role="dialog"
+      tabIndex={-1}
       aria-label={t("assistant-history.derived_popover_title")}
       onKeyDown={onKey}
       data-derived-chats
-      className="fixed z-50 flex flex-col overflow-hidden rounded-card bg-surface shadow-overlay"
+      className="fixed z-50 flex flex-col overflow-hidden rounded-card bg-surface shadow-overlay outline-none"
       style={{ left: place.left, top: place.top, width: WIDTH, maxHeight: place.maxHeight }}
     >
       <div className="flex items-center gap-2 px-3 pt-2.5 pb-1">
@@ -475,7 +483,7 @@ export function DerivedChatsPopover({ open, onClose, anchor, target, conversatio
           </a>
         </div>
       )}
-      <div className="px-2 pt-1 pb-1">
+      {derived.showSearch && <div className="px-2 pt-1 pb-1">
         <label className="flex h-8 items-center gap-2 rounded-chip bg-field px-2.5 text-ink-3">
           <Icon name="search" size={13} stroke={2} />
           <input
@@ -492,13 +500,14 @@ export function DerivedChatsPopover({ open, onClose, anchor, target, conversatio
             className="min-w-0 flex-1 bg-transparent text-meta text-ink outline-none placeholder:text-ink-3"
           />
         </label>
-      </div>
-      {hasDerived && (
+      </div>}
+      {hasDerived && (derived.showFilter && (
         <SidebarFilterSegments
           label={t("assistant-history.derived_popover_title")}
           value={filter}
           onChange={(f) => { setFilter(f); setAt(0); }}
           data-derived-filter-tabs
+          data-ui-placement={DERIVED_CHAT_FILTER}
           className="px-3"
           options={[
             { id: "active", label: t("assistant-history.derived_filter_active"), count: derivedActiveCount, leading: <StatusMark state="working" size="sm" />, attrs: { "data-derived-tab": "active" } },
@@ -506,7 +515,7 @@ export function DerivedChatsPopover({ open, onClose, anchor, target, conversatio
             { id: "all", label: t("assistant-history.derived_filter_all"), count: summaryCount, attrs: { "data-derived-tab": "all" } },
           ]}
         />
-      )}
+      ))}
       <div role="listbox" aria-label={t("assistant-history.derived_popover_title")} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-1.5 pb-1.5">
         {primaryWorkers.length > 0 && (
           <div role="group" aria-label={t("assistant-history.derived_section_workers")}>

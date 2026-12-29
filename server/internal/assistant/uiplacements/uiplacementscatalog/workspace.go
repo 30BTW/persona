@@ -190,6 +190,9 @@ func linkPreviewRegionDecls() []regionDecl {
 					recAtBoth("ios", more),
 				hostedEntry("core/web-and-document-preview.open-app", hidden, "android").hostPreAdoption("android", more),
 				hostedEntry("core/web-and-document-preview.share", hidden, "android").hostPreAdoption("android", more),
+				webEntry("core/web-and-document-preview.reload", hidden).webPreAdoptionMount(more),
+				webEntry("core/web-and-document-preview.outline", hidden).webPreAdoptionMount(pinned),
+				webEntry("core/web-and-document-preview.comments", hidden).webPreAdoptionMount(pinned),
 			},
 		},
 	}

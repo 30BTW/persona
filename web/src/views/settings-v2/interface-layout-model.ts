@@ -321,9 +321,23 @@ export function indentChoicesAt(
   );
 }
 
+/** Web regions whose controls keep their place, so an order would change nothing. */
+const FIXED_PLACE_REGIONS = new Set<string>([
+  "core/composer.attachment-preview-tools",
+  "core/message.attachment-actions",
+  "core/conversation.side-chat-actions",
+  "core/conversation.search-topics-and-pins",
+  "core/extensions.published-pages-toolbar",
+  "core/knowledge.toolbar",
+  "core/execution.pool-studio-actions",
+  "core/devices.screen-sharing-toolbar",
+  "core/shell.desktop-and-spatial-chrome",
+]);
+
 export function supportsWorkbenchReorder(regionId: string): boolean {
   return (
     regionId !== CONVERSATION_CHROME_REGION &&
+    !FIXED_PLACE_REGIONS.has(regionId) &&
     regionId !== "core/message.more" &&
     // Fixed header slots and the overflow menu keep their native position; visibility only.
     regionId !== "core/conversation.header-actions" &&

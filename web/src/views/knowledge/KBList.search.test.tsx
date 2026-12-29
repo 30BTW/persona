@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { KBEntry, KBResult } from "../../lib/kb";
 import { lists, searches, SEARCHES_KEPT, searchKey } from "./cache";
 import { ListPane } from "./KBList";
+import { placedEntries, placeEntries } from "../../test/placed-entries";
 
 type Request = { path: string; resolve: (value: unknown) => void; reject: (error: Error) => void };
 const requests: Request[] = [];
@@ -122,4 +123,27 @@ describe("a cached knowledge search", () => {
     expect(host.textContent).toContain(`Guide ${recent}`);
     expect(host.textContent).not.toContain("搜索中");
   });
+});
+
+it("hides the search box or the filters on their own, and shows the list again without the box", async () => {
+  const read = placeEntries({});
+  searches.set(searchKey("ab"), [hit(oldEntry)]);
+  render();
+  const kinds = () => host.querySelector('nav[aria-label="类型"]');
+  search("ab");
+  expect(host.textContent).toContain(oldEntry.name);
+  read.mockReturnValue(placedEntries({ "core/knowledge.search": "hidden" }));
+  render();
+  expect(input()).toBeNull();
+  expect(kinds()).not.toBeNull();
+  expect(host.textContent).not.toContain(oldEntry.name);
+  read.mockReturnValue(placedEntries({ "core/knowledge.filter-kind": "hidden" }));
+  render();
+  search("");
+  expect(input()).not.toBeNull();
+  expect(kinds()).toBeNull();
+  read.mockReturnValue(undefined);
+  render();
+  expect(input()).not.toBeNull();
+  expect(kinds()).not.toBeNull();
 });

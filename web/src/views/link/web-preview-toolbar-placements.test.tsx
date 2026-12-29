@@ -16,6 +16,9 @@ import {
   projectWebPreviewToolbar,
   WEB_PREVIEW_COPY_LINK,
   WEB_PREVIEW_OPEN_TAB,
+  WEB_PREVIEW_RELOAD,
+  WEB_PREVIEW_OUTLINE,
+  WEB_PREVIEW_COMMENTS,
   WEB_PREVIEW_TOOLBAR_REGION,
 } from "./web-preview-toolbar-placements";
 
@@ -58,6 +61,9 @@ const webEntry = (id: string, visibility: UIPlacementVisibility): UIPlacementEnt
 const RECOMMENDED_ENTRIES: UIPlacementEntry[] = [
   webEntry(WEB_PREVIEW_COPY_LINK, "more"),
   webEntry(WEB_PREVIEW_OPEN_TAB, "pinned"),
+  webEntry(WEB_PREVIEW_RELOAD, "more"),
+  webEntry(WEB_PREVIEW_OUTLINE, "pinned"),
+  webEntry(WEB_PREVIEW_COMMENTS, "pinned"),
 ];
 
 function makePlacements(opts?: {
@@ -110,9 +116,66 @@ describe("core/web-and-document-preview.toolbar projection & runtime wiring", ()
     const adopted = projectWebPreviewToolbar(makePlacements(), "regular");
 
     for (const res of [legacy, unadopted, adopted]) {
-      expect(res.pinned).toEqual([WEB_PREVIEW_OPEN_TAB]);
-      expect(res.more).toEqual([WEB_PREVIEW_COPY_LINK]);
+      expect(res.pinned).toEqual([WEB_PREVIEW_OPEN_TAB, WEB_PREVIEW_OUTLINE, WEB_PREVIEW_COMMENTS]);
+      expect(res.more).toEqual([WEB_PREVIEW_COPY_LINK, WEB_PREVIEW_RELOAD]);
       expect(res.hidden.size).toBe(0);
+    }
+  });
+
+  it("keeps new entries visible on old hubs and when another entry was adopted", () => {
+    const oldHub = projectWebPreviewToolbar(makePlacements(), "regular");
+    // Baseline carries only the original two entries; the new ones keep bundled positions.
+    expect(oldHub.pinned).toContain(WEB_PREVIEW_OUTLINE);
+    expect(oldHub.pinned).toContain(WEB_PREVIEW_COMMENTS);
+    expect(oldHub.more).toContain(WEB_PREVIEW_RELOAD);
+
+    const adoptedOther = projectWebPreviewToolbar(
+      makePlacements({
+        overrides: [{
+          scope: uIPlacementScope("web:regular"),
+          region_id: uIPlacementRegionID(WEB_PREVIEW_TOOLBAR_REGION),
+          entries: [{ id: uIPlacementID(WEB_PREVIEW_COPY_LINK), visibility: "hidden", binding: { hosts: ["web"] } }],
+        }],
+      }),
+      "regular",
+    );
+    expect(adoptedOther.hidden.has(WEB_PREVIEW_COPY_LINK)).toBe(true);
+    expect(adoptedOther.pinned).toEqual([WEB_PREVIEW_OPEN_TAB, WEB_PREVIEW_OUTLINE, WEB_PREVIEW_COMMENTS]);
+    expect(adoptedOther.more).toContain(WEB_PREVIEW_RELOAD);
+  });
+
+  it("hides and restores the new entries from saved overrides", () => {
+    for (const [id, bundled] of [
+      [WEB_PREVIEW_RELOAD, "more"],
+      [WEB_PREVIEW_OUTLINE, "pinned"],
+      [WEB_PREVIEW_COMMENTS, "pinned"],
+    ] as const) {
+      const hidden = projectWebPreviewToolbar(
+        makePlacements({
+          overrides: [{
+            scope: uIPlacementScope("web:regular"),
+            region_id: uIPlacementRegionID(WEB_PREVIEW_TOOLBAR_REGION),
+            entries: [{ id: uIPlacementID(id), visibility: "hidden", binding: { hosts: ["web"] } }],
+          }],
+        }),
+        "regular",
+      );
+      expect(hidden.hidden.has(id), `${id} hidden`).toBe(true);
+      expect(hidden.pinned).not.toContain(id);
+      expect(hidden.more).not.toContain(id);
+
+      const restored = projectWebPreviewToolbar(
+        makePlacements({
+          overrides: [{
+            scope: uIPlacementScope("web:regular"),
+            region_id: uIPlacementRegionID(WEB_PREVIEW_TOOLBAR_REGION),
+            entries: [{ id: uIPlacementID(id), visibility: bundled, binding: { hosts: ["web"] } }],
+          }],
+        }),
+        "regular",
+      );
+      expect(restored.hidden.has(id)).toBe(false);
+      expect(bundled === "pinned" ? restored.pinned : restored.more).toContain(id);
     }
   });
 

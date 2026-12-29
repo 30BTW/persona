@@ -122,7 +122,7 @@ export function formatHistorySummary(entry: LayoutHistoryEntry): string {
 export function visibilityModesFor(region: WorkbenchRegionDef, item?: WorkbenchItemDef): readonly UIPlacementVisibility[] {
   if (item?.id === MESSAGE_BACKGROUND_ACTIVITY) return ["hidden", "pinned"];
   if (item?.menuOnly) return ["more", "hidden"];
-  if (region.containerKind === "ordered_with_more") return ["pinned", "more", "hidden"];
+  if (region.containerKind === "ordered_with_more" && !item?.neverInMenu) return ["pinned", "more", "hidden"];
   return ["pinned", "hidden"];
 }
 

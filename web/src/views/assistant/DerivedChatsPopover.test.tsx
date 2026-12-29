@@ -15,6 +15,7 @@ import { resetRoster, setRoster } from "../../lib/managers";
 import { applyCompleteSessions, getState, refreshTodos, reset, updateTodoCache } from "../../lib/store";
 import type { Todo } from "../../lib/todos";
 import type { Session } from "../../lib/types";
+import { placedEntries, placeEntries } from "../../test/placed-entries";
 import { DerivedChatsPopover } from "./DerivedChatsPopover";
 import { POPOVER_POINTER_LEAVE_MS } from "./usePopoverPointerLeave";
 
@@ -497,5 +498,36 @@ describe("DerivedChatsPopover", () => {
       act(() => { vi.advanceTimersByTime(POPOVER_POINTER_LEAVE_MS + 100); });
       expect(onClose).not.toHaveBeenCalled();
     });
+  });
+
+  it("lists all the work when the filter is hidden, and still answers the keyboard without the search box", async () => {
+    const read = placeEntries({});
+    const conv = conversation("conv_layout");
+    applyCompleteSessions([
+      { ...conversation("busy", "Busy worker"), assistant: false, parent_session_id: conv.session_id, state: "working", status: "working" },
+      { ...conversation("finished", "Finished worker"), assistant: false, parent_session_id: conv.session_id, state: "idle" },
+    ]);
+    const search = () => dialog()!.querySelector("input");
+    const filter = () => dialog()!.querySelector("[data-derived-filter-tabs]");
+    await render(conv);
+    expect(search()).not.toBeNull();
+    expect(filter()).not.toBeNull();
+    expect(dialog()!.textContent).not.toContain("Finished worker");
+
+    read.mockReturnValue(placedEntries({ "core/conversation.derived-chat-filter": "hidden" }));
+    await render(conv);
+    expect(filter()).toBeNull();
+    expect(search()).not.toBeNull();
+    expect(dialog()!.textContent).toContain("Busy worker");
+    expect(dialog()!.textContent).toContain("Finished worker");
+
+    read.mockReturnValue(placedEntries({ "core/conversation.derived-chat-search": "hidden" }));
+    await render(conv, false);
+    const onClose = await render(conv);
+    expect(search()).toBeNull();
+    expect(filter()).not.toBeNull();
+    expect(document.activeElement).toBe(dialog());
+    act(() => { dialog()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    expect(onClose).toHaveBeenCalled();
   });
 });

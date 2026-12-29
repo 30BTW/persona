@@ -5,8 +5,10 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import { t } from "../../i18n";
 import { api, credentialOwner, errorText, subscribeCredentialOwner } from "../../lib/api";
 import type { ModelConfigurationBody, ModelPurpose } from "../../lib/model-config";
+import { useFixedPlacements } from "../../lib/ui-placements-fixed";
 import { cx, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
+import { poolStudioPlacementBinding } from "../../views/settings/pool-studio-placements";
 import { executionPools, type ExecutionPoolKind, type ExecutionPoolView } from "./api";
 import { ensureCorePoolSlots } from "./core-slots";
 import { ExecutionPoolsCard } from "./ExecutionPoolsCard";
@@ -43,8 +45,12 @@ export function PoolsStudioView({ onMissing, onConnections }: PoolsStudioViewPro
     purposes: EMPTY_PURPOSES,
     selectedId: null,
   });
+  const placed = useFixedPlacements(poolStudioPlacementBinding);
+  const showUsageEntry = placed["core/execution.pool-usage"];
+  const showDefinitions = placed["core/execution.pool-definitions"];
   const [filter, setFilter] = useState<PoolFilter>("all");
-  const [showUsage, setShowUsage] = useState(false);
+  const [usageOpen, setShowUsage] = useState(false);
+  const showUsage = usageOpen && showUsageEntry;
   const [slotBusyState, setSlotBusyState] = useState<{ owner: string; slotId: string | null }>({
     owner,
     slotId: null,
@@ -216,13 +222,14 @@ export function PoolsStudioView({ onMissing, onConnections }: PoolsStudioViewPro
   return (
     <div className="flex flex-col gap-5 lg:flex-row lg:items-start" data-testid="pools-studio-view">
       {/* Left Rail: Usage Entry + Saved Pools List */}
-      <aside className="flex w-full shrink-0 flex-col overflow-hidden rounded-card bg-surface shadow-card lg:w-[272px]">
-        <div className="border-b border-line p-2.5">
+      {(showUsageEntry || showDefinitions) && <aside className="flex w-full shrink-0 flex-col overflow-hidden rounded-card bg-surface shadow-card lg:w-[272px]">
+        {showUsageEntry && <div className="border-b border-line p-2.5">
           <button
             type="button"
             data-testid="pool-usage-entry"
             aria-pressed={showUsage}
-            onClick={() => setShowUsage(true)}
+            // The list of pools is the way back; without it this button is.
+            onClick={() => setShowUsage(showDefinitions || !showUsage)}
             className={cx(
               "flex w-full items-center gap-2.5 rounded-control px-2.5 py-2 text-left transition-colors",
               showUsage ? "bg-inset shadow-xs ring-1 ring-inset ring-[var(--hairline)]" : "hover:bg-hover/70",
@@ -236,9 +243,9 @@ export function PoolsStudioView({ onMissing, onConnections }: PoolsStudioViewPro
               {summaryLine && <span className="block truncate text-submeta text-ink-3">{summaryLine}</span>}
             </span>
           </button>
-        </div>
+        </div>}
 
-        <div className="flex items-center gap-1 border-b border-line px-2.5 py-2">
+        {showDefinitions && <div className="flex items-center gap-1 border-b border-line px-2.5 py-2">
           {(["all", "node", "api"] as const).map((tab) => (
             <button
               key={tab}
@@ -252,9 +259,9 @@ export function PoolsStudioView({ onMissing, onConnections }: PoolsStudioViewPro
               {t(`execution-pools.pool_filter_${tab}`)}
             </button>
           ))}
-        </div>
+        </div>}
 
-        <ul className="divide-y divide-line" data-testid="pools-studio-list">
+        {showDefinitions && <ul className="divide-y divide-line" data-testid="pools-studio-list">
           {filteredPools.length === 0 ? (
             <li className="px-3.5 py-4 text-submeta text-ink-3">{t("execution-pools.pool_list_empty")}</li>
           ) : (
@@ -291,8 +298,8 @@ export function PoolsStudioView({ onMissing, onConnections }: PoolsStudioViewPro
               );
             })
           )}
-        </ul>
-      </aside>
+        </ul>}
+      </aside>}
 
       {/* Right Detail Pane */}
       <div className="min-w-0 flex-1">

@@ -10,8 +10,10 @@ import {
   type TopologyZone,
 } from "./api";
 import { useStore } from "../../lib/store";
+import { useFixedPlacements } from "../../lib/ui-placements-fixed";
 import { Button, Loading, toast } from "../../ui/atoms";
 import { unusedId } from "./ids";
+import { poolStudioPlacementBinding } from "../../views/settings/pool-studio-placements";
 import { Group, SettingsHint } from "../../views/settings/SettingsParts";
 
 const inputCls =
@@ -25,6 +27,7 @@ interface TopologyState {
 }
 
 export function TopologyZonesCard() {
+  const placed = useFixedPlacements(poolStudioPlacementBinding);
   const machines = useStore((s) => s.machines);
   const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
   const [topoState, setTopoState] = useState<TopologyState>({
@@ -193,6 +196,7 @@ export function TopologyZonesCard() {
   };
 
   if (missing) return null;
+  if (!placed["core/execution.topology-zones"]) return null;
   if (error) {
     return (
       <Group title={t("execution-pools.zones_title")} footer={t("execution-pools.zones_footer")} anchor="execution-zones">

@@ -27,8 +27,11 @@ import {
   buildAdoptAndReorderOps,
   buildLimitOps,
   resolveWorkbenchRegion,
+  supportsWorkbenchReorder,
 } from "./interface-layout-model";
 import { reorderableOrderOf, withNavigationPreferences } from "./layout-workbench/projection";
+import { supportsIcon } from "../../ui/icons";
+import { visibilityModesFor } from "./layout-workbench/workbenchFormatters";
 
 function resolve(regionId: string, live: string[]) {
   const region = WORKBENCH_REGIONS.find(({ id }) => id === regionId)!;
@@ -813,5 +816,37 @@ describe("new fixed-header and meeting regions stay behind Advanced options", ()
     const on = withNavigationPreferences(regions, [], false, undefined, true);
     expect(off.visibleRegions.map((r) => r.region.id)).toEqual([]);
     expect(on.visibleRegions.map((r) => r.region.id).sort()).toEqual([...NEW_REGIONS].sort());
+  });
+});
+
+describe("Web controls that keep their place", () => {
+  const FIXED = [
+    "core/composer.attachment-preview-tools", "core/message.attachment-actions", "core/conversation.side-chat-actions",
+    "core/conversation.search-topics-and-pins", "core/extensions.published-pages-toolbar", "core/knowledge.toolbar",
+    "core/execution.pool-studio-actions", "core/devices.screen-sharing-toolbar", "core/shell.desktop-and-spatial-chrome",
+  ];
+  const scope = uIPlacementScope("web:regular");
+  const region = (id: string) => WORKBENCH_REGIONS.find((r) => r.id === id)!;
+
+  it("are advanced, shown as they are drawn today, and offer only show or hide", () => {
+    for (const id of FIXED) {
+      expect(isAdvancedRegion(region(id)), id).toBe(true);
+      expect(supportsWorkbenchReorder(id), id).toBe(false);
+      expect(supportsIcon(region(id).icon), `${id} ${region(id).icon}`).toBe(true);
+      for (const { item, visibility } of resolveWorkbenchRegion(region(id), undefined, scope, "regular").items) {
+        expect(visibility, item.id).toBe("pinned");
+        expect(visibilityModesFor(region(id), item), item.id).toEqual(["pinned", "hidden"]);
+        expect(supportsIcon(item.icon), `${item.id} ${item.icon}`).toBe(true);
+      }
+    }
+  });
+
+  it("offers the document reader's buttons only where the reader draws them", () => {
+    const preview = region("core/web-and-document-preview.toolbar");
+    const modes = Object.fromEntries(preview.items.map((item) => [item.id.split(".").at(-1), visibilityModesFor(preview, item)]));
+    expect(modes).toMatchObject({ reload: ["more", "hidden"], outline: ["pinned", "hidden"], comments: ["pinned", "hidden"] });
+    const board = region("core/tasks.board-toolbar").items.find((item) => item.id === "module/task-workspace/board-mode")!;
+    expect(isAdvancedItem(board)).toBe(true);
+    expect(board.management?.route.integrationSub).toBe("builtin_module:task-workspace");
   });
 });

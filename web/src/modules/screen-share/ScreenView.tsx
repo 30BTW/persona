@@ -12,6 +12,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { api, ApiError, errorText, pastHub } from "../../lib/api";
 import { signSocketURL } from "../../lib/url-sign";
 import { cx, Spinner } from "../../ui/atoms";
+import { NARROW, useMedia } from "../../ui/media-query";
 import { t } from "../../i18n";
 import "../../views/theme"; // follows the system's light / dark while open (index.html picked the first one)
 import { ensureSubtleAES } from "./aes";
@@ -26,6 +27,8 @@ import { pictureChoice, qualityChoice, setPictureChoice, setQualityChoice, setSt
 import type { Want } from "./video-link";
 import { budgetOf, chooseMobileData, currentMobileData, markMobileDataAsked, onMobileData, readNetwork, shouldAskMobileData, watchNetwork, type MobileData } from "./data-use";
 import type { Probe } from "./video-probe";
+import type { PublicPlacements } from "../../lib/ui-placements-client";
+import { screenShareModeShown } from "../../views/machines/screen-sharing-placements";
 
 type DisplayMenuView = typeof import("./DisplayMenu").default;
 type ScreenMenuView = typeof import("./ScreenMenu").default;
@@ -53,6 +56,15 @@ export function ScreenView({ target }: { target: ScreenTarget }) {
   const [account, setAccount] = useState("");
   const [password, setPassword] = useState("");
   const [control, setControl] = useState(false);
+  const [placements, setPlacements] = useState<PublicPlacements>();
+  useEffect(() => {
+    if (target.embedded) return; // the app draws its own bar
+    const lifetime = new AbortController();
+    // No answer, or a hub without placements: the bar stays as it is.
+    api<PublicPlacements>("/navigation/placements", { token: target.token, signal: lifetime.signal }).then(setPlacements, () => {});
+    return () => lifetime.abort();
+  }, [target.embedded, target.token]);
+  const showMode = screenShareModeShown(placements, useMedia(NARROW) ? "compact" : "regular");
   const controlRef = useRef(false);
   controlRef.current = control;
   const [attempt, setAttempt] = useState(0);
@@ -683,7 +695,7 @@ export function ScreenView({ target }: { target: ScreenTarget }) {
         <p className="min-w-0 flex-1 truncate text-[13px] font-medium">
           {!target.panel && t("screen-share-screenview.title", { name })}
           {/* live in a panel, the View only / Take control switch beside says the mode: no word for it twice */}
-          {!(target.panel && live) && <span className={cx("text-[11.5px] font-normal text-ink-3", !target.panel && "ml-2")}>{live ? (control ? t("screen-share-screenview.in_control") : t("screen-share-screenview.view_only")) : phaseLabel(phase)}</span>}
+          {!(target.panel && live && showMode) && <span className={cx("text-[11.5px] font-normal text-ink-3", !target.panel && "ml-2")}>{live ? (control ? t("screen-share-screenview.in_control") : t("screen-share-screenview.view_only")) : phaseLabel(phase)}</span>}
         </p>
         {offering && DisplayMenu && <DisplayMenu offered={offered} shown={shown?.id ?? null} onChoose={choose} onOpen={reask} />}
         {live && !target.embedded && playable && ScreenMenu && (
@@ -698,7 +710,7 @@ export function ScreenView({ target }: { target: ScreenTarget }) {
           />
         )}
         {live && Stats && <Stats.StatsToggle on={statsOn} onToggle={showStats} />}
-        {live && (
+        {live && showMode && (
           <div role="group" aria-label={t("screen-share-screenview.mode_label")} className="flex shrink-0 rounded-control bg-field p-0.5">
             {[false, true].map((on) => (
               <button

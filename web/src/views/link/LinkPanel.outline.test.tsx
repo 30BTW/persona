@@ -5,6 +5,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "../../i18n";
+import { placedEntries, placeEntries } from "../../test/placed-entries";
 import { LinkPanel } from "./LinkPanel";
 
 const media = vi.hoisted(() => {
@@ -68,4 +69,33 @@ describe.each([
     expect(scrolled).toEqual([[host.querySelector("h2"), { block: "start", behavior }]]);
     expect(host.querySelector("h2")!.textContent).toBe("Steps");
   });
+});
+
+it("hides Contents, Comments or Reload on their own, and brings them back", async () => {
+  const read = placeEntries({});
+  const draw = async () => { act(() => root.render(<LinkPanel url={DOC} onClose={() => {}} />)); await flush(); };
+  const header = (name: string) => host.querySelector(`header button[aria-label^="${name}"], [data-ui-placement] button[aria-label^="${name}"]`);
+  const reload = async () => {
+    const more = host.querySelector<HTMLButtonElement>(`button[aria-label="${t("link-linkpanel.more")}"]`);
+    if (!more) return false;
+    act(() => more.click());
+    const found = [...document.querySelectorAll('[role="menuitem"]')].some((row) => row.textContent === t("link-linkpanel.reload"));
+    act(() => more.click());
+    return found;
+  };
+  const shown = async () => [Boolean(header(t("link-linkpanel.outline"))), Boolean(host.querySelector('[data-ui-placement="core/web-and-document-preview.comments"] button')), await reload()];
+  await draw();
+  expect(await shown()).toEqual([true, true, true]);
+  for (const [id, left] of [
+    ["core/web-and-document-preview.outline", [false, true, true]],
+    ["core/web-and-document-preview.comments", [true, false, true]],
+    ["core/web-and-document-preview.reload", [true, true, false]],
+  ] as const) {
+    read.mockReturnValue(placedEntries({ [id]: "hidden" }));
+    await draw();
+    expect(await shown(), id).toEqual(left);
+    read.mockReturnValue(undefined);
+    await draw();
+    expect(await shown(), id).toEqual([true, true, true]);
+  }
 });

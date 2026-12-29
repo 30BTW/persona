@@ -460,7 +460,7 @@ describe("Secondary scenes authoritative projection (pinned, more, hidden X-Ray,
     const moreBtn = host.querySelector<HTMLButtonElement>(`button[aria-label="${t("settings-ui-layout.item_header_more")}"]`)!;
     await act(async () => moreBtn.click());
     const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
-    expect(items).toHaveLength(1);
+    expect(items.map((item) => item.textContent)).toEqual([t("settings-ui-layout.item_web_preview_copy_link"), t("link-linkpanel.reload")]);
     await act(async () => items[0]!.click());
     expect(onSelectItem).toHaveBeenCalledWith(regionId, "core/web-and-document-preview.copy-link", moreBtn);
 

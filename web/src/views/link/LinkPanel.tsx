@@ -31,6 +31,9 @@ import {
   projectWebPreviewToolbar,
   WEB_PREVIEW_COPY_LINK,
   WEB_PREVIEW_OPEN_TAB,
+  WEB_PREVIEW_RELOAD,
+  WEB_PREVIEW_OUTLINE,
+  WEB_PREVIEW_COMMENTS,
   type ProjectedWebPreviewToolbar,
 } from "./web-preview-toolbar-placements";
 import { t } from "../../i18n";
@@ -85,13 +88,14 @@ function MoreMenu({ url, placement, onReload, canOpenTab = true }: {
         // overflow row for projected web-preview open-tab action
         { key: "open-tab", label: t("link-linkpanel.open_tab"), icon: "external", onSelect: () => openTab(url) },
       );
+    } else if (id === WEB_PREVIEW_RELOAD) {
+      if (onReload) {
+        items.push(
+          // reader reload action projected under the Lark reader placement
+          { key: "reload", label: t("link-linkpanel.reload"), icon: "retry" as const, onSelect: onReload },
+        );
+      }
     }
-  }
-  if (onReload) {
-    items.push(
-      // reader-local reload action (pending Lark reader placement)
-      { key: "reload", label: t("link-linkpanel.reload"), icon: "retry" as const, onSelect: onReload },
-    );
   }
   if (items.length === 0) return null;
   return (
@@ -272,11 +276,17 @@ function DocPanel({ url, title, onClose }: { url: string; title?: string; onClos
         actions={
           <>
             {/* the agent reads the document itself: the whole of it can go along even before (or without) it reading here */}
-            {outline.length > 0 && (
-              /* opens Feishu document outline dialog (pending Lark reader placement) */
-              <IconButton icon="list" label={t("link-linkpanel.outline")} active={showOutline} onClick={() => setShowOutline(true)} />
-            )}
-            {content && content.kind !== "unsupported" && hasComments && <CommentsButton count={openCount} active={showComments} onClick={() => (showComments ? setShowComments(false) : openComments())} />}
+            {!toolbarPlacement.hidden.has(WEB_PREVIEW_OUTLINE) && (outline.length > 0 && (
+              /* opens Feishu document outline dialog under the reader placement */
+              <span data-ui-placement={WEB_PREVIEW_OUTLINE} className="inline-flex">
+                <IconButton icon="list" label={t("link-linkpanel.outline")} active={showOutline} onClick={() => setShowOutline(true)} />
+              </span>
+            ))}
+            {!toolbarPlacement.hidden.has(WEB_PREVIEW_COMMENTS) && (content && content.kind !== "unsupported" && hasComments && (
+              <span data-ui-placement={WEB_PREVIEW_COMMENTS} className="inline-flex">
+                <CommentsButton count={openCount} active={showComments} onClick={() => (showComments ? setShowComments(false) : openComments())} />
+              </span>
+            ))}
             {content?.kind !== "unsupported" && <ContextButton onClick={() => pick("", "context")} />}
             <PinnedLinkActions url={url} placement={toolbarPlacement} />
             <MoreMenu
