@@ -21,8 +21,10 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,8 +37,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import java.util.concurrent.atomic.AtomicBoolean
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -48,9 +52,99 @@ import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.foundation.hover.spatialHoverEffect
 import persona.spacepro.R
 import persona.spacepro.state.InboxItemSummary
+import persona.spacepro.state.SpatialInboxDraftToken
+import persona.spacepro.state.SpatialInboxItemDraftState
 import persona.spacepro.state.SpatialInboxModel
 import persona.spacepro.state.SpatialInboxThreadState
 import persona.spacepro.state.SpatialInboxWorkbenchState
+
+private const val MAX_TRACKED_EDIT_REVISIONS = 256
+private const val MAX_INLINE_RECONCILE_DRAFTS = 64
+
+private class IdentityBox<T>(@Volatile var value: T)
+
+private class IdentityKey<T>(val value: T) {
+    override fun equals(other: Any?): Boolean = other is IdentityKey<*> && other.value === value
+    override fun hashCode(): Int = System.identityHashCode(value)
+}
+
+/**
+ * Per-item observable composer slot stored once in Compose's persistent HAMT `SnapshotStateMap`.
+ * Inserting a new key changes map size (O(1) equality check), while all subsequent text edits,
+ * clears, and provenance flips mutate per-item fields directly with ZERO map replacements,
+ * ZERO `AbstractMap.equals` traversals, and ZERO `HashMap` table resizes on main (R4).
+ */
+private class ReplyComposerSlot(
+    initialText: String = "",
+    var untouchedRestored: Boolean = false,
+    var untouchedFailedRetryText: String? = null,
+) {
+    var text by mutableStateOf(initialText)
+}
+
+private fun updateComposerSlot(
+    backing: androidx.compose.runtime.snapshots.SnapshotStateMap<String, ReplyComposerSlot>,
+    key: String,
+    text: String,
+    untouchedRestored: Boolean = false,
+    untouchedFailedRetryText: String? = null,
+) {
+    if (text.isEmpty() && !untouchedRestored && untouchedFailedRetryText == null) {
+        // Removing an empty slot changes map size (N -> N - 1, O(1) equality check) and prevents
+        // empty slot accumulation across the workbench lifetime (R4).
+        backing.remove(key)
+        return
+    }
+    val existing = backing[key]
+    if (existing != null) {
+        existing.text = text
+        existing.untouchedRestored = untouchedRestored
+        existing.untouchedFailedRetryText = untouchedFailedRetryText
+    } else {
+        backing[key] = ReplyComposerSlot(
+            initialText = text,
+            untouchedRestored = untouchedRestored,
+            untouchedFailedRetryText = untouchedFailedRetryText,
+        )
+    }
+}
+
+private class ReplyDraftTextView(
+    private val backing: androidx.compose.runtime.snapshots.SnapshotStateMap<String, ReplyComposerSlot>,
+) : AbstractMutableMap<String, String>() {
+    override fun get(key: String): String? = backing[key]?.text?.takeIf { it.isNotEmpty() }
+    override fun put(key: String, value: String): String? {
+        val prev = backing[key]?.text?.takeIf { it.isNotEmpty() }
+        updateComposerSlot(backing, key, value, untouchedRestored = false, untouchedFailedRetryText = null)
+        return prev
+    }
+    override fun remove(key: String): String? = backing.remove(key)?.text?.takeIf { it.isNotEmpty() }
+    override fun clear() = backing.clear()
+    override val size: Int get() = backing.size
+    override val entries: MutableSet<MutableMap.MutableEntry<String, String>>
+        get() = throw UnsupportedOperationException("Direct iteration over reply text view is unused")
+}
+
+private class UntouchedRestoredView(
+    private val backing: androidx.compose.runtime.snapshots.SnapshotStateMap<String, ReplyComposerSlot>,
+) : AbstractMutableSet<String>() {
+    override fun contains(element: String): Boolean = backing[element]?.untouchedRestored == true
+    override fun add(element: String): Boolean {
+        val cur = backing[element] ?: return false
+        if (cur.untouchedRestored) return false
+        cur.untouchedRestored = true
+        return true
+    }
+    override fun remove(element: String): Boolean {
+        val cur = backing[element] ?: return false
+        if (!cur.untouchedRestored) return false
+        cur.untouchedRestored = false
+        return true
+    }
+    override val size: Int get() = backing.size
+    override fun iterator(): MutableIterator<String> =
+        throw UnsupportedOperationException("Direct iteration over untouched-restored view is unused")
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -75,13 +169,104 @@ internal fun SpatialInboxWorkbench(
     modifier: Modifier = Modifier,
     focusItemId: String? = null,
 ) {
+    key(hubGeneration) {
+    val workbenchAlive = remember { AtomicBoolean(true) }
+    DisposableEffect(Unit) {
+        onDispose { workbenchAlive.set(false) }
+    }
     val palette = LocalSpatialPalette.current
     val confirmHaptic = rememberSpatialConfirmHaptic()
     val playSound = rememberSpatialAudioFeedback()
     var filter by rememberSaveable { mutableStateOf(InboxWorkbenchFilter.Open) }
     var expandedId by rememberSaveable(hubGeneration, focusItemId) { mutableStateOf(focusItemId) }
-    val replyDrafts = remember(hubGeneration) { mutableStateMapOf<String, String>() }
-    val appliedDraftEpochs = remember(hubGeneration) { mutableStateMapOf<String, Long>() }
+    val workbenchInstanceId = remember { SpatialInboxModel.nextInboxWorkbenchInstanceId() }
+    val mountTokenSeq = remember { SpatialInboxDraftToken.currentSeq() }
+    val replySlots = remember { mutableStateMapOf<String, ReplyComposerSlot>() }
+    val replyDraftsView = remember(replySlots) { ReplyDraftTextView(replySlots) }
+    val untouchedRestoredView = remember(replySlots) { UntouchedRestoredView(replySlots) }
+    val replyEditRevisions = remember { LinkedHashMap<String, Long>() }
+    val editRevisionState = remember { longArrayOf(1L, 0L) } // [0] = nextEditRevision, [1] = evictedRevisionFloor
+    var expandedRevTick by remember { mutableStateOf(0L) }
+    val lastSeenDraftChangeSeq = remember { longArrayOf(0L) }
+    val needsLazyReconcileOnExpand = remember { AtomicBoolean(false) }
+    // Referential holders avoid Compose `rememberUpdatedState` structural O(N) comparisons on main (R4).
+    val latestThreadsBox = remember { IdentityBox(threadsByItemId) }.also { it.value = threadsByItemId }
+    val latestDeepCallbacksBox = remember { IdentityBox(deepCallbacks) }.also { it.value = deepCallbacks }
+    val latestInboxStateBox = remember { IdentityBox(inboxState) }.also { it.value = inboxState }
+    val latestMutatingIdsBox = remember { IdentityBox(mutatingIds) }.also { it.value = mutatingIds }
+    val currentEditRevision: (String) -> Long = remember {
+        { id -> replyEditRevisions[id] ?: editRevisionState[1] }
+    }
+    val bumpEditRevision: (String) -> Unit = remember {
+        { id ->
+            val next = maxOf(editRevisionState[0], editRevisionState[1] + 1L)
+            editRevisionState[0] = next + 1L
+            untouchedRestoredView.remove(id)
+            replyEditRevisions.remove(id)
+            replyEditRevisions[id] = next
+            expandedRevTick = next
+            // Strictly O(1) bounded eviction in edit-recency order (read-only on get, never scanning):
+            if (replyEditRevisions.size > MAX_TRACKED_EDIT_REVISIONS) {
+                val it = replyEditRevisions.entries.iterator()
+                if (it.hasNext()) {
+                    val oldest = it.next()
+                    if (oldest.value >= editRevisionState[1]) {
+                        editRevisionState[1] = oldest.value + 1L
+                    }
+                    it.remove()
+                }
+            }
+        }
+    }
+    val invalidateLocalDraft: (String) -> Unit = remember {
+        { id ->
+            if (workbenchAlive.get()) {
+                untouchedRestoredView.remove(id)
+                val latestWb = latestInboxStateBox.value
+                val live = latestWb.draftsByItemId[id]
+                // Wait-free O(1) per-draft invalidation before any coordinator cleanup: guarantees edits
+                // never block on hubStorageLock and immediately fence retained/pending drafts across lazy remounts (R4).
+                live?.guardToken?.invalidate()
+                latestWb.pendingDraftTokens[id]?.invalidate()
+                latestDeepCallbacksBox.value.onInvalidateDraft(id)
+            }
+        }
+    }
+    val persistFailedReplySuppression: (String) -> Unit = remember {
+        { id ->
+            if (workbenchAlive.get()) {
+                val thread = latestThreadsBox.value[id]
+                if (thread != null && !thread.failedReplyText.isNullOrEmpty()) {
+                    thread.failedReplyRestoreGate.suppress()
+                }
+            }
+        }
+    }
+    val requestDraft: (String, String) -> Boolean = remember(workbenchInstanceId) {
+        { id, instr ->
+            val curInboxState = latestInboxStateBox.value
+            val existingDraft = curInboxState.draftsByItemId[id]
+            val cbs = latestDeepCallbacksBox.value
+            val pendingToken = curInboxState.pendingDraftTokens[id]
+            val activelyDrafting = (pendingToken != null && !pendingToken.isInvalidated()) ||
+                (existingDraft?.drafting == true && !existingDraft.guardToken.isInvalidated())
+            if (!workbenchAlive.get() ||
+                id in latestMutatingIdsBox.value ||
+                id in curInboxState.actingItemIds ||
+                curInboxState.bulkRunning ||
+                activelyDrafting ||
+                latestThreadsBox.value[id]?.replying == true
+            ) {
+                false
+            } else {
+                val baseRev = currentEditRevision(id)
+                // Do NOT permanently suppress an untouched failed reply at request admission: if AI generation
+                // fails (timeout/404), the untouched failed reply stays recoverable; permanent suppression runs
+                // only when a replacement draft is actually applied or the user explicitly edits.
+                cbs.onDraftReply(id, instr, baseRev, workbenchInstanceId)
+            }
+        }
+    }
     val mergedItems = remember(items, doneHistory, filter) {
         if (filter == InboxWorkbenchFilter.Open || doneHistory.isEmpty()) items
         else {
@@ -127,12 +312,72 @@ internal fun SpatialInboxWorkbench(
         }
     }
 
-    LaunchedEffect(hubGeneration, inboxState.draftsByItemId) {
-        SpatialInboxModel.reconcileGeneratedDrafts(
-            draftsByItemId = inboxState.draftsByItemId,
-            appliedEpochs = appliedDraftEpochs,
-            replyDrafts = replyDrafts,
-        )
+    val runReconcile: (Map<String, SpatialInboxItemDraftState>, Set<String>?) -> Unit =
+        remember(workbenchInstanceId) {
+            { snapshot, candidateIds ->
+                SpatialInboxModel.reconcileGeneratedDrafts(
+                    draftsByItemId = snapshot,
+                    appliedEpochs = null,
+                    replyDrafts = replyDraftsView,
+                    replyEditRevisions = replyEditRevisions,
+                    untouchedRestoredDraftIds = untouchedRestoredView,
+                    workbenchInstanceId = workbenchInstanceId,
+                    editRevisionFloor = editRevisionState[1],
+                    candidateItemIds = candidateIds,
+                    mountTokenSeq = mountTokenSeq,
+                    onDraftsApplied = { appliedByItemId ->
+                        appliedByItemId.keys.forEach(persistFailedReplySuppression)
+                        latestDeepCallbacksBox.value.onDraftsApplied(appliedByItemId)
+                    },
+                    onDraftsSkipped = { skippedByItemId ->
+                        latestDeepCallbacksBox.value.onDiscardSkippedGeneratedDrafts(skippedByItemId)
+                    },
+                )
+            }
+        }
+
+    // Reconcile strictly on draft-map reference changes with bounded <=64 work on main (R4)!
+    val currentDraftsSnapshot = inboxState.draftsByItemId
+    LaunchedEffect(hubGeneration, IdentityKey(currentDraftsSnapshot)) {
+        if (!workbenchAlive.get()) return@LaunchedEffect
+        val changeQuery = latestDeepCallbacksBox.value.onChangedDraftIdsForSnapshot
+        if (currentDraftsSnapshot.isEmpty()) {
+            needsLazyReconcileOnExpand.set(false)
+            if (changeQuery != null) {
+                lastSeenDraftChangeSeq[0] = changeQuery(lastSeenDraftChangeSeq[0], currentDraftsSnapshot).first
+            }
+            return@LaunchedEffect
+        }
+        if (changeQuery != null) {
+            val prevSeq = lastSeenDraftChangeSeq[0]
+            val (snapSeq, delta) = changeQuery(prevSeq, currentDraftsSnapshot)
+            val candidateIds: Set<String>? = if (prevSeq == 0L && currentDraftsSnapshot.size > MAX_INLINE_RECONCILE_DRAFTS) {
+                needsLazyReconcileOnExpand.set(true)
+                expandedId?.let(::setOf) ?: emptySet()
+            } else if (delta != null && delta.size <= MAX_INLINE_RECONCILE_DRAFTS) {
+                delta
+            } else if (delta != null || currentDraftsSnapshot.size > MAX_INLINE_RECONCILE_DRAFTS) {
+                needsLazyReconcileOnExpand.set(true)
+                expandedId?.let(::setOf) ?: emptySet()
+            } else {
+                null
+            }
+            if (candidateIds == null || candidateIds.isNotEmpty()) {
+                runReconcile(currentDraftsSnapshot, candidateIds)
+            }
+            lastSeenDraftChangeSeq[0] = snapSeq
+        } else if (currentDraftsSnapshot.size > MAX_INLINE_RECONCILE_DRAFTS) {
+            needsLazyReconcileOnExpand.set(true)
+            expandedId?.let { runReconcile(currentDraftsSnapshot, setOf(it)) }
+        } else {
+            runReconcile(currentDraftsSnapshot, null)
+        }
+    }
+
+    LaunchedEffect(hubGeneration, expandedId) {
+        val currentExpanded = expandedId
+        if (!workbenchAlive.get() || currentExpanded == null || !needsLazyReconcileOnExpand.get()) return@LaunchedEffect
+        runReconcile(latestInboxStateBox.value.draftsByItemId, setOf(currentExpanded))
     }
 
     Column(
@@ -213,9 +458,9 @@ internal fun SpatialInboxWorkbench(
             verticalArrangement = Arrangement.spacedBy(SpatialTokens.GapCozy),
         ) {
             items(visible, key = { it.id }) { item ->
+                val thread = threadsByItemId[item.id]
                 val busy = item.id in mutatingIds || item.id in inboxState.actingItemIds || inboxState.bulkRunning
                 val expanded = expandedId == item.id
-                val thread = threadsByItemId[item.id]
                 val draftState = inboxState.draftsByItemId[item.id]
                 val toggleExpanded: () -> Unit = {
                     val willExpand = expandedId != item.id
@@ -346,11 +591,69 @@ internal fun SpatialInboxWorkbench(
                     }
 
                     if (expanded) {
-                        val replyDraft = replyDrafts[item.id].orEmpty()
-                        LaunchedEffect(item.id, thread?.failedReplyText) {
+                        @Suppress("UNUSED_VARIABLE")
+                        val observeRevTick = expandedRevTick
+                        val replyDraft = replySlots[item.id]?.text.orEmpty()
+                        val renderedReplyRev = currentEditRevision(item.id)
+                        val replyPlaceholder = stringResource(R.string.spacepro_inbox_reply_placeholder)
+                        val failureGate = thread?.takeIf { !it.failedReplyText.isNullOrEmpty() }?.failedReplyRestoreGate
+                        val failureToken = failureGate?.let(::IdentityKey)
+                        val pendingToken = inboxState.pendingDraftTokens[item.id]
+                        val hasPendingDraft = pendingToken != null && !pendingToken.isInvalidated()
+                        val hasUnsettledGeneratedDraft = draftState != null &&
+                            !draftState.guardToken.isInvalidated() &&
+                            !draftState.generatedDraft.isNullOrBlank() &&
+                            !draftState.guardToken.isSettledInWorkbench(workbenchInstanceId, draftState.draftEpoch)
+                        val hasInFlightAiDraft = hasPendingDraft ||
+                            (draftState != null && !draftState.guardToken.isInvalidated() && draftState.drafting)
+                        LaunchedEffect(item.id, failureToken, thread?.replying, hasInFlightAiDraft, hasUnsettledGeneratedDraft) {
                             val failedDraft = thread?.failedReplyText
-                            if (!failedDraft.isNullOrBlank() && replyDrafts[item.id].isNullOrBlank()) {
-                                replyDrafts[item.id] = failedDraft
+                            if (thread?.replying == true || failedDraft.isNullOrBlank() || failureGate == null) {
+                                return@LaunchedEffect
+                            }
+                            // Check live AI draft state BEFORE claiming or suppressing the failure gate:
+                            // - A produced unsettled AI draft permanently supersedes this older failure;
+                            // - An in-flight AI draft merely defers restoration without suppressing recovery
+                            //   so a failed AI generation still leaves the untouched failed reply recoverable.
+                            val latestWb = latestInboxStateBox.value
+                            val activeDraft = latestWb.draftsByItemId[item.id]
+                            val livePending = latestWb.pendingDraftTokens[item.id]
+                            val liveGeneratedReplacement = activeDraft != null &&
+                                !activeDraft.guardToken.isInvalidated() &&
+                                !activeDraft.generatedDraft.isNullOrBlank() &&
+                                !activeDraft.guardToken.isSettledInWorkbench(workbenchInstanceId, activeDraft.draftEpoch)
+                            if (liveGeneratedReplacement) {
+                                failureGate.suppress()
+                                return@LaunchedEffect
+                            }
+                            val liveInFlightAi = (livePending != null && !livePending.isInvalidated()) ||
+                                (activeDraft != null && !activeDraft.guardToken.isInvalidated() && activeDraft.drafting)
+                            if (liveInFlightAi) {
+                                return@LaunchedEffect
+                            }
+                            if (failureGate.tryClaimAutoRestore(workbenchInstanceId)) {
+                                val normalizedFailed = failedDraft.trim()
+                                val curSlot = replySlots[item.id]
+                                val curText = curSlot?.text.orEmpty()
+                                if (curText.isBlank()) {
+                                    // Keep initial restoration unsuppressed so an untouched failed reply still auto-restores
+                                    // after a workbench remount; suppression is set only on edit/clear/send/replacement.
+                                    updateComposerSlot(
+                                        replySlots,
+                                        item.id,
+                                        failedDraft,
+                                        untouchedRestored = false,
+                                        untouchedFailedRetryText = normalizedFailed,
+                                    )
+                                    bumpEditRevision(item.id)
+                                    invalidateLocalDraft(item.id)
+                                } else if (curSlot?.untouchedFailedRetryText == normalizedFailed && curText.trim() == normalizedFailed) {
+                                    // Retained untouched Retry text (using Retry's trimmed normalization) after a
+                                    // consecutive failure: preserve automatic remount recovery!
+                                    invalidateLocalDraft(item.id)
+                                } else {
+                                    failureGate.suppress()
+                                }
                             }
                         }
                         Column(
@@ -371,15 +674,23 @@ internal fun SpatialInboxWorkbench(
                                     callbacks = deepCallbacks,
                                 )
                             }
+                            val effectiveDraftState = if (hasPendingDraft && draftState?.drafting != true) {
+                                (draftState ?: SpatialInboxItemDraftState()).copy(drafting = true)
+                            } else {
+                                draftState
+                            }
+                            val replying = thread?.replying == true
                             SpatialInboxItemDeepControls(
                                 item = item,
                                 busy = busy,
-                                draftState = draftState,
+                                draftState = effectiveDraftState,
                                 folders = folders,
                                 personalTodoSections = inboxState.personalTodoSectionsFor(item.manager),
                                 personalTodoSectionsError = inboxState.personalTodoSectionsErrorFor(item.manager),
                                 actionEpoch = inboxState.actionEpoch,
                                 callbacks = deepCallbacks,
+                                onRequestDraft = requestDraft,
+                                draftBlocked = replying,
                             )
                             if (thread?.loading == true && thread.messages.isEmpty()) {
                                 Text(
@@ -414,21 +725,63 @@ internal fun SpatialInboxWorkbench(
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
                                     Text(
-                                        text = thread.error.orEmpty(),
+                                        text = localizedNotice(thread.error.orEmpty()),
                                         style = spatialMetaStyle(),
                                         color = palette.dangerAccent,
                                         modifier = Modifier.weight(1f),
                                     )
                                     val failedDraft = thread.failedReplyText
-                                    val retry: () -> Unit = {
-                                        if (!thread.replyError.isNullOrBlank() && !failedDraft.isNullOrBlank()) {
-                                            onReply(item.id, item.feedId, failedDraft)
+                                    val isReplyFailure = !thread.replyError.isNullOrBlank() && !failedDraft.isNullOrBlank()
+                                    val retryEnabled = !replying && (
+                                        !isReplyFailure ||
+                                            replyDraft.isBlank() ||
+                                            replyDraft.trim() == failedDraft.trim()
+                                        )
+                                    val retry: () -> Unit = retry@{
+                                        if (!workbenchAlive.get()) return@retry
+                                        if (isReplyFailure) {
+                                            val liveDraft = replySlots[item.id]?.text.orEmpty()
+                                            val liveRev = currentEditRevision(item.id)
+                                            if (liveRev != renderedReplyRev || liveDraft != replyDraft) return@retry
+                                            val normalizedFailed = failedDraft.trim()
+                                            if (liveDraft.isBlank()) {
+                                                // Restore failed payload visibly before retrying so a cleared field
+                                                // never transmits an unseen body (`android/REVIEW.md:27-32`, U1-V2), and
+                                                // rearm remount recovery for this explicitly restored draft.
+                                                failureGate?.resetForRetry(workbenchInstanceId)
+                                                updateComposerSlot(
+                                                    replySlots,
+                                                    item.id,
+                                                    failedDraft,
+                                                    untouchedRestored = false,
+                                                    untouchedFailedRetryText = normalizedFailed,
+                                                )
+                                                bumpEditRevision(item.id)
+                                                invalidateLocalDraft(item.id)
+                                            } else if (liveDraft.trim() == normalizedFailed && !replying) {
+                                                confirmHaptic()
+                                                playSound(SpatialSoundCue.Success)
+                                                // Keep remount recovery armed for untouched Retry (including repeated
+                                                // synchronous missing-target rejections where the failure gate is reused).
+                                                failureGate?.resetForRetry(workbenchInstanceId)
+                                                updateComposerSlot(
+                                                    replySlots,
+                                                    item.id,
+                                                    liveDraft,
+                                                    untouchedRestored = false,
+                                                    untouchedFailedRetryText = normalizedFailed,
+                                                )
+                                                onReply(item.id, item.feedId, failedDraft)
+                                                bumpEditRevision(item.id)
+                                                invalidateLocalDraft(item.id)
+                                            }
                                         } else {
                                             onLoadThread(item.id, item.feedId)
                                         }
                                     }
                                     Button(
                                         onClick = retry,
+                                        enabled = retryEnabled,
                                         size = ButtonDefaults.Regular,
                                         modifier = Modifier.spatialCompactHitTarget(),
                                         colors = ButtonDefaults.buttonColors(
@@ -441,16 +794,21 @@ internal fun SpatialInboxWorkbench(
                                 }
                             }
 
-                            val replying = thread?.replying == true
                             val canSendReply = replyDraft.trim().isNotEmpty() && !replying
-                            val sendMessage: () -> Unit = {
-                                val trimmed = replyDraft.trim()
+                            val sendMessage: () -> Unit = send@{
+                                if (!workbenchAlive.get()) return@send
+                                val liveDraft = replySlots[item.id]?.text.orEmpty()
+                                val liveRev = currentEditRevision(item.id)
+                                if (liveRev != renderedReplyRev || liveDraft != replyDraft) return@send
+                                val trimmed = liveDraft.trim()
                                 if (trimmed.isNotEmpty() && !replying) {
                                     confirmHaptic()
                                     playSound(SpatialSoundCue.Success)
+                                    persistFailedReplySuppression(item.id)
                                     onReply(item.id, item.feedId, trimmed)
-                                    replyDrafts.remove(item.id)
-                                    deepCallbacks.onClearGeneratedDraft(item.id)
+                                    updateComposerSlot(replySlots, item.id, "", untouchedRestored = false, untouchedFailedRetryText = null)
+                                    bumpEditRevision(item.id)
+                                    invalidateLocalDraft(item.id)
                                 }
                             }
                             Row(
@@ -470,7 +828,7 @@ internal fun SpatialInboxWorkbench(
                                 ) {
                                     if (replyDraft.isEmpty()) {
                                         Text(
-                                            text = stringResource(R.string.spacepro_inbox_reply_placeholder),
+                                            text = replyPlaceholder,
                                             style = spatialMetaStyle(),
                                             color = PicoTheme.colorScheme.labelTertiary,
                                             maxLines = 1,
@@ -479,13 +837,30 @@ internal fun SpatialInboxWorkbench(
                                     }
                                     BasicTextField(
                                         value = replyDraft,
-                                        onValueChange = { replyDrafts[item.id] = it },
+                                        onValueChange = { updated ->
+                                            if (!workbenchAlive.get()) return@BasicTextField
+                                            val previous = replySlots[item.id]?.text.orEmpty()
+                                            if (updated != previous || updated != replyDraft) {
+                                                updateComposerSlot(
+                                                    replySlots,
+                                                    item.id,
+                                                    updated,
+                                                    untouchedRestored = false,
+                                                    untouchedFailedRetryText = null,
+                                                )
+                                                bumpEditRevision(item.id)
+                                                invalidateLocalDraft(item.id)
+                                                persistFailedReplySuppression(item.id)
+                                            }
+                                        },
                                         singleLine = true,
                                         textStyle = spatialBodyStyle().copy(color = PicoTheme.colorScheme.labelPrimary),
                                         cursorBrush = SolidColor(palette.accent),
                                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                                         keyboardActions = KeyboardActions(onSend = { sendMessage() }),
-                                        modifier = Modifier.fillMaxWidth(),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .semantics { contentDescription = replyPlaceholder },
                                     )
                                 }
                                 Button(
@@ -511,5 +886,6 @@ internal fun SpatialInboxWorkbench(
                 }
             }
         }
+    }
     }
 }

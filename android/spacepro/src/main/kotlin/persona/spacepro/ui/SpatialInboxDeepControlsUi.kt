@@ -53,7 +53,11 @@ data class InboxDeepCallbacks(
     val onLoadFolders: (force: Boolean) -> Unit = {},
     val onSelectFolderFilter: (filter: String) -> Unit = {},
     val onMoveFolder: (itemId: String, move: InboxFolderMove) -> Unit = { _, _ -> },
-    val onDraftReply: (itemId: String, instruction: String) -> Unit = { _, _ -> },
+    val onDraftReply: (itemId: String, instruction: String, baseEditRevision: Long, workbenchInstanceId: Long) -> Boolean = { _, _, _, _ -> false },
+    val onInvalidateDraft: (itemId: String) -> Unit = {},
+    val onDraftsApplied: (Map<String, Long>) -> Unit = {},
+    val onDiscardSkippedGeneratedDrafts: (Map<String, Long>) -> Unit = {},
+    val onChangedDraftIdsForSnapshot: ((afterSeq: Long, snapshot: Map<String, SpatialInboxItemDraftState>) -> Pair<Long, Set<String>?>)? = null,
     val onClearGeneratedDraft: (itemId: String) -> Unit = {},
     val onActOnSuggestion: (itemId: String, version: Long, action: String, text: String?) -> Unit = { _, _, _, _ -> },
     val onBulkAction: (itemIds: List<String>, action: InboxBulkAction) -> Unit = { _, _ -> },
@@ -149,7 +153,7 @@ internal fun SpatialInboxFeedbackBanner(
             )
             feedback?.detail?.takeIf(String::isNotBlank)?.let { detail ->
                 Text(
-                    text = detail,
+                    text = localizedNotice(detail),
                     style = spatialMetaStyle(),
                     color = palette.secondaryInk,
                 )
@@ -583,6 +587,8 @@ internal fun SpatialInboxItemDeepControls(
     personalTodoSectionsError: String? = null,
     actionEpoch: Long,
     callbacks: InboxDeepCallbacks,
+    onRequestDraft: ((itemId: String, instruction: String) -> Boolean)? = null,
+    draftBlocked: Boolean = false,
 ) {
     val palette = LocalSpatialPalette.current
     var activePanel by rememberSaveable(item.id) { mutableStateOf(InboxItemSubPanel.None) }
@@ -608,6 +614,7 @@ internal fun SpatialInboxItemDeepControls(
     }
 
     val drafting = draftState?.drafting == true
+    val draftUnavailable = busy || drafting || draftBlocked
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -625,7 +632,7 @@ internal fun SpatialInboxItemDeepControls(
                 onClick = {
                     activePanel = if (activePanel == InboxItemSubPanel.Draft) InboxItemSubPanel.None else InboxItemSubPanel.Draft
                 },
-                enabled = !busy && !drafting,
+                enabled = !draftUnavailable,
                 tone = if (activePanel == InboxItemSubPanel.Draft) SpatialGitButtonTone.Primary else SpatialGitButtonTone.Neutral,
                 selected = activePanel == InboxItemSubPanel.Draft,
             )
@@ -726,7 +733,7 @@ internal fun SpatialInboxItemDeepControls(
                         value = draftInstruction,
                         onValueChange = { draftInstruction = it },
                         placeholder = stringResource(R.string.spacepro_inbox_draft_instruction_placeholder),
-                        enabled = !drafting,
+                        enabled = !drafting && !draftBlocked,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(SpatialTokens.GapCozy)) {
                         SpatialGitPillButton(
@@ -740,11 +747,14 @@ internal fun SpatialInboxItemDeepControls(
                                 else R.string.spacepro_inbox_draft_generate_cta,
                             ),
                             onClick = {
-                                callbacks.onDraftReply(item.id, draftInstruction)
-                                draftInstruction = ""
-                                activePanel = InboxItemSubPanel.None
+                                val accepted = onRequestDraft?.invoke(item.id, draftInstruction)
+                                    ?: callbacks.onDraftReply(item.id, draftInstruction, 0L, 0L)
+                                if (accepted) {
+                                    draftInstruction = ""
+                                    activePanel = InboxItemSubPanel.None
+                                }
                             },
-                            enabled = !drafting,
+                            enabled = !draftUnavailable,
                             tone = SpatialGitButtonTone.Primary,
                         )
                     }

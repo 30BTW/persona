@@ -2393,6 +2393,7 @@ internal class SpatialParityCoordinator(
                                     current.selectedLanguageTag,
                                 ),
                                 failedReplyText = text,
+                                replyFailEpoch = prev.replyFailEpoch + 1L,
                             )
                         ),
                     )

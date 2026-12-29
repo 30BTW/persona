@@ -654,7 +654,35 @@ private fun CockpitContent(
             onLoadFolders = { force -> controller.loadInboxFolders(force, expectedHubGen = hubGen) },
             onSelectFolderFilter = { f -> controller.setInboxFolderFilter(f, expectedHubGen = hubGen) },
             onMoveFolder = { id, move -> controller.moveInboxItemFolder(id, move, expectedHubGen = hubGen) },
-            onDraftReply = { id, instr -> controller.draftInboxReply(id, instr, expectedHubGen = hubGen) },
+            onDraftReply = { id, instr, baseRev, wbId ->
+                controller.draftInboxReplyWithRevision(
+                    itemId = id,
+                    instruction = instr,
+                    expectedHubGen = hubGen,
+                    baseEditRevision = baseRev,
+                    workbenchInstanceId = wbId,
+                )
+            },
+            onInvalidateDraft = { id -> controller.invalidateInboxDraft(id, expectedHubGen = hubGen) },
+            onDraftsApplied = { appliedByItemId ->
+                controller.markInboxDraftsAppliedForEpochs(
+                    appliedEpochsByItemId = appliedByItemId,
+                    expectedHubGen = hubGen,
+                )
+            },
+            onDiscardSkippedGeneratedDrafts = { skippedByItemId ->
+                controller.clearInboxGeneratedDraftsForEpochs(
+                    expectedEpochsByItemId = skippedByItemId,
+                    expectedHubGen = hubGen,
+                )
+            },
+            onChangedDraftIdsForSnapshot = { afterSeq, snapshot ->
+                controller.changedInboxDraftIdsForSnapshot(
+                    afterSeq = afterSeq,
+                    snapshot = snapshot,
+                    expectedHubGen = hubGen,
+                )
+            },
             onClearGeneratedDraft = { id -> controller.clearInboxGeneratedDraft(id, expectedHubGen = hubGen) },
             onActOnSuggestion = { id, ver, act, txt ->
                 controller.actOnInboxSuggestion(id, ver, act, txt, expectedHubGen = hubGen)

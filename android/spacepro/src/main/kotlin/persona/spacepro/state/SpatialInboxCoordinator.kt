@@ -8,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
@@ -229,28 +230,186 @@ object SpatialInboxModel {
             .toSet() + target.id
     }
 
-    /**
-     * Reconciles newly generated AI drafts from [draftsByItemId] into hoisted per-item [replyDrafts]
-     * tracked by [appliedEpochs]. Applying at the workbench level ensures drafts arriving while an item
-     * is collapsed, switched, or scrolled out of `LazyColumn` are preserved without overwriting manual
-     * edits on already-applied epochs.
-     */
+    private val nextWorkbenchInstanceIdSeq = java.util.concurrent.atomic.AtomicLong(1L)
+
+    fun nextInboxWorkbenchInstanceId(): Long = nextWorkbenchInstanceIdSeq.getAndIncrement()
+
+    /** Explicit 3-arg forwarding overload preserving source & binary compatibility with direct unit callers. */
     fun reconcileGeneratedDrafts(
         draftsByItemId: Map<String, SpatialInboxItemDraftState>,
         appliedEpochs: MutableMap<String, Long>,
         replyDrafts: MutableMap<String, String>,
+    ) = reconcileGeneratedDrafts(
+        draftsByItemId = draftsByItemId,
+        appliedEpochs = appliedEpochs,
+        replyDrafts = replyDrafts,
+        replyEditRevisions = emptyMap(),
+        pruneMissingAppliedEpochs = false,
+    )
+
+    /**
+     * Reconciles newly generated AI drafts from [draftsByItemId] into hoisted per-item [replyDrafts].
+     * When [appliedEpochs] is null and [workbenchInstanceId] is supplied, settlement is tracked
+     * directly on each draft's wait-free [SpatialInboxDraftToken] with zero main-thread map growth (R4).
+     */
+    fun reconcileGeneratedDrafts(
+        draftsByItemId: Map<String, SpatialInboxItemDraftState>,
+        appliedEpochs: MutableMap<String, Long>?,
+        replyDrafts: MutableMap<String, String>,
+        replyEditRevisions: Map<String, Long> = emptyMap(),
+        untouchedRestoredDraftIds: MutableSet<String>? = null,
+        workbenchInstanceId: Long? = null,
+        editRevisionFloor: Long = 0L,
+        candidateItemIds: Set<String>? = null,
+        mountTokenSeq: Long = 0L,
+        pruneMissingAppliedEpochs: Boolean = true,
+        onDraftsApplied: ((Map<String, Long>) -> Unit)? = null,
+        onDraftsSkipped: ((Map<String, Long>) -> Unit)? = null,
     ) {
         if (draftsByItemId.isEmpty()) {
-            appliedEpochs.clear()
+            appliedEpochs?.clear()
             return
         }
-        draftsByItemId.forEach { (itemId, draftState) ->
-            val generated = draftState.generatedDraft
-            val applied = appliedEpochs[itemId] ?: 0L
-            if (draftState.draftEpoch > applied && !generated.isNullOrBlank()) {
-                appliedEpochs[itemId] = draftState.draftEpoch
-                replyDrafts[itemId] = generated
+        if (candidateItemIds == null) {
+            if (pruneMissingAppliedEpochs && appliedEpochs != null) {
+                val appliedIt = appliedEpochs.entries.iterator()
+                while (appliedIt.hasNext()) {
+                    if (appliedIt.next().key !in draftsByItemId) appliedIt.remove()
+                }
             }
+        } else if (candidateItemIds.isEmpty()) {
+            return
+        }
+
+        val appliedNow = LinkedHashMap<String, Long>()
+        val skippedEpochs = LinkedHashMap<String, Long>()
+
+        fun markSettled(itemId: String, draftState: SpatialInboxItemDraftState) {
+            if (workbenchInstanceId != null && draftState.draftEpoch > 0L) {
+                draftState.guardToken.markSettledInWorkbench(workbenchInstanceId, draftState.draftEpoch)
+            }
+            if (appliedEpochs != null && draftState.draftEpoch > 0L) {
+                val prev = appliedEpochs[itemId] ?: 0L
+                if (draftState.draftEpoch > prev) {
+                    appliedEpochs[itemId] = draftState.draftEpoch
+                }
+            }
+        }
+
+        fun isAlreadySettled(itemId: String, draftState: SpatialInboxItemDraftState): Boolean {
+            if (appliedEpochs != null) {
+                return draftState.draftEpoch <= (appliedEpochs[itemId] ?: 0L)
+            }
+            if (draftState.draftEpoch <= 0L) return true
+            return workbenchInstanceId != null &&
+                draftState.guardToken.isSettledInWorkbench(workbenchInstanceId, draftState.draftEpoch)
+        }
+
+        fun processItem(itemId: String, draftState: SpatialInboxItemDraftState) {
+            if (draftState.guardToken.isInvalidated()) {
+                markSettled(itemId, draftState)
+                return
+            }
+            if (draftState.drafting) {
+                // On remount into a fresh untouched workbench while regeneration is still in flight,
+                // restore the preserved prior cached draft into the blank composer without bumping
+                // edit revisions, announcing a fresh DraftReady, or invalidating the in-flight token;
+                // marking `untouchedRestored` lets the completing regeneration seamlessly replace it
+                // unless the user edits or sends first.
+                val cached = draftState.generatedDraft
+                val fromPriorWorkbench = workbenchInstanceId != null && draftState.workbenchInstanceId != workbenchInstanceId
+                if (fromPriorWorkbench &&
+                    !cached.isNullOrBlank() &&
+                    !isAlreadySettled(itemId, draftState) &&
+                    itemId !in replyEditRevisions &&
+                    replyDrafts[itemId].isNullOrBlank() &&
+                    (
+                        (replyEditRevisions[itemId] ?: editRevisionFloor) == 0L ||
+                            (draftState.guardToken.coordinatorManaged &&
+                                mountTokenSeq > 0L &&
+                                draftState.guardToken.tokenSeq < mountTokenSeq)
+                        )
+                ) {
+                    markSettled(itemId, draftState)
+                    replyDrafts[itemId] = cached
+                    untouchedRestoredDraftIds?.add(itemId)
+                    draftState.guardToken.markRestoredInWorkbench(workbenchInstanceId, cached)
+                }
+                return
+            }
+            val generated = draftState.generatedDraft
+            if (isAlreadySettled(itemId, draftState) || generated.isNullOrBlank()) {
+                return
+            }
+
+            val sameWorkbench = workbenchInstanceId != null && draftState.workbenchInstanceId == workbenchInstanceId
+            val currentRev = replyEditRevisions[itemId] ?: editRevisionFloor
+            val untouchedInThisWb = itemId !in replyEditRevisions && (
+                currentRev == 0L ||
+                    (draftState.guardToken.coordinatorManaged &&
+                        mountTokenSeq > 0L &&
+                        draftState.guardToken.tokenSeq < mountTokenSeq)
+                )
+            val matchesRevision = when {
+                workbenchInstanceId == null ->
+                    if (draftState.baseEditRevision != null) {
+                        draftState.baseEditRevision == currentRev
+                    } else {
+                        currentRev == 0L
+                    }
+                sameWorkbench && draftState.baseEditRevision != null ->
+                    if (draftState.guardToken.coordinatorManaged) {
+                        itemId !in replyEditRevisions || replyEditRevisions[itemId] == draftState.baseEditRevision
+                    } else {
+                        draftState.baseEditRevision == currentRev
+                    }
+                !sameWorkbench ->
+                    untouchedInThisWb && (
+                        replyDrafts[itemId].isNullOrBlank() ||
+                            (untouchedRestoredDraftIds != null && itemId in untouchedRestoredDraftIds) ||
+                            (untouchedRestoredDraftIds == null &&
+                                draftState.guardToken.isUntouchedRestoredInWorkbench(workbenchInstanceId, replyDrafts[itemId]))
+                        )
+                else -> currentRev == 0L && replyDrafts[itemId].isNullOrBlank()
+            }
+
+            markSettled(itemId, draftState)
+            if (matchesRevision) {
+                replyDrafts[itemId] = generated
+                if (untouchedRestoredDraftIds != null) {
+                    if (!sameWorkbench) {
+                        untouchedRestoredDraftIds.add(itemId)
+                    } else {
+                        untouchedRestoredDraftIds.remove(itemId)
+                    }
+                }
+                appliedNow[itemId] = draftState.draftEpoch
+            } else {
+                // Permanently invalidate rejected terminal token so it can never resurrect on a later remount.
+                draftState.guardToken.invalidate()
+                skippedEpochs[itemId] = draftState.draftEpoch
+            }
+        }
+
+        if (candidateItemIds != null) {
+            for (itemId in candidateItemIds) {
+                val draftState = draftsByItemId[itemId]
+                if (draftState == null) {
+                    if (pruneMissingAppliedEpochs) appliedEpochs?.remove(itemId)
+                } else {
+                    processItem(itemId, draftState)
+                }
+            }
+        } else {
+            draftsByItemId.forEach { (itemId, draftState) ->
+                processItem(itemId, draftState)
+            }
+        }
+        if (appliedNow.isNotEmpty()) {
+            onDraftsApplied?.invoke(java.util.Collections.unmodifiableMap(appliedNow))
+        }
+        if (skippedEpochs.isNotEmpty()) {
+            onDraftsSkipped?.invoke(java.util.Collections.unmodifiableMap(skippedEpochs))
         }
     }
 
@@ -321,11 +480,369 @@ internal class SpatialInboxCoordinator(
     private var keyedOpSeq: Long = 0L
     private val itemActionSeqs = HashMap<String, Long>()
     private val itemActionJobs = HashMap<String, Job>()
-    private val draftSeqs = HashMap<String, Long>()
-    private val draftJobs = HashMap<String, Job>()
+
+    internal data class PendingOffMainCleanup(
+        val itemId: String,
+        val expectedHubGen: Long,
+        val expectedEpoch: Long?,
+        val targetToken: SpatialInboxDraftToken?,
+        val cancelDrafting: Boolean,
+        val keepTombstone: Boolean,
+    )
+
+    internal class CoalescedItemCleanup(
+        var keepTombstone: Boolean,
+        var cancelDrafting: Boolean,
+    ) {
+        var expectedEpochs: HashSet<Long>? = null
+        /** Identity-backed set so value-transparent [SpatialInboxDraftToken] instances deduplicate strictly by object identity. */
+        var targetTokens: MutableSet<SpatialInboxDraftToken>? = null
+        fun addEpoch(epoch: Long?) {
+            if (epoch != null) (expectedEpochs ?: HashSet<Long>().also { expectedEpochs = it }).add(epoch)
+        }
+        fun addToken(token: SpatialInboxDraftToken?) {
+            if (token != null) {
+                val set = targetTokens ?: java.util.Collections.newSetFromMap(
+                    java.util.IdentityHashMap<SpatialInboxDraftToken, Boolean>(),
+                ).also { targetTokens = it }
+                set.add(token)
+            }
+        }
+    }
+
+    internal fun coalesceCleanupBatch(
+        batch: List<PendingOffMainCleanup>,
+        snapshotGen: Long,
+    ): LinkedHashMap<String, CoalescedItemCleanup> {
+        val applicable = LinkedHashMap<String, CoalescedItemCleanup>()
+        for (req in batch) {
+            if (req.expectedHubGen != snapshotGen) continue
+            val coalesced = applicable[req.itemId]
+            if (coalesced == null) {
+                applicable[req.itemId] = CoalescedItemCleanup(
+                    keepTombstone = req.keepTombstone,
+                    cancelDrafting = req.cancelDrafting,
+                ).apply {
+                    addEpoch(req.expectedEpoch)
+                    addToken(req.targetToken)
+                }
+            } else {
+                coalesced.cancelDrafting = coalesced.cancelDrafting || req.cancelDrafting
+                coalesced.keepTombstone = coalesced.keepTombstone && req.keepTombstone
+                coalesced.addEpoch(req.expectedEpoch)
+                coalesced.addToken(req.targetToken)
+            }
+        }
+        return applicable
+    }
+
+    /** Bounded step delta; `changedIds == null` signals >64 overflow for O(1) lazy reconciliation (R4). */
+    private data class DraftSnapshotStep(
+        val snapId: Long,
+        val mapRef: java.lang.ref.WeakReference<Map<String, SpatialInboxItemDraftState>>,
+        val changedIds: Set<String>?,
+    )
+
+    private var draftSeqs = HashMap<String, Long>()
+    private var draftJobs = HashMap<String, Job>()
+    /** Lock-free registry of active in-flight tokens (hard-capped at <= 16, pre-sized to 32 so main-thread inserts never resize, R4). */
+    @Volatile
+    private var activeDraftTokens = java.util.concurrent.ConcurrentHashMap<String, SpatialInboxDraftToken>(32)
+    private val pendingOffMainCleanups = java.util.concurrent.ConcurrentLinkedQueue<PendingOffMainCleanup>()
+    private val offMainCleanupScheduled = java.util.concurrent.atomic.AtomicBoolean(false)
+    /** O(1) generation-fenced ready-draft counter replacing an unbounded HashSet on main (R4). */
+    private var readyBannerGen: Long = 1L
+    private var readyDraftCount: Int = 0
+    /** Bounded snapshot delta ring keyed by globally unique `draftsSnapshotId` (standard Map equality preserved). */
+    private var lastPublishedSnapshotId: Long = 0L
+    private var oldestRetainedPrevSnapId: Long = 0L
+    private val recentDraftChanges = ArrayDeque<DraftSnapshotStep>()
+    private var globalDraftEpoch: Long = 0L
     private var demoMutes: MutableList<SpatialInboxMuteEntry>? = null
     private var demoMuteSeq: Int = 2
     private var demoTaskSeq: Int = 1
+
+    private companion object {
+        const val MAX_RETAINED_CLEARED_DRAFTS: Int = 32
+        const val MAX_RETAINED_ERROR_DRAFTS: Int = 16
+        const val MAX_INLINE_DRAFT_MAP_MUTATION: Int = 64
+        const val MAX_CLEANUP_BATCH: Int = 32
+        const val MAX_CONCURRENT_ACTIVE_DRAFTS: Int = 16
+        const val MAX_DRAFT_CHANGE_LOG: Int = 128
+        val nextDraftsSnapshotId = java.util.concurrent.atomic.AtomicLong(1L)
+    }
+
+    @Volatile
+    internal var lastOffMainBatchJobForTest: Job? = null
+    @Volatile
+    internal var lastOffMainCleanupJobForTest: Job? = null
+    @Volatile
+    internal var lastOffMainApplyJobForTest: Job? = null
+    @Volatile
+    internal var onCleanupCommitForTest: ((chunkItemCount: Int, threadName: String) -> Unit)? = null
+    @Volatile
+    internal var onApplyReadyChunkForTest: ((chunkSize: Int, threadName: String) -> Unit)? = null
+    @Volatile
+    internal var draftIoDispatcherForTest: kotlinx.coroutines.CoroutineDispatcher? = null
+    @Volatile
+    internal var cleanupDispatcherForTest: kotlinx.coroutines.CoroutineDispatcher? = null
+
+    internal fun activeDraftJobForTest(itemId: String): Job? =
+        synchronized(hubStorageLock) { draftJobs[itemId.trim()] }
+
+    internal fun readyDraftCountForTest(): Int =
+        synchronized(hubStorageLock) { readyDraftCount }
+
+    private fun claimReadySlotLocked(token: SpatialInboxDraftToken): Boolean {
+        if (token.tryClaimReadySlot(readyBannerGen)) {
+            readyDraftCount += 1
+            return true
+        }
+        return false
+    }
+
+    private fun releaseReadySlotLocked(token: SpatialInboxDraftToken?): Boolean {
+        if (token != null && token.tryReleaseReadySlot(readyBannerGen)) {
+            readyDraftCount = (readyDraftCount - 1).coerceAtLeast(0)
+            return true
+        }
+        return false
+    }
+
+    private fun recordDraftSnapshotLocked(
+        rawMap: Map<String, SpatialInboxItemDraftState>,
+        changedIds: Collection<String>,
+        evictedIds: Collection<String> = emptyList(),
+    ): Pair<Map<String, SpatialInboxItemDraftState>, Long> {
+        val publishedMap = if (rawMap.isEmpty()) LinkedHashMap<String, SpatialInboxItemDraftState>(0) else rawMap
+        val snapId = nextDraftsSnapshotId.getAndIncrement()
+        val total = changedIds.size + evictedIds.size
+        val delta: Set<String>? = if (total > MAX_INLINE_DRAFT_MAP_MUTATION) {
+            null
+        } else {
+            LinkedHashSet<String>(total).apply {
+                addAll(changedIds)
+                addAll(evictedIds)
+            }
+        }
+        if (recentDraftChanges.isEmpty()) {
+            oldestRetainedPrevSnapId = lastPublishedSnapshotId
+        }
+        recentDraftChanges.addLast(DraftSnapshotStep(snapId, java.lang.ref.WeakReference(publishedMap), delta))
+        while (recentDraftChanges.size > MAX_DRAFT_CHANGE_LOG) {
+            oldestRetainedPrevSnapId = recentDraftChanges.removeFirst().snapId
+        }
+        lastPublishedSnapshotId = snapId
+        return publishedMap to snapId
+    }
+
+    private fun recordDraftSnapshotLocked(
+        rawMap: Map<String, SpatialInboxItemDraftState>,
+        changedId: String,
+        evictedIds: Collection<String> = emptyList(),
+    ): Pair<Map<String, SpatialInboxItemDraftState>, Long> {
+        val publishedMap = if (rawMap.isEmpty()) LinkedHashMap<String, SpatialInboxItemDraftState>(0) else rawMap
+        val snapId = nextDraftsSnapshotId.getAndIncrement()
+        val total = 1 + evictedIds.size
+        val delta: Set<String>? = if (total > MAX_INLINE_DRAFT_MAP_MUTATION) {
+            null
+        } else {
+            LinkedHashSet<String>(total).apply {
+                add(changedId)
+                addAll(evictedIds)
+            }
+        }
+        if (recentDraftChanges.isEmpty()) {
+            oldestRetainedPrevSnapId = lastPublishedSnapshotId
+        }
+        recentDraftChanges.addLast(DraftSnapshotStep(snapId, java.lang.ref.WeakReference(publishedMap), delta))
+        while (recentDraftChanges.size > MAX_DRAFT_CHANGE_LOG) {
+            oldestRetainedPrevSnapId = recentDraftChanges.removeFirst().snapId
+        }
+        lastPublishedSnapshotId = snapId
+        return publishedMap to snapId
+    }
+
+    /**
+     * Snapshot-bound O(changed) incremental change query capped strictly at [MAX_INLINE_DRAFT_MAP_MUTATION]
+     * (returning `snapId to null` on overflow and `snapId to emptySet()` for empty snapshots) so main-thread
+     * delta accumulation is strictly bounded (R4).
+     */
+    fun changedDraftIdsForSnapshot(
+        afterSeq: Long,
+        snapshot: Map<String, SpatialInboxItemDraftState>,
+        expectedHubGen: Long? = null,
+    ): Pair<Long, Set<String>?> = synchronized(hubStorageLock) {
+        if (expectedHubGen != null && currentGenLocked() != expectedHubGen) {
+            return@synchronized afterSeq to emptySet()
+        }
+        var snapId = 0L
+        for (idx in recentDraftChanges.lastIndex downTo 0) {
+            val step = recentDraftChanges[idx]
+            if (step.mapRef.get() === snapshot) {
+                snapId = step.snapId
+                break
+            }
+        }
+        if (snapId == 0L) {
+            return@synchronized afterSeq to null
+        }
+        if (snapshot.isEmpty() || snapId == afterSeq) {
+            return@synchronized snapId to emptySet()
+        }
+        if (afterSeq <= 0L || snapId < afterSeq || afterSeq < oldestRetainedPrevSnapId) {
+            return@synchronized snapId to null
+        }
+        val changed = LinkedHashSet<String>()
+        for (step in recentDraftChanges) {
+            if (step.snapId > afterSeq && step.snapId <= snapId) {
+                val stepIds = step.changedIds ?: return@synchronized snapId to null
+                for (id in stepIds) {
+                    if (id !in changed && changed.size >= MAX_INLINE_DRAFT_MAP_MUTATION) {
+                        return@synchronized snapId to null
+                    }
+                    changed.add(id)
+                }
+            }
+        }
+        snapId to changed
+    }
+
+    private fun scheduleOffMainCleanup() {
+        if (offMainCleanupScheduled.compareAndSet(false, true)) {
+            lastOffMainCleanupJobForTest = defaultScope.launch(cleanupDispatcherForTest ?: Dispatchers.Default) {
+                drainOffMainCleanups()
+            }
+        }
+    }
+
+    private fun drainOffMainCleanups() {
+        try {
+            while (true) {
+                // Bound each lock-held commit chunk to <= MAX_CLEANUP_BATCH entries so large discard
+                // batches never stall main-thread lock readers (R4).
+                val batch = ArrayList<PendingOffMainCleanup>(MAX_CLEANUP_BATCH)
+                while (batch.size < MAX_CLEANUP_BATCH) {
+                    val next = pendingOffMainCleanups.poll() ?: break
+                    batch += next
+                }
+                if (batch.isEmpty()) return
+                while (true) {
+                    val snapshotMap = state.value.inboxWorkbench.draftsByItemId
+                    val snapshotGen = synchronized(hubStorageLock) { currentGenLocked() }
+                    val applicable = coalesceCleanupBatch(batch, snapshotGen)
+                    if (applicable.isEmpty()) break
+                    // Build replacement map OUTSIDE hubStorageLock so large retained maps never stall lock waiters (R4).
+                    var mutable: LinkedHashMap<String, SpatialInboxItemDraftState>? = null
+                    val changedIds = ArrayList<String>()
+                    val evictedIds = ArrayList<String>()
+                    for ((id, req) in applicable) {
+                        val cur = snapshotMap[id] ?: continue
+                        val tokenInvalidated = cur.guardToken.isInvalidated()
+                        // Fence cached-payload discard by (hubGen, any discarded epoch in batch) even when a newer
+                        // regeneration transferred that cached epoch onto a fresh loading token or an older batch
+                        // arrived in the same drain, while preserving the newer in-flight `drafting = true` request!
+                        val matchesEpochDiscard = req.expectedEpochs?.contains(cur.draftEpoch) == true
+                        if (!tokenInvalidated && !matchesEpochDiscard) continue
+                        val shouldClearDrafting = tokenInvalidated && cur.drafting
+                        val shouldClearGenerated = cur.generatedDraft != null && (tokenInvalidated || matchesEpochDiscard)
+                        if (!shouldClearDrafting && !shouldClearGenerated) continue
+                        val target = mutable ?: LinkedHashMap(snapshotMap).also { mutable = it }
+                        val nextDrafting = if (tokenInvalidated) false else cur.drafting
+                        if (!nextDrafting && cur.error == null && !req.keepTombstone) {
+                            target.remove(id)
+                        } else {
+                            target.remove(id)
+                            target[id] = cur.copy(
+                                drafting = nextDrafting,
+                                generatedDraft = null,
+                                baseEditRevision = null,
+                                workbenchInstanceId = null,
+                            )
+                        }
+                        changedIds += id
+                    }
+                    val builtMap = mutable?.let { pruneInactiveDrafts(it, evictedOut = evictedIds) }
+                    val committed = synchronized(hubStorageLock) {
+                        if (currentGenLocked() != snapshotGen) return@synchronized true
+                        val wb = state.value.inboxWorkbench
+                        if (wb.draftsByItemId !== snapshotMap) return@synchronized false
+                        var nextPending = wb.pendingDraftTokens
+                        for ((id, req) in applicable) {
+                            val liveEntry = snapshotMap[id]
+                            val liveInvalidated = liveEntry?.guardToken?.isInvalidated() == true
+                            val tok = activeDraftTokens[id]
+                            if (tok != null && tok.isInvalidated()) {
+                                activeDraftTokens.remove(id, tok)
+                                draftJobs.remove(id)?.cancel()
+                                draftSeqs.remove(id)
+                            }
+                            val pendingTok = nextPending[id]
+                            if (pendingTok != null) {
+                                val currentActive = activeDraftTokens[id]
+                                if (pendingTok.isInvalidated() || currentActive == null || currentActive.isInvalidated()) {
+                                    nextPending = nextPending - id
+                                }
+                            }
+                            val clearReady = liveInvalidated ||
+                                (tok != null && tok.isInvalidated()) ||
+                                (liveEntry != null && req.expectedEpochs?.contains(liveEntry.draftEpoch) == true)
+                            if (clearReady) {
+                                releaseReadySlotLocked(liveEntry?.guardToken)
+                                releaseReadySlotLocked(tok)
+                                req.targetTokens?.forEach { releaseReadySlotLocked(it) }
+                                val coalescedEpochs = req.expectedEpochs
+                                if (liveInvalidated || coalescedEpochs == null) {
+                                    liveEntry?.guardToken?.clearPendingReady()
+                                    tok?.clearPendingReady()
+                                    req.targetTokens?.forEach { it.clearPendingReady() }
+                                } else {
+                                    for (ep in coalescedEpochs) {
+                                        liveEntry?.guardToken?.clearPendingReady(ep)
+                                        tok?.clearPendingReady(ep)
+                                        req.targetTokens?.forEach { it.clearPendingReady(ep) }
+                                    }
+                                }
+                            }
+                        }
+                        val published = if (builtMap != null) {
+                            recordDraftSnapshotLocked(builtMap, changedIds, evictedIds)
+                        } else {
+                            null
+                        }
+                        val nextDrafts = published?.first ?: snapshotMap
+                        val nextSnapId = published?.second ?: wb.draftsSnapshotId
+                        val clearBanner = readyDraftCount == 0
+                        val nextFeedback = if (clearBanner && wb.feedback?.noticeKind == SpatialInboxNoticeKind.DraftReady) {
+                            null
+                        } else {
+                            wb.feedback
+                        }
+                        if (nextDrafts !== snapshotMap || nextFeedback !== wb.feedback || nextPending !== wb.pendingDraftTokens) {
+                            state.update { current ->
+                                current.copy(
+                                    inboxWorkbench = current.inboxWorkbench.copy(
+                                        draftsByItemId = nextDrafts,
+                                        draftsSnapshotId = nextSnapId,
+                                        pendingDraftTokens = nextPending,
+                                        feedback = nextFeedback,
+                                    ),
+                                )
+                            }
+                        }
+                        onCleanupCommitForTest?.invoke(applicable.size, Thread.currentThread().name)
+                        true
+                    }
+                    if (committed) break
+                }
+            }
+        } finally {
+            offMainCleanupScheduled.set(false)
+            if (!pendingOffMainCleanups.isEmpty()) {
+                scheduleOffMainCleanup()
+            }
+        }
+    }
 
     /** Caller MUST hold [hubStorageLock]. */
     fun clearLocked() {
@@ -336,10 +853,23 @@ internal class SpatialInboxCoordinator(
         sectionsJobs.values.forEach { it.cancel() }; sectionsJobs.clear(); sectionsSeqs.clear()
         keyedOpSeq++
         itemActionJobs.values.forEach { it.cancel() }; itemActionJobs.clear(); itemActionSeqs.clear()
-        draftJobs.values.forEach { it.cancel() }; draftJobs.clear(); draftSeqs.clear()
+        // O(1) bounded cleanup (<= MAX_CONCURRENT_ACTIVE_DRAFTS = 16); zero coroutine launch under hubStorageLock (R4).
+        val oldTokens = activeDraftTokens
+        activeDraftTokens = java.util.concurrent.ConcurrentHashMap(32)
+        val oldDraftJobs = draftJobs
+        draftJobs = HashMap()
+        draftSeqs = HashMap()
+        readyBannerGen += 1L
+        readyDraftCount = 0
+        lastPublishedSnapshotId = 0L
+        oldestRetainedPrevSnapId = Long.MAX_VALUE
+        recentDraftChanges.clear()
+        globalDraftEpoch = 0L
         demoMutes = null
         demoMuteSeq = 2
         demoTaskSeq = 1
+        oldTokens.values.forEach { it.invalidate() }
+        oldDraftJobs.values.forEach { it.cancel() }
     }
 
     private fun activeTransportLocked(hubGen: Long): InboxAssistantTransport? {
@@ -366,6 +896,49 @@ internal class SpatialInboxCoordinator(
     private fun findItemLocked(itemId: String): InboxItemSummary? =
         state.value.hubParity.inboxItems.firstOrNull { it.id == itemId }
             ?: state.value.inboxDoneHistory.firstOrNull { it.id == itemId }
+
+    /**
+     * Bounds only non-recoverable inactive tombstones (`<= 32` cleared, `<= 16` error-only).
+     * Never evicts active `drafting` entries or recoverable `generatedDraft != null` entries.
+     * Reports any evicted item IDs into [evictedOut] so snapshot deltas prune them cleanly.
+     * Pure function safe to execute off-lock on `Dispatchers.IO`/`Dispatchers.Default`.
+     */
+    private fun pruneInactiveDrafts(
+        drafts: Map<String, SpatialInboxItemDraftState>,
+        keepId: String? = null,
+        evictedOut: MutableList<String>? = null,
+    ): Map<String, SpatialInboxItemDraftState> {
+        if (drafts.size <= MAX_RETAINED_ERROR_DRAFTS) return drafts
+        var clearedCount = 0
+        var errorOnlyCount = 0
+        for ((_, entry) in drafts) {
+            if (!entry.drafting && entry.generatedDraft == null) {
+                if (entry.error == null) clearedCount++ else errorOnlyCount++
+            }
+        }
+        var clearedToDrop = (clearedCount - MAX_RETAINED_CLEARED_DRAFTS).coerceAtLeast(0)
+        var errorToDrop = (errorOnlyCount - MAX_RETAINED_ERROR_DRAFTS).coerceAtLeast(0)
+        if (clearedToDrop == 0 && errorToDrop == 0) return drafts
+        val pruned = LinkedHashMap<String, SpatialInboxItemDraftState>(
+            (drafts.size - clearedToDrop - errorToDrop).coerceAtLeast(0),
+        )
+        for ((id, entry) in drafts) {
+            if (id != keepId && !entry.drafting && entry.generatedDraft == null) {
+                if (entry.error == null && clearedToDrop > 0) {
+                    clearedToDrop--
+                    evictedOut?.add(id)
+                    continue
+                }
+                if (entry.error != null && errorToDrop > 0) {
+                    errorToDrop--
+                    evictedOut?.add(id)
+                    continue
+                }
+            }
+            pruned[id] = entry
+        }
+        return pruned
+    }
 
     private fun activeManagersLocked(): List<String?> {
         val extras = state.value.hubParity.inboxItems
@@ -431,6 +1004,8 @@ internal class SpatialInboxCoordinator(
     fun dismissFeedback(expectedHubGen: Long? = null) {
         synchronized(hubStorageLock) {
             if (expectedHubGen != null && currentGenLocked() != expectedHubGen) return
+            readyBannerGen += 1L
+            readyDraftCount = 0
             state.update {
                 it.copy(
                     inboxWorkbench = it.inboxWorkbench.copy(
@@ -442,23 +1017,387 @@ internal class SpatialInboxCoordinator(
         }
     }
 
+    private fun tokenMatchesExpectedHubGen(
+        token: SpatialInboxDraftToken,
+        expectedHubGen: Long?,
+    ): Boolean {
+        if (expectedHubGen == null) return true
+        if (token.hubGen != 0L) return token.hubGen == expectedHubGen
+        return synchronized(hubStorageLock) { currentGenLocked() == expectedHubGen }
+    }
+
     /** Clears only the cached generated draft text after the user sends it, preserving in-flight drafting & epoch. */
     fun clearGeneratedDraft(itemId: String, expectedHubGen: Long? = null) {
         val cleanId = itemId.trim()
         if (cleanId.isEmpty()) return
+        val quickSnapshot = state.value.inboxWorkbench.draftsByItemId
+        if (quickSnapshot.size > MAX_INLINE_DRAFT_MAP_MUTATION) {
+            val quickLive = quickSnapshot[cleanId] ?: return
+            if (quickLive.generatedDraft == null) return
+            if (!tokenMatchesExpectedHubGen(quickLive.guardToken, expectedHubGen)) return
+            val (live, effectiveHubGen) = if (expectedHubGen != null) {
+                quickLive to expectedHubGen
+            } else if (quickLive.guardToken.hubGen != 0L) {
+                quickLive to quickLive.guardToken.hubGen
+            } else {
+                // Capture untagged snapshot and effective generation coherently under hubStorageLock!
+                synchronized(hubStorageLock) {
+                    val coherentLive = state.value.inboxWorkbench.draftsByItemId[cleanId] ?: return
+                    if (coherentLive.generatedDraft == null) return
+                    coherentLive to currentGenLocked()
+                }
+            }
+            if (!live.drafting) live.guardToken.invalidate()
+            pendingOffMainCleanups.add(
+                PendingOffMainCleanup(
+                    itemId = cleanId,
+                    expectedHubGen = effectiveHubGen,
+                    expectedEpoch = live.draftEpoch,
+                    targetToken = live.guardToken,
+                    cancelDrafting = false,
+                    keepTombstone = true,
+                ),
+            )
+            scheduleOffMainCleanup()
+            return
+        }
+        var shouldScheduleCleanup = false
         synchronized(hubStorageLock) {
             if (expectedHubGen != null && currentGenLocked() != expectedHubGen) return
-            val prev = state.value.inboxWorkbench.draftsByItemId[cleanId] ?: return
-            if (prev.generatedDraft == null) return
-            state.update { current ->
-                val cur = current.inboxWorkbench.draftsByItemId[cleanId] ?: return@update current
-                current.copy(
-                    inboxWorkbench = current.inboxWorkbench.copy(
-                        draftsByItemId = current.inboxWorkbench.draftsByItemId + (cleanId to cur.copy(generatedDraft = null)),
+            val wb = state.value.inboxWorkbench
+            val prev = wb.draftsByItemId[cleanId] ?: return
+            val hadReady = releaseReadySlotLocked(prev.guardToken)
+            val hadPending = prev.guardToken.clearPendingReady()
+            if (prev.generatedDraft == null && !hadReady && !hadPending) return
+            if (wb.draftsByItemId.size > MAX_INLINE_DRAFT_MAP_MUTATION) {
+                if (!prev.drafting) prev.guardToken.invalidate()
+                pendingOffMainCleanups.add(
+                    PendingOffMainCleanup(
+                        itemId = cleanId,
+                        expectedHubGen = currentGenLocked(),
+                        expectedEpoch = prev.draftEpoch,
+                        targetToken = prev.guardToken,
+                        cancelDrafting = false,
+                        keepTombstone = true,
                     ),
                 )
+                shouldScheduleCleanup = true
+            } else {
+                val evicted = ArrayList<String>()
+                val pruned = pruneInactiveDrafts(
+                    (wb.draftsByItemId - cleanId) + (
+                        cleanId to prev.copy(
+                            generatedDraft = null,
+                            baseEditRevision = null,
+                            workbenchInstanceId = null,
+                        )
+                        ),
+                    keepId = cleanId,
+                    evictedOut = evicted,
+                )
+                val (nextDrafts, nextSnapId) = recordDraftSnapshotLocked(pruned, cleanId, evicted)
+                val clearBanner = readyDraftCount == 0
+                val nextFeedback = if (clearBanner && wb.feedback?.noticeKind == SpatialInboxNoticeKind.DraftReady) {
+                    null
+                } else {
+                    wb.feedback
+                }
+                state.update { current ->
+                    current.copy(
+                        inboxWorkbench = current.inboxWorkbench.copy(
+                            draftsByItemId = nextDrafts,
+                            draftsSnapshotId = nextSnapId,
+                            feedback = nextFeedback,
+                        ),
+                    )
+                }
             }
         }
+        if (shouldScheduleCleanup) scheduleOffMainCleanup()
+    }
+
+    /**
+     * Announces `DraftReady` only after the workbench populates the composer for a newly generated
+     * epoch whose completion has not been superseded by newer feedback (never when remount-restoring
+     * an older draft or after another item posted newer error/Unsupported feedback). Claims each
+     * draft's O(1) ready slot independently so separate acknowledgements for A and B keep `DraftReady`
+     * intact if only A is later regenerated.
+     */
+    fun markDraftsAppliedForEpochs(
+        appliedEpochsByItemId: Map<String, Long>,
+        expectedHubGen: Long? = null,
+    ) {
+        if (appliedEpochsByItemId.isEmpty()) return
+        if (appliedEpochsByItemId.size > MAX_INLINE_DRAFT_MAP_MUTATION) {
+            val effectiveHubGen = expectedHubGen ?: synchronized(hubStorageLock) { currentGenLocked() }
+            lastOffMainApplyJobForTest = defaultScope.launch(Dispatchers.Default) {
+                val chunk = ArrayList<Map.Entry<String, Long>>(MAX_CLEANUP_BATCH)
+                for (entry in appliedEpochsByItemId.entries) {
+                    chunk += entry
+                    if (chunk.size >= MAX_CLEANUP_BATCH) {
+                        applyDraftReadyChunk(chunk, effectiveHubGen)
+                        chunk.clear()
+                    }
+                }
+                if (chunk.isNotEmpty()) {
+                    applyDraftReadyChunk(chunk, effectiveHubGen)
+                }
+            }
+            return
+        }
+        applyDraftReadyChunk(appliedEpochsByItemId.entries, expectedHubGen)
+    }
+
+    private fun applyDraftReadyChunk(
+        entries: Collection<Map.Entry<String, Long>>,
+        expectedHubGen: Long?,
+    ) {
+        synchronized(hubStorageLock) {
+            if (expectedHubGen != null && currentGenLocked() != expectedHubGen) return
+            onApplyReadyChunkForTest?.invoke(entries.size, Thread.currentThread().name)
+            val currentDrafts = state.value.inboxWorkbench.draftsByItemId
+            val currentFeedback = state.value.inboxWorkbench.feedback
+            var announceBanner = false
+            for ((rawId, appliedEpoch) in entries) {
+                val cleanId = rawId.trim()
+                if (cleanId.isEmpty()) continue
+                val cur = currentDrafts[cleanId] ?: continue
+                if (cur.guardToken.isInvalidated()) continue
+                val pending = cur.guardToken.consumePendingReady(appliedEpoch)
+                if (cur.draftEpoch == appliedEpoch &&
+                    !cur.generatedDraft.isNullOrBlank() &&
+                    pending != null
+                ) {
+                    // Check completion banner generation BEFORE claiming a ready slot or evaluating either
+                    // feedback branch so explicit dismissal always suppresses prior pending acknowledgements.
+                    if (readyBannerGen == pending.readyBannerGenAtCompletion) {
+                        val sameOrAutoClearedReady = currentFeedback === pending.feedbackAtCompletion ||
+                            currentFeedback?.noticeKind == SpatialInboxNoticeKind.DraftReady ||
+                            (currentFeedback == null &&
+                                pending.feedbackAtCompletion?.noticeKind == SpatialInboxNoticeKind.DraftReady)
+                        if (sameOrAutoClearedReady && claimReadySlotLocked(cur.guardToken)) {
+                            announceBanner = true
+                        }
+                    }
+                }
+            }
+            if (!announceBanner) return
+            state.update { current ->
+                if (current.inboxWorkbench.feedback?.noticeKind == SpatialInboxNoticeKind.DraftReady) {
+                    current
+                } else {
+                    current.copy(
+                        inboxWorkbench = current.inboxWorkbench.copy(
+                            feedback = SpatialInboxFeedback(noticeKind = SpatialInboxNoticeKind.DraftReady),
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    /** Epoch-fenced discard for a single skipped generated draft so an older skip can never clear a newer epoch. */
+    fun clearGeneratedDraftForEpoch(itemId: String, expectedHubGen: Long? = null, expectedDraftEpoch: Long) {
+        clearGeneratedDraftsForEpochs(mapOf(itemId to expectedDraftEpoch), expectedHubGen)
+    }
+
+    private fun enqueueOffMainEpochDiscards(
+        expectedEpochsByItemId: Map<String, Long>,
+        expectedHubGen: Long,
+        snapshotMap: Map<String, SpatialInboxItemDraftState>,
+        hubGenChecked: Boolean,
+        scheduleNow: Boolean = true,
+    ): Boolean {
+        var queued = false
+        for ((rawId, expectedEpoch) in expectedEpochsByItemId) {
+            val cleanId = rawId.trim()
+            if (cleanId.isEmpty()) continue
+            val cur = snapshotMap[cleanId] ?: continue
+            if (cur.draftEpoch == expectedEpoch && cur.generatedDraft != null) {
+                if (cur.guardToken.hubGen != 0L) {
+                    if (cur.guardToken.hubGen != expectedHubGen) continue
+                } else if (!hubGenChecked && synchronized(hubStorageLock) { currentGenLocked() != expectedHubGen }) {
+                    continue
+                }
+                if (!cur.drafting) cur.guardToken.invalidate()
+                pendingOffMainCleanups.add(
+                    PendingOffMainCleanup(
+                        itemId = cleanId,
+                        expectedHubGen = expectedHubGen,
+                        expectedEpoch = expectedEpoch,
+                        targetToken = cur.guardToken,
+                        cancelDrafting = false,
+                        keepTombstone = false,
+                    ),
+                )
+                queued = true
+            }
+        }
+        if (queued && scheduleNow) scheduleOffMainCleanup()
+        return queued
+    }
+
+    /**
+     * Batched epoch-fenced discard offloading large batches or large retained maps off main and off lock (R4).
+     * Callers pass an immutable batch snapshot [expectedEpochsByItemId]; large batches (>64) capture
+     * the effective hub generation and draft snapshot in O(1) on the caller thread before dispatching
+     * expansion to `Dispatchers.Default` so a subsequent hub switch can never invalidate a newer hub's draft.
+     */
+    fun clearGeneratedDraftsForEpochs(
+        expectedEpochsByItemId: Map<String, Long>,
+        expectedHubGen: Long? = null,
+    ) {
+        if (expectedEpochsByItemId.isEmpty()) return
+        if (expectedEpochsByItemId.size > MAX_INLINE_DRAFT_MAP_MUTATION) {
+            // Capture snapshot and effective hub generation coherently when expectedHubGen is omitted.
+            val (capturedSnapshot, effectiveHubGen) = if (expectedHubGen != null) {
+                state.value.inboxWorkbench.draftsByItemId to expectedHubGen
+            } else {
+                synchronized(hubStorageLock) {
+                    state.value.inboxWorkbench.draftsByItemId to currentGenLocked()
+                }
+            }
+            lastOffMainBatchJobForTest = defaultScope.launch(Dispatchers.Default) {
+                if (synchronized(hubStorageLock) { currentGenLocked() != effectiveHubGen }) return@launch
+                enqueueOffMainEpochDiscards(
+                    expectedEpochsByItemId = expectedEpochsByItemId,
+                    expectedHubGen = effectiveHubGen,
+                    snapshotMap = capturedSnapshot,
+                    hubGenChecked = true,
+                )
+            }
+            return
+        }
+        val quickSnapshot = state.value.inboxWorkbench.draftsByItemId
+        if (quickSnapshot.size > MAX_INLINE_DRAFT_MAP_MUTATION) {
+            val (coherentSnapshot, effectiveHubGen) = if (expectedHubGen != null) {
+                quickSnapshot to expectedHubGen
+            } else {
+                synchronized(hubStorageLock) {
+                    state.value.inboxWorkbench.draftsByItemId to currentGenLocked()
+                }
+            }
+            enqueueOffMainEpochDiscards(
+                expectedEpochsByItemId = expectedEpochsByItemId,
+                expectedHubGen = effectiveHubGen,
+                snapshotMap = coherentSnapshot,
+                hubGenChecked = false,
+            )
+            return
+        }
+        var shouldScheduleCleanup = false
+        synchronized(hubStorageLock) {
+            if (expectedHubGen != null && currentGenLocked() != expectedHubGen) return
+            val wb = state.value.inboxWorkbench
+            val curMap = wb.draftsByItemId
+            // Recheck size under hubStorageLock in case async publication enlarged the map since quickSnapshot (R4).
+            if (curMap.size > MAX_INLINE_DRAFT_MAP_MUTATION) {
+                shouldScheduleCleanup = enqueueOffMainEpochDiscards(
+                    expectedEpochsByItemId = expectedEpochsByItemId,
+                    expectedHubGen = currentGenLocked(),
+                    snapshotMap = curMap,
+                    hubGenChecked = true,
+                    scheduleNow = false,
+                )
+            } else {
+                var mutable: LinkedHashMap<String, SpatialInboxItemDraftState>? = null
+                val changedIds = ArrayList<String>()
+                for ((rawId, expectedEpoch) in expectedEpochsByItemId) {
+                    val cleanId = rawId.trim()
+                    if (cleanId.isEmpty()) continue
+                    val cur = curMap[cleanId] ?: continue
+                    if (cur.draftEpoch != expectedEpoch || cur.generatedDraft == null) continue
+                    releaseReadySlotLocked(cur.guardToken)
+                    cur.guardToken.clearPendingReady(expectedEpoch)
+                    val targetMap = mutable ?: LinkedHashMap(curMap).also { mutable = it }
+                    if (!cur.drafting && cur.error == null) {
+                        targetMap.remove(cleanId)
+                    } else {
+                        targetMap[cleanId] = cur.copy(
+                            generatedDraft = null,
+                            baseEditRevision = null,
+                            workbenchInstanceId = null,
+                        )
+                    }
+                    changedIds += cleanId
+                }
+                val evicted = ArrayList<String>()
+                val pruned = mutable?.let { pruneInactiveDrafts(it, evictedOut = evicted) }
+                if (pruned != null) {
+                    val (nextDrafts, nextSnapId) = recordDraftSnapshotLocked(pruned, changedIds, evicted)
+                    val clearBanner = readyDraftCount == 0
+                    val nextFeedback = if (clearBanner && wb.feedback?.noticeKind == SpatialInboxNoticeKind.DraftReady) {
+                        null
+                    } else {
+                        wb.feedback
+                    }
+                    state.update { current ->
+                        current.copy(
+                            inboxWorkbench = current.inboxWorkbench.copy(
+                                draftsByItemId = nextDrafts,
+                                draftsSnapshotId = nextSnapId,
+                                feedback = nextFeedback,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+        if (shouldScheduleCleanup) scheduleOffMainCleanup()
+    }
+
+    /**
+     * Lock-free main-thread invalidation entry point (R4): reads `activeDraftTokens` BEFORE
+     * `state.value` (matching writer order `state.update` -> `activeDraftTokens.remove` so
+     * concurrent completions can never slip between lookups), enforces hub-generation fencing
+     * for both tagged and untagged tokens, and offloads map cleanup to `Dispatchers.Default`.
+     */
+    fun invalidateDraft(itemId: String, expectedHubGen: Long? = null) {
+        val cleanId = itemId.trim()
+        if (cleanId.isEmpty()) return
+        val targetToken: SpatialInboxDraftToken?
+        val effectiveHubGen: Long
+        if (expectedHubGen != null) {
+            // Explicit hubGen (100% of MainCockpitWindow calls): pure wait-free Dekker order!
+            val activeToken = activeDraftTokens[cleanId]
+            val liveToken = state.value.inboxWorkbench.draftsByItemId[cleanId]?.guardToken
+            val activeHit = activeToken != null && tokenMatchesExpectedHubGen(activeToken, expectedHubGen)
+            val liveHit = liveToken != null && tokenMatchesExpectedHubGen(liveToken, expectedHubGen)
+            if (activeHit) activeToken.invalidate()
+            if (liveHit) liveToken.invalidate()
+            val claimedActive = activeHit && activeToken.markCleanupEnqueued()
+            val claimedLive = liveHit && liveToken.markCleanupEnqueued()
+            if (!claimedActive && !claimedLive) return
+            targetToken = if (liveHit) liveToken else activeToken
+            effectiveHubGen = expectedHubGen
+        } else {
+            // Omitted default generation: capture activeToken, liveToken, and currentGen coherently
+            // under hubStorageLock so a concurrent hub switch can NEVER mix Hub 1 and Hub 2 tokens!
+            val (curActive, curLive, gen) = synchronized(hubStorageLock) {
+                val g = currentGenLocked()
+                val a = activeDraftTokens[cleanId]?.takeIf { it.hubGen == 0L || it.hubGen == g }
+                val l = state.value.inboxWorkbench.draftsByItemId[cleanId]?.guardToken?.takeIf { it.hubGen == 0L || it.hubGen == g }
+                Triple(a, l, g)
+            }
+            if (curActive != null) curActive.invalidate()
+            if (curLive != null) curLive.invalidate()
+            val claimedActive = curActive != null && curActive.markCleanupEnqueued()
+            val claimedLive = curLive != null && curLive.markCleanupEnqueued()
+            if (!claimedActive && !claimedLive) return
+            targetToken = curLive ?: curActive
+            effectiveHubGen = gen
+        }
+        pendingOffMainCleanups.add(
+            PendingOffMainCleanup(
+                itemId = cleanId,
+                expectedHubGen = effectiveHubGen,
+                expectedEpoch = null,
+                targetToken = targetToken,
+                cancelDrafting = true,
+                keepTombstone = false,
+            ),
+        )
+        scheduleOffMainCleanup()
     }
 
     fun setFolderFilter(rawFilter: String, expectedHubGen: Long? = null) {
@@ -847,8 +1786,24 @@ internal class SpatialInboxCoordinator(
     // ---- 3. AI Draft Reply (`POST /api/v1/inbox/{id}/draft` — NEVER auto-sends) ----
 
     fun draftReply(itemId: String, instruction: String = "", expectedHubGen: Long? = null) {
+        draftReplyWithRevision(
+            itemId = itemId,
+            instruction = instruction,
+            expectedHubGen = expectedHubGen,
+            baseEditRevision = null,
+            workbenchInstanceId = null,
+        )
+    }
+
+    fun draftReplyWithRevision(
+        itemId: String,
+        instruction: String = "",
+        expectedHubGen: Long? = null,
+        baseEditRevision: Long? = null,
+        workbenchInstanceId: Long? = null,
+    ): Boolean {
         val cleanId = itemId.trim()
-        if (cleanId.isEmpty()) return
+        if (cleanId.isEmpty()) return false
         val cleanInstruction = instruction.trim()
         val hubGen: Long
         val seq: Long
@@ -857,108 +1812,238 @@ internal class SpatialInboxCoordinator(
         val isDemo: Boolean
         val scope: CoroutineScope
         val actions: InboxActionsTransport?
+        val publishLoadingOffMain: Boolean
+        val requestToken: SpatialInboxDraftToken
+        val keepCachedOnRegen: Boolean
         synchronized(hubStorageLock) {
             hubGen = currentGenLocked()
-            if (expectedHubGen != null && hubGen != expectedHubGen) return
-            if (state.value.inboxWorkbench.bulkRunning) return
-            target = findItemLocked(cleanId) ?: return
+            if (expectedHubGen != null && hubGen != expectedHubGen) return false
+            if (isItemBusyLocked(cleanId) || state.value.inboxThreads[cleanId]?.replying == true) return false
+            target = findItemLocked(cleanId) ?: return false
             connection = activeLiveConnectionLocked()
             isDemo = isDemoLocked()
             scope = activeScopeLocked() ?: defaultScope
             actions = if (isDemo) null else activeActionsLocked(hubGen)
+            if (!isDemo && actions == null) return false
+            if (!isDemo && !scope.isActive) {
+                state.update { current ->
+                    current.copy(
+                        inboxWorkbench = current.inboxWorkbench.copy(
+                            feedback = SpatialInboxFeedback(detail = "hub_err_transport", isError = true),
+                        ),
+                    )
+                }
+                return false
+            }
+            val wb = state.value.inboxWorkbench
+            // Guard against overlapping admission while a >64 off-main loading publication is still pending.
+            val existingPending = wb.pendingDraftTokens[cleanId]
+            if (existingPending != null && !existingPending.isCancelledOrInvalidated()) {
+                return false
+            }
+            // Reclaim any just-invalidated slots (<= 16 entries, O(1)) across BOTH activeDraftTokens
+            // and pendingDraftTokens before enforcing the hard concurrent admission cap (R4).
+            if (!activeDraftTokens.containsKey(cleanId) && activeDraftTokens.size >= MAX_CONCURRENT_ACTIVE_DRAFTS) {
+                val it = activeDraftTokens.entries.iterator()
+                while (it.hasNext()) {
+                    val (id, tok) = it.next()
+                    if (tok.isCancelledOrInvalidated()) {
+                        it.remove()
+                        draftJobs.remove(id)?.cancel()
+                        draftSeqs.remove(id)
+                    }
+                }
+            }
+            publishLoadingOffMain = !isDemo && wb.draftsByItemId.size > MAX_INLINE_DRAFT_MAP_MUTATION
+            val livePendingTokens = if (publishLoadingOffMain && wb.pendingDraftTokens.size >= MAX_CONCURRENT_ACTIVE_DRAFTS) {
+                wb.pendingDraftTokens.filterValues { !it.isCancelledOrInvalidated() }
+            } else {
+                wb.pendingDraftTokens
+            }
+            if ((!activeDraftTokens.containsKey(cleanId) && activeDraftTokens.size >= MAX_CONCURRENT_ACTIVE_DRAFTS) ||
+                (publishLoadingOffMain &&
+                    cleanId !in livePendingTokens &&
+                    livePendingTokens.size >= MAX_CONCURRENT_ACTIVE_DRAFTS)
+            ) {
+                state.update { current ->
+                    current.copy(
+                        inboxWorkbench = current.inboxWorkbench.copy(
+                            feedback = SpatialInboxFeedback(detail = "core_err_api_overloaded", isError = true),
+                        ),
+                    )
+                }
+                return false
+            }
+            val prevActiveToken = activeDraftTokens.remove(cleanId)
+            prevActiveToken?.supersede()
             draftJobs.remove(cleanId)?.cancel()
+            val prev = wb.draftsByItemId[cleanId]
+            releaseReadySlotLocked(prev?.guardToken)
+            releaseReadySlotLocked(prevActiveToken)
+            prev?.guardToken?.clearPendingReady()
+            prevActiveToken?.clearPendingReady()
             seq = ++keyedOpSeq
             draftSeqs[cleanId] = seq
-            state.update { current ->
-                val prev = current.inboxWorkbench.draftsByItemId[cleanId] ?: SpatialInboxItemDraftState()
-                current.copy(
-                    inboxWorkbench = current.inboxWorkbench.copy(
-                        draftsByItemId = current.inboxWorkbench.draftsByItemId + (
-                            cleanId to prev.copy(drafting = true, error = null)
-                            ),
-                    ),
+            requestToken = SpatialInboxDraftToken(hubGen = hubGen, coordinatorManaged = true)
+            activeDraftTokens[cleanId] = requestToken
+            // Capture pending user invalidation BEFORE replacing the entry so an invalidated draft's
+            // text can never survive a failed regeneration and reappear on remount! Also preserve prior
+            // cached-epoch settlement so a failed regeneration in WB2 never discards a restored WB1 draft.
+            keepCachedOnRegen = prev != null && prev.generatedDraft != null && !prev.guardToken.isInvalidated()
+            if (keepCachedOnRegen) {
+                requestToken.inheritSettlementFrom(prev.guardToken)
+            }
+            val clearBanner = readyDraftCount == 0
+            if (publishLoadingOffMain) {
+                // Immediately publish bounded O(1) pending-admission token (reclaiming any invalidated slots <= 16)
+                // independently of the >64 draft map copy so the UI disables concurrent Generate submissions AND
+                // checks live token invalidation synchronously (R4).
+                state.update { current ->
+                    val nextFeedback = if (clearBanner && current.inboxWorkbench.feedback?.noticeKind == SpatialInboxNoticeKind.DraftReady) {
+                        null
+                    } else {
+                        current.inboxWorkbench.feedback
+                    }
+                    val prunedPending = if (current.inboxWorkbench.pendingDraftTokens.isEmpty()) {
+                        emptyMap()
+                    } else {
+                        current.inboxWorkbench.pendingDraftTokens.filterValues { !it.isCancelledOrInvalidated() }
+                    }
+                    current.copy(
+                        inboxWorkbench = current.inboxWorkbench.copy(
+                            pendingDraftTokens = prunedPending + (cleanId to requestToken),
+                            feedback = nextFeedback,
+                        ),
+                    )
+                }
+            } else {
+                val evicted = ArrayList<String>()
+                val nextEntry = buildDraftLoadingEntry(prev, keepCachedOnRegen, workbenchInstanceId, requestToken)
+                val pruned = pruneInactiveDrafts(
+                    (wb.draftsByItemId - cleanId) + (cleanId to nextEntry),
+                    keepId = cleanId,
+                    evictedOut = evicted,
                 )
+                val (nextDrafts, nextSnapId) = recordDraftSnapshotLocked(pruned, cleanId, evicted)
+                val nextFeedback = if (clearBanner && wb.feedback?.noticeKind == SpatialInboxNoticeKind.DraftReady) {
+                    null
+                } else {
+                    wb.feedback
+                }
+                state.update { current ->
+                    current.copy(
+                        inboxWorkbench = current.inboxWorkbench.copy(
+                            draftsByItemId = nextDrafts,
+                            draftsSnapshotId = nextSnapId,
+                            feedback = nextFeedback,
+                        ),
+                    )
+                }
             }
         }
 
         if (isDemo) {
             synchronized(hubStorageLock) {
-                if (currentGenLocked() != hubGen || draftSeqs[cleanId] != seq) return
+                if (currentGenLocked() != hubGen || draftSeqs[cleanId] != seq || requestToken.isCancelledOrInvalidated()) return true
                 draftSeqs.remove(cleanId)
                 val demoDraft = if (cleanInstruction.isNotEmpty()) {
                     "Thanks for the update on \"${target.title}\" — $cleanInstruction"
                 } else {
                     "Thanks for flagging \"${target.title}\" — reviewing now and will confirm shortly."
                 }
-                applyDraftReadyLocked(cleanId, demoDraft)
+                applyDraftReadyInlineLocked(
+                    itemId = cleanId,
+                    text = demoDraft,
+                    baseEditRevision = baseEditRevision,
+                    workbenchInstanceId = workbenchInstanceId,
+                    announceReady = baseEditRevision == null,
+                    token = requestToken,
+                )
+                // Remove from activeDraftTokens AFTER state.update so concurrent invalidateDraft sees token without gap.
+                activeDraftTokens.remove(cleanId, requestToken)
             }
-            return
+            return true
         }
 
-        if (actions == null) {
-            synchronized(hubStorageLock) {
-                if (currentGenLocked() == hubGen && draftSeqs[cleanId] == seq) {
-                    draftSeqs.remove(cleanId)
-                    clearDraftLoadingLocked(cleanId)
-                }
-            }
-            return
-        }
-
-        val job = scope.launch(Dispatchers.IO) {
+        val liveActions = actions ?: return false
+        val bodyEntered = java.util.concurrent.atomic.AtomicBoolean(false)
+        val job = scope.launch(draftIoDispatcherForTest ?: Dispatchers.IO) {
+            bodyEntered.set(true)
             try {
+                if (publishLoadingOffMain) {
+                    commitDraftMutationOffLock(
+                        hubGen = hubGen,
+                        connection = connection,
+                        itemId = cleanId,
+                        seq = seq,
+                        token = requestToken,
+                        buildNext = { snapshotMap, evictedOut ->
+                            val prev = snapshotMap[cleanId]
+                            val keepCached = keepCachedOnRegen && prev != null && prev.generatedDraft != null && !prev.guardToken.isInvalidated()
+                            val nextEntry = buildDraftLoadingEntry(prev, keepCached, workbenchInstanceId, requestToken)
+                            pruneInactiveDrafts((snapshotMap - cleanId) + (cleanId to nextEntry), keepId = cleanId, evictedOut = evictedOut)
+                        },
+                    )
+                }
                 val res = runCatching {
                     withContext(RequestManager(target.manager.orEmpty())) {
-                        actions.draft(target.hubId, cleanInstruction)
+                        liveActions.draft(target.hubId, cleanInstruction)
                     }
                 }
                 val err = res.exceptionOrNull()
                 if (err is CancellationException) throw err
-                synchronized(hubStorageLock) {
-                    if (currentGenLocked() != hubGen || activeLiveConnectionLocked() !== connection || draftSeqs[cleanId] != seq) {
-                        return@launch
+                if (requestToken.isCancelledOrInvalidated()) {
+                    clearDraftLoadingOffLock(hubGen, connection, cleanId, seq, requestToken)
+                    return@launch
+                }
+                res.onSuccess { text ->
+                    val trimmed = text.trim()
+                    if (trimmed.isEmpty()) {
+                        clearDraftLoadingOffLock(hubGen, connection, cleanId, seq, requestToken)
+                    } else {
+                        publishDraftReadyOffLock(
+                            hubGen = hubGen,
+                            connection = connection,
+                            itemId = cleanId,
+                            seq = seq,
+                            token = requestToken,
+                            text = trimmed,
+                            baseEditRevision = baseEditRevision,
+                            workbenchInstanceId = workbenchInstanceId,
+                            announceReady = baseEditRevision == null,
+                        )
                     }
-                    draftJobs.remove(cleanId)
-                    draftSeqs.remove(cleanId)
-                    res.onSuccess { text ->
-                        applyDraftReadyLocked(cleanId, text.trim())
-                    }.onFailure { failure ->
-                        val unsupported = isRouteUnsupported(failure)
-                        state.update { current ->
-                            val prev = current.inboxWorkbench.draftsByItemId[cleanId] ?: SpatialInboxItemDraftState()
-                            val errText = if (unsupported) null else SpatialInboxModel.redactError(failure, current.selectedLanguageTag)
-                            current.copy(
-                                inboxWorkbench = current.inboxWorkbench.copy(
-                                    draftsByItemId = current.inboxWorkbench.draftsByItemId + (
-                                        cleanId to prev.copy(drafting = false, error = errText)
-                                        ),
-                                    feedback = SpatialInboxFeedback(
-                                        noticeKind = if (unsupported) SpatialInboxNoticeKind.Unsupported else null,
-                                        detail = errText,
-                                        isError = true,
-                                    ),
-                                ),
-                            )
-                        }
-                    }
+                }.onFailure { failure ->
+                    publishDraftFailureOffLock(
+                        hubGen = hubGen,
+                        connection = connection,
+                        itemId = cleanId,
+                        seq = seq,
+                        token = requestToken,
+                        failure = failure,
+                    )
                 }
             } finally {
-                synchronized(hubStorageLock) {
-                    if (currentGenLocked() == hubGen && activeLiveConnectionLocked() === connection && draftSeqs[cleanId] == seq) {
-                        draftJobs.remove(cleanId)
-                        draftSeqs.remove(cleanId)
-                        clearDraftLoadingLocked(cleanId)
-                    }
+                clearDraftLoadingOffLock(hubGen, connection, cleanId, seq, requestToken)
+            }
+        }
+        job.invokeOnCompletion {
+            if (!bodyEntered.get()) {
+                // Coroutine was cancelled before first dispatch — clear pending admission & registries off main.
+                defaultScope.launch(Dispatchers.Default) {
+                    clearDraftLoadingOffLock(hubGen, connection, cleanId, seq, requestToken)
                 }
             }
         }
+        requestToken.attachCancelAction { job.cancel() }
         synchronized(hubStorageLock) {
-            if (currentGenLocked() == hubGen && activeLiveConnectionLocked() === connection && draftSeqs[cleanId] == seq) {
+            if (currentGenLocked() == hubGen && activeLiveConnectionLocked() === connection && draftSeqs[cleanId] == seq && !requestToken.isCancelledOrInvalidated()) {
                 if (job.isActive) draftJobs[cleanId] = job
             } else {
                 job.cancel()
             }
         }
+        return true
     }
 
     // ---- 4. Suggestion Governance (`POST /api/v1/inbox/{id}/suggestion`) ----
@@ -2436,35 +3521,389 @@ internal class SpatialInboxCoordinator(
         }
     }
 
-    private fun applyDraftReadyLocked(itemId: String, text: String) {
+    private fun buildDraftLoadingEntry(
+        prev: SpatialInboxItemDraftState?,
+        keepCached: Boolean,
+        workbenchInstanceId: Long?,
+        requestToken: SpatialInboxDraftToken,
+    ): SpatialInboxItemDraftState = if (keepCached && prev != null) {
+        // Keep prior cached metadata atomic with its text until replacement succeeds (`publishDraftReadyOffLock`).
+        prev.copy(
+            drafting = true,
+            error = null,
+            guardToken = requestToken,
+        )
+    } else {
+        // Publish workbenchInstanceId on an uncached first generation (or after invalidation) so a remounted
+        // workbench recognizes the in-flight WB1 request without resurrecting any previously invalidated text.
+        SpatialInboxItemDraftState(
+            drafting = true,
+            generatedDraft = null,
+            draftEpoch = prev?.draftEpoch ?: 0L,
+            error = null,
+            baseEditRevision = null,
+            workbenchInstanceId = workbenchInstanceId,
+            guardToken = requestToken,
+        )
+    }
+
+    /** Builds replacement draft map OUTSIDE [hubStorageLock] and commits atomically on snapshot identity match (R4). */
+    private fun commitDraftMutationOffLock(
+        hubGen: Long,
+        connection: OkHttpHubConnection?,
+        itemId: String,
+        seq: Long,
+        token: SpatialInboxDraftToken,
+        buildNext: (Map<String, SpatialInboxItemDraftState>, MutableList<String>) -> Map<String, SpatialInboxItemDraftState>,
+    ) {
+        while (true) {
+            val snapshotMap = state.value.inboxWorkbench.draftsByItemId
+            val evicted = ArrayList<String>()
+            val pruned = buildNext(snapshotMap, evicted)
+            val done = synchronized(hubStorageLock) {
+                if (currentGenLocked() != hubGen ||
+                    activeLiveConnectionLocked() !== connection ||
+                    draftSeqs[itemId] != seq ||
+                    token.isCancelledOrInvalidated()
+                ) {
+                    return@synchronized true
+                }
+                val wb = state.value.inboxWorkbench
+                if (wb.draftsByItemId !== snapshotMap) return@synchronized false
+                val (nextDrafts, nextSnapId) = recordDraftSnapshotLocked(pruned, itemId, evicted)
+                state.update { current ->
+                    val nextPending = if (current.inboxWorkbench.pendingDraftTokens[itemId] === token) {
+                        current.inboxWorkbench.pendingDraftTokens - itemId
+                    } else {
+                        current.inboxWorkbench.pendingDraftTokens
+                    }
+                    current.copy(
+                        inboxWorkbench = current.inboxWorkbench.copy(
+                            draftsByItemId = nextDrafts,
+                            draftsSnapshotId = nextSnapId,
+                            pendingDraftTokens = nextPending,
+                        ),
+                    )
+                }
+                true
+            }
+            if (done) return
+        }
+    }
+
+    private fun applyDraftReadyInlineLocked(
+        itemId: String,
+        text: String,
+        baseEditRevision: Long?,
+        workbenchInstanceId: Long?,
+        announceReady: Boolean,
+        token: SpatialInboxDraftToken,
+    ) {
+        val nextEpoch = ++globalDraftEpoch
+        token.detachCancelAction()
+        val wb = state.value.inboxWorkbench
+        val prev = wb.draftsByItemId[itemId] ?: SpatialInboxItemDraftState()
+        // Reuse the request token so any concurrent user invalidation is preserved atomically and
+        // original `tokenSeq` remains intact across completion!
+        val nextEntry = prev.copy(
+            drafting = false,
+            generatedDraft = text,
+            draftEpoch = nextEpoch,
+            error = null,
+            baseEditRevision = baseEditRevision,
+            workbenchInstanceId = workbenchInstanceId,
+            guardToken = token,
+        )
+        val evicted = ArrayList<String>()
+        val pruned = pruneInactiveDrafts((wb.draftsByItemId - itemId) + (itemId to nextEntry), keepId = itemId, evictedOut = evicted)
+        val (nextDrafts, nextSnapId) = recordDraftSnapshotLocked(pruned, itemId, evicted)
+        val nextFeedback = if (announceReady) {
+            SpatialInboxFeedback(noticeKind = SpatialInboxNoticeKind.DraftReady)
+        } else {
+            wb.feedback
+        }
+        if (announceReady) {
+            token.clearPendingReady()
+            claimReadySlotLocked(token)
+        } else {
+            token.setPendingReady(
+                epoch = nextEpoch,
+                feedbackAtCompletion = nextFeedback,
+                readyBannerGenAtCompletion = readyBannerGen,
+            )
+        }
         state.update { current ->
-            val prev = current.inboxWorkbench.draftsByItemId[itemId] ?: SpatialInboxItemDraftState()
+            val nextPending = if (current.inboxWorkbench.pendingDraftTokens[itemId] === token) {
+                current.inboxWorkbench.pendingDraftTokens - itemId
+            } else {
+                current.inboxWorkbench.pendingDraftTokens
+            }
             current.copy(
                 inboxWorkbench = current.inboxWorkbench.copy(
-                    draftsByItemId = current.inboxWorkbench.draftsByItemId + (
-                        itemId to prev.copy(
-                            drafting = false,
-                            generatedDraft = text,
-                            draftEpoch = prev.draftEpoch + 1L,
-                            error = null,
-                        )
-                        ),
-                    feedback = SpatialInboxFeedback(noticeKind = SpatialInboxNoticeKind.DraftReady),
+                    draftsByItemId = nextDrafts,
+                    draftsSnapshotId = nextSnapId,
+                    pendingDraftTokens = nextPending,
+                    feedback = nextFeedback,
                 ),
             )
         }
     }
 
-    private fun clearDraftLoadingLocked(itemId: String) {
-        val prev = state.value.inboxWorkbench.draftsByItemId[itemId] ?: return
-        if (!prev.drafting) return
-        state.update { current ->
-            val cur = current.inboxWorkbench.draftsByItemId[itemId] ?: return@update current
-            current.copy(
-                inboxWorkbench = current.inboxWorkbench.copy(
-                    draftsByItemId = current.inboxWorkbench.draftsByItemId + (itemId to cur.copy(drafting = false)),
-                ),
+    private fun publishDraftReadyOffLock(
+        hubGen: Long,
+        connection: OkHttpHubConnection?,
+        itemId: String,
+        seq: Long,
+        token: SpatialInboxDraftToken,
+        text: String,
+        baseEditRevision: Long?,
+        workbenchInstanceId: Long?,
+        announceReady: Boolean,
+    ) {
+        val allocatedEpoch = synchronized(hubStorageLock) {
+            if (currentGenLocked() != hubGen ||
+                activeLiveConnectionLocked() !== connection ||
+                draftSeqs[itemId] != seq ||
+                token.isCancelledOrInvalidated()
+            ) {
+                return
+            }
+            ++globalDraftEpoch
+        }
+        while (true) {
+            val snapshotMap = state.value.inboxWorkbench.draftsByItemId
+            val prev = snapshotMap[itemId] ?: SpatialInboxItemDraftState()
+            // Preserve the exact request token through terminal publication so any concurrent user
+            // edit before `state.update` stays invalidated AND original `tokenSeq` survives completion!
+            val nextEntry = prev.copy(
+                drafting = false,
+                generatedDraft = text,
+                draftEpoch = allocatedEpoch,
+                error = null,
+                baseEditRevision = baseEditRevision,
+                workbenchInstanceId = workbenchInstanceId,
+                guardToken = token,
             )
+            val evicted = ArrayList<String>()
+            val pruned = pruneInactiveDrafts((snapshotMap - itemId) + (itemId to nextEntry), keepId = itemId, evictedOut = evicted)
+            val done = synchronized(hubStorageLock) {
+                if (currentGenLocked() != hubGen ||
+                    activeLiveConnectionLocked() !== connection ||
+                    draftSeqs[itemId] != seq ||
+                    token.isCancelledOrInvalidated()
+                ) {
+                    return@synchronized true
+                }
+                val wb = state.value.inboxWorkbench
+                if (wb.draftsByItemId !== snapshotMap) return@synchronized false
+                token.detachCancelAction()
+                if (token.isCancelledOrInvalidated()) return@synchronized true
+                draftJobs.remove(itemId)
+                draftSeqs.remove(itemId)
+                val (nextDrafts, nextSnapId) = recordDraftSnapshotLocked(pruned, itemId, evicted)
+                val nextFeedback = if (announceReady && !token.isInvalidated()) {
+                    SpatialInboxFeedback(noticeKind = SpatialInboxNoticeKind.DraftReady)
+                } else {
+                    wb.feedback
+                }
+                if (announceReady && !token.isInvalidated()) {
+                    token.clearPendingReady()
+                    claimReadySlotLocked(token)
+                } else if (!token.isInvalidated()) {
+                    token.setPendingReady(
+                        epoch = allocatedEpoch,
+                        feedbackAtCompletion = nextFeedback,
+                        readyBannerGenAtCompletion = readyBannerGen,
+                    )
+                }
+                state.update { current ->
+                    val nextPending = if (current.inboxWorkbench.pendingDraftTokens[itemId] === token) {
+                        current.inboxWorkbench.pendingDraftTokens - itemId
+                    } else {
+                        current.inboxWorkbench.pendingDraftTokens
+                    }
+                    current.copy(
+                        inboxWorkbench = current.inboxWorkbench.copy(
+                            draftsByItemId = nextDrafts,
+                            draftsSnapshotId = nextSnapId,
+                            pendingDraftTokens = nextPending,
+                            feedback = nextFeedback,
+                        ),
+                    )
+                }
+                // Remove from activeDraftTokens AFTER publishing nextEntry so concurrent invalidateDraft
+                // always observes `token` in either activeDraftTokens or state.value without a gap.
+                activeDraftTokens.remove(itemId, token)
+                true
+            }
+            if (done) return
+        }
+    }
+
+    private fun publishDraftFailureOffLock(
+        hubGen: Long,
+        connection: OkHttpHubConnection?,
+        itemId: String,
+        seq: Long,
+        token: SpatialInboxDraftToken,
+        failure: Throwable,
+    ) {
+        val unsupported = isRouteUnsupported(failure)
+        val errText = if (unsupported) null else SpatialInboxModel.redactError(failure, state.value.selectedLanguageTag)
+        val nextFeedback = SpatialInboxFeedback(
+            noticeKind = if (unsupported) SpatialInboxNoticeKind.Unsupported else null,
+            detail = errText,
+            isError = true,
+        )
+        while (true) {
+            val snapshotMap = state.value.inboxWorkbench.draftsByItemId
+            val prev = snapshotMap[itemId]
+            val keepCached = prev != null && prev.generatedDraft != null && !prev.guardToken.isInvalidated() && !token.isInvalidated()
+            if (keepCached) {
+                token.inheritSettlementFrom(prev.guardToken)
+            }
+            val evicted = ArrayList<String>()
+            val pruned = if (errText == null && !keepCached) {
+                snapshotMap - itemId
+            } else {
+                val base = if (keepCached) prev else SpatialInboxItemDraftState(
+                    draftEpoch = prev?.draftEpoch ?: 0L,
+                    guardToken = token,
+                )
+                pruneInactiveDrafts(
+                    (snapshotMap - itemId) + (
+                        itemId to base.copy(
+                            drafting = false,
+                            error = errText,
+                            guardToken = token,
+                        )
+                        ),
+                    keepId = itemId,
+                    evictedOut = evicted,
+                )
+            }
+            val done = synchronized(hubStorageLock) {
+                if (currentGenLocked() != hubGen ||
+                    activeLiveConnectionLocked() !== connection ||
+                    draftSeqs[itemId] != seq ||
+                    token.isCancelledOrInvalidated()
+                ) {
+                    return@synchronized true
+                }
+                val wb = state.value.inboxWorkbench
+                if (wb.draftsByItemId !== snapshotMap) return@synchronized false
+                token.detachCancelAction()
+                if (token.isCancelledOrInvalidated()) return@synchronized true
+                draftJobs.remove(itemId)
+                draftSeqs.remove(itemId)
+                token.clearPendingReady()
+                val (nextDrafts, nextSnapId) = recordDraftSnapshotLocked(pruned, itemId, evicted)
+                state.update { current ->
+                    val nextPending = if (current.inboxWorkbench.pendingDraftTokens[itemId] === token) {
+                        current.inboxWorkbench.pendingDraftTokens - itemId
+                    } else {
+                        current.inboxWorkbench.pendingDraftTokens
+                    }
+                    current.copy(
+                        inboxWorkbench = current.inboxWorkbench.copy(
+                            draftsByItemId = nextDrafts,
+                            draftsSnapshotId = nextSnapId,
+                            pendingDraftTokens = nextPending,
+                            feedback = nextFeedback,
+                        ),
+                    )
+                }
+                activeDraftTokens.remove(itemId, token)
+                true
+            }
+            if (done) return
+        }
+    }
+
+    private fun clearDraftLoadingOffLock(
+        hubGen: Long,
+        connection: OkHttpHubConnection?,
+        itemId: String,
+        seq: Long,
+        token: SpatialInboxDraftToken,
+    ) {
+        while (true) {
+            val snapshotMap = state.value.inboxWorkbench.draftsByItemId
+            val prev = snapshotMap[itemId]
+            val invalidated = token.isInvalidated() || prev?.guardToken?.isInvalidated() == true
+            val keepCached = prev != null && prev.generatedDraft != null && !invalidated
+            if (keepCached) {
+                token.inheritSettlementFrom(prev.guardToken)
+            }
+            val evicted = ArrayList<String>()
+            val pruned = if (prev == null || (!prev.drafting && !invalidated)) {
+                snapshotMap
+            } else if (!keepCached && prev.error == null) {
+                snapshotMap - itemId
+            } else {
+                pruneInactiveDrafts(
+                    (snapshotMap - itemId) + (
+                        itemId to prev.copy(
+                            drafting = false,
+                            generatedDraft = if (keepCached) prev.generatedDraft else null,
+                            baseEditRevision = if (keepCached) prev.baseEditRevision else null,
+                            workbenchInstanceId = if (keepCached) prev.workbenchInstanceId else null,
+                            guardToken = token,
+                        )
+                        ),
+                    keepId = itemId,
+                    evictedOut = evicted,
+                )
+            }
+            val done = synchronized(hubStorageLock) {
+                if (currentGenLocked() != hubGen || activeLiveConnectionLocked() !== connection || draftSeqs[itemId] != seq) {
+                    return@synchronized true
+                }
+                val wb = state.value.inboxWorkbench
+                if (wb.draftsByItemId !== snapshotMap) return@synchronized false
+                draftJobs.remove(itemId)
+                draftSeqs.remove(itemId)
+                token.detachCancelAction()
+                if (invalidated) {
+                    releaseReadySlotLocked(prev?.guardToken)
+                    releaseReadySlotLocked(token)
+                    prev?.guardToken?.clearPendingReady()
+                    token.clearPendingReady()
+                }
+                val clearBanner = readyDraftCount == 0
+                val nextFeedback = if (clearBanner && wb.feedback?.noticeKind == SpatialInboxNoticeKind.DraftReady) {
+                    null
+                } else {
+                    wb.feedback
+                }
+                val nextPending = if (wb.pendingDraftTokens[itemId] === token) {
+                    wb.pendingDraftTokens - itemId
+                } else {
+                    wb.pendingDraftTokens
+                }
+                if (pruned !== snapshotMap || nextFeedback !== wb.feedback || nextPending !== wb.pendingDraftTokens) {
+                    val published = if (pruned !== snapshotMap) {
+                        recordDraftSnapshotLocked(pruned, itemId, evicted)
+                    } else {
+                        null
+                    }
+                    val nextDrafts = published?.first ?: snapshotMap
+                    val nextSnapId = published?.second ?: wb.draftsSnapshotId
+                    state.update { current ->
+                        current.copy(
+                            inboxWorkbench = current.inboxWorkbench.copy(
+                                draftsByItemId = nextDrafts,
+                                draftsSnapshotId = nextSnapId,
+                                pendingDraftTokens = nextPending,
+                                feedback = nextFeedback,
+                            ),
+                        )
+                    }
+                }
+                activeDraftTokens.remove(itemId, token)
+                true
+            }
+            if (done) return
         }
     }
 

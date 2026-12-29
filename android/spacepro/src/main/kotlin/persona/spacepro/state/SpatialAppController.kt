@@ -1986,8 +1986,35 @@ class SpatialAppController(
         inboxCoordinator.moveItemFolder(itemId, move, expectedHubGen)
     fun draftInboxReply(itemId: String, instruction: String = "", expectedHubGen: Long? = null) =
         inboxCoordinator.draftReply(itemId, instruction, expectedHubGen)
+    fun draftInboxReplyWithRevision(
+        itemId: String,
+        instruction: String = "",
+        expectedHubGen: Long? = null,
+        baseEditRevision: Long,
+        workbenchInstanceId: Long,
+    ): Boolean = inboxCoordinator.draftReplyWithRevision(
+        itemId = itemId,
+        instruction = instruction,
+        expectedHubGen = expectedHubGen,
+        baseEditRevision = baseEditRevision,
+        workbenchInstanceId = workbenchInstanceId,
+    )
+    fun invalidateInboxDraft(itemId: String, expectedHubGen: Long? = null) =
+        inboxCoordinator.invalidateDraft(itemId, expectedHubGen)
     fun clearInboxGeneratedDraft(itemId: String, expectedHubGen: Long? = null) =
         inboxCoordinator.clearGeneratedDraft(itemId, expectedHubGen)
+    fun clearInboxGeneratedDraftForEpoch(itemId: String, expectedHubGen: Long? = null, expectedDraftEpoch: Long) =
+        inboxCoordinator.clearGeneratedDraftForEpoch(itemId, expectedHubGen, expectedDraftEpoch)
+    fun clearInboxGeneratedDraftsForEpochs(expectedEpochsByItemId: Map<String, Long>, expectedHubGen: Long? = null) =
+        inboxCoordinator.clearGeneratedDraftsForEpochs(expectedEpochsByItemId, expectedHubGen)
+    fun markInboxDraftsAppliedForEpochs(appliedEpochsByItemId: Map<String, Long>, expectedHubGen: Long? = null) =
+        inboxCoordinator.markDraftsAppliedForEpochs(appliedEpochsByItemId, expectedHubGen)
+    fun changedInboxDraftIdsForSnapshot(
+        afterSeq: Long,
+        snapshot: Map<String, SpatialInboxItemDraftState>,
+        expectedHubGen: Long? = null,
+    ): Pair<Long, Set<String>?> =
+        inboxCoordinator.changedDraftIdsForSnapshot(afterSeq, snapshot, expectedHubGen)
     fun actOnInboxSuggestion(
         itemId: String,
         version: Long,
