@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/hubedge"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -110,7 +111,7 @@ func TestUpdateBusyIgnoresDisplayMirrorCards(t *testing.T) {
 	unwaited := proto.Interaction{ID: "ix_main_later", MachineID: "box", SessionID: "main", Kind: proto.IxQuestion,
 		ToolName: "ask_user", Resumable: true, CreatedAt: time.Now(), ExpiresAt: time.Now().Add(2 * time.Hour)}
 	origin, mirror := mirrorPairForTest("ix_remote_permission")
-	h.takeFleetInteractions([]proto.Interaction{unwaited, origin, mirror})
+	h.takeFleetInteractionsFrom(assistantwire.AssistantID, []proto.Interaction{unwaited, origin, mirror})
 	if busy := h.updateBusy(); len(busy) != 0 {
 		t.Fatalf("a display copy alone made Main block a hub-only update: %+v", busy)
 	}
@@ -145,7 +146,7 @@ func TestUpdateDoesNotWaitForUnwaitedCards(t *testing.T) {
 		{"its terminal blocked", conv(1, proto.StatusBlocked), []proto.Interaction{question("ix_later1", true)}, true},
 	} {
 		setSessions(m, c.sess)
-		h.takeFleetInteractions(c.cards)
+		h.takeFleetInteractionsFrom(assistantwire.AssistantID, c.cards)
 		if allowed := h.verifyIdleRoster(true) == nil; allowed == c.busy {
 			t.Errorf("%s: final release allowed=%t", c.name, allowed)
 		}

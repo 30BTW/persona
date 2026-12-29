@@ -188,7 +188,7 @@ func TestNotifyPushRecipientCounts(t *testing.T) {
 func TestPushForACardFollowsItsSettings(t *testing.T) {
 	h, _ := testLive(t)
 	disablePushGradingForTest(t, h.push)
-	h.reported.interactions = map[string]proto.Interaction{"plan": {ID: "plan", Kind: proto.IxPlan}}
+	announcePending(t, h, proto.Interaction{ID: "plan", Kind: proto.IxPlan})
 	for i, tc := range []struct {
 		cards, forCard bool
 		card           string

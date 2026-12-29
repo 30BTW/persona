@@ -331,20 +331,11 @@ func (h *Hub) meshHandleArtifactsCardRaise(ctx context.Context, from string, par
 		return nil, &rpc.Error{Code: "not_found", Message: "bound confirmation not found for confirmation card"}
 	}
 	ix := req.Interaction
-	ix.Manager = storedMgr
-	ix.MirrorOf = ""
-	f := &h.reported
-	f.mu.Lock()
-	if f.interactions == nil {
-		f.interactions = map[string]proto.Interaction{}
-	}
-	if existing, exists := f.interactions[ix.ID]; exists && existing.Manager != "" && existing.Manager != storedMgr {
-		f.mu.Unlock()
+	stored, ok := h.reported.cards.PublishConfirmation(storedMgr, ix)
+	if !ok {
 		return nil, &rpc.Error{Code: "forbidden", Message: "confirmation card belongs to another manager"}
 	}
-	f.interactions[ix.ID] = ix
-	f.mu.Unlock()
-	h.broadcast(proto.NewInteractionEvent(ix))
+	h.broadcast(proto.NewInteractionEvent(stored))
 	return map[string]any{"ok": true}, nil
 }
 
@@ -366,22 +357,13 @@ func (h *Hub) clearRelayedArtifactCard(storedManager, interactionID string, crea
 	if storedManager == "" || interactionID == "" {
 		return
 	}
-	f := &h.reported
-	f.mu.Lock()
-	current, exists := f.interactions[interactionID]
-	if !exists || current.Manager != storedManager {
-		f.mu.Unlock()
+	current, ok := h.reported.cards.EndConfirmation(storedManager, interactionID, createdAt)
+	if !ok {
 		return
 	}
-	if !createdAt.IsZero() && !current.CreatedAt.IsZero() && !current.CreatedAt.Equal(createdAt) {
-		f.mu.Unlock()
-		return
-	}
-	delete(f.interactions, interactionID)
-	f.mu.Unlock()
 	h.push.withdraw(current.ID, current.CreatedAt)
 	h.push.resolvedPushOver(current.ID)
-	h.broadcastInteractionResolved(current, interactionResolvedEvent(current))
+	h.broadcastInteractionResolved(current, proto.NewInteractionResolvedEvent(current))
 }
 
 func (h *Hub) meshHandleArtifactsDraftSettled(_ context.Context, from string, params json.RawMessage) (any, error) {

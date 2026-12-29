@@ -237,7 +237,7 @@ func TestDeviceControlUnifiedEscalationChainOverBus(t *testing.T) {
 		eventually(t, 5*time.Second, "ledger entry for "+ix.ID+" ("+source+")", func() bool {
 			return maps.Equal(readCardLedgerCounts(t, st.settingsStore), want)
 		})
-		if p, ok := h.pendingInteraction(ix.ID); !ok || p.Delegating || !p.CreatedAt.Equal(ix.CreatedAt) {
+		if p, ok := h.reported.cards.Find(ix.ID); !ok || p.Delegating || !p.CreatedAt.Equal(ix.CreatedAt) {
 			t.Fatalf("%s no longer pending for the owner", ix.ID)
 		}
 	}

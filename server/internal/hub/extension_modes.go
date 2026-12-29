@@ -67,7 +67,7 @@ func (h *Hub) extensionResolveRefused(p principal, id string, res proto.Resoluti
 	if approve {
 		mode = cmp.Or(res.Mode, planApproveMode)
 	}
-	ix, pending := h.pendingInteraction(id)
+	ix, pending := h.reported.cards.Find(id)
 	switch {
 	case !pending:
 		if approve || pressesKeys(res) {

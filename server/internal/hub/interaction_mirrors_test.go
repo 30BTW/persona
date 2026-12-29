@@ -23,18 +23,13 @@ func TestDisplayMirrorUpdatesAndResolvesTogether(t *testing.T) {
 		Kind: proto.IxPermission, MirrorMain: true, Summary: "before", CreatedAt: time.Now().UTC(), ExpiresAt: time.Now().Add(time.Minute).UTC()}
 	mirror := origin
 	mirror.ID, mirror.MirrorOf, mirror.MirrorMain, mirror.SessionID = proto.ApprovalMirrorID(origin.ID, origin.CreatedAt), origin.ID, false, "main"
-	forged := mirror
-	forged.ID = "ix_runtime_chosen"
-	if validDisplayMirror(origin, forged) {
-		t.Fatal("a runtime-chosen display ID passed hub validation")
-	}
 	mirror.Summary = "caller-supplied text"
 	reportInteraction(t, h, origin)
 	reportInteraction(t, h, mirror)
 	for range 2 {
 		_ = wireReceive(t, c)
 	}
-	for _, ix := range h.pendingInteractions() {
+	for _, ix := range pendingCardsOf(h) {
 		if ix.ID == mirror.ID && ix.Summary != origin.Summary {
 			t.Fatalf("display content did not come from the authoritative card: %+v", ix)
 		}
@@ -80,7 +75,7 @@ func TestDisplayMirrorUpdatesAndResolvesTogether(t *testing.T) {
 	if !resolved[origin.ID] || !resolved[mirror.ID] || len(resolved) != 2 {
 		t.Fatalf("resolution withdrew %v, want original and copy", resolved)
 	}
-	if got := h.pendingInteractions(); len(got) != 0 {
+	if got := pendingCardsOf(h); len(got) != 0 {
 		t.Fatalf("resolved copies remain pending: %+v", got)
 	}
 
@@ -91,7 +86,7 @@ func TestDisplayMirrorUpdatesAndResolvesTogether(t *testing.T) {
 		t.Fatalf("orphaned copy was broadcast: %s", event)
 	default:
 	}
-	if got := h.pendingInteractions(); len(got) != 0 {
+	if got := pendingCardsOf(h); len(got) != 0 {
 		t.Fatalf("orphaned copy was accepted: %+v", got)
 	}
 }
@@ -141,7 +136,7 @@ func TestDisplayMirrorFromEarlierOccurrenceCannotResolveLaterCard(t *testing.T) 
 	if got := r.PathValue("id"); got != firstMirror.ID {
 		t.Fatalf("the first occurrence's stale mirror normalized to %q, leaving the later occurrence answerable", got)
 	}
-	if got := h.pendingInteractions(); len(got) != 2 {
+	if got := pendingCardsOf(h); len(got) != 2 {
 		t.Fatalf("the stale click changed the later occurrence: %+v", got)
 	}
 }
@@ -236,7 +231,7 @@ func TestEarlierOccurrenceResolutionKeepsLaterOriginalAndMirror(t *testing.T) {
 	reportInteraction(t, h, second)
 	reportInteraction(t, h, secondMirror)
 	reportResolvedAt(t, h, first.ID, first.CreatedAt)
-	pending := h.pendingInteractions()
+	pending := pendingCardsOf(h)
 	if len(pending) != 2 {
 		t.Fatalf("an earlier occurrence withdrew the later cards: %+v", pending)
 	}
@@ -248,7 +243,7 @@ func TestEarlierOccurrenceResolutionKeepsLaterOriginalAndMirror(t *testing.T) {
 		t.Fatalf("later original and mirror are not both pending: %+v", pending)
 	}
 	reportResolvedAt(t, h, second.ID, second.CreatedAt)
-	if got := h.pendingInteractions(); len(got) != 0 {
+	if got := pendingCardsOf(h); len(got) != 0 {
 		t.Fatalf("the matching occurrence did not resolve normally: %+v", got)
 	}
 }
@@ -268,7 +263,7 @@ func TestEarlierOccurrenceUpdateCannotReplaceLaterCards(t *testing.T) {
 	reportInteraction(t, h, secondMirror)
 	reportInteraction(t, h, first)
 	reportInteraction(t, h, firstMirror)
-	pending := h.pendingInteractions()
+	pending := pendingCardsOf(h)
 	if len(pending) != 2 {
 		t.Fatalf("earlier occurrence updates replaced the later cards: %+v", pending)
 	}
@@ -295,8 +290,8 @@ func TestEarlierOccurrenceSnapshotCannotReplaceLaterCards(t *testing.T) {
 	secondMirror.ID, secondMirror.MirrorOf, secondMirror.MirrorMain, secondMirror.SessionID = proto.ApprovalMirrorID(second.ID, second.CreatedAt), second.ID, false, "main"
 	reportInteraction(t, h, second)
 	reportInteraction(t, h, secondMirror)
-	h.takeFleetInteractions([]proto.Interaction{first})
-	pending := h.pendingInteractions()
+	h.takeFleetInteractionsFrom(assistantwire.AssistantID, []proto.Interaction{first})
+	pending := pendingCardsOf(h)
 	ids := map[string]proto.Interaction{}
 	for _, ix := range pending {
 		ids[ix.ID] = ix
@@ -315,12 +310,12 @@ func TestDisplayMirrorSnapshotRejectsPrivateAndOrphanedCopies(t *testing.T) {
 	mirror := origin
 	mirror.ID, mirror.MirrorOf, mirror.MirrorMain, mirror.SessionID = proto.ApprovalMirrorID(origin.ID, origin.CreatedAt), origin.ID, false, "main"
 	h.takeFleetInteractionsFrom(assistantwire.AssistantID, []proto.Interaction{mirror, origin})
-	got := h.pendingInteractions()
+	got := pendingCardsOf(h)
 	if len(got) != 1 || got[0].ID != origin.ID {
 		t.Fatalf("private snapshot accepted a display copy: %+v", got)
 	}
 	h.takeFleetInteractionsFrom(assistantwire.AssistantID, []proto.Interaction{mirror})
-	if got := h.pendingInteractions(); len(got) != 0 {
+	if got := pendingCardsOf(h); len(got) != 0 {
 		t.Fatalf("orphaned snapshot accepted a display copy: %+v", got)
 	}
 }
@@ -332,7 +327,8 @@ func TestDisplayMirrorSnapshotKeepsLiveCopyWithoutManagerCopy(t *testing.T) {
 	mirror.ID, mirror.MirrorOf, mirror.MirrorMain, mirror.SessionID = proto.ApprovalMirrorID(origin.ID, origin.CreatedAt), origin.ID, false, "main"
 	mirror.Manager = assistantwire.AssistantID
 	origin.Manager = assistantwire.AssistantID
-	h.reported.interactions = map[string]proto.Interaction{origin.ID: origin, mirror.ID: mirror}
+	announcePending(t, h, origin)
+	announcePending(t, h, mirror)
 
 	// A reconnect after the preference was turned off for new cards still carries
 	// the original alone. The hub must not withdraw the copy it already showed,
@@ -341,7 +337,7 @@ func TestDisplayMirrorSnapshotKeepsLiveCopyWithoutManagerCopy(t *testing.T) {
 	updated.Summary = "after"
 	updated.ExpiresAt = origin.ExpiresAt.Add(time.Hour)
 	h.takeFleetInteractionsFrom(assistantwire.AssistantID, []proto.Interaction{updated})
-	got := h.pendingInteractions()
+	got := pendingCardsOf(h)
 	if len(got) != 2 {
 		t.Fatalf("reconnect withdrew the live display copy: %+v", got)
 	}
@@ -384,7 +380,7 @@ func TestDisplayMirrorSnapshotRefreshesContentAndDeduplicatesIDs(t *testing.T) {
 	for range 2 {
 		_ = wireReceive(t, c)
 	}
-	got := h.pendingInteractions()
+	got := pendingCardsOf(h)
 	if len(got) != 2 {
 		t.Fatalf("snapshot cards = %+v, want original and one copy", got)
 	}
@@ -612,11 +608,12 @@ func TestDisplayMirrorOwnershipMoveWithdrawsCopyWithOrigin(t *testing.T) {
 	kept, keptMirror := mirrorPairForTest("ix_unmoved_origin")
 	kept.Manager, keptMirror.Manager = "m-new", "m-new"
 	kept.MachineID, keptMirror.MachineID = "other", "other"
-	h.reported.interactions = map[string]proto.Interaction{
-		origin.ID: origin, mirror.ID: mirror, kept.ID: kept, keptMirror.ID: keptMirror,
-	}
+	announcePending(t, h, origin)
+	announcePending(t, h, mirror)
+	announcePending(t, h, kept)
+	announcePending(t, h, keptMirror)
 	h.withdrawCardsOn("box", "m-new")
-	got := h.pendingInteractions()
+	got := pendingCardsOf(h)
 	if len(got) != 2 {
 		t.Fatalf("machine move left an orphaned display copy: %+v", got)
 	}
@@ -687,7 +684,7 @@ func TestDisplayMirrorIDNamespaceRejectsAuthoritativeCollisions(t *testing.T) {
 						reportInteraction(t, h, collision)
 					}
 				}
-				got := h.pendingInteractions()
+				got := pendingCardsOf(h)
 				ids := map[string]proto.Interaction{}
 				for _, ix := range got {
 					ids[ix.ID] = ix
@@ -743,7 +740,7 @@ func TestDisplayMirrorLiveUpdateWithdrawsEveryInvalidCopy(t *testing.T) {
 			if json.Unmarshal(wireReceive(t, c), &resolvedEvent) != nil || resolvedEvent.Type != "interaction_resolved" || resolvedEvent.ID != mirror.ID {
 				t.Fatalf("invalid copy withdrawal = %+v", resolvedEvent)
 			}
-			got := h.pendingInteractions()
+			got := pendingCardsOf(h)
 			if len(got) != 1 || got[0].ID != origin.ID || len(c.out) != 0 {
 				t.Fatalf("invalid copy stayed actionable: %+v", got)
 			}
@@ -763,7 +760,8 @@ func TestDisplayMirrorOperationReceiptUsesAuthoritativeTarget(t *testing.T) {
 			h.store = &receiptStore{memStore: newMemStore(), ops: &clientOpsStore{ops: map[string]db.ClientOp{}}}
 			got := mirrorManagerRequests(t, h)
 			origin, mirror := mirrorPairForTest("ix_receipt")
-			h.reported.interactions = map[string]proto.Interaction{origin.ID: origin, mirror.ID: mirror}
+			announcePending(t, h, origin)
+			announcePending(t, h, mirror)
 			routes := h.routes()
 			request := func(id string) *httptest.ResponseRecorder {
 				r := httptest.NewRequest(http.MethodPost, "/api/v1/interactions/"+id+"/"+tc.action, strings.NewReader(tc.body))
@@ -826,7 +824,8 @@ func TestDisplayMirrorOperationReceiptSurvivesWithdrawal(t *testing.T) {
 				got := mirrorManagerRequests(t, h)
 				origin, mirror := mirrorPairForTest("ix_withdrawal_receipt")
 				origin.Manager, mirror.Manager = assistantwire.AssistantID, assistantwire.AssistantID
-				h.reported.interactions = map[string]proto.Interaction{origin.ID: origin, mirror.ID: mirror}
+				announcePending(t, h, origin)
+				announcePending(t, h, mirror)
 				routes := h.routes()
 				request := func(useMirror bool) *httptest.ResponseRecorder {
 					id := origin.ID
@@ -854,7 +853,7 @@ func TestDisplayMirrorOperationReceiptSurvivesWithdrawal(t *testing.T) {
 					t.Fatal("first action did not reach the manager")
 				}
 				reportResolved(t, h, origin.ID, "")
-				if got := h.pendingInteractions(); len(got) != 0 {
+				if got := pendingCardsOf(h); len(got) != 0 {
 					t.Fatalf("resolution did not withdraw original and copy: %+v", got)
 				}
 				second := request(sequence.retryMirror)
@@ -902,7 +901,8 @@ func TestDisplayMirrorActionsEscapeOpaqueAuthoritativeID(t *testing.T) {
 			got := mirrorManagerRequests(t, h)
 			origin, mirror := mirrorPairForTest("tenant/approval")
 			origin.Manager, mirror.Manager = assistantwire.AssistantID, assistantwire.AssistantID
-			h.reported.interactions = map[string]proto.Interaction{origin.ID: origin, mirror.ID: mirror}
+			announcePending(t, h, origin)
+			announcePending(t, h, mirror)
 			r := httptest.NewRequest(http.MethodPost, "/api/v1/interactions/"+mirror.ID+"/"+tc.action, strings.NewReader(tc.body))
 			r.RemoteAddr = "127.0.0.1:12345"
 			r.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
@@ -930,7 +930,8 @@ func TestDisplayMirrorRecordedReceiptRejectsArbitraryAlias(t *testing.T) {
 	got := mirrorManagerRequests(t, h)
 	origin, mirror := mirrorPairForTest("ix_recorded_alias")
 	origin.Manager, mirror.Manager = assistantwire.AssistantID, assistantwire.AssistantID
-	h.reported.interactions = map[string]proto.Interaction{origin.ID: origin, mirror.ID: mirror}
+	announcePending(t, h, origin)
+	announcePending(t, h, mirror)
 	routes := h.routes()
 	request := func(id string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(http.MethodPost, "/api/v1/interactions/"+url.PathEscape(id)+"/resolve", strings.NewReader(`{"allow":true}`))
@@ -949,7 +950,7 @@ func TestDisplayMirrorRecordedReceiptRejectsArbitraryAlias(t *testing.T) {
 		t.Fatal("first action did not reach the manager")
 	}
 	reportResolved(t, h, origin.ID, "")
-	if got := h.pendingInteractions(); len(got) != 0 {
+	if got := pendingCardsOf(h); len(got) != 0 {
 		t.Fatalf("resolution did not withdraw original and copy: %+v", got)
 	}
 	alias := proto.ApprovalMirrorID("an-unrelated-approval")
@@ -984,7 +985,8 @@ func TestDisplayMirrorActionsRelayTheAuthoritativePath(t *testing.T) {
 		Manager: assistantwire.AssistantID, MirrorMain: true, CanClarify: true, CreatedAt: time.Unix(1500, 0).UTC()}
 	mirror := origin
 	mirror.ID, mirror.MirrorOf, mirror.MirrorMain, mirror.SessionID = proto.ApprovalMirrorID(origin.ID, origin.CreatedAt), origin.ID, false, "main"
-	h.reported.interactions = map[string]proto.Interaction{origin.ID: origin, mirror.ID: mirror}
+	announcePending(t, h, origin)
+	announcePending(t, h, mirror)
 	routes := h.routes()
 	for _, tc := range []struct{ action, body string }{
 		{"resolve", `{"allow":true}`},

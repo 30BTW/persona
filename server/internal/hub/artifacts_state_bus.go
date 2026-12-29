@@ -310,7 +310,7 @@ func (h *Hub) artifactStateInteractionGate(w http.ResponseWriter, r *http.Reques
 		h.notifyArtifactStateSettled(op, ev)
 	}
 
-	_, pending := h.pendingInteraction(interactionID)
+	_, pending := h.reported.cards.Find(interactionID)
 	if pending && op.SourceManager() != "" && h.busConnOf(op.SourceManager()) != nil {
 		return false
 	}

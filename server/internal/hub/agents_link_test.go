@@ -114,9 +114,26 @@ func workSession(t *testing.T, h *Hub, m *Machine, sid string) proto.Session {
 	return s
 }
 
+func pendingCardsOf(h *Hub) []proto.Interaction {
+	cards, _ := h.reported.cards.Snapshot()
+	return cards
+}
+
+func announcePending(t *testing.T, h *Hub, ix proto.Interaction) {
+	t.Helper()
+	updated, _, _ := h.reported.cards.Announce(ix)
+	if len(updated) == 0 {
+		t.Fatalf("pending card rejected: %+v", ix)
+	}
+}
+
+func replacePending(h *Hub, owner string, list []proto.Interaction) {
+	_, _ = h.reported.cards.Replace(owner, list)
+}
+
 func pendingWorkCards(h *Hub) []proto.Interaction {
 	var out []proto.Interaction
-	for _, ix := range h.pendingInteractions() {
+	for _, ix := range pendingCardsOf(h) {
 		if ix.ToolName == workCardTool {
 			out = append(out, ix)
 		}

@@ -257,7 +257,7 @@ func TestOwnershipRoutesByManager(t *testing.T) {
 	if decodeErr != nil || resp.StatusCode != http.StatusOK || chosen["who"] != "m-0a0b0c" {
 		t.Fatalf("choose: %d %v %v", resp.StatusCode, chosen, decodeErr)
 	}
-	h.takeFleetInteractions(nil)
+	h.takeFleetInteractionsFrom(assistantwire.AssistantID, nil)
 	if h.interactionOwner("ix-b") != "m-0a0b0c" {
 		t.Fatal("the assistant's report dropped another manager's interaction")
 	}

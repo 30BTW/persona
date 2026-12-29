@@ -972,7 +972,7 @@ func (h *Hub) pushPayloadAllowed(from string, payload map[string]any) error {
 	if !h.ownsRef(from, machine, session) {
 		return &rpc.Error{Code: devicewire.CodeNoDevice, Message: "a push about another manager's machine or session"}
 	}
-	if card, ok := h.pendingInteraction(ix); ix != "" && (!ok || cmp.Or(card.Manager, assistantwire.AssistantID) != from) {
+	if card, ok := h.reported.cards.Find(ix); ix != "" && (!ok || cmp.Or(card.Manager, assistantwire.AssistantID) != from) {
 		return &rpc.Error{Code: devicewire.CodeNoDevice, Message: "a push about another manager's card"}
 	}
 	return nil

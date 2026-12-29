@@ -79,9 +79,8 @@ func TestHubSendMessageDetachesPendingCommandApprovalOverBus(t *testing.T) {
 	st := newDetachMemStore()
 	a := connectAssistant(t, h, st)
 	eventually(t, 10*time.Second, "initial interaction snapshot", func() bool {
-		h.reported.mu.Lock()
-		defer h.reported.mu.Unlock()
-		return h.reported.interactions != nil
+		_, initialized := h.reported.cards.Snapshot()
+		return initialized
 	})
 
 	ix := proto.Interaction{
@@ -121,7 +120,7 @@ func TestHubSendMessageDetachesPendingCommandApprovalOverBus(t *testing.T) {
 	}()
 
 	eventually(t, 5*time.Second, "pending detachable card published to hub", func() bool {
-		for _, card := range h.pendingInteractions() {
+		for _, card := range pendingCardsOf(h) {
 			if card.ID == ix.ID {
 				return true
 			}
@@ -160,7 +159,7 @@ func TestHubSendMessageDetachesPendingCommandApprovalOverBus(t *testing.T) {
 
 	// Card remains pending on the hub with its extended ~24h waiting deadline.
 	eventually(t, 5*time.Second, "extended waiting deadline published to hub", func() bool {
-		for _, card := range h.pendingInteractions() {
+		for _, card := range pendingCardsOf(h) {
 			if card.ID == ix.ID && time.Until(card.ExpiresAt) > 20*time.Hour {
 				return true
 			}

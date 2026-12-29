@@ -89,22 +89,17 @@ func ringAlert(h *Hub, title string) {
 }
 
 func ringPending(h *Hub, ixs ...proto.Interaction) {
-	f := &h.reported
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.interactions == nil {
-		f.interactions = map[string]proto.Interaction{}
-	}
 	for _, ix := range ixs {
-		f.interactions[ix.ID] = ix
+		_, _, _ = h.reported.cards.Announce(ix)
 	}
 }
 
 func ringResolve(h *Hub, id string) {
-	f := &h.reported
-	f.mu.Lock()
-	delete(f.interactions, id)
-	f.mu.Unlock()
+	owner := ""
+	if ix, ok := h.reported.cards.Find(id); ok {
+		owner = ix.Manager
+	}
+	_, _ = h.reported.cards.Resolve(owner, id, time.Time{})
 }
 
 // A question asked and a turn finished while the phone's socket was down reach it after its next client_hello, as

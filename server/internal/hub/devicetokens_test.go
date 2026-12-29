@@ -420,7 +420,7 @@ func TestAnswerRoleCannotPickTheFreeTextField(t *testing.T) {
 		reportInteraction(t, h, proto.Interaction{ID: id, MachineID: "box", SessionID: "s1", Kind: proto.IxScreen, Dialog: d})
 	}
 	stillPending := func(id string) bool {
-		_, ok := h.pendingInteraction(id)
+		_, ok := h.reported.cards.Find(id)
 		return ok
 	}
 	relayed := func(code int, body map[string]any) bool {

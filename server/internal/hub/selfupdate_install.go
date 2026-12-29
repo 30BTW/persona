@@ -29,7 +29,8 @@ func (a hubActivity) OnlineNodes() []string {
 // without holding the turn"), so such a card does not hold the update back.
 func (h *Hub) updateBusy() []busyItem {
 	var out []busyItem
-	unwaited := updateprogram.UnwaitedCards(h.pendingInteractions())
+	pendingCards, _ := h.reported.cards.Snapshot()
+	unwaited := updateprogram.UnwaitedCards(pendingCards)
 	for _, m := range h.machinesNow() {
 		if m.snapshot().Deploying {
 			out = append(out, busyItem{MachineID: m.cfg.ID, Machine: m.name(), Title: su(h.userLang(), "busy_redeploying"), Code: busyMachineRedeploying})
@@ -61,7 +62,8 @@ func (h *Hub) idleRefusalBusy(err error, shown []busyItem) []busyItem {
 	if m != nil {
 		name = m.name()
 		if reason == "session_busy_or_unknown" {
-			cards := updateprogram.UnwaitedCards(h.pendingInteractions())
+			pendingCards, _ := h.reported.cards.Snapshot()
+			cards := updateprogram.UnwaitedCards(pendingCards)
 			m.mu.Lock()
 			sessions = updateprogram.AppendSwitchBlockers(nil, device, name, m.sessions, cards, func(s proto.Session) string {
 				if title := agentTitle(s); title != "" {
@@ -105,7 +107,8 @@ func (h *Hub) verifyIdleOf(reserve bool, asked func(owner string) bool) error {
 		return slices.DeleteFunc(ms, func(m *Machine) bool { return !asked(m.ownerOrCarrier()) }), nil
 	}
 	return updateprogram.CheckIdleRoster(roster, func(m *Machine) updateprogram.IdleSource {
-		cards := updateprogram.UnwaitedCards(h.pendingInteractions())
+		pendingCards, _ := h.reported.cards.Snapshot()
+		cards := updateprogram.UnwaitedCards(pendingCards)
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		return updateprogram.NewIdleSource(m.peer, m.connectedAt, m.info, m.owner, m.cfg.ID, m.sessions, cards,

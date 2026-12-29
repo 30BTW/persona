@@ -91,7 +91,7 @@ func TestAssistantToolContextAndActionBusRoundTrip(t *testing.T) {
 	go func() { done <- a.Tool(ctx, call) }()
 	var question proto.Interaction
 	eventually(t, 5*time.Second, "the question from assistant.tool", func() bool {
-		for _, ix := range h.pendingInteractions() {
+		for _, ix := range pendingCardsOf(h) {
 			if ix.SessionID == call.SessionID && ix.Kind == proto.IxQuestion {
 				question = ix
 				return true

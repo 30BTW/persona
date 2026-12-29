@@ -270,12 +270,7 @@ func TestNotifyInputReportsPushOutcome(t *testing.T) {
 	pend := func(h *Hub) {
 		c := ix
 		c.Manager = assistantwire.AssistantID
-		h.reported.mu.Lock()
-		if h.reported.interactions == nil {
-			h.reported.interactions = map[string]proto.Interaction{}
-		}
-		h.reported.interactions[c.ID] = c
-		h.reported.mu.Unlock()
+		_, _, _ = h.reported.cards.Announce(c)
 	}
 
 	h := newTestHub(t)

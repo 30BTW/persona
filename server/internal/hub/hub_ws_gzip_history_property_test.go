@@ -526,11 +526,11 @@ func TestHubWSHistoryProxyPorts(t *testing.T) {
 // complete replay and a large pending snapshot before orderly shutdown joins it.
 func TestHubWSHistoryResumeBurstAndShutdown(t *testing.T) {
 	h, srv := bodyHub(t)
-	h.reported.interactions = map[string]proto.Interaction{}
+	seedCards := make([]proto.Interaction, 0, 570)
 	for i := range 570 {
-		id := strconv.Itoa(i)
-		h.reported.interactions[id] = proto.Interaction{ID: id}
+		seedCards = append(seedCards, proto.Interaction{ID: strconv.Itoa(i)})
 	}
+	replacePending(h, "", seedCards)
 	h.events = newEventLog()
 	for range 300 {
 		h.events.add([]byte(`{"type":"notice"}`), false, time.Now())

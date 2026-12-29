@@ -74,12 +74,10 @@ func TestScopedDeviceToken(t *testing.T) {
 			t.Fatalf("scoped message requires a permission grant: %d %v", code, out)
 		}
 	}
-	h.reported.mu.Lock()
-	h.reported.interactions = map[string]proto.Interaction{
-		"permission": {ID: "permission", MachineID: "m1", SessionID: "s1", Kind: proto.IxPermission},
-		"question":   {ID: "question", MachineID: "m1", SessionID: "s1", Kind: proto.IxQuestion},
-	}
-	h.reported.mu.Unlock()
+	replacePending(h, "", []proto.Interaction{
+		{ID: "permission", MachineID: "m1", SessionID: "s1", Kind: proto.IxPermission},
+		{ID: "question", MachineID: "m1", SessionID: "s1", Kind: proto.IxQuestion},
+	})
 	for _, test := range []struct{ action, card, body string }{
 		{"choose", "permission", `{"option":0,"rev":"example"}`},
 		{"resolve", "permission", `{"allow":true}`},

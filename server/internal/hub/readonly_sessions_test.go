@@ -647,15 +647,13 @@ func TestReadOnlySuppressesFiveSideEffectsAndFiltersData(t *testing.T) {
 	h.machines = []*Machine{m}
 	h.byID["m1"] = m
 
-	h.reported.mu.Lock()
-	h.reported.interactions = map[string]proto.Interaction{
-		"ix_ok":      {ID: "ix_ok", MachineID: "m1", SessionID: "s1", Cwd: "/work/project", Kind: proto.IxQuestion, Summary: "OK-CARD"},
-		"ix_private": {ID: "ix_private", MachineID: "m1", SessionID: "s1", Cwd: "/work/project", Kind: proto.IxQuestion, Private: true, Summary: "PRIVATE-CARD"},
-		"ix_secret":  {ID: "ix_secret", MachineID: "m1", SessionID: "s1", Cwd: "/work/project", Kind: proto.IxPermission, ToolName: proto.SecretHandoffTool, Summary: "SECRET-CARD"},
-		"ix_space":   {ID: "ix_space", MachineID: "m1", SessionID: "sh", Cwd: "/home/me/.persona/health", Kind: proto.IxQuestion, Summary: "SPACE-CARD"},
-		"ix_elicit":  {ID: "ix_elicit", MachineID: "m1", SessionID: "s1", Cwd: "/work/project", Kind: proto.IxElicitation, Summary: "ELICIT-CARD"},
-	}
-	h.reported.mu.Unlock()
+	replacePending(h, "", []proto.Interaction{
+		{ID: "ix_ok", MachineID: "m1", SessionID: "s1", Cwd: "/work/project", Kind: proto.IxQuestion, Summary: "OK-CARD"},
+		{ID: "ix_private", MachineID: "m1", SessionID: "s1", Cwd: "/work/project", Kind: proto.IxQuestion, Private: true, Summary: "PRIVATE-CARD"},
+		{ID: "ix_secret", MachineID: "m1", SessionID: "s1", Cwd: "/work/project", Kind: proto.IxPermission, ToolName: proto.SecretHandoffTool, Summary: "SECRET-CARD"},
+		{ID: "ix_space", MachineID: "m1", SessionID: "sh", Cwd: "/home/me/.persona/health", Kind: proto.IxQuestion, Summary: "SPACE-CARD"},
+		{ID: "ix_elicit", MachineID: "m1", SessionID: "s1", Cwd: "/work/project", Kind: proto.IxElicitation, Summary: "ELICIT-CARD"},
+	})
 
 	mux := h.routes()
 	srv := httptest.NewServer(mux)

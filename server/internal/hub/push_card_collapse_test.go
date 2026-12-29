@@ -31,7 +31,7 @@ func TestCardCollapseIDIsTheManagers(t *testing.T) {
 		cards = append(cards, proto.Interaction{ID: id, Kind: proto.IxPermission, Summary: "x"})
 	}
 	h.takeFleetInteractionsFrom(other, cards)
-	h.takeFleetInteractions([]proto.Interaction{{ID: "ix_yours", Kind: proto.IxPermission, Summary: "x"}})
+	h.takeFleetInteractionsFrom(assistantwire.AssistantID, []proto.Interaction{{ID: "ix_yours", Kind: proto.IxPermission, Summary: "x"}})
 	sent := 0
 	push := func(from, id string) apnsCall {
 		t.Helper()
@@ -87,7 +87,7 @@ func TestTheAssistantsCardKeepsItsIDUnlessTooLong(t *testing.T) {
 	for _, id := range slices.Concat(kept, hashed) {
 		cards = append(cards, proto.Interaction{ID: id, Kind: proto.IxPermission, Summary: "x"})
 	}
-	h.takeFleetInteractions(cards)
+	h.takeFleetInteractionsFrom(assistantwire.AssistantID, cards)
 	sent := 0
 	push := func(id string) string {
 		t.Helper()

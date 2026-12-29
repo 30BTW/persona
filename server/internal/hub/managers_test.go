@@ -355,13 +355,13 @@ func TestManagersRevokeWithdrawsItsCards(t *testing.T) {
 		t.Fatal(err)
 	}
 	eventually(t, 5*time.Second, "the interaction", func() bool { return h.interactionOwner("ix-gone") == "m-abc123" })
-	h.takeFleetInteractions([]proto.Interaction{{ID: "ix-keep", MachineID: "ma", SessionID: "s2", Kind: "question", CreatedAt: time.Now()}})
+	h.takeFleetInteractionsFrom(assistantwire.AssistantID, []proto.Interaction{{ID: "ix-keep", MachineID: "ma", SessionID: "s2", Kind: "question", CreatedAt: time.Now()}})
 	app := wsApp(t, h)
 
 	if code := managersDo(t, h, srv, "DELETE", "/api/v1/managers/m-abc123", nil, nil); code != 200 {
 		t.Fatalf("delete: %d", code)
 	}
-	if _, ok := h.pendingInteraction("ix-gone"); ok {
+	if _, ok := h.reported.cards.Find("ix-gone"); ok {
 		t.Fatal("the removed manager's card is still pending")
 	}
 	if h.interactionOwner("ix-keep") != assistantwire.AssistantID {

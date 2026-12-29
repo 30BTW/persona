@@ -124,7 +124,8 @@ func (h *Hub) sendPendingMirrorInteractions(c *client) {
 func (h *Hub) sendPendingInteractionSelection(c *client, elicitationOnly, mirrorsOnly bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	for _, ix := range h.pendingInteractions() {
+	cards, _ := h.reported.cards.Snapshot()
+	for _, ix := range cards {
 		if mirrorsOnly && ix.MirrorOf == "" {
 			continue
 		}

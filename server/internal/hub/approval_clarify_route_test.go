@@ -82,10 +82,10 @@ func TestClarifyRetryReusesGeneratedClientMessageID(t *testing.T) {
 	manager.mu.Unlock()
 
 	const interactionID = "ix_clarify_retry"
-	h.reported.interactions = map[string]proto.Interaction{
-		interactionID: {ID: interactionID, MachineID: "box", SessionID: "session", Kind: proto.IxPermission,
-			Manager: assistantwire.AssistantID, CanClarify: true, CreatedAt: time.Unix(1000, 0).UTC()},
-	}
+	announcePending(t, h, proto.Interaction{
+		ID: interactionID, MachineID: "box", SessionID: "session", Kind: proto.IxPermission,
+		Manager: assistantwire.AssistantID, CanClarify: true, CreatedAt: time.Unix(1000, 0).UTC(),
+	})
 	mux := http.NewServeMux()
 	h.fleetRoutesRelayed(mux)
 	const opID = "00000000-0000-4000-8000-000000011310"

@@ -410,7 +410,7 @@ func (h *Hub) conversationOwner(sid string) string {
 
 // interactionOwner is the manager that reported pending interaction id; "" when it is not pending.
 func (h *Hub) interactionOwner(id string) string {
-	if ix, ok := h.pendingInteraction(id); ok {
+	if ix, ok := h.reported.cards.Find(id); ok {
 		return ix.Manager
 	}
 	return ""

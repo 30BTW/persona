@@ -17,34 +17,6 @@ const featureApprovalMirrors = "approval_mirrors"
 
 const displayMirrorAPIPrefix = "/api/v1/interactions/"
 
-func reservedDisplayOriginal(ix proto.Interaction) bool {
-	return ix.MirrorOf == "" && strings.HasPrefix(ix.ID, proto.ApprovalMirrorIDPrefix)
-}
-
-// validDisplayMirror rejects orphaned, nested, private or same-conversation
-// copies. A mirror is display state only and never substitutes for its origin.
-func validDisplayMirror(origin, mirror proto.Interaction) bool {
-	return mirror.ID != "" && mirror.ID == proto.ApprovalMirrorID(origin.ID, origin.CreatedAt) && mirror.MirrorOf == origin.ID && mirror.ID != origin.ID &&
-		!reservedDisplayOriginal(origin) && origin.MirrorOf == "" && origin.MirrorMain && !mirror.MirrorMain && origin.Kind == proto.IxPermission && !origin.Private && !mirror.Private &&
-		origin.Manager == mirror.Manager &&
-		(origin.MachineID != mirror.MachineID || origin.SessionID != mirror.SessionID)
-}
-
-// refreshedDisplayMirror applies an original card's new deadline, text and
-// choices to an existing copy without moving that copy out of its destination.
-func refreshedDisplayMirror(origin, mirror proto.Interaction) proto.Interaction {
-	out := origin
-	out.ID = mirror.ID
-	out.MirrorOf = mirror.MirrorOf
-	out.MirrorMain = false
-	out.MachineID = mirror.MachineID
-	out.SessionID = mirror.SessionID
-	out.Manager = mirror.Manager
-	out.FoldedUnder, out.FoldedAs, out.FoldedSide = mirror.FoldedUnder, mirror.FoldedAs, mirror.FoldedSide
-	out.Muted = mirror.Muted
-	return out
-}
-
 // withNormalizedDisplayMirror makes the authoritative target part of the
 // request before an operation receipt hashes its path, not just before relay.
 func (h *Hub) withNormalizedDisplayMirror(next http.HandlerFunc) http.HandlerFunc {
@@ -128,32 +100,17 @@ func (h *Hub) normalizeDisplayMirror(r *http.Request) {
 	// malformed value so it cannot be rebound to a same-ID replacement. Older
 	// clients omit it and retain the hub-observed rolling-upgrade behavior.
 	supplied := r.Header.Get(assistantwire.InteractionCreatedAtHeader)
-	matches := func(ix proto.Interaction) bool {
-		if supplied == "" {
-			return true
-		}
-		at, err := time.Parse(time.RFC3339Nano, supplied)
-		return err == nil && ix.CreatedAt.Equal(at)
-	}
-	f := &h.reported
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	mirror, ok := f.interactions[id]
-	if ok && mirror.MirrorOf == "" {
-		if matches(mirror) {
-			r.Header.Set(assistantwire.InteractionCreatedAtHeader, mirror.CreatedAt.UTC().Format(time.RFC3339Nano))
-		}
-		return
-	}
+	target, at, ok := h.reported.cards.ActionTarget(id, supplied)
 	if !ok {
 		return
 	}
-	origin, ok := f.interactions[mirror.MirrorOf]
-	if ok && matches(origin) && validDisplayMirror(origin, mirror) {
-		suffix := strings.TrimPrefix(r.URL.Path, displayMirrorAPIPrefix+id)
-		if suffix != r.URL.Path && suffix != "" {
-			setDisplayMirrorOrigin(r, origin.ID, suffix)
-			r.Header.Set(assistantwire.InteractionCreatedAtHeader, origin.CreatedAt.UTC().Format(time.RFC3339Nano))
-		}
+	if target == id {
+		r.Header.Set(assistantwire.InteractionCreatedAtHeader, at.UTC().Format(time.RFC3339Nano))
+		return
+	}
+	suffix := strings.TrimPrefix(r.URL.Path, displayMirrorAPIPrefix+id)
+	if suffix != r.URL.Path && suffix != "" {
+		setDisplayMirrorOrigin(r, target, suffix)
+		r.Header.Set(assistantwire.InteractionCreatedAtHeader, at.UTC().Format(time.RFC3339Nano))
 	}
 }

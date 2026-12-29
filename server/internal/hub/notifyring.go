@@ -141,7 +141,7 @@ func (h *Hub) replayNotifyRing(c *client, d *notifyRing, features map[string]boo
 			continue
 		}
 		if e.card != "" {
-			ix, open := h.pendingInteraction(e.card)
+			ix, open := h.reported.cards.Find(e.card)
 			if !open {
 				continue
 			}

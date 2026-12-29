@@ -88,7 +88,7 @@ func tellCard(t *testing.T, h *Hub, f *guardManager, ix proto.Interaction) {
 	if err := f.peer.Notify(assistantwire.EventFleetInteraction, assistantwire.FleetInteraction{Interaction: ix}); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, 5*time.Second, "card "+ix.ID, func() bool { _, ok := h.pendingInteraction(ix.ID); return ok })
+	eventually(t, 5*time.Second, "card "+ix.ID, func() bool { _, ok := h.reported.cards.Find(ix.ID); return ok })
 }
 
 func endCard(t *testing.T, h *Hub, f *guardManager, id string) {
@@ -96,7 +96,7 @@ func endCard(t *testing.T, h *Hub, f *guardManager, id string) {
 	if err := f.peer.Notify(assistantwire.EventFleetResolved, assistantwire.FleetResolved{ID: assistantwire.FleetResolvedID(id)}); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, 5*time.Second, "card "+id+" over", func() bool { _, ok := h.pendingInteraction(id); return !ok })
+	eventually(t, 5*time.Second, "card "+id+" over", func() bool { _, ok := h.reported.cards.Find(id); return !ok })
 }
 
 func stopHook(h *Hub, machine, sid string) {

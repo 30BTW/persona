@@ -65,8 +65,8 @@ func TestManagerSettingCardGoesWithItsToolCall(t *testing.T) {
 		told <- a.svc.Tool(ctx, assistantwire.ToolCall{Name: "persona_settings", MachineID: "m1", SessionID: "s1",
 			Arguments: json.RawMessage(setInboxRules)})
 	}()
-	eventually(t, 10*time.Second, "the card of the change, from the manager's queue", func() bool { return len(h.pendingInteractions()) == 1 })
-	card := h.pendingInteractions()[0]
+	eventually(t, 10*time.Second, "the card of the change, from the manager's queue", func() bool { return len(pendingCardsOf(h)) == 1 })
+	card := pendingCardsOf(h)[0]
 	if good := card.ExpiresAt.Sub(card.CreatedAt).Round(time.Second); card.ToolName != "persona_settings" || good != 15*time.Minute {
 		t.Fatalf("the card is %s's, good for %s", card.ToolName, good)
 	}
@@ -84,7 +84,7 @@ func TestManagerSettingCardGoesWithItsToolCall(t *testing.T) {
 		limit := time.After(5 * time.Second)
 		tick := time.NewTicker(10 * time.Millisecond)
 		defer tick.Stop()
-		for len(h.pendingInteractions()) > 0 {
+		for len(pendingCardsOf(h)) > 0 {
 			select {
 			case <-tick.C:
 			case <-limit:

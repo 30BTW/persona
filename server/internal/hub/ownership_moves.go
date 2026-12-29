@@ -1,7 +1,6 @@
 package hub
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -331,31 +330,9 @@ func (h *Hub) withdrawCardsOn(mid, to string) {
 			on[s.SessionID] = true
 		}
 	}
-	f := &h.reported
-	f.mu.Lock()
-	var gone []proto.Interaction
-	withdrawn := map[string]bool{}
-	for id, ix := range f.interactions {
-		if cmp.Or(ix.Manager, assistantwire.AssistantID) == to {
-			continue
-		}
-		if ix.MachineID == mid || ix.MachineID == "" && ix.SessionID != "" && on[ix.SessionID] {
-			gone = append(gone, ix)
-			withdrawn[id] = true
-			delete(f.interactions, id)
-		}
-	}
-	for id, ix := range f.interactions {
-		if withdrawn[ix.MirrorOf] {
-			// A display copy lives at Main's destination, not on the moved
-			// machine. It must end with its authoritative card nonetheless.
-			gone = append(gone, ix)
-			delete(f.interactions, id)
-		}
-	}
-	f.mu.Unlock()
+	gone := h.reported.cards.MoveMachine(mid, to, on)
 	for _, ix := range gone {
-		h.broadcastInteractionResolved(ix, interactionResolvedEvent(ix))
+		h.broadcastInteractionResolved(ix, proto.NewInteractionResolvedEvent(ix))
 	}
 }
 

@@ -167,12 +167,7 @@ func TestNotifyInputAndDecideReturnHeldOutcome(t *testing.T) {
 
 	addPending := func(ix proto.Interaction) {
 		ix.Manager = assistantwire.AssistantID
-		h.reported.mu.Lock()
-		if h.reported.interactions == nil {
-			h.reported.interactions = map[string]proto.Interaction{}
-		}
-		h.reported.interactions[ix.ID] = ix
-		h.reported.mu.Unlock()
+		announcePending(t, h, ix)
 	}
 
 	// NotifyInput held (P1 card with grading on) -> bus reply carries held=true and reason=ln_p1_held.

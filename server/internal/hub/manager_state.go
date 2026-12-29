@@ -81,16 +81,10 @@ func (h *Hub) forgetManagerState(id string) {
 	f := &h.reported
 	f.mu.Lock()
 	delete(f.lives, id)
-	var gone []proto.Interaction
-	for ixID, ix := range f.interactions {
-		if ix.Manager == id {
-			gone = append(gone, ix)
-			delete(f.interactions, ixID)
-		}
-	}
+	gone := f.cards.ForgetManager(id) // the one allowed f.mu → cards.mu nesting
 	f.mu.Unlock()
 	for _, ix := range gone {
-		h.broadcastInteractionResolved(ix, interactionResolvedEvent(ix))
+		h.broadcastInteractionResolved(ix, proto.NewInteractionResolvedEvent(ix))
 	}
 	h.forgetMachineEntries(id) // what it reported of its machines (machine_entries.go)
 }

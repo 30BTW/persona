@@ -89,7 +89,7 @@ func TestSecretRunEnvWatchCanOnlyDecline(t *testing.T) {
 				if body["code"] != "secret_run_env_elsewhere" {
 					t.Errorf("unfeatured env approval code = %v, want secret_run_env_elsewhere", body["code"])
 				}
-				if _, pending := h.pendingInteraction(tc.id); !pending {
+				if _, pending := h.reported.cards.Find(tc.id); !pending {
 					t.Error("a refused Watch approval consumed the env card")
 				}
 			}

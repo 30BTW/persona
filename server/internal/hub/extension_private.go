@@ -97,7 +97,7 @@ func (h *Hub) hiddenFromExtensions(ix proto.Interaction) bool {
 // extension: assistant/owner_only_cards.go). The action routes answer a hidden card 404 as if it did not exist, the same answer
 // the read routes give (#12216).
 func (h *Hub) pendingCardHiddenFromExtensions(id string) (proto.Interaction, bool) {
-	ix, pending := h.pendingInteraction(id)
+	ix, pending := h.reported.cards.Find(id)
 	if !pending {
 		return proto.Interaction{}, false
 	}
@@ -245,7 +245,10 @@ func (t toldHost) Rows(machine string) []proto.Session {
 	return nil
 }
 
-func (t toldHost) Cards() []proto.Interaction { return t.h.pendingInteractions() }
+func (t toldHost) Cards() []proto.Interaction {
+	cards, _ := t.h.reported.cards.Snapshot()
+	return cards
+}
 
 func (t toldHost) Sent(machine string) []sentSession {
 	t.h.sessionsMu.Lock()
@@ -288,7 +291,7 @@ func (t toldHost) EndCursors() { t.h.listCache.ToldIndex().EndCursors() }
 func (t toldHost) SendCard(ix proto.Interaction) {
 	t.h.bus.audience.broadcast.Lock() // in the order of what else is told of the card
 	defer t.h.bus.audience.broadcast.Unlock()
-	kept, pending := t.h.pendingInteraction(ix.ID)
+	kept, pending := t.h.reported.cards.Find(ix.ID)
 	frame, err := json.Marshal(proto.NewInteractionEvent(kept)) // the card as it is by now
 	if !pending || !kept.CreatedAt.Equal(ix.CreatedAt) || err != nil {
 		return

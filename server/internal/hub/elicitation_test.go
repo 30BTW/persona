@@ -76,7 +76,7 @@ func TestElicitationReachesOnlyCapableApps(t *testing.T) {
 		}
 	}
 	reportResolved(t, h, ix.ID, "")
-	if len(h.pendingInteractions()) != 0 {
+	if len(pendingCardsOf(h)) != 0 {
 		t.Fatal("the card the manager ended is still listed")
 	}
 }

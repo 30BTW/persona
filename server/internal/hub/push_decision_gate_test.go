@@ -114,7 +114,7 @@ func TestDecisionGateOffAllowsThreeClassesAndSuppressesRoutineNotifyUser(t *test
 		ToolName:  "ask_user",
 		Summary:   "Which database region?",
 	}
-	h.takeFleetInteractions([]proto.Interaction{ix})
+	h.takeFleetInteractionsFrom(assistantwire.AssistantID, []proto.Interaction{ix})
 	out, err = h.deliverPushFrom(assistantwire.AssistantID, assistantwire.Notification{
 		ID:          "ntf_ask_user",
 		Kind:        assistantwire.NotifyInput,

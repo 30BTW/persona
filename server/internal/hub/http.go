@@ -144,7 +144,8 @@ func (h *Hub) registerAPIRoutes(api *http.ServeMux) {
 	register(h.machineProcRoutes, h.machineToolchainRoutes, h.machineServicesRoutes,
 		h.machineNetworkRoutes, h.machineStorageRoutes, h.nodeUpdateRelayRoutes)
 	api.HandleFunc("GET /api/v1/interactions", func(w http.ResponseWriter, r *http.Request) {
-		ixs := visibleInteractions(h.pendingInteractions(), h.requestHasElicitation(r))
+		pendingCards, _ := h.reported.cards.Snapshot()
+		ixs := visibleInteractions(pendingCards, h.requestHasElicitation(r))
 		if !h.requestHasApprovalMirrors(r) {
 			ixs = slices.DeleteFunc(ixs, func(ix proto.Interaction) bool { return ix.MirrorOf != "" })
 		}

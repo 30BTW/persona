@@ -373,7 +373,7 @@ func TestABroadcastCannotSpeakForTheHub(t *testing.T) {
 	got = append(got, broadcastsTo(t, app, a, `{"type":"assistant_feed","conversation":"s3","note":"A ABOUT ITS OWN"}`)...)
 	requireThat(t, !marked(got, "FORGED"), "the apps got a forged message: %v", got)
 	requireThat(t, marked(got, "B ABOUT ITS OWN") && marked(got, "A ABOUT ITS OWN"), "a manager's own messages did not reach the apps: %v", got)
-	if _, ok := h.pendingInteraction("ix_a"); !ok {
+	if _, ok := h.reported.cards.Find("ix_a"); !ok {
 		t.Fatal("A's card went")
 	}
 }
@@ -530,13 +530,11 @@ func TestACardShownAfterAMoveIsTakenBack(t *testing.T) {
 	h := newTestHub(t)
 	app := wsApp(t, h)
 	h.dropCard("m-0b0b0b", "ix_gone") // withdrawn by the move already, then shown: taken back
-	h.reported.mu.Lock()
-	h.reported.interactions = map[string]proto.Interaction{"ix_a": {ID: "ix_a", Manager: assistantwire.AssistantID}}
-	h.reported.mu.Unlock()
+	announcePending(t, h, proto.Interaction{ID: "ix_a", Manager: assistantwire.AssistantID})
 	h.dropCard("m-0b0b0b", "ix_a") // A's: stays
 	got := appGot(app, 300*time.Millisecond)
 	requireThat(t, strings.Contains(got, `"ix_gone"`) && !strings.Contains(got, `"ix_a"`), "the apps were told: %s", got)
-	if _, ok := h.pendingInteraction("ix_a"); !ok {
+	if _, ok := h.reported.cards.Find("ix_a"); !ok {
 		t.Fatal("A's card went")
 	}
 }

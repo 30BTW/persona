@@ -110,7 +110,7 @@ func TestRememberedKindCoversItsFolderTreeOverTheBus(t *testing.T) {
 	}()
 	var ix proto.Interaction // the card as the hub holds it for the apps
 	eventually(t, 10*time.Second, "the setting's card on the hub", func() bool {
-		for _, p := range h.pendingInteractions() {
+		for _, p := range pendingCardsOf(h) {
 			if p.ToolName == "persona_settings" {
 				ix = p
 				return true

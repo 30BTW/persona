@@ -120,7 +120,7 @@ func TestAnExtensionChangesThePermissionModeOfItsOwnConversationsOnly(t *testing
 	}
 	eventually(t, 5*time.Second, "B's cards", func() bool {
 		for _, id := range []string{"plan_own", "plan_other", "perm_other", "plan_main", scrUser, scrOwn} {
-			if _, ok := h.pendingInteraction(id); !ok {
+			if _, ok := h.reported.cards.Find(id); !ok {
 				return false
 			}
 		}

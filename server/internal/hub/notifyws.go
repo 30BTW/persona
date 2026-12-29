@@ -214,7 +214,7 @@ func (h *Hub) notifyInteractionFor(owner, notificationID string, ix proto.Intera
 		var ring bool
 		claim, ring = h.push.burst.ReserveScreen(h.push.now(), owner, ix, level)
 		only = func(Device) bool {
-			current, ok := h.pendingInteraction(ix.ID)
+			current, ok := h.reported.cards.Find(ix.ID)
 			return ring && ok && current.CreatedAt.Equal(ix.CreatedAt)
 		}
 	}

@@ -99,9 +99,8 @@ func hiddenDirectoryCardRoundTrip(t *testing.T, previouslyOmitted bool) {
 	// Tools can arrive before the startup FleetUp. Its empty snapshot must be
 	// applied before we create the card or simulate an older hub omitting it.
 	eventually(t, within, "initial interaction snapshot", func() bool {
-		h.reported.mu.Lock()
-		defer h.reported.mu.Unlock()
-		return h.reported.interactions != nil
+		_, initialized := h.reported.cards.Snapshot()
+		return initialized
 	})
 	app := &client{out: make(chan []byte, 256), subs: map[[2]string]bool{}, role: roleFull}
 	h.mu.Lock()
@@ -170,20 +169,20 @@ func hiddenDirectoryCardRoundTrip(t *testing.T, previouslyOmitted bool) {
 	}
 	waitEvent("interaction", marker.ID)
 	hasCard := func(c proto.Interaction) bool { return c.ID == ix.ID }
-	if !slices.ContainsFunc(h.pendingInteractions(), hasCard) {
+	if !slices.ContainsFunc(pendingCardsOf(h), hasCard) {
 		t.Fatal("FleetUp forgot a hidden pending card at the real hub")
 	}
 	if previouslyOmitted {
 		// State left behind by the older visibility-filtered reconnect snapshot.
 		h.takeFleetInteractionsFrom(assistantwire.AssistantID, nil)
-		if len(h.pendingInteractions()) != 0 {
+		if len(pendingCardsOf(h)) != 0 {
 			t.Fatal("legacy omission fixture did not remove the cards")
 		}
 		waitEvent("interaction_resolved", ix.ID)
 	}
 	save()
 	waitEvent("interaction", ix.ID)
-	if !slices.ContainsFunc(h.pendingInteractions(), hasCard) {
+	if !slices.ContainsFunc(pendingCardsOf(h), hasCard) {
 		t.Fatal("unhide lost the actionable card")
 	}
 	if err := h.resolve(ix.ID, proto.Resolution{Allow: new(true)}); err != nil {

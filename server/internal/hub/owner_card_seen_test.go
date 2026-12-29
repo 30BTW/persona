@@ -12,7 +12,7 @@ import (
 
 func TestInteractionSeenRouteRequiresFullDevice(t *testing.T) {
 	h, mgr := handoffBusHub(t)
-	h.takeFleetInteractions([]proto.Interaction{{
+	h.takeFleetInteractionsFrom(assistantwire.AssistantID, []proto.Interaction{{
 		ID: "ix_seen_route", MachineID: "box", SessionID: "s1",
 		Kind: proto.IxPermission, ToolName: proto.SecretRunTool,
 	}})

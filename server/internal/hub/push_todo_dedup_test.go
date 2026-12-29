@@ -313,12 +313,7 @@ func TestConcernStateDedupAcrossP0(t *testing.T) {
 	// NotifyInput with structured concern: and todo: keys also claims dedup across P0 cards and releases on card resolve.
 	addCard := func(id string) proto.Interaction {
 		ix := proto.Interaction{ID: id, MachineID: "m1", SessionID: "s1", Kind: proto.IxPermission, Summary: "approve", Manager: assistantwire.AssistantID}
-		h.reported.mu.Lock()
-		if h.reported.interactions == nil {
-			h.reported.interactions = map[string]proto.Interaction{}
-		}
-		h.reported.interactions[ix.ID] = ix
-		h.reported.mu.Unlock()
+		announcePending(t, h, ix)
 		return ix
 	}
 	ix1 := addCard("ix_concern_1")
@@ -444,12 +439,7 @@ func TestHeldStructuredTodoAndConcernPushesReleaseDedupReservation(t *testing.T)
 
 		// NotifyInput with structured concern key held by immersive attention mode.
 		ix := proto.Interaction{ID: "ix_imm_1", MachineID: "m1", SessionID: "s1", Kind: proto.IxPermission, Summary: "approve", Manager: assistantwire.AssistantID}
-		h.reported.mu.Lock()
-		if h.reported.interactions == nil {
-			h.reported.interactions = map[string]proto.Interaction{}
-		}
-		h.reported.interactions[ix.ID] = ix
-		h.reported.mu.Unlock()
+		announcePending(t, h, ix)
 		ixHeld, err := h.deliverPushFrom(assistantwire.AssistantID, assistantwire.Notification{
 			ID: "ntf_ix_imm_1", Kind: assistantwire.NotifyInput, Interaction: &ix, Level: assistantwire.LevelP0, RelatedKey: "concern:c_imm:waiting",
 		})

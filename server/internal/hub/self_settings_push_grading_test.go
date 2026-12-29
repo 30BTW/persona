@@ -72,7 +72,7 @@ func TestPushGradingSettingChangesTheSwitchOnlyOnApproval(t *testing.T) {
 		}()
 		var cards []proto.Interaction
 		for {
-			if pending := h.pendingInteractions(); answer != nil && len(cards) == 0 && len(pending) == 1 {
+			if pending := pendingCardsOf(h); answer != nil && len(cards) == 0 && len(pending) == 1 {
 				cards = pending
 				if !h.push.pushGradingOn() || !route() {
 					t.Fatal("the switch changed before the owner answered the card")

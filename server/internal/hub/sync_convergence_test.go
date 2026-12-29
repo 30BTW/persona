@@ -60,7 +60,7 @@ func (a *resumeApp) take(t *testing.T, h *Hub, b []byte) {
 		a.seq = e.EventSeq
 		a.rereads++
 		a.cards = map[string]bool{}
-		for _, ix := range h.pendingInteractions() {
+		for _, ix := range pendingCardsOf(h) {
 			a.cards[ix.ID] = true
 		}
 		return
@@ -104,7 +104,7 @@ func resumeRun(t *testing.T, seed int64) {
 	}
 	check := func(when string) {
 		var want []string
-		for _, ix := range h.pendingInteractions() {
+		for _, ix := range pendingCardsOf(h) {
 			want = append(want, ix.ID)
 		}
 		var got []string
@@ -122,7 +122,7 @@ func resumeRun(t *testing.T, seed int64) {
 	check("first connection")
 	next := 0
 	for step := 0; step < 400; step++ {
-		pending := h.pendingInteractions()
+		pending := pendingCardsOf(h)
 		switch r := rng.Intn(100); {
 		case r < 30:
 			next++

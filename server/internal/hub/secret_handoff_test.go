@@ -320,7 +320,7 @@ func TestOnlyADeviceThatShowsTheHandoffCardApprovesIt(t *testing.T) {
 				}
 			}
 		}
-		if _, ok := h.pendingInteraction("ix_handoff"); !ok {
+		if _, ok := h.reported.cards.Find("ix_handoff"); !ok {
 			t.Fatalf("%s: a refused approval took the card", c.name)
 		}
 	}
@@ -487,7 +487,7 @@ func TestAnExtensionNeverApprovesAHandoffCard(t *testing.T) {
 		got[0].Detail["device_name"] != nil || got[0].Extension != "vault" || got[1].Extension != "keys" {
 		t.Fatalf("recorded %+v", got)
 	}
-	if _, ok := h.pendingInteraction("ix_handoff"); !ok {
+	if _, ok := h.reported.cards.Find("ix_handoff"); !ok {
 		t.Fatal("the refused approval took the card")
 	}
 	// Its no reaches the manager (which holds no such card here).

@@ -195,7 +195,7 @@ func (h *Hub) handoffApprover(r *http.Request, features ...string) (assistantwir
 // handoffGate checks answer res to card id before it is relayed: r to relay (carrying the approver when the manager
 // needs it), or false when it was refused and answered here. An answer to another card passes untouched.
 func (h *Hub) handoffGate(w http.ResponseWriter, r *http.Request, id string, res proto.Resolution) (*http.Request, bool) {
-	ix, known := h.pendingInteraction(id)
+	ix, known := h.reported.cards.Find(id)
 	if known && proto.SecretRunEnvInteraction(ix) {
 		if proto.SecretHandoffDeclines(res) {
 			return r, true

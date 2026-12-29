@@ -69,12 +69,7 @@ var burstSamples = map[string]burstSample{
 func burstPendingCard(h *Hub, id string) proto.Interaction {
 	ix := proto.Interaction{ID: id, MachineID: "m1", SessionID: "s1", Kind: proto.IxPermission, Summary: "git push",
 		Manager: assistantwire.AssistantID}
-	h.reported.mu.Lock()
-	if h.reported.interactions == nil {
-		h.reported.interactions = map[string]proto.Interaction{}
-	}
-	h.reported.interactions[id] = ix
-	h.reported.mu.Unlock()
+	_, _, _ = h.reported.cards.Announce(ix)
 	return ix
 }
 

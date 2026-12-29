@@ -18,8 +18,8 @@ func TestAskUserReturnsAnswers(t *testing.T) {
 	args := json.RawMessage(`{"why_owner":"visible_to_others","prior_decision":"none","new_context":"a new post","questions":[{"question":"发吗？","recommend":"发","options":[{"label":"发"},{"label":"不发"}]}]}`)
 	done := make(chan proto.ToolResult, 1)
 	go func() { done <- h.callAssistantTool(context.Background(), m, "conv-1", "ask_user", args) }()
-	eventually(t, 10*time.Second, "the question on the phone", func() bool { return len(h.pendingInteractions()) > 0 })
-	ix := h.pendingInteractions()[0]
+	eventually(t, 10*time.Second, "the question on the phone", func() bool { return len(pendingCardsOf(h)) > 0 })
+	ix := pendingCardsOf(h)[0]
 	if ix.Kind != proto.IxQuestion || ix.SessionID != "conv-1" || ix.MachineID != "box" || len(ix.Questions) != 1 {
 		t.Fatalf("unexpected interaction %+v", ix)
 	}

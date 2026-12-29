@@ -107,7 +107,7 @@ func TestSelfSettingsBlocksCodexDirsThroughTheManager(t *testing.T) {
 			done <- out
 		}()
 		for ctx.Err() == nil {
-			if pending := h.pendingInteractions(); len(pending) == 1 {
+			if pending := pendingCardsOf(h); len(pending) == 1 {
 				allow := true
 				_ = h.resolve(pending[0].ID, proto.Resolution{Allow: &allow})
 				break
