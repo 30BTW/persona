@@ -19,9 +19,17 @@ type desktopSeedRecord struct {
 	Calls []map[string]any  `json:"calls"`
 }
 
+// Claude Code's initialize answer, as a 2.1 CLI with a gateway gives it: the /model menu's aliases resolved with the
+// launcher's settings, then the gateway's models.
+const claudeInitAnswer = `{"type":"control_response","response":{"subtype":"success","request_id":"persona-models","response":{"commands":[],"models":[` +
+	`{"value":"default","resolvedModel":"claude-opus-5-5[1m]","displayName":"Default (recommended)","description":"Use the default model","supportsEffort":true,"supportedEffortLevels":["low","medium","high","max"]},` +
+	`{"value":"haiku","resolvedModel":"example-small","displayName":"example-small","description":"Custom Haiku model"},` +
+	`{"value":"gateway/model-a","resolvedModel":"gateway/model-a","displayName":"model-a","description":"From gateway","supportsEffort":true,"supportedEffortLevels":["low","high","ultra"]},` +
+	`{"value":"","displayName":"nameless"}]}}}`
+
 // RunDesktopSeedChild runs the copied test executable as a CLI before the
 // harness clears agent environment variables. It never reads credentials.
-func RunDesktopSeedChild(claudeInitAnswer, codexAppClient string) {
+func RunDesktopSeedChild(codexAppClient string) {
 	mode := os.Getenv("PERSONA_TEST_DESKTOP_CHILD")
 	if mode == "" || (filepath.Base(os.Args[0]) != "desktop-seed-helper.exe" && !(mode == "claude-models" && filepath.Base(os.Args[0]) == "node.exe")) {
 		return

@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude/claudemodels"
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude/desktop"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -91,5 +92,5 @@ func (d *desktopModelsDeps) PrepareChild(cmd *exec.Cmd) { prepareDesktopChild(cm
 func (d *desktopModelsDeps) KillGroup(cmd *exec.Cmd) { killGroupOnCancel(cmd) }
 
 func (d *desktopModelsDeps) ModelList(stdin io.Writer, stdout io.Reader) ([]proto.AgentModel, error) {
-	return claudeModelList(stdin, stdout)
+	return claudemodels.List(stdin, stdout)
 }

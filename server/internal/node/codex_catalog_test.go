@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/modelhttp"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexmodel"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -213,9 +214,8 @@ func TestCodexCatalogFoundByShape(t *testing.T) {
 	}
 	t.Run("no answer in time", func(t *testing.T) {
 		fakeCodex(t, "0.167.0")
-		old := codexCatalogTimeout
-		codexCatalogTimeout = 200 * time.Millisecond
-		t.Cleanup(func() { codexCatalogTimeout = old })
+		n := quietNode()
+		n.catalogProbeTimeout = 200 * time.Millisecond
 		release := make(chan struct{})
 		g := newCatalogGateway(t, func(w http.ResponseWriter, r *http.Request) {
 			select {
@@ -225,7 +225,7 @@ func TestCodexCatalogFoundByShape(t *testing.T) {
 		})
 		defer close(release)
 		start := time.Now()
-		if got := catalogOf(quietNode(), codexProvider(g.URL+"/v1")); got != "" {
+		if got := catalogOf(n, codexProvider(g.URL+"/v1")); got != "" {
 			t.Fatalf("got %q", got)
 		}
 		if took := time.Since(start); took > 3*time.Second {
@@ -387,14 +387,11 @@ func cutOff(part string) func(w http.ResponseWriter, r *http.Request) {
 
 // A catalog is one Codex can read: every entry with every field Codex requires, of its kind, nested ones too. One that
 // lacks any (Codex then fails the whole list, lists nothing and runs models on fallback metadata) is none.
-// launcher.env waits for the lookup at most codexCatalogWait (nodecmd's TestLaunchWaitsLongerThanTheCatalogLookup
+// launcher.env waits for the lookup at most the default codexCatalogWait (nodecmd's TestLaunchWaitsLongerThanTheCatalogLookup
 // keeps it well under what personad launch waits for the node): a gateway or a codex --version that does not answer
 // starts the provider's codex without a catalog and never fails the start, and the lookup goes on, so a later start
 // has the catalog.
 func TestLauncherEnvWaitsBrieflyForTheCatalog(t *testing.T) {
-	old := codexCatalogWait
-	codexCatalogWait = 100 * time.Millisecond
-	t.Cleanup(func() { codexCatalogWait = old })
 	for _, slow := range []string{"gateway", "codex --version"} {
 		t.Run(slow, func(t *testing.T) {
 			fakeCodex(t, "0.167.0")
@@ -420,6 +417,7 @@ func TestLauncherEnvWaitsBrieflyForTheCatalog(t *testing.T) {
 				}
 			})
 			n := quietNode()
+			n.catalogLookupWait = 100 * time.Millisecond
 			n.setManaged([]proto.ManagedLauncher{codexProvider(g.URL + "/v1")})
 			start := time.Now()
 			if env := n.launcherEnv("gw"); env["codex_catalog_url"] != nil {
@@ -462,7 +460,7 @@ func TestCodexCatalogKeptThroughACutOffAnswer(t *testing.T) {
 	mu.Lock()
 	cut = true
 	mu.Unlock()
-	if found, sure := probeCodexCatalog(context.Background(), g.URL+"/v1", "k", "0.167.0", nil); found != "" || sure {
+	if found, sure := codexmodel.ProbeGatewayCatalog(context.Background(), (&Node{}).codexCatalogProbe(), g.URL+"/v1", "k", "0.167.0", nil); found != "" || sure {
 		t.Fatalf("a cut-off answer: found %q, sure %v", found, sure)
 	}
 	asked := len(g.requests())

@@ -98,7 +98,6 @@ type Node struct {
 	pollExists               pollExistsCache
 	pollDirNames             pollDirNamesCache
 	agyOutside               agyOutsideCache // the agy processes in terminals no engine runs (agyoutside.go)
-	agyModelPool             *agyModelRunPool
 	agyProfileCalls          map[string]map[chan struct{}]context.CancelFunc
 	runtimeUsage             runtimeUsageReports
 	runtimeItemsFlights      runtimeItemsFlightGroup
@@ -129,11 +128,15 @@ type Node struct {
 	homeSpaceMu sync.Mutex // panes.home: one look, find or make, open at a time (panes_home.go)
 	Version     string
 
-	updater            *nodeupdate.Manager // resident-owned, shared across attach connections
-	reload             *ResidentReload     // admission/draining while the attach transport stays available
-	driverRegistry     *agentexec.Registry // process-level capability dispatch; injected by nodecmd, defaulted for direct construction
-	bundleOS           string
-	launchBundleUpdate func(context.Context, string, string) error
+	updater        *nodeupdate.Manager // resident-owned, shared across attach connections
+	reload         *ResidentReload     // admission/draining while the attach transport stays available
+	driverRegistry *agentexec.Registry // process-level capability dispatch; injected by nodecmd, defaulted for direct construction
+	adapters       modelAdapters       // the CLIs this node lists models of and runs one request on (model_adapters.go)
+	// catalogProbeTimeout and catalogLookupWait override the Codex gateway catalog timeouts in tests; zero means the default.
+	catalogProbeTimeout time.Duration
+	catalogLookupWait   time.Duration
+	bundleOS            string
+	launchBundleUpdate  func(context.Context, string, string) error
 
 	// dataDirOnce finds the data folder the path guard refuses the credentials of (pathguard.go dataDirs).
 	dataDirOnce sync.Once
@@ -916,7 +919,7 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer, local *local
 			n.existingSourceProxy().Close()
 		}
 	}() // release standalone Node attribution proxy after warm agy pool stops
-	defer n.closeAgyModelRunPool() // tear down any warm agy acp model.run worker before Serve exits (modelrun_agy_pool.go)
+	defer n.agyRuns().close() // tear down any warm agy acp model.run worker before Serve exits (modelrun_agy_pool.go)
 	n.peer.OnEventContext = func(ctx context.Context, event string, params json.RawMessage) {
 		if n.resident.HandoverHold().HandleEvent(ctx, n.resident.ManagerEpochs(), &n.mgrEpoch, n.peer, event, params) {
 			return

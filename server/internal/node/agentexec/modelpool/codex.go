@@ -7,19 +7,21 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/nwverse/persona/server/internal/modelhttp"
-	"github.com/nwverse/persona/server/internal/node/agentexec"
-	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
-	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/rpc"
-	"github.com/nwverse/persona/server/internal/shellcmd"
-	"github.com/pelletier/go-toml/v2"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
+
+	"github.com/pelletier/go-toml/v2"
+
+	"github.com/nwverse/persona/server/internal/modelhttp"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
+	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/shellcmd"
 )
 
 // ToolFreeCatalog rewrites a Codex bundled model catalog so its models keep
@@ -397,6 +399,9 @@ func writeTempFile(dir, name, text string) (string, error) {
 // CodexCheckPrefix is the temp-directory prefix shared with the node's
 // launcher check directories; discovery drops these ephemeral homes.
 const CodexCheckPrefix = "persona-check-"
+
+// NewRunDir creates the fresh directory of one isolated run.
+func NewRunDir() (string, error) { return os.MkdirTemp("", CodexCheckPrefix) }
 
 // CodexRunHome creates the isolated Codex home. When the node data directory is
 // usable it is the preferred root (so the home lives on the same machine-local

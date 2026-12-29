@@ -33,7 +33,7 @@ func LookupFamily(e LookupEvidence) (Family, bool) {
 		family = e.ManagedAgent
 	case e.RemoteAgent:
 		// The built-in agy-remote-cli is no command a probe could find; it
-		// must reach RunAgyModel's pane-only refusal rather than be run as Claude.
+		// must reach the agy invoker's pane-only refusal rather than be run as Claude.
 		family = string(FamilyAgy)
 	case e.Name == string(FamilyClaude):
 		family = string(FamilyClaude)

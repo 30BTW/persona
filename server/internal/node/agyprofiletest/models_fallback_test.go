@@ -815,7 +815,7 @@ func TestAgyLauncherModelsNativeCompanionFallback(t *testing.T) {
 	})
 
 	t.Run("production_redaction_and_shell_startup_framing", func(t *testing.T) {
-		// 1. Production redactSecrets via Node -> discoverAgyModels -> catalogErrorDetail masks secrets
+		// 1. Production redactSecrets via Node -> agymodels -> catalogShell.ErrorDetail masks secrets
 		// on both exit-0 sign-in banners and >15 KiB truncated 401 diagnostics before 200-rune clipping.
 		fx := startAgyModelsFixture(t, "", false)
 		var calls atomic.Int32

@@ -7,7 +7,6 @@ import (
 	"runtime"
 
 	"github.com/nwverse/persona/server/internal/herdr"
-	"github.com/nwverse/persona/server/internal/node/agentexec/agy"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/hostproc"
 )
@@ -56,13 +55,6 @@ func localCommandPath(command string) string { return hostproc.LocalCommandPath(
 
 func localInvocation(program string, q func(string) string) string {
 	return hostproc.LocalInvocation(program, q)
-}
-
-func powerShellAgyFileSignIn(dataDir, command string) string {
-	if !agy.KeepsFileSignIn(nil, dataDir) {
-		return command
-	}
-	return "if (-not (Test-Path Env:" + agy.FileSignInEnv + ")) { $env:" + agy.FileSignInEnv + " = '1' }; " + command
 }
 
 func localEnvironmentRead(name, marker string) string {

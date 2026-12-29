@@ -94,6 +94,14 @@ func FileSignInAssignment(dataDir string) string {
 	return FileSignInEnv + `="${` + FileSignInEnv + `-1}"`
 }
 
+// PowerShellFileSignIn is command with the same assignment for PowerShell.
+func PowerShellFileSignIn(dataDir, command string) string {
+	if !KeepsFileSignIn(nil, dataDir) {
+		return command
+	}
+	return "if (-not (Test-Path Env:" + FileSignInEnv + ")) { $env:" + FileSignInEnv + " = '1' }; " + command
+}
+
 // WithFileSignIn is env with FileSignInEnv set when KeepsFileSignIn says so.
 func WithFileSignIn(env []string, dataDir string) []string {
 	if !KeepsFileSignIn(env, dataDir) {

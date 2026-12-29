@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"github.com/creack/pty"
+
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexmodel"
 )
 
 // What codex_terminal_modes.go counts on, against a real Codex TUI (opt-in): the /model line it builds is taken between
@@ -174,7 +176,7 @@ func TestCodexTerminalLive(t *testing.T) {
 	tui.typeLine(t, "say bye")
 	wantTurn("say bye", second, "low")
 
-	if model, effort := readCodexConfigDefault(home); model != first || effort != "medium" {
+	if model, effort := codexmodel.ReadConfigDefault(home); model != first || effort != "medium" {
 		t.Errorf("config.toml now says %q / %q", model, effort)
 	}
 	got, err := os.ReadFile(profilePath)

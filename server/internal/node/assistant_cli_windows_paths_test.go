@@ -5,7 +5,6 @@ package node
 import (
 	"io"
 	"log"
-
 	"runtime"
 	"slices"
 	"strings"
@@ -76,7 +75,7 @@ func TestAgentModelsCommandWindowsPathsUseForwardSlashes(t *testing.T) {
 		t.Skip("Windows native process boundary")
 	}
 	n := windowsScriptNode(t, `C:\Program Files\Persona\personad.exe`, "box")
-	cmd, err := n.agentModelsCommand(t.Context(), "box", "codex", t.TempDir())
+	cmd, err := modelsCommand(t.Context(), n, "box", "codex", t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +84,7 @@ func TestAgentModelsCommandWindowsPathsUseForwardSlashes(t *testing.T) {
 	}
 	start := `C:\Users\O'Example\profile`
 	n.claudeStartDir.Store(&start)
-	cmd, err = n.agentModelsCommand(t.Context(), "claude", "claude", t.TempDir())
+	cmd, err = modelsCommand(t.Context(), n, "claude", "claude", t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

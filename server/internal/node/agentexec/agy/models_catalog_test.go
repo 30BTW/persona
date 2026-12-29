@@ -449,26 +449,24 @@ func TestNativeFallbackCoordinatorRejectsStaleCLIGen(t *testing.T) {
 	preGen := coord.CLISuccessGen(root)
 	entered := make(chan struct{})
 	release := make(chan struct{})
-	var committed, notified bool
+	var committed bool
 	done := make(chan bool, 1)
 	go func() {
-		_, ok := coord.Fetch(t.Context(), "k1", root, preGen, func(context.Context) (proto.LauncherModels, error) {
+		_, changed, ok := coord.Fetch(t.Context(), root, preGen, func(context.Context) (proto.LauncherModels, error) {
 			close(entered)
 			<-release
 			return proto.LauncherModels{Agent: "agy", Models: []proto.AgentModel{{ID: "stale-fallback"}}}, nil
-		}, nil, nil, func(proto.LauncherModels) bool {
+		}, func() bool { return true }, func(proto.LauncherModels) bool {
 			committed = true
 			return true
-		}, func() {
-			notified = true
 		})
-		done <- ok
+		done <- ok || changed
 	}()
 	<-entered
 	coord.NoteCLISuccess(root, false, nil)
 	close(release)
-	if ok := <-done; ok || committed || notified {
-		t.Fatalf("stale fallback after newer CLI success must be rejected: ok=%v committed=%v notified=%v", ok, committed, notified)
+	if published := <-done; published || committed {
+		t.Fatalf("stale fallback after newer CLI success must be rejected: published=%v committed=%v", published, committed)
 	}
 	// Non-native CLI success (clearSignOut=false) advances generation without clearing latched native sign-out.
 	coord.MarkSignedOut(root, "account:aaa:111", true)

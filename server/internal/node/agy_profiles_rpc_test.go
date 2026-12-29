@@ -71,7 +71,7 @@ func TestAgyProfileDeletionStopsOnlyItsWorkers(t *testing.T) {
 		writeAgyProfileFixture(t, token, `{"refresh_token":"fixture"}`)
 		mustAgyWarmRun(t, node, proto.ModelRunParams{Launcher: "agy@" + id, Prompt: "hello"})
 	}
-	before := node.agyPool().workerPIDs()
+	before := node.agyRuns().agyPool().workerPIDs()
 	finished := make(chan error, 1)
 	go func() {
 		_, err := runModelWithNode(t, node, proto.ModelRunParams{Launcher: "agy@work", Prompt: "BLOCK_GATE_1"})
@@ -91,7 +91,7 @@ func TestAgyProfileDeletionStopsOnlyItsWorkers(t *testing.T) {
 	if err := <-finished; err == nil {
 		t.Fatal("active request survived deletion")
 	}
-	after := node.agyPool().workerPIDs()
+	after := node.agyRuns().agyPool().workerPIDs()
 	if after["agy-profile:work"] != 0 || after["agy-profile:other"] == 0 || after["agy-profile:other"] != before["agy-profile:other"] {
 		t.Fatalf("workers before %v, after %v", before, after)
 	}

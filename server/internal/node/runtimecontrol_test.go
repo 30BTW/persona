@@ -733,3 +733,28 @@ func TestLiveRuntimeModelsHandlesNonIdentifierLauncherNameWithoutPanic(t *testin
 		t.Fatalf("efforts = %q, want [low high]", e)
 	}
 }
+
+// A list is asked of the connection that is there now: one that left and came back never answers from before.
+func TestRuntimeModelsFollowReconnectingConnection(t *testing.T) {
+	n, _ := runtimeNode(t)
+	hello := paseoEngineHello()
+	hello["caps"].(map[string]any)["models"] = true
+	enablePaseo(n)
+	for _, id := range []string{"first-model", "second-model"} {
+		rt := dialRuntime(t, n, hello)
+		rt.mu.Lock()
+		rt.answer = func(method string, _ json.RawMessage) (any, error) {
+			if method == "launchers.models" {
+				return proto.LauncherModels{Models: []proto.AgentModel{{ID: id, Name: id}}}, nil
+			}
+			return map[string]any{"ok": true}, nil
+		}
+		rt.mu.Unlock()
+		got, err := n.launcherModels(context.Background(), "paseo-claude", "", true)
+		if err != nil || len(got.Models) != 1 || got.Models[0].ID != id {
+			t.Fatalf("models = %+v err=%v, want %s", got, err, id)
+		}
+		_ = rt.conn.Close()
+		waitFor(t, "paseo disconnected", func() bool { return runtimeGone(n, "paseo") })
+	}
+}

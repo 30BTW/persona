@@ -11,9 +11,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/pelletier/go-toml/v2"
+
 	"github.com/nwverse/persona/server/internal/modelhttp"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
-	"github.com/pelletier/go-toml/v2"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 )
 
 // The pure Codex source-rule suites now live in node/agentexec/modelswitch
@@ -43,7 +45,7 @@ func TestModelSourceLaunchKeepsCodexGuard(t *testing.T) {
 	}
 	cmd := exec.Command(os.Args[0], "-test.run=^TestModelSourceLaunchKeepsCodexGuard$")
 	cmd.Dir = cwd
-	cmd.Env = append(withoutEnv(os.Environ(), []string{"HOME", "USERPROFILE", "CODEX_HOME", "PATH", childEnv, modelhttp.SourceHostsEnv, modelSourceEnv, modelSourceBinEnv}),
+	cmd.Env = append(withoutEnv(os.Environ(), []string{"HOME", "USERPROFILE", "CODEX_HOME", "PATH", childEnv, modelhttp.SourceHostsEnv, modelSourceEnv, modelswitch.ModelSourceBinEnv}),
 		"HOME="+home, "USERPROFILE="+home, "CODEX_HOME="+filepath.Join(home, ".codex"), "PATH="+bin,
 		childEnv+"=1", modelhttp.SourceHostsEnv+"=*.example.com")
 	cmd.Env = append(cmd.Env, sourceEnv...)
@@ -66,7 +68,7 @@ func TestCodexSourceShellRunsAfterLauncherEnvironment(t *testing.T) {
 	}
 	writeFile(t, filepath.Join(home, ".zshrc"), "provider() { OPENAI_BASE_URL=https://gw.example.com command codex -c 'model_provider=custom' \"$@\"; }\n")
 	cmd := exec.Command(shell, "-ic", codexShell("provider"), "persona", "-c", "features.memories=false")
-	cmd.Env = []string{"HOME=" + home, "ZDOTDIR=" + home, "PATH=/usr/bin:/bin", "SOURCE_OUT=" + out, modelhttp.SourceHostsEnv + "=*.example.com", modelSourceBinEnv + "=" + helper}
+	cmd.Env = []string{"HOME=" + home, "ZDOTDIR=" + home, "PATH=/usr/bin:/bin", "SOURCE_OUT=" + out, modelhttp.SourceHostsEnv + "=*.example.com", modelswitch.ModelSourceBinEnv + "=" + helper}
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("shell failed: %v: %s", err, output)
 	}
@@ -165,7 +167,7 @@ func TestCodexModelSourceKeepsTheLaunchersProviderNamed(t *testing.T) {
 	launcher := []string{"OPENAI_BASE_URL=https://gw.example.com/v1", "OPENAI_API_KEY=example"}
 	input := append([]string{"codex"}, codexstart.ManagedProviderArgs(nil, launcher, "")...)
 	input = append(input, "-m", "example-model", "--", "prompt")
-	argv, outEnv := codexModelSource(input, append(env, launcher...), cwd, home)
+	argv, outEnv := modelswitch.CodexModelSource(input, append(env, launcher...), cwd, home)
 	if reflect.DeepEqual(argv, input) {
 		t.Fatal("no source headers for the launcher's provider")
 	}

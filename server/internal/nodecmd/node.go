@@ -22,7 +22,6 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/terminaldetectors"
 	machinelocal "github.com/nwverse/persona/server/internal/node/machineops/local"
-	"github.com/nwverse/persona/server/internal/node/modelrunreg"
 	"github.com/nwverse/persona/server/internal/node/netdiag"
 	"github.com/nwverse/persona/server/internal/nodeupdate"
 	"github.com/nwverse/persona/server/internal/osproc"
@@ -274,11 +273,9 @@ func runResident(ctx context.Context, b Build, supervised, macService bool) erro
 			return
 		}
 	}()
-	// Process-level capability registry: register the claude/codex/agy model.run
-	// adapters once, before any connection is served. It is read-only afterwards and
-	// shared by every connection's Node; the adapters stay stateless and receive the
-	// per-connection Node on each request.
-	driverRegistry := modelrunreg.NewRegistry()
+	// Process-level capability registry: what every connection's Node shares, and where connected drivers join. The CLIs
+	// a node runs itself read that node's launchers and accounts, so they are in its own table (node/model_adapters.go).
+	driverRegistry := &agentexec.Registry{}
 	// The four built-in terminal family detectors share the same process-level
 	// registry. Registration is fixed and unique, so a failure is a programming
 	// error; the arbitrator reads this Detectors table at scan time.

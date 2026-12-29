@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -145,12 +146,12 @@ func TestAgyCatalogOrchestratorSpecAndLocalDefault(t *testing.T) {
     "executor": "Gemini 4 Hydrogen (Medium)"
   }
 }`)
-	def := n.localCLIDefault(agyAgent, "agy", models)
+	def := localDefault(n, agyAgent, "agy", models)
 	if def == nil || def.Model != "gemini-pro-orchestrator-neon" || def.ModelName != "Orchestrator (Neon)" ||
 		def.Effort != "" || def.Orchestrator == nil ||
 		def.Orchestrator.Planner != "gemini-4-neon-xhigh" ||
 		def.Orchestrator.Executor != "gemini-4-hydrogen-medium" {
-		t.Fatalf("unexpected localCLIDefault: %+v", def)
+		t.Fatalf("unexpected local default: %+v", def)
 	}
 }
 
@@ -306,7 +307,7 @@ func TestAgyModelRunOrchestratorSettingsAndValidation(t *testing.T) {
 	n, _ := testNode(t)
 
 	// Warm ACP pool must bypass whenever Orchestrator overrides are present.
-	if _, handled, err := n.modelRunAgyWarm(context.Background(), proto.ModelRunParams{
+	if _, handled, err := n.agyRuns().modelRunAgyWarm(context.Background(), proto.ModelRunParams{
 		Launcher:     "agy",
 		Model:        "gemini-pro-orchestrator-neon",
 		Orchestrator: &proto.OrchestratorConfig{Planner: "gemini-4-neon-xhigh"},
@@ -314,12 +315,12 @@ func TestAgyModelRunOrchestratorSettingsAndValidation(t *testing.T) {
 		t.Fatalf("expected modelRunAgyWarm bypass, got handled=%v err=%v", handled, err)
 	}
 
-	rawSettings, err := n.agyModelRunSettings("gemini", &proto.OrchestratorConfig{
+	rawSettings, err := modelpool.AgyModelRunSettingsFrom(n.agyDataRoot(), "gemini", &proto.OrchestratorConfig{
 		Planner:  "gemini-4-neon-xhigh",
 		Executor: "gemini-4-hydrogen-medium",
 	}, agyOrchestratorFixtureCatalog())
 	if err != nil {
-		t.Fatalf("agyModelRunSettings: %v", err)
+		t.Fatalf("AgyModelRunSettingsFrom: %v", err)
 	}
 	var cfg map[string]any
 	if err := json.Unmarshal(rawSettings, &cfg); err != nil {

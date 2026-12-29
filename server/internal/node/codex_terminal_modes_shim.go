@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdiscovery"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexmodel"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost"
@@ -105,7 +106,7 @@ func (n *Node) codexTerminalRow(id string, s *proto.Session, m quickMeta) {
 	if e, listed := codexModelEffortsIn(t.home, s.Model); listed {
 		s.Efforts = e.levels
 		if n.terminalSpeedAvailable(s) {
-			s.ServiceTiers = codexSpeedChoices(e.tiers)
+			s.ServiceTiers = codex.SpeedChoices(e.tiers)
 		}
 	}
 	if len(s.Efforts) == 0 {
@@ -116,7 +117,7 @@ func (n *Node) codexTerminalRow(id string, s *proto.Session, m quickMeta) {
 // codexTerminalSettingsOf uses native settings as soon as the rollout records a model. A rollout with only startup
 // metadata has no turn settings yet, so read the launcher's options in the home identified by that rollout.
 func (n *Node) codexTerminalSettingsOf(id string, t codexTerminal, m quickMeta) codexTerminalSettings {
-	settings := codexTerminalSettings{model: m.model, effort: m.effort, tier: codexTierID(m.serviceTier)}
+	settings := codexTerminalSettings{model: m.model, effort: m.effort, tier: codex.TierID(m.serviceTier)}
 	if m.speed.Model != "" && !m.speed.At.Before(m.modelAt) {
 		settings.model = m.speed.Model
 	}
@@ -156,9 +157,9 @@ func (n *Node) codexTerminalSettingsOf(id string, t codexTerminal, m quickMeta) 
 	tier, _ := cfg["service_tier"].(string)
 	settings.model = cmp.Or(settings.model, model)
 	settings.effort = cmp.Or(settings.effort, effort)
-	settings.tier = codexTierID(cmp.Or(settings.tier, tier, "default"))
+	settings.tier = codex.TierID(cmp.Or(settings.tier, tier, "default"))
 	if settings.model == "" {
-		for _, entry := range readCodexHomeModels(t.home) {
+		for _, entry := range codexmodel.ReadHomeModels(t.home) {
 			if entry.Default {
 				settings.model = entry.ID
 				break

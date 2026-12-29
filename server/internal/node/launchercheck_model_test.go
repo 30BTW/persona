@@ -75,7 +75,7 @@ echo "OK"
 		}
 
 		n := &Node{home: home, dir: filepath.Join(home, ".persona"), state: newState(), logger: log.New(io.Discard, "", 0)}
-		t.Cleanup(n.closeAgyModelRunPool)
+		t.Cleanup(n.agyRuns().close)
 
 		// Ordinary interactive check (empty purpose) keeps running under normal HOME and succeeds.
 		plainRaw, err := nodeCall(t, n, "launchers.check", map[string]any{"name": "agy"})
@@ -137,7 +137,7 @@ echo "OK"
 
 		n, _ := runtimeNode(t)
 		n.home = home
-		t.Cleanup(n.closeAgyModelRunPool)
+		t.Cleanup(n.agyRuns().close)
 		const inst = "builtin-probe-wrapper"
 		n.runtimeHost.agy().mu.Lock()
 		n.runtimeHost.agy().instance = inst
@@ -167,7 +167,7 @@ echo "OK"
 			t.Fatalf("plain check should keep using runtime probe: %s (err=%v)", plainRaw, err)
 		}
 
-		// model_run check probes via isolated RunAgyModel and catches the $HOME wrapper failure.
+		// model_run check probes via the isolated run and catches the $HOME wrapper failure.
 		bgRaw, err := nodeCall(t, n, "launchers.check", map[string]any{"name": "agy", "purpose": "model_run"})
 		if err != nil {
 			t.Fatal(err)

@@ -36,7 +36,7 @@ func (n *Node) codexConfigPath() string {
 
 func (n *Node) codexModelOptions() []string {
 	home := n.codexHome()
-	models := readCodexHomeModels(home)
+	models := codexmodel.ReadHomeModels(home)
 	if len(models) == 0 {
 		return nil
 	}
@@ -77,7 +77,7 @@ func (n *Node) getCodexSettings() ([]ClaudeSetting, error) {
 						// Reading must not rewrite config.toml or present an invalid model slug as applied.
 						s.Value = nil
 						s.IgnoredValue = raw
-						s.Detail, _ = codexInvalidModelDetail(n.codexHome(), raw)
+						s.Detail, _ = codexmodel.InvalidDetail(n.codexHome(), raw)
 						out[i] = s
 						continue
 					}
@@ -110,7 +110,7 @@ func (n *Node) setCodexSetting(key string, value any) error {
 				return fmt.Errorf("%s must be a string", def.Key)
 			}
 			if s != "" && !proto.ValidModelID(s) {
-				if sug := suggestCodexModelSlug(n.codexHome(), s); sug != "" {
+				if sug := codexmodel.SuggestSlug(n.codexHome(), s); sug != "" {
 					return fmt.Errorf("invalid model ID %q (use %q): must %s", s, sug, proto.ModelIDRule)
 				}
 				return fmt.Errorf("invalid model ID %q: must %s", s, proto.ModelIDRule)

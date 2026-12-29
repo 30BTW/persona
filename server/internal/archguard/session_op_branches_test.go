@@ -74,13 +74,13 @@ var dispatchParts = map[string]string{
 
 // cliDirs are the directories of agentexec that hold one CLI, and sharedDirs those that hold none.
 var (
-	cliDirs    = []string{"agy", "cindy", "claude", "codex", "cursor", "t3code"}
-	sharedDirs = []string{"agentutil", "bridgehub", "light", "modelpool", "modelswitch", "remotedriver", "runtimereg",
+	cliDirs    = []string{"agy", "cindy", "claude", "codex", "cursor", "omp", "t3code"}
+	sharedDirs = []string{"agentutil", "bridgehub", "catalogsupport", "light", "modelpool", "modelswitch", "remotedriver", "runtimereg",
 		"termhost", "terminaldetectors", "usageledger", "usagequota"}
 )
 
 // branchNames are the CLIs and launchers a comparison may name; the terminal hosts are proto.PaneHostKind's.
-var branchNames = append([]string{"antigravity", "codex-app", "codex_app", "cursor-agent", "grok", "omp", "opencode", "pi", "pi-web", "traex"}, cliDirs...)
+var branchNames = append([]string{"antigravity", "codex-app", "codex_app", "cursor-agent", "grok", "opencode", "pi", "pi-web", "traex"}, cliDirs...)
 
 // agentWord is a variable, field or function that holds a CLI or launcher: what it is compared with is a name, also one
 // that branchNames does not have yet.

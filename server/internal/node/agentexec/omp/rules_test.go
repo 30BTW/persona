@@ -1,4 +1,4 @@
-package modelrunreg
+package omp_test
 
 import (
 	"testing"

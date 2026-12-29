@@ -1,10 +1,8 @@
 package node
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,72 +12,48 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/secgate"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/testkit/fakeexe"
 )
 
-// Claude Code's initialize answer, as a 2.1 CLI with a gateway gives it: the /model menu's aliases resolved with the
-// launcher's settings, then the gateway's models.
-const claudeInitAnswer = `{"type":"control_response","response":{"subtype":"success","request_id":"persona-models","response":{"commands":[],"models":[` +
-	`{"value":"default","resolvedModel":"claude-opus-5-5[1m]","displayName":"Default (recommended)","description":"Use the default model","supportsEffort":true,"supportedEffortLevels":["low","medium","high","max"]},` +
-	`{"value":"haiku","resolvedModel":"example-small","displayName":"example-small","description":"Custom Haiku model"},` +
-	`{"value":"gateway/model-a","resolvedModel":"gateway/model-a","displayName":"model-a","description":"From gateway","supportsEffort":true,"supportedEffortLevels":["low","high","ultra"]},` +
-	`{"value":"","displayName":"nameless"}]}}}`
-
-func TestClaudeModelListReadsInitialize(t *testing.T) {
-	var sent strings.Builder
-	out := "zsh: a banner from ~/.zshrc\n" + `{"type":"system","subtype":"status"}` + "\n" + claudeInitAnswer + "\n"
-	got, err := claudeModelList(&sent, strings.NewReader(out))
-	if err != nil {
-		t.Fatal(err)
+// modelsOf asks agent's source for launcher name's list as launcherModels does, with nothing kept.
+func modelsOf(ctx context.Context, n *Node, name, agent string) ([]proto.AgentModel, error) {
+	source, _ := n.modelCatalog(agent)
+	ask := agentexec.CatalogAsk{Launcher: name}
+	if scoped, ok := source.(agentexec.ScopedCatalog); ok {
+		ask.Scope = scoped.Scope(ctx, name)
 	}
-	if !strings.Contains(sent.String(), `"subtype":"initialize"`) {
-		t.Fatalf("asked %q", sent.String())
-	}
-	want := []proto.AgentModel{
-		{ID: "default", Name: "Default (recommended)", Description: "Use the default model", Resolved: "claude-opus-5-5[1m]", Default: true, Efforts: []string{"low", "medium", "high", "max"}},
-		{ID: "haiku", Name: "example-small", Description: "Custom Haiku model", Resolved: "example-small"},
-		// "ultra" is no effort a Claude start takes
-		{ID: "gateway/model-a", Name: "model-a", Description: "From gateway", Efforts: []string{"low", "high"}},
-	}
-	if len(got) != len(want) {
-		t.Fatalf("got %+v", got)
-	}
-	for i := range want {
-		if got[i].ID != want[i].ID || got[i].Name != want[i].Name || got[i].Resolved != want[i].Resolved ||
-			got[i].Default != want[i].Default || !slices.Equal(got[i].Efforts, want[i].Efforts) {
-			t.Fatalf("model %d: got %+v want %+v", i, got[i], want[i])
-		}
-	}
+	answer, err := source.Models(ctx, ask)
+	return answer.Models.Models, err
 }
 
-// With "model": "default" in its settings, Claude Code's list names default twice (#9998): one row of it reaches the apps.
-func TestClaudeModelListKeepsOneRowPerID(t *testing.T) {
-	out := `{"type":"control_response","response":{"subtype":"success","request_id":"persona-models","response":{"models":[` +
-		`{"value":"default","resolvedModel":"claude-opus-5-5","displayName":"Default (recommended)"},` +
-		`{"value":"opus","resolvedModel":"claude-opus-5-5","displayName":"Opus"},` +
-		`{"value":"default","resolvedModel":"default","displayName":"default","description":"Custom model"}]}}}`
-	got, err := claudeModelList(io.Discard, strings.NewReader(out+"\n"))
+// modelsCommand is what agent's source runs in dir for launcher name's list.
+func modelsCommand(ctx context.Context, n *Node, name, agent, dir string) (*exec.Cmd, error) {
+	source, _ := n.modelCatalog(agent)
+	command, err := source.(interface {
+		Command(ctx context.Context, launcher, dir string) (agentexec.CatalogCommand, error)
+	}).Command(ctx, name, dir)
 	if err != nil {
-		t.Fatal(err)
+		return nil, err
 	}
-	if len(got) != 2 || got[0].ID != "default" || got[0].Name != "Default (recommended)" || got[1].ID != "opus" {
-		t.Fatalf("got %+v, want default (the first one) and opus", got)
-	}
+	return catalogShell{n}.Command(ctx, command)
 }
 
-func TestClaudeModelListErrors(t *testing.T) {
-	for name, out := range map[string]string{
-		"refused":   `{"type":"control_response","response":{"subtype":"error","request_id":"persona-models","error":"Not logged in"}}`,
-		"old CLI":   `{"type":"control_response","response":{"subtype":"success","request_id":"persona-models","response":{"commands":[]}}}`,
-		"no answer": `zsh: command not found: claude`,
-	} {
-		if _, err := claudeModelList(io.Discard, strings.NewReader(out+"\n")); err == nil {
-			t.Errorf("%s: no error", name)
-		}
+// localDefault is what agent's configuration on this computer selects from models.
+func localDefault(n *Node, agent, name string, models []proto.AgentModel) *proto.LocalCLIDefault {
+	return n.withLocalDefault(context.Background(), name, false, proto.LauncherModels{Agent: agent, Models: models}).LocalDefault
+}
+
+// invokeModel runs one request on agent's own invoker.
+func invokeModel(ctx context.Context, n *Node, agent string, p proto.ModelRunParams) (proto.ModelRunAnswer, error) {
+	invoker, err := n.modelInvoker(agent)
+	if err != nil {
+		return proto.ModelRunAnswer{}, err
 	}
+	return invoker.Invoke(ctx, agentexec.ModelInvokeRequest{Params: p, Timeout: context.DeadlineExceeded})
 }
 
 func TestManagedClaudeModelListWithNode(t *testing.T) {
@@ -242,77 +216,13 @@ rl.on('line', (line) => {
 			t.Fatalf("managed launch: %v: %s", err, out)
 		}
 	} else {
-		models, _, err := n.listAgentModels(ctx, "store", "claude")
+		models, err := modelsOf(ctx, n, "store", "claude")
 		if err != nil || len(models) != 1 || models[0].ID != "npm-model" {
 			t.Fatalf("managed models = %+v, %v", models, err)
 		}
 	}
 	if _, err := os.Stat(filepath.Join(home, "rc-ran")); (shellSetup && err != nil) || (!shellSetup && !os.IsNotExist(err)) {
 		t.Fatalf("shell initialization: expected ran=%t, stat error=%v", shellSetup, err)
-	}
-}
-
-// fakeModelServer answers like codex app-server: initialize, then model/list in two pages, with a notification and a
-// request of its own in between.
-func fakeModelServer(t *testing.T, in io.Reader, out io.WriteCloser) {
-	t.Helper()
-	defer out.Close()
-	sc := bufio.NewScanner(in)
-	for sc.Scan() {
-		var req struct {
-			ID     *int           `json:"id"`
-			Method string         `json:"method"`
-			Params map[string]any `json:"params"`
-		}
-		if json.Unmarshal(sc.Bytes(), &req) != nil || req.ID == nil {
-			continue
-		}
-		reply := func(result string) {
-			io.WriteString(out, `{"jsonrpc":"2.0","method":"thread/status","params":{}}`+"\n")
-			io.WriteString(out, `{"jsonrpc":"2.0","id":99,"method":"account/refresh","params":{}}`+"\n")
-			b, _ := json.Marshal(*req.ID)
-			io.WriteString(out, `{"jsonrpc":"2.0","id":`+string(b)+`,"result":`+result+"}\n")
-		}
-		switch {
-		case req.Method == "initialize":
-			reply(`{"userAgent":"codex"}`)
-		case req.Method == "model/list" && req.Params["cursor"] == nil:
-			reply(`{"data":[{"id":"preset-a","model":"model-a","displayName":"Model A","description":"default one","isDefault":true,"hidden":false,` +
-				`"defaultReasoningEffort":"medium","supportedReasoningEfforts":[{"reasoningEffort":"low"},{"reasoningEffort":"medium"},{"reasoningEffort":"high"}],` +
-				`"serviceTiers":[{"id":"priority","name":"Fast","description":"Increased usage"}]},` +
-				`{"id":"old","model":"old","displayName":"Old","hidden":true}],"nextCursor":"p2"}`)
-		case req.Method == "model/list" && req.Params["cursor"] == "p2":
-			reply(`{"data":[{"id":"gateway/model-b","model":"gateway/model-b","displayName":"","hidden":false,` +
-				`"defaultReasoningEffort":"none","supportedReasoningEfforts":[]}],"nextCursor":null}`)
-		default:
-			io.WriteString(out, `{"jsonrpc":"2.0","id":1,"error":{"message":"unexpected"}}`+"\n")
-		}
-	}
-}
-
-func TestCodexModelListPagesAndHides(t *testing.T) {
-	toServer, fromClient := io.Pipe()
-	fromServer, toClient := io.Pipe()
-	go fakeModelServer(t, toServer, toClient)
-	got, err := codexModelList(fromClient, fromServer)
-	fromClient.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got) != 2 {
-		t.Fatalf("got %+v", got)
-	}
-	a, b := got[0], got[1]
-	if a.ID != "model-a" || a.Name != "Model A" || !a.Default || a.DefaultEffort != "medium" || !slices.Equal(a.Efforts, []string{"low", "medium", "high"}) {
-		t.Fatalf("first %+v", a)
-	}
-	raw, _ := json.Marshal(a)
-	if !strings.Contains(string(raw), `"service_tiers":[{"id":"priority","name":"Fast","description":"Increased usage"}]`) {
-		t.Fatalf("first lost its native speed choices: %s", raw)
-	}
-	// A model that takes no level (a gateway catalog's) offers none, and no default one either.
-	if b.ID != "gateway/model-b" || b.Name != "gateway/model-b" || b.Default || len(b.Efforts) != 0 || b.DefaultEffort != "" {
-		t.Fatalf("second %+v", b)
 	}
 }
 
@@ -428,7 +338,7 @@ read -r line
 echo '{"jsonrpc":"2.0","id":2,"result":{"data":[{"id":"example","model":"example"}]}}'
 `)
 			withCodexLaunchers(t, map[string][]string{tc.name: {tc.command}})
-			models, _, err := (&Node{}).listAgentModels(t.Context(), tc.name, "codex")
+			models, err := modelsOf(t.Context(), &Node{}, tc.name, "codex")
 			if err != nil || len(models) != 1 || models[0].ID != "example" {
 				t.Fatalf("models = %+v, err = %v", models, err)
 			}
@@ -527,7 +437,7 @@ printf '%s' "$CODEX_HOME"
 			isolatedHome := filepath.Join(dir, "codex-home")
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
-			cmd, err := n.agentModelsCommand(ctx, "gw", "codex", dir)
+			cmd, err := modelsCommand(ctx, n, "gw", "codex", dir)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -657,7 +567,7 @@ console.log(JSON.stringify({
 					}
 					ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 					defer cancel()
-					cmd, err := n.agentModelsCommand(ctx, "gateway", "claude", dir)
+					cmd, err := modelsCommand(ctx, n, "gateway", "claude", dir)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -966,18 +876,6 @@ printf 'Available models\n\nauto - Auto (default)\ncomposer-2.5 - Composer 2.5\n
 	}
 }
 
-func TestJSONLinesStripsLeadingTerminalEscapes(t *testing.T) {
-	// iTerm2 shell integration prints an unterminated OSC 1337 sequence right before the first JSON line.
-	stream := "\x1b]1337;RemoteHost=user@example\x07\x1b]1337;ShellIntegrationVersion=14;shell=zsh\x07" + claudeInitAnswer + "\n"
-	got, err := claudeModelList(io.Discard, strings.NewReader(stream))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got) == 0 || got[0].ID != "default" {
-		t.Fatalf("got %+v", got)
-	}
-}
-
 func TestLauncherModelsRejectsInvalidName(t *testing.T) {
 	n, _ := testNode(t)
 	if _, err := n.launcherModels(context.Background(), "bad name;", "", false); err == nil {
@@ -1054,4 +952,36 @@ func loginShellPATH(t *testing.T, path string) string {
 		t.Fatalf("path_helper printed %q", out)
 	}
 	return v
+}
+
+// One alias, first of one Codex account and then of another: neither is ever shown the other's kept list, and a forced
+// refresh asks the CLI again.
+func TestLauncherModelsKeepAccountsApart(t *testing.T) {
+	skipPOSIXOnWindows(t, "Codex shell launcher model discovery")
+	home := fakeCLIHome(t)
+	n, _ := testNode(t)
+	n.home = home
+	writeExecutable(t, filepath.Join(home, "bin", "codex"), "#!/bin/sh\nread -r line\necho '{\"id\":1,\"result\":{}}'\nread -r line\nread -r line\n"+
+		"printf '{\"id\":2,\"result\":{\"data\":[{\"model\":\"%s\"}]}}\\n' \"$(cat \"$CODEX_HOME/account\")\"\n")
+	ask := func(refresh bool, want string) {
+		t.Helper()
+		got, err := n.launcherModels(t.Context(), "mine", "codex", refresh)
+		if err != nil || len(got.Models) != 1 || got.Models[0].ID != want {
+			t.Fatalf("refresh=%t: %+v, %v, want %s", refresh, got.Models, err, want)
+		}
+	}
+	use := func(account string) {
+		writeFile(t, filepath.Join(home, ".zshrc"), `mine() { CODEX_HOME="$HOME/`+account+`" command codex "$@"; }`+"\n")
+	}
+	for _, account := range []string{"first", "second"} {
+		use(account)
+		writeFile(t, filepath.Join(home, account, "account"), account+"-old")
+		ask(false, account+"-old")
+		writeFile(t, filepath.Join(home, account, "account"), account+"-new")
+		ask(false, account+"-old") // kept
+		ask(true, account+"-new")  // asked again
+		ask(false, account+"-new")
+	}
+	use("first")
+	ask(false, "first-new")
 }

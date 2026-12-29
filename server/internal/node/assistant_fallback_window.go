@@ -55,7 +55,7 @@ func (n *Node) codexModelWindows(ctx context.Context, launcher string) map[strin
 	return windows
 }
 
-// codexDebugModelsScript runs launcher's codex as `codex debug models`, the way agentModelsCommand runs it as an
+// codexDebugModelsScript runs launcher's codex as `codex debug models`, the way codexmodels runs it as an
 // app-server: a managed launcher's `personad launch` runs codex itself, so the subcommand follows its words.
 func (n *Node) codexDebugModelsScript(launcher string) string {
 	_, managed := n.managedLauncher(launcher)

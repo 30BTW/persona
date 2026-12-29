@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -109,34 +110,50 @@ func ValidateDynamicModelEffort(desc DriverDescriptor, effort string) error {
 	return fmt.Errorf("effort %q is not supported by driver %q", effort, desc.Identity.Family)
 }
 
-// ModelRunHost is the node-side execution surface a ModelInvoker drives. The
-// node package implements it with the existing per-family model.run
-// implementations; this contract keeps agentexec free of any node import.
-// dir is the fresh isolated working directory for claude/codex (empty for agy,
-// which manages its own folders), and timeout is the typed deadline error the
-// implementation returns when the run context wins.
-type ModelRunHost interface {
-	RunClaudeModel(ctx context.Context, params proto.ModelRunParams, dir string, timeout error) (proto.ModelRunAnswer, error)
-	RunCodexModel(ctx context.Context, params proto.ModelRunParams, dir string, timeout error) (proto.ModelRunAnswer, error)
-	RunAgyModel(ctx context.Context, params proto.ModelRunParams, agyBacked bool, timeout error) (proto.ModelRunAnswer, error)
-}
-
-// ModelInvokeRequest is the fully typed input for one isolated model.run. It
-// carries no map[string]any: the protocol params are the wire type and the
-// execution context is explicit. Host is the per-connection node bound by the
-// caller, which is what lets one process-level Registry serve every connection
-// without storing a node reference.
+// ModelInvokeRequest is one isolated model.run. Timeout is the typed deadline error to return when the run's context
+// wins. VerifiedRuntime: the launcher belongs to a connected runtime the node verified as its own account, so the CLI
+// that runtime runs answers.
 type ModelInvokeRequest struct {
-	Plan      LaunchPlan
-	Params    proto.ModelRunParams
-	Timeout   error
-	AgyBacked bool
-	Host      ModelRunHost
+	Params          proto.ModelRunParams
+	Timeout         error
+	VerifiedRuntime bool
 }
 
-// ModelInvoker answers one model.run for its AdapterKey. Implementations are
-// stateless and safe for concurrent use; all per-connection state arrives on
-// the request's Host.
+// ModelInvoker answers one model.run for its AdapterKey, from the audited command to its isolated directory. It never
+// answers with another launcher or account than the one asked for. Implementations are safe for concurrent use.
 type ModelInvoker interface {
 	Invoke(context.Context, ModelInvokeRequest) (proto.ModelRunAnswer, error)
+}
+
+// OrchestratorInvoker is an invoker whose CLI runs the planner and executor models of an Orchestrator.
+type OrchestratorInvoker interface {
+	// CheckOrchestrator refuses settings its CLI would ignore.
+	CheckOrchestrator(proto.ModelRunParams) error
+}
+
+// ModelRunChecker is an invoker whose isolation can fail for a launcher whose ordinary turn succeeds, so a check for
+// model.run goes through it.
+type ModelRunChecker interface {
+	CheckRun(ctx context.Context, launcher, model, prompt string) proto.LauncherCheck
+}
+
+// ModelRunKey is the adapter key of a family's own CLI for model.run. A family with no invoker has a key too: its
+// lookup is a typed miss, never a default driver.
+func ModelRunKey(family Family) AdapterKey {
+	return AdapterKey{Family: family, Protocol: ProtocolHeadlessCLI}
+}
+
+// InvokeDynamicModel runs one request on the connected driver LookupDynamicModelInvoker found, with that driver's own
+// limits. An effort or Orchestrator settings it does not take are errors rather than reasons to fall back.
+func InvokeDynamicModel(ctx context.Context, driver ModelInvoker, desc DriverDescriptor, req ModelInvokeRequest) (proto.ModelRunAnswer, error) {
+	if !req.Params.Orchestrator.Empty() {
+		return proto.ModelRunAnswer{}, errors.New("model.run: orchestrator settings require an Antigravity launcher")
+	}
+	if err := ValidateDynamicModelEffort(desc, req.Params.Effort); err != nil {
+		return proto.ModelRunAnswer{}, fmt.Errorf("model.run: %s: %w", req.Params.Launcher, err)
+	}
+	if deadline, ok := ctx.Deadline(); ok {
+		req.Params.TimeoutMS = max(1, time.Until(deadline).Milliseconds())
+	}
+	return driver.Invoke(ctx, req)
 }

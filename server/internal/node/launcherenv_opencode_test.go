@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/modelhttp"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexmodel"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
 	light "github.com/nwverse/persona/server/internal/node/agentexec/light"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
@@ -121,7 +122,7 @@ func TestCodexOpenCodeGoSessionHeaderInLaunchCatalogAndPi(t *testing.T) {
 		}
 		return &http.Response{StatusCode: http.StatusNotFound, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{}`)), Request: r}, nil
 	})
-	catalogURL, sure := probeCodexCatalog(context.Background(), catIn.base, catIn.key, "0.169.0", catIn.env)
+	catalogURL, sure := codexmodel.ProbeGatewayCatalog(context.Background(), (&Node{}).codexCatalogProbe(), catIn.base, catIn.key, "0.169.0", catIn.env)
 	if catalogURL != "https://opencode.ai/inference/go/openai/v1/models" || !sure {
 		t.Fatalf("probeCodexCatalog = (%q, %v)", catalogURL, sure)
 	}

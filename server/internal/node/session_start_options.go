@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/hostproc"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -146,7 +147,7 @@ func (n *Node) workSessionOptions(ctx context.Context, name, configuredAgent, ho
 			opts.ModelMode, opts.FixedModel = "fixed", fixed
 			return opts, nil
 		}
-		if forwardedModel(probe, modelCheckProbe) != nil {
+		if modelswitch.ForwardedModel(probe.Agent, probe.Args, modelCheckProbe) != nil {
 			return opts, nil
 		}
 	}

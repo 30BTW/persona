@@ -98,7 +98,3 @@ func (n *Node) launcherOrchestratorCheck(ctx context.Context, name, model, sessi
 	}
 	return runtimeextras.CheckAgyOrchestrator(ctx, h.peer, channel, model, sessionID, roles)
 }
-
-func forwardedModel(probe Probe, model string) error {
-	return modelswitch.ForwardedModel(probe.Agent, probe.Args, model)
-}

@@ -6,10 +6,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexmodels"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -113,21 +113,7 @@ func (n *Node) checkCodexStartSpeed(ctx context.Context, launcher, model, tier s
 	if selected == "" {
 		selected = n.launcherDefaultModel(launcher)
 	}
-	var found *proto.AgentModel
-	if err == nil && catalog.Agent == "codex" {
-		for i := range catalog.Models {
-			m := &catalog.Models[i]
-			if selected != "" && (m.ID == selected || m.Resolved == selected || slices.Contains(m.Aliases, selected)) {
-				found = m
-				break
-			}
-			if selected == "" && m.Default {
-				found = m
-				break
-			}
-		}
-	}
-	if found != nil && slices.ContainsFunc(found.ServiceTiers, func(t proto.ServiceTier) bool { return t.ID == tier }) {
+	if err == nil && codexmodels.AdvertisesTier(catalog, selected, tier) {
 		return nil
 	}
 	name := selected

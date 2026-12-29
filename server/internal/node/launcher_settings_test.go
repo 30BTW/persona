@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -466,7 +467,7 @@ func TestManagedGatewaySettingsMaskInheritedModels(t *testing.T) {
 		"CLAUDE_CODE_SUBAGENT_MODEL", "ANTHROPIC_CUSTOM_MODEL_OPTION", "ANTHROPIC_CUSTOM_MODEL_OPTION_NAME",
 		"ANTHROPIC_CUSTOM_MODEL_OPTION_DESCRIPTION", "CLAUDE_CODE_MODEL_CAPABILITIES",
 	}
-	userEnv := map[string]string{gatewayDiscoveryVar: "1"}
+	userEnv := map[string]string{modelswitch.GatewayDiscoveryVar: "1"}
 	for _, key := range modelVars {
 		userEnv[key] = "other-gateway-model"
 	}
@@ -536,7 +537,7 @@ func TestManagedGatewaySettingsMaskInheritedModels(t *testing.T) {
 					t.Errorf("modelPicker = %s, want an empty options array (error: %v)", raw, err)
 				}
 			}
-			if _, set := env[gatewayDiscoveryVar]; set {
+			if _, set := env[modelswitch.GatewayDiscoveryVar]; set {
 				t.Error("settings unexpectedly overrode gateway discovery")
 			}
 			if hooks := hookCommands(t, s, "Stop"); !slices.Equal(hooks, []string{"personad hook"}) {

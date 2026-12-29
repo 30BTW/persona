@@ -1,4 +1,4 @@
-package runtimeextras
+package cursor
 
 import (
 	"slices"
@@ -7,7 +7,7 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-func TestCursorModelList(t *testing.T) {
+func TestModelList(t *testing.T) {
 	raw := "\x1b[2mAvailable models\x1b[22m\n\n" +
 		"\x1b[36mauto\x1b[39m \x1b[2m- Auto\x1b[22m \x1b[2m(default)\x1b[22m\n" +
 		"gpt-6.2-sol-low - GPT-6.2 Sol Low\n" +
@@ -26,7 +26,7 @@ func TestCursorModelList(t *testing.T) {
 		"gpt-6.2-sol-high - Duplicate ignored\n" +
 		"--bad-flag - Ignored\n\n" +
 		"Tip: use --model <id> (or /model <id> in interactive mode) to switch.\n"
-	got, err := CursorModelList([]byte(raw))
+	got, err := modelList([]byte(raw))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestCursorModelList(t *testing.T) {
 	}
 
 	// Without a "(current)" entry, "(default)" becomes Default.
-	defOnly, err := CursorModelList([]byte("Available models\n\nauto - Auto (default)\ncomposer-2.5 - Composer 2.5\n"))
+	defOnly, err := modelList([]byte("Available models\n\nauto - Auto (default)\ncomposer-2.5 - Composer 2.5\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func TestCursorModelList(t *testing.T) {
 		"empty":      "Available models\n\n",
 		"no account": "No models available for this account.\n",
 	} {
-		if _, err := CursorModelList([]byte(bad)); err == nil {
+		if _, err := modelList([]byte(bad)); err == nil {
 			t.Errorf("%s: expected error", name)
 		}
 	}

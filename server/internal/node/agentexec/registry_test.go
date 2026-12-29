@@ -11,8 +11,8 @@ import (
 
 type catalog struct{ model string }
 
-func (c catalog) Models(context.Context, agentexec.LaunchPlan) (proto.LauncherModels, error) {
-	return proto.LauncherModels{Models: []proto.AgentModel{{ID: c.model}}}, nil
+func (c catalog) Models(context.Context, agentexec.CatalogAsk) (agentexec.CatalogAnswer, error) {
+	return agentexec.CatalogAnswer{Models: proto.LauncherModels{Models: []proto.AgentModel{{ID: c.model}}}}, nil
 }
 
 type invoker struct{}
@@ -47,15 +47,12 @@ func TestRegistryComposesCapabilitiesWithoutReplacingThem(t *testing.T) {
 	if !ok {
 		t.Fatal("lost model invoker")
 	}
-	plan := agentexec.LaunchPlan{Adapter: key}
-	plan.Purpose = agentexec.ModelDiscovery
-	models, err := c.Models(t.Context(), plan)
+	list, err := c.Models(t.Context(), agentexec.CatalogAsk{Launcher: "mine"})
+	models := list.Models
 	if err != nil || len(models.Models) != 1 || models.Models[0].ID != "first" {
 		t.Fatalf("original catalog = %+v, %v", models, err)
 	}
-	plan.Purpose = agentexec.ModelInvocation
 	answer, err := m.Invoke(t.Context(), agentexec.ModelInvokeRequest{
-		Plan:   plan,
 		Params: proto.ModelRunParams{Model: models.Models[0].ID, Prompt: "hello"},
 	})
 	if err != nil || answer.Model != "first" || answer.Text != "hello" {

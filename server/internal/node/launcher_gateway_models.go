@@ -12,20 +12,18 @@ import (
 
 	"golang.org/x/net/http/httpproxy"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude/claudemodels"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // A managed Claude Code provider's gateway models, as Claude Code's /model menu adds them when its gateway model
-// discovery is on (gatewayDiscoveryVar), read by the node itself (#8417). Claude Code keeps the discovered list in one
+// discovery is on (modelswitch.GatewayDiscoveryVar), read by the node itself (#8417). Claude Code keeps the discovered list in one
 // file per config directory (<config dir>/cache/gateway-models.json) for the base URL it fetched last, and its menu
 // shows that list only while it is the running gateway's. It fetches in the background at startup, so the initialize
-// answer listAgentModels reads holds the list as the previous run left it: on a computer with two providers, each
+// answer claudemodels reads holds the list as the previous run left it: on a computer with two providers, each
 // probe overwrote the other's, and a provider's gateway models showed on one computer and not on another. The node
 // asks the gateway the way Claude Code does, so the picker shows the same list whichever provider was asked last.
-
-// gatewayDiscoveryVar turns Claude Code's gateway model discovery on.
-const gatewayDiscoveryVar = modelswitch.GatewayDiscoveryVar
 
 // gatewayModelsTimeout bounds the node's own /v1/models request; it runs beside the CLI's start, which takes longer.
 var gatewayModelsTimeout = 10 * time.Second
@@ -45,7 +43,7 @@ func (n *Node) gatewayEnv(l proto.ManagedLauncher) map[string]string {
 			env[k] = s
 		}
 	}
-	if managedClaudeUsesDefaultGatewayProfile(l) {
+	if claudemodels.UsesDefaultProfile(l) {
 		// Inherited headers can include credentials for another gateway or replace this launcher's credentials.
 		delete(env, "ANTHROPIC_CUSTOM_HEADERS")
 	}
@@ -72,21 +70,18 @@ func settingsEnvString(v any) (string, bool) {
 	return "", false
 }
 
-// envOn: an environment switch Claude Code reads as on.
-func envOn(v string) bool { return modelswitch.GatewayEnvOn(v) }
-
 // gatewayModels is what l's gateway lists for Claude Code's /model menu, nil when its discovery is off, it has no
 // gateway or credential, or the gateway does not answer with a list (the CLI's own answer then stands alone).
 func (n *Node) gatewayModels(ctx context.Context, l proto.ManagedLauncher) []proto.AgentModel {
-	if l.Local || l.AgentType() != "claude" || !l.MessagesBase() {
+	if l.Local || !l.MessagesBase() {
 		return nil
 	}
 	base := modelswitch.GatewayModelsBaseURL(managedBaseURL(l))
-	if base == "" || firstPartyHost(base) {
+	if base == "" || modelswitch.FirstPartyHost(base) {
 		return nil
 	}
 	env := n.gatewayEnv(l)
-	if !envOn(env[gatewayDiscoveryVar]) {
+	if !modelswitch.GatewayEnvOn(env[modelswitch.GatewayDiscoveryVar]) {
 		return nil
 	}
 	// Discovery requires the provider's own credential (its key or one its env sets). A withheld provider has none
@@ -102,9 +97,6 @@ func (n *Node) gatewayModels(ctx context.Context, l proto.ManagedLauncher) []pro
 		n.logf("launcher %s: %s", l.Name, redactSecrets(msg))
 	})
 }
-
-// firstPartyHost: Anthropic's own API, whose list Claude Code does not ask for (it is not a gateway).
-func firstPartyHost(base string) bool { return modelswitch.FirstPartyHost(base) }
 
 // gatewayClient sends the request through the proxy env names for it (lower case first, as the runtime under Claude
 // Code reads them) and follows no redirect, as Claude Code's own request does not.
@@ -122,10 +114,4 @@ func gatewayClient(env map[string]string) *http.Client {
 	t := dt.Clone()
 	t.Proxy = func(r *http.Request) (*url.URL, error) { return proxy(r.URL) }
 	return &http.Client{Transport: t, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-}
-
-// withGatewayModels adds the gateway's models to a /model list, after it, leaving out those it already has (by id,
-// or as an alias resolves, with or without [1m]): the CLI lists them itself when its cache was this gateway's.
-func withGatewayModels(list, gateway []proto.AgentModel) []proto.AgentModel {
-	return modelswitch.WithGatewayModels(list, gateway)
 }

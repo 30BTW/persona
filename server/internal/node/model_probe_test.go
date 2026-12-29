@@ -5,12 +5,14 @@ package node
 import (
 	"context"
 	"errors"
-	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
+	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
 )
 
 func TestModelProbeVerifiesForwardingAfterEnvironmentUnset(t *testing.T) {
@@ -42,7 +44,7 @@ fixed_both() { command claude --model requested-model --model fixed-model "$@" }
 		if !ok {
 			t.Fatal("probe did not run")
 		}
-		if err := forwardedModel(probe, "requested-model"); (err == nil) != tc.valid {
+		if err := modelswitch.ForwardedModel(probe.Agent, probe.Args, "requested-model"); (err == nil) != tc.valid {
 			t.Fatalf("%s: %+v %v", tc.name, probe.Args, err)
 		}
 	}

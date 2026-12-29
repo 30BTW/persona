@@ -129,9 +129,9 @@ func (d *Driver) Interrupt(ctx context.Context, b agentexec.Binding, req agentex
 	return interruptOutcome(answer), nil
 }
 
-// Invoke implements agentexec.ModelInvoker. The node-side ModelRunHost stays
-// local; the selected launcher and remaining deadline cross the wire so the
-// runtime preserves that launcher and stops within the node's model.run limit.
+// Invoke implements agentexec.ModelInvoker. The selected launcher and remaining
+// deadline cross the wire so the runtime preserves that launcher and stops
+// within the node's model.run limit.
 func (d *Driver) Invoke(ctx context.Context, req agentexec.ModelInvokeRequest) (proto.ModelRunAnswer, error) {
 	var out invokeResultWire
 	wire := invokeWire{

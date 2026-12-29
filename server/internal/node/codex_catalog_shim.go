@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"net/url"
 	"os"
 	"os/exec"
@@ -37,11 +36,8 @@ import (
 // for OpenAI's list).
 var codexCatalogPaths = []string{"/models", "/codex/models"}
 
-// codexCatalogMinVersion is the first Codex that reads a provider's catalog without a feature switch.
-var codexCatalogMinVersion = codexmodel.CatalogMinVersion
-
 // codexCatalogTimeout bounds the whole probe (both paths at once), as Codex bounds its own catalog request.
-var codexCatalogTimeout = 5 * time.Second
+const codexCatalogTimeout = 5 * time.Second
 
 // codexCatalogTTL: an answer, a catalog or none, is fresh this long per gateway, key, proxy and Codex version.
 const codexCatalogTTL = 10 * time.Minute
@@ -57,15 +53,25 @@ const codexCatalogRetry = time.Minute
 // codexCatalogMost is the most of an answer the probe reads; a larger one is not taken for a catalog.
 const codexCatalogMost = 32 << 20
 
-// codexCatalogWait is the most launcher.env waits for the whole lookup (finding codex, its version, the probe): well
-// under the 10 seconds `personad launch` waits for the node (nodecmd.LaunchNodeWait), so a lookup never fails a start.
-// Past it the answer has no catalog, as before, and the lookup goes on: what it finds is kept for the next start.
-var codexCatalogWait = 2 * time.Second
+// codexCatalogWait is the default most launcher.env waits for the whole lookup (finding codex, its version, the
+// probe): well under the 10 seconds `personad launch` waits for the node (nodecmd.LaunchNodeWait), so a lookup never
+// fails a start. Past it the answer has no catalog, as before, and the lookup goes on: what it finds is kept for the
+// next start.
+const codexCatalogWait = 2 * time.Second
 
-// codexVersionTimeout bounds one `codex --version`. It is the node-side name of
-// the codexdiscovery SWR timeout; the value stays injectable for the node
-// managed.go comment and any node tests.
-var codexVersionTimeout = codexdiscovery.VersionSWRTimeout
+func (n *Node) codexCatalogProbeTimeout() time.Duration {
+	if n.catalogProbeTimeout > 0 {
+		return n.catalogProbeTimeout
+	}
+	return codexCatalogTimeout
+}
+
+func (n *Node) codexCatalogLookupWait() time.Duration {
+	if n.catalogLookupWait > 0 {
+		return n.catalogLookupWait
+	}
+	return codexCatalogWait
+}
 
 var codexCatalogLookups singleflight.Group
 
@@ -128,14 +134,14 @@ func (n *Node) codexCatalogFor(l proto.ManagedLauncher) (catalog, codex string) 
 		v[0], v[1] = n.codexCatalogOf(context.Background(), in)
 		return v, nil
 	})
-	wait := time.NewTimer(codexCatalogWait)
+	wait := time.NewTimer(n.codexCatalogLookupWait())
 	defer wait.Stop()
 	select {
 	case r := <-got:
 		v, _ := r.Val.([2]string)
 		return v[0], v[1]
 	case <-wait.C:
-		n.logf("launcher %s: no answer on its gateway's Codex model catalog within %s; starting without it, still asking", l.Name, codexCatalogWait)
+		n.logf("launcher %s: no answer on its gateway's Codex model catalog within %s; starting without it, still asking", l.Name, n.codexCatalogLookupWait())
 		return "", ""
 	}
 }
@@ -159,16 +165,27 @@ func (n *Node) codexCatalog(ctx context.Context, l proto.ManagedLauncher) (catal
 	return n.codexCatalogOf(ctx, in)
 }
 
+// codexCatalogProbe is how this node asks a gateway for its Codex catalog.
+func (n *Node) codexCatalogProbe() codexmodel.CatalogProbeConfig {
+	return codexmodel.CatalogProbeConfig{
+		Paths:      codexCatalogPaths,
+		Timeout:    n.codexCatalogProbeTimeout(),
+		MaxBytes:   codexCatalogMost,
+		SessionEnv: codexstart.OpenCodeSessionEnv,
+		NewClient:  gatewayClient,
+	}
+}
+
 func (n *Node) codexCatalogOf(ctx context.Context, in codexCatalogInput) (catalog, codex string) {
 	exe, version := codexVersion(ctx)
-	if !codexReadsCatalog(version) {
+	if !codexmodel.ReadsCatalog(version) {
 		return "", ""
 	}
 	cacheKey := version + "\x00" + in.id
 	ask := func() (v any, err error) {
 		v = "" // what a panic below leaves
 		defer n.survive(in.name, "asking its gateway for Codex's model catalog")
-		found, sure := probeCodexCatalog(context.WithoutCancel(ctx), in.base, in.key, version, in.env)
+		found, sure := codexmodel.ProbeGatewayCatalog(context.WithoutCancel(ctx), n.codexCatalogProbe(), in.base, in.key, version, in.env)
 		now := time.Now()
 		codexCatalogCache.Lock()
 		defer codexCatalogCache.Unlock()
@@ -206,38 +223,13 @@ func (n *Node) codexCatalogOf(ctx context.Context, in codexCatalogInput) (catalo
 	return a.url, exe
 }
 
-// probeCodexCatalog asks each of codexCatalogPaths below base at once, as Codex would ask its model_catalog_url, and
-// is the first, in that order, that answers with a catalog. With none, sure says whether every path answered (an
-// answer that is no catalog), not an error, no answer in time, a body that did not arrive whole in time or a status
-// that may pass (5xx, 408, 429). The HTTP core lives in codexmodel; the node supplies its proxy client and tunables.
-func probeCodexCatalog(ctx context.Context, base, key, version string, env map[string]string) (catalog string, sure bool) {
-	return codexmodel.ProbeGatewayCatalog(ctx, codexmodel.CatalogProbeConfig{
-		Paths:      codexCatalogPaths,
-		Timeout:    codexCatalogTimeout,
-		MaxBytes:   codexCatalogMost,
-		SessionEnv: codexstart.OpenCodeSessionEnv,
-		NewClient:  gatewayClient,
-	}, base, key, version, env)
-}
-
-// The catalog shape validation and Codex version comparison live in
-// agentexec/codex/codexmodel; the node wrappers below keep the historical names.
-var codexCatalogFields = codexmodel.CatalogFields
-
-func jsonKind(raw json.RawMessage) byte { return codexmodel.JSONKind(raw) }
-
-// isCodexCatalog: body is a catalog Codex can read, `{"models":[…]}` with at least one entry, each with a unique,
-// non-empty slug and every required field, and one at least that its picker lists.
-func isCodexCatalog(body []byte) bool { return codexmodel.IsCatalog(body) }
-
 // codexProbe is the node binding of the node-free codexdiscovery version
 // state machine: the single-slot stale-while-revalidate cache and the
-// missing-executable backoff gate. The runner reads the injectable
-// codexVersionTimeout at call time.
+// missing-executable backoff gate.
 var codexProbe = codexdiscovery.NewCodexProbe(agentExecutable,
 	codexdiscovery.WithProbeSWR(codexdiscovery.NewVersionSWR(
 		codexdiscovery.WithSWRRunner(func(ctx context.Context, exe string) ([]byte, error) {
-			run, cancel := context.WithTimeout(ctx, codexVersionTimeout)
+			run, cancel := context.WithTimeout(ctx, codexdiscovery.VersionSWRTimeout)
 			defer cancel()
 			cmd := exec.CommandContext(run, exe, "--version")
 			cmd.WaitDelay = time.Second // a wrapper's child that keeps stdout open does not hold the answer past the timeout
@@ -255,16 +247,10 @@ func codexVersion(ctx context.Context) (exe, version string) {
 // codexVersionAt is the version of the codex at exe as Codex sends it with a
 // catalog request (major.minor.patch, from `codex --version`), with a "-"
 // suffix for a prerelease; "" when it says none or cannot be run within ctx and
-// codexVersionTimeout. The cache state machine lives in codexdiscovery.
+// the version probe timeout. The cache state machine lives in codexdiscovery.
 func codexVersionAt(ctx context.Context, exe string) string {
 	return codexProbe.VersionAt(ctx, exe)
 }
-
-// codexReadsCatalog reports whether a codex of version reads a provider's catalog by default.
-func codexReadsCatalog(version string) bool { return codexmodel.ReadsCatalog(version) }
-
-// codexCatalogClientVersion is the client_version Codex sends for version: major.minor.patch, no prerelease.
-func codexCatalogClientVersion(version string) string { return codexmodel.ClientVersion(version) }
 
 // sameFile: paths a and b name one file (a link and its target too); false when either is empty or missing.
 func sameFile(a, b string) bool {

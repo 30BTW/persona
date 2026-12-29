@@ -17,8 +17,6 @@ import (
 	"sync"
 	"unicode"
 
-	"golang.org/x/sync/singleflight"
-
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/modelretry/httpstatus"
 	"github.com/nwverse/persona/server/internal/osproc"
@@ -960,11 +958,9 @@ func NativeLauncherBinaryVerified(agyBin, lookPathBin string) bool {
 	return true
 }
 
-// NativeFallbackCoordinator coalesces concurrent native companion model fallback requests,
-// tracks native-account-scoped sign-out state, and sequences fallback publication atomically
-// against newer authoritative CLI discoveries. All fields are unexported to respect domain-layer rules.
+// NativeFallbackCoordinator tracks native-account-scoped sign-out state and sequences the companion's fallback list
+// atomically against newer authoritative CLI discoveries. All fields are unexported to respect domain-layer rules.
 type NativeFallbackCoordinator struct {
-	flight   singleflight.Group
 	signOut  nativeSignOutLatch
 	commitMu sync.Mutex
 	cliGen   map[string]uint64
@@ -1046,58 +1042,31 @@ func (c *NativeFallbackCoordinator) CLISuccessGen(dataRoot string) uint64 {
 	return c.cliGen[key]
 }
 
-// Fetch coalesces an RPC fallback by key, unblocks promptly on caller cancellation, cleans/normalizes
-// returned models, atomically validates expectedCLIGen + postValidate and commits via onCommit under
-// commitMu, then invokes onNotify (outside commitMu) once in the singleflight leader.
+// Fetch reads the companion's list with call and publishes it through onCommit, atomically against a newer CLI
+// discovery: under commitMu, only while expectedCLIGen is still the newest one and stillSame holds. changed is what
+// onCommit said; ok is false when nothing was published.
 func (c *NativeFallbackCoordinator) Fetch(
 	ctx context.Context,
-	key, dataRoot string,
+	dataRoot string,
 	expectedCLIGen uint64,
 	call func(context.Context) (proto.LauncherModels, error),
-	clean func([]proto.AgentModel) []proto.AgentModel,
-	postValidate func() bool,
+	stillSame func() bool,
 	onCommit func(proto.LauncherModels) bool,
-	onNotify func(),
-) (proto.LauncherModels, bool) {
-	errRejected := errors.New("fallback rejected")
-	rootKey := latchKey(dataRoot)
-	ch := c.flight.DoChan(key, func() (any, error) {
-		out, err := call(context.WithoutCancel(ctx))
-		if err != nil {
-			return nil, err
-		}
-		out.Agent = "agy"
-		if clean != nil {
-			out.Models = clean(out.Models)
-		}
-		out.Models = NormalizePaneModels(out.Models)
-		out.SupportsStartModel = false
-		if len(out.Models) == 0 {
-			return nil, errRejected
-		}
-		notify := false
-		c.commitMu.Lock()
-		if c.cliGen[rootKey] != expectedCLIGen || (postValidate != nil && !postValidate()) {
-			c.commitMu.Unlock()
-			return nil, errRejected
-		}
-		if onCommit != nil {
-			notify = onCommit(out)
-		}
-		c.commitMu.Unlock()
-		if notify && onNotify != nil {
-			onNotify()
-		}
-		return out, nil
-	})
-	var res singleflight.Result
-	select {
-	case res = <-ch:
-	case <-ctx.Done():
-		return proto.LauncherModels{}, false
+) (out proto.LauncherModels, changed, ok bool) {
+	out, err := call(ctx)
+	if err != nil {
+		return proto.LauncherModels{}, false, false
 	}
-	if res.Err != nil {
-		return proto.LauncherModels{}, false
+	out.Agent = "agy"
+	out.Models = NormalizePaneModels(out.Models)
+	out.SupportsStartModel = false
+	if len(out.Models) == 0 {
+		return proto.LauncherModels{}, false, false
 	}
-	return res.Val.(proto.LauncherModels), true
+	c.commitMu.Lock()
+	defer c.commitMu.Unlock()
+	if c.cliGen[latchKey(dataRoot)] != expectedCLIGen || !stillSame() {
+		return proto.LauncherModels{}, false, false
+	}
+	return out, onCommit(out), true
 }

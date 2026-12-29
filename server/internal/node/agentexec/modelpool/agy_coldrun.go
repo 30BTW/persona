@@ -8,16 +8,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/nwverse/persona/server/internal/aiwire"
-	"github.com/nwverse/persona/server/internal/osproc"
-	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/rpc"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/aiwire"
+	"github.com/nwverse/persona/server/internal/node/agentexec/agy/panebind"
+	"github.com/nwverse/persona/server/internal/osproc"
+	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 // ColdIsolatedRun is the per-attempt execution callback for one isolated agy
@@ -61,7 +63,7 @@ func RunAgyColdIsolated[I any](
 // WriteAgyModelRunFiles writes the workspace-scoped zero-tool custom agent
 // definition (agent.md) and the strict isolated settings.json into dir,
 // returning the settings file path.
-func WriteAgyModelRunFiles(dir, dataRoot, system, provider string, orch *proto.OrchestratorConfig, catalog []proto.AgentModel, settingsPorts AgySettingsPorts) (string, error) {
+func WriteAgyModelRunFiles(dir, dataRoot, system, provider string, orch *proto.OrchestratorConfig, catalog []proto.AgentModel) (string, error) {
 	agentDir := filepath.Join(dir, ".agents", "agents", AgyModelRunAgentName)
 	if err := os.MkdirAll(agentDir, 0o700); err != nil {
 		return "", err
@@ -69,7 +71,7 @@ func WriteAgyModelRunFiles(dir, dataRoot, system, provider string, orch *proto.O
 	if _, err := writeTempFile(agentDir, "agent.md", AgyModelRunAgentMarkdown(system)); err != nil {
 		return "", err
 	}
-	settingsJSON, err := AgyModelRunSettingsFrom(dataRoot, provider, orch, catalog, settingsPorts)
+	settingsJSON, err := AgyModelRunSettingsFrom(dataRoot, provider, orch, catalog)
 	if err != nil {
 		return "", err
 	}
@@ -364,26 +366,6 @@ func RunAgyModelCommandInDetailed(ctx context.Context, cancel context.CancelCaus
 	return proto.ModelRunAnswer{}, effortUnsupported, errors.New("model.run: " + msg)
 }
 
-// AgySettingsPorts are the node-owned inputs to the strict agy settings
-// document: the orchestrator projection and the on-disk settings reader used
-// to carry over only customModelsConfig. The reader returns the raw settings
-// JSON; this package projects the one allowed key itself.
-type AgySettingsPorts struct {
-	orchestratorSettings func(orch *proto.OrchestratorConfig, catalog []proto.AgentModel) map[string]string
-	readSettingsFile     func(path string) (json.RawMessage, error)
-}
-
-// NewAgySettingsPorts builds the settings port set.
-func NewAgySettingsPorts(
-	orchestratorSettings func(orch *proto.OrchestratorConfig, catalog []proto.AgentModel) map[string]string,
-	readSettingsFile func(path string) (json.RawMessage, error),
-) AgySettingsPorts {
-	return AgySettingsPorts{
-		orchestratorSettings: orchestratorSettings,
-		readSettingsFile:     readSettingsFile,
-	}
-}
-
 // agyPermissions is the strict zero-permission allow/ask/deny document.
 type agyPermissions struct {
 	Allow []string `json:"allow"`
@@ -398,7 +380,7 @@ type agyPermissions struct {
 // user's settings.json, so one launcher cannot leak into another's run; only
 // customModelsConfig is inherited. Permissions, hooks, statusLine, title and
 // trustedWorkspaces are never inherited.
-func AgyModelRunSettingsFrom(dataRoot, provider string, orch *proto.OrchestratorConfig, catalog []proto.AgentModel, ports AgySettingsPorts) ([]byte, error) {
+func AgyModelRunSettingsFrom(dataRoot, provider string, orch *proto.OrchestratorConfig, catalog []proto.AgentModel) ([]byte, error) {
 	// RawMessage map (not map[string]any): typed execution payload, sorted JSON keys like the former map.
 	cfg := map[string]json.RawMessage{
 		"agentMode":               rawJSON(""),       // default non-auto: auto/accept-edits cannot auto-approve
@@ -423,7 +405,7 @@ func AgyModelRunSettingsFrom(dataRoot, provider string, orch *proto.Orchestrator
 	if provider != "" {
 		cfg["modelProvider"] = rawJSON(provider)
 	}
-	if om := ports.orchestratorSettings(orch, catalog); len(om) > 0 {
+	if om := panebind.AgyOrchestratorSettingsMap(orch, catalog); len(om) > 0 {
 		cfg["orchestrator"] = rawJSON(om)
 	}
 	if dataRoot != "" {
@@ -431,7 +413,7 @@ func AgyModelRunSettingsFrom(dataRoot, provider string, orch *proto.Orchestrator
 		if real, err := filepath.EvalSymlinks(cfgPath); err == nil {
 			cfgPath = real
 		}
-		if raw, err := ports.readSettingsFile(cfgPath); err == nil {
+		if raw, err := os.ReadFile(cfgPath); err == nil {
 			var existing struct {
 				CustomModelsConfig json.RawMessage `json:"customModelsConfig"`
 			}

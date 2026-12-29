@@ -27,14 +27,14 @@ func TestAgyWarmKeyRequiresConfirmedKeychain(t *testing.T) {
 	t.Cleanup(func() { agyRuntimeGOOS = prevOS })
 	agyRuntimeGOOS = "darwin"
 	lookups := 0
-	agyWarmKeychain = func(context.Context) string { lookups++; return "" }
+	fx.node.agyRuns().keychain = func(context.Context) string { lookups++; return "" }
 	p := proto.ModelRunParams{Launcher: "agy"}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, _, _, ok, _ := fx.node.agyWarmKeyFor(ctx, p, false); ok || lookups != 0 {
+	if _, _, _, ok, _ := fx.node.agyRuns().agyWarmKeyFor(ctx, p, false); ok || lookups != 0 {
 		t.Errorf("cancelled request eligible = %v, keychain lookups = %d", ok, lookups)
 	}
-	if _, _, _, ok, _ := fx.node.agyWarmKeyFor(t.Context(), p, false); ok {
+	if _, _, _, ok, _ := fx.node.agyRuns().agyWarmKeyFor(t.Context(), p, false); ok {
 		t.Error("unconfirmed keychain identity allowed warm reuse")
 	}
 }
@@ -42,7 +42,7 @@ func TestAgyWarmKeyRequiresConfirmedKeychain(t *testing.T) {
 func TestModelRunAgyWarmFollowsKeychainSignIn(t *testing.T) {
 	fx := setupFakeAgyWarm(t, nil)
 	stamp := "keychain:account:aaaa:bbbb"
-	agyWarmKeychain = func(context.Context) string { return stamp }
+	fx.node.agyRuns().keychain = func(context.Context) string { return stamp }
 
 	if _, err := runModelWithNode(t, fx.node, proto.ModelRunParams{Launcher: "agy", Prompt: "before"}); err != nil {
 		t.Fatal(err)
@@ -104,7 +104,7 @@ func TestModelRunAgyWarmReuseAcrossStorageMoves(t *testing.T) {
 	}
 
 	fx := setupFakeAgyWarm(t, nil)
-	agyWarmKeychain = func(context.Context) string { return kc }
+	fx.node.agyRuns().keychain = func(context.Context) string { return kc }
 	fxToken := filepath.Join(fx.realAgy, "antigravity-oauth-token")
 	if err := os.WriteFile(fxToken, []byte(tokenJSON("alpha@example.com", "rt-a", "at-1")), 0o600); err != nil {
 		t.Fatal(err)

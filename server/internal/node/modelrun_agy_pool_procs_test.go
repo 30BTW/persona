@@ -39,7 +39,7 @@ func TestModelRunAgyWarmProcessKeysCoexist(t *testing.T) {
 	if len(startups) != 2 {
 		t.Fatalf("alternating two launchers started %d workers, want 2 (one each, no thrash)", len(startups))
 	}
-	pids := fx.node.agyPool().workerPIDs()
+	pids := fx.node.agyRuns().agyPool().workerPIDs()
 	if len(pids) != 2 || pids["shell:agy"] == 0 || pids["managed:agy-gw"] == 0 || pids["shell:agy"] == pids["managed:agy-gw"] {
 		t.Fatalf("expected two coexisting workers, got %v", pids)
 	}
@@ -62,7 +62,7 @@ func TestModelRunAgyWarmProcessKeysCoexist(t *testing.T) {
 	// through the LRU, never by destroying the other launcher's worker.
 	setAgyWarmManaged(fx.node, proto.ManagedLauncher{Name: "agy-gw", Agent: agyAgent, BaseURL: "https://gateway.example", APIKey: "fixture-key-2"})
 	mustAgyWarmRun(t, fx.node, proto.ModelRunParams{Launcher: "agy-gw", Prompt: "rotated key"})
-	if got := fx.node.agyPool().workerPIDs()["shell:agy"]; got != pids["shell:agy"] {
+	if got := fx.node.agyRuns().agyPool().workerPIDs()["shell:agy"]; got != pids["shell:agy"] {
 		t.Fatalf("native worker changed after the gateway's key changed: %d -> %d", pids["shell:agy"], got)
 	}
 	if n := len(countAgyStartups(t, fx.tracePath)); n != 3 {
@@ -77,7 +77,7 @@ func TestModelRunAgyWarmLRUEvictsLeastRecentlyUsedIdle(t *testing.T) {
 		proto.ManagedLauncher{Name: "gw-b", Agent: agyAgent, APIKey: "fixture-b"},
 		proto.ManagedLauncher{Name: "gw-c", Agent: agyAgent, APIKey: "fixture-c"},
 	)
-	pool := fx.node.agyPool()
+	pool := fx.node.agyRuns().agyPool()
 	pool.SetMaxWorkers(2)
 
 	mustAgyWarmRun(t, fx.node, proto.ModelRunParams{Launcher: "gw-a", Prompt: "a1"})
@@ -141,7 +141,7 @@ func TestAgyWarmKeyManagedPooledWithoutSecretInKey(t *testing.T) {
 		Name: "agy-gw", Agent: agyAgent, BaseURL: base, APIKey: secret, Model: "gemini-4-neon-high",
 		Effort: "high", Headers: "X-Fixture: header-secret", Env: "FIXTURE_ENV=env-secret", Proxy: "http://proxy.example:8080",
 	})
-	key, launch, req, ok, err := n.agyWarmKeyFor(context.Background(), proto.ModelRunParams{Launcher: "agy-gw", Prompt: "x"}, false)
+	key, launch, req, ok, err := n.agyRuns().agyWarmKeyFor(context.Background(), proto.ModelRunParams{Launcher: "agy-gw", Prompt: "x"}, false)
 	if err != nil || !ok {
 		t.Fatalf("a managed agy launcher with a key and base URL must be pooled: ok=%v err=%v", ok, err)
 	}
@@ -162,7 +162,7 @@ func TestAgyWarmKeyManagedPooledWithoutSecretInKey(t *testing.T) {
 	// The model and effort are not part of the process key; the channel is.
 	setAgyWarmManaged(n, proto.ManagedLauncher{Name: "agy-gw", Agent: agyAgent, BaseURL: base, APIKey: secret, Model: "gemini-4-argon",
 		Effort: "low", Headers: "X-Fixture: header-secret", Env: "FIXTURE_ENV=env-secret", Proxy: "http://proxy.example:8080"})
-	key2, _, _, _, _ := n.agyWarmKeyFor(context.Background(), proto.ModelRunParams{Launcher: "agy-gw", Model: "other", Effort: "max"}, false)
+	key2, _, _, _, _ := n.agyRuns().agyWarmKeyFor(context.Background(), proto.ModelRunParams{Launcher: "agy-gw", Model: "other", Effort: "max"}, false)
 	if key2 != key {
 		t.Fatalf("model / effort changed the process key")
 	}
@@ -172,7 +172,7 @@ func TestAgyWarmKeyManagedPooledWithoutSecretInKey(t *testing.T) {
 		{Name: "agy-gw", Agent: agyAgent, BaseURL: base, APIKey: secret, Proxy: "http://other-proxy.example:8080"},
 	} {
 		setAgyWarmManaged(n, change)
-		k, _, _, _, _ := n.agyWarmKeyFor(context.Background(), proto.ModelRunParams{Launcher: "agy-gw"}, false)
+		k, _, _, _, _ := n.agyRuns().agyWarmKeyFor(context.Background(), proto.ModelRunParams{Launcher: "agy-gw"}, false)
 		if k.Proc() == key.Proc() {
 			t.Fatalf("a channel change kept the process key: %+v", change.Name)
 		}
@@ -180,7 +180,7 @@ func TestAgyWarmKeyManagedPooledWithoutSecretInKey(t *testing.T) {
 
 	// A launcher without a key or base URL runs on agy's own sign-in.
 	setAgyWarmManaged(n, proto.ManagedLauncher{Name: "agy-plain", Agent: agyAgent})
-	plain, plainLaunch, _, ok, _ := n.agyWarmKeyFor(context.Background(), proto.ModelRunParams{Launcher: "agy-plain"}, false)
+	plain, plainLaunch, _, ok, _ := n.agyRuns().agyWarmKeyFor(context.Background(), proto.ModelRunParams{Launcher: "agy-plain"}, false)
 	if !ok || plain.Provider() != "" || strings.Contains(string(plainLaunch.SettingsJSON()), "modelProvider") {
 		t.Fatalf("sign-in managed launcher: ok=%v provider=%q settings=%s", ok, plain.Provider(), plainLaunch.SettingsJSON())
 	}

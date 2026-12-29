@@ -15,7 +15,7 @@ import (
 )
 
 func init() {
-	codexapptest.RunDesktopSeedChild(claudeInitAnswer, codexAppClient)
+	codexapptest.RunDesktopSeedChild(codexAppClient)
 }
 
 func TestWindowsDesktopSeedArguments(t *testing.T) {

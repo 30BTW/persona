@@ -26,11 +26,11 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
 	"github.com/nwverse/persona/server/internal/node/agentexec/cursor"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
@@ -132,8 +132,11 @@ func (n *Node) launcherCheckRun(ctx context.Context, name string, o launcherChec
 			return proto.LauncherCheck{Agent: agyAgent, NotLoggedIn: true, Error: "not logged in"}
 		}
 	}
-	if modelRunLauncherPurpose(ctx) && agent == agyAgent {
-		return n.agyModelRunCheck(ctx, name, model, prompts.RenderLauncherCheck())
+	if modelRunLauncherPurpose(ctx) {
+		invoker, _ := n.modelInvoker(agent)
+		if isolated, ok := invoker.(agentexec.ModelRunChecker); ok {
+			return isolated.CheckRun(ctx, name, model, prompts.RenderLauncherCheck())
+		}
 	}
 	if argv, ok := n.codexArgv(name); ok && n.codexOnSharedDaemon(argv) {
 		// codex exec runs in its own process and passes while a start, which joins the shared daemon, cannot.
@@ -185,7 +188,7 @@ func (n *Node) launcherCheckRun(ctx context.Context, name string, o launcherChec
 		}
 	}
 	if profile {
-		return n.agyModelRunCheck(ctx, name, model, prompt)
+		return n.agyRuns().CheckRun(ctx, name, model, prompt)
 	}
 	if agent == cursorAgent && n.cursorACPEnabled() {
 		// Default Cursor health check: run `cursor-agent acp` initialize handshake and close immediately,
@@ -258,7 +261,7 @@ func (n *Node) launcherCheckRun(ctx context.Context, name string, o launcherChec
 		cmd := loginShell(ctx, line)
 		cmd.Env = turn.env
 		if agent == "codex" || agent == agyAgent {
-			cmd.Env = append(cmd.Environ(), modelSourceEnvironment(modelRunSource("launcher.check"), n.bin)...)
+			cmd.Env = append(cmd.Environ(), modelswitch.ModelSourceEnvironment(modelRunSource("launcher.check"), n.bin)...)
 		} // nil (the node's own) but for an assistant turn
 		killGroupOnCancel(cmd)
 		out, err := cmd.CombinedOutput()
@@ -517,78 +520,6 @@ func (n *Node) agyNativeNotLoggedIn(ctx context.Context) bool {
 		agy.NativeLauncherSnapshotVerified(launcherCache.list, launcherCache.scripts, launcherCache.agyEnvs)
 	launcherCache.Unlock()
 	return agy.NativeNotLoggedIn(n.home, cachedBin, snapshotOK, agyRuntimeGOOS, agy.KeychainStampFn)
-}
-
-// agyModelRunCheck probes an Antigravity launcher through the isolated model.run path (HOME=isoHome, strict zero-tool
-// settings) so background model_config.* tests expose wrapper or isolation failures instead of returning a false
-// positive from an unisolated interactive probe.
-func (n *Node) agyModelRunCheck(ctx context.Context, name, model, prompt string) proto.LauncherCheck {
-	_, managed := n.managedLauncher(name)
-	rt := n.runtimeOf(name)
-	builtinAgyBacked := false
-	quotaScope := ""
-	if id, profile := strings.CutPrefix(name, agyProfilePrefix); profile {
-		quotaScope = agyProfileScope(id)
-	} else if rt != nil && !managed {
-		if !n.isBuiltinAgyRuntime(rt) {
-			return proto.LauncherCheck{
-				Agent: agyAgent,
-				Error: fmt.Sprintf("%s runs on runtime %s, which can't answer model.run requests", name, rt.label()),
-			}
-		}
-		builtinAgyBacked = true
-		rt.mu.Lock()
-		runtimeName := rt.hello.Runtime
-		rt.mu.Unlock()
-		quotaScope = n.runtimeQuotaScope(runtimeName, name)
-	} else if !managed {
-		for _, l := range usagequota.LauncherQuotaScopes(n.cachedLaunchers(), realPath) {
-			if l.Name == name {
-				quotaScope = l.QuotaScope
-				break
-			}
-		}
-	}
-
-	ctx, cancel := context.WithTimeout(ctx, launcherCheckDeadline(ctx))
-	defer cancel()
-	timedOut := &rpc.Error{
-		Code:    proto.CodeModelRunTimeout,
-		Message: fmt.Sprintf("no answer in %s", launcherCheckTimeout.Round(time.Second)),
-	}
-	start := time.Now()
-	ans, err := n.RunAgyModel(ctx, proto.ModelRunParams{
-		Launcher: name,
-		Model:    model,
-		Prompt:   prompt,
-		Purpose:  "launcher.check",
-	}, builtinAgyBacked, timedOut)
-	res := proto.LauncherCheck{
-		Agent:      agyAgent,
-		QuotaScope: quotaScope,
-		Millis:     int(time.Since(start).Milliseconds()),
-	}
-	if err != nil {
-		if errors.Is(err, timedOut) || ctx.Err() != nil {
-			res.Error = timedOut.Message
-			return res
-		}
-		msg := strings.TrimPrefix(err.Error(), "model.run: ")
-		res.Error = checkOutput(msg)
-		if res.Error == "" {
-			res.Error = clipText(redactCheck(msg), 400)
-		}
-		return res
-	}
-	answer := clipText(textfmt.StripTerminalEscapes(ans.Text), 200)
-	if answer == "" {
-		res.Error = "empty answer"
-		return res
-	}
-	res.OK = true
-	res.Model = ans.Model
-	res.Answer = answer
-	return res
 }
 
 // agyRemoteWrapperCheck checks a wrapper or alias that runs agy on remote agents by asking it for its models: agy

@@ -23,6 +23,7 @@ import (
 	"github.com/nwverse/persona/server/internal/modelhttp/sourceproxy"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexmodel"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/node/launchhook"
@@ -451,10 +452,6 @@ func shellAgentPath(ctx context.Context, bin string) (string, bool) {
 
 func claudeExecutable() (string, error) { return agentExecutable("claude") }
 
-func canProbeManagedClaudeDirectly() bool { return canProbeManagedDirectly("claude") }
-
-func canProbeManagedCodexDirectly() bool { return canProbeManagedDirectly("codex") }
-
 func managedProbeExecutable(agent string) string {
 	path := agentExecutableOnDisk(agent)
 	if path == "" && agent == "codex" {
@@ -514,7 +511,7 @@ type launcherEnvResponse struct {
 	// whose version the node checked. An older node sends neither: no catalog, as before.
 	CodexCatalogURL   string `json:"codex_catalog_url"`
 	CodexCatalogCodex string `json:"codex_catalog_codex"`
-	// the node's PERSONA_MODEL_SOURCE_HOSTS, which a pane's shell need not carry (adoptSourceHosts). An older node
+	// the node's PERSONA_MODEL_SOURCE_HOSTS, which a pane's shell need not carry (modelswitch.AdoptSourceHosts). An older node
 	// does not send it: the process's own, as before.
 	ModelSourceHosts string `json:"model_source_hosts"`
 	// DisableOneMillionSuffix keeps bare gateway model IDs unmarked when resolving [1m] tier aliases at launch.
@@ -634,9 +631,9 @@ func Launch(ctx context.Context, name string, args []string, ticket string) erro
 		env = append(withoutEnv(env, envNames(secrets)), secrets...)
 	}
 	catalog := resp.CodexCatalogURL
-	// The node checked another codex than this one (another PATH): this one is asked, within codexVersionTimeout. That
+	// The node checked another codex than this one (another PATH): this one is asked, within the version probe timeout. That
 	// is after the node answered (not part of LaunchNodeWait), and a fresh process has no version kept.
-	if catalog != "" && !sameFile(exe, resp.CodexCatalogCodex) && !codexReadsCatalog(codexVersionAt(context.Background(), exe)) {
+	if catalog != "" && !sameFile(exe, resp.CodexCatalogCodex) && !codexmodel.ReadsCatalog(codexVersionAt(context.Background(), exe)) {
 		catalog = ""
 	}
 	argv, env, err = owner.postTicketArgv(name, nodeDir, &resp, args, argv, env, catalog)
@@ -904,7 +901,7 @@ func (n *Node) launcherEnv(name string) map[string]any {
 		out["no_proxy_merge"] = n.userNoProxy(l)
 	}
 	if hosts := strings.TrimSpace(os.Getenv(modelhttp.SourceHostsEnv)); hosts != "" && (l.AgentType() == "codex" || l.AgentType() == agyAgent) {
-		out["model_source_hosts"] = hosts // a pane's shell need not carry the node's allowlist (adoptSourceHosts)
+		out["model_source_hosts"] = hosts // a pane's shell need not carry the node's allowlist (modelswitch.AdoptSourceHosts)
 	}
 	return out
 }
@@ -1154,10 +1151,10 @@ func (o *codexLaunchOwner) prepareNative(ctx context.Context, resp *launcherEnvR
 	if err := guardCodexWritableSymlinks(ctx, argv, env, cwd, home); err != nil {
 		return "", nil, nil, err
 	}
-	if hosts := adoptSourceHosts(resp.ModelSourceHosts); hosts != "" {
+	if hosts := modelswitch.AdoptSourceHosts(resp.ModelSourceHosts); hosts != "" {
 		env = append(withoutEnv(env, []string{modelhttp.SourceHostsEnv}), hosts)
 	}
-	argv, env = codexModelSource(argv, env, cwd, home)
+	argv, env = modelswitch.CodexModelSource(argv, env, cwd, home)
 	return exe, argv, env, nil
 }
 
@@ -1186,7 +1183,7 @@ type agyLaunchOwner struct {
 }
 
 func (o *agyLaunchOwner) prepareNative(_ context.Context, resp *launcherEnvResponse, exe string, argv, env []string) (string, []string, []string, error) {
-	if hosts := adoptSourceHosts(resp.ModelSourceHosts); hosts != "" {
+	if hosts := modelswitch.AdoptSourceHosts(resp.ModelSourceHosts); hosts != "" {
 		env = append(withoutEnv(env, []string{modelhttp.SourceHostsEnv}), hosts)
 	}
 	return exe, argv, env, nil

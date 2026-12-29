@@ -950,6 +950,7 @@ go server/internal/node/agentexec/agy core
 go server/internal/node/agentexec/agy/agyfulltext core
 go server/internal/node/agentexec/agy/agygeminidir core
 go server/internal/node/agentexec/agy/agyinput core
+go server/internal/node/agentexec/agy/agymodels core
 go server/internal/node/agentexec/agy/agyplan core
 go server/internal/node/agentexec/agy/agyprocs core
 go server/internal/node/agentexec/agy/filelinks core
@@ -960,8 +961,10 @@ go server/internal/node/agentexec/agy/quota core
 go server/internal/node/agentexec/agy/transcript core
 go server/internal/node/agentexec/agy/turnfsm core
 go server/internal/node/agentexec/agy/usagedir core
+go server/internal/node/agentexec/catalogsupport core
 go server/internal/node/agentexec/cindy core
 go server/internal/node/agentexec/claude core
+go server/internal/node/agentexec/claude/claudemodels core
 go server/internal/node/agentexec/claude/desktop core
 go server/internal/node/agentexec/claude/inputbox core
 go server/internal/node/agentexec/claude/peer core
@@ -978,6 +981,7 @@ go server/internal/node/agentexec/codex/codexhome core
 go server/internal/node/agentexec/codex/codexhooks core
 go server/internal/node/agentexec/codex/codexlivetools core
 go server/internal/node/agentexec/codex/codexmodel core
+go server/internal/node/agentexec/codex/codexmodels core
 go server/internal/node/agentexec/codex/codexresume core
 go server/internal/node/agentexec/codex/codexrewrite core
 go server/internal/node/agentexec/codex/codexspare core
@@ -991,6 +995,7 @@ go server/internal/node/agentexec/light core
 go server/internal/node/agentexec/modelpool core
 go server/internal/node/agentexec/modelswitch core
 go server/internal/node/agentexec/modelswitch/claudemodelpick core
+go server/internal/node/agentexec/omp core
 go server/internal/node/agentexec/remotedriver core
 go server/internal/node/agentexec/runtimereg core
 go server/internal/node/agentexec/t3code core
@@ -1064,7 +1069,6 @@ go server/internal/node/machineops/local/portscan core
 go server/internal/node/machineops/machinesexec core
 go server/internal/node/machineops/probe core
 go server/internal/node/mcpcatalog core
-go server/internal/node/modelrunreg core
 go server/internal/node/netdiag core
 go server/internal/node/nodekit core
 go server/internal/node/nodekit/systemprompttest core

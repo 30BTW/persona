@@ -82,7 +82,7 @@ func TestAgyWarmShellLauncherKeepsFileSignIn(t *testing.T) {
 	t.Setenv(agy.FileSignInEnv, "")
 	os.Unsetenv(agy.FileSignInEnv)
 	for _, token := range []bool{true, false} {
-		cmd, err := (&Node{}).buildAgyWarmCmd(proto.ModelRunParams{Launcher: "agy"}, false, modelpool.Launch{}, t.TempDir(), agyTokenIso(t, token, token))
+		cmd, err := (&Node{}).agyRuns().buildAgyWarmCmd(proto.ModelRunParams{Launcher: "agy"}, false, modelpool.Launch{}, t.TempDir(), agyTokenIso(t, token, token))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -156,7 +156,7 @@ func TestAgyLauncherModelsKeepsFileSignIn(t *testing.T) {
 	os.Unsetenv("ANTIGRAVITY_CLI_CONFIG_DIR")
 	for _, token := range []bool{true, false} {
 		home, _ := agyTokenHome(t, token)
-		cmd, err := (&Node{home: home}).agentModelsCommand(context.Background(), "agy", agyAgent, t.TempDir())
+		cmd, err := modelsCommand(context.Background(), &Node{home: home}, "agy", agyAgent, t.TempDir())
 		if err != nil {
 			t.Fatal(err)
 		}

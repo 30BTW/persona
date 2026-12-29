@@ -47,9 +47,9 @@ func TestModelRunCodexWindowsScript(t *testing.T) {
 				t.Fatal(err)
 			}
 			n := &Node{}
-			answer, err := n.RunCodexModel(t.Context(), proto.ModelRunParams{Launcher: tc.name, Prompt: "prompt bytes", System: "system bytes"}, dir, context.DeadlineExceeded)
+			answer, err := invokeModel(t.Context(), n, "codex", proto.ModelRunParams{Launcher: tc.name, Prompt: "prompt bytes", System: "system bytes"})
 			if err == nil || !strings.Contains(err.Error(), "cannot isolate Codex launcher") {
-				t.Fatalf("RunCodexModel(%s) = %+v, err=%v; want fail-closed isolation error", tc.name, answer, err)
+				t.Fatalf("codex run of %s = %+v, err=%v; want fail-closed isolation error", tc.name, answer, err)
 			}
 			if _, statErr := os.Stat(sentinel); !os.IsNotExist(statErr) {
 				t.Fatalf("unaudited .ps1 wrapper %s was executed", tc.name)
@@ -69,7 +69,7 @@ func TestModelRunCodexWindowsLive(t *testing.T) {
 	defer cancel()
 	n := &Node{bin: os.Getenv("PERSONA_TEST_SOURCE_BIN")}
 	start := time.Now()
-	answer, err := n.RunCodexModel(ctx, proto.ModelRunParams{Launcher: "codex", Prompt: "Reply ok.", System: "Reply briefly."}, t.TempDir(), context.DeadlineExceeded)
+	answer, err := invokeModel(ctx, n, "codex", proto.ModelRunParams{Launcher: "codex", Prompt: "Reply ok.", System: "Reply briefly."})
 	t.Logf("elapsed=%s answer=%q error=%v", time.Since(start), answer.Text, err)
 	if err != nil || answer.Text != "ok" {
 		t.Fatalf("background turn: answer=%q error=%v", answer.Text, err)

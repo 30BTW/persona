@@ -80,10 +80,6 @@ type HistoryReader interface {
 	ReadHistory(context.Context, proto.ItemsWindowRequest) (proto.ItemsWindow, error)
 }
 
-type ModelCatalog interface {
-	Models(context.Context, LaunchPlan) (proto.LauncherModels, error)
-}
-
 type UsageReader interface {
 	ReadUsage(context.Context, proto.Launcher) ([]proto.UsageNodeAccount, error)
 }

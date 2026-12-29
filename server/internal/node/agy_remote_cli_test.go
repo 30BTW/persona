@@ -241,7 +241,7 @@ func TestAgyRemoteLauncherRefusesModelRun(t *testing.T) {
 		if plan, err := n.resolveLauncherPlan(t.Context(), proto.Launcher{Name: name}, agentexec.HealthProbe); err != nil || string(plan.Adapter.Family) != agyAgent {
 			t.Fatalf("resolveLauncherPlan(%s) = %+v, %v, want agy", name, plan.Adapter, err)
 		}
-		_, err := n.RunAgyModel(t.Context(), proto.ModelRunParams{Launcher: name}, false, nil)
+		_, err := invokeModel(t.Context(), n, agyAgent, proto.ModelRunParams{Launcher: name})
 		if err == nil || !strings.Contains(err.Error(), "remote agents") {
 			t.Fatalf("%s: model run = %v, want a pane-only refusal", name, err)
 		}

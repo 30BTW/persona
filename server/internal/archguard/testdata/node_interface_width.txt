@@ -163,7 +163,6 @@ machineops/local.FileReadHost                     4
 screenport.Host                                   4
 screenport.Links                                  4
 sessionexec/assistant.ModeEditor                  4
-agentexec.ModelRunHost                            3
 agentexec/agy.DesktopBridgePeer                   3
 agentexec/agy.QueueHost                           3
 agentexec/agy/transcript.CheckpointStore          3

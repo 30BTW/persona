@@ -227,7 +227,7 @@ func TestAgentModelsCommandFindsCLIFromBashProfileOnMac(t *testing.T) {
 	n, _ := testNode(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	cmd, err := n.agentModelsCommand(ctx, "claude", "claude", t.TempDir())
+	cmd, err := modelsCommand(ctx, n, "claude", "claude", t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

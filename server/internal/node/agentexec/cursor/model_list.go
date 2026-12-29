@@ -1,4 +1,4 @@
-package runtimeextras
+package cursor
 
 import (
 	"bufio"
@@ -12,9 +12,9 @@ import (
 	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
-// CursorModelList parses `cursor-agent models` output ("<id> - <display name> [(current, default)]") and folds
+// modelList parses `cursor-agent models` output ("<id> - <display name> [(current, default)]") and folds
 // multi-level effort variants into one row per base model (keeping -fast tracks as their own folded row).
-func CursorModelList(out []byte) ([]proto.AgentModel, error) {
+func modelList(out []byte) ([]proto.AgentModel, error) {
 	type rawEntry struct {
 		id        string
 		name      string

@@ -266,7 +266,7 @@ var TraeX = DriverDescriptor{
 		InteractiveSession: true,
 		HostedAssistant:    true,
 		// model.run is not wired for traex: modelRunAgentSupported excludes it
-		// and node modelrunreg registers only claude/codex/agy. Keep both the
+		// and the node has invokers for claude/codex/agy only. Keep both the
 		// invocation and behavior flags false until that path exists.
 		ModelInvocation: false,
 		ModelDiscovery:  true,

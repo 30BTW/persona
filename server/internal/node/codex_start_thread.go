@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdaemon"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/node/secgate"
 	"github.com/nwverse/persona/server/internal/node/secgate/readonlyreport"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -259,7 +260,7 @@ func (n *Node) prepareCodexEffort(ctx context.Context, launch host.Launcher, arg
 	}
 	// Process-specific attribution headers depend on environment bindings that a
 	// shared daemon cannot inherit. Preserve that launcher's native configuration.
-	if sourced, _ := codexModelSource(argv, append(os.Environ(), modelSourceEnvironment(e.Source, n.bin)...), cwd, n.home); len(sourced) != len(argv) {
+	if sourced, _ := modelswitch.CodexModelSource(argv, append(os.Environ(), modelswitch.ModelSourceEnvironment(e.Source, n.bin)...), cwd, n.home); len(sourced) != len(argv) {
 		return nil, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)

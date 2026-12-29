@@ -4,12 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/nwverse/persona/server/internal/host"
-	"github.com/nwverse/persona/server/internal/identity"
-	"github.com/nwverse/persona/server/internal/modelhttp"
-	"github.com/nwverse/persona/server/internal/node/codexapptest"
-	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/rpc"
 	"net"
 	"os"
 	"path/filepath"
@@ -20,6 +14,14 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/modelhttp"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
+	"github.com/nwverse/persona/server/internal/node/codexapptest"
+	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 // Universal codex helpers for every node compile shard. Mechanically split from the former
@@ -62,7 +64,7 @@ func sourceCodexFixture(t *testing.T, config string) (string, string, []string) 
 	if err := os.Mkdir(filepath.Join(cwd, ".git"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	env := modelSourceEnvironment(modelhttp.Source{Role: "task_agent", Todo: "todo_123"}, "/example/personad")
+	env := modelswitch.ModelSourceEnvironment(modelhttp.Source{Role: "task_agent", Todo: "todo_123"}, "/example/personad")
 	return home, cwd, env
 }
 
@@ -745,7 +747,7 @@ func cxToday(lines string) string {
 	})
 }
 
-// catalogEntry is a Codex model entry with every field Codex requires (codexCatalogFields), and a few it reads.
+// catalogEntry is a Codex model entry with every field Codex requires (codexmodel.CatalogFields), and a few it reads.
 func catalogEntry(slug, visibility string, levels ...string) map[string]any {
 	ls := []map[string]any{}
 	for _, l := range levels {

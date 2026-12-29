@@ -22,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexask"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codextakeover"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/node/launchhook"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/secgate"
@@ -350,7 +351,7 @@ func (n *Node) startCodex(ctx context.Context, launch host.Launcher, cwd, launch
 	file := filepath.Join(dir, "start.json")
 	owner, _ := launch.(interface{ Kind() string })
 	isolateHooks := owner != nil && owner.Kind() == host.Orca
-	b, _ := json.Marshal(codexStartFile{Visitor: execution.Visitor, Source: execution.Source, SourceHosts: sourceHostsFor(execution.Source), Argv: argv, Prompt: filePrompt, Agent: herdrAgentFor(launch, "codex"), IsolateHooks: isolateHooks, Dir: cwd, ReadonlyReportToken: fileReportToken})
+	b, _ := json.Marshal(codexStartFile{Visitor: execution.Visitor, Source: execution.Source, SourceHosts: modelswitch.SourceHostsFor(execution.Source), Argv: argv, Prompt: filePrompt, Agent: herdrAgentFor(launch, "codex"), IsolateHooks: isolateHooks, Dir: cwd, ReadonlyReportToken: fileReportToken})
 	if err := os.WriteFile(file, b, 0o600); err != nil {
 		return nil, err
 	}
@@ -790,10 +791,10 @@ func codexRunnerPorts() codexstart.RunnerPorts {
 		OpGuardCarrier:         func() string { return secgate.OpGuardBinCarrierEnv },
 		OpGuardBinDir:          secgate.OpGuardBinDir,
 		NodeDataDir:            nodeclient.DataDir,
-		ModelSourceEnv:         modelSourceEnvironment,
-		AdoptSourceHosts:       adoptSourceHosts,
+		ModelSourceEnv:         modelswitch.ModelSourceEnvironment,
+		AdoptSourceHosts:       modelswitch.AdoptSourceHosts,
 		EnvNames:               envNames,
-		CodexModelSource:       codexModelSource,
+		CodexModelSource:       modelswitch.CodexModelSource,
 		GuardSymlinks:          guardCodexWritableSymlinks,
 		IdentityDataDir:        identity.DataDir,
 		InnerSandboxReason:     codexInnerReason,

@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -318,7 +319,7 @@ func TestProbeInBashAndZsh(t *testing.T) {
 				if p.Agent != "claude" || !slices.Equal(p.Args, tc.args) || p.Env["FOO"] != tc.foo {
 					t.Errorf("%s: agent %q, args %q, FOO %q", tc.launcher, p.Agent, p.Args, p.Env["FOO"])
 				}
-				if err := forwardedModel(p, "m-1"); err != nil {
+				if err := modelswitch.ForwardedModel(p.Agent, p.Args, "m-1"); err != nil {
 					t.Errorf("%s: %v", tc.launcher, err)
 				}
 			}

@@ -37,25 +37,25 @@ func TestClaudeModelDiscoveryProjectsOwnSettingsDefault(t *testing.T) {
 		`{"type":"control_response","response":{"subtype":"success","request_id":"persona-models","response":{"models":[`+
 		`{"value":"default","resolvedModel":"claude-opus-5-5","displayName":"Default (recommended)"},`+
 		`{"value":"claude-fable-5-2[1m]","resolvedModel":"claude-fable-5-2[1m]","displayName":"Fable","supportsEffort":true,"supportedEffortLevels":["low","high","max"]}]}}}`+"'\n")
-	got, _, err := n.listAgentModels(context.Background(), "mine", "claude")
+	got, err := modelsOf(context.Background(), n, "mine", "claude")
 	if err != nil || len(got) != 2 || got[0].Default || got[0].Resolved != "claude-opus-5-5" || !got[1].Default || got[1].DefaultEffort != "high" {
 		t.Fatalf("discovery: %+v (%v)", got, err)
 	}
 	// The probe's differential Env excludes an inherited shell variable. That variable still beats effortLevel.
 	t.Setenv("CLAUDE_CODE_EFFORT_LEVEL", "low")
-	inherited, _, err := n.listAgentModels(context.Background(), "mine", "claude")
+	inherited, err := modelsOf(context.Background(), n, "mine", "claude")
 	if err != nil || !inherited[1].Default || inherited[1].DefaultEffort != "low" {
 		t.Fatalf("inherited shell effort: %+v (%v)", inherited, err)
 	}
 	if err := os.WriteFile(filepath.Join(home, ".zshrc"), []byte("mine() { command claude --model claude-opus-5-5 \"$@\"; }\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	overridden, _, err := n.listAgentModels(context.Background(), "mine", "claude")
+	overridden, err := modelsOf(context.Background(), n, "mine", "claude")
 	if err != nil || !overridden[0].Default || overridden[1].Default {
 		t.Fatalf("settings replaced a known command-line model: %+v (%v)", overridden, err)
 	}
 	// A plain Claude launcher has no own settings; account recommendations stay intact.
-	plain, _, err := n.listAgentModels(context.Background(), "claude", "claude")
+	plain, err := modelsOf(context.Background(), n, "claude", "claude")
 	if err != nil || !plain[0].Default || plain[1].Default {
 		t.Fatalf("plain Claude: %+v (%v)", plain, err)
 	}
@@ -73,7 +73,7 @@ func TestLocalCLIDefaultClaudeMaxWarningAndManagedExclusion(t *testing.T) {
 	n := &Node{home: home}
 	n.setManaged([]proto.ManagedLauncher{{Name: "managed-claude", Model: "claude-opus-5-5"}})
 
-	got := n.localCLIDefault("claude", "claude", configuredDefaultCatalog())
+	got := localDefault(n, "claude", "claude", configuredDefaultCatalog())
 	if got == nil || got.Model != "claude-fable-5-2[1m]" || got.ModelName != "Fable" || got.Effort != "" ||
 		got.OriginFile != "~/.claude/settings.json" || got.SettingsTarget != "claude" || got.Warning == "" {
 		t.Fatalf("unexpected claude local default: %+v", got)
@@ -81,7 +81,7 @@ func TestLocalCLIDefaultClaudeMaxWarningAndManagedExclusion(t *testing.T) {
 	if strings.Contains(got.OriginFile, home) {
 		t.Fatalf("OriginFile must never leak absolute host path: %q", got.OriginFile)
 	}
-	if managed := n.localCLIDefault("claude", "managed-claude", configuredDefaultCatalog()); managed != nil {
+	if managed := localDefault(n, "claude", "managed-claude", configuredDefaultCatalog()); managed != nil {
 		t.Fatalf("managed launcher must not inherit unmanaged local CLI default, got %+v", managed)
 	}
 }
@@ -173,16 +173,12 @@ printf '{"type":"control_response","response":{"subtype":"success","request_id":
 		{"gw_offers_fable", "default,opus,sonnet,haiku,fable,claude-fable-5-2"}, {"official_api", "default,opus,sonnet,haiku,fable"},
 		{"official_default", "default,opus,sonnet,haiku,fable"}, {"claude", "default,opus,sonnet,haiku,fable"},
 	} {
-		models, _, err := n.listAgentModels(context.Background(), tc.launcher, "claude")
+		models, err := modelsOf(context.Background(), n, tc.launcher, "claude")
 		if err != nil {
-			t.Fatalf("listAgentModels(%s): %v", tc.launcher, err)
+			t.Fatalf("models of %s: %v", tc.launcher, err)
 		}
 		if got := strings.Join(modelIDs(models), ","); got != tc.want {
 			t.Fatalf("%s: got %s, want %s", tc.launcher, got, tc.want)
 		}
-	}
-	raw := []proto.AgentModel{{ID: "default", Resolved: "example-pro", Default: true}, {ID: "fable", Resolved: "claude-fable-5-2"}}
-	if got := n.filterDiscoveredGatewayTiers(context.Background(), "managed_gw", home, raw); len(got) != len(raw) {
-		t.Fatalf("managed launcher filtered: %+v", got)
 	}
 }
