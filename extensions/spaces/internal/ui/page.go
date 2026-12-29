@@ -81,9 +81,17 @@ type ctx struct {
 // errKeep ends a storage update without saving: nothing changed, or the change was refused.
 var (
 	errKeep             = errors.New("keep")
+	errNilRequest       = errors.New("spaces ui: missing request")
 	errMissingSpace     = errors.New("找不到这个空间，它可能刚被删掉了。请刷新后再看")
 	errCrossSpaceEntity = errors.New("找不到这一条，它可能刚被删掉了，或不在当前空间里。请返回列表再看")
 )
+
+func checkCtx(ctx context.Context) error {
+	if ctx == nil {
+		return nil
+	}
+	return ctx.Err()
+}
 
 // actions are the handlers of the actions, keyed by the part of the action id before ':'. The part after it is the
 // argument. A handler returns nil to draw the page again from the state it changed, or a result; an error is refused
@@ -137,15 +145,30 @@ var readActions = map[string]bool{
 }
 
 // Page draws the nav page for the request.
-func (a *App) Page(_ context.Context, r *ext.UIRequest) (*wire.View, error) {
-	return a.render(newCtx(a, r))
+func (a *App) Page(ctx context.Context, r *ext.UIRequest) (*wire.View, error) {
+	if err := checkCtx(ctx); err != nil {
+		return nil, err
+	}
+	if r == nil {
+		return nil, errNilRequest
+	}
+	return a.render(ctx, newCtx(a, r))
 }
 
 // Card draws the overview card: the spaces in one glance, and the entities in progress.
-func (a *App) Card(_ context.Context, r *ext.UIRequest) (*wire.View, error) {
+func (a *App) Card(ctx context.Context, r *ext.UIRequest) (*wire.View, error) {
+	if err := checkCtx(ctx); err != nil {
+		return nil, err
+	}
+	if r == nil {
+		return nil, errNilRequest
+	}
 	c := newCtx(a, r)
 	var v *wire.View
 	err := a.st.View(func(b *kernel.Base) error {
+		if err := checkCtx(ctx); err != nil {
+			return err
+		}
 		c.b = b
 		v = c.card()
 		return nil
@@ -159,15 +182,21 @@ func (a *App) Card(_ context.Context, r *ext.UIRequest) (*wire.View, error) {
 // Act answers an action on the nav page. A change is saved as one update; a refused change saves nothing and shows
 // its message as a toast. The answer is the page drawn from the resulting state unless the handler gave a push or a
 // pop.
-func (a *App) Act(_ context.Context, r *ext.UIRequest) (*wire.ActionResult, error) {
+func (a *App) Act(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult, error) {
+	if err := checkCtx(ctx); err != nil {
+		return nil, err
+	}
+	if r == nil {
+		return nil, errNilRequest
+	}
 	c := newCtx(a, r)
 	key, arg, _ := strings.Cut(r.Action, ":")
 	if key == "itinerary" {
-		return a.navigateTrip(c, arg)
+		return a.navigateTrip(ctx, c, arg)
 	}
 	fn, ok := actions[key]
 	if !ok {
-		v, err := a.render(c)
+		v, err := a.render(ctx, c)
 		if err != nil {
 			return nil, err
 		}
@@ -179,9 +208,16 @@ func (a *App) Act(_ context.Context, r *ext.UIRequest) (*wire.ActionResult, erro
 		changed bool
 	)
 	st0 := c.st
+	if st0.J != nil {
+		j := *st0.J
+		st0.J = &j
+	}
 	var err error
 	if readActions[key] {
 		err = a.st.View(func(b *kernel.Base) error {
+			if err := checkCtx(ctx); err != nil {
+				return err
+			}
 			c.b = b
 			c.resolve()
 			res, refused = fn(c, arg)
@@ -189,6 +225,9 @@ func (a *App) Act(_ context.Context, r *ext.UIRequest) (*wire.ActionResult, erro
 		})
 	} else {
 		err = a.st.Update(func(b *kernel.Base, _ time.Time) error {
+			if err := checkCtx(ctx); err != nil {
+				return err
+			}
 			c.b = b
 			if err := c.resolveMutation(key); err != nil {
 				refused = err
@@ -231,7 +270,7 @@ func (a *App) Act(_ context.Context, r *ext.UIRequest) (*wire.ActionResult, erro
 		res = &wire.ActionResult{}
 	}
 	if res.View == nil && res.Push == nil && !res.Pop {
-		v, err := a.render(c)
+		v, err := a.render(ctx, c)
 		if err != nil {
 			return nil, err
 		}
@@ -265,10 +304,16 @@ func (st *state) clean() {
 }
 
 // render draws the nav page for the state of c and returns it with that state.
-func (a *App) render(c *ctx) (*wire.View, error) {
+func (a *App) render(ctx context.Context, c *ctx) (*wire.View, error) {
+	if err := checkCtx(ctx); err != nil {
+		return nil, err
+	}
 	c.st.clean()
 	var v *wire.View
 	err := a.st.View(func(b *kernel.Base) error {
+		if err := checkCtx(ctx); err != nil {
+			return err
+		}
 		c.b = b
 		var err error
 		v, err = c.route()

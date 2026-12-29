@@ -11,9 +11,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/nwverse/persona-extensions/extensions/spaces/internal/templates"
 	"github.com/nwverse/persona-extensions/extensions/spaces/internal/travel"
@@ -127,12 +129,23 @@ var table = []Tool{
 func Tools() []Tool { return slices.Clone(table) }
 
 // maxLineBytes caps one incoming JSON-RPC line so a malformed stream without newlines cannot grow unboundedly.
-const maxLineBytes = 8 << 20
+const (
+	maxLineBytes = 8 << 20
+	maxJSONDepth = 64
+)
+
+var rawMessageType = reflect.TypeOf(json.RawMessage(nil))
 
 // Serve reads requests from in, one JSON object per line, and writes one answer per request to out, until in ends or
 // ctx is done. A message without an id is a notification and is never answered. Each tool call runs on st: a read
 // through View, a write through Update, so a failed write saves nothing. now gives the time of a read.
 func Serve(ctx context.Context, in io.Reader, out io.Writer, st kernel.Storage, now func() time.Time) error {
+	if st == nil {
+		return errors.New("mcp: missing storage")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if now == nil {
 		now = time.Now
 	}
@@ -146,8 +159,18 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, st kernel.Storage, 
 		if cerr := ctx.Err(); cerr != nil {
 			return cerr
 		}
+		if err != nil && !errors.Is(err, io.EOF) {
+			return err
+		}
 		if len(bytes.TrimSpace(line)) > 0 {
-			if reply := s.handle(line); reply != nil {
+			reply, herr := s.handle(ctx, line)
+			if herr != nil {
+				return herr
+			}
+			if reply != nil {
+				if cerr := ctx.Err(); cerr != nil {
+					return cerr
+				}
 				if _, werr := out.Write(append(reply, '\n')); werr != nil {
 					return werr
 				}
@@ -155,9 +178,6 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, st kernel.Storage, 
 		}
 		if errors.Is(err, io.EOF) {
 			return nil
-		}
-		if err != nil {
-			return err
 		}
 	}
 }
@@ -203,28 +223,37 @@ type rpcError struct {
 	Message string `json:"message"`
 }
 
-// handle answers one line. It returns nil when the line gets no answer.
-func (s *server) handle(line []byte) []byte {
+// handle answers one line. It returns nil when the line gets no answer, or a non-nil error when ctx ends.
+func (s *server) handle(ctx context.Context, line []byte) ([]byte, error) {
+	if !utf8.Valid(line) || !json.Valid(line) {
+		return reply(nil, nil, &rpcError{Code: codeParse, Message: "Parse error"}), nil
+	}
 	var req request
-	if err := json.Unmarshal(line, &req); err != nil {
-		var syn *json.SyntaxError
-		if errors.As(err, &syn) {
-			return reply(nil, nil, &rpcError{Code: codeParse, Message: "Parse error"})
+	if err := validateJSONStruct(line, reflect.TypeOf(req)); err != nil {
+		if strings.Contains(err.Error(), `duplicate field "id"`) {
+			return reply(nil, nil, &rpcError{Code: codeInvalidRequest, Message: "Invalid Request"}), nil
 		}
-		return reply(answerID(req.ID), nil, &rpcError{Code: codeInvalidRequest, Message: "Invalid Request"})
+		_ = json.Unmarshal(line, &req)
+		return reply(answerID(req.ID), nil, &rpcError{Code: codeInvalidRequest, Message: "Invalid Request"}), nil
+	}
+	if err := json.Unmarshal(line, &req); err != nil {
+		return reply(answerID(req.ID), nil, &rpcError{Code: codeInvalidRequest, Message: "Invalid Request"}), nil
 	}
 	// An id that is not a string, a number or null is refused before anything runs; the answer carries id null.
 	if !validID(req.ID) {
-		return reply(nil, nil, &rpcError{Code: codeInvalidRequest, Message: "Invalid Request"})
+		return reply(nil, nil, &rpcError{Code: codeInvalidRequest, Message: "Invalid Request"}), nil
 	}
 	if req.JSONRPC != "2.0" || req.Method == nil {
-		return reply(req.ID, nil, &rpcError{Code: codeInvalidRequest, Message: "Invalid Request"})
+		return reply(req.ID, nil, &rpcError{Code: codeInvalidRequest, Message: "Invalid Request"}), nil
 	}
 	if len(req.ID) == 0 {
-		return nil
+		return nil, nil
 	}
-	result, rerr := s.dispatch(*req.Method, req.Params)
-	return reply(req.ID, result, rerr)
+	result, rerr, err := s.dispatch(ctx, *req.Method, req.Params)
+	if err != nil {
+		return nil, err
+	}
+	return reply(req.ID, result, rerr), nil
 }
 
 // validID reports whether a raw id is a string, a number or null, the only kinds JSON-RPC allows. An absent id (empty
@@ -249,19 +278,19 @@ func answerID(raw json.RawMessage) json.RawMessage {
 	return nil
 }
 
-// dispatch runs one method and returns its result, or the JSON-RPC error.
-func (s *server) dispatch(method string, params json.RawMessage) (any, *rpcError) {
+// dispatch runs one method and returns its result, a JSON-RPC error, or a fatal cancellation error.
+func (s *server) dispatch(ctx context.Context, method string, params json.RawMessage) (any, *rpcError, error) {
 	switch method {
 	case "initialize":
-		return initResult(), nil
+		return initResult(), nil, nil
 	case "ping":
-		return struct{}{}, nil
+		return struct{}{}, nil, nil
 	case "tools/list":
-		return toolList(), nil
+		return toolList(), nil, nil
 	case "tools/call":
-		return s.call(params)
+		return s.call(ctx, params)
 	}
-	return nil, &rpcError{Code: codeMethodNotFound, Message: "Method not found: " + method}
+	return nil, &rpcError{Code: codeMethodNotFound, Message: "Method not found: " + method}, nil
 }
 
 // reply encodes an answer. The encoding of a valid result cannot fail; one that does (a number that is not finite) is
@@ -313,6 +342,7 @@ func toolList() map[string]any {
 type callParams struct {
 	Name      string          `json:"name"`
 	Arguments json.RawMessage `json:"arguments"`
+	Meta      json.RawMessage `json:"_meta,omitempty"`
 }
 
 type textItem struct {
@@ -329,20 +359,26 @@ type callResult struct {
 
 // call runs a tool. An unknown tool or malformed params are protocol errors; everything the tool itself reports is an
 // error result carrying the kernel's sentence.
-func (s *server) call(params json.RawMessage) (any, *rpcError) {
+func (s *server) call(ctx context.Context, params json.RawMessage) (any, *rpcError, error) {
 	var p callParams
+	if err := validateJSONStruct(params, reflect.TypeOf(p)); err != nil {
+		return nil, &rpcError{Code: codeInvalidParams, Message: "Invalid params: " + err.Error()}, nil
+	}
 	if err := json.Unmarshal(params, &p); err != nil {
-		return nil, &rpcError{Code: codeInvalidParams, Message: "Invalid params: " + err.Error()}
+		return nil, &rpcError{Code: codeInvalidParams, Message: "Invalid params: " + err.Error()}, nil
 	}
 	t, ok := find(p.Name)
 	if !ok {
-		return nil, &rpcError{Code: codeInvalidParams, Message: "Unknown tool: " + p.Name}
+		return nil, &rpcError{Code: codeInvalidParams, Message: "Unknown tool: " + p.Name}, nil
 	}
-	data, err := s.run(t, p.Arguments)
+	data, err := s.runCtx(ctx, t, p.Arguments)
 	if err != nil {
-		return callResult{Content: []textItem{{Type: "text", Text: err.Error()}}, IsError: true}, nil
+		if ctx != nil && ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+			return nil, nil, err
+		}
+		return callResult{Content: []textItem{{Type: "text", Text: err.Error()}}, IsError: true}, nil, nil
 	}
-	return callResult{Content: []textItem{{Type: "text", Text: string(data)}}, StructuredContent: data}, nil
+	return callResult{Content: []textItem{{Type: "text", Text: string(data)}}, StructuredContent: data}, nil, nil
 }
 
 func find(name string) (Tool, bool) {
@@ -356,8 +392,22 @@ func find(name string) (Tool, bool) {
 // run executes a tool on the store and returns its answer as JSON. The answer is marshalled inside the store call, so
 // it never refers to the base after the call has returned.
 func (s *server) run(t Tool, raw json.RawMessage) ([]byte, error) {
+	return s.runCtx(context.Background(), t, raw)
+}
+
+func (s *server) runCtx(ctx context.Context, t Tool, raw json.RawMessage) ([]byte, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
 	var out []byte
 	do := func(b *kernel.Base, at time.Time) error {
+		if ctx != nil {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+		}
 		v, err := t.Run(b, at, raw)
 		if err != nil {
 			return err
@@ -379,12 +429,16 @@ func (s *server) run(t Tool, raw json.RawMessage) ([]byte, error) {
 	return out, err
 }
 
-// decode reads the arguments of a tool call. A property the schema does not list, or a value of the wrong type, is
+// decode reads the arguments of a tool call. Duplicate keys, case-folded keys,
+// unknown properties, invalid UTF-8, trailing tokens, and wrong types are
 // refused. Missing arguments decode to nothing.
 func decode(raw json.RawMessage, v any) error {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || string(trimmed) == "null" {
 		return nil
+	}
+	if err := validateJSONStruct(trimmed, reflect.TypeOf(v)); err != nil {
+		return fmt.Errorf("参数不对：%w", err)
 	}
 	d := json.NewDecoder(bytes.NewReader(trimmed))
 	d.DisallowUnknownFields()
@@ -392,6 +446,197 @@ func decode(raw json.RawMessage, v any) error {
 		return fmt.Errorf("参数不对：%w", err)
 	}
 	return nil
+}
+
+// validateJSONStruct enforces strict UTF-8, single-value EOF, bounded nesting,
+// no duplicate object keys at any decoded depth, and exact-case struct field
+// matching before encoding/json runs. RawMessage fields are structurally
+// skipped so downstream layers report protocol vs tool errors at their own
+// boundary.
+func validateJSONStruct(raw []byte, target reflect.Type) error {
+	if !utf8.Valid(raw) {
+		return errors.New("invalid UTF-8")
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	if err := walkStrictJSON(d, target, 0); err != nil {
+		return err
+	}
+	if _, err := d.Token(); !errors.Is(err, io.EOF) {
+		return errors.New("unexpected trailing JSON token")
+	}
+	return nil
+}
+
+func walkStrictJSON(d *json.Decoder, target reflect.Type, depth int) error {
+	if depth > maxJSONDepth {
+		return errors.New("JSON nesting depth exceeded")
+	}
+	if target == rawMessageType {
+		return skipStrictJSON(d, depth)
+	}
+	for target != nil && target.Kind() == reflect.Pointer {
+		target = target.Elem()
+	}
+	if target == rawMessageType {
+		return skipStrictJSON(d, depth)
+	}
+	tok, err := d.Token()
+	if err != nil {
+		return err
+	}
+	if tok == nil {
+		return nil
+	}
+	switch tok {
+	case json.Delim('{'):
+		var fields map[string]reflect.Type
+		var elem reflect.Type
+		if target != nil {
+			switch target.Kind() {
+			case reflect.Struct:
+				fields = exactJSONFields(target)
+			case reflect.Map:
+				elem = target.Elem()
+			}
+		}
+		seen := map[string]bool{}
+		for d.More() {
+			kt, err := d.Token()
+			if err != nil {
+				return err
+			}
+			key, ok := kt.(string)
+			if !ok {
+				return errors.New("expected object key")
+			}
+			if seen[key] {
+				return fmt.Errorf("duplicate field %q", key)
+			}
+			seen[key] = true
+			nextType := elem
+			if fields != nil {
+				ft, found := fields[key]
+				if !found {
+					return fmt.Errorf("json: unknown field %q", key)
+				}
+				nextType = ft
+			}
+			if err := walkStrictJSON(d, nextType, depth+1); err != nil {
+				return err
+			}
+		}
+		end, err := d.Token()
+		if err != nil {
+			return err
+		}
+		if end != json.Delim('}') {
+			return errors.New("expected object end")
+		}
+		return nil
+	case json.Delim('['):
+		var elem reflect.Type
+		if target != nil && (target.Kind() == reflect.Slice || target.Kind() == reflect.Array) {
+			elem = target.Elem()
+		}
+		for d.More() {
+			if err := walkStrictJSON(d, elem, depth+1); err != nil {
+				return err
+			}
+		}
+		end, err := d.Token()
+		if err != nil {
+			return err
+		}
+		if end != json.Delim(']') {
+			return errors.New("expected array end")
+		}
+		return nil
+	default:
+		if target != nil && target.Kind() == reflect.Struct && target != reflect.TypeOf(time.Time{}) {
+			return errors.New("expected JSON object")
+		}
+		return nil
+	}
+}
+
+func skipStrictJSON(d *json.Decoder, depth int) error {
+	if depth > maxJSONDepth {
+		return errors.New("JSON nesting depth exceeded")
+	}
+	tok, err := d.Token()
+	if err != nil {
+		return err
+	}
+	switch tok {
+	case json.Delim('{'):
+		for d.More() {
+			if _, err := d.Token(); err != nil {
+				return err
+			}
+			if err := skipStrictJSON(d, depth+1); err != nil {
+				return err
+			}
+		}
+		_, err := d.Token()
+		return err
+	case json.Delim('['):
+		for d.More() {
+			if err := skipStrictJSON(d, depth+1); err != nil {
+				return err
+			}
+		}
+		_, err := d.Token()
+		return err
+	default:
+		return nil
+	}
+}
+
+func exactJSONFields(t reflect.Type) map[string]reflect.Type {
+	out := map[string]reflect.Type{}
+	var collect func(reflect.Type)
+	collect = func(cur reflect.Type) {
+		for cur.Kind() == reflect.Pointer {
+			cur = cur.Elem()
+		}
+		if cur.Kind() != reflect.Struct {
+			return
+		}
+		var embedded []reflect.Type
+		for i := range cur.NumField() {
+			f := cur.Field(i)
+			tag := f.Tag.Get("json")
+			if tag == "-" {
+				continue
+			}
+			name, _, _ := strings.Cut(tag, ",")
+			if f.Anonymous && name == "" {
+				ft := f.Type
+				for ft.Kind() == reflect.Pointer {
+					ft = ft.Elem()
+				}
+				if ft.Kind() == reflect.Struct {
+					embedded = append(embedded, ft)
+					continue
+				}
+			}
+			if !f.IsExported() {
+				continue
+			}
+			if name == "" {
+				name = f.Name
+			}
+			if _, exists := out[name]; !exists {
+				out[name] = f.Type
+			}
+		}
+		for _, et := range embedded {
+			collect(et)
+		}
+	}
+	collect(t)
+	return out
 }
 
 // object is a JSON Schema object that refuses every property it does not list.

@@ -44,9 +44,11 @@ func (t *Trip) impact(proposals []proposal) Impact {
 	return Impact{Before: t.Report().Totals, IfAllAccepted: simulated.Report().Totals}
 }
 
-// ApplyImport runs inside Storage.Update. Rebuild the same preview and
-// validate the whole selection before installing any fields or issuing IDs.
-// Omitting an event, including one missing from a later file, does nothing.
+// ApplyImport runs inside Storage.Update. Reopen from the supplied base even
+// when a caller retains a Trip handle across another writer's commit, rebuild
+// the same preview, and validate the whole selection before installing any
+// fields or issuing IDs. Omitting an event, including one missing from a later
+// file, does nothing.
 func (t *Trip) ApplyImport(b *kernel.Base, now time.Time, in Import, preview string, items []Selection) (ImportResult, error) {
 	if preview == "" {
 		return ImportResult{}, ErrPreviewRequired
@@ -54,7 +56,14 @@ func (t *Trip) ApplyImport(b *kernel.Base, now time.Time, in Import, preview str
 	if len(items) == 0 {
 		return ImportResult{}, ErrSelection
 	}
-	fresh, err := Open(t.space, t.record.ID)
+	if b == nil || t == nil || t.space == nil || t.record == nil {
+		return ImportResult{}, ErrStale
+	}
+	sp, record, err := b.Find(t.record.ID)
+	if err != nil || sp.ID != t.space.ID || record.Type != "trip" {
+		return ImportResult{}, ErrStale
+	}
+	fresh, err := Open(sp, record.ID)
 	if err != nil {
 		return ImportResult{}, err
 	}
@@ -80,7 +89,7 @@ func (t *Trip) ApplyImport(b *kernel.Base, now time.Time, in Import, preview str
 			adds++
 		}
 	}
-	if len(t.space.Entities)+adds > kernel.MaxEntities {
+	if len(sp.Entities)+adds > kernel.MaxEntities {
 		return ImportResult{}, ErrImportLimit
 	}
 	next, err := fresh.withSchema(prepared.schema, now)
@@ -108,7 +117,7 @@ func (t *Trip) ApplyImport(b *kernel.Base, now time.Time, in Import, preview str
 		return ImportResult{}, err
 	}
 	result.Totals = after.Report().Totals
-	*t.space = *next
+	*sp = *next
 	b.Seq = trial.Seq
 	return result, nil
 }

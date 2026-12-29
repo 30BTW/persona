@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
@@ -12,7 +13,10 @@ import (
 
 // Page switches, pagination and previews need only a snapshot. In
 // particular they must not take the write lock or serialize the whole base.
-func (a *App) navigateTrip(c *ctx, arg string) (*wire.ActionResult, error) {
+func (a *App) navigateTrip(ctx context.Context, c *ctx, arg string) (*wire.ActionResult, error) {
+	if err := checkCtx(ctx); err != nil {
+		return nil, err
+	}
 	if arg == "open" {
 		c.st.J = &journeyState{Tab: "days"}
 	}
@@ -41,7 +45,7 @@ func (a *App) navigateTrip(c *ctx, arg string) (*wire.ActionResult, error) {
 	case choice != "open":
 		return &wire.ActionResult{Toast: c.tr("missing")}, nil
 	}
-	v, err := a.render(c)
+	v, err := a.render(ctx, c)
 	if err != nil {
 		return nil, err
 	}
