@@ -898,7 +898,10 @@ func buildMarkdownBrief(item pullRequest, activities []activity, t *texts, token
 		if status == "" {
 			status = t.markdownNone
 		}
-		approved := yesNo(reviewer.Approved || reviewer.Status == "APPROVED")
+		approved := t.markdownNo
+		if reviewer.Approved || reviewer.Status == "APPROVED" {
+			approved = t.markdownYes
+		}
 		reviewers = append(reviewers, fmt.Sprintf(t.markdownReviewerItem,
 			clipRunesBytes(label, maxMarkdownMetaRunes, maxMarkdownMetaBytes),
 			approved,

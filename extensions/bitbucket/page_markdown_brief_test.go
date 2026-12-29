@@ -555,3 +555,22 @@ func TestPRLinksWithSecretsAreOmitted(t *testing.T) {
 		})
 	}
 }
+
+func TestMarkdownBriefReviewerApprovalUsesLocaleWords(t *testing.T) {
+	pr, acts := markdownPR("Review", "Line one")
+	for _, locale := range []string{"en", "zh-Hans", "ja"} {
+		tx := textsFor(locale)
+		md := buildMarkdownBrief(pr, acts, tx, "")
+		wantYes := fmt.Sprintf(tx.markdownReviewerItem, "Reviewer (@reviewer)", tx.markdownYes, "APPROVED")
+		wantNo := fmt.Sprintf(tx.markdownReviewerItem, "Reviewer Two (@rev2)", tx.markdownNo, "NEEDS_WORK")
+		if !strings.Contains(md.Text, wantYes) {
+			t.Fatalf("%s brief missing localized approved reviewer %q: %q", locale, wantYes, md.Text)
+		}
+		if !strings.Contains(md.Text, wantNo) {
+			t.Fatalf("%s brief missing localized unapproved reviewer %q: %q", locale, wantNo, md.Text)
+		}
+		if locale != "en" && (strings.Contains(md.Text, "approved=yes") || strings.Contains(md.Text, "approved=no")) {
+			t.Fatalf("%s brief leaked English approval words: %q", locale, md.Text)
+		}
+	}
+}

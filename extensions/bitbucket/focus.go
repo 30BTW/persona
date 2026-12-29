@@ -115,46 +115,50 @@ func focusMatchKey(s string) string {
 	return strings.TrimSpace(cleanInlineText(s))
 }
 
-func focusUserMatches(u user, target string) bool {
+// focusUserMatches compares a remote user name or display name after
+// redaction, so matching never reveals whether a hidden secret equals a query.
+func focusUserMatches(u user, target, token string) bool {
 	if target == "" {
 		return true
 	}
-	return strings.EqualFold(focusMatchKey(u.Name), target) || strings.EqualFold(focusMatchKey(u.DisplayName), target)
+	name := focusMatchKey(redactedInline(u.Name, token))
+	display := focusMatchKey(redactedInline(u.DisplayName, token))
+	return strings.EqualFold(name, target) || strings.EqualFold(display, target)
 }
 
-func focusAuthorMatches(item pullRequest, author string) bool {
+func focusAuthorMatches(item pullRequest, author, token string) bool {
 	if author == "" {
 		return true
 	}
-	return focusUserMatches(item.Author.User, focusMatchKey(author))
+	return focusUserMatches(item.Author.User, focusMatchKey(author), token)
 }
 
-func focusReviewerMatches(item pullRequest, reviewer string) bool {
+func focusReviewerMatches(item pullRequest, reviewer, token string) bool {
 	if reviewer == "" {
 		return true
 	}
 	target := focusMatchKey(reviewer)
 	for _, entry := range item.Reviewers {
-		if focusUserMatches(entry.User, target) {
+		if focusUserMatches(entry.User, target, token) {
 			return true
 		}
 	}
 	return false
 }
 
-func focusPRMatchesQuery(item pullRequest, query string) bool {
+func focusPRMatchesQuery(item pullRequest, query, token string) bool {
 	needle := focusMatchText(query)
 	if needle == "" {
 		return true
 	}
 	fields := [...]string{
 		"#" + strconv.FormatInt(item.ID, 10),
-		item.Title,
-		item.Description,
-		item.FromRef.DisplayID,
-		item.ToRef.DisplayID,
-		item.Author.User.Name,
-		item.Author.User.DisplayName,
+		redactedInline(item.Title, token),
+		redactedMultiline(item.Description, token),
+		redactedInline(item.FromRef.DisplayID, token),
+		redactedInline(item.ToRef.DisplayID, token),
+		redactedInline(item.Author.User.Name, token),
+		redactedInline(item.Author.User.DisplayName, token),
 	}
 	for _, field := range fields {
 		if strings.Contains(focusMatchText(field), needle) {
@@ -221,18 +225,20 @@ type focusCounts struct {
 }
 
 // summarizeFocus filters scanned pull requests by author, reviewer, query and
-// filter, keeping the scanned order (Bitbucket returns newest first).
-func summarizeFocus(scan focusScan, args focusArgs) ([]pullRequest, focusCounts) {
+// filter, keeping the scanned order (Bitbucket returns newest first). Remote
+// text fields are redacted before matching so the matched count cannot reveal
+// a hidden secret through a side channel.
+func summarizeFocus(scan focusScan, args focusArgs, token string) ([]pullRequest, focusCounts) {
 	counts := focusCounts{Scanned: len(scan.Items)}
 	matched := make([]pullRequest, 0, len(scan.Items))
 	for _, item := range scan.Items {
-		if !focusAuthorMatches(item, args.author) {
+		if !focusAuthorMatches(item, args.author, token) {
 			continue
 		}
-		if !focusReviewerMatches(item, args.reviewer) {
+		if !focusReviewerMatches(item, args.reviewer, token) {
 			continue
 		}
-		if !focusPRMatchesQuery(item, args.query) {
+		if !focusPRMatchesQuery(item, args.query, token) {
 			continue
 		}
 		if !focusFilterMatches(item, args.filter) {

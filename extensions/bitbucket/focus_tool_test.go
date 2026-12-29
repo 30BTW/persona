@@ -379,3 +379,69 @@ func TestFocusToolConnectorAndToolsList(t *testing.T) {
 	}
 	_ = wire.StateMost
 }
+
+func TestFocusSideChannelRedactsRemoteFieldsBeforeMatching(t *testing.T) {
+	clearProxyEnv(t)
+	t.Setenv("HTTPS_PROXY", "http://proxyuser:proxypass@proxy.example:8080")
+	token := testToken
+	split := token[:4] + "\u200b" + token[4:]
+
+	pr1 := focusPR(1, "Fix "+split)
+	pr1.Description = "Authorization: Bearer secret-token-xyz\nlink ?token=querysecret\nproxy proxypass"
+	pr1.FromRef.DisplayID = "feature/" + token
+	pr1.ToRef.DisplayID = "main-" + split
+	pr1.Author.User = user{Name: "author-" + token, DisplayName: "Author " + split}
+	addReviewer(&pr1, "rev-"+token, "Reviewer "+split, "APPROVED", true)
+
+	pr2 := focusPR(2, "Normal PR")
+	pr2.Author.User = user{Name: "normal", DisplayName: "Normal Author"}
+	addReviewer(&pr2, "normal-rev", "Normal Reviewer", "UNAPPROVED", false)
+
+	f := newFocusFake(t, map[int]prPage{0: {Values: []pullRequest{pr1, pr2}, IsLastPage: true}})
+	a := f.app()
+	run := func(args string) string {
+		t.Helper()
+		out, err := a.callTool(t.Context(), "bitbucket_focus", json.RawMessage(args))
+		if err != nil {
+			t.Fatalf("%s: %v", args, err)
+		}
+		return out
+	}
+
+	// Secrets in remote fields must not match raw secret queries.
+	for _, secretQuery := range []string{token, split, "secret-token-xyz", "querysecret", "proxypass", "feature/" + token} {
+		args, _ := json.Marshal(map[string]any{"project": "ENG", "repo": "reader", "query": secretQuery})
+		if out := run(string(args)); !strings.Contains(out, "matched: 0") {
+			t.Fatalf("query %q revealed a redacted secret: %q", secretQuery, out)
+		}
+	}
+	for _, secretAuthor := range []string{token, "author-" + token, "Author " + split} {
+		args, _ := json.Marshal(map[string]any{"project": "ENG", "repo": "reader", "author": secretAuthor})
+		if out := run(string(args)); !strings.Contains(out, "matched: 0") {
+			t.Fatalf("author %q revealed a redacted secret: %q", secretAuthor, out)
+		}
+	}
+	for _, secretReviewer := range []string{token, "rev-" + token, "Reviewer " + split} {
+		args, _ := json.Marshal(map[string]any{"project": "ENG", "repo": "reader", "reviewer": secretReviewer})
+		if out := run(string(args)); !strings.Contains(out, "matched: 0") {
+			t.Fatalf("reviewer %q revealed a redacted secret: %q", secretReviewer, out)
+		}
+	}
+	// Matching still works on the visible redacted text and unaffected rows.
+	if out := run(`{"project":"ENG","repo":"reader","query":"Fix"}`); !strings.Contains(out, "matched: 1") || !strings.Contains(out, "PR #1:") {
+		t.Fatalf("visible title text did not match: %q", out)
+	}
+	if out := run(`{"project":"ENG","repo":"reader","query":"Normal"}`); !strings.Contains(out, "matched: 1") || !strings.Contains(out, "PR #2:") {
+		t.Fatalf("unaffected row did not match: %q", out)
+	}
+	if out := run(`{"project":"ENG","repo":"reader","query":"[REDACTED]"}`); !strings.Contains(out, "matched: 1") {
+		t.Fatalf("redacted placeholder did not match: %q", out)
+	}
+	// Output itself stays redacted as well.
+	out := run(`{"project":"ENG","repo":"reader"}`)
+	for _, leaked := range []string{token, split, "secret-token-xyz", "querysecret", "proxypass"} {
+		if strings.Contains(out, leaked) {
+			t.Fatalf("focus output leaked %q: %q", leaked, out)
+		}
+	}
+}

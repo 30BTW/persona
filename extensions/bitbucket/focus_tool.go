@@ -187,6 +187,6 @@ func (a *app) focusTool(ctx context.Context, raw json.RawMessage) (string, error
 	if err != nil {
 		return "", err
 	}
-	candidates, counts := summarizeFocus(scan, args)
+	candidates, counts := summarizeFocus(scan, args, clientToken(cli))
 	return formatFocusReport(scan, args, candidates, counts, clientToken(cli)), nil
 }
