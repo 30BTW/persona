@@ -89,13 +89,17 @@ func TestMCPAssistantSurfacesDispatchAndRollback(t *testing.T) {
 	}
 	setManagerJSON(t, h, "assistant.sota_tool_surface", true)
 	svc := connectAssistant(t, h, store).svc
-	request := func(method string, params any) any {
+	marshal := func(v any) json.RawMessage {
 		t.Helper()
-		raw, err := json.Marshal(params)
+		b, err := json.Marshal(v)
 		if err != nil {
 			t.Fatal(err)
 		}
-		out, handled, err := svc.NodeRequest(ctx, "box", method, raw)
+		return b
+	}
+	request := func(method string, params any) any {
+		t.Helper()
+		out, handled, err := svc.NodeRequest(ctx, "box", method, marshal(params))
 		if err != nil || !handled {
 			t.Fatalf("%s handled=%v: %v", method, handled, err)
 		}
@@ -103,13 +107,9 @@ func TestMCPAssistantSurfacesDispatchAndRollback(t *testing.T) {
 	}
 	list := func(session string, supportsSOTA, supportsScene bool) assistantwire.MCPToolsReply {
 		t.Helper()
-		out := request(assistantwire.NodeMCPTools, map[string]any{
+		raw := marshal(request(assistantwire.NodeMCPTools, map[string]any{
 			"session_id": session, "assistant": true, "with_sota_surface": supportsSOTA, "with_sota_surface_scene": supportsScene,
-		})
-		raw, err := json.Marshal(out)
-		if err != nil {
-			t.Fatal(err)
-		}
+		}))
 		var reply assistantwire.MCPToolsReply
 		if err := json.Unmarshal(raw, &reply); err != nil || reply.Error != "" || len(reply.Tools) == 0 {
 			t.Fatalf("discovery: %s (%v)", raw, err)
@@ -195,8 +195,7 @@ func TestMCPAssistantSurfacesDispatchAndRollback(t *testing.T) {
 		if err := json.Unmarshal(row.Tasks, &tasks); err != nil || len(tasks) != 1 || tasks[0].Role != "worker" || tasks[0].Title != "Fix example" || tasks[0].UserRequested {
 			t.Fatalf("persisted task plan: %s (%v)", row.Tasks, err)
 		}
-		b := tasks[0].Brief
-		if b == nil || b.Reason != "The sample failed to build" || b.Goal != "Make the example runnable" ||
+		if b := tasks[0].Brief; b == nil || b.Reason != "The sample failed to build" || b.Goal != "Make the example runnable" ||
 			!slices.Equal(b.Criteria, []string{"example builds"}) || b.Request != nil || b.Result != nil {
 			t.Fatalf("compact dispatch lost its brief or invented an owner request or result: %+v", b)
 		}
@@ -205,11 +204,7 @@ func TestMCPAssistantSurfacesDispatchAndRollback(t *testing.T) {
 	}
 	createTodo := func(session, title string) string {
 		t.Helper()
-		input, err := json.Marshal(map[string]string{"title": title})
-		if err != nil {
-			t.Fatal(err)
-		}
-		res := call(session, "todo_create", input)
+		res := call(session, "todo_create", marshal(map[string]string{"title": title}))
 		if res.IsError || len(res.Content) == 0 {
 			t.Fatalf("create an existing to-do: %+v", res)
 		}
