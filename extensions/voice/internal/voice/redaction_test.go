@@ -59,11 +59,26 @@ func TestProviderErrorsRedactKey(t *testing.T) {
 			unacked: map[string]*sentWords{},
 		}
 		c.mu.Lock()
-		c.handleLocked(0, event{kind: evError, code: "invalid_request", text: "rejected key " + secret})
+		c.handleLocked(0, event{kind: evError, code: "invalid_request", param: "key=" + secret, text: "rejected key " + secret})
 		down := c.down.text
 		c.mu.Unlock()
-		if strings.Contains(logs.String(), secret) || strings.Contains(down, secret) {
+		if strings.Contains(logs.String(), secret) || strings.Contains(down, secret) || !strings.Contains(logs.String(), "[redacted]") {
 			t.Fatalf("log or down text leaked key: log=%q down=%q", logs.String(), down)
+		}
+	})
+	t.Run("dictation error log param", func(t *testing.T) {
+		var logs bytes.Buffer
+		c := &conversation{
+			pl:        &Plugin{logger: log.New(&logs, "", 0)},
+			p:         &Provider{Key: secret},
+			out:       make(chan outFrame, 8),
+			dictation: true,
+		}
+		c.mu.Lock()
+		c.handleLocked(0, event{kind: evError, code: "invalid_request", param: "key=" + secret, text: "plain"})
+		c.mu.Unlock()
+		if strings.Contains(logs.String(), secret) || !strings.Contains(logs.String(), "[redacted]") {
+			t.Fatalf("dictation log leaked param key: log=%q", logs.String())
 		}
 	})
 	t.Run("models status body", func(t *testing.T) {

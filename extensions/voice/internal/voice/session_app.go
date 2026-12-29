@@ -136,6 +136,9 @@ func (c *conversation) updateEchoCancellation(on bool) {
 	c.aec = on
 	if c.gate.echoes != !on {
 		c.gate.echoes = !on
+		if c.gate.echoes && c.user != nil && !c.user.typed {
+			c.user.echoed = true // an open caption across a no-AEC stretch can carry the model's echo
+		}
 		c.gate.caption = time.Time{}
 		c.gate.user = c.gate.typed
 		c.barge, c.bargeHeld = barge{}, time.Time{}

@@ -945,8 +945,8 @@ func (c *conversation) handleLocked(gen int, e event) []byte {
 			}
 		}
 	case evError:
-		text := c.redact(e.text)
-		c.logf("upstream: session error (%s, %s): %s", e.code, firstNonEmpty(e.param, "-"), clipRunes(text, errorRunes))
+		param, text := c.redact(e.param), c.redact(e.text)
+		c.logf("upstream: session error (%s, %s): %s", e.code, firstNonEmpty(param, "-"), clipRunes(text, errorRunes))
 		if e.code == codeUpstreamUnavailable {
 			c.down.session, c.down.text = sessionNo(gen), clipRunes(text, errorRunes)
 		}
