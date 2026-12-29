@@ -22,7 +22,7 @@ func TestRedactSecretsSingleSourceRangeMergingWithKeywordSecrets(t *testing.T) {
 	}{
 		{
 			name: "single letter A", text: "Authorization: Bearer A", token: "A",
-			wantAbsent: []string{"A"}, wantPresent: []string{"uthorization:", "***"},
+			wantAbsent: []string{"Bearer A"}, wantPresent: []string{"Authorization: ***"},
 		},
 		{
 			name: "Bearer keyword secret", text: "Authorization: Bearer abc123", token: "Bearer",
@@ -55,6 +55,96 @@ func TestRedactSecretsSingleSourceRangeMergingWithKeywordSecrets(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestShortSecretsUseWordBoundaries(t *testing.T) {
+	cases := []struct{ in, secret, want string }{
+		{"A CAT A", "A", "*** CAT ***"},
+		{"Authorization: Bearer A", "A", "Authorization: ***"},
+		{"to token to", "to", "[REDACTED] token [REDACTED]"},
+		{"A-B A_B CA A", "A", "***-B A_B CA ***"},
+		{"CAT", "A", "CAT"},
+	}
+	for _, tc := range cases {
+		if got := redactSecrets(tc.in, tc.secret); got != tc.want {
+			t.Fatalf("redactSecrets(%q, %q) = %q, want %q", tc.in, tc.secret, got, tc.want)
+		}
+	}
+}
+
+func TestLongSecretsMatchAcrossWhitespaceAndInvisibleCharacters(t *testing.T) {
+	got := redactSecrets("sec ret-\n token and SECRET not", "secret-token")
+	if strings.Contains(got, "secret") || strings.Contains(got, "sec ret") || !strings.Contains(got, "[REDACTED]") {
+		t.Fatalf("split long secret was not redacted as one range: %q", got)
+	}
+	if !strings.HasPrefix(got, "[REDACTED]") {
+		t.Fatalf("split long secret output = %q", got)
+	}
+	got = redactSecrets("ab\u200bcd 1234", "abcd1234")
+	if got != "[REDACTED]" {
+		t.Fatalf("invisible+space split long secret output = %q", got)
+	}
+	ranges := secretMatchRanges("ab\u200bcd1234 tail", "abcd1234")
+	if len(ranges) != 1 || ranges[0].start != 0 || ranges[0].end != len("ab\u200bcd1234") {
+		t.Fatalf("long secret raw range = %+v", ranges)
+	}
+	if got := redactSecrets("a very long lower case secret", "verylonglowercasesecret"); !strings.Contains(got, "[REDACTED]") {
+		t.Fatalf("long lower secret split by spaces was not redacted: %q", got)
+	}
+}
+
+func TestMergeRedactRangesSkipsEmptyRanges(t *testing.T) {
+	got := mergeRedactRanges([]redactRange{{5, 5}, {3, 1}, {1, 2}, {2, 4}, {4, 4}, {6, 8}, {7, 7}})
+	if len(got) != 2 || got[0] != (redactRange{1, 4}) || got[1] != (redactRange{6, 8}) {
+		t.Fatalf("merged ranges = %+v, want [{1 4} {6 8}]", got)
+	}
+	if got := mergeRedactRanges([]redactRange{{2, 2}, {5, 4}}); got != nil {
+		t.Fatalf("all-empty ranges = %+v, want nil", got)
+	}
+}
+
+func TestProxySecretThresholdAvoidsShortNormalizedFalsePositives(t *testing.T) {
+	t.Setenv("HTTPS_PROXY", "http://user:pa\u200bss@proxy.example.invalid:8080")
+	raw := "pass path/passwords pa\u200bss user"
+	got := redactSecrets(raw, "")
+	want := "pass path/passwords pass user"
+	if got != want {
+		t.Fatalf("short proxy secret normalized variants over-redacted: %q, want %q", got, want)
+	}
+	t.Setenv("HTTPS_PROXY", "http://alice:pa\u200bss@proxy.example.invalid:8080")
+	got = redactSecrets("alice pass", "")
+	if got != "[REDACTED] pass" {
+		t.Fatalf("5-byte proxy user threshold output = %q", got)
+	}
+}
+
+func TestCredentialTokenHeuristicFalsePositivesAndRealCredentials(t *testing.T) {
+	for _, phrase := range []string{
+		"Basic phase1",
+		"Token step12",
+		"Basic guide2.md",
+		"Basic readme_v2.md",
+		"Token report2024",
+		"Basic notes_2024",
+		"Token v1.2.3",
+	} {
+		if got := redactSecrets(phrase, "synthetic-readwise-token"); got != phrase {
+			t.Fatalf("ordinary phrase %q was redacted to %q", phrase, got)
+		}
+	}
+	for _, tc := range []struct{ in, want string }{
+		{"Basic dXNlcjpwYXNz==", "Basic [REDACTED]"},
+		{"Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abc123", "Bearer [REDACTED]"},
+		{"Bearer aB3dE5fG", "Bearer [REDACTED]"},
+		{"Bearer sk_live_abcdef", "Bearer [REDACTED]"},
+		{"Bearer deadbeefcafebabe", "Bearer [REDACTED]"},
+		{"Token abc123", "Token [REDACTED]"},
+		{"Token 12345678", "Token [REDACTED]"},
+	} {
+		if got := redactSecrets(tc.in, ""); got != tc.want {
+			t.Fatalf("credential %q -> %q, want %q", tc.in, got, tc.want)
+		}
 	}
 }
 

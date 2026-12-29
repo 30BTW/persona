@@ -190,6 +190,17 @@ func mergeRedactRanges(ranges []redactRange) []redactRange {
 	if len(ranges) == 0 {
 		return nil
 	}
+	valid := ranges[:0]
+	for _, r := range ranges {
+		if r.start >= r.end {
+			continue
+		}
+		valid = append(valid, r)
+	}
+	if len(valid) == 0 {
+		return nil
+	}
+	ranges = valid
 	sort.Slice(ranges, func(i, j int) bool {
 		if ranges[i].start != ranges[j].start {
 			return ranges[i].start < ranges[j].start
@@ -263,30 +274,125 @@ func normalizePercentHex(s string) string {
 	return b.String()
 }
 
+func isSecretWordRune(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_'
+}
+
+func shortSecretMatchRanges(text, secret string) []redactRange {
+	var out []redactRange
+	for pos := 0; pos <= len(text)-len(secret); {
+		rel := strings.Index(text[pos:], secret)
+		if rel < 0 {
+			break
+		}
+		start := pos + rel
+		end := start + len(secret)
+		prevOK, nextOK := true, true
+		if start > 0 {
+			if r, _ := utf8.DecodeLastRuneInString(text[:start]); isSecretWordRune(r) {
+				prevOK = false
+			}
+		}
+		if end < len(text) {
+			if r, _ := utf8.DecodeRuneInString(text[end:]); isSecretWordRune(r) {
+				nextOK = false
+			}
+		}
+		if prevOK && nextOK {
+			out = append(out, redactRange{start, end})
+			pos = end
+		} else {
+			pos = start + 1
+		}
+	}
+	return out
+}
+
+func isSecretSeparatorRune(r rune) bool {
+	return unicode.IsSpace(r) || unicode.IsControl(r) || isInvisibleFormat(r)
+}
+
+func longSecretMatchRanges(text, secret string) []redactRange {
+	secretRunes := []rune(secret)
+	if len(secretRunes) == 0 {
+		return nil
+	}
+	var out []redactRange
+	for i := 0; i < len(text); {
+		r, size := utf8.DecodeRuneInString(text[i:])
+		if size == 0 {
+			break
+		}
+		if isSecretSeparatorRune(r) {
+			i += size
+			continue
+		}
+		if end, ok := matchLongSecretAt(text, i, secretRunes); ok {
+			out = append(out, redactRange{i, end})
+			i = end
+			continue
+		}
+		i += size
+	}
+	return out
+}
+
+// matchLongSecretAt matches secretRunes starting at text[start], skipping
+// whitespace and invisible format characters in the text between matched
+// runes. Separator runes that belong to the secret itself must match
+// literally, so a secret containing an invisible character never matches the
+// shorter normalized word. It returns the byte offset just past the last
+// matched rune.
+func matchLongSecretAt(text string, start int, secretRunes []rune) (int, bool) {
+	t := start
+	for _, want := range secretRunes {
+		if !isSecretSeparatorRune(want) {
+			for t < len(text) {
+				r, size := utf8.DecodeRuneInString(text[t:])
+				if size == 0 {
+					return 0, false
+				}
+				if isSecretSeparatorRune(r) {
+					t += size
+					continue
+				}
+				break
+			}
+		}
+		if t >= len(text) {
+			return 0, false
+		}
+		r, size := utf8.DecodeRuneInString(text[t:])
+		if size == 0 || r != want {
+			return 0, false
+		}
+		t += size
+	}
+	if t <= start {
+		return 0, false
+	}
+	return t, true
+}
+
 // secretMatchRanges finds every byte range of secret in text, matching
 // percent-encoded spellings case-insensitively while keeping byte offsets
-// aligned.
+// aligned. Short secrets (fewer than 4 runes) require word boundaries so "A"
+// does not replace letters inside ordinary words; longer secrets also match
+// across whitespace and invisible format characters so a split credential is
+// still redacted as one range.
 func secretMatchRanges(text, secret string) []redactRange {
 	if text == "" || secret == "" {
 		return nil
 	}
-	var out []redactRange
 	normText := normalizePercentHex(text)
 	normSecret := normalizePercentHex(secret)
 	if len(normText) != len(text) || len(normSecret) != len(secret) {
 		return nil
 	}
-	for pos := 0; pos <= len(normText)-len(normSecret); {
-		rel := strings.Index(normText[pos:], normSecret)
-		if rel < 0 {
-			break
-		}
-		start := pos + rel
-		end := start + len(normSecret)
-		out = append(out, redactRange{start, end})
-		pos = end
+	if utf8.RuneCountInString(normSecret) < 4 {
+		return shortSecretMatchRanges(normText, normSecret)
 	}
-	return out
+	return longSecretMatchRanges(normText, normSecret)
 }
 
 func addSecretVariants(dst map[string]struct{}, s string) {
@@ -310,6 +416,30 @@ func addSecretVariants(dst map[string]struct{}, s string) {
 	}
 }
 
+// addBoundedSecretVariants registers proxy credentials only when each raw,
+// normalized or escaped spelling is at least 5 bytes, so a short password
+// split with invisible characters (for example "pa<ZWSP>ss") never registers
+// the common word "pass" and redacts ordinary prose or paths.
+func addBoundedSecretVariants(dst map[string]struct{}, s string) {
+	if s == "" {
+		return
+	}
+	add := func(v string) {
+		if len(v) >= 5 {
+			dst[v] = struct{}{}
+		}
+	}
+	add(s)
+	norm := normalizeMultilineText(s)
+	add(norm)
+	add(url.QueryEscape(s))
+	add(url.PathEscape(s))
+	if norm != "" && norm != s {
+		add(url.QueryEscape(norm))
+		add(url.PathEscape(norm))
+	}
+}
+
 func collectProxyURLSecrets(dst map[string]struct{}, raw string) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -324,10 +454,10 @@ func collectProxyURLSecrets(dst map[string]struct{}, raw string) {
 	}
 	if at := strings.LastIndexByte(rest, '@'); at >= 0 {
 		if auth := rest[:at]; auth != "" {
-			addSecretVariants(dst, auth)
+			addBoundedSecretVariants(dst, auth)
 			if user, pass, ok := strings.Cut(auth, ":"); ok {
-				addSecretVariants(dst, user)
-				addSecretVariants(dst, pass)
+				addBoundedSecretVariants(dst, user)
+				addBoundedSecretVariants(dst, pass)
 			}
 		}
 	}
@@ -340,15 +470,15 @@ func collectProxyURLSecrets(dst map[string]struct{}, raw string) {
 		return
 	}
 	if ui := u.User.String(); ui != "" {
-		addSecretVariants(dst, ui)
+		addBoundedSecretVariants(dst, ui)
 		if user, pass, ok := strings.Cut(ui, ":"); ok {
-			addSecretVariants(dst, user)
-			addSecretVariants(dst, pass)
+			addBoundedSecretVariants(dst, user)
+			addBoundedSecretVariants(dst, pass)
 		}
 	}
-	addSecretVariants(dst, u.User.Username())
+	addBoundedSecretVariants(dst, u.User.Username())
 	if pw, ok := u.User.Password(); ok {
-		addSecretVariants(dst, pw)
+		addBoundedSecretVariants(dst, pw)
 	}
 }
 
@@ -611,15 +741,133 @@ func isStrongCredentialSymbol(r rune) bool {
 	return false
 }
 
+// looksLikeFileNameToken reports tokens shaped like a filename with one short
+// letter extension, such as guide2.md or readme_v2.md.
+func looksLikeFileNameToken(tok string) bool {
+	if strings.Count(tok, ".") != 1 {
+		return false
+	}
+	stem, ext, ok := strings.Cut(tok, ".")
+	if !ok || stem == "" || ext == "" || len(ext) > 5 {
+		return false
+	}
+	for _, r := range ext {
+		if !unicode.IsLetter(r) {
+			return false
+		}
+	}
+	for _, r := range stem {
+		if !(unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || r == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+// looksLikeJWTToken reports a three-or-more-part dotted token whose long
+// base64url-like segments resemble a JWT.
+func looksLikeJWTToken(tok string) bool {
+	parts := strings.Split(tok, ".")
+	if len(parts) < 3 {
+		return false
+	}
+	longParts, total := 0, 0
+	for _, part := range parts {
+		if part == "" {
+			return false
+		}
+		total += len(part)
+		if utf8.RuneCountInString(part) >= 8 {
+			longParts++
+		}
+		for _, r := range part {
+			if !(unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || r == '-') {
+				return false
+			}
+		}
+	}
+	return longParts >= 2 && total >= 20
+}
+
+// isPaddedBase64Token reports a base64-shaped token with = padding and at
+// least four alphanumeric characters.
+func isPaddedBase64Token(tok string) bool {
+	if !strings.HasSuffix(tok, "=") || utf8.RuneCountInString(tok) < 8 {
+		return false
+	}
+	alnum := 0
+	for _, r := range tok {
+		switch {
+		case unicode.IsLetter(r) || unicode.IsDigit(r):
+			alnum++
+		case r == '+' || r == '/' || r == '_' || r == '-' || r == '=':
+		default:
+			return false
+		}
+	}
+	return alnum >= 4
+}
+
+// isHexLikeToken reports a long lowercase/uppercase hexadecimal string with at
+// least three distinct digits, such as a hash or API secret.
+func isHexLikeToken(tok string) bool {
+	if utf8.RuneCountInString(tok) < 16 {
+		return false
+	}
+	distinct := map[rune]struct{}{}
+	for _, r := range tok {
+		if r >= 'A' && r <= 'F' {
+			r = r - 'A' + 'a'
+		}
+		if !((r >= '0' && r <= '9') || (r >= 'a' && r <= 'f')) {
+			return false
+		}
+		distinct[r] = struct{}{}
+	}
+	return len(distinct) >= 3
+}
+
+// looksLikeYearSuffix reports a lowercase word ending in a four-digit year,
+// such as report2024, which is prose rather than a credential.
+func looksLikeYearSuffix(tok string) bool {
+	i := len(tok)
+	for i > 0 && tok[i-1] >= '0' && tok[i-1] <= '9' {
+		i--
+	}
+	if len(tok)-i != 4 || i == 0 {
+		return false
+	}
+	for _, r := range tok[:i] {
+		if !(r >= 'a' && r <= 'z') && r != '_' && r != '-' {
+			return false
+		}
+	}
+	year := tok[i:]
+	return strings.HasPrefix(year, "19") || strings.HasPrefix(year, "20")
+}
+
 // looksLikeCredentialToken accepts a single credential-shaped token after a
-// bare Bearer, Basic or Token keyword. Plain prose words, file names such as
-// guide.md or notes.txt and tokens whose only punctuation is a single . or -
-// are not credentials and stay untouched.
+// bare Bearer, Basic or Token keyword using multi-feature / high-entropy
+// checks. Plain prose such as "phase1", "step12", "report2024" and file names
+// such as guide2.md or readme_v2.md stay untouched, while padded base64,
+// mixed high-entropy strings, JWTs and long API keys are still redacted.
 func looksLikeCredentialToken(tok string) bool {
 	if tok == "" || len(tok) > 1<<20 || !utf8.ValidString(tok) {
 		return false
 	}
-	runes, digits, upper, lower, strong, transitions := 0, 0, 0, 0, 0, 0
+	if looksLikeFileNameToken(tok) {
+		return false
+	}
+	if looksLikeJWTToken(tok) {
+		return true
+	}
+	if isPaddedBase64Token(tok) {
+		return true
+	}
+	if isHexLikeToken(tok) {
+		return true
+	}
+	runes, digits, upper, lower, strong, transitions, weakPunct := 0, 0, 0, 0, 0, 0, 0
 	lastCase := 0 // 1 upper, 2 lower
 	for _, r := range tok {
 		runes++
@@ -639,24 +887,31 @@ func looksLikeCredentialToken(tok string) bool {
 			}
 			lastCase = 2
 		case r == '.' || r == '-':
-			// A single . or - is not a strong credential feature.
+			weakPunct++
 		case isStrongCredentialSymbol(r):
 			strong++
 		}
 	}
+	letters := upper + lower
 	if runes < 6 {
 		return false
 	}
-	if digits > 0 {
+	if digits >= 3 && letters >= 3 && !looksLikeYearSuffix(tok) {
 		return true
 	}
-	if strong > 0 && runes >= 8 {
+	if digits >= 6 && letters == 0 && weakPunct == 0 {
 		return true
 	}
-	if upper >= 12 && lower == 0 && strong == 0 {
+	if upper >= 1 && lower >= 1 && digits >= 2 && runes >= 8 && transitions >= 2 {
 		return true
 	}
-	if lower >= 24 && upper == 0 && strong == 0 {
+	if strong > 0 && runes >= 12 {
+		return true
+	}
+	if upper >= 12 && lower == 0 && digits == 0 && strong == 0 {
+		return true
+	}
+	if lower >= 24 && upper == 0 && digits == 0 && strong == 0 {
 		return true
 	}
 	return upper >= 2 && lower >= 2 && runes >= 12 && transitions >= 2

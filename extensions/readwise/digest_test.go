@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -143,7 +144,7 @@ func TestDigestDefaultsHeaderCountsAndPagination(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantHeader := "Readwise digest | location: new | category: any | query: none | status: all | pages scanned: 2 | documents scanned: 6 | in scope: 6 | progress: unread 2, in progress 2, finished 2 | with notes: 2 | matched: 6 | more pages: no"
+	wantHeader := "Readwise digest | location: new | category: any | query: none | status: all | pages scanned: 2 | documents scanned: 6 | in scope: 6 | progress: unread 2, in progress 2, finished 2, unknown 0 | with notes: 2 | matched: 6 | showing: 6 | more pages: no"
 	if !strings.HasPrefix(out, wantHeader+"\n") {
 		t.Fatalf("header mismatch:\n%s\nwant prefix:\n%s", out, wantHeader)
 	}
@@ -195,17 +196,17 @@ func TestDigestQueryScopeStatusCountsAndCleaning(t *testing.T) {
 	}{
 		{
 			name: "in progress", status: "in_progress",
-			wantHeader: "in scope: 3 | progress: unread 0, in progress 2, finished 1 | with notes: 2 | matched: 2 | more pages: no",
+			wantHeader: "in scope: 3 | progress: unread 0, in progress 2, finished 1, unknown 0 | with notes: 2 | matched: 2 | showing: 2 | more pages: no",
 			wantIDs:    []string{"a", "d"}, absentIDs: []string{"b", "c"},
 		},
 		{
 			name: "unread", status: "unread",
-			wantHeader: "in scope: 3 | progress: unread 0, in progress 2, finished 1 | with notes: 2 | matched: 0 | more pages: no",
+			wantHeader: "in scope: 3 | progress: unread 0, in progress 2, finished 1, unknown 0 | with notes: 2 | matched: 0 | showing: 0 | more pages: no",
 			absentIDs:  []string{"a", "b", "c", "d"},
 		},
 		{
 			name: "finished", status: "finished",
-			wantHeader: "in scope: 3 | progress: unread 0, in progress 2, finished 1 | with notes: 2 | matched: 1 | more pages: no",
+			wantHeader: "in scope: 3 | progress: unread 0, in progress 2, finished 1, unknown 0 | with notes: 2 | matched: 1 | showing: 1 | more pages: no",
 			wantIDs:    []string{"c"}, absentIDs: []string{"a", "b", "d"},
 		},
 	} {
@@ -644,11 +645,270 @@ func TestDigestOutputDualLimitAndTruncation(t *testing.T) {
 	if utf8.RuneCountInString(out) > maxDigestOutputRunes || len(out) > maxDigestOutputBytes {
 		t.Fatalf("output exceeded limits: %d runes, %d bytes", utf8.RuneCountInString(out), len(out))
 	}
-	if !strings.HasSuffix(out, digestTruncatedNote) {
-		t.Fatalf("output missing truncation notice, tail=%q", out[max(0, len(out)-120):])
+	header := parseDigestHeader(t, out)
+	emitted, err := strconv.Atoi(header["showing"])
+	if err != nil || emitted <= 0 || emitted >= 50 {
+		t.Fatalf("showing header = %q, want 1..49", header["showing"])
+	}
+	if got := strings.Count(out, "\n- "); got != emitted {
+		t.Fatalf("emitted documents = %d, header showing = %d", got, emitted)
+	}
+	wantCap := fmt.Sprintf("Showing first %d of 50 matched documents (output cap reached); narrow the filters to see the rest.\n", emitted)
+	if !strings.HasSuffix(out, wantCap) {
+		t.Fatalf("output tail missing cap footer %q, tail=%q", wantCap, out[max(0, len(out)-160):])
+	}
+	if strings.Contains(out, "ID: doc-50") {
+		t.Fatal("output included a document beyond the emitted count")
 	}
 	if strings.Contains(strings.ToLower(out), "raise limit") {
 		t.Fatal("truncated limit 50 output suggested raising the limit")
+	}
+	if len(out) < maxDigestOutputBytes-4000 {
+		t.Fatalf("output did not use the byte budget: %d bytes", len(out))
+	}
+}
+
+func TestFormatDigestBudgetExactBoundaries(t *testing.T) {
+	token := testToken
+	asciiDocs := []document{
+		{ID: "doc-1", Title: "First document", ReadingProgress: 0.5, LastMovedAt: "2026-12-03T00:00:00Z"},
+		{ID: "doc-2", Title: "Second document", ReadingProgress: 0.4, LastMovedAt: "2026-12-02T00:00:00Z"},
+		{ID: "doc-3", Title: "Third document", ReadingProgress: 0.3, LastMovedAt: "2026-12-01T00:00:00Z"},
+	}
+	scan := digestScan{Docs: asciiDocs, Pages: 1}
+	req := digestRequest{Location: "new", Status: "all", Pages: 1, Limit: 20}
+	full := formatDigestBudget(scan, req, token, 1<<20, 1<<20)
+	if got := strings.Count(full, "\n- "); got != 3 {
+		t.Fatalf("full output docs = %d, want 3", got)
+	}
+	if h := parseDigestHeader(t, full); h["showing"] != "3" {
+		t.Fatalf("full showing = %q", h["showing"])
+	}
+	// Find the exact rune budget where all three documents fit.
+	lo, hi := 1, utf8.RuneCountInString(full)+1000
+	for lo < hi {
+		mid := (lo + hi) / 2
+		out := formatDigestBudget(scan, req, token, mid, 1<<20)
+		if strings.Count(out, "\n- ") == 3 {
+			hi = mid
+		} else {
+			lo = mid + 1
+		}
+	}
+	min3 := lo
+	atMin := formatDigestBudget(scan, req, token, min3, 1<<20)
+	if got := strings.Count(atMin, "\n- "); got != 3 {
+		t.Fatalf("at exact rune boundary emitted %d, want 3", got)
+	}
+	if utf8.RuneCountInString(atMin) > min3 {
+		t.Fatalf("exact rune output %d > budget %d", utf8.RuneCountInString(atMin), min3)
+	}
+	if strings.Contains(atMin, "(output cap reached)") {
+		t.Fatal("all-fit output reported output cap")
+	}
+	below := formatDigestBudget(scan, req, token, min3-1, 1<<20)
+	if got := strings.Count(below, "\n- "); got != 2 {
+		t.Fatalf("one rune below boundary emitted %d, want 2", got)
+	}
+	if utf8.RuneCountInString(below) > min3-1 {
+		t.Fatalf("below-boundary output %d > budget %d", utf8.RuneCountInString(below), min3-1)
+	}
+	if h := parseDigestHeader(t, below); h["showing"] != "2" {
+		t.Fatalf("below-boundary showing = %q, want 2", h["showing"])
+	}
+	if !strings.Contains(below, "Showing first 2 of 3 matched documents (output cap reached)") {
+		t.Fatalf("below-boundary output missing cap notice:\n%s", below)
+	}
+	if !strings.Contains(below, "ID: doc-1") || !strings.Contains(below, "ID: doc-2") || strings.Contains(below, "ID: doc-3") {
+		t.Fatalf("below-boundary output did not emit exactly the first two whole docs:\n%s", below)
+	}
+	if strings.Contains(below, "raise limit") {
+		t.Fatal("cap notice suggested raising the limit")
+	}
+
+	// Byte boundary with multibyte documents where bytes bind before runes.
+	hanDocs := []document{
+		{ID: "doc-1", Title: strings.Repeat("阅", 100), ReadingProgress: 0.5, LastMovedAt: "2026-12-03T00:00:00Z"},
+		{ID: "doc-2", Title: strings.Repeat("读", 100), ReadingProgress: 0.4, LastMovedAt: "2026-12-02T00:00:00Z"},
+		{ID: "doc-3", Title: strings.Repeat("书", 100), ReadingProgress: 0.3, LastMovedAt: "2026-12-01T00:00:00Z"},
+	}
+	hanScan := digestScan{Docs: hanDocs, Pages: 1}
+	hanFull := formatDigestBudget(hanScan, req, token, 1<<20, 1<<20)
+	lo, hi = 1, len(hanFull)+1000
+	for lo < hi {
+		mid := (lo + hi) / 2
+		out := formatDigestBudget(hanScan, req, token, 1<<20, mid)
+		if strings.Count(out, "\n- ") == 3 {
+			hi = mid
+		} else {
+			lo = mid + 1
+		}
+	}
+	minBytes := lo
+	atBytes := formatDigestBudget(hanScan, req, token, 1<<20, minBytes)
+	if got := strings.Count(atBytes, "\n- "); got != 3 || len(atBytes) > minBytes || !utf8.ValidString(atBytes) {
+		t.Fatalf("exact byte boundary emitted=%d bytes=%d valid=%v", got, len(atBytes), utf8.ValidString(atBytes))
+	}
+	belowBytes := formatDigestBudget(hanScan, req, token, 1<<20, minBytes-1)
+	if got := strings.Count(belowBytes, "\n- "); got != 2 || len(belowBytes) > minBytes-1 || !utf8.ValidString(belowBytes) {
+		t.Fatalf("below byte boundary emitted=%d bytes=%d valid=%v", got, len(belowBytes), utf8.ValidString(belowBytes))
+	}
+	if !strings.Contains(belowBytes, "Showing first 2 of 3 matched documents (output cap reached)") {
+		t.Fatalf("byte boundary output missing cap notice:\n%s", belowBytes)
+	}
+
+	// Cap applies even when matched <= limit, and reports M as total matched
+	// even when limit < matched.
+	five := []document{
+		{ID: "doc-1", Title: "One", ReadingProgress: 0.5, LastMovedAt: "2026-12-05T00:00:00Z"},
+		{ID: "doc-2", Title: "Two", ReadingProgress: 0.4, LastMovedAt: "2026-12-04T00:00:00Z"},
+		{ID: "doc-3", Title: "Three", ReadingProgress: 0.3, LastMovedAt: "2026-12-03T00:00:00Z"},
+		{ID: "doc-4", Title: "Four", ReadingProgress: 0.2, LastMovedAt: "2026-12-02T00:00:00Z"},
+		{ID: "doc-5", Title: "Five", ReadingProgress: 0.1, LastMovedAt: "2026-12-01T00:00:00Z"},
+	}
+	fiveScan := digestScan{Docs: five, Pages: 1}
+	limitFour := digestRequest{Location: "new", Status: "all", Pages: 1, Limit: 4}
+	fiveFull := formatDigestBudget(fiveScan, limitFour, token, 1<<20, 1<<20)
+	if got := strings.Count(fiveFull, "\n- "); got != 4 || !strings.Contains(fiveFull, "Showing first 4 of 5 matched documents; raise limit") {
+		t.Fatalf("limit-truncated output wrong:\n%s", fiveFull)
+	}
+	lo, hi = 1, utf8.RuneCountInString(fiveFull)+1000
+	for lo < hi {
+		mid := (lo + hi) / 2
+		out := formatDigestBudget(fiveScan, limitFour, token, mid, 1<<20)
+		if strings.Count(out, "\n- ") >= 2 {
+			hi = mid
+		} else {
+			lo = mid + 1
+		}
+	}
+	capped := formatDigestBudget(fiveScan, limitFour, token, lo-1, 1<<20)
+	cappedN := strings.Count(capped, "\n- ")
+	if cappedN >= 2 {
+		t.Fatalf("below-boundary capped output emitted %d docs, want <2", cappedN)
+	}
+	if !strings.Contains(capped, fmt.Sprintf("Showing first %d of 5 matched documents (output cap reached)", cappedN)) {
+		t.Fatalf("limit+capped output missing total matched notice (N=%d, M=5):\n%s", cappedN, capped)
+	}
+}
+
+const unknownProgressFixture = `{"count":4,"nextPageCursor":null,"results":[
+ {"id":"omitted","title":"Omitted progress"},
+ {"id":"null","title":"Null progress","reading_progress":null},
+ {"id":"zero","title":"Zero progress","reading_progress":0},
+ {"id":"half","title":"Half progress","reading_progress":0.5}
+]}`
+
+func TestDigestUnknownReadingProgress(t *testing.T) {
+	srv := newRawReader(t, unknownProgressFixture)
+	a := &app{client: newClient(srv.URL, testToken), receipts: newWriteStore("")}
+	out, err := a.callTool(t.Context(), "readwise_digest", json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	header := parseDigestHeader(t, out)
+	if header["progress"] != "unread 1, in progress 1, finished 0, unknown 2" {
+		t.Fatalf("progress header = %q, want unknown 2 and unread 1", header["progress"])
+	}
+	if header["matched"] != "4" || header["showing"] != "4" || header["in scope"] != "4" {
+		t.Fatalf("header counts = %+v", header)
+	}
+	if got := strings.Count(out, "status: unknown"); got != 2 {
+		t.Fatalf("status unknown entries = %d, want 2:\n%s", got, out)
+	}
+	if got := strings.Count(out, "progress: unknown"); got != 2 {
+		t.Fatalf("progress unknown entries = %d, want 2:\n%s", got, out)
+	}
+	if strings.Count(out, "status: unread") != 1 || strings.Count(out, "status: in_progress") != 1 {
+		t.Fatalf("known status entries wrong:\n%s", out)
+	}
+
+	unreadOut, err := a.callTool(t.Context(), "readwise_digest", json.RawMessage(`{"status":"unread"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	uh := parseDigestHeader(t, unreadOut)
+	if uh["progress"] != "unread 1, in progress 1, finished 0, unknown 2" || uh["matched"] != "1" || uh["showing"] != "1" {
+		t.Fatalf("status unread header = %+v\n%s", uh, unreadOut)
+	}
+	if !strings.Contains(unreadOut, "ID: zero") || strings.Contains(unreadOut, "ID: omitted") || strings.Contains(unreadOut, "ID: null") || strings.Contains(unreadOut, "ID: half") {
+		t.Fatalf("status unread included wrong documents:\n%s", unreadOut)
+	}
+	if strings.Contains(unreadOut, "status: unknown") {
+		t.Fatalf("status unread included unknown progress:\n%s", unreadOut)
+	}
+
+	progressOut, err := a.callTool(t.Context(), "readwise_digest", json.RawMessage(`{"status":"in_progress"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ph := parseDigestHeader(t, progressOut); ph["matched"] != "1" || !strings.Contains(progressOut, "ID: half") || strings.Contains(progressOut, "ID: omitted") || strings.Contains(progressOut, "ID: null") {
+		t.Fatalf("status in_progress included wrong documents:\n%s", progressOut)
+	}
+
+	allOut, err := a.callTool(t.Context(), "readwise_digest", json.RawMessage(`{"status":"all"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"ID: omitted", "ID: null", "ID: zero", "ID: half"} {
+		if !strings.Contains(allOut, id) {
+			t.Fatalf("status all missing %s:\n%s", id, allOut)
+		}
+	}
+	if strings.Count(allOut, "status: unknown") != 2 {
+		t.Fatalf("status all did not show unknown entries:\n%s", allOut)
+	}
+}
+
+func TestDocumentReadingProgressPresence(t *testing.T) {
+	var omitted, null, zero document
+	if err := json.Unmarshal([]byte(`{"id":"omitted","title":"Omitted"}`), &omitted); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(`{"id":"null","reading_progress":null}`), &null); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(`{"id":"zero","reading_progress":0}`), &zero); err != nil {
+		t.Fatal(err)
+	}
+	if !omitted.ReadingProgressUnknown || !null.ReadingProgressUnknown || zero.ReadingProgressUnknown {
+		t.Fatalf("presence flags: omitted=%v null=%v zero=%v", omitted.ReadingProgressUnknown, null.ReadingProgressUnknown, zero.ReadingProgressUnknown)
+	}
+	if zero.ReadingProgress != 0 || documentStatus(zero) != "unread" || documentStatus(omitted) != "unknown" || documentStatus(null) != "unknown" {
+		t.Fatalf("statuses: omitted=%s null=%s zero=%s", documentStatus(omitted), documentStatus(null), documentStatus(zero))
+	}
+	literal := document{ID: "literal", ReadingProgress: 0}
+	if literal.ReadingProgressUnknown || documentStatus(literal) != "unread" {
+		t.Fatalf("literal explicit zero treated as unknown: %+v", literal)
+	}
+}
+
+func TestDigestQueryAllowsOrdinaryWordWithDigits(t *testing.T) {
+	docs := []document{
+		{ID: "doc-1", Title: "Basic phase1 guide", ReadingProgress: 0.5},
+		{ID: "doc-2", Title: "Token step12 notes", ReadingProgress: 0.5},
+	}
+	f := newDigestFixture(t, map[string]listPage{"": {Count: 2, Results: docs}})
+	a := f.app()
+	for _, tc := range []struct{ query, wantID string }{
+		{"Basic phase1", "doc-1"},
+		{"Token step12", "doc-2"},
+	} {
+		out, err := a.callTool(t.Context(), "readwise_digest", json.RawMessage(fmt.Sprintf(`{"query":%q}`, tc.query)))
+		if err != nil {
+			t.Fatalf("query %q rejected: %v", tc.query, err)
+		}
+		if !strings.Contains(out, `query: "`+tc.query+`"`) || !strings.Contains(out, "ID: "+tc.wantID) {
+			t.Fatalf("query %q output:\n%s", tc.query, out)
+		}
+	}
+	for _, query := range []string{"Basic guide2.md", "Basic readme_v2.md"} {
+		if _, err := a.callTool(t.Context(), "readwise_digest", json.RawMessage(fmt.Sprintf(`{"query":%q}`, query))); err != nil {
+			t.Fatalf("query %q rejected: %v", query, err)
+		}
+	}
+	if _, err := a.callTool(t.Context(), "readwise_digest", json.RawMessage(`{"query":"Bearer dXNlcjpwYXNz"}`)); err == nil {
+		t.Fatal("digest accepted a query carrying a credential-shaped token")
 	}
 }
 

@@ -34,6 +34,43 @@ func insertInvisibleSplit(s string) string {
 	return head + "\u200b" + tail + "\uFE0f"
 }
 
+// secretLeaks checks whether a short secret still appears with word
+// boundaries in out, and whether a long secret appears at all.
+func secretLeaks(out, secret string) bool {
+	if secret == "" {
+		return false
+	}
+	if utf8.RuneCountInString(secret) >= 4 {
+		return strings.Contains(out, secret)
+	}
+	for pos := 0; pos <= len(out)-len(secret); {
+		rel := strings.Index(out[pos:], secret)
+		if rel < 0 {
+			return false
+		}
+		start := pos + rel
+		end := start + len(secret)
+		prevOK, nextOK := true, true
+		if start > 0 {
+			r, _ := utf8.DecodeLastRuneInString(out[:start])
+			if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' {
+				prevOK = false
+			}
+		}
+		if end < len(out) {
+			r, _ := utf8.DecodeRuneInString(out[end:])
+			if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' {
+				nextOK = false
+			}
+		}
+		if prevOK && nextOK {
+			return true
+		}
+		pos = start + 1
+	}
+	return false
+}
+
 func TestRedactSecretsPropertyNoLeaksAndNormalizes(t *testing.T) {
 	const seeds = 20
 	tokenPool := []string{
@@ -43,7 +80,8 @@ func TestRedactSecretsPropertyNoLeaksAndNormalizes(t *testing.T) {
 	prose := []string{
 		"Basic setup instructions", "Basic guide.md", "Token notes.txt",
 		"Bearer setup guide", "https://medium.com/@alice/post",
-		`Basic "Hello World" program`,
+		`Basic "Hello World" program`, "Basic phase1", "Token step12",
+		"Basic guide2.md", "Basic readme_v2.md",
 	}
 	var (
 		headerCases, bareCases, urlCases, percentCases, splitCases int
@@ -92,7 +130,7 @@ func TestRedactSecretsPropertyNoLeaksAndNormalizes(t *testing.T) {
 		if out != redactSecrets(text, secret) {
 			t.Fatalf("seed %d: redaction is not deterministic", seed)
 		}
-		if strings.Contains(out, secret) {
+		if secretLeaks(out, secret) {
 			t.Fatalf("seed %d: output leaked secret %q: %q", seed, secret, out)
 		}
 		normOut := normalizePercentHex(out)
@@ -100,7 +138,7 @@ func TestRedactSecretsPropertyNoLeaksAndNormalizes(t *testing.T) {
 			if encoded == "" {
 				continue
 			}
-			if strings.Contains(normOut, normalizePercentHex(encoded)) {
+			if secretLeaks(normOut, normalizePercentHex(encoded)) {
 				t.Fatalf("seed %d: output leaked encoded secret %q: %q", seed, encoded, out)
 			}
 		}

@@ -422,6 +422,92 @@ func TestOldUISaveAndShortlistPreserveFilterState(t *testing.T) {
 	}
 }
 
+func TestPageSearchKeepsOrdinaryWordWithDigitQuery(t *testing.T) {
+	f := newReaderFixture(t, map[string]listPage{"": {Count: 2, Results: []document{
+		{ID: "doc-1", Title: "Basic phase1 guide", ReadingProgress: 0.5},
+		{ID: "doc-2", Title: "Token step12 notes", ReadingProgress: 0.5},
+	}}}, nil, nil)
+	a := f.app()
+	for _, query := range []string{"Basic phase1", "Token step12", "Basic guide2.md", "Basic readme_v2.md"} {
+		res, err := a.action(t.Context(), &ext.UIRequest{UIParams: wire.UIParams{
+			Locale: "en", UIVersion: 6, Action: "search", State: ext.EncodeState(pageState{Location: "new"}), Values: map[string]string{"q": query},
+		}})
+		if err != nil || res.View == nil {
+			t.Fatalf("search %q: %v %+v", query, err, res)
+		}
+		if err := wire.CheckView(res.View); err != nil {
+			t.Fatalf("search %q CheckView: %v", query, err)
+		}
+		if st := decodeViewState(t, res.View); st.Query != query {
+			t.Fatalf("search %q cleared to %q", query, st.Query)
+		}
+		if res.View.Search == nil || res.View.Search.Value != query {
+			t.Fatalf("search %q box value = %+v", query, res.View.Search)
+		}
+	}
+	res, err := a.action(t.Context(), &ext.UIRequest{UIParams: wire.UIParams{
+		Locale: "en", UIVersion: 6, Action: "search", State: ext.EncodeState(pageState{Location: "new"}), Values: map[string]string{"q": "Basic phase1"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if keys := strings.Join(documentRows(res.View), ","); keys != "document-doc-1" {
+		t.Fatalf("search rows = %s", keys)
+	}
+}
+
+func TestListProgressFiltersExcludeUnknownProgress(t *testing.T) {
+	srv := newRawReader(t, unknownProgressFixture)
+	a := &app{client: newClient(srv.URL, testToken), receipts: newWriteStore("")}
+	r := uiRequestFor("en", 6)
+	all, err := a.page(t.Context(), r, pageState{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := wire.CheckView(all); err != nil {
+		t.Fatal(err)
+	}
+	if keys := strings.Join(documentRows(all), ","); keys != "document-omitted,document-null,document-zero,document-half" {
+		t.Fatalf("all rows = %s", keys)
+	}
+	unread, err := a.page(t.Context(), r, pageState{Progress: "unread"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := wire.CheckView(unread); err != nil {
+		t.Fatal(err)
+	}
+	if keys := strings.Join(documentRows(unread), ","); keys != "document-zero" {
+		t.Fatalf("unread rows = %s, want only explicit zero progress", keys)
+	}
+	active := findViewComponent(unread, func(c wire.Component) bool {
+		return c.Type == wire.ComponentText && strings.Contains(c.Text, "Unread") && strings.Contains(c.Text, "1 of 4 documents on this page")
+	})
+	if active == nil {
+		t.Fatalf("unread active text missing 1 of 4: %+v", unread.Sections[1].Items)
+	}
+	inProgress, err := a.page(t.Context(), r, pageState{Progress: "in_progress"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := wire.CheckView(inProgress); err != nil {
+		t.Fatal(err)
+	}
+	if keys := strings.Join(documentRows(inProgress), ","); keys != "document-half" {
+		t.Fatalf("in progress rows = %s, want only explicit 0.5 progress", keys)
+	}
+	// The segmented/action path behaves the same as direct state.
+	res, err := a.action(t.Context(), &ext.UIRequest{UIParams: wire.UIParams{
+		Locale: "en", UIVersion: 6, Action: "progress-filter", State: all.State, Values: map[string]string{"progress": "unread"},
+	}})
+	if err != nil || res.View == nil {
+		t.Fatalf("unread filter action: %v %+v", err, res)
+	}
+	if keys := strings.Join(documentRows(res.View), ","); keys != "document-zero" {
+		t.Fatalf("unread action rows = %s", keys)
+	}
+}
+
 func TestProgressFilterUIVersionsAndCheckView(t *testing.T) {
 	f := newReaderFixture(t, map[string]listPage{"": {Count: 6, Results: progressDocs()}}, nil, nil)
 	a := f.app()
@@ -722,6 +808,27 @@ func TestEncodeStateDegradationAndMoreGuard(t *testing.T) {
 		Locale: "en", UIVersion: 6, Action: "review-save", State: ext.EncodeState(pageState{Mode: "save", DraftID: "d1"}), Values: map[string]string{"url": bigURL},
 	}}); err == nil {
 		t.Fatal("review-save action accepted an unfittable URL")
+	}
+
+	// A detail state whose DocumentID alone cannot fit falls back to the root
+	// state, never to an invalid detail state missing its document ID.
+	raw = encodeState(pageState{Mode: "detail", DocumentID: strings.Repeat("d", 30000), DraftID: "d1", Location: "later", Progress: "in_progress", Query: huge})
+	if len(raw) > wire.StateMost {
+		t.Fatalf("fallback detail state = %d bytes", len(raw))
+	}
+	var fallback pageState
+	if err := json.Unmarshal([]byte(raw), &fallback); err != nil {
+		t.Fatal(err)
+	}
+	if fallback.Mode != "" || fallback.DocumentID != "" || fallback.Location != "later" || fallback.Progress != "" {
+		t.Fatalf("detail overflow fallback = %+v, want root state with valid location", fallback)
+	}
+	fallbackView, err := f.app().render(t.Context(), &ext.UIRequest{UIParams: wire.UIParams{Locale: "en", UIVersion: 6, State: raw}})
+	if err != nil {
+		t.Fatalf("render after detail overflow fallback failed: %v", err)
+	}
+	if err := wire.CheckView(fallbackView); err != nil {
+		t.Fatalf("fallback view CheckView: %v", err)
 	}
 
 	// Push state is bounded and valid for readState.

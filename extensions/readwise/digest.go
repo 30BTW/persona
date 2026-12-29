@@ -56,6 +56,15 @@ func digestClass(progress float64) string {
 	}
 }
 
+// documentStatus classifies a document's reading progress. A missing or null
+// reading_progress is unknown, never unread.
+func documentStatus(item document) string {
+	if item.ReadingProgressUnknown {
+		return "unknown"
+	}
+	return digestClass(item.ReadingProgress)
+}
+
 func digestHasNotes(item document) bool {
 	return strings.TrimSpace(cleanMultilineText(item.Notes)) != ""
 }
@@ -189,18 +198,64 @@ func writeDigestDocument(b *strings.Builder, item document, token string) {
 	if site := clipText(redactInline(item.SiteName, token), maxDigestSiteRunes); site != "" {
 		b.WriteString(" | site: " + site)
 	}
-	fmt.Fprintf(b, " | progress: %.0f%% | status: %s | notes: %s\n",
-		clampRatio(item.ReadingProgress)*100, digestClass(item.ReadingProgress), digestYesNo(digestHasNotes(item)))
+	progressText := "unknown"
+	if !item.ReadingProgressUnknown {
+		progressText = fmt.Sprintf("%.0f%%", clampRatio(item.ReadingProgress)*100)
+	}
+	fmt.Fprintf(b, " | progress: %s | status: %s | notes: %s\n",
+		progressText, documentStatus(item), digestYesNo(digestHasNotes(item)))
 	if safe, ok := safeDisplayURL(item.SourceURL, token); ok && len(safe) <= maxDigestURLLen {
 		fmt.Fprintf(b, "  %s\n", safe)
 	}
 }
 
+func digestHeaderLine(req digestRequest, queryDisplay, categoryDisplay string, pages, scanned, scoped, unread, inProgress, finished, unknown, withNotes, matched, showing int, hasMore bool) string {
+	return fmt.Sprintf("Readwise digest | location: %s | category: %s | query: %s | status: %s | pages scanned: %d | documents scanned: %d | in scope: %d | progress: unread %d, in progress %d, finished %d, unknown %d | with notes: %d | matched: %d | showing: %d | more pages: %s\n",
+		req.Location, categoryDisplay, queryDisplay, req.Status, pages, scanned, scoped,
+		unread, inProgress, finished, unknown, withNotes, matched, showing, digestYesNo(hasMore))
+}
+
+func digestMoreFooter(pages int, hasMore bool) string {
+	if !hasMore {
+		return ""
+	}
+	if pages < maxDigestPages {
+		return "More pages remain unscanned; increase pages (up to 5) or narrow the filters.\n"
+	}
+	return "More pages remain unscanned at the 5-page scan limit; narrow the filters to see more.\n"
+}
+
+func digestLimitFooter(req digestRequest, shown, matched int) string {
+	if matched <= shown {
+		return ""
+	}
+	if req.Limit >= maxDigestLimit {
+		return fmt.Sprintf("Showing first %d of %d matched documents; narrow the filters (location, category, query or status) to see more.\n", shown, matched)
+	}
+	return fmt.Sprintf("Showing first %d of %d matched documents; raise limit (up to %d) or narrow the filters to see more.\n", shown, matched, maxDigestLimit)
+}
+
+func digestCapFooter(emitted, matched int) string {
+	return fmt.Sprintf("Showing first %d of %d matched documents (output cap reached); narrow the filters to see the rest.\n", emitted, matched)
+}
+
 // formatDigest reports the filters, scanned pages, scanned total, in-scope
-// count, real progress distribution, matched count and remaining pages before
-// listing matched documents. Counts are computed after the query scope filter
-// and before the status filter.
+// count, real progress distribution, matched count, showing count and
+// remaining pages before listing matched documents. Counts are computed after
+// the query scope filter and before the status filter.
 func formatDigest(scan digestScan, req digestRequest, token string) string {
+	return formatDigestBudget(scan, req, token, maxDigestOutputRunes, maxDigestOutputBytes)
+}
+
+// formatDigestBudget assembles the digest within both the rune and byte
+// budgets. It reserves space for the header (including showing: %d) and the
+// worst-case tail notice, appends whole documents one by one, and reports the
+// exact emitted count. When the output cap stops before every matched document
+// (even when matched <= limit), the tail says how many were emitted and why.
+func formatDigestBudget(scan digestScan, req digestRequest, token string, maxRunes, maxBytes int) string {
+	if maxRunes <= 0 || maxBytes <= 0 {
+		return ""
+	}
 	var scoped []document
 	for _, doc := range scan.Docs {
 		if !digestMatchesQuery(doc, req.Query, token) {
@@ -208,15 +263,17 @@ func formatDigest(scan digestScan, req digestRequest, token string) string {
 		}
 		scoped = append(scoped, doc)
 	}
-	unread, inProgress, finished, withNotes := 0, 0, 0, 0
+	unread, inProgress, finished, unknown, withNotes := 0, 0, 0, 0, 0
 	for _, doc := range scoped {
-		switch digestClass(doc.ReadingProgress) {
+		switch documentStatus(doc) {
 		case "unread":
 			unread++
 		case "in_progress":
 			inProgress++
 		case "finished":
 			finished++
+		case "unknown":
+			unknown++
 		}
 		if digestHasNotes(doc) {
 			withNotes++
@@ -224,7 +281,7 @@ func formatDigest(scan digestScan, req digestRequest, token string) string {
 	}
 	var matched []document
 	for _, doc := range scoped {
-		if req.Status == "all" || digestClass(doc.ReadingProgress) == req.Status {
+		if req.Status == "all" || documentStatus(doc) == req.Status {
 			matched = append(matched, doc)
 		}
 	}
@@ -239,48 +296,66 @@ func formatDigest(scan digestScan, req digestRequest, token string) string {
 	if categoryDisplay == "" {
 		categoryDisplay = "any"
 	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "Readwise digest | location: %s | category: %s | query: %s | status: %s | pages scanned: %d | documents scanned: %d | in scope: %d | progress: unread %d, in progress %d, finished %d | with notes: %d | matched: %d | more pages: %s\n",
-		req.Location, categoryDisplay, queryDisplay, req.Status, scan.Pages, len(scan.Docs), len(scoped),
-		unread, inProgress, finished, withNotes, len(matched), digestYesNo(scan.HasMore))
 	if len(matched) == 0 {
+		var b strings.Builder
+		b.WriteString(digestHeaderLine(req, queryDisplay, categoryDisplay, scan.Pages, len(scan.Docs), len(scoped),
+			unread, inProgress, finished, unknown, withNotes, 0, 0, scan.HasMore))
 		b.WriteString("No documents match the filters in the scanned pages.\n")
-		if scan.HasMore {
-			if req.Pages < maxDigestPages {
-				b.WriteString("More pages remain unscanned; increase pages (up to 5) or narrow the filters.\n")
-			} else {
-				b.WriteString("More pages remain unscanned at the 5-page scan limit; narrow the filters to see more.\n")
+		b.WriteString(digestMoreFooter(req.Pages, scan.HasMore))
+		return clipDigestOutput(b.String(), maxRunes, maxBytes)
+	}
+	candidates := matched
+	if len(candidates) > req.Limit {
+		candidates = candidates[:req.Limit]
+	}
+	docTexts := make([]string, len(candidates))
+	for i, item := range candidates {
+		var db strings.Builder
+		writeDigestDocument(&db, item, token)
+		docTexts[i] = db.String()
+	}
+	worstHeader := digestHeaderLine(req, queryDisplay, categoryDisplay, scan.Pages, len(scan.Docs), len(scoped),
+		unread, inProgress, finished, unknown, withNotes, len(matched), len(matched), scan.HasMore)
+	worstTail := digestCapFooter(len(matched), len(matched))
+	worstLimitMore := digestLimitFooter(req, len(matched), len(matched)) + digestMoreFooter(req.Pages, scan.HasMore)
+	if len(worstLimitMore) > len(worstTail) {
+		worstTail = worstLimitMore
+	}
+	budgetRunes := maxRunes - utf8.RuneCountInString(worstHeader) - utf8.RuneCountInString(worstTail)
+	budgetBytes := maxBytes - len(worstHeader) - len(worstTail)
+	emitted, usedRunes, usedBytes := 0, 0, 0
+	capReached := false
+	if budgetRunes < 0 || budgetBytes < 0 {
+		capReached = len(docTexts) > 0
+	} else {
+		for _, docText := range docTexts {
+			r := utf8.RuneCountInString(docText)
+			if usedRunes+r > budgetRunes || usedBytes+len(docText) > budgetBytes {
+				capReached = true
+				break
 			}
-		}
-		return b.String()
-	}
-	shown := matched
-	if len(shown) > req.Limit {
-		shown = shown[:req.Limit]
-	}
-	for _, item := range shown {
-		writeDigestDocument(&b, item, token)
-	}
-	var footers []string
-	if len(matched) > len(shown) {
-		if req.Limit >= maxDigestLimit {
-			footers = append(footers, fmt.Sprintf("Showing first %d of %d matched documents; narrow the filters (location, category, query or status) to see more.", len(shown), len(matched)))
-		} else {
-			footers = append(footers, fmt.Sprintf("Showing first %d of %d matched documents; raise limit (up to %d) or narrow the filters to see more.", len(shown), len(matched), maxDigestLimit))
+			usedRunes += r
+			usedBytes += len(docText)
+			emitted++
 		}
 	}
-	if scan.HasMore {
-		if req.Pages < maxDigestPages {
-			footers = append(footers, "More pages remain unscanned; increase pages (up to 5) or narrow the filters.")
-		} else {
-			footers = append(footers, "More pages remain unscanned at the 5-page scan limit; narrow the filters to see more.")
-		}
+	var b strings.Builder
+	b.WriteString(digestHeaderLine(req, queryDisplay, categoryDisplay, scan.Pages, len(scan.Docs), len(scoped),
+		unread, inProgress, finished, unknown, withNotes, len(matched), emitted, scan.HasMore))
+	for i := 0; i < emitted; i++ {
+		b.WriteString(docTexts[i])
 	}
-	for _, footer := range footers {
-		b.WriteString(footer)
-		b.WriteString("\n")
+	if capReached {
+		b.WriteString(digestCapFooter(emitted, len(matched)))
+	} else {
+		b.WriteString(digestLimitFooter(req, emitted, len(matched)))
+		b.WriteString(digestMoreFooter(req.Pages, scan.HasMore))
 	}
-	return b.String()
+	out := b.String()
+	if utf8.RuneCountInString(out) > maxRunes || len(out) > maxBytes {
+		return clipDigestOutput(out, maxRunes, maxBytes)
+	}
+	return out
 }
 
 // clipDigestOutput bounds the digest to both the rune and byte limits while

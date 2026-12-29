@@ -27,7 +27,8 @@ output and links. Editable drafts such as update notes stay lossless.
   server-side search.
 - Filter the loaded list by reading progress with **All**, **In progress** or **Unread**.
   The filter shows the active choice and how many loaded documents on the current page
-  match. UI version 2 and newer draws a segmented control when every option title fits the
+  match. Documents whose reading progress is missing or null are treated as unknown and
+  never counted as unread. UI version 2 and newer draws a segmented control when every option title fits the
   12-character limit; older apps get buttons whose action ids carry the filter. The
   dedicated `clear-progress-filter` action clears it, and opening a document and going back
   keeps the filter. Filtering is never reported as truncation.
@@ -61,16 +62,19 @@ and lone UTF-16 surrogate escapes are rejected before configuration or requests.
 - `query`: optional 1 to 200 visible characters, cleaned of control and BiDi characters and
   matched against title, author, site and notes.
 - `status`: `all` (default), `unread` (`progress <= 0`), `in_progress`
-  (`0 < progress < 1`) or `finished` (`progress >= 1`).
+  (`0 < progress < 1`) or `finished` (`progress >= 1`). Documents whose reading_progress is
+  missing or null are counted as unknown, not unread; `status: unread` excludes them and
+  `status: all` shows them with status unknown.
 - `pages`: 1 to 5 cursor pages, default 2, 50 documents per page.
 - `limit`: 1 to 50 documents shown, default 20.
 
 The header reports the filters, scanned pages, scanned documents, in-scope count, real
-unread/in-progress/finished and with-notes counts, matched count and whether more pages
-remain. Documents are deduplicated by ID and ordered deterministically by reading progress,
+unread/in-progress/finished and with-notes counts, matched count, showing count and whether
+more pages remain. Documents are deduplicated by ID and ordered deterministically by reading progress,
 update time and ID. When `limit` is 50, the footer asks to narrow the filters and never
-suggests raising the limit. Output is bounded to both 90000 characters and 90000 bytes with
-room reserved for the truncation notice.
+suggests raising the limit. Output is bounded to both 90000 characters and 90000 bytes by
+assembling whole documents within the budget; when the output cap stops before every matched
+document, the footer reports Showing first N of M matched documents (output cap reached).
 
 ## Plan a reading session
 

@@ -246,6 +246,5 @@ func (a *app) callDigestTool(ctx context.Context, c *client, gen uint64, raw jso
 	if err != nil {
 		return "", err
 	}
-	out := formatDigest(scan, req, c.token)
-	return clipDigestOutput(out, maxDigestOutputRunes, maxDigestOutputBytes), nil
+	return formatDigest(scan, req, c.token), nil
 }

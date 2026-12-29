@@ -14,7 +14,7 @@ func parseDigestHeader(t *testing.T, out string) map[string]string {
 	t.Helper()
 	line, _, _ := strings.Cut(out, "\n")
 	parts := strings.Split(line, " | ")
-	if len(parts) != 12 || parts[0] != "Readwise digest" {
+	if len(parts) != 13 || parts[0] != "Readwise digest" {
 		t.Fatalf("unexpected digest header: %q", line)
 	}
 	fields := map[string]string{}
@@ -225,7 +225,7 @@ func TestDigestPropertyHeaderCountsDedupeAndLimits(t *testing.T) {
 				t.Fatalf("seed %d: header %s = %q, want %q (out=%q)", seed, key, header[key], want, out)
 			}
 		}
-		wantProgress := fmt.Sprintf("unread %d, in progress %d, finished %d", unread, inProgress, finished)
+		wantProgress := fmt.Sprintf("unread %d, in progress %d, finished %d, unknown 0", unread, inProgress, finished)
 		if header["progress"] != wantProgress {
 			t.Fatalf("seed %d: progress = %q, want %q", seed, header["progress"], wantProgress)
 		}
@@ -241,6 +241,9 @@ func TestDigestPropertyHeaderCountsDedupeAndLimits(t *testing.T) {
 			t.Fatalf("seed %d: query header = %q, want none", seed, header["query"])
 		}
 		shown := min(matched, limit)
+		if header["showing"] != strconv.Itoa(shown) {
+			t.Fatalf("seed %d: header showing = %q, want %d", seed, header["showing"], shown)
+		}
 		if got := strings.Count(out, "\n- "); got != shown {
 			t.Fatalf("seed %d: shown documents = %d, want %d\n%s", seed, got, shown, out)
 		}

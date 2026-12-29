@@ -170,11 +170,10 @@ func encodeState(st pageState) string {
 		}
 		return ""
 	}
-	clean = pageState{Mode: st.Mode, Location: st.Location}
-	if raw, ok := encodeStateStrict(clean); ok {
-		return raw
+	clean = pageState{}
+	if validLocation(st.Location) == nil {
+		clean.Location = st.Location
 	}
-	clean = pageState{Mode: st.Mode}
 	if raw, ok := encodeStateStrict(clean); ok {
 		return raw
 	}
@@ -356,14 +355,14 @@ func (a *app) listAfterWrite(ctx context.Context, r *ext.UIRequest, st pageState
 	return &wire.ActionResult{Toast: toast, Pop: true}, nil
 }
 
-func progressMatchesFilter(progress float64, filter string) bool {
+func progressMatchesFilter(item document, filter string) bool {
 	switch filter {
 	case "", "all":
 		return true
 	case "unread":
-		return digestClass(progress) == "unread"
+		return documentStatus(item) == "unread"
 	case "in_progress":
-		return digestClass(progress) == "in_progress"
+		return documentStatus(item) == "in_progress"
 	}
 	return true
 }
@@ -374,7 +373,7 @@ func filterDocumentsByProgress(docs []document, filter string) []document {
 	}
 	out := make([]document, 0, len(docs))
 	for _, doc := range docs {
-		if progressMatchesFilter(doc.ReadingProgress, filter) {
+		if progressMatchesFilter(doc, filter) {
 			out = append(out, doc)
 		}
 	}
