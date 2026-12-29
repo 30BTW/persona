@@ -809,7 +809,7 @@ struct ChatView: View {
         // Left alone for a few seconds, the open chrome folds away by itself (the page goes back to being all chat).
         .stackSegment()
         .tabActiveTask(id: style == .dev && pane == .chat) {
-            guard style == .dev, pane == .chat, ChatChrome.folds else { return }
+            guard style == .dev, pane == .chat else { return }
             scratch.lastActivity = .now
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(500))
@@ -7328,7 +7328,7 @@ struct ChatView: View {
     }
 
     /// The Agents header: back, title (with the state), the terminal and ⋯; under them, when there are any, the other
-    /// agents of the space (a menu) and a /loop or background work. It folds into a slim bar as the list scrolls (not on the Mac: `ChatChrome.folds`).
+    /// agents of the space (a menu) and a /loop or background work. It folds into a slim bar as the list scrolls.
     private var devChrome: some View {
         let header = ChromeHeader(chrome: chrome, allowPhoneStatusBarMark: host == nil, touched: { scratch.lastActivity = .now }) {
             VStack(spacing: 0) {
@@ -12924,8 +12924,6 @@ private struct ChatStreamFollow: ViewModifier {
 @Observable
 final class ChatChrome {
     static let compactHeight: CGFloat = Theme.Size.slimBar
-    /// Whether the header folds at all (the retired Mac app's did not, #1337).
-    static let folds = true
     private(set) var collapse: CGFloat = 0
     /// Between its ends: under the finger, or animating to one until that animation is done. Changes at a fold's start
     /// and end, not on its frames. The screenshot banner is out of sight meanwhile (`ChromeBar`, #21246).
@@ -12941,13 +12939,13 @@ final class ChatChrome {
     var slimHeight: CGFloat { max(Self.compactHeight - lift, 0) }
     /// The list's offset (0 = newest), kept for deciding where to settle.
     @ObservationIgnored var offset: CGFloat = 0
-    var maxCollapse: CGFloat { Self.folds ? max(0, height - slimHeight) : 0 }
+    var maxCollapse: CGFloat { max(0, height - slimHeight) }
     /// How tall the header is drawn as it is folded now (`ChromeHeaderStack`); 0 until it is measured.
     var shownHeight: CGFloat {
         height > 0 ? max(height - min(max(collapse, 0), maxCollapse), slimHeight) : 0
     }
-    /// The header's height once a landing has settled: the slim bar, or all of it where it does not fold.
-    var settledHeight: CGFloat { Self.folds ? slimHeight : height }
+    /// The header's height once a landing has settled: the slim bar.
+    var settledHeight: CGFloat { slimHeight }
 
     /// Folds the header to `value`: as the finger goes (no animation), or animated there. Already there, nothing
     /// changes: a move under way ends as it would have.
