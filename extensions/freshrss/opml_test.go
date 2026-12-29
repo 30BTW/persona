@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/xml"
 	"fmt"
+	"io"
 	"math/rand/v2"
 	"strings"
 	"testing"
@@ -634,4 +635,105 @@ func samplePageArticles() []article {
 	item.Origin.Title = "alpha feed"
 	out = append(out, item)
 	return out
+}
+
+// assertStrictXML10 decodes raw with encoding/xml in strict mode and verifies
+// every rune belongs to the XML 1.0 Char production, so the generated document
+// is provably legal XML 1.0.
+func assertStrictXML10(t *testing.T, raw string) parsedOPML {
+	t.Helper()
+	for i, r := range raw {
+		ok := r == '\t' || r == '\n' || r == '\r' ||
+			(r >= 0x20 && r <= 0xD7FF) ||
+			(r >= 0xE000 && r <= 0xFFFD) ||
+			(r >= 0x10000 && r <= 0x10FFFF)
+		if !ok {
+			t.Fatalf("XML contains illegal XML 1.0 rune U+%04X at byte %d:\n%s", r, i, raw)
+		}
+	}
+	if strings.ContainsRune(raw, 0xFFFE) || strings.ContainsRune(raw, 0xFFFF) {
+		t.Fatalf("XML contains XML 1.0 noncharacter:\n%s", raw)
+	}
+	dec := xml.NewDecoder(strings.NewReader(raw))
+	dec.Strict = true
+	var doc parsedOPML
+	if err := dec.Decode(&doc); err != nil {
+		t.Fatalf("strict encoding/xml decode failed: %v\n%s", err, raw)
+	}
+	if tok, err := dec.Token(); err != io.EOF {
+		t.Fatalf("trailing XML token %v, %v", tok, err)
+	}
+	if doc.Version != "2.0" {
+		t.Fatalf("OPML version = %q", doc.Version)
+	}
+	return doc
+}
+
+func TestOPMLRejectsXMLInvalidURLRunes(t *testing.T) {
+	subs := []subscription{
+		{ID: "feed/1", Title: "Invalid Path Feed", URL: "https://bad.example.com/rss\ufffe"},
+		{ID: "feed/2", Title: "Invalid Query Feed", URL: "https://bad.example.com/rss?q=\uffff"},
+		{ID: "feed/3", Title: "Invalid Site Path", URL: "https://good.example.com/rss", HTMLURL: "https://site.example.com/page\ufffe"},
+		{ID: "feed/4", Title: "Invalid Site Query", URL: "https://good.example.com/rss?x=1&y=2", HTMLURL: "https://site.example.com/?a=\uffff"},
+		{ID: "feed/5", Title: "Valid Unicode Feed", URL: "https://valid.example.com/rss\ufffd?q=%E2%9C%93&name=ok", HTMLURL: "https://valid.example.com/\ufffd"},
+	}
+	exp := buildOPML(subs)
+	if exp.Skipped != 2 || exp.Total != 3 || exp.Shown != 3 || exp.Truncated {
+		t.Fatalf("counts = %+v", exp)
+	}
+	doc := assertStrictXML10(t, exp.XML)
+	flat := flattenOutlines(doc.Body.Outlines)
+	if len(flat) != 3 {
+		t.Fatalf("outlines = %+v", flat)
+	}
+	byURL := map[string]parsedOutline{}
+	for _, o := range flat {
+		byURL[o.XMLURL] = o
+	}
+	for _, bad := range []string{"https://bad.example.com/rss\ufffe", "https://bad.example.com/rss?q=\uffff"} {
+		if _, ok := byURL[bad]; ok {
+			t.Fatalf("invalid xmlUrl exported: %q", bad)
+		}
+		if strings.Contains(exp.XML, bad) {
+			t.Fatalf("invalid URL text present in XML: %q", bad)
+		}
+	}
+	// An invalid htmlUrl is omitted without altering the valid xmlUrl.
+	if o, ok := byURL["https://good.example.com/rss"]; !ok || o.HTMLURL != "" || o.Text != "Invalid Site Path" {
+		t.Fatalf("invalid htmlUrl path handling = %+v ok=%v", o, ok)
+	}
+	if o, ok := byURL["https://good.example.com/rss?x=1&y=2"]; !ok || o.HTMLURL != "" || o.Text != "Invalid Site Query" {
+		t.Fatalf("invalid htmlUrl query handling = %+v ok=%v", o, ok)
+	}
+	// A valid URL containing legal U+FFFD is preserved exactly, not stripped.
+	if o, ok := byURL["https://valid.example.com/rss\ufffd?q=%E2%9C%93&name=ok"]; !ok || o.HTMLURL != "https://valid.example.com/\ufffd" {
+		t.Fatalf("valid unicode URL altered = %+v ok=%v", o, ok)
+	}
+	for _, r := range []rune{0xFFFE, 0xFFFF} {
+		if strings.ContainsRune(exp.XML, r) {
+			t.Fatalf("XML kept U+%04X", r)
+		}
+	}
+
+	// The list page notice counts the two skipped feeds and its code text is
+	// also strictly valid XML 1.0.
+	f := newFeedsServer(t, subs)
+	v, err := f.app().page(t.Context(), &ext.UIRequest{UIParams: wire.UIParams{Locale: "en", UIVersion: 6}}, pageState{View: "unread", ShowOPML: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := wire.CheckView(v); err != nil {
+		t.Fatal(err)
+	}
+	sec := findSection(v, textsFor("en").opmlTitle)
+	if sec == nil || len(sec.Items) == 0 {
+		t.Fatal("OPML section missing")
+	}
+	assertStrictXML10(t, sec.Items[0].Text)
+	skipped := findComponentIn(v, func(c wire.Component) bool {
+		return c.Type == wire.ComponentText && c.Text == "Skipped 2 subscriptions without a usable https feed URL."
+	})
+	if skipped == nil {
+		t.Fatalf("skipped notice missing: %+v", sec.Items)
+	}
 }

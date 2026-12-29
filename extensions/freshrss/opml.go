@@ -171,22 +171,55 @@ func renderOPML(groups []opmlGroup, included []int) string {
 	return b.String()
 }
 
+// isXML10Char reports whether r is allowed by the XML 1.0 Char production.
+// Surrogates, controls outside tab/newline/carriage return, U+FFFE and U+FFFF
+// are not allowed.
+func isXML10Char(r rune) bool {
+	switch {
+	case r == '\t' || r == '\n' || r == '\r':
+		return true
+	case r >= 0x20 && r <= 0xD7FF:
+		return true
+	case r >= 0xE000 && r <= 0xFFFD:
+		return true
+	case r >= 0x10000 && r <= 0x10FFFF:
+		return true
+	default:
+		return false
+	}
+}
+
+// validXML10String reports whether every rune of s is a legal XML 1.0
+// character. A URL that is not legal XML 1.0 is rejected rather than rewritten.
+func validXML10String(s string) bool {
+	if !utf8.ValidString(s) {
+		return false
+	}
+	for _, r := range s {
+		if !isXML10Char(r) {
+			return false
+		}
+	}
+	return true
+}
+
 // buildOPML renders subscriptions as a standard OPML 2.0 document grouped by
-// category. Only validated https xmlUrl entries are included (a safe https
-// htmlUrl is optional), entries are sorted deterministically, attributes are
-// strictly escaped, and whole outlines are added only while the complete
-// document stays within maxOPMLRunes characters and maxOPMLBytes bytes.
+// category. Only validated https xmlUrl entries that are legal XML 1.0 are
+// included (a safe https htmlUrl is optional and omitted when illegal), entries
+// are sorted deterministically, attributes are strictly escaped, and whole
+// outlines are added only while the complete document stays within maxOPMLRunes
+// characters and maxOPMLBytes bytes.
 func buildOPML(items []subscription) opmlExport {
 	skipped := 0
 	entries := make([]opmlEntry, 0, len(items))
 	for _, item := range items {
 		xmlURL := safeHTTPSURL(item.URL)
-		if xmlURL == "" || len(xmlURL) > maxOPMLURLLen || len(escapeXMLAttr(xmlURL)) > maxOPMLEscapedURL {
+		if xmlURL == "" || !validXML10String(xmlURL) || len(xmlURL) > maxOPMLURLLen || len(escapeXMLAttr(xmlURL)) > maxOPMLEscapedURL {
 			skipped++
 			continue
 		}
 		htmlURL := safeHTTPSURL(item.HTMLURL)
-		if htmlURL != "" && (len(htmlURL) > maxOPMLURLLen || len(escapeXMLAttr(htmlURL)) > maxOPMLEscapedHTML) {
+		if htmlURL != "" && (!validXML10String(htmlURL) || len(htmlURL) > maxOPMLURLLen || len(escapeXMLAttr(htmlURL)) > maxOPMLEscapedHTML) {
 			htmlURL = ""
 		}
 		title := clipForXML(item.Title, maxOPMLTitleRunes, maxOPMLTitleBytes, maxOPMLEscapedTitle)
