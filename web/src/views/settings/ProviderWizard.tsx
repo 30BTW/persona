@@ -979,7 +979,7 @@ function PickRow({ icon, brand, title, mono, detail, meta, badge, current, onCli
             <span className={cx("truncate text-meta font-medium text-ink", mono && "font-mono")}>{title}</span>
             {badge && <Pill>{badge}</Pill>}
           </span>
-          {detail && <span className="mt-0.5 line-clamp-2 block text-submeta leading-relaxed text-ink-2">{detail}</span>}
+          {detail && <span className="mt-0.5 block truncate text-submeta text-ink-2">{detail}</span>}
           {meta && <span className="mt-0.5 block truncate text-submeta text-ink-3">{meta}</span>}
         </span>
         <Icon name="chevronRight" size={12} stroke={2} className="shrink-0 text-ink-3" />
@@ -1016,8 +1016,7 @@ function PickStep({ presets, error, choice, onPick, local, onPaste, found, onFou
               <Tile icon="spark" brand={providerGroupBrand(e.key, e.presets)} />
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-meta font-medium text-ink">{e.title}</span>
-                {e.description && <span className="mt-0.5 line-clamp-2 block text-submeta leading-relaxed text-ink-2">{e.description}</span>}
-                <span className="mt-0.5 block truncate text-submeta text-ink-3">{e.presets.map(presetVariantTitle).join(" · ")}</span>
+                {e.description && <span className="mt-0.5 block truncate text-submeta text-ink-2">{e.description}</span>}
               </span>
               <Icon name={openGroup === e.key ? "chevronDown" : "chevronRight"} size={12} stroke={2} className="shrink-0 text-ink-3" />
             </button>
@@ -1029,7 +1028,7 @@ function PickStep({ presets, error, choice, onPick, local, onPaste, found, onFou
                       className={cx("flex w-full items-center gap-3 py-2.5 pl-14 pr-3 text-left transition-colors pointer-coarse:min-h-14", choice === p.id ? "bg-accent-tint" : "hover:bg-hover")}>
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-meta font-medium text-ink">{presetVariantTitle(p)}</span>
-                        {p.description && <span className="mt-0.5 line-clamp-2 block text-submeta leading-relaxed text-ink-2">{p.description}</span>}
+                        {p.description && <span className="mt-0.5 block truncate text-submeta text-ink-2">{p.description}</span>}
                       </span>
                       <Icon name="chevronRight" size={12} stroke={2} className="shrink-0 text-ink-3" />
                     </button>

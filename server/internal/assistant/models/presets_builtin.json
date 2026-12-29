@@ -39,11 +39,11 @@
     "api": "messages",
     "base_url": "https://api.deepseek.com/anthropic",
     "auth": "api_key",
-    "model": "deepseek-v4-pro",
+    "model": "deepseek-flash",
     "small_model": "deepseek-flash",
     "models": [
-      {"id": "deepseek-v4-pro", "name": "DeepSeek V4 Pro"},
-      {"id": "deepseek-flash", "name": "DeepSeek Flash"}
+      {"id": "deepseek-flash", "name": "DeepSeek Flash"},
+      {"id": "deepseek-v4-pro", "name": "DeepSeek V4 Pro"}
     ],
     "signup_url": "https://platform.deepseek.com/api_keys"
   },

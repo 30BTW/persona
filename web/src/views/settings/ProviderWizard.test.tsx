@@ -137,6 +137,8 @@ describe("ProviderWizard from presets", () => {
     // Built-in preset renders its brand mark; extension presets and custom gateway keep generic icons.
     const items = [...document.body.querySelectorAll("ul li")];
     expect(items[0]!.querySelector('[data-provider-brand="zhipu"]')).not.toBeNull();
+    expect(items[0]!.querySelector(".truncate.text-submeta")?.textContent).toBe("国内直接开通");
+    expect(items[0]!.querySelector(".line-clamp-2")).toBeNull();
     expect(items[1]!.querySelector("[data-provider-brand]")).toBeNull();
     expect(items[2]!.querySelector("[data-provider-brand]")).toBeNull();
     expect(items[3]!.querySelector("[data-provider-brand]")).toBeNull();
@@ -144,7 +146,7 @@ describe("ProviderWizard from presets", () => {
 
   it("shows grouped presets as one provider row, then its variants", async () => {
     const volc = (id: string, variant: string, title: string) => ({
-      id, plugin: "builtin", group: "volcengine", group_name: "火山方舟", group_description: "按量付费和套餐使用各自独立的 Key",
+      id, plugin: "builtin", group: "volcengine", group_name: "火山方舟", group_description: "火山引擎方舟平台，豆包等系列模型",
       variant_name: variant, name: title, display_name: title, description: `${title} 说明`, kind: "launcher",
       base_url: "https://ark.example.com/api", auth: "bearer", model: "m1",
     });
@@ -158,6 +160,10 @@ describe("ProviderWizard from presets", () => {
     const group = [...document.body.querySelectorAll("button")].find((b) => b.textContent?.includes("火山方舟"))!;
     expect(group.querySelector('[data-provider-brand="volcengine"]')).not.toBeNull();
     expect(group.getAttribute("aria-expanded")).toBe("false");
+    expect(group.textContent).toContain("火山引擎方舟平台，豆包等系列模型");
+    expect(group.textContent).not.toContain("Coding Plan");
+    expect(group.querySelector(".truncate.text-submeta")).not.toBeNull();
+    expect(group.querySelector(".line-clamp-2")).toBeNull();
     expect(document.body.querySelectorAll("ul ul li")).toHaveLength(0);
 
     act(() => group.click());
@@ -167,6 +173,8 @@ describe("ProviderWizard from presets", () => {
     expect(variants[0]).toContain("按量付费");
     expect(variants[1]).toContain("Coding Plan");
     expect(variants[2]).toContain("Agent Plan");
+    expect(document.body.querySelectorAll("ul ul .line-clamp-2")).toHaveLength(0);
+    expect(document.body.querySelectorAll("ul ul .truncate.text-submeta")).toHaveLength(3);
 
     act(() => [...document.body.querySelectorAll<HTMLButtonElement>("ul ul button")][1]!.click());
     await flush();

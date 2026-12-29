@@ -717,7 +717,7 @@ func TestProviderTestWithAPresetUsesItsDefaultModel(t *testing.T) {
 	}
 	// The built-in ones resolve the same way.
 	pr, ok := s.PresetByID(context.Background(), "builtin/deepseek")
-	if !ok || PresetModel(pr) != "deepseek-v4-pro" {
+	if !ok || PresetModel(pr) != "deepseek-flash" {
 		t.Fatalf("%+v %v", pr, ok)
 	}
 }
