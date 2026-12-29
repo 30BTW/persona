@@ -12,11 +12,12 @@ import (
 	"golang.org/x/sys/windows"
 
 	"github.com/nwverse/persona/server/internal/managerconf"
+	"github.com/nwverse/persona/server/internal/node/agentexec/agy"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 )
 
 func publishRuntimePipe(path, name string) error {
-	if !validRuntimePipeName(name) {
+	if !agy.ValidRuntimePipeName(name) {
 		return fmt.Errorf("invalid runtime pipe name %q", name)
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -79,7 +80,7 @@ func publishRuntimePipe(path, name string) error {
 }
 
 func clearRuntimePipe(path, name string) error {
-	if !validRuntimePipeName(name) {
+	if !agy.ValidRuntimePipeName(name) {
 		return nil
 	}
 	path, err := privateRuntimePipePath(path)

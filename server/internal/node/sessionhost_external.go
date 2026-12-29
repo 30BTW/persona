@@ -157,7 +157,7 @@ func (rh *RuntimeHost) recoverSlotAgy(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if state.Socket != rh.dialPath() || state.AgyBin == "" || state.PackageHash == "" {
+		if !agy.CompanionSocketCompatible(state, rh.dialPath(), rh.usesPipeDiscovery()) || state.AgyBin == "" || state.PackageHash == "" {
 			return errors.New("incompatible companion state")
 		}
 		return rh.attachAgyCompanion(e, &runnerHostStream{client: client, meta: meta}, state, rec.Slot)
@@ -321,12 +321,14 @@ func adoptRunner(e sessionhost.Hosted, s *runnerHostStream) (*runnerProcess, err
 // agyCompanion is the Antigravity companion a RuntimeHost supervises, launched by it or taken over from the node
 // process before it.
 type agyCompanion struct {
-	slotAdopted bool
-	runner      *runnerProcess
-	instance    string
-	mu          sync.Mutex
-	bin         agyBinary
-	pkgHash     string // the runtime package it runs (builtinAgyPackageHash when this node launched it)
+	slotAdopted   bool
+	pipeDiscovery bool
+	socket        string
+	runner        *runnerProcess
+	instance      string
+	mu            sync.Mutex
+	bin           agyBinary
+	pkgHash       string // the runtime package it runs (builtinAgyPackageHash when this node launched it)
 }
 
 func (c *agyCompanion) binPath() string {
@@ -335,11 +337,13 @@ func (c *agyCompanion) binPath() string {
 	return c.bin.Path
 }
 
-func (c *agyCompanion) updateBin(bin agyBinary) {
+func (c *agyCompanion) currentSocket() string {
 	c.mu.Lock()
-	changed := c.bin.Path != bin.Path
-	c.bin = bin
-	c.mu.Unlock()
+	defer c.mu.Unlock()
+	return c.socket
+}
+
+func (c *agyCompanion) recordIfChanged(changed bool) {
 	if !changed || c.runner == nil || !runnerHandoverPossible() {
 		return
 	}
@@ -348,6 +352,22 @@ func (c *agyCompanion) updateBin(bin agyBinary) {
 			log.Printf("node: companion %s: handover record: %v", c.runner.conv, err)
 		}
 	}
+}
+
+func (c *agyCompanion) updateBin(bin agyBinary) {
+	c.mu.Lock()
+	changed := c.bin.Path != bin.Path
+	c.bin = bin
+	c.mu.Unlock()
+	c.recordIfChanged(changed)
+}
+
+func (c *agyCompanion) updateSocket(socket string) {
+	c.mu.Lock()
+	changed := c.socket != socket
+	c.socket = socket
+	c.mu.Unlock()
+	c.recordIfChanged(changed)
 }
 
 // pid is the companion process itself (the one that dials runtime.sock), not its runner.
@@ -390,7 +410,11 @@ func (c *agyCompanion) stop(dataDir string) {
 // and records it at once for a node killed before its first periodic record (recordRunners).
 func (c *agyCompanion) supervise(dataDir, socket string) {
 	hc := &hostedCompanion{runner: c.runner, dataDir: dataDir, state: func() ([]byte, error) {
-		return agy.CompanionState{Instance: c.instance, Socket: socket, AgyBin: c.binPath(), PackageHash: c.pkgHash}.Encode()
+		sock := c.currentSocket()
+		if sock == "" {
+			sock = socket
+		}
+		return agy.CompanionState{Instance: c.instance, Socket: sock, AgyBin: c.binPath(), PackageHash: c.pkgHash, PipeDiscovery: c.pipeDiscovery}.Encode()
 	}}
 	liveCompanions.Store(c.runner.conv, hc)
 	if runnerHandoverPossible() {
@@ -416,7 +440,7 @@ func (rh *RuntimeHost) launchAgyCompanion(ctx context.Context, agyBin, instance 
 	if err != nil {
 		return nil, fmt.Errorf("start: %w", err)
 	}
-	return &agyCompanion{runner: r, instance: instance, bin: statAgy(agyBin), pkgHash: builtinAgyPackageHash()}, nil
+	return &agyCompanion{runner: r, instance: instance, socket: rh.dialPath(), pipeDiscovery: rh.usesPipeDiscovery(), bin: statAgy(agyBin), pkgHash: builtinAgyPackageHash()}, nil
 }
 
 // expectAgyCompanion readies rh for the companion the generation this node takes over lists, before its bridge runs:
@@ -534,7 +558,7 @@ func (rh *RuntimeHost) attachAgyCompanion(e sessionhost.Hosted, s *runnerHostStr
 			bin.Info = nil
 		}
 	}
-	rh.agy().adopted <- &agyCompanion{runner: r, instance: state.Instance, bin: bin, pkgHash: state.PackageHash, slotAdopted: slot != nil}
+	rh.agy().adopted <- &agyCompanion{runner: r, instance: state.Instance, socket: state.Socket, pipeDiscovery: state.PipeDiscovery, bin: bin, pkgHash: state.PackageHash, slotAdopted: slot != nil}
 	return nil
 }
 

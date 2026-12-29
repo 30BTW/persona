@@ -6,6 +6,8 @@ import (
 	"log"
 
 	"github.com/nwverse/persona/server/internal/node"
+	"github.com/nwverse/persona/server/internal/node/agentexec/agy"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/nodeupdate"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/sessionhost"
@@ -29,10 +31,12 @@ func adoptWindowsHandoverStartup(dataDir string, logger *log.Logger) string {
 		logger.Printf("windows handover snapshot ready: generation=%d update=%q sessions=%d companions=%d digest=%s",
 			snap.Generation, snap.Update, len(snap.Entries), len(snap.Companions), snap.Digest)
 	}
-	pipe, err := node.TakeRuntimePipeHandover(handoverDir)
+	pipe, err := agy.TakeRuntimePipeHandover(handoverDir)
 	if err != nil {
 		logger.Printf("windows runtime pipe handover read failed: %v", err)
-		return ""
+	}
+	if pipe == "" && pending {
+		pipe = agy.HandoverPipeName(snap.Companions)
 	}
 	if pipe != "" {
 		logger.Printf("windows runtime pipe handover: reclaiming %s", pipe)
@@ -55,7 +59,7 @@ func spawnResidentReplacement(exe, dataDir string, transport *node.ResidentTrans
 	return nodeupdate.SpawnRestart(exe, func() error {
 		markRestart(logger)
 		if pipe := rh.PipeName(); pipe != "" {
-			if err := node.SaveRuntimePipeHandover(handoverDir, pipe); err != nil {
+			if err := agy.SaveRuntimePipeHandover(handoverDir, pipe, nodekit.EnsurePrivateDir); err != nil {
 				logger.Printf("windows runtime pipe handover save failed: %v", err)
 			}
 		}
@@ -88,11 +92,11 @@ func NewWindowsHandoverSpawner(
 		WithSpawnPipeHandover(
 			func() error {
 				if pipe := rh.PipeName(); pipe != "" {
-					return node.SaveRuntimePipeHandover(handoverDir, pipe)
+					return agy.SaveRuntimePipeHandover(handoverDir, pipe, nodekit.EnsurePrivateDir)
 				}
 				return nil
 			},
-			func() { node.ClearRuntimePipeHandover(handoverDir) },
+			func() { agy.ClearRuntimePipeHandover(handoverDir) },
 		),
 		WithSpawnTeardown(func() error {
 			if rh != nil {

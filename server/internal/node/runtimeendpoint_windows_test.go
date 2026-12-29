@@ -15,12 +15,13 @@ import (
 
 	"golang.org/x/sys/windows"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/agy"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 )
 
 func TestRuntimeEndpointNameValidation(t *testing.T) {
 	for _, suffix := range []string{strings.Repeat("a", 16), strings.Repeat("f", 64)} {
-		if !validRuntimePipeName(runtimePipePrefix + suffix) {
+		if !agy.ValidRuntimePipeName(runtimePipePrefix + suffix) {
 			t.Fatalf("rejected %q", suffix)
 		}
 	}
@@ -29,7 +30,7 @@ func TestRuntimeEndpointNameValidation(t *testing.T) {
 		runtimePipePrefix + "0123456789abcdeg", runtimePipePrefix + "0123456789abcdef\n",
 		runtimePipePrefix + "0123456789abcdef\r\n", runtimePipePrefix + "0123456789abcdef/other",
 		runtimePipePrefix + "0123456789abcdef\x00", `\\server\pipe\persona-runtime-0123456789abcdef`} {
-		if validRuntimePipeName(name) {
+		if agy.ValidRuntimePipeName(name) {
 			t.Fatalf("accepted %q", name)
 		}
 	}
@@ -207,7 +208,7 @@ func testRuntimeEndpointListenerLifecycle(t *testing.T, dir string) {
 	rh.listenPipe(ctx)
 	path := filepath.Join(dir, "runtime.pipe")
 	data, err := os.ReadFile(path)
-	if err != nil || string(data) != rh.PipeName() || !validRuntimePipeName(string(data)) {
+	if err != nil || string(data) != rh.PipeName() || !agy.ValidRuntimePipeName(string(data)) {
 		t.Fatalf("listener endpoint: %q, %v", data, err)
 	}
 	cancel()

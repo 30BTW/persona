@@ -3,7 +3,7 @@ import { EventEmitter, once } from 'node:events'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import assert from 'node:assert/strict'
-import { mkdtempSync, writeFileSync, rmSync, mkdirSync } from 'node:fs'
+import { mkdtempSync, writeFileSync, rmSync, mkdirSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createRuntime, defaultSocketPath } from '../index.js'
@@ -140,4 +140,78 @@ test('the echo companion --socket flag overrides environment and discovery on Wi
   assert.ok(log.includes('persona: dial ' + explicit), log)
   assert.ok(!log.includes('persona: dial ' + pipe), log)
   assert.ok(!log.includes('persona: dial ' + nextPipe), log)
+})
+
+test('Windows runtime.pipe discovery rejects symlinks and oversized files while allowing a linked state root', t => {
+  const { dir, endpoint, fallback } = setup(t)
+  const target = join(dir, 'real-pipe.txt')
+  writeFileSync(target, pipe)
+  symlinkSync(target, endpoint)
+  assert.equal(defaultSocketPath(), fallback, 'symlinked runtime.pipe must be ignored')
+  rmSync(endpoint)
+
+  writeFileSync(endpoint, pipe + ' '.repeat(128))
+  assert.equal(defaultSocketPath(), fallback, 'oversized runtime.pipe must be ignored')
+  rmSync(endpoint)
+
+  const linkedRoot = join(dir, 'linked-home')
+  const realRoot = join(dir, 'real-home')
+  mkdirSync(realRoot)
+  writeFileSync(join(realRoot, 'runtime.pipe'), nextPipe)
+  symlinkSync(realRoot, linkedRoot)
+  process.env.PERSONA_HOME = linkedRoot
+  assert.equal(defaultSocketPath(), nextPipe, 'regular runtime.pipe inside a linked state root must remain discoverable')
+})
+
+test('Windows discovery companion reconnects to rotated runtime.pipe after disconnect and ENOENT', async t => {
+  const { endpoint } = setup(t)
+  writeFileSync(endpoint, pipe)
+  const dialed = []
+  const sockets = new Map()
+  let rotated = false
+  const rt = createRuntime(driver, {
+    runtime: 'agy-rotate-test', retryMs: 10, refreshMs: 0,
+    connect(path) {
+      dialed.push(path)
+      const sock = new EventEmitter()
+      sock.setEncoding = () => {}
+      sock.end = () => {}
+      sock.destroy = () => { sock.destroyed = true }
+      sock.write = (chunk) => {
+        for (const line of String(chunk).split('\n').filter(Boolean)) {
+          const msg = JSON.parse(line)
+          if (msg.method === 'runtime.hello') {
+            queueMicrotask(() => sock.emit('data', JSON.stringify({ id: msg.id, result: { protocol: 1, hub: true } }) + '\n'))
+          }
+        }
+        return true
+      }
+      if (path === pipe && !rotated) {
+        sockets.set(path, sock)
+        queueMicrotask(() => sock.emit('connect'))
+      } else if (path === nextPipe && rotated) {
+        sockets.set(path, sock)
+        queueMicrotask(() => sock.emit('connect'))
+      } else {
+        queueMicrotask(() => {
+          sock.emit('error', Object.assign(new Error('pipe gone'), { code: 'ENOENT', errno: -4058 }))
+          sock.emit('close')
+        })
+      }
+      return sock
+    },
+  })
+  t.after(() => rt.stop())
+  rt.start()
+  await until('connected on initial pipe', () => rt.ready)
+  assert.equal(dialed.at(-1), pipe)
+
+  // Simulate node exit leaving stale runtime.pipe (ENOENT on old pipe), then new node publishing nextPipe.
+  rotated = true
+  const firstSock = sockets.get(pipe)
+  firstSock.emit('close')
+  await until('disconnected from old pipe', () => !rt.ready)
+  await until('retried stale pipe with ENOENT', () => dialed.filter(p => p === pipe).length >= 2)
+  writeFileSync(endpoint, nextPipe)
+  await until('reconnected on rotated pipe', () => rt.ready && dialed.includes(nextPipe))
 })

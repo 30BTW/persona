@@ -16,6 +16,7 @@ import (
 	"github.com/tailscale/go-winio"
 	"golang.org/x/sys/windows"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/agy"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 )
 
@@ -86,11 +87,11 @@ func TestRuntimePipeHandoverCleanRebuild(t *testing.T) {
 		t.Fatal(err)
 	}
 	pipe1 := rh1.PipeName()
-	if !validRuntimePipeName(pipe1) {
+	if !agy.ValidRuntimePipeName(pipe1) {
 		cancel1()
 		t.Fatalf("invalid first pipe name %q", pipe1)
 	}
-	if err := SaveRuntimePipeHandover(handoverDir, pipe1); err != nil {
+	if err := agy.SaveRuntimePipeHandover(handoverDir, pipe1, nodekit.EnsurePrivateDir); err != nil {
 		cancel1()
 		t.Fatalf("SaveRuntimePipeHandover: %v", err)
 	}
@@ -98,12 +99,12 @@ func TestRuntimePipeHandoverCleanRebuild(t *testing.T) {
 	cancel1()
 	rh1.WaitClosed()
 
-	reclaimed, err := TakeRuntimePipeHandover(handoverDir)
+	reclaimed, err := agy.TakeRuntimePipeHandover(handoverDir)
 	if err != nil || reclaimed != pipe1 {
 		t.Fatalf("TakeRuntimePipeHandover = (%q, %v), want (%q, nil)", reclaimed, err, pipe1)
 	}
 	// One-shot: a second read sees nothing left behind.
-	if again, err := TakeRuntimePipeHandover(handoverDir); err != nil || again != "" {
+	if again, err := agy.TakeRuntimePipeHandover(handoverDir); err != nil || again != "" {
 		t.Fatalf("second TakeRuntimePipeHandover = (%q, %v), want empty", again, err)
 	}
 
@@ -135,28 +136,23 @@ func TestRuntimePipeHandoverCleanRebuild(t *testing.T) {
 }
 
 func TestRuntimePipeHandoverRejectsInvalidPipeNames(t *testing.T) {
-	for _, bad := range []string{
-		"",
-		`\\.\pipe\other-0123456789abcdef`,
-		`\\.\pipe\persona-runtime-short`,
-		`\\.\pipe\persona-runtime-0123456789ABCDEF`,
-		`\\.\pipe\persona-runtime-0123456789abcdef\..\x`,
-	} {
-		if validRuntimePipeName(bad) {
-			t.Errorf("validRuntimePipeName(%q) = true, want false", bad)
+	for _, bad := range []string{"", `\\.\pipe\other-0123456789abcdef`, `\\.\pipe\persona-runtime-short`,
+		`\\.\pipe\persona-runtime-0123456789ABCDEF`, `\\.\pipe\persona-runtime-0123456789abcdef\..\x`} {
+		if agy.ValidRuntimePipeName(bad) {
+			t.Errorf("ValidRuntimePipeName(%q) = true, want false", bad)
 		}
 	}
 	dir := filepath.Join(t.TempDir(), "handover")
-	if err := SaveRuntimePipeHandover(dir, `\\.\pipe\evil`); err == nil {
+	if err := agy.SaveRuntimePipeHandover(dir, `\\.\pipe\evil`, nodekit.EnsurePrivateDir); err == nil {
 		t.Fatal("SaveRuntimePipeHandover accepted an invalid pipe name")
 	}
 	if err := nodekit.EnsurePrivateDir(dir); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, runtimePipeHandoverFile), []byte(`{"pipe":"\\\\.\\pipe\\evil"}`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, agy.RuntimePipeHandoverFile), []byte(`{"pipe":"\\\\.\\pipe\\evil"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := TakeRuntimePipeHandover(dir); err != nil || got != "" {
+	if got, err := agy.TakeRuntimePipeHandover(dir); err != nil || got != "" {
 		t.Fatalf("TakeRuntimePipeHandover on invalid record = (%q, %v), want empty", got, err)
 	}
 }

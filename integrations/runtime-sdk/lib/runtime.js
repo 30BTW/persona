@@ -1,11 +1,15 @@
 import { commandInput, hasLiveWaits, publicSessionResult, withoutInputFields } from './command-input.js'
-import{defaultListenPathMatches,wirePackageName}from"./compat.js";import{randomUUID}from"node:crypto";import{existsSync,statSync,readFileSync}from"node:fs";import{createServer}from"node:http";import{createConnection}from"node:net";import"node:os";import{join}from"node:path";import{envValue,socketDir}from"./identity.js";import{upgrade}from"./listen.js";import{Peer,RpcError}from"./wire.js";import{historyPage,historyParams,historyResult}from"./history.js";const PROTOCOL=1,PHONE_DRIVEN_FOR=360*60*1e3,RESUME_WAIT=120*1e3,APPEND_WINDOW=80,STREAM_EVERY=120,RETRY_PRESENT=1e3,TOUCHED=50,SEND_TTL=10*60*1e3,RETRY_MAX=3e4,NEW_NODE_EVERY=5e3,NEW_NODE_MAX=10*6e4,CONFLICT_RETRY=3e4,DEFAULT_LISTEN_PATH="/persona/runtime";function defaultSocketPath() {
+import{defaultListenPathMatches,wirePackageName}from"./compat.js";import{randomUUID}from"node:crypto";import{existsSync,lstatSync,statSync,readFileSync}from"node:fs";import{createServer}from"node:http";import{createConnection}from"node:net";import{join}from"node:path";import{envValue,socketDir}from"./identity.js";import{upgrade}from"./listen.js";import{Peer,RpcError}from"./wire.js";import{historyPage,historyParams,historyResult}from"./history.js";const PROTOCOL=1,PHONE_DRIVEN_FOR=360*60*1e3,RESUME_WAIT=120*1e3,APPEND_WINDOW=80,STREAM_EVERY=120,RETRY_PRESENT=1e3,TOUCHED=50,SEND_TTL=10*60*1e3,RETRY_MAX=3e4,NEW_NODE_EVERY=5e3,NEW_NODE_MAX=10*6e4,CONFLICT_RETRY=3e4,DEFAULT_LISTEN_PATH="/persona/runtime";function defaultSocketPath() {
   const override = envValue('PERSONA_RUNTIME_SOCKET')
   if (override) return override
   if (process.platform === 'win32') {
     try {
-      const name = readFileSync(join(socketDir(), 'runtime.pipe'), 'utf8')
-      if (/^\\\\\.\\pipe\\persona-runtime-[0-9a-f]{16,64}$/.test(name) && !/[\r\n]/.test(name)) return name
+      const file = join(socketDir(), 'runtime.pipe')
+      const st = lstatSync(file)
+      if (st.isFile() && st.size <= 128) {
+        const name = readFileSync(file, 'utf8')
+        if (/^\\\\\.\\pipe\\persona-runtime-[0-9a-f]{16,64}$/.test(name)) return name
+      }
     } catch {}
   }
   return join(socketDir(), 'runtime.sock')

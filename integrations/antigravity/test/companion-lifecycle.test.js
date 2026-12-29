@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import { existsSync } from 'node:fs'
+import { existsSync, symlinkSync } from 'node:fs'
 import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
+import { createRuntime } from '../../runtime-sdk/index.js'
 import { runCompanion } from '../companion.mjs'
 
 const companion = fileURLToPath(new URL('../companion.mjs', import.meta.url))
@@ -196,4 +197,112 @@ test('bounded seeded interleavings of update.exit, SIGTERM, SIGINT, and parent-s
     assert.equal(leaseReleased, 1, `seed ${seed}: store lease must be released once`)
     assert.deepEqual(exits, [0], `seed ${seed}: exit(0) must run once`)
   }
+})
+
+test('runCompanion without --socket on Windows follows rotated runtime.pipe and ignores symlinked runtime.pipe', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'persona-agy-winpipe-'))
+  const oldHome = process.env.PERSONA_HOME
+  const oldSocket = process.env.PERSONA_RUNTIME_SOCKET
+  const platformDesc = Object.getOwnPropertyDescriptor(process, 'platform')
+  process.env.PERSONA_HOME = dir
+  process.env.PERSONA_RUNTIME_SOCKET = ''
+  Object.defineProperty(process, 'platform', { value: 'win32' })
+  t.after(async () => {
+    Object.defineProperty(process, 'platform', platformDesc)
+    if (oldHome === undefined) delete process.env.PERSONA_HOME
+    else process.env.PERSONA_HOME = oldHome
+    if (oldSocket === undefined) delete process.env.PERSONA_RUNTIME_SOCKET
+    else process.env.PERSONA_RUNTIME_SOCKET = oldSocket
+    await rm(dir, { recursive: true, force: true })
+  })
+
+  const pipe1 = String.raw`\\.\pipe\persona-runtime-0123456789abcdef`
+  const pipe2 = String.raw`\\.\pipe\persona-runtime-fedcba9876543210`
+  const endpoint = join(dir, 'runtime.pipe')
+  await writeFile(endpoint, pipe1)
+
+  const dialed = []
+  let activePipe = pipe1
+  let currentSock
+  let rt
+  let keepAlive = null
+  const sigHandlers = new Map()
+
+  await runCompanion({
+    argv: ['node', 'companion.mjs', '--no-update', '--no-media-guard', '--instance', 'builtin-agy-win-test'],
+    self: { name: 'persona-antigravity-runtime', hash: 'b'.repeat(64), store: '' },
+    log: () => {},
+    exit: () => {},
+    onSignal: (sig, fn) => sigHandlers.set(sig, fn),
+    offSignal: (sig) => sigHandlers.delete(sig),
+    setKeepAlive: () => { keepAlive = { active: true }; return keepAlive },
+    clearKeepAlive: () => { keepAlive = null },
+    createRuntimeFn: (opts) => {
+      assert.equal(opts.socketPath, undefined, 'discovery launch must omit socketPath')
+      rt = createRuntime({ listSessions: async () => [] }, {
+        runtime: 'agy',
+        instance: opts.instance,
+        socketPath: opts.socketPath,
+        retryMs: 10,
+        refreshMs: 0,
+        log: () => {},
+        connect(path) {
+          dialed.push(path)
+          const sock = new EventEmitter()
+          sock.setEncoding = () => {}
+          sock.end = () => {}
+          sock.destroy = () => { sock.destroyed = true }
+          sock.write = (chunk) => {
+            for (const line of String(chunk).split('\n').filter(Boolean)) {
+              const msg = JSON.parse(line)
+              if (msg.method === 'runtime.hello') {
+                queueMicrotask(() => sock.emit('data', JSON.stringify({ id: msg.id, result: { protocol: 1, hub: true } }) + '\n'))
+              }
+            }
+            return true
+          }
+          if (path === activePipe) {
+            currentSock = sock
+            queueMicrotask(() => sock.emit('connect'))
+          } else {
+            queueMicrotask(() => {
+              sock.emit('error', Object.assign(new Error('pipe gone'), { code: 'ENOENT', errno: -4058 }))
+              sock.emit('close')
+            })
+          }
+          return sock
+        },
+      })
+      return rt
+    },
+  })
+  t.after(() => sigHandlers.get('SIGTERM')?.())
+
+  const waitUntil = async (desc, fn) => {
+    const deadline = Date.now() + 3_000
+    while (!fn()) {
+      if (Date.now() > deadline) throw new Error(`timed out: ${desc} (dialed=${JSON.stringify(dialed)})`)
+      await new Promise((r) => setTimeout(r, 10))
+    }
+  }
+
+  await waitUntil('initial connect on pipe1', () => rt?.ready && dialed.includes(pipe1))
+
+  // Rotate node pipe: old pipe returns ENOENT, runtime.pipe is atomically updated to pipe2.
+  activePipe = pipe2
+  currentSock.emit('close')
+  await waitUntil('disconnect after node restart', () => !rt.ready)
+  await writeFile(endpoint, pipe2)
+  await waitUntil('reconnected on pipe2 via runtime.pipe', () => rt.ready && dialed.includes(pipe2))
+
+  // Replace runtime.pipe with a symlink to a valid pipe file: must be rejected (falls back to runtime.sock).
+  const decoy = join(dir, 'decoy.pipe')
+  const pipe3 = String.raw`\\.\pipe\persona-runtime-1111222233334444`
+  await writeFile(decoy, pipe3)
+  await rm(endpoint)
+  symlinkSync(decoy, endpoint)
+  activePipe = pipe3
+  currentSock.emit('close')
+  await waitUntil('symlinked runtime.pipe falls back to runtime.sock', () => dialed.includes(join(dir, 'runtime.sock')))
+  assert.ok(!dialed.includes(pipe3), 'symlinked runtime.pipe target must never be dialed')
 })
