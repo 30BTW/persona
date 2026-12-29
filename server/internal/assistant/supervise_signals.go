@@ -959,44 +959,21 @@ func (s *Service) retractSuperviseSignalLocked(g superviseSignal) (unsent bool) 
 }
 
 func isTurnScopedReport(g superviseSignal) bool {
-	if g.Kind != sigReport || g.DeliveryAssociationPR != "" {
-		return false
-	}
-	for _, prefix := range []string{"missing-delivery-pr:", "promise:", "wait-until-dialog@", "agent-wait-linked@", "closeout-wait@"} {
-		if strings.HasPrefix(g.Key, prefix) {
-			return false
-		}
-	}
-	return true
+	return g.Kind == sigReport && g.DeliveryAssociationPR == "" && supervisequeue.TurnScopedReportKey(g.Key)
 }
 
 func isTurnScopedIdle(g superviseSignal) bool {
 	return g.Kind == sigIdle && !g.decisionHandback() && !g.supervisorFollowUp()
 }
 
-func parseSignalTimestamp(raw string) time.Time {
-	t, err := time.Parse(time.RFC3339Nano, raw)
-	if err != nil {
-		return time.Time{}
-	}
-	return t
+func signalTurnTime(g superviseSignal) time.Time {
+	return supervisequeue.SignalTurnTime(g.Kind == sigReport, g.Kind == sigIdle, g.Key, g.LatestReportAt, g.At)
 }
 
-func signalTurnTime(g superviseSignal) time.Time {
-	if g.Kind == sigReport {
-		keyAt := parseSignalTimestamp(strings.TrimPrefix(g.Key, supervisequeue.ReadonlyStopKey))
-		if !g.LatestReportAt.IsZero() || !keyAt.IsZero() {
-			return maxTime(g.LatestReportAt, keyAt)
-		}
-		return g.At
-	}
-	if g.Kind == sigIdle {
-		if keyAt := parseSignalTimestamp(strings.TrimPrefix(g.Key, "supervisor-follow-up:")); !keyAt.IsZero() {
-			return keyAt
-		}
-		return g.At
-	}
-	return g.At
+// turnScoped is g as the turn ledger's handled marks read it.
+func turnScoped(g superviseSignal) supervisequeue.TurnScoped {
+	report := isTurnScopedReport(g)
+	return supervisequeue.NewTurnScoped(g.Todo, g.Key, report, !report && isTurnScopedIdle(g), signalTurnTime(g), g.At)
 }
 
 // retractSupervisedIdle retires every idle stretch and prior-turn report that exists when an agent resumes. The
@@ -1120,15 +1097,13 @@ func (s *Service) retractSupervisedTurnSignals(ctx context.Context, todoID strin
 		}
 		return strings.Compare(a.key, b.key)
 	})
-	// A directive or a verdict dealt with what it retires: told. A start only takes back what still waits, and leaves
-	// what was taken back before as nobody having got it.
 	var old, told, back []superviseSignal
 	for _, ref := range refs {
 		g := collected[ref]
-		switch old = append(old, g); {
-		case !fromDirective && waits[[2]string{g.Kind, g.Key}]:
+		old = append(old, g)
+		if isTold, isBack := supervisequeue.RetractedStop(fromDirective, waits[[2]string{g.Kind, g.Key}], ledgerSig != nil && ledgerSig.TakenBack && ledgerSig.matches(g)); isBack {
 			back = append(back, g)
-		case fromDirective || ledgerSig == nil || !ledgerSig.TakenBack || !ledgerSig.matches(g):
+		} else if isTold {
 			told = append(told, g)
 		}
 	}

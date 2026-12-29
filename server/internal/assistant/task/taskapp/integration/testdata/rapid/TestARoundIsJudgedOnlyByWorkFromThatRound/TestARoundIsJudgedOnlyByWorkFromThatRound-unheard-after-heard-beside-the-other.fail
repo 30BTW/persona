@@ -1,0 +1,32 @@
+# 2026/12/29 06:05:38.541398 [TestARoundIsJudgedOnlyByWorkFromThatRound] [rapid] draw ops: "baijbk"
+# 2026/12/29 06:05:38.541406 [TestARoundIsJudgedOnlyByWorkFromThatRound] [rapid] draw machine: "box2"
+# 2026/12/29 06:05:38.747891 [TestARoundIsJudgedOnlyByWorkFromThatRound] "baijbk" on box2, step 5 (k): the supervisor was told of 1 interruption(s), want 2 ({apart:true open:true pending:false working:[false false] clean:[false false] cut:[true true] halted:[false false] judged:0 last:1 unheard:true taken:[true false] crossed:true said:[false true] unseen:false})
+# 
+v0.4.8#1733678405142114027
+0x0
+0x0
+0x38e38e38e38e4
+0x3
+0x184d4cf9eca975
+0x0
+0x183ae333d01d
+0x0
+0x10bbace553931a
+0x0
+0x50b076a56529b
+0x2
+0xc529789e0360c
+0x0
+0x187d2ffd1eb96c
+0x5
+0x720ca6e0bfdc4
+0x0
+0x64a9521fdcb26
+0x3
+0xd2a79975c7bbd
+0x0
+0x1aff373f890cd8
+0x6
+0x1b9ecc3aed69
+0x1425c68d5cbff7
+0x1
