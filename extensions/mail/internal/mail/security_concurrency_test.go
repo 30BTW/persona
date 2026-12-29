@@ -322,6 +322,307 @@ func TestReadAttachmentBoundsAndAbort(t *testing.T) {
 	})
 }
 
+type literalReader struct {
+	*strings.Reader
+	size int64
+}
+
+func (l *literalReader) Size() int64 { return l.size }
+
+func newTestLiteral(s string) imap.LiteralReader {
+	return &literalReader{Reader: strings.NewReader(s), size: int64(len(s))}
+}
+
+type fakeFetchMessage struct {
+	items []imapclient.FetchItemData
+	idx   int
+}
+
+func (m *fakeFetchMessage) Next() imapclient.FetchItemData {
+	if m.idx >= len(m.items) {
+		return nil
+	}
+	item := m.items[m.idx]
+	m.idx++
+	return item
+}
+
+type fakeFetchStream struct {
+	msgs    []*fakeFetchMessage
+	idx     int
+	aborted int
+	closed  bool
+}
+
+func (s *fakeFetchStream) next() fetchMessage {
+	if s.idx >= len(s.msgs) {
+		return nil
+	}
+	msg := s.msgs[s.idx]
+	s.idx++
+	return msg
+}
+
+func (s *fakeFetchStream) close() error {
+	s.closed = true
+	return nil
+}
+
+func (s *fakeFetchStream) abort(fetchMessage, io.Reader, int64) {
+	s.aborted++
+}
+
+func (s *fakeFetchStream) waitClosed() {}
+
+func TestReadAttachmentUnsolicitedBodyBeforeUID(t *testing.T) {
+	const (
+		targetRaw = "From: a@example.com\r\nTo: me@example.com\r\nSubject: Target\r\nMIME-Version: 1.0\r\n" +
+			"Content-Type: multipart/mixed; boundary=t\r\n\r\n" +
+			"--t\r\nContent-Type: text/plain\r\n\r\nhi\r\n" +
+			"--t\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment; filename=test.pdf\r\nContent-Transfer-Encoding: base64\r\n\r\nYWJj\r\n" +
+			"--t--\r\n"
+		targetAttID = "1-3bd1aca0ade7ef3d43d756d7297b1c7e47490af7a19959ac72b4cd74b4689d4d"
+		// Unsolicited message carries a longer attachment ("UNSOLICITED-PAYLOAD-1234567890", 30 bytes)
+		// so failing to truncate/seek/restore cappedSpool.left leaves dirty bytes or truncates target.
+		unsolicitedRaw = "From: other@example.com\r\nTo: me@example.com\r\nSubject: Unsolicited\r\nMIME-Version: 1.0\r\n" +
+			"Content-Type: multipart/mixed; boundary=u\r\n\r\n" +
+			"--u\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=wrong.bin\r\nContent-Transfer-Encoding: base64\r\n\r\nVU5TT0xJQ0lURUQtUEFZTE9BRC0xMjM0NTY3ODkw\r\n" +
+			"--u--\r\n"
+	)
+
+	newSpoolFile := func(t *testing.T) *os.File {
+		t.Helper()
+		f, err := os.CreateTemp(t.TempDir(), "spool-*")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = f.Close() })
+		return f
+	}
+
+	readFileAll := func(t *testing.T, f *os.File) string {
+		t.Helper()
+		if _, err := f.Seek(0, io.SeekStart); err != nil {
+			t.Fatal(err)
+		}
+		b, err := io.ReadAll(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+
+	t.Run("unsolicited BODY before UID resets spool and serves subsequent target UID", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			msgs []*fakeFetchMessage
+		}{
+			{
+				name: "unsolicited BODY-before-UID then target UID-before-BODY",
+				msgs: []*fakeFetchMessage{
+					{items: []imapclient.FetchItemData{
+						imapclient.FetchItemDataBodySection{Literal: newTestLiteral(unsolicitedRaw)},
+						imapclient.FetchItemDataUID{UID: 99},
+					}},
+					{items: []imapclient.FetchItemData{
+						imapclient.FetchItemDataUID{UID: 1},
+						imapclient.FetchItemDataRFC822Size{Size: int64(len(targetRaw))},
+						imapclient.FetchItemDataBodySection{Literal: newTestLiteral(targetRaw)},
+					}},
+				},
+			},
+			{
+				name: "unsolicited BODY-before-UID then target BODY-before-UID",
+				msgs: []*fakeFetchMessage{
+					{items: []imapclient.FetchItemData{
+						imapclient.FetchItemDataBodySection{Literal: newTestLiteral(unsolicitedRaw)},
+						imapclient.FetchItemDataUID{UID: 98},
+					}},
+					{items: []imapclient.FetchItemData{
+						imapclient.FetchItemDataBodySection{Literal: newTestLiteral(targetRaw)},
+						imapclient.FetchItemDataUID{UID: 1},
+					}},
+				},
+			},
+			{
+				name: "target UID followed by unsolicited BODY-before-UID preserves target",
+				msgs: []*fakeFetchMessage{
+					{items: []imapclient.FetchItemData{
+						imapclient.FetchItemDataUID{UID: 1},
+						imapclient.FetchItemDataBodySection{Literal: newTestLiteral(targetRaw)},
+					}},
+					{items: []imapclient.FetchItemData{
+						imapclient.FetchItemDataBodySection{Literal: newTestLiteral(unsolicitedRaw)},
+						imapclient.FetchItemDataUID{UID: 97},
+					}},
+				},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				f := newSpoolFile(t)
+				// limit == 3 matches target size ("abc") while smaller than unsolicited's 30 bytes,
+				// proving Truncate(0), Seek(0), and cappedSpool.left restoration all took effect.
+				dst := newFileSpool(f, 3)
+				stream := &fakeFetchStream{msgs: tc.msgs}
+				meta, err := fetchPartFromStream(stream, 1, 1, MaxMessageBytes, dst)
+				if err != nil {
+					t.Fatalf("fetchPartFromStream err = %v, want nil", err)
+				}
+				if meta.ID != targetAttID || meta.Filename != "test.pdf" || meta.Size != 3 {
+					t.Fatalf("meta = %+v, want id=%s filename=test.pdf size=3", meta, targetAttID)
+				}
+				if got := readFileAll(t, f); got != "abc" {
+					t.Fatalf("spooled bytes = %q, want \"abc\"", got)
+				}
+				if !stream.closed || stream.aborted != 0 {
+					t.Fatalf("stream closed=%v aborted=%d, want true 0", stream.closed, stream.aborted)
+				}
+			})
+		}
+	})
+
+	t.Run("only unsolicited BODY before UID fails closed with errAttachmentNotFound and empties spool", func(t *testing.T) {
+		f := newSpoolFile(t)
+		dst := newFileSpool(f, 100)
+		stream := &fakeFetchStream{
+			msgs: []*fakeFetchMessage{
+				{items: []imapclient.FetchItemData{
+					imapclient.FetchItemDataBodySection{Literal: newTestLiteral(unsolicitedRaw)},
+					imapclient.FetchItemDataUID{UID: 99},
+				}},
+			},
+		}
+		meta, err := fetchPartFromStream(stream, 1, 1, MaxMessageBytes, dst)
+		if !errors.Is(err, errAttachmentNotFound) || meta.ID != "" {
+			t.Fatalf("got meta=%+v err=%v, want errAttachmentNotFound", meta, err)
+		}
+		if got := readFileAll(t, f); got != "" {
+			t.Fatalf("spool retained %q after unsolicited reset, want empty", got)
+		}
+	})
+
+	t.Run("total stream byte budget remains enforced across unsolicited resets", func(t *testing.T) {
+		f := newSpoolFile(t)
+		dst := newFileSpool(f, 100)
+		budget := int64(len(unsolicitedRaw) + len(targetRaw) - 10)
+		stream := &fakeFetchStream{
+			msgs: []*fakeFetchMessage{
+				{items: []imapclient.FetchItemData{
+					imapclient.FetchItemDataBodySection{Literal: newTestLiteral(unsolicitedRaw)},
+					imapclient.FetchItemDataUID{UID: 99},
+				}},
+				{items: []imapclient.FetchItemData{
+					imapclient.FetchItemDataUID{UID: 1},
+					imapclient.FetchItemDataBodySection{Literal: newTestLiteral(targetRaw)},
+				}},
+			},
+		}
+		_, err := fetchPartFromStream(stream, 1, 1, budget, dst)
+		var tooLarge *MessageTooLargeError
+		if !errors.As(err, &tooLarge) || !errors.Is(err, ErrMessageTooLarge) || tooLarge.Limit != budget {
+			t.Fatalf("exceeded combined budget err = %v, want MessageTooLargeError(limit=%d)", err, budget)
+		}
+		if stream.aborted != 1 {
+			t.Fatalf("stream.aborted = %d, want 1", stream.aborted)
+		}
+	})
+
+	t.Run("spool reset failure fails closed and aborts stream", func(t *testing.T) {
+		resetErr := errors.New("spool truncate failed")
+		dst := &cappedSpool{
+			file:    io.Discard,
+			left:    100,
+			limit:   100,
+			resetFn: func() error { return resetErr },
+		}
+		stream := &fakeFetchStream{
+			msgs: []*fakeFetchMessage{
+				{items: []imapclient.FetchItemData{
+					imapclient.FetchItemDataBodySection{Literal: newTestLiteral(unsolicitedRaw)},
+					imapclient.FetchItemDataUID{UID: 99},
+				}},
+				{items: []imapclient.FetchItemData{
+					imapclient.FetchItemDataUID{UID: 1},
+					imapclient.FetchItemDataBodySection{Literal: newTestLiteral(targetRaw)},
+				}},
+			},
+		}
+		meta, err := fetchPartFromStream(stream, 1, 1, MaxMessageBytes, dst)
+		if !errors.Is(err, resetErr) || meta.ID != "" {
+			t.Fatalf("got meta=%+v err=%v, want %v", meta, err, resetErr)
+		}
+		if stream.aborted != 1 || stream.closed {
+			t.Fatalf("stream aborted=%d closed=%v, want 1 false", stream.aborted, stream.closed)
+		}
+	})
+
+	t.Run("live IMAP trailing UID mismatch resets spool and keeps connection reusable", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		a := &MailAccount{ID: "att-live-uid", Email: "me@example.com", Username: "me", Password: "pw", IMAPHost: "example.test", IMAPPort: 143, IMAPSecurity: "none"}
+		var dials atomic.Int32
+		var wg sync.WaitGroup
+		dial := func(context.Context, string) (net.Conn, error) {
+			client, peer := net.Pipe()
+			dials.Add(1)
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				defer peer.Close()
+				fmt.Fprint(peer, "* OK [CAPABILITY IMAP4rev1] ready\r\n")
+				sc := bufio.NewScanner(peer)
+				for sc.Scan() {
+					line := sc.Text()
+					fields := strings.Fields(line)
+					if len(fields) < 2 {
+						continue
+					}
+					switch fields[1] {
+					case "CAPABILITY":
+						fmt.Fprint(peer, "* CAPABILITY IMAP4rev1\r\n")
+					case "LOGIN":
+					case "EXAMINE", "SELECT":
+						fmt.Fprint(peer, "* 2 EXISTS\r\n* OK [UIDVALIDITY 10] ok\r\n")
+					case "UID":
+						uid := fields[3]
+						if !strings.Contains(line, "BODY.PEEK") {
+							fmt.Fprintf(peer, "* %s FETCH (UID %s RFC822.SIZE %d)\r\n", uid, uid, len(targetRaw))
+						} else if uid == "1" {
+							// Trailing UID 99 contradicts leading UID 1 after BODY[] was spooled.
+							fmt.Fprintf(peer, "* 1 FETCH (UID 1 BODY[] {%d}\r\n%s UID 99)\r\n", len(unsolicitedRaw), unsolicitedRaw)
+						} else {
+							fmt.Fprintf(peer, "* 2 FETCH (UID 2 RFC822.SIZE %d BODY[] {%d}\r\n%s)\r\n", len(targetRaw), len(targetRaw), targetRaw)
+						}
+					}
+					if _, err := fmt.Fprintf(peer, "%s OK done\r\n", fields[0]); err != nil {
+						return
+					}
+				}
+			}()
+			return client, nil
+		}
+		host := newReaderHost(t, a)
+		host.dial = func(ctx context.Context, a *MailAccount) (*imapclient.Client, error) {
+			return DialIMAP(ctx, a, dial, func() (string, error) { return "", nil }, nil)
+		}
+		s := NewIMAP(host, IMAPLimits{MaxAge: time.Hour, IdleTimeout: 10 * time.Minute, ProbeAfter: time.Minute, ProbeWait: time.Second})
+		t.Cleanup(func() {
+			if host.cached.client != nil {
+				host.cached.client.Close()
+			}
+			wg.Wait()
+		})
+
+		if meta, data, err := s.FetchAttachment(ctx, "att-live-uid", 1, "INBOX", targetAttID, 3); !errors.Is(err, errAttachmentNotFound) || meta.ID != "" || data != nil {
+			t.Fatalf("uid 1 trailing UID mismatch: meta=%+v data=%q err=%v, want errAttachmentNotFound", meta, string(data), err)
+		}
+		meta, data, err := s.FetchAttachment(ctx, "att-live-uid", 2, "INBOX", targetAttID, 3)
+		if err != nil || meta.ID != targetAttID || string(data) != "abc" || dials.Load() != 1 {
+			t.Fatalf("follow-up uid 2: meta=%+v data=%q err=%v dials=%d", meta, string(data), err, dials.Load())
+		}
+	})
+}
+
 func TestSendAndSMTPAddressAndHeaderHardening(t *testing.T) {
 	badEmails := []string{
 		"victim@example.com> NOTIFY=SUCCESS ORCPT=rfc822;evil@attacker.com",
