@@ -73,44 +73,63 @@ enum AssistantProfileRoute: String, Hashable, CaseIterable, Sendable {
         }
     }
 
-    /// Type-erased destination keeps the navigation stack frame independent of its subpages.
-    @MainActor var destination: AnyView {
-        #if os(iOS)
-        if let navigationPage { return AnyView(page.dismissedWhenHidden(navigationPage)) }
-        #endif
-        return page
+    /// Destination view for pushing a profile subpage; wrapping in a concrete `View` keeps hosting
+    /// navigation stacks independent of the subpage switch type without `AnyView`.
+    @MainActor var destination: some View {
+        AssistantProfileDestinationView(route: self)
     }
 
-    @MainActor private var page: AnyView {
+    @MainActor @ViewBuilder var page: some View {
         switch self {
-        case .routines: AnyView(AssistantRoutinesView())
-        case .runs: AnyView(AssistantRunsView())
-        case .taskTrust: AnyView(TaskTrustView())
-        case .standing: AnyView(StandingAuthorizationsView())
-        case .watches: AnyView(AssistantWatchesView())
-        case .agentFollowUp: AnyView(AgentFollowUpView())
-        case .notes: AnyView(AssistantNotesView())
-        case .memory: AnyView(AssistantMemoryView())
-        case .places: AnyView(SavedPlacesView())
-        case .prompts: AnyView(SavedPromptsView())
+        case .routines: AssistantRoutinesView()
+        case .runs: AssistantRunsView()
+        case .taskTrust: TaskTrustView()
+        case .standing: StandingAuthorizationsView()
+        case .watches: AssistantWatchesView()
+        case .agentFollowUp: AgentFollowUpView()
+        case .notes: AssistantNotesView()
+        case .memory: AssistantMemoryView()
+        case .places: SavedPlacesView()
+        case .prompts: SavedPromptsView()
         case .replySpeech:
             #if os(iOS)
-            AnyView(ReplySpeechSettings())
+            ReplySpeechSettings()
             #else
-            AnyView(EmptyView())
+            EmptyView()
             #endif
-        case .ownerApproval: AnyView(OwnerApprovalSettingsView())
-        case .skills: AnyView(SkillsPage())
+        case .ownerApproval: OwnerApprovalSettingsView()
+        case .skills: SkillsPage()
         #if os(iOS)
-        case .avatar: AnyView(PersonaSettingsPage())
-        case .defaultPermissions: AnyView(DefaultPermissionsView())
-        case .computers: AnyView(MachinesView(settingsScope: true))
-        case .assistantMigration: AnyView(AssistantMigrationSheet())
-        case .channels: AnyView(ChannelsView())
-        case .mail: AnyView(MailSettingsGate { MailAccountsView(inSheet: false) })
-        case .preferences: AnyView(AssistantProfilePreferences())
+        case .avatar: PersonaSettingsPage()
+        case .defaultPermissions: DefaultPermissionsView()
+        case .computers: MachinesView(settingsScope: true)
+        case .assistantMigration: AssistantMigrationSheet()
+        case .channels: ChannelsView()
+        case .mail: MailSettingsGate { MailAccountsView(inSheet: false) }
+        case .preferences: AssistantProfilePreferences()
         #endif
         }
+    }
+}
+
+private struct AssistantProfileDestinationView: View {
+    let route: AssistantProfileRoute
+
+    var body: some View {
+        #if os(iOS)
+        AssistantProfilePageBody(route: route)
+            .dismissedWhenHidden(route.navigationPage)
+        #else
+        AssistantProfilePageBody(route: route)
+        #endif
+    }
+}
+
+private struct AssistantProfilePageBody: View {
+    let route: AssistantProfileRoute
+
+    var body: some View {
+        route.page
     }
 }
 

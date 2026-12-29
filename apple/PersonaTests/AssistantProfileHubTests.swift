@@ -1,8 +1,22 @@
 import Foundation
+import SwiftUI
 import Testing
+import UIKit
 @testable import Persona
 
 struct AssistantProfileHubTests {
+    @MainActor @Test func profileRouteDestinationsFitMainThreadStack() throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let model = AppModel(stateFolder: FileManager.default.temporaryDirectory.appending(path: "profile-route-stack-" + UUID().uuidString))
+        for route in AssistantProfileRoute.allCases {
+            let (bytes, window) = StackPeak.render(NavigationStack { route.destination }.environment(model), in: scene)
+            defer { window.isHidden = true }
+            print("AssistantProfileRoute stack: \(route.rawValue) \(bytes / 1024) KB (limit \(StackPeak.pageBudget / 1024) KB)")
+            #expect(bytes < StackPeak.pageBudget,
+                    "AssistantProfileRoute.\(route.rawValue) reached \(bytes / 1024) KB (limit \(StackPeak.pageBudget / 1024) KB)")
+        }
+    }
+
     @Test func runsUseLocalCalendarDaysAndKeepTheNewestThree() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = try #require(TimeZone(identifier: "America/Los_Angeles"))
