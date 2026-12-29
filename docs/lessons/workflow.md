@@ -2,6 +2,10 @@
 
 Pitfalls, odd behavior and the trade-offs made at the time (formerly in `CLAUDE.md`; index in `docs/lessons/README.md`). Put new lessons in the matching section; if none fits, start a new one.
 
+- For Homebrew releases (#48730), pin the SHA-256 of the compressed CLI download. The executable
+  digest in the manifest covers different bytes. Check both architectures and the desktop DMG before
+  writing either recipe, since a release can ship CLI archives without the desktop build.
+
 - A host-wide union of placement IDs missed a phone-only binding moving to tablet and could not detect a changed
   menu default (#28869). Compare each device scope after overlaying binding and visibility independently. Check
   the same projection against the current target branch even when clients and the recommendation change together.

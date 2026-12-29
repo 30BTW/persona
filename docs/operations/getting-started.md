@@ -54,6 +54,24 @@ If you have an always-on computer, put the hub on it. A laptop works as the hub 
 | Android | No public package yet; build it yourself ([android.md](../android/android.md)) |
 | Desktop app | Electron around the hub-hosted web UI ([desktop.md](../desktop/desktop.md)); no local node is required just to chat or use Agents on another computer. A computer whose Agents Persona should reach also needs the separately installed Persona Link ("Connect a computer" below) |
 
+### Homebrew on macOS
+
+If you already use Homebrew, check that `brew info --cask nwverse/tap/persona` or
+`brew info nwverse/tap/personad` lists the package you need. If it is unavailable,
+use the [desktop downloads](https://github.com/nwverse/persona/releases/latest) or the hub installer below.
+
+- **To connect to a hub**, on macOS 15 or later run `brew install --cask nwverse/tap/persona`,
+  open Persona and pair it. The desktop app has its own updater.
+- **To host a new hub**, start Docker Desktop or OrbStack for PostgreSQL. To run Agents locally,
+  install Claude Code or herdr first. Run `brew install nwverse/tap/personad` and then
+  `personad hub setup`. When the QR code appears, [pair your phone](#connect-your-phone-by-scanning).
+  You can skip the shell installer.
+
+Installing the CLI alone starts no services. On a new Mac, setup copies the program to
+`~/.persona/bin` and registers login services. Use the hub's update controls for that copy.
+`brew upgrade nwverse/tap/personad` and `brew uninstall nwverse/tap/personad` only affect
+Homebrew's CLI. Removing either package leaves the hub and its data in place.
+
 ## Install the hub: paste one command
 
 This step uses the terminal, and you do it once, only on the hub machine. If you want the hub machine to do work too, install Claude Code on it before installing the hub: the hub installer checks whether this machine has Claude Code, counts it as a computer only if it does, and never checks again.
@@ -183,7 +201,8 @@ The same cards appear in the iPhone and Android apps' main chat, with the same a
 - Installing the hub means pasting one command in that computer's terminal, once.
 - A new pairing code for a phone, when no other phone or tablet is still connected, takes one command in the hub machine's terminal ("Pair again").
 - A Mac as the hub needs Docker Desktop or OrbStack first.
-- Persona Link on the Mac, the Mac App, the Android App and the Windows programs have no packages yet; you build them yourself.
+- The Mac desktop app and Persona Link are separate. See [Persona Link installation](persona-link-install.md),
+  [Android](../android/android.md) and [Windows](windows.md) for their installation options.
 - Installing Claude Code on a computer and signing in to Claude Code each have to be done once in that computer's terminal.
 - With only an API key and no computer, the main chat doesn't work; you must connect a computer that has Claude Code.
 - The NAS install package needs a GitHub login to download.

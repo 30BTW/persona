@@ -610,6 +610,29 @@ The same workflow attaches the Electron desktop packages (`docs/desktop/desktop.
 - If a desktop job fails after the Release was created, rerun the failed jobs for the same tag; uploads replace assets of the same name. The hub image and the Release itself are not affected by a desktop failure.
 - After the first signed release, check on a real Mac and a real Windows PC that an installed older version offers "Restart to update" and reopens as the new one. That path is not covered by any automated test (the update test uses an unsigned build and a local feed).
 
+### Update the Homebrew tap after a stable release
+
+When the [macOS packages](getting-started.md#homebrew-on-macos) are available in
+`nwverse/tap`, check out the tap on a new branch. From the Persona repository, use the
+GitHub CLI to prepare a local change for one published stable tag. For example, with
+a tap checkout next to this repository, run
+
+```sh
+python3 scripts/operations/homebrew_release.py v0.28.0 ../homebrew-tap
+git -C ../homebrew-tap diff --check
+git -C ../homebrew-tap diff
+```
+
+The command downloads the universal DMG and both Darwin `personad` archives. To reuse
+the exact downloads, append `--downloads <directory>`. It reads the tag's release metadata
+from GitHub in either case and compares the SHA-256 of each file with its asset digest.
+A missing desktop build, a beta, a downgrade or a changed checksum at the same version
+stops the update before either recipe is written.
+
+Review the version and checksum changes, test the CLI and cask on a Mac and open a PR
+in the tap. The command only edits the local recipes. It needs no write access to GitHub
+and runs independently of publishing Persona.
+
 ### Private version-tag consumers
 
 A version tag starts the public container/GitHub Release workflow only. It does
