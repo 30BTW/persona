@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/sdk/go/ext"
@@ -628,11 +629,42 @@ func csvRows(st *store.State, ps pageState, now time.Time, loc *time.Location, t
 	out := make([][]string, 0, len(keys))
 	for _, k := range keys {
 		s := sums[k]
-		out = append(out, []string{k.date, machineNameFor(k.machine, tr), modelNameFor(k.model, tr), launcherNameFor(k.launcher, tr),
+		out = append(out, []string{
+			k.date,
+			csvSafeCell(machineNameFor(k.machine, tr)),
+			csvSafeCell(modelNameFor(k.model, tr)),
+			csvSafeCell(launcherNameFor(k.launcher, tr)),
 			strconv.FormatInt(s.Input, 10), strconv.FormatInt(s.CacheWrite, 10),
-			strconv.FormatInt(s.CacheRead, 10), strconv.FormatInt(s.Output, 10), strconv.Itoa(s.Requests)})
+			strconv.FormatInt(s.CacheRead, 10), strconv.FormatInt(s.Output, 10), strconv.Itoa(s.Requests),
+		})
 	}
 	return out
+}
+
+// csvSafeCell neutralizes spreadsheet formula injection (CWE-1236) in text cells by prefixing a single quote
+// when a cell starts with a formula trigger (=, +, -, @), a leading tab/CR/LF, or leading whitespace,
+// control, or format characters followed by a formula trigger. Numeric columns bypass this helper, and
+// ordinary text is left untouched so RFC-4180 quoting and display remain unchanged.
+func csvSafeCell(s string) string {
+	if s == "" {
+		return s
+	}
+	first, _ := utf8.DecodeRuneInString(s)
+	switch first {
+	case '=', '+', '-', '@', '\t', '\r', '\n':
+		return "'" + s
+	}
+	trimmed := strings.TrimLeftFunc(s, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r)
+	})
+	if trimmed != "" {
+		next, _ := utf8.DecodeRuneInString(trimmed)
+		switch next {
+		case '=', '+', '-', '@':
+			return "'" + s
+		}
+	}
+	return s
 }
 
 // csvText writes the header and as many records as fit in csvMost bytes; shown is how many records it holds.
