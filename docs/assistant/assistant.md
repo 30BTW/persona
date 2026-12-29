@@ -1039,22 +1039,25 @@ The strip over an empty composer (#2978) reads `Session.suggestion`. Click or Ta
 
 - **Claude Code in a terminal** keeps the suggestion Claude Code draws in its own input box, read off the screen by the node
   (`server/internal/node/suggestion.go`). The manager never calls a model for such a session.
-- **Every other chat** (Persona's own conversations, Codex and the other runtimes, a Claude session with no terminal) gets one from the
-  `suggest.next` model purpose (Model configuration, under information processing; it follows that category's model, like chat titles),
-  while the switch is on.
+- **Every other chat** (Persona's own conversations, Codex and the other runtimes, a Claude session with no terminal) uses a native
+  cache-reusing engine prediction when available, or falls back to the `suggest.next` model purpose (Model configuration, under
+  information processing; it follows that category's model, like chat titles), while the switch is on.
 
-Rules for the hub-made one:
+Rules for next-message suggestions:
 
 - **Switch**: `next_suggestions` in the assistant's settings (`GET/PUT /api/v1/assistant`, Settings › Persona on the web and Settings ›
-  Assistant on iOS/iPadOS and Android), **off by default**. A native client keeps the value nil and hides the row when an older hub omits the field.
-  Default in one sentence: no chat gets a model-made suggestion until you turn it on. Claude Code's own suggestion
-  (`promptSuggestionEnabled`) is untouched by it.
-- **When**: once per turn, when a turn ends well (working to done or idle in the node's list) and an app has the chat open at that moment
-  (the hub watches the session for it: `Devices.Watched`). Every app with the chat open shows the same one. A new turn or a message going
-  in drops it and cancels a call still on its way. Failed turns (a turn error), interrupted turns and subagents get none.
-- **What the model reads**: at most the last 8 visible user and assistant text messages, 12,000 characters in all, oldest first
-  (`prompts/tools/next_message_input.md`). No tool calls or results, no thinking, no images, no messages Persona wrote for the model. The
-  call is a plain completion with no tools, MCP or memory.
+  Assistant on iOS/iPadOS and Android), **on by default** (unset/`nil` evaluates to `true`; explicit `false` turns suggestions off). A
+  native client keeps the value nil and hides the row when an older hub omits the field.
+  Default in one sentence: watched chats get next-message suggestions after completed human turns until you turn the switch off. Claude
+  Code's own terminal suggestion (`promptSuggestionEnabled`) is untouched by it.
+- **When**: once per turn, when a human-initiated turn ends well (working to done or idle in the node's list) and an app has the chat open
+  at that moment (the hub watches the session for it: `Devices.Watched`). Every app with the chat open shows the same one. A new turn or a
+  message going in drops it and cancels a call still on its way. Failed turns (a turn error), interrupted turns, subagents, scheduled runs,
+  and background wake / supervision / relay rounds get none.
+- **What the fallback model reads**: at most the last 8 visible human/assistant text messages (stripping `<persona-context>` snapshots and
+  background rounds), 12,000 characters in all, oldest first, plus concise sanitized latest-turn work signals (changed file names, failed
+  command/tool error lines, and remaining unfinished plan items; `prompts/tools/next_message_input.md`). No raw logs, thinking, images, or
+  background wake notices. The call is a plain completion with no tools, MCP or memory.
 - **Nothing sensible, nothing shown**: `NONE`, an empty answer, more than one line or more than 200 characters shows nothing; there is no
   stand-in and no retry.
 - **Risky suggestions** (all sources): one that names a command, a path, a link, a secret-looking string or one of the risky actions

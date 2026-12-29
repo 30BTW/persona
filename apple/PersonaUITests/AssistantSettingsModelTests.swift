@@ -132,21 +132,21 @@ final class AssistantSettingsModelTests: XCTestCase {
         shot(app, "assistant-next-suggestions-on")
     }
 
-    /// A fresh supporting mock, with no earlier PUT, starts off. The dedicated runner opts in so an accidental on default fails
+    /// A fresh supporting mock, with no earlier PUT, starts on. The dedicated runner opts in so an accidental off default fails
     /// instead of silently skipping; the ordinary suite skips this separate-fixture case.
-    @MainActor func testNextSuggestionsDefaultOffOnFreshHub() throws {
+    @MainActor func testNextSuggestionsDefaultOnOnFreshHub() throws {
         guard ProcessInfo.processInfo.environment["PERSONA_FRESH_SUPPORTING_HUB"] == "1" else {
             throw XCTSkip("requires a fresh supporting mock with PERSONA_FRESH_SUPPORTING_HUB=1")
         }
-        XCTAssertEqual(try hubFlag("next_suggestions"), false, "the untouched hub default must be off")
+        XCTAssertEqual(try hubFlag("next_suggestions"), true, "the untouched hub default must be on")
         let app = launch(["-openAssistantPage", "assistant"])
         let toggle = app.switches["assistant-next-suggestions"].firstMatch
         app.openAssistantProfileChatSettings()
         for _ in 0..<8 where !toggle.isHittable { app.swipeUp() }
         XCTAssertTrue(toggle.waitForExistence(timeout: 5))
-        XCTAssertEqual(toggle.value as? String, "0")
+        XCTAssertEqual(toggle.value as? String, "1")
         XCTAssertTrue(app.staticTexts["建议下一句"].firstMatch.exists)
-        shot(app, "assistant-next-suggestions-default-off")
+        shot(app, "assistant-next-suggestions-default-on")
     }
 
     /// Apple's English settings title is Title Case; the web deliberately keeps its sentence-case title.

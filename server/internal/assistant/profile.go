@@ -499,9 +499,8 @@ type Settings struct {
 	// decodes as nil and would silently restore the default phrases after a write or restart.
 	OwnerApprovalPhrases []string           `json:"owner_reply_approval_phrases"`
 	Tools                toolscope.Settings `json:"-"` // a segment: its members stay flat in the profile JSON
-	// NextSuggestions: chats that have no suggestion of their own (Persona's conversations, Codex and the other
-	// runtimes) get the next message suggested by the suggest.next model after a turn (#4644, suggest_next.go). nil is
-	// off (the default).
+	// NextSuggestions: chats get next-message suggestions after a turn (#4644, #49310, suggest_next.go). nil is
+	// on (the default); an explicit false turns suggestions off.
 	NextSuggestions *bool `json:"next_suggestions,omitempty"`
 	// IndependentSupervisionSince is set only by an explicit choice on a manager that can route new work.
 	// Older profiles also stored false while Main handled every new task. Preserve that behavior on upgrade.
@@ -1776,7 +1775,7 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		PromptContextDedup:              v.promptContextDedupOn(),
 		ScheduleConclusionRelay:         autonomy.ScheduleConclusionRelaySetting(v.OrchestrationPolicy, v.ScheduleConclusionRelay),
 		ScheduleLauncherFallback:        autonomy.ScheduleLauncherFallbackSetting(v.OrchestrationPolicy, v.ScheduleLauncherFallback),
-		NextSuggestions:                 v.NextSuggestions != nil && *v.NextSuggestions}
+		NextSuggestions:                 quietOn(v.NextSuggestions)}
 	if out.ConversationGroupsConditional && out.ConversationGroups == nil {
 		// An empty writable snapshot is [] on the wire. Leave the unset list in the stored profile alone.
 		out.ConversationGroups = []assistantwire.ConversationGroup{}

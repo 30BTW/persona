@@ -319,8 +319,7 @@ func (s *Service) suggestNext() *suggestnext.Component {
 		LastTurn: func(items []proto.Item) []proto.Item { _, last := splitLastTurn(items); return last },
 		Models:   s.models,
 		NextSuggestionsOn: func(ctx context.Context) bool {
-			v := s.settings(ctx).NextSuggestions
-			return v != nil && *v
+			return quietOn(s.settings(ctx).NextSuggestions)
 		},
 		PublishSessions: s.publishSessions,
 		SessionWatched: func(machine, sid string) bool {

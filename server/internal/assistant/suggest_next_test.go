@@ -29,7 +29,7 @@ func newSuggestTest(t *testing.T, on bool) *suggestTest {
 	t.Helper()
 	ft := newFleetTestOn(t, &memStore{})
 	ft.f.fakeModel(t)
-	if on {
+	if !on {
 		setSettings(t, ft.s, func(v *Settings) { v.NextSuggestions = &on })
 	}
 	st := &suggestTest{fleetTest: ft, done: make(chan string, 8)}
@@ -62,7 +62,7 @@ func (st *suggestTest) suggestAsked() []modelCall {
 	defer st.f.mu.Unlock()
 	var out []modelCall
 	for _, c := range st.f.asked {
-		if strings.Contains(c.System, "suggest the next message") {
+		if strings.Contains(c.System, "predict the next message") {
 			out = append(out, c)
 		}
 	}
@@ -408,6 +408,80 @@ func TestReportedNextStepReadsTheFullAnswer(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSuggestNextDefaultOnAndExplicitOff(t *testing.T) {
+	// Fresh untouched settings have NextSuggestions == nil -> effective true.
+	st := newSuggestTest(t, true)
+	if !st.s.view(t.Context(), false, "").NextSuggestions {
+		t.Fatal("fresh profile NextSuggestions = false, want true")
+	}
+	st.f.replies = []string{"Fix both"}
+	watchSession(st.d, "mac", "cx1", true)
+	st.turn(codexSession(), proto.StatusDone)
+	if got := st.waitDone(t); got != "Fix both" {
+		t.Fatalf("fresh default-on suggestion = %q, want %q", got, "Fix both")
+	}
+
+	// Explicit false disables model-generated suggestions.
+	off := false
+	setSettings(t, st.s, func(v *Settings) { v.NextSuggestions = &off })
+	if st.s.view(t.Context(), false, "").NextSuggestions {
+		t.Fatal("explicit false NextSuggestions = true, want false")
+	}
+	st.f.replies = []string{"Should not run"}
+	st.turn(codexSession(), proto.StatusDone)
+	if got := st.waitDone(t); got != "" {
+		t.Fatalf("explicit false offered %q", got)
+	}
+	st.noCall(t, 1)
+}
+
+func TestSuggestNextSkipsBackgroundWakeAndPreFilledNativeSuggestion(t *testing.T) {
+	t.Run("woke by task skips fallback model", func(t *testing.T) {
+		st := newSuggestTest(t, true)
+		st.f.replies = []string{"Should not run"}
+		sess := codexSession()
+		sess.WokeByTask = true
+		watchSession(st.d, "mac", sess.SessionID, true)
+		st.turn(sess, proto.StatusDone)
+		if got := st.waitDone(t); got != "" {
+			t.Fatalf("woke turn offered %q", got)
+		}
+		st.noCall(t)
+	})
+	t.Run("folded background round in transcript skips fallback model", func(t *testing.T) {
+		st := newSuggestTest(t, true)
+		st.f.replies = []string{"Should not run"}
+		st.f.setItems(
+			proto.Item{Seq: 1, Role: "user", Kind: proto.KindText, Text: "Hello"},
+			proto.Item{Seq: 2, Role: "assistant", Kind: proto.KindText, Text: "Hi"},
+			proto.Item{Seq: 3, Role: "user", Kind: proto.KindText, Text: "Supervision update", Source: &proto.MessageSource{Kind: proto.SourceSupervision}},
+			proto.Item{Seq: 4, Role: "assistant", Kind: proto.KindText, Text: "Ack."},
+		)
+		sess := proto.Session{SessionID: "as-main", Agent: "claude", Assistant: true, Cwd: "/home/u/.persona/assistant"}
+		watchSession(st.d, "mac", sess.SessionID, true)
+		st.turn(sess, proto.StatusIdle)
+		if got := st.waitDone(t); got != "" {
+			t.Fatalf("background round offered %q", got)
+		}
+		st.noCall(t)
+	})
+	t.Run("node-provided native suggestion avoids duplicate hub fallback", func(t *testing.T) {
+		st := newSuggestTest(t, true)
+		st.f.replies = []string{"Hub fallback"}
+		sess := proto.Session{SessionID: "as-native", Agent: "claude", Assistant: true, Cwd: "/home/u/.persona/assistant", Suggestion: "Run the unit tests"}
+		watchSession(st.d, "mac", sess.SessionID, true)
+		st.turn(sess, proto.StatusDone)
+		if got := st.waitDone(t); got != "" {
+			t.Fatalf("native suggestion still returned hub model reply %q", got)
+		}
+		st.noCall(t)
+		got := shownSuggestion(t, st.lastList("mac"), "as-native")
+		if got.Suggestion != "Run the unit tests" {
+			t.Fatalf("native suggestion overwritten: %q", got.Suggestion)
+		}
+	})
 }
 
 func TestOwnerReplyCancelsPendingReportSuggestion(t *testing.T) {

@@ -2,6 +2,9 @@ package suggestnext
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -15,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/turnread"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/closeout"
+	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -22,17 +26,23 @@ import (
 )
 
 // The strip over an empty composer displays Session.Suggestion. An agent can offer a specific next step
-// when it finishes a turn. Otherwise a Claude Code terminal can supply its native hint, or an opted-in
-// small model can propose one for a watched chat. All three go through the same risk check. The fill and
+// when it finishes a turn. Otherwise a native engine hint (Claude Code terminal or headless prompt suggestion,
+// or Codex app-server thread/sample) can supply one, or the hub's small model can propose one for a watched
+// chat when next_suggestions is on (default on). All sources go through the same risk check. The fill and
 // send actions belong to the owner (docs/assistant/assistant.md "Next-message suggestions").
 
 const (
-	suggestMaxMessages = 8
-	suggestMaxChars    = 12000
-	suggestMaxRunes    = 200 // a longer answer is not one message the user would send as it is
-	suggestTurns       = 4   // turns read back: enough for suggestMaxMessages user and assistant messages
-	suggestMaxTokens   = 1024
-	suggestCallTimeout = 45 * time.Second // the whole suggestion: reading the messages, the model call
+	suggestMaxMessages     = 8
+	suggestMaxChars        = 12000
+	suggestMaxRunes        = 200 // a longer answer is not one message the user would send as it is
+	suggestTurns           = 4   // turns read back: enough for suggestMaxMessages user and assistant messages
+	suggestMaxTokens       = 1024
+	suggestCallTimeout     = 45 * time.Second // the whole suggestion: reading the messages, the model call
+	suggestMaxSignals      = 6
+	suggestMaxSignalChars  = 1200
+	suggestMaxSignalRunes  = 180
+	suggestMaxChangedFiles = 8
+	suggestMaxPlanItems    = 4
 )
 
 // Reply is one session's suggestion as the session lists show it (Decorate); its zero value is none.
@@ -82,6 +92,18 @@ func (c *Component) Drop(machine, sid string) bool {
 	return st.text != ""
 }
 
+// nonHumanSession reports whether sess is an automated/non-human session (background wake, scheduled run,
+// or automated origin) that must not invoke the fallback suggestion model.
+func nonHumanSession(sess *proto.Session) bool {
+	if sess.WokeByTask || sess.Origin == "task" || sess.Origin == "inbox" || sess.Origin == "subagent" {
+		return true
+	}
+	if h := sess.Hierarchy; h != nil && (h.ScheduledRun || h.RuntimeDispatch) {
+		return true
+	}
+	return false
+}
+
 // TurnEnded is told of every turn that ended (working to done or idle, the root's fleet_sessions.go): it starts
 // the turn's one suggestion when the rules say so, and reports whether it did.
 func (c *Component) TurnEnded(machine string, sess proto.Session) bool {
@@ -93,8 +115,10 @@ func (c *Component) TurnEnded(machine string, sess proto.Session) bool {
 		return false
 	}
 	// An explicit proposal belongs to this turn even if its owner opens the app later.
-	// Only an opted-in, watched chat without its own terminal hint may call the model.
-	model := !claudeInTerminal(&sess) && c.host.SessionWatched(machine, sess.SessionID) && c.host.NextSuggestionsOn(ctx)
+	// Only a watched, human-interactive chat without its own native suggestion (terminal or node-provided)
+	// may call the fallback small model while next_suggestions is enabled.
+	model := !claudeInTerminal(&sess) && sess.Suggestion == "" && !nonHumanSession(&sess) &&
+		c.host.SessionWatched(machine, sess.SessionID) && c.host.NextSuggestionsOn(ctx)
 	cctx, cancel := context.WithTimeout(ctx, suggestCallTimeout)
 	st := &nextSuggest{cancel: cancel}
 	k := [2]string{machine, sess.SessionID}
@@ -182,13 +206,17 @@ func (c *Component) makeSuggestion(ctx context.Context, machine, sid string, mod
 	if !model || ctx.Err() != nil {
 		return Reply{}
 	}
+	if latestTurnIsBackground(res.Items) {
+		return Reply{}
+	}
 	turns := suggestionTurns(res.Items)
 	if len(turns) == 0 {
 		return Reply{}
 	}
+	signals := latestTurnSignals(c.host.LastTurn(res.Items))
 	system := prompts.RenderNextMessage(prompts.NextMessage{Language: answerlang.Of(c.host.Hello(ctx).Locale)})
 	r, err := c.host.Models().PurposeModel(models.PurposeSuggestNext).Chat(ctx, ai.Request{System: system,
-		Messages: []ai.Message{{Role: ai.RoleUser, Content: prompts.RenderNextMessageInput(turns)}}, MaxTokens: suggestMaxTokens})
+		Messages: []ai.Message{{Role: ai.RoleUser, Content: prompts.RenderNextMessageContext(prompts.NextMessageInput{Turns: turns, Signals: signals})}}, MaxTokens: suggestMaxTokens})
 	if err != nil {
 		if ctx.Err() == nil && !ai.IsPaused(err) {
 			c.host.Logf("suggest %s: %v", textfmt.Short(sid), err)
@@ -239,18 +267,62 @@ func proposalAnswer(it proto.Item) bool {
 		it.Injected == nil && it.Source == nil && it.From == "" && !it.Wake && it.ToolUseID == "" && it.Image == nil
 }
 
+// latestTurnIsBackground reports whether the most recent turn in items was initiated by a background/automated
+// wake (a folded background round, injected routine/relay/supervision input, wake notice, or cross-session From)
+// rather than by the human user.
+func latestTurnIsBackground(items []proto.Item) bool {
+	for i := len(items) - 1; i >= 0; i-- {
+		it := items[i]
+		if it.Role != "user" || it.Kind != proto.KindText || it.ToolUseID != "" || it.Withdrawn {
+			continue
+		}
+		if it.Wake || it.From != "" {
+			return true
+		}
+		if it.Injected != nil {
+			return !prompts.ContinuesOwnWork(it.Injected)
+		}
+		if in := prompts.ParseInjected(it.Text); in != nil {
+			return !prompts.ContinuesOwnWork(in)
+		}
+		if src := prompts.ItemSource(it); src != nil {
+			if prompts.BackgroundRoundKind(it.Text, src) != "" {
+				return true
+			}
+			if src.Kind != "" && !src.OwnerSubscribed {
+				return true
+			}
+		}
+		return false
+	}
+	return false
+}
+
 // suggestionTurns are the visible user and assistant messages the model reads: the last suggestMaxMessages, oldest
 // first, suggestMaxChars characters in all (the newest kept whole first, an older one cut from its start).
+// Background rounds and <persona-context> snapshots are excluded so the model only sees real human-assistant dialogue.
 func suggestionTurns(items []proto.Item) []prompts.NextMessageTurn {
+	var rounds prompts.BackgroundRounds
+	bg := make([]bool, len(items))
+	for i, it := range items {
+		bg[i] = rounds.In(it)
+	}
 	var picked []prompts.NextMessageTurn
 	left := suggestMaxChars
 	for i := len(items) - 1; i >= 0 && len(picked) < suggestMaxMessages && left > 0; i-- {
-		it := &items[i]
-		if it.Kind != proto.KindText || (it.Role != "user" && it.Role != "assistant") || it.Image != nil ||
-			it.Injected != nil || it.Wake || it.Compact != nil || it.ToolUseID != "" {
+		if bg[i] {
 			continue
 		}
-		text := strings.TrimSpace(it.Text)
+		it := &items[i]
+		if it.Kind != proto.KindText || (it.Role != "user" && it.Role != "assistant") || it.Image != nil ||
+			it.Injected != nil || it.Wake || it.Compact != nil || it.ToolUseID != "" || it.From != "" || it.Withdrawn {
+			continue
+		}
+		text := it.Text
+		if it.Role == "user" {
+			text = compat.StripContextBlocks(text, "", false)
+		}
+		text = strings.TrimSpace(text)
 		if it.Role == "assistant" {
 			text = strings.TrimSpace(wire.AssistantCardText(text))
 		}
@@ -268,6 +340,213 @@ func suggestionTurns(items []proto.Item) []prompts.NextMessageTurn {
 		picked[i], picked[j] = picked[j], picked[i]
 	}
 	return picked
+}
+
+// latestTurnSignals extracts concise, sanitized work signals from the latest turn: modified files,
+// failed commands/tool errors, and remaining unfinished plan items. Raw tool logs are never passed through.
+func latestTurnSignals(last []proto.Item) []string {
+	if len(last) == 0 {
+		return nil
+	}
+	toolByID := make(map[string]proto.Item)
+	var changedFiles []string
+	seenFiles := make(map[string]bool)
+	addFile := func(path string) {
+		name := sanitizeSignalPath(path)
+		if name == "" || seenFiles[name] || len(changedFiles) >= suggestMaxChangedFiles {
+			return
+		}
+		seenFiles[name] = true
+		changedFiles = append(changedFiles, name)
+	}
+	var failures []string
+	var latestPlan *proto.PlanSnapshot
+	for _, it := range last {
+		switch it.Kind {
+		case proto.KindToolUse:
+			if it.ToolUseID != "" {
+				toolByID[it.ToolUseID] = it
+			}
+			for _, p := range toolUseEditedFiles(it) {
+				addFile(p)
+			}
+		case proto.KindToolResult:
+			if it.Outcome != nil {
+				for _, f := range it.Outcome.Files {
+					addFile(f.Path)
+				}
+			}
+			if it.PlanSnapshot != nil {
+				latestPlan = it.PlanSnapshot
+			}
+			if line := failedToolSignal(it, toolByID[it.ToolUseID]); line != "" {
+				failures = append(failures, line)
+			}
+		}
+	}
+	var signals []string
+	left := suggestMaxSignalChars
+	addSignal := func(s string) {
+		s = strings.TrimSpace(s)
+		if s == "" || len(signals) >= suggestMaxSignals || left <= 0 {
+			return
+		}
+		if n := utf8.RuneCountInString(s); n > suggestMaxSignalRunes {
+			r := []rune(s)
+			s = string(r[:suggestMaxSignalRunes-1]) + "…"
+		}
+		if n := utf8.RuneCountInString(s); n > left {
+			return
+		} else {
+			left -= n
+		}
+		signals = append(signals, s)
+	}
+	if len(changedFiles) > 0 {
+		addSignal("Changed files: " + strings.Join(changedFiles, ", "))
+	}
+	for _, f := range failures {
+		addSignal(f)
+	}
+	if latestPlan != nil {
+		var open []string
+		for _, item := range latestPlan.Items {
+			if item.Status == proto.PlanSnapshotItemStatusCompleted {
+				continue
+			}
+			subj := sanitizeSignalLine(item.Subject, 80)
+			if subj == "" {
+				continue
+			}
+			open = append(open, subj)
+			if len(open) >= suggestMaxPlanItems {
+				break
+			}
+		}
+		if len(open) > 0 {
+			addSignal(fmt.Sprintf("Unfinished plan (%d/%d done): %s", latestPlan.Done, latestPlan.Total, strings.Join(open, "; ")))
+		}
+	}
+	return signals
+}
+
+func toolUseEditedFiles(it proto.Item) []string {
+	switch strings.ToLower(strings.TrimSpace(it.ToolName)) {
+	case "edit", "write", "multiedit", "notebookedit", "apply_patch", "applypatch":
+	default:
+		return nil
+	}
+	if len(it.ToolInput) == 0 {
+		return nil
+	}
+	var obj struct {
+		FilePath     string `json:"file_path"`
+		Path         string `json:"path"`
+		NotebookPath string `json:"notebook_path"`
+	}
+	if json.Unmarshal(it.ToolInput, &obj) != nil {
+		return nil
+	}
+	var out []string
+	for _, p := range []string{obj.FilePath, obj.Path, obj.NotebookPath} {
+		if strings.TrimSpace(p) != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func failedToolSignal(res proto.Item, call proto.Item) string {
+	failed := res.IsError
+	exitCode := -1
+	status := ""
+	if res.Outcome != nil {
+		status = res.Outcome.Status
+		if status == proto.OutcomeFailed || status == proto.OutcomeTimedOut || status == proto.OutcomeDenied || status == proto.OutcomeBlocked {
+			failed = true
+		}
+		if res.Outcome.ExitCode != nil && *res.Outcome.ExitCode != 0 {
+			failed = true
+			exitCode = *res.Outcome.ExitCode
+		}
+	}
+	if !failed {
+		return ""
+	}
+	tool := strings.TrimSpace(call.ToolName)
+	if tool == "" {
+		tool = strings.TrimSpace(res.ToolName)
+	}
+	if tool == "" {
+		tool = "tool"
+	}
+	summary := ""
+	if res.Outcome != nil && strings.TrimSpace(res.Outcome.Tail) != "" {
+		summary = firstSignalErrorLine(res.Outcome.Tail)
+	}
+	if summary == "" {
+		summary = firstSignalErrorLine(res.Text)
+	}
+	prefix := fmt.Sprintf("Failed %s", tool)
+	if exitCode > 0 {
+		prefix = fmt.Sprintf("Failed %s (exit %d)", tool, exitCode)
+	} else if status != "" && status != proto.OutcomeFailed {
+		prefix = fmt.Sprintf("Failed %s (%s)", tool, status)
+	}
+	if summary == "" {
+		return prefix
+	}
+	return prefix + ": " + summary
+}
+
+func firstSignalErrorLine(raw string) string {
+	lines := strings.Split(raw, "\n")
+	// Prefer a concise line mentioning an error/failure; fall back to the last non-empty line.
+	var fallback string
+	for _, l := range lines {
+		l = strings.TrimSpace(l)
+		if l == "" {
+			continue
+		}
+		fallback = l
+		low := strings.ToLower(l)
+		if strings.Contains(low, "error") || strings.Contains(low, "fail") || strings.Contains(low, "panic") || strings.Contains(low, "denied") {
+			return sanitizeSignalLine(l, 120)
+		}
+	}
+	return sanitizeSignalLine(fallback, 120)
+}
+
+func sanitizeSignalPath(p string) string {
+	p = strings.TrimSpace(p)
+	if p == "" {
+		return ""
+	}
+	p = strings.ReplaceAll(p, "\\", "/")
+	parts := strings.Split(strings.Trim(p, "/"), "/")
+	if len(parts) >= 2 {
+		return parts[len(parts)-2] + "/" + parts[len(parts)-1]
+	}
+	return filepath.Base(p)
+}
+
+func sanitizeSignalLine(s string, maxRunes int) string {
+	s = strings.TrimSpace(strings.Join(strings.Fields(s), " "))
+	if s == "" {
+		return ""
+	}
+	// Redact secret-looking tokens so credentials never enter the suggestion model prompt.
+	s = suggestToken.ReplaceAllStringFunc(s, func(tok string) string {
+		if len(tok) < 24 || (strings.ContainsAny(tok, "0123456789") && strings.ContainsAny(strings.ToLower(tok), "abcdefghijklmnopqrstuvwxyz")) {
+			return "[REDACTED]"
+		}
+		return tok
+	})
+	if n := utf8.RuneCountInString(s); n > maxRunes {
+		r := []rune(s)
+		return string(r[:maxRunes-1]) + "…"
+	}
+	return s
 }
 
 // cleanSuggestion is the model's answer as a suggestion: one line, unquoted; "" for NONE, nothing, or more than a

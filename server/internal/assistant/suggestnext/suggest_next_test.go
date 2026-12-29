@@ -84,3 +84,126 @@ func TestDecorateSuggestionMarksRisky(t *testing.T) {
 		t.Fatalf("%q %v", cx.Suggestion, cx.SuggestionRisky)
 	}
 }
+
+func TestSuggestionTurnsFiltersBackgroundAndPersonaContext(t *testing.T) {
+	items := []proto.Item{
+		{Seq: 1, Role: "user", Kind: proto.KindText, Text: "<persona-context kind=\"context\">now: 2026-12-29</persona-context>\nHelp me fix the build"},
+		{Seq: 2, Role: "assistant", Kind: proto.KindText, Text: "Sure, checking it now."},
+		{Seq: 3, Role: "user", Kind: proto.KindText, Text: "Scheduled status check", Source: &proto.MessageSource{Kind: proto.SourcePatrol}},
+		{Seq: 4, Role: "assistant", Kind: proto.KindText, Text: "Patrol found nothing."},
+		{Seq: 5, Role: "user", Kind: proto.KindText, Text: "<persona-context kind=\"context\">snapshot</persona-context>\nShould I run the tests?"},
+		{Seq: 6, Role: "assistant", Kind: proto.KindText, Text: "Yes, run the unit tests first."},
+	}
+	got := suggestionTurns(items)
+	if len(got) != 4 {
+		t.Fatalf("got %d turns, want 4: %+v", len(got), got)
+	}
+	if got[0].Text != "Help me fix the build" || got[2].Text != "Should I run the tests?" {
+		t.Fatalf("did not strip <persona-context>: %+v", got)
+	}
+	for _, turn := range got {
+		if strings.Contains(turn.Text, "Patrol") || strings.Contains(turn.Text, "Scheduled") || strings.Contains(turn.Text, "persona-context") {
+			t.Fatalf("leaked background or system snapshot into suggestion turns: %q", turn.Text)
+		}
+	}
+}
+
+func TestLatestTurnIsBackground(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		items []proto.Item
+		want  bool
+	}{
+		{
+			name: "normal owner turn",
+			items: []proto.Item{
+				{Role: "user", Kind: proto.KindText, Text: "Fix the bug"},
+				{Role: "assistant", Kind: proto.KindText, Text: "Done."},
+			},
+			want: false,
+		},
+		{
+			name: "background wake turn",
+			items: []proto.Item{
+				{Role: "user", Kind: proto.KindText, Text: "Run build"},
+				{Role: "assistant", Kind: proto.KindText, Text: "Started."},
+				{Role: "user", Kind: proto.KindText, Text: "Background command finished", Wake: true},
+				{Role: "assistant", Kind: proto.KindText, Text: "Build succeeded."},
+			},
+			want: true,
+		},
+		{
+			name: "supervision background round",
+			items: []proto.Item{
+				{Role: "user", Kind: proto.KindText, Text: "Hello"},
+				{Role: "assistant", Kind: proto.KindText, Text: "Hi"},
+				{Role: "user", Kind: proto.KindText, Text: "Task update", Source: &proto.MessageSource{Kind: proto.SourceSupervision}},
+				{Role: "assistant", Kind: proto.KindText, Text: "Noted."},
+			},
+			want: true,
+		},
+		{
+			name: "conversation relay round",
+			items: []proto.Item{
+				{Role: "user", Kind: proto.KindText, Text: "Relay from another chat", Source: &proto.MessageSource{Kind: proto.SourceConversation}},
+				{Role: "assistant", Kind: proto.KindText, Text: "Handled."},
+			},
+			want: true,
+		},
+		{
+			name: "continues own work after limit reset is not background",
+			items: []proto.Item{
+				{Role: "user", Kind: proto.KindText, Text: "Continue", Injected: &proto.Injected{Kind: proto.InjectedFollowup, State: "limit_continue"}},
+				{Role: "assistant", Kind: proto.KindText, Text: "Finished!"},
+			},
+			want: false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := latestTurnIsBackground(tc.items); got != tc.want {
+				t.Fatalf("latestTurnIsBackground() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestLatestTurnSignalsExtractsSanitizedWorkSummary(t *testing.T) {
+	exit2 := 2
+	last := []proto.Item{
+		{Seq: 1, Role: "user", Kind: proto.KindText, Text: "Update auth and run tests"},
+		{Seq: 2, Role: "assistant", Kind: proto.KindToolUse, ToolUseID: "t1", ToolName: "Edit", ToolInput: []byte(`{"file_path":"/home/alice/repo/server/auth.go"}`)},
+		{Seq: 3, Role: "user", Kind: proto.KindToolResult, ToolUseID: "t1", Outcome: &proto.ToolOutcome{
+			Status: proto.OutcomeOK,
+			Files:  []proto.OutcomeFile{{Path: "/home/alice/repo/server/auth_test.go", Adds: 10}},
+		}},
+		{Seq: 4, Role: "assistant", Kind: proto.KindToolUse, ToolUseID: "t2", ToolName: "Bash", ToolInput: []byte(`{"command":"go test ./..."}`)},
+		{Seq: 5, Role: "user", Kind: proto.KindToolResult, ToolUseID: "t2", IsError: true, Text: "FAIL TestLogin: invalid token sk-1234567890abcdef1234", Outcome: &proto.ToolOutcome{
+			Status:   proto.OutcomeFailed,
+			ExitCode: &exit2,
+		}},
+		{Seq: 6, Role: "user", Kind: proto.KindToolResult, ToolUseID: "t3", PlanSnapshot: &proto.PlanSnapshot{
+			Done:  1,
+			Total: 3,
+			Items: []proto.PlanSnapshotItem{
+				{ID: "todo:1", Subject: "Edit auth.go", Status: proto.PlanSnapshotItemStatusCompleted},
+				{ID: "todo:2", Subject: "Fix TestLogin", Status: proto.PlanSnapshotItemStatusInProgress},
+				{ID: "todo:3", Subject: "Update docs", Status: proto.PlanSnapshotItemStatusPending},
+			},
+		}},
+		{Seq: 7, Role: "assistant", Kind: proto.KindText, Text: "Auth is updated, TestLogin failed."},
+	}
+	signals := latestTurnSignals(last)
+	joined := strings.Join(signals, "\n")
+	if !strings.Contains(joined, "Changed files: server/auth.go, server/auth_test.go") {
+		t.Fatalf("missing changed files signal:\n%s", joined)
+	}
+	if !strings.Contains(joined, "Failed Bash (exit 2): FAIL TestLogin: invalid token [REDACTED]") {
+		t.Fatalf("missing sanitized failure signal:\n%s", joined)
+	}
+	if strings.Contains(joined, "sk-1234567890abcdef1234") {
+		t.Fatalf("secret leaked into signals:\n%s", joined)
+	}
+	if !strings.Contains(joined, "Unfinished plan (1/3 done): Fix TestLogin; Update docs") {
+		t.Fatalf("missing plan signal:\n%s", joined)
+	}
+}

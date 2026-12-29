@@ -107,7 +107,19 @@ func RenderNextMessage(n NextMessage) string { return render("tools/next_message
 // NextMessageTurn is one visible message the suggestion model reads: Role "user" or "assistant".
 type NextMessageTurn struct{ Role, Text string }
 
+// NextMessageInput is the bounded context handed to the suggestion model: the last visible messages plus
+// concise, sanitized work signals from the latest turn (tools/next_message_input).
+type NextMessageInput struct {
+	Turns   []NextMessageTurn
+	Signals []string
+}
+
 // RenderNextMessageInput is the chat's last visible messages as the suggestion model reads them (tools/next_message_input).
 func RenderNextMessageInput(turns []NextMessageTurn) string {
-	return render("tools/next_message_input", turns)
+	return RenderNextMessageContext(NextMessageInput{Turns: turns})
+}
+
+// RenderNextMessageContext renders the visible messages together with optional concise work signals from the latest turn.
+func RenderNextMessageContext(in NextMessageInput) string {
+	return render("tools/next_message_input", in)
 }

@@ -216,7 +216,7 @@ var catalog = sync.OnceValue(func() assistantwire.SettingsMetadataCatalog {
 	add(account, advanced, medium, "choice:stable", settings.FeatureChannelKey)
 	add(account, basic, medium, "empty:text", settings.TimezoneKey)
 	add(account, basic, medium, "empty:list", settings.OwnerAliasesKey)
-	add(account, basic, medium, off, settings.NextSuggestionsKey)
+	add(account, basic, medium, on, settings.NextSuggestionsKey)
 	add(account, basic, medium, on, settings.WorkGuideKey, settings.AgentAutoNamingKey)
 	add(account, advanced, high, off, settings.RestartAutoResumeKey, settings.SchedulesPausedKey)
 	add(account, advanced, high, on, settings.ApprovalInlinePreviewKey)

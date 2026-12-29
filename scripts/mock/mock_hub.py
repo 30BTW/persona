@@ -3116,8 +3116,8 @@ ASSISTANT_CONFIG = {"machine_id": "server", "launcher": "claude", "timezone": "A
                     "memory_dreaming": False,
                     # Task orchestration policy: guided (default) or model_led.
                     "orchestration_policy": "guided",
-                    # The manager's next-message suggestions (#4644), off by default; MOCK_NEXT_SUGGESTIONS=1 starts on.
-                    "next_suggestions": os.environ.get("MOCK_NEXT_SUGGESTIONS") == "1",
+                    # The manager's next-message suggestions (#4644, #49310), on by default; MOCK_NEXT_SUGGESTIONS=0 starts off.
+                    "next_suggestions": os.environ.get("MOCK_NEXT_SUGGESTIONS", "1") != "0",
                     # Claude chats in interactive Claude Code (#10058), off by default; MOCK_CLAUDE_INTERACTIVE=on starts on,
                     # =fallback also has the main chat's report say it fell back to print mode. Left out with MOCK_LEGACY_HUB.
                     "claude_interactive": os.environ.get("MOCK_CLAUDE_INTERACTIVE", "") in ("on", "fallback"),

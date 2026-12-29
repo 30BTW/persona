@@ -1203,7 +1203,7 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 		},
 		NextSuggestionsKey: {
 			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_next_suggestions"),
-			About: "Show AI-generated next-step reply suggestions at the end of assistant turns (default false).",
+			About: "Show AI-generated next-step reply suggestions at the end of assistant and agent turns (default true).",
 			Value: "true or false",
 		},
 		WorkGuideKey: {

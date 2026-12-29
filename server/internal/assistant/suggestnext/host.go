@@ -33,7 +33,7 @@ type Host interface {
 	LastTurn(items []proto.Item) []proto.Item
 	// Models is the models component: the small model that proposes a next message.
 	Models() *models.Component
-	// NextSuggestionsOn says whether the owner turned the model's suggestions on (next_suggestions, off by default).
+	// NextSuggestionsOn says whether next-message suggestions are enabled (next_suggestions, on by default).
 	NextSuggestionsOn(ctx context.Context) bool
 	// PublishSessions tells the apps machine's session list again.
 	PublishSessions(machine string)

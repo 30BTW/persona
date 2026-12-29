@@ -81,7 +81,7 @@ func BindAllLabsAndExtra[P, C, T any](
 		c.featureChannelEntry(s("feature_channel")),
 		c.timezoneEntry(s("timezone"), b("timezone_picked")),
 		c.ownerAliasesEntry(ownerAliases),
-		c.profileBoolEntry(NextSuggestionsKey, "next_suggestions", b("next_suggestions"), false),
+		c.profileBoolEntry(NextSuggestionsKey, "next_suggestions", b("next_suggestions"), true),
 		c.profileBoolEntry(WorkGuideKey, "work_guide", b("work_guide"), true),
 		c.profileBoolEntry(RestartAutoResumeKey, "restart_auto_resume", b("restart_auto_resume"), false),
 		c.ownedIntEntry(IdleCloseHoursKey, "idle_close_hours", ownedInts["idle_close_hours"], idleclose.DefaultIdleCloseHours, 0, idleclose.MaxIdleCloseHours),
