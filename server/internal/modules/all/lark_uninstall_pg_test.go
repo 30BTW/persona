@@ -17,34 +17,21 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/nwverse/persona/server/extensions/lark/syncread"
 	"github.com/nwverse/persona/server/extensions/lark/syncrun"
 	"github.com/nwverse/persona/server/extensions/lark/syncstore"
-	"github.com/nwverse/persona/server/internal/botport"
-	"github.com/nwverse/persona/server/internal/db/dbtest"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extmgr"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/larksyncwire"
-	"github.com/nwverse/persona/server/internal/modules/lark"
 	"github.com/nwverse/persona/server/internal/modules/lark/larksync"
-	"github.com/nwverse/persona/server/internal/moduleswitch"
 	"github.com/nwverse/persona/server/internal/secretkey"
 )
 
-// While the extension has the sync it cannot be uninstalled, with its data or without, nor while nobody can tell who
-// has it: only its storage holds what the way back copies. Once the sync is back it can, and any other extension always
-// can. The module's switch changes none of it: switched off, it cannot take the sync back either.
+// While the extension has the sync it cannot be uninstalled, with its data or without: only its storage holds what the way
+// back copies. Once the sync is back it can. extmgr/syncsucc has the rest of the rule, for every build.
 func TestTheExtensionStaysWhileItHasTheSync(t *testing.T) {
-	for _, off := range []moduleswitch.Set{moduleswitch.Off(), moduleswitch.Off(lark.Module{}.Info().ID)} {
-		t.Run(fmt.Sprintf("module on %v", botport.Available(off)), func(t *testing.T) { extensionStaysWithTheSync(t, off) })
-	}
-}
-
-func extensionStaysWithTheSync(t *testing.T, modules moduleswitch.Set) {
 	d, ctx := storageDB(t), t.Context()
 	lease, err := d.AcquireManagerWriterLease(ctx, "lark-uninstall-test", 5*time.Minute)
 	if err != nil || lease == nil {
@@ -56,7 +43,7 @@ func extensionStaysWithTheSync(t *testing.T, modules moduleswitch.Set) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	manager := extmgr.New(extmgr.Options{Dir: filepath.Join(dir, "home"), Store: d, Modules: modules, Lang: func() i18n.Lang { return i18n.En },
+	manager := extmgr.New(extmgr.Options{Dir: filepath.Join(dir, "home"), Store: d, Lang: func() i18n.Lang { return i18n.En },
 		Config: &extmgr.Config{Listen: ":18660", Token: "synthetic", PublicURL: "http://hub.example:18660"}, Logf: func(string, ...any) {}})
 	run, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -161,43 +148,17 @@ func extensionStaysWithTheSync(t *testing.T, modules moduleswitch.Set) {
 		return sum.String()
 	}
 	had := holds()
-	stays := func(key string) {
-		t.Helper()
-		for way := range ways {
-			lang = map[string]i18n.Lang{"keep": i18n.En, "drop": i18n.ZhHans, "admin, keep": i18n.Ja, "admin, drop": i18n.En}[way]
-			says := i18n.T(lang, "hub-extension_uninstall."+key, i18n.Args{"id": successor})
-			code, out := uninstall(successor, way)
-			if code < 400 || !strings.Contains(out, says) {
-				t.Fatalf("%s: %d %s, want a refusal that says %q", way, code, out, says)
-			}
-			if now, ok := row(successor); !ok || !now.UpdatedAt.Equal(rec.UpdatedAt) || !now.Enabled || holds() != had {
-				t.Fatalf("%s: the refusal changed the extension or its data", way)
-			}
+	for way := range ways {
+		lang = map[string]i18n.Lang{"keep": i18n.En, "drop": i18n.ZhHans, "admin, keep": i18n.Ja, "admin, drop": i18n.En}[way]
+		says := i18n.T(lang, "hub-extension_uninstall.hand_back_first", i18n.Args{"id": successor})
+		code, out := uninstall(successor, way)
+		if code < 400 || !strings.Contains(out, says) {
+			t.Fatalf("%s: %d %s, want a refusal that says %q", way, code, out, says)
+		}
+		if now, ok := row(successor); !ok || !now.UpdatedAt.Equal(rec.UpdatedAt) || !now.Enabled || holds() != had {
+			t.Fatalf("%s: the refusal changed the extension or its data", way)
 		}
 	}
-	stays("hand_back_first")
-
-	// Another extension goes at any time, also while the owner cannot be read.
-	conn, err := pgx.Connect(ctx, os.Getenv(dbtest.Env))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = conn.Close(context.Background()) }()
-	hide := func(from, to string) {
-		t.Helper()
-		if _, err := conn.Exec(context.Background(), "ALTER TABLE "+from+" RENAME TO "+to); err != nil {
-			t.Fatal(err)
-		}
-	}
-	install("example")
-	hide("capability_owners", "capability_owners_hidden")
-	func() {
-		defer hide("capability_owners_hidden", "capability_owners")
-		stays("owner_unknown")
-		if code, out := uninstall("example", "drop"); code != http.StatusOK {
-			t.Fatalf("another extension: %d %s", code, out)
-		}
-	}()
 
 	if err := svc.TakeBack(ctx); err != nil {
 		t.Fatal(err)

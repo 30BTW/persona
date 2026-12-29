@@ -251,7 +251,7 @@ func (r *Registry) commitPlan(ctx context.Context, id, previewID, digest string,
 			}
 		}
 		if plan.old != nil && plan.old.Record.ID != plan.row.ID {
-			if err = r.mayRemove(ctx, plan.old.Record.ID); err != nil {
+			if err = r.mayRemove(ctx, plan.old.Record); err != nil {
 				return nil, nil, err
 			}
 		}

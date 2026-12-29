@@ -115,14 +115,14 @@ func officialMarketID() string {
 	return MarketID(spec)
 }
 
-// previousPackageOfficial reports whether the version a rollback would restore came from the official market.
-// A missing fingerprint for one of these rows fails closed instead of trusting an unverified directory.
+// previousPackageOfficial reports whether the version a rollback would restore says it came from the official market,
+// with its key saved or not. It only asks for more: a missing fingerprint for one of these rows fails closed instead of
+// trusting an unverified directory. What an official package may do needs the key (Record.hasOfficialMarketKey).
 func previousPackageOfficial(row Record) bool {
 	if id := FromMarket(row.PreviousOrigin); id != "" && id == officialMarketID() {
 		return true
 	}
-	return row.PreviousMarketKey != "" && (row.PreviousMarketKey == Official.SigningKey ||
-		slices.Contains(Official.PreviousSigningKeys, row.PreviousMarketKey))
+	return officialKey(row.PreviousMarketKey)
 }
 
 // verifyPreviousPackage binds the directory a rollback would restore to the fingerprint captured by the upgrade.
@@ -190,7 +190,7 @@ func (r *Registry) Rollback(ctx context.Context, id, actor string) (*Extension, 
 		return nil, ErrIdentity
 	}
 	if previousID != id {
-		if err := r.mayRemove(ctx, id); err != nil {
+		if err := r.mayRemove(ctx, old.Record); err != nil {
 			return nil, err
 		}
 	}
@@ -227,9 +227,6 @@ func (r *Registry) Rollback(ctx context.Context, id, actor string) (*Extension, 
 				}
 			}()
 		}
-		if err := r.conflicts(m); err != nil {
-			return err
-		}
 		if err := r.checkDependencyGraph(m); err != nil {
 			return err
 		}
@@ -255,6 +252,10 @@ func (r *Registry) Rollback(ctx context.Context, id, actor string) (*Extension, 
 			row.Origin, row.MarketKey = row.PreviousOrigin, row.PreviousMarketKey
 		}
 		row.PreviousOrigin, row.PreviousMarketKey, row.PreviousPackageDigest = "", "", ""
+		source, official := ProvenanceOf(&Extension{Record: row}) // the target's own, which row has by now
+		if err := r.conflictsCandidates(m, nil, source, official); err != nil {
+			return err
+		}
 		if row.BuiltinPredecessor {
 			if !row.VerifiedBuiltinPredecessor() {
 				return ErrIdentity
@@ -298,11 +299,11 @@ func (r *Registry) Rollback(ctx context.Context, id, actor string) (*Extension, 
 	return p, nil
 }
 
-func (r *Registry) mayRemove(ctx context.Context, id string) error {
+func (r *Registry) mayRemove(ctx context.Context, rec Record) error {
 	if r.MayRemove == nil {
 		return nil
 	}
-	return r.MayRemove(ctx, id)
+	return r.MayRemove(ctx, rec)
 }
 
 // Uninstall removes an installed plugin: its row and secrets, its packages and (unless keepData) its data.
@@ -334,7 +335,7 @@ func (r *Registry) Uninstall(ctx context.Context, id string, keepData bool, acto
 	if keepData && errors.Is(old.problemErr, ErrIdentity) {
 		return ErrIdentity
 	}
-	if err := r.mayRemove(ctx, id); err != nil {
+	if err := r.mayRemove(ctx, old.Record); err != nil {
 		return err
 	}
 	mutation := r.settingsWrite(id)

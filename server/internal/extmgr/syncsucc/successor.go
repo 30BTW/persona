@@ -38,13 +38,14 @@ func New(rt Runtime, extensionID string, missing error) *Successor {
 	return &Successor{rt: rt, extID: extensionID, missing: missing}
 }
 
-// VerifyToken checks the token source before the handover copies anything.
-func (s *Successor) VerifyToken(ctx context.Context) error {
+// VerifyToken checks the token source before the handover copies anything, and answers the public id of the verified
+// extension: the owner record keeps it, and MayRemove compares it.
+func (s *Successor) VerifyToken(ctx context.Context) (string, error) {
 	rec, ok := s.rt.Record(ctx, s.extID)
 	if !ok || !s.verified(rec) {
-		return s.missing
+		return "", s.missing
 	}
-	return s.rt.VerifyToken(ctx)
+	return rec.ID, s.rt.VerifyToken(ctx)
 }
 
 // Stop ends the extension process and gives its connector back through the manager's teardown. The storage handle

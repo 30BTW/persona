@@ -30,7 +30,10 @@ import (
 // Two hubs read one made-up platform by one clock. One hands its sync to the extension and takes it back, the other never
 // does and says what is right. The extension's side is its real scheduler over the host's storage in memory.
 
-const switchOwner = "ou_owner"
+const (
+	switchOwner = "ou_owner"
+	standInID   = "example-successor" // the public id of the extension beside the hub
+)
 
 var (
 	errCrashed    = errors.New("the hub ended here")
@@ -103,12 +106,12 @@ type switchStore struct {
 	h *switchHost
 }
 
-func (s switchStore) HandOverLarkSync(ctx context.Context, held larksyncwire.Tenure, check larksyncwire.Saved) (larksyncwire.Tenure, error) {
+func (s switchStore) HandOverLarkSync(ctx context.Context, held larksyncwire.Tenure, to larksyncwire.SuccessorExtensionID, check larksyncwire.Saved) (larksyncwire.Tenure, error) {
 	do, err := s.h.at()
 	if !do {
 		return larksyncwire.Tenure{}, err
 	}
-	next, err2 := s.memSyncStore.HandOverLarkSync(ctx, held, check)
+	next, err2 := s.memSyncStore.HandOverLarkSync(ctx, held, to, check)
 	return next, errors.Join(err, err2)
 }
 
@@ -139,9 +142,9 @@ type standIn struct {
 	starts            int
 }
 
-func (e *standIn) VerifyToken(context.Context) error {
+func (e *standIn) VerifyToken(context.Context) (larksyncwire.SuccessorExtensionID, error) {
 	e.verifies++
-	return e.verifyErr
+	return standInID, e.verifyErr
 }
 
 func (e *standIn) Stop(context.Context) (larksyncwire.SyncRecords, error) {
@@ -268,10 +271,16 @@ func (h *hub) edit(fn func(*syncBinding)) {
 	}
 }
 
+// owner is who has the sync. The record names the extension exactly while that is the owner.
 func (h *hub) owner() larksyncwire.Owner {
+	h.t.Helper()
 	h.store.lmu.Lock()
 	defer h.store.lmu.Unlock()
-	return h.store.tenureLocked().Owner
+	now := h.store.tenureLocked()
+	if want := map[larksyncwire.Owner]larksyncwire.SuccessorExtensionID{larksyncwire.OwnerExtension: standInID}[now.Owner]; now.Extension != want {
+		h.t.Fatalf("the owner is %s of %q, want %q", now.Owner, now.Extension, want)
+	}
+	return now.Owner
 }
 
 // rests: the extension has the sync and no account to read.

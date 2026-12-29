@@ -105,10 +105,11 @@ func (s *Service) HandOver(ctx context.Context) error {
 	} else if app.Tokens == nil {
 		return fmt.Errorf("%w: the app's secret is still here", errNoSuccessor)
 	}
+	var verified larksyncwire.SuccessorExtensionID
 	if held.Owner == larksyncwire.OwnerBuiltin {
 		// The token source can stop working after it was chosen (network or grants changed). Try a real exchange once
 		// more before moving anything; on failure nothing below runs and the built-in sync goes on.
-		if err := next.VerifyToken(ctx); err != nil {
+		if verified, err = next.VerifyToken(ctx); err != nil {
 			return err
 		}
 	}
@@ -125,7 +126,7 @@ func (s *Service) HandOver(ctx context.Context) error {
 		if err := size.Fits(); err != nil {
 			return err
 		}
-		if held, err = s.copyOver(ctx, next, store, held); err != nil {
+		if held, err = s.copyOver(ctx, next, verified, store, held); err != nil {
 			// The sync is still here. The extension goes on doing what it did, which is trading tokens.
 			_, startErr := next.Start(context.WithoutCancel(ctx))
 			return errors.Join(err, startErr)
@@ -143,7 +144,7 @@ func (s *Service) HandOver(ctx context.Context) error {
 	return s.admit(ctx, theirs)
 }
 
-func (s *Service) copyOver(ctx context.Context, next Successor, store larksyncwire.SwitchStore, held larksyncwire.Tenure) (now larksyncwire.Tenure, err error) {
+func (s *Service) copyOver(ctx context.Context, next Successor, to larksyncwire.SuccessorExtensionID, store larksyncwire.SwitchStore, held larksyncwire.Tenure) (now larksyncwire.Tenure, err error) {
 	records, err := next.Stop(ctx)
 	if err != nil {
 		return now, err
@@ -156,7 +157,7 @@ func (s *Service) copyOver(ctx context.Context, next Successor, store larksyncwi
 	if err := theirs.Read(ctx, &copied); err != nil {
 		return now, err
 	}
-	return store.HandOverLarkSync(ctx, held, fromHub{&sameAs{want: &copied}})
+	return store.HandOverLarkSync(ctx, held, to, fromHub{&sameAs{want: &copied}})
 }
 
 // admit gives the extension the accounts to read, which is what starts its runs.

@@ -32,8 +32,9 @@ const larkSyncCapability = "lark.sync"
 // LarkSyncTenure is who has the sync now.
 func (d *DB) LarkSyncTenure(ctx context.Context) (larksyncwire.Tenure, error) {
 	var t larksyncwire.Tenure
-	err := d.pool.QueryRow(ctx, `SELECT owner, generation FROM capability_owners WHERE capability = $1`, larkSyncCapability).
-		Scan(&t.Owner, &t.Generation)
+	err := d.pool.QueryRow(ctx, `SELECT owner, generation, CASE WHEN owner = $2 THEN extension_id ELSE '' END
+		FROM capability_owners WHERE capability = $1`, larkSyncCapability, string(larksyncwire.OwnerExtension)).
+		Scan(&t.Owner, &t.Generation, &t.Extension)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return larksyncwire.FirstTenure(), nil
 	}

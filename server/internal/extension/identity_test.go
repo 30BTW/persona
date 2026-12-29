@@ -198,8 +198,8 @@ func TestARenameAsksWhetherTheOldIDMayGo(t *testing.T) {
 	stays := errors.New("it stays")
 	var asked []string
 	refuse := true
-	r.MayRemove = func(_ context.Context, id string) error {
-		if asked = append(asked, id); refuse {
+	r.MayRemove = func(_ context.Context, rec Record) error {
+		if asked = append(asked, rec.ID); refuse {
 			return stays
 		}
 		return nil

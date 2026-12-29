@@ -64,7 +64,9 @@ func (h *switchHost) PushLocalized(func(i18n.Lang) map[string]any, string)      
 func (h *switchHost) IsMember() bool                                            { return false }
 func (h *switchHost) SyncSuccessor(context.Context) (larksync.Successor, error) { return h, nil }
 
-func (h *switchHost) VerifyToken(context.Context) error { return nil }
+func (h *switchHost) VerifyToken(context.Context) (larksyncwire.SuccessorExtensionID, error) {
+	return larksyncwire.SuccessorExtensionID(h.next.scope.PublicID), nil
+}
 
 // Every start and stop is another process of the extension's storage: the one before can no longer write.
 func (h *switchHost) Stop(ctx context.Context) (larksyncwire.SyncRecords, error) {

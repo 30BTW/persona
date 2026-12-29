@@ -24,15 +24,23 @@ import (
 	_ "github.com/nwverse/persona/server/internal/modules/all"
 )
 
-// managed is a running extension manager with one installed extension that has a connector, switched off.
+// managed is a running extension manager.
 type managed struct {
 	t       *testing.T
 	manager *extmgr.Manager
+	dir     string
 	mu      sync.Mutex
 	log     []string
 }
 
 func openStore(t *testing.T) *db.DB {
+	t.Helper()
+	store, _ := openStoreAt(t)
+	return store
+}
+
+// openStoreAt also says where the test's own database is.
+func openStoreAt(t *testing.T) (*db.DB, string) {
 	t.Helper()
 	base := os.Getenv(dbtest.Env)
 	if base == "" {
@@ -54,12 +62,24 @@ func openStore(t *testing.T) *db.DB {
 		t.Fatalf("writer lease: %v", err)
 	}
 	store.SetWriterLease(lease)
-	return store
+	return store, url
 }
 
+// newManaged has the extension example, which has a connector, switched off.
 func newManaged(t *testing.T, contributes string) *managed {
 	t.Helper()
-	store, ctx := openStore(t), t.Context()
+	m := startManaged(t, openStore(t))
+	m.install("example", `"contributes": {`+contributes+`}`)
+	m.do("PUT", "/api/v1/connectors/examplesync/settings", map[string]any{"enabled": false}, http.StatusOK)
+	if got := m.status(); got != "stopped" {
+		t.Fatalf("with its connector off it is %q", got)
+	}
+	return m
+}
+
+func startManaged(t *testing.T, store *db.DB) *managed {
+	t.Helper()
+	ctx := t.Context()
 	// The program is this test binary, outside its package.
 	if err := store.PutSetting(ctx, "extension_sandbox", json.RawMessage(`{"seeded":true,"on":{"example":false}}`)); err != nil {
 		t.Fatal(err)
@@ -69,7 +89,7 @@ func newManaged(t *testing.T, contributes string) *managed {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	m := &managed{t: t}
+	m := &managed{t: t, dir: dir}
 	m.manager = extmgr.New(extmgr.Options{Dir: filepath.Join(dir, "home"), Store: store, Lang: func() i18n.Lang { return i18n.En },
 		Config: &extmgr.Config{Listen: ":18660", Token: "synthetic", PublicURL: "http://hub.example:18660"},
 		Logf: func(format string, args ...any) {
@@ -86,46 +106,59 @@ func newManaged(t *testing.T, contributes string) *managed {
 	case <-time.After(30 * time.Second):
 		t.Fatal("the manager did not start")
 	}
+	return m
+}
 
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	pkg := filepath.Join(dir, "pkg")
-	manifest := fmt.Sprintf(`{"manifest_version": 1, "id": "example", "name": "Example", "version": "1.0.0", "engines": {"extension_protocol": 1},
-		"runtime": {"command": {%q: "bin/run"}, "rpc": "stdio"}, "contributes": {%s}}`, runtime.GOOS+"-"+runtime.GOARCH, contributes)
-	for name, body := range map[string]string{"bin/run": "#!/bin/sh\nSYNCSUCC_TEST_PLUGIN=1 exec " + self + "\n", extension.ManifestFile: manifest} {
+// install installs id from a directory; parts are its manifest's permissions and contributions.
+func (m *managed) install(id, parts string) {
+	m.t.Helper()
+	pkg := filepath.Join(m.dir, "pkg-"+id)
+	for name, body := range packageFiles(m.t, id, "1.0.0", parts) {
 		path := filepath.Join(pkg, name)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
+			m.t.Fatal(err)
 		}
 		if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
-			t.Fatal(err)
+			m.t.Fatal(err)
 		}
 	}
 	preview := m.do("POST", "/api/v1/extensions/-/preview", map[string]any{"source": "dir:" + pkg}, http.StatusOK)
 	m.do("POST", "/api/v1/extensions/-/install", map[string]any{"preview_id": preview["preview_id"], "permissions_digest": preview["permissions_digest"]}, http.StatusOK)
-	m.do("PUT", "/api/v1/connectors/examplesync/settings", map[string]any{"enabled": false}, http.StatusOK)
-	if got := m.status(); got != "stopped" {
-		t.Fatalf("with its connector off it is %q", got)
+}
+
+// packageFiles is a package whose program is this test binary.
+func packageFiles(t *testing.T, id, version, parts string) map[string]string {
+	t.Helper()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
 	}
-	return m
+	return map[string]string{"bin/run": "#!/bin/sh\nSYNCSUCC_TEST_PLUGIN=1 exec " + self + "\n",
+		extension.ManifestFile: fmt.Sprintf(`{"manifest_version": 1, "id": %q, "name": "Example", "version": %q, "engines": {"extension_protocol": 1},
+			"runtime": {"command": {%q: "bin/run"}, "rpc": "stdio"}, %s}`, id, version, runtime.GOOS+"-"+runtime.GOARCH, parts)}
 }
 
 func (m *managed) do(method, path string, body any, want int) map[string]any {
+	m.t.Helper()
+	code, out := m.send(method, path, body)
+	if code != want {
+		m.t.Fatalf("%s %s: %d %v", method, path, code, out)
+	}
+	return out
+}
+
+func (m *managed) send(method, path string, body any) (int, map[string]any) {
 	m.t.Helper()
 	raw, _ := json.Marshal(body)
 	r := httptest.NewRequestWithContext(m.t.Context(), method, path, strings.NewReader(string(raw)))
 	r.Header.Set(extwire.HeaderRole, "full")
 	r.Header.Set(extwire.HeaderOwner, "1") // the master token on this machine, which may install a directory
+	r.Header.Set(extwire.HeaderAdmin, "1")
 	w := httptest.NewRecorder()
 	m.manager.ServeHTTP(w, r)
-	if w.Code != want {
-		m.t.Fatalf("%s %s: %d %s", method, path, w.Code, w.Body)
-	}
 	var out map[string]any
 	_ = json.Unmarshal(w.Body.Bytes(), &out)
-	return out
+	return w.Code, out
 }
 
 func (m *managed) status() string {

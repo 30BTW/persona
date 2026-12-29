@@ -733,6 +733,8 @@ const (
 type Tenure struct {
 	Owner      Owner
 	Generation int64
+	// Extension is the public id of the extension that has the sync, "" while the built-in does.
+	Extension SuccessorExtensionID
 }
 
 // FirstTenure is the tenure of a sync that never changed hands.
@@ -769,9 +771,10 @@ type SyncRecords interface {
 }
 
 // SyncSuccessor is the host's verified implementation of the extension side of a handover. VerifyToken is the
-// pre-handover exchange check; Stop/Start move the process, connector and storage run.
+// pre-handover exchange check, and says which verified extension it was made with (its public id); Stop/Start move the
+// process, connector and storage run.
 type SyncSuccessor interface {
-	VerifyToken(ctx context.Context) error
+	VerifyToken(ctx context.Context) (SuccessorExtensionID, error)
 	Stop(ctx context.Context) (SyncRecords, error)
 	Start(ctx context.Context) (SyncRecords, error)
 	Records(ctx context.Context) (SyncRecords, error)
@@ -800,8 +803,9 @@ type SwitchStore interface {
 	// ReadLarkSync gives to all the tables hold, as of one moment.
 	ReadLarkSync(ctx context.Context, to Saved) error
 	// HandOverLarkSync makes the extension the owner, in a new generation. check is given the tables once nothing writes
-	// them any more; its error refuses. ErrNotOwner unless the built-in has the sync under held.
-	HandOverLarkSync(ctx context.Context, held Tenure, check Saved) (Tenure, error)
+	// them any more; its error refuses. ErrNotOwner unless the built-in has the sync under held. to is that extension's
+	// public id, which is saved with the owner; ErrNoSuccessor without one.
+	HandOverLarkSync(ctx context.Context, held Tenure, to SuccessorExtensionID, check Saved) (Tenure, error)
 	// TakeBackLarkSync replaces the tables with what fill gives and makes the built-in the owner, in one transaction.
 	// check is given the new tables before it ends. held is the extension's tenure.
 	TakeBackLarkSync(ctx context.Context, held Tenure, fill func(Saved) error, check Saved) (Tenure, error)

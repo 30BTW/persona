@@ -192,17 +192,17 @@ func (a larkSyncHost) SyncSuccessor(context.Context) (larksyncwire.SyncSuccessor
 
 // successorRule builds the generic connector rule from the module declaration.
 func (h *Manager) successorRule() syncsucc.Rule {
-	decl, ok := botport.SyncSuccessorDeclaration()
-	if !ok {
-		return syncsucc.NewRule("", "")
-	}
+	decl, _ := botport.SyncSuccessorDeclaration() // without one the rule matches nothing
 	return syncsucc.NewRule(string(decl.ExtensionID), string(decl.ConnectorID))
 }
 
 // wireSuccessor presents the subpackage successor through the pure wire contract the sync module consumes.
 type wireSuccessor struct{ s *syncsucc.Successor }
 
-func (w wireSuccessor) VerifyToken(ctx context.Context) error { return w.s.VerifyToken(ctx) }
+func (w wireSuccessor) VerifyToken(ctx context.Context) (larksyncwire.SuccessorExtensionID, error) {
+	id, err := w.s.VerifyToken(ctx)
+	return larksyncwire.SuccessorExtensionID(id), err
+}
 func (w wireSuccessor) Stop(ctx context.Context) (larksyncwire.SyncRecords, error) {
 	return w.s.Stop(ctx)
 }
@@ -213,14 +213,14 @@ func (w wireSuccessor) Records(ctx context.Context) (larksyncwire.SyncRecords, e
 	return w.s.Records(ctx)
 }
 
-// savedSyncOwner is the saved capability owner, for the generic registration and removal rules.
-func (h *Manager) savedSyncOwner(ctx context.Context) (string, error) {
+// savedSyncOwner is the saved owner and its extension, for the registration and removal rules. No such store: nobody.
+func (h *Manager) savedSyncOwner(ctx context.Context) (owner, extensionID string, err error) {
 	st, ok := h.store.(larksyncwire.Store)
 	if !ok {
-		return "", larksyncwire.ErrNoSuccessor
+		return "", "", nil
 	}
 	tenure, err := st.LarkSyncTenure(ctx)
-	return string(tenure.Owner), err
+	return string(tenure.Owner), string(tenure.Extension), err
 }
 
 // syncRuntime adapts the Manager to the successor runtime port.

@@ -233,9 +233,15 @@ over the other's messages.
 ### Switching writers
 
 The host stores one owner per capability, `builtin` or `extension`, with a generation that grows by one at every change
-(table `capability_owners`). A capability without a row belongs to the built-in. Only the sync, `lark.sync`, has an owner
-today. `HandOver` and `TakeBack` of the sync service change it (`service_switch.go`). Nothing calls them, and they refuse
-unless the host has a verified successor, which it does not have while the candidate is not registered.
+(table `capability_owners`). A capability without a row belongs to the built-in. While an extension is the owner the row
+also has its public ID (`extension_id`), written and cleared in the transaction that changes the owner. The ID means
+nothing while the built-in is the owner: v0.28.0, which does not know the column, takes the sync back without clearing it.
+An empty ID is refused by the code that writes it, not by a constraint, which would be new to a released table
+([N-1 rules](../operations/n1-compatibility.md#1-migration-gap-rules)).
+
+Only the sync, `lark.sync`, has an owner today. `HandOver` and `TakeBack` of the sync service change it
+(`service_switch.go`). Nothing calls them, and they refuse unless the host has a verified successor, which it does not
+have while the candidate is not registered.
 
 Every write to the sync's tables names the owner and generation its run began under. The database compares them in the
 same transaction and holds the row, so a change of owner waits for a commit under way, and a later one is refused. A run
@@ -312,8 +318,13 @@ neither side reads.
 ### Keeping the extension while it has the sync
 
 Only the extension's storage holds what the way back copies. So the registry asks the host before an extension leaves
-(`Registry.MayRemove`), and the rule in `extmgr/syncsucc` refuses for the declared successor while the saved owner is not
-the built-in, or cannot be read. The refusal says to give the sync back first. Nothing is given back by itself.
+(`Registry.MayRemove`), and the rule in `extmgr/syncsucc` refuses for the extension that the saved owner names. It compares
+public IDs and asks for nothing else, so it holds in builds without the Lark module, which have no declaration of a
+successor. The refusal says to give the sync back first. Nothing is given back by itself.
+
+When the owner cannot be read, or the record says an extension without naming it, no extension can be uninstalled until it
+can. The grants of the installed version prove nothing: an upgrade or a rollback can drop `storage.records` and leave the
+records behind.
 
 **Do not register the candidate before there is a proper way for the owner to give the sync back.** Without one an owner
 who switched could neither uninstall the extension nor get the sync back.
@@ -321,7 +332,7 @@ who switched could neither uninstall the extension nor get the sync back.
 | What could take the extension away | What happens while it has the sync |
 | --- | --- |
 | Uninstalling it, keeping or dropping its data: from the app, the command line, the admin UI, with its pack or as a retried operation | Refused. All of them end in `Registry.Uninstall`. A pack's other members may go, and the answer names the one that stayed. |
-| An upgrade that gives it another ID (`replaces` in the market) | Refused. The declaration names the old ID, so the way back would not find the extension and the uninstall rule would no longer apply. |
+| An upgrade that gives it another ID (`replaces` in the market) | Refused. The owner record and the declaration name the old ID, so the way back would not find the extension and the uninstall rule would no longer apply. |
 | A rollback that gives it its earlier ID back | Refused, for the same reason. |
 | Rolling back to the version compiled into Persona, or to an earlier package of the same ID | Allowed. The row, its storage and the saved owner stay, and so does the rule. |
 | Upgrading to another package of the same ID | Allowed, with the same result. A package that may not use the record storage or does not declare the connector cannot sync or be taken back from until a proper version is installed again. |

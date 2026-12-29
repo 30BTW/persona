@@ -73,19 +73,18 @@ func ExtensionProvidesConnector(owner string, extMatch, verified bool) bool {
 	return extMatch && verified && owner == "extension"
 }
 
-// MayRemove is the registry's removal callback: the declared successor stays while it has the capability, because only
-// its storage holds what the way back copies. An owner that cannot be read keeps it too. Any other extension may go.
-func (r Rule) MayRemove(savedOwner func(context.Context) (string, error)) func(ctx context.Context, id string) error {
-	return func(ctx context.Context, id string) error {
-		if r.extID == "" || id != r.extID {
-			return nil
-		}
-		owner, err := savedOwner(ctx)
-		if err != nil {
-			return i18n.Err("hub-extension_uninstall.owner_unknown", i18n.Args{"id": id})
-		}
-		if owner != "builtin" {
-			return i18n.Err("hub-extension_uninstall.hand_back_first", i18n.Args{"id": id})
+// MayRemove is the registry's removal callback: the extension that has the capability stays, because only its storage
+// holds what the way back copies. saved is the owner record, which alone says who that is, in a build without the
+// successor's declaration too. When it cannot, none may go: what an extension may do now is no evidence, because an upgrade
+// or a rollback can take the grant away and leave the records.
+func MayRemove(saved func(context.Context) (owner, extensionID string, err error)) func(ctx context.Context, rec extension.Record) error {
+	return func(ctx context.Context, rec extension.Record) error {
+		owner, extensionID, err := saved(ctx)
+		switch {
+		case err != nil || owner == "extension" && extensionID == "":
+			return i18n.Err("hub-extension_uninstall.owner_unknown", i18n.Args{"id": rec.ID})
+		case owner == "extension" && extensionID == rec.ID:
+			return i18n.Err("hub-extension_uninstall.hand_back_first", i18n.Args{"id": rec.ID})
 		}
 		return nil
 	}

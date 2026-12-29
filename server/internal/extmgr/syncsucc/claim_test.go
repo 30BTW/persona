@@ -119,26 +119,32 @@ func TestConnectorProviderProperty(t *testing.T) {
 	})
 }
 
-// Only the declared successor is kept, and only the saved built-in owner lets it go.
+// Only the extension the record names is kept, while it names one as the owner. When nobody can tell, all of them are, whatever
+// they may do now.
 func TestMayRemove(t *testing.T) {
 	const back, unknown = "hand_back_first", "owner_unknown"
+	records := extension.Permissions{Storage: &extension.StoragePermission{Records: []string{"notes"}}}
+	it := extension.Record{ID: "new-name", StorageID: "old-name", Granted: records}
 	for _, c := range []struct {
-		name  string
-		rule  Rule
-		id    string
-		owner string
-		err   error
-		want  string
+		name             string
+		rec              extension.Record
+		owner, extension string
+		err              error
+		want             string
 	}{
-		{"the built-in has it", testRule(), "lark", "builtin", nil, ""},
-		{"the extension has it", testRule(), "lark", "extension", nil, back},
-		{"an owner nobody knows", testRule(), "lark", "", nil, back},
-		{"the owner cannot be read", testRule(), "lark", "builtin", errors.New("no database"), unknown},
-		{"another extension", testRule(), "other", "extension", nil, ""},
-		{"another extension, unreadable", testRule(), "other", "", errors.New("no database"), ""},
-		{"no declaration", NewRule("", ""), "lark", "extension", nil, ""},
+		{"nobody ever", it, "", "", nil, ""},
+		{"the built-in has it", it, "builtin", "", nil, ""},
+		{"the built-in has it, and an older release left the id", it, "builtin", "new-name", nil, ""},
+		{"it has it", it, "extension", "new-name", nil, back},
+		{"it has it and may keep nothing now", extension.Record{ID: "new-name"}, "extension", "new-name", nil, back},
+		{"the one whose public id is its storage key has it", it, "extension", "old-name", nil, ""},
+		{"another one has it", it, "extension", "other", nil, ""},
+		{"unreadable", it, "", "", errors.New("no database"), unknown},
+		{"unreadable, and it may keep nothing now", extension.Record{ID: "new-name"}, "", "", errors.New("no database"), unknown},
+		{"an extension nobody named", it, "extension", "", nil, unknown},
+		{"an extension nobody named, and it may keep nothing now", extension.Record{ID: "new-name"}, "extension", "", nil, unknown},
 	} {
-		err := c.rule.MayRemove(func(context.Context) (string, error) { return c.owner, c.err })(t.Context(), c.id)
+		err := MayRemove(func(context.Context) (string, string, error) { return c.owner, c.extension, c.err })(t.Context(), c.rec)
 		var m *i18n.Message
 		if (err == nil) != (c.want == "") || err != nil && (!errors.As(err, &m) || !strings.HasSuffix(m.Key, "."+c.want)) {
 			t.Errorf("%s: %v, want %q", c.name, err, c.want)

@@ -272,9 +272,9 @@ type Registry struct {
 	// the manifest id alone never proves the source. Nil keeps the strict hub-ownership
 	// rule for every point.
 	HostClaim func(m *Manifest, source Source, verifiedOfficial bool, point, id string) bool
-	// MayRemove says why the installed extension id may not leave now, nil when it may: asked before it is uninstalled,
+	// MayRemove says why the installed extension of rec may not leave now, nil when it may: asked before it is uninstalled,
 	// whether its data stays or not, and before an upgrade or a rollback gives its slot another id. Nil: any may.
-	MayRemove func(ctx context.Context, id string) error
+	MayRemove func(ctx context.Context, rec Record) error
 
 	operationMu sync.Mutex // serializes package/record changes, including plan recovery and cleanup
 	planProblem error      // while a commit confirmation or package recovery is unresolved, no new writes; wait for a reload

@@ -62,3 +62,21 @@ func TestACommitKeepsItsGuards(t *testing.T) {
 		t.Fatalf("an unknown operation: %v, still there %v", err, found("a") != nil)
 	}
 }
+
+func putNote(t *testing.T, h *syncsucc.Handle) {
+	t.Helper()
+	note := base64.StdEncoding.EncodeToString([]byte("kept"))
+	if _, err := h.RecordsCommit(t.Context(), wire.RecordsCommitParams{Ops: []wire.RecordOperation{
+		{Op: "put", Collection: "notes", Key: "note", ExpectedRevision: "0", SortKeyB64: &note, DataB64: &note}}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func hasNote(t *testing.T, h *syncsucc.Handle) bool {
+	t.Helper()
+	got, err := h.RecordsGet(t.Context(), wire.RecordsGetParams{Collection: "notes", Keys: []string{"note"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(got.Results) == 1 && got.Results[0].Record != nil
+}
