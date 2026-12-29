@@ -81,22 +81,13 @@ func TestExtensionEventGoesIntoTheIdleMainConversation(t *testing.T) {
 		t.Errorf("queued as well: %+v", q)
 	}
 	// A warning's answer is pushed whatever its length; an info one's goes by the device's setting.
-	s.fleet.mu.Lock()
-	_, marked := s.fleet.reportSent["conv1"]
-	s.fleet.mu.Unlock()
-	if !marked {
+	if !s.fleet.done.ConsumeReportTurn("conv1", time.Now()) {
 		t.Error("the answer to a warning is not marked to be pushed")
 	}
-	s.fleet.mu.Lock()
-	delete(s.fleet.reportSent, "conv1")
-	s.fleet.mu.Unlock()
 	if _, err := event(s, "example-monitor", `{"key":"disk","title":"Disk fine again"}`); err != nil {
 		t.Fatal(err)
 	}
-	s.fleet.mu.Lock()
-	_, marked = s.fleet.reportSent["conv1"]
-	s.fleet.mu.Unlock()
-	if marked {
+	if s.fleet.done.ConsumeReportTurn("conv1", time.Now()) {
 		t.Error("an info event's answer is marked to be pushed")
 	}
 	if !strings.Contains(f.lastSend(t)["text"].(string), "Severity is info") {

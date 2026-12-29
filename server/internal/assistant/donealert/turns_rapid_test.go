@@ -16,7 +16,7 @@ import (
 // decided as if there were no such thing.
 func TestRapidQuietEndIsNeverPushed(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
-		quiet, plain := NewTurns(), NewTurns()
+		quiet, plain := turns{}, turns{}
 		clock := time.Unix(1_800_000_000, 0).UTC()
 		later := func(label string) time.Time {
 			clock = clock.Add(time.Duration(rapid.IntRange(1, 4000).Draw(t, label)) * time.Second)
@@ -40,12 +40,12 @@ func TestRapidQuietEndIsNeverPushed(t *testing.T) {
 			seen, muted, pushed := rapid.Bool().Draw(t, "seen"), rapid.Bool().Draw(t, "muted"), rapid.Bool().Draw(t, "pushed itself")
 			at := later("looked at")
 			said := sess
-			want, _ := plain.Settle("k", genPlain, said, seen, muted, pushed, at, time.Hour)
+			want, _ := plain.settle("k", genPlain, said, seen, muted, pushed, at, time.Hour)
 			nothing := rapid.Bool().Draw(t, "nothing to say")
 			if nothing {
 				sess.SetQuietEnd(true, start.Add(-time.Minute))
 			}
-			got, _ := quiet.Settle("k", gen, sess, seen, muted, pushed, at, time.Hour)
+			got, _ := quiet.settle("k", gen, sess, seen, muted, pushed, at, time.Hour)
 			if !nothing && got != want {
 				t.Fatalf("an ordinary end: %v, want %v", got, want)
 			}
@@ -126,13 +126,13 @@ func TestRapidStateAndInLockstep(t *testing.T) {
 
 func TestRapidSettleTookNonNegative(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
-		turns := NewTurns()
+		turns := turns{}
 		base := time.Unix(1_800_000_000, 0).UTC()
 		deltaSec := rapid.IntRange(-3600, 3600).Draw(t, "delta_sec")
 		turns.Working("k", base)
 		gen := turns.Ended("k", base.Add(time.Duration(deltaSec)*time.Second), false)
 		sess := proto.Session{SessionID: "s", Status: proto.StatusDone}
-		_, took := turns.Settle("k", gen, sess, false, false, false, base.Add(time.Minute), time.Hour)
+		_, took := turns.settle("k", gen, sess, false, false, false, base.Add(time.Minute), time.Hour)
 		if took < 0 {
 			t.Fatalf("Settle returned negative took=%v for deltaSec=%d", took, deltaSec)
 		}

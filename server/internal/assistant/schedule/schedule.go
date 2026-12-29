@@ -3580,7 +3580,7 @@ func (c *Component) WatchScheduledRun(run ScheduleRun, t Task, m assistantwire.D
 			if terminalEvidence && silentRun(turnItems, t) && c.stillEnded(ctx, m.ID, run.SessionID, turnItems) {
 				text = silentTurnErrorIn(c.host.Lang(ctx))
 				run.emptyAnswer = true
-				// Its failure is pushed below. noteAsked holds back the conversation's finished pushes for the next three
+				// Its failure is pushed below. NoteAsked holds back the conversation's finished pushes for the next three
 				// minutes (notifyFinished), so the turn's own "Morning briefing · done" does not go out next to it.
 				c.host.NoteAsked(run.SessionID)
 			}

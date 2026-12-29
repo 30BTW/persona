@@ -31,14 +31,14 @@ func TestBriefRoutinePushSaysTheCounts(t *testing.T) {
 		w.Status, w.LastText, w.UpdatedAt = proto.StatusDone, text, time.Now()
 		ft.sessions("mac", w)
 	}
-	ft.s.noteReportTurn("s1")
+	ft.s.fleet.done.NoteReportTurn("s1", time.Now())
 	turn("s1", "今天先看登录崩溃的验收，其余都不急。")
 	got := ft.pushesOf(assistantwire.NotifyDone, 1, 2*time.Second)
 	if len(got) != 1 || got[0].Body != "等你 3 · 没成 1 · 待验收 2" || !got[0].ScheduledBriefing {
 		t.Fatalf("the push of the routine: %+v", got)
 	}
 
-	ft.s.noteReportTurn("s2")
+	ft.s.fleet.done.NoteReportTurn("s2", time.Now())
 	turn("s2", "另一个对话的总述")
 	got = ft.pushesOf(assistantwire.NotifyDone, 2, 2*time.Second)
 	if len(got) != 2 || got[1].Body != "另一个对话的总述" || got[1].ScheduledBriefing {
@@ -66,7 +66,7 @@ func TestBriefRoutinePushLeavesOtherTurnsAlone(t *testing.T) {
 		t.Fatalf("the owner's own turn is pushed as ever: %+v", got)
 	}
 
-	ft.s.noteReportTurn("s1")
+	ft.s.fleet.done.NoteReportTurn("s1", time.Now())
 	turn("要我先发预发还是直接上线？", true)
 	got = ft.pushesOf(assistantwire.NotifyDone, 2, 2*time.Second)
 	if len(got) != 2 || got[1].Body != "要我先发预发还是直接上线？" || got[1].ScheduledBriefing {

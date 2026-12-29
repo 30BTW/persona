@@ -533,7 +533,7 @@ func TestJustMeMarkHoldsThroughBackgroundWork(t *testing.T) {
 	const key = "mac/s1"
 	check := func() { // the delayed check of the latest end
 		t.Helper()
-		gen, ok := donealert.TurnGen(ft.s.turnsBook(), key)
+		gen, ok := donealert.TurnGen(&ft.s.fleet.done, key)
 		if !ok {
 			t.Fatal("no turn tracked")
 		}
@@ -562,7 +562,7 @@ func TestJustMeMarkHoldsThroughBackgroundWork(t *testing.T) {
 	if got := ft.pushesOf(assistantwire.NotifyDone, 1, 0); len(got) != 0 {
 		t.Fatalf("the Just me work's end was pushed: %+v", got)
 	}
-	if !ft.s.turnsBook().StartOf(key).IsZero() {
+	if !ft.s.fleet.done.StartOf(key).IsZero() {
 		t.Fatal("the Just me turn stays tracked: the next turn would take its start and its hold")
 	}
 	advance(time.Minute)

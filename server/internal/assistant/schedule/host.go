@@ -110,9 +110,9 @@ type Host interface {
 	NodeCall(ctx context.Context, machine string, method string, params any, out any) error
 	// NodeLayer is Service.nodeLayer (1 uses).
 	NodeLayer() bool
-	// NoteAsked is Service.noteAsked (1 uses).
+	// NoteAsked records that the conversation pushed what matters itself (donealert.Book).
 	NoteAsked(session string)
-	// NoteReportTurn is Service.noteReportTurn (1 uses).
+	// NoteReportTurn marks the turn a scheduled run starts to be pushed whatever its length (donealert.Book).
 	NoteReportTurn(session string)
 	// ObserveStoreWriteErr is Service.observeStoreWriteErr (12 uses).
 	ObserveStoreWriteErr(err error)

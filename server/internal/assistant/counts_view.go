@@ -69,7 +69,7 @@ func (s *Service) fleetLive() *fleetlive.Component {
 		TellCounts:                s.tellCounts,
 		TellTrays:                 s.tellTrays,
 		TodoCounts:                l.counts.todos.kept,
-		TurnStarts:                func() func(key string) time.Time { return s.turnsBook().StartOf },
+		TurnStarts:                func() func(key string) time.Time { return s.fleet.done.StartOf },
 		VisiblePendingCards: func(cutoffs map[[2]string]time.Time) ([]proto.Interaction, map[string]bool) {
 			return s.visiblePendingCards(inventoryOption{round: &roundCutoffs{m: cutoffs}})
 		},

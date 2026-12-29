@@ -11,7 +11,7 @@ import (
 	"pgregory.net/rapid"
 )
 
-// Bot finished-turn push gate invariants (#42034) over Turns.Settle, TurnSeen, and BotItemsOwnerPrompted:
+// Bot finished-turn push gate invariants (#42034) over Book.SettleTurn, TurnSeen, and BotItemsOwnerPrompted:
 //
 //   - For a bot chat, a finished turn pushes iff Settle returns FinishPush (unseen in Orca and Persona, not muted,
 //     not archived, not quiet, no running background work) AND the latest turn's items were read cleanly AND at least
@@ -147,10 +147,10 @@ func TestRapidBotFinishedTurnPushGate(t *testing.T) {
 			}
 		}
 
-		tr := NewTurns()
+		tr := turns{}
 		tr.Working("k", start)
 		gen := tr.Ended("k", ended, false)
-		verdict, _ := tr.Settle("k", gen, sess, TurnSeen(sess, seenAt), muted, false, ended.Add(time.Minute), time.Hour)
+		verdict, _ := tr.settle("k", gen, sess, TurnSeen(sess, seenAt), muted, false, ended.Add(time.Minute), time.Hour)
 		var err error
 		if readErr {
 			err = errors.New("node unavailable")

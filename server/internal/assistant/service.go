@@ -1647,7 +1647,7 @@ func (s *Service) pushResult(ctx context.Context, n Notification) (NotifyResult,
 	src := cardSourceOf(ctx)
 	n.GateClass = cardGateClass(src, n)
 	if n.Asked { // the conversation pushed what matters itself: its own finished push is left out (fleet_push.go)
-		s.noteAsked(n.SessionID)
+		s.fleet.done.NoteAsked(n.SessionID, time.Now())
 	}
 	ctx = withCardLedger(ctx, src, n.SessionID)
 	if held, ok := pushgrade.LocalUnverifiedP0Hold(n, s.hello(ctx).UnverifiedP0Held); ok {

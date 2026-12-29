@@ -447,18 +447,13 @@ func registerHandoverParticipants(s *Service, reg *writerlease.HandoverRegistry)
 		s.chans.mu.Lock()
 		ans, not := s.chans.mem.HandoverSnapshot(keep, lim)
 		s.chans.mu.Unlock()
-		sigsRaw, err := s.fleet.stopSigs.HandoverSnapshot()
+		sigsRaw, err := s.fleet.done.StopSigsSnapshot()
 		if err != nil {
 			return 1, nil, err
 		}
-		s.fleet.mu.Lock()
-		turns := s.fleet.turns
-		s.fleet.mu.Unlock()
-		var turnsRaw []byte
-		if turns != nil {
-			if turnsRaw, err = turns.HandoverSnapshot(now); err != nil {
-				return 1, nil, err
-			}
+		turnsRaw, err := s.fleet.done.HandoverSnapshot(now)
+		if err != nil {
+			return 1, nil, err
 		}
 		raw, err := writerlease.MarshalHandoverJSON(handoverChannelPush{ans, not, sigsRaw, turnsRaw})
 		return 1, raw, err
@@ -472,11 +467,11 @@ func registerHandoverParticipants(s *Service, reg *writerlease.HandoverRegistry)
 		s.chans.mu.Lock()
 		s.chans.mem.HandoverRestore(d.Answered, d.Notified, keep)
 		s.chans.mu.Unlock()
-		if err := s.fleet.stopSigs.HandoverRestore(d.StopSigs); err != nil {
+		if err := s.fleet.done.RestoreStopSigs(d.StopSigs); err != nil {
 			return err
 		}
 		if len(d.Turns) > 0 {
-			return s.turnsBook().HandoverRestore(d.Turns, now)
+			return s.fleet.done.HandoverRestore(d.Turns, now)
 		}
 		return nil
 	}))

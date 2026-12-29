@@ -523,7 +523,7 @@ func (p briefDeliveryPort) SendFallback(ctx context.Context, req modapi.BriefFal
 	}
 
 	// deliver preserves this stable notification ID (push/pushResult would replace it with a random one).
-	s.noteAsked(req.Run.SessionID)
+	s.fleet.done.NoteAsked(req.Run.SessionID, time.Now())
 	space, spaceKnown := s.schedule().TaskSpace(ctx, req.Run.RefID)
 	entry := notificationEntry{
 		id:         "ntf_brief_fallback_" + req.ID,

@@ -12,7 +12,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/codexq"
 	"github.com/nwverse/persona/server/internal/assistant/convattention"
 	"github.com/nwverse/persona/server/internal/assistant/convwork/convworkapply"
-	"github.com/nwverse/persona/server/internal/assistant/donealert"
 	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
 	"github.com/nwverse/persona/server/internal/assistant/fleetstate"
 	"github.com/nwverse/persona/server/internal/assistant/fleetview"
@@ -112,7 +111,7 @@ func (s *Service) setSessionsFromNode(machine string, list []proto.Session, p lo
 		}
 		// The turn stopped on background work and its report woke it again within one of the node's list ticks: the stop never showed, only the woken flag turning on. It is held work all the same (#4187, #4419). By the background seen during the turn, not only in the last list: the list's background and its woken flag are not always read together.
 		if wasWorking && sess.WokeByTask && !was.WokeByTask {
-			s.turnsBook().HoldIfBackground(key)
+			s.fleet.done.HoldIfBackground(key)
 		}
 		switch {
 		case sess.Status == proto.StatusWorking && prev != proto.StatusWorking:
@@ -128,7 +127,7 @@ func (s *Service) setSessionsFromNode(machine string, list []proto.Session, p lo
 			}
 			s.takeTaskAnswerRetry(machine, sess.SessionID)
 			s.suggestNext().Drop(machine, sess.SessionID) // a new turn: the last one's suggestion goes, a call on its way is cancelled
-			s.turnsBook().Working(key, now)
+			s.fleet.done.Working(key, now)
 			s.replyWorked(machine, sess.SessionID) // answered: a question it asks next is a new one (agents_reply.go)
 			if !sess.Assistant || sess.IsListedInAgents() {
 				_, _ = s.agentPrefs().ClearSnooze(context.Background(), machine, sess.SessionID, sess.Aliases(), false)
@@ -199,7 +198,7 @@ func (s *Service) setSessionsFromNode(machine string, list []proto.Session, p lo
 			}
 		}
 		if sess.Status == proto.StatusWorking && backgroundRunning(sess) && !s.meetingHooks().TurnNow(machine, sess.SessionID) {
-			s.turnsBook().SawBackground(key, now)
+			s.fleet.done.SawBackground(key, now)
 		}
 	}
 	s.availability().AvailSweep(machine, list, now) // the waits of conversations no longer listed (availability/availability.go)
@@ -270,7 +269,7 @@ func (s *Service) turnEndSeen(machine string, sess proto.Session, now time.Time,
 	background := backgroundRunning(sess)
 	s.autopull.OnTurnEndSeen(s.autopullCanonMachine(machine), sess.SessionID, background)
 	end := s.endSupervisionTurn(ctx, sess.SessionID, now, background || limitTakenUp(sess, now))
-	s.notifyFinished(machine, sess.SessionID, s.turnsBook().Ended(machine+"/"+sess.SessionID, now, background), end)
+	s.notifyFinished(machine, sess.SessionID, s.fleet.done.Ended(machine+"/"+sess.SessionID, now, background), end)
 	s.suggestNext().TurnEnded(machine, sess) // the next message, when nothing else suggests it (suggest_next.go)
 	if !sess.Assistant || sess.IsListedInAgents() {
 		_, _ = s.agentPrefs().ClearSnooze(ctx, machine, sess.SessionID, sess.Aliases(), false)
@@ -449,15 +448,6 @@ func (s *Service) fleetKeep(machine string, list []proto.Session, conn time.Time
 	s.fleet.prev[machine] = next
 	s.fleet.prevConn[machine] = conn
 	fleetinventory.NoteSessionListArrival(&s.fleet.mu, machine)
-}
-
-func (s *Service) turnsBook() *donealert.Turns {
-	s.fleet.mu.Lock()
-	defer s.fleet.mu.Unlock()
-	if s.fleet.turns == nil {
-		s.fleet.turns = donealert.NewTurns()
-	}
-	return s.fleet.turns
 }
 
 // sessionsChanged: what the apps get of the machine's sessions may have changed: the hub is told, the screen and plan cards follow.

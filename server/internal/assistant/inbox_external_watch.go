@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/donealert"
 	"github.com/nwverse/persona/server/internal/assistant/inboxread"
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	"github.com/nwverse/persona/server/internal/assistant/notifylog"
@@ -49,7 +50,7 @@ func (s *Service) activeExternalWatchWake(machine, session string, now time.Time
 		return externalWatchWakeMark{}, false
 	}
 	mark := raw.(externalWatchWakeMark)
-	if !inboxread.WakeLive(mark.machine, mark.watchID, mark.at, machine, now, reportLead, schedule.RunWatchTimeout) {
+	if !inboxread.WakeLive(mark.machine, mark.watchID, mark.at, machine, now, donealert.ReportLead, schedule.RunWatchTimeout) {
 		return externalWatchWakeMark{}, false
 	}
 	return mark, true

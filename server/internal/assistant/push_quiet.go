@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/donealert"
 	"github.com/nwverse/persona/server/internal/assistant/kernel/assembly"
 	"github.com/nwverse/persona/server/internal/assistant/notifygate"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
@@ -65,7 +66,7 @@ func (s *Service) notifyGate() *notifygate.Component {
 			}
 			return out
 		},
-	}, &s.pushQuiet, cardNotifyScheduled, cardNotifyOwnerAsked, reportLead)
+	}, &s.pushQuiet, cardNotifyScheduled, cardNotifyOwnerAsked, donealert.ReportLead)
 }
 
 // notifyTaskOrigin reads the conversations' origins: session's, when it is OriginTask and its machine matches.

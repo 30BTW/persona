@@ -9,7 +9,7 @@ import (
 
 func TestTurnsAndStopSigsHandoverRoundTrip(t *testing.T) {
 	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
-	src := NewTurns()
+	src := turns{}
 	src.Working("m1/s1", now.Add(-10*time.Minute))
 	src.SawBackground("m1/s1", now.Add(-9*time.Minute))
 	gen := src.Ended("m1/s1", now.Add(-2*time.Minute), true)
@@ -19,7 +19,7 @@ func TestTurnsAndStopSigsHandoverRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Turns.HandoverSnapshot: %v", err)
 	}
-	dst := NewTurns()
+	dst := turns{}
 	if err := dst.HandoverRestore(raw, now); err != nil {
 		t.Fatalf("Turns.HandoverRestore: %v", err)
 	}

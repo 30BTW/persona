@@ -106,7 +106,7 @@ func TestFinishedPushDecidedOnce(t *testing.T) {
 			t.Fatalf("pushed a turn the user looked at: %+v", got)
 		}
 		// The conversation pushed what matters itself.
-		ft.s.noteAsked("s1")
+		ft.s.fleet.done.NoteAsked("s1", time.Now())
 		ft.event("mac", "hook.event", map[string]any{"session_id": "s1", "event": "UserPromptSubmit"})
 		ft.sessions("mac", work)
 		done.UpdatedAt, done.LastText = time.Now().Add(time.Second), "又改了"
@@ -483,7 +483,7 @@ func TestReportTurnPushedHoweverShort(t *testing.T) {
 			}
 		}
 
-		ft.s.noteReportTurn("s1")
+		ft.s.fleet.done.NoteReportTurn("s1", time.Now())
 		turn("今天三个会")
 		wantLong(1, 0)
 
@@ -493,8 +493,8 @@ func TestReportTurnPushedHoweverShort(t *testing.T) {
 		// A run sent a minute into a turn of the user's: that turn is not the run's, the next one is.
 		work.UpdatedAt = time.Now()
 		ft.sessions("mac", work)
-		donealert.SetTurnStart(ft.s.turnsBook(), "mac/s1", time.Now().Add(-time.Minute))
-		ft.s.noteReportTurn("s1")
+		donealert.SetTurnStart(&ft.s.fleet.done, "mac/s1", time.Now().Add(-time.Minute))
+		ft.s.fleet.done.NoteReportTurn("s1", time.Now())
 		done.LastText, done.UpdatedAt = "改好了", time.Now()
 		ft.sessions("mac", done)
 		wantLong(3, 60_000)
@@ -503,15 +503,14 @@ func TestReportTurnPushedHoweverShort(t *testing.T) {
 
 		// The run's turn is dropped (it pushed with notify_user): its mark goes with it, the user's quick reply after it
 		// is not pushed as a report (review of #3713).
-		ft.s.noteReportTurn("s1")
-		ft.s.noteAsked("s1")
+		ft.s.fleet.done.NoteReportTurn("s1", time.Now())
+		ft.s.fleet.done.NoteAsked("s1", time.Now())
 		turn("已通知")
 		if got := ft.pushesOf(assistantwire.NotifyDone, 5, 300*time.Millisecond); len(got) != 4 {
 			t.Fatalf("a turn that pushed itself is not pushed again: %+v", got)
 		}
-		ft.s.fleet.mu.Lock()
-		delete(ft.s.fleet.notified, "s1")
-		ft.s.fleet.mu.Unlock()
+		// The three-minute own-push window has passed: the mark is old.
+		ft.s.fleet.done.NoteAsked("s1", time.Now().Add(-4*time.Minute))
 		turn("好的")
 		wantLong(5, 60_000)
 	})
@@ -542,11 +541,11 @@ func TestToldElsewhereTurnDoesNotLendItsStart(t *testing.T) {
 			done.Status, done.LastText = proto.StatusDone, "好了"
 			ft.s.fleetTakeSnapshot(c.elsewhere)
 			ft.sessions("mac", work)
-			donealert.SetTurnStart(ft.s.turnsBook(), "mac/"+c.id, time.Now().Add(-2*time.Hour)) // a long turn, told elsewhere
+			donealert.SetTurnStart(&ft.s.fleet.done, "mac/"+c.id, time.Now().Add(-2*time.Hour)) // a long turn, told elsewhere
 			ft.sessions("mac", done)
-			for deadline := time.Now().Add(2 * time.Second); !ft.s.turnsBook().StartOf("mac/" + c.id).IsZero(); time.Sleep(10 * time.Millisecond) { // sleep-ok: a deadline loop's poll, on the bubble's clock
+			for deadline := time.Now().Add(2 * time.Second); !ft.s.fleet.done.StartOf("mac/" + c.id).IsZero(); time.Sleep(10 * time.Millisecond) { // sleep-ok: a deadline loop's poll, on the bubble's clock
 				if time.Now().After(deadline) {
-					t.Fatalf("%s: the turn told elsewhere is still tracked from %v", c.id, ft.s.turnsBook().StartOf("mac/"+c.id))
+					t.Fatalf("%s: the turn told elsewhere is still tracked from %v", c.id, ft.s.fleet.done.StartOf("mac/"+c.id))
 				}
 			}
 			if got := ft.pushesOf(assistantwire.NotifyDone, i+1, 0); len(got) != i {
@@ -575,10 +574,10 @@ func TestToldElsewhereTurnUsesUpItsReportMark(t *testing.T) {
 		work := proto.Session{SessionID: "c1", Cwd: "/code/app", Agent: "claude", Status: proto.StatusWorking, PaneID: "p-c1", UpdatedAt: time.Now()}
 		done := work
 		done.Status, done.LastText = proto.StatusDone, "好了"
-		ft.s.noteReportTurn("c1")
+		ft.s.fleet.done.NoteReportTurn("c1", time.Now())
 		ft.sessions("mac", work)
 		ft.sessions("mac", done)
-		for deadline := time.Now().Add(2 * time.Second); !ft.s.turnsBook().StartOf("mac/c1").IsZero(); time.Sleep(10 * time.Millisecond) { // sleep-ok: a deadline loop's poll, on the bubble's clock
+		for deadline := time.Now().Add(2 * time.Second); !ft.s.fleet.done.StartOf("mac/c1").IsZero(); time.Sleep(10 * time.Millisecond) { // sleep-ok: a deadline loop's poll, on the bubble's clock
 			if time.Now().After(deadline) {
 				t.Fatal("the turn told elsewhere is still tracked")
 			}

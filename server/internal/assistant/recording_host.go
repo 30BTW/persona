@@ -54,7 +54,7 @@ func (s *Service) attendeeRow(ctx context.Context, machine, id string) (proto.Se
 }
 
 func (s *Service) turnSettling(machine, id string, now time.Time) bool {
-	ended, ok := s.turnsBook().EndedAt(machine + "/" + id)
+	ended, ok := s.fleet.done.EndedAt(machine + "/" + id)
 	return ok && now.Sub(ended) < s.notifyTimings().doneDelay()+15*time.Second
 }
 

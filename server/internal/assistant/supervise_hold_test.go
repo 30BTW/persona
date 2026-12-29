@@ -239,7 +239,7 @@ func TestQueuedOwnerInputSupervisionPromotion(t *testing.T) {
 	}
 }
 
-// In a synctest bubble: completionRuns.Wait also waits out the Agents business's settle window (15 s) of a turn end.
+// In a synctest bubble: the delayer WaitGroup also waits out the Agents business's settle window (15 s) of a turn end.
 func TestQueuedOwnerInputSupervisionPushFollowsTheEndingTurn(t *testing.T) {
 	for _, boundary := range []string{"separate turns", "continuous turns", "interrupted"} {
 		runBubble(t, boundary, func(t *testing.T) {
@@ -263,7 +263,7 @@ func TestQueuedOwnerInputSupervisionPushFollowsTheEndingTurn(t *testing.T) {
 			switch boundary {
 			case "separate turns":
 				ft.sessions(work.MachineID, done)
-				ft.s.fleet.completionRuns.Wait()
+				ft.s.fleet.delayer.runs.Wait()
 				if got := ft.pushesOf(assistantwire.NotifyDone, 1, 0); len(got) != 0 {
 					t.Fatalf("supervision completion pushed: %v", got)
 				}
@@ -391,7 +391,7 @@ func TestSupervisionHoldClearsBeforeFinishedPush(t *testing.T) {
 		ft.sessions("mac", work)
 		ft.sessions("mac", done)
 		failSupervisionIf(t, ft.s.supervising(work.SessionID), "the completed supervision hold is still active")
-		ft.s.fleet.completionRuns.Wait()
+		ft.s.fleet.delayer.runs.Wait()
 		if got := ft.pushesOf(assistantwire.NotifyDone, 1, 0); len(got) != 0 {
 			t.Fatalf("quiet supervision completion was pushed: %v", got)
 		}

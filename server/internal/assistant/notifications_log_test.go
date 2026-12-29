@@ -208,7 +208,7 @@ func TestNotificationsLogDeduplicatesLongRoutineRuns(t *testing.T) {
 	s.notifyLog().Unload()
 
 	// Simulate the 20-minute turn for r-long starting right after r-long.At and finishing now.
-	tb := s.turnsBook()
+	tb := &s.fleet.done
 	tb.Working("mac/sess-long", now.Add(-20*time.Minute+5*time.Second))
 	gen := tb.Ended("mac/sess-long", now.Add(-time.Minute), false)
 	s.notifyFinishedNow("mac", "sess-long", gen, s.notifyTimings(), supervisionEnd{})

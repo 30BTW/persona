@@ -247,7 +247,7 @@ func TestRoutineDoneIsRecordedWithTheDeliveryResult(t *testing.T) {
 		s.publish(context.Background()) // as the origin backfill does: a list set by hand raced it (#28324)
 		ft.sessions("mac", proto.Session{MachineID: "mac", SessionID: "sess-r", Title: "Morning brief", Assistant: true,
 			Status: proto.StatusDone, LastText: "Brief is ready", UpdatedAt: now})
-		tb := s.turnsBook()
+		tb := &s.fleet.done
 		tb.Working("mac/sess-r", now.Add(-time.Minute))
 		gen := tb.Ended("mac/sess-r", now.Add(-time.Second), false)
 		s.notifyFinishedNow("mac", "sess-r", gen, s.notifyTimings(), supervisionEnd{})

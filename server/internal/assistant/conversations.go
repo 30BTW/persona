@@ -986,7 +986,7 @@ func (s *Service) relayDeliveredWithLater(ctx context.Context, to string, msg re
 	s.settleRelayLaterCarry(ctx, to, keptwatch.CarryKey(to, relayMsgID(to, msg)), settleLater)
 	s.handoffDelivered(to, msg) // what it hands over is taken now (handoffstats)
 	if msg.Tool == assistantwire.DaemonAlertTool {
-		// Reaching the conversation starts the 10-minute same-key cooldown and returns without noteReportTurn,
+		// Reaching the conversation starts the 10-minute same-key cooldown and returns without NoteReportTurn,
 		// so the supervisor's answer gets no automatic phone-push marker from this alert.
 		s.relays.daemonAlerts.MarkDelivered(to, msg.From, msg.Key, msg.State, s.relays.daemonAlerts.Clock())
 		return
@@ -1018,7 +1018,7 @@ func (s *Service) relayDeliveredWithLater(ctx context.Context, to string, msg re
 			s.noteToldSignals(ctx, to, msg, signals)
 		}
 		if !s.shouldHoldSupervisionPushes(ctx, to, msg) {
-			s.noteReportTurn(to)
+			s.fleet.done.NoteReportTurn(to, time.Now())
 		}
 		return
 	}
@@ -1030,12 +1030,12 @@ func (s *Service) relayDeliveredWithLater(ctx context.Context, to string, msg re
 		return // Only a spawned conversation's notice participates in its relay chain.
 	}
 	if msg.Tool == noticeTool || msg.Tool == askAnswerTool {
-		s.noteReportTurn(to) // the answer to a task's notice (or to the owner's late call) is pushed however quick it was (#3438)
+		s.fleet.done.NoteReportTurn(to, time.Now()) // the answer to a task's notice (or to the owner's late call) is pushed however quick it was (#3438)
 		return
 	}
 	if msg.Tool == extensionEventTool { // not a hop of any chain; the answer to a warning or a critical one is pushed, an info one's goes by the device's setting
 		if msg.State != assistantwire.EventSeverityInfo {
-			s.noteReportTurn(to)
+			s.fleet.done.NoteReportTurn(to, time.Now())
 		}
 		return
 	}

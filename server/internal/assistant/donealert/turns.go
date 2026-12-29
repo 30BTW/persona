@@ -16,9 +16,9 @@ import (
 // DefaultBackgroundHold is how long a completion stays held for reported background work.
 const DefaultBackgroundHold = 120 * time.Minute
 
-// Turns follows each session's turns between status snapshots: when the turn started, which end is the latest
+// turns follows each session's turns between status snapshots: when the turn started, which end is the latest
 // (gen), and whether it is held for background work.
-type Turns struct {
+type turns struct {
 	mu    sync.Mutex
 	turns map[string]*turn
 }
@@ -32,13 +32,19 @@ type turn struct {
 	sawBackground bool
 }
 
-func NewTurns() *Turns { return &Turns{turns: map[string]*turn{}} }
+// ensureLocked makes the zero value usable; every mutating method holds t.mu.
+func (t *turns) ensureLocked() {
+	if t.turns == nil {
+		t.turns = map[string]*turn{}
+	}
+}
 
 // Working: the session is working (again). A turn that ended moments ago and resumes is the same turn, so its start
 // is kept; any pending end is cancelled.
-func (t *Turns) Working(key string, now time.Time) {
+func (t *turns) Working(key string, now time.Time) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	t.ensureLocked()
 	tr := t.turns[key]
 	if tr == nil {
 		tr = &turn{start: now}
@@ -48,7 +54,7 @@ func (t *Turns) Working(key string, now time.Time) {
 }
 
 // StartOf: when the session's current (or last held) turn started; zero when not tracked.
-func (t *Turns) StartOf(key string) time.Time {
+func (t *turns) StartOf(key string) time.Time {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if tr := t.turns[key]; tr != nil {
@@ -61,9 +67,10 @@ func (t *Turns) StartOf(key string) time.Time {
 // the delayed check must still see. A turn that stops on background work is held work from here on, not only once the
 // delayed check sees it still running: work that reports back within the delay wakes the agent, the check of this end
 // is stale by then, and the woken turn's end is the one push (#4187).
-func (t *Turns) Ended(key string, now time.Time, background bool) int {
+func (t *turns) Ended(key string, now time.Time, background bool) int {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	t.ensureLocked()
 	tr := t.turns[key]
 	if tr == nil { // the manager came up mid-turn: count from now
 		tr = &turn{start: now}
@@ -78,9 +85,10 @@ func (t *Turns) Ended(key string, now time.Time, background bool) int {
 }
 
 // SawBackground: the session's turn has background work running (as a working session's list shows it).
-func (t *Turns) SawBackground(key string, now time.Time) {
+func (t *turns) SawBackground(key string, now time.Time) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	t.ensureLocked()
 	tr := t.turns[key]
 	if tr == nil { // the manager came up mid-turn: count from now
 		tr = &turn{start: now}
@@ -91,7 +99,7 @@ func (t *Turns) SawBackground(key string, now time.Time) {
 
 // HoldIfBackground: the session's turn stopped and a report woke it unseen (stop and wake in one list): held as
 // Ended would have, when the turn had background work running.
-func (t *Turns) HoldIfBackground(key string) {
+func (t *turns) HoldIfBackground(key string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if tr := t.turns[key]; tr != nil && tr.sawBackground {
@@ -101,7 +109,7 @@ func (t *Turns) HoldIfBackground(key string) {
 
 // Drop forgets the session's turn that ended as gen, when nothing happened since, and says when it started (ok): a
 // turn told elsewhere is over all the same, and left tracked its start would be the next turn's (#4133).
-func (t *Turns) Drop(key string, gen int) (start time.Time, ok bool) {
+func (t *turns) Drop(key string, gen int) (start time.Time, ok bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	tr := t.turns[key]
@@ -113,7 +121,7 @@ func (t *Turns) Drop(key string, gen int) (start time.Time, ok bool) {
 }
 
 // EndedAt is when the session's followed turn ended; false when none is followed or it has not ended.
-func (t *Turns) EndedAt(key string) (time.Time, bool) {
+func (t *turns) EndedAt(key string) (time.Time, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if tr := t.turns[key]; tr != nil && !tr.endedAt.IsZero() {
@@ -132,9 +140,9 @@ const (
 	FinishPush                 // push, to the devices whose prefs take a turn this long
 )
 
-// Settle runs after the delay. sess is the session now, seen whether the user has looked at it since it finished
+// settle runs after the delay. sess is the session now, seen whether the user has looked at it since it finished
 // (in herdr or in the app). Everything that makes a push pointless is checked here, at the last moment.
-func (t *Turns) Settle(key string, gen int, sess proto.Session, seen, muted, assistantPushed bool, now time.Time, hold time.Duration) (Verdict, time.Duration) {
+func (t *turns) settle(key string, gen int, sess proto.Session, seen, muted, assistantPushed bool, now time.Time, hold time.Duration) (Verdict, time.Duration) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	tr := t.turns[key]
@@ -190,7 +198,7 @@ type turnHandoverRecord struct {
 }
 
 // HandoverSnapshot encodes active/recent turn tracking records for restart recovery.
-func (t *Turns) HandoverSnapshot(now time.Time) ([]byte, error) {
+func (t *turns) HandoverSnapshot(now time.Time) ([]byte, error) {
 	if t == nil {
 		return []byte("{}"), nil
 	}
@@ -215,7 +223,7 @@ func (t *Turns) HandoverSnapshot(now time.Time) ([]byte, error) {
 }
 
 // HandoverRestore merges non-expired turn tracking records into t.
-func (t *Turns) HandoverRestore(payload []byte, now time.Time) error {
+func (t *turns) HandoverRestore(payload []byte, now time.Time) error {
 	if t == nil || len(payload) == 0 {
 		return nil
 	}

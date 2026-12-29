@@ -655,5 +655,5 @@ func (s *Service) completionChildrenRunning(machine string, root proto.Session) 
 }
 
 func (s *Service) stopDuplicate(machine, sid string) bool {
-	return s.fleet.stopSigs.StopDuplicate(machine, sid)
+	return s.fleet.done.FinishedDuplicate(machine, proto.Session{SessionID: sid})
 }

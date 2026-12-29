@@ -696,7 +696,7 @@ func (e *supervisedEnv) finishNow() {
 	gen := 0
 	waitFor(e.t, "the turn's end tracked", func() bool {
 		var ok bool
-		gen, ok = donealert.TurnGen(e.s.turnsBook(), "mac/"+supAgent)
+		gen, ok = donealert.TurnGen(&e.s.fleet.done, "mac/"+supAgent)
 		return ok
 	})
 	e.s.notifyFinishedNow("mac", supAgent, gen, e.s.notifyTimings(), supervisionEnd{})

@@ -15,6 +15,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/donealert"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantskills"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -525,10 +526,8 @@ func testTaskSilentTurnFailsAndRetriesOnce(t *testing.T, prompt string, selected
 	if p := n.pushedBy(time.Now().Add(15 * time.Second)); len(p) == 0 || p[0].Title != "定时任务失败：早报" || p[0].SessionID != "s1" {
 		t.Fatalf("the failure is pushed: %+v", p)
 	}
-	h.fleet.mu.Lock()
-	_, held := h.fleet.notified["s1"]
-	h.fleet.mu.Unlock()
-	if !held {
+	h.fleet.done.Working("held", time.Now())
+	if v, _ := h.fleet.done.SettleTurn("held", "s1", h.fleet.done.Ended("held", time.Now(), false), proto.Session{Status: proto.StatusDone}, false, false, time.Now(), time.Hour); v != donealert.FinishDrop {
 		t.Fatal("the turn's own 「早报 · 完成了」 push is held back (the failure was pushed instead)")
 	}
 	waitFor(t, "the silent run retried", func() bool {

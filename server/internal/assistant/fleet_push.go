@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/donealert"
@@ -54,37 +55,14 @@ func (t fleetTimings) hookTimeout() time.Duration { return msOr(t.HookTimeoutMS,
 func (s *Service) noteStop(machine, sid string, p map[string]any) {
 	event, _ := p["event"].(string)
 	sig, _ := p["stop_sig"].(string)
-	s.fleet.stopSigs.NoteHook(machine, sid, event, sig)
+	s.fleet.done.NoteHook(machine, sid, event, sig)
 }
 
 // notifyFinished decides, after the delay, whether this end of a turn is worth a push and to which devices. The delay
 // is a timer: a goroutine asleep through it would hold a stack per pending turn end (#2472).
 func (s *Service) notifyFinished(machine, id string, gen int, end supervisionEnd) {
 	t := s.notifyTimings()
-	s.afterTurnCompletion(t.doneDelay(), func() { s.notifyFinishedNow(machine, id, gen, t, end) })
-}
-
-// afterTurnCompletion owns a delayed completion so a fixture can stop one still pending and drain one already running
-// before its log and store close. fleet.mu closes the Add/Wait teardown window, as it does for screen upgrades.
-func (s *Service) afterTurnCompletion(delay time.Duration, run func()) {
-	s.fleet.mu.Lock()
-	defer s.fleet.mu.Unlock()
-	if s.fleet.completionStopped {
-		return
-	}
-	s.fleet.completionRuns.Add(1)
-	var timer *time.Timer
-	timer = time.AfterFunc(delay, func() {
-		s.fleet.mu.Lock()
-		delete(s.fleet.completionTimers, timer)
-		s.fleet.mu.Unlock()
-		defer s.fleet.completionRuns.Done()
-		run()
-	})
-	if s.fleet.completionTimers == nil {
-		s.fleet.completionTimers = map[*time.Timer]struct{}{}
-	}
-	s.fleet.completionTimers[timer] = struct{}{}
+	s.fleet.delayer.arm(t.doneDelay(), func() { s.notifyFinishedNow(machine, id, gen, t, end) })
 }
 
 // notifyFinishedNow is notifyFinished once its delay is over, with the timings it was read with.
@@ -94,8 +72,8 @@ func (s *Service) notifyFinishedNow(machine, id string, gen int, t fleetTimings,
 		// background work goes on (the turn that work's report wakes keeps the mark): its start and its hold are not
 		// the next turn's (#4133).
 		if sess, ok := s.decoratedSession(machine, id); !ok || sess.Status != proto.StatusWorking && !backgroundRunning(sess) {
-			if start, dropped := s.turnsBook().Drop(machine+"/"+id, gen); dropped {
-				s.reportTurn(id, start)
+			if start, dropped := s.fleet.done.Drop(machine+"/"+id, gen); dropped {
+				s.fleet.done.ConsumeReportTurn(id, start)
 			}
 		}
 		return
@@ -117,7 +95,7 @@ func (s *Service) notifyFinishedNow(machine, id string, gen int, t fleetTimings,
 	if ok && !sess.Assistant && sess.Status != proto.StatusWorking && !sess.QuietEnd() { // a turn with nothing to say came to nothing
 		s.kbAgentDone(machine, sess)
 	}
-	start, seen := s.turnsBook().StartOf(machine+"/"+id), sess.QuietEnd() || donealert.TurnSeen(sess, s.seenAt(machine, id))
+	start, seen := s.fleet.done.StartOf(machine+"/"+id), sess.QuietEnd() || donealert.TurnSeen(sess, s.seenAt(machine, id))
 	if ok && !donealert.CompletionChild(sess) {
 		receiptSuppressed := s.muted(machine, id) || seen || s.quietSession(machine, id) || s.meetingHooks().JustMeNow(machine, id) ||
 			s.isInboxAgent(id) || s.channelAnsweredPush(id) || s.isAside(context.Background(), id) || chatBridgeFinish(sess) ||
@@ -137,16 +115,13 @@ func (s *Service) notifyFinishedNow(machine, id string, gen int, t fleetTimings,
 		if !ok || sess.Status != proto.StatusWorking && !backgroundRunning(sess) {
 			s.clearAutopullQuietTurn(machine, id)
 			s.clearAutopullReplenishTurn(machine, id)
-			if start, dropped := s.turnsBook().Drop(machine+"/"+id, gen); dropped {
-				s.reportTurn(id, start) // used up, as by a turn settle drops
+			if start, dropped := s.fleet.done.Drop(machine+"/"+id, gen); dropped {
+				s.fleet.done.ConsumeReportTurn(id, start) // used up, as by a turn settle drops
 			}
 		}
 		return
 	}
-	s.fleet.mu.Lock()
-	pushed := time.Since(s.fleet.notified[id]) < 3*time.Minute // the assistant already pushed what matters (notify_user)
-	s.fleet.mu.Unlock()
-	verdict, took := s.turnsBook().Settle(machine+"/"+id, gen, sess, donealert.TurnSeen(sess, s.seenAt(machine, id)), s.muted(machine, id), pushed, time.Now(), t.backgroundHold())
+	verdict, took := s.fleet.done.SettleTurn(machine+"/"+id, id, gen, sess, donealert.TurnSeen(sess, s.seenAt(machine, id)), s.muted(machine, id), time.Now(), t.backgroundHold())
 	if verdict == donealert.FinishHold {
 		s.autopull.HoldQuietTurn(s.autopullCanonMachine(machine), id)
 		return // background work still running: its mark waits for how it ends
@@ -168,7 +143,7 @@ func (s *Service) notifyFinishedNow(machine, id string, gen int, t fleetTimings,
 	// has nobody waiting for it; a quick one was never pushed and the user had to go and look (#3438). The mark is
 	// used up by this turn whether it is pushed or dropped (notify_user, seen, muted): left over, the user's own next
 	// turn took it.
-	report := s.reportTurn(id, start)
+	report := s.fleet.done.ConsumeReportTurn(id, start)
 	// A turn woken by internal idle-direction autopull during quiet hours suppresses every non-P0
 	// turn-end push and chat copy (normal finish, unconfirmed relay hold, or failed/cut-off turn).
 	s.clearAutopullReplenishTurn(machine, id)
@@ -217,7 +192,7 @@ func (s *Service) notifyFinishedNow(machine, id string, gen int, t fleetTimings,
 	if s.conversationAttention().SilentReaction(context.Background(), machine, sess) || s.quietBackgroundReply(machine, sess) || !donealert.BotTurnOwnerPrompted(sess, machine, s.call) {
 		return
 	}
-	if s.fleet.stopSigs.FinishedDuplicate(machine, sess) {
+	if s.fleet.done.FinishedDuplicate(machine, sess) {
 		return
 	}
 	// An Agent's turn on a supervised task (#8270): its supervisor follows the stop up (the done judge, supervision
@@ -343,54 +318,6 @@ func (s *Service) quietBackgroundReply(machine string, sess proto.Session) bool 
 		scheduledrun.QuietReplyMatchesSession(sess, strictMain, func() (proto.Session, bool) { return s.session(ctx, machine, sess.SessionID) })
 }
 
-// reportSlack is how long before its turn started a scheduled run or notice may have been sent (the node starts the
-// turn after the send is answered, a resumed conversation a little later).
-const reportSlack = 2 * time.Minute
-
-// noteReportTurn: a scheduled run or a task notice was just sent into conversation session; the turn it starts is
-// pushed whatever its length (the device's "Finished" push off still means no push).
-func (s *Service) noteReportTurn(session string) {
-	if session == "" {
-		return
-	}
-	s.fleet.mu.Lock()
-	defer s.fleet.mu.Unlock()
-	if s.fleet.reportSent == nil {
-		s.fleet.reportSent = map[string]time.Time{}
-	}
-	now := time.Now()
-	for k, at := range s.fleet.reportSent {
-		if now.Sub(at) > time.Hour {
-			delete(s.fleet.reportSent, k)
-		}
-	}
-	s.fleet.reportSent[session] = now
-}
-
-// reportLead is how long after the turn started its send may still be noted (a new conversation is working before
-// startConversation returns).
-const reportLead = 30 * time.Second
-
-// reportTurn: the turn of session that started at start is one noteReportTurn marked; the mark is used up. A mark
-// made after the turn started is for the next turn (the message waits behind this one, a turn of the user's) and is
-// kept; a later turn the user starts goes by the device's setting again.
-func (s *Service) reportTurn(session string, start time.Time) bool {
-	s.fleet.mu.Lock()
-	defer s.fleet.mu.Unlock()
-	at, ok := s.fleet.reportSent[session]
-	switch {
-	case !ok || start.IsZero():
-		return false
-	case at.After(start.Add(reportLead)):
-		return false // sent during this turn: it starts the next one
-	case at.Before(start.Add(-reportSlack)):
-		delete(s.fleet.reportSent, session) // its turn went by unseen
-		return false
-	}
-	delete(s.fleet.reportSent, session)
-	return true
-}
-
 // pushPlace is a push's subtitle for sess on machine: "机器 · 空间 › 标签" without the parts it lacks (a tab named by
 // its number is left out).
 func (s *Service) pushPlace(machine string, sess proto.Session) string {
@@ -512,17 +439,6 @@ func (s *Service) sendCard(source string, n Notification, after func(context.Con
 	}
 }
 
-// noteAsked: the conversation pushed what matters itself (notify_user), or a scheduled run in it was failed and
-// pushed as such: every finished push of the whole conversation is held back for the next three minutes.
-func (s *Service) noteAsked(session string) {
-	s.fleet.mu.Lock()
-	defer s.fleet.mu.Unlock()
-	if s.fleet.notified == nil {
-		s.fleet.notified = map[string]time.Time{}
-	}
-	s.fleet.notified[session] = time.Now()
-}
-
 // quietTaskConversation: session is the own conversation of a scheduled task that pushes only what its runs send
 // (TaskView.Push, #2396), as the last snapshot has the tasks. By the session alone: an assistant conversation's id is
 // unique, and a machine id from an older alias would miss it.
@@ -615,4 +531,37 @@ func (s *Service) quietTaskFinish(sess proto.Session) bool {
 		return false // the assistant's settings (its main conversation) not known yet: pushed as ever
 	}
 	return s.quietTaskConversation(sess.SessionID) && assistantwire.QuietTaskFinish(sess, p.Main)
+}
+
+// turnDelayer owns the delayed callbacks of turn ends. It is shared by the finished-push decision and Agents turn
+// triage, which each arm their own callback. The timer table and WaitGroup are here so a fixture can stop pending
+// timers and drain a running callback; it holds no turn state and is not a general scheduling framework.
+type turnDelayer struct {
+	mu      sync.Mutex
+	stopped bool
+	timers  map[*time.Timer]struct{}
+	runs    sync.WaitGroup
+}
+
+// arm schedules run after delay unless the fixture stopped the delayer. The run deletes its timer and releases the
+// WaitGroup itself when it fires.
+func (d *turnDelayer) arm(delay time.Duration, run func()) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.stopped {
+		return
+	}
+	d.runs.Add(1)
+	var timer *time.Timer
+	timer = time.AfterFunc(delay, func() {
+		d.mu.Lock()
+		delete(d.timers, timer)
+		d.mu.Unlock()
+		defer d.runs.Done()
+		run()
+	})
+	if d.timers == nil {
+		d.timers = map[*time.Timer]struct{}{}
+	}
+	d.timers[timer] = struct{}{}
 }

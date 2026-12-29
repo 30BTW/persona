@@ -99,10 +99,7 @@ func TestStrengthReportContinuesTrainingChat(t *testing.T) {
 	if before.SessionID != after.SessionID || before.Prompt != after.Prompt {
 		t.Fatal("transient selection changed stored task")
 	}
-	s.fleet.mu.Lock()
-	marked := !s.fleet.reportSent["training-source"].IsZero()
-	s.fleet.mu.Unlock()
-	if !marked {
+	if !s.fleet.done.ConsumeReportTurn("training-source", time.Now()) {
 		t.Fatal("report completion push not marked")
 	}
 }
