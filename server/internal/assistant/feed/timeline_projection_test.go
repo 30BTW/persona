@@ -229,6 +229,11 @@ func TestTimelineEvidenceKinds(t *testing.T) {
 			wantClass: timelinewire.TimelineEntryClassTodayBriefing, wantElig: timelinewire.TimelineEligibilityMovable,
 		},
 		{
+			name: "personal deadline today", item: card("today", feedToday, "2026-12-22", at,
+				map[string]any{"date": "2026-12-22", "due_today": []map[string]any{{"title": "Send form"}}}),
+			wantClass: timelinewire.TimelineEntryClassTodayBriefing, wantElig: timelinewire.TimelineEligibilityLockedOutside, wantLock: timelinewire.TimelineLockReasonPending,
+		},
+		{
 			name: "today alert", item: card("today", feedToday, "2026-12-22", at,
 				map[string]any{"date": "2026-12-22", "failed_total": 1}),
 			wantClass: timelinewire.TimelineEntryClassTodayBriefing, wantElig: timelinewire.TimelineEligibilityLockedOutside, wantLock: timelinewire.TimelineLockReasonFailureOrAlert,

@@ -2194,3 +2194,10 @@ after a restart read the stored row.
 - An operation that is done again after a crash first asks whether its result is already there, and then only finishes.
 - To reproduce it the receiver has to be busy when the second manager starts. If it is idle, the first copy leaves
   before the wake runs again and nothing looks wrong.
+
+## A missing calendar can outlive the timeout (#48551)
+
+The Today card is stored on first open. A date-only row used to turn a slow calendar into an all-day claim that
+nothing was scheduled. Preserve an explicit empty meeting list across JSON, keep a missing list unknown, and
+complete the existing feed row under its date lock. Test a second open during the read and a reload from Postgres.
+Personal deadlines also need their own selection because a manually created to-do has no task origin.

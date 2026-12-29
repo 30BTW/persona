@@ -574,7 +574,7 @@ func timelineTodayFacts(it assistantwire.FeedItem, facts *timelinewire.SafetyFac
 	if len(body.Failed) > 0 || body.FailedTotal > 0 {
 		facts.FailureOrAlert = true
 	}
-	if len(body.PendingReview) > 0 || len(body.Waiting) > 0 || body.Working > 0 || len(body.AtMe) > 0 || body.Unread > 0 {
+	if len(body.DueToday) > 0 || len(body.PendingReview) > 0 || len(body.Waiting) > 0 || body.Working > 0 || len(body.AtMe) > 0 || body.Unread > 0 {
 		facts.Pending = true
 	}
 	return class, *facts

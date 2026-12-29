@@ -429,7 +429,18 @@
     <string name="chat_today_review">过一遍</string>
     <string name="chat_today_review_prompt">帮我过一遍飞书里 @我 的消息：哪些要我回，能起草的先起草</string>
     <string name="chat_today_title">今天要知道的</string>
-    <string name="chat_today_empty">暂无需要你处理的事项，今日也没有日程安排。</string>
+    <string name="chat_today_empty">今天暂无可显示的事项或会议。</string>
+    <string name="chat_today_no_items">暂无可显示的事项。</string>
+    <string name="chat_today_due">今天到期</string>
+    <string name="chat_today_due_time">今天 %1$s 到期</string>
+    <string name="chat_today_calendar_reading">正在读取日历…</string>
+    <string name="chat_today_calendar_unavailable">暂时无法读取日历。</string>
+    <plurals name="chat_today_more_due">
+        <item quantity="other">还有 %1$d 条待办今天到期</item>
+    </plurals>
+    <plurals name="chat_today_more_meetings">
+        <item quantity="other">还有 %1$d 场会议</item>
+    </plurals>
     <string name="chat_tasks_message_replied">已以你的名义回复</string>
     <string name="chat_tasks_message_drafted">根据任务进度起草的回复</string>
     <string name="chat_tasks_message_blank">草稿里还有没填的「%1$s」，改掉或删掉再发送</string>

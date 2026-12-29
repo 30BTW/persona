@@ -458,7 +458,20 @@
     <string name="chat_today_review">Review</string>
     <string name="chat_today_review_prompt">Go through my Lark messages that mention me: which ones I need to reply to, and draft the ones you can</string>
     <string name="chat_today_title">Today at a glance</string>
-    <string name="chat_today_empty">Nothing needs you, and your calendar is clear.</string>
+    <string name="chat_today_empty">No items or upcoming meetings to show.</string>
+    <string name="chat_today_no_items">No items to show.</string>
+    <string name="chat_today_due">Due today</string>
+    <string name="chat_today_due_time">Due today at %1$s</string>
+    <string name="chat_today_calendar_reading">Checking your calendar…</string>
+    <string name="chat_today_calendar_unavailable">Couldn’t load your calendar.</string>
+    <plurals name="chat_today_more_due">
+        <item quantity="one">%1$d more to-do due today</item>
+        <item quantity="other">%1$d more to-dos due today</item>
+    </plurals>
+    <plurals name="chat_today_more_meetings">
+        <item quantity="one">%1$d more meeting</item>
+        <item quantity="other">%1$d more meetings</item>
+    </plurals>
     <string name="chat_tasks_message_replied">Replied as you</string>
     <string name="chat_tasks_message_drafted">Reply drafted from the task\'s progress</string>
     <string name="chat_tasks_message_blank">The draft still has “%1$s” to fill in. Change or delete it before sending.</string>

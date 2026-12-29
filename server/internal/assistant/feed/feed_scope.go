@@ -331,6 +331,9 @@ func (f *extFeedDigestFilter) addSessionRef(machine, session string) {
 }
 
 func (f *extFeedDigestFilter) collectTodayTodos(b assistantwire.TodayBody, ids *[]string) {
+	for _, r := range b.DueToday {
+		*ids = append(*ids, string(r.ID))
+	}
 	for _, r := range b.Done {
 		*ids = append(*ids, string(r.ID))
 	}
@@ -573,6 +576,7 @@ func (f *extFeedDigestFilter) filterTodayBody(b assistantwire.TodayBody) (json.R
 		}
 		return out
 	}
+	b.DueToday = filterTasks(b.DueToday)
 	b.Done = filterTasks(b.Done)
 	b.PendingReview = filterTasks(b.PendingReview)
 	b.Waiting = filterTasks(b.Waiting)

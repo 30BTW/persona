@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/clientapps"
 	"github.com/nwverse/persona/server/internal/assistant/convpins"
+	"github.com/nwverse/persona/server/internal/assistant/feed"
 	"github.com/nwverse/persona/server/internal/assistant/inboxread"
 	"github.com/nwverse/persona/server/internal/assistant/kbtools"
 	"github.com/nwverse/persona/server/internal/assistant/livesnapshot"
@@ -588,19 +589,9 @@ func (s *Service) snapshotAgents(ctx context.Context, devices []Device, web stri
 	return buckets.Lists()
 }
 
-// connectorSnapshots are the live states of the hub's signed-in connectors that keep one (connector.Snapshot: a chat
-// service through a plugin; app.call connectors.snapshots), waited for 3 seconds; those that do not answer in time are
-// left out.
+// Live prompts only wait three seconds for signed-in connectors.
 func (s *Service) connectorSnapshots(ctx context.Context) []connector.SnapshotData {
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	var res struct {
-		Snapshots []connector.SnapshotData `json:"snapshots"`
-	}
-	if err := s.appCall(ctx, AppConnectors, ConnectorsSnapshots, map[string]any{"tz": s.location(ctx).String()}, &res); err != nil {
-		return nil
-	}
-	return res.Snapshots
+	return feed.ReadConnectors(ctx, s, s.location(ctx).String(), 3*time.Second)
 }
 
 func snapshotChats(live []connector.SnapshotData) *prompts.SnapshotChats {

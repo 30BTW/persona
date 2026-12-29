@@ -692,6 +692,13 @@ func (d *DB) TodayFeed(ctx context.Context, conversations []string, date string)
 	return &out[0], nil
 }
 
+// UpdateTodayFeed replaces a daily snapshot in place. An intervening change or deletion wins.
+func (d *DB) UpdateTodayFeed(ctx context.Context, id string, before, after json.RawMessage, at time.Time) (bool, error) {
+	tag, err := d.pool.Exec(ctx, `UPDATE assistant_feed SET body = $3, updated_at = $4
+		WHERE id = $1 AND kind = 'today' AND body = $2::jsonb AND body <> $3::jsonb`, id, []byte(before), []byte(after), at)
+	return tag.RowsAffected() == 1, err
+}
+
 // markFeedSentSQL is MarkFeedSent's update. Its WHERE matches the partial index assistant_feed_unsent
 // (migrations/0392): keep the two in step, or every reply scans the whole feed again.
 const markFeedSentSQL = `UPDATE assistant_feed SET body = body || $4::jsonb,

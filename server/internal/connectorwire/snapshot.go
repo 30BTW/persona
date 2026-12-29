@@ -8,7 +8,7 @@ import (
 type SnapshotData struct {
 	Chats *SnapshotChats `json:"chats,omitempty"`
 	// Meetings are the rest of today's (in tz), not declined, sorted by start.
-	Meetings []SnapshotMeeting `json:"meetings,omitempty"`
+	Meetings []SnapshotMeeting `json:"meetings,omitzero"`
 }
 
 // SnapshotChats are the unread chats: those that @ the user (with the newest text's start), and the others.

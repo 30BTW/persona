@@ -1172,11 +1172,26 @@ private fun TodayCard(item: FeedItem, host: AssistantTaskHost, todos: List<Todo>
         item.number("working")?.takeIf { it > 0 }?.let {
             add(TodayRow(PhIcons.GearSix, Status.Working, pluralStringResource(R.plurals.chat_today_working, it.toInt(), it.toInt()), null, null, run = null))
         }
-        body.list("meetings").take(3).forEach { m ->
+        val due = body.list("due_today")
+        due.take(3).forEach { task ->
+            val time = AssistantLines.time(task.str("at"))?.let { LocalizedFormats.format(it, LocalizedFormats.TIME, locale) }
+            val deadline = if (time == null) stringResource(R.string.chat_today_due) else stringResource(R.string.chat_today_due_time, time)
+            add(TodayRow(PhIcons.ListChecks, null, task.str("title").orEmpty(), deadline, null, run = null))
+        }
+        if (due.size > 3) add(TodayRow(PhIcons.ListChecks, null,
+            pluralStringResource(R.plurals.chat_today_more_due, due.size - 3, due.size - 3), null, null, run = null))
+        val meetings = body.list("meetings")
+        meetings.take(3).forEach { m ->
             val t = AssistantLines.time(m.str("start"))?.let { LocalizedFormats.format(it, LocalizedFormats.TIME, locale) }.orEmpty()
             val name = m.str("title").orEmpty()
             val prompt = stringResource(R.string.chat_today_prepare_prompt, t, name)
             add(TodayRow(PhIcons.CalendarBlank, null, "$t $name", null, stringResource(R.string.chat_today_prepare)) { host.say(prompt) })
+        }
+        if (meetings.size > 3) add(TodayRow(PhIcons.CalendarBlank, null,
+            pluralStringResource(R.plurals.chat_today_more_meetings, meetings.size - 3, meetings.size - 3), null, null, run = null))
+        when (body.str("calendar")) {
+            "reading" -> add(TodayRow(PhIcons.CalendarBlank, null, stringResource(R.string.chat_today_calendar_reading), null, null, run = null))
+            "unavailable" -> add(TodayRow(PhIcons.CalendarBlank, null, stringResource(R.string.chat_today_calendar_unavailable), null, null, run = null))
         }
         val atMe = body.list("at_me")
         if (atMe.isNotEmpty()) {
@@ -1192,7 +1207,10 @@ private fun TodayCard(item: FeedItem, host: AssistantTaskHost, todos: List<Todo>
     }
     JCard {
         Text(stringResource(R.string.chat_today_title), style = PersonaTheme.type.caption, color = PersonaTheme.palette.ink2)
-        if (rows.isEmpty()) Text(stringResource(R.string.chat_today_empty), style = PersonaTheme.type.callout, color = PersonaTheme.palette.ink2)
+        if (rows.isEmpty()) {
+            val empty = if (body.str("calendar") == "ready") R.string.chat_today_empty else R.string.chat_today_no_items
+            Text(stringResource(empty), style = PersonaTheme.type.callout, color = PersonaTheme.palette.ink2)
+        }
         rows.forEachIndexed { n, r ->
             if (n > 0) HorizontalDivider(color = PersonaTheme.palette.line)
             Row(Modifier.padding(vertical = Tokens.Space.s), verticalAlignment = Alignment.CenterVertically,
