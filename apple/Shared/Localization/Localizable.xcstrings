@@ -347381,24 +347381,24 @@
         }
       }
     },
-    "Built-in pages stay hidden by default until enabled. Hiding a shortcut keeps the page and its notifications available.": {
+    "Sidebar pages stay hidden by default until enabled. Hiding a shortcut keeps the page and its notifications available.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Built-in pages stay hidden by default until enabled. Hiding a shortcut keeps the page and its notifications available."
+            "value": "Sidebar pages stay hidden by default until enabled. Hiding a shortcut keeps the page and its notifications available."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "内置页面默认隐藏，需按需开启。隐藏快捷方式不会停用页面或其通知。"
+            "value": "侧边栏页面默认隐藏，需按需开启。隐藏快捷方式不会停用页面或其通知。"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "内蔵ページは有効にするまで既定で非表示になります。ショートカットを非表示にしてもページと通知は利用できます。"
+            "value": "サイドバーページは有効にするまで既定で非表示になります。ショートカットを非表示にしてもページと通知は利用できます。"
           }
         }
       }
@@ -347425,24 +347425,24 @@
         }
       }
     },
-    "Puts every page back in its default order and visibility. Built-in pages return to hidden by default.": {
+    "Puts every page back in its default order and visibility. Sidebar pages return to hidden by default.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Puts every page back in its default order and visibility. Built-in pages return to hidden by default."
+            "value": "Puts every page back in its default order and visibility. Sidebar pages return to hidden by default."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "将所有页面恢复为默认顺序和显示状态，内置页面将重新默认隐藏。"
+            "value": "将所有页面恢复为默认顺序和显示状态，侧边栏页面将重新默认隐藏。"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "すべてのページを既定の並び順と表示状態に戻します。内蔵ページは既定の非表示に戻ります。"
+            "value": "すべてのページを既定の並び順と表示状態に戻します。サイドバーページは既定の非表示に戻ります。"
           }
         }
       }

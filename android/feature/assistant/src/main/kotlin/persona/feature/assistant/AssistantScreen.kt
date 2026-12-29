@@ -3124,6 +3124,7 @@ internal fun AssistantDrawer(
                 sidebarPageSections(
                     sidebarPageEntries, display.prefs, drawer, merged != null, morePagesExpanded,
                     sidebarOmitted = display.omitted, sidebarEnabled = display.enabled,
+                    legacySidebar = display.legacySidebar,
                     narrowDrawer = narrowDrawer, onToggleMore = { morePagesExpanded = !morePagesExpanded },
                 )
             }
