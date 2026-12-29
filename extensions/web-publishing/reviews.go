@@ -2,11 +2,67 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"time"
 	"unicode/utf8"
 )
+
+var errRenderOutputTooLarge = errors.New("rendered review exceeds maximum size")
+
+type boundedReviewWriter struct {
+	b     strings.Builder
+	limit int // <= 0 means unlimited
+	err   error
+}
+
+func (w *boundedReviewWriter) checkAdd(n int) bool {
+	if w.err != nil {
+		return false
+	}
+	if w.limit > 0 && n > w.limit-w.b.Len() {
+		w.err = errRenderOutputTooLarge
+		return false
+	}
+	return true
+}
+
+func (w *boundedReviewWriter) writeString(s string) {
+	if !w.checkAdd(len(s)) {
+		return
+	}
+	w.b.WriteString(s)
+}
+
+func (w *boundedReviewWriter) writeByte(c byte) {
+	if !w.checkAdd(1) {
+		return
+	}
+	w.b.WriteByte(c)
+}
+
+func (w *boundedReviewWriter) Write(p []byte) (int, error) {
+	if !w.checkAdd(len(p)) {
+		return 0, w.err
+	}
+	return w.b.Write(p)
+}
+
+func (w *boundedReviewWriter) writeQuoted(prefix, value string) {
+	// quoteUntrusted(value) always emits at least len(value)+2 bytes (surrounding quotes plus
+	// at least one byte per input byte), so reject oversized values before allocating the quoted string.
+	if !w.checkAdd(len(prefix) + len(value) + 2) {
+		return
+	}
+	quoted := quoteUntrusted(value)
+	if !w.checkAdd(len(prefix) + len(quoted)) {
+		return
+	}
+	w.b.WriteString(prefix)
+	w.b.WriteString(quoted)
+}
 
 type reviewShareSummary struct {
 	ID                   string    `json:"id"`
@@ -133,7 +189,11 @@ func safeReviewScalar(s string) string {
 }
 
 func writeReviewSummary(b *strings.Builder, indent string, r reviewShareSummary) {
-	fmt.Fprintf(b, "%sid: %s | title: %s | status: %s | token_preview: %s | locked: %t | has_passcode: %t | comments: %d | unread: %d | open: %d | resolved: %d | assets: %d",
+	writeReviewSummaryTo(b, indent, r)
+}
+
+func writeReviewSummaryTo(w io.Writer, indent string, r reviewShareSummary) {
+	_, _ = fmt.Fprintf(w, "%sid: %s | title: %s | status: %s | token_preview: %s | locked: %t | has_passcode: %t | comments: %d | unread: %d | open: %d | resolved: %d | assets: %d",
 		indent,
 		safeReviewScalar(r.ID),
 		quoteUntrusted(r.Title),
@@ -148,118 +208,172 @@ func writeReviewSummary(b *strings.Builder, indent string, r reviewShareSummary)
 		r.AssetCount,
 	)
 	if r.SourceMachine != "" {
-		fmt.Fprintf(b, " | source_machine: %s", safeReviewScalar(r.SourceMachine))
+		_, _ = fmt.Fprintf(w, " | source_machine: %s", safeReviewScalar(r.SourceMachine))
 	}
 	if r.SourceSession != "" {
-		fmt.Fprintf(b, " | source_session: %s", safeReviewScalar(r.SourceSession))
+		_, _ = fmt.Fprintf(w, " | source_session: %s", safeReviewScalar(r.SourceSession))
 	}
 	if r.SourceItemID != "" {
-		fmt.Fprintf(b, " | source_item_id: %s", safeReviewScalar(r.SourceItemID))
+		_, _ = fmt.Fprintf(w, " | source_item_id: %s", safeReviewScalar(r.SourceItemID))
 	}
 	if r.SupersedesSnapshotID != "" {
-		fmt.Fprintf(b, " | supersedes: %s", safeReviewScalar(r.SupersedesSnapshotID))
+		_, _ = fmt.Fprintf(w, " | supersedes: %s", safeReviewScalar(r.SupersedesSnapshotID))
 	}
 	if !r.ExpiresAt.IsZero() {
-		fmt.Fprintf(b, " | expires_at: %s", r.ExpiresAt.UTC().Format(time.RFC3339))
+		_, _ = fmt.Fprintf(w, " | expires_at: %s", r.ExpiresAt.UTC().Format(time.RFC3339))
 	}
 	if !r.RevokedAt.IsZero() {
-		fmt.Fprintf(b, " | revoked_at: %s", r.RevokedAt.UTC().Format(time.RFC3339))
+		_, _ = fmt.Fprintf(w, " | revoked_at: %s", r.RevokedAt.UTC().Format(time.RFC3339))
 	}
-	fmt.Fprintf(b, " | created_at: %s | updated_at: %s\n",
+	_, _ = fmt.Fprintf(w, " | created_at: %s | updated_at: %s\n",
 		r.CreatedAt.UTC().Format(time.RFC3339),
 		r.UpdatedAt.UTC().Format(time.RFC3339),
 	)
 }
 
 func formatReviewSharesList(res reviewsListResult) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "count: %d\n", len(res.Reviews))
-	for _, r := range res.Reviews {
-		writeReviewSummary(&b, "  - ", r)
+	text, _ := formatReviewSharesListBounded(res, 0)
+	return text
+}
+
+func formatReviewSharesListBounded(res reviewsListResult, maxBytes int) (string, error) {
+	w := boundedReviewWriter{limit: maxBytes}
+	_, _ = fmt.Fprintf(&w, "count: %d\n", len(res.Reviews))
+	if w.err != nil {
+		return "", w.err
 	}
-	return b.String()
+	for _, r := range res.Reviews {
+		writeReviewSummaryTo(&w, "  - ", r)
+		if w.err != nil {
+			return "", w.err
+		}
+	}
+	return w.b.String(), nil
 }
 
 func formatReviewCommentsGet(res reviewsGetResult, includeComments bool) string {
-	var b strings.Builder
-	b.WriteString("review:\n")
-	writeReviewSummary(&b, "  ", res.Review)
-	if !includeComments {
-		b.WriteString("comments: omitted (include_comments=false)\n")
-		return b.String()
+	text, _ := formatReviewCommentsGetBounded(res, includeComments, 0)
+	return text
+}
+
+func formatReviewCommentsGetBounded(res reviewsGetResult, includeComments bool, maxBytes int) (string, error) {
+	w := boundedReviewWriter{limit: maxBytes}
+	w.writeString("review:\n")
+	writeReviewSummaryTo(&w, "  ", res.Review)
+	if w.err != nil {
+		return "", w.err
 	}
-	fmt.Fprintf(&b, "comments (%d):\n", len(res.Comments))
+	if !includeComments {
+		w.writeString("comments: omitted (include_comments=false)\n")
+		if w.err != nil {
+			return "", w.err
+		}
+		return w.b.String(), nil
+	}
+	_, _ = fmt.Fprintf(&w, "comments (%d):\n", len(res.Comments))
+	if w.err != nil {
+		return "", w.err
+	}
+	var quotedSectionTitles map[string]string
 	for _, c := range res.Comments {
-		fmt.Fprintf(&b, "  - id: %s", safeReviewScalar(c.ID))
+		_, _ = fmt.Fprintf(&w, "  - id: %s", safeReviewScalar(c.ID))
 		if c.ParentID != nil && *c.ParentID != "" {
-			fmt.Fprintf(&b, " | parent_id: %s", safeReviewScalar(*c.ParentID))
+			_, _ = fmt.Fprintf(&w, " | parent_id: %s", safeReviewScalar(*c.ParentID))
 		}
-		secLabel := strings.TrimSpace(c.SectionLabel)
-		if secLabel == "" && res.SectionTitles != nil {
-			secLabel = strings.TrimSpace(res.SectionTitles[c.SectionKey])
-		}
-		fmt.Fprintf(&b, " | section_key: %s", quoteUntrusted(c.SectionKey))
-		if secLabel != "" {
-			fmt.Fprintf(&b, " | section_label: %s", quoteUntrusted(secLabel))
+		w.writeQuoted(" | section_key: ", c.SectionKey)
+		if secLabel := strings.TrimSpace(c.SectionLabel); secLabel != "" {
+			w.writeQuoted(" | section_label: ", secLabel)
+		} else if res.SectionTitles != nil {
+			quotedLabel, cached := quotedSectionTitles[c.SectionKey]
+			if !cached {
+				if rawTitle, exists := res.SectionTitles[c.SectionKey]; exists {
+					if quotedSectionTitles == nil {
+						quotedSectionTitles = make(map[string]string)
+					}
+					if title := strings.TrimSpace(rawTitle); title != "" {
+						if !w.checkAdd(len(" | section_label: ") + len(title) + 2) {
+							return "", w.err
+						}
+						quotedLabel = quoteUntrusted(title)
+					}
+					quotedSectionTitles[c.SectionKey] = quotedLabel
+				}
+			}
+			if quotedLabel != "" {
+				w.writeString(" | section_label: ")
+				w.writeString(quotedLabel)
+			}
 		}
 		if c.AuthorRole != "" {
-			fmt.Fprintf(&b, " | author_role: %s", safeReviewScalar(c.AuthorRole))
+			_, _ = fmt.Fprintf(&w, " | author_role: %s", safeReviewScalar(c.AuthorRole))
 		}
 		if c.Visibility == "internal" {
-			b.WriteString(" | visibility: internal")
+			w.writeString(" | visibility: internal")
 		}
 		if c.ResolutionStatus != "" {
-			fmt.Fprintf(&b, " | resolution_status: %s", safeReviewScalar(c.ResolutionStatus))
+			_, _ = fmt.Fprintf(&w, " | resolution_status: %s", safeReviewScalar(c.ResolutionStatus))
 		}
-		fmt.Fprintf(&b, " | created_at: %s\n", c.CreatedAt.UTC().Format(time.RFC3339))
-		fmt.Fprintf(&b, "    author_name: %s\n", quoteUntrusted(c.AuthorName))
+		_, _ = fmt.Fprintf(&w, " | created_at: %s\n", c.CreatedAt.UTC().Format(time.RFC3339))
+		w.writeQuoted("    author_name: ", c.AuthorName)
+		w.writeByte('\n')
 		if c.InviteLabel != "" {
-			fmt.Fprintf(&b, "    invite_label: %s\n", quoteUntrusted(c.InviteLabel))
+			w.writeQuoted("    invite_label: ", c.InviteLabel)
+			w.writeByte('\n')
 		}
 		if c.QuoteText != "" {
-			fmt.Fprintf(&b, "    quote_text: %s", quoteUntrusted(c.QuoteText))
+			w.writeQuoted("    quote_text: ", c.QuoteText)
 			if c.QuoteStart != nil && c.QuoteEnd != nil {
-				fmt.Fprintf(&b, " (range: %d-%d)", *c.QuoteStart, *c.QuoteEnd)
+				_, _ = fmt.Fprintf(&w, " (range: %d-%d)", *c.QuoteStart, *c.QuoteEnd)
 			}
-			b.WriteByte('\n')
+			w.writeByte('\n')
 		}
-		fmt.Fprintf(&b, "    body: %s\n", quoteUntrusted(c.Body))
+		w.writeQuoted("    body: ", c.Body)
+		w.writeByte('\n')
 		if c.ResolutionNote != "" || c.ResolvedInSnapshotID != "" || c.ResolvedBy != "" || !c.ResolvedAt.IsZero() {
-			fmt.Fprintf(&b, "    resolution_note: %s", quoteUntrusted(c.ResolutionNote))
+			w.writeQuoted("    resolution_note: ", c.ResolutionNote)
 			if c.ResolvedBy != "" {
-				fmt.Fprintf(&b, " | resolved_by: %s", quoteUntrusted(c.ResolvedBy))
+				w.writeQuoted(" | resolved_by: ", c.ResolvedBy)
 			}
 			if !c.ResolvedAt.IsZero() {
-				fmt.Fprintf(&b, " | resolved_at: %s", c.ResolvedAt.UTC().Format(time.RFC3339))
+				_, _ = fmt.Fprintf(&w, " | resolved_at: %s", c.ResolvedAt.UTC().Format(time.RFC3339))
 			}
 			if c.ResolvedInSnapshotID != "" {
-				fmt.Fprintf(&b, " | resolved_in_snapshot: %s", safeReviewScalar(c.ResolvedInSnapshotID))
+				_, _ = fmt.Fprintf(&w, " | resolved_in_snapshot: %s", safeReviewScalar(c.ResolvedInSnapshotID))
 			}
-			b.WriteByte('\n')
+			w.writeByte('\n')
+		}
+		if w.err != nil {
+			return "", w.err
 		}
 	}
 	if len(res.Events) > 0 {
-		fmt.Fprintf(&b, "events (%d):\n", len(res.Events))
+		_, _ = fmt.Fprintf(&w, "events (%d):\n", len(res.Events))
+		if w.err != nil {
+			return "", w.err
+		}
 		for _, ev := range res.Events {
-			fmt.Fprintf(&b, "  - comment_id: %s | kind: %s", safeReviewScalar(ev.CommentID), safeReviewScalar(ev.EventKind))
+			_, _ = fmt.Fprintf(&w, "  - comment_id: %s | kind: %s", safeReviewScalar(ev.CommentID), safeReviewScalar(ev.EventKind))
 			if ev.ActorRole != "" {
-				fmt.Fprintf(&b, " | actor_role: %s", safeReviewScalar(ev.ActorRole))
+				_, _ = fmt.Fprintf(&w, " | actor_role: %s", safeReviewScalar(ev.ActorRole))
 			}
-			fmt.Fprintf(&b, " | actor: %s", quoteUntrusted(ev.ActorName))
+			w.writeQuoted(" | actor: ", ev.ActorName)
 			if ev.FromStatus != "" || ev.ToStatus != "" {
-				fmt.Fprintf(&b, " | transition: %s -> %s", safeReviewScalar(ev.FromStatus), safeReviewScalar(ev.ToStatus))
+				_, _ = fmt.Fprintf(&w, " | transition: %s -> %s", safeReviewScalar(ev.FromStatus), safeReviewScalar(ev.ToStatus))
 			}
 			if ev.RefSnapshotID != "" {
-				fmt.Fprintf(&b, " | ref_snapshot: %s", safeReviewScalar(ev.RefSnapshotID))
+				_, _ = fmt.Fprintf(&w, " | ref_snapshot: %s", safeReviewScalar(ev.RefSnapshotID))
 			}
 			if ev.RefSessionID != "" {
-				fmt.Fprintf(&b, " | ref_session: %s", safeReviewScalar(ev.RefSessionID))
+				_, _ = fmt.Fprintf(&w, " | ref_session: %s", safeReviewScalar(ev.RefSessionID))
 			}
 			if ev.Note != "" {
-				fmt.Fprintf(&b, " | note: %s", quoteUntrusted(ev.Note))
+				w.writeQuoted(" | note: ", ev.Note)
 			}
-			fmt.Fprintf(&b, " | at: %s\n", ev.CreatedAt.UTC().Format(time.RFC3339))
+			_, _ = fmt.Fprintf(&w, " | at: %s\n", ev.CreatedAt.UTC().Format(time.RFC3339))
+			if w.err != nil {
+				return "", w.err
+			}
 		}
 	}
-	return b.String()
+	return w.b.String(), nil
 }

@@ -15,6 +15,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/sdk/go/ext"
@@ -37,18 +38,19 @@ var Locales = map[string][]byte{
 }
 
 const (
-	maxRenderBodyBytes  = 4 << 20   // 4 MiB
-	maxPublishArgsBytes = 16 << 20  // 16 MiB
-	maxReviewArgsBytes  = 64 << 10  // 64 KiB
-	maxStateKeyBytes    = 128       // schema state key/prefix bound
-	maxStateValueBytes  = 256 << 10 // 256 KiB compacted JSON value bound
-	maxIdentifierBytes  = 256
-	maxJSONDepth        = 128
-	maxJSONTokens       = 1 << 20 // bounds validation work and decoded elements for bounded bodies
-	maxRenderReviews    = 16384
-	maxRenderComments   = 65536
-	maxRenderEvents     = 65536
-	rpcErrorGrace       = 100 * time.Millisecond // lets a concurrent RPC error land without waiting on a blocked stdin read
+	maxRenderBodyBytes   = 4 << 20   // 4 MiB
+	maxRenderOutputBytes = 32 << 20  // 32 MiB rendered text bound against section_titles fan-out amplification
+	maxPublishArgsBytes  = 16 << 20  // 16 MiB
+	maxReviewArgsBytes   = 64 << 10  // 64 KiB
+	maxStateKeyBytes     = 128       // schema state key/prefix bound
+	maxStateValueBytes   = 256 << 10 // 256 KiB compacted JSON value bound
+	maxIdentifierBytes   = 256
+	maxJSONDepth         = 128
+	maxJSONTokens        = 1 << 20 // bounds validation work and decoded elements for bounded bodies
+	maxRenderReviews     = 16384
+	maxRenderComments    = 65536
+	maxRenderEvents      = 65536
+	rpcErrorGrace        = 100 * time.Millisecond // lets a concurrent RPC error land without waiting on a blocked stdin read
 )
 
 var renderCollectionLimits = map[string]int{
@@ -57,10 +59,20 @@ var renderCollectionLimits = map[string]int{
 	"events":   maxRenderEvents,
 }
 
+type objectFoldMode uint8
+
+const (
+	foldExact objectFoldMode = iota
+	foldStruct
+	foldArrayOfStruct
+	foldRenderRoot
+)
+
 type jsonValidationBudget struct {
 	tokens           int
 	maxTokens        int
 	collectionLimits map[string]int
+	foldMode         objectFoldMode
 }
 
 func (b *jsonValidationBudget) spend() error {
@@ -138,7 +150,118 @@ var (
 	commentsAllowedKeys = keySet("id", "section_key", "include_comments")
 )
 
+func canonicalFoldRune(r rune) rune {
+	if r < utf8.RuneSelf {
+		if r >= 'a' && r <= 'z' {
+			return r - ('a' - 'A')
+		}
+		return r
+	}
+	minR := r
+	for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+		if f < minR {
+			minR = f
+		}
+	}
+	return minR
+}
+
+func canonicalFoldKey(s string) string {
+	var b strings.Builder
+	for i, r := range s {
+		folded := canonicalFoldRune(r)
+		if folded == r && b.Len() == 0 {
+			continue
+		}
+		if b.Len() == 0 {
+			b.Grow(len(s))
+			b.WriteString(s[:i])
+		}
+		b.WriteRune(folded)
+	}
+	if b.Len() == 0 {
+		return s
+	}
+	return b.String()
+}
+
+func parseHex4(b []byte) (uint16, bool) {
+	if len(b) < 4 {
+		return 0, false
+	}
+	var v uint16
+	for i := range 4 {
+		c := b[i]
+		var d uint16
+		switch {
+		case c >= '0' && c <= '9':
+			d = uint16(c - '0')
+		case c >= 'a' && c <= 'f':
+			d = uint16(c-'a') + 10
+		case c >= 'A' && c <= 'F':
+			d = uint16(c-'A') + 10
+		default:
+			return 0, false
+		}
+		v = (v << 4) | d
+	}
+	return v, true
+}
+
+func validateJSONUTF8AndSurrogates(raw []byte) error {
+	if !utf8.Valid(raw) {
+		return errors.New("JSON must be valid UTF-8")
+	}
+	inString := false
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		if !inString {
+			if c == '"' {
+				inString = true
+			}
+			continue
+		}
+		if c == '"' {
+			inString = false
+			continue
+		}
+		if c != '\\' {
+			continue
+		}
+		if i+1 >= len(raw) {
+			return errors.New("unterminated JSON escape sequence")
+		}
+		if raw[i+1] != 'u' {
+			i++
+			continue
+		}
+		code, ok := parseHex4(raw[i+2:])
+		if !ok {
+			return errors.New("invalid JSON unicode escape")
+		}
+		switch {
+		case code >= 0xD800 && code <= 0xDBFF:
+			if i+12 > len(raw) || raw[i+6] != '\\' || raw[i+7] != 'u' {
+				return errors.New("JSON string contains unpaired UTF-16 surrogate")
+			}
+			low, ok := parseHex4(raw[i+8 : i+12])
+			if !ok || low < 0xDC00 || low > 0xDFFF {
+				return errors.New("JSON string contains unpaired UTF-16 surrogate")
+			}
+			i += 11
+		case code >= 0xDC00 && code <= 0xDFFF:
+			return errors.New("JSON string contains unpaired UTF-16 surrogate")
+		default:
+			i += 5
+		}
+	}
+	return nil
+}
+
 func validateJSONObject(raw []byte, maxDepth int, allowedKeys map[string]struct{}, nestedAllowed map[string]map[string]struct{}, budget *jsonValidationBudget) error {
+	if err := validateJSONUTF8AndSurrogates(raw); err != nil {
+		return err
+	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	tok, err := dec.Token()
@@ -152,7 +275,11 @@ func validateJSONObject(raw []byte, maxDepth int, allowedKeys map[string]struct{
 	if !ok || delim != '{' {
 		return errors.New("arguments must be a JSON object")
 	}
-	if err := validateObjectBody(dec, 1, maxDepth, allowedKeys, nestedAllowed, 0, budget); err != nil {
+	rootFold := foldExact
+	if budget != nil {
+		rootFold = budget.foldMode
+	}
+	if err := validateObjectBody(dec, 1, maxDepth, allowedKeys, nestedAllowed, 0, rootFold, budget); err != nil {
 		return err
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
@@ -161,10 +288,11 @@ func validateJSONObject(raw []byte, maxDepth int, allowedKeys map[string]struct{
 	return nil
 }
 
-func validateObjectBody(dec *json.Decoder, depth, maxDepth int, allowedKeys map[string]struct{}, nestedAllowed map[string]map[string]struct{}, maxMembers int, budget *jsonValidationBudget) error {
+func validateObjectBody(dec *json.Decoder, depth, maxDepth int, allowedKeys map[string]struct{}, nestedAllowed map[string]map[string]struct{}, maxMembers int, foldMode objectFoldMode, budget *jsonValidationBudget) error {
 	if depth > maxDepth {
 		return errors.New("JSON nesting depth exceeds limit")
 	}
+	caseFoldKeys := foldMode == foldStruct || foldMode == foldRenderRoot
 	var firstKey string
 	var seen map[string]struct{}
 	members := 0
@@ -184,17 +312,21 @@ func validateObjectBody(dec *json.Decoder, depth, maxDepth int, allowedKeys map[
 		if maxMembers > 0 && members > maxMembers {
 			return errors.New("JSON collection exceeds limit")
 		}
+		dedupKey := key
+		if caseFoldKeys {
+			dedupKey = canonicalFoldKey(key)
+		}
 		if members == 1 {
-			firstKey = key
+			firstKey = dedupKey
 		} else {
 			if seen == nil {
 				seen = make(map[string]struct{}, 4)
 				seen[firstKey] = struct{}{}
 			}
-			if _, dup := seen[key]; dup {
+			if _, dup := seen[dedupKey]; dup {
 				return fmt.Errorf("duplicate key %q", key)
 			}
-			seen[key] = struct{}{}
+			seen[dedupKey] = struct{}{}
 		}
 		if allowedKeys != nil {
 			if _, ok := allowedKeys[key]; !ok {
@@ -214,7 +346,16 @@ func validateObjectBody(dec *json.Decoder, depth, maxDepth int, allowedKeys map[
 				}
 			}
 		}
-		if err := validateJSONValue(dec, depth+1, maxDepth, childAllowed, childLimit, budget); err != nil {
+		childFold := foldExact
+		if foldMode == foldRenderRoot {
+			switch dedupKey {
+			case "REVIEW":
+				childFold = foldStruct
+			case "REVIEWS", "COMMENTS", "EVENTS":
+				childFold = foldArrayOfStruct
+			}
+		}
+		if err := validateJSONValue(dec, depth+1, maxDepth, childAllowed, childLimit, childFold, budget); err != nil {
 			return err
 		}
 	}
@@ -232,7 +373,7 @@ func validateObjectBody(dec *json.Decoder, depth, maxDepth int, allowedKeys map[
 	return nil
 }
 
-func validateJSONValue(dec *json.Decoder, depth, maxDepth int, allowedKeys map[string]struct{}, maxItems int, budget *jsonValidationBudget) error {
+func validateJSONValue(dec *json.Decoder, depth, maxDepth int, allowedKeys map[string]struct{}, maxItems int, foldMode objectFoldMode, budget *jsonValidationBudget) error {
 	tok, err := dec.Token()
 	if err != nil {
 		return err
@@ -246,10 +387,14 @@ func validateJSONValue(dec *json.Decoder, depth, maxDepth int, allowedKeys map[s
 	}
 	switch delim {
 	case '{':
-		return validateObjectBody(dec, depth, maxDepth, allowedKeys, nil, maxItems, budget)
+		return validateObjectBody(dec, depth, maxDepth, allowedKeys, nil, maxItems, foldMode, budget)
 	case '[':
 		if depth > maxDepth {
 			return errors.New("JSON nesting depth exceeds limit")
+		}
+		elemFold := foldExact
+		if foldMode == foldArrayOfStruct {
+			elemFold = foldStruct
 		}
 		items := 0
 		for dec.More() {
@@ -257,7 +402,7 @@ func validateJSONValue(dec *json.Decoder, depth, maxDepth int, allowedKeys map[s
 			if maxItems > 0 && items > maxItems {
 				return errors.New("JSON collection exceeds limit")
 			}
-			if err := validateJSONValue(dec, depth+1, maxDepth, nil, 0, budget); err != nil {
+			if err := validateJSONValue(dec, depth+1, maxDepth, nil, 0, elemFold, budget); err != nil {
 				return err
 			}
 		}
@@ -540,7 +685,11 @@ func decodeRenderBody(out http.ResponseWriter, req *http.Request, target any) er
 	if err != nil {
 		return err
 	}
-	if err := validateJSONObject(raw, maxJSONDepth, nil, nil, &jsonValidationBudget{maxTokens: maxJSONTokens, collectionLimits: renderCollectionLimits}); err != nil {
+	if err := validateJSONObject(raw, maxJSONDepth, nil, nil, &jsonValidationBudget{
+		maxTokens:        maxJSONTokens,
+		collectionLimits: renderCollectionLimits,
+		foldMode:         foldRenderRoot,
+	}); err != nil {
 		return err
 	}
 	return json.Unmarshal(raw, target)
@@ -550,6 +699,10 @@ func writeRenderDecodeError(out http.ResponseWriter, err error) {
 	var maxErr *http.MaxBytesError
 	if errors.As(err, &maxErr) {
 		out.WriteHeader(http.StatusRequestEntityTooLarge)
+		return
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		out.WriteHeader(http.StatusRequestTimeout)
 		return
 	}
 	out.WriteHeader(http.StatusBadRequest)
@@ -583,14 +736,24 @@ func render(out http.ResponseWriter, req *http.Request) {
 			writeRenderDecodeError(out, err)
 			return
 		}
-		text = formatReviewSharesList(result)
+		var err error
+		text, err = formatReviewSharesListBounded(result, maxRenderOutputBytes)
+		if err != nil {
+			out.WriteHeader(http.StatusRequestEntityTooLarge)
+			return
+		}
 	case "/comments", "/summary":
 		var result reviewsGetResult
 		if err := decodeRenderBody(out, req, &result); err != nil {
 			writeRenderDecodeError(out, err)
 			return
 		}
-		text = formatReviewCommentsGet(result, req.URL.Path == "/comments")
+		var err error
+		text, err = formatReviewCommentsGetBounded(result, req.URL.Path == "/comments", maxRenderOutputBytes)
+		if err != nil {
+			out.WriteHeader(http.StatusRequestEntityTooLarge)
+			return
+		}
 	}
 	payload, err := json.Marshal(text)
 	if err != nil {
