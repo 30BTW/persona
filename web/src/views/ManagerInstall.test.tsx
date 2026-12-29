@@ -26,7 +26,7 @@ vi.mock("../ui/atoms", async (orig) => {
   };
 });
 
-import { t } from "../i18n";
+import { initI18n, t } from "../i18n";
 import type { InstallCode, Manager } from "../lib/managers";
 import { createPrng } from "../test/mbt-engine";
 import { CodeDialog, NewManager, type ShownCode } from "./ManagerInstall";
@@ -74,10 +74,11 @@ beforeEach(() => {
   root = createRoot(host);
 });
 
-afterEach(() => {
+afterEach(async () => {
   act(() => root.unmount());
   host.remove();
   document.body.innerHTML = "";
+  await initI18n("zh-Hans");
 });
 
 describe("ManagerInstall fencing", () => {
@@ -410,4 +411,100 @@ describe("ManagerInstall fencing", () => {
     expect(hits.abaSwitch).toBeGreaterThanOrEqual(3);
     expect(hits.unmountSettledSafely).toBeGreaterThanOrEqual(3);
   });
+});
+
+describe("CodeDialog layout and copy", () => {
+  const activeShown = (commands?: InstallCode["commands"]): ShownCode => ({
+    id: "mgr-1",
+    name: "Studio",
+    code: {
+      code: "mi_test123",
+      expires_at: new Date(Date.now() + 9 * 60_000).toISOString(),
+      ...(commands ? { commands } : {}),
+    },
+  });
+
+  it.each([
+    [
+      "zh-Hans",
+      "在目标电脑运行以下命令安装",
+      "安装完成后该助手将出现在列表中。安装码仅限使用一次。",
+      "直接运行安装",
+      "用 Docker 运行",
+      "在目标电脑上运行其中一条命令，安装完成后该助手将出现在列表中。安装码仅限使用一次。",
+      "在目标电脑上使用此安装码安装助手，安装完成后它将出现在列表中。",
+    ],
+    [
+      "en",
+      "Run on the target computer",
+      "Once installed, it shows up in the list. The code works once.",
+      "Run directly",
+      "Run with Docker",
+      "Run one of these on the target computer. Once installed, it shows up in the list. The code works once.",
+      "Install the assistant with this code on the computer that will run it. Once installed, it shows up in the list.",
+    ],
+    [
+      "ja",
+      "対象のコンピューターで実行",
+      "インストールが終わると一覧に表示されます。コードは一度だけ使えます。",
+      "直接実行してインストール",
+      "Docker で実行",
+      "対象のコンピューターでどちらかのコマンドを実行してください。インストールが終わると一覧に表示されます。コードは一度だけ使えます。",
+      "動かすコンピューターでこのインストールコードを使ってアシスタントをインストールしてください。インストールが終わると一覧に表示されます。",
+    ],
+  ])(
+    "places install commands first with natural copy in %s across single, dual, and no-command states",
+    async (lang, singleTitle, singleNote, serviceTitle, dockerTitle, multiNote, codeNote) => {
+      await initI18n(lang);
+
+      // 1. Single service command: command first, direct title, countdown on top row, singular note.
+      act(() => root.render(
+        <CodeDialog
+          shown={activeShown({ service: "curl -fsSL https://example.com/i/mi_test123 | sh" })}
+          onClose={() => {}}
+          onCode={() => {}}
+        />,
+      ));
+      const singleDialog = document.querySelector('[role="dialog"]')!;
+      const singleCodes = [...singleDialog.querySelectorAll("code")].map((el) => el.textContent);
+      expect(singleCodes).toEqual(["curl -fsSL https://example.com/i/mi_test123 | sh", "mi_test123"]);
+      expect(singleDialog.textContent).toContain(singleTitle);
+      expect(singleDialog.textContent).toContain(singleNote);
+      expect(singleDialog.textContent).not.toContain(multiNote);
+      expect(singleDialog.querySelector(".tabular-nums")?.parentElement?.textContent).toContain(singleTitle);
+
+      // 2. Both service and Docker commands: commands first, natural verb labels, plural note.
+      act(() => root.render(
+        <CodeDialog
+          shown={activeShown({
+            service: "curl -fsSL https://example.com/i/mi_test123 | sh",
+            docker: "docker run --rm persona mi_test123",
+          })}
+          onClose={() => {}}
+          onCode={() => {}}
+        />,
+      ));
+      const dualDialog = document.querySelector('[role="dialog"]')!;
+      const dualCodes = [...dualDialog.querySelectorAll("code")].map((el) => el.textContent);
+      expect(dualCodes).toEqual([
+        "curl -fsSL https://example.com/i/mi_test123 | sh",
+        "docker run --rm persona mi_test123",
+        "mi_test123",
+      ]);
+      expect(dualDialog.textContent).toContain(serviceTitle);
+      expect(dualDialog.textContent).toContain(dockerTitle);
+      expect(dualDialog.textContent).toContain(multiNote);
+      expect(dualDialog.querySelector(".tabular-nums")?.parentElement?.textContent).toContain(serviceTitle);
+
+      // 3. No commands: install code only with countdown on its header and code_note.
+      act(() => root.render(
+        <CodeDialog shown={activeShown()} onClose={() => {}} onCode={() => {}} />,
+      ));
+      const codeOnlyDialog = document.querySelector('[role="dialog"]')!;
+      const codeOnlyCodes = [...codeOnlyDialog.querySelectorAll("code")].map((el) => el.textContent);
+      expect(codeOnlyCodes).toEqual(["mi_test123"]);
+      expect(codeOnlyDialog.textContent).toContain(codeNote);
+      expect(codeOnlyDialog.querySelector(".tabular-nums")?.parentElement?.textContent).toContain(t("settings-managers.code_title"));
+    },
+  );
 });

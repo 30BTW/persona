@@ -173,10 +173,34 @@ export function CodeDialog({ shown, onClose, onCode }: { shown: ShownCode | null
       }
     }
   };
-  const commands = [
-    { label: t("settings-managers.install_service"), text: s.code.commands?.service },
-    { label: t("settings-managers.install_docker"), text: s.code.commands?.docker },
-  ].filter((c): c is { label: string; text: string } => !!c.text);
+  const rawCommands = [
+    { kind: "service" as const, text: s.code.commands?.service },
+    { kind: "docker" as const, text: s.code.commands?.docker },
+  ].filter((c): c is { kind: "service" | "docker"; text: string } => !!c.text);
+  const commands = rawCommands.map((c) => ({
+    kind: c.kind,
+    label:
+      c.kind === "service"
+        ? t(rawCommands.length === 1 ? "settings-managers.install_command" : "settings-managers.install_service")
+        : t("settings-managers.install_docker"),
+    text: c.text,
+  }));
+  const noteKey =
+    commands.length > 1
+      ? "settings-managers.commands_note"
+      : commands.length === 1
+        ? "settings-managers.command_note"
+        : "settings-managers.code_note";
+  const countdown = <span className="tabular-nums">{t("settings-managers.expires_in", { time: clock(left) })}</span>;
+  const codeBlock = (showCountdown: boolean) => (
+    <div>
+      <div className={cx("mb-1 text-[12px] text-ink-3", showCountdown && "flex items-center gap-2")}>
+        <span className={showCountdown ? "flex-1" : undefined}>{t("settings-managers.code_title")}</span>
+        {showCountdown && countdown}
+      </div>
+      <CopyLine text={s.code.code} big={commands.length === 0} />
+    </div>
+  );
   return (
     <Dialog open={!!shown} onClose={onClose} width={480} title={t("settings-managers.code_for", { name: s.name })} footer={<Button tone="primary" onClick={onClose}>{t("settings-managers.done")}</Button>}>
       {left === 0 ? (
@@ -186,20 +210,23 @@ export function CodeDialog({ shown, onClose, onCode }: { shown: ShownCode | null
         </div>
       ) : (
         <div className="flex flex-col gap-3">
-          <div>
-            <div className="mb-1 flex items-center gap-2 text-[12px] text-ink-3">
-              <span className="flex-1">{t("settings-managers.code_title")}</span>
-              <span className="tabular-nums">{t("settings-managers.expires_in", { time: clock(left) })}</span>
-            </div>
-            <CopyLine text={s.code.code} big />
-          </div>
-          {commands.map((c) => (
-            <div key={c.label}>
-              <div className="mb-1 text-[12px] text-ink-3">{c.label}</div>
-              <CopyLine text={c.text} />
-            </div>
-          ))}
-          <p className="text-[12px] leading-relaxed text-ink-3">{t(commands.length ? "settings-managers.commands_note" : "settings-managers.code_note")}</p>
+          {commands.length > 0 ? (
+            <>
+              {commands.map((c, idx) => (
+                <div key={c.kind}>
+                  <div className={cx("mb-1 text-[12px] text-ink-3", idx === 0 && "flex items-center gap-2")}>
+                    <span className={idx === 0 ? "flex-1" : undefined}>{c.label}</span>
+                    {idx === 0 && countdown}
+                  </div>
+                  <CopyLine text={c.text} />
+                </div>
+              ))}
+              {codeBlock(false)}
+            </>
+          ) : (
+            codeBlock(true)
+          )}
+          <p className="text-[12px] leading-relaxed text-ink-3">{t(noteKey)}</p>
         </div>
       )}
     </Dialog>

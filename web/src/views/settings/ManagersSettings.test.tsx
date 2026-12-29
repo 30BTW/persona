@@ -176,7 +176,7 @@ describe("设置 › 助手", () => {
     expect(host.querySelector('[role="alert"]')).toBeNull();
   });
 
-  it("新建：起名字 → 安装码和命令，能复制", async () => {
+  it("新建：起名字 → 命令置顶在安装码之前，多条命令用复数说明", async () => {
     await render();
     await answer(0, ROSTER);
     await click(button("新建助手"));
@@ -190,12 +190,39 @@ describe("设置 › 助手", () => {
       expires_at: soon(10),
       commands: { service: "curl -fsSL <hub 地址>/i/mi_abc | sh", docker: "docker run … mi_abc" },
     });
-    expect(text()).toContain("安装「书房」");
-    expect(text()).toContain("mi_abc");
-    expect(text()).toContain("作为服务安装");
-    expect(text()).toContain("使用 Docker");
-    expect(text()).toMatch(/\d:\d\d 后过期/);
+    const dialogText = document.querySelector('[role="dialog"]')?.textContent ?? "";
+    expect(dialogText).toContain("安装「书房」");
+    expect(dialogText).toContain("mi_abc");
+    expect(dialogText).toContain("直接运行安装");
+    expect(dialogText).toContain("用 Docker 运行");
+    expect(dialogText).toContain("运行其中一条命令");
+    expect(dialogText).toMatch(/\d:\d\d 后过期/);
+    const codes = [...document.querySelectorAll('[role="dialog"] code')].map((el) => el.textContent);
+    expect(codes).toEqual(["curl -fsSL <hub 地址>/i/mi_abc | sh", "docker run … mi_abc", "mi_abc"]);
     expect(calls[2].path).toBe("/managers"); // the list again
+  });
+
+  it("新建：只有一条安装命令时命令置顶、用直白标题和单数说明", async () => {
+    await render();
+    await answer(0, ROSTER);
+    await click(button("新建助手"));
+    await type("书房");
+    await click(button("创建"));
+    await answer(1, {
+      manager: { id: "m-9", name: "书房", online: false, installing: soon(10) },
+      code: "mi_only",
+      expires_at: soon(10),
+      commands: { service: "curl -fsSL <hub 地址>/i/mi_only | sh" },
+    });
+    const dialogText = document.querySelector('[role="dialog"]')?.textContent ?? "";
+    expect(dialogText).toContain("在目标电脑运行以下命令安装");
+    expect(dialogText).not.toContain("直接运行安装");
+    expect(dialogText).not.toContain("用 Docker 运行");
+    expect(dialogText).not.toContain("其中一条");
+    expect(dialogText).toContain("安装完成后该助手将出现在列表中。安装码仅限使用一次。");
+    expect(dialogText).toMatch(/\d:\d\d 后过期/);
+    const codes = [...document.querySelectorAll('[role="dialog"] code')].map((el) => el.textContent);
+    expect(codes).toEqual(["curl -fsSL <hub 地址>/i/mi_only | sh", "mi_only"]);
   });
 
   it("没有命令的 hub：只给码和一句说明", async () => {
@@ -205,8 +232,14 @@ describe("设置 › 助手", () => {
     await type("书房");
     await click(button("创建"));
     await answer(1, { manager: { id: "m-9", name: "书房", online: false }, code: "mi_abc", expires_at: soon(10) });
-    expect(text()).not.toContain("作为服务安装");
-    expect(text()).toContain("使用此安装码安装助手");
+    const dialogText = document.querySelector('[role="dialog"]')?.textContent ?? "";
+    expect(dialogText).not.toContain("在目标电脑运行以下命令安装");
+    expect(dialogText).not.toContain("直接运行安装");
+    expect(dialogText).not.toContain("用 Docker 运行");
+    expect(dialogText).toContain("使用此安装码安装助手");
+    expect(dialogText).toMatch(/\d:\d\d 后过期/);
+    const codes = [...document.querySelectorAll('[role="dialog"] code')].map((el) => el.textContent);
+    expect(codes).toEqual(["mi_abc"]);
   });
 
   it("默认的不能删，说为什么；别的确认后删，hub 拒绝时说大白话", async () => {
