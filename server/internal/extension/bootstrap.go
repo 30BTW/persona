@@ -7,37 +7,61 @@ import (
 	"time"
 )
 
-// BuiltinBootstrap runs a built-in's one-time migration. inserted says the transaction created this
-// installation's row; enabled is the switch the row (or a fresh memory-only slot) settled on. A fresh
-// installation with nothing to migrate returns inserted=false and writes no row.
-type BuiltinBootstrap func(context.Context, Store, Record, func() error) (inserted, enabled bool, err error)
+// BuiltinBootstrap runs a slot's one-time migration. Only a compiled program
+// has an in-memory default to initialize when the migration writes no row.
+type BuiltinBootstrap func(ctx context.Context, store Store, row Record, compiled bool, checkEnable func() error) (inserted, enabled bool, err error)
 
 func (registry *Registry) bootstrapBuiltins(ctx context.Context) {
 	for _, id := range slices.Sorted(maps.Keys(registry.Bootstraps)) {
 		bootstrap := registry.Bootstraps[id]
-		provider := registry.SnapshotExact(id)
-		if provider == nil || !provider.Record.standardBuiltin {
-			continue
+		compiled, _ := registry.builtinPresence(id)
+		var row Record
+		var manifest *Manifest
+		if compiled {
+			provider := registry.SnapshotExact(id)
+			if provider == nil || !provider.Record.standardBuiltin {
+				continue
+			}
+			row, manifest = provider.Record, provider.Manifest
+		} else {
+			entry, _ := retiredBuiltin(id)
+			if !entry.importLegacy {
+				continue
+			}
+			m, err := Parse(entry.manifest)
+			if err != nil {
+				registry.logf("bootstrap %s: %v", id, err)
+				continue
+			}
+			if m.ID != id || m.Runtime == nil {
+				registry.logf("bootstrap %s: %v", id, ErrIdentity)
+				continue
+			}
+			// Preserve the compiled manifest's runtime identity without registering a program.
+			m.Runtime.Command, m.Runtime.Args = Command{Path: "personad"}, []string{id}
+			row = builtinRecord(m, true)
+			manifest = m.Without(row.DisabledContributions)
 		}
-		row := provider.Record
 		row.NewInstallation = true
 		row.InstalledAt = registry.now().UTC().Truncate(time.Microsecond)
 		row.UpdatedAt = row.InstalledAt
 		row.Enabled = true
-		inserted, enabled, err := bootstrap(ctx, registry.store, row, func() error { return registry.canEnable(ctx, row, provider.Manifest) })
-		registry.mu.Lock()
-		current := registry.extensions[id]
-		current.Record.Enabled = enabled
-		current.bootstrapFailed = err != nil
-		current.problemErr, current.Problem = err, ""
-		if err != nil {
-			current.Problem = err.Error()
-		} else if inserted {
-			current.Record.InstalledAt = row.InstalledAt
-			current.Record.UpdatedAt = row.UpdatedAt
-			current.Record.memoryOnlyBuiltin = false
+		inserted, enabled, err := bootstrap(ctx, registry.store, row, compiled, func() error { return registry.canEnable(ctx, row, manifest) })
+		if compiled {
+			registry.mu.Lock()
+			current := registry.extensions[id]
+			current.Record.Enabled = enabled
+			current.bootstrapFailed = err != nil
+			current.problemErr, current.Problem = err, ""
+			if err != nil {
+				current.Problem = err.Error()
+			} else if inserted {
+				current.Record.InstalledAt = row.InstalledAt
+				current.Record.UpdatedAt = row.UpdatedAt
+				current.Record.memoryOnlyBuiltin = false
+			}
+			registry.mu.Unlock()
 		}
-		registry.mu.Unlock()
 		if err != nil {
 			registry.logf("bootstrap %s: %v", id, err)
 		}

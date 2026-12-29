@@ -37,14 +37,17 @@ func BuiltinModuleAliases() []string {
 }
 
 func BuiltinBootstraps(weekly extension.BuiltinBootstrap) map[string]extension.BuiltinBootstrap {
-	return map[string]extension.BuiltinBootstrap{
-		weeklyReviewAlias:   weekly,
+	bootstraps := map[string]extension.BuiltinBootstrap{
 		cacheMonitorAlias:   db.BootstrapOptInBuiltin,
 		"second-opinion":    db.BootstrapDefaultOnBuiltin,
 		"web-publishing":    db.BootstrapDefaultOnBuiltin,
 		"briefing":          db.BootstrapDefaultOnBuiltin,
 		"knowledge-history": db.BootstrapDefaultOnBuiltin,
 	}
+	if weekly != nil {
+		bootstraps[weeklyReviewAlias] = weekly
+	}
+	return bootstraps
 }
 
 // ModuleOptIns combines the opt-ins known by every build with those declared by its modules.

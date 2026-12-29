@@ -117,15 +117,15 @@ func (d *DB) ModuleSwitchCommit(ctx context.Context, edit func(json.RawMessage) 
 	}
 }
 
-func BootstrapOptInBuiltin(ctx context.Context, store extension.Store, row extension.Record, checkEnable func() error) (bool, bool, error) {
-	return bootstrapModule(ctx, store, row, checkEnable, false)
+func BootstrapOptInBuiltin(ctx context.Context, store extension.Store, row extension.Record, compiled bool, checkEnable func() error) (bool, bool, error) {
+	return bootstrapModule(ctx, store, row, compiled, checkEnable, false)
 }
 
-func BootstrapDefaultOnBuiltin(ctx context.Context, store extension.Store, row extension.Record, checkEnable func() error) (bool, bool, error) {
-	return bootstrapModule(ctx, store, row, checkEnable, true)
+func BootstrapDefaultOnBuiltin(ctx context.Context, store extension.Store, row extension.Record, compiled bool, checkEnable func() error) (bool, bool, error) {
+	return bootstrapModule(ctx, store, row, compiled, checkEnable, true)
 }
 
-func bootstrapModule(ctx context.Context, store extension.Store, row extension.Record, checkEnable func() error, defaultOn bool) (bool, bool, error) {
+func bootstrapModule(ctx context.Context, store extension.Store, row extension.Record, compiled bool, checkEnable func() error, defaultOn bool) (bool, bool, error) {
 	database, ok := store.(*DB)
 	if !ok {
 		return false, false, extension.ErrIdentity
@@ -184,5 +184,5 @@ func bootstrapModule(ctx context.Context, store extension.Store, row extension.R
 	if defaultOn {
 		marker = defaultOnMarker
 	}
-	return database.bootstrapBuiltin(ctx, row, marker+row.ID, defaultOn, build, retire, adopt)
+	return database.bootstrapBuiltin(ctx, row, compiled, marker+row.ID, defaultOn, build, retire, adopt)
 }

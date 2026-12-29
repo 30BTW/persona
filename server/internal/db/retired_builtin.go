@@ -63,10 +63,8 @@ func (d *DB) BackfillRetiredBuiltin(ctx context.Context, id string, manifestByte
 			builtinStopShellPrefix+id).Scan(&stopShell); err != nil {
 			return err
 		}
-		var retained bool
-		if err := tx.QueryRow(ctx,
-			`SELECT EXISTS(SELECT 1 FROM extension_retained_settings WHERE storage_id=$1 OR extension_key=$1)`,
-			id).Scan(&retained); err != nil {
+		retained, err := retainedSlotExists(ctx, tx, id)
+		if err != nil {
 			return err
 		}
 		var occupied bool

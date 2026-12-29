@@ -505,8 +505,8 @@ func TestWeeklyUpgradeAtomicRetry(test *testing.T) {
 	putLegacy(test, database, key, json.RawMessage(`{"id":"2026-W43","state":"ready","meeting":{"state":"booked","todo_id":"`+todo.ID+`"}}`))
 	registry := weeklyRegistry(test, database)
 	bootstrap := registry.Bootstraps[WeeklyID]
-	registry.Bootstraps[WeeklyID] = func(ctx context.Context, store extension.Store, row extension.Record, _ func() error) (bool, bool, error) {
-		return bootstrap(ctx, store, row, func() error { return errors.New("activation refused") })
+	registry.Bootstraps[WeeklyID] = func(ctx context.Context, store extension.Store, row extension.Record, compiled bool, _ func() error) (bool, bool, error) {
+		return bootstrap(ctx, store, row, compiled, func() error { return errors.New("activation refused") })
 	}
 	if err := registry.Load(ctx); err != nil {
 		test.Fatal(err)

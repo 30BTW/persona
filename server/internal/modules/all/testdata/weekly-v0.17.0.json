@@ -1,0 +1,93 @@
+{
+  "settings": {
+    "extension_sandbox": {"seeded": true},
+    "assistant": {
+      "weekly_review": {
+        "time": "14:30",
+        "enabled": true,
+        "sources": {"chats": false, "todos": true, "agents": true, "assistant": true, "knowledge": false, "conversations": true},
+        "weekday": 3
+      }
+    },
+    "weekly_review.index": {
+      "reviews": [
+        {
+          "id": "2026-W53",
+          "to": "2026-12-29T07:30:00Z",
+          "from": "2026-12-23T00:00:00Z",
+          "state": "ready",
+          "title": "第 53 周回顾",
+          "version": 1,
+          "updated_at": "2026-12-29T07:30:52Z"
+        }
+      ]
+    },
+    "weekly_review.review.2026-W53": {
+      "id": "2026-W53",
+      "to": "2026-12-29T07:30:00Z",
+      "from": "2026-12-23T00:00:00Z",
+      "pages": [
+        {
+          "kind": "summary",
+          "lead": "完成 0 件，新增 0 件。",
+          "title": "这周的几个数字",
+          "measures": [
+            {"unit": "todos", "label": "完成", "value": 0},
+            {"unit": "todos", "label": "新增", "value": 0},
+            {"unit": "messages", "label": "发给 Persona 的消息", "value": 0}
+          ]
+        },
+        {"kind": "done", "lead": "这周没有完成的待办。", "title": "做成了什么"},
+        {"kind": "stuck", "lead": "所有未完成的待办最近三天都有变化。", "title": "卡在哪"},
+        {"kind": "effort", "lead": "这周没有经手的待办。", "title": "精力花在哪"},
+        {
+          "days": [
+            {"date": "2026-12-23", "hours": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]},
+            {"date": "2026-12-24", "hours": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]},
+            {"date": "2026-12-25", "hours": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]},
+            {"date": "2026-12-26", "hours": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]},
+            {"date": "2026-12-27", "hours": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]},
+            {"date": "2026-12-28", "hours": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]},
+            {"date": "2026-12-29", "hours": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}
+          ],
+          "kind": "rhythm",
+          "lead": "这周你没有给 Persona 发消息。",
+          "title": "你什么时候在忙"
+        },
+        {
+          "kind": "sources",
+          "lead": "时间范围：2026-12-23 00:00 到 2026-12-29 07:30。",
+          "items": [
+            {"text": "待办", "detail": "0 件待办"},
+            {"text": "你给 Persona 发消息的时间", "detail": "只看时间，不读内容"},
+            {"text": "你对 Persona 说的话", "detail": "0 条消息"},
+            {"text": "Agent 的结论", "detail": "0 轮"},
+            {"text": "聊天和邮件", "detail": "在回顾设置里关掉了"},
+            {"text": "项目和会议", "detail": "在回顾设置里关掉了"}
+          ],
+          "title": "这份回顾读了什么"
+        }
+      ],
+      "state": "ready",
+      "title": "第 53 周回顾",
+      "meeting": {"at": "2026-12-29T10:00:00Z", "state": "booked", "minutes": 30, "todo_id": "example-booking"},
+      "sources": [
+        {"used": true, "source": "todos"},
+        {"used": true, "source": "assistant"},
+        {"used": true, "source": "conversations"},
+        {"used": true, "source": "agents"},
+        {"note": "在回顾设置里关掉了", "used": false, "source": "chats"},
+        {"note": "在回顾设置里关掉了", "used": false, "source": "knowledge"}
+      ],
+      "version": 1,
+      "updated_at": "2026-12-29T07:30:52Z"
+    }
+  },
+  "todo": {
+    "id": "example-booking",
+    "title": "周回顾会议 · 第 53 周",
+    "due_at": "2026-12-29T18:00:00+08:00",
+    "item_type": "personal",
+    "origin": ""
+  }
+}

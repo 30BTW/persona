@@ -1,5 +1,12 @@
 # Lessons: extension settings lifecycle
 
+- A frozen manifest also affects market-only uninstall receipts (#38391).
+  Exercise removal with the program compiled and with it absent. For a
+  retired importer, compare the entire transaction on an empty database.
+  A missing plugin row alone can hide a committed claim or module switch.
+  Exercise rollback after retaining an independent package's data too.
+  A stop-shell receipt can suppress a still-pending import in older builds.
+
 - A Monday overnight interval still includes Tuesday's early hours when
   Tuesday is a day off (#45078). Assign the shift by its start weekday
   and the message count by its actual date. Test the first morning of a

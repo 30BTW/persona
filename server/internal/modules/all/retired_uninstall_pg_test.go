@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/builtinext"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/db/dbtest"
 	"github.com/nwverse/persona/server/internal/extension"
@@ -147,10 +148,14 @@ func TestRetiredBuiltinMarketUninstallBlocksRestart(t *testing.T) {
 				t.Fatalf("missing frozen manifest for %s", id)
 			}
 			proofs, ok := extension.RetiredBuiltinEvidence(id)
-			if !ok || len(proofs) == 0 {
+			if !ok {
 				t.Fatalf("missing evidence for %s", id)
 			}
-			seedRetiredEvidence(t, d, id, proofs)
+			if len(proofs) == 0 {
+				mustImport(t, d.PutSetting(ctx, db.ModulesSettingKey, db.ModuleSwitch{Enabled: []string{id}}))
+			} else {
+				seedRetiredEvidence(t, d, id, proofs)
+			}
 
 			row := retiredMarketRow(id, manifest)
 			if err := d.PutExtension(ctx, row); err != nil {
@@ -161,6 +166,12 @@ func TestRetiredBuiltinMarketUninstallBlocksRestart(t *testing.T) {
 			// row, but the owner's github_auth setting is deliberately kept.
 			if err := d.DeleteExtensionRecordRetainingData(ctx, row, false); err != nil {
 				t.Fatalf("uninstall: %v", err)
+			}
+			if _, compiled := builtinext.LookupProgram(id); compiled && len(proofs) == 0 {
+				if retiredStopShell(t, d, id) {
+					t.Fatal("new import entry changed a compiled slot's market-only uninstall")
+				}
+				return
 			}
 			if !retiredStopShell(t, d, id) {
 				t.Fatal("market-only uninstall did not write the stop-shell receipt")
@@ -203,6 +214,9 @@ func TestRetiredBuiltinMarketUninstallBlocksRestart(t *testing.T) {
 				}
 			}
 
+			if len(proofs) == 0 {
+				restartImport(t, d, t.TempDir())
+			}
 			written, err := d.BackfillRetiredBuiltin(ctx, id, manifest, proofs, false)
 			if err != nil {
 				t.Fatalf("restart backfill: %v", err)
@@ -224,10 +238,7 @@ func TestRetiredBuiltinMarketUninstallBlocksRestart(t *testing.T) {
 			if err != nil || written {
 				t.Fatalf("backfill after reinstall written=%v err=%v", written, err)
 			}
-			reg := extension.NewRegistry(t.TempDir(), d, nil, 20261228000000)
-			if err := reg.Load(ctx); err != nil {
-				t.Fatalf("load after reinstall: %v", err)
-			}
+			reg := restartImport(t, d, t.TempDir())
 			p := reg.SnapshotExact(id)
 			if p == nil || !p.Record.Enabled || p.Record.Source != extension.SourceInstalled {
 				t.Fatalf("reinstalled package not active after restart: %+v", p)

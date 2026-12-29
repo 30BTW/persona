@@ -20,12 +20,12 @@ import (
 type SeedImporter func(context.Context, pgx.Tx, extension.Record, *storage.Seed) (bool, error)
 
 func BuiltinSeed(marker string, importer SeedImporter, retire func(context.Context, pgx.Tx) error) extension.BuiltinBootstrap {
-	return func(ctx context.Context, store extension.Store, row extension.Record, checkEnable func() error) (bool, bool, error) {
+	return func(ctx context.Context, store extension.Store, row extension.Record, compiled bool, checkEnable func() error) (bool, bool, error) {
 		database, ok := store.(*db.DB)
 		if !ok {
 			return false, false, storage.ErrUnavailable
 		}
-		return database.BootstrapBuiltin(ctx, row, marker, func(tx pgx.Tx) (bool, bool, json.RawMessage, error) {
+		return database.BootstrapBuiltin(ctx, row, compiled, marker, func(tx pgx.Tx) (bool, bool, json.RawMessage, error) {
 			seed := storage.NewSeed(row.Granted.Storage)
 			enabled, err := importer(ctx, tx, row, seed)
 			if err != nil {

@@ -54,14 +54,13 @@ func (s *retiredBackfillStore) BackfillRetiredBuiltin(_ context.Context, id stri
 
 func withRetiredRegistryEntries(t *testing.T, entries map[string]string) {
 	t.Helper()
-	old := retiredBuiltins
+	saveRetiredBuiltins(t)
 	built := make(map[string]RetiredBuiltin, len(entries))
 	for id, manifest := range entries {
 		built[id] = NewRetiredBuiltin(json.RawMessage(manifest),
 			NewRetiredEvidence(RetiredEvidenceDefaultOnReceipt, ""))
 	}
-	SetRetiredBuiltins(built)
-	t.Cleanup(func() { setRetiredBuiltinsForTest(old) })
+	SetRetiredBuiltins(built, func(string) bool { return false })
 }
 
 // TestLoadBackfillsBeforeRowsRead proves the step runs before Load reads the

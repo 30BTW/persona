@@ -28,3 +28,31 @@ func TestRetiredBuiltinsAreAbsentInCoreOnly(t *testing.T) {
 		}
 	}
 }
+
+// Before v0.18 a Core manager seeded its sandbox too. A switch from Full
+// to Core must also leave any unclaimed legacy settings for a Full build.
+func TestRetiredCoreLeavesImportsAlone(t *testing.T) {
+	for _, version := range []string{"core", "full"} {
+		t.Run(version, func(t *testing.T) {
+			d, dir := retiredUninstallDB(t), t.TempDir()
+			if version == "core" {
+				mustImport(t, d.PutSetting(t.Context(), "extension_sandbox", map[string]bool{"seeded": true}))
+			} else {
+				seedRelease(t, d, "v0.17.0")
+				mustImport(t, d.PutSetting(t.Context(), "modules", map[string][]string{"enabled": {"cache-monitor"}}))
+			}
+			before := importSnapshot(t, d)
+			for range 3 {
+				restartImport(t, d, dir)
+				if importSnapshot(t, d) != before {
+					t.Fatal("Core changed a legacy setting, receipt or installation")
+				}
+			}
+		})
+	}
+	for _, id := range []string{"weekly-review", "cache-monitor"} {
+		if _, listed := extension.RetiredBuiltinManifest(id); listed {
+			t.Fatalf("Core registered the %s importer", id)
+		}
+	}
+}

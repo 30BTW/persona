@@ -43,6 +43,12 @@ func TestRetiredBuiltinListIsWellFormed(t *testing.T) {
 			t.Fatalf("%s: frozen manifest declares no contribution the takeover can verify", id)
 		}
 		evidence, ok := extension.RetiredBuiltinEvidence(id)
+		if id == "weekly-review" || id == "cache-monitor" {
+			if !ok || len(evidence) != 0 || m.Runtime == nil {
+				t.Fatalf("%s: imports require a standard manifest and no independent backfill", id)
+			}
+			continue
+		}
 		if !ok || len(evidence) == 0 {
 			t.Fatalf("%s: retired entry has no prior-use evidence", id)
 		}

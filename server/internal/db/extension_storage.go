@@ -64,11 +64,11 @@ func checkStorageBudget(ctx context.Context, tx pgx.Tx) error {
 // document (nil when there is none). Fresh defaults return persist false and write no row.
 type buildBuiltin func(tx pgx.Tx) (enabled, persist bool, data json.RawMessage, err error)
 
-func (database *DB) BootstrapBuiltin(ctx context.Context, row extension.Record, marker string, build buildBuiltin, retire func(context.Context, pgx.Tx) error) (inserted, enabled bool, err error) {
-	return database.bootstrapBuiltin(ctx, row, marker, false, build, retire, nil)
+func (database *DB) BootstrapBuiltin(ctx context.Context, row extension.Record, compiled bool, marker string, build buildBuiltin, retire func(context.Context, pgx.Tx) error) (inserted, enabled bool, err error) {
+	return database.bootstrapBuiltin(ctx, row, compiled, marker, false, build, retire, nil)
 }
 
-func (database *DB) bootstrapBuiltin(ctx context.Context, row extension.Record, marker string, defaultEnabled bool, build buildBuiltin, retire func(context.Context, pgx.Tx) error, adopt func(pgx.Tx) error) (inserted, enabled bool, err error) {
+func (database *DB) bootstrapBuiltin(ctx context.Context, row extension.Record, compiled bool, marker string, defaultEnabled bool, build buildBuiltin, retire func(context.Context, pgx.Tx) error, adopt func(pgx.Tx) error) (inserted, enabled bool, err error) {
 	lease := database.WriterLease()
 	if lease == nil || database.sets == HubSet {
 		return false, false, ErrWriterLeaseLost
@@ -76,7 +76,7 @@ func (database *DB) bootstrapBuiltin(ctx context.Context, row extension.Record, 
 	if !row.TrustedBuiltin() || row.Source != extension.SourceBuiltin || !row.NewInstallation || marker == "" {
 		return false, false, extension.ErrIdentity
 	}
-	nameTaken := errors.New("built-in name held by another installation")
+	skip := errors.New("no built-in migration to commit")
 	finish := func(tx pgx.Tx) error {
 		if err := retire(ctx, tx); err != nil {
 			return err
@@ -92,6 +92,15 @@ func (database *DB) bootstrapBuiltin(ctx context.Context, row extension.Record, 
 		if err != nil {
 			return err
 		}
+		if !compiled {
+			retained, err := retainedSlotExists(ctx, tx, row.ID)
+			if err != nil {
+				return err
+			}
+			if retained {
+				return skip
+			}
+		}
 		owner := row
 		var rowEnabled bool
 		err = tx.QueryRow(ctx, `SELECT id, COALESCE(NULLIF(public_id,''),id), source, installed_at, origin, market_key, builtin_predecessor, enabled
@@ -99,9 +108,16 @@ func (database *DB) bootstrapBuiltin(ctx context.Context, row extension.Record, 
 			Scan(&owner.StorageID, &owner.ID, &owner.Source, &owner.InstalledAt, &owner.Origin, &owner.MarketKey, &owner.BuiltinPredecessor, &rowEnabled)
 		if err == nil {
 			if owner.ID != row.ID || !owner.TrustedBuiltin() {
-				return nameTaken
+				return skip
 			}
-			if first.RowsAffected() != 0 && owner.Source == extension.SourceBuiltin && adopt != nil {
+			// Only a switch migration can reconcile a saved built-in row
+			// without running the importer. Retiring a data source here
+			// would consume the original before it had been imported.
+			canAdopt := owner.Source == extension.SourceBuiltin && adopt != nil
+			if !compiled && !canAdopt {
+				return skip
+			}
+			if canAdopt && first.RowsAffected() != 0 {
 				if err := adopt(tx); err != nil {
 					return err
 				}
@@ -117,6 +133,9 @@ func (database *DB) bootstrapBuiltin(ctx context.Context, row extension.Record, 
 			return err
 		}
 		if purged {
+			if !compiled {
+				return skip
+			}
 			// The owner explicitly removed this built-in's active installation. Recreate the disabled persisted
 			// row: no legacy import, no memory-only resurrection. Its normal nonzero revision lets a later verified
 			// handoff update the shell with compare-and-swap like any other existing installation.
@@ -154,11 +173,14 @@ func (database *DB) bootstrapBuiltin(ctx context.Context, row extension.Record, 
 				}
 			}
 		}
+		// Without a program there is no default to initialize. Roll back the
+		// claim and shared prior-manager snapshot before retiring any source.
+		if !compiled && !inserted {
+			return skip
+		}
 		return finish(tx)
 	})
-	if errors.Is(err, nameTaken) {
-		// The conflicting package keeps its slot; Load reads and isolates it. No default row was written and the
-		// migration claim rolled back, so a later start retries after the owner removes the conflict.
+	if errors.Is(err, skip) {
 		return false, false, nil
 	}
 	if err != nil {
@@ -656,6 +678,9 @@ func (d *DB) PurgeRetainedSpace(ctx context.Context, scope extension.StorageScop
 			if err := move(slot); err != nil {
 				return false, err
 			}
+			if err := stopPurgedImport(ctx, tx, id); err != nil {
+				return false, err
+			}
 		}
 	}
 	if _, err = tx.Exec(ctx, `DELETE FROM extension_import_sources WHERE extension_key=$1 AND retained_installed_at=$2`, id, generation); err != nil {
@@ -755,6 +780,11 @@ func (d *DB) PurgeExtensionRetention(ctx context.Context, id string, install []e
 	if err := move(slot); err != nil {
 		return false, err
 	}
+	if found && len(install) == 0 {
+		if err := stopPurgedImport(ctx, tx, id); err != nil {
+			return false, err
+		}
+	}
 	ordered := slices.Clone(install)
 	slices.SortFunc(ordered, func(left, right extension.Record) int { return strings.Compare(left.StorageKey(), right.StorageKey()) })
 	for _, row := range ordered {
@@ -765,11 +795,34 @@ func (d *DB) PurgeExtensionRetention(ctx context.Context, id string, install []e
 	return found || removed.RowsAffected() != 0 || sources.RowsAffected() != 0, extensionCommitResult(tx.Commit(ctx))
 }
 
+// Only import slots defer the removal receipt until the owner discards
+// the retained data. Other retired slots already record it at uninstall.
+func stopPurgedImport(ctx context.Context, tx pgx.Tx, id string) error {
+	if !extension.RetiredBuiltinNeedsStopShell(id, false) || extension.RetiredBuiltinNeedsStopShell(id, true) {
+		return nil
+	}
+	retained, err := retainedSlotExists(ctx, tx, id)
+	if err != nil || retained {
+		return err
+	}
+	return writeBuiltinStopShell(ctx, tx, id)
+}
+
+func writeBuiltinStopShell(ctx context.Context, tx pgx.Tx, id string) error {
+	_, err := tx.Exec(ctx, `INSERT INTO settings(key,value,updated_at) VALUES($1,'true',now())
+		ON CONFLICT (key) DO UPDATE SET value='true', updated_at=now()`, builtinStopShellPrefix+id)
+	return err
+}
+
 // RetainedSlotExists reports whether extension_retained_settings still holds an
 // uninstalled generation for storage slot id.
 func (d *DB) RetainedSlotExists(ctx context.Context, id string) (bool, error) {
+	return retainedSlotExists(ctx, d.pool, id)
+}
+
+func retainedSlotExists(ctx context.Context, q settingRowQuerier, id string) (bool, error) {
 	var exists bool
-	err := d.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM extension_retained_settings WHERE storage_id=$1 OR extension_key=$1)`, id).Scan(&exists)
+	err := q.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM extension_retained_settings WHERE storage_id=$1 OR extension_key=$1)`, id).Scan(&exists)
 	return exists, err
 }
 
@@ -901,14 +954,8 @@ func (d *DB) uninstallExtension(ctx context.Context, row extension.Record, keepD
 			return err
 		}
 	}
-	// A market-only installation of a retired slot (no compiled built-in and no
-	// verified predecessor) must record the same owner removal: its leftover
-	// settings or credentials are the backfill evidence, and without this
-	// receipt the restart would resurrect the row. The composition list query
-	// keeps plugin ids out of Core and of this storage layer's literals.
-	if row.Source == extension.SourceBuiltin || row.VerifiedBuiltinPredecessor() || extension.IsRetiredBuiltin(row.ID) {
-		if _, err = tx.Exec(ctx, `INSERT INTO settings(key,value,updated_at) VALUES($1,'true',now())
-			ON CONFLICT (key) DO UPDATE SET value='true', updated_at=now()`, builtinStopShellPrefix+row.ID); err != nil {
+	if row.Source == extension.SourceBuiltin || row.VerifiedBuiltinPredecessor() || extension.RetiredBuiltinNeedsStopShell(row.ID, keepData) {
+		if err := writeBuiltinStopShell(ctx, tx, row.ID); err != nil {
 			return err
 		}
 	}
