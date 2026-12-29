@@ -916,7 +916,7 @@ func (s *Service) tellPicked(d *relaySend, settled relay.Settled) {
 	if d.compactTracked && !s.mainAutoCompactInFlight(machine, id) {
 		s.drainAfter(machine, id, 0)
 	}
-	if len(d.sent.replay) > 0 {
+	if taken && len(d.sent.replay) > 0 { // a head that did not leave still holds these signals
 		s.restoreDigest(d.sent.replay, time.Time{}, time.Time{})
 	}
 	if taken && !d.stale && d.err == nil {

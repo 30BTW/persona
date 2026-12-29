@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -803,10 +804,8 @@ func TestRelayMixedNodeReceiptsReconcileByID(t *testing.T) {
 
 func retireRelay(s *Service, id string, msg relayMsg, again, ended bool) (bool, []superviseSignal, error) {
 	sent := s.sentRelay(id, msg, again, ended)
-	if left, _, err := relay.Retire(id, msg, sent, sent, &s.relays.tries, &s.relays.sending); !left {
-		return false, nil, err
-	}
-	return true, sent.replay, nil
+	left, _, err := relay.Retire(id, msg, sent, sent, &s.relays.tries, &s.relays.sending)
+	return left, sent.replay, err
 }
 
 // A second exact confirmation can rewrite a withdrawn head while its earlier copy is being drained. The old copy must
@@ -903,7 +902,17 @@ func TestWithdrawnRelayLandedBeforeRestartDoesNotReplayWithoutDoubt(t *testing.T
 // Selective /stop owns the same doubtful-head boundary as start confirmation. If the original mixed text did not land,
 // its stopped task must not be sent again; the remaining task is replayed without the old text (#5732).
 func TestStopDoubtfulMixedDigestDoesNotResendStoppedTask(t *testing.T) {
-	s, f := newQuietServiceOn(t, &memStore{})
+	st := &memOver{memStore: &memStore{}}
+	var failing atomic.Bool
+	var refused atomic.Int32
+	st.putSetting = func(ctx context.Context, key string, v any) error {
+		if key == relayKey && failing.Load() {
+			refused.Add(1)
+			return errors.New("save failed")
+		}
+		return st.memStore.PutSetting(ctx, key, v)
+	}
+	s, f := newQuietServiceOn(t, st)
 	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
 	stopped := superviseSignal{Todo: "stopped-task", Kind: sigReview, Key: "stopped-review", At: time.Now()}
 	other := superviseSignal{Todo: "other-task", Kind: sigReview, Key: "other-review", At: time.Now()}
@@ -915,6 +924,16 @@ func TestStopDoubtfulMixedDigestDoesNotResendStoppedTask(t *testing.T) {
 		t.Fatalf("selective stop of a doubtful head = %d, %+v", n, taken)
 	}
 	idle := proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle}
+	failing.Store(true) // a head whose removal is not saved still holds its signals: nothing is said again yet
+	s.drainRelays("server", []proto.Session{idle})
+	waitFor(t, "refused removals", func() bool { return refused.Load() >= 3 })
+	s.supervise.mu.Lock()
+	again := len(s.supervise.pending)
+	s.supervise.mu.Unlock()
+	if again != 0 || s.queuedFor("conv1") != 1 {
+		t.Fatalf("after refused removals %d signals are to be said again and %d messages are queued, want 0 and 1", again, s.queuedFor("conv1"))
+	}
+	failing.Store(false)
 	s.drainRelays("server", []proto.Session{idle})
 	waitFor(t, "the doubtful stopped head to settle", func() bool { return s.queuedFor("conv1") == 0 })
 	if got := strings.Join(f.noticesTo("conv1"), "\n"); strings.Contains(got, "stopped task") {
