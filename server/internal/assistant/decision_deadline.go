@@ -136,6 +136,7 @@ func (s *Service) handleTaskDeadline(ctx context.Context, id string, asked, now 
 func (s *Service) remindOverdue(ctx context.Context, id string, asked, now time.Time) {
 	held, _ := s.accept.Ask(id)
 	if sent, _ := s.pushDecisionAbout(ctx, id, asked); sent && !s.attentionMode().HoldsDecisions(ctx) && s.accept.EndWait(ctx, id, asked, now) {
+		s.askChanged(ctx)
 		if t, ok := s.todoNow(id); ok { // one still held for a briefing is not pushed a second time, and told as when it is
 			s.tellMainOfHeld(ctx, t, &held)
 		}

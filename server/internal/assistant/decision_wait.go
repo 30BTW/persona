@@ -86,8 +86,8 @@ func (s *Service) sweepWaitingDecisions(now time.Time) {
 			continue // not known: the next sweep asks again
 		}
 		if dismissed {
-			if a.RaisedAt.IsZero() {
-				s.accept.EndWait(ctx, id, a.AskedAt, time.Time{})
+			if a.RaisedAt.IsZero() && s.accept.EndWait(ctx, id, a.AskedAt, time.Time{}) {
+				s.askChanged(ctx)
 			}
 			continue
 		}
@@ -104,6 +104,7 @@ func (s *Service) sweepWaitingDecisions(now time.Time) {
 		if !sent && !a.RaisedAt.IsZero() || !s.accept.EndWait(ctx, id, a.AskedAt, now) {
 			continue // back in Needs you of a muted conversation: nothing went out, so it is not counted as pushed
 		}
+		s.askChanged(ctx)
 		if !a.RaisedAt.IsZero() {
 			last = now
 		}
@@ -285,10 +286,7 @@ func (s *Service) directionAgentWorking(ctx context.Context, t Todo) bool {
 // that no briefing will bring to the owner is told to main once after directionwake.FallbackAfter, still
 // without a phone push. The held semantics and the owner's Needs-you answer are unchanged.
 func (s *Service) heldMainFallbackNotify(ctx context.Context, id string, a *acceptance.Ask, t Todo, now time.Time) {
-	if !s.heldEscalates(ctx, t, a) {
-		return
-	}
-	if !directionwake.HeldFallbackDue(a.AskedAt, a.MainToldAt, now, directionwake.FallbackAfter) {
+	if !s.heldEscalates(ctx, t, a) || !directionwake.HeldFallbackDue(a.AskedAt, a.MainToldAt, now, directionwake.FallbackAfter) {
 		return
 	}
 	cur, ok := s.accept.Ask(id)
@@ -299,11 +297,10 @@ func (s *Service) heldMainFallbackNotify(ctx context.Context, id string, a *acce
 	if err != nil {
 		return // not known: the next sweep asks again
 	}
-	if dismissed {
-		s.accept.EndWait(ctx, id, cur.AskedAt, time.Time{})
-		return
+	if dismissed && s.accept.EndWait(ctx, id, cur.AskedAt, time.Time{}) {
+		s.askChanged(ctx)
 	}
-	if !s.accept.MainTold(ctx, id, cur.AskedAt) {
+	if dismissed || !s.accept.MainTold(ctx, id, cur.AskedAt) {
 		return
 	}
 	s.escalateToMain(ctx, cmp.Or(cur.RaisedBy, t.Supervision.Supervisor), t, t.Supervision.Round, cur.AskedAt, cur.Reason, cur.Recommend, true, true)
