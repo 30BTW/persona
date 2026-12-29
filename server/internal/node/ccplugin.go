@@ -10,7 +10,6 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -455,29 +454,27 @@ func (n *Node) ccPluginSend(ctx context.Context, c claudeProc, id, text string) 
 	default:
 		return false, peer.RelayBusy
 	}
-	path := n.transcriptPath(id)
-	var offset int64
-	if st, err := os.Stat(path); err == nil {
-		offset = st.Size()
-	}
+	anchor := peer.NewTranscriptAnchor(n.transcriptPath(id))
 	m := peer.PluginMessage{ID: strings.ReplaceAll(newUUID(), "-", ""), Text: text, DeadlineMS: time.Now().Add(ccPluginSubmitWait).UnixMilli()}
 	acks := n.ccPlugins.Expect(id, m.ID)
 	defer n.ccPlugins.Settle(id, m.ID)
 	if !n.ccPlugins.HandOver(ctx, id, c.pid, peer.PluginDelivery{Messages: []peer.PluginMessage{m}}, ccPluginPickupWait) {
 		return false, peer.RelayUnavailable
 	}
-	needle := peer.PluginNeedle(text)
 	deadline := time.Now().Add(ccPluginConfirmWait)
 	submitted := false
+	cursor := peer.NewPluginTranscriptCursor(text)
 	for {
-		if path == "" {
-			path = n.transcriptPath(id)
-		}
-		if path != "" && peer.PluginSeen(path, offset, needle) {
+		anchor.Path = n.transcriptPath(id)
+		obs := cursor.Observe(anchor)
+		if obs.Seen {
+			if claude.VerifyPluginEnqueueLive(obs) {
+				markSendQueued(ctx)
+			}
 			return true, ""
 		}
 		if submitted && !idle {
-			return true, "" // queued via $.prompt.submit behind the running turn or dialog; the ack confirmed it
+			return true, "" // the ACK confirms submission, but not that the message is still queued
 		}
 		if time.Now().After(deadline) {
 			if submitted {

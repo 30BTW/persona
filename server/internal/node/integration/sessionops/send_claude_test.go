@@ -2,6 +2,7 @@ package sessionops_test
 
 import (
 	"encoding/json"
+	"errors"
 	"log"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -345,5 +347,222 @@ func TestSendClaudeSameMessageIDTypesOnce(t *testing.T) {
 	read(t, n.ask(send, claudeID, message("m-1")), delivered)
 	if got := h.typedMethods("agent.prompt"); len(got) != 1 {
 		t.Errorf("agent.prompt called %d times, want 1", len(got))
+	}
+}
+
+// A folded long paste earns a queue receipt only through the placeholder bound
+// to this send's observed draft. A started turn or an ambiguous enqueue omits it.
+func TestSendClaudeFoldedPasteQueueReceipt(t *testing.T) {
+	const chip = "[Pasted text #7 +2 lines]"
+	prompt := strings.Repeat("review the folded draft\n", 3)
+	for _, tc := range []struct {
+		name  string
+		after func(cwd string) []string
+		want  reply
+	}{
+		{name: "live owned enqueue", after: func(string) []string {
+			return []string{claudeEnqueueLine(claudeID, chip)}
+		}, want: queued},
+		{name: "user started after enqueue", after: func(cwd string) []string {
+			return []string{claudeEnqueueLine(claudeID, chip), claudeUserLine(cwd, prompt)}
+		}, want: delivered},
+		{name: "queued command started after enqueue", after: func(string) []string {
+			line, _ := json.Marshal(map[string]any{"type": "attachment", "attachment": map[string]any{"type": "queued_command", "prompt": prompt}})
+			return []string{claudeEnqueueLine(claudeID, chip), string(line)}
+		}, want: delivered},
+		{name: "tool result does not start queued input", after: func(string) []string {
+			line := `{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tool-1","content":"done"}]}}`
+			return []string{claudeEnqueueLine(claudeID, chip), line}
+		}, want: queued},
+		{name: "same folded enqueue twice", after: func(string) []string {
+			return []string{claudeEnqueueLine(claudeID, chip), claudeEnqueueLine(claudeID, chip)}
+		}, want: delivered},
+		{name: "another folded draft", after: func(cwd string) []string {
+			return []string{claudeEnqueueLine(claudeID, "[Pasted text #8 +2 lines]"), claudeUserLine(cwd, prompt)}
+		}, want: delivered},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n, h, cwd := claudeTerminal(t, proto.StatusWorking)
+			writeClaudeTranscript(t, os.Getenv("HOME"), cwd, claudeID, claudeProgressLines(cwd)...)
+			plain := claudeScreenFixture(t, "claude-2.1.312-empty-162.txt")
+			ansi := claudeScreenFixture(t, "claude-2.1.312-empty-162.ansi")
+			plain = strings.Replace(plain, string([]rune{0x276f, 0x00a0})+"Try \"how do I log an error?\"", string([]rune{0x276f, 0x00a0})+chip, 1)
+			ansi = strings.Replace(ansi, "\x1b[0m\x1b[2mTry \"how do I log an error?\"\x1b[0m", chip, 1)
+			if !strings.Contains(plain, chip) || !strings.Contains(ansi, chip) {
+				t.Fatal("the folded draft fixture was not installed")
+			}
+			var prompted atomic.Bool
+			var once sync.Once
+			wrote := make(chan error, 1)
+			h.setBeforeAnswer(func(method string, _ json.RawMessage) {
+				if method == "agent.prompt" {
+					h.setScreen(plain, ansi)
+					prompted.Store(true)
+				}
+				if method == "pane.read" && prompted.Load() {
+					once.Do(func() {
+						wrote <- appendClaudeTranscriptE(os.Getenv("HOME"), cwd, claudeID, tc.after(cwd)...)
+					})
+				}
+			})
+			params := message("m-folded")
+			params["text"] = prompt
+			read(t, n.ask(send, claudeID, params), tc.want)
+			select {
+			case err := <-wrote:
+				if err != nil {
+					t.Fatalf("append transcript: %v", err)
+				}
+			case <-time.After(patience):
+				t.Fatal("the transcript write did not happen")
+			}
+		})
+	}
+}
+
+// A different folded draft permanently revokes the first draft's ownership,
+// even with unrelated words or when the old placeholder appears again.
+func TestSendClaudeReplacedFoldedDraftDoesNotConfirm(t *testing.T) {
+	const seven = "[Pasted text #7 +2 lines]"
+	const eight = "[Pasted text #8 +2 lines]"
+	for _, tc := range []struct {
+		name, suffix string
+		returnOld    bool
+	}{
+		{name: "replacement enqueue"},
+		{name: "old chip cannot recover", suffix: " unrelated", returnOld: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n, h, cwd := claudeTerminal(t, proto.StatusWorking)
+			writeClaudeTranscript(t, os.Getenv("HOME"), cwd, claudeID, claudeProgressLines(cwd)...)
+			emptyPlain := claudeScreenFixture(t, "claude-2.1.312-empty-162.txt")
+			emptyANSI := claudeScreenFixture(t, "claude-2.1.312-empty-162.ansi")
+			promptText := string([]rune{0x276f, 0x00a0}) + "Try \"how do I log an error?\""
+			ansiPrompt := "\x1b[0m\x1b[2mTry \"how do I log an error?\"\x1b[0m"
+			sevenPlain := strings.Replace(emptyPlain, promptText, string([]rune{0x276f, 0x00a0})+seven, 1)
+			sevenANSI := strings.Replace(emptyANSI, ansiPrompt, seven, 1)
+			eightPlain := strings.Replace(emptyPlain, promptText, string([]rune{0x276f, 0x00a0})+eight+tc.suffix, 1)
+			eightANSI := strings.Replace(emptyANSI, ansiPrompt, eight+tc.suffix, 1)
+			var prompted atomic.Bool
+			var reads atomic.Int32
+			wrote := make(chan error, 1)
+			h.setBeforeAnswer(func(method string, _ json.RawMessage) {
+				if method == "agent.prompt" {
+					h.setScreen(sevenPlain, sevenANSI)
+					prompted.Store(true)
+				}
+				if method != "pane.read" || !prompted.Load() {
+					return
+				}
+				switch reads.Add(1) {
+				case 2:
+					h.setScreen(eightPlain, eightANSI)
+				case 3:
+					if tc.returnOld {
+						h.setScreen(sevenPlain, sevenANSI)
+						wrote <- appendClaudeTranscriptE(os.Getenv("HOME"), cwd, claudeID, claudeEnqueueLine(claudeID, seven))
+						return
+					}
+					h.setScreen(emptyPlain, emptyANSI)
+					wrote <- appendClaudeTranscriptE(os.Getenv("HOME"), cwd, claudeID, claudeEnqueueLine(claudeID, eight))
+				case 4:
+					h.setScreen(emptyPlain, emptyANSI)
+				}
+			})
+			params := message("m-replaced-folded")
+			params["text"] = strings.Repeat("review the folded draft\n", 3)
+			requireQueuedField(t, n.ask(send, claudeID, params), false)
+			select {
+			case err := <-wrote:
+				if err != nil {
+					t.Fatalf("append replacement enqueue: %v", err)
+				}
+			case <-time.After(patience):
+				t.Fatal("the replacement enqueue was not written")
+			}
+			if got := h.typedMethods("agent.prompt"); len(got) != 1 {
+				t.Fatalf("replacement draft caused another prompt: %v", got)
+			}
+		})
+	}
+}
+
+// Equal text already waiting in the same queue does not identify which enqueue
+// belongs to this send, so the successful response leaves queued absent.
+func TestSendClaudeSameTextQueueIsAmbiguous(t *testing.T) {
+	n, h, cwd := claudeTerminal(t, proto.StatusWorking)
+	writeClaudeTranscript(t, os.Getenv("HOME"), cwd, claudeID, claudeProgressLines(cwd)...)
+	h.setBeforeAnswer(func(method string, _ json.RawMessage) {
+		if method == "agent.prompt" {
+			if err := appendClaudeTranscriptE(os.Getenv("HOME"), cwd, claudeID,
+				claudeEnqueueLine(claudeID, "keep going"), claudeEnqueueLine(claudeID, "keep going")); err != nil {
+				t.Errorf("append transcript: %v", err)
+			}
+		}
+	})
+	params := message("m-duplicate")
+	params["text"] = "keep going"
+	read(t, n.ask(send, claudeID, params), delivered)
+}
+
+// An image-only send binds the image chip to the complete upload path generated
+// for this request. The real image argument, not a prewritten path, drives it.
+func TestSendClaudeImageOnlyQueueReceipt(t *testing.T) {
+	n, h, cwd := claudeTerminal(t, proto.StatusWorking)
+	writeClaudeTranscript(t, os.Getenv("HOME"), cwd, claudeID, claudeProgressLines(cwd)...)
+	plain := claudeScreenFixture(t, "claude-2.1.312-empty-162.txt")
+	ansi := claudeScreenFixture(t, "claude-2.1.312-empty-162.ansi")
+	const chip = "[Image #4]"
+	var prompted atomic.Bool
+	var once sync.Once
+	hookErr := make(chan error, 1)
+	wrote := make(chan error, 1)
+	h.setBeforeAnswer(func(method string, raw json.RawMessage) {
+		if method == "agent.prompt" {
+			var params struct {
+				Text string `json:"text"`
+			}
+			if err := json.Unmarshal(raw, &params); err != nil {
+				hookErr <- err
+				return
+			}
+			pathLine := ""
+			for _, line := range strings.Split(params.Text, "\n") {
+				if strings.HasPrefix(line, "path:") {
+					pathLine = line
+				}
+			}
+			if pathLine == "" {
+				hookErr <- errors.New("the typed image has no complete path line")
+				return
+			}
+			box := chip + "\n<attached_images>\n" + pathLine + "\n</attached_images>"
+			draftPlain := strings.Replace(plain, string([]rune{0x276f, 0x00a0})+"Try \"how do I log an error?\"", string([]rune{0x276f, 0x00a0})+box, 1)
+			draftANSI := strings.Replace(ansi, "\x1b[0m\x1b[2mTry \"how do I log an error?\"\x1b[0m", box, 1)
+			h.setScreen(draftPlain, draftANSI)
+			prompted.Store(true)
+		}
+		if method == "pane.read" && prompted.Load() {
+			once.Do(func() {
+				wrote <- appendClaudeTranscriptE(os.Getenv("HOME"), cwd, claudeID, claudeEnqueueLine(claudeID, chip))
+			})
+		}
+	})
+	params := message("m-image-only")
+	params["text"] = ""
+	params["images"] = []proto.Image{{Mime: "image/png", Data: "aW1n"}}
+	read(t, n.ask(send, claudeID, params), queued)
+	select {
+	case err := <-hookErr:
+		t.Fatalf("install image draft: %v", err)
+	default:
+	}
+	select {
+	case err := <-wrote:
+		if err != nil {
+			t.Fatalf("append transcript: %v", err)
+		}
+	case <-time.After(patience):
+		t.Fatal("the image enqueue was not written")
 	}
 }

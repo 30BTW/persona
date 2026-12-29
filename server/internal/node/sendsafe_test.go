@@ -644,25 +644,6 @@ func TestEnsureSubmittedPressesEnterOnceForAStuckPrompt(t *testing.T) {
 	}
 }
 
-func TestStillPromptedIgnoresChips(t *testing.T) {
-	for _, c := range []struct {
-		box, prompted string
-		want          bool
-	}{
-		{"[Image #1]What two colors <attached_images> </attached_images>", "What two colors are in this picture?\n\n<attached_images>\n/x.jpg\n</attached_images>", true},
-		{"[Pasted text #1 +40 lines]", "a long paste", false},
-		{"fix the flaky test", "fix the flaky test", true},
-		{"[Image #1] fix the flaky test", "\n\nfix the flaky test\n\n<attached_images>\n/x.jpg\n</attached_images>", true}, // its first words, not a blank line
-		{"[Image #1]", "<attached_images>\n/x.jpg\n</attached_images>", false},                                             // only a picture: nothing to tell by
-		{"fix", "fix the flaky test", false},
-		{"", "anything", false},
-	} {
-		if got := stillPrompted(c.box, c.prompted); got != c.want {
-			t.Errorf("stillPrompted(%q, %q) = %v", c.box, c.prompted, got)
-		}
-	}
-}
-
 // A prompt of pictures only has no words to tell it by, but its box shows the path: line of each photo the send just
 // saved (keepImagePaths), which nobody else types: that box is the prompt's. A chip alone, another photo's path, or
 // words in front of the block are not.
@@ -677,7 +658,7 @@ func TestPendingPromptKnowsPicturesOnlyByTheirPaths(t *testing.T) {
 		{"[Image #1]<attached_images>\n  path:/u/2026-11-17/ef56ab78.png\n  </attached_images>", false},
 		{"look at this [Image #1]<attached_images>\n  path:/u/2026-11-17/ab12cd34.png\n  </attached_images>", false},
 	} {
-		if got := pendingPrompt(c.box, prompted); got != c.want {
+		if got := claude.PendingPrompt(c.box, prompted); got != c.want {
 			t.Errorf("pendingPrompt(%q, %q) = %v", c.box, prompted, got)
 		}
 	}

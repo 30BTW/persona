@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/node/assistant/tuisubmit"
 )
 
@@ -227,7 +228,7 @@ func (b *tuiBridge) submit(ctx context.Context, text string) error {
 		tuisubmit.WithStrict(strict),
 		tuisubmit.WithClaudeScreen(b.screens),
 		tuisubmit.WithAnchor(b.transcriptAnchor),
-		tuisubmit.WithOwn(func(box string) bool { return pendingPrompt(box, text) }),
+		tuisubmit.WithOwn(func(box string) bool { return claude.PendingPrompt(box, text) }),
 		tuisubmit.WithWarn(func(format string, args ...any) { fmt.Fprintf(b.stderr, format+"\n", args...) }),
 		tuisubmit.WithTypeableTimeout(tuiTypeableWait),
 	)

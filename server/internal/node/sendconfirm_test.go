@@ -343,24 +343,27 @@ func TestPromptWatchIgnoresToolPicturesAndRewrites(t *testing.T) {
 	}
 }
 
-// Only a text Claude may collapse into a `[Pasted text #n …]` placeholder takes one in the box for itself: another's
-// paste over a short prompt gets no Enter.
-func TestLongPaste(t *testing.T) {
-	for _, c := range []struct {
-		text string
-		want bool
-	}{
-		{"fix the flaky test", false},
-		{"fix the flaky test\n\n<attached_images>\n/a.png\n/b.png\n</attached_images>", false},
-		{"fix the flaky test\n\n<attached_images>\n/a.png\npath:/a.png\n</attached_images>", true},  // its path: lines stay in the paste
-		{"fix the flaky test\n\n<attached_images>\n/a.png\npath: /a.png\n</attached_images>", true}, // as nodes before #4361 wrote it
-		{"<attached_images>\n/a.png\npath:/a.png\n</attached_images>", false},                       // pictures only: nothing to tell by
-		{"one\ntwo\nthree", true},
-		{strings.Repeat("长", 800), true},
-	} {
-		if got := longPaste(c.text); got != c.want {
-			t.Errorf("longPaste(%q) = %v", c.text, got)
-		}
+func TestPromptWatchReplacedFoldedDraft(t *testing.T) {
+	prompt := strings.Repeat("review the draft\n", 3)
+	w := &promptWatch{prompt: prompt, want: echoWords(prompt)}
+	w.noteBox("[Pasted text #7 +2 lines]", prompt)
+	w.noteBox("[Pasted text #8 +2 lines]", prompt)
+	line := []byte(`{"type":"queue-operation","operation":"enqueue","content":"[Pasted text #8 +2 lines]"}`)
+	if w.isPrompt(line, 0) {
+		t.Fatal("a replacement draft confirmed the original folded prompt")
+	}
+}
+
+func TestLostPromptWatchOmitsQueueReceipt(t *testing.T) {
+	n, _, home, cwd := guideNode(t, true)
+	n.claudeTiming.Grace, n.claudeTiming.Window = 0, 0
+	writeTranscript(t, home, cwd, sidA, time.Now(), `{"type":"queue-operation","operation":"enqueue","content":"keep going"}`)
+	p := n.transcriptPath(sidA)
+	st, _ := os.Stat(p)
+	w := &promptWatch{path: p, identity: st, seen: true, lost: true, enqueued: "keep going", enqueueRaw: "keep going"}
+	ctx, queued := withSendQueued(t.Context())
+	if confirmed, err := n.afterPrompt(ctx, sidA, "w1:p1", "keep going", time.Now(), w); !confirmed || err != nil || *queued {
+		t.Fatalf("confirmed=%v err=%v queued=%v", confirmed, err, *queued)
 	}
 }
 

@@ -24,6 +24,7 @@ const outsideID = "0d000000-0000-4000-8000-00000000000a"
 // claudeInbox is the peer inbox such a Claude Code listens on. It takes each message: the transcript shows it queued.
 type claudeInbox struct {
 	path, transcript string
+	consume          bool
 
 	mu   sync.Mutex
 	read []string // each message's priority and content
@@ -73,6 +74,9 @@ func (in *claudeInbox) serve(t *testing.T, c net.Conn) {
 		in.read = append(in.read, m.Priority+" "+m.Message.Content)
 		in.mu.Unlock()
 		in.write(t, map[string]any{"type": "queue-operation", "operation": "enqueue", "timestamp": "2026-12-01T09:00:10Z", "content": m.Message.Content})
+		if in.consume {
+			in.write(t, map[string]any{"type": "queue-operation", "operation": "dequeue", "timestamp": "2026-12-01T09:00:11Z"})
+		}
 	}
 }
 
@@ -109,7 +113,18 @@ func runClaude(t *testing.T, home string, in *claudeInbox) int {
 		t.Skipf("no process to stand in for Claude Code: %v", err)
 	}
 	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
-	pid := cmd.Process.Pid
+	return writeClaudeProcess(t, home, in, cmd.Process.Pid)
+}
+
+// runOwnerClaude binds outsideID to the test process so its plugin HTTP
+// connection has the same peer identity as the Claude process record.
+func runOwnerClaude(t *testing.T, home string, in *claudeInbox) {
+	t.Helper()
+	writeClaudeProcess(t, home, in, os.Getpid())
+}
+
+func writeClaudeProcess(t *testing.T, home string, in *claudeInbox, pid int) int {
+	t.Helper()
 	file := map[string]any{"sessionId": outsideID, "cwd": home, "kind": "interactive", "entrypoint": "cli", "status": "busy"}
 	dir := filepath.Join(home, ".claude", "sessions")
 	files := map[string]any{strconv.Itoa(pid) + ".json": file}
@@ -179,6 +194,31 @@ func TestInterruptOutsideClaudeSaysWhoStops(t *testing.T) {
 			if len(got) != 1 || !strings.HasPrefix(got[0], peer.Now+" ") || !strings.Contains(got[0], tc.want) || strings.Contains(got[0], tc.never) {
 				t.Fatalf("the inbox read %q", got)
 			}
+		})
+	}
+}
+
+// An inbox message answers queued only while its exact enqueue still waits.
+// Once Claude consumes it, the successful response leaves the field absent.
+func TestSendOutsideClaudeInboxQueueReceipt(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		consume bool
+		queued  bool
+	}{
+		{name: "live enqueue", queued: true},
+		{name: "consumed enqueue", consume: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n := startNode(t, nil)
+			home := filepath.Dir(n.codexHome)
+			in := listenClaudeInbox(t, home)
+			in.consume = tc.consume
+			runClaude(t, home, in)
+			n.configure()
+			params := message("m-inbox-" + tc.name)
+			params["text"] = "send this through the inbox"
+			requireQueuedField(t, n.ask(send, outsideID, params), tc.queued)
 		})
 	}
 }

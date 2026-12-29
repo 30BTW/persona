@@ -148,12 +148,12 @@ func Confirm(ctx context.Context, pane, text string, typedAt time.Time, p PaneSe
 				return s, nil // it took the prompt, or came up after it: the caller declines it
 			}
 		}
+		in := screen.ClaudeInput(s)
+		stuck := err == nil && in.Box && in.Draft && p.Stuck(in.Text, text)
 		if t.Window > 0 && p.WatchTook() {
 			return last, nil
 		}
 		confirm := t.Window > 0 && p.WatchUsable() // not a transcript that shrank: it tells nothing more
-		in := screen.ClaudeInput(s)
-		stuck := err == nil && in.Box && in.Draft && p.Stuck(in.Text, text)
 		switch {
 		case stuck && !entered:
 			p.Logf("prompt still in the input box of %s %s after typing, pressing enter", pane, time.Since(typedAt).Round(100*time.Millisecond))

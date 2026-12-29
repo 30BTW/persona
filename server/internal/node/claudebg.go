@@ -387,14 +387,12 @@ func (n *Node) sendOutsideOf(ctx context.Context, id, text string, images []prot
 	}
 	// A session waiting on a question it asked takes the message as its answer: at priority now it ends that wait and
 	// runs the message; queued, it waits behind the question. A permission/dialog wait queues as before.
-	var offset int64
+	anchor := peer.NewTranscriptAnchor("")
 	priority := cmp.Or(forced, peerNext)
 	if path := n.transcriptPath(id); path != "" {
-		if st, err := os.Stat(path); err == nil {
-			offset = st.Size()
-			if forced == "" && !slash && n.pendingOutsideAsk(c) != nil {
-				priority = peerNow
-			}
+		anchor = peer.NewTranscriptAnchor(path)
+		if anchor.Identity != nil && forced == "" && !slash && n.pendingOutsideAsk(c) != nil {
+			priority = peerNow
 		}
 	}
 	noteWait := func() { // it took the message while a dialog only the computer answers is up
@@ -407,9 +405,6 @@ func (n *Node) sendOutsideOf(ctx context.Context, id, text string, images []prot
 		took, why := n.ccPluginSend(ctx, c, id, text)
 		if took {
 			log.Printf("send %s: claude %d (%s) took it as the user's input through Persona's plugin", id, c.pid, c.Entrypoint)
-			if claude.TurnHeld(c.Status) {
-				markSendQueued(ctx) // it runs when the turn ends
-			}
 			noteWait()
 			owner.as, owner.reason = deliveredUserInput, ""
 			return true, nil
@@ -427,7 +422,7 @@ func (n *Node) sendOutsideOf(ctx context.Context, id, text string, images []prot
 		}
 		return false, nil
 	}
-	taken, refused, err := n.putInInbox(ctx, c, p, id, text, priority, peer.QuotedExecutable(n.bin, n.exe), offset)
+	taken, refused, err := n.putInInbox(ctx, c, p, id, text, priority, peer.QuotedExecutable(n.bin, n.exe), anchor)
 	switch {
 	case refused != nil:
 		log.Printf("send %s: claude %d's inbox refused: %v", id, c.pid, err)
@@ -435,6 +430,10 @@ func (n *Node) sendOutsideOf(ctx context.Context, id, text string, images []prot
 	case taken:
 		log.Printf("send %s: claude %d (%s) took it through its inbox (%s)", id, c.pid, c.Entrypoint, priority)
 		if priority == peerNext {
+			obs := peer.ObservePeerTranscriptFile(anchor, text)
+			if claude.VerifyPeerEnqueueLive(obs) {
+				markSendQueued(ctx)
+			}
 			noteWait()
 		}
 		return true, nil
@@ -445,10 +444,10 @@ func (n *Node) sendOutsideOf(ctx context.Context, id, text string, images []prot
 	if owner == nil {
 		// Keep the hold notice with the record so the pane-less held card shows the reason and is projected once known.
 		at := time.Now()
-		cause, held := peer.HeldNotice(n.transcriptPath(id), offset)
-		n.heldSends.add(id, text, peer.RelayFromOf(ctx), cause, held, at, offset)
+		cause, held := peer.HeldNotice(n.transcriptPath(id), anchor.Offset)
+		n.heldSends.add(id, text, peer.RelayFromOf(ctx), cause, held, at, anchor.Offset)
 	}
-	_, held := peer.HeldNotice(n.transcriptPath(id), offset)
+	_, held := peer.HeldNotice(n.transcriptPath(id), anchor.Offset)
 	if held {
 		log.Printf("send %s: written to claude %d's inbox, not taken within %s: it holds it for approval at the computer", id, c.pid, peerConfirmWait)
 	} else {
@@ -460,7 +459,7 @@ func (n *Node) sendOutsideOf(ctx context.Context, id, text string, images []prot
 // putInInbox writes text to the peer inbox p of claude c and waits for session id's transcript to show it past offset.
 // refused is the inbox's answer when nothing reached the session. The owner's own words read as the user's; any other
 // message names its sender, with executable for the reply.
-func (n *Node) putInInbox(ctx context.Context, c claudeProc, p peer.Peer, id, text, priority, executable string, offset int64) (taken bool, refused, err error) {
+func (n *Node) putInInbox(ctx context.Context, c claudeProc, p peer.Peer, id, text, priority, executable string, anchor peer.TranscriptAnchor) (taken bool, refused, err error) {
 	voice := peer.NewVoice(true, "", "", "", "")
 	if ownerDeliveryOf(ctx) == nil {
 		from := peer.RelayFromOf(ctx)
@@ -472,7 +471,7 @@ func (n *Node) putInInbox(ctx context.Context, c claudeProc, p peer.Peer, id, te
 	if errors.As(err, &pe) {
 		return false, refusal(pe.Code(), pe.Message(), map[string]any{"pid": c.pid}), err
 	}
-	return peer.Taken(ctx, func() string { return n.transcriptPath(id) }, offset, text, peerConfirmWait), nil, err
+	return peer.Taken(ctx, func() string { return n.transcriptPath(id) }, anchor.Offset, text, peerConfirmWait), nil, err
 }
 
 // inboxUntaken is the error of a message written to an inbox and not taken in time: held there for approval, or not known.
@@ -635,16 +634,13 @@ func (n *Node) interruptOutside(ctx context.Context, id string) (handled bool, e
 	if !claude.TurnHeld(c.Status) {
 		return true, nil // at rest: nothing to stop, nothing sent
 	}
-	var offset int64
-	if st, err := os.Stat(n.transcriptPath(id)); err == nil {
-		offset = st.Size()
-	}
+	anchor := peer.NewTranscriptAnchor(n.transcriptPath(id))
 	// The owner's Stop says the user pressed it; any other says Persona asked.
 	stop := prompts.PeerStop()
 	if !owner {
 		stop = prompts.PeerRelayStop()
 	}
-	taken, refused, err := n.putInInbox(ctx, c, p, id, stop, peerNow, "", offset)
+	taken, refused, err := n.putInInbox(ctx, c, p, id, stop, peerNow, "", anchor)
 	switch {
 	case refused != nil:
 		return true, refused
@@ -654,7 +650,7 @@ func (n *Node) interruptOutside(ctx context.Context, id string) (handled bool, e
 	case err != nil:
 		return true, uncertain(err)
 	}
-	_, held := peer.HeldNotice(n.transcriptPath(id), offset)
+	_, held := peer.HeldNotice(n.transcriptPath(id), anchor.Offset)
 	return true, inboxUntaken(held)
 }
 
