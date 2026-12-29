@@ -81,7 +81,7 @@ func TestLaneHistory(t *testing.T) {
 		lw := newLaneWriter(io.Discard, nil, nil, nil)
 		lw.win.cwnd = windowMin + r.IntN(2048)
 		bulk := historyLine(t, lw, route{LaneBulk, true}, large)
-		for lw.win.canSend(lw.win.frameSize()) {
+		for lw.win.canSendFor(LaneBulk, lw.win.frameSize()) {
 			lw.fillLocked(nil, nil, now)
 		}
 		ctrl := historyLine(t, lw, controlRoute, []byte("ping"))
@@ -374,10 +374,11 @@ func TestLaneFormalBounds(t *testing.T) {
 	for _, remaining := range []int{0, 1, 20, bulkFrameMin - 1} {
 		filteredSize := bulkFrameMin
 		lw := newLaneWriter(io.Discard, nil, nil, func([]byte) []byte { return bytes.Repeat([]byte("a"), filteredSize) })
-		lw.win.inFlight = lw.win.cwnd - remaining
+		limit := lw.win.limitFor(LaneBulk)
+		lw.win.inFlight = limit - remaining
 		l := historyLine(t, lw, route{LaneBulk, true}, []byte("x"))
 		b, _ := lw.fillLocked(nil, nil, now)
-		if len(b) != 0 || l.started || lw.win.inFlight != lw.win.cwnd-remaining {
+		if len(b) != 0 || l.started || lw.win.inFlight != limit-remaining {
 			t.Fatalf("Z06: %d bytes admitted with room %d", len(b), remaining)
 		}
 		if remaining == 20 {

@@ -178,7 +178,7 @@ func testCreditWindow(t *testing.T, lane Lane) {
 		eventually(t, func() bool {
 			lw.mu.Lock()
 			defer lw.mu.Unlock()
-			return !lw.busy && lw.win.inFlight > 0 && lw.win.inFlight+lw.win.frameSize() > lw.win.cwnd
+			return !lw.busy && lw.win.inFlight > 0 && !lw.win.roomFor(lane, lw.win.frameSize())
 		})
 		return sink.Len()
 	}

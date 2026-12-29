@@ -239,7 +239,7 @@ func (lw *laneWriter) acked(seq uint64, at uint32) error {
 	now := time.Now()
 	lw.dropKeptLocked(seq, now)
 	lw.win.acked(seq, at, now)
-	if len(lw.lanes[LaneInteractive].lines)+len(lw.lanes[LaneBulk].lines) > 0 { // what may wait for credit
+	if len(lw.lanes[LaneControl].lines)+len(lw.lanes[LaneInteractive].lines)+len(lw.lanes[LaneBulk].lines) > 0 { // what may wait for credit
 		lw.poke()
 	}
 	return nil
@@ -416,7 +416,9 @@ func (lw *laneWriter) fillLocked(batch []byte, finished []*outLine, now time.Tim
 		}
 		if l.credit {
 			lw.win.wrote(lw.seq, n, now, n == lw.most(l))
-			creditBytes += frameHeader + n
+			if l.lane != LaneControl {
+				creditBytes += frameHeader + n
+			}
 		}
 		if fin {
 			q := &lw.lanes[l.lane]
@@ -457,7 +459,7 @@ choose:
 		if !q.fifo {
 			long = q.long(lw.most, false)
 		}
-		if long != nil && long.credit && !lw.win.room(min(long.left(), lw.most(long))) {
+		if long != nil && long.credit && !lw.win.roomFor(lane, min(long.left(), lw.most(long))) {
 			// An uncredited reply can progress beside a credit-stalled request.
 			beside = q.long(lw.most, true)
 		}
@@ -477,10 +479,10 @@ choose:
 			n := min(left, most)
 			var filtered []byte
 			if !l.started && lw.filter != nil {
-				if !first && (frameHeader+n > room || l.credit && frameHeader+n > creditRoom) {
+				if !first && (frameHeader+n > room || l.credit && lane != LaneControl && frameHeader+n > creditRoom) {
 					return nil, 0 // filter the deferred line with the rules in effect in its next batch
 				}
-				if l.hint == 0 && l.credit && !lw.win.canSend(n) {
+				if l.hint == 0 && l.credit && !lw.win.canSendFor(lane, n) {
 					continue
 				}
 				var err error
@@ -489,7 +491,7 @@ choose:
 				// Give speculative filters their own bytes, including filters that rewrite in place.
 				competing := long != nil && l != long && l != beside
 				if l.keepOriginal || competing || !first && frameHeader+most > room ||
-					l.credit && (!lw.win.room(most) || !first && frameHeader+most > creditRoom) {
+					l.credit && (!lw.win.roomFor(lane, most) || !first && lane != LaneControl && frameHeader+most > creditRoom) {
 					input = bytes.Clone(input)
 				}
 				filtered, err = lw.filterLine(input)
@@ -507,10 +509,10 @@ choose:
 				}
 				n = min(l.hint, most)
 			}
-			if l.credit && !lw.win.canSend(n) {
+			if l.credit && !lw.win.canSendFor(lane, n) {
 				continue // an uncredited line of the lane can still go
 			}
-			if !first && (frameHeader+n > room || l.credit && frameHeader+n > creditRoom) {
+			if !first && (frameHeader+n > room || l.credit && lane != LaneControl && frameHeader+n > creditRoom) {
 				return nil, 0 // the next frame in priority goes first in the next write
 			}
 			if !l.started {
@@ -639,10 +641,10 @@ func sizeText(n int64) string {
 	return fmt.Sprintf("%dB", n)
 }
 
-// most is the most a frame of l carries now: a quarter of the window when it waits for credit.
+// most is the most a frame of l carries now: sized to the lane's credit window when it waits for credit.
 func (lw *laneWriter) most(l *outLine) int {
 	if l.credit {
-		return lw.win.frameSize()
+		return lw.win.frameSizeFor(l.lane)
 	}
 	return framePayloadMax
 }
@@ -900,12 +902,13 @@ type sentFrame struct {
 }
 
 const (
-	windowInit     = 32 << 10
-	windowMin      = 8 << 10
-	windowMax      = 4 << 20
-	bulkFrameMin   = 4 << 10
-	queueTarget    = 100 * time.Millisecond
-	maxSentEntries = 4096
+	windowInit           = 32 << 10
+	windowMin            = 8 << 10
+	windowMax            = 4 << 20
+	bulkFrameMin         = 4 << 10
+	controlCreditReserve = 4 << 10
+	queueTarget          = 100 * time.Millisecond
+	maxSentEntries       = 4096
 )
 
 func newCreditWindow() creditWindow { return creditWindow{cwnd: windowInit} }
@@ -944,12 +947,58 @@ func addDuration(a, b time.Duration) time.Duration {
 	return min(a, time.Duration(math.MaxInt64)-b) + b
 }
 
+// controlReserve returns the credit floor kept for LaneControl frames.
+// When cwnd is small (<= 2*controlCreditReserve), the reserve is clamped to
+// cwnd/2 so non-control lanes keep at least ceil(cwnd/2) bytes of headroom
+// (at least 1 byte whenever cwnd > 0) and never deadlock when lane 0 is idle.
+func (w *creditWindow) controlReserve() int {
+	if w.cwnd <= 0 {
+		return 0
+	}
+	return min(controlCreditReserve, w.cwnd/2)
+}
+
+// limitFor returns the maximum in-flight bytes a credited frame on lane may
+// reach. LaneControl may use the full cwnd; lower-priority lanes stop at
+// cwnd - controlReserve() so control traffic keeps dedicated credit headroom.
+func (w *creditWindow) limitFor(lane Lane) int {
+	if w.cwnd <= 0 {
+		return 0
+	}
+	if lane == LaneControl {
+		return w.cwnd
+	}
+	return w.cwnd - w.controlReserve()
+}
+
 func (w *creditWindow) frameSize() int {
 	n := w.cwnd / 4
 	if w.rate > 0 {
 		n = min(n, w.bytesAtRate(queueTarget.Seconds()))
 	}
-	return min(max(n, bulkFrameMin), framePayloadMax)
+	limit := w.limitFor(LaneBulk)
+	if limit <= 0 {
+		return bulkFrameMin
+	}
+	minFrame := min(bulkFrameMin, limit)
+	return min(max(n, minFrame), min(framePayloadMax, limit))
+}
+
+// frameSizeFor returns the maximum payload size for a credited frame on lane.
+// Credited LaneControl frames fragment to the reserved floor so they fit even
+// when lower-priority lanes have saturated cwnd - controlReserve().
+func (w *creditWindow) frameSizeFor(lane Lane) int {
+	if lane == LaneControl {
+		limit := w.limitFor(LaneControl)
+		if limit <= 0 {
+			return bulkFrameMin
+		}
+		if reserve := w.controlReserve(); reserve > 0 {
+			return min(reserve, framePayloadMax)
+		}
+		return min(limit, framePayloadMax)
+	}
+	return w.frameSize()
 }
 
 func (w *creditWindow) canSend(n int) bool {
@@ -961,6 +1010,22 @@ func (w *creditWindow) canSend(n int) bool {
 }
 
 func (w *creditWindow) room(n int) bool { return w.inFlight == 0 || w.inFlight+n <= w.cwnd }
+
+func (w *creditWindow) canSendFor(lane Lane, n int) bool {
+	if w.roomFor(lane, n) {
+		return true
+	}
+	w.limited = true
+	return false
+}
+
+func (w *creditWindow) roomFor(lane Lane, n int) bool {
+	limit := w.limitFor(lane)
+	if limit <= 0 {
+		return false
+	}
+	return w.inFlight+n <= limit
+}
 
 func (w *creditWindow) wrote(seq uint64, n int, at time.Time, full bool) {
 	w.inFlight += n
