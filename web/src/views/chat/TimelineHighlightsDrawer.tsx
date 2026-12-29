@@ -59,7 +59,8 @@ export function TimelineHighlightsDrawer({
   const chipsRow = useSidewaysRow({ chosen: filter });
   const panelRef = useRef<HTMLDivElement>(null);
   const attemptedRef = useRef<Set<string>>(new Set());
-  const inFlightRef = useRef<Set<string>>(new Set());
+  const inFlightRef = useRef<Map<string, { token: number; sawLoading: boolean }>>(new Map());
+  const requestSeqRef = useRef(0);
   const generationRef = useRef(0);
   const onPreviewRef = useRef(onPreview);
   onPreviewRef.current = onPreview;
@@ -106,10 +107,23 @@ export function TimelineHighlightsDrawer({
   }, [open, rows, previewAt]);
 
   const requestRows = useCallback((targets: readonly { tick: NavRailTick; index: number }[], retry: boolean) => {
-    const active = targets.filter((row) => !inFlightRef.current.has(row.tick.id));
+    const active = targets.filter((row) => {
+      const entry = inFlightRef.current.get(row.tick.id);
+      if (!entry) return true;
+      const read = previewAtRef.current?.(row.index);
+      if (read?.loading) {
+        entry.sawLoading = true;
+        return false;
+      }
+      // When backed by previewAt, an earlier chunk of a bulk read can settle or fail while later chunks are still running.
+      if (entry.sawLoading && read && !read.loading) {
+        inFlightRef.current.delete(row.tick.id);
+        return true;
+      }
+      return false;
+    });
     if (!active.length) return;
     const run = generationRef.current;
-    const ids = active.map((row) => row.tick.id);
     const clearLocalFailed = (clearIds: readonly string[]) => {
       setLocalFailed((prev) => {
         if (!clearIds.some((id) => prev.has(id))) return prev;
@@ -126,27 +140,34 @@ export function TimelineHighlightsDrawer({
         return next;
       });
     };
-    const track = (trackedIds: readonly string[], pendingRead: boolean | void | Promise<void>) => {
+    const track = (trackedRows: readonly { tick: NavRailTick; index: number }[], pendingRead: boolean | void | Promise<void>) => {
       if (pendingRead === false) return;
-      for (const id of trackedIds) {
-        attemptedRef.current.add(id);
-        inFlightRef.current.add(id);
+      const token = ++requestSeqRef.current;
+      const trackedIds = trackedRows.map((row) => row.tick.id);
+      for (const row of trackedRows) {
+        attemptedRef.current.add(row.tick.id);
+        inFlightRef.current.set(row.tick.id, {
+          token,
+          sawLoading: Boolean(previewAtRef.current?.(row.index)?.loading),
+        });
       }
       if (retry) clearLocalFailed(trackedIds);
       void Promise.resolve(pendingRead).catch(() => markFailed(trackedIds)).finally(() => {
         if (generationRef.current !== run) return;
-        for (const id of trackedIds) inFlightRef.current.delete(id);
+        for (const id of trackedIds) {
+          if (inFlightRef.current.get(id)?.token === token) inFlightRef.current.delete(id);
+        }
       });
     };
     const batch = onPreviewsRef.current;
     if (batch) {
-      track(ids, batch(active.map((row) => row.index), retry));
+      track(active, batch(active.map((row) => row.index), retry));
       return;
     }
     const single = onPreviewRef.current;
     if (!single) return;
     for (const row of active) {
-      track([row.tick.id], single(row.index, retry));
+      track([row], single(row.index, retry));
     }
   }, []);
 
@@ -261,7 +282,7 @@ export function TimelineHighlightsDrawer({
             <button
               type="button"
               data-drawer-retry-failed
-              className="nav-hl-bucket-expand shrink-0 whitespace-nowrap"
+              className="touch-hit nav-hl-bucket-expand shrink-0 whitespace-nowrap"
               onClick={() => retry(failedRows)}
             >
               {t("chat-navrail.bucket_retry")}
@@ -322,7 +343,7 @@ export function TimelineHighlightsDrawer({
                     type="button"
                     data-drawer-preview-retry={tick.id}
                     aria-label={`${t("chat-navrail.bucket_retry")} (${fallbackTitle})`}
-                    className={cx("nav-hl-bucket-expand shrink-0 whitespace-nowrap self-center", !starControl && "mr-2")}
+                    className={cx("touch-hit nav-hl-bucket-expand shrink-0 whitespace-nowrap self-center", !starControl && "mr-2")}
                     onClick={() => retry([{ tick: base, index }])}
                   >
                     {t("chat-navrail.bucket_retry")}

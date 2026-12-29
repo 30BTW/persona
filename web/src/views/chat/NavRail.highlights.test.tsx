@@ -1330,4 +1330,264 @@ describe("TimelineHighlightsDrawer preview failure, retry, and session isolation
     expect(previewRequests.calls).toHaveLength(4);
     expect(previewRequests.calls[3].ids).toHaveLength(12);
   });
+
+  it("preserves rail-owned merged-stretch failure state across drawer open and close", async () => {
+    const inputs: UserInputPosition[] = Array.from({ length: 180 }, (_, i) => ({
+      id: `railkeep-u${i + 1}#0`,
+      seq: i * 2 + 1,
+      ...(i === 1 ? { marks: ["starred"] } : i === 2 ? { marks: ["decision"] } : {}),
+    }));
+    const index: UserInputIndex = { total: inputs.length, history: "hist-railkeep", inputs };
+    const ticks: NavRailTick[] = inputs.map((input, i) => ({
+      id: `seg:${input.id}`,
+      seq: input.seq,
+      ordinal: i + 1,
+      preview: "",
+      loadPreview: true,
+      ...(input.marks ? { marks: input.marks } : {}),
+    }));
+    const sc = scrollerWith(1000, 480);
+    let hook!: ReturnType<typeof useInputPreviews>;
+
+    function CombinedRailAndDrawerHost({ drawerOpen }: { drawerOpen: boolean }) {
+      hook = useInputPreviews("m1", "chat-railkeep", "scope-railkeep", index, ticks, () => {}, true);
+      return (
+        <>
+          <NavRail
+            ticks={ticks}
+            total={ticks.length}
+            scroller={sc}
+            onJump={() => {}}
+            onPreview={hook.loadPreview}
+            onPreviews={hook.loadPreviews}
+            previewAt={hook.previewAt}
+            reset="railkeep-rail"
+            highlights
+          />
+          <TimelineHighlightsDrawer
+            open={drawerOpen}
+            onClose={() => {}}
+            ticks={ticks}
+            onJump={() => {}}
+            onPreview={hook.loadPreview}
+            onPreviews={hook.loadDrawerPreviews}
+            previewAt={hook.previewAt}
+            onResetPreviews={hook.resetDrawerPreviews}
+            reset="scope-railkeep"
+          />
+        </>
+      );
+    }
+
+    vi.useFakeTimers();
+    try {
+      act(() => root.render(<CombinedRailAndDrawerHost drawerOpen={false} />));
+      act(() => vi.advanceTimersByTime(50));
+
+      const buckets = [...host.querySelectorAll<HTMLButtonElement>("button[data-bucket]")];
+      expect(buckets.length).toBeGreaterThan(12);
+      act(() => buckets[12].dispatchEvent(new MouseEvent("mouseover", { bubbles: true, relatedTarget: document.body })));
+      act(() => vi.advanceTimersByTime(M.bucketRestMs));
+
+      // Rail merged-stretch card requests 3 ordinary turns and fails.
+      expect(previewRequests.calls).toHaveLength(1);
+      const railReq = previewRequests.calls[0];
+      expect(railReq.ids).toHaveLength(3);
+      const railPositions = railReq.ids.map((id) => inputs.findIndex((inp) => inp.id === id));
+
+      await act(async () => {
+        railReq.reject(new Error("rail transient 503"));
+      });
+      for (const pos of railPositions) {
+        expect(hook.previewAt(pos)?.failed).toBe(true);
+        expect(hook.previewAt(pos)?.loading).toBe(false);
+      }
+      expect(host.querySelector("[data-nav-bucket-retry]")).not.toBeNull();
+      expect(host.querySelector("[data-nav-bucket-skeleton]")).toBeNull();
+
+      // Open drawer while the merged-stretch rail card stays open: rail failures must remain intact.
+      act(() => root.render(<CombinedRailAndDrawerHost drawerOpen />));
+      for (const pos of railPositions) {
+        expect(hook.previewAt(pos)?.failed).toBe(true);
+        expect(hook.previewAt(pos)?.loading).toBe(false);
+      }
+      expect(host.querySelector("[data-nav-bucket-retry]")).not.toBeNull();
+      expect(host.querySelector("[data-nav-bucket-skeleton]")).toBeNull();
+
+      // Drawer starts its own read for important turns (indices 1 and 2) and fails.
+      expect(previewRequests.calls).toHaveLength(2);
+      expect(previewRequests.calls[1].ids).toEqual(["railkeep-u2#0", "railkeep-u3#0"]);
+      await act(async () => {
+        previewRequests.calls[1].reject(new Error("drawer transient 503"));
+      });
+      expect(hook.previewAt(1)?.failed).toBe(true);
+      expect(hook.previewAt(2)?.failed).toBe(true);
+
+      // Close drawer: drawer-owned failures clear, while rail-owned failures stay failed (never stuck in permanent skeleton).
+      act(() => root.render(<CombinedRailAndDrawerHost drawerOpen={false} />));
+      expect(hook.previewAt(1)?.failed).toBe(false);
+      expect(hook.previewAt(2)?.failed).toBe(false);
+      for (const pos of railPositions) {
+        expect(hook.previewAt(pos)?.failed).toBe(true);
+        expect(hook.previewAt(pos)?.loading).toBe(false);
+      }
+      expect(host.querySelector("[data-nav-bucket-retry]")).not.toBeNull();
+      expect(host.querySelector("[data-nav-bucket-skeleton]")).toBeNull();
+
+      // Clicking the rail card Retry button still recovers the merged stretch cleanly.
+      act(() => host.querySelector<HTMLButtonElement>("[data-nav-bucket-retry]")!.click());
+      expect(previewRequests.calls).toHaveLength(3);
+      expect(previewRequests.calls[2].ids).toEqual(railReq.ids);
+      await act(async () => {
+        previewRequests.calls[2].resolve(
+          railPositions.map((pos, idx) => ({ ...inputs[pos], preview: `Recovered rail ${idx + 1}` })),
+        );
+      });
+      expect(host.querySelector("[data-nav-bucket-retry]")).toBeNull();
+      expect(host.querySelector("[data-nav-bucket-preview]")?.textContent).toContain("Recovered rail 1");
+
+      // Reopening the drawer still performs a fresh read for previously failed drawer turns.
+      act(() => root.render(<CombinedRailAndDrawerHost drawerOpen />));
+      expect(previewRequests.calls).toHaveLength(4);
+      expect(previewRequests.calls[3].ids).toEqual(["railkeep-u2#0", "railkeep-u3#0"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("allows immediate per-row retry of a failed early bulk chunk while later chunks are still in flight", async () => {
+    const { index, ticks } = makeBulkFixture("midchunk", "hist-midchunk");
+    act(() => root.render(<DrawerPreviewHost scope="scope-midchunk" index={index} ticks={ticks} open />));
+    await act(async () => { previewRequests.calls[0].reject(new Error("offline")); });
+    act(() => host.querySelector<HTMLButtonElement>('[data-drawer-filter="starred"]')!.click());
+    await act(async () => { previewRequests.calls[1].reject(new Error("offline")); });
+    act(() => host.querySelector<HTMLButtonElement>('[data-drawer-filter="important"]')!.click());
+    expect(host.querySelectorAll("[data-drawer-turn-failed]")).toHaveLength(24);
+
+    // Start 24-item bulk retry -> chunk 1 (16 items) fires first.
+    act(() => host.querySelector<HTMLButtonElement>("[data-drawer-retry-failed]")!.click());
+    expect(previewRequests.calls).toHaveLength(3);
+    const chunk1 = previewRequests.calls[2];
+    expect(chunk1.ids).toHaveLength(MAX_INPUT_PREVIEWS);
+
+    // Chunk 1 fails while chunk 2 (remaining 8 items) immediately starts and stays in flight.
+    await act(async () => {
+      chunk1.reject(new Error("chunk 1 failed"));
+    });
+    expect(previewRequests.calls).toHaveLength(4);
+    const chunk2 = previewRequests.calls[3];
+    expect(chunk2.ids).toHaveLength(24 - MAX_INPUT_PREVIEWS);
+
+    // Clicking an exposed chunk-1 row Retry button while chunk 2 is still in flight must NOT be a no-op.
+    const row1Retry = host.querySelector<HTMLButtonElement>('[data-drawer-preview-retry="seg:midchunk-u1#0"]')!;
+    expect(row1Retry).not.toBeNull();
+    expect(row1Retry.disabled).toBe(false);
+    act(() => {
+      row1Retry.click();
+      // Rapid double-click on the same row must still be deduplicated.
+      row1Retry.click();
+    });
+    expect(previewRequests.calls).toHaveLength(5);
+    const row1Req = previewRequests.calls[4];
+    expect(row1Req.ids).toEqual(["midchunk-u1#0"]);
+
+    // When chunk 2 finishes while row 1 retry is still in flight, row 1 stays tracked until its own request settles.
+    await act(async () => {
+      chunk2.resolve(index.inputs.slice(MAX_INPUT_PREVIEWS, 24).map((inp, idx) => ({ ...inp, preview: `Chunk2 ok ${idx + 1}` })));
+    });
+    expect(host.querySelector('[data-drawer-turn="seg:midchunk-u17#0"]')?.textContent).toContain("Chunk2 ok 1");
+    expect(host.querySelector('[data-drawer-turn-loading="seg:midchunk-u1#0"]')).not.toBeNull();
+
+    // Resolving row 1's own retry request recovers row 1 cleanly.
+    await act(async () => {
+      row1Req.resolve([{ ...index.inputs[0], preview: "Recovered row 1 during chunk 2" }]);
+    });
+    expect(host.querySelector('[data-drawer-turn="seg:midchunk-u1#0"]')?.textContent).toContain("Recovered row 1 during chunk 2");
+    expect(host.querySelector('[data-drawer-preview-retry="seg:midchunk-u1#0"]')).toBeNull();
+
+    // Token isolation: when an older bulk run settles after a row already started a newer retry,
+    // the older run's finally block must not clear the newer retry's in-flight lock.
+    const iso = makeFixture("iso", "hist-iso");
+    const deferredReads: { resolve: () => void }[] = [];
+    const failedState = new Set<number>([1, 2]);
+    let clearFailedOnStart = true;
+    const customPreviews = vi.fn((indexes: readonly number[]) => {
+      if (clearFailedOnStart) {
+        for (const idx of indexes) failedState.delete(idx);
+      }
+      return new Promise<void>((resolve) => {
+        deferredReads.push({ resolve });
+      });
+    });
+    const customPreviewAt = (at: number) => ({
+      excerpt: undefined,
+      loading: !failedState.has(at),
+      failed: failedState.has(at),
+      settled: false,
+    });
+    const renderIso = () => {
+      act(() => root.render(
+        <TimelineHighlightsDrawer
+          open
+          onClose={() => {}}
+          ticks={iso.ticks}
+          onJump={() => {}}
+          onPreviews={customPreviews}
+          previewAt={customPreviewAt}
+          reset="iso-token"
+        />,
+      ));
+    };
+    renderIso();
+    // Start a bulk retry for both failed rows (run 1): transitions both rows to loading.
+    act(() => host.querySelector<HTMLButtonElement>("[data-drawer-retry-failed]")!.click());
+    expect(customPreviews).toHaveBeenCalledTimes(1);
+    // Chunk 1 settles index 1 as failed while run 1's second chunk is still pending.
+    failedState.add(1);
+    renderIso();
+    // User starts run 2 for index 1 while run 1 is still pending (keep button visible while async state catches up).
+    clearFailedOnStart = false;
+    const isoRowRetry = host.querySelector<HTMLButtonElement>('[data-drawer-preview-retry="seg:iso-u2#0"]')!;
+    act(() => isoRowRetry.click());
+    expect(customPreviews).toHaveBeenCalledTimes(2);
+    // Now run 1 finishes while run 2 is still in flight: run 1's finally must NOT clear run 2's in-flight lock.
+    await act(async () => {
+      deferredReads[0].resolve();
+    });
+    act(() => isoRowRetry.click());
+    expect(customPreviews).toHaveBeenCalledTimes(2);
+    // Once run 2 finishes, index 1 is released and can be retried again.
+    await act(async () => {
+      deferredReads[1].resolve();
+    });
+    act(() => isoRowRetry.click());
+    expect(customPreviews).toHaveBeenCalledTimes(3);
+  });
+
+  it("applies the invisible touch-hit 44x44 target expansion to both banner and per-row retry buttons", async () => {
+    const { index, ticks } = makeFixture("touch", "hist-touch");
+    act(() => root.render(<DrawerPreviewHost scope="scope-touch" index={index} ticks={ticks} open />));
+    await act(async () => {
+      previewRequests.calls[0].reject(new Error("offline"));
+    });
+
+    const bannerRetry = host.querySelector<HTMLButtonElement>("[data-drawer-retry-failed]")!;
+    expect(bannerRetry).not.toBeNull();
+    expect(bannerRetry.classList.contains("nav-hl-bucket-expand")).toBe(true);
+    expect(bannerRetry.classList.contains("touch-hit")).toBe(true);
+
+    const rowRetries = [...host.querySelectorAll<HTMLButtonElement>("[data-drawer-preview-retry]")];
+    expect(rowRetries).toHaveLength(2);
+    for (const btn of rowRetries) {
+      expect(btn.classList.contains("nav-hl-bucket-expand")).toBe(true);
+      expect(btn.classList.contains("touch-hit")).toBe(true);
+    }
+
+    const stylesCss = readFileSync(resolve(import.meta.dirname, "../../styles.css"), "utf8");
+    expect(stylesCss).toContain("@utility touch-hit");
+    expect(stylesCss).toContain("calc(50% - 22px)");
+    const navRailCss = readFileSync(resolve(import.meta.dirname, "./nav-rail.css"), "utf8");
+    const expandRule = navRailCss.match(/\.nav-hl-bucket-expand\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(expandRule).not.toContain("position:");
+  });
 });

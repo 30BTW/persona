@@ -20,7 +20,7 @@ export function useInputPreviews(mid: string, sid: string, scope: string, index:
   const cache = useMemo(() => ({
     resolved: new Map<string, UserInputPosition | undefined>(),
     pending: new Set<string>(),
-    failed: new Set<string>(),
+    failed: new Map<string, PreviewSource>(),
     requests: new Set<PreviewRequest>(),
     unavailable: false,
     disposed: false,
@@ -47,6 +47,7 @@ export function useInputPreviews(mid: string, sid: string, scope: string, index:
       ids: new Set(positions.map(({ id }) => id)),
       source,
     };
+    const { signal } = entry.controller;
     cache.requests.add(entry);
     for (const id of entry.ids) {
       cache.pending.add(id);
@@ -56,11 +57,11 @@ export function useInputPreviews(mid: string, sid: string, scope: string, index:
     return (async () => {
       try {
         for (let offset = 0; offset < positions.length; offset += MAX_INPUT_PREVIEWS) {
-          if (entry.controller.signal.aborted || cache.disposed || cache.unavailable) break;
+          if (signal.aborted || cache.disposed || cache.unavailable) break;
           const batch = positions.slice(offset, offset + MAX_INPUT_PREVIEWS);
           try {
-            const results = await readInputPreviews(reqMid, reqSid, batch, reqIndex.history, entry.controller.signal, reqHighlights);
-            if (entry.controller.signal.aborted || cache.disposed || cache.unavailable) break;
+            const results = await readInputPreviews(reqMid, reqSid, batch, reqIndex.history, signal, reqHighlights);
+            if (signal.aborted || cache.disposed || cache.unavailable) break;
             if (results === "unsupported" || results === "stale") {
               cache.unavailable = true;
               if (results === "stale") reqHistoryChanged();
@@ -70,11 +71,11 @@ export function useInputPreviews(mid: string, sid: string, scope: string, index:
             for (const { id } of batch) cache.resolved.set(id, undefined);
             for (const input of results) cache.resolved.set(input.id, input);
           } catch {
-            if (!entry.controller.signal.aborted && !cache.disposed) {
-              for (const { id } of batch) cache.failed.add(id);
+            if (!signal.aborted && !cache.disposed) {
+              for (const { id } of batch) cache.failed.set(id, source);
             }
           } finally {
-            if (!entry.controller.signal.aborted && !cache.disposed) {
+            if (!signal.aborted && !cache.disposed) {
               for (const { id } of batch) {
                 entry.ids.delete(id);
                 cache.pending.delete(id);
@@ -85,7 +86,7 @@ export function useInputPreviews(mid: string, sid: string, scope: string, index:
         }
       } finally {
         cache.requests.delete(entry);
-        if (!entry.controller.signal.aborted && !cache.disposed && entry.ids.size > 0) {
+        if (!signal.aborted && !cache.disposed && entry.ids.size > 0) {
           for (const id of entry.ids) cache.pending.delete(id);
           entry.ids.clear();
           changed();
@@ -114,14 +115,15 @@ export function useInputPreviews(mid: string, sid: string, scope: string, index:
   const loadPreview = useCallback(async (at: number, retry = true) => {
     const { index: curIndex, ticks: curTicks } = latest.current;
     const target = curIndex?.inputs[at];
-    if (!curIndex || !target || !curTicks[at]?.loadPreview || cache.unavailable || cache.resolved.has(target.id) || cache.pending.has(target.id) || (!retry && cache.failed.has(target.id))) return;
-    const start = Math.max(0, at - NEIGHBORS);
-    const positions = cache.failed.has(target.id)
-      ? [target]
-      : curIndex.inputs.slice(start, at + NEIGHBORS + 1).filter(({ id }, i) =>
-          curTicks[start + i]?.loadPreview && !cache.resolved.has(id) && !cache.pending.has(id) && !cache.failed.has(id));
-    await startRead(positions, "rail");
-  }, [cache, startRead]);
+    if (!target || !curTicks[at]?.loadPreview || cache.resolved.has(target.id) || cache.pending.has(target.id)) return;
+    const ats: number[] = [];
+    if (cache.failed.has(target.id)) {
+      ats.push(at);
+    } else {
+      for (let i = Math.max(0, at - NEIGHBORS), end = Math.min(curIndex.inputs.length, at + NEIGHBORS + 1); i < end; i++) ats.push(i);
+    }
+    await startRead(collectPositions(ats, cache.failed.has(target.id) ? retry : false), "rail");
+  }, [cache, collectPositions, startRead]);
 
   /** Exactly these positions in one read, no neighbours: a merged stretch's few rows. A failed one is asked again unless retry is false. */
   const loadPreviews = useCallback(async (ats: readonly number[], retry = true) => {
@@ -133,7 +135,7 @@ export function useInputPreviews(mid: string, sid: string, scope: string, index:
     return startRead(collectPositions(ats, retry), "drawer") ?? false;
   }, [collectPositions, startRead]);
 
-  /** Abort in-flight drawer reads (leaving rail reads intact) and clear failed markers when the drawer closes or resets. */
+  /** Abort in-flight drawer reads (leaving rail reads intact) and clear only drawer-owned failed markers when the drawer closes or resets. */
   const resetDrawerPreviews = useCallback(() => {
     let dirty = false;
     for (const entry of [...cache.requests]) {
@@ -143,8 +145,9 @@ export function useInputPreviews(mid: string, sid: string, scope: string, index:
       entry.controller.abort();
       dirty = true;
     }
-    if (cache.failed.size > 0) {
-      cache.failed.clear();
+    for (const [id, owner] of cache.failed) {
+      if (owner !== "drawer") continue;
+      cache.failed.delete(id);
       dirty = true;
     }
     if (dirty) changed();
