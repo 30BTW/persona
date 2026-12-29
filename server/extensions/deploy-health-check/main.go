@@ -272,6 +272,12 @@ func (v *Verifier) httpClient() (*http.Client, bool) {
 }
 
 func (v *Verifier) proxyFor(req *http.Request) (*url.URL, error) {
+	// Explicit canonical loopback endpoints are dialed directly: plain HTTP is
+	// allowed for them only because they stay on the local host, and environment
+	// proxy bypass rules do not recognize every accepted loopback spelling.
+	if policy, ok := req.Context().Value(dialContextKey{}).(dialTargetPolicy); ok && policy.allowDirectLoopback {
+		return nil, nil
+	}
 	if v.proxyFunc != nil {
 		return v.proxyFunc(req)
 	}
@@ -336,14 +342,14 @@ func (v *Verifier) Check(ctx context.Context, p wire.DeployCheckParams) (wire.De
 		return wire.DeployCheckResult{}, &ext.Error{Code: wire.DeployErrorCodeFailed, Message: "invalid endpoint url"}
 	}
 	if usesSafeDial {
-		proxyURL, proxyErr := v.proxyFor(req)
-		if proxyErr != nil {
-			return wire.DeployCheckResult{}, &ext.Error{Code: wire.DeployErrorCodeFailed, Message: "invalid proxy configuration"}
-		}
-		policy := dialTargetPolicy{
-			viaProxy:            proxyURL != nil,
-			proxyHostPort:       canonicalProxyAddr(proxyURL),
-			allowDirectLoopback: endpoint.allowDirectLoopback,
+		policy := dialTargetPolicy{allowDirectLoopback: endpoint.allowDirectLoopback}
+		if !endpoint.allowDirectLoopback {
+			proxyURL, proxyErr := v.proxyFor(req)
+			if proxyErr != nil {
+				return wire.DeployCheckResult{}, &ext.Error{Code: wire.DeployErrorCodeFailed, Message: "invalid proxy configuration"}
+			}
+			policy.viaProxy = proxyURL != nil
+			policy.proxyHostPort = canonicalProxyAddr(proxyURL)
 		}
 		req = req.WithContext(context.WithValue(reqCtx, dialContextKey{}, policy))
 	}
