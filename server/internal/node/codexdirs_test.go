@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/codexapptest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/testhome"
 )
@@ -427,4 +428,10 @@ func TestPruneStaleCodexHomesClosesRemoteAndClearsState(t *testing.T) {
 	default:
 		t.Fatal("remote connection was not closed")
 	}
+}
+
+func TestCodexRegistrationDuringSlowRolloutLookup(t *testing.T) {
+	n := remoteTestNode(t)
+	codexapptest.CheckRegistration(t, n.codexHome(), n.registerCodexPath, n.registerCodexAssistant,
+		func(id string) (string, bool) { src, ok := n.codexSource(id); return src.path, ok }, n.setBlockedCodexDirs)
 }

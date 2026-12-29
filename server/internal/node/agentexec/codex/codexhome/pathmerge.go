@@ -1,6 +1,8 @@
 package codexhome
 
 import (
+	"errors"
+	"io/fs"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -18,6 +20,25 @@ type pathStat struct {
 	OK      bool
 	Missing bool
 	ModTime int64 // unix nanos; compared only when both stats are OK
+}
+
+// ResolveRolloutPath reads metadata only when the paths disagree. The caller
+// must recheck the registry entry after this potentially slow operation.
+func ResolveRolloutPath(oldPath, path string, stat func(string) (fs.FileInfo, error)) string {
+	if path == "" {
+		return oldPath
+	}
+	if oldPath == "" || oldPath == path {
+		return path
+	}
+	fact := func(name string) PathStat {
+		info, err := stat(name)
+		if err != nil {
+			return PathStat{Missing: errors.Is(err, fs.ErrNotExist)}
+		}
+		return PathStat{OK: true, ModTime: info.ModTime().UnixNano()}
+	}
+	return MergeRolloutPath(oldPath, path, fact(oldPath), fact(path))
 }
 
 // MergeRolloutPath decides which cached rollout path a registry registration

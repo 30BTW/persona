@@ -38,37 +38,20 @@ func TestCodexRegisterCanonicalHealsWinExtendedPath(t *testing.T) {
 
 	n := remoteTestNode(t)
 	home := n.codexHome()
-
-	// 1. Registering a \\?\ path directly stores the unprefixed path.
-	id := n.registerCanonicalCodex(home, thread, verbatim)
-	if id == "" {
-		t.Fatal("registerCanonicalCodex returned empty id")
-	}
-	if src, ok := n.codexSource(id); !ok || src.path != plain {
-		t.Fatalf("registered path = %q (ok=%v), want %q", src.path, ok, plain)
-	}
-
-	// 2. If an older entry already held \\?\..., re-registering the normal path heals it instead of letting
-	//    the '\\' (0x5C) > 'C' (0x43) tiebreaker keep the verbatim prefix.
-	n.codices.mu.Lock()
-	n.codices.threads[id] = codexSource{home: home, thread: thread, path: verbatim}
-	n.codices.mu.Unlock()
-
-	if gotID := n.registerCanonicalCodex(home, thread, plain); gotID != id {
-		t.Fatalf("registerCanonicalCodex id = %q, want %q", gotID, id)
-	}
-	if src, ok := n.codexSource(id); !ok || src.path != plain {
-		t.Fatalf("healed path = %q (ok=%v), want %q", src.path, ok, plain)
-	}
-
-	// 3. Even an empty-path refresh heals a previously prefixed entry.
-	n.codices.mu.Lock()
-	n.codices.threads[id] = codexSource{home: home, thread: thread, path: verbatim}
-	n.codices.mu.Unlock()
-
-	n.registerCanonicalCodex(home, thread, "")
-	if src, ok := n.codexSource(id); !ok || src.path != plain {
-		t.Fatalf("empty-path refresh healed path = %q (ok=%v), want %q", src.path, ok, plain)
+	id := codexSourceID(home, thread, n.codexInventory().LegacyHome)
+	// Check direct registration and healing a stale registry entry with or without a new path.
+	for _, candidate := range []string{verbatim, plain, ""} {
+		if candidate != verbatim {
+			n.codices.mu.Lock()
+			n.codices.threads[id] = codexSource{home: home, thread: thread, path: verbatim}
+			n.codices.mu.Unlock()
+		}
+		if got := n.registerCanonicalCodex(home, thread, candidate); got == "" || got != id {
+			t.Fatalf("register %q = %q, want %q", candidate, got, id)
+		}
+		if src, ok := n.codexSource(id); !ok || src.path != plain {
+			t.Fatalf("register %q stored %q (ok=%v), want %q", candidate, src.path, ok, plain)
+		}
 	}
 }
 

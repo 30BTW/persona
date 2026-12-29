@@ -32,11 +32,18 @@ func (n *Node) codexDirBlockedBy(raw, canon, def, legacy string, patterns []stri
 
 // codexDirBlockedLocked checks whether home matches the active blocklist. Caller holds n.codices.mu.
 func (n *Node) codexDirBlockedLocked(home string) bool {
-	if n == nil || n.codices == nil || len(n.codices.blockedDirs) == 0 {
+	if n == nil || n.codices == nil {
 		return false
 	}
-	def, legacy := n.defaultCodexHomesLocked(nil)
-	return n.codexDirBlockedBy(home, canonicalCodexHome(home, n.home), def, legacy, n.codices.blockedDirs, nil)
+	return n.codexDirBlockedWith(home, n.codices.config.LegacyHome, n.codices.blockedDirs, nil)
+}
+
+func (n *Node) codexDirBlockedWith(home, legacy string, patterns []string, pass *codexListPass) bool {
+	if len(patterns) == 0 {
+		return false
+	}
+	def := canonicalCodexHomeIn(n.codexHome(), n.home, pass)
+	return n.codexDirBlockedBy(home, canonicalCodexHomeIn(home, n.home, pass), def, legacy, patterns, pass)
 }
 
 // codexDirBlocked reports whether home matches any blocked Codex directory pattern. The default home is never blocked.
@@ -51,14 +58,9 @@ func (n *Node) codexDirBlockedIn(home string, pass *codexListPass) bool {
 		return false
 	}
 	n.codices.mu.Lock()
-	if len(n.codices.blockedDirs) == 0 {
-		n.codices.mu.Unlock()
-		return false
-	}
-	patterns := slices.Clone(n.codices.blockedDirs)
-	def, legacy := n.defaultCodexHomesLocked(pass)
+	legacy, patterns := n.codices.config.LegacyHome, slices.Clone(n.codices.blockedDirs)
 	n.codices.mu.Unlock()
-	return n.codexDirBlockedBy(home, canonicalCodexHomeIn(home, n.home, pass), def, legacy, patterns, pass)
+	return n.codexDirBlockedWith(home, legacy, patterns, pass)
 }
 
 // setBlockedCodexDirs applies the hub's blocked Codex directory patterns (node.configure codex_dirs_blocked),
