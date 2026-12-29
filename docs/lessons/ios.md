@@ -88,6 +88,10 @@ archives), and give each value the App cannot work without a release check that 
   the hash, so `native/app-core/scripts/build-apple.sh`'s input hash held each worktree's root and no worktree could use
   another's build. Hash `< <file>`, name each file by its path in the checkout, and add what the environment changes
   about the output (SDKs, `RUSTFLAGS`, deployment targets) before sharing the result.
+- **Sharing a compiler cache does not make absolute paths interchangeable.** Xcode can show the checkout under
+  `/tmp` while a local Swift package reaches the scanner under `/private/tmp`. Map the real worktree path for both
+  Swift and Clang, and map external build and package directories too. Check hits from a second clean worktree, not
+  from reusing DerivedData (`docs/operations/testing.md`, "Shared Xcode compilation cache", #48777).
 - **A slice-only framework in the worktree breaks the next build for another platform.** After `sim.sh` asked for the
   Rust core's simulator slice only, Xcode building for a phone or "My Mac (Designed for iPad)" stopped with "no library
   for this platform was found in PersonaCoreC.xcframework", which reads like a broken build. Every way the builder leaves

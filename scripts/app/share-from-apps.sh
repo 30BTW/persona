@@ -61,7 +61,8 @@ xcrun simctl ui "$SIM" appearance "$APPEARANCE"
 unset PERSONA_LEAN_DEV_BUILD
 cd apple && xcodegen generate -q
 TEST_RUNNER_PERSONA_MOCK_HUB="http://127.0.0.1:$PORT" TEST_RUNNER_PERSONA_SHOTS="$SHOTS" TEST_RUNNER_PERSONA_SHOTS_APPEARANCE="$APPEARANCE" \
-  xcodebuild test -project Persona.xcodeproj -scheme Persona -destination "id=$SIM" -derivedDataPath ../build/DerivedData \
+  python3 ../scripts/app/xcode_cache.py xcodebuild test -project Persona.xcodeproj -scheme Persona -destination "id=$SIM" \
+  -derivedDataPath ../build/DerivedData \
   -parallel-testing-enabled NO -only-testing:"$ONLY" >"$WORK/test.log" 2>&1
 STATUS=$?
 cp "$WORK/test.log" "${TMPDIR:-/tmp}/share-from-apps-$APPEARANCE.log"

@@ -24,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # scripts/, for ho
 import host_bash  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
-COPIED = ('scripts/app/mac-link.sh', 'scripts/persona_config.py', 'scripts/persona_identity.py',
+COPIED = ('scripts/app/mac-link.sh', 'scripts/app/xcode_cache.py', 'scripts/persona_config.py', 'scripts/persona_identity.py',
           'apple/PersonaLink/PersonaScreen-Info.plist', 'server/build-tags.txt',
           'apple/PersonaLink/Input/Package.swift', 'apple/PersonaLink/Input/PersonaInput-Info.plist',
           'apple/PersonaLink/Input/Sources/PersonaInput/main.swift', 'apple/PersonaLink/Input/Sources/PersonaInput/UnixSocket.swift',
@@ -68,7 +68,9 @@ STUBS = {
                 '  esac\n'
                 'fi',
     'git': 'echo v0.0.0-test',
-    'xcodebuild': 'while [ $# -gt 0 ]; do case $1 in -derivedDataPath) d=$2;; esac; shift; done\n'
+    'xcodebuild': 'printf "%s\\n" "$@" >> "$XCODE_LOG"\n'
+                  'if [ "$1" = -version ]; then echo "Xcode 27.1"; exit 0; fi\n'
+                  'while [ $# -gt 0 ]; do case $1 in -derivedDataPath) d=$2;; esac; shift; done\n'
                   'p="$d/Build/Products/Release"; mkdir -p "$p/PersonaLink_PersonaLink.bundle"; '
                   ': > "$p/PersonaLink"; chmod +x "$p/PersonaLink"\n'
                   'if [ "${MOCK_OMIT_SPARKLE:-0}" != 1 ]; then '
@@ -121,8 +123,9 @@ class MacLinkBundleIdTests(unittest.TestCase):
         self.config = self.tmp / 'config.json'
         self.log = self.tmp / 'codesign.log'
         self.swift = self.tmp / 'swift.log'
+        self.xcode = self.tmp / 'xcode.log'
         self.env = {'PATH': f'{bin_dir}:{os.environ["PATH"]}', 'HOME': str(self.home), 'PERSONA_CONFIG': str(self.config),
-                    'CODESIGN_LOG': str(self.log), 'SWIFT_LOG': str(self.swift),
+                    'CODESIGN_LOG': str(self.log), 'SWIFT_LOG': str(self.swift), 'XCODE_LOG': str(self.xcode),
                     'PERSONA_INPUT_CACHE': str(self.tmp / 'input-cache'), 'PERSONA_SCREEN_CACHE': str(self.tmp / 'screen-cache')}
 
     def build(self, config=None, **env):
@@ -163,6 +166,20 @@ class MacLinkBundleIdTests(unittest.TestCase):
         self.assertEqual(screen, 'org.sample.assistant.link.screen')
         self.assertEqual(self.input_id(), 'org.sample.assistant.link.input')
         self.assertEqual(signed, ['org.sample.assistant.link', 'org.sample.assistant.link.helper', 'org.sample.assistant.link.persona-node'])
+
+    def test_only_local_builds_use_compilation_caching_despite_release_optimization(self):
+        config = {'app': {'bundle_id': 'org.sample.assistant'}}
+        self.built_ids(self.build(config))
+        local = self.xcode.read_text().splitlines()
+        self.assertIn('Release', local)
+        self.assertIn('COMPILATION_CACHE_ENABLE_CACHING=YES', local)
+        self.xcode.unlink()
+        self.built_ids(self.build(config, PERSONA_LINK_RELEASE_SIGNING='1',
+                                  PERSONA_LINK_SIGNING_IDENTITY='Developer ID Application: Sample (TEAM123)'))
+        signed = self.xcode.read_text().splitlines()
+        self.assertIn('Release', signed)
+        self.assertNotIn('-version', signed)
+        self.assertNotIn('COMPILATION_CACHE_ENABLE_CACHING=YES', signed)
 
     def test_persona_input_is_built_once_until_its_sources_change(self):
         config = {'app': {'bundle_id': 'org.sample.assistant'}}

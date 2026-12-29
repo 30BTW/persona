@@ -42,7 +42,8 @@ fi
 # docs/operations/testing.md "Heavy build slots"). Only xcodebuild's output goes through the filter, which prints
 # nothing until the build ends: the slot's own lines reach stderr while it waits.
 python3 ../scripts/heavy_slot.py run --kind xcode -- sh -c 'exec "$@" 2>&1' sh \
-  xcodebuild -project Persona.xcodeproj -scheme Persona -destination "id=$SIM" -derivedDataPath ../build/DerivedData build | grep -E "error:|BUILD (SUCCEEDED|FAILED)" | sort -u
+  python3 ../scripts/app/xcode_cache.py xcodebuild -project Persona.xcodeproj -scheme Persona \
+  -destination "id=$SIM" -derivedDataPath ../build/DerivedData build | grep -E "error:|BUILD (SUCCEEDED|FAILED)" | sort -u
 xcrun simctl uninstall "$SIM" "$PERSONA_BUNDLE_ID" 2>/dev/null || true
 xcrun simctl install "$SIM" "$APP"
 TOKEN=$(ssh "$PERSONA_HUB_SSH" "$RESOLVER

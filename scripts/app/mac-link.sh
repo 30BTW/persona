@@ -178,7 +178,12 @@ verify_helper() {
 # menu_app <archs…>: the menu bar App's executable, resources and Info.plist in $APP (its helpers come after).
 menu_app() {
   # xcodebuild builds the Swift package (swift build's default backend can't find the developer directory everywhere).
-  (cd "$APP_PKG" && xcodebuild -quiet -scheme PersonaLink -configuration Release -derivedDataPath "$OUT/dd" \
+  # The local menu app also uses Release optimization. Only the signed distribution build skips the wrapper.
+  local builder=(xcodebuild)
+  if [ "${PERSONA_LINK_RELEASE_SIGNING:-0}" != 1 ]; then
+    builder=(python3 "$ROOT/scripts/app/xcode_cache.py" xcodebuild)
+  fi
+  (cd "$APP_PKG" && "${builder[@]}" -quiet -scheme PersonaLink -configuration Release -derivedDataPath "$OUT/dd" \
     -destination 'generic/platform=macOS' ARCHS="$*" ONLY_ACTIVE_ARCH=NO build)
   local products="$OUT/dd/Build/Products/Release"
   mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"

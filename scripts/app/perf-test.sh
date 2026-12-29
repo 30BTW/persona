@@ -87,7 +87,8 @@ if [ "${PERF_SKIP_BUILD:-0}" != 1 ]; then
   unset PERSONA_LEAN_DEV_BUILD
   (cd apple && xcodegen generate -q) || { verdict "failed xcodegen"; exit 1; }
   log "building (optimized, $DD)…"
-  "${SLOT[@]}" timeout 3600 xcodebuild build-for-testing -project apple/Persona.xcodeproj -scheme Persona \
+  "${SLOT[@]}" timeout 3600 env PERSONA_XCODE_SLOT_HELD=1 python3 scripts/app/xcode_cache.py \
+    xcodebuild build-for-testing -project apple/Persona.xcodeproj -scheme Persona \
     -destination "id=$UDID" -derivedDataPath "$DD" \
     SWIFT_OPTIMIZATION_LEVEL=-O SWIFT_COMPILATION_MODE=wholemodule >"$OUT/build.log" 2>&1
   build_rc=$?

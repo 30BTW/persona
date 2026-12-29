@@ -29,7 +29,9 @@ if [ "$whole" -eq 1 ]; then
 else
   # The watch alone, cheaper than the whole build: the scheme is in the lean project too, and build/DerivedData has
   # sim.sh's package checkouts. As sim.sh's build, with the config's Xcode and in an xcode slot.
-  check="(eval \"\$(python3 scripts/persona_config.py env)\" && python3 scripts/heavy_slot.py run --kind xcode -- xcodebuild -project apple/Persona.xcodeproj -scheme PersonaWatch -destination 'generic/platform=watchOS Simulator' -derivedDataPath build/DerivedData build)"
+  check='(eval "$(python3 scripts/persona_config.py env)" && python3 scripts/heavy_slot.py run --kind xcode -- '
+  check+='python3 scripts/app/xcode_cache.py xcodebuild -project apple/Persona.xcodeproj -scheme PersonaWatch '
+  check+="-destination 'generic/platform=watchOS Simulator' -derivedDataPath build/DerivedData build)"
 fi
 printf 'sim.sh: this lean build leaves out the watch app (watchOS 10) and the share extension, and this branch changes %s; before the PR, check them with %s\n' \
   "$folders" "$check"

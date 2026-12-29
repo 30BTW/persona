@@ -29,5 +29,6 @@ fi
 unset PERSONA_LEAN_DEV_BUILD
 cd apple && xcodegen generate -q
 TEST_RUNNER_PERSONA_PAIR_URL="persona://pair?url=$URL&token=$TOKEN" TEST_RUNNER_PERSONA_OPEN_SESSION="$SESSION" \
-  xcodebuild test -project Persona.xcodeproj -scheme Persona -destination "id=$SIM" -derivedDataPath ../build/DerivedData \
+  python3 ../scripts/app/xcode_cache.py xcodebuild test -project Persona.xcodeproj -scheme Persona -destination "id=$SIM" \
+  -derivedDataPath ../build/DerivedData \
   -only-testing:PersonaUITests 2>&1 | grep -E "error:|Test Case|✘|✔|TEST (SUCCEEDED|FAILED)|XCTAssert" | sed 's/token=[^ &]*/token=…/g'

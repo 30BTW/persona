@@ -10,8 +10,8 @@ cd "$(dirname "$0")/../.."
 eval "$(python3 scripts/persona_config.py env)"
 DD=build/IslandPeer
 (cd apple/IslandPeer && xcodegen generate -q)
-xcodebuild -project apple/IslandPeer/IslandPeer.xcodeproj -scheme IslandPeer -destination 'generic/platform=iOS Simulator' \
-  -derivedDataPath "$DD" build -quiet
+python3 scripts/app/xcode_cache.py xcodebuild -project apple/IslandPeer/IslandPeer.xcodeproj -scheme IslandPeer \
+  -destination 'generic/platform=iOS Simulator' -derivedDataPath "$DD" build -quiet
 for udid in "$@"; do
   xcrun simctl install "$udid" "$DD/Build/Products/Debug-iphonesimulator/IslandPeer.app"
   echo "installed on $udid"

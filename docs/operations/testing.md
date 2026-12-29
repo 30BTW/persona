@@ -1391,7 +1391,35 @@ example configs and services) and both watcher skills under `.claude/skills/`. T
 
 ## Development builds
 
-`scripts/app/sim.sh` builds for a development loop, not for shipping (#10713). Nothing it changes reaches CI
+### Shared Xcode compilation cache
+
+For developers moving between worktrees, `scripts/app/xcode_cache.py` reuses compiled Swift and Clang outputs without
+sharing DerivedData. `sim.sh`, `ui-test.sh`, `share-from-apps.sh`, `island_peer.sh`, the watch check below, the build
+step of `perf-test.sh` and local `mac-link.sh` menu app builds use it. It never changes the project or Xcode preferences.
+The CI and archive scripts, Link release signing and `test-without-building` keep their existing commands.
+
+- The helper checks `xcodebuild -version` with the build's `DEVELOPER_DIR`. Only Xcode 27 and later get compilation
+  caching and prefix mapping. The mapping covers the worktree's real path and any external `-derivedDataPath` and
+  `-clonedSourcePackagesDirPath`. Keep separate build directories: the cache shares compiler results, not writable
+  build state. Only these cached commands turn off the index store; `SWIFT_EMIT_LOC_STRINGS=YES` still produces the
+  `.stringsdata` that `python3 scripts/i18n/apple_l10n.py sync <DerivedData>` reads.
+- Set `PERSONA_XCODE_CAS=0` for one invocation to use the original settings, including indexing. The same fallback
+  applies on older Xcodes, on CI, if the version probe fails or if the cache directory cannot be prepared.
+- The per-user cache defaults to `~/Library/Caches/persona/xcode-cas.noindex`. Set `PERSONA_XCODE_CAS_PATH` to a
+  dedicated directory to move it or isolate an experiment. Allow a few GB per clean build (about 2.4 GB in one
+  measurement); toolchain and source changes can grow it further. Check `du -sh ~/Library/Caches/persona/xcode-cas.noindex`
+  or your override. When **no builds using it are running**, move just that cache directory to the Trash. The next
+  build recreates it. No size scan or cleanup runs on the build path.
+
+To measure reuse, run `python3 scripts/app/xcode_cache.py xcodebuild … build COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES`
+under an `xcode` slot in two worktrees of the same revision with the same SDK, architecture, configuration and cache,
+but fresh DerivedData in each. Compare the cache remarks and elapsed times, not incremental builds in one directory.
+The wrapper uses `PERSONA_XCODE_RUNNER` (default `~/.local/bin/xcode-slot`) when installed; the performance script
+already holds that lock outside its timeout.
+
+### Lean simulator builds
+
+`scripts/app/sim.sh` builds for a development loop, not for shipping (#10713). The lean switch does not reach CI
 (`scripts/ci/apple.sh`), release (`scripts/release/release.sh`) or the UI tests (`scripts/app/ui-test.sh`):
 
 - **No watch app or share extension.** It generates the project with `PERSONA_LEAN_DEV_BUILD=YES`, so
@@ -1431,7 +1459,7 @@ example configs and services) and both watcher skills under `.claude/skills/`. T
   `./scripts/app/sim.sh --with-watch` when `Shared/`, `PersonaWire` or the share extension changed (the extension has
   no scheme of its own), and for the watch alone the cheaper build of its scheme, which works on the lean project too,
   with the config's Xcode and in an `xcode` slot as `sim.sh` builds:
-  `(eval "$(python3 scripts/persona_config.py env)" && python3 scripts/heavy_slot.py run --kind xcode -- xcodebuild -project apple/Persona.xcodeproj -scheme PersonaWatch -destination 'generic/platform=watchOS Simulator' -derivedDataPath build/DerivedData build)`.
+  `(eval "$(python3 scripts/persona_config.py env)" && python3 scripts/heavy_slot.py run --kind xcode -- python3 scripts/app/xcode_cache.py xcodebuild -project apple/Persona.xcodeproj -scheme PersonaWatch -destination 'generic/platform=watchOS Simulator' -derivedDataPath build/DerivedData build)`.
 - **The commit stamp is Release only.** "Stamp the commit" (`apple/project.yml`, the iPhone and Vision apps) does nothing
   in Debug. A Debug iPhone build gets "Stamp the debug build info" instead (#12926, `scripts/app/stamp_debug_build_info.sh`):
   the `PersonaBuildInfo` dictionary (commit, branch, dirty, build time, build machine, Xcode, Swift, configuration) that

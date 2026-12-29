@@ -381,8 +381,11 @@ class LeanBuildNoteTests(unittest.TestCase):
         self.assertNotIn('--with-watch', out)
         # As sim.sh builds: the config's Xcode first, then in an xcode slot (#11250), as one command a shell can run.
         command = out.rstrip().split('check them with ', 1)[1]
-        self.assertTrue(command.startswith('(eval "$(python3 scripts/persona_config.py env)" && '
-                                           'python3 scripts/heavy_slot.py run --kind xcode -- xcodebuild '), command)
+        self.assertEqual(command, '(eval "$(python3 scripts/persona_config.py env)" && '
+                                  'python3 scripts/heavy_slot.py run --kind xcode -- '
+                                  'python3 scripts/app/xcode_cache.py xcodebuild -project apple/Persona.xcodeproj '
+                                  "-scheme PersonaWatch -destination 'generic/platform=watchOS Simulator' "
+                                  '-derivedDataPath build/DerivedData build)')
         self.assertEqual(subprocess.run([host_bash.bash(), '-n', '-c', command], capture_output=True, timeout=30).returncode, 0)
 
     def test_a_wire_package_change_names_the_whole_build(self):
