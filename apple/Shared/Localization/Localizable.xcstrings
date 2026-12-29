@@ -227552,13 +227552,13 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%1$lld workout report couldn't be accepted by this hub and stays on this device."
+                  "value": "%1$lld workout report couldn't be accepted by the Persona server and stays on this device."
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%1$lld workout reports couldn't be accepted by this hub and stay on this device."
+                  "value": "%1$lld workout reports couldn't be accepted by the Persona server and stay on this device."
                 }
               }
             }
