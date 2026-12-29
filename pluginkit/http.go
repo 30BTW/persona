@@ -3,6 +3,7 @@ package pluginkit
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"time"
@@ -32,12 +33,30 @@ func ServeHTTP(ctx context.Context, path string, h http.Handler) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	_ = os.Remove(path)
+	if path == "" {
+		return errors.New("pluginkit: empty unix socket path")
+	}
+	if ctx.Err() != nil {
+		return nil
+	}
+	if fi, err := os.Lstat(path); err == nil {
+		if fi.IsDir() {
+			return fmt.Errorf("pluginkit: unix socket path %q is a directory", path)
+		}
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	ln, err := listenUnix(path)
 	if err != nil {
 		return err
 	}
-	_ = os.Chmod(path, 0o600)
+	if ctx.Err() != nil {
+		_ = ln.Close()
+		return nil
+	}
 	srv := &http.Server{Handler: h, ReadHeaderTimeout: 30 * time.Second}
 	serveDone := make(chan struct{})
 	shutdownDone := make(chan struct{})
