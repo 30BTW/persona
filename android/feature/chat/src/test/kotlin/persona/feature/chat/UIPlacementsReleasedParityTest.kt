@@ -47,6 +47,8 @@ class UIPlacementsReleasedParityTest {
         "core/web-and-document-preview.toolbar" to UIPlacementCountRule.Overflow,
         "core/conversation.header-overflow" to UIPlacementCountRule.None,
         "core/projects.spaces-actions" to UIPlacementCountRule.Overflow,
+        "core/navigation.sidebar-header" to UIPlacementCountRule.Overflow,
+        "core/navigation.sidebar-conversation-menu" to UIPlacementCountRule.Overflow,
     )
 
     /**
@@ -162,7 +164,7 @@ class UIPlacementsReleasedParityTest {
         ),
         // ComposerTools.kt:110,195
         "core/composer.actions" to listOf(
-            ComposerTool.entries.map { it.id.raw },
+            (ComposerTool.entries + ComposerFixedSlot.entries).map { it.id.raw },
         ),
     )
 
@@ -207,7 +209,8 @@ class UIPlacementsReleasedParityTest {
                     }
                     "core/composer.actions" -> {
                         val composer = ChatActionPlacement(null, form, ComposerTool.region)
-                        val actualVis = ComposerTool.entries.associate { it.id.raw to composer.choice(it) }
+                        val toolEntries = ComposerTool.entries + ComposerFixedSlot.entries
+                        val actualVis = toolEntries.associate { it.id.raw to composer.choice(it) }
                         assertEquals("$regionId (${form.clientScope.raw}) visibility", actualVis, gen.entries.associate { it.id to it.visibility })
                         val modelEntry = gen.entries.single { it.id == ComposerTool.Model.id.raw }
                         assertEquals(ComposerModelVariant.Full.id.raw, modelEntry.variant)
@@ -235,7 +238,7 @@ class UIPlacementsReleasedParityTest {
 
         // Assert 100% coverage of UIPlacementsReleasedGen.regions (either checked or skipped with reason).
         assertEquals(UIPlacementsReleasedGen.regions.keys, checked + skippedRegions.keys)
-        assertEquals(25, checked.size)
+        assertEquals(27, checked.size)
     }
 
     private fun assertRegionMetadata(regionId: String, gen: UIPlacementReleasedRegion) {

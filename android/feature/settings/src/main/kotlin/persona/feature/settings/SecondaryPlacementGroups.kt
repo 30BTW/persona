@@ -12,6 +12,10 @@ val secondaryPlacementGroups = listOf(
     SecondaryPlacementGroup(R.string.settings_layout_conversation_list, listOf(
         SecondaryPlacementRegion.SidebarConversations to R.string.settings_layout_conversation_list,
     )),
+    SecondaryPlacementGroup(R.string.settings_layout_group_navigation, listOf(
+        SecondaryPlacementRegion.SidebarHeader to R.string.settings_layout_area_sidebar_header,
+        SecondaryPlacementRegion.SidebarConversationMenu to R.string.settings_layout_area_sidebar_conversation_menu,
+    )),
     SecondaryPlacementGroup(R.string.settings_layout_page_inbox, listOf(
         SecondaryPlacementRegion.InboxList to R.string.settings_layout_area_inbox_list,
         SecondaryPlacementRegion.InboxDetail to R.string.settings_layout_area_inbox_detail,
@@ -169,4 +173,6 @@ val SecondaryAction.layoutLabel: Int get() = when (this) {
     SecondaryAction.ForkSession -> R.string.settings_layout_action_fork_session
     SecondaryAction.SpaceEditReadme -> R.string.settings_layout_action_space_edit
     SecondaryAction.SpaceArchive -> R.string.settings_layout_action_space_archive
+    SecondaryAction.SidebarSearch -> R.string.settings_layout_action_sidebar_search
+    SecondaryAction.MainEditTags -> R.string.settings_layout_action_main_edit_tags
 }

@@ -815,6 +815,9 @@ internal fun HeaderModeButton(
     val words = stringResource(R.string.chat_modes_header, SessionModes.currentLabel(session, resources) ?: stringResource(R.string.chat_modes_unknown))
     val switchable = session.canChangeModes || session.canConfigureStoppedClaudeModes || session.canSwitchListedModes
     val editable = state.available && online && switchable
+    // The placement hides only the button entry; the `/permissions` command still opens the menu below via
+    // openRequested, so the menu state and effect stay mounted (#45619).
+    val modeButtonShown = currentConversationShell().composer.shown(ComposerFixedSlot.PermissionMode)
     // A restart into Allow Everything that waits for the turn (#6513): the button keeps the mode the agent runs in and says it.
     val pending = SessionModes.pendingNote(session, resources)
     val options = SessionModes.switchable(session)
@@ -823,8 +826,8 @@ internal fun HeaderModeButton(
         changing = true
         state.run(session, ChatAction.Modes(permissionMode = to)) { changing = false }
     }
-    Box {
-        JModeButton(
+    if (modeButtonShown || open) Box {
+        if (modeButtonShown) JModeButton(
             SessionModes.headerIcon(session),
             SessionModes.headerTone(session),
             pending?.let { words + resources.getString(R.string.chat_modes_hint_separator) + it } ?: words,

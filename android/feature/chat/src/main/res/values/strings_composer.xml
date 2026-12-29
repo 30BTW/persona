@@ -65,4 +65,6 @@
     <string name="chat_layout_no_other_reference">No matching roles or tasks</string>
     <string name="chat_layout_model">Model</string>
     <string name="chat_layout_more_tools">More composer tools</string>
+    <string name="chat_layout_permission_mode">Permission mode</string>
+    <string name="chat_layout_voice_call">Voice call</string>
 </resources>

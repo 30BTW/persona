@@ -1535,6 +1535,21 @@ export const WORKBENCH_REGIONS: readonly WorkbenchRegionDef[] = [
     ],
   },
   {
+    id: "core/conversation.queue-wait",
+    domain: "chat",
+    scene: "chat",
+    containerKind: "ordered_pinned",
+    owner: "ui_placements",
+    titleKey: "settings-ui-layout.slot_queue_wait",
+    descKey: "settings-ui-layout.slot_queue_wait_desc",
+    icon: "clock",
+    clients: ["web"],
+    variants: [],
+    items: [
+      { id: "core/conversation.queue-view-output", titleKey: "settings-ui-layout.item_queue_view_output", descKey: "settings-ui-layout.item_queue_view_output_desc", icon: "external", defaultVisibility: "hidden", releasedVisibility: "pinned" },
+    ],
+  },
+  {
     id: "core/conversation.task-tray",
     domain: "chat",
     scene: "chat",

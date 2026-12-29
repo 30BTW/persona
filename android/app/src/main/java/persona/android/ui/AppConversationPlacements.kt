@@ -30,6 +30,7 @@ import persona.core.moduleapi.visibilityTarget
 import persona.feature.chat.ChatActionPlacement
 import persona.feature.chat.ComposerModelVariant
 import persona.feature.chat.ComposerTool
+import persona.feature.chat.ComposerFixedSlot
 import persona.feature.chat.ConversationHeaderAction
 import persona.feature.chat.ConversationShell
 import persona.feature.chat.LocalSavedPromptPlacements
@@ -51,7 +52,8 @@ internal object AppConversationPlacements : ConversationPlacements {
         val layout = remember(state, form) { ConversationShell(state, form) }.header
         val rows = ConversationHeaderAction.entries.map { action ->
             val fixedMenuOnly = action == ConversationHeaderAction.Git ||
-                action == ConversationHeaderAction.BackgroundTasks
+                action == ConversationHeaderAction.BackgroundTasks ||
+                action == ConversationHeaderAction.ContextDetails
             PlacementRow(
                 action.id, stringResource(action.label), layout.choice(action), layout.target(action),
                 choices = if (fixedMenuOnly) {
@@ -117,7 +119,16 @@ internal object AppConversationPlacements : ConversationPlacements {
     @Composable
     override fun composer(state: UIPlacementEditorState, form: UIPlacementFormFactor) =
         tools(state, form, ConversationShell::composer) { layout ->
-            ComposerTool.entries.map { PlacementRow(it.id, stringResource(it.label), layout.choice(it)) }
+            (ComposerTool.entries + ComposerFixedSlot.entries).map {
+                val fixedSlot = it is ComposerFixedSlot
+                PlacementRow(
+                    it.id, stringResource(it.label), layout.choice(it),
+                    choices = if (fixedSlot) {
+                        listOf(UIPlacementVisibility.Pinned, UIPlacementVisibility.Hidden)
+                    } else null,
+                    fixedPosition = fixedSlot,
+                )
+            }
         }
 
     @Composable

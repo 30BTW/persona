@@ -36,6 +36,7 @@ object UIPlacementsReleasedGen {
                     UIPlacementReleasedEntry(id = "core/conversation.new-chat", visibility = UIPlacementVisibility.Pinned),
                     UIPlacementReleasedEntry(id = "core/conversation.share", visibility = UIPlacementVisibility.More),
                     UIPlacementReleasedEntry(id = "core/conversation.find", visibility = UIPlacementVisibility.More),
+                    UIPlacementReleasedEntry(id = "core/conversation.context-details", visibility = UIPlacementVisibility.More),
                     UIPlacementReleasedEntry(id = "core/conversation.knowledge", visibility = UIPlacementVisibility.More),
                     UIPlacementReleasedEntry(id = "core/conversation.rename", visibility = UIPlacementVisibility.More),
                     UIPlacementReleasedEntry(id = "core/conversation.topics", visibility = UIPlacementVisibility.Pinned),
@@ -54,6 +55,7 @@ object UIPlacementsReleasedGen {
                     UIPlacementReleasedEntry(id = "core/conversation.new-chat", visibility = UIPlacementVisibility.Pinned),
                     UIPlacementReleasedEntry(id = "core/conversation.share", visibility = UIPlacementVisibility.More),
                     UIPlacementReleasedEntry(id = "core/conversation.find", visibility = UIPlacementVisibility.More),
+                    UIPlacementReleasedEntry(id = "core/conversation.context-details", visibility = UIPlacementVisibility.More),
                     UIPlacementReleasedEntry(id = "core/conversation.knowledge", visibility = UIPlacementVisibility.More),
                     UIPlacementReleasedEntry(id = "core/conversation.rename", visibility = UIPlacementVisibility.More),
                     UIPlacementReleasedEntry(id = "core/conversation.topics", visibility = UIPlacementVisibility.Pinned),
@@ -180,6 +182,8 @@ object UIPlacementsReleasedGen {
                     UIPlacementReleasedEntry(id = "core/composer.expand", visibility = UIPlacementVisibility.Pinned),
                     UIPlacementReleasedEntry(id = "core/composer.model", visibility = UIPlacementVisibility.Pinned, variant = "full"),
                     UIPlacementReleasedEntry(id = "module/voice/dictation", visibility = UIPlacementVisibility.Pinned),
+                    UIPlacementReleasedEntry(id = "core/composer.permission-mode", visibility = UIPlacementVisibility.Pinned),
+                    UIPlacementReleasedEntry(id = "module/voice/call", visibility = UIPlacementVisibility.Pinned),
                 ),
             ),
             "android:regular" to UIPlacementReleasedRegion(
@@ -194,6 +198,8 @@ object UIPlacementsReleasedGen {
                     UIPlacementReleasedEntry(id = "core/composer.expand", visibility = UIPlacementVisibility.Pinned),
                     UIPlacementReleasedEntry(id = "core/composer.model", visibility = UIPlacementVisibility.Pinned, variant = "full"),
                     UIPlacementReleasedEntry(id = "module/voice/dictation", visibility = UIPlacementVisibility.Pinned),
+                    UIPlacementReleasedEntry(id = "core/composer.permission-mode", visibility = UIPlacementVisibility.Pinned),
+                    UIPlacementReleasedEntry(id = "module/voice/call", visibility = UIPlacementVisibility.Pinned),
                 ),
             ),
         ),
@@ -219,6 +225,24 @@ object UIPlacementsReleasedGen {
                 ),
             ),
         ),
+        "core/navigation.sidebar-header" to mapOf(
+            "android:compact" to UIPlacementReleasedRegion(
+                regionId = "core/navigation.sidebar-header",
+                scope = "android:compact",
+                countRule = UIPlacementCountRule.Overflow,
+                entries = listOf(
+                    UIPlacementReleasedEntry(id = "core/navigation.search-chats", visibility = UIPlacementVisibility.More),
+                ),
+            ),
+            "android:regular" to UIPlacementReleasedRegion(
+                regionId = "core/navigation.sidebar-header",
+                scope = "android:regular",
+                countRule = UIPlacementCountRule.Overflow,
+                entries = listOf(
+                    UIPlacementReleasedEntry(id = "core/navigation.search-chats", visibility = UIPlacementVisibility.More),
+                ),
+            ),
+        ),
         "core/navigation.sidebar-conversations" to mapOf(
             "android:compact" to UIPlacementReleasedRegion(
                 regionId = "core/navigation.sidebar-conversations",
@@ -234,6 +258,24 @@ object UIPlacementsReleasedGen {
                 countRule = UIPlacementCountRule.Content,
                 entries = listOf(
                     UIPlacementReleasedEntry(id = "core/navigation.conversation-row-direction-badge", visibility = UIPlacementVisibility.Hidden),
+                ),
+            ),
+        ),
+        "core/navigation.sidebar-conversation-menu" to mapOf(
+            "android:compact" to UIPlacementReleasedRegion(
+                regionId = "core/navigation.sidebar-conversation-menu",
+                scope = "android:compact",
+                countRule = UIPlacementCountRule.Overflow,
+                entries = listOf(
+                    UIPlacementReleasedEntry(id = "core/navigation.main-edit-tags", visibility = UIPlacementVisibility.More),
+                ),
+            ),
+            "android:regular" to UIPlacementReleasedRegion(
+                regionId = "core/navigation.sidebar-conversation-menu",
+                scope = "android:regular",
+                countRule = UIPlacementCountRule.Overflow,
+                entries = listOf(
+                    UIPlacementReleasedEntry(id = "core/navigation.main-edit-tags", visibility = UIPlacementVisibility.More),
                 ),
             ),
         ),

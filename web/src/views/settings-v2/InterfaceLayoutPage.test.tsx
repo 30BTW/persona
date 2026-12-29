@@ -433,7 +433,7 @@ describe("InterfaceLayout composition-root reconciliation & pure model", () => {
     );
     const validCategories = new Set(Object.values(SETTINGS_CATEGORY_GROUPS).flat());
 
-    expect(WORKBENCH_REGIONS.length).toBe(69);
+    expect(WORKBENCH_REGIONS.length).toBe(70);
     for (const id of [
       "core/conversation.header-actions",
       "core/conversation.header-overflow",
@@ -453,6 +453,7 @@ describe("InterfaceLayout composition-root reconciliation & pure model", () => {
       "core/composer.attachments-menu",
       "core/conversation.checkpoint-fork",
       "core/conversation.background-drawer",
+      "core/conversation.queue-wait",
       "core/conversation.rewind",
       "core/conversation.compact-window",
       "core/model.agy-accounts",

@@ -74,6 +74,8 @@ class UxInvariantsU6GovernanceTest {
         SecondaryAction.ForkSession,
         SecondaryAction.SpaceEditReadme,
         SecondaryAction.SpaceArchive,
+        SecondaryAction.MainEditTags,
+        SecondaryAction.SidebarSearch,
     )
 
     private val nonLegacyDefaultVisible = setOf(

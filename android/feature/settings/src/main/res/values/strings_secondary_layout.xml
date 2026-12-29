@@ -135,4 +135,9 @@
     <string name="settings_layout_action_fork_session">Branch to new chat</string>
     <string name="settings_layout_action_space_edit">Edit</string>
     <string name="settings_layout_action_space_archive">Archive</string>
+    <string name="settings_layout_area_sidebar_header">Sidebar header</string>
+    <string name="settings_layout_area_sidebar_conversation_menu">Conversation menu</string>
+    <string name="settings_layout_action_sidebar_search">Search chats</string>
+    <string name="settings_layout_action_main_edit_tags">Edit tags (main conversation)</string>
+    <string name="settings_layout_group_navigation">Navigation</string>
 </resources>

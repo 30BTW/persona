@@ -1,17 +1,19 @@
 // Progressive inline background-wait disclosure for QueuePanel (#21108): loaded lazily with QueuePanel so
 // first-screen bundle bytes stay unchanged. Surfaces shell/monitor background commands still holding an open
 // foreground turn after the latest reply has already been written.
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { t } from "../../i18n";
 import { overlayAbove } from "../../lib/overlay-open";
 import { stalledText } from "../../lib/background-work";
 import { useStore } from "../../lib/store";
+import { usePublicUIPlacements } from "../../lib/ui-placements-client";
 import type { BackgroundTask } from "../../lib/types";
 import { TICKING_DURATION, workDuration } from "../../lib/work-groups";
 import { Collapse, copyText, cx, Spinner, useNow } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
-import { useEscapeClose } from "../../ui/overlay";
+import { NARROW_QUERY, useEscapeClose, useMedia } from "../../ui/overlay";
 import { formatBackgroundWhat } from "./background-what";
+import { QUEUE_VIEW_OUTPUT, projectQueueWait } from "./queue-wait-placements";
 
 const EPOCH_FLOOR_MS = 86_400_000;
 
@@ -288,6 +290,12 @@ function QueueWaitInspectorView({
   onNotify,
 }: QueueWaitInspectorProps & { offline: boolean }) {
   const { now, stalledLabel } = useBackgroundWaitClock(waitTasks, stalledSince, offline);
+  const publicPlacements = usePublicUIPlacements();
+  const narrow = useMedia(NARROW_QUERY);
+  const queueWaitPlacement = useMemo(
+    () => projectQueueWait(publicPlacements, narrow ? "compact" : "regular"),
+    [publicPlacements, narrow],
+  );
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const inspectorRef = useRef<HTMLDivElement>(null);
 
@@ -402,10 +410,11 @@ function QueueWaitInspectorView({
                         <Icon name={copiedId === task.id ? "check" : "copy"} size={11} stroke={2.1} />
                       </button>
                     )}
-                    {canOpenOutput && (
+                    {canOpenOutput && queueWaitPlacement.showViewOutput && (
                       <button
                         type="button"
                         data-wait-output={task.id}
+                        data-ui-placement={QUEUE_VIEW_OUTPUT}
                         onClick={() => onOpenBackgroundTask?.(task)}
                         className="touch-hit inline-flex h-6 shrink-0 items-center gap-1 rounded-full border border-line bg-field px-2 text-submeta leading-none font-medium whitespace-nowrap text-ink-2 transition-colors hover:bg-hover-2 hover:text-ink"
                       >

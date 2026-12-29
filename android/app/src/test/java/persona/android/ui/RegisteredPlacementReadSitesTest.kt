@@ -41,4 +41,44 @@ class RegisteredPlacementReadSitesTest {
             missing.isEmpty(),
         )
     }
+
+    @Test fun finalBatchLeavesAreReadAtEveryDrawSite() {
+        val assistant = "../feature/assistant/src/main/kotlin/persona/feature/assistant"
+        val chat = "../feature/chat/src/main/kotlin/persona/feature/chat"
+        val drawer = File("$assistant/SidebarDrawerHeader.kt").readText()
+        // The same global-search action draws in the wide header and the merged footer, gated by one id.
+        assertTrue(
+            "global search must be gated in both header and footer",
+            drawer.split("SecondaryAction.SidebarSearch").size - 1 >= 2,
+        )
+        assertTrue(drawer.contains("SecondaryAction.MainEditTags"))
+
+        File("$chat/ComposerTrailingAction.kt").readText().let { trailing ->
+            assertTrue(trailing.contains("ComposerFixedSlot.VoiceCall"))
+        }
+        File("$chat/ChatModes.kt").readText().let { modes ->
+            assertTrue(modes.contains("ComposerFixedSlot.PermissionMode"))
+            // The registered HeaderModeButton owns the hidden gate: the outer Box stays mounted while the
+            // /permissions menu is open, and the button itself is removed when the placement is hidden.
+            assertTrue(modes.contains("if (modeButtonShown || open) Box {"))
+            assertTrue(modes.contains("if (modeButtonShown) JModeButton("))
+        }
+        // The stopped note keeps its baseline call-site guard; the modes block is omitted at its source when
+        // hiding permission mode leaves no model/effort control.
+        val screen = File("$chat/ChatScreen.kt").readText()
+        assertTrue(
+            "stopped note must gate canConfigureStopped on the permission placement or a model/effort switch",
+            screen.contains("val canConfigureStopped = !ctx.readOnly && stoppedSession.stoppedClaudeModes &&") &&
+                screen.contains("permissionModeShown && stoppedSession.canConfigureStoppedClaudeModes") &&
+                screen.contains("|| canModel || canEffort"),
+        )
+        assertTrue(
+            "stopped note must keep the baseline HeaderModeButton call site",
+            screen.contains("if (stoppedSession.canConfigureStoppedClaudeModes) {") &&
+                screen.contains("HeaderModeButton("),
+        )
+        File("$chat/ChatStatusSheet.kt").readText().let { sheet ->
+            assertTrue(sheet.contains("ConversationHeaderAction.ContextDetails"))
+        }
+    }
 }

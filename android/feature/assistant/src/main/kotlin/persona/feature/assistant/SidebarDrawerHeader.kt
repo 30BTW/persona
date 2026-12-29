@@ -56,6 +56,9 @@ import persona.core.designsystem.Tokens
 import persona.core.designsystem.foldToggle
 import persona.core.designsystem.icons.PersonaIcons
 import persona.core.designsystem.icons.PhIcon
+import persona.core.moduleapi.SecondaryAction
+import persona.core.moduleapi.SecondaryPlacementRegion
+import persona.core.moduleapi.rememberSecondaryPlacement
 
 /**
  * Single-line top bar for the narrow non-merged drawer across Glass, Brief, and Board, aligned with Web Mobile
@@ -161,6 +164,8 @@ private fun NarrowMainChatButton(
     onDiagnostics: (() -> Unit)?,
 ) {
     var menu by remember { mutableStateOf(false) }
+    val tagsPlacement = rememberSecondaryPlacement(SecondaryPlacementRegion.SidebarConversationMenu)
+    val mainEditTags = onEditTags?.takeIf { tagsPlacement.shown(SecondaryAction.MainEditTags) }
     val palette = PersonaTheme.palette
     val status = main?.conversationStatus()
     val pending = main?.pendingInteractions ?: 0
@@ -221,7 +226,7 @@ private fun NarrowMainChatButton(
                 live = main.isLive,
                 onCopy = onCopy,
                 onEnd = onEnd,
-                onEditTags = onEditTags,
+                onEditTags = mainEditTags,
                 onDiagnostics = onDiagnostics,
                 glass = true,
             ),
@@ -470,12 +475,14 @@ internal fun WideSidebarHead(
     val headPadding = Modifier
         .padding(horizontal = if (drawer) Tokens.Space.l else Tokens.Space.xs)
         .padding(top = Tokens.Space.s)
-    val headTrailing: (@Composable () -> Unit)? = if (searchInHead || onFoldColumn != null) ({
+    val searchPlacement = rememberSecondaryPlacement(SecondaryPlacementRegion.SidebarHeader)
+    val searchShown = searchPlacement.shown(SecondaryAction.SidebarSearch)
+    val headTrailing: (@Composable () -> Unit)? = if ((searchInHead && searchShown) || onFoldColumn != null) ({
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
         ) {
-            if (searchInHead) {
+            if (searchInHead && searchShown) {
                 JIconButton(
                     icon = PersonaIcons.search,
                     contentDescription = stringResource(R.string.assistant_search_chats),
@@ -530,6 +537,8 @@ internal fun SidebarDrawerFooter(
     narrowDrawer: Boolean = false,
 ) {
     merged?.usage?.invoke()
+    val searchPlacement = rememberSecondaryPlacement(SecondaryPlacementRegion.SidebarHeader)
+    val searchShown = searchPlacement.shown(SecondaryAction.SidebarSearch)
     val footerPadding = Modifier
         .then(if (drawer && !narrowDrawer) Modifier.padding(horizontal = Tokens.Space.l) else Modifier.padding(horizontal = Tokens.Space.xs))
         .padding(vertical = if (drawer && !narrowDrawer) Tokens.Space.m else Tokens.Space.s)
@@ -552,7 +561,7 @@ internal fun SidebarDrawerFooter(
     }
     if (merged != null) {
         JSidebarFooterActions(newChatLabel, onNew, footerPadding) {
-            JIconButton(
+            if (searchShown) JIconButton(
                 icon = PersonaIcons.search,
                 contentDescription = stringResource(R.string.assistant_sidebar_search),
                 onClick = onFullSearch,

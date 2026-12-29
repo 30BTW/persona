@@ -231,6 +231,9 @@ func TestPublicRecommendationInitializesWebCatalog(t *testing.T) {
 				"core/conversation.fork-session":                   {"android"},
 				"core/conversation.botmux-display-mode":            {"ios"},
 				"core/navigation.sidebar-new-space":                {"ios"},
+				"core/composer.permission-mode":                    {"web", "android"},
+				"core/navigation.search-chats":                     {"web", "android"},
+				"core/navigation.main-edit-tags":                   {"android"},
 			}
 			if hosts, ok := androidExpanded[entry.ID]; ok {
 				want = hosts
@@ -310,12 +313,12 @@ func TestPublicRecommendationPreservesNativeHeaderDefaults(t *testing.T) {
 			core/conversation.session-overview=more core/conversation.files=more core/conversation.new-chat=pinned core/conversation.share=more
 			core/conversation.find=more core/conversation.knowledge=more core/conversation.rename=more
 			core/conversation.topics=pinned core/conversation.terminal=more
-			core/conversation.git=hidden core/conversation.background-activity=hidden`},
+			core/conversation.git=hidden core/conversation.background-activity=hidden core/conversation.context-details=hidden`},
 		{"android:regular", `
 			core/conversation.session-overview=more core/conversation.files=more core/conversation.new-chat=pinned core/conversation.share=more
 			core/conversation.find=more core/conversation.knowledge=more core/conversation.rename=more
 			core/conversation.topics=pinned core/conversation.terminal=more
-			core/conversation.git=hidden core/conversation.background-activity=hidden`},
+			core/conversation.git=hidden core/conversation.background-activity=hidden core/conversation.context-details=hidden`},
 		{"harmony:compact", `
 			core/conversation.files=more core/conversation.new-chat=pinned core/conversation.share=more core/conversation.ask-on-side=more
 			core/conversation.export=more core/conversation.topics=more core/conversation.terminal=more
@@ -359,6 +362,9 @@ func TestPublicRecommendationPreservesNativeFooterComposerAndTabDefaults(t *test
 	}
 	const composer = `core/composer.open-attachments=pinned core/composer.model=pinned module/voice/dictation=pinned
 		core/composer.expand=pinned core/composer.attach-local=more core/composer.reference-file=more core/composer.reference-session=more`
+	const androidComposer = composer + `
+		core/composer.permission-mode=hidden module/voice/call=hidden`
+	const androidMenu = `core/navigation.main-edit-tags=hidden`
 	for _, tc := range []struct {
 		host     string
 		scopes   []assistantwire.UIPlacementScope
@@ -371,7 +377,7 @@ func TestPublicRecommendationPreservesNativeFooterComposerAndTabDefaults(t *test
 			core/message.forward=more core/message.share-image=more core/message.star=more core/message.edit=pinned
 			core/message.select-text=more core/message.use-as-context=more core/message.rewind-conversation=more
 			core/message.rewind-code=more core/message.react=hidden core/message.delete=more
-			core/message.select-messages=hidden core/message.export-image=hidden`, composer, ``},
+			core/message.select-messages=hidden core/message.export-image=hidden`, androidComposer, androidMenu},
 		{"harmony", []assistantwire.UIPlacementScope{"harmony:compact", "harmony:regular"}, `
 			core/message.copy=more core/message.fork=more core/message.quote=more core/message.translate=pinned core/message.turn-usage=pinned
 			core/message.forward=more core/message.star=more core/message.edit=more core/message.select-text=more core/message.use-as-context=more

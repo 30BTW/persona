@@ -2012,7 +2012,13 @@ private fun ChatPageBottomBar(
             }
             val stoppedSession = ctx.pageCloseout.switchSession ?: session
             val stoppedOnline = (ctx.connection == null || ctx.connection == ConnectionState.Online) && !ctx.pageSession.managerOffline
-            val canConfigureStopped = !ctx.readOnly && stoppedSession.stoppedClaudeModes
+            val permissionModeShown = currentConversationShell().composer.shown(ComposerFixedSlot.PermissionMode)
+            val (canModel, canEffort) = AgentModelPanel.switches(stoppedSession)
+            // A stopped Claude session always has a control when this is true: the permission/effort entry or the
+            // model/effort pill. After the permission entry is hidden, omit the whole "next start" block only when
+            // the model/effort pill cannot be shown either (#45619).
+            val canConfigureStopped = !ctx.readOnly && stoppedSession.stoppedClaudeModes &&
+                ((permissionModeShown && stoppedSession.canConfigureStoppedClaudeModes) || canModel || canEffort)
             ChatStoppedNote(
                 ctx.pageFolds.agentTerminal,
                 ctx.pageFolds.resumeInTerminal?.takeIf { terminalResume(session, machine) == TerminalResume.Available },
@@ -2025,7 +2031,6 @@ private fun ChatPageBottomBar(
                             onOverlay = actions.onModeOverlay,
                         )
                     }
-                    val (canModel, canEffort) = AgentModelPanel.switches(stoppedSession)
                     if (canModel || canEffort) {
                         AgentModelPill(
                             stoppedSession,

@@ -15,6 +15,7 @@ import { composerActionsPlacementBinding } from "../views/chat/composer-actions-
 import { composerDraftPlacementBinding } from "../views/chat/composer-draft-placements";
 import { composerStatusBarPlacementBinding } from "../views/chat/composer-status-bar-placements";
 import { checkpointForkPlacementBinding } from "../views/chat/checkpoint-fork-placements";
+import { queueWaitPlacementBinding } from "../views/chat/queue-wait-placements";
 import { rewindPlacementBinding } from "../views/chat/rewind-placements";
 import { compactWindowPlacementBinding } from "../views/chat/compact-window-placements";
 import { conversationChromePlacementBinding } from "../views/chat/conversation-chrome-placements";
@@ -113,6 +114,7 @@ const boundHosts: Readonly<Record<string, { region: string; entries: Readonly<Re
   "core/conversation.chrome:web/src/views/shell/chat/ChatView.tsx": conversationChromePlacementBinding,
   "core/conversation.nav-rail-bucket:web/src/views/chat/NavRail.tsx": navRailBucketPlacementBinding,
   "core/conversation.checkpoint-fork:web/src/views/chat/CheckpointForkBar.tsx": checkpointForkPlacementBinding,
+  "core/conversation.queue-wait:web/src/views/chat/QueueBackgroundWait.tsx": queueWaitPlacementBinding,
   "core/conversation.rewind:web/src/views/chat/RewindHere.tsx": rewindPlacementBinding,
   "core/conversation.compact-window:web/src/views/chat/SessionInsightsPopover.tsx": compactWindowPlacementBinding,
   "core/conversation.header:web/src/views/shell/chat/ChatHeaderActions.tsx": conversationHeaderPlacementBinding,

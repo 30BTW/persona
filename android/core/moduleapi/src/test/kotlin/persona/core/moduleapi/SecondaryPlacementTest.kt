@@ -20,6 +20,7 @@ import persona.core.contracts.generated.UIPlacementRecommendation
 import persona.core.contracts.generated.UIPlacementRevision
 import persona.core.contracts.generated.UIPlacementScope
 import persona.core.contracts.generated.UIPlacementSetVisibility
+import persona.core.contracts.generated.UIPlacementVisibility
 import persona.core.contracts.generated.UIPlacementVisibility.Hidden
 import persona.core.contracts.generated.UIPlacementVisibility.More
 import persona.core.contracts.generated.UIPlacementVisibility.Pinned
@@ -28,6 +29,8 @@ class SecondaryPlacementTest {
     // Android-specific defaults in the Hub's Phase 6-0 recommendation.
     private val defaults = listOf(
         "navigation.sidebar-conversations" to "|| conversation-row-direction-badge",
+        "navigation.sidebar-header" to "|| search-chats",
+        "navigation.sidebar-conversation-menu" to "|| main-edit-tags",
         "inbox.list-toolbar" to "filters search source-scopes selection-actions || collaboration-groups",
         "inbox.detail-toolbar" to "hand-off detail-status reply-quote",
         "messages.workspace-toolbar" to "|| new-collaboration collaboration-mentions",
@@ -87,6 +90,7 @@ class SecondaryPlacementTest {
         SecondaryAction.ReviewSession, SecondaryAction.ReviewSessionWith, SecondaryAction.AttachLive,
         SecondaryAction.SideSessionsMenu, SecondaryAction.ResumeTerminal, SecondaryAction.Peers,
         SecondaryAction.ForkSession, SecondaryAction.SpaceEditReadme, SecondaryAction.SpaceArchive,
+        SecondaryAction.SidebarSearch, SecondaryAction.MainEditTags,
     )
 
     @Test fun directionBadgeRequiresAnAcceptedPinInTheCurrentWindow() {
@@ -152,8 +156,10 @@ class SecondaryPlacementTest {
             for (form in UIPlacementFormFactor.entries) {
                 for (input in listOf(null, snapshot(baseline = emptyList()), snapshot())) {
                     val layout = SecondaryPlacement(input, form, surface)
-                    val choices = if (input?.layout?.baseline.isNullOrEmpty()) expected + existingMenuActions
-                        .filter { it.surface == surface }.associate { it.id to More } else expected
+                    val nativeOverrides = surface.actions
+                        .associate { it.id to it.nativeVisibility }
+                        .filterValues { it != Hidden }
+                    val choices = if (input?.layout?.baseline.isNullOrEmpty()) expected + nativeOverrides else expected
                     assertEquals(surface.region.id.raw, choices, surface.actions.associate { it.id to layout.choice(it) })
                     assertEquals(surface.actions, layout.order(surface.actions))
                 }
@@ -228,6 +234,39 @@ class SecondaryPlacementTest {
         // Menu order stays the native declaration order before adoption.
         val nativeMenu = SecondaryPlacement(null, form, region).menu(menuActions.map { it to it.name })
         assertEquals(menuActions.map { it.name }, nativeMenu)
+    }
+
+    @Test fun newNavigationLeavesKeepShippedPlacementsUntilAccepted() {
+        data class Leaf(val action: SecondaryAction, val native: UIPlacementVisibility)
+        val leaves = listOf(
+            Leaf(SecondaryAction.SidebarSearch, More),
+            Leaf(SecondaryAction.MainEditTags, More),
+        )
+        for (leaf in leaves) for (form in UIPlacementFormFactor.entries) {
+            val region = leaf.action.surface.region
+
+            // No layout data and an old Hub that never recommends the id keep the shipped position.
+            for (input in listOf<UIPlacementSnapshot?>(null, UIPlacementSnapshot(
+                UIPlacementLayout(revision = UIPlacementRevision("old")),
+                UIPlacementRecommendation("old", emptyList()),
+            ))) {
+                val placement = SecondaryPlacement(input, form, leaf.action.surface)
+                assertEquals(leaf.native, placement.choice(leaf.action))
+                assertTrue(placement.shown(leaf.action))
+            }
+
+            // Explicit hidden removes the entry.
+            val hidden = UIPlacementBucket(form.clientScope, region.id, entries = listOf(
+                UIPlacementEntry(leaf.action.id, UIPlacementBinding(hosts = listOf("android")), Hidden),
+            ))
+            assertFalse(SecondaryPlacement(snapshot(baseline = listOf(hidden)), form, leaf.action.surface)
+                .shown(leaf.action))
+
+            // Restoring the empty layout brings the native value back.
+            val restored = SecondaryPlacement(snapshot(baseline = emptyList()), form, leaf.action.surface)
+            assertEquals(leaf.native, restored.choice(leaf.action))
+            assertTrue(restored.shown(leaf.action))
+        }
     }
 
     @Test fun newAndroidActionsAreOptInForEachWindowEvenWithAnExistingWebLayout() {

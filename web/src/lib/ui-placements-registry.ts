@@ -188,6 +188,14 @@ export const WEB_UI_PLACEMENT_REGISTRY = {
     },
     {
       ...items(
+        "core/conversation.queue-wait",
+        "core/conversation.queue-view-output",
+      ),
+      // The button is authored in the lazy QueueBackgroundWait child rendered by the registered QueuePanel host.
+      migratedHosts: ["web/src/views/chat/QueueBackgroundWait.tsx"],
+    },
+    {
+      ...items(
         "core/conversation.task-tray",
         "core/conversation.task-tray-bar",
         "core/conversation.task-tray-needs",

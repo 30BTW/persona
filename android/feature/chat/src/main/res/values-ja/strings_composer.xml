@@ -61,4 +61,6 @@
     <string name="chat_layout_no_other_reference">一致するロールやタスクがありません</string>
     <string name="chat_layout_model">モデル</string>
     <string name="chat_layout_more_tools">その他の入力ツール</string>
+    <string name="chat_layout_permission_mode">権限モード</string>
+    <string name="chat_layout_voice_call">音声通話</string>
 </resources>

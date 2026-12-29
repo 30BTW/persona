@@ -135,4 +135,9 @@
     <string name="settings_layout_action_fork_session">新しいチャットに分岐</string>
     <string name="settings_layout_action_space_edit">編集</string>
     <string name="settings_layout_action_space_archive">アーカイブ</string>
+    <string name="settings_layout_area_sidebar_header">サイドバーヘッダー</string>
+    <string name="settings_layout_area_sidebar_conversation_menu">会話メニュー</string>
+    <string name="settings_layout_action_sidebar_search">チャットを検索</string>
+    <string name="settings_layout_action_main_edit_tags">タグを編集（メイン会話）</string>
+    <string name="settings_layout_group_navigation">ナビゲーション</string>
 </resources>

@@ -38,6 +38,8 @@ internal fun ChatStatusSheet(
     val copy = rememberCopy()
     val res = LocalResources.current
     val workflowFolds = remember { WorkflowFolds() }
+    val inspectorShown = currentConversationShell().header
+        .shown(ConversationHeaderAction.ContextDetails)
     JSheet(onDismiss = onDismiss, title = stringResource(R.string.chat_status_title)) {
         LazyColumn(contentPadding = PaddingValues(bottom = Tokens.Space.m),
             verticalArrangement = Arrangement.spacedBy(Tokens.Space.m)) {
@@ -174,7 +176,7 @@ internal fun ChatStatusSheet(
                     JRow(backgroundTitle(task, stringResource(R.string.chat_status_background_untitled)), leadingIcon = PhIcons.ListChecks)
                 }
             }
-            if (onInspectContext != null) item {
+            if (onInspectContext != null && inspectorShown) item {
                 JGroupItem(GroupPosition.Single) {
                     JRow(
                         title = stringResource(R.string.chat_context_inspector_open),

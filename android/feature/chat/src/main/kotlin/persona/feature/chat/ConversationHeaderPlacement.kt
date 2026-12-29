@@ -24,6 +24,8 @@ enum class ConversationHeaderAction(
     NewChat("new-chat", R.string.chat_layout_new_chat, PersonaIcons.compose, UIPlacementVisibility.Pinned),
     Share("share", R.string.chat_agent_share_title, PersonaIcons.share),
     Find("find", R.string.chat_chrome_search, PersonaIcons.search),
+    // Same action iOS exposes from the header; Android reads it from the conversation status sheet (#45619).
+    ContextDetails("context-details", R.string.chat_context_inspector_open, PersonaIcons.context, UIPlacementVisibility.Hidden),
     Knowledge("knowledge", R.string.chat_layout_knowledge, PersonaIcons.knowledge),
     Rename("rename", R.string.chat_chrome_rename, PersonaIcons.compose),
     Topics("topics", R.string.chat_topics_entry_available, PersonaIcons.conversation, UIPlacementVisibility.Pinned),
@@ -38,7 +40,7 @@ enum class ConversationHeaderAction(
     /** Visibility before the Hub accepts the binding; mirrors the catalog pre_adoption mount. */
     internal val nativeVisibility: UIPlacementVisibility
         get() = when (this) {
-            Git, BackgroundTasks -> UIPlacementVisibility.More
+            Git, BackgroundTasks, ContextDetails -> UIPlacementVisibility.More
             else -> defaultVisibility
         }
 }
@@ -58,6 +60,9 @@ class ConversationHeaderPlacement internal constructor(
     private val choices = projection?.entries.orEmpty().associate { it.id to it.visibility }
 
     fun choice(action: ConversationHeaderAction): UIPlacementVisibility = choices[action.id] ?: action.nativeVisibility
+
+    /** Boolean display gate used by non-header hosts such as the conversation status sheet. */
+    fun shown(action: ConversationHeaderAction): Boolean = choice(action) != UIPlacementVisibility.Hidden
 
     fun restore() = snapshot?.restoreRegion(conversationHeader, form)
 

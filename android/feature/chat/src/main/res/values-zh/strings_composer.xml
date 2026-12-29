@@ -61,4 +61,6 @@
     <string name="chat_layout_no_other_reference">没有匹配的角色或待办</string>
     <string name="chat_layout_model">模型</string>
     <string name="chat_layout_more_tools">更多输入工具</string>
+    <string name="chat_layout_permission_mode">权限模式</string>
+    <string name="chat_layout_voice_call">语音通话</string>
 </resources>

@@ -35,7 +35,7 @@ import persona.core.moduleapi.project
 /**
  * Verifies that receiving server `resolved` where every entry has `source = released` (constructed from
  * [UIPlacementsReleasedGen]) produces the exact same Android visibility, ordering, menu grouping, composer model
- * variant, and background-activity legacy fallback as having no placement data (`snapshot = null`) across all 25
+ * variant, and background-activity legacy fallback as having no placement data (`snapshot = null`) across all 27
  * Android regions and both form factors (#42204, #42275, #42226).
  */
 class UIPlacementResolvedUnadoptedParityTest {
@@ -184,6 +184,9 @@ class UIPlacementResolvedUnadoptedParityTest {
                             baseline.order(ComposerTool.entries.reversed()) { it.id },
                             resolved.order(ComposerTool.entries.reversed()) { it.id },
                         )
+                        for (slot in ComposerFixedSlot.entries) {
+                            assertEquals("$scopeLabel fixed slot ${slot.id.raw}", baseline.choice(slot), resolved.choice(slot))
+                        }
                     }
 
                     else -> {
@@ -211,7 +214,7 @@ class UIPlacementResolvedUnadoptedParityTest {
         }
 
         assertEquals(UIPlacementsReleasedGen.regions.keys, checked)
-        assertEquals(25, checked.size)
+        assertEquals(27, checked.size)
     }
 
     @Test

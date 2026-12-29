@@ -1073,12 +1073,28 @@ fun SecondaryPagePlacementSettings(editor: UIPlacementEditor, group: SecondaryPl
         val layout = remember(preview, form, surface) { SecondaryPlacement(preview, form, surface) }
         val region = surface.region
         val fixedMenuOnly = surface in fixedMenuOnlyRegions
+        val fixedInPlace = surface in fixedInPlaceRegions
         val rows = layout.order(surface.actions).map { action ->
+            // The fixed header slot only offers Show/Hide. A legacy or previously saved pinned value is shown
+            // as Show and saving Show writes More, so no Pinned value is offered for this zero-budget region.
+            val choice = if (fixedInPlace) {
+                if (layout.shown(action)) UIPlacementVisibility.More else UIPlacementVisibility.Hidden
+            } else {
+                layout.choice(action)
+            }
             PlacementRow(
-                action.id, stringResource(action.layoutLabel), layout.choice(action),
+                action.id, stringResource(action.layoutLabel), choice,
                 preview?.visibilityTarget(region, form, action.id),
-                choices = if (fixedMenuOnly) listOf(UIPlacementVisibility.More, UIPlacementVisibility.Hidden) else null,
-                fixedPosition = fixedMenuOnly,
+                choices = when {
+                    fixedMenuOnly -> listOf(UIPlacementVisibility.More, UIPlacementVisibility.Hidden)
+                    fixedInPlace -> listOf(UIPlacementVisibility.More, UIPlacementVisibility.Hidden)
+                    else -> null
+                },
+                choiceLabels = if (fixedInPlace) mapOf(
+                    UIPlacementVisibility.More to stringResource(R.string.settings_layout_show),
+                    UIPlacementVisibility.Hidden to stringResource(R.string.settings_layout_hidden),
+                ) else null,
+                fixedPosition = fixedMenuOnly || fixedInPlace,
             )
         }
         PlacementSettingsSection(
@@ -1101,6 +1117,12 @@ private val ContextMenuRegions = setOf(
 /** Hosts render these entries at a fixed menu position: only More/Hide are offered and ordering is disabled. */
 private val fixedMenuOnlyRegions = setOf(
     SecondaryPlacementRegion.HeaderOverflow, SecondaryPlacementRegion.SpacesActions,
+    SecondaryPlacementRegion.SidebarConversationMenu,
+)
+
+/** Hosts render these entries in a fixed in-place slot: only Show/Hide are offered and ordering is disabled. */
+private val fixedInPlaceRegions = setOf(
+    SecondaryPlacementRegion.SidebarHeader,
 )
 
 /** Rows that can be reordered: bound, visible, not fixed-position and not the bots section's own place. */

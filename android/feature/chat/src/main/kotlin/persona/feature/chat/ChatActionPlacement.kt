@@ -46,7 +46,11 @@ enum class MessageFooterAction(
     }
 }
 
-enum class ComposerTool(val id: UIPlacementID, @StringRes val label: Int, val defaultVisibility: UIPlacementVisibility = UIPlacementVisibility.Pinned) {
+sealed interface ComposerPlacementEntry : PlacementAction {
+    val label: Int
+}
+
+enum class ComposerTool(override val id: UIPlacementID, @StringRes override val label: Int, override val defaultVisibility: UIPlacementVisibility = UIPlacementVisibility.Pinned) : ComposerPlacementEntry {
     Attachments(UIPlacementID("core/composer.open-attachments"), R.string.chat_composer_add),
     LocalAttachment(UIPlacementID("core/composer.attach-local"), R.string.chat_layout_attach_local, UIPlacementVisibility.More),
     ReferenceFile(UIPlacementID("core/composer.reference-file"), R.string.chat_layout_reference_file, UIPlacementVisibility.More),
@@ -57,9 +61,38 @@ enum class ComposerTool(val id: UIPlacementID, @StringRes val label: Int, val de
 
     companion object {
         val region = UIPlacementRegion(
-            UIPlacementRegionID("core/composer.actions"), entries.mapTo(linkedSetOf()) { it.id },
+            UIPlacementRegionID("core/composer.actions"),
+            (entries.mapTo(linkedSetOf()) { it.id } + ComposerFixedSlot.entries.map { it.id }),
             entryVariants = mapOf(Model.id to ComposerModelVariant.entries.mapTo(mutableSetOf()) { it.id }),
-            nativeVisibility = entries.associate { it.id to it.defaultVisibility },
+            nativeVisibility = entries.associate { it.id to it.defaultVisibility } +
+                ComposerFixedSlot.entries.associate { it.id to it.nativeVisibility },
+        )
+    }
+}
+
+/**
+ * Fixed composer slots that share the `core/composer.actions` region but never join the toolbar tool row: the
+ * permission-mode leading button and the module voice-call trailing button (#45619). The catalog recommends
+ * them hidden; [nativeVisibility] preserves their shipped place until the binding is accepted.
+ */
+enum class ComposerFixedSlot(
+    override val id: UIPlacementID,
+    @StringRes override val label: Int,
+    override val defaultVisibility: UIPlacementVisibility = UIPlacementVisibility.Hidden,
+) : ComposerPlacementEntry {
+    PermissionMode(UIPlacementID("core/composer.permission-mode"), R.string.chat_layout_permission_mode),
+    VoiceCall(UIPlacementID("module/voice/call"), R.string.chat_layout_voice_call);
+
+    internal val nativeVisibility: UIPlacementVisibility get() = UIPlacementVisibility.Pinned
+
+    companion object {
+        // The registration/parity script reads this region. Its nativeVisibility map seeds the released default
+        // used with no layout data, so it mirrors [nativeVisibility] (Pinned); the enum constructor default Hidden
+        // is the catalog recommendation default checked separately.
+        val region = UIPlacementRegion(
+            UIPlacementRegionID("core/composer.actions"),
+            entries.mapTo(linkedSetOf()) { it.id },
+            nativeVisibility = entries.associate { it.id to it.nativeVisibility },
         )
     }
 }
@@ -111,6 +144,14 @@ class ChatActionPlacement internal constructor(
 
     fun choice(action: PlacementAction) = entries[action.id]?.visibility ?: action.defaultVisibility
     fun choice(tool: ComposerTool) = entries[tool.id]?.visibility ?: tool.defaultVisibility
+    fun choice(slot: ComposerFixedSlot) = entries[slot.id]?.visibility ?: slot.nativeVisibility
+    fun choice(entry: ComposerPlacementEntry) = when (entry) {
+        is ComposerTool -> choice(entry)
+        is ComposerFixedSlot -> choice(entry)
+    }
+
+    /** Display gate that keeps the read in the host's boolean form (no placement [choice] source change). */
+    fun shown(slot: ComposerFixedSlot): Boolean = choice(slot) != UIPlacementVisibility.Hidden
     fun orders(id: UIPlacementID): Boolean = projection?.orders(id) == true
 
     fun <T> order(actions: List<T>, id: (T) -> UIPlacementID?): List<T> = projection?.order(actions, id) ?: actions

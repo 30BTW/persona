@@ -349,6 +349,24 @@ export const WEB_UI_PLACEMENTS_RELEASED: Readonly<Record<string, Readonly<Partia
       ],
     },
   },
+  "core/conversation.queue-wait": {
+    "web:compact": {
+      region_id: "core/conversation.queue-wait",
+      scope: "web:compact",
+      count_rule: "none",
+      entries: [
+        { id: "core/conversation.queue-view-output", visibility: "pinned" },
+      ],
+    },
+    "web:regular": {
+      region_id: "core/conversation.queue-wait",
+      scope: "web:regular",
+      count_rule: "none",
+      entries: [
+        { id: "core/conversation.queue-view-output", visibility: "pinned" },
+      ],
+    },
+  },
   "core/model.agy-accounts": {
     "web:compact": {
       region_id: "core/model.agy-accounts",

@@ -135,4 +135,9 @@
     <string name="settings_layout_action_fork_session">分支到新聊天</string>
     <string name="settings_layout_action_space_edit">编辑</string>
     <string name="settings_layout_action_space_archive">归档</string>
+    <string name="settings_layout_area_sidebar_header">侧栏头部</string>
+    <string name="settings_layout_area_sidebar_conversation_menu">对话菜单</string>
+    <string name="settings_layout_action_sidebar_search">搜索对话</string>
+    <string name="settings_layout_action_main_edit_tags">编辑标签（主对话）</string>
+    <string name="settings_layout_group_navigation">导航</string>
 </resources>

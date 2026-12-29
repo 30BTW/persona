@@ -54,6 +54,17 @@ import persona.core.contracts.Resolution
 import persona.core.contracts.Session
 import persona.core.contracts.SessionCapabilities
 import persona.core.contracts.SessionKey
+import persona.core.contracts.UIPlacementAccess
+import persona.core.contracts.UIPlacementEditorState
+import persona.core.contracts.UIPlacementSnapshot
+import persona.core.contracts.generated.UIPlacementBinding
+import persona.core.contracts.generated.UIPlacementBucket
+import persona.core.contracts.generated.UIPlacementEntry
+import persona.core.contracts.generated.UIPlacementLayout
+import persona.core.contracts.generated.UIPlacementRecommendation
+import persona.core.contracts.generated.UIPlacementScope
+import persona.core.contracts.generated.UIPlacementVisibility
+import persona.core.moduleapi.LocalUIPlacementState
 import persona.core.contracts.api.AgentCreationService
 import persona.core.contracts.api.AgentDirectories
 import persona.core.contracts.api.AgentLauncher
@@ -135,8 +146,11 @@ class StoppedClaudeModesUiTest {
             }
     }
 
-    private fun fakeSessions(initial: Session) = object : SessionsRepository {
-        override val machines = MutableStateFlow(listOf(Machine("desk", "Workstation", online = true, engineHosts = listOf("herdr"))))
+    private fun fakeSessions(
+        initial: Session,
+        engineHosts: List<String> = listOf("herdr"),
+    ) = object : SessionsRepository {
+        override val machines = MutableStateFlow(listOf(Machine("desk", "Workstation", online = true, engineHosts = engineHosts)))
         override val sessions = MutableStateFlow(listOf(initial))
         override suspend fun refresh() = Unit
     }
@@ -265,6 +279,108 @@ class StoppedClaudeModesUiTest {
         rule.onAllNodes(hasTestTag("chat-stopped-modes")).assertCountEquals(0)
         rule.onAllNodes(hasTestTag("chat-mode")).assertCountEquals(0)
         rule.onAllNodes(hasTestTag("model-pill")).assertCountEquals(0)
+    }
+
+    private fun hiddenPermissionState() = MutableStateFlow(UIPlacementEditorState(
+        UIPlacementSnapshot(
+            UIPlacementLayout(baseline = listOf(UIPlacementBucket(
+                UIPlacementScope("global"),
+                ComposerTool.region.id,
+                listOf(UIPlacementEntry(
+                    ComposerFixedSlot.PermissionMode.id,
+                    UIPlacementBinding(hosts = listOf("android")),
+                    UIPlacementVisibility.Hidden,
+                )),
+            ))),
+            UIPlacementRecommendation("r", listOf(UIPlacementBucket(
+                UIPlacementScope("global"),
+                ComposerTool.region.id,
+                listOf(UIPlacementEntry(
+                    ComposerFixedSlot.PermissionMode.id,
+                    UIPlacementBinding(hosts = listOf("android")),
+                    UIPlacementVisibility.Hidden,
+                )),
+            ))),
+        ),
+        UIPlacementAccess.Ready,
+    ))
+
+    private fun showStopped(session: Session, placement: MutableStateFlow<UIPlacementEditorState>? = null) {
+        val actions = object : ChatActions {
+            override suspend fun isMuted(session: Session) = false
+            override suspend fun execute(session: Session, action: ChatAction): ChatActionResult = ChatActionResult.Done
+            override suspend fun verify(session: Session, action: ChatAction) = ChatActionResult.Done
+        }
+        val sessions = fakeSessions(session, engineHosts = emptyList())
+        rule.setContent {
+            PersonaTheme(darkTheme = false, reduceMotion = true, style = AppStyle.Glass) {
+                CompositionLocalProvider(
+                    LocalUIPlacementState provides placement,
+                ) {
+                    ChatScreen(
+                        key,
+                        fakeChats(),
+                        fakeSender,
+                        fakeInteractions,
+                        sessions,
+                        onBack = {},
+                        onTerminal = {},
+                        onResumeInTerminal = {},
+                        chrome = ChatChromeBindings(actions = actions),
+                    )
+                }
+            }
+        }
+    }
+
+    @Test fun stoppedPermissionHiddenKeepsModelPillAndOmitsModeButton() {
+        showStopped(stoppedClaude(), hiddenPermissionState())
+        rule.waitForIdle()
+        rule.onAllNodes(hasTestTag("chat-mode")).assertCountEquals(0)
+        // The model/effort pill is the first (and only) child of the modes row: no empty leading spacer.
+        val modesLeft = rule.onNodeWithTag("chat-stopped-modes").fetchSemanticsNode().boundsInRoot.left
+        val pillLeft = rule.onNodeWithTag("model-pill").fetchSemanticsNode().boundsInRoot.left
+        assertEquals(modesLeft, pillLeft, 1f)
+        rule.onNodeWithTag("model-pill").assertExists()
+        rule.onNodeWithTag("chat-stopped-modes").assertExists()
+    }
+
+    @Test fun stoppedPermissionHiddenWithoutModelStillKeepsEffortPill() {
+        val effortOnly = stoppedClaude().copy(
+            capabilities = SessionCapabilities(read = true, terminal = true, modes = true, model = false),
+        )
+        showStopped(effortOnly, hiddenPermissionState())
+        rule.waitForIdle()
+        rule.onNodeWithTag("chat-stopped").assertExists()
+        rule.onAllNodes(hasTestTag("chat-mode")).assertCountEquals(0)
+        // The effort entry is the remaining control: the modes block and its pill stay, with no empty leading slot.
+        val modesLeft = rule.onNodeWithTag("chat-stopped-modes").fetchSemanticsNode().boundsInRoot.left
+        val pillLeft = rule.onNodeWithTag("model-pill").fetchSemanticsNode().boundsInRoot.left
+        assertEquals(modesLeft, pillLeft, 1f)
+        rule.onNodeWithTag("model-pill").assertExists()
+    }
+
+    @Test fun stoppedWithoutModesOrModelOmitsTheWholeModesBlock() {
+        val noCapabilities = stoppedClaude().copy(
+            capabilities = SessionCapabilities(read = true, terminal = true, modes = false, model = false),
+        )
+        showStopped(noCapabilities, hiddenPermissionState())
+        rule.waitForIdle()
+        rule.onNodeWithTag("chat-stopped").assertExists()
+        rule.onAllNodes(hasTestTag("chat-stopped-modes")).assertCountEquals(0)
+        rule.onAllNodes(hasTestTag("chat-mode")).assertCountEquals(0)
+        rule.onAllNodes(hasTestTag("model-pill")).assertCountEquals(0)
+    }
+
+    @Test fun stoppedNoteOmitsModesBlockWhenNoModeControlRemains() {
+        rule.setContent {
+            PersonaTheme {
+                ChatStoppedNote(terminal = null, resume = null, modes = null)
+            }
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag("chat-stopped").assertExists()
+        rule.onAllNodes(hasTestTag("chat-stopped-modes")).assertCountEquals(0)
     }
 
     private fun captureStoppedClaudeEvidence(localeTag: String) {

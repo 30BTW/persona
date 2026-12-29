@@ -39,7 +39,7 @@ class ConversationHeaderPlacementTest {
             assertEquals(defaults, pinned)
             assertEquals(
                 setOf(Action.Overview, Action.Files, Action.Share, Action.Find, Action.Knowledge, Action.Rename, Action.Terminal,
-                    Action.Git, Action.BackgroundTasks),
+                    Action.Git, Action.BackgroundTasks, Action.ContextDetails),
                 all.filter { projection.inMore(it, pinned) }.toSet(),
             )
         }

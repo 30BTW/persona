@@ -62,7 +62,10 @@ internal fun RowScope.ComposerTrailingControls(
         BlockedSendButton(blockedLabel, onBlocked)
         return
     }
-    val activeAction = trailingAction?.takeIf { enabled && !sending && dictate?.active != true }
+    val voiceCallShown = currentConversationShell().composer.shown(ComposerFixedSlot.VoiceCall)
+    val activeAction = trailingAction?.takeIf {
+        voiceCallShown && enabled && !sending && dictate?.active != true
+    }
     val primaryActionInPlace = activeAction != null && activeAction.primary && !hasContent && !working
     if (activeAction != null && !primaryActionInPlace) {
         ComposerModuleTrailingButton(activeAction, primary = false)

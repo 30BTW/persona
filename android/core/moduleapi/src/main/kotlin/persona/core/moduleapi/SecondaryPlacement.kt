@@ -17,6 +17,8 @@ import persona.core.designsystem.LocalWindowLayout
 
 enum class SecondaryPlacementRegion(private val surface: String) {
     SidebarConversations("navigation.sidebar-conversations"),
+    SidebarHeader("navigation.sidebar-header"),
+    SidebarConversationMenu("navigation.sidebar-conversation-menu"),
     InboxList("inbox.list-toolbar"),
     InboxDetail("inbox.detail-toolbar"),
     Messages("messages.workspace-toolbar"),
@@ -61,6 +63,8 @@ enum class SecondaryAction(
     override val defaultVisibility: UIPlacementVisibility = Hidden,
 ) : PlacementAction {
     ConversationDirectionMark(SecondaryPlacementRegion.SidebarConversations, "conversation-row-direction-badge", Hidden),
+    SidebarSearch(SecondaryPlacementRegion.SidebarHeader, "search-chats", Hidden),
+    MainEditTags(SecondaryPlacementRegion.SidebarConversationMenu, "main-edit-tags", Hidden),
     InboxFilters(SecondaryPlacementRegion.InboxList, "filters", Pinned),
     InboxSearch(SecondaryPlacementRegion.InboxList, "search", Pinned),
     InboxSources(SecondaryPlacementRegion.InboxList, "source-scopes", Pinned),
@@ -180,7 +184,8 @@ enum class SecondaryAction(
         AgentShare, AgentFork, FileTerminalHere, FileFolderZip, FileCompress, FileBrowserShare,
         FilePreviewShare, LinkOpenApp, LinkShare,
         OverflowTodo, TakeOver, ContinueTakeover, ReviewSession, ReviewSessionWith, AttachLive,
-        SideSessionsMenu, ResumeTerminal, Peers, ForkSession, SpaceEditReadme, SpaceArchive -> More
+        SideSessionsMenu, ResumeTerminal, Peers, ForkSession, SpaceEditReadme, SpaceArchive,
+        MainEditTags, SidebarSearch -> More
         else -> defaultVisibility
     }
 }
