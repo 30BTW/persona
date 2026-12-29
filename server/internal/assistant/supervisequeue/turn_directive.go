@@ -273,9 +273,59 @@ func (g TurnScoped) SiblingSaidIn(kind string, said func(key string) (string, ti
 }
 
 // ForgetTurnSibling removes from history the turn-sibling marker written by g when it matches g's agent, kind and
-// turn, preserving markers of other agents and other turns. When g carries no turn time, any matching-kind marker on
-// g's own key is removed so a withdrawn notice never leaves a stale blocker behind.
+// turn, preserving markers of other agents and other turns. For a known agent, any matching whole-task fallback
+// marker (which SiblingSaidIn also reads) is checked and released alongside the agent's own key. When g carries no
+// turn time, any matching-kind marker on the checked key is removed so a withdrawn notice never leaves a stale
+// blocker behind.
 func ForgetTurnSibling[F any](history map[string]F, g TurnScoped, read func(F) (kind string, at time.Time)) bool {
+	return forgetTurnSiblingWithFold(history, g, nil, read)
+}
+
+// ForgetTurnSiblingBatch removes from history the turn-sibling markers written by the withdrawn signals in list,
+// matching each signal's agent, kind and turn while preserving markers of other agents and other turns. For each
+// sibling key (and, for known agents, its whole-task fallback key), the maximum mark time across the withdrawn
+// signals targeting that key is used as the batch-folded timestamp so a combined "both" marker written by BatchMark
+// is released when withdrawing an earlier member of the same batch, while any later independent batch's "both"
+// marker is strictly preserved.
+func ForgetTurnSiblingBatch[F, G any](history map[string]F, list []G, scoped func(G) TurnScoped, read func(F) (kind string, at time.Time)) bool {
+	if len(history) == 0 || len(list) == 0 || scoped == nil || read == nil {
+		return false
+	}
+	signals := make([]TurnScoped, 0, len(list))
+	foldedAt := map[string]time.Time{}
+	noteFold := func(key string, at time.Time) {
+		if key == "" || at.IsZero() {
+			return
+		}
+		if cur, ok := foldedAt[key]; !ok || at.After(cur) {
+			foldedAt[key] = at
+		}
+	}
+	for _, raw := range list {
+		g := scoped(raw)
+		key := g.SiblingKey()
+		if key == "" {
+			continue
+		}
+		signals = append(signals, g)
+		at := g.markAt()
+		noteFold(key, at)
+		if g.agent.Known() {
+			if wholeKey := TurnSiblingKey(g.todo, TurnAgent{}); wholeKey != "" && wholeKey != key {
+				noteFold(wholeKey, at)
+			}
+		}
+	}
+	deleted := false
+	for _, g := range signals {
+		if forgetTurnSiblingWithFold(history, g, foldedAt, read) {
+			deleted = true
+		}
+	}
+	return deleted
+}
+
+func forgetTurnSiblingWithFold[F any](history map[string]F, g TurnScoped, foldedAt map[string]time.Time, read func(F) (string, time.Time)) bool {
 	if len(history) == 0 || read == nil {
 		return false
 	}
@@ -283,20 +333,39 @@ func ForgetTurnSibling[F any](history map[string]F, g TurnScoped, read func(F) (
 	if key == "" {
 		return false
 	}
+	kind := "idle"
+	if g.report {
+		kind = "report"
+	}
+	at := g.markAt()
+	deleted := forgetTurnSiblingKey(history, key, kind, at, foldedAt[key], read)
+	if g.agent.Known() {
+		if wholeKey := TurnSiblingKey(g.todo, TurnAgent{}); wholeKey != "" && wholeKey != key {
+			if forgetTurnSiblingKey(history, wholeKey, kind, at, foldedAt[wholeKey], read) {
+				deleted = true
+			}
+		}
+	}
+	return deleted
+}
+
+func forgetTurnSiblingKey[F any](history map[string]F, key, kind string, at, batchAt time.Time, read func(F) (string, time.Time)) bool {
 	seen, ok := history[key]
 	if !ok {
 		return false
 	}
 	seenKind, seenAt := read(seen)
-	kind := "idle"
-	if g.report {
-		kind = "report"
-	}
 	if seenKind != "" && seenKind != "both" && seenKind != kind {
 		return false
 	}
-	if at := g.markAt(); !at.IsZero() && !seenAt.IsZero() && !seenAt.Equal(at) {
-		return false
+	if !at.IsZero() && !seenAt.IsZero() {
+		if seenKind == "both" {
+			if !seenAt.Equal(at) && (batchAt.IsZero() || !seenAt.Equal(batchAt)) {
+				return false
+			}
+		} else if !seenAt.Equal(at) {
+			return false
+		}
 	}
 	delete(history, key)
 	return true
