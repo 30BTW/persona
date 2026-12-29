@@ -1438,6 +1438,8 @@ export function useTranscript(mid: string, sid: string, opts: {
       const sig = (pullCtl = new AbortController()).signal;
       let fresh = 0;
       for (let n = 0; n < 8 && !dead && !sig.aborted; n++) {
+        // Freshness-sensitive gap/catch-up read: bypass in-flight GET dedupe so post-event pulls never join an older
+        // after_seq GET started before the gap; concurrent views of the same session are serialized by gatedPull.
         const p = await api<ItemsPage>(`${pageReadKey}/items?after_seq=${covered.current}&lazy_images=1`, { signal: sig, dedupe: false });
         if (dead || version !== pageRequest || sig.aborted) return fresh;
         const isFallback = Boolean(p.fallback);
@@ -2307,7 +2309,7 @@ export function useTranscript(mid: string, sid: string, opts: {
       pageHub.latestTicket = ticket;
       pageHub.reading.add(pageCtl.signal);
       try {
-        // A foreground read without deduplication reaches fetch synchronously.
+        // Foreground reads (shared or uncoalesced) reach fetch synchronously.
         let sent = 0;
         let asked: string | undefined;
         const pageQuery = pageQueryRef.current;
@@ -2317,7 +2319,10 @@ export function useTranscript(mid: string, sid: string, opts: {
           // A stalled manual reload disables Retry over an already readable page. Keep the
           // full deadline for first loads, gap recovery and automatic background reads.
           const timeout = options?.forceResubscribe && itemsRef.current.length ? 8_000 : undefined;
-          return api<ItemsPage>(`${pageReadKey}/items?${pageQuery}`, { signal: pageCtl.signal, dedupe: false, timeout });
+          // Initial cold-mount reads coalesce via callSharedGet (which isolates each waiter's AbortSignal).
+          // Freshness-sensitive reloads, retries, catch-up reads, and post-reconcile fallbacks keep dedupe: false
+          // so they never join an older in-flight GET started before a mutation, rewrite, or reconnect.
+          return api<ItemsPage>(`${pageReadKey}/items?${pageQuery}`, { signal: pageCtl.signal, dedupe: isFirstPageRead && !options && !reconciling, timeout });
         };
         const early = isFirstPageRead && !options?.autoRetry
           ? preload() : undefined;
@@ -2330,7 +2335,7 @@ export function useTranscript(mid: string, sid: string, opts: {
         }) : cachedCursor ? (reconciling = true, (() => {
           sent = revs.sending();
           asked = updatedAt.current;
-          return api<ItemsPage>(`${pageReadKey}/items?after_seq=${cachedCursor.covered}&lazy_images=1`, { signal: pageCtl.signal, dedupe: false });
+          return api<ItemsPage>(`${pageReadKey}/items?after_seq=${cachedCursor.covered}&lazy_images=1`, { signal: pageCtl.signal });
         })()) : read();
         const requested = onNewestItemsRequested;
         onNewestItemsRequested = undefined;

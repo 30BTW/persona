@@ -128,8 +128,6 @@ let ownerGeneration = 0;
 const credentialListeners = new Set<(owner: string) => void>();
 interface SharedGetResult {
   data: unknown;
-  rawText: string;
-  isJson: boolean;
   headers: Headers;
   status: number;
 }
@@ -659,8 +657,8 @@ function callSharedGet<T>(path: string, init: ApiOptions, limit: number, context
       (result) => {
         if (!detach(false)) return;
         init.onResponse?.(result.headers, result.status);
-        const value = active.delivered++ > 0 && result.isJson && result.rawText
-          ? compatibleEnvelope(JSON.parse(result.rawText))
+        const value = active.delivered++ > 0 && result.data && typeof result.data === "object"
+          ? (typeof structuredClone === "function" ? structuredClone(result.data) : JSON.parse(JSON.stringify(result.data)))
           : result.data;
         resolve(value as T);
       },
@@ -796,7 +794,7 @@ async function runSharedGet(key: string, entry: InFlightGet, path: string, init:
           throwHttpError(method, path, res, data, isJson, readFailed, owner, init.token);
         }
         noteObservedSelfToken(method, path, owner, data);
-        return { data: compatibleEnvelope(data), rawText: text, isJson, headers: res.headers, status: res.status };
+        return { data: compatibleEnvelope(data), headers: res.headers, status: res.status };
       } catch (e) {
         if (isAbort(e)) throw e;
         if (tries >= readRetryMs().length || !isTransient(e)) throw e;

@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, invalidateInFlightGets, sessionPath } from "../../lib/api";
-import { feedCacheScope, readMemoryPage } from "../../lib/feed-cache";
+import { clearMemoryPages, feedCacheScope, readMemoryPage, writeMemoryPage } from "../../lib/feed-cache";
 import type { listenSession, ItemsEvent } from "../../lib/store";
 import type { Item, ItemsPage } from "../../lib/types";
 import { resetStalePullsForTests, useTranscript, type Transcript } from "./useTranscript";
@@ -85,6 +85,7 @@ afterEach(async () => {
   await Promise.allSettled(looseReads);
   await act(async () => {});
   invalidateInFlightGets();
+  clearMemoryPages();
   localStorage.clear();
   resetStalePullsForTests();
   vi.unstubAllGlobals();
@@ -101,17 +102,53 @@ describe("useTranscript freshness-sensitive reads", () => {
     });
     const texts = () => Array.from(shownViews.values(), view => view.items[0]?.text);
     const requests = matching(pagePath(sid));
+    expect(requests).toHaveLength(1);
     push("live");
-    await answer(requests[0], page("first snapshot"));
-    await answer(requests[1], page("second snapshot"));
+    await answer(requests[0]!, page("first snapshot"));
     expect(texts()).toEqual(["live", "live"]);
     act(() => shownViews.get("a")!.reload());
     push("peer update");
-    await answer(matching(pagePath(sid))[2], page("older than peer update"));
+    await answer(matching(pagePath(sid))[1]!, page("older than peer update"));
     expect(texts()).toEqual(["peer update", "peer update"]);
     act(() => shownViews.get("b")!.reload());
-    await answer(matching(pagePath(sid))[3], page("corrected"));
+    await answer(matching(pagePath(sid))[2]!, page("corrected"));
     expect(texts()).toEqual(["corrected", "corrected"]);
+  });
+
+  it("coalesces concurrent initial page reads and isolates a single caller abort", async () => {
+    const sid = "coalesce-init";
+    act(() => root.render(<><Probe key="a" sid={sid} view="a" /><Probe key="b" sid={sid} view="b" /></>));
+    const requests = matching(pagePath(sid));
+    expect(requests).toHaveLength(1);
+
+    // Unmounting view a aborts only its own waiter; the shared fetch stays active for view b.
+    act(() => root.render(<Probe key="b" sid={sid} view="b" />));
+    await answer(requests[0]!, { items: [item("shared-initial", 1)], history: "v1", to_seq: 1 });
+    expect(shownViews.get("b")?.items.map((row) => row.id)).toEqual(["shared-initial"]);
+    expect(matching(pagePath(sid))).toHaveLength(1);
+  });
+
+  it("coalesces concurrent initial cached-cursor delta reads and isolates a single caller abort", async () => {
+    const sid = "coalesce-cursor";
+    writeMemoryPage(feedCacheScope(), {
+      machineID: "m",
+      sessionID: sid,
+      items: [item("cached", 1)],
+      history: "v1",
+      hasMore: false,
+      coveredSeq: 1,
+      updatedAt: Date.now(),
+    });
+    act(() => root.render(<><Probe key="a" sid={sid} view="a" /><Probe key="b" sid={sid} view="b" /></>));
+    const requests = matching(pullPath(sid));
+    expect(requests).toHaveLength(1);
+
+    // Unmounting view a must not cancel the shared delta fetch for view b.
+    act(() => root.render(<Probe key="b" sid={sid} view="b" />));
+    await answer(requests[0]!, { items: [item("delta", 2)], history: "v1", from_seq: 1, to_seq: 2 });
+    await act(async () => { await vi.dynamicImportSettled(); });
+    expect(shownViews.get("b")?.items.map((row) => row.id)).toEqual(["cached", "delta"]);
+    expect(matching(pullPath(sid))).toHaveLength(1);
   });
 
   it("reloads the newest page instead of joining an older identical GET", async () => {
@@ -155,6 +192,8 @@ describe("useTranscript freshness-sensitive reads", () => {
 
   it("keeps every view and the shared cache on the newest readPage response", async () => {
     act(() => root.render(<><Probe sid="shared" view="a" /><Probe sid="shared" view="b" /></>));
+    expect(matching(pagePath("shared"))).toHaveLength(1);
+    act(() => shownViews.get("b")!.reload());
     const requests = matching(pagePath("shared"));
     expect(requests).toHaveLength(2);
 

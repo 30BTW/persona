@@ -108,6 +108,48 @@ describe("api in-flight GET deduplication", () => {
     expect(r3.todos).toEqual([{ id: "t1" }]);
   });
 
+  it("parses JSON and normalizes envelopes once across concurrent waiters while isolating nested mutations", async () => {
+    const { fn, calls } = abortableFetch();
+    const parseSpy = vi.spyOn(JSON, "parse");
+    const seenHeaders: (string | null)[] = [];
+    const body = JSON.stringify({
+      looks: [{ source: "builtin", id: "jarvis", app_icon: "jarvis", nested: { tags: ["a"] } }],
+      current: { id: "jarvis", effective: "jarvis" },
+    });
+
+    const p1 = api<{ looks: { id: string; app_icon: string; nested: { tags: string[] } }[]; current: { id: string; effective: string } }>(
+      "/looks",
+      { onResponse: (h) => seenHeaders.push(h.get("ETag")) },
+    );
+    const p2 = api<{ looks: { id: string; app_icon: string; nested: { tags: string[] } }[]; current: { id: string; effective: string } }>(
+      "/looks",
+      { onResponse: (h) => seenHeaders.push(h.get("ETag")) },
+    );
+    const p3 = api<{ looks: { id: string; app_icon: string; nested: { tags: string[] } }[]; current: { id: string; effective: string } }>(
+      "/looks",
+      { onResponse: (h) => seenHeaders.push(h.get("ETag")) },
+    );
+
+    expect(fn).toHaveBeenCalledTimes(1);
+    calls[0]!.resolve(new Response(body, { status: 200, headers: { ETag: 'W/"looks-1"' } }));
+
+    const [r1, r2, r3] = await Promise.all([p1, p2, p3]);
+    expect(parseSpy).toHaveBeenCalledTimes(1);
+    expect(seenHeaders).toEqual(['W/"looks-1"', 'W/"looks-1"', 'W/"looks-1"']);
+    for (const r of [r1, r2, r3]) {
+      expect(r.looks[0]!.id).toBe("persona-visor");
+      expect(r.looks[0]!.app_icon).toBe("persona-visor");
+      expect(r.current).toEqual({ id: "persona-visor", effective: "persona-visor" });
+    }
+
+    r1.looks[0]!.nested.tags.push("mutated");
+    r2.current.effective = "changed";
+    expect(r2.looks[0]!.nested.tags).toEqual(["a"]);
+    expect(r3.looks[0]!.nested.tags).toEqual(["a"]);
+    expect(r3.current.effective).toBe("persona-visor");
+    parseSpy.mockRestore();
+  });
+
   it("does not coalesce when headers differ or dedupe is explicitly disabled", async () => {
     const { fn, calls } = abortableFetch();
     const a = api("/todos", { headers: { "If-None-Match": 'W/"v1"' } });

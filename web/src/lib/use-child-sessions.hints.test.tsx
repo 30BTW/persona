@@ -96,4 +96,17 @@ describe("an open chat's children and sessions_list hints", () => {
     expect(shown).toEqual(["one:one", "two:two"]);
     expect(reads).toHaveLength(2);
   });
+
+  it("coalesce initial reads and sessions_list hint refreshes across multiple mounted consumers", async () => {
+    parent(1);
+    act(() => root.render(<><Children /><Children /><Children /></>));
+    await settle();
+    expect(reads).toHaveLength(1);
+    for (let n = 0; n < 5; n++) await hint(`other-${n}`);
+    expect(reads).toHaveLength(1);
+    kids = [kid("one", { title: "updated" })];
+    await hint("one");
+    expect(reads).toHaveLength(2);
+    expect(shown).toEqual(["one:updated"]);
+  });
 });

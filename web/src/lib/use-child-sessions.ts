@@ -49,13 +49,53 @@ export function heldChild(mid: string, sid: string): Session | undefined {
 }
 
 // how each paging chat's list of children reads again, by the same owner as `held`
-const rereads = new Map<object, () => Promise<void>>();
+const rereads = new Map<object, string>();
+
+type SharedChildList = { list: SectionList<Session>; refs: number; total?: number; off: () => void; offMore: () => void };
+const sharedLists = new Map<string, SharedChildList>();
+
+function acquireSharedList(key: string, mid: string, parent: string, crossMachine: boolean): SharedChildList {
+  let entry = sharedLists.get(key);
+  if (!entry) {
+    // Every update of any Agent is a hint; sharing one list per (mid, parent, crossMachine) coalesces initial reads,
+    // pagination and hint refreshes across views while passing over unrelated hints (SectionList).
+    const list = new SectionList<Session>("/sessions", runtimeIdentity, runtimeOrder, undefined, runtimeRemoval, { summary: true, counts: false, pauseWhenHidden: true });
+    const offMore = list.subscribe(() => {
+      const snap = list.getSnapshot();
+      if (snap.loaded && snap.hasMore && !snap.loading && !snap.error) void list.more().catch(() => {});
+    });
+    // Without the parent's own row in the store (a sidebar row's sides), every hint is followed.
+    const off = onHubEvent("sessions_list", (msg) => list.invalidate(getSession(mid, parent)?.children?.total === undefined ? undefined : msg));
+    entry = { list, refs: 0, total: getSession(mid, parent)?.children?.total, off, offMore };
+    sharedLists.set(key, entry);
+    void list.setFilters(crossMachine ? { parent_machine_id: mid, parent_session_id: parent } : { machine_id: mid, parent_session_id: parent }).catch(() => {});
+  }
+  entry.refs++;
+  return entry;
+}
+
+function releaseSharedList(key: string, entry: SharedChildList) {
+  if (--entry.refs === 0 && sharedLists.get(key) === entry) {
+    sharedLists.delete(key);
+    entry.off();
+    entry.offMore();
+    entry.list.reset();
+  }
+}
 
 /** Reads again the lists of children that hold mid/sid, after something changed it that no hub hint may follow yet (a
  *  Live link, #7497): a child's card reads its parent's held row before the store's. Done when they answered. */
 export async function rereadHeldChild(mid: string, sid: string): Promise<void> {
   const key = rowKey(mid, sid);
-  await Promise.all([...held].filter(([, h]) => h.rows.has(key)).map(([owner]) => rereads.get(owner)?.()));
+  const keys = new Set<string>();
+  for (const [owner, h] of held) if (h.rows.has(key)) { const k = rereads.get(owner); if (k) keys.add(k); }
+  await Promise.all([...keys].map(async (k) => {
+    const list = sharedLists.get(k)?.list;
+    if (!list) return;
+    list.invalidate();
+    await Promise.resolve();
+    await list.load().catch(() => {});
+  }));
 }
 
 /** `heldChild`, kept up to date: a child's card and its request card read their row here. */
@@ -116,66 +156,52 @@ export function useChildSessions(mid: string, sid: string, hasChildren: boolean,
   // a hub that pushes every row: search all machines so cross-machine A2A subagents fold in too (useStore's shallow
   // compare keeps the array identity across pushes for unrelated sessions)
   const pushed = useStore((s) => (enabled && !paged ? foldedChildren(Object.values(s.sessions).flat(), mid, sid) : NONE));
-  // a paging hub: one bounded list of this session's children, as list summaries (what a card shows is in one). Every
-  // update of any Agent is a hint; with one such list for each open chat, each read for all of them (#39497). A hint that
-  // names none of these children is passed over (SectionList).
-  const list = useMemo(
-    () => (enabled && paged && hierarchy && hasChildren ? new SectionList<Session>("/sessions", runtimeIdentity, runtimeOrder, undefined, runtimeRemoval, { summary: true, counts: false, pauseWhenHidden: true }) : null),
-    [enabled, paged, hierarchy, hasChildren],
-  );
-  const page = useSyncExternalStore(list?.subscribe ?? noSubscribe, list?.getSnapshot ?? noSnapshot, list?.getSnapshot ?? noSnapshot);
   const parent = within || sid;
-  // No hint this list could check names a child that joins it: the parent's own row counts it. Without that row here
-  // (a sidebar row's sides) every hint is followed.
-  const total = useStore(() => (list ? getSession(mid, parent)?.children?.total : undefined));
-  const counted = useRef(total);
+  // a paging hub: one shared bounded list per (mid, parent, crossMachine), as list summaries, so concurrent views of
+  // the same parent (chat, side session via `within`, sidebar, panels) coalesce `/sessions` reads and hints.
+  const activeKey = enabled && paged && hierarchy && hasChildren ? JSON.stringify([mid, parent, crossMachine ? 1 : 0]) : null;
+  const subscribe = useMemo(
+    () => activeKey ? (listener: () => void) => {
+      const entry = acquireSharedList(activeKey, mid, parent, crossMachine);
+      const unsub = entry.list.subscribe(listener);
+      return () => { unsub(); releaseSharedList(activeKey, entry); };
+    } : noSubscribe,
+    [activeKey, mid, parent, crossMachine],
+  );
+  const getSnapshot = useMemo(
+    () => activeKey ? () => sharedLists.get(activeKey)?.list.getSnapshot() ?? EMPTY : noSnapshot,
+    [activeKey],
+  );
+  const page = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  // No hint this list could check names a child that joins it: the parent's own row counts it.
+  const total = useStore(() => (activeKey ? getSession(mid, parent)?.children?.total : undefined));
   useEffect(() => {
-    const before = counted.current;
-    counted.current = total;
-    if (before !== undefined && total !== undefined && before !== total) list?.invalidate();
-  }, [list, total]);
-  useEffect(() => {
-    if (!list) return;
-    const filters = crossMachine
-      ? { parent_machine_id: mid, parent_session_id: parent }
-      : { machine_id: mid, parent_session_id: parent };
-    void list.setFilters(filters).catch(() => {});
-    // the hub's hint for any change of the list: a read of what changed since (`since`), only for these rows
-    const off = onHubEvent("sessions_list", (msg) => list.invalidate(counted.current === undefined ? undefined : msg));
-    return () => {
-      off();
-      list.reset();
-    };
-  }, [list, mid, parent, crossMachine]);
-  // a session with more children than a page: the rest too (there are seldom more than a few)
-  useEffect(() => {
-    if (list && page.loaded && page.hasMore && !page.loading && !page.error) void list.more().catch(() => {});
-  }, [list, page]);
+    const entry = activeKey ? sharedLists.get(activeKey) : undefined;
+    if (!entry) return;
+    const before = entry.total;
+    entry.total = total;
+    if (before !== undefined && total !== undefined && before !== total) entry.list.invalidate();
+  }, [activeKey, total]);
   // a paging hub's rows are the list's, not the store's: the ones seen here and not yet recorded by the hub show seen
   // here too (lib/seen-outbox.ts), as the store's rows do
-  const marks = useStore((s) => (list ? s.seen : undefined));
+  const marks = useStore((s) => (activeKey ? s.seen : undefined));
   const last = useRef<Session[] | undefined>(undefined);
-  const listed = list ? page.rows : undefined;
+  const listed = activeKey ? page.rows : undefined;
   const rows = useMemo(() => {
     const now = Date.now();
     const shown = listed ? foldedChildren(listed, mid, sid).map((s) => heldSeen(s, marks?.[runtimeIdentity(s)], now)) : pushed;
     return (last.current = sameRows(last.current, shown));
   }, [listed, pushed, mid, sid, marks]);
-  const loaded = !enabled || (list ? (page.loaded && !page.hasMore) || page.supported === false : paged || storeLoaded);
+  const loaded = !enabled || (activeKey ? (page.loaded && !page.hasMore) || page.supported === false : paged || storeLoaded);
   // all of them read (a paging hub's list, or the store's rows): what the parent's row may take its side part from
-  const complete = enabled && (list ? page.loaded && !page.hasMore : !paged && storeLoaded);
+  const complete = enabled && (activeKey ? page.loaded && !page.hasMore : !paged && storeLoaded);
   // held while the chat is open, before it paints: its cards find their rows in the same frame
   const owner = useMemo(() => ({}), []);
   useEffect(() => {
-    if (!list) return;
-    // a read after the one out now (an invalidation's trailing read), and its answer awaited
-    rereads.set(owner, async () => {
-      list.invalidate();
-      await Promise.resolve();
-      await list.load().catch(() => {});
-    });
+    if (!activeKey) return;
+    rereads.set(owner, activeKey);
     return () => void rereads.delete(owner);
-  }, [list, owner]);
+  }, [activeKey, owner]);
   useLayoutEffect(() => {
     held.set(owner, { parent: rowKey(mid, sid), complete, rows: new Map(rows.map((s) => [rowKey(s.machine_id, s.session_id), s])) });
     tellHeld();

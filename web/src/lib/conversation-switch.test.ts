@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
-import { assistantEngineId, assistantSpecSwitchNeeded, assistantSwitchNeeded, conversationSwitchState, forgetSharedConversationStates, prepareConversationSwitch, SHARED_STATE_MS, sharedConversationSwitchState, submitConversationSwitch } from "./conversation-switch";
+import { assistantEngineId, assistantSpecSwitchNeeded, assistantSwitchNeeded, conversationSwitchState, directionClearState, forgetSharedConversationStates, prepareConversationSwitch, SHARED_STATE_MS, sharedConversationSwitchState, submitConversationSwitch } from "./conversation-switch";
 import type { Session } from "./types";
 
 const session = { machine_id: "computer", session_id: "chat", launcher: "claude", agent: "claude", permission_mode: "acceptEdits" } as Session;
@@ -116,7 +116,7 @@ it("supports an explicit targetMachineId while defaulting to session.machine_id"
   expect(moved.machine_id).toBe("second-computer");
 });
 
-it("shares one state read among the readers that show it, per manager and history and for SHARED_STATE_MS", async () => {
+it("shares one state read per conversation and manager across history arrival for SHARED_STATE_MS", async () => {
   forgetSharedConversationStates();
   vi.useFakeTimers();
   const reads: string[] = [];
@@ -126,18 +126,51 @@ it("shares one state read among the readers that show it, per manager and histor
   }));
   try {
     const signal = () => new AbortController().signal;
-    const [a, b] = await Promise.all([sharedConversationSwitchState(session, "h1", signal()), sharedConversationSwitchState(session, "h1", signal())]);
+    const [a, b] = await Promise.all([sharedConversationSwitchState(session, undefined, signal()), sharedConversationSwitchState(session, "", signal())]);
     expect([a.epoch, b.epoch, reads.length]).toEqual([1, 1, 1]);
-    expect((await sharedConversationSwitchState(session, "h1", signal())).epoch).toBe(1); // after the answer, still shared
-    expect((await sharedConversationSwitchState(session, "h2", signal())).epoch).toBe(2); // another history
-    expect((await sharedConversationSwitchState(session, "h1", signal(), "work")).epoch).toBe(3); // another manager
-    expect((await conversationSwitchState(session, signal())).epoch).toBe(4); // a switch reads fresh
+    expect((await sharedConversationSwitchState(session, "h1", signal())).epoch).toBe(1); // history arriving after mount reuses the shared read
+    expect((await sharedConversationSwitchState(session, "h2", signal())).epoch).toBe(1); // still shared within SHARED_STATE_MS
+    expect((await sharedConversationSwitchState(session, "h1", signal(), "work")).epoch).toBe(2); // another manager
+    expect((await conversationSwitchState(session, signal())).epoch).toBe(3); // a direct switch read stays fresh
     vi.advanceTimersByTime(SHARED_STATE_MS + 1);
-    expect((await sharedConversationSwitchState(session, "h1", signal())).epoch).toBe(5);
-    expect(reads).toHaveLength(5);
+    expect((await sharedConversationSwitchState(session, "h1", signal())).epoch).toBe(4);
+    expect(reads).toHaveLength(4);
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("keeps directionClearState shared across history arrival and forces fresh reads on cleared > 0 or switch", async () => {
+  forgetSharedConversationStates();
+  let segmentReads = 0;
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("/segments?")) {
+      segmentReads++;
+      return new Response(JSON.stringify({ enabled: true, epoch: segmentReads, direction_clear: true }), { headers: { "Content-Type": "application/json" } });
+    }
+    return new Response(JSON.stringify({ phase: "preparing" }), { headers: { "Content-Type": "application/json" } });
+  }));
+  const signal = () => new AbortController().signal;
+  expect((await directionClearState(session, signal(), undefined, 0)).epoch).toBe(1);
+  expect((await directionClearState(session, signal(), "h1", 0)).epoch).toBe(1);
+  expect(segmentReads).toBe(1);
+
+  // An explicit clear (cleared > 0) reads fresh and invalidates the shared entry for subsequent readers.
+  expect((await directionClearState(session, signal(), "h2", 1)).epoch).toBe(2);
+  expect((await sharedConversationSwitchState(session, "h2", signal())).epoch).toBe(3);
+  expect(segmentReads).toBe(3);
+
+  // Submitting a switch also invalidates the shared cache so the next shared read is fresh.
+  await submitConversationSwitch(session, {
+    operation_id: "op-1",
+    expected_epoch: 3,
+    source_machine_id: session.machine_id,
+    machine_id: session.machine_id,
+    launcher: "codex",
+  });
+  expect((await sharedConversationSwitchState(session, "h3", signal())).epoch).toBe(4);
+  expect(segmentReads).toBe(4);
 });
 
 it("lets one reader go without cancelling the read the others wait for, and keeps no failed read", async () => {

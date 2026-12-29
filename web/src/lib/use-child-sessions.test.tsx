@@ -8,10 +8,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setToken } from "./api";
 import { SESSIONS_CROSS_MACHINE_HIERARCHY_FEATURE, SESSIONS_HIERARCHY_FEATURE } from "./child-sessions";
 import { SESSIONS_LIST_FEATURE, SessionList } from "./session-list";
-import { getSession, getState, reset, upsertSession } from "./store";
+import { setSideFold } from "./side-fold";
+import { applyCompleteSessions, getSession, getState, reset, upsertSession } from "./store";
 import type { Interaction, Session } from "./types";
 import { InteractionCard } from "../views/chat/Interactions";
-import { heldChild, sameRows, useChildSessions, type ChildSessions } from "./use-child-sessions";
+import { heldChild, rereadHeldChild, sameRows, useChildSessions, type ChildSessions } from "./use-child-sessions";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -36,6 +37,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   act(() => root.unmount());
+  setSideFold(false);
   reset();
   vi.unstubAllGlobals();
 });
@@ -163,6 +165,74 @@ describe("useChildSessions on a paging hub", () => {
     expect(last().rows).toEqual([]);
     expect(last().loaded).toBe(true);
     expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("coalesces concurrent consumers for the same parent (including side views via within) and ref-counts cleanup", async () => {
+    setSideFold(true);
+    Object.assign(getState(), { loaded: true, features: [SESSIONS_LIST_FEATURE, SESSIONS_HIERARCHY_FEATURE] });
+    applyCompleteSessions([row("p", { children: { total: 3 } })]);
+    let fetches = 0;
+    let payload: Session[] = [
+      row("kid", { folded_under: "p", started_at: "2026-11-12T10:01:00Z", waiting: false }),
+      row("side1", { folded_under: "p", folded_as: "side", started_at: "2026-11-12T10:02:00Z", waiting: false }),
+      row("side-kid", { folded_under: "p", folded_side: "side1", started_at: "2026-11-12T10:03:00Z", waiting: false }),
+    ];
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      const u = new URL(url, "http://x");
+      if (u.pathname.endsWith("/api/v1/sessions") && u.searchParams.get("parent_session_id") === "p") fetches++;
+      return new Response(JSON.stringify({ sessions: payload, remove: [], has_more: false, revision: `r${fetches}`, total: payload.length }), {
+        headers: { "Content-Type": "application/json" },
+      });
+    }));
+
+    const parentA: ChildSessions[] = [];
+    const parentB: ChildSessions[] = [];
+    const sideView: ChildSessions[] = [];
+    function Consumer({ sid, within, out }: { sid: string; within?: string; out: ChildSessions[] }) {
+      out.push(useChildSessions("m", sid, true, true, within));
+      return null;
+    }
+
+    act(() => root.render(
+      <>
+        <Consumer sid="p" out={parentA} />
+        <Consumer sid="p" out={parentB} />
+        <Consumer sid="side1" within="p" out={sideView} />
+      </>,
+    ));
+    await flush();
+
+    // All three consumers share one SectionList and issue a single /sessions read.
+    expect(fetches).toBe(1);
+    expect(parentA.at(-1)?.rows.map((s) => s.session_id)).toEqual(["kid", "side1"]);
+    expect(parentB.at(-1)?.rows.map((s) => s.session_id)).toEqual(["kid", "side1"]);
+    expect(sideView.at(-1)?.rows.map((s) => s.session_id)).toEqual(["side-kid"]);
+    expect(heldChild("m", "side-kid")?.session_id).toBe("side-kid");
+
+    // rereadHeldChild deduplicates across consumers sharing the same list.
+    payload = [
+      row("kid", { folded_under: "p", title: "updated", started_at: "2026-11-12T10:01:00Z", waiting: false }),
+      row("side1", { folded_under: "p", folded_as: "side", started_at: "2026-11-12T10:02:00Z", waiting: false }),
+      row("side-kid", { folded_under: "p", folded_side: "side1", started_at: "2026-11-12T10:03:00Z", waiting: false }),
+    ];
+    await act(async () => { await rereadHeldChild("m", "kid"); });
+    await flush();
+    expect(fetches).toBe(2);
+    expect(parentA.at(-1)?.rows[0]?.title).toBe("updated");
+    expect(parentB.at(-1)?.rows[0]?.title).toBe("updated");
+
+    // Unmounting two consumers keeps the shared list active for the remaining consumer without refetching.
+    act(() => root.render(<Consumer sid="p" out={parentA} />));
+    await flush();
+    expect(fetches).toBe(2);
+    expect(heldChild("m", "kid")?.title).toBe("updated");
+
+    // Unmounting the last consumer releases and resets the shared list; remounting fetches fresh.
+    act(() => root.render(null));
+    expect(heldChild("m", "kid")).toBeUndefined();
+    act(() => root.render(<Consumer sid="p" out={parentA} />));
+    await flush();
+    expect(fetches).toBe(3);
   });
 });
 

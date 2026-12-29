@@ -57,15 +57,22 @@ export const conversationSwitchState = (session: Pick<Session, "machine_id" | "s
   `${conversationAPIPath(session)}/segments?machine_id=${encodeURIComponent(session.machine_id)}${agyFallbackStatus ? "&agy_fallback_status=1" : ""}`,
   { signal, dedupe: signal ? false : undefined, headers: manager ? { [MANAGER_HEADER]: manager } : undefined },
 );
-/** How long the state read for one conversation, manager and history answers the readers that only show it. */
+/** How long the state read for one conversation and manager answers the readers that only show it. */
 export const SHARED_STATE_MS = 2_000;
 const sharedStates = new Map<string, { at: number; answer: Promise<ConversationSwitchState> }>();
+function forgetSharedConversationState(session: Pick<Session, "machine_id" | "session_id">) {
+  const prefix = JSON.stringify([session.machine_id, session.session_id]).slice(0, -1) + ",";
+  for (const key of sharedStates.keys()) {
+    if (key.startsWith(prefix)) sharedStates.delete(key);
+  }
+}
 /** The state for a reader that only shows it (useDirectionClear, AutoFreshSegmentNotice's first read): readers asking
- *  for the same conversation, manager and history within SHARED_STATE_MS share one read. A chat opening asked once per
- *  reader and again as its history and manager came in, one read after the other. A switch, its waits and a reader's
- *  read after an event still read fresh (conversationSwitchState). `signal` only lets this reader go. */
-export function sharedConversationSwitchState(session: Pick<Session, "machine_id" | "session_id">, history: string | undefined, signal: AbortSignal, manager?: string): Promise<ConversationSwitchState> {
-  const key = JSON.stringify([session.machine_id, session.session_id, manager ?? "", history ?? ""]);
+ *  for the same conversation and manager within SHARED_STATE_MS share one read. The `/segments` request does not depend
+ *  on `history`, so arriving history after mount reuses the shared read instead of issuing a duplicate request. A
+ *  switch, its waits, an explicit clear (`cleared > 0`), and a reader's read after an event still read fresh
+ *  (conversationSwitchState). `signal` only lets this reader go. */
+export function sharedConversationSwitchState(session: Pick<Session, "machine_id" | "session_id">, _history: string | undefined, signal: AbortSignal, manager?: string): Promise<ConversationSwitchState> {
+  const key = JSON.stringify([session.machine_id, session.session_id, manager ?? ""]);
   const now = Date.now();
   for (const [k, kept] of sharedStates) if (now - kept.at > SHARED_STATE_MS) sharedStates.delete(k);
   let shared = sharedStates.get(key);
@@ -86,8 +93,13 @@ export function sharedConversationSwitchState(session: Pick<Session, "machine_id
 }
 
 /** useDirectionClear's read: shared with the other readers until the chat's own clear (`cleared` above 0) asks again. */
-export const directionClearState = (session: Pick<Session, "machine_id" | "session_id">, signal: AbortSignal, history: string | undefined, cleared: number) =>
-  cleared ? conversationSwitchState(session, signal) : sharedConversationSwitchState(session, history, signal);
+export const directionClearState = (session: Pick<Session, "machine_id" | "session_id">, signal: AbortSignal, history: string | undefined, cleared: number) => {
+  if (cleared) {
+    forgetSharedConversationState(session);
+    return conversationSwitchState(session, signal);
+  }
+  return sharedConversationSwitchState(session, history, signal);
+};
 
 /** Forgets every shared state read (tests). */
 export function forgetSharedConversationStates() { sharedStates.clear(); }
@@ -110,7 +122,11 @@ export async function prepareConversationSwitch(session: Session, pick: ModelPic
   return request;
 }
 export async function submitConversationSwitch(session: Session, request: ConversationSwitchRequest, signal?: AbortSignal): Promise<void> {
-  await api(`${conversationAPIPath(session)}/switch`, { method: "POST", json: request, signal });
+  try {
+    await api(`${conversationAPIPath(session)}/switch`, { method: "POST", json: request, signal });
+  } finally {
+    forgetSharedConversationState(session);
+  }
 }
 
 const FRESH_SEGMENT_POLL_MS = 250;
