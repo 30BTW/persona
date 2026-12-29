@@ -14,11 +14,8 @@ import (
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
-// A scheduled task's own conversation is skipped as "still on the last run" while it is on a turn or waits on something
-// it raised itself, never for a question the manager opened about a turn that already stopped (#22136). On a live hub a
-// quiet patrol round ended, a supervision relay's turn ran to the end in the same conversation, and the manager's prose
-// fallback (#21098) opened a work card on that stop. Push grading held the card's push, and every round after it was
-// skipped for hours: the round whose new turn would have taken the card down never started.
+// Only a real wait blocks scheduled work. A manager card on a finished relay
+// used to skip every round until the card expired (#22136).
 
 // managerCardRun is a scheduled task's own conversation after a quiet round and a supervision relay's turn.
 type managerCardRun struct {
@@ -92,10 +89,17 @@ func (r *managerCardRun) openWorkCard(t *testing.T) string {
 	return id
 }
 
-// openManagerCard puts up a managerOwnedQuestion of tool about the stop through the snapshot, as the manager's own
-// cards go out.
+// Publish either a review notice or a nonblocking ask through the manager snapshot.
 func (r *managerCardRun) openManagerCard(t *testing.T, tool string) string {
 	t.Helper()
+	if tool == "ask_user" {
+		if _, err := r.s.toolAskUser(t.Context(), "server", r.task.RunSessionID, []byte(askLaterArgs)); err != nil {
+			t.Fatal(err)
+		}
+		id := r.s.pendingQuestions()[0].ID
+		r.publish(t, id)
+		return id
+	}
 	if tool == workCardTool {
 		return r.openWorkCard(t)
 	}
@@ -180,18 +184,7 @@ func TestScheduledRoundStillSkipsAConversationThatWaits(t *testing.T) {
 			row.Status = proto.StatusBlocked
 			r.show(row)
 		}},
-		{"its own question", func(ctx context.Context, t *testing.T, r *managerCardRun) {
-			ix := proto.Interaction{ID: "own-question", MachineID: "server", SessionID: r.stopped.SessionID, Kind: proto.IxQuestion,
-				ToolName: "AskUserQuestion", Questions: []proto.Question{{Question: "Redo the work now?"}}, ExpiresAt: time.Now().Add(time.Minute)}
-			ended := make(chan struct{})
-			go func() {
-				defer close(ended)
-				_, _ = r.s.waitInteraction(ctx, ix)
-			}()
-			t.Cleanup(func() { <-ended }) // after the subtest's cancel
-			waitFor(t, "the conversation's own question", func() bool { _, ok := r.s.pendingIx(ix.ID); return ok })
-			r.s.publish(t.Context())
-		}},
+		{"its own question", func(ctx context.Context, t *testing.T, r *managerCardRun) { r.waitingQuestion(t, ctx) }},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -211,11 +204,9 @@ func TestScheduledRoundStillSkipsAConversationThatWaits(t *testing.T) {
 	}
 }
 
-// Every question the manager opens about a stopped conversation (managerOwnedQuestion) is read alike: alone it does not
-// make the conversation busy, and beside the owner's message that has not gone in yet (a logical conversation's
-// delivery queue, which needs_you would otherwise hide) the conversation is busy again.
+// A nonblocking card may mask queued owner input but must not unblock it.
 func TestSessionBusyLeavesOutOnlyManagerCards(t *testing.T) {
-	for _, tool := range []string{workCardTool, toolLoopCardTool, sessionReviewTool} {
+	for _, tool := range []string{workCardTool, toolLoopCardTool, sessionReviewTool, "ask_user"} {
 		t.Run(tool, func(t *testing.T) {
 			r := newManagerCardRun(t)
 			sid := r.stopped.SessionID
@@ -229,7 +220,7 @@ func TestSessionBusyLeavesOutOnlyManagerCards(t *testing.T) {
 			// The owner's message waits for its receipt; the snapshot carries the cards on as they are.
 			r.s.fleetTakeSnapshot(Snapshot{Sessions: []SessionView{{MachineID: "server", SessionID: sid,
 				Undelivered: []proto.UndeliveredMessage{{ID: "m1", Text: "Redo it.", At: time.Now(), State: proto.UndeliveredWaiting, Reason: proto.UndeliveredAwaitingReceipt}}}},
-				Interactions: r.s.workCards()})
+				Interactions: append(r.s.workCards(), r.s.pendingQuestions()...)})
 			if row := listed(t, r.s, "server", sid); row.State != proto.StateNeedsYou || row.PendingInteractions != 1 {
 				t.Fatalf("still needs_you with the card: %+v", row)
 			}
@@ -240,14 +231,13 @@ func TestSessionBusyLeavesOutOnlyManagerCards(t *testing.T) {
 	}
 }
 
-// The watch of a round that went in past a manager's card waits for the round's own turn: a session review's card stays
-// up through later turns, and read as a wait on the user it ended the round at its first poll, while it still ran
-// (its state draft closed, schedule_run_quiet refused). The conversation's own question still ends the watch at once.
+// Neither reviews nor async asks should close a running turn's state draft.
 func TestTurnWatchGoesOnPastManagerCards(t *testing.T) {
 	r := newManagerCardRun(t)
 	r.s.schedule().SetTurnPoll(10 * time.Millisecond)
 	sid := r.stopped.SessionID
 	r.openManagerCard(t, sessionReviewTool)
+	card := r.openManagerCard(t, "ask_user")
 	working := r.stopped
 	working.Status, working.Rev, working.UpdatedAt = proto.StatusWorking, r.stopped.Rev+1, time.Now()
 	r.show(working)
@@ -274,18 +264,13 @@ func TestTurnWatchGoesOnPastManagerCards(t *testing.T) {
 		t.Fatal("the watch did not see the round's turn end")
 	}
 
+	if _, up := r.s.pendingIx(card); !up || r.s.schedule().SessionBusy(t.Context(), "server", sid) {
+		t.Fatal("the question must outlive the turn without blocking the next")
+	}
 	// Control: the conversation's own question while its turn runs ends the watch (waiting on the user).
 	ctx, cancel := context.WithCancel(t.Context())
-	ended := make(chan struct{})
-	ix := proto.Interaction{ID: "own-question", MachineID: "server", SessionID: sid, Kind: proto.IxQuestion,
-		ToolName: "AskUserQuestion", Questions: []proto.Question{{Question: "Redo the work now?"}}, ExpiresAt: time.Now().Add(time.Minute)}
-	go func() {
-		defer close(ended)
-		_, _ = r.s.waitInteraction(ctx, ix)
-	}()
-	t.Cleanup(func() { cancel(); <-ended })
-	waitFor(t, "the conversation's own question", func() bool { _, ok := r.s.pendingIx(ix.ID); return ok })
-	r.s.publish(t.Context())
+	defer cancel()
+	r.waitingQuestion(t, ctx)
 	working.Rev, working.UpdatedAt = done.Rev+1, done.UpdatedAt.Add(time.Minute)
 	r.show(working)
 	wctx, wcancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -293,4 +278,17 @@ func TestTurnWatchGoesOnPastManagerCards(t *testing.T) {
 	if ended, _ := r.s.schedule().WaitTurnEnd(wctx, "server", sid); !ended {
 		t.Fatal("the conversation's own question did not end the watch")
 	}
+}
+
+func (r *managerCardRun) waitingQuestion(t *testing.T, ctx context.Context) {
+	ended := make(chan struct{})
+	ix := proto.Interaction{ID: "own-question", MachineID: "server", SessionID: r.stopped.SessionID, Kind: proto.IxQuestion,
+		ToolName: "AskUserQuestion", Questions: []proto.Question{{Question: "Redo the work now?"}}, ExpiresAt: time.Now().Add(time.Minute)}
+	go func() {
+		defer close(ended)
+		_, _ = r.s.waitInteraction(ctx, ix)
+	}()
+	t.Cleanup(func() { <-ended })
+	waitFor(t, "the conversation's own question", func() bool { _, ok := r.s.pendingIx(ix.ID); return ok })
+	r.s.publish(t.Context())
 }

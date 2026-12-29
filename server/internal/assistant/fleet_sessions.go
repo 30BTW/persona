@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/archiveread"
+	"github.com/nwverse/persona/server/internal/assistant/askround"
 	"github.com/nwverse/persona/server/internal/assistant/cardanswer"
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/convattention"
@@ -1121,15 +1122,13 @@ func (w cardWaits) WaitFacts(machine, session string) (cards []string, state str
 	return w.s.fleet.cards.WaitingOf(machine, session, cardSessions(w))
 }
 
-func (w cardWaits) ManagerCardsOf(machine, id string) (n int, only bool) {
-	for _, v := range w.s.fleet.cards.ViewsOn(machine) {
-		if v.SessionID() != id {
-			continue
-		}
-		if !managerOwnedQuestion(v.Ix()) {
-			return 0, false
-		}
-		n++
-	}
-	return n, true
+func (w cardWaits) ManagerCardsOf(machine, id string) (int, bool) {
+	views := w.s.fleet.cards.ViewsOn(machine)
+	b := &w.s.questions
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return askround.ScheduleCards(views, id, func(ix proto.Interaction) bool {
+		q := b.m[ix.ID]
+		return q != nil && q.later && !q.telling && !q.releasing && askround.SameOccurrence(q.ix, ix)
+	})
 }

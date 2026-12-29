@@ -2064,13 +2064,13 @@ type questions struct {
 	cards    decisionbrief.Book
 }
 
-// OwnQuestionOut: a card the conversation raised through the manager's own tools (ask_user, a confirmation) is out.
-// The snapshot puts it among the fleet's cards a moment later; one listed there already reads busy all the same.
+// OwnQuestionOut includes blocking questions even before they reach the fleet.
 func (b *questions) OwnQuestionOut(machine, id string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for _, q := range b.m {
-		if q != nil && q.ix.SessionID == id && (q.ix.MachineID == "" || q.ix.MachineID == machine) {
+		if q != nil && q.ix.SessionID == id && (q.ix.MachineID == "" || q.ix.MachineID == machine) &&
+			(!q.later || !q.ix.AskedWithoutWaiting() || q.telling || q.releasing || q.withdrawn || q.answered) {
 			return true
 		}
 	}

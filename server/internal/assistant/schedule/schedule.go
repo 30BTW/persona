@@ -3044,12 +3044,11 @@ func oneOffRetryAllowed(cause error) bool {
 // (BackgroundWorking) does not block scheduled runs.
 func (s *Component) SessionBusy(ctx context.Context, machine, id string) bool {
 	c, ok := s.ownSession(ctx, machine, id)
-	return ok && (c.Status == proto.StatusWorking || (c.State == proto.StateWorking && !c.BackgroundWorking) || c.State == proto.StateNeedsYou)
+	return ok && (schedulewatch.SessionInProgress(c) || c.State == proto.StateNeedsYou)
 }
 
-// ownSession is session as the conversation's own: a needs_you that only questions the manager opened about it make
-// (managerOwnedQuestion: the triage's work card, a session review's result, a tool-loop check) is left out, and the row
-// reads the state it would have without them, with none pending. Such a card holds no turn of the conversation: a new
+// ownSession leaves manager notices and verified asynchronous asks on the owner's
+// screen, but removes their effect on the scheduler's view. Neither holds the turn: a new
 // turn takes a triage or tool-loop card down (workStartedObserved) and a review's card stays answerable beside it. Read
 // as a wait, such a card skipped a scheduled task's conversation at every round until it expired, since the round
 // that would end it never started, and a round that went in past one was ended at its first poll (#22136). What asks
@@ -3064,14 +3063,14 @@ func (s *Component) ownSession(ctx context.Context, machine, id string) (proto.S
 	return c, ok
 }
 
-// stateWithoutManagerCards is the state the session's row would read without the questions the manager opened about
-// it. only is false unless every card counted on its row is a managerOwnedQuestion and no card of the conversation's
-// own is on its way to the fleet; a count that does not match (the main conversation's cards the row leaves out) is
+// stateWithoutManagerCards reads the underlying row only if no synchronous question
+// is on its way and every counted card is known not to hold the turn. A mismatched count is
 // false too. Recompute the agent, background and delivery states so a terminal dialog, background work and the
 // owner's input that has not gone in still read needs_you or working.
 func (c *Component) stateWithoutManagerCards(machine, id string) (state string, only bool) {
 	d, ok := c.host.DecoratedSession(machine, id)
-	if !ok || d.PendingInteractions <= 0 || c.questions.OwnQuestionOut(machine, id) {
+	if !ok || d.PendingInteractions <= 0 || d.AwaitsReply || strings.TrimSpace(d.Asks) != "" ||
+		d.Status == proto.StatusUnknown || d.Status == proto.StatusOffline || c.questions.OwnQuestionOut(machine, id) {
 		return "", false
 	}
 	if n, only := c.cards.ManagerCardsOf(machine, id); !only || n != d.PendingInteractions {

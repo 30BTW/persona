@@ -211,14 +211,14 @@ type CardWaits interface {
 	// WaitFacts are the ids of the cards session waits on, in any order, and the state published for it on machine with
 	// when it was entered; published is false when none was.
 	WaitFacts(machine, session string) (cards []string, state string, at time.Time, published bool)
-	// ManagerCardsOf is how many cards are held for session on exactly machine; only is false when one of them is not a
-	// question the manager opened about it.
+	// ManagerCardsOf counts cards on that exact machine. Only manager notices
+	// and the manager's verified nonblocking asks can leave the turn free.
 	ManagerCardsOf(machine, session string) (n int, only bool)
 }
 
 // OwnQuestions is the owner of the questions conversations raise through the manager's own tools.
 type OwnQuestions interface {
-	// OwnQuestionOut reports whether session has one out on machine, or on no machine in particular.
+	// OwnQuestionOut reports an outstanding blocking question, including one not yet published.
 	OwnQuestionOut(machine, session string) bool
 }
 
