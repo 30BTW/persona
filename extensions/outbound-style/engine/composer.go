@@ -1243,7 +1243,12 @@ func extractMarkdownLinkDestinations(s string) []string {
 func scanMarkdownLinkDestinations(s string) []string {
 	var out []string
 	n := len(s)
-	var bracketStack []bool // true for image opener `![`, false for link opener `[`
+	// Separate monotonic sequence stacks for image openers (`![`) and link
+	// openers (`[`) keep CommonMark 6.3/6.4 deactivation O(1): closing a
+	// non-image link clears linkOpeners while preserving all outer imageOpeners.
+	var imageOpeners []int
+	var linkOpeners []int
+	openerSeq := 0
 	lineEmpty := true
 	backslashes := 0
 	bangActive := false
@@ -1269,7 +1274,8 @@ func scanMarkdownLinkDestinations(s string) []string {
 		switch c {
 		case '\n':
 			if lineEmpty {
-				bracketStack = bracketStack[:0]
+				imageOpeners = imageOpeners[:0]
+				linkOpeners = linkOpeners[:0]
 			}
 			lineEmpty = true
 			continue
@@ -1277,7 +1283,12 @@ func scanMarkdownLinkDestinations(s string) []string {
 			continue
 		case '[':
 			if !escaped {
-				bracketStack = append(bracketStack, isImageOpener)
+				openerSeq++
+				if isImageOpener {
+					imageOpeners = append(imageOpeners, openerSeq)
+				} else {
+					linkOpeners = append(linkOpeners, openerSeq)
+				}
 			}
 			lineEmpty = false
 			continue
@@ -1287,11 +1298,16 @@ func scanMarkdownLinkDestinations(s string) []string {
 		if c != ']' || escaped {
 			continue
 		}
-		if len(bracketStack) == 0 {
+		if len(imageOpeners) == 0 && len(linkOpeners) == 0 {
 			continue
 		}
-		isImage := bracketStack[len(bracketStack)-1]
-		bracketStack = bracketStack[:len(bracketStack)-1]
+		isImage := false
+		if len(imageOpeners) > 0 && (len(linkOpeners) == 0 || imageOpeners[len(imageOpeners)-1] > linkOpeners[len(linkOpeners)-1]) {
+			isImage = true
+			imageOpeners = imageOpeners[:len(imageOpeners)-1]
+		} else {
+			linkOpeners = linkOpeners[:len(linkOpeners)-1]
+		}
 		if i+1 >= n || s[i+1] != '(' {
 			continue
 		}
@@ -1307,9 +1323,10 @@ func scanMarkdownLinkDestinations(s string) []string {
 					out = append(out, dest)
 				}
 				if !isImage {
-					// CommonMark 6.3: links may not contain other links, so
-					// closing a non-image link deactivates earlier `[` openers.
-					bracketStack = bracketStack[:0]
+					// CommonMark 6.3/6.4: links may not contain other links, so
+					// closing a non-image link deactivates earlier `[` openers
+					// while preserving outer `![` image openers.
+					linkOpeners = linkOpeners[:0]
 				}
 			}
 			continue
@@ -1405,7 +1422,7 @@ func scanMarkdownLinkDestinations(s string) []string {
 				out = append(out, dest)
 			}
 			if !isImage {
-				bracketStack = bracketStack[:0]
+				linkOpeners = linkOpeners[:0]
 			}
 			i = destEnd - 1
 			backslashes = 0

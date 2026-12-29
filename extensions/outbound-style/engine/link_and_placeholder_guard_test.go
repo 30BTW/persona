@@ -620,6 +620,18 @@ func TestScannersLinearOnPathologicalInputs(t *testing.T) {
 	if stripped := stripCodeBlocksAndSpans(manyBackticks); !strings.Contains(stripped, "@all") {
 		t.Fatalf("stripCodeBlocksAndSpans dropped trailing mention on long backtick input")
 	}
+
+	manyImageOpenersWithInnerLinks := strings.Repeat("![", 20000) + strings.Repeat("[a](b)", 20000) + "](//evil.example.com)"
+	gotImageOpeners := extractMarkdownLinkDestinations(manyImageOpenersWithInnerLinks)
+	foundEvil = false
+	for _, d := range gotImageOpeners {
+		if d == "//evil.example.com" {
+			foundEvil = true
+		}
+	}
+	if !foundEvil {
+		t.Fatalf("extractMarkdownLinkDestinations missed outer image target after repeated inner links: got %d items", len(gotImageOpeners))
+	}
 }
 
 func TestComposerConcurrentCrossAccountIsolation(t *testing.T) {
@@ -911,6 +923,16 @@ func TestGuardsAndIsolationSeededProperty(t *testing.T) {
 // deterministic seeds of multi-link, nested-paren, escaped-bracket, multiline,
 // and titled inputs.
 func TestExtractMarkdownLinkDestinationsMatchesDirectScanAcrossSeeds(t *testing.T) {
+	deactivateLinkOpeners := func(stack []bool) []bool {
+		dst := stack[:0]
+		for _, isImg := range stack {
+			if isImg {
+				dst = append(dst, true)
+			}
+		}
+		return dst
+	}
+	var imagePreservedAfterLinkHit int
 	directExtract := func(s string) []string {
 		var out []string
 		n := len(s)
@@ -976,7 +998,10 @@ func TestExtractMarkdownLinkDestinationsMatchesDirectScanAcrossSeeds(t *testing.
 						out = append(out, dest)
 					}
 					if !isImage {
-						bracketStack = bracketStack[:0]
+						bracketStack = deactivateLinkOpeners(bracketStack)
+						if len(bracketStack) > 0 {
+							imagePreservedAfterLinkHit++
+						}
 					}
 				}
 				continue
@@ -1054,7 +1079,10 @@ func TestExtractMarkdownLinkDestinationsMatchesDirectScanAcrossSeeds(t *testing.
 					out = append(out, dest)
 				}
 				if !isImage {
-					bracketStack = bracketStack[:0]
+					bracketStack = deactivateLinkOpeners(bracketStack)
+					if len(bracketStack) > 0 {
+						imagePreservedAfterLinkHit++
+					}
 				}
 				i = destEnd - 1
 				backslashes = 0
@@ -1105,9 +1133,9 @@ func TestExtractMarkdownLinkDestinationsMatchesDirectScanAcrossSeeds(t *testing.
 			}
 		}
 	}
-	if totalCases == 0 || multiDestCase == 0 || nestedParenDestHit == 0 || emptyDestCase == 0 {
-		t.Fatalf("anti-vacuity failure: total=%d multiDest=%d nestedParen=%d emptyDest=%d",
-			totalCases, multiDestCase, nestedParenDestHit, emptyDestCase)
+	if totalCases == 0 || multiDestCase == 0 || nestedParenDestHit == 0 || emptyDestCase == 0 || imagePreservedAfterLinkHit == 0 {
+		t.Fatalf("anti-vacuity failure: total=%d multiDest=%d nestedParen=%d emptyDest=%d imagePreserved=%d",
+			totalCases, multiDestCase, nestedParenDestHit, emptyDestCase, imagePreservedAfterLinkHit)
 	}
 }
 
@@ -1170,6 +1198,30 @@ func TestComposerBlocksNestedLinkHTMLAttrRefEscapedBacktickAndBackslashURLBypass
 		{
 			name: "image inside link still catches outer unauthorized destination",
 			cand: "Please check [![logo](ok)](//evil.example.com/phish) before Friday.",
+		},
+		{
+			name: "image description containing inline link catches outer protocol relative target",
+			cand: "Please check ![doc [source](ok)](//evil.example/x) before Friday.",
+		},
+		{
+			name: "image description containing angle-bracket link catches outer protocol relative target",
+			cand: "Please check ![doc [source](<ok>)](//evil.example/x) before Friday.",
+		},
+		{
+			name: "image description containing link and nested image catches outer unauthorized target",
+			cand: "Please check ![a [b](ok) ![c](ok2)](//evil.example/x) before Friday.",
+		},
+		{
+			name: "image description containing inline link catches outer entity javascript target",
+			cand: "Please check ![doc [source](ok)](java&#x09;script:alert(1)) before Friday.",
+		},
+		{
+			name: "nested image inside image description with inner link catches outer unauthorized target",
+			cand: "Please check ![outer ![inner [link](ok)](ok2)](//evil.example/x) before Friday.",
+		},
+		{
+			name: "outer link wrapping image with inner link still catches unauthorized image target",
+			cand: "Please check [outer ![doc [source](ok)](//evil.example/x)](ok2) before Friday.",
 		},
 
 		// 2. HTML attribute quote-swallowing bypass.
@@ -1330,6 +1382,11 @@ func TestComposerBlocksNestedLinkHTMLAttrRefEscapedBacktickAndBackslashURLBypass
 			draft: "Please confirm the release window before Friday.",
 			cand:  "> [INFO]: release checklist ready before Friday.",
 		},
+		{
+			name:  "authorized image description containing authorized inline link passes",
+			draft: "Please check https://example.com/a and https://example.com/b.png before Friday.",
+			cand:  "Please check ![doc [source](https://example.com/a)](https://example.com/b.png) before Friday.",
+		},
 	}
 
 	for _, tc := range acceptCases {
@@ -1379,6 +1436,9 @@ func TestSecurityBoundarySeededProperty(t *testing.T) {
 		"Check `[` ](x([c](//evil.example.com/p))) now.",
 		"Check [a [b](ok) ](x([c](//evil.example.com/p))) now.",
 		"Check [![logo](ok)](//evil.example.com/p) now.",
+		"Check ![doc [source](ok)](//evil.example/x) now.",
+		"Check ![doc [source](<ok>)](//evil.example/x) now.",
+		"Check ![a [b](ok) ![c](ok2)](//evil.example/x) now.",
 		`Check <a title='href="' href="//evil.example.com/p">x</a> now.`,
 		`Check <a title='href="' href="java&#x09;script:alert(1)">x</a> now.`,
 		"Check [a\\[b\\]] now.\n\n[a\\[b\\]]: //evil.example.com/p",

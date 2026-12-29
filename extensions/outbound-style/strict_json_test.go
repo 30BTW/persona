@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/nwverse/persona/sdk/go/ext"
 	"github.com/nwverse/persona/sdk/go/wire"
@@ -268,6 +269,35 @@ func TestStrictJSONBoundaryRejectsSmugglingAndMalformedPayloads(t *testing.T) {
 		}
 		if out.Text != "Hello 😀 \\uD800" {
 			t.Fatalf("text = %q, want %q", out.Text, "Hello 😀 \\uD800")
+		}
+	})
+	t.Run("prepare_accept/schema_valid_escaped_surrogate_pair_payload_over_2MiB", func(t *testing.T) {
+		// Wire schema allows up to 100,000 runes each for text and ask; each
+		// non-BMP rune encoded as a JSON UTF-16 surrogate pair takes 12 bytes
+		// (~2.4 MB combined), which must not be rejected before decoding.
+		const (
+			textEmojiCount = 99998
+			askEmojiCount  = 100000
+		)
+		escapedEmoji := `\uD83D\uDE00`
+		raw := []byte(`{"contribution":"outbound-style","surface":"message","purpose":"inform","privacy_scope":"internal_workspace","text":"  ` +
+			strings.Repeat(escapedEmoji, textEmojiCount) +
+			`","ask":"` +
+			strings.Repeat(escapedEmoji, askEmojiCount) +
+			`"}`)
+		if len(raw) <= 2<<20 {
+			t.Fatalf("test setup error: payload len=%d must exceed 2 MiB", len(raw))
+		}
+		resp := call("outbound.prepare", raw)
+		if resp.Error != nil {
+			t.Fatalf("schema-valid escaped prepare payload (%d bytes) rejected: %+v", len(raw), resp.Error)
+		}
+		var out wire.OutboundPrepareResult
+		if err := json.Unmarshal(resp.Result, &out); err != nil {
+			t.Fatalf("unmarshal result: %v", err)
+		}
+		if utf8.RuneCountInString(out.Text) != textEmojiCount || !strings.HasPrefix(out.Text, "😀") {
+			t.Fatalf("normalized text runes=%d, want %d leading emoji", utf8.RuneCountInString(out.Text), textEmojiCount)
 		}
 	})
 	t.Run("observe_accept/valid_with_additive_field", func(t *testing.T) {

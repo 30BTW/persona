@@ -16,9 +16,12 @@ import (
 const (
 	// Wire JSON bounds for outbound.prepare and outbound.observe RPC params.
 	// OutboundPrepareParams allows up to 100k runes each for text and ask plus
-	// 64 slots and 64 annotations, so 2 MiB leaves ample headroom while capping
-	// untrusted payloads well below the transport scanner ceiling.
-	maxPrepareParamsBytes = 2 << 20
+	// 64 slots (id <= 128, label <= 256) and 64 annotations (code <= 64,
+	// message <= 1000). Worst-case JSON UTF-16 surrogate-pair escaping expands
+	// non-BMP runes to 12 bytes/rune (~3.53 MB combined plus framing), so
+	// 4 MiB admits every schema-valid escaped payload while staying far below
+	// the 64 MiB RPC transport scanner ceiling.
+	maxPrepareParamsBytes = 4 << 20
 	maxObserveParamsBytes = 64 << 10
 	maxJSONDepth          = 64
 	maxJSONTokens         = 1 << 16
