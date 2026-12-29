@@ -1,3 +1,5 @@
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
 import { expectInsideViewport, expectNoHorizontalOverflow } from "./fixtures/assertions";
 import { AT, expect, test } from "./fixtures/mock-hub";
 
@@ -84,6 +86,20 @@ const EXTERNAL_FOLLOWUP_RECORD: MemoryRecord = {
   type: "outcome",
   text: "Queued post-settle refresh picked up a concurrent project memory update.",
   recorded_at: "2026-11-28T07:45:00Z",
+};
+
+const TODOS_REFRESH_RECORD: MemoryRecord = {
+  id: "out-4",
+  type: "outcome",
+  text: "Todos push surfaced a newly settled project memory record.",
+  recorded_at: "2026-11-28T08:15:00Z",
+};
+
+const HELLO_REFRESH_RECORD: MemoryRecord = {
+  id: "dec-3",
+  type: "decision",
+  text: "Reconnect hello refreshed the open desk with the latest project memory.",
+  recorded_at: "2026-11-28T08:30:00Z",
 };
 
 const VARIANTS = [
@@ -268,6 +284,35 @@ for (const variant of VARIANTS) {
     await expect(memorySection).toContainText(EXTERNAL_FOLLOWUP_RECORD.text);
     await expect(memorySection.locator("li")).toHaveCount(6);
     await expectNoHorizontalOverflow(page);
+
+    const shotDir = process.env.PROJECT_MEMORY_SHOT_DIR || testInfo.outputPath("shots");
+    mkdirSync(shotDir, { recursive: true });
+    const slug = variant.label.replace(/[^a-z0-9]+/gi, "-").toLowerCase();
+    const shot = async (name: string) => {
+      await page.screenshot({ path: join(shotDir, `project-memory-${slug}-${name}.png`) });
+    };
+    await shot("before-live-refresh");
+
+    // 3b. A todos push (no kb.changed frame for the app) refreshes the visible desk with a new record.
+    records = [TODOS_REFRESH_RECORD, ...records];
+    const getsBeforeTodos = memoryListGets;
+    expect(pushHubEvent, "Expected active mock-hub WebSocket connection").not.toBeNull();
+    pushHubEvent!({ type: "todos" });
+    await expect.poll(() => memoryListGets).toBe(getsBeforeTodos + 1);
+    await expect(memorySection).toContainText(TODOS_REFRESH_RECORD.text);
+    await expect(memorySection.locator("li")).toHaveCount(7);
+    await expectNoHorizontalOverflow(page);
+    await shot("after-todos-refresh");
+
+    // 3c. A reconnect hello refreshes the visible desk with another new record without overflow.
+    records = [HELLO_REFRESH_RECORD, ...records];
+    const getsBeforeHello = memoryListGets;
+    pushHubEvent!({ type: "hello", resumed: true, event_stream: "e2e-stream", event_seq: 42 });
+    await expect.poll(() => memoryListGets).toBe(getsBeforeHello + 1);
+    await expect(memorySection).toContainText(HELLO_REFRESH_RECORD.text);
+    await expect(memorySection.locator("li")).toHaveCount(8);
+    await expectNoHorizontalOverflow(page);
+    await shot("after-hello-refresh");
 
     // 4. Click Retire on dec-1 -> inject HTTP 500 failure -> verify rollback, plain error fallback, and clean Cancel close.
     const decisionRow = memorySection.locator("li").filter({ hasText: INITIAL_MEMORY_RECORDS[0].text });

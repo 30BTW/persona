@@ -13,7 +13,8 @@ import { t } from "../../i18n";
 import { ApiError, isAbort } from "../../lib/api";
 import { plainErrorText } from "./plain-error";
 import { ago, whenExact } from "../../lib/format";
-import { onHubEvent } from "../../lib/store";
+import { appSocketReady, onHubEvent } from "../../lib/store";
+import { isResumed } from "../../lib/reconnect";
 import { lazyPage } from "../../lib/lazy-page";
 import { MANAGER_HEADER, messageManager, sameManager } from "../../lib/manager-choice";
 import { ONE_PANE } from "../../lib/viewport";
@@ -35,6 +36,45 @@ import {
 const MEMORY_SHOWN = 5;
 /** The server clips an owner reason to this many runes (memoryReasonMaxRunes). */
 export const MEMORY_REASON_MAX = 500;
+/** How often a visible desk reads the list again for writes that broadcast no project-memory frame. */
+export const PROJECT_MEMORY_POLL_MS = 30_000;
+/** A burst of `todos` pushes settles into one refresh after this quiet period. */
+export const PROJECT_MEMORY_TODOS_DEBOUNCE_MS = 250;
+
+/**
+ * Live refresh trigger gating for the desk. The hub's App socket delivers `todos` and `hello` (not `kb.changed`), so
+ * this policy decides which of those frames are for this page: the first `hello` on a cold start is the handshake,
+ * later ones are reconnects; `todos` belongs to the page's assistant; hidden tabs never poll or refresh.
+ */
+export class ProjectMemoryLivePolicy {
+  private helloSeen: boolean;
+
+  constructor(socketReadyAtMount: boolean) {
+    this.helloSeen = socketReadyAtMount;
+  }
+
+  /** True for a reconnect/recovery hello, false for the cold-start handshake that the initial read already covers. */
+  reconnectHello(msg: Record<string, unknown>): boolean {
+    const reconnect = this.helloSeen || isResumed(msg);
+    this.helloSeen = true;
+    return reconnect;
+  }
+
+  /** Whether a `todos` push belongs to the open desk's assistant. */
+  acceptsTodos(msg: Record<string, unknown>, manager?: string): boolean {
+    return sameManager(messageManager(msg), manager);
+  }
+
+  /** Whether a live trigger may read now: a hidden page stays quiet until it returns. */
+  canRefresh(visibility: string): boolean {
+    return visibility !== "hidden";
+  }
+
+  /** Whether the visible low-frequency poll should run in this visibility state. */
+  shouldPoll(visibility: string): boolean {
+    return visibility !== "hidden";
+  }
+}
 
 const TYPE_KEY: Record<string, string> = {
   outcome: "kind_outcome",
@@ -113,6 +153,8 @@ export interface ProjectMemoryDeps {
   retire: (record: string, reason: string, signal?: AbortSignal) => Promise<ProjectMemoryRetireResponse>;
   /** Subscribe to this project's `kb.changed` (`what: "memory"`) frames; defaults to the global hub socket. */
   subscribeChanged?: (listener: () => void) => () => void;
+  /** Assistant whose `todos` pushes refresh this desk; defaults to the built-in/default assistant. */
+  manager?: string;
   /** Identity of the open desk: credential, assistant and project. Changing it remounts the controller. */
   scopeKey?: string;
   now?: number | (() => number);
@@ -234,12 +276,14 @@ export function projectMemoryDeps(
   auth: ProjectMemoryAuth,
   options: { canonicalId?: () => string | undefined } = {},
 ): ProjectMemoryDeps {
+  const manager = authManager(auth);
   return {
     list: (signal?: AbortSignal, listOptions?: ProjectMemoryListOptions) =>
       getProjectMemory(project, auth, signal, listOptions),
     retire: (record, reason, signal?: AbortSignal) => retireProjectMemory(project, record, reason, auth, signal),
     subscribeChanged: (listener) =>
-      subscribeProjectMemoryChanged(project, listener, options.canonicalId, authManager(auth)),
+      subscribeProjectMemoryChanged(project, listener, options.canonicalId, manager),
+    manager,
     scopeKey: projectMemoryScopeKey(project, auth),
   };
 }
@@ -1177,22 +1221,76 @@ function ProjectMemoryController({ deps, current }: ProjectMemoryProps) {
 
   useEffect(() => {
     genRef.current += 1;
+    const effectGen = genRef.current;
     void runLoad({ reason: "initial" });
+
+    const refreshForEffect = () => {
+      if (effectGen !== genRef.current || !stillCurrent()) return;
+      // The retire request's own response is authoritative while it is in flight. Remember the frame so its
+      // external write is re-read once retirement settles instead of being dropped by the busy fence.
+      if (busyRef.current) {
+        refreshQueuedRef.current = true;
+        return;
+      }
+      void runLoad({ reason: "refresh", fresh: true });
+    };
+
+    const livePolicy = new ProjectMemoryLivePolicy(appSocketReady());
+    const visibility = () => document.visibilityState;
+    let pollTimer: ReturnType<typeof setInterval> | undefined;
+    let todosTimer: ReturnType<typeof setTimeout> | undefined;
+    const stopPolling = () => {
+      if (pollTimer === undefined) return;
+      clearInterval(pollTimer);
+      pollTimer = undefined;
+    };
+    const clearTodosTimer = () => {
+      if (todosTimer === undefined) return;
+      clearTimeout(todosTimer);
+      todosTimer = undefined;
+    };
+    const startPolling = () => {
+      if (pollTimer !== undefined || !livePolicy.shouldPoll(visibility())) return;
+      pollTimer = setInterval(() => {
+        if (!livePolicy.canRefresh(visibility())) return;
+        refreshForEffect();
+      }, PROJECT_MEMORY_POLL_MS);
+    };
+    const onVisibilityChange = () => {
+      if (!livePolicy.canRefresh(visibility())) {
+        stopPolling();
+        clearTodosTimer();
+        return;
+      }
+      startPolling();
+      refreshForEffect();
+    };
+    startPolling();
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
     const subscribe = depsRef.current.subscribeChanged;
-    const unsubscribe = subscribe
-      ? subscribe(() => {
-          if (!stillCurrent()) return;
-          // The retire request's own response is authoritative while it is in flight. Remember the frame so its
-          // external write is re-read once retirement settles instead of being dropped by the busy fence.
-          if (busyRef.current) {
-            refreshQueuedRef.current = true;
-            return;
-          }
-          void runLoad({ reason: "refresh", fresh: true });
-        })
-      : noopSubscribe();
+    const unsubscribeChanged = subscribe ? subscribe(refreshForEffect) : noopSubscribe();
+    const unsubscribeTodos = onHubEvent("todos", (msg) => {
+      if (!livePolicy.acceptsTodos(msg, depsRef.current.manager)) return;
+      if (!livePolicy.canRefresh(visibility())) return;
+      clearTodosTimer();
+      todosTimer = setTimeout(() => {
+        todosTimer = undefined;
+        if (!livePolicy.canRefresh(visibility())) return;
+        refreshForEffect();
+      }, PROJECT_MEMORY_TODOS_DEBOUNCE_MS);
+    });
+    const unsubscribeHello = onHubEvent("hello", (msg) => {
+      if (!livePolicy.reconnectHello(msg)) return;
+      if (!livePolicy.canRefresh(visibility())) return;
+      refreshForEffect();
+    });
+
     return () => {
       genRef.current += 1;
+      stopPolling();
+      clearTodosTimer();
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       const pendingList = listAbortRef.current;
       listAbortRef.current = null;
       pendingList?.abort();
@@ -1201,7 +1299,9 @@ function ProjectMemoryController({ deps, current }: ProjectMemoryProps) {
       pendingRetire?.abort();
       busyRef.current = false;
       refreshQueuedRef.current = false;
-      unsubscribe();
+      unsubscribeChanged();
+      unsubscribeTodos();
+      unsubscribeHello();
     };
     // deps is memoized by the page; runLoad reads deps through depsRef.
     // eslint-disable-next-line react-hooks/exhaustive-deps

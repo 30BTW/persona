@@ -10,8 +10,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const hub = vi.hoisted(() => {
   const listeners = new Map<string, Set<(message: Record<string, unknown>) => void>>();
+  const socket = { ready: false };
   return {
     listeners,
+    socket,
+    appSocketReady: vi.fn(() => socket.ready),
+    emit(type: string, message: Record<string, unknown> = { type }) {
+      listeners.get(type)?.forEach((listener) => listener(message));
+    },
     onHubEvent: vi.fn((type: string, listener: (message: Record<string, unknown>) => void) => {
       if (!listeners.has(type)) listeners.set(type, new Set());
       listeners.get(type)!.add(listener);
@@ -23,7 +29,7 @@ const hub = vi.hoisted(() => {
 const apiSpy = vi.hoisted(() => ({ fn: vi.fn() }));
 const readerGate = vi.hoisted(() => ({ wait: null as Promise<void> | null }));
 
-vi.mock("../../lib/store", () => ({ onHubEvent: hub.onHubEvent }));
+vi.mock("../../lib/store", () => ({ onHubEvent: hub.onHubEvent, appSocketReady: hub.appSocketReady }));
 
 vi.mock("./ProjectMemoryReader", async () => {
   if (readerGate.wait) await readerGate.wait;
@@ -41,9 +47,17 @@ import { ApiError } from "../../lib/api";
 import { ago } from "../../lib/format";
 import { resetManagerChoice, setRosterDefault } from "../../lib/manager-choice";
 import { idleImports } from "../../startup-preload";
-import { projectMemoryDeps, ProjectMemory, ProjectMemoryReaderChunk, projectMemoryScopeKey } from "./ProjectMemory";
+import {
+  PROJECT_MEMORY_POLL_MS,
+  PROJECT_MEMORY_TODOS_DEBOUNCE_MS,
+  projectMemoryDeps,
+  ProjectMemory,
+  ProjectMemoryLivePolicy,
+  ProjectMemoryReaderChunk,
+  projectMemoryScopeKey,
+} from "./ProjectMemory";
 import type { ProjectMemoryDeps } from "./ProjectMemory";
-import type { ProjectMemoryRecord, ProjectMemoryRetireResponse } from "../../lib/kb-project-memory";
+import type { ProjectMemoryListOptions, ProjectMemoryRecord, ProjectMemoryRetireResponse } from "../../lib/kb-project-memory";
 import { runMbtAsync, type AsyncMbtModel } from "../../test/mbt-engine";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -63,7 +77,8 @@ const MEMORY: ProjectMemoryRecord[] = [
   { id: "out-2", type: "outcome", text: "Gates green.", recorded_at: WHEN },
 ];
 
-const listOf = (records: ProjectMemoryRecord[] = MEMORY) => vi.fn(async () => ({ records }));
+const listOf = (records: ProjectMemoryRecord[] = MEMORY) =>
+  vi.fn(async (_signal?: AbortSignal, _options?: ProjectMemoryListOptions) => ({ records }));
 
 interface PendingListGet {
   signal: AbortSignal;
@@ -151,6 +166,21 @@ async function waitForReader() {
   throw new Error("project memory reader did not load");
 }
 
+function setDocumentVisibility(state: "visible" | "hidden") {
+  Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+  document.dispatchEvent(new Event("visibilitychange"));
+}
+
+function resetDocumentVisibility() {
+  delete (document as unknown as { visibilityState?: string }).visibilityState;
+}
+
+function advance(ms: number) {
+  return act(async () => {
+    vi.advanceTimersByTime(ms);
+  });
+}
+
 const rowOf = (id: string) => host.querySelector<HTMLButtonElement>(`[data-memory-row="${id}"]`);
 const readerOf = () => host.querySelector<HTMLElement>("[data-project-memory-reader]");
 const searchOf = () => host.querySelector<HTMLInputElement>("[data-memory-search]");
@@ -169,6 +199,9 @@ afterEach(() => {
   document.body.innerHTML = "";
   hub.listeners.clear();
   hub.onHubEvent.mockClear();
+  hub.appSocketReady.mockClear();
+  hub.socket.ready = false;
+  resetDocumentVisibility();
   resetManagerChoice();
   Object.defineProperty(window, "matchMedia", { configurable: true, writable: true, value: originalMatchMedia });
 });
@@ -639,6 +672,347 @@ describe("ProjectMemory", () => {
     frame({ type: "kb.changed", kind: "projects", id: "proj", what: "memory" });
     expect(defaultListener).toHaveBeenCalledTimes(1);
     offDefault();
+  });
+
+  it("wires the page assistant into live refresh dependencies", () => {
+    const builtin = projectMemoryDeps("proj", { token: "t", tokenOwner: "o", headers: {} });
+    expect(builtin.manager).toBeUndefined();
+    const other = projectMemoryDeps("proj", {
+      token: "t",
+      tokenOwner: "o",
+      headers: { "X-Persona-Manager": "other-default" },
+    });
+    expect(other.manager).toBe("other-default");
+  });
+
+  it("refreshes when the page returns to visible and never polls while hidden", async () => {
+    vi.useFakeTimers();
+    try {
+      let records = MEMORY.slice(0, 1);
+      const list = vi.fn(async (_signal?: AbortSignal, _options?: ProjectMemoryListOptions) => ({ records }));
+      await mount({ list, retire: vi.fn() });
+      expect(list).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        setDocumentVisibility("hidden");
+      });
+      await advance(120_000);
+      await flush();
+      expect(list).toHaveBeenCalledTimes(1);
+
+      records = MEMORY.slice(0, 2);
+      await act(async () => {
+        setDocumentVisibility("visible");
+      });
+      await flush();
+      expect(list).toHaveBeenCalledTimes(2);
+      expect(list.mock.calls[1]![1]).toEqual({ fresh: true });
+      expect(host.textContent).toContain(MEMORY[1]!.text);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("polls once every 30 seconds while visible and stops on hide and unmount", async () => {
+    vi.useFakeTimers();
+    try {
+      let records = MEMORY.slice(0, 1);
+      const list = vi.fn(async (_signal?: AbortSignal, _options?: ProjectMemoryListOptions) => ({ records }));
+      await mount({ list, retire: vi.fn() });
+      expect(list).toHaveBeenCalledTimes(1);
+
+      await advance(29_999);
+      await flush();
+      expect(list).toHaveBeenCalledTimes(1);
+      records = MEMORY.slice(0, 2);
+      await advance(1);
+      await flush();
+      expect(list).toHaveBeenCalledTimes(2);
+      expect(list.mock.calls[1]![1]).toEqual({ fresh: true });
+      expect(host.textContent).toContain(MEMORY[1]!.text);
+
+      await act(async () => {
+        setDocumentVisibility("hidden");
+      });
+      await advance(90_000);
+      await flush();
+      expect(list).toHaveBeenCalledTimes(2);
+
+      await act(async () => root.unmount());
+      await advance(90_000);
+      await flush();
+      expect(list).toHaveBeenCalledTimes(2);
+      root = createRoot(host);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("debounces todos bursts into one fresh refresh and filters by assistant", async () => {
+    vi.useFakeTimers();
+    try {
+      let records = MEMORY.slice(0, 1);
+      const list = vi.fn(async (_signal?: AbortSignal, _options?: ProjectMemoryListOptions) => ({ records }));
+      await mount({ list, retire: vi.fn(), manager: "assistant" });
+      expect(list).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        hub.emit("todos", { type: "todos" });
+        hub.emit("todos", { type: "todos" });
+        hub.emit("todos", { type: "todos" });
+      });
+      await advance(249);
+      await flush();
+      expect(list).toHaveBeenCalledTimes(1);
+      records = MEMORY.slice(0, 2);
+      await advance(1);
+      await flush();
+      expect(list).toHaveBeenCalledTimes(2);
+      expect(list.mock.calls[1]![1]).toEqual({ fresh: true });
+      expect(host.textContent).toContain(MEMORY[1]!.text);
+
+      // Another assistant's todos frame is not this page's and must not trigger a read.
+      await act(async () => {
+        hub.emit("todos", { type: "todos", manager: "other-default" });
+      });
+      await advance(1_000);
+      await flush();
+      expect(list).toHaveBeenCalledTimes(2);
+
+      // An unlabeled frame belongs to the built-in assistant and is accepted.
+      await act(async () => {
+        hub.emit("todos", { type: "todos" });
+      });
+      await advance(250);
+      await flush();
+      expect(list).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("drops pending todos refreshes while hidden and refreshes once on return", async () => {
+    vi.useFakeTimers();
+    try {
+      let records = MEMORY.slice(0, 1);
+      const list = vi.fn(async (_signal?: AbortSignal, _options?: ProjectMemoryListOptions) => ({ records }));
+      await mount({ list, retire: vi.fn(), manager: "assistant" });
+      expect(list).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        hub.emit("todos", { type: "todos" });
+        setDocumentVisibility("hidden");
+      });
+      await advance(1_000);
+      await flush();
+      expect(list).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        hub.emit("todos", { type: "todos" });
+      });
+      await advance(1_000);
+      await flush();
+      expect(list).toHaveBeenCalledTimes(1);
+
+      records = MEMORY.slice(0, 2);
+      await act(async () => {
+        setDocumentVisibility("visible");
+      });
+      await flush();
+      expect(list).toHaveBeenCalledTimes(2);
+      expect(host.textContent).toContain(MEMORY[1]!.text);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("refreshes on reconnect hello without duplicating the cold-start read or unrelated frames", async () => {
+    let records = MEMORY.slice(0, 1);
+    const list = vi.fn(async (_signal?: AbortSignal, _options?: ProjectMemoryListOptions) => ({ records }));
+    await mount({ list, retire: vi.fn() });
+    expect(list).toHaveBeenCalledTimes(1);
+
+    // The cold-start handshake is not a reconnect and must not duplicate the initial read.
+    await act(async () => {
+      hub.emit("hello", { type: "hello", resumed: false });
+      hub.emit("features_changed", { type: "features_changed" });
+    });
+    await flush();
+    expect(list).toHaveBeenCalledTimes(1);
+
+    // A hub restart (non-resumed hello) and a resumed reconnect both refresh.
+    records = MEMORY.slice(0, 2);
+    await act(async () => {
+      hub.emit("hello", { type: "hello", resumed: false });
+    });
+    await flush();
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(list.mock.calls[1]![1]).toEqual({ fresh: true });
+    expect(host.textContent).toContain(MEMORY[1]!.text);
+
+    await act(async () => {
+      hub.emit("hello", { type: "hello", resumed: true, event_stream: "s1", event_seq: 4 });
+    });
+    await flush();
+    expect(list).toHaveBeenCalledTimes(3);
+  });
+
+  it("treats the first hello as a reconnect when mounted on an already-ready socket", async () => {
+    hub.socket.ready = true;
+    const list = listOf(MEMORY.slice(0, 1));
+    await mount({ list, retire: vi.fn() });
+    expect(list).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      hub.emit("hello", { type: "hello", resumed: false });
+    });
+    await flush();
+    expect(list).toHaveBeenCalledTimes(2);
+  });
+
+  it("refreshes a non-default assistant on reconnect hello without manager filtering it out", async () => {
+    const list = listOf(MEMORY.slice(0, 1));
+    await mount({ list, retire: vi.fn(), manager: "other-default" });
+    expect(list).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      hub.emit("hello", { type: "hello", resumed: false });
+    });
+    await flush();
+    expect(list).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      hub.emit("hello", { type: "hello", resumed: false });
+    });
+    await flush();
+    expect(list).toHaveBeenCalledTimes(2);
+  });
+
+  it("queues todos and visibility refreshes during retirement and runs one catch-up after settle", async () => {
+    vi.useFakeTimers();
+    try {
+      const server = [MEMORY[0]!, MEMORY[1]!];
+      const { list, gets } = deferredList();
+      let resolveDelete!: (value: ProjectMemoryRetireResponse) => void;
+      const retire = vi.fn(
+        () =>
+          new Promise<ProjectMemoryRetireResponse>((resolve) => {
+            resolveDelete = resolve;
+          }),
+      );
+      await mount({ list, retire, manager: "assistant" });
+      await act(async () => gets[0]!.resolve({ records: server }));
+      await flush();
+
+      await act(async () => buttons(t("knowledge-projectmemory.retire"))[0]!.click());
+      await act(async () => buttons(t("knowledge-projectmemory.retire")).at(-1)!.click());
+      expect(retire).toHaveBeenCalledTimes(1);
+      const getsBeforeBusy = gets.length;
+
+      await act(async () => {
+        hub.emit("todos", { type: "todos" });
+      });
+      await advance(250);
+      await flush();
+      expect(gets.length).toBe(getsBeforeBusy);
+
+      await act(async () => {
+        setDocumentVisibility("hidden");
+      });
+      await act(async () => {
+        setDocumentVisibility("visible");
+      });
+      await flush();
+      expect(gets.length).toBe(getsBeforeBusy);
+
+      await act(async () => resolveDelete(retireResult([MEMORY[1]!])));
+      await flush();
+      expect(gets.length).toBe(getsBeforeBusy + 1);
+      const catchUp = gets[gets.length - 1]!;
+      expect(catchUp.signal.aborted).toBe(false);
+      await act(async () => catchUp.resolve({ records: [MEMORY[1]!] }));
+      await flush();
+      expect(host.textContent).toContain(MEMORY[1]!.text);
+      expect(host.textContent).not.toContain(MEMORY[0]!.text);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps the last read list and marks it stale when a visibility refresh fails", async () => {
+    let fail = false;
+    const list = vi.fn(async () => {
+      if (fail) throw new ApiError(500, "visibility refresh failed", {});
+      return { records: MEMORY.slice(0, 2) };
+    });
+    const onError = vi.fn();
+    await mount({
+      list,
+      retire: vi.fn(),
+      formatError: (e) => (e instanceof ApiError ? e.message : String(e)),
+      onError,
+    });
+    expect(host.textContent).toContain(MEMORY[0]!.text);
+    fail = true;
+    await act(async () => {
+      setDocumentVisibility("visible");
+    });
+    await flush();
+    expect(host.textContent).toContain(MEMORY[0]!.text);
+    expect(host.textContent).toContain(MEMORY[1]!.text);
+    expect(host.querySelector("[data-memory-stale-banner]")).toBeTruthy();
+    expect(host.textContent).toContain(t("knowledge-projectmemory.stale_body", { error: "visibility refresh failed" }));
+    expect(onError).toHaveBeenCalledWith("visibility refresh failed");
+  });
+
+  it("tears down live refresh listeners and timers on project switch and unmount", async () => {
+    vi.useFakeTimers();
+    try {
+      const listA = vi.fn(async () => ({ records: [MEMORY[0]!] }));
+      const listB = vi.fn(async () => ({ records: [MEMORY[1]!] }));
+      const depsA: ProjectMemoryDeps = {
+        list: listA,
+        retire: vi.fn(),
+        manager: "assistant",
+        scopeKey: "scope-a",
+      };
+      const depsB: ProjectMemoryDeps = {
+        list: listB,
+        retire: vi.fn(),
+        manager: "assistant",
+        scopeKey: "scope-b",
+      };
+      await mount(depsA);
+      expect(listA).toHaveBeenCalledTimes(1);
+      await act(async () => root.render(<ProjectMemory deps={depsB} current={() => true} />));
+      await flush();
+      expect(listB).toHaveBeenCalledTimes(1);
+
+      const callsA = listA.mock.calls.length;
+      const callsB = listB.mock.calls.length;
+      await act(async () => {
+        hub.emit("todos", { type: "todos" });
+      });
+      await advance(250);
+      await flush();
+      expect(listA.mock.calls.length).toBe(callsA);
+      expect(listB.mock.calls.length).toBe(callsB + 1);
+
+      await act(async () => root.unmount());
+      const callsAAfter = listA.mock.calls.length;
+      const callsBAfter = listB.mock.calls.length;
+      await act(async () => {
+        hub.emit("todos", { type: "todos" });
+        hub.emit("hello", { type: "hello", resumed: true, event_stream: "s1", event_seq: 9 });
+        setDocumentVisibility("visible");
+      });
+      await advance(90_000);
+      await flush();
+      expect(listA.mock.calls.length).toBe(callsAAfter);
+      expect(listB.mock.calls.length).toBe(callsBAfter);
+      expect(hub.listeners.get("todos")?.size ?? 0).toBe(0);
+      expect(hub.listeners.get("hello")?.size ?? 0).toBe(0);
+      root = createRoot(host);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   // -----------------------------------------------------------------------------------------------------------
@@ -1176,6 +1550,861 @@ describe("ProjectMemory", () => {
     expect(coverage.dirtySettle).toBeGreaterThan(10);
     expect(coverage.failureDialogRefreshed).toBeGreaterThan(5);
   }, 300_000);
+
+  type LiveScopeId = "a" | "b";
+  type LiveDeleteStatus = "inflight" | "success" | "failure" | "canceled" | "gone";
+
+  interface LiveGet {
+    scope: LiveScopeId;
+    seq: number;
+    signal: AbortSignal;
+    snapshot: ProjectMemoryRecord[];
+    fresh: boolean | undefined;
+    resolve: (value: { records: ProjectMemoryRecord[] }) => void;
+    reject: (error: unknown) => void;
+    settled: boolean;
+  }
+
+  interface LiveDelete {
+    scope: LiveScopeId;
+    id: string;
+    signal: AbortSignal;
+    startSnapshot: ProjectMemoryRecord[];
+    resolve: (value: ProjectMemoryRetireResponse) => void;
+    reject: (error: unknown) => void;
+    settled: boolean;
+    interrupted: boolean;
+    busyEvents: number;
+  }
+
+  interface LiveObserved {
+    uiIds: string[];
+    dialogOpen: boolean;
+    dialogError: string;
+    violations: string[];
+  }
+
+  interface LiveState {
+    activeScope: LiveScopeId;
+    visibility: "visible" | "hidden";
+    serverIds: string[];
+    activeId: string | null;
+    failureId: string | null;
+    statuses: Array<[string, LiveDeleteStatus]>;
+  }
+
+  type LiveAction =
+    | { kind: "todos_burst" }
+    | { kind: "todos_other" }
+    | { kind: "hello_reconnect"; resumed: boolean }
+    | { kind: "hide" }
+    | { kind: "show" }
+    | { kind: "poll_tick" }
+    | { kind: "kb_change" }
+    | { kind: "external_add"; id: string }
+    | { kind: "external_remove"; id: string }
+    | { kind: "get_ok"; seq: number }
+    | { kind: "get_fail"; seq: number }
+    | { kind: "start_retire"; id: string }
+    | { kind: "settle_delete_ok"; id: string; early: boolean }
+    | { kind: "settle_delete_fail"; id: string }
+    | { kind: "settle_delete_404"; id: string }
+    | { kind: "cancel_delete"; id: string }
+    | { kind: "retry_delete"; id: string }
+    | { kind: "close_error_dialog" }
+    | { kind: "switch_scope"; to: LiveScopeId };
+
+  interface LiveCoverage {
+    steps: number;
+    coldHello: number;
+    coldHelloNoRead: number;
+    todosBurst: number;
+    todosReads: number;
+    todosOther: number;
+    helloReconnect: number;
+    reconnectReads: number;
+    hiddenTriggers: number;
+    hiddenNoRead: number;
+    pollTicks: number;
+    pollReads: number;
+    pollTicksHidden: number;
+    hideTransitions: number;
+    showTransitions: number;
+    visibleRefreshReads: number;
+    startRetire: number;
+    interruptedAtStart: number;
+    busyEvents: number;
+    deleteOk: number;
+    deleteFail: number;
+    delete404: number;
+    deleteCancel: number;
+    retry: number;
+    closeError: number;
+    addDuringBusy: number;
+    removeDuringBusy: number;
+    abortedGetSettled: number;
+    outOfOrderGetSettled: number;
+    crossScopeGetSettled: number;
+    getFail: number;
+    earlyResponse: number;
+    dirtySettle: number;
+    failureDialogRefreshed: number;
+    scopeSwitches: number;
+  }
+
+  function emptyLiveCoverage(): LiveCoverage {
+    return {
+      steps: 0,
+      coldHello: 0,
+      coldHelloNoRead: 0,
+      todosBurst: 0,
+      todosReads: 0,
+      todosOther: 0,
+      helloReconnect: 0,
+      reconnectReads: 0,
+      hiddenTriggers: 0,
+      hiddenNoRead: 0,
+      pollTicks: 0,
+      pollReads: 0,
+      pollTicksHidden: 0,
+      hideTransitions: 0,
+      showTransitions: 0,
+      visibleRefreshReads: 0,
+      startRetire: 0,
+      interruptedAtStart: 0,
+      busyEvents: 0,
+      deleteOk: 0,
+      deleteFail: 0,
+      delete404: 0,
+      deleteCancel: 0,
+      retry: 0,
+      closeError: 0,
+      addDuringBusy: 0,
+      removeDuringBusy: 0,
+      abortedGetSettled: 0,
+      outOfOrderGetSettled: 0,
+      crossScopeGetSettled: 0,
+      getFail: 0,
+      earlyResponse: 0,
+      dirtySettle: 0,
+      failureDialogRefreshed: 0,
+      scopeSwitches: 0,
+    };
+  }
+
+  type LiveMutant = "hello" | "todos" | "hidden";
+
+  function createLiveRefreshHarness(coverage: LiveCoverage, mutant?: LiveMutant) {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    const clone = (records: ProjectMemoryRecord[]) => records.map((record) => ({ ...record }));
+    const initialA: ProjectMemoryRecord[] = [
+      { id: "a-1", type: "decision", text: "Scope alpha decision one.", recorded_at: WHEN },
+      { id: "a-2", type: "pitfall", text: "Scope alpha pitfall two.", recorded_at: WHEN },
+    ];
+    const initialB: ProjectMemoryRecord[] = [
+      { id: "b-1", type: "outcome", text: "Scope beta outcome one.", recorded_at: WHEN },
+      { id: "b-2", type: "decision", text: "Scope beta decision two.", recorded_at: WHEN },
+    ];
+    const servers: Record<LiveScopeId, ProjectMemoryRecord[]> = { a: clone(initialA), b: clone(initialB) };
+    const known = new Map<string, ProjectMemoryRecord>();
+    for (const record of [...initialA, ...initialB]) known.set(record.id, { ...record });
+    const gets: LiveGet[] = [];
+    const notifyByScope: Record<LiveScopeId, () => void> = { a: () => {}, b: () => {} };
+    const statusById = new Map<string, LiveDeleteStatus>();
+    let live: LiveDelete | null = null;
+    let failureId: string | null = null;
+    let activeScope: LiveScopeId = "a";
+    let visibilityState: "visible" | "hidden" = "visible";
+    let nextNote = 0;
+    let lastGetCheck: { scope: LiveScopeId; aborted: boolean; before: string[]; after: string[] } | null = null;
+    const setupViolations: string[] = [];
+    let stepViolations: string[] = [];
+    let spies: Array<{ mockRestore: () => void }> = [];
+
+    const getsFor = (scope: LiveScopeId) => gets.filter((get) => get.scope === scope);
+    const retireLabel = () => t("knowledge-projectmemory.retire");
+
+    const makeDeps = (scope: LiveScopeId): ProjectMemoryDeps => {
+      const list = vi.fn((signal?: AbortSignal, options?: { fresh?: boolean }) =>
+        new Promise<{ records: ProjectMemoryRecord[] }>((resolve, reject) => {
+          gets.push({
+            scope,
+            seq: gets.length + 1,
+            signal: signal!,
+            snapshot: clone(servers[scope]),
+            fresh: options?.fresh,
+            resolve,
+            reject,
+            settled: false,
+          });
+        }),
+      );
+      const retire = vi.fn((id: string, _reason: string, signal?: AbortSignal) =>
+        new Promise<ProjectMemoryRetireResponse>((resolve, reject) => {
+          const scopeGets = getsFor(scope);
+          const interrupted = scopeGets.length > 0 && !scopeGets[scopeGets.length - 1]!.settled;
+          live = {
+            scope,
+            id,
+            signal: signal!,
+            startSnapshot: clone(servers[scope]),
+            resolve,
+            reject,
+            settled: false,
+            interrupted,
+            busyEvents: 0,
+          };
+          statusById.set(id, "inflight");
+        }),
+      );
+      return {
+        list,
+        retire,
+        manager: "assistant",
+        scopeKey: `project-${scope}`,
+        subscribeChanged: (listener) => {
+          notifyByScope[scope] = listener;
+          return () => {
+            if (notifyByScope[scope] === listener) notifyByScope[scope] = () => {};
+          };
+        },
+      };
+    };
+    const depsByScope: Record<LiveScopeId, ProjectMemoryDeps> = { a: makeDeps("a"), b: makeDeps("b") };
+
+    const applyMutant = () => {
+      if (!mutant) return;
+      if (mutant === "hello") {
+        spies.push(vi.spyOn(ProjectMemoryLivePolicy.prototype, "reconnectHello").mockReturnValue(true));
+      } else if (mutant === "todos") {
+        spies.push(vi.spyOn(ProjectMemoryLivePolicy.prototype, "acceptsTodos").mockReturnValue(true));
+      } else {
+        spies.push(vi.spyOn(ProjectMemoryLivePolicy.prototype, "canRefresh").mockReturnValue(true));
+        spies.push(vi.spyOn(ProjectMemoryLivePolicy.prototype, "shouldPoll").mockReturnValue(true));
+      }
+    };
+
+    const renderActive = async () => {
+      await act(async () => root.render(<ProjectMemory deps={depsByScope[activeScope]} current={() => true} />));
+      await flush();
+    };
+
+    const setVis = async (next: "visible" | "hidden") => {
+      visibilityState = next;
+      await act(async () => setDocumentVisibility(next));
+      await flush();
+    };
+
+    const uiIds = (): string[] => {
+      const listEl = host.querySelector("ul");
+      if (!listEl) return [];
+      const ids: string[] = [];
+      for (const li of listEl.querySelectorAll("li")) {
+        const text = li.textContent ?? "";
+        const match = [...known.entries()].find(([, record]) => text.includes(record.text));
+        if (match) ids.push(match[0]);
+      }
+      return ids;
+    };
+
+    const dialogError = (): string => dialog()?.querySelector('[role="alert"]')?.textContent ?? "";
+
+    const observed = (): LiveObserved => ({
+      uiIds: uiIds(),
+      dialogOpen: !!dialog(),
+      dialogError: dialogError(),
+      violations: [...setupViolations, ...stepViolations],
+    });
+
+    const snapshot = (): LiveState => ({
+      activeScope,
+      visibility: visibilityState,
+      serverIds: servers[activeScope].map((record) => record.id),
+      activeId: live?.id ?? null,
+      failureId,
+      statuses: [...statusById.entries()],
+    });
+
+    const markBusyTrigger = () => {
+      if (!live || live.settled) return;
+      live.busyEvents += 1;
+      coverage.busyEvents += 1;
+    };
+
+    const emitChange = async () => {
+      await act(async () => notifyByScope[activeScope]());
+      await flush();
+    };
+
+    const emitHub = async (type: string, message: Record<string, unknown>) => {
+      await act(async () => hub.emit(type, message));
+      await flush();
+    };
+
+    const expectDelta = (before: number, delta: number, message: string) => {
+      const actual = getsFor(activeScope).length - before;
+      if (actual !== delta) stepViolations.push(`${message}: expected ${delta} GET(s), got ${actual}`);
+    };
+
+    async function settleGet(get: LiveGet, mode: "ok" | "fail") {
+      if (get.settled) return;
+      if (gets.some((other) => !other.settled && other.seq !== get.seq)) coverage.outOfOrderGetSettled++;
+      if (get.scope !== activeScope) coverage.crossScopeGetSettled++;
+      const before = uiIds();
+      get.settled = true;
+      if (mode === "fail") {
+        coverage.getFail++;
+        await act(async () => get.reject(new ApiError(500, "model get failure", {})));
+      } else {
+        await act(async () => get.resolve({ records: clone(get.snapshot) }));
+      }
+      await flush();
+      const after = uiIds();
+      lastGetCheck = { scope: get.scope, aborted: get.signal.aborted, before, after };
+      if (get.signal.aborted) coverage.abortedGetSettled++;
+      else if (failureId) coverage.failureDialogRefreshed++;
+      if (get.scope !== activeScope && !get.signal.aborted) {
+        stepViolations.push(`old-scope GET ${get.seq} was not aborted`);
+      }
+    }
+
+    function rowButton(id: string): HTMLButtonElement | undefined {
+      const record = known.get(id);
+      if (!record) return undefined;
+      const li = [...host.querySelectorAll("li")].find((el) => (el.textContent ?? "").includes(record.text));
+      return li
+        ? [...li.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent?.trim() === retireLabel())
+        : undefined;
+    }
+
+    async function clickDialogConfirm() {
+      const confirm = buttons(retireLabel()).at(-1);
+      if (!confirm) throw new Error("live model: retire confirm button missing");
+      await act(async () => confirm.click());
+      await flush();
+    }
+
+    async function clickDialogCancel() {
+      const cancel = [...(dialog()?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find(
+        (button) => button.textContent?.trim() === t("common.cancel"),
+      );
+      if (!cancel) throw new Error("live model: dialog cancel button missing");
+      await act(async () => cancel.click());
+      await flush();
+    }
+
+    async function startRetire(id: string) {
+      const row = rowButton(id);
+      if (!row) throw new Error(`live model: retire row for ${id} missing`);
+      await act(async () => row.click());
+      await flush();
+      await clickDialogConfirm();
+      if (!live) throw new Error(`live model: DELETE for ${id} did not start`);
+      coverage.startRetire++;
+      if (live.interrupted) coverage.interruptedAtStart++;
+    }
+
+    const expectCatchUp = (before: number, label: string) => {
+      const fresh = getsFor(activeScope).filter((get) => get.seq > 0).slice(before);
+      if (fresh.length !== 1) {
+        stepViolations.push(`${label}: expected one catch-up GET, got ${fresh.length}`);
+        return;
+      }
+      if (fresh[0]!.signal.aborted) stepViolations.push(`${label}: catch-up GET was aborted`);
+      if (fresh[0]!.fresh !== true) stepViolations.push(`${label}: catch-up GET was not fresh`);
+    };
+
+    async function settleDelete(
+      action: Extract<LiveAction, { kind: "settle_delete_ok" | "settle_delete_fail" | "settle_delete_404" | "cancel_delete" }>,
+    ) {
+      const deleteCall = live;
+      if (!deleteCall || deleteCall.id !== action.id) return;
+      const dirty = deleteCall.interrupted || deleteCall.busyEvents > 0;
+      const getsBefore = getsFor(activeScope).length;
+      deleteCall.settled = true;
+      live = null;
+      if (action.kind === "settle_delete_ok") {
+        servers[activeScope] = servers[activeScope].filter((record) => record.id !== deleteCall.id);
+        statusById.set(deleteCall.id, "success");
+        coverage.deleteOk++;
+        if (action.early) coverage.earlyResponse++;
+        const payload = action.early
+          ? deleteCall.startSnapshot.filter((record) => record.id !== deleteCall.id)
+          : servers[activeScope];
+        await act(async () => deleteCall.resolve(retireResult(clone(payload))));
+        await flush();
+        if (dirty) {
+          coverage.dirtySettle++;
+          expectCatchUp(getsBefore, "dirty delete settle");
+        }
+      } else if (action.kind === "settle_delete_fail") {
+        failureId = deleteCall.id;
+        statusById.set(deleteCall.id, "failure");
+        coverage.deleteFail++;
+        await act(async () => deleteCall.reject(new Error(MODEL_FAIL_MESSAGE)));
+        await flush();
+        if (dirty) {
+          coverage.dirtySettle++;
+          expectCatchUp(getsBefore, "failed delete settle");
+        }
+      } else if (action.kind === "settle_delete_404") {
+        servers[activeScope] = servers[activeScope].filter((record) => record.id !== deleteCall.id);
+        statusById.set(deleteCall.id, "gone");
+        coverage.delete404++;
+        await act(async () => deleteCall.reject(new ApiError(404, "project memory record not found", {})));
+        await flush();
+        expectCatchUp(getsBefore, "404 delete settle");
+      } else {
+        statusById.set(deleteCall.id, "canceled");
+        coverage.deleteCancel++;
+        await act(async () => deleteCall.reject(new DOMException("The operation was aborted.", "AbortError")));
+        await flush();
+        if (dirty) {
+          coverage.dirtySettle++;
+          expectCatchUp(getsBefore, "canceled delete settle");
+        }
+      }
+    }
+
+    const model: AsyncMbtModel<LiveState, LiveAction, LiveObserved> = {
+      name: mutant ? `ProjectMemoryLiveRefresh-${mutant}` : "ProjectMemoryLiveRefresh",
+      initial: async () => {
+        applyMutant();
+        hub.socket.ready = false;
+        await act(async () => setDocumentVisibility("visible"));
+        await renderActive();
+        const initialGets = getsFor("a");
+        if (initialGets.length !== 1) setupViolations.push("initial mount must issue exactly one read");
+        const first = initialGets[0];
+        if (first) {
+          first.settled = true;
+          await act(async () => first.resolve({ records: clone(servers.a) }));
+          await flush();
+        }
+        await emitHub("hello", { type: "hello", resumed: false });
+        hub.socket.ready = true;
+        coverage.coldHello++;
+        if (getsFor("a").length !== 1) {
+          setupViolations.push("cold-start hello must not read again");
+        } else {
+          coverage.coldHelloNoRead++;
+        }
+        return snapshot();
+      },
+      actions(state, rng) {
+        const choices: LiveAction[] = [];
+        const active = state.activeScope;
+        const visible = state.visibility === "visible";
+        choices.push({ kind: "todos_burst" });
+        choices.push({ kind: "todos_other" });
+        choices.push({ kind: "hello_reconnect", resumed: rng.bool() });
+        choices.push(visible ? { kind: "hide" } : { kind: "show" });
+        choices.push({ kind: "poll_tick" });
+        choices.push({ kind: "kb_change" });
+        const removable = servers[active].filter((record) => record.id !== live?.id && record.id !== failureId);
+        choices.push({ kind: "external_add", id: `${active}-x-${nextNote++}` });
+        for (const record of removable) choices.push({ kind: "external_remove", id: record.id });
+        if (live) {
+          choices.push({ kind: "settle_delete_ok", id: live.id, early: true });
+          choices.push({ kind: "settle_delete_ok", id: live.id, early: false });
+          choices.push({ kind: "settle_delete_fail", id: live.id });
+          choices.push({ kind: "settle_delete_404", id: live.id });
+          choices.push({ kind: "cancel_delete", id: live.id });
+        } else if (failureId) {
+          choices.push({ kind: "retry_delete", id: failureId });
+          choices.push({ kind: "close_error_dialog" });
+        } else {
+          for (const id of uiIds()) choices.push({ kind: "start_retire", id });
+          choices.push({ kind: "switch_scope", to: active === "a" ? "b" : "a" });
+        }
+        for (const get of gets) {
+          if (get.settled) continue;
+          choices.push({ kind: "get_ok", seq: get.seq });
+          choices.push({ kind: "get_fail", seq: get.seq });
+        }
+        return choices;
+      },
+      async step(_stateBefore, action) {
+        lastGetCheck = null;
+        stepViolations = [];
+        coverage.steps++;
+        const active = activeScope;
+        const other: LiveScopeId = active === "a" ? "b" : "a";
+        const before = getsFor(active).length;
+        const beforeOther = getsFor(other).length;
+        switch (action.kind) {
+          case "todos_burst": {
+            coverage.todosBurst++;
+            await act(async () => {
+              hub.emit("todos", { type: "todos" });
+              hub.emit("todos", { type: "todos" });
+              hub.emit("todos", { type: "todos" });
+            });
+            await advance(PROJECT_MEMORY_TODOS_DEBOUNCE_MS);
+            await flush();
+            if (visibilityState === "hidden") {
+              coverage.hiddenTriggers++;
+              coverage.hiddenNoRead++;
+              expectDelta(before, 0, "hidden todos burst must not read");
+            } else if (live && !live.settled) {
+              markBusyTrigger();
+              expectDelta(before, 0, "busy todos burst must queue, not read");
+            } else {
+              expectDelta(before, 1, "visible todos burst must read once");
+              coverage.todosReads++;
+            }
+            break;
+          }
+          case "todos_other": {
+            coverage.todosOther++;
+            await act(async () => {
+              hub.emit("todos", { type: "todos", manager: "other-default" });
+            });
+            await advance(PROJECT_MEMORY_TODOS_DEBOUNCE_MS);
+            await flush();
+            expectDelta(before, 0, "other assistant's todos must not read");
+            break;
+          }
+          case "hello_reconnect": {
+            coverage.helloReconnect++;
+            await emitHub("hello", { type: "hello", resumed: action.resumed, event_stream: "s1", event_seq: 7 });
+            if (visibilityState === "hidden") {
+              coverage.hiddenTriggers++;
+              coverage.hiddenNoRead++;
+              expectDelta(before, 0, "hidden hello must not read");
+            } else if (live && !live.settled) {
+              markBusyTrigger();
+              expectDelta(before, 0, "busy hello must queue, not read");
+            } else {
+              expectDelta(before, 1, "reconnect hello must read");
+              coverage.reconnectReads++;
+            }
+            break;
+          }
+          case "hide": {
+            coverage.hideTransitions++;
+            await setVis("hidden");
+            if (live && !live.settled) markBusyTrigger();
+            expectDelta(before, 0, "hiding must not read");
+            coverage.hiddenTriggers++;
+            coverage.hiddenNoRead++;
+            break;
+          }
+          case "show": {
+            coverage.showTransitions++;
+            await setVis("visible");
+            if (live && !live.settled) {
+              markBusyTrigger();
+              expectDelta(before, 0, "busy return-to-visible must queue, not read");
+            } else {
+              expectDelta(before, 1, "return-to-visible must read");
+              coverage.visibleRefreshReads++;
+            }
+            break;
+          }
+          case "poll_tick": {
+            coverage.pollTicks++;
+            await advance(PROJECT_MEMORY_POLL_MS);
+            await flush();
+            if (visibilityState === "hidden") {
+              coverage.pollTicksHidden++;
+              coverage.hiddenTriggers++;
+              coverage.hiddenNoRead++;
+              expectDelta(before, 0, "hidden poll must not read");
+            } else if (live && !live.settled) {
+              markBusyTrigger();
+              expectDelta(before, 0, "busy poll must queue, not read");
+            } else {
+              expectDelta(before, 1, "visible poll must read once");
+              coverage.pollReads++;
+            }
+            break;
+          }
+          case "kb_change": {
+            if (live && !live.settled) {
+              markBusyTrigger();
+              await emitChange();
+              expectDelta(before, 0, "busy kb.changed must queue, not read");
+            } else {
+              await emitChange();
+              expectDelta(before, 1, "kb.changed must read");
+              coverage.visibleRefreshReads++;
+            }
+            break;
+          }
+          case "external_add": {
+            const record: ProjectMemoryRecord = {
+              id: action.id,
+              type: "outcome",
+              text: `Seeded live note ${action.id}.`,
+              recorded_at: WHEN,
+            };
+            servers[active].push({ ...record });
+            known.set(record.id, { ...record });
+            if (live && !live.settled) {
+              markBusyTrigger();
+              coverage.addDuringBusy++;
+              await emitChange();
+              expectDelta(before, 0, "busy external add must queue, not read");
+            } else {
+              await emitChange();
+              expectDelta(before, 1, "external add must read");
+            }
+            break;
+          }
+          case "external_remove": {
+            servers[active] = servers[active].filter((record) => record.id !== action.id);
+            if (live && !live.settled) {
+              markBusyTrigger();
+              coverage.removeDuringBusy++;
+              await emitChange();
+              expectDelta(before, 0, "busy external remove must queue, not read");
+            } else {
+              await emitChange();
+              expectDelta(before, 1, "external remove must read");
+            }
+            break;
+          }
+          case "get_ok":
+            await settleGet(gets.find((get) => get.seq === action.seq)!, "ok");
+            break;
+          case "get_fail":
+            await settleGet(gets.find((get) => get.seq === action.seq)!, "fail");
+            break;
+          case "start_retire":
+            await startRetire(action.id);
+            break;
+          case "settle_delete_ok":
+          case "settle_delete_fail":
+          case "settle_delete_404":
+          case "cancel_delete":
+            await settleDelete(action);
+            break;
+          case "retry_delete":
+            await clickDialogConfirm();
+            if (live) {
+              failureId = null;
+              statusById.set(live.id, "inflight");
+              coverage.retry++;
+            }
+            break;
+          case "close_error_dialog":
+            await clickDialogCancel();
+            failureId = null;
+            coverage.closeError++;
+            break;
+          case "switch_scope": {
+            coverage.scopeSwitches++;
+            const from = activeScope;
+            const to = action.to;
+            const oldGetsBefore = getsFor(from).length;
+            const newGetsBefore = getsFor(to).length;
+            const oldPending = getsFor(from).filter((get) => !get.settled);
+            activeScope = to;
+            await act(async () => root.render(<ProjectMemory deps={depsByScope[to]} current={() => true} />));
+            await flush();
+            if (getsFor(from).length !== oldGetsBefore) stepViolations.push("scope switch read the old scope");
+            if (getsFor(to).length !== newGetsBefore + 1) {
+              stepViolations.push("scope switch must read the new scope once");
+            }
+            if (oldPending.some((get) => !get.signal.aborted)) {
+              stepViolations.push(
+                `scope switch left an old-scope GET un-aborted: ${oldPending.map((get) => `${get.seq}:${get.signal.aborted}`).join(",")}`,
+              );
+            }
+            break;
+          }
+        }
+        if (action.kind !== "switch_scope") {
+          if (getsFor(other).length !== beforeOther) stepViolations.push("inactive scope read");
+        }
+        return { state: snapshot(), observed: observed() };
+      },
+      invariants({ observed: current }) {
+        const problems: string[] = [...current.violations];
+        for (const [id, status] of statusById) {
+          const present = current.uiIds.includes(id);
+          if ((status === "inflight" || status === "success") && present) {
+            problems.push(`retired record ${id} visible after ${status}`);
+          }
+          const stillOnServer = servers[activeScope].some((record) => record.id === id);
+          if ((status === "failure" || status === "canceled") && stillOnServer && !present) {
+            problems.push(`rolled-back record ${id} missing despite still being on the server`);
+          }
+        }
+        if (failureId) {
+          if (!current.dialogOpen) problems.push(`failure dialog for ${failureId} disappeared`);
+          if (!current.dialogError.includes(MODEL_FAIL_MESSAGE)) {
+            problems.push(`failure error text for ${failureId} was swallowed by a refresh`);
+          }
+        } else if (live && !live.settled && !current.dialogOpen) {
+          problems.push("busy retire dialog disappeared before settle");
+        } else if (!live && !failureId && current.dialogOpen) {
+          problems.push("dialog stayed open with no active or failed retirement");
+        }
+        if (lastGetCheck) {
+          const changed = lastGetCheck.after.join("|") !== lastGetCheck.before.join("|");
+          if (lastGetCheck.aborted && changed) problems.push("an aborted GET repainted the list");
+          if (lastGetCheck.scope !== activeScope && changed) problems.push("a cross-scope GET repainted the list");
+        }
+        return problems;
+      },
+    };
+
+    async function drainAndConverge(seed: number) {
+      if (live) await settleDelete({ kind: "settle_delete_ok", id: live.id, early: false });
+      for (const get of [...gets]) {
+        if (!get.settled) await settleGet(get, "ok");
+      }
+      await flush();
+      if (visibilityState === "hidden") await setVis("visible");
+      for (const get of [...gets]) {
+        if (!get.settled) await settleGet(get, "ok");
+      }
+      await flush();
+      await emitChange();
+      const finalGets = getsFor(activeScope);
+      const finalGet = finalGets[finalGets.length - 1];
+      if (finalGet && !finalGet.settled) {
+        finalGet.settled = true;
+        await act(async () => finalGet.resolve({ records: clone(servers[activeScope]) }));
+        await flush();
+      }
+      for (const get of gets) {
+        if (!get.settled) await settleGet(get, "ok");
+      }
+      await flush();
+      const uiIdsNow = uiIds();
+      const truthIds = servers[activeScope].map((record) => record.id);
+      if (uiIdsNow.join("|") !== truthIds.join("|")) {
+        throw new Error(`seed ${seed}: UI ${JSON.stringify(uiIdsNow)} != server truth ${JSON.stringify(truthIds)}`);
+      }
+      if (failureId) {
+        if (!dialog()) throw new Error(`seed ${seed}: failure dialog disappeared during final refresh`);
+        if (!dialogError().includes(MODEL_FAIL_MESSAGE)) {
+          throw new Error(`seed ${seed}: failure error swallowed during final refresh`);
+        }
+        coverage.failureDialogRefreshed++;
+      }
+      act(() => root.unmount());
+      const counts = { a: getsFor("a").length, b: getsFor("b").length };
+      await act(async () => {
+        hub.emit("todos", { type: "todos" });
+        hub.emit("hello", { type: "hello", resumed: true, event_stream: "s1", event_seq: 99 });
+        setDocumentVisibility("visible");
+      });
+      await advance(PROJECT_MEMORY_POLL_MS * 2);
+      await flush();
+      if (getsFor("a").length !== counts.a || getsFor("b").length !== counts.b) {
+        throw new Error(`seed ${seed}: unmounted desk still read on live triggers or polling`);
+      }
+      if ((hub.listeners.get("todos")?.size ?? 0) !== 0 || (hub.listeners.get("hello")?.size ?? 0) !== 0) {
+        throw new Error(`seed ${seed}: unmounted desk leaked live subscriptions`);
+      }
+    }
+
+    function cleanup() {
+      for (const spy of spies) spy.mockRestore();
+      spies = [];
+      act(() => root.unmount());
+      host.remove();
+    }
+
+    return { model, drainAndConverge, cleanup };
+  }
+
+  it("converges across bounded seeded live refresh, visibility, scope switch and retirement interleavings", async () => {
+    const SEED_COUNT = 30;
+    const STEPS_PER_SEED = 20;
+    const coverage = emptyLiveCoverage();
+    vi.useFakeTimers();
+    try {
+      for (let seed = 1; seed <= SEED_COUNT; seed++) {
+        const harness = createLiveRefreshHarness(coverage);
+        try {
+          const result = await runMbtAsync(harness.model, seed, { steps: STEPS_PER_SEED });
+          if (!result.ok) {
+            const violation = result.violation!;
+            const trace = result.steps.map((step) => JSON.stringify(step.action)).join("\n");
+            expect.fail(
+              `seed ${seed} step ${violation.stepIndex} (${JSON.stringify(violation.action)}): `
+              + `${violation.invariant}\nobserved=${JSON.stringify(violation.observed)}\nTRACE:\n${trace}`,
+            );
+          }
+          await harness.drainAndConverge(seed);
+        } finally {
+          harness.cleanup();
+        }
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(coverage.steps).toBeGreaterThanOrEqual(SEED_COUNT * STEPS_PER_SEED);
+    expect(coverage.coldHello).toBe(SEED_COUNT);
+    expect(coverage.coldHelloNoRead).toBe(SEED_COUNT);
+    expect(coverage.todosBurst).toBeGreaterThan(10);
+    expect(coverage.todosReads).toBeGreaterThan(5);
+    expect(coverage.todosOther).toBeGreaterThan(10);
+    expect(coverage.helloReconnect).toBeGreaterThan(10);
+    expect(coverage.reconnectReads).toBeGreaterThan(5);
+    expect(coverage.hiddenTriggers).toBeGreaterThan(10);
+    expect(coverage.hiddenNoRead).toBeGreaterThan(10);
+    expect(coverage.pollTicks).toBeGreaterThan(10);
+    expect(coverage.pollReads).toBeGreaterThan(5);
+    expect(coverage.hideTransitions).toBeGreaterThan(5);
+    expect(coverage.showTransitions).toBeGreaterThan(5);
+    expect(coverage.visibleRefreshReads).toBeGreaterThan(10);
+    expect(coverage.pollTicksHidden).toBeGreaterThan(2);
+    expect(coverage.startRetire).toBeGreaterThan(10);
+    expect(coverage.deleteOk).toBeGreaterThan(5);
+    expect(coverage.deleteFail).toBeGreaterThan(2);
+    expect(coverage.delete404).toBeGreaterThan(2);
+    expect(coverage.deleteCancel).toBeGreaterThan(2);
+    expect(coverage.retry).toBeGreaterThan(1);
+    expect(coverage.closeError).toBeGreaterThan(1);
+    expect(coverage.earlyResponse).toBeGreaterThan(1);
+    expect(coverage.busyEvents).toBeGreaterThan(5);
+    expect(coverage.addDuringBusy + coverage.removeDuringBusy).toBeGreaterThan(5);
+    expect(coverage.abortedGetSettled).toBeGreaterThan(5);
+    expect(coverage.crossScopeGetSettled).toBeGreaterThan(0);
+    expect(coverage.getFail).toBeGreaterThan(2);
+    expect(coverage.dirtySettle).toBeGreaterThan(5);
+    expect(coverage.failureDialogRefreshed).toBeGreaterThan(1);
+    expect(coverage.scopeSwitches).toBeGreaterThan(5);
+  }, 300_000);
+
+  it("kills injected production-policy mutants to prove the live refresh model is non-vacuous", async () => {
+    vi.useFakeTimers();
+    try {
+      const cases: Array<{ mutant: LiveMutant; action: LiveAction | "initial"; expected: string }> = [
+        { mutant: "hello", action: { kind: "kb_change" }, expected: "cold-start hello must not read again" },
+        { mutant: "todos", action: { kind: "todos_other" }, expected: "other assistant's todos must not read" },
+        { mutant: "hidden", action: { kind: "hide" }, expected: "hiding must not read" },
+      ];
+      for (const item of cases) {
+        const harness = createLiveRefreshHarness(emptyLiveCoverage(), item.mutant);
+        try {
+          const initial = await harness.model.initial();
+          const result = await harness.model.step(initial, item.action as LiveAction);
+          const messages = await harness.model.invariants({
+            stateBefore: initial,
+            stateAfter: result.state,
+            action: item.action as LiveAction,
+            observed: result.observed,
+            trace: [],
+          });
+          expect(messages.join("\n"), item.mutant).toContain(item.expected);
+        } finally {
+          harness.cleanup();
+        }
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  }, 60_000);
 });
 
 describe("ProjectMemory desk", () => {
