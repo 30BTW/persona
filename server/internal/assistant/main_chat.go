@@ -41,9 +41,8 @@ func (v Settings) mainSelection() mainchat.Selection {
 }
 
 func (v Settings) mainProfile() mainchat.Profile {
-	idle := idleAutoRotateOf(v)
 	return mainchat.NewProfile(v.mainSelection(), v.MachineID, v.Launcher,
-		mainchat.NewRotationPolicy(idle.enabled, idle.minutes, idle.turns, idle.days), v.MainHandoffSkipsBackground)
+		v.Rotation.Policy(), v.MainHandoffSkipsBackground)
 }
 
 // changeMain applies change to v; an error discards the whole edit.

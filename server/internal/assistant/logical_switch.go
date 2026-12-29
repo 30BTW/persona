@@ -1750,7 +1750,7 @@ func (s *Service) putSegmentProcessPolicies(ctx context.Context, c *db.LogicalCo
 	if strings.TrimSpace(source.Role) == "" {
 		p["model_source"] = s.conversationModelSource(ctx, c.MachineID, c.SessionID)
 	}
-	settings.PutSessionProcessPolicies(cfg.ClaudeInteractive != nil && *cfg.ClaudeInteractive, settings.SubmitConfirmOn(cfg.TUISubmitConfirm), leader || s.isBackground(ctx, c.SessionID), p)
+	cfg.Process.PutSession(leader || s.isBackground(ctx, c.SessionID), p)
 	putMainCompactWindow(ctx, s, cfg, c.MachineID, c.SessionID, p, leader || clear || s.compactRole(ctx, cfg, c.MachineID, c.SessionID) != "")
 	s.putCacheKeepalive(ctx, c.MachineID, c.SessionID, main, p)
 }

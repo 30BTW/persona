@@ -4,7 +4,6 @@ import (
 	"maps"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/toolfold"
 )
 
 // MCPToolSettings holds the effective saved preferences that affect MCP discovery.
@@ -23,11 +22,6 @@ func (s MCPToolSettings) WithBudgets(toolStartup, toolDiscovery, skillSummary, s
 	return s
 }
 
-// WithCodeMode records the assistant.code_mode projection, so toggling the switch rotates the discovery cursor.
-func (s MCPToolSettings) WithCodeMode(on bool) MCPToolSettings {
-	return s.WithCodeModeLevel(assistantwire.ResolveCodeMode("", &on))
-}
-
 // WithCodeModeLevel rotates the cursor even between two enabled levels.
 func (s MCPToolSettings) WithCodeModeLevel(level assistantwire.CodeModeLevel) MCPToolSettings {
 	s.codeModeLevel = assistantwire.ResolveCodeMode(level, nil)
@@ -35,7 +29,8 @@ func (s MCPToolSettings) WithCodeModeLevel(level assistantwire.CodeModeLevel) MC
 }
 
 // NewMCPToolSettings applies the catalog defaults and captures the roles that can affect discovery.
-func NewMCPToolSettings(toolFolding, loadAllTools, workGuide, dashboards, ownerReplyApproval *bool,
+// toolFolding and loadAllTools are already resolved by the owning tool setting segment.
+func NewMCPToolSettings(toolFolding, loadAllTools bool, workGuide, dashboards, ownerReplyApproval *bool,
 	waitUntil, externalDeploy bool, machine, main, mainMachine, background, backgroundMachine string, leaders []string) MCPToolSettings {
 	if main == "" {
 		mainMachine = ""
@@ -51,8 +46,8 @@ func NewMCPToolSettings(toolFolding, loadAllTools, workGuide, dashboards, ownerR
 	}
 	return MCPToolSettings{
 		// MCP tool folding (#23568) defaults tool_folding on for an unset switch; the change projection must use the same
-		// resolution as Service.ToolFoldingOn so the default-on -> explicit-false rollback rotates the discovery cursor.
-		toolFolding: toolfold.ToolFoldingEnabled(toolFolding), loadAllTools: BoolOn(loadAllTools), workGuide: workGuide == nil || *workGuide,
+		// resolution as the tool segment so the default-on -> explicit-false rollback rotates the discovery cursor.
+		toolFolding: toolFolding, loadAllTools: loadAllTools, workGuide: workGuide == nil || *workGuide,
 		dashboards: BoolOn(dashboards), ownerReplyApproval: BoolOn(ownerReplyApproval),
 		waitUntil: waitUntil, externalDeploymentWaits: waitUntil && externalDeploy,
 		codeModeLevel: assistantwire.CodeModeLevelOff,

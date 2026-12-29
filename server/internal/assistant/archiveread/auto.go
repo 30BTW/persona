@@ -18,8 +18,8 @@ const (
 	MaxArchiveMergedPRHours     = 8760
 )
 
-// ArchiveClosedAfter resolves the effective closed-session idle duration (0 when disabled).
-func ArchiveClosedAfter(days *int) time.Duration {
+// archiveClosedAfter resolves the effective closed-session idle duration (0 when disabled).
+func archiveClosedAfter(days *int) time.Duration {
 	d := DefaultArchiveClosedDays
 	if days != nil && *days >= 0 && *days <= MaxArchiveClosedDays {
 		d = *days
@@ -27,34 +27,13 @@ func ArchiveClosedAfter(days *int) time.Duration {
 	return time.Duration(d) * 24 * time.Hour
 }
 
-// KeepOpenPRSessions reports whether sessions with locally observed open PRs are exempted from auto-archive.
-func KeepOpenPRSessions(v *bool) bool {
-	if v != nil {
-		return *v
-	}
-	return true
-}
-
-// ArchiveMergedPRAfter resolves the shorter post-merge grace window (0 when disabled).
-func ArchiveMergedPRAfter(hours *int) time.Duration {
+// archiveMergedPRAfter resolves the shorter post-merge grace window (0 when disabled).
+func archiveMergedPRAfter(hours *int) time.Duration {
 	h := DefaultArchiveMergedPRHours
 	if hours != nil && *hours >= 0 && *hours <= MaxArchiveMergedPRHours {
 		h = *hours
 	}
 	return time.Duration(h) * time.Hour
-}
-
-// PolicyFromSettings builds an AutoArchivePolicy from pointer settings fields.
-func PolicyFromSettings(days *int, keepOpenPR *bool, mergedPRHours *int) AutoArchivePolicy {
-	idle := ArchiveClosedAfter(days)
-	if idle <= 0 {
-		return AutoArchivePolicy{}
-	}
-	return AutoArchivePolicy{
-		Idle:          idle,
-		KeepOpenPRs:   KeepOpenPRSessions(keepOpenPR),
-		MergedPRGrace: ArchiveMergedPRAfter(mergedPRHours),
-	}
 }
 
 // PRFactInput carries one locally observed PR status record into SummarizePRState.

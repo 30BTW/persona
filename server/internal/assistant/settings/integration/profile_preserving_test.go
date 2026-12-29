@@ -97,11 +97,32 @@ func TestProfilePreservesOnlyStoredMembers(t *testing.T) {
 	}
 }
 
-func TestProfileUpgradeEditRollback(t *testing.T) {
-	type newerProfile struct {
-		assistant.Settings
+// newerProfile is the profile of a later build that knows one more member.
+type newerProfile struct {
+	assistant.Settings
+	Future []int64 `json:"future_policy"`
+}
+
+func (p newerProfile) MarshalJSON() ([]byte, error) {
+	return settingshape.MarshalFlat(struct {
+		profileFields
+		Future []int64 `json:"future_policy"`
+	}{profileFields(p.Settings), p.Future}, p.SettingSegments())
+}
+
+func (p *newerProfile) UnmarshalJSON(data []byte) error {
+	if err := json.Unmarshal(data, &p.Settings); err != nil {
+		return err
+	}
+	var own struct {
 		Future []int64 `json:"future_policy"`
 	}
+	err := json.Unmarshal(data, &own)
+	p.Future = own.Future
+	return err
+}
+
+func TestProfileUpgradeEditRollback(t *testing.T) {
 	store := &platformtest.MemStore{}
 	store.SetRaw("assistant", []byte(`{"machine_id":"server","launcher":"claude","tasks_kernel":false,"settings_v2":true,"todos_v2":false,"integrations_v2":true,"retired_choice":false}`))
 	var upgrade settingshape.Preserving[newerProfile]

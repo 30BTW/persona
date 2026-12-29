@@ -8,8 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
 func TestAutoFreshSegmentSettingsCatalogAndStaleApproval(t *testing.T) {
@@ -31,7 +29,7 @@ func TestAutoFreshSegmentSettingsCatalogAndStaleApproval(t *testing.T) {
 	if err != nil || !strings.Contains(change.card("en"), "850 history entries") || !strings.Contains(change.card("en"), "250000 tokens") || s.autoFreshSegmentPolicy().Enabled() {
 		t.Fatalf("preparing an approval changed the policy or failed: %v", err)
 	}
-	setSettings(t, s, func(v *Settings) { v.AutoFreshSegment = &assistantwire.AutoFreshSegmentPatch{IdleMinutes: new(20)} })
+	setSettings(t, s, func(v *Settings) { mustDo(t, json.Unmarshal([]byte(`{"auto_fresh_segment":{"idle_minutes":20}}`), v)) })
 	if _, err := change.apply(ctx); err == nil || s.autoFreshSegmentPolicy().Enabled() {
 		t.Fatalf("outdated approval was applied: %v", err)
 	}

@@ -58,7 +58,7 @@ func (p *Preserving[T]) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &members); err != nil {
 		return err
 	}
-	declared := declaredNames(st)
+	declared := append(declaredNames(st), segmentKeys(&v)...)
 	for k, raw := range members {
 		if !slices.ContainsFunc(declared, func(d string) bool { return strings.EqualFold(d, k) }) {
 			if p.unknown == nil {
@@ -93,8 +93,12 @@ func (p Preserving[T]) MarshalJSON() ([]byte, error) {
 
 // CheckRoundTrip is the contract check for a registered settings key. fixture is a golden JSON value of T. It must
 // decode into Preserving[T] and encode back to the same JSON; a member T does not declare, added to the fixture, must
-// survive the same round trip; and the encoded value must still decode into plain T. It returns nil when all hold.
+// survive the same round trip; and the encoded value must still decode into plain T. No two of
+// T's fields and segments may share a member name. It returns nil when all hold.
 func CheckRoundTrip[T any](fixture []byte) error {
+	if err := checkSegmentKeys[T](); err != nil {
+		return err
+	}
 	if err := roundTripKeeps[T](fixture); err != nil {
 		return fmt.Errorf("fixture: %w", err)
 	}

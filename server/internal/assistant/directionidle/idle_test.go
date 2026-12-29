@@ -67,8 +67,8 @@ func (h *fakeHost) Raise(lead, space, key, detail string) {
 	h.raises = append(h.raises, raise{lead, space, key, detail})
 }
 
-func baseCfg(hours *int) Config {
-	return NewConfig(hours, false, "main", "bg")
+func baseCfg(hours *int) Config { // nil is never set
+	return NewConfig(directionwake.IdleHoursOf(hours), false, "main", "bg")
 }
 
 func ptrInt(v int) *int { return &v }
@@ -104,7 +104,7 @@ func TestRunThresholdAndQuiet(t *testing.T) {
 	t.Run("quiet suppresses", func(t *testing.T) {
 		h := newFakeHost(t)
 		h.lastTurn = old
-		cfg := NewConfig(ptrInt(3), true, "main", "bg")
+		cfg := NewConfig(3, true, "main", "bg")
 		Run(context.Background(), now, cfg, h)
 		if len(h.raises) != 0 {
 			t.Fatalf("quiet must suppress: %+v", h.raises)

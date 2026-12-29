@@ -28,15 +28,15 @@ const bookKeep = 30 * 24 * time.Hour
 // Config is the root-resolved sweep configuration. Its fields are unexported so the new
 // component adds no exported-field record to the domain ratchet; the root builds it via NewConfig.
 type Config struct {
-	hours      *int
+	hours      int
 	quiet      bool
 	main       string
 	background string
 }
 
 // NewConfig builds a Config from the root settings. hours is the raw
-// assistant.direction_idle_hours pointer (nil resolves to the default 3).
-func NewConfig(hours *int, quiet bool, main, background string) Config {
+// assistant.direction_idle_hours in effect, 0 when off.
+func NewConfig(hours int, quiet bool, main, background string) Config {
 	return Config{hours: hours, quiet: quiet, main: main, background: background}
 }
 
@@ -121,7 +121,7 @@ type candidate struct {
 // lead that is idle-due, so a sweep with nothing due reads and writes no setting at all (#39826). The
 // gates are reads, so their order changes which of them is asked, never which leads are raised.
 func Run(ctx context.Context, now time.Time, cfg Config, h Host) {
-	hours := directionwake.IdleHoursOf(cfg.hours)
+	hours := cfg.hours
 	if hours <= 0 || cfg.quiet {
 		return
 	}

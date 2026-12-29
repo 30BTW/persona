@@ -7,11 +7,13 @@
 package watchstall
 
 import (
+	"encoding/json"
 	"strconv"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/settingshape"
 )
 
 // Defaults are deliberately conservative: the incident behind this feature waited hours with an
@@ -30,13 +32,47 @@ const (
 	EscalateMaxMinutes   = 120
 )
 
-// Settings is the persisted watch-stall configuration shape, owned by the contract package so the
-// root profile and this component share one counted record. The alias keeps call sites concise;
-// aliases add no domain record count.
-type Settings = assistantwire.WatchStallSettings
+// Settings holds the watch-stall settings: a segment of the flat assistant profile.
+type Settings struct{ v stored }
 
-// Config is the settings view the pure evaluation takes; it is the same persisted shape.
-type Config = Settings
+// stored is the persisted shape; a member that was never set is left out. It stays unnamed (an alias), so a decode error
+// names only the member.
+type stored = struct {
+	WatchStallGuard           *bool `json:"watch_stall_guard,omitempty"`
+	WatchMaxWaitMinutes       *int  `json:"watch_max_wait_minutes,omitempty"`
+	WatchStallAfterMinutes    *int  `json:"watch_stall_after_minutes,omitempty"`
+	WatchStallEscalateMinutes *int  `json:"watch_stall_escalate_minutes,omitempty"`
+}
+
+var _ settingshape.Segment = (*Settings)(nil)
+
+func (s Settings) MarshalJSON() ([]byte, error)     { return json.Marshal(s.v) }
+func (s *Settings) UnmarshalJSON(data []byte) error { return json.Unmarshal(data, &s.v) }
+func (*Settings) SegmentKeys() []string             { return settingshape.Keys[stored]() }
+
+// SetGuard turns the master switch on or off.
+func (s *Settings) SetGuard(on bool) { s.v.WatchStallGuard = &on }
+
+// GuardImage is the saved switch as an undo compares it: null tells "never set" from off.
+func (s Settings) GuardImage() json.RawMessage { return settingshape.Image(s.v.WatchStallGuard) }
+
+// SetInt saves an integer setting by short name, a value inside its IntRange.
+func (s *Settings) SetInt(name string, n int) { *s.minutes(name) = &n }
+
+// IntImage is GuardImage for an integer setting.
+func (s Settings) IntImage(name string) json.RawMessage { return settingshape.Image(*s.minutes(name)) }
+
+func (s *Settings) minutes(name string) **int {
+	switch name {
+	case "watch_max_wait_minutes":
+		return &s.v.WatchMaxWaitMinutes
+	case "watch_stall_after_minutes":
+		return &s.v.WatchStallAfterMinutes
+	case "watch_stall_escalate_minutes":
+		return &s.v.WatchStallEscalateMinutes
+	}
+	panic("no watch-stall number " + name)
+}
 
 // View is the effective, non-pointer projection sent to clients that render the settings card.
 type View = assistantwire.WatchStallView
@@ -52,7 +88,7 @@ func Projection(s Settings) View {
 }
 
 // GuardOn is the master switch; nil defaults to on so existing installs get the backstop.
-func GuardOn(c Settings) bool { return c.WatchStallGuard == nil || *c.WatchStallGuard }
+func GuardOn(c Settings) bool { return c.v.WatchStallGuard == nil || *c.v.WatchStallGuard }
 
 func minutesOrDefault(p *int, def time.Duration) int {
 	if p == nil {
@@ -64,7 +100,7 @@ func minutesOrDefault(p *int, def time.Duration) int {
 // MaxWaitMinutes returns the effective default outer bound in minutes. Invalid values fall back
 // to the built-in default; zero is valid and means the default detector is off.
 func MaxWaitMinutes(c Settings) int {
-	n := minutesOrDefault(c.WatchMaxWaitMinutes, DefaultMaxWait)
+	n := minutesOrDefault(c.v.WatchMaxWaitMinutes, DefaultMaxWait)
 	if n < 0 || n > MaxWaitMaxMinutes {
 		return int(DefaultMaxWait / time.Minute)
 	}
@@ -74,7 +110,7 @@ func MaxWaitMinutes(c Settings) int {
 // StallAfterMinutes returns the effective unchanged-reading bound in minutes. Invalid values fall
 // back to the default; zero disables the detector by default.
 func StallAfterMinutes(c Settings) int {
-	n := minutesOrDefault(c.WatchStallAfterMinutes, DefaultStallAfter)
+	n := minutesOrDefault(c.v.WatchStallAfterMinutes, DefaultStallAfter)
 	if n < 0 || n > StallAfterMaxMinutes {
 		return int(DefaultStallAfter / time.Minute)
 	}
@@ -83,7 +119,7 @@ func StallAfterMinutes(c Settings) int {
 
 // EscalateDuration is the supervisor-no-action window before the main conversation is told once.
 func EscalateDuration(c Settings) time.Duration {
-	n := minutesOrDefault(c.WatchStallEscalateMinutes, DefaultEscalate)
+	n := minutesOrDefault(c.v.WatchStallEscalateMinutes, DefaultEscalate)
 	if n < EscalateMinMinutes || n > EscalateMaxMinutes {
 		return DefaultEscalate
 	}
@@ -116,16 +152,15 @@ func Bounds(c Settings, w db.ParkWatchCondition) (maxWait, stallAfter time.Durat
 	return maxWait, stallAfter
 }
 
-// ValidateWrite checks the three integer settings accepted by the settings endpoint/tool. It
-// returns the first violation's English message; the root maps it to an HTTP error or i18n key.
-func ValidateWrite(maxWait, stallAfter, escalate *int) string {
-	if m := maxWait; m != nil && (*m < 0 || *m > MaxWaitMaxMinutes) {
+// Invalid checks the three integer settings of a patch. It returns the first violation's English message, or "".
+func (s Settings) Invalid() string {
+	if m := s.v.WatchMaxWaitMinutes; m != nil && (*m < 0 || *m > MaxWaitMaxMinutes) {
 		return "watch_max_wait_minutes must be an integer from 0 to 1440"
 	}
-	if m := stallAfter; m != nil && (*m < 0 || *m > StallAfterMaxMinutes) {
+	if m := s.v.WatchStallAfterMinutes; m != nil && (*m < 0 || *m > StallAfterMaxMinutes) {
 		return "watch_stall_after_minutes must be an integer from 0 to 1440"
 	}
-	if m := escalate; m != nil && (*m < EscalateMinMinutes || *m > EscalateMaxMinutes) {
+	if m := s.v.WatchStallEscalateMinutes; m != nil && (*m < EscalateMinMinutes || *m > EscalateMaxMinutes) {
 		return "watch_stall_escalate_minutes must be an integer from 1 to 120"
 	}
 	return ""
@@ -173,9 +208,10 @@ func IntRange(name string) (lo, hi int) {
 		return 0, MaxWaitMaxMinutes
 	case "watch_stall_after_minutes":
 		return 0, StallAfterMaxMinutes
-	default:
+	case "watch_stall_escalate_minutes":
 		return EscalateMinMinutes, EscalateMaxMinutes
 	}
+	panic("no watch-stall number " + name)
 }
 
 // IntValue reads the effective value of an integer setting by short name.
@@ -185,9 +221,10 @@ func IntValue(c Settings, name string) int {
 		return MaxWaitMinutes(c)
 	case "watch_stall_after_minutes":
 		return StallAfterMinutes(c)
-	default:
+	case "watch_stall_escalate_minutes":
 		return EscalateMinutes(c)
 	}
+	panic("no watch-stall number " + name)
 }
 
 // ApplyPatch copies the non-nil fields of patch into dst. The HTTP write path persists through the
@@ -196,18 +233,10 @@ func ApplyPatch(dst, patch *Settings) {
 	if patch == nil {
 		return
 	}
-	if patch.WatchStallGuard != nil {
-		dst.WatchStallGuard = patch.WatchStallGuard
-	}
-	if patch.WatchMaxWaitMinutes != nil {
-		dst.WatchMaxWaitMinutes = patch.WatchMaxWaitMinutes
-	}
-	if patch.WatchStallAfterMinutes != nil {
-		dst.WatchStallAfterMinutes = patch.WatchStallAfterMinutes
-	}
-	if patch.WatchStallEscalateMinutes != nil {
-		dst.WatchStallEscalateMinutes = patch.WatchStallEscalateMinutes
-	}
+	settingshape.Take(&dst.v.WatchStallGuard, patch.v.WatchStallGuard)
+	settingshape.Take(&dst.v.WatchMaxWaitMinutes, patch.v.WatchMaxWaitMinutes)
+	settingshape.Take(&dst.v.WatchStallAfterMinutes, patch.v.WatchStallAfterMinutes)
+	settingshape.Take(&dst.v.WatchStallEscalateMinutes, patch.v.WatchStallEscalateMinutes)
 }
 
 // MaxWaitBeforeUntil reports whether a positive per-watch max wait is strictly shorter than the

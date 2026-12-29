@@ -35,7 +35,7 @@ func asideFoldingService(t *testing.T, folding bool) *Service {
 	s := newServiceOnOpts(t, f, &memStore{}, Options{Devices: d})
 	setSettings(t, s, func(v *Settings) {
 		v.MachineID, v.Main = "server", "main1"
-		v.ToolFolding = ptr(folding)
+		v.Tools.Fold(folding)
 	})
 	spaceSupervised(s, "garden", "lead1") // lead1 leads a space, a registry-backed leader seat
 	for _, source := range []string{"main1", "lead1", "ord1", "space1"} {

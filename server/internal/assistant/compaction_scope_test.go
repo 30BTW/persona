@@ -6,6 +6,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings/processpolicy"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -57,7 +58,7 @@ func TestSendParamsInterjectBackground(t *testing.T) {
 	}
 	f.setSessions("server", proto.Session{SessionID: sess.SessionID, Assistant: true})
 	on := true
-	setSettings(t, s, func(v *Settings) { v.InterjectBackground = &on })
+	setSettings(t, s, func(v *Settings) { v.Process.Turn(processpolicy.InterjectKey, on) })
 	params, err := s.SendParams(ctx, SendParams{MachineID: "server", SessionID: sess.SessionID, Params: map[string]any{"text": "next"}})
 	if err != nil || params["interject_background"] != true {
 		t.Fatalf("app send while on: %v %v", params, err)

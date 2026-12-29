@@ -140,15 +140,18 @@ func view(t *testing.T, service http.Handler, role string, trusted, supported bo
 	response := httptest.NewRecorder()
 	service.ServeHTTP(response, request)
 	var result struct {
-		assistant.Settings
+		profileFields
 		Supported  *bool `json:"conversation_pins_supported"`
 		Orthogonal *bool `json:"conversation_pins_orthogonal"`
 	}
 	if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &result) != nil || result.Supported == nil || *result.Supported != supported || result.Orthogonal == nil || *result.Orthogonal != supported {
 		t.Fatalf("profile: %d, support %v; want %v; %.350s", response.Code, result.Supported, supported, response.Body.String())
 	}
-	return result.Settings
+	return assistant.Settings(result.profileFields)
 }
+
+// profileFields is the profile without its codec, which would hide a response's other fields.
+type profileFields assistant.Settings
 
 func edit(t *testing.T, service http.Handler, method, path string, changed bool) {
 	t.Helper()
@@ -284,12 +287,12 @@ func TestSelectedManagerScopesDataCapabilityAndEvents(t *testing.T) {
 		var projection struct {
 			Supported  bool `json:"conversation_pins_supported"`
 			Orthogonal bool `json:"conversation_pins_orthogonal"`
-			assistant.Settings
+			profileFields
 		}
 		if json.Unmarshal(result.Body.Bytes(), &projection) != nil || !projection.Supported || !projection.Orthogonal {
 			t.Fatalf("missing capability on %s", step.method)
 		}
-		wantPins(t, projection.Settings, g.Other)
+		wantPins(t, assistant.Settings(projection.profileFields), g.Other)
 	}
 	other, _ := manager(&platformtest.MemStore{})
 	wantPins(t, view(t, other, "full", true, false))

@@ -144,7 +144,7 @@ func TestRunUnreadableBookFailsClosedOnlyWhenDue(t *testing.T) {
 // oracleRun is the sweep with the gates in their previous order (book first, then closed, wake, last turn, told):
 // the reference the reordered Run must match raise for raise and book for book.
 func oracleRun(ctx context.Context, now time.Time, cfg Config, h Host) {
-	hours := directionwake.IdleHoursOf(cfg.hours)
+	hours := cfg.hours
 	if hours <= 0 || cfg.quiet {
 		return
 	}

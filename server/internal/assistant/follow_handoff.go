@@ -15,8 +15,7 @@ import (
 
 // followAcrossAgents: assistant.follow_defaults_across_agents is on.
 func (s *Service) followAcrossAgents(ctx context.Context) bool {
-	v := s.settings(ctx).FollowDefaultsAcrossAgents
-	return v != nil && *v
+	return s.settings(ctx).Following.AcrossAgents()
 }
 
 // followHandoffOn: a conversation on another kind of agent can be handed off to its defaults' launcher, which takes

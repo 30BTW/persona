@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -74,7 +75,7 @@ func (s *Service) supervisionPromptSetting(key, title, about, effect string, act
 				proposalDigest:      settingProposalDigest(key, "set", before, after),
 				cardText: func(l i18n.Lang) string {
 					return i18n.T(l, "assistant-settings_tool.change_supervision_prompt", i18n.Args{
-						"title":  i18n.T(l, "assistant-settings_tool."+settingTitles[key]),
+						"title":  i18n.T(l, "assistant-settings_tool."+settings.CardTitleKey(key)),
 						"before": clipped(l, before), "after": clipped(l, after), "effect": i18n.T(l, effect),
 					})
 				},

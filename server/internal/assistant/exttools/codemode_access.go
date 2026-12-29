@@ -23,14 +23,6 @@ const CodeModeLevelWireKey = "code_mode_level"
 const CodeModeWriteToolsWireKey = "code_mode_write_tools"
 const CodeModePlanToolsWireKey = "code_mode_plan_tools"
 
-// CodeModeEnabled resolves the saved switch: nil (unset) is off, so the feature is
-// upstream-default-off; an explicit true is on.
-func CodeModeEnabled(saved *bool) bool { return saved != nil && *saved }
-
-func CodeModeLevel(level string, legacy *bool) codemode.Level {
-	return codemode.Resolve(level, legacy)
-}
-
 // CodeModeAllowed narrows the projection to an owner assistant on the full tool set:
 // a guest, a restricted tool_set (supervision/desktop/readonly reports) never gets
 // the aggregation surface.

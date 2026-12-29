@@ -23,9 +23,9 @@ func TestTaskDispatchRolePipelineSurfaceAndGating(t *testing.T) {
 		cfg := assistant.Settings{
 			MachineID:          "server",
 			Main:               "conv1",
-			ToolSurface:        assistantwire.ToolSurfaceCompact,
 			CollaborationRoles: boolPtr(rolesOn),
 		}
+		cfg.Tools.UseSurface("", assistantwire.ToolSurfaceUpdate{Mode: assistantwire.ToolSurfaceCompact, ExpectedMode: assistantwire.ToolSurfaceLegacy})
 		if err := f.store.PutSetting(ctx, "assistant", cfg); err != nil {
 			t.Fatal(err)
 		}

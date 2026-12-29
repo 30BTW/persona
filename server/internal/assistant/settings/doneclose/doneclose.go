@@ -4,8 +4,6 @@
 package doneclose
 
 import (
-	"time"
-
 	"github.com/nwverse/persona/server/internal/assistant/idleclose"
 )
 
@@ -25,9 +23,4 @@ func Messages(string) (bad, unchanged, change, saved string) {
 		"assistant-settings_tool.done_close_minutes_unchanged",
 		"assistant-settings_tool.change_done_close_minutes",
 		"assistant-settings_tool.done_close_minutes_saved"
-}
-
-// Value resolves an unset or invalid stored value to the compatible default.
-func Value(stored *int) int {
-	return int(idleclose.DoneAfter(stored) / time.Minute)
 }

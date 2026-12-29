@@ -46,7 +46,7 @@ func TestIdleAgentIsClosed(t *testing.T) {
 		t.Fatalf("the todo lost its agent: %+v", a)
 	}
 	off := 0
-	setSettings(t, s, func(v *Settings) { v.IdleCloseHours = &off })
+	setSettings(t, s, func(v *Settings) { v.Closing.SetIdleHours(off) })
 	seen[[2]string{"box", "free"}] = time.Now().Add(-100 * time.Hour)
 	s.closeIdleAgents(ctx, refused, nil, seen)
 	assertFakeRetired(t, f, "free")

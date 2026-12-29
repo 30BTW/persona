@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings/idlecompact"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -53,8 +54,10 @@ func TestIdleCompactPolicyReachesMainDeliveryPaths(t *testing.T) {
 	off, minutes, tokens, release := false, 45, 450000, 40
 	wantWindow = 250000
 	setSettings(t, s, func(v *Settings) {
-		v.IdleAutoCompact, v.IdleAutoCompactMinutes, v.IdleAutoCompactTokens = &off, &minutes, &tokens
-		v.IdleReleaseMinutes = &release
+		v.IdleCompact.Turn(idlecompact.OnKey, off)
+		v.IdleCompact.SetInt(idlecompact.MinutesKey, minutes)
+		v.IdleCompact.SetInt(idlecompact.TokensKey, tokens)
+		v.IdleCompact.SetInt(idlecompact.ReleaseKey, release)
 		v.MainCompactWindow = &wantWindow
 	})
 	// Saved, the tokens are also the release-time threshold (#12008), with the switch off too.

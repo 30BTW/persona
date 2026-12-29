@@ -48,7 +48,8 @@ func TestA2ALaneCallerScopeAndReplay(t *testing.T) {
 	}
 	open := func(main string) *assistant.Service {
 		t.Helper()
-		cfg := assistant.Settings{Main: main, MachineID: "server", ToolFolding: new(false)}
+		cfg := assistant.Settings{Main: main, MachineID: "server"}
+		cfg.Tools.Fold(false)
 		if err := st.PutSetting(ctx, "assistant", cfg); err != nil {
 			t.Fatal(err)
 		}

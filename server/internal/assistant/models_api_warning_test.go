@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/settings/cachekeepalive"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -60,11 +61,12 @@ func TestClaudeAPIWarningSettingsApprovalAndReceipt(t *testing.T) {
 }
 
 func TestCacheKeepaliveExplicitChoices(t *testing.T) {
-	if cacheKeepaliveOf(Settings{}).Enabled {
+	if (cachekeepalive.Settings{}).Policy().Enabled {
 		t.Fatal("untouched settings must be off")
 	}
 	for _, value := range []bool{false, true} {
-		if got := cacheKeepaliveOf(Settings{CacheKeepalive: &value}); got.Enabled != value {
+		var saved cachekeepalive.Settings
+		if saved.Turn(value); saved.Policy().Enabled != value {
 			t.Fatalf("explicit %v lost", value)
 		}
 	}

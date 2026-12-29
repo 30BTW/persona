@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -654,7 +655,7 @@ func TestAgentCardSupervisionPersonaSettingsTool(t *testing.T) {
 	if got, _ := tool(`{"action":"get","key":"assistant.agent_card_supervision"}`); got != agentCardSupervisionOff {
 		t.Fatalf("legacy key true did not set scope to off: %q", got)
 	}
-	if settingTitles["assistant.agent_card_supervision"] != "title_agent_card_supervision" {
+	if settings.CardTitleKey("assistant.agent_card_supervision") != "title_agent_card_supervision" {
 		t.Fatal("no approval-card title for assistant.agent_card_supervision")
 	}
 }

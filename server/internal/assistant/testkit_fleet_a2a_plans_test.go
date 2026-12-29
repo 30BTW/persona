@@ -880,7 +880,7 @@ func agentTasksOn(t *testing.T, s *Service) {
 
 func closeOnEnd(t *testing.T, s *Service, on bool) {
 	t.Helper()
-	setSettings(t, s, func(v *Settings) { v.CloseEndedTerminals = &on })
+	setSettings(t, s, func(v *Settings) { v.Closing.CloseEnded(on) })
 }
 
 // retireCalls are the node calls that stop or close an agent, each with what it asked.

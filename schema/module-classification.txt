@@ -551,11 +551,14 @@ go server/internal/assistant/sessionreview core
 go server/internal/assistant/sessionspatch core
 go server/internal/assistant/settingcard core
 go server/internal/assistant/settings core
+go server/internal/assistant/settings/describe core
 go server/internal/assistant/settings/dispatchcatalog core
+go server/internal/assistant/settings/cachekeepalive core
 go server/internal/assistant/settings/doneclose core
 go server/internal/assistant/settings/idlecompact core
 go server/internal/assistant/settings/integration core
 go server/internal/assistant/settings/modelprose core
+go server/internal/assistant/settings/processpolicy core
 go server/internal/assistant/settings/rolefield core
 go server/internal/assistant/settingsmeta core
 go server/internal/assistant/setuproutes core

@@ -7,16 +7,16 @@ import (
 )
 
 func TestMCPToolSettingsCodeModeRotatesCursor(t *testing.T) {
-	base := NewMCPToolSettings(nil, nil, nil, nil, nil, false, false,
+	base := NewMCPToolSettings(false, false, nil, nil, nil, false, false,
 		"m", "main", "m", "bg", "m", nil)
 	if base.codeModeLevel != assistantwire.CodeModeLevelOff {
 		t.Fatal("code mode must default off")
 	}
-	on := base.WithCodeMode(true)
+	on := base.WithCodeModeLevel(assistantwire.CodeModeLevelRead)
 	if on.codeModeLevel != assistantwire.CodeModeLevelRead || !base.Changed(on) {
 		t.Fatal("enabling code_mode must be recorded and change the discovery cursor")
 	}
-	if base.Changed(base.WithCodeMode(false)) {
+	if base.Changed(base.WithCodeModeLevel(assistantwire.CodeModeLevelOff)) {
 		t.Fatal("same effective value must not change the cursor")
 	}
 	write := on.WithCodeModeLevel(assistantwire.CodeModeLevelWrite)

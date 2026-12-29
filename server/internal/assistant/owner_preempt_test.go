@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings/processpolicy"
 	"github.com/nwverse/persona/server/internal/db"
 
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -272,7 +273,7 @@ func TestOwnerRoundKeepsSetting(t *testing.T) {
 		t.Fatalf("setting off, the owner's own round: %v", got)
 	}
 	on := true
-	setSettings(t, s, func(v *Settings) { v.InterjectBackground = &on })
+	setSettings(t, s, func(v *Settings) { v.Process.Turn(processpolicy.InterjectKey, on) })
 	if got := ownerSend(t, s, main, "and this"); got["interject_background"] != true {
 		t.Fatalf("setting on: %v", got)
 	}

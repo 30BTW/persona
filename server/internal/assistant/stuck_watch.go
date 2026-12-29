@@ -384,7 +384,7 @@ func (s *Service) stuckWatch(ctx context.Context, now time.Time, reads *stuckWat
 			heldDeadline[t.ID] = true
 			continue
 		}
-		c, ok, maxDue := watchStallCase(cfg.Settings, t, now)
+		c, ok, maxDue := watchStallCase(cfg.WatchStall, t, now)
 		var agents []proto.Session
 		var dispatchedAt time.Time
 		starting := false
@@ -445,7 +445,7 @@ func (s *Service) stuckWatch(ctx context.Context, now time.Time, reads *stuckWat
 		}
 		var escalateSeconds int
 		if watchstall.IsCause(c.cause) {
-			escalateSeconds = int(watchstall.EscalateDuration(cfg.Settings) / time.Second)
+			escalateSeconds = int(watchstall.EscalateDuration(cfg.WatchStall) / time.Second)
 		} else {
 			var retries *startAutoRetries
 			if c.cause == stuckFailed {
@@ -559,7 +559,7 @@ func (s *Service) stuckSignalHolds(ctx context.Context, g superviseSignal) bool 
 		return false
 	}
 	if watchstall.IsCause(cause) {
-		_, still, _ := watchStallCase(s.settings(ctx).Settings, t, time.Now())
+		_, still, _ := watchStallCase(s.settings(ctx).WatchStall, t, time.Now())
 		return still
 	}
 	if cause != stuckNotStarted && cause != stuckOverdue {

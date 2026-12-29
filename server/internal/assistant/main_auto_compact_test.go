@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/maincompact"
+	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/idlecompact"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -160,7 +162,7 @@ func TestMainAutoCompactTriggersOnIdleTurnEndForAgyAndHonorsSettings(t *testing.
 		SessionID: mainID, Assistant: true, Agent: "agy", Launcher: "agy",
 		Status: proto.StatusDone, Rev: 25, ContextTokens: 320_000, ContextWindow: 1_048_576,
 	})
-	setSettings(t, s, func(v *Settings) { v.IdleAutoCompact = ptr(false) })
+	setSettings(t, s, func(v *Settings) { v.IdleCompact.Turn(idlecompact.OnKey, false) })
 	s.noteMainAutoCompactTurnEnded(ctx, "server", mainID)
 	s.mainAutoCompactTurnSettled(ctx, "server", mainID)
 	if countCompacts() != 0 {
@@ -168,7 +170,7 @@ func TestMainAutoCompactTriggersOnIdleTurnEndForAgyAndHonorsSettings(t *testing.
 	}
 
 	// Re-enable and cross 300k threshold through the real TurnEnded -> afterSettle path.
-	setSettings(t, s, func(v *Settings) { v.IdleAutoCompact = nil })
+	setSettings(t, s, func(v *Settings) { v.IdleCompact = idlecompact.Settings{} })
 	s.TurnEnded(ctx, SessionRef{MachineID: "server", SessionID: mainID})
 	waitFor(t, "main agy session auto-compacted", func() bool { return countCompacts() == 1 })
 	callsMu.Lock()
@@ -310,14 +312,14 @@ func TestMainAutoCompactThresholdDecoupledFromIdleTokens(t *testing.T) {
 		return map[string]any{"ok": true}, nil
 	})
 
-	setSettings(t, s, func(v *Settings) { v.IdleAutoCompactTokens = ptr(200_000) })
-	if got := s.idleAutoCompactTokens(ctx); got != 200_000 {
+	setSettings(t, s, func(v *Settings) { v.IdleCompact.SetInt(idlecompact.TokensKey, 200_000) })
+	if got := s.settings(ctx).IdleCompact.Int(idlecompact.TokensKey); got != 200_000 {
 		t.Fatalf("idleAutoCompactTokens = %d, want 200000", got)
 	}
-	if policy := s.idleCompactionPolicy(ctx); policy.ContextTokens != 200_000 || policy.ReleaseTokens != 200_000 {
+	if policy := s.settings(ctx).IdleCompact.MainPolicy(); policy.ContextTokens != 200_000 || policy.ReleaseTokens != 200_000 {
 		t.Fatalf("idleCompactionPolicy = %+v, want ContextTokens=200000 ReleaseTokens=200000", policy)
 	}
-	if agyPolicy := s.agyIdleCompactionPolicy(ctx, s.settings(ctx)); agyPolicy.AssistantContextTokens != 200_000 {
+	if agyPolicy := s.settings(ctx).IdleCompact.AgyPolicy(mainCompactWindowOf(s.settings(ctx))); agyPolicy.AssistantContextTokens != 200_000 {
 		t.Fatalf("agyIdleCompactionPolicy = %+v, want AssistantContextTokens=200000", agyPolicy)
 	}
 
@@ -352,11 +354,11 @@ func TestMainAutoCompactThresholdDecoupledFromIdleTokens(t *testing.T) {
 	})
 	advance(maincompact.DefaultCooldown + time.Minute)
 
-	setSettings(t, s, func(v *Settings) { v.MainAutoCompactTokens = ptr(240_000) })
-	if policy := s.idleCompactionPolicy(ctx); policy.ContextTokens != 200_000 || policy.ReleaseTokens != 200_000 {
+	setSettings(t, s, func(v *Settings) { v.MainCompact.SetTokens(240_000) })
+	if policy := s.settings(ctx).IdleCompact.MainPolicy(); policy.ContextTokens != 200_000 || policy.ReleaseTokens != 200_000 {
 		t.Fatalf("idleCompactionPolicy changed when main_auto_compact_tokens was set: %+v", policy)
 	}
-	if agyPolicy := s.agyIdleCompactionPolicy(ctx, s.settings(ctx)); agyPolicy.AssistantContextTokens != 200_000 {
+	if agyPolicy := s.settings(ctx).IdleCompact.AgyPolicy(mainCompactWindowOf(s.settings(ctx))); agyPolicy.AssistantContextTokens != 200_000 {
 		t.Fatalf("agyIdleCompactionPolicy changed when main_auto_compact_tokens was set: %+v", agyPolicy)
 	}
 
@@ -402,7 +404,7 @@ func TestMainAutoCompactTokensSettingToolAndAPI(t *testing.T) {
 		})
 	}
 
-	if settingTitles["assistant.main_auto_compact_tokens"] != "title_main_auto_compact_tokens" {
+	if settings.CardTitleKey("assistant.main_auto_compact_tokens") != "title_main_auto_compact_tokens" {
 		t.Fatal("missing approval-card title for assistant.main_auto_compact_tokens")
 	}
 	if isSensitiveSettingKey("assistant.main_auto_compact_tokens") {
@@ -453,10 +455,10 @@ func TestMainAutoCompactTokensSettingToolAndAPI(t *testing.T) {
 	if got, _ := tool(`{"action":"get","key":"assistant.main_auto_compact_tokens"}`); got != "250000" {
 		t.Fatalf("after set 250000: get=%q", got)
 	}
-	if got := s.idleAutoCompactTokens(ctx); got != assistantwire.DefaultAssistantIdleAutoCompactTokens {
+	if got := s.settings(ctx).IdleCompact.Int(idlecompact.TokensKey); got != assistantwire.DefaultAssistantIdleAutoCompactTokens {
 		t.Fatalf("idle_auto_compact_tokens mutated to %d", got)
 	}
-	if policy := s.idleCompactionPolicy(ctx); policy.ReleaseTokens != 0 {
+	if policy := s.settings(ctx).IdleCompact.MainPolicy(); policy.ReleaseTokens != 0 {
 		t.Fatalf("setting main_auto_compact_tokens must not set ReleaseTokens: %+v", policy)
 	}
 	if out, isErr := tool(`{"action":"set","key":"assistant.main_auto_compact_tokens","value":250000}`); isErr || len(s.pendingQuestions()) != 0 {
@@ -471,8 +473,8 @@ func TestMainAutoCompactTokensSettingToolAndAPI(t *testing.T) {
 	if out, isErr := tool(`{"action":"set","key":"assistant.main_auto_compact_tokens","value":0}`); isErr {
 		t.Fatalf("approved reset to 0 failed: %q", out)
 	}
-	if got, _ := tool(`{"action":"get","key":"assistant.main_auto_compact_tokens"}`); got != "0" || s.settings(ctx).MainAutoCompactTokens != nil {
-		t.Fatalf("after reset to 0: get=%q saved=%v", got, s.settings(ctx).MainAutoCompactTokens)
+	if got, _ := tool(`{"action":"get","key":"assistant.main_auto_compact_tokens"}`); got != "0" || string(s.settings(ctx).MainCompact.TokensImage()) != "null" {
+		t.Fatalf("after reset to 0: get=%q saved=%v", got, s.settings(ctx).MainCompact.TokensImage())
 	}
 
 	put := func(body string) *httptest.ResponseRecorder {
@@ -492,11 +494,11 @@ func TestMainAutoCompactTokensSettingToolAndAPI(t *testing.T) {
 			t.Fatalf("invalid PUT %s: %d %s", body, r.Code, r.Body.String())
 		}
 	}
-	if r := put(`{"main_auto_compact_tokens":220000}`); r.Code != http.StatusOK || s.mainAutoCompactTokens(ctx) != 220_000 {
-		t.Fatalf("valid PUT 220000: code=%d got=%d body=%s", r.Code, s.mainAutoCompactTokens(ctx), r.Body.String())
+	if r := put(`{"main_auto_compact_tokens":220000}`); r.Code != http.StatusOK || s.settings(ctx).MainCompact.Tokens() != 220_000 {
+		t.Fatalf("valid PUT 220000: code=%d got=%d body=%s", r.Code, s.settings(ctx).MainCompact.Tokens(), r.Body.String())
 	}
-	if r := put(`{"notes":"unrelated setting"}`); r.Code != http.StatusOK || s.mainAutoCompactTokens(ctx) != 220_000 {
-		t.Fatalf("partial PUT reset main_auto_compact_tokens: code=%d got=%d", r.Code, s.mainAutoCompactTokens(ctx))
+	if r := put(`{"notes":"unrelated setting"}`); r.Code != http.StatusOK || s.settings(ctx).MainCompact.Tokens() != 220_000 {
+		t.Fatalf("partial PUT reset main_auto_compact_tokens: code=%d got=%d", r.Code, s.settings(ctx).MainCompact.Tokens())
 	}
 	rec = httptest.NewRecorder()
 	s.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/assistant", nil))
@@ -504,8 +506,8 @@ func TestMainAutoCompactTokensSettingToolAndAPI(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &view); err != nil || view["main_auto_compact_tokens"] != float64(220_000) {
 		t.Fatalf("API view after PUT: err=%v val=%v", err, view["main_auto_compact_tokens"])
 	}
-	if r := put(`{"main_auto_compact_tokens":0}`); r.Code != http.StatusOK || s.mainAutoCompactTokens(ctx) != 0 || s.settings(ctx).MainAutoCompactTokens != nil {
-		t.Fatalf("PUT 0 did not restore default: code=%d got=%d saved=%v", r.Code, s.mainAutoCompactTokens(ctx), s.settings(ctx).MainAutoCompactTokens)
+	if r := put(`{"main_auto_compact_tokens":0}`); r.Code != http.StatusOK || s.settings(ctx).MainCompact.Tokens() != 0 || string(s.settings(ctx).MainCompact.TokensImage()) != "null" {
+		t.Fatalf("PUT 0 did not restore default: code=%d got=%d saved=%v", r.Code, s.settings(ctx).MainCompact.Tokens(), s.settings(ctx).MainCompact.TokensImage())
 	}
 }
 
@@ -612,9 +614,9 @@ func TestMainAutoCompactTurnEndShortSettleAndLowThreshold(t *testing.T) {
 
 	// Low threshold (60K) with opt-in turn-end ON while idle_auto_compact=false must not compact.
 	setSettings(t, s, func(v *Settings) {
-		v.MainAutoCompactTokens = ptr(60_000)
-		v.MainAutoCompactTurnEnd = ptr(true)
-		v.IdleAutoCompact = ptr(false)
+		v.MainCompact.SetTokens(60_000)
+		v.MainCompact.CompactAtTurnEnd(true)
+		v.IdleCompact.Turn(idlecompact.OnKey, false)
 	})
 	s.TurnEnded(ctx, SessionRef{MachineID: "server", SessionID: mainID})
 	delayMu.Lock()
@@ -631,7 +633,7 @@ func TestMainAutoCompactTurnEndShortSettleAndLowThreshold(t *testing.T) {
 	// Re-enabling idle_auto_compact triggers promptly through real time.AfterFunc via turnEndDelay.
 	s.mainAutoCompact.SetAfterFunc(nil)
 	s.mainAutoCompact.SetTurnEndDelay(time.Millisecond)
-	setSettings(t, s, func(v *Settings) { v.IdleAutoCompact = nil })
+	setSettings(t, s, func(v *Settings) { v.IdleCompact = idlecompact.Settings{} })
 	s.TurnEnded(ctx, SessionRef{MachineID: "server", SessionID: mainID})
 	waitFor(t, "opt-in turn-end compaction triggered at low threshold", func() bool { return compacts.Load() == 1 })
 }
@@ -642,8 +644,8 @@ func TestMainAutoCompactTurnEndPreemptsQueuedSupervisionAndDrainsAfterDone(t *te
 	s, f, _, advance := newMainAutoCompactTestFixture(t, mainID)
 	s.mainAutoCompact.SetRelayWait(5 * time.Second)
 	setSettings(t, s, func(v *Settings) {
-		v.MainAutoCompactTokens = ptr(60_000)
-		v.MainAutoCompactTurnEnd = ptr(true)
+		v.MainCompact.SetTokens(60_000)
+		v.MainCompact.CompactAtTurnEnd(true)
 	})
 	events, _, _ := wireCompactAndSendRecorder(f, nil)
 
@@ -709,8 +711,8 @@ func TestMainAutoCompactTurnEndPreemptsDirectSupervisionAndSparesNonPreemptible(
 	mainID := "agy-turnend-direct-4444"
 	s, f, _, advance := newMainAutoCompactTestFixture(t, mainID)
 	setSettings(t, s, func(v *Settings) {
-		v.MainAutoCompactTokens = ptr(60_000)
-		v.MainAutoCompactTurnEnd = ptr(true)
+		v.MainCompact.SetTokens(60_000)
+		v.MainCompact.CompactAtTurnEnd(true)
 	})
 	_, sends, compacts := wireCompactAndSendRecorder(f, nil)
 
@@ -816,8 +818,8 @@ func TestMainAutoCompactTurnEndFailOpenAndFastCompletionRace(t *testing.T) {
 		mainID := "agy-turnend-failopen-5555"
 		s, f, _, _ := newMainAutoCompactTestFixture(t, mainID)
 		setSettings(t, s, func(v *Settings) {
-			v.MainAutoCompactTokens = ptr(60_000)
-			v.MainAutoCompactTurnEnd = ptr(true)
+			v.MainCompact.SetTokens(60_000)
+			v.MainCompact.CompactAtTurnEnd(true)
 		})
 		_, sends, compacts := wireCompactAndSendRecorder(f, func() error {
 			return &rpc.Error{Code: "internal", Message: "compact failed"}
@@ -846,8 +848,8 @@ func TestMainAutoCompactTurnEndFailOpenAndFastCompletionRace(t *testing.T) {
 		s.mainAutoCompact.SetRelayWait(10 * time.Second)
 		setSettings(t, s, func(v *Settings) {
 			v.MachineID, v.Main, v.MainMachineID = "server", mainID, "server"
-			v.MainAutoCompactTokens = ptr(60_000)
-			v.MainAutoCompactTurnEnd = ptr(true)
+			v.MainCompact.SetTokens(60_000)
+			v.MainCompact.CompactAtTurnEnd(true)
 		})
 		overRow := proto.Session{
 			SessionID: mainID, Assistant: true, Agent: "agy", Launcher: "agy",
@@ -880,8 +882,8 @@ func TestMainAutoCompactTurnEndFailOpenAndFastCompletionRace(t *testing.T) {
 		s.mainAutoCompact.SetNow(func() time.Time { return now })
 		setSettings(t, s, func(v *Settings) {
 			v.MachineID, v.Main, v.MainMachineID = "server", mainID, "server"
-			v.MainAutoCompactTokens = ptr(60_000)
-			v.MainAutoCompactTurnEnd = ptr(true)
+			v.MainCompact.SetTokens(60_000)
+			v.MainCompact.CompactAtTurnEnd(true)
 		})
 		inRPC := make(chan struct{}, 1)
 		release := make(chan struct{})
@@ -935,7 +937,7 @@ func TestMainAutoCompactTurnEndSettingToolAndAPI(t *testing.T) {
 		})
 	}
 
-	if settingTitles["assistant.main_auto_compact_turn_end"] != "title_main_auto_compact_turn_end" || isSensitiveSettingKey("assistant.main_auto_compact_turn_end") {
+	if settings.CardTitleKey("assistant.main_auto_compact_turn_end") != "title_main_auto_compact_turn_end" || isSensitiveSettingKey("assistant.main_auto_compact_turn_end") {
 		t.Fatal("unexpected metadata for assistant.main_auto_compact_turn_end")
 	}
 	if got, isErr := tool(`{"action":"get","key":"assistant.main_auto_compact_turn_end"}`); isErr || got != "false" {
@@ -1003,11 +1005,11 @@ func TestMainAutoCompactTurnEndSettingToolAndAPI(t *testing.T) {
 	if r := put(`{"main_auto_compact_turn_end":"true"}`); r.Code != http.StatusBadRequest {
 		t.Fatalf("invalid PUT string: %d %s", r.Code, r.Body.String())
 	}
-	if r := put(`{"main_auto_compact_turn_end":true}`); r.Code != http.StatusOK || !s.mainAutoCompactTurnEnd(ctx) {
-		t.Fatalf("valid PUT true: code=%d got=%v body=%s", r.Code, s.mainAutoCompactTurnEnd(ctx), r.Body.String())
+	if r := put(`{"main_auto_compact_turn_end":true}`); r.Code != http.StatusOK || !s.settings(ctx).MainCompact.TurnEnd() {
+		t.Fatalf("valid PUT true: code=%d got=%v body=%s", r.Code, s.settings(ctx).MainCompact.TurnEnd(), r.Body.String())
 	}
-	if r := put(`{"notes":"unrelated setting"}`); r.Code != http.StatusOK || !s.mainAutoCompactTurnEnd(ctx) {
-		t.Fatalf("partial PUT reset main_auto_compact_turn_end: code=%d got=%v", r.Code, s.mainAutoCompactTurnEnd(ctx))
+	if r := put(`{"notes":"unrelated setting"}`); r.Code != http.StatusOK || !s.settings(ctx).MainCompact.TurnEnd() {
+		t.Fatalf("partial PUT reset main_auto_compact_turn_end: code=%d got=%v", r.Code, s.settings(ctx).MainCompact.TurnEnd())
 	}
 	rec = httptest.NewRecorder()
 	s.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/assistant", nil))
@@ -1015,7 +1017,7 @@ func TestMainAutoCompactTurnEndSettingToolAndAPI(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &view); err != nil || view["main_auto_compact_turn_end"] != true {
 		t.Fatalf("API view after PUT: err=%v val=%v", err, view["main_auto_compact_turn_end"])
 	}
-	if r := put(`{"main_auto_compact_turn_end":false}`); r.Code != http.StatusOK || s.mainAutoCompactTurnEnd(ctx) {
-		t.Fatalf("PUT false did not disable: code=%d got=%v", r.Code, s.mainAutoCompactTurnEnd(ctx))
+	if r := put(`{"main_auto_compact_turn_end":false}`); r.Code != http.StatusOK || s.settings(ctx).MainCompact.TurnEnd() {
+		t.Fatalf("PUT false did not disable: code=%d got=%v", r.Code, s.settings(ctx).MainCompact.TurnEnd())
 	}
 }

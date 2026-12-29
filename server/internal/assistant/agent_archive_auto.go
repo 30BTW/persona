@@ -8,19 +8,10 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-const (
-	maxArchiveClosedDays    = archiveread.MaxArchiveClosedDays
-	maxArchiveMergedPRHours = archiveread.MaxArchiveMergedPRHours
-)
-
 var (
 	autoArchiveEvery = 5 * time.Minute
 	autoArchiveBatch = 20
 )
-
-func (s *Service) archiveClosedAfter(ctx context.Context) time.Duration {
-	return archiveread.ArchiveClosedAfter(s.settings(ctx).ArchiveClosedDays)
-}
 
 func (s *Service) sessionLinks() archiveread.SessionLinks {
 	s.todos.mu.RLock()
@@ -55,10 +46,8 @@ func (s *Service) sessionLinks() archiveread.SessionLinks {
 
 func (s *Service) autoArchiveHost() archiveread.SweepHost {
 	return archiveread.SweepHost{
-		Policy: func(ctx context.Context) archiveread.AutoArchivePolicy {
-			cfg := s.settings(ctx)
-			return archiveread.PolicyFromSettings(cfg.ArchiveClosedDays, cfg.KeepOpenPRSessions, cfg.ArchiveMergedPRHours)
-		},
+		Policy: func(ctx context.Context) archiveread.AutoArchivePolicy { return s.settings(ctx).Archiving.Policy() },
+
 		TodosReady: s.todosLoaded,
 		Links:      s.sessionLinks,
 		Filed: func(ctx context.Context) (map[[2]string]bool, error) {

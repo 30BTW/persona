@@ -59,7 +59,9 @@ func dispatchOrderHarness(t *testing.T, state string) (*dispatchPolicyHarness, *
 			d.putPolicy(t, &DispatchPolicy{Rules: []DispatchRule{{ConversationClass: dispatchClassScheduled, Deny: []string{dispatchActionTaskPlan}, Message: "Write the finding into the matching leader's requirement-pool file instead."}}})
 		case "compact": // the main conversation's
 			self = d.mainID
-			setSettings(t, d.s, func(v *Settings) { v.ToolSurface = assistantwire.ToolSurfaceCompact })
+			setSettings(t, d.s, func(v *Settings) {
+				v.Tools.UseSurface("", assistantwire.ToolSurfaceUpdate{Mode: assistantwire.ToolSurfaceCompact, ExpectedMode: assistantwire.ToolSurfaceLegacy})
+			})
 		}
 	}
 	return d, st, ctx, self

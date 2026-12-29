@@ -333,7 +333,7 @@ func TestVisitorFollowDefaultsDoesNotSwitchAndDeliversNormally(t *testing.T) {
 	_, err := w.db.Setting(ctx, settings.ProfileKey, &prof)
 	must(t, err)
 	on := true
-	prof.FollowDefaultsAcrossAgents = &on
+	prof.Following.Follow(on)
 	must(t, w.db.PutSetting(ctx, settings.ProfileKey, prof))
 	must(t, w.db.PutSetting(ctx, models.FollowDefaultsKey, map[string]any{
 		w.full: map[string]any{"machine_id": "server", "at": time.Now().UTC()},

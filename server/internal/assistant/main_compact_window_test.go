@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -139,7 +140,7 @@ func TestMainCompactWindowSetting(t *testing.T) {
 			}
 		}
 	}
-	if key == "" || settingTitles[key] != "title_main_compact_window" {
+	if key == "" || settings.CardTitleKey(key) != "title_main_compact_window" {
 		t.Fatal("assistant.main_compact_window is not offered with its title")
 	}
 	for _, bad := range []string{`99999`, `10000001`, `-1`, `"400000"`, `1.5`, `null`} {

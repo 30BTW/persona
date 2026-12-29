@@ -100,13 +100,6 @@ func TestAccessForKeepsReadOnlyReads(t *testing.T) {
 }
 
 func TestCodeModeAllowedProjection(t *testing.T) {
-	if CodeModeEnabled(nil) {
-		t.Fatal("unset must be off")
-	}
-	on := true
-	if !CodeModeEnabled(&on) {
-		t.Fatal("explicit true must be on")
-	}
 	// Only owner assistant, non-guest, full tool set.
 	if !CodeModeAllowed(true, true, false, "") {
 		t.Fatal("owner full set should allow")

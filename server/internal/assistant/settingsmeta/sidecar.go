@@ -65,7 +65,7 @@ const (
 // These groups describe the shipped baseline (Guided unless noted), not saved or effective values.
 // Tests compare their key set with the private manager registry.
 var catalog = sync.OnceValue(func() assistantwire.SettingsMetadataCatalog {
-	var entries []assistantwire.SettingMetadata
+	entries := settings.Described() // the settings their own packages describe
 	add := func(scope assistantwire.SettingScope, exposure assistantwire.SettingExposure, risk assistantwire.SettingRisk, baseline assistantwire.SettingDefaultID, keys ...assistantwire.SettingKey) {
 		for _, key := range keys {
 			entries = append(entries, assistantwire.SettingMetadata{
@@ -87,11 +87,7 @@ var catalog = sync.OnceValue(func() assistantwire.SettingsMetadataCatalog {
 	add(account, advanced, medium, "int:2", settings.EmptyTurnNudgeMaxAttemptsKey)
 	add(followAccount, advanced, medium, "empty:list", settings.UIPlacementsUsageKey)
 	assistant(experimental, medium, off,
-		"wait_until", "conversation_topics_context", "conversation_topics_auto",
-		"main_auto_compact_turn_end", "prioritize_owner_requests", "main_background_holds_turn",
-		"agent_tasks", "task_lessons", "accept_goal_landing_check", "accept_unlanded_followup_required",
-		"handoff_requires_structure", "supervision_triage", "pr_events_route_to_agent", "urgent_relay",
-		"relay_no_interrupt_owner_turn", "dashboards",
+		"wait_until", "conversation_topics_context", "conversation_topics_auto", "prioritize_owner_requests", "main_background_holds_turn", "agent_tasks", "task_lessons", "accept_goal_landing_check", "accept_unlanded_followup_required", "handoff_requires_structure", "supervision_triage", "pr_events_route_to_agent", "urgent_relay", "relay_no_interrupt_owner_turn", "dashboards",
 	)
 	add(account, experimental, medium, on,
 		settings.PromptRuntimeSlimKey, settings.PromptContextDedupKey,
@@ -107,11 +103,6 @@ var catalog = sync.OnceValue(func() assistantwire.SettingsMetadataCatalog {
 		settings.AgentNotesDispatchKey, settings.AgentBackgroundSearchKey, settings.AgentMemorySearchKey, settings.CrossSpaceBorrowKey,
 		settings.DoneNeedsDeliveryKey, settings.ParkWatchAutoApproveKey, settings.VisualEvidenceAnyPathKey,
 	)
-	assistant(advanced, medium, on, "watch_stall_guard")
-	assistant(advanced, medium, "int:240", "watch_max_wait_minutes")
-	assistant(advanced, medium, "int:90", "watch_stall_after_minutes")
-	assistant(advanced, medium, "int:30", "watch_stall_escalate_minutes")
-	assistant(advanced, medium, on, "tui_submit_confirm")
 	add(account, advanced, medium, assistantwire.SettingDefaultID("int:"+strconv.Itoa(settings.AgentNotesDispatchBudget(nil))),
 		settings.AgentNotesDispatchBytesKey,
 	)
@@ -128,9 +119,7 @@ var catalog = sync.OnceValue(func() assistantwire.SettingsMetadataCatalog {
 		settings.PinnedSkillSummaryItemBytesKey,
 	)
 	assistant(experimental, high, off,
-		"space_local_review_enabled", "approval_plain_explain", "autopull_idle_directions",
-		"autopull_replenish_idle_directions", "claude_interactive", "memory_dreaming", "memory_dreaming_leaders", "chat_reply_relay",
-		"memory_entity_non_main", "memory_applicability", "memory_handoff_standing",
+		"space_local_review_enabled", "approval_plain_explain", "autopull_idle_directions", "autopull_replenish_idle_directions", "memory_dreaming", "memory_dreaming_leaders", "chat_reply_relay", "memory_entity_non_main", "memory_applicability", "memory_handoff_standing",
 	)
 	add(account, experimental, high, off, "inbox.todo_forward.enabled")
 	add(account, advanced, medium, off, "tasks.require_owner_acceptance")
@@ -150,29 +139,20 @@ var catalog = sync.OnceValue(func() assistantwire.SettingsMetadataCatalog {
 	add(account, advanced, medium, "empty:text", settings.CompactInstructionsCustomKey)
 	assistant(basic, medium, on, "main_tasks_quiet", "approval_mirror_main")
 	assistant(advanced, medium, on,
-		"promise_check", "idle_auto_compact", "agy_idle_auto_compact", "kb_topics", "tool_folding",
-		"auto_supervision_messages", "stale_todo_enabled",
+		"promise_check", "kb_topics", "auto_supervision_messages", "stale_todo_enabled",
 	)
-	assistant(advanced, medium, off, "idle_auto_compact_main_leads_only")
 	assistant(advanced, high, on, "start_requested_tasks")
-	assistant(basic, medium, off, "supervised_tasks_quiet_unread", "fold_routine_relay_replies", "main_background_to_notifications", "interject_background")
-	add(account, experimental, medium, "policy:disabled_segment_rotation", settings.AutoFreshSegmentKey)
-	assistant(advanced, medium, "int:30", "idle_auto_compact_minutes")
-	assistant(advanced, medium, "int:300000", "idle_auto_compact_tokens")
+	assistant(basic, medium, off, "supervised_tasks_quiet_unread", "fold_routine_relay_replies", "main_background_to_notifications")
 	assistant(advanced, medium, "int:0",
-		"main_auto_compact_tokens", "supervision_batch_minutes", "relay_queue_alert_minutes",
+		"supervision_batch_minutes", "relay_queue_alert_minutes",
 	)
-	assistant(advanced, medium, "int:10", "agy_idle_auto_compact_minutes", "machine_fallback_minutes")
-	assistant(advanced, medium, "int:200000", "agy_idle_auto_compact_tokens")
-	assistant(advanced, medium, "int:20", "idle_release_minutes")
-	assistant(advanced, medium, "int:30", "done_close_minutes")
+	assistant(advanced, medium, "int:10", "machine_fallback_minutes")
 	assistant(advanced, high, "choice:sandbox", "readonly_mode")
 	add(account, advanced, high, "choice:default", settings.PermissionTierKey)
 	add(account, advanced, high, off, settings.LarkxGuestFullSessionUnrestrictedKey)
 	assistant(advanced, high, "choice:guided", "orchestration_policy")
 	add(account, advanced, medium, "empty:overrides", settings.CapabilityPinningKey)
 	add(account, advanced, low, "none", settings.CapabilityUsageKey)
-	add(account, experimental, medium, "choice:legacy", settings.ToolSurfaceKey)
 	assistant(advanced, medium, "int:2", "max_rework_rounds")
 	add(account, advanced, high, "int:3", settings.RelayMaxHopsKey)
 	add(account, experimental, medium, "empty:object", settings.ReworkEscalationKey)
@@ -203,10 +183,8 @@ var catalog = sync.OnceValue(func() assistantwire.SettingsMetadataCatalog {
 	assistant(basic, medium, "int:2", "progress_away_hours")
 	add(account, advanced, medium, "int:15", modapi.OwnerWordsTriageEveryKey)
 	assistant(advanced, medium, off,
-		"follow_defaults_across_agents", "load_all_tools", "code_mode", "close_ended_terminals",
 		"background_supervisor_keeps_context", "main_handoff_skips_background", "switch_reference_handoff",
 	)
-	assistant(advanced, high, "choice:exclude", "tool_folding_sensitive")
 	assistant(advanced, high, "choice:main_only", "agent_card_supervision")
 	assistant(advanced, medium, "choice:all", "auto_supervision_mode")
 	assistant(advanced, low, off, "main_supervises_own_tasks")
@@ -238,10 +216,6 @@ var catalog = sync.OnceValue(func() assistantwire.SettingsMetadataCatalog {
 	add(account, basic, medium, off, settings.NextSuggestionsKey)
 	add(account, basic, medium, on, settings.WorkGuideKey, settings.AgentAutoNamingKey)
 	add(account, advanced, high, off, settings.RestartAutoResumeKey, settings.SchedulesPausedKey)
-	add(account, advanced, medium, "int:12", settings.IdleCloseHoursKey)
-	add(account, advanced, medium, "int:3", settings.ArchiveClosedDaysKey)
-	add(account, advanced, medium, on, settings.KeepOpenPRSessionsKey)
-	add(account, advanced, medium, "int:2", settings.ArchiveMergedPRHoursKey)
 	add(account, advanced, high, on, settings.ApprovalInlinePreviewKey)
 	add(account, advanced, high, "int:8000", settings.ApprovalInlinePreviewMaxCharsKey)
 	add(account, advanced, high, on, settings.InboxTriageEnabledKey, settings.InboxTranslateEnabledKey)

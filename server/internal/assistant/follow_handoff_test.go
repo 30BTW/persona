@@ -7,7 +7,7 @@ import (
 
 func TestFollowHandoffIsOffByDefault(t *testing.T) {
 	var v Settings
-	if v.FollowDefaultsAcrossAgents != nil {
+	if string(v.Following.Image()) != "null" {
 		t.Fatal("follow_defaults_across_agents is set by default")
 	}
 }

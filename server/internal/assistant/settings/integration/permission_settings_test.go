@@ -42,8 +42,10 @@ func newPermissionManager(t *testing.T, hub *permissionSettingsHub, st *platform
 	return s
 }
 
+type profileFields assistant.Settings // without its codec, which would hide the view's own fields
+
 type permissionSettingsView struct {
-	assistant.Settings
+	profileFields
 	Manager            string `json:"manager"`
 	PermissionDefaults struct {
 		Version int      `json:"version"`

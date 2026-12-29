@@ -14,11 +14,11 @@ func (s *Service) terminalReclaimAllowed(ctx context.Context, machine string, q 
 		return false
 	}
 	prefs, ok := s.savedSettings(ctx)
-	if !ok || !quietOn(prefs.HerdrTerminalReclaim) {
+	if !ok || !prefs.Closing.Reclaims() {
 		return false
 	}
-	if !q.GraceOverride && prefs.HerdrTerminalGraceMinutes != nil {
-		q.GraceSeconds = int64(idleclose.TerminalGraceMinutes(prefs.HerdrTerminalGraceMinutes)) * 60
+	if !q.GraceOverride {
+		q.GraceSeconds = prefs.Closing.GraceSeconds(q.GraceSeconds)
 	}
 	if q.IdleSeconds != nil && *q.IdleSeconds < q.GraceSeconds {
 		return false

@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/briefingadapt"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -383,7 +384,7 @@ func TestBriefingWaitsSettingUsesSupervisionDefaultsAndApprovalChange(t *testing
 			break
 		}
 	}
-	if registered == nil || settingTitles["assistant.briefing_waits"] != "title_briefing_waits" {
+	if registered == nil || settings.CardTitleKey("assistant.briefing_waits") != "title_briefing_waits" {
 		t.Fatal("assistant.briefing_waits is not registered in persona_settings")
 	}
 	inForce := func() briefingWaitsJSON {

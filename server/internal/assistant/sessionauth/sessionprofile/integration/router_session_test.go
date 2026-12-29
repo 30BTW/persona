@@ -366,10 +366,9 @@ func TestRouterSessionCreationPromptInjectionPermissionAndDowngradeRefusal(t *te
 
 func TestRouterSessionDefaultClosedAndFoldedToolAllowlistEnforcement(t *testing.T) {
 	svc, _, st := newRouterHarness(t, true, "main-1", "ord-1")
-	if err := st.PutSetting(t.Context(), "assistant", assistant.Settings{
-		MachineID:   "server",
-		ToolSurface: assistantwire.ToolSurfaceCompact,
-	}); err != nil {
+	cfg := assistant.Settings{MachineID: "server"}
+	cfg.Tools.UseSurface("", assistantwire.ToolSurfaceUpdate{Mode: assistantwire.ToolSurfaceCompact, ExpectedMode: assistantwire.ToolSurfaceLegacy})
+	if err := st.PutSetting(t.Context(), "assistant", cfg); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1541,10 +1540,9 @@ func TestOrdinarySessionHotPathNotBlockedBySlowPendingRouter(t *testing.T) {
 
 func TestUnknownStoredSessionProfileFailsClosedEndToEnd(t *testing.T) {
 	svc, _, st := newRouterHarness(t, true, "sess-future", "ord-1", "sess-attested-unknown")
-	if err := st.PutSetting(t.Context(), "assistant", assistant.Settings{
-		MachineID:   "server",
-		ToolSurface: assistantwire.ToolSurfaceCompact,
-	}); err != nil {
+	cfg := assistant.Settings{MachineID: "server"}
+	cfg.Tools.UseSurface("", assistantwire.ToolSurfaceUpdate{Mode: assistantwire.ToolSurfaceCompact, ExpectedMode: assistantwire.ToolSurfaceLegacy})
+	if err := st.PutSetting(t.Context(), "assistant", cfg); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.PutSetting(t.Context(), sessionprofile.SettingsKey, json.RawMessage(`{

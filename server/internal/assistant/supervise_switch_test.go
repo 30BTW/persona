@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -642,7 +643,7 @@ func TestAutoSupervisionPersonaSettingsToolSwitchesAtOnce(t *testing.T) {
 	if n, _ := queuedSupervise(s, "conv1"); n != 0 {
 		t.Fatalf("turning it on replayed %d withdrawn message(s)", n)
 	}
-	failSupervisionIf(t, settingTitles["assistant.auto_supervision_messages"] != "title_auto_supervision_messages", "no approval-card title for assistant.auto_supervision_messages")
+	failSupervisionIf(t, settings.CardTitleKey("assistant.auto_supervision_messages") != "title_auto_supervision_messages", "no approval-card title for assistant.auto_supervision_messages")
 }
 
 // ---- the three modes: all, outcomes, off (#16417) ----
@@ -1057,5 +1058,5 @@ func TestAutoSupervisionModePersonaSettingsTool(t *testing.T) {
 	if got, _ := tool(`{"action":"get","key":"assistant.auto_supervision_mode"}`); got != "off" {
 		t.Fatalf("the older key did not turn the mode off: %q", got)
 	}
-	failSupervisionIf(t, settingTitles["assistant.auto_supervision_mode"] != "title_auto_supervision_mode", "no approval-card title for assistant.auto_supervision_mode")
+	failSupervisionIf(t, settings.CardTitleKey("assistant.auto_supervision_mode") != "title_auto_supervision_mode", "no approval-card title for assistant.auto_supervision_mode")
 }

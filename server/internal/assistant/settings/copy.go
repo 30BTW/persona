@@ -41,12 +41,17 @@ var defaultPortableKeys = [...]assistantwire.SettingsCopyKey{
 
 // CopyPreference binds a saved boolean and its resolved value from the existing profile rules.
 type CopyPreference struct {
-	saved    **bool
-	resolved bool
+	saved, resolved bool
+	save            func(bool)
 }
 
 func BindCopyPreference(saved **bool, resolved bool) CopyPreference {
-	return CopyPreference{saved: saved, resolved: resolved}
+	return OwnedCopyPreference(*saved != nil, resolved, func(on bool) { *saved = &on })
+}
+
+// OwnedCopyPreference is a preference its own package keeps: whether it was ever saved, its value, and how to save it.
+func OwnedCopyPreference(saved, resolved bool, save func(bool)) CopyPreference {
+	return CopyPreference{saved: saved, resolved: resolved, save: save}
 }
 
 // CopyPreferences is a snapshot for reads or a mutable profile under its owner's existing write lock.
@@ -59,7 +64,7 @@ func (p CopyPreferences) snapshot(manager assistantwire.ManagerID, keys []assist
 	for _, key := range keys {
 		pref := p[key]
 		// Include presence so setting an explicit value equal to the default still changes the revision.
-		_, _ = fmt.Fprintf(digest, "%s:%t:%t\n", key, *pref.saved != nil, pref.resolved)
+		_, _ = fmt.Fprintf(digest, "%s:%t:%t\n", key, pref.saved, pref.resolved)
 		values = append(values, assistantwire.SettingsCopyValue{Key: key, Value: pref.resolved})
 	}
 	return values, assistantwire.SettingsCopyRevision(hex.EncodeToString(digest.Sum(nil)))
@@ -239,7 +244,8 @@ func CopyTargetHandler(h copyHost) func(context.Context, assistantwire.SettingsC
 			for i, value := range edit.Values {
 				if current[i].Value != value.Value {
 					pref := profile[value.Key]
-					*pref.saved, pref.resolved = new(value.Value), value.Value
+					pref.save(value.Value)
+					pref.saved, pref.resolved = true, value.Value
 					profile[value.Key] = pref
 				}
 			}

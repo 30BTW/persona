@@ -57,7 +57,7 @@ func TestMainExecutionKeepsRouteAndLastObservation(t *testing.T) {
 		t.Fatalf("settings response: %d %s", w.Code, w.Body)
 	}
 	if view.MachineID != "other" || view.MainMachineID != "server" || view.Main != main {
-		t.Fatalf("default change retargeted main: %+v", view.Settings)
+		t.Fatalf("default change retargeted main: %+v", view.settingsFields)
 	}
 	if got := mainExecutionOf(t, s); got.State != proto.ExecutionRunning || got.Proxy != "" ||
 		got.Harness != "codex" || got.Location == nil || got.Location.Host != "execution-host" {
@@ -130,7 +130,7 @@ func TestMainExecutionKeepsUnobservedLegacyRouteOnDefaultChange(t *testing.T) {
 		t.Fatalf("settings response: %d %s", w.Code, w.Body)
 	}
 	if view.MachineID != "other" || view.MainMachineID != "server" || view.Main != "missing" {
-		t.Fatalf("legacy route was moved: %+v", view.Settings)
+		t.Fatalf("legacy route was moved: %+v", view.settingsFields)
 	}
 	got := mainExecutionOf(t, s)
 	if got.State != proto.ExecutionUnknown || got.Location != nil || got.Harness != "" {

@@ -20,7 +20,7 @@ func TestCoreTaskToolLoading(t *testing.T) {
 	setSettings(t, s, func(v *Settings) {
 		v.Main = "main0001"
 		v.Leaders = []string{"lead0001"}
-		v.ToolFolding = ptr(false) // exercise DeferLoading marks
+		v.Tools.Fold(false) // exercise DeferLoading marks
 		v.TasksKernel.state = labsOff
 		v.TodosV2 = new(false)
 	})
@@ -86,7 +86,7 @@ func TestCoreTaskToolLoading(t *testing.T) {
 			t.Errorf("non-deferred catalog entry %d: %s (deferred=%v)", i, tool.Name, tool.DeferLoading)
 		}
 	}
-	setSettings(t, s, func(v *Settings) { v.LoadAllTools = ptr(true) })
+	setSettings(t, s, func(v *Settings) { v.Tools.LoadAll(true) })
 	full := discover(ctx, "main0001")
 	for _, tool := range full {
 		if tool.DeferLoading {

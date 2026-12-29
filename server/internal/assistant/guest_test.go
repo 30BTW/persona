@@ -183,7 +183,7 @@ func TestGuestConversationTools(t *testing.T) {
 	ft := newFleetTest(t) // the nodes' requests are the fleet's
 	ft.f.hello.Assistant.MachineID = "mac"
 	s := ft.s
-	setSettings(t, s, func(v *Settings) { v.ToolFolding = ptr(false) }) // legacy catalog/guest fixture (#23568)
+	setSettings(t, s, func(v *Settings) { v.Tools.Fold(false) }) // legacy catalog/guest fixture (#23568)
 	ext := &guestExt{}
 	s.SetExtensions(ext)
 	ctx := context.Background()
@@ -328,7 +328,7 @@ func TestGuestConversationAdoptsGuestRuntimeSessionID(t *testing.T) {
 			ft.f.settings = &Settings{MachineID: "mac"}
 			ft.f.sessions["mac"] = nil
 			s := ft.s
-			setSettings(t, s, func(v *Settings) { v.ToolFolding = ptr(false) })
+			setSettings(t, s, func(v *Settings) { v.Tools.Fold(false) })
 			ext := &guestExt{}
 			s.SetExtensions(ext)
 			ctx := context.Background()
@@ -436,7 +436,7 @@ func TestGuestAdoptRuntimeSecurityAndRollback(t *testing.T) {
 		ft.f.settings = &Settings{MachineID: "mac"}
 		ft.f.sessions["mac"] = nil
 		s := ft.s
-		setSettings(t, s, func(v *Settings) { v.ToolFolding = ptr(false) })
+		setSettings(t, s, func(v *Settings) { v.Tools.Fold(false) })
 		s.SetExtensions(&guestExt{})
 		ctx := context.Background()
 		// Start guest A and adopt agy-live-1 with lark_chats.

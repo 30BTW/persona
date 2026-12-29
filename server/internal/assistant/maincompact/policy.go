@@ -167,8 +167,8 @@ func ValidTokens(n int) bool {
 	return n == 0 || (n >= MinTokens && n <= MaxTokens)
 }
 
-// TokensOf returns the configured override token threshold, or 0 when unset or out of range.
-func TokensOf(n *int) int {
+// tokensOf returns the configured override token threshold, or 0 when unset or out of range.
+func tokensOf(n *int) int {
 	if n != nil && *n >= MinTokens && *n <= MaxTokens {
 		return *n
 	}

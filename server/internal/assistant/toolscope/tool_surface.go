@@ -1,4 +1,4 @@
-package settings
+package toolscope
 
 import (
 	"bytes"
@@ -10,17 +10,16 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/requestrole"
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
-const ToolSurfaceKey = "assistant.sota_tool_surface"
-
 var ErrToolSurfaceChanged = errors.New("compact tool surface changed")
 var ErrToolSurfaceFile = errors.New("compact tool surface controlled by manager.json")
 
-// ResolveToolSurface projects the saved choice and the active setting. An explicit file value takes precedence.
-func ResolveToolSurface(saved, file assistantwire.ToolSurfaceMode, loadAll bool) assistantwire.ToolSurfaceStatus {
+// resolveToolSurface projects the saved choice and the active setting. An explicit file value takes precedence.
+func resolveToolSurface(saved, file assistantwire.ToolSurfaceMode, loadAll bool) assistantwire.ToolSurfaceStatus {
 	source := assistantwire.ToolSurfaceSettings
 	if !saved.Valid() {
 		saved, source = assistantwire.ToolSurfaceLegacy, assistantwire.ToolSurfaceDefault
@@ -37,11 +36,11 @@ func ResolveToolSurface(saved, file assistantwire.ToolSurfaceMode, loadAll bool)
 	return out
 }
 
-func CheckToolSurfaceUpdate(saved, file assistantwire.ToolSurfaceMode, update assistantwire.ToolSurfaceUpdate) error {
+func checkToolSurfaceUpdate(saved, file assistantwire.ToolSurfaceMode, update assistantwire.ToolSurfaceUpdate) error {
 	if !update.Valid() {
 		return i18n.Err("assistant-capabilities.tool_surface_invalid")
 	}
-	status := ResolveToolSurface(saved, file, false)
+	status := resolveToolSurface(saved, file, false)
 	if status.FileMode.Valid() {
 		return ErrToolSurfaceFile
 	}
@@ -113,7 +112,7 @@ func SetToolSurface(ctx context.Context, raw json.RawMessage, host ToolSurfaceHo
 			return "", nil, nil, err
 		}
 	}
-	if err := CheckToolSurfaceUpdate(status.ConfiguredMode, status.FileMode, in); errors.Is(err, ErrToolSurfaceChanged) {
+	if err := checkToolSurfaceUpdate(status.ConfiguredMode, status.FileMode, in); errors.Is(err, ErrToolSurfaceChanged) {
 		return "", nil, nil, i18n.Err("assistant-capabilities.tool_surface_changed")
 	} else if err != nil {
 		return "", nil, nil, err
@@ -140,7 +139,7 @@ func SetToolSurface(ctx context.Context, raw json.RawMessage, host ToolSurfaceHo
 			return "", err
 		}
 		payload := map[string]any{"status": out, "reversible": true, "restore": map[string]any{
-			"action": "set", "key": ToolSurfaceKey, "value": assistantwire.ToolSurfaceUpdate{Mode: in.ExpectedMode, ExpectedMode: in.Mode},
+			"action": "set", "key": settings.ToolSurfaceKey, "value": assistantwire.ToolSurfaceUpdate{Mode: in.ExpectedMode, ExpectedMode: in.Mode},
 		}}
 		raw, err := json.Marshal(payload)
 		return string(raw), err

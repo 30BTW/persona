@@ -35,7 +35,7 @@ func TestAgyNodeConfigureSkipsOnColdStartDBFailureAndRetriesAfterConnect(t *test
 	// Recover DB with agy_idle_auto_compact=false.
 	off := false
 	setFail()
-	if err := st.PutSetting(ctx, settingsKey, Settings{MachineID: "mac", AgyIdleAutoCompact: &off}); err != nil {
+	if err := st.PutSetting(ctx, settingsKey, map[string]any{"machine_id": "mac", "agy_idle_auto_compact": off}); err != nil {
 		t.Fatal(err)
 	}
 	s.prefs.profile.Expire()

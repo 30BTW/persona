@@ -59,7 +59,7 @@ func mcpSkillFixture(t *testing.T) (*Service, []byte, string) {
 		t.Fatal(err)
 	}
 	s := newTestService(t, f)
-	setSettings(t, s, func(v *Settings) { off := false; v.ToolFolding = &off }) // legacy S2 skill-import fixture (#23568)
+	setSettings(t, s, func(v *Settings) { v.Tools.Fold(false) }) // legacy S2 skill-import fixture (#23568)
 	return s, b.Bytes(), filepath.Join(root, "skills", "example-skill")
 }
 

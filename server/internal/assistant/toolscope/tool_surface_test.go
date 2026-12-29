@@ -1,4 +1,4 @@
-package settings
+package toolscope
 
 import (
 	"testing"
@@ -22,7 +22,7 @@ func TestToolSurfacePrecedence(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.want.IncludesDirections = true
-			if got := ResolveToolSurface(tc.saved, tc.file, tc.loadAll); got != tc.want {
+			if got := resolveToolSurface(tc.saved, tc.file, tc.loadAll); got != tc.want {
 				t.Errorf("status = %+v, want %+v", got, tc.want)
 			}
 		})

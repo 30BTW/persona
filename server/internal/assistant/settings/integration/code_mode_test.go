@@ -55,10 +55,10 @@ func (e *codePlanTestConnector) CallTool(ctx context.Context, machine, session, 
 func TestCodePlanSingleCardStopsAfterFirstFailedItem(t *testing.T) {
 	const machine, session = "server", "m1"
 	store := newDurableBatchMemStore()
-	if err := store.PutSetting(t.Context(), "assistant", assistant.Settings{
-		MachineID: machine, Main: session, CodeModeLevel: assistantwire.CodeModeLevelWrite,
-		OwnerReplyApproval: new(true), OwnerApprovalPhrases: []string{"Yes"},
-	}); err != nil {
+	if err := store.PutSetting(t.Context(), "assistant", json.RawMessage(`{
+		"machine_id":"server","main":"m1","code_mode_level":"write",
+		"owner_reply_approval":true,"owner_reply_approval_phrases":["Yes"]
+	}`)); err != nil {
 		t.Fatal(err)
 	}
 	hub := newFleetTestHub(false, assistant.Device{ID: machine, Name: "Computer", Online: true, Reachable: true})
@@ -134,11 +134,10 @@ func TestCodePlanSingleCardStopsAfterFirstFailedItem(t *testing.T) {
 func TestCodeModeTaskUpdateFromAdvertisedCatalog(t *testing.T) {
 	const machine, session = "server", "m1"
 	store := newDurableBatchMemStore()
-	if err := store.PutSetting(t.Context(), "assistant", assistant.Settings{
-		MachineID: machine, Main: session, CodeModeLevel: assistantwire.CodeModeLevelPrimary,
-		ToolSurface:        assistantwire.ToolSurfaceCompact,
-		OwnerReplyApproval: new(true), OwnerApprovalPhrases: []string{"Yes"},
-	}); err != nil {
+	if err := store.PutSetting(t.Context(), "assistant", json.RawMessage(`{
+		"machine_id":"server","main":"m1","code_mode_level":"primary","sota_tool_surface":"compact",
+		"owner_reply_approval":true,"owner_reply_approval_phrases":["Yes"]
+	}`)); err != nil {
 		t.Fatal(err)
 	}
 	hub := newFleetTestHub(false, assistant.Device{ID: machine, Name: "Computer", Online: true, Reachable: true})

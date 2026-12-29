@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/settings/processpolicy"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -124,7 +125,7 @@ func TestLogicalTaskFollowupWithItsOwnTierStays(t *testing.T) {
 		f.answerNode("assistant.segment.check", func(string, json.RawMessage) (any, error) {
 			return segmentTarget{Registered: true, Engine: "claude", Prepare: true, SupervisionPolicy: true}, nil
 		})
-		setSettings(t, s, func(cfg *Settings) { cfg.FollowDefaultsAcrossAgents = new(true) })
+		setSettings(t, s, func(cfg *Settings) { cfg.Following.Follow(true) })
 		setModel(t, s, "assistant", ModelBinding{Provider: "launcher.claude"})
 		setTasks(s, schedule.Task{ID: "routine", Tier: tier, RunMachineID: "server", RunSessionID: "side-chat"})
 		clearErr := d.SetConversationPick(t.Context(), "server", "side-chat", 2, db.ConversationPick{Launcher: "codex"})
@@ -201,7 +202,8 @@ func TestLogicalPreparedSegmentAndNextSendShareFingerprints(t *testing.T) {
 	setSettings(t, r.s, func(cfg *Settings) {
 		on := true
 		cfg.Leaders = []string{"fresh-chat"}
-		cfg.ClaudeInteractive, cfg.InterjectBackground = &on, &on
+		cfg.Process.Turn(processpolicy.InterjectKey, on)
+		cfg.Process.Turn(processpolicy.InteractiveKey, on)
 	})
 	hub := httptest.NewServer(r.s)
 	defer hub.Close()

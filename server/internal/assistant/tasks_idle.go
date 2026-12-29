@@ -131,7 +131,7 @@ func (s *Service) sessionReleasedFromTasks(machine string, c proto.Session) bool
 // closeIdleAgents retires the agents on reachable machines that have been idle for too long (idleclose.Closeable).
 func (s *Service) closeIdleAgents(ctx context.Context, refused taskCloseRefused, completed doneSeen, seen idleSeen) {
 	cfg := s.settings(ctx)
-	idle, done := idleclose.IdleAfter(cfg.IdleCloseHours), idleclose.DoneAfter(cfg.DoneCloseMinutes)
+	idle, done := cfg.Closing.IdleAfter(), cfg.Closing.DoneAfter()
 	if (idle <= 0 && done <= 0) || !s.todosLoaded() {
 		return
 	}

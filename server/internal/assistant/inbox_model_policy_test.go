@@ -75,7 +75,7 @@ func requireInboxRefusal(t *testing.T, res proto.ToolResult, name string) {
 func TestInboxModelOutboundToolsDenied(t *testing.T) {
 	h, _, _ := handledHub(t)
 	// Keep the Inbox policy layer independent of the high-sensitivity baseline; pin the legacy folding path (#23568).
-	setSettings(t, h.Service, func(v *Settings) { off := false; v.ToolFolding = &off })
+	setSettings(t, h.Service, func(v *Settings) { v.Tools.Fold(false) })
 	ext := &policyExtensions{read: map[string]bool{
 		"mail_send": false, "github_comment": false, "github_review": false,
 		"lark_image": false, "lark_agent_reply": false, "example_future_write": false, "computer_run": false,

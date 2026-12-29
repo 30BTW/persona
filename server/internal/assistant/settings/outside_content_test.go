@@ -11,6 +11,8 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/dispatchcap"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/describe"
+	_ "github.com/nwverse/persona/server/internal/assistant/settingsmeta" // links every package that describes its settings, for the tests here that walk the catalog
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -19,7 +21,7 @@ import (
 func TestATurnWithOutsideContentAsksForAllButLowRiskSettings(t *testing.T) {
 	who := autonomy.EvaluateCallerTrust(autonomy.NewCallerContext(settings.OrchestrationAutonomous, "srv", "main").WithRoles(true, false, false, false).WithExternalDataTurn(true))
 	no, low := func() bool { return false }, func(string) string { return "low" }
-	keys := slices.Concat(settings.ManagerCatalogKeys(), settings.RedLineSettings(), []string{settings.DoneNeedsDeliveryKey, "assistant.recording_days",
+	keys := slices.Concat(settings.CatalogKeys(), settings.RedLineSettings(), []string{settings.DoneNeedsDeliveryKey, "assistant.recording_days",
 		"urgent_call.rules", "voice.provider", "mail.accounts", "provider.api_key", "extension.example", "extension.example.enabled",
 		"direction.conv_lead.prompt", "assistant.a_setting_of_next_year"})
 	asked, went := map[string]bool{}, map[string]bool{}
@@ -52,6 +54,14 @@ func TestATurnWithOutsideContentAsksForAllButLowRiskSettings(t *testing.T) {
 				asked[key] = true
 			}
 		}
+	}
+	for _, key := range describe.Keys() {
+		if !asked[key] && !went[key] {
+			t.Errorf("%s is described by its own package but was not checked", key)
+		}
+	}
+	if len(describe.Keys()) == 0 {
+		t.Error("no package that describes its own settings is linked")
 	}
 	for _, key := range append(settings.RedLineSettings(), "assistant.delivery.external_deploy_verifiers",
 		"assistant.agent_card_supervision", "extension.example", "direction.conv_lead.prompt", "assistant.a_setting_of_next_year") {

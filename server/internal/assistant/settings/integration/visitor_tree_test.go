@@ -467,8 +467,8 @@ func TestVisitorAllowListClosesEveryOtherTool(t *testing.T) {
 	var cfg assistant.Settings
 	_, err := w.db.Setting(t.Context(), settings.ProfileKey, &cfg)
 	must(t, err)
-	off := false
-	cfg.ToolFolding, cfg.ToolFoldingSensitive = &off, "fold"
+	cfg.Tools.Fold(false)
+	cfg.Tools.TreatSensitive("fold")
 	must(t, w.db.PutSetting(t.Context(), settings.ProfileKey, cfg))
 	w.restart(w.db)
 	closed := []string{"mail_list", "mail_search", "mail_send", "mail_save_attachment", "lark_chats", "lark_messages", "larkcli_messages",

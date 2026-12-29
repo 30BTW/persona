@@ -148,7 +148,7 @@ func TestSettingsCopyDefaultOmitsFoldWhileExplicitLegacyRequestStillWorks(t *tes
 			func(prefs CopyPreferences) error {
 				p := prefs[assistantwire.CopyMainBackgroundFolded]
 				if p.resolved != targetFold {
-					*p.saved = new(targetFold)
+					p.save(targetFold)
 				}
 				return nil
 			},

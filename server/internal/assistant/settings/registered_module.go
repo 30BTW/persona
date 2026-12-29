@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/nwverse/persona/server/internal/assistant/kernel"
+	"github.com/nwverse/persona/server/internal/assistant/settings/describe"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modapi"
@@ -53,6 +54,16 @@ func RegisteredMetadata(s modapi.Setting) assistantwire.SettingMetadata {
 		md.Impact = s.Meta.About
 	}
 	return md
+}
+
+// Described returns the metadata of the settings their own packages describe (package describe).
+func Described() []assistantwire.SettingMetadata {
+	var out []assistantwire.SettingMetadata
+	for _, key := range describe.Keys() {
+		s, _, _ := describe.Lookup(key)
+		out = append(out, RegisteredMetadata(s))
+	}
+	return out
 }
 
 // EntryFor resolves the catalog entry for a bound key: a registered Meta entry when the loaded kernel owns it,

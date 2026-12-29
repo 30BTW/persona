@@ -22,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/navprefs"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/settings/processpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/views"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -304,7 +305,7 @@ func TestPageTapDelivery(t *testing.T) {
 	ctx := context.Background()
 	// The owner moves work aside for their own messages, and conv-1 is on a round another message started: a message
 	// of theirs would interrupt it (ownerInterjects). A tap never does.
-	setSettings(t, s, func(v *Settings) { yes := true; v.InterjectBackground = &yes })
+	setSettings(t, s, func(v *Settings) { yes := true; v.Process.Turn(processpolicy.InterjectKey, yes) })
 	s.preempt.Seed("conv-1", "a2a", true, time.Now())
 	run := keptPage(t, database, "Morning run", "conv-1", time.Now().Add(-time.Hour), true)
 	state := pageState2("", run.Version)

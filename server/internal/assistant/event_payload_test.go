@@ -140,7 +140,7 @@ func TestExpandEventRoundTripAfterRestart(t *testing.T) {
 	devices.add("box", "Box")
 	devices.setSessions("server", []proto.Session{{SessionID: "conv1", Assistant: true, Status: proto.StatusIdle}})
 	s, _ := newQuietServiceWithOpts(t, reopened, shortSuperviseTimings, Options{Devices: devices})
-	setSettings(t, s, func(v *Settings) { v.ToolFolding = ptr(false) }) // legacy expand_event fixture (#23568)
+	setSettings(t, s, func(v *Settings) { v.Tools.Fold(false) }) // legacy expand_event fixture (#23568)
 	for _, tc := range []struct {
 		assistant bool
 		toolSet   string

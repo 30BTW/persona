@@ -167,7 +167,7 @@ func (s *Service) finishOwnerBuiltin(ctx context.Context, execution ownerActionE
 
 func (s *Service) codeWriteDenialReason(ctx context.Context, machine string, p mcpdedup.Request) string {
 	return exttools.DenyCodeWrite(ctx, machine, p, exttools.NewCodeWriteFacts(
-		s.CodeModeLevel(ctx), toolSetOf(ctx), s.isBackgroundSession(ctx, p.SessionID()),
+		s.ToolSettings(ctx).CodeMode(), toolSetOf(ctx), s.isBackgroundSession(ctx, p.SessionID()),
 		s.isRoom(p.SessionID()), s.isGuest(ctx, machine, p.SessionID()), s.visitor(ctx, machine, p.SessionID()),
 		s.assistantCaller(ctx, machine, p.SessionID()), s.sessionMCPToolsChecked,
 	), s.ext)
@@ -227,7 +227,7 @@ func (s *Service) runCodePlan(ctx context.Context, book *ownerActionBook, batch 
 	if allow {
 		err := book.RunPlan(ctx, batch, func(ctx context.Context, item ownerActionItem) (proto.ToolResult, error) {
 			machine, session := batch.MachineID, batch.SessionID
-			if !s.CodeModeLevel(ctx).AllowsWrite() || !s.assistantCaller(ctx, machine, session) || s.isGuest(ctx, machine, session) {
+			if !s.ToolSettings(ctx).CodeMode().AllowsWrite() || !s.assistantCaller(ctx, machine, session) || s.isGuest(ctx, machine, session) {
 				return proto.ToolResult{}, errors.New("Code Mode writes are no longer available in this conversation")
 			}
 			if _, err := s.toolVisibilityRefusal(ctx, machine, session, item.Tool, true); err != nil {

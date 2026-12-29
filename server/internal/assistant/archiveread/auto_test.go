@@ -348,7 +348,9 @@ func TestSweepArchiveClosedPRAndSnoozeAndPins(t *testing.T) {
 	archived := map[string]bool{}
 	published := 0
 	host := SweepHost{
-		Policy:     func(context.Context) AutoArchivePolicy { return PolicyFromSettings(nil, &keepOpen, nil) },
+		Policy: func(context.Context) AutoArchivePolicy {
+			return Settings{stored{KeepOpenPRSessions: &keepOpen}}.Policy()
+		},
 		TodosReady: func() bool { return true },
 		Links:      func() SessionLinks { return links },
 		Filed:      func(context.Context) (map[[2]string]bool, error) { return map[[2]string]bool{}, nil },

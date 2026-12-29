@@ -9,9 +9,16 @@ import (
 	"fmt"
 	"github.com/nwverse/persona/server/internal/assistant/agentnaming"
 	"github.com/nwverse/persona/server/internal/assistant/archiveread"
+	"github.com/nwverse/persona/server/internal/assistant/conversation/mainchat"
+	"github.com/nwverse/persona/server/internal/assistant/convswitch"
 	"github.com/nwverse/persona/server/internal/assistant/convtags"
+	"github.com/nwverse/persona/server/internal/assistant/directionwake"
 	"github.com/nwverse/persona/server/internal/assistant/idleclose"
+	"github.com/nwverse/persona/server/internal/assistant/maincompact"
 	"github.com/nwverse/persona/server/internal/assistant/memoryapp"
+	"github.com/nwverse/persona/server/internal/assistant/segmentrotate"
+	"github.com/nwverse/persona/server/internal/assistant/settings/cachekeepalive"
+	"github.com/nwverse/persona/server/internal/assistant/settings/processpolicy"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/recordingwire"
 	"net/http"
@@ -38,10 +45,12 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/readiness"
 	"github.com/nwverse/persona/server/internal/assistant/relaypriority"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/idlecompact"
 	"github.com/nwverse/persona/server/internal/assistant/sidebar"
 	"github.com/nwverse/persona/server/internal/assistant/startops"
 	"github.com/nwverse/persona/server/internal/assistant/supervisionrole"
 	"github.com/nwverse/persona/server/internal/assistant/todo/radar"
+	"github.com/nwverse/persona/server/internal/assistant/toolscope"
 	"github.com/nwverse/persona/server/internal/assistant/topics"
 	"github.com/nwverse/persona/server/internal/assistant/watchstall"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -172,41 +181,21 @@ type Settings struct {
 	RequireOwnerAcceptance        *bool `json:"require_owner_acceptance,omitempty"`   // tasks.require_owner_acceptance (#38708); nil is off
 	// ApprovalMirrorTools replaces the write-tool allowlist for new main-conversation and direct-bot
 	// copies. Nil uses the default; an empty list disables both routes. Existing copies still finish.
-	ApprovalMirrorTools    *[]string `json:"approval_mirror_tools,omitempty"`
-	IdleAutoCompact        *bool     `json:"idle_auto_compact,omitempty"`
-	IdleAutoCompactMinutes *int      `json:"idle_auto_compact_minutes,omitempty"`
-	IdleAutoCompactTokens  *int      `json:"idle_auto_compact_tokens,omitempty"`
-	// IdleAutoCompactMainLeadsOnly is opt-in (nil is off, preserving the default behaviour): when true, proactive idle
-	// compaction of Assistant conversations is limited to the main conversation and direction leads; one-off side
-	// conversations are released without an idle compaction. Pre-input compaction and task Agents are unaffected.
-	IdleAutoCompactMainLeadsOnly *bool `json:"idle_auto_compact_main_leads_only,omitempty"`
-	// MainAutoCompactTokens: optional token threshold for post-turn auto-compaction of the main conversation
-	// (main_auto_compact.go); nil or 0 uses 75% of the effective compaction window.
-	MainAutoCompactTokens *int `json:"main_auto_compact_tokens,omitempty"`
-	// MainAutoCompactTurnEnd is opt-in (nil is off, preserving existing settle delay and relay queue behavior):
-	// when true alongside idle_auto_compact, an over-threshold main conversation compacts shortly after turn end
-	// and ahead of preemptible unattended supervision wakes.
-	MainAutoCompactTurnEnd    *bool                            `json:"main_auto_compact_turn_end,omitempty"`
-	IdleAutoRotate            *bool                            `json:"idle_auto_rotate,omitempty"`
-	IdleAutoRotateMinutes     *int                             `json:"idle_auto_rotate_minutes,omitempty"`
-	IdleAutoRotateTurns       *int                             `json:"idle_auto_rotate_turns,omitempty"`
-	IdleAutoRotateDays        *int                             `json:"idle_auto_rotate_days,omitempty"`
-	AgyIdleAutoCompact        *bool                            `json:"agy_idle_auto_compact,omitempty"`
-	AgyIdleAutoCompactMinutes *int                             `json:"agy_idle_auto_compact_minutes,omitempty"`
-	AgyIdleAutoCompactTokens  *int                             `json:"agy_idle_auto_compact_tokens,omitempty"`
-	CacheKeepalive            *bool                            `json:"cache_keepalive,omitempty"`
-	CacheKeepaliveMinutes     *int                             `json:"cache_keepalive_minutes,omitempty"`
-	CacheKeepaliveMax         *int                             `json:"cache_keepalive_max,omitempty"`
-	CacheKeepaliveCloudCode   assistantwire.CloudCodeKeepalive `json:"cache_keepalive_cloud_code,omitempty"`
-	IdleReleaseMinutes        *int                             `json:"idle_release_minutes,omitempty"` // #12008, idle_compact_settings.go
-	// AutoFreshSegment overrides only the fields the owner saves in Settings.
-	AutoFreshSegment *assistantwire.AutoFreshSegmentPatch `json:"auto_fresh_segment,omitempty"`
+	ApprovalMirrorTools *[]string                 `json:"approval_mirror_tools,omitempty"`
+	IdleCompact         idlecompact.Settings      `json:"-"` // a segment, like Tools
+	MainCompact         maincompact.Settings      `json:"-"`
+	Rotation            mainchat.RotationSettings `json:"-"`
+	Keepalive           cachekeepalive.Settings   `json:"-"`
+	Closing             idleclose.Settings        `json:"-"`
+	Archiving           archiveread.Settings      `json:"-"`
+	DirectionIdle       directionwake.Settings    `json:"-"`
+	FreshSegment        segmentrotate.Settings    `json:"-"`
+	Process             processpolicy.Settings    `json:"-"`
+	Following           convswitch.FollowSettings `json:"-"`
 	// StartRequestedTasks: a task_plan task the user asked for in so many words starts without the card's "Start"
 	// (#2559). nil is on (the default).
-	StartRequestedTasks       *bool  `json:"start_requested_tasks,omitempty"`
-	HerdrTerminalReclaim      *bool  `json:"herdr_terminal_reclaim,omitempty"`
-	HerdrTerminalGraceMinutes *int   `json:"herdr_terminal_grace_minutes,omitempty"`
-	TaskWorkspacePreference   string `json:"task_workspace_preference,omitempty"`
+	StartRequestedTasks     *bool  `json:"start_requested_tasks,omitempty"`
+	TaskWorkspacePreference string `json:"task_workspace_preference,omitempty"`
 	// AgentReplyWakeDefault is the supervisor reply-wake policy used when an agent_send omits reply_wake on a
 	// supervised task: immediate (default), deferred or none. Empty reads as immediate.
 	AgentReplyWakeDefault string `json:"agent_reply_wake_default,omitempty"`
@@ -417,10 +406,6 @@ type Settings struct {
 	OutboundVoiceGate    *proto.OutboundVoiceGateMode `json:"outbound_voice_gate,omitempty"`
 	OutboundComposeMode  *string                      `json:"outbound_compose_mode,omitempty"`
 	OutboundDocBriefMode *string                      `json:"outbound_doc_brief_mode,omitempty"`
-	// CloseEndedTerminals: when an Agent's session ends (its task is done or cancelled, it quit by itself or was told
-	// to), its terminal tab is closed too, through the "Archive and close" path (#10355, agent_terminal_close.go).
-	// nil is off (the default): the terminal stays, as since #4754.
-	CloseEndedTerminals *bool `json:"close_ended_terminals,omitempty"`
 	// AgentCardsToOwner is the older on/off form of AgentCardSupervision (#20354), read only while
 	// AgentCardSupervision is unset: true resolves to "off", nil or false resolves to "main_only" (the default).
 	AgentCardsToOwner *bool `json:"agent_cards_to_owner,omitempty"`
@@ -460,26 +445,6 @@ type Settings struct {
 	// done", inbox_post.go). nil is on: a row only comes from the user's own request or a task they set. The Inbox
 	// Sources page's switch for it.
 	InboxPost *bool `json:"inbox_post,omitempty"`
-	// IdleCloseHours: an agent Persona started that has been idle this many hours with nothing going on is closed
-	// (tasks_idle.go); 0 turns the ordinary idle tier off, nil is 12 (the default).
-	IdleCloseHours *int `json:"idle_close_hours,omitempty"`
-	// DoneCloseMinutes: a done/idle Agent session with explicit completed work evidence may close after this many
-	// quiet minutes when no active open-to-do hold remains; 0 turns the completed tier off, nil is 30 (the default).
-	DoneCloseMinutes *int `json:"done_close_minutes,omitempty"`
-	// DirectionIdleHours: a direction lead whose round left nothing that will wake it is told once in the receipt
-	// (A), and after this many idle hours the main conversation gets one direction_idle line without a push (B,
-	// #33595); 0 turns the notice off, nil is 3 (the default).
-	DirectionIdleHours *int `json:"direction_idle_hours,omitempty"`
-	// ArchiveClosedDays: a closed session idle this many days, on no to-do or only on done ones, is archived by itself
-	// (agent_archive_auto.go, #3618); 0 turns it off, nil is 3 (the default).
-	ArchiveClosedDays *int `json:"archive_closed_days,omitempty"`
-	// KeepOpenPRSessions: protect sessions with a locally observed open PR from automatic archiving (agent_archive_auto.go,
-	// #44352); nil is true (the default).
-	KeepOpenPRSessions *bool `json:"keep_open_pr_sessions,omitempty"`
-	// ArchiveMergedPRHours: closed sessions whose associated delivery PRs are all observed merged (with no open to-do,
-	// pin, desktop-sidebar ownership, direction filing, snooze, or awaiting reply) auto-archive after this many hours
-	// (agent_archive_auto.go, #44352); 0 turns it off, nil is 2 (the default).
-	ArchiveMergedPRHours *int `json:"archive_merged_pr_hours,omitempty"`
 	// ReviewSamplePercent: the share (0–100) of the finished supervised tasks that passed the judge's own check whose
 	// review still goes to the main conversation (#3128, supervise_sample.go); the rest the judge closes. nil is 100:
 	// every finished task waits for task_review, as before.
@@ -523,37 +488,14 @@ type Settings struct {
 	ProgressAway            moduleValue `json:"progress_away_hours,omitempty"`
 	OwnerWordsTriageEnabled moduleValue `json:"owner_words_triage_enabled,omitempty"`
 	OwnerWordsTriageEvery   moduleValue `json:"owner_words_triage_every_minutes,omitempty"`
-	// InterjectBackground: a message the user sends while a Claude conversation is still answering moves what runs in
-	// the foreground (Bash commands, subagents) to the background, so the message is taken up at once instead of after
-	// them (Claude Code 2.1.139 or later, node/assistant_interject.go). nil is off (the default). A round the
-	// user did not start is moved to the background by their message either way (owner_preempt.go).
-	InterjectBackground *bool `json:"interject_background,omitempty"`
-	// ClaudeInteractive: a Claude assistant conversation runs in interactive Claude Code instead of `claude -p`
-	// (#10058, node/assistant_tui.go). nil is off (the default). Observed, not documented by Anthropic: a Claude
-	// subscription's 5-hour window lasts longer in interactive use; driving the interactive program from Persona may also
-	// be read as a different kind of use than it is, so it is the owner's opt-in.
-	ClaudeInteractive *bool `json:"claude_interactive,omitempty"`
-	TUISubmitConfirm  *bool `json:"tui_submit_confirm,omitempty"` // nil = dual-evidence submit confirmation on
-	// FollowDefaultsAcrossAgents: a conversation that follows the defaults is handed off to their launcher when they run
-	// another kind of agent (follow_handoff.go). nil is off (the default): it keeps its own agent.
-	FollowDefaultsAcrossAgents *bool `json:"follow_defaults_across_agents,omitempty"`
 	// OwnerReplyApproval enables exact, one-shot approval of server-prepared connector batches. It never creates an
 	// Always rule. PersistentOwnerActionCards independently keeps only reconstructable proposals pending indefinitely.
 	OwnerReplyApproval         *bool `json:"owner_reply_approval,omitempty"`
 	PersistentOwnerActionCards *bool `json:"persistent_owner_action_cards,omitempty"`
 	// An explicitly empty phrase list disables reply approval. Do not omit it when encoding Settings: an omitted field
 	// decodes as nil and would silently restore the default phrases after a write or restart.
-	OwnerApprovalPhrases []string `json:"owner_reply_approval_phrases"`
-	// LoadAllTools: every Persona tool of an assistant conversation is loaded up front, as before #7317. nil is off
-	// (the default): only the frequently used ones are, the rest wait behind ToolSearch (tool_loading.go).
-	LoadAllTools *bool                         `json:"load_all_tools,omitempty"`
-	ToolSurface  assistantwire.ToolSurfaceMode `json:"sota_tool_surface,omitempty"`
-	// ToolFolding is the MCP tool-folding switch (#23568); an unset value defaults on (toolfold.ToolFoldingEnabled), explicit false is the rollback.
-	ToolFolding   *bool                       `json:"tool_folding,omitempty"`
-	CodeMode      *bool                       `json:"code_mode,omitempty"` // legacy assistant.code_mode projection; nil off
-	CodeModeLevel assistantwire.CodeModeLevel `json:"code_mode_level,omitempty"`
-	// ToolFoldingSensitive selects the high-sensitivity treatment: "exclude" (default scene baseline) or "fold" (fold-only).
-	ToolFoldingSensitive string `json:"tool_folding_sensitive,omitempty"`
+	OwnerApprovalPhrases []string           `json:"owner_reply_approval_phrases"`
+	Tools                toolscope.Settings `json:"-"` // a segment: its members stay flat in the profile JSON
 	// NextSuggestions: chats that have no suggestion of their own (Persona's conversations, Codex and the other
 	// runtimes) get the next message suggested by the suggest.next model after a turn (#4644, suggest_next.go). nil is
 	// off (the default).
@@ -610,8 +552,8 @@ type Settings struct {
 	QuestionTimeoutMinutes *int `json:"question_timeout_minutes,omitempty"`
 	// ParkWatchAutoApprove admits every non-forbidden command watch without an approval card while true. Nil is off.
 	// It never changes forbidden-command refusal and never writes the exact-command approval ledger.
-	ParkWatchAutoApprove *bool `json:"park_watch_auto_approve,omitempty"`
-	watchstall.Settings        // watch-stall keys stay flat in the profile JSON
+	ParkWatchAutoApprove *bool               `json:"park_watch_auto_approve,omitempty"`
+	WatchStall           watchstall.Settings `json:"-"` // a segment, like Tools
 	// BackgroundSupervisorKeepsContext: the background supervisor is one long conversation again from its next round,
 	// keeping each later round in context, as before #7315 (rounds already run from the first turn stay on their own
 	// branches). nil is off (the default): each round starts from its first turn with only that round's facts and tools
@@ -661,6 +603,21 @@ type FormerMain struct {
 	MachineID string    `json:"machine_id"`
 	SessionID string    `json:"session_id"`
 	Until     time.Time `json:"until"`
+}
+
+// settingsFields is Settings without its codec, for that codec and for a type that embeds the profile.
+type settingsFields Settings
+
+// SettingSegments lists the parts of the profile their own packages keep (settingshape.Segment).
+func (v *Settings) SettingSegments() []settingshape.Segment {
+	return []settingshape.Segment{&v.Tools, &v.WatchStall, &v.IdleCompact, &v.MainCompact, &v.Rotation, &v.Keepalive, &v.Closing, &v.Archiving, &v.DirectionIdle, &v.FreshSegment, &v.Process, &v.Following}
+}
+
+func (v Settings) MarshalJSON() ([]byte, error) {
+	return settingshape.MarshalFlat(settingsFields(v), v.SettingSegments())
+}
+func (v *Settings) UnmarshalJSON(data []byte) error {
+	return settingshape.UnmarshalFlat(data, (*settingsFields)(v), v.SettingSegments())
 }
 
 type storedSettings = settingshape.Preserving[Settings]
@@ -739,9 +696,9 @@ func (s *Service) updateProfile(ctx context.Context, fn func(*Settings, settings
 	}
 	mcpSettings := func(v Settings) settings.MCPToolSettings {
 		v = s.effective(ctx, v)
-		return settings.NewMCPToolSettings(v.ToolFolding, v.LoadAllTools, v.WorkGuide, v.Dashboards, v.OwnerReplyApproval,
+		return settings.NewMCPToolSettings(v.Tools.Folds(), v.Tools.LoadsAll(), v.WorkGuide, v.Dashboards, v.OwnerReplyApproval,
 			v.WaitUntil != nil && *v.WaitUntil, settings.BoolOn(v.ExternalDeployVerifiers), v.MachineID, v.Main, v.mainRouteMachine(),
-			v.BackgroundSupervisor, cmp.Or(v.BackgroundSupervisorMachineID, v.MachineID), v.Leaders).WithBudgets(settings.EffectiveToolBudgets(v.ToolBudgets)).WithCodeModeLevel(assistantwire.ResolveCodeModeLevel(string(v.CodeModeLevel), v.CodeMode))
+			v.BackgroundSupervisor, cmp.Or(v.BackgroundSupervisorMachineID, v.MachineID), v.Leaders).WithBudgets(settings.EffectiveToolBudgets(v.ToolBudgets)).WithCodeModeLevel(v.Tools.CodeMode())
 	}
 	before, floor := settings.MCPToolSettings{}, ""
 	var previous Settings
@@ -1056,15 +1013,6 @@ func (s *Service) supervisedTasksQuietUnread(ctx context.Context) bool {
 	return s.settings(ctx).supervisedTasksQuietUnreadOn()
 }
 
-// interjectBackground: a message sent while a conversation answers moves its foreground work to the background
-// (interject_background, off by default). The owner's message to a round they did not start does so whatever this says
-// (owner_preempt.go).
-// claudeInteractive: Claude assistant conversations run in interactive Claude Code (claude_interactive, off by default).
-func (s *Service) claudeInteractive(ctx context.Context) bool {
-	v := s.settings(ctx).ClaudeInteractive
-	return v != nil && *v
-}
-
 var defaultOwnerApprovalPhrases = []string{"发", "同意"} // i18n-ignore: exact affirmative owner input, not displayed text
 
 func ownerReplyApprovalOn(v Settings) bool {
@@ -1085,11 +1033,6 @@ func ownerApprovalPhrase(v Settings, text string) bool {
 	}
 	phrases, err := ownerApprovalPhrases(v)
 	return err == nil && settings.OwnerApprovalPhrase(phrases, text)
-}
-
-func (s *Service) interjectBackground(ctx context.Context) bool {
-	v := s.settings(ctx).InterjectBackground
-	return v != nil && *v
 }
 
 // startRequestedTasks: task_plan starts the tasks the user asked for without waiting for "Start" (start_requested_tasks,
@@ -1405,7 +1348,7 @@ type assistantView struct {
 	WorkspaceReclaimOnPRMerged bool                    `json:"workspace_reclaim_on_pr_merged"`
 	WorkspaceReclaimOnArchive  bool                    `json:"workspace_reclaim_on_archive"`
 	SystemDefaults             *workspacenaming.Rules  `json:"system_defaults,omitempty"`
-	Settings
+	settingsFields
 	Manager                       string `json:"manager"`
 	DirectionLimit                int    `json:"direction_limit,omitempty"`
 	ConversationGroupsConditional bool   `json:"conversation_groups_conditional"`
@@ -1638,6 +1581,11 @@ type assistantView struct {
 	ScheduleLauncherFallback bool `json:"schedule_launcher_fallback"`
 }
 
+func (v assistantView) MarshalJSON() ([]byte, error) {
+	type fields assistantView
+	return settingshape.MarshalFlat(fields(v), (*Settings)(&v.settingsFields).SettingSegments())
+}
+
 // view is GET /api/v1/assistant; withArchived lists archived conversations too (flagged `archived`). It lists the
 // assistant's own conversations; a space (space "health") lists that space's instead (docs/assistant/health.md), with
 // that space's directory as Cwd.
@@ -1679,11 +1627,11 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 	v.Launcher = s.launcherNow(ctx)
 	effectiveRules, _ := workspacenaming.Effective(v.WorkspaceRules, workspacenaming.Rules{})
 	_, machineHandoffs := s.store().(machineHandoffStore)
-	rotation := idleAutoRotateOf(v)
+	keepalive := v.Keepalive.Policy()
 	policy := supervisionDigestPolicyOf(v)
 	retention, reclaimOnPRMerged, reclaimOnArchive := s.managedWorkspace().ReclaimPolicy(ctx)
 	staleThresholds := staleTodoThresholdsOf(v)
-	out := assistantView{MachineHandoffs: machineHandoffs && sp == "", WorkspaceNamingVersion: workspacenaming.Version, EffectiveWorkspaceRules: effectiveRules, SystemDefaults: new(workspacenaming.Defaults()), Settings: v, Manager: s.managerIdentity(), DirectionLimit: leadersMost, ConversationGroupsConditional: convtags.GroupWritesSupported(s.store()), PermissionDefaults: s.permissionDefaults(), Conversations: []proto.Session{}, NotesEffective: s.notes(ctx), MainTasksQuiet: quietOn(v.MainTasksQuiet), SupervisedTasksQuietUnread: v.supervisedTasksQuietUnreadOn(), FeatureChannels: featurechanneladapt.Channels(v.UILabs, v.Record, s.healthOn()),
+	out := assistantView{MachineHandoffs: machineHandoffs && sp == "", WorkspaceNamingVersion: workspacenaming.Version, EffectiveWorkspaceRules: effectiveRules, SystemDefaults: new(workspacenaming.Defaults()), settingsFields: settingsFields(v), Manager: s.managerIdentity(), DirectionLimit: leadersMost, ConversationGroupsConditional: convtags.GroupWritesSupported(s.store()), PermissionDefaults: s.permissionDefaults(), Conversations: []proto.Session{}, NotesEffective: s.notes(ctx), MainTasksQuiet: quietOn(v.MainTasksQuiet), SupervisedTasksQuietUnread: v.supervisedTasksQuietUnreadOn(), FeatureChannels: featurechanneladapt.Channels(v.UILabs, v.Record, s.healthOn()),
 		InternalFleetAutonomy:         s.hello(ctx).Assistant.InternalFleetAutonomy,
 		TodoReadMetadata:              todoReadMetadataOf(v),
 		ApprovalPlainExplain:          v.ApprovalPlainExplain != nil && *v.ApprovalPlainExplain,
@@ -1693,17 +1641,17 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		ApprovalInlinePreviewMaxChars: proto.ApprovalInlinePreviewMaxChars(v.ApprovalInlinePreviewMaxChars),
 		ApprovalMirrorTools:           approvalMirrorToolNames(v),
 		StartRequestedTasks:           quietOn(v.StartRequestedTasks), RecordingDays: recordingAudioDaysOf(v), RecordingAudioDays: recordingAudioDaysOf(v),
-		HerdrTerminalReclaim:      quietOn(v.HerdrTerminalReclaim),
-		HerdrTerminalGraceMinutes: idleclose.TerminalGraceMinutes(v.HerdrTerminalGraceMinutes),
+		HerdrTerminalReclaim:      v.Closing.Reclaims(),
+		HerdrTerminalGraceMinutes: v.Closing.GraceMinutes(),
 		RecordingTextDays:         recordingTextDaysOf(v), MinutesDays: kb.MinutesDaysFor(minutesDaysSetting(v), recordingTextDaysOf(v)),
-		IdleAutoCompact: idleAutoCompactOf(v), IdleAutoCompactMinutes: idleAutoCompactMinutesOf(v), IdleAutoCompactTokens: idleAutoCompactTokensOf(v),
-		IdleAutoCompactMainLeadsOnly: idleAutoCompactMainLeadsOnlyOf(v),
-		MainAutoCompactTokens:        mainAutoCompactTokensOf(v), MainAutoCompactTurnEnd: mainAutoCompactTurnEndOf(v),
-		IdleAutoRotate: rotation.enabled, IdleAutoRotateMinutes: rotation.minutes, IdleAutoRotateTurns: rotation.turns, IdleAutoRotateDays: rotation.days,
-		AutoFreshSegment:   s.autoFreshSegmentView(v.AutoFreshSegment),
-		AgyIdleAutoCompact: agyIdleAutoCompactOf(v), AgyIdleAutoCompactMinutes: agyIdleAutoCompactMinutesOf(v), AgyIdleAutoCompactTokens: agyIdleAutoCompactTokensOf(v),
-		CacheKeepalive: cacheKeepaliveOf(v).Enabled, CacheKeepaliveMinutes: cacheKeepaliveOf(v).IntervalMinutes, CacheKeepaliveMax: cacheKeepaliveOf(v).MaxRequests, CacheKeepaliveCloudCode: v.CacheKeepaliveCloudCode,
-		IdleReleaseMinutes: s.idleReleaseMinutes(ctx), MeetingAttendanceDefault: meetingAttendanceOf(v), KBTopics: quietOn(v.KBTopics),
+		IdleAutoCompact: v.IdleCompact.On(idlecompact.OnKey), IdleAutoCompactMinutes: v.IdleCompact.Int(idlecompact.MinutesKey), IdleAutoCompactTokens: v.IdleCompact.Int(idlecompact.TokensKey),
+		IdleAutoCompactMainLeadsOnly: v.IdleCompact.On(idlecompact.MainLeadsOnlyKey),
+		MainAutoCompactTokens:        v.MainCompact.Tokens(), MainAutoCompactTurnEnd: v.MainCompact.TurnEnd(),
+		IdleAutoRotate: v.Rotation.On(), IdleAutoRotateMinutes: v.Rotation.Int(mainchat.RotateMinutesKey), IdleAutoRotateTurns: v.Rotation.Int(mainchat.RotateTurnsKey), IdleAutoRotateDays: v.Rotation.Int(mainchat.RotateDaysKey),
+		AutoFreshSegment:   s.autoFreshSegmentView(v.FreshSegment),
+		AgyIdleAutoCompact: v.IdleCompact.On(idlecompact.AgyOnKey), AgyIdleAutoCompactMinutes: v.IdleCompact.Int(idlecompact.AgyMinutesKey), AgyIdleAutoCompactTokens: v.IdleCompact.Int(idlecompact.AgyTokensKey),
+		CacheKeepalive: keepalive.Enabled, CacheKeepaliveMinutes: keepalive.IntervalMinutes, CacheKeepaliveMax: keepalive.MaxRequests, CacheKeepaliveCloudCode: keepalive.CloudCode,
+		IdleReleaseMinutes: v.IdleCompact.Int(idlecompact.ReleaseKey), MeetingAttendanceDefault: meetingAttendanceOf(v), KBTopics: quietOn(v.KBTopics),
 		Dashboards:                  v.Dashboards != nil && *v.Dashboards,
 		MeetingTranscriptionDefault: meetingTranscriptionDefaultOf(v), MeetingGlossary: meetingGlossaryOf(v),
 		MeetingTranscriptionExtension: meetingTranscriptionExtensionOf(v), MeetingTranscriptionReady: meetingReady,
@@ -1770,15 +1718,15 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		LabsSeen:                        append([]string{}, v.LabsSeen...),
 		RecentTaskChats:                 v.RecentTaskChats != nil && *v.RecentTaskChats,
 		DeliveryGate:                    deliveryGateOf(v),
-		DoneNeedsDelivery:               deliveryGateOf(v) == deliveryGateLive, IdleCloseHours: int(idleclose.IdleAfter(v.IdleCloseHours) / time.Hour),
-		DoneCloseMinutes:               int(idleclose.DoneAfter(v.DoneCloseMinutes) / time.Minute),
-		ArchiveClosedDays:              int(s.archiveClosedAfter(ctx) / (24 * time.Hour)),
-		KeepOpenPRSessions:             archiveread.KeepOpenPRSessions(v.KeepOpenPRSessions),
-		ArchiveMergedPRHours:           int(archiveread.ArchiveMergedPRAfter(v.ArchiveMergedPRHours) / time.Hour),
+		DoneNeedsDelivery:               deliveryGateOf(v) == deliveryGateLive, IdleCloseHours: int(v.Closing.IdleAfter() / time.Hour),
+		DoneCloseMinutes:               int(v.Closing.DoneAfter() / time.Minute),
+		ArchiveClosedDays:              int(v.Archiving.ClosedAfter() / (24 * time.Hour)),
+		KeepOpenPRSessions:             v.Archiving.KeepsOpenPRs(),
+		ArchiveMergedPRHours:           int(v.Archiving.MergedAfter() / time.Hour),
 		ReviewSamplePercent:            s.reviewSamplePercent(ctx),
-		InterjectBackground:            v.InterjectBackground != nil && *v.InterjectBackground,
-		ClaudeInteractive:              v.ClaudeInteractive != nil && *v.ClaudeInteractive,
-		FollowDefaultsAcrossAgents:     v.FollowDefaultsAcrossAgents != nil && *v.FollowDefaultsAcrossAgents,
+		InterjectBackground:            v.Process.On(processpolicy.InterjectKey),
+		ClaudeInteractive:              v.Process.On(processpolicy.InteractiveKey),
+		FollowDefaultsAcrossAgents:     v.Following.AcrossAgents(),
 		OwnerReplyApproval:             ownerReplyApprovalOn(v),
 		PersistentOwnerActionCards:     persistentOwnerActionCardsOn(v),
 		OwnerApprovalPhrases:           settings.OwnerApprovalPhrasesForView(v.OwnerApprovalPhrases, defaultOwnerApprovalPhrases),
@@ -1793,7 +1741,7 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		OutboundVoiceGate:              outboundvoice.ResolveGateMode(v.OutboundVoiceGate, s.hello(ctx).Assistant.OutboundVoiceGate),
 		OutboundComposeMode:            outboundcompose.ResolveMode(v.OutboundComposeMode, s.hello(ctx).Assistant.OutboundComposeMode).String(),
 		OutboundDocBriefMode:           outboundcompose.ResolveMode(v.OutboundDocBriefMode, s.hello(ctx).Assistant.OutboundDocBriefMode).String(),
-		CloseEndedTerminals:            v.CloseEndedTerminals != nil && *v.CloseEndedTerminals,
+		CloseEndedTerminals:            v.Closing.ClosesEnded(),
 		AgentCardsToOwner:              agentCardsToOwnerOf(v),
 		AgentCardSupervision:           agentCardSupervisionOf(v),
 		AgentAutoNaming:                quietOn(v.AgentAutoNaming),
@@ -1819,7 +1767,7 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		StaleTodoOwnerAfterMinutes:     int(staleThresholds.Owner / time.Minute),
 		QuestionTimeoutMinutes:         questionTimeoutMinutesOf(v),
 		ParkWatchAutoApprove:           parkWatchAutoApproveOn(v),
-		View:                           watchstall.Projection(v.Settings),
+		View:                           watchstall.Projection(v.WatchStall),
 		UrgentRelay:                    v.UrgentRelay,
 		RelayMaxHops:                   v.relayHopLimit(),
 		RelayQueueAlertMinutes:         relaypriority.AlertMinutesOf(v.RelayQueueAlertMinutes),
@@ -2038,7 +1986,7 @@ func (s *Service) profileRoutes() {
 				out.BackgroundSeen = s.notifyLog().BackgroundSeen(ctx)
 			}
 			out.ConversationPinCapabilities = caps
-			if !isExt && fullRole(r) && space == SpaceHealth && s.healthOn() && featurechanneladapt.FromSettings(out.Channel(), out.Settings.UILabs, out.Record, featurechannel.ModuleHealth()).On(featurechannel.FeatureHealthMainChat()) {
+			if !isExt && fullRole(r) && space == SpaceHealth && s.healthOn() && featurechanneladapt.FromSettings(out.Channel(), out.settingsFields.UILabs, out.Record, featurechannel.ModuleHealth()).On(featurechannel.FeatureHealthMainChat()) {
 				out.Conversations, out.MainSessionID = s.healthTell().ProjectMainChat(ctx, out.Conversations, s.Session)
 			}
 			membership.Apply(out.Conversations, out.Manager, s.sameMachine)

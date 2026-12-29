@@ -1,0 +1,480 @@
+{
+  "accept_goal_landing_check": true,
+  "accept_unlanded_followup_required": true,
+  "agent_auto_naming": true,
+  "agent_auto_naming_interval_hours": 7,
+  "agent_auto_naming_max": 7,
+  "agent_background_search": true,
+  "agent_card_supervision": "x",
+  "agent_cards_to_owner": true,
+  "agent_conversations": [
+    {
+      "conversation_id": "x",
+      "machine_id": "x"
+    }
+  ],
+  "agent_memory_search": true,
+  "agent_notes_dispatch": true,
+  "agent_notes_dispatch_bytes": 7,
+  "agent_reply_wake_default": "x",
+  "agent_tasks": true,
+  "agents_highlights": true,
+  "agy_idle_auto_compact": true,
+  "agy_idle_auto_compact_minutes": 7,
+  "agy_idle_auto_compact_tokens": 7,
+  "approval_inline_preview": true,
+  "approval_inline_preview_max_chars": 7,
+  "approval_mirror_main": true,
+  "approval_mirror_tools": [
+    "x"
+  ],
+  "approval_plain_explain": true,
+  "archive_closed_days": 7,
+  "archive_merged_pr_hours": 7,
+  "auto_approve_reversible_settings": true,
+  "auto_fresh_segment": {
+    "enabled": true,
+    "idle_minutes": 7,
+    "min_compactions": 7,
+    "max_items": 7,
+    "max_tokens": 7
+  },
+  "auto_review_focus_prompt": "x",
+  "auto_supervision_messages": true,
+  "auto_supervision_mode": "x",
+  "autopull_idle_directions": true,
+  "autopull_replenish_idle_directions": true,
+  "background_supervisor": "x",
+  "background_supervisor_announced": true,
+  "background_supervisor_at": "2026-01-02T03:04:05Z",
+  "background_supervisor_keeps_context": true,
+  "background_supervisor_machine_id": "x",
+  "briefing_waits": true,
+  "cache_keepalive": true,
+  "cache_keepalive_cloud_code": {
+    "enabled": true,
+    "fast_interval_minutes": 7,
+    "interval_minutes": 7,
+    "min_context_tokens": 7
+  },
+  "cache_keepalive_max": 7,
+  "cache_keepalive_minutes": 7,
+  "chat_reply_hinted": true,
+  "chat_reply_muted_chats": [
+    {
+      "chat": "x",
+      "title": "x"
+    }
+  ],
+  "chat_reply_relay": true,
+  "claude_interactive": true,
+  "close_ended_terminals": true,
+  "code_mode": true,
+  "code_mode_level": "write",
+  "code_projects": true,
+  "collaboration_role_catalog": [
+    {
+      "role": "x",
+      "name": "x",
+      "purpose": "x",
+      "avoid": "x",
+      "kind": "on",
+      "capability": "x",
+      "runtime": "x",
+      "model": "x",
+      "delegation_mode": "x",
+      "readonly": true,
+      "worktree": true,
+      "default_contract": {
+        "commit": true,
+        "artifact": true,
+        "verdict": true,
+        "summary": true
+      }
+    }
+  ],
+  "collaboration_roles": true,
+  "conversation_groups": [
+    {
+      "tag": "x",
+      "color": "x"
+    }
+  ],
+  "conversation_order": [
+    "x"
+  ],
+  "conversation_tag_filters": [
+    "x"
+  ],
+  "conversation_topics_auto": true,
+  "conversation_topics_context": true,
+  "covered_by_task": true,
+  "cross_space_borrow_enabled": true,
+  "daemon_alert_targets": [
+    "x"
+  ],
+  "dashboards": true,
+  "default_permission_mode": "x",
+  "delivery_gate": "x",
+  "dictation_transcription_extension": "x",
+  "dictation_transcription_install": "x",
+  "dictation_transcription_mode": "x",
+  "direction_idle_hours": 7,
+  "dispatch_policy": {
+    "rules": [
+      {
+        "conversation_class": "x",
+        "deny": [
+          "x"
+        ],
+        "message": "x"
+      }
+    ],
+    "expires_at": "2026-01-02T03:04:05Z"
+  },
+  "done_close_minutes": 7,
+  "done_needs_delivery": true,
+  "empty_turn_nudge": true,
+  "empty_turn_nudge_max_attempts": 7,
+  "extension_instructions_mode": "x",
+  "external_deploy_verifiers": true,
+  "factbooks": [
+    {
+      "slug": "x",
+      "title": "x",
+      "description": "x",
+      "scope": {
+        "executor": "x",
+        "machine": [
+          "x"
+        ],
+        "project": [
+          "x"
+        ],
+        "personal": true
+      },
+      "extension_self_write": true,
+      "allowed_extensions": [
+        "x"
+      ]
+    }
+  ],
+  "feature_channel": "x",
+  "feature_kept_previous": [
+    "x"
+  ],
+  "feature_seen_stage": {
+    "x": "x"
+  },
+  "focused_directions": true,
+  "fold_routine_relay_replies": true,
+  "follow_defaults_across_agents": true,
+  "former_main": [
+    {
+      "machine_id": "x",
+      "session_id": "x",
+      "until": "2026-01-02T03:04:05Z"
+    }
+  ],
+  "handoff_requires_structure": true,
+  "health_main_chat": true,
+  "health_strength_atlas": true,
+  "herdr_terminal_grace_minutes": 7,
+  "herdr_terminal_reclaim": true,
+  "hide_leader_view_bar": true,
+  "idle_auto_compact": true,
+  "idle_auto_compact_main_leads_only": true,
+  "idle_auto_compact_minutes": 7,
+  "idle_auto_compact_tokens": 7,
+  "idle_auto_rotate": true,
+  "idle_auto_rotate_days": 7,
+  "idle_auto_rotate_minutes": 7,
+  "idle_auto_rotate_turns": 7,
+  "idle_close_hours": 7,
+  "idle_release_minutes": 7,
+  "inbox_post": true,
+  "inbox_recheck_minutes": 7,
+  "inbox_signals": true,
+  "inbox_todo_forward": true,
+  "inbox_translate_enabled": true,
+  "inbox_triage_cooldown_minutes": 7,
+  "inbox_triage_enabled": true,
+  "integrations_v2": true,
+  "intelligent_ui_v1": true,
+  "interject_background": true,
+  "kb_topic_tree": true,
+  "kb_topics": true,
+  "keep_open_pr_sessions": true,
+  "labs_seen": [
+    "x"
+  ],
+  "larkx_guest_full_session_unrestricted": true,
+  "launcher": "x",
+  "leader_acceptance_prompt": "x",
+  "leaders": [
+    "x"
+  ],
+  "limit_fallbacks": [
+    "x"
+  ],
+  "limit_fallbacks_off": true,
+  "load_all_tools": true,
+  "machine_fallback_minutes": 7,
+  "machine_fallbacks": [
+    "x"
+  ],
+  "machine_id": "x",
+  "main": "x",
+  "main_auto_compact_tokens": 7,
+  "main_auto_compact_turn_end": true,
+  "main_background_folded": true,
+  "main_background_holds_turn": true,
+  "main_background_to_notifications": true,
+  "main_compact_window": 7,
+  "main_context_menu": true,
+  "main_handoff_skips_background": true,
+  "main_machine_id": "x",
+  "main_rotated_from": {
+    "machine_id": "x",
+    "session_id": "x"
+  },
+  "main_selection": "x",
+  "main_supervises_own_tasks": true,
+  "main_tasks_quiet": true,
+  "max_rework_rounds": 7,
+  "meeting_attendance_default": "x",
+  "meeting_glossary": [
+    "x"
+  ],
+  "meeting_limit_minutes": 7,
+  "meeting_live_explainer": true,
+  "meeting_live_explainer_context": "x",
+  "meeting_private_ask_enabled": true,
+  "meeting_private_ask_mode": "x",
+  "meeting_quiet_auto_end": true,
+  "meeting_quiet_minutes": 7,
+  "meeting_room_web_read": true,
+  "meeting_transcription_default": "x",
+  "meeting_transcription_extension": "x",
+  "meeting_transcription_install": "x",
+  "memory_applicability": true,
+  "memory_dreaming": true,
+  "memory_entity_non_main": true,
+  "memory_extension_standing_bytes": 7,
+  "memory_handoff_standing": true,
+  "memory_turn_display": true,
+  "minutes_days": 7,
+  "next_suggestions": true,
+  "notes": "x",
+  "orchestration_policy": "x",
+  "outbound_compose_mode": "x",
+  "outbound_doc_brief_mode": "x",
+  "outbound_voice_gate": "x",
+  "owner_aliases": [
+    "x"
+  ],
+  "owner_reply_approval": true,
+  "owner_reply_approval_phrases": [
+    "x"
+  ],
+  "owner_words_triage_enabled": true,
+  "owner_words_triage_every_minutes": true,
+  "park_watch_auto_approve": true,
+  "permission_tier": "x",
+  "persistent_owner_action_cards": true,
+  "pinned_conversations": [
+    {
+      "conversation_id": "x",
+      "machine_id": "x"
+    }
+  ],
+  "pinned_directions_migrated": true,
+  "pinned_skill_summary_bytes": 7,
+  "pinned_skill_summary_item_bytes": 7,
+  "pr_events_route_to_agent": true,
+  "prioritize_owner_requests": true,
+  "progress_away_hours": true,
+  "promise_check": true,
+  "prompt_context_dedup": true,
+  "prompt_direct": true,
+  "prompt_runtime_slim": true,
+  "prompt_worker_slim": true,
+  "question_timeout_minutes": 7,
+  "readable_work_rows": true,
+  "readonly_mode": "x",
+  "recent_task_chats": true,
+  "recording_audio_days": 7,
+  "recording_days": 7,
+  "recording_text_days": 7,
+  "relay_max_hops": 7,
+  "relay_no_interrupt_owner_turn": true,
+  "relay_queue_alert_minutes": 7,
+  "require_owner_acceptance": true,
+  "restart_auto_resume": true,
+  "review_report": true,
+  "review_sample_percent": 7,
+  "routine_relay_push_quiet": true,
+  "rpg_role_icons": true,
+  "rule_suggestions_enabled": true,
+  "rulebooks": [
+    {
+      "slug": "x",
+      "title": "x",
+      "description": "x",
+      "groups": [
+        "x"
+      ],
+      "max_lines": 7,
+      "max_bytes": 7,
+      "snapshot_max_bytes": 7,
+      "scope": {
+        "executor": "x",
+        "machine": [
+          "x"
+        ],
+        "project": [
+          "x"
+        ],
+        "personal": true
+      },
+      "audience": {
+        "roles": [
+          "x"
+        ],
+        "project": "x",
+        "inject_snapshot": true
+      },
+      "writers": {
+        "roles": [
+          "x"
+        ],
+        "app_ui": true
+      },
+      "header_notice": "x",
+      "materialize": {
+        "enabled": true,
+        "machine_id": "x",
+        "target_slug": "x"
+      }
+    }
+  ],
+  "schedule_conclusion_relay": true,
+  "schedule_launcher_fallback": true,
+  "schedules_paused": true,
+  "selection_menu": true,
+  "sentinel_recovery": true,
+  "sentinel_recovery_max_nudges": 7,
+  "session_insights": true,
+  "settings_v2": true,
+  "side_workspace": true,
+  "sidebar_derived_click_popover": true,
+  "sidebar_derived_nav": true,
+  "sidebar_keep_place": true,
+  "sota_tool_surface": "compact",
+  "space_local_review_enabled": true,
+  "stale_todo_after_minutes": 7,
+  "stale_todo_brief_after_minutes": 7,
+  "stale_todo_enabled": true,
+  "stale_todo_owner_after_minutes": 7,
+  "stale_todo_unstarted_after_minutes": 7,
+  "start_defaults": {
+    "rules": [
+      {
+        "when": {
+          "supervisor": [
+            "x"
+          ],
+          "role": "x",
+          "readonly": true,
+          "directions": [
+            "x"
+          ],
+          "projects": [
+            "x"
+          ]
+        },
+        "applies_when": {
+          "supervisor": [
+            "x"
+          ],
+          "role": "x",
+          "readonly": true,
+          "directions": [
+            "x"
+          ],
+          "projects": [
+            "x"
+          ]
+        },
+        "then": {
+          "presets": [
+            {
+              "name": ""
+            }
+          ],
+          "candidates": [
+            {
+              "name": ""
+            }
+          ],
+          "effort": "x",
+          "ultracode": true,
+          "agy_mode": "x",
+          "goal": "x",
+          "plan_first": true
+        }
+      }
+    ],
+    "expires_at": "2026-01-02T03:04:05Z",
+    "by": "x"
+  },
+  "start_requested_tasks": true,
+  "supervised_tasks_quiet_unread": true,
+  "supervision_batch_minutes": 7,
+  "supervision_dedup_window_minutes": 7,
+  "supervision_digest_enabled": true,
+  "supervision_direction_denoise": true,
+  "supervision_todo_interval_minutes": 7,
+  "supervision_triage": true,
+  "switch_reference_handoff": true,
+  "task_detail_tabs": true,
+  "task_lessons": true,
+  "task_workspace_preference": "x",
+  "tasks_kernel": true,
+  "timeline_highlights": true,
+  "timezone": "x",
+  "timezone_picked": true,
+  "todo_detail_layout": true,
+  "todos_v2": true,
+  "todos_v2_auto_seen": "x",
+  "todos_v2_can_wait_sla_hours": 7,
+  "todos_v2_digest_window_minutes": 7,
+  "todos_v2_fold_children": true,
+  "todos_v2_pending_review_sla_hours": 7,
+  "todos_v2_quiet_hours": "x",
+  "tool_discovery_budget_bytes": 7,
+  "tool_folding": true,
+  "tool_folding_sensitive": "fold",
+  "tool_startup_budget_bytes": 7,
+  "tui_submit_confirm": true,
+  "urgent_relay": true,
+  "usage_task_outcomes": true,
+  "verify_drawer": true,
+  "visual_answers_density": "x",
+  "visual_answers_lane2b": true,
+  "visual_evidence_any_path": true,
+  "wait_until": true,
+  "watch_max_wait_minutes": 7,
+  "watch_stall_after_minutes": 7,
+  "watch_stall_escalate_minutes": 7,
+  "watch_stall_guard": true,
+  "weekly_review": true,
+  "work_guide": true,
+  "workspace_checkpoint_rewind": true,
+  "workspace_rules": {
+    "base_directory": "x",
+    "task_directory_template": "x",
+    "branch_template": "x"
+  },
+  "worktree_build_cache": true
+}

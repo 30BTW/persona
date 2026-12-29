@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	_ "github.com/nwverse/persona/server/internal/assistant/settingsmeta" // links every package that describes a setting
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/proto"
 )

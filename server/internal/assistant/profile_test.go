@@ -24,26 +24,28 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
+// probeProfileWrite adds two members this build does not know to the stored profile. The returned check reads the profile
+// back and fails if a write since then changed them.
 func probeProfileWrite(t *testing.T, store Store) func() Settings {
 	t.Helper()
-	type probe struct {
-		Settings
-		Future  json.RawMessage `json:"future_policy"`
-		Retired *bool           `json:"retired_choice"`
-	}
-	var before Settings
-	if _, err := store.Setting(t.Context(), settingsKey, &before); err != nil {
+	const future, retired = `{"steps":[null,false,9007199254740993]}`, `false`
+	row := map[string]json.RawMessage{}
+	if _, err := store.Setting(t.Context(), settingsKey, &row); err != nil {
 		t.Fatal(err)
 	}
-	const future = `{"steps":[null,false,9007199254740993]}`
-	mustDo(t, store.PutSetting(t.Context(), settingsKey, probe{before, json.RawMessage(future), new(false)}))
+	row["future_policy"], row["retired_choice"] = json.RawMessage(future), json.RawMessage(retired)
+	mustDo(t, store.PutSetting(t.Context(), settingsKey, row))
 	return func() Settings {
 		t.Helper()
-		var after probe
-		if _, err := store.Setting(t.Context(), settingsKey, &after); err != nil || string(mustJSON(after.Future)) != future || after.Retired == nil || *after.Retired {
-			t.Fatalf("profile write changed unknown fields: future=%s retired=%v err=%v", after.Future, after.Retired, err)
+		after := map[string]json.RawMessage{}
+		var saved Settings
+		if _, err := store.Setting(t.Context(), settingsKey, &after); err != nil || string(after["future_policy"]) != future || string(after["retired_choice"]) != retired {
+			t.Fatalf("profile write changed unknown fields: future=%s retired=%s err=%v", after["future_policy"], after["retired_choice"], err)
 		}
-		return after.Settings
+		if _, err := store.Setting(t.Context(), settingsKey, &saved); err != nil {
+			t.Fatal(err)
+		}
+		return saved
 	}
 }
 

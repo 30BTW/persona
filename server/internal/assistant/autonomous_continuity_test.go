@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -1237,8 +1238,8 @@ func TestMaxReworkRoundsConfigAndEnforcement(t *testing.T) {
 		if reversibleSettingAutoApproved(maxReworkRoundsKey) {
 			t.Fatal("assistant.max_rework_rounds must not be auto-approved")
 		}
-		if got := settingTitles[maxReworkRoundsKey]; got != "title_max_rework_rounds" {
-			t.Fatalf("settingTitles[%q] = %q, want title_max_rework_rounds", maxReworkRoundsKey, got)
+		if got := settings.CardTitleKey(maxReworkRoundsKey); got != "title_max_rework_rounds" {
+			t.Fatalf("settings.CardTitleKey(%q) = %q, want title_max_rework_rounds", maxReworkRoundsKey, got)
 		}
 		yes := true
 		f := newFakeHub().withMachine()

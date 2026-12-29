@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/idlecompact"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -21,43 +23,46 @@ import (
 func TestIdleReleasePolicyOnlyOnceSaved(t *testing.T) {
 	ctx := context.Background()
 	s := newTestService(t, newFakeHub().withMachine())
-	got := s.idleCompactionPolicy(ctx)
+	got := s.settings(ctx).IdleCompact.MainPolicy()
 	if got != (assistantwire.IdleCompaction{Enabled: true, IdleMinutes: 30, ContextTokens: 300000}) {
 		t.Fatalf("default policy: %+v", got)
 	}
 	if raw, _ := json.Marshal(got); strings.Contains(string(raw), "release") {
 		t.Fatalf("default policy sent release fields: %s", raw)
 	}
-	if s.idleReleaseMinutes(ctx) != 20 {
-		t.Fatalf("default release minutes: %d", s.idleReleaseMinutes(ctx))
+	if s.settings(ctx).IdleCompact.Int(idlecompact.ReleaseKey) != 20 {
+		t.Fatalf("default release minutes: %d", s.settings(ctx).IdleCompact.Int(idlecompact.ReleaseKey))
 	}
 
 	tokens := 200000
-	setSettings(t, s, func(v *Settings) { v.IdleAutoCompactTokens = &tokens })
-	if got := s.idleCompactionPolicy(ctx); got.ReleaseTokens != tokens || got.ReleaseMinutes != 0 {
+	setSettings(t, s, func(v *Settings) { v.IdleCompact.SetInt(idlecompact.TokensKey, tokens) })
+	if got := s.settings(ctx).IdleCompact.MainPolicy(); got.ReleaseTokens != tokens || got.ReleaseMinutes != 0 {
 		t.Fatalf("saved tokens: %+v", got)
 	}
 	off := false
-	setSettings(t, s, func(v *Settings) { v.IdleAutoCompact = &off })
-	if got := s.idleCompactionPolicy(ctx); got.Enabled || got.ReleaseTokens != tokens {
+	setSettings(t, s, func(v *Settings) { v.IdleCompact.Turn(idlecompact.OnKey, off) })
+	if got := s.settings(ctx).IdleCompact.MainPolicy(); got.Enabled || got.ReleaseTokens != tokens {
 		t.Fatalf("the pre-delivery switch must not turn off the release-time threshold: %+v", got)
 	}
 	minutes := 45
-	setSettings(t, s, func(v *Settings) { v.IdleReleaseMinutes = &minutes })
-	if got := s.idleCompactionPolicy(ctx); got.ReleaseMinutes != minutes || got.ReleaseTokens != tokens {
+	setSettings(t, s, func(v *Settings) { v.IdleCompact.SetInt(idlecompact.ReleaseKey, minutes) })
+	if got := s.settings(ctx).IdleCompact.MainPolicy(); got.ReleaseMinutes != minutes || got.ReleaseTokens != tokens {
 		t.Fatalf("saved minutes: %+v", got)
 	}
 	// Configuring assistant.main_auto_compact_tokens must not alter idle/pre-release thresholds.
 	mainTurnTokens := 350000
-	setSettings(t, s, func(v *Settings) { v.MainAutoCompactTokens = &mainTurnTokens })
-	if got := s.idleCompactionPolicy(ctx); got.ContextTokens != tokens || got.ReleaseMinutes != minutes || got.ReleaseTokens != tokens {
+	setSettings(t, s, func(v *Settings) { v.MainCompact.SetTokens(mainTurnTokens) })
+	if got := s.settings(ctx).IdleCompact.MainPolicy(); got.ContextTokens != tokens || got.ReleaseMinutes != minutes || got.ReleaseTokens != tokens {
 		t.Fatalf("main_auto_compact_tokens must not change idle/release policy: %+v", got)
 	}
 
 	badMinutes, badTokens := 60, 5
-	setSettings(t, s, func(v *Settings) { v.IdleReleaseMinutes, v.IdleAutoCompactTokens = &badMinutes, &badTokens })
-	if got := s.idleCompactionPolicy(ctx); got.ReleaseMinutes != 0 || got.ReleaseTokens != 0 || s.idleReleaseMinutes(ctx) != 20 {
-		t.Fatalf("out-of-range saved values: %+v, minutes in effect %d", got, s.idleReleaseMinutes(ctx))
+	setSettings(t, s, func(v *Settings) {
+		v.IdleCompact.SetInt(idlecompact.ReleaseKey, badMinutes)
+		v.IdleCompact.SetInt(idlecompact.TokensKey, badTokens)
+	})
+	if got := s.settings(ctx).IdleCompact.MainPolicy(); got.ReleaseMinutes != 0 || got.ReleaseTokens != 0 || s.settings(ctx).IdleCompact.Int(idlecompact.ReleaseKey) != 20 {
+		t.Fatalf("out-of-range saved values: %+v, minutes in effect %d", got, s.settings(ctx).IdleCompact.Int(idlecompact.ReleaseKey))
 	}
 }
 
@@ -99,17 +104,17 @@ func TestIdleReleaseSettingsToolAndAPI(t *testing.T) {
 	if out, isErr := tool(`{"action":"set","key":"assistant.idle_release_minutes","value":45}`); isErr {
 		t.Fatalf("valid change: %q", out)
 	}
-	if got, _ := tool(`{"action":"get","key":"assistant.idle_release_minutes"}`); got != "45" || s.idleCompactionPolicy(ctx).ReleaseMinutes != 45 {
-		t.Fatalf("approved value: %q, policy %+v", got, s.idleCompactionPolicy(ctx))
+	if got, _ := tool(`{"action":"get","key":"assistant.idle_release_minutes"}`); got != "45" || s.settings(ctx).IdleCompact.MainPolicy().ReleaseMinutes != 45 {
+		t.Fatalf("approved value: %q, policy %+v", got, s.settings(ctx).IdleCompact.MainPolicy())
 	}
-	if settingTitles["assistant.idle_release_minutes"] != "title_idle_release_minutes" {
+	if settings.CardTitleKey("assistant.idle_release_minutes") != "title_idle_release_minutes" {
 		t.Fatal("no approval-card title for assistant.idle_release_minutes")
 	}
 
 	// Saving the default token count while unset is a change: it makes 300000 the release-time threshold too.
 	approve("")
-	if out, isErr := tool(`{"action":"set","key":"assistant.idle_auto_compact_tokens","value":300000}`); isErr || s.idleCompactionPolicy(ctx).ReleaseTokens != 300000 {
-		t.Fatalf("saving the default tokens: %q error=%v, policy %+v", out, isErr, s.idleCompactionPolicy(ctx))
+	if out, isErr := tool(`{"action":"set","key":"assistant.idle_auto_compact_tokens","value":300000}`); isErr || s.settings(ctx).IdleCompact.MainPolicy().ReleaseTokens != 300000 {
+		t.Fatalf("saving the default tokens: %q error=%v, policy %+v", out, isErr, s.settings(ctx).IdleCompact.MainPolicy())
 	}
 	if out, isErr := tool(`{"action":"set","key":"assistant.idle_auto_compact_tokens","value":300000}`); isErr || len(s.pendingQuestions()) != 0 {
 		t.Fatalf("saving the saved value again should be a no-op: %q error=%v", out, isErr)
@@ -126,10 +131,10 @@ func TestIdleReleaseSettingsToolAndAPI(t *testing.T) {
 			t.Fatalf("invalid PUT %s: %d %s", body, rec.Code, rec.Body.String())
 		}
 	}
-	if rec := put(`{"idle_release_minutes":30}`); rec.Code != http.StatusOK || s.idleReleaseMinutes(ctx) != 30 {
+	if rec := put(`{"idle_release_minutes":30}`); rec.Code != http.StatusOK || s.settings(ctx).IdleCompact.Int(idlecompact.ReleaseKey) != 30 {
 		t.Fatalf("valid PUT: %d %s", rec.Code, rec.Body.String())
 	}
-	if rec := put(`{"notes":"unrelated setting"}`); rec.Code != http.StatusOK || s.idleReleaseMinutes(ctx) != 30 {
+	if rec := put(`{"notes":"unrelated setting"}`); rec.Code != http.StatusOK || s.settings(ctx).IdleCompact.Int(idlecompact.ReleaseKey) != 30 {
 		t.Fatal("a partial PUT reset idle_release_minutes")
 	}
 	rec := httptest.NewRecorder()

@@ -9,6 +9,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/convpins"
 	"github.com/nwverse/persona/server/internal/assistant/maincompact"
 	"github.com/nwverse/persona/server/internal/assistant/matter/truth"
+	"github.com/nwverse/persona/server/internal/assistant/settings/idlecompact"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -80,7 +81,7 @@ func (s *Service) mainAutoCompactTurnSettled(ctx context.Context, machine, sid s
 }
 
 func mainAutoCompactPolicyOf(cfg Settings) maincompact.Policy {
-	return maincompact.NewPolicy(idleAutoCompactOf(cfg), mainAutoCompactTurnEndOf(cfg), mainAutoCompactTokensOf(cfg), mainCompactWindowOf(cfg))
+	return maincompact.NewPolicy(cfg.IdleCompact.On(idlecompact.OnKey), cfg.MainCompact.TurnEnd(), cfg.MainCompact.Tokens(), mainCompactWindowOf(cfg))
 }
 
 // isMainSession reports whether (machine, sid) is the currently configured main conversation.
@@ -149,22 +150,6 @@ func (s *Service) readMainSession(ctx context.Context, machine, sid string) (pro
 		return sess, true
 	}
 	return s.session(ctx, machine, sid)
-}
-
-func validMainAutoCompactTokens(n int) bool { return maincompact.ValidTokens(n) }
-
-func mainAutoCompactTokensOf(v Settings) int { return maincompact.TokensOf(v.MainAutoCompactTokens) }
-
-func (s *Service) mainAutoCompactTokens(ctx context.Context) int {
-	return mainAutoCompactTokensOf(s.settings(ctx))
-}
-
-func mainAutoCompactTurnEndOf(v Settings) bool {
-	return v.MainAutoCompactTurnEnd != nil && *v.MainAutoCompactTurnEnd
-}
-
-func (s *Service) mainAutoCompactTurnEnd(ctx context.Context) bool {
-	return mainAutoCompactTurnEndOf(s.settings(ctx))
 }
 
 func (h *autoCompactHost) AuditWaits(ctx context.Context, machine, sid, summary string) {

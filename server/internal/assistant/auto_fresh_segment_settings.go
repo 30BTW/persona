@@ -1,7 +1,6 @@
 package assistant
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -64,7 +63,7 @@ func (s *Service) autoFreshSegmentPolicy() segmentrotate.Policy {
 	if !ok {
 		return segmentrotate.Policy{}
 	}
-	policy, err := s.autoFreshSegmentPolicyFor(v.AutoFreshSegment)
+	policy, err := s.autoFreshSegmentPolicyFor(v.FreshSegment)
 	if err != nil {
 		if book.NoteConfigWarning(err.Error()) {
 			s.logf("assistant: auto_fresh_segment disabled due to invalid config: %v", err)
@@ -85,7 +84,7 @@ func (s *Service) autoFreshRoles(ctx context.Context) autofresh.Roles {
 // autoFreshSegmentPolicy honours, as the receipt always has.
 func (s *Service) autoFreshRotates(ctx context.Context, machine string, sid string) bool {
 	v := s.settings(ctx)
-	policy, err := s.autoFreshSegmentPolicyFor(v.AutoFreshSegment)
+	policy, err := s.autoFreshSegmentPolicyFor(v.FreshSegment)
 	return err == nil && policy.Enabled() && policy.AllowsSession(sid, isMainSession(v, machine, sid), s.supervisionRoleOf(ctx, sid).IsLeader())
 }
 
@@ -98,18 +97,15 @@ func (s *Service) autoFreshTargetMachine(ctx context.Context, sid string) string
 	return s.directionMachineNow(ctx, sid)
 }
 
-func (s *Service) autoFreshSegmentPolicyFor(saved *assistantwire.AutoFreshSegmentPatch) (segmentrotate.Policy, error) {
-	cfg, err := readAutoFreshSegmentConfig(s.repositoryConfig)
+func (s *Service) autoFreshSegmentPolicyFor(saved segmentrotate.Settings) (segmentrotate.Policy, error) {
+	file, err := readAutoFreshSegmentConfig(s.repositoryConfig)
 	if err != nil {
 		return segmentrotate.Policy{}, err
 	}
-	if saved != nil {
-		cfg = cfg.WithSettings(*saved)
-	}
-	return cfg.Resolve(), cfg.Validate()
+	return saved.Policy(file)
 }
 
-func (s *Service) autoFreshSegmentView(saved *assistantwire.AutoFreshSegmentPatch) *assistantwire.AutoFreshSegmentSettings {
+func (s *Service) autoFreshSegmentView(saved segmentrotate.Settings) *assistantwire.AutoFreshSegmentSettings {
 	p, err := s.autoFreshSegmentPolicyFor(saved)
 	if err != nil {
 		return nil
@@ -118,19 +114,11 @@ func (s *Service) autoFreshSegmentView(saved *assistantwire.AutoFreshSegmentPatc
 }
 
 func (s *Service) applyAutoFreshSegment(v *Settings, patch assistantwire.AutoFreshSegmentPatch) (segmentrotate.Policy, error) {
-	if saved := v.AutoFreshSegment; saved != nil {
-		patch.Enabled = cmp.Or(patch.Enabled, saved.Enabled)
-		patch.IdleMinutes = cmp.Or(patch.IdleMinutes, saved.IdleMinutes)
-		patch.MinCompactions = cmp.Or(patch.MinCompactions, saved.MinCompactions)
-		patch.MaxItems = cmp.Or(patch.MaxItems, saved.MaxItems)
-		patch.MaxTokens = cmp.Or(patch.MaxTokens, saved.MaxTokens)
-	}
-	p, err := s.autoFreshSegmentPolicyFor(&patch)
+	file, err := readAutoFreshSegmentConfig(s.repositoryConfig)
 	if err != nil {
-		return p, fmt.Errorf("%w: %v", segmentrotate.ErrAutoFreshSegmentPatch, err)
+		return segmentrotate.Policy{}, fmt.Errorf("%w: %v", segmentrotate.ErrAutoFreshSegmentPatch, err)
 	}
-	v.AutoFreshSegment = &patch
-	return p, nil
+	return v.FreshSegment.Apply(file, patch)
 }
 
 func (s *Service) autoFreshSegmentSetting(actions []string) ownSetting {
@@ -138,7 +126,7 @@ func (s *Service) autoFreshSegmentSetting(actions []string) ownSetting {
 		Setting:   settings.ManagerEntry(settings.AutoFreshSegmentKey, actions),
 		cardTitle: func(l i18n.Lang) string { return i18n.T(l, "assistant-settings_tool.title_auto_fresh_segment") },
 		get: func(ctx context.Context) (string, error) {
-			p, err := s.autoFreshSegmentPolicyFor(s.settings(ctx).AutoFreshSegment)
+			p, err := s.autoFreshSegmentPolicyFor(s.settings(ctx).FreshSegment)
 			return string(reversibleSettingJSON(segmentrotate.FreshSegmentValues(p))), err
 		},
 		set: s.setAutoFreshSegment,
@@ -151,7 +139,7 @@ func (s *Service) setAutoFreshSegment(ctx context.Context, raw json.RawMessage) 
 		return nil, err
 	}
 	v := s.settings(ctx)
-	before, err := s.autoFreshSegmentPolicyFor(v.AutoFreshSegment)
+	before, err := s.autoFreshSegmentPolicyFor(v.FreshSegment)
 	if err != nil {
 		return nil, err
 	}
@@ -172,7 +160,7 @@ func (s *Service) setAutoFreshSegment(ctx context.Context, raw json.RawMessage) 
 		},
 		apply: func(ctx context.Context) (string, error) {
 			_, err := s.updateSettings(ctx, func(v *Settings) error {
-				current, err := s.autoFreshSegmentPolicyFor(v.AutoFreshSegment)
+				current, err := s.autoFreshSegmentPolicyFor(v.FreshSegment)
 				if err != nil {
 					return err
 				}

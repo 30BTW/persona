@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings/processpolicy"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -28,7 +29,7 @@ func TestSendParamsClaudeInteractive(t *testing.T) {
 	}
 	f.setSessions("server", proto.Session{SessionID: sess.SessionID, Assistant: true})
 	on := true
-	setSettings(t, s, func(v *Settings) { v.ClaudeInteractive = &on })
+	setSettings(t, s, func(v *Settings) { v.Process.Turn(processpolicy.InteractiveKey, on) })
 	params, err := s.SendParams(ctx, SendParams{MachineID: "server", SessionID: sess.SessionID, Params: map[string]any{"text": "next"}})
 	if err != nil || params["claude_interactive"] != true {
 		t.Fatalf("app send while on: %v %v", params, err)
@@ -68,17 +69,17 @@ func TestClaudeInteractiveSetting(t *testing.T) {
 			t.Errorf("About does not say %q: %s", w, found.About)
 		}
 	}
-	if s.claudeInteractive(ctx) {
+	if s.settings(ctx).Process.On(processpolicy.InteractiveKey) {
 		t.Fatal("on before it was set")
 	}
-	change, err := s.setClaudeInteractive(ctx, []byte("true"))
+	change, err := s.setProcessSwitch(processpolicy.InteractiveKey, "%v")(ctx, []byte("true"))
 	if err != nil || change.apply == nil {
 		t.Fatalf("change %+v %v", change, err)
 	}
 	if _, err := change.apply(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if !s.claudeInteractive(ctx) {
+	if !s.settings(ctx).Process.On(processpolicy.InteractiveKey) {
 		t.Fatal("set did not turn it on")
 	}
 }

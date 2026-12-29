@@ -86,8 +86,9 @@ func (s *Service) capabilityCatalog(ctx context.Context) tooltelemetry.Catalog {
 	tools, agents, assistantOnly := s.mcpCatalog(ctx, true)
 	space := exttools.FilterMainSpace(slices.Clone(tools), s.ext, "space")
 	visibility, _ := s.toolVisibilityPolicies(ctx)
-	return tooltelemetry.NewCatalog(tools, space, visibility, s.ToolFoldingOn(ctx), s.loadAllTools(ctx), s.ToolFoldingSensitiveMode(ctx), agents, assistantOnly).
-		WithSOTASurface(s.fleet.telemetry, s.sotaToolSurfaceOn(ctx), s.settings(ctx).Main, s.toolLanguage(ctx), s.mcpChanges.MatchesRevision).WithBudgets(s.settings(ctx).ToolBudgets)
+	cfg := s.settings(ctx)
+	return tooltelemetry.NewCatalog(tools, space, visibility, cfg.Tools.Folds(), cfg.Tools.LoadsAll(), cfg.Tools.SensitiveMode(), agents, assistantOnly).
+		WithSOTASurface(s.fleet.telemetry, s.sotaToolSurfaceOn(ctx), cfg.Main, s.toolLanguage(ctx), s.mcpChanges.MatchesRevision).WithBudgets(cfg.ToolBudgets)
 }
 
 // phoneToolTries is how many times a tool list asks the hub for the phone's tools, phoneToolRetry apart, before it takes the ones the hub last listed (#6422); tests shorten the wait.
@@ -301,7 +302,8 @@ func (s *Service) sessionMCPToolsVisible(ctx context.Context, machine, session s
 		callerSpace, spaceKnown, binding := s.extensionSpaceCall(ctx, machine, session)
 		visitorID := s.visitor(ctx, machine, session)
 		tools = exttools.FilterSpaceTools(ctx, tools, s.ext, exttools.NewSpaceCall(assistant, callerSpace, spaceKnown, session, false, visitorID != ""), binding)
-		tools = foldadapt.FilterBaselineForToolSet(toolSetOf(ctx), s.ToolFoldingOn(ctx), tools, s.toolFoldingScene(ctx, machine, session, assistant, false, tools), s.ToolFoldingSensitiveMode(ctx), s.ext, visibility.Allowlist)
+		prefs := s.ToolSettings(ctx)
+		tools = foldadapt.FilterBaselineForToolSet(toolSetOf(ctx), prefs.Folds(), tools, s.toolFoldingScene(ctx, machine, session, assistant, false, tools), prefs.SensitiveMode(), s.ext, visibility.Allowlist)
 		return larkxdm.VisitorTools(s.origins.publishing.WithNative(ctx, tools, visibility), assistant, visitorID != ""), resultErr // a visitor's has only its own (guest.go)
 	}
 	// A plain guest's persisted allowlist names connector tools as they were when the guest was created. Intersect

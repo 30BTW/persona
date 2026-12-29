@@ -16,7 +16,7 @@ import (
 func TestArchiveClosedAfterSetting(t *testing.T) {
 	ctx := context.Background()
 	s, _ := newTaskService(t)
-	if got := s.archiveClosedAfter(ctx); got != 3*24*time.Hour {
+	if got := s.settings(ctx).Archiving.ClosedAfter(); got != 3*24*time.Hour {
 		t.Fatalf("default = %v", got)
 	}
 	for _, c := range []struct {
@@ -24,8 +24,8 @@ func TestArchiveClosedAfterSetting(t *testing.T) {
 		want time.Duration
 	}{{0, 0}, {7, 7 * 24 * time.Hour}, {-1, 3 * 24 * time.Hour}} {
 		d := c.days
-		setSettings(t, s, func(v *Settings) { v.ArchiveClosedDays = &d })
-		if got := s.archiveClosedAfter(ctx); got != c.want {
+		setSettings(t, s, func(v *Settings) { v.Archiving.SetClosedDays(d) })
+		if got := s.settings(ctx).Archiving.ClosedAfter(); got != c.want {
 			t.Errorf("days %d = %v, want %v", c.days, got, c.want)
 		}
 	}
@@ -75,7 +75,7 @@ func TestAutoArchiveCandidatesFollowTheTodos(t *testing.T) {
 		t.Fatalf("candidates three days after the task was done: %v", got)
 	}
 	off := 0
-	setSettings(t, s, func(v *Settings) { v.ArchiveClosedDays = &off })
+	setSettings(t, s, func(v *Settings) { v.Archiving.SetClosedDays(off) })
 	if got := ids(time.Now().Add(4 * 24 * time.Hour)); len(got) != 0 {
 		t.Fatalf("candidates while off: %v", got)
 	}
@@ -107,11 +107,11 @@ func TestClosedSessionArchivesItself(t *testing.T) {
 	ft.d.setSessions("mac", slices.Clone(list))
 
 	off, days := 0, 3
-	setSettings(t, ft.s, func(v *Settings) { v.ArchiveClosedDays = &off })
+	setSettings(t, ft.s, func(v *Settings) { v.Archiving.SetClosedDays(off) })
 	if n := ft.s.archiveClosedSessions(ctx, time.Now()); n != 0 || len(archivedIDs(t, ft.s)) != 0 {
 		t.Fatalf("archived %d while off: %v", n, archivedIDs(t, ft.s))
 	}
-	setSettings(t, ft.s, func(v *Settings) { v.ArchiveClosedDays = &days })
+	setSettings(t, ft.s, func(v *Settings) { v.Archiving.SetClosedDays(days) })
 	for _, c := range ft.s.decorated("mac") {
 		if c.SessionID == "cut-off" && (c.State != proto.StateUnknown || c.Status != proto.StatusInterrupted) {
 			t.Fatalf("lost legacy restart fields in list: status %q, state %q", c.Status, c.State)

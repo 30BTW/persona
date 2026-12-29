@@ -1,8 +1,4 @@
-// Package settings hosts the tool-folding setting change builders. The root assistant package owns the
-// approval change type and the Service persistence; this file keeps the pure validation, localized card text,
-// and apply messages for the two assistant.tool_folding* settings out of the assistant root
-// package (whose line count is ratcheted shrink-only, #23568).
-package settings
+package toolscope
 
 import (
 	"context"
@@ -14,24 +10,15 @@ import (
 	"github.com/nwverse/persona/server/internal/toolfold"
 )
 
-// ToolFoldingHost is the root Service surface the folding settings need. The root Service provides the getters,
-// and the persistence saves.
-type ToolFoldingHost interface {
-	ToolFoldingOn(ctx context.Context) bool
-	ToolFoldingSensitiveMode(ctx context.Context) string
-	SaveToolFolding(ctx context.Context, on bool) error
-	SaveToolFoldingSensitive(ctx context.Context, mode string) error
-}
-
 // SetToolFolding builds the change for assistant.tool_folding (boolean). The product default is on
 // (an unset value reads as on via toolfold.ToolFoldingEnabled); explicit false is the byte-identical rollback.
 // On a no-op it returns a non-empty summary and nil card/apply.
-func SetToolFolding(ctx context.Context, raw json.RawMessage, h ToolFoldingHost) (summary string, cardText func(l i18n.Lang) string, apply func(ctx context.Context) (string, error), err error) {
+func SetToolFolding(ctx context.Context, raw json.RawMessage, h SettingsHost) (summary string, cardText func(l i18n.Lang) string, apply func(ctx context.Context) (string, error), err error) {
 	var on bool
 	if err = json.Unmarshal(raw, &on); err != nil {
 		return "", nil, nil, errors.New("value must be true or false")
 	}
-	before := h.ToolFoldingOn(ctx)
+	before := h.ToolSettings(ctx).Folds()
 	if on == before {
 		return "assistant.tool_folding is unchanged", nil, nil, nil
 	}
@@ -41,7 +28,7 @@ func SetToolFolding(ctx context.Context, raw json.RawMessage, h ToolFoldingHost)
 			i18n.Args{"before": i18n.T(l, word[before]), "after": i18n.T(l, word[on])})
 	}
 	apply = func(ctx context.Context) (string, error) {
-		if err := h.SaveToolFolding(ctx, on); err != nil {
+		if err := h.UpdateToolSettings(ctx, func(v *Settings) error { v.Fold(on); return nil }); err != nil {
 			return "", err
 		}
 		return fmt.Sprintf("assistant.tool_folding is %v: running conversations are sent their new tool list now.", on), nil
@@ -50,7 +37,7 @@ func SetToolFolding(ctx context.Context, raw json.RawMessage, h ToolFoldingHost)
 }
 
 // SetToolFoldingSensitive builds the change for assistant.tool_folding_sensitive (exclude|fold, default exclude).
-func SetToolFoldingSensitive(ctx context.Context, raw json.RawMessage, h ToolFoldingHost) (summary string, cardText func(l i18n.Lang) string, apply func(ctx context.Context) (string, error), err error) {
+func SetToolFoldingSensitive(ctx context.Context, raw json.RawMessage, h SettingsHost) (summary string, cardText func(l i18n.Lang) string, apply func(ctx context.Context) (string, error), err error) {
 	var mode string
 	if err = json.Unmarshal(raw, &mode); err != nil {
 		return "", nil, nil, errors.New("value must be exclude or fold")
@@ -59,7 +46,7 @@ func SetToolFoldingSensitive(ctx context.Context, raw json.RawMessage, h ToolFol
 	if !ok {
 		return "", nil, nil, errors.New("value must be exclude or fold")
 	}
-	before := h.ToolFoldingSensitiveMode(ctx)
+	before := h.ToolSettings(ctx).SensitiveMode()
 	if mode == before {
 		return "assistant.tool_folding_sensitive is unchanged", nil, nil, nil
 	}
@@ -69,7 +56,7 @@ func SetToolFoldingSensitive(ctx context.Context, raw json.RawMessage, h ToolFol
 			"after":  i18n.T(l, "assistant-settings_tool.tool_folding_sensitive_"+mode)})
 	}
 	apply = func(ctx context.Context) (string, error) {
-		if err := h.SaveToolFoldingSensitive(ctx, mode); err != nil {
+		if err := h.UpdateToolSettings(ctx, func(v *Settings) error { v.TreatSensitive(mode); return nil }); err != nil {
 			return "", err
 		}
 		return fmt.Sprintf("assistant.tool_folding_sensitive is %s now.", mode), nil

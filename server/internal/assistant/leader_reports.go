@@ -484,7 +484,7 @@ func (s *Service) directionIdleSync(ctx context.Context, now time.Time) {
 	cfg := s.settings(ctx)
 	_, quiet := autopullInQuietHours(cfg, now)
 	h := &directionIdleHost{Base: s, s: s} // names are resolved by the first raise (Seat), not by every sweep (#39826)
-	directionidle.Run(ctx, now, directionidle.NewConfig(cfg.DirectionIdleHours, quiet, cfg.Main, cfg.BackgroundSupervisor), h)
+	directionidle.Run(ctx, now, directionidle.NewConfig(cfg.DirectionIdle.IdleHours(), quiet, cfg.Main, cfg.BackgroundSupervisor), h)
 }
 
 type directionIdleHost struct {

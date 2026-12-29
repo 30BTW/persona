@@ -7,7 +7,7 @@ import (
 	"sync"
 
 	"github.com/nwverse/persona/server/internal/assistant/scheduledrun"
-	"github.com/nwverse/persona/server/internal/assistant/segmentrotate"
+	"github.com/nwverse/persona/server/internal/assistant/settings/describe"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modapi"
@@ -30,6 +30,7 @@ const (
 	DoneNeedsDeliveryKey         = "assistant.done_needs_delivery"
 	CapabilityPinningKey         = "assistant.capability_pinning"
 	CapabilityUsageKey           = "assistant.capability_usage"
+	ToolSurfaceKey               = "assistant.sota_tool_surface"
 	AgentNotesDispatchKey        = "assistant.agent_notes_dispatch"
 	AgentNotesDispatchBytesKey   = "assistant.agent_notes_dispatch_bytes"
 	// ToolStartupBudgetBytesKey, ToolDiscoveryBudgetBytesKey, PinnedSkillSummaryBytesKey and
@@ -93,7 +94,9 @@ const promptSlimDefaultOnTierNote = " Always in effect while assistant.orchestra
 // ManagerEntry gives a manager setting its catalog description. The owner binds the key to the supported actions.
 func ManagerEntry(key string, actions []string) assistantwire.Setting {
 	entry, ok := managerCatalog()[key]
-	if !ok {
+	if s, _, described := describe.Lookup(key); described {
+		return RegisteredCatalogEntry(s, actions)
+	} else if !ok {
 		panic(fmt.Sprintf("no settings catalog entry for %q", key))
 	}
 	entry.Key, entry.Actions = key, actions
@@ -111,6 +114,7 @@ func CatalogKeys() []string {
 	for key := range catalog {
 		keys = append(keys, key)
 	}
+	keys = append(keys, describe.Keys()...)
 	slices.Sort(keys)
 	return keys
 }
@@ -156,26 +160,6 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 			Title: "Maximum automatic follow-ups for an empty reply",
 			About: "How many short follow-ups the hub sends per original owner turn before falling back to the Retry row. 1 to 5; 2 by default. Each follow-up is tool-free and asks for a written report without repeating side effects.",
 			Value: "a whole number from 1 to 5 (default 2)",
-		},
-		"assistant.watch_stall_guard": {
-			Title: "Watch stall guard",
-			About: "on (the default): a command watch or parked external wait that runs past its maximum wait, or keeps returning the same reading past the no-change limit, wakes its supervisor with the elapsed time, bound and latest reading; if the supervisor does not act within the escalation window, the main conversation is told once. off: watches behave exactly as before (hit and repeated-failure wakes only). Per-watch max_wait_s / stall_after_s override the defaults; -1 disables one detector for that watch.",
-			Value: "true or false (default true)",
-		},
-		"assistant.watch_max_wait_minutes": {
-			Title: "Watch default maximum wait (minutes)",
-			About: "Default outer bound for a command watch or parked wait, independent of the park until. 1-1440; nil or an invalid value uses 240 minutes; 0 disables the default maximum-wait detector (per-watch max_wait_s still applies).",
-			Value: "integer minutes 0-1440 (default 240)",
-		},
-		"assistant.watch_stall_after_minutes": {
-			Title: "Watch unchanged-reading limit (minutes)",
-			About: "A successful watch whose output hash stays unchanged for this long is reported as stalled before the maximum wait. 1-1440; nil or an invalid value uses 90 minutes; 0 disables the unchanged-reading detector by default (per-watch stall_after_s still applies).",
-			Value: "integer minutes 0-1440 (default 90)",
-		},
-		"assistant.watch_stall_escalate_minutes": {
-			Title: "Watch stall supervisor escalation (minutes)",
-			About: "How long the woken supervisor may leave a watch stall unhandled before the main conversation receives the escalation once. 1-120; nil or an invalid value uses 30 minutes.",
-			Value: "integer minutes 1-120 (default 30)",
 		},
 		AgentNotesDispatchKey:             LocalizeAgentKnowledgeSetting(assistantwire.Setting{Key: AgentNotesDispatchKey}, i18n.En),
 		AgentNotesDispatchBytesKey:        LocalizeAgentKnowledgeSetting(assistantwire.Setting{Key: AgentNotesDispatchBytesKey}, i18n.En),
@@ -371,84 +355,6 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 				"on: treat assistant/leader-dispatched supervised task sessions as digested by their supervisor so they stay out of Unread and finished-turn pushes unless escalated (needs_you) or replied to directly by the owner",
 			Value: "true or false",
 		},
-		"assistant.idle_auto_compact": {
-			Title: "Compact idle conversations",
-			About: "on (the default): compact an idle conversation when the idle time and context size thresholds are both reached. " +
-				"Antigravity assistant chats (the main chat and leader chats among them) follow it and the two settings below too",
-			Value: "true or false",
-		},
-		"assistant.idle_auto_compact_main_leads_only": {
-			Title: "Compact idle only the main and direction conversations",
-			About: "off (the default): every idle Assistant conversation can be compacted before release. " +
-				"on: proactive idle compaction applies only to the main conversation and direction (leader) conversations; " +
-				"other one-off Assistant conversations are released at their idle timeout without an idle compaction. " +
-				"Compaction before a message when the context is nearly full is unchanged, as are task Agent sessions and their own thresholds",
-			Value: "true or false",
-		},
-		AutoFreshSegmentKey: {
-			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_auto_fresh_segment"),
-			About: "Off by default. Start a new section within an idle long-running chat, keeping its earlier messages and carrying a summary forward. Only named fields change; the file still supplies the other policy settings.",
-			Value: fmt.Sprintf("partial object {enabled?, idle_minutes? (%d–%d, default %d), min_compactions? (0–%d, default %d), max_items? (0–%d, default %d), max_tokens? (0–%d, default %d)}",
-				segmentrotate.MinIdleMinutes, segmentrotate.MaxIdleMinutes, segmentrotate.DefaultIdleMinutes,
-				segmentrotate.MaxMinCompactions, segmentrotate.DefaultMinCompactions,
-				segmentrotate.MaxItemsLimit, segmentrotate.DefaultMaxItems, segmentrotate.MaxTokensLimit, segmentrotate.DefaultMaxTokens),
-		},
-		"assistant.idle_auto_compact_minutes": {
-			Title: "Idle time before compaction",
-			About: "minimum idle time before automatic compaction; 30 minutes by default",
-			Value: "a whole number from 1 to 1440",
-		},
-		"assistant.idle_auto_compact_tokens": {
-			Title: "Context size before compaction",
-			About: "minimum context size before idle automatic compaction; 300000 tokens by default. Once saved, it is also the size " +
-				"at which the main chat is compacted before its idle process is let go (assistant.idle_release_minutes), " +
-				"whatever assistant.idle_auto_compact says; never saved, that compaction stays at 75% of the conversation's window. " +
-				"Does not control post-turn main-chat auto-compaction (use assistant.main_auto_compact_tokens instead)",
-			Value: "a whole number from 10000 to 10000000",
-		},
-		"assistant.main_auto_compact_tokens": {
-			Title: "Post-turn compaction threshold for the main chat",
-			About: "0 (the default): post-turn auto-compaction of the main chat triggers at 75% of the effective compaction window " +
-				"(the smaller of context_window and assistant.main_compact_window, or context_window when main_compact_window is 0). " +
-				"Set a token count to override that threshold explicitly, or 0 to restore the 75% default. " +
-				"Independent of assistant.idle_auto_compact_tokens, which governs idle-time and pre-release compaction",
-			Value: "0 (default 75% of effective window), or a whole number from 10000 to 10000000",
-		},
-		"assistant.main_auto_compact_turn_end": {
-			Title: "Compact main chat at turn end before supervision wakes",
-			About: "off (the default): keeps the standard settle delay and waits for queued relays to clear before post-turn " +
-				"auto-compaction. When on (with assistant.idle_auto_compact enabled), an over-threshold main chat compacts " +
-				"shortly after turn end (5s settle cap) and ahead of queued or direct unattended supervision wakes, " +
-				"without interrupting owner messages or card answers. Pair with assistant.main_auto_compact_tokens (down to 10000) " +
-				"for a lower threshold",
-			Value: "true or false",
-		},
-		"assistant.agy_idle_auto_compact": {
-			Title: "Compact idle Antigravity sessions",
-			About: "on (the default): proactively compact Persona-managed Antigravity sessions once both their idle time and context size thresholds are reached. " +
-				"Task agents use assistant.agy_idle_auto_compact_minutes and _tokens. Antigravity assistant chats (including the main chat and leader chats) " +
-				"use assistant.idle_auto_compact, assistant.idle_auto_compact_minutes and _tokens, like other main chats. Off stops both",
-			Value: "true or false",
-		},
-		"assistant.agy_idle_auto_compact_minutes": {
-			Title: "Antigravity task agent idle time before compaction",
-			About: "An Antigravity task agent must be idle for at least this long before automatic compaction. The default is 10 minutes. " +
-				"Antigravity assistant chats use assistant.idle_auto_compact_minutes instead",
-			Value: "a whole number from 1 to 1440",
-		},
-		"assistant.agy_idle_auto_compact_tokens": {
-			Title: "Antigravity task agent context size before compaction",
-			About: "An Antigravity task agent needs at least this much context before automatic compaction. The default is 200,000 tokens. " +
-				"Antigravity assistant chats use assistant.idle_auto_compact_tokens instead",
-			Value: "a whole number from 10000 to 10000000",
-		},
-		"assistant.idle_release_minutes": {
-			Title: "Main chat stays loaded when idle",
-			About: "how long the main chat's process stays loaded after its last activity before it is let go (it resumes on the " +
-				"next message); 20 minutes by default. Just before, it is compacted when its context is large (assistant.idle_auto_compact_tokens " +
-				"once saved). Kept below an hour so that compaction still reads the prompt cache. Applies from the main chat's next message",
-			Value: "a whole number of minutes from 5 to 55",
-		},
 		"assistant.readonly_mode": {
 			Title: "Read-only task protection",
 			About: "sandbox (the default) keeps current runtime protection: Codex uses a read-only sandbox, while Claude uses " +
@@ -494,11 +400,6 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 			Title: "Tool and skill usage",
 			About: "the main chat's last seven days of capability calls, always-loaded context budget, and pin or fold recommendations",
 			Value: "read-only (get)",
-		},
-		ToolSurfaceKey: {
-			Title: i18n.T(i18n.Default, "assistant-capabilities.tool_surface_title"),
-			About: "load common Assistant tools first in the main chat and direction chats. Owner approval is required. An explicit manager.json value takes precedence",
-			Value: `"legacy" (default) or "compact". Get reports the configured and effective modes`,
 		},
 		"assistant.max_rework_rounds": {
 			Title: "Maximum rework rounds",
@@ -794,82 +695,6 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 			About: i18n.T(i18n.En, "assistant-settings_tool.owner_words_triage_about"),
 			Value: i18n.T(i18n.En, "assistant-settings_tool.owner_words_triage_value"),
 		},
-		"assistant.interject_background": {
-			Title: "Follow-up messages while replying",
-			About: "false (the default, Queue): a message the user sends while the assistant is still replying waits in queue on runtimes " +
-				"(such as Antigravity) or until the foreground command or subagent ends in a Claude conversation; true (Send immediately): " +
-				"follow-ups steer into the active turn at once on Antigravity (falling back to queue if options changed or an approval is open), " +
-				"and on Claude Code 2.1.139 or later move foreground work to the background (it keeps running and reports when done) so " +
-				"the message is answered at once. " +
-				"Either way, a message the user sends into a round they did not start (supervision, a scheduled task or follow-up, another " +
-				"conversation's message, a task's notice) preempts that round at once. " +
-				"Applies from the next message",
-			Value: "true or false",
-		},
-		"assistant.follow_defaults_across_agents": {
-			Title: "Hand conversations off when the defaults move to another kind of agent",
-			About: "off (the default): a conversation that follows the defaults keeps its own agent when they move to another kind of " +
-				"agent (Claude Code and Codex, say). on: it is handed off to the defaults' launcher on its next message, through the " +
-				"conversation switch, with that message as the new agent's first turn. It never interrupts a turn, a queue or another " +
-				"switch; a handoff that fails waits 30 minutes before the same launcher is tried again. Applies from each " +
-				"conversation's next message",
-			Value: "true or false",
-		},
-		"assistant.claude_interactive": {
-			Title: "Run Claude chats in interactive Claude Code",
-			About: "off (the default): Claude assistant conversations run Claude Code in print mode (claude -p), as always. on: they run " +
-				"the real interactive Claude Code in a private terminal on their computer instead, with the same instructions, tools, " +
-				"permission mode and settings. Why: people report that on a Claude subscription print mode uses the 5-hour limit faster " +
-				"than interactive use (Anthropic does not document this). Risk: Persona then drives a program made for a person, which " +
-				"Anthropic may treat as a different kind of use than it is; an account restriction is possible. Changes: replies show " +
-				"a block at a time instead of word by word; images reach Claude as files it reads; cancelling a queued message or Send " +
-				"now is not available. Needs tmux on that computer; when the interactive start fails the conversation runs in print mode " +
-				"and says why (Settings › Assistant › Runs on), trying again 10 minutes later. Applies to each conversation's next " +
-				"start; a running idle one restarts with its next message",
-			Value: "true or false",
-		},
-		"assistant.tui_submit_confirm": {
-			Title: "Confirm messages submitted to interactive Claude Code",
-			About: "on (the default): after pasting a message into interactive Claude Code and pressing Enter, Persona waits about three seconds and checks that the input box cleared and the transcript received the message. If the Enter was lost, it sends Enter again without re-pasting, up to three times; if that fails it marks the message undelivered instead of leaving the conversation showing thinking. off: the previous box-only check. Applies to interactive Claude Code conversations from the next message",
-			Value: "true or false",
-		},
-		"assistant.load_all_tools": {
-			Title: "Load every Persona tool up front",
-			About: "off (the default): only the Persona tools conversations use often are sent in full with every request; the " +
-				"others are listed by name and loaded with ToolSearch when needed, which keeps every request smaller. on: every " +
-				"Persona tool is sent in full with every request, as before. Applies at once: running conversations are sent their " +
-				"new tool list and new ones start with it (a conversation on a computer whose Persona is older than tool refresh " +
-				"keeps its tools until its process restarts)",
-			Value: "true or false",
-		},
-		"assistant.tool_folding": {
-			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_tool_folding"),
-			About: "off: the manager marks tools with the established core/leader loading rule and the tool reply is " +
-				"unchanged. on (the default): the manager decides per conversation scene with the shared toolfold policy " +
-				"(a small fixed core set per scene; coding Agents are marked too) and marks the reply with folding; the protocol " +
-				"meta-tools (persona_tools_search / persona_tool_call) are advertised by personad mcp. " +
-				"assistant.load_all_tools=true still forces every tool direct. Applies at once: running conversations are " +
-				"sent their new tool list",
-			Value: "true or false",
-		},
-		"assistant.code_mode": {
-			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_code_mode"),
-			About: "off (the default): no code_exec aggregation tool is advertised. read: bounded scripts can call read-only tools. " +
-				"write: scripts can request one serialized write or prepare one exact multi-item plan, with the original tool's " +
-				"approval and audit path. primary: the same controlled write surface with the primary code-mode capability level. " +
-				"Only an owner, non-guest conversation on the full tool set gets it. A write that needs a person returns pending " +
-				"and ends the script. Applies from the next tool discovery.",
-			Value: `"off", "read", "write" or "primary" (legacy true means "read", false/null means "off")`,
-		},
-		"assistant.tool_folding_sensitive": {
-			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_tool_folding_sensitive"),
-			About: "exclude (the default): high-sensitivity tools (privileged execution, credential stores, network operations, " +
-				"desktop/device control, endpoint probing; an exact reviewed table, never name heuristics) are excluded by default " +
-				"from unrelated scenes' tool lists, search and calls; Main and Leader fold " +
-				"them but keep them discoverable, and an explicit allowlist can reopen a tool. fold: high-sensitivity tools are " +
-				"only folded behind the discovery meta-tools. Orthogonal to assistant.tool_folding so it can be rolled back independently.",
-			Value: "exclude or fold (default exclude)",
-		},
 		"assistant.agent_tasks": {
 			Title: "Every Agent Persona starts is a supervised task",
 			About: "off (the default): assistant-dispatched task_plan, agent_start and agent_send task work is still supervised by its planning lead or main. " +
@@ -938,27 +763,6 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 				"show a compact, collapsed capsule above the reply so you can expand and inspect the sanitized summaries and their sources. " +
 				"Takes effect immediately",
 			Value: "true or false (default false)",
-		},
-		"assistant.done_close_minutes": {
-			Title: "Stop completed Agents after",
-			About: "How many quiet minutes a done or idle Agent with explicit completed work evidence may wait before " +
-				"Persona closes its terminal; the transcript and conversation stay available. Waiting on the owner, " +
-				"running work, unresolved cards and open responsible to-dos still protect it. 0 turns this completed-tier " +
-				"close off; the default is 30 minutes. Changes apply to the next idle-close evaluation",
-			Value: "a whole number of minutes from 0 to 525600 (default 30; 0 disables this tier)",
-		},
-		"assistant.close_ended_terminals": {
-			Title: "Close an Agent's terminal when it ends",
-			About: "off (the default): an Agent's terminal tab stays open after it stops, with the shell it ran in, until the user " +
-				"closes it. on: when an Agent Persona started ends, Persona closes the tab it opened for it, the way Archive and " +
-				"close does: when its task is done or cancelled (an idle Agent), when it is stopped for being idle or completed " +
-				"(idle_close_hours / done_close_minutes), " +
-				"and when it quits by itself or is told to (/exit). " +
-				"Never closed: a busy Agent (working, waiting for an answer, background work, subagents or workflows running, a " +
-				"/loop, queued messages, a server it runs), one the user stopped with Stop, and " +
-				"terminals Persona did not open. The conversation is kept and can be resumed in a new tab. Applies from the next " +
-				"Agent that ends",
-			Value: "true or false",
 		},
 		"assistant.agent_card_supervision": {
 			Title: "Which Agents go to a supervisor first",
@@ -1413,26 +1217,6 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 			About: "Automatically resume supervised sessions interrupted by a manager or node restart (default false).",
 			Value: "true or false",
 		},
-		IdleCloseHoursKey: {
-			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_idle_close_hours"),
-			About: "Hours an idle Persona-started Agent waits before closing automatically (0 turns idle close off, default 12).",
-			Value: "integer 0 to 8760",
-		},
-		ArchiveClosedDaysKey: {
-			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_archive_closed_days"),
-			About: "Days a closed session waits before automatic archiving (0 turns auto-archive off, default 3).",
-			Value: "integer 0 to 3650",
-		},
-		KeepOpenPRSessionsKey: {
-			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_keep_open_pr_sessions"),
-			About: "Keep closed Agent sessions whose associated pull request is still open out of automatic archiving (default true).",
-			Value: "true or false",
-		},
-		ArchiveMergedPRHoursKey: {
-			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_archive_merged_pr_hours"),
-			About: "Hours a closed Agent session waits before automatic archiving once its associated delivery pull requests have merged (0 turns fast post-merge archiving off, default 2).",
-			Value: "integer 0 to 8760",
-		},
 		StaleTodoUnstartedAfterMinutesKey: {
 			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_stale_todo_unstarted_after_minutes"),
 			About: "Minutes an unstarted to-do without a due date waits before the early stalled reminder (default 360).",
@@ -1532,6 +1316,14 @@ func DirectionAutoReviewPolicyID(key string) (string, bool) {
 	return id, id != ""
 }
 
+// CardTitleKey is the i18n key of a setting's approval card title, or "" when it has none.
+func CardTitleKey(key string) string {
+	if _, title, ok := describe.Lookup(key); ok {
+		return title
+	}
+	return CardTitleKeys[key]
+}
+
 // CardTitleKeys maps static persona_settings keys to assistant-settings_tool i18n title keys.
 var CardTitleKeys = map[string]string{
 	UIPlacementsUsageKey:                            "title_ui_placements_usage",
@@ -1559,17 +1351,6 @@ var CardTitleKeys = map[string]string{
 	"assistant.daemon_alert_targets":                "title_daemon_alert_targets",
 	"assistant.promise_check":                       "title_promise_check",
 	"assistant.supervised_tasks_quiet_unread":       "title_supervised_tasks_quiet_unread",
-	"assistant.idle_auto_compact":                   "title_idle_auto_compact",
-	"assistant.idle_auto_compact_main_leads_only":   "title_idle_auto_compact_main_leads_only",
-	"assistant.idle_auto_compact_minutes":           "title_idle_auto_compact_minutes",
-	"assistant.idle_auto_compact_tokens":            "title_idle_auto_compact_tokens",
-	"assistant.main_auto_compact_tokens":            "title_main_auto_compact_tokens",
-	"assistant.main_auto_compact_turn_end":          "title_main_auto_compact_turn_end",
-	"assistant.agy_idle_auto_compact":               "title_agy_idle_auto_compact",
-	"assistant.agy_idle_auto_compact_minutes":       "title_agy_idle_auto_compact_minutes",
-	"assistant.agy_idle_auto_compact_tokens":        "title_agy_idle_auto_compact_tokens",
-	"assistant.idle_release_minutes":                "title_idle_release_minutes",
-	"assistant.done_close_minutes":                  "title_done_close_minutes",
 	"assistant.readonly_mode":                       "title_readonly_mode",
 	PermissionTierKey:                               "title_permission_tier",
 	"assistant.orchestration_policy":                "title_orchestration_policy",
@@ -1603,19 +1384,11 @@ var CardTitleKeys = map[string]string{
 	"assistant.main_handoff_skips_background":       "title_main_handoff_skips_background",
 	"assistant.chat_reply_relay":                    "title_chat_reply_relay",
 	"assistant.chat_reply_relay_muted_chats":        "title_chat_reply_relay_muted_chats",
-	"assistant.interject_background":                "title_interject_background",
-	"assistant.claude_interactive":                  "title_claude_interactive",
-	"assistant.tui_submit_confirm":                  "title_tui_submit_confirm",
-	"assistant.follow_defaults_across_agents":       "title_follow_defaults_across_agents",
 	"assistant.agent_tasks":                         "title_agent_tasks",
 	"assistant.switch_reference_handoff":            "title_switch_reference_handoff",
 	"assistant.wait_until":                          "title_wait_until",
 	EmptyTurnNudgeKey:                               "title_empty_turn_nudge",
 	EmptyTurnNudgeMaxAttemptsKey:                    "title_empty_turn_nudge_max_attempts",
-	"assistant.watch_stall_guard":                   "title_watch_stall_guard",
-	"assistant.watch_max_wait_minutes":              "title_watch_max_wait_minutes",
-	"assistant.watch_stall_after_minutes":           "title_watch_stall_after_minutes",
-	"assistant.watch_stall_escalate_minutes":        "title_watch_stall_escalate_minutes",
 	"assistant.space_local_review_enabled":          "title_space_local_review",
 	"assistant.task_lessons":                        "title_task_lessons",
 	"assistant.accept_goal_landing_check":           "title_accept_goal_landing_check",
@@ -1632,7 +1405,6 @@ var CardTitleKeys = map[string]string{
 	"assistant.memory_entity_non_main":              "title_memory_entity_non_main",
 	"assistant.memory_applicability":                "title_memory_applicability",
 	"assistant.memory_handoff_standing":             "title_memory_handoff_standing",
-	"assistant.close_ended_terminals":               "title_close_ended_terminals",
 	"assistant.agent_card_supervision":              "title_agent_card_supervision",
 	"assistant.agent_cards_to_owner":                "title_agent_cards_to_owner",
 	"assistant.inbox_signals":                       "title_inbox_signals",
@@ -1672,10 +1444,6 @@ var CardTitleKeys = map[string]string{
 	"assistant.cross_space_borrow_enabled":          "title_cross_space_borrow",
 	PromptWorkerSlimKey:                             "title_prompt_worker_slim",
 	PromptDirectKey:                                 "title_prompt_direct",
-	"assistant.load_all_tools":                      "title_load_all_tools",
-	"assistant.tool_folding":                        "title_tool_folding",
-	"assistant.code_mode":                           "title_code_mode",
-	"assistant.tool_folding_sensitive":              "title_tool_folding_sensitive",
 	"assistant.meeting_transcription_default":       "title_meeting_transcription_default",
 	"assistant.meeting_attendance_default":          "title_meeting_attendance_default",
 	MeetingLiveExplainerKey:                         "title_meeting_live_explainer",

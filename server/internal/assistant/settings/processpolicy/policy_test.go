@@ -1,30 +1,32 @@
-package settings
+package processpolicy
 
 import "testing"
 
-func TestSubmitConfirmOnDefaultsOn(t *testing.T) {
-	if !SubmitConfirmOn(nil) {
-		t.Fatal("unset must default to the new confirmation being on")
+func with(interactive, confirm bool) (s Settings) {
+	s.Turn(InteractiveKey, interactive)
+	s.Turn(SubmitConfirmKey, confirm)
+	return s
+}
+
+func TestUnsetSwitches(t *testing.T) {
+	var s Settings
+	if !s.On(SubmitConfirmKey) || s.On(InteractiveKey) || s.On(InterjectKey) {
+		t.Fatal("unset must confirm submissions and leave the two opt-in switches off")
 	}
-	on := true
-	if !SubmitConfirmOn(&on) {
-		t.Fatal("explicit true must stay on")
-	}
-	off := false
-	if SubmitConfirmOn(&off) {
-		t.Fatal("explicit false must roll the confirmation off")
+	if with(true, false).On(SubmitConfirmKey) {
+		t.Fatal("explicit false must turn the confirmation off")
 	}
 }
 
 func TestPutInteractivePolicies(t *testing.T) {
 	p := map[string]any{}
-	PutInteractivePolicies(true, true, p)
+	with(true, true).putInteractive(p)
 	if p["claude_interactive"] != true || p["tui_submit_confirm"] != true {
 		t.Fatalf("on values not attached: %#v", p)
 	}
 
 	p = map[string]any{}
-	PutInteractivePolicies(false, false, p)
+	with(false, false).putInteractive(p)
 	if _, set := p["claude_interactive"]; set {
 		t.Fatal("interactive off must not set claude_interactive")
 	}
@@ -34,7 +36,7 @@ func TestPutInteractivePolicies(t *testing.T) {
 
 	// A caller-set claude_interactive wins.
 	p = map[string]any{"claude_interactive": false}
-	PutInteractivePolicies(true, true, p)
+	with(true, true).putInteractive(p)
 	if p["claude_interactive"] != false {
 		t.Fatal("caller value must not be overwritten")
 	}
@@ -42,7 +44,7 @@ func TestPutInteractivePolicies(t *testing.T) {
 
 func TestPutSessionProcessPolicies(t *testing.T) {
 	p := map[string]any{}
-	PutSessionProcessPolicies(true, true, true, p)
+	with(true, true).PutSession(true, p)
 	if p["follows_setting"] != true {
 		t.Fatal("supervisor marker missing")
 	}
@@ -68,7 +70,7 @@ func TestPutSendProcessPolicies(t *testing.T) {
 		{"ordinary start", "", false, map[string]any{}, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			PutSendProcessPolicies(c.id, true, false, c.supervisor, c.given)
+			with(true, false).PutSend(c.id, c.supervisor, c.given)
 			if got := c.given["follows_setting"]; got != c.want {
 				t.Fatalf("follows_setting = %v, want %v (%v)", got, c.want, c.given)
 			}
