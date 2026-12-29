@@ -798,3 +798,453 @@ func TestSyncAllConcurrentFailuresAndReadsNoRace(t *testing.T) {
 		t.Fatalf("concurrent race check failed: %v", err)
 	}
 }
+
+type scriptedPressure struct {
+	mu    sync.Mutex
+	calls int
+	fn    func(call int) (ext.Pressure, error)
+}
+
+func (p *scriptedPressure) HostPressure(context.Context) (ext.Pressure, error) {
+	p.mu.Lock()
+	p.calls++
+	c := p.calls
+	fn := p.fn
+	p.mu.Unlock()
+	return fn(c)
+}
+
+func (p *scriptedPressure) count() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.calls
+}
+
+type syncCountingLister struct {
+	mu       sync.Mutex
+	calls    int
+	machines []hubMachine
+}
+
+func (l *syncCountingLister) Machines(context.Context) ([]hubMachine, error) {
+	l.mu.Lock()
+	l.calls++
+	out := append([]hubMachine(nil), l.machines...)
+	l.mu.Unlock()
+	return out, nil
+}
+
+func (l *syncCountingLister) count() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.calls
+}
+
+func TestSyncAllAndOnDemandYieldUnderL2Pressure(t *testing.T) {
+	base := time.Date(2026, 12, 27, 14, 0, 0, 0, time.UTC)
+
+	makeSnap := func(at time.Time, model string) Snapshot {
+		return Snapshot{
+			Version:     1,
+			GeneratedAt: at.Format(time.RFC3339),
+			Today:       at.Format("2006-01-02"),
+			Zone:        "UTC",
+			Days:        RetentionDays,
+			Rows:        []AggRow{row(at.Format("2006-01-02"), RuntimeCodex, model, "high", Counters{Steps: 2})},
+		}
+	}
+
+	t.Run("on-demand refresh yields under L2 pressure without concurrent fan-out", func(t *testing.T) {
+		selected := []string{"m-0", "m-1", "m-2", "m-3", "m-4", "m-5"}
+		known := make([]hubMachine, 0, len(selected))
+		for _, id := range selected {
+			known = append(known, hubMachine{ID: id, Name: "Box " + id, Online: true})
+		}
+
+		var nodeCalls atomic.Int32
+		nodes := &scriptedNodes{
+			fn: func(_ context.Context, machine string) (Snapshot, error) {
+				nodeCalls.Add(1)
+				return makeSnap(base, "model-"+machine), nil
+			},
+		}
+		lister := &syncCountingLister{machines: known}
+		pr := &scriptedPressure{
+			fn: func(int) (ext.Pressure, error) {
+				return ext.Pressure{Tier: ext.PressureL2, RetryAfterMS: 15000, Reasons: []string{"db_fg_wait"}}, nil
+			},
+		}
+
+		a := newApp(t.TempDir())
+		a.now = func() time.Time { return base.Add(2 * time.Minute) }
+		a.cfg = configSpec{Machines: selected, Timezone: "UTC"}
+		a.nodes = nodes
+		a.lister = lister
+		a.pressure = pr
+		a.lastSyncAt = base // stale (> hubOnDemandFreshTTL)
+		a.state.Machines["m-0"] = machineRecord{
+			ID:       "m-0",
+			Name:     "Box m-0",
+			SyncedAt: base,
+			Snapshot: makeSnap(base, "cached-model"),
+		}
+
+		a.maybeRefreshOnDemand(context.Background())
+
+		if got := nodeCalls.Load(); got != 0 {
+			t.Fatalf("L2 pressure on-demand refresh invoked nodes.Call %d times, want 0", got)
+		}
+		if got := lister.count(); got != 0 {
+			t.Fatalf("L2 pressure syncAll queried machine lister %d times, want 0", got)
+		}
+		if got := pr.count(); got != 1 {
+			t.Fatalf("HostPressure calls = %d, want 1", got)
+		}
+		a.mu.Lock()
+		statusLen := len(a.syncStatus)
+		a.mu.Unlock()
+		if statusLen != 0 {
+			t.Fatalf("L2 yield must not record machine sync failures, got %d entries", statusLen)
+		}
+
+		// querySnapshot still returns cached data cleanly under L2 without calling nodes.
+		qReq := &ext.QueryRequest{}
+		qReq.Query = "snapshot"
+		res, err := a.querySnapshot(context.Background(), qReq)
+		if err != nil {
+			t.Fatalf("querySnapshot under L2 failed: %v", err)
+		}
+		var snap Snapshot
+		if err := json.Unmarshal(res.Data, &snap); err != nil {
+			t.Fatalf("unmarshal cached snapshot: %v", err)
+		}
+		if len(snap.Rows) != 1 || snap.Rows[0].Model != "cached-model" {
+			t.Fatalf("expected cached snapshot rows under L2, got %+v", snap.Rows)
+		}
+		if got := nodeCalls.Load(); got != 0 {
+			t.Fatalf("querySnapshot under L2 invoked nodes.Call %d times, want 0", got)
+		}
+		// Still within RetryAfterMS cooldown, so HostPressure was not re-queried.
+		if got := pr.count(); got != 1 {
+			t.Fatalf("HostPressure calls during L2 cooldown = %d, want 1", got)
+		}
+	})
+
+	t.Run("L2 retry_after_ms cooldown suppresses redundant queries and resumes at L0", func(t *testing.T) {
+		var mu sync.Mutex
+		curNow := base
+		tier := ext.PressureL2
+		var retryMS int64 = 15000
+
+		pr := &scriptedPressure{
+			fn: func(int) (ext.Pressure, error) {
+				mu.Lock()
+				defer mu.Unlock()
+				return ext.Pressure{Tier: tier, RetryAfterMS: retryMS}, nil
+			},
+		}
+		var nodeCalls atomic.Int32
+		nodes := &scriptedNodes{
+			fn: func(_ context.Context, machine string) (Snapshot, error) {
+				nodeCalls.Add(1)
+				mu.Lock()
+				tNow := curNow
+				mu.Unlock()
+				return makeSnap(tNow, "model-"+machine), nil
+			},
+		}
+
+		a := newApp(t.TempDir())
+		a.now = func() time.Time {
+			mu.Lock()
+			defer mu.Unlock()
+			return curNow
+		}
+		a.cfg = configSpec{Machines: []string{"m-1", "m-2"}, Timezone: "UTC"}
+		a.nodes = nodes
+		a.pressure = pr
+		a.lister = &fakeLister{machines: []hubMachine{
+			{ID: "m-1", Name: "One", Online: true},
+			{ID: "m-2", Name: "Two", Online: true},
+		}}
+
+		// t=0: L2 with 15s RetryAfterMS -> yields.
+		if a.syncAll(context.Background(), time.Second) {
+			t.Fatalf("expected syncAll to yield at L2")
+		}
+		if pr.count() != 1 || nodeCalls.Load() != 0 {
+			t.Fatalf("at t=0: pressureCalls=%d nodeCalls=%d, want 1 and 0", pr.count(), nodeCalls.Load())
+		}
+
+		// t=10s: inside cooldown -> yields without re-querying HostPressure.
+		mu.Lock()
+		curNow = base.Add(10 * time.Second)
+		tier = ext.PressureL0
+		mu.Unlock()
+		if a.syncAll(context.Background(), time.Second) {
+			t.Fatalf("expected syncAll to stay yielded during retry_after_ms cooldown")
+		}
+		if pr.count() != 1 || nodeCalls.Load() != 0 {
+			t.Fatalf("at t=10s: pressureCalls=%d nodeCalls=%d, want 1 and 0", pr.count(), nodeCalls.Load())
+		}
+
+		// t=15s: cooldown expired -> re-queries HostPressure, observes L0, syncs both nodes.
+		mu.Lock()
+		curNow = base.Add(15 * time.Second)
+		mu.Unlock()
+		if !a.syncAll(context.Background(), time.Second) {
+			t.Fatalf("expected syncAll to resume after L2 cooldown expires at L0")
+		}
+		if pr.count() != 2 || nodeCalls.Load() != 2 {
+			t.Fatalf("at t=15s: pressureCalls=%d nodeCalls=%d, want 2 and 2", pr.count(), nodeCalls.Load())
+		}
+	})
+
+	t.Run("L2 cooldown clamps excessive retry_after_ms and recovers from clock rollback", func(t *testing.T) {
+		var mu sync.Mutex
+		curNow := base
+		pr := &scriptedPressure{
+			fn: func(call int) (ext.Pressure, error) {
+				if call == 1 {
+					return ext.Pressure{Tier: ext.PressureL2, RetryAfterMS: 999_999_999}, nil
+				}
+				return ext.Pressure{Tier: ext.PressureL0}, nil
+			},
+		}
+		a := newApp(t.TempDir())
+		a.now = func() time.Time {
+			mu.Lock()
+			defer mu.Unlock()
+			return curNow
+		}
+		a.cfg = configSpec{Machines: []string{"m-1"}, Timezone: "UTC"}
+		a.pressure = pr
+		a.nodes = &scriptedNodes{
+			fn: func(_ context.Context, _ string) (Snapshot, error) {
+				return makeSnap(base, "model-a"), nil
+			},
+		}
+		a.lister = &fakeLister{machines: []hubMachine{{ID: "m-1", Name: "One", Online: true}}}
+
+		if a.syncAll(context.Background(), time.Second) {
+			t.Fatalf("expected initial L2 yield")
+		}
+		// At 59s still inside clamped 60s max wait.
+		mu.Lock()
+		curNow = base.Add(pressureL2MaxWait - time.Second)
+		mu.Unlock()
+		if a.syncAll(context.Background(), time.Second) {
+			t.Fatalf("expected yield before clamped pressureL2MaxWait")
+		}
+		if pr.count() != 1 {
+			t.Fatalf("pressure calls before clamp expiry = %d, want 1", pr.count())
+		}
+
+		// Clock rolls backward by 2 minutes (> pressureL2MaxWait before skipUntil) -> must not stay wedged.
+		mu.Lock()
+		curNow = base.Add(-2 * time.Minute)
+		mu.Unlock()
+		if !a.syncAll(context.Background(), time.Second) {
+			t.Fatalf("expected clock rollback to bypass stale L2 cooldown and re-query")
+		}
+		if pr.count() != 2 {
+			t.Fatalf("pressure calls after rollback = %d, want 2", pr.count())
+		}
+	})
+
+	t.Run("pressure RPC errors and empty or unknown tiers fail open to L0", func(t *testing.T) {
+		cases := []struct {
+			name string
+			p    ext.Pressure
+			err  error
+		}{
+			{name: "rpc error", err: errors.New("host pressure unavailable")},
+			{name: "unknown_method", err: &ext.Error{Code: wire.ErrorCodeUnknownMethod, Message: "unknown"}},
+			{name: "empty tier", p: ext.Pressure{Tier: ""}},
+			{name: "future unknown tier", p: ext.Pressure{Tier: ext.PressureTier("L9")}},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				var nodeCalls atomic.Int32
+				a := newApp(t.TempDir())
+				a.now = func() time.Time { return base }
+				a.cfg = configSpec{Machines: []string{"m-1", "m-2"}, Timezone: "UTC"}
+				a.pressure = &scriptedPressure{
+					fn: func(int) (ext.Pressure, error) { return tc.p, tc.err },
+				}
+				a.nodes = &scriptedNodes{
+					fn: func(_ context.Context, machine string) (Snapshot, error) {
+						nodeCalls.Add(1)
+						return makeSnap(base, "model-"+machine), nil
+					},
+				}
+				a.lister = &fakeLister{machines: []hubMachine{
+					{ID: "m-1", Name: "One", Online: true},
+					{ID: "m-2", Name: "Two", Online: true},
+				}}
+
+				if !a.syncAll(context.Background(), time.Second) {
+					t.Fatalf("expected fail-open L0 sync to succeed")
+				}
+				if got := nodeCalls.Load(); got != 2 {
+					t.Fatalf("nodeCalls = %d, want 2", got)
+				}
+			})
+		}
+	})
+}
+
+func TestConnectorStatusSustainedRequiresBothCountAndDuration(t *testing.T) {
+	base := time.Date(2026, 12, 27, 14, 0, 0, 0, time.UTC)
+	window := syncSustainedWindow()
+	wantWindow := max(10*time.Minute, 2*hubSyncInterval)
+	if window != wantWindow {
+		t.Fatalf("syncSustainedWindow() = %v, want %v", window, wantWindow)
+	}
+
+	var mu sync.Mutex
+	curNow := base
+	failSet := map[string]bool{"m-fast": true, "m-slow": true}
+
+	nodes := &scriptedNodes{
+		fn: func(_ context.Context, machine string) (Snapshot, error) {
+			mu.Lock()
+			shouldFail := failSet[machine]
+			tNow := curNow
+			mu.Unlock()
+			if shouldFail {
+				return Snapshot{}, context.DeadlineExceeded
+			}
+			return Snapshot{
+				Version:     1,
+				GeneratedAt: tNow.Format(time.RFC3339),
+				Today:       tNow.Format("2006-01-02"),
+				Zone:        "UTC",
+				Days:        RetentionDays,
+				Rows:        []AggRow{row(tNow.Format("2006-01-02"), RuntimeCodex, "model-ok", "high", Counters{Steps: 1})},
+			}, nil
+		},
+	}
+
+	a := newApp(t.TempDir())
+	a.now = func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return curNow
+	}
+	a.cfg = configSpec{Machines: []string{"m-fast", "m-slow"}, Timezone: "UTC"}
+	a.nodes = nodes
+	a.lister = &fakeLister{machines: []hubMachine{
+		{ID: "m-fast", Name: "Fast Burst", Online: true},
+		{ID: "m-slow", Name: "Two Failures", Online: true},
+	}}
+
+	healthByID := func(t *testing.T) map[string]wire.SyncHealth {
+		t.Helper()
+		st := a.connectorStatus(context.Background())
+		if err := wire.Validate("ConnectorStatus", &st); err != nil {
+			t.Fatalf("connectorStatus wire.Validate: %v", err)
+		}
+		out := make(map[string]wire.SyncHealth, len(st.SyncHealth))
+		for _, sh := range st.SyncHealth {
+			out[sh.Subject.String()] = sh
+		}
+		return out
+	}
+
+	subjFast := "mv_" + subjectHash("m-fast")
+	subjSlow := "mv_" + subjectHash("m-slow")
+
+	// Rapid burst of 3 on-demand failures for m-fast within 40 seconds (m-slow only fails once at t=0).
+	a.syncAll(context.Background(), time.Second) // t=0: m-fast=1, m-slow=1
+
+	mu.Lock()
+	failSet["m-slow"] = false
+	curNow = base.Add(20 * time.Second)
+	mu.Unlock()
+	a.syncAll(context.Background(), time.Second) // t=20s: m-fast=2, m-slow=ok
+
+	mu.Lock()
+	curNow = base.Add(40 * time.Second)
+	mu.Unlock()
+	a.syncAll(context.Background(), time.Second) // t=40s: m-fast=3 (elapsed 40s < 10m)
+
+	h := healthByID(t)
+	shFast := h[subjFast]
+	if shFast.State != wire.SyncStateDegraded || shFast.Failures != 3 || shFast.Sustained {
+		t.Fatalf("3 rapid failures within 40s must not be sustained: %+v", shFast)
+	}
+	if !shFast.FailureSince.Equal(base) || !shFast.LastAttemptAt.Equal(base.Add(40*time.Second)) {
+		t.Fatalf("unexpected timestamps after rapid burst: %+v", shFast)
+	}
+
+	// Just 1 second before the duration threshold: still NOT sustained.
+	mu.Lock()
+	curNow = base.Add(window - time.Second)
+	mu.Unlock()
+	if sh := healthByID(t)[subjFast]; sh.Failures != 3 || sh.Sustained {
+		t.Fatalf("at elapsed=%v (< %v), Sustained must remain false: %+v", window-time.Second, window, sh)
+	}
+
+	// Exactly at the duration threshold: becomes sustained.
+	mu.Lock()
+	curNow = base.Add(window)
+	mu.Unlock()
+	if sh := healthByID(t)[subjFast]; sh.Failures != 3 || !sh.Sustained {
+		t.Fatalf("at elapsed=%v with 3 failures, Sustained must be true: %+v", window, sh)
+	}
+
+	// Only 2 consecutive failures spanning >= window must NOT become sustained.
+	tSlowStart := base.Add(window)
+	mu.Lock()
+	failSet["m-slow"] = true
+	curNow = tSlowStart
+	mu.Unlock()
+	a.syncAll(context.Background(), time.Second) // m-slow failure #1
+
+	mu.Lock()
+	curNow = tSlowStart.Add(window + time.Minute)
+	mu.Unlock()
+	a.syncAll(context.Background(), time.Second) // m-slow failure #2 after 11m
+
+	shSlow := healthByID(t)[subjSlow]
+	if shSlow.State != wire.SyncStateDegraded || shSlow.Failures != 2 || shSlow.Sustained {
+		t.Fatalf("2 failures spanning %v must not be sustained: %+v", window+time.Minute, shSlow)
+	}
+
+	// Clock rollback before FailureSince must never report Sustained=true.
+	mu.Lock()
+	curNow = base.Add(-time.Minute)
+	mu.Unlock()
+	if sh := healthByID(t)[subjFast]; sh.Sustained {
+		t.Fatalf("clock rollback before FailureSince must not report Sustained=true: %+v", sh)
+	}
+}
+
+func TestIsSustainedSyncFailureBoundaries(t *testing.T) {
+	t0 := time.Date(2026, 12, 27, 14, 0, 0, 0, time.UTC)
+	win := syncSustainedWindow()
+	cases := []struct {
+		name     string
+		failures int64
+		since    time.Time
+		now      time.Time
+		want     bool
+	}{
+		{name: "zero failures", failures: 0, since: t0, now: t0.Add(win), want: false},
+		{name: "two failures after window", failures: 2, since: t0, now: t0.Add(win + time.Hour), want: false},
+		{name: "three failures zero since", failures: 3, since: time.Time{}, now: t0.Add(win), want: false},
+		{name: "three failures zero now", failures: 3, since: t0, now: time.Time{}, want: false},
+		{name: "three failures below window", failures: 3, since: t0, now: t0.Add(win - time.Nanosecond), want: false},
+		{name: "three failures exact window", failures: 3, since: t0, now: t0.Add(win), want: true},
+		{name: "four failures above window", failures: 4, since: t0, now: t0.Add(win + time.Minute), want: true},
+		{name: "clock rollback negative duration", failures: 5, since: t0, now: t0.Add(-time.Minute), want: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := isSustainedSyncFailure(tc.failures, tc.since, tc.now); got != tc.want {
+				t.Fatalf("isSustainedSyncFailure(%d, %v, %v) = %v, want %v", tc.failures, tc.since, tc.now, got, tc.want)
+			}
+		})
+	}
+}

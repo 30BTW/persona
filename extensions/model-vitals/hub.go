@@ -37,10 +37,12 @@ const (
 	hubOnDemandFreshTTL           = 15 * time.Second
 	hubMaxSyncConcurrency         = 4
 	syncSustainedFailureThreshold = 3
+	syncSustainedMinDuration      = 10 * time.Minute
 	maxHubMachinesBody            = 4 << 20
 	hubStateFileName              = "hub-state.json"
 	hubSnapshotFileName           = "snapshot.json"
 	pressureL1SyncGap             = 500 * time.Millisecond
+	pressureL2MaxWait             = 60 * time.Second
 )
 
 type configSpec struct {
@@ -152,22 +154,23 @@ type machineSyncStatus struct {
 }
 
 type app struct {
-	mu         sync.Mutex
-	syncMu     sync.Mutex
-	dir        string
-	cfg        configSpec
-	state      *hubState
-	syncStatus map[string]machineSyncStatus
-	nodes      nodeCaller
-	lister     machineLister
-	pressure   pressureReader
-	hub        *ext.Hub
-	stop       chan struct{}
-	now        func() time.Time
-	known      []hubMachine
-	knownAt    time.Time
-	lastSyncAt time.Time
-	initGen    uint64
+	mu                sync.Mutex
+	syncMu            sync.Mutex
+	dir               string
+	cfg               configSpec
+	state             *hubState
+	syncStatus        map[string]machineSyncStatus
+	nodes             nodeCaller
+	lister            machineLister
+	pressure          pressureReader
+	pressureSkipUntil time.Time
+	hub               *ext.Hub
+	stop              chan struct{}
+	now               func() time.Time
+	known             []hubMachine
+	knownAt           time.Time
+	lastSyncAt        time.Time
+	initGen           uint64
 }
 
 func newApp(dir string) *app {
@@ -256,6 +259,7 @@ func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]an
 	a.known = nil
 	a.knownAt = time.Time{}
 	a.lastSyncAt = time.Time{}
+	a.pressureSkipUntil = time.Time{}
 	a.syncStatus = map[string]machineSyncStatus{}
 	a.initGen++
 
@@ -297,9 +301,6 @@ func (a *app) syncLoop(stop chan struct{}) {
 			firstC = nil
 		case <-tick.C:
 		}
-		if a.shouldSkipForPressure(ctx) {
-			continue
-		}
 		changed := a.syncAll(ctx, hubNodeCallTimeout)
 		if changed {
 			a.mu.Lock()
@@ -312,36 +313,50 @@ func (a *app) syncLoop(stop chan struct{}) {
 	}
 }
 
-func (a *app) shouldSkipForPressure(ctx context.Context) bool {
+// hostPressureTier reads the current host pressure grade and normalizes it with ext.ReadPressure,
+// failing open to PressureL0 when unavailable or unreadable. While an L2 retry_after_ms cooldown
+// is active, it yields immediately without re-querying the hub.
+func (a *app) hostPressureTier(ctx context.Context) ext.PressureTier {
 	a.mu.Lock()
 	pr := a.pressure
+	gen := a.initGen
+	skipUntil := a.pressureSkipUntil
+	now := a.now()
 	a.mu.Unlock()
 	if pr == nil {
-		return false
+		return ext.PressureL0
+	}
+	if !skipUntil.IsZero() && now.Before(skipUntil) && skipUntil.Sub(now) <= pressureL2MaxWait {
+		return ext.PressureL2
 	}
 	pctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	p, err := pr.HostPressure(pctx)
+	p, err = ext.ReadPressure(p, err)
 	if err != nil {
-		return false
+		return ext.PressureL0
 	}
-	return p.Tier == ext.PressureL2
-}
-
-func (a *app) pressureSyncGap(ctx context.Context) time.Duration {
-	a.mu.Lock()
-	pr := a.pressure
-	a.mu.Unlock()
-	if pr == nil {
-		return 0
+	if p.Tier == ext.PressureL2 {
+		a.mu.Lock()
+		if a.initGen == gen && a.pressure != nil {
+			if p.RetryAfterMS > 0 {
+				ms := min(p.RetryAfterMS, int64(pressureL2MaxWait/time.Millisecond))
+				a.pressureSkipUntil = a.now().Add(time.Duration(ms) * time.Millisecond)
+			} else {
+				a.pressureSkipUntil = time.Time{}
+			}
+		}
+		a.mu.Unlock()
+		return ext.PressureL2
 	}
-	pctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	p, err := pr.HostPressure(pctx)
-	if err == nil && p.Tier == ext.PressureL1 {
-		return pressureL1SyncGap
+	if !skipUntil.IsZero() {
+		a.mu.Lock()
+		if a.initGen == gen && a.pressure != nil {
+			a.pressureSkipUntil = time.Time{}
+		}
+		a.mu.Unlock()
 	}
-	return 0
+	return p.Tier
 }
 
 func (a *app) fetchKnownMachines(ctx context.Context) []hubMachine {
@@ -443,9 +458,10 @@ func pruneSyncStatus(status map[string]machineSyncStatus, selected []string) {
 }
 
 // syncAll pulls derived numeric aggregates from every online selected computer via nodes.call.
-// Under normal host pressure (gap == 0), selected computers are synced with bounded concurrency
+// Under normal host pressure (L0), selected computers are synced with bounded concurrency
 // and wave-based fair deadlines so one slow computer cannot stall or starve healthy peers.
-// Under L1 host pressure (gap > 0), calls remain serially paced with gap between computers.
+// Under elevated pressure (L1), calls remain serially paced with pressureL1SyncGap between computers.
+// Under high pressure (L2), syncAll yields immediately without calling nodes.
 func (a *app) syncAll(ctx context.Context, callTimeout time.Duration) bool {
 	if ctx == nil {
 		ctx = context.Background()
@@ -462,6 +478,11 @@ func (a *app) syncAll(ctx context.Context, callTimeout time.Duration) bool {
 	a.mu.Unlock()
 
 	if len(selected) == 0 || nodes == nil {
+		return false
+	}
+
+	tier := a.hostPressureTier(ctx)
+	if tier == ext.PressureL2 {
 		return false
 	}
 
@@ -486,10 +507,18 @@ func (a *app) syncAll(ctx context.Context, callTimeout time.Duration) bool {
 		return false
 	}
 
-	gap := a.pressureSyncGap(ctx)
+	var gap time.Duration
 	workers := 1
-	if gap == 0 && len(candidates) > 1 {
-		workers = min(hubMaxSyncConcurrency, len(candidates))
+	switch tier {
+	case ext.PressureL0:
+		if len(candidates) > 1 {
+			workers = min(hubMaxSyncConcurrency, len(candidates))
+		}
+	case ext.PressureL1:
+		gap = pressureL1SyncGap
+	default:
+		// Defensive: never fan out concurrently unless explicitly at normal L0 pressure.
+		gap = pressureL1SyncGap
 	}
 	totalWaves := (len(candidates) + workers - 1) / workers
 

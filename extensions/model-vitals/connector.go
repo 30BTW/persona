@@ -775,7 +775,7 @@ func (a *app) connectorStatus(_ context.Context) wire.ConnectorStatus {
 				sh.Code = wire.SyncReadCodeFailed
 			}
 			sh.Failures = int(min(ms.SyncFailures, 1_000_000))
-			sh.Sustained = ms.SyncFailures >= syncSustainedFailureThreshold
+			sh.Sustained = isSustainedSyncFailure(ms.SyncFailures, ms.FailureSince, ds.Now)
 			sh.LastAttemptAt = attemptAt
 			if !ms.FailureSince.IsZero() {
 				sh.FailureSince = ms.FailureSince
@@ -812,6 +812,20 @@ func (a *app) connectorStatus(_ context.Context) wire.ConnectorStatus {
 		st.SyncHealth = health
 	}
 	return st
+}
+
+func syncSustainedWindow() time.Duration {
+	return max(syncSustainedMinDuration, 2*hubSyncInterval)
+}
+
+// isSustainedSyncFailure enforces the frequent-source contract in docs/extensions/subscriptions.md:
+// a sync outage is sustained only after at least syncSustainedFailureThreshold consecutive failures
+// spanning at least max(10m, 2*hubSyncInterval).
+func isSustainedSyncFailure(failures int64, failureSince, now time.Time) bool {
+	if failures < syncSustainedFailureThreshold || failureSince.IsZero() || now.IsZero() {
+		return false
+	}
+	return now.Sub(failureSince) >= syncSustainedWindow()
 }
 
 func fmtAccountSummary(configured, online, synced int, todaySteps, retainedSteps int64, withErrors int) string {
