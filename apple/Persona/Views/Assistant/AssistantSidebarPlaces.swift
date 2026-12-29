@@ -187,7 +187,7 @@ extension AssistantSidebar {
         let nav = SidebarNavigationController.shared
         return SidebarNavigationCatalog.showsEntry(
             key,
-            omitting: nav.snapshot.sidebarOmitted,
+            omitting: nav.effectiveSidebarOmitted(features: envModel.hubFeatures),
             enabling: nav.effectiveSidebarEnabled(features: envModel.hubFeatures),
             healthExtensionBacked: SidebarNavigationCatalog.hasHealthExtensionHomeSlot(in: sidebarExtensionPlaces),
             arrangement: nav.confirmedArrangement,

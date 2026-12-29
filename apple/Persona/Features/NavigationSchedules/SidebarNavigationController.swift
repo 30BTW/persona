@@ -49,10 +49,15 @@ enum SidebarNavigationCatalog {
     nonisolated static let health = NavigationPageID(rawValue: "health")
     nonisolated static let healthExtensionHome = extensionID(owner: HealthExtensionRoute.extensionID, id: HealthExtensionRoute.homeUIID)
     nonisolated static let machines = NavigationPageID(rawValue: "machines")
+    nonisolated static let recordings = NavigationPageID(rawValue: "recordings")
     nonisolated static let settings = NavigationPageID(rawValue: "settings")
 
     /// Primary shell destinations (not optional built-in pages) that remain visible unless explicitly omitted.
     private nonisolated static let primaryEntries: Set<String> = ["assistant", "persona", "agents"]
+
+    /// Capability-gated fixed places (Meetings / `recordings`) that remain visible while offered by
+    /// `SidebarPlaceAvailability` unless explicitly listed in `sidebar_omitted` (#13430, #15214, #48742).
+    private nonisolated static let defaultShownPlaces: Set<String> = ["recordings"]
 
     nonisolated static func extensionID(owner: String, id: String) -> NavigationPageID {
         NavigationPageID(rawValue: "p:\(owner)/\(id)")
@@ -220,8 +225,9 @@ enum SidebarNavigationCatalog {
     }
 
     /// Splits pages into currently visible (draggable) rows and hidden/opt-in rows.
-    /// All sidebar pages — built-in (including `settings` and fixed places) and extension (`p:`) — start in `hidden`
-    /// until listed in `enabled` (and not `omitted`).
+    /// Built-in sidebar pages (including `settings` and fixed places other than capability-gated `recordings`)
+    /// and extension (`p:`) pages start in `hidden` until listed in `enabled` (and not `omitted`).
+    /// Meetings (`recordings`) starts in `pages` whenever offered by `places` unless explicitly listed in `omitted`.
     struct EditorPages {
         var pages: [PageItem] = []
         var hidden: [PageItem] = []
@@ -261,7 +267,7 @@ enum SidebarNavigationCatalog {
                     title: title,
                     subtitle: nil,
                     symbol: symbol,
-                    defaultVisible: false,
+                    defaultVisible: SidebarNavigationCatalog.defaultShownPlaces.contains(raw),
                     isExtension: false,
                     supportsArrangement: false
                 )
@@ -314,6 +320,8 @@ enum SidebarNavigationCatalog {
 
     /// Evaluates sidebar / More visibility for a page key under the v2 default-hidden contract:
     /// - Primary shell destinations (`assistant`/`persona`, `agents`) remain shown unless explicitly omitted.
+    /// - Capability-gated Meetings (`recordings`) remains shown whenever offered by `SidebarPlaceAvailability` unless
+    ///   explicitly omitted via `sidebar_omitted` (#13430, #15214, #48742).
     /// - On pre-v2 hubs (`legacySidebar == true`), extension (`p:`) entries and the merged extension-backed `health`
     ///   entry remain visible unless omitted, preserving rolling-hub compatibility.
     /// - Under v2 (`legacySidebar == false`), the merged `health` entry requires `p:health/home ∈ enabled` (or legacy
@@ -340,6 +348,7 @@ enum SidebarNavigationCatalog {
         let aliases = pageAliases(for: canonical)
         if aliases.contains(where: { omittedContains(omitted, $0) }) { return false }
         if primaryEntries.contains(canonical.rawValue) { return true }
+        if defaultShownPlaces.contains(canonical.rawValue) { return true }
         if legacySidebar && NavigationSidebarVisibility.isExtensionPage(canonical) { return true }
         return aliases.contains(where: { enabledContains(enabled, $0) })
     }
@@ -678,6 +687,8 @@ nonisolated struct SidebarPlaceAvailability: Equatable, Sendable {
     private(set) var sidebarFailure: NavigationFailure?
     /// Local opt-in sidebar page keys used when the bound hub lacks `navigation_sidebar_visibility_v2` or in Demo Mode.
     private(set) var localEnabledPages: Set<NavigationPageID> = []
+    /// Local explicit omissions used when the bound hub lacks synced `sidebar_omitted` (pre-v1 hub) or in Demo Mode.
+    private(set) var localOmittedPages: Set<NavigationPageID> = []
     /// Latched once `navigation_sidebar_visibility_v2` is observed or restored from the persisted cache for this hub
     /// binding, so cold offline launches and reconnects keep showing the hub's cached `sidebar_enabled` until a live
     /// `hello` proves the hub lacks v2.
@@ -728,6 +739,23 @@ nonisolated struct SidebarPlaceAvailability: Equatable, Sendable {
         usesSyncedSidebarEnabled(features: features) ? snapshot.sidebarEnabled : localEnabledPages
     }
 
+    /// Whether the current binding uses hub-synced `sidebar_omitted` (`navigation_sidebar_visibility_v1` or `v2`).
+    func usesSyncedSidebarOmitted(features: Set<String>) -> Bool {
+        if isDemoMode || snapshot.access == .unavailable { return false }
+        if features.contains(NavigationSidebarVisibility.v1Feature)
+            || features.contains(NavigationSidebarVisibility.v2Feature) {
+            return true
+        }
+        return negotiatedV1 || negotiatedV2 || !snapshot.sidebarOmitted.isEmpty
+    }
+
+    /// Effective `sidebar_omitted` set for rendering the sidebar / More and Settings editor:
+    /// hub-synced whenever the hub supports `sidebar_omitted` (`v1`/`v2` or cached synced omissions),
+    /// otherwise device-local fallback cached in `StateCache` (including pre-v1 hubs and Demo Mode).
+    func effectiveSidebarOmitted(features: Set<String>) -> Set<NavigationPageID> {
+        usesSyncedSidebarOmitted(features: features) ? snapshot.sidebarOmitted : localOmittedPages
+    }
+
     /// Whether the user can toggle sidebar visibility locally (v1/legacy hub fallback or Demo Mode).
     func canToggleLocalSidebarVisibility(features: Set<String>) -> Bool {
         if isDemoMode { return true }
@@ -775,6 +803,10 @@ nonisolated struct SidebarPlaceAvailability: Equatable, Sendable {
 
     nonisolated static func localEnabledCacheKey(group: String) -> String {
         group.isEmpty ? "sidebar-enabled-local" : "sidebar-enabled-local-\(group)"
+    }
+
+    nonisolated static func localOmittedCacheKey(group: String) -> String {
+        group.isEmpty ? "sidebar-omitted-local" : "sidebar-omitted-local-\(group)"
     }
 
     nonisolated static func syncedCacheKey(group: String) -> String {
@@ -875,14 +907,18 @@ nonisolated struct SidebarPlaceAvailability: Equatable, Sendable {
         updatingEntry = nil
         sidebarFailure = nil
         localEnabledPages = []
+        localOmittedPages = []
         snapshot = .empty
         // Load cached sidebar visibility off the main actor (P1/P2) so cold/offline launch renders cached opt-ins immediately.
         let localKey = Self.localEnabledCacheKey(group: group)
+        let localOmittedKey = Self.localOmittedCacheKey(group: group)
         let syncedKey = Self.syncedCacheKey(group: group)
         Task.detached(priority: .utility) {
             let localKeys = StateCache.load(localKey, as: [String].self) ?? []
+            let localOmittedKeys = StateCache.load(localOmittedKey, as: [String].self) ?? []
             let cached = StateCache.load(syncedKey, as: CachedSidebarVisibility.self)
             let localSet = Set(NavigationSidebarVisibility.normalizeKeys(localKeys))
+            let localOmittedSet = Set(NavigationSidebarVisibility.normalizeKeys(localOmittedKeys))
             let cachedEnabled = cached.map { Set(NavigationSidebarVisibility.normalizeKeys($0.sidebarEnabled)) }
             let cachedOmitted = cached.map { Set(NavigationSidebarVisibility.normalizeKeys($0.sidebarOmitted)) }
             let cachedWasV2 = cached.map { $0.negotiatedV2 == true || !$0.sidebarEnabled.isEmpty } ?? false
@@ -891,6 +927,9 @@ nonisolated struct SidebarPlaceAvailability: Equatable, Sendable {
                 guard let self, self.generation == gen else { return }
                 if self.localEnabledPages.isEmpty && !localSet.isEmpty {
                     self.localEnabledPages = localSet
+                }
+                if self.localOmittedPages.isEmpty && !localOmittedSet.isEmpty {
+                    self.localOmittedPages = localOmittedSet
                 }
                 if !self.receivedLiveHello {
                     if cachedWasV2 {
@@ -943,11 +982,13 @@ nonisolated struct SidebarPlaceAvailability: Equatable, Sendable {
         updatingEntry = nil
         sidebarFailure = nil
         localEnabledPages = []
+        localOmittedPages = []
         snapshot = .empty
     }
 
     private func resetBinding() {
-        guard binding != nil || isBound || isDemoMode || snapshot != .empty || !localEnabledPages.isEmpty else { return }
+        guard binding != nil || isBound || isDemoMode || snapshot != .empty
+            || !localEnabledPages.isEmpty || !localOmittedPages.isEmpty else { return }
         generation &+= 1
         pendingEdits?.cancel()
         pendingEdits = nil
@@ -965,6 +1006,7 @@ nonisolated struct SidebarPlaceAvailability: Equatable, Sendable {
         updatingEntry = nil
         sidebarFailure = nil
         localEnabledPages = []
+        localOmittedPages = []
         snapshot = .empty
     }
 
@@ -1045,7 +1087,10 @@ nonisolated struct SidebarPlaceAvailability: Equatable, Sendable {
     }
 
     /// Toggles a page's visibility in the sidebar / More list:
-    /// - All sidebar pages (built-in including `settings`, and extension `p:*`) use `enable_page` / `disable_page` on
+    /// - Meetings (`recordings`) is capability-gated and visible by default while offered, so hiding writes
+    ///   `omit_page recordings` (clearing any stale `sidebar_enabled` entry on v2 hubs) and showing writes
+    ///   `restore_page recordings`, with device-local `localOmittedPages` fallback on pre-v1 hubs / Demo Mode.
+    /// - Other sidebar pages (built-in including `settings`, and extension `p:*`) use `enable_page` / `disable_page` on
     ///   v2 hubs (automatically clearing `sidebar_omitted` via `restore_page` when enabling), or device-local
     ///   `StateCache` fallback on older hubs / Demo Mode (preserving v1 hub `restore_page` / extension `omit_page`).
     /// - The merged `health` entry mirrors Web's `p:health/home` key when `extensionPages` contains the official
@@ -1058,6 +1103,9 @@ nonisolated struct SidebarPlaceAvailability: Equatable, Sendable {
         extensionPages: [ExtensionUIPlace] = []
     ) -> Task<Void, Never>? {
         guard let canonical = NavigationSidebarVisibility.canonicalPageID(page) else { return nil }
+        if canonical == SidebarNavigationCatalog.recordings {
+            return setRecordingsVisible(visible, features: features)
+        }
         if canonical == SidebarNavigationCatalog.health,
            SidebarNavigationCatalog.hasHealthExtensionHomeSlot(in: extensionPages) {
             return setHealthExtensionVisible(visible, features: features)
@@ -1122,6 +1170,69 @@ nonisolated struct SidebarPlaceAvailability: Equatable, Sendable {
     private func updateLocalEnabledPage(_ canonical: NavigationPageID, visible: Bool) {
         if visible { localEnabledPages.insert(canonical) } else { localEnabledPages.remove(canonical) }
         persistLocalEnabledPages()
+    }
+
+    private func persistLocalOmittedPages() {
+        guard let group = binding?.group else { return }
+        StateCache.saveIfChanged(Self.localOmittedCacheKey(group: group), localOmittedPages.map(\.rawValue).sorted())
+    }
+
+    /// Device-local explicit omission fallback used when the hub predates `navigation_sidebar_visibility_v1` or in Demo Mode.
+    private func updateLocalOmittedPage(_ canonical: NavigationPageID, omitted: Bool) {
+        if omitted { localOmittedPages.insert(canonical) } else { localOmittedPages.remove(canonical) }
+        persistLocalOmittedPages()
+    }
+
+    @discardableResult
+    private func setRecordingsVisible(_ visible: Bool, features: Set<String>) -> Task<Void, Never>? {
+        let recordings = SidebarNavigationCatalog.recordings
+        if canUpdateSidebar(features: features) {
+            guard updatingEntry == nil, !snapshot.isSaving, let store, let binding else { return nil }
+            let canUpdateV2 = canUpdateSidebarEnabled(features: features)
+            let gen = generation
+            let previous = pendingEdits
+            updatingEntry = recordings
+            sidebarFailure = nil
+            return Task {
+                await previous?.value
+                guard self.generation == gen else { return }
+                let before = self.snapshot.confirmedArrangement
+                var failure: NavigationFailure?
+                if visible {
+                    if let restore = NavigationClient.SidebarUpdate(.restore, page: recordings) {
+                        failure = await store.updateSidebar(restore, restoreIfOmitted: false)
+                    }
+                    if failure == nil {
+                        guard self.generation == gen else { return }
+                        self.updateLocalOmittedPage(recordings, omitted: false)
+                    }
+                } else if let omit = NavigationClient.SidebarUpdate(.omit, page: recordings) {
+                    failure = await store.updateSidebar(omit, restoreIfOmitted: false)
+                    if failure == nil {
+                        let state = await store.state
+                        guard self.generation == gen else { return }
+                        self.updateLocalEnabledPage(recordings, visible: false)
+                        self.updateLocalOmittedPage(recordings, omitted: false)
+                        if canUpdateV2, state.sidebarEnabled.contains(recordings),
+                           let disable = NavigationClient.SidebarUpdate(.disable, page: recordings) {
+                            failure = await store.updateSidebar(disable, restoreIfOmitted: false)
+                        }
+                    }
+                }
+                let latest = Snapshot(await store.state)
+                guard self.generation == gen else { return }
+                self.updatingEntry = nil
+                self.sidebarFailure = failure
+                self.publish(latest, previousConfirmed: before, binding: binding)
+            }
+        }
+        guard !usesSyncedSidebarOmitted(features: features),
+              canToggleLocalSidebarVisibility(features: features) else { return nil }
+        if !visible {
+            updateLocalEnabledPage(recordings, visible: false)
+        }
+        updateLocalOmittedPage(recordings, omitted: !visible)
+        return nil
     }
 
     @discardableResult
@@ -1213,14 +1324,17 @@ nonisolated struct SidebarPlaceAvailability: Equatable, Sendable {
         }
     }
 
-    /// Resets sidebar visibility back to defaults (`sidebar_enabled: []`, `sidebar_omitted: []`), hiding all sidebar
-    /// pages (built-in including `settings`, and extension pages). Never touches `pages`.
+    /// Resets sidebar visibility back to defaults (`sidebar_enabled: []`, `sidebar_omitted: []`), hiding optional
+    /// built-in and extension sidebar pages while restoring default-shown capability-gated places such as Meetings
+    /// (`recordings`). Never touches `pages`.
     @discardableResult
     func resetSidebarVisibility(features: Set<String>) -> Task<Void, Never>? {
         guard updatingEntry == nil, !snapshot.isSaving else { return nil }
         if !canUpdateSidebarEnabled(features: features) {
             localEnabledPages = []
             persistLocalEnabledPages()
+            localOmittedPages = []
+            persistLocalOmittedPages()
             if !snapshot.sidebarOmitted.isEmpty, canUpdateSidebar(features: features), let store, let binding {
                 let gen = generation
                 let previous = pendingEdits
@@ -1252,6 +1366,12 @@ nonisolated struct SidebarPlaceAvailability: Equatable, Sendable {
             let failure = await store.updateSidebarVisibility(.resetDefaults)
             let latest = Snapshot(await store.state)
             guard self.generation == gen else { return }
+            if failure == nil {
+                self.localEnabledPages = []
+                self.persistLocalEnabledPages()
+                self.localOmittedPages = []
+                self.persistLocalOmittedPages()
+            }
             self.updatingEntry = nil
             self.sidebarFailure = failure
             self.publish(latest, previousConfirmed: before, binding: binding)

@@ -98,11 +98,12 @@ struct MorePage: View {
         let cards = Self.visibleCards(
             main: pages,
             away: catalog.away,
-            omitting: nav.snapshot.sidebarOmitted,
+            omitting: nav.effectiveSidebarOmitted(features: model.hubFeatures),
             enabling: nav.effectiveSidebarEnabled(features: model.hubFeatures),
             healthExtensionBacked: SidebarNavigationCatalog.hasHealthExtensionHomeSlot(in: ExtensionSlots.shared.pages),
             arrangement: nav.confirmedArrangement,
-            legacySidebar: nav.usesLegacySidebarVisibility(features: model.hubFeatures)
+            legacySidebar: nav.usesLegacySidebarVisibility(features: model.hubFeatures),
+            places: .current
         )
         #else
         let cards = (main: pages, away: catalog.away)
@@ -328,7 +329,12 @@ struct MorePage: View {
                  symbol: Theme.Icon.overview, color: Theme.Hue.amber, target: .route(.overview)),
         ]
         #if os(iOS)
-        if RecordingModule.showsLibrary {
+        #if canImport(PersonaNavigationSchedules)
+        let offersMeetings = SidebarPlaceAvailability.current.offers("recordings")
+        #else
+        let offersMeetings = RecordingModule.showsLibrary || RecordingCapture.shared.state != .idle
+        #endif
+        if offersMeetings {
             main.append(Card(id: "recordings", title: MeetingWords.place, symbol: Theme.Icon.meeting, color: Theme.Hue.slate, target: .route(.recordings)))
         }
         #endif
@@ -363,9 +369,10 @@ struct MorePage: View {
     }
 
     #if os(iOS) && canImport(PersonaNavigationSchedules)
-    /// Apply v2 opt-in visibility (`sidebar_enabled`) and omissions (`sidebar_omitted`) to both grids after resolving
-    /// pins from the complete catalog. All sidebar cards (built-in and extension `p:`) stay hidden unless explicitly
-    /// enabled (and not omitted).
+    /// Apply place availability, v2 opt-in visibility (`sidebar_enabled`), and omissions (`sidebar_omitted`) to both
+    /// grids after resolving pins from the complete catalog. Optional sidebar cards (built-in and extension `p:`) stay
+    /// hidden unless explicitly enabled (and not omitted), while offered Meetings (`recordings`) stays visible unless
+    /// explicitly omitted (#13430, #15214, #48742).
     static func visibleCards(
         main: [Card],
         away: [Card],
@@ -374,10 +381,11 @@ struct MorePage: View {
         healthExtensionBacked: Bool = false,
         arrangement: NavigationArrangement? = nil,
         placementRule: HealthExtensionPlacementRule = .production,
-        legacySidebar: Bool = false
+        legacySidebar: Bool = false,
+        places: SidebarPlaceAvailability = .allOffered
     ) -> (main: [Card], away: [Card]) {
         func included(_ card: Card) -> Bool {
-            SidebarNavigationCatalog.showsEntry(
+            places.offers(card.id) && SidebarNavigationCatalog.showsEntry(
                 card.id, omitting: omitted, enabling: enabled,
                 healthExtensionBacked: healthExtensionBacked, arrangement: arrangement,
                 placementRule: placementRule, legacySidebar: legacySidebar

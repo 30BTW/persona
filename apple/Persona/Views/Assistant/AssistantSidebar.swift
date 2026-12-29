@@ -1967,7 +1967,7 @@ extension AssistantSidebar {
         let visible = SidebarNavigationCatalog.visiblePages(
             available,
             using: nav.confirmedArrangement,
-            sidebarOmitted: nav.snapshot.sidebarOmitted,
+            sidebarOmitted: nav.effectiveSidebarOmitted(features: envModel.hubFeatures),
             sidebarEnabled: enabled,
             hiddenFallback: envModel.hiddenNavigationPages,
             isLoaded: nav.isLoaded,

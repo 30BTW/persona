@@ -1,5 +1,6 @@
 #if os(iOS) && canImport(PersonaNavigationSchedules)
 import Foundation
+import PersonaModuleAPI
 import PersonaNavigationSchedules
 import PersonaWire
 import Testing
@@ -375,9 +376,17 @@ import Testing
             omitted: [omittedExtPage], enabled: [],
             legacySidebar: true
         )
-        #expect(editor.pages.map(\.id) == [SidebarNavigationCatalog.health, extPage])
+        #expect(editor.pages.map(\.id) == [SidebarNavigationCatalog.health, extPage, SidebarNavigationCatalog.recordings])
         #expect(editor.hidden.map(\.id).contains(omittedExtPage))
         #expect(editor.hidden.map(\.id).contains(SidebarNavigationCatalog.inbox))
+
+        let editorWithoutRecordings = SidebarNavigationCatalog.EditorPages(
+            available, arrangement: NavigationArrangement(),
+            omitted: [omittedExtPage], enabled: [],
+            places: SidebarPlaceAvailability(showsLibrary: false, recordingRuns: false),
+            legacySidebar: true
+        )
+        #expect(editorWithoutRecordings.pages.map(\.id) == [SidebarNavigationCatalog.health, extPage])
 
         // Under v2 (`legacySidebar: false`), the same empty enabled set keeps extension and merged Health entries hidden.
         let v2Visible = SidebarNavigationCatalog.visiblePages(
@@ -529,26 +538,35 @@ import Testing
         let watchlistID = NavigationPageID(rawValue: "p:markets/watchlist")
         let arrangement = NavigationArrangement(order: [inbox, todos], hidden: [todos])
 
-        // Default (empty sidebar_enabled): all built-in pages (including settings) and extension pages live in `hidden`.
+        // Default (empty sidebar_enabled): optional built-in pages (including settings) and extension pages live in
+        // `hidden`, while capability-gated Meetings (`recordings`) starts in `pages` when offered and not omitted.
         let freshEditor = SidebarNavigationCatalog.EditorPages(pages, arrangement: arrangement, omitted: [], enabled: [])
-        #expect(freshEditor.pages.isEmpty)
+        #expect(freshEditor.pages.map(\.id) == [SidebarNavigationCatalog.recordings])
+        #expect(freshEditor.pages.first?.supportsArrangement == false)
         #expect(freshEditor.hidden.contains { $0.id == inbox })
         #expect(freshEditor.hidden.contains { $0.id == todos })
         #expect(freshEditor.hidden.contains { $0.id == home })
         #expect(freshEditor.hidden.contains { $0.id == settings })
         #expect(freshEditor.hidden.contains { $0.id == watchlistID })
 
+        let freshWithoutRecordings = SidebarNavigationCatalog.EditorPages(
+            pages, arrangement: arrangement, omitted: [], enabled: [],
+            places: SidebarPlaceAvailability(showsLibrary: false, recordingRuns: false)
+        )
+        #expect(freshWithoutRecordings.pages.isEmpty)
+
         // Explicitly enabled pages move into `pages`, unless also listed in `omitted`.
-        // Fixed destinations (e.g. settings, home) do not expose arrangement controls (`supportsArrangement == false`).
+        // Fixed destinations (e.g. recordings, settings, home) do not expose arrangement controls (`supportsArrangement == false`).
         let editor = SidebarNavigationCatalog.EditorPages(
             pages,
             arrangement: arrangement,
             omitted: [inbox, home],
             enabled: [inbox, todos, home, settings, watchlistID]
         )
-        #expect(editor.pages.map(\.id) == [todos, watchlistID, settings])
+        #expect(editor.pages.map(\.id) == [todos, watchlistID, SidebarNavigationCatalog.recordings, settings])
         #expect(editor.pages.first(where: { $0.id == todos })?.supportsArrangement == true)
         #expect(editor.pages.first(where: { $0.id == watchlistID })?.supportsArrangement == true)
+        #expect(editor.pages.first(where: { $0.id == SidebarNavigationCatalog.recordings })?.supportsArrangement == false)
         #expect(editor.pages.first(where: { $0.id == settings })?.supportsArrangement == false)
         #expect(editor.hidden.first(where: { $0.id == home })?.supportsArrangement == false)
         #expect(editor.hidden.contains { $0.id == inbox })
@@ -658,6 +676,398 @@ import Testing
         #expect(!notOffered.hidden.contains { $0.id == recordings })
         #expect(notOffered.hidden.contains { $0.id == terminal })
         #expect(notOffered.pages.map(\.id) == offered.pages.map(\.id))
+    }
+
+    /// Regression coverage for #48742:
+    /// Meetings (`recordings`) stays visible by default across v2 (empty `sidebar_enabled`) and legacy/old hubs
+    /// (empty `localEnabledPages`) whenever offered by `SidebarPlaceAvailability` (module.recording grant, non-empty
+    /// local library, or active recording capture), stays hidden when none of those hold, respects explicit
+    /// `sidebar_omitted`, and preserves default-hidden behavior for every other built-in and extension page.
+    @Test func meetingsVisibleByDefaultAcrossV2AndLegacyWhenOfferedAndHiddenWhenUnavailable() throws {
+        func card(_ id: String) -> MorePage.Card {
+            .init(id: id, title: id, symbol: Theme.Icon.meeting, color: Theme.Hue.slate, target: .route(.recordings))
+        }
+        let recordings = SidebarNavigationCatalog.recordings
+        let extPlace = try JSON.decoder.decode(
+            ExtensionUIPlace.self,
+            from: Data(#"{"id":"watchlist","title":"Watchlist","placement":"nav_page","extension":"markets"}"#.utf8)
+        )
+        let catalog = SidebarNavigationCatalog.availablePages(
+            hasMessages: false, hasStarred: true, hasTodos: true, todosSplit: false,
+            hasPersonalTodos: false, hasHealth: false, extensionPages: [extPlace]
+        )
+        let mainCards = ["home", "recordings", "published-pages", "terminal", "inbox", "todos", "p:markets/watchlist"].map(card)
+        let awayCards = ["routines", "kb"].map(card)
+
+        // 1. Hub grants `module.recording` and `sidebar_enabled` is empty/unset: Meetings visible in sidebar, More, and EditorPages.
+        let grantedAllowance = RecordingAllowance(hub: HubModules(hello: ["modules", "module.recording"]))
+        #expect(grantedAllowance.offersWrites)
+        let grantedPlaces = SidebarPlaceAvailability(showsLibrary: grantedAllowance.offersWrites, recordingRuns: false)
+        #expect(grantedPlaces.offers("recordings"))
+        for legacy in [false, true] {
+            #expect(SidebarNavigationCatalog.showsEntry("recordings", omitting: [], enabling: [], legacySidebar: legacy))
+            let more = MorePage.visibleCards(
+                main: mainCards, away: awayCards, omitting: [], enabling: [],
+                legacySidebar: legacy, places: grantedPlaces
+            )
+            let expectedMain = legacy ? ["recordings", "p:markets/watchlist"] : ["recordings"]
+            #expect(more.main.map(\.id) == expectedMain)
+            #expect(more.away.isEmpty)
+            let editor = SidebarNavigationCatalog.EditorPages(
+                catalog, arrangement: NavigationArrangement(), omitted: [], enabled: [],
+                places: grantedPlaces, legacySidebar: legacy
+            )
+            #expect(editor.pages.contains { $0.id == recordings })
+            #expect(!editor.hidden.contains { $0.id == recordings })
+            // Other built-in pages remain default-hidden under both v2 and legacy paths.
+            for builtIn in ["home", "inbox", "todos", "routines", "kb", "machines", "published", "terminal", "settings"] {
+                #expect(!SidebarNavigationCatalog.showsEntry(builtIn, omitting: [], enabling: [], legacySidebar: legacy))
+            }
+        }
+
+        // 2. Hub denies `module.recording` (writes off), but local library has recordings: Meetings stays visible read-only.
+        let deniedAllowance = RecordingAllowance(hub: HubModules(hello: ["modules"]))
+        #expect(!deniedAllowance.offersWrites)
+        let localHistoryPlaces = SidebarPlaceAvailability(showsLibrary: deniedAllowance.offersWrites || true, recordingRuns: false)
+        #expect(localHistoryPlaces.offers("recordings"))
+        let moreWithHistory = MorePage.visibleCards(
+            main: mainCards, away: awayCards, omitting: [], enabling: [], places: localHistoryPlaces
+        )
+        #expect(moreWithHistory.main.map(\.id) == ["recordings"])
+
+        // 3. No grant and empty library, but a recording is actively running: Meetings stays reachable to stop and save.
+        let runningPlaces = SidebarPlaceAvailability(showsLibrary: false, recordingRuns: true)
+        #expect(runningPlaces.offers("recordings"))
+        let moreWhileRunning = MorePage.visibleCards(
+            main: mainCards, away: awayCards, omitting: [], enabling: [], places: runningPlaces
+        )
+        #expect(moreWhileRunning.main.map(\.id) == ["recordings"])
+        let editorWhileRunning = SidebarNavigationCatalog.EditorPages(
+            catalog, arrangement: NavigationArrangement(), omitted: [], enabled: [], places: runningPlaces
+        )
+        #expect(editorWhileRunning.pages.map(\.id) == [recordings])
+
+        // 4. Explicit `sidebar_omitted` hides Meetings everywhere even when offered or also present in `enabled`.
+        for places in [grantedPlaces, localHistoryPlaces, runningPlaces] {
+            for enabledSet: Set<NavigationPageID> in [[], [recordings]] {
+                #expect(!SidebarNavigationCatalog.showsEntry("recordings", omitting: [recordings], enabling: enabledSet))
+                let hiddenMore = MorePage.visibleCards(
+                    main: mainCards, away: awayCards, omitting: [recordings], enabling: enabledSet, places: places
+                )
+                #expect(!hiddenMore.main.contains { $0.id == "recordings" })
+                let hiddenEditor = SidebarNavigationCatalog.EditorPages(
+                    catalog, arrangement: NavigationArrangement(), omitted: [recordings], enabled: enabledSet, places: places
+                )
+                #expect(!hiddenEditor.pages.contains { $0.id == recordings })
+                #expect(hiddenEditor.hidden.contains { $0.id == recordings })
+            }
+        }
+
+        // 5. Neither grant, nor local recordings, nor active capture: Meetings stays hidden everywhere.
+        let unavailablePlaces = SidebarPlaceAvailability(showsLibrary: false, recordingRuns: false)
+        #expect(!unavailablePlaces.offers("recordings"))
+        let moreUnavailable = MorePage.visibleCards(
+            main: mainCards, away: awayCards, omitting: [], enabling: [recordings], places: unavailablePlaces
+        )
+        #expect(!moreUnavailable.main.contains { $0.id == "recordings" })
+        let editorUnavailable = SidebarNavigationCatalog.EditorPages(
+            catalog, arrangement: NavigationArrangement(), omitted: [], enabled: [recordings], places: unavailablePlaces
+        )
+        #expect(!editorUnavailable.pages.contains { $0.id == recordings })
+        #expect(!editorUnavailable.hidden.contains { $0.id == recordings })
+    }
+
+    /// Explicit hide/restore for Meetings on a v2 hub writes `omit_page` / `restore_page` (clearing any legacy
+    /// `sidebar_enabled` entry on hide), survives cold offline restart via cache, handles failure cleanly, and
+    /// restores default visibility on Reset to Default.
+    @Test func meetingsExplicitHideAndRestoreSyncsThroughOmittedOnV2HubAndSurvivesRestart() async throws {
+        let v2: Set<String> = [NavigationSidebarVisibility.v1Feature, NavigationSidebarVisibility.v2Feature]
+        let recordings = SidebarNavigationCatalog.recordings
+        let group = "meetings-v2-\(UUID().uuidString)"
+        defer {
+            StateCache.remove(SidebarNavigationController.syncedCacheKey(group: group))
+            StateCache.remove(SidebarNavigationController.localEnabledCacheKey(group: group))
+            StateCache.remove(SidebarNavigationController.localOmittedCacheKey(group: group))
+        }
+
+        let state = HealthHubState(omitted: [], enabled: [])
+        let hub = FakeHub()
+        state.install(on: hub)
+
+        // Restricted device cannot toggle Meetings visibility.
+        let restricted = SidebarNavigationController()
+        restricted.bind(group: group, linkID: nil, api: hub.client, hasFullAccess: false)
+        restricted.noteHubFeatures(v2, authoritative: true)
+        await restricted.refresh()?.value
+        #expect(restricted.setPageVisible(recordings, visible: false, features: v2) == nil)
+        #expect(hub.sent("PATCH", Self.path).isEmpty)
+
+        let controller = SidebarNavigationController()
+        controller.bind(group: group, linkID: nil, api: hub.client, hasFullAccess: true)
+        controller.noteHubFeatures(v2, authoritative: true)
+        await controller.refresh()?.value
+
+        // Initially visible with empty `sidebar_enabled` and empty `sidebar_omitted`.
+        #expect(controller.effectiveSidebarEnabled(features: v2).isEmpty)
+        #expect(controller.effectiveSidebarOmitted(features: v2).isEmpty)
+        #expect(SidebarNavigationCatalog.showsEntry(
+            "recordings",
+            omitting: controller.effectiveSidebarOmitted(features: v2),
+            enabling: controller.effectiveSidebarEnabled(features: v2)
+        ))
+
+        // Hide Meetings from Edit Pages: must send `omit_page recordings` so default-visible Meetings actually hides.
+        await controller.setPageVisible(recordings, visible: false, features: v2)?.value
+        await CacheWrites.drain()
+        var patches = hub.sent("PATCH", Self.path)
+        #expect(patches.count == 1)
+        #expect(try JSONDecoder().decode([String: String].self, from: try #require(patches[0].body))
+            == ["op": "omit_page", "page": "recordings"])
+        #expect(controller.sidebarFailure == nil)
+        #expect(controller.effectiveSidebarOmitted(features: v2) == [recordings])
+        #expect(!SidebarNavigationCatalog.showsEntry(
+            "recordings",
+            omitting: controller.effectiveSidebarOmitted(features: v2),
+            enabling: controller.effectiveSidebarEnabled(features: v2)
+        ))
+
+        // Cold offline launch before hello arrives preserves the cached `sidebar_omitted` hiding Meetings.
+        let offline = SidebarNavigationController()
+        offline.bind(group: group, linkID: nil, api: hub.client, hasFullAccess: true)
+        for _ in 0..<40 where offline.effectiveSidebarOmitted(features: []).isEmpty {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        #expect(offline.effectiveSidebarOmitted(features: []) == [recordings])
+        #expect(!SidebarNavigationCatalog.showsEntry(
+            "recordings",
+            omitting: offline.effectiveSidebarOmitted(features: []),
+            enabling: offline.effectiveSidebarEnabled(features: [])
+        ))
+
+        // Show Meetings again: sends `restore_page recordings` and leaves `sidebar_enabled` clean.
+        await controller.setPageVisible(recordings, visible: true, features: v2)?.value
+        patches = hub.sent("PATCH", Self.path)
+        #expect(patches.count == 2)
+        #expect(try JSONDecoder().decode([String: String].self, from: try #require(patches[1].body))
+            == ["op": "restore_page", "page": "recordings"])
+        #expect(controller.effectiveSidebarOmitted(features: v2).isEmpty)
+        #expect(controller.effectiveSidebarEnabled(features: v2).isEmpty)
+        #expect(SidebarNavigationCatalog.showsEntry(
+            "recordings",
+            omitting: controller.effectiveSidebarOmitted(features: v2),
+            enabling: controller.effectiveSidebarEnabled(features: v2)
+        ))
+
+        // If `sidebar_enabled` historically contained `recordings`, hiding omits it first and cleans `sidebar_enabled`.
+        state.enabled = ["recordings"]
+        await controller.refresh()?.value
+        #expect(controller.snapshot.sidebarEnabled == [recordings])
+        await controller.setPageVisible(recordings, visible: false, features: v2)?.value
+        patches = hub.sent("PATCH", Self.path)
+        #expect(patches.count == 4)
+        #expect(try JSONDecoder().decode([String: String].self, from: try #require(patches[2].body))
+            == ["op": "omit_page", "page": "recordings"])
+        #expect(try JSONDecoder().decode([String: String].self, from: try #require(patches[3].body))
+            == ["op": "disable_page", "page": "recordings"])
+        #expect(controller.effectiveSidebarOmitted(features: v2) == [recordings])
+        #expect(controller.snapshot.sidebarEnabled.isEmpty)
+
+        // Reset to Default clears `sidebar_omitted` and restores Meetings default visibility.
+        await controller.resetSidebarVisibility(features: v2)?.value
+        #expect(controller.effectiveSidebarOmitted(features: v2).isEmpty)
+        #expect(SidebarNavigationCatalog.showsEntry(
+            "recordings",
+            omitting: controller.effectiveSidebarOmitted(features: v2),
+            enabling: controller.effectiveSidebarEnabled(features: v2)
+        ))
+
+        // Failed omit PATCH leaves state untouched and surfaces `sidebarFailure`.
+        hub.on("PATCH", Self.path) { _ in throw APIError(status: 503, message: "Unavailable") }
+        await controller.setPageVisible(recordings, visible: false, features: v2)?.value
+        #expect(controller.sidebarFailure == .httpStatus(503))
+        #expect(controller.effectiveSidebarOmitted(features: v2).isEmpty)
+    }
+
+    /// Covers old-hub fallback paths (v1-only hub, pre-v1 hub without navigation PATCH, and Demo Mode) with empty
+    /// `localEnabledPages`: Meetings starts visible when offered and explicit hide persists cleanly.
+    @Test func meetingsExplicitHideAndRestoreWorksOnV1OldHubPreV1HubAndDemoMode() async throws {
+        let v1: Set<String> = [NavigationSidebarVisibility.v1Feature]
+        let recordings = SidebarNavigationCatalog.recordings
+
+        // 1. v1-only hub (authoritative hello without v2, empty localEnabledPages):
+        let v1Group = "meetings-v1-\(UUID().uuidString)"
+        defer {
+            StateCache.remove(SidebarNavigationController.syncedCacheKey(group: v1Group))
+            StateCache.remove(SidebarNavigationController.localEnabledCacheKey(group: v1Group))
+            StateCache.remove(SidebarNavigationController.localOmittedCacheKey(group: v1Group))
+        }
+        let v1State = HealthHubState(omitted: [], enabled: [])
+        let v1Hub = FakeHub()
+        v1State.install(on: v1Hub)
+        var failNextV1Patch = false
+        v1Hub.on("PATCH", Self.path) { req in
+            if failNextV1Patch {
+                failNextV1Patch = false
+                throw APIError(status: 503, message: "Unavailable")
+            }
+            return try v1State.patch(req)
+        }
+        let v1Controller = SidebarNavigationController()
+        v1Controller.bind(group: v1Group, linkID: nil, api: v1Hub.client, hasFullAccess: true)
+        v1Controller.noteHubFeatures(v1, authoritative: true)
+        await v1Controller.refresh()?.value
+
+        #expect(!v1Controller.usesSyncedSidebarEnabled(features: v1))
+        #expect(v1Controller.effectiveSidebarEnabled(features: v1).isEmpty)
+        #expect(SidebarNavigationCatalog.showsEntry(
+            "recordings",
+            omitting: v1Controller.effectiveSidebarOmitted(features: v1),
+            enabling: v1Controller.effectiveSidebarEnabled(features: v1),
+            legacySidebar: v1Controller.usesLegacySidebarVisibility(features: v1)
+        ))
+
+        // Failed PATCH does not hide Meetings locally.
+        failNextV1Patch = true
+        await v1Controller.setPageVisible(recordings, visible: false, features: v1)?.value
+        #expect(v1Controller.sidebarFailure == .httpStatus(503))
+        #expect(v1Controller.effectiveSidebarOmitted(features: v1).isEmpty)
+
+        // Successful hide sends `omit_page recordings` and persists in synced cache across restart.
+        await v1Controller.setPageVisible(recordings, visible: false, features: v1)?.value
+        await CacheWrites.drain()
+        #expect(v1Controller.sidebarFailure == nil)
+        #expect(v1Controller.effectiveSidebarOmitted(features: v1) == [recordings])
+        #expect(!SidebarNavigationCatalog.showsEntry(
+            "recordings",
+            omitting: v1Controller.effectiveSidebarOmitted(features: v1),
+            enabling: v1Controller.effectiveSidebarEnabled(features: v1),
+            legacySidebar: true
+        ))
+
+        let v1Restarted = SidebarNavigationController()
+        v1Restarted.bind(group: v1Group, linkID: nil, api: v1Hub.client, hasFullAccess: true)
+        for _ in 0..<40 where v1Restarted.effectiveSidebarOmitted(features: []).isEmpty {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        #expect(v1Restarted.effectiveSidebarOmitted(features: []) == [recordings])
+
+        await v1Controller.setPageVisible(recordings, visible: true, features: v1)?.value
+        #expect(v1Controller.effectiveSidebarOmitted(features: v1).isEmpty)
+
+        // 2. Pre-v1 hub (no v1/v2 features, GET returns 404, empty localEnabledPages):
+        let legacyGroup = "meetings-prev1-\(UUID().uuidString)"
+        defer {
+            StateCache.remove(SidebarNavigationController.syncedCacheKey(group: legacyGroup))
+            StateCache.remove(SidebarNavigationController.localEnabledCacheKey(group: legacyGroup))
+            StateCache.remove(SidebarNavigationController.localOmittedCacheKey(group: legacyGroup))
+        }
+        let legacyHub = FakeHub()
+        legacyHub.on("GET", Self.path) { _ in throw APIError(status: 404, message: "Not Found") }
+        let legacyController = SidebarNavigationController()
+        legacyController.bind(group: legacyGroup, linkID: nil, api: legacyHub.client, hasFullAccess: true)
+        legacyController.noteHubFeatures([], authoritative: true)
+        await legacyController.refresh()?.value
+
+        #expect(legacyController.snapshot.access == .unavailable)
+        #expect(legacyController.effectiveSidebarEnabled(features: []).isEmpty)
+        #expect(legacyController.effectiveSidebarOmitted(features: []).isEmpty)
+        #expect(SidebarNavigationCatalog.showsEntry(
+            "recordings",
+            omitting: legacyController.effectiveSidebarOmitted(features: []),
+            enabling: legacyController.effectiveSidebarEnabled(features: [])
+        ))
+
+        // Local hide persists in StateCache across restart.
+        _ = legacyController.setPageVisible(recordings, visible: false, features: [])
+        await CacheWrites.drain()
+        #expect(legacyController.effectiveSidebarOmitted(features: []) == [recordings])
+        #expect(!SidebarNavigationCatalog.showsEntry(
+            "recordings",
+            omitting: legacyController.effectiveSidebarOmitted(features: []),
+            enabling: legacyController.effectiveSidebarEnabled(features: [])
+        ))
+
+        let legacyRestarted = SidebarNavigationController()
+        legacyRestarted.bind(group: legacyGroup, linkID: nil, api: legacyHub.client, hasFullAccess: true)
+        for _ in 0..<40 where legacyRestarted.effectiveSidebarOmitted(features: []).isEmpty {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        #expect(legacyRestarted.effectiveSidebarOmitted(features: []) == [recordings])
+
+        _ = legacyRestarted.setPageVisible(recordings, visible: true, features: [])
+        #expect(legacyRestarted.effectiveSidebarOmitted(features: []).isEmpty)
+        _ = legacyRestarted.setPageVisible(recordings, visible: false, features: [])
+        #expect(legacyRestarted.effectiveSidebarOmitted(features: []) == [recordings])
+        _ = legacyRestarted.resetSidebarVisibility(features: [])
+        #expect(legacyRestarted.effectiveSidebarOmitted(features: []).isEmpty)
+
+        // 3. Demo Mode: visible by default, hide/show/reset work locally.
+        let demo = SidebarNavigationController()
+        demo.bind(group: "demo", linkID: nil, api: APIClient(config: .demo), hasFullAccess: false)
+        #expect(SidebarNavigationCatalog.showsEntry(
+            "recordings",
+            omitting: demo.effectiveSidebarOmitted(features: []),
+            enabling: demo.effectiveSidebarEnabled(features: [])
+        ))
+        _ = demo.setPageVisible(recordings, visible: false, features: [])
+        #expect(demo.effectiveSidebarOmitted(features: []) == [recordings])
+        #expect(!SidebarNavigationCatalog.showsEntry(
+            "recordings",
+            omitting: demo.effectiveSidebarOmitted(features: []),
+            enabling: demo.effectiveSidebarEnabled(features: [])
+        ))
+        _ = demo.setPageVisible(recordings, visible: true, features: [])
+        #expect(demo.effectiveSidebarOmitted(features: []).isEmpty)
+        _ = demo.setPageVisible(recordings, visible: false, features: [])
+        _ = demo.resetSidebarVisibility(features: [])
+        #expect(demo.effectiveSidebarOmitted(features: []).isEmpty)
+    }
+
+    @Test func meetingsHideMidFlightHubSwitchNeverWritesFollowUpToOldHub() async throws {
+        let v2: Set<String> = [NavigationSidebarVisibility.v1Feature, NavigationSidebarVisibility.v2Feature]
+        let recordings = SidebarNavigationCatalog.recordings
+        let oldHub = FakeHub(url: "https://old.example.com")
+        let newHub = FakeHub(url: "https://new.example.com")
+        let gate = AsyncGate()
+        var oldPatches: [[String: String]] = []
+
+        oldHub.on("GET", Self.path, json: #"{"pages":{"order":[],"shown":[],"hidden":[]},"sidebar_omitted":[],"sidebar_enabled":["recordings"]}"#)
+        oldHub.onAsync("PATCH", Self.path) { req in
+            let fields = (try? JSONDecoder().decode([String: String].self, from: req.body ?? Data())) ?? [:]
+            oldPatches.append(fields)
+            if fields["op"] == "omit_page" {
+                return await gate.wait()
+            }
+            return Data(#"{"sidebar_enabled":[]}"#.utf8)
+        }
+        newHub.on("GET", Self.path, json: #"{"pages":{"order":[],"shown":[],"hidden":[]},"sidebar_omitted":[],"sidebar_enabled":[]}"#)
+
+        let controller = SidebarNavigationController()
+        let oldGroup = "meetings-old-\(UUID().uuidString)"
+        let newGroup = "meetings-new-\(UUID().uuidString)"
+        defer {
+            StateCache.remove(SidebarNavigationController.syncedCacheKey(group: oldGroup))
+            StateCache.remove(SidebarNavigationController.syncedCacheKey(group: newGroup))
+        }
+        controller.bind(group: oldGroup, linkID: nil, api: oldHub.client, hasFullAccess: true)
+        controller.noteHubFeatures(v2, authoritative: true)
+        await controller.refresh()?.value
+
+        let hideTask = controller.setPageVisible(recordings, visible: false, features: v2)
+        await gate.arrived()
+
+        // Switch hub mid-flight before omit_page finishes.
+        controller.bind(group: newGroup, linkID: nil, api: newHub.client, hasFullAccess: true)
+        controller.noteHubFeatures(v2, authoritative: true)
+        await controller.refresh()?.value
+
+        gate.resume(Data(#"{"sidebar_omitted":["recordings"]}"#.utf8))
+        await hideTask?.value
+
+        // Follow-up disable_page must never hit the old hub, and the new hub snapshot stays untouched.
+        #expect(oldPatches == [["op": "omit_page", "page": "recordings"]])
+        #expect(controller.effectiveSidebarOmitted(features: v2).isEmpty)
+        #expect(controller.updatingEntry == nil)
     }
 
     @Test func explicitHiddenWinsOverShownAndRequiresOptInForBuiltIns() {

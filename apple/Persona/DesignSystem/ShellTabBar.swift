@@ -174,12 +174,13 @@ struct PhoneBarCatalog: Equatable {
         let nav = SidebarNavigationController.shared
         let source = MorePage.cards(model: model)
         let enabled = nav.effectiveSidebarEnabled(features: model.hubFeatures)
-        let omitted = nav.snapshot.sidebarOmitted
+        let omitted = nav.effectiveSidebarOmitted(features: model.hubFeatures)
         let cards = MorePage.visibleCards(
             main: source.main, away: source.away, omitting: omitted, enabling: enabled,
             healthExtensionBacked: SidebarNavigationCatalog.hasHealthExtensionHomeSlot(in: ExtensionSlots.shared.pages),
             arrangement: nav.confirmedArrangement,
-            legacySidebar: nav.usesLegacySidebarVisibility(features: model.hubFeatures)
+            legacySidebar: nav.usesLegacySidebarVisibility(features: model.hubFeatures),
+            places: .current
         )
         var pages: [Card] = []
         if SidebarNavigationCatalog.showsEntry("agents", omitting: omitted, enabling: enabled) {
