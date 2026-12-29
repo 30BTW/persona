@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -27,10 +26,6 @@ var (
 	errUnavailable = errors.New("Notion could not be reached; try again later")
 	errNotFound    = errors.New("Notion could not find that shared page")
 	errRateLimited = errors.New("Notion rate limit reached; try again later")
-
-	bearerSecretRe   = regexp.MustCompile(`(?i)\bBearer\s+\S+`)
-	notionSecretRe   = regexp.MustCompile(`\b(?:ntn|secret)_[A-Za-z0-9_-]{4,}`)
-	urlCredentialsRe = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)[^\s/@"']+(@)`)
 )
 
 type client struct {
@@ -51,21 +46,11 @@ func validToken(token string) bool {
 		return false
 	}
 	for _, r := range token {
-		if unicode.IsControl(r) || unicode.IsSpace(r) || isBiDiControl(r) {
+		if unicode.IsControl(r) || unicode.IsSpace(r) || isBiDiControl(r) || isInvisibleFormat(r) {
 			return false
 		}
 	}
 	return true
-}
-
-func redactSecrets(text, token string) string {
-	if token != "" {
-		text = strings.ReplaceAll(text, token, "[REDACTED]")
-	}
-	text = bearerSecretRe.ReplaceAllString(text, "Bearer [REDACTED]")
-	text = notionSecretRe.ReplaceAllString(text, "[REDACTED]")
-	text = urlCredentialsRe.ReplaceAllString(text, "${1}[REDACTED]${2}")
-	return text
 }
 
 func sanitizeTransportError(ctx context.Context, err error, token string) error {

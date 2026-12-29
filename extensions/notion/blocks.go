@@ -223,6 +223,138 @@ func readBlocksBounded(ctx context.Context, cl *client, id string, depth int, an
 	return lines, nil
 }
 
+// markerMoreBlock marks a level that was cut by the block read budget. It is
+// internal to the node tree and renders as moreBlocks in text output.
+const markerMoreBlock = "_more_blocks_marker"
+
+// blockNode is one read block with its nested children. It carries the block
+// type and children structure that the flat line list loses, so the page view
+// can render a faithful Markdown export from the same read.
+type blockNode struct {
+	Block    block
+	Children []blockNode
+}
+
+// readBlockNodes reads one page's blocks into a bounded nested tree using the
+// same request, line, depth, cycle and cursor guards as readBlocksWithClient.
+func readBlockNodes(ctx context.Context, cl *client, id string, depth int) ([]blockNode, error) {
+	if err := validNotionID(id); err != nil {
+		return nil, err
+	}
+	budget := &blockReadBudget{}
+	nodes, err := readNodesBounded(ctx, cl, id, depth, map[string]bool{}, budget)
+	if err != nil {
+		return nil, err
+	}
+	if budget.truncated && (len(nodes) == 0 || nodes[len(nodes)-1].Block.Type != markerMoreBlock) {
+		nodes = append(nodes, blockNode{Block: block{Type: markerMoreBlock}})
+	}
+	return nodes, nil
+}
+
+func readNodesBounded(ctx context.Context, cl *client, id string, depth int, ancestors map[string]bool, budget *blockReadBudget) ([]blockNode, error) {
+	if depth > maxBlockDepth {
+		return nil, nil
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
+	if ancestors[id] {
+		return nil, errors.New("Notion block hierarchy contains a cycle")
+	}
+	ancestors[id] = true
+	defer delete(ancestors, id)
+
+	var nodes []blockNode
+	cursor, seen := "", map[string]bool{}
+	for n := 1; ; n++ {
+		if ctx != nil {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+		}
+		if budget.requests >= maxBlockRequests || budget.lines >= maxBlockLines {
+			budget.truncated = true
+			break
+		}
+		budget.requests++
+		page, err := cl.children(ctx, id, cursor)
+		if err != nil {
+			return nil, err
+		}
+		for _, b := range page.Results {
+			if budget.lines >= maxBlockLines {
+				budget.truncated = true
+				break
+			}
+			node := blockNode{Block: b}
+			budget.lines++
+			if b.HasChildren && depth < maxBlockDepth && !ownPage(b) {
+				if err := validNotionID(b.ID); err != nil {
+					return nil, errors.New("Notion returned an invalid child block ID")
+				}
+				if ancestors[b.ID] {
+					return nil, errors.New("Notion block hierarchy contains a cycle")
+				}
+				if budget.requests >= maxBlockRequests || budget.lines >= maxBlockLines {
+					budget.truncated = true
+					nodes = append(nodes, node)
+					break
+				}
+				children, err := readNodesBounded(ctx, cl, b.ID, depth+1, ancestors, budget)
+				if err != nil {
+					return nil, err
+				}
+				node.Children = children
+				nodes = append(nodes, node)
+				if budget.truncated {
+					break
+				}
+				continue
+			}
+			nodes = append(nodes, node)
+		}
+		if budget.truncated {
+			break
+		}
+		if !page.HasMore || page.NextCursor == nil || *page.NextCursor == "" {
+			break
+		}
+		if err := validCursor(*page.NextCursor); err != nil {
+			return nil, errors.New("Notion returned an invalid pagination cursor")
+		}
+		if seen[*page.NextCursor] {
+			return nil, errors.New("Notion repeated its pagination cursor")
+		}
+		if n == blockPages {
+			nodes = append(nodes, blockNode{Block: block{Type: markerMoreBlock}})
+			budget.lines++
+			break
+		}
+		seen[*page.NextCursor], cursor = true, *page.NextCursor
+	}
+	return nodes, nil
+}
+
+// linesFromNodes flattens a block tree into the same line list that
+// readBlocksWithClient returns, indenting each nesting level by two spaces.
+func linesFromNodes(nodes []blockNode) []string {
+	var lines []string
+	for _, node := range nodes {
+		if node.Block.Type == markerMoreBlock {
+			lines = append(lines, moreBlocks)
+			continue
+		}
+		lines = append(lines, blockText(node.Block))
+		for _, child := range linesFromNodes(node.Children) {
+			lines = append(lines, "  "+child)
+		}
+	}
+	return lines
+}
+
 // Writes send Notion's request objects, not the response types in model.go:
 // Notion rejects response-only fields such as plain_text, and a block that
 // carries any key besides object, type and the body named by type.

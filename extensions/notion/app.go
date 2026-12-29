@@ -23,6 +23,7 @@ type app struct {
 	receipts *writeStore
 	lastOK   time.Time
 	lastErr  error
+	now      func() time.Time
 }
 
 type hubNotifier interface{ Invalidate(string) error }
@@ -54,6 +55,15 @@ func (a *app) snapshot() (*client, hubNotifier, *writeStore) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	return a.client, a.hub, a.receipts
+}
+
+// nowUTC returns the current time in UTC. Tests inject a fixed clock through
+// app.now so time-window filters stay deterministic under TZ=UTC.
+func (a *app) nowUTC() time.Time {
+	if a != nil && a.now != nil {
+		return a.now().UTC()
+	}
+	return time.Now().UTC()
 }
 
 func (a *app) record(err error) {

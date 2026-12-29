@@ -43,6 +43,7 @@ type childBlock struct {
 
 type richBlock struct {
 	RichText []richText `json:"rich_text"`
+	Language string     `json:"language"`
 }
 
 type todoBlock struct {

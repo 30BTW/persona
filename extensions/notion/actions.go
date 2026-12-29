@@ -207,7 +207,7 @@ func (a *app) doAction(ctx context.Context, requestID, name string, raw json.Raw
 			if hub != nil {
 				_ = hub.Invalidate(pageUI)
 			}
-			return "Created Notion page: " + clipText(pageTitle(page), 500), nil
+			return "Created Notion page: " + clipText(redactSecrets(pageTitle(page), cl.token), 500), nil
 		}
 	default:
 		return actionResult{}, fmt.Errorf("unknown action %q", name)
