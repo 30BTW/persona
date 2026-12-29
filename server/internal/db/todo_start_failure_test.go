@@ -193,3 +193,41 @@ func TestEndingAnAutomaticParkLeavesAQueuedTodoQueued(t *testing.T) {
 		})
 	}
 }
+
+func TestFailTodoWithoutRoundPersistsDismissedStartError(t *testing.T) {
+	d := open(t)
+	ctx := t.Context()
+	at := time.Now().UTC().Truncate(time.Microsecond)
+	const id = "fail-no-round"
+	createTodoState(t, d, id, at)
+	if _, err := d.LinkTodoAgent(ctx, id, "box", "wrk00001", "Fix login", "/code/app", "claude", "", at); err != nil {
+		t.Fatal(err)
+	}
+	failAt := at.Add(time.Minute)
+	row, err := d.FailTodoWithoutRound(ctx, id, "dialog_open", failAt)
+	if err != nil {
+		t.Fatalf("FailTodoWithoutRound: %v", err)
+	}
+	if row.DoneAt == nil || row.StartError != "dialog_open" {
+		t.Fatalf("row = %+v, want done_at and start_error", row)
+	}
+	if got := readTodoState(t, d, id); got.State.ExecutionState != "start_failed" {
+		t.Fatalf("execution_state = %q, want start_failed", got.State.ExecutionState)
+	}
+	links, err := d.ListAllTodoAgents(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(links) != 1 {
+		t.Fatalf("links = %+v, want 1", links)
+	}
+	if links[0].ReleasedAt == nil || !links[0].ReleasedAt.Equal(failAt) {
+		t.Fatalf("released_at = %v, want %v", links[0].ReleasedAt, failAt)
+	}
+	if links[0].DismissedAt == nil || !links[0].DismissedAt.Equal(failAt) {
+		t.Fatalf("dismissed_at = %v, want %v", links[0].DismissedAt, failAt)
+	}
+	if links[0].StartError != "dialog_open" {
+		t.Fatalf("agent start_error = %q, want %q", links[0].StartError, "dialog_open")
+	}
+}

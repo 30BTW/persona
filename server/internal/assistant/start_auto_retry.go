@@ -289,7 +289,7 @@ func (s *Service) failStartAttempt(ctx context.Context, planID string, i int, t 
 	_, err := s.failTodoWithPlan(ctx, planID, t.TodoID, reason, func(Todo) bool {
 		superseded = storeFail == nil && s.startAttemptSuperseded(ctx, planID, i, t)
 		return !superseded
-	}, storeFail, t.run)
+	}, false, storeFail, t.run)
 	return startfailure.NormalizeSupersededFailure(superseded, err, db.ErrStartAttemptSuperseded)
 }
 

@@ -1165,6 +1165,27 @@ func (d *DB) FailTodo(ctx context.Context, id, startError string, at time.Time, 
 	return row, err
 }
 
+// FailTodoWithoutRound records a launch failure for a to-do on which no agent round ever ran (such as an adoption
+// whose initial send was refused and whose delete also failed), atomically releasing/dismissing its todo_agents links
+// with startError so restart recovery never treats the task as having a prior round or re-attaches session ownership.
+func (d *DB) FailTodoWithoutRound(ctx context.Context, id, startError string, at time.Time, runs ...*TodoRun) (row *TodoRow, err error) {
+	err = d.Transaction(ctx, func(tx pgx.Tx) error {
+		row, err = d.failTodoTx(ctx, tx, id, startError, at, nil, runs...)
+		if err != nil || row == nil || row.Kind == KindConcern {
+			return err
+		}
+		atUTC := at.UTC().Truncate(time.Microsecond)
+		_, err = tx.Exec(ctx, `UPDATE todo_agents
+			SET released_at = COALESCE(released_at, $2),
+				dismissed_at = COALESCE(dismissed_at, $2),
+				start_error = CASE WHEN start_error = '' THEN $3 ELSE start_error END
+			WHERE todo_id = $1 AND (released_at IS NULL OR dismissed_at IS NULL)`,
+			id, atUTC, startError)
+		return err
+	})
+	return row, err
+}
+
 // FailTodoForPlanTask verifies the persisted plan task attempt key and fails the to-do in one transaction.
 func (d *DB) FailTodoForPlanTask(ctx context.Context, id, startError string, at time.Time, planID string, index int, attemptKey string, runs ...*TodoRun) (row *TodoRow, err error) {
 	err = d.Transaction(ctx, func(tx pgx.Tx) error {
