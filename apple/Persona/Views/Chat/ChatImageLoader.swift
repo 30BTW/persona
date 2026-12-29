@@ -22,7 +22,14 @@ nonisolated enum ChatImageLoader {
     }
 
     /// Settings › Storage cleared the files: drop the decoded copies too.
-    static func clearMemory() { images.removeAllObjects() }
+    static func clearMemory() {
+        images.removeAllObjects()
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { ImageRetries.shared.clearMemory() }
+        } else {
+            Task { @MainActor in ImageRetries.shared.clearMemory() }
+        }
+    }
 
     /// Already decoded: lets a row that scrolls back into view show its image without a placeholder frame.
     static func cached(_ p: ImagePayload, side: CGFloat?) -> UIImage? { images.object(forKey: key(p, side)) }
@@ -147,10 +154,18 @@ nonisolated enum ChatImageLoader {
 /// button in another's label leaves which one a tap reaches to chance, and VoiceOver hears only the outer one. So the
 /// thumbnail records its failure here, and the tile's own button asks again instead of opening the viewer, and says so.
 @MainActor @Observable final class ImageRetries {
+    static let defaultMaxEntries = 512
     static let shared = ImageRetries()
+
+    private let maxEntries: Int
     private var failures: Set<String> = []
     private var attempts: [String: Int] = [:]
     private var reasons: [String: String] = [:]
+    @ObservationIgnored private var entryOrder: [String] = []
+
+    init(maxEntries: Int = defaultMaxEntries) {
+        self.maxEntries = max(1, maxEntries)
+    }
 
     private func key(_ f: FileRef) -> String { "machine-file:\(f.machineRef.path):\(f.cwd ?? ""):\(f.path)" }
 
@@ -168,8 +183,10 @@ nonisolated enum ChatImageLoader {
     /// Asks it again when it can (`canRetry`); false leaves the tap to open the viewer.
     @discardableResult func retry(_ p: ImagePayload?) -> Bool {
         guard canRetry(p), let p else { return false }
-        failures.remove(p.identity)
-        attempts[p.identity, default: 0] += 1
+        let k = p.identity
+        failures.remove(k)
+        attempts[k, default: 0] += 1
+        touch(k)
         return true
     }
 
@@ -180,6 +197,7 @@ nonisolated enum ChatImageLoader {
         failures.remove(k)
         reasons[k] = nil
         attempts[k, default: 0] += 1
+        touch(k)
         return true
     }
 
@@ -189,18 +207,59 @@ nonisolated enum ChatImageLoader {
 
     /// Only a change is written: every tile on screen reads `failures`, and a write redraws them all.
     func loaded(_ p: ImagePayload, ok: Bool) {
-        guard failures.contains(p.identity) == ok else { return }
-        if ok { failures.remove(p.identity) } else { failures.insert(p.identity) }
+        let k = p.identity
+        if ok {
+            clearEntryIfPresent(k)
+        } else {
+            guard !failures.contains(k) else { return }
+            failures.insert(k)
+            touch(k)
+        }
     }
 
     func loaded(_ f: FileRef, reason: String?) {
         let k = key(f)
         if let reason {
-            failures.insert(k)
-            reasons[k] = reason
+            let hadFailure = failures.contains(k)
+            let sameReason = reasons[k] == reason
+            guard !hadFailure || !sameReason else { return }
+            if !hadFailure { failures.insert(k) }
+            if !sameReason { reasons[k] = reason }
+            touch(k)
         } else {
-            failures.remove(k)
-            reasons[k] = nil
+            clearEntryIfPresent(k)
+        }
+    }
+
+    /// Drops remembered failure/retry entries (called when Settings › Storage clears chat images).
+    func clearMemory() {
+        if !failures.isEmpty { failures.removeAll() }
+        if !attempts.isEmpty { attempts.removeAll() }
+        if !reasons.isEmpty { reasons.removeAll() }
+        entryOrder.removeAll()
+    }
+
+    private func clearEntryIfPresent(_ k: String) {
+        let hadFailure = failures.contains(k)
+        let hadAttempt = attempts[k] != nil
+        let hadReason = reasons[k] != nil
+        guard hadFailure || hadAttempt || hadReason else { return }
+        if hadFailure { failures.remove(k) }
+        if hadAttempt { attempts.removeValue(forKey: k) }
+        if hadReason { reasons.removeValue(forKey: k) }
+        entryOrder.removeAll { $0 == k }
+    }
+
+    private func touch(_ k: String) {
+        if let idx = entryOrder.firstIndex(of: k) {
+            entryOrder.remove(at: idx)
+        }
+        entryOrder.append(k)
+        while entryOrder.count > maxEntries {
+            let oldest = entryOrder.removeFirst()
+            if failures.contains(oldest) { failures.remove(oldest) }
+            if attempts[oldest] != nil { attempts.removeValue(forKey: oldest) }
+            if reasons[oldest] != nil { reasons.removeValue(forKey: oldest) }
         }
     }
 }

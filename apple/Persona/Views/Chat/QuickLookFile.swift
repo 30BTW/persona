@@ -183,8 +183,35 @@ final class FileThumbnails {
         "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "tiff", "tif", "bmp", "svg", "pdf",
     ]).union(VideoFileType.extensions)
 
+    private struct BoundedKeySet {
+        let limit: Int
+        private var keys: Set<String> = []
+        private var order: [String] = []
+
+        init(limit: Int) { self.limit = max(1, limit) }
+
+        func contains(_ key: String) -> Bool { keys.contains(key) }
+
+        mutating func insert(_ key: String) {
+            if keys.insert(key).inserted {
+                order.append(key)
+                while order.count > limit {
+                    let oldest = order.removeFirst()
+                    keys.remove(oldest)
+                }
+            }
+        }
+
+        mutating func removeAll() {
+            keys.removeAll()
+            order.removeAll()
+        }
+    }
+
+    static let defaultMaxFailed = 512
+
     private let images = NSCache<NSString, UIImage>()
-    private var failed = Set<String>()
+    private var failed: BoundedKeySet
     /// Keys asked this launch (304 or a new picture).
     private var checked = Set<String>()
     private var running = 0
@@ -192,8 +219,9 @@ final class FileThumbnails {
     private let dir: URL
 
     /// `directory`: where the pictures are kept (a test's own; the next launch is a new instance on the same one).
-    init(directory: URL? = nil) {
+    init(directory: URL? = nil, maxFailed: Int = defaultMaxFailed) {
         dir = directory ?? URL.cachesDirectory.appending(path: "file-thumbnails", directoryHint: .isDirectory)
+        failed = BoundedKeySet(limit: maxFailed)
         images.totalCostLimit = 24 << 20
     }
 
@@ -211,6 +239,13 @@ final class FileThumbnails {
     nonisolated static func pixels(side: CGFloat, scale: CGFloat) -> Int { min(1024, max(32, Int((side * scale).rounded(.up)))) }
 
     func cached(_ key: String) -> UIImage? { images.object(forKey: key as NSString) }
+
+    /// Settings › Storage cleared the files: drop the decoded copies and retry state too.
+    func clearMemory() {
+        images.removeAllObjects()
+        failed.removeAll()
+        checked.removeAll()
+    }
 
     /// The thumbnail of a listed file, `side` points on its long edge; nil when there is none (and not asked again).
     func thumbnail(_ ref: FileRef, size: Int64, modified: Date?, side: CGFloat, scale: CGFloat, api: APIClient) async -> UIImage? {
@@ -235,7 +270,9 @@ final class FileThumbnails {
         do {
             answer = try await api.conditionalGet("/api/v1/machines/\(ref.machineID)/file/thumb", query: query, etag: disk.0 == nil ? nil : disk.1)
         } catch {
-            if !Task.isCancelled { failed.insert(key) } // no_thumbnail, an old node: the symbol for this session
+            if !Task.isCancelled, Self.isPermanentFailure(error) {
+                failed.insert(key) // no_thumbnail, unsupported format, or outdated node: keep the symbol for this session
+            }
             return disk.0
         }
         checked.insert(key)
@@ -268,6 +305,22 @@ final class FileThumbnails {
 
     private func release() {
         if waiting.isEmpty { running -= 1 } else { waiting.removeFirst().resume() }
+    }
+
+    /// Only permanent failures (missing/unsupported file, `no_thumbnail`, outdated node) suppress further fetches
+    /// for this session; transient network, 5xx, rate-limit, and cancellation errors remain retryable.
+    nonisolated static func isPermanentFailure(_ error: Error) -> Bool {
+        if error is CancellationError { return false }
+        if error is URLError { return false }
+        guard let apiError = error as? APIError else { return false }
+        switch apiError.status {
+        case 400, 403, 404, 410, 415, 422, 501:
+            return true
+        case 409:
+            return apiError.fields["code"] == "node_outdated" || apiError.message.contains("node_outdated")
+        default:
+            return false
+        }
     }
 
     /// A page of a document (not a picture or a video): its thumbnail is a light page, or it is not one.

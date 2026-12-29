@@ -29,13 +29,21 @@ final class LarkMedia {
 
     @ObservationIgnored private let images = NSCache<NSString, UIImage>()
     @ObservationIgnored private var inflight: [String: Task<UIImage?, Never>] = [:]
-    @ObservationIgnored private var emojiImages: [String: UIImage] = [:]
+    @ObservationIgnored private let emojiImages = NSCache<NSString, UIImage>()
     @ObservationIgnored private var emojiLoading = Set<String>()
     @ObservationIgnored private var catalogTasks: [String: Task<Void, Never>] = [:]
-    @ObservationIgnored private let dir = URL.cachesDirectory.appending(path: "lark-media", directoryHint: .isDirectory)
+    @ObservationIgnored private let dir: URL
 
     /// The app uses `shared` only; tests make their own.
-    init() { images.totalCostLimit = 120 << 20 }
+    init(directory: URL? = nil) {
+        dir = directory ?? URL.cachesDirectory.appending(path: "lark-media", directoryHint: .isDirectory)
+        images.totalCostLimit = 120 << 20
+        emojiImages.countLimit = 256
+        emojiImages.totalCostLimit = 8 << 20
+    }
+
+    var emojiCacheCountLimit: Int { emojiImages.countLimit }
+    var emojiCacheTotalCostLimit: Int { emojiImages.totalCostLimit }
 
     /// Settings › Storage cleared the files: drop the decoded copies too (emoji stay, they are tiny and on every page).
     func clearMemory() { images.removeAllObjects() }
@@ -198,7 +206,9 @@ final class LarkMedia {
             if let q = try? await api.larkQuickReactions(), !q.isEmpty { catalogs[slot]?.quickReactions = q }
             // The long-press bar's pictures, ahead of the first long press: a context menu is drawn once when it opens,
             // so one opened before they loaded showed [HEART]-style codes, and only the three of them that fit (#1627).
-            for key in LarkQuickReactions.bar(catalog(manager).quickReactions) { _ = emojiImage(key, points: LarkMedia.barPoints, manager: manager) }
+            for key in LarkQuickReactions.bar(catalog(manager).quickReactions) {
+                _ = emojiImage(key, points: LarkMedia.barPoints, manager: manager, using: api)
+            }
         }
         catalogTasks[slot] = t
         return t
@@ -214,14 +224,17 @@ final class LarkMedia {
 
     /// An emoji of manager `manager`'s catalogue drawn at `points` for inline text, or nil while it loads (a redraw follows
     /// via `emojiVersion`).
-    func emojiImage(_ key: String, points: CGFloat, manager: String? = nil) -> UIImage? {
+    func emojiImage(_ key: String, points: CGFloat, manager: String? = nil, using origin: APIClient? = nil) -> UIImage? {
         let k = key.lowercased() + "@" + String(Int(points)) + (manager.map { "@" + $0 } ?? "")
-        if let img = emojiImages[k] { return img }
+        if let img = emojiImages.object(forKey: k as NSString) { return img }
         guard let url = emoji(key, manager: manager)?.url, !emojiLoading.contains(k) else { return nil }
         emojiLoading.insert(k)
         Task {
-            if let img = await image(Self.url(url, manager: manager), maxPixel: 96) {
-                emojiImages[k] = Self.fitted(img, points: points)
+            defer { emojiLoading.remove(k) }
+            if let img = await image(Self.url(url, manager: manager), maxPixel: 96, using: origin) {
+                let fitted = Self.fitted(img, points: points)
+                let cost = max(1, Int(fitted.size.width * fitted.size.height * fitted.scale * fitted.scale * 4))
+                emojiImages.setObject(fitted, forKey: k as NSString, cost: cost)
                 emojiVersion += 1
             }
         }

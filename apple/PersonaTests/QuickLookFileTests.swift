@@ -262,4 +262,96 @@ struct QuickLookFileTests {
         #expect(FileViewer.symbol(for: "a.numbers") == Theme.Icon.sheet)
         #expect(FileViewer.symbol(for: "a.pptx") == Theme.Icon.slides)
     }
+
+    @Test func transientThumbnailErrorsRemainRetryableWhilePermanentErrorsStaySuppressed() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("thumb-transient-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGP4DwQACfsD/fteaysAAAAASUVORK5CYII=")!
+        let at = Date(timeIntervalSince1970: 1_800_000_000)
+
+        let hub = FakeHub()
+        var counts: [String: Int] = [:]
+        hub.on("GET", "/api/v1/machines/box/file/thumb") { request in
+            let path = request.query["path"] ?? ""
+            let n = (counts[path] ?? 0) + 1
+            counts[path] = n
+            switch path {
+            case "/w/flaky-network.png":
+                if n == 1 { throw URLError(.timedOut) }
+                return png
+            case "/w/flaky-server.png":
+                if n == 1 { throw APIError(status: 503, message: "machine offline") }
+                return png
+            case "/w/missing.docx":
+                throw APIError(status: 404, message: "no_thumbnail")
+            case "/w/unsupported.heic":
+                throw APIError(status: 415, message: "unsupported media type")
+            default:
+                return png
+            }
+        }
+
+        let thumbs = FileThumbnails(directory: dir)
+        let netRef = FileRef(machineID: "box", path: "/w/flaky-network.png", cwd: "/w")
+        #expect(await thumbs.thumbnail(netRef, size: 12, modified: at, side: 40, scale: 2, api: hub.client) == nil)
+        #expect(await thumbs.thumbnail(netRef, size: 12, modified: at, side: 40, scale: 2, api: hub.client) != nil)
+        #expect(counts["/w/flaky-network.png"] == 2)
+
+        let serverRef = FileRef(machineID: "box", path: "/w/flaky-server.png", cwd: "/w")
+        #expect(await thumbs.thumbnail(serverRef, size: 12, modified: at, side: 40, scale: 2, api: hub.client) == nil)
+        #expect(await thumbs.thumbnail(serverRef, size: 12, modified: at, side: 40, scale: 2, api: hub.client) != nil)
+        #expect(counts["/w/flaky-server.png"] == 2)
+
+        let missingRef = FileRef(machineID: "box", path: "/w/missing.docx", cwd: "/w")
+        #expect(await thumbs.thumbnail(missingRef, size: 12, modified: at, side: 40, scale: 2, api: hub.client) == nil)
+        #expect(await thumbs.thumbnail(missingRef, size: 12, modified: at, side: 40, scale: 2, api: hub.client) == nil)
+        #expect(counts["/w/missing.docx"] == 1)
+
+        let unsupportedRef = FileRef(machineID: "box", path: "/w/unsupported.heic", cwd: "/w")
+        #expect(await thumbs.thumbnail(unsupportedRef, size: 12, modified: at, side: 40, scale: 2, api: hub.client) == nil)
+        #expect(await thumbs.thumbnail(unsupportedRef, size: 12, modified: at, side: 40, scale: 2, api: hub.client) == nil)
+        #expect(counts["/w/unsupported.heic"] == 1)
+
+        // Direct classification checks.
+        #expect(!FileThumbnails.isPermanentFailure(CancellationError()))
+        #expect(!FileThumbnails.isPermanentFailure(URLError(.notConnectedToInternet)))
+        #expect(!FileThumbnails.isPermanentFailure(APIError(status: 429, message: "rate limited")))
+        #expect(!FileThumbnails.isPermanentFailure(APIError(status: 500, message: "internal")))
+        #expect(FileThumbnails.isPermanentFailure(APIError(status: 404, message: "no_thumbnail")))
+        #expect(FileThumbnails.isPermanentFailure(APIError(status: 415, message: "unsupported")))
+        #expect(FileThumbnails.isPermanentFailure(APIError(status: 501, message: "not implemented")))
+        #expect(FileThumbnails.isPermanentFailure(APIError(status: 409, message: "old node", fields: ["code": "node_outdated"])))
+    }
+
+    @Test func permanentFailuresAreBoundedAndClearMemoryResetsState() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("thumb-bounded-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let at = Date(timeIntervalSince1970: 1_800_000_000)
+
+        let hub = FakeHub()
+        var asked: [String] = []
+        hub.on("GET", "/api/v1/machines/box/file/thumb") { request in
+            asked.append(request.query["path"] ?? "")
+            throw APIError(status: 404, message: "no_thumbnail")
+        }
+
+        let thumbs = FileThumbnails(directory: dir, maxFailed: 2)
+        let f1 = FileRef(machineID: "box", path: "/w/1.docx", cwd: "/w")
+        let f2 = FileRef(machineID: "box", path: "/w/2.docx", cwd: "/w")
+        let f3 = FileRef(machineID: "box", path: "/w/3.docx", cwd: "/w")
+
+        _ = await thumbs.thumbnail(f1, size: 10, modified: at, side: 40, scale: 2, api: hub.client)
+        _ = await thumbs.thumbnail(f2, size: 10, modified: at, side: 40, scale: 2, api: hub.client)
+        _ = await thumbs.thumbnail(f3, size: 10, modified: at, side: 40, scale: 2, api: hub.client)
+        // f2 and f3 remain suppressed; f1 was evicted by the cap of 2 and can be fetched again.
+        _ = await thumbs.thumbnail(f2, size: 10, modified: at, side: 40, scale: 2, api: hub.client)
+        _ = await thumbs.thumbnail(f3, size: 10, modified: at, side: 40, scale: 2, api: hub.client)
+        _ = await thumbs.thumbnail(f1, size: 10, modified: at, side: 40, scale: 2, api: hub.client)
+        #expect(asked == ["/w/1.docx", "/w/2.docx", "/w/3.docx", "/w/1.docx"])
+
+        // clearMemory() drops failed and checked state so f3 is asked again.
+        thumbs.clearMemory()
+        _ = await thumbs.thumbnail(f3, size: 10, modified: at, side: 40, scale: 2, api: hub.client)
+        #expect(asked.last == "/w/3.docx")
+    }
 }
