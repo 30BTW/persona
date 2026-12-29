@@ -95,8 +95,8 @@ func (c *conversation) readApp() {
 			}
 			c.count(func(l *callLog) { l.typed++ })
 			c.mu.Lock()
-			c.closeUser()
 			now := clock()
+			c.closeUserAt(now)
 			c.userTextTyped(text, now)
 			c.gate.user, c.gate.typed = now, now
 			w := c.w

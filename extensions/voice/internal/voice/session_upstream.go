@@ -750,14 +750,14 @@ func (c *conversation) handleLocked(gen int, e event) []byte {
 			c.ttsDropText = false
 		}
 		spoke := c.spokeAt(now) // by the user's words before these
-		if strings.TrimSpace(e.text) != "" {
+		if strings.TrimSpace(e.text) != "" && !c.captionLineEchoed(now, spoke) {
 			c.gate.user = now
 			c.gate.caption, c.userAt = now, now
-			if !c.gate.echoes && c.runs != nil {
+			if c.runs != nil {
 				c.runs.lateWords(now) // a handover the gate refused before this caption came (send.go)
 			}
 		}
-		c.userLineDone(c.userText(e.text, e.replace, e.final, spoke)) // a line the service ends itself (codex)
+		c.userLineDone(c.userTextAt(now, e.text, e.replace, e.final, spoke)) // a line the service ends itself (codex)
 	case evAssistant:
 		if c.silencedTurn {
 			return nil

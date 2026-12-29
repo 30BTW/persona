@@ -144,14 +144,19 @@ func (c *conversation) spokeAt(now time.Time) time.Time {
 // model's turns itself (turnsEnd): the rest of the answer stays in the same line (#5673). Without that the caption is
 // the only end the model's line has, and it still ends it. Protocol 1's frames are as they always were.
 func (c *conversation) userText(text string, replace, final bool, spoke time.Time) time.Time {
-	return c.userTextWithID("", text, replace, final, spoke)
+	return c.userTextAt(clock(), text, replace, final, spoke)
+}
+
+// userTextAt is userText with the caller's arrival time, so one event path never calls clock() twice.
+func (c *conversation) userTextAt(now time.Time, text string, replace, final bool, spoke time.Time) time.Time {
+	return c.userTextWithIDAt(now, "", text, replace, final, spoke)
 }
 
 // userTextTyped adds a line the owner typed; unlike a caption it is always
 // trusted as the owner's words, even when the app records without echo
 // cancellation (gate.echoes).
 func (c *conversation) userTextTyped(text string, now time.Time) time.Time {
-	return c.userTextWithIDSource("", text, true, true, now, true)
+	return c.userTextWithIDSourceAt(now, "", text, true, true, now, true)
 }
 
 // speechStartAt returns when the user began saying the utterance whose speech ended at spoke (mu held).
@@ -168,12 +173,37 @@ func (c *conversation) speechStartAt(now, spoke time.Time) time.Time {
 // userTextWithID is userText with the upstream item's id when it has one (dictation); ordinary calls allocate their
 // own caption ids, as before.
 func (c *conversation) userTextWithID(upstreamID, text string, replace, final bool, spoke time.Time) time.Time {
-	return c.userTextWithIDSource(upstreamID, text, replace, final, spoke, false)
+	return c.userTextWithIDAt(clock(), upstreamID, text, replace, final, spoke)
+}
+
+// userTextWithIDAt is userTextWithID with the caller's arrival time.
+func (c *conversation) userTextWithIDAt(now time.Time, upstreamID, text string, replace, final bool, spoke time.Time) time.Time {
+	return c.userTextWithIDSourceAt(now, upstreamID, text, replace, final, spoke, false)
+}
+
+// firstCaptionAfterEchoes reports whether a caption arriving now is the first one after the no-AEC interval ended:
+// no open caption and no trusted user line, typed line or detected voice since echoesEndedAt (mu held). That matches
+// spokeAt's captionHeldMost condition: the service may hold a first caption 3.3-4.2 s, longer than captionLateMost.
+func (c *conversation) firstCaptionAfterEchoes(ended time.Time) bool {
+	if c.user != nil {
+		return false
+	}
+	if c.gate.user.After(ended) || c.gate.typed.After(ended) || c.gate.voice.After(ended) {
+		return false
+	}
+	for i := len(c.history) - 1; i >= 0; i-- {
+		l := c.history[i]
+		if l.Role == "user" && !l.echoed && strings.TrimSpace(l.Text) != "" && l.startedAt.After(ended) {
+			return false
+		}
+	}
+	return true
 }
 
 // captionEchoed reports whether a caption arriving at now may come from audio recorded while the app had no echo
 // cancellation (mu held): while echoes is on, or after the no-AEC interval ended (gate.echoesEndedAt) when its speech
-// began or ended at or before that boundary, or when it carries no speech time and arrives within captionLateMost.
+// began or ended at or before that boundary, or when it carries no speech time and arrives within captionLateMost
+// (captionHeldMost for the first caption after the interval).
 func (c *conversation) captionEchoed(now, startedAt, spoke time.Time) bool {
 	if c.gate.echoes {
 		return true
@@ -189,11 +219,31 @@ func (c *conversation) captionEchoed(now, startedAt, spoke time.Time) bool {
 		return true
 	}
 	arrivalOnly := (spoke.IsZero() || spoke.Equal(now)) && (startedAt.IsZero() || startedAt.Equal(now))
-	return arrivalOnly && !now.After(ended.Add(captionLateMost))
+	if !arrivalOnly {
+		return false
+	}
+	window := captionLateMost
+	if c.firstCaptionAfterEchoes(ended) {
+		window = captionHeldMost
+	}
+	return !now.After(ended.Add(window))
 }
 
 func (c *conversation) userTextWithIDSource(upstreamID, text string, replace, final bool, spoke time.Time, typed bool) time.Time {
-	now := clock()
+	return c.userTextWithIDSourceAt(clock(), upstreamID, text, replace, final, spoke, typed)
+}
+
+// captionLineEchoed reports whether a caption for spoke arriving at now is echoed (mu held), using an open line's
+// original speech start when one exists.
+func (c *conversation) captionLineEchoed(now, spoke time.Time) bool {
+	startedAt := c.speechStartAt(now, spoke)
+	if c.user != nil && !c.user.startedAt.IsZero() {
+		startedAt = c.user.startedAt
+	}
+	return c.captionEchoed(now, startedAt, spoke)
+}
+
+func (c *conversation) userTextWithIDSourceAt(now time.Time, upstreamID, text string, replace, final bool, spoke time.Time, typed bool) time.Time {
 	if c.user == nil {
 		if strings.TrimSpace(text) == "" { // no words: no line (#5587)
 			return time.Time{}
@@ -242,8 +292,13 @@ func (c *conversation) userTextWithIDSource(upstreamID, text string, replace, fi
 
 // closeUser ends the user's open line, a caption of what they said: the model owes an answer to it (nudge.go).
 func (c *conversation) closeUser() {
+	c.closeUserAt(clock())
+}
+
+// closeUserAt is closeUser with the caller's arrival time.
+func (c *conversation) closeUserAt(now time.Time) {
 	if c.user != nil {
-		c.userLineDone(c.userText("", false, true, time.Time{}))
+		c.userLineDone(c.userTextAt(now, "", false, true, time.Time{}))
 	}
 }
 

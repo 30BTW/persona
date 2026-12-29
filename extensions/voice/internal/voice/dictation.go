@@ -101,14 +101,14 @@ func (c *conversation) handleDictation(gen int, e event) {
 	case evUser:
 		now := clock()
 		if e.id != "" && c.user != nil && c.user.id != e.id {
-			c.closeUser()
+			c.closeUserAt(now)
 		}
 		spoke := c.spokeAt(now)
-		if strings.TrimSpace(e.text) != "" {
+		if strings.TrimSpace(e.text) != "" && !c.captionLineEchoed(now, spoke) {
 			c.gate.user = now
 			c.gate.caption, c.userAt = now, now
 		}
-		c.userTextWithID(e.id, e.text, e.replace, e.final, spoke)
+		c.userTextWithIDAt(now, e.id, e.text, e.replace, e.final, spoke)
 	case evError:
 		param, text := c.redact(e.param), c.redact(e.text)
 		c.logf("upstream: session error (%s, %s): %s", e.code, firstNonEmpty(param, "-"), clipRunes(text, errorRunes))
