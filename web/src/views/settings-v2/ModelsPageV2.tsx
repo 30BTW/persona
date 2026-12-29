@@ -32,7 +32,9 @@ export function ModelsPageV2({
         requested={requested}
         onPage={(view) => onNavigate("models", { view })}
         manager={linkedManager ?? manager}
-        providers={<Models />}
+        providers={({ catalog, manager: activeManager, onOpenIntegration: openIntegration }) => (
+          <Models catalog={catalog} manager={activeManager} onOpenIntegration={openIntegration} />
+        )}
         purpose={purpose}
         onPurpose={(id) => onNavigate("models", id ? { sub: id } : { view: "uses" })}
         onProviders={() => onNavigate("models", { view: "connections", anchor: "settings-providers" })}

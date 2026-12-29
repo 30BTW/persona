@@ -351,14 +351,13 @@ const SHARED_INDEX: SearchGroup[] = [
   // the hub's
   { tab: "avatar", group: t("settings.avatar"), anchor: "avatar" },
   // Models' sections and Agents' sections (their element ids)
-  { tab: "models", group: t("settings-nav.tab_providers"), anchor: "settings-providers" },
+  { tab: "models", group: t("settings-nav.tab_providers"), hint: words(t("execution.channels_title"), t("execution.channel_base_url"), t("execution.rollback")), anchor: "settings-providers" },
   // a provider's key is "API Key" in every language, and people call it a key or a secret too
   { tab: "models", group: t("settings.add_provider"), hint: words("API Key", t("settings.search_key_words"), t("settings-providerimport.import")), anchor: "settings-providers" },
   { tab: "models", group: t("settings-nav.tab_model_config"), anchor: "settings-model-config" },
   { tab: "models", group: path(t("settings-nav.tab_model_config"), t("settings-modelconfiguration.voice_model")), hint: words(t("settings-modelconfiguration.voice_extension"), "voice"), anchor: "settings-voice-model" },
   { tab: "models", group: path(t("settings-nav.tab_model_config"), t("settings-modelconfiguration.effort")), hint: words(t("settings-modelconfiguration.model_provider"), t("settings-modelconfiguration.model"), t("settings-modelconfiguration.search_effort_words")), anchor: "settings-model-config" },
   { tab: "models", group: t("execution.runtimes_title"), anchor: "settings-runtimes" },
-  { tab: "models", group: t("execution.channels_title"), hint: words(t("execution.channel_base_url"), t("execution.rollback")), anchor: "settings-execution-channels" },
   { tab: "models", group: t("settings-modelgroups.title"), hint: words(t("settings-modelgroups.pattern"), t("settings-modelgroups.search_words")), anchor: "settings-model-groups" },
   { tab: "models", group: t("settings-modelprofiles.title"), hint: t("settings-modelprofiles.search_profile_words"), anchor: "model-profiles" },
   { tab: "agents", group: "Claude Code", anchor: "settings-claude" },

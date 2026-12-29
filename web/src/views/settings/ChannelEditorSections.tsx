@@ -18,6 +18,7 @@ import { effortLabel } from "../../lib/routines";
 import { formatTokens } from "../../lib/tokens";
 import { Button, IconButton, Pill } from "../../ui/atoms";
 import { Disclosure, settingsInputClass } from "./SettingsParts";
+import { SettingsSelect } from "./SettingsSelect";
 
 // Settings' own field look (SettingsParts.tsx), at the channel editor's height.
 const field = `${settingsInputClass} h-9 px-3`;
@@ -117,14 +118,23 @@ export function ChannelModelsSection({ models, removed, onChange, busy, claudeDe
                       })}
                     </div>
                     {(m.efforts?.length ?? 0) > 0 && (
-                      <label className="flex items-center gap-2 text-meta text-ink-2">
+                      <div className="flex items-center gap-2 text-meta text-ink-2">
                         <span className="whitespace-nowrap">{t("execution.channel_model_default_level")}</span>
-                        <select data-testid={`channel-model-default-level-${m.canonical}`} className={field} value={m.default_effort ?? ""} disabled={busy}
-                          onChange={(e) => onChange(patchModel(models, m.canonical, { default_effort: e.target.value || undefined }))}>
-                          <option value="">{t("execution.automatic")}</option>
-                          {m.efforts!.map((e) => <option key={e} value={e}>{effortLabel(e)}</option>)}
-                        </select>
-                      </label>
+                        <SettingsSelect
+                          testId={`channel-model-default-level-${m.canonical}`}
+                          ariaLabel={t("execution.channel_model_default_level")}
+                          value={m.default_effort ?? ""}
+                          disabled={busy}
+                          fullWidth
+                          align="left"
+                          className="h-9 px-3"
+                          onChange={(value) => onChange(patchModel(models, m.canonical, { default_effort: value || undefined }))}
+                          options={[
+                            { value: "", label: t("execution.automatic") },
+                            ...m.efforts!.map((e) => ({ value: e, label: effortLabel(e) })),
+                          ]}
+                        />
+                      </div>
                     )}
                   </fieldset>
                   {onClaudeDefault && !isDefault && (
@@ -225,14 +235,26 @@ export function ClaudeCodeSection({ form, onChange, models, busy, problem }: {
         <datalist id={listId}>{models.map((m) => <option key={m.canonical} value={m.canonical} label={m.owned_by ? withModelSource(m.owned_by) : undefined} />)}</datalist>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {modelInput("model", t("execution.channel_claude_model"), t("execution.channel_runtime_auto"))}
-          <label className="block">
+          <div className="block">
             <Label>{t("execution.channel_claude_effort")}</Label>
-            <select data-testid="channel-claude-effort" className={field} value={form.text.effort} disabled={busy} onChange={(e) => setText("effort", e.target.value)}>
-              <option value="">{t("execution.automatic")}</option>
-              {EFFORT_LEVELS.map((e) => <option key={e} value={e}>{effortLabel(e)}</option>)}
-              {form.text.effort && !EFFORT_LEVELS.includes(form.text.effort) && <option value={form.text.effort}>{form.text.effort}</option>}
-            </select>
-          </label>
+            <SettingsSelect
+              testId="channel-claude-effort"
+              ariaLabel={t("execution.channel_claude_effort")}
+              value={form.text.effort}
+              disabled={busy}
+              fullWidth
+              align="left"
+              className="h-9 px-3"
+              onChange={(value) => setText("effort", value)}
+              options={[
+                { value: "", label: t("execution.automatic") },
+                ...EFFORT_LEVELS.map((e) => ({ value: e, label: effortLabel(e) })),
+                ...(form.text.effort && !EFFORT_LEVELS.includes(form.text.effort)
+                  ? [{ value: form.text.effort, label: form.text.effort }]
+                  : []),
+              ]}
+            />
+          </div>
         </div>
         <fieldset className="flex flex-col gap-2">
           <legend className="mb-1 text-label font-medium text-ink-2">{t("execution.channel_claude_tiers")}</legend>

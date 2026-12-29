@@ -220,7 +220,7 @@ type KeyTest = { running: true } | { running: false; result: TestResult };
  *  (which goes on to test), `seq` the request it answers. */
 type Found = { n: number; error?: string; check: boolean; seq: number };
 
-export function ProviderWizard({ existing, onClose, onSaved, draft = null, link = null, found: aliases = [], register = null, onImportAlias, onEditWith }: {
+export function ProviderWizard({ existing, onClose, onSaved, draft = null, link = null, found: aliases = [], register = null, onImportAlias, onEditWith, onAddChannel }: {
   existing: ProviderView | "new" | null;
   onClose: () => void;
   onSaved: () => void;
@@ -236,6 +236,8 @@ export function ProviderWizard({ existing, onClose, onSaved, draft = null, link 
   onImportAlias?: (alias: FoundAlias) => void;
   /** A paste goes on with a stored provider: the wizard opens it with `draft`. */
   onEditWith?: (provider: string, draft: EditDraft) => void;
+  /** Opens the shared multi-protocol gateway (ChannelEditor) when the hub supports execution channels. */
+  onAddChannel?: () => void;
 }) {
   const isNew = existing === "new";
   const old = existing && existing !== "new" ? existing : null;
@@ -808,6 +810,7 @@ export function ProviderWizard({ existing, onClose, onSaved, draft = null, link 
 
         {step === "pick" && (pasting ? <ProviderPaste paste={paste} setPaste={setPaste} /> : (
           <PickStep presets={presets} error={presetsError} choice={choice} onPick={pick} local={hubScopeOn}
+            onAddChannel={onAddChannel}
             onPaste={canPaste ? () => (setError(""), setPasting(true)) : undefined} found={canPaste ? aliases : []} onFound={(a) => onImportAlias?.(a)} />
         ))}
 
@@ -964,7 +967,7 @@ function Tile({ icon, brand }: { icon: IconName; brand?: ProviderBrandId }) {
 const presetIcon = (p: LauncherPreset): IconName => (p.plugin === BUILTIN_PLUGIN ? "spark" : "extension");
 
 /** A row of ①: its tile, title (an alias's in monospace), a line on what it is and a quieter one under it. */
-function PickRow({ icon, brand, title, mono, detail, meta, badge, current, onClick }: {
+function PickRow({ icon, brand, title, mono, detail, meta, badge, current, testId, onClick }: {
   icon: IconName;
   brand?: ProviderBrandId;
   title: string;
@@ -973,11 +976,12 @@ function PickRow({ icon, brand, title, mono, detail, meta, badge, current, onCli
   meta?: string;
   badge?: string;
   current?: boolean;
+  testId?: string;
   onClick: () => void;
 }) {
   return (
     <li className="border-b border-line last:border-b-0">
-      <button type="button" onClick={onClick} aria-current={current ? "true" : undefined}
+      <button type="button" data-testid={testId} onClick={onClick} aria-current={current ? "true" : undefined}
         className={cx("flex w-full items-center gap-3 px-3 py-2.5 text-left transition-colors pointer-coarse:min-h-14", current ? "bg-accent-tint" : "hover:bg-hover")}>
         <Tile icon={icon} brand={brand} />
         <span className="min-w-0 flex-1">
@@ -997,13 +1001,15 @@ function PickRow({ icon, brand, title, mono, detail, meta, badge, current, onCli
 /** ①: the hub's providers in its order, the gateway typed by hand last. Picking one goes on. A built-in one says who
  *  it is for, not its address (that is on ②); an extension's says its kind and host. On a hub that reads pasted
  *  settings (`onPaste`), "Paste a configuration" after them, then the aliases found on the computers, when there are any. */
-function PickStep({ presets, error, choice, onPick, local, onPaste, found, onFound }: {
+function PickStep({ presets, error, choice, onPick, local, onAddChannel, onPaste, found, onFound }: {
   presets: LauncherPreset[] | null;
   error: string;
   choice: string;
   onPick: (id: string) => void;
   /** Offer "This computer's CLI" (the hub takes a device scope, which it needs). */
   local: boolean;
+  /** Offer "Shared model gateway" (multi-protocol managed channel). */
+  onAddChannel?: () => void;
   onPaste?: () => void;
   found: FoundAlias[];
   onFound: (alias: FoundAlias) => void;
@@ -1048,6 +1054,7 @@ function PickStep({ presets, error, choice, onPick, local, onPaste, found, onFou
             badge={e.preset.plugin === BUILTIN_PLUGIN ? undefined : t("settings-providerwizard.extension_badge")} current={choice === e.preset.id} onClick={() => onPick(e.preset.id)} />
         ))}
         <PickRow icon="link" title={t("settings-providerwizard.custom")} detail={t("settings-providerwizard.custom_detail")} current={choice === CUSTOM} onClick={() => onPick(CUSTOM)} />
+        {onAddChannel && <PickRow icon="layers" testId="provider-pick-channel" title={t("execution.channels_title")} detail={t("execution.channel_pick_detail")} onClick={onAddChannel} />}
         {local && <PickRow icon="terminal" title={t("settings-providerlocal.title")} detail={t("settings-providerlocal.pick_detail")} current={choice === LOCAL} onClick={() => onPick(LOCAL)} />}
       </ul>
       {error && <p className="text-meta text-orange">{t("settings-providerwizard.presets_failed", { error })}</p>}

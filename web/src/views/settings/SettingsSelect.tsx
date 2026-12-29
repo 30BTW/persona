@@ -34,6 +34,8 @@ export function SettingsSelect<T extends string = string>({
   align = "right",
   menuWidth,
   testId,
+  ariaDescribedBy,
+  ariaLabelledBy,
 }: {
   id?: string;
   value: T;
@@ -47,6 +49,8 @@ export function SettingsSelect<T extends string = string>({
   align?: "left" | "right";
   menuWidth?: number;
   testId?: string;
+  ariaDescribedBy?: string;
+  ariaLabelledBy?: string;
 }) {
   const menu = useMenu();
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -80,7 +84,9 @@ export function SettingsSelect<T extends string = string>({
         type="button"
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label={ariaLabel}
+        aria-label={ariaLabelledBy ? undefined : ariaLabel}
+        aria-labelledby={ariaLabelledBy}
+        aria-describedby={ariaDescribedBy}
         data-testid={testId}
         data-settings-select=""
         data-value={value}

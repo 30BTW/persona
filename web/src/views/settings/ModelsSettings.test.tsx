@@ -15,7 +15,6 @@ import { ModelsSettings } from "./ModelsSettings";
 vi.mock("./ModelConfiguration", () => ({
   ModelConfiguration: ({ open, manager }: { open: string | null; manager?: string }) => <div data-card="model-config" data-owner={manager} data-open={open ?? undefined} />,
 }));
-vi.mock("./ExecutionChannelsCard", () => ({ ExecutionChannelsCard: () => <div data-card="channels" /> }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -127,7 +126,7 @@ describe("the pages a hub has", () => {
       t("execution.models_page_uses"),
     ]);
     expect(shown()).toBe("connections");
-    expect(cards()).toEqual(["providers", "channels"]);
+    expect(cards()).toEqual(["providers"]);
     // a link to a page not available opens the first page it has
     await mount("synthetic");
     expect(shown()).toBe("connections");
@@ -174,7 +173,7 @@ describe("the pages a hub has", () => {
     await mount(null);
     expect(shown()).toBe("connections");
     expect(labels()).not.toContain("Synthetic");
-    expect(cards()).toEqual(["providers", "channels"]);
+    expect(cards()).toEqual(["providers"]);
 
     status.extraMissing = false;
     await mount("synthetic", null, "m-other");
@@ -197,7 +196,6 @@ describe("each page", () => {
 
     await mount("connections");
     expect(document.getElementById("settings-providers")?.querySelector('[data-card="providers"]')).not.toBeNull();
-    expect(document.getElementById("settings-execution-channels")?.querySelector('[data-card="channels"]')).not.toBeNull();
     expect(document.getElementById("settings-model-config")).toBeNull();
 
     await mount("computers");
@@ -228,7 +226,7 @@ describe("each page", () => {
     });
     await mount("connections");
     expect(shown()).toBe("connections");
-    expect(cards()).toEqual(["providers", "channels"]);
+    expect(cards()).toEqual(["providers"]);
     await mount("synthetic");
     expect(input().value).toBe("Night shift");
     expect(panels()).toEqual(["synthetic", "connections (hidden)"]);

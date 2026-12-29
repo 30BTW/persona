@@ -215,6 +215,8 @@ describe("the settings search's index", () => {
     finds(t("lib-shortcuts.cmd_jump"), "shortcuts", "shortcut-jump");
     finds(t("settings.device_tokens"), "devices", "devices");
     finds("API Key", "models", "settings-providers");
+    finds(t("execution.channels_title"), "models", "settings-providers");
+    finds(t("execution.rollback"), "models", "settings-providers");
     if (lang !== "ja") finds("token", "devices", "devices");
   });
 

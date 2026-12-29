@@ -238,6 +238,9 @@ describe("ModelsPageV2", () => {
     expect(host.querySelector('[data-models-page="connections"]')).not.toBeNull();
     expect(host.querySelector("#settings-providers")).not.toBeNull();
     expect(host.querySelector("#settings-execution-channels")).not.toBeNull();
+    // Standalone Shared model gateways card and duplicate "+ Add gateway" button are merged into Model providers.
+    expect(host.querySelector('[data-testid="channel-add"]')).toBeNull();
+    expect(host.textContent).not.toContain("Shared model gateways");
 
     // Switch to Computers and Uses sub-views via the segmented control
     const radios = [...host.querySelectorAll<HTMLButtonElement>('[data-models-page] > [role="radiogroup"] [role="radio"]')];
@@ -284,8 +287,9 @@ describe("ModelsPageV2", () => {
     const readToc = () =>
       [...host.querySelectorAll<HTMLButtonElement>('[data-settings-toc="rail"] button')].map((b) => b.textContent?.trim() ?? "");
 
-    // Default Connections sub-view has only 2 groups (< 3 chapters), so right-rail TOC stays hidden and has no Context Compaction.
+    // Default Connections sub-view has no standalone Shared model gateways TOC entry or Context Compaction.
     expect(readToc()).not.toContain("Context Compaction");
+    expect(readToc()).not.toContain("Shared model gateways");
 
     // Switching to Computers keeps compaction absent.
     const radios = [...host.querySelectorAll<HTMLButtonElement>('[data-models-page] > [role="radiogroup"] [role="radio"]')];
