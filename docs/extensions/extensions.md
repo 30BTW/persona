@@ -1954,9 +1954,10 @@ A malformed `where`/`who`/`when` block, an unknown `mode`/place kind/executor/ev
   say its own setting for how much it keeps resident. The hub keeps this budget apart from its own memory ledger's
   (neither spends the other's), takes the largest any page or source states, and caps it at 8192, or at the owner's
   choice when that is larger (`assistant.memory_extension_standing_bytes`: 4096 by default, 8192, 16384 or 32768); left out or
-  0 means that choice, 4096 by default. A negative value, or one that is not an integer, fails the page like the other page fields. Past the budget the
+  0 means that choice, 4096 by default. A negative value, or one that is not an integer, fails the page like the other page fields. In the bounded assembly paths, past the budget the
   usual rule holds: the most important entries first, one that does not fit is left out and a smaller one after it may
-  still go (`docs/assistant/health.md` "Memory by scene", "Budgets").
+  still go (`docs/assistant/health.md` "Memory by scene", "Budgets"). The main standing channel and the opt-in dispatch
+  rule channel send every entry that passes their scene, sensitivity and applicability filters without applying this ceiling.
 - **Not filtered by scene**: answer every entry the extension would otherwise put in its text outlets. Grading by scene
   is the hub's; an extension that pre-filters only hides entries the user's rules would have let through.
 - **Bounds**: 5 seconds per call and at most 1 MB per answer. The hub follows the existing cursors to the end, with

@@ -366,22 +366,20 @@ func TestRecallExtensionMemory(t *testing.T) {
 
 func TestAgentStartMemory(t *testing.T) {
 	ctx := context.Background()
-	s, _ := memoryExtensionService(t, true)
+	s, src := memoryExtensionService(t, true)
 	query := "qa: prepare the quarterly budget envelope totals and the weekly report bullet points"
 	got := s.agentStartMemory(ctx, "qa-machine", query)
-	if !strings.Contains(got, extQAMain.Text) || strings.Contains(got, extQAFinance.Text) || strings.Contains(got, extQAFinanceUntagged.Text) {
-		t.Errorf("agent start = %q", got)
-	}
-	if got := s.agentStartMemory(ctx, "qa-other", query); got != "" {
-		t.Errorf("another computer = %q", got)
+	if !strings.Contains(got, extQAMain.Text) || strings.Contains(got, extQAFinance.Text) || strings.Contains(got, extQAFinanceUntagged.Text) || s.agentStartMemory(ctx, "qa-other", query) != "" {
+		t.Errorf("agent start = %q; another computer may have received memory", got)
 	}
 	if got := s.withProjectContextForTodo(ctx, "qa-machine", "", "", Todo{}, query); !strings.HasSuffix(got, "\n\n"+query) || !strings.Contains(got, extQAMain.Text) {
 		t.Errorf("first message = %q", got)
 	}
-	on := true
-	setSettings(t, s, func(v *Settings) { v.MemoryApplicability, v.MemoryHandoffStanding = &on, &on })
-	if got := s.agentStartMemory(ctx, "qa-machine", "an unrelated task"); !strings.Contains(got, extQAPlain.Text) || !strings.Contains(got, extQAMain.Text) || strings.Contains(got, extQAFinance.Text) {
-		t.Errorf("standing agent start = %q", got)
+	setSettings(t, s, func(v *Settings) { v.MemoryApplicability, v.MemoryHandoffStanding = ptr(true), ptr(true) })
+	src.batch.Entries = append(src.batch.Entries, qaSourceEntries(wire.MemoryEntry{ID: "ext-agent-big-a", Text: strings.Repeat("a", 4096), Standing: true},
+		wire.MemoryEntry{ID: "ext-agent-big-b", Text: strings.Repeat("a", 4096), Standing: true})...)
+	if got := s.agentStartMemory(ctx, "qa-machine", "an unrelated task"); !strings.Contains(got, extQAPlain.Text) || !strings.Contains(got, extQAMain.Text) || strings.Contains(got, extQAFinance.Text) || strings.Count(got, strings.Repeat("a", 4096)) != 2 || !strings.Contains(fmt.Sprint(src.logs), "[handoff_rules] over threshold role=worker scene=dev_agent_handoff") {
+		t.Errorf("standing agent start = %q, logs = %v", got, src.logs)
 	}
 }
 

@@ -47,3 +47,32 @@ func TestStandingOverThresholdLogHasOnlyBoundedFields(t *testing.T) {
 		t.Fatalf("over-threshold log leaked an entry id: %q", line)
 	}
 }
+
+func TestHandoffRulesOverThresholdLogCountsOnlyRules(t *testing.T) {
+	t.Setenv(memoryapp.EnvStandingWarnBytes, "")
+	t.Setenv(memoryapp.EnvStandingWarnMainBytes, "")
+	t.Setenv(memoryapp.EnvStandingWarnOtherBytes, "10")
+	var line string
+	logf := func(format string, args ...any) { line = fmt.Sprintf(format, args...) }
+	ruleIDs := []string{memoryapp.ExtensionEntryIDPrefix + "rule-a", memoryapp.ExtensionEntryIDPrefix + "rule-b"}
+	selected := []proto.AssistantEntry{
+		{ID: proto.AssistantEntryID(ruleIDs[0]), Text: strings.Repeat("r", 32)},
+		{ID: proto.AssistantEntryID(ruleIDs[1]), Text: strings.Repeat("r", 32)},
+		{ID: "fact-big", Text: strings.Repeat("f", 4096)},
+	}
+	ObserveHandoffRules(logf, "worker", "dev_agent_handoff", selected, ruleIDs)
+	for _, want := range []string{"[handoff_rules]", "role=worker", "scene=dev_agent_handoff", "entries=2", "text_bytes=64", "warn_bytes=10", "sent=all"} {
+		if !strings.Contains(line, want) {
+			t.Errorf("log %q missing %q", line, want)
+		}
+	}
+	if strings.Contains(line, "rule-a") || strings.Contains(line, "rule-b") {
+		t.Fatalf("handoff log leaked an entry id: %q", line)
+	}
+	line = ""
+	t.Setenv(memoryapp.EnvStandingWarnOtherBytes, "100000")
+	ObserveHandoffRules(logf, "worker", "dev_agent_handoff", selected, ruleIDs)
+	if line != "" {
+		t.Fatalf("below-threshold handoff log = %q", line)
+	}
+}

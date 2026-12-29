@@ -45,8 +45,7 @@ func (s *Service) handOffMemory(ctx context.Context, t PlanTask, machine string)
 	all, info := s.memorySources(ctx, entries, ext, f)
 	var a assembled
 	if rulesOn {
-		f.ExtensionStanding = ext.standingBudget(s.memoryExtensionStandingBytes(ctx))
-		a = assembleHandoffChannels(all, f, info, ext)
+		a = assembleHandoffChannels(s.logf, all, f, info, ext)
 	} else if len(all) > 0 {
 		a = assembleEntries(all, f, info)
 	}
@@ -79,8 +78,9 @@ func (s *Service) handOffMemory(ctx context.Context, t PlanTask, machine string)
 	return a
 }
 
-func assembleHandoffChannels(all []proto.AssistantEntry, f assembleFor, info func(proto.AssistantEntry) infoUse, ext memoryExtensionBatch) assembled {
+func assembleHandoffChannels(logf func(string, ...any), all []proto.AssistantEntry, f assembleFor, info func(proto.AssistantEntry) infoUse, ext memoryExtensionBatch) assembled {
 	entries, sensitive := memoryapp.SelectHandoff(all, memoryAssembly(f), info, memoryUsage, ext.Entries)
+	kbtools.ObserveHandoffRules(logf, f.MemoryRole, string(f.Scene.CallerScene()), entries, memoryapp.HandoffRuleIDs(ext.Entries))
 	return assembled{Entries: entries, Sensitive: sensitive}
 }
 

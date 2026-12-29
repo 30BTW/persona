@@ -95,6 +95,26 @@ func UniqueProjectSlug(slugs []string) string {
 	return found
 }
 
+// HandoffRuleIDs are the assembler ids of the extension's standing entries, the dispatch rule channel.
+func HandoffRuleIDs(ext []Entry) []string {
+	var ids []string
+	for _, e := range ext {
+		if e.IsStanding() {
+			ids = append(ids, ExtensionEntryIDPrefix+e.ID())
+		}
+	}
+	return ids
+}
+
+// HandoffTextBytes is the UTF-8 byte total of selected dispatch entry text, including provenance tails.
+func HandoffTextBytes(entries []proto.AssistantEntry) int {
+	total := 0
+	for _, e := range entries {
+		total += len(e.Text)
+	}
+	return total
+}
+
 // PartitionHandoff splits entries into the standing-rule channel and the fact
 // channel, preserving each group's order. ruleIDs are the assembler ids of
 // the extension's standing entries; every other entry, including every ledger

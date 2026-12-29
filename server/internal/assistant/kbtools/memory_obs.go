@@ -58,6 +58,46 @@ func ObserveStanding(logf func(string, ...any), role, scene string, entries []pr
 	}
 }
 
+// ObserveHandoffRules reports the selected dispatch rule bytes. Delivery is already complete: a result above the
+// worker warning threshold produces a bounded log with the real scene and counts, never a dropped entry. ruleIDs are
+// the extension's standing-rule assembler ids; facts in the same selected slice are excluded from this measurement.
+func ObserveHandoffRules(logf func(string, ...any), role, scene string, selected []proto.AssistantEntry, ruleIDs []string) {
+	if logf == nil || len(ruleIDs) == 0 {
+		return
+	}
+	wanted := make(map[string]bool, len(ruleIDs))
+	for _, id := range ruleIDs {
+		wanted[id] = true
+	}
+	var rules []proto.AssistantEntry
+	for _, e := range selected {
+		if wanted[string(e.ID)] {
+			rules = append(rules, e)
+		}
+	}
+	if len(rules) == 0 {
+		return
+	}
+	role = handoffRoleLabel(role)
+	textBytes := memoryapp.HandoffTextBytes(rules)
+	warnBytes := memoryapp.StandingWarnBytes(role, os.Getenv)
+	if textBytes <= warnBytes {
+		return
+	}
+	logf("memory: [handoff_rules] over threshold role=%s scene=%s entries=%d text_bytes=%d warn_bytes=%d sent=all",
+		role, SceneLabel(scene), len(rules), textBytes, warnBytes)
+}
+
+func handoffRoleLabel(role string) string {
+	role = strings.ToLower(strings.TrimSpace(role))
+	switch role {
+	case "main", "leader", "worker", "background":
+		return role
+	default:
+		return "other"
+	}
+}
+
 // Refresh reports one merged source read and its cache-refresh outcome. sources and failed count provider
 // contributions; discarded means the generation changed while reading and the result was not committed.
 func ObserveRefresh(logf func(string, ...any), reason string, sourceGeneration uint64, entries, sources, failed int, discarded bool) {
