@@ -2,7 +2,7 @@
 // a reply actually contains a ```persona-view / ```persona-card block or a feed mounts a LiveCard. Keeping this module
 // and its static imports (lib/assistant-view.ts, lib/assistant-html.ts, views/extensions/view-sections-lazy.tsx) out of
 // the cold first screen reduces first-screen bytes. ViewBody and ExtensionChart still use their registered idle preload.
-import { lazy, Suspense, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { assistantView, cardText } from "../lib/assistant-view";
 import { assistantCardSummary, blockKey, blockOf, cardKnown, cardTooLarge, checkCard, openTarget, requiresOpenConfirmation } from "../lib/assistant-blocks";
 import { hasHtml, HTML_BRIDGE_FEATURE } from "../lib/assistant-html";
@@ -21,6 +21,7 @@ import { PinnedCardLook } from "../views/extensions/pinned-look";
 import { t } from "../i18n";
 import { CardConversation, CardExportMode, CardItem, HtmlRuntime, openTargetOf, VIEWS_FEATURE, type AssistantCardProps } from "./AssistantCard";
 import { CardDisplayModal, effectiveCardDisplayMode, type CardDisplayMode } from "./CardDisplayModal";
+import { useVisualExport, VisualExportMenu } from "./VisualExportMenu";
 import { useReplacementFocus } from "./modal-background";
 import { Button, cx, Dialog, toast } from "./atoms";
 import { Icon } from "./icons";
@@ -315,7 +316,15 @@ export function CardBody({
   }, []);
   const displayMode = effectiveCardDisplayMode(requestedMode, viewportWidth);
   const opener = useRef<HTMLButtonElement>(null);
+  const inlineCardRef = useRef<HTMLDivElement>(null);
   useReplacementFocus(displayMode !== "inline", opener);
+  const canCopyVisualImage = !exportMode && hasComplexVisual(raw) && !hasHtml(raw);
+  const getInlineCard = useCallback(() => inlineCardRef.current, []);
+  const inlineExporter = useVisualExport({
+    getElement: getInlineCard,
+    fileStem: typeof raw.title === "string" ? raw.title : undefined,
+    enabled: canCopyVisualImage && displayMode === "inline",
+  });
 
   const actions = useMemo(() => cardActions(raw), [raw]);
   // the pages still there in this version (an update may take one away): the stack keeps what still reads
@@ -509,13 +518,16 @@ export function CardBody({
   );
 
   const showModeButtons = intelligentUI && !exportMode && hasComplexVisual(raw) && !hasHtml(raw) && displayMode === "inline";
-  const showHeader = !singleHtmlCard && Boolean(title || stack.length > 0 || (density === "compact" && compactExpanded) || showModeButtons);
+  const showInlineCopyImage = canCopyVisualImage && displayMode === "inline";
+  const showHeader = !singleHtmlCard && Boolean(title || stack.length > 0 || (density === "compact" && compactExpanded) || showModeButtons || showInlineCopyImage);
 
   // Whose card this is scopes what a graph's `key` keeps (lib/extension-owner.tsx): the conversation and the card's
   // key, so two cards' graphs never share one entry even when the same extension drew them.
   return (
     <ExtensionOwnerScope owner={`${conversation}/${cardKey}`}>
       <div
+        ref={!unified ? inlineCardRef : undefined}
+        onContextMenu={!unified && showInlineCopyImage ? inlineExporter.onContextMenu : undefined}
         className={cx("card-ui my-3 flex flex-col text-meta leading-normal", unified ? "gap-2" : "gap-3")}
         data-assistant-card="persona-view"
         data-card-key={keyed ? cardKey : undefined}
@@ -532,26 +544,45 @@ export function CardBody({
               </Button>
             )}
             {title && <p className="min-w-0 flex-1 truncate text-meta font-semibold text-ink">{title}</p>}
+            {!title && (showInlineCopyImage || showModeButtons || (density === "compact" && compactExpanded && !exportMode)) && <span className="min-w-0 flex-1" />}
             {density === "compact" && compactExpanded && !exportMode && (
               <Button tone="quiet" onClick={() => setCompactExpanded(false)} className="h-6 shrink-0 px-2 text-submeta">
                 {t("ui-htmlcard.compact_collapse")}
               </Button>
             )}
-            {showModeButtons && (
-              <>
-                <Button tone="quiet" onClick={() => setRequestedMode("side_panel")} className="hidden h-6 shrink-0 px-1.5 text-submeta sm:inline-flex">
-                  {t("ui-htmlcard.mode_side_panel")}
-                </Button>
-                <Button ref={opener} tone="quiet" onClick={() => setRequestedMode("fullscreen")} className="h-6 shrink-0 px-1.5 text-submeta">
-                  {t("ui-htmlcard.mode_fullscreen")}
-                </Button>
-              </>
+            {(showInlineCopyImage || showModeButtons) && (
+              <div data-card-export-actions="" className="flex shrink-0 items-center gap-0.5">
+                {showInlineCopyImage && (
+                  <Button
+                    tone="quiet"
+                    data-card-copy-image=""
+                    disabled={inlineExporter.copying}
+                    onClick={inlineExporter.handleCopyImage}
+                    aria-label={t("chat-exportimage.copy_image")}
+                    title={inlineExporter.copied ? t("chat-exportimage.copied") : t("chat-exportimage.copy_image")}
+                    className="h-6 shrink-0 px-1.5 text-submeta"
+                  >
+                    <Icon name={inlineExporter.copied ? "check" : "image"} size={12} />
+                    <span>{t("chat-exportimage.copy_image")}</span>
+                  </Button>
+                )}
+                {showModeButtons && (
+                  <>
+                    <Button tone="quiet" onClick={() => setRequestedMode("side_panel")} className="hidden h-6 shrink-0 px-1.5 text-submeta sm:inline-flex">
+                      {t("ui-htmlcard.mode_side_panel")}
+                    </Button>
+                    <Button ref={opener} tone="quiet" onClick={() => setRequestedMode("fullscreen")} className="h-6 shrink-0 px-1.5 text-submeta">
+                      {t("ui-htmlcard.mode_fullscreen")}
+                    </Button>
+                  </>
+                )}
+              </div>
             )}
           </div>
         )}
         {displayMode === "inline" || exportMode ? (
           unified ? (
-            <div className="p-v14-card">
+            <div ref={inlineCardRef} onContextMenu={showInlineCopyImage ? inlineExporter.onContextMenu : undefined} className="p-v14-card">
               {showHeader && (
                 <div className="p-v14-head">
                   {stack.length > 0 && (
@@ -559,20 +590,38 @@ export function CardBody({
                       <span className="truncate">{t("ui-assistantcard.back")}</span>
                     </Button>
                   )}
-                  {title && <h3 className="p-v14-title truncate">{title}</h3>}
+                  {title ? <h3 className="p-v14-title truncate">{title}</h3> : <span className="min-w-0 flex-1" />}
                   {density === "compact" && compactExpanded && !exportMode && (
                     <button type="button" onClick={() => setCompactExpanded(false)} className="p-v14-mode-btn shrink-0">
                       {t("ui-htmlcard.compact_collapse")}
                     </button>
                   )}
-                  {showModeButtons && (
-                    <div className="flex shrink-0 items-center gap-0.5">
-                      <button type="button" onClick={() => setRequestedMode("side_panel")} className="p-v14-mode-btn hidden sm:inline-flex">
-                        {t("ui-htmlcard.mode_side_panel")}
-                      </button>
-                      <button ref={opener} type="button" onClick={() => setRequestedMode("fullscreen")} className="p-v14-mode-btn">
-                        {t("ui-htmlcard.mode_fullscreen")}
-                      </button>
+                  {(showInlineCopyImage || showModeButtons) && (
+                    <div data-card-export-actions="" className="flex shrink-0 items-center gap-0.5">
+                      {showInlineCopyImage && (
+                        <button
+                          type="button"
+                          data-card-copy-image=""
+                          disabled={inlineExporter.copying}
+                          onClick={inlineExporter.handleCopyImage}
+                          aria-label={t("chat-exportimage.copy_image")}
+                          title={inlineExporter.copied ? t("chat-exportimage.copied") : t("chat-exportimage.copy_image")}
+                          className="p-v14-mode-btn"
+                        >
+                          <Icon name={inlineExporter.copied ? "check" : "image"} size={12} />
+                          <span>{t("chat-exportimage.copy_image")}</span>
+                        </button>
+                      )}
+                      {showModeButtons && (
+                        <>
+                          <button type="button" onClick={() => setRequestedMode("side_panel")} className="p-v14-mode-btn hidden sm:inline-flex">
+                            {t("ui-htmlcard.mode_side_panel")}
+                          </button>
+                          <button ref={opener} type="button" onClick={() => setRequestedMode("fullscreen")} className="p-v14-mode-btn">
+                            {t("ui-htmlcard.mode_fullscreen")}
+                          </button>
+                        </>
+                      )}
                     </div>
                   )}
                 </div>
@@ -590,11 +639,17 @@ export function CardBody({
                 {t("ui-htmlcard.mode_inline")}
               </button>
             </div>
-            <CardDisplayModal mode={displayMode} title={title || t("ui-htmlcard.badge_short")} onModeChange={setRequestedMode}>
+            <CardDisplayModal mode={displayMode} title={title || t("ui-htmlcard.badge_short")} onModeChange={setRequestedMode} copyable={canCopyVisualImage}>
               {unified ? <div className="p-v14-card">{sectionsNode}</div> : sectionsNode}
             </CardDisplayModal>
           </>
         )}
+        <VisualExportMenu
+          point={inlineExporter.point}
+          onClose={inlineExporter.close}
+          onCopyImage={inlineExporter.handleCopyImage}
+          onDownloadPng={inlineExporter.handleDownloadPng}
+        />
         <CardStatus answer={answer} draft={draft} hint={hint} onRetry={retry} inset={pinned} />
         {asking && (
           <Dialog

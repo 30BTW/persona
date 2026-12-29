@@ -1,6 +1,6 @@
 // A ```mermaid block drawn as its diagram (lib/mermaid.ts), with the source a click away. While a reply is still
 // streaming the code changes: it is drawn once it has been still for a moment, with the current source available.
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { cachedMermaid, mermaidProblem, notifyMermaidPriorityChanged, renderMermaid, type MermaidRenderPriority } from "../lib/mermaid";
 import { Button, copyText, cx } from "./atoms";
 import { useBlockShare } from "./block-share";
@@ -8,6 +8,7 @@ import { Disclosure } from "./Disclosure";
 import { t } from "../i18n";
 import { Icon } from "./icons";
 import { useDark } from "./use-dark";
+import { useVisualExport, VisualExportMenu } from "./VisualExportMenu";
 import { lazyOverlay } from "../views/LazyOverlay";
 
 const SETTLE_MS = 350;
@@ -68,6 +69,7 @@ const preloadViewer = () => void MermaidViewer.preload().catch(() => {});
 export function MermaidBlock({ code }: { code: string }) {
   const dark = useDark();
   const blockRef = useRef<HTMLDivElement>(null);
+  const diagramRef = useRef<HTMLDivElement>(null);
   const retryRef = useRef<() => void>(null);
   const zoomRef = useRef<HTMLButtonElement>(null);
   const shareBlock = useBlockShare();
@@ -148,6 +150,12 @@ export function MermaidBlock({ code }: { code: string }) {
   // The source <pre> is the body whenever the diagram is not drawn (the user opened Source, or it is still pending /
   // failed); otherwise the SVG diagram is.
   const sourceView = showSource || !svg;
+  const getDiagram = useCallback(() => diagramRef.current, []);
+  const exporter = useVisualExport({
+    getElement: getDiagram,
+    fileStem: "Persona-mermaid",
+    enabled: !sourceView,
+  });
   const tool = "flex size-6 touch-hit items-center justify-center rounded-[6px] text-ink-3 transition-colors hover:bg-hover hover:text-ink";
   const stripClass =
     "absolute top-1.5 right-1.5 z-10 flex items-center gap-0.5 rounded-control border border-line bg-surface/90 p-0.5 shadow-btn backdrop-blur-sm opacity-0 transition-opacity duration-150 group-hover/code:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100";
@@ -161,6 +169,22 @@ export function MermaidBlock({ code }: { code: string }) {
       {svg && !showSource && (
         <button ref={zoomRef} type="button" aria-label={t("ui-mermaid.zoom")} title={t("ui-mermaid.zoom")} onClick={() => setBig(true)} onPointerEnter={preloadViewer} onFocus={preloadViewer} className={tool}>
           <Icon name="expand" size={13} />
+        </button>
+      )}
+      {svg && !showSource && (
+        <button
+          type="button"
+          data-mermaid-copy-image=""
+          disabled={exporter.copying}
+          aria-label={t("chat-exportimage.copy_image")}
+          title={exporter.copied ? t("chat-exportimage.copied") : t("chat-exportimage.copy_image")}
+          onClick={(e) => {
+            e.stopPropagation();
+            exporter.handleCopyImage();
+          }}
+          className={tool}
+        >
+          <Icon name={exporter.copied ? "check" : "image"} size={13} />
         </button>
       )}
       {shareBlock && (
@@ -178,7 +202,7 @@ export function MermaidBlock({ code }: { code: string }) {
           <Icon name="share" size={13} />
         </button>
       )}
-      <button type="button" aria-label={t("ui-mermaid.copy_code")} title={t("ui-mermaid.copy")} onClick={() => copyText(code)} className={tool}>
+      <button type="button" aria-label={t("ui-mermaid.copy_code")} title={t("ui-mermaid.copy_code")} onClick={() => copyText(code)} className={tool}>
         <Icon name="copy" size={13} />
       </button>
     </>
@@ -201,6 +225,8 @@ export function MermaidBlock({ code }: { code: string }) {
         </pre>
       ) : (
         <div
+          ref={diagramRef}
+          onContextMenu={exporter.onContextMenu}
           onPointerEnter={(event) => {
             if (event.pointerType !== "touch") preloadViewer();
           }}
@@ -233,6 +259,12 @@ export function MermaidBlock({ code }: { code: string }) {
         </div>
       )}
       {big && diagram && <MermaidViewer svg={diagram.svg} onClose={() => setBig(false)} />}
+      <VisualExportMenu
+        point={exporter.point}
+        onClose={exporter.close}
+        onCopyImage={exporter.handleCopyImage}
+        onDownloadPng={exporter.handleDownloadPng}
+      />
     </div>
   );
 }

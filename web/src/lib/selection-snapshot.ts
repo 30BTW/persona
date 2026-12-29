@@ -82,6 +82,7 @@ const NON_CONTENT_SELECTOR = [
   "[data-reply-model]",
   "[data-latest-time]",
   "[data-reaction-badge]",
+  "[data-card-export-actions]",
   "[data-html-card-actions]",
   "[data-html-floating-bar]",
 ].join(", ");

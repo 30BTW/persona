@@ -2358,7 +2358,7 @@ export function disposeShareImageHost(): void {
 /** What html-to-image draws: strips floating HTML bars, table copy controls, code block Copy/Wrap buttons (keeping
  *  the language label), Mermaid toolbars, live brush overlays, and preview page-break hints. */
 export function keep(node: HTMLElement): boolean {
-  if (node instanceof HTMLElement && node.closest("[data-html-card-actions], [data-table-copy], .share-live-brush-overlay, .share-delete-hover-overlay, [data-share-delete-hover], [data-share-page-break], [data-share-resize-handle], [data-share-resize-badge]")) return false;
+  if (node instanceof HTMLElement && node.closest("[data-card-export-actions], [data-html-card-actions], [data-table-copy], .share-live-brush-overlay, .share-delete-hover-overlay, [data-share-delete-hover], [data-share-page-break], [data-share-resize-handle], [data-share-resize-badge]")) return false;
   return !(node instanceof HTMLButtonElement && node.closest("pre, [data-code-bar], [data-mermaid]"));
 }
 

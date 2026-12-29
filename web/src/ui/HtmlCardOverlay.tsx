@@ -179,6 +179,7 @@ export function CardDisplayPortal({ mode, title, badge, onModeChange, actions, c
       aria-label={title}
       tabIndex={-1}
       data-card-display-portal={mode}
+      onContextMenu={(e) => e.stopPropagation()}
       style={mode === "side_panel" ? { width: "min(540px, 46vw)" } : undefined}
       className={cx(
         "p-frosted-panel fixed z-50 flex flex-col overflow-hidden outline-none",
@@ -224,7 +225,7 @@ export function CardDisplayPortal({ mode, title, badge, onModeChange, actions, c
 
   if (typeof document === "undefined") return content;
   return createPortal(
-    <div ref={layer} className="contents">
+    <div ref={layer} className="contents" onContextMenu={(e) => e.stopPropagation()}>
       {modal && (
         <div
           className="fixed inset-0 z-40 bg-black/50 backdrop-blur-sm"
