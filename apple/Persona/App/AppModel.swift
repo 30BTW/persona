@@ -23,9 +23,17 @@ final class AppModel {
     @ObservationIgnored var pendingSpeechBacklog: Set<SessionKey> = []
     #endif
 
+    /// Hub registry, links, pairing, demo mode, unpair, and fleet/snapshot refresh coordination.
+    let hubPairing: HubPairingCoordinator
+    /// Composer drafts, contexts, comments, attachments, queued-message operations, send delivery, and seen tracking.
+    let composerDelivery = ComposerDeliveryCoordinator()
+
     /// Every hub paired and the groups they form (HubStore, docs/protocol/multi-hub.md). Changed only through the group
     /// functions (HubLinks.swift), which save it (`saveRegistry`).
-    var registry: HubRegistry
+    var registry: HubRegistry {
+        get { hubPairing.registry }
+        set { hubPairing.registry = newValue }
+    }
     #if os(iOS)
     @ObservationIgnored lazy var workoutReports = WorkoutReports.shared
     /// The personal to-dos page's copy on this phone, on this model's own disk in a test.
@@ -33,9 +41,12 @@ final class AppModel {
     #endif
     /// The keychain could not be read at launch (before the first unlock after boot): `registry` is empty because it is
     /// unknown, not because nothing is paired. Nothing is written until it reads (`retryRegistry`).
-    @ObservationIgnored var registryUnreadable = false
-    @ObservationIgnored let readHubRegistry: () -> HubStore.Loaded
-    @ObservationIgnored let hubSelectionDefaults: UserDefaults
+    var registryUnreadable: Bool {
+        get { hubPairing.registryUnreadable }
+        set { hubPairing.registryUnreadable = newValue }
+    }
+    var readHubRegistry: () -> HubStore.Loaded { hubPairing.readHubRegistry }
+    var hubSelectionDefaults: UserDefaults { hubPairing.hubSelectionDefaults }
     @ObservationIgnored let placeDefaults: UserDefaults
     #if os(iOS)
     let phoneChats: PhoneChatResume
@@ -48,7 +59,10 @@ final class AppModel {
         #endif
     }
     /// The credentials upgrade in flight (upgradeCredentials).
-    @ObservationIgnored var credentialsUpgrade: Task<Void, Never>?
+    var credentialsUpgrade: Task<Void, Never>? {
+        get { hubPairing.credentialsUpgrade }
+        set { hubPairing.credentialsUpgrade = newValue }
+    }
     /// The overview section a chat opens on once, as it appears (a completion notice's View, #25811): read and cleared
     /// by that chat (`takeOverviewRequest`). Not observed: no view redraws for it.
     @ObservationIgnored var overviewRequest: (key: SessionKey, focus: SessionOverviewSection)?
@@ -62,17 +76,19 @@ final class AppModel {
     }
     /// Pairing tokens this launch traded for the device's own, to that token (DeviceCredentialTrade): a socket or a
     /// pairing link still on one goes on with the device's.
-    @ObservationIgnored var tradedTokens: [String: String] = [:]
+    var tradedTokens: [String: String] {
+        get { hubPairing.tradedTokens }
+        set { hubPairing.tradedTokens = newValue }
+    }
     /// What a Settings disconnect is signing this device out of (HubSignOut.swift); nil when none runs.
-    var hubSignOut: HubSignOutScope?
+    var hubSignOut: HubSignOutScope? {
+        get { hubPairing.hubSignOut }
+        set { hubPairing.hubSignOut = newValue }
+    }
     /// One per group, in the registry's order; the demo's alone in Demo Mode.
-    var links: [HubLink] = [] {
-        didSet {
-            #if os(iOS)
-            for gone in oldValue where !links.contains(where: { $0 === gone }) { gone.updateQuestionReadPairings([]) }
-            #endif
-            syncHerdrTabNameGroups()
-        }
+    var links: [HubLink] {
+        get { hubPairing.links }
+        set { hubPairing.links = newValue }
     }
     /// Hub groups whose `use_herdr_tab_name` setting is enabled (#13899). Only mutates when the set changes,
     /// so ordinary session pushes and heartbeats never redraw views that read it.
@@ -80,7 +96,10 @@ final class AppModel {
     /// Hub groups whose `hide_agent_introduced_unread` setting is enabled.
     var hideAgentIntroducedUnreadGroups: Set<String> = []
     /// The group hub-level pages show (`selectHub`); the first group when it is not one of them.
-    var hubGroup: String
+    var hubGroup: String {
+        get { hubPairing.hubGroup }
+        set { hubPairing.hubGroup = newValue }
+    }
     /// The hub-level group's hub (what Persona, Inbox and the hub's settings talk to); nil when not paired.
     var config: ServerConfig? { hub?.config }
     /// Persona's looks (docs/apple/persona.md): the chosen one, what the hub offers, the packages on the phone.
@@ -433,9 +452,15 @@ final class AppModel {
     /// Unit tests: the socket and the requests of every link made from now on (`makeLink`) go to these, not to Demo
     /// Mode's hub, which is one for the whole process: several models side by side, each a device of its own (the
     /// shared sync scenarios with two devices, `SyncDevice`).
-    @ObservationIgnored var linkHooksForTests: (transport: APIClient.Transport, socket: () -> LocalSocket)?
+    var linkHooksForTests: (transport: APIClient.Transport, socket: () -> LocalSocket)? {
+        get { hubPairing.linkHooksForTests }
+        set { hubPairing.linkHooksForTests = newValue }
+    }
     /// Unit tests: every group's link counts as up (true) or down (false) without a socket (`isLive`, the outbox's sends).
-    @ObservationIgnored var linksUpForTests: Bool?
+    var linksUpForTests: Bool? {
+        get { hubPairing.linksUpForTests }
+        set { hubPairing.linksUpForTests = newValue }
+    }
     /// Unit tests: the app's voice call (`VoiceCalls.shared` otherwise), whose call to Persona keeps its group's tunnels
     /// open in the background (`callTunnelGroup`).
     @ObservationIgnored var voiceCallsForTests: VoiceCalls?
@@ -443,10 +468,22 @@ final class AppModel {
     /// tunnel group's direct check and its restore race (#11390).
     @ObservationIgnored var routeCheckForTests: HubRoute.Check?
     /// Unit tests: overrides for `pair(_ link:)` (health inspect, REST client, hello verification, registry persistence, #19592).
-    @ObservationIgnored var pairingInspectForTests: HubRoute.Inspect?
-    @ObservationIgnored var pairingClientForTests: ((ServerConfig) -> APIClient)?
-    @ObservationIgnored var pairingHelloForTests: (@Sendable (ServerConfig) async throws -> HubHello)?
-    @ObservationIgnored var saveRegistryForTests: ((HubRegistry) -> Void)?
+    var pairingInspectForTests: HubRoute.Inspect? {
+        get { hubPairing.pairingInspectForTests }
+        set { hubPairing.pairingInspectForTests = newValue }
+    }
+    var pairingClientForTests: ((ServerConfig) -> APIClient)? {
+        get { hubPairing.pairingClientForTests }
+        set { hubPairing.pairingClientForTests = newValue }
+    }
+    var pairingHelloForTests: (@Sendable (ServerConfig) async throws -> HubHello)? {
+        get { hubPairing.pairingHelloForTests }
+        set { hubPairing.pairingHelloForTests = newValue }
+    }
+    var saveRegistryForTests: ((HubRegistry) -> Void)? {
+        get { hubPairing.saveRegistryForTests }
+        set { hubPairing.saveRegistryForTests = newValue }
+    }
     /// Unit tests: what the address lines tell Developing Persona's tally, as if the switch were on (#11390).
     @ObservationIgnored var tallyForTests: ((DevProbe.Link) -> Void)?
     /// Unit tests: no machines, agents or cards, whatever `init` restored. A simulator paired by an earlier run keeps
@@ -459,7 +496,10 @@ final class AppModel {
     }
     #endif
     /// The machine whose engine the pairing asks for (a newly paired group's hub machine).
-    var pairingEngineMachine: MachineRef?
+    var pairingEngineMachine: MachineRef? {
+        get { hubPairing.pairingEngineMachine }
+        set { hubPairing.pairingEngineMachine = newValue }
+    }
     /// After pairing, the first readiness answer decides whether to open the checklist. A relaunch goes to the app.
     var checklistPending: Bool {
         get { readiness.checklistPending }
@@ -592,10 +632,7 @@ final class AppModel {
     var selectedTab: AppTab = .assistant {
         didSet {
             if !usesPhoneChats {
-                let next = selectedTab.rawValue
-                if placeDefaults.string(forKey: "app.tab") != next {
-                    placeDefaults.set(next, forKey: "app.tab")
-                }
+                placeDefaults.setPref(selectedTab.rawValue, for: .appTab)
             }
             DevMode.shared.tab(selectedTab) // the screen in front, while Developing Persona records (#9460)
             #if DEBUG
@@ -636,13 +673,7 @@ final class AppModel {
     static func rememberChat(_ key: SessionKey?, defaults: UserDefaults = .standard) {
         let next = key?.path
         rememberedChat = next
-        if let next {
-            if defaults.string(forKey: "dev.openChat") != next {
-                defaults.set(next, forKey: "dev.openChat")
-            }
-        } else if defaults.object(forKey: "dev.openChat") != nil {
-            defaults.removeObject(forKey: "dev.openChat")
-        }
+        defaults.setPref(next, for: .devOpenChat)
     }
     /// The chat a rebuilt list opens again (ChatsView): what the launch had (`dev.openChat`), then what rememberChat
     /// says. Kept here, not read back from UserDefaults: a launch argument of that name cannot be removed, and the
@@ -673,19 +704,34 @@ final class AppModel {
     }
     /// The open agent that was Unread or Just finished: the Agents list keeps it in that section until
     /// its chat is left (`AgentListOrder.held`, #2213; user, 2026-11-05: it moves to Idle only after you leave).
-    var heldInList: SessionKey?
-    var heldJustFinished = false
+    var heldInList: SessionKey? {
+        get { composerDelivery.heldInList }
+        set { composerDelivery.heldInList = newValue }
+    }
+    var heldJustFinished: Bool {
+        get { composerDelivery.heldJustFinished }
+        set { composerDelivery.heldJustFinished = newValue }
+    }
     /// The rows the Agents list showed as Unread or Just finished during this visit and seen since (opened here, marked
     /// here, or seen elsewhere), by the section each was shown in (#12514). With `SeenRows.stay` each keeps its place
     /// there, drawn as Seen (`AgentListOrder.heldSeen`), until the list is refreshed (`releaseSeen`); Mark All as Seen
     /// lets its rows go at once. In memory only: a new launch starts without any.
-    var seenThisVisit: [SessionKey: AgentListOrder.Held] = [:]
+    var seenThisVisit: [SessionKey: AgentListOrder.Held] {
+        get { composerDelivery.seenThisVisit }
+        set { composerDelivery.seenThisVisit = newValue }
+    }
     /// The rows the list showed as Unread or Just finished during this visit that are still unseen, by that section
     /// (`noteShownUnseen`). Not watched: a row that finishes changes nothing the list derives until it is seen, when it
     /// moves into `seenThisVisit` (`markSeen`, `holdNotedSeen`).
-    @ObservationIgnored var shownThisVisit: [SessionKey: AgentListOrder.Held] = [:]
+    var shownThisVisit: [SessionKey: AgentListOrder.Held] {
+        get { composerDelivery.shownThisVisit }
+        set { composerDelivery.shownThisVisit = newValue }
+    }
     /// Mark All as Seen lets these rows go. The list can still show them unseen while the hub's replies arrive (#22027).
-    @ObservationIgnored var batchSeenPending: Set<SessionKey> = []
+    var batchSeenPending: Set<SessionKey> {
+        get { composerDelivery.batchSeenPending }
+        set { composerDelivery.batchSeenPending = newValue }
+    }
     /// Tests: a choice of their own, whatever this device's setting.
     @ObservationIgnored var seenRowsForTests: SeenRows?
     @ObservationIgnored let seenRowsChoice = SeenRowsChoice()
@@ -704,7 +750,7 @@ final class AppModel {
                 let was = agentsHighlightsEnabled
                 agentsHighlightsEnabled = nextHighlights
                 if was && !nextHighlights && assistantConfig != nil {
-                    UserDefaults.standard.set(false, forKey: AgentHighlightsTab.storedSelectionKey)
+                    UserDefaults.standard.setPref(false, for: .agentHighlightsSelected)
                 }
             }
             let nextDensity = VisualAnswersDensity.parse(assistantConfig?.visualAnswersDensity)
@@ -866,10 +912,7 @@ final class AppModel {
             if usesPhoneChats { phoneChats.selected(newValue, in: self) }
             #endif
             if !usesPhoneChats {
-                let next = newValue?.path ?? ""
-                if placeDefaults.string(forKey: "assistant.current") != next {
-                    placeDefaults.set(next, forKey: "assistant.current")
-                }
+                placeDefaults.setPref(newValue?.path ?? "", for: .assistantCurrent)
             }
             #if DEBUG
             if newValue != old {
@@ -973,14 +1016,26 @@ final class AppModel {
     @ObservationIgnored var inboxHandOffDoneForTests: ((PendingMessage.InboxHandOff) -> Void)?
     #endif
     /// A background wake can connect a socket without starting foreground route rechecks.
-    @ObservationIgnored var routesInForeground = false
+    var routesInForeground: Bool {
+        get { hubPairing.routesInForeground }
+        set { hubPairing.routesInForeground = newValue }
+    }
     /// When `suspendLinks()` ran and what network path generation was active, so short same-path foreground
     /// switches preserve `routeBackoff` instead of re-probing unreachable LAN candidates immediately.
-    @ObservationIgnored var linksSuspendedAt: ContinuousClock.Instant?
-    @ObservationIgnored var linksSuspendedPathGeneration: Int?
+    var linksSuspendedAt: ContinuousClock.Instant? {
+        get { hubPairing.linksSuspendedAt }
+        set { hubPairing.linksSuspendedAt = newValue }
+    }
+    var linksSuspendedPathGeneration: Int? {
+        get { hubPairing.linksSuspendedPathGeneration }
+        set { hubPairing.linksSuspendedPathGeneration = newValue }
+    }
     /// Active background wake leases (silent push, HealthKit workout wake); suspending links while
     /// another lease is held would cut short an in-flight background tool call.
-    @ObservationIgnored var backgroundWakeLeases: Set<UUID> = []
+    var backgroundWakeLeases: Set<UUID> {
+        get { hubPairing.backgroundWakeLeases }
+        set { hubPairing.backgroundWakeLeases = newValue }
+    }
     @ObservationIgnored let outboxWriter = OutboxQueueEngine.DebouncedWriter(delay: .milliseconds(300))
     /// This device's own recent sends, and the withdrawn ones already handled (#24231, WithdrawnMessages.swift).
     @ObservationIgnored var ownSends = OwnSends()
@@ -1042,10 +1097,10 @@ final class AppModel {
     /// or an interaction's requests go to its own group (`api(_:)`). The assistant's routes go to the manager the Persona
     /// page shows (`APIClient.showing`).
     var api: APIClient? { hub.map { $0.api.showing(assistantPick(in: $0.group)) } }
-    var isPaired: Bool { !links.isEmpty }
+    var isPaired: Bool { hubPairing.isPaired }
     /// Demo Mode: the made-up hub inside the app (DemoHub), no server at all. Remembered across launches until the
     /// user leaves it or pairs. It is a group of its own, the only one.
-    var isDemo: Bool { links.first?.isDemo == true }
+    var isDemo: Bool { hubPairing.isDemo }
     static let demoKey = "demo.on"
 
     /// `personas`: a store of its own (tests: a folder and defaults of their own); the app's otherwise.
@@ -1064,15 +1119,13 @@ final class AppModel {
         // without overwriting any draft typed early.
         if stateFolder != nil, !deferBootDraftsLoad {
             let saved = (Self.savedDrafts(in: stateFolder), Self.savedContexts(in: stateFolder), Self.savedComments(in: stateFolder))
-            draftStorage = saved.0
-            composerContexts = saved.1
-            composerComments = saved.2
-            draftMarks = Self.marks(saved.0, saved.1, saved.2)
-            bootDraftsLoaded = true
+            composerDelivery.draftStorage = saved.0
+            composerDelivery.composerContexts = saved.1
+            composerDelivery.composerComments = saved.2
+            composerDelivery.draftMarks = Self.marks(saved.0, saved.1, saved.2)
+            composerDelivery.bootDraftsLoaded = true
         }
         navigationCounts = NavigationCounts(folder: stateFolder)
-        self.readHubRegistry = readHubRegistry
-        self.hubSelectionDefaults = hubSelectionDefaults
         placeDefaults = homeDefaults ?? .standard
         #if os(iOS)
         phoneChats = PhoneChatResume(defaults: placeDefaults,
@@ -1094,26 +1147,50 @@ final class AppModel {
         if UserDefaults.standard.bool(forKey: "openWelcome") {
             HubStore.save(HubRegistry()) // known empty: deletes the registry and the old single pairing
             StateCache.remove(Self.snapshotName(""), in: stateFolder) // and the lists it left: Demo Mode would show them (a paired app)
-            UserDefaults.standard.removeObject(forKey: Self.demoKey)
+            UserDefaults.standard.removePref(.demoMode)
         }
         #endif
+        var initialRegistry: HubRegistry
+        var initialUnreadable = false
         switch readHubRegistry() {
-        case .registry(let r): registry = r
+        case .registry(let r): initialRegistry = r
         case .unreadable:
             // Not "unpaired": launched before the first unlock after boot (a push in the background). Nothing is
             // saved until it reads (`saveRegistry`); it is read again when the app comes to the front.
-            registry = HubRegistry()
-            registryUnreadable = true
+            initialRegistry = HubRegistry()
+            initialUnreadable = true
         }
         #if DEBUG && os(visionOS)
         // `-openWelcome YES` just emptied the registry: known empty, even when the keychain cannot be read at all (an
         // unsigned simulator build has no keychain entitlement, errSecMissingEntitlement), so `-demo.on YES` starts Demo Mode.
-        if UserDefaults.standard.bool(forKey: "openWelcome"), registryUnreadable {
-            registry = HubRegistry()
-            registryUnreadable = false
+        if UserDefaults.standard.bool(forKey: "openWelcome"), initialUnreadable {
+            initialRegistry = HubRegistry()
+            initialUnreadable = false
         }
         #endif
-        hubGroup = hubSelectionDefaults.string(forKey: Self.hubGroupKey) ?? ""
+        let initialHubGroup = hubSelectionDefaults.pref(.hubGroup)
+        hubPairing = HubPairingCoordinator(
+            registry: initialRegistry,
+            hubGroup: initialHubGroup,
+            registryUnreadable: initialUnreadable,
+            readHubRegistry: readHubRegistry,
+            hubSelectionDefaults: hubSelectionDefaults
+        )
+        hubPairing.onLinksDidChange = { [weak self] oldValue, newValue in
+            guard let self else { return }
+            #if os(iOS)
+            for gone in oldValue where !newValue.contains(where: { $0 === gone }) { gone.updateQuestionReadPairings([]) }
+            #endif
+            self.syncHerdrTabNameGroups()
+        }
+        composerDelivery.onContextsDidChange = { [weak self] in
+            self?.saveContexts()
+            self?.markDrafts()
+        }
+        composerDelivery.onCommentsDidChange = { [weak self] in
+            self?.saveComments()
+            self?.markDrafts()
+        }
         if !usesPhoneChats, let raw = homeDefaults?.string(forKey: "app.tab"), let tab = AppTab(rawValue: raw) {
             selectedTab = tab
         }
@@ -1529,17 +1606,17 @@ final class AppModel {
     /// launch so a chat reopened before its hub answers is not marked seen. Read on each group's connect, then the
     /// `read_settings` events. A session is gated by its own group's value (`manualRead(in:)`).
     var readSwitch = ReadSwitchSync(
-        values: UserDefaults.standard.dictionary(forKey: AppModel.manualReadKey) as? [String: Bool] ?? [:]) {
+        values: UserDefaults.standard.pref(.manualReadByGroup)) {
         didSet {
             guard readSwitch.values != oldValue.values else { return }
-            UserDefaults.standard.set(readSwitch.values, forKey: Self.manualReadKey)
+            UserDefaults.standard.setPref(readSwitch.values, for: .manualReadByGroup)
             for group in Set(readSwitch.values.keys).union(oldValue.values.keys)
             where readSwitch.manual(in: group) != oldValue.manual(in: group) {
                 manualReadChanged(group)
             }
         }
     }
-    static let manualReadKey = "persona.manualRead.byGroup"
+    nonisolated static let manualReadKey = "persona.manualRead.byGroup"
     /// The switch of the hub Settings shows (the hub-level pages' group).
     var manualRead: Bool { manualRead(in: hub?.group ?? "") }
     func manualRead(in group: String) -> Bool { readSwitch.manual(in: group) }
@@ -1589,10 +1666,10 @@ final class AppModel {
         return HubCompat.of(hubHello, appBuild: Self.appBuild)
     }
     /// The lines over the Agents list the user closed (`HubNotice.dismissKey`), the last few. Written only on a tap.
-    var hubNoticeDismissed: [String] = UserDefaults.standard.stringArray(forKey: "hubNotice.dismissed") ?? []
+    var hubNoticeDismissed: [String] = UserDefaults.standard.pref(.hubNoticeDismissed)
     func dismissHubNotice(_ key: String) {
         hubNoticeDismissed = Array((hubNoticeDismissed.filter { $0 != key } + [key]).suffix(8))
-        UserDefaults.standard.set(hubNoticeDismissed, forKey: "hubNotice.dismissed")
+        UserDefaults.standard.setPref(hubNoticeDismissed, for: .hubNoticeDismissed)
     }
     /// The one line about the hub over the Agents list, if any (docs/operations/hub-update.md「In the App」).
     var hubNotice: HubNotice? { isDemo ? nil : HubNotice.of(hubUpdate, compat: hubCompat, dismissed: hubNoticeDismissed) }
@@ -1932,8 +2009,14 @@ final class AppModel {
     let sessionLists = RuntimeSessionLists()
     @ObservationIgnored var sessionsFlushScheduled = false
     /// Agents marked seen that the hub has not taken yet (#1588): shown seen, sent again until it has.
-    @ObservationIgnored var seenOutbox = SeenOutbox()
-    @ObservationIgnored var seenCheckScheduled = false
+    var seenOutbox: SeenOutbox {
+        get { composerDelivery.seenOutbox }
+        set { composerDelivery.seenOutbox = newValue }
+    }
+    var seenCheckScheduled: Bool {
+        get { composerDelivery.seenCheckScheduled }
+        set { composerDelivery.seenCheckScheduled = newValue }
+    }
     /// How long session lists wait for the rest of a burst: under a frame and a half, too short to see.
     static let sessionsCoalesce: TimeInterval = 0.025
 
@@ -2848,24 +2931,64 @@ final class AppModel {
     // MARK: Actions
 
     /// Unsent composer text per chat (also where an edited queued message lands); kept across launches.
-    /// Backed by unobserved storage plus per-conversation `ComposerDraftState` cells so typing in one chat
-    /// never triggers full-dictionary observation or full `draftMarks` scans (#32101).
-    @ObservationIgnored var draftStorage: [SessionKey: String] = [:]
-    @ObservationIgnored var draftCells: [SessionKey: ComposerDraftState] = [:]
+    var draftStorage: [SessionKey: String] {
+        get { composerDelivery.draftStorage }
+        set { composerDelivery.draftStorage = newValue }
+    }
+    var draftCells: [SessionKey: ComposerDraftState] {
+        get { composerDelivery.draftCells }
+        set { composerDelivery.draftCells = newValue }
+    }
     /// Keys written in memory before the async boot draft read lands, so disk state never overwrites early typing.
-    @ObservationIgnored var bootDraftsLoaded = false
-    @ObservationIgnored var pendingBootDraftsSave = false
-    @ObservationIgnored var pendingBootContextsSave = false
-    @ObservationIgnored var pendingBootCommentsSave = false
-    @ObservationIgnored var mergingBootDrafts = false
-    @ObservationIgnored var bootResetAllDrafts = false
-    @ObservationIgnored var bootDraftsTouched: Set<SessionKey> = []
-    @ObservationIgnored var bootContextsTouched: Set<SessionKey> = []
-    @ObservationIgnored var bootCommentsTouched: Set<SessionKey> = []
-    @ObservationIgnored var bootClearedGroups: Set<String> = []
+    var bootDraftsLoaded: Bool {
+        get { composerDelivery.bootDraftsLoaded }
+        set { composerDelivery.bootDraftsLoaded = newValue }
+    }
+    var pendingBootDraftsSave: Bool {
+        get { composerDelivery.pendingBootDraftsSave }
+        set { composerDelivery.pendingBootDraftsSave = newValue }
+    }
+    var pendingBootContextsSave: Bool {
+        get { composerDelivery.pendingBootContextsSave }
+        set { composerDelivery.pendingBootContextsSave = newValue }
+    }
+    var pendingBootCommentsSave: Bool {
+        get { composerDelivery.pendingBootCommentsSave }
+        set { composerDelivery.pendingBootCommentsSave = newValue }
+    }
+    var mergingBootDrafts: Bool {
+        get { composerDelivery.mergingBootDrafts }
+        set { composerDelivery.mergingBootDrafts = newValue }
+    }
+    var bootResetAllDrafts: Bool {
+        get { composerDelivery.bootResetAllDrafts }
+        set { composerDelivery.bootResetAllDrafts = newValue }
+    }
+    var bootDraftsTouched: Set<SessionKey> {
+        get { composerDelivery.bootDraftsTouched }
+        set { composerDelivery.bootDraftsTouched = newValue }
+    }
+    var bootContextsTouched: Set<SessionKey> {
+        get { composerDelivery.bootContextsTouched }
+        set { composerDelivery.bootContextsTouched = newValue }
+    }
+    var bootCommentsTouched: Set<SessionKey> {
+        get { composerDelivery.bootCommentsTouched }
+        set { composerDelivery.bootCommentsTouched = newValue }
+    }
+    var bootClearedGroups: Set<String> {
+        get { composerDelivery.bootClearedGroups }
+        set { composerDelivery.bootClearedGroups = newValue }
+    }
     #if DEBUG
-    @ObservationIgnored var fullDraftMarkScans = 0
-    @ObservationIgnored var onBootDraftsDiskReadForTests: (@Sendable (Bool) -> Void)?
+    var fullDraftMarkScans: Int {
+        get { composerDelivery.fullDraftMarkScans }
+        set { composerDelivery.fullDraftMarkScans = newValue }
+    }
+    var onBootDraftsDiskReadForTests: (@Sendable (Bool) -> Void)? {
+        get { composerDelivery.onBootDraftsDiskReadForTests }
+        set { composerDelivery.onBootDraftsDiskReadForTests = newValue }
+    }
     #endif
     // MARK: Style
 
@@ -3123,35 +3246,32 @@ final class AppModel {
     // MARK: Attachments
 
     /// Images handed to a chat's composer from elsewhere (an image edited in the viewer); the composer takes them.
-    var composerInbox: [SessionKey: [UIImage]] = [:]
+    var composerInbox: [SessionKey: [UIImage]] {
+        get { composerDelivery.composerInbox }
+        set { composerDelivery.composerInbox = newValue }
+    }
     /// Page excerpts picked as context for a chat's next message (`<persona-context>`).
-    /// Kept across launches with the text (#4578): a quote is the larger part of a reply.
-    var composerContexts: [SessionKey: [ContextRef]] = [:] {
-        didSet {
-            guard !mergingBootDrafts else { return }
-            if !bootDraftsLoaded { bootContextsTouched.formUnion(composerContexts.keys); bootContextsTouched.formUnion(oldValue.keys) }
-            saveContexts()
-            markDrafts()
-        }
+    var composerContexts: [SessionKey: [ContextRef]] {
+        get { composerDelivery.composerContexts }
+        set { composerDelivery.composerContexts = newValue }
     }
-    @ObservationIgnored let contextWriter = Debouncer()
-    /// Comments waiting to lead a chat's next message as `> ` blocks (code, a page's element, picked words;
-    /// `MessageComments`, #151), kept across launches as the quotes are.
-    var composerComments: [SessionKey: [MessageComment]] = [:] {
-        didSet {
-            guard !mergingBootDrafts else { return }
-            if !bootDraftsLoaded { bootCommentsTouched.formUnion(composerComments.keys); bootCommentsTouched.formUnion(oldValue.keys) }
-            saveComments()
-            markDrafts()
-        }
+    var contextWriter: Debouncer { composerDelivery.contextWriter }
+    /// Comments waiting to lead a chat's next message as `> ` blocks.
+    var composerComments: [SessionKey: [MessageComment]] {
+        get { composerDelivery.composerComments }
+        set { composerDelivery.composerComments = newValue }
     }
-    @ObservationIgnored let commentWriter = Debouncer()
-    /// The chats with something unsent (text or quotes): the Agents rows' Draft (#4578). Apart from `drafts`, which
-    /// changes on every key: this changes only when a chat gains or loses a draft, so the rows do not draw again as
-    /// one is typed.
-    var draftMarks: Set<SessionKey> = []
+    var commentWriter: Debouncer { composerDelivery.commentWriter }
+    /// The chats with something unsent (text or quotes): the Agents rows' Draft (#4578).
+    var draftMarks: Set<SessionKey> {
+        get { composerDelivery.draftMarks }
+        set { composerDelivery.draftMarks = newValue }
+    }
     /// A chat asked for its composer's keyboard (a message just quoted, #1058); the composer takes it and clears it.
-    var composerFocus: SessionKey?
+    var composerFocus: SessionKey? {
+        get { composerDelivery.composerFocus }
+        set { composerDelivery.composerFocus = newValue }
+    }
 
     func show(_ error: Error) {
         if error.isOffline { notDone(); return }
@@ -3237,35 +3357,48 @@ final class AppModel {
     @ObservationIgnored var itemsRetryDelaysForTests: [TimeInterval]? = nil
     @ObservationIgnored var unfolding: [String: Task<[Item], Error>] = [:]
     @ObservationIgnored var backgroundFoldTasks: [String: Task<ExpandedBackgroundFold, Error>] = [:]
-    // State backing AppModel+ComposerAndDelivery.swift
-    /// What each chat's composer holds besides its text (#2626): photos, videos and file uploads, in memory, as the
-    /// text is in `drafts`. A composer built again keeps them: the whole tree is built again when iOS takes the app's
-    /// snapshots in another width on its way to the background (iPhone Duo open, `RootView.usesShell`), and the photos
-    /// picked were gone on the way back.
-    @ObservationIgnored var heldAttachments: [SessionKey: ComposerAttachments] = [:]
-    /// The new conversation's composer per hub group and page ("" the shown assistant's, `Session.healthSpace` Health's): its
-    /// text, quotes and attachments, kept as a chat's are (#2626). Another hub's page starts empty: its files and
-    /// quotes would name the other hub's machines and sessions.
-    @ObservationIgnored var starterDrafts: [String: StarterDraft] = [:]
-    /// Health's checkup reports on their way up, per hub group (#2836): the page is built again with the whole tree when
-    /// iPhone Duo folds or opens, and the uploads under way lost their place in it.
-    @ObservationIgnored var healthReports: [String: FileUploads] = [:]
-    @ObservationIgnored let draftWriter = Debouncer()
-    /// A send the computer refused because its input box holds a draft (SendSafety.swift).
-    var sendRefusal: SendRefusal?
-    /// Conversations with a `POST …/relays/deliver` request currently in flight (per-conversation double-submit guard).
-    var deliveringRelays: Set<SessionKey> = []
-    /// Session waiting for owner confirmation to stop running background tasks and send queued messages now (409
-    /// `reason == "background_tasks"`, aligned with Web `queue-send-now.ts`).
-    var pendingBackgroundSendNow: SessionKey?
-    /// Launcher chosen in an assistant chat for its next messages (model switch).
-    var assistantLaunchers: [SessionKey: String] = [:]
-    /// The model picked for the next message here, with assistantLaunchers (nil: the launcher's default).
-    var assistantModels: [SessionKey: String] = [:]
-    /// Keep the operation through a lost reply, including when the caller supplied the ID.
-    @ObservationIgnored var directSendRetries: [DirectSendRetryKey: DirectSend] = [:]
-    /// Bumped whenever local seen marks change so paged Unread counts update immediately (#13524).
-    var seenRevision: UInt64 = 0
+    // State forwarded to `composerDelivery` (`ComposerDeliveryCoordinator`)
+    var heldAttachments: [SessionKey: ComposerAttachments] {
+        get { composerDelivery.heldAttachments }
+        set { composerDelivery.heldAttachments = newValue }
+    }
+    var starterDrafts: [String: StarterDraft] {
+        get { composerDelivery.starterDrafts }
+        set { composerDelivery.starterDrafts = newValue }
+    }
+    var healthReports: [String: FileUploads] {
+        get { composerDelivery.healthReports }
+        set { composerDelivery.healthReports = newValue }
+    }
+    var draftWriter: Debouncer { composerDelivery.draftWriter }
+    var sendRefusal: SendRefusal? {
+        get { composerDelivery.sendRefusal }
+        set { composerDelivery.sendRefusal = newValue }
+    }
+    var deliveringRelays: Set<SessionKey> {
+        get { composerDelivery.deliveringRelays }
+        set { composerDelivery.deliveringRelays = newValue }
+    }
+    var pendingBackgroundSendNow: SessionKey? {
+        get { composerDelivery.pendingBackgroundSendNow }
+        set { composerDelivery.pendingBackgroundSendNow = newValue }
+    }
+    var assistantLaunchers: [SessionKey: String] {
+        get { composerDelivery.assistantLaunchers }
+        set { composerDelivery.assistantLaunchers = newValue }
+    }
+    var assistantModels: [SessionKey: String] {
+        get { composerDelivery.assistantModels }
+        set { composerDelivery.assistantModels = newValue }
+    }
+    var directSendRetries: [DirectSendRetryKey: DirectSend] {
+        get { composerDelivery.directSendRetries }
+        set { composerDelivery.directSendRetries = newValue }
+    }
+    var seenRevision: UInt64 {
+        get { composerDelivery.seenRevision }
+        set { composerDelivery.seenRevision = newValue }
+    }
     // State backing AppModel+SessionActions.swift
     /// An effort request has not answered yet. Follow-ups typed now wait in the same outbox as those typed once
     /// the node has accepted the change.
