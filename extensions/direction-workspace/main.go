@@ -91,8 +91,18 @@ func (s store) run(args []string, in io.Reader) (any, error) {
 	if len(args) == 2 && args[0] == "import" {
 		return s.importPilot(args[1])
 	}
+	if len(args) == 2 && args[0] == "init" {
+		var req initRequest
+		if err := decodeOptional(in, &req); err != nil {
+			return nil, err
+		}
+		return s.initDir(args[1], req)
+	}
+	if len(args) == 2 && args[0] == "sync" {
+		return s.syncDir(args[1])
+	}
 	if len(args) != 2 {
-		return nil, errors.New("use import DIR, submit, or OPERATION WORKSPACE_ID with JSON on stdin")
+		return nil, errors.New("use init DIR, sync DIR, import DIR, submit, or OPERATION WORKSPACE_ID with JSON on stdin")
 	}
 	op, id := args[0], args[1]
 	if op == "show" {

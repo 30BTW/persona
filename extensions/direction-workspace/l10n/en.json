@@ -16,6 +16,9 @@
     "directionworkspace_project_projection": {
       "description": "Read the approved project brief for the supplied project, binding revision and grant."
     },
+    "directionworkspace_project_peers": {
+      "description": "List other directions bound to the same project that explicitly share their brief and confirmed decisions with the knowledge base. Returns no private drafts, artifacts, scratch files or source paths."
+    },
     "directionworkspace_submit_candidate": {
       "description": "Submit a private suggestion for review with a worker grant. Decisions require a reason. Artifacts require a source and date (YYYY-MM-DD)."
     }

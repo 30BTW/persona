@@ -110,6 +110,11 @@ func (s store) importPilot(root string) ([]string, error) {
 		if d.IsDir() && pathDepth(file) >= maxImportDepth {
 			return fs.SkipDir
 		}
+		// wip/ is the reserved local scratch area for a directory-backed
+		// workspace; it is never ingested, even if it contains direction.json.
+		if d.IsDir() && path.Base(file) == wipDir {
+			return fs.SkipDir
+		}
 		if d.Type().IsRegular() && path.Base(file) == "direction.json" {
 			w, err := parsePilot(tree.FS(), path.Dir(file), &total)
 			if err != nil {

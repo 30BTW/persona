@@ -16,6 +16,9 @@
     "directionworkspace_project_projection": {
       "description": "凭授权读取指定项目和绑定版本已获准展示的简报。"
     },
+    "directionworkspace_project_peers": {
+      "description": "列出绑定同一项目且明确向知识库共享简报与已确认决策的其他方向；不返回私有草稿、产物、过程文件或来源路径。"
+    },
     "directionworkspace_submit_candidate": {
       "description": "凭任务授权提交待审建议。决策需要理由，产物需要来源和日期（YYYY-MM-DD）。"
     }

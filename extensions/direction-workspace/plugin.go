@@ -50,13 +50,28 @@ const (
 
 var refused = &ext.Error{Code: "invalid", Message: "Check the workspace grant, scope and input fields."}
 
-func (a *app) call(_ context.Context, raw json.RawMessage) (any, error) {
+func (a *app) call(ctx context.Context, raw json.RawMessage) (any, error) {
 	var p wire.MCPToolCallParams
 	if json.Unmarshal(raw, &p) != nil {
 		return nil, refused
 	}
-	if p.Contribution != handoffTool && p.Contribution != projectionTool {
+	if p.Contribution != handoffTool && p.Contribution != projectionTool && p.Contribution != peersTool {
 		return nil, ext.NoContribution(string(p.Contribution))
+	}
+	if p.Contribution == peersTool {
+		var args peerArgs
+		if decode(bytes.NewReader(p.Args), &args) != nil {
+			return nil, refused
+		}
+		rows, err := a.projectPeers(ctx, args.ProjectID, args.ExcludeWorkspace)
+		if err != nil {
+			return nil, refused
+		}
+		b, err := json.Marshal(rows)
+		if err != nil {
+			return nil, refused
+		}
+		return wire.MCPToolCallResult{Text: string(b)}, nil
 	}
 	var k access
 	if decode(bytes.NewReader(p.Args), &k) != nil {

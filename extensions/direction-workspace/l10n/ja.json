@@ -16,6 +16,9 @@
     "directionworkspace_project_projection": {
       "description": "指定したプロジェクトと紐付けの版で共有が許可された概要を読み取ります。"
     },
+    "directionworkspace_project_peers": {
+      "description": "同じプロジェクトに紐付き、概要と確定済みの決定事項をナレッジベースに明示共有している他の方針を一覧します。非公開の草稿、成果物、作業ファイル、出典パスは返しません。"
+    },
     "directionworkspace_submit_candidate": {
       "description": "作業の権限で提案を確認用に提出します。決定事項には理由、成果物には出典と日付（YYYY-MM-DD）が必要です。"
     }

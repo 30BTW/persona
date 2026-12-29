@@ -3,8 +3,9 @@
 For people resuming a direction and leads handing off part of a plan. Install and enable
 the extension to open its page. Each direction shows its current brief, the last listed
 active decision and its reason, the most recent indexed artifact by date, and the number
-of pending suggestions. There is no default navigation change, project synchronization,
-chat ingestion or automatic publication to knowledge. This is the standalone part of #42497.
+of pending suggestions. There is no default navigation change, automatic project
+synchronization, chat ingestion or automatic publication to knowledge. A directory-backed
+workspace is synced explicitly with `sync` (below). This is the standalone part of #42497.
 
 ## Local management
 
@@ -43,6 +44,56 @@ files separately. Source paths are never opened or sent to readers.
   Only a confirmed replacement retires the old entry as `superseded`. Both reasons survive.
 - `artifact` appends a dated entry. Only explicitly public entries can be selected for a project.
 - `show` includes private data and pending suggestions. Keep its output with the lead.
+
+## Directory-backed workspaces: `init` and `sync`
+
+For long-running directions, keep the live record as a directory of Markdown files and
+sync it into the extension store. `init` scaffolds the directory without overwriting any
+existing file; `sync` ingests it idempotently and accepts in-place edits.
+
+```sh
+direction-workspace init <direction-directory> <<'JSON'
+{"workspace_id":"walk","title":"Weekend walk","project_id":"outings","project_name":"Outings"}
+JSON
+direction-workspace sync <direction-directory>
+```
+
+The JSON object on stdin is optional for `init`; without it the workspace ID is the
+directory name. The scaffold contains `direction.json`, `CURRENT.md`, `DECISIONS.md`,
+`HISTORY.md`, `INDEX.md` and a `wip/` directory. Re-running `init` only creates files that
+are missing and refuses a `direction.json` naming a different workspace ID.
+
+`direction.json` carries `workspace_id`, `title` and the optional project binding; a
+nearest ancestor `projects.json` is read exactly as for `import`. `sync` reads only the
+fixed direction files:
+
+- `CURRENT.md` replaces the brief verbatim. Keep it to one screen and roll older timeline
+  entries into `HISTORY.md`; `HISTORY.md` is an archive and is not ingested.
+- `DECISIONS.md` rows are upserted by ID. Rows absent from the file (for example decisions
+  confirmed through review) are retained.
+- `INDEX.md` / `FILES.md` rows are upserted by ID; metadata refreshes but the `public` flag
+  is preserved, so sync never silently unpublishes an artifact.
+- Candidates, worker grants, handoffs and the KB projection are preserved.
+
+A project or display-name change in `direction.json` behaves like `bind`: the binding
+revision increments and the active projection is dropped. If the current KB projection
+matches the live `(workspace_id, project_id, binding_revision)`, `sync` refreshes its
+brief from `CURRENT.md`; selected decisions and artifact summaries resolve from current
+records on every read. The grant digest, KB stamp and selection IDs are unchanged. When
+`CURRENT.md` is empty the previous shared brief is kept. `sync` does not write to the
+source directory and never opens artifact `source` paths.
+
+`import` remains the one-shot pilot importer: after an import, externally changed files are
+still refused. Run `sync` for an initialized live directory. `sync` records the ingested
+digest, so importing an unchanged synced directory is a no-op.
+
+### `wip/` is private scratch
+
+`wip/<task>/` is a free area for notes, scripts, research and drafts. It is never read by
+`sync` or `import` (a `direction.json` inside it is ignored) and its contents, file names
+and host paths never appear in `handoff_brief`, `project_projection`,
+`project_peers` or `experimental_project_context`. Do not store secrets or credentials in
+`wip/`; it remains on the owner's disk.
 
 ## Grants and review
 
@@ -113,6 +164,29 @@ changes the formal records. After reviewing with `show`, use `approve walk` or `
 with `{"scope":"weather","id":"forecast"}`. Approval replaces the brief, confirms a new
 decision or indexes a private artifact according to the suggestion's kind.
 
+## Read sibling directions in the same project
+
+`directionworkspace_project_peers` is a read-only tool for the assistant. It takes a
+required `project_id` and an optional `exclude_workspace_id` (for example the caller's
+own ID). It lists, sorted by `workspace_id`, only directions that are bound to that
+project and have an active KB projection whose stamp matches the current
+`(workspace_id, project_id, binding_revision)` and whose brief is non-empty.
+
+Each entry contains exactly `workspace_id`, `title`, `brief`, `decisions` (confirmed
+decision text only) and `artifacts` (public artifact summaries). Directions without KB
+sharing, stale rebindings, drafts, candidates, private artifacts, `wip/` contents, source
+fields and host paths are omitted. Coding Agents do not receive this tool (`agents: false`);
+they follow the same read-shared model through the projection data and the bundled skill.
+
+## Bundled skill
+
+The package ships `skills/direction-workspace` with `agents: true`, so the assistant and
+the coding Agents started on your computers receive the conventions: one-screen
+`CURRENT.md` with older timeline rolled into `HISTORY.md`, settled choices in
+`DECISIONS.md`, scratch work under `wip/<task>/`, write isolation between directions,
+read sharing through projections and peers, and never editing a sibling directory. The
+skill is generic public wording only.
+
 ## Import a local pilot
 
 Run `direction-workspace import <pilot-directory>` with the destination outside the source.
@@ -134,4 +208,6 @@ project IDs are rejected. Stable ID precedence is `stable_workspace_id`, `worksp
 Imports commit one direction at a time. Repeating an equivalent import leaves even
 subsequent local edits intact. A changed import or an unrelated existing workspace
 with the same ID is refused. Review differences manually. The importer never writes
-to the pilot and never publishes a grant.
+to the pilot and never publishes a grant. A directory segment named `wip` is skipped
+at every depth and is never imported. For a directory that changes after first import,
+use `init` and `sync` instead of re-importing.

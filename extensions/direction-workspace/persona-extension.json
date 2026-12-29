@@ -8,7 +8,7 @@
     "Decisions",
     "Handoffs"
   ],
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "nwverse",
   "homepage": "https://github.com/nwverse/persona/blob/main/docs/extensions/direction-workspace.md",
   "icon": "assets/icon.png",
@@ -30,6 +30,14 @@
   ],
   "permissions": {},
   "contributes": {
+    "skills": [
+      {
+        "id": "direction-workspace",
+        "title": "Direction workspace conventions",
+        "dir": "skills/direction-workspace",
+        "agents": true
+      }
+    ],
     "ui": [
       {
         "id": "workspace",
@@ -90,6 +98,27 @@
             "grant",
             "project_id",
             "binding_revision"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "directionworkspace_project_peers",
+        "description": "List other directions bound to the same project that explicitly share their brief and confirmed decisions with the knowledge base. Returns no private drafts, artifacts, scratch files or source paths.",
+        "access": "read",
+        "agents": false,
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "project_id": {
+              "type": "string"
+            },
+            "exclude_workspace_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "project_id"
           ],
           "additionalProperties": false
         }
