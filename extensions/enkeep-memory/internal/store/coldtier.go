@@ -1261,6 +1261,11 @@ func (s *Store) loadColdLocked() error {
 		s.coldLoaded = true
 		return nil
 	}
+	// The cold segments hold bodies while the lazy ledger may hold only their stubs. Materialize that ledger before
+	// merging the bodies below; otherwise a later re-tier mistakes the missing bodies for forgotten digests.
+	if err := s.ensureLedgerLoadedLocked(LedgerDomainDigests); err != nil {
+		return err
+	}
 	gen := uint64(0)
 	if s.publishedGen > 0 {
 		gen = s.publishedGen + 1
