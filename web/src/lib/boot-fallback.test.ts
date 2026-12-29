@@ -4,6 +4,8 @@ import html from "../../index.html?raw";
 
 type BootWindow = Window & {
   __personaAppMounted?: boolean;
+  __personaBootProgress?: (stage: string) => void;
+  __personaRecovery?: () => void;
   __personaBootOk?: () => void;
   __personaBootReport?: (reason: string, message: string, assetPath?: string, reloadAttempted?: boolean) => void;
   __personaBootNavigate?: (url: string) => void;
@@ -108,6 +110,8 @@ afterEach(() => {
   const w = window as BootWindow;
   w.__personaBootOk?.();
   delete w.__personaAppMounted;
+  delete w.__personaBootProgress;
+  delete w.__personaRecovery;
   delete w.__personaBootOk;
   delete w.__personaBootReport;
   delete w.__personaBootNavigate;
@@ -122,6 +126,11 @@ afterEach(() => {
 });
 
 describe("index.html zero-dependency boot guard", () => {
+  it("keeps optional chaining, arrow functions and for-of out of the classic boot guard", () => {
+    expect(bootScript).toBeDefined();
+    expect(bootScript).not.toMatch(/\?\.|=>|\bfor\s*\([^)]*\bof\b/);
+  });
+
   it("auto-recovers once when an entry /assets/ module script fails to load, then shows fallback instead of looping", async () => {
     const first = installBootGuard({
       href: "/persona/c1?token=jd_secret123456#token=should_stay_out",
@@ -469,5 +478,80 @@ describe("index.html zero-dependency boot guard", () => {
     expect(noReloadEnv.deletedCaches).toHaveLength(0);
     expect(noReloadEnv.navigated).toHaveLength(0);
     expect(document.getElementById("persona-boot-fallback")).not.toBeNull();
+  });
+
+  it("runs before external scripts and keeps recovery interactive without starting the app", async () => {
+    expect(html.indexOf("function sendReport")).toBeLessThan(html.indexOf("<script src="));
+    vi.useFakeTimers();
+    const env = installBootGuard({ href: "/?safe_ui=0&safe_ui=1&keep=1#item" });
+    env.w.__personaRecovery!();
+    window.dispatchEvent(new Event("vite:preloadError"));
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(env.navigated).toEqual([]);
+    expect(navigator.sendBeacon).not.toHaveBeenCalled();
+    document.querySelector<HTMLButtonElement>('[data-boot-action="reload"]')!.click();
+    const url = new URL(env.navigated[0]!);
+    expect(url.searchParams.has("safe_ui")).toBe(false);
+    expect(url.searchParams.get("keep")).toBe("1");
+    expect(url.hash).toBe("#item");
+  });
+
+  it("tracks only startup assets and foreground time, even when root already has children", async () => {
+    vi.useFakeTimers();
+    let deliver!: (entries: { getEntries: () => { name: string; duration: number }[] }) => void;
+    const disconnect = vi.fn();
+    vi.stubGlobal("PerformanceObserver", class {
+      constructor(callback: typeof deliver) { deliver = callback; }
+      observe() {}
+      disconnect = disconnect;
+    });
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    const env = installBootGuard();
+    document.getElementById("root")!.append(document.createElement("div"));
+    vi.advanceTimersByTime(8000);
+    env.w.__personaBootProgress!("react-shell");
+    vi.advanceTimersByTime(8000);
+    const entry = (path: string) => deliver({ getEntries: () => [{ name: location.origin + path, duration: 1500 }] });
+    entry("/assets/app-first-123.js?private=value");
+    vi.advanceTimersByTime(6000);
+    hidden.mockReturnValue(true);
+    document.dispatchEvent(new Event("visibilitychange"));
+    vi.advanceTimersByTime(60_000);
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event("visibilitychange"));
+    entry("/api/v1/assistant");
+    vi.advanceTimersByTime(3999);
+    expect(navigator.sendBeacon).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(disconnect).toHaveBeenCalled();
+    await vi.waitFor(() => expect(env.beacons).toHaveLength(1));
+    expect(env.beacons[0]!.payload).toMatchObject({
+      stage: "react-shell", rootChildren: 1, resources: ["app-first:1500"],
+      visibilityState: document.visibilityState, reason: "boot_timeout_10s",
+    });
+    expect(JSON.stringify(env.beacons)).not.toContain("private");
+  });
+
+  it("does not rearm the watchdog on late progress after startup recovery takes over", () => {
+    vi.useFakeTimers();
+    const { w } = installBootGuard();
+    w.__personaBootReport!("boot_error", "Startup catalog unavailable");
+    w.__personaBootProgress!("react-shell");
+    vi.advanceTimersByTime(10_001);
+    expect(navigator.sendBeacon).toHaveBeenCalledOnce();
+    expect(document.getElementById("persona-boot-fallback")).toBeNull();
+  });
+
+  it("retries a scrubbed offline report until acknowledged", async () => {
+    Object.defineProperty(navigator, "onLine", { value: false, configurable: true });
+    const env = installBootGuard({ href: "/?token=private", server: 204 });
+    env.w.__personaBootReport!("boot_error", "failed /assets/a.js?token=private");
+    const queued = localStorage.getItem("persona.pendingBootReport");
+    expect(queued).toContain("boot_error");
+    expect(queued).not.toContain("private");
+    Object.defineProperty(navigator, "onLine", { value: true, configurable: true });
+    window.dispatchEvent(new Event("online"));
+    await vi.waitFor(() => expect(localStorage.getItem("persona.pendingBootReport")).toBeNull());
+    expect(env.asked.some((request) => request.method === "POST")).toBe(true);
   });
 });

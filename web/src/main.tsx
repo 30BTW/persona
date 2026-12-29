@@ -1,4 +1,5 @@
-import type { ReactElement } from "react";
+import { StrictMode, createElement, useLayoutEffect, useState, type ReactElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
 // The modules with a page of their own (the live screen, /screen/<machine>): never the whole list (it says why).
 import { standalonePage } from "./modules/standalone";
 import { takeImportLinkOnStart } from "./lib/import-link";
@@ -13,6 +14,30 @@ import { deferMainRestCatalog } from "./lib/first-screen-gate";
 import { startEarlyReads } from "./lib/early-reads";
 import { settleSidebarConversationTreeMigration } from "./lib/sidebar-conversation-tree";
 
+const boot = window as Window & {
+  __personaBootProgress?: (stage: string) => void;
+  __personaBootOk?: () => void;
+  __personaAppMounted?: boolean;
+};
+
+type ShowPage = (page: ReactElement) => void;
+
+function BootShell({ ready }: { ready: (show: ShowPage) => void }) {
+  const [page, show] = useState<ReactElement>();
+  useLayoutEffect(() => {
+    if (page) {
+      boot.__personaBootOk?.();
+    } else {
+      boot.__personaBootProgress?.("react-shell");
+      performance.mark?.("react-shell");
+      ready(show);
+    }
+  }, [page, ready]);
+  return page ?? <div className="boot-shell" role="status">Persona<i /><i /></div>;
+}
+
+boot.__personaBootProgress?.("entry");
+
 // A provider import link (#5420) may hold a key: out of the address bar before the page waits for anything, the
 // language's strings or App (lib/import-link.ts). Any other fragment stays, so a sign-in link's `#token=` still signs in.
 takeImportLinkOnStart();
@@ -24,26 +49,26 @@ settleSidebarConversationTreeMigration();
 applyLook();
 
 const mount = document.getElementById("root")!;
+let root: Root | undefined;
 try {
+  // The shell uses only inline styles and the product name. Even a missing catalog leaves it visible.
+  const shellCommit = new Promise<ShowPage>((ready) => {
+    (root = createRoot(mount, { onCaughtError: logCaughtError })).render(<BootShell ready={ready} />);
+  });
   startEarlyReads();
-  // The language's catalog loads before the rest of the app: their modules call t() as they load (docs/web/web.md "Internationalization").
-  // The build waits only for startup strings. Its lazy imports wait for their catalog tier.
-  // React and the PWA helper say no t(), so they load alongside it rather than after it.
-  // An overlay's history entry a reload left behind goes before the app reads the address (lib/back-close.ts, #5134),
-  // but lib/back-close.ts is bundled into app-first alongside modules that call t() at module scope (e.g.
-  // lib/state-labels.ts and lib/agent-filter.ts), so importing it must wait until startI18n()/initI18n() resolves.
-  const [, { StrictMode, createElement }, { createRoot }, { startPWA }] = await Promise.all([
+  // app-first includes modules that call t() at evaluation time, including via back-close.
+  // Preload the bytes in HTML but evaluate only after the startup catalog is ready.
+  const [, showPage, { startPWA }] = await Promise.all([
     import.meta.env.DEV ? initI18n() : startI18n(undefined, deferMainRestCatalog),
-    import("react"),
-    import("react-dom/client"),
+    shellCommit,
     import("./lib/pwa"),
   ]);
-
+  boot.__personaBootProgress?.("routes");
   startPWA();
 
   // Handle Vite chunk preload errors after startup finishes (loop-guarded in chunk-recovery.ts).
   window.addEventListener("vite:preloadError", (event) => {
-    if (!(window as { __personaAppMounted?: boolean }).__personaAppMounted) return;
+    if (!boot.__personaAppMounted) return;
     if (typeof navigator !== "undefined" && navigator.onLine === false) return;
     if (new URLSearchParams(window.location.search).getAll("no_boot_reload").includes("1")) return;
     const payload = (event as Event & { payload?: unknown }).payload ?? event;
@@ -71,30 +96,15 @@ try {
     : null;
   const wrapRoot = async (node: ReactElement) => {
     const Bridge = spatialBridge ? await spatialBridge : null;
-    return createElement(StrictMode, null, Bridge ? createElement(Bridge, null, node) : node);
-  };
-  const markBootOk = () => {
-    const startedAt = Date.now();
-    let frames = 0;
-    const check = () => {
-      if ((window as { __personaAppMounted?: boolean }).__personaAppMounted) return;
-      if (mount.childElementCount > 0) {
-        (window as { __personaBootOk?: () => void }).__personaBootOk?.();
-        return;
-      }
-      if (++frames >= 3600 || Date.now() - startedAt >= 60_000) return;
-      requestAnimationFrame(check);
-    };
-    requestAnimationFrame(check);
+    return <StrictMode>{Bridge ? createElement(Bridge, null, node) : node}</StrictMode>;
   };
   const page = await standalonePage(window.location.href);
-  // a crash a boundary catches is logged with its component stack (lib/caught-error.ts)
-  const root = createRoot(mount, { onCaughtError: logCaughtError });
+  boot.__personaBootProgress?.("workspace");
   if (page) {
-    root.render(await wrapRoot(page));
+    showPage(await wrapRoot(page));
   } else if (window.location.pathname === "/login/device") {
     const { NativePasswordLogin } = await import("./views/PasswordLogin");
-    root.render(await wrapRoot(createElement(NativePasswordLogin)));
+    showPage(await wrapRoot(createElement(NativePasswordLogin)));
   } else {
     // Match devModeSince() without pulling the Developing Persona probe onto the first screen.
     let developing = false;
@@ -113,10 +123,11 @@ try {
     const tree = await wrapRoot(createElement(ExtensionThemeProvider, null, createElement(App)));
     bufferEarlyErrors();
     void diagnostics.then(discardEarlyErrors); // A failed import has no reporter to take the buffer.
-    root.render(tree);
+    showPage(tree);
     void import("./app-after-render").catch(() => {});
   }
-  markBootOk();
 } catch (error) {
+  // unmount synchronously cancels a pending shell commit before recovery takes over the DOM.
+  root?.unmount();
   recoverStartup(mount, error);
 }

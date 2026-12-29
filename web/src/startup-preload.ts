@@ -30,6 +30,8 @@ export function localeDirs(dir: string): Record<string, string[]> {
 }
 
 export interface PreloadFiles {
+  /** Fetch the React shell before other work on a connection with few available streams. */
+  entry?: string[];
   shared: string[];
   app: string[];
   /** The modules' pages of their own (core/module-host.ts `standalonePages`), by their address' first segment: the
@@ -75,7 +77,9 @@ export function bootFiles(
 export function preloadAfterBase(html: string, script: string): string {
   const base = /<base(?=[\s/>])(?:[^"'<>]|"[^"]*"|'[^']*')*>/i.exec(html);
   if (!base) throw new Error("startup-preload: index.html is missing a <base> tag");
-  const end = base.index + base[0].length;
+  const marker = "<!-- boot-guard-ready -->";
+  const guard = html.indexOf(marker, base.index);
+  const end = guard < 0 ? base.index + base[0].length : guard + marker.length;
   return `${html.slice(0, end)}\n    <script>${script}</script>${html.slice(end)}`;
 }
 
@@ -143,12 +147,13 @@ export function earlyAssistantScript(): string {
  *  files from its HTML. */
 export function stylesheetScript({ part, whole }: { part: string; whole: string }): string {
   const link = (file: string, more = "") => JSON.stringify(`<link rel="stylesheet" crossorigin href="./${file}"${more}>`).replace(/\\"/g, "\"").replace(/^"|"$/g, "'");
-  return `document.write(window.__personaFirstPart ? ${link(part, ` data-whole-href="./${whole}"`)} : ${link(whole)});`;
+  return `if (!window.__personaRecovery) document.write(window.__personaFirstPart ? ${link(part, ` data-whole-href="./${whole}"`)} : ${link(whole)});`;
 }
 
 /** Add a modulepreload (or style preload) link for the preferred language's catalog and the page's files. */
 export function preloadScript(files: PreloadFiles, { earlyAssistant = false } = {}): string {
   return `(function () {
+  if (window.__personaRecovery) return;
   var files = ${JSON.stringify(files)};
   function add(href) {
     var l = document.createElement("link");
@@ -190,7 +195,7 @@ export function preloadScript(files: PreloadFiles, { earlyAssistant = false } = 
     add(window.__personaFirstPart ? files.sheet.part : files.sheet.whole);
   }
   ${earlyAssistant ? earlyAssistantScript() : ""}
-  [files.catalogs[lang]].concat(files.shared, own ? own.files : files.app).forEach(add);
+  (files.entry || []).concat(files.catalogs[lang], files.shared, own ? own.files : files.app).forEach(add);
 })();`;
 }
 
@@ -199,7 +204,7 @@ export function preloadScript(files: PreloadFiles, { earlyAssistant = false } = 
 export function fontStartupScript(module: string, prefetch: readonly string[] = []): string {
   const warmSet = prefetch.length ? `\n  window.__personaWarm = ${JSON.stringify(prefetch)};` : "";
   return `(function () {
-  var root = document.getElementById("root");
+  if (window.__personaRecovery) return;
   if (/^screen\\/[^/]/.test(location.pathname.slice(new URL(document.baseURI).pathname.length))) return;${warmSet}
   function start() {
     requestAnimationFrame(function () {
@@ -208,15 +213,8 @@ export function fontStartupScript(module: string, prefetch: readonly string[] = 
       });
     });
   }
-  if (root.childElementCount) start();
-  else {
-    var observer = new MutationObserver(function () {
-      if (!root.childElementCount) return;
-      observer.disconnect();
-      start();
-    });
-    observer.observe(root, { childList: true });
-  }
+  if (window.__personaAppMounted) start();
+  else window.addEventListener("persona-app-commit", start, { once: true });
 })();`;
 }
 

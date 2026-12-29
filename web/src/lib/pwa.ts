@@ -49,7 +49,13 @@ export function startPWA() {
   // modules aren't the build's.
   // Not under a sub-path (lib/base.ts): the worker's routes and caches are the root's (docs/web/web.md "Subpaths").
   if (import.meta.env.PROD && !BASE && isSecureContext && "serviceWorker" in navigator) {
-    afterLoad(() => void navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" }).catch(() => {}));
+    afterLoad(() => {
+      const firstVisit = !navigator.serviceWorker.controller;
+      void navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" }).then(async () => {
+        // A first navigation ran outside the worker. Start its delayed cache fill after activation.
+        if (firstVisit) (await navigator.serviceWorker.ready).active?.postMessage("persona.keep-later");
+      }).catch(() => {});
+    });
   }
 }
 

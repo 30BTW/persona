@@ -23,97 +23,14 @@
     <title>Persona</title>
     <!-- The shell background before the CSS bundle is in (the script below sets .dark first). -->
     <style>html{background:var(--canvas,var(--startup-light-canvas,#f1f1f4))}html.dark{background:var(--canvas,var(--startup-dark-canvas,#0b0b0c))}html[data-surface-style="liquid-glass"]{background:transparent}</style>
-    <script src="compatibility-bootstrap.js"></script>
-    <script>
-      // Pick the theme before the first paint so a dark page never flashes white.
-      try {
-        var t = localStorage.getItem("persona.theme") || "system";
-        var dark = t === "dark" || (t === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
-        document.documentElement.classList.toggle("dark", dark);
-        // Each scheme's tone (src/ui/tone.ts: persona.lightTheme / persona.darkTheme), both applied whatever the scheme.
-        var canvases = {
-          light: { graphite: "#e8e8eb", dimmed: "#ebeff4", warm: "#f0ede4", midnight: "#eceef8", oled: "#ececec", forest: "#e7efe9", lavender: "#efeaf7", paper: "#efe8d8" },
-          dark: { graphite: "#171719", dimmed: "#1c2128", warm: "#1d1c1a", midnight: "#0c0f1a", oled: "#000000", forest: "#0d1612", lavender: "#13101d", paper: "#12100d" }
-        };
-        ["light", "dark"].forEach(function (s) {
-          var tone = localStorage.getItem("persona." + s + "Theme"), c = canvases[s];
-          if (!Object.prototype.hasOwnProperty.call(c, tone)) return;
-          document.documentElement.dataset[s + "Theme"] = tone;
-          document.documentElement.style.setProperty("--startup-" + s + "-canvas", c[tone]);
-          document.querySelector('meta[name="theme-color"][data-scheme="' + s + '"]').content = c[tone];
-        });
-        // A theme picked in Settings also colours the browser's / installed app's bar (views/theme.ts does the same later).
-        if (t !== "system") {
-          document.querySelectorAll('meta[name="theme-color"]').forEach(function (m) {
-            m.media = m.dataset.scheme === t ? "all" : "not all";
-          });
-        }
-        // text size (src/ui/look.ts) too, so the first paint is at its size.
-        var size = localStorage.getItem("persona.text-size");
-        if (size === "small" || size === "large") document.documentElement.dataset.textSize = size;
-        // surface style (src/ui/look.ts): opt-in Liquid Glass before first paint.
-        if (localStorage.getItem("persona.surface-style") === "liquid-glass") {
-          document.documentElement.dataset.surfaceStyle = "liquid-glass";
-          var desktop = window.personaDesktop;
-          if (desktop && desktop.platform === "darwin" && typeof desktop.setSurfaceStyle === "function") {
-            document.documentElement.dataset.desktopGlass = "1";
-          }
-          var gt = Number(localStorage.getItem("persona.glass-translucency"));
-          var g = Number.isFinite(gt) && localStorage.getItem("persona.glass-translucency") ? Math.round(Math.min(100, Math.max(0, gt))) : 75;
-          document.documentElement.style.setProperty("--glass-t", (g / 100).toFixed(2));
-        }
-      } catch (e) {}
-    </script>
-    <script>
-      // Cached font choices before first paint. Keep in sync with ui/font-preference.ts (contract-tested).
-      (function () {
-        function refreshFonts() {
-          var fonts;
-          try { fonts = JSON.parse(localStorage.getItem("persona.font") || "null"); }
-          catch (e) { fonts = null; }
-          var presets = { sans: { inter: "Inter", jetbrains: "JetBrains Mono", system: "system-ui", georgia: "Georgia", sourceHan: "Source Han Serif SC" }, mono: { jetbrains: "JetBrains Mono", system: "ui-monospace", sfMono: "SF Mono", fira: "Fira Code", cascadia: "Cascadia Code", menlo: "Menlo", consolas: "Consolas" } };
-          var fallbacks = {
-            sans: 'Inter, "Inter Fallback", "Inter Fallback DejaVu", -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", ui-sans-serif, system-ui, sans-serif',
-            mono: '"JetBrains Mono", "JetBrains Mono Fallback", "SF Mono", "DejaVu Sans Mono", "Liberation Mono", ui-monospace, Menlo, Consolas, monospace'
-          };
-          var declarations = [];
-          var prose = "";
-          ["sans", "mono"].forEach(function (kind) {
-            var choice = fonts && typeof fonts === "object" && fonts[kind];
-            if (!choice || typeof choice !== "object") return;
-            if (kind === "sans" && choice.preset === "serif") {
-              prose = '.prose-j { font-family: Georgia, "Songti SC", "Hiragino Mincho ProN", "Noto Serif CJK SC", "Source Han Serif SC", serif; }';
-              return;
-            }
-            var family = null;
-            if (choice.preset === "custom" && typeof choice.family === "string" && choice.family.trim().length > 0 && choice.family.trim().length <= 100 && !/[\u0000-\u001f\u007f,;{}<>]/u.test(choice.family)) family = choice.family.trim();
-            else if (typeof choice.preset === "string" && Object.hasOwn(presets[kind], choice.preset)) family = presets[kind][choice.preset];
-            if (!family) return;
-            var first = choice.preset === "system" ? family : '"' + family.replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"';
-            declarations.push("--font-" + kind + ": " + first + ", " + (document.documentElement.style.getPropertyValue("--font-" + kind) || fallbacks[kind]) + " !important;");
-            if (kind === "mono") declarations.push("--font-inline-code: var(--font-mono);");
-          });
-          var fontStyle = document.getElementById("persona-font");
-          if (!declarations.length && !prose) {
-            if (fontStyle) fontStyle.remove();
-            return;
-          }
-          if (!fontStyle) {
-            fontStyle = document.createElement("style");
-            fontStyle.id = "persona-font";
-            document.head.appendChild(fontStyle);
-          }
-          var css = (declarations.length ? ":root { " + declarations.join(" ") + " }" : "") + prose;
-          if (fontStyle.textContent !== css) fontStyle.textContent = css;
-        }
-        refreshFonts();
-        addEventListener("storage", function (event) {
-          if (event.key === null || event.key === "persona.font") refreshFonts();
-        });
-        // Also keep the chosen family ahead of the defaults applied by a late theme change.
-        new MutationObserver(refreshFonts).observe(document.documentElement, { attributes: true, attributeFilter: ["style"] });
-      })();
-    </script>
+    <style>
+      body { margin: 0 }
+      .boot-shell { display: grid; height: 100%; place-content: center; gap: 1rem; font: 600 1rem system-ui; text-align: center; color: CanvasText }
+      html.dark .boot-shell { color-scheme: dark }
+      html:not(.dark) .boot-shell { color-scheme: light }
+      .boot-shell i { display: block; width: min(65vw, 20rem); height: .75rem; border-radius: 1rem; background: currentColor; opacity: .1 }
+      .boot-shell i:last-child { width: 70%; justify-self: center }
+    </style>
     <script>
       // Zero-dependency boot fallback, single-shot chunk reload, and scrubbed hub error reporting.
       (function () {
@@ -211,14 +128,45 @@
           }
         }
 
+        var stage = "html";
+        var timings = [];
+        var observer;
+        var pendingKey = P + "pendingBootReport";
+        var endpoint = new URL("api/v1/web-boot-errors", document.baseURI).toString();
+
+        // One bounded, scrubbed record. Only an acknowledged retry removes it.
+        var retrying = false;
+        function retryReport() {
+          try {
+            var body = localStorage.getItem(pendingKey);
+            if (retrying || !body || body.length > 4096 || navigator.onLine === false) return;
+            retrying = true;
+            fetch(endpoint, {
+              method: "POST", headers: { "Content-Type": "application/json" },
+              body: body, keepalive: true, credentials: "same-origin", redirect: "error"
+            }).then(function (r) {
+              if (r.ok && localStorage.getItem(pendingKey) === body) localStorage.removeItem(pendingKey);
+            }).catch(function () {}).finally(function () { retrying = false; });
+          } catch (_) { retrying = false; }
+        }
+
         function sendReport(reason, message, assetPath, reloadAttempted) {
           if (reportsSent >= 2) return;
           reportsSent++;
           try {
-            var endpoint = new URL("api/v1/web-boot-errors", document.baseURI).toString();
+            var root = document.getElementById("root");
+            var children = root ? root.childElementCount : 0;
+            var state = document.visibilityState;
+            // Older hubs log only the allowlisted message. Keep the summary within its cap.
+            var summary = "stage=" + stage + " visibilityState=" + state + " rootChildren=" + children +
+              " ms=" + timings.join(",") + " ";
             var payload = JSON.stringify({
               reason: reason || "boot_error",
-              message: scrubMsg(message),
+              message: scrubMsg(summary + message),
+              stage: stage,
+              visibilityState: state,
+              rootChildren: children,
+              resources: timings,
               asset_path: scrubPath(assetPath),
               page_path: scrubPath(location.pathname),
               sw_state: detectSW(),
@@ -226,25 +174,24 @@
               reload_attempted: Boolean(reloadAttempted),
               safe_ui: isSafeUi()
             });
-            if (navigator.sendBeacon) {
-              var ok = navigator.sendBeacon(endpoint, new Blob([payload], { type: "application/json" }));
-              if (ok) return;
+            var queued = false;
+            try {
+              queued = navigator.sendBeacon && navigator.sendBeacon(endpoint, new Blob([payload], { type: "application/json" }));
+            } catch (_) {}
+            if (queued && navigator.onLine !== false) return;
+            try { localStorage.setItem(pendingKey, payload); }
+            catch (_) {
+              fetch(endpoint, { method: "POST", body: payload, headers: { "Content-Type": "application/json" }, keepalive: true }).catch(function () {});
+              return;
             }
-            if (typeof fetch === "function") {
-              fetch(endpoint, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: payload,
-                keepalive: true,
-                credentials: "same-origin"
-              }).catch(function () {});
-            }
+            if (!queued) retryReport();
           } catch (_) {}
         }
 
         function cacheBustUrl() {
           try {
             var u = new URL(location.href);
+            if (window.__personaRecovery) u.searchParams.delete("safe_ui");
             u.searchParams.set("_boot_r", String(Date.now()));
             return u.toString();
           } catch (_) {
@@ -398,12 +345,12 @@
         function showFallback(reason, message, assetPath) {
           if (mounted || fallbackShown) return;
           fallbackShown = true;
-          if (timer !== null) { clearTimeout(timer); timer = null; }
+          stopWatching();
           var dark = document.documentElement.classList.contains("dark");
           var copy = copyForLang();
           var wrap = document.createElement("div");
           wrap.id = "persona-boot-fallback";
-          wrap.setAttribute("role", "alert");
+          wrap.setAttribute("role", reason === "recovery" ? "main" : "alert");
           wrap.setAttribute("data-boot-fallback", "1");
           wrap.style.cssText =
             "position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;padding:24px;box-sizing:border-box;" +
@@ -418,7 +365,7 @@
             "box-shadow:0 12px 32px rgba(0,0,0," + (dark ? "0.45" : "0.08") + ");";
 
           var h1 = document.createElement("h1");
-          h1.textContent = copy.title;
+          h1.textContent = reason === "recovery" ? "Persona" : copy.title;
           h1.style.cssText = "margin:0 0 8px;font-size:18px;font-weight:600;line-height:1.35;";
 
           var p = document.createElement("p");
@@ -449,7 +396,7 @@
           btnReset.setAttribute("data-boot-action", "reset");
           btnReset.textContent = copy.reset;
           btnReset.style.cssText =
-            "flex:1 1 auto;min-height:40px;padding:8px 16px;border-radius:10px;border:none;cursor:pointer;" +
+            "flex:1 1 auto;min-height:2.75rem;padding:8px 16px;border-radius:10px;border:none;cursor:pointer;" +
             "font-size:14px;font-weight:600;white-space:nowrap;" +
             "background:" + (dark ? "#f3f4f6" : "#111827") + ";color:" + (dark ? "#111827" : "#ffffff") + ";";
 
@@ -458,7 +405,7 @@
           btnReload.setAttribute("data-boot-action", "reload");
           btnReload.textContent = copy.reload;
           btnReload.style.cssText =
-            "flex:0 1 auto;min-height:40px;padding:8px 16px;border-radius:10px;cursor:pointer;" +
+            "flex:0 1 auto;min-height:2.75rem;padding:8px 16px;border-radius:10px;cursor:pointer;" +
             "font-size:14px;font-weight:500;white-space:nowrap;background:transparent;" +
             "border:1px solid " + (dark ? "rgba(255,255,255,0.2)" : "rgba(17,24,39,0.18)") + ";" +
             "color:" + (dark ? "#f3f4f6" : "#111827") + ";";
@@ -480,14 +427,14 @@
           actions.appendChild(btnReload);
           card.appendChild(h1);
           card.appendChild(p);
-          card.appendChild(detail);
+          if (reason !== "recovery") card.appendChild(detail);
           card.appendChild(actions);
           wrap.appendChild(card);
           attachPanel(wrap);
         }
 
         function handleFailure(reason, message, assetPath, isChunk, assetUrl) {
-          if (mounted || recovering) return;
+          if (mounted || recovering || fallbackShown) return;
           var online = typeof navigator === "undefined" || navigator.onLine !== false;
           if (isChunk && online && !noBootReload() && (checking || notStale || mayAutoReload())) {
             // Otherwise the failure is left to the watchdog, and so are later ones before mount (an optional preload, the
@@ -497,10 +444,10 @@
             askServer(assetUrl || assetPath, function (said) {
               checking = false;
               if (!said) { notStale = true; return; }
-              if (mounted || recovering) return;
+              if (mounted || recovering || fallbackShown) return;
               recovering = true;
               markAutoReload();
-              if (timer !== null) { clearTimeout(timer); timer = null; }
+              stopWatching();
               sendReport("chunk_error", message, assetPath, true);
               if (said === "signin") navigateReload();
               else clearShellAndCaches(false, function () {
@@ -558,19 +505,86 @@
           handleFailure("chunk_error", msg, extractAssetPath(msg), true);
         }
 
+        function stopWatching() {
+          clearTimeout(timer);
+          if (observer) observer.disconnect();
+          document.removeEventListener("visibilitychange", visibilityChanged);
+          try {
+            var sw = navigator.serviceWorker;
+            if (sw && sw.removeEventListener) sw.removeEventListener("message", download);
+          } catch (_) {}
+        }
+
+        var remaining = WATCHDOG_MS;
+        var started;
+        function arm() {
+          clearTimeout(timer);
+          if (mounted || recovering || fallbackShown || document.hidden) return;
+          started = performance.now();
+          timer = setTimeout(function () {
+            if (document.hidden) return;
+            handleFailure("boot_timeout_10s", "No startup progress for 10s " + lastRejectionMsg, "", false);
+          }, remaining);
+        }
+
+        function visibilityChanged() {
+          if (document.hidden) {
+            clearTimeout(timer);
+            if (started !== undefined) remaining = Math.max(0, remaining - (performance.now() - started));
+            started = undefined;
+          } else arm();
+        }
+
+        function progress(next) {
+          if (mounted || recovering || fallbackShown) return;
+          if (next) stage = next;
+          remaining = WATCHDOG_MS;
+          arm();
+        }
+
+        function download(event) {
+          if (event.source === navigator.serviceWorker.controller && event.data === "persona.boot-bytes") progress();
+        }
+
+        // The root recovery page never starts the app. Settings and other deep links keep safe mode.
+        if (isSafeUi() && location.pathname === new URL(document.baseURI).pathname) {
+          window.__personaRecovery = function () {
+            document.getElementById("root").hidden = true;
+            showFallback("recovery");
+          };
+          return;
+        }
+        window.__personaBootProgress = progress;
         window.addEventListener("error", onError, true);
         window.addEventListener("unhandledrejection", onRejection);
         window.addEventListener("vite:preloadError", onPreloadError);
-
-        timer = setTimeout(function () {
-          if (!mounted && !fallbackShown && !recovering) {
-            var detail = lastRejectionMsg ? "Application did not render within 10s (" + lastRejectionMsg + ")" : "Application did not render within 10s";
-            handleFailure("boot_timeout_10s", detail, "", false);
-          }
-        }, WATCHDOG_MS);
+        document.addEventListener("visibilitychange", visibilityChanged);
+        arm();
+        try {
+          var sw = navigator.serviceWorker;
+          if (sw && sw.addEventListener) sw.addEventListener("message", download);
+        } catch (_) {}
+        try {
+          observer = new PerformanceObserver(function (list) {
+            var entries = list.getEntries();
+            for (var i = 0; i < entries.length; i++) {
+              var entry = entries[i];
+              var url = new URL(entry.name);
+              if (url.origin !== location.origin || !/\/assets\/[^/]+\.(js|css)$/.test(url.pathname)) continue;
+              var kind = /\/(main|app-first|entry-first|entry-shared|first-screen|client-startup)-/.exec(url.pathname);
+              timings.push((kind ? kind[1] : "chunk") + ":" + Math.round(entry.duration));
+              if (timings.length > 5) timings.splice(Math.max(0, timings.findIndex(function (t) { return t.startsWith("chunk:"); })), 1);
+              progress();
+            }
+          });
+          observer.observe({ type: "resource", buffered: true });
+        } catch (_) {}
+        window.addEventListener("online", retryReport);
+        retryReport();
 
         window.__personaBootReport = function (reason, message, assetPath, reloadAttempted) {
-          if (timer !== null) { clearTimeout(timer); timer = null; }
+          recovering = true;
+          stopWatching();
           sendReport(reason, message, assetPath || extractAssetPath(message), Boolean(reloadAttempted));
         };
 
@@ -578,7 +592,8 @@
           if (mounted) return;
           mounted = true;
           window.__personaAppMounted = true;
-          if (timer !== null) { clearTimeout(timer); timer = null; }
+          stopWatching();
+          window.dispatchEvent(new Event("persona-app-commit"));
           window.removeEventListener("error", onError, true);
           window.removeEventListener("unhandledrejection", onRejection);
           window.removeEventListener("vite:preloadError", onPreloadError);
@@ -594,10 +609,108 @@
         };
       })();
     </script>
+    <!-- boot-guard-ready -->
+    <script src="compatibility-bootstrap.js"></script>
+    <script>
+      // Pick the theme before the first paint so a dark page never flashes white.
+      try {
+        var t = localStorage.getItem("persona.theme") || "system";
+        var dark = t === "dark" || (t === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.classList.toggle("dark", dark);
+        // Each scheme's tone (src/ui/tone.ts: persona.lightTheme / persona.darkTheme), both applied whatever the scheme.
+        var canvases = {
+          light: { graphite: "#e8e8eb", dimmed: "#ebeff4", warm: "#f0ede4", midnight: "#eceef8", oled: "#ececec", forest: "#e7efe9", lavender: "#efeaf7", paper: "#efe8d8" },
+          dark: { graphite: "#171719", dimmed: "#1c2128", warm: "#1d1c1a", midnight: "#0c0f1a", oled: "#000000", forest: "#0d1612", lavender: "#13101d", paper: "#12100d" }
+        };
+        ["light", "dark"].forEach(function (s) {
+          var tone = localStorage.getItem("persona." + s + "Theme"), c = canvases[s];
+          if (!Object.prototype.hasOwnProperty.call(c, tone)) return;
+          document.documentElement.dataset[s + "Theme"] = tone;
+          document.documentElement.style.setProperty("--startup-" + s + "-canvas", c[tone]);
+          document.querySelector('meta[name="theme-color"][data-scheme="' + s + '"]').content = c[tone];
+        });
+        // A theme picked in Settings also colours the browser's / installed app's bar (views/theme.ts does the same later).
+        if (t !== "system") {
+          document.querySelectorAll('meta[name="theme-color"]').forEach(function (m) {
+            m.media = m.dataset.scheme === t ? "all" : "not all";
+          });
+        }
+        // text size (src/ui/look.ts) too, so the first paint is at its size.
+        var size = localStorage.getItem("persona.text-size");
+        if (size === "small" || size === "large") document.documentElement.dataset.textSize = size;
+        // surface style (src/ui/look.ts): opt-in Liquid Glass before first paint.
+        if (localStorage.getItem("persona.surface-style") === "liquid-glass") {
+          document.documentElement.dataset.surfaceStyle = "liquid-glass";
+          var desktop = window.personaDesktop;
+          if (desktop && desktop.platform === "darwin" && typeof desktop.setSurfaceStyle === "function") {
+            document.documentElement.dataset.desktopGlass = "1";
+          }
+          var gt = Number(localStorage.getItem("persona.glass-translucency"));
+          var g = Number.isFinite(gt) && localStorage.getItem("persona.glass-translucency") ? Math.round(Math.min(100, Math.max(0, gt))) : 75;
+          document.documentElement.style.setProperty("--glass-t", (g / 100).toFixed(2));
+        }
+      } catch (e) {}
+    </script>
+    <script>
+      // Cached font choices before first paint. Keep in sync with ui/font-preference.ts (contract-tested).
+      (function () {
+        function refreshFonts() {
+          var fonts;
+          try { fonts = JSON.parse(localStorage.getItem("persona.font") || "null"); }
+          catch (e) { fonts = null; }
+          var presets = { sans: { inter: "Inter", jetbrains: "JetBrains Mono", system: "system-ui", georgia: "Georgia", sourceHan: "Source Han Serif SC" }, mono: { jetbrains: "JetBrains Mono", system: "ui-monospace", sfMono: "SF Mono", fira: "Fira Code", cascadia: "Cascadia Code", menlo: "Menlo", consolas: "Consolas" } };
+          var fallbacks = {
+            sans: 'Inter, "Inter Fallback", "Inter Fallback DejaVu", -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", ui-sans-serif, system-ui, sans-serif',
+            mono: '"JetBrains Mono", "JetBrains Mono Fallback", "SF Mono", "DejaVu Sans Mono", "Liberation Mono", ui-monospace, Menlo, Consolas, monospace'
+          };
+          var declarations = [];
+          var prose = "";
+          ["sans", "mono"].forEach(function (kind) {
+            var choice = fonts && typeof fonts === "object" && fonts[kind];
+            if (!choice || typeof choice !== "object") return;
+            if (kind === "sans" && choice.preset === "serif") {
+              prose = '.prose-j { font-family: Georgia, "Songti SC", "Hiragino Mincho ProN", "Noto Serif CJK SC", "Source Han Serif SC", serif; }';
+              return;
+            }
+            var family = null;
+            if (choice.preset === "custom" && typeof choice.family === "string" && choice.family.trim().length > 0 && choice.family.trim().length <= 100 && !/[\u0000-\u001f\u007f,;{}<>]/u.test(choice.family)) family = choice.family.trim();
+            else if (typeof choice.preset === "string" && Object.hasOwn(presets[kind], choice.preset)) family = presets[kind][choice.preset];
+            if (!family) return;
+            var first = choice.preset === "system" ? family : '"' + family.replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"';
+            declarations.push("--font-" + kind + ": " + first + ", " + (document.documentElement.style.getPropertyValue("--font-" + kind) || fallbacks[kind]) + " !important;");
+            if (kind === "mono") declarations.push("--font-inline-code: var(--font-mono);");
+          });
+          var fontStyle = document.getElementById("persona-font");
+          if (!declarations.length && !prose) {
+            if (fontStyle) fontStyle.remove();
+            return;
+          }
+          if (!fontStyle) {
+            fontStyle = document.createElement("style");
+            fontStyle.id = "persona-font";
+            document.head.appendChild(fontStyle);
+          }
+          var css = (declarations.length ? ":root { " + declarations.join(" ") + " }" : "") + prose;
+          if (fontStyle.textContent !== css) fontStyle.textContent = css;
+        }
+        refreshFonts();
+        addEventListener("storage", function (event) {
+          if (event.key === null || event.key === "persona.font") refreshFonts();
+        });
+        // Also keep the chosen family ahead of the defaults applied by a late theme change.
+        new MutationObserver(refreshFonts).observe(document.documentElement, { attributes: true, attributeFilter: ["style"] });
+      })();
+    </script>
   </head>
   <body>
     <!-- 100dvh: the visible height with the browser's bars, not the tallest one (100vh hides the bottom on phones) -->
-    <div id="root" style="height: 100dvh"></div>
+    <div id="root" style="height: 100dvh">
+      <div class="boot-shell" role="status">Persona<i></i><i></i></div>
+    </div>
+    <script>
+      if (window.__personaRecovery) window.__personaRecovery();
+      else if (window.__personaBootProgress) window.__personaBootProgress("static-shell");
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

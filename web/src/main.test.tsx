@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { useEffect, type ReactNode } from "react";
+import { act, useEffect, type ReactNode } from "react";
 import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DEV_MODE_KEY } from "./lib/dev-probe";
@@ -120,17 +120,46 @@ it.each([["/persona", 1], ["/settings", 0]] as const)(
 
     vi.doMock("./App", () => ({ App: () => null }));
     vi.doMock("./lib/error-reports-start", () => ({ startDiagnostics: () => {} }));
+    const committed = vi.fn();
+    vi.stubGlobal("__personaBootOk", committed);
     const main = import("./main");
     try {
       await Promise.race([called, main.then(() => { throw new Error("main finished without starting the catalog"); })]);
       expect(i18n.startI18n).toHaveBeenCalledOnce();
+      await vi.waitFor(() => expect(document.querySelector("#root .boot-shell")).not.toBeNull());
+      expect(committed).not.toHaveBeenCalled();
       expect(posted.mock.calls.filter(([path]) => path === "/assistant?startup=1&view=main-route")).toHaveLength(expected);
     } finally {
       finishCatalog?.();
       await main;
+      await vi.waitFor(() => expect(committed).toHaveBeenCalled());
     }
   },
 );
+
+it("keeps recovery in place when the catalog fails before the shell commits", async () => {
+  vi.stubEnv("DEV", false);
+  const failure = new Error("Startup catalog unavailable");
+  vi.spyOn(await import("./i18n"), "startI18n").mockRejectedValueOnce(failure);
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const progress = vi.fn();
+  const report = vi.fn();
+  vi.stubGlobal("__personaBootProgress", progress);
+  vi.stubGlobal("__personaBootReport", report);
+
+  // Hold the first React commit until the rejected import has handed the DOM to recovery.
+  const selector = '#root [data-startup-fallback="1"]';
+  let fallback: Element | null = null;
+  await act(async () => {
+    await import("./main");
+    fallback = document.querySelector(selector);
+    expect(fallback).not.toBeNull();
+  });
+  expect(report).toHaveBeenCalledWith("boot_error", String(failure), "", false);
+  expect(progress).not.toHaveBeenCalledWith("react-shell");
+  expect(document.querySelector(selector)).toBe(fallback);
+  expect(document.querySelector("#root .boot-shell")).toBeNull();
+});
 
 it("mounts the app while the diagnostics import is held", async () => {
   const { main, requesting } = start();

@@ -79,9 +79,8 @@ const showcaseImages: Plugin = {
   },
 };
 
-// Build only: main.tsx loads the language catalog, then React, then App, each a dynamic import that starts only when
-// the one before is in, so a cold first load waits for them one after another. This lets the client page's <head>
-// start fetching all of them at once (modulepreload fetches and parses, it does not run them: App still runs after
+// Start the React shell and fetch the catalog and workspace concurrently. A modulepreload
+// fetches and parses without evaluation (App still runs only after
 // the catalog is set). The catalog is the preferred language's, picked like i18n/index.ts preferredLanguage (the
 // script is src/startup-preload.ts, tested against it); a module's page of its own (core/module-host.ts
 // `standalonePages`, the live screen's /screen/<machine>) never loads App, so it gets the catalog and its standalone.tsx.
@@ -197,7 +196,14 @@ function startupPreload(idle: Set<string>): Plugin {
       order: "post",
       async handler(html, ctx) {
         const fontTag = (script: string) => ({ tag: "script", children: script, injectTo: "body" as const });
-        if (!ctx.bundle) return normalizePath(ctx.filename) === appHTML ? [fontTag(fontStartupScript("src/ui/font-startup.ts"))] : html;
+        if (!ctx.bundle) {
+          if (normalizePath(ctx.filename) !== appHTML) return html;
+          const url = new URL(ctx.originalUrl ?? ctx.path, "http://localhost");
+          if (url.pathname === "/" && url.searchParams.getAll("safe_ui").includes("1")) {
+            return html.replace(/<script type="module"[^>]*src="[^"]*main.tsx"><\/script>/, "");
+          }
+          return [fontTag(fontStartupScript("src/ui/font-startup.ts"))];
+        }
         if (ctx.chunk?.name !== "main") return html; // not admin/index.html
         const chunks = Object.values(ctx.bundle).filter((c) => c.type === "chunk");
         // react-dom/client shares a chunk with other modules (no facade): look a module up by the chunk holding it.
@@ -229,6 +235,7 @@ function startupPreload(idle: Set<string>): Plugin {
         const shared = group(["/react-dom/client.js", "/src/lib/pwa.ts"].map(find), main);
         const page = (roots: string[]) => group(roots.map(find), new Set([...main, ...shared]));
         const files: PreloadFiles = {
+          entry: entry.filter((file) => file.endsWith(".js")),
           shared,
           app: page(["/src/ui/extension-theme-provider.tsx", "/src/App.tsx"]),
           // the modules with such pages, which main.tsx reads first, then the page's own code; the core-only lane builds
@@ -294,7 +301,22 @@ function startupPreload(idle: Set<string>): Plugin {
         const file = `assets/first-screen-${createHash("sha256").update(css).digest("hex").slice(0, 8)}.css`;
         const link = `<link rel="stylesheet" crossorigin href="./${whole}">`;
         if (html.split(link).length !== 2) throw new Error(`startup-preload: index.html does not link ${whole} once, as ${link}`);
-        html = html.replace(link, () => `<script>${stylesheetScript({ part: file, whole })}</script>`);
+        // Keep literal tags for shell fingerprinting and offline verification, but inert for recovery.
+        // Activate after the HTML skeleton, before linking CSS so a stalled stylesheet cannot hide it.
+        const tags: string[] = [];
+        html = html.replace(/<script type="module"[^>]* src="[^"]+"><\/script>|<link rel="modulepreload"[^>]*>/g, (tag) => {
+          tags.push(tag);
+          return "";
+        });
+        if (!tags.some((tag) => tag.includes(ctx.chunk!.fileName))) this.error("startup-preload: missing module entry");
+        html = html.replace(link, "").replace("</body>", () => `<template id="boot-assets">${tags.join("")}</template>
+    <script>
+      if (!window.__personaRecovery) {
+        document.head.appendChild(document.importNode(document.getElementById("boot-assets").content, true));
+      }
+    </script>
+    <script>${stylesheetScript({ part: file, whole })}</script>
+  </body>`);
         files.sheet = { part: file, whole };
         partCss = { file, whole, css };
         screens = screens.map(([lang, files]) => [lang, files.map((f) => (f === whole ? file : f))]);

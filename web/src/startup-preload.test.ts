@@ -305,6 +305,26 @@ describe("inline assistant read", () => {
 });
 
 describe("startup preload script", () => {
+  it("loads no application assets, styles, fonts or early reads during native recovery", () => {
+    const sheet = { part: "assets/part.css", whole: "assets/whole.css" };
+    const write = vi.spyOn(document, "write").mockImplementation(() => {});
+    const frame = vi.spyOn(window, "requestAnimationFrame").mockReturnValue(1);
+    vi.stubGlobal("__personaRecovery", () => {});
+    vi.stubGlobal("fetch", vi.fn());
+    try {
+      localStorage.setItem("persona.token", "fixture");
+      new Function(preloadScript({ ...files, sheet }, { earlyAssistant: true }))();
+      new Function(stylesheetScript(sheet))();
+      new Function(fontStartupScript("assets/fonts.js"))();
+      expect(document.head.querySelector("link")).toBeNull();
+      expect(write).not.toHaveBeenCalled();
+      expect(fetch).not.toHaveBeenCalled();
+      expect(frame).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("has a catalog for every client language", () => {
     expect(Object.keys(langs).sort()).toEqual([...LANGS].sort());
     expect(files.matches).toEqual(LANG_MATCHES);
@@ -460,6 +480,8 @@ it("defers the font startup module until the app has committed and had a frame t
     expect(frame).not.toHaveBeenCalled();
     root.appendChild(document.createElement("main"));
     await Promise.resolve();
+    expect(frame).not.toHaveBeenCalled();
+    window.dispatchEvent(new Event("persona-app-commit"));
     expect(frame).toHaveBeenCalledTimes(1);
     frame.mock.calls[0]![0](0);
     expect(frame).toHaveBeenCalledTimes(2);
