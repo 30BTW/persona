@@ -547,3 +547,35 @@ func TestOrderGroupsCatalogDeclarations(t *testing.T) {
 		t.Fatalf("mutating OrderGroups() leaked into subsequent call: %+v", after)
 	}
 }
+
+func TestNavigationPagePinPromotedRecommendedKeepsReleasedHidden(t *testing.T) {
+	cat := uiplacementscatalog.PublicCatalog()
+	reg, ok := cat.Region("core/navigation.page-pin")
+	if !ok {
+		t.Fatal("missing core/navigation.page-pin region")
+	}
+	var entry uiplacementscatalog.EntryDef
+	var found bool
+	for _, e := range reg.Entries() {
+		if e.ID() == "core/navigation.pin-to-sidebar" {
+			entry = e
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("missing core/navigation.pin-to-sidebar entry")
+	}
+	for _, scope := range []assistantwire.UIPlacementScope{"web:compact", "web:regular"} {
+		se, ok := entry.Scope(scope)
+		if !ok {
+			t.Fatalf("%s: missing scope", scope)
+		}
+		if se.Recommended().Visibility() != assistantwire.UIPlacementVisibilityPinned {
+			t.Errorf("%s: recommended visibility = %s, want pinned", scope, se.Recommended().Visibility())
+		}
+		if se.Released().Visibility() != assistantwire.UIPlacementVisibilityHidden {
+			t.Errorf("%s: released visibility = %s, want hidden", scope, se.Released().Visibility())
+		}
+	}
+}

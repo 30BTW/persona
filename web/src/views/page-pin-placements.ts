@@ -1,6 +1,8 @@
 // Pure runtime projection for `core/navigation.page-pin` (#49286): the header pin button that pins or unpins
-// a built-in page directly in the sidebar navigation list. Starts hidden by default in Step 1 until Step 2 promotes
-// it within the standalone-low-density region budget (web:compact=1, web:regular=1).
+// a built-in page directly in the sidebar navigation list.
+// Recommended visibility is `pinned` within the standalone-low-density budget (web:compact=1, web:regular=1);
+// the immutable released fallback remains `hidden` until adopted or explicitly overridden, preserving existing
+// layouts on upgrade while new installations and adopted layouts show the button by default.
 import type { PublicPlacements } from "../lib/ui-placements-client";
 import { effectiveUIPlacements } from "../lib/ui-placements-effective";
 import { webUIPlacementScope, type UIPlacementFormFactor } from "../lib/ui-placements-projection";

@@ -33,7 +33,7 @@ function makePlacements(
 }
 
 describe("page-pin placements", () => {
-  it("defaults to hidden in Step 1 and reveals only when projected non-hidden for Web", () => {
+  it("keeps immutable released fallback hidden and reveals when projected pinned for Web", () => {
     expect(pagePinPlacementBinding.entries).toEqual({
       [NAVIGATION_PIN_TO_SIDEBAR]: { defaultVisibility: "hidden" },
     });

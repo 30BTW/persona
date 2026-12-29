@@ -12606,7 +12606,7 @@
                 "visibility": "hidden"
               },
               "recommended": {
-                "visibility": "hidden"
+                "visibility": "pinned"
               }
             },
             "web:regular": {
@@ -12614,7 +12614,7 @@
                 "visibility": "hidden"
               },
               "recommended": {
-                "visibility": "hidden"
+                "visibility": "pinned"
               }
             }
           }

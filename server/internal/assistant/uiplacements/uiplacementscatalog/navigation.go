@@ -235,7 +235,9 @@ func navigationRegionDecls() []regionDecl {
 		{
 			id: "core/navigation.page-pin", domain: "navigation", countRule: CountRuleNone,
 			entries: []entryDecl{
-				webEntry("core/navigation.pin-to-sidebar", hidden),
+				webEntry("core/navigation.pin-to-sidebar", pinned).
+					releasedAt("web:compact", hidden).
+					releasedAt("web:regular", hidden),
 			},
 		},
 		{
