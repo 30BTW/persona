@@ -12,6 +12,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	_ "time/tzdata" // named zones on hosts without system zoneinfo
 
 	"github.com/nwverse/persona/sdk/go/ext"
 )
