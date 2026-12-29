@@ -442,7 +442,13 @@ const hubSwitcher = new HubSwitcher({
     else {
       const rollback = deferredSetupRollback;
       deferredSetupRollback = undefined;
-      if (rollback && !quitting) rollback();
+      if (rollback && !quitting && isCurrentSetupAttempt(rollback.attemptId, rollback.generation, rollback.hubHref)) {
+        rollback.run();
+      }
+      if (pendingPersistedReconcile) {
+        pendingPersistedReconcile = false;
+        reconcileToPersistedHub();
+      }
       syncRouteController();
     }
   },
@@ -460,6 +466,7 @@ const hubSwitcher = new HubSwitcher({
     if (target.route) nextRoutes[target.route.primary] = target.route;
     await store().update({ hub: target.route?.primary ?? target.hub.url.href, hubRoute: target.route, hubRoutes: nextRoutes });
     hubRoutes = nextRoutes;
+    recordPersistedHub(target.hub, target.route, hubPins, false);
   },
   commit: () => {
     const pending = pendingHubView;
@@ -472,6 +479,7 @@ const hubSwitcher = new HubSwitcher({
     hub = pending.view.owner;
     hubRoute = pending.view.route;
     mainWindow = pending.view.window;
+    clearSetupAttemptState();
     hubWindow.replace();
     pending.view.pendingManagerId = pendingManagerId;
     pendingManagerId = undefined;
@@ -498,6 +506,10 @@ const hubSwitcher = new HubSwitcher({
     stopRouteController();
     const failed = mainWindow;
     mainWindow = undefined;
+    if (lastPersistedHub) {
+      lastPersistedHub = { ...lastPersistedHub, connectionFailed: true };
+    }
+    clearSetupAttemptState();
     hubWindow.replace();
     pendingInitialURL = undefined;
     if (failed && !failed.isDestroyed()) failed.destroy();
@@ -733,11 +745,12 @@ function createImagePreviewWindow(owner: HubAddress, session: Session): BrowserW
 // A different hub needs a new window and its own persistent session, not navigation of the old window.
 async function replaceMainWindow(next: HubAddress, close: (window: BrowserWindow) => void): Promise<void> {
   const previous = mainWindow;
-  if (!previous || previous.isDestroyed()) { hubWindow.replace(); return; }
+  if (!previous || previous.isDestroyed()) { clearSetupAttemptState(); hubWindow.replace(); return; }
   // Sub-path containment is not equality: /old/ is inside a new / hub, but still needs its own origin-isolated session.
   if (inHub(next, previous.webContents.getURL()) && (() => { try { return parseHubAddress(previous.webContents.getURL()).url.href === next.url.href; } catch { return false; } })()) return;
   // Setting hub first lets closeToTray destroy this window without putting the old hub back on screen.
   hub = next;
+  clearSetupAttemptState();
   hubWindow.replace();
   const closed = new Promise<void>(done => previous.once("closed", done));
   close(previous);
@@ -775,8 +788,132 @@ async function showMain(): Promise<BrowserWindow | undefined> {
   });
 }
 
+interface SetupRollbackTarget {
+  readonly hub: HubAddress | undefined;
+  readonly route: SavedHubRoute | undefined;
+  readonly pins: Record<string, string>;
+  readonly connectionFailed: boolean;
+}
+
+interface DeferredSetupRollback {
+  readonly attemptId: number;
+  readonly generation: number;
+  readonly hubHref: string;
+  readonly run: () => void;
+}
+
 let restoringHubGeneration: number | undefined;
-let deferredSetupRollback: (() => void) | undefined;
+let nextSetupAttemptId = 0;
+let latestSetupAttempt: { readonly id: number; readonly generation: number; readonly hubHref: string } | undefined;
+let lastPersistedHub: SetupRollbackTarget | undefined;
+let pendingPersistedReconcile = false;
+let deferredSetupRollback: DeferredSetupRollback | undefined;
+
+function isCurrentSetupAttempt(attemptId: number, generation: number, hubHref: string): boolean {
+  return (
+    generation === hubWindow.generation &&
+    hub?.url.href === hubHref &&
+    latestSetupAttempt?.id === attemptId &&
+    latestSetupAttempt.generation === generation &&
+    latestSetupAttempt.hubHref === hubHref
+  );
+}
+
+function clearSetupAttemptState(): void {
+  latestSetupAttempt = undefined;
+  deferredSetupRollback = undefined;
+  pendingPersistedReconcile = false;
+}
+
+function beginSetupAttempt(
+  attemptId: number,
+  generation: number,
+  hubHref: string,
+): void {
+  latestSetupAttempt = { id: attemptId, generation, hubHref };
+  pendingPersistedReconcile = false;
+  if (
+    deferredSetupRollback &&
+    (deferredSetupRollback.generation !== generation || deferredSetupRollback.attemptId < attemptId)
+  ) {
+    deferredSetupRollback = undefined;
+  }
+}
+
+function recordPersistedHub(
+  savedHub: HubAddress | undefined,
+  savedRoute: SavedHubRoute | undefined,
+  savedPins: Record<string, string>,
+  failed = false,
+): void {
+  lastPersistedHub = {
+    hub: savedHub,
+    route: savedRoute,
+    pins: { ...savedPins },
+    connectionFailed: failed,
+  };
+}
+
+function resolveSetupRollbackTarget(): SetupRollbackTarget | undefined {
+  return lastPersistedHub;
+}
+
+function reconcileToPersistedHub(): void {
+  if (quitting || switchingHub || latestSetupAttempt) return;
+  const target = lastPersistedHub;
+  if (!target) return;
+  const sameHub = hub?.url.href === target.hub?.url.href;
+  const liveOrRestoring = Boolean(
+    (mainWindow && !mainWindow.isDestroyed()) ||
+    (hubWindow.pending && restoringHubGeneration === hubWindow.generation),
+  );
+  if (sameHub && (!target.hub || target.connectionFailed || liveOrRestoring)) return;
+  hub = target.hub;
+  hubRoute = target.route;
+  hubPins = { ...target.pins };
+  pendingInitialURL = undefined;
+  connectionFailed = target.connectionFailed;
+  stopRouteController();
+  const restoreGeneration = hubWindow.replace();
+  const staleWindow = mainWindow;
+  mainWindow = undefined;
+  if (staleWindow && !staleWindow.isDestroyed()) staleWindow.destroy();
+  if (canRestorePreviousHub(target.hub, target.connectionFailed)) {
+    void restorePreviousHub(target.hub, restoreGeneration);
+  } else if (!quitting && !switchingHub && (!setupWindow || setupWindow.isDestroyed())) {
+    quitting = true;
+    app.quit();
+  }
+}
+
+function recordSetupSaveSettled(
+  attemptId: number,
+  generation: number,
+  savedHub: HubAddress,
+  savedRoute: SavedHubRoute | undefined,
+  savedPins: Record<string, string>,
+): void {
+  if (quitting) return;
+  const hubHref = savedHub.url.href;
+  recordPersistedHub(savedHub, savedRoute, savedPins, false);
+  if (generation === hubWindow.generation && hub?.url.href === hubHref) {
+    if (
+      deferredSetupRollback &&
+      deferredSetupRollback.generation === generation &&
+      (deferredSetupRollback.attemptId <= attemptId || deferredSetupRollback.hubHref === hubHref)
+    ) {
+      deferredSetupRollback = undefined;
+    }
+    return;
+  }
+  if (switchingHub) {
+    pendingPersistedReconcile = true;
+    return;
+  }
+  if (!latestSetupAttempt) {
+    reconcileToPersistedHub();
+  }
+}
 
 function canRestorePreviousHub(previousHub: HubAddress | undefined, previousConnectionFailed: boolean): previousHub is HubAddress {
   return Boolean(
@@ -794,6 +931,9 @@ function restorePreviousHub(expectedHub: HubAddress, expectedGeneration: number)
     restored => {
       if (restoringHubGeneration === expectedGeneration) restoringHubGeneration = undefined;
       if (restored && !restored.isDestroyed()) {
+        if (lastPersistedHub?.hub?.url.href === expectedHub.url.href && lastPersistedHub.connectionFailed) {
+          lastPersistedHub = { ...lastPersistedHub, connectionFailed: false };
+        }
         if (setupWindow && !setupWindow.isDestroyed() && !setupWindow.isMinimized()) setupWindow.focus();
         return restored;
       }
@@ -812,6 +952,9 @@ function restorePreviousHub(expectedHub: HubAddress, expectedGeneration: number)
     },
     () => {
       if (restoringHubGeneration === expectedGeneration) restoringHubGeneration = undefined;
+      if (hub === expectedHub && hubWindow.generation === expectedGeneration && lastPersistedHub?.hub?.url.href === expectedHub.url.href) {
+        lastPersistedHub = { ...lastPersistedHub, connectionFailed: true };
+      }
       if (
         !quitting &&
         !switchingHub &&
@@ -1281,6 +1424,7 @@ async function showSetup(): Promise<void> {
     if (!quitting && !setup.isDestroyed()) setup.show();
   });
   type ConnectionAttempt = {
+    readonly id: number;
     generation?: number;
     next: HubAddress;
     previousHub: HubAddress | undefined;
@@ -1304,7 +1448,18 @@ async function showSetup(): Promise<void> {
       activeConnection = undefined;
       const currentGeneration = attempt.generation === undefined || attempt.generation === hubWindow.generation;
       const currentOwner = hub === attempt.next || hub === attempt.previousHub;
-      if (currentGeneration && currentOwner && !switchingHub) {
+      const currentAttempt = attempt.generation === undefined
+        ? attempt.id >= (latestSetupAttempt?.id ?? 0)
+        : isCurrentSetupAttempt(attempt.id, attempt.generation, attempt.next.url.href);
+      if (currentGeneration && currentOwner && currentAttempt && !switchingHub) {
+        const resolved = resolveSetupRollbackTarget();
+        if (resolved) {
+          attempt.previousHub = resolved.hub;
+          attempt.previousRoute = resolved.route;
+          attempt.previousPins = { ...resolved.pins };
+          attempt.previousConnectionFailed = resolved.connectionFailed;
+        }
+        clearSetupAttemptState();
         hub = attempt.previousHub;
         hubRoute = attempt.previousRoute;
         hubPins = attempt.previousPins;
@@ -1330,6 +1485,7 @@ async function showSetup(): Promise<void> {
     if (hubWindow.pending) {
       if (switchingHub || restoringHubGeneration === hubWindow.generation) return;
       pendingInitialURL = undefined;
+      clearSetupAttemptState();
       hubWindow.replace();
       const pendingWindow = mainWindow;
       mainWindow = undefined;
@@ -1435,10 +1591,11 @@ async function showSetup(): Promise<void> {
       const run = async (): Promise<ConnectResponse> => {
       if (quitting || setup.isDestroyed()) return { ok: false, replaced: true, error: "The hub connection was replaced before it finished." };
       if (switchingHub) return { ok: false, error: desktopStrings.switch_hub_unavailable! };
-      const previousHub = hub;
-      const previousRoute = hubRoute;
-      const previousPins = { ...hubPins };
-      const attempt: ConnectionAttempt = { next, previousHub, previousRoute, previousPins, previousConnectionFailed: connectionFailed };
+      const attemptId = ++nextSetupAttemptId;
+      let previousHub = hub;
+      let previousRoute = hubRoute;
+      let previousPins = { ...hubPins };
+      const attempt: ConnectionAttempt = { id: attemptId, next, previousHub, previousRoute, previousPins, previousConnectionFailed: connectionFailed };
       activeConnection = attempt;
       try {
         stopRouteController();
@@ -1447,6 +1604,7 @@ async function showSetup(): Promise<void> {
         const generationValue = hubWindow.generation;
         generation = generationValue;
         attempt.generation = generationValue;
+        beginSetupAttempt(attemptId, generationValue, next.url.href);
         hub = next;
         hubRoute = nextRoute;
         if (verifiedPin || parsed.altPins) {
@@ -1460,6 +1618,7 @@ async function showSetup(): Promise<void> {
         const loadedWindow = await showMain();
         // An obsolete or destroyed load cannot persist or close setup.
         if (generation !== hubWindow.generation || hub?.url.href !== next.url.href ||
+            !isCurrentSetupAttempt(attemptId, generationValue, next.url.href) ||
             !loadedWindow || loadedWindow !== mainWindow || loadedWindow.isDestroyed()) {
           return { ok: false, replaced: true, error: "The hub connection was replaced before it finished." };
         }
@@ -1468,6 +1627,7 @@ async function showSetup(): Promise<void> {
           const primary = nextRoute?.primary ?? next.url.href;
           const replacing = primary !== (previousRoute?.primary ?? previousHub?.url.href);
           const nextRecent = replacing ? [primary.replace(/\/+$/, "")] : recentHubs;
+          const savedPins = { ...hubPins };
           await store().update({
             hub: nextRoute?.primary ?? next.url.href,
             hubRoute: nextRoute,
@@ -1479,15 +1639,37 @@ async function showSetup(): Promise<void> {
           if (replacing) replacedInSetup = true;
           if (previousRoute) hubRoutes[previousRoute.primary] = previousRoute;
           if (nextRoute) hubRoutes[nextRoute.primary] = nextRoute;
+          recordSetupSaveSettled(attemptId, generationValue, next, nextRoute, savedPins);
         } catch (error) {
           // Do not leave a live window using a hub that the setup state no longer owns.
           const rollbackUnpersistedHub = () => {
-            if (generation !== hubWindow.generation || hub?.url.href !== next.url.href) return;
+            if (!isCurrentSetupAttempt(attemptId, generationValue, next.url.href)) return;
+            const resolved = resolveSetupRollbackTarget();
+            if (resolved) {
+              previousHub = resolved.hub;
+              previousRoute = resolved.route;
+              previousPins = { ...resolved.pins };
+              attempt.previousHub = resolved.hub;
+              attempt.previousRoute = resolved.route;
+              attempt.previousPins = previousPins;
+              attempt.previousConnectionFailed = resolved.connectionFailed;
+            }
+            clearSetupAttemptState();
             hub = previousHub;
             hubRoute = previousRoute;
             hubPins = previousPins;
             pendingInitialURL = undefined;
             connectionFailed = attempt.previousConnectionFailed;
+            if (
+              previousHub?.url.href === next.url.href &&
+              !attempt.previousConnectionFailed &&
+              mainWindow &&
+              !mainWindow.isDestroyed() &&
+              windowPins.get(mainWindow) === sessionPinKey(activePinFor(previousHub))
+            ) {
+              syncRouteController();
+              return;
+            }
             stopRouteController();
             const restoreGeneration = hubWindow.replace();
             const failedWindow = mainWindow;
@@ -1500,9 +1682,14 @@ async function showSetup(): Promise<void> {
               app.quit();
             }
           };
-          if (generation === hubWindow.generation && hub?.url.href === next.url.href) {
-            if (switchingHub) deferredSetupRollback = rollbackUnpersistedHub;
-            else rollbackUnpersistedHub();
+          if (isCurrentSetupAttempt(attemptId, generationValue, next.url.href)) {
+            if (switchingHub) {
+              if (!deferredSetupRollback || deferredSetupRollback.generation !== generationValue || attemptId >= deferredSetupRollback.attemptId) {
+                deferredSetupRollback = { attemptId, generation: generationValue, hubHref: next.url.href, run: rollbackUnpersistedHub };
+              }
+            } else {
+              rollbackUnpersistedHub();
+            }
           }
           if (!quitting && !setup.isDestroyed() && (!setupWindow || setupWindow.isDestroyed())) void showSetup().catch(() => {});
           return { ok: false, error: error instanceof Error ? error.message : "Could not save the hub connection." };
@@ -1515,9 +1702,21 @@ async function showSetup(): Promise<void> {
         if (!setup.isDestroyed()) setup.close();
         return { ok: true };
       } catch (error) {
-        if (generation !== hubWindow.generation || hub?.url.href !== next.url.href || switchingHub) {
+        if (generation !== hubWindow.generation || hub?.url.href !== next.url.href || switchingHub ||
+            (generation !== undefined && !isCurrentSetupAttempt(attemptId, generation, next.url.href))) {
           return { ok: false, replaced: true, error: "The hub connection was replaced before it finished." };
         }
+        const resolved = resolveSetupRollbackTarget();
+        if (resolved) {
+          previousHub = resolved.hub;
+          previousRoute = resolved.route;
+          previousPins = { ...resolved.pins };
+          attempt.previousHub = resolved.hub;
+          attempt.previousRoute = resolved.route;
+          attempt.previousPins = previousPins;
+          attempt.previousConnectionFailed = resolved.connectionFailed;
+        }
+        clearSetupAttemptState();
         const failedWindow = mainWindow;
         if (failedWindow && !failedWindow.isDestroyed()) {
           // A failed connection must not leave a live window after its generation is retired.
@@ -1547,6 +1746,13 @@ async function showSetup(): Promise<void> {
         };
       } finally {
         if (activeConnection === attempt) activeConnection = undefined;
+        if (latestSetupAttempt?.id === attemptId && deferredSetupRollback?.attemptId !== attemptId) {
+          latestSetupAttempt = undefined;
+          if (!quitting && !switchingHub && pendingPersistedReconcile) {
+            pendingPersistedReconcile = false;
+            reconcileToPersistedHub();
+          }
+        }
       }
       };
       const result = previous.catch(() => {}).then(run);
@@ -1658,6 +1864,7 @@ else {
       if (!app.isDefaultProtocolClient(scheme)) app.setAsDefaultProtocolClient(scheme);
     }
     if (hub) await showMain().catch(() => {});
+    recordPersistedHub(hub, hubRoute, hubPins, connectionFailed);
     if (quitting) return;
     if (hub && mainWindow && !mainWindow.isDestroyed()) {
       rememberHub(hubRoute?.primary ?? hub.url.href);
@@ -1683,7 +1890,7 @@ app.on("before-quit", event => {
   if (event.defaultPrevented) return; // kept on (a call or a recording is live, above)
   quitting = true;
   restoringHubGeneration = undefined;
-  deferredSetupRollback = undefined;
+  clearSetupAttemptState();
   if (pendingHubView) { hubViews.discard(pendingHubView); pendingHubView = undefined; }
   pendingHubHandoff = undefined;
   if (presenceTimer) clearInterval(presenceTimer);

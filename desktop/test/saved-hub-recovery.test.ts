@@ -197,6 +197,7 @@ interface MainScenarioResult {
   readonly hostCount: number;
   readonly themeListeners: number;
   readonly hubALoadCount: number;
+  readonly hubBLoadCount: number;
   readonly savedHub: string | undefined;
   readonly connectResult?: Record<string, unknown>;
   readonly secondConnectResult?: Record<string, unknown>;
@@ -229,9 +230,78 @@ async function waitFor(predicate, label, timeoutMs = 4000) {
     }
     const value = predicate();
     if (value) return value;
-    await new Promise(resolve => setTimeout(resolve, 5));
+    await waitForActivity(Math.min(25, Math.max(1, deadline - Date.now())));
   }
   throw new Error("Timed out waiting for: " + label);
+}
+
+const activityWaiters = new Set();
+function noteActivity() {
+  state.asyncActivitySeq++;
+  for (const wake of activityWaiters) wake();
+  activityWaiters.clear();
+}
+
+function waitForActivity(maxMs) {
+  return new Promise(resolve => {
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      activityWaiters.delete(done);
+      resolve();
+    };
+    const timer = setTimeout(done, maxMs);
+    activityWaiters.add(done);
+  });
+}
+
+async function flushTurn() {
+  for (let i = 0; i < 6; i++) await Promise.resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  for (let i = 0; i < 6; i++) await Promise.resolve();
+}
+
+function activeAsyncOps() {
+  return (
+    state.inFlightStoreReads +
+    state.inFlightStoreWrites +
+    state.inFlightLoads +
+    state.inFlightSessionCloses
+  );
+}
+
+async function waitForQuiescence(label, timeoutMs = 4000) {
+  const deadline = Date.now() + timeoutMs;
+  let stableTurns = 0;
+  let lastSeq = state.asyncActivitySeq;
+  while (Date.now() < deadline) {
+    if (state.startupErrors.length) {
+      throw new Error("Startup error while waiting for quiescence (" + label + "): " + state.startupErrors.join(" | "));
+    }
+    await flushTurn();
+    const seq = state.asyncActivitySeq;
+    if (activeAsyncOps() === 0 && seq === lastSeq) {
+      stableTurns++;
+      if (stableTurns >= 3) return;
+    } else {
+      stableTurns = 0;
+      lastSeq = seq;
+      if (activeAsyncOps() > 0) {
+        await waitForActivity(Math.min(25, Math.max(1, deadline - Date.now())));
+      }
+    }
+  }
+  throw new Error(
+    "Timed out waiting for quiescence (" + label + "): " +
+    JSON.stringify({
+      reads: state.inFlightStoreReads,
+      writes: state.inFlightStoreWrites,
+      loads: state.inFlightLoads,
+      closes: state.inFlightSessionCloses,
+    })
+  );
 }
 
 const state = {
@@ -240,7 +310,13 @@ const state = {
   activeSwitchCount: 0,
   maxLiveViews: 0,
   storeUpdateRejections: 0,
+  storeReadHook: null,
   storeUpdateHook: null,
+  inFlightStoreReads: 0,
+  inFlightStoreWrites: 0,
+  inFlightLoads: 0,
+  inFlightSessionCloses: 0,
+  asyncActivitySeq: 0,
   setupOpens: 0,
   startupErrors: [],
   hosts: [],
@@ -272,7 +348,16 @@ function makeSession(partition) {
     setPermissionRequestHandler() {},
     setPermissionCheckHandler() {},
     setDisplayMediaRequestHandler() {},
-    async closeAllConnections() {},
+    async closeAllConnections() {
+      state.inFlightSessionCloses++;
+      noteActivity();
+      try {
+        await Promise.resolve();
+      } finally {
+        state.inFlightSessionCloses--;
+        noteActivity();
+      }
+    },
   };
   state.sessions.set(key, ses);
   return ses;
@@ -312,6 +397,8 @@ class FakeWebContents extends EventEmitter {
     const count = (state.loadCounts.get(url) ?? 0) + 1;
     state.loadCounts.set(url, count);
     this._loading = true;
+    state.inFlightLoads++;
+    noteActivity();
     try {
       const handler = state.loadBehavior.get(url);
       if (typeof handler === "function") {
@@ -322,11 +409,14 @@ class FakeWebContents extends EventEmitter {
       this.emit("did-finish-load");
     } finally {
       this._loading = false;
+      state.inFlightLoads--;
+      noteActivity();
     }
   }
   close() {
     if (this._destroyed) return;
     this._destroyed = true;
+    noteActivity();
     this.emit("destroyed");
   }
 }
@@ -390,7 +480,7 @@ class FakeWebContentsView {
     state.views.push(this);
   }
   setBackgroundColor() {}
-  setVisible(value) { this._visible = Boolean(value); recordLiveViewCount(); }
+  setVisible(value) { this._visible = Boolean(value); recordLiveViewCount(); noteActivity(); }
   getVisible() { return this._visible; }
   setBounds() {}
 }
@@ -416,8 +506,15 @@ class FakeBrowserWindow extends EventEmitter {
   focus() { if (!this._destroyed) this._focused = true; }
   restore() { this._minimized = false; }
   async loadURL(url) {
-    this.webContents._url = url;
-    this.emit("ready-to-show");
+    state.inFlightLoads++;
+    noteActivity();
+    try {
+      this.webContents._url = url;
+      this.emit("ready-to-show");
+    } finally {
+      state.inFlightLoads--;
+      noteActivity();
+    }
   }
   close() {
     if (this._destroyed) return;
@@ -428,6 +525,7 @@ class FakeBrowserWindow extends EventEmitter {
     this._destroyed = true;
     this._visible = false;
     this.webContents.close();
+    noteActivity();
     this.emit("closed");
   }
 }
@@ -448,12 +546,14 @@ app.whenReady = () => Promise.resolve();
 app.quit = () => {
   state.quitCalls++;
   if (state.activeSwitchCount > 0) state.quitDuringSwitch++;
+  noteActivity();
   const event = { defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
   app.emit("before-quit", event);
   if (!event.defaultPrevented) {
     for (const w of state.setupWindows) if (!w.isDestroyed()) w.destroy();
     for (const h of state.hosts) if (!h.isDestroyed()) h.destroy();
   }
+  noteActivity();
 };
 app.dock = { setBadge() {}, bounce() { return 1; }, cancelBounce() {} };
 
@@ -554,12 +654,33 @@ async function invokeSwitchHub(view, rawUrl) {
 }
 
 const storeModule = await import(new URL("./store.js", mainUrl).href);
-const originalStoreUpdate = storeModule.JSONStore.prototype.update;
-storeModule.JSONStore.prototype.update = function patchedStoreUpdate(patch) {
-  if (typeof state.storeUpdateHook === "function") {
-    return state.storeUpdateHook(patch, () => originalStoreUpdate.call(this, patch));
+const originalStoreRead = storeModule.JSONStore.prototype.read;
+storeModule.JSONStore.prototype.read = async function patchedStoreRead() {
+  state.inFlightStoreReads++;
+  noteActivity();
+  try {
+    if (typeof state.storeReadHook === "function") {
+      return await state.storeReadHook(() => originalStoreRead.call(this));
+    }
+    return await originalStoreRead.call(this);
+  } finally {
+    state.inFlightStoreReads--;
+    noteActivity();
   }
-  return originalStoreUpdate.call(this, patch);
+};
+const originalStoreUpdate = storeModule.JSONStore.prototype.update;
+storeModule.JSONStore.prototype.update = async function patchedStoreUpdate(patch) {
+  state.inFlightStoreWrites++;
+  noteActivity();
+  try {
+    if (typeof state.storeUpdateHook === "function") {
+      return await state.storeUpdateHook(patch, () => originalStoreUpdate.call(this, patch));
+    }
+    return await originalStoreUpdate.call(this, patch);
+  } finally {
+    state.inFlightStoreWrites--;
+    noteActivity();
+  }
 };
 
 const HUB_A = "https://hub-a.example.test/";
@@ -571,22 +692,35 @@ let secondConnectResult;
 let switchResult;
 let seededSteps;
 
-if (scenario === "switch-fail-restores-healthy-hub") {
+const hasVisibleHub = url => liveViews().some(v => v.webContents.getURL() === url && v.getVisible());
+
+if (scenario === "switch-fail-restores-healthy-hub" || scenario === "switch-fail-restores-healthy-hub-with-slow-store-read") {
+  if (scenario === "switch-fail-restores-healthy-hub-with-slow-store-read") {
+    let readCount = 0;
+    state.storeReadHook = async proceed => {
+      readCount++;
+      // Delay the restore-time store().read() well past the legacy 60 ms + 60 ms fixed pauses to prove waitFor + quiescence waits for lifecycle completion.
+      if (readCount >= 3) await new Promise(resolve => setTimeout(resolve, 180));
+      return proceed();
+    };
+  }
   state.loadBehavior.set(HUB_B, async () => { throw new Error("ERR_CONNECTION_REFUSED"); });
   await import(mainUrl);
   const initialView = await waitFor(() => liveViews().find(v => v.webContents.getURL() === HUB_A), "initial hub A load");
+  await waitForQuiescence("initial hub A startup");
   openSettingsFromHub(initialView);
   const setup = await waitFor(() => liveSetups()[0], "settings open");
   connectResult = await invokeHubSet(setup, HUB_B);
-  // Wait for either restoration or a short settle window
-  await new Promise(resolve => setTimeout(resolve, 60));
+  await waitFor(() => hasVisibleHub(HUB_A), "hub A restored after hub B load failure");
   setup.close();
-  await new Promise(resolve => setTimeout(resolve, 60));
+  await waitFor(() => liveSetups().length === 0, "settings closed");
+  await waitForQuiescence(scenario);
 } else if (scenario === "close-settings-while-switch-pending-restores-hub") {
   const hubBDeferred = deferred();
   state.loadBehavior.set(HUB_B, async () => { await hubBDeferred.promise; });
   await import(mainUrl);
   const initialView = await waitFor(() => liveViews().find(v => v.webContents.getURL() === HUB_A), "initial hub A load");
+  await waitForQuiescence("initial hub A startup");
   openSettingsFromHub(initialView);
   const setup = await waitFor(() => liveSetups()[0], "settings open");
   const connectPromise = invokeHubSet(setup, HUB_B);
@@ -595,7 +729,8 @@ if (scenario === "switch-fail-restores-healthy-hub") {
   // Resolve the cancelled hub B load AFTER setup closed; it must not hijack or duplicate the restored hub A window.
   hubBDeferred.resolve();
   connectResult = await connectPromise;
-  await new Promise(resolve => setTimeout(resolve, 60));
+  await waitFor(() => hasVisibleHub(HUB_A), "hub A restored after cancelled pending switch");
+  await waitForQuiescence(scenario);
 } else if (scenario === "close-settings-during-restore-preserves-restore") {
   const hubARestoreDeferred = deferred();
   state.loadBehavior.set(HUB_A, async count => {
@@ -604,15 +739,18 @@ if (scenario === "switch-fail-restores-healthy-hub") {
   state.loadBehavior.set(HUB_B, async () => { throw new Error("ERR_CONNECTION_REFUSED"); });
   await import(mainUrl);
   const initialView = await waitFor(() => liveViews().find(v => v.webContents.getURL() === HUB_A), "initial hub A load");
+  await waitForQuiescence("initial hub A startup");
   openSettingsFromHub(initialView);
   const setup = await waitFor(() => liveSetups()[0], "settings open");
   connectResult = await invokeHubSet(setup, HUB_B);
-  await new Promise(resolve => setTimeout(resolve, 30));
+  await waitFor(() => (state.loadCounts.get(HUB_A) ?? 0) === 2, "hub A restore load in flight");
   // Close settings BEFORE Hub A restoration finishes loading
   setup.close();
-  await new Promise(resolve => setTimeout(resolve, 20));
+  await waitFor(() => liveSetups().length === 0, "settings closed during restore");
+  await flushTurn();
   hubARestoreDeferred.resolve();
-  await new Promise(resolve => setTimeout(resolve, 60));
+  await waitFor(() => hasVisibleHub(HUB_A), "hub A restore completed after settings closed");
+  await waitForQuiescence(scenario);
 } else if (scenario === "close-settings-when-previous-hub-unreachable-quits") {
   const hubBDeferred = deferred();
   state.loadBehavior.set(HUB_A, async count => {
@@ -621,6 +759,7 @@ if (scenario === "switch-fail-restores-healthy-hub") {
   state.loadBehavior.set(HUB_B, async () => { await hubBDeferred.promise; });
   await import(mainUrl);
   const initialView = await waitFor(() => liveViews().find(v => v.webContents.getURL() === HUB_A), "initial hub A load");
+  await waitForQuiescence("initial hub A startup");
   openSettingsFromHub(initialView);
   const setup = await waitFor(() => liveSetups()[0], "settings open");
   const connectPromise = invokeHubSet(setup, HUB_B);
@@ -628,27 +767,32 @@ if (scenario === "switch-fail-restores-healthy-hub") {
   setup.close();
   hubBDeferred.reject(new Error("ERR_ABORTED"));
   connectResult = await connectPromise;
-  await new Promise(resolve => setTimeout(resolve, 60));
+  await waitFor(() => state.quitCalls > 0, "app.quit after unreachable hub A restore failed");
+  await waitForQuiescence(scenario);
 } else if (scenario === "onboarding-close-quits-without-restore") {
   state.loadBehavior.set(HUB_B, async () => { throw new Error("ERR_CONNECTION_REFUSED"); });
   await import(mainUrl);
   const setup = await waitFor(() => liveSetups()[0], "onboarding setup open");
+  await waitForQuiescence("onboarding startup");
   connectResult = await invokeHubSet(setup, HUB_B);
-  await new Promise(resolve => setTimeout(resolve, 40));
+  await waitForQuiescence("onboarding failed connect settled");
   setup.close();
-  await new Promise(resolve => setTimeout(resolve, 40));
+  await waitFor(() => state.quitCalls > 0, "app.quit after onboarding closed");
+  await waitForQuiescence(scenario);
 } else if (scenario === "offline-recovery-pending-close-quits-without-restore") {
   const hubBDeferred = deferred();
   state.loadBehavior.set(HUB_A, async () => { throw new Error("ERR_CONNECTION_REFUSED"); });
   state.loadBehavior.set(HUB_B, async () => { await hubBDeferred.promise; });
   await import(mainUrl);
   const setup = await waitFor(() => liveSetups()[0], "recovery setup open");
+  await waitForQuiescence("offline recovery startup");
   const connectPromise = invokeHubSet(setup, HUB_B);
   await waitFor(() => (state.loadCounts.get(HUB_B) ?? 0) === 1, "hub B pending");
   setup.close();
   hubBDeferred.reject(new Error("ERR_ABORTED"));
   connectResult = await connectPromise;
-  await new Promise(resolve => setTimeout(resolve, 60));
+  await waitFor(() => state.quitCalls > 0, "app.quit after offline recovery closed");
+  await waitForQuiescence(scenario);
 } else if (scenario === "rapid-switch-supersedes-pending-restore-without-duplicates") {
   const hubARestoreDeferred = deferred();
   state.loadBehavior.set(HUB_A, async count => {
@@ -657,13 +801,15 @@ if (scenario === "switch-fail-restores-healthy-hub") {
   state.loadBehavior.set(HUB_B, async () => { throw new Error("ERR_CONNECTION_REFUSED"); });
   await import(mainUrl);
   const initialView = await waitFor(() => liveViews().find(v => v.webContents.getURL() === HUB_A), "initial hub A load");
+  await waitForQuiescence("initial hub A startup");
   openSettingsFromHub(initialView);
   const setup = await waitFor(() => liveSetups()[0], "settings open");
   connectResult = await invokeHubSet(setup, HUB_B);
-  await new Promise(resolve => setTimeout(resolve, 25));
+  await waitFor(() => (state.loadCounts.get(HUB_A) ?? 0) === 2, "hub A restore started");
   secondConnectResult = await invokeHubSet(setup, HUB_C);
   hubARestoreDeferred.resolve();
-  await new Promise(resolve => setTimeout(resolve, 60));
+  await waitFor(() => hasVisibleHub(HUB_C) && liveSetups().length === 0, "hub C active and settings closed");
+  await waitForQuiescence(scenario);
 } else if (scenario === "persist-failure-restores-healthy-hub") {
   state.storeUpdateHook = async (patch, proceed) => {
     if (patch?.hub === HUB_B) {
@@ -674,13 +820,14 @@ if (scenario === "switch-fail-restores-healthy-hub") {
   };
   await import(mainUrl);
   const initialView = await waitFor(() => liveViews().find(v => v.webContents.getURL() === HUB_A), "initial hub A load");
-  await new Promise(resolve => setTimeout(resolve, 40));
+  await waitForQuiescence("initial hub A startup");
   openSettingsFromHub(initialView);
   const setup = await waitFor(() => liveSetups()[0], "settings open");
   connectResult = await invokeHubSet(setup, HUB_B);
-  await new Promise(resolve => setTimeout(resolve, 60));
+  await waitFor(() => hasVisibleHub(HUB_A), "hub A restored after persistence failure");
   setup.close();
-  await new Promise(resolve => setTimeout(resolve, 60));
+  await waitFor(() => liveSetups().length === 0, "settings closed");
+  await waitForQuiescence(scenario);
 } else if (scenario === "persist-reject-while-hub-switch-active-commits-new-hub") {
   const persistBDeferred = deferred();
   const hubCLoadDeferred = deferred();
@@ -695,6 +842,7 @@ if (scenario === "switch-fail-restores-healthy-hub") {
   state.loadBehavior.set(HUB_C, async () => { await hubCLoadDeferred.promise; });
   await import(mainUrl);
   const initialView = await waitFor(() => liveViews().find(v => v.webContents.getURL() === HUB_A), "initial hub A load");
+  await waitForQuiescence("initial hub A startup");
   openSettingsFromHub(initialView);
   const setup = await waitFor(() => liveSetups()[0], "settings open");
   const connectPromise = invokeHubSet(setup, HUB_B);
@@ -710,11 +858,12 @@ if (scenario === "switch-fail-restores-healthy-hub") {
   state.storeUpdateRejections++;
   persistBDeferred.reject(new Error("EIO: delayed setup persistence failure"));
   connectResult = await connectPromise;
-  await new Promise(resolve => setTimeout(resolve, 30));
+  await flushTurn();
   state.activeSwitchCount--;
   hubCLoadDeferred.resolve();
   switchResult = await switchPromise;
-  await new Promise(resolve => setTimeout(resolve, 60));
+  await waitFor(() => hasVisibleHub(HUB_C), "hub C committed");
+  await waitForQuiescence(scenario);
 } else if (scenario === "persist-reject-while-hub-switch-active-then-new-switch-fails-restores-previous") {
   const persistBDeferred = deferred();
   const hubCLoadDeferred = deferred();
@@ -729,6 +878,7 @@ if (scenario === "switch-fail-restores-healthy-hub") {
   state.loadBehavior.set(HUB_C, async () => { await hubCLoadDeferred.promise; });
   await import(mainUrl);
   const initialView = await waitFor(() => liveViews().find(v => v.webContents.getURL() === HUB_A), "initial hub A load");
+  await waitForQuiescence("initial hub A startup");
   openSettingsFromHub(initialView);
   const setup = await waitFor(() => liveSetups()[0], "settings open");
   const connectPromise = invokeHubSet(setup, HUB_B);
@@ -741,12 +891,13 @@ if (scenario === "switch-fail-restores-healthy-hub") {
   state.storeUpdateRejections++;
   persistBDeferred.reject(new Error("EIO: delayed setup persistence failure"));
   connectResult = await connectPromise;
-  await new Promise(resolve => setTimeout(resolve, 20));
+  await flushTurn();
   // Now the superseding switch to hub C also fails; deferred rollback must restore healthy hub A.
   state.activeSwitchCount--;
   hubCLoadDeferred.reject(new Error("ERR_CONNECTION_REFUSED"));
   switchResult = await switchPromise;
-  await new Promise(resolve => setTimeout(resolve, 60));
+  await waitFor(() => hasVisibleHub(HUB_A), "hub A restored by deferred rollback");
+  await waitForQuiescence(scenario);
 } else if (scenario === "persist-reject-while-hub-switch-active-onboarding-then-fails-quits") {
   const persistBDeferred = deferred();
   const hubCLoadDeferred = deferred();
@@ -761,6 +912,7 @@ if (scenario === "switch-fail-restores-healthy-hub") {
   state.loadBehavior.set(HUB_C, async () => { await hubCLoadDeferred.promise; });
   await import(mainUrl);
   const setup = await waitFor(() => liveSetups()[0], "onboarding setup open");
+  await waitForQuiescence("onboarding startup");
   const connectPromise = invokeHubSet(setup, HUB_B);
   await waitFor(() => persistBStarted && liveViews().some(v => v.webContents.getURL() === HUB_B), "hub B loaded and persist pending");
   setup.close();
@@ -771,12 +923,239 @@ if (scenario === "switch-fail-restores-healthy-hub") {
   state.storeUpdateRejections++;
   persistBDeferred.reject(new Error("EIO: delayed onboarding persistence failure"));
   connectResult = await connectPromise;
-  await new Promise(resolve => setTimeout(resolve, 20));
+  await flushTurn();
   // Superseding switch fails too and there is no previousHub or setup window: must quit cleanly without headless zombie.
   state.activeSwitchCount--;
   hubCLoadDeferred.reject(new Error("ERR_CONNECTION_REFUSED"));
   switchResult = await switchPromise;
-  await new Promise(resolve => setTimeout(resolve, 60));
+  await waitFor(() => state.quitCalls > 0, "app.quit after onboarding deferred rollback");
+  await waitForQuiescence(scenario);
+} else if (
+  scenario === "sequential-same-hub-retry-succeeds-supersedes-stale-deferred-rollback" ||
+  scenario === "sequential-same-hub-retry-newer-succeeds-before-older-fails" ||
+  scenario === "sequential-same-hub-retry-both-fail-restores-last-persisted-primary" ||
+  scenario === "sequential-same-hub-retry-older-succeeds-newer-fails-keeps-persisted-hub" ||
+  scenario === "sequential-same-hub-retry-newer-fails-then-older-succeeds-keeps-persisted-hub" ||
+  scenario === "sequential-same-hub-retry-older-fails-before-switch-fails-then-newer-succeeds"
+) {
+  const persistB1 = deferred();
+  const persistB2 = deferred();
+  const hubCLoadDeferred = deferred();
+  let persistBCount = 0;
+  state.storeUpdateHook = async (patch, proceed) => {
+    if (patch?.hub === HUB_B) {
+      persistBCount++;
+      const gate = persistBCount === 1 ? persistB1 : persistB2;
+      await gate.promise;
+    }
+    return proceed();
+  };
+  state.loadBehavior.set(HUB_C, async () => { await hubCLoadDeferred.promise; });
+  await import(mainUrl);
+  const initialView = await waitFor(() => liveViews().find(v => v.webContents.getURL() === HUB_A), "initial hub A load");
+  await waitForQuiescence("initial hub A startup");
+
+  // Settings #1 connects to HUB_B (generation 2); its store().update(HUB_B) remains pending.
+  openSettingsFromHub(initialView);
+  const setup1 = await waitFor(() => liveSetups()[0], "first settings open");
+  const connect1Promise = invokeHubSet(setup1, HUB_B);
+  await waitFor(() => persistBCount === 1 && liveViews().some(v => v.webContents.getURL() === HUB_B), "first hub B persist pending");
+  setup1.close();
+  await waitFor(() => liveSetups().length === 0, "first settings closed");
+
+  // Settings #2 retries the same HUB_B (keeps the same hub-window generation!) while attempt #1's save is still pending.
+  const hubBView = await waitFor(() => liveViews().find(v => v.webContents.getURL() === HUB_B), "usable hub B view");
+  openSettingsFromHub(hubBView);
+  const setup2 = await waitFor(() => liveSetups()[0], "second settings open");
+  const connect2Promise = invokeHubSet(setup2, HUB_B);
+  await waitFor(() => persistBCount === 2, "second hub B persist pending");
+  setup2.close();
+  await waitFor(() => liveSetups().length === 0, "second settings closed");
+
+  // Multi-hub switch to HUB_C starts while both same-generation saves are pending.
+  state.activeSwitchCount++;
+  const switchPromise = invokeSwitchHub(hubBView, HUB_C);
+  await waitFor(() => (state.loadCounts.get(HUB_C) ?? 0) === 1, "hub C switch active");
+
+  if (scenario === "sequential-same-hub-retry-succeeds-supersedes-stale-deferred-rollback") {
+    state.storeUpdateRejections++;
+    persistB1.reject(new Error("EIO: older attempt failed"));
+    connectResult = await connect1Promise;
+    await flushTurn();
+    persistB2.resolve();
+    secondConnectResult = await connect2Promise;
+    await flushTurn();
+  } else if (scenario === "sequential-same-hub-retry-newer-succeeds-before-older-fails") {
+    persistB2.resolve();
+    secondConnectResult = await connect2Promise;
+    await flushTurn();
+    state.storeUpdateRejections++;
+    persistB1.reject(new Error("EIO: stale older attempt failed after newer save succeeded"));
+    connectResult = await connect1Promise;
+    await flushTurn();
+  } else if (scenario === "sequential-same-hub-retry-both-fail-restores-last-persisted-primary") {
+    state.storeUpdateRejections++;
+    persistB1.reject(new Error("EIO: first attempt failed"));
+    connectResult = await connect1Promise;
+    await flushTurn();
+    state.storeUpdateRejections++;
+    persistB2.reject(new Error("EIO: second attempt failed"));
+    secondConnectResult = await connect2Promise;
+    await flushTurn();
+  } else if (scenario === "sequential-same-hub-retry-older-succeeds-newer-fails-keeps-persisted-hub") {
+    persistB1.resolve();
+    connectResult = await connect1Promise;
+    await flushTurn();
+    state.storeUpdateRejections++;
+    persistB2.reject(new Error("EIO: second attempt failed after first already persisted"));
+    secondConnectResult = await connect2Promise;
+    await flushTurn();
+  } else if (scenario === "sequential-same-hub-retry-newer-fails-then-older-succeeds-keeps-persisted-hub") {
+    state.storeUpdateRejections++;
+    persistB2.reject(new Error("EIO: newer attempt failed first during active switch"));
+    secondConnectResult = await connect2Promise;
+    await flushTurn();
+    persistB1.resolve();
+    connectResult = await connect1Promise;
+    await flushTurn();
+  } else {
+    // Older attempt rejects during active switch, switch fails while newer attempt is STILL pending, then newer attempt succeeds.
+    state.storeUpdateRejections++;
+    persistB1.reject(new Error("EIO: older attempt failed while newer save still pending"));
+    connectResult = await connect1Promise;
+    await flushTurn();
+    state.activeSwitchCount--;
+    hubCLoadDeferred.reject(new Error("ERR_CONNECTION_REFUSED"));
+    switchResult = await switchPromise;
+    await flushTurn();
+    persistB2.resolve();
+    secondConnectResult = await connect2Promise;
+    await waitForQuiescence(scenario);
+    await waitFor(() => liveViews().some(v => v.getVisible()) || state.quitCalls > 0, "visible hub or quit after late newer save");
+    await waitForQuiescence(scenario + " final");
+  }
+
+  if (scenario !== "sequential-same-hub-retry-older-fails-before-switch-fails-then-newer-succeeds") {
+    // Multi-hub switch to HUB_C fails without committing.
+    state.activeSwitchCount--;
+    hubCLoadDeferred.reject(new Error("ERR_CONNECTION_REFUSED"));
+    switchResult = await switchPromise;
+    await waitForQuiescence(scenario);
+    await waitFor(() => liveViews().some(v => v.getVisible()) || state.quitCalls > 0, "visible hub or quit after switch failure");
+    await waitForQuiescence(scenario + " final");
+  }
+} else if (
+  scenario === "cross-gen-retry-new-load-fails-then-old-persist-fails-restores-persisted-hub" ||
+  scenario === "cross-gen-retry-new-load-fails-then-old-persist-succeeds-reconciles-to-persisted-hub" ||
+  scenario === "cross-gen-retry-old-persist-succeeds-before-new-load-fails-restores-persisted-hub"
+) {
+  const persistCDeferred = deferred();
+  const hubBLoadDeferred = deferred();
+  let persistCStarted = false;
+  state.storeUpdateHook = async (patch, proceed) => {
+    if (patch?.hub === HUB_C) {
+      persistCStarted = true;
+      await persistCDeferred.promise;
+    }
+    return proceed();
+  };
+  state.loadBehavior.set(HUB_B, async () => {
+    if (scenario === "cross-gen-retry-old-persist-succeeds-before-new-load-fails-restores-persisted-hub") {
+      await hubBLoadDeferred.promise;
+    }
+    throw new Error("ERR_CONNECTION_REFUSED");
+  });
+  await import(mainUrl);
+  const initialView = await waitFor(() => liveViews().find(v => v.webContents.getURL() === HUB_A), "initial hub A load");
+  await waitForQuiescence("initial hub A startup");
+
+  // Settings #1 connects to HUB_C (generation 2); store().update(HUB_C) remains pending.
+  openSettingsFromHub(initialView);
+  const setup1 = await waitFor(() => liveSetups()[0], "first settings open");
+  const connectC = invokeHubSet(setup1, HUB_C);
+  await waitFor(() => persistCStarted && liveViews().some(v => v.webContents.getURL() === HUB_C), "hub C persist pending");
+  setup1.close();
+  await waitFor(() => liveSetups().length === 0, "first settings closed");
+
+  // Settings #2 opens from live (unpersisted) HUB_C and connects to HUB_B (generation 3, cross-generation!).
+  const hubCView = await waitFor(() => liveViews().find(v => v.webContents.getURL() === HUB_C), "usable hub C view");
+  openSettingsFromHub(hubCView);
+  const setup2 = await waitFor(() => liveSetups()[0], "second settings open");
+  const connectB = invokeHubSet(setup2, HUB_B);
+
+  if (scenario === "cross-gen-retry-old-persist-succeeds-before-new-load-fails-restores-persisted-hub") {
+    await waitFor(() => (state.loadCounts.get(HUB_B) ?? 0) === 1, "hub B load pending");
+    persistCDeferred.resolve();
+    connectResult = await connectC;
+    await flushTurn();
+    hubBLoadDeferred.resolve();
+    secondConnectResult = await connectB;
+    await waitFor(() => hasVisibleHub(HUB_C), "hub C restored after B load fails post-persist");
+  } else {
+    secondConnectResult = await connectB;
+    await waitFor(() => liveViews().some(v => v.getVisible()) && state.inFlightLoads === 0 && state.inFlightStoreReads === 0, "rollback hub restored after B load fails");
+    await flushTurn();
+    if (scenario === "cross-gen-retry-new-load-fails-then-old-persist-fails-restores-persisted-hub") {
+      state.storeUpdateRejections++;
+      persistCDeferred.reject(new Error("EIO: old hub C persist failed"));
+      connectResult = await connectC;
+    } else {
+      persistCDeferred.resolve();
+      connectResult = await connectC;
+      await waitFor(() => hasVisibleHub(HUB_C), "late hub C persist reconciles visible hub to C");
+    }
+  }
+  setup2.close();
+  await waitFor(() => liveSetups().length === 0, "second settings closed");
+  await waitForQuiescence(scenario + " final");
+} else if (scenario === "same-hub-retry-close-settings-during-pending-load-restores-persisted-hub") {
+  const HUB_B_RETRY_TOKEN = HUB_B + "#token=retry-signin";
+  const persistB1Deferred = deferred();
+  const retryLoadDeferred = deferred();
+  let persistB1Started = false;
+  state.storeUpdateHook = async (patch, proceed) => {
+    if (patch?.hub === HUB_B) {
+      persistB1Started = true;
+      await persistB1Deferred.promise;
+    }
+    return proceed();
+  };
+  state.loadBehavior.set(HUB_B_RETRY_TOKEN, async () => {
+    await retryLoadDeferred.promise;
+  });
+  await import(mainUrl);
+  const initialView = await waitFor(() => liveViews().find(v => v.webContents.getURL() === HUB_A), "initial hub A load");
+  await waitForQuiescence("initial hub A startup");
+
+  // Settings #1 connects to HUB_B (generation 2); store().update(HUB_B) remains pending.
+  openSettingsFromHub(initialView);
+  const setup1 = await waitFor(() => liveSetups()[0], "first settings open");
+  const connect1Promise = invokeHubSet(setup1, HUB_B);
+  await waitFor(() => persistB1Started && liveViews().some(v => v.webContents.getURL() === HUB_B), "hub B persist pending");
+  setup1.close();
+  await waitFor(() => liveSetups().length === 0, "first settings closed");
+
+  // Settings #2 retries the same HUB_B with an auto-sign-in token so showMain() pauses in pending load
+  // while keeping the same hub-window generation and attempt.persisting === false.
+  const hubBView = await waitFor(() => liveViews().find(v => v.webContents.getURL() === HUB_B), "usable hub B view");
+  openSettingsFromHub(hubBView);
+  const setup2 = await waitFor(() => liveSetups()[0], "second settings open");
+  const connect2Promise = invokeHubSet(setup2, HUB_B_RETRY_TOKEN);
+  await waitFor(() => (state.loadCounts.get(HUB_B_RETRY_TOKEN) ?? 0) === 1, "same-hub retry load pending");
+
+  // Closing Settings #2 during the pending load must resolve the last persisted hub (HUB_A), not unpersisted HUB_B.
+  setup2.close();
+  await waitFor(() => liveSetups().length === 0, "second settings closed");
+  retryLoadDeferred.reject(new Error("ERR_ABORTED"));
+  secondConnectResult = await connect2Promise;
+  await waitFor(() => liveViews().some(v => v.getVisible()) && state.inFlightLoads === 0 && state.inFlightStoreReads === 0, "rollback hub restored after setup2 close");
+  await flushTurn();
+
+  // Now the older HUB_B save rejects: disk remains HUB_A and visible hub must be HUB_A.
+  state.storeUpdateRejections++;
+  persistB1Deferred.reject(new Error("EIO: older hub B persist failed"));
+  connectResult = await connect1Promise;
+  await waitForQuiescence(scenario + " final");
 } else if (scenario === "seeded-fsm-interleaving") {
   let rng = (seed >>> 0) || 1;
   const pick = bound => {
@@ -788,22 +1167,28 @@ if (scenario === "switch-fail-restores-healthy-hub") {
   const mode = seed % 3; // 0: healthy saved hub A, 1: offline saved hub A, 2: onboarding
   const restoreShouldFail = pick(2) === 1;
   const loadMode = pick(3); // 0: load succeeds, 1: load fails, 2: load hangs until setup closes
-  const persistMode = pick(3); // 0: persist succeeds, 1: persist rejects while setup open, 2: persist hangs -> setup closes -> hubSwitcher starts -> persist rejects
+  const persistMode = pick(4); // 0: persist succeeds, 1: persist rejects while setup open, 2: persist hangs -> setup closes -> hubSwitcher starts -> persist rejects, 3: sequential same-hub retry during active switch
   const switchShouldFail = pick(2) === 1;
   const closeDuringRestore = pick(2) === 1;
   const supersedeRestore = pick(2) === 1;
+  const retryFirstFails = pick(2) === 1;
+  const retrySecondFails = pick(2) === 1;
+  const retryNewerSettlesFirst = pick(2) === 1;
 
-  let hubARestoreDeferred;
+  const pendingHubARestores = [];
   const hubBLoadDeferred = deferred();
   const hubCLoadDeferred = deferred();
-  const persistBDeferred = deferred();
-  let persistBStarted = false;
+  const persistB1Deferred = deferred();
+  const persistB2Deferred = deferred();
+  let persistBCount = 0;
 
   state.loadBehavior.set(HUB_A, async count => {
     if (mode === 1 && count === 1) throw new Error("ERR_CONNECTION_REFUSED");
     if (count >= 2) {
-      hubARestoreDeferred = deferred();
-      await hubARestoreDeferred.promise;
+      const gate = deferred();
+      pendingHubARestores.push(gate);
+      noteActivity();
+      await gate.promise;
       if (restoreShouldFail) throw new Error("ERR_CONNECTION_REFUSED");
     }
   });
@@ -812,7 +1197,7 @@ if (scenario === "switch-fail-restores-healthy-hub") {
     if (loadMode === 2) await hubBLoadDeferred.promise;
   });
   state.loadBehavior.set(HUB_C, async () => {
-    if (persistMode === 2 && loadMode === 0) {
+    if ((persistMode === 2 || persistMode === 3) && loadMode === 0) {
       await hubCLoadDeferred.promise;
       if (switchShouldFail) throw new Error("ERR_CONNECTION_REFUSED");
     }
@@ -823,9 +1208,10 @@ if (scenario === "switch-fail-restores-healthy-hub") {
         state.storeUpdateRejections++;
         throw new Error("EIO: seeded persist failure");
       }
-      if (persistMode === 2) {
-        persistBStarted = true;
-        await persistBDeferred.promise;
+      if (persistMode === 2 || persistMode === 3) {
+        persistBCount++;
+        const gate = persistBCount === 1 ? persistB1Deferred : persistB2Deferred;
+        await gate.promise;
       }
     }
     return proceed();
@@ -836,10 +1222,12 @@ if (scenario === "switch-fail-restores-healthy-hub") {
 
   if (mode === 0) {
     const initialView = await waitFor(() => liveViews().find(v => v.webContents.getURL() === HUB_A), "initial hub A load");
+    await waitForQuiescence("seeded initial hub A startup");
     openSettingsFromHub(initialView);
     seededSteps++;
   }
   const setup = await waitFor(() => liveSetups()[0], "setup window open");
+  await waitForQuiescence("seeded setup open");
   seededSteps++;
 
   const connectPromise = invokeHubSet(setup, HUB_B);
@@ -853,35 +1241,82 @@ if (scenario === "switch-fail-restores-healthy-hub") {
     else hubBLoadDeferred.reject(new Error("ERR_ABORTED"));
     connectResult = await connectPromise;
     seededSteps++;
-  } else if (loadMode === 0 && persistMode === 2) {
-    await waitFor(() => persistBStarted && liveViews().some(v => v.webContents.getURL() === HUB_B), "hub B persist pending");
+  } else if (loadMode === 0 && (persistMode === 2 || persistMode === 3)) {
+    await waitFor(() => persistBCount === 1 && liveViews().some(v => v.webContents.getURL() === HUB_B), "hub B persist pending");
     setup.close();
+    await waitFor(() => liveSetups().length === 0, "first setup closed");
     seededSteps++;
+    let secondPromise;
     const hubBView = liveViews().find(v => v.webContents.getURL() === HUB_B);
+    if (hubBView && persistMode === 3) {
+      openSettingsFromHub(hubBView);
+      const setup2 = await waitFor(() => liveSetups()[0], "second setup open");
+      secondPromise = invokeHubSet(setup2, HUB_B);
+      await waitFor(() => persistBCount === 2, "second hub B persist pending");
+      setup2.close();
+      await waitFor(() => liveSetups().length === 0, "second setup closed");
+      seededSteps++;
+    }
     if (hubBView) {
       state.activeSwitchCount++;
       const switchPromise = invokeSwitchHub(hubBView, HUB_C);
       seededSteps++;
       await waitFor(() => (state.loadCounts.get(HUB_C) ?? 0) === 1, "hub C active switch");
-      state.storeUpdateRejections++;
-      persistBDeferred.reject(new Error("EIO: seeded delayed persist failure"));
-      connectResult = await connectPromise;
-      seededSteps++;
-      await new Promise(resolve => setTimeout(resolve, 15));
+      if (persistMode === 3 && secondPromise) {
+        const settleFirst = async () => {
+          if (retryFirstFails) {
+            state.storeUpdateRejections++;
+            persistB1Deferred.reject(new Error("EIO: seeded retry first persist failure"));
+          } else {
+            persistB1Deferred.resolve();
+          }
+          connectResult = await connectPromise;
+          seededSteps++;
+          await flushTurn();
+        };
+        const settleSecond = async () => {
+          if (retrySecondFails) {
+            state.storeUpdateRejections++;
+            persistB2Deferred.reject(new Error("EIO: seeded retry second persist failure"));
+          } else {
+            persistB2Deferred.resolve();
+          }
+          secondConnectResult = await secondPromise;
+          seededSteps++;
+          await flushTurn();
+        };
+        if (retryNewerSettlesFirst) {
+          await settleSecond();
+          await settleFirst();
+        } else {
+          await settleFirst();
+          await settleSecond();
+        }
+      } else {
+        state.storeUpdateRejections++;
+        persistB1Deferred.reject(new Error("EIO: seeded delayed persist failure"));
+        connectResult = await connectPromise;
+        seededSteps++;
+        await flushTurn();
+      }
       state.activeSwitchCount--;
       hubCLoadDeferred.resolve();
       switchResult = await switchPromise;
       seededSteps++;
     } else {
-      persistBDeferred.reject(new Error("EIO: seeded delayed persist failure"));
+      persistB1Deferred.reject(new Error("EIO: seeded delayed persist failure"));
       connectResult = await connectPromise;
     }
   } else {
     connectResult = await connectPromise;
     seededSteps++;
     if (connectResult?.ok === false && !setup.isDestroyed()) {
-      await new Promise(resolve => setTimeout(resolve, 20));
-      if (supersedeRestore && hubARestoreDeferred) {
+      if (mode === 0) {
+        await waitFor(() => pendingHubARestores.length > 0, "seeded hub A restore started");
+      } else {
+        await waitForQuiescence("seeded non-restore failure");
+      }
+      if (supersedeRestore && pendingHubARestores.length > 0) {
         secondConnectResult = await invokeHubSet(setup, HUB_C);
         seededSteps++;
       } else if (closeDuringRestore) {
@@ -891,18 +1326,47 @@ if (scenario === "switch-fail-restores-healthy-hub") {
     }
   }
 
-  // Drain any in-flight hub A restore (including stale restores after a superseding switch).
-  await new Promise(resolve => setTimeout(resolve, 25));
-  if (hubARestoreDeferred) {
-    hubARestoreDeferred.resolve();
-    seededSteps++;
-  }
-  await new Promise(resolve => setTimeout(resolve, 40));
+  // Drain any in-flight hub A restore (including restores started via deferred rollback after switch failure).
+  const drainPendingRestore = async label => {
+    const deadline = Date.now() + 4000;
+    let stableTurns = 0;
+    let lastSeq = state.asyncActivitySeq;
+    while (Date.now() < deadline) {
+      if (state.startupErrors.length) {
+        throw new Error("Startup error while draining " + label + ": " + state.startupErrors.join(" | "));
+      }
+      if (pendingHubARestores.length > 0) {
+        while (pendingHubARestores.length > 0) {
+          pendingHubARestores.shift().resolve();
+          seededSteps++;
+        }
+        stableTurns = 0;
+        lastSeq = state.asyncActivitySeq;
+        await flushTurn();
+        continue;
+      }
+      await flushTurn();
+      if (pendingHubARestores.length > 0) continue;
+      const seq = state.asyncActivitySeq;
+      if (activeAsyncOps() === 0 && seq === lastSeq) {
+        stableTurns++;
+        if (stableTurns >= 3) return;
+      } else {
+        stableTurns = 0;
+        lastSeq = seq;
+        if (activeAsyncOps() > 0) {
+          await waitForActivity(Math.min(25, Math.max(1, deadline - Date.now())));
+        }
+      }
+    }
+    throw new Error("Timed out draining seeded restore: " + label);
+  };
+  await drainPendingRestore("seeded restore drain");
   for (const w of liveSetups()) {
     w.close();
     seededSteps++;
   }
-  await new Promise(resolve => setTimeout(resolve, 50));
+  await drainPendingRestore("seeded post-close drain");
 }
 
 let savedHub;
@@ -923,6 +1387,7 @@ parentPort.postMessage({
   hostCount: state.hosts.filter(h => !h.isDestroyed()).length,
   themeListeners: nativeTheme.listenerCount("updated"),
   hubALoadCount: state.loadCounts.get(HUB_A) ?? 0,
+  hubBLoadCount: state.loadCounts.get(HUB_B) ?? 0,
   savedHub,
   connectResult,
   secondConnectResult,
@@ -1099,11 +1564,176 @@ test("delayed setup persistence failure does not quit or abort an active hub swi
   assert.equal(onboardingQuit.liveSetupCount, 0);
 });
 
+test("sequential same-hub Settings retries fence deferredSetupRollback by setup attempt and supersede stale rollbacks", async () => {
+  const hubA = "https://hub-a.example.test/";
+  const hubB = "https://hub-b.example.test/";
+  const expectedPartitionA = hubPartition(parseHubAddress(hubA));
+  const expectedPartitionB = hubPartition(parseHubAddress(hubB));
+
+  // 1. Older attempt fails during active multi-hub switch, then newer same-generation retry succeeds, then switch fails:
+  //    newer successful save must supersede the older attempt's rollback so visible hub stays HUB_B (matching disk).
+  const superseded = await runMainScenario("sequential-same-hub-retry-succeeds-supersedes-stale-deferred-rollback", { hub: hubA });
+  assert.equal(superseded.connectResult?.ok, false);
+  assert.equal(superseded.secondConnectResult?.ok, true);
+  assert.equal(superseded.switchResult?.ok, false);
+  assert.equal(superseded.quitDuringSwitch, 0);
+  assert.equal(superseded.quitCalls, 0);
+  assert.equal(superseded.savedHub, hubB);
+  assert.equal(superseded.liveViews.length, 1);
+  assert.equal(superseded.liveViews[0]?.url, hubB, "newer same-generation save must supersede stale deferred rollback");
+  assert.equal(superseded.liveViews[0]?.partition, expectedPartitionB);
+  assert.equal(superseded.liveViews[0]?.visible, true);
+  assert.equal(superseded.hubBLoadCount, 1, "superseded older failure must not destroy and reload the live HUB_B window");
+
+  // 2. Newer same-generation retry succeeds first, then older pending attempt rejects during active switch, then switch fails:
+  //    stale older failure must not register or execute a rollback over the already-persisted HUB_B.
+  const staleIgnored = await runMainScenario("sequential-same-hub-retry-newer-succeeds-before-older-fails", { hub: hubA });
+  assert.equal(staleIgnored.secondConnectResult?.ok, true);
+  assert.equal(staleIgnored.connectResult?.ok, false);
+  assert.equal(staleIgnored.switchResult?.ok, false);
+  assert.equal(staleIgnored.quitDuringSwitch, 0);
+  assert.equal(staleIgnored.quitCalls, 0);
+  assert.equal(staleIgnored.savedHub, hubB);
+  assert.equal(staleIgnored.liveViews.length, 1);
+  assert.equal(staleIgnored.liveViews[0]?.url, hubB, "older failure after newer save must not roll back persisted HUB_B");
+  assert.equal(staleIgnored.liveViews[0]?.partition, expectedPartitionB);
+  assert.equal(staleIgnored.liveViews[0]?.visible, true);
+  assert.equal(staleIgnored.hubBLoadCount, 1, "stale older failure must not destroy and reload the persisted HUB_B window");
+
+  // 3. Both sequential same-generation attempts fail during active switch, then switch fails:
+  //    neither attempt persisted HUB_B, so rollback must restore the last persisted primary (HUB_A), not unpersisted HUB_B.
+  const bothFailed = await runMainScenario("sequential-same-hub-retry-both-fail-restores-last-persisted-primary", { hub: hubA });
+  assert.equal(bothFailed.connectResult?.ok, false);
+  assert.equal(bothFailed.secondConnectResult?.ok, false);
+  assert.equal(bothFailed.switchResult?.ok, false);
+  assert.equal(bothFailed.quitDuringSwitch, 0);
+  assert.equal(bothFailed.quitCalls, 0);
+  assert.equal(bothFailed.savedHub, hubA);
+  assert.equal(bothFailed.liveViews.length, 1);
+  assert.equal(bothFailed.liveViews[0]?.url, hubA, "double same-generation failure must restore the last persisted primary HUB_A");
+  assert.equal(bothFailed.liveViews[0]?.partition, expectedPartitionA);
+  assert.equal(bothFailed.liveViews[0]?.visible, true);
+
+  // 4. Older attempt succeeds first (persisting HUB_B), then newer retry fails during active switch, then switch fails:
+  //    visible hub must stay consistent with the persisted HUB_B rather than rolling back to HUB_A.
+  const olderSaved = await runMainScenario("sequential-same-hub-retry-older-succeeds-newer-fails-keeps-persisted-hub", { hub: hubA });
+  assert.equal(olderSaved.connectResult?.ok, true);
+  assert.equal(olderSaved.secondConnectResult?.ok, false);
+  assert.equal(olderSaved.switchResult?.ok, false);
+  assert.equal(olderSaved.quitDuringSwitch, 0);
+  assert.equal(olderSaved.quitCalls, 0);
+  assert.equal(olderSaved.savedHub, hubB);
+  assert.equal(olderSaved.liveViews.length, 1);
+  assert.equal(olderSaved.liveViews[0]?.url, hubB, "failed retry after earlier same-generation save persisted must keep HUB_B");
+  assert.equal(olderSaved.liveViews[0]?.partition, expectedPartitionB);
+  assert.equal(olderSaved.liveViews[0]?.visible, true);
+
+  // 5. Newer attempt fails first during active switch, then older pending save succeeds (persisting HUB_B), then switch fails:
+  //    deferred rollback resolves the now-persisted HUB_B target instead of stale HUB_A.
+  const lateOlderSaved = await runMainScenario("sequential-same-hub-retry-newer-fails-then-older-succeeds-keeps-persisted-hub", { hub: hubA });
+  assert.equal(lateOlderSaved.secondConnectResult?.ok, false);
+  assert.equal(lateOlderSaved.connectResult?.ok, true);
+  assert.equal(lateOlderSaved.switchResult?.ok, false);
+  assert.equal(lateOlderSaved.quitDuringSwitch, 0);
+  assert.equal(lateOlderSaved.quitCalls, 0);
+  assert.equal(lateOlderSaved.savedHub, hubB);
+  assert.equal(lateOlderSaved.liveViews.length, 1);
+  assert.equal(lateOlderSaved.liveViews[0]?.url, hubB, "late same-generation save persisting HUB_B must prevent rollback to stale HUB_A");
+  assert.equal(lateOlderSaved.liveViews[0]?.partition, expectedPartitionB);
+  assert.equal(lateOlderSaved.liveViews[0]?.visible, true);
+
+  // 6. Older attempt fails during active switch, switch fails while newer retry is STILL pending, then newer retry succeeds:
+  //    attempt fencing must keep the older failure from rolling back HUB_B to HUB_A before the newer retry persists HUB_B.
+  const olderFailBeforeNewerSettles = await runMainScenario("sequential-same-hub-retry-older-fails-before-switch-fails-then-newer-succeeds", { hub: hubA });
+  assert.equal(olderFailBeforeNewerSettles.connectResult?.ok, false);
+  assert.equal(olderFailBeforeNewerSettles.secondConnectResult?.ok, true);
+  assert.equal(olderFailBeforeNewerSettles.switchResult?.ok, false);
+  assert.equal(olderFailBeforeNewerSettles.quitDuringSwitch, 0);
+  assert.equal(olderFailBeforeNewerSettles.quitCalls, 0);
+  assert.equal(olderFailBeforeNewerSettles.savedHub, hubB);
+  assert.equal(olderFailBeforeNewerSettles.liveViews.length, 1);
+  assert.equal(olderFailBeforeNewerSettles.liveViews[0]?.url, hubB, "older attempt failure must not roll back to HUB_A while newer same-generation retry is still pending");
+  assert.equal(olderFailBeforeNewerSettles.liveViews[0]?.partition, expectedPartitionB);
+  assert.equal(olderFailBeforeNewerSettles.liveViews[0]?.visible, true);
+  assert.equal(olderFailBeforeNewerSettles.hubBLoadCount, 1);
+});
+
+test("cross-generation setup retries anchor rollback to the last persisted hub and reconcile late saves", async () => {
+  const hubA = "https://hub-a.example.test/";
+  const hubC = "https://hub-c.example.test/";
+  const expectedPartitionA = hubPartition(parseHubAddress(hubA));
+  const expectedPartitionC = hubPartition(parseHubAddress(hubC));
+
+  // 1. Seed 2208 regression: persisted A -> C persist pending -> B (new generation) load fails -> C persist fails.
+  //    Rollback must restore persisted HUB_A, never unpersisted HUB_C.
+  const bothUnpersistedFailed = await runMainScenario("cross-gen-retry-new-load-fails-then-old-persist-fails-restores-persisted-hub", { hub: hubA });
+  assert.equal(bothUnpersistedFailed.secondConnectResult?.ok, false);
+  assert.equal(bothUnpersistedFailed.connectResult?.ok, false);
+  assert.equal(bothUnpersistedFailed.quitCalls, 0);
+  assert.equal(bothUnpersistedFailed.savedHub, hubA);
+  assert.equal(bothUnpersistedFailed.liveViews.length, 1);
+  assert.equal(bothUnpersistedFailed.liveViews[0]?.url, hubA, "cross-generation rollback must restore persisted HUB_A instead of unpersisted HUB_C");
+  assert.equal(bothUnpersistedFailed.liveViews[0]?.partition, expectedPartitionA);
+  assert.equal(bothUnpersistedFailed.liveViews[0]?.visible, true);
+
+  // 2. Reverse settlement: persisted A -> C persist pending -> B load fails (rolls back to A) -> C persist later succeeds.
+  //    Late persisted save must reconcile visible hub to HUB_C so live hub matches disk.
+  const latePersistSucceeded = await runMainScenario("cross-gen-retry-new-load-fails-then-old-persist-succeeds-reconciles-to-persisted-hub", { hub: hubA });
+  assert.equal(latePersistSucceeded.secondConnectResult?.ok, false);
+  assert.equal(latePersistSucceeded.quitCalls, 0);
+  assert.equal(latePersistSucceeded.savedHub, hubC);
+  assert.equal(latePersistSucceeded.liveViews.length, 1);
+  assert.equal(latePersistSucceeded.liveViews[0]?.url, hubC, "late cross-generation save settling on disk must reconcile visible hub to HUB_C");
+  assert.equal(latePersistSucceeded.liveViews[0]?.partition, expectedPartitionC);
+  assert.equal(latePersistSucceeded.liveViews[0]?.visible, true);
+
+  // 3. Early settlement: persisted A -> C persist pending -> B pending load -> C persist succeeds -> B load fails.
+  //    Rollback must restore the now-persisted HUB_C.
+  const earlyPersistSucceeded = await runMainScenario("cross-gen-retry-old-persist-succeeds-before-new-load-fails-restores-persisted-hub", { hub: hubA });
+  assert.equal(earlyPersistSucceeded.secondConnectResult?.ok, false);
+  assert.equal(earlyPersistSucceeded.quitCalls, 0);
+  assert.equal(earlyPersistSucceeded.savedHub, hubC);
+  assert.equal(earlyPersistSucceeded.liveViews.length, 1);
+  assert.equal(earlyPersistSucceeded.liveViews[0]?.url, hubC, "cross-generation rollback after C persisted must restore HUB_C");
+  assert.equal(earlyPersistSucceeded.liveViews[0]?.partition, expectedPartitionC);
+  assert.equal(earlyPersistSucceeded.liveViews[0]?.visible, true);
+});
+
+test("closing settings during a same-hub retry pending load rolls back to the last persisted hub", async () => {
+  const hubA = "https://hub-a.example.test/";
+  const expectedPartitionA = hubPartition(parseHubAddress(hubA));
+
+  const result = await runMainScenario("same-hub-retry-close-settings-during-pending-load-restores-persisted-hub", { hub: hubA });
+  assert.equal(result.secondConnectResult?.ok, false);
+  assert.equal(result.connectResult?.ok, false);
+  assert.equal(result.quitCalls, 0);
+  assert.equal(result.liveSetupCount, 0);
+  assert.equal(result.savedHub, hubA);
+  assert.equal(result.liveViews.length, 1);
+  assert.equal(result.liveViews[0]?.url, hubA, "closing settings during a same-hub retry pending load must restore persisted HUB_A, not unpersisted HUB_B");
+  assert.equal(result.liveViews[0]?.partition, expectedPartitionA);
+  assert.equal(result.liveViews[0]?.visible, true);
+});
+
+test("recovery harness waits for lifecycle completion and quiescence even when restore store().read() is slow", async () => {
+  const hubA = "https://hub-a.example.test/";
+  const expectedPartition = hubPartition(parseHubAddress(hubA));
+  const result = await runMainScenario("switch-fail-restores-healthy-hub-with-slow-store-read", { hub: hubA });
+  assert.equal(result.connectResult?.ok, false);
+  assert.equal(result.quitCalls, 0);
+  assert.equal(result.liveViews.length, 1, "lifecycle waitFor + quiescence must wait past a 180 ms store().read() delay");
+  assert.equal(result.liveViews[0]?.url, hubA);
+  assert.equal(result.liveViews[0]?.partition, expectedPartition);
+  assert.equal(result.liveViews[0]?.visible, true);
+  assert.equal(result.hostVisible, true);
+  assert.equal(result.savedHub, hubA);
+});
+
 async function flushMicrotasks(turns = 8): Promise<void> {
   for (let i = 0; i < turns; i++) await Promise.resolve();
 }
 
-test("bounded seeded rollback FSM model: 250 random interleavings preserve single-window, generation fence, switch non-quit, partition and liveness invariants", async () => {
+test("bounded seeded rollback FSM model: 5000 random interleavings preserve single-window, generation fence, setup attempt fence, cross-generation persistence truth, switch non-quit, partition and liveness invariants", async () => {
   const HUBS = [
     parseHubAddress("https://hub-a.example.test/"),
     parseHubAddress("https://hub-b.example.test/"),
@@ -1113,6 +1743,12 @@ test("bounded seeded rollback FSM model: 250 random interleavings preserve singl
   const coverage = {
     persistFailWhileSwitchingThenCommit: 0,
     persistFailWhileSwitchingThenFail: 0,
+    sameGenRetryOverlapped: 0,
+    sameGenStaleFailureIgnored: 0,
+    sameGenSaveSupersededRollback: 0,
+    sameGenRetryCloseDuringPendingLoad: 0,
+    crossGenPendingPersistRollback: 0,
+    crossGenLateSaveReconciled: 0,
     setupCloseDuringPendingLoad: 0,
     setupCloseDuringPendingRestore: 0,
     staleRestoreSettled: 0,
@@ -1128,12 +1764,19 @@ test("bounded seeded rollback FSM model: 250 random interleavings preserve singl
     destroyed: boolean;
   }
 
+  interface SimRollbackTarget {
+    readonly hub: HubAddress | undefined;
+    readonly connectionFailed: boolean;
+  }
+
   interface SimAttempt {
+    readonly id: number;
     generation: number;
     readonly next: HubAddress;
-    readonly previousHub: HubAddress | undefined;
-    readonly previousConnectionFailed: boolean;
+    previousHub: HubAddress | undefined;
+    previousConnectionFailed: boolean;
     persisting: boolean;
+    readonly sameLiveHub: boolean;
   }
 
   interface PendingRestore {
@@ -1143,11 +1786,20 @@ test("bounded seeded rollback FSM model: 250 random interleavings preserve singl
     resolve: (ok: boolean) => void;
   }
 
-  for (let seed = 1; seed <= 250; seed++) {
+  interface PendingSetupPersist {
+    readonly attempt: SimAttempt;
+    readonly generation: number;
+    readonly target: HubAddress;
+    readonly loadedWindow: SimWindow;
+    settled: boolean;
+  }
+
+  for (let seed = 1; seed <= 5000; seed++) {
     const nextRand = seeded(seed);
     const hubWindow = new HubWindowLifecycle<SimWindow | undefined>();
     const liveMainWindows = new Set<SimWindow>();
     let nextWindowId = 1;
+    let nextSetupAttemptId = 0;
 
     const initialMode = seed % 3; // 0: healthy hub A, 1: offline recovery hub A, 2: onboarding
     let hub: HubAddress | undefined = initialMode === 2 ? undefined : HUBS[0];
@@ -1160,8 +1812,30 @@ test("bounded seeded rollback FSM model: 250 random interleavings preserve singl
     let quitDuringSwitch = 0;
     let setupOpen = initialMode !== 0;
     let restoringHubGeneration: number | undefined;
-    let deferredSetupRollback: (() => void) | undefined;
+    let latestSetupAttempt: { readonly id: number; readonly generation: number; readonly hubHref: string } | undefined;
+    let lastPersistedHub: SimRollbackTarget = { hub, connectionFailed };
+    let pendingPersistedReconcile = false;
+    let deferredSetupRollback: { readonly attemptId: number; readonly generation: number; readonly hubHref: string; readonly run: () => void } | undefined;
     let activeConnection: SimAttempt | undefined;
+
+    const isCurrentSetupAttempt = (attemptId: number, generation: number, hubHref: string) =>
+      generation === hubWindow.generation &&
+      hub?.url.href === hubHref &&
+      latestSetupAttempt?.id === attemptId &&
+      latestSetupAttempt.generation === generation &&
+      latestSetupAttempt.hubHref === hubHref;
+
+    const clearSetupAttemptState = () => {
+      latestSetupAttempt = undefined;
+      deferredSetupRollback = undefined;
+      pendingPersistedReconcile = false;
+    };
+
+    const recordPersistedHub = (persisted: HubAddress | undefined, failed = false) => {
+      lastPersistedHub = { hub: persisted, connectionFailed: failed };
+    };
+
+    const resolveSetupRollbackTarget = (): SimRollbackTarget => lastPersistedHub;
 
     const createWindow = (owner: HubAddress): SimWindow => {
       const win: SimWindow = { id: nextWindowId++, hub: owner, partition: hubPartition(owner), destroyed: false };
@@ -1182,7 +1856,7 @@ test("bounded seeded rollback FSM model: 250 random interleavings preserve singl
       quitCalls++;
       quitting = true;
       restoringHubGeneration = undefined;
-      deferredSetupRollback = undefined;
+      clearSetupAttemptState();
       setupOpen = false;
       for (const w of [...liveMainWindows]) destroyWindow(w);
     };
@@ -1198,13 +1872,7 @@ test("bounded seeded rollback FSM model: 250 random interleavings preserve singl
       readonly candidate: SimWindow;
       settled: boolean;
     } | undefined;
-    let pendingSetupPersist: {
-      readonly attempt: SimAttempt;
-      readonly generation: number;
-      readonly target: HubAddress;
-      readonly loadedWindow: SimWindow;
-      settled: boolean;
-    } | undefined;
+    const pendingSetupPersists: PendingSetupPersist[] = [];
 
     const startRestorePreviousHub = (expectedHub: HubAddress, expectedGeneration: number) => {
       restoringHubGeneration = expectedGeneration;
@@ -1241,6 +1909,9 @@ test("bounded seeded rollback FSM model: 250 random interleavings preserve singl
         restored => {
           if (restoringHubGeneration === expectedGeneration) restoringHubGeneration = undefined;
           if (restored && !restored.destroyed) {
+            if (lastPersistedHub.hub?.url.href === expectedHub.url.href && lastPersistedHub.connectionFailed) {
+              lastPersistedHub = { ...lastPersistedHub, connectionFailed: false };
+            }
             coverage.restoreSucceeded++;
             assert.equal(restored.hub.url.href, expectedHub.url.href, `seed=${seed}: restored window hub mismatch`);
             assert.equal(restored.partition, hubPartition(expectedHub), `seed=${seed}: restored window partition mismatch`);
@@ -1261,6 +1932,9 @@ test("bounded seeded rollback FSM model: 250 random interleavings preserve singl
         },
         () => {
           if (restoringHubGeneration === expectedGeneration) restoringHubGeneration = undefined;
+          if (hub === expectedHub && hubWindow.generation === expectedGeneration && lastPersistedHub.hub?.url.href === expectedHub.url.href) {
+            lastPersistedHub = { ...lastPersistedHub, connectionFailed: true };
+          }
           if (
             !quitting &&
             !switchingHub &&
@@ -1275,6 +1949,38 @@ test("bounded seeded rollback FSM model: 250 random interleavings preserve singl
           }
         },
       );
+    };
+
+    const reconcileToPersistedHub = () => {
+      if (quitting || switchingHub || latestSetupAttempt) return;
+      const target = lastPersistedHub;
+      const sameHub = hub?.url.href === target.hub?.url.href;
+      const liveOrRestoring = Boolean(
+        (mainWindow && !mainWindow.destroyed) ||
+        (hubWindow.pending && restoringHubGeneration === hubWindow.generation),
+      );
+      if (sameHub && (!target.hub || target.connectionFailed || liveOrRestoring)) return;
+      coverage.crossGenLateSaveReconciled++;
+      hub = target.hub;
+      connectionFailed = target.connectionFailed;
+      const restoreGeneration = hubWindow.replace();
+      destroyWindow(mainWindow);
+      if (canRestorePreviousHub(target.hub, target.connectionFailed)) {
+        startRestorePreviousHub(target.hub, restoreGeneration);
+      } else if (!quitting && !switchingHub && !setupOpen) {
+        quitting = true;
+        appQuit();
+      }
+    };
+
+    const finishAttemptLifecycle = (attemptId: number) => {
+      if (latestSetupAttempt?.id === attemptId && deferredSetupRollback?.attemptId !== attemptId) {
+        latestSetupAttempt = undefined;
+        if (!quitting && !switchingHub && pendingPersistedReconcile) {
+          pendingPersistedReconcile = false;
+          reconcileToPersistedHub();
+        }
+      }
     };
 
     // Real HubSwitcher driving multi-hub switches with explicit open/persist gates for interleaving.
@@ -1292,7 +1998,13 @@ test("bounded seeded rollback FSM model: 250 random interleavings preserve singl
         if (!value) {
           const rollback = deferredSetupRollback;
           deferredSetupRollback = undefined;
-          if (rollback && !quitting) rollback();
+          if (rollback && !quitting && isCurrentSetupAttempt(rollback.attemptId, rollback.generation, rollback.hubHref)) {
+            rollback.run();
+          }
+          if (pendingPersistedReconcile) {
+            pendingPersistedReconcile = false;
+            reconcileToPersistedHub();
+          }
         }
       },
       resolve: async target => ({ hub: target, route: undefined }),
@@ -1301,7 +2013,15 @@ test("bounded seeded rollback FSM model: 250 random interleavings preserve singl
         pendingSwitchOpen = { target, resolve, reject };
       }),
       persist: target => new Promise<void>((resolve, reject) => {
-        pendingSwitchPersist = { target, resolve, reject };
+        pendingSwitchPersist = {
+          target,
+          resolve: () => {
+            savedHub = target.hub;
+            recordPersistedHub(target.hub, false);
+            resolve();
+          },
+          reject,
+        };
       }),
       commit: () => {
         const target = stagedSwitchTarget;
@@ -1310,9 +2030,9 @@ test("bounded seeded rollback FSM model: 250 random interleavings preserve singl
         destroyWindow(mainWindow);
         const committed = createWindow(target.hub);
         hub = target.hub;
-        savedHub = target.hub;
         mainWindow = committed;
         connectionFailed = false;
+        clearSetupAttemptState();
         hubWindow.replace();
         if (persistFailedWhileSwitching) {
           coverage.persistFailWhileSwitchingThenCommit++;
@@ -1328,6 +2048,8 @@ test("bounded seeded rollback FSM model: 250 random interleavings preserve singl
       },
       recovery: async () => {
         destroyWindow(mainWindow);
+        lastPersistedHub = { ...lastPersistedHub, connectionFailed: true };
+        clearSetupAttemptState();
         hubWindow.replace();
         connectionFailed = true;
         if (!quitting) setupOpen = true;
@@ -1343,11 +2065,23 @@ test("bounded seeded rollback FSM model: 250 random interleavings preserve singl
       pendingSetupLoad = undefined;
       const { attempt, generation, target, candidate } = pending;
       if (!ok) {
-        destroyWindow(candidate);
-        if (generation !== hubWindow.generation || hub?.url.href !== target.url.href || switchingHub) {
+        if (candidate !== mainWindow || !candidate.destroyed) {
+          if (mainWindow === candidate && generation === hubWindow.generation && hub?.url.href === target.url.href) {
+            destroyWindow(candidate);
+          }
+        }
+        if (generation !== hubWindow.generation || hub?.url.href !== target.url.href || switchingHub || !isCurrentSetupAttempt(attempt.id, generation, target.url.href)) {
           if (activeConnection === attempt) activeConnection = undefined;
+          finishAttemptLifecycle(attempt.id);
           return;
         }
+        const resolved = resolveSetupRollbackTarget();
+        if (pendingSetupPersists.some(p => !p.settled && p.generation !== generation)) {
+          coverage.crossGenPendingPersistRollback++;
+        }
+        attempt.previousHub = resolved.hub;
+        attempt.previousConnectionFailed = resolved.connectionFailed;
+        clearSetupAttemptState();
         destroyWindow(mainWindow);
         hub = attempt.previousHub;
         connectionFailed = attempt.previousConnectionFailed;
@@ -1361,27 +2095,34 @@ test("bounded seeded rollback FSM model: 250 random interleavings preserve singl
         }
         return;
       }
-      if (quitting || generation !== hubWindow.generation || hub?.url.href !== target.url.href || candidate.destroyed || mainWindow !== candidate) {
-        destroyWindow(candidate);
+      if (quitting || generation !== hubWindow.generation || hub?.url.href !== target.url.href || !isCurrentSetupAttempt(attempt.id, generation, target.url.href) || candidate.destroyed || mainWindow !== candidate) {
         if (activeConnection === attempt) activeConnection = undefined;
+        finishAttemptLifecycle(attempt.id);
         return;
       }
       connectionFailed = false;
       attempt.persisting = true;
-      pendingSetupPersist = { attempt, generation, target, loadedWindow: candidate, settled: false };
+      pendingSetupPersists.push({ attempt, generation, target, loadedWindow: candidate, settled: false });
     };
 
-    const settleSetupPersist = (ok: boolean) => {
-      const pending = pendingSetupPersist;
-      if (!pending || pending.settled) return;
+    const settleSetupPersist = (pending: PendingSetupPersist, ok: boolean) => {
+      if (pending.settled) return;
       pending.settled = true;
-      pendingSetupPersist = undefined;
+      const idx = pendingSetupPersists.indexOf(pending);
+      if (idx >= 0) pendingSetupPersists.splice(idx, 1);
       const { attempt, generation, target, loadedWindow } = pending;
       if (!ok) {
         const rollbackUnpersistedHub = () => {
-          if (generation !== hubWindow.generation || hub?.url.href !== target.url.href) return;
+          if (!isCurrentSetupAttempt(attempt.id, generation, target.url.href)) return;
+          const resolved = resolveSetupRollbackTarget();
+          attempt.previousHub = resolved.hub;
+          attempt.previousConnectionFailed = resolved.connectionFailed;
+          clearSetupAttemptState();
           hub = attempt.previousHub;
           connectionFailed = attempt.previousConnectionFailed;
+          if (attempt.previousHub?.url.href === target.url.href && !attempt.previousConnectionFailed && mainWindow && !mainWindow.destroyed) {
+            return;
+          }
           const restoreGeneration = hubWindow.replace();
           destroyWindow(mainWindow);
           if (canRestorePreviousHub(attempt.previousHub, attempt.previousConnectionFailed)) {
@@ -1391,23 +2132,43 @@ test("bounded seeded rollback FSM model: 250 random interleavings preserve singl
             appQuit();
           }
         };
-        if (generation === hubWindow.generation && hub?.url.href === target.url.href) {
+        if (isCurrentSetupAttempt(attempt.id, generation, target.url.href)) {
           if (switchingHub) {
             persistFailedWhileSwitching = true;
-            deferredSetupRollback = rollbackUnpersistedHub;
+            if (!deferredSetupRollback || deferredSetupRollback.generation !== generation || attempt.id >= deferredSetupRollback.attemptId) {
+              deferredSetupRollback = { attemptId: attempt.id, generation, hubHref: target.url.href, run: rollbackUnpersistedHub };
+            }
           } else {
             rollbackUnpersistedHub();
           }
+        } else if (generation === hubWindow.generation && hub?.url.href === target.url.href) {
+          coverage.sameGenStaleFailureIgnored++;
         }
         if (activeConnection === attempt) activeConnection = undefined;
+        finishAttemptLifecycle(attempt.id);
         return;
       }
-      savedHub = target;
+      if (!quitting) {
+        savedHub = target;
+        recordPersistedHub(target, false);
+        if (generation === hubWindow.generation && hub?.url.href === target.url.href) {
+          if (deferredSetupRollback && deferredSetupRollback.generation === generation && (deferredSetupRollback.attemptId <= attempt.id || deferredSetupRollback.hubHref === target.url.href)) {
+            deferredSetupRollback = undefined;
+            coverage.sameGenSaveSupersededRollback++;
+          }
+        } else if (switchingHub) {
+          pendingPersistedReconcile = true;
+        } else if (!latestSetupAttempt) {
+          reconcileToPersistedHub();
+        }
+      }
       if (generation !== hubWindow.generation || hub?.url.href !== target.url.href || loadedWindow !== mainWindow || loadedWindow.destroyed) {
         if (activeConnection === attempt) activeConnection = undefined;
+        finishAttemptLifecycle(attempt.id);
         return;
       }
       if (activeConnection === attempt) activeConnection = undefined;
+      finishAttemptLifecycle(attempt.id);
       setupOpen = false;
     };
 
@@ -1418,10 +2179,16 @@ test("bounded seeded rollback FSM model: 250 random interleavings preserve singl
       const attempt = activeConnection;
       if (attempt && !attempt.persisting) {
         coverage.setupCloseDuringPendingLoad++;
+        if (attempt.sameLiveHub) coverage.sameGenRetryCloseDuringPendingLoad++;
         activeConnection = undefined;
         const currentGeneration = attempt.generation === hubWindow.generation;
         const currentOwner = hub === attempt.next || hub === attempt.previousHub;
-        if (currentGeneration && currentOwner && !switchingHub) {
+        const currentAttempt = isCurrentSetupAttempt(attempt.id, attempt.generation, attempt.next.url.href);
+        if (currentGeneration && currentOwner && currentAttempt && !switchingHub) {
+          const resolved = resolveSetupRollbackTarget();
+          attempt.previousHub = resolved.hub;
+          attempt.previousConnectionFailed = resolved.connectionFailed;
+          clearSetupAttemptState();
           hub = attempt.previousHub;
           connectionFailed = attempt.previousConnectionFailed;
           const restoreGeneration = hubWindow.replace();
@@ -1443,6 +2210,7 @@ test("bounded seeded rollback FSM model: 250 random interleavings preserve singl
           if (restoringHubGeneration === hubWindow.generation) coverage.setupCloseDuringPendingRestore++;
           return;
         }
+        clearSetupAttemptState();
         hubWindow.replace();
         destroyWindow(mainWindow);
         quitting = true;
@@ -1463,36 +2231,68 @@ test("bounded seeded rollback FSM model: 250 random interleavings preserve singl
       }
     };
 
-    const steps = 20;
+    const steps = 28;
     for (let step = 0; step < steps && !quitting; step++) {
       const action = nextRand(11);
       const prevQuitCalls = quitCalls;
       const wasSwitching = switchingHub;
 
       if (action === 0) {
-        // Open settings/setup if not switching
-        if (!switchingHub && !quitting) setupOpen = true;
+        // Open settings/setup if not switching (including while an older Settings window's store().update is still pending!)
+        if (!switchingHub && !quitting) {
+          if (!setupOpen) activeConnection = undefined;
+          setupOpen = true;
+        }
       } else if (action === 1 || action === 2) {
-        // Start setup switch (also exercises superseding an in-flight restore)
-        if (setupOpen && !switchingHub && !pendingSetupLoad && !pendingSetupPersist) {
-          const target = HUBS[1 + nextRand(2)]!;
+        // Start setup switch (including same-hub retry keeping the same generation while an older persist is still pending!)
+        if (setupOpen && !switchingHub && !pendingSetupLoad && !activeConnection) {
+          const retrySameHub = mainWindow && !mainWindow.destroyed && hub && pendingSetupPersists.some(p => p.generation === hubWindow.generation && p.target.url.href === hub!.url.href) && nextRand(2) === 0;
+          const target = retrySameHub ? hub! : HUBS[1 + nextRand(2)]!;
+          const sameLiveHub = Boolean(mainWindow && !mainWindow.destroyed && mainWindow.hub.url.href === target.url.href);
+          const attemptId = ++nextSetupAttemptId;
           const previousHub = hub;
           const previousConnectionFailed = connectionFailed;
-          destroyWindow(mainWindow);
-          const generation = hubWindow.replace();
-          hub = target;
-          const attempt: SimAttempt = { generation, next: target, previousHub, previousConnectionFailed, persisting: false };
+          let generation: number;
+          let candidate: SimWindow;
+          if (sameLiveHub) {
+            generation = hubWindow.generation;
+            candidate = mainWindow!;
+            if (pendingSetupPersists.some(p => p.generation === generation && p.target.url.href === target.url.href)) {
+              coverage.sameGenRetryOverlapped++;
+            }
+          } else {
+            destroyWindow(mainWindow);
+            clearSetupAttemptState();
+            generation = hubWindow.replace();
+            hub = target;
+            candidate = createWindow(target);
+            mainWindow = candidate;
+          }
+          latestSetupAttempt = { id: attemptId, generation, hubHref: target.url.href };
+          pendingPersistedReconcile = false;
+          if (deferredSetupRollback && (deferredSetupRollback.generation !== generation || deferredSetupRollback.attemptId < attemptId)) {
+            deferredSetupRollback = undefined;
+            coverage.sameGenSaveSupersededRollback++;
+          }
+          const attempt: SimAttempt = { id: attemptId, generation, next: target, previousHub, previousConnectionFailed, persisting: false, sameLiveHub };
           activeConnection = attempt;
-          const candidate = createWindow(target);
-          mainWindow = candidate;
-          pendingSetupLoad = { attempt, generation, target, candidate, settled: false };
+          if (sameLiveHub && nextRand(2) === 0) {
+            // Plain URL retry on reused mainWindow enters persistence immediately; token/pin retries enter pendingSetupLoad.
+            attempt.persisting = true;
+            pendingSetupPersists.push({ attempt, generation, target, loadedWindow: candidate, settled: false });
+          } else {
+            pendingSetupLoad = { attempt, generation, target, candidate, settled: false };
+          }
         }
       } else if (action === 3) {
         // Setup load succeeds or fails
         if (pendingSetupLoad) settleSetupLoad(nextRand(2) === 0);
       } else if (action === 4) {
-        // Setup persist succeeds or fails
-        if (pendingSetupPersist) settleSetupPersist(nextRand(3) === 0);
+        // Settle any pending setup persist (in arbitrary order when multiple saves overlap!)
+        if (pendingSetupPersists.length > 0) {
+          const picked = pendingSetupPersists[nextRand(pendingSetupPersists.length)]!;
+          settleSetupPersist(picked, nextRand(3) === 0);
+        }
       } else if (action === 5) {
         // Close setup
         closeSetup();
@@ -1518,7 +2318,7 @@ test("bounded seeded rollback FSM model: 250 random interleavings preserve singl
           }
         }
       } else if (action === 7 || action === 8) {
-        // Start multi-hub HubSwitcher when setup is closed and a usable main window exists (including while setup persist is pending!)
+        // Start multi-hub HubSwitcher when setup is closed and a usable main window exists (including while setup persists are pending!)
         if (!setupOpen && !switchingHub && mainWindow && !mainWindow.destroyed && hub) {
           const target = HUBS.find(candidate => candidate.url.href !== hub!.url.href) ?? HUBS[2];
           void hubSwitcher.switchHub(target.url.href);
@@ -1546,7 +2346,7 @@ test("bounded seeded rollback FSM model: 250 random interleavings preserve singl
           externalBeforeQuit = true;
           quitting = true;
           restoringHubGeneration = undefined;
-          deferredSetupRollback = undefined;
+          clearSetupAttemptState();
           setupOpen = false;
           for (const w of [...liveMainWindows]) destroyWindow(w);
         }
@@ -1560,9 +2360,14 @@ test("bounded seeded rollback FSM model: 250 random interleavings preserve singl
 
     // Drain all remaining in-flight operations to quiescence and close setup so liveness invariant can be checked.
     let guard = 0;
-    while (guard++ < 40) {
+    while (guard++ < 80) {
       if (pendingSetupLoad) { settleSetupLoad(nextRand(2) === 0); continue; }
-      if (pendingSetupPersist) { settleSetupPersist(nextRand(2) === 0); continue; }
+      if (pendingSetupPersists.length > 0) {
+        // Allow BOTH success and failure for both same-generation and stale cross-generation persists!
+        const nextPersist = pendingSetupPersists[0]!;
+        settleSetupPersist(nextPersist, nextRand(2) === 0);
+        continue;
+      }
       if (pendingSwitchOpen) {
         const currentOpen = pendingSwitchOpen;
         pendingSwitchOpen = undefined;
@@ -1599,6 +2404,7 @@ test("bounded seeded rollback FSM model: 250 random interleavings preserve singl
     assert.equal(switchingHub, false, `seed=${seed}: switchingHub wedged true at quiescence`);
     assert.equal(restoringHubGeneration, undefined, `seed=${seed}: restoringHubGeneration leaked at quiescence`);
     assert.equal(deferredSetupRollback, undefined, `seed=${seed}: deferredSetupRollback leaked at quiescence`);
+    assert.equal(pendingPersistedReconcile, false, `seed=${seed}: pendingPersistedReconcile leaked at quiescence`);
     if (liveMainWindows.size === 0 && !setupOpen) {
       assert.equal(quitting, true, `seed=${seed}: windowless zombie state with quitting=false`);
       if (!externalBeforeQuit) {
@@ -1609,13 +2415,18 @@ test("bounded seeded rollback FSM model: 250 random interleavings preserve singl
       assert.equal(liveMainWindows.size, 1, `seed=${seed}: non-quitting quiescent app must have one healthy main window`);
       assert.ok(mainWindow && !mainWindow.destroyed, `seed=${seed}: missing mainWindow`);
       assert.equal(mainWindow.partition, hubPartition(mainWindow.hub), `seed=${seed}: final partition mismatch`);
-      assert.equal(savedHub?.url.href, hub?.url.href, `seed=${seed}: live hub drifted from saved hub`);
+      assert.equal(savedHub?.url.href, hub?.url.href, `seed=${seed}: live hub drifted from saved hub (saved=${savedHub?.url.href}, live=${hub?.url.href})`);
     }
   }
 
-  // Non-vacuity gates: prove every critical interleaving class was exercised across the 250 seeds.
+  // Non-vacuity gates: prove every critical interleaving class was exercised across all 5000 seeds.
   assert.ok(coverage.persistFailWhileSwitchingThenCommit > 0, `expected persistFailWhileSwitchingThenCommit > 0, got ${JSON.stringify(coverage)}`);
   assert.ok(coverage.persistFailWhileSwitchingThenFail > 0, `expected persistFailWhileSwitchingThenFail > 0, got ${JSON.stringify(coverage)}`);
+  assert.ok(coverage.sameGenRetryOverlapped > 0, `expected sameGenRetryOverlapped > 0, got ${JSON.stringify(coverage)}`);
+  assert.ok(coverage.sameGenStaleFailureIgnored > 0, `expected sameGenStaleFailureIgnored > 0, got ${JSON.stringify(coverage)}`);
+  assert.ok(coverage.sameGenRetryCloseDuringPendingLoad > 0, `expected sameGenRetryCloseDuringPendingLoad > 0, got ${JSON.stringify(coverage)}`);
+  assert.ok(coverage.crossGenPendingPersistRollback > 0, `expected crossGenPendingPersistRollback > 0, got ${JSON.stringify(coverage)}`);
+  assert.ok(coverage.crossGenLateSaveReconciled > 0, `expected crossGenLateSaveReconciled > 0, got ${JSON.stringify(coverage)}`);
   assert.ok(coverage.setupCloseDuringPendingLoad > 0, `expected setupCloseDuringPendingLoad > 0, got ${JSON.stringify(coverage)}`);
   assert.ok(coverage.setupCloseDuringPendingRestore > 0, `expected setupCloseDuringPendingRestore > 0, got ${JSON.stringify(coverage)}`);
   assert.ok(coverage.staleRestoreSettled > 0, `expected staleRestoreSettled > 0, got ${JSON.stringify(coverage)}`);
@@ -1630,8 +2441,9 @@ test("bounded seeded real-main interleavings preserve all rollback FSM invariant
   let sawActiveSwitchFallback = 0;
   let sawCleanQuit = 0;
   let sawHealthyLiveHub = 0;
+  let sawSequentialRetry = 0;
 
-  for (let seed = 1; seed <= 16; seed++) {
+  for (let seed = 1; seed <= 24; seed++) {
     const initialPrefs = seed % 3 === 2 ? undefined : { hub: hubA };
     const result = await runMainScenario("seeded-fsm-interleaving", initialPrefs, seed);
     const visibleViews = result.liveViews.filter(v => v.visible);
@@ -1654,9 +2466,11 @@ test("bounded seeded real-main interleavings preserve all rollback FSM invariant
 
     if (result.switchResult?.ok === true) sawActiveSwitchCommit++;
     if (result.switchResult?.ok === false) sawActiveSwitchFallback++;
+    if (result.secondConnectResult !== undefined && result.switchResult !== undefined) sawSequentialRetry++;
   }
 
   assert.ok(sawHealthyLiveHub > 0, "real-main seeded suite must exercise healthy surviving/restored hubs");
   assert.ok(sawCleanQuit > 0, "real-main seeded suite must exercise clean windowless quits");
   assert.ok(sawActiveSwitchCommit + sawActiveSwitchFallback > 0, "real-main seeded suite must exercise persist-fail + active-switch races");
+  assert.ok(sawSequentialRetry > 0, "real-main seeded suite must exercise sequential same-hub retries during active switch");
 });
