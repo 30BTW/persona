@@ -132,7 +132,13 @@ func (d Delivery) PrepareDirty(msg assistantwire.FleetSessions, patches bool, di
 // TellArchived sends this delivery's fleet.archived snapshot carrying its wire
 // completeness flag.
 func (d Delivery) TellArchived(part archiveread.Part, hide map[[2]string]bool, attach func(string, []proto.Session), tell func(string, any) error) bool {
-	return d.history.tellArchived(d.machine, part, hide, d.next.incomplete, attach, tell)
+	return d.TellArchivedPatch(part, hide, false, attach, tell)
+}
+
+// TellArchivedPatch sends this delivery's archived rows, using incremental
+// EventFleetArchivedPatch when patch is true and the delivery is complete.
+func (d Delivery) TellArchivedPatch(part archiveread.Part, hide map[[2]string]bool, patch bool, attach func(string, []proto.Session), tell func(string, any) error) bool {
+	return d.history.tellArchived(d.machine, part, hide, d.next.incomplete, patch, attach, tell)
 }
 
 // Begin rejects a snapshot crossing connections without consuming the refresh.

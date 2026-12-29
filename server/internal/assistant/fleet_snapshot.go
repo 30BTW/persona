@@ -3,7 +3,6 @@ package assistant
 import (
 	"context"
 	"encoding/json"
-	"slices"
 	"sort"
 	"time"
 
@@ -12,6 +11,12 @@ import (
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
+func (s *Service) FleetSessionView(id string) (SessionView, bool) {
+	s.fleet.rep.mu.RLock()
+	v, ok := s.fleet.rep.sessions[id]
+	s.fleet.rep.mu.RUnlock()
+	return v, ok
+}
 func (r *fleetReport) tagsKnown() bool {
 	r.mu.RLock()
 	known := r.got || r.seedComplete
@@ -101,10 +106,7 @@ func (s *Service) fleetKeepSnapshot(snap Snapshot) func() {
 	var changed []string
 	// An empty cache can use provisional views until the first complete report.
 	if !snap.Partial || !r.got && len(r.sessions) == 0 {
-		views := make(map[string]SessionView, len(snap.Sessions))
-		for _, v := range snap.Sessions {
-			views[v.SessionID] = v
-		}
+		views := fleetinventory.IndexSessionViews(snap.Sessions)
 		changed = fleetinventory.ChangedMachines(r.sessions, views)
 		r.sessions, r.got = views, !snap.Partial
 	}
@@ -126,27 +128,17 @@ func (s *Service) fleetKeepSnapshot(snap Snapshot) func() {
 	if in := snap.Inbox; in != nil {
 		r.inbox = fleetinventory.IndexInboxAgents(in)
 	}
-	add := func(mid string) {
-		if !slices.Contains(changed, mid) {
-			changed = append(changed, mid)
-		}
-	}
-	for _, mid := range r.unknownTags.Pending(r.got || r.seedComplete) {
-		add(mid)
-	}
+	changed = fleetinventory.AppendUniqueStrings(changed, r.unknownTags.Pending(r.got || r.seedComplete)...)
 	if oldOn != r.workOn || fleetinventory.UnreadInputsChanged(s.agentPrefs().UnreadQuietPolicy().Any(), oldReady, r.got && !r.stalePartial, oldProfile, r.profile, oldInbox, r.inbox) {
 		for _, m := range s.listFleetMachines(true) {
-			add(m.ID)
+			changed = fleetinventory.AppendUniqueStrings(changed, m.ID)
 		}
 	}
-	// A todo changed under an origin conversation: refresh the machine hosting that conversation even when the todo has no linked agent or its agent runs on another computer.
 	main, mainMachine, profileMachine := "", "", ""
 	if p := r.profile; p != nil {
 		main, mainMachine, profileMachine = p.Main, p.MainMachineID, p.MachineID
 	}
-	for _, mid := range fleetinventory.ChangedOriginMachines(oldOrigins, r.originWork, r.sessions, main, mainMachine, profileMachine) {
-		add(mid)
-	}
+	changed = fleetinventory.AppendUniqueStrings(changed, fleetinventory.ChangedOriginMachines(oldOrigins, r.originWork, r.sessions, main, mainMachine, profileMachine)...)
 	changed, left := fleetinventory.DiffFleetSnapshotMaps(changed, oldWork, r.work, oldLinks, r.links, oldCompleted, r.completed, oldQuiet, r.quiet, oldMarks, r.marks)
 	return func() {
 		s.quietTasksLeft(left) // before publishing the affected lists

@@ -27,6 +27,9 @@ const (
 	// never see. EventFleetSessions then leaves them out. Told when they change, and once per machine after each
 	// handshake; the hub reads them wherever it read the manager's list, except what the apps get (#6836).
 	EventFleetArchived = "fleet.archived"
+	// EventFleetArchivedPatch is an incremental add/update/remove patch against a machine's last complete
+	// EventFleetArchived baseline (FleetArchivedPatch), sent to a hub whose hello says Hello.ArchivedPatch.
+	EventFleetArchivedPatch = "fleet.archived_patch"
 	// EventFleetInteraction is a pending interaction that is new or shown again (FleetInteraction).
 	EventFleetInteraction = "fleet.interaction"
 	// EventFleetResolved is an interaction that is over (FleetResolved).
@@ -42,6 +45,8 @@ const (
 const (
 	// EventFleetSessionsResync asks for a machine's whole list after a patch did not apply.
 	EventFleetSessionsResync = "fleet.sessions_resync"
+	// EventFleetArchivedResync asks for a machine's whole archived list after an archived patch did not apply.
+	EventFleetArchivedResync = "fleet.archived_resync"
 	// EventClients is what the hub's connected apps can take now (Clients), after every change.
 	EventClients = "fleet.clients"
 	// EventMutes is the muted spaces / agents (FleetMutes), the hub's: once after each handshake (on the manager's
@@ -241,6 +246,21 @@ type FleetArchived struct {
 	MachineID  wireids.MachineID `json:"machine_id"`
 	Sessions   []proto.Session   `json:"sessions"`
 	Incomplete bool              `json:"incomplete,omitempty"`
+}
+
+// FleetArchivedPatch is EventFleetArchivedPatch's params: incremental upserts and removals applied against the
+// machine's last complete EventFleetArchived baseline. Base counts patches since that baseline (zero for the first
+// patch). Upsert adds new archived rows or replaces existing ones by session_id; Remove drops rows by session_id.
+type FleetArchivedPatch struct {
+	MachineID wireids.MachineID   `json:"machine_id"`
+	Base      *int                `json:"base"`
+	Upsert    []proto.Session     `json:"upsert,omitempty"`
+	Remove    []wireids.SessionID `json:"remove,omitempty"`
+}
+
+// FleetArchivedResync is EventFleetArchivedResync's params.
+type FleetArchivedResync struct {
+	MachineID wireids.MachineID `json:"machine_id"`
 }
 
 // FleetInteraction is EventFleetInteraction's params.

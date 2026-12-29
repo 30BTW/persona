@@ -557,7 +557,7 @@ func (s *Service) publishListAtArchiveMarkLocked(machine string, fixed ...uint64
 		return nil, false, false
 	}
 	admitted = true
-	archivedOK := !apart || delivery.TellArchived(archived, hide, s.attachArchivedViews, s.hub.Tell)
+	archivedOK := !apart || delivery.TellArchivedPatch(archived, hide, hello.ArchivedPatch, s.attachArchivedViews, s.hub.Tell)
 	settleDue := s.attachViews(machine, list) // Session.view (fleet_views.go)
 	justFinishedDur := justFinishedFor(s.triageCfg(context.Background()))
 	due := fleetinventory.EarliestDue(fleetstate.FinishedDue(list, justFinishedDur), settleDue)

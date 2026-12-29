@@ -439,8 +439,9 @@ type Service struct {
 	born              time.Time // backgroundSignedOut distinguishes logins from before this boot.
 	pubMu             struct {
 		sync.Mutex
-		build sync.Mutex
-	} // build orders snapshots; Mutex orders card reconciliation.
+		build  sync.Mutex
+		sender fleetinventory.SnapshotPublisher
+	} // build orders snapshots; Mutex orders card reconciliation; sender delivers RPCs lock-free.
 	seq                 uint64
 	urgentcallComponent atomic.Pointer[urgentcall.Component]
 	// calls are the calls going on now on the owner's devices (live_calls.go).
@@ -1732,17 +1733,17 @@ func (s *Service) broadcastEvent(ctx context.Context, ev any) {
 }
 
 // publish reports the whole snapshot (manager.snapshot) after a change.
-func (s *Service) publish(ctx context.Context) { s.publishSnapshot(ctx, true) }
-func (s *Service) publishSnapshot(ctx context.Context, directions bool) {
+func (s *Service) publish(ctx context.Context)                 { s.publishSnapshot(ctx, true) }
+func (s *Service) publishSnapshot(ctx context.Context, d bool) { s.publishSnapshotMode(ctx, d, false) }
+func (s *Service) publishSnapshotMode(ctx context.Context, directions, force bool) {
 	s.seedFleetSessionViews(fleetinventory.WithDeferredSeedTagRefresh(ctx))
-	// A first load of the to-dos or the work writes, and a write publishes: it runs here, never under pubMu.build.
 	if err := s.ensureTodosLoaded(ctx); err != nil {
 		s.logf("assistant: snapshot: to-dos: %v", err)
 	}
 	s.loadWorkReport(ctx)
 	pre := s.prefs.profile.Preload(ctx, s.store, withProfileDigest, s.logf)
 	s.pubMu.build.Lock()
-	snap := s.snapshotWith(ctx, pre)
+	snap, slim := s.snapshotWith(ctx, pre), s.hello(ctx).SlimSnapshot
 	s.pubMu.Lock()
 	snap = s.addSnapshotCards(ctx, snap)
 	s.seq++
@@ -1751,16 +1752,18 @@ func (s *Service) publishSnapshot(ctx context.Context, directions bool) {
 	if finishFleet != nil {
 		snap.Interactions = nil
 	} else if s.fleetOn() {
-		// A stale sequence skips the fleet update, but the seed may still have marked machines for refresh.
 		finishFleet = s.refreshUnknownTagMachines
 	}
 	if directions {
 		s.directionTreeSoon()
 	}
-	_, err := s.currentHub().Snapshot(ctx, snap)
+	ticket := s.pubMu.sender.Enqueue(fleetinventory.SlimSnapshot(snap, slim), force)
 	s.pubMu.Unlock()
 	s.pubMu.build.Unlock()
-	if err != nil && !errors.Is(err, ErrStaleSnapshot) {
+	if err := s.pubMu.sender.Deliver(ctx, ticket, func(ctx context.Context, out Snapshot) error {
+		_, err := s.currentHub().Snapshot(ctx, out)
+		return err
+	}); err != nil && !errors.Is(err, ErrStaleSnapshot) {
 		s.logf("assistant: snapshot: %v", err)
 	}
 	if finishFleet != nil {
@@ -1772,7 +1775,7 @@ func (s *Service) publishSnapshot(ctx context.Context, directions bool) {
 	}
 }
 func (s *Service) Resync(ctx context.Context) {
-	s.publish(ctx)
+	s.publishSnapshotMode(ctx, true, true)
 	s.fleet.sidebar.PublishObserved(s.managerIdentity(), func(event assistantwire.SidebarEvent) {
 		s.broadcastEvent(ctx, assistantwire.SidebarEvent{Type: "assistant_settings", Manager: event.Manager, Sidebar: event.Sidebar})
 	})

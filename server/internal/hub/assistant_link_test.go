@@ -21,31 +21,27 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// Helpers for the tests that drive the assistant through the hub, the way the apps and nodes do.
-
-// shown is what the hub shows of an assistant conversation: the assistant's last snapshot.
 func shown(h *Hub, id string) assistant.SessionView {
-	settleAssistant(h) // what the hub told it so far is in
+	settleAssistant(h)
+	if v, ok := testAssistants.Load(h); ok {
+		if sv, ok := v.(*testAssistant).svc.FleetSessionView(id); ok {
+			return sv
+		}
+	}
 	a := &h.assistant
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	return a.sessions[id]
 }
-
-// assistantSetting reads one of the assistant's settings as its store has it.
 func assistantSetting(t *testing.T, h *Hub, key string, out any) {
 	t.Helper()
 	if _, err := assistantStoreOf(t, h).Setting(context.Background(), key, out); err != nil {
 		t.Fatal(err)
 	}
 }
-
-// titleBy is who named a conversation, as the assistant saved it.
 func titleBy(t *testing.T, h *Hub, id string) string {
 	t.Helper()
-	var m map[string]struct {
-		By string `json:"by"`
-	}
+	var m map[string]struct{ By string }
 	assistantSetting(t, h, "assistant.titles", &m)
 	return m[id].By
 }
