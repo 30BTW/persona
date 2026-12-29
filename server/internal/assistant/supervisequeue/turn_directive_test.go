@@ -462,6 +462,298 @@ func TestForgetTurnSiblings(t *testing.T) {
 	}
 }
 
+func TestForgetTurnSiblingByAgentAndTurn(t *testing.T) {
+	type marker struct {
+		kind string
+		at   time.Time
+	}
+	read := func(m marker) (string, time.Time) { return m.kind, m.at }
+	keyA := TurnSiblingKey("todo_1", agentA)
+	keyB := TurnSiblingKey("todo_1", agentB)
+	keyWhole := TurnSiblingKey("todo_1", wholeTask)
+	keyOtherTask := TurnSiblingKey("todo_2", agentB)
+	slotA := `["todo_1","box","","sess-a","","idle",""]`
+	slotB := `["todo_1","box","","sess-b","","report","blocked"]`
+
+	t1, t2 := directiveAt(10), directiveAt(20)
+	// Multi-agent withdrawal: Agent A delivered, Agent B undelivered and withdrawn.
+	// Only Agent B's sibling marker is released; Agent A's delivered marker, whole-task marker, other tasks and slots stay.
+	history := map[string]marker{
+		keyA:         {"idle", t1},
+		keyB:         {"report", t1},
+		keyWhole:     {"idle", t1},
+		keyOtherTask: {"report", t1},
+		slotA:        {"idle", t1},
+		slotB:        {"report", t1},
+	}
+	withdrawnB := NewTurnScoped("todo_1", "rep-b", true, false, t1, t1).Of(agentB)
+	if !ForgetTurnSibling(history, withdrawnB, read) {
+		t.Fatal("Agent B's matching sibling marker was not released")
+	}
+	if _, exists := history[keyB]; exists {
+		t.Fatal("Agent B's sibling marker remained after withdrawal")
+	}
+	if got, ok := history[keyA]; !ok || got != (marker{"idle", t1}) {
+		t.Fatalf("Agent A's delivered sibling marker changed: %+v (%v)", got, ok)
+	}
+	if got, ok := history[keyWhole]; !ok || got != (marker{"idle", t1}) {
+		t.Fatalf("whole-task sibling marker changed on known-agent withdrawal: %+v (%v)", got, ok)
+	}
+	if got, ok := history[keyOtherTask]; !ok || got != (marker{"report", t1}) {
+		t.Fatalf("other task's sibling marker changed: %+v (%v)", got, ok)
+	}
+	if _, okA := history[slotA]; !okA {
+		t.Fatal("Agent A's fingerprint slot was removed")
+	}
+	if _, okB := history[slotB]; !okB {
+		t.Fatal("Agent B's fingerprint slot was removed by sibling helper")
+	}
+	// Agent A's late sibling report is still suppressed; Agent B's sibling is no longer suppressed.
+	said := func(key string) (string, time.Time) { return history[key].kind, history[key].at }
+	if !NewTurnScoped("todo_1", "late-a", true, false, t1.Add(-time.Second), t1.Add(-time.Second)).Of(agentA).SiblingSaidIn("report", said) {
+		t.Error("Agent A's late sibling report was no longer suppressed after Agent B's withdrawal")
+	}
+	if NewTurnScoped("todo_1", "stop-b", false, true, t1, t1).Of(agentB).SiblingSaidIn("idle", said) {
+		t.Error("Agent B's stop was still suppressed by a released marker")
+	}
+
+	// Single-agent / whole-task withdrawal clears the whole-task key cleanly so no stale blocker remains.
+	single := map[string]marker{
+		keyWhole:     {"report", t1},
+		keyOtherTask: {"report", t1},
+	}
+	if !ForgetTurnSibling(single, NewTurnScoped("todo_1", "rep-1", true, false, t1, t1).Of(wholeTask), read) {
+		t.Fatal("single-agent withdrawal did not release whole-task marker")
+	}
+	if _, exists := single[keyWhole]; exists {
+		t.Fatal("single-agent whole-task marker remained after withdrawal")
+	}
+	if _, exists := single[keyOtherTask]; !exists {
+		t.Fatal("single-agent withdrawal cleared another task's marker")
+	}
+
+	// Unattributed signal in a multi-agent task (nobody) touches no agent's marker and no whole-task marker.
+	multiNoSource := map[string]marker{keyA: {"idle", t1}, keyB: {"report", t1}, keyWhole: {"idle", t1}}
+	if ForgetTurnSibling(multiNoSource, NewTurnScoped("todo_1", "s", false, true, t1, t1).Of(nobody), read) || len(multiNoSource) != 3 {
+		t.Fatalf("unattributed multi-agent withdrawal altered markers: %+v", multiNoSource)
+	}
+
+	// Non-turn-scoped signal touches nothing.
+	nonScoped := map[string]marker{keyA: {"idle", t1}, keyWhole: {"idle", t1}}
+	if ForgetTurnSibling(nonScoped, NewTurnScoped("todo_1", "k", false, false, t1, t1).Of(agentA), read) || len(nonScoped) != 2 {
+		t.Fatalf("non-turn-scoped withdrawal altered markers: %+v", nonScoped)
+	}
+
+	// Same-agent multi-turn precision: newer turn preserved when older turn is withdrawn; older turn preserved when
+	// newer turn did not overwrite it; opposite kind preserved; matching turn/kind and batch-both released.
+	for _, tc := range []struct {
+		name       string
+		stored     marker
+		withdrawn  TurnScoped
+		wantDelete bool
+	}{
+		{
+			name:       "older turn withdrawn keeps newer delivered report",
+			stored:     marker{"report", t2},
+			withdrawn:  NewTurnScoped("todo_1", "r1", true, false, t1, t1).Of(agentB),
+			wantDelete: false,
+		},
+		{
+			name:       "older turn withdrawn keeps newer delivered both",
+			stored:     marker{"both", t2},
+			withdrawn:  NewTurnScoped("todo_1", "r1", true, false, t1, t1).Of(agentB),
+			wantDelete: false,
+		},
+		{
+			name:       "newer turn withdrawn keeps earlier delivered turn",
+			stored:     marker{"report", t1},
+			withdrawn:  NewTurnScoped("todo_1", "r2", true, false, t2, t2).Of(agentB),
+			wantDelete: false,
+		},
+		{
+			name:       "same turn report withdrawn keeps delivered stop",
+			stored:     marker{"idle", t1},
+			withdrawn:  NewTurnScoped("todo_1", "r1", true, false, t1, t1).Of(agentB),
+			wantDelete: false,
+		},
+		{
+			name:       "same turn stop withdrawn keeps delivered report",
+			stored:     marker{"report", t1},
+			withdrawn:  NewTurnScoped("todo_1", "s1", false, true, t1, t1).Of(agentB),
+			wantDelete: false,
+		},
+		{
+			name:       "same turn matching stop with later signal time releases marker",
+			stored:     marker{"idle", t2},
+			withdrawn:  NewTurnScoped("todo_1", "s1", false, true, t1, t2).Of(agentB),
+			wantDelete: true,
+		},
+		{
+			name:       "same turn matching batch both marker released by matching timestamp",
+			stored:     marker{"both", t2},
+			withdrawn:  NewTurnScoped("todo_1", "s1", false, true, t1, t2).Of(agentB),
+			wantDelete: true,
+		},
+		{
+			name:       "equal instant in non-UTC timezone still matches and releases",
+			stored:     marker{"report", t1},
+			withdrawn:  NewTurnScoped("todo_1", "r1", true, false, t1.In(time.FixedZone("UTC+8", 8*3600)), t1).Of(agentB),
+			wantDelete: true,
+		},
+		{
+			name:       "zero-time withdrawn signal clears matching kind to avoid stale blocker",
+			stored:     marker{"report", t2},
+			withdrawn:  NewTurnScoped("todo_1", "r0", true, false, time.Time{}, time.Time{}).Of(agentB),
+			wantDelete: true,
+		},
+		{
+			name:       "zero-time withdrawn signal still preserves opposite kind",
+			stored:     marker{"idle", t2},
+			withdrawn:  NewTurnScoped("todo_1", "r0", true, false, time.Time{}, time.Time{}).Of(agentB),
+			wantDelete: false,
+		},
+		{
+			name:       "legacy marker with empty kind and zero time releases cleanly",
+			stored:     marker{"", time.Time{}},
+			withdrawn:  NewTurnScoped("todo_1", "r1", true, false, t1, t1).Of(agentB),
+			wantDelete: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := map[string]marker{keyA: {"idle", t1}, keyB: tc.stored}
+			got := ForgetTurnSibling(h, tc.withdrawn, read)
+			if got != tc.wantDelete {
+				t.Fatalf("ForgetTurnSibling = %v, want %v", got, tc.wantDelete)
+			}
+			_, exists := h[keyB]
+			if exists == tc.wantDelete {
+				t.Fatalf("keyB exists = %v, want %v", exists, !tc.wantDelete)
+			}
+			if h[keyA] != (marker{"idle", t1}) {
+				t.Fatalf("Agent A's marker was disturbed: %+v", h[keyA])
+			}
+		})
+	}
+
+	// Nil map and nil reader are safe no-ops.
+	if ForgetTurnSibling[marker](nil, withdrawnB, read) {
+		t.Fatal("nil history returned true")
+	}
+	if ForgetTurnSibling(map[string]marker{keyB: {"report", t1}}, withdrawnB, nil) {
+		t.Fatal("nil reader returned true")
+	}
+}
+
+// Whatever combination of tasks, agents, turns, delivered markers and non-sibling entries sits in deduplication
+// history, forgetting a withdrawn signal affects at most its own sibling key when kind and turn match, never another
+// task's, another agent's, another turn's, or a non-sibling slot's entry; and a marker written by BatchMark for a
+// signal is always released when that same signal is withdrawn.
+func TestForgetTurnSiblingPreservesOtherAgentsAndTurns(t *testing.T) {
+	type marker struct {
+		kind string
+		at   time.Time
+	}
+	read := func(m marker) (string, time.Time) { return m.kind, m.at }
+	todos := []string{"todo_1", "todo_2"}
+	agents := []TurnAgent{wholeTask, agentA, agentB, NewTurnAgent("other-box", "sess-a"), nobody}
+	storedKinds := []string{"", "report", "idle", "both"}
+	slotKey := `["todo_1","box","","sess-a","","report","blocked"]`
+
+	rapid.Check(t, func(rt *rapid.T) {
+		history := map[string]marker{
+			slotKey: {"report", directiveAt(5)},
+		}
+		for _, todo := range todos {
+			for _, ag := range agents {
+				key := TurnSiblingKey(todo, ag)
+				if key == "" || !rapid.Bool().Draw(rt, "present") {
+					continue
+				}
+				k := rapid.SampledFrom(storedKinds).Draw(rt, "storedKind")
+				sec := rapid.IntRange(0, 20).Draw(rt, "storedAt")
+				at := time.Time{}
+				if sec > 0 {
+					at = directiveAt(sec)
+				}
+				history[key] = marker{kind: k, at: at}
+			}
+		}
+
+		todo := rapid.SampledFrom(todos).Draw(rt, "withdrawTodo")
+		ag := rapid.SampledFrom(agents).Draw(rt, "withdrawAgent")
+		sigType := rapid.IntRange(0, 2).Draw(rt, "sigType") // 0: report, 1: idle, 2: non-scoped
+		turnSec := rapid.IntRange(0, 20).Draw(rt, "turnAt")
+		atSec := rapid.IntRange(0, 20).Draw(rt, "at")
+		var turnAt, at time.Time
+		if turnSec > 0 {
+			turnAt = directiveAt(turnSec)
+		}
+		if atSec > 0 {
+			at = directiveAt(atSec)
+		}
+		g := NewTurnScoped(todo, "k", sigType == 0, sigType == 1, turnAt, at).Of(ag)
+
+		before := maps.Clone(history)
+		deleted := ForgetTurnSibling(history, g, read)
+
+		// Compute independent oracle for whether the target key should be deleted.
+		targetKey := ""
+		if sigType != 2 && !ag.nobody {
+			targetKey = TurnSiblingKey(todo, ag)
+		}
+		wantDeleted := false
+		if targetKey != "" {
+			if seen, ok := before[targetKey]; ok {
+				wantKind := "idle"
+				if sigType == 0 {
+					wantKind = "report"
+				}
+				kindOK := seen.kind == "" || seen.kind == "both" || seen.kind == wantKind
+				expectedAt := turnAt
+				if sigType == 1 && at.After(expectedAt) {
+					expectedAt = at
+				}
+				timeOK := expectedAt.IsZero() || seen.at.IsZero() || seen.at.Equal(expectedAt)
+				wantDeleted = kindOK && timeOK
+			}
+		}
+		if deleted != wantDeleted {
+			rt.Fatalf("deleted = %v, want %v (g=%+v, target=%q, seen=%+v)", deleted, wantDeleted, g, targetKey, before[targetKey])
+		}
+		want := maps.Clone(before)
+		if wantDeleted {
+			delete(want, targetKey)
+		}
+		if !maps.Equal(history, want) {
+			rt.Fatalf("history mismatch:\n got %+v\nwant %+v", history, want)
+		}
+
+		// Roundtrip invariant: a marker written by BatchMark for a turn-scoped signal with a valid sibling key
+		// is always cleanly released when that same signal is withdrawn, leaving all other keys untouched.
+		if sigType != 2 && !ag.nobody {
+			now := directiveAt(30)
+			sigKind := "idle"
+			if sigType == 0 {
+				sigKind = "report"
+			}
+			markKind, markAt := g.BatchMark(sigKind, now, "", time.Time{}, false)
+			rtHistory := maps.Clone(before)
+			rtHistory[targetKey] = marker{kind: markKind, at: markAt}
+			if !ForgetTurnSibling(rtHistory, g, read) {
+				rt.Fatalf("marker written by BatchMark (%s@%v) was not released on withdrawal of %+v", markKind, markAt, g)
+			}
+			if _, stillThere := rtHistory[targetKey]; stillThere {
+				rt.Fatalf("target key %q still present after roundtrip withdrawal", targetKey)
+			}
+			for k, v := range before {
+				if k != targetKey && rtHistory[k] != v {
+					rt.Fatalf("roundtrip withdrawal disturbed unrelated key %q: got %+v, want %+v", k, rtHistory[k], v)
+				}
+			}
+		}
+	})
+}
+
 // Cutoff is what Under read for the signal's agent.
 func TestTurnScopedCutoff(t *testing.T) {
 	day := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)

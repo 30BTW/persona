@@ -272,6 +272,36 @@ func (g TurnScoped) SiblingSaidIn(kind string, said func(key string) (string, ti
 	return g.SiblingSaid(kind, prevKind, prevAt)
 }
 
+// ForgetTurnSibling removes from history the turn-sibling marker written by g when it matches g's agent, kind and
+// turn, preserving markers of other agents and other turns. When g carries no turn time, any matching-kind marker on
+// g's own key is removed so a withdrawn notice never leaves a stale blocker behind.
+func ForgetTurnSibling[F any](history map[string]F, g TurnScoped, read func(F) (kind string, at time.Time)) bool {
+	if len(history) == 0 || read == nil {
+		return false
+	}
+	key := g.SiblingKey()
+	if key == "" {
+		return false
+	}
+	seen, ok := history[key]
+	if !ok {
+		return false
+	}
+	seenKind, seenAt := read(seen)
+	kind := "idle"
+	if g.report {
+		kind = "report"
+	}
+	if seenKind != "" && seenKind != "both" && seenKind != kind {
+		return false
+	}
+	if at := g.markAt(); !at.IsZero() && !seenAt.IsZero() && !seenAt.Equal(at) {
+		return false
+	}
+	delete(history, key)
+	return true
+}
+
 // ForgetTurnSiblings takes from history what it keeps of the turns of todo, for the whole task and for each of its
 // agents: a message that told of the task left its queue before anybody got it (StruckRest), so nothing it told has
 // a sibling that was said.

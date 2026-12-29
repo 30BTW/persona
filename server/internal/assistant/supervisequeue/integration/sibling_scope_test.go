@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -258,4 +259,117 @@ func TestADirectiveLeavesWhatAStruckMessageToldOfAnotherTask(t *testing.T) {
 			})
 		})
 	}
+}
+
+// Withdrawing a queued message that carried one Agent's undelivered notice releases only that Agent's slot and turn
+// sibling marker so the notice can be sent again, while preserving another Agent's already-delivered history on the
+// same task so its late sibling is still suppressed.
+func TestWithdrawingOneAgentsQueuedNoticeKeepsAnotherAgentsDeliveredHistory(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		restore := assistant.SetSuperviseTimings(stopGather, stopGather, stopGather)
+		defer restore()
+		w := newScopeWorld(t)
+		w.st.todos = append(w.st.todos, db.TodoRow{ID: scopeNeighbour, Title: "Title of " + scopeNeighbour, Origin: rewoundChat, CreatedAt: w.born, UpdatedAt: w.born})
+		w.st.supervision = append(w.st.supervision, db.TodoSupervisionRow{TodoID: scopeNeighbour, Supervisor: rewoundChat, SupervisorSource: "plan", UpdatedAt: w.born})
+		w.agent(scopeNeighbour, scopeNeighbourAgent, "")
+		// Step 1: Agent A's stop is delivered while the supervisor is idle.
+		w.raise(w.stopCopy(w.born))
+		w.life(func(svc *assistant.Service) { w.passes(svc) })
+		if got := w.told(stopReason); got != 1 {
+			t.Fatalf("Agent A's stop was told %d times, want once: %q", got, w.sentSince(0))
+		}
+		// Step 2: While the supervisor is busy, Agent B's report queues alongside another task's report, then a
+		// directive to the other task withdraws the queued message before delivery.
+		reportB := w.kept(scopeOther, "blocked", w.born.Add(time.Second))
+		neighbourAt := w.born.Add(2 * time.Second)
+		neighbourWords := "neighbour agent waits for direction"
+		w.raise(reportB.copy(), map[string]any{
+			"Todo": scopeNeighbour, "Kind": "report", "Report": "question",
+			"Key": neighbourAt.Format(time.RFC3339Nano), "At": neighbourAt,
+			"Machine": "server", "Session": scopeNeighbourAgent, "Detail": neighbourWords,
+		})
+		w.busy(true)
+		w.life(func(svc *assistant.Service) {
+			w.passes(svc)
+			if queueLenFor(w.st, rewoundChat) != 1 {
+				t.Fatalf("want one queued message waiting for the supervisor, got %d", queueLenFor(w.st, rewoundChat))
+			}
+			w.writes(svc, scopeNeighbourAgent)
+		})
+		// Step 3: Agent B's withdrawn report is gathered again and delivered once when the supervisor is idle.
+		w.busy(false)
+		w.life(func(svc *assistant.Service) { w.passes(svc) })
+		w.life(func(svc *assistant.Service) { w.passes(svc) })
+		if got := w.told(reportB.words); got != 1 {
+			t.Errorf("Agent B's withdrawn report was told %d times, want once", got)
+		}
+		if got := w.told(neighbourWords); got != 0 {
+			t.Errorf("the dealt-with neighbour report was told %d times, want 0", got)
+		}
+		// Step 4: Agent A's late sibling report from the already-delivered stop turn must remain suppressed.
+		lateA := w.kept(stopAgent, "question", w.born.Add(-time.Second))
+		w.raise(lateA.copy())
+		w.life(func(svc *assistant.Service) { w.passes(svc) })
+		w.life(func(svc *assistant.Service) { w.passes(svc) })
+		if got := w.told(lateA.words); got != 0 {
+			t.Errorf("Agent A's late sibling report was told %d times after Agent B's withdrawal, want 0", got)
+		}
+		if got := w.told(stopReason); got != 1 {
+			t.Errorf("Agent A's stop was told %d times in the end, want once", got)
+		}
+		if t.Failed() {
+			t.Fatalf("the supervisor got %q", w.sentSince(0))
+		}
+	})
+}
+
+// Single-agent tasks keep whole-task sibling markers; withdrawing an undelivered queued message releases both the
+// slot and the whole-task sibling marker so the notice is redelivered cleanly without a stale blocker, and once
+// delivered its late sibling is still suppressed.
+func TestSingleAgentWithdrawnNoticeReleasesMarkerForRedelivery(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		restore := assistant.SetSuperviseTimings(stopGather, stopGather, stopGather)
+		defer restore()
+		w := &scopeWorld{stopWorld: newStopWorld(t), born: time.Now().UTC()}
+		w.st.todos = append(w.st.todos, db.TodoRow{ID: scopeNeighbour, Title: "Title of " + scopeNeighbour, Origin: rewoundChat, CreatedAt: w.born, UpdatedAt: w.born})
+		w.st.supervision = append(w.st.supervision, db.TodoSupervisionRow{TodoID: scopeNeighbour, Supervisor: rewoundChat, SupervisorSource: "plan", UpdatedAt: w.born})
+		w.agent(scopeNeighbour, scopeNeighbourAgent, "")
+		// Queue single-agent stop alongside neighbour report, then withdraw via directive to neighbour.
+		neighbourAt := w.born.Add(time.Second)
+		neighbourWords := "single-agent neighbour waits"
+		w.raise(w.stopCopy(w.born), map[string]any{
+			"Todo": scopeNeighbour, "Kind": "report", "Report": "question",
+			"Key": neighbourAt.Format(time.RFC3339Nano), "At": neighbourAt,
+			"Machine": "server", "Session": scopeNeighbourAgent, "Detail": neighbourWords,
+		})
+		w.busy(true)
+		w.life(func(svc *assistant.Service) {
+			w.passes(svc)
+			if queueLenFor(w.st, rewoundChat) != 1 {
+				t.Fatalf("want one queued message, got %d", queueLenFor(w.st, rewoundChat))
+			}
+			w.writes(svc, scopeNeighbourAgent)
+		})
+		// Unblock supervisor: the single-agent stop is redelivered once cleanly.
+		w.busy(false)
+		w.life(func(svc *assistant.Service) { w.passes(svc) })
+		w.life(func(svc *assistant.Service) { w.passes(svc) })
+		if got := w.told(stopReason); got != 1 {
+			t.Errorf("single-agent withdrawn stop was told %d times, want once", got)
+		}
+		if got := w.told(neighbourWords); got != 0 {
+			t.Errorf("dealt-with neighbour report was told %d times, want 0", got)
+		}
+		// After delivery, a late sibling report from that same turn is still suppressed.
+		late := w.kept(stopAgent, "question", w.born.Add(-time.Second))
+		w.raise(late.copy())
+		w.life(func(svc *assistant.Service) { w.passes(svc) })
+		w.life(func(svc *assistant.Service) { w.passes(svc) })
+		if got := w.told(late.words); got != 0 {
+			t.Errorf("single-agent late sibling report after delivery was told %d times, want 0", got)
+		}
+		if t.Failed() {
+			t.Fatalf("the supervisor got %q", w.sentSince(0))
+		}
+	})
 }

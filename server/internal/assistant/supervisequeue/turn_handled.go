@@ -251,14 +251,19 @@ func (g TurnScoped) SiblingSaid(kind, prevKind string, prevAt time.Time) bool {
 	return g.Scoped() && prevKind != "" && prevKind != kind && !g.turnAt.IsZero() && !g.turnAt.After(prevAt)
 }
 
+// markAt is the turn time g stamps on its deduplication sibling marker; zero means BatchMark falls back to now.
+func (g TurnScoped) markAt() time.Time {
+	if g.idle && g.at.After(g.turnAt) {
+		return g.at
+	}
+	return g.turnAt
+}
+
 // BatchMark is the kind and the time the deduplication history keeps of a task's turn once g, of kind, is accepted
 // at now: g's turn time (a stop's own time when that is later; now when it has none), and, when the same batch
 // accepted a signal of the turn before (inBatch: prevKind at prevAt), "both" for the other kind and the later time.
 func (g TurnScoped) BatchMark(kind string, now time.Time, prevKind string, prevAt time.Time, inBatch bool) (string, time.Time) {
-	at := g.turnAt
-	if g.idle && g.at.After(at) {
-		at = g.at
-	}
+	at := g.markAt()
 	if at.IsZero() {
 		at = now.UTC()
 	}

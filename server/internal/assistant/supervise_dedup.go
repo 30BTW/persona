@@ -436,10 +436,9 @@ func (s *Service) releaseSupervision(ctx context.Context, signals []superviseSig
 // An obsolete idle no longer renders. Match its stored slot and generation before releasing it.
 func (s *Service) forgetWithdrawnStops(ctx context.Context, stops []superviseSignal, rest ...superviseSignal) error {
 	return s.updateDedupLocked(ctx, dedupChange{}, func(next map[string]superviseFingerprint) {
-		for _, g := range rest {
-			supervisequeue.ForgetTurnSiblings(next, g.Todo)
-		}
 		for i, g := range slices.Concat(stops, rest) {
+			scoped, _ := s.turnSignalScoped(ctx, g)
+			supervisequeue.ForgetTurnSibling(next, scoped, func(f superviseFingerprint) (string, time.Time) { return f.Hash, f.At })
 			if g.Kind == sigAllStopped {
 				key, hash := digestFingerprint(prompts.SuperviseEntry{}, g)
 				if seen := next[key]; supervisequeue.OwnsReservation(g.Key, hash, g.Generation, seen.Key, seen.Hash, seen.At) {
