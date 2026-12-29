@@ -258,6 +258,149 @@ func TestServeNilStorageReturnsError(t *testing.T) {
 	}
 }
 
+func TestEnvelopeInvalidIDLessNotificationsAreSilent(t *testing.T) {
+	silentCases := []struct {
+		name string
+		line string
+	}{
+		{
+			name: "unknown_top_level_field",
+			line: `{"jsonrpc":"2.0","method":"notifications/initialized","extra":1}`,
+		},
+		{
+			name: "case_folded_method",
+			line: `{"jsonrpc":"2.0","Method":"notifications/initialized"}`,
+		},
+		{
+			name: "duplicate_method",
+			line: `{"jsonrpc":"2.0","method":"notifications/initialized","method":"ping"}`,
+		},
+		{
+			name: "duplicate_jsonrpc",
+			line: `{"jsonrpc":"2.0","jsonrpc":"2.0","method":"notifications/initialized"}`,
+		},
+		{
+			name: "invalid_write_notification",
+			line: `{"jsonrpc":"2.0","method":"tools/call","extra":1,"params":{"name":"space_write","arguments":{"name":"ShouldNotExist"}}}`,
+		},
+		{
+			name: "bad_method_type_without_id",
+			line: `{"jsonrpc":"2.0","method":5}`,
+		},
+	}
+
+	for _, tc := range silentCases {
+		t.Run("silent_"+tc.name, func(t *testing.T) {
+			st := store.Open("")
+			var out bytes.Buffer
+			if err := Serve(context.Background(), strings.NewReader(tc.line+"\n"), &out, st, clock()); err != nil {
+				t.Fatalf("Serve(%s): %v", tc.name, err)
+			}
+			if out.Len() != 0 {
+				t.Fatalf("id-less invalid notification %s unexpectedly replied: %q", tc.name, out.String())
+			}
+			if err := st.View(func(b *kernel.Base) error {
+				if len(b.Spaces) != 0 {
+					t.Fatalf("id-less invalid notification %s mutated store: %d spaces", tc.name, len(b.Spaces))
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+
+	t.Run("stream_ordering_and_reply_cases", func(t *testing.T) {
+		// Pipelining all invalid id-less notifications before a ping must yield only the single ping response.
+		var batch strings.Builder
+		for _, tc := range silentCases {
+			batch.WriteString(tc.line)
+			batch.WriteByte('\n')
+		}
+		batch.WriteString(`{"jsonrpc":"2.0","id":77,"method":"ping","params":{}}` + "\n")
+		var out bytes.Buffer
+		if err := Serve(context.Background(), strings.NewReader(batch.String()), &out, store.Open(""), clock()); err != nil {
+			t.Fatalf("Serve(batch): %v", err)
+		}
+		lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
+		if len(lines) != 1 {
+			t.Fatalf("expected exactly 1 response line for ping after silent notifications, got %d: %q", len(lines), out.String())
+		}
+		var pingResp map[string]any
+		if err := json.Unmarshal([]byte(lines[0]), &pingResp); err != nil {
+			t.Fatalf("unmarshal ping reply %q: %v", lines[0], err)
+		}
+		if pingResp["id"] != float64(77) || len(asMap(t, get(t, pingResp, "result"))) != 0 {
+			t.Fatalf("unexpected ping response after silent notifications: %v", pingResp)
+		}
+
+		s := start(t, store.Open(""))
+		defer s.finish()
+
+		replyCases := []struct {
+			name   string
+			line   string
+			wantID any
+		}{
+			{
+				name:   "numeric_id_unknown_field",
+				line:   `{"jsonrpc":"2.0","id":1,"extra":1,"method":"ping"}`,
+				wantID: float64(1),
+			},
+			{
+				name:   "string_id_case_folded_method",
+				line:   `{"jsonrpc":"2.0","id":"req-1","Method":"ping"}`,
+				wantID: "req-1",
+			},
+			{
+				name:   "explicit_null_id_unknown_field",
+				line:   `{"jsonrpc":"2.0","id":null,"extra":1,"method":"ping"}`,
+				wantID: nil,
+			},
+			{
+				name:   "explicit_null_id_case_folded_method",
+				line:   `{"jsonrpc":"2.0","id":null,"Method":"ping"}`,
+				wantID: nil,
+			},
+			{
+				name:   "duplicate_id",
+				line:   `{"jsonrpc":"2.0","id":1,"id":2,"method":"ping"}`,
+				wantID: nil,
+			},
+			{
+				name:   "object_id_unknown_field",
+				line:   `{"jsonrpc":"2.0","id":{"x":1},"extra":1,"method":"ping"}`,
+				wantID: nil,
+			},
+			{
+				name:   "empty_array",
+				line:   `[]`,
+				wantID: nil,
+			},
+			{
+				name:   "scalar_number",
+				line:   `123`,
+				wantID: nil,
+			},
+			{
+				name:   "null_value",
+				line:   `null`,
+				wantID: nil,
+			},
+		}
+
+		for _, tc := range replyCases {
+			resp := s.call(tc.line)
+			if code := get(t, resp, "error", "code"); code != float64(codeInvalidRequest) {
+				t.Fatalf("%s: error code = %v, want %d (resp=%v)", tc.name, code, codeInvalidRequest, resp)
+			}
+			if resp["id"] != tc.wantID {
+				t.Fatalf("%s: id = %#v, want %#v (resp=%v)", tc.name, resp["id"], tc.wantID, resp)
+			}
+		}
+	})
+}
+
 // TestStrictJSONPropertyModel exercises valid and adversarial JSON mutations
 // (duplicate top-level keys, duplicate nested keys, case-folded keys, trailing
 // tokens, invalid UTF-8) across deterministic seeds and verifies that no
@@ -300,7 +443,7 @@ func TestStrictJSONPropertyModel(t *testing.T) {
 		}
 
 		for step := 0; step < steps; step++ {
-			switch rng.IntN(6) {
+			switch rng.IntN(8) {
 			case 0:
 				seq++
 				title := fmt.Sprintf("Task-%d-%d", seed, seq)
@@ -343,7 +486,7 @@ func TestStrictJSONPropertyModel(t *testing.T) {
 				coverage["trailing_rejected"]++
 				assertModel(step, "trailing_rejected")
 
-			default:
+			case 5:
 				raw := []byte(fmt.Sprintf("{\"space\":%q,\"type\":\"task\",\"title\":\"Bad\xffUTF8\"}", spID))
 				var a entityWriteArgs
 				if decode(json.RawMessage(raw), &a) == nil {
@@ -351,6 +494,53 @@ func TestStrictJSONPropertyModel(t *testing.T) {
 				}
 				coverage["invalid_utf8_rejected"]++
 				assertModel(step, "invalid_utf8_rejected")
+
+			case 6:
+				notifications := []string{
+					`{"jsonrpc":"2.0","method":"notifications/initialized","extra":1}`,
+					`{"jsonrpc":"2.0","Method":"notifications/initialized"}`,
+					`{"jsonrpc":"2.0","method":"notifications/initialized","method":"ping"}`,
+					fmt.Sprintf(`{"jsonrpc":"2.0","method":"tools/call","extra":1,"params":{"name":"delete","arguments":{"space":%q}}}`, spID),
+				}
+				var out bytes.Buffer
+				in := notifications[rng.IntN(len(notifications))] + "\n" + `{"jsonrpc":"2.0","id":999,"method":"ping","params":{}}` + "\n"
+				if err := Serve(context.Background(), strings.NewReader(in), &out, st, clock()); err != nil {
+					t.Fatalf("seed=%d step=%d: Serve(notification+ping): %v", seed, step, err)
+				}
+				lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
+				if len(lines) != 1 {
+					t.Fatalf("seed=%d step=%d: id-less invalid notification emitted stray reply (%d lines): %q", seed, step, len(lines), out.String())
+				}
+				var pingResp map[string]any
+				if err := json.Unmarshal([]byte(lines[0]), &pingResp); err != nil {
+					t.Fatalf("seed=%d step=%d: unmarshal ping reply: %v", seed, step, err)
+				}
+				if pingResp["id"] != float64(999) || len(asMap(t, get(t, pingResp, "result"))) != 0 {
+					t.Fatalf("seed=%d step=%d: unexpected reply after id-less invalid notification: %v", seed, step, pingResp)
+				}
+				coverage["idless_invalid_notification_silent"]++
+				assertModel(step, "idless_invalid_notification_silent")
+
+			default:
+				type envelopeCase struct {
+					line   string
+					wantID any
+				}
+				cases := []envelopeCase{
+					{line: `{"jsonrpc":"2.0","id":42,"extra":1,"method":"ping"}`, wantID: float64(42)},
+					{line: `{"jsonrpc":"2.0","id":null,"Method":"ping"}`, wantID: nil},
+					{line: `{"jsonrpc":"2.0","id":1,"id":2,"method":"ping"}`, wantID: nil},
+					{line: `[]`, wantID: nil},
+					{line: `123`, wantID: nil},
+					{line: `null`, wantID: nil},
+				}
+				tc := cases[rng.IntN(len(cases))]
+				resp := s.call(tc.line)
+				if code := get(t, resp, "error", "code"); code != float64(codeInvalidRequest) || resp["id"] != tc.wantID {
+					t.Fatalf("seed=%d step=%d: envelope %s resp=%v, want -32600 id=%v", seed, step, tc.line, resp, tc.wantID)
+				}
+				coverage["invalid_envelope_replied"]++
+				assertModel(step, "invalid_envelope_replied")
 			}
 		}
 		s.finish()
@@ -363,6 +553,8 @@ func TestStrictJSONPropertyModel(t *testing.T) {
 		"case_folded_rejected",
 		"trailing_rejected",
 		"invalid_utf8_rejected",
+		"idless_invalid_notification_silent",
+		"invalid_envelope_replied",
 	} {
 		if coverage[key] == 0 {
 			t.Fatalf("vacuous strict JSON model coverage for %q: %v", key, coverage)

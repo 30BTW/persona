@@ -233,11 +233,10 @@ func (s *server) handle(ctx context.Context, line []byte) ([]byte, error) {
 		if strings.Contains(err.Error(), `duplicate field "id"`) {
 			return reply(nil, nil, &rpcError{Code: codeInvalidRequest, Message: "Invalid Request"}), nil
 		}
-		_ = json.Unmarshal(line, &req)
-		return reply(answerID(req.ID), nil, &rpcError{Code: codeInvalidRequest, Message: "Invalid Request"}), nil
+		return invalidEnvelopeReply(line), nil
 	}
 	if err := json.Unmarshal(line, &req); err != nil {
-		return reply(answerID(req.ID), nil, &rpcError{Code: codeInvalidRequest, Message: "Invalid Request"}), nil
+		return invalidEnvelopeReply(line), nil
 	}
 	// An id that is not a string, a number or null is refused before anything runs; the answer carries id null.
 	if !validID(req.ID) {
@@ -276,6 +275,21 @@ func answerID(raw json.RawMessage) json.RawMessage {
 		return raw
 	}
 	return nil
+}
+
+// invalidEnvelopeReply builds the -32600 error response for an envelope that
+// failed strict or typed decoding, or returns nil for an id-less JSON object
+// (JSON-RPC 2.0 notification) that must not be answered.
+func invalidEnvelopeReply(line []byte) []byte {
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(line, &obj); err == nil && obj != nil {
+		id, hasID := obj["id"]
+		if !hasID {
+			return nil
+		}
+		return reply(answerID(id), nil, &rpcError{Code: codeInvalidRequest, Message: "Invalid Request"})
+	}
+	return reply(nil, nil, &rpcError{Code: codeInvalidRequest, Message: "Invalid Request"})
 }
 
 // dispatch runs one method and returns its result, a JSON-RPC error, or a fatal cancellation error.
