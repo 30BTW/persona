@@ -105,7 +105,7 @@ function HiddenAgentSessionsListView({
   return <Group footer={t("hidden-agent-dirs.temporary_view")}>
     {error && <RowFailed text={error} retry={t("hidden-agent-dirs.retry")} onRetry={onRetry} />}
     {loading && <Row label={<Loading />} />}
-    {rows.filter((s) => !s.assistant).map((s) => <Row key={runtimeIdentity(s)} label={<a href={sessionHref(s)} onClick={(e) => { onSessionClick(e, s); close(); }}>{s.title || t("lib-format.untitled_session")}</a>} hint={t(s.hidden_by_directory ? "hidden-agent-dirs.hidden" : "hidden-agent-dirs.normal")} />)}
+    {rows.filter((s) => !s.assistant).map((s) => <Row key={runtimeIdentity(s)} label={<a href={sessionHref(s)} onClick={(e) => { onSessionClick(e, s); close(); }}>{s.title || t("lib-format.untitled_session")}</a>} hint={t(s.hidden_by_directory || s.session_hidden ? "hidden-agent-dirs.hidden" : "hidden-agent-dirs.normal")} />)}
     {hasMore && <Row label={<Button tone="secondary" busy={loading} onClick={onMore}>{t("hidden-agent-dirs.more")}</Button>} />}
   </Group>;
 }

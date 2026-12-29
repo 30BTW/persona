@@ -16,6 +16,7 @@ const (
 	featureAgentSessionArchives     = assistantwire.CapabilityAgentSessionArchives
 	featureAgentSessionArchiveClose = assistantwire.CapabilityAgentSessionArchiveClose
 	featureAgentSessionIdleArchive  = assistantwire.CapabilityAgentSessionIdleArchive
+	featureAgentSessionVisibility   = assistantwire.CapabilityAgentSessionVisibility
 )
 
 // Archive state belongs to managers. The hub only gates a rolling upgrade,
@@ -56,28 +57,16 @@ func (h *Hub) agentSessionArchiveFeatures() []string {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	ids := h.archiveManagers(ctx)
-	if len(ids) == 0 {
+	if len(ids) == 0 || slices.ContainsFunc(ids, func(id string) bool { return h.archiveManagerStatus(id) != http.StatusOK }) {
 		return nil
 	}
-	closeToo := true
-	idleToo := true
-	for _, id := range ids {
-		if h.archiveManagerStatus(id) != http.StatusOK {
-			return nil
+	out := []string{featureAgentSessionArchives}
+	for _, cap := range []string{featureAgentSessionArchiveClose, featureAgentSessionIdleArchive, featureAgentSessionVisibility} {
+		if !slices.ContainsFunc(ids, func(id string) bool { return h.archiveManagerHas(id, cap) != http.StatusOK }) {
+			out = append(out, cap)
 		}
-		closeToo = closeToo && h.archiveManagerHas(id, assistantwire.CapabilityAgentSessionArchiveClose) == http.StatusOK
-		idleToo = idleToo && h.archiveManagerHas(id, assistantwire.CapabilityAgentSessionIdleArchive) == http.StatusOK
 	}
-	switch {
-	case closeToo && idleToo:
-		return []string{featureAgentSessionArchives, featureAgentSessionArchiveClose, featureAgentSessionIdleArchive}
-	case closeToo:
-		return []string{featureAgentSessionArchives, featureAgentSessionArchiveClose}
-	case idleToo:
-		return []string{featureAgentSessionArchives, featureAgentSessionIdleArchive}
-	default:
-		return []string{featureAgentSessionArchives}
-	}
+	return out
 }
 
 func (h *Hub) archiveManagerReady(w http.ResponseWriter, id string) bool {
@@ -93,30 +82,29 @@ func (h *Hub) archiveManagerReady(w http.ResponseWriter, id string) bool {
 	return false
 }
 
-func (h *Hub) forwardAgentIdleArchive(w http.ResponseWriter, r *http.Request) {
-	role := principalOf(r.Context()).Role
-	if role != roleFull && role != roleExtension {
-		writeErr(w, http.StatusForbidden, i18n.Err("hub-agent_archives.forbidden"))
-		return
+func (h *Hub) forwardAgentManagerCap(capability, unsupportedCode string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if role := principalOf(r.Context()).Role; role != roleFull && role != roleExtension {
+			writeErr(w, http.StatusForbidden, i18n.Err("hub-agent_archives.forbidden"))
+			return
+		}
+		by := h.byRequest
+		if r.Method == http.MethodPost {
+			by = h.byMachine
+		}
+		owner, ok := h.owner(w, r, by)
+		if !ok {
+			return
+		}
+		switch status := h.archiveManagerHas(owner, capability); status {
+		case http.StatusOK:
+			h.forwardHTTP(w, r, owner)
+		case http.StatusServiceUnavailable:
+			writeErrCode(w, status, assistantwire.CodeAssistantOffline, errAssistantOffline)
+		default:
+			writeErrCode(w, status, unsupportedCode, i18n.Err("hub-agent_archives.close_upgrade"))
+		}
 	}
-	by := h.byRequest
-	if r.Method == http.MethodPost {
-		by = h.byMachine
-	}
-	owner, ok := h.owner(w, r, by)
-	if !ok {
-		return
-	}
-	status := h.archiveManagerHas(owner, assistantwire.CapabilityAgentSessionIdleArchive)
-	if status == http.StatusServiceUnavailable {
-		writeErrCode(w, status, assistantwire.CodeAssistantOffline, errAssistantOffline)
-		return
-	}
-	if status != http.StatusOK {
-		writeErrCode(w, status, "agent_idle_archive_unsupported", i18n.Err("hub-agent_archives.close_upgrade"))
-		return
-	}
-	h.forwardHTTP(w, r, owner)
 }
 
 func (h *Hub) forwardAgentArchives(w http.ResponseWriter, r *http.Request) {

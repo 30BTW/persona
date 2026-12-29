@@ -724,6 +724,7 @@ agents.read          GET /api/v1/sessions
 agents.archive_idle  GET /api/v1/sessions/archive-idle/audit
 agents.read          GET /api/v1/sessions/archived
 -                    GET /api/v1/sessions/content-search
+agents.read          GET /api/v1/sessions/hidden
 -                    GET /api/v1/sessions/{mid}/{sid}/agent-messages
 -                    GET /api/v1/sessions/{mid}/{sid}/checkpoints
 -                    GET /api/v1/sessions/{mid}/{sid}/checkpoints/fork
@@ -1385,6 +1386,7 @@ agents.archive_idle  POST /api/v1/sessions/{mid}/{sid}/archive-idle
 -                    POST /api/v1/sessions/{mid}/{sid}/focus
 -                    POST /api/v1/sessions/{mid}/{sid}/fork
 -                    POST /api/v1/sessions/{mid}/{sid}/held/{msg}/retry
+agents.control       POST /api/v1/sessions/{mid}/{sid}/hide
 agents.control       POST /api/v1/sessions/{mid}/{sid}/interrupt
 -                    POST /api/v1/sessions/{mid}/{sid}/keys
 agents.control       POST /api/v1/sessions/{mid}/{sid}/messages
@@ -1404,6 +1406,7 @@ agents.control       POST /api/v1/sessions/{mid}/{sid}/seen
 -                    POST /api/v1/sessions/{mid}/{sid}/snooze
 -                    POST /api/v1/sessions/{mid}/{sid}/start/continue
 -                    POST /api/v1/sessions/{mid}/{sid}/unarchive
+agents.control       POST /api/v1/sessions/{mid}/{sid}/unhide
 -                    POST /api/v1/sessions/{mid}/{sid}/unread-delivery
 agents.control       POST /api/v1/sessions/{mid}/{sid}/unread-promote
 -                    POST /api/v1/settings/device-prefs

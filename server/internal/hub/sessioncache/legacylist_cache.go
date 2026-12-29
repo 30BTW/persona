@@ -347,7 +347,7 @@ func encodeLegacyList(scope LegacyListScope, machines []LegacyMachineInput) []by
 		m := &machines[mi]
 		for i := range m.kept {
 			s := &m.kept[i]
-			if s.IsDeleted() || (s.Archived && !s.Assistant) || proto.SessionHiddenByDeletion(*s, m.deleted) {
+			if s.IsDeleted() || (s.Archived && !s.Assistant) || s.SessionHidden() || proto.SessionHiddenByDeletion(*s, m.deleted) {
 				continue
 			}
 			if scope.spacesHidden && sessionlist.SpaceSession(s) {

@@ -135,7 +135,7 @@ func (s *Service) agentsHighlightsAt(ctx context.Context, nowTime time.Time, now
 				PinSession:        pinSessions[pinKey],
 				PinSpace:          sess.SpaceName != "" && pinSpaces[m.ID+"/"+sess.SpaceName],
 				Folded:            sess.FoldedUnder() != "" || sess.IsSubagent || sess.IsCodexSubagent(),
-				HiddenByDirectory: sess.HiddenByDirectory() || s.hiddenByDirectory(m.ID, sess),
+				HiddenByDirectory: sess.IsHidden() || s.hiddenByDirectory(m.ID, sess),
 				ShowBotmux:        showBotmux,
 				TodoOpen:          todoOpen,
 				TodoUrgent:        todoUrgent,

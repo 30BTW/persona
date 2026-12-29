@@ -61,7 +61,7 @@ func IndexedRow(mid, id string, row *proto.Session, stamp bool, manager, root, r
 		todo = row.Todo.ID
 	}
 	item := Item{
-		ID: id, Machine: mid, Project: project, Group: group, PaneSource: pane, HiddenByDirectory: row.HiddenByDirectory(),
+		ID: id, Machine: mid, Project: project, Group: group, PaneSource: pane, HiddenByDirectory: row.IsHidden(),
 		State: row.State, BackgroundWaiting: row.BackgroundWaiting, JustFinished: row.Work != nil && row.Work.JustFinished,
 		Source: row.SourceKind, Provider: row.Agent, UpdatedAt: row.UpdatedAt,
 		Fold: IndexedFold(mid, row, root, rootMachine, todo, localKids, indexed.Fold), Private: SpaceSession(row), Assistant: row.Assistant,

@@ -245,7 +245,7 @@ func collectRetainedRows(machine string, incoming, kept []proto.Session) (map[st
 // countsForRetainedSpace mirrors assistant/spaceorder/spaceorderadapt's listing
 // and presence rules (excluding pins, which are applied dynamically).
 func countsForRetainedSpace(machine string, row *proto.Session, running map[string]bool) bool {
-	if row.Assistant || row.Archived || row.HiddenByDirectory() || row.State == proto.StateOffline {
+	if row.Assistant || row.Archived || row.IsHidden() || row.State == proto.StateOffline {
 		return false
 	}
 	if under := row.FoldedUnder(); under != "" && (row.FoldedUnderMachineID() == "" || row.FoldedUnderMachineID() == machine) && row.FoldedAs() != proto.FoldedAsWorker && running[under] {

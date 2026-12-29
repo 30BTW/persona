@@ -4,6 +4,7 @@ import { credentialOwner, errorText, isAppTooOld } from "./api";
 import { CompleteSessions } from "./complete-sessions";
 import { afterFirstMessages, isMainFirstScreenPending } from "./first-screen-gate";
 import { heldOnlyNeeds } from "./attention-reads";
+import { isSessionHidden } from "./hidden-sessions";
 import { supervisorHeldOnly } from "./supervisor-held";
 import { quietUnread } from "./agent-filter";
 import { activityOf, backgroundWaiting, stateOf } from "./format";
@@ -33,11 +34,17 @@ import type { Interaction, Session } from "./types";
  *  also stay out of these aggregate lists and counts; conversation pages read the store directly and retain both cards. */
 export function directoryVisibleCards(cards: Interaction[]): Interaction[] {
   const visible = cards.filter((ix) => !ix.mirror_of && !cardSessionRow(ix.machine_id, ix.session_id)?.hidden_by_directory);
-  return visible.length === cards.length ? cards : visible;
+  const shown = visible.some((ix) => cardSessionRow(ix.machine_id, ix.session_id)?.session_hidden)
+    ? visible.filter((ix) => !cardSessionRow(ix.machine_id, ix.session_id)?.session_hidden)
+    : visible;
+  return shown.length === cards.length ? cards : shown;
 }
 
 // Filter before folding: a hidden parent must not swallow a visible child, or a hidden child raise its parent’s state.
-const directoryVisible = (rows: Session[]) => rows.some((s) => s.hidden_by_directory) ? rows.filter((s) => !s.hidden_by_directory) : rows;
+const directoryVisible = (rows: Session[]) => {
+  const dir = rows.some((s) => s.hidden_by_directory) ? rows.filter((s) => !s.hidden_by_directory) : rows;
+  return dir.some((s) => s.session_hidden) ? dir.filter((s) => !s.session_hidden) : dir;
+};
 
 // Several readers derive the same lists from the same store values in one commit (the Agents block, the sidebar's
 // counts and its pages), and each reader's useMemo did the work again, so every hub push (a working agent's new last
@@ -99,7 +106,7 @@ export function listedAgents(rows: Session[], cards: readonly Interaction[] = []
     sessions = rows.map((s) => resolved.get(s) ?? s);
   }
   const ordinary = foldRows(directoryVisible(sessions)).filter((s) => !s.assistant && !s.archived).filter((s) => !s.hidden_in_agents);
-  const moved = sessions.filter((s) => Boolean(s.assistant && s.listed_in_agents && !s.archived && !s.hidden_by_directory)).filter((s) => !s.hidden_in_agents);
+  const moved = sessions.filter((s) => Boolean(s.assistant && s.listed_in_agents && !s.archived && !s.hidden_by_directory)).filter((s) => !s.hidden_in_agents).filter((s) => !s.session_hidden);
   return moved.length ? [...ordinary, ...moved] : ordinary;
 }
 
@@ -362,7 +369,7 @@ export function stateCounts(all: Session[], interactions: readonly Interaction[]
   // it is counted Working, as the overview lists it, in neither the number nor the badge (the hub's `supervisor_held`)
   const held = supervisorHeldOnly(interactions);
   for (const s of all) {
-    if (s.hidden_by_directory || s.hidden_in_agents) continue;
+    if (isSessionHidden(s) || s.hidden_in_agents) continue;
     const st = stateOf(s);
     if (s.view?.counted) { c.needs++; c.badge++; }
     if (s.view && st === "needs_you") continue;
@@ -398,7 +405,7 @@ export function boundedCounts(counts: Pick<ListCounts, "state" | "background_wai
 /** `badge` without `open`, the agent on screen: it says it is waiting itself, so a count of only it would tell nothing.
  *  `quietCounted`: `badge` is the hub's own count, which has quiet agents in it. `held`: open agent was excluded for grading. */
 export function othersWaiting(badge: number, open: Session | undefined, quietCounted = false, held = false): number {
-  return Math.max(0, badge - (open && (!open.assistant || open.listed_in_agents) && !open.hidden_by_directory && !open.hidden_in_agents && (open.view ? open.view.counted : (quietCounted || !open.quiet) && !held && foldedState(open) === "needs_you") ? 1 : 0));
+  return Math.max(0, badge - (open && (!open.assistant || open.listed_in_agents) && !isSessionHidden(open) && !open.hidden_in_agents && (open.view ? open.view.counted : (quietCounted || !open.quiet) && !held && foldedState(open) === "needs_you") ? 1 : 0));
 }
 
 const scopedAgentCounts = () => runtimeAgents.getSnapshot().counts;

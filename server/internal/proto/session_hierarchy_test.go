@@ -352,6 +352,25 @@ func TestSessionHiddenByDirectoryCopyOnWrite(t *testing.T) {
 	}
 }
 
+// Per-session visibility is sparse and copy-on-write, like HiddenByDirectory.
+func TestSessionHiddenCopyOnWrite(t *testing.T) {
+	var a Session
+	a.SetSessionHidden(false)
+	if a.Hierarchy != nil {
+		t.Fatal("default visibility allocated sparse metadata")
+	}
+	a.SetSessionHidden(true)
+	b := a
+	b.SetSessionHidden(false)
+	if !a.SessionHidden() || !a.IsHidden() || b.SessionHidden() || b.IsHidden() || b.Hierarchy != nil {
+		t.Fatal("session visibility update mutated a shared row")
+	}
+	kept := a.Hierarchy
+	if n := testing.AllocsPerRun(100, func() { a.SetSessionHidden(true) }); n != 0 || a.Hierarchy != kept {
+		t.Fatal("unchanged session visibility allocated")
+	}
+}
+
 // Cross-machine hierarchy fields (folded_under_machine_id, parent_machine_id, a2a_task_id, subagent_origin)
 // live in sparse SessionHierarchy, round-trip cleanly on the wire, remain zero-alloc when unchanged, and omit
 // empty keys for ordinary same-machine rows.

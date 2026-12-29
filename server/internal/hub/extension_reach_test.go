@@ -444,8 +444,8 @@ func TestEveryExtensionRouteIsBounded(t *testing.T) {
 		"POST /api/v1/sessions/{mid}/{sid}/queue/send-now": "path",
 		"POST /api/v1/sessions/{mid}/{sid}/seen":           "path", "POST /api/v1/sessions/{mid}/{sid}/unread-promote": "path", // promote: promoted=true on extension-opened session
 		"POST /api/v1/sessions/{mid}/{sid}/rename":       "path",
-		"POST /api/v1/sessions/{mid}/{sid}/archive-idle": "path",
-		"GET /api/v1/sessions/archive-idle/audit":        "manager",
+		"POST /api/v1/sessions/{mid}/{sid}/archive-idle": "path", "POST /api/v1/sessions/{mid}/{sid}/hide": "path", "POST /api/v1/sessions/{mid}/{sid}/unhide": "path",
+		"GET /api/v1/sessions/archive-idle/audit":        "manager", "GET /api/v1/sessions/hidden": "manager",
 		"POST /api/v1/sessions/{mid}/{sid}/modes":        "path", // and only of a conversation its extension opened (extensionModeRefused)
 		"POST /api/v1/interactions/{id}/choose":          "path",
 		"POST /api/v1/interactions/{id}/resolve":         "path",

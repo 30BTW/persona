@@ -119,7 +119,7 @@ export function eligibleCodingSessions(sessions: readonly Session[]): Session[] 
     && !s.is_subagent
     && !s.folded_under
     && !s.hidden_by_directory,
-  );
+  ).filter((s) => !s.session_hidden);
 }
 
 /** Merge store `sessions` (complete rows) and `sessionSummaries` (paged list deltas) into one deduplicated list of active coding Agents. */

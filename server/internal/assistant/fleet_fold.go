@@ -43,6 +43,7 @@ func (s *Service) foldSeedMachine(machine string, opts ...inventoryOption) []fle
 	for i := range rows {
 		rows[i].SetHiddenByDirectory(s.hiddenByDirectory(machine, rows[i]))
 	}
+	s.agentPrefs().ApplyHiddenSessions(machine, rows)
 	return fleetinventory.Entries(rows, s.reviewerHiddenFor(machine))
 }
 
@@ -159,6 +160,7 @@ func (s *Service) foldInventoryWithRetained(machine string, list []proto.Session
 	for i := range list {
 		list[i].SetHiddenByDirectory(s.hiddenByDirectory(machine, list[i]))
 	}
+	s.agentPrefs().ApplyHiddenSessions(machine, list)
 	hidden := s.reviewerHiddenFor(machine)
 	crossRefs := fleetinventory.CrossParentMachines(machine, list)
 	todoOrigins := s.todoOriginsByID()

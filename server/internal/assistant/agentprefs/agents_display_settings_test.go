@@ -149,6 +149,9 @@ func TestDisplaySettingsRoutesAreServed(t *testing.T) {
 		"POST /api/v1/sessions/{mid}/{sid}/unread-promote",
 		"POST /api/v1/sessions/{mid}/{sid}/snooze",
 		"DELETE /api/v1/sessions/{mid}/{sid}/snooze",
+		"GET /api/v1/sessions/hidden",
+		"POST /api/v1/sessions/{mid}/{sid}/hide",
+		"POST /api/v1/sessions/{mid}/{sid}/unhide",
 		"POST /api/v1/sessions/{mid}/{sid}/unread-delivery",
 		"GET " + displayPath, "PUT " + displayPath,
 	}

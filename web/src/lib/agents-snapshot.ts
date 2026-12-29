@@ -6,6 +6,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { onCredentialChange } from "./api";
 import { feedCacheScope, scopedKey } from "./feed-cache";
+import { isSessionHidden } from "./hidden-sessions";
 import type { selectSidebarMachines } from "./sidebar-machines";
 import { useStore } from "./store";
 import type { Session } from "./types";
@@ -40,7 +41,7 @@ export function readAgentsSnapshot(): AgentsSnapshot | null {
     if (!object(value) || value.version !== VERSION || typeof value.at !== "number") return null;
     if (!rows(value.machines, (m) => typeof m.id === "string")) return null;
     if (!rows(value.sessions, (s) => typeof s.machine_id === "string" && typeof s.session_id === "string")) return null;
-    const sessions = value.sessions as Session[];
+    const sessions = (value.sessions as Session[]).filter((s) => !isSessionHidden(s));
     return sessions.length ? { at: value.at, machines: value.machines as SnapshotMachine[], sessions } : null;
   } catch {
     return null; // storage off, malformed, signed out or another sign-in
@@ -82,8 +83,9 @@ function flush() {
 /** Keeps the list as the hub has it now, written within a few seconds (and when the page is hidden or closed). */
 export function keepAgentsSnapshot(machines: SnapshotMachine[], sessions: Session[], now = Date.now()) {
   const scope = feedCacheScope();
-  if (!sessions.length || !scope) return;
-  next = { scope, snap: { at: now, machines, sessions } };
+  const visible = sessions.some((s) => isSessionHidden(s)) ? sessions.filter((s) => !isSessionHidden(s)) : sessions;
+  if (!visible.length || !scope) return;
+  next = { scope, snap: { at: now, machines, sessions: visible } };
   timer ??= setTimeout(flush, Math.max(0, lastWrite + WRITE_EVERY_MS - Date.now()));
 }
 

@@ -70,7 +70,7 @@ export function resolveInteractionFallbackTitle(ix: Interaction, ctx: Interactio
   const sameAssistant = Boolean(assistant && sameManager(ix.manager, assistant.manager));
   const isMain = Boolean(sameAssistant && assistant?.main && sid === assistant.main);
   const { isolated, conversation: conv, session: row } = interactionTitleSources(ix, ctx);
-  if (isolated || row?.hidden_by_directory || isMain) return "";
+  if (isolated || row?.hidden_by_directory || row?.session_hidden || isMain) return "";
 
   // 1. Canonical direction name (when scoped to the current manager).
   const sameChosen = sameManager(ix.manager, chosenManager() ?? undefined);

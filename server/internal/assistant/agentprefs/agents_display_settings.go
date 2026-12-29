@@ -69,6 +69,7 @@ func (c *Component) LoadBackgroundUnread(ctx context.Context) {
 	}
 	c.LoadPromoted(ctx)
 	c.LoadSnoozes(ctx)
+	c.LoadHiddenSessions(ctx)
 	c.deliveryMu.Lock()
 	defer c.deliveryMu.Unlock()
 	_ = c.loadDeliveriesLocked(ctx) // Missing evidence leaves rows visible. Retry on reconnect or a receipt.
@@ -434,6 +435,7 @@ func (c *Component) UseHerdrTabName(ctx context.Context) bool {
 func (c *Component) Routes() {
 	c.promoteRoutes()
 	c.snoozeRoutes()
+	c.sessionHideRoutes()
 	c.host.Handle("POST /api/v1/sessions/{mid}/{sid}/unread-delivery", c.unreadDelivery)
 	c.host.Handle("GET /api/v1/agents/display-settings", func(w http.ResponseWriter, r *http.Request) {
 		out, err := c.ReadDisplay(r.Context())

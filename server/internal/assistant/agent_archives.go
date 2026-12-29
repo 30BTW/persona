@@ -378,7 +378,7 @@ func (svc *Service) listArchivedSessions(w http.ResponseWriter, r *http.Request)
 			if ctx.Err() != nil {
 				return
 			}
-			if row.Archived && !row.Assistant && (!row.HiddenByDirectory() || r.URL.Query().Get("include_hidden") == "1") && !(ext && svc.extensionHides(ctx, runSpace(row))) {
+			if row.Archived && !row.Assistant && (!row.IsHidden() || r.URL.Query().Get("include_hidden") == "1") && !(ext && svc.extensionHides(ctx, runSpace(row))) {
 				row.Manager = svc.id
 				row.NativeArchive = svc.nativeArchiveView(m.ID, archiveread.SessionIDOf(row))
 				out = append(out, row)

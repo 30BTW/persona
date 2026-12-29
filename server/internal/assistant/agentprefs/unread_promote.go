@@ -531,7 +531,7 @@ func (c *Component) PromoteIfFolded(ctx context.Context, machine, session string
 
 func (c *Component) liveActiveSession(ctx context.Context, canonMid, sid string) (proto.Session, bool) {
 	row, ok := c.lookupLiveSession(ctx, canonMid, sid)
-	if !ok || row.IsDeleted() || row.HiddenByDirectory() || row.Archived || c.SessionHiddenByHubDeletion(canonMid, row) {
+	if !ok || row.IsDeleted() || row.IsHidden() || row.Archived || c.SessionHiddenByHubDeletion(canonMid, row) {
 		return proto.Session{}, false
 	}
 	return row, true

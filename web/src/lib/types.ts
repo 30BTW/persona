@@ -622,6 +622,8 @@ export interface Session {
   archive_source?: ArchiveSource;
   /** Manager-owned visibility policy; recording and direct session access remain available. */
   hidden_by_directory?: boolean;
+  /** Individually hidden from default lists without archiving or closing (feature agent_session_visibility). */
+  session_hidden?: boolean;
   /** The user-defined labels of an assistant conversation (docs/assistant/assistant.md "Conversation tags"), newest
    *  write first's provenance aside; omitted when it carries none. An older hub never sends it. */
   tags?: string[];

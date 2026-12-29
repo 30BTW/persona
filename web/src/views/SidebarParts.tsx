@@ -58,7 +58,8 @@ function tabRows(s: Pick<State, "sessions" | "sessionSummaries">, mid: string): 
   const complete = s.sessions[mid] ?? [];
   const seen = new Set(complete.map((row) => row.session_id));
   const combined = [...complete, ...s.sessionSummaries.filter((row) => row.machine_id === mid && !seen.has(row.session_id))];
-  const visible = combined.some((row) => row.hidden_by_directory) ? combined.filter((row) => !row.hidden_by_directory) : combined;
+  const dirVisible = combined.some((row) => row.hidden_by_directory) ? combined.filter((row) => !row.hidden_by_directory) : combined;
+  const visible = dirVisible.some((row) => row.session_hidden) ? dirVisible.filter((row) => !row.session_hidden) : dirVisible;
   return foldRows(visible).filter((row) => !row.assistant);
 }
 

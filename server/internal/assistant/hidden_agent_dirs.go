@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/assistant/agentprefs"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -64,7 +65,7 @@ func (s *Service) hiddenByDirectory(machine string, sess proto.Session) bool {
 
 func (s *Service) directoryHiddenSession(machine, sid string) bool {
 	sess, ok := s.nodeSession(machine, sid)
-	return ok && s.hiddenByDirectory(machine, sess)
+	return ok && (s.hiddenByDirectory(machine, sess) || (!sess.Assistant && s.agentPrefs().IsSessionHidden(machine, sess.SessionID, sess.Aliases())))
 }
 
 // workspaceDirHidden returns a predicate matching cwds covered by machine's enabled Agent folder rules
@@ -89,7 +90,7 @@ func (s *Service) workspaceDirHidden(ctx context.Context, machine string) func(s
 }
 
 func visibleDirectorySessions(list []proto.Session) []proto.Session {
-	return slices.DeleteFunc(slices.Clone(list), func(c proto.Session) bool { return c.HiddenByDirectory() })
+	return slices.DeleteFunc(slices.Clone(list), func(c proto.Session) bool { return c.IsHidden() })
 }
 
 // Read persisted supervision before deciding visibility; publishing its links is
@@ -129,30 +130,13 @@ func (s *Service) getHiddenAgentDirs(ctx context.Context) (string, error) {
 		if home == "" {
 			home = m.Home
 		}
-		fmt.Fprintf(&b, "%s (%s):", m.ID, m.Name)
-		if len(rules) == 0 {
-			b.WriteString(" no hidden folders\n")
-			continue
-		}
-		b.WriteByte('\n')
 		var sessions []proto.Session
-		if s.devs != nil {
+		if len(rules) > 0 && s.devs != nil {
 			sessions, _ = s.devs.Sessions(m.ID)
 		}
-		for _, r := range rules {
-			if !r.Enabled {
-				fmt.Fprintf(&b, "  - %s (%s, off)\n", r.Pattern, r.Action)
-				continue
-			}
-			n := 0
-			for _, sess := range sessions {
-				// What the rule hides now: assistant conversations and active supervised tasks are exempt.
-				if proto.DirPatternMatchedOn(sess.Cwd, home, m.HomeReal, []string{r.Pattern}) != "" && s.hiddenByDirectory(m.ID, sess) {
-					n++
-				}
-			}
-			fmt.Fprintf(&b, "  - %s (%s, on; matches %d sessions)\n", r.Pattern, r.Action, n)
-		}
+		agentprefs.FormatMachineHiddenAgentDirs(&b, m.ID, m.Name, home, m.HomeReal, rules, sessions, func(sess proto.Session) bool {
+			return s.hiddenByDirectory(m.ID, sess)
+		})
 	}
 	if b.Len() == 0 {
 		return "No machines.", nil

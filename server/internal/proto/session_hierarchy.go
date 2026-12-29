@@ -41,6 +41,8 @@ type SessionHierarchy struct {
 	QuotaScope string `json:"quota_scope,omitempty"` // opaque account instance of a usage-limited turn
 	// HiddenByDirectory is manager-owned visibility, not collection or archive state.
 	HiddenByDirectory bool `json:"hidden_by_directory,omitempty"`
+	// SessionHidden is manager-owned per-session visibility (hidden without archiving or closing).
+	SessionHidden bool `json:"session_hidden,omitempty"`
 	// RuntimeReadTurn is an opaque receipt target for the finished turn. The manager echoes it only to the
 	// runtime that supplied it. RuntimeMarkedUnread is an explicit user choice for that same turn.
 	RuntimeReadTurn     string `json:"runtime_read_turn,omitempty"`
@@ -432,7 +434,7 @@ type SessionChildren struct {
 }
 
 func (h *SessionHierarchy) empty() bool {
-	return h.QuotaScope == "" && !h.HiddenByDirectory && h.RuntimeReadTurn == "" && !h.RuntimeMarkedUnread && h.RuntimeReadAt.IsZero() &&
+	return h.QuotaScope == "" && !h.HiddenByDirectory && !h.SessionHidden && h.RuntimeReadTurn == "" && !h.RuntimeMarkedUnread && h.RuntimeReadAt.IsZero() &&
 		h.ParentAgentID == "" && h.StartedAt.IsZero() && h.CreationID == "" && h.AskingParentSessionID == "" &&
 		h.FoldedUnder == "" && h.FoldedUnderMachineID == "" && h.FoldedAs == "" && h.FoldedSide == "" &&
 		h.ParentMachineID == "" && h.A2ATaskID == "" && h.SubagentOrigin == "" &&
@@ -545,6 +547,26 @@ func (s *Session) SetHiddenByDirectory(hidden bool) {
 	h := s.hierarchy()
 	h.HiddenByDirectory = hidden
 	s.setHierarchy(h)
+}
+
+// SessionHidden reports whether this session is individually hidden (without being archived).
+func (s *Session) SessionHidden() bool {
+	return s.Hierarchy != nil && s.Hierarchy.SessionHidden
+}
+
+// SetSessionHidden preserves sparse metadata shared by session copies.
+func (s *Session) SetSessionHidden(hidden bool) {
+	if s.SessionHidden() == hidden {
+		return
+	}
+	h := s.hierarchy()
+	h.SessionHidden = hidden
+	s.setHierarchy(h)
+}
+
+// IsHidden reports whether the session is hidden from default views (by folder rule or per-session visibility).
+func (s *Session) IsHidden() bool {
+	return s.HiddenByDirectory() || s.SessionHidden()
 }
 
 // TodoIDs are the to-dos the row names, each once: the one it is on, open or completed, and those it was started for (CreationID)

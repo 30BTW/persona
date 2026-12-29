@@ -245,7 +245,7 @@ function recordColdSnapshot(buf: ColdBuffer | null, snap: AttentionSnapshot, now
   if (!buf) {
     const baselineSessions = new Map<string, Session>();
     for (const s of snap.sessions) {
-      if (s.hidden_by_directory) continue;
+      if (s.hidden_by_directory || s.session_hidden) continue;
       baselineSessions.set(agentKey(s), stampWorking(s, now));
     }
     return {
@@ -262,7 +262,7 @@ function recordColdSnapshot(buf: ColdBuffer | null, snap: AttentionSnapshot, now
   buf.latest = snap;
   const liveKeys = new Set<string>();
   for (const s of snap.sessions) {
-    if (s.hidden_by_directory) continue;
+    if (s.hidden_by_directory || s.session_hidden) continue;
     const k = agentKey(s);
     liveKeys.add(k);
     const st = activityOf(s);

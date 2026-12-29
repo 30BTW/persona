@@ -30,7 +30,7 @@ export async function readPendingWorkSessions(manager: string | undefined, signa
   const listed = new Set(pending.sessions.map((s) => key(s)));
   const missing = new Set<string>();
   for (const child of pending.sessions) {
-    if (!child.folded_under || child.hidden_by_directory) continue;
+    if (!child.folded_under || child.hidden_by_directory || child.session_hidden) continue;
     const id = key(child, requestHomeMachine(child), requestHome(child));
     if (!listed.has(id)) missing.add(id);
   }

@@ -50,7 +50,7 @@ export function detectTransitions(prev: ReadonlyMap<string, AgentState>, session
   // as for those: a session "Needs you" only for cards its task's supervisor holds is at work (the supervisor is)
   for (const key of supervisorHeldOnly(interactions)) looking.add(key);
   for (const s of sessions) {
-    if (s.hidden_by_directory) continue;
+    if (s.hidden_by_directory || s.session_hidden) continue;
     const key = agentKey(s);
     const state = activityOf(s);
     const now = state === "needs_you" && looking.has(key) ? "working" : state;
@@ -153,7 +153,7 @@ export interface Turn {
 export function trackTurns(prev: ReadonlyMap<string, Turn>, sessions: Session[], now: number): Map<string, Turn> {
   const next = new Map<string, Turn>();
   for (const s of sessions) {
-    if (s.hidden_by_directory) continue;
+    if (s.hidden_by_directory || s.session_hidden) continue;
     const key = agentKey(s);
     const was = prev.get(key);
     if (stateOf(s) === "working") {

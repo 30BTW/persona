@@ -77,7 +77,7 @@ function turnView(s: Session, state: string): AgentView {
 }
 
 function listed(s: Session): boolean {
-  return !s.assistant && !s.hidden_by_directory && !s.hidden_in_agents;
+  return !s.assistant && !s.hidden_by_directory && !s.session_hidden && !s.hidden_in_agents;
 }
 
 function localParent(s: Session): string | undefined {

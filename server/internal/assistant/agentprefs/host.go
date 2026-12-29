@@ -49,10 +49,11 @@ type Owner interface {
 // Component is the Agents display settings with the hub's pins and deleted-session notes. Its state is the quiet
 // mode's cache and the hub's last pins and notes; the settings themselves are in the store.
 type Component struct {
-	host        Host
-	canonical   func(string) string
-	liveSession func(machine, sid string) (proto.Session, bool)
-	clock       func() time.Time
+	host          Host
+	canonical     func(string) string
+	liveSession   func(machine, sid string) (proto.Session, bool)
+	hiddenChanged func(machine string)
+	clock         func() time.Time
 
 	// hideAgentIntro packs (generation << 2) | state (0=unloaded, 1=off, 2=on) for lock-free reads (#19545).
 	hideAgentIntro   atomic.Uint64
@@ -78,6 +79,11 @@ type Component struct {
 	snoozeRetrying atomic.Bool
 	snoozeRetryAt  atomic.Int64 // UnixNano cooldown for retrySnoozeLoad
 	snoozeRev      atomic.Uint64
+
+	hiddenWriteMu  sync.Mutex
+	hiddenSnap     atomic.Pointer[map[string]hiddenSessionEntry] // nil until loaded when Store() != nil
+	hiddenRetrying atomic.Bool
+	hiddenRetryAt  atomic.Int64 // UnixNano cooldown for retryHiddenLoad
 
 	deliveryMu sync.Mutex
 	deliveries atomic.Pointer[deliveryVersions]
@@ -110,6 +116,11 @@ func WithLiveSession(fn func(machine, sid string) (proto.Session, bool)) Option 
 // WithClock overrides the clock used for promotion timestamps and retention cutoffs (tests).
 func WithClock(fn func() time.Time) Option {
 	return func(c *Component) { c.clock = fn }
+}
+
+// WithHiddenChanged supplies the callback invoked after a session's hidden flag mutates.
+func WithHiddenChanged(fn func(machine string)) Option {
+	return func(c *Component) { c.hiddenChanged = fn }
 }
 
 // New is the component on h.
