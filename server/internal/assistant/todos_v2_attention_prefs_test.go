@@ -346,109 +346,113 @@ func TestTodosV2AttentionPrefsCanWaitSLA(t *testing.T) {
 }
 
 func TestTodosV2AttentionPrefsFoldChildrenWithSavedOptOut(t *testing.T) {
-	s, _, _ := briefService(t, "Board projection fold_children preference")
-	setTodosV2Enabled(t, s, false)
+	for _, quiet := range []bool{true, false} {
+		s, _, _ := briefService(t, "Board projection fold_children preference")
+		setTodosV2Enabled(t, s, false)
+		quietOn := quiet
+		setSettings(t, s, func(v *Settings) { v.MainTasksQuiet = &quietOn })
 
-	if out, bad := tool(t, s, "todo_create", map[string]any{"title": "Goal Fold Pref"}); bad {
-		t.Fatal(out)
-	}
-	goal, ok := todoByTitle(s, "Goal Fold Pref")
-	if !ok {
-		t.Fatal("missing Goal Fold Pref")
-	}
-	if out, bad := tool(t, s, "todo_create", map[string]any{"title": "Child Fold Quiet", "part_of": goal.ID}); bad {
-		t.Fatal(out)
-	}
-	childQuiet, ok := todoByTitle(s, "Child Fold Quiet")
-	if !ok {
-		t.Fatal("missing Child Fold Quiet")
-	}
-	if out, bad := tool(t, s, "todo_create", map[string]any{"title": "Child Fold Blocked", "part_of": goal.ID}); bad {
-		t.Fatal(out)
-	}
-	childBlocked, ok := todoByTitle(s, "Child Fold Blocked")
-	if !ok {
-		t.Fatal("missing Child Fold Blocked")
-	}
-	s.todos.mu.Lock()
-	s.todos.todos[childBlocked.ID].StartError = "launch error"
-	s.todos.mu.Unlock()
-
-	// Save non-default preferences with a saved Labs opt-out.
-	w, _ := permissionSettingsRequest(t, s, http.MethodPut, "/api/v1/assistant", s.managerIdentity(), "full", `{"todos_v2_fold_children":false,"todos_v2_pending_review_sla_hours":12,"todos_v2_can_wait_sla_hours":24,"todos_v2_auto_seen":"off"}`)
-	if w.Code != http.StatusOK {
-		t.Fatalf("PUT prefs: code=%d body=%s", w.Code, w.Body.String())
-	}
-	flatResp := doTodoHTTP(s, http.MethodGet, "/api/v1/todos", "")
-	if flatResp.Code != http.StatusOK {
-		t.Fatalf("GET /api/v1/todos flat: code=%d body=%s", flatResp.Code, flatResp.Body.String())
-	}
-	var flatPayload struct {
-		Board *assistantwire.TodoBoardProjection `json:"board"`
-	}
-	if err := json.Unmarshal(flatResp.Body.Bytes(), &flatPayload); err != nil {
-		t.Fatal(err)
-	}
-	if flatPayload.Board == nil {
-		t.Fatal("expected board when todos_v2=true")
-	}
-	for _, g := range flatPayload.Board.StatusGroups {
-		if g.VisibleCount != g.TotalCount {
-			t.Fatalf("fold_children=false group %q: visible=%d != total=%d", g.Key, g.VisibleCount, g.TotalCount)
+		if out, bad := tool(t, s, "todo_create", map[string]any{"title": "Goal Fold Pref"}); bad {
+			t.Fatal(out)
 		}
-		for _, e := range g.Entries {
-			if len(e.FoldedChildIds) != 0 || e.FoldedCount != 0 || len(e.SurfacedChildIds) != 0 {
-				t.Fatalf("fold_children=false entry %+v unexpectedly has folded/surfaced children", e)
+		goal, ok := todoByTitle(s, "Goal Fold Pref")
+		if !ok {
+			t.Fatal("missing Goal Fold Pref")
+		}
+		if out, bad := tool(t, s, "todo_create", map[string]any{"title": "Child Fold Quiet", "part_of": goal.ID}); bad {
+			t.Fatal(out)
+		}
+		childQuiet, ok := todoByTitle(s, "Child Fold Quiet")
+		if !ok {
+			t.Fatal("missing Child Fold Quiet")
+		}
+		if out, bad := tool(t, s, "todo_create", map[string]any{"title": "Child Fold Blocked", "part_of": goal.ID}); bad {
+			t.Fatal(out)
+		}
+		childBlocked, ok := todoByTitle(s, "Child Fold Blocked")
+		if !ok {
+			t.Fatal("missing Child Fold Blocked")
+		}
+		s.todos.mu.Lock()
+		s.todos.todos[childBlocked.ID].StartError = "launch error"
+		s.todos.mu.Unlock()
+
+		// Save non-default preferences with a saved Labs opt-out.
+		w, _ := permissionSettingsRequest(t, s, http.MethodPut, "/api/v1/assistant", s.managerIdentity(), "full", `{"todos_v2_fold_children":false,"todos_v2_pending_review_sla_hours":12,"todos_v2_can_wait_sla_hours":24,"todos_v2_auto_seen":"off"}`)
+		if w.Code != http.StatusOK {
+			t.Fatalf("PUT prefs: code=%d body=%s", w.Code, w.Body.String())
+		}
+		flatResp := doTodoHTTP(s, http.MethodGet, "/api/v1/todos", "")
+		if flatResp.Code != http.StatusOK {
+			t.Fatalf("GET /api/v1/todos flat: code=%d body=%s", flatResp.Code, flatResp.Body.String())
+		}
+		var flatPayload struct {
+			Board *assistantwire.TodoBoardProjection `json:"board"`
+		}
+		if err := json.Unmarshal(flatResp.Body.Bytes(), &flatPayload); err != nil {
+			t.Fatal(err)
+		}
+		if flatPayload.Board == nil {
+			t.Fatal("expected board when todos_v2=true")
+		}
+		for _, g := range flatPayload.Board.StatusGroups {
+			if g.VisibleCount != g.TotalCount {
+				t.Fatalf("fold_children=false group %q: visible=%d != total=%d", g.Key, g.VisibleCount, g.TotalCount)
+			}
+			for _, e := range g.Entries {
+				if len(e.FoldedChildIds) != 0 || e.FoldedCount != 0 || len(e.SurfacedChildIds) != 0 {
+					t.Fatalf("fold_children=false entry %+v unexpectedly has folded/surfaced children", e)
+				}
 			}
 		}
-	}
-	if len(flatPayload.Board.SidebarTree) != 3 {
-		t.Fatalf("fold_children=false sidebar_tree len = %d, want 3 flat open nodes: %+v", len(flatPayload.Board.SidebarTree), flatPayload.Board.SidebarTree)
-	}
-	for _, n := range flatPayload.Board.SidebarTree {
-		if n.FoldedCount != 0 || len(n.ChildIds) != 0 || len(n.SurfacedChildIds) != 0 {
-			t.Fatalf("fold_children=false sidebar node %+v unexpectedly has folded/surfaced children", n)
+		if len(flatPayload.Board.SidebarTree) != 3 {
+			t.Fatalf("fold_children=false sidebar_tree len = %d, want 3 flat open nodes: %+v", len(flatPayload.Board.SidebarTree), flatPayload.Board.SidebarTree)
 		}
-	}
-
-	// Toggle fold_children=true -> childQuiet folds under goal, sidebar_tree drops to 2 nodes.
-	w, _ = permissionSettingsRequest(t, s, http.MethodPut, "/api/v1/assistant", s.managerIdentity(), "full", `{"todos_v2_fold_children":true}`)
-	if w.Code != http.StatusOK {
-		t.Fatalf("PUT fold_children=true: code=%d body=%s", w.Code, w.Body.String())
-	}
-	foldedResp := doTodoHTTP(s, http.MethodGet, "/api/v1/todos", "")
-	if foldedResp.Code != http.StatusOK {
-		t.Fatalf("GET /api/v1/todos folded: code=%d body=%s", foldedResp.Code, foldedResp.Body.String())
-	}
-	var foldedPayload struct {
-		Board *assistantwire.TodoBoardProjection `json:"board"`
-	}
-	if err := json.Unmarshal(foldedResp.Body.Bytes(), &foldedPayload); err != nil {
-		t.Fatal(err)
-	}
-	if len(foldedPayload.Board.SidebarTree) != 2 {
-		t.Fatalf("fold_children=true sidebar_tree len = %d, want 2", len(foldedPayload.Board.SidebarTree))
-	}
-	todoGroup := requireBoardStatusGroup(t, foldedPayload.Board, boardSectionTodo)
-	if todoGroup.TotalCount != 1 || todoGroup.VisibleCount != 0 {
-		t.Fatalf("fold_children=true todo group = %+v, want total=1 visible=0", todoGroup)
-	}
-	if got, want := foldedPayload.Board.Counts, flatPayload.Board.Counts; got != want || got.NeedsYou != 1 || got.OpenTotal != 1 {
-		t.Fatalf("folding changed counts or counted steps separately: folded=%+v flat=%+v", got, want)
-	}
-	var foundGoalFold bool
-	for _, e := range foldedPayload.Board.StatusGroups[0].Entries {
-		if e.TodoID == wireids.TodoID(goal.ID) && e.FoldedCount == 1 && reflect.DeepEqual(e.FoldedChildIds, []wireids.TodoID{wireids.TodoID(childQuiet.ID)}) {
-			foundGoalFold = true
+		for _, n := range flatPayload.Board.SidebarTree {
+			if n.FoldedCount != 0 || len(n.ChildIds) != 0 || len(n.SurfacedChildIds) != 0 {
+				t.Fatalf("fold_children=false sidebar node %+v unexpectedly has folded/surfaced children", n)
+			}
 		}
-	}
-	if !foundGoalFold {
-		t.Fatalf("fold_children=true did not fold %s under %s: %+v", childQuiet.ID, goal.ID, foldedPayload.Board.StatusGroups[0].Entries)
-	}
 
-	afterW, afterView := permissionSettingsRequest(t, s, http.MethodGet, "/api/v1/assistant", s.managerIdentity(), "full", "")
-	assertProfileWireAbsent(t, afterW, "todos_v2")
-	if afterView.TodosV2 != nil || afterView.TodosV2AutoSeen != "off" || afterView.TodosV2PendingReviewSLAHours != 12 || afterView.TodosV2CanWaitSLAHours != 24 || !afterView.TodosV2FoldChildren {
-		t.Fatalf("saved preferences mismatch: %+v", afterView)
+		// Toggle fold_children=true -> childQuiet folds under goal, sidebar_tree drops to 2 nodes.
+		w, _ = permissionSettingsRequest(t, s, http.MethodPut, "/api/v1/assistant", s.managerIdentity(), "full", `{"todos_v2_fold_children":true}`)
+		if w.Code != http.StatusOK {
+			t.Fatalf("PUT fold_children=true: code=%d body=%s", w.Code, w.Body.String())
+		}
+		foldedResp := doTodoHTTP(s, http.MethodGet, "/api/v1/todos", "")
+		if foldedResp.Code != http.StatusOK {
+			t.Fatalf("GET /api/v1/todos folded: code=%d body=%s", foldedResp.Code, foldedResp.Body.String())
+		}
+		var foldedPayload struct {
+			Board *assistantwire.TodoBoardProjection `json:"board"`
+		}
+		if err := json.Unmarshal(foldedResp.Body.Bytes(), &foldedPayload); err != nil {
+			t.Fatal(err)
+		}
+		if len(foldedPayload.Board.SidebarTree) != 2 {
+			t.Fatalf("fold_children=true sidebar_tree len = %d, want 2", len(foldedPayload.Board.SidebarTree))
+		}
+		todoGroup := requireBoardStatusGroup(t, foldedPayload.Board, boardSectionTodo)
+		if todoGroup.TotalCount != 1 || todoGroup.VisibleCount != 0 {
+			t.Fatalf("fold_children=true todo group = %+v, want total=1 visible=0", todoGroup)
+		}
+		if got, want := foldedPayload.Board.Counts, flatPayload.Board.Counts; got != want || got.NeedsYou != map[bool]int{true: 0, false: 1}[quiet] || got.OpenTotal != 1 {
+			t.Fatalf("folding changed counts or counted steps separately (quiet=%v): folded=%+v flat=%+v", quiet, got, want)
+		}
+		var foundGoalFold bool
+		for _, e := range foldedPayload.Board.StatusGroups[0].Entries {
+			if e.TodoID == wireids.TodoID(goal.ID) && e.FoldedCount == 1 && reflect.DeepEqual(e.FoldedChildIds, []wireids.TodoID{wireids.TodoID(childQuiet.ID)}) && reflect.DeepEqual(e.SurfacedChildIds, []wireids.TodoID{wireids.TodoID(childBlocked.ID)}) {
+				foundGoalFold = true
+			}
+		}
+		if !foundGoalFold {
+			t.Fatalf("fold_children=true did not fold %s under %s: %+v", childQuiet.ID, goal.ID, foldedPayload.Board.StatusGroups[0].Entries)
+		}
+
+		afterW, afterView := permissionSettingsRequest(t, s, http.MethodGet, "/api/v1/assistant", s.managerIdentity(), "full", "")
+		assertProfileWireAbsent(t, afterW, "todos_v2")
+		if afterView.TodosV2 != nil || afterView.TodosV2AutoSeen != "off" || afterView.TodosV2PendingReviewSLAHours != 12 || afterView.TodosV2CanWaitSLAHours != 24 || !afterView.TodosV2FoldChildren {
+			t.Fatalf("saved preferences mismatch (quiet=%v): %+v", quiet, afterView)
+		}
 	}
 }

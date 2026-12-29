@@ -232,6 +232,9 @@ type SceneReader struct {
 	Budget     time.Duration
 	Asked      []wire.MemoryEntriesParams
 	Scene      []extmgr.MemorySourceRead
+	// Recall records unified memory.recall calls and returns RecallItems.
+	RecallItems []wire.MemoryRecallItem
+	RecallCalls []wire.MemoryRecallParams
 }
 
 func (*SceneReader) MemorySourcesGeneration() uint64 { return 1 }
@@ -244,6 +247,13 @@ func (r *SceneReader) MemorySceneReads(ctx context.Context, _ extmgr.MemoryReadB
 	deadline, _ := ctx.Deadline()
 	r.Budget = time.Until(deadline)
 	return r.Scene
+}
+
+// MemoryRecall serves the unified recall passthrough; unlike MemorySceneReads
+// it records the structured recall params and never touches the legacy scene.
+func (r *SceneReader) MemoryRecall(_ context.Context, _ string, p wire.MemoryRecallParams) (wire.MemoryRecallResult, error) {
+	r.RecallCalls = append(r.RecallCalls, p)
+	return wire.MemoryRecallResult{Items: r.RecallItems, TotalBytes: 1024}, nil
 }
 
 type PoolReader struct {
@@ -297,6 +307,10 @@ type TurnReader struct {
 	Primary int
 	// PrimaryParams records every primary read's params.
 	PrimaryParams []wire.MemoryEntriesParams
+	// PrimaryDeadline records the context deadline the last primary read received.
+	PrimaryDeadline time.Time
+	// ReadStart records when the last primary read entered the reader.
+	ReadStart time.Time
 	// Local reports a loopback-only primary engine via LocalPrimaryMemory.
 	Local bool
 	// Entries are returned by the primary read as one tagged page.
@@ -306,8 +320,12 @@ type TurnReader struct {
 func (r *TurnReader) PrimaryMemoryConfigured() bool { return r.Configured }
 func (r *TurnReader) LocalPrimaryMemory() bool      { return r.Local }
 func (r *TurnReader) PrimaryMemorySceneReads(ctx context.Context, _ extmgr.MemoryReadBounds, p wire.MemoryEntriesParams, _ bool) []extmgr.MemorySourceRead {
+	r.ReadStart = time.Now()
 	r.Primary++
 	r.PrimaryParams = append(r.PrimaryParams, p)
+	if d, ok := ctx.Deadline(); ok {
+		r.PrimaryDeadline = d
+	}
 	if r.Block {
 		<-ctx.Done()
 	}
@@ -325,14 +343,43 @@ func (r *TurnReader) MemorySceneReads(ctx context.Context, b extmgr.MemoryReadBo
 	return rows
 }
 
-func AssertTurnDeadline(t *testing.T, r *TurnReader, run func() string) {
+// mainFactFinish mirrors kbtools.mainFactFinish: the margin main facts keeps
+// for fusion and final checks before the reader context expires.
+const mainFactFinish = 150 * time.Millisecond
+
+// AssertTurnDeadline blocks the primary read and checks that main facts keeps
+// the original snapshot when the read times out. Without a shorter parent
+// deadline the observed deadline must fall between the pre-run and reader-entry
+// instants plus the main-read timeout minus the finish margin; with a shorter
+// parent deadline it must equal that deadline minus the finish margin exactly.
+func AssertTurnDeadline(t testing.TB, r *TurnReader, parent context.Context, run func() string) time.Time {
 	t.Helper()
 	r.Configured, r.Block = true, true
+	primaryBefore := r.Primary
 	start := time.Now()
 	got := run()
-	if elapsed := time.Since(start); got != "fixed snapshot" || elapsed < memoryapp.MainReadTimeout-200*time.Millisecond || elapsed > memoryapp.MainReadTimeout+600*time.Millisecond || len(r.Asked) != 1 || r.Primary != 0 {
-		t.Fatalf("snapshot=%q elapsed=%s scene=%d primary=%d", got, elapsed, len(r.Asked), r.Primary)
+	elapsed := time.Since(start)
+	parentDeadline, hasParent := parent.Deadline()
+	capDeadline := start.Add(memoryapp.MainReadTimeout)
+	wantDeadline := start.Add(memoryapp.MainReadTimeout - mainFactFinish)
+	if hasParent && parentDeadline.Before(capDeadline) {
+		wantDeadline = parentDeadline.Add(-mainFactFinish)
+		if !r.PrimaryDeadline.Equal(wantDeadline) {
+			t.Fatalf("snapshot=%q observed deadline=%s, want exact %s (parent deadline %s)", got, r.PrimaryDeadline, wantDeadline, parentDeadline)
+		}
+	} else {
+		entryDeadline := r.ReadStart.Add(memoryapp.MainReadTimeout - mainFactFinish)
+		if r.PrimaryDeadline.Before(wantDeadline) || r.PrimaryDeadline.After(entryDeadline) {
+			t.Fatalf("snapshot=%q observed deadline=%s, want between %s and %s (read entry %s)",
+				got, r.PrimaryDeadline, wantDeadline, entryDeadline, r.ReadStart)
+		}
 	}
+	if got != "fixed snapshot" || len(r.Asked) != 0 || r.Primary-primaryBefore != 1 ||
+		elapsed < wantDeadline.Sub(start)-100*time.Millisecond {
+		t.Fatalf("snapshot=%q elapsed=%s wantElapsed=%s scene=%d primary=%d(+%d) observed=%s",
+			got, elapsed, wantDeadline.Sub(start), len(r.Asked), r.Primary, r.Primary-primaryBefore, r.PrimaryDeadline)
+	}
+	return r.PrimaryDeadline
 }
 
 // LedgerPage simulates the manager's scope and pagination for dispatch tests.

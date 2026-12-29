@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/workspace/boardtest"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/assistant/todo/statestore"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -83,103 +84,71 @@ func TestTodosV2BoardProjectionSeparatesStatusFromAttention(t *testing.T) {
 }
 
 func TestTodosV2BoardProjectionHTTPWithSavedOptOut(t *testing.T) {
-	s, _, _ := briefService(t, "Board projection HTTP test")
-	setTodosV2Enabled(t, s, false)
-	// todo_create takes only a direction_id that names a current direction (#25905).
-	setSettings(t, s, func(v *Settings) { v.Leaders = append(v.Leaders, "dir_alpha") })
+	for _, quiet := range []bool{true, false} {
+		s, _, _ := briefService(t, "Board projection HTTP test")
+		setTodosV2Enabled(t, s, false)
+		// todo_create takes only a direction_id that names a current direction (#25905).
+		quietOn := quiet
+		setSettings(t, s, func(v *Settings) { v.Leaders = append(v.Leaders, "dir_alpha"); v.MainTasksQuiet = &quietOn })
 
-	// An empty list includes an empty board.
-	emptyOff := doTodoHTTP(s, http.MethodGet, "/api/v1/todos", "")
-	if emptyOff.Code != http.StatusOK {
-		t.Fatalf("GET /api/v1/todos (empty): %d %s", emptyOff.Code, emptyOff.Body.String())
-	}
-	var emptyOffMap map[string]json.RawMessage
-	if err := json.Unmarshal(emptyOff.Body.Bytes(), &emptyOffMap); err != nil {
-		t.Fatalf("decode empty list: %v", err)
-	}
-	if _, has := emptyOffMap["board"]; !has {
-		t.Fatalf("empty list did not include the board: %s", emptyOff.Body)
-	}
-
-	// Create a goal with a folded child and a surfaced needs_you child.
-	if out, bad := tool(t, s, "todo_create", map[string]any{"title": "Goal Alpha", "direction_id": "dir_alpha"}); bad {
-		t.Fatal(out)
-	}
-	goal, ok := todoByTitle(s, "Goal Alpha")
-	if !ok {
-		t.Fatal("missing Goal Alpha")
-	}
-	if out, bad := tool(t, s, "todo_create", map[string]any{"title": "Child Quiet", "part_of": goal.ID}); bad {
-		t.Fatal(out)
-	}
-	childQuiet, ok := todoByTitle(s, "Child Quiet")
-	if !ok {
-		t.Fatal("missing Child Quiet")
-	}
-	if out, bad := tool(t, s, "todo_create", map[string]any{"title": "Child Blocked", "part_of": goal.ID}); bad {
-		t.Fatal(out)
-	}
-	childBlocked, ok := todoByTitle(s, "Child Blocked")
-	if !ok {
-		t.Fatal("missing Child Blocked")
-	}
-
-	// Mark childBlocked with a failed start so it surfaces to Needs you.
-	s.todos.mu.Lock()
-	s.todos.todos[childBlocked.ID].StartError = "agent failed to launch"
-	s.todos.mu.Unlock()
-
-	onResp := doTodoHTTP(s, http.MethodGet, "/api/v1/todos", "")
-	if onResp.Code != http.StatusOK {
-		t.Fatalf("GET /api/v1/todos on: %d %s", onResp.Code, onResp.Body.String())
-	}
-	var onPayload struct {
-		Board  *assistantwire.TodoBoardProjection `json:"board"`
-		Counts assistantwire.TodoCounts           `json:"counts"`
-	}
-	if err := json.Unmarshal(onResp.Body.Bytes(), &onPayload); err != nil {
-		t.Fatalf("decode on payload: %v", err)
-	}
-	if onPayload.Board == nil {
-		t.Fatal("expected non-nil board in GET /api/v1/todos")
-	}
-	b := onPayload.Board
-	// Both the goal and its blocking child surface in Needs you. The list and board totals count their goal once.
-	if b.Counts.OpenTotal != 1 || b.Counts.NeedsYou != 1 ||
-		b.Counts.OpenTotal != onPayload.Counts.Open || b.Counts.NeedsYou != onPayload.Counts.NeedsYou {
-		t.Fatalf("board.counts = %+v, list counts = %+v, want open=1 needs_you=1", b.Counts, onPayload.Counts)
-	}
-	nyGroup := b.StatusGroups[0]
-	if nyGroup.Key != boardSectionNeedsYou || nyGroup.TotalCount != 2 || nyGroup.VisibleCount != 2 {
-		t.Fatalf("needs_you group = %+v, want total=2 visible=2", nyGroup)
-	}
-	var goalEntry *assistantwire.TodoBoardEntry
-	var sawSurfacedChild bool
-	for i := range nyGroup.Entries {
-		if nyGroup.Entries[i].TodoID == wireids.TodoID(goal.ID) {
-			goalEntry = &nyGroup.Entries[i]
+		// An empty list includes an empty board.
+		emptyOff := doTodoHTTP(s, http.MethodGet, "/api/v1/todos", "")
+		if emptyOff.Code != http.StatusOK {
+			t.Fatalf("GET /api/v1/todos (empty): %d %s", emptyOff.Code, emptyOff.Body.String())
 		}
-		if nyGroup.Entries[i].TodoID == wireids.TodoID(childBlocked.ID) {
-			sawSurfacedChild = true
+		var emptyOffMap map[string]json.RawMessage
+		if err := json.Unmarshal(emptyOff.Body.Bytes(), &emptyOffMap); err != nil {
+			t.Fatalf("decode empty list: %v", err)
 		}
-	}
-	if !sawSurfacedChild || goalEntry == nil {
-		t.Fatalf("needs_you entries = %+v, want both %s and %s", nyGroup.Entries, goal.ID, childBlocked.ID)
-	}
-	if !reflect.DeepEqual(goalEntry.FoldedChildIds, []wireids.TodoID{wireids.TodoID(childQuiet.ID)}) ||
-		!reflect.DeepEqual(goalEntry.SurfacedChildIds, []wireids.TodoID{wireids.TodoID(childBlocked.ID)}) ||
-		goalEntry.FoldedCount != 1 {
-		t.Fatalf("goal entry = %+v", goalEntry)
-	}
-	todoGroup := requireBoardStatusGroup(t, b, boardSectionTodo)
-	if todoGroup.TotalCount != 1 || todoGroup.VisibleCount != 0 {
-		t.Fatalf("todo group = %+v, want total=1 visible=0", todoGroup)
-	}
-	if len(b.DirectionGroups) != 1 || b.DirectionGroups[0].DirectionID != "dir_alpha" || b.DirectionGroups[0].Counts.Total != 3 {
-		t.Fatalf("direction_groups = %+v, want [dir_alpha(total=3)]", b.DirectionGroups)
-	}
-	if len(b.SidebarTree) != 2 {
-		t.Fatalf("sidebar_tree = %+v, want 2 visible open nodes", b.SidebarTree)
+		if _, has := emptyOffMap["board"]; !has {
+			t.Fatalf("empty list did not include the board: %s", emptyOff.Body)
+		}
+
+		// Create a goal with a folded child and a surfaced needs_you child.
+		if out, bad := tool(t, s, "todo_create", map[string]any{"title": "Goal Alpha", "direction_id": "dir_alpha"}); bad {
+			t.Fatal(out)
+		}
+		goal, ok := todoByTitle(s, "Goal Alpha")
+		if !ok {
+			t.Fatal("missing Goal Alpha")
+		}
+		if out, bad := tool(t, s, "todo_create", map[string]any{"title": "Child Quiet", "part_of": goal.ID}); bad {
+			t.Fatal(out)
+		}
+		childQuiet, ok := todoByTitle(s, "Child Quiet")
+		if !ok {
+			t.Fatal("missing Child Quiet")
+		}
+		if out, bad := tool(t, s, "todo_create", map[string]any{"title": "Child Blocked", "part_of": goal.ID}); bad {
+			t.Fatal(out)
+		}
+		childBlocked, ok := todoByTitle(s, "Child Blocked")
+		if !ok {
+			t.Fatal("missing Child Blocked")
+		}
+
+		// Mark childBlocked with a failed start so it surfaces to Needs you.
+		s.todos.mu.Lock()
+		s.todos.todos[childBlocked.ID].StartError = "agent failed to launch"
+		s.todos.mu.Unlock()
+
+		onResp := doTodoHTTP(s, http.MethodGet, "/api/v1/todos", "")
+		if onResp.Code != http.StatusOK {
+			t.Fatalf("GET /api/v1/todos on: %d %s", onResp.Code, onResp.Body.String())
+		}
+		var onPayload struct {
+			Board  *assistantwire.TodoBoardProjection `json:"board"`
+			Counts assistantwire.TodoCounts           `json:"counts"`
+		}
+		if err := json.Unmarshal(onResp.Body.Bytes(), &onPayload); err != nil {
+			t.Fatalf("decode on payload: %v", err)
+		}
+		if onPayload.Board == nil {
+			t.Fatal("expected non-nil board in GET /api/v1/todos")
+		}
+		b := onPayload.Board
+		boardtest.AssertNeedsYouBoard(t, b, onPayload.Counts, quiet, wireids.TodoID(goal.ID), wireids.TodoID(childQuiet.ID), wireids.TodoID(childBlocked.ID))
+		boardtest.AssertGoalBoardShape(t, b)
 	}
 }
 

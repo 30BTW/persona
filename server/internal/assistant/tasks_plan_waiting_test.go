@@ -15,6 +15,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/task/permconfirm"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
@@ -29,7 +30,7 @@ func TestCrossMachinePlanContinuationExecuteApproval(t *testing.T) {
 		research, question, changed              bool
 	}{
 		{name: "no approval", mode: "execute", requested: "default"},
-		{name: "no approval inherits plan", mode: "execute", want: "plan"},
+		{name: "no approval inherits plan", mode: "execute", want: "assistant-tasks.readonly_reuse"},
 		{name: "unbound card grants nothing", mode: "execute", requested: "default", card: true, unbound: true},
 		{name: "manual note is not approval", mode: "execute", manual: true, invalidScope: true},
 		{name: "approval before predecessor", mode: "execute", stale: true, invalidScope: true},
@@ -169,6 +170,15 @@ func TestCrossMachinePlanContinuationExecuteApproval(t *testing.T) {
 				escalated := errors.As(err, &blocked) && blocked.code == "permission_escalation"
 				if (tc.changed && !errors.Is(err, permconfirm.ErrExecutionPermissionChanged)) || (!tc.changed && !escalated) || len(taskStartMachines(e.f)) != 0 {
 					t.Fatalf("expected permission refusal, got %q (%v)", out, err)
+				}
+				return
+			}
+			if tc.want == "assistant-tasks.readonly_reuse" {
+				var msg *i18n.Message
+				if !errors.As(err, &msg) || msg.Key != tc.want || planIDRe.FindString(out) != "" ||
+					len(taskStartMachines(e.f)) != 0 {
+					t.Fatalf("expected %s with no plan and no start, got err=%v out=%q starts=%d",
+						tc.want, err, out, len(taskStartMachines(e.f)))
 				}
 				return
 			}

@@ -690,6 +690,9 @@ func TestDeletedConversationLookupUsesOriginMachine(t *testing.T) {
 	if err := database.PutConversationDeletion(ctx, "server", "conv_gone", row("server", "conv_gone", "qa-other")); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := e.s.deletedConversationRows(ctx); err != nil {
+		t.Fatal(err)
+	} // direct writes bypass the publish refresh
 	got := e.s.conversationSpaces(ctx, []string{"conv_gone"})["conv_gone"]
 	if !got.known || got.space != "qa-notes" {
 		t.Fatalf("realtime deletion lookup = %+v, want the origin tombstone in qa-notes", got)

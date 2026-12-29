@@ -175,6 +175,9 @@ func TestLogicalAbsorptionFailsClosedOnConflictingRootsAndDeletion(t *testing.T)
 			t.Fatal("absorbed callback resurrected deleted conversation")
 		}
 	}
+	if _, err := s.deletedConversationRows(ctx); err != nil {
+		t.Fatal(err)
+	} // refresh after the single-row refusals, before the list
 	rows := s.deletionRows(ctx, "connected", []proto.Session{{SessionID: "deleted-chat", Assistant: true}, {SessionID: "hidden-segment", Assistant: true}}, true)
 	if len(rows) != 1 || !rows[0].IsDeleted() || rows[0].MachineID != "connected" {
 		t.Fatalf("deletion projection after absorption: %+v", rows)

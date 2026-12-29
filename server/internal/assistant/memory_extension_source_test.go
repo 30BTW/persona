@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/sdk/go/wire"
 	directionowner "github.com/nwverse/persona/server/internal/assistant/conversation/direction"
 	"github.com/nwverse/persona/server/internal/assistant/kbtools/kbtoolstest"
+	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/memoryapp"
 	"github.com/nwverse/persona/server/internal/assistant/memrecall"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -696,28 +697,26 @@ func TestMemorySceneProviderAndTool(t *testing.T) {
 	)}}}
 	s.setMemorySources(r)
 	p := ContextParams{MachineID: "qa-machine", SessionID: "qa-plain-1", Query: "checkpoint"}
-	text := s.Context(t.Context(), p).Text
-	if !strings.Contains(text, "verify assumptions") || strings.Contains(text, "private example") || strings.Contains(text, "outside project") {
-		t.Fatal(text)
+	text := func(query string) string {
+		return s.Context(t.Context(), ContextParams{MachineID: p.MachineID, SessionID: p.SessionID, Query: query}).Text
 	}
-	// Start a new turn without the topic. A tool can now retrieve the same item.
-	s.Context(t.Context(), ContextParams{MachineID: p.MachineID, SessionID: p.SessionID})
-	got, err := s.toolEntries(t.Context(), p.MachineID, p.SessionID, "decisions_query", json.RawMessage(`{"domain":"work","layers":["stance"],"project":"demo","tag":"checkpoint"}`))
-	if err != nil || !strings.Contains(got, "verify assumptions") || strings.Contains(got, "outside project") || strings.Contains(got, "private example") {
-		t.Fatal(err, got)
+	for _, configured := range []bool{false, true} {
+		r.Configured = configured
+		kbtoolstest.AssertSceneAutoAbsent(t, text("checkpoint"), r, "verify assumptions", "private example", "outside project")
 	}
 	task := PlanTask{Title: entryQAMain.Text, Origin: "qa-main", OwnerStarted: true}
-	s.handOffMemory(t.Context(), task, p.MachineID)
-	r.Configured = true
-	if local := s.handOffMemory(t.Context(), task, p.MachineID); !slices.Contains(entryIDList(local.Entries), string(entryQAMain.ID)) || len(r.Asked) != 2 {
-		t.Fatalf("handoff: %+v, reads: %v", local.Entries, r.Asked)
+	if local := s.handOffMemory(t.Context(), task, p.MachineID); !slices.Contains(entryIDList(local.Entries), string(entryQAMain.ID)) || len(r.Asked) != 0 {
+		t.Fatalf("handoff: entries=%+v legacy scene reads=%+v", local.Entries, r.Asked)
 	}
-	if !strings.Contains(s.Context(t.Context(), p).Text, "verify assumptions") || len(r.Asked) != 3 || r.Budget <= 350*time.Millisecond || r.Budget > 1500*time.Millisecond ||
-		r.Asked[0].Space != "qa-plain" || r.Asked[0].Domain != "work" || r.Asked[0].Query != "checkpoint" || !slices.Contains(r.Asked[0].Layers, "stance") ||
-		!slices.Equal(r.Asked[1].Projects, []string{"demo"}) || !slices.Equal(r.Asked[1].Layers, []string{"stance"}) ||
-		r.Asked[2].Space != "qa-plain" || r.Asked[2].Query != "checkpoint" {
-		t.Fatalf("unexpected scene reads for legacy and scoped recall: %+v", r.Asked)
+	got, err := s.toolEntries(t.Context(), p.MachineID, p.SessionID, "decisions_query", json.RawMessage(`{"domain":"work","layers":["stance"],"project":"demo","tag":"checkpoint"}`))
+	if err != nil {
+		t.Fatal(err)
 	}
+	kbtoolstest.AssertExplicitMemoryQuery(t, got, r, wire.MemoryEntriesParams{Space: "qa-plain", Domain: "work", Query: "checkpoint", Projects: []string{"demo"}, Layers: []string{"stance"}}, "verify assumptions", "outside project", "private example")
+	r.Asked = nil
+	r.RecallItems = []wire.MemoryRecallItem{{ID: "unified-1", Text: "unified recall marker", Domain: wire.MemoryBriefDomainWork, Status: wire.MemoryRecallItemStatusActive, Kind: wire.MemoryRecallKindWorkflowCard}}
+	t.Setenv(memrecall.EnvMemoryRecall, "1")
+	kbtoolstest.AssertUnifiedRecall(t, text("checkpoint"), r, "unified recall marker", "verify assumptions", "private example", "outside project")
 }
 
 func TestMemoryMainWorkStandingIgnoresEmptyWhere(t *testing.T) {
@@ -739,7 +738,7 @@ func TestMemoryStandingOutwardSkipsSource(t *testing.T) {
 }
 
 func TestLongContextOffAndSharedDeadline(t *testing.T) {
-	s, _, st, _ := memoryAssembleService(t)
+	s, f, st, _ := memoryAssembleService(t)
 	s.memoryEntries = &memEntrySource{}
 	setSettings(t, s, func(v *Settings) { v.Main = "qa-main" })
 	spaceSupervised(s, "qa-space", "qa-lead")
@@ -753,17 +752,15 @@ func TestLongContextOffAndSharedDeadline(t *testing.T) {
 	before, puts, r := tools(), st.Puts(), &kbtoolstest.TurnReader{}
 	s.ext = r
 	s.setMemorySources(r)
-	turn := func(id string, direct bool) string {
+	turn := func(runCtx context.Context, id string, direct bool) string {
 		var injected []proto.TurnMemoryInjection
-		text := s.longContext(ctx, ContextParams{MachineID: "qa-machine", SessionID: id, Query: "deliver"}, "fixed snapshot", memrecall.NewTurnDedup(), direct, true, &injected)
+		text := s.longContext(runCtx, ContextParams{MachineID: "qa-machine", SessionID: id, Query: "deliver"}, "fixed snapshot", memrecall.NewTurnDedup(), direct, true, &injected)
 		if !r.Configured && len(injected) != 0 {
 			t.Fatal("disabled writer reported injections")
 		}
 		return text
 	}
-	if turn("qa-main", true) != "fixed snapshot" || turn("qa-main", false) != "fixed snapshot" || turn("qa-lead", false) != "fixed snapshot" {
-		t.Fatal("disabled context changed")
-	}
+	kbtoolstest.AssertDisabledTurns(t, r, func(id string, direct bool) string { return turn(ctx, id, direct) })
 	task := PlanTask{Origin: "qa-main", Title: "deliver"}
 	if got := s.handOffMemory(ctx, task, "qa-machine").dispatch.Slot(); got != "" {
 		t.Fatal(got)
@@ -773,10 +770,20 @@ func TestLongContextOffAndSharedDeadline(t *testing.T) {
 	}
 	r.Configured = true
 	s.handOffMemory(ctx, task, "other-machine")
-	if len(r.Asked)+r.Primary != 0 {
-		t.Fatal("disabled or unauthorized engine called")
+	kbtoolstest.AssertNoTurnRead(t, r)
+	// A configured source with no open knowledge base still has no primary read.
+	if got := turn(ctx, "qa-main", false); got != "fixed snapshot" {
+		t.Fatalf("knowledge down snapshot=%q", got)
 	}
-	kbtoolstest.AssertTurnDeadline(t, r, func() string { return turn("qa-main", false) })
+	kbtoolstest.AssertNoTurnRead(t, r)
+	f.hello.KB = &KBSettings{}
+	s.knowledge = newKnowledge(s, &knowledge.Options{Dir: t.TempDir()})
+	t.Cleanup(s.knowledge.End)
+	kbtoolstest.AssertTurnDeadline(t, r, ctx, func() string { return turn(ctx, "qa-main", false) })
+	// A shorter parent deadline wins over the two-second read cap.
+	parent, cancel := context.WithTimeout(ctx, 800*time.Millisecond)
+	defer cancel()
+	kbtoolstest.AssertTurnDeadline(t, r, parent, func() string { return turn(parent, "qa-main", false) })
 }
 
 func TestLeaderDynamicTurn(t *testing.T) {
