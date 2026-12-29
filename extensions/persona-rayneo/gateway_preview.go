@@ -333,7 +333,7 @@ func (s *importer) previewToday(ctx context.Context, r *ext.UIRequest, now time.
 	var clips []previewClip
 	if hi > lo {
 		for _, c := range all {
-			if c.Start >= lo && c.End <= hi {
+			if c.Start >= lo && c.Start < dayEnd && c.End <= hi {
 				clips = append(clips, c)
 			}
 		}

@@ -153,16 +153,29 @@ func (c *Client) List(ctx context.Context, limit int, cursor *string) (Page, err
 	}
 	params := map[string]any{"name": "list_memory_records", "arguments": args}
 	if err := c.post(ctx, "tools/call", params, &result); err != nil {
-		// An expired session must not be reused. Leave retry policy to the caller.
-		if err == failure("http_404") && c.session != "" {
+		// An expired or revoked session must not be reused. Leave retry policy to the caller.
+		if (err == failure("http_404") && c.session != "") || isAuthDenialError(err) {
 			c.version, c.session = "", ""
 		}
 		return Page{}, err
 	}
 	if result.IsError {
-		return Page{}, toolError(result.Content)
+		err := toolError(result.Content)
+		if isAuthDenialError(err) {
+			c.version, c.session = "", ""
+		}
+		return Page{}, err
 	}
 	return decodePage(result.Structured)
+}
+
+func isAuthDenialError(err error) bool {
+	switch Code(err) {
+	case "http_401", "http_403", "tool_unauthorized", "tool_forbidden", "tool_scope_denied", "tool_token_expired", "tool_invalid_token":
+		return true
+	default:
+		return false
+	}
 }
 
 func validCursor(s string) bool { return len(s) <= maxCursor && utf8.ValidString(s) }

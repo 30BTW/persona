@@ -80,6 +80,8 @@ func safeIOError(ctx context.Context, err error) error {
 		return failure("canceled")
 	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &networkError) && networkError.Timeout():
 		return failure("timeout")
+	case errors.Is(err, failure("proxy_required")):
+		return failure("proxy_required")
 	case errors.As(err, &dns):
 		return failure("dns_error")
 	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):

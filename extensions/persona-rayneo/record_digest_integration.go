@@ -344,6 +344,8 @@ func recordDigestLinesFromGatewayRecord(r gatewayRecord) []digestLine {
 }
 
 func (s *importer) recordDigestScanAll() (recordDigestScan, error) {
+	s.journal.mu.RLock()
+	defer s.journal.mu.RUnlock()
 	zero := recordDigestScan{
 		Committed: map[string][]digestLine{},
 		Pending:   map[string]bool{},
@@ -1204,11 +1206,19 @@ func (s *importer) recordDigestInspectRecordLocked(recordKey string) (recordDige
 	if rt.store == nil || !rt.ledgerLoaded || rt.fault || !rt.store.Active() || !hexKey.MatchString(recordKey) {
 		return recordDigestInspection{}, false
 	}
-	base := filepath.Join(s.gatewayBase(), recordKey)
+	dir := s.gatewayBase()
+	base := filepath.Join(dir, recordKey)
+	s.journal.mu.RLock()
+	if checkGatewayBase(dir) != nil {
+		s.journal.mu.RUnlock()
+		return recordDigestInspection{}, false
+	}
 	if _, err := os.Lstat(base + ".pending"); !errors.Is(err, os.ErrNotExist) {
+		s.journal.mu.RUnlock()
 		return recordDigestInspection{}, false
 	}
 	r, found, err := loadGatewayRecord(base+".json", recordKey)
+	s.journal.mu.RUnlock()
 	if err != nil || !found {
 		return recordDigestInspection{}, false
 	}
@@ -1968,11 +1978,19 @@ func (s *importer) recordDigestInboxAuthorized(in recordDigestDisplayInput, poll
 	if epoch <= 0 || consent == "" || len(in.Lines) == 0 || !hexKey.MatchString(in.RecordKey) {
 		return false
 	}
-	base := filepath.Join(s.gatewayBase(), in.RecordKey)
+	dir := s.gatewayBase()
+	base := filepath.Join(dir, in.RecordKey)
+	s.journal.mu.RLock()
+	if checkGatewayBase(dir) != nil {
+		s.journal.mu.RUnlock()
+		return false
+	}
 	if _, err := os.Lstat(base + ".pending"); !errors.Is(err, os.ErrNotExist) {
+		s.journal.mu.RUnlock()
 		return false
 	}
 	r, found, err := loadGatewayRecord(base+".json", in.RecordKey)
+	s.journal.mu.RUnlock()
 	if err != nil || !found || !poll.allows(in.RecordKey, recordDigestLinesFromGatewayRecord(r), s.portal.since) {
 		return false
 	}

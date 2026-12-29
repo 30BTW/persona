@@ -52,18 +52,28 @@ func gatewayDigest(l line) string {
 func storageFault() *ext.Error {
 	return gatewayError("gateway_storage", "官方智记副本不可用，请检查插件私有目录和空间。")
 }
-func gatewayFiles(base string) ([]os.DirEntry, error) {
+func checkGatewayBase(base string) error {
 	if base == "" {
-		return nil, os.ErrInvalid
+		return os.ErrInvalid
 	}
 	info, e := os.Lstat(base)
 	if errors.Is(e, os.ErrNotExist) {
-		return nil, nil
+		return nil
 	}
 	if e != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
-		return nil, os.ErrInvalid
+		return os.ErrInvalid
 	}
-	return os.ReadDir(base)
+	return nil
+}
+func gatewayFiles(base string) ([]os.DirEntry, error) {
+	if err := checkGatewayBase(base); err != nil {
+		return nil, err
+	}
+	files, e := os.ReadDir(base)
+	if errors.Is(e, os.ErrNotExist) {
+		return nil, nil
+	}
+	return files, e
 }
 func loadGatewayRecord(path, id string) (gatewayRecord, bool, error) {
 	var r gatewayRecord
@@ -111,6 +121,9 @@ func (s *importer) mergeGateway(ctx context.Context, rows []line, b gatewayBatch
 		return false, gatewayFormat()
 	}
 	base := s.gatewayBase()
+	if checkGatewayBase(base) != nil {
+		return false, storageFault()
+	}
 	pending := filepath.Join(base, id+".pending")
 	committed := filepath.Join(base, id+".json")
 	r, retry, e := loadGatewayRecord(pending, id)
@@ -187,7 +200,13 @@ func (s *importer) mergeGateway(ctx context.Context, rows []line, b gatewayBatch
 		b.oversized[id] = true
 		return false, nil
 	}
-	if writePrivateBytes(pending, raw) != nil {
+	s.journal.mu.Lock()
+	writeErr := checkGatewayBase(base)
+	if writeErr == nil {
+		writeErr = writePrivateBytes(pending, raw)
+	}
+	s.journal.mu.Unlock()
+	if writeErr != nil {
 		return false, storageFault()
 	}
 	if _, ok := putSensitive(ctx, s.host, doc); !ok {
@@ -195,7 +214,7 @@ func (s *importer) mergeGateway(ctx context.Context, rows []line, b gatewayBatch
 	}
 	s.journal.mu.Lock()
 	defer s.journal.mu.Unlock()
-	if os.Rename(pending, committed) != nil {
+	if checkGatewayBase(base) != nil || os.Rename(pending, committed) != nil {
 		return false, storageFault()
 	}
 	b.records[id] = true
