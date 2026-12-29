@@ -96,55 +96,51 @@ describe("startup and stale-chunk recovery", () => {
     expect(deleted).toEqual([]);
   });
 
-  it("does not reload a page the user went on to while the server was asked, and gives the reload back", async () => {
+  it("reloads once the server has answered, whatever the app did to the address meanwhile", async () => {
     let answer: (r: Response) => void = () => {};
     vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => (answer = resolve))));
     vi.stubGlobal("caches", { delete: async () => true });
-    history.replaceState(null, "", "/s/broken");
+    history.replaceState(null, "", "/inbox?scope=s1&session=abc");
     try {
       const reload = vi.fn();
-      expect(reloadForStaleChunk(new TypeError("Failed to fetch dynamically imported module: https://hub.example.com/assets/Page-1.js"), reload)).toBe(true);
-      history.pushState(null, "", "/inbox"); // a page boundary resets on the new route
-      answer(new Response(null, { status: 404 }));
-      await new Promise((r) => setTimeout(r, 20));
-      expect(reload).not.toHaveBeenCalled();
-      expect(sessionStorage.getItem("persona.chunkReload")).toBeNull();
-    } finally {
-      history.replaceState(null, "", "/");
-    }
-  });
-
-  it("still reloads when the app only rewrites the address's query while the server is asked", async () => {
-    let answer: (r: Response) => void = () => {};
-    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => (answer = resolve))));
-    vi.stubGlobal("caches", { delete: async () => true });
-    history.replaceState(null, "", "/s/x?at=m1");
-    try {
-      const reload = vi.fn();
-      expect(reloadForStaleChunk(new TypeError("Failed to fetch dynamically imported module: https://hub.example.com/assets/Repo-1.js"), reload)).toBe(true);
-      history.replaceState(null, "", "/s/x"); // the chat consumes ?at= on the same page
+      expect(reloadForStaleChunk(new TypeError("Failed to fetch dynamically imported module: https://hub.example.com/assets/Inbox-1.js"), reload)).toBe(true);
+      history.replaceState(null, "", "/inbox?scope=s1"); // the inbox takes ?session= off once it has picked the conversation
       answer(new Response(null, { status: 404 }));
       await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+      expect(sessionStorage.getItem("persona.chunkReload")).not.toBeNull(); // the reload is spent: no loop
     } finally {
       history.replaceState(null, "", "/");
     }
   });
 
-  it("does not reload when only the route's query changed while the server was asked", async () => {
-    let answer: (r: Response) => void = () => {};
-    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => (answer = resolve))));
-    vi.stubGlobal("caches", { delete: async () => true });
-    history.replaceState(null, "", "/s/x?view=chat");
+  it("waits at most 4 s for the server, also where AbortSignal.timeout does not exist (Safari before 16)", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const timeout = AbortSignal.timeout;
+    Object.defineProperty(AbortSignal, "timeout", { value: undefined, configurable: true, writable: true });
+    const deleted: string[] = [];
+    vi.stubGlobal("caches", { delete: async (name: string) => { deleted.push(name); return true; } });
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {}))); // a request that never settles
     try {
       const reload = vi.fn();
-      expect(reloadForStaleChunk(new TypeError("Failed to fetch dynamically imported module: https://hub.example.com/assets/Term-1.js"), reload)).toBe(true);
-      history.pushState(null, "", "/s/x?view=term"); // the same path, another view: another page
-      answer(new Response(null, { status: 404 }));
-      await new Promise((r) => setTimeout(r, 20));
+      expect(reloadForStaleChunk(new TypeError("Failed to fetch dynamically imported module: https://hub.example.com/assets/App-1.js"), reload)).toBe(true);
+      await vi.advanceTimersByTimeAsync(3_900);
       expect(reload).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(200);
+      expect(reload).toHaveBeenCalledOnce(); // no answer: reload, keeping the cached shell
+      expect(deleted).toEqual([]);
     } finally {
-      history.replaceState(null, "", "/");
+      Object.defineProperty(AbortSignal, "timeout", { value: timeout, configurable: true, writable: true });
+      vi.useRealTimers();
     }
+  });
+
+  it("reloads when the error names an address that cannot be read", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 404 })));
+    vi.stubGlobal("caches", { delete: async () => true });
+    const reload = vi.fn();
+    expect(reloadForStaleChunk(new TypeError("Failed to fetch dynamically imported module: http://[bad/assets/App-1.js"), reload)).toBe(true);
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it("does not loop-reload when sessionStorage is blocked and the current navigation is already a reload", () => {

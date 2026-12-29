@@ -63,27 +63,32 @@ export async function staleBuild(error: unknown): Promise<boolean> {
   const named = /(?:https?:\/\/[^\s'")]+)?\/assets\/[^\s'"?#)]+/.exec(msg)?.[0];
   const page = typeof document === "undefined" ? undefined : document;
   const target = named ?? page?.querySelector<HTMLScriptElement>('script[type="module"][src*="assets/"]')?.src;
-  if (!target || typeof fetch !== "function") return false;
+  let url: URL;
   try {
-    const signal = typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(ASK_MS) : undefined;
-    const r = await fetch(new URL(target, page?.baseURI), { method: "HEAD", cache: "no-store", credentials: "same-origin", signal });
-    return r.status === 404 || r.status === 410;
+    url = new URL(target ?? "", page?.baseURI);
   } catch {
     return false;
   }
-}
-
-/** The query parameters the app takes off the address on the same page (the chat's ?at=, a sign-in link's ?token=, the
- *  boot guard's ?_boot_r=); the rest of the query is part of the route (lib/router.ts: /s/…?view=term). */
-const TRANSIENT_PARAMS = ["at", "token", "_boot_r"];
-
-/** The page the address shows: its path and route query, without the parameters the app removes on the same page. */
-function pageAddress(): string {
-  if (typeof location === "undefined") return "";
-  const q = new URLSearchParams(location.search);
-  for (const name of TRANSIENT_PARAMS) q.delete(name);
-  q.sort();
-  return `${location.pathname}?${q.toString()}`;
+  if (!target || typeof fetch !== "function") return false;
+  // A timer of its own, not AbortSignal.timeout, which older browsers lack (Safari before 16): the reload waits at most
+  // ASK_MS for the answer wherever it runs.
+  const abort = typeof AbortController === "function" ? new AbortController() : undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<boolean>((resolve) => {
+    timer = setTimeout(() => {
+      abort?.abort();
+      resolve(false);
+    }, ASK_MS);
+  });
+  const ask = fetch(url, { method: "HEAD", cache: "no-store", credentials: "same-origin", signal: abort?.signal }).then(
+    (r) => r.status === 404 || r.status === 410,
+    () => false,
+  );
+  try {
+    return await Promise.race([ask, late]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** Reloads once when a hashed chunk fails to load (e.g. after a hub redeploy); returns true when a reload was started.
@@ -109,18 +114,10 @@ export function reloadForStaleChunk(
       : undefined;
     if (nav?.type === "reload") return false;
   }
-  // The page the error broke; if the user has gone to another meanwhile (a page boundary resets on a new route), that
-  // page is not reloaded, and the reload this would have been is given back.
-  const at = pageAddress();
+  // The reload follows the server's answer (at most ASK_MS) whatever the address does meanwhile: the app rewrites it on
+  // the same page (?at=, ?session=, a conversation's tab address), so it cannot tell a new page from the same one.
   void staleBuild(error)
     .then((stale) => (stale ? clearShellCache() : undefined))
-    .finally(() => {
-      if (pageAddress() === at) return reload();
-      try {
-        sessionStorage.removeItem(RELOADED);
-      } catch {
-        // storage blocked: nothing was kept
-      }
-    });
+    .finally(reload);
   return true;
 }
