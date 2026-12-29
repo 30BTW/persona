@@ -1508,3 +1508,181 @@ test("annotation mode tears down overlay, listeners, and in-flight submit cleanl
   await h.flushMicrotasks();
   assert.equal(h.getAnnotationHost(), null, "late send resolution after pagehide must not remount overlay");
 });
+
+test("BFCache pagehide (persisted=true) preserves in-flight and Retry-locked annotation composer opId and SPA Retry replays frozen attempt", async () => {
+  const h = createCaptureConcurrencyHarness();
+  const prepareCalls = [];
+  const submitCalls = [];
+  let nextOp = 0;
+  let submitHandler = () => Promise.resolve({ ok: false, preserveOpId: true, error: "Uncertain" });
+  const pickerStates = [];
+  const draftMessages = [];
+  const origSendMessage = h.world.chrome.runtime.sendMessage;
+  h.world.chrome.runtime.sendMessage = (msg, cb) => {
+    if (msg.type === "persona.prepareComment") {
+      const opId = `ann-${++nextOp}`;
+      prepareCalls.push({ opId, target: msg.target });
+      return Promise.resolve({ ok: true, attempt: { opId, target: msg.target } });
+    }
+    if (msg.type === "persona.submitComment") {
+      submitCalls.push({ opId: msg.attempt.opId, target: msg.attempt.target, retry: msg.retry });
+      return submitHandler(msg);
+    }
+    return origSendMessage(msg, cb);
+  };
+  const draftWorld = vm.createContext({
+    document: h.world.document,
+    location: h.location,
+    addEventListener(type, fn) {
+      if (!h.winListeners.has(type)) h.winListeners.set(type, new Set());
+      h.winListeners.get(type).add(fn);
+    },
+    PersonaExtensionTheme: { apply() {} },
+    PersonaDestinationPicker: {
+      css: "",
+      create(opts) {
+        const state = { selected: opts.selected, disabled: false };
+        pickerStates.push(state);
+        return {
+          section: h.world.document.createElement("div"),
+          setSelected(v) { state.selected = v; },
+          setDisabled(v) { state.disabled = Boolean(v); },
+          dispose() {},
+        };
+      },
+    },
+    chrome: {
+      i18n: { getMessage: (k) => k, getUILanguage: () => "en" },
+      runtime: {
+        id: "test-ext",
+        onMessage: { addListener(fn) { draftMessages.push(fn); } },
+        sendMessage: h.world.chrome.runtime.sendMessage,
+      },
+    },
+  });
+  draftWorld.globalThis = draftWorld;
+  vm.runInContext(read("lib/draft-queue.js"), draftWorld, { filename: "lib/draft-queue.js" });
+  h.world.PersonaDrafts.sender = draftWorld.PersonaDrafts.sender;
+  h.world.PersonaDrafts.destinationControl = draftWorld.PersonaDrafts.destinationControl;
+  h.world.PersonaDrafts.destination = draftWorld.PersonaDrafts.destination;
+  const setPageDestination = (target) => {
+    let key;
+    draftMessages[0]({ type: "persona.getDestination" }, { id: "test-ext" }, (r) => { key = r.pageKey; });
+    let reply;
+    draftMessages[0]({ type: "persona.setDestination", pageKey: key, target }, { id: "test-ext" }, (r) => { reply = r; });
+    assert.equal(reply.ok, true);
+  };
+
+  const el = h.makeTarget("el-bfcache", { x: 20, y: 30, width: 120, height: 40 });
+  const firePageHide = (event) => {
+    for (const fn of [...(h.winListeners.get("pagehide") || [])]) fn(event);
+  };
+
+  // 1. Idle annotation overlay (no pending or locked send) tears down cleanly on persisted pagehide.
+  assert.equal(h.world.__personaStartAnnotation(), true);
+  firePageHide({ type: "pagehide", persisted: true });
+  assert.equal(h.getAnnotationHost(), null, "idle annotation overlay must close on persisted pagehide");
+
+  // 2. Retry-locked composer with explicit destination survives BFCache pagehide (clears Space passthrough),
+  //    keeps displaying its locked conversation even though idle draft-queue reset ran, and replays exact opId.
+  const designTarget = { hubUrl: "https://hub.example.com", machineId: "box", sessionId: "design", label: "Design" };
+  setPageDestination(designTarget);
+  assert.equal(h.world.__personaStartAnnotation(), true);
+  h.clickTarget(el);
+  h.delayTimers[0].fired = true;
+  h.delayTimers[0].fn();
+  await h.flushMicrotasks();
+  h.pendingRpcs[0].settled = true;
+  h.pendingRpcs[0].cb({ ok: true, dataUrl: "data:image/png;base64,OK" });
+  await h.flushMicrotasks();
+
+  const shadow1 = h.getShadow();
+  const composer1 = shadow1.querySelector(".composer");
+  const sendBtn1 = composer1.querySelector(".send");
+  const ta1 = composer1.querySelector("textarea");
+  const composer1Picker = pickerStates.at(-1);
+  assert.deepEqual(composer1Picker.selected, designTarget);
+  ta1.value = "bfcache retry note";
+
+  sendBtn1.dispatch("click", { isTrusted: true });
+  await h.flushMicrotasks();
+  assert.equal(ta1.disabled, true);
+  assert.deepEqual(prepareCalls.map((c) => c.opId), ["ann-1"]);
+  assert.deepEqual(prepareCalls[0].target, designTarget);
+  assert.deepEqual(submitCalls, [{ opId: "ann-1", target: designTarget, retry: false }]);
+
+  // Simulate Space held down, then BFCache pagehide (both direct listener, draft-queue reset, and content.js forwarding).
+  h.docListeners.get("keydown")({ code: "Space", key: " ", composedPath: () => [], preventDefault() {}, stopPropagation() {} });
+  assert.equal(shadow1.querySelector(".veil").classList.contains("passthrough"), true);
+  firePageHide({ type: "pagehide", persisted: true });
+  h.world.__personaStopAnnotation({ type: "pagehide", persisted: true });
+  assert.equal(composer1.isConnected, true, "BFCache pagehide must keep Retry-locked composer mounted");
+  assert.equal(shadow1.querySelector(".veil").classList.contains("passthrough"), false, "BFCache pagehide must clear Space passthrough");
+  assert.equal(draftWorld.PersonaDrafts.destination(), null, "idle draft-queue reset cleared page destination");
+  assert.deepEqual(composer1Picker.selected, designTarget, "Retry-locked annotation composer must keep displaying Design after BFCache pagehide");
+
+  // Also test deferred blocked-route stop + SPA URL change while Retry-locked:
+  // Retry must still replay the already-prepared ann-1 attempt, and if settled unlocked must immediately stop.
+  h.location.href = "https://example.com/private/secret";
+  h.world.__personaStopAnnotation({ preservePending: true });
+  assert.equal(composer1.isConnected, true, "deferred stop must preserve Retry-locked composer until settled");
+
+  submitHandler = () => Promise.resolve({ ok: false, preserveOpId: false, error: "Update Persona" });
+  sendBtn1.dispatch("click", { isTrusted: true });
+  await h.flushMicrotasks();
+  assert.deepEqual(prepareCalls.map((c) => c.opId), ["ann-1"], "SPA retry of locked attempt must not re-prepare");
+  assert.deepEqual(submitCalls, [
+    { opId: "ann-1", target: designTarget, retry: false },
+    { opId: "ann-1", target: designTarget, retry: true },
+  ]);
+  assert.equal(composer1.isConnected, false, "deferred stop must tear down composer once Retry settles unlocked");
+  assert.equal(h.getAnnotationHost(), null);
+
+  // 3. In-flight submit survives BFCache pagehide + IPC disconnect (null), stays Retry-locked on ann-2, and succeeds on Retry.
+  h.location.href = "https://example.com/page-a";
+  setPageDestination(designTarget);
+  let resolveInFlight;
+  submitHandler = () => new Promise((resolve) => { resolveInFlight = resolve; });
+  assert.equal(h.world.__personaStartAnnotation(), true);
+  h.clickTarget(h.makeTarget("el-bfcache-2", { x: 0, y: 0, width: 0, height: 0 }));
+  const composer2 = h.getShadow().querySelector(".composer");
+  const sendBtn2 = composer2.querySelector(".send");
+  const composer2Picker = pickerStates.at(-1);
+  sendBtn2.dispatch("click", { isTrusted: true });
+  await h.flushMicrotasks();
+  assert.deepEqual(prepareCalls.map((c) => c.opId), ["ann-1", "ann-2"]);
+
+  firePageHide({ type: "pagehide", persisted: true });
+  h.world.__personaStopAnnotation({ type: "pagehide", persisted: true });
+  assert.equal(composer2.isConnected, true, "BFCache pagehide must preserve in-flight annotation composer");
+  assert.deepEqual(composer2Picker.selected, designTarget, "in-flight annotation composer must keep displaying Design across BFCache");
+
+  resolveInFlight(null);
+  await h.flushMicrotasks();
+  assert.equal(composer2.isConnected, true, "IPC disconnect during BFCache must keep composer mounted for Retry");
+  assert.equal(composer2.querySelector("textarea").disabled, true);
+  assert.deepEqual(composer2Picker.selected, designTarget);
+
+  submitHandler = () => Promise.resolve({ ok: true });
+  sendBtn2.dispatch("click", { isTrusted: true });
+  await h.flushMicrotasks();
+  assert.deepEqual(prepareCalls.map((c) => c.opId), ["ann-1", "ann-2"]);
+  assert.deepEqual(submitCalls.slice(-2), [
+    { opId: "ann-2", target: designTarget, retry: false },
+    { opId: "ann-2", target: designTarget, retry: true },
+  ]);
+  assert.equal(composer2.isConnected, false, "successful retry after BFCache must close annotation mode");
+
+  // 4. Non-persisted pagehide ({ persisted: false }) still tears down unconditionally during in-flight submit.
+  submitHandler = () => new Promise((resolve) => { resolveInFlight = resolve; });
+  assert.equal(h.world.__personaStartAnnotation(), true);
+  h.clickTarget(h.makeTarget("el-bfcache-3", { x: 0, y: 0, width: 0, height: 0 }));
+  const composer3 = h.getShadow().querySelector(".composer");
+  composer3.querySelector(".send").dispatch("click", { isTrusted: true });
+  await h.flushMicrotasks();
+  firePageHide({ type: "pagehide", persisted: false });
+  assert.equal(composer3.isConnected, false, "non-persisted pagehide must tear down even during in-flight submit");
+  resolveInFlight({ ok: false, preserveOpId: true, error: "late" });
+  await h.flushMicrotasks();
+  assert.equal(h.getAnnotationHost(), null);
+});

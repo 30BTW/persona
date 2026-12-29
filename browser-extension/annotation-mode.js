@@ -27,6 +27,7 @@
   let composerSeq = 0;
   let composerSending = false;
   let composerLocked = false;
+  let composerPendingStop = false;
   let barModeBtn = null;
   let barCancelBtn = null;
   const captureHideCounts = new WeakMap();
@@ -347,8 +348,8 @@
   function onWindowBlur() {
     clearSpacePassthrough();
   }
-  function onPageHide() {
-    stopAnnotation();
+  function onPageHide(event) {
+    stopAnnotation({ type: "pagehide", persisted: Boolean(event?.persisted) });
   }
   function onVisibilityChange() {
     if (document.hidden || document.visibilityState === "hidden") clearSpacePassthrough();
@@ -444,7 +445,21 @@
 
   function stopAnnotation(event) {
     if (!active) return;
-    if (event && composerSending) return;
+    if (event?.persisted && (composerSending || composerLocked)) {
+      clearSpacePassthrough();
+      return;
+    }
+    if (event?.preservePending && (composerSending || composerLocked)) {
+      composerPendingStop = true;
+      clearSpacePassthrough();
+      return;
+    }
+    const isLifecycle = Boolean(event && (
+      event.type === "pagehide" ||
+      typeof event.persisted === "boolean" ||
+      event.preservePending === true
+    ));
+    if (event && !isLifecycle && composerSending) return;
     active = false;
     spaceDown = false;
     document.removeEventListener("mousemove", onMove, true);
@@ -464,6 +479,7 @@
     composerSeq += 1;
     composerSending = false;
     composerLocked = false;
+    composerPendingStop = false;
     barModeBtn = null;
     barCancelBtn = null;
     captureSeq += 1;
@@ -685,14 +701,14 @@
     const addBtn = box.querySelector(".draft");
     const image = () => resolvedShot ? [{ mime: resolvedShot.mime, data: base64FromDataUrl(resolvedShot.dataUrl) }] : [];
     const error = (message) => { err.hidden = false; err.textContent = message; };
-    const failPageChanged = () => {
+    const failPageChanged = (message) => {
       composerSending = false;
       setBarSending(false);
       if (cancelBtn) cancelBtn.disabled = false;
       destination.setDisabled(true);
       sendBtn.disabled = addBtn.disabled = true;
       ta.disabled = false;
-      error(i18n("annotationSendFailed", "Couldn't send annotation"));
+      error(message || i18n("annotationSendFailed", "Couldn't send annotation"));
     };
     const commitDraft = (note) => {
       const failed = drafts.add({ kind, target, targets: list, comment: note }, anchor, image);
@@ -724,6 +740,10 @@
         err.hidden = true;
         void shotDone.finally(() => {
           if (seq !== composerSeq || !box.isConnected) return;
+          if (composerPendingStop) {
+            stopAnnotation();
+            return;
+          }
           if (location.href !== capturedUrl) {
             failPageChanged();
             return;
@@ -738,7 +758,7 @@
     });
     async function submit() {
       if (composerSending || sendBtn.disabled) return;
-      if (location.href !== capturedUrl) {
+      if (!sender.locked() && location.href !== capturedUrl) {
         failPageChanged();
         return;
       }
@@ -754,9 +774,15 @@
         try { await shotDone; } catch { /* retain the note without an image */ }
       }
       if (seq !== composerSeq || !box.isConnected) return;
-      if (location.href !== capturedUrl) {
-        failPageChanged();
-        return;
+      if (!sender.locked()) {
+        if (composerPendingStop) {
+          stopAnnotation();
+          return;
+        }
+        if (location.href !== capturedUrl) {
+          failPageChanged();
+          return;
+        }
       }
       let res;
       try {
@@ -774,11 +800,19 @@
         stopAnnotation();
         globalThis.__personaAnnotationSent?.();
       } else {
+        const locked = sender.locked();
+        composerLocked = locked;
+        if (!locked && composerPendingStop) {
+          stopAnnotation();
+          return;
+        }
+        if (!locked && location.href !== capturedUrl) {
+          failPageChanged(res?.error);
+          return;
+        }
         if (cancelBtn) cancelBtn.disabled = false;
         sendBtn.disabled = false;
         sendBtn.textContent = i18n("popoverRetry", "Retry");
-        const locked = sender.locked();
-        composerLocked = locked;
         destination.setDisabled(locked);
         addBtn.disabled = ta.disabled = locked;
         error(res?.error || i18n("annotationSendFailed", "Couldn't send annotation"));

@@ -1041,7 +1041,7 @@ test("seeded SPA navigation, selection debounce, Retry-lock, and pagehide interl
     await new Promise(setImmediate);
 
     const origStop = world.__personaStopAnnotation;
-    world.__personaStopAnnotation = () => { stopAnnotationCalls++; origStop(); };
+    world.__personaStopAnnotation = (...args) => { stopAnnotationCalls++; origStop(...args); };
     const openMsg = (msg) => {
       let result;
       for (const listener of messages) listener(msg, { id: "test" }, res => { result = res; });
@@ -1155,8 +1155,26 @@ test("seeded SPA navigation, selection debounce, Retry-lock, and pagehide interl
             assert.ok(stopAnnotationCalls > stopsBefore, `seed=${seed} step=${step}: blocked SPA route must stop annotation`);
           }
         }
+      } else if (r < 0.96) {
+        // BFCache pagehide (persisted: true): must preserve in-flight or Retry-locked popover and opId.
+        const wasLockedOrBusy = Boolean(popover && !popover.hidden && (sending || disabling || retryLocked));
+        winListeners.get("pagehide")?.forEach(fn => fn({ type: "pagehide", persisted: true }));
+        const fb = created.find(el => el.className === "floating-btn");
+        const pop = created.find(el => el.className === "popover");
+        const t = created.find(el => el.className === "toast");
+        if (fb) assert.equal(fb.hidden, true, `seed=${seed} step=${step}: persisted pagehide must hide floating button`);
+        if (t) assert.equal(t.hidden, true, `seed=${seed} step=${step}: persisted pagehide must hide toast`);
+        if (wasLockedOrBusy) {
+          assert.equal(pop.hidden, false, `seed=${seed} step=${step}: persisted pagehide must preserve busy/Retry-locked popover`);
+        } else {
+          sending = false;
+          disabling = false;
+          retryLocked = false;
+          navigatedWhileOpen = false;
+          if (pop) assert.equal(pop.hidden, true, `seed=${seed} step=${step}: persisted pagehide must close idle popover`);
+        }
       } else {
-        winListeners.get("pagehide")?.forEach(fn => fn());
+        winListeners.get("pagehide")?.forEach(fn => fn({ type: "pagehide", persisted: false }));
         sending = false;
         disabling = false;
         retryLocked = false;
@@ -1188,4 +1206,292 @@ test("seeded SPA navigation, selection debounce, Retry-lock, and pagehide interl
       await new Promise(setImmediate);
     }
   }
+});
+
+test("BFCache pagehide (persisted=true) preserves in-flight and Retry-locked popover opId while closing idle popovers", async () => {
+  const data = {
+    "persona.showSelectionButton": true,
+    "persona.annotateEnabled": true,
+    "persona.urlRulesMode": "blacklist",
+    "persona.urlRulesList": "",
+  };
+  const area = { get: async () => data };
+  const docHandlers = new Map();
+  const winListeners = new Map();
+  const messages = [];
+  const created = [];
+  const hosts = new Set();
+  const prepareCalls = [];
+  const submitCalls = [];
+  let nextOp = 0;
+  let submitHandler = () => Promise.resolve({ ok: false, preserveOpId: true, error: "Uncertain" });
+
+  const makeEl = (tag = "div") => {
+    const nodeHandlers = new Map();
+    const children = [];
+    const el = {
+      tagName: tag.toUpperCase(),
+      className: "",
+      hidden: false,
+      disabled: false,
+      value: "",
+      textContent: "",
+      style: { setProperty() {}, removeProperty() {} },
+      _children: children,
+      addEventListener(type, fn) {
+        if (!nodeHandlers.has(type)) nodeHandlers.set(type, new Set());
+        nodeHandlers.get(type).add(fn);
+      },
+      dispatch(type, ev = {}) { nodeHandlers.get(type)?.forEach(fn => fn(ev)); },
+      setAttribute() {},
+      getAttribute() { return ""; },
+      removeAttribute() {},
+      append(...items) { children.push(...items); },
+      appendChild(item) { children.push(item); return item; },
+      replaceChildren(...items) { children.length = 0; children.push(...items); },
+      focus() {},
+      getBoundingClientRect: () => ({ left: 10, top: 20, bottom: 40, width: 100, height: 20 }),
+      set innerHTML(_v) {
+        if (this.className === "popover") {
+          const parts = [
+            ["popover-title-text", "span"], ["pick-element-btn", "button"],
+            ["site-disable-btn", "button"], ["close-btn", "button"],
+            ["quote-title", "div"], ["quote-text", "div"],
+            ["comment-input", "textarea"], ["send-destination", "div"],
+            ["error-box", "div"], ["shortcut-hint", "span"],
+            ["cancel-btn", "button"], ["draft-btn", "button"], ["send-btn", "button"],
+          ];
+          for (const [cls, t] of parts) {
+            const part = makeEl(t);
+            part.className = cls;
+            children.push(part);
+          }
+        } else if (this.className === "floating-btn") {
+          children.push(makeEl("span"));
+        } else if (this.className === "toast") {
+          const label = makeEl("span");
+          label.className = "toast-label";
+          children.push(label);
+        }
+      },
+      querySelector(sel) {
+        const match = (n) => sel.startsWith(".") ? n.className.split(/\s+/).includes(sel.slice(1)) : n.tagName.toLowerCase() === sel.toLowerCase();
+        for (const c of children) {
+          if (match(c)) return c;
+          const nested = c.querySelector?.(sel);
+          if (nested) return nested;
+        }
+        return null;
+      },
+      querySelectorAll() { return []; },
+      attachShadow() {
+        const shadowRoot = makeEl("shadow");
+        shadowRoot.ownerDocument = document;
+        this.shadowRoot = shadowRoot;
+        return shadowRoot;
+      },
+      remove() { hosts.delete(this); },
+    };
+    return el;
+  };
+  const document = {
+    title: "Article",
+    hidden: false,
+    addEventListener(type, fn) {
+      if (!docHandlers.has(type)) docHandlers.set(type, new Set());
+      docHandlers.get(type).add(fn);
+    },
+    removeEventListener(type, fn) { docHandlers.get(type)?.delete(fn); },
+    documentElement: {
+      clientHeight: 768,
+      append(el) { hosts.add(el); },
+      appendChild(el) { hosts.add(el); },
+      contains(el) { return hosts.has(el); },
+    },
+    querySelectorAll() { return []; },
+    querySelector() { return null; },
+    createElement(tag) {
+      const el = makeEl(tag);
+      el.ownerDocument = document;
+      created.push(el);
+      return el;
+    },
+  };
+  const world = vm.createContext({
+    document,
+    URL,
+    Node: { ELEMENT_NODE: 1 },
+    innerWidth: 1024,
+    innerHeight: 768,
+    location: { href: "https://article.example.com/bfcache" },
+    addEventListener(type, fn) {
+      if (!winListeners.has(type)) winListeners.set(type, new Set());
+      winListeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) { winListeners.get(type)?.delete(fn); },
+    requestAnimationFrame(fn) { fn(); },
+    getSelection() {
+      return {
+        isCollapsed: false,
+        rangeCount: 1,
+        anchorNode: { nodeType: 3, parentElement: { closest: () => null } },
+        focusNode: { nodeType: 3, parentElement: { closest: () => null } },
+        toString: () => "Selected passage",
+        getRangeAt: () => ({
+          getBoundingClientRect: () => ({ left: 10, top: 20, bottom: 40, width: 100, height: 20 }),
+          cloneRange() { return this; },
+        }),
+      };
+    },
+    clearTimeout() {},
+    setTimeout(fn) { fn(); return 1; },
+    chrome: {
+      i18n: { getMessage: key => key, getUILanguage: () => "en" },
+      runtime: {
+        id: "test",
+        onMessage: { addListener(fn) { messages.push(fn); } },
+        sendMessage(msg, callback) {
+          if (msg.type === "persona.getSettings") return readState(area).then(callback);
+          if (msg.type === "persona.getCommandBindings") return callback?.({ ok: true, commands: [] });
+          if (msg.type === "persona.prepareComment") {
+            const opId = `op-${++nextOp}`;
+            prepareCalls.push(opId);
+            return Promise.resolve({ ok: true, attempt: { opId } });
+          }
+          if (msg.type === "persona.submitComment") {
+            submitCalls.push({ opId: msg.attempt.opId, retry: msg.retry });
+            return submitHandler(msg);
+          }
+          return Promise.resolve({ ok: false });
+        },
+      },
+      storage: { onChanged: { addListener() {} } },
+    },
+  });
+  world.window = world;
+  world.document.defaultView = world;
+  for (const path of scripts) vm.runInContext(read(path), world, { filename: path });
+  await new Promise(setImmediate);
+
+  const openMsg = (msg) => {
+    let result;
+    for (const listener of messages) listener(msg, { id: "test" }, res => { result = res; });
+    return result;
+  };
+  const firePageHide = (event) => winListeners.get("pagehide")?.forEach(fn => fn(event));
+  const setPageDestination = (target) => {
+    const got = openMsg({ type: "persona.getDestination" });
+    assert.equal(openMsg({ type: "persona.setDestination", pageKey: got.pageKey, target }).ok, true);
+  };
+  const pickerTrigger = (pop) => {
+    const dest = pop.querySelector(".send-destination");
+    const find = (n) => {
+      if (n.className === "destination-trigger") return n;
+      for (const c of n._children || []) {
+        const hit = find(c);
+        if (hit) return hit;
+      }
+      return null;
+    };
+    return find(dest);
+  };
+
+  // 1. Idle unlocked popover closes cleanly on persisted pagehide.
+  assert.equal(openMsg({ type: "persona.commentSelection" }).ok, true);
+  const popover = created.find(el => el.className === "popover");
+  assert.equal(popover.hidden, false);
+  firePageHide({ type: "pagehide", persisted: true });
+  assert.equal(popover.hidden, true, "idle popover must close on persisted pagehide");
+
+  // 2. Retry-locked popover with an explicit destination survives BFCache pagehide,
+  //    keeps displaying the locked conversation even after idle draft-queue cleanup, and replays op-1.
+  const designTarget = { hubUrl: "https://hub.example.com", machineId: "box", sessionId: "design", label: "Design" };
+  setPageDestination(designTarget);
+  assert.equal(openMsg({ type: "persona.commentSelection" }).ok, true);
+  assert.equal(pickerTrigger(popover).title, "Design", "popover picker must show selected conversation");
+  popover.querySelector(".comment-input").value = "keep my opId";
+  popover.querySelector(".send-btn").dispatch("click", { isTrusted: true });
+  await new Promise(setImmediate);
+  await new Promise(setImmediate);
+  assert.equal(popover.hidden, false);
+  assert.equal(popover.querySelector(".comment-input").disabled, true);
+  assert.deepEqual(prepareCalls, ["op-1"]);
+  assert.deepEqual(submitCalls, [{ opId: "op-1", retry: false }]);
+
+  firePageHide({ type: "pagehide", persisted: true });
+  assert.equal(popover.hidden, false, "BFCache pagehide must keep Retry-locked popover open");
+  assert.equal(popover.querySelector(".comment-input").disabled, true, "BFCache pagehide must keep inputs locked");
+  assert.equal(pickerTrigger(popover).title, "Design", "BFCache pagehide must not reset displayed destination of a Retry-locked popover to Main");
+
+  submitHandler = () => Promise.resolve({ ok: true });
+  popover.querySelector(".send-btn").dispatch("click", { isTrusted: true });
+  await new Promise(setImmediate);
+  await new Promise(setImmediate);
+  assert.deepEqual(prepareCalls, ["op-1"], "retry after BFCache restore must not mint a new opId");
+  assert.deepEqual(submitCalls, [
+    { opId: "op-1", retry: false },
+    { opId: "op-1", retry: true },
+  ]);
+  assert.equal(popover.hidden, true, "successful retry after BFCache restore must close popover");
+
+  // 3. In-flight send to an explicit destination across BFCache pagehide that loses IPC stays locked on op-2
+  //    and keeps displaying the explicit destination; settling unlocked syncs the picker back to current destination.
+  setPageDestination(designTarget);
+  let resolveInFlight;
+  submitHandler = () => new Promise((resolve) => { resolveInFlight = resolve; });
+  assert.equal(openMsg({ type: "persona.commentSelection" }).ok, true);
+  assert.equal(pickerTrigger(popover).title, "Design");
+  popover.querySelector(".send-btn").dispatch("click", { isTrusted: true });
+  await new Promise(setImmediate);
+  assert.deepEqual(prepareCalls, ["op-1", "op-2"]);
+
+  firePageHide({ type: "pagehide", persisted: true });
+  assert.equal(popover.hidden, false, "BFCache pagehide must preserve in-flight popover");
+  assert.equal(pickerTrigger(popover).title, "Design", "in-flight popover picker must retain Design during BFCache");
+  resolveInFlight(null); // Simulated message port close when entering BFCache.
+  await new Promise(setImmediate);
+  await new Promise(setImmediate);
+  assert.equal(popover.hidden, false, "IPC disconnect on BFCache must keep Retry-locked popover open");
+  assert.equal(popover.querySelector(".comment-input").disabled, true);
+  assert.equal(pickerTrigger(popover).title, "Design", "Retry-locked popover after BFCache disconnect must still show Design");
+
+  submitHandler = () => Promise.resolve({ ok: true });
+  popover.querySelector(".send-btn").dispatch("click", { isTrusted: true });
+  await new Promise(setImmediate);
+  await new Promise(setImmediate);
+  assert.deepEqual(prepareCalls, ["op-1", "op-2"], "retry after BFCache disconnect must reuse op-2");
+  assert.deepEqual(submitCalls.slice(-2), [
+    { opId: "op-2", retry: false },
+    { opId: "op-2", retry: true },
+  ]);
+  assert.equal(popover.hidden, true);
+
+  // 3b. In-flight send to Design across BFCache pagehide that settles UNLOCKED (preserveOpId: false)
+  //     resyncs the re-enabled picker to the current page destination (Main) so display and next send stay aligned.
+  setPageDestination(designTarget);
+  submitHandler = () => new Promise((resolve) => { resolveInFlight = resolve; });
+  assert.equal(openMsg({ type: "persona.commentSelection" }).ok, true);
+  assert.equal(pickerTrigger(popover).title, "Design");
+  popover.querySelector(".send-btn").dispatch("click", { isTrusted: true });
+  await new Promise(setImmediate);
+  firePageHide({ type: "pagehide", persisted: true });
+  assert.equal(pickerTrigger(popover).title, "Design");
+  resolveInFlight({ ok: false, preserveOpId: false, error: "Rejected" });
+  await new Promise(setImmediate);
+  await new Promise(setImmediate);
+  assert.equal(popover.hidden, false);
+  assert.equal(popover.querySelector(".comment-input").disabled, false);
+  assert.equal(pickerTrigger(popover).title, "draftMain", "unlocked popover picker must resync to current destination after BFCache reset");
+  firePageHide({ type: "pagehide", persisted: false });
+  assert.equal(popover.hidden, true);
+
+  // 4. Non-persisted pagehide (permanent unload) still closes a Retry-locked popover.
+  submitHandler = () => Promise.resolve({ ok: false, preserveOpId: true, error: "Uncertain" });
+  assert.equal(openMsg({ type: "persona.commentSelection" }).ok, true);
+  popover.querySelector(".send-btn").dispatch("click", { isTrusted: true });
+  await new Promise(setImmediate);
+  await new Promise(setImmediate);
+  assert.equal(popover.hidden, false);
+  firePageHide({ type: "pagehide", persisted: false });
+  assert.equal(popover.hidden, true, "non-persisted pagehide must tear down Retry-locked popover");
 });

@@ -861,7 +861,7 @@
     hideFloatingButton();
   }, { passive: true });
 
-  function onPageTransition(isPageHide) {
+  function onPageTransition(isPageHide, event) {
     if (!isPageHide) {
       const nextUrl = location.href;
       if (nextUrl === lastKnownUrl) return;
@@ -872,8 +872,11 @@
     if (isPageHide) {
       clearTimeout(toastTimer);
       if (toastEl) toastEl.hidden = true;
-      closePopover();
-      globalThis.__personaStopAnnotation?.();
+      const persisted = Boolean(event?.persisted);
+      if (!persisted || (!popoverBusy() && !quickSend.locked())) {
+        closePopover();
+      }
+      globalThis.__personaStopAnnotation?.({ type: "pagehide", persisted });
       return;
     }
     if (popoverEl && !popoverEl.hidden) {
@@ -885,11 +888,11 @@
     }
     const allowPicker = annotationAllowedOnPage();
     if (popoverEl) popoverEl.querySelector(".pick-element-btn").hidden = !allowPicker;
-    if (!allowPicker) globalThis.__personaStopAnnotation?.();
+    if (!allowPicker) globalThis.__personaStopAnnotation?.({ preservePending: true });
   }
 
   globalThis.navigation?.addEventListener("currententrychange", () => onPageTransition(false));
-  globalThis.addEventListener("pagehide", () => onPageTransition(true));
+  globalThis.addEventListener("pagehide", (event) => onPageTransition(true, event));
 
   // Only the isolated extension scripts can announce a successful send.
   globalThis.__personaAnnotationSent = () => showToast(msg("popoverSentToast"));
@@ -1005,7 +1008,7 @@
       if (!tools.selection(settings) || !urlAllowedOnPage()) hideFloatingButton();
       const allowPicker = annotationAllowedOnPage();
       if (popoverEl) popoverEl.querySelector(".pick-element-btn").hidden = !allowPicker;
-      if (!allowPicker) globalThis.__personaStopAnnotation?.();
+      if (!allowPicker) globalThis.__personaStopAnnotation?.({ preservePending: true });
       if (tools.shortcuts(settings)) {
         refreshCommandBindings();
         document.addEventListener("keydown", onInPageHotkey, true);

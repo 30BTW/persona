@@ -61,22 +61,35 @@
     for (const listener of listeners) listener(destination);
   }
 
-  function destinationControl() {
+  function destinationControl({ selected = destination, frozen = false } = {}) {
+    let isFrozen = Boolean(frozen);
+    let isDisabled = false;
     const picker = globalThis.PersonaDestinationPicker.create({
       text,
       locale: chrome.i18n.getUILanguage(),
-      selected: destination,
+      selected,
       loadTargets: () => request({ type: "persona.listDestinations" }),
       onSelect(target) {
+        if (isFrozen || isDisabled) return { ok: false, target: selected };
         setDestination(target);
         return { ok: true, target: destination };
       },
     });
-    listeners.add(picker.setSelected);
+    const onDestination = (value) => {
+      if (!isFrozen && !isDisabled) picker.setSelected(value);
+    };
+    listeners.add(onDestination);
     return {
       ...picker,
+      setDisabled(value) {
+        const next = Boolean(value);
+        const unlocking = isDisabled && !next;
+        isDisabled = next;
+        picker.setDisabled(isDisabled);
+        if (unlocking && !isFrozen) picker.setSelected(destination);
+      },
       dispose() {
-        listeners.delete(picker.setSelected);
+        listeners.delete(onDestination);
         picker.dispose();
       },
     };
@@ -85,6 +98,8 @@
   const model = queue();
   let sendBatch = sender(), host, shadow, bar, markerBox, targetControl;
   let busy = false, editing = null, notice = "", revision = 0, captureHideDepth = 0;
+  let navigated = false, batchDestination = null;
+  let lastKnownUrl = typeof globalThis.location?.href === "string" ? globalThis.location.href : "";
 
   const style = `
     :host { all: initial; position: fixed; inset: 0; z-index: 2147483647; pointer-events: none;
@@ -224,7 +239,7 @@
     const actions = document.createElement("div");
     actions.className = "row";
     if (items.length) {
-      targetControl = destinationControl();
+      targetControl = destinationControl(locked ? { selected: batchDestination, frozen: true } : undefined);
       targetControl.setDisabled(locked);
       bar.append(targetControl.section);
       const send = button(text(busy ? "popoverSending" : locked ? "popoverRetry" : "draftSendAll"), submit, "primary");
@@ -250,47 +265,95 @@
     const version = revision;
     const items = model.items();
     if (!items.length || busy) return;
+    if (navigated && !sendBatch.locked()) {
+      clearBatch();
+      return;
+    }
+    if (!sendBatch.locked()) batchDestination = destination;
     busy = true;
     notice = "";
     render();
     const submitter = sendBatch;
+    const target = batchDestination;
     let result = null;
     try {
       result = await submitter.send(() => ({
         title: document.title, url: location.href, batch: items.map((item) => item.data),
         images: items.flatMap((item) => item.image?.() || []).slice(0, 4),
-      }), destination);
+      }), target);
     } catch {
       result = null;
     }
     if (version !== revision) return;
     busy = false;
     if (result?.ok) {
-      model.reset();
+      const wasNavigated = navigated;
+      if (wasNavigated) clearBatch();
+      else {
+        model.reset();
+        batchDestination = null;
+      }
       try {
         globalThis.__personaAnnotationSent?.();
       } catch {
         // Post-send notification failure must not prevent hiding the cleared bar.
       }
-    } else notice = result?.error || text("errorSendUncertain");
+      if (!wasNavigated) render();
+      return;
+    }
+    if (!sendBatch.locked()) {
+      batchDestination = null;
+      if (navigated) {
+        clearBatch();
+        return;
+      }
+    }
+    notice = result?.error || text("errorSendUncertain");
+    render();
+  }
+
+  function clearBatch() {
+    ++revision;
+    navigated = false;
+    model.reset();
+    sendBatch = sender();
+    batchDestination = null;
+    busy = false;
+    editing = null;
+    notice = "";
     render();
   }
 
   function reset() {
-    ++revision;
     pageKey = String(Math.random());
-    model.reset();
-    sendBatch = sender();
-    busy = false;
-    editing = null;
-    notice = "";
+    lastKnownUrl = typeof globalThis.location?.href === "string" ? globalThis.location.href : "";
     setDestination(null);
-    render();
+    clearBatch();
+  }
+
+  function onCurrentEntryChange() {
+    const hasHref = typeof globalThis.location?.href === "string";
+    const nextUrl = hasHref ? globalThis.location.href : "";
+    if (hasHref && nextUrl === lastKnownUrl) return;
+    lastKnownUrl = nextUrl;
+    if (!busy && !sendBatch.locked()) {
+      reset();
+      return;
+    }
+    navigated = true;
+    pageKey = String(Math.random());
+    setDestination(null);
+    markerRects();
+  }
+
+  function onPageHide(event) {
+    if (event?.persisted && (busy || sendBatch.locked())) return;
+    reset();
   }
 
   function install() {
-    globalThis.navigation?.addEventListener("currententrychange", reset);
-    globalThis.addEventListener("pagehide", reset);
+    globalThis.navigation?.addEventListener("currententrychange", onCurrentEntryChange);
+    globalThis.addEventListener("pagehide", onPageHide);
     globalThis.addEventListener("resize", markerRects, { passive: true });
     globalThis.addEventListener("scroll", markerRects, { passive: true, capture: true });
     chrome.runtime.onMessage.addListener((message, from, respond) => {
@@ -299,7 +362,7 @@
       if (message.type === "persona.getDestination") respond({ ok: true, target: destination, pageKey });
       if (message.type === "persona.setDestination") {
         if (message.pageKey !== pageKey) respond({ ok: false, error: text("errorTargetUnavailable") });
-        else if (busy || sendBatch.locked()) respond({ ok: false, error: text("errorSendUncertain") });
+        else if (!navigated && (busy || sendBatch.locked())) respond({ ok: false, error: text("errorSendUncertain") });
         else { setDestination(message.target); respond({ ok: true, target: destination }); }
       }
       return false;
