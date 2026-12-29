@@ -171,7 +171,7 @@ func (s *Service) taskCards(ctx context.Context, items []FeedItem, feedPlans map
 }
 
 func taskCardState(card *TaskCard, t Todo, agents []proto.Session) {
-	card.State, card.Audience, card.OwnerRequested = taskState(t, agents), t.Audience, t.OwnerRequested
+	card.State, card.Audience, card.OwnerRequested = taskState(t, agents), assistantwire.ParseTaskAudience(t.Audience), t.OwnerRequested
 	if t.DoneAt != nil && t.Supervision != nil && t.Supervision.state(t) == reviewAccepted && !t.Cancelled() {
 		card.State = "accepted"
 	}

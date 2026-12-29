@@ -55,11 +55,11 @@ func TestTaskCardsKeepPlanningSlotThroughProgressAndAcceptance(t *testing.T) {
 	items = append(items, FeedItem{ID: "accepted", Kind: feedReceipt, Ref: todo.ID, At: done})
 	plan.Tasks[0].Error, plan.Tasks[0].ErrorCode = "stale launch error", "launcher_missing"
 	plans := map[string]*TaskPlan{plan.ID: plan}
-	if cards, err = s.taskCards(t.Context(), items, plans); err != nil || len(cards) != 1 || cards[0].ID != id || cards[0].State != "accepted" || cards[0].ReceiptID != "accepted" || !cards[0].At.Equal(at) || cards[0].Audience != db.AudienceHuman || !cards[0].OwnerRequested || plans[plan.ID].Tasks[0].Error != "" || plans[plan.ID].Tasks[0].ErrorCode != "" {
+	if cards, err = s.taskCards(t.Context(), items, plans); err != nil || len(cards) != 1 || cards[0].ID != id || cards[0].State != "accepted" || cards[0].ReceiptID != "accepted" || !cards[0].At.Equal(at) || cards[0].Audience != assistantwire.TaskAudienceHuman || !cards[0].OwnerRequested || plans[plan.ID].Tasks[0].Error != "" || plans[plan.ID].Tasks[0].ErrorCode != "" {
 		t.Fatalf("accepted: cards=%+v plan=%+v err=%v", cards, plans[plan.ID], err)
 	}
 	// A review-only since page has no plan event, but keeps the original slot and anchor.
-	if cards, err = s.taskCards(t.Context(), []FeedItem{{ID: "review", Kind: feedReview, Ref: todo.ID, At: done}}, nil); err != nil || len(cards) != 1 || cards[0].ID != id || cards[0].PlanID != plan.ID || !cards[0].At.Equal(at) || cards[0].Audience != db.AudienceHuman || !cards[0].OwnerRequested {
+	if cards, err = s.taskCards(t.Context(), []FeedItem{{ID: "review", Kind: feedReview, Ref: todo.ID, At: done}}, nil); err != nil || len(cards) != 1 || cards[0].ID != id || cards[0].PlanID != plan.ID || !cards[0].At.Equal(at) || cards[0].Audience != assistantwire.TaskAudienceHuman || !cards[0].OwnerRequested {
 		t.Fatalf("since: %+v, %v", cards, err)
 	}
 }
@@ -92,7 +92,7 @@ func TestTaskCardsDoNotCallCancellationAcceptanceOrDeleteOnEmptyPage(t *testing.
 		t.Run(tc.name, func(t *testing.T) {
 			tc.todo.ID, tc.todo.CreatedAt = "standalone", at
 			putTodo(s, tc.todo)
-			if cards, err := s.taskCards(t.Context(), []FeedItem{{Kind: feedReceipt, Ref: "standalone", ID: "receipt", At: at}}, nil); err != nil || len(cards) != 1 || cards[0].ID != "todo:standalone" || cards[0].State != tc.state || cards[0].Audience != tc.todo.Audience || cards[0].OwnerRequested != tc.todo.OwnerRequested {
+			if cards, err := s.taskCards(t.Context(), []FeedItem{{Kind: feedReceipt, Ref: "standalone", ID: "receipt", At: at}}, nil); err != nil || len(cards) != 1 || cards[0].ID != "todo:standalone" || cards[0].State != tc.state || cards[0].Audience != assistantwire.ParseTaskAudience(tc.todo.Audience) || cards[0].OwnerRequested != tc.todo.OwnerRequested {
 				t.Fatalf("%+v, %v", cards, err)
 			}
 		})

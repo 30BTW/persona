@@ -413,3 +413,68 @@ func TestLiveBroadcastTimeoutPreservesOriginalContextAndConservativeMeta(t *test
 		t.Fatalf("timed-out live projection must fail closed: %+v", taskCap.ev.TimelineEntries)
 	}
 }
+
+func TestFeedRoutedAndForwardApplyPlanEvidenceAndLockMissingTodo(t *testing.T) {
+	store, _, s := newProjectionTestService(t)
+	ctx := t.Context()
+	now := time.Now().UTC().Truncate(time.Second)
+	doneAt := now.Add(-2 * time.Minute)
+
+	// Plan-linked autonomous done todo whose plan carries owner_started=true must lock both routed and forward rows.
+	if err := store.CreateTodo(ctx, db.TodoRow{
+		ID: "todo_plan_owner", Title: "Owner started plan task", Origin: "conv_plan_routed", PlanID: "plan_owner_ev",
+		ItemType: db.ItemTypeTask, Audience: db.AudienceAutonomous,
+		CreatedAt: doneAt.Add(-time.Minute), UpdatedAt: doneAt, DoneAt: &doneAt, DoneBy: db.DoneByAuto,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	planTasks, err := json.Marshal([]map[string]any{{
+		"todo_id":       "todo_plan_owner",
+		"title":         "Owner started plan task",
+		"audience":      "autonomous",
+		"owner_started": true,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CreateTaskPlan(ctx, db.TaskPlanRow{
+		ID: "plan_owner_ev", Conversation: "conv_plan_routed", State: "started",
+		Tasks: planTasks, CreatedAt: doneAt.Add(-time.Minute), UpdatedAt: doneAt,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	routedBody := []byte(`{"from":"assistant","text":"Routed update to plan task"}`)
+	fwdBody := []byte(`{"inbox_item":"inbox-1","todo_forward_status":"forwarded","text":"Inbox auto-forward (forwarded)"}`)
+	queuedBody := []byte(`{"inbox_item":"inbox-2","todo_forward_status":"queued","text":"Inbox auto-forward (queued)"}`)
+	feedRows := []db.FeedRow{
+		{ID: "routed_plan_owner", Conversation: "conv_plan_routed", At: now.Add(-40 * time.Second), Kind: "routed", Ref: "todo_plan_owner", Body: routedBody},
+		{ID: "fwd_plan_owner", Conversation: "conv_plan_routed", At: now.Add(-30 * time.Second), Kind: "routed", Ref: "todo_plan_owner", Body: fwdBody},
+		{ID: "fwd_missing_todo", Conversation: "conv_plan_routed", At: now.Add(-20 * time.Second), Kind: "routed", Ref: "todo_does_not_exist", Body: fwdBody},
+		{ID: "fwd_empty_ref", Conversation: "conv_plan_routed", At: now.Add(-10 * time.Second), Kind: "routed", Ref: "", Body: queuedBody},
+	}
+	for _, row := range feedRows {
+		if err := store.AppendFeed(ctx, row); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	resp := readFeedTimelineMeta(t, s, "conv_plan_routed")
+	checks := []struct {
+		id        string
+		wantClass timelinewire.TimelineEntryClass
+		wantElig  timelinewire.TimelineEligibility
+		wantLock  timelinewire.TimelineLockReason
+	}{
+		{"routed_plan_owner", timelinewire.TimelineEntryClassActiveTaskCard, timelinewire.TimelineEligibilityLockedOutside, timelinewire.TimelineLockReasonOwnerContent},
+		{"fwd_plan_owner", timelinewire.TimelineEntryClassInboxAutoForward, timelinewire.TimelineEligibilityLockedOutside, timelinewire.TimelineLockReasonOwnerContent},
+		{"fwd_missing_todo", timelinewire.TimelineEntryClassInboxAutoForward, timelinewire.TimelineEligibilityLockedOutside, timelinewire.TimelineLockReasonUnknown},
+		{"fwd_empty_ref", timelinewire.TimelineEntryClassInboxAutoForward, timelinewire.TimelineEligibilityLockedOutside, timelinewire.TimelineLockReasonUnknown},
+	}
+	for _, tc := range checks {
+		got := findTimelineEntry(t, resp.TimelineEntries, tc.id)
+		if got.ClassID != tc.wantClass || got.Eligibility != tc.wantElig || got.LockReason != tc.wantLock {
+			t.Fatalf("%s = %q/%q/%q, want %q/%q/%q", tc.id, got.ClassID, got.Eligibility, got.LockReason, tc.wantClass, tc.wantElig, tc.wantLock)
+		}
+	}
+}

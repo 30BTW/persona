@@ -116,7 +116,7 @@ func timelineItemFacts(it assistantwire.FeedItem, plans map[string]*timelinePlan
 	case timelineFeedAnswered:
 		return timelineAnsweredFacts(it, &facts)
 	case feedRouted:
-		return timelineRoutedFacts(it, byTodo, &facts)
+		return timelineRoutedFacts(it, plans, byTodo, &facts)
 	case feedReport:
 		return timelineReportFacts(it, &facts)
 	case feedReview:
@@ -169,14 +169,14 @@ type timelinePlanTaskEvidence struct {
 		SessionID string `json:"session_id,omitempty"`
 		Error     string `json:"error,omitempty"`
 	} `json:"placement,omitempty"`
-	UserRequested          bool            `json:"user_requested,omitempty"`
-	OwnerRequestedVerified bool            `json:"owner_requested_verified,omitempty"`
-	OwnerDelivery          bool            `json:"owner_delivery,omitempty"`
-	OwnerStarted           bool            `json:"owner_started,omitempty"`
-	OwnerStep              string          `json:"owner_step,omitempty"`
-	Audience               string          `json:"audience,omitempty"`
-	OwnerReferenced        bool            `json:"owner_referenced,omitempty"`
-	OwnerReference         json.RawMessage `json:"owner_reference,omitempty"`
+	UserRequested          bool                       `json:"user_requested,omitempty"`
+	OwnerRequestedVerified bool                       `json:"owner_requested_verified,omitempty"`
+	OwnerDelivery          bool                       `json:"owner_delivery,omitempty"`
+	OwnerStarted           bool                       `json:"owner_started,omitempty"`
+	OwnerStep              string                     `json:"owner_step,omitempty"`
+	Audience               assistantwire.TaskAudience `json:"audience,omitempty"`
+	OwnerReferenced        bool                       `json:"owner_referenced,omitempty"`
+	OwnerReference         json.RawMessage            `json:"owner_reference,omitempty"`
 }
 
 func timelineDecodePlans[P any](plans map[string]P) map[string]*timelinePlanEvidence {
@@ -283,34 +283,7 @@ func timelineTaskFacts(it assistantwire.FeedItem, plans map[string]*timelinePlan
 		if timelineTaskCardBlocked(c, facts) {
 			settled = false
 		}
-		if c.PlanID == "" || c.Index == nil {
-			continue
-		}
-		plan, ok := plans[c.PlanID]
-		if !ok || plan == nil {
-			facts.Unknown = true
-			settled = false
-			continue
-		}
-		facts.Merge(plan.Facts)
-		switch plan.State {
-		case "open":
-			facts.Pending = true
-			settled = false
-			continue
-		case "dismissed", "started":
-		default:
-			facts.Unknown = true
-			settled = false
-			continue
-		}
-		index := *c.Index
-		if index < 0 || index >= len(plan.Tasks) || plan.Tasks[index].Skipped {
-			facts.Unknown = true
-			settled = false
-			continue
-		}
-		if timelinePlanTaskBlocked(plan.Tasks[index], facts) {
+		if timelineCardPlanBlocked(c, plans, facts) {
 			settled = false
 		}
 	}
@@ -471,7 +444,8 @@ func timelineAnsweredFacts(it assistantwire.FeedItem, facts *timelinewire.Safety
 	return class, *facts
 }
 
-func timelineRoutedFacts(it assistantwire.FeedItem, byTodo map[string][]assistantwire.TaskCard,
+func timelineRoutedFacts(it assistantwire.FeedItem, plans map[string]*timelinePlanEvidence,
+	byTodo map[string][]assistantwire.TaskCard,
 	facts *timelinewire.SafetyFacts) (timelinewire.TimelineEntryClass, timelinewire.SafetyFacts) {
 	var body struct {
 		Text            string `json:"text"`
@@ -495,8 +469,13 @@ func timelineRoutedFacts(it assistantwire.FeedItem, byTodo map[string][]assistan
 		facts.OwnerContent = true
 	}
 	if timelineIsInboxForward(body.ForwardStatus, body.InboxItem, body.Text) {
-		for _, c := range byTodo[it.Ref] {
+		cards := byTodo[it.Ref]
+		if it.Ref == "" || len(cards) == 0 {
+			facts.Unknown = true
+		}
+		for _, c := range cards {
 			timelineTaskCardBlocked(c, facts)
+			timelineCardPlanBlocked(c, plans, facts)
 		}
 		return timelineForwardFacts(body.ForwardStatus, body.Text, facts)
 	}
@@ -532,6 +511,9 @@ func timelineRoutedFacts(it assistantwire.FeedItem, byTodo map[string][]assistan
 			settled = false
 		}
 		if timelineTaskCardBlocked(c, facts) {
+			settled = false
+		}
+		if timelineCardPlanBlocked(c, plans, facts) {
 			settled = false
 		}
 	}

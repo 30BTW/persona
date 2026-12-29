@@ -24,7 +24,7 @@ type timelineTestPlan struct {
 }
 
 func timelineTaskCard(todoID, planID string, index int, state string) assistantwire.TaskCard {
-	return assistantwire.TaskCard{ID: "card:" + todoID + planID, TodoID: todoID, PlanID: planID, Index: &index, State: state, Audience: "autonomous"}
+	return assistantwire.TaskCard{ID: "card:" + todoID + planID, TodoID: todoID, PlanID: planID, Index: &index, State: state, Audience: assistantwire.TaskAudienceAutonomous}
 }
 
 func timelineProject(t *testing.T, item assistantwire.FeedItem, plans map[string]timelineTestPlan,
@@ -81,7 +81,7 @@ func TestTimelineDispatchAndPlanEvidenceFailsClosed(t *testing.T) {
 		wantLock  timelinewire.TimelineLockReason
 	}{
 		{
-			name: "settled task", item: taskItem, cards: []assistantwire.TaskCard{{TodoID: "todo-1", State: "done", Audience: "autonomous"}},
+			name: "settled task", item: taskItem, cards: []assistantwire.TaskCard{{TodoID: "todo-1", State: "done", Audience: assistantwire.TaskAudienceAutonomous}},
 			wantClass: timelinewire.TimelineEntryClassSettledDispatch, wantElig: timelinewire.TimelineEligibilityMovable,
 		},
 		{
@@ -151,6 +151,7 @@ func TestTimelineEvidenceKinds(t *testing.T) {
 	tests := []struct {
 		name      string
 		item      assistantwire.FeedItem
+		cards     []assistantwire.TaskCard
 		wantClass timelinewire.TimelineEntryClass
 		wantElig  timelinewire.TimelineEligibility
 		wantLock  timelinewire.TimelineLockReason
@@ -192,7 +193,13 @@ func TestTimelineEvidenceKinds(t *testing.T) {
 		{
 			name: "confirmed forward", item: card("forward", feedRouted, "todo", at,
 				map[string]any{"inbox_item": "inbox-1", "todo_forward_status": "forwarded"}),
+			cards:     []assistantwire.TaskCard{{TodoID: "todo", State: "working", Audience: assistantwire.TaskAudienceAutonomous}},
 			wantClass: timelinewire.TimelineEntryClassInboxAutoForward, wantElig: timelinewire.TimelineEligibilityMovable,
+		},
+		{
+			name: "confirmed forward without card fails closed", item: card("forward", feedRouted, "todo", at,
+				map[string]any{"inbox_item": "inbox-1", "todo_forward_status": "forwarded"}),
+			wantClass: timelinewire.TimelineEntryClassInboxAutoForward, wantElig: timelinewire.TimelineEligibilityLockedOutside, wantLock: timelinewire.TimelineLockReasonUnknown,
 		},
 		{
 			name: "failed forward", item: card("forward", feedRouted, "todo", at,
@@ -292,7 +299,7 @@ func TestTimelineEvidenceKinds(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got := timelineProject(t, tc.item, noPlans, nil)
+			got := timelineProject(t, tc.item, noPlans, tc.cards)
 			if got.ClassID != tc.wantClass || got.Eligibility != tc.wantElig || got.LockReason != tc.wantLock {
 				t.Fatalf("got class/eligibility/reason %q/%q/%q, want %q/%q/%q",
 					got.ClassID, got.Eligibility, got.LockReason, tc.wantClass, tc.wantElig, tc.wantLock)
