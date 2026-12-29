@@ -34,6 +34,20 @@ func EntryIDs(entries []proto.AssistantEntry) []string {
 	return out
 }
 
+// FilterDeliveredIDs keeps only ids that were actually delivered, preserving order.
+func FilterDeliveredIDs(ids, delivered []string) []string {
+	if len(ids) == 0 || len(delivered) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if slices.Contains(delivered, id) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
 // MemoryExecutor keeps the historical "any" unless applicability checks are on and the
 // entry carries a triple; then the actual receiving role is reported.
 func MemoryExecutor(e proto.AssistantEntry, check bool, role string) string {

@@ -43,7 +43,7 @@ func (d *Dispatch) WithTodoState(todoState func(context.Context, string) int) *D
 		return nil
 	}
 	d.todoCheck, d.todoState = true, todoState
-	if d.slot == "" && hasTodoClosed(d.entries) {
+	if d.slot == "" && (hasTodoClosed(d.entries) || hasTodoClosed(d.fallback)) {
 		d.slot = rand.Text()
 	}
 	return d
@@ -73,7 +73,7 @@ func (d *Dispatch) Inspect(text string) string {
 	if d == nil || d.slot == "" {
 		return text
 	}
-	return strings.ReplaceAll(text, d.slot, RenderEntries(d.entries, d.lang))
+	return replaceSlot(text, d.slot, RenderEntries(d.entries, d.lang))
 }
 
 func (d *Dispatch) Delivered() []proto.AssistantEntry {
@@ -157,7 +157,7 @@ func PrepareQueuedDispatch(ctx context.Context, params map[string]any, forReceip
 	if forReceipt {
 		block := RenderEntries(d.stableEntries(), d.lang)
 		for _, key := range matched {
-			wire[key] = strings.ReplaceAll(params[key].(string), d.slot, block)
+			wire[key] = replaceSlot(params[key].(string), d.slot, block)
 		}
 		return wire, nil
 	}
@@ -168,7 +168,7 @@ func PrepareQueuedDispatch(ctx context.Context, params map[string]any, forReceip
 	if !d.todoCheck || !hasTodoClosed(selected) {
 		block := RenderEntries(selected, d.lang)
 		for _, key := range matched {
-			wire[key] = strings.ReplaceAll(params[key].(string), d.slot, block)
+			wire[key] = replaceSlot(params[key].(string), d.slot, block)
 		}
 		return wire, nil
 	}
@@ -177,7 +177,7 @@ func PrepareQueuedDispatch(ctx context.Context, params map[string]any, forReceip
 	for _, key := range matched {
 		orig := params[key].(string)
 		templates[key] = orig
-		wire[key] = strings.ReplaceAll(orig, d.slot, preview)
+		wire[key] = replaceSlot(orig, d.slot, preview)
 	}
 	return wire, &QueuedDispatch{
 		slot:      d.slot,
@@ -249,12 +249,43 @@ func (d *Dispatch) resolve(ctx context.Context, params any, record bool) any {
 				}
 			}
 		}
-		wire[key] = strings.ReplaceAll(text, d.slot, block)
+		wire[key] = replaceSlot(text, d.slot, block)
 	}
 	if wire == nil {
 		return params
 	}
 	return wire
+}
+
+// replaceSlot substitutes slot with block. When block is empty, it strips slot
+// together with the "\n\n" separator that joined it into the prompt so emptying
+// all dynamic memory yields the exact same text as having no dispatch at all.
+func replaceSlot(text, slot, block string) string {
+	if slot == "" || !strings.Contains(text, slot) {
+		return text
+	}
+	if block != "" {
+		return strings.ReplaceAll(text, slot, block)
+	}
+	var b strings.Builder
+	b.Grow(len(text))
+	for {
+		idx := strings.Index(text, slot)
+		if idx < 0 {
+			b.WriteString(text)
+			return b.String()
+		}
+		before := text[:idx]
+		after := text[idx+len(slot):]
+		switch {
+		case strings.HasSuffix(before, "\n\n"):
+			before = before[:len(before)-2]
+		case b.Len() == 0 && before == "" && strings.HasPrefix(after, "\n\n"):
+			after = after[2:]
+		}
+		b.WriteString(before)
+		text = after
+	}
 }
 
 func (d *Dispatch) todoAllowed(ctx context.Context, entries []proto.AssistantEntry) []proto.AssistantEntry {
@@ -383,7 +414,7 @@ func SyncDispatch(ctx context.Context, params any) any {
 		if wire == nil {
 			wire = maps.Clone(p)
 		}
-		wire[key] = strings.ReplaceAll(text, st.d.slot, st.block)
+		wire[key] = replaceSlot(text, st.d.slot, st.block)
 	}
 	if wire == nil {
 		return params

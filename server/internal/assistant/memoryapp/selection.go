@@ -45,6 +45,7 @@ type Assembly struct {
 	memoryNow         time.Time
 	memoryLang        string
 	memoryTodoState   func(string) int
+	deferTodo         bool
 	renderStanding    bool
 }
 
@@ -63,11 +64,23 @@ func (f Assembly) WithBudget(budget int, rendered bool) Assembly {
 	f.extensionStanding, f.renderStanding = budget, rendered
 	return f
 }
+
+// WithDeferredTodoState keeps non-empty todo_closed candidates across initial
+// assembly so delivery or queue replay evaluates live to-do state before send.
+// Where, who, date, usage and empty-ref fail-closed checks still run here.
+func (f Assembly) WithDeferredTodoState() Assembly {
+	f.deferTodo = true
+	return f
+}
+
+func deferTodoState(string) int { return TodoStateOpen }
+
 func SelectEntries(entries []proto.AssistantEntry, f Assembly, info func(proto.AssistantEntry) sceneuse.InfoUse, rule func(sceneuse.InfoUse, sceneuse.Scene) sceneuse.UsageRule) ([]proto.AssistantEntry, []string) {
 	var selected []proto.AssistantEntry
 	var sensitive []string
 	spaceLeft, personalLeft, handOffLeft := StandingSpaceMax, StandingPersonalMax, HandoffFactMax
 	extStandingLeft, extHandOffLeft := cmp.Or(min(f.extensionStanding, StandingCeiling), StandingDefault), HandoffFactMax
+	deferredTodoLeft := HandoffFactMax
 	for i := len(entries) - 1; i >= 0; i-- {
 		e := entries[i]
 		u := info(e)
@@ -94,6 +107,8 @@ func SelectEntries(entries []proto.AssistantEntry, f Assembly, info func(proto.A
 			left = &spaceLeft
 		case f.role == RoleStanding:
 			left = &personalLeft
+		case f.role == RoleHandOff && ext && f.deferTodo && f.memoryCheck && hasTodoClosedEntry(e):
+			left = &deferredTodoLeft
 		case f.role == RoleHandOff && ext:
 			left = &extHandOffLeft
 		case f.role == RoleHandOff || f.role == RoleHandOffRules:
@@ -131,7 +146,11 @@ func EntryScene(info sceneuse.InfoUse, f Assembly) sceneuse.Scene {
 
 // entryCarried: entry e, of info, goes where f says, by usage's rule for its scene.
 func entryCarried(e proto.AssistantEntry, info sceneuse.InfoUse, f Assembly, rule func(sceneuse.InfoUse, sceneuse.Scene) sceneuse.UsageRule) bool {
-	if !f.scene.Applicable(e, f.role == RoleStanding, f.memoryCheck, f.memoryPlace, f.memoryMain, f.memoryRole, f.memoryNow, f.memoryTodoState) {
+	todoState := f.memoryTodoState
+	if f.deferTodo && f.memoryCheck && hasTodoClosedEntry(e) {
+		todoState = deferTodoState
+	}
+	if !f.scene.Applicable(e, f.role == RoleStanding, f.memoryCheck, f.memoryPlace, f.memoryMain, f.memoryRole, f.memoryNow, todoState) {
 		return false
 	}
 	if f.role == RoleStanding && strings.HasPrefix(string(e.ID), ExtensionEntryIDPrefix) {
