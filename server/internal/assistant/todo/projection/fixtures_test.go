@@ -21,30 +21,53 @@ import (
 
 const fixtures = "../../../../../spec/fixtures/"
 
+// canonicalInput is a fixture's optional stored canonical state axes, for cases that pin canonical
+// projection behavior when the stored axes differ from legacy row fields.
+type canonicalInput struct {
+	Section        assistantwire.TodoDisplaySection `json:"section"`
+	Lifecycle      assistantwire.TodoLifecycleCode  `json:"lifecycle"`
+	ExecutionState assistantwire.TodoExecutionCode  `json:"execution_state"`
+}
+
+func (c *canonicalInput) displayState() *assistantwire.TodoDisplayState {
+	if c == nil {
+		return nil
+	}
+	return &assistantwire.TodoDisplayState{
+		Section:        c.Section,
+		Lifecycle:      c.Lifecycle,
+		ExecutionState: c.ExecutionState,
+	}
+}
+
 // viewInput is a case's input: one to-do as the list carries it, its runs' sessions and pending cards, and what the
 // row does not carry.
 type viewInput struct {
-	Now          time.Time           `json:"now"`
-	Todo         json.RawMessage     `json:"todo"`
-	Sessions     []proto.Session     `json:"sessions"`
-	Interactions []proto.Interaction `json:"interactions"`
-	RestoredAt   *time.Time          `json:"restored_at"`
-	SomedayUntil *time.Time          `json:"someday_until"`
-	Loc          string              `json:"loc"`
-	Steps        []json.RawMessage   `json:"steps"`
-	Superseded   bool                `json:"superseded"`
-	DirectCancel bool                `json:"direct_cancel"`
+	Now                time.Time           `json:"now"`
+	Todo               json.RawMessage     `json:"todo"`
+	Sessions           []proto.Session     `json:"sessions"`
+	Interactions       []proto.Interaction `json:"interactions"`
+	RestoredAt         *time.Time          `json:"restored_at"`
+	SomedayUntil       *time.Time          `json:"someday_until"`
+	Loc                string              `json:"loc"`
+	Steps              []json.RawMessage   `json:"steps"`
+	Superseded         bool                `json:"superseded"`
+	DirectCancel       bool                `json:"direct_cancel"`
+	Canonical          *canonicalInput     `json:"canonical"`
+	HasDismissedAgents bool                `json:"has_dismissed_agents"`
 }
 
 // countsInput is a list case's input: the list as GET /api/v1/todos carries it, and the marks by to-do id.
 type countsInput struct {
-	Now          time.Time            `json:"now"`
-	Todos        []json.RawMessage    `json:"todos"`
-	Sessions     []proto.Session      `json:"sessions"`
-	RestoredAt   map[string]time.Time `json:"restored_at"`
-	SomedayUntil map[string]time.Time `json:"someday_until"`
-	Loc          string               `json:"loc"`
-	Projects     map[string]string    `json:"projects"`
+	Now                time.Time                 `json:"now"`
+	Todos              []json.RawMessage         `json:"todos"`
+	Sessions           []proto.Session           `json:"sessions"`
+	RestoredAt         map[string]time.Time      `json:"restored_at"`
+	SomedayUntil       map[string]time.Time      `json:"someday_until"`
+	Loc                string                    `json:"loc"`
+	Projects           map[string]string         `json:"projects"`
+	Canonical          map[string]canonicalInput `json:"canonical"`
+	HasDismissedAgents map[string]bool           `json:"has_dismissed_agents"`
 }
 
 type fixtureCase[I any] struct {
@@ -105,6 +128,7 @@ func viewList(t *testing.T, in viewInput) []Facts {
 	loc := location(t, in.Loc)
 	f := decodeFacts(t, in.Todo, in.Sessions, loc)
 	f.RestoredAt, f.SomedayUntil, f.Superseded, f.DirectCancel = in.RestoredAt, in.SomedayUntil, in.Superseded, in.DirectCancel
+	f.Canonical, f.HasDismissedAgents = in.Canonical.displayState(), in.HasDismissedAgents
 	list := []Facts{f}
 	for _, raw := range in.Steps {
 		list = append(list, decodeFacts(t, raw, in.Sessions, loc))
@@ -128,6 +152,10 @@ func listFacts(t *testing.T, in countsInput) []Facts {
 		if at, ok := in.SomedayUntil[f.ID]; ok {
 			f.SomedayUntil = &at
 		}
+		if c, ok := in.Canonical[f.ID]; ok {
+			f.Canonical = c.displayState()
+		}
+		f.HasDismissedAgents = in.HasDismissedAgents[f.ID]
 		list = append(list, f)
 	}
 	return list

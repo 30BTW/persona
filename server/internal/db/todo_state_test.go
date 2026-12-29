@@ -778,7 +778,7 @@ func TestAgentUnlinkAndReleaseSettleExecutionState(t *testing.T) {
 		}
 
 		createTodoState(t, d, "someday-unlink", at)
-		later := at.Add(48 * time.Hour)
+		later := time.Now().UTC().Add(48 * time.Hour).Truncate(time.Second)
 		if _, err := d.SetTodoSomeday(ctx, "someday-unlink", &later); err != nil {
 			t.Fatal(err)
 		}
@@ -792,7 +792,7 @@ func TestAgentUnlinkAndReleaseSettleExecutionState(t *testing.T) {
 			t.Fatalf("someday unlink = %+v, want someday/idle", got.State)
 		}
 
-		// 9. Snapshot start_error on the last active agent settles running -> idle, and StartTodoWorkForAgent ignores an unlinked agent.
+		// 9. Snapshot start_error on the last active agent settles running -> idle, and StartTodoWorkForAgent rejects unlinked/errored agents with ErrTodoAgentNotLinked.
 		createTodoState(t, d, "snap-err", at)
 		if _, err := d.LinkTodoAgent(ctx, "snap-err", "box", "s-snap", "Worker", "/repo", "claude", "", at.Add(time.Second)); err != nil {
 			t.Fatal(err)
@@ -803,8 +803,8 @@ func TestAgentUnlinkAndReleaseSettleExecutionState(t *testing.T) {
 		if got := readTodoState(t, d, "snap-err"); got.State.ExecutionState != "idle" {
 			t.Fatalf("after snapshot start_error = %+v, want idle", got.State)
 		}
-		if err := d.StartTodoWorkForAgent(ctx, "snap-err", "box", "s-snap"); err != nil {
-			t.Fatal(err)
+		if err := d.StartTodoWorkForAgent(ctx, "snap-err", "box", "s-snap"); !errors.Is(err, ErrTodoAgentNotLinked) {
+			t.Fatalf("StartTodoWorkForAgent for errored agent err = %v, want ErrTodoAgentNotLinked", err)
 		}
 		if got := readTodoState(t, d, "snap-err"); got.State.ExecutionState != "idle" {
 			t.Fatalf("StartTodoWorkForAgent for errored agent = %+v, want idle", got.State)
@@ -816,11 +816,29 @@ func TestAgentUnlinkAndReleaseSettleExecutionState(t *testing.T) {
 		if err := d.UnlinkTodoAgent(ctx, "late-start", "box", "s-late"); err != nil {
 			t.Fatal(err)
 		}
-		if err := d.StartTodoWorkForAgent(ctx, "late-start", "box", "s-late"); err != nil {
-			t.Fatal(err)
+		if err := d.StartTodoWorkForAgent(ctx, "late-start", "box", "s-late"); !errors.Is(err, ErrTodoAgentNotLinked) {
+			t.Fatalf("late StartTodoWorkForAgent after unlink err = %v, want ErrTodoAgentNotLinked", err)
 		}
 		if got := readTodoState(t, d, "late-start"); got.State.ExecutionState != "idle" {
 			t.Fatalf("late StartTodoWorkForAgent after unlink = %+v, want idle", got.State)
+		}
+		// Non-idle open todo (needs_review) still reports ErrTodoAgentNotLinked when the source agent was unlinked.
+		createTodoState(t, d, "review-unlink", at)
+		if _, err := d.LinkTodoAgent(ctx, "review-unlink", "box", "s-rev", "Worker", "/repo", "claude", "", at.Add(time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		revCur := readTodoState(t, d, "review-unlink")
+		if err := d.WriteTodoState(ctx, revCur, TodoStateRecord{Lifecycle: "open", ExecutionState: "needs_review", RunEpoch: revCur.State.RunEpoch}, TodoStateProjection{Todo: revCur.Legacy}); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.UnlinkTodoAgent(ctx, "review-unlink", "box", "s-rev"); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.StartTodoWorkForAgent(ctx, "review-unlink", "box", "s-rev"); !errors.Is(err, ErrTodoAgentNotLinked) {
+			t.Fatalf("StartTodoWorkForAgent on unlinked needs_review err = %v, want ErrTodoAgentNotLinked", err)
+		}
+		if got := readTodoState(t, d, "review-unlink"); got.State.ExecutionState != "needs_review" {
+			t.Fatalf("StartTodoWorkForAgent on unlinked needs_review state = %+v, want needs_review", got.State)
 		}
 
 		// 10. Concurrent unlink of one agent and link of another must always converge consistently without deadlock or lost state.

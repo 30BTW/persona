@@ -1676,9 +1676,7 @@ func (s *Service) recoverUnjudgedResumed(ctx context.Context, t Todo, curRaw []p
 	}) || matches && !checkCovered && s.resumedRoundStop(ctx, cur, resumedAt).Refuses()) {
 		return
 	}
-	settleSID := roundbind.LinkedSessionID(target, len(cur.Agents), func(i int) (string, string, bool) {
-		return cur.Agents[i].MachineID, cur.Agents[i].SessionID, cur.Agents[i].active()
-	})
+	settleSID := roundbind.LinkedSessionID(target, len(cur.Agents), todoActiveAgentAt(cur))
 	markLooked := func() {
 		roundbind.RunLocked(&b.mu, func() { b.proofs.SaveResumed(cur.ID, resumedAt, target, conn, gen) })
 	}
@@ -1808,6 +1806,11 @@ func unconfirmedStart(ctx context.Context, s *Service, id, key string, write, on
 	defer s.tasks.turns.mu.Unlock()
 	return roundbind.AccessStringFlag(s.turnsLocked(ctx), write, &s.tasks.turns.doc.UnconfirmedStart, id, key, on, func() { s.saveTurnsLocked(ctx) })
 }
+func todoActiveAgentAt(t Todo) func(int) (string, string, bool) {
+	return func(i int) (string, string, bool) {
+		return t.Agents[i].MachineID, t.Agents[i].SessionID, t.Agents[i].active()
+	}
+}
 func confirmUnconfirmedIdle(ctx context.Context, s *Service, tp *Todo, suppressedKey string, allowReconcile bool) bool {
 	t := *tp
 	raw, reached := s.taskAgentsReached(ctx, t)
@@ -1820,9 +1823,7 @@ func confirmUnconfirmedIdle(ctx context.Context, s *Service, tp *Todo, suppresse
 			return readUnconfirmedTurn(ctx, s, t.ID, c)
 		},
 		func(gctx context.Context, c proto.Session) {
-			_ = s.settleTurn(gctx, c.MachineID, roundbind.LinkedSessionID(c, len(t.Agents), func(i int) (string, string, bool) {
-				return t.Agents[i].MachineID, t.Agents[i].SessionID, t.Agents[i].active()
-			}), t.ID)
+			_ = s.settleTurn(gctx, c.MachineID, roundbind.LinkedSessionID(c, len(t.Agents), todoActiveAgentAt(t)), t.ID)
 		},
 		func() (bool, func(context.Context)) {
 			var chosen func(context.Context)
@@ -1833,15 +1834,13 @@ func confirmUnconfirmedIdle(ctx context.Context, s *Service, tp *Todo, suppresse
 					}
 				})
 			}, &chosen)
-		}, func() {
-			roundbind.PromoteUnconfirmedStart(allowReconcile, s.tasks.turns.judging.Stopped(), &s.tasks.completionMu, func() {
-				if cur, ok := s.todoNow(t.ID); ok && cur.DoneAt == nil {
-					if _, still := unconfirmedStart(ctx, s, t.ID, "", false, false); still {
-						s.taskWorks(ctx, cur, false, false, time.Time{})
-						*tp, _ = s.todoNow(t.ID)
-					}
-				}
-			})
+		}, func(c proto.Session) {
+			roundbind.PromoteUnconfirmedLinkedStart(allowReconcile, s.tasks.turns.judging.Stopped(), &s.tasks.completionMu, suppressedKey, c, s.canonical,
+				func() (Todo, bool) { cur, ok := s.todoNow(t.ID); return cur, ok && cur.DoneAt == nil }, func(cur Todo) int { return len(cur.Agents) }, todoActiveAgentAt,
+				func() (string, bool) { return unconfirmedStart(ctx, s, t.ID, "", false, false) },
+				func(cur Todo, mid, sid string) {
+					s.taskWorks(codereview.WithTurnStartSource(ctx, mid, sid), cur, false, false, time.Time{})
+				}, tp)
 		}, func() { unconfirmedStart(ctx, s, t.ID, "", true, false) })
 }
 func resumedSendAndTimerState(s *Service, t Todo) (extra []time.Time, timer bool) {

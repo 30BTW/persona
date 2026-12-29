@@ -5919,6 +5919,93 @@
           "seen": true
         }
       }
+    },
+    {
+      "name": "canonical_running_dismissed_agents_settles_to_todo",
+      "description": "A legacy open row whose stored canonical axes still say running after all linked Agents were dismissed settles to To do instead of spinning in Working.",
+      "source": [
+        "spec/fixtures/todo-view/README.md \"Judgement calls\""
+      ],
+      "input": {
+        "now": "2026-11-10T12:00:00Z",
+        "canonical": {
+          "section": "working",
+          "lifecycle": "open",
+          "execution_state": "running"
+        },
+        "has_dismissed_agents": true,
+        "todo": {
+          "id": "todo_dismissed_running",
+          "title": "Audit release checklist",
+          "notes": "",
+          "done_at": null,
+          "created_at": "2026-11-10T08:00:00Z",
+          "updated_at": "2026-11-10T10:00:00Z",
+          "origin": "conv_main",
+          "spaces": [],
+          "agents": [],
+          "quiet": false
+        },
+        "sessions": []
+      },
+      "expected": {
+        "view": {
+          "phase": "todo",
+          "section": "todo",
+          "reason": "rest",
+          "next_change_at": "2026-11-12T10:00:00Z",
+          "rank": 0
+        }
+      }
+    },
+    {
+      "name": "canonical_running_dismissed_agents_lifts_to_waiting",
+      "description": "A legacy open row whose stored canonical axes still say running after all linked Agents were dismissed lifts to Waiting when an external wait is recorded on the to-do.",
+      "source": [
+        "spec/fixtures/todo-view/README.md \"Judgement calls\""
+      ],
+      "input": {
+        "now": "2026-11-10T12:00:00Z",
+        "canonical": {
+          "section": "working",
+          "lifecycle": "open",
+          "execution_state": "running"
+        },
+        "has_dismissed_agents": true,
+        "todo": {
+          "id": "todo_dismissed_waiting",
+          "title": "Wait for release window",
+          "notes": "",
+          "done_at": null,
+          "created_at": "2026-11-10T08:00:00Z",
+          "updated_at": "2026-11-10T10:00:00Z",
+          "origin": "conv_main",
+          "waiting_kind": "external",
+          "waiting_on": "Upstream deploy window",
+          "wait": {
+            "kind": "external_event",
+            "reason": "Upstream deploy window"
+          },
+          "spaces": [],
+          "agents": [],
+          "quiet": false
+        },
+        "sessions": []
+      },
+      "expected": {
+        "view": {
+          "phase": "waiting",
+          "section": "waiting",
+          "reason": "parked",
+          "line": {
+            "key": "parked",
+            "args": {
+              "reason": "Upstream deploy window"
+            }
+          },
+          "rank": 0
+        }
+      }
     }
   ]
 }

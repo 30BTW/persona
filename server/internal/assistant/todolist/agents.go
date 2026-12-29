@@ -67,21 +67,38 @@ func LookupDismissedAgents[R any](rows []R, idOf func(R) string, hasFlag, needRo
 
 // StartTodoWork records work resuming on id, preferring agent-bound membership verification
 // when the store supports StartTodoWorkForAgent and a source machine/session is known.
-func StartTodoWork(ctx context.Context, store any, id, machineID, sessionID string, canonical func(string) string) error {
+// It tries machineID as provided first (matching persisted legacy/alias machine rows) and falls
+// back to canonical(machineID) when canonicalization yields a distinct ID and the raw lookup
+// fails. Returns linked=false when the store reports the agent is no longer actively linked;
+// any other store error is reported via logf when non-nil.
+func StartTodoWork(ctx context.Context, store any, id, machineID, sessionID string, canonical func(string) string, notLinked func(error) bool, logf func(string, ...any)) bool {
+	var err error
 	if machineID != "" && sessionID != "" {
-		if canonical != nil {
-			machineID = canonical(machineID)
-		}
 		if st, ok := store.(interface {
 			StartTodoWorkForAgent(context.Context, string, string, string) error
 		}); ok {
-			return st.StartTodoWorkForAgent(ctx, id, machineID, sessionID)
+			err = st.StartTodoWorkForAgent(ctx, id, machineID, sessionID)
+			if err != nil && (notLinked == nil || notLinked(err)) && canonical != nil {
+				if canon := canonical(machineID); canon != "" && canon != machineID {
+					err = st.StartTodoWorkForAgent(ctx, id, canon, sessionID)
+				}
+			}
+			if err != nil && notLinked != nil && notLinked(err) {
+				return false
+			}
+			if err != nil && logf != nil {
+				logf("task %s: record Agent work: %v", id, err)
+			}
+			return true
 		}
 	}
 	if st, ok := store.(interface {
 		StartTodoWork(context.Context, string) error
 	}); ok {
-		return st.StartTodoWork(ctx, id)
+		err = st.StartTodoWork(ctx, id)
 	}
-	return nil
+	if err != nil && logf != nil {
+		logf("task %s: record Agent work: %v", id, err)
+	}
+	return true
 }

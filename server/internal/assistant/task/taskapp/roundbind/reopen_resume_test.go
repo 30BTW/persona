@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -143,10 +144,11 @@ func TestClassifyAndConfirmUnconfirmedIdle(t *testing.T) {
 		t.Fatalf("same closed turn with compaction notice = %d, want UnconfirmedIdleCompaction", got)
 	}
 
-	idleRow := proto.Session{SessionID: "s1", Status: proto.StatusIdle, State: proto.StateIdle, UpdatedAt: now}
+	idleRow := proto.Session{MachineID: "box", SessionID: "s1", Status: proto.StatusIdle, State: proto.StateIdle, UpdatedAt: now}
 	// Unreachable agent fails closed without promoting or clearing.
 	cleared, promoted := false, false
-	if ConfirmUnconfirmedIdle("turn-2", false, 1, []proto.Session{idleRow}, nil, nil, nil, nil, func() { promoted = true }, func() { cleared = true }) || cleared || promoted {
+	var promotedSession proto.Session
+	if ConfirmUnconfirmedIdle("turn-2", false, 1, []proto.Session{idleRow}, nil, nil, nil, nil, func(c proto.Session) { promoted, promotedSession = true, c }, func() { cleared = true }) || cleared || promoted {
 		t.Fatal("unreachable agent must fail closed")
 	}
 	// Active agent missing from listed sessions:
@@ -164,31 +166,110 @@ func TestClassifyAndConfirmUnconfirmedIdle(t *testing.T) {
 		t.Fatalf("missing active agent with nothing unjudged must clear marker: cleared=%v", cleared)
 	}
 	// Listed live idle agent with transient unreadable transcript keeps marker (no false promotion/re-judge);
-	// listed offline read-only history with unreadable transcript, or any stopped agent with open turn, promotes marker.
-	offlineRO := proto.Session{SessionID: "s1", Status: proto.StatusOffline, State: proto.StateOffline, UpdatedAt: now, Capabilities: &proto.SessionCapabilities{Read: true}}
-	cleared, promoted = false, false
+	// listed offline read-only history with unreadable transcript, or any stopped agent with open turn, promotes marker
+	// and passes the promoting session so callers bind StartTodoWork to that active member.
+	offlineRO := proto.Session{MachineID: "box", SessionID: "s1", Status: proto.StatusOffline, State: proto.StateOffline, UpdatedAt: now, Capabilities: &proto.SessionCapabilities{Read: true}}
+	cleared, promoted, promotedSession = false, false, proto.Session{}
 	if ConfirmUnconfirmedIdle("turn-2", true, 1, []proto.Session{idleRow}, nil,
 		func(proto.Session) (string, bool, bool, bool, bool, bool, bool, []proto.Item) {
 			return "", false, false, false, false, false, false, nil
 		},
-		nil, nil, func() { promoted = true }, func() { cleared = true }) || promoted || cleared {
+		nil, nil, func(c proto.Session) { promoted, promotedSession = true, c }, func() { cleared = true }) || promoted || cleared {
 		t.Fatalf("unreadable live idle agent must keep marker without promoting: promoted=%v cleared=%v", promoted, cleared)
 	}
-	cleared, promoted = false, false
+	cleared, promoted, promotedSession = false, false, proto.Session{}
 	if ConfirmUnconfirmedIdle("turn-2", true, 1, []proto.Session{offlineRO}, nil,
 		func(proto.Session) (string, bool, bool, bool, bool, bool, bool, []proto.Item) {
 			return "", false, false, false, false, false, false, nil
 		},
-		nil, nil, func() { promoted = true }, func() { cleared = true }) || !promoted || cleared {
-		t.Fatalf("unreadable offline read-only history agent: promoted=%v cleared=%v", promoted, cleared)
+		nil, nil, func(c proto.Session) { promoted, promotedSession = true, c }, func() { cleared = true }) || !promoted || cleared || promotedSession.MachineID != "box" || promotedSession.SessionID != "s1" {
+		t.Fatalf("unreadable offline read-only history agent: promoted=%v cleared=%v session=%+v", promoted, cleared, promotedSession)
 	}
-	cleared, promoted = false, false
+	cleared, promoted, promotedSession = false, false, proto.Session{}
 	if ConfirmUnconfirmedIdle("turn-2", true, 1, []proto.Session{idleRow}, nil,
 		func(proto.Session) (string, bool, bool, bool, bool, bool, bool, []proto.Item) {
 			return "", false, true, false, false, true, false, nil
 		},
-		nil, nil, func() { promoted = true }, func() { cleared = true }) || !promoted || cleared {
-		t.Fatalf("open listed stopped agent: promoted=%v cleared=%v", promoted, cleared)
+		nil, nil, func(c proto.Session) { promoted, promotedSession = true, c }, func() { cleared = true }) || !promoted || cleared || promotedSession.MachineID != "box" || promotedSession.SessionID != "s1" {
+		t.Fatalf("open listed stopped agent: promoted=%v cleared=%v session=%+v", promoted, cleared, promotedSession)
+	}
+	// ActiveLinkedAgent resolves session and canonical machine aliases only for active links,
+	// preserving the persisted row's raw machine ID (including legacy pre-rename aliases) and returning false once unlinked/released.
+	aliasRow := proto.Session{MachineID: "box", SessionID: "s-canonical"}
+	aliasRow.SetAliases([]string{"s-alias"})
+	canon := func(m string) string {
+		if m == "old-box" || m == "box-alias" {
+			return "box"
+		}
+		return m
+	}
+	if mid, sid, ok := ActiveLinkedAgent(aliasRow, canon, 1, func(int) (string, string, bool) { return "old-box", "s-alias", true }); !ok || mid != "old-box" || sid != "s-alias" {
+		t.Fatalf("active reverse-alias lookup = (%q, %q, %v), want (old-box, s-alias, true)", mid, sid, ok)
+	}
+	if mid, sid, ok := ActiveLinkedAgent(aliasRow, canon, 1, func(int) (string, string, bool) { return "old-box", "s-alias", false }); ok || mid != "" || sid != "" {
+		t.Fatalf("inactive alias lookup = (%q, %q, %v), want (\"\", \"\", false)", mid, sid, ok)
+	}
+	if mid, sid, ok := ActiveLinkedAgent(aliasRow, canon, 0, nil); ok || mid != "" || sid != "" {
+		t.Fatalf("empty agents lookup = (%q, %q, %v), want (\"\", \"\", false)", mid, sid, ok)
+	}
+	// PromoteUnconfirmedLinkedStart skips promotion when unlinked, marker cleared, or marker key replaced;
+	// promotes with the persisted (machine, sid) when matched; and preserves *refresh if a post-promote read returns closed.
+	var mu sync.Mutex
+	type miniTask struct {
+		id     string
+		active bool
+	}
+	ref := miniTask{id: "t1", active: true}
+	var promotedMID, promotedSID string
+	agentLookup := func(mt miniTask) func(int) (string, string, bool) {
+		return func(int) (string, string, bool) { return "old-box", "s-alias", mt.active }
+	}
+	PromoteUnconfirmedLinkedStart(true, false, &mu, "k1", aliasRow, canon,
+		func() (miniTask, bool) { return miniTask{id: "t1", active: false}, true },
+		func(miniTask) int { return 1 }, agentLookup,
+		func() (string, bool) { return "k1", true },
+		func(_ miniTask, mid, sid string) { promotedMID, promotedSID = mid, sid },
+		&ref,
+	)
+	if promotedMID != "" || promotedSID != "" || ref.id != "t1" {
+		t.Fatalf("unlinked promote should skip: (%q, %q) ref=%+v", promotedMID, promotedSID, ref)
+	}
+	PromoteUnconfirmedLinkedStart(true, false, &mu, "k1", aliasRow, canon,
+		func() (miniTask, bool) { return miniTask{id: "t1", active: true}, true },
+		func(miniTask) int { return 1 }, agentLookup,
+		func() (string, bool) { return "", false },
+		func(_ miniTask, mid, sid string) { promotedMID, promotedSID = mid, sid },
+		&ref,
+	)
+	if promotedMID != "" || promotedSID != "" {
+		t.Fatalf("cleared marker should skip promote: (%q, %q)", promotedMID, promotedSID)
+	}
+	PromoteUnconfirmedLinkedStart(true, false, &mu, "k1", aliasRow, canon,
+		func() (miniTask, bool) { return miniTask{id: "t1", active: true}, true },
+		func(miniTask) int { return 1 }, agentLookup,
+		func() (string, bool) { return "k2", true },
+		func(_ miniTask, mid, sid string) { promotedMID, promotedSID = mid, sid },
+		&ref,
+	)
+	if promotedMID != "" || promotedSID != "" {
+		t.Fatalf("replaced marker key should skip promote: (%q, %q)", promotedMID, promotedSID)
+	}
+	reads := 0
+	PromoteUnconfirmedLinkedStart(true, false, &mu, "k1", aliasRow, canon,
+		func() (miniTask, bool) {
+			reads++
+			if reads == 1 {
+				return miniTask{id: "t1", active: true}, true
+			}
+			return miniTask{}, false
+		},
+		func(miniTask) int { return 1 }, agentLookup,
+		func() (string, bool) { return "k1", true },
+		func(_ miniTask, mid, sid string) { promotedMID, promotedSID = mid, sid },
+		&ref,
+	)
+	if promotedMID != "old-box" || promotedSID != "s-alias" || ref.id != "t1" {
+		t.Fatalf("active promote should resolve persisted (mid, sid) and keep prior refresh on closed reread: (%q, %q) ref=%+v", promotedMID, promotedSID, ref)
 	}
 	// New closed turn invokes onNewTurn and fails closed.
 	settledNew := false

@@ -2786,6 +2786,179 @@
           ]
         }
       }
+    },
+    {
+      "name": "dismissed_canonical_running_counts_out_of_in_progress",
+      "description": "Legacy open rows whose stored canonical axes still say running after all linked Agents were dismissed settle out of Working: a plain dismissed row counts in To do (not In progress), a dismissed row with an external wait counts in Waiting (In progress), and an active sibling row still counts in Working.",
+      "source": [
+        "spec/fixtures/todo-counts/README.md \"The rules the cases pin\"",
+        "spec/fixtures/todo-view/README.md \"Judgement calls\""
+      ],
+      "input": {
+        "now": "2026-11-10T12:00:00Z",
+        "canonical": {
+          "todo_dr_plain": {
+            "section": "working",
+            "lifecycle": "open",
+            "execution_state": "running"
+          },
+          "todo_dr_wait": {
+            "section": "working",
+            "lifecycle": "open",
+            "execution_state": "running"
+          },
+          "todo_dr_live": {
+            "section": "working",
+            "lifecycle": "open",
+            "execution_state": "running"
+          }
+        },
+        "has_dismissed_agents": {
+          "todo_dr_plain": true,
+          "todo_dr_wait": true
+        },
+        "todos": [
+          {
+            "id": "todo_dr_plain",
+            "title": "Audit release checklist",
+            "notes": "",
+            "done_at": null,
+            "created_at": "2026-11-10T08:00:00Z",
+            "updated_at": "2026-11-10T10:00:00Z",
+            "origin": "conv_main",
+            "spaces": [],
+            "agents": [],
+            "quiet": false,
+            "project": "kyoto-trip"
+          },
+          {
+            "id": "todo_dr_wait",
+            "title": "Wait for release window",
+            "notes": "",
+            "done_at": null,
+            "created_at": "2026-11-10T08:10:00Z",
+            "updated_at": "2026-11-10T10:05:00Z",
+            "origin": "conv_main",
+            "waiting_kind": "external",
+            "waiting_on": "Upstream deploy window",
+            "spaces": [],
+            "agents": [],
+            "quiet": false,
+            "project": "kyoto-trip"
+          },
+          {
+            "id": "todo_dr_live",
+            "title": "Draft release notes",
+            "notes": "",
+            "done_at": null,
+            "created_at": "2026-11-10T08:20:00Z",
+            "updated_at": "2026-11-10T11:50:00Z",
+            "origin": "conv_main",
+            "spaces": [],
+            "agents": [
+              {
+                "machine_id": "m1",
+                "session_id": "s-dr-live",
+                "linked_at": "2026-11-10T11:40:00Z",
+                "title": "Release notes",
+                "cwd": "/home/user/project",
+                "agent": "claude",
+                "source": "manual"
+              }
+            ],
+            "quiet": false,
+            "project": "kyoto-trip"
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "m1",
+            "session_id": "s-dr-live",
+            "title": "Release notes",
+            "status": "working",
+            "state": "working",
+            "state_since": "2026-11-10T11:45:00Z",
+            "updated_at": "2026-11-10T11:55:00Z",
+            "pending_interactions": 0,
+            "activity": "drafting changelog"
+          }
+        ],
+        "projects": {
+          "kyoto-trip": "Kyoto trip"
+        }
+      },
+      "expected": {
+        "counts": {
+          "open": 3,
+          "needs_you": 0,
+          "in_progress": 2,
+          "sections": {
+            "needs_you": 0,
+            "can_wait": 0,
+            "working": 1,
+            "waiting": 1,
+            "todo": 1,
+            "just_finished": 0,
+            "someday": 0,
+            "done": 0
+          }
+        },
+        "places": {
+          "places": [
+            {
+              "id": "all",
+              "kind": "all",
+              "title": "",
+              "needs_you": 0
+            },
+            {
+              "id": "today",
+              "kind": "today",
+              "title": "",
+              "needs_you": 0
+            },
+            {
+              "id": "upcoming",
+              "kind": "upcoming",
+              "title": "",
+              "needs_you": 0
+            },
+            {
+              "id": "project:kyoto-trip",
+              "kind": "project",
+              "title": "Kyoto trip",
+              "project": "kyoto-trip",
+              "needs_you": 0
+            }
+          ],
+          "counts": {
+            "open": 3,
+            "needs_you": 0,
+            "in_progress": 2,
+            "sections": {
+              "needs_you": 0,
+              "can_wait": 0,
+              "working": 1,
+              "waiting": 1,
+              "todo": 1,
+              "just_finished": 0,
+              "someday": 0,
+              "done": 0
+            }
+          }
+        },
+        "order": {
+          "working": [
+            "todo_dr_live"
+          ],
+          "waiting": [
+            "todo_dr_wait"
+          ],
+          "todo": [
+            "todo_dr_plain"
+          ]
+        }
+      }
     }
   ]
 }

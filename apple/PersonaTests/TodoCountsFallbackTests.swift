@@ -51,7 +51,7 @@ struct TodoCountsFallbackTests {
 
     @Test func everyCaseCountsAsTheHubDoes() throws {
         let cases = try Self.cases()
-        #expect(cases.count == 10)
+        #expect(cases.count == 11)
         for c in cases {
             let rows = try Self.filed(c)
             #expect(TodoCountsFallback.counts(rows) == c.expected.counts, "\(c.name)")

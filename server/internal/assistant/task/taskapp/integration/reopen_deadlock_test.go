@@ -2465,3 +2465,179 @@ func TestUnlistedHeardStartWithoutDone(t *testing.T) {
 		t.Fatalf("expected acceptance with one transcript judgment before restart, got %d calls, err=%v", calls, err)
 	}
 }
+
+// Verifies that confirmUnconfirmedIdle's promotion callback binds StartTodoWork to the promoting
+// session and never flips a concurrently unlinked, settled idle todo back to canonical running.
+func TestConfirmUnconfirmedIdlePromotionDoesNotReviveUnlinkedTodo(t *testing.T) {
+	ctx := t.Context()
+	// Unlink the sole active agent inside the session.items read hook (while confirmUnconfirmedIdle
+	// holds the stale active-agent snapshot and right before promoteStart invokes taskWorks).
+	// Unlinking settles execution_state running -> idle; promoteStart must see the membership loss
+	// and never call legacy StartTodoWork to flip the settled row back to running or bump run_epoch.
+	// Use additional subtests where the unlink happens directly in PostgreSQL (leaving the service's
+	// in-memory snapshot momentarily stale with the agent still active) across working, pending_review,
+	// and user_check supervision states to prove taskWorks -> StartTodoWorkForAgent aborts before
+	// reopenTodo or supervisedWorking can write canonical running back to PostgreSQL.
+	for _, tc := range []struct {
+		name             string
+		directDB         bool
+		supervisionState string
+		seedExec         string
+		wantExec         string
+	}{
+		{"service_http_unlink", false, "working", "running", "idle"},
+		{"db_only_stale_memory_working", true, "working", "running", "idle"},
+		{"db_only_stale_memory_pending_review", true, "pending_review", "needs_review", "needs_review"},
+		{"db_only_stale_memory_user_check", true, "user_check", "needs_review", "needs_review"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _, database, todoID, sid := setupReopenDeadlockEnv(t, `{"verdict":"done","reason":"Round one done"}`)
+
+			rows, err := database.ListTodoSupervision(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, r := range rows {
+				if r.TodoID == todoID {
+					r.State, r.ResumedAt = tc.supervisionState, nil
+					if err := database.PutTodoSupervision(ctx, r); err != nil {
+						t.Fatalf("seed supervision: %v", err)
+					}
+				}
+			}
+			s.Close()
+
+			// Seed canonical execution state before concurrent unlink in confirmUnconfirmedIdle.
+			seedCur, err := database.ReadTodoState(ctx, todoID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := database.WriteTodoState(ctx, seedCur, db.TodoStateRecord{
+				Lifecycle: "open", ExecutionState: tc.seedExec, RunEpoch: seedCur.State.RunEpoch,
+			}, db.TodoStateProjection{Todo: seedCur.Legacy}); err != nil {
+				t.Fatalf("seed %s canonical state: %v", tc.seedExec, err)
+			}
+			beforeRun, err := database.ReadTodoRun(ctx, todoID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if seedState, err := database.ReadTodoState(ctx, todoID); err != nil || seedState.State.ExecutionState != tc.seedExec {
+				t.Fatalf("seed state = %+v err=%v, want %s", seedState.State, err, tc.seedExec)
+			}
+			var doc map[string]any
+			if _, err := database.Setting(ctx, "assistant.task_turns", &doc); err != nil {
+				t.Fatalf("read ledger: %v", err)
+			}
+			if doc == nil {
+				doc = map[string]any{}
+			}
+			doc["unconfirmed_start"] = map[string]any{todoID: ""}
+			if err := database.PutSetting(ctx, "assistant.task_turns", doc); err != nil {
+				t.Fatalf("seed unconfirmed_start: %v", err)
+			}
+
+			now := time.Now().UTC()
+			hub2 := &reopenDeadlockHub{
+				settleIntegrationHub: newSettleIntegrationHub(t, `{"verdict":"done","reason":"Round two done"}`),
+			}
+			hub2.setSessions("server", proto.Session{
+				SessionID: "main0001", MachineID: "server", Assistant: true,
+				Status: proto.StatusIdle, State: proto.StateIdle, Cwd: "/home/u/.persona/assistant",
+			})
+			hub2.setItems(sid, append(
+				closedClaudeItems(now.Add(-10*time.Minute), "turn-1", "Round one complete."),
+				proto.Item{ID: "u-open", Role: "user", Kind: proto.KindText, Text: "Follow-up prompt", TS: now.Add(-time.Minute)},
+			)...)
+			hub2.setSessions("box", proto.Session{
+				SessionID: sid, MachineID: "box", Agent: "claude",
+				Status: proto.StatusIdle, State: proto.StateIdle, Cwd: "/code/app",
+				UpdatedAt: now.Add(-30 * time.Second), Rev: 25,
+			})
+
+			devs2 := &reopenDeadlockDevices{
+				settleIntegrationDevices: &settleIntegrationDevices{Devices: devices.New(devices.Options{}), hub: hub2.settleIntegrationHub},
+				hub2:                     hub2,
+			}
+			s2 := newService(assistant.Options{
+				Hub: hub2, Devices: devs2, Store: func() assistant.Store { return database }, Logf: safeTestLogf(t),
+			})
+			t.Cleanup(s2.Close)
+
+			var unlinked atomic.Bool
+			var postUnlinkState db.TodoStateRecord
+			var postUnlinkChecked atomic.Bool
+			hub2.startMu.Lock()
+			hub2.afterDeviceCall = func(p assistant.DeviceCall) {
+				if p.Method != assistantwire.DeviceSessionItems || !unlinked.CompareAndSwap(false, true) {
+					return
+				}
+				if tc.directDB {
+					if err := database.UnlinkTodoAgent(ctx, todoID, "box", sid); err != nil {
+						t.Errorf("direct DB unlink: %v", err)
+					}
+					return
+				}
+				req := httptest.NewRequest(http.MethodDelete, "/api/v1/todos/"+todoID+"/agents/box/"+sid, nil)
+				rec := httptest.NewRecorder()
+				s2.ServeHTTP(rec, req)
+				if rec.Code != http.StatusOK {
+					t.Errorf("concurrent unlink HTTP %d: %s", rec.Code, rec.Body.String())
+				}
+				// Capture the DB state right after unlink to confirm it settled running -> idle before promotion.
+				if st, err := database.ReadTodoState(ctx, todoID); err == nil {
+					postUnlinkState = st.State
+					postUnlinkChecked.Store(true)
+				}
+			}
+			hub2.startMu.Unlock()
+
+			_, reviewErr := runToolOn(t, s2, "server", "main0001", "task_review", map[string]any{
+				"todo_id": todoID, "verdict": "accepted", "note": "Accepting during concurrent unlink", "checks": acceptChecks(),
+			})
+			if !unlinked.Load() {
+				t.Fatal("expected confirmUnconfirmedIdle transcript read hook to trigger concurrent unlink")
+			}
+			st, err := database.ReadTodoState(ctx, todoID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.directDB {
+				// Service memory still thought the agent was linked, so promoteStart called
+				// taskWorks(WithTurnStartSource(ctx, "box", sid)) -> StartTodoWorkForAgent, which
+				// must return ErrTodoAgentNotLinked under the DB row lock, aborting reopenTodo and
+				// supervisedWorking so canonical state never flips back to running.
+				if reviewErr == nil {
+					t.Fatalf("expected accept refusal when service snapshot still holds open unconfirmed turn")
+				}
+				if st.State.Lifecycle != "open" || st.State.ExecutionState != tc.wantExec || st.State.RunEpoch != beforeRun.RunEpoch {
+					t.Fatalf("db-only unlink (%s) state after promotion = %+v, want open/%s run_epoch=%d",
+						tc.supervisionState, st.State, tc.wantExec, beforeRun.RunEpoch)
+				}
+				if supRows, err := database.ListTodoSupervision(ctx); err != nil {
+					t.Fatal(err)
+				} else {
+					for _, r := range supRows {
+						if r.TodoID == todoID && (r.State != tc.supervisionState || r.ResumedAt != nil) {
+							t.Fatalf("db-only unlink (%s) supervision mutated to state=%q resumed_at=%v",
+								tc.supervisionState, r.State, r.ResumedAt)
+						}
+					}
+				}
+				return
+			}
+			// Full HTTP unlink updated both DB and service memory: promoteStart must skip taskWorks
+			// (ActiveLinkedAgent returns false), never flip execution_state back to running or bump
+			// run_epoch, and the second checkStaleAccept pass observes 0 active agents and allows acceptance
+			// to proceed cleanly on the unlinked task.
+			if !postUnlinkChecked.Load() || postUnlinkState.ExecutionState != "idle" || postUnlinkState.RunEpoch != beforeRun.RunEpoch {
+				t.Fatalf("post-unlink state = %+v, want idle run_epoch=%d", postUnlinkState, beforeRun.RunEpoch)
+			}
+			if reviewErr != nil {
+				t.Fatalf("expected accept to succeed once last agent was unlinked cleanly: %v", reviewErr)
+			}
+			if st.State.ExecutionState != "idle" || st.State.RunEpoch != beforeRun.RunEpoch {
+				t.Fatalf("final state after HTTP unlink during promotion = %+v, want idle run_epoch=%d", st.State, beforeRun.RunEpoch)
+			}
+		})
+	}
+}

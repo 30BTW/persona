@@ -604,7 +604,8 @@ func (d *DB) StartTodoWork(ctx context.Context, id string) error {
 
 // StartTodoWorkForAgent records an active linked Agent (machineID/sessionID) resuming an open, idle todo.
 // Checking active membership under the todo row lock prevents a delayed turn-start event from re-entering
-// running after that Agent has already been unlinked, released, or removed.
+// running after that Agent has already been unlinked, released, or removed, returning ErrTodoAgentNotLinked
+// when the agent is no longer actively linked (even if the todo is not currently idle, such as needs_review).
 func (d *DB) StartTodoWorkForAgent(ctx context.Context, id, machineID, sessionID string) error {
 	return d.startTodoWork(ctx, id, machineID, sessionID)
 }
@@ -615,7 +616,7 @@ func (d *DB) startTodoWork(ctx context.Context, id, machineID, sessionID string)
 		if err != nil {
 			return err
 		}
-		if edit.completed() || edit.record.ExecutionState != "idle" {
+		if edit.completed() {
 			return nil
 		}
 		if machineID != "" && sessionID != "" {
@@ -627,8 +628,11 @@ func (d *DB) startTodoWork(ctx context.Context, id, machineID, sessionID string)
 				return err
 			}
 			if !linked {
-				return nil
+				return ErrTodoAgentNotLinked
 			}
+		}
+		if edit.record.ExecutionState != "idle" {
+			return nil
 		}
 		return edit.write(ctx, tx, TodoStateRecord{ExecutionState: "running"}, "", TodoStateProjection{Todo: edit.row.Legacy})
 	})

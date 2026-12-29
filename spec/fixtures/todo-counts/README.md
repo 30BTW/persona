@@ -10,7 +10,7 @@ values to the schema and the generated types read them back unchanged (the tests
 
 | File | What it pins | Cases |
 | --- | --- | --- |
-| `todo_counts.json` | A list → its counts, places and order | 10: an empty list, one to-do in each section, a failed start counted open, a superseded failed start, a step counted once, rows ranked in every section, rows ranked by what their steps carry, runs that wait counted In progress and ranked by their wake, can_wait/supervisor-held/merged-vs-live counts, and parent/child with superseded steps |
+| `todo_counts.json` | A list → its counts, places and order | 11: an empty list, one to-do in each section, a failed start counted open, a superseded failed start, a step counted once, rows ranked in every section, rows ranked by what their steps carry, runs that wait counted In progress and ranked by their wake, can_wait/supervisor-held/merged-vs-live counts, parent/child with superseded steps, and legacy canonical running rows with dismissed Agents counted out of Working |
 
 ## Format
 
@@ -19,6 +19,8 @@ values to the schema and the generated types read them back unchanged (the tests
 - `input.now`, `input.sessions`, `input.loc` (optional): as in `spec/fixtures/todo-view`.
 - `input.todos`: the list exactly as `GET /api/v1/todos` lists it (`listedTodo` rows).
 - `input.someday_until` and `input.restored_at` (optional): by to-do id, what `spec/fixtures/todo-view` gives one to-do.
+- `input.canonical` and `input.has_dismissed_agents` (optional): by to-do id, what `spec/fixtures/todo-view` gives one
+  to-do for stored canonical state axes and soft-unlinked Agent history.
 - `input.projects` (optional, added here): the knowledge base's project titles by slug. A row carries only its
   project's slug, and a place is titled by its project.
 - `expected.counts`: the `TodoCounts`. `expected.places`: the `TodoPlaces` answer, whose `counts` equal
