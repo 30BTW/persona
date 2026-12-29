@@ -2,9 +2,16 @@ package assistant
 
 import (
 	"bytes"
+	"context"
+	"errors"
+	"fmt"
 	"io"
 	"log"
+	"os"
+	"os/exec"
+	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -155,5 +162,126 @@ func TestAnAssistantThatDoesNotStartSaysWhy(t *testing.T) {
 	WatchStderr(&watchStderrProc{id: id, launcher: "claude", born: time.Now()}, logger, io.NopCloser(strings.NewReader("")))
 	if buf.Len() != 0 {
 		t.Fatalf("log: %q", buf.String())
+	}
+}
+
+var testStderrANSI = regexp.MustCompile(`\x1b\[[0-9;]*[a-zA-Z]`)
+
+type waitStderrProc struct {
+	StartProc
+	mu         sync.Mutex
+	id         string
+	launcher   string
+	born       time.Time
+	exited     chan struct{}
+	stderrDone chan struct{}
+	tail       []string
+}
+
+func (p *waitStderrProc) ID() string                    { return p.id }
+func (p *waitStderrProc) ShortID() string               { return firstN(p.id, 8) }
+func (p *waitStderrProc) Launcher() string              { return p.launcher }
+func (p *waitStderrProc) Born() time.Time               { return p.born }
+func (p *waitStderrProc) Exited() <-chan struct{}       { return p.exited }
+func (p *waitStderrProc) StderrDone() <-chan struct{}   { return p.stderrDone }
+func (p *waitStderrProc) CloseStderrDone()              { close(p.stderrDone) }
+func (p *waitStderrProc) RedactSecrets(s string) string { return s }
+func (p *waitStderrProc) StripANSI(s string) string     { return testStderrANSI.ReplaceAllString(s, "") }
+func (p *waitStderrProc) TailLimit() int                { return 5 }
+func (p *waitStderrProc) StopReason() string            { return "" }
+func (p *waitStderrProc) EarlyExit() time.Duration      { return 30 * time.Second }
+func (p *waitStderrProc) StderrTail() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]string(nil), p.tail...)
+}
+func (p *waitStderrProc) SetStderrTail(lines []string) {
+	p.mu.Lock()
+	p.tail = append([]string(nil), lines...)
+	p.mu.Unlock()
+}
+
+func TestAssistantStderrWaitHelper(t *testing.T) {
+	switch os.Getenv("PERSONA_TEST_STDERR_WAIT_HELPER") {
+	case "1":
+		fmt.Fprint(os.Stderr, "launcher setup failed\n\x1b[31mERROR\x1b[0m: last startup diagnostic")
+		os.Exit(1)
+	case "long":
+		fmt.Fprintln(os.Stderr, strings.Repeat("x", 128*1024))
+		os.Exit(0)
+	}
+}
+
+func TestAssistantStderrSurvivesWait(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, exe, "-test.run=^TestAssistantStderrWaitHelper$")
+	home := t.TempDir()
+	cmd.Env = []string{"PERSONA_TEST_STDERR_WAIT_HELPER=1", "GOMAXPROCS=1", "HOME=" + home, "TMPDIR=" + home}
+	stderr, closeWriter, err := StderrPipe(cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stderr.Close()
+	startErr := cmd.Start()
+	closeWriter()
+	if startErr != nil {
+		t.Fatal(startErr)
+	}
+	var exit *exec.ExitError
+	if err := cmd.Wait(); !errors.As(err, &exit) || exit.ExitCode() != 1 {
+		t.Fatalf("helper exit: %v", err)
+	}
+	p := &waitStderrProc{id: "stderr-test-session", launcher: "test-launcher", born: time.Now(),
+		exited: make(chan struct{}), stderrDone: make(chan struct{})}
+	close(p.exited)
+	go WatchStderr(p, log.New(io.Discard, "", 0), stderr)
+	select {
+	case <-p.stderrDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("stderr reader did not finish after the process exited")
+	}
+	msg := StartFailure(p).Error()
+	if !strings.Contains(msg, "launcher setup failed | ERROR: last startup diagnostic") || strings.Contains(msg, "\x1b") {
+		t.Fatalf("startup diagnostic was lost after Wait: %q", msg)
+	}
+	if _, err := stderr.Read(make([]byte, 1)); !errors.Is(err, os.ErrClosed) {
+		t.Fatalf("stderr reader did not close its pipe: %v", err)
+	}
+}
+
+func TestAssistantStderrLongLineDoesNotBlockWait(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, exe, "-test.run=^TestAssistantStderrWaitHelper$")
+	home := t.TempDir()
+	cmd.Env = []string{"PERSONA_TEST_STDERR_WAIT_HELPER=long", "GOMAXPROCS=1", "HOME=" + home, "TMPDIR=" + home}
+	stderr, closeWriter, err := StderrPipe(cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stderr.Close()
+	startErr := cmd.Start()
+	closeWriter()
+	if startErr != nil {
+		t.Fatal(startErr)
+	}
+	p := &waitStderrProc{id: "stderr-test-session", launcher: "test-launcher", born: time.Now(), stderrDone: make(chan struct{})}
+	go WatchStderr(p, log.New(io.Discard, "", 0), stderr)
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("long stderr line blocked or broke the process: %v", err)
+	}
+	select {
+	case <-p.stderrDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("stderr reader did not drain the long line")
 	}
 }

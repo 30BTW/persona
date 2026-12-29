@@ -54,8 +54,12 @@ type Reply struct {
 // nextSuggest holds one session's visible suggestion or its in-flight read.
 type nextSuggest struct {
 	Reply
-	cancel         context.CancelFunc // the call still on its way; nil once it answered
-	awaitingNative bool               // waiting for a node-side native prediction to land or clear before falling back to Hub model
+	cancel          context.CancelFunc // cancels the active explicit probe or fallback model call; nil once finished
+	modelCancel     context.CancelFunc // cancels only the Hub fallback model phase (never the explicit-next read)
+	probingExplicit bool               // true while reading the turn for an explicit closeout proposal
+	nativeArrived   bool               // true once a node-side native suggestion was observed for this turn
+	awaitingNative  bool               // waiting for a node-side native prediction to land or clear before falling back to Hub model
+	fallbackQueued  bool               // true if pending cleared empty while probingExplicit was still running
 }
 
 type nextSuggestBook struct {
@@ -105,6 +109,12 @@ func nonHumanSession(sess *proto.Session) bool {
 	return false
 }
 
+func (c *Component) fallbackModelEligible(ctx context.Context, machine string, sess proto.Session) bool {
+	return standaloneSuggestion(&sess) && sess.PendingInteractions == 0 && !sess.Starting && !c.host.TurnFailed(sess) &&
+		!claudeInTerminal(&sess) && sess.Suggestion == "" && !nonHumanSession(&sess) &&
+		c.host.SessionWatched(machine, sess.SessionID) && c.host.NextSuggestionsOn(ctx)
+}
+
 // TurnEnded is told of every turn that ended (working to done or idle, the root's fleet_sessions.go): it starts
 // the turn's one suggestion when the rules say so, and reports whether it did.
 func (c *Component) TurnEnded(machine string, sess proto.Session) bool {
@@ -125,7 +135,12 @@ func (c *Component) TurnEnded(machine string, sess proto.Session) bool {
 	awaitingNative := modelEligible && sess.NativeSuggestionPending()
 	model := modelEligible && !awaitingNative
 	cctx, cancel := context.WithTimeout(ctx, suggestCallTimeout)
-	st := &nextSuggest{cancel: cancel, awaitingNative: awaitingNative}
+	st := &nextSuggest{
+		cancel:          cancel,
+		probingExplicit: true,
+		nativeArrived:   sess.Suggestion != "",
+		awaitingNative:  awaitingNative,
+	}
 	k := [2]string{machine, sess.SessionID}
 	b := &c.nextSug
 	b.mu.Lock()
@@ -138,41 +153,111 @@ func (c *Component) TurnEnded(machine string, sess proto.Session) bool {
 	if old != nil && old.cancel != nil {
 		old.cancel()
 	}
-	go func() {
-		defer cancel()
-		reply := c.makeSuggestion(cctx, machine, sess.SessionID, model)
-		b.mu.Lock()
-		if b.m[k] != st {
-			reply = Reply{} // a later turn owns the entry
-		} else if cctx.Err() != nil {
-			delete(b.m, k)
-			reply = Reply{}
-		} else if reply.text == "" {
-			if st.awaitingNative {
-				// Keep the placeholder armed until ObserveSession sees either a native suggestion or pending cleared.
-				st.cancel = nil
-			} else {
-				delete(b.m, k)
-			}
-			reply = Reply{}
-		} else {
-			st.Reply, st.cancel, st.awaitingNative = reply, nil, false
-		}
-		done := b.done
-		b.mu.Unlock()
-		if reply.text != "" {
-			c.host.PublishSessions(machine) // the apps get it with the list
-		}
-		if done != nil {
-			done(machine, sess.SessionID, reply.text)
-		}
-	}()
+	go c.runTurnSuggestion(cctx, cancel, k, st, model)
 	return true
 }
 
+func (c *Component) runTurnSuggestion(cctx context.Context, cancel context.CancelFunc, k [2]string, st *nextSuggest, allowModel bool) {
+	defer cancel()
+	machine, sid := k[0], k[1]
+	b := &c.nextSug
+
+	items, step, ok := c.readExplicitNext(cctx, machine, sid, allowModel)
+	b.mu.Lock()
+	if b.m[k] != st {
+		done := b.done
+		b.mu.Unlock()
+		if done != nil {
+			done(machine, sid, "")
+		}
+		return
+	}
+	st.probingExplicit = false
+	if cctx.Err() != nil {
+		delete(b.m, k)
+		done := b.done
+		b.mu.Unlock()
+		if done != nil {
+			done(machine, sid, "")
+		}
+		return
+	}
+	if step != "" {
+		reply := Reply{text: step, proposed: true}
+		st.Reply, st.cancel, st.modelCancel, st.awaitingNative, st.fallbackQueued = reply, nil, nil, false, false
+		done := b.done
+		b.mu.Unlock()
+		c.host.PublishSessions(machine)
+		if done != nil {
+			done(machine, sid, reply.text)
+		}
+		return
+	}
+	// No explicit closeout proposal. Decide whether to wait for native, run the Hub model fallback, or finish empty.
+	if st.nativeArrived {
+		delete(b.m, k)
+		done := b.done
+		b.mu.Unlock()
+		if done != nil {
+			done(machine, sid, "")
+		}
+		return
+	}
+	runModel := allowModel
+	if st.fallbackQueued {
+		st.fallbackQueued = false
+		runModel = true
+	}
+	if !runModel {
+		if st.awaitingNative {
+			// Keep the placeholder armed until ObserveSession sees either a native suggestion or pending cleared.
+			st.cancel = nil
+		} else {
+			delete(b.m, k)
+		}
+		done := b.done
+		b.mu.Unlock()
+		if done != nil {
+			done(machine, sid, "")
+		}
+		return
+	}
+	mctx, mcancel := context.WithCancel(cctx)
+	st.modelCancel = mcancel
+	b.mu.Unlock()
+	defer mcancel()
+
+	// If TurnEnded only fetched 1 turn (awaitingNative was true when it started) and pending cleared while
+	// probingExplicit was in flight, fetch the full fallback context window now.
+	if !allowModel || !ok {
+		items, ok = c.readSuggestionItems(mctx, machine, sid, suggestTurns)
+	}
+	var reply Reply
+	if ok && mctx.Err() == nil {
+		reply = c.makeModelSuggestion(mctx, machine, sid, items)
+	}
+	b.mu.Lock()
+	if b.m[k] != st {
+		reply = Reply{}
+	} else if mctx.Err() != nil || cctx.Err() != nil || st.nativeArrived || reply.text == "" {
+		delete(b.m, k)
+		reply = Reply{}
+	} else {
+		st.Reply, st.cancel, st.modelCancel, st.awaitingNative = reply, nil, nil, false
+	}
+	done := b.done
+	b.mu.Unlock()
+	if reply.text != "" {
+		c.host.PublishSessions(machine)
+	}
+	if done != nil {
+		done(machine, sid, reply.text)
+	}
+}
+
 // ObserveSession reconciles an already-stopped session row with in-flight or deferred Hub fallback suggestions:
-//   - If a native suggestion arrived on sess, cancel any non-proposed Hub fallback call and drop any non-proposed
-//     Hub fallback text so the UI never flickers or wastes a duplicate call (explicit closeout proposals stay).
+//   - If a native suggestion arrived on sess, keep any explicit closeout proposal (completed or still probing)
+//     intact while cancelling any non-proposed Hub model fallback and suppressing future fallback.
 //   - If a turn was waiting on a node-side native prediction (awaitingNative) and the node cleared
 //     NativeSuggestionPending without producing a suggestion, launch the Hub `suggest.next` fallback once.
 func (c *Component) ObserveSession(machine string, sess proto.Session) {
@@ -188,12 +273,19 @@ func (c *Component) ObserveSession(machine string, sess proto.Session) {
 		return
 	}
 	if sess.Suggestion != "" {
-		if st.proposed {
-			// Explicit closeout proposal takes precedence over native suggestions; keep it intact.
+		st.nativeArrived = true
+		st.awaitingNative = false
+		st.fallbackQueued = false
+		if st.proposed || st.probingExplicit {
+			// Explicit closeout proposal takes precedence over native suggestions: keep it intact or let its
+			// in-flight explicit-only read finish without running the Hub fallback model.
 			b.mu.Unlock()
 			return
 		}
-		cancel := st.cancel
+		cancel := st.modelCancel
+		if cancel == nil {
+			cancel = st.cancel
+		}
 		delete(b.m, k)
 		b.mu.Unlock()
 		if cancel != nil {
@@ -201,40 +293,46 @@ func (c *Component) ObserveSession(machine string, sess proto.Session) {
 		}
 		return
 	}
-	if !st.awaitingNative || sess.NativeSuggestionPending() {
+	if !st.awaitingNative || sess.NativeSuggestionPending() || st.nativeArrived {
 		b.mu.Unlock()
 		return
 	}
 	// Node cleared NativeSuggestionPending with no native suggestion: transition once to Hub fallback.
 	st.awaitingNative = false
 	ctx := context.Background()
-	if !standaloneSuggestion(&sess) || sess.PendingInteractions > 0 || sess.Starting || c.host.TurnFailed(sess) ||
-		claudeInTerminal(&sess) || nonHumanSession(&sess) || !c.host.SessionWatched(machine, sess.SessionID) || !c.host.NextSuggestionsOn(ctx) {
-		if st.text == "" && st.cancel == nil {
+	if !c.fallbackModelEligible(ctx, machine, sess) {
+		if st.text == "" && st.cancel == nil && !st.probingExplicit {
 			delete(b.m, k)
 		}
 		b.mu.Unlock()
 		return
 	}
+	if st.probingExplicit {
+		// Let the in-flight explicit-next probe finish first so an explicit closeout proposal is never cancelled;
+		// if it finds none, runTurnSuggestion will proceed directly to the Hub model fallback once.
+		st.fallbackQueued = true
+		b.mu.Unlock()
+		return
+	}
 	cctx, cancel := context.WithTimeout(ctx, suggestCallTimeout)
-	oldCancel := st.cancel
-	next := &nextSuggest{cancel: cancel}
+	next := &nextSuggest{cancel: cancel, modelCancel: cancel}
 	b.m[k] = next
 	b.mu.Unlock()
-	if oldCancel != nil {
-		oldCancel()
-	}
 	go func() {
 		defer cancel()
-		reply := c.makeSuggestion(cctx, machine, sess.SessionID, true)
+		items, ok := c.readSuggestionItems(cctx, machine, sess.SessionID, suggestTurns)
+		var reply Reply
+		if ok && cctx.Err() == nil {
+			reply = c.makeModelSuggestion(cctx, machine, sess.SessionID, items)
+		}
 		b.mu.Lock()
 		if b.m[k] != next {
 			reply = Reply{}
-		} else if cctx.Err() != nil || reply.text == "" {
+		} else if cctx.Err() != nil || next.nativeArrived || reply.text == "" {
 			delete(b.m, k)
 			reply = Reply{}
 		} else {
-			next.Reply, next.cancel = reply, nil
+			next.Reply, next.cancel, next.modelCancel = reply, nil, nil
 		}
 		done := b.done
 		b.mu.Unlock()
@@ -276,34 +374,45 @@ func Decorate(sess *proto.Session, hub map[string]Reply, risky func(string) bool
 	sess.SuggestionRisky = sess.Suggestion != "" && suggestionRisky(sess.Suggestion, risky)
 }
 
-// makeSuggestion reads one completed turn for an offered next step. A chat eligible for a
-// model suggestion reads its normal context once and uses it only if the agent offered none.
-func (c *Component) makeSuggestion(ctx context.Context, machine, sid string, model bool) Reply {
+// readSuggestionItems fetches the last count turns for sid on machine.
+func (c *Component) readSuggestionItems(ctx context.Context, machine, sid string, count int) ([]proto.Item, bool) {
 	var res struct {
 		Items []proto.Item `json:"items"`
 	}
+	if err := c.host.Call(ctx, machine, assistantwire.DeviceSessionItems, map[string]any{"session_id": sid, "turns": count, "lazy_images": true}, &res); err != nil {
+		c.host.Logf("suggest %s: %v", textfmt.Short(sid), err)
+		return nil, false
+	}
+	return res.Items, true
+}
+
+// readExplicitNext reads the turn (or suggestTurns when model is allowed so the fallback shares one RPC)
+// and extracts an explicit closeout proposal if the agent offered one.
+func (c *Component) readExplicitNext(ctx context.Context, machine, sid string, model bool) ([]proto.Item, string, bool) {
 	count := 1
 	if model {
 		count = suggestTurns
 	}
-	if err := c.host.Call(ctx, machine, assistantwire.DeviceSessionItems, map[string]any{"session_id": sid, "turns": count, "lazy_images": true}, &res); err != nil {
-		c.host.Logf("suggest %s: %v", textfmt.Short(sid), err)
+	items, ok := c.readSuggestionItems(ctx, machine, sid, count)
+	if !ok {
+		return nil, "", false
+	}
+	return items, c.reportedNextStep(ctx, machine, sid, items), true
+}
+
+// makeModelSuggestion calls the Hub's small fallback model on items.
+func (c *Component) makeModelSuggestion(ctx context.Context, machine, sid string, items []proto.Item) Reply {
+	if ctx.Err() != nil {
 		return Reply{}
 	}
-	if step := c.reportedNextStep(ctx, machine, sid, res.Items); step != "" {
-		return Reply{text: step, proposed: true}
-	}
-	if !model || ctx.Err() != nil {
+	if latestTurnIsBackground(items) {
 		return Reply{}
 	}
-	if latestTurnIsBackground(res.Items) {
-		return Reply{}
-	}
-	turns := suggestionTurns(res.Items)
+	turns := suggestionTurns(items)
 	if len(turns) == 0 {
 		return Reply{}
 	}
-	signals := latestTurnSignals(c.host.LastTurn(res.Items))
+	signals := latestTurnSignals(c.host.LastTurn(items))
 	system := prompts.RenderNextMessage(prompts.NextMessage{Language: answerlang.Of(c.host.Hello(ctx).Locale)})
 	r, err := c.host.Models().PurposeModel(models.PurposeSuggestNext).Chat(ctx, ai.Request{System: system,
 		Messages: []ai.Message{{Role: ai.RoleUser, Content: prompts.RenderNextMessageContext(prompts.NextMessageInput{Turns: turns, Signals: signals})}}, MaxTokens: suggestMaxTokens})

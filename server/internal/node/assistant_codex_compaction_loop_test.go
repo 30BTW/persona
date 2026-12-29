@@ -86,42 +86,9 @@ func TestCodexCompactionLoopStopsTheTurn(t *testing.T) {
 	}
 }
 
-// A compaction that makes room changes nothing, and one that fell short followed by one that worked starts the count
-// again. The next turn counts afresh.
-func TestCodexCompactionThatMakesRoomGoesOn(t *testing.T) {
-	_, p, c, f := loopTurn(t, "small-131k")
-	compactThenRequest(t, c, 30000)
-	compactThenRequest(t, c, 120000) // 96% of the window: no room
-	compactThenRequest(t, c, 40000)  // room again
-	compactThenRequest(t, c, 118000) // 95%: one in a row only
-	codexEvent(t, c, "turn/completed", map[string]any{"threadId": testThread, "turn": map[string]any{"id": "turn-1", "status": "completed"}})
-	codexEvent(t, c, "turn/started", map[string]any{"threadId": testThread, "turn": map[string]any{"id": "turn-2"}})
-	compactThenRequest(t, c, 119000) // the new turn's first
-	// The decision is made within each notification, and no interrupt goes out without one.
-	if stop := loopStop(c); stop != "" || len(f.sent("turn/interrupt")) > 0 {
-		t.Fatalf("a turn whose compactions made room is stopped: %q", stop)
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.turnError != "" {
-		t.Fatalf("turn error %q", p.turnError)
-	}
-}
-
-// A request's usage with no compaction before it is not counted, however large: Codex compacts when it needs to.
-func TestCodexLargeRequestWithoutCompactionIsNotALoop(t *testing.T) {
-	_, _, c, f := loopTurn(t, "small-131k")
-	for i := 0; i < 3; i++ {
-		codexEvent(t, c, "thread/tokenUsage/updated", map[string]any{"threadId": testThread, "turnId": "turn-1",
-			"tokenUsage": map[string]any{"last": map[string]any{"inputTokens": 123000}, "modelContextWindow": 124518}})
-	}
-	if loopStop(c) != "" || len(f.sent("turn/interrupt")) > 0 {
-		t.Fatal("requests without a compaction were taken for a loop")
-	}
-}
-
 // The loop on a model the recovery switched to: the switch is dropped, so the next message goes to the configured
-// model instead of the same fallback (applyModelRecoveryReturn would keep it there).
+// model instead of the same fallback (applyModelRecoveryReturn would keep it there). Pure loop-counting rules live in
+// internal/node/assistant/codex_compaction_loop_test.go.
 func TestCodexCompactionLoopLeavesTheFallback(t *testing.T) {
 	n, _, c, f := loopTurn(t, "small-131k")
 	n.state.put(testThread, sessionState{Launcher: "cx_test", IsMain: true}) // a conversation the recovery keeps

@@ -273,3 +273,115 @@ func TestNativeSuggestionBookCodexSampleSuccessCancelAndFallback(t *testing.T) {
 		}
 	})
 }
+
+func TestClaudePromptSuggestionEligibleFailClosedBoundaries(t *testing.T) {
+	if !ClaudePromptSuggestionEligible(false, false, false, "", false, false, false, assistantwire.SupervisionRoleNone, false, "", time.Time{}) {
+		t.Fatal("expected clean idle human turn to be eligible")
+	}
+	if !ClaudePromptSuggestionEligible(false, false, false, "", false, false, false, assistantwire.SupervisionRoleNone, false, "", time.Now().Add(-31*time.Second)) {
+		t.Fatal("expected turn interrupted >30s ago to be eligible")
+	}
+	type args struct {
+		guest, visitor, round bool
+		origin                string
+		busy, compacting, sup bool
+		role                  assistantwire.SupervisionRole
+		bgTurn                bool
+		turnError             string
+		interruptedAt         time.Time
+	}
+	for _, tc := range []struct {
+		name string
+		mod  func(*args)
+	}{
+		{"guest", func(a *args) { a.guest = true }},
+		{"visitor", func(a *args) { a.visitor = true }},
+		{"round", func(a *args) { a.round = true }},
+		{"origin=inbox", func(a *args) { a.origin = "inbox" }},
+		{"origin=task", func(a *args) { a.origin = "task" }},
+		{"origin=subagent", func(a *args) { a.origin = "subagent" }},
+		{"busy", func(a *args) { a.busy = true }},
+		{"compacting", func(a *args) { a.compacting = true }},
+		{"supervision", func(a *args) { a.sup = true }},
+		{"background role", func(a *args) { a.role = assistantwire.SupervisionRoleBackground }},
+		{"bgTurn", func(a *args) { a.bgTurn = true }},
+		{"turnError", func(a *args) { a.turnError = "API Error: 500" }},
+		{"recent interrupt (<30s)", func(a *args) { a.interruptedAt = time.Now().Add(-5 * time.Second) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var a args
+			tc.mod(&a)
+			if ClaudePromptSuggestionEligible(a.guest, a.visitor, a.round, a.origin, a.busy, a.compacting, a.sup, a.role, a.bgTurn, a.turnError, a.interruptedAt) {
+				t.Fatalf("ClaudePromptSuggestionEligible unexpectedly returned true for %s", tc.name)
+			}
+		})
+	}
+}
+
+func TestCodexAssistantSampleEligibleFailClosedBoundaries(t *testing.T) {
+	if !CodexAssistantSampleEligible(true, "th-1", "turn-1", false, false, false, "", false, false, false, assistantwire.SupervisionRoleNone, false, "", false, false) {
+		t.Fatal("expected clean completed Codex assistant turn to be eligible")
+	}
+	type args struct {
+		turnOK                bool
+		threadID, turnID      string
+		guest, visitor, round bool
+		origin                string
+		busy, compacting, sup bool
+		role                  assistantwire.SupervisionRole
+		bgTurn                bool
+		turnError             string
+		unsupported, hasAsks  bool
+	}
+	base := args{turnOK: true, threadID: "th-1", turnID: "turn-1"}
+	for _, tc := range []struct {
+		name string
+		mod  func(*args)
+	}{
+		{"!turnOK", func(a *args) { a.turnOK = false }},
+		{"empty threadID", func(a *args) { a.threadID = "" }},
+		{"empty turnID", func(a *args) { a.turnID = "" }},
+		{"unsupported", func(a *args) { a.unsupported = true }},
+		{"hasAsks", func(a *args) { a.hasAsks = true }},
+		{"guest", func(a *args) { a.guest = true }},
+		{"visitor", func(a *args) { a.visitor = true }},
+		{"round", func(a *args) { a.round = true }},
+		{"origin=inbox", func(a *args) { a.origin = "inbox" }},
+		{"origin=task", func(a *args) { a.origin = "task" }},
+		{"origin=subagent", func(a *args) { a.origin = "subagent" }},
+		{"busy", func(a *args) { a.busy = true }},
+		{"compacting", func(a *args) { a.compacting = true }},
+		{"supervision", func(a *args) { a.sup = true }},
+		{"background role", func(a *args) { a.role = assistantwire.SupervisionRoleBackground }},
+		{"bgTurn", func(a *args) { a.bgTurn = true }},
+		{"turnError", func(a *args) { a.turnError = "boom" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := base
+			tc.mod(&a)
+			if CodexAssistantSampleEligible(a.turnOK, a.threadID, a.turnID, a.guest, a.visitor, a.round, a.origin, a.busy, a.compacting, a.sup, a.role, a.bgTurn, a.turnError, a.unsupported, a.hasAsks) {
+				t.Fatalf("CodexAssistantSampleEligible unexpectedly returned true for %s", tc.name)
+			}
+		})
+	}
+}
+
+func TestCodexAppServerSuggestionEligibleBoundaries(t *testing.T) {
+	if !CodexAppServerSuggestionEligible("", "codex", "app-server", "app-server", proto.StatusDone) ||
+		!CodexAppServerSuggestionEligible("", "codex", "app-server", "app-server", proto.StatusIdle) {
+		t.Fatal("expected idle/done Codex app-server session without suggestion to be eligible")
+	}
+	for _, tc := range []struct {
+		name, cur, agent, route, status string
+	}{
+		{"already has suggestion", "existing", "codex", "app-server", proto.StatusDone},
+		{"non-codex agent", "", "claude", "app-server", proto.StatusDone},
+		{"non-app-server route", "", "codex", "tui", proto.StatusDone},
+		{"working status", "", "codex", "app-server", proto.StatusWorking},
+		{"blocked status", "", "codex", "app-server", proto.StatusBlocked},
+	} {
+		if CodexAppServerSuggestionEligible(tc.cur, tc.agent, tc.route, "app-server", tc.status) {
+			t.Fatalf("CodexAppServerSuggestionEligible unexpectedly returned true for %s", tc.name)
+		}
+	}
+}
