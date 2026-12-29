@@ -8,7 +8,8 @@ import { directionCounts, type LeaderCounts } from "../../lib/direction-names";
 import { leaderDirections, taskAgents, type Direction, type DirectionAgent, type DirectionTask, type DirectionTree } from "../../lib/direction-tree";
 import { loadFeed, retainFeedConversation, useFeed, type FeedItem } from "../../lib/feed";
 import { sameManager, useShownManager } from "../../lib/manager-choice";
-import { taskSessionLookup, useStore } from "../../lib/store";
+import { assistantSessionRows, taskSessionLookup, useStore } from "../../lib/store";
+import { useStoreRows } from "../../lib/store-rows";
 import type { TaskCardMetadata } from "../../lib/task-cards";
 import { useRestoredTodos } from "../../lib/todo-restore";
 import { hubNeedsYouSection, ownerDeliveryApproval, ownerRequestElsewhere, quietOwnerRequestSupervisor, recheckDecision } from "../../lib/todo-triage";
@@ -34,7 +35,7 @@ export function useMainWaiting(main?: Session) {
   const metadata = useFeed((s) => conversation ? (s.taskCards[conversation] ?? EMPTY_CARDS) : EMPTY_CARDS);
   const deferred = useFeed((s) => s.later);
   const todos = useStore((s) => s.todos);
-  const sessionRows = useStore((s) => s.features.includes("sessions_list") ? s.sessionSummaries : Object.values(s.sessions).flat());
+  const sessionRows = useStoreRows(assistantSessionRows);
   const sessions = useStore((s) => s.sessions);
   const sessionSummaries = useStore((s) => s.sessionSummaries);
   const agentSummaries = useStore((s) => s.agentSummaries);
