@@ -58,7 +58,7 @@ const makeProbe = (id: string, name: string, fp: string): PeerProbe => ({
 
 beforeEach(() => {
   setCsrf("tok");
-  share({ tls: { listen: ":18662", fp: "SHA256:SELF" }, mesh: null });
+  share({ tls: { listen: ":18662", port: 18662, fp: "SHA256:SELF" }, mesh: null });
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
