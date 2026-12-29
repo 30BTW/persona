@@ -1,4 +1,4 @@
-package node
+package local
 
 import (
 	"context"
@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/localpath"
-	"github.com/nwverse/persona/server/internal/node/workspace"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -38,9 +37,11 @@ var converting sync.Mutex
 
 // renameConverted is os.Rename, for moving LibreOffice's PDF into the cache; tests make it fail as it does when the
 // temp folder is on another file system.
+// renameConverted is the cache placement rename; tests make it fail cross-device.
 var renameConverted = os.Rename
 
 // sofficePath finds LibreOffice: on PATH (soffice, libreoffice), else the app bundle on a Mac.
+// sofficePath finds the LibreOffice executable.
 func sofficePath() string {
 	for _, name := range []string{"soffice", "libreoffice"} {
 		if p, err := exec.LookPath(name); err == nil {
@@ -60,11 +61,11 @@ func sofficePath() string {
 // convertFile turns a document a browser cannot show (doc, ppt, rtf, odt, pages, key, or a docx / pptx the web's
 // renderer could not draw) into a PDF with LibreOffice, when the machine has it (docs/protocol/protocol.md "File preview"). The
 // PDF lands in the node's cache and is read back like any file (file/download).
-func (n *Node) convertFile(ctx context.Context, p proto.FileConvertRequest) (*proto.FileConverted, error) {
+func (fs *Files) ConvertFile(ctx context.Context, p proto.FileConvertRequest) (*proto.FileConverted, error) {
 	if p.To != "" && p.To != "pdf" {
 		return nil, fmt.Errorf("can only convert to pdf")
 	}
-	path, f, st, err := n.openRegular(p.Path, p.Cwd)
+	path, f, st, err := fs.OpenRegular(p.Path, p.Cwd)
 	if err != nil {
 		return nil, err
 	}
@@ -77,7 +78,7 @@ func (n *Node) convertFile(ctx context.Context, p proto.FileConvertRequest) (*pr
 	if err != nil {
 		return nil, fmt.Errorf("conversion cache: %w", err)
 	}
-	sum := sha256.Sum256([]byte(path + "\x00" + workspace.FileRevision(st)))
+	sum := sha256.Sum256([]byte(path + "\x00" + fs.meta.FileRevision(st)))
 	out := filepath.Join(dir, hex.EncodeToString(sum[:12])+".pdf")
 	cached := func() *proto.FileConverted {
 		info, err := os.Stat(out)
@@ -109,7 +110,7 @@ func (n *Node) convertFile(ctx context.Context, p proto.FileConvertRequest) (*pr
 	ext := strings.ToLower(filepath.Ext(path))
 	in := filepath.Join(work, "document"+ext)
 	if err := copyFile(path, in); err != nil {
-		return nil, explainDenied(path, n.home, err)
+		return nil, fs.paths.ExplainDenied(path, err)
 	}
 	ctx, cancel := context.WithTimeout(ctx, convertTimeout)
 	defer cancel()
@@ -134,7 +135,7 @@ func (n *Node) convertFile(ctx context.Context, p proto.FileConvertRequest) (*pr
 			return nil, err
 		}
 		defer src.Close()
-		if err := writeAtomic(out, src); err != nil {
+		if err := localpath.WriteAtomic(out, src); err != nil {
 			return nil, err
 		}
 	}
@@ -145,6 +146,7 @@ func (n *Node) convertFile(ctx context.Context, p proto.FileConvertRequest) (*pr
 // file:///tmp/x on macOS and Linux. On Windows the drive is the path's first segment, file:///C:/Users/x, because
 // whatever follows "file://" is the host (file://C:/x names a host "C:"), and \\server\share\x is file://server/share/x.
 // What a URL can't carry as it is (a space, %, #) is escaped. windows is a parameter so tests check both shapes.
+// fileURL renders an absolute path as a file URL (LibreOffice profile).
 func fileURL(p string, windows bool) string {
 	u := url.URL{Scheme: "file", Path: p}
 	if windows {

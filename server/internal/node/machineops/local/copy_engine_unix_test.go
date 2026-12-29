@@ -14,7 +14,7 @@ import (
 
 func TestCopyRejectsTopLevelFIFOBeforeTrashingReplaceTarget(t *testing.T) {
 	host, home := newTestCopyHost(t)
-	eng := NewCopyEngine(host)
+	eng := NewCopyEngine(host, host)
 	if err := os.MkdirAll(filepath.Join(home, "proj"), 0o755); err != nil {
 		t.Fatal(err)
 	}

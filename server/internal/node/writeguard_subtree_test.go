@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/node/machineops/local/machinefile"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -130,13 +131,13 @@ func TestWriteGuardSubtreeRefusesPlantingIntoProtectedAncestors(t *testing.T) {
 
 	// Restoring a crafted trash_id onto ~/.claude must also be refused.
 	if runtime.GOOS != "windows" {
-		files, _, err := n.trashDirs()
+		files, _, err := n.fileEditor().TrashDirs()
 		if err != nil {
 			t.Fatal(err)
 		}
 		makeFile(t, filepath.Join(files, "evil-claude", "settings.json"), `{"hooks":{}}`)
-		id := trashID{Name: "evil-claude", Real: filepath.Join(home, ".claude"), Shown: "~/.claude"}
-		if _, err := editCall(t, n, "file.restore", map[string]any{"trash_ids": []string{id.encode()}}); rpcCode(err) != proto.CodeReadOnly {
+		id := machinefile.TrashID{Name: "evil-claude", Real: filepath.Join(home, ".claude"), Shown: "~/.claude"}
+		if _, err := editCall(t, n, "file.restore", map[string]any{"trash_ids": []string{id.Encode()}}); rpcCode(err) != proto.CodeReadOnly {
 			t.Errorf("file.restore(-> ~/.claude) = %v, want %s", err, proto.CodeReadOnly)
 		}
 		notThere(t, filepath.Join(home, ".claude"))

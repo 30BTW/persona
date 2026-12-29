@@ -44,11 +44,11 @@ func (f *uploadRPCFixture) startHeld(t *testing.T, method string, args map[strin
 	started, release := make(chan struct{}), make(chan struct{})
 	var startedOnce, releaseOnce sync.Once
 	unblock := func() { releaseOnce.Do(func() { close(release) }) }
-	f.n.fileOps.afterWrite = func() {
+	f.n.machineMaker.SetAfterWrite(func() {
 		startedOnce.Do(func() { close(started) })
 		<-release
-	}
-	t.Cleanup(func() { f.n.fileOps.afterWrite = nil; unblock() })
+	})
+	t.Cleanup(func() { f.n.machineMaker.SetAfterWrite(nil); unblock() })
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- f.peer.Call(ctx, method, args, nil) }()

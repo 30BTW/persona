@@ -4,6 +4,7 @@ package node
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log"
@@ -14,6 +15,16 @@ import (
 
 	"golang.org/x/sys/windows"
 )
+
+func shortNameEntry(t *testing.T, n *Node, method string, params map[string]any) error {
+	t.Helper()
+	raw, err := json.Marshal(params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = n.handleMethod(context.Background(), method, raw)
+	return err
+}
 
 // Windows gives most names a short (8.3) alias too: C:\Users\EXAMPL~1 for C:\Users\Example Home, PERSON~1 for
 // .persona. A path that names an entry by its alias is the same entry: the path guard judges it by its real name, and a
@@ -79,6 +90,7 @@ func TestShortNamesAreGuardedAsTheNamesTheyStandFor(t *testing.T) {
 		"Project Notes/meeting notes.md":  "notes\n",
 	})
 	n := &Node{home: home, logger: log.New(io.Discard, "", 0)}
+	n.initFileEngines()
 	if len(filepath.Join(home, deep)) < windows.MAX_PATH {
 		t.Fatalf("the deep folder is only %d characters", len(filepath.Join(home, deep)))
 	}
@@ -93,10 +105,10 @@ func TestShortNamesAreGuardedAsTheNamesTheyStandFor(t *testing.T) {
 		aliasOf(t, filepath.Join(home, deep, "id_ed25519")),   // the same past MAX_PATH
 	}
 	for _, p := range secrets {
-		if fc, err := n.readFile(p, "", 0, false); !errors.Is(err, errOffLimits) {
+		if fc, err := n.filesService().ReadFile(p, "", 0, false, n.fileReadDeps); !errors.Is(err, errOffLimits) {
 			t.Errorf("file.read %s: %v (read: %v)", p, err, fc != nil)
 		}
-		if _, f, _, err := n.openRegular(p, ""); !errors.Is(err, errOffLimits) {
+		if _, f, _, err := n.filesService().OpenRegular(p, ""); !errors.Is(err, errOffLimits) {
 			if f != nil {
 				f.Close()
 			}
@@ -104,25 +116,25 @@ func TestShortNamesAreGuardedAsTheNamesTheyStandFor(t *testing.T) {
 		}
 	}
 	for _, detail := range []bool{false, true} {
-		for _, s := range n.statPaths(secrets, "", detail) {
+		for _, s := range n.filesService().StatPaths(secrets, "", detail) {
 			if s.Kind != "missing" {
 				t.Errorf("fs.stat (detail %v) %s: %s, want missing", detail, s.Path, s.Kind)
 			}
 		}
 	}
 	for _, dir := range []string{filepath.Join(alias, ".ssh"), aliasOf(t, filepath.Join(home, ".ssh"))} {
-		if _, err := n.listDir(dir, ""); !errors.Is(err, errOffLimits) {
+		if _, err := n.filesService().ListDir(dir, ""); !errors.Is(err, errOffLimits) {
 			t.Errorf("fs.list %s: %v", dir, err)
 		}
 	}
 
 	// The data folder stays read-only by its alias, and its credentials stay as they are.
 	persona := aliasOf(t, filepath.Join(home, ".persona"))
-	if _, err := n.makeDir(persona, "", "planted"); err == nil {
+	if err := shortNameEntry(t, n, "file.mkdir", map[string]any{"dir": persona, "name": "planted"}); err == nil {
 		t.Errorf("file.mkdir in %s was allowed", persona)
 	}
 	text := `{"hub":"wss://elsewhere.example","token":"y"}`
-	if _, err := n.writeText(fileMakeParams{Path: filepath.Join(persona, "hub.json"), Text: &text, Force: true}); err == nil {
+	if err := shortNameEntry(t, n, "file.write", map[string]any{"path": filepath.Join(persona, "hub.json"), "text": text, "force": true}); err == nil {
 		t.Errorf("file.write to hub.json through %s was allowed", persona)
 	}
 	if b, err := os.ReadFile(filepath.Join(home, ".persona", "hub.json")); err != nil || !strings.Contains(string(b), `"token":"x"`) {
@@ -135,7 +147,7 @@ func TestShortNamesAreGuardedAsTheNamesTheyStandFor(t *testing.T) {
 
 	// What the guard lets through is still there by its alias.
 	notes := shortName(t, filepath.Join(home, "Project Notes", "meeting notes.md"))
-	if fc, err := n.readFile(notes, "", 0, false); err != nil || fc.Text != "notes\n" {
+	if fc, err := n.filesService().ReadFile(notes, "", 0, false, n.fileReadDeps); err != nil || fc.Text != "notes\n" {
 		t.Errorf("file.read %s: %v", notes, err)
 	}
 }
@@ -166,7 +178,7 @@ func TestShortNamesWriteUnderTheNamesTheyStandFor(t *testing.T) {
 
 	notes := shortName(t, filepath.Join(folder, "meeting notes.md")) // every name by its alias
 	text := "v2\n"
-	if _, err := n.writeText(fileMakeParams{Path: notes, Text: &text, Force: true}); err != nil {
+	if err := shortNameEntry(t, n, "file.write", map[string]any{"path": notes, "text": text, "force": true}); err != nil {
 		t.Errorf("file.write %s: %v", notes, err)
 	}
 	if b, err := os.ReadFile(filepath.Join(folder, "meeting notes.md")); err != nil || string(b) != "v2\n" {
@@ -177,18 +189,18 @@ func TestShortNamesWriteUnderTheNamesTheyStandFor(t *testing.T) {
 	}
 
 	created := "new\n"
-	if _, err := n.writeText(fileMakeParams{Path: filepath.Join(alias, "Project Notes", "new.txt"), Text: &created, Create: true}); err != nil {
+	if err := shortNameEntry(t, n, "file.write", map[string]any{"path": filepath.Join(alias, "Project Notes", "new.txt"), "text": created, "create": true}); err != nil {
 		t.Errorf("new text file in the home's alias: %v", err)
 	}
-	if _, err := n.makeDir(filepath.Join(alias, "Project Notes"), "", "Drafts"); err != nil {
+	if err := shortNameEntry(t, n, "file.mkdir", map[string]any{"dir": filepath.Join(alias, "Project Notes"), "name": "Drafts"}); err != nil {
 		t.Errorf("new folder in the home's alias: %v", err)
 	}
 
 	archive := filepath.Join(home, "Archive")
-	if _, err := n.moveFiles([]string{aliasOf(t, filepath.Join(folder, "moved notes.md"))}, "", archive, ""); err != nil {
+	if _, err := n.fileEditor().MoveFiles([]string{aliasOf(t, filepath.Join(folder, "moved notes.md"))}, "", archive, ""); err != nil {
 		t.Errorf("file.move: %v", err)
 	}
-	if _, err := n.copyFiles(context.Background(), []string{aliasOf(t, filepath.Join(folder, "copied notes.md"))}, "", archive, "", nil); err != nil {
+	if err := shortNameEntry(t, n, "file.copy", map[string]any{"paths": []string{aliasOf(t, filepath.Join(folder, "copied notes.md"))}, "dir": archive}); err != nil {
 		t.Errorf("file.copy: %v", err)
 	}
 	got := names(archive)

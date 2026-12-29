@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/node/machineops/local/machinefile"
 	"github.com/nwverse/persona/server/internal/promptcontent"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
@@ -73,7 +74,7 @@ func (n *Node) selectedFiles(ctx context.Context, text, cwd, launcher, runtime s
 		if e != nil || !st.Mode().IsRegular() {
 			return nil, fileSelectionUnavailable(ctx)
 		}
-		if !withinTaskDirectory(base, real) || strings.ContainsAny(real, "\r\n") {
+		if !machinefile.WithinTaskDirectory(base, real) || strings.ContainsAny(real, "\r\n") {
 			return nil, fileSelectionUnavailable(ctx)
 		}
 		f, e := os.Open(real)

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/node/workspace"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -113,7 +114,7 @@ var memoryMergeRace func(dst string)
 // rename that refuses to replace, and for a write that fails.
 var (
 	memoryLink            = os.Link
-	memoryRenameNoReplace = renameNoReplace
+	memoryRenameNoReplace = workspace.RenameNoReplace
 	memoryNoteWrite       = (*os.File).Write
 )
 

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/localpath"
+	filelocal "github.com/nwverse/persona/server/internal/node/machineops/local"
 	"github.com/nwverse/persona/server/internal/node/workspace"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -256,7 +257,7 @@ func (n *Node) writableDir(path, cwd string, checks ...func(string) error) (show
 // assistantMigrationWritable allows the migration exception only in the trusted manager's own assistant directory.
 // The policy checks the exact identity and physical path; off-limits secrets and agent-startup protection still run.
 func (n *Node) assistantMigrationWritable(real string) error {
-	absolute := absPath(real)
+	absolute := filelocal.AbsLocal(real)
 	if err := workspace.CheckAssistantMigrationPath(n.assistantManagerID.Load(), n.dataDirs(), absolute, n.realPath); err != nil {
 		if errors.Is(err, workspace.ErrAssistantMigrationDenied) {
 			return errReadOnly(absolute)
@@ -284,18 +285,4 @@ func errExists(name string) error {
 // errNoReplaceRename is workspace.ErrNoReplaceRename.
 var errNoReplaceRename = workspace.ErrNoReplaceRename
 
-// renameFreeCheckedHook, when set (by tests), runs in renameIfFree between the check and the move.
-var renameFreeCheckedHook func()
-
-func renameIfFree(from, to string) error {
-	workspace.SetRenameFreeCheckedHook(renameFreeCheckedHook)
-	return workspace.RenameIfFree(from, to)
-}
-
 func renameExcl(from, to string) error { return workspace.RenameExclusive(from, to) }
-
-func renameNoReplace(from, to string) error { return workspace.RenameNoReplace(from, to) }
-
-func rootRenameNoReplace(root *os.Root, from, to string) error {
-	return workspace.RootRenameNoReplace(root, from, to)
-}

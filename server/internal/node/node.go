@@ -263,7 +263,6 @@ type Node struct {
 	// claudeStartDir: the CLAUDE_CONFIG_DIR plain `claude` is started with (hub.json machines[].claude_start_dir,
 	// managed.go); "" leaves claude to its default.
 	claudeStartDir atomic.Pointer[string]
-	fsw            fsWatcher // the folders the web panels have open (fswatch.go)
 
 	mu      sync.Mutex
 	titleMu sync.Mutex // orders the custom-title lines renames write (rename.go retitle)
@@ -409,24 +408,26 @@ type Node struct {
 	// (stop_provenance.go).
 	uncertainResumes resumeStarts
 	// freshForks: branches nothing has started yet, which a message may start (stopped.go); a stopped agent may not.
-	freshForks     map[string]bool
-	starts         startLog // sessions starting in the background (starting.go)
-	uploadsOnce    sync.Once
-	uploads        *filelocal.Uploads // files arriving from the phone (machineops/local)
-	fileOps        fileOperations     // copy / zip progress polled by the phone and web (fileoperation.go)
-	archiveStreams archiveStreamCache // bounded in-memory cursors for file.archive_entry (file_archive.go)
-	sysOnce        sync.Once          // system: read once (metrics.go)
-	sys            proto.System
-	health         machineHealth // disks and limits near exhaustion, read with the samples (machine_health.go)
+	freshForks        map[string]bool
+	starts            startLog // sessions starting in the background (starting.go)
+	uploadsOnce       sync.Once
+	uploads           *filelocal.Uploads // files arriving from the phone (machineops/local)
+	machineFilesOnce  sync.Once
+	machineFiles      *filelocal.Files // file operations and knowledge (machineops/local)
+	machineEditorOnce sync.Once
+	machineEditor     *filelocal.Editor  // rename/move/trash/restore owner (machineops/local)
+	machineMaker      *filelocal.Maker   // mkdir/write/zip/copy/chmod owner (machineops/local)
+	archiveStreams    archiveStreamCache // bounded in-memory cursors for file.archive_entry (file_archive.go)
+	sysOnce           sync.Once          // system: read once (metrics.go)
+	sys               proto.System
+	health            machineHealth // disks and limits near exhaustion, read with the samples (machine_health.go)
 
 	// Streaming uploads and test hooks for machine file browser (machine_files_write.go).
 	mfUps                        machineFileUploads
-	machineFileUploadMaxBytes    int64                 // test override (0 = proto.MachineFileUploadMaxBytes)
-	machineFileWriteBeforeVerify func()                // test hook invoked before pre-rename re-verification
-	machineFilePreviewAfterRead  func()                // test hook invoked after preview read before post-read stat verification
-	copyBeforeTreeHook           func()                // test hook invoked in copyOne before copyTree
-	copyEng                      *filelocal.CopyEngine // pinned-root copy engine (filecopy_shell.go), made by New
-	zipEng                       *filelocal.ZipEngine  // zip archive engine (zip_shell.go), made by New
+	machineFileUploadMaxBytes    int64  // test override (0 = proto.MachineFileUploadMaxBytes)
+	machineFileWriteBeforeVerify func() // test hook invoked before pre-rename re-verification
+	machineFilePreviewAfterRead  func() // test hook invoked after preview read before post-read stat verification
+	copyBeforeTreeHook           func() // test hook invoked in copyOne before copyTree
 
 	// droppedResume: herdr servers (ServerID) found too old to keep a resume command, each warned about once
 	// (herdrresume.go warnDroppedResume).
@@ -922,7 +923,7 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer, local *local
 	defer n.preview.Close()
 	defer n.endScreenLinks()
 	defer n.streams.CloseAll()
-	defer n.mfUps.abortAll()
+	defer n.mfUps.reg.AbortAll()
 	defer n.archiveStreams.closeAll()
 	defer n.closeFulls() // none of the web's full herdr clients outlives this hub connection (fullclient.go)
 	defer func() {
@@ -958,8 +959,8 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer, local *local
 	// Existing runners can call their gate before the first new session starts.
 	// Bind once here so an old callback cannot switch a resident proxy back.
 	defer n.gates().cur.Bind(n).Release()
-	n.fsw.start(ctx, func(c fsChanged) { _ = n.peer.Notify(methodFsChanged, c) })
-	defer n.fsw.close()
+	n.filesService().WatchStart(ctx, func(c any) { _ = n.peer.Notify(methodFsChanged, c) })
+	defer n.filesService().WatchClose()
 	if local != nil {
 		n.runtimeHost = local.runtime
 		n.runtimes = local.runtime.reg
@@ -3576,43 +3577,14 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		}
 		list, err := n.getClaudeSettings(i18n.Resolve(a.Locale))
 		return map[string]any{"settings": list}, err
-	case methodFileRename, methodFileMove, methodFileTrash, methodFileRestore:
-		return n.fileEditCall(method, params)
-	case methodFileMkdir, methodFileWrite, methodFileZip, methodFileCopy, methodFileChmod, methodFileOperation: // new folders, text files, zips, copies, permissions and their progress (filemake.go, filecopy.go)
-		return n.fileMake(ctx, method, params)
 	case "health.reports.list", "health.reports.delete":
 		return n.healthReportsCall(method, params)
-	case methodFileChunk:
-		var chunk proto.FileChunkRequest
-		if err := json.Unmarshal(params, &chunk); err != nil {
-			return nil, err
-		}
-		return n.readFileChunk(chunk)
 	case methodGitBlob:
 		var b proto.GitBlobRequest
 		if err := json.Unmarshal(params, &b); err != nil {
 			return nil, err
 		}
 		return n.gitBlob(ctx, b)
-	case methodFileConvert:
-		var c proto.FileConvertRequest
-		if err := json.Unmarshal(params, &c); err != nil {
-			return nil, err
-		}
-		return n.convertFile(ctx, c)
-	case methodFileThumb:
-		var t proto.FileThumbRequest
-		if err := json.Unmarshal(params, &t); err != nil {
-			return nil, err
-		}
-		return n.fileThumb(ctx, t)
-	case methodFileRead:
-		var in fileReadParams
-		if err := json.Unmarshal(params, &in); err != nil {
-			return nil, fmt.Errorf("bad params: %w", err)
-		}
-		fc, err := n.readFile(in.Path, in.Cwd, in.Offset, in.Stream)
-		return fc, readMissing(err)
 	case "port.dial":
 		return n.portDial(ctx, params)
 	case "screen.dial", "screen.phone": // the screen-share module's per-node methods (screenport.ScreenMethod)
@@ -3625,12 +3597,6 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		return previewlocal.Start(ctx, params, panePrefix, n.previewTerminal, n.refreshPreview)
 	case methodPreviewOpen: // a headless browser tab on a port of this computer, on a stream (preview.go)
 		return n.preview.Open(ctx, params, n.streams, n.logf)
-	case methodFsStat: // detail: the Info sheet (files_info.go)
-		var in fsStatParams
-		if err := json.Unmarshal(params, &in); err != nil {
-			return nil, fmt.Errorf("bad params: %w", err)
-		}
-		return map[string]any{"stats": n.statPaths(in.Paths, in.Cwd, in.Detail)}, nil
 	case "space.rename":
 		name, err := n.renameSpace(ctx, p.WorkspaceID, p.Name)
 		if err != nil {
@@ -3658,37 +3624,6 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			return nil, err
 		}
 		return ok(n.syncTodoTokens(ctx, in.Tokens))
-	case methodFsList, methodFsTaskList:
-		var in fsListParams
-		if err := json.Unmarshal(params, &in); err != nil {
-			return nil, fmt.Errorf("bad params: %w", err)
-		}
-		list := n.listDir
-		if method == methodFsTaskList {
-			list = n.listTaskDir
-		}
-		res, err := list(in.Path, in.Cwd)
-		return res, readMissing(err)
-	case methodFsFind: // every file under cwd, for the web palette's file search (files_find.go)
-		var in fsFindParams
-		if err := json.Unmarshal(params, &in); err != nil {
-			return nil, fmt.Errorf("bad params: %w", err)
-		}
-		return n.findFiles(ctx, in.Cwd, in.Limit)
-	case devicewire.KnowledgeSearch:
-		var in devicewire.KnowledgeSearchRequest
-		if err := json.Unmarshal(params, &in); err != nil {
-			return nil, err
-		}
-		return n.searchKnowledge(ctx, in)
-	case devicewire.KnowledgeRead:
-		var in devicewire.KnowledgeReadRequest
-		if err := json.Unmarshal(params, &in); err != nil {
-			return nil, err
-		}
-		return n.readKnowledge(in)
-	case methodFsWatch: // the folders and Git directories the web panels have open (fswatch.go)
-		return n.fsWatch(params)
 	case methodGitStatus:
 		var in gitStatusParams
 		if err := json.Unmarshal(params, &in); err != nil {

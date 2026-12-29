@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/node"
+	filelocal "github.com/nwverse/persona/server/internal/node/machineops/local"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -198,7 +199,7 @@ func TestFileActionsTrailingWhitespaceRPC(t *testing.T) {
 	// 4. fs.stat (plain and detail) and file.chunk resolve the spaced entry's own metadata and bytes.
 	for _, detail := range []bool{false, true} {
 		var stRes struct {
-			Stats []node.PathStat `json:"stats"`
+			Stats []filelocal.PathStat `json:"stats"`
 		}
 		if err := peer.Call(context.Background(), rpcFsStat, map[string]any{
 			"paths":  []string{"~/proj/report", "~/proj/report "},
@@ -360,7 +361,9 @@ func TestFileActionsTrailingWhitespaceRPC(t *testing.T) {
 	if destListed.Path != destSpaced {
 		t.Fatalf("fs.list ~/dest  path=%q, want %q", destListed.Path, destSpaced)
 	}
-	var found node.FindResult
+	var found struct {
+		Files []string `json:"files"`
+	}
 	if err := peer.Call(context.Background(), rpcFsFind, map[string]any{"cwd": "~/dest "}, &found); err != nil {
 		t.Fatalf("fs.find ~/dest : %v", err)
 	}
@@ -640,7 +643,7 @@ func TestFileActionsTrailingWhitespaceMissingNeighborAndBoundariesRPC(t *testing
 			}
 		}
 		var stRes struct {
-			Stats []node.PathStat `json:"stats"`
+			Stats []filelocal.PathStat `json:"stats"`
 		}
 		if err := peer.Call(context.Background(), rpcFsStat, map[string]any{"paths": []string{bad}, "cwd": proj}, &stRes); err != nil {
 			t.Fatalf("fs.stat(%q): %v", bad, err)

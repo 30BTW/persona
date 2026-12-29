@@ -113,3 +113,61 @@ func (r *OperationReporter) Finish(err error) {
 		}
 	})
 }
+
+// Operations owns the pollable copy/zip operation registry and the optional
+// per-node write-cancellation test hook.
+type operations struct {
+	reg        OperationRegistry
+	afterWrite func()
+}
+
+// NewOperations builds an empty operation store.
+func newOperations() *operations { return &operations{} }
+
+// Get returns the current operation record.
+func (o *operations) Get(id string) (proto.FileOperation, bool) { return o.reg.Get(id) }
+
+// Run starts id/kind, runs fn with its reporter and records the final state.
+func (o *operations) Run(id, kind string, run func(*OperationReporter) (any, error)) (out any, err error) {
+	reporter, err := o.reg.Start(id, kind)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { reporter.Finish(err) }()
+	return run(reporter)
+}
+
+// ProgressReporter adapts the operation reporter and the cancellation test
+// hook to the copy/zip engine Progress interface.
+type ProgressReporter struct {
+	r          *OperationReporter
+	afterWrite func()
+}
+
+// NewProgressReporter builds the engine progress reporter.
+func NewProgressReporter(r *OperationReporter, afterWrite func()) Progress {
+	return ProgressReporter{r: r, afterWrite: afterWrite}
+}
+
+func (p ProgressReporter) Totals(files int, bytes int64) {
+	if p.r != nil {
+		p.r.Totals(files, bytes)
+	}
+}
+
+func (p ProgressReporter) FileDone() {
+	if p.r != nil {
+		p.r.FileDone()
+	}
+}
+
+func (p ProgressReporter) Bytes(n int64) {
+	if p.r != nil {
+		p.r.Bytes(n)
+	}
+	// The cancellation tests hold a write via the per-node hook; the leaf owns
+	// the progress writer, so the adapter fires the hook on each chunk.
+	if n > 0 && p.afterWrite != nil {
+		p.afterWrite()
+	}
+}

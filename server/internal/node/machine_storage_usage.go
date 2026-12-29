@@ -4,6 +4,7 @@ import (
 	"context"
 
 	machineops "github.com/nwverse/persona/server/internal/node/machineops"
+	"github.com/nwverse/persona/server/internal/node/machineops/local/machinefile"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -28,12 +29,16 @@ func (h usageMapHost) Loggerf(format string, args ...any) { h.n.logf(format, arg
 func (h usageMapHost) OffLimitsResolved(real string) error {
 	return h.n.offLimitsResolved(real)
 }
-func (h usageMapHost) ToTrash(real, shown string) (string, error) { return h.n.toTrash(real, shown) }
-func (h usageMapHost) TrashDirs() (string, string, error)         { return h.n.trashDirs() }
-func (h usageMapHost) RestoreOne(files, info string, t machineops.TrashID) error {
-	return h.n.restoreOne(files, info, trashID(t))
+func (h usageMapHost) ToTrash(real, shown string) (string, error) {
+	return h.n.machineEditor.ToTrash(real, shown)
 }
-func (h usageMapHost) VerifyTrashDirs() error { return h.n.verifyTrashDirs() }
+func (h usageMapHost) TrashDirs() (string, string, error) {
+	return h.n.machineEditor.TrashDirs()
+}
+func (h usageMapHost) RestoreOne(files, info string, t machinefile.TrashID) error {
+	return h.n.machineEditor.RestoreOne(files, info, t)
+}
+func (h usageMapHost) VerifyTrashDirs() error { return h.n.machineEditor.VerifyTrashDirs() }
 
 func (n *Node) usageService() *machineops.UsageService {
 	n.usageSvcOnce.Do(func() { n.usageSvc = machineops.NewUsageService(usageMapHost{n: n}) })
@@ -68,16 +73,4 @@ func (n *Node) rememberTrash(id, real string, bytes int64) {
 
 func (n *Node) purgeOne(id proto.StorageTrashID) proto.StoragePurgeItem {
 	return n.usageService().PurgeOne(id)
-}
-
-// trashID is the node-side codec record. It is a defined type (not an alias) so
-// the white-box suite keeps the lowercase encode method; conversions cross the
-// machineops boundary at the host seam.
-type trashID machineops.TrashID
-
-func (t trashID) encode() string { return machineops.TrashID(t).Encode() }
-
-func decodeTrashID(s string) (trashID, error) {
-	t, err := machineops.DecodeTrashID(s)
-	return trashID(t), err
 }

@@ -167,7 +167,7 @@ func (e *CopyEngine) copyOne(ctx context.Context, real string, info os.FileInfo,
 			if st.IsDir() || info.IsDir() || to == real || (machinefile.SameRealDir(filepath.Dir(real), dir) && os.SameFile(st, info)) {
 				return "", copyExistsError(name)
 			}
-			replaced, err = e.host.ToTrash(to, to)
+			replaced, err = e.trash.ToTrash(to, to)
 			if err != nil {
 				return "", err
 			}
@@ -190,7 +190,7 @@ func (e *CopyEngine) copyOne(ctx context.Context, real string, info os.FileInfo,
 			if createdInfo == nil {
 				// Top-level non-regular source (FIFO/device/socket): never strand a trashed destination or claim copy succeeded.
 				if replaced != "" {
-					if rerr := e.host.RestoreFiles([]string{replaced}); rerr != nil {
+					if rerr := e.trash.RestoreForCopy([]string{replaced}); rerr != nil {
 						return "", copyReplaceRestoreError(name, replaced, fmt.Errorf("%s can't be copied", baseName), rerr, false)
 					}
 				}
@@ -211,7 +211,7 @@ func (e *CopyEngine) copyOne(ctx context.Context, real string, info os.FileInfo,
 		}
 		if replaced != "" {
 			// A failed or cancelled replace must not lose the file that was already there (#6113).
-			if rerr := e.host.RestoreFiles([]string{replaced}); rerr != nil {
+			if rerr := e.trash.RestoreForCopy([]string{replaced}); rerr != nil {
 				return "", copyReplaceRestoreError(name, replaced, err, rerr, collided)
 			}
 		}

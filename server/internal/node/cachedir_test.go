@@ -141,7 +141,7 @@ func TestFileCachesWithoutUserCacheAreThisProcesss(t *testing.T) {
 	}
 
 	n, req, _ := convertFixture(t)
-	pdf, err := n.convertFile(context.Background(), req)
+	pdf, err := n.filesService().ConvertFile(context.Background(), req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,7 +167,7 @@ func TestFileCachesWithoutUserCacheAreThisProcesss(t *testing.T) {
 func TestFileCachesInTheUserCacheRefuseASymlink(t *testing.T) {
 	cache, _ := cacheEnv(t, true)
 	n, req, calls := convertFixture(t)
-	pdf, err := n.convertFile(context.Background(), req)
+	pdf, err := n.filesService().ConvertFile(context.Background(), req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func TestFileCachesInTheUserCacheRefuseASymlink(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got, err := n.convertFile(context.Background(), req); err == nil {
+	if got, err := n.filesService().ConvertFile(context.Background(), req); err == nil {
 		t.Fatalf("converted into %s through a symlink", got.Path)
 	}
 	if got, err := bn.gitBlob(context.Background(), breq); err == nil {
@@ -203,14 +203,14 @@ func TestFileCachesInTheUserCacheRefuseASymlink(t *testing.T) {
 	}
 }
 
-// Opening a cached copy again leaves the revision a download in progress is pinned to alone (usedCached).
+// Opening a cached copy again leaves the revision a download in progress is pinned to alone (machineops/local usedCached).
 func TestFileCacheHitsKeepADownloadGoing(t *testing.T) {
 	cacheEnv(t, true)
 	n, req, _ := convertFixture(t)
 	bn, breq := blobFixture(t)
 	open := func() map[string]string {
 		t.Helper()
-		pdf, err := n.convertFile(context.Background(), req)
+		pdf, err := n.filesService().ConvertFile(context.Background(), req)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -223,7 +223,7 @@ func TestFileCacheHitsKeepADownloadGoing(t *testing.T) {
 	paths := open()
 	revs := map[string]string{}
 	for name, path := range paths {
-		head, err := n.readFileChunk(proto.FileChunkRequest{Path: path})
+		head, err := n.filesService().ReadChunk(proto.FileChunkRequest{Path: path})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -231,7 +231,7 @@ func TestFileCacheHitsKeepADownloadGoing(t *testing.T) {
 	}
 	open() // another client opens both while the first one reads them
 	for name, path := range paths {
-		if _, err := n.readFileChunk(proto.FileChunkRequest{Path: path, Length: 4, Revision: revs[name]}); err != nil {
+		if _, err := n.filesService().ReadChunk(proto.FileChunkRequest{Path: path, Length: 4, Revision: revs[name]}); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}

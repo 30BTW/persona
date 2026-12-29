@@ -16,6 +16,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/localpath"
+	filelocal "github.com/nwverse/persona/server/internal/node/machineops/local"
 	"github.com/nwverse/persona/server/internal/node/machineops/local/machinefile"
 	"github.com/nwverse/persona/server/internal/node/workspace"
 )
@@ -428,19 +429,9 @@ func stripWinExtendedPath(p string) string { return localpath.StripWinExtendedPa
 
 func longPath(p string) string { return localpath.LongPath(p) }
 
-// absPath makes a path absolute against the node's own working directory (a relative path asked with no cwd), with
-// Windows short names spelled out (longPath). The file tools resolve every client path through here, so the guard and
-// the operations see the names the entries have.
-func absPath(p string) string {
-	if a, err := filepath.Abs(p); err == nil {
-		return longPath(a)
-	}
-	return p
-}
-
 // statSafe is os.Stat through realPath; path is how it was asked (resolved, before links).
 func (n *Node) statSafe(path string) (string, os.FileInfo, error) {
-	real, err := n.realPath(absPath(path))
+	real, err := n.realPath(filelocal.AbsLocal(path))
 	if err != nil {
 		return "", nil, err
 	}

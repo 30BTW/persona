@@ -1,4 +1,4 @@
-package node
+package local
 
 import (
 	"context"
@@ -16,9 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-// fakeSoffice puts a LibreOffice first on PATH that writes "<outdir>/<input name>.pdf" and counts its runs, after
-// $FAKE_SOFFICE_DELAY seconds when set.
-func fakeSoffice(t *testing.T, dir string) string {
+func fakeConvertSoffice(t *testing.T, dir string) string {
 	t.Helper()
 	bin := filepath.Join(dir, "bin")
 	os.Mkdir(bin, 0o700)
@@ -39,14 +37,21 @@ printf '%%PDF-1.4 converted\n' > "$out/$name.pdf"
 	return calls
 }
 
-func TestConvertWritesAPDFOnceAndReusesIt(t *testing.T) {
+func convertTestFiles(t *testing.T) (*Files, string, proto.FileConvertRequest, string) {
+	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(dir, "cache"))
-	t.Setenv("HOME", dir) // os.UserCacheDir on a Mac
-	n := &Node{home: dir}
-	calls := fakeSoffice(t, dir)
-	os.WriteFile(filepath.Join(dir, "旧 文档 (1).doc"), []byte("\xd0\xcf\x11\xe0 old word"), 0o600)
-	got, err := n.convertFile(context.Background(), proto.FileConvertRequest{Path: "~/旧 文档 (1).doc", To: "pdf"})
+	t.Setenv("HOME", dir)
+	calls := fakeConvertSoffice(t, dir)
+	doc := filepath.Join(dir, "旧 文档 (1).doc")
+	os.WriteFile(doc, []byte("old word"), 0o600)
+	files := NewFiles(thumbTestHost{knowledgeTestHost: knowledgeTestHost{home: dir}}, thumbTestHost{knowledgeTestHost: knowledgeTestHost{home: dir}}, thumbTestHost{knowledgeTestHost: knowledgeTestHost{home: dir}}, thumbTestHost{knowledgeTestHost: knowledgeTestHost{home: dir}})
+	return files, dir, proto.FileConvertRequest{Path: doc, To: "pdf"}, calls
+}
+
+func TestConvertWritesAPDFOnceAndReusesIt(t *testing.T) {
+	files, dir, req, calls := convertTestFiles(t)
+	got, err := files.ConvertFile(context.Background(), req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +59,7 @@ func TestConvertWritesAPDFOnceAndReusesIt(t *testing.T) {
 	if err != nil || !strings.HasPrefix(string(data), "%PDF") || got.Mime != "application/pdf" || got.Size != int64(len(data)) {
 		t.Fatalf("%+v %q %v", got, data, err)
 	}
-	again, err := n.convertFile(context.Background(), proto.FileConvertRequest{Path: "旧 文档 (1).doc", Cwd: dir})
+	again, err := files.ConvertFile(context.Background(), proto.FileConvertRequest{Path: "旧 文档 (1).doc", Cwd: dir})
 	if err != nil || again.Path != got.Path {
 		t.Fatalf("second = %+v, %v", again, err)
 	}
@@ -62,13 +67,11 @@ func TestConvertWritesAPDFOnceAndReusesIt(t *testing.T) {
 		!strings.Contains(string(b), "-env:UserInstallation=file:///") {
 		t.Fatalf("soffice ran %q", b)
 	}
-	if _, err := n.convertFile(context.Background(), proto.FileConvertRequest{Path: "~/旧 文档 (1).doc", To: "docx"}); err == nil {
+	if _, err := files.ConvertFile(context.Background(), proto.FileConvertRequest{Path: "~/旧 文档 (1).doc", To: "docx"}); err == nil {
 		t.Fatal("converted to something other than pdf")
 	}
 }
 
-// LibreOffice's private profile is a file URL on every system: a Windows drive path is file:///C:/…, never
-// file://C:/…, which names a host "C:" (#9934); macOS and Linux keep file:///tmp/…. Both shapes run everywhere.
 func TestLibreOfficeProfileURL(t *testing.T) {
 	for _, c := range []struct {
 		path    string
@@ -101,10 +104,10 @@ func TestConvertWithoutLibreOffice(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("PATH", filepath.Join(dir, "nothing"))
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(dir, "cache"))
-	t.Setenv("HOME", dir) // os.UserCacheDir on a Mac
-	n := &Node{home: dir}
+	t.Setenv("HOME", dir)
 	os.WriteFile(filepath.Join(dir, "a.ppt"), []byte("x"), 0o600)
-	_, err := n.convertFile(context.Background(), proto.FileConvertRequest{Path: "~/a.ppt"})
+	files := NewFiles(thumbTestHost{knowledgeTestHost: knowledgeTestHost{home: dir}}, thumbTestHost{knowledgeTestHost: knowledgeTestHost{home: dir}}, thumbTestHost{knowledgeTestHost: knowledgeTestHost{home: dir}}, thumbTestHost{knowledgeTestHost: knowledgeTestHost{home: dir}})
+	_, err := files.ConvertFile(context.Background(), proto.FileConvertRequest{Path: "~/a.ppt"})
 	var re *rpc.Error
 	if !errors.As(err, &re) || re.Code != proto.CodeNoConverter {
 		t.Fatal(err)
@@ -112,27 +115,25 @@ func TestConvertWithoutLibreOffice(t *testing.T) {
 }
 
 func TestConvertAcrossFileSystemsReplacesTheCopyWhole(t *testing.T) {
-	cacheEnv(t, true)
-	n, req, _ := convertFixture(t)
-	first, err := n.convertFile(context.Background(), req)
+	files, dir, req, _ := convertTestFiles(t)
+	first, err := files.ConvertFile(context.Background(), req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want, _ := os.ReadFile(first.Path)
-	// an empty copy at the cache's name, as a cut-short write leaves it; the link shows whether it gets written in place
 	if err := os.Truncate(first.Path, 0); err != nil {
 		t.Fatal(err)
 	}
-	link := filepath.Join(n.home, "link")
+	link := filepath.Join(dir, "link")
 	if err := os.Link(first.Path, link); err != nil {
 		t.Skip("no hard links here:", err)
 	}
 	rename := renameConverted
 	t.Cleanup(func() { renameConverted = rename })
-	renameConverted = func(from, to string) error { // the temp folder on another file system than the cache
+	renameConverted = func(from, to string) error {
 		return &os.LinkError{Op: "rename", Old: from, New: to, Err: errors.New("invalid cross-device link")}
 	}
-	got, err := n.convertFile(context.Background(), req)
+	got, err := files.ConvertFile(context.Background(), req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,21 +149,19 @@ func TestConvertAcrossFileSystemsReplacesTheCopyWhole(t *testing.T) {
 }
 
 func TestConvertHitKeepsTheCopyFromPruning(t *testing.T) {
-	cacheEnv(t, true)
-	n, req, _ := convertFixture(t)
-	other := proto.FileConvertRequest{Path: filepath.Join(n.home, "b.doc")}
-	writeFile(t, other.Path, "other word")
-	first, err := n.convertFile(context.Background(), req)
+	files, dir, req, _ := convertTestFiles(t)
+	other := proto.FileConvertRequest{Path: filepath.Join(dir, "b.doc")}
+	os.WriteFile(other.Path, []byte("other word"), 0o600)
+	first, err := files.ConvertFile(context.Background(), req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	old := time.Now().Add(-convertKeep - time.Hour)
 	os.Chtimes(first.Path, old, old)
-	if again, err := n.convertFile(context.Background(), req); err != nil || again.Path != first.Path {
+	if again, err := files.ConvertFile(context.Background(), req); err != nil || again.Path != first.Path {
 		t.Fatalf("hit = %+v, %v", again, err)
 	}
-	// the next conversion prunes by age while the client may still be reading the copy it was just given
-	if _, err := n.convertFile(context.Background(), other); err != nil {
+	if _, err := files.ConvertFile(context.Background(), other); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(first.Path); err != nil {
@@ -171,8 +170,7 @@ func TestConvertHitKeepsTheCopyFromPruning(t *testing.T) {
 }
 
 func TestConvertSameFileAtOnceRunsLibreOfficeOnce(t *testing.T) {
-	cacheEnv(t, true)
-	n, req, calls := convertFixture(t)
+	files, _, req, calls := convertTestFiles(t)
 	t.Setenv("FAKE_SOFFICE_DELAY", "0.5")
 	const at = 6
 	got := make([]*proto.FileConverted, at)
@@ -182,7 +180,7 @@ func TestConvertSameFileAtOnceRunsLibreOfficeOnce(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			got[i], errs[i] = n.convertFile(context.Background(), req)
+			got[i], errs[i] = files.ConvertFile(context.Background(), req)
 		}()
 	}
 	wg.Wait()

@@ -36,7 +36,7 @@ func (n *Node) archiveList(ctx context.Context, req proto.ArchiveListRequest) (*
 	if strings.TrimSpace(req.Path) == "" {
 		return nil, archiveInvalidEntry("archive path is required")
 	}
-	resolved, f, st, err := n.openRegular(req.Path, req.Cwd)
+	resolved, f, st, err := n.filesService().OpenRegular(req.Path, req.Cwd)
 	if err != nil {
 		return nil, err
 	}
@@ -103,7 +103,7 @@ func (n *Node) archiveEntry(ctx context.Context, req proto.ArchiveEntryRequest) 
 		}
 	}
 
-	resolved, f, st, err := n.openRegular(req.Path, req.Cwd)
+	resolved, f, st, err := n.filesService().OpenRegular(req.Path, req.Cwd)
 	if err != nil {
 		return nil, err
 	}

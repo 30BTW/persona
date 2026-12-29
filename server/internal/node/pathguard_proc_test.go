@@ -49,7 +49,7 @@ func TestPathGuardLinkIntoProc(t *testing.T) {
 		t.Skip("symlinks:", err)
 	}
 	for _, p := range []string{"~/env", "~/me/environ", "~/me/root/etc/hostname"} {
-		_, err := n.readFile(p, "", 0, false)
+		_, err := n.filesService().ReadFile(p, "", 0, false, n.fileReadDeps)
 		if err == nil || runtime.GOOS == "linux" && !strings.Contains(err.Error(), "secrets") {
 			t.Errorf("%s: %v, want refused", p, err)
 		}
@@ -63,7 +63,7 @@ func TestReadFileDeviceIsNotRead(t *testing.T) {
 	var fc *FileContent
 	go func() {
 		var err error
-		fc, err = n.readFile("/dev/zero", "", 0, false)
+		fc, err = n.filesService().ReadFile("/dev/zero", "", 0, false, n.fileReadDeps)
 		done <- err
 	}()
 	select {
@@ -86,14 +86,14 @@ func TestReadFileProcOnLinux(t *testing.T) {
 		t.Skip("/proc is Linux's")
 	}
 	n := &Node{home: t.TempDir()}
-	fc, err := n.readFile("/proc/version", "", 0, false)
+	fc, err := n.filesService().ReadFile("/proc/version", "", 0, false, n.fileReadDeps)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.HasPrefix(fc.Text, "Linux version") || fc.Size != int64(len(fc.Text)) || fc.Truncated {
 		t.Fatalf("/proc/version: size %d, truncated %v, %q", fc.Size, fc.Truncated, fc.Text)
 	}
-	if _, err := n.readFile("/proc/self/environ", "", 0, false); err == nil {
+	if _, err := n.filesService().ReadFile("/proc/self/environ", "", 0, false, n.fileReadDeps); err == nil {
 		t.Fatal("/proc/self/environ was read")
 	}
 }

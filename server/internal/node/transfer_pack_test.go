@@ -87,7 +87,7 @@ func TestFilePackFile(t *testing.T) {
 	if p.Kind != proto.FilePackFile || p.Name != "report.txt" || p.Size != 10 || p.SHA256 != sha([]byte("the report")) || p.Revision == "" || p.Temp {
 		t.Fatalf("pack %+v", p)
 	}
-	c, err := n.readFileChunk(proto.FileChunkRequest{Path: p.Path, Revision: p.Revision, Length: 10})
+	c, err := n.filesService().ReadChunk(proto.FileChunkRequest{Path: p.Path, Revision: p.Revision, Length: 10})
 	if err != nil || string(c.Data) != "the report" {
 		t.Fatalf("chunk at the pack's revision: %v %q", err, c.Data)
 	}
@@ -309,7 +309,7 @@ func pack(t *testing.T, n *Node, path string) ([]byte, *proto.FilePack) {
 	p := raw.(*proto.FilePack)
 	var data []byte
 	for off := int64(0); off < p.Size; {
-		c, err := n.readFileChunk(proto.FileChunkRequest{Path: p.Path, Revision: p.Revision, Offset: off,
+		c, err := n.filesService().ReadChunk(proto.FileChunkRequest{Path: p.Path, Revision: p.Revision, Offset: off,
 			Length: int(min(int64(proto.FileDownloadChunkBytes), p.Size-off))})
 		if err != nil {
 			t.Fatal(err)

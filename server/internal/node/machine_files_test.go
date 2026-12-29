@@ -68,7 +68,7 @@ func TestMachineFilesPathAndSymlinkBoundarySafety(t *testing.T) {
 	}
 
 	n := &Node{home: home}
-	eng := n.browserEngine()
+	eng := filelocal.NewBrowserEngine(browserHost{n: n})
 
 	assertBoundary := func(name string, err error) {
 		t.Helper()

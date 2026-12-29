@@ -1,7 +1,8 @@
-package node
+package local
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
@@ -24,7 +25,70 @@ const (
 	knowledgeMaxReadBytes = 16 * 1024 * 1024
 )
 
-func (n *Node) knowledgeRoot(folder devicewire.KnowledgeFolder) (*os.Root, error) {
+// PathGuard is the root path/permission boundary for file operations.
+type PathGuard interface {
+	Home() string
+	RealPath(string) (string, error)
+	OffLimitsResolved(string) error
+	StatSafe(string) (string, os.FileInfo, error)
+	ExplainDenied(string, error) error
+	IsOffLimits(error) bool
+	FileChangedError() error
+	ReadMissing(error) error
+	InsideVisible(string, []string) bool
+	ResolveDir(path, cwd string) (shown, real string, err error)
+}
+
+// FileMetaHost supplies file type and revision metadata.
+type FileMetaHost interface {
+	FileRevision(os.FileInfo) string
+	FileMime(string, []byte) string
+	MimeAt(string, string) string
+	ReadHead(*os.File) []byte
+	PathKind(os.FileInfo) string
+}
+
+// ListingHost supplies directory-listing helpers.
+type ListingHost interface {
+	MarkIgnored(string, []DirEntry)
+	IsLinkLoop(error) bool
+	OpenNoBlockInRoot(*os.Root, string) (*os.File, error)
+}
+
+// Files owns the machine file operations for one connection.
+type Files struct {
+	paths   PathGuard
+	meta    FileMetaHost
+	listing ListingHost
+	watch   *Watcher
+}
+
+// NewFiles builds the owner over the root guard, metadata, listing and watch hosts.
+func NewFiles(paths PathGuard, meta FileMetaHost, listing ListingHost, watch WatchHost) *Files {
+	f := &Files{paths: paths, meta: meta, listing: listing}
+	f.watch = NewWatcher(watch, f)
+	return f
+}
+
+// WatchSet replaces the watched folder/Git set.
+func (f *Files) WatchSet(raw []byte) error {
+	var p fsWatchParams
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return err
+	}
+	f.watch.Set(p)
+	return nil
+}
+
+// WatchStart binds the connection context and event sink.
+func (f *Files) WatchStart(ctx context.Context, emit func(any)) {
+	f.watch.Start(ctx, func(ev changedEvent) { emit(ev) })
+}
+
+// WatchClose ends the watcher run.
+func (f *Files) WatchClose() { f.watch.Close() }
+
+func (f *Files) knowledgeRoot(folder devicewire.KnowledgeFolder) (*os.Root, error) {
 	for _, excluded := range folder.ExcludeDirs {
 		name := strings.TrimSuffix(excluded, "/")
 		if !fs.ValidPath(name) || name == "." || strings.Contains(name, `\`) {
@@ -39,9 +103,9 @@ func (n *Node) knowledgeRoot(folder devicewire.KnowledgeFolder) (*os.Root, error
 	}
 	dir := folder.Path
 	if dir == "~" || strings.HasPrefix(dir, "~/") {
-		dir = filepath.Join(n.home, strings.TrimPrefix(dir, "~"))
+		dir = filepath.Join(f.paths.Home(), strings.TrimPrefix(dir, "~"))
 	}
-	real, err := n.realPath(dir)
+	real, err := f.paths.RealPath(dir)
 	if err != nil {
 		return nil, err
 	}
@@ -51,7 +115,7 @@ func (n *Node) knowledgeRoot(folder devicewire.KnowledgeFolder) (*os.Root, error
 		if err != nil {
 			return nil, err
 		}
-		if err := n.offLimitsResolved(real); err != nil {
+		if err := f.paths.OffLimitsResolved(real); err != nil {
 			return nil, err
 		}
 	}
@@ -67,7 +131,7 @@ func (n *Node) knowledgeRoot(folder devicewire.KnowledgeFolder) (*os.Root, error
 		root.Close()
 		return nil, fs.ErrPermission
 	}
-	if resolved, err := n.realPath(real); err != nil || resolved != real {
+	if resolved, err := f.paths.RealPath(real); err != nil || resolved != real {
 		root.Close()
 		return nil, fs.ErrPermission
 	}
@@ -90,7 +154,7 @@ func knowledgeExcluded(folder devicewire.KnowledgeFolder, name string, directory
 
 // A candidate must be a regular file below the configured root. Check every
 // component for exclusions and the node's ordinary remote-file restrictions.
-func (n *Node) knowledgeFile(root *os.Root, folder devicewire.KnowledgeFolder, name string) (devicewire.KnowledgeReadResult, int, error) {
+func (f *Files) knowledgeFile(root *os.Root, folder devicewire.KnowledgeFolder, name string) (devicewire.KnowledgeReadResult, int, error) {
 	out := devicewire.KnowledgeReadResult{}
 	if name == "." || !fs.ValidPath(name) || strings.Contains(name, `\`) || knowledgeExcluded(folder, name, false) {
 		return out, 0, fs.ErrPermission
@@ -107,7 +171,7 @@ func (n *Node) knowledgeFile(root *os.Root, folder devicewire.KnowledgeFolder, n
 		}
 	}()
 	for _, part := range parts[:len(parts)-1] {
-		next, err := n.openKnowledgeDir(dir, part)
+		next, err := f.openKnowledgeDir(dir, part)
 		if err != nil {
 			return out, 0, err
 		}
@@ -117,7 +181,7 @@ func (n *Node) knowledgeFile(root *os.Root, folder devicewire.KnowledgeFolder, n
 		dir = next
 	}
 	base := parts[len(parts)-1]
-	if err := n.checkKnowledgePath(dir, base); err != nil {
+	if err := f.checkKnowledgePath(dir, base); err != nil {
 		return out, 0, err
 	}
 	st, err := dir.Lstat(base)
@@ -127,16 +191,16 @@ func (n *Node) knowledgeFile(root *os.Root, folder devicewire.KnowledgeFolder, n
 	if !st.Mode().IsRegular() {
 		return out, 0, fs.ErrPermission
 	}
-	f, err := openKnowledgeFile(dir, base)
+	file, err := f.listing.OpenNoBlockInRoot(dir, base)
 	if err != nil {
 		return out, 0, err
 	}
-	defer f.Close()
-	opened, err := f.Stat()
+	defer file.Close()
+	opened, err := file.Stat()
 	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(opened, st) {
 		return out, 0, fs.ErrPermission
 	}
-	b, err := io.ReadAll(io.LimitReader(f, knowledgeFileBytes+1))
+	b, err := io.ReadAll(io.LimitReader(file, knowledgeFileBytes+1))
 	if err != nil {
 		return out, len(b), err
 	}
@@ -158,9 +222,9 @@ func (n *Node) knowledgeFile(root *os.Root, folder devicewire.KnowledgeFolder, n
 	return out, len(b), nil
 }
 
-func (n *Node) checkKnowledgePath(parent *os.Root, name string) error {
+func (f *Files) checkKnowledgePath(parent *os.Root, name string) error {
 	full := filepath.Join(parent.Name(), name)
-	if err := n.offLimitsResolved(full); err != nil {
+	if err := f.paths.OffLimitsResolved(full); err != nil {
 		return err
 	}
 	if runtime.GOOS == "windows" {
@@ -176,8 +240,8 @@ func (n *Node) checkKnowledgePath(parent *os.Root, name string) error {
 	return nil
 }
 
-func (n *Node) openKnowledgeDir(parent *os.Root, name string) (*os.Root, error) {
-	if err := n.checkKnowledgePath(parent, name); err != nil {
+func (f *Files) openKnowledgeDir(parent *os.Root, name string) (*os.Root, error) {
+	if err := f.checkKnowledgePath(parent, name); err != nil {
 		return nil, err
 	}
 	st, err := parent.Lstat(name)
@@ -198,19 +262,21 @@ func (n *Node) openKnowledgeDir(parent *os.Root, name string) (*os.Root, error) 
 	return dir, nil
 }
 
-func (n *Node) readKnowledge(p devicewire.KnowledgeReadRequest) (devicewire.KnowledgeReadResult, error) {
-	root, err := n.knowledgeRoot(p.KnowledgeFolder)
+// ReadKnowledge serves knowledge.read.
+func (f *Files) ReadKnowledge(p devicewire.KnowledgeReadRequest) (devicewire.KnowledgeReadResult, error) {
+	root, err := f.knowledgeRoot(p.KnowledgeFolder)
 	if err != nil {
 		return devicewire.KnowledgeReadResult{}, err
 	}
 	defer root.Close()
-	out, _, err := n.knowledgeFile(root, p.KnowledgeFolder, p.Path)
+	out, _, err := f.knowledgeFile(root, p.KnowledgeFolder, p.Path)
 	return out, err
 }
 
-func (n *Node) searchKnowledge(ctx context.Context, p devicewire.KnowledgeSearchRequest) (devicewire.KnowledgeSearchResult, error) {
+// SearchKnowledge serves knowledge.search.
+func (f *Files) SearchKnowledge(ctx context.Context, p devicewire.KnowledgeSearchRequest) (devicewire.KnowledgeSearchResult, error) {
 	out := devicewire.KnowledgeSearchResult{Paths: []string{}}
-	root, err := n.knowledgeRoot(p.KnowledgeFolder)
+	root, err := f.knowledgeRoot(p.KnowledgeFolder)
 	if err != nil {
 		return out, err
 	}
@@ -225,13 +291,13 @@ func (n *Node) searchKnowledge(ctx context.Context, p devicewire.KnowledgeSearch
 	limit := min(max(p.Limit, 1), 200)
 	var walk func(*os.Root, string, int) error
 	walk = func(dir *os.Root, prefix string, depth int) error {
-		f, err := dir.Open(".")
+		file, err := dir.Open(".")
 		if err != nil {
 			return err
 		}
-		defer f.Close()
+		defer file.Close()
 		for {
-			batch, err := f.ReadDir(64)
+			batch, err := file.ReadDir(64)
 			for _, entry := range batch {
 				entries++
 				if entries > knowledgeMaxEntries || totalBytes >= knowledgeMaxReadBytes || ctx.Err() != nil {
@@ -246,9 +312,9 @@ func (n *Node) searchKnowledge(ctx context.Context, p devicewire.KnowledgeSearch
 						out.Truncated = true
 						continue
 					}
-					child, err := n.openKnowledgeDir(dir, entry.Name())
+					child, err := f.openKnowledgeDir(dir, entry.Name())
 					if err != nil {
-						out.Truncated = out.Truncated || !errors.Is(err, errOffLimits)
+						out.Truncated = out.Truncated || !f.paths.IsOffLimits(err)
 						continue
 					}
 					err = walk(child, relative, depth+1)
@@ -262,13 +328,13 @@ func (n *Node) searchKnowledge(ctx context.Context, p devicewire.KnowledgeSearch
 				if !entry.Type().IsRegular() {
 					continue
 				}
-				file, size, err := n.knowledgeFile(dir, devicewire.KnowledgeFolder{}, entry.Name())
+				textFile, size, err := f.knowledgeFile(dir, devicewire.KnowledgeFolder{}, entry.Name())
 				totalBytes += size
 				if err != nil {
 					continue
 				}
-				out.Truncated = out.Truncated || file.Truncated
-				if strings.Contains(strings.ToLower(relative), query) || strings.Contains(strings.ToLower(file.Text), query) {
+				out.Truncated = out.Truncated || textFile.Truncated
+				if strings.Contains(strings.ToLower(relative), query) || strings.Contains(strings.ToLower(textFile.Text), query) {
 					if len(out.Paths) == limit {
 						return fs.SkipAll
 					}

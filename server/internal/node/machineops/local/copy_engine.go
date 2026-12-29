@@ -30,10 +30,6 @@ type CopyHost interface {
 	WritableTree(real string) error
 	// OffLimitsResolved reports whether a resolved path is a read secret/manager dir.
 	OffLimitsResolved(real string) error
-	// ToTrash moves an existing destination into the trash and returns its id.
-	ToTrash(real, shown string) (string, error)
-	// RestoreFiles puts trashed items back by their ids.
-	RestoreFiles(ids []string) error
 	// Logger returns the node logger (nil when logging is disabled).
 	Logger() *log.Logger
 	// BeforeTree is an optional test hook invoked before each tree copy attempt.
@@ -43,13 +39,22 @@ type CopyHost interface {
 	ZipTempBase() string
 }
 
-// CopyEngine copies files and folders with pinned os.Root safety rules.
-type CopyEngine struct {
-	host CopyHost
+// trashMover is the file editor's trash/restore surface used by replace copies.
+type trashMover interface {
+	ToTrash(real, shown string) (string, error)
+	RestoreForCopy(ids []string) error
 }
 
-// NewCopyEngine builds the copy engine for a host.
-func NewCopyEngine(host CopyHost) *CopyEngine { return &CopyEngine{host: host} }
+// CopyEngine copies files and folders with pinned os.Root safety rules.
+type CopyEngine struct {
+	host  CopyHost
+	trash trashMover
+}
+
+// NewCopyEngine builds the copy engine for a host and its trash owner.
+func NewCopyEngine(host CopyHost, trash trashMover) *CopyEngine {
+	return &CopyEngine{host: host, trash: trash}
+}
 
 // copyExistsError mirrors the node errExists contract: the web conflict UI reads
 // data.name to label the conflicting entry, so the payload stays typed.

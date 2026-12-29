@@ -116,21 +116,21 @@ func (h *testCopyHost) ToTrash(real, _ string) (string, error) {
 	return id, nil
 }
 
-func (h *testCopyHost) RestoreFiles(ids []string) error {
+func (h *testCopyHost) RestoreFiles(ids []string) (map[string]any, error) {
 	for _, id := range ids {
 		orig, ok := h.trashed[id]
 		if !ok {
-			return errors.New("unknown trash id")
+			return nil, errors.New("unknown trash id")
 		}
 		if _, err := os.Lstat(orig); err == nil {
-			return &rpc.Error{Code: proto.CodeExists, Message: "exists"}
+			return nil, &rpc.Error{Code: proto.CodeExists, Message: "exists"}
 		}
 		if err := os.Rename(filepath.Join(h.trashDir, id), orig); err != nil {
-			return err
+			return nil, err
 		}
 		delete(h.trashed, id)
 	}
-	return nil
+	return map[string]any{"restored": ids}, nil
 }
 
 type testProgress struct {
@@ -216,7 +216,7 @@ func TestCopyExistsErrorCarriesNameData(t *testing.T) {
 
 func TestCopyOneDoesNotDestroyPreExistingDestinationOnCollision(t *testing.T) {
 	host, home := newTestCopyHost(t)
-	eng := NewCopyEngine(host)
+	eng := NewCopyEngine(host, host)
 	makeCopyTestFile(t, filepath.Join(home, "proj", "a.txt"), "new-a")
 	makeCopyTestFile(t, filepath.Join(home, "proj", "dir", "inside.txt"), "new-dir")
 	if err := os.MkdirAll(filepath.Join(home, "dest"), 0o755); err != nil {
@@ -389,4 +389,9 @@ func TestCopyOneDoesNotDestroyPreExistingDestinationOnCollision(t *testing.T) {
 			t.Fatalf("deep leaf content mismatch: got=%q err=%v", string(got), rerr)
 		}
 	}
+}
+
+func (h *testCopyHost) RestoreForCopy(ids []string) error {
+	_, err := h.RestoreFiles(ids)
+	return err
 }

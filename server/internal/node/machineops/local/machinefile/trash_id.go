@@ -1,4 +1,4 @@
-package machineops
+package machinefile
 
 import (
 	"encoding/base64"
@@ -6,22 +6,17 @@ import (
 	"fmt"
 	"path/filepath"
 	"sync"
-
-	"github.com/nwverse/persona/server/internal/node/workspace"
 )
 
-// TrashID is the opaque, signed-with-nothing-but-validation identifier for an
-// item the usage-map flow moved into the trash. The concrete record is
-// unexported; the alias lets the node and its white-box tests construct ids.
-type TrashID = trashID
-
-type trashID struct {
+// TrashID is the opaque identifier file.trash returns and file.restore reads.
+// It is the single codec shared by the file owner and the storage usage flow;
+// the wire format is base64 URL-safe JSON of {"n","r","s"}.
+type TrashID struct {
 	Name  string `json:"n"`
 	Real  string `json:"r"`
 	Shown string `json:"s"`
 }
 
-// Encode renders the id as URL-safe base64.
 func (t TrashID) Encode() string {
 	b, _ := json.Marshal(t)
 	return base64.RawURLEncoding.EncodeToString(b)
@@ -30,43 +25,38 @@ func (t TrashID) Encode() string {
 // DecodeTrashID parses and validates a trash id: the name must be a legal entry
 // name and Real must be an absolute clean path that is not a volume root.
 func DecodeTrashID(s string) (TrashID, error) {
-	var t trashID
+	var t TrashID
 	b, err := base64.RawURLEncoding.DecodeString(s)
 	if err == nil {
 		err = json.Unmarshal(b, &t)
 	}
-	if err != nil || !validEntryName(t.Name) || !filepath.IsAbs(t.Real) || filepath.Clean(t.Real) != t.Real ||
-		filepath.Dir(t.Real) == t.Real || !validEntryName(filepath.Base(t.Real)) {
-		return trashID{}, fmt.Errorf("bad trash_id")
+	if err != nil || CheckEntryName(t.Name) != nil || !filepath.IsAbs(t.Real) ||
+		filepath.Clean(t.Real) != t.Real || filepath.Dir(t.Real) == t.Real ||
+		CheckEntryName(filepath.Base(t.Real)) != nil {
+		return TrashID{}, fmt.Errorf("bad trash_id")
 	}
 	return t, nil
 }
 
-func validEntryName(name string) bool {
-	return workspace.CheckName(name) == nil
-}
-
-// trashRecordMost is how many items the usage flow's trash ledger remembers for
-// a purge; the oldest are forgotten first.
+// trashRecordMost is how many items the usage flow remembers for purge.
 const trashRecordMost = 2000
 
-// trashedRecord is one id the usage flow put in the trash.
 type trashedRecord struct {
 	real  string
 	bytes int64
 }
 
-// trashLedger remembers only the items this flow moved, so purge can delete
-// exactly those and nothing the user put in the trash themselves.
-type trashLedger struct {
+// TrashLedger remembers only the items this flow moved into the trash, so purge
+// can delete exactly those and nothing the user put in the trash themselves.
+type TrashLedger struct {
 	mu      sync.Mutex
 	trashed map[string]trashedRecord
 	order   []string
 }
 
-// remember records an id this flow put in the trash, evicting the oldest past
+// Remember records an id this flow put in the trash, evicting the oldest past
 // trashRecordMost.
-func (l *trashLedger) remember(id, real string, bytes int64) {
+func (l *TrashLedger) Remember(id, real string, bytes int64) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.trashed == nil {
@@ -82,8 +72,8 @@ func (l *trashLedger) remember(id, real string, bytes int64) {
 	}
 }
 
-// take forgets id and reports whether this flow had put it in the trash.
-func (l *trashLedger) take(id string) (real string, bytes int64, ok bool) {
+// Take forgets id and reports whether this flow had put it in the trash.
+func (l *TrashLedger) Take(id string) (real string, bytes int64, ok bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	t, ok := l.trashed[id]

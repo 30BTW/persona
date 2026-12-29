@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	filelocal "github.com/nwverse/persona/server/internal/node/machineops/local"
 	"github.com/nwverse/persona/server/internal/node/workspace"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -21,7 +22,7 @@ import (
 func makeCall(t *testing.T, n *Node, method string, params map[string]any) (map[string]any, error) {
 	t.Helper()
 	raw, _ := json.Marshal(params)
-	out, err := n.fileMake(context.Background(), method, raw)
+	out, err := n.handleMethod(context.Background(), method, raw)
 	if err != nil {
 		return nil, err
 	}
@@ -140,7 +141,7 @@ func TestWriteReplacesOnlyTheVersionOpened(t *testing.T) {
 
 	_, err = makeCall(t, n, "file.write", map[string]any{"path": "~/proj/nope.txt", "text": "x", "force": true})
 	wantCode(t, err, proto.CodeNotFound)
-	big := strings.Repeat("x", maxWriteBytes+1)
+	big := strings.Repeat("x", filelocal.MaxWriteBytes+1)
 	_, err = makeCall(t, n, "file.write", map[string]any{"path": "~/proj/run.sh", "text": big, "force": true})
 	wantCode(t, err, proto.CodeTooLarge)
 }

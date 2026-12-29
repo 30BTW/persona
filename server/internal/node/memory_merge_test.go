@@ -2,6 +2,7 @@ package node
 
 import (
 	"encoding/json"
+	"github.com/nwverse/persona/server/internal/node/workspace"
 	"os"
 	"path/filepath"
 	"strings"
@@ -772,7 +773,7 @@ func TestMemoryNoteWithoutLinksIsWholeOrAbsent(t *testing.T) {
 	note := memoryNote{name: "a.md", data: []byte(strings.Repeat("a line of the note\n", 100)), mod: mod}
 	memoryLink = func(string, string) error { return &os.LinkError{Op: "link", Err: syscall.ENOTSUP} }
 	t.Cleanup(func() {
-		memoryLink, memoryRenameNoReplace, memoryNoteWrite = os.Link, renameNoReplace, (*os.File).Write
+		memoryLink, memoryRenameNoReplace, memoryNoteWrite = os.Link, workspace.RenameNoReplace, (*os.File).Write
 	})
 	noTemp := func() {
 		t.Helper()

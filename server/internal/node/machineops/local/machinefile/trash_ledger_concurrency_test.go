@@ -1,4 +1,4 @@
-package machineops
+package machinefile
 
 import (
 	"fmt"
@@ -13,7 +13,7 @@ func TestTrashLedgerConcurrentRememberTake(t *testing.T) {
 	const goroutines = 16
 	const perG = 300
 
-	var l trashLedger
+	var l TrashLedger
 	start := make(chan struct{})
 	var wg sync.WaitGroup
 
@@ -24,9 +24,9 @@ func TestTrashLedgerConcurrentRememberTake(t *testing.T) {
 			<-start
 			for i := 0; i < perG; i++ {
 				id := fmt.Sprintf("g%d-i%d", g, i)
-				l.remember(id, "/trash/"+id, int64(i))
+				l.Remember(id, "/trash/"+id, int64(i))
 				if i%5 == 0 {
-					l.take(id)
+					l.Take(id)
 				}
 			}
 		}(g)
@@ -49,7 +49,7 @@ func TestTrashLedgerConcurrentRememberTake(t *testing.T) {
 			defer wg.Done()
 			<-startTake
 			for i := 0; i < perG; i++ {
-				l.take(fmt.Sprintf("g%d-i%d", g, i))
+				l.Take(fmt.Sprintf("g%d-i%d", g, i))
 			}
 		}(g)
 	}
@@ -64,18 +64,18 @@ func TestTrashLedgerConcurrentRememberTake(t *testing.T) {
 // TestTrashLedgerEvictsOldestUnderPressure fills the ledger past its cap from a
 // single goroutine and confirms the oldest ids are forgotten first.
 func TestTrashLedgerEvictsOldestUnderPressure(t *testing.T) {
-	var l trashLedger
+	var l TrashLedger
 	for i := 0; i < trashRecordMost+50; i++ {
 		id := fmt.Sprintf("id-%04d", i)
-		l.remember(id, "/trash/"+id, 1)
+		l.Remember(id, "/trash/"+id, 1)
 	}
 	if len(l.order) != trashRecordMost {
 		t.Fatalf("order len %d want %d", len(l.order), trashRecordMost)
 	}
-	if _, _, ok := l.take("id-0000"); ok {
+	if _, _, ok := l.Take("id-0000"); ok {
 		t.Fatal("oldest id was not evicted")
 	}
-	if _, _, ok := l.take(fmt.Sprintf("id-%04d", trashRecordMost+49)); !ok {
+	if _, _, ok := l.Take(fmt.Sprintf("id-%04d", trashRecordMost+49)); !ok {
 		t.Fatal("newest id should still be remembered")
 	}
 }

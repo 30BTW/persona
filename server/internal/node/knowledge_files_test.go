@@ -6,9 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
-	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/devicewire"
 )
@@ -56,30 +54,5 @@ func TestKnowledgeFolderRPC(t *testing.T) {
 		if _, err := call(devicewire.KnowledgeRead, devicewire.KnowledgeReadRequest{KnowledgeFolder: folder, Path: name}); err == nil {
 			t.Errorf("allowed read of %q", name)
 		}
-	}
-}
-
-func TestKnowledgeFolderBounds(t *testing.T) {
-	home := t.TempDir()
-	n := &Node{home: home, state: newState()}
-	folder := devicewire.KnowledgeFolder{Path: home}
-	longText := strings.Repeat("a", knowledgeFileBytes-1) + "界"
-	if err := os.WriteFile(filepath.Join(home, "one.txt"), []byte(longText), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(home, "two.txt"), []byte("sample"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	read, err := n.readKnowledge(devicewire.KnowledgeReadRequest{KnowledgeFolder: folder, Path: "one.txt"})
-	if err != nil || !read.Truncated || len(read.Text) != knowledgeFileBytes-1 || !utf8.ValidString(read.Text) {
-		t.Fatalf("bounded read = %d bytes, truncated=%v, err=%v", len(read.Text), read.Truncated, err)
-	}
-	hits, err := n.searchKnowledge(context.Background(), devicewire.KnowledgeSearchRequest{KnowledgeFolder: folder, Query: "a", Limit: 1})
-	if err != nil || !hits.Truncated || len(hits.Paths) != 1 {
-		t.Fatalf("bounded search = %+v, err=%v", hits, err)
-	}
-	folder.ExcludeDirs = []string{"notes/../private"}
-	if _, err := n.readKnowledge(devicewire.KnowledgeReadRequest{KnowledgeFolder: folder, Path: "one.txt"}); err == nil {
-		t.Fatal("malformed exclusion allowed reads")
 	}
 }

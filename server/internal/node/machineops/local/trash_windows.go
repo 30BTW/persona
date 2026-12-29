@@ -1,6 +1,6 @@
 //go:build windows
 
-package node
+package local
 
 import (
 	"errors"
@@ -14,6 +14,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/nwverse/persona/server/internal/node/machineops/local/machinefile"
 )
 
 // Deleting to the Recycle Bin (#9933). The shell does the delete (IFileOperation, the engine Explorer uses), so the bin's
@@ -64,8 +66,8 @@ const (
 var errNoRecycleBin = errors.New("no Recycle Bin")
 
 // toRecycleBin is toTrash on Windows: real goes to the Recycle Bin, and the trash_id keeps the name the bin gave it.
-func toRecycleBin(real, shown string) (string, error) {
-	name, err := recycle(real)
+func toRecycleBin(real, shown string, rename func(string, string) error) (string, error) {
+	name, err := recycle(real, rename)
 	if errors.Is(err, errNoRecycleBin) && len(real) >= windows.MAX_PATH {
 		return "", fmt.Errorf("%s can't go to the Recycle Bin, which takes paths of up to %d characters, so it was not deleted",
 			shown, windows.MAX_PATH-1)
@@ -77,7 +79,7 @@ func toRecycleBin(real, shown string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("%s could not go to the Recycle Bin: %w", shown, err)
 	}
-	return trashID{Name: name, Real: real, Shown: shown}.encode(), nil
+	return machinefile.TrashID{Name: name, Real: real, Shown: shown}.Encode(), nil
 }
 
 type shellFileOpVtbl struct {
@@ -181,7 +183,7 @@ func makeRecycleSink() {
 
 // recycle moves the file or folder at path (absolute; a link is recycled as the link) into the Recycle Bin and returns
 // its name there ($R…). errNoRecycleBin: the shell would have deleted it for good, and it is left where it is.
-func recycle(path string) (string, error) {
+func recycle(path string, rename func(string, string) error) (string, error) {
 	if err := procCoCreateInstance.Find(); err != nil {
 		return "", err
 	}
@@ -224,9 +226,9 @@ func recycle(path string) (string, error) {
 		return "", errors.New("the shell deleted it without saying where in the Recycle Bin it went, so Undo can't put it back")
 	}
 	name := filepath.Base(recycled)
-	if dir, err := recycleBinDir(path); err != nil || !strings.EqualFold(dir, filepath.Dir(recycled)) || !isRecycledName(name) {
+	if dir, err := RecycleBinDir(path); err != nil || !strings.EqualFold(dir, filepath.Dir(recycled)) || !isRecycledName(name) {
 		// Undo would not find it there: it goes straight back, so the failed delete changes nothing.
-		if err := unrecycle(recycled, path); err != nil {
+		if err := Unrecycle(recycled, path, rename); err != nil {
 			return "", fmt.Errorf("it went to the Recycle Bin as %s, where Undo can't find it, and could not be put back: %w", recycled, err)
 		}
 		return "", fmt.Errorf("the Recycle Bin took it as %s, where Undo can't find it, so it was put back", recycled)
@@ -235,8 +237,9 @@ func recycle(path string) (string, error) {
 }
 
 // unrecycle moves item, a $R… in a Recycle Bin folder, back to to (never over anything there) and removes its $I.
-func unrecycle(item, to string) error {
-	if err := renameExcl(item, to); err != nil {
+// Unrecycle moves a recycled $R item back to to without replacing it.
+func Unrecycle(item, to string, rename func(string, string) error) error {
+	if err := rename(item, to); err != nil {
 		return err
 	}
 	if name := filepath.Base(item); isRecycledName(name) {
@@ -296,7 +299,7 @@ func isRecycledName(name string) bool {
 }
 
 // recycleBinDir is this user's Recycle Bin folder on the drive (volume) path is on: <volume>\$Recycle.Bin\<SID>.
-func recycleBinDir(path string) (string, error) {
+func RecycleBinDir(path string) (string, error) {
 	p, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return "", err
@@ -313,11 +316,11 @@ func recycleBinDir(path string) (string, error) {
 }
 
 // recycledAt is where the Recycle Bin keeps name, which was real, and the $I file that goes with it.
-func recycledAt(real, name string) (item, info string, err error) {
+func RecycledAt(real, name string) (item, info string, err error) {
 	if !isRecycledName(name) {
 		return "", "", fmt.Errorf("%q is not a name in the Recycle Bin", name)
 	}
-	dir, err := recycleBinDir(real)
+	dir, err := RecycleBinDir(real)
 	if err != nil {
 		return "", "", err
 	}

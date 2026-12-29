@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/node/machineops/local/machinefile"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -31,9 +32,9 @@ func (h stubUsageHost) OffLimitsResolved(r string) error {
 func (h stubUsageHost) ToTrash(string, string) (string, error) {
 	return "", errors.New("not implemented")
 }
-func (h stubUsageHost) TrashDirs() (string, string, error)       { return h.trashFiles, h.trashInfo, nil }
-func (h stubUsageHost) RestoreOne(string, string, TrashID) error { return nil }
-func (h stubUsageHost) VerifyTrashDirs() error                   { return nil }
+func (h stubUsageHost) TrashDirs() (string, string, error)                   { return h.trashFiles, h.trashInfo, nil }
+func (h stubUsageHost) RestoreOne(string, string, machinefile.TrashID) error { return nil }
+func (h stubUsageHost) VerifyTrashDirs() error                               { return nil }
 
 func usageRPCCode(err error) string {
 	var re *rpc.Error

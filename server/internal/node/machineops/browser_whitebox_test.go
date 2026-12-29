@@ -48,7 +48,6 @@ func (h *browserWhiteboxHost) IsPathGuardError(error) bool             { return 
 func (h *browserWhiteboxHost) IsLinkLoopError(error) bool              { return false }
 func (h *browserWhiteboxHost) OffLimitsResolved(string) error          { return nil }
 func (h *browserWhiteboxHost) ExplainDenied(_ string, err error) error { return err }
-func (h *browserWhiteboxHost) ExplainRename(_ string, err error) error { return err }
 
 func (h *browserWhiteboxHost) StatSafe(path string) (string, os.FileInfo, error) {
 	real, err := h.RealPath(path)

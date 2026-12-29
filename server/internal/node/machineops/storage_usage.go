@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/node/machineops/local/machinefile"
 	"github.com/nwverse/persona/server/internal/node/netdiag"
 	"github.com/nwverse/persona/server/internal/node/workspace"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -49,7 +50,7 @@ type UsageHost interface {
 	// TrashDirs returns the trash files dir and optional info dir.
 	TrashDirs() (files, info string, err error)
 	// RestoreOne restores one decoded trash record into its original location.
-	RestoreOne(files, info string, t TrashID) error
+	RestoreOne(files, info string, t machinefile.TrashID) error
 	// VerifyTrashDirs refuses symlinked or non-directory trash components.
 	VerifyTrashDirs() error
 }
@@ -63,7 +64,7 @@ type usageService struct {
 	once sync.Once
 	m    *workspace.Map
 
-	ledger trashLedger
+	ledger machinefile.TrashLedger
 }
 
 // UsageService is the construction alias for usageService.
@@ -202,7 +203,7 @@ func (s *UsageService) trashOne(m *workspace.Map, path string, dryRun bool, seen
 	}
 	it.Status, it.TrashID = proto.StorageTrashTrashed, proto.StorageTrashID(id)
 	m.Removed(real, it.Bytes)
-	s.ledger.remember(id, real, it.Bytes)
+	s.ledger.Remember(id, real, it.Bytes)
 	return it
 }
 
@@ -217,14 +218,14 @@ func (s *UsageService) Untrash(_ context.Context, p proto.StorageUntrashParams) 
 	}
 	out := proto.StorageUntrashResult{Restored: []proto.StorageRestoredItem{}}
 	for _, raw := range p.TrashIDs {
-		t, err := DecodeTrashID(string(raw))
+		t, err := machinefile.DecodeTrashID(string(raw))
 		if err != nil {
 			return out, storageBadRequest("bad trash_id")
 		}
 		if err := s.host.RestoreOne(files, info, t); err != nil {
 			return out, err
 		}
-		if real, bytes, ok := s.ledger.take(string(raw)); ok {
+		if real, bytes, ok := s.ledger.Take(string(raw)); ok {
 			_ = real
 			s.diskMap().Restored(t.Real, bytes)
 		}
@@ -267,7 +268,7 @@ func (s *UsageService) PurgeOne(id proto.StorageTrashID) proto.StoragePurgeItem 
 
 // LedgerRemember records an id the usage flow put in the trash.
 func (s *UsageService) LedgerRemember(id, real string, bytes int64) {
-	s.ledger.remember(id, real, bytes)
+	s.ledger.Remember(id, real, bytes)
 }
 
 // purgeOne deletes one trashed item for good: only one this flow put there, under a plain name in the node's own
@@ -278,7 +279,7 @@ func (s *UsageService) purgeOne(id proto.StorageTrashID) proto.StoragePurgeItem 
 		it.Status = proto.StoragePurgeUnsupported
 		return it
 	}
-	t, err := DecodeTrashID(string(id))
+	t, err := machinefile.DecodeTrashID(string(id))
 	if err != nil {
 		return it
 	}
@@ -291,7 +292,7 @@ func (s *UsageService) purgeOne(id proto.StorageTrashID) proto.StoragePurgeItem 
 		it.Status, it.Error = proto.StoragePurgeFailed, err.Error()
 		return it
 	}
-	if _, _, ok := s.ledger.take(string(id)); !ok {
+	if _, _, ok := s.ledger.Take(string(id)); !ok {
 		return it // not put there by this flow (or before the node restarted): the user empties the trash
 	}
 	at := filepath.Join(files, t.Name)

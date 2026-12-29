@@ -1,6 +1,7 @@
 package node
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/node/machineops/local/machinefile"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -16,7 +18,7 @@ import (
 func editCall(t *testing.T, n *Node, method string, params map[string]any) (map[string]any, error) {
 	t.Helper()
 	raw, _ := json.Marshal(params)
-	out, err := n.fileEditCall(method, raw)
+	out, err := n.handleMethod(context.Background(), method, raw)
 	if err != nil {
 		return nil, err
 	}
@@ -126,6 +128,22 @@ func TestRenameFile(t *testing.T) {
 	}
 }
 
+func TestRenameRelativeWithoutCwdUsesProcessCwd(t *testing.T) {
+	n, home := writeNode(t)
+	proj := filepath.Join(home, "proj")
+	makeFile(t, filepath.Join(proj, "a.txt"), "a")
+	// With no cwd a relative name is taken from the folder the node runs in.
+	t.Chdir(proj)
+	out, err := editCall(t, n, "file.rename", map[string]any{"path": "a.txt", "name": "b.txt"})
+	if err != nil || out["path"] != "b.txt" {
+		t.Fatalf("rename without cwd: %v %v", out, err)
+	}
+	if fileText(t, filepath.Join(proj, "b.txt")) != "a" {
+		t.Fatal("a.txt was not renamed in the process cwd")
+	}
+	notThere(t, filepath.Join(proj, "a.txt"))
+}
+
 func TestRenameFileHardLinkRefused(t *testing.T) {
 	n, home := writeNode(t)
 	aPath := filepath.Join(home, "proj", "a.txt")
@@ -224,7 +242,7 @@ func TestMoveFiles(t *testing.T) {
 	if fileText(t, filepath.Join(home, "dest", "b.txt")) != "newer b" {
 		t.Fatal("replace did not replace")
 	}
-	files, _, _ := n.trashDirs()
+	files, _, _ := n.fileEditor().TrashDirs()
 	if fileText(t, filepath.Join(files, "b.txt")) != "b" {
 		t.Fatal("the replaced file is not in the trash")
 	}
@@ -253,20 +271,20 @@ func TestReplaceMoveFailureKeepsDestination(t *testing.T) {
 	n, home := writeNode(t)
 	makeFile(t, filepath.Join(home, "proj", "report.txt"), "new")
 	makeFile(t, filepath.Join(home, "dest", "report.txt"), "original destination")
-	e, err := n.entry("~/proj/report.txt", "")
+	e, err := n.fileEditor().Entry("~/proj/report.txt", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(e.real); err != nil { // another program moved it meanwhile
+	if err := os.Remove(filepath.Join(home, "proj", "report.txt")); err != nil { // another program moved it meanwhile
 		t.Fatal(err)
 	}
-	if _, err := n.moveOne(e, filepath.Join(home, "dest"), "report.txt", proto.UploadConflictReplace); err == nil {
+	if _, err := n.fileEditor().MoveOne(e, filepath.Join(home, "dest"), "report.txt", proto.UploadConflictReplace); err == nil {
 		t.Fatal("a move of a missing source succeeded")
 	}
 	if got := fileText(t, filepath.Join(home, "dest", "report.txt")); got != "original destination" {
 		t.Fatalf("destination after a failed replace: %q", got)
 	}
-	files, info, _ := n.trashDirs()
+	files, info, _ := n.fileEditor().TrashDirs()
 	notThere(t, filepath.Join(files, "report.txt"))
 	if info != "" {
 		notThere(t, filepath.Join(info, "report.txt.trashinfo"))
@@ -291,7 +309,7 @@ func TestTrashAndRestore(t *testing.T) {
 	}
 	notThere(t, filepath.Join(home, "proj", "a.txt"))
 	notThere(t, filepath.Join(home, "proj", "dir"))
-	files, info, _ := n.trashDirs()
+	files, info, _ := n.fileEditor().TrashDirs()
 	if fileText(t, filepath.Join(files, "a.txt")) != "first" {
 		t.Fatal("a.txt is not in the trash")
 	}
@@ -343,15 +361,15 @@ func TestRestoreChecksTheGuard(t *testing.T) {
 	skipOnRecycleBin(t)
 	t.Setenv("XDG_DATA_HOME", "")
 	n, home := writeNode(t)
-	files, _, _ := n.trashDirs()
+	files, _, _ := n.fileEditor().TrashDirs()
 	makeFile(t, filepath.Join(files, "evil"), "e")
 	makeFile(t, filepath.Join(home, ".persona", "keep"), "k")
-	for _, id := range []trashID{
+	for _, id := range []machinefile.TrashID{
 		{Name: "evil", Real: filepath.Join(home, ".persona", "evil"), Shown: "x"},
 		{Name: "evil", Real: filepath.Join(t.TempDir(), "evil"), Shown: "x"},
 		{Name: "../../proj", Real: filepath.Join(home, "stolen"), Shown: "x"},
 	} {
-		if _, err := editCall(t, n, "file.restore", map[string]any{"trash_ids": []string{id.encode()}}); err == nil {
+		if _, err := editCall(t, n, "file.restore", map[string]any{"trash_ids": []string{id.Encode()}}); err == nil {
 			t.Errorf("restored %+v", id)
 		}
 	}
@@ -367,7 +385,7 @@ func TestRestoreResolvesParentSymlinksBeforeWriteGuard(t *testing.T) {
 	skipOnRecycleBin(t)
 	t.Setenv("XDG_DATA_HOME", "")
 	n, home := writeNode(t)
-	files, _, _ := n.trashDirs()
+	files, _, _ := n.fileEditor().TrashDirs()
 
 	if err := os.MkdirAll(filepath.Join(home, ".claude"), 0o755); err != nil {
 		t.Fatal(err)
@@ -391,51 +409,51 @@ func TestRestoreResolvesParentSymlinksBeforeWriteGuard(t *testing.T) {
 	makeFile(t, filepath.Join(files, "evil"), "forged-secret")
 	for _, tc := range []struct {
 		name      string
-		id        trashID
+		id        machinefile.TrashID
 		mustAvoid string
 	}{
 		{
 			name:      "home symlink to .netrc",
-			id:        trashID{Name: "evil", Real: filepath.Join(homeLink, ".netrc"), Shown: "~/link/.netrc"},
+			id:        machinefile.TrashID{Name: "evil", Real: filepath.Join(homeLink, ".netrc"), Shown: "~/link/.netrc"},
 			mustAvoid: filepath.Join(home, ".netrc"),
 		},
 		{
 			name:      "home symlink to .ssh",
-			id:        trashID{Name: "evil", Real: filepath.Join(homeLink, ".ssh"), Shown: "~/link/.ssh"},
+			id:        machinefile.TrashID{Name: "evil", Real: filepath.Join(homeLink, ".ssh"), Shown: "~/link/.ssh"},
 			mustAvoid: filepath.Join(home, ".ssh"),
 		},
 		{
 			name:      "home symlink to .persona",
-			id:        trashID{Name: "evil", Real: filepath.Join(homeLink, ".persona"), Shown: "~/link/.persona"},
+			id:        machinefile.TrashID{Name: "evil", Real: filepath.Join(homeLink, ".persona"), Shown: "~/link/.persona"},
 			mustAvoid: filepath.Join(home, ".persona"),
 		},
 		{
 			name:      "home symlink to Library",
-			id:        trashID{Name: "evil", Real: filepath.Join(homeLink, "Library"), Shown: "~/link/Library"},
+			id:        machinefile.TrashID{Name: "evil", Real: filepath.Join(homeLink, "Library"), Shown: "~/link/Library"},
 			mustAvoid: filepath.Join(home, "Library"),
 		},
 		{
 			name:      "home symlink to manager.json",
-			id:        trashID{Name: "evil", Real: filepath.Join(homeLink, "manager.json"), Shown: "~/link/manager.json"},
+			id:        machinefile.TrashID{Name: "evil", Real: filepath.Join(homeLink, "manager.json"), Shown: "~/link/manager.json"},
 			mustAvoid: filepath.Join(home, "manager.json"),
 		},
 		{
 			name:      "claude symlink to .credentials.json",
-			id:        trashID{Name: "evil", Real: filepath.Join(claudeLink, ".credentials.json"), Shown: "~/clink/.credentials.json"},
+			id:        machinefile.TrashID{Name: "evil", Real: filepath.Join(claudeLink, ".credentials.json"), Shown: "~/clink/.credentials.json"},
 			mustAvoid: filepath.Join(home, ".claude", ".credentials.json"),
 		},
 		{
 			name:      "claude symlink to settings.json",
-			id:        trashID{Name: "evil", Real: filepath.Join(claudeLink, "settings.json"), Shown: "~/clink/settings.json"},
+			id:        machinefile.TrashID{Name: "evil", Real: filepath.Join(claudeLink, "settings.json"), Shown: "~/clink/settings.json"},
 			mustAvoid: filepath.Join(home, ".claude", "settings.json"),
 		},
 		{
 			name: "root path",
-			id:   trashID{Name: "evil", Real: string(filepath.Separator), Shown: "/"},
+			id:   machinefile.TrashID{Name: "evil", Real: string(filepath.Separator), Shown: "/"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := editCall(t, n, "file.restore", map[string]any{"trash_ids": []string{tc.id.encode()}}); err == nil {
+			if _, err := editCall(t, n, "file.restore", map[string]any{"trash_ids": []string{tc.id.Encode()}}); err == nil {
 				t.Fatalf("forged restore %s unexpectedly succeeded", tc.name)
 			}
 			if tc.mustAvoid != "" {
@@ -449,8 +467,8 @@ func TestRestoreResolvesParentSymlinksBeforeWriteGuard(t *testing.T) {
 
 	// Positive control: restoring through a benign symlink to a writable directory succeeds at the resolved path.
 	makeFile(t, filepath.Join(files, "ok.txt"), "safe-content")
-	okID := trashID{Name: "ok.txt", Real: filepath.Join(workLink, "ok.txt"), Shown: "~/worklink/ok.txt"}
-	if _, err := editCall(t, n, "file.restore", map[string]any{"trash_ids": []string{okID.encode()}}); err != nil {
+	okID := machinefile.TrashID{Name: "ok.txt", Real: filepath.Join(workLink, "ok.txt"), Shown: "~/worklink/ok.txt"}
+	if _, err := editCall(t, n, "file.restore", map[string]any{"trash_ids": []string{okID.Encode()}}); err != nil {
 		t.Fatalf("benign restore through symlink failed: %v", err)
 	}
 	if fileText(t, filepath.Join(home, "proj", "ok.txt")) != "safe-content" {
@@ -479,7 +497,7 @@ func TestRestoreResolvesParentSymlinksBeforeWriteGuard(t *testing.T) {
 	sshKey := filepath.Join(home2, ".ssh", "id_rsa")
 	makeFile(t, sshKey, "private-ssh-key")
 	makeFile(t, filepath.Join(home2, "proj", "victim.txt"), "victim")
-	files2, _, err := n2.trashDirs()
+	files2, _, err := n2.fileEditor().TrashDirs()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -489,8 +507,8 @@ func TestRestoreResolvesParentSymlinksBeforeWriteGuard(t *testing.T) {
 	if err := os.Symlink(filepath.Join(home2, ".ssh"), files2); err != nil {
 		t.Fatal(err)
 	}
-	stealID := trashID{Name: "id_rsa", Real: filepath.Join(home2, "proj", "stolen"), Shown: "~/proj/stolen"}
-	_, err = editCall(t, n2, "file.restore", map[string]any{"trash_ids": []string{stealID.encode()}})
+	stealID := machinefile.TrashID{Name: "id_rsa", Real: filepath.Join(home2, "proj", "stolen"), Shown: "~/proj/stolen"}
+	_, err = editCall(t, n2, "file.restore", map[string]any{"trash_ids": []string{stealID.Encode()}})
 	wantCode(t, err, proto.CodeReadOnly)
 	notThere(t, filepath.Join(home2, "proj", "stolen"))
 	if fileText(t, sshKey) != "private-ssh-key" {
@@ -502,8 +520,8 @@ func TestRestoreResolvesParentSymlinksBeforeWriteGuard(t *testing.T) {
 		t.Fatal("symlinked trash moved victim.txt")
 	}
 	// machine.storage.purge must also refuse symlinked trash instead of calling os.RemoveAll through it.
-	n2.rememberTrash(stealID.encode(), stealID.Real, 15)
-	purged := n2.purgeOne(proto.StorageTrashID(stealID.encode()))
+	n2.rememberTrash(stealID.Encode(), stealID.Real, 15)
+	purged := n2.purgeOne(proto.StorageTrashID(stealID.Encode()))
 	if purged.Status != proto.StoragePurgeFailed {
 		t.Fatalf("purgeOne through symlinked trash = %+v, want failed", purged)
 	}
@@ -513,7 +531,7 @@ func TestRestoreResolvesParentSymlinksBeforeWriteGuard(t *testing.T) {
 
 	// Renaming ~/.Trash or ~/.local/share/Trash must also be blocked by noWriteDirs.
 	n3, home3 := writeNode(t)
-	files3, _, err := n3.trashDirs()
+	files3, _, err := n3.fileEditor().TrashDirs()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -559,7 +577,7 @@ func TestTrashBatchFailurePutsBack(t *testing.T) {
 	if fileText(t, filepath.Join(home, "proj", "a.txt")) != "a" || fileText(t, filepath.Join(home, "proj", long)) != "long" {
 		t.Fatal("a failed trash batch left files out of place")
 	}
-	files, info, _ := n.trashDirs()
+	files, info, _ := n.fileEditor().TrashDirs()
 	for _, dir := range []string{files, info} {
 		left, err := os.ReadDir(dir)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -571,12 +589,12 @@ func TestTrashBatchFailurePutsBack(t *testing.T) {
 	}
 
 	// What can't go back (its name was taken meanwhile) is named, with the ids the app needs to offer Undo.
-	id, err := n.toTrash(filepath.Join(home, "proj", "a.txt"), "a.txt")
+	id, err := n.fileEditor().ToTrash(filepath.Join(home, "proj", "a.txt"), "a.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
 	makeFile(t, filepath.Join(home, "proj", "a.txt"), "new a")
-	err = n.undoTrash([]map[string]string{{"path": "a.txt", "trash_id": id}}, errors.New("b.txt failed"))
+	err = n.fileEditor().UndoTrash([]map[string]string{{"path": "a.txt", "trash_id": id}}, errors.New("b.txt failed"))
 	var re *rpc.Error
 	if !errors.As(err, &re) || re.Message != "b.txt failed; a.txt is still in the trash" {
 		t.Fatalf("a restore that failed: %v", err)

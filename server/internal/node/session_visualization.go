@@ -8,6 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orca"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orcahost"
+	filelocal "github.com/nwverse/persona/server/internal/node/machineops/local"
 	"github.com/nwverse/persona/server/internal/node/secgate"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
@@ -30,7 +31,7 @@ func (n *Node) visualizationHTML(ctx context.Context, sessionID, itemID string) 
 	src, _ := n.codexSource(sessionID)
 	if page, ok := transcript.OrcaVisualFile(it.Visualization.Path); ok {
 		parent, _, _ := strings.Cut(sessionID, subagentSep)
-		return orcahost.ReadVisual(ctx, orcaClient(), orca.ChatOf(n.orcaChatSessions(), orcaBookPath(), parent, src.thread), page, previewSessionImage)
+		return orcahost.ReadVisual(ctx, orcaClient(), orca.ChatOf(n.orcaChatSessions(), orcaBookPath(), parent, src.thread), page, filelocal.PreviewSessionImage)
 	}
 	if !f.Meta().Codex {
 		return secgate.ReadClaude(f.Where(), sessionID, it.Visualization.Path)

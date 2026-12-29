@@ -328,14 +328,14 @@ func (e *BrowserEngine) Rename(req proto.MachineFileRenameRequest) (*proto.Machi
 	}
 	if caseOnlySameEntry {
 		if err := os.Rename(srcRes.CanonicalLeaf, destRes.CanonicalLeaf); err != nil {
-			return nil, e.host.ExplainRename(srcRes.DisplayPath, e.host.ExplainDenied(destRes.DisplayPath, err))
+			return nil, ExplainRename(srcRes.DisplayPath, e.host.ExplainDenied(destRes.DisplayPath, err))
 		}
 	} else {
 		if err := e.host.RenameExclusive(srcRes.CanonicalLeaf, destRes.CanonicalLeaf); err != nil {
 			if errors.Is(err, os.ErrExist) {
 				return nil, browserExistsError(destRes.Name)
 			}
-			return nil, e.host.ExplainRename(srcRes.DisplayPath, e.host.ExplainDenied(destRes.DisplayPath, err))
+			return nil, ExplainRename(srcRes.DisplayPath, e.host.ExplainDenied(destRes.DisplayPath, err))
 		}
 	}
 

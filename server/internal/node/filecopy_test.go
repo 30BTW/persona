@@ -194,7 +194,7 @@ func TestConcurrentFirstCopyAndZipShareTheEngines(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	copyEng, zipEng := n.copyEng, n.zipEng
+	copyEng, zipEng := n.machineMaker.CopyEngine(), n.machineMaker.ZipEngine()
 	makeFile(t, filepath.Join(home, "proj", "a.txt"), "a")
 	start := make(chan struct{})
 	var wg sync.WaitGroup
@@ -212,7 +212,7 @@ func TestConcurrentFirstCopyAndZipShareTheEngines(t *testing.T) {
 	}
 	close(start)
 	wg.Wait()
-	if copyEng == nil || zipEng == nil || n.copyEng != copyEng || n.zipEng != zipEng {
-		t.Fatalf("engines were made on first use: copy %p -> %p, zip %p -> %p", copyEng, n.copyEng, zipEng, n.zipEng)
+	if copyEng == nil || zipEng == nil || n.machineMaker.CopyEngine() != copyEng || n.machineMaker.ZipEngine() != zipEng {
+		t.Fatalf("engines were made on first use: copy %p -> %p, zip %p -> %p", copyEng, n.machineMaker.CopyEngine(), zipEng, n.machineMaker.ZipEngine())
 	}
 }

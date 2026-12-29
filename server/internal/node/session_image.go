@@ -1,14 +1,12 @@
 package node
 
 import (
-	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 
+	filelocal "github.com/nwverse/persona/server/internal/node/machineops/local"
 	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 // Bound concurrent full-image reads and decodes on the node, even when a chat opens many previews at once.
@@ -37,7 +35,7 @@ func (n *Node) handleSessionImage(ctx context.Context, params json.RawMessage) (
 	if size == 0 {
 		return n.handleMethod(ctx, method, params)
 	}
-	ctx, cancel := context.WithTimeout(ctx, thumbTimeout)
+	ctx, cancel := context.WithTimeout(ctx, filelocal.ThumbTimeout)
 	defer cancel()
 	select {
 	case sessionPreviewSlot <- struct{}{}:
@@ -70,33 +68,5 @@ func (n *Node) handleSessionImage(ctx context.Context, params json.RawMessage) (
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return previewSessionImage(&source, size)
-}
-
-func previewSessionImage(source *proto.Image, size int) (*proto.Image, error) {
-	noPreview := &rpc.Error{Code: proto.CodeNoThumbnail, Message: "no preview for this image"}
-	if source.Data == "" || len(source.Data) > base64.StdEncoding.EncodedLen(thumbMaxSource) {
-		return nil, noPreview
-	}
-	data, err := base64.StdEncoding.DecodeString(source.Data)
-	if err != nil || len(data) > thumbMaxSource {
-		return nil, noPreview
-	}
-	r := bytes.NewReader(data)
-	cfg, format, err := thumbImageConfig(r)
-	if err != nil {
-		return nil, noPreview
-	}
-	preview := &proto.Image{Preview: size, Version: source.ContentVersion()}
-	if max(cfg.Width, cfg.Height) <= size {
-		preview.Mime, preview.Data = "image/"+format, source.Data
-		return preview, nil
-	}
-	thumb, err := decodeRasterThumb(r, format, size)
-	if err != nil {
-		return nil, noPreview
-	}
-	preview.Mime = thumb.Mime
-	preview.Data = base64.StdEncoding.EncodeToString(thumb.Data)
-	return preview, nil
+	return filelocal.PreviewSessionImage(&source, size)
 }

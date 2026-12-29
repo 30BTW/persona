@@ -1,4 +1,4 @@
-package node
+package local
 
 import (
 	"context"
@@ -10,27 +10,27 @@ import (
 
 func TestFsWatchStaleRunCtxDoneDoesNotKillNewerRun(t *testing.T) {
 	dir := t.TempDir()
-	n := &Node{home: dir}
-	n.fsw.every, n.fsw.gitEvery = time.Hour, time.Hour
+	w := newWatchWatcher(t, dir)
+	w.every, w.gitEvery = time.Hour, time.Hour
 
 	ctx2, cancel2 := context.WithCancel(context.Background())
 	defer cancel2()
-	n.fsw.start(ctx2, func(fsChanged) {})
-	defer n.fsw.close()
-	n.fsw.set(n, fsWatchParams{Dirs: []fsWatchDir{{Path: dir, Cwd: dir}}})
+	w.Start(ctx2, func(changedEvent) {})
+	defer w.Close()
+	w.Set(fsWatchParams{Dirs: []fsWatchDir{{Path: dir, Cwd: dir}}})
 
-	n.fsw.mu.Lock()
-	stop2, exited2 := n.fsw.stop, n.fsw.exited
-	n.fsw.mu.Unlock()
+	w.mu.Lock()
+	stop2, exited2 := w.stop, w.exited
+	w.mu.Unlock()
 	if stop2 == nil || exited2 == nil {
 		t.Fatal("newer run did not start")
 	}
 
 	assertRun2Alive := func(label string) {
 		t.Helper()
-		n.fsw.mu.Lock()
-		running, curStop := n.fsw.running, n.fsw.stop
-		n.fsw.mu.Unlock()
+		w.mu.Lock()
+		running, curStop := w.running, w.stop
+		w.mu.Unlock()
 		if !running || curStop != stop2 {
 			t.Fatalf("%s: newer run was clobbered (running=%v, sameStop=%v)", label, running, curStop == stop2)
 		}
@@ -51,7 +51,7 @@ func TestFsWatchStaleRunCtxDoneDoesNotKillNewerRun(t *testing.T) {
 
 	// Deterministic: stale run takes case <-ctx.Done() while run 2 is active.
 	exited1 := make(chan struct{})
-	n.fsw.run(n, ctx1, make(chan struct{}), exited1, time.Hour, time.Hour)
+	w.run(ctx1, make(chan struct{}), exited1, time.Hour, time.Hour)
 	assertRun2Alive("open stale stop")
 
 	// Also exercise the close()+cancel() case where both <-ctx1.Done() and <-stop1 are ready.
@@ -59,31 +59,31 @@ func TestFsWatchStaleRunCtxDoneDoesNotKillNewerRun(t *testing.T) {
 		closedStop := make(chan struct{})
 		close(closedStop)
 		ex := make(chan struct{})
-		n.fsw.run(n, ctx1, closedStop, ex, time.Hour, time.Hour)
+		w.run(ctx1, closedStop, ex, time.Hour, time.Hour)
 		assertRun2Alive("closed stale stop")
 	}
 }
 
 func TestFsWatchStartEndsPreviousRun(t *testing.T) {
 	dir := t.TempDir()
-	n := &Node{home: dir}
-	n.fsw.every, n.fsw.gitEvery = time.Hour, time.Hour
+	w := newWatchWatcher(t, dir)
+	w.every, w.gitEvery = time.Hour, time.Hour
 
 	ctx1, cancel1 := context.WithCancel(context.Background())
 	defer cancel1()
-	n.fsw.start(ctx1, func(fsChanged) {})
+	w.Start(ctx1, func(changedEvent) {})
 	d := fsWatchParams{Dirs: []fsWatchDir{{Path: dir, Cwd: dir}}}
-	n.fsw.set(n, d)
+	w.Set(d)
 
-	n.fsw.mu.Lock()
-	exited1 := n.fsw.exited
-	n.fsw.mu.Unlock()
+	w.mu.Lock()
+	exited1 := w.exited
+	w.mu.Unlock()
 
 	ctx2, cancel2 := context.WithCancel(context.Background())
 	defer cancel2()
 	ev2 := newEvents()
-	n.fsw.start(ctx2, ev2.emit)
-	defer n.fsw.close()
+	w.Start(ctx2, ev2.emit)
+	defer w.Close()
 
 	select {
 	case <-exited1:
@@ -92,11 +92,11 @@ func TestFsWatchStartEndsPreviousRun(t *testing.T) {
 	}
 
 	cancel1()
-	n.fsw.set(n, d)
+	w.Set(d)
 
-	n.fsw.mu.Lock()
-	running, stop2, exited2 := n.fsw.running, n.fsw.stop, n.fsw.exited
-	n.fsw.mu.Unlock()
+	w.mu.Lock()
+	running, stop2, exited2 := w.running, w.stop, w.exited
+	w.mu.Unlock()
 	if !running || exited2 == exited1 {
 		t.Fatalf("new connection did not spawn a fresh run (running=%v, sameExited=%v)", running, exited2 == exited1)
 	}
@@ -104,7 +104,7 @@ func TestFsWatchStartEndsPreviousRun(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "fresh.txt"), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	n.fsw.poll(n, ctx2, stop2, time.Hour, time.Hour)
+	w.poll(ctx2, stop2, time.Hour, time.Hour)
 	if c := ev2.next(t); len(c.Dirs) != 1 || c.Dirs[0] != dir {
 		t.Fatalf("new run event = %+v", c)
 	}
@@ -112,24 +112,24 @@ func TestFsWatchStartEndsPreviousRun(t *testing.T) {
 
 func TestFsWatchSetAfterCloseDoesNotResurrectRun(t *testing.T) {
 	dir := t.TempDir()
-	n := &Node{home: dir}
-	n.fsw.every, n.fsw.gitEvery = time.Hour, time.Hour
+	w := newWatchWatcher(t, dir)
+	w.every, w.gitEvery = time.Hour, time.Hour
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	ev := newEvents()
-	n.fsw.start(ctx, ev.emit)
-	n.fsw.close()
+	w.Start(ctx, ev.emit)
+	w.Close()
 
 	// Matches Node.Serve LIFO defers: close() runs before cancel(), while an RPC handler may still call set().
-	n.fsw.set(n, fsWatchParams{
+	w.Set(fsWatchParams{
 		Dirs: []fsWatchDir{{Path: dir, Cwd: dir}},
 		Git:  []string{dir},
 	})
 
-	n.fsw.mu.Lock()
-	running, dirsLen, gitLen := n.fsw.running, len(n.fsw.dirs), len(n.fsw.git)
-	n.fsw.mu.Unlock()
+	w.mu.Lock()
+	running, dirsLen, gitLen := w.running, len(w.dirs), len(w.git)
+	w.mu.Unlock()
 	if running || dirsLen != 0 || gitLen != 0 {
 		t.Fatalf("set after close resurrected watcher: running=%v dirs=%d git=%d", running, dirsLen, gitLen)
 	}
@@ -146,23 +146,23 @@ func TestFsWatchStoppedPollDoesNotMutateOrEmit(t *testing.T) {
 	if err := os.Mkdir(watched, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	n := &Node{home: dir}
-	n.fsw.every, n.fsw.gitEvery = time.Hour, time.Hour
+	w := newWatchWatcher(t, dir)
+	w.every, w.gitEvery = time.Hour, time.Hour
 
 	ctx1, cancel1 := context.WithCancel(context.Background())
 	defer cancel1()
-	n.fsw.start(ctx1, func(fsChanged) {})
+	w.Start(ctx1, func(changedEvent) {})
 	d := fsWatchDir{Path: watched, Cwd: dir}
-	n.fsw.set(n, fsWatchParams{Dirs: []fsWatchDir{d}})
+	w.Set(fsWatchParams{Dirs: []fsWatchDir{d}})
 
-	n.fsw.mu.Lock()
-	stop1 := n.fsw.stop
+	w.mu.Lock()
+	stop1 := w.stop
 	entered, release := make(chan struct{}), make(chan struct{})
-	n.fsw.beforePollCommit = func() {
+	w.beforePollCommit = func() {
 		close(entered)
 		<-release
 	}
-	n.fsw.mu.Unlock()
+	w.mu.Unlock()
 
 	// Modify watched while run1 is alive, then start run1's poll so it passes the entry guard and scans
 	// the changed directory before pausing right before the locked commit check.
@@ -172,37 +172,37 @@ func TestFsWatchStoppedPollDoesNotMutateOrEmit(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		n.fsw.poll(n, ctx1, stop1, time.Hour, time.Hour)
+		w.poll(ctx1, stop1, time.Hour, time.Hour)
 	}()
 	<-entered
 
 	// Clear the test gate under mu, then close run1 and start run2 watching the same directory with a fresh baseline.
-	n.fsw.mu.Lock()
-	n.fsw.beforePollCommit = nil
-	n.fsw.mu.Unlock()
-	n.fsw.close()
+	w.mu.Lock()
+	w.beforePollCommit = nil
+	w.mu.Unlock()
+	w.Close()
 
 	ctx2, cancel2 := context.WithCancel(context.Background())
 	defer cancel2()
 	ev2 := newEvents()
-	n.fsw.start(ctx2, ev2.emit)
-	defer n.fsw.close()
+	w.Start(ctx2, ev2.emit)
+	defer w.Close()
 	if err := os.WriteFile(filepath.Join(watched, "b.txt"), []byte("bb"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	n.fsw.set(n, fsWatchParams{Dirs: []fsWatchDir{d}})
+	w.Set(fsWatchParams{Dirs: []fsWatchDir{d}})
 
-	n.fsw.mu.Lock()
-	sig2 := n.fsw.dirs[d].sig
-	n.fsw.mu.Unlock()
+	w.mu.Lock()
+	sig2 := w.dirs[d].sig
+	w.mu.Unlock()
 
 	// Resume run1's in-flight poll into the post-scan commit guard.
 	close(release)
 	<-done
 
-	n.fsw.mu.Lock()
-	gotSig := n.fsw.dirs[d].sig
-	n.fsw.mu.Unlock()
+	w.mu.Lock()
+	gotSig := w.dirs[d].sig
+	w.mu.Unlock()
 	if gotSig != sig2 {
 		t.Fatalf("stopped poll mutated newer run baseline: got %q, want %q", gotSig, sig2)
 	}
@@ -222,57 +222,57 @@ func TestFsWatchInFlightPollDoesNotClobberReaddedBaseline(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	n := &Node{home: dir}
-	n.fsw.every, n.fsw.gitEvery = time.Hour, time.Hour
+	w := newWatchWatcher(t, dir)
+	w.every, w.gitEvery = time.Hour, time.Hour
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	ev := newEvents()
-	n.fsw.start(ctx, ev.emit)
-	defer n.fsw.close()
+	w.Start(ctx, ev.emit)
+	defer w.Close()
 
 	keep := fsWatchDir{Path: keepDir, Cwd: dir}
 	target := fsWatchDir{Path: targetDir, Cwd: dir}
-	n.fsw.set(n, fsWatchParams{Dirs: []fsWatchDir{keep, target}})
+	w.Set(fsWatchParams{Dirs: []fsWatchDir{keep, target}})
 
-	n.fsw.mu.Lock()
-	stop := n.fsw.stop
+	w.mu.Lock()
+	stop := w.stop
 	entered, release := make(chan struct{}), make(chan struct{})
-	n.fsw.beforePollCommit = func() {
+	w.beforePollCommit = func() {
 		close(entered)
 		<-release
 	}
-	n.fsw.mu.Unlock()
+	w.mu.Unlock()
 
 	// Run poll on the same active run; it scans target before target is removed and re-added.
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		n.fsw.poll(n, ctx, stop, time.Hour, time.Hour)
+		w.poll(ctx, stop, time.Hour, time.Hour)
 	}()
 	<-entered
 
-	n.fsw.mu.Lock()
-	n.fsw.beforePollCommit = nil
-	n.fsw.mu.Unlock()
+	w.mu.Lock()
+	w.beforePollCommit = nil
+	w.mu.Unlock()
 
 	// Keep the same run alive with keepDir while removing targetDir, modifying it, and re-adding it with a fresh baseline.
-	n.fsw.set(n, fsWatchParams{Dirs: []fsWatchDir{keep}})
+	w.Set(fsWatchParams{Dirs: []fsWatchDir{keep}})
 	if err := os.WriteFile(filepath.Join(targetDir, "new.txt"), []byte("fresh"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	n.fsw.set(n, fsWatchParams{Dirs: []fsWatchDir{keep, target}})
+	w.Set(fsWatchParams{Dirs: []fsWatchDir{keep, target}})
 
-	n.fsw.mu.Lock()
-	freshSig := n.fsw.dirs[target].sig
-	n.fsw.mu.Unlock()
+	w.mu.Lock()
+	freshSig := w.dirs[target].sig
+	w.mu.Unlock()
 
 	close(release)
 	<-done
 
-	n.fsw.mu.Lock()
-	gotSig := n.fsw.dirs[target].sig
-	n.fsw.mu.Unlock()
+	w.mu.Lock()
+	gotSig := w.dirs[target].sig
+	w.mu.Unlock()
 	if gotSig != freshSig {
 		t.Fatalf("in-flight poll rolled back re-added baseline: got %q, want %q", gotSig, freshSig)
 	}
@@ -291,16 +291,16 @@ func TestFsWatchStaleSetAcrossReconnectIgnored(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	n := &Node{home: dir}
-	n.fsw.every, n.fsw.gitEvery = time.Hour, time.Hour
+	w := newWatchWatcher(t, dir)
+	w.every, w.gitEvery = time.Hour, time.Hour
 
 	ctx1, cancel1 := context.WithCancel(context.Background())
 	defer cancel1()
-	n.fsw.start(ctx1, func(fsChanged) {})
+	w.Start(ctx1, func(changedEvent) {})
 
 	entered, release := make(chan struct{}), make(chan struct{})
-	n.fsw.mu.Lock()
-	n.fsw.beforeSet = func() {
+	w.mu.Lock()
+	w.beforeSet = func() {
 		select {
 		case <-entered:
 		default:
@@ -308,30 +308,30 @@ func TestFsWatchStaleSetAcrossReconnectIgnored(t *testing.T) {
 			<-release
 		}
 	}
-	n.fsw.mu.Unlock()
+	w.mu.Unlock()
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		n.fsw.set(n, fsWatchParams{Dirs: []fsWatchDir{{Path: oldDir, Cwd: dir}}, Generation: 5})
+		w.Set(fsWatchParams{Dirs: []fsWatchDir{{Path: oldDir, Cwd: dir}}, Generation: 5})
 	}()
 	<-entered
 
-	n.fsw.close()
+	w.Close()
 	ctx2, cancel2 := context.WithCancel(context.Background())
 	defer cancel2()
-	n.fsw.start(ctx2, func(fsChanged) {})
-	defer n.fsw.close()
-	n.fsw.set(n, fsWatchParams{Dirs: []fsWatchDir{{Path: freshDir, Cwd: dir}}, Generation: 1})
+	w.Start(ctx2, func(changedEvent) {})
+	defer w.Close()
+	w.Set(fsWatchParams{Dirs: []fsWatchDir{{Path: freshDir, Cwd: dir}}, Generation: 1})
 
 	close(release)
 	<-done
 
-	n.fsw.mu.Lock()
-	defer n.fsw.mu.Unlock()
-	if len(n.fsw.dirs) != 1 || n.fsw.generation != 1 {
-		t.Fatalf("stale reconnect set corrupted watcher: dirs=%v gen=%d", n.fsw.dirs, n.fsw.generation)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if len(w.dirs) != 1 || w.generation != 1 {
+		t.Fatalf("stale reconnect set corrupted watcher: dirs=%v gen=%d", w.dirs, w.generation)
 	}
-	for d := range n.fsw.dirs {
+	for d := range w.dirs {
 		if d.Path != freshDir {
 			t.Fatalf("watched dir = %q, want %q", d.Path, freshDir)
 		}

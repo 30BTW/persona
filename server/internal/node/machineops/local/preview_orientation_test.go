@@ -1,4 +1,4 @@
-package node
+package local
 
 import (
 	"bytes"
@@ -15,7 +15,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/node/workspace"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -90,7 +89,7 @@ func assertThumbCorners(t *testing.T, th *proto.FileThumb, w, h int, corners [4]
 	for i, p := range []image.Point{{w / 4, h / 4}, {3 * w / 4, h / 4}, {w / 4, 3 * h / 4}, {3 * w / 4, 3 * h / 4}} {
 		got := color.NRGBAModel.Convert(img.At(p.X, p.Y)).(color.NRGBA)
 		want := thumbCornerColors[corners[i]]
-		if abs(int(got.R)-int(want.R)) > 20 || abs(int(got.G)-int(want.G)) > 20 || abs(int(got.B)-int(want.B)) > 20 {
+		if thumbAbs(int(got.R)-int(want.R)) > 20 || thumbAbs(int(got.G)-int(want.G)) > 20 || thumbAbs(int(got.B)-int(want.B)) > 20 {
 			t.Errorf("corner %d = %v, want near %v", i, got, want)
 		}
 	}
@@ -106,7 +105,7 @@ func TestThumbnailJPEGOrientations(t *testing.T) {
 			for _, scaled := range []bool{false, true} {
 				t.Run(fmt.Sprintf("%s/%d/scaled=%t", order, orientation, scaled), func(t *testing.T) {
 					dir := t.TempDir()
-					n := &Node{home: dir}
+					n := NewFiles(thumbTestHost{knowledgeTestHost: knowledgeTestHost{home: dir}}, thumbTestHost{knowledgeTestHost: knowledgeTestHost{home: dir}}, thumbTestHost{knowledgeTestHost: knowledgeTestHost{home: dir}}, thumbTestHost{knowledgeTestHost: knowledgeTestHost{home: dir}})
 					w, h, size := 60, 30, 128
 					if scaled {
 						w, h, size = 240, 120, 64
@@ -120,7 +119,7 @@ func TestThumbnailJPEGOrientations(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					th, err := n.fileThumb(context.Background(), proto.FileThumbRequest{Path: path, Size: size})
+					th, err := n.FileThumb(context.Background(), proto.FileThumbRequest{Path: path, Size: size})
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -147,7 +146,7 @@ func TestThumbnailJPEGOrientations(t *testing.T) {
 
 func TestThumbnailProcessingVersionInvalidatesOldETags(t *testing.T) {
 	dir := t.TempDir()
-	n := &Node{home: dir}
+	n := NewFiles(thumbTestHost{knowledgeTestHost: knowledgeTestHost{home: dir}}, thumbTestHost{knowledgeTestHost: knowledgeTestHost{home: dir}}, thumbTestHost{knowledgeTestHost: knowledgeTestHost{home: dir}}, thumbTestHost{knowledgeTestHost: knowledgeTestHost{home: dir}})
 	path := filepath.Join(dir, "portrait.jpg")
 	source := jpegWithSegments(cornerJPEG(t, 60, 30), thumbEXIF(binary.LittleEndian, 6))
 	if err := os.WriteFile(path, source, 0600); err != nil {
@@ -157,11 +156,11 @@ func TestThumbnailProcessingVersionInvalidatesOldETags(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	oldETag := fmt.Sprintf("%s-%d", workspace.FileRevision(st), 128)
+	oldETag := fmt.Sprintf("%s-%d", revisionOf(st), 128)
 	old := &proto.FileThumb{ETag: oldETag, Mime: "image/jpeg", Data: []byte("old sideways thumbnail")}
-	thumbCache.put(path+"\x00"+oldETag, old)
+	thumbCachePut(path+"\x00"+oldETag, old)
 	request := proto.FileThumbRequest{Path: path, Size: 128, ETag: oldETag}
-	th, err := n.fileThumb(context.Background(), request)
+	th, err := n.FileThumb(context.Background(), request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,19 +169,19 @@ func TestThumbnailProcessingVersionInvalidatesOldETags(t *testing.T) {
 		t.Fatalf("processing change kept the old ETag: %q", th.ETag)
 	}
 	request.ETag = th.ETag
-	conditional, err := n.fileThumb(context.Background(), request)
+	conditional, err := n.FileThumb(context.Background(), request)
 	if err != nil || !conditional.NotModified || len(conditional.Data) != 0 || conditional.ETag != th.ETag {
 		t.Fatalf("current validator = %+v, %v", conditional, err)
 	}
 	for _, etag := range []string{"", oldETag, "opaque-unrelated-validator"} {
 		request.ETag = etag
-		again, err := n.fileThumb(context.Background(), request)
+		again, err := n.FileThumb(context.Background(), request)
 		if err != nil || again.NotModified || again.ETag != th.ETag || !bytes.Equal(again.Data, th.Data) {
 			t.Fatalf("unmatched validator %q = %+v, %v", etag, again, err)
 		}
 	}
 	request.Size, request.ETag = 32, th.ETag
-	small, err := n.fileThumb(context.Background(), request)
+	small, err := n.FileThumb(context.Background(), request)
 	if err != nil || small.ETag == th.ETag {
 		t.Fatalf("different size reused validator: %+v, %v", small, err)
 	}
@@ -193,7 +192,7 @@ func TestThumbnailJPEGFailureCanBeRetried(t *testing.T) {
 	// No system thumbnail tool may turn a corrupt JPEG into a platform-specific icon.
 	t.Setenv("PATH", t.TempDir())
 	dir := t.TempDir()
-	n := &Node{home: dir}
+	n := NewFiles(thumbTestHost{knowledgeTestHost: knowledgeTestHost{home: dir}}, thumbTestHost{knowledgeTestHost: knowledgeTestHost{home: dir}}, thumbTestHost{knowledgeTestHost: knowledgeTestHost{home: dir}}, thumbTestHost{knowledgeTestHost: knowledgeTestHost{home: dir}})
 	path := filepath.Join(dir, "retry.jpg")
 	source := jpegWithSegments(cornerJPEG(t, 60, 30), thumbEXIF(binary.BigEndian, 8))
 	broken := bytes.Clone(source)
@@ -206,7 +205,7 @@ func TestThumbnailJPEGFailureCanBeRetried(t *testing.T) {
 		t.Fatal(err)
 	}
 	request := proto.FileThumbRequest{Path: path, Size: 128}
-	_, err = n.fileThumb(context.Background(), request)
+	_, err = n.FileThumb(context.Background(), request)
 	var re *rpc.Error
 	if !errors.As(err, &re) || re.Code != proto.CodeNoThumbnail {
 		t.Fatalf("corrupt JPEG: %v", err)
@@ -218,10 +217,10 @@ func TestThumbnailJPEGFailureCanBeRetried(t *testing.T) {
 		t.Fatal(err)
 	}
 	after, err := os.Stat(path)
-	if err != nil || workspace.FileRevision(after) != workspace.FileRevision(before) {
+	if err != nil || revisionOf(after) != revisionOf(before) {
 		t.Fatalf("retry requires the same source revision: %v", err)
 	}
-	th, err := n.fileThumb(context.Background(), request)
+	th, err := n.FileThumb(context.Background(), request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,7 +239,7 @@ func TestThumbnailJPEGFailureCanBeRetried(t *testing.T) {
 		t.Fatal(err)
 	}
 	otherStat, err := os.Stat(otherPath)
-	if err != nil || workspace.FileRevision(otherStat) != workspace.FileRevision(st) {
+	if err != nil || revisionOf(otherStat) != revisionOf(st) {
 		t.Fatalf("test requires equal source revisions: %v", err)
 	}
 	var wg sync.WaitGroup
@@ -250,7 +249,7 @@ func TestThumbnailJPEGFailureCanBeRetried(t *testing.T) {
 			if i%2 == 1 {
 				p, w, h, corners = otherPath, 60, 30, [4]int{1, 0, 3, 2}
 			}
-			got, err := n.fileThumb(context.Background(), proto.FileThumbRequest{Path: p, Size: 128})
+			got, err := n.FileThumb(context.Background(), proto.FileThumbRequest{Path: p, Size: 128})
 			if err != nil {
 				t.Error(err)
 				return
@@ -304,7 +303,7 @@ func TestThumbnailJPEGMetadataFallback(t *testing.T) {
 			if err := os.WriteFile(path, source, 0600); err != nil {
 				t.Fatal(err)
 			}
-			th, err := (&Node{home: dir}).fileThumb(context.Background(), proto.FileThumbRequest{Path: path, Size: 128})
+			th, err := NewFiles(thumbTestHost{knowledgeTestHost: knowledgeTestHost{home: dir}}, thumbTestHost{knowledgeTestHost: knowledgeTestHost{home: dir}}, thumbTestHost{knowledgeTestHost: knowledgeTestHost{home: dir}}, thumbTestHost{knowledgeTestHost: knowledgeTestHost{home: dir}}).FileThumb(context.Background(), proto.FileThumbRequest{Path: path, Size: 128})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -381,12 +380,12 @@ func TestThumbnailJPEGSourceLimit(t *testing.T) {
 	if err := os.WriteFile(path, jpegWithSegments(cornerJPEG(t, 60, 30), thumbEXIF(binary.LittleEndian, 6)), 0600); err != nil {
 		t.Fatal(err)
 	}
-	n := &Node{home: dir}
+	n := NewFiles(thumbTestHost{knowledgeTestHost: knowledgeTestHost{home: dir}}, thumbTestHost{knowledgeTestHost: knowledgeTestHost{home: dir}}, thumbTestHost{knowledgeTestHost: knowledgeTestHost{home: dir}}, thumbTestHost{knowledgeTestHost: knowledgeTestHost{home: dir}})
 	request := proto.FileThumbRequest{Path: path, Size: 128}
 	if err := os.Truncate(path, thumbMaxSource+1); err != nil {
 		t.Fatal(err)
 	}
-	_, err := n.fileThumb(context.Background(), request)
+	_, err := n.FileThumb(context.Background(), request)
 	var re *rpc.Error
 	if !errors.As(err, &re) || re.Code != proto.CodeNoThumbnail {
 		t.Fatalf("oversized JPEG: %v", err)
@@ -394,7 +393,7 @@ func TestThumbnailJPEGSourceLimit(t *testing.T) {
 	if err := os.Truncate(path, thumbMaxSource); err != nil {
 		t.Fatal(err)
 	}
-	th, err := n.fileThumb(context.Background(), request)
+	th, err := n.FileThumb(context.Background(), request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -431,3 +430,12 @@ func FuzzJPEGThumbOrientation(f *testing.F) {
 		}
 	})
 }
+
+func thumbAbs(x int) int {
+	if x < 0 {
+		return -x
+	}
+	return x
+}
+
+func revisionOf(st os.FileInfo) string { return thumbTestHost{}.FileRevision(st) }

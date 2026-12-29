@@ -91,7 +91,7 @@ func TestMachineFilesWriteCASAtomicModeAndGuards(t *testing.T) {
 	hasSymlinks := os.Symlink(outsideFile, filepath.Join(root, "escape-link.txt")) == nil
 
 	n := &Node{home: home}
-	eng := n.browserEngine()
+	eng := filelocal.NewBrowserEngine(browserHost{n: n})
 
 	// Preview supplies editable flag + SHA256 + mtime for CAS.
 	prev, err := eng.Preview(proto.MachineFilePreviewRequest{Path: notes, Root: root})
@@ -281,7 +281,7 @@ func TestMachineFilesRefusesProtectedAncestorRelocationAndPlanting(t *testing.T)
 	mustWrite(filepath.Join("staged", ".credentials.json"), `{"token":"planted"}`)
 
 	n := &Node{home: home}
-	eng := n.browserEngine()
+	eng := filelocal.NewBrowserEngine(browserHost{n: n})
 
 	// 1. Relocating any protected ancestor or state/manager directory out from under its guard must be refused,
 	// even with ConfirmSensitive=true.
@@ -338,7 +338,7 @@ func TestMachineFilesRefusesProtectedAncestorRelocationAndPlanting(t *testing.T)
 		t.Fatal(err)
 	}
 	pn := &Node{home: plantHome}
-	peng := pn.browserEngine()
+	peng := filelocal.NewBrowserEngine(browserHost{n: pn})
 	for _, dst := range []string{
 		filepath.Join(plantHome, ".persona"),
 		filepath.Join(plantHome, ".claude"),
@@ -521,7 +521,7 @@ func TestMachineFilesUploadRetiredAndLimitTranslation(t *testing.T) {
 		t.Fatalf("upload begin: %v", err)
 	}
 	upID := res.(*proto.MachineFileUploadBeginResponse).UploadID
-	n.mfUps.abortAll()
+	n.mfUps.reg.AbortAll()
 	chunkRaw, _ := json.Marshal(proto.MachineFileUploadChunkRequest{UploadID: upID, Offset: 0, Data: []byte("abc")})
 	if _, err := n.handleMachineFiles(ctx, proto.MethodMachineFilesUploadChunk, chunkRaw); !errors.Is(err, filelocal.UploadRetired) {
 		t.Fatalf("upload chunk after abortAll: got %v, want filelocal.UploadRetired", err)

@@ -1,8 +1,9 @@
-package node
+package local
 
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"image"
@@ -26,7 +27,6 @@ import (
 	_ "golang.org/x/image/webp"
 
 	"github.com/nwverse/persona/server/internal/imageorient"
-	"github.com/nwverse/persona/server/internal/node/workspace"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -35,7 +35,7 @@ const (
 	thumbMaxSource = 64 << 20  // bigger images are not decoded here (a system tool may still draw them)
 	thumbMaxPixels = 100 << 20 // decoded size bound: width × height
 	thumbMaxSVG    = 4 << 20
-	thumbTimeout   = 25 * time.Second // the hub waits 30
+	ThumbTimeout   = 25 * time.Second // the hub waits 30
 	thumbCacheSize = 128
 	// Bump when processing changes so clients revalidate thumbnails drawn by an older node.
 	thumbProcessingVersion = "v2"
@@ -73,19 +73,19 @@ func (c *thumbs) put(key string, t *proto.FileThumb) {
 // fileThumb draws a file's thumbnail: images decoded here, anything else by the system's tools (Quick Look on a
 // Mac: PDF, Office, iWork, HEIC, video; pdftoppm / ffmpeg elsewhere when installed). One version of a file at one
 // size is drawn once (thumbCache) and named by its ETag.
-func (n *Node) fileThumb(ctx context.Context, p proto.FileThumbRequest) (*proto.FileThumb, error) {
+func (fs *Files) FileThumb(ctx context.Context, p proto.FileThumbRequest) (*proto.FileThumb, error) {
 	size := p.Size
 	if size == 0 {
 		size = proto.ThumbDefault
 	}
 	size = max(proto.ThumbMin, min(size, proto.ThumbMax))
-	path, f, st, err := n.openRegular(p.Path, p.Cwd)
+	path, f, st, err := fs.OpenRegular(p.Path, p.Cwd)
 	if err != nil {
 		return nil, err
 	}
-	head := workspace.ReadHead(f)
+	head := fs.meta.ReadHead(f)
 	f.Close()
-	etag := fmt.Sprintf("%s-%s-%d", thumbProcessingVersion, workspace.FileRevision(st), size)
+	etag := fmt.Sprintf("%s-%s-%d", thumbProcessingVersion, fs.meta.FileRevision(st), size)
 	if p.ETag == etag {
 		return &proto.FileThumb{ETag: etag, NotModified: true}, nil
 	}
@@ -93,9 +93,9 @@ func (n *Node) fileThumb(ctx context.Context, p proto.FileThumbRequest) (*proto.
 	if t := thumbCache.get(key); t != nil {
 		return t, nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, thumbTimeout)
+	ctx, cancel := context.WithTimeout(ctx, ThumbTimeout)
 	defer cancel()
-	m := workspace.FileMime(path, head)
+	m := fs.meta.FileMime(path, head)
 	var t *proto.FileThumb
 	switch {
 	case m == "image/svg+xml" && st.Size() <= thumbMaxSVG:
@@ -115,6 +115,7 @@ func (n *Node) fileThumb(ctx context.Context, p proto.FileThumbRequest) (*proto.
 }
 
 // decodeThumb scales an image Go can decode (PNG, JPEG, GIF, WebP, BMP, TIFF) to fit size.
+// decodeThumb draws a thumbnail through the cache and system tools.
 func decodeThumb(path string, size int) (*proto.FileThumb, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -229,7 +230,7 @@ const toolBackoff = 5 * time.Minute
 
 var toolTimeout = 12 * time.Second // a var for tests
 
-var runCmd = func(cmd *exec.Cmd) error { return cmd.Run() } // a var for tests: they count the tools started
+var runCmd = func(cmd *exec.Cmd) error { return cmd.Run() }
 
 // toolThumb asks the system to draw the file into a temporary folder: Quick Look on a Mac, else pdftoppm for a
 // PDF and ffmpeg for a video when the machine has them. The picture it leaves is scaled again to size.
@@ -296,8 +297,48 @@ func runTool(ctx context.Context, name string, args ...string) bool {
 	return err == nil
 }
 
-// jpegThumbOrientation reads headers only, within the thumbnail source-size bound. Bad metadata means identity.
+// JPEGThumbOrientation reads headers only, within the thumbnail source-size bound. Bad metadata means identity.
 func jpegThumbOrientation(src io.Reader) int { return imageorient.JPEG(src, thumbMaxSource) }
 
 // orientedThumb presents display coordinates to the scaler without allocating another full-size image.
 type orientedThumb = imageorient.Image
+
+// PreviewSessionImage renders a base64 session image down to size using the
+// same decoder as file thumbnails.
+func PreviewSessionImage(source *proto.Image, size int) (*proto.Image, error) {
+	noPreview := &rpc.Error{Code: proto.CodeNoThumbnail, Message: "no preview for this image"}
+	if source.Data == "" || len(source.Data) > base64.StdEncoding.EncodedLen(thumbMaxSource) {
+		return nil, noPreview
+	}
+	data, err := base64.StdEncoding.DecodeString(source.Data)
+	if err != nil || len(data) > thumbMaxSource {
+		return nil, noPreview
+	}
+	r := bytes.NewReader(data)
+	cfg, format, err := thumbImageConfig(r)
+	if err != nil {
+		return nil, noPreview
+	}
+	preview := &proto.Image{Preview: size, Version: source.ContentVersion()}
+	if max(cfg.Width, cfg.Height) <= size {
+		preview.Mime, preview.Data = "image/"+format, source.Data
+		return preview, nil
+	}
+	thumb, err := decodeRasterThumb(r, format, size)
+	if err != nil {
+		return nil, noPreview
+	}
+	preview.Mime = thumb.Mime
+	preview.Data = base64.StdEncoding.EncodeToString(thumb.Data)
+	return preview, nil
+}
+
+// ThumbCachePut seeds the shared thumbnail cache for tests that exercise
+// cache validation across orientations.
+func thumbCachePut(key string, t *proto.FileThumb) { thumbCache.put(key, t) }
+
+func resetToolBlock() {
+	tools.mu.Lock()
+	tools.blockedUntil = time.Time{}
+	tools.mu.Unlock()
+}

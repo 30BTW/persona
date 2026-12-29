@@ -8,19 +8,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
-)
 
-func resetFinds(t *testing.T) {
-	t.Helper()
-	finds.Reset()
-	was := finds.TTL
-	finds.TTL = 0 // each test lists afresh unless it sets its own
-	t.Cleanup(func() {
-		finds.TTL = was
-		finds.Reset()
-	})
-}
+	filelocal "github.com/nwverse/persona/server/internal/node/machineops/local"
+)
 
 func putFiles(t *testing.T, root string, rels ...string) {
 	t.Helper()
@@ -35,6 +25,8 @@ func putFiles(t *testing.T, root string, rels ...string) {
 	}
 }
 
+// TestFindFilesGuard exercises the read-secret and iCloud guards through the
+// local owner over the root host. The rule details live in machineops/local.
 func gitEnv(t *testing.T) {
 	t.Helper()
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
@@ -46,12 +38,11 @@ func gitEnv(t *testing.T) {
 }
 
 func TestFindFilesGuard(t *testing.T) {
-	resetFinds(t)
 	home := t.TempDir()
 	n := &Node{home: home}
 	putFiles(t, home, "proj/ok.txt", "proj/id_rsa", "proj/keys/id_ed25519", ".ssh/config", ".aws/credentials", ".netrc", "doc.md")
 
-	res, err := n.findFiles(context.Background(), home, 0)
+	res, err := n.filesService().FindFiles(context.Background(), home, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,61 +55,29 @@ func TestFindFilesGuard(t *testing.T) {
 		t.Fatalf("ordinary files missing: %v", res.Files)
 	}
 
-	// the folders the guard refuses whole, and what is not a folder
-	if _, err := n.findFiles(context.Background(), filepath.Join(home, ".ssh"), 0); err == nil {
+	if _, err := n.filesService().FindFiles(context.Background(), filepath.Join(home, ".ssh"), 0); err == nil {
 		t.Error("a secrets folder was listed")
 	}
-	if _, err := n.findFiles(context.Background(), "/Users/x/Library/Mobile Documents/com~apple~CloudDocs", 0); err == nil || !strings.Contains(err.Error(), "iCloud") {
+	if _, err := n.filesService().FindFiles(context.Background(), "/Users/x/Library/Mobile Documents/com~apple~CloudDocs", 0); err == nil || !strings.Contains(err.Error(), "iCloud") {
 		t.Errorf("iCloud: %v", err)
 	}
-	if _, err := n.findFiles(context.Background(), filepath.Join(home, "doc.md"), 0); err == nil {
+	if _, err := n.filesService().FindFiles(context.Background(), filepath.Join(home, "doc.md"), 0); err == nil {
 		t.Error("a file was listed as a folder")
 	}
-	if _, err := n.findFiles(context.Background(), filepath.Join(home, "missing"), 0); err == nil {
+	if _, err := n.filesService().FindFiles(context.Background(), filepath.Join(home, "missing"), 0); err == nil {
 		t.Error("a missing folder was listed")
 	}
-	if _, err := n.findFiles(context.Background(), "", 0); err == nil {
+	if _, err := n.filesService().FindFiles(context.Background(), "", 0); err == nil {
 		t.Error("an empty path was listed")
 	}
-	// a link into a secrets folder is refused before it is looked at
 	if err := os.Symlink(filepath.Join(home, ".ssh"), filepath.Join(home, "sneak")); err == nil {
-		if _, err := n.findFiles(context.Background(), filepath.Join(home, "sneak"), 0); err == nil {
+		if _, err := n.filesService().FindFiles(context.Background(), filepath.Join(home, "sneak"), 0); err == nil {
 			t.Error("a link to a secrets folder was listed")
 		}
 	}
 }
 
-func TestFindFilesCachesBriefly(t *testing.T) {
-	resetFinds(t)
-	finds.TTL = time.Hour
-	root := t.TempDir()
-	n := &Node{home: root}
-	dir := filepath.Join(root, "d")
-	putFiles(t, dir, "one.txt")
-	first, err := n.findFiles(context.Background(), dir, 0)
-	if err != nil || len(first.Files) != 1 {
-		t.Fatalf("first = %+v, %v", first, err)
-	}
-	putFiles(t, dir, "two.txt")
-	again, _ := n.findFiles(context.Background(), dir, 0)
-	if len(again.Files) != 1 {
-		t.Fatalf("a list inside its TTL is reused: %v", again.Files)
-	}
-	// a caller must not be able to change what the cache holds
-	again.Files[0] = "changed"
-	third, _ := n.findFiles(context.Background(), dir, 0)
-	if third.Files[0] != "one.txt" {
-		t.Fatalf("cache was changed through a result: %v", third.Files)
-	}
-	finds.TTL = 0
-	fresh, _ := n.findFiles(context.Background(), dir, 0)
-	if len(fresh.Files) != 2 {
-		t.Fatalf("past its TTL the directory is listed again: %v", fresh.Files)
-	}
-}
-
 func TestFindFilesAsRPC(t *testing.T) {
-	resetFinds(t)
 	root := t.TempDir()
 	n := &Node{home: root, state: newState()}
 	putFiles(t, root, "w/a.txt", "w/b/c.txt")
@@ -127,8 +86,30 @@ func TestFindFilesAsRPC(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, ok := out.(*FindResult)
+	res, ok := out.(*filelocal.FindResult)
 	if !ok || !slices.Equal(res.Files, []string{"a.txt", "b/c.txt"}) {
 		t.Fatalf("fs.find = %#v", out)
+	}
+}
+
+// A relative folder is made absolute for the guard; the answer names it as it was asked.
+func TestFindFilesDotCwdKeptInResponse(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "proj")
+	putFiles(t, dir, "a.txt")
+	n := &Node{home: root, state: newState()}
+	t.Chdir(dir)
+
+	out, err := n.handleMethod(context.Background(), methodFsFind,
+		json.RawMessage(`{"cwd":".","limit":10}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, ok := out.(*filelocal.FindResult)
+	if !ok || res.Cwd != "." {
+		t.Fatalf("fs.find = %#v", out)
+	}
+	if !slices.Equal(res.Files, []string{"a.txt"}) {
+		t.Fatalf("files = %v", res.Files)
 	}
 }

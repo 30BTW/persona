@@ -16,6 +16,8 @@ import (
 
 	"golang.org/x/sys/windows"
 
+	filelocal "github.com/nwverse/persona/server/internal/node/machineops/local"
+	"github.com/nwverse/persona/server/internal/node/machineops/local/machinefile"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -33,7 +35,7 @@ func keepNothingRecycled(t *testing.T, dir string) {
 			t.Errorf("can't look in the Recycle Bin for what the test left there: %v", err)
 		}
 		for i, item := range items {
-			if err := unrecycle(item, filepath.Join(back, strconv.Itoa(i))); err != nil {
+			if err := filelocal.Unrecycle(item, filepath.Join(back, strconv.Itoa(i)), renameExcl); err != nil {
 				t.Errorf("%s is still in the Recycle Bin: %v", item, err)
 			}
 		}
@@ -42,7 +44,7 @@ func keepNothingRecycled(t *testing.T, dir string) {
 
 // recycledFrom lists the items ($R…) in this user's Recycle Bin on dir's drive whose original path is in dir.
 func recycledFrom(dir string) ([]string, error) {
-	bin, err := recycleBinDir(dir)
+	bin, err := filelocal.RecycleBinDir(dir)
 	if err != nil {
 		return nil, err
 	}
@@ -144,11 +146,11 @@ func TestRecycleBinTrashAndRestore(t *testing.T) {
 	notThere(t, filepath.Join(home, "proj", "dir"))
 	var items, infos []string
 	for _, s := range ids {
-		id, err := decodeTrashID(s)
+		id, err := machinefile.DecodeTrashID(s)
 		if err != nil {
 			t.Fatal(err)
 		}
-		item, info, err := recycledAt(id.Real, id.Name)
+		item, info, err := filelocal.RecycledAt(id.Real, id.Name)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -223,14 +225,14 @@ func TestRecycleBinReplace(t *testing.T) {
 
 	makeFile(t, filepath.Join(home, "proj", "report.txt"), "new")
 	makeFile(t, filepath.Join(home, "dest", "report.txt"), "original destination")
-	e, err := n.entry("~/proj/report.txt", "")
+	e, err := n.fileEditor().Entry("~/proj/report.txt", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(e.real); err != nil { // another program moved it meanwhile
+	if err := os.Remove(filepath.Join(home, "proj", "report.txt")); err != nil { // another program moved it meanwhile
 		t.Fatal(err)
 	}
-	if _, err := n.moveOne(e, filepath.Join(home, "dest"), "report.txt", proto.UploadConflictReplace); err == nil {
+	if _, err := n.fileEditor().MoveOne(e, filepath.Join(home, "dest"), "report.txt", proto.UploadConflictReplace); err == nil {
 		t.Fatal("a move of a missing source succeeded")
 	}
 	if got := fileText(t, filepath.Join(home, "dest", "report.txt")); got != "original destination" {
@@ -325,23 +327,23 @@ func TestRecycleBinRestoreChecksTheGuard(t *testing.T) {
 		t.Fatal(err)
 	}
 	ids := trashIDsOf(t, out)
-	id, err := decodeTrashID(ids[0])
+	id, err := machinefile.DecodeTrashID(ids[0])
 	if err != nil {
 		t.Fatal(err)
 	}
-	bin, _, _ := recycledAt(id.Real, id.Name)
+	bin, _, _ := filelocal.RecycledAt(id.Real, id.Name)
 	rel, err := filepath.Rel(filepath.Dir(bin), filepath.Join(home, "proj", "b.txt"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, bad := range []trashID{
+	for _, bad := range []machinefile.TrashID{
 		{Name: id.Name, Real: filepath.Join(home, ".persona", "evil"), Shown: "x"},
 		{Name: id.Name, Real: filepath.Join(t.TempDir(), "evil"), Shown: "x"},
 		{Name: "$R" + `\..\` + rel, Real: filepath.Join(home, "proj", "stolen"), Shown: "x"},
 		{Name: rel, Real: filepath.Join(home, "proj", "stolen"), Shown: "x"},
 		{Name: "b.txt", Real: filepath.Join(home, "proj", "c.txt"), Shown: "x"},
 	} {
-		if _, err := editCall(t, n, "file.restore", map[string]any{"trash_ids": []string{bad.encode()}}); err == nil {
+		if _, err := editCall(t, n, "file.restore", map[string]any{"trash_ids": []string{bad.Encode()}}); err == nil {
 			t.Errorf("restored %+v", bad)
 		}
 	}

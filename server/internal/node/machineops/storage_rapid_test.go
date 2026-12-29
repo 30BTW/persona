@@ -11,51 +11,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/machineops/local/machinefile"
 	machineprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 	"github.com/nwverse/persona/server/internal/proto"
 	"pgregory.net/rapid"
 )
-
-// TestRapidTrashLedgerForgottenOldestFirst drives random remember/take
-// sequences and verifies the ledger never exceeds its cap and that Take only
-// returns records the ledger currently holds.
-func TestRapidTrashLedgerForgottenOldestFirst(t *testing.T) {
-	rapid.Check(t, func(t *rapid.T) {
-		var l trashLedger
-		live := map[string]int64{}
-		for step := 0; step < 300; step++ {
-			op := rapid.IntRange(0, 2).Draw(t, "op")
-			switch op {
-			case 0: // remember
-				id := rapid.StringMatching(`[a-z]{1,8}`).Draw(t, "id")
-				bytes := rapid.Int64Range(0, 1<<30).Draw(t, "bytes")
-				l.remember(id, "/tmp/"+id, bytes)
-				live[id] = bytes
-				if len(l.order) > trashRecordMost {
-					t.Fatalf("order %d exceeds cap %d", len(l.order), trashRecordMost)
-				}
-				if len(l.trashed) != len(l.order) {
-					t.Fatalf("map/order size mismatch %d vs %d", len(l.trashed), len(l.order))
-				}
-			case 1: // take an id that may or may not be live
-				id := rapid.StringMatching(`[a-z]{1,8}`).Draw(t, "id")
-				_, gotBytes, ok := l.take(id)
-				wantBytes, wantOK := live[id]
-				if ok != wantOK {
-					t.Fatalf("take %q ok=%v want %v", id, ok, wantOK)
-				}
-				if ok && gotBytes != wantBytes {
-					t.Fatalf("take %q bytes=%d want %d", id, gotBytes, wantBytes)
-				}
-				delete(live, id)
-			case 2: // take a definitely-unknown id
-				if _, _, ok := l.take("__absent__"); ok {
-					t.Fatal("unknown id reported present")
-				}
-			}
-		}
-	})
-}
 
 // TestRapidTrashIDCodecRejectsEscapes generates names/real paths and asserts
 // every accepted id round-trips while every traversal or separator payload is
@@ -64,9 +24,9 @@ func TestRapidTrashIDCodecRejectsEscapes(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		name := rapid.StringMatching(`[A-Za-z0-9][A-Za-z0-9._-]{0,11}`).Draw(t, "name")
 		real := "/home/u/proj/" + name
-		id := TrashID{Name: name, Real: filepath.Clean(real), Shown: "~/proj/" + name}
+		id := machinefile.TrashID{Name: name, Real: filepath.Clean(real), Shown: "~/proj/" + name}
 		encoded := id.Encode()
-		decoded, err := DecodeTrashID(encoded)
+		decoded, err := machinefile.DecodeTrashID(encoded)
 		if err != nil {
 			t.Fatalf("valid id rejected: %v", err)
 		}
@@ -83,15 +43,15 @@ func TestRapidTrashIDCodecRejectsEscapes(t *testing.T) {
 			"relative/path",
 			"/home/u/proj/../x",
 		}).Draw(t, "badReal")
-		bad := TrashID{Name: "ok.txt", Real: badReal, Shown: "~"}
-		if _, err := DecodeTrashID(bad.Encode()); err == nil {
+		bad := machinefile.TrashID{Name: "ok.txt", Real: badReal, Shown: "~"}
+		if _, err := machinefile.DecodeTrashID(bad.Encode()); err == nil {
 			t.Fatalf("escaping real path %q accepted", badReal)
 		}
 
 		// A name carrying a separator or traversal is refused even if Real is clean.
 		badName := rapid.SampledFrom([]string{"../x", "a/b", "..", ".", "a\x00b"}).Draw(t, "badName")
-		badID := TrashID{Name: badName, Real: "/home/u/ok", Shown: "~"}
-		if _, err := DecodeTrashID(badID.Encode()); err == nil {
+		badID := machinefile.TrashID{Name: badName, Real: "/home/u/ok", Shown: "~"}
+		if _, err := machinefile.DecodeTrashID(badID.Encode()); err == nil {
 			t.Fatalf("bad name %q accepted", badName)
 		}
 	})

@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orca"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orcahost"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orcahost/orcawire"
+	filelocal "github.com/nwverse/persona/server/internal/node/machineops/local"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -199,7 +200,7 @@ func (orcaBridgeLocal) ToolSummary(name string, input json.RawMessage) string {
 }
 func (orcaBridgeLocal) ReadonlyStartUnsupported() error { return readonlyStartUnsupported() }
 func (orcaBridgeLocal) PicturePreview(img *proto.Image, size int) (*proto.Image, error) {
-	return previewSessionImage(img, size)
+	return filelocal.PreviewSessionImage(img, size)
 }
 func (orcaBridgeLocal) RealPath(path string) string { return realPath(path) }
 func (orcaBridgeLocal) LauncherModelLimit() int     { return maxLauncherModels }

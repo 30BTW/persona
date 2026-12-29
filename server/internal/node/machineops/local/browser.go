@@ -37,8 +37,6 @@ type BrowserHost interface {
 	// ExplainDenied turns a permission error into the node's platform-specific
 	// Full Disk Access guidance; other errors pass through unchanged.
 	ExplainDenied(path string, err error) error
-	// ExplainRename words a cross-device rename failure the node way.
-	ExplainRename(shown string, err error) error
 	// StatSafe stats a path through RealPath and returns the resolved path.
 	StatSafe(path string) (string, os.FileInfo, error)
 	// IsHome reports whether p (already folded) is the home directory.

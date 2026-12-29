@@ -60,8 +60,8 @@ func (n *Node) uploadPathCheck(agent bool) func(string) error {
 // names before checking writableTree, agentWritable (dest=path), and any active session boundary check.
 func (n *Node) uploadPathCheckWith(agent bool, extra func(string) error, migration ...bool) func(string) error {
 	return func(p string) error {
-		p = absPath(p)
-		parent, err := n.realPath(absPath(filepath.Dir(p)))
+		p = filelocal.AbsLocal(p)
+		parent, err := n.realPath(filelocal.AbsLocal(filepath.Dir(p)))
 		if err != nil && (!errors.Is(err, fs.ErrNotExist) || parent == "") {
 			return explainDenied(p, n.home, err)
 		}
@@ -167,7 +167,7 @@ func (n *Node) expandTarget(target string) (string, error) {
 // checked before anything is made, with the links of the part that exists resolved (realPath answers the rest as
 // named), so a folder out of bounds is never created, not even empty.
 func (n *Node) makeWritableDir(want string, migration ...bool) error {
-	real, err := n.realPath(absPath(want))
+	real, err := n.realPath(filelocal.AbsLocal(want))
 	if err != nil && (!errors.Is(err, fs.ErrNotExist) || real == "") {
 		return explainDenied(want, n.home, err)
 	}
@@ -196,14 +196,14 @@ var agentStartupPaths = []string{
 // agentWritable refuses an Agent's transfer target (absolute, clean) that is, is in or holds one of
 // agentStartupPaths.
 func (n *Node) agentWritable(target string) error {
-	target = absPath(target)
+	target = filelocal.AbsLocal(target)
 	real, err := n.realPath(target)
 	if err != nil && (!errors.Is(err, fs.ErrNotExist) || real == "") {
 		// Replacing a broken symlink loop at target itself does not follow the final link; validate its parent
 		// directory and check the unfollowed path against agentStartupPaths.
 		if errors.Is(err, errTooManyLinks) {
 			if st, lerr := os.Lstat(target); lerr == nil && st.Mode()&fs.ModeSymlink != 0 {
-				parent, perr := n.realPath(absPath(filepath.Dir(target)))
+				parent, perr := n.realPath(filelocal.AbsLocal(filepath.Dir(target)))
 				if perr != nil && (!errors.Is(perr, fs.ErrNotExist) || parent == "") {
 					return explainDenied(target, n.home, perr)
 				}
@@ -245,7 +245,7 @@ func (n *Node) beginAt(target, name, conflict string, size int64, makeDirs, unpa
 	if err != nil {
 		return "", err
 	}
-	want = absPath(want)
+	want = filelocal.AbsLocal(want)
 	folder := strings.HasSuffix(target, "/") || target == "~"
 	if real, err := n.realPath(want); err == nil {
 		if st, err := os.Stat(real); err == nil && st.IsDir() {
@@ -288,7 +288,7 @@ func (n *Node) beginInbox(dir, name string, size int64, unpack bool, extra func(
 	if err := filelocal.ValidateUploadSize(size, proto.MaxInboxUploadBytes); err != nil {
 		return "", err
 	}
-	want = absPath(want)
+	want = filelocal.AbsLocal(want)
 	if err := n.uploadPathCheckWith(false, extra)(filepath.Join(want, filelocal.CleanUploadNameForOS(name, runtime.GOOS == "windows"))); err != nil {
 		return "", err
 	}

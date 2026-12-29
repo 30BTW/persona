@@ -16,23 +16,23 @@ func TestReadFileStreamDescribesBinaryFiles(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "clip.mp4"), video, 0600)
 	os.WriteFile(filepath.Join(dir, "blob"), []byte{0, 1, 2, 0xff}, 0600)
 	os.WriteFile(filepath.Join(dir, "a.csv"), []byte("a,b\n1,2\n"), 0600)
-	fc, err := n.readFile("~/clip.mp4", "", 0, true)
+	fc, err := n.filesService().ReadFile("~/clip.mp4", "", 0, true, n.fileReadDeps)
 	if err != nil || !fc.Stream || fc.Data != "" || fc.Mime != "video/mp4" || fc.Size != int64(len(video)) || fc.Revision == "" || fc.Truncated {
 		t.Fatalf("video = %+v, %v", fc, err)
 	}
-	chunk, err := n.readFileChunk(proto.FileChunkRequest{Path: "~/clip.mp4"})
+	chunk, err := n.filesService().ReadChunk(proto.FileChunkRequest{Path: "~/clip.mp4"})
 	if err != nil || chunk.Revision != fc.Revision {
 		t.Fatalf("download revision %+v differs from %q", chunk, fc.Revision)
 	}
-	fc, err = n.readFile("~/blob", "", 0, true) // not known by name: read, found binary, still described only
+	fc, err = n.filesService().ReadFile("~/blob", "", 0, true, n.fileReadDeps) // not known by name: read, found binary, still described only
 	if err != nil || !fc.Stream || fc.Data != "" || fc.Mime != "application/octet-stream" {
 		t.Fatalf("blob = %+v, %v", fc, err)
 	}
-	fc, err = n.readFile("~/a.csv", "", 0, true) // text stays text
+	fc, err = n.filesService().ReadFile("~/a.csv", "", 0, true, n.fileReadDeps) // text stays text
 	if err != nil || fc.Stream || fc.Text != "a,b\n1,2\n" || fc.Mime != "text/csv" {
 		t.Fatalf("csv = %+v, %v", fc, err)
 	}
-	fc, err = n.readFile("~/clip.mp4", "", 0, false) // older apps: base64 as before
+	fc, err = n.filesService().ReadFile("~/clip.mp4", "", 0, false, n.fileReadDeps) // older apps: base64 as before
 	if err != nil || fc.Stream || fc.Data == "" || !fc.Truncated {
 		t.Fatalf("legacy = stream %v data %d truncated %v, %v", fc.Stream, len(fc.Data), fc.Truncated, err)
 	}
@@ -42,7 +42,7 @@ func TestDownloadSniffsWhatTheNameDoesNotSay(t *testing.T) {
 	dir := t.TempDir()
 	n := &Node{home: dir}
 	os.WriteFile(filepath.Join(dir, "scan"), []byte("%PDF-1.4\n%rest"), 0600)
-	info, err := n.readFileChunk(proto.FileChunkRequest{Path: "~/scan"})
+	info, err := n.filesService().ReadChunk(proto.FileChunkRequest{Path: "~/scan"})
 	if err != nil || info.Mime != "application/pdf" {
 		t.Fatalf("%+v, %v", info, err)
 	}
@@ -70,28 +70,28 @@ func TestTypeScriptAndTransportStreamByTheirBytes(t *testing.T) {
 	}
 	for _, name := range []string{"app.ts", "esm.mts", "cjs.cts", "empty.ts"} {
 		for _, stream := range []bool{true, false} {
-			fc, err := n.readFile("~/"+name, "", 0, stream)
+			fc, err := n.filesService().ReadFile("~/"+name, "", 0, stream, n.fileReadDeps)
 			if err != nil || fc.Stream || fc.Text != string(script[:len(fc.Text)]) || fc.Mime != proto.MimeTypeScript {
 				t.Fatalf("%s (stream %v) = %+v, %v", name, stream, fc, err)
 			}
 		}
 	}
 	for _, name := range []string{"clip.ts", "camera.mts"} {
-		fc, err := n.readFile("~/"+name, "", 0, true)
+		fc, err := n.filesService().ReadFile("~/"+name, "", 0, true, n.fileReadDeps)
 		if err != nil || !fc.Stream || fc.Text != "" || fc.Data != "" || fc.Mime != proto.MimeTransportStream || fc.Revision == "" {
 			t.Fatalf("%s = %+v, %v", name, fc, err)
 		}
 	}
 	for name, want := range map[string]string{"app.ts": proto.MimeTypeScript, "clip.ts": proto.MimeTransportStream} {
-		chunk, err := n.readFileChunk(proto.FileChunkRequest{Path: "~/" + name})
+		chunk, err := n.filesService().ReadChunk(proto.FileChunkRequest{Path: "~/" + name})
 		if err != nil || chunk.Mime != want {
 			t.Fatalf("download %s = %+v, %v", name, chunk, err)
 		}
-		if info := n.statDetail("~/"+name, ""); info.Kind != "file" || info.Mime != want {
+		if info := n.filesService().StatPaths([]string{"~/" + name}, "", true)[0]; info.Kind != "file" || info.Mime != want {
 			t.Fatalf("Info %s = %+v", name, info)
 		}
 	}
-	if info := n.statDetail("~", ""); info.Kind != "dir" || info.Mime != "" {
+	if info := n.filesService().StatPaths([]string{"~"}, "", true)[0]; info.Kind != "dir" || info.Mime != "" {
 		t.Fatalf("a folder has no type: %+v", info)
 	}
 }

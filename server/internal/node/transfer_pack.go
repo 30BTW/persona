@@ -61,7 +61,7 @@ func (n *Node) filePack(ctx context.Context, p proto.FilePackRequest) (*proto.Fi
 	if identity.TransferSecretPath(filepath.ToSlash(asked)) {
 		return nil, errTransferSecret(shown)
 	}
-	real, err := n.realPath(absPath(asked))
+	real, err := n.realPath(filelocal.AbsLocal(asked))
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, errNotFound(shown)
