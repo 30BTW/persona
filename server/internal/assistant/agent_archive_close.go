@@ -211,6 +211,7 @@ func (svc *Service) noteAgentArchiveClosed(ctx context.Context, s proto.Session,
 	}
 	writes := b.writes.Load()
 	b.unlock()
+	svc.endDepartedCodexQuestions(s.MachineID)
 	markArchivedSessionRead(svc, ctx, s)
 	return writes, nil
 }

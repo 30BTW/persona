@@ -245,3 +245,41 @@ func TestArchivedAtReportsWhenTheSessionWasArchived(t *testing.T) {
 		}
 	}
 }
+
+func TestArchivedAtSessionMatchesAliasesAndNewestRestore(t *testing.T) {
+	t1 := time.Date(2026, 12, 19, 1, 0, 0, 0, time.UTC)
+	t2 := t1.Add(time.Minute)
+	var ledger Publication
+	if _, ok := ledger.ArchivedAtSession("mac", "s1"); ok {
+		t.Fatal("unloaded ledger reported archived")
+	}
+	aliasedArchived := archiveRec("mac", "canon-1", true, t1)
+	aliasedArchived.Session.SetAliases([]string{"pane-1"})
+	overriddenArchived := archiveRec("mac", "canon-2", true, t1)
+	overriddenArchived.Session.SetAliases([]string{"pane-2"})
+	records := map[string]Record{
+		RuntimeListID("mac", "canon-1"): aliasedArchived,
+		RuntimeListID("mac", "canon-2"): overriddenArchived,
+		RuntimeListID("mac", "pane-2"):  archiveRec("mac", "pane-2", false, t2),
+		RuntimeListID("mac", "old-3"):   archiveRec("mac", "old-3", true, t1),
+	}
+	ledger.Store(&records)
+	for _, tc := range []struct {
+		name, machine, session string
+		aliases                []string
+		want                   bool
+		wantAt                 time.Time
+	}{
+		{"direct id", "mac", "canon-1", nil, true, t1},
+		{"saved record alias", "mac", "pane-1", nil, true, t1},
+		{"live alias to archived key", "mac", "new-3", []string{"old-3"}, true, t1},
+		{"newer restore beats older alias archive", "mac", "pane-2", nil, false, time.Time{}},
+		{"other machine ignored", "box", "pane-1", nil, false, time.Time{}},
+		{"empty session ignored", "mac", "", nil, false, time.Time{}},
+	} {
+		at, got := ledger.ArchivedAtSession(tc.machine, tc.session, tc.aliases...)
+		if got != tc.want || !at.Equal(tc.wantAt) {
+			t.Errorf("%s: ArchivedAtSession = (%v, %t), want (%v, %t)", tc.name, at, got, tc.wantAt, tc.want)
+		}
+	}
+}

@@ -3,6 +3,7 @@ package codexq
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -66,14 +67,20 @@ func TestWeighAsksTheLedgerAndTheNodeAboutNativeQuestions(t *testing.T) {
 	archivedAt := at.Add(time.Hour)
 	weigh := func(machine string) Weighed {
 		asked = nil
-		return Weigh(machine, cards, func(machine, session string) (time.Time, bool) {
-			if session == "archived" {
+		return Weigh(machine, cards, func(machine, session string, aliases ...string) (time.Time, bool) {
+			if session == "archived" || slices.Contains(aliases, "archived-alias") {
 				return archivedAt, true
 			}
 			return time.Time{}, false
-		}, func(ix proto.Interaction) bool {
-			asked = append(asked, ix.ID)
-			return ix.SessionID == "exited"
+		}, func(machine, session string) (proto.Session, bool) {
+			asked = append(asked, "cxq_"+machine+"_"+session)
+			row := proto.Session{MachineID: machine, SessionID: session}
+			if session == "exited" {
+				row.Status = proto.StatusOffline
+			}
+			return row, true
+		}, func(row proto.Session) bool {
+			return row.Status == proto.StatusOffline
 		})
 	}
 	w := weigh("mac-a")
@@ -82,44 +89,67 @@ func TestWeighAsksTheLedgerAndTheNodeAboutNativeQuestions(t *testing.T) {
 	}
 	before, after := archivedAt.Add(-time.Minute), archivedAt.Add(time.Nanosecond)
 	for _, tc := range []struct {
-		name     string
-		card     weighedView
-		unlisted bool
-		heard    time.Time
-		want     bool
+		name              string
+		card              weighedView
+		unlisted          bool
+		heard, restoredAt time.Time
+		want              bool
 	}{
-		{"archived while listed", cards[0], false, before, true},
-		{"archived and left out", cards[0], true, before, true},
-		{"archived as the manager first heard of it", cards[0], false, archivedAt, true},
-		{"archived, restored from the store", cards[0], false, time.Time{}, true},
-		{"first heard of after the archive, whatever the node's clock says", cards[0], false, after, false},
-		{"first heard of after the archive and left out since", cards[0], true, after, false},
-		{"exited and left out", cards[1], true, before, true},
-		{"exited and left out, heard of after an archive elsewhere", cards[1], true, after, true},
-		{"exited, still listed", cards[1], false, before, false},
-		{"running, left out of a partial inventory", cards[2], true, before, false},
-		{"a blocking question", cards[3], true, before, false},
-		{"not a Codex card", cards[4], true, before, false},
-		{"another computer", cards[5], true, before, false},
+		{"archived while listed", cards[0], false, before, time.Time{}, true},
+		{"archived and left out", cards[0], true, before, time.Time{}, true},
+		{"archived as the manager first heard of it", cards[0], false, archivedAt, time.Time{}, true},
+		{"archived, restored from the store", cards[0], false, time.Time{}, time.Time{}, true},
+		{"first heard of after the archive, whatever the node's clock says", cards[0], false, after, time.Time{}, false},
+		{"first heard of after the archive and left out since", cards[0], true, after, time.Time{}, false},
+		{"exited and left out", cards[1], true, before, time.Time{}, true},
+		{"exited and left out, heard of after an archive elsewhere", cards[1], true, after, time.Time{}, true},
+		{"exited, still listed", cards[1], false, before, time.Time{}, false},
+		{"running, left out of a partial inventory", cards[2], true, before, time.Time{}, false},
+		{"a blocking question", cards[3], true, before, time.Time{}, false},
+		{"not a Codex card", cards[4], true, before, time.Time{}, false},
+		{"another computer", cards[5], true, before, time.Time{}, false},
 	} {
-		if got := w.Ends(&tc.card.ix, tc.unlisted, tc.heard); got != tc.want {
+		if got := w.Ends(&tc.card.ix, tc.unlisted, tc.heard, tc.restoredAt); got != tc.want {
 			t.Errorf("%s: Ends = %t, want %t", tc.name, got, tc.want)
 		}
 	}
 	later := cards[0].ix
 	later.CreatedAt = at.Add(time.Minute)
-	if w.Ends(&later, true, before) {
+	if w.Ends(&later, true, before, time.Time{}) {
 		t.Error("a later question under the same id ended by the evidence of the earlier one")
 	}
-	if all := weigh(""); !all.Ends(&cards[5].ix, false, before) || !all.Ends(&cards[0].ix, false, before) {
+	if all := weigh(""); !all.Ends(&cards[5].ix, false, before, time.Time{}) || !all.Ends(&cards[0].ix, false, before, time.Time{}) {
 		t.Error("weighing every machine left out an archived session's question")
 	}
-	if (Weighed{}).Ends(&cards[0].ix, true, before) {
+	if (Weighed{}).Ends(&cards[0].ix, true, before, time.Time{}) {
 		t.Error("the zero Weighed ended a card")
 	}
 	archivedAt = at.Add(-time.Minute) // the archive is older than the question the node stamped
-	if weigh("mac-a").Ends(&cards[0].ix, false, time.Time{}) {
+	if weigh("mac-a").Ends(&cards[0].ix, false, time.Time{}, time.Time{}) {
 		t.Error("a restored question asked after the archive ended with it")
+	}
+	// A restored card whose node clock ran ahead of the hub still ends on an archive written after restore,
+	// while an archive strictly older than both the node timestamp and restore time does not end it.
+	if weigh("mac-a").Ends(&cards[0].ix, false, time.Time{}, archivedAt.Add(time.Second)) {
+		t.Error("an archive older than both restore time and node stamp ended a restored card")
+	}
+	if !weigh("mac-a").Ends(&cards[0].ix, false, time.Time{}, archivedAt) {
+		t.Error("an archive written at or after restore did not end a restored card whose node clock ran ahead")
+	}
+	// Live session aliases are passed through to the archive lookup.
+	live := card("mac-a", "live", true, true)
+	aliased := Weigh("mac-a", []weighedView{live}, func(machine, session string, aliases ...string) (time.Time, bool) {
+		if slices.Contains(aliases, "archived-alias") {
+			return archivedAt, true
+		}
+		return time.Time{}, false
+	}, func(machine, session string) (proto.Session, bool) {
+		row := proto.Session{MachineID: machine, SessionID: session}
+		row.SetAliases([]string{"archived-alias"})
+		return row, true
+	}, func(proto.Session) bool { return false })
+	if !aliased.Ends(&live.ix, false, archivedAt.Add(-time.Second), time.Time{}) {
+		t.Error("live session alias did not match archived session")
 	}
 }
 

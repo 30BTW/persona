@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -465,8 +467,19 @@ func AnswerLocal(answerCtx context.Context, ix proto.Interaction, r proto.Resolu
 		}
 		h.MarkEnded(ended)
 	}
+	if r.Dismiss && err != nil && dismissUnavailable(err, changed) {
+		return nil
+	}
 	if err != nil && !r.Dismiss && !changed {
 		h.Reopen()
 	}
 	return err
+}
+
+func dismissUnavailable(err error, changed bool) bool {
+	if changed || errors.Is(err, assistantwire.ErrNoDevice) || errors.Is(err, apierr.ErrOffline) || apierr.NodeCode(err) == "node_unreachable" {
+		return true
+	}
+	var re *rpc.Error
+	return errors.As(err, &re) && (re.Code == proto.CodexAnswerGone || re.Code == "machine_offline" || re.Code == "no_device")
 }

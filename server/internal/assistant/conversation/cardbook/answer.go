@@ -314,6 +314,10 @@ func (b *Book) Answer(ctx context.Context, id string, r proto.Resolution, who An
 	out := Answered{outcome: AnswerTaken, card: c, ix: fleetstate.CloneInteraction(c.ix), r: r}
 	if c.local != nil {
 		b.removeLocked(c)
+		if c.codex && c.ix.IsNativeCodexQuestion() && r.Dismiss {
+			b.codex.noteEnd(c.ix, time.Now())
+			codexq.DropQueuedAnswer(&c.answerIntent, &c.answerDelivery, &c.answerWaitReason, c.answerRecheck)
+		}
 		switch {
 		case c.ix.Kind != proto.IxScreen:
 		case r.Dismiss: // handed back to the computer: the dialog stays, and the next list must not ask it again

@@ -107,7 +107,7 @@ func (b *Book) EndDeparted(over codexq.Weighed, store NativeStore) []*Card {
 	defer b.mu.Unlock()
 	var ended []*Card
 	for _, c := range b.cards {
-		if over.Ends(&c.ix, c.nativeUnlisted, c.nativeHeard) && b.endNativeLocked(c, codexq.SessionOver(), store) {
+		if over.Ends(&c.ix, c.nativeUnlisted, c.nativeHeard, c.nativeRestoredAt) && b.endNativeLocked(c, codexq.SessionOver(), store) {
 			ended = append(ended, c)
 		}
 	}
@@ -145,6 +145,9 @@ func (b *Book) NoteDeliveryStopped(ctx context.Context, c *Card, code string, st
 		} else {
 			code = proto.AnswerUnconfirmed
 		}
+	}
+	if c.route == nil {
+		c.ix.Delegating = false
 	}
 	c.answerDelivery = c.answerDelivery.AfterAttempt(code)
 }

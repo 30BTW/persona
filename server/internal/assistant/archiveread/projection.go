@@ -138,6 +138,41 @@ func (p *Publication) ArchivedAt(machine, session string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
+// ArchivedAtSession is ArchivedAt across both session's live aliases and archive records whose saved session names
+// session or one of aliases, picking the newest matching record so a newer restore still beats an older archive.
+func (p *Publication) ArchivedAtSession(machine, session string, aliases ...string) (time.Time, bool) {
+	if session == "" && !slices.ContainsFunc(aliases, func(a string) bool { return a != "" }) {
+		return time.Time{}, false
+	}
+	if records := p.Load(); records != nil {
+		defer p.Read()()
+		row := proto.Session{SessionID: session}
+		if len(aliases) > 0 {
+			row.SetAliases(aliases)
+		}
+		best, ok := RowRecord(machine, &row, *records, nil)
+		for _, rec := range *records {
+			if rec.Session.MachineID != machine {
+				continue
+			}
+			matched := session != "" && proto.SessionNamesID(rec.Session, session)
+			for _, alias := range aliases {
+				if matched {
+					break
+				}
+				matched = alias != "" && proto.SessionNamesID(rec.Session, alias)
+			}
+			if matched && (!ok || rec.ChangedAt.After(best.ChangedAt) || rec.ChangedAt.Equal(best.ChangedAt) && !rec.Archived && best.Archived) {
+				best, ok = rec, true
+			}
+		}
+		if ok && best.Archived {
+			return best.ChangedAt, true
+		}
+	}
+	return time.Time{}, false
+}
+
 // TailKeys are the keys of machine's records that are not among listed (MarkSessions's newline-joined keys), sorted:
 // stable inventories avoid needless delta/list revisions.
 func TailKeys(machine string, records map[string]Record, listed string) []string {

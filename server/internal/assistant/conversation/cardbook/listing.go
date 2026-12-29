@@ -97,6 +97,9 @@ func (b *Book) SyncListed(l NodeList, now time.Time) Listed {
 			}
 		}
 		c.nativeHeard = codexq.FirstHeard(now, recs[ix.ID], ix, askround.SameDurableOccurrence)
+		if c.nativeHeard.IsZero() && c.ix.IsNativeCodexQuestion() {
+			c.nativeRestoredAt = now
+		}
 		b.putLocked(c)
 		out.Added = append(out.Added, c.displayLocked())
 	}

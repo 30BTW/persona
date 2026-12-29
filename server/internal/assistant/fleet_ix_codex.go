@@ -79,10 +79,7 @@ func (s *Service) syncCodexInteractions(machine string, params json.RawMessage) 
 // endDepartedCodexQuestions ends machine's native Codex questions whose session is over (codexq.Departed), every machine's for "". One whose answer is at the node stays for that attempt's result, and is asked about again after it.
 func (s *Service) endDepartedCodexQuestions(machine string) {
 	release := s.fleet.codexTurn.Take() // no first save of a card is being written; the evidence is read after it
-	over := codexq.Weigh(machine, s.fleet.cards.Views(), s.agentArchives.snapshot.ArchivedAt, func(ix proto.Interaction) bool {
-		row, listed := s.logicalHistory().NodeSessionNoDB(ix.MachineID, ix.SessionID)
-		return listed && screencard.Ended(row)
-	})
+	over := codexq.Weigh(machine, s.fleet.cards.Views(), s.agentArchives.snapshot.ArchivedAtSession, s.logicalHistory().NodeSessionNoDB, screencard.Ended)
 	ended := s.fleet.cards.EndDeparted(over, nativeCardStore{s})
 	release()
 	for _, card := range ended {

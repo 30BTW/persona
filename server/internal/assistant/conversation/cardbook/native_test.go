@@ -3,8 +3,10 @@ package cardbook
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/codexq"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -72,5 +74,84 @@ func TestANodeAnswerGetsTheCardAsItWasAsked(t *testing.T) {
 	}
 	if now := b.Interaction(c); !now.DecisionClass.Valid() {
 		t.Fatal("the decision was not noted on the card")
+	}
+}
+
+type nativeRestoreStub struct {
+	rec *db.InteractionRecord
+}
+
+func (s nativeRestoreStub) Pending() (*db.InteractionRecord, bool, error) { return s.rec, true, nil }
+func (s nativeRestoreStub) Skipped() (bool, error)                        { return false, nil }
+func (s nativeRestoreStub) Native(*db.InteractionRecord) *Draft {
+	return NewNodeDraft(s.rec.Interaction, func(context.Context, *Card, proto.Interaction, proto.Resolution) error { return nil })
+}
+func (s nativeRestoreStub) Hook(*db.InteractionRecord) (*Draft, bool) { return nil, false }
+
+// A restored native Codex question whose node clock ran ahead of the hub still ends when archived after restore.
+func TestEndDepartedEndsRestoredCardWithNodeClockAhead(t *testing.T) {
+	var b Book
+	ix := codexQuestion("cxq_ahead")
+	ix.CreatedAt = time.Now().UTC().Add(5 * time.Minute)
+	restored, err := b.Restore(ix, nativeRestoreStub{rec: &db.InteractionRecord{Interaction: ix, Status: "pending"}}, Grace{})
+	if err != nil || restored.Card() == nil {
+		t.Fatalf("Restore = (%+v, %v)", restored, err)
+	}
+	archivedAt := time.Now().UTC().Add(time.Second)
+	over := codexq.Weigh(ix.MachineID, b.Views(), func(machine, session string, _ ...string) (time.Time, bool) {
+		return archivedAt, machine == ix.MachineID && session == ix.SessionID
+	}, func(string, string) (proto.Session, bool) {
+		return proto.Session{}, false
+	}, func(proto.Session) bool { return false })
+	if ended := b.EndDeparted(over, &nativeStore{}); len(ended) != 1 || len(b.Views()) != 0 {
+		t.Fatalf("EndDeparted ended %d cards, %d left; want 1 ended and 0 left", len(ended), len(b.Views()))
+	}
+}
+
+// NoteDeliveryStopped clears an auto-delegated "looking" flag while leaving a supervisor-routed card untouched.
+func TestNoteDeliveryStoppedClearsAutoDelegationOnly(t *testing.T) {
+	var b Book
+	auto := putNative(t, &b, codexQuestion("cxq_auto"))
+	b.Delegate("cxq_auto")
+	b.NoteDeliveryStopped(context.Background(), auto, proto.AnswerUnconfirmed, &nativeStore{})
+	if v, ok := b.View("cxq_auto"); !ok || v.Display().Delegating {
+		t.Fatalf("auto-delegated card stayed Delegating after delivery stopped: ok=%t delegating=%t", ok, v.Display().Delegating)
+	}
+
+	routedIx := codexQuestion("cxq_routed")
+	routed := putNative(t, &b, routedIx)
+	b.RouteAsk(routedIx, "todo_1", NewLadder("mac", []string{"mac"}, []string{"sup"}), time.Now())
+	b.NoteDeliveryStopped(context.Background(), routed, proto.AnswerUnconfirmed, &nativeStore{})
+	if v, ok := b.View("cxq_routed"); !ok || !v.Display().Delegating {
+		t.Fatalf("routed card lost Delegating after delivery stopped: ok=%t delegating=%t", ok, v.Display().Delegating)
+	}
+}
+
+// Dismissing an unconfirmed native Codex question drops its queued state and keeps the same occurrence from relisting.
+func TestDismissNativeCodexQuestionClearsQueuedStateAndPreventsRelist(t *testing.T) {
+	var b Book
+	ix := codexQuestion("cxq_dismiss")
+	ix.CanQueueAnswer = true
+	c := putNative(t, &b, ix)
+	pick := proto.Resolution{Answers: map[string]string{"Which?": "A"}}
+	if got := b.Answer(context.Background(), ix.ID, pick, NewAnswerer("device", anyone), &sessionList{}, &nativeStore{}); got.Outcome() != AnswerQueued {
+		t.Fatalf("initial answer = %v (%v), want AnswerQueued", got.Outcome(), got.Err())
+	}
+	b.NoteDeliveryStopped(context.Background(), c, proto.AnswerUnconfirmed, &nativeStore{})
+	got := b.Answer(context.Background(), ix.ID, proto.Resolution{Dismiss: true}, NewAnswerer("device", anyone), &sessionList{}, &nativeStore{})
+	if got.Outcome() != AnswerTaken || len(b.Views()) != 0 {
+		t.Fatalf("dismiss = %v (%v), left=%d; want AnswerTaken and 0 left", got.Outcome(), got.Err(), len(b.Views()))
+	}
+	out := b.SyncListed(NodeList{
+		Machine:  ix.MachineID,
+		Evidence: true,
+		Cards:    map[string]proto.Interaction{ix.ID: ix},
+		Intent:   func(*db.InteractionRecord, proto.Interaction) (*db.CodexQuestionIntent, bool) { return nil, false },
+		Answer:   func(context.Context, *Card, proto.Interaction, proto.Resolution) error { return nil },
+		KeepFor:  time.Hour,
+		AskAgain: time.Minute,
+	}, time.Now())
+	if len(out.Added) != 0 || len(b.Views()) != 0 {
+		t.Fatalf("dismissed occurrence relisted: added=%d views=%d", len(out.Added), len(b.Views()))
 	}
 }

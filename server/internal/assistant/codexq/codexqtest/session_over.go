@@ -261,6 +261,20 @@ func CheckSessionOver(t *testing.T, boot func(*testing.T) func(*Node) SkipFleet)
 			}
 		})
 	})
+	t.Run("restored with node clock ahead then archived", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			if err := runRestoredNodeClockAheadArchived(t, boot(t)); err != nil {
+				t.Fatal(err)
+			}
+		})
+	})
+	t.Run("dismiss on offline or gone session succeeds cleanly", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			if err := runDismissOfflineOrGone(t, boot(t)); err != nil {
+				t.Fatal(err)
+			}
+		})
+	})
 	t.Run("sequences", func(t *testing.T) {
 		reached := map[string]int{}
 		synctest.Test(t, func(t *testing.T) {
@@ -410,6 +424,93 @@ func runAskedAfterArchive(t *testing.T, start func(*Node) SkipFleet, behind time
 	}
 	if _, pending := fleet.Pending(ix.ID); pending {
 		return errors.New("the later archive left the question pending")
+	}
+	return nil
+}
+
+// runRestoredNodeClockAheadArchived checks that a restored native Codex question whose node-stamped CreatedAt ran
+// ahead of the hub clock is still withdrawn immediately when its session is archived after restart, even while the
+// session is offline and the node sends no new listing.
+func runRestoredNodeClockAheadArchived(t *testing.T, start func(*Node) SkipFleet) error {
+	node1 := NewNode()
+	defer node1.Close()
+	fleet1 := start(node1)
+	stop1, err := fleet1.Manager.sweeping(t)
+	if err != nil {
+		return err
+	}
+	ix := overQuestion("cxq_ahead", "call_ahead")
+	ix.CreatedAt = time.Now().UTC().Add(5 * time.Minute)
+	row := proto.Session{MachineID: overMachine, SessionID: overSession, Agent: "codex", Status: proto.StatusIdle, PaneID: "p1"}
+	fleet1.Manager.sessions(overMachine, row)
+	fleet1.List(proto.CodexInteractions{Interactions: []proto.Interaction{ix}, NativeEvidence: true})
+	synctest.Wait()
+	stop1()
+	fleet1.Stop()
+
+	node2 := NewNode()
+	defer node2.Close()
+	fleet2 := start(node2)
+	stop2, err := fleet2.Manager.sweeping(t)
+	defer stop2()
+	if err != nil {
+		return err
+	}
+	if _, pending := fleet2.Pending(ix.ID); !pending {
+		return errors.New("the restored question was not pending after restart")
+	}
+	row.Status, row.PaneID = proto.StatusOffline, ""
+	if err := fleet2.Manager.archive(t.Context(), row, true); err != nil {
+		return err
+	}
+	synctest.Wait()
+	if _, pending := fleet2.Pending(ix.ID); pending {
+		return errors.New("archiving the offline session left the clock-ahead restored question pending")
+	}
+	if status, kept, err := fleet2.Outcome(t.Context(), ix.ID); err != nil || status != "cancelled" || kept != nil {
+		return fmt.Errorf("after archive stored outcome = %q with %+v (%v), want cancelled with no answer", status, kept, err)
+	}
+	for _, card := range fleet2.Manager.snapshot(t.Context()) {
+		if card.ID == ix.ID {
+			return errors.New("reconnect snapshot still contains archived question")
+		}
+	}
+	return nil
+}
+
+// runDismissOfflineOrGone checks that dismissing a native Codex question whose target session is already closed or
+// unreachable removes the card cleanly as dismissed instead of failing on Codex delivery.
+func runDismissOfflineOrGone(t *testing.T, start func(*Node) SkipFleet) error {
+	node := NewNode()
+	defer node.Close()
+	fleet := start(node)
+	stop, err := fleet.Manager.sweeping(t)
+	defer stop()
+	if err != nil {
+		return err
+	}
+	ix := overQuestion("cxq_dismiss_offline", "call_dismiss_offline")
+	fleet.List(proto.CodexInteractions{Interactions: []proto.Interaction{ix}, NativeEvidence: true})
+	synctest.Wait()
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/interactions/"+ix.ID+"/resolve", strings.NewReader(`{"dismiss":true}`))
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		fleet.HTTP.ServeHTTP(rec, req)
+	}()
+	synctest.Wait()
+	node.Settle(&rpc.Error{Code: proto.CodexAnswerGone})
+	<-done
+	synctest.Wait()
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"ok":true`) {
+		return fmt.Errorf("dismiss on gone session returned %d %s, want 200 ok", rec.Code, strings.TrimSpace(rec.Body.String()))
+	}
+	if _, pending := fleet.Pending(ix.ID); pending {
+		return errors.New("dismissed card is still pending")
+	}
+	if status, kept, err := fleet.Outcome(t.Context(), ix.ID); err != nil || status != "dismissed" || kept == nil || !kept.Dismiss {
+		return fmt.Errorf("dismissed outcome = %q with %+v (%v), want dismissed", status, kept, err)
 	}
 	return nil
 }

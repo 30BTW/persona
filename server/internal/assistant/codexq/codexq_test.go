@@ -10,6 +10,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -657,5 +659,53 @@ func TestStripNodeOwnedFieldsDropsReadOnlyProof(t *testing.T) {
 		PlanSelfEntered: true, DecisionClass: proto.DecisionOwnerKnows, ToolInput: json.RawMessage(`{"command":"rm -rf build"}`)}
 	if got := StripNodeOwnedFields(ix); got.LoopPathsVerified || got.WorkspaceWriteVerified || got.ReadPathsVerified || got.ExternalReadVerified || got.ReadPathsUnconfirmed || got.ReadOnlyCommand || got.RequiresReview || got.PlanSelfEntered || got.DecisionClass != "" {
 		t.Fatalf("a node's read-only claim survived: %+v", got)
+	}
+}
+
+type localHooksStub struct {
+	err       error
+	dismissed int
+	ended     int
+	reopened  int
+}
+
+func (h *localHooksStub) OnDismiss(context.Context)                      { h.dismissed++ }
+func (h *localHooksStub) CallNode(context.Context, map[string]any) error { return h.err }
+func (h *localHooksStub) MarkEnded(time.Time)                            { h.ended++ }
+func (h *localHooksStub) Reopen()                                        { h.reopened++ }
+
+func TestAnswerLocalDismissOnOfflineOrGoneSessionSucceeds(t *testing.T) {
+	ix := sampleNativeIx(time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC))
+	dismiss := proto.Resolution{Dismiss: true}
+	answer := proto.Resolution{Answers: map[string]string{"Color?": "Blue"}}
+	unexpected := errors.New("unexpected failure")
+	for _, tc := range []struct {
+		name         string
+		r            proto.Resolution
+		nodeErr      error
+		wantErr      bool
+		wantReopened int
+	}{
+		{"dismiss offline ErrNoDevice", dismiss, assistantwire.ErrNoDevice, false, 0},
+		{"dismiss offline ErrOffline", dismiss, apierr.ErrOffline, false, 0},
+		{"dismiss offline rpc closed", dismiss, rpc.ErrClosed, false, 0},
+		{"dismiss prompt changed", dismiss, &rpc.Error{Code: screen.PromptChanged}, false, 0},
+		{"dismiss codex answer gone", dismiss, &rpc.Error{Code: proto.CodexAnswerGone}, false, 0},
+		{"dismiss machine_offline rpc", dismiss, &rpc.Error{Code: "machine_offline"}, false, 0},
+		{"dismiss no_device rpc", dismiss, &rpc.Error{Code: "no_device"}, false, 0},
+		{"dismiss unexpected error stays error", dismiss, unexpected, true, 0},
+		{"answer offline still fails and reopens", answer, assistantwire.ErrNoDevice, true, 1},
+		{"answer prompt changed still reports error without reopen", answer, &rpc.Error{Code: screen.PromptChanged}, true, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := &localHooksStub{err: tc.nodeErr}
+			err := AnswerLocal(t.Context(), ix, tc.r, time.Second, time.Minute, h)
+			if (err != nil) != tc.wantErr || h.reopened != tc.wantReopened {
+				t.Fatalf("AnswerLocal = %v (reopened=%d), wantErr=%t reopened=%d", err, h.reopened, tc.wantErr, tc.wantReopened)
+			}
+			if tc.r.Dismiss && h.dismissed != 1 {
+				t.Fatalf("OnDismiss called %d times, want 1", h.dismissed)
+			}
+		})
 	}
 }

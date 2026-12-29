@@ -35,12 +35,13 @@ type Card struct {
 	checkedAt time.Time
 	checking  bool
 	// receivedAt is the hub receive time (skew fallback for node-stamped CreatedAt); nativeHeard is when a listing first
-	// brought a Codex card, zero once restored from the store.
-	receivedAt, nativeHeard time.Time
-	answeredBy              string
-	answeredReason          string
-	answeredWith            map[string]string // a question's answers, never a secret
-	codex                   bool              // listed by a node for a Codex TUI; it lasts as long as the node lists it
+	// brought a Codex card, zero once restored from the store, and nativeRestoredAt is when this manager took hold of
+	// such a restored card on its own clock.
+	receivedAt, nativeHeard, nativeRestoredAt time.Time
+	answeredBy                                string
+	answeredReason                            string
+	answeredWith                              map[string]string // a question's answers, never a secret
+	codex                                     bool              // listed by a node for a Codex TUI; it lasts as long as the node lists it
 
 	answerIntent                 *db.CodexQuestionIntent
 	nativeTerminalOnly           bool

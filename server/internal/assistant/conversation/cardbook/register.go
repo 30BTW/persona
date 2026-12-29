@@ -336,6 +336,7 @@ func (b *Book) Restore(ix proto.Interaction, from Restoring, g Grace) (Restored,
 			return Restored{}, nil
 		}
 		c := &from.Native(rec).card
+		c.nativeRestoredAt = time.Now()
 		c.nativeTerminalOnly, c.ix.TerminalOnly, c.nativeSourceUnknown = ix.TerminalOnly, false, true
 		if c.answerIntent = rec.CodexIntent; rec.CodexIntent != nil {
 			c.answerDelivery = proto.QueueAnswer(rec.CodexIntent.At).AfterAttempt(proto.AnswerUnconfirmed)
