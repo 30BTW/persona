@@ -69,6 +69,16 @@ func newSegmentDocs(plans []plannedSegment) []segmentDoc {
 	return segs
 }
 
+// storedCardText is the question body kept for an ask card so an over click can
+// take the buttons off without losing the text. Only button cards store it; it is
+// clipped to the host's takeDown bound to keep the record within its value cap.
+func storedCardText(p wire.ChannelSendParams) string {
+	if p.Ask == nil || len(p.Ask.Actions) == 0 {
+		return ""
+	}
+	return clipOverCardText(p.Text)
+}
+
 // send is the channel.send implementation. In-process singleflight plus the durable per-segment receipt
 // guarantee each segment is actually sent at most once, including concurrent calls and restart.
 func (s *Service) send(ctx context.Context, p wire.ChannelSendParams) (wire.ChannelSendResult, error) {
@@ -140,7 +150,10 @@ func (s *Service) sendOnce(ctx context.Context, p wire.ChannelSendParams, key st
 		}
 	} else {
 		segs = newSegmentDocs(plans)
-		doc = &receiptDoc{Ref: p.Ref, Fingerprint: fp, State: segSending, Segments: segs, At: s.cfg.now()}
+		doc = &receiptDoc{
+			Ref: p.Ref, Fingerprint: fp, State: segSending, Segments: segs, At: s.cfg.now(),
+			CardText: storedCardText(p),
+		}
 		if err := s.putReceipt(ctx, key, 0, doc); err != nil {
 			return wire.ChannelSendResult{}, err
 		}
@@ -302,9 +315,19 @@ func (s *Service) edit(ctx context.Context, p wire.ChannelEditParams) error {
 	}
 	api := s.api()
 	if card {
-		return api.updateCardMessage(ctx, p.MessageID, content)
+		if err := api.updateCardMessage(ctx, p.MessageID, content); err != nil {
+			return err
+		}
+	} else {
+		if err := api.updateTextMessage(ctx, p.MessageID, content); err != nil {
+			return err
+		}
 	}
-	return api.updateTextMessage(ctx, p.MessageID, content)
+	// The edit replaces the card text, so the stored question body is no longer needed.
+	if card {
+		s.clearCardText(ctx, p.MessageID)
+	}
+	return nil
 }
 
 func (s *Service) editContent(ctx context.Context, messageID, text string) (content string, card bool, err error) {

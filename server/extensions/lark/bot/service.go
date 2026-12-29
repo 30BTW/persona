@@ -69,8 +69,10 @@ type config struct {
 	wait           func(ctx context.Context, d time.Duration) error
 	receiveTimeout time.Duration
 	pressTimeout   time.Duration
-	pingInterval   time.Duration
-	logf           func(format string, args ...any)
+	// cardReadTimeout bounds the receipt lookup that rebuilds an over card.
+	cardReadTimeout time.Duration
+	pingInterval    time.Duration
+	logf            func(format string, args ...any)
 
 	httpClient *http.Client
 	records    recordsClient
@@ -164,6 +166,11 @@ func newService(cfg config) *Service {
 	// (docs/extensions/channels.md); wait long enough for the processing answer without racing it.
 	if cfg.pressTimeout <= 0 {
 		cfg.pressTimeout = 2500 * time.Millisecond
+	}
+	// The callback answer window is about 3s; the host press can use most of
+	// it, so the receipt read gets a short remaining budget.
+	if cfg.cardReadTimeout <= 0 {
+		cfg.cardReadTimeout = 500 * time.Millisecond
 	}
 	if cfg.now == nil {
 		cfg.now = time.Now

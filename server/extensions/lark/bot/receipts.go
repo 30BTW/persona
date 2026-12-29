@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/ext"
@@ -44,6 +45,25 @@ type receiptDoc struct {
 	Segments    []segmentDoc `json:"segs"`
 	At          time.Time    `json:"at"`
 	Err         string       `json:"err,omitempty"`
+	// CardText is the original question of a button card, clipped to the same
+	// bound the hub uses when it takes the card down (channelpace.maxOverText).
+	// It is cleared once the hub edits the card. Absent on receipts written by
+	// older versions and on messages without buttons.
+	CardText string `json:"ct,omitempty"`
+}
+
+// overCardTextLimit mirrors channelpace.maxOverText (1200 runes); the plugin
+// cannot import the host package, so the bound is kept here.
+const overCardTextLimit = 1200
+
+// clipOverCardText trims and cuts text to overCardTextLimit runes with an
+// ellipsis, matching channel.Clip used by the hub's takeDown text.
+func clipOverCardText(s string) string {
+	runes := []rune(strings.TrimSpace(s))
+	if len(runes) <= overCardTextLimit {
+		return string(runes)
+	}
+	return string(runes[:overCardTextLimit]) + "…"
 }
 
 // recordsClient is the storage.records subset the receipt store needs (*ext.Hub).
@@ -224,4 +244,47 @@ func (s *Service) segmentKindForMessage(ctx context.Context, messageID string) (
 		}
 	}
 	return "", false, nil
+}
+
+// cardTextForMessage returns the stored question body for a sent card through
+// the atomic message-id index. Any missing record or read error yields "" so
+// the caller can answer with a toast instead of replacing the card. The read is
+// bounded by the callback window.
+func (s *Service) cardTextForMessage(parent context.Context, messageID string) string {
+	ctx, cancel := context.WithTimeout(parent, s.cfg.cardReadTimeout)
+	defer cancel()
+	ref, err := s.receiptForMessage(ctx, messageID)
+	if err != nil || ref == "" {
+		return ""
+	}
+	doc, _, found, err := s.loadReceipt(ctx, ref)
+	if err != nil || !found {
+		return ""
+	}
+	return doc.CardText
+}
+
+// clearCardText removes the question body once the hub edited the card. It
+// never fails the caller and never logs the body: a CAS conflict or storage
+// error is only a diagnostic, and the receipt/index remain usable.
+func (s *Service) clearCardText(parent context.Context, messageID string) {
+	if s.cfg.records == nil || messageID == "" {
+		return
+	}
+	// The host edit call's context can end when the edit returns; clearing must
+	// not be canceled with it, but stays bounded so it cannot hang the caller.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), s.cfg.cardReadTimeout)
+	defer cancel()
+	ref, err := s.receiptForMessage(ctx, messageID)
+	if err != nil || ref == "" {
+		return
+	}
+	doc, rev, found, err := s.loadReceipt(ctx, ref)
+	if err != nil || !found || doc.CardText == "" {
+		return
+	}
+	doc.CardText = ""
+	if err := s.putReceipt(ctx, ref, rev, doc); err != nil {
+		s.cfg.logf("lark bot: clear ended card body: %v", err)
+	}
 }

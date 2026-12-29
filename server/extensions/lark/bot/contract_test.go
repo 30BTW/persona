@@ -115,8 +115,8 @@ func TestOverAnswersToastWithoutReplacingCard(t *testing.T) {
 	if ack.Toast["content"] != "answered elsewhere" {
 		t.Fatalf("toast must carry the host's ending text: %s", data)
 	}
-	// The callback has no card body and the send receipt stores no text. Replacing the card with the
-	// short ending phrase would discard the question and race the hub's authoritative channel.edit.
+	// No stored body (old/unknown card): the callback must not replace the
+	// card with the short ending phrase and race the hub's channel.edit.
 	if len(ack.Card) != 0 {
 		t.Fatalf("over must not replace the card without its body, got %s", data)
 	}

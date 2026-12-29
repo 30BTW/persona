@@ -140,11 +140,7 @@ func (s *Service) handleCardAction(ctx context.Context, payload []byte) ([]byte,
 		if strings.TrimSpace(res.Text) == "" {
 			text = s.message("card_ended")
 		}
-		// The callback carries no card body and the send receipt stores no text, so the plugin cannot
-		// rebuild the question. Return the hint as a toast only; the hub's channel.edit replaces the
-		// card authoritatively with the ending plus the original question and removes the buttons.
-		// This mirrors the built-in botcard's toast-only answer when it has no card occurrence.
-		return toast("info", text), nil
+		return s.overResponse(ctx, messageID, text), nil
 	case wire.ChannelPressStatusRefused:
 		// Keep the armed confirmation and the buttons; the host says this press did not count.
 		return toast("warning", text), nil
@@ -225,5 +221,34 @@ func toast(kind, content string) []byte {
 	raw, _ := json.Marshal(map[string]any{
 		"toast": map[string]string{"type": kind, "content": content},
 	})
+	return raw
+}
+
+// overResponse answers an "over" press: the button-free card keeps the stored
+// question under the ending, in the same "ending\n\nbody" shape the hub sends
+// with channel.edit. Without a stored body (old receipt, read failure/timeout)
+// it answers with the toast only and never replaces the card. The receipt is
+// only read here: a press can arrive while send is still persisting the
+// attachments that follow the card, and Feishu may deliver a press again.
+func (s *Service) overResponse(ctx context.Context, messageID, ending string) []byte {
+	body := s.cardTextForMessage(ctx, messageID)
+	if body == "" {
+		return toast("info", ending)
+	}
+	card, err := renderCard(ending+"\n\n"+body, nil)
+	if err != nil {
+		return toast("info", ending)
+	}
+	return toastWithCard("info", ending, card)
+}
+
+// toastWithCard answers a card callback with both a toast and the replacement
+// card (CardPayload "raw"), mirroring the built-in botcard.CardResponse encoding.
+func toastWithCard(kind, content, cardJSON string) []byte {
+	resp := map[string]any{"toast": map[string]string{"type": kind, "content": content}}
+	if cardJSON != "" {
+		resp["card"] = map[string]any{"type": "raw", "data": json.RawMessage(cardJSON)}
+	}
+	raw, _ := json.Marshal(resp)
 	return raw
 }
