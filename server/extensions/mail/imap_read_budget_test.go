@@ -31,6 +31,27 @@ func (c *budgetMemConn) SetDeadline(time.Time) error      { return nil }
 func (c *budgetMemConn) SetReadDeadline(time.Time) error  { return nil }
 func (c *budgetMemConn) SetWriteDeadline(time.Time) error { return nil }
 
+func waitBounded(done <-chan struct{}, timeout <-chan time.Time) bool {
+	select {
+	case <-done:
+		return true
+	case <-timeout:
+		return false
+	}
+}
+
+func waitGroupBounded(t *testing.T, wg *sync.WaitGroup, timeout time.Duration, label string) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	if !waitBounded(done, time.After(timeout)) {
+		t.Errorf("%s did not finish within %v", label, timeout)
+	}
+}
+
 func TestReadBudgetConnPerExchangeAccounting(t *testing.T) {
 	t.Run("exact boundary allowed and crossing rejected", func(t *testing.T) {
 		c := newReadBudgetConn(&budgetMemConn{r: *bytes.NewReader(bytes.Repeat([]byte("x"), 32))}, 10)
@@ -51,20 +72,32 @@ func TestReadBudgetConnPerExchangeAccounting(t *testing.T) {
 		}
 	})
 
-	t.Run("write resets budget for next exchange", func(t *testing.T) {
-		c := newReadBudgetConn(&budgetMemConn{r: *bytes.NewReader(bytes.Repeat([]byte("y"), 32))}, 10)
+	t.Run("command wrapper resets budget but raw write does not", func(t *testing.T) {
+		raw := newReadBudgetConn(&budgetMemConn{r: *bytes.NewReader(bytes.Repeat([]byte("y"), 32))}, 10)
 		buf := make([]byte, 10)
-		if n, err := c.Read(buf); n != 10 || err != nil {
-			t.Fatalf("first read = (%d, %v)", n, err)
+		if n, err := raw.Read(buf); n != 10 || err != nil {
+			t.Fatalf("raw first read = (%d, %v)", n, err)
 		}
-		if n, err := c.Write([]byte("A1 NOOP\r\n")); n != 9 || err != nil {
-			t.Fatalf("write = (%d, %v)", n, err)
+		if n, err := raw.Write([]byte("tls-internal")); n != len("tls-internal") || err != nil {
+			t.Fatalf("raw internal write = (%d, %v)", n, err)
 		}
-		if n, err := c.Read(buf); n != 10 || err != nil {
-			t.Fatalf("read after write = (%d, %v)", n, err)
+		if n, err := raw.Read(buf[:1]); n != 0 || !errors.Is(err, ErrResponseTooLarge) {
+			t.Fatalf("raw read after internal write = (%d, %v), want ErrResponseTooLarge", n, err)
 		}
-		if n, err := c.Read(buf[:1]); n != 0 || !errors.Is(err, ErrResponseTooLarge) {
-			t.Fatalf("second over-budget read = (%d, %v), want ErrResponseTooLarge", n, err)
+
+		budget := newReadBudgetConn(&budgetMemConn{r: *bytes.NewReader(bytes.Repeat([]byte("z"), 32))}, 10)
+		cmd := newBudgetResetConn(budget, budget)
+		if n, err := cmd.Read(buf); n != 10 || err != nil {
+			t.Fatalf("command first read = (%d, %v)", n, err)
+		}
+		if n, err := cmd.Write([]byte("A1 NOOP\r\n")); n != 9 || err != nil {
+			t.Fatalf("command write = (%d, %v)", n, err)
+		}
+		if n, err := cmd.Read(buf); n != 10 || err != nil {
+			t.Fatalf("command read after write = (%d, %v)", n, err)
+		}
+		if n, err := cmd.Read(buf[:1]); n != 0 || !errors.Is(err, ErrResponseTooLarge) {
+			t.Fatalf("command second over-budget read = (%d, %v), want ErrResponseTooLarge", n, err)
 		}
 	})
 
@@ -79,6 +112,34 @@ func TestReadBudgetConnPerExchangeAccounting(t *testing.T) {
 	})
 }
 
+func TestTLSInternalWriteDoesNotResetReadBudget(t *testing.T) {
+	budget := newReadBudgetConn(&budgetMemConn{r: *bytes.NewReader(bytes.Repeat([]byte("x"), 32))}, 10)
+	buf := make([]byte, 6)
+	if n, err := budget.Read(buf); n != 6 || err != nil {
+		t.Fatalf("first read = (%d, %v)", n, err)
+	}
+	// TLS handshake, alert or close_notify traffic writes through the transport
+	// budget conn and must not restart the read count for the current reply.
+	if n, err := budget.Write([]byte("tls-internal-write")); n != len("tls-internal-write") || err != nil {
+		t.Fatalf("internal write = (%d, %v)", n, err)
+	}
+	if n, err := budget.Read(buf[:5]); n != 0 || !errors.Is(err, ErrResponseTooLarge) {
+		t.Fatalf("read after internal write = (%d, %v), want ErrResponseTooLarge", n, err)
+	}
+
+	cmdBudget := newReadBudgetConn(&budgetMemConn{r: *bytes.NewReader(bytes.Repeat([]byte("y"), 32))}, 10)
+	cmd := newBudgetResetConn(cmdBudget, cmdBudget)
+	if n, err := cmd.Read(buf); n != 6 || err != nil {
+		t.Fatalf("command first read = (%d, %v)", n, err)
+	}
+	if n, err := cmd.Write([]byte("A1 NOOP\r\n")); n != 9 || err != nil {
+		t.Fatalf("command write = (%d, %v)", n, err)
+	}
+	if n, err := cmd.Read(buf); n != 6 || err != nil {
+		t.Fatalf("command read after write = (%d, %v)", n, err)
+	}
+}
+
 func TestReadBudgetConnRapidModel(t *testing.T) {
 	rapid.Check(t, func(rt *rapid.T) {
 		limit := int64(rapid.IntRange(1, 48).Draw(rt, "limit"))
@@ -88,17 +149,24 @@ func TestReadBudgetConnRapidModel(t *testing.T) {
 			data[i] = byte('a' + i%26)
 		}
 		conn := newReadBudgetConn(&budgetMemConn{r: *bytes.NewReader(data)}, limit)
+		cmd := newBudgetResetConn(conn, conn)
 		used := int64(0)
 		over := false
 		pos := 0
 		steps := rapid.IntRange(1, 40).Draw(rt, "steps")
 		for step := range steps {
 			if rapid.IntRange(0, 3).Draw(rt, fmt.Sprintf("op_%d", step)) == 0 {
-				if n, err := conn.Write([]byte("A1 NOOP\r\n")); n != 9 || err != nil {
+				n, err := cmd.Write([]byte("A1 NOOP\r\n"))
+				if over {
+					if n != 0 || !errors.Is(err, ErrResponseTooLarge) {
+						rt.Fatalf("step %d write after over-budget = (%d, %v), want ErrResponseTooLarge", step, n, err)
+					}
+					continue
+				}
+				if n != 9 || err != nil {
 					rt.Fatalf("step %d write = (%d, %v)", step, n, err)
 				}
 				used = 0
-				over = false
 				continue
 			}
 			want := rapid.IntRange(1, 16).Draw(rt, fmt.Sprintf("want_%d", step))
@@ -134,6 +202,107 @@ func TestReadBudgetConnRapidModel(t *testing.T) {
 	})
 }
 
+func TestReadBudgetDefaultCoversLegitimatePayloadsRapidModel(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		if defaultIMAPReadBudget != 128<<20 {
+			rt.Fatalf("default budget = %d, want 128 MiB", defaultIMAPReadBudget)
+		}
+		body := int64(rapid.IntRange(0, MaxMessageBytes).Draw(rt, "body"))
+		envelope := int64(rapid.IntRange(0, 16<<20).Draw(rt, "envelope"))
+		attachment := int64(rapid.IntRange(0, MaxAttachmentBytes).Draw(rt, "attachment"))
+		if body+envelope > defaultIMAPReadBudget {
+			rt.Fatalf("body %d + envelope %d exceeds default budget %d", body, envelope, defaultIMAPReadBudget)
+		}
+		if body+attachment > defaultIMAPReadBudget {
+			rt.Fatalf("body %d + attachment %d exceeds default budget %d", body, attachment, defaultIMAPReadBudget)
+		}
+	})
+}
+
+func TestWaitBoundedRapidModel(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		doneFirst := rapid.Bool().Draw(rt, "done_first")
+		done := make(chan struct{})
+		timeout := make(chan time.Time)
+		if doneFirst {
+			close(done)
+		} else {
+			close(timeout)
+		}
+		if got := waitBounded(done, timeout); got != doneFirst {
+			rt.Fatalf("waitBounded(doneFirst=%v) = %v", doneFirst, got)
+		}
+	})
+}
+
+func TestDialIMAPInitialCapabilityBudgetErrorNotMasked(t *testing.T) {
+	account := &MailAccount{
+		ID: "dial-capability", Email: "me@example.com", Username: "me", Password: "pw",
+		IMAPHost: "example.com", IMAPPort: 143, IMAPSecurity: "none",
+	}
+	var mu sync.Mutex
+	var peers []net.Conn
+	var wg sync.WaitGroup
+	dial := func(context.Context, string) (net.Conn, error) {
+		client, peer := net.Pipe()
+		mu.Lock()
+		peers = append(peers, peer)
+		mu.Unlock()
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer peer.Close()
+			fmt.Fprint(peer, "* OK ready\r\n")
+			sc := bufio.NewScanner(peer)
+			for sc.Scan() {
+				fields := strings.Fields(sc.Text())
+				if len(fields) < 2 {
+					continue
+				}
+				if fields[1] == "CAPABILITY" {
+					fmt.Fprintf(peer, "* CAPABILITY %s\r\n", strings.Repeat("Z", 2048))
+				}
+				if _, err := fmt.Fprintf(peer, "%s OK done\r\n", fields[0]); err != nil {
+					return
+				}
+			}
+		}()
+		return client, nil
+	}
+	host := newReaderHost(t, account)
+	host.dial = func(ctx context.Context, a *MailAccount) (*imapclient.Client, error) {
+		return DialIMAP(ctx, a, dial, func() (string, error) { return "", nil }, nil, WithReadBudget(300))
+	}
+	t.Cleanup(func() {
+		closeFixture(t, nil, func() {
+			mu.Lock()
+			for _, peer := range peers {
+				peer.Close()
+			}
+			mu.Unlock()
+		}, &wg, "fake IMAP server", 5*time.Second)
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		c, err := host.dial(ctx, account)
+		if c != nil {
+			_ = c.Close()
+		}
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		var tooLarge *ResponseTooLargeError
+		if !errors.As(err, &tooLarge) || !errors.Is(err, ErrResponseTooLarge) {
+			t.Fatalf("DialIMAP err = %v, want ResponseTooLargeError", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("DialIMAP hung on initial CAPABILITY budget overrun")
+	}
+}
+
 func TestIMAPListResponseBudget(t *testing.T) {
 	account := &MailAccount{
 		ID: "budget", Email: "me@example.com", Username: "me", Password: "pw",
@@ -147,15 +316,17 @@ func TestIMAPListResponseBudget(t *testing.T) {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 		t.Cleanup(cancel)
-		done := make(chan struct{})
-		var once sync.Once
+		var peersMu sync.Mutex
+		var peers []net.Conn
 		var wg sync.WaitGroup
 		dial := func(context.Context, string) (net.Conn, error) {
 			client, peer := net.Pipe()
+			peersMu.Lock()
+			peers = append(peers, peer)
+			peersMu.Unlock()
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				defer once.Do(func() { close(done) })
 				defer peer.Close()
 				fmt.Fprint(peer, "* OK [CAPABILITY IMAP4rev1] ready\r\n")
 				sc := bufio.NewScanner(peer)
@@ -191,15 +362,13 @@ func TestIMAPListResponseBudget(t *testing.T) {
 		}
 		s := NewIMAP(host, IMAPLimits{MaxAge: time.Hour, IdleTimeout: 10 * time.Minute, ProbeAfter: time.Minute, ProbeWait: time.Second})
 		t.Cleanup(func() {
-			if host.cached.client != nil {
-				host.cached.client.Close()
-			}
-			select {
-			case <-done:
-			case <-time.After(5 * time.Second):
-				t.Errorf("fake IMAP server did not exit")
-			}
-			wg.Wait()
+			closeFixture(t, host.cached.client, func() {
+				peersMu.Lock()
+				for _, peer := range peers {
+					peer.Close()
+				}
+				peersMu.Unlock()
+			}, &wg, "fake IMAP server", 5*time.Second)
 		})
 		res, err := s.ListMessages(ctx, ListOptions{AccountID: account.ID, Mailbox: "INBOX", Limit: 1})
 		return res, err, host

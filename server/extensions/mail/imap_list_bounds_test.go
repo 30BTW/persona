@@ -91,9 +91,8 @@ func TestListOneSmallPageDoesNotPreallocateDoneUIDsForFullMailbox(t *testing.T) 
 	})
 
 	// Warm up cached connection and any one-time MIME/snippet initializers, then
-	// establish baseline allocation for searchUIDs alone (which includes go-imap's
-	// UIDSet -> []imap.UID expansion) so the delta isolates listOne's own per-page
-	// allocations across both normal and -race runs.
+	// establish baseline allocation for searchUIDs alone so the delta isolates
+	// listOne's own per-page allocations across both normal and -race runs.
 	if _, err := s.ListMessages(ctx, ListOptions{AccountID: a.ID, Mailbox: "INBOX", Limit: pageLimit}); err != nil {
 		t.Fatalf("warmup ListMessages: %v", err)
 	}
@@ -108,8 +107,9 @@ func TestListOneSmallPageDoesNotPreallocateDoneUIDsForFullMailbox(t *testing.T) 
 	var searchBefore, searchAfter runtime.MemStats
 	runtime.ReadMemStats(&searchBefore)
 	found, err := s.searchUIDs(ctx, c, a, "INBOX", 0, "", pageLimit+1, time.Now())
-	if err != nil || len(found.uids) != totalUIDs {
-		t.Fatalf("baseline searchUIDs = len %d, err %v, want %d", len(found.uids), err, totalUIDs)
+	if err != nil || len(found.uids) != pageLimit+1 || found.uids[0] != totalUIDs-pageLimit || found.uids[len(found.uids)-1] != totalUIDs {
+		t.Fatalf("baseline searchUIDs = len %d first %v last %v err %v, want newest %d UIDs ending at %d",
+			len(found.uids), found.uids[:min(1, len(found.uids))], found.uids[max(0, len(found.uids)-1):], err, pageLimit+1, totalUIDs)
 	}
 	runtime.ReadMemStats(&searchAfter)
 	searchAlloc := searchAfter.TotalAlloc - searchBefore.TotalAlloc

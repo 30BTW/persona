@@ -328,7 +328,7 @@ func (s *IMAP) withConnTimeoutRetry(ctx context.Context, a *MailAccount, op stri
 				// and deterministic UIDVALIDITY conflicts also must not retry or mask the error as UnreachableError.
 				var fallback *reconnectForFallback
 				isFallback := errors.As(err, &fallback)
-				if errors.Is(err, ErrUIDValidityChanged) || errors.Is(err, ErrUnexpectedFetchResponse) {
+				if errors.Is(err, ErrUIDValidityChanged) || errors.Is(err, ErrUnexpectedFetchResponse) || errors.Is(err, ErrMissingFetchUID) {
 					if ConnEnded(c, err) {
 						why = s.Discard(a.ID.String(), c)
 					}

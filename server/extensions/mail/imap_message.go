@@ -8,6 +8,7 @@ import (
 	"io"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapclient"
@@ -257,10 +258,11 @@ func (s *IMAP) GetMessage(ctx context.Context, accountID string, uid uint32, mai
 			return FailedAt("select "+mailbox, &UIDValidityError{Mailbox: mailbox, Expected: validity, Actual: sel.UIDValidity})
 		}
 
-		// Phase 1: check existence and RFC822.SIZE before requesting BODY.PEEK[]
-		// so honest servers never transmit an oversized body and the cached
-		// session stays clean for subsequent operations.
-		reportedSize, found, err := s.fetchMessageSize(a.ID.String(), c, imap.UID(uid), maxBytes)
+		// Phase 1: check existence, RFC822.SIZE and ENVELOPE metadata before
+		// requesting BODY.PEEK[] so honest servers never transmit an oversized
+		// body, the envelope is not stacked with the body in one response, and
+		// the cached session stays clean for subsequent operations.
+		reportedSize, found, envelope, err := s.fetchMessageSize(a.ID.String(), c, imap.UID(uid), maxBytes)
 		if err != nil {
 			return err
 		}
@@ -280,6 +282,9 @@ func (s *IMAP) GetMessage(ctx context.Context, accountID string, uid uint32, mai
 		if matched == nil {
 			return fmt.Errorf("message %d not found in %s", uid, mailbox)
 		}
+		if envelope != nil {
+			matched.Envelope = envelope
+		}
 		out = MessageFrom(a, mailbox, matched)
 		return nil
 	})
@@ -289,17 +294,21 @@ func (s *IMAP) GetMessage(ctx context.Context, accountID string, uid uint32, mai
 	return out, nil
 }
 
-// fetchMessageSize runs a lightweight metadata FETCH (UID + RFC822.SIZE) and
-// defends against unexpected large literals from misbehaving servers.
-func (s *IMAP) fetchMessageSize(accountID string, c *imapclient.Client, uid imap.UID, maxBytes int64) (int64, bool, error) {
+// fetchMessageSize runs a lightweight metadata FETCH (UID + ENVELOPE +
+// RFC822.SIZE) and defends against unexpected large literals from misbehaving
+// servers. Keeping ENVELOPE in this phase avoids stacking its large recipient
+// headers with BODY[] in the second response.
+func (s *IMAP) fetchMessageSize(accountID string, c *imapclient.Client, uid imap.UID, maxBytes int64) (int64, bool, *imap.Envelope, error) {
 	const maxUnexpectedLiteral = 4 << 10
 	fetch := c.Fetch(imap.UIDSetNum(uid), &imap.FetchOptions{
 		UID:        true,
+		Envelope:   true,
 		RFC822Size: true,
 	})
 	var (
 		found          bool
 		reportedSize   int64
+		envelope       *imap.Envelope
 		unexpectedLeft = int64(maxUnexpectedLiteral)
 	)
 	drainUnexpected := func(msg *imapclient.FetchMessageData, lit imap.LiteralReader, gotUID imap.UID, size int64) error {
@@ -326,118 +335,156 @@ func (s *IMAP) fetchMessageSize(accountID string, c *imapclient.Client, uid imap
 	}
 	for msg := fetch.Next(); msg != nil; msg = fetch.Next() {
 		var (
-			gotUID imap.UID
-			size   int64
+			gotUID  imap.UID
+			size    int64
+			hasSize bool
+			env     *imap.Envelope
+			hasEnv  bool
 		)
 		for item := msg.Next(); item != nil; item = msg.Next() {
 			switch item := item.(type) {
 			case imapclient.FetchItemDataUID:
 				gotUID = item.UID
+			case imapclient.FetchItemDataEnvelope:
+				env = item.Envelope
+				hasEnv = true
 			case imapclient.FetchItemDataRFC822Size:
 				size = item.Size
+				hasSize = true
 			case imapclient.FetchItemDataBodySection:
 				if err := drainUnexpected(msg, item.Literal, gotUID, size); err != nil {
-					return 0, false, err
+					return 0, false, nil, err
 				}
 			case imapclient.FetchItemDataBinarySection:
 				if err := drainUnexpected(msg, item.Literal, gotUID, size); err != nil {
-					return 0, false, err
+					return 0, false, nil, err
 				}
 			}
 		}
 		if gotUID == uid {
 			found = true
-			reportedSize = size
+			if hasSize {
+				reportedSize = size
+			}
+			if hasEnv && env != nil {
+				envelope = env
+			}
 		}
 	}
 	if err := fetch.Close(); err != nil {
-		return 0, false, FailedAt("fetch", err)
+		return 0, false, nil, FailedAt("fetch", err)
 	}
-	return reportedSize, found, nil
+	return reportedSize, found, envelope, nil
 }
 
 // fetchMessageBounded streams one message with FetchCommand.Next() and aborts
 // immediately - evicting and closing c - if RFC822.SIZE or streamed literal
-// bytes exceed maxBytes.
+// bytes exceed maxBytes. ENVELOPE was already fetched in phase 1.
 func (s *IMAP) fetchMessageBounded(accountID string, c *imapclient.Client, uid imap.UID, maxBytes int64) (*imapclient.FetchMessageBuffer, error) {
-	fetch := c.Fetch(imap.UIDSetNum(uid), &imap.FetchOptions{
-		UID:          true,
-		Envelope:     true,
-		Flags:        true,
-		InternalDate: true,
-		RFC822Size:   true,
-		BodySection:  []*imap.FetchItemBodySection{{Peek: true}},
-	})
-	remaining := maxBytes
 	var matched *imapclient.FetchMessageBuffer
-	for msg := fetch.Next(); msg != nil; msg = fetch.Next() {
-		buf := &imapclient.FetchMessageBuffer{SeqNum: msg.SeqNum}
-		for item := msg.Next(); item != nil; item = msg.Next() {
-			switch item := item.(type) {
-			case imapclient.FetchItemDataUID:
-				buf.UID = item.UID
-			case imapclient.FetchItemDataFlags:
-				buf.Flags = item.Flags
-			case imapclient.FetchItemDataEnvelope:
-				buf.Envelope = item.Envelope
-			case imapclient.FetchItemDataInternalDate:
-				buf.InternalDate = item.Time
-			case imapclient.FetchItemDataRFC822Size:
-				buf.RFC822Size = item.Size
-				if item.Size > maxBytes {
-					s.abortFetch(accountID, c, fetch, msg, nil, 0)
-					return nil, &MessageTooLargeError{Size: item.Size, Limit: maxBytes}
-				}
-			case imapclient.FetchItemDataBodySection:
-				var data []byte
-				if item.Literal != nil {
-					var consumed int64
-					var exceeded bool
-					var rerr error
-					data, consumed, exceeded, rerr = readBoundedLiteral(item.Literal, remaining)
-					if rerr != nil {
-						<-c.Closed()
-						return nil, FailedAt("fetch", rerr)
+	matchedHasBody := false
+	for attempt := 0; attempt < 2; attempt++ {
+		fetch := c.Fetch(imap.UIDSetNum(uid), &imap.FetchOptions{
+			UID:          true,
+			Flags:        true,
+			InternalDate: true,
+			RFC822Size:   true,
+			BodySection:  []*imap.FetchItemBodySection{{Peek: true}},
+		})
+		remaining := maxBytes
+		var attemptMatched *imapclient.FetchMessageBuffer
+		attemptHasBody := false
+		for msg := fetch.Next(); msg != nil; msg = fetch.Next() {
+			buf := &imapclient.FetchMessageBuffer{SeqNum: msg.SeqNum}
+			bufHasFullBody := false
+			for item := msg.Next(); item != nil; item = msg.Next() {
+				switch item := item.(type) {
+				case imapclient.FetchItemDataUID:
+					buf.UID = item.UID
+				case imapclient.FetchItemDataFlags:
+					buf.Flags = item.Flags
+				case imapclient.FetchItemDataEnvelope:
+					buf.Envelope = item.Envelope
+				case imapclient.FetchItemDataInternalDate:
+					buf.InternalDate = item.Time
+				case imapclient.FetchItemDataRFC822Size:
+					buf.RFC822Size = item.Size
+					if item.Size > maxBytes {
+						s.abortFetch(accountID, c, fetch, msg, nil, 0)
+						return nil, &MessageTooLargeError{Size: item.Size, Limit: maxBytes}
 					}
-					if exceeded {
-						var size int64
-						if s := item.Literal.Size(); s > maxBytes {
-							size = s
+				case imapclient.FetchItemDataBodySection:
+					fullBody := isFullBodySection(item.Section) && item.Literal != nil
+					var data []byte
+					if item.Literal != nil {
+						var consumed int64
+						var exceeded bool
+						var rerr error
+						data, consumed, exceeded, rerr = readBoundedLiteral(item.Literal, remaining)
+						if rerr != nil {
+							<-c.Closed()
+							return nil, FailedAt("fetch", rerr)
 						}
-						s.abortFetch(accountID, c, fetch, msg, item.Literal, consumed)
-						return nil, &MessageTooLargeError{Size: size, Limit: maxBytes}
-					}
-					remaining -= int64(len(data))
-				}
-				buf.BodySection = append(buf.BodySection, imapclient.FetchBodySectionBuffer{
-					Section: item.Section,
-					Bytes:   data,
-				})
-			case imapclient.FetchItemDataBinarySection:
-				if item.Literal != nil {
-					_, consumed, exceeded, rerr := readCappedAndDrainLiteral(item.Literal, 0, remaining)
-					if rerr != nil {
-						<-c.Closed()
-						return nil, FailedAt("fetch", rerr)
-					}
-					if exceeded {
-						var size int64
-						if s := item.Literal.Size(); s > maxBytes {
-							size = s
+						if exceeded {
+							var size int64
+							if s := item.Literal.Size(); s > maxBytes {
+								size = s
+							}
+							s.abortFetch(accountID, c, fetch, msg, item.Literal, consumed)
+							return nil, &MessageTooLargeError{Size: size, Limit: maxBytes}
 						}
-						s.abortFetch(accountID, c, fetch, msg, item.Literal, consumed)
-						return nil, &MessageTooLargeError{Size: size, Limit: maxBytes}
+						remaining -= int64(len(data))
 					}
-					remaining -= consumed
+					if fullBody {
+						bufHasFullBody = true
+						buf.BodySection = append(buf.BodySection, imapclient.FetchBodySectionBuffer{
+							Section: item.Section,
+							Bytes:   data,
+						})
+					}
+				case imapclient.FetchItemDataBinarySection:
+					if item.Literal != nil {
+						_, consumed, exceeded, rerr := readCappedAndDrainLiteral(item.Literal, 0, remaining)
+						if rerr != nil {
+							<-c.Closed()
+							return nil, FailedAt("fetch", rerr)
+						}
+						if exceeded {
+							var size int64
+							if s := item.Literal.Size(); s > maxBytes {
+								size = s
+							}
+							s.abortFetch(accountID, c, fetch, msg, item.Literal, consumed)
+							return nil, &MessageTooLargeError{Size: size, Limit: maxBytes}
+						}
+						remaining -= consumed
+					}
+				}
+			}
+			if buf.UID == uid {
+				if attemptMatched == nil || (bufHasFullBody && !attemptHasBody) {
+					attemptMatched = buf
+					attemptHasBody = bufHasFullBody
 				}
 			}
 		}
-		if buf.UID == uid && matched == nil {
-			matched = buf
+		if err := fetch.Close(); err != nil {
+			return nil, FailedAt("fetch", err)
 		}
+		if attemptMatched != nil {
+			if matched == nil || attemptHasBody {
+				matched = attemptMatched
+				matchedHasBody = attemptHasBody
+			}
+		}
+		if attemptMatched == nil || attemptHasBody {
+			break
+		}
+		// A same-UID unsolicited FLAGS update can make go-imap treat the real
+		// body response as a duplicate UID; retry once for the body.
 	}
-	if err := fetch.Close(); err != nil {
-		return nil, FailedAt("fetch", err)
+	if matched != nil && !matchedHasBody {
+		return nil, FailedAt("fetch", ErrUnexpectedFetchResponse)
 	}
 	return matched, nil
 }
@@ -488,6 +535,17 @@ func (s *IMAP) SeenFlags(ctx context.Context, accountID, mailbox string, uids []
 	return out, nil
 }
 
+func isFullBodySection(section *imap.FetchItemBodySection) bool {
+	if section == nil {
+		return true
+	}
+	return len(section.Part) == 0 &&
+		section.Specifier == imap.PartSpecifierNone &&
+		section.Partial == nil &&
+		len(section.HeaderFields) == 0 &&
+		len(section.HeaderFieldsNot) == 0
+}
+
 // MessageFrom parses a fully fetched message.
 func MessageFrom(a *MailAccount, mailbox string, m *imapclient.FetchMessageBuffer) *MailMessage {
 	sum := envelopeSummary(a, mailbox, m)
@@ -495,12 +553,9 @@ func MessageFrom(a *MailAccount, mailbox string, m *imapclient.FetchMessageBuffe
 
 	var raw []byte
 	for _, sec := range m.BodySection {
-		if sec.Section != nil && len(sec.Section.Part) == 0 && sec.Section.Specifier == imap.PartSpecifierNone {
+		if isFullBodySection(sec.Section) {
 			raw = sec.Bytes
 		}
-	}
-	if raw == nil && len(m.BodySection) > 0 {
-		raw = m.BodySection[0].Bytes
 	}
 	ParseMessage(raw, msg)
 	msg.OpenURL = MessageOpenURL(a, msg.MessageID)
@@ -541,6 +596,21 @@ func ParseMessage(raw []byte, msg *MailMessage) {
 		if addrs, err := h.AddressList("Cc"); err == nil {
 			for _, a := range addrs {
 				msg.Cc = append(msg.Cc, Address{Name: a.Name, Email: a.Address})
+			}
+		}
+		if msg.Subject == "" {
+			if subject, err := h.Text("Subject"); err == nil {
+				msg.Subject = subject
+			}
+		}
+		if msg.From.Email == "" && msg.From.Name == "" {
+			if addrs, err := h.AddressList("From"); err == nil && len(addrs) > 0 {
+				msg.From = Address{Name: addrs[0].Name, Email: addrs[0].Address}
+			}
+		}
+		if msg.Date == "" {
+			if date, err := h.Date(); err == nil && !date.IsZero() {
+				msg.Date = date.UTC().Format(time.RFC3339)
 			}
 		}
 	}

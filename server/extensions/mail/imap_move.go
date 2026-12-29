@@ -52,6 +52,7 @@ var (
 	moveTimedOut         = MoveError{"mail_move_timeout", "move_timeout", http.StatusGatewayTimeout}
 	movePartial          = MoveError{"mail_move_partial", "move_partial", http.StatusConflict}
 	moveUnknown          = MoveError{"mail_move_unknown", "move_unknown", http.StatusConflict}
+	moveResponseTooLarge = MoveError{"mail_response_too_large", "response_too_large", http.StatusRequestEntityTooLarge}
 )
 
 func isGmailAccount(a *MailAccount) bool {
@@ -184,6 +185,13 @@ func resolveMoveDestination(boxes []*imap.ListData, source *imap.ListData, req M
 func moveCapabilities(c *imapclient.Client) (imap.CapSet, error) {
 	caps := c.Caps()
 	if Ended(c) {
+		// Caps() swallows the capability probe error when the response aborts
+		// the connection. Close returns the reader error (including the read
+		// budget marker) so budget aborts are not downgraded to net.ErrClosed
+		// and retried as unreachable.
+		if err := c.Close(); isResponseBudgetFailure(err) {
+			return nil, &ResponseTooLargeError{}
+		}
 		return nil, net.ErrClosed
 	}
 	if !caps.Has(imap.CapMove) && !caps.Has(imap.CapUIDPlus) {
@@ -311,6 +319,8 @@ func MoveResponseError(err error) MoveError {
 		return moveUnreachable
 	case errors.As(err, &coded):
 		return coded
+	case isResponseBudgetFailure(err):
+		return moveResponseTooLarge
 	case errors.Is(err, ErrTimedOut), errors.Is(err, context.DeadlineExceeded):
 		return moveTimedOut
 	default:

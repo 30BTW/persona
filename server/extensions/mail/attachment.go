@@ -278,6 +278,34 @@ func fetchPart(c *imapclient.Client, uid imap.UID, index int, dst io.Writer, res
 	return readFetchPart(imapFetchPartStream{cmd: fetch}, uid, index, dst, reset)
 }
 
+// maxAttachmentTailBytes bounds how much of a skipped or trailing message
+// literal is drained so a server cannot stream unbounded content through an
+// attachment fetch.
+const maxAttachmentTailBytes = defaultIMAPReadBudget
+
+func drainLiteralBounded(lit io.Reader, limit int64) error {
+	if lit == nil {
+		return nil
+	}
+	buf := make([]byte, 32<<10)
+	var drained int64
+	for {
+		n, err := lit.Read(buf)
+		if n > 0 {
+			drained += int64(n)
+			if drained > limit {
+				return &MessageTooLargeError{Size: drained, Limit: limit}
+			}
+		}
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
+
 func readFetchPart(fetch fetchPartStream, uid imap.UID, index int, dst io.Writer, reset func() error) (Attachment, error) {
 	defer fetch.Close()
 	var meta Attachment
@@ -298,14 +326,14 @@ func readFetchPart(fetch fetchPartStream, uid imap.UID, index int, dst io.Writer
 				got = item.UID
 			case imapclient.FetchItemDataBodySection:
 				if got != 0 && got != uid {
-					if item.Literal != nil {
-						_, _ = io.Copy(io.Discard, item.Literal)
+					if err := drainLiteralBounded(item.Literal, maxAttachmentTailBytes); err != nil {
+						return Attachment{}, err
 					}
 					continue
 				}
-				if sawBody || item.Literal == nil {
-					if partErr == nil {
-						partErr = errAttachmentNotFound
+				if !isFullBodySection(item.Section) || item.Literal == nil || sawBody {
+					if err := drainLiteralBounded(item.Literal, maxAttachmentTailBytes); err != nil {
+						return Attachment{}, err
 					}
 					continue
 				}
@@ -313,8 +341,14 @@ func readFetchPart(fetch fetchPartStream, uid imap.UID, index int, dst io.Writer
 				spooled = true
 				p, err := spoolPart(item.Literal, index, dst)
 				if err != nil {
+					if derr := drainLiteralBounded(item.Literal, maxAttachmentTailBytes); derr != nil {
+						return Attachment{}, derr
+					}
 					partErr = err
 					continue
+				}
+				if derr := drainLiteralBounded(item.Literal, maxAttachmentTailBytes); derr != nil {
+					return Attachment{}, derr
 				}
 				part = p
 			}

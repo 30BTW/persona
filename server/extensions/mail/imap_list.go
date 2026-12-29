@@ -182,25 +182,44 @@ func (s *IMAP) searchUIDs(ctx context.Context, c *imapclient.Client, a *MailAcco
 	if query != "" {
 		criteria.Text = append(criteria.Text, query)
 	}
-	data, err := c.UIDSearch(criteria, nil).Wait()
+	data, err := uidSearchWithReply(c, criteria)
 	if query != "" {
 		// Not every server searches on its side: NetEase 163 answers every keyword SEARCH (TEXT, BODY, SUBJECT,
 		// FROM, any language) with nothing, even for a word in the subject; others refuse some queries with NO.
 		// Match the headers here then. A server that does search and found nothing costs one bounded scan.
 		var ie *imap.Error
 		switch {
-		case err == nil && len(data.AllUIDs()) == 0:
-			return s.searchLocally(c, beforeUID, query, want, started)
+		case err == nil:
+			set, ok := uidSetFromSearchOrEmpty(data)
+			if !ok {
+				return uidSearch{}, errUnexpectedSearchResult
+			}
+			if len(set) == 0 {
+				return s.searchLocally(c, beforeUID, query, want, started)
+			}
+			uids, _, ok := newestUIDsFromSet(set, max(want, 1), beforeUID)
+			if !ok {
+				return uidSearch{}, errUnexpectedSearchResult
+			}
+			return uidSearch{uids: uids}, nil
 		case errors.As(err, &ie):
 			s.host.Logf("mail: keyword search refused, matching headers locally: %v", err)
 			return s.searchLocally(c, beforeUID, query, want, started)
+		default:
+			return uidSearch{}, err
 		}
 	}
 	if err != nil {
 		return uidSearch{}, err
 	}
-	uids := data.AllUIDs()
-	sort.Slice(uids, func(i, j int) bool { return uids[i] < uids[j] })
+	set, ok := uidSetFromSearchOrEmpty(data)
+	if !ok {
+		return uidSearch{}, errUnexpectedSearchResult
+	}
+	uids, _, ok := newestUIDsFromSet(set, max(want, 1), beforeUID)
+	if !ok {
+		return uidSearch{}, errUnexpectedSearchResult
+	}
 	return uidSearch{uids: uids}, nil
 }
 
@@ -237,14 +256,20 @@ func (s *IMAP) searchLocally(c *imapclient.Client, beforeUID uint32, query strin
 	if beforeUID == 1 {
 		return uidSearch{headersOnly: true}, nil
 	}
-	data, err := c.UIDSearch(belowUID(beforeUID), nil).Wait()
+	data, err := uidSearchWithReply(c, belowUID(beforeUID))
 	if err != nil {
 		return uidSearch{}, err
 	}
-	all := data.AllUIDs()
-	sort.Slice(all, func(i, j int) bool { return all[i] < all[j] })
-
+	set, ok := uidSetFromSearchOrEmpty(data)
+	if !ok {
+		return uidSearch{}, errUnexpectedSearchResult
+	}
 	limits := s.localScanLimits()
+	all, moreOlder, ok := newestUIDsFromSet(set, limits.Budget, beforeUID)
+	if !ok {
+		return uidSearch{}, errUnexpectedSearchResult
+	}
+
 	terms := strings.Fields(strings.ToLower(query))
 	out := uidSearch{headersOnly: true}
 	deadline := started.Add(limits.Time)
@@ -270,8 +295,10 @@ func (s *IMAP) searchLocally(c *imapclient.Client, beforeUID uint32, query strin
 			break
 		}
 	}
-	if end > 0 {
+	if end > 0 && end < len(all) {
 		out.scannedTo = all[end] // the lowest UID looked at
+	} else if moreOlder && len(out.uids) < want && len(all) > 0 {
+		out.scannedTo = all[0]
 	}
 	sort.Slice(out.uids, func(i, j int) bool { return out.uids[i] < out.uids[j] })
 	return out, nil
@@ -488,8 +515,17 @@ func (s *IMAP) listOne(ctx context.Context, a *MailAccount, mailbox string, limi
 				appendSummaries(msgs, nil)
 			}
 		}
-		if missing := missingFetchUIDCount(uids, doneUIDs, requestedEnd); missing > 0 {
-			return FailedAt("fetch", &MissingFetchUIDError{Missing: missing})
+		if missing := missingFetchUIDs(uids, doneUIDs, requestedEnd); len(missing) > 0 {
+			present, rerr := searchPresentMissingUIDs(c, missing)
+			if rerr != nil {
+				return FailedAt("fetch", &MissingFetchUIDError{Missing: len(missing)})
+			}
+			if present > 0 {
+				return FailedAt("fetch", &MissingFetchUIDError{Missing: present})
+			}
+			// Every missing UID was expunged by another client between SEARCH and
+			// FETCH. Keep the fetched page and its cursor: NextBeforeUID already
+			// points below the searched page, so the next page advances past them.
 		}
 		sort.SliceStable(res.Messages, func(i, j int) bool {
 			return res.Messages[i].UID > res.Messages[j].UID
@@ -502,22 +538,233 @@ func (s *IMAP) listOne(ctx context.Context, a *MailAccount, mailbox string, limi
 	return res, nil
 }
 
-// missingFetchUIDCount reports how many requested UIDs among uids[:requestedEnd]
+// missingFetchUIDs returns the requested UIDs among uids[:requestedEnd] that
 // were not recorded as returned.
-func missingFetchUIDCount(uids []imap.UID, done map[imap.UID]struct{}, requestedEnd int) int {
+func missingFetchUIDs(uids []imap.UID, done map[imap.UID]struct{}, requestedEnd int) []imap.UID {
 	if requestedEnd < 0 {
 		requestedEnd = 0
 	}
 	if requestedEnd > len(uids) {
 		requestedEnd = len(uids)
 	}
-	missing := 0
+	var missing []imap.UID
 	for _, u := range uids[:requestedEnd] {
 		if _, ok := done[u]; !ok {
-			missing++
+			missing = append(missing, u)
 		}
 	}
 	return missing
+}
+
+// missingFetchUIDCount reports how many requested UIDs among uids[:requestedEnd]
+// were not recorded as returned.
+func missingFetchUIDCount(uids []imap.UID, done map[imap.UID]struct{}, requestedEnd int) int {
+	return len(missingFetchUIDs(uids, done, requestedEnd))
+}
+
+var errUnexpectedSearchResult = errors.New("mail: unexpected imap search response")
+
+// uidSearchWithReply runs one UID SEARCH and, when the connection observer is
+// available, requires that a complete SEARCH/ESEARCH response frame matched
+// this command's tag before its tagged completion. go-imap initializes All to
+// an empty UIDSet before sending the command, so a tagged OK without matching
+// search data would otherwise look like a valid empty result.
+func uidSearchWithReply(c *imapclient.Client, criteria *imap.SearchCriteria) (*imap.SearchData, error) {
+	obs := searchObserverFor(c)
+	var before uint64
+	if obs != nil {
+		before = obs.completedSnapshot()
+	}
+	data, err := c.UIDSearch(criteria, nil).Wait()
+	if err != nil {
+		return nil, err
+	}
+	if obs != nil {
+		result, ok := obs.resultAfter(before)
+		if !ok || !result.hasSearchData {
+			return nil, errUnexpectedSearchResult
+		}
+	}
+	return data, nil
+}
+
+// uidSetFromSearch extracts a compressed UID set from a UID SEARCH result.
+// Only an explicit imap.UIDSet (including an empty one) with static, ordered
+// ranges is accepted; missing results and sequence-number sets are rejected.
+func uidSetFromSearch(data *imap.SearchData) (imap.UIDSet, bool) {
+	if data == nil {
+		return nil, false
+	}
+	if data.All == nil {
+		if data.Count == 0 && data.Min == 0 && data.Max == 0 {
+			return nil, true
+		}
+		return nil, false
+	}
+	set, ok := data.All.(imap.UIDSet)
+	if !ok || !validUIDSetRanges(set) {
+		return nil, false
+	}
+	total, first, last, ok := uidSetStats(set)
+	if !ok {
+		return nil, false
+	}
+	if data.Count > 0 && uint64(data.Count) != total {
+		return nil, false
+	}
+	if data.Min > 0 && (total == 0 || uint64(data.Min) != first) {
+		return nil, false
+	}
+	if data.Max > 0 && (total == 0 || uint64(data.Max) != last) {
+		return nil, false
+	}
+	return set, true
+}
+
+// uidSetFromSearchOrEmpty accepts the same validated result, including an
+// ESEARCH response with an explicit zero count and no ALL field.
+func uidSetFromSearchOrEmpty(data *imap.SearchData) (imap.UIDSet, bool) {
+	return uidSetFromSearch(data)
+}
+
+func uidSetStats(set imap.UIDSet) (total, first, last uint64, ok bool) {
+	if !validUIDSetRanges(set) {
+		return 0, 0, 0, false
+	}
+	if len(set) == 0 {
+		return 0, 0, 0, true
+	}
+	for _, r := range set {
+		total += uint64(r.Stop) - uint64(r.Start) + 1
+	}
+	return total, uint64(set[0].Start), uint64(set[len(set)-1].Stop), true
+}
+
+func validUIDSetRanges(set imap.UIDSet) bool {
+	for i, r := range set {
+		if r.Start == 0 || r.Stop == 0 || r.Start > r.Stop {
+			return false
+		}
+		if i > 0 && r.Start <= set[i-1].Stop {
+			return false
+		}
+	}
+	return true
+}
+
+func validateUIDSetBound(set imap.UIDSet, beforeUID uint32) bool {
+	if !validUIDSetRanges(set) {
+		return false
+	}
+	if beforeUID > 1 {
+		for _, r := range set {
+			if r.Stop >= imap.UID(beforeUID) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// newestUIDsFromSet returns up to limit newest UIDs from set in ascending
+// order, whether older UIDs exist beyond them, and whether the set was valid.
+// It walks compressed ranges from the newest end and never expands a range
+// beyond limit, so a tiny malicious range cannot trigger a huge allocation.
+func newestUIDsFromSet(set imap.UIDSet, limit int, beforeUID uint32) ([]imap.UID, bool, bool) {
+	if !validateUIDSetBound(set, beforeUID) {
+		return nil, false, false
+	}
+	if limit <= 0 {
+		return nil, len(set) > 0, true
+	}
+	type piece struct{ start, stop imap.UID }
+	pieces := make([]piece, 0, len(set))
+	remaining := limit
+	more := false
+	for i := len(set) - 1; i >= 0; i-- {
+		r := set[i]
+		size := uint64(r.Stop) - uint64(r.Start) + 1
+		if uint64(remaining) >= size {
+			pieces = append(pieces, piece{r.Start, r.Stop})
+			remaining -= int(size)
+			if remaining == 0 {
+				if i > 0 {
+					more = true
+				}
+				break
+			}
+			continue
+		}
+		takeStart := r.Stop - imap.UID(remaining) + 1
+		pieces = append(pieces, piece{takeStart, r.Stop})
+		more = true
+		remaining = 0
+		break
+	}
+	var uids []imap.UID
+	for i := len(pieces) - 1; i >= 0; i-- {
+		for u := uint64(pieces[i].start); u <= uint64(pieces[i].stop); u++ {
+			uids = append(uids, imap.UID(u))
+		}
+	}
+	return uids, more, true
+}
+
+// uidSetSubsetCount counts distinct requested UIDs contained in set and
+// rejects any range that includes a UID outside requested, without expanding
+// ranges.
+func uidSetSubsetCount(set imap.UIDSet, requested []imap.UID) (int, bool) {
+	if !validUIDSetRanges(set) {
+		return 0, false
+	}
+	if len(set) == 0 {
+		return 0, true
+	}
+	wanted := make(map[imap.UID]struct{}, len(requested))
+	for _, u := range requested {
+		if u != 0 {
+			wanted[u] = struct{}{}
+		}
+	}
+	req := make([]imap.UID, 0, len(wanted))
+	for u := range wanted {
+		req = append(req, u)
+	}
+	sort.Slice(req, func(i, j int) bool { return req[i] < req[j] })
+	present := make(map[imap.UID]struct{}, len(req))
+	for _, r := range set {
+		size := uint64(r.Stop) - uint64(r.Start) + 1
+		lo := sort.Search(len(req), func(i int) bool { return req[i] >= r.Start })
+		hi := sort.Search(len(req), func(i int) bool { return req[i] > r.Stop })
+		if uint64(hi-lo) != size {
+			return 0, false
+		}
+		for _, u := range req[lo:hi] {
+			present[u] = struct{}{}
+		}
+	}
+	return len(present), true
+}
+
+// searchPresentMissingUIDs runs one read-only UID SEARCH on the same connection
+// to check which missing FETCH UIDs the server still reports as present. Any
+// malformed, missing, wrong-type, or unrelated result is rejected.
+func searchPresentMissingUIDs(c *imapclient.Client, missing []imap.UID) (int, error) {
+	var set imap.UIDSet
+	set.AddNum(missing...)
+	data, err := uidSearchWithReply(c, &imap.SearchCriteria{UID: []imap.UIDSet{set}})
+	if err != nil {
+		return 0, err
+	}
+	found, ok := uidSetFromSearch(data)
+	if !ok {
+		return 0, errUnexpectedSearchResult
+	}
+	present, ok := uidSetSubsetCount(found, missing)
+	if !ok {
+		return 0, errUnexpectedSearchResult
+	}
+	return present, nil
 }
 
 // fetchListBatch streams one summary batch with FetchCommand.Next(), capping

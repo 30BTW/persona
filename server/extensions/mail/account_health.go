@@ -18,6 +18,12 @@ func LoginRefused(err error) bool {
 	if err == nil || errors.Is(err, context.Canceled) || unreachable(err) {
 		return false
 	}
+	var upgrade startTLSRefusal
+	if errors.As(err, &upgrade) {
+		// A STARTTLS upgrade refusal is a transport/server condition, not a
+		// rejected login credential.
+		return false
+	}
 	if errors.Is(err, ErrGoogleRevoked) || errors.Is(err, ErrGmailUnauthorized) {
 		return true
 	}

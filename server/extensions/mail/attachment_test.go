@@ -282,6 +282,71 @@ func (c *countingWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
+func TestAttachmentReadFetchPartSkipsNonFullSections(t *testing.T) {
+	const (
+		targetRaw = "Content-Type: application/pdf\r\nContent-Disposition: attachment; filename=test.pdf\r\n\r\nabc"
+		targetID  = "1-3bd1aca0ade7ef3d43d756d7297b1c7e47490af7a19959ac72b4cd74b4689d4d"
+	)
+	uidItem := imapclient.FetchItemDataUID{UID: 1}
+	full := &imap.FetchItemBodySection{}
+	header := &imap.FetchItemBodySection{Specifier: imap.PartSpecifierHeader}
+	partial := &imap.FetchItemBodySection{Partial: &imap.SectionPartial{Offset: 0}}
+	text := &imap.FetchItemBodySection{Specifier: imap.PartSpecifierText}
+	part := &imap.FetchItemBodySection{Part: []int{1}}
+	stream := func(items ...imapclient.FetchItemData) *fakeFetchStream {
+		return &fakeFetchStream{messages: []*fakeFetchMessage{{items: items}}}
+	}
+	tests := []struct {
+		name  string
+		items []imapclient.FetchItemData
+	}{
+		{"header then full", []imapclient.FetchItemData{
+			uidItem,
+			imapclient.FetchItemDataBodySection{Section: header, Literal: newStringLiteral("From: x@example.com\r\n\r\n")},
+			imapclient.FetchItemDataBodySection{Section: full, Literal: newStringLiteral(targetRaw)},
+		}},
+		{"nil then full", []imapclient.FetchItemData{
+			uidItem,
+			imapclient.FetchItemDataBodySection{Section: full, Literal: nil},
+			imapclient.FetchItemDataBodySection{Section: full, Literal: newStringLiteral(targetRaw)},
+		}},
+		{"partial then full", []imapclient.FetchItemData{
+			uidItem,
+			imapclient.FetchItemDataBodySection{Section: partial, Literal: newStringLiteral("partial")},
+			imapclient.FetchItemDataBodySection{Section: full, Literal: newStringLiteral(targetRaw)},
+		}},
+		{"text and part then full", []imapclient.FetchItemData{
+			uidItem,
+			imapclient.FetchItemDataBodySection{Section: text, Literal: newStringLiteral("text")},
+			imapclient.FetchItemDataBodySection{Section: part, Literal: newStringLiteral("part")},
+			imapclient.FetchItemDataBodySection{Section: full, Literal: newStringLiteral(targetRaw)},
+		}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var out strings.Builder
+			meta, err := readFetchPart(stream(tc.items...), 1, 1, &out, nil)
+			if err != nil {
+				t.Fatalf("readFetchPart: %v", err)
+			}
+			if meta.ID.String() != targetID || out.String() != "abc" {
+				t.Fatalf("attachment = %+v data %q, want %s abc", meta, out.String(), targetID)
+			}
+		})
+	}
+	t.Run("only non-full sections fail not found", func(t *testing.T) {
+		var out strings.Builder
+		_, err := readFetchPart(stream(
+			uidItem,
+			imapclient.FetchItemDataBodySection{Section: header, Literal: newStringLiteral("From: x@example.com\r\n\r\n")},
+			imapclient.FetchItemDataBodySection{Section: full, Literal: nil},
+		), 1, 1, &out, nil)
+		if !errors.Is(err, errAttachmentNotFound) || out.Len() != 0 {
+			t.Fatalf("readFetchPart err=%v data=%q, want not found", err, out.String())
+		}
+	})
+}
+
 // TestAttachmentReadFetchPartUnsolicitedAndReset exercises readFetchPart directly so
 // unsolicited messages and BODY[]-before-UID spool resets are verified regardless of
 // upstream go-imap client-side FETCH routing.
