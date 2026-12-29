@@ -1049,10 +1049,5 @@ struct ExtensionSlotsSyncDriver: View {
             .onChange(of: slots.pages) { _, _ in
                 probe.syncFromSharedSlots(scope: scope)
             }
-            // A reload can apply an unchanged page list (the same `health/home` contribution), so the revision also
-            // wakes the probe's bypass lift after a default Manager replacement.
-            .onChange(of: slots.appliedRevision) { _, _ in
-                probe.syncFromSharedSlots(scope: scope)
-            }
     }
 }

@@ -31,10 +31,6 @@ import PersonaWire
     private var cardModels: [String: ExtensionViewModel] = [:]
     private var loadedSource: Source?
     @ObservationIgnored private var reloadGeneration = 0
-    /// Bumped after a catalog is successfully applied, even when the page list itself is unchanged. The Health
-    /// default-Manager probe uses it to tell a reload for a new default Manager from the stale catalog left by a
-    /// roster push, because `Source`/`Scope` omit the raw default Manager ID (#41753).
-    var appliedRevision = 0
     @ObservationIgnored private let deps: ExtensionViewModel.Deps
     @ObservationIgnored private let currentSource: () -> Source
 
@@ -46,7 +42,7 @@ import PersonaWire
         self.init(deps: deps, source: { Source(api: deps.api(), features: features()) })
     }
 
-    private init(deps: ExtensionViewModel.Deps, source: @escaping () -> Source) {
+    init(deps: ExtensionViewModel.Deps, source: @escaping () -> Source) {
         self.deps = deps
         self.currentSource = source
     }
@@ -104,7 +100,6 @@ import PersonaWire
             )
         }
         cardModels = models
-        appliedRevision &+= 1
     }
 
     /// Badge events carry a manager stamp normalized by the receiving Hub's roster.
@@ -151,29 +146,56 @@ import PersonaWire
 
     nonisolated struct Source: Hashable, Sendable {
         let scope: Scope?
+        /// The default Manager this source's catalog belongs to. Only populated while `scope.manager == nil`
+        /// (the default Manager is shown); nil when a specific assistant Manager is picked or the source is built
+        /// from an `APIClient`. It lives here — not in `Scope` — because `Scope` is page/inbox identity and must stay
+        /// stable when the roster first arrives or the default Manager changes (#41753).
+        let defaultManagerID: String?
         /// Nil before hello, when opening an Inbox item may still try discovery.
         let slots: Bool?
 
-        init(scope: Scope?, slots: Bool?) {
+        init(scope: Scope?, defaultManagerID: String? = nil, slots: Bool?) {
             self.scope = scope
+            self.defaultManagerID = defaultManagerID
             self.slots = slots
         }
 
         init(scope: Scope?, features: Set<String>) {
-            self.init(scope: scope, slots: features.isEmpty ? nil : features.hasExtensionFeature("ui_slots"))
+            self.init(scope: scope, defaultManagerID: nil, features: features)
+        }
+
+        init(scope: Scope?, defaultManagerID: String? = nil, features: Set<String>) {
+            self.init(scope: scope, defaultManagerID: defaultManagerID,
+                      slots: features.isEmpty ? nil : features.hasExtensionFeature("ui_slots"))
         }
 
         init(api: APIClient?, features: Set<String>) {
             let scope = api.map { Scope(hub: $0.config.url.absoluteString, group: $0.group, manager: $0.managerID ?? $0.shownManager) }
-            self.init(scope: scope, features: features)
+            self.init(scope: scope, defaultManagerID: nil, features: features)
         }
 
-        var inbox: Source { Source(scope: scope, slots: slots != false) }
+        var inbox: Source {
+            Source(scope: scope, defaultManagerID: defaultManagerID, slots: slots != false)
+        }
+    }
+
+    /// The default Manager of the currently applied catalog, available only while the loaded source still matches
+    /// the active source. This is the single read-only ownership fact the Health probe consults; it is nil after a
+    /// default-Manager switch until the new source is loaded.
+    var loadedDefaultManagerID: String? {
+        guard let loaded = loadedSource, loaded == source else { return nil }
+        return loaded.defaultManagerID
     }
 
     static func source(_ app: AppModel) -> Source {
-        let scope = app.hub.map { Scope(hub: $0.config.url.absoluteString, group: $0.group, manager: app.assistantManagerID) }
-        return Source(scope: scope, features: app.hubFeatures)
+        let manager = app.assistantManagerID
+        let scope = app.hub.map {
+            Scope(hub: $0.config.url.absoluteString, group: $0.group, manager: manager)
+        }
+        // Ownership is only meaningful while the default Manager itself is the active assistant; an explicit
+        // assistant pick keeps its own catalog and must stay stable across default-Manager changes.
+        let defaultManagerID = manager == nil ? app.managerRoster?.defaultID : nil
+        return Source(scope: scope, defaultManagerID: defaultManagerID, features: app.hubFeatures)
     }
 
     /// An entry's icon: one of the few a plugin may ask for, anything else the plugin's.
