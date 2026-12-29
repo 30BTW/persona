@@ -12,15 +12,11 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from . import docs, outbound
 from .connector import ARCHIVE_MEDIA_MOST, _title, media_mime, rfc3339
+from .emoji import EMOJI
+from .real import _safe_http_url
 
 PREFIX = "/api/v1/messaging/larkx/"
 LARK_PREFIX = "/api/v1/lark/"
-EMOJI = {
-    "THUMBSUP": "👍", "OK": "👌", "DONE": "✅", "HEART": "❤️", "SMILE": "😊", "LAUGH": "😄",
-    "CLAP": "👏", "PARTY": "🎉", "SALUTE": "🫡", "FISTBUMP": "🤜🤛", "FACEPALM": "🤦", "SOB": "😭",
-    "THINKING": "🤔", "GLANCE": "👀", "MUSCLE": "💪", "JIAYI": "➕1", "COFFEE": "☕", "ROSE": "🌹",
-    "CAKE": "🎂", "FIRE": "🔥", "HUG": "🤗", "THANKS": "🙏", "WAVE": "👋", "SURPRISED": "😮",
-}
 MARKER = re.compile(r"\[表情:([a-zA-Z0-9_+-]{1,64})\]")
 EMOJI_KEY = re.compile(r"[a-zA-Z0-9_+-]{1,64}")
 # Human-facing recalled notice in the hub language (hub.locale at startup), shown when retained text is hidden.
@@ -105,6 +101,136 @@ def emoji_text(key):
     return EMOJI.get(key, "[%s]" % key)
 
 
+MARKS = ("bold", "italic", "underline", "strike", "code")
+BLOCKS = ("paragraph", "heading1", "heading2", "heading3", "quote", "code", "list_item")
+
+
+def _part_context(raw):
+    out = {}
+    block = raw.get("block")
+    if block in BLOCKS:
+        out["block"] = block
+    block_id = raw.get("block_id")
+    if isinstance(block_id, str) and 0 < len(block_id) <= 200:
+        out["block_id"] = block_id
+    listing = raw.get("list")
+    if isinstance(listing, dict) and isinstance(listing.get("ordered"), bool):
+        level = listing.get("level", 0)
+        if isinstance(level, int) and not isinstance(level, bool) and 0 <= level <= 8:
+            item = {"ordered": listing["ordered"], "level": level}
+            start = listing.get("start")
+            if isinstance(start, int) and not isinstance(start, bool) and start >= 0:
+                item["start"] = start
+            out["list"] = item
+    return out
+
+
+def _stored_parts(row, stored):
+    """Stored POST parts as protocol Parts, mapping internal image placeholders to the message's media route."""
+    if not isinstance(stored, list):
+        return []
+    media = row["media"]
+    out, used, translated = [], set(), False
+    for raw in stored:
+        if len(out) >= 400:
+            break
+        if not isinstance(raw, dict):
+            continue
+        kind = raw.get("kind")
+        before = len(out)
+        if kind == "text":
+            value = raw.get("text")
+            if not isinstance(value, str):
+                continue
+            part = {"kind": "text", "text": value[:20000]}
+            marks = raw.get("marks")
+            if isinstance(marks, list):
+                filtered = []
+                for mark in marks:
+                    if mark in MARKS and mark not in filtered:
+                        filtered.append(mark)
+                if filtered:
+                    part["marks"] = filtered[:5]
+            url = raw.get("url")
+            if isinstance(url, str) and 0 < len(url) <= 2000 and _safe_http_url(url):
+                part["url"] = url
+            part.update(_part_context(raw))
+            out.append(part)
+        elif kind == "mention":
+            value = raw.get("text")
+            if not isinstance(value, str):
+                continue
+            part = {"kind": "mention", "text": value[:200]}
+            user_id = raw.get("user_id")
+            if isinstance(user_id, str) and 0 < len(user_id) <= 200:
+                part["user_id"] = user_id
+            if raw.get("all") is True:
+                part["all"] = True
+            part.update(_part_context(raw))
+            out.append(part)
+        elif kind == "link":
+            value, url = raw.get("text"), raw.get("url")
+            if (isinstance(value, str) and isinstance(url, str) and 0 < len(url) <= 2000
+                    and _safe_http_url(url)):
+                part = {"kind": "link", "text": value[:2000], "url": url}
+                part.update(_part_context(raw))
+                out.append(part)
+            elif isinstance(value, str) and value:
+                part = {"kind": "text", "text": value[:20000]}
+                part.update(_part_context(raw))
+                out.append(part)
+        elif kind == "emoji":
+            key = raw.get("key")
+            if not isinstance(key, str) or not (1 <= len(key) <= 100):
+                continue
+            label = raw.get("text")
+            if not isinstance(label, str) or not label:
+                label = emoji_text(key)
+            part = {"kind": "emoji", "key": key, "text": label[:100]}
+            part.update(_part_context(raw))
+            out.append(part)
+        elif kind == "code":
+            value = raw.get("text")
+            if not isinstance(value, str):
+                continue
+            part = {"kind": "code", "text": value[:20000]}
+            language = raw.get("language")
+            if isinstance(language, str) and 0 < len(language) <= 40:
+                part["language"] = language
+            out.append(part)
+        elif kind == "divider":
+            out.append({"kind": "divider"})
+        elif kind == "image":
+            index = raw.get("media_index")
+            if isinstance(index, bool) or not isinstance(index, int) or not (0 <= index < len(media)):
+                continue
+            entry = media[index]
+            if not isinstance(entry, dict) or not entry.get("key") or entry.get("kind") not in ("image", "sticker"):
+                continue
+            part = {"kind": "image", "media": "messages/%s/media/%d" % (quote(row["id"], safe=""), index)}
+            width, height = raw.get("width"), raw.get("height")
+            if (isinstance(width, int) and not isinstance(width, bool) and width >= 0
+                    and isinstance(height, int) and not isinstance(height, bool) and height >= 0):
+                part["width"], part["height"] = width, height
+            out.append(part)
+            used.add(index)
+        elif isinstance(raw.get("text"), str) and raw["text"]:
+            out.append({"kind": "text", "text": raw["text"][:20000]})
+        if len(out) > before:
+            translated = True
+    if not translated:
+        return []
+    for index, entry in enumerate(media[:90]):
+        if len(out) >= 400:
+            break
+        if index in used or not isinstance(entry, dict) or not entry.get("key"):
+            continue
+        if entry.get("kind") in ("image", "sticker"):
+            out.append({"kind": entry["kind"],
+                        "media": "messages/%s/media/%d" % (quote(row["id"], safe=""), index)})
+    return out[:400]
+
+
 def quick_reactions(c):
     """The account's most-used reaction keys, falling back to the static list."""
     lookup = getattr(c.backend, "quick_reactions", None)
@@ -171,21 +297,27 @@ def message(c, row, extra):
             keys = iter(extra["inline"])
             text = re.sub(r"\[表情\]", lambda _: "[表情:%s]" % next(keys), text)
         plain = MARKER.sub(lambda m: emoji_text(m[1]), text)
-        offset = 0
-        for match in MARKER.finditer(text):
-            if len(parts) >= 400:
-                break
-            if offset < match.start():
-                parts.append({"kind": "text", "text": text[offset:match.start()]})
-            parts.append({"kind": "emoji", "key": match[1], "text": emoji_text(match[1])})
-            offset = match.end()
-        if offset < len(text):
-            parts.append({"kind": "text", "text": text[offset:]})
-        for i, media in enumerate(row["media"][:90]):
-            if media.get("key"):
-                part = _media_part(row, i, media)
-                if part:
-                    parts.append(part)
+        try:
+            stored = row["parts"]
+        except (KeyError, IndexError):
+            stored = []
+        parts = _stored_parts(row, stored) if row["type"] == "POST" and stored else []
+        if not parts:
+            offset = 0
+            for match in MARKER.finditer(text):
+                if len(parts) >= 400:
+                    break
+                if offset < match.start():
+                    parts.append({"kind": "text", "text": text[offset:match.start()]})
+                parts.append({"kind": "emoji", "key": match[1], "text": emoji_text(match[1])})
+                offset = match.end()
+            if offset < len(text):
+                parts.append({"kind": "text", "text": text[offset:]})
+            for i, media in enumerate(row["media"][:90]):
+                if media.get("key"):
+                    part = _media_part(row, i, media)
+                    if part:
+                        parts.append(part)
     system = row["type"] == "SYSTEM"
     result = {"id": row["id"], "position": str(max(0, row["position"])), "created_at": rfc3339(row["at"]),
               "sender": {"name": row["sender_name"][:200], "id": row["sender"], "kind": "system" if system else "user"},

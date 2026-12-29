@@ -19,6 +19,8 @@ import urllib.request
 import zlib
 from pathlib import Path
 
+from .emoji import text as _emoji_text
+
 UPSTREAM = os.path.join(os.path.dirname(os.path.abspath(__file__)), "upstream.json")
 FETCH_SECONDS = 120
 ARCHIVE_MOST = 64 << 20
@@ -519,6 +521,679 @@ def _inline_images(rich):
     return out
 
 
+# Persona Messages Part limits (schema/extension/messaging.schema.json); over-limit rich text keeps the plain text.
+_POST_PART_MOST = 400
+_POST_TEXT_MOST = 20000
+_POST_DEPTH_MOST = 32
+_POST_LIST_LEVEL_MOST = 8
+_POST_MARK_ORDER = ("bold", "italic", "underline", "strike", "code")
+_POST_BLOCKS = ("paragraph", "heading1", "heading2", "heading3", "quote", "code", "list_item")
+_POST_CODE_LANGUAGES = {
+    0: "js", 1: "apache", 2: "bash", 3: "cs", 4: "cpp", 5: "coffee", 6: "html", 7: "xml", 8: "http",
+    9: "json", 10: "java", 11: "makefile", 12: "markdown", 13: "nginx", 14: "objc", 15: "php", 16: "perl",
+    17: "python", 18: "ruby", 19: "sql", 20: "shell", 21: "go", 22: "scss", 23: "lua", 24: "django", 25: "kotlin",
+}
+
+
+# Current rich text tags whose content lives in property fields: TIME, MENTION, CODE_BLOCK_V2, MY_AI_TOOL, AT_USER_GROUP.
+_POST_TIME = 16
+_POST_MENTION = 36
+_POST_CODE_BLOCK_V2 = 37
+_POST_MY_AI_TOOL = 38
+_POST_AT_USER_GROUP = 47
+# CodeBlockV2Property.Language enum (0..68) to portable code language identifiers; 0 is plain text with no language.
+_POST_CODE_V2_LANGUAGES = {
+    0: "", 1: "abap", 2: "ada", 3: "apache", 4: "apex", 5: "assembly", 6: "bash", 7: "cs",
+    8: "cpp", 9: "c", 10: "cmake", 11: "cobol", 12: "css", 13: "coffee", 14: "d", 15: "dart",
+    16: "delphi", 17: "diff", 18: "django", 19: "dockerfile", 20: "erlang", 21: "fortran", 22: "gherkin",
+    23: "go", 24: "graphql", 25: "groovy", 26: "html", 27: "htmlbars", 28: "http", 29: "haskell",
+    30: "json", 31: "java", 32: "javascript", 33: "julia", 34: "kotlin", 35: "latex", 36: "lisp",
+    37: "lua", 38: "matlab", 39: "makefile", 40: "markdown", 41: "nginx", 42: "objc",
+    43: "glsl", 44: "php", 45: "perl", 46: "powershell", 47: "prolog", 48: "properties",
+    49: "protobuf", 50: "python", 51: "r", 52: "ruby", 53: "rust", 54: "sas", 55: "scss",
+    56: "sql", 57: "scala", 58: "scheme", 59: "shell", 60: "solidity", 61: "swift", 62: "toml",
+    63: "thrift", 64: "typescript", 65: "vbscript", 66: "vb", 67: "xml", 68: "yaml",
+}
+_POST_V2_MOST = 10000
+
+
+def _rich_order_keys(rich, dictionary):
+    """Element keys in display order, like _ordered: top-level ids and their children first, then the rest."""
+    ids = rich.get("elementIds")
+    ids = [key for key in ids if isinstance(key, str)] if isinstance(ids, list) else []
+    out, seen = [], set()
+
+    def add(key):
+        if key in seen or key not in dictionary:
+            return
+        seen.add(key)
+        out.append(key)
+        element = dictionary[key]
+        children = element.get("childIds") if isinstance(element, dict) else []
+        if isinstance(children, list):
+            for child in children:
+                if isinstance(child, str):
+                    add(child)
+
+    for key in ids:
+        add(key)
+    rest = [key for key in dictionary if key not in seen]
+    if not ids:
+        try:
+            rest.sort(key=int)
+        except (TypeError, ValueError):
+            pass
+    for key in rest:
+        add(key)
+    return out
+
+
+def _post_fields(raw):
+    """A rich text element's property as protobuf wire fields (varints and length-delimited bytes), {} when unreadable."""
+    if not isinstance(raw, (bytes, bytearray, memoryview)):
+        return {}
+    data = bytes(raw)
+    out, i, n = {}, 0, len(data)
+
+    def varint():
+        nonlocal i
+        value = shift = 0
+        while i < n and shift < 70:
+            byte = data[i]
+            i += 1
+            value |= (byte & 0x7F) << shift
+            if not byte & 0x80:
+                return value
+            shift += 7
+        raise ValueError("bad varint")
+
+    try:
+        while i < n:
+            key = varint()
+            number, wire = key >> 3, key & 7
+            if wire == 0:
+                out.setdefault(number, []).append(varint())
+            elif wire == 1:
+                if i + 8 > n:
+                    break
+                i += 8
+            elif wire == 2:
+                size = varint()
+                if size < 0 or i + size > n:
+                    break
+                out.setdefault(number, []).append(data[i:i + size])
+                i += size
+            elif wire == 5:
+                if i + 4 > n:
+                    break
+                i += 4
+            else:
+                break
+    except ValueError:
+        pass
+    return out
+
+
+def _post_last(fields, number, kind):
+    for value in reversed(fields.get(number) or ()):
+        if kind is int:
+            if isinstance(value, int) and not isinstance(value, bool):
+                return value
+        elif isinstance(value, (bytes, bytearray, memoryview)):
+            return bytes(value).decode("utf-8", "replace")
+    return None
+
+
+def _post_str(fields, number):
+    return _post_last(fields, number, bytes) or ""
+
+
+def _post_int(fields, number, default=0):
+    value = _post_last(fields, number, int)
+    return default if value is None else value
+
+
+def _post_image(prop):
+    """An inline ImageProperty's key and dimensions: token/originKey/middleKey/thumbKey 2/4/5/6, origin size 7/8."""
+    fields = _post_fields(prop)
+    key = ""
+    for number in (2, 4, 5, 6):
+        key = _post_str(fields, number)
+        if key:
+            break
+    return key, _post_int(fields, 7), _post_int(fields, 8)
+
+
+def _post_code_block_v2(prop):
+    """A CodeBlockV2Property's text and language: language enum 1, repeated LineContent 2 (contents 1, content 1)."""
+    fields = _post_fields(prop)
+    raw_language = _post_last(fields, 1, int)
+    language = _POST_CODE_V2_LANGUAGES.get(raw_language, "") if raw_language is not None else ""
+    lines = fields.get(2) or ()
+    if len(lines) > _POST_V2_MOST:
+        raise ValueError("too many code lines")
+    out = []
+    for line in lines:
+        line_fields = _post_fields(line)
+        contents = line_fields.get(1) or ()
+        if len(contents) > _POST_V2_MOST:
+            raise ValueError("too many code spans")
+        out.append("".join(_post_str(_post_fields(content), 1) for content in contents))
+    return "\n".join(out), language
+
+
+def _post_my_ai_tool(fields):
+    return " ".join(piece for piece in (_post_str(fields, 5), _post_str(fields, 6)) if piece)
+
+
+def _post_has_content(fields):
+    """True when an element property carries data an unknown tag could lose instead of just structure."""
+    for values in (fields or {}).values():
+        for value in values:
+            if isinstance(value, (bytes, bytearray, memoryview)):
+                if len(value):
+                    return True
+            elif isinstance(value, int) and not isinstance(value, bool) and value:
+                return True
+    return False
+
+
+def _post_marks(tag, style):
+    marks = set()
+    if tag == 7:
+        marks.add("bold")
+    elif tag == 8:
+        marks.add("italic")
+    elif tag == 9:
+        marks.add("underline")
+    elif tag == 30:
+        marks.add("code")
+    if isinstance(style, dict):
+        weight = str(style.get("fontWeight") or "").strip().lower()
+        if weight in ("bold", "bolder", "600", "700", "800", "900"):
+            marks.add("bold")
+        slant = str(style.get("fontStyle") or "").strip().lower()
+        if slant in ("italic", "oblique"):
+            marks.add("italic")
+        decoration = str(style.get("textDecoration") or "").strip().lower().replace("-", "").replace(" ", "")
+        if "linethrough" in decoration:
+            marks.add("strike")
+        if "underline" in decoration:
+            marks.add("underline")
+        background = str(style.get("backgroundColor") or "").strip().lower()
+        color = str(style.get("color") or "").strip().lower()
+        if background == "#eff0f1" and color == "#1f2329":
+            marks.add("code")
+    return frozenset(marks)
+
+
+def post_parts(rich, title=None):
+    """Structured Persona Message Parts for a Feishu POST rich text, or [] when it cannot be read safely.
+
+    Pure and defensive: malformed trees, unsupported values and output over the Part limits yield [] so the timeline
+    keeps today's plain-text parts. Inline images keep _inline_images' order as an internal media_index placeholder,
+    which messaging.message turns into messages/<id>/media/<index>.
+    """
+    try:
+        return _post_parts(rich, title)
+    except Exception:
+        return []
+
+
+def _post_parts(rich, title):
+    if not isinstance(rich, dict):
+        return []
+    elements = rich.get("elements")
+    dictionary = elements.get("dictionary") if isinstance(elements, dict) else None
+    if not isinstance(dictionary, dict):
+        return []
+    order = _rich_order_keys(rich, dictionary)
+    media_index = {}
+    for key in order:
+        element = dictionary.get(key)
+        if isinstance(element, dict) and element.get("tag") == 2:
+            image_key, _, _ = _post_image(element.get("property"))
+            if image_key:
+                media_index[key] = len(media_index)
+
+    parts, seen = [], set()
+    total_chars, block_seq, top_ctx = 0, 0, [None]
+
+    class Limit(Exception):
+        pass
+
+    def bump(chars):
+        nonlocal total_chars
+        total_chars += chars
+        if total_chars > _POST_TEXT_MOST:
+            raise Limit()
+
+    def make_ctx(block, list_info=None):
+        nonlocal block_seq
+        block_seq += 1
+        ctx = {"block": block, "block_id": str(block_seq)}
+        if list_info is not None:
+            ctx["list"] = dict(list_info)
+        return ctx
+
+    def ensure_top():
+        if top_ctx[0] is None:
+            top_ctx[0] = make_ctx("paragraph")
+        return top_ctx[0]
+
+    def reset_top():
+        top_ctx[0] = None
+
+    def context_fields(ctx):
+        out = {}
+        if ctx:
+            if ctx.get("block") in _POST_BLOCKS:
+                out["block"] = ctx["block"]
+            if ctx.get("block_id"):
+                out["block_id"] = ctx["block_id"]
+            if ctx.get("list"):
+                out["list"] = ctx["list"]
+        return out
+
+    def add_part(part):
+        if len(parts) >= _POST_PART_MOST:
+            raise Limit()
+        parts.append(part)
+
+    def add_text(value, ctx, marks):
+        if not value:
+            return
+        if ctx is None:
+            ctx = ensure_top()
+        marks = tuple(mark for mark in _POST_MARK_ORDER if mark in marks)
+        fields = context_fields(ctx)
+        if parts and parts[-1].get("kind") == "text":
+            previous = parts[-1]
+            if (tuple(previous.get("marks") or ()) == marks and "url" not in previous
+                    and previous.get("block") == fields.get("block")
+                    and previous.get("block_id") == fields.get("block_id")
+                    and previous.get("list") == fields.get("list")):
+                bump(len(value))
+                previous["text"] += value
+                return
+        bump(len(value))
+        part = {"kind": "text", "text": value}
+        if marks:
+            part["marks"] = list(marks)
+        part.update(fields)
+        add_part(part)
+
+    def add_code(value, language):
+        if not value:
+            return
+        bump(len(value))
+        part = {"kind": "code", "text": value}
+        if language and len(language) <= 40:
+            part["language"] = language
+        add_part(part)
+
+    def add_mention(label, ctx, user_id="", is_all=False):
+        label = (label or ("@all" if is_all else "[@]"))[:200]
+        if ctx is None:
+            ctx = ensure_top()
+        bump(len(label))
+        part = {"kind": "mention", "text": label}
+        if is_all:
+            part["all"] = True
+        elif user_id and len(user_id) <= 200:
+            part["user_id"] = user_id
+        part.update(context_fields(ctx))
+        add_part(part)
+
+    def add_link(label, url, ctx):
+        if not label:
+            label = url
+        if not label:
+            return
+        if url and _safe_http_url(url) and len(url) <= 2000 and len(label) <= 2000:
+            if ctx is None:
+                ctx = ensure_top()
+            bump(len(label))
+            part = {"kind": "link", "text": label, "url": url}
+            part.update(context_fields(ctx))
+            add_part(part)
+        else:
+            add_text(label, ctx, frozenset())
+
+    def consume(children, depth):
+        if depth > _POST_DEPTH_MOST:
+            raise Limit()
+        for child in children:
+            if child in seen:
+                continue
+            seen.add(child)
+            element = dictionary.get(child)
+            if isinstance(element, dict):
+                kids = element.get("childIds")
+                if isinstance(kids, list):
+                    consume([kid for kid in kids if isinstance(kid, str)], depth + 1)
+
+    def children_label(children, depth):
+        if depth > _POST_DEPTH_MOST:
+            raise Limit()
+        pieces = []
+        for child in children:
+            if child in seen:
+                continue
+            seen.add(child)
+            element = dictionary.get(child)
+            if not isinstance(element, dict):
+                continue
+            tag = element.get("tag", 1)
+            if not isinstance(tag, int) or isinstance(tag, bool):
+                raise Limit()
+            raw_prop = element.get("property")
+            fields = _post_fields(raw_prop)
+            kids = element.get("childIds")
+            kids = [kid for kid in kids if isinstance(kid, str)] if isinstance(kids, list) else []
+            if tag in (1, 3, 7, 8, 9, 17, 30):
+                pieces.append(_post_str(fields, 1))
+            elif tag == _AT:
+                pieces.append(_post_str(fields, 2) or "[@]")
+            elif tag == _EMOTION:
+                key = _post_str(fields, 1)
+                pieces.append(_emoji_text(key) if re.fullmatch(r"[a-zA-Z0-9_+-]{1,64}", key) else "[表情]")
+            elif tag == _POST_MENTION:
+                pieces.append(_post_str(fields, 2))
+            elif tag == _POST_AT_USER_GROUP:
+                pieces.append(_post_str(fields, 2) or "[@]")
+            elif tag == _POST_CODE_BLOCK_V2:
+                pieces.append(_post_code_block_v2(raw_prop)[0])
+            elif tag == _POST_MY_AI_TOOL:
+                pieces.append(_post_my_ai_tool(fields))
+            elif tag == _POST_TIME:
+                pieces.append(_post_str(fields, 2))
+            elif tag in _PLACEHOLDERS:
+                pieces.append(_PLACEHOLDERS[tag])
+            elif _post_has_content(fields) or (not fields and isinstance(raw_prop, (bytes, bytearray, memoryview)) and bool(raw_prop)):
+                raise Limit()  # an unknown element's content would be dropped: use the plain fallback
+            if kids:
+                pieces.append(children_label(kids, depth + 1))
+        return "".join(pieces)
+
+    def walk(key, ctx, marks, depth, quote=False):
+        if depth > _POST_DEPTH_MOST:
+            raise Limit()
+        if key in seen or key not in dictionary:
+            return
+        seen.add(key)
+        element = dictionary.get(key)
+        if not isinstance(element, dict):
+            return
+        tag = element.get("tag", 1)
+        if not isinstance(tag, int) or isinstance(tag, bool):
+            raise Limit()
+        fields = _post_fields(element.get("property"))
+        style = element.get("style") if isinstance(element.get("style"), dict) else {}
+        children = element.get("childIds")
+        children = [child for child in children if isinstance(child, str)] if isinstance(children, list) else []
+        combined = marks | _post_marks(tag, style)
+
+        if tag in (_LIST, _ORDERED_LIST):
+            reset_top()
+            ordered = tag == _ORDERED_LIST
+            level = int(ctx["list"].get("level") or 0) + 1 if ctx and isinstance(ctx.get("list"), dict) else 0
+            if level > _POST_LIST_LEVEL_MOST:
+                raise Limit()
+            start = _post_int(fields, 2, 1) if ordered else None
+            list_info = {"ordered": ordered, "level": level}
+            if ordered and start is not None and start >= 0 and start != 1:
+                list_info["start"] = start
+            preceding_item = None
+            for child in children:
+                child_el = dictionary.get(child)
+                if isinstance(child_el, dict) and child_el.get("tag") == _LIST_ITEM:
+                    if child in seen:
+                        continue
+                    seen.add(child)
+                    item_ctx = make_ctx("list_item", list_info)
+                    item_fields = _post_fields(child_el.get("property"))
+                    item_style = child_el.get("style") if isinstance(child_el.get("style"), dict) else {}
+                    item_marks = marks | _post_marks(_LIST_ITEM, item_style)
+                    own = _post_str(item_fields, 1)
+                    if own:
+                        add_text(own, item_ctx, item_marks)
+                    item_children = child_el.get("childIds")
+                    item_children = ([kid for kid in item_children if isinstance(kid, str)]
+                                     if isinstance(item_children, list) else [])
+                    for grandchild in item_children:
+                        walk(grandchild, item_ctx, item_marks, depth + 1)
+                    preceding_item = (item_ctx, item_marks)
+                elif (preceding_item is not None and isinstance(child_el, dict)
+                      and child_el.get("tag") in (_LIST, _ORDERED_LIST)):
+                    # Feishu may nest a sub-list as a sibling of the item (OL > LI, OL, LI): keep it under that item.
+                    walk(child, preceding_item[0], preceding_item[1], depth + 1)
+                else:
+                    preceding_item = None
+                    walk(child, ctx, marks, depth + 1)
+            return
+        if tag == _LIST_ITEM:
+            target = ctx if ctx and ctx.get("block") == "list_item" else make_ctx("paragraph")
+            own = _post_str(fields, 1)
+            if own:
+                add_text(own, target, combined)
+            for child in children:
+                walk(child, target, combined, depth + 1)
+            return
+        if tag == _PARAGRAPH:
+            if quote:
+                reset_top()
+                target = make_ctx("quote")
+            elif ctx and ctx.get("block") == "list_item":
+                target = ctx
+                # A list item can hold several paragraphs; keep their boundary inside the same item.
+                if target.get("paragraph"):
+                    add_text("\n", target, frozenset())
+                target["paragraph"] = True
+            else:
+                reset_top()
+                target = make_ctx("paragraph")
+            own = _post_str(fields, 1)
+            if own:
+                add_text(own, target, combined)
+            for child in children:
+                walk(child, target, combined, depth + 1)
+            return
+        if tag in (23, 24, 25):
+            reset_top()
+            target = make_ctx("heading%d" % (tag - 22))
+            own = _post_str(fields, 1)
+            if own:
+                add_text(own, target, combined)
+            for child in children:
+                walk(child, target, combined, depth + 1)
+            return
+        if tag == 29:  # quote
+            reset_top()
+            quote_ctx = None
+            own = _post_str(fields, 1)
+            if own:
+                quote_ctx = make_ctx("quote")
+                add_text(own, quote_ctx, combined)
+            for child in children:
+                child_el = dictionary.get(child)
+                child_tag = child_el.get("tag") if isinstance(child_el, dict) else None
+                if child_tag == _PARAGRAPH:
+                    walk(child, None, combined, depth + 1, quote=True)
+                elif child_tag == _MARKDOWN_TAG:
+                    walk(child, None, combined, depth + 1, quote=True)
+                elif child_tag in (23, 24, 25, _LIST, _ORDERED_LIST, 29, 31, 32):
+                    walk(child, None, combined, depth + 1)
+                else:
+                    if quote_ctx is None:
+                        quote_ctx = make_ctx("quote")
+                    walk(child, quote_ctx, combined, depth + 1)
+            return
+        if tag == 31:  # code block: CodeBlockProperty.language (1) and content (2); older shapes put text in 1
+            reset_top()
+            content = _post_str(fields, 2)
+            raw_language = _post_last(fields, 1, int)
+            if content:
+                language = (_POST_CODE_LANGUAGES.get(raw_language, "") if raw_language is not None
+                            else _post_str(fields, 1))
+            else:
+                content, language = _post_str(fields, 1), ""
+            consume(children, depth + 1)
+            if content:
+                add_code(content, language)
+            return
+        if tag == _POST_CODE_BLOCK_V2:  # language enum (1) and repeated LineContent (2)
+            raw_prop = element.get("property")
+            content, language = _post_code_block_v2(raw_prop)
+            if content:
+                reset_top()
+                consume(children, depth + 1)
+                add_code(content, language)
+            else:
+                for child in children:
+                    walk(child, ctx, combined, depth + 1)
+            return
+        if tag == _POST_MENTION:  # MentionProperty.content (2)
+            content = _post_str(fields, 2)
+            if content:
+                add_mention(content, ctx)
+                consume(children, depth + 1)
+            else:
+                for child in children:
+                    walk(child, ctx, combined, depth + 1)
+            return
+        if tag == _POST_AT_USER_GROUP:  # AtUserGroupProperty.defaultGroupName (2)
+            name = _post_str(fields, 2)
+            if name or not children:
+                add_mention(name, ctx)
+                consume(children, depth + 1)
+            else:
+                for child in children:
+                    walk(child, ctx, combined, depth + 1)
+            return
+        if tag == _POST_MY_AI_TOOL:  # MyAIToolProperty.name (5) / .text (6)
+            label = _post_my_ai_tool(fields)
+            if label:
+                add_text(label, ctx, combined)
+                consume(children, depth + 1)
+            else:
+                for child in children:
+                    walk(child, ctx, combined, depth + 1)
+            return
+        if tag == _POST_TIME:  # TimeProperty.format (2)
+            fmt = _post_str(fields, 2)
+            if fmt:
+                add_text(fmt, ctx, combined)
+                consume(children, depth + 1)
+            else:
+                for child in children:
+                    walk(child, ctx, combined, depth + 1)
+            return
+        if tag == 32:  # horizontal rule
+            reset_top()
+            consume(children, depth + 1)
+            add_part({"kind": "divider"})
+            return
+        if tag == _MARKDOWN_TAG:
+            reset_top()
+            content = _post_str(fields, 1)
+            consume(children, depth + 1)
+            if content:
+                target = ctx if ctx and ctx.get("block") == "list_item" else make_ctx("quote" if quote else "paragraph")
+                add_text(content, target, combined)
+            return
+        if tag in (1, 7, 8, 9, 30):
+            own = _post_str(fields, 1)
+            if own:
+                add_text(own, ctx, combined)
+            for child in children:
+                walk(child, ctx, combined, depth + 1)
+            return
+        if tag == _AT:
+            user_id = _post_str(fields, 1).strip()
+            content = _post_str(fields, 2)
+            add_mention(content, ctx, user_id=user_id, is_all=user_id.lower() in ("all", "ou_all"))
+            consume(children, depth + 1)
+            return
+        if tag == _ANCHOR:
+            href = _post_str(fields, 1)
+            label = (_post_str(fields, 2) or _post_str(fields, 3)).strip()
+            if children and not (label or href):
+                for child in children:
+                    walk(child, ctx, combined, depth + 1)
+                return
+            consume(children, depth + 1)
+            if label or href:
+                add_link(label or href, href, ctx)
+            return
+        if tag == 17:  # LINK: LinkProperty.url (1), children carry the label
+            url = _post_str(fields, 1)
+            label = children_label(children, depth + 1) if children else ""
+            if url or label:
+                add_link(label or url, url, ctx)
+            return
+        if tag == _EMOTION:
+            key = _post_str(fields, 1)
+            if ctx is None:
+                ctx = ensure_top()
+            if re.fullmatch(r"[a-zA-Z0-9_+-]{1,64}", key):
+                label = _emoji_text(key)
+                bump(len(label))
+                part = {"kind": "emoji", "key": key, "text": label[:100]}
+                part.update(context_fields(ctx))
+                add_part(part)
+            else:
+                add_text("[表情]", ctx, combined)
+            consume(children, depth + 1)
+            return
+        if tag == 2:  # inline image
+            image_key, width, height = _post_image(element.get("property"))
+            consume(children, depth + 1)
+            index = media_index.get(key)
+            if image_key and index is not None:
+                part = {"kind": "image", "media_index": index}
+                if width > 0 and height > 0:
+                    part["width"], part["height"] = width, height
+                add_part(part)
+            else:
+                add_text("[图片]", ctx, combined)
+            return
+        if tag == 18:
+            consume(children, depth + 1)
+            add_text("[视频]", ctx, combined)
+            return
+        if tag == 22:
+            if children:
+                for child in children:
+                    walk(child, ctx, combined, depth + 1)
+            else:
+                add_text("[文档]", ctx, combined)
+            return
+        if tag in (4, 13, 14, 15, 21):
+            for child in children:
+                walk(child, ctx, combined, depth + 1)
+            return
+        if children:
+            if _post_has_content(fields):
+                raise Limit()  # an unknown container's content would be dropped: use the plain fallback
+            for child in children:
+                walk(child, ctx, combined, depth + 1)
+            return
+        placeholder = _PLACEHOLDERS.get(tag)
+        if placeholder:
+            add_text(placeholder, ctx, combined)
+            return
+        raw_prop = element.get("property")
+        if _post_has_content(fields) or (not fields and isinstance(raw_prop, (bytes, bytearray, memoryview)) and bool(raw_prop)):
+            raise Limit()  # an unknown leaf's content would be dropped: use the plain fallback
+
+    if isinstance(title, str) and title.strip():
+        add_text(title, make_ctx("paragraph"), frozenset(("bold",)))
+    for key in order:
+        walk(key, None, frozenset(), 0)
+    return parts
+
+
 def _clean_id(value):
     s = str(value or "").strip()
     return "" if s == "0" else s
@@ -605,6 +1280,7 @@ def normalize(msg, extract_key):
         head = "[富文本] %s" % data.get("title", "")
         markdown = (_escape_markdown(head) + "\n" + markdown).rstrip()
     media = _inline_images(rich) if post else []
+    parts = post_parts(rich, data.get("title") if isinstance(data, dict) else None) if post else []
     if name in ("IMAGE", "STICKER") and key:
         media = [{"kind": name.lower(), "key": key}]
     elif name == "FILE":
@@ -673,7 +1349,7 @@ def normalize(msg, extract_key):
         "at_me": bool(msg.get("at_me")), "at_all": at_all,
         "recalled": bool(msg.get("is_removed") or msg.get("recalled")),
         "deleted": bool(msg.get("is_deleted") or msg.get("deleted") or msg.get("is_no_trace_removed")),
-        "media": media, "mentions": mentions, "markdown": markdown or "",
+        "media": media, "mentions": mentions, "markdown": markdown or "", "parts": parts,
     }
     if chat_type not in (1, 2, 3):
         out["chat_kind_unknown"] = True
