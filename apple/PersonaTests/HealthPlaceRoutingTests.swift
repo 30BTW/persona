@@ -261,8 +261,7 @@ struct HealthPlaceRoutingTests {
         var fetchedWithManagerHeader: String? = "unset"
         let probe = HealthExtensionHomeProbe(deps: .init(
             api: { hub.client.showing("mgr-secondary") },
-            slotsScope: { ExtensionSlots.Scope(hub: hub.url.absoluteString, group: "home", manager: "mgr-secondary") },
-            slotsPages: { [] },
+            loadedCatalog: { ExtensionSlots.LoadedCatalog(scope: ExtensionSlots.Scope(hub: hub.url.absoluteString, group: "home", manager: "mgr-secondary"), defaultManagerID: "mgr-a", pages: []) },
             fetchDefaultNavPages: { api in
                 let defaultAPI = api.manager(nil)
                 fetchedWithManagerHeader = defaultAPI.routing("/api/v1/extensions/-/ui", [:])[APIClient.managerHeader]
@@ -297,10 +296,12 @@ struct HealthPlaceRoutingTests {
         var fetchCount = 0
         let probe = HealthExtensionHomeProbe(deps: .init(
             api: { hub.client },
-            slotsScope: { ExtensionSlots.Scope(hub: hub.url.absoluteString, group: "home", manager: nil) },
             // Stale shared slots still report the old default's `health/home` page.
-            slotsPages: { [homePlace] },
-            slotsDefaultManagerID: { "mgr-a" },
+            loadedCatalog: {
+                ExtensionSlots.LoadedCatalog(
+                    scope: ExtensionSlots.Scope(hub: hub.url.absoluteString, group: "home", manager: nil),
+                    defaultManagerID: "mgr-a", pages: [homePlace])
+            },
             fetchDefaultNavPages: { _ in
                 fetchCount += 1
                 return currentDefaultPages
@@ -353,9 +354,7 @@ struct HealthPlaceRoutingTests {
         var fetchCount = 0
         let probe = HealthExtensionHomeProbe(deps: .init(
             api: { hub.client },
-            slotsScope: { ExtensionSlots.Scope(hub: hub.url.absoluteString, group: "home", manager: nil) },
-            slotsPages: { sharedPages },
-            slotsDefaultManagerID: { sharedOwner },
+            loadedCatalog: { ExtensionSlots.LoadedCatalog(scope: ExtensionSlots.Scope(hub: hub.url.absoluteString, group: "home", manager: nil), defaultManagerID: sharedOwner, pages: sharedPages) },
             // The new default Manager advertises no health/home.
             fetchDefaultNavPages: { _ in
                 fetchCount += 1
@@ -404,9 +403,7 @@ struct HealthPlaceRoutingTests {
         var fetchCount = 0
         let probe = HealthExtensionHomeProbe(deps: .init(
             api: { hub.client },
-            slotsScope: { ExtensionSlots.Scope(hub: hub.url.absoluteString, group: "home", manager: nil) },
-            slotsPages: { sharedPages },
-            slotsDefaultManagerID: { "mgr-a" },
+            loadedCatalog: { ExtensionSlots.LoadedCatalog(scope: ExtensionSlots.Scope(hub: hub.url.absoluteString, group: "home", manager: nil), defaultManagerID: "mgr-a", pages: sharedPages) },
             fetchDefaultNavPages: { _ in
                 fetchCount += 1
                 // The new default Manager (mgr-b) does not advertise health/home.
@@ -442,6 +439,121 @@ struct HealthPlaceRoutingTests {
         #expect(probe.matches(scopeB) == true)
     }
 
+    @Test func probeFetchesDirectlyWhileSharedCatalogIsStillLoading() async throws {
+        // Real ExtensionSlots; the first catalog request (the shared reload) is gated. The probe must not treat the
+        // still-loading empty list as a successful catalog and claim "no home" without a direct request.
+        let hub = FakeHub()
+        let gate = CatalogGate()
+        var calls = 0
+        hub.onAsync("GET", "/api/v1/extensions/-/ui") { _ in
+            calls += 1
+            if calls == 1 { await gate.wait() }
+            let json = calls == 2
+                ? #"{"ui":[{"extension":"health","id":"home","title":"Health","placement":"nav_page"}]}"#
+                : #"{"ui":[]}"#
+            return Data(json.utf8)
+        }
+        let slots = ExtensionSlots(deps: .init(api: { hub.client }), source: {
+            ExtensionSlots.Source(
+                scope: ExtensionSlots.Scope(hub: hub.url.absoluteString, group: "home", manager: nil),
+                defaultManagerID: "mgr-default", slots: true
+            )
+        })
+        let reload = Task { await slots.reload() }
+        try await waitUntil { hub.sent("GET", "/api/v1/extensions/-/ui").count >= 1 }
+
+        let scope = HealthExtensionHomeProbe.ScopeKey(
+            hubURL: hub.url.absoluteString, hubGroup: "home", hubHellos: 1,
+            isDemo: false, connected: true, slotsSupported: true, defaultManagerID: "mgr-default"
+        )
+        let probe = HealthExtensionHomeProbe(deps: .init(
+            api: { hub.client },
+            loadedCatalog: { slots.loadedCatalog },
+            fetchDefaultNavPages: { _ in try await hub.client.extensionCatalog(placement: "nav_page").map(\.place) }
+        ))
+        await probe.probe(scope: scope)
+        #expect(probe.hasExtensionHome == true, "a direct query must win while the shared catalog is loading")
+        gate.release()
+        await reload.value
+    }
+
+    @Test func probeReusesSuccessfullyLoadedEmptyCatalogWithoutDirectFetch() async throws {
+        let hub = FakeHub()
+        hub.on("GET", "/api/v1/extensions/-/ui") { _ in Data(#"{"ui":[]}"#.utf8) }
+        let slots = ExtensionSlots(deps: .init(api: { hub.client }), source: {
+            ExtensionSlots.Source(
+                scope: ExtensionSlots.Scope(hub: hub.url.absoluteString, group: "home", manager: nil),
+                defaultManagerID: "mgr-default", slots: true)
+        })
+        await slots.reload()
+        var directFetches = 0
+        let probe = HealthExtensionHomeProbe(deps: .init(
+            api: { hub.client },
+            loadedCatalog: { slots.loadedCatalog },
+            fetchDefaultNavPages: { _ in
+                directFetches += 1
+                return []
+            }
+        ))
+        let scope = HealthExtensionHomeProbe.ScopeKey(
+            hubURL: hub.url.absoluteString, hubGroup: "home", hubHellos: 1,
+            isDemo: false, connected: true, slotsSupported: true, defaultManagerID: "mgr-default"
+        )
+        await probe.probe(scope: scope)
+        #expect(probe.hasExtensionHome == false)
+        #expect(probe.matches(scope) == true)
+        #expect(directFetches == 0, "a successfully read empty catalog is a valid answer")
+    }
+
+    @Test func directHomeResultIsNotOverwrittenByPendingOrFailedSharedCatalogAfterSwitch() async throws {
+        let hub = FakeHub()
+        let gate = CatalogGate()
+        var calls = 0
+        var owner = "mgr-a"
+        hub.onAsync("GET", "/api/v1/extensions/-/ui") { _ in
+            calls += 1
+            switch calls {
+            case 1:
+                return Data(#"{"ui":[{"extension":"health","id":"home","title":"Health","placement":"nav_page"}]}"#.utf8)
+            case 2:
+                await gate.wait() // new default's shared reload stays pending
+                return Data(#"{"ui":[]}"#.utf8)
+            default:
+                return Data(#"{"ui":[{"extension":"health","id":"home","title":"Health","placement":"nav_page"}]}"#.utf8)
+            }
+        }
+        let slots = ExtensionSlots(deps: .init(api: { hub.client }), source: {
+            ExtensionSlots.Source(
+                scope: ExtensionSlots.Scope(hub: hub.url.absoluteString, group: "home", manager: nil),
+                defaultManagerID: owner, slots: true
+            )
+        })
+        await slots.reload() // mgr-a catalog applied
+
+        owner = "mgr-c"
+        let reloadC = Task { await slots.reload() }
+        try await waitUntil { hub.sent("GET", "/api/v1/extensions/-/ui").count >= 2 }
+
+        let scopeC = HealthExtensionHomeProbe.ScopeKey(
+            hubURL: hub.url.absoluteString, hubGroup: "home", hubHellos: 1,
+            isDemo: false, connected: true, slotsSupported: true, defaultManagerID: "mgr-c"
+        )
+        let probe = HealthExtensionHomeProbe(deps: .init(
+            api: { hub.client },
+            loadedCatalog: { slots.loadedCatalog },
+            fetchDefaultNavPages: { _ in try await hub.client.extensionCatalog(placement: "nav_page").map(\.place) }
+        ))
+        // The direct probe for C (third request) reports a home.
+        await probe.probe(scope: scopeC)
+        #expect(probe.hasExtensionHome == true)
+
+        // The shared C catalog is still pending (empty list); sync must not overwrite the direct result.
+        probe.syncFromSharedSlots(scope: scopeC)
+        #expect(probe.hasExtensionHome == true, "loading/empty shared catalog must not overwrite the direct result")
+        gate.release()
+        await reloadC.value
+    }
+
     @Test func pageAndInboxScopeStayStableAcrossRosterArrivalAndDefaultSwitch() {
         // `ExtensionNavPage` and `InboxItemSlotModel.isCurrent` compare `Source.scope` (hub/group/manager only).
         // Default-manager ownership lives on `Source`, so those page identities must not change when the roster
@@ -466,8 +578,7 @@ struct HealthPlaceRoutingTests {
         var fetchCount = 0
         let probe = HealthExtensionHomeProbe(deps: .init(
             api: { hub.client },
-            slotsScope: { nil },
-            slotsPages: { [] },
+            loadedCatalog: { nil },
             fetchDefaultNavPages: { _ in
                 fetchCount += 1
                 return []
@@ -503,8 +614,7 @@ struct HealthPlaceRoutingTests {
         for iteration in 0..<16 {
             let probe = HealthExtensionHomeProbe(deps: .init(
                 api: { hub.client },
-                slotsScope: { nil },
-                slotsPages: { [] },
+                loadedCatalog: { nil },
                 fetchDefaultNavPages: { _ in
                     await Task.yield()
                     return []
@@ -547,8 +657,7 @@ struct HealthPlaceRoutingTests {
         var fetchCount = 0
         let probe = HealthExtensionHomeProbe(deps: .init(
             api: { hub.client },
-            slotsScope: { nil },
-            slotsPages: { [] },
+            loadedCatalog: { nil },
             fetchDefaultNavPages: { _ in
                 fetchCount += 1
                 try? await Task.sleep(for: .milliseconds(80))
@@ -600,8 +709,8 @@ struct HealthPlaceRoutingTests {
         )
         let probe = HealthExtensionHomeProbe(deps: .init(
             api: { hub.client.showing("mgr-secondary") },
-            slotsScope: { secondarySlots.scope },
-            slotsPages: { secondarySlots.pages },
+            // The secondary assistant's catalog is never reused for the default Manager probe.
+            loadedCatalog: { nil },
             fetchDefaultNavPages: { _ in [homePlace] }
         ))
         let scope = HealthExtensionHomeProbe.scope(for: model)
@@ -689,13 +798,11 @@ struct HealthPlaceRoutingTests {
         var observedBadgeTexts: [String?] = []
         let probe = HealthExtensionHomeProbe(deps: .init(
             api: { hub.client },
-            slotsScope: { slots.scope },
-            slotsPages: {
-                let badge = slots.pages.first?.badge?.text
-                observedBadgeTexts.append(badge)
-                return slots.pages
+            loadedCatalog: {
+                let catalog = slots.loadedCatalog
+                observedBadgeTexts.append(catalog?.pages.first?.badge?.text)
+                return catalog
             },
-            slotsDefaultManagerID: { slots.loadedDefaultManagerID },
             fetchDefaultNavPages: { _ in [] }
         ))
 
@@ -735,3 +842,19 @@ struct HealthPlaceRoutingTests {
 }
 
 private struct DriverWaitTimeout: Error {}
+
+@MainActor
+private final class CatalogGate {
+    private var continuation: CheckedContinuation<Void, Never>?
+
+    func wait() async {
+        await withCheckedContinuation { continuation in
+            self.continuation = continuation
+        }
+    }
+
+    func release() {
+        continuation?.resume()
+        continuation = nil
+    }
+}

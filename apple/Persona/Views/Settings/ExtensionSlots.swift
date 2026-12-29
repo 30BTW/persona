@@ -30,6 +30,10 @@ import PersonaWire
     private var listedCards: [ExtensionUIPlace] = []
     private var cardModels: [String: ExtensionViewModel] = [:]
     private var loadedSource: Source?
+    /// The source whose catalog was applied successfully. Distinguishes "still reading / read failed" from a
+    /// successfully read empty catalog (#41753). Cleared whenever the active source changes; retained across a
+    /// same-source refresh failure, which keeps the previously read catalog.
+    private var catalogLoadedSource: Source?
     @ObservationIgnored private var reloadGeneration = 0
     @ObservationIgnored private let deps: ExtensionViewModel.Deps
     @ObservationIgnored private let currentSource: () -> Source
@@ -72,6 +76,7 @@ import PersonaWire
             listedCards = []
             cardModels = [:]
             loadedSource = requested
+            catalogLoadedSource = nil
         }
         guard requested.slots == true, let api = deps.api(), let scope = requested.scope else { return }
         let pinned = deps.pinned(to: api)
@@ -100,6 +105,7 @@ import PersonaWire
             )
         }
         cardModels = models
+        catalogLoadedSource = requested
     }
 
     /// Badge events carry a manager stamp normalized by the receiving Hub's roster.
@@ -179,12 +185,22 @@ import PersonaWire
         }
     }
 
-    /// The default Manager of the currently applied catalog, available only while the loaded source still matches
-    /// the active source. This is the single read-only ownership fact the Health probe consults; it is nil after a
-    /// default-Manager switch until the new source is loaded.
-    var loadedDefaultManagerID: String? {
-        guard let loaded = loadedSource, loaded == source else { return nil }
-        return loaded.defaultManagerID
+    /// A catalog that was successfully read and still belongs to the active source. `nil` while the current source
+    /// is loading, after a source switch (until its reload succeeds), or after a failed first read. A failed refresh
+    /// of the same source keeps returning the previously read catalog.
+    struct LoadedCatalog {
+        let scope: Scope
+        let defaultManagerID: String?
+        let pages: [ExtensionUIPlace]
+    }
+
+    var loadedCatalog: LoadedCatalog? {
+        guard let successSource = catalogLoadedSource,
+              successSource == source,
+              let scope = successSource.scope else { return nil }
+        return LoadedCatalog(scope: scope,
+                              defaultManagerID: successSource.defaultManagerID,
+                              pages: listedPages)
     }
 
     static func source(_ app: AppModel) -> Source {

@@ -459,17 +459,17 @@ import PersonaWire
             )
         })
         await slots.reload()
-        #expect(slots.loadedDefaultManagerID == "mgr-a")
+        #expect(slots.loadedCatalog?.defaultManagerID == "mgr-a")
         #expect(slots.pages.isEmpty == false)
 
         // Default manager switches A -> C: the source identity changes (owner fact), but the page/inbox `scope`
         // (hub/group/manager) is unchanged. The old catalog and its owner are no longer current immediately.
         defaultManagerID = "mgr-c"
-        #expect(slots.loadedDefaultManagerID == nil)
+        #expect(slots.loadedCatalog == nil)
         #expect(slots.pages.isEmpty, "the previous default's catalog must not stay visible")
 
         await slots.reload()
-        #expect(slots.loadedDefaultManagerID == "mgr-c")
+        #expect(slots.loadedCatalog?.defaultManagerID == "mgr-c")
         #expect(slots.pages.isEmpty == false)
     }
 }

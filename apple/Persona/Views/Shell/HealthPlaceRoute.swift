@@ -117,17 +117,14 @@ nonisolated enum HealthPlaceRouteResolver {
 
     struct Deps {
         var api: () -> APIClient?
-        var slotsScope: () -> ExtensionSlots.Scope?
-        var slotsPages: () -> [ExtensionUIPlace]
-        var slotsDefaultManagerID: () -> String? = { nil }
+        /// The successfully read catalog for the current source, or nil while loading / after a failed first read.
+        var loadedCatalog: () -> ExtensionSlots.LoadedCatalog?
         var fetchDefaultNavPages: (APIClient) async throws -> [ExtensionUIPlace]
 
         static func live(app: AppModel = .shared, slots: ExtensionSlots = .shared) -> Deps {
             Deps(
                 api: { app.api },
-                slotsScope: { slots.scope },
-                slotsPages: { slots.pages },
-                slotsDefaultManagerID: { slots.loadedDefaultManagerID },
+                loadedCatalog: { slots.loadedCatalog },
                 fetchDefaultNavPages: { api in
                     let catalog = try await api.manager(nil).extensionCatalog(placement: HealthExtensionRoute.navPlacement)
                     return catalog.map(\.place)
@@ -194,33 +191,28 @@ nonisolated enum HealthPlaceRouteResolver {
         extensionHomeUnsupported = true
     }
 
-    private func sharedSlotsScopeMatches(_ scope: ScopeKey) -> Bool {
+    /// The successfully read shared catalog for this scope, or nil while loading, failed, or owned by another
+    /// default Manager. Owner and pages come from one fact (`ExtensionSlots.LoadedCatalog`).
+    private func currentSharedCatalog(_ scope: ScopeKey) -> ExtensionSlots.LoadedCatalog? {
         guard !scope.isDemo,
               scope.connected,
               scope.slotsSupported,
-              let loaded = deps.slotsScope(),
-              loaded.group == scope.hubGroup,
-              loaded.manager == nil else {
-            return false
-        }
-        // The catalog must belong to the current default Manager. `manager` stays nil across a default switch, so the
-        // owner is read from the Source's `defaultManagerID` (available only while that source is current).
-        let loadedDefault = deps.slotsDefaultManagerID()?
+              let catalog = deps.loadedCatalog(),
+              catalog.scope.group == scope.hubGroup,
+              catalog.scope.manager == nil,
+              scope.hubURL.isEmpty || catalog.scope.hub == scope.hubURL else { return nil }
+        let loadedDefault = catalog.defaultManagerID?
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let loadedOwner = (loadedDefault?.isEmpty == false) ? loadedDefault : nil
-        guard loadedOwner == scope.normalizedDefaultManagerID else { return false }
-        return scope.hubURL.isEmpty || loaded.hub == scope.hubURL
-    }
-
-    private func canReuseSharedSlots(for scope: ScopeKey) -> Bool {
-        sharedSlotsScopeMatches(scope)
+        guard loadedOwner == scope.normalizedDefaultManagerID else { return nil }
+        return catalog
     }
 
     func syncFromSharedSlots(scope: ScopeKey) {
         // A default-Manager replacement whose probe has not run yet must never adopt the previous Manager's catalog.
         guard !hasPendingDefaultManagerSwitch(for: scope) else { return }
-        guard sharedSlotsScopeMatches(scope) else { return }
-        let hasHome = HealthPlaceRouteResolver.hasHealthExtensionHomeSlot(in: deps.slotsPages())
+        guard let catalog = currentSharedCatalog(scope) else { return }
+        let hasHome = HealthPlaceRouteResolver.hasHealthExtensionHomeSlot(in: catalog.pages)
         if !ready || hasExtensionHome != hasHome || probedScope != scope {
             probedScope = scope
             ready = true
@@ -287,9 +279,9 @@ nonisolated enum HealthPlaceRouteResolver {
             return
         }
 
-        if !force, !defaultManagerChanged, canReuseSharedSlots(for: scope) {
+        if !force, !defaultManagerChanged, let catalog = currentSharedCatalog(scope) {
             ready = true
-            hasExtensionHome = HealthPlaceRouteResolver.hasHealthExtensionHomeSlot(in: deps.slotsPages())
+            hasExtensionHome = HealthPlaceRouteResolver.hasHealthExtensionHomeSlot(in: catalog.pages)
             return
         }
 
