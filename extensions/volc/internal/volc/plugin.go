@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -109,6 +110,9 @@ type Plugin struct {
 	lang   i18n.Lang
 	logger *log.Logger
 	client *http.Client
+	// life is the program's context (initialize's ctx, which ends with the
+	// program): jobs and read-alouds stop with it.
+	life context.Context
 	// active are the contributions on this run (initialize's active); nil: all of them.
 	active map[string][]string
 	board  board
@@ -163,11 +167,21 @@ func guardRedirects(client *http.Client) *http.Client {
 // New is a run with form and key, speaking lang to the owner.
 func New(form Form, key string, lang i18n.Lang, logger *log.Logger) *Plugin {
 	if logger == nil {
-		logger = log.New(os.Stderr, "", 0)
+		logger = log.New(io.Discard, "", 0)
 	}
 	cred := form.cred(key)
 	return &Plugin{form: form, cred: cred, lang: lang.Or(i18n.Default), logger: logger, client: newAPIClient(),
-		board: board{print: fingerprint(cred, form)}}
+		life: context.Background(), board: board{print: fingerprint(cred, form)}}
+}
+
+// lifeCtx is the context the program lives in: it ends when the hub stops the program.
+func (pl *Plugin) lifeCtx() context.Context {
+	pl.cfgMu.RLock()
+	defer pl.cfgMu.RUnlock()
+	if pl.life == nil {
+		return context.Background()
+	}
+	return pl.life
 }
 
 func (pl *Plugin) logf(format string, args ...any) { pl.logger.Printf(format, args...) }
@@ -245,13 +259,14 @@ func Run(ctx context.Context, version string, manifest json.RawMessage) error {
 	if ext.Env().Socket == "" && !(len(os.Args) > 1 && os.Args[1] == "manifest") { // `volc manifest` needs none
 		return errors.New("PERSONA_EXTENSION_SOCKET is not set: this runs under the Persona hub as its Volcengine speech extension (runtime.http)")
 	}
-	logger := log.New(os.Stderr, "", 0)
+	// Diagnostics are discarded in the packaged program, as in the built-in
+	// (docs/extensions/volcengine-speech.md "Diagnostics"), so a service error
+	// cannot echo credentials or meeting details into the hub's logs.
 	if base := strings.TrimRight(os.Getenv(EnvService), "/"); base != "" { // a stand-in of the service (tests, a mock hub)
 		asrBase = "ws" + strings.TrimPrefix(base, "http") + "/api/v3/sauc/"
 		ttsURL = base + "/api/v3/tts/unidirectional"
-		logger.Printf("the service is %s", base)
 	}
-	ext.Main(Program(version, manifest, New(Form{}, "", i18n.Default, logger)))
+	ext.Main(Program(version, manifest, New(Form{}, "", i18n.Default, log.New(io.Discard, "", 0))))
 	return nil
 }
 
@@ -301,7 +316,11 @@ func (pl *Plugin) start(ctx context.Context, p wire.InitializeParams, dataDir st
 	if lang == "" {
 		lang = pl.snapshot().lang
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 
+	print := fingerprint(cred, form)
 	pl.cfgMu.Lock()
 	oldClient := pl.client
 	client := newAPIClient()
@@ -310,8 +329,12 @@ func (pl *Plugin) start(ctx context.Context, p wire.InitializeParams, dataDir st
 	pl.lang = lang
 	pl.active = p.Active
 	pl.client = client
+	pl.life = ctx
 	tested := make(chan struct{})
 	pl.selfTested = tested
+	// The board generation is swapped under the same lock as the settings it
+	// belongs to, so no request can observe new settings with the old status.
+	pl.board.load(dataDir, print)
 	// The startup snapshot is captured together with the fields it describes,
 	// so the startup probe cannot observe a concurrent initialization.
 	cfg := pluginConfig{form: form, cred: cred, lang: lang, active: p.Active, client: client}
@@ -320,8 +343,6 @@ func (pl *Plugin) start(ctx context.Context, p wire.InitializeParams, dataDir st
 		oldClient.CloseIdleConnections()
 	}
 
-	print := fingerprint(cred, form)
-	pl.board.load(dataDir, print)
 	switch {
 	case !cred.set():
 		pl.logf("no key yet: nothing transcribes or reads aloud until one is saved")
@@ -345,11 +366,11 @@ func (pl *Plugin) clearRuntime() {
 	pl.cred = credentials{}
 	pl.active = nil
 	pl.client = newAPIClient()
+	pl.board.reset()
 	pl.cfgMu.Unlock()
 	if oldClient != nil {
 		oldClient.CloseIdleConnections()
 	}
-	pl.board.reset()
 }
 
 // settings answers settings.check: the settings about to be saved are tried on the service (checkSettings).

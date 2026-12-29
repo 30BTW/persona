@@ -203,6 +203,18 @@ func (b *board) get() (asr, tts *serviceState) {
 	return b.asr, b.tts
 }
 
+// getFor returns the outcomes of print's generation only: a board that currently
+// holds another generation's settings reports nothing instead of exposing its
+// status to the newer configuration.
+func (b *board) getFor(print string) (asr, tts *serviceState) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.print != print {
+		return nil, nil
+	}
+	return b.asr, b.tts
+}
+
 // probeASR opens a session, sends 0.6 s of silence and waits for the final result: the key, the model and the quota
 // are all tried. A service that calls the silence empty audio counts as having answered.
 func probeASR(ctx context.Context, cred credentials, model string) (time.Duration, error) {
@@ -299,7 +311,7 @@ func (pl *Plugin) startupTest(ctx context.Context, cfg pluginConfig, print strin
 	if !cfg.cred.set() {
 		return
 	}
-	asr, tts := pl.board.get()
+	asr, tts := pl.board.getFor(print)
 	if asr != nil && (tts != nil || !cfg.form.readAnswers()) {
 		return // tested already: by the check that saved these settings, an earlier start, the page or real use
 	}
@@ -328,17 +340,19 @@ func (pl *Plugin) startupTest(ctx context.Context, cfg pluginConfig, print strin
 	}
 	pl.logf("startup test %d: recognition %s, synthesis %s", n, outcomeOf(res.asrErr, res.asrLat),
 		map[bool]string{true: outcomeOf(res.ttsErr, res.ttsLat), false: "not tried"}[res.tts])
-	if pl.keyRejected(serviceASR) || pl.keyRejected(serviceTTS) {
+	if pl.keyRejected(print, serviceASR) || pl.keyRejected(print, serviceTTS) {
 		pl.logf("Volcengine refused the saved key (recognition %v, synthesis %v): each refusing point says setup %q until another key is saved",
-			pl.keyRejected(serviceASR), pl.keyRejected(serviceTTS), setupKeyRejected)
+			pl.keyRejected(print, serviceASR), pl.keyRejected(print, serviceTTS), setupKeyRejected)
 	}
 }
 
-// keyRejected: the last outcome of service (serviceASR or serviceTTS) for these settings is the key refused (by a
-// test or real use). Each point answers for its own service only: a synthesis refusal does not hold back
-// transcription, nor the other way round.
-func (pl *Plugin) keyRejected(service string) bool {
-	asr, tts := pl.board.get()
+// keyRejected: the last outcome of service (serviceASR or serviceTTS) for
+// print's settings generation is the key refused (by a test or real use). Each
+// point answers for its own service only: a synthesis refusal does not hold
+// back transcription, nor the other way round. An outcome of another
+// generation is never reported.
+func (pl *Plugin) keyRejected(print, service string) bool {
+	asr, tts := pl.board.getFor(print)
 	st := asr
 	if service == serviceTTS {
 		st = tts
@@ -354,7 +368,8 @@ func (pl *Plugin) checkSettings(ctx context.Context, f Form, key string, client 
 		return wire.SettingsCheckResult{Ok: true}
 	}
 	cfg := pl.snapshot()
-	asr, tts := pl.board.get()
+	curPrint := fingerprint(cfg.cred, cfg.form)
+	asr, tts := pl.board.getFor(curPrint)
 	same := cred == cfg.cred
 	needASR := !(same && f.asrModel() == cfg.form.asrModel() && asr != nil && asr.OK)
 	needTTS := f.readAnswers() && !(same && f.voice() == cfg.form.voice() && tts != nil && tts.OK)
@@ -480,7 +495,7 @@ func (pl *Plugin) statusView(l i18n.Lang) *wire.View {
 		}}}
 		return v
 	}
-	asr, tts := pl.board.get()
+	asr, tts := pl.board.getFor(fingerprint(cfg.cred, cfg.form))
 	rows := []wire.Component{pl.stateRow(l, "asr", serviceASR, asr, true, cfg.form)}
 	rows = append(rows, pl.stateRow(l, "tts", serviceTTS, tts, cfg.form.readAnswers(), cfg.form))
 	rows = append(rows, wire.Component{Type: "button", Key: "test", Title: t("test"), Action: &wire.Action{ID: "test"}})

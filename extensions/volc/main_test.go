@@ -1,15 +1,23 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
+	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log"
 	"net/url"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona-extensions/extensions/volc/internal/i18n"
 	"github.com/nwverse/persona-extensions/extensions/volc/internal/volc"
@@ -224,4 +232,85 @@ func TestManifest(t *testing.T) {
 func TestProtocol(t *testing.T) {
 	pl := volc.New(volc.Form{}, "", i18n.ZhHans, log.New(io.Discard, "", 0))
 	exttest.Check(t, authorManifest, exttest.Serve(t, volc.Program(version, manifest, pl)))
+}
+
+// The packaged program discards diagnostics (docs/extensions/volcengine-speech.md
+// "Diagnostics"), so a service error cannot echo credentials or meeting details
+// into the hub's logs. The child re-exec runs the real volc.Run against a
+// throwaway socket; its stderr must stay empty after the initialize exchange.
+func TestRunDiscardsDiagnostics(t *testing.T) {
+	if os.Getenv("VOLC_RUN_CHILD") == "1" {
+		if err := volc.Run(context.Background(), version, manifest); err != nil {
+			fmt.Fprintln(os.Stderr, "run:", err)
+			os.Exit(2)
+		}
+		return
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("unix socket helper")
+	}
+	sock := filepath.Join(os.TempDir(), fmt.Sprintf("volc-run-%d.sock", os.Getpid()))
+	t.Cleanup(func() { _ = os.Remove(sock) })
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestRunDiscardsDiagnostics$")
+	env := make([]string, 0, len(os.Environ())+2)
+	for _, kv := range os.Environ() {
+		if strings.HasPrefix(kv, "VOLC_RUN_CHILD=") || strings.HasPrefix(kv, "PERSONA_EXTENSION_SOCKET=") ||
+			strings.HasPrefix(kv, "PERSONA_VOLC_SERVICE=") {
+			continue
+		}
+		env = append(env, kv)
+	}
+	cmd.Env = append(env, "VOLC_RUN_CHILD=1", "PERSONA_EXTENSION_SOCKET="+sock)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	init := wire.InitializeParams{Protocol: 1, Extension: &wire.ExtensionInfo{ID: "volc", Version: version, DataDir: t.TempDir()}}
+	line, err := json.Marshal(map[string]any{"id": "1", "method": wire.MethodInitialize, "params": init})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stdin.Write(append(line, '\n')); err != nil {
+		t.Fatal(err)
+	}
+	out := bufio.NewScanner(stdout)
+	answered := false
+	for out.Scan() {
+		var f struct {
+			ID    string `json:"id"`
+			Error *struct {
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		if json.Unmarshal(out.Bytes(), &f) == nil && f.ID == "1" {
+			if f.Error != nil {
+				t.Fatalf("initialize failed: %s", f.Error.Message)
+			}
+			answered = true
+			break
+		}
+	}
+	if !answered {
+		t.Fatalf("no initialize answer (stderr: %q)", stderr.String())
+	}
+	if err := stdin.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("child failed: %v (stderr: %q)", err, stderr.String())
+	}
+	if got := stderr.String(); got != "" {
+		t.Fatalf("packaged program wrote diagnostics to stderr: %q", got)
+	}
 }
