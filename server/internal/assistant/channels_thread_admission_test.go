@@ -323,7 +323,7 @@ func TestChannelReceiveLegacyResetOrdersStructuredTopic(t *testing.T) {
 	if hub.starts.Load() != 2 || f.sent() != 2 || boundThread(s, testTopicThreadKey) != "s2" || boundThread(s, testLegacyThreadKey) != "s2" {
 		t.Fatalf("expected both formats to resolve to the fresh conversation after two starts, got %d", hub.starts.Load())
 	}
-	if s.refreshThreadBinding(before, "server", "s1") || boundThread(s, testLegacyThreadKey) != "s2" {
+	if s.routeChannel(t.Context(), &before, channel.Target{Kind: channel.TargetConversation, MachineID: "server", SessionID: "s1"}) == nil || boundThread(s, testLegacyThreadKey) != "s2" {
 		t.Fatal("the previous generation replaced the fresh conversation")
 	}
 }

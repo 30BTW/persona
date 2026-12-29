@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/channelpace"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -428,15 +429,26 @@ func (*unavailablePluginReceiveBook) StopMatchingRun(context.Context, channelpac
 func (*unavailablePluginReceiveBook) ChannelsChanged()                     {}
 func (*unavailablePluginReceiveBook) Typing(context.Context, string, bool) {}
 
-func TestReceiveStopAndStatusRetryWhenPluginUnavailable(t *testing.T) {
+// oneComputer is a core with a computer to start agents on. Starting one panics.
+type oneComputer struct{ botcard.CommandData }
+
+func (oneComputer) Devices(context.Context) []assistantwire.Device {
+	return []assistantwire.Device{{ID: "mac", Name: "Mac", Online: true}}
+}
+func (oneComputer) MainChat(context.Context) (string, string) { return "", "" }
+func (oneComputer) Device(context.Context, string) (assistantwire.Device, bool) {
+	return assistantwire.Device{}, false
+}
+
+func TestReceiveCommandsRetryWhenPluginUnavailable(t *testing.T) {
 	yes := true
-	for _, cmd := range []string{"/stop", "/status"} {
+	for _, cmd := range []string{"/stop", "/status", "/start fix the build"} {
 		t.Run(cmd, func(t *testing.T) {
 			book := &unavailablePluginReceiveBook{}
 			var replied []string
 			hooks := channelpace.NewReceiveHooks(true, nil, func(s string) { replied = append(replied, s) }, nil, nil, nil, nil)
 			m := channel.Message{ID: "m1", Owner: &yes, Text: cmd}
-			_, handled, err := channelpace.Receive(t.Context(), book, nil, channelpace.NewBinding("mention-ch", "", 1, 1, 0), m, "act", hooks)
+			_, handled, err := channelpace.Receive(t.Context(), book, oneComputer{}, channelpace.NewBinding("mention-ch", "", 1, 1, 0), m, "act", hooks)
 			var retry *channelpace.Retry
 			if !errors.As(err, &retry) {
 				t.Fatalf("%s: err = %v (handled=%v replied=%q interrupts=%d), want *Retry", cmd, err, handled, replied, book.interrupts)

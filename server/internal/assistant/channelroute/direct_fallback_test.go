@@ -44,7 +44,7 @@ func TestMainWindowAndTopicConvergeOnVisitorPin(t *testing.T) {
 		Entities: map[assistantwire.ChannelTopicID]assistantwire.ChannelTopic{},
 		Aliases:  map[string]assistantwire.ChannelTopicID{},
 	}
-	// Mirror resolveThreadTopicLocked's BindKeys for the guest anchor, then record the binding like refreshThreadBinding.
+	// Mirror resolveThreadTopicLocked's BindKeys for the guest anchor, then record the binding like refreshedThreadPrefs.
 	anchor := legacyRouting().Keys(channelroute.GuestThreadMessage(chat, root))
 	topics = channelroute.BindKeys(topics, anchor, "topic_guest", now, channelroute.ThreadsKeepFor)
 	topics.Entities["topic_guest"] = assistantwire.ChannelTopic{Generation: 1, Binding: assistantwire.ChannelThreadBinding{

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/channel"
@@ -39,13 +40,16 @@ type CommandData interface {
 type CommandHost interface {
 	// Target is where the message would go now. The target's kind is set even when it cannot be resolved.
 	Target(ctx context.Context) (assistantwire.ChatTarget, assistantwire.ChatResolved, error)
-	// Route has the channel's next messages go to t.
+	// Route has the next messages go to t: those of the message's thread when it is in one, else the channel's.
 	Route(ctx context.Context, t assistantwire.ChatTarget) error
 	// InThread: the message is in a thread of its own conversation, which /new starts over.
 	InThread() bool
 	// Draw answers a command with the channel's own card; false: it has none, and the text goes to Reply.
 	Draw(ctx context.Context, cmd, rest string) bool
 	Reply(ctx context.Context, text string)
+	// Follow has the turn r waits for answered as the message's own, through the runs every message is answered by. The
+	// host says which message r answers.
+	Follow(ctx context.Context, r *channel.Run)
 	// Once is called before something a repeated delivery of the message must not do again.
 	Once(ctx context.Context) error
 	Waiting() channel.Waiting
@@ -315,6 +319,8 @@ func (c command) list(ctx context.Context, rest string) error {
 	return nil
 }
 
+// agents lists the agents rest names, each with its number in the whole list: "/agents <number>" picks from that, so any
+// row a filter can show has one.
 func (c command) agents(ctx context.Context, rest string) error {
 	list, machines := RecentAgents(ctx, c.data, "")
 	preferTab := c.data.UseHerdrTabName(ctx)
@@ -322,16 +328,15 @@ func (c command) agents(ctx context.Context, rest string) error {
 		primary, _ := c.data.SessionNamesAs(sess, preferTab)
 		return listName(primary) + " · " + listName(machines[sess.MachineID])
 	}
-	if sess, ok := numbered(list, agentsShown, rest); ok {
+	if sess, ok := numbered(list, len(list), rest); ok {
 		return c.talkTo(ctx, assistantwire.ChatAgent, sess, name(sess))
 	}
-	// A row keeps its number in the whole list, which is what "/agents <number>" picks from.
 	lines, more := []string{c.text("agents_title")}, 0
 	for i, sess := range list {
 		if !CommandAgentListed(sess, machines[sess.MachineID], rest) {
 			continue
 		}
-		if i >= agentsShown {
+		if len(lines) > agentsShown { // the title and the rows
 			more++
 			continue
 		}
@@ -341,7 +346,7 @@ func (c command) agents(ctx context.Context, rest string) error {
 		}
 		lines = append(lines, line)
 	}
-	if len(lines) == 1 && more == 0 {
+	if len(lines) == 1 {
 		c.say(ctx, "no_agents")
 		return nil
 	}
@@ -375,11 +380,19 @@ func (c command) start(ctx context.Context, rest string) error {
 		c.say(ctx, "cannot_start", i18n.Args{"error": textfmt.Clip(oneLine(err.Error()), 200)})
 		return nil
 	}
-	if err := c.h.Route(ctx, assistantwire.ChatTarget{Kind: assistantwire.ChatAgent, MachineID: device.ID, SessionID: sess.SessionID}); err != nil {
+	t := assistantwire.ChatTarget{Kind: assistantwire.ChatAgent, MachineID: device.ID, SessionID: sess.SessionID}
+	label, _ := c.data.SessionNamesAs(sess, c.data.UseHerdrTabName(ctx))
+	FollowStart(ctx, c.h, t, label+" · "+device.Name)
+	if err := c.h.Route(ctx, t); err != nil {
 		return err
 	}
 	c.h.Reply(ctx, strings.ReplaceAll(c.text("started_body", i18n.Args{"machine": device.Name, "dir": sess.Cwd}), "**", ""))
 	return nil
+}
+
+// FollowStart has h's message answered with the first turn of the agent t, just started with instructions.
+func FollowStart(ctx context.Context, h CommandHost, t assistantwire.ChatTarget, label string) {
+	h.Follow(ctx, &channel.Run{MachineID: t.MachineID, SessionID: t.SessionID, TargetKind: t.Kind, Label: label, Head: true, Started: time.Now().UTC()})
 }
 
 // startOn is the computer and the instructions of "/start [computer] <what to do>": the one named first, else the main

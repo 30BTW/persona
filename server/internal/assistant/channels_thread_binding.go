@@ -127,19 +127,7 @@ func (s *Service) lookupThreadBinding(r threadBindingRef) *channelThread {
 	return nil
 }
 
-// refreshThreadBinding records a completed delivery only against the generation that sent it. A storage failure
-// leaves the prior binding available, and the caller still follows the turn that was delivered.
-func (s *Service) refreshThreadBinding(r threadBindingRef, machine, session string) bool {
-	c := &s.chans
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	p, ok := c.refreshedThreadPrefs(r, machine, session)
-	if ok {
-		_ = s.saveChannelsLocked(r.channel, p)
-	}
-	return ok
-}
-
+// refreshedThreadPrefs records r's conversation only against the generation that sent it.
 func (c *channelsBook) refreshedThreadPrefs(r threadBindingRef, machine, session string) (channelPrefs, bool) {
 	topic, ok := c.threadTopic(r)
 	if !ok || !c.bindingCurrent(r) {
@@ -154,21 +142,50 @@ func (c *channelsBook) refreshedThreadPrefs(r threadBindingRef, machine, session
 	return p, true
 }
 
-// resetThreadBinding advances the topic's generation and clears its conversation in one write. It hands the
-// updated reference back to /new so any trailing text starts the new generation.
-func (s *Service) resetThreadBinding(r *threadBindingRef) error {
+// movesThread: a route to target is the thread's own, which the channel's target neither sees nor waits for. Back to
+// the main chat is the channel's.
+func (r threadBindingRef) movesThread(target channel.Target) bool {
+	return r.isThread() && target.Kind != channel.TargetMain
+}
+
+// routeChannel has the next messages of r's thread, or of its channel, go to target. It hands the updated reference
+// back to /new so any trailing text starts the new generation. A failed write leaves the prior route.
+func (s *Service) routeChannel(ctx context.Context, r *threadBindingRef, target channel.Target) error {
 	c := &s.chans
+	if !r.movesThread(target) {
+		c.routingMu.Lock()
+		defer c.routingMu.Unlock()
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	p, generation, ok := c.resetThreadPrefs(*r)
+	s.loadChannelsLocked(ctx)
+	p, generation, ok := c.routedPrefs(*r, target)
 	if !ok {
-		return nil
+		return errChannelAdmissionChanged
 	}
 	if err := s.saveChannelsLocked(r.channel, p); err != nil {
 		return err
 	}
 	r.generation = generation
 	return nil
+}
+
+// routedPrefs are the channel's settings with target as the route of r, and r's generation then; false once r is no
+// longer current. Only /new, which starts a thread over, advances the topic's generation: it also clears its
+// conversation.
+func (c *channelsBook) routedPrefs(r threadBindingRef, target channel.Target) (p channelPrefs, generation uint64, ok bool) {
+	switch {
+	case !c.bindingCurrent(r):
+		return p, 0, false
+	case !r.movesThread(target):
+		p = c.prefsForUpdate(r.channel)
+		p.Target = &target
+	case target.Kind == channel.TargetNew:
+		return c.resetThreadPrefs(r)
+	default:
+		p, _ = c.refreshedThreadPrefs(r, target.MachineID, target.SessionID)
+	}
+	return p, r.generation, true
 }
 
 func (c *channelsBook) resetThreadPrefs(r threadBindingRef) (channelPrefs, uint64, bool) {

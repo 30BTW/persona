@@ -220,7 +220,7 @@ func (s *Service) applyChannelRouteCommand(ctx context.Context, r *threadBinding
 		return nil
 	}
 	c := &s.chans
-	if !r.isThread() || target.Kind != channel.TargetNew {
+	if !r.movesThread(target) {
 		c.routingMu.Lock()
 		defer c.routingMu.Unlock()
 	}
@@ -230,18 +230,9 @@ func (s *Service) applyChannelRouteCommand(ctx context.Context, r *threadBinding
 	if !c.loaded {
 		return channelDeliveryRetry{errChannelsUnread}
 	}
-	if !c.bindingCurrent(*r) {
+	p, generation, ok := c.routedPrefs(*r, target)
+	if !ok {
 		return errChannelAdmissionChanged
-	}
-	p, generation := c.prefsForUpdate(r.channel), r.generation
-	if r.isThread() && target.Kind == channel.TargetNew {
-		var ok bool
-		p, generation, ok = c.resetThreadPrefs(*r)
-		if !ok {
-			return errChannelAdmissionChanged
-		}
-	} else {
-		p.Target = &target
 	}
 	prefs := c.prefsWith(r.channel, p)
 	checkpoint := d.checkpoint

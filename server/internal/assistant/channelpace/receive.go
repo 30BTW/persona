@@ -84,7 +84,7 @@ func Receive(ctx context.Context, b ReceiveBook, data botcard.CommandData, bindi
 	}
 	text := strings.TrimSpace(m.Text)
 	if strings.HasPrefix(text, "/") && len(m.Images) == 0 && len(m.Files) == 0 {
-		cmd := &pluginMessage{p: b, binding: binding, hooks: hooks, plugin: func() (channel.View, error) { return plugin(), pluginErr }}
+		cmd := &pluginMessage{p: b, binding: binding, message: m, hooks: hooks, plugin: func() (channel.View, error) { return plugin(), pluginErr }}
 		cmdHandled, rest, cmdErr := botcard.RunCommand(ctx, b.BotLang(ctx), pluginCommands, data, cmd, m.ID, text)
 		binding = cmd.binding
 		if cmdHandled {

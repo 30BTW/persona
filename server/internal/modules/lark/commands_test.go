@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -159,5 +160,28 @@ func TestBotCommandRefusals(t *testing.T) {
 	s.chat().botCommand(t.Context(), FeishuFeatures{Main: true}, "om", "/status", "", "")
 	if len(*posts) != 1 || !strings.Contains((*posts)[0]["fallback"].(string), i18n.T(l, "assistant-feishu.not_found")) {
 		t.Fatalf("/status of a conversation that is gone: %v", *posts)
+	}
+}
+
+// The bot's form has the agent's first turn answered once, under the card that says it started. The typed command only
+// opens the form.
+func TestStartFormFollowsTheTurnOnce(t *testing.T) {
+	f, _ := feishuHub("ou_a", time.Unix(100, 0))
+	s := newTestService(t, f)
+	s.ch().devices = []assistantwire.Device{{ID: "box", Name: "Box", Online: true}}
+	s.ch().agent = proto.Session{SessionID: "agent01", MachineID: "box"}
+	runs := func() []*channel.Run { s.chans.mu.Lock(); defer s.chans.mu.Unlock(); return s.chans.st.Runs }
+	if handled, _ := s.chat().botCommand(t.Context(), FeishuFeatures{Agents: true}, "om", "/start fix it", "", ""); !handled || len(runs()) != 0 {
+		t.Fatalf("/start: handled=%v, waits for %d turns", handled, len(runs()))
+	}
+	if err := s.chat().botStartAgent("box", "/work", "fix it", ""); err != nil {
+		t.Fatal(err)
+	}
+	got := runs()
+	if len(got) != 1 {
+		t.Fatalf("waits for %d turns", len(got))
+	}
+	if r := got[0]; r.ID != "fb_om_card" || r.Channel != channel.Feishu || r.ReplyTo != "om_card" || r.MachineID != "box" || r.SessionID != "agent01" || r.TargetKind != targetAgent {
+		t.Fatalf("run %+v", r)
 	}
 }

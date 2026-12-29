@@ -565,13 +565,13 @@ func (s *Service) followTestChannelTurn(ctx context.Context, binding threadBindi
 		return
 	}
 	if binding.isThread() {
-		if topic := s.storedThreadBindingByIDForTest(binding); !s.refreshThreadBinding(topic, run.MachineID, run.SessionID) {
+		if topic := s.storedThreadBindingByIDForTest(binding); s.routeChannel(ctx, &topic, channel.Target{Kind: channel.TargetConversation, MachineID: run.MachineID, SessionID: run.SessionID}) != nil {
 			return
 		} else {
 			binding = topic
 		}
 	} else if target, _ := s.channelTarget(ctx, binding.channel); target.isNew && !target.main {
-		_ = s.setChannelTarget(ctx, binding, channel.Target{
+		_ = s.routeChannel(ctx, &binding, channel.Target{
 			Kind: channel.TargetConversation, MachineID: run.MachineID, SessionID: run.SessionID,
 		})
 	}
@@ -607,7 +607,7 @@ func (s *Service) seedThreadBinding(id, key, machine, session string) bool {
 	keys := channelroute.For(channel.View{Capabilities: channel.Capabilities{Threads: true}}, "").Keys(channel.Message{Thread: key})
 	ref, err := s.resolveThreadTopicLocked(threadBindingRef{channel: id, channelGeneration: s.chans.bindings.Generation(id), idleTTL: channelThreadsKeepFor}, p, keys, s.saveChannelsLocked)
 	s.chans.mu.Unlock()
-	return err == nil && s.refreshThreadBinding(ref, machine, session)
+	return err == nil && s.routeChannel(context.Background(), &ref, channel.Target{Kind: channel.TargetConversation, MachineID: machine, SessionID: session}) == nil
 }
 
 // event asks the assistant for extension id's event the way the manager does, params being the extension's own.

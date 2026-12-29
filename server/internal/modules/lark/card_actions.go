@@ -1229,8 +1229,7 @@ func (s core) botStartAgent(machine, cwd, prompt, mode string) error {
 	}
 	s.rememberBotThread(mid, t, label)
 	if prompt != "" && mid != "" {
-		s.h.StartChannelRun(&channel.Run{ID: "fb_" + mid, Channel: channel.Feishu, ReplyTo: mid, MachineID: t.MachineID, SessionID: t.SessionID,
-			TargetKind: t.Kind, Label: label, Started: time.Now().UTC()})
+		botcard.FollowStart(ctx, &botMessage{s: s, id: mid}, t, label)
 	}
 	return nil
 }

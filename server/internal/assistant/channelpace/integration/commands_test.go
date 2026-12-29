@@ -5,6 +5,7 @@ package integration
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -24,6 +25,14 @@ type commandHub struct {
 	conversationHub
 	sessions []proto.Session
 	calls    chan assistant.DeviceCall
+	refuse   error // why no agent can be started
+}
+
+func newCommandHub() *commandHub {
+	now := time.Now()
+	return &commandHub{conversationHub: conversationHub{sent: map[string][]string{}}, calls: make(chan assistant.DeviceCall, 16), sessions: []proto.Session{
+		{SessionID: session, MachineID: machine, Title: "A chat", Assistant: true, State: proto.StateIdle, UpdatedAt: now},
+		{SessionID: "agent", MachineID: machine, Title: "Fix login", Agent: "claude", State: proto.StateWorking, UpdatedAt: now}}}
 }
 
 func (h *commandHub) DeviceCall(ctx context.Context, call assistant.DeviceCall) (json.RawMessage, error) {
@@ -49,7 +58,16 @@ func (h *commandHub) DeviceCall(ctx context.Context, call assistant.DeviceCall) 
 		return json.Marshal(map[string]any{"launchers": []proto.Launcher{{Name: "claude", Source: "builtin", Agent: "claude"}}})
 	case assistantwire.DeviceSessionStart, "session.interrupt", "session.switch_model":
 		h.calls <- call
-		return json.Marshal(map[string]any{"session": proto.Session{SessionID: "started", MachineID: machine, Cwd: "/work", State: proto.StateWorking}})
+		if h.refuse != nil {
+			return nil, h.refuse
+		}
+		started := proto.Session{SessionID: "started", MachineID: machine, Cwd: "/work", Agent: "claude", State: proto.StateWorking, Status: proto.StatusWorking}
+		if call.Method == assistantwire.DeviceSessionStart {
+			h.mu.Lock()
+			h.sessions = append(h.sessions, started)
+			h.mu.Unlock()
+		}
+		return json.Marshal(map[string]any{"session": started})
 	}
 	return h.conversationHub.DeviceCall(ctx, call)
 }
@@ -59,24 +77,19 @@ func (h *commandHub) state(session, state string) {
 	defer h.mu.Unlock()
 	for i := range h.sessions {
 		if h.sessions[i].SessionID == session {
-			h.sessions[i].State = state
+			h.sessions[i].State, h.sessions[i].Status = state, ""
 		}
 	}
 }
 
 type commandService struct {
 	*assistant.Service
-	hub   *commandHub
-	store *recoveryStore
-	n     int
+	hub *commandHub
+	n   int
 }
 
 func commands(t *testing.T, settings map[string]any) *commandService {
 	t.Helper()
-	now := time.Now()
-	h := &commandHub{conversationHub: conversationHub{sent: map[string][]string{}}, calls: make(chan assistant.DeviceCall, 16), sessions: []proto.Session{
-		{SessionID: session, MachineID: machine, Title: "A chat", Assistant: true, State: proto.StateIdle, UpdatedAt: now},
-		{SessionID: "agent", MachineID: machine, Title: "Fix login", Agent: "claude", State: proto.StateWorking, UpdatedAt: now}}}
 	store := &recoveryStore{settled: make(chan db.ChannelAdmission, 16)}
 	for key, v := range settings {
 		raw, err := json.Marshal(v)
@@ -85,20 +98,36 @@ func commands(t *testing.T, settings map[string]any) *commandService {
 		}
 		store.SetRaw(key, raw)
 	}
+	return commandsOn(t, newCommandHub(), store)
+}
+
+func commandsOn(t *testing.T, h *commandHub, store assistant.Store) *commandService {
+	t.Helper()
 	s := assistant.New(assistant.Options{Hub: h, Store: func() assistant.Store { return store }, Logf: func(string, ...any) {}})
 	t.Cleanup(s.Close)
-	return &commandService{Service: s, hub: h, store: store}
+	return &commandService{Service: s, hub: h}
+}
+
+// receive has the owner's message id come from the channel, in thread ("": in none).
+func (s *commandService) receive(t *testing.T, id, thread, text string) {
+	t.Helper()
+	raw, _ := json.Marshal(map[string]any{"id": id, "text": text, "owner": true, "thread": thread})
+	if err := s.ChannelReceive(t.Context(), assistant.ChannelReceive{Channel: "examplechat", Message: raw}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // say has the owner write text in the channel, and is what the channel answered.
 func (s *commandService) say(t *testing.T, text string) string {
 	t.Helper()
+	return s.sayIn(t, "", text)
+}
+
+func (s *commandService) sayIn(t *testing.T, thread, text string) string {
+	t.Helper()
 	s.n++
 	id := fmt.Sprint("m", s.n)
-	raw, _ := json.Marshal(map[string]any{"id": id, "text": text, "owner": true})
-	if err := s.ChannelReceive(t.Context(), assistant.ChannelReceive{Channel: "examplechat", Message: raw}); err != nil {
-		t.Fatal(err)
-	}
+	s.receive(t, id, thread, text)
 	var said []string
 	if !eventually(t, 10*time.Second, func() bool {
 		_, sent := s.hub.seen()
@@ -108,6 +137,37 @@ func (s *commandService) say(t *testing.T, text string) string {
 		t.Fatalf("%s was not answered", text)
 	}
 	return strings.Join(said, "\n")
+}
+
+// goesTo is the conversation that an ordinary message in thread is sent to.
+func (s *commandService) goesTo(t *testing.T, thread string) string {
+	t.Helper()
+	s.n++
+	before, _ := s.hub.seen()
+	s.receive(t, fmt.Sprint("m", s.n), thread, "Go on")
+	var asks []map[string]any
+	if !eventually(t, 10*time.Second, func() bool { asks, _ = s.hub.seen(); return len(asks) > len(before) }) {
+		_, sent := s.hub.seen()
+		t.Fatalf("a message in %q went nowhere; the channel said %v", thread, sent)
+	}
+	id, _ := asks[len(asks)-1]["session_id"].(string)
+	return id
+}
+
+// ends has the started agent end its turn until message id was answered with n texts, the command's own answer included.
+func (s *commandService) ends(t *testing.T, id string, n int) []string {
+	t.Helper()
+	s.hub.state("started", proto.StateUnread)
+	var said []string
+	if !eventually(t, 20*time.Second, func() bool {
+		s.TurnEnded(t.Context(), assistant.SessionRef{MachineID: machine, SessionID: "started"})
+		_, sent := s.hub.seen()
+		said = sent[id]
+		return len(said) >= n
+	}) {
+		t.Fatalf("message %s was answered with %q", id, said)
+	}
+	return said
 }
 
 func (s *commandService) called(t *testing.T, method string) map[string]any {
@@ -188,4 +248,77 @@ func TestPluginStartUsesTheNewAgentModel(t *testing.T) {
 		t.Fatalf("started with %v", p)
 	}
 	s.idle(t)
+}
+
+// The turn an agent is started with is answered like any message's: its answer comes back once. The message after it
+// gets its own answer, and the same command delivered again starts nothing.
+func TestPluginStartAnswersOnce(t *testing.T) {
+	t.Parallel()
+	s := commands(t, nil)
+	s.say(t, "/start fix the build")
+	s.called(t, assistantwire.DeviceSessionStart)
+	s.hub.add(input("", "fix the build"), says("The build is fixed."))
+	s.receive(t, "next", "", "And the docs?")
+	if !eventually(t, 10*time.Second, func() bool { asks, _ := s.hub.seen(); return len(asks) == 1 }) {
+		t.Fatal("the next message was not sent")
+	}
+	s.hub.add(input("examplechat-next", "And the docs?"), says("The docs are done."))
+	if said := s.ends(t, "m1", 2); said[1] != "The build is fixed." {
+		t.Fatalf("/start was answered with %q", said)
+	}
+	if said := s.ends(t, "next", 1); said[0] != "The docs are done." {
+		t.Fatalf("the next message was answered with %q", said)
+	}
+	s.receive(t, "m1", "", "/start fix the build")
+	s.say(t, "/status") // after the command, if that was taken again
+	s.idle(t)
+	if _, sent := s.hub.seen(); len(sent["m1"]) != 2 || len(sent["next"]) != 1 {
+		t.Fatalf("sent %v", sent)
+	}
+}
+
+// An agent that cannot be started leaves nothing to wait for.
+func TestPluginStartThatFailsIsNotFollowed(t *testing.T) {
+	t.Parallel()
+	store := &recoveryStore{settled: make(chan db.ChannelAdmission, 16)}
+	h := newCommandHub()
+	h.refuse = errors.New("no launcher")
+	s := commandsOn(t, h, store)
+	if got := s.say(t, "/start fix the build"); !strings.Contains(got, "no launcher") {
+		t.Fatalf("/start: %q", got)
+	}
+	if raw, _ := store.Raw("channels.state"); strings.Contains(string(raw), "examplechat_m1") {
+		t.Fatalf("still waits: %s", raw)
+	}
+	if got := s.say(t, "/status"); strings.Contains(got, "Waiting on") {
+		t.Fatalf("/status: %q", got)
+	}
+}
+
+// Switching inside a thread moves that thread alone, and outside one the channel alone.
+func TestPluginSwitchInAThreadMovesTheThread(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ command, want string }{{"/list 1", session}, {"/agents 1", "agent"}, {"/start fix the build", "started"}} {
+		t.Run(tc.command, func(t *testing.T) {
+			t.Parallel()
+			s := commands(t, nil)
+			other := map[string]string{session: "/agents 1", "agent": "/list 1", "started": "/list 1"}[tc.want]
+			where := map[string]string{"/agents 1": "agent", "/list 1": session}[other]
+			s.say(t, other)
+			s.sayIn(t, "topic", other)
+			s.sayIn(t, "topic", tc.command)
+			for thread, want := range map[string]string{"topic": tc.want, "": where} {
+				if got := s.goesTo(t, thread); got != want {
+					t.Errorf("after %s in a thread, a message in %q went to %q, want %q", tc.command, thread, got, want)
+				}
+			}
+			s.say(t, tc.command)
+			s.sayIn(t, "topic", other)
+			for thread, want := range map[string]string{"topic": where, "": tc.want} {
+				if got := s.goesTo(t, thread); got != want {
+					t.Errorf("after %s in the channel, a message in %q went to %q, want %q", tc.command, thread, got, want)
+				}
+			}
+		})
+	}
 }

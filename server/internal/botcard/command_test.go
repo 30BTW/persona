@@ -37,6 +37,7 @@ type commandChat struct {
 	did     []string // what was done, in order: route, once, start, stop, switch
 	routes  []assistantwire.ChatTarget
 	started map[string]any
+	follows []channel.Run
 	query   assistantwire.ChatModelQuery
 	req     assistantwire.ChatModelSwitchReq
 	said    []string
@@ -84,6 +85,9 @@ func (c *commandChat) Route(_ context.Context, t assistantwire.ChatTarget) error
 	c.did, c.routes = append(c.did, "route"), append(c.routes, t)
 	return c.routeErr
 }
+func (c *commandChat) Follow(_ context.Context, r *channel.Run) {
+	c.did, c.follows = append(c.did, "follow"), append(c.follows, *r)
+}
 func (c *commandChat) InThread() bool { return c.thread }
 func (c *commandChat) Draw(_ context.Context, cmd, rest string) bool {
 	if !slices.Contains(c.draws, cmd) {
@@ -118,7 +122,7 @@ func newCommandChat() *commandChat {
 
 func (c *commandChat) run(t testing.TB, f assistantwire.FeishuFeatures, text string) (bool, string, error) {
 	t.Helper()
-	c.did, c.said, c.routes, c.drawn = nil, nil, nil, nil
+	c.did, c.said, c.routes, c.drawn, c.follows = nil, nil, nil, nil, nil
 	return RunCommand(t.Context(), i18n.En, f, c, c, "om_1", text)
 }
 
@@ -170,8 +174,31 @@ func TestCommandListsPickByNumber(t *testing.T) {
 	}
 }
 
-// Whatever the agents and the filter, a number shown in the list picks the row it stands before, and no other number does
-// anything but list.
+// A filter finds an agent wherever it is in the list, and the number before it picks it.
+func TestCommandAgentsFilterReachesPastTheFirstRows(t *testing.T) {
+	c, now := newCommandChat(), time.Now()
+	c.sessions = map[string][]proto.Session{}
+	for i := range 26 {
+		title := "Other"
+		if i >= 13 {
+			title = "Deploy"
+		}
+		c.sessions["m1"] = append(c.sessions["m1"], proto.Session{SessionID: fmt.Sprint("s", i+1), Title: title, State: proto.StateWorking, UpdatedAt: now.Add(-time.Duration(i) * time.Minute)})
+	}
+	got := c.say(t, "/agents deploy")
+	has(t, got, "\n14. Deploy", "\n23. Deploy", card("more_agents", i18n.Args{"count": 3}))
+	if strings.Contains(got, "Other") || strings.Contains(got, "\n24. ") {
+		t.Fatalf("/agents deploy: %q", got)
+	}
+	c.say(t, "/agents 23")
+	if len(c.routes) != 1 || c.routes[0].SessionID != "s23" {
+		t.Fatalf("/agents 23 went to %+v", c.routes)
+	}
+	has(t, c.say(t, "/agents"), "\n10. Other", card("more_agents", i18n.Args{"count": 16}))
+}
+
+// Whatever the agents and the filter, a number picks that agent of the whole list, so a number shown picks the row it
+// stands before, and one past the list only lists.
 func TestCommandAgentNumbersRapid(t *testing.T) {
 	rapid.Check(t, func(rt *rapid.T) {
 		c := newCommandChat()
@@ -186,14 +213,16 @@ func TestCommandAgentNumbersRapid(t *testing.T) {
 		list := c.say(t, strings.TrimSpace("/agents "+rapid.SampledFrom([]string{"", "red", "desk"}).Draw(rt, "query")))
 		n := rapid.IntRange(-1, 16).Draw(rt, "number")
 		_, row, shown := strings.Cut("\n"+list, fmt.Sprintf("\n%d. ", n))
+		all, _ := RecentAgents(t.Context(), c, "")
 		c.say(t, fmt.Sprintf("/agents %d", n))
 		if shown {
 			title, _, _ := strings.Cut(row, " · ")
 			if len(c.routes) != 1 || !strings.HasPrefix(title, "agent-"+strings.TrimPrefix(c.routes[0].SessionID, "s")+"-") {
 				rt.Fatalf("%d in %q went to %+v", n, list, c.routes)
 			}
-		} else if listed := len(c.routes) == 1; listed && (n < 1 || n > agentsShown) {
-			rt.Fatalf("%d is on no list and went to %+v", n, c.routes)
+		}
+		if picks := n >= 1 && n <= len(all); picks != (len(c.routes) == 1) || picks && c.routes[0].SessionID != all[n-1].SessionID {
+			rt.Fatalf("%d of %d agents went to %+v", n, len(all), c.routes)
 		}
 	})
 }
@@ -208,7 +237,10 @@ func TestCommandStart(t *testing.T) {
 		"/start away fix it":     {"m2", "away fix it"}, // not online: words
 	} {
 		has(t, c.say(t, text), "/work")
-		if !slices.Equal(c.did, []string{"once", "start " + want.machine, "route"}) || c.started["prompt"] != want.prompt ||
+		if len(c.follows) != 1 || c.follows[0].MachineID != want.machine || c.follows[0].SessionID != "new" || !c.follows[0].Head {
+			t.Fatalf("%q: follows %+v", text, c.follows)
+		}
+		if !slices.Equal(c.did, []string{"once", "start " + want.machine, "follow", "route"}) || c.started["prompt"] != want.prompt ||
 			c.routes[0] != (assistantwire.ChatTarget{Kind: assistantwire.ChatAgent, MachineID: want.machine, SessionID: "new"}) {
 			t.Fatalf("%q: did %q with %v, to %+v", text, c.did, c.started, c.routes)
 		}
@@ -219,7 +251,7 @@ func TestCommandStart(t *testing.T) {
 		}
 	}
 	c.startErr = errors.New("no launcher")
-	if got := c.say(t, "/start fix it"); got != card("cannot_start", i18n.Args{"error": "no launcher"}) || len(c.routes) != 0 {
+	if got := c.say(t, "/start fix it"); got != card("cannot_start", i18n.Args{"error": "no launcher"}) || len(c.routes)+len(c.follows) != 0 {
 		t.Fatalf("failed start: %q, routes %+v", got, c.routes)
 	}
 	c.devices = c.devices[2:]

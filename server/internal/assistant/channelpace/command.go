@@ -19,6 +19,8 @@ type CommandPort interface {
 	Runs(id string) []channel.Run
 	ThreadBindingCurrent(Binding) bool
 	InterruptSession(ctx context.Context, machine, session string) error
+	// StartRun has r, a run of the channel b is of, followed and answered; not once b is no longer current.
+	StartRun(b Binding, r *channel.Run)
 	StopMatchingRun(ctx context.Context, b Binding, id, session string) error
 	ChannelsChanged()
 	Typing(ctx context.Context, id string, on bool)
@@ -32,6 +34,7 @@ var pluginCommands = assistantwire.FeishuFeatures{Main: true, Agents: true}
 type pluginMessage struct {
 	p       CommandPort
 	binding Binding
+	message channel.Message
 	hooks   ReceiveHooks
 	plugin  func() (channel.View, error)
 }
@@ -78,12 +81,22 @@ func (m *pluginMessage) Route(ctx context.Context, t assistantwire.ChatTarget) e
 	return nil
 }
 
+func (m *pluginMessage) Follow(_ context.Context, r *channel.Run) {
+	v, _ := m.plugin() // read: Once came first
+	id := m.binding.Channel()
+	r.ID, r.Channel, r.ReplyTo, r.Ext = id+"_"+m.message.ID, id, m.message.ID, m.message.PluginRunExt(v)
+	m.p.StartRun(m.binding, r)
+}
+
 func (m *pluginMessage) InThread() bool                            { return m.binding.IsThread() }
 func (m *pluginMessage) Draw(context.Context, string, string) bool { return false }
 func (m *pluginMessage) Reply(_ context.Context, text string)      { m.hooks.commandReply(text) }
 func (m *pluginMessage) Waiting() channel.Waiting                  { return m.p.Waiting(m.binding.Channel()) }
 
 func (m *pluginMessage) Once(context.Context) error {
+	if _, err := m.plugin(); err != nil { // Follow needs to know what the channel is: the message waits for that
+		return fmt.Errorf("%w: %w", botcard.ErrCommandAborted, NewRetry(err))
+	}
 	if m.hooks.commandCheckpoint == nil {
 		return nil
 	}

@@ -96,6 +96,11 @@ func (m *botMessage) Route(_ context.Context, t botTarget) error {
 	return nil
 }
 
+func (m *botMessage) Follow(_ context.Context, r *channel.Run) {
+	r.ID, r.Channel, r.ReplyTo = "fb_"+m.id, channel.Feishu, m.id
+	m.s.h.StartChannelRun(r)
+}
+
 func (m *botMessage) InThread() bool                         { return false }
 func (m *botMessage) Reply(ctx context.Context, text string) { m.s.botNote(ctx, m.id, text) }
 func (m *botMessage) Once(context.Context) error             { return nil } // message.go takes a message once

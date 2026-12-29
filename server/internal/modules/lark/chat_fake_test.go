@@ -30,6 +30,7 @@ type chatData struct {
 	hello    assistantwire.Hello
 	sessions map[string][]proto.Session // by machine
 	devices  []assistantwire.Device
+	agent    proto.Session // what StartAgent starts
 	pending  []proto.Interaction
 	main     string // the main conversation ("" none), on machine "server"
 	runs     int    // the bot's runs the channels follow (FeishuRuns)
@@ -495,7 +496,7 @@ func (s *Service) BatchDecisionAction(ctx context.Context, a *botcard.CardAction
 func (s *Service) LaterHandled(context.Context, string) (bool, error)       { return true, nil }
 func (s *Service) ApplyModel(context.Context, string, map[string]any) error { return nil }
 func (s *Service) StartAgent(context.Context, string, map[string]any) (proto.Session, error) {
-	return proto.Session{}, nil
+	return s.ch().agent, nil
 }
 func (s *Service) StartChannelRun(r *channel.Run) { s.startChannelRun(r) }
 
