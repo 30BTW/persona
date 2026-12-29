@@ -711,3 +711,26 @@ func TestPrimaryWriterPreservesLocalMemoryPolicy(t *testing.T) {
 		t.Fatal("local memory policy lost")
 	}
 }
+
+func TestReadOnlyCLINameValidation(t *testing.T) {
+	const bare = "first word must be a bare command name"
+	for _, tc := range []struct{ name, want string }{
+		{"a", ""},
+		{"9A.b_+-", ""},
+		{strings.Repeat("x", 64), ""},
+		{strings.Repeat("x", 65), bare},
+		{"", bare},
+		{".tool", bare},
+		{"tool/sub", bare},
+		{"tool\n", bare},
+		{"python3.12", "first word must name a supported read-only CLI"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			err := validateReadOnlyCLIPrefix([]string{tc.name})
+			if err == nil && tc.want != "" || err != nil && err.Error() != tc.want {
+				t.Fatalf("validate %q: got %v, want %q", tc.name, err, tc.want)
+			}
+		})
+	}
+}

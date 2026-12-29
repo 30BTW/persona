@@ -53,6 +53,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 )
 
@@ -242,13 +243,13 @@ func (p CommandGatePolicy) Validate() error {
 }
 
 // Use the same bare command syntax as shellread.BareName. The shell parser depends on proto.
-var readOnlyCLIName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$`)
+var readOnlyCLIName = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$`) })
 
 func validateReadOnlyCLIPrefix(prefix []string) error {
 	if len(prefix) < 1 || len(prefix) > MaxCommandGateReadOnlyCLIPrefixWords {
 		return fmt.Errorf("must contain 1 to %d words", MaxCommandGateReadOnlyCLIPrefixWords)
 	}
-	if !readOnlyCLIName.MatchString(prefix[0]) {
+	if !readOnlyCLIName().MatchString(prefix[0]) {
 		return fmt.Errorf("first word must be a bare command name")
 	}
 	if readOnlyCLICommandDenied(prefix[0]) {
