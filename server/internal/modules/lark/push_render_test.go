@@ -230,3 +230,54 @@ func TestMirrorAddsFallbackHeaderWhenMissing(t *testing.T) {
 		})
 	}
 }
+
+func TestMirrorOmitsAskedElsewhereWhenQuestionEmpty(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		asked          string
+		question       string
+		wantFooter     bool
+		wantFooterText string
+	}{
+		{
+			name:       "internal relay clears question and omits asked_elsewhere footer",
+			asked:      "Internal handoff from peer conversation",
+			question:   "",
+			wantFooter: false,
+		},
+		{
+			name:           "owner question keeps asked_elsewhere footer",
+			asked:          "Check release status",
+			question:       "Check release status",
+			wantFooter:     true,
+			wantFooterText: "Asked elsewhere: Check release status",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Unix(10_000, 0)
+			s, f := digestTestService(t, &now)
+			s.layer.Mirror(context.Background(), assistantwire.LarkMirror{
+				SessionRef: assistantwire.SessionRef{MachineID: "mac", SessionID: "m1"},
+				Main:       true,
+				Label:      "Main chat",
+			}, i18n.En, assistantwire.LarkMirrorTurn{
+				Turn:     "t1",
+				Asked:    tc.asked,
+				Question: tc.question,
+				Answer:   "Summary ready.",
+			})
+			posts := f.appParams(AppFeishu, FeishuPost)
+			if len(posts) != 1 {
+				t.Fatalf("posted %d cards, want 1", len(posts))
+			}
+			raw, _ := posts[0]["card"].(string)
+			hasAskedElsewhere := strings.Contains(raw, "Asked elsewhere")
+			if hasAskedElsewhere != tc.wantFooter {
+				t.Fatalf("Asked elsewhere present=%v, want %v\ncard=%s", hasAskedElsewhere, tc.wantFooter, raw)
+			}
+			if tc.wantFooterText != "" && !strings.Contains(raw, tc.wantFooterText) {
+				t.Fatalf("card missing %q:\n%s", tc.wantFooterText, raw)
+			}
+		})
+	}
+}

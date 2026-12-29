@@ -15,6 +15,8 @@ type requestMarks struct {
 	sent []sentRequest
 	// replied: channel + message -> when channel_reply answered it.
 	replied map[[2]string]time.Time
+	// repliedConv: channel + conversation (machine, session) -> when channel_reply delivered a reply.
+	repliedConv map[[3]string]time.Time
 }
 
 type sentRequest struct {
@@ -81,6 +83,23 @@ func (l *Ledger) NoteReplied(ch, ref string, now time.Time) {
 		}
 	}
 	m.replied[[2]string{ch, ref}] = now
+}
+
+// NoteRepliedIn records that channel_reply answered message ref of channel ch for machine/session,
+// suppressing both withheld mixed-turn retries and a duplicate turn-end mirror to that channel.
+func (l *Ledger) NoteRepliedIn(ch, machine, session, ref string, now time.Time) {
+	l.NoteReplied(ch, ref, now)
+	if ch == "" || machine == "" || session == "" {
+		return
+	}
+	m := &l.requests
+	m.repliedConv = EnsureNotified(m.repliedConv)
+	MarkPushed(m.repliedConv, [3]string{ch, machine, session}, now)
+}
+
+// RepliedLately reports whether channel_reply delivered a reply to channel/machine/session in the recent window.
+func (l *Ledger) RepliedLately(ch, machine, session string, now time.Time) bool {
+	return PushedLately(l.requests.repliedConv, [3]string{ch, machine, session}, now)
 }
 
 // Replied reports whether channel_reply already answered r's message, or one folded into it.

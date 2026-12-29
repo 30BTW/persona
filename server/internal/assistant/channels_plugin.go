@@ -465,13 +465,14 @@ func (p channelPorts) Tell(ctx context.Context, id, replyTo, text, kind string) 
 func (p channelPorts) Send(ctx context.Context, id, ref, text, kind, replyTo string) error {
 	return p.s.channelSend(ctx, id, ref, text, kind, replyTo)
 }
-func (p channelPorts) MarkPushed(ch, machine, session string) { p.s.markPushed(ch, machine, session) }
-func (p channelPorts) PushedLately(ch, machine, session string) bool {
-	return p.s.pushedLately(ch, machine, session)
+func (p channelPorts) MarkPushed(ch, m, sid string)        { p.s.markPushed(ch, m, sid) }
+func (p channelPorts) PushedLately(ch, m, sid string) bool { return p.s.pushedLately(ch, m, sid) }
+func (p channelPorts) RepliedLately(ch, m, sid string) bool {
+	p.s.chans.mu.Lock()
+	defer p.s.chans.mu.Unlock()
+	return p.s.chans.mem.RepliedLately(ch, p.s.canonical(m), sid, p.s.chans.clock())
 }
-func (p channelPorts) IsMainOn(ctx context.Context, machine, session string) bool {
-	return p.s.isMainOn(ctx, machine, session)
-}
+func (p channelPorts) IsMainOn(c context.Context, m, s string) bool { return p.s.isMainOn(c, m, s) }
 func (p channelPorts) TaskOfConversation(ctx context.Context, machine, session string) string {
 	return p.s.taskOfConversation(ctx, machine, session)
 }
@@ -494,10 +495,8 @@ func (p channelPorts) Items(ctx context.Context, machine, session string) ([]pro
 	var res struct {
 		Items []proto.Item `json:"items"`
 	}
-	if err := p.s.call(ctx, machine, DeviceSessionItems, map[string]any{"session_id": session, "turns": 1, "lazy_images": true}, &res); err != nil {
-		return nil, err
-	}
-	return res.Items, nil
+	err := p.s.call(ctx, machine, DeviceSessionItems, map[string]any{"session_id": session, "turns": 1, "lazy_images": true}, &res)
+	return res.Items, err
 }
 func (p channelPorts) WatchedMirror(ctx context.Context, items []proto.Item, machine, session string) bool {
 	return channel.WatchedMirror(ctx, channelpace.NewTranscript(p.s.call, machine, session), items, p.s.channelRuns(""), machine, session)

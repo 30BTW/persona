@@ -177,7 +177,7 @@ func (s *Service) toolChannelReply(ctx context.Context, machine, session string,
 		},
 		func(c, replyTo string) {
 			s.chans.mu.Lock()
-			s.chans.mem.NoteReplied(c, replyTo, s.chans.clock())
+			s.chans.mem.NoteRepliedIn(c, s.canonical(machine), session, replyTo, s.chans.clock())
 			s.chans.mu.Unlock()
 		})
 }

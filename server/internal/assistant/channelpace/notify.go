@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/pushgrade"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/pushrefuse"
 	"github.com/nwverse/persona/server/internal/textfmt"
@@ -32,6 +33,8 @@ type NotifyPort interface {
 	MarkPushed(ch, machine, session string)
 	// PushedLately reports whether that copy arrived within the recent window.
 	PushedLately(ch, machine, session string) bool
+	// RepliedLately reports whether channel_reply delivered a reply to one channel/conversation in the recent window.
+	RepliedLately(ch, machine, session string) bool
 	// IsMainOn reports whether machine/session is the assistant's main conversation.
 	IsMainOn(ctx context.Context, machine, session string) bool
 	// TaskOfConversation names the scheduled task whose own conversation this is ("" when none).
@@ -135,6 +138,8 @@ func MirrorChecked(ctx context.Context, p NotifyPort, machine, session string, q
 	var ids []string
 	for _, v := range to {
 		switch {
+		case p.RepliedLately(v.ID, machine, session):
+			continue // channel_reply already answered this channel
 		case FeatureOn(v, channel.FeaturePushes) && p.PushedLately(v.ID, machine, session):
 			continue // its notify_user copy already reached this channel
 		case strings.Contains(asked, `title="`+v.Name+`机器人"`): // i18n-ignore: matches the title prompts/channel/message.md writes
@@ -153,8 +158,8 @@ func MirrorChecked(ctx context.Context, p NotifyPort, machine, session string, q
 	head := i18n.T(l, "assistant-channels_plugin.main_chat")
 	if !main {
 		head = i18n.T(l, "assistant-channels_plugin.scheduled_task", i18n.Args{"task": task})
-	} else if asked != "" {
-		head += i18n.T(l, "assistant-channels_plugin.asked_elsewhere", i18n.Args{"asked": textfmt.Clip(textfmt.OneLine(ClipContext(asked)), 80)})
+	} else if q := MirrorQuestion(asked); q != "" {
+		head += i18n.T(l, "assistant-channels_plugin.asked_elsewhere", i18n.Args{"asked": q})
 	}
 	text := head + "\n\n" + answer
 	FanOut(parent, ids, func(ctx context.Context, id string) {
@@ -168,6 +173,16 @@ func MirrorChecked(ctx context.Context, p NotifyPort, machine, session string, q
 			p.Logf("channels: %s: send: %v", id, err)
 		}
 	})
+}
+
+// MirrorQuestion returns the owner's clipped one-line question for the "asked elsewhere"
+// mirror header/footer, or "" when the turn was opened by a non-owner/internal delivery
+// (such as a conversation_send relay or injected message) or carries only context blocks.
+func MirrorQuestion(asked string) string {
+	if asked == "" || prompts.DeliveredSource(asked) != nil || prompts.ParseInjected(asked) != nil {
+		return ""
+	}
+	return textfmt.Clip(textfmt.OneLine(ClipContext(asked)), 80)
 }
 
 // InteractionFanout decides the plugin channels that drive an interaction's conversation and asks each, with buttons or in

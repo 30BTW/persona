@@ -195,7 +195,7 @@ func (s core) divertAnswer(ctx context.Context, kind assistantwire.NoticeKind, c
 func (l *Layer) Mirror(ctx context.Context, to assistantwire.LarkMirror, lang i18n.Lang, turn assistantwire.LarkMirrorTurn) {
 	s := l.chat()
 	foot := ""
-	if turn.Asked != "" && to.Main {
+	if turn.Question != "" && to.Main {
 		foot = i18n.T(lang, "assistant-feishu_cards.asked_elsewhere", i18n.Args{"asked": turn.Question})
 	}
 	cards := answerCards(ctx, lang, s.linkNamer(ctx), turn.Answer, false, nil, foot, nil, nil)

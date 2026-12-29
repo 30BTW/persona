@@ -144,7 +144,7 @@ func (s *Service) feishuMirrorChecked(ctx context.Context, machine, session stri
 		}
 	}
 	to := s.larkMirror(machine, session, label, main, answer, turn, delivery)
-	mt := assistantwire.LarkMirrorTurn{Asked: asked, Question: clip(oneLine(stripContext(asked)), 80), Answer: answer, Turn: turn}
+	mt := assistantwire.LarkMirrorTurn{Asked: asked, Question: channelpace.MirrorQuestion(asked), Answer: answer, Turn: turn}
 	// Feishu-PR1: routine task results coalesce; decisions/errors and the kill switch stay on Mirror.
 	if !main && !group && s.taskDigestTier(ctx, sess, answer).Coalesce() {
 		layer.TaskDigestMirror(ctx, to, mt)

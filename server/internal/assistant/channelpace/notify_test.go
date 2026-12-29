@@ -28,6 +28,7 @@ type mirrorPort struct {
 	channelpace.NotifyPort
 	items      []proto.Item
 	channels   []string
+	replied    map[string]bool
 	failOnce   string
 	mu         sync.Mutex
 	attempts   []mirrorDelivery
@@ -49,6 +50,7 @@ func (p *mirrorPort) TextChannels(context.Context) []channel.View {
 func (*mirrorPort) IsMainOn(context.Context, string, string) bool             { return true }
 func (*mirrorPort) TaskOfConversation(context.Context, string, string) string { return "" }
 func (*mirrorPort) QuietTaskTurn(context.Context, string, string) bool        { return false }
+func (p *mirrorPort) RepliedLately(ch, _, _ string) bool                      { return p.replied[ch] }
 func (*mirrorPort) Session(context.Context, string, string) (proto.Session, bool) {
 	return proto.Session{}, true
 }
@@ -829,5 +831,122 @@ func TestChannelPushMarksAreIsolatedAndExpire(t *testing.T) {
 	channelpace.MarkPushed(notified, [3]string{"otherchat", "server", "s2"}, now)
 	if len(notified) != 1 {
 		t.Fatalf("old channel marks were not swept: %v", notified)
+	}
+}
+
+func TestMirrorCheckedSkipsOnlyChannelRepliedInCurrentTurn(t *testing.T) {
+	p := &mirrorPort{
+		channels: []string{"replied", "other"},
+		replied:  map[string]bool{"replied": true},
+		items: []proto.Item{
+			{Role: "user", Kind: proto.KindText, Text: "Any updates?"},
+			answerItem("a1", "Posted the final update via channel_reply."),
+		},
+	}
+	channelpace.MirrorChecked(t.Context(), p, "machine", "session", false)
+	if len(p.deliveries) != 1 || p.deliveries[0].id != "other" {
+		t.Fatalf("want mirror delivered only to the channel without channel_reply, got %+v", p.deliveries)
+	}
+}
+
+func TestMirrorCheckedOmitsAskedElsewhereForInternalRelays(t *testing.T) {
+	const (
+		handoff  = "Internal direction handoff: milestone complete, attach /tmp/verify.png and report back."
+		answer   = "Milestone completed and summary is ready."
+		userText = "What is tomorrow's weather?"
+	)
+	convSrc := &proto.MessageSource{Kind: proto.SourceConversation, ConversationID: "dir-1", Title: "Direction"}
+	relayBody := prompts.RenderRelay(prompts.Relay{
+		FromID: "dir-1", FromTitle: "Direction", Tool: "conversation_send", Hop: 1, MaxHops: 3, Text: handoff,
+	})
+	mainHead := i18n.T(i18n.En, "assistant-channels_plugin.main_chat")
+
+	for _, tc := range []struct {
+		name           string
+		opener         proto.Item
+		wantAsked      string
+		forbidSubstr   string
+		wantExactReply string
+	}{
+		{
+			name: "conversation_send with message-source envelope and relay context",
+			opener: proto.Item{
+				Role: "user", Kind: proto.KindText,
+				Text:   prompts.RelayMessageText(relayBody, convSrc, "relay-1"),
+				Source: convSrc,
+			},
+			forbidSubstr:   handoff,
+			wantExactReply: mainHead + "\n\n" + answer,
+		},
+		{
+			name: "conversation_send with structured Item.Source only",
+			opener: proto.Item{
+				Role: "user", Kind: proto.KindText,
+				Text:   handoff,
+				Source: convSrc,
+			},
+			forbidSubstr:   handoff,
+			wantExactReply: mainHead + "\n\n" + answer,
+		},
+		{
+			name: "legacy canonical relay envelope without message-source block",
+			opener: proto.Item{
+				Role: "user", Kind: proto.KindText,
+				Text: relayBody,
+			},
+			forbidSubstr:   handoff,
+			wantExactReply: mainHead + "\n\n" + answer,
+		},
+		{
+			name: "context-only opener emits no empty asked_elsewhere",
+			opener: proto.Item{
+				Role: "user", Kind: proto.KindText,
+				Text: `<persona-context kind="context" title="Internal">hidden</persona-context>`,
+			},
+			forbidSubstr:   "asked elsewhere",
+			wantExactReply: mainHead + "\n\n" + answer,
+		},
+		{
+			name: "ordinary owner question elsewhere preserves asked_elsewhere",
+			opener: proto.Item{
+				Role: "user", Kind: proto.KindText,
+				Text:        userText,
+				ClientMsgID: "app-msg-1",
+			},
+			wantAsked: userText,
+		},
+		{
+			name: "owner-protected pasted message-source preserves asked_elsewhere",
+			opener: proto.Item{
+				Role: "user", Kind: proto.KindText,
+				Text:        prompts.ProtectUserMessage(prompts.MessageSourceText(userText, convSrc)),
+				ClientMsgID: "app-msg-2",
+			},
+			wantAsked: userText,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &mirrorPort{
+				channels: []string{"chat"},
+				items:    []proto.Item{tc.opener, answerItem("a1", answer)},
+			}
+			channelpace.MirrorChecked(t.Context(), p, "machine", "session", false)
+			if len(p.deliveries) != 1 {
+				t.Fatalf("deliveries = %+v, want 1", p.deliveries)
+			}
+			got := p.deliveries[0].text
+			if tc.wantExactReply != "" && got != tc.wantExactReply {
+				t.Fatalf("mirrored text = %q, want %q", got, tc.wantExactReply)
+			}
+			if tc.forbidSubstr != "" && strings.Contains(got, tc.forbidSubstr) {
+				t.Fatalf("mirrored text leaked %q: %q", tc.forbidSubstr, got)
+			}
+			if tc.wantAsked != "" {
+				wantHead := mainHead + i18n.T(i18n.En, "assistant-channels_plugin.asked_elsewhere", i18n.Args{"asked": tc.wantAsked})
+				if got != wantHead+"\n\n"+answer {
+					t.Fatalf("mirrored text = %q, want %q", got, wantHead+"\n\n"+answer)
+				}
+			}
+		})
 	}
 }

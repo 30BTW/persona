@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/channel"
+	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
@@ -127,12 +128,16 @@ scan:
 				answeredInput = items[start : i+1]
 			}
 			prompt, queued, continuation := "", true, false
+			var source *proto.MessageSource
 			for j := start; j <= i; j++ {
 				it := items[j]
 				queued = queued && classes[j] == mirrorQueuedInput
 				if it.Kind == proto.KindText {
 					if prompt == "" {
 						prompt = strings.TrimSpace(it.Text)
+					}
+					if source == nil && it.Source != nil && it.Source.Kind != "" {
+						source = it.Source
 					}
 					continuation = continuation || channel.IsContinuationTurnStart(it)
 				}
@@ -142,6 +147,9 @@ scan:
 					answerStart = start
 				}
 				if !continuation {
+					if prompt != "" && source != nil && prompts.DeliveredSource(prompt) == nil {
+						prompt = prompts.MessageSourceText(prompt, source)
+					}
 					asked = prompt // empty for an unqueued image-only opener
 					break scan
 				}

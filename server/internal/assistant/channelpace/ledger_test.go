@@ -79,6 +79,39 @@ func TestLedgerPushMarksAreIsolatedAndExpire(t *testing.T) {
 	}
 }
 
+func TestLedgerRepliedMarksAreIsolatedAndExpire(t *testing.T) {
+	var l channelpace.Ledger
+	now := time.Unix(100, 0)
+	l.NoteRepliedIn("examplechat", "server", "s1", "msg-1", now)
+	if !l.Replied(&channel.Run{Channel: "examplechat", ReplyTo: "msg-1"}) {
+		t.Fatal("NoteRepliedIn did not record the message reply mark for SharedTurn/CloseReplied")
+	}
+	if !l.RepliedLately("examplechat", "server", "s1", now) {
+		t.Fatal("NoteRepliedIn did not record the per-channel conversation reply mark")
+	}
+	for _, key := range [][3]string{
+		{"otherchat", "server", "s1"},
+		{"examplechat", "other", "s1"},
+		{"examplechat", "server", "s2"},
+	} {
+		if l.RepliedLately(key[0], key[1], key[2], now) {
+			t.Fatalf("another channel or conversation inherited the channel_reply mark: %v", key)
+		}
+	}
+	if l.RepliedLately("examplechat", "server", "s1", now.Add(channelpace.PushedWindow)) {
+		t.Fatal("the channel_reply mark outlived PushedWindow")
+	}
+	// Sweeps expired entries when recording a newer reply.
+	later := now.Add(channelpace.PushedSweepAge + time.Minute)
+	l.NoteRepliedIn("otherchat", "server", "s2", "msg-2", later)
+	if l.RepliedLately("examplechat", "server", "s1", later) {
+		t.Fatal("expired channel_reply mark remained active")
+	}
+	if !l.RepliedLately("otherchat", "server", "s2", later) {
+		t.Fatal("fresh channel_reply mark was not recorded")
+	}
+}
+
 func TestLedgerFollowCountsAndSingleDueRetry(t *testing.T) {
 	var l channelpace.Ledger
 	if !l.Follow("m1", "s1") {
