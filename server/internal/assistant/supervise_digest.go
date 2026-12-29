@@ -1500,8 +1500,11 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 		_ = s.inboxReady(ctx) // the item's PRs now when the Inbox reads back; the ones the signal carries when it does not
 		if g.Inbox == nil || !s.supervise.inboxReminders.remindersEnabled(ctx) {
 			return prompts.SuperviseEntry{}, false, false // switch went off meanwhile
-		} else if foreign, err := s.inboxForeignPRChecked(ctx, t, g.Inbox.Item, s.inboxLinks().PRsNow(g.Inbox.Item, g.Inbox.URL, g.Inbox.PRs...)); foreign || err != nil {
-			return prompts.SuperviseEntry{}, false, err != nil // another task's PR, or its PR roles unread now
+		}
+		if sendable, err := s.inboxItemSendable(ctx, t, g.Inbox); err != nil {
+			return prompts.SuperviseEntry{}, false, true // PR roles or visibility unreadable: keep and retry
+		} else if !sendable {
+			return prompts.SuperviseEntry{}, false, false // another task's PR or hidden after queueing
 		}
 		if !s.supervise.inboxReminders.taskReceivesReminder(t, g.Inbox) {
 			if needsUserWakeEligible(t) && !s.agentSupervised(t) && g.Inbox.ToAgent != "unhandled" {

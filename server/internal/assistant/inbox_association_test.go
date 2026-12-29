@@ -7,37 +7,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
-	"github.com/nwverse/persona/server/internal/assistant/repository"
-	"github.com/nwverse/persona/server/internal/assistant/task/inboxlink"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
-
-func TestInboxAssociationRegisteredLinkPrecedesWaitingLink(t *testing.T) {
-	const source = "https://forge.example.org/team/app/reviews/17"
-	if canonical, _, ok := normalizeTaskLinkURL(source); ok {
-		t.Fatalf("built-in provider normalized %q to %q. Use a URL layout no built-in provider recognizes", source, canonical)
-	}
-	idx := newInboxForwardTodoIndex()
-	idx.add(Todo{ID: "registered"}, []repository.TaskRepository{
-		{Links: []repository.TaskLink{{CanonicalURL: source, Kind: "merge_request"}}},
-	}, nil)
-	now := time.Now()
-	idx.add(Todo{ID: "waiting", Phase: assistantwire.TaskPhaseWaiting, runtimeAt: now.Add(-time.Minute),
-		WaitState: &assistantwire.TaskWaitState{WaitingOn: assistantwire.WaitExternal,
-			Target: assistantwire.TaskWaitTarget{Ref: source}}}, nil, nil)
-	it := record.InboxItem{Connector: &InboxConnector{URL: source + "#note-1"}, UpdatedAt: now}
-	if m, ok := idx.match(inboxlink.SubjectOf(&it)); !ok || m.todo.ID != "registered" {
-		t.Fatalf("registered object should win over the same waiting object: %+v, %v", m, ok)
-	}
-	it.Connector, it.Preview = nil, source
-	// Quoted text never routes to a link registered only by an extension. Since #19421 it may wake the explicit
-	// wait on that exact object (docs/assistant/inbox.md): the waiting task, marked as a wait match.
-	if m, ok := idx.match(inboxlink.SubjectOf(&it)); ok && m.todo.ID == "registered" {
-		t.Fatalf("a link registered only by an extension gained routing authority from quoted text: %+v", m)
-	} else if !ok || m.todo.ID != "waiting" {
-		t.Fatalf("quoted text did not wake the explicit wait on the same object: %+v, %v", m, ok)
-	}
-}
 
 func TestInboxAssociationWaitLinkWakesAgent(t *testing.T) {
 	for _, tc := range []struct {

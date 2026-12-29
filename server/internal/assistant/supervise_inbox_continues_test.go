@@ -97,8 +97,8 @@ func TestInboxSignalWaitsForAnOpenTask(t *testing.T) {
 	}
 }
 
-// Which task a closed one stands for now: the one open task down its line of continuations; none when two carry it on;
-// a cycle ends.
+// The continuation walk itself is tested with a plain map state in task/briefs; here only the Service wiring and the
+// real ambiguous-link behavior stay.
 func TestCurrentTaskOf(t *testing.T) {
 	s, _ := continuesService(t)
 	todo := func(title string) string { return supervisedTodo(t, s, title).ID }
@@ -110,42 +110,14 @@ func TestCurrentTaskOf(t *testing.T) {
 		t.Fatalf("missing task: %q %v", got, ok)
 	}
 
-	a, b, c := todo("A"), todo("B"), todo("C")
-	closeTodo(t, s, a)
-	closeTodo(t, s, b)
-	continuesTask(t, s, b, a)
-	continuesTask(t, s, c, b)
-	if got, ok := s.currentTaskOf(a); !ok || got != c {
-		t.Fatalf("A→B→C: %q %v, want %q", got, ok, c)
-	}
-
 	x, y, z := todo("X"), todo("Y"), todo("Z")
 	closeTodo(t, s, x)
 	continuesTask(t, s, y, x)
 	continuesTask(t, s, z, x)
-	if got, ok := s.currentTaskOf(x); ok || got != "" {
-		t.Fatalf("two continuing tasks: %q %v", got, ok)
-	}
 	it := heldItem(s, x)
 	s.superviseInbox(context.Background(), []*record.InboxItem{it}, nil)
 	if got := linkOf(s, it); got != x {
 		t.Fatalf("ambiguous continuation moved the link to %q", got)
-	}
-
-	p, q := todo("P"), todo("Q")
-	closeTodo(t, s, p)
-	closeTodo(t, s, q)
-	continuesTask(t, s, q, p)
-	continuesTask(t, s, p, q)
-	done := make(chan struct{})
-	go func() { s.currentTaskOf(p); close(done) }()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("a cycle of continuations does not end")
-	}
-	if got, ok := s.currentTaskOf(p); ok || got != "" {
-		t.Fatalf("cycle: %q %v", got, ok)
 	}
 }
 

@@ -3,11 +3,9 @@ package assistant
 import (
 	"context"
 	"slices"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/task/inboxlink"
-	"github.com/nwverse/persona/server/internal/assistant/task/links"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
@@ -103,11 +101,18 @@ func (s *Service) superviseInbox(ctx context.Context, items []*record.InboxItem,
 			}
 		}
 	}
-	foreign, unread := make([]bool, len(items)), make([]bool, len(items))
-	for i, g := range news { // the PR roles of the task that can hear an item's new content, read once
+	foreign, unread, hidden := make([]bool, len(items)), make([]bool, len(items)), make([]bool, len(items))
+	for i, g := range news { // the PR roles and visibility of the task that can hear an item's new content, read once
 		if r, in := tasks[todos[i]], g.Inbox(); in != nil && (r.active || r.accepted || r.needsUser) {
 			f, err := s.inboxForeignPRChecked(ctx, r.task, in.Item, in.PRs)
 			foreign[i], unread[i] = f, err != nil
+			allowed, visErr := s.inboxSignalAllowed(ctx, in.Item)
+			switch {
+			case visErr != nil:
+				unread[i] = true // read again next pass; Take does not count it
+			case !allowed:
+				hidden[i] = true // counted by Take, but not told after
+			}
 		}
 	}
 	type needsUserInboxWake struct {
@@ -125,7 +130,7 @@ func (s *Service) superviseInbox(ctx context.Context, items []*record.InboxItem,
 		r := tasks[todos[i]]
 		return !unread[i] && (r.active || r.needsUser || afterAcceptance(i, openPR))
 	}) {
-		if n.Inbox() == nil || foreign[i] { // another task's PR: counted, not told
+		if n.Inbox() == nil || foreign[i] || hidden[i] { // another task's PR, or hidden after queued: counted, not told
 			continue
 		}
 		g, after := inboxSignal(n), afterAcceptance(i, n.OpenPR())
@@ -143,10 +148,6 @@ func (s *Service) superviseInbox(ctx context.Context, items []*record.InboxItem,
 		s.emitNeedsUserInboxInfo(ctx, w.task, *w.sig.Inbox, "inbox:"+w.sig.Key)
 	}
 	for _, g := range out {
-		allowed, err := s.inboxSignalAllowed(ctx, g.Inbox.Item)
-		if err != nil || !allowed {
-			continue
-		}
 		if g.Inbox.AfterAcceptance || !inboxlink.Discussion(g.Inbox.URL) || !s.taskHasAgent(g.Todo) {
 			s.signal(g)
 			continue
@@ -166,8 +167,14 @@ func (s *Service) inboxToAgent(ctx context.Context, g superviseSignal) {
 	if g.Inbox == nil {
 		return
 	}
+	// The send re-reads visibility after the pre-Take check; a failure between the two reads is rare and queues the
+	// supervisor signal, whose digest rechecks again before rendering.
 	allowed, err := s.inboxSignalAllowed(ctx, g.Inbox.Item)
-	if err != nil || !allowed || !taskapp.InboxLinkAllowsAutomation(ctx, s.store(), g.Todo, g.Inbox.Item, "") {
+	if err != nil {
+		s.signal(g)
+		return
+	}
+	if !allowed || !taskapp.InboxLinkAllowsAutomation(ctx, s.store(), g.Todo, g.Inbox.Item, "") {
 		return
 	}
 	in := *g.Inbox
@@ -234,77 +241,16 @@ func (s *Service) acceptedFeedbackHolds(t Todo, in *prompts.SuperviseInbox) bool
 	return taskapp.InboxLinkAllowsAutomation(context.Background(), s.store(), t.ID, in.Item, "")
 }
 
-// continuesHops bounds how far a closed task's link follows the tasks that continue it.
-const continuesHops = 8
-
-func (s *Service) followContinuations(ctx context.Context, items []*record.InboxItem) {
-	var moves []inboxlink.Carried
-	now := map[string]string{}
-	ts := time.Now().UTC()
-	for _, c := range s.inboxLinks().Tasks(items) {
-		if !taskapp.InboxLinkAllowsAutomation(ctx, s.store(), c.Task(), c.Item(), "") {
-			continue
-		}
-		cur, seen := now[c.Task()]
-		if !seen {
-			cur, _ = s.currentTaskOf(c.Task())
-			now[c.Task()] = cur
-		}
-		if cur == "" || cur == c.Task() {
-			continue
-		}
-		src, title, rawURL, prov := c.Ref().Parts()
-		_, blocked, _, persistErr := taskapp.PersistGovernedInboxLink(ctx, s.store(), cur, c.Item(), src, title, rawURL, prov,
-			links.SourceKindHandoff(), links.AuthorityAutomatic(), links.ConfidenceNone(), ts)
-		if persistErr != nil {
-			s.logf("inbox: persist continuation link %s -> %s: %v", c.Item(), cur, persistErr)
-			continue
-		}
-		if !blocked {
-			moves = append(moves, c.To(cur))
-		}
-	}
-	if len(moves) == 0 {
-		return
-	}
-	moved, writes := s.inboxLinks().Carry(moves)
-	for _, c := range moved {
-		s.logf("inbox: %s: its task %s was closed and %s carries it on: linked there", c.Item(), c.Task(), c.Now())
-	}
-	s.inboxLinks().Save(ctx, writes, "its link to the task that carries on its closed one")
+// currentTaskOf is the task todo id stands for now; the continuation walk lives with the briefs it reads (#43445).
+func (s *Service) currentTaskOf(id string) (string, bool) {
+	return s.tbriefs.Current(id, func(todoID string) (known, open bool) {
+		t, ok := s.todoNow(todoID)
+		return ok, ok && taskOpen(t)
+	})
 }
 
-// currentTaskOf is the task todo id stands for now: itself while it is open; once it is closed (done or cancelled),
-// the one open task that continues it, down any line of tasks that continued each other (task_brief_todos.continues).
-// "" when there is no such task, or more than one.
-func (s *Service) currentTaskOf(id string) (string, bool) {
-	if t, ok := s.todoNow(id); !ok {
-		return "", false
-	} else if taskOpen(t) {
-		return id, true
-	}
-	next := s.tbriefs.ContinuationMap()
-	seen := map[string]bool{id: true}
-	var open []string
-	for hop, line := 0, next[id]; hop < continuesHops && len(line) > 0; hop++ {
-		var deeper []string
-		for _, c := range line {
-			if seen[c] {
-				continue
-			}
-			seen[c] = true
-			if t, ok := s.todoNow(c); ok && taskOpen(t) {
-				open = append(open, c) // the one doing the work: what continues it is not looked at
-			} else if ok {
-				deeper = append(deeper, next[c]...)
-			}
-		}
-		line = deeper
-	}
-	if len(open) != 1 {
-		return "", false
-	}
-	return open[0], true
+func (s *Service) followContinuations(ctx context.Context, items []*record.InboxItem) {
+	s.inboxLinks().FollowContinuations(ctx, items, s.currentTaskOf, s.store(), s.logf)
 }
 
 // taskOpen: t is neither done nor cancelled.
@@ -319,6 +265,19 @@ func (s *Service) inboxSignalHolds(t Todo) bool {
 
 func inboxSignal(n inboxlink.News) superviseSignal {
 	return superviseSignal{Todo: n.Todo(), Kind: sigInbox, Key: n.Key(), Inbox: n.Inbox()}
+}
+
+// inboxItemSendable reports whether an inbox item about t may reach a model prompt now: it is not another task's PR
+// (unreadable PR roles are an error) and passes the current visibility check.
+func (s *Service) inboxItemSendable(ctx context.Context, t Todo, in *prompts.SuperviseInbox) (bool, error) {
+	foreign, err := s.inboxForeignPRChecked(ctx, t, in.Item, s.inboxLinks().PRsNow(in.Item, in.URL, in.PRs...))
+	if err != nil {
+		return false, err
+	}
+	if foreign {
+		return false, nil
+	}
+	return s.inboxSignalAllowed(ctx, in.Item)
 }
 
 // inboxSignalAllowed says whether a model may still be told of the item. One that left the Inbox has no rule to ask: what

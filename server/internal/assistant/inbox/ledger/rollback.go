@@ -123,8 +123,13 @@ func (b *Book) Restore(w *Write) {
 		}
 	}
 	if agent != nil && p.Agent != nil {
+		signaled, signaledOf := agent.Signaled() // in memory only, and a later path's progress must survive the rollback
+		todoID, sessionID := agent.TodoID, agent.SessionID
 		*agent = *p.Agent
 		cur.Agent = agent
+		if agent.TodoID == todoID && agent.SessionID == sessionID {
+			agent.SignalUpTo(signaled, signaledOf)
+		}
 	}
 	if cur.Agent != nil {
 		cur.Agent.UndoNotesTold(w.told)

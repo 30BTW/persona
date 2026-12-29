@@ -10,8 +10,9 @@ import (
 )
 
 // Undoing a failed write gives back what the row holds, and the row holds nothing of what only this process knows:
-// the item keeps that as it is now, a changed Last drops the events captured for it, and the agent starts it over
-// but for the count of its notes, which the write remembers.
+// the item keeps that as it is now, a changed Last drops the events captured for it, and the agent starts it over but
+// for the count of its notes and, while its task and conversation are the same, the supervisor cursor the row does
+// not store (#43790).
 func TestInboxRollbackLeavesRuntimeFields(t *testing.T) {
 	for _, moved := range []bool{false, true} {
 		it := &item{ID: "event", Title: "stored", Last: "1", Agent: &record.InboxAgent{State: record.AgentRunning},
@@ -56,7 +57,7 @@ func TestInboxRollbackLeavesRuntimeFields(t *testing.T) {
 		count, signaled := a.Signaled()
 		_, held := a.DeliveryHeldUntil()
 		_, watermark := a.TurnDraftSeq()
-		if a.SavingRetry() || count != 0 || signaled != "" || held || watermark {
+		if a.SavingRetry() || count != 2 || signaled != "1" || held || watermark {
 			t.Errorf("moved %v: the agent kept runtime state: %+v", moved, a)
 		}
 		approved, _ := at.Approved()
@@ -126,6 +127,37 @@ func TestAnUndoRunsBeforeTheNextSave(t *testing.T) {
 		b.saveMerged(t.Context(), []*item{it}, map[string]item{"item": *it}, undo)
 		if ran != 2 {
 			t.Errorf("%v: the undo ran %d times, want once a save", down, ran)
+		}
+	}
+}
+
+// A failed save that leaves the task and handling conversation alone keeps the supervisor cursor another path
+// advanced meanwhile, so the same message is not signalled again; a write that changes the task does not put it back.
+func TestAFailedWriteKeepsTheSignalCursorUnlessTheTaskChanged(t *testing.T) {
+	for _, changed := range []bool{false, true} {
+		it := &item{ID: "item", Title: "stored", UpdatedAt: time.Now(),
+			Agent: &record.InboxAgent{State: record.AgentQueued, TodoID: "task-1", SessionID: "conv-1"}}
+		b, _, st := loaded(t, it)
+		b.mu.Lock()
+		w := BeginWrite(it)
+		it.Title = "path moved"
+		if changed {
+			it.Agent.TodoID = "task-2"
+		}
+		it.Agent.SignalUpTo(4, "2") // NewsOf on another path counted the news meanwhile
+		b.Settle(w)
+		b.mu.Unlock()
+		st.put = func(context.Context, string, []byte) error { return errDown }
+		if failed := b.SaveWrites(t.Context(), []*Write{w}, "a change"); !failed["item"] || !w.Undone() {
+			t.Fatalf("changed=%v: failed=%v undone=%v", changed, failed, w.Undone())
+		}
+		count, last := it.Agent.Signaled()
+		if changed {
+			if count != 0 || last != "" || it.Agent.TodoID != "task-1" {
+				t.Errorf("task changed: cursor %d/%q and todo %q, want the snapshot without the cursor", count, last, it.Agent.TodoID)
+			}
+		} else if count != 4 || last != "2" || it.Agent.TodoID != "task-1" || it.Agent.SessionID != "conv-1" {
+			t.Errorf("same task and conversation: cursor %d/%q todo %q session %q", count, last, it.Agent.TodoID, it.Agent.SessionID)
 		}
 	}
 }

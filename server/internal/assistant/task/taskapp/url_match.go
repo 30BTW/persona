@@ -176,6 +176,11 @@ func InboxRefs(text string, issuesOnly bool) []string {
 	return refs
 }
 
+// TaskURLsInText returns the raw task URLs one text names, in order, with query and fragment kept.
+func TaskURLsInText(text string) []string {
+	return inboxTaskURLRe.FindAllString(text, -1)
+}
+
 // InboxBareRefs extracts unique bare #N issue/PR numbers from text.
 func InboxBareRefs(text string) []uint64 {
 	var out []uint64

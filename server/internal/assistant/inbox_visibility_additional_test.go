@@ -177,45 +177,6 @@ func TestInboxVisibilityGroupingFiltersHistoricalMixedMerge(t *testing.T) {
 	}
 }
 
-func TestInboxVisibilityTaskNotificationsFailClosed(t *testing.T) {
-	for _, persistent := range []bool{false, true} {
-		t.Run(map[bool]string{false: "current configuration", true: "persistent marker"}[persistent], func(t *testing.T) {
-			s, f := newQuietService(t)
-			in := newFakeInbox()
-			f.inbox, in.svc = in, s
-			h := &inboxHub{Service: s, f: f, in: in}
-			if err := h.Service.inboxReady(t.Context()); err != nil {
-				t.Fatal(err)
-			}
-			turnInboxSignalsOn(t, s)
-			todo := supervisedTodo(t, s, "Synthetic supervised task")
-			it := linkedItem(s, "lark:synthetic-private:task-notification", todo.ID, "12", "SECRET-TASK-NOTIFICATION", 1)
-			it.Lark = &InboxLark{FeedID: "synthetic-private"}
-			it.VisibilityExcluded = persistent
-			if !persistent {
-				h.setConfig(func(c *assistantwire.InboxConfig) { c.Visibility = visibilityTestConfig() })
-			}
-			h.Service.inbox.Hold()
-			h.Service.inbox.look().Items()[it.ID] = it
-			h.Service.inbox.Release()
-
-			s.superviseInbox(t.Context(), []*record.InboxItem{it}, map[*record.InboxItem]bool{it: true})
-			if g, ok := pendingInbox(s, todo.ID); ok {
-				t.Fatalf("excluded item raised a task notification: %+v", g.Inbox)
-			}
-			// Exercise the direct Agent delivery entry too. A denied delivery must not fall back to a supervisor signal.
-			s.inboxToAgent(t.Context(), superviseSignal{Todo: todo.ID, Kind: sigInbox, Key: "synthetic-private-notification",
-				Inbox: &prompts.SuperviseInbox{Item: it.ID, Preview: "SECRET-TASK-NOTIFICATION"}})
-			if g, ok := pendingInbox(s, todo.ID); ok {
-				t.Fatalf("denied Agent delivery fell back to a task notification: %+v", g.Inbox)
-			}
-			if got := f.notices(); len(got) != 0 {
-				t.Fatalf("excluded task content produced notices: %q", got)
-			}
-		})
-	}
-}
-
 func TestInboxVisibilityPendingDeliveryAfterQuarantineRollback(t *testing.T) {
 	defer func() {
 		if recovered := recover(); recovered != nil {

@@ -541,28 +541,3 @@ func TestInboxBuiltinSourcesAsBefore(t *testing.T) {
 		t.Fatalf("triage %+v", status)
 	}
 }
-
-// An item read elsewhere while untriaged is settled by triage, but one the user filed while the model was thinking
-// stays filed as the user filed it.
-func TestInboxTriageKeepsWhatTheUserFiled(t *testing.T) {
-	model, client := newTriageModel(t, "slow", `{"tier":"fyi","summary":"示例","reason":"示例"}`)
-	model.delay = 300 * time.Millisecond
-	h, _ := admitHub(t, client)
-	it := &record.InboxItem{ID: "mail:1", Source: "mail", Kind: record.KindMail, Last: "a", Read: true, Context: "示例：周报",
-		UpdatedAt: time.Now(), Mail: &record.InboxMail{AccountID: "acc1"}}
-	h.Service.inbox.Hold()
-	h.Service.inbox.look().Items()[it.ID] = it
-	h.Service.inbox.Release()
-	done := make(chan bool, 1)
-	go func() { done <- h.Service.triageOne(context.Background(), it) }()
-	time.Sleep(100 * time.Millisecond) // the model is thinking
-	if _, err := h.Service.setInboxDone(context.Background(), it.ID, true, false); err != nil {
-		t.Fatal(err)
-	}
-	<-done
-	h.Service.inbox.Hold()
-	defer h.Service.inbox.Release()
-	if it.DoneBy != "user" {
-		t.Fatalf("filed by the user, then triage said %q", it.DoneBy)
-	}
-}

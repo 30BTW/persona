@@ -104,6 +104,9 @@ func (s *Sorter) Admit(round *ledger.Round, todo []*record.InboxItem, verdicts [
 	s.book.Step(func(b *ledger.Step) {
 		held := map[string]Held{}
 		for i, it := range todo {
+			if cur := b.Item(it.ID); cur != nil && cur != it { // a newer round already kept this id: its result wins (#43790)
+				continue
+			}
 			v := verdicts[i]
 			fallback := inboxcontext.AdmitTier(s.desk.RuleTier(it), v.off)
 			switch {
