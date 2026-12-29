@@ -19,9 +19,10 @@ import (
 
 // snapTold is what an upstream session of a bound call was told as it started: its instructions' inputs and tools.
 type snapTold struct {
-	up    upLink
-	in    prompts.VoiceInstructions
-	tools []string
+	up           upLink
+	in           prompts.VoiceInstructions
+	tools        []string
+	seq, applied uint64
 }
 
 // snapToldAt notes what session up of a bound call is told as it starts (not a meeting call: meeting.go has its own).
@@ -40,11 +41,13 @@ func (c *conversation) snapToldAt(up upLink, in prompts.VoiceInstructions, tools
 func (c *conversation) quietRefresh() {
 	c.mu.Lock()
 	t, up, w, told := c.target, c.up, c.w, c.snapTold
-	ok := t != nil && c.meeting == nil && !c.dictation && c.ready && up != nil && told.up == up && !c.closed
-	c.mu.Unlock()
-	if !ok {
+	if t == nil || c.meeting != nil || c.dictation || !c.ready || up == nil || told.up != up || c.closed {
+		c.mu.Unlock()
 		return
 	}
+	c.snapTold.seq++
+	seq := c.snapTold.seq
+	c.mu.Unlock()
 	snap := c.refreshSnapshot(c.ctx, t)
 	if snap == nil {
 		return
@@ -52,12 +55,11 @@ func (c *conversation) quietRefresh() {
 	c.faceTellMu.Lock() // one write of new instructions at a time (avatar_instructions.go)
 	defer c.faceTellMu.Unlock()
 	c.mu.Lock()
-	if c.closed || !c.ready || c.up != up || c.snapTold.up != up {
+	if c.closed || !c.ready || c.up != up || c.snapTold.up != up || seq < c.snapTold.applied {
 		c.mu.Unlock()
 		return
 	}
-	c.snap = snap
-	c.snapWords = agentWords(snap)
+	c.snap, c.snapWords, c.snapTold.applied = snap, agentWords(snap), seq
 	in := c.snapTold.in
 	in.Target, in.Waiting = snap, c.waiting()
 	c.snapTold.in = in
