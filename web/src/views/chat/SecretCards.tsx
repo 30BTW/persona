@@ -13,7 +13,7 @@ import { Icon } from "../../ui/icons";
 import { t } from "../../i18n";
 import { useChatCardTapGuard } from "./card-tap-guard";
 import { Card, resolve, useCardKeys } from "./Interactions";
-import { CardDetails, CardText } from "./CardDetails";
+import { CardDetails, CardFold, CardText } from "./CardDetails";
 
 /** The commands a secret run's card lists before Details: the rest are one press away, beside the chat (#24195). */
 const SHOWN_COMMANDS = 3;
@@ -207,6 +207,27 @@ function handoffStarts(kind: HandoffLauncherKind, launcher: string): string {
   }
 }
 
+type HandoffVariable = ReturnType<typeof secretHandoffInput>["variables"][number];
+
+/**
+ * Each variable and the item it comes from. On a card narrower than 24rem the name takes a line of its own and the
+ * item follows, as on iOS and Android; beside it, a name up to 80 characters may take most of the line, so it is capped
+ * and wraps instead of leaving the item a one-character column. The list is a container: a chat card can be narrow on a
+ * wide window too.
+ */
+function SecretVariables({ variables }: { variables: HandoffVariable[] }) {
+  return (
+    <ul className="@container flex min-w-0 flex-col gap-1">
+      {variables.map((v) => (
+        <li key={v.name} data-handoff-variable className="flex min-w-0 flex-col gap-0.5 @min-[24rem]:flex-row @min-[24rem]:items-baseline @min-[24rem]:gap-2">
+          <code className="min-w-0 max-w-full break-all font-mono text-label text-ink @min-[24rem]:max-w-[55%] @min-[24rem]:shrink-0">{v.name}</code>
+          <span className="min-w-0 break-words text-meta text-ink-2">{v.title ? `${v.provider} › ${v.title}` : v.provider}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export function SecretHandoffCard({ ix }: { ix: Interaction }) {
   const [busy, setBusy] = useState<"allow" | "always" | "deny" | null>(null);
   const keys = useCardKeys();
@@ -261,14 +282,16 @@ export function SecretHandoffCard({ ix }: { ix: Interaction }) {
         <p className="text-meta leading-relaxed text-ink">{store ? ix.summary : machine || fill ? lead : t("chat-interactions.secret_handoff_lead_bare")}</p>
         {starts && <p data-handoff-launcher className="text-meta leading-snug break-words text-ink-2">{starts}</p>}
         {app && appId && <p data-handoff-app-id className="font-mono text-label leading-snug break-all text-ink-2">{appId}</p>}
-        <ul className="flex flex-col gap-1">
-          {variables.map((v) => (
-            <li key={v.name} data-handoff-variable className="flex min-w-0 items-baseline gap-2">
-              <code className="shrink-0 font-mono text-label text-ink">{v.name}</code>
-              <span className="min-w-0 break-words text-meta text-ink-2">{v.title ? `${v.provider} › ${v.title}` : v.provider}</span>
-            </li>
-          ))}
-        </ul>
+        {variables.length > 0 && (
+          // Nothing scrolls inside a card: a long list folds after a few rows and Details holds all of it (#24195).
+          <CardFold
+            id={`${ix.id}:variables`}
+            title={ix.tool_title || t("chat-interactions.secret_handoff_title")}
+            whole={<SecretVariables variables={variables} />}
+          >
+            <SecretVariables variables={variables} />
+          </CardFold>
+        )}
         {!fill && (cwd || prompt) && (
           <div className="flex flex-col gap-0.5 text-label leading-snug text-ink-3">
             {cwd && <span data-handoff-cwd className="truncate font-mono">{cwd}</span>}

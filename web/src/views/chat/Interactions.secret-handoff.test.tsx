@@ -192,6 +192,28 @@ it("shows a secret storage target and fields without claiming the Agent receives
   expect(button("Always Allow")).toBeUndefined();
 });
 
+it("keeps a long storage field name on its own wrapping line instead of squeezing the item title", async () => {
+  const longName = `field_${"a".repeat(74)}`; // 80 characters: the storage wire contract's maximum
+  await render(card({
+    always_label: undefined,
+    tool_title: "Store fields in 1Password",
+    summary: "Writer on MacBook: create Test item in Dev (1 field)",
+    tool_input: {
+      store_operation: "create",
+      variables: [{ name: longName, provider: "onepassword", provider_name: "1Password", title: "Dev › Test item with a long descriptive title" }],
+      agent: "Writer", machine_name: "MacBook",
+    },
+  }));
+  const row = host.querySelector<HTMLElement>("[data-handoff-variable]")!;
+  const name = row.querySelector("code")!;
+  expect(row.className).toContain("flex-col");
+  expect(row.className).toContain("@min-[24rem]:flex-row");
+  expect(name.className).toContain("break-all");
+  expect(name.className).toContain("max-w-full");
+  expect(name.textContent).toBe(longName);
+  expect(row.textContent).toContain("1Password › Dev › Test item with a long descriptive title");
+});
+
 it("reports secret_handoff card seen with Bearer auth and encodes special interaction IDs", async () => {
   setToken("synthetic-handoff-tok");
   const seenReqs: { url: string; method?: string; auth: string | null }[] = [];
