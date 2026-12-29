@@ -213,8 +213,9 @@ func (s *Service) convswitch() *convswitch.Component {
 		MachineID: func(ctx context.Context) string {
 			return s.settings(ctx).MachineID
 		},
-		Models:  func() convswitch.SwitchModels { return s.models() },
-		Refusal: logicalRefusal,
+		Models:              func() convswitch.SwitchModels { return s.models() },
+		PendingBatchCleared: func(ctx context.Context, id string) { s.resumeSetupRelays(ctx, "", id) },
+		Refusal:             logicalRefusal,
 	}, s.settleLimitFallbacks, s.settleMachineFallbacks, s.autoFresh().Settle))
 	return s.convswitchComponent.Load()
 }
@@ -314,7 +315,7 @@ func (s *Service) conversationExecutionViewWith(ctx context.Context, machine, id
 	if !loaded && (s.store() != nil || b.st.Queue == nil) {
 		loaded = s.relayLocked(ctx)
 	}
-	mq, known, draining, held := len(b.st.Queue[id]), loaded || b.st.Queue != nil, b.sending.Sending(id), supervisequeue.OnlyChangeHelps(b.holdsLocked(&b.st), id, b.st.Queue[id], b.sentByLocked(id), b.clock())
+	mq, known, draining, held := len(b.st.Queue[id]), loaded || b.st.Queue != nil, b.sending.Sending(id), supervisequeue.QueueYieldsToSwitch(b.holdsLocked(&b.st), id, b.st.Queue[id], b.sentByLocked(id), b.clock(), !fresh && s.convswitch().HasPendingBatch(id))
 	b.mu.Unlock()
 	rec, blocker := s.relays.patrol.Load().Status(id)
 	return reconcile.DeriveConversationState(reconcile.NewConversationSignals(row, hasPending, mq, known, draining, logicalSwitchPending, false, rec, blocker).Held(held && !draining))
@@ -633,7 +634,7 @@ func (l logicalSwitches) beginWithBinding(ctx context.Context, machine, id strin
 			return convswitch.Receipt{}, logicalRefusal(ctx, "unavailable")
 		}
 	}
-	if !p.AllowOfflineSource && s.conversationSwitchBusy(machine, id, row) {
+	if !p.AllowOfflineSource && s.conversationExecutionView(machine, id, row, fresh || p.FreshSegment || p.AutoFreshSegment).BusyForSwitch() {
 		return convswitch.Receipt{}, logicalRefusal(ctx, "busy")
 	}
 	target, err := s.logicalTarget(ctx, p.MachineID, p.Launcher)

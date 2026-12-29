@@ -130,15 +130,27 @@ type ConversationSwitchReport struct {
 }
 
 type conversationSwitchBook struct {
-	mu        sync.Mutex
-	writes    uint64
-	starting  map[string]bool
-	scheduled bool
-	idle      bool
+	mu         sync.Mutex
+	writes     uint64
+	commitSeq  uint64
+	appliedSeq uint64
+	starting   map[string]bool
+	pending    map[string]bool
+	warmed     bool
+	scheduled  bool
+	idle       bool
 	// due: when a usage-limit fallback next needs a look though nothing is under way (its restore); zero: none.
 	due                 time.Time
 	autoFresh           segmentrotate.Book
 	machineFallbackRate machineFallbackRateLimiter
+}
+
+func (b *conversationSwitchBook) nextCommitSeq() uint64 {
+	b.mu.Lock()
+	b.commitSeq++
+	seq := b.commitSeq
+	b.mu.Unlock()
+	return seq
 }
 
 // Cover the gap from observing no receipt to starting the operation. A
@@ -168,22 +180,137 @@ func (b *conversationSwitchBook) revision() uint64 {
 	return b.writes
 }
 
-// remember caches only scheduling hints. A slow read cannot put newer work to
-// sleep. Overlapping commits may return out of order, so let the next wake read
-// the durable state if another write finished during this one.
-func (b *conversationSwitchBook) remember(start uint64, state ConversationSwitchState, wrote bool) {
-	idle := conversationSwitchStateIdle(state) && !limitFallbackPending(state)
-	due := limitFallbackDue(state)
+func explicitPendingConversations(state ConversationSwitchState) map[string]bool {
+	var out map[string]bool
+	for _, batch := range state.Batches {
+		if batch.Fallback != nil || batch.MachineFallback != nil || batch.AutoFresh != nil || batch.FirstTurn {
+			continue
+		}
+		for _, item := range batch.Items {
+			if item.FreshSegment || !item.pending() || item.ConversationID == "" {
+				continue
+			}
+			if out == nil {
+				out = make(map[string]bool)
+			}
+			out[item.ConversationID] = true
+		}
+	}
+	return out
+}
+
+func pendingDiffRemoved(prev, next map[string]bool) []string {
+	if len(prev) == 0 {
+		return nil
+	}
+	var removed []string
+	for id := range prev {
+		if !next[id] {
+			removed = append(removed, id)
+		}
+	}
+	return removed
+}
+
+// syncLoadedPending updates the in-memory pending set from a fresh Load snapshot before
+// Advance runs (e.g. cold start after restart), without overwriting any concurrent write.
+func (b *conversationSwitchBook) syncLoadedPending(start uint64, state ConversationSwitchState) []string {
+	pending := explicitPendingConversations(state)
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.writes == start {
-		b.idle, b.due = idle, due
-	} else if wrote {
-		b.idle = false
+	if b.writes != start {
+		return nil
 	}
+	removed := pendingDiffRemoved(b.pending, pending)
+	b.pending = pending
+	b.warmed = true
+	return removed
+}
+
+// remember caches only scheduling hints. A slow read cannot put newer work to
+// sleep. Overlapping commits use their monotonic commitSeq (assigned inside
+// store.UpdateSetting) so a delayed older commit never resurrects a settled ID.
+func (b *conversationSwitchBook) remember(start, commitSeq uint64, state ConversationSwitchState, wrote bool) (cleared []string, resync bool) {
+	idle := conversationSwitchStateIdle(state) && !limitFallbackPending(state)
+	due := limitFallbackDue(state)
+	pending := explicitPendingConversations(state)
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	if wrote {
+		if commitSeq == 0 || commitSeq > b.appliedSeq {
+			cleared = pendingDiffRemoved(b.pending, pending)
+			b.pending = pending
+			if commitSeq > b.appliedSeq {
+				b.appliedSeq = commitSeq
+			}
+			b.warmed = true
+		} else {
+			resync = true
+		}
+		if b.writes == start {
+			b.idle, b.due = idle, due
+		} else {
+			b.idle = false
+		}
 		b.writes++
+		return cleared, resync
 	}
+	if b.writes == start {
+		cleared = pendingDiffRemoved(b.pending, pending)
+		b.idle, b.due, b.pending, b.warmed = idle, due, pending, true
+	}
+	return cleared, false
+}
+
+func (c *Component) notifyPendingCleared(ctx context.Context, ids []string) {
+	if len(ids) == 0 {
+		return
+	}
+	h, ok := c.host.(pendingClearedHost)
+	if !ok {
+		return
+	}
+	for _, id := range ids {
+		h.PendingBatchCleared(ctx, id)
+	}
+}
+
+// Warm loads durable switch batches once at startup so HasPendingBatch reflects
+// pre-existing queued explicit switches before the first supervision or relay drain.
+func (c *Component) Warm(ctx context.Context) {
+	if c == nil {
+		return
+	}
+	book := &c.conversationSwitches
+	start := book.revision()
+	state, _, err := c.Load(ctx)
+	if err != nil {
+		return
+	}
+	book.syncLoadedPending(start, state)
+}
+
+// HasPendingBatch reports whether conversation id currently has an unsettled explicit
+// (non-fallback, non-rotation, non-fresh-segment) switch batch waiting to run.
+func (c *Component) HasPendingBatch(id string) bool {
+	if c == nil || id == "" {
+		return false
+	}
+	b := &c.conversationSwitches
+	b.mu.Lock()
+	ok := b.pending[id]
+	b.mu.Unlock()
+	return ok
+}
+
+// YieldsToPendingBatch reports whether conversation id has an unsettled explicit switch
+// batch and wakes the switch runner so it advances ahead of background relay drains.
+func (c *Component) YieldsToPendingBatch(id string) bool {
+	if !c.HasPendingBatch(id) {
+		return false
+	}
+	c.Wake()
+	return true
 }
 
 // Rotations is the idle fresh_segment rotation's book: its cooldowns and backoffs, its clock and its policy

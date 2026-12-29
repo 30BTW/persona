@@ -391,3 +391,26 @@ func TestKeptInputAfterDeliveryFailure(t *testing.T) {
 	kept.State = proto.UndeliveredWaiting
 	check(reconcile.StateRecovering, "input_delivery_pending", kept.Shown())
 }
+
+func TestSuppressDirectOrYieldGuardsNonQueueBlockersAndInterjects(t *testing.T) {
+	idle := proto.Session{Status: proto.StatusIdle, State: proto.StateIdle}
+	needsYou := proto.Session{Status: proto.StatusIdle, State: proto.StateNeedsYou, PendingInteractions: 1}
+	blocked := proto.Session{Status: proto.StatusBlocked, State: proto.StateIdle}
+
+	evIdle := reconcile.DeriveConversationState(reconcile.NewConversationSignals(idle, false, 1, true, false, false, false, false, "").Held(true))
+	calls := 0
+	if !evIdle.SuppressDirectOrYield(false, func() bool { calls++; return true }) || calls != 1 {
+		t.Fatalf("idle held should yield: calls=%d", calls)
+	}
+	calls = 0
+	if evIdle.SuppressDirectOrYield(true, func() bool { calls++; return true }) || calls != 0 {
+		t.Fatalf("skipYield=true must not yield or invoke callback: calls=%d", calls)
+	}
+	for name, row := range map[string]proto.Session{"needs_you": needsYou, "blocked": blocked} {
+		ev := reconcile.DeriveConversationState(reconcile.NewConversationSignals(row, name == "needs_you", 1, true, false, false, false, false, "").Held(true))
+		calls = 0
+		if ev.SuppressDirectOrYield(false, func() bool { calls++; return true }) || calls != 0 {
+			t.Fatalf("%s must not yield when SwitchBlocked=true: calls=%d", name, calls)
+		}
+	}
+}

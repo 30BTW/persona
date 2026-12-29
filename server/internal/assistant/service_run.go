@@ -52,6 +52,7 @@ func (s *Service) Run(ctx context.Context) {
 	s.recoverManagerApprovalJournals()
 	s.recoverIdleArchiveAudit(recoverCtx)
 	s.recoverHeldTodoWork(recoverCtx)
+	s.convswitch().Warm(recoverCtx)
 	cancel()
 	unsubSendFacts := s.approvalDurable().SubscribeSendFacts(s.handleSettledSendFact)
 	defer unsubSendFacts()

@@ -30,6 +30,7 @@ type convSwitchPorts struct {
 	LogicalChanged                  func()
 	MachineID                       func(ctx context.Context) string
 	Models                          func() convswitch.SwitchModels
+	PendingBatchCleared             func(ctx context.Context, id string)
 	Refusal                         func(ctx context.Context, code string) error
 }
 
@@ -98,6 +99,11 @@ func (h convSwitchHost) MachineID(ctx context.Context) string {
 	return h.convSwitchPorts.MachineID(ctx)
 }
 func (h convSwitchHost) Models() convswitch.SwitchModels { return h.convSwitchPorts.Models() }
+func (h convSwitchHost) PendingBatchCleared(ctx context.Context, id string) {
+	if h.convSwitchPorts.PendingBatchCleared != nil {
+		h.convSwitchPorts.PendingBatchCleared(ctx, id)
+	}
+}
 func (h convSwitchHost) Refusal(ctx context.Context, code string) error {
 	return h.convSwitchPorts.Refusal(ctx, code)
 }

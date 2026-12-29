@@ -554,7 +554,7 @@ func (h *HeldQueues) RetryNow(conv string) {
 // itself, and none of it may have arrived: the queue then does not keep the conversation from being switched, which may be
 // the one thing that lets it in.
 func OnlyChangeHelps[M any](h *HeldQueues, conv string, queue []M, sentBy func(M) Sender, now time.Time) bool {
-	if slices.ContainsFunc(queue, func(msg M) bool { return sentBy(msg).mayBeThere }) {
+	if AnyMayBeThere(queue, sentBy) {
 		return false
 	}
 	clock, held := h.setup.clocks[conv]
@@ -567,6 +567,41 @@ func OnlyChangeHelps[M any](h *HeldQueues, conv string, queue []M, sentBy func(M
 	return len(queue) > 0 && !slices.ContainsFunc(queue, func(msg M) bool {
 		return !sentBy(msg).lookAfter.After(now)
 	})
+}
+
+// AnyMayBeThere reports whether any queued message may already have been delivered.
+func AnyMayBeThere[M any](queue []M, sentBy func(M) Sender) bool {
+	return slices.ContainsFunc(queue, func(msg M) bool { return sentBy(msg).mayBeThere })
+}
+
+// QueueYieldsToSwitch reports whether conv's queued relays may yield so a model/launcher
+// switch can proceed first: either OnlyChangeHelps holds, or an explicit switch batch is
+// already queued for conv and none of the queued relays has an earlier in-doubt attempt.
+func QueueYieldsToSwitch[M any](h *HeldQueues, conv string, queue []M, sentBy func(M) Sender, now time.Time, switchQueued bool) bool {
+	if AnyMayBeThere(queue, sentBy) {
+		return false
+	}
+	if switchQueued && len(queue) > 0 {
+		return true
+	}
+	return OnlyChangeHelps(h, conv, queue, sentBy, now)
+}
+
+// SwitchYieldWait reports whether a relay drain should defer instead of launching a new
+// turn on the old segment: when an in-turn A2A send is busy, or when an explicit switch
+// batch is pending for the conversation and no queued message is in doubt. onYield, if
+// non-nil, is invoked only when deferring for a pending switch.
+func SwitchYieldWait[M any](inTurnBusy, switchQueued bool, queue []M, sentBy func(M) Sender, retryGap time.Duration, onYield func()) (time.Duration, bool) {
+	if inTurnBusy {
+		return time.Second, false
+	}
+	if switchQueued && !AnyMayBeThere(queue, sentBy) {
+		if onYield != nil {
+			onYield()
+		}
+		return retryGap, false
+	}
+	return 0, true
 }
 
 // ClearUntriedLookAfter clears LookAfter on untried queued messages (where no

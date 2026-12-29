@@ -34,7 +34,7 @@ func (c *chat) Working() (bool, bool) { return c.turn, c.beside }
 func (c *chat) InTurn(queue []note, now time.Time) (bool, time.Duration) {
 	return len(queue) > 1, max(0, queue[0].due.Sub(now))
 }
-func (c *chat) Open() (time.Duration, bool) { return c.open, c.open == 0 }
+func (c *chat) Open([]note) (time.Duration, bool) { return c.open, c.open == 0 }
 func (c *chat) Renew(queue []note, _ time.Time) {
 	for i := range queue {
 		queue[i].unsure = false

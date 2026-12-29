@@ -795,3 +795,146 @@ func TestOnlyChangeHelpsUntriedLookAfterAndClear(t *testing.T) {
 		t.Fatalf("ResumeWithLookAfter failed: convs=%v changed=%v lookAfter=%v", convs, changed, queues["c3"][0].lookAfter)
 	}
 }
+
+func TestQueueYieldsToSwitchAndSwitchYieldWait(t *testing.T) {
+	now := time.Date(2026, 12, 29, 5, 34, 0, 0, time.UTC)
+	type item struct {
+		id         string
+		mayBeThere bool
+	}
+	sentBy := func(m item) supervisequeue.Sender {
+		return supervisequeue.SentBy(m.id, "supervise", "supervise", m.mayBeThere, now)
+	}
+	h := &hub{queues: map[string][]queuedMessage{}}
+
+	untried := []item{{id: "u1"}}
+	inDoubt := []item{{id: "d1", mayBeThere: true}}
+
+	if supervisequeue.QueueYieldsToSwitch(h.holds(), "chat", untried, sentBy, now, false) {
+		t.Fatal("untried ready relay without pending switch must not yield")
+	}
+	if !supervisequeue.QueueYieldsToSwitch(h.holds(), "chat", untried, sentBy, now, true) {
+		t.Fatal("untried relay must yield when explicit switch batch is queued")
+	}
+	if supervisequeue.QueueYieldsToSwitch(h.holds(), "chat", inDoubt, sentBy, now, true) {
+		t.Fatal("in-doubt relay must never yield to a queued switch")
+	}
+	if wait, ok := supervisequeue.SwitchYieldWait(false, true, untried, sentBy, 30*time.Second, nil); ok || wait != 30*time.Second {
+		t.Fatalf("SwitchYieldWait(untried, switchQueued) = (%v, %v), want (30s, false)", wait, ok)
+	}
+	var yielded int
+	if wait, ok := supervisequeue.SwitchYieldWait(false, true, inDoubt, sentBy, 30*time.Second, func() { yielded++ }); !ok || wait != 0 || yielded != 0 {
+		t.Fatalf("SwitchYieldWait(inDoubt, switchQueued) = (%v, %v, yielded=%d), want (0, true, 0)", wait, ok, yielded)
+	}
+	if wait, ok := supervisequeue.SwitchYieldWait(true, true, untried, sentBy, 30*time.Second, func() { yielded++ }); ok || wait != time.Second || yielded != 0 {
+		t.Fatalf("SwitchYieldWait(inTurnBusy) = (%v, %v, yielded=%d), want (1s, false, 0)", wait, ok, yielded)
+	}
+	if wait, ok := supervisequeue.SwitchYieldWait(false, true, untried, sentBy, 30*time.Second, func() { yielded++ }); ok || wait != 30*time.Second || yielded != 1 {
+		t.Fatalf("SwitchYieldWait(untried, onYield) = (%v, %v, yielded=%d), want (30s, false, 1)", wait, ok, yielded)
+	}
+}
+
+func TestRelayYieldGateProperties(t *testing.T) {
+	now := time.Date(2026, 12, 29, 6, 0, 0, 0, time.UTC)
+	type msg struct {
+		id         string
+		mayBeThere bool
+		lookAfter  time.Time
+	}
+	sentBy := func(m msg) supervisequeue.Sender {
+		return supervisequeue.SentBy(m.id, "supervise", "supervise", m.mayBeThere, now).WithLookAfter(m.lookAfter)
+	}
+	codes := []string{"", "busy", "usage_limit", "launcher_missing", "supervision_model_incompatible", "machine_offline", "internal"}
+
+	rapid.Check(t, func(rt *rapid.T) {
+		n := rapid.IntRange(0, 6).Draw(rt, "queue_len")
+		queue := make([]msg, n)
+		anyInDoubt := false
+		allFutureLookAfter := n > 0
+		for i := range n {
+			doubt := rapid.Bool().Draw(rt, "doubt")
+			laMode := rapid.IntRange(0, 2).Draw(rt, "look_after_mode")
+			var la time.Time
+			switch laMode {
+			case 1:
+				la = now.Add(-time.Duration(rapid.IntRange(1, 300).Draw(rt, "past_s")) * time.Second)
+			case 2:
+				la = now.Add(time.Duration(rapid.IntRange(1, 86400).Draw(rt, "future_s")) * time.Second)
+			}
+			queue[i] = msg{id: fmt.Sprintf("m-%d", i), mayBeThere: doubt, lookAfter: la}
+			if doubt {
+				anyInDoubt = true
+			}
+			if !la.After(now) {
+				allFutureLookAfter = false
+			}
+		}
+
+		holdCode := rapid.SampledFrom(codes).Draw(rt, "hold_code")
+		holdAgeMin := rapid.IntRange(0, 300).Draw(rt, "hold_age_min")
+		switchQueued := rapid.Bool().Draw(rt, "switch_queued")
+		inTurnBusy := rapid.Bool().Draw(rt, "in_turn_busy")
+		retryGap := time.Duration(rapid.IntRange(1, 120).Draw(rt, "retry_gap_s")) * time.Second
+
+		h := &hub{queues: map[string][]queuedMessage{"chat": {{from: "lead", tool: "conversation_send", queued: now.Add(-time.Duration(holdAgeMin) * time.Minute)}}}}
+		if holdCode != "" {
+			h.fail("chat", "box", "", holdCode, now.Add(-time.Duration(holdAgeMin)*time.Minute))
+		}
+
+		if got := supervisequeue.AnyMayBeThere(queue, sentBy); got != anyInDoubt {
+			rt.Fatalf("AnyMayBeThere = %v, want %v", got, anyInDoubt)
+		}
+
+		onlyChange := supervisequeue.OnlyChangeHelps(h.holds(), "chat", queue, sentBy, now)
+		yields := supervisequeue.QueueYieldsToSwitch(h.holds(), "chat", queue, sentBy, now, switchQueued)
+
+		// Invariant 1: any in-doubt message strictly blocks both OnlyChangeHelps and QueueYieldsToSwitch.
+		if anyInDoubt && (onlyChange || yields) {
+			rt.Fatalf("in-doubt queue must never yield: onlyChange=%v yields=%v", onlyChange, yields)
+		}
+		// Invariant 2: without in-doubt messages, all-future LookAfter always allows switch.
+		if !anyInDoubt && allFutureLookAfter && !onlyChange {
+			rt.Fatalf("all-future untried LookAfter queue must satisfy OnlyChangeHelps")
+		}
+		// Invariant 3: without pending switch, QueueYieldsToSwitch matches OnlyChangeHelps.
+		if !switchQueued && yields != onlyChange {
+			rt.Fatalf("switchQueued=false: yields=%v != onlyChange=%v", yields, onlyChange)
+		}
+		// Invariant 4: with pending switch and non-empty untried queue, QueueYieldsToSwitch is always true.
+		if switchQueued && n > 0 && !anyInDoubt && !yields {
+			rt.Fatalf("non-empty untried queue with switchQueued=true must yield")
+		}
+
+		// Invariant 5: SwitchYieldWait respects inTurnBusy > in-doubt > switchQueued, and invokes onYield iff deferring for switch.
+		onYieldCalls := 0
+		wait, ok := supervisequeue.SwitchYieldWait(inTurnBusy, switchQueued, queue, sentBy, retryGap, func() { onYieldCalls++ })
+		switch {
+		case inTurnBusy:
+			if ok || wait != time.Second || onYieldCalls != 0 {
+				rt.Fatalf("inTurnBusy=true: got (%v, %v, onYield=%d), want (1s, false, 0)", wait, ok, onYieldCalls)
+			}
+		case switchQueued && !anyInDoubt:
+			if ok || wait != retryGap || onYieldCalls != 1 {
+				rt.Fatalf("switchQueued && !anyInDoubt: got (%v, %v, onYield=%d), want (%v, false, 1)", wait, ok, onYieldCalls, retryGap)
+			}
+		default:
+			if !ok || wait != 0 || onYieldCalls != 0 {
+				rt.Fatalf("open path: got (%v, %v, onYield=%d), want (0, true, 0)", wait, ok, onYieldCalls)
+			}
+		}
+
+		// Invariant 6: ClearUntriedLookAfter clears every untried LookAfter and preserves every in-doubt LookAfter.
+		qMap := map[string][]msg{"chat": append([]msg(nil), queue...)}
+		convSentBy := func(_ string, m msg) supervisequeue.Sender { return sentBy(m) }
+		supervisequeue.ClearUntriedLookAfter(qMap, "chat", convSentBy, func(m *msg) { m.lookAfter = time.Time{} })
+		for i, orig := range queue {
+			after := qMap["chat"][i]
+			if orig.mayBeThere && !after.lookAfter.Equal(orig.lookAfter) {
+				rt.Fatalf("in-doubt item %d LookAfter mutated: %v -> %v", i, orig.lookAfter, after.lookAfter)
+			}
+			if !orig.mayBeThere && !after.lookAfter.IsZero() {
+				rt.Fatalf("untried item %d LookAfter not cleared: %v", i, after.lookAfter)
+			}
+		}
+	})
+}

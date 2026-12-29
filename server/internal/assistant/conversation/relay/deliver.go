@@ -64,7 +64,7 @@ type Row[M any] interface {
 	InTurn(queue []M, now time.Time) (ready bool, due time.Duration)
 	// Open reports whether a receiver that is in no turn takes messages, and if not how long until it is asked again, 0: a
 	// list tells.
-	Open() (wait time.Duration, ok bool)
+	Open(queue []M) (wait time.Duration, ok bool)
 	// Renew brings queue up to date, in place, before one of it is picked.
 	Renew(queue []M, now time.Time)
 	// Closed reports whether the receiver takes nothing until somebody opens it; wait is what the pick came to.
@@ -125,7 +125,7 @@ func (d Delivery[M, S]) turn(row Row[M], now time.Time) Turn {
 		ready, due := row.InTurn(queue, now)
 		return Turn{inTurn: ready, wait: due}
 	}
-	if wait, ok := row.Open(); !ok {
+	if wait, ok := row.Open(queue); !ok {
 		return Turn{wait: wait}
 	}
 	refuses := d.tries.workEnded(to)

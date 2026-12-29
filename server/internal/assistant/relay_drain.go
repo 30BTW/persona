@@ -480,12 +480,12 @@ func (l relayLine) candidate(m relayMsg, now time.Time) relay.Candidate {
 // is read before the relay lock is taken.
 type relayRow struct {
 	relayLine
-	s           *Service
-	c           proto.Session
-	placeholder bool // the active physical segment is not in the node's session list yet
-	shut        bool // its state suppresses a direct send
-	background  bool // the list used for this try showed background work
-	parkedQueue bool // it is idle and still holds a parked non-relayed runtime queue
+	s                 *Service
+	c                 proto.Session
+	placeholder       bool // the active physical segment is not in the node's session list yet
+	shut, yieldSwitch bool // shut suppresses a direct send; yieldSwitch marks no non-queue switch blocker
+	background        bool // the list used for this try showed background work
+	parkedQueue       bool // it is idle and still holds a parked non-relayed runtime queue
 }
 
 // relayRows leaves out where something else has to go in first, or that is not the assistant's to write to.
@@ -501,7 +501,8 @@ func (s *Service) relayRows(ctx context.Context, machine string, list []proto.Se
 		if s.keptMessages().HasWaiting(id) || s.logicalHistory().DirectionClearInProgress(ctx, machine, id) || s.isShadowedAssistant(cfg, machine, id) {
 			continue
 		}
-		row.shut = s.conversationExecutionViewWith(ctx, machine, id, c, false, pendingIx, false).SuppressDirectSend()
+		ev := s.conversationExecutionViewWith(ctx, machine, id, c, false, pendingIx, false)
+		row.shut, row.yieldSwitch = ev.SuppressDirectSend(), !ev.SwitchBlocked()
 		row.closed = s.refusalClosesRow(machine, c)
 		rows = append(rows, row)
 	}
@@ -526,14 +527,11 @@ func (r relayRow) InTurn(queue []relayMsg, now time.Time) (ready bool, due time.
 	}
 	return ready && !r.s.a2aInTurn.Busy(r.to), due
 }
-func (r relayRow) Open() (time.Duration, bool) {
+func (r relayRow) Open(queue []relayMsg) (time.Duration, bool) {
 	if r.shut {
 		return 0, false
 	}
-	if r.s.a2aInTurn.Busy(r.to) {
-		return time.Second, false
-	}
-	return 0, true
+	return supervisequeue.SwitchYieldWait(r.s.a2aInTurn.Busy(r.to), r.yieldSwitch && r.s.convswitch().HasPendingBatch(r.to), queue, r.book.sentByLocked(r.to), relayRetryGap, r.s.convswitch().Wake)
 }
 func (r relayRow) Renew(queue []relayMsg, now time.Time) {
 	for i := range queue {

@@ -27,6 +27,7 @@ func (c *Component) update(ctx context.Context, state *ConversationSwitchState, 
 	book := &c.conversationSwitches
 	start := book.revision()
 	var wrote bool
+	var commitSeq uint64
 	var current ConversationSwitchState
 	saved, err := store.UpdateSetting(ctx, conversationSwitchesKey, func(raw json.RawMessage) (json.RawMessage, error) {
 		if len(raw) != 0 {
@@ -39,6 +40,7 @@ func (c *Component) update(ctx context.Context, state *ConversationSwitchState, 
 			return nil, err
 		}
 		wrote = true
+		commitSeq = book.nextCommitSeq()
 		return json.Marshal(current)
 	})
 	if err == nil {
@@ -49,7 +51,11 @@ func (c *Component) update(ctx context.Context, state *ConversationSwitchState, 
 			if json.Unmarshal(saved, &stored) == nil {
 				current = stored
 			}
-			book.remember(start, current, true)
+			cleared, resync := book.remember(start, commitSeq, current, true)
+			c.notifyPendingCleared(ctx, cleared)
+			if resync {
+				c.Wake()
+			}
 		}
 		*state = current
 	}
@@ -164,11 +170,15 @@ func (c *Component) Refresh(ctx context.Context) (ConversationSwitchState, error
 	book := &c.conversationSwitches
 	start := book.revision()
 	state, _, err := c.Load(ctx)
+	var preCleared []string
 	if err == nil {
+		preCleared = book.syncLoadedPending(start, state)
 		err = c.Advance(ctx, &state)
 	}
 	if err == nil {
-		book.remember(start, state, false)
+		cleared, _ := book.remember(start, 0, state, false)
+		c.notifyPendingCleared(ctx, preCleared)
+		c.notifyPendingCleared(ctx, cleared)
 	}
 	return state, err
 }

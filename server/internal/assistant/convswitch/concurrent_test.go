@@ -566,3 +566,88 @@ func TestBatchOwnsOperationAndFollowHandoffsRace(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestHasPendingBatchTracksOnlyExplicitNonFreshSwitches(t *testing.T) {
+	base := platformtest.NewBase(t)
+	c := New(fakeHost{base})
+	var state ConversationSwitchState
+
+	// Explicit queued model switch sets HasPendingBatch.
+	submit(t, c, &state, queuedBatch("b-explicit", "chat-1"))
+	if !c.HasPendingBatch("chat-1") {
+		t.Fatal("HasPendingBatch(chat-1) = false after explicit submit, want true")
+	}
+	if c.HasPendingBatch("chat-other") {
+		t.Fatal("HasPendingBatch(chat-other) = true, want false")
+	}
+
+	// Automatic fallback, first-turn restore, auto-fresh rotation, and fresh-segment switches must NOT set HasPendingBatch.
+	fbBatch := queuedBatch("b-fb", "chat-fb")
+	fbBatch.FirstTurn = true
+	fbBatch.Fallback = &ConversationSwitchFallback{}
+	submit(t, c, &state, fbBatch)
+	if c.HasPendingBatch("chat-fb") {
+		t.Fatal("limit fallback batch must not mark HasPendingBatch")
+	}
+
+	afBatch := queuedBatch("b-af", "chat-af")
+	afBatch.AutoFresh = &ConversationSwitchAutoFresh{}
+	submit(t, c, &state, afBatch)
+	if c.HasPendingBatch("chat-af") {
+		t.Fatal("auto-fresh batch must not mark HasPendingBatch")
+	}
+
+	freshBatch := queuedBatch("b-fresh", "chat-fresh")
+	freshBatch.Items[0].FreshSegment = true
+	submit(t, c, &state, freshBatch)
+	if c.HasPendingBatch("chat-fresh") {
+		t.Fatal("fresh-segment batch must not mark HasPendingBatch")
+	}
+
+	// Once settled, HasPendingBatch clears on remember and notifies cleared IDs.
+	settled := state.workingCopy()
+	for i := range settled.Batches {
+		for j := range settled.Batches[i].Items {
+			if settled.Batches[i].Items[j].ConversationID == "chat-1" {
+				settled.Batches[i].Items[j].Outcome = Switched
+			}
+		}
+	}
+	cleared, resync := c.conversationSwitches.remember(c.conversationSwitches.revision(), 0, settled, false)
+	if resync || len(cleared) != 1 || cleared[0] != "chat-1" || c.HasPendingBatch("chat-1") {
+		t.Fatalf("remember after settle: cleared=%v resync=%v pending=%v", cleared, resync, c.HasPendingBatch("chat-1"))
+	}
+
+	// Out-of-order stale commit (lower commitSeq) must NEVER resurrect a settled ID and requests resync.
+	staleSeq := c.conversationSwitches.nextCommitSeq()
+	newerSeq := c.conversationSwitches.nextCommitSeq()
+	c.conversationSwitches.remember(c.conversationSwitches.revision(), newerSeq, settled, true)
+	_, resyncStale := c.conversationSwitches.remember(c.conversationSwitches.revision(), staleSeq, state, true)
+	if !resyncStale || c.HasPendingBatch("chat-1") {
+		t.Fatalf("stale commit resurrected chat-1: resync=%v pending=%v", resyncStale, c.HasPendingBatch("chat-1"))
+	}
+
+	// Cold-start Warm loads durable queued explicit batches into b.pending before any Refresh/Advance.
+	var coldState ConversationSwitchState
+	coldBatch := queuedBatch("b-warm", "chat-warm")
+	coldBase := platformtest.NewBase(t)
+	coldWriter := New(fakeHost{coldBase})
+	submit(t, coldWriter, &coldState, coldBatch)
+	restarted := New(fakeHost{coldBase})
+	if restarted.HasPendingBatch("chat-warm") {
+		t.Fatal("fresh component before Warm unexpectedly had chat-warm pending")
+	}
+	restarted.Warm(t.Context())
+	if !restarted.HasPendingBatch("chat-warm") {
+		t.Fatal("Warm did not populate HasPendingBatch(chat-warm) from durable store")
+	}
+
+	// Cold-start Refresh syncs pending BEFORE Advance runs.
+	restarted2 := New(fakeHost{coldBase})
+	if _, err := restarted2.Refresh(t.Context()); err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	if !restarted2.HasPendingBatch("chat-warm") {
+		t.Fatal("Refresh did not sync HasPendingBatch(chat-warm) from durable store")
+	}
+}

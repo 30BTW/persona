@@ -91,6 +91,13 @@ type Host interface {
 	Refusal(ctx context.Context, code string) error
 }
 
+// pendingClearedHost is an optional Host extension notified when a conversation leaves the
+// unsettled explicit-switch pending set so yielded relays can drain immediately without waiting
+// for retry backoff.
+type pendingClearedHost interface {
+	PendingBatchCleared(ctx context.Context, id string)
+}
+
 // Policy settles automatic batches on a private snapshot after the session steps.
 // It reports whether it changed the snapshot.
 type Policy func(context.Context, *ConversationSwitchState, time.Time) bool
