@@ -1205,6 +1205,153 @@ class TagReleaseTests(unittest.TestCase):
                 tag_release.use_ci_hub_artifacts(config, "v0.2.1", self.commit, local)
         self.assertEqual(list(config["state_dir"].glob("ci-artifacts-*")), [])
 
+    def test_tick_publishes_multiple_tags_once_and_reruns_repointed_tag(self):
+        config = self.config()
+        commits = {
+            "v0.9.0": "1" * 40,
+            "v0.10.0-beta.2": "2" * 40,
+            "v0.10.0": "3" * 40,
+        }
+        published = []
+
+        def fake_run(command, **kwargs):
+            commit, tag = command[1], command[2]
+            published.append((tag, commit))
+            receipt = Path(config["receipt"])
+            receipt.parent.mkdir(parents=True, exist_ok=True)
+            receipt.write_text(json.dumps({"commit": commit, "store_verified": True, "assets": []}))
+            return subprocess.CompletedProcess(command, 0)
+
+        with patch.object(tag_release, "latest_tags", return_value=["v0.9.0", "v0.10.0-beta.2", "v0.10.0"]), \
+                patch.object(tag_release, "resolve_tag", side_effect=lambda repo, repository, tag: commits[tag]), \
+                patch.object(tag_release, "prepare_worktree", side_effect=lambda cfg, commit: cfg["worktree"].mkdir(exist_ok=True)), \
+                patch.object(tag_release.subprocess, "run", side_effect=fake_run), \
+                patch.object(tag_release, "upload"):
+            tag_release.tick(config)
+            self.assertEqual(published, [
+                ("v0.9.0", commits["v0.9.0"]),
+                ("v0.10.0-beta.2", commits["v0.10.0-beta.2"]),
+                ("v0.10.0", commits["v0.10.0"]),
+            ])
+            state = json.loads((config["state_dir"] / "state.json").read_text())
+            self.assertEqual(state["tag"], "v0.10.0")
+            self.assertEqual(state["commit"], commits["v0.10.0"])
+            self.assertEqual(state["phase"], "complete")
+            self.assertEqual(state["completed"], commits)
+
+            # Repeated ticks must be idempotent no-ops across all completed tags.
+            tag_release.tick(config)
+            tag_release.tick(config)
+            self.assertEqual(len(published), 3)
+
+            # Direct publish_once / resume_publication for an earlier completed tag is also a no-op.
+            self.assertEqual(tag_release.publish_once(config, "v0.9.0", commits["v0.9.0"]), 0)
+            self.assertEqual(len(published), 3)
+
+            # Re-pointing a tag to a new commit re-runs only that tag and preserves the rest.
+            repointed = "4" * 40
+            commits["v0.10.0-beta.2"] = repointed
+            tag_release.tick(config)
+            self.assertEqual(published, [
+                ("v0.9.0", "1" * 40),
+                ("v0.10.0-beta.2", "2" * 40),
+                ("v0.10.0", "3" * 40),
+                ("v0.10.0-beta.2", repointed),
+            ])
+            state = json.loads((config["state_dir"] / "state.json").read_text())
+            self.assertEqual(state["tag"], "v0.10.0-beta.2")
+            self.assertEqual(state["commit"], repointed)
+            self.assertEqual(state["completed"], commits)
+
+            tag_release.tick(config)
+            self.assertEqual(len(published), 4)
+
+    def test_tick_preserves_uploaded_checkpoint_when_skipping_completed_tags(self):
+        config = self.config()
+        c1, c2 = "1" * 40, "2" * 40
+        tag_release.write_state(config["state_dir"] / "state.json", {
+            "tag": "v0.9.0", "commit": c1, "platform": "android", "phase": "complete",
+        })
+        tag_release.write_state(config["state_dir"] / "state.json", {
+            "tag": "v0.10.0", "commit": c2, "platform": "android", "phase": "uploaded",
+            "store_verified": True, "assets": [],
+        })
+        commits = {"v0.9.0": c1, "v0.10.0": c2}
+        with patch.object(tag_release, "latest_tags", return_value=["v0.9.0", "v0.10.0"]), \
+                patch.object(tag_release, "resolve_tag", side_effect=lambda repo, repository, tag: commits[tag]), \
+                patch.object(tag_release, "prepare_worktree") as prepare, \
+                patch.object(tag_release.subprocess, "run") as run, \
+                patch.object(tag_release, "upload") as upload:
+            tag_release.tick(config)
+        prepare.assert_not_called()
+        run.assert_not_called()
+        upload.assert_called_once_with("example/project", "v0.10.0", [])
+        state = json.loads((config["state_dir"] / "state.json").read_text())
+        self.assertEqual(state["phase"], "complete")
+        self.assertEqual(state["completed"], commits)
+
+    def test_legacy_state_without_completed_map_is_backfilled_and_preserved(self):
+        config = self.config()
+        c1, c2 = "a" * 40, "b" * 40
+        state_path = config["state_dir"] / "state.json"
+        state_path.parent.mkdir(parents=True, exist_ok=True)
+        # Simulate a legacy state.json written before the completed map existed.
+        state_path.write_text(json.dumps({
+            "tag": "v0.9.0", "commit": c1, "platform": "android", "phase": "complete",
+        }))
+        self.assertEqual(tag_release.resume_publication(config, "v0.9.0", c1), 0)
+
+        published = []
+
+        def fake_run(command, **kwargs):
+            commit, tag = command[1], command[2]
+            published.append((tag, commit))
+            receipt = Path(config["receipt"])
+            receipt.parent.mkdir(parents=True, exist_ok=True)
+            receipt.write_text(json.dumps({"commit": commit, "store_verified": True, "assets": []}))
+            return subprocess.CompletedProcess(command, 0)
+
+        commits = {"v0.9.0": c1, "v0.10.0": c2}
+        with patch.object(tag_release, "latest_tags", return_value=["v0.9.0", "v0.10.0"]), \
+                patch.object(tag_release, "resolve_tag", side_effect=lambda repo, repository, tag: commits[tag]), \
+                patch.object(tag_release, "prepare_worktree", side_effect=lambda cfg, commit: cfg["worktree"].mkdir(exist_ok=True)), \
+                patch.object(tag_release.subprocess, "run", side_effect=fake_run), \
+                patch.object(tag_release, "upload"):
+            tag_release.tick(config)
+            self.assertEqual(published, [("v0.10.0", c2)])
+            state = json.loads(state_path.read_text())
+            self.assertEqual(state["completed"], {"v0.9.0": c1, "v0.10.0": c2})
+
+            tag_release.tick(config)
+            self.assertEqual(published, [("v0.10.0", c2)])
+
+    def test_latest_tags_sorts_by_semver_and_handles_nonstandard_tags(self):
+        raw_tags = [
+            "v0.10.0",
+            "v0.9.0",
+            "v0.10.0-beta.10",
+            "v0.10.0-beta.2",
+            "v1.0.0",
+            "v0.9.0-beta.1",
+            "vnext",
+            "v1.0",
+            "v0.10.0-beta.1",
+        ]
+        ls_remote = "\n".join(f"{self.commit}\trefs/tags/{tag}" for tag in raw_tags) + "\n"
+        with patch.object(tag_release, "git", return_value=ls_remote):
+            ordered = tag_release.latest_tags(self.repo, "example/project")
+        self.assertEqual(ordered, [
+            "v0.9.0-beta.1",
+            "v0.9.0",
+            "v0.10.0-beta.1",
+            "v0.10.0-beta.2",
+            "v0.10.0-beta.10",
+            "v0.10.0",
+            "v1.0.0",
+            "v1.0",
+            "vnext",
+        ])
+
 
 if __name__ == "__main__":
     unittest.main()
