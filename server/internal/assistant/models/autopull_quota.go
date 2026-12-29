@@ -551,20 +551,45 @@ func multiModelUsageIgnored(multiModel bool, h LauncherHealth, model string, ali
 	return !healthMatchesModel(h, model, aliases)
 }
 
-func modelSucceededSince(succeeded map[string]time.Time, model string, aliases []string, at time.Time) bool {
+func modelSuccessKey(scope, model string) string {
+	m := strings.ToLower(strings.TrimSpace(model))
+	if m == "" {
+		return ""
+	}
+	scope = strings.TrimSpace(scope)
+	if scope != "" {
+		return "scope:" + scope + "|model:" + m
+	}
+	return "model:" + m
+}
+
+func modelSucceededSince(succeeded map[string]time.Time, hScope, keyScope, model string, aliases []string, allowEmptyScope bool, at time.Time) bool {
 	if len(succeeded) == 0 || model == "" {
 		return false
 	}
-	if succ, ok := succeeded["model:"+strings.ToLower(strings.TrimSpace(model))]; ok && !at.After(succ) {
-		return true
-	}
-	for _, id := range aliases {
-		if succ, ok := succeeded["model:"+strings.ToLower(strings.TrimSpace(id))]; ok && !at.After(succ) {
-			return true
-		}
+	scopeMatches := func(entryScope string) bool {
+		return entryScope == keyScope || (allowEmptyScope && (entryScope == "" || keyScope == ""))
 	}
 	for k, succ := range succeeded {
-		if id, ok := strings.CutPrefix(k, "model:"); ok && !at.After(succ) && modelsMatch(id, model, nil, aliases) {
+		if at.After(succ) {
+			continue
+		}
+		var entryScope, entryModel string
+		if rest, ok := strings.CutPrefix(k, "scope:"); ok {
+			var found bool
+			entryScope, entryModel, found = strings.Cut(rest, "|model:")
+			if !found || entryScope == "" || entryModel == "" {
+				continue
+			}
+		} else if id, ok := strings.CutPrefix(k, "model:"); ok {
+			entryScope, entryModel = hScope, id
+		} else {
+			continue
+		}
+		if !scopeMatches(entryScope) {
+			continue
+		}
+		if modelsMatch(entryModel, model, nil, aliases) {
 			return true
 		}
 	}
@@ -573,15 +598,6 @@ func modelSucceededSince(succeeded map[string]time.Time, model string, aliases [
 
 func quotaRecoveredWith(h LauncherHealth, key AccountQuotaKey, launcher string, at time.Time, opt quotaRecoveryOpt) bool {
 	if h.State != HealthOK {
-		return false
-	}
-	recoveredByTime := !at.After(h.CheckedAt)
-	if key.Model != "" {
-		if !modelSucceededSince(h.ModelSucceededAt, key.Model, opt.limitAliases, at) &&
-			!(recoveredByTime && modelsMatch(h.Model, key.Model, opt.probeAliases, opt.limitAliases)) {
-			return false
-		}
-	} else if !recoveredByTime {
 		return false
 	}
 	managed := h.ChannelKind == proto.ChannelManaged || len(opt.channelAliases) > 0
@@ -593,6 +609,17 @@ func quotaRecoveredWith(h LauncherHealth, key AccountQuotaKey, launcher string, 
 	scope := h.QuotaScope
 	if managed && len(h.Endpoints) > 1 {
 		scope = ""
+	}
+	recoveredByTime := !at.After(h.CheckedAt)
+	if key.Model != "" {
+		if modelSucceededSince(h.ModelSucceededAt, scope, key.Scope, key.Model, opt.limitAliases, opt.allowEmptyScope, at) {
+			return true
+		}
+		if !(recoveredByTime && modelsMatch(h.Model, key.Model, opt.probeAliases, opt.limitAliases)) {
+			return false
+		}
+	} else if !recoveredByTime {
+		return false
 	}
 	return scope == key.Scope || (opt.allowEmptyScope && (scope == "" || key.Scope == ""))
 }
@@ -652,11 +679,10 @@ func (c *Component) observeSessionQuotaRecovery(ctx context.Context, machine str
 	}
 
 	target := c.ResolveHealthTarget(ctx, machine, sess.Launcher)
+	// Preserve the session's observed account scope so a clean turn on one account
+	// never clears an active quota limit on a different non-empty account scope.
 	scope := sess.QuotaScope()
 	allowEmpty := c.allowsEmptyQuotaScope(ctx, machine, sess.Launcher, target.channelKind)
-	if multiModel && allowEmpty {
-		scope = ""
-	}
 	channelAliases := c.managedChannelAliases(ctx, target)
 
 	// Fast check: only mutate health state when there is an active quota limit or live 429 session
@@ -690,9 +716,20 @@ func (c *Component) observeSessionQuotaRecovery(ctx context.Context, machine str
 			channelAliases:  channelAliases,
 		}
 
+		// Never let an older clean turn clear or weaken a newer failing usage-limit record
+		// covering the same model/scope.
+		if hasCur && cur.Failing() && cur.CheckedAt.After(successAt) {
+			curScopeMatches := scope == "" || cur.QuotaScope == "" || cur.QuotaScope == scope
+			curModelMatches := !multiModel || m == "" || cur.Model == "" || healthMatchesModel(cur, m, probeAliases)
+			if curScopeMatches && curModelMatches {
+				continue
+			}
+		}
+
 		needsRecovery := false
 		if hasCur && cur.Kind == ErrKindUsageLimit && cur.Failing() && !cur.CheckedAt.After(successAt) {
-			if !multiModel || (m != "" && healthMatchesModel(cur, m, probeAliases)) {
+			curScopeMatches := cur.QuotaScope == scope || (allowEmpty && (cur.QuotaScope == "" || scope == ""))
+			if curScopeMatches && (!multiModel || (m != "" && healthMatchesModel(cur, m, probeAliases))) {
 				needsRecovery = true
 			}
 		}
@@ -727,16 +764,19 @@ func (c *Component) observeSessionQuotaRecovery(ctx context.Context, machine str
 			continue
 		}
 
-		// Preserve CheckedAt monotonicity when an existing HealthOK record is newer than successAt.
-		if hasCur && cur.State == HealthOK && cur.CheckedAt.After(successAt) {
+		// Preserve CheckedAt monotonicity, active failing records on sibling models, and
+		// distinct account scopes on the launcher record: prune matching QuotaLimits and
+		// record scoped per-model success without overwriting a newer or different-scope record.
+		differentScope := hasCur && scope != "" && cur.QuotaScope != "" && cur.QuotaScope != scope
+		if hasCur && (cur.CheckedAt.After(successAt) || cur.Failing() && cur.CheckedAt.After(successAt) || differentScope) {
 			b := &c.health
 			b.Mu.Lock()
 			c.HealthLoadLocked(ctx)
 			pruned := pruneRecoveredQuotaLimitsLocked(b, okView, machine, now, !multiModel, opt)
 			rec, _ := b.RecordFor(machine, sess.Launcher, target)
 			recorded := false
-			if rec != nil && m != "" {
-				recorded = rec.recordModelSuccess("model:"+strings.ToLower(strings.TrimSpace(m)), successAt)
+			if rec != nil && rec.State == HealthOK && m != "" {
+				recorded = rec.recordModelSuccess(modelSuccessKey(scope, m), successAt)
 			}
 			if pruned || recorded {
 				b.rev++
@@ -749,10 +789,15 @@ func (c *Component) observeSessionQuotaRecovery(ctx context.Context, machine str
 			continue
 		}
 
-		c.RecordHealth(ctx, machine, sess.Launcher, HealthResult{
+		res := HealthResult{
 			Ok: true, Agent: sess.Agent, Model: m, Scope: scope,
 			Source: HealthSourceSession, At: successAt,
-		})
+		}
+		if hasCur {
+			obs := cur
+			res.Observed = &obs
+		}
+		c.RecordHealth(ctx, machine, sess.Launcher, res)
 		cur, hasCur = c.LauncherHealth(ctx, machine, sess.Launcher)
 	}
 }

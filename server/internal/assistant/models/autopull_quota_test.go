@@ -9,6 +9,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/launcherlist"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
+	"pgregory.net/rapid"
 )
 
 func quotaStrPtr(s string) *string { return &s }
@@ -715,11 +716,13 @@ func TestSettledSessionClearsStaleMultiModelQuotaLimits(t *testing.T) {
 	t3 := now.Add(-5 * time.Minute)
 	reset := now.Add(40 * time.Hour)
 
-	// Seed two stale scoped quota limits for model-a and one for model-b on managed relay.
+	// Seed scoped limits for two distinct accounts (acct-a and acct-b), a legacy unscoped limit,
+	// and a sibling model limit on acct-a.
 	seed := HealthStore{QuotaLimits: []AccountQuotaLimit{
-		{AccountQuotaKey: AccountQuotaKey{Machine: "server", Scope: "claude:old-a", Model: "provider/model-a"}, Launcher: "relay", At: t1, Reset: reset, Error: "429"},
-		{AccountQuotaKey: AccountQuotaKey{Machine: "server", Scope: "claude:old-b", Model: "provider/model-a"}, Launcher: "relay", At: t1, Reset: reset, Error: "429"},
-		{AccountQuotaKey: AccountQuotaKey{Machine: "server", Scope: "claude:old-a", Model: "provider/model-b"}, Launcher: "relay", At: t1, Reset: reset, Error: "429"},
+		{AccountQuotaKey: AccountQuotaKey{Machine: "server", Scope: "claude:acct-a", Model: "provider/model-a"}, Launcher: "relay", At: t1, Reset: reset, Error: "429"},
+		{AccountQuotaKey: AccountQuotaKey{Machine: "server", Scope: "", Model: "provider/model-a"}, Launcher: "relay", At: t1, Reset: reset, Error: "429"},
+		{AccountQuotaKey: AccountQuotaKey{Machine: "server", Scope: "claude:acct-b", Model: "provider/model-a"}, Launcher: "relay", At: t1, Reset: reset, Error: "429"},
+		{AccountQuotaKey: AccountQuotaKey{Machine: "server", Scope: "claude:acct-a", Model: "provider/model-b"}, Launcher: "relay", At: t1, Reset: reset, Error: "429"},
 	}}
 	if err := s.host.Store().PutSetting(ctx, LaunchersHealthKey, seed); err != nil {
 		t.Fatal(err)
@@ -728,48 +731,153 @@ func TestSettledSessionClearsStaleMultiModelQuotaLimits(t *testing.T) {
 	s.health.Loaded = false
 	s.health.Mu.Unlock()
 
-	// Also keep an old idle 429 session for model-a on the node.
+	// Also keep an old idle 429 session for model-a on acct-a.
 	old429 := proto.Session{
 		SessionID: "old-429", Launcher: "relay", Agent: "claude", Model: "provider/model-a",
 		Status: proto.StatusIdle, UpdatedAt: t1,
 		TurnErrorKind: proto.TurnErrorUsageLimit, TurnError: "API Error: 429 quota", TurnErrorResetsAt: &reset,
 	}
-	old429.SetQuotaScope("claude:old-a")
+	old429.SetQuotaScope("claude:acct-a")
 	okModelA := proto.Session{
 		SessionID: "ok-a", Launcher: "relay", Agent: "claude", Model: "provider/model-a",
 		Status: proto.StatusIdle, LastText: "Done.", UpdatedAt: t2,
 	}
-	okModelA.SetQuotaScope("claude:current")
+	okModelA.SetQuotaScope("claude:acct-a")
 	okModelB := proto.Session{
 		SessionID: "ok-b", Launcher: "relay", Agent: "claude", Model: "provider/model-b",
 		Status: proto.StatusIdle, LastText: "Done.", UpdatedAt: t3,
 	}
-	okModelB.SetQuotaScope("claude:current")
+	okModelB.SetQuotaScope("claude:acct-a")
 	d.setSessions("server", []proto.Session{old429, okModelA, okModelB})
 
-	// Before recovery, model-a is blocked by stale quota_limits.
-	if _, blocked := s.ModelQuotaUnavailable(ctx, "server", "relay", "provider/model-a"); !blocked {
-		t.Fatal("expected model-a to be blocked before settled turn recovery")
-	}
-
-	// Clean settled turn on model-a clears both scoped model-a limits while keeping model-b limited.
+	// Clean settled turn on acct-a/model-a clears acct-a and legacy unscoped limits for model-a,
+	// while strictly preserving acct-b's limit and acct-a's model-b limit.
 	s.LauncherLimitTurnSettled(ctx, "server", "ok-a")
 	_, memLimits := s.QuotaLimitSnapshot(ctx)
-	if len(memLimits) != 1 || memLimits[0].Model != "provider/model-b" {
-		t.Fatalf("QuotaLimits after ok-a = %+v, want only provider/model-b", memLimits)
+	if len(memLimits) != 2 {
+		t.Fatalf("QuotaLimits after ok-a = %+v, want 2 remaining (acct-b model-a + acct-a model-b)", memLimits)
 	}
-	if _, blocked := s.ModelQuotaUnavailable(ctx, "server", "relay", "provider/model-a"); blocked {
-		t.Fatal("model-a stayed blocked after settled turn recovery")
+	for _, lim := range memLimits {
+		if lim.Scope == "claude:acct-a" && lim.Model == "provider/model-a" || lim.Scope == "" {
+			t.Fatalf("expected acct-a/unscoped model-a limits cleared, still found %+v", lim)
+		}
+	}
+	if _, blocked := s.candidateHealth(ctx, "server", "relay", "claude:acct-a", "provider/model-a"); blocked {
+		t.Fatal("acct-a model-a stayed blocked after same-scope settled turn")
+	}
+	if _, blocked := s.candidateHealth(ctx, "server", "relay", "claude:acct-b", "provider/model-a"); !blocked {
+		t.Fatal("clean turn on acct-a improperly cleared distinct acct-b quota limit")
 	}
 
-	// Clean settled turn on model-b clears model-b AND must not let old429 resurrect model-a
-	// even though rec.Model is now provider/model-b (ModelSucceededAt preserves model-a recovery).
+	// Clean settled turn on acct-a/model-b clears acct-a/model-b, keeps acct-b/model-a blocked,
+	// and does not let old429 on acct-a resurrect acct-a/model-a.
 	s.LauncherLimitTurnSettled(ctx, "server", "ok-b")
 	_, memLimits = s.QuotaLimitSnapshot(ctx)
-	if len(memLimits) != 0 {
-		t.Fatalf("QuotaLimits after ok-b = %+v, want empty", memLimits)
+	if len(memLimits) != 1 || memLimits[0].Scope != "claude:acct-b" || memLimits[0].Model != "provider/model-a" {
+		t.Fatalf("QuotaLimits after ok-b = %+v, want only acct-b provider/model-a", memLimits)
 	}
-	if _, blocked := s.ModelQuotaUnavailable(ctx, "server", "relay", "provider/model-a"); blocked {
-		t.Fatal("old 429 session resurrected model-a after model-b succeeded")
+	if _, blocked := s.candidateHealth(ctx, "server", "relay", "claude:acct-a", "provider/model-a"); blocked {
+		t.Fatal("old 429 session resurrected acct-a model-a after acct-a model-b succeeded")
 	}
+	if _, blocked := s.candidateHealth(ctx, "server", "relay", "claude:acct-b", "provider/model-a"); !blocked {
+		t.Fatal("acct-b model-a limit was lost after acct-a model-b succeeded")
+	}
+}
+
+func TestDelayedCleanSessionDoesNotClearNewerFailingQuotaLimit(t *testing.T) {
+	ctx := t.Context()
+	s, _, d := newManagedRelayFixture(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	tOld429 := now.Add(-2 * time.Hour)
+	tClean := now.Add(-10 * time.Minute)
+	tNewFail := now.Add(-2 * time.Minute)
+	reset := now.Add(40 * time.Hour)
+
+	// Seed an older stored quota limit (tOld429) AND a newer failing usage-limit health record (tNewFail).
+	seed := HealthStore{QuotaLimits: []AccountQuotaLimit{
+		{AccountQuotaKey: AccountQuotaKey{Machine: "server", Scope: "claude:acct-a", Model: "provider/model-a"}, Launcher: "relay", At: tOld429, Reset: reset, Error: "429 old"},
+	}}
+	if err := s.host.Store().PutSetting(ctx, LaunchersHealthKey, seed); err != nil {
+		t.Fatal(err)
+	}
+	s.health.Mu.Lock()
+	s.health.Loaded = false
+	s.health.Mu.Unlock()
+
+	s.RecordHealth(ctx, "server", "relay", HealthResult{
+		Agent: "claude", Model: "provider/model-a", Scope: "claude:acct-a",
+		Kind: ErrKindUsageLimit, Err: "API Error: 429 newer quota", ResetsAt: &reset,
+		Source: HealthSourceSession, At: tNewFail,
+	})
+
+	delayedOK := proto.Session{
+		SessionID: "ok-delayed", Launcher: "relay", Agent: "claude", Model: "provider/model-a",
+		Status: proto.StatusIdle, LastText: "Earlier reply.", UpdatedAt: tClean,
+	}
+	delayedOK.SetQuotaScope("claude:acct-a")
+	d.setSessions("server", []proto.Session{delayedOK})
+
+	// Delayed clean session (tClean < tNewFail) must NOT clear the newer failing record.
+	s.LauncherLimitTurnSettled(ctx, "server", "ok-delayed")
+	h, ok := s.LauncherHealth(ctx, "server", "relay")
+	if !ok || h.State != HealthFailing || h.Kind != ErrKindUsageLimit {
+		t.Fatalf("delayed success overwrote newer failing usage-limit record: ok=%v h=%+v", ok, h)
+	}
+	if _, blocked := s.candidateHealth(ctx, "server", "relay", "claude:acct-a", "provider/model-a"); !blocked {
+		t.Fatal("delayed success unblocked model with newer failing usage-limit record")
+	}
+}
+
+func TestQuotaRecoveryScopeAndStalenessProperties(t *testing.T) {
+	base := time.Date(2026, 12, 29, 6, 0, 0, 0, time.UTC)
+	scopes := []string{"", "claude:acct-a", "claude:acct-b"}
+	modelsList := []string{"provider/model-a", "provider/model-b"}
+
+	rapid.Check(t, func(rt *rapid.T) {
+		hScope := rapid.SampledFrom(scopes).Draw(rt, "h_scope")
+		entryScope := rapid.SampledFrom(scopes).Draw(rt, "entry_scope")
+		keyScope := rapid.SampledFrom(scopes).Draw(rt, "key_scope")
+		hModel := rapid.SampledFrom(modelsList).Draw(rt, "h_model")
+		entryModel := rapid.SampledFrom(modelsList).Draw(rt, "entry_model")
+		keyModel := rapid.SampledFrom(modelsList).Draw(rt, "key_model")
+		allowEmpty := rapid.Bool().Draw(rt, "allow_empty")
+		isOK := rapid.Bool().Draw(rt, "is_ok")
+
+		hAt := base.Add(time.Duration(rapid.IntRange(-100, 100).Draw(rt, "h_at")) * time.Minute)
+		entryAt := base.Add(time.Duration(rapid.IntRange(-100, 100).Draw(rt, "entry_at")) * time.Minute)
+		limitAt := base.Add(time.Duration(rapid.IntRange(-100, 100).Draw(rt, "limit_at")) * time.Minute)
+
+		h := LauncherHealth{
+			Machine: "server", Launcher: "relay", ChannelKind: proto.ChannelManaged,
+			State: HealthFailing, Model: hModel, QuotaScope: hScope, CheckedAt: hAt,
+			ModelSucceededAt: map[string]time.Time{modelSuccessKey(entryScope, entryModel): entryAt},
+		}
+		if isOK {
+			h.State = HealthOK
+		}
+		key := AccountQuotaKey{Machine: "server", Scope: keyScope, Model: keyModel}
+		opt := quotaRecoveryOpt{allowEmptyScope: allowEmpty}
+
+		got := quotaRecoveredWith(h, key, "relay", limitAt, opt)
+
+		// Invariant 1: non-HealthOK never recovers.
+		if !isOK && got {
+			rt.Fatalf("non-HealthOK health record recovered limit")
+		}
+		// Invariant 2: when both the recorded success scope and keyScope are distinct non-empty scopes,
+		// recovery must NEVER cross scopes.
+		distinctScalar := hScope != "" && keyScope != "" && hScope != keyScope
+		effectiveEntryScope := entryScope
+		if effectiveEntryScope == "" {
+			effectiveEntryScope = hScope
+		}
+		distinctEntry := effectiveEntryScope != "" && keyScope != "" && effectiveEntryScope != keyScope
+		if distinctScalar && distinctEntry && got {
+			rt.Fatalf("cross-scope recovery leaked: hScope=%q entryScope=%q keyScope=%q", hScope, entryScope, keyScope)
+		}
+		// Invariant 3: a limit strictly newer than BOTH h.CheckedAt and entryAt can NEVER be recovered.
+		if limitAt.After(hAt) && limitAt.After(entryAt) && got {
+			rt.Fatalf("newer limit (at=%v) was recovered by older evidence (hAt=%v entryAt=%v)", limitAt, hAt, entryAt)
+		}
+	})
 }

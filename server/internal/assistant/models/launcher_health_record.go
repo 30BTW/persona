@@ -630,8 +630,8 @@ func (c *Component) RecordHealth(ctx context.Context, machine, launcher string, 
 	rec.recordModelCooldown(r, at)
 	endpointOK := false
 	if r.Ok {
-		if r.Model != "" && (rec.State == HealthOK || target.multiProto && target.protocol != "") {
-			rec.recordModelSuccess("model:"+strings.ToLower(strings.TrimSpace(r.Model)), at)
+		if r.Model != "" && !isAgy && (rec.State == HealthOK || target.multiProto && target.protocol != "") {
+			rec.recordModelSuccess(modelSuccessKey(r.Scope, r.Model), at)
 		}
 		okView := LauncherHealth{
 			Machine:     machine,
