@@ -99,6 +99,7 @@
   "machine_not_found": "找不到这台机器",
   "no_mac": "当前 Persona 服务器尚未连接任何 Mac。",
   "no_machine": "当前 Persona 服务器尚未连接任何电脑。",
+  "machine_limit": "最多可选择 {count} 台电脑，请先关闭一台再开启另一台。",
   "turn_on_title": "启用「{name}」？",
   "turn_on": "启用",
   "remove_item": "移除 {item}",

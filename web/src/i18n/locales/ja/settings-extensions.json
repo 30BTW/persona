@@ -99,6 +99,7 @@
   "machine_not_found": "マシンが見つかりません",
   "no_mac": "この Persona サーバーにはまだ Mac がありません。",
   "no_machine": "この Persona サーバーにはまだコンピューターがありません。",
+  "machine_limit": "選択できるコンピューターは {count} 台までです。別のコンピューターをオンにする前に 1 台オフにしてください。",
   "turn_on_title": "「{name}」をオンにしますか？",
   "turn_on": "オンにする",
   "remove_item": "{item}を削除",

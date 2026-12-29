@@ -661,7 +661,8 @@ function EffortFieldControl({
 
 /** A list of texts (each removable, more added), or of choices (each one pressed in or out). */
 /** A list of the hub's machines (format machine): a switch per machine of the systems the field names, by name and how
- *  it is, in effect at once; a value naming no machine still shows, to be turned off. */
+ *  it is, in effect at once; a value naming no machine still shows, to be turned off. A maximum of one replaces the
+ *  current machine, like a single choice; a larger maximum stops at the limit. */
 function MachineSwitches({ field: f, path, draft, onSaveNow, computers, nodes, id }: Pick<FieldProps, "field" | "path" | "draft" | "onSaveNow" | "computers"> & { nodes?: ExtensionNodeState[]; id: string }) {
   const all = useStore((s) => s.machines);
   const items = listItems(draft, path, f);
@@ -670,12 +671,18 @@ function MachineSwitches({ field: f, path, draft, onSaveNow, computers, nodes, i
   const unknown = items.filter((x) => !all.some((m) => m.id === x));
   // x-confirm: a machine waiting on it before it is turned on (turning one off is not asked).
   const [asking, setAsking] = useState<{ id: string; name: string } | null>(null);
+  const max = f.max_items;
   const save = (mid: string, on: boolean) => {
-    const next = items.filter((x) => x !== mid);
-    if (on) next.push(mid);
+    let next = items.filter((x) => x !== mid);
+    if (on) {
+      if (max === 1) next = [mid];
+      else if (max !== undefined && next.length >= max) return;
+      else next.push(mid);
+    }
     onSaveNow(path, next.length ? next : undefined);
   };
   const flip = (mid: string, name: string, on: boolean) => (asksFirst(f, on) ? setAsking({ id: mid, name }) : save(mid, on));
+  const atMax = max !== undefined && max > 1 && items.length >= max;
   // The field picking where the plugin's program runs: a machine switched on says how the program is there.
   const status = (m: (typeof machines)[number]) =>
     nodes && items.includes(m.id) ? `${m.online ? t("settings-extensions.online") : t("settings-extensions.offline")} · ${nodeProgramStatus(nodes.find((n) => n.machine_id === m.id))}` : machineStatus(m, computers);
@@ -683,15 +690,19 @@ function MachineSwitches({ field: f, path, draft, onSaveNow, computers, nodes, i
   if (!rows.length) return <p className="text-tree-row text-ink-3">{os.join() === "darwin" ? t("settings-extensions.no_mac") : t("settings-extensions.no_machine")}</p>;
   return (
     <div id={id} role="group" className="flex flex-col divide-y divide-line rounded-control shadow-hairline">
-      {rows.map((r) => (
-        <div key={r.id} className="flex items-center gap-3 px-3 py-2">
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-meta text-ink">{r.name}</p>
-            <p className="truncate text-submeta text-ink-3">{r.status}</p>
+      {rows.map((r) => {
+        const on = items.includes(r.id);
+        return (
+          <div key={r.id} className="flex items-center gap-3 px-3 py-2">
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-meta text-ink">{r.name}</p>
+              <p className="truncate text-submeta text-ink-3">{r.status}</p>
+            </div>
+            <Switch on={on} disabled={!on && atMax} onChange={(x) => flip(r.id, r.name, x)} label={r.name} />
           </div>
-          <Switch on={items.includes(r.id)} onChange={(on) => flip(r.id, r.name, on)} label={r.name} />
-        </div>
-      ))}
+        );
+      })}
+      {atMax && <p role="status" className="px-3 py-2 text-submeta text-ink-3">{t("settings-extensions.machine_limit", { count: max })}</p>}
       <TurnOnDialog name={asking?.name ?? null} sentence={f.confirm} onCancel={() => setAsking(null)} onConfirm={() => { if (asking) save(asking.id, true); setAsking(null); }} />
     </div>
   );

@@ -101,6 +101,7 @@
   "machine_not_found": "Machine not found",
   "no_mac": "No Macs on this Persona server yet.",
   "no_machine": "No computers on this Persona server yet.",
+  "machine_limit": "You can choose up to {count} computers. Turn one off before turning on another.",
   "turn_on_title": "Turn on “{name}”?",
   "turn_on": "Turn on",
   "remove_item": "Remove {item}",
