@@ -148,7 +148,7 @@ func TestExtensionRowsNameTodosTheExtensionIsShown(t *testing.T) {
 	// what the owner's app reads on the row and, for the Core detail, on the task
 	wants := map[string][2][]string{
 		"row_after":      {{".prerequisites[].title", ".prerequisites[].todo_id"}, nil},
-		"row_split":      {{".split_from"}, nil},
+		"row_split":      {{".split_from"}, {".split_from"}},
 		"row_covered":    {{".covered_by"}, nil},
 		"row_superseded": {{".view.line.args.todo_id", ".view.line.args.todo_title"}, nil},
 		"row_handoff": {{".primary_wait.handoff_todo_id", ".primary_wait.todo_id", ".primary_wait.waiting_on", ".supervision.parked.handoff.title",
@@ -156,7 +156,7 @@ func TestExtensionRowsNameTodosTheExtensionIsShown(t *testing.T) {
 			".wait.handoff_todo_id", ".wait.waiting_on"},
 			{".supervision.parked.handoff.title", ".supervision.parked.handoff.todo_id", ".supervision.reviews[].handoff.target.title", ".supervision.reviews[].handoff.target.todo_id"}},
 		"row_follow_up": {{".supervision.reviews[].follow_up_todo_id"}, {".supervision.reviews[].follow_up_todo_id"}},
-		"row_merged":    {{".cancelled_reason", ".done_reason", ".merged_into"}, {".cancelled_reason", ".done_reason"}},
+		"row_merged":    {{".cancelled_reason", ".done_reason", ".merged_into"}, {".cancelled_reason", ".done_reason", ".merged_into"}},
 		"row_findings":  {findingNames, findingNames},
 		"row_brief":     {{".brief.distinct_from[].todo_id"}, {".brief.distinct_from[].todo_id"}},
 	}
