@@ -1,5 +1,139 @@
 #if os(iOS)
 import SwiftUI
+import PersonaWire
+
+/// Reads a project's lessons through the same visibility gate and single-flight coalescing as project memory:
+/// at most one read in flight plus one trailing re-read, and a hidden page only remembers refreshes until it returns.
+@MainActor
+@Observable
+final class KBProjectLessonsModel {
+    private(set) var list: KBProjectLessonsList?
+
+    private var gate = KBProjectRefreshGate()
+    private var hasLoadedScope = false
+    private var projectID = ""
+    private var api: APIClient?
+    private var loadToken = 0
+    private var activeLoadToken: Int?
+    private var loadGeneration = 0
+    private var trailingLoad = false
+
+    func activate(projectID: String, api: APIClient?) async {
+        let sameScope = isSameScope(projectID: projectID, api: api)
+        if sameScope {
+            self.projectID = projectID
+            self.api = api
+            if hasLoadedScope || activeLoadToken != nil { return }
+        }
+        await load(projectID: projectID, api: api)
+    }
+
+    func requestRefresh(projectID: String, api: APIClient?) async {
+        let sameScope = isSameScope(projectID: projectID, api: api)
+        if sameScope {
+            self.projectID = projectID
+            self.api = api
+        } else {
+            resetScope(projectID: projectID, api: api)
+        }
+        guard api != nil else { return }
+        guard gate.request() else { return }
+        await load(projectID: projectID, api: api)
+    }
+
+    func updateVisibility(mounted: Bool? = nil, tabActive: Bool? = nil, sceneActive: Bool? = nil) async {
+        let wasVisible = gate.isVisible
+        let wasEverVisible = gate.everVisible
+        let catchUp = gate.update(mounted: mounted, tabActive: tabActive, sceneActive: sceneActive)
+        let becameVisible = gate.isVisible && !wasVisible
+        guard becameVisible, let api, !projectID.isEmpty else { return }
+        guard catchUp || wasEverVisible else { return }
+        await load(projectID: projectID, api: api)
+    }
+
+    /// Explicit read (409 conflict refresh or retry): unconditional and single-flight.
+    func load(projectID: String, api: APIClient?) async {
+        let sameScope = isSameScope(projectID: projectID, api: api)
+        if sameScope {
+            self.projectID = projectID
+            self.api = api
+        } else {
+            resetScope(projectID: projectID, api: api)
+        }
+        guard let api else { return }
+        gate.clearPending()
+        if activeLoadToken != nil && sameScope {
+            trailingLoad = true
+            return
+        }
+        await performLoad(projectID: projectID, api: api)
+    }
+
+    func apply(_ updated: KBProjectLessonsList) {
+        list = updated
+    }
+
+    private func performLoad(projectID: String, api: APIClient) async {
+        loadToken += 1
+        let token = loadToken
+        activeLoadToken = token
+        defer {
+            if activeLoadToken == token { activeLoadToken = nil }
+        }
+
+        while true {
+            trailingLoad = false
+            loadGeneration += 1
+            let generation = loadGeneration
+            do {
+                let loaded = try await api.kbProjectLessons(projectID)
+                if Task.isCancelled { return }
+                guard generation == loadGeneration else { return }
+                hasLoadedScope = true
+                list = loaded
+            } catch {
+                if Task.isCancelled || Self.isCancellation(error) { return }
+                guard generation == loadGeneration else { return }
+                hasLoadedScope = true
+                if let err = error as? APIError, err.status == 404 || err.status == 405 || err.status == 501 {
+                    // Older hub without project lessons endpoint - stay silent.
+                    list = nil
+                }
+                // Non-blocking secondary section: keep the last list on a transient failure.
+            }
+            guard trailingLoad else { return }
+        }
+    }
+
+    private func isSameScope(projectID: String, api: APIClient?) -> Bool {
+        guard projectID == self.projectID else { return false }
+        switch (api, self.api) {
+        case let (new?, old?):
+            return new.sameSettingsScope(as: old)
+        case (nil, nil):
+            return true
+        default:
+            return false
+        }
+    }
+
+    private func resetScope(projectID: String, api: APIClient?) {
+        self.projectID = projectID
+        self.api = api
+        loadGeneration += 1
+        activeLoadToken = nil
+        trailingLoad = false
+        hasLoadedScope = false
+        gate.clearPending()
+        list = nil
+    }
+
+    nonisolated static func isCancellation(_ error: Error) -> Bool {
+        if error is CancellationError { return true }
+        if let url = error as? URLError, url.code == .cancelled { return true }
+        return false
+    }
+}
 
 /// Web-aligned Project Lessons section on a Knowledge Base project page (`GET/PUT/DELETE /api/v1/kb/projects/{id}/lessons`).
 /// Silently stays hidden when a project has no lessons or when talking to an older hub that returns 404/405/501.
@@ -7,8 +141,12 @@ struct KBProjectLessonsSection: View {
     @Environment(AppModel.self) private var model
     @Environment(\.knowledgeSettingsAPI) private var api
     var projectID: String
+    var refreshToken: Int = 0
+    var pageMounted: Bool = true
+    var tabActive: Bool = true
+    var sceneActive: Bool = true
 
-    @State private var list: KBProjectLessonsList?
+    @State private var lessons = KBProjectLessonsModel()
     @State private var showAll = false
     @State private var editing: KBProjectLesson?
     @State private var draft = ""
@@ -19,10 +157,18 @@ struct KBProjectLessonsSection: View {
     static let initialLimit = 5
     static let maxLength = 200
 
+    private var resolvedAPI: APIClient? {
+        api ?? model.api?.currentAssistantSettings()
+    }
+
+    private var visibility: KBProjectVisibilitySnapshot {
+        KBProjectVisibilitySnapshot(mounted: pageMounted, tabActive: tabActive, sceneActive: sceneActive)
+    }
+
     var body: some View {
         Group {
-            if let lessons = list?.lessons, !lessons.isEmpty {
-                let visible = showAll ? lessons : Array(lessons.prefix(Self.initialLimit))
+            if let items = lessons.list?.lessons, !items.isEmpty {
+                let visible = showAll ? items : Array(items.prefix(Self.initialLimit))
                 Section {
                     ForEach(visible) { lesson in
                         lessonRow(lesson)
@@ -54,17 +200,17 @@ struct KBProjectLessonsSection: View {
                                 }
                             }
                     }
-                    if lessons.count > Self.initialLimit {
+                    if items.count > Self.initialLimit {
                         Button {
                             withAnimation(Theme.Motion.standard) { showAll.toggle() }
                         } label: {
-                            DisclosureLabel(kind: .all(lessons.count), open: showAll)
+                            DisclosureLabel(kind: .all(items.count), open: showAll)
                         }
                     }
                 } header: {
                     HStack(spacing: Theme.Space.sm) {
                         Text("Project Lessons")
-                        Text("\(lessons.count)")
+                        Text("\(items.count)")
                             .foregroundStyle(Color.secondary.opacity(0.7))
                             .monospacedDigit()
                     }
@@ -73,7 +219,21 @@ struct KBProjectLessonsSection: View {
                 }
             }
         }
-        .task(id: projectID) { await load() }
+        .task(id: projectID) {
+            await lessons.activate(projectID: projectID, api: resolvedAPI)
+        }
+        .onChange(of: refreshToken) { _, _ in
+            Task { await lessons.requestRefresh(projectID: projectID, api: resolvedAPI) }
+        }
+        .onChange(of: visibility, initial: true) { _, now in
+            Task {
+                await lessons.updateVisibility(
+                    mounted: now.mounted,
+                    tabActive: now.tabActive,
+                    sceneActive: now.sceneActive
+                )
+            }
+        }
         .sheet(item: $editing) { lesson in
             editSheet(lesson)
         }
@@ -158,17 +318,8 @@ struct KBProjectLessonsSection: View {
     }
 
     private func load() async {
-        guard let client = api ?? model.api?.currentAssistantSettings() else { return }
-        do {
-            let loaded = try await client.kbProjectLessons(projectID)
-            guard !Task.isCancelled else { return }
-            list = loaded
-        } catch let err as APIError where err.status == 404 || err.status == 405 || err.status == 501 {
-            // Older hub without project lessons endpoint — stay silent.
-            list = nil
-        } catch {
-            // Non-blocking secondary section.
-        }
+        guard let client = resolvedAPI else { return }
+        await lessons.load(projectID: projectID, api: client)
     }
 
     private func save(_ lesson: KBProjectLesson, text: String) async {
@@ -176,7 +327,7 @@ struct KBProjectLessonsSection: View {
         saving = true
         defer { saving = false }
         do {
-            list = try await client.kbUpdateProjectLesson(projectID: projectID, lessonID: lesson.id, text: text)
+            lessons.apply(try await client.kbUpdateProjectLesson(projectID: projectID, lessonID: lesson.id, text: text))
             editing = nil
             Haptics.success()
             model.toast = Toast(String(localized: "Lesson updated"), style: .success)
@@ -194,7 +345,7 @@ struct KBProjectLessonsSection: View {
         guard let client = api ?? model.api?.currentAssistantSettings() else { return }
         deleting = nil
         do {
-            list = try await client.kbDeleteProjectLesson(projectID: projectID, lessonID: lesson.id)
+            lessons.apply(try await client.kbDeleteProjectLesson(projectID: projectID, lessonID: lesson.id))
             Haptics.success()
             model.toast = Toast(String(localized: "Lesson deleted"), style: .success)
         } catch let err as APIError where err.status == 409 {

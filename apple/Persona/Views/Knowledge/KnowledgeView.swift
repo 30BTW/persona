@@ -899,6 +899,15 @@ struct KBHitRow: View {
     }
 }
 
+#if os(iOS)
+nonisolated enum KBProjectSectionMount {
+    static func shows(kind: String, horizontalSizeClass: UserInterfaceSizeClass?) -> Bool {
+        guard kind == KBKind.projects.rawValue else { return false }
+        return horizontalSizeClass == .compact || horizontalSizeClass == .regular || horizontalSizeClass == nil
+    }
+}
+#endif
+
 struct KnowledgeDetailView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.shownAsSheet) private var shownAsSheet
@@ -907,6 +916,8 @@ struct KnowledgeDetailView: View {
     @State private var pushedAgent: SessionKey?
     @Environment(\.knowledgeSettingsAPI) private var inheritedAPI
     @State private var capturedAPI: APIClient?
+    @State private var projectMemoryRefreshToken = 0
+    @State private var projectPageMounted = false
     @Environment(\.openURL) private var openURL
     var entry: KBEntry
     /// Opened from a search: the places it was found come first.
@@ -928,6 +939,7 @@ struct KnowledgeDetailView: View {
     /// The meeting whose Persona role this page follows (`HubMeetingAttendance`, #28480).
     @State private var watchedAttendance: UUID?
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.tabIsActive) private var tabIsActive
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.inDuoSplitDetail) private var inSplitDetail
     @Environment(\.dismissDuoSplitDetail) private var dismissSplitDetail
@@ -1048,9 +1060,21 @@ struct KnowledgeDetailView: View {
                 if let log = d.log, !log.isEmpty { timeline(log) }
                 KBFactsSection(facts: KBFacts.text(d.meta), edit: { factsEditor = true }, delete: { Task { await deleteFacts() } })
                 #if os(iOS)
-                if horizontalSizeClass == .regular, d.kind == KBKind.projects.rawValue {
-                    KBProjectLessonsSection(projectID: d.id)
-                    KBProjectMemorySection(projectID: d.id)
+                if KBProjectSectionMount.shows(kind: d.kind, horizontalSizeClass: horizontalSizeClass) {
+                    KBProjectLessonsSection(
+                        projectID: d.id,
+                        refreshToken: projectMemoryRefreshToken,
+                        pageMounted: projectPageMounted,
+                        tabActive: tabIsActive,
+                        sceneActive: VisibleScenePolicy.permits(scenePhase)
+                    )
+                    KBProjectMemorySection(
+                        projectID: d.id,
+                        refreshToken: projectMemoryRefreshToken,
+                        pageMounted: projectPageMounted,
+                        tabActive: tabIsActive,
+                        sceneActive: VisibleScenePolicy.permits(scenePhase)
+                    )
                 }
                 #endif
                 // Empty once the header's parts are taken out (a summary that is just the one line): no blank card.
@@ -1232,13 +1256,27 @@ struct KnowledgeDetailView: View {
                 MeetingPhotoViewer(recording: recID, item: item, api: recordingMediaAPI)
             }
         }
-        .onDisappear { stopWatchingRecording() }
+        .onAppear { projectPageMounted = true }
+        .onDisappear {
+            projectPageMounted = false
+            stopWatchingRecording()
+        }
         // Back in front: a switch made meanwhile on the web page or the Feishu card shows (the socket's hello does too).
+        // The project sections gate this by visibility: a hidden page only records the refresh for its next visit.
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active, let id = watchedAttendance { Task { await HubMeetingAttendance.shared.refresh(id) } }
+            if phase == .active {
+                // Foreground reads come from the sections' sceneActive visibility transition.
+                if let id = watchedAttendance { Task { await HubMeetingAttendance.shared.refresh(id) } }
+            }
+        }
+        .onChange(of: model.hubHellos) { _, _ in
+            projectMemoryRefreshToken += 1
         }
         #endif
-        .refreshable { await load() }
+        .refreshable {
+            projectMemoryRefreshToken += 1
+            await load()
+        }
     }
 
     // MARK: Header
