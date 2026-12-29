@@ -33,6 +33,7 @@ import {
   setToken,
 } from "./api";
 import {
+  BULK_BATCH,
   droppedChanges,
   groupNext,
   needInboxPage,
@@ -64,6 +65,7 @@ import {
   retryFailedItems,
   saveInboxPolicy,
   sendReply,
+  setAllDone,
   setDocStatus,
 } from "./inbox-writes";
 import { toast } from "../ui/atoms";
@@ -119,6 +121,7 @@ interface RecordedRequest {
   method: string;
   ifNoneMatch: string | null;
   auth: string | null;
+  body?: string | null;
   signal?: AbortSignal | null;
 }
 
@@ -154,6 +157,7 @@ function stubFetch(handler: (req: RecordedRequest, index: number) => Promise<Res
         method: (init?.method ?? "GET").toUpperCase(),
         ifNoneMatch: headers.get("If-None-Match"),
         auth: headers.get("Authorization"),
+        body: typeof init?.body === "string" ? init.body : null,
         signal: init?.signal,
       };
       requests.push(req);
@@ -1260,5 +1264,202 @@ describe("inbox credential isolation", () => {
 
     freshGate.openFirstScreenGate();
     freshInbox.resetInboxForTests();
+  });
+
+  it("aborts before POST /inbox/done fallback when credentials switch while /inbox/bulk returns 404 or 405", async () => {
+    for (const { status, action, initialDone, paired } of [
+      { status: 404, action: "done" as const, initialDone: false, paired: false },
+      { status: 405, action: "reopen" as const, initialDone: true, paired: false },
+      { status: 404, action: "dismiss" as const, initialDone: false, paired: true },
+    ]) {
+      resetInboxForTests();
+      requests = [];
+      vi.mocked(toast).mockReset();
+
+      const itemA = makeItem("shared-bulk-id", {
+        title: "Account A item",
+        version: "v1",
+        ...(initialDone ? { done_at: "2026-10-29T10:00:00Z", done_by: "user" } : {}),
+      });
+      const itemB = makeItem("shared-bulk-id", {
+        title: "Account B item",
+        version: "v1",
+        ...(initialDone ? { done_at: "2026-10-29T11:00:00Z", done_by: "user" } : {}),
+      });
+
+      setToken("synthetic-token-a");
+      stubFetch(() => jsonResponse({ items: [itemA] }));
+      await reloadInbox();
+
+      const bulkA = deferred<Response>();
+      requests = [];
+      stubFetch((req) => {
+        if (req.url.endsWith("/inbox/bulk") && req.method === "POST") return bulkA.promise;
+        if (req.url.includes("/inbox?")) return jsonResponse({ items: [itemB] });
+        if (req.url.endsWith("/inbox/done") && req.method === "POST") {
+          return jsonResponse({ changed: [itemB], unchanged: [], skipped: [] });
+        }
+        return jsonResponse({});
+      });
+
+      const pending = setAllDone([itemA], action);
+      expect(requests.filter((r) => r.url.endsWith("/inbox/bulk") && r.method === "POST")).toHaveLength(1);
+
+      if (paired) {
+        setPairedToken("synthetic-token-a");
+      } else {
+        setToken("synthetic-token-b");
+      }
+      await reloadInbox();
+      expect(getInbox().items).toHaveLength(1);
+      expect(getInbox().items[0].title).toBe("Account B item");
+
+      bulkA.resolve(jsonResponse({ error: "unsupported" }, { status }));
+      await pending;
+
+      // Fallback POST /inbox/done must never be sent after the credential owner changed.
+      expect(requests.filter((r) => r.url.endsWith("/inbox/done") && r.method === "POST")).toHaveLength(0);
+      expect(getInbox().items).toHaveLength(1);
+      expect(getInbox().items[0].title).toBe("Account B item");
+      expect(Boolean(getInbox().items[0].done_at)).toBe(initialDone);
+      expect(toast).not.toHaveBeenCalled();
+    }
+  });
+
+  it("still falls back from /inbox/bulk 404 and 405 to POST /inbox/done when the credential owner is unchanged", async () => {
+    const openItem = makeItem("legacy-done-1", { version: "v2" });
+    const doneItem = makeItem("legacy-reopen-1", {
+      version: "v3",
+      done_at: "2026-10-29T10:00:00Z",
+      done_by: "user",
+    });
+
+    setToken("synthetic-token-legacy");
+    stubFetch(() => jsonResponse({ items: [openItem, doneItem] }));
+    await reloadInbox();
+
+    // 404 on done -> falls back to POST /inbox/done with done: true.
+    requests = [];
+    stubFetch((req) => {
+      if (req.url.endsWith("/inbox/bulk") && req.method === "POST") {
+        return jsonResponse({ error: "not found" }, { status: 404 });
+      }
+      if (req.url.endsWith("/inbox/done") && req.method === "POST") {
+        return jsonResponse({
+          changed: [{ ...openItem, done_at: "2026-10-30T12:00:00Z", done_by: "user" }],
+          unchanged: [],
+          skipped: [],
+        });
+      }
+      return jsonResponse({});
+    });
+
+    await setAllDone([openItem], "done");
+    const doneFallbacks = requests.filter((r) => r.url.endsWith("/inbox/done") && r.method === "POST");
+    expect(doneFallbacks).toHaveLength(1);
+    expect(doneFallbacks[0].auth).toBe("Bearer synthetic-token-legacy");
+    expect(JSON.parse(doneFallbacks[0].body ?? "{}")).toEqual({
+      done: true,
+      items: [{ id: "legacy-done-1", version: "v2" }],
+    });
+    expect(getInbox().items.find((it) => it.id === "legacy-done-1")?.done_at).toBe("2026-10-30T12:00:00Z");
+
+    // 405 on reopen -> falls back to POST /inbox/done with done: false.
+    requests = [];
+    stubFetch((req) => {
+      if (req.url.endsWith("/inbox/bulk") && req.method === "POST") {
+        return jsonResponse({ error: "method not allowed" }, { status: 405 });
+      }
+      if (req.url.endsWith("/inbox/done") && req.method === "POST") {
+        return jsonResponse({
+          changed: [{ ...doneItem, done_at: null, done_by: null }],
+          unchanged: [],
+          skipped: [],
+        });
+      }
+      return jsonResponse({});
+    });
+
+    await setAllDone([doneItem], "reopen");
+    const reopenFallbacks = requests.filter((r) => r.url.endsWith("/inbox/done") && r.method === "POST");
+    expect(reopenFallbacks).toHaveLength(1);
+    expect(reopenFallbacks[0].auth).toBe("Bearer synthetic-token-legacy");
+    expect(JSON.parse(reopenFallbacks[0].body ?? "{}")).toEqual({
+      done: false,
+      items: [{ id: "legacy-reopen-1", version: "v3" }],
+    });
+    expect(getInbox().items.find((it) => it.id === "legacy-reopen-1")?.done_at).toBeNull();
+  });
+
+  it("stops multi-batch bulk fallback immediately when credentials switch mid-batch or mid-fallback", async () => {
+    const manyItems = Array.from({ length: BULK_BATCH + 1 }, (_, i) => makeItem(`batch-item-${i}`, { version: "v1" }));
+    const accountBItem = makeItem("batch-item-0", { title: "Account B untouched", version: "v1" });
+
+    // Case 1: switch happens while batch 1 /inbox/bulk is in flight (405) -> 0 /inbox/done calls and 0 batch 2 calls.
+    setToken("synthetic-token-a");
+    stubFetch(() => jsonResponse({ items: manyItems }));
+    await reloadInbox();
+
+    const batch1Bulk = deferred<Response>();
+    requests = [];
+    stubFetch((req) => {
+      if (req.url.endsWith("/inbox/bulk") && req.method === "POST") return batch1Bulk.promise;
+      if (req.url.includes("/inbox?")) return jsonResponse({ items: [accountBItem] });
+      return jsonResponse({ changed: [], unchanged: [], skipped: [] });
+    });
+
+    const pCase1 = setAllDone(manyItems, "done");
+    expect(requests.filter((r) => r.url.endsWith("/inbox/bulk") && r.method === "POST")).toHaveLength(1);
+
+    setToken("synthetic-token-b");
+    await reloadInbox();
+    batch1Bulk.resolve(jsonResponse({ error: "method not allowed" }, { status: 405 }));
+    await pCase1;
+
+    expect(requests.filter((r) => r.url.endsWith("/inbox/bulk") && r.method === "POST")).toHaveLength(1);
+    expect(requests.filter((r) => r.url.endsWith("/inbox/done") && r.method === "POST")).toHaveLength(0);
+    expect(getInbox().items).toHaveLength(1);
+    expect(getInbox().items[0].title).toBe("Account B untouched");
+    expect(getInbox().items[0].done_at).toBeUndefined();
+    expect(toast).not.toHaveBeenCalled();
+
+    // Case 2: batch 1 enters /inbox/done under Account A, then credentials switch while /inbox/done is in flight -> batch 2 must never start.
+    resetInboxForTests();
+    vi.mocked(toast).mockReset();
+    setToken("synthetic-token-a");
+    stubFetch(() => jsonResponse({ items: manyItems }));
+    await reloadInbox();
+
+    const batch1Fallback = deferred<Response>();
+    requests = [];
+    stubFetch((req) => {
+      if (req.url.endsWith("/inbox/bulk") && req.method === "POST") {
+        return jsonResponse({ error: "not found" }, { status: 404 });
+      }
+      if (req.url.endsWith("/inbox/done") && req.method === "POST") {
+        return batch1Fallback.promise;
+      }
+      if (req.url.includes("/inbox?")) return jsonResponse({ items: [accountBItem] });
+      return jsonResponse({ changed: [], unchanged: [], skipped: [] });
+    });
+
+    const pCase2 = setAllDone(manyItems, "done");
+    await vi.waitFor(() => {
+      expect(requests.filter((r) => r.url.endsWith("/inbox/done") && r.method === "POST")).toHaveLength(1);
+    });
+    expect(requests.filter((r) => r.url.endsWith("/inbox/done") && r.method === "POST")[0].auth).toBe("Bearer synthetic-token-a");
+
+    setToken("synthetic-token-b");
+    await reloadInbox();
+    batch1Fallback.resolve(jsonResponse({ changed: manyItems.slice(0, BULK_BATCH), unchanged: [], skipped: [] }));
+    await pCase2;
+
+    // Only batch 1 ran under Account A; batch 2 must not fire /inbox/bulk or /inbox/done under Account B.
+    expect(requests.filter((r) => r.url.endsWith("/inbox/bulk") && r.method === "POST")).toHaveLength(1);
+    expect(requests.filter((r) => r.url.endsWith("/inbox/done") && r.method === "POST")).toHaveLength(1);
+    expect(getInbox().items).toHaveLength(1);
+    expect(getInbox().items[0].title).toBe("Account B untouched");
+    expect(getInbox().items[0].done_at).toBeUndefined();
+    expect(toast).not.toHaveBeenCalled();
   });
 });

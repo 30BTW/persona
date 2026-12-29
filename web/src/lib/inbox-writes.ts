@@ -41,19 +41,23 @@ import {
 
 export { bulkMessage };
 
-async function bulkOne(action: BulkAction, targets: InboxItem[], manager: string | undefined): Promise<BulkResult> {
+async function bulkOne(action: BulkAction, targets: InboxItem[], manager: string | undefined, owner: string): Promise<BulkResult> {
   const items = targets.map((it) => ({ id: it.id, version: it.version }));
   const headers = itemHeaders(manager);
   try {
     return await api<BulkResult>("/inbox/bulk", { method: "POST", json: { action, items }, headers });
   } catch (e) {
     if (!(e instanceof ApiError) || (e.status !== 404 && e.status !== 405)) throw e;
+    if (owner !== readCredentialOwner()) return { changed: [], unchanged: [], skipped: [] };
     return api<BulkResult>("/inbox/done", { method: "POST", json: { done: action !== "reopen", items }, headers });
   }
 }
 
-async function bulkBatches(targets: InboxItem[], send: (items: InboxItem[], manager?: string) => Promise<BulkResult>) {
-  const owner = readCredentialOwner();
+async function bulkBatches(
+  targets: InboxItem[],
+  send: (items: InboxItem[], manager: string | undefined, owner: string) => Promise<BulkResult>,
+  owner = readCredentialOwner(),
+) {
   const byManager = new Map<string, InboxItem[]>();
   for (const it of targets) {
     const m = otherManager(it.manager) ?? "";
@@ -68,7 +72,7 @@ async function bulkBatches(targets: InboxItem[], send: (items: InboxItem[], mana
       if (owner !== readCredentialOwner()) break;
       const items = list.slice(i, i + BULK_BATCH);
       try {
-        out.push({ items, ok: true, answer: await send(items, m || undefined) });
+        out.push({ items, ok: true, answer: await send(items, m || undefined, owner) });
       } catch (error) {
         out.push({ items, ok: false, error });
       }
@@ -78,7 +82,9 @@ async function bulkBatches(targets: InboxItem[], send: (items: InboxItem[], mana
 }
 
 async function bulkRequest(action: BulkAction, targets: InboxItem[]): Promise<BulkOutcome> {
-  const sent = await bulkBatches(targets, (items, manager) => bulkOne(action, items, manager));
+  const owner = readCredentialOwner();
+  const sent = await bulkBatches(targets, (items, manager, batchOwner) => bulkOne(action, items, manager, batchOwner), owner);
+  if (owner !== readCredentialOwner()) return { result: { changed: [], unchanged: [], skipped: [] }, failed: [] };
   const result: BulkResult = { changed: [], unchanged: [], skipped: [] };
   const failed: BulkOutcome["failed"] = [];
   sent.forEach((s) => {
@@ -89,7 +95,7 @@ async function bulkRequest(action: BulkAction, targets: InboxItem[]): Promise<Bu
     result.unchanged.push(...(r.unchanged ?? []));
     for (const skip of r.skipped ?? []) result.skipped.push({ ...skip, manager: skip.manager ?? own.get(skip.id) });
   });
-  if (failed.length === sent.length) throw failed[0].error;
+  if (failed.length && failed.length === sent.length) throw failed[0].error;
   return { result, failed };
 }
 
@@ -102,7 +108,7 @@ export async function retryFailedItems(targets: InboxItem[]): Promise<void> {
   const owner = readCredentialOwner();
   const batches = await bulkBatches(targets, (items, manager) => api<BulkResult>("/inbox/bulk", {
     method: "POST", headers: itemHeaders(manager), json: { action: "retry", ids: items.map((item) => item.id) },
-  }));
+  }), owner);
   if (owner !== readCredentialOwner()) return;
   const totals = { queued: 0, unchanged: 0, skipped: 0, failed: 0 };
   for (const batch of batches) {
