@@ -927,10 +927,12 @@ func (s *Service) broadcastFeedItem(ctx context.Context, conversation string, it
 	}
 	ev := assistantwire.FeedEvent{Conversation: conversation, Item: item, Type: assistantwire.FeedItemChanged}
 	if item.Kind == feedPlan || item.Kind == feedTask {
-		plans := s.feedPlans(ctx, []FeedItem{item})
-		cards, err := s.taskCards(records.OptionalInventory(ctx), []FeedItem{item}, plans)
-		if err != nil {
-			cards = nil
+		projCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		plans := s.feedPlans(projCtx, []FeedItem{item})
+		var cards []TaskCard
+		if projCtx.Err() == nil && s.todosLoaded() {
+			cards, _ = s.taskCards(records.OptionalInventory(projCtx), []FeedItem{item}, plans)
 		}
 		ev.TimelineEntries = feed.LiveTimelineEntries(item, plans, cards)
 	}
@@ -1024,13 +1026,12 @@ func (s *Service) feedPlans(ctx context.Context, items []FeedItem, refs ...strin
 	if len(ids) == 0 {
 		return plans
 	}
-	rows, err := s.tasks.planBook.ByID(ctx, s.store(), ids)
-	if err != nil {
+	if rows, err := s.tasks.planBook.ByID(ctx, s.store(), ids); err != nil {
 		s.logf("feed: read %d plans: %v", len(ids), err)
-		return plans
-	}
-	for _, row := range rows {
-		plans[row.ID] = planFromRow(row)
+	} else {
+		for _, row := range rows {
+			plans[row.ID] = planFromRow(row)
+		}
 	}
 	return plans
 }

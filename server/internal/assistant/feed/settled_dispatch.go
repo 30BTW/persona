@@ -3,6 +3,7 @@ package feed
 import (
 	"bytes"
 	"encoding/json"
+	"strings"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/timelinewire"
@@ -36,11 +37,42 @@ func timelinePlanTaskBlocked(task timelinePlanTaskEvidence, facts *timelinewire.
 			facts.Pending = true
 		}
 	}
+	timelineApplyAudience(task.Audience, facts, false)
 	if task.UserRequested || task.OwnerRequestedVerified || task.OwnerDelivery || task.OwnerStarted ||
-		task.OwnerStep != "" || task.Audience == "human" || task.OwnerReferenced || timelineRawPresent(task.OwnerReference) {
+		task.OwnerStep != "" || task.OwnerReferenced || timelineRawPresent(task.OwnerReference) {
 		facts.OwnerContent = true
 	}
 	return facts.Blocked()
+}
+
+// timelineTaskCardBlocked requires an explicitly confirmed autonomous live audience and no owner-request flag so
+// legacy tasks without audience evidence and tasks edited to "human" or owner-requested stay outside background groups.
+func timelineTaskCardBlocked(card assistantwire.TaskCard, facts *timelinewire.SafetyFacts) bool {
+	blocked := timelineApplyAudience(card.Audience, facts, true)
+	if card.OwnerRequested {
+		facts.OwnerContent = true
+		blocked = true
+	}
+	return blocked
+}
+
+func timelineApplyAudience(audience string, facts *timelinewire.SafetyFacts, requireConfirmed bool) bool {
+	switch strings.TrimSpace(audience) {
+	case "autonomous":
+		return false
+	case "":
+		if requireConfirmed {
+			facts.Unknown = true
+			return true
+		}
+		return false
+	case "human":
+		facts.OwnerContent = true
+		return true
+	default:
+		facts.Unknown = true
+		return true
+	}
 }
 
 // timelineRawPresent reports whether an optional JSON member carries a value: absent, null and the empty string do not.

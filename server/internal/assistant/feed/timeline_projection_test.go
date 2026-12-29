@@ -24,7 +24,7 @@ type timelineTestPlan struct {
 }
 
 func timelineTaskCard(todoID, planID string, index int, state string) assistantwire.TaskCard {
-	return assistantwire.TaskCard{ID: "card:" + todoID + planID, TodoID: todoID, PlanID: planID, Index: &index, State: state}
+	return assistantwire.TaskCard{ID: "card:" + todoID + planID, TodoID: todoID, PlanID: planID, Index: &index, State: state, Audience: "autonomous"}
 }
 
 func timelineProject(t *testing.T, item assistantwire.FeedItem, plans map[string]timelineTestPlan,
@@ -81,8 +81,12 @@ func TestTimelineDispatchAndPlanEvidenceFailsClosed(t *testing.T) {
 		wantLock  timelinewire.TimelineLockReason
 	}{
 		{
-			name: "settled task", item: taskItem, cards: []assistantwire.TaskCard{{TodoID: "todo-1", State: "done"}},
+			name: "settled task", item: taskItem, cards: []assistantwire.TaskCard{{TodoID: "todo-1", State: "done", Audience: "autonomous"}},
 			wantClass: timelinewire.TimelineEntryClassSettledDispatch, wantElig: timelinewire.TimelineEligibilityMovable,
+		},
+		{
+			name: "legacy empty audience task stays outside", item: taskItem, cards: []assistantwire.TaskCard{{TodoID: "todo-1", State: "done"}},
+			wantClass: timelinewire.TimelineEntryClassActiveTaskCard, wantElig: timelinewire.TimelineEligibilityLockedOutside, wantLock: timelinewire.TimelineLockReasonUnknown,
 		},
 		{
 			name: "working task", item: taskItem, cards: []assistantwire.TaskCard{{TodoID: "todo-1", State: "working"}},

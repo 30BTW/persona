@@ -28,7 +28,7 @@ const TimelineMetaQuery = timelinewire.MetaQuery
 func TimelineEntries[P any](items []assistantwire.FeedItem, plans map[string]P,
 	todoCards []assistantwire.TaskCard) []timelinewire.TimelineEntryMeta {
 	planEvidence := timelineDecodePlans(plans)
-	planCards := map[string]map[int]assistantwire.TaskCard{}
+	planCards := map[string]map[int][]assistantwire.TaskCard{}
 	byTodo := map[string][]assistantwire.TaskCard{}
 	for _, c := range todoCards {
 		if c.TodoID != "" {
@@ -36,9 +36,9 @@ func TimelineEntries[P any](items []assistantwire.FeedItem, plans map[string]P,
 		}
 		if c.PlanID != "" && c.Index != nil {
 			if planCards[c.PlanID] == nil {
-				planCards[c.PlanID] = map[int]assistantwire.TaskCard{}
+				planCards[c.PlanID] = map[int][]assistantwire.TaskCard{}
 			}
-			planCards[c.PlanID][*c.Index] = c
+			planCards[c.PlanID][*c.Index] = append(planCards[c.PlanID][*c.Index], c)
 		}
 	}
 
@@ -103,7 +103,7 @@ func timelineEntryMeta(it assistantwire.FeedItem, class timelinewire.TimelineEnt
 }
 
 func timelineItemFacts(it assistantwire.FeedItem, plans map[string]*timelinePlanEvidence,
-	planCards map[string]map[int]assistantwire.TaskCard,
+	planCards map[string]map[int][]assistantwire.TaskCard,
 	byTodo map[string][]assistantwire.TaskCard) (timelinewire.TimelineEntryClass, timelinewire.SafetyFacts) {
 	facts := timelineOwnerSourceFacts(it.Body)
 	switch it.Kind {
@@ -199,7 +199,7 @@ func timelineDecodePlans[P any](plans map[string]P) map[string]*timelinePlanEvid
 }
 
 func timelinePlanFacts(it assistantwire.FeedItem, plans map[string]*timelinePlanEvidence,
-	planCards map[string]map[int]assistantwire.TaskCard,
+	planCards map[string]map[int][]assistantwire.TaskCard,
 	facts *timelinewire.SafetyFacts) (timelinewire.TimelineEntryClass, timelinewire.SafetyFacts) {
 	class := timelinewire.TimelineEntryClassActiveTaskCard
 	plan, ok := plans[it.Ref]
@@ -225,16 +225,21 @@ func timelinePlanFacts(it assistantwire.FeedItem, plans map[string]*timelinePlan
 			if timelinePlanTaskBlocked(task, facts) {
 				settled = false
 			}
-			card, present := cards[index]
-			if !present {
+			slotCards := cards[index]
+			if len(slotCards) == 0 {
 				// Every non-skipped task needs current evidence. In particular a reused todo omitted from this plan's
 				// cards cannot be declared settled merely because the plan was dismissed.
 				facts.Unknown = true
 				settled = false
 				continue
 			}
-			if !timelineApplyTaskState(facts, card.State) {
-				settled = false
+			for _, card := range slotCards {
+				if !timelineApplyTaskState(facts, card.State) {
+					settled = false
+				}
+				if timelineTaskCardBlocked(card, facts) {
+					settled = false
+				}
 			}
 		}
 		if expected == 0 {
@@ -273,6 +278,9 @@ func timelineTaskFacts(it assistantwire.FeedItem, plans map[string]*timelinePlan
 	settled := true
 	for _, c := range cards {
 		if !timelineApplyTaskState(facts, c.State) {
+			settled = false
+		}
+		if timelineTaskCardBlocked(c, facts) {
 			settled = false
 		}
 		if c.PlanID == "" || c.Index == nil {
@@ -487,6 +495,9 @@ func timelineRoutedFacts(it assistantwire.FeedItem, byTodo map[string][]assistan
 		facts.OwnerContent = true
 	}
 	if timelineIsInboxForward(body.ForwardStatus, body.InboxItem, body.Text) {
+		for _, c := range byTodo[it.Ref] {
+			timelineTaskCardBlocked(c, facts)
+		}
 		return timelineForwardFacts(body.ForwardStatus, body.Text, facts)
 	}
 	if body.From != "" && body.From != "assistant" {
@@ -513,11 +524,14 @@ func timelineRoutedFacts(it assistantwire.FeedItem, byTodo map[string][]assistan
 	cards := byTodo[it.Ref]
 	if it.Ref == "" || len(cards) == 0 {
 		facts.Unknown = true
-		return class, *facts
+		return timelinewire.TimelineEntryClassActiveTaskCard, *facts
 	}
 	settled := true
 	for _, c := range cards {
 		if !timelineApplyTaskState(facts, c.State) {
+			settled = false
+		}
+		if timelineTaskCardBlocked(c, facts) {
 			settled = false
 		}
 	}

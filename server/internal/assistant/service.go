@@ -1553,7 +1553,7 @@ func (s *Service) sessionsMuted(ctx context.Context, machine string) ([]proto.Se
 	return list, muted, err
 }
 func (s *Service) sessionsMutedWithCompleteness(ctx context.Context, machine string) ([]proto.Session, map[string]bool, bool, error) {
-	if list, muted, complete, ok, err := s.localSessionsComplete(machine); ok {
+	if list, muted, complete, ok, err := s.localSessionsComplete(ctx, machine); ok {
 		return list, muted, complete, err
 	}
 	var res struct {

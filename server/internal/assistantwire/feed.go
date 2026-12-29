@@ -125,4 +125,8 @@ type TaskCard struct {
 	Reason    string `json:"reason,omitempty"`
 	ReceiptID string `json:"receipt_id,omitempty"`
 	ReportID  string `json:"report_id,omitempty"`
+	// Audience and OwnerRequested reflect the live to-do's owner-facing flags so timeline projection sees updates
+	// made after a plan was created. Older clients ignore these optional fields.
+	Audience       string `json:"audience,omitempty"`
+	OwnerRequested bool   `json:"owner_requested,omitempty"`
 }
