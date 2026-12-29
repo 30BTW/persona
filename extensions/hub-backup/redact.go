@@ -269,7 +269,7 @@ func redactIPv6Candidate(cand string) (string, bool) {
 		return "[REDACTED_HOST]", true
 	}
 	idx := strings.LastIndexByte(cand, ':')
-	if idx <= 0 || cand[idx-1] == ':' || idx == len(cand)-1 {
+	if idx <= 0 || idx == len(cand)-1 {
 		return "", false
 	}
 	portStr := cand[idx+1:]

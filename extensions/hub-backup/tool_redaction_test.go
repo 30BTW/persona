@@ -1192,3 +1192,70 @@ func TestRedactToolTextIPv6DelimiterWhitelistAndPortOverflow(t *testing.T) {
 		})
 	}
 }
+
+func TestRedactToolTextIPv6DoubleColonTerminatedWithPort(t *testing.T) {
+	cases := []struct {
+		name     string
+		input    string
+		want     string
+		leaks    []string
+		preserve []string
+	}{
+		{
+			name:     "double_colon_terminated_valid_port",
+			input:    `2001:db8:::443`,
+			want:     `[REDACTED_HOST]`,
+			leaks:    []string{"2001", "db8", "443"},
+			preserve: []string{`[REDACTED_HOST]`},
+		},
+		{
+			name:     "double_colon_terminated_overflow_port",
+			input:    `2001:db8:::70000`,
+			want:     `[REDACTED_HOST]:70000`,
+			leaks:    []string{"2001", "db8"},
+			preserve: []string{`[REDACTED_HOST]:70000`},
+		},
+		{
+			name:     "double_colon_terminated_zero_port",
+			input:    `2001:db8:::0`,
+			want:     `[REDACTED_HOST]:0`,
+			leaks:    []string{"2001", "db8"},
+			preserve: []string{`[REDACTED_HOST]:0`},
+		},
+		{
+			name:     "fe80_double_colon_terminated_with_port",
+			input:    `fe80:::22`,
+			want:     `[REDACTED_HOST]`,
+			leaks:    []string{"fe80", "22"},
+			preserve: []string{`[REDACTED_HOST]`},
+		},
+		{
+			name:     "label_prefix_double_colon_terminated_overflow_port",
+			input:    `error:host:2001:db8:::70000`,
+			want:     `error:host:[REDACTED_HOST]:70000`,
+			leaks:    []string{"2001", "db8"},
+			preserve: []string{`error:host:[REDACTED_HOST]:70000`},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := RedactToolText(tc.input)
+			if got != tc.want {
+				t.Fatalf("RedactToolText(%q) = %q, want %q", tc.input, got, tc.want)
+			}
+			for _, leak := range tc.leaks {
+				if strings.Contains(got, leak) {
+					t.Errorf("RedactToolText leaked %q in %q", leak, got)
+				}
+			}
+			for _, keep := range tc.preserve {
+				if !strings.Contains(got, keep) {
+					t.Errorf("RedactToolText dropped %q in %q", keep, got)
+				}
+			}
+			if again := RedactToolText(got); again != got {
+				t.Fatalf("RedactToolText is not idempotent: once=%q twice=%q", got, again)
+			}
+		})
+	}
+}
