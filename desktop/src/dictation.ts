@@ -169,6 +169,13 @@ export class DesktopDictation {
     this.clear(child);
     this.killNow(child, false);
   }
+  interrupt(): void {
+    const child = this.child;
+    if (!child) return;
+    this.clear(child);
+    this.killNow(child, false);
+    this.send({ type: "done", text: "" });
+  }
   private killNow(child: ChildProcessWithoutNullStreams, alreadyExited: boolean): void {
     if (alreadyExited || child.exitCode != null || child.signalCode != null) return;
     try { child.kill("SIGKILL"); } catch {}
@@ -209,6 +216,7 @@ export class DesktopDictation {
     if (this.child !== child) return;
     this.child = undefined;
     this.stopping = false;
+    this.latest = "";
     if (this.timer) clearTimeout(this.timer);
     this.timer = undefined;
     const dispose = this.disposeChild;

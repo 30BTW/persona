@@ -34,6 +34,92 @@ test("cancellation silences later events and unavailable helpers stay hidden", (
   assert.equal(child.killed, true); assert.deepEqual(events, []);
   assert.equal(new DesktopDictation(() => {}, "missing", undefined, () => false).start(), false);
 });
+test("interrupt kills the active helper, emits a single empty done, cancels pending timers, and ignores idle or late events", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const children: FakeChild[] = [];
+  const events: object[] = [];
+  const controller = new DesktopDictation(
+    e => events.push(e),
+    "helper",
+    () => {
+      const child = new FakeChild();
+      children.push(child);
+      return child as unknown as ChildProcessWithoutNullStreams;
+    },
+    () => true,
+  );
+
+  // Idle interrupt must emit nothing.
+  controller.interrupt();
+  assert.deepEqual(events, []);
+
+  // Active session with interim text settles once with empty done and suppresses late output/exit.
+  assert.equal(controller.start("en-US"), true);
+  const first = children[0]!;
+  first.emitEvent({ type: "ready" });
+  first.emitEvent({ type: "transcript", text: "spoken draft", final: false });
+  controller.interrupt();
+  controller.interrupt();
+  first.emitEvent({ type: "transcript", text: "late text", final: true });
+  first.emitEvent({ type: "done", text: "late done" });
+  first.emit("exit", 0, null);
+  first.emit("close", 0, null);
+  t.mock.timers.tick(2000);
+  assert.equal(first.killed, true);
+  assert.deepEqual(first.signals, ["SIGKILL"]);
+  assert.deepEqual(events, [
+    { type: "ready" },
+    { type: "transcript", text: "spoken draft", final: false },
+    { type: "done", text: "" },
+  ]);
+
+  // Interrupt during pending stop() cancels the 1800ms fallback timer and emits done once.
+  events.length = 0;
+  assert.equal(controller.start("en-US"), true);
+  const second = children[1]!;
+  second.emitEvent({ type: "transcript", text: "stopping", final: false });
+  controller.stop();
+  controller.interrupt();
+  t.mock.timers.tick(2000);
+  assert.equal(second.killed, true);
+  assert.deepEqual(events, [
+    { type: "transcript", text: "stopping", final: false },
+    { type: "done", text: "" },
+  ]);
+
+  // Interrupt during pending exit drain timer cancels the 200ms drain timer and emits done once.
+  events.length = 0;
+  assert.equal(controller.start("en-US"), true);
+  const third = children[2]!;
+  third.emitEvent({ type: "transcript", text: "draining", final: false });
+  third.emit("exit", 0, null);
+  controller.interrupt();
+  t.mock.timers.tick(500);
+  assert.deepEqual(events, [
+    { type: "transcript", text: "draining", final: false },
+    { type: "done", text: "" },
+  ]);
+
+  // Throwing listener during interrupt must not wedge future starts.
+  let shouldThrow = true;
+  const throwingChildren: FakeChild[] = [];
+  const resilient = new DesktopDictation(
+    () => { if (shouldThrow) throw new Error("view gone"); },
+    "helper",
+    () => {
+      const child = new FakeChild();
+      throwingChildren.push(child);
+      return child as unknown as ChildProcessWithoutNullStreams;
+    },
+    () => true,
+  );
+  assert.equal(resilient.start(), true);
+  assert.throws(() => resilient.interrupt(), /view gone/);
+  assert.equal(throwingChildren[0]!.killed, true);
+  shouldThrow = false;
+  assert.equal(resilient.start(), true);
+  resilient.cancel();
+});
 test("packaged helpers live outside asar", () => {
   assert.equal(dictationHelperPath("/app/app.asar"), join("/app", "app.asar.unpacked", "dist", "native", "macos-dictation"));
 });
@@ -234,9 +320,10 @@ test("bounded state-machine interleavings preserve single-terminal and crash-vs-
   let crashTerminals = 0;
   let stopDoneTerminals = 0;
   let explicitTerminals = 0;
+  let interruptedTerminals = 0;
   let cancelledSessions = 0;
 
-  for (let run = 0; run < 60; run++) {
+  for (let run = 0; run < 80; run++) {
     let activeChild: FakeChild | undefined;
     let modelActive = false;
     let modelStopping = false;
@@ -265,7 +352,7 @@ test("bounded state-machine interleavings preserve single-terminal and crash-vs-
     );
 
     for (let step = 0; step < 12; step++) {
-      const op = nextInt(9);
+      const op = nextInt(10);
       if (op === 0) {
         const started = controller.start(step % 2 === 0 ? "en-US" : "   ");
         assert.equal(started, !modelActive);
@@ -330,6 +417,15 @@ test("bounded state-machine interleavings preserve single-terminal and crash-vs-
           stopDoneTerminals += 1;
           assert.deepEqual(emitted.at(-1), { type: "done", text: expectedText });
         }
+      } else if (op === 9) {
+        const wasActive = modelActive;
+        controller.interrupt();
+        if (wasActive) {
+          interruptedTerminals += 1;
+          completedSessions += 1;
+          assert.equal(activeChild?.killed, true);
+          assert.deepEqual(emitted.at(-1), { type: "done", text: "" });
+        }
       }
     }
     controller.cancel();
@@ -339,6 +435,7 @@ test("bounded state-machine interleavings preserve single-terminal and crash-vs-
   assert.ok(crashTerminals >= 5, `expected >=5 crash terminals, got ${crashTerminals}`);
   assert.ok(stopDoneTerminals >= 5, `expected >=5 stop/exit-0 terminals, got ${stopDoneTerminals}`);
   assert.ok(explicitTerminals >= 10, `expected >=10 explicit terminals, got ${explicitTerminals}`);
+  assert.ok(interruptedTerminals >= 5, `expected >=5 interrupted terminals, got ${interruptedTerminals}`);
   assert.ok(cancelledSessions >= 5, `expected >=5 cancelled sessions, got ${cancelledSessions}`);
 });
 
