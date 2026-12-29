@@ -6,9 +6,8 @@
 import { awaitsReply, type AgentMutes } from "../lib/agent-groups";
 import { conversationPinsOrthogonal, matchesDisplayedPinnedConversation, resolveSidebarPinnedConversations } from "../lib/assistant-conversation-pins";
 import { isBackgroundSupervisor } from "../lib/background-supervisor";
-import { conversationGroups, groupConversations, withPendingTags, type ConversationTagGroup, type GroupPreview } from "../lib/conversation-groups";
-import { autoOrigin, recentConversations, type TaskChatFallback } from "../lib/conversation-origin-reads";
-import { isContinuation } from "../lib/conversation-origin-reads";
+import { conversationGroups, derivedChatTab, groupConversations, withPendingTags, type ConversationTagGroup, type GroupPreview } from "../lib/conversation-groups";
+import { recentConversations, type TaskChatFallback } from "../lib/conversation-origin-reads";
 import { firstAndCurrent } from "../lib/persona-nav";
 import { directionExternal } from "../lib/direction-names";
 import type { DirectionFiledSession, DirectionTree } from "../lib/direction-tree";
@@ -36,11 +35,7 @@ export const NO_PLAN: RecentPlan<Session> = { waiting: NO_SESSIONS, recent: NO_S
 
 export const SIDEBAR_PRIMARY_TAB_KEY = "persona.sidebarPrimaryTab";
 
-export function derivedChatTab(chat: Session, leader: boolean, background?: string, taskChats?: TaskChatFallback) {
-  const origin = leader ? undefined : autoOrigin(chat, background, taskChats);
-  if (origin !== "task" && isContinuation(chat)) return "continuations";
-  return origin ? "tasks" : "mine";
-}
+export { derivedChatTab };
 
 /** Three-column Recent also reveals the selected chat. Hidden Waiting rows stay in Recent. */
 export function derivedRecent(chats: Session[], limit: number, current: string, separateWaiting: boolean, kindOf: (c: Session) => AlwaysKind | undefined) {
@@ -175,9 +170,12 @@ export function personaChatOrder(o: {
   // If the user hid `core/navigation.conversation-pinned-section`, pinned chats fall back cleanly to their normal groups/Recent.
   const displayedPins = showPinnedSection ? pinned : NO_SESSIONS;
   const displayedPinIds = displayedPins.map((c) => c.session_id);
+  const groupList = o.preview.groups ?? conversationGroups(a);
   const derived = o.derivedKey !== undefined;
   const own = recentConversations(
-    derived ? o.conversations.filter((c) => derivedChatTab(c, leaders.includes(c.session_id), a?.background_supervisor, o.taskChats) === "mine") : o.conversations,
+    derived ? o.conversations.filter((c) => derivedChatTab(
+      c, leaders.includes(c.session_id), a?.background_supervisor, o.taskChats, showTagGroups ? groupList : undefined, o.preview.tags,
+    ) === "mine") : o.conversations,
     a?.main,
     orthogonal ? [] : leaders,
     a?.background_supervisor,
@@ -190,7 +188,6 @@ export function personaChatOrder(o: {
   );
   const chats = withPendingTags(own, o.preview.tags);
   const groupableChats = chats;
-  const groupList = o.preview.groups ?? conversationGroups(a);
   const { groups: tagGroups, ungrouped } = showTagGroups ? groupConversations(chats, groupList) : { groups: [], ungrouped: [...chats] };
   const kindOf = o.kindOf ?? ((c: Session) => alwaysKind(c, o.mutes, o.treeRunningIds?.has(c.session_id), o.treeNeedsYouIds?.has(c.session_id)));
   // A chat filed under a direction drawn in the Pinned section is listed there, so Recent leaves it out. Only when that

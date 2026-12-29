@@ -73,6 +73,7 @@ export interface SidebarGroupHoldOptions {
   showPinnedSection?: boolean;
   /** Whether this sidebar uses the derived Mine/Tasks/Continuations split (directions stay in Mine; non-leaders must stay in Mine). */
   derived?: boolean;
+  showTagGroups?: boolean;
   /** Pre-resolved displayed pinned rows for the exact rendered `profile` snapshot (never reused during live-profile rebind). */
   displayedPins?: readonly Pick<Session, "session_id" | "machine_id">[];
 }

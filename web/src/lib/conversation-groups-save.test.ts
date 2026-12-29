@@ -457,6 +457,26 @@ describe("atomic conversation group writes", () => {
     expect("context" in hiddenPinResolved).toBe(true);
   });
 
+  it("rebinds derived spawned chat moves and removals only while the live group is visible", async () => {
+    remote.conversations = [{ ...chat("child", ["a"]), origin: "spawned" }];
+    await refreshAssistant();
+    const action = capture()!;
+    const profile = action.profile;
+    const resolve = (requiredTag?: string, showTagGroups = true) => resolveMenuGroupAction(action, profile.conversations[0], () => ({
+      profile, groups: conversationGroups(profile), chats: profile.conversations, holdOptions: { derived: true, showTagGroups },
+    }), requiredTag);
+
+    patchAssistant({ settings_revision: "next" });
+    expect(resolve("b")).toMatchObject({ context: { settingsRevision: "next" } });
+    expect(resolve()).toMatchObject({ context: { settingsRevision: "next" } });
+    expect(resolve("b", false)).toEqual({ hold: "changed" });
+    patchAssistant({ conversation_groups: [b] });
+    expect(resolve("b")).toEqual({ hold: "changed" });
+    remote.conversations = [{ ...chat("child", ["other"]), origin: "spawned" }];
+    await refreshAssistant();
+    expect(resolve("b")).toEqual({ hold: "changed" });
+  });
+
   it("blocks older-hub fallback task chats and derived non-mine transitions while preserving derived task-origin directions", async () => {
     const fallbackTask: Session = { ...chat("c-fallback", ["a"]), origin: "" };
     const dirTask: Session = { ...chat("lead-task", ["a"]), origin: "task" };

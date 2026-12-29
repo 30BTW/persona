@@ -40,6 +40,7 @@ vi.mock("../lib/ui-placements-client", async (original) => {
   };
 });
 
+import { clearGroupPreview, previewGroupWrite } from "../lib/conversation-groups";
 import { resetDirectionNames } from "../lib/direction-names";
 import { resetDirectionTree, type DirectionTree } from "../lib/direction-tree";
 import { getState, patchAssistant, refreshAssistant, reset, upsertSession } from "../lib/store";
@@ -107,6 +108,7 @@ describe("Sidebar Labs gating (sidebar-derived-nav)", () => {
 
   afterEach(() => {
     act(() => root.unmount());
+    clearGroupPreview();
     clearSidebarLocate();
     resetSidebarTimeSort();
     host.remove();
@@ -152,6 +154,41 @@ describe("Sidebar Labs gating (sidebar-derived-nav)", () => {
     await act(async () => { locateInSidebar({ key: "j:lead" }); });
     expect(panel.querySelector('[data-chat-sub-tab="mine"]')?.getAttribute("aria-checked")).toBe("true");
     expect(panel.querySelector('a[href="/persona/lead"]')).not.toBeNull();
+  });
+
+  it("moves spawned chats between a visible group and Scheduled immediately, even during hover", async () => {
+    const child = { ...conv, session_id: "child", origin: "spawned", tags: ["Work"] };
+    profile = {
+      sidebar_derived_nav: true,
+      conversation_groups: [{ tag: "Work", color: "blue" }],
+      conversations: [conv, child, { ...conv, session_id: "regular", tags: ["Work"] },
+        { ...child, session_id: "plain", tags: ["other"] }, { ...child, session_id: "bare", tags: [] }],
+    };
+    await refreshAssistant();
+    await act(async () => { root.render(<Sidebar route={{ name: "persona" }} onSearch={() => {}} onNewAgent={() => {}} />); });
+    await flush();
+    const panel = host.querySelector("[data-sidebar-chats-panel]")!;
+    const group = () => panel.querySelector('[data-tag-group="Work"]')!;
+    const tasks = () => panel.querySelector<HTMLButtonElement>('[data-chat-sub-tab="tasks"]')!;
+    const rows = () => [...panel.querySelectorAll('a[href^="/persona/"]')].map(a => a.getAttribute("href")).sort();
+    expect(group().querySelector('a[href="/persona/child"]')).not.toBeNull();
+    expect(group().querySelector("[data-conv-heading] .sr-only")?.textContent).toBe(t("conversation-groups.group_count", { name: "Work", count: 2 }));
+    expect(tasks().querySelector("span")?.textContent).toBe("2");
+    await act(async () => { tasks().click(); });
+    expect(rows()).toEqual(["/persona/bare", "/persona/plain"]);
+    const assistant = getState().assistant!;
+    await act(async () => { previewGroupWrite(assistant, undefined, [{ id: "child", tags: [] }]); });
+    expect(rows()).toEqual(["/persona/bare", "/persona/child", "/persona/plain"]);
+    await act(async () => { panel.querySelector<HTMLButtonElement>('[data-chat-sub-tab="mine"]')!.click(); });
+    expect(rows()).toEqual(["/persona/regular"]);
+    await act(async () => { host.querySelector("[data-sidebar-root]")!.dispatchEvent(new Event("pointerenter")); });
+    await act(async () => { previewGroupWrite(assistant, undefined, [{ id: "bare", tags: ["Work"] }]); });
+    expect(group().querySelectorAll('a[href^="/persona/"]')).toHaveLength(3);
+    expect(tasks().querySelector("span")?.textContent).toBe("1");
+    await act(async () => { previewGroupWrite(assistant, [], []); });
+    expect(rows()).toEqual(["/persona/regular"]);
+    await act(async () => { tasks().click(); });
+    expect(rows()).toEqual(["/persona/bare", "/persona/child", "/persona/plain"]);
   });
 
   it("lists automatic chats under Scheduled and keeps spawned continuations separate", async () => {

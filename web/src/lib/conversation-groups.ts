@@ -3,6 +3,7 @@
 // the list's order (the hub's convtags.GroupOf; rows carry no group of their own). The list, its order and its colors
 // are the hub's `conversation_groups`; a hub without them leaves the sidebar with the filter entries as plain groups.
 import { useSyncExternalStore } from "react";
+import { autoOrigin, isContinuation, type TaskChatFallback } from "./conversation-origin-reads";
 import type { AssistantInfo, ConversationGroup, ConversationGroupColor, Session } from "./types";
 
 /** In the order the clients show them; the hub's assistantwire.ConversationGroupColors. */
@@ -51,6 +52,21 @@ export function nextGroupColor(groups: readonly Pick<ConversationGroup, "color">
   return GROUP_COLORS[(groups.length + 1) % GROUP_COLORS.length];
 }
 
+function matchingGroup<T extends Pick<ConversationGroup, "tag">>(tags: readonly string[] | undefined, groups: readonly T[]) {
+  return groups.find(g => tags?.includes(g.tag));
+}
+
+/** Only a visible sidebar group can bring a spawned chat into Mine. Continuations keep their own tab. */
+export function derivedChatTab(
+  chat: Session, leader: boolean, background?: string, taskChats?: TaskChatFallback,
+  visibleGroups?: readonly ConversationGroup[], pendingTags?: GroupPreview["tags"],
+) {
+  const origin = leader ? undefined : autoOrigin(chat, background, taskChats);
+  if (origin !== "task" && isContinuation(chat)) return "continuations";
+  if (origin === "spawned" && visibleGroups && matchingGroup(pendingTags?.get(chat.session_id) ?? chat.tags, visibleGroups)) return "mine";
+  return origin ? "tasks" : "mine";
+}
+
 /**
  * Partitions conversations into the groups (in list order) and the ungrouped rest, keeping the input order (the user's
  * `conversation_order` or activity time). A chat carrying several group tags joins only the first, so no chat is drawn twice.
@@ -63,7 +79,7 @@ export function groupConversations<T extends Pick<Session, "tags">>(
   const out: ConversationTagGroup<T>[] = groups.map((g) => ({ tag: g.tag, color: g.color, items: [] }));
   const ungrouped: T[] = [];
   for (const conv of conversations) {
-    const group = out.find((g) => conv.tags?.includes(g.tag));
+    const group = matchingGroup(conv.tags, out);
     (group?.items ?? ungrouped).push(conv);
   }
   return { groups: out, ungrouped };

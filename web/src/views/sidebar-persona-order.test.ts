@@ -24,6 +24,31 @@ const chat = (id: string, minutesAgo: number, extra: Partial<Session> = {}): Ses
     ...extra,
   }) as Session;
 
+it("only promotes spawned chats with a visible group, using pending tags and groups", () => {
+  const child = chat("child", 1, { origin: "spawned", tags: ["Work"] });
+  const conversations = [
+    child, chat("plain", 2, { origin: "spawned", tags: ["other"] }), chat("bare", 3, { origin: "spawned" }),
+    chat("continued", 4, { origin: "spawned", tags: ["Work"], continued_from: "old" }),
+    chat("background", 5, { origin: "spawned", tags: ["Work"] }),
+    ...["task", "inbox", "lark_agent", "extension", "aside"].map(origin => chat(origin, 6, { origin, tags: ["Work"] })),
+  ];
+  const assistant: AssistantInfo = {
+    machine_id: "hub", main: "main", background_supervisor: "background", conversations,
+    conversation_groups: [{ tag: "Work", color: "blue" }],
+  };
+  const order = (preview = groupPreview(assistant), showTagGroups = true) => personaChatOrder({
+    assistant, conversations, preview, derivedKey: "", recentCount: 10, mutes: EMPTY_MUTES,
+    sections: { showPinnedSection: true, showTagGroups, showWaitingSection: true, showRecentSection: true },
+  });
+  expect(order().tagGroups[0].items).toEqual([child]);
+  expect(order().ungrouped).toEqual([]);
+  const pending = order({ tags: new Map([["child", []], ["bare", ["Work"]]]) });
+  expect(pending.tagGroups[0].items.map(c => c.session_id)).toEqual(["bare"]);
+  expect(pending.ungrouped).toEqual([]);
+  expect(order({ groups: [], tags: new Map() }).own).toEqual([]);
+  expect(order(undefined, false).own).toEqual([]);
+});
+
 describe("personaChatOrder with server-backed ordinary pins (#31269)", () => {
   it("resolves pinned conversations before Recent auto-task filters and caps, and renders each conversation at most once", () => {
     const conversations = [

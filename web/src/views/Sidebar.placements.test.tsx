@@ -1758,6 +1758,28 @@ describe("Sidebar and AssistantSwitcherMenu runtime placement wiring", () => {
     expect(host.querySelector(`[data-ui-placement="${NAV_CONVERSATION_DIRECTION_TODOS}"]`)).toBeNull();
   });
 
+  it("keeps grouped spawned chats in Scheduled when tag groups are hidden in derived navigation", async () => {
+    placementsState.assistant = {
+      ...placementsState.assistant,
+      sidebar_derived_nav: true,
+      features: [{ id: "sidebar_derived_nav", stage: "beta", effective: true, source: "override" }],
+      conversation_groups: [{ tag: "Work", color: "blue" }],
+      conversations: [{ ...chats[0], origin: "spawned", tags: ["Work"] }, chats[1]],
+    };
+    placementsState.value = makeSnapshot([{
+      scope: uIPlacementScope("web:regular"),
+      region_id: uIPlacementRegionID(SIDEBAR_CONVERSATIONS_REGION),
+      entries: [{ id: uIPlacementID(NAV_CONVERSATION_TAG_GROUPS), visibility: "hidden" }],
+    }], { includePhase8: true });
+    await act(async () => { root.render(<Sidebar route={{ name: "persona" }} onSearch={() => {}} onNewAgent={() => {}} />); });
+    await act(async () => { await vi.dynamicImportSettled(); });
+    const panel = host.querySelector("[data-sidebar-chats-panel]")!;
+    expect(panel.querySelector('a[href="/persona/chat-1"]')).toBeNull();
+    expect(panel.querySelector('a[href="/persona/chat-2"]')).not.toBeNull();
+    await act(async () => { panel.querySelector<HTMLButtonElement>('[data-chat-sub-tab="tasks"]')!.click(); });
+    expect(panel.querySelector('a[href="/persona/chat-1"]')).not.toBeNull();
+  });
+
   it("folds hidden Waiting and Tag Groups into Recent and keeps Forward in the sidebar's current profile and order", async () => {
     const waitingChat = {
       machine_id: "m1",

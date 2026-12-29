@@ -262,10 +262,13 @@ export function SidebarDerived({ route, onSearch: rawOnSearch, onNewAgent, onNav
     [displayedPinnedChats, assistantMachine],
   );
   const taskChats = useTaskChatFallback(allConversations, assistant?.main, background);
-  const { mainline, continuations, tasks } = useMemo(() => {
+  const groupList = useMemo(() => preview.groups ?? conversationGroups(assistant), [assistant, preview]);
+  const visibleGroups = convPlacement.showTagGroups ? groupList : undefined;
+  const { mainline, continuations, tasks, immediateIds } = useMemo(() => {
     const live = new Map(liveChats.filter((c) => c.assistant && sameManager(c.manager, manager)).map((c) => [c.session_id, c]));
     const current = (c: Session) => ({ ...c, ...live.get(c.session_id) });
     const leaderIds = new Set(leaders);
+    const immediateIds = new Set(displayedPinIds);
     const mainline: Session[] = [];
     const continuations: Session[] = [];
     const tasks: Session[] = [];
@@ -273,7 +276,7 @@ export function SidebarDerived({ route, onSearch: rawOnSearch, onNewAgent, onNav
       const leader = leaderIds.has(c.session_id);
       if (c.session_id === assistant?.main || (leader && !orthogonal)) continue;
       // A direction belongs in Mine regardless of how its conversation was created.
-      const tab = derivedChatTab(c, leader, background, taskChats);
+      const tab = derivedChatTab(c, leader, background, taskChats, visibleGroups, preview.tags);
       if (displayedPinIds.has(c.session_id)) {
         // Keep displayed pins in `mainline` so `useHeldPersonaChats` retains them in its hover-hold snapshot:
         // dragging a pinned chat into a tag group or Recent while the pointer stays inside the sidebar must
@@ -283,10 +286,14 @@ export function SidebarDerived({ route, onSearch: rawOnSearch, onNewAgent, onNav
       }
       if (tab === "continuations") continuations.push(current(c));
       else if (tab === "tasks") tasks.push(current(c));
-      else mainline.push(c);
+      else {
+        mainline.push(c);
+        // A group edit can move an existing row from Tasks during a hover hold.
+        if (!leader && c.origin?.trim() === "spawned") immediateIds.add(c.session_id);
+      }
     }
-    return { mainline, continuations: newestFirst(continuations), tasks: newestFirst(tasks) };
-  }, [allConversations, liveChats, manager, assistant?.main, background, taskChats, leaders, displayedPinIds, orthogonal]);
+    return { mainline, immediateIds, continuations: newestFirst(continuations), tasks: newestFirst(tasks) };
+  }, [allConversations, liveChats, manager, assistant?.main, background, taskChats, leaders, displayedPinIds, orthogonal, visibleGroups, preview.tags]);
   const conversationById = useMemo(
     () => new Map(allConversations.map((c) => [c.session_id, c])),
     [allConversations],
@@ -427,7 +434,7 @@ export function SidebarDerived({ route, onSearch: rawOnSearch, onNewAgent, onNav
     mutes,
     activeKey.startsWith("j:") ? activeKey.slice(2) : undefined,
     treeRunningIds,
-    displayedPinIds,
+    immediateIds,
     treeNeedsYouIds,
   );
   const canArrangeRecent = !heldMainline.compare;
@@ -444,7 +451,6 @@ export function SidebarDerived({ route, onSearch: rawOnSearch, onNewAgent, onNav
     taskChats,
   );
   // the conversation groups (#25940), as in Sidebar.tsx
-  const groupList = useMemo(() => preview.groups ?? conversationGroups(assistant), [assistant, preview]);
   const shownChats = withPendingTags(ownChats, preview.tags);
   const menuGroupChats = useMemo(
     () => (displayedPinnedChats.length > 0 ? [...displayedPinnedChats, ...shownChats] : shownChats),
@@ -454,6 +460,7 @@ export function SidebarDerived({ route, onSearch: rawOnSearch, onNewAgent, onNav
     taskChats,
     showPinnedSection: convPlacement.showPinnedSection,
     derived: true,
+    showTagGroups: convPlacement.showTagGroups,
     displayedPins: displayedPinnedChats,
   });
   const { groups: pinnedTagGroups, ungrouped: ungroupedChats } = useMemo(
