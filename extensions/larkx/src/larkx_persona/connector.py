@@ -22,7 +22,7 @@ from .agent_trusted import (
 )
 from .guest_rules import GuestRules
 from .hooks import delivery_id
-from .perspective import PerspectiveConfig, append_perspective_to_prompt, build_perspective_section
+from .perspective import PerspectiveConfig, build_perspective_section
 from .real import (
     PinPreparationError, TYPING_REACTION, HistoryUnreadableError, RateLimitedError, SendPreparationError,
     SendRejectedError, UploadError, _post_blocks, owner_reaction_keys, parse_markdown_rich_text,
@@ -1927,17 +1927,6 @@ class Connector:
         name = ((stored or {}).get("sender_name") or m.get("sender_name")
                 or self.store.name(str(m.get("sender") or "")) or "")
         return format_trusted_requester_context(m, name, trusted_scope)
-
-    def compose_guest_perspective_prompt(self, base_prompt, *, guest_review=""):
-        """Compose a guest/delegate reply prompt with opt-in Owner Perspective placed strictly after base rules."""
-        return append_perspective_to_prompt(
-            base_prompt,
-            self.perspective,
-            surface="guest",
-            reply_suffix=self.guest_suffix,
-            guest_review=guest_review,
-            log=self._log,
-        )
 
     def _agent_context(self, m, trigger=None, *, trusted_scope="", generation=None):
         """Where the request was written, for the assistant: the chat (its name, or the other person in a direct chat),

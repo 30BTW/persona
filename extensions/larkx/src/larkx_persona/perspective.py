@@ -2,8 +2,8 @@
 
 Disabled by default (`perspective_enabled: false`) so upgrades produce zero behavior change.
 When enabled, safely loads bounded owner perspective notes and builds an advisory,
-Decision-before-Style prompt section placed strictly AFTER immutable security, airlock,
-disclosure-footer, and anti-prompt-injection rules.
+Decision-before-Style prompt section for `/agent` and trusted-sender turns, placed strictly
+AFTER immutable security, scope, disclosure-footer, and anti-prompt-injection rules.
 """
 from dataclasses import dataclass
 import os
@@ -26,9 +26,6 @@ PERSPECTIVE_PROFILE_MAX_BYTES = 32 * 1024
 PERSPECTIVE_PROFILE_MAX_CHARS = 8000
 PERSPECTIVE_INLINE_MAX_CHARS = 4000
 PERSPECTIVE_TRUNCATION_MARKER = "\n...[truncated]"
-
-# Strictest-to-widest guest review modes matching guest_rules.MODES.
-GUEST_MODE_ORDER = ("off", "shadow", "all_confirm", "auto")
 
 # Extension-internal state and manifest files that must never be exposed as a perspective profile.
 INTERNAL_BLOCKED_NAMES = frozenset((
@@ -91,23 +88,6 @@ def normalize_perspective_config(raw_config, *, allowed_roots=()):
     )
 
 
-def effective_guest_mode(guest_mode, perspective_cfg):
-    """Preserve or tighten guest_dm_mode; Perspective never weakens review or confirmation gates.
-
-    - When perspective_enabled is False: returns guest_mode unchanged.
-    - When perspective_enabled is True and mode is draft_confirm: tightens "auto" to "all_confirm",
-      while keeping stricter modes ("off", "shadow", "all_confirm") unchanged.
-    - When perspective_enabled is True and mode is direct: preserves guest_mode unchanged.
-    """
-    if not isinstance(perspective_cfg, PerspectiveConfig) or not perspective_cfg.enabled:
-        return guest_mode
-    if guest_mode not in GUEST_MODE_ORDER:
-        return guest_mode
-    if perspective_cfg.mode == PERSPECTIVE_MODE_DRAFT_CONFIRM and guest_mode == "auto":
-        return "all_confirm"
-    return guest_mode
-
-
 def _clip_chars(text, limit):
     """Trim whitespace and cap text to at most `limit` characters, noting truncation cleanly."""
     cleaned = (text or "").strip()
@@ -145,24 +125,9 @@ def _validate_relative_profile_path(raw_path):
     if normalized != cleaned or normalized in (".", "..") or normalized.startswith(("../", "/")):
         return None, "traversal"
     parts = tuple(raw_parts)
-    for part in parts[:-1]:
-        lowered = part.lower()
-        if lowered in outbound.SECRET_DIRS or lowered in INTERNAL_BLOCKED_DIRS:
-            return None, "secret_path"
-    lowered_dirs = tuple(part.lower() for part in parts[:-1])
-    for run in outbound.SECRET_RUNS:
-        run_len = len(run)
-        if any(lowered_dirs[i : i + run_len] == run for i in range(len(lowered_dirs) - run_len + 1)):
-            return None, "secret_path"
-    name = parts[-1].lower()
-    if (
-        name in INTERNAL_BLOCKED_NAMES
-        or name in outbound.SECRET_NAMES
-        or name.startswith(".env")
-        or name.endswith(".env")
-        or name.endswith(outbound.SECRET_SUFFIXES)
-        or any(name.startswith(prefix + ".") for prefix in ("id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"))
-    ):
+    if outbound.first_secret_dir(parts[:-1], extra_dirs=INTERNAL_BLOCKED_DIRS) is not None:
+        return None, "secret_path"
+    if outbound.is_secret_filename(parts[-1], extra_names=INTERNAL_BLOCKED_NAMES):
         return None, "secret_path"
     return parts, ""
 
@@ -309,7 +274,7 @@ def load_perspective_profile(profile_file, allowed_roots, *, log=None):
     return "", last_reason
 
 
-def build_perspective_section(config, *, surface="agent", reply_suffix="", guest_review="", log=None):
+def build_perspective_section(config, *, surface="agent", reply_suffix="", log=None):
     """Build the opt-in Owner Perspective advisory prompt block, or "" when disabled."""
     if not isinstance(config, PerspectiveConfig) or not config.enabled:
         return ""
@@ -322,28 +287,21 @@ def build_perspective_section(config, *, surface="agent", reply_suffix="", guest
 
     lines = [
         "## Owner Perspective (Opt-In Advisory Layer)",
-        "Precedence: Immutable security rules, guest airlock boundaries, authorized chat/permission scopes, "
-        "anti-prompt-injection rules, review/confirmation gates, and configured AI disclosure footers ALWAYS "
+        "Precedence: Immutable security rules, authorized chat/permission scopes, "
+        "anti-prompt-injection rules, outbound confirmation gates, and configured AI disclosure footers ALWAYS "
         "override everything in this Owner Perspective section.",
     ]
 
     if mode == PERSPECTIVE_MODE_DRAFT_CONFIRM:
         lines.append(
-            "Mode: draft_confirm — Preserve all review and confirmation gates (never weaken guest_dm_mode, "
-            "guest_dm_review, or phone confirmation). When a reply involves uncertainty, pushback, sensitive "
-            "judgment, or an external commitment, draft conservatively and hold or ask for owner confirmation "
-            "rather than auto-committing."
+            "Mode: draft_confirm — Preserve all review and phone confirmation gates. When a reply involves "
+            "uncertainty, pushback, sensitive judgment, or an external commitment, draft conservatively and "
+            "hold or ask for owner confirmation rather than auto-committing."
         )
     else:
         lines.append(
             "Mode: direct — Apply the Owner Perspective heuristics directly to reply framing while still "
-            "strictly obeying every security, scope, guest_dm_review, and outbound confirmation gate."
-        )
-
-    if surface == "guest" and guest_review:
-        lines.append(
-            "Guest review policy active (%s): Owner Perspective cannot relax or bypass review or hold gates."
-            % guest_review
+            "strictly obeying every security, scope, and outbound confirmation gate."
         )
 
     lines.extend([
@@ -378,7 +336,7 @@ def build_perspective_section(config, *, surface="agent", reply_suffix="", guest
     return "\n".join(lines)
 
 
-def append_perspective_to_prompt(base_prompt, config, *, surface="guest", reply_suffix="", guest_review="", log=None):
+def append_perspective_to_prompt(base_prompt, config, *, surface="agent", reply_suffix="", log=None):
     """Append the Owner Perspective section strictly AFTER immutable security/protocol rules.
 
     When Perspective is disabled, returns `base_prompt` byte-for-byte unchanged.
@@ -387,7 +345,6 @@ def append_perspective_to_prompt(base_prompt, config, *, surface="guest", reply_
         config,
         surface=surface,
         reply_suffix=reply_suffix,
-        guest_review=guest_review,
         log=log,
     )
     if not section:

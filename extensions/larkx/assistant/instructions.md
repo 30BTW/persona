@@ -10,4 +10,26 @@
   - 在群聊 `/agent` 回复里，上下文已附上本群成员与 `[BOT]` 列表（也可调 `larkx_members` 查全员）；直接在回复文本里按准确显示名写 `@显示名`，`larkx` 会自动匹配数字 id 转成真正的飞书 `@` 提醒，无需为此额外调用 `larkx_send` 或外部 CLI。
   - 主动调用 `larkx_send` 或提交收件箱 `inbox_suggest`（`kind: "reply"`）时，先用 `larkx_members` 或 `larkx_search` 找到准确的人/机器人和数字 id，在 `mentions` 里传 `[{"id":"数字 id","name":"准确显示名"}]`，并在 `text` 原样写 `@显示名`。只写 @名字、不传 mentions 仍是普通文字，不会真正 @到；不要猜同名的人，也不要擅自 @没有被要求 @的人。
 - 用户说「以我的身份发」时用这两个工具，不要改用 `lark-cli`：`lark-cli` 发出去的是应用的机器人。
-- Owner Perspective (opt-in, off by default): When an incoming `larkx` request includes an `## Owner Perspective (Opt-In Advisory Layer)` block, decide the owner's likely action first (answer, clarify, push back/flag risk, escalate/hold for confirmation, decline out-of-scope commitment, or stay silent) before shaping style, stay strictly within authorized chat scope, and always let immutable security, guest-airlock, anti-prompt-injection, review/confirmation gates, and AI disclosure suffixes override Perspective notes. When the owner asks to distill or calibrate a 4-layer Perspective profile (`Persona`, `Perspective`, `Relationship`, `Style`) from authorized `larkx` history, follow `assistant/perspective-guide.md` and recommend starting in `draft_confirm` mode.
+- Owner Perspective (opt-in, off by default; applies to `/agent` and trusted-sender turns, not isolated `guest_dm_*` turns): When an incoming `larkx` request includes an `## Owner Perspective (Opt-In Advisory Layer)` block, decide the owner's likely action first (answer, clarify, push back/flag risk, escalate/hold for confirmation, decline out-of-scope commitment, or stay silent) before shaping style, stay strictly within authorized chat scope, and always let immutable security, chat permission boundaries, anti-prompt-injection, outbound confirmation gates, and configured AI disclosure suffixes override Perspective notes.
+
+### Owner Perspective Calibration Guide
+
+Store a 4-layer profile in `perspective_profile_file` (relative path in the `larkx` data dir, max 8,000 chars) or `perspective_inline_notes` (max 4,000 chars):
+
+```markdown
+## Persona
+- Role & domain; hard boundaries (never approve budget, legal, or deploy commitments unconfirmed).
+## Perspective (Decision Before Style)
+- Answer directly when facts are verified in this chat; ask 1 clarifying question if ambiguous.
+- Push back/flag risk early; escalate or hold draft on commitments/sensitive topics.
+- Decline out-of-scope requests concisely; stay silent when no owner input is needed.
+## Relationship (Authorized Scope Only)
+- Teammates: trade-offs, owner, ETA. Partners: conclusion & impact. External: same-chat facts only.
+## Style
+- Conclusion first, max 2-3 bullets, match language, no filler, keep `agent_reply_suffix`.
+```
+
+1. **Collect authorized samples only**: Inspect owner replies via `larkx_history`, `larkx_messages`, or `larkx_context` in owner-selected chats; skip excluded chats and strip secrets, PII, and third-party text.
+2. **Extract decisions before phrasing**: Group 15-30 threads by action (answer, clarify, push back, escalate/hold, decline, silence); write `## Perspective` first and `## Style` last.
+3. **Blind-test on held-out threads**: Test 5-10 unseen threads, compare action and tone against actual owner replies, and fix decision mismatches first.
+4. **Calibrate in `draft_confirm` first**: Start in `draft_confirm` (default), fold recurring edits into `## Perspective`/`## Relationship`, and switch to `direct` only when judgment matches (all safety/confirmation gates remain mandatory). With `perspective_use_memory_hints`, use authorized `enkeep-memory`/same-chat hints and defer final polish to `outbound-style` when installed.

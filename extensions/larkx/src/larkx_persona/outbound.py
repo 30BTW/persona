@@ -7,6 +7,7 @@ program runs as the hub's user and can read what that user can), and the phone c
 import hashlib
 import mimetypes
 import os
+import re
 import stat
 import struct
 import unicodedata
@@ -23,7 +24,7 @@ DIGEST_SHOWN = 12
 # Directories whose files are credentials or the hub's and this program's own state, by path component (any case).
 SECRET_DIRS = frozenset((
     ".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".password-store", ".persona", ".larkx", ".lark-cli",
-    ".claude", ".codex",
+    ".claude", ".codex", "keychains",
 ))
 # Pairs and triples of consecutive components, for credential stores inside an ordinary config directory.
 SECRET_RUNS = (
@@ -33,12 +34,40 @@ SECRET_RUNS = (
 # Whole system trees: devices, kernel state and system configuration are never a user's picture or document.
 SYSTEM_ROOTS = ("/proc", "/sys", "/dev", "/run", "/etc", "/private/etc", "/var/run", "/private/var/run")
 SECRET_NAMES = frozenset((
-    ".netrc", "_netrc", ".git-credentials", ".npmrc", ".pypirc", ".pgpass", ".boto", ".s3cfg", ".dockercfg",
-    "credentials", "credentials.json", "hub.json", "secrets.env", "authorized_keys", "known_hosts", "shadow",
-    "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "id_ecdsa_sk", "id_ed25519_sk", "larkx.db",
+    ".netrc", "_netrc", ".git-credentials", ".npmrc", ".pypirc", ".pgpass", ".htpasswd", ".vault-token",
+    ".boto", ".s3cfg", ".dockercfg",
+    "credentials", "credentials.json", "credentials.toml", "credentials.db", "access_tokens.db",
+    "secring.gpg", "trustdb.gpg",
+    ".credentials.json", "auth.json", ".claude.json", ".claude-custom-oauth.json",
+    "hub.json", "link.json", "tailcat.json", "tailcat-hub.json", "daemons.json", "manager.json",
+    "relay.json", "relay.secret", "relay-tunnel.token", "devices.json", "mail_accounts.json",
+    "secrets.env", "authorized_keys", "known_hosts", "shadow",
+    "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "id_ecdsa_sk", "id_ed25519_sk",
+    "larkx.db",
 ))
-SECRET_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".kdbx", ".keychain", ".keychain-db",
-                   ".gpg", ".asc", ".ppk", ".ovpn")
+SECRET_SUFFIXES = (
+    ".pem", ".key", ".p8", ".p12", ".pfx", ".jks", ".keystore", ".kdbx", ".keychain", ".keychain-db",
+    ".gpg", ".asc", ".ppk", ".ovpn", ".token", ".secret", ".password",
+)
+# Credential basenames whose separator-delimited variants (e.g. hub.json.2026, hub.json-old, id_ed25519.pub)
+# are also refused, aligned with server/internal/identity/transfer_secrets.go.
+SECRET_VARIANT_PREFIXES = (
+    "hub.json", "link.json", "tailcat.json", "tailcat-hub.json", "daemons.json", "manager.json",
+    "relay.json", "relay.secret", "relay-tunnel.token", "devices.json", "mail_accounts.json",
+    "larkx.db",
+    "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "id_ecdsa_sk", "id_ed25519_sk",
+)
+_VIM_SWAP_SUFFIXES = (".swp", ".swo", ".swn", ".swx")
+_NUMBERED_TILDE_RE = re.compile(r"\.?~[0-9]+~$")
+_BACKUP_SUFFIX_RE = re.compile(
+    r"(?:"
+    r"\.(?:bak|backup|bkp|bk|orig|old|prev|save|sav|tmp|temp|copy|new|rej|part|partial|[0-9]+)"
+    r"|[-_](?:bak|backup|bkp|bk|orig|old|prev|save|sav|tmp|temp|copy|new|[0-9]+)"
+    r")$"
+)
+_CREDENTIAL_SUFFIX_RE = re.compile(
+    r"(?:" + "|".join(re.escape(s) for s in SECRET_SUFFIXES) + r")(?:[.~-]|$)"
+)
 
 # Picture formats Feishu shows inline, by their first bytes: anything else goes as a file.
 IMAGE_TYPES = (
@@ -92,8 +121,7 @@ def load(kind, path, private=(), *, hook_image=False, hook_image_roots=(), relay
         hook_image
         and kind == "image"
         and any(root and _inside(real, os.path.realpath(root)) for root in hook_image_roots)
-        and os.path.basename(real).lower() not in SECRET_NAMES
-        and not os.path.basename(real).lower().endswith(SECRET_SUFFIXES)
+        and not is_secret_filename(os.path.basename(real))
     )
     in_hub_relay = any(root and _inside(real, root) for root in relay_roots)
     if in_hub_relay:
@@ -273,35 +301,95 @@ def _checked_path(path):
     return full
 
 
+def _secret_name_candidates(name):
+    """Yield lowercase basename candidates after iteratively stripping backup/temp wrappers."""
+    raw = (name or "").replace("\\", "/").strip().lower()
+    base = raw.rsplit("/", 1)[-1]
+    if not base:
+        return ()
+    seen = set()
+    queue = [base]
+    while queue:
+        cur = queue.pop()
+        if not cur or cur in seen:
+            continue
+        seen.add(cur)
+        if len(cur) > 2 and cur.startswith("#") and cur.endswith("#"):
+            queue.append(cur[1:-1])
+        if len(cur) > 2 and cur.startswith(".#"):
+            queue.append(cur[2:])
+        match = _NUMBERED_TILDE_RE.search(cur)
+        if match:
+            queue.append(cur[: match.start()])
+        if cur.endswith("~"):
+            queue.append(cur.rstrip("~"))
+        for swap_ext in _VIM_SWAP_SUFFIXES:
+            if cur.endswith(swap_ext):
+                trimmed = cur[: -len(swap_ext)]
+                queue.append(trimmed)
+                if trimmed.startswith(".") and len(trimmed) > 1:
+                    queue.append(trimmed[1:])
+        match = _BACKUP_SUFFIX_RE.search(cur)
+        if match:
+            queue.append(cur[: match.start()])
+    return tuple(seen)
+
+
+def first_secret_dir(parts, *, extra_dirs=()):
+    """Return the first matched secret directory component or run, or None."""
+    blocked_dirs = SECRET_DIRS if not extra_dirs else (SECRET_DIRS | frozenset(d.lower() for d in extra_dirs))
+    lowered = tuple((part or "").strip().lower() for part in parts if part)
+    for part in lowered:
+        if part in blocked_dirs:
+            return part
+    for run in SECRET_RUNS:
+        run_len = len(run)
+        if any(lowered[i : i + run_len] == run for i in range(len(lowered) - run_len + 1)):
+            return "/".join(run)
+    return None
+
+
+def is_secret_filename(name, *, extra_names=()):
+    """Return True if basename `name` (or any backup/temp variant of it) is a credential or blocked file."""
+    blocked_names = SECRET_NAMES if not extra_names else (SECRET_NAMES | frozenset(n.lower() for n in extra_names))
+    for candidate in _secret_name_candidates(name):
+        if (
+            candidate in blocked_names
+            or candidate in SECRET_DIRS
+            or candidate.startswith(".env")
+            or candidate.endswith(".env")
+            or candidate.endswith(SECRET_SUFFIXES)
+            or _CREDENTIAL_SUFFIX_RE.search(candidate) is not None
+            or any(
+                candidate == prefix
+                or (candidate.startswith(prefix) and candidate[len(prefix)] in ".~-")
+                for prefix in SECRET_VARIANT_PREFIXES
+            )
+        ):
+            return True
+    return False
+
+
 def _refuse_secret_name(name):
     """The file-name half of _refuse_secret, for a hub-relayed copy whose host
     path was already validated before the copy was made."""
-    lowered = (name or "").replace("\\", "/").lower()
-    if (lowered in SECRET_NAMES or lowered.startswith(".env") or lowered.endswith(".env")
-            or lowered.endswith(SECRET_SUFFIXES)
-            or any(lowered.startswith(key + ".") for key in ("id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"))):
-        raise MediaError("这个文件看起来是密钥、证书或凭据，不能发送：%s" % name)
+    if is_secret_filename(name):
+        raise MediaError("这个文件看起来是密钥、证书或凭据，不能发送")
 
 
 def _refuse_secret(path):
     lowered = path.replace("\\", "/").lower()
     for root in SYSTEM_ROOTS:
         if lowered == root or lowered.startswith(root + "/"):
-            raise MediaError("不能发送系统目录里的文件：%s" % path)
+            raise MediaError("不能发送系统目录里的文件")
     parts = [part for part in lowered.split("/") if part]
     name = parts[-1] if parts else ""
     dirs = parts[:-1]
-    secret = next((part for part in dirs if part in SECRET_DIRS), None)
-    if secret is None:
-        for run in SECRET_RUNS:
-            if any(tuple(dirs[i:i + len(run)]) == run for i in range(len(dirs) - len(run) + 1)):
-                secret = "/".join(run)
-                break
+    secret = first_secret_dir(dirs)
     if secret is not None:
-        raise MediaError("不能发送 %s 目录里的文件，那里放的是密钥、登录凭据或程序自己的数据：%s" % (secret, path))
-    if (name in SECRET_NAMES or name.startswith(".env") or name.endswith(".env") or name.endswith(SECRET_SUFFIXES)
-            or any(name.startswith(key + ".") for key in ("id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"))):
-        raise MediaError("这个文件看起来是密钥、证书或凭据，不能发送：%s" % path)
+        raise MediaError("不能发送 %s 目录里的文件，那里放的是密钥、登录凭据或程序自己的数据" % secret)
+    if is_secret_filename(name):
+        raise MediaError("这个文件看起来是密钥、证书或凭据，不能发送")
 
 
 def _inside(path, root):

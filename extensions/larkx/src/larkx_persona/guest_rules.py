@@ -71,14 +71,6 @@ class GuestRules:
         limit = room.get("mode", "inherit")
         return mode if limit == "inherit" else min(mode, limit, key=MODES.index)
 
-    def effective_mode_for(self, sender, chat, group, perspective=None):
-        """Resolve the guest reply mode with opt-in Perspective tightening (never weaker than mode_for)."""
-        base = self.mode_for(sender, chat, group)
-        if perspective is None or not getattr(perspective, "enabled", False):
-            return base
-        from .perspective import effective_guest_mode
-        return effective_guest_mode(base, perspective)
-
     def allows_group(self, sender, chat, scope, groups, excluded):
         person = self.people.get(sender, {})
         if scope == "off" or (self.active and chat in excluded) or chat in person.get("excluded_groups", ()):

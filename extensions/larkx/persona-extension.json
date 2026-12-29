@@ -2,7 +2,7 @@
   "manifest_version": 1,
   "id": "larkx",
   "name": "飞书（LarkAgentX）",
-  "version": "0.20.0",
+  "version": "0.20.1",
   "description": "用 LarkAgentX 以你本人的身份接飞书：扫码登录即可同步现有会话和未读消息，全部历史聊天、实时消息与云文档/Wiki 可进知识库并抓事件进收件箱（支持隐私排除会话、自动表情确认、飞书已读自动结单与实时快照），支持在 Persona 内原生打开飞书文档（docx/wiki/docs）与助手读取文档正文，经手机确认后以你的身份发送、编辑、转发或撤回；支持消息/文档搜索、上下文与完整话题回溯、已读状态查询、在任意会话里以触发前缀（默认 /agent）或 @自己交给助手、按规则授权受信任发送人触发完整助手，以及按人和群设置白名单访客的提问范围、话题和回复模式。走逆向的网页版协议，不是官方接口。",
   "publisher": "nwverse",
   "homepage": "https://github.com/cv-cat/LarkAgentX",
@@ -807,7 +807,7 @@
         "type": "boolean",
         "title": "启用本人视角（Perspective）指引",
         "section": "advanced",
-        "description": "默认关闭（升级零变化）。开启后，在 /agent 与受委托回复的提示词中注入可选的「本人视角」指引，按「先判断动作、再调整语气」的四层结构（Persona 身份角色、Perspective 决策启发式、Relationship 关系上下文、Style 措辞节奏）辅助代答。所有安全规则、访客隔离、反提示注入、审核确认闸门与 AI 代答末尾始终优先于本人视角指引。",
+        "description": "默认关闭（升级零变化）。开启后，在 /agent 与受信任发送人轮次的提示词中注入可选的「本人视角」指引，按「先判断动作、再调整语气」的四层结构（Persona 身份角色、Perspective 决策启发式、Relationship 关系上下文、Style 措辞节奏）辅助组织回复（不作用于隔离访客私聊 guest_dm_* 轮次）。所有安全规则、会话权限边界、反提示注入、外发确认闸门与 AI 代答末尾始终优先于本人视角指引。",
         "default": false
       },
       "perspective_mode": {
@@ -825,7 +825,7 @@
             "title": "直接应用视角（仍遵守全部安全闸门）"
           }
         ],
-        "description": "仅在开启「启用本人视角（Perspective）指引」后生效。默认 draft_confirm：遇到不确定、需要反驳、涉及外部承诺或敏感判断时保守起草并留待本人确认，绝不弱化 guest_dm_mode、guest_dm_review 或手机确认闸门；direct 直接按本人视角组织回复，仍严格受限于全部安全边界与审核规则。"
+        "description": "仅在开启「启用本人视角（Perspective）指引」后生效，作用于 /agent 与受信任发送人轮次。默认 draft_confirm：遇到不确定、需要反驳、涉及外部承诺或敏感判断时保守起草并留待本人确认，绝不弱化手机确认与外发审核闸门；direct 直接按本人视角组织回复，仍严格受限于全部安全边界与外发确认闸门。"
       },
       "perspective_profile_file": {
         "type": "string",
@@ -833,7 +833,7 @@
         "section": "advanced",
         "maxLength": 200,
         "default": "",
-        "description": "可选，最多 200 字符。填写位于本插件私有数据目录内的相对 Markdown 文件路径（例如 perspective.md 或 profiles/owner.md）。禁止绝对路径、.. 越界、符号链接及凭据/数据库文件，读取上限 8000 字符（超长自动截断）；文件缺失或不可读时安全忽略，不影响正常回复。"
+        "description": "可选，最多 200 字符。填写位于本插件私有数据目录内的相对 Markdown 文件路径（例如 perspective.md 或 profiles/owner.md）。禁止绝对路径、.. 越界、符号链接及凭据、备份或数据库文件，读取上限 8000 字符（超长自动截断）；文件缺失或不可读时安全忽略，不影响正常回复。"
       },
       "perspective_inline_notes": {
         "type": "string",
@@ -841,7 +841,7 @@
         "section": "advanced",
         "maxLength": 4000,
         "default": "",
-        "description": "可选，最多 4000 字。不想单独维护档案文件时，可直接在此填写四层本人视角要点（身份角色、判断决策启发式、关系边界、表达风格）。仅在开启本人视角总开关时注入，优先级始终低于安全协议、访客审阅与确认闸门。"
+        "description": "可选，最多 4000 字。不想单独维护档案文件时，可直接在此填写四层本人视角要点（身份角色、判断决策启发式、关系边界、表达风格）。仅在开启本人视角总开关时注入 /agent 与受信任发送人轮次，优先级始终低于安全协议、会话权限边界与确认闸门。"
       },
       "perspective_use_memory_hints": {
         "type": "boolean",

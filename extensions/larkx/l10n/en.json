@@ -199,11 +199,11 @@
     },
     "perspective_enabled": {
       "title": "Enable Owner Perspective guidance",
-      "description": "Off by default (zero behavior change on upgrade). When on, injects an opt-in Owner Perspective advisory section into /agent and delegate reply guidance structured as Decision before Style across four layers (Persona, Perspective heuristics, Relationship scope, and Style). Immutable security, guest airlock, anti-prompt-injection, review/confirmation gates, and AI disclosure suffixes always override Perspective guidance."
+      "description": "Off by default (zero behavior change on upgrade). When on, injects an opt-in Owner Perspective advisory section into /agent and trusted-sender turns structured as Decision before Style across four layers (Persona, Perspective heuristics, Relationship scope, and Style). Does not apply to isolated guest_dm_* turns. Immutable security, chat permission scope, anti-prompt-injection, outbound confirmation gates, and AI disclosure suffixes always override Perspective guidance."
     },
     "perspective_mode": {
       "title": "Owner Perspective mode",
-      "description": "Applies only when Owner Perspective guidance is enabled. Default draft_confirm preserves all review and confirmation gates (never weakening guest_dm_mode, guest_dm_review, or phone confirmation) and holds uncertain, sensitive, or commitment-bearing replies for owner confirmation. Direct applies Perspective heuristics directly to reply framing while still obeying every security, review, and confirmation gate.",
+      "description": "Applies only when Owner Perspective guidance is enabled, on /agent and trusted-sender turns. Default draft_confirm preserves all outbound and phone confirmation gates and holds uncertain, sensitive, or commitment-bearing replies for owner confirmation. Direct applies Perspective heuristics directly to reply framing while still obeying every security, scope, and confirmation gate.",
       "choices": {
         "draft_confirm": "Draft & confirm (recommended)",
         "direct": "Direct (still obeys all safety gates)"
@@ -211,11 +211,11 @@
     },
     "perspective_profile_file": {
       "title": "Owner Perspective profile file",
-      "description": "Optional relative path (up to 200 characters) to a Markdown profile inside the extension data directory (for example perspective.md or profiles/owner.md). Absolute paths, parent traversal (..), symlinks, and credential or database files are rejected; content is bounded to 8000 characters. Missing or unreadable files are skipped safely without blocking replies."
+      "description": "Optional relative path (up to 200 characters) to a Markdown profile inside the extension data directory (for example perspective.md or profiles/owner.md). Absolute paths, parent traversal (..), symlinks, and credential, backup, or database files are rejected; content is bounded to 8000 characters. Missing or unreadable files are skipped safely without blocking replies."
     },
     "perspective_inline_notes": {
       "title": "Owner Perspective inline notes",
-      "description": "Optional inline notes (up to 4000 characters) for quick four-layer Perspective heuristics (Persona, Perspective decision rules, Relationship boundaries, Style) without managing a separate file. Active only when Owner Perspective guidance is enabled, and always subordinate to security, review, and confirmation rules."
+      "description": "Optional inline notes (up to 4000 characters) for quick four-layer Perspective heuristics (Persona, Perspective decision rules, Relationship boundaries, Style) without managing a separate file. Active only when Owner Perspective guidance is enabled on /agent and trusted-sender turns, and always subordinate to security, scope, and confirmation rules."
     },
     "perspective_use_memory_hints": {
       "title": "Coordinate with memory and outbound style hints",

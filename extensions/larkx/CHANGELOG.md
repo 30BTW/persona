@@ -1,5 +1,11 @@
 # larkx changelog
 
+## 0.20.1 - 2026-12-29
+
+- Harden the Owner Perspective profile and outbound secret-file filters using shared helpers in `outbound.py` aligned with `transfer_secrets.go`: reject standard auth filenames (`auth.json`, `.credentials.json`, `.claude.json`, `.claude-custom-oauth.json`, `credentials.toml`, `credentials.db`, `access_tokens.db`, `secring.gpg`, `trustdb.gpg`, `.htpasswd`, `.vault-token`), Persona data credential files, sensitive suffixes (`.p8`, `.token`, `.secret`, `.password`), and iteratively stripped case-insensitive backup/temp variants (`*.bak`, `*~`, `*.orig`, `*.swp`, etc.) without leaking rejected paths in logs or errors.
+- Inline the 4-layer Owner Perspective template and 4-step distillation/calibration workflow directly into `assistant/instructions.md` and remove the missing runtime reference to `assistant/perspective-guide.md`.
+- Remove unwired guest-mode dead methods (`GuestRules.effective_mode_for` and `Connector.compose_guest_perspective_prompt`) and align manifest, localization (`en`, `zh-Hans`, `ja`), and README copy so Owner Perspective accurately describes its `/agent` and trusted-sender scope without claiming guest-DM execution.
+
 ## 0.20.0 - 2026-12-29
 
 - Add an optional boolean `reply_in_thread` to `larkx_send`. Omitting it keeps today's native topic reply behavior; `false` sends a quoted reply in the main chat stream instead, with `image` and `file` following the same placement. Non-boolean values are rejected as `invalid_params`.
