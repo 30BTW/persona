@@ -541,7 +541,7 @@ struct AssistantTaskRow: View {
                     Text(AssistantScheduleText.title(t)).font(Theme.Font.heading).lineLimit(1)
                     if t.createdBy == "assistant" && t.repeats != .once {
                         Text("By Persona").font(Theme.Font.labelMedium).foregroundStyle(Theme.accent)
-                            .padding(.horizontal, Theme.Space.sm).padding(.vertical, 1)
+                            .padding(.horizontal, Theme.Space.sm).padding(.vertical, Theme.Size.line)
                             .background(Theme.accent.opacity(0.12), in: .capsule)
                             .lineLimit(1)
                             .fixedSize()
@@ -1364,7 +1364,7 @@ struct AssistantWeekdayPicker: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.m) {
-            HStack(spacing: 0) {
+            HStack(spacing: Theme.Space.flush) {
                 ForEach(1...7, id: \.self) { d in
                     let on = selected.contains(d)
                     Button { toggle(d) } label: {

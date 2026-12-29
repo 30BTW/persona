@@ -168,7 +168,7 @@ struct FeishuAppIcon: View {
     var size: CGFloat = 44
 
     var body: some View {
-        Image(systemName: symbol)
+        ThemedIcon(symbol)
             .font(.system(size: size * 0.45, weight: .semibold))
             .foregroundStyle(.white)
             .frame(width: size, height: size)

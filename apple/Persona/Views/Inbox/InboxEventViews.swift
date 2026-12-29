@@ -26,13 +26,13 @@ struct InboxEventMarkLine: View {
                 Text("AI is preparing a suggestion").font(Theme.Font.labelStrong).foregroundStyle(Theme.ai).lineLimit(1)
             }
         case .working(let word):
-            (Text(Image(systemName: Theme.Icon.inProgress)) + Text(" " + word))
+            (Text(Theme.Icon.image(Theme.Icon.inProgress)) + Text(" " + word))
                 .font(Theme.Font.label).foregroundStyle(.secondary).lineLimit(1)
         case .suggestion(let kind, let line, let symbol):
-            (Text(Image(systemName: symbol)) + Text(" " + kind).fontWeight(.semibold) + Text("  " + line).foregroundStyle(.secondary))
+            (Text(Theme.Icon.image(symbol)) + Text(" " + kind).fontWeight(.semibold) + Text("  " + line).foregroundStyle(.secondary))
                 .font(Theme.Font.label).foregroundStyle(Theme.ai).lineLimit(1)
         case .failed(let words):
-            (Text(Image(systemName: Theme.Icon.error)) + Text(" " + words))
+            (Text(Theme.Icon.image(Theme.Icon.error)) + Text(" " + words))
                 .font(Theme.Font.label).foregroundStyle(Theme.danger).lineLimit(1)
         }
     }
@@ -153,7 +153,7 @@ struct InboxEventBlocks: View {
         if let text = item.markdownBody {
             InboxMarkdownBody(id: item.key, text: text)
         } else if let s = item.summary, !s.isEmpty {
-            (Text(Image(systemName: Theme.Icon.ai)).foregroundStyle(Theme.ai) + Text(" " + s))
+            (Text(Theme.Icon.image(Theme.Icon.ai)).foregroundStyle(Theme.ai) + Text(" " + s))
                 .font(Theme.Font.secondary)
                 .lookUpWords(plain: "\u{FFFC} " + s) // the mark is one attachment character
                 .lineHeight(.secondary)
@@ -631,7 +631,7 @@ struct InboxSuggestionEditor: View {
         NavigationStack {
             VStack(spacing: 0) {
                 if let note = suggestion.note, !note.isEmpty {
-                    (Text(Image(systemName: Theme.Icon.ai)).foregroundStyle(Theme.ai) + Text(" " + note))
+                    (Text(Theme.Icon.image(Theme.Icon.ai)).foregroundStyle(Theme.ai) + Text(" " + note))
                         .font(Theme.Font.caption).foregroundStyle(.secondary).lineLimit(4)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, Theme.Space.l)

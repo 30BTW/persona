@@ -1,187 +1,37 @@
 {
-  "Modules\/ScreenShare\/VNCPiPCard.swift" : {
-    "rawSymbol" : 1
-  },
-  "Persona\/App\/PerfSignpost.swift" : {
-    "fixedFrame" : 1
-  },
-  "Persona\/DesignSystem\/Components.swift" : {
-    "padding" : 2
-  },
-  "Persona\/DesignSystem\/ThemedIcon.swift" : {
-    "rawSymbol" : 2
-  },
   "Persona\/Views\/Assistant\/AssistantSidebar.swift" : {
     "padding" : 1
-  },
-  "Persona\/Views\/Assistant\/OnboardingChecklist.swift" : {
-    "rawSymbol" : 4
   },
   "Persona\/Views\/Chat\/ChatView.swift" : {
     "animation" : 5,
     "padding" : 1
   },
-  "Persona\/Views\/Chat\/RenderedMarkdown.swift" : {
-    "rawSymbol" : 2
-  },
-  "Persona\/Views\/Chat\/TerminalKeys.swift" : {
-    "animation" : 2
-  },
-  "Persona\/Views\/Chat\/ToolViews.swift" : {
-    "padding" : 1
-  },
   "Persona\/Views\/Chats\/ChatsView.swift" : {
     "padding" : 1
-  },
-  "Persona\/Views\/Chats\/MachineSpacesView.swift" : {
-    "padding" : 1
-  },
-  "Persona\/Views\/Chats\/SpaceView.swift" : {
-    "padding" : 1
-  },
-  "Persona\/Views\/Feishu\/Docs\/FeishuDocReader.swift" : {
-    "animation" : 1,
-    "cornerRadius" : 1,
-    "padding" : 2,
-    "rawSymbol" : 3
-  },
-  "Persona\/Views\/Feishu\/Docs\/FeishuDocRenderer.swift" : {
-    "cornerRadius" : 1,
-    "hstackSpacing" : 1,
-    "rawSymbol" : 5
-  },
-  "Persona\/Views\/Feishu\/Docs\/FeishuDocsComponents.swift" : {
-    "cornerRadius" : 1,
-    "padding" : 1
-  },
-  "Persona\/Views\/Feishu\/Foundation\/FeishuFoundation.swift" : {
-    "rawSymbol" : 1
-  },
-  "Persona\/Views\/Inbox\/InboxActions.swift" : {
-    "rawSymbol" : 2
-  },
-  "Persona\/Views\/Inbox\/InboxEventViews.swift" : {
-    "rawSymbol" : 5
   },
   "Persona\/Views\/Inbox\/InboxView.swift" : {
     "rawSymbol" : 1
   },
-  "Persona\/Views\/Inbox\/Lark\/LarkAttachmentView.swift" : {
-    "rawSymbol" : 2
-  },
-  "Persona\/Views\/Inbox\/Lark\/LarkCard.swift" : {
-    "cornerRadius" : 2,
-    "hstackSpacing" : 1,
-    "rawSymbol" : 5
-  },
-  "Persona\/Views\/Inbox\/Lark\/LarkChatPinsView.swift" : {
-    "rawSymbol" : 1
-  },
-  "Persona\/Views\/Inbox\/Lark\/LarkChatView.swift" : {
-    "cornerRadius" : 1,
-    "padding" : 1,
-    "rawSymbol" : 3
-  },
-  "Persona\/Views\/Inbox\/Lark\/LarkComposer.swift" : {
-    "rawSymbol" : 2
-  },
-  "Persona\/Views\/Inbox\/Lark\/LarkEncryption.swift" : {
-    "rawSymbol" : 1
-  },
-  "Persona\/Views\/Inbox\/Lark\/LarkEncryptionControls.swift" : {
-    "rawSymbol" : 1
-  },
   "Persona\/Views\/Inbox\/Lark\/LarkInline.swift" : {
-    "hexColor" : 32,
-    "rawSymbol" : 1
-  },
-  "Persona\/Views\/Inbox\/Lark\/LarkMedia.swift" : {
-    "rawSymbol" : 1
+    "hexColor" : 32
   },
   "Persona\/Views\/Inbox\/Lark\/LarkMessageContent.swift" : {
-    "hexColor" : 8,
-    "rawSymbol" : 4
-  },
-  "Persona\/Views\/Inbox\/Lark\/LarkOutbox.swift" : {
-    "rawSymbol" : 2
-  },
-  "Persona\/Views\/Inbox\/Lark\/LarkPeople.swift" : {
-    "padding" : 2
-  },
-  "Persona\/Views\/Inbox\/Lark\/LarkPinnedShelf.swift" : {
-    "rawSymbol" : 1
-  },
-  "Persona\/Views\/Inbox\/Lark\/LarkReactionsMoments.swift" : {
-    "hstackSpacing" : 1,
-    "padding" : 1,
-    "rawSymbol" : 1
-  },
-  "Persona\/Views\/Inbox\/Lark\/LarkReadReceipts.swift" : {
-    "rawSymbol" : 1
-  },
-  "Persona\/Views\/Inbox\/Lark\/LarkSummaryCards.swift" : {
-    "hstackSpacing" : 1,
-    "rawSymbol" : 1
-  },
-  "Persona\/Views\/Inbox\/Lark\/LarkTime.swift" : {
-    "cornerRadius" : 1,
-    "padding" : 1
-  },
-  "Persona\/Views\/Inbox\/Lark\/LarkTopicCard.swift" : {
-    "rawSymbol" : 1
+    "hexColor" : 8
   },
   "Persona\/Views\/Interactions\/InteractionViews.swift" : {
     "animation" : 1,
     "padding" : 3
   },
-  "Persona\/Views\/Knowledge\/KnowledgeView.swift" : {
-    "padding" : 1
-  },
-  "Persona\/Views\/Machines\/MachineDetailView.swift" : {
-    "padding" : 2
-  },
   "Persona\/Views\/Machines\/MetricCharts.swift" : {
     "hexColor" : 16
   },
   "Persona\/Views\/Machines\/OSBadge.swift" : {
-    "hexColor" : 22,
-    "rawSymbol" : 2
+    "hexColor" : 22
   },
   "Persona\/Views\/Mail\/MailViews.swift" : {
-    "hexColor" : 6,
-    "rawSymbol" : 1
-  },
-  "Persona\/Views\/Messages\/MessagesViews.swift" : {
-    "rawSymbol" : 1
-  },
-  "Persona\/Views\/Session\/SessionPanes.swift" : {
-    "padding" : 1
+    "hexColor" : 6
   },
   "Persona\/Views\/Session\/Terminal\/TerminalTheme.swift" : {
     "hexColor" : 100
-  },
-  "Persona\/Views\/Settings\/AssistantProactiveViews.swift" : {
-    "hstackSpacing" : 1,
-    "padding" : 1
-  },
-  "Persona\/Views\/Settings\/ChannelsViews.swift" : {
-    "rawSymbol" : 2
-  },
-  "Persona\/Views\/Settings\/ConnectorsViews.swift" : {
-    "rawSymbol" : 1
-  },
-  "Persona\/Views\/Settings\/ExtensionAuthViews.swift" : {
-    "rawSymbol" : 1
-  },
-  "Persona\/Views\/Settings\/ExtensionOperationViews.swift" : {
-    "rawSymbol" : 5
-  },
-  "Persona\/Views\/Settings\/StorageView.swift" : {
-    "hstackSpacing" : 1
-  },
-  "PersonaWatch\/PersonaWatchApp.swift" : {
-    "fixedFrame" : 4,
-    "padding" : 1,
-    "rawSymbol" : 10
   }
 }

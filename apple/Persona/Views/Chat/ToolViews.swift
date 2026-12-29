@@ -1400,7 +1400,7 @@ struct DiffView: View {
         }
         .font(Theme.Font.code)
         .padding(.horizontal, Theme.Space.s)
-        .padding(.vertical, 1)
+        .padding(.vertical, Theme.Size.line)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(fill)
     }

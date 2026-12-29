@@ -139,7 +139,7 @@ struct LarkTopicCard: View {
 
     private func action(_ icon: String, _ label: String, id: String, run: @escaping () -> Void) -> some View {
         Button(action: run) {
-            Image(systemName: icon).font(Theme.Font.body).foregroundStyle(.secondary)
+            ThemedIcon(icon).font(Theme.Font.body).foregroundStyle(.secondary)
                 .scaledFrame(width: Theme.Size.well, height: Theme.Size.tapTarget)
                 .contentShape(.rect)
         }

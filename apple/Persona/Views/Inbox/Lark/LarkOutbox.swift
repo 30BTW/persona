@@ -220,7 +220,7 @@ struct LarkSendMarkView: View {
                         Label("Remove from This Device", systemImage: Theme.Icon.delete).lineLimit(1)
                     }
                 } label: {
-                    Image(systemName: Theme.Icon.done)
+                    ThemedIcon(Theme.Icon.done)
                         .font(Theme.Font.label).foregroundStyle(.secondary)
                         .scaledFrame(width: Theme.Size.iconL, height: Theme.Size.tapTarget)
                         .contentShape(.rect)
@@ -239,7 +239,7 @@ struct LarkSendMarkView: View {
                     Label(mark.state == .unconfirmed ? String(localized: "Remove from This Device") : String(localized: "Delete"), systemImage: Theme.Icon.delete).lineLimit(1)
                 }
             } label: {
-                Image(systemName: Theme.Icon.errorFilled)
+                ThemedIcon(Theme.Icon.errorFilled)
                     .font(Theme.Font.body)
                     .foregroundStyle(mark.state == .unconfirmed ? Theme.caution : Theme.danger)
                     // As wide as the icon (close to the bubble), as tall as a tap target.

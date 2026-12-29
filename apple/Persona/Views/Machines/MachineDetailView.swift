@@ -644,9 +644,9 @@ struct MachineDetailView: View {
                 .id(Self.loadDefinitionAnchor)
         } else if let failure {
             EmptyStateView(symbol: "chart.xyaxis.line", title: String(localized: "No monitoring data"), message: failure)
-                .padding(.vertical, 30)
+                .padding(.vertical, Theme.Space.xxl)
         } else {
-            ProgressView().frame(maxWidth: .infinity).padding(.vertical, 60)
+            ProgressView().frame(maxWidth: .infinity).padding(.vertical, Theme.Size.box60)
         }
     }
 }

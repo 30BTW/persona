@@ -433,7 +433,7 @@ struct LarkCardNodeView: View {
             LarkCardSelectImage(node: n)
         case "checker":
             HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s) {
-                Image(systemName: n.raw["checked"]?.bool == true ? Theme.Icon.successFilled : Theme.Icon.unchecked)
+                ThemedIcon(n.raw["checked"]?.bool == true ? Theme.Icon.successFilled : Theme.Icon.unchecked)
                     .foregroundStyle(n.raw["checked"]?.bool == true ? LarkColor.blue : .secondary)
                 LarkCardFlow(nodes: n.children)
                     .opacity(n.raw["checked"]?.bool == true ? 0.6 : 1)
@@ -940,7 +940,7 @@ struct LarkCardNote: View {
         HStack(alignment: .center, spacing: Theme.Space.sm) {
             ForEach(kids) { k in
                 if k.tag == "img", let u = k.imageURL {
-                    LarkRemoteImage(url: u, size: larkThumbEdge(points: 16), maxPixel: 64).scaledFrame(width: Theme.Size.markM, height: Theme.Size.markM).clipShape(.rect(cornerRadius: 3))
+                    LarkRemoteImage(url: u, size: larkThumbEdge(points: 16), maxPixel: 64).scaledFrame(width: Theme.Size.markM, height: Theme.Size.markM).clipShape(.rect(cornerRadius: Theme.Radius.thumbnail))
                 } else if k.isIcon {
                     LarkCardIcon(node: k, size: 12)
                 } else {
@@ -963,7 +963,7 @@ struct LarkCardTag: View {
             .foregroundStyle(node.styleString("color") == "neutral" || node.styleString("color") == "grey" ? .secondary : hue)
             .padding(.horizontal, Theme.Space.sm)
             .padding(.vertical, Theme.Space.xxs)
-            .background(hue.opacity(0.14), in: .rect(cornerRadius: 4, style: .continuous))
+            .background(hue.opacity(0.14), in: .rect(cornerRadius: Theme.Radius.thumbnail, style: .continuous))
     }
 }
 
@@ -973,11 +973,11 @@ struct LarkCardIcon: View {
 
     var body: some View {
         if let sym = Self.symbol(node.token) {
-            Image(systemName: sym.0).font(.system(size: size * 0.95)).foregroundStyle(LarkColor.text(node.styleString("color")) ?? sym.1 ?? .secondary)
+            ThemedIcon(sym.0).font(.system(size: size * 0.95)).foregroundStyle(LarkColor.text(node.styleString("color")) ?? sym.1 ?? .secondary)
         } else if let url = node.imageURL {
             LarkRemoteImage(url: url, size: larkThumbEdge(points: size), maxPixel: 96, contentMode: .fit).frame(width: size, height: size)
         } else {
-            Image(systemName: Theme.Icon.dot).font(.system(size: size * 0.4)).foregroundStyle(.secondary)
+            ThemedIcon(Theme.Icon.dot).font(.system(size: size * 0.4)).foregroundStyle(.secondary)
         }
     }
 
@@ -1029,7 +1029,7 @@ struct LarkCardField: View {
             HStack(spacing: Theme.Space.sm) {
                 Text(shown ?? (node.text ?? String(localized: "Select [Lark Card da590a]"))).foregroundStyle(shown == nil ? Color(.placeholderText) : Color.primary).lineLimit(1)
                 Spacer(minLength: 4)
-                Image(systemName: symbol).font(Theme.Font.label).foregroundStyle(Color.secondary)
+                ThemedIcon(symbol).font(Theme.Font.label).foregroundStyle(Color.secondary)
             }
             .font(Theme.Font.secondary)
             .padding(.horizontal, Theme.Space.m)
@@ -1079,7 +1079,7 @@ struct LarkCardOverflow: View {
                 }
             }
         } label: {
-            Image(systemName: Theme.Icon.more)
+            ThemedIcon(Theme.Icon.more)
                 .font(Theme.Font.secondaryStrong)
                 .scaledFrame(width: Theme.Size.well, height: Theme.Size.well)
                 .overlay(RoundedRectangle(cornerRadius: Theme.Radius.badge).strokeBorder(LarkColor.cardStroke))
@@ -1157,7 +1157,7 @@ struct LarkCardTable: View {
         VStack(spacing: 0) {
             ForEach(Array(rows.enumerated()), id: \.offset) { ri, row in
                 if ri > 0 { Rectangle().fill(LarkColor.cardStroke).frame(height: Theme.Size.line) }
-                HStack(spacing: 0) {
+                HStack(spacing: Theme.Space.flush) {
                     ForEach(0..<columns, id: \.self) { ci in
                         if ci > 0 { Rectangle().fill(LarkColor.cardStroke).frame(width: Theme.Size.line) }
                         let cell = ci < row.children.count ? row.children[ci] : nil

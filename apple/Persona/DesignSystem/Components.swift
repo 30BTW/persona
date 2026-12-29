@@ -315,7 +315,7 @@ struct Chip: View {
         .font(Theme.Font.labelMedium)
         .foregroundStyle(words)
         .padding(.horizontal, Theme.Space.s)
-        .padding(.vertical, 2.5)
+        .padding(.vertical, Theme.Space.xxs)
         .background {
             if case .outline = look {
                 Capsule().fill(fill).stroke(Color.secondary.opacity(0.4), lineWidth: 0.8)
@@ -660,7 +660,7 @@ struct CloseAgentSheet: View {
                 .foregroundStyle(Theme.danger)
                 .scaledFrame(width: Theme.Size.box56, height: Theme.Size.box56)
                 .background(Theme.danger.opacity(0.12), in: .circle)
-                .padding(.top, 28)
+                .padding(.top, Theme.Space.xl)
             Text("Stop and Close This Agent?")
                 .font(Theme.Font.title)
                 .padding(.top, Theme.Space.l)

@@ -242,7 +242,7 @@ struct TerminalPanel: View {
                                            fill: fillShortcut,
                                            send: { send(["enter"], text: $0); showShortcuts = false },
                                            edit: { showShortcuts = false; showSettings = true })
-                                .padding(.bottom, 52)
+                                .padding(.bottom, Theme.Size.tapTarget + Theme.Space.s)
                                 .transition(reduceMotion ? .identity : .scale(scale: 0.6, anchor: .bottomLeading).combined(with: .opacity))
                         }
                     }

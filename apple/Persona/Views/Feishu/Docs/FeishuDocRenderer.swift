@@ -297,7 +297,7 @@ struct FeishuDocsBlock: View {
                 .frame(maxWidth: .infinity, alignment: alignment)
                 .multilineTextAlignment(textAlignment)
                 .padding(.horizontal, background == nil ? 0 : 6)
-                .background(background ?? .clear, in: .rect(cornerRadius: 4))
+                .background(background ?? .clear, in: .rect(cornerRadius: Theme.Radius.thumbnail))
         }
     }
 
@@ -350,7 +350,7 @@ struct FeishuDocsBlock: View {
         let done = node.flag("checked")
         let assignees = node.attr("assignees").flatMap { try? JSON.decoder.decode([FeishuDocsPerson].self, from: Data($0.utf8)) } ?? []
         return HStack(alignment: .top, spacing: Theme.Space.m) {
-            Image(systemName: done ? Theme.Icon.successFilled : Theme.Icon.unchecked)
+            ThemedIcon(done ? Theme.Icon.successFilled : Theme.Icon.unchecked)
                 .foregroundStyle(done ? LarkColor.hue("green") : .secondary)
             VStack(alignment: .leading, spacing: Theme.Space.xs) {
                 Text(node.attr("summary").flatMap { $0.isEmpty ? nil : $0 } ?? node.plainText)
@@ -436,7 +436,7 @@ struct FeishuDocsListItem: View {
         HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s) {
             Group {
                 if todo {
-                    Image(systemName: done ? Theme.Icon.checkedBox : Theme.Icon.uncheckedBox)
+                    ThemedIcon(done ? Theme.Icon.checkedBox : Theme.Icon.uncheckedBox)
                         .foregroundStyle(done ? LarkColor.blue : .secondary)
                 } else if let marker {
                     Text(marker).monospacedDigit().foregroundStyle(.secondary)
@@ -549,7 +549,7 @@ struct FeishuDocsTableGrid<Cell: View>: View {
     private func grid(_ widths: [Double]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(layout.rows.enumerated()), id: \.offset) { r, slots in
-                HStack(alignment: .top, spacing: 0) {
+                HStack(alignment: .top, spacing: Theme.Space.flush) {
                     ForEach(Array(slots.enumerated()), id: \.offset) { _, slot in
                         let empty = slot.cell == nil
                         Group { if empty { Color.clear.frame(height: Theme.Size.line) } else { cell(r, slot) } }
@@ -632,7 +632,7 @@ struct FeishuDocsFileBlock: View {
                     Text(size ?? String(localized: "Attachment")).font(Theme.Font.label).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
-                Image(systemName: "arrow.down.circle").foregroundStyle(LarkColor.blue)
+                ThemedIcon("arrow.down.circle").foregroundStyle(LarkColor.blue)
             }
             .padding(Theme.Space.m)
             .background(LarkColor.cardBackground, in: .rect(cornerRadius: Theme.Radius.card, style: .continuous))
@@ -659,7 +659,7 @@ struct FeishuDocsLinkCard: View {
             if let href, let u = URL(string: href) { openURL(u) }
         } label: {
             HStack(spacing: Theme.Space.m) {
-                Image(systemName: symbol)
+                ThemedIcon(symbol)
                     .font(Theme.Font.secondaryStrong)
                     .foregroundStyle(quiet ? Color.secondary : LarkColor.hue(hue))
                     .scaledFrame(width: Theme.Size.wellXS, height: Theme.Size.wellXS)
@@ -672,7 +672,7 @@ struct FeishuDocsLinkCard: View {
                     }
                 }
                 Spacer(minLength: 0)
-                if href != nil { Image(systemName: Theme.Icon.disclosure).font(Theme.Font.labelStrong).foregroundStyle(.tertiary) }
+                if href != nil { ThemedIcon(Theme.Icon.disclosure).font(Theme.Font.labelStrong).foregroundStyle(.tertiary) }
             }
             .padding(Theme.Space.m)
             .background(quiet ? Color.primary.opacity(0.035) : LarkColor.cardBackground, in: .rect(cornerRadius: Theme.Radius.card, style: .continuous))

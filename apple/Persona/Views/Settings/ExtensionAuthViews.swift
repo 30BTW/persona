@@ -51,7 +51,7 @@ struct ExtensionAuthSection: View {
 
     private var status: some View {
         HStack(spacing: Theme.Space.m) {
-            Image(systemName: icon).resizable().scaledToFit().foregroundStyle(tone)
+            ThemedIcon(icon, fitted: true).foregroundStyle(tone)
                 .scaledFrame(width: Theme.Size.iconS, height: Theme.Size.iconS)
             VStack(alignment: .leading, spacing: Theme.Space.xxs) {
                 Text(auth.title.isEmpty ? String(localized: "Sign In") : auth.title).font(Theme.Font.body).lineLimit(1)

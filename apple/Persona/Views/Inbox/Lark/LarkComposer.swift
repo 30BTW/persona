@@ -90,7 +90,7 @@ struct LarkComposer: View {
                         Button { attachmentPicker(true) } label: { Label("Photos", systemImage: Theme.Icon.photos).lineLimit(1) }
                         Button { attachmentPicker(false) } label: { Label("Files", systemImage: Theme.Icon.file).lineLimit(1) }
                     } label: {
-                        Image(systemName: Theme.Icon.add).font(Theme.Font.heading)
+                        ThemedIcon(Theme.Icon.add).font(Theme.Font.heading)
                             .scaledFrame(width: Theme.Size.tapTarget, height: Theme.Size.tapTarget)
                     }
                     .disabled(preparingAttachment || !canAddAttachments)
@@ -123,7 +123,7 @@ struct LarkComposer: View {
                 .surface(interactive: true, in: .rect(cornerRadius: Theme.Radius.bubble, style: .continuous))
                 if showsSend {
                     Button(action: send) {
-                        Image(systemName: Theme.Icon.send).font(Theme.Font.heading)
+                        ThemedIcon(Theme.Icon.send).font(Theme.Font.heading)
                             .scaledFrame(width: Theme.Size.wellL, height: Theme.Size.wellL)
                     }
                     .themedButton(prominent: true)

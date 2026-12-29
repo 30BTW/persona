@@ -90,12 +90,12 @@ struct LarkProfileView: View {
                 .scaledFrame(height: Theme.Size.box150)
                 .frame(maxWidth: .infinity)
                 .clipped()
-                .padding(.horizontal, -16)
+                .padding(.horizontal, -Theme.Space.page)
                 LarkAvatarImage(name: displayName, url: profile?.picture ?? person.avatar, size: 80)
                     .overlay(Circle().strokeBorder(Color(.systemBackground), lineWidth: 3))
                     .offset(y: 40)
             }
-            .padding(.bottom, 40)
+            .padding(.bottom, Theme.Size.avatar)
             VStack(alignment: .leading, spacing: Theme.Space.xs) {
                 HStack(spacing: Theme.Space.s) {
                     Text(displayName).font(Theme.Font.title).lineLimit(2)

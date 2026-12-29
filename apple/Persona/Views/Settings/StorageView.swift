@@ -280,7 +280,7 @@ struct StorageView: View {
     /// Like Settings › iPhone Storage: one bar, a segment per kind.
     private var bar: some View {
         GeometryReader { geo in
-            HStack(spacing: 1.5) {
+            HStack(spacing: Theme.Size.lineMedium) {
                 ForEach(StorageKind.allCases) { kind in
                     let bytes = usage?[kind] ?? 0
                     if total > 0, bytes > 0 {

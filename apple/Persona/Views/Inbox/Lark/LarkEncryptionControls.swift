@@ -22,7 +22,7 @@ struct LarkEncryptionModeBar: View {
             } label: {
                 HStack(spacing: Theme.Space.xs) {
                     Label(mode.title, systemImage: mode.icon)
-                    Image(systemName: Theme.Icon.expand)
+                    ThemedIcon(Theme.Icon.expand)
                 }
                 .font(Theme.Font.label).lineLimit(1)
             }

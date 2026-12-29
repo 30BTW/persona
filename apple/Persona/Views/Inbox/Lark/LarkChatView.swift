@@ -746,7 +746,7 @@ struct LarkChatView: View {
             Button { Task { await jumpToLatest() } } label: {
                 HStack(spacing: Theme.Space.sm) {
                     if jumping { ProgressView().controlSize(.small) }
-                    else { Image(systemName: Theme.Icon.expand).font(.system(size: 13, weight: .bold)) }
+                    else { ThemedIcon(Theme.Icon.expand).font(.system(size: 13, weight: .bold)) }
                     if n > 0 { (n > 99 ? Text("99+ new messages") : Text("\(n) new messages")).font(Theme.Font.captionMedium).lineLimit(1) }
                 }
                 .foregroundStyle(LarkColor.blue)
@@ -1713,7 +1713,7 @@ struct LarkTranslationLine: View {
                     Label {
                         Text(t).textSelection(.enabled)
                     } icon: {
-                        Image(systemName: Theme.Icon.translate).foregroundStyle(.tertiary)
+                        ThemedIcon(Theme.Icon.translate).foregroundStyle(.tertiary)
                     }
                     .font(Theme.Font.secondary)
                     .foregroundStyle(.secondary)
@@ -1788,7 +1788,7 @@ struct LarkMessageRow: View {
                                 .onTapGesture { showProfile() }
                             if m.senderType == "bot" {
                                 Text("Bot").font(Theme.Font.labelStrong).foregroundStyle(LarkColor.blue)
-                                    .padding(.horizontal, Theme.Space.xs).padding(.vertical, 1).background(LarkColor.blue.opacity(0.12), in: .rect(cornerRadius: 3))
+                                    .padding(.horizontal, Theme.Space.xs).padding(.vertical, Theme.Size.line).background(LarkColor.blue.opacity(0.12), in: .rect(cornerRadius: Theme.Radius.thumbnail))
                             }
                         }
                     }
@@ -1928,7 +1928,7 @@ struct LarkMessageRow: View {
                 }
                 if react != nil {
                     Button { picking = true } label: {
-                        Image(systemName: Theme.Icon.react).font(.system(size: 14)).foregroundStyle(.secondary)
+                        ThemedIcon(Theme.Icon.react).font(.system(size: 14)).foregroundStyle(.secondary)
                             .scaledFrame(width: Theme.Size.well, height: Theme.Size.iconL).background(Color.primary.opacity(0.05), in: .capsule)
                     }
                     .buttonStyle(.plain)

@@ -462,7 +462,7 @@ struct LarkFileCard: View {
     static func badge(_ ext: String) -> some View {
         let kind = FeishuDocsFileKind.symbol(ext: ext, title: "")
         let (symbol, color) = (kind.symbol, LarkColor.hue(kind.hue))
-        return Image(systemName: symbol)
+        return ThemedIcon(symbol)
             .font(.system(size: 20)) // type-scale: glyph (in a 42 pt tile)
             .foregroundStyle(.white)
             .scaledFrame(width: Theme.Size.avatarM, height: Theme.Size.avatarM)
@@ -483,7 +483,7 @@ struct LarkVideoPart: View {
             } else {
                 Rectangle().fill(Color.black.opacity(0.85))
             }
-            Image(systemName: Theme.Icon.run)
+            ThemedIcon(Theme.Icon.run)
                 .font(.system(size: 20)) // type-scale: glyph (in a 48 pt play button)
                 .foregroundStyle(.white)
                 .scaledFrame(width: Theme.Size.avatarXL, height: Theme.Size.avatarXL)
@@ -515,7 +515,7 @@ struct LarkVoicePart: View {
         let ms = part.meta("duration")?.double ?? 0
         Button { playing = true } label: {
             HStack(spacing: Theme.Space.s) {
-                Image(systemName: Theme.Icon.playMedia).font(Theme.Font.title).foregroundStyle(LarkColor.blue)
+                ThemedIcon(Theme.Icon.playMedia).font(Theme.Font.title).foregroundStyle(LarkColor.blue)
                 HStack(spacing: Theme.Space.xxs) {
                     ForEach(0..<min(18, max(5, Int(ms / 1500))), id: \.self) { i in
                         Capsule().fill(Color.primary.opacity(0.35)).frame(width: Theme.Size.ruleWide, height: [8, 14, 10, 18, 12, 6][i % 6])
@@ -543,7 +543,7 @@ struct LarkCodeBlock: View {
                     UIPasteboard.general.string = code
                     Haptics.success()
                     AppModel.shared.toast = Toast(String(localized: "Code copied"), style: .success)
-                } label: { Image(systemName: Theme.Icon.copy).font(Theme.Font.label) }
+                } label: { ThemedIcon(Theme.Icon.copy).font(Theme.Font.label) }
                     .buttonStyle(.plain)
                     .foregroundStyle(.secondary)
                     .accessibilityLabel("Copy Code [Message Views fa2611]")

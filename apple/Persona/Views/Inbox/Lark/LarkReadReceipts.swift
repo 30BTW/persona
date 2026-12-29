@@ -155,7 +155,7 @@ struct LarkReadMarkView: View {
             case .unread:
                 Text("Unread [Personal Agent Intents 4d0680]").font(Theme.Font.label).foregroundStyle(LarkColor.blue)
             case .allRead:
-                Image(systemName: Theme.Icon.success).resizable().scaledToFit().foregroundStyle(.secondary)
+                ThemedIcon(Theme.Icon.success, fitted: true).foregroundStyle(.secondary)
                     .scaledFrame(width: Theme.Size.markS, height: Theme.Size.markS)
             case .progress:
                 ZStack {

@@ -60,9 +60,9 @@ struct ExtensionOperationSection: View {
         HStack(spacing: Theme.Space.m) {
             Group {
                 if failed {
-                    Image(systemName: Theme.Icon.errorFilled).resizable().scaledToFit().foregroundStyle(Theme.danger)
+                    ThemedIcon(Theme.Icon.errorFilled, fitted: true).foregroundStyle(Theme.danger)
                 } else if waiting {
-                    Image(systemName: Theme.Icon.infoFilled).resizable().scaledToFit().foregroundStyle(Theme.caution)
+                    ThemedIcon(Theme.Icon.infoFilled, fitted: true).foregroundStyle(Theme.caution)
                 } else {
                     ProgressView().controlSize(.small)
                 }
@@ -215,13 +215,13 @@ private struct ExtensionOperationMark: View {
     var body: some View {
         switch state {
         case .done:
-            Image(systemName: Theme.Icon.successFilled).resizable().scaledToFit().foregroundStyle(Theme.positive)
+            ThemedIcon(Theme.Icon.successFilled, fitted: true).foregroundStyle(Theme.positive)
         case .running:
             ProgressView().controlSize(.mini)
         case .failed:
-            Image(systemName: Theme.Icon.errorFilled).resizable().scaledToFit().foregroundStyle(Theme.danger)
+            ThemedIcon(Theme.Icon.errorFilled, fitted: true).foregroundStyle(Theme.danger)
         case .pending, .skipped:
-            Image(systemName: Theme.Icon.unchecked).resizable().scaledToFit().foregroundStyle(.tertiary)
+            ThemedIcon(Theme.Icon.unchecked, fitted: true).foregroundStyle(.tertiary)
         }
     }
 }

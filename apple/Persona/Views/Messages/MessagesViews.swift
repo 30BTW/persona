@@ -24,7 +24,7 @@ struct MessagesConnectorView: View {
         SettingsForm {
             Section {
                 HStack(spacing: Theme.Space.m) {
-                    Image(systemName: Theme.Icon.messagesApp).resizable().scaledToFit().foregroundStyle(Theme.positive)
+                    ThemedIcon(Theme.Icon.messagesApp, fitted: true).foregroundStyle(Theme.positive)
                         .scaledFrame(width: Theme.Size.wellM, height: Theme.Size.wellM)
                     VStack(alignment: .leading, spacing: Theme.Space.xxs) {
                         Text(status.map { String(localized: "Messages on \($0.machine)") } ?? String(localized: "Messages [Image Viewer e70286]")).font(Theme.Font.heading).lineLimit(1)

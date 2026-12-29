@@ -15,7 +15,7 @@ struct InboxActionBar: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.s) {
             if let s = item.lineSummary, !s.isEmpty {
-                (Text(Image(systemName: Theme.Icon.ai)).foregroundStyle(Theme.ai) + Text(" " + s))
+                (Text(Theme.Icon.image(Theme.Icon.ai)).foregroundStyle(Theme.ai) + Text(" " + s))
                     .font(Theme.Font.secondary)
                     .lineLimit(3)
                     .lookUpWords(plain: "\u{FFFC} " + s) // the mark is one attachment character (#10977)
@@ -184,7 +184,7 @@ struct InboxDraftSheet: View {
     private func agentNote(_ a: InboxItem.Agent) -> some View {
         VStack(alignment: .leading, spacing: Theme.Space.sm) {
             if let note = a.note, !note.isEmpty {
-                (Text(Image(systemName: Theme.Icon.ai)).foregroundStyle(Theme.accent) + Text(" " + note))
+                (Text(Theme.Icon.image(Theme.Icon.ai)).foregroundStyle(Theme.accent) + Text(" " + note))
                     .font(Theme.Font.caption).foregroundStyle(.secondary).lineLimit(4)
             }
             if let key = a.sessionKey {

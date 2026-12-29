@@ -145,7 +145,7 @@ struct LarkChatPinsView: View {
                 Menu {
                     Button("Unpin [Lark Chat Pins View f13ef8]", systemImage: Theme.Icon.unpin, role: .destructive) { removing = pin }
                 } label: {
-                    Image(systemName: Theme.Icon.more).font(Theme.Font.body)
+                    ThemedIcon(Theme.Icon.more).font(Theme.Font.body)
                         .scaledFrame(width: Theme.Size.well, height: Theme.Size.well)
                 }
                 .accessibilityLabel("Pin actions").accessibilityIdentifier("lark.pin.menu.\(pin.id)")

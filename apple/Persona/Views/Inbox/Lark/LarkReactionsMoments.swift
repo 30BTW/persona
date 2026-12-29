@@ -57,7 +57,7 @@ struct LarkReactionPicker: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: Theme.Space.l) {
-                    HStack(spacing: 0) {
+                    HStack(spacing: Theme.Space.flush) {
                         ForEach(Array(catalog.quickReactions.prefix(7)), id: \.self) { key in
                             cell(key, size: 34, selected: mine.contains(key.lowercased()))
                         }
@@ -123,7 +123,7 @@ struct LarkMomentsCard: View {
         Button { reading = true } label: {
             VStack(alignment: .leading, spacing: Theme.Space.s) {
                 HStack(spacing: Theme.Space.sm) {
-                    Image(systemName: "circle.hexagongrid.fill").font(Theme.Font.label).foregroundStyle(LarkColor.blue)
+                    ThemedIcon("circle.hexagongrid.fill").font(Theme.Font.label).foregroundStyle(LarkColor.blue)
                     Text(preview?.title ?? String(localized: "Moments post")).font(Theme.Font.secondaryStrong).lineLimit(1)
                 }
                 if let author = card?.author {
@@ -215,7 +215,7 @@ struct LarkMomentsPostView: View {
                         ForEach(comments) { c in
                             VStack(alignment: .leading, spacing: Theme.Space.sm) {
                                 author(name: c.userName ?? "", avatar: c.userAvatarUrl, id: c.userId, time: c.createTime, small: true)
-                                LarkInlineText(runs: Self.runs(c.content), base: LarkTextBase(size: Theme.Level.secondary.size)).padding(.leading, 40)
+                                LarkInlineText(runs: Self.runs(c.content), base: LarkTextBase(size: Theme.Level.secondary.size)).padding(.leading, Theme.Size.avatar)
                             }
                             .padding(.vertical, Theme.Space.xs)
                         }

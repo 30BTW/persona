@@ -169,7 +169,7 @@ struct LarkInlineText: View {
                 }
             case .symbol(let name, let color):
                 flush()
-                var t = Text(Image(systemName: name)).font(.system(size: base.points * 0.95))
+                var t = Text(Theme.Icon.image(name)).font(.system(size: base.points * 0.95))
                 if let color { t = t.foregroundStyle(color) }
                 append(t)
             case .image(let url):

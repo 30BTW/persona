@@ -806,7 +806,7 @@ struct KBProjectMemorySection: View {
     private var searchAndFilters: some View {
         VStack(alignment: .leading, spacing: Theme.Space.sm) {
             HStack(spacing: Theme.Space.sm) {
-                Image(systemName: Theme.Icon.search)
+                ThemedIcon(Theme.Icon.search)
                     .font(Theme.Font.secondary)
                     .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
@@ -819,7 +819,7 @@ struct KBProjectMemorySection: View {
                     Button {
                         model.cancel(.search)
                     } label: {
-                        Image(systemName: Theme.Icon.clear)
+                        ThemedIcon(Theme.Icon.clear)
                             .font(Theme.Font.secondary)
                             .foregroundStyle(.secondary)
                             .tapTargetOutset(.all)
@@ -865,7 +865,7 @@ struct KBProjectMemorySection: View {
     private func errorView(_ message: String) -> some View {
         VStack(alignment: .leading, spacing: Theme.Space.sm) {
             HStack(alignment: .top, spacing: Theme.Space.sm) {
-                Image(systemName: Theme.Icon.error)
+                ThemedIcon(Theme.Icon.error)
                     .foregroundStyle(Theme.danger)
                 Text(message)
                     .font(Theme.Font.secondary)

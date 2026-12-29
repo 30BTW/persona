@@ -53,7 +53,7 @@ struct LarkEncryptedContent: View {
             if encryption.hasBody {
                 HStack(alignment: .firstTextBaseline, spacing: Theme.Space.xs) {
                     if encryption.isOpen {
-                        Image(systemName: Theme.Icon.locked).font(Theme.Font.caption).foregroundStyle(.secondary)
+                        ThemedIcon(Theme.Icon.locked).font(Theme.Font.caption).foregroundStyle(.secondary)
                             .accessibilityLabel("Encrypted message")
                     }
                     LarkPartsView(parts: encryption.visibleParts)

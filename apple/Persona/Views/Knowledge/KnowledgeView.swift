@@ -798,7 +798,7 @@ struct KBRow: View {
                     badges(tags: 1)
                     badges(tags: 0)
                 }
-                .padding(.top, 1)
+                .padding(.top, Theme.Size.line)
             }
         }
         .padding(.vertical, Theme.Space.xs)

@@ -771,9 +771,9 @@ struct MathInlineImages: InlineImageProvider, Equatable {
             })
             renderer.scale = MarkdownRenderer.displayScale
             #if os(iOS) || os(visionOS)
-            return renderer.uiImage.map { Image(uiImage: $0.withRenderingMode(.alwaysTemplate)) } ?? Image(systemName: Theme.Icon.code)
+            return renderer.uiImage.map { Image(uiImage: $0.withRenderingMode(.alwaysTemplate)) } ?? Theme.Icon.image(Theme.Icon.code)
             #else
-            return renderer.nsImage.map { i in i.isTemplate = true; return Image(nsImage: i) } ?? Image(systemName: Theme.Icon.code)
+            return renderer.nsImage.map { i in i.isTemplate = true; return Image(nsImage: i) } ?? Theme.Icon.image(Theme.Icon.code)
             #endif
         }
     }

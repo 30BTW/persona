@@ -1024,7 +1024,7 @@ struct ExtensionSlotsSyncDriver: View {
         // A real zero-size shape (not `EmptyView`) guarantees the `.task` / `.onChange` lifecycle mounts in every
         // container and iOS version; it is hidden from accessibility and never intercepts touches.
         Color.clear
-            .frame(width: 0, height: 0)
+            .frame(width: Theme.Size.nonvisualProbe, height: Theme.Size.nonvisualProbe)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
             .task(id: source) {
@@ -1045,7 +1045,7 @@ private struct RootReconnectSyncDriver: View {
         let extensionSource = ExtensionSlots.source(model)
         let healthScope = HealthExtensionHomeProbe.scope(for: model)
         Color.clear
-            .frame(width: 0, height: 0)
+            .frame(width: Theme.Size.nonvisualProbe, height: Theme.Size.nonvisualProbe)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
             .task(id: model.checklistPending && model.hubFeatures.contains(AssistantReadiness.feature)) {
@@ -1077,7 +1077,7 @@ private struct RootModalPresentationDriver: View {
 
     var body: some View {
         Color.clear
-            .frame(width: 0, height: 0)
+            .frame(width: Theme.Size.nonvisualProbe, height: Theme.Size.nonvisualProbe)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
             #if os(iOS)
@@ -1116,7 +1116,7 @@ private struct RootDebugStateOverlay: View {
                 Color.clear.frame(width: Theme.Size.hairline, height: Theme.Size.hairline)
                     .accessibilityElement().accessibilityLabel("VNC 小窗开着").accessibilityIdentifier("vnc-pip-on") // i18n-ignore
             } else {
-                Color.clear.frame(width: 0, height: 0).allowsHitTesting(false).accessibilityHidden(true)
+                Color.clear.frame(width: Theme.Size.nonvisualProbe, height: Theme.Size.nonvisualProbe).allowsHitTesting(false).accessibilityHidden(true)
             }
         }
         .screenProbe("connection", ConnectionShown(shown: "\(model.connection.shown)", network: model.connection.networkUp))

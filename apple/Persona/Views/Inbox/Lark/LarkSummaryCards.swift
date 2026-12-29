@@ -157,7 +157,7 @@ struct LarkGenericSummaryCard: View {
             return (l, LarkFormat.fieldValue(v))
         }
         let accent = Self.accent(variant)
-        HStack(spacing: 0) {
+        HStack(spacing: Theme.Space.flush) {
             Rectangle().fill(accent).frame(width: Theme.Size.barWide)
             VStack(alignment: .leading, spacing: Theme.Space.s) {
                 HStack(alignment: .top, spacing: Theme.Space.m) {
@@ -165,7 +165,7 @@ struct LarkGenericSummaryCard: View {
                         if let img = meta["imageUrl"]?.string {
                             LarkRemoteImage(url: img, size: larkThumbEdge(points: 36), maxPixel: 120)
                         } else {
-                            Image(systemName: Self.glyph(variant)).font(.system(size: 17, weight: .semibold)).foregroundStyle(accent)
+                            ThemedIcon(Self.glyph(variant)).font(.system(size: 17, weight: .semibold)).foregroundStyle(accent)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity).background(accent.opacity(0.12))
                         }
                     }

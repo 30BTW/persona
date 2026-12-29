@@ -25,11 +25,11 @@ struct OSBadge: View {
 
     @ViewBuilder private func mark(_ f: OSFamily?, tint: Color) -> some View {
         if f == .macos {
-            Image(systemName: "apple.logo").resizable().scaledToFit().padding(size * 0.02).foregroundStyle(online ? Color.primary : .secondary)
+            ThemedIcon("apple.logo", fitted: true).padding(size * 0.02).foregroundStyle(online ? Color.primary : .secondary)
         } else if let name = f.flatMap(Theme.Brand.os) {
             Image(name).resizable().scaledToFit().foregroundStyle(tint)
         } else {
-            Image(systemName: fallback).resizable().scaledToFit().foregroundStyle(tint)
+            ThemedIcon(fallback, fitted: true).foregroundStyle(tint)
         }
     }
 

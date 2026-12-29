@@ -78,10 +78,11 @@ struct VNCPiPCard: View {
 
     private var hint: Text? {
         let back = ThemedIcon(Theme.Icon.pictureInPictureExit)
+        let play = ThemedIcon(Theme.Icon.pictureInPicturePlay)
         switch state {
         case .connecting: return nil
         case .signIn: return Text("Tap \(back) to go back to the app and sign in again")
-        case .failed: return Text("Tap \(Image(systemName: Theme.Icon.pictureInPicturePlay)) to reconnect, or \(back) to go back to the app")
+        case .failed: return Text("Tap \(play) to reconnect, or \(back) to go back to the app")
         }
     }
 

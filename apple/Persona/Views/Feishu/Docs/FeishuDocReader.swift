@@ -147,7 +147,7 @@ struct FeishuDocReader: View {
                         if let e = model.error {
                             EmptyStateView(symbol: Theme.Icon.missingFile, title: String(localized: "Can't open this doc"), message: e,
                                            action: (String(localized: "Retry [Components b8784c]"), { Task { await load() } }))
-                                .padding(.top, 60)
+                                .padding(.top, Theme.Size.box60)
                             Button("Open in Lark [Feishu Doc Reader 76d0eb]") { FeishuDocsLinks.openInFeishu(url) }
                                 .lineLimit(1).frame(maxWidth: .infinity)
                         } else {
@@ -159,7 +159,7 @@ struct FeishuDocReader: View {
                 .padding(.vertical, Theme.Space.m)
             }
             .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 90 } action: { _, v in
-                withAnimation(.easeInOut(duration: 0.15)) { showTitle = v }
+                withAnimation(Theme.Motion.tabFade) { showTitle = v }
             }
             .onChange(of: jump) {
                 guard let id = jump else { return }
@@ -299,7 +299,7 @@ struct FeishuDocReader: View {
         if let s = model.summary, s.state == "ready", !s.summary.isEmpty {
             VStack(alignment: .leading, spacing: Theme.Space.s) {
                 HStack(spacing: Theme.Space.sm) {
-                    Image(systemName: Theme.Icon.ai).foregroundStyle(LarkColor.hue("purple"))
+                    ThemedIcon(Theme.Icon.ai).foregroundStyle(LarkColor.hue("purple"))
                     Text("AI Summary").font(Theme.Font.secondaryStrong)
                     Spacer()
                     // The summary cut at 96 pt: the shared Full Text fold (3.10.1 `.full`, #23900).
@@ -439,7 +439,7 @@ struct FeishuDocReader: View {
             }
             if showsCommentsButton {
                 Button { showComments = true } label: {
-                    Image(systemName: Theme.Icon.conversation)
+                    ThemedIcon(Theme.Icon.conversation)
                         .overlay(alignment: .topTrailing) {
                             if let n = model.info?.comments, let text = CountBadge.text(n) {
                                 Text(text)
@@ -459,7 +459,7 @@ struct FeishuDocReader: View {
                 FeishuDocsLinkMenu(url: url)
                 Divider()
                 Button { Task { await load() } } label: { Label("Refresh", systemImage: Theme.Icon.retry) }
-            } label: { Image(systemName: Theme.Icon.more) }
+            } label: { ThemedIcon(Theme.Icon.more) }
             .accessibilityLabel("More")
         }
     }
@@ -577,7 +577,7 @@ struct FeishuDocsSkeleton: View {
 
     private func bar(_ fraction: CGFloat, height: CGFloat) -> some View {
         GeometryReader { g in
-            RoundedRectangle(cornerRadius: 4).fill(Color.primary.opacity(0.07)).frame(width: g.size.width * fraction)
+            RoundedRectangle(cornerRadius: Theme.Radius.thumbnail).fill(Color.primary.opacity(0.07)).frame(width: g.size.width * fraction)
         }
         .frame(height: height)
     }
@@ -606,7 +606,7 @@ struct FeishuDocsUnsupportedView: View {
             } else {
                 let file = info.kind == .file ? FeishuDocsFileKind.symbol(ext: info.file?.ext, title: info.title) : nil
                 FeishuAppIcon(symbol: file?.symbol ?? info.kind.symbol, hue: file?.hue ?? info.kind.hue, size: 72)
-                    .padding(.top, 48)
+                    .padding(.top, Theme.Size.avatarXL)
                 Text(info.title).font(Theme.Font.title).multilineTextAlignment(.center)
                 Text(info.message).font(Theme.Font.secondary).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }

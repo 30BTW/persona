@@ -8,8 +8,8 @@ import Testing
 struct TokenRatchetTests {
     private static let here = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
     private static let baselineURL = here.appending(path: "TokenBaseline.json")
-    /// The token tables themselves (and Shared/Design, the styles), and pictures with fixed layouts.
-    private static let exempt: Set<String> = ["Theme.swift", "Icons.swift", "StatusPalette.swift", "ShareCard.swift"]
+    /// The token tables themselves (and Shared/Design, the styles), infrastructure icon/probe wrappers, and pictures with fixed layouts.
+    private static let exempt: Set<String> = ["Theme.swift", "Icons.swift", "StatusPalette.swift", "ShareCard.swift", "ThemedIcon.swift", "PerfSignpost.swift"]
 
     static let metrics: [(name: String, pattern: String)] = [
         ("padding", #"\.padding\((?:[^()\n]*,\s*)?-?[0-9]"#),

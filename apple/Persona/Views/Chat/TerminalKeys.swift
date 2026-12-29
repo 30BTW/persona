@@ -213,7 +213,7 @@ struct TerminalKeyBar: View {
     private var padButton: some View {
         Button {
             Haptics.tap()
-            withAnimation(.spring(duration: 0.3, bounce: 0.3)) { pad.toggle() }
+            withAnimation(Theme.Motion.springBack) { pad.toggle() }
         } label: {
             KeyCap(symbol: pad ? "gamecontroller.fill" : "gamecontroller", state: pad ? .once : .off)
         }
@@ -334,7 +334,7 @@ struct KeyCap: View {
             if state == .locked { Capsule().fill(.white).scaledFrame(width: Theme.Size.markXS, height: Theme.Size.rule).padding(.bottom, Theme.Space.sm) }
         }
         .scaleEffect(state == .held ? 0.94 : 1)
-        .animation(.snappy(duration: 0.15), value: state)
+        .animation(Theme.Motion.state, value: state)
         .contentShape(.capsule)
     }
 }

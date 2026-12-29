@@ -74,7 +74,7 @@ struct LarkAttachmentView: View {
                                 .clipShape(.rect(cornerRadius: Theme.Radius.control))
                         } else {
                             HStack(spacing: Theme.Space.s) {
-                                Image(systemName: Theme.Icon.file).font(Theme.Font.heading).foregroundStyle(.secondary)
+                                ThemedIcon(Theme.Icon.file).font(Theme.Font.heading).foregroundStyle(.secondary)
                                 VStack(alignment: .leading, spacing: Theme.Space.xs) {
                                     Text(attachment.name).font(Theme.Font.secondaryMedium).lineLimit(1).truncationMode(.middle)
                                     Text(Int64(attachment.size).storageText).font(Theme.Font.label).foregroundStyle(.secondary).lineLimit(1)
@@ -116,7 +116,7 @@ struct LarkDraftAttachments: View {
                     HStack(spacing: Theme.Space.xs) {
                         LarkAttachmentView(attachment: attachment, compact: true)
                         Button { attachments.removeAll { $0.id == attachment.id } } label: {
-                            Image(systemName: Theme.Icon.close).font(Theme.Font.secondary)
+                            ThemedIcon(Theme.Icon.close).font(Theme.Font.secondary)
                                 .scaledFrame(width: Theme.Size.tapTarget, height: Theme.Size.tapTarget)
                         }
                         .buttonStyle(.plain).accessibilityLabel("Remove \(attachment.name) [Beautiful U I Bridge 271f20]")

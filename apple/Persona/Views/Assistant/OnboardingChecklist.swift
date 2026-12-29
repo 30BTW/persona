@@ -224,10 +224,10 @@ private struct ChecklistRow: View {
             ProgressView().controlSize(.small)
         } else {
             switch row.look {
-            case .done: Image(systemName: Theme.Icon.successFilled).font(Theme.Font.title).foregroundStyle(Theme.positive)
-            case .problem: Image(systemName: Theme.Icon.errorFilled).font(Theme.Font.title).foregroundStyle(Theme.danger)
-            case .todo: Image(systemName: Theme.Icon.unchecked).font(Theme.Font.title).foregroundStyle(Theme.caution)
-            case .unknown, .checking: Image(systemName: Theme.Icon.help).font(Theme.Font.title).foregroundStyle(.secondary)
+            case .done: ThemedIcon(Theme.Icon.successFilled).font(Theme.Font.title).foregroundStyle(Theme.positive)
+            case .problem: ThemedIcon(Theme.Icon.errorFilled).font(Theme.Font.title).foregroundStyle(Theme.danger)
+            case .todo: ThemedIcon(Theme.Icon.unchecked).font(Theme.Font.title).foregroundStyle(Theme.caution)
+            case .unknown, .checking: ThemedIcon(Theme.Icon.help).font(Theme.Font.title).foregroundStyle(.secondary)
             }
         }
     }

@@ -16,8 +16,8 @@ struct LarkNameTag: View {
             .foregroundStyle(hue)
             .lineLimit(1)
             .padding(.horizontal, Theme.Space.xs)
-            .padding(.vertical, 1.5)
-            .background(hue.opacity(0.13), in: .rect(cornerRadius: 4, style: .continuous))
+            .padding(.vertical, Theme.Size.lineMedium)
+            .background(hue.opacity(0.13), in: .rect(cornerRadius: Theme.Radius.thumbnail, style: .continuous))
             .fixedSize()
     }
 }
