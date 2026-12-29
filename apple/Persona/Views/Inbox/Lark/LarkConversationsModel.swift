@@ -21,6 +21,7 @@ final class LarkConversationsModel {
         var pinned: () async throws -> APIClient.LarkConversations
         var status: () async throws -> LarkStatus
         var cached: () -> Snapshot?
+        var loadCached: (@Sendable () async -> Snapshot?)? = nil
         var save: (Snapshot?) -> Void
         var unreadPage: ((String?, String) async throws -> APIClient.LarkConversations)? = nil
 
@@ -38,7 +39,8 @@ final class LarkConversationsModel {
             }
             return Self(page: { stamp(try await api.larkConversationPage(cursor: $0, accountID: $1)) },
                         pinned: { stamp(try await api.larkPinnedSnapshot()) },
-                        status: { try await api.larkStatus() }, cached: { cache.load() }, save: { cache.save($0) },
+                        status: { try await api.larkStatus() }, cached: { nil }, loadCached: { await cache.loadAsync() },
+                        save: { cache.save($0) },
                         unreadPage: { stamp(try await api.larkConversationPage(cursor: $0, accountID: $1, scope: "unread")) })
         }
     }
@@ -61,6 +63,7 @@ final class LarkConversationsModel {
     @ObservationIgnored private var scrolling = false
     @ObservationIgnored private var pending: Snapshot?
     @ObservationIgnored private var pageWaiters: [CheckedContinuation<Void, Never>] = []
+    @ObservationIgnored private var cacheTask: Task<Void, Never>?
 
     /// The rows under the pinned shelf. The hub's pages start with the pinned chats, out of time order; Feishu lists
     /// them under the shelf as well, each where its latest message puts it (2026-11-04: removing them was wrong). A
@@ -100,12 +103,26 @@ final class LarkConversationsModel {
     init(deps: Deps) {
         self.deps = deps
         if let saved = deps.cached(), !saved.accountID.isEmpty {
-            accountID = saved.accountID
-            conversations = saved.conversations
-            pinned = saved.pinned
-            nextCursor = saved.nextCursor
-            loadedPages = max(1, saved.loadedPages)
+            applyCached(saved)
+        } else if let loadCached = deps.loadCached {
+            cacheTask = Task { [weak self] in
+                guard let saved = await loadCached(), !saved.accountID.isEmpty else { return }
+                guard let self, self.revision == 0, self.conversations.isEmpty, self.pinned.isEmpty else { return }
+                self.applyCached(saved)
+            }
         }
+    }
+
+    private func applyCached(_ saved: Snapshot) {
+        accountID = saved.accountID
+        conversations = saved.conversations
+        pinned = saved.pinned
+        nextCursor = saved.nextCursor
+        loadedPages = max(1, saved.loadedPages)
+    }
+
+    func waitForCacheLoad() async {
+        await cacheTask?.value
     }
 
     static func cacheName(_ config: ServerConfig, account: Int? = nil) -> String {
@@ -140,6 +157,7 @@ final class LarkConversationsModel {
     /// Fetch the complete shelf and every loaded page before replacing the snapshot.
     /// A newer refresh invalidates the previous result even if its HTTP cancellation arrives late.
     func refresh() async {
+        await waitForCacheLoad()
         revision += 1
         let request = revision
         while loading || loadingMore {
@@ -375,10 +393,16 @@ nonisolated private struct LarkConversationCache: Sendable {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
             .appending(path: "state").appending(path: name + ".json")
     }
-    func load() -> LarkConversationsModel.Snapshot? {
-        Self.writer.sync {
-            guard let url, let data = try? Data(contentsOf: url) else { return nil }
-            return try? JSON.decoder.decode(LarkConversationsModel.Snapshot.self, from: data)
+    func loadAsync() async -> LarkConversationsModel.Snapshot? {
+        let targetURL = url
+        return await withCheckedContinuation { done in
+            Self.writer.async {
+                guard let targetURL, let data = try? Data(contentsOf: targetURL) else {
+                    done.resume(returning: nil)
+                    return
+                }
+                done.resume(returning: try? JSON.decoder.decode(LarkConversationsModel.Snapshot.self, from: data))
+            }
         }
     }
     func save(_ value: LarkConversationsModel.Snapshot?) {

@@ -177,6 +177,7 @@ struct WorkoutReportsTests {
         try Data(oldJSON.utf8).write(to: folder.appending(path: "state.json"))
 
         let reports = WorkoutReports(folder: folder)
+        await reports.waitForLoad()
         let entry = try #require(reports.snapshot().servers.first { $0.scope == Self.testScope })
         #expect(entry.pending.map(\.id) == ["old-queued-report"])
         #expect(try Self.serverDisk(in: folder).rejected == nil)
@@ -285,7 +286,7 @@ struct WorkoutReportsTests {
         #expect(try Self.pending(in: folder) == [first.id, second.id])
     }
 
-    @Test func newInstallDoesNotOptIn() throws {
+    @Test func newInstallDoesNotOptIn() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
         let recorder = RecordedRequests()
@@ -293,11 +294,12 @@ struct WorkoutReportsTests {
         let model = Self.makeModel(hubs: [serverA], recorder: recorder)
         model.link("")?.received(HubHello(features: ["modules", "module.health"], hubID: "hub-a"))
         let reports = WorkoutReports(folder: folder)
+        await reports.waitForLoad()
         #expect(!reports.isEnabled(for: model))
         #expect(reports.error(for: model) == nil)
     }
 
-    @Test func unreadableConsentFailsClosed() throws {
+    @Test func unreadableConsentFailsClosed() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -307,11 +309,12 @@ struct WorkoutReportsTests {
         let model = Self.makeModel(hubs: [serverA], recorder: recorder)
         model.link("")?.received(HubHello(features: ["modules", "module.health"], hubID: "hub-a"))
         let reports = WorkoutReports(folder: folder)
+        await reports.waitForLoad()
         #expect(!reports.isEnabled(for: model))
         #expect(reports.error(for: model) != nil)
     }
 
-    @Test func restartPreservesConsentAndPendingMeasurements() throws {
+    @Test func restartPreservesConsentAndPendingMeasurements() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -334,6 +337,7 @@ struct WorkoutReportsTests {
         let model = Self.makeModel(hubs: [server], recorder: recorder)
         model.link(Self.testScope.group)?.received(HubHello(features: ["modules", "module.health"], hubID: Self.testScope.hubID))
         let reports = WorkoutReports(folder: folder)
+        await reports.waitForLoad()
         #expect(reports.isEnabled(for: model))
         let link = try #require(model.link(Self.testScope.group))
         for flags in [[], ["module.health"], ["modules", "module.recording"]] {
@@ -486,6 +490,7 @@ struct WorkoutReportsTests {
         let platform = MockPlatform()
         platform.nextReadResult = (reports: [], nextAnchor: Data([11]))
         let reports = WorkoutReports(folder: folder, deliversInBackground: true, hooks: platform.hooks())
+        await reports.waitForLoad()
         let recorder = RecordedRequests()
         let serverA = Self.makeHub(identifier: "server-a", group: "", host: "server-a.invalid", hubID: "hub-a")
         let serverB = Self.makeHub(identifier: "server-b", group: "g1", host: "server-b.invalid", hubID: "hub-b")
@@ -576,6 +581,7 @@ struct WorkoutReportsTests {
         try JSON.encoder.encode(WorkoutReports.State(servers: [entryA])).write(to: folder.appending(path: "state.json"))
         let platform = MockPlatform()
         let reports = WorkoutReports(folder: folder, deliversInBackground: true, hooks: platform.hooks())
+        await reports.waitForLoad()
         let recorder = RecordedRequests()
         let serverA = Self.makeHub(identifier: "server-a", group: "", host: "server-a.invalid", hubID: "hub-a")
         let model = Self.makeModel(hubs: [serverA], recorder: recorder)
@@ -592,7 +598,9 @@ struct WorkoutReportsTests {
         let replacement = Self.makeModel(hubs: [serverB], recorder: recorder)
         replacement.link("")?.received(HubHello(features: ["modules", "module.health"], hubID: "hub-b"))
         #expect(!reports.isEnabled(for: replacement))
-        #expect(WorkoutReports(folder: folder).snapshot().servers.isEmpty)
+        let reloaded = WorkoutReports(folder: folder)
+        await reloaded.waitForLoad()
+        #expect(reloaded.snapshot().servers.isEmpty)
         await reports.refresh(model: replacement)
         #expect(await recorder.reportIDs(for: "server-b.invalid").isEmpty)
         #expect(platform.readCallCount == 0)
@@ -606,6 +614,7 @@ struct WorkoutReportsTests {
         try Data(legacyJSON.utf8).write(to: folder.appending(path: "state.json"))
         let platform = MockPlatform()
         let reports = WorkoutReports(folder: folder, deliversInBackground: true, hooks: platform.hooks())
+        await reports.waitForLoad()
         let recorder = RecordedRequests()
         let serverB = Self.makeHub(identifier: "server-b", group: "", host: "server-b.invalid", hubID: "hub-b")
         let model = Self.makeModel(hubs: [serverB], recorder: recorder)
@@ -684,8 +693,9 @@ struct WorkoutReportsTests {
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["PERSONA_DISPOSABLE_WORKOUT_TESTS"] == "1"))
-    func failedRevocationCannotRestoreConsentAfterRestart() throws {
+    func failedRevocationCannotRestoreConsentAfterRestart() async throws {
         let (reports, _, _, folder) = try Self.outbox([Self.report("queued")], failing: "", status: 400)
+        await reports.waitForLoad()
         let saved = folder.appendingPathExtension("saved")
         defer {
             try? FileManager.default.removeItem(at: folder)
@@ -699,6 +709,7 @@ struct WorkoutReportsTests {
         try FileManager.default.removeItem(at: folder)
         try FileManager.default.moveItem(at: saved, to: folder)
         let reopened = WorkoutReports(folder: folder)
+        await reopened.waitForLoad()
         #expect(reopened.snapshot().servers.isEmpty)
         #expect(reopened.loadError != nil)
         reopened.forgetAll()
@@ -743,7 +754,9 @@ struct WorkoutReportsTests {
         await reports.setEnabled(true, model: model)
         reports.forgetGroups([primary.group], model: model, removing: primary)
         #expect(reports.snapshot().servers.map(\.hubID) == ["hub-b"])
-        #expect(WorkoutReports(folder: folder).snapshot().servers.map(\.hubID) == ["hub-b"])
+        let reloaded = WorkoutReports(folder: folder)
+        await reloaded.waitForLoad()
+        #expect(reloaded.snapshot().servers.map(\.hubID) == ["hub-b"])
     }
 
     @Test func rejectedReportsAreScopedToTheVerifiedHub() async throws {
@@ -764,6 +777,7 @@ struct WorkoutReportsTests {
         defer { try? FileManager.default.removeItem(at: folder) }
         let platform = MockPlatform()
         let reports = WorkoutReports(folder: folder, deliversInBackground: true, hooks: platform.hooks())
+        await reports.waitForLoad()
         let recorder = RecordedRequests()
         let serverA = Self.makeHub(identifier: "server-a", group: "", host: "server-a.invalid", hubID: "hub-a")
         let serverB = Self.makeHub(identifier: "server-b", group: "g1", host: "server-b.invalid", hubID: "hub-b")
@@ -801,6 +815,7 @@ struct WorkoutReportsTests {
         try JSON.encoder.encode(WorkoutReports.State(servers: [entryA, entryB])).write(to: folder.appending(path: "state.json"))
         let platform = MockPlatform()
         let reports = WorkoutReports(folder: folder, deliversInBackground: true, hooks: platform.hooks())
+        await reports.waitForLoad()
         let recorder = RecordedRequests()
         let serverB = Self.makeHub(identifier: "server-b", group: "g1", host: "server-b.invalid", hubID: "hub-b")
         let model = Self.makeModel(hubs: [serverB], recorder: recorder)

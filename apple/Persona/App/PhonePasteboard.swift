@@ -1,4 +1,5 @@
 import Foundation
+import ImageIO
 import UniformTypeIdentifiers
 import UIKit
 
@@ -29,8 +30,8 @@ struct PhonePasteboard {
                 if let bytes = content.image?.bytes {
                     if let type = PhonePasteboard.rawImageType(bytes) {
                         board.setData(bytes, forPasteboardType: type.identifier)
-                    } else if let image = UIImage(data: bytes) {
-                        board.image = image
+                    } else if let typeIdentifier = PhonePasteboard.validatedImageTypeIdentifier(bytes) {
+                        board.setData(bytes, forPasteboardType: typeIdentifier)
                     }
                 }
             case .empty, .concealed: break
@@ -52,9 +53,19 @@ struct PhonePasteboard {
         return nil
     }
 
+    /// Validates non-PNG/JPEG image containers (such as TIFF) via ImageIO header metadata without decoding pixels
+    /// on the main thread, returning the pasteboard type identifier so raw bytes are handed directly to UIPasteboard.
+    private nonisolated static func validatedImageTypeIdentifier(_ bytes: Data) -> String? {
+        guard !bytes.isEmpty,
+              let source = CGImageSourceCreateWithData(bytes as CFData, nil),
+              CGImageSourceGetCount(source) > 0,
+              let type = CGImageSourceGetType(source) as String? else { return nil }
+        return type
+    }
+
     /// An image as the hub takes it: PNG, or JPEG at falling quality when the PNG is too big (`ClipboardLimits`). Still
     /// too big, the smallest JPEG comes back anyway: sending it is refused as too large, said in words.
-    static func encode(_ image: UIImage) -> ClipboardImage? {
+    nonisolated static func encode(_ image: UIImage) -> ClipboardImage? {
         if let png = image.pngData(), png.count <= ClipboardLimits.imageBytes { return ClipboardImage(mime: "image/png", bytes: png) }
         var smallest: Data?
         for quality in ClipboardLimits.jpegQualities {
@@ -72,9 +83,11 @@ struct PhonePasteboard {
             if let text = try? await p.loadString(), !text.isEmpty { return .text(text) }
         }
         for p in providers where p.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
-            if let data = try? await p.loadData(UTType.image),
-               let encoded = UIImage(data: data).flatMap(encode) {
-                return .image(encoded)
+            if let data = try? await p.loadData(UTType.image) {
+                let encoded = await Task.detached(priority: .userInitiated) {
+                    UIImage(data: data).flatMap(PhonePasteboard.encode)
+                }.value
+                if let encoded { return .image(encoded) }
             }
         }
         for p in providers where p.hasItemConformingToTypeIdentifier(UTType.url.identifier) {

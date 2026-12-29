@@ -108,6 +108,7 @@ struct ExtensionDeclarationTests {
         await m.refresh(api: api)
         #expect(try Data(contentsOf: cache) == stored)
         let offline = ExtensionThemesModel(cache: cache, deps: deps)
+        await offline.waitForHydration()
         #expect(offline.offers == [item] && offline.palette?.id == item.id)
         hub.on("GET", "/api/v1/extensions/-/themes") { _ in throw APIError(status: 503, message: "暂时离线") }
         await m.refresh(api: api)

@@ -622,7 +622,6 @@ struct SidebarWidth: ViewModifier {
         switch UIDevice.current.userInterfaceIdiom {
         case .mac:
             content.navigationSplitViewColumnWidth(min: Theme.Size.sidebarMin, ideal: Theme.Size.sidebar, max: Theme.Size.sidebarMax)
-                .background(edge)
         case .pad:
             content.navigationSplitViewColumnWidth(Theme.Size.sidebar).background(edge)
         case .phone:
@@ -631,14 +630,15 @@ struct SidebarWidth: ViewModifier {
         }
     }
 
-    /// Where the column ends (`SidebarEdge`).
+    /// Where the column ends (`SidebarEdge`), measured in the split container's coordinate space.
     private var edge: some View {
-        GeometryReader { g in Color.clear.preference(key: SidebarEdge.self, value: g.frame(in: .global).maxX) }
+        GeometryReader { g in Color.clear.preference(key: SidebarEdge.self, value: g.frame(in: .named(SidebarEdge.space)).maxX) }
     }
 }
 
 /// Where the list column ends, for `SidebarTopFill`.
 struct SidebarEdge: PreferenceKey {
+    static let space = "persona.sidebar.split"
     static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
@@ -656,6 +656,7 @@ struct SidebarTopFill: ViewModifier {
     func body(content: Content) -> some View {
         if UIDevice.current.userInterfaceIdiom == .pad {
             content
+                .coordinateSpace(.named(SidebarEdge.space))
                 .onPreferenceChange(SidebarEdge.self) { edge = $0 }
                 .background(alignment: .topLeading) {
                     (color ?? Theme.sidebarBackdrop)

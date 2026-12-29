@@ -5,29 +5,11 @@
  "apple/Persona/DesignSystem/Toasts.swift": {
   "window-frame": 1
  },
- "apple/Persona/PhoneTools/PhoneToolSupport.swift": {
-  "formatter-instance": 2
- },
  "apple/Persona/Views/Chat/DocumentScanner.swift": {
-  "formatter-instance": 1
- },
- "apple/Persona/Views/Chat/MessageMenu.swift": {
-  "window-frame": 1
- },
- "apple/Persona/Views/Chats/AgentsHeader.swift": {
-  "window-frame": 1
- },
- "apple/Persona/Views/Inbox/Lark/LarkConversationsView.swift": {
-  "window-frame": 1
- },
- "apple/Persona/Views/Knowledge/KnowledgeView.swift": {
   "formatter-instance": 1
  },
  "apple/Persona/Views/Settings/ExtensionFieldValues.swift": {
   "formatter-instance": 1
- },
- "apple/Persona/Views/SplitNavigation.swift": {
-  "window-frame": 1
  },
  "apple/Persona/Views/Todos/Calendar/TodoCalendarLunar.swift": {
   "formatter-instance": 1

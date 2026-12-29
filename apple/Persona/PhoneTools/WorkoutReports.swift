@@ -32,6 +32,11 @@ final class WorkoutReports {
     private(set) var scheduledRefresh: Task<Void, Never>?
     private let resetKey: String
     private var generation = 0
+    @ObservationIgnored private var hydrateTask: Task<Void, Never>?
+    @ObservationIgnored private var hydrated = false
+    @ObservationIgnored private var stateMutated = false
+    @ObservationIgnored private weak var pendingSyncModel: AppModel?
+    @ObservationIgnored private var pendingRefreshAfterHydrate = false
 
     /// Awaits any in-flight serialized subscription mutations sent to `HealthBackgroundDeliveryCoordinator`.
     func flushDeliveryChanges() async {
@@ -161,16 +166,44 @@ final class WorkoutReports {
         hooksOverride = hooks
         self.eligibility = eligibility
         self.deliveryCoordinator = deliveryCoordinator
+        state = State()
+        let stateFile = file
+        let resetFlag = UserDefaults.standard.bool(forKey: resetKey)
+        hydrateTask = Task { [weak self] in
+            let loaded = await Task.detached(priority: .userInitiated) {
+                Self.loadState(from: stateFile, resetFlag: resetFlag)
+            }.value
+            guard let self else { return }
+            self.hydrated = true
+            if !self.stateMutated {
+                self.state = loaded.state
+                self.loadError = loaded.error
+            }
+            if let model = self.pendingSyncModel {
+                let shouldRefresh = self.pendingRefreshAfterHydrate
+                self.pendingSyncModel = nil
+                self.pendingRefreshAfterHydrate = false
+                self.syncObservation(for: model)
+                if shouldRefresh { self.scheduleRefresh(model: model) }
+            }
+        }
+    }
+
+    func waitForLoad() async {
+        await hydrateTask?.value
+    }
+
+    private nonisolated static func loadState(from file: URL, resetFlag: Bool) -> (state: State, error: String?) {
         do {
-            guard !UserDefaults.standard.bool(forKey: resetKey) else {
+            guard !resetFlag else {
                 throw CocoaError(.fileReadUnknown)
             }
-            state = FileManager.default.fileExists(atPath: file.path)
+            let decoded = FileManager.default.fileExists(atPath: file.path)
                 ? try JSON.decoder.decode(State.self, from: Data(contentsOf: file))
                 : State()
+            return (decoded, nil)
         } catch {
-            state = State()
-            loadError = String(localized: "Couldn't read workout report settings. Turn the feature on again to start fresh.")
+            return (State(), String(localized: "Couldn't read workout report settings. Turn the feature on again to start fresh."))
         }
     }
 
@@ -252,6 +285,7 @@ final class WorkoutReports {
     }
 
     private func save(_ next: State) throws {
+        stateMutated = true
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try JSON.encoder.encode(next).write(to: file, options: [.atomic, .completeFileProtection])
         state = next
@@ -259,6 +293,7 @@ final class WorkoutReports {
     }
 
     func setEnabled(_ enabled: Bool, model: AppModel) async {
+        await waitForLoad()
         guard !busy, let targetScope = verifiedScope(for: model) else { return }
         generation += 1
         let expectedGeneration = generation
@@ -325,17 +360,26 @@ final class WorkoutReports {
 
     func handleHubChanged(model: AppModel) {
         generation += 1
+        if !hydrated {
+            pendingSyncModel = model
+            pendingRefreshAfterHydrate = true
+        }
         syncObservation(for: model)
         scheduleRefresh(model: model)
     }
 
     func handleHello(model: AppModel) {
         if activeScope != verifiedScope(for: model) { generation += 1 }
+        if !hydrated {
+            pendingSyncModel = model
+            pendingRefreshAfterHydrate = true
+        }
         syncObservation(for: model)
         scheduleRefresh(model: model)
     }
 
     private func revoke(_ next: State) {
+        stateMutated = true
         state = next
         do {
             try save(next)
@@ -382,6 +426,7 @@ final class WorkoutReports {
     }
 
     func syncObservation(for model: AppModel) {
+        if !hydrated { pendingSyncModel = model }
         let verified = verifiedScope(for: model)
         let desired = backgroundDeliveryEnabled ? backgroundObserverScope(for: model) : nil
         activeScope = verified ?? desired
@@ -480,6 +525,7 @@ final class WorkoutReports {
             await recordLockedWake()
             return
         }
+        await waitForLoad()
 
         // Primary path: acquire a reference-counted background wake lease so we do not cut short
         // a concurrent silent push, wait for verified hello, and run workout read/upload first.
@@ -508,6 +554,7 @@ final class WorkoutReports {
             await recordLockedWake()
             return
         }
+        await waitForLoad()
         if await refreshSummarySnapshot() {
             await pendingStore.clear(summary: true)
             await syncOfflineCache()
@@ -537,6 +584,7 @@ final class WorkoutReports {
     }
 
     func refresh(model: AppModel) async {
+        await waitForLoad()
         if busy {
             refreshRequested = isEnabled(for: model)
             return
@@ -607,6 +655,7 @@ final class WorkoutReports {
         api: APIClient,
         isAuthorized: @MainActor () -> Bool
     ) async throws -> Int {
+        await waitForLoad()
         var skippedCount = 0
         while isAuthorized(), let report = serverState(for: scope)?.pending.first {
             var destination = api

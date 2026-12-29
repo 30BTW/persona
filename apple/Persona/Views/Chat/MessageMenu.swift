@@ -527,9 +527,6 @@ private struct MessageLongPress<P: View>: ViewModifier {
                 #if DEBUG
                 .modifier(LiftLinesReader { [id] in LiftLines.shared.chat[id] = $0 })
                 #endif
-                .onGeometryChange(for: LiftPlace.Frames.self) { g in
-                    LiftPlace.Frames(global: g.frame(in: .global), row: g.frame(in: .named(MessageMenu.row)))
-                } action: { place.frames = $0 }
                 .gesture(LongPressAt(changed: menu.pressChanged) { p in
                     if let opens, opens() { return } // it opened (with its own tap of the haptics), no bar
                     Haptics.tap()
@@ -541,16 +538,25 @@ private struct MessageLongPress<P: View>: ViewModifier {
                     guard on, menu.lift?.bar.id != id else { return }
                     if menu.selectAfterLift == id {
                         guard bar?.showsShortcuts == true else { return }
-                        menu.anchor = CGPoint(x: place.frames.row.midX, y: place.frames.row.midY)
                     }
                     capturing = true
                 }
                 .background {
                     if capturing {
-                        EnvironmentCapture { env in
-                            capturing = false
-                            place.environment = env
-                            lift(menu)
+                        GeometryReader { g in
+                            let frames = LiftPlace.Frames(
+                                global: g.frame(in: .global), // perf-ok: mounted only for one frame while capturing a long-pressed message
+                                row: g.frame(in: .named(MessageMenu.row))
+                            )
+                            EnvironmentCapture { env in
+                                capturing = false
+                                place.frames = frames
+                                place.environment = env
+                                if menu.selectAfterLift == id {
+                                    menu.anchor = CGPoint(x: frames.row.midX, y: frames.row.midY)
+                                }
+                                lift(menu)
+                            }
                         }
                     }
                 }

@@ -727,8 +727,18 @@ final class PersonaStore {
 
     /// Removes the revs that are neither offered nor on screen; never while a download runs, never a download's .part.
     private func prune(keeping keep: Set<String>) {
+        guard downloading.isEmpty else { return }
+        let root = self.root
+        let thumbnails = self.thumbnails
+        let protected = keep.union(["\(current.id)/\(current.rev)", "\(visit.stable.id)/\(visit.stable.rev)"])
+        Task.detached(priority: .utility) {
+            Self.pruneDisk(root: root, thumbnails: thumbnails, keeping: keep, protected: protected)
+        }
+    }
+
+    private nonisolated static func pruneDisk(root: URL, thumbnails: URL, keeping keep: Set<String>, protected: Set<String>) {
         let fm = FileManager.default
-        guard downloading.isEmpty, let ids = try? fm.contentsOfDirectory(atPath: root.path(percentEncoded: false)) else { return }
+        guard let ids = try? fm.contentsOfDirectory(atPath: root.path(percentEncoded: false)) else { return }
         for t in (try? fm.contentsOfDirectory(atPath: thumbnails.path(percentEncoded: false))) ?? []
         where !keep.contains(where: { t == $0.replacingOccurrences(of: "/", with: "-") + ".png" }) {
             try? fm.removeItem(at: thumbnails.appending(path: t))
@@ -737,7 +747,7 @@ final class PersonaStore {
             let dir = root.appending(path: id)
             for rev in (try? fm.contentsOfDirectory(atPath: dir.path(percentEncoded: false))) ?? [] where !rev.hasPrefix(".") {
                 let key = "\(id)/\(rev)"
-                if !keep.contains(key), key != "\(current.id)/\(current.rev)", key != "\(visit.stable.id)/\(visit.stable.rev)" {
+                if !protected.contains(key) {
                     try? fm.removeItem(at: dir.appending(path: rev))
                 }
             }

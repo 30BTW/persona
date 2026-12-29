@@ -2064,13 +2064,31 @@ struct ItemFacts {
 
     /// "Fri, Oct 30, 14:00" (24-hour: SwiftUI's hour style is 12-hour in Chinese, docs/lessons/ios.md), the year when not this one.
     static func format(_ d: Date, now: Date = .now) -> String {
-        let f = DateFormatter()
-        f.locale = .current
         let sameYear = Calendar.current.component(.year, from: d) == Calendar.current.component(.year, from: now)
-        // Templates with HH keep the 24-hour clock; zh-Hans renders 「M月d日 EEE HH:mm」 / 「y年M月d日 HH:mm」.
-        f.setLocalizedDateFormatFromTemplate(sameYear ? "MMMdEEEHHmm" : "yMMMdHHmm")
+        let f = sameYear ? sameYearFormat : otherYearFormat
+        let locale = Locale.current
+        if f.locale != locale {
+            f.locale = locale
+            f.setLocalizedDateFormatFromTemplate(sameYear ? "MMMdEEEHHmm" : "yMMMdHHmm")
+        }
         return f.string(from: d)
     }
+
+    private static let sameYearFormat: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = .current
+        // Templates with HH keep the 24-hour clock; zh-Hans renders 「M月d日 EEE HH:mm」.
+        f.setLocalizedDateFormatFromTemplate("MMMdEEEHHmm")
+        return f
+    }()
+
+    private static let otherYearFormat: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = .current
+        // Templates with HH keep the 24-hour clock; zh-Hans renders 「y年M月d日 HH:mm」.
+        f.setLocalizedDateFormatFromTemplate("yMMMdHHmm")
+        return f
+    }()
 
     /// RFC 3339 with or without fractions (Go writes nanoseconds); Go's zero time counts as none.
     static func parse(_ s: String) -> Date? {

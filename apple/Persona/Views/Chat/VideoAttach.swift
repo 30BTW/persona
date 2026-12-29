@@ -401,7 +401,9 @@ final class VideoAttachments {
                 Task { @MainActor in self.update(id) { $0.sent = max($0.sent, sent) } }
             }
             try Task.checkCancellation()
-            AttachedVideos.keep(fitted, machine, out.path) // plays at once from the sent message
+            await Task.detached(priority: .userInitiated) {
+                AttachedVideos.keep(fitted, machine, out.path) // plays at once from the sent message
+            }.value
             Haptics.tap()
             update(id) {
                 $0.step = .ready

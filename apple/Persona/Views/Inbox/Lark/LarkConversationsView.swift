@@ -586,7 +586,7 @@ private struct LarkConversationsPage: View {
                         ForEach(rows) { row in
                             feedLink(row)
                                 .id(row.id)
-                                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { scroll.reader.row(row.id, top: $0) }
+                                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY.rounded() } action: { scroll.reader.row(row.id, top: $0) } // perf-ok: quantized single-axis Y into unobserved ReaderAnchor; List rows cannot resolve a named space (#5438)
                                 .onDisappear { scroll.reader.gone(row.id) }
                                 .onScrollVisibilityChange(threshold: 0.01) { visible in
                                     if visible, row.id == prefetch { Task { await moreActive() } }

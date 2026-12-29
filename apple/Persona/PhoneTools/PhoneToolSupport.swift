@@ -155,12 +155,27 @@ nonisolated enum ToolDate {
         day(date, timeZone: .current)
     }
 
-    static func day(_ date: Date, timeZone: TimeZone) -> String {
+    private static let lock = NSLock()
+    private nonisolated(unsafe) static let dayFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = timeZone
         formatter.dateFormat = "yyyy-MM-dd"
-        return formatter.string(from: date)
+        return formatter
+    }()
+    private nonisolated(unsafe) static let parseFormatters: [DateFormatter] = [
+        "yyyy-MM-dd", "yyyy-MM-dd HH:mm", "yyyy-MM-dd'T'HH:mm", "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd'T'HH:mm:ss",
+    ].map { format in
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = format
+        return formatter
+    }
+
+    static func day(_ date: Date, timeZone: TimeZone) -> String {
+        lock.withLock {
+            dayFormatter.timeZone = timeZone
+            return dayFormatter.string(from: date)
+        }
     }
 
     /// Parses an ISO 8601 timestamp, or a bare `yyyy-MM-dd` / `yyyy-MM-dd HH:mm[:ss]`
@@ -169,12 +184,15 @@ nonisolated enum ToolDate {
         guard let raw, !raw.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
         let text = raw.trimmingCharacters(in: .whitespaces)
         if let date = JSON.parseDate(text) { return date }
-        for format in ["yyyy-MM-dd", "yyyy-MM-dd HH:mm", "yyyy-MM-dd'T'HH:mm", "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd'T'HH:mm:ss"] {
-            let formatter = DateFormatter()
-            formatter.locale = Locale(identifier: "en_US_POSIX")
-            formatter.timeZone = .current
-            formatter.dateFormat = format
-            if let date = formatter.date(from: text) { return date }
+        if let date = lock.withLock({ () -> Date? in
+            let zone = TimeZone.current
+            for formatter in parseFormatters {
+                formatter.timeZone = zone
+                if let parsed = formatter.date(from: text) { return parsed }
+            }
+            return nil
+        }) {
+            return date
         }
         throw ToolFailure(.invalidArgument, "cannot read the time \"\(raw)\"; use ISO 8601 such as 2026-10-24T14:00:00+08:00")
     }

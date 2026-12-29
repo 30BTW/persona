@@ -190,18 +190,28 @@ struct AttachedVideoCard: View {
             return
         }
         guard let machine else { return }
-        if let local = AttachedVideos.local(machine, file.path) { return play(local) }
-        guard let api = model.api(machine.group) else {
-            model.toast = Toast(String(localized: "Not connected to the hub [App Model 93d955]"), style: .error)
-            return
-        }
-        received = kept ?? 0
         run += 1
         let mine = run
         let file = file
         let route = "/api/v1/machines/\(machine.id)/\(Self.route)"
         let query = query
         task = Task {
+            let local = await Task.detached(priority: .userInitiated) {
+                AttachedVideos.local(machine, file.path)
+            }.value
+            if let local {
+                guard run == mine, !Task.isCancelled else { return }
+                task = nil
+                play(local)
+                return
+            }
+            guard run == mine, !Task.isCancelled else { return }
+            guard let api = model.api(machine.group) else {
+                task = nil
+                model.toast = Toast(String(localized: "Not connected to the hub [App Model 93d955]"), style: .error)
+                return
+            }
+            received = kept ?? 0
             // The half minute or so iOS gives an app leaving the screen, for the download to go on in.
             let lease = BackgroundTaskLease.begin(named: "video-download")
             let dir = FileManager.default.temporaryDirectory.appending(path: "attached-video-" + UUID().uuidString)
@@ -224,7 +234,8 @@ struct AttachedVideoCard: View {
                     throw APIError(status: 0, message: String(localized: "This format or codec can't play on this device"))
                 }
                 try Task.checkCancellation()
-                play(AttachedVideos.keep(dest, machine, file.path) ?? dest)
+                let keptURL = await Task.detached(priority: .userInitiated) { AttachedVideos.keep(dest, machine, file.path) }.value
+                play(keptURL ?? dest)
             } catch {
                 if !error.isCancellation, let shown = error.shown { model.toast = Toast(String(localized: "Can't play “\(file.name)”: \(shown)"), style: .error) }
             }

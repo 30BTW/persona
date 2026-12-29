@@ -43,24 +43,28 @@ nonisolated final class LarkAttachment: Identifiable, Equatable, Sendable {
     }
 
     static func stageFile(_ source: URL) async throws -> LarkAttachment {
-        let scoped = source.startAccessingSecurityScopedResource()
-        defer { if scoped { source.stopAccessingSecurityScopedResource() } }
-        let values = try source.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .contentTypeKey])
-        guard values.isRegularFile == true else { throw Failure.invalid }
-        guard let size = values.fileSize, size > 0 else { throw Failure.empty }
-        guard size <= fileLimit else { throw Failure.tooLarge }
-        let copy = try await FileUploads.stage(source, directory: stagingDirectory())
-        do {
-            try Task.checkCancellation()
-            let bytes = (try FileManager.default.attributesOfItem(atPath: copy.path)[.size] as? NSNumber)?.intValue ?? 0
-            guard bytes > 0 else { throw Failure.empty }
-            guard bytes <= fileLimit else { throw Failure.tooLarge }
-            return LarkAttachment(kind: .file, file: copy, name: source.lastPathComponent,
-                                  mime: values.contentType?.preferredMIMEType ?? "application/octet-stream", size: bytes)
-        } catch {
-            try? FileManager.default.removeItem(at: copy.deletingLastPathComponent())
-            throw error
-        }
+        try await Task.detached(priority: .userInitiated) {
+            var source = source
+            source.removeAllCachedResourceValues()
+            let scoped = source.startAccessingSecurityScopedResource()
+            defer { if scoped { source.stopAccessingSecurityScopedResource() } }
+            let values = try source.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .contentTypeKey])
+            guard values.isRegularFile == true else { throw Failure.invalid }
+            guard let size = values.fileSize, size > 0 else { throw Failure.empty }
+            guard size <= fileLimit else { throw Failure.tooLarge }
+            let copy = try await FileUploads.stage(source, directory: stagingDirectory())
+            do {
+                try Task.checkCancellation()
+                let bytes = (try FileManager.default.attributesOfItem(atPath: copy.path)[.size] as? NSNumber)?.intValue ?? 0
+                guard bytes > 0 else { throw Failure.empty }
+                guard bytes <= fileLimit else { throw Failure.tooLarge }
+                return LarkAttachment(kind: .file, file: copy, name: source.lastPathComponent,
+                                      mime: values.contentType?.preferredMIMEType ?? "application/octet-stream", size: bytes)
+            } catch {
+                try? FileManager.default.removeItem(at: copy.deletingLastPathComponent())
+                throw error
+            }
+        }.value
     }
 
     /// Decode off the main actor, apply orientation, resize, and remove photo location metadata.
@@ -142,7 +146,8 @@ extension APIClient {
                 var client_id: String; var name: String; var mime: String; var data: Data
                 var reply_to: String?; var thread: Bool?
             }
-            let bytes = try Data(contentsOf: attachment.file)
+            let file = attachment.file
+            let bytes = try await Task.detached(priority: .userInitiated) { try Data(contentsOf: file) }.value
             receipt = try await post(root + "/images", body: Body(client_id: clientID, name: attachment.name, mime: attachment.mime, data: bytes,
                                                                   reply_to: replyTo, thread: replyTo != nil && thread ? true : nil), timeout: 180)
         case .file:
