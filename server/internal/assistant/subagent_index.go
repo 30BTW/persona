@@ -1,7 +1,6 @@
 package assistant
 
 import (
-	"cmp"
 	"context"
 	"strings"
 
@@ -11,49 +10,31 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// subagentLink records durable parent provenance for a manager-launched subagent session
-// (A2A launch, cross-machine dispatch, or task_spawn) so decoration and cross-machine
-// folding survive manager restarts without age or row-count truncation.
-type subagentLink struct {
-	ParentMachine  string
-	ParentSession  string
-	A2ATaskID      string
-	Origin         string
-	ResolvedLaunch *assistantwire.ResolvedLaunchWire
-}
-
+// ensureLegacySubagentsLoaded merges durable provenance from dispatch records, the loaded
+// to-dos and the legacy todo-agent table into the subagent index once.
 func (s *Service) ensureLegacySubagentsLoaded(ctx context.Context) {
-	f := &s.fleet
-	f.subagentsMu.RLock()
-	loaded := f.subagentsLegacyLoaded
-	f.subagentsMu.RUnlock()
-	if loaded {
+	idx := &s.fleet.subagents
+	if idx.LegacyLoaded() {
 		return
 	}
 	if s.store() == nil {
-		f.subagentsMu.Lock()
-		f.subagentsLegacyLoaded = true
-		f.subagentsMu.Unlock()
+		idx.SetLegacyLoaded(true)
 		return
 	}
 	type legacySubagent struct {
-		machine, session string
-		link             subagentLink
+		machine, session                             string
+		parentMachine, parentSession, taskID, origin string
 	}
 	var legacy []legacySubagent
 	for _, dt := range s.dispatched(ctx) {
 		if dt.FromSession == "" || dt.Session == "" {
 			continue
 		}
-		legacy = append(legacy, legacySubagent{dt.Machine, dt.Session, subagentLink{
-			ParentMachine: dt.FromMachine,
-			ParentSession: dt.FromSession,
-			Origin:        proto.SubagentOriginDispatch,
-		}})
+		legacy = append(legacy, legacySubagent{dt.Machine, dt.Session, dt.FromMachine, dt.FromSession, "", proto.SubagentOriginDispatch})
 	}
 	noteAgentSource := func(machine, session, source string) {
 		if machine != "" && session != "" && (source == "assistant_start" || source == sourceSpawned || source == sourceReview || source == "dispatched") {
-			legacy = append(legacy, legacySubagent{machine, session, subagentLink{Origin: source}})
+			legacy = append(legacy, legacySubagent{machine, session, "", "", "", source})
 		}
 	}
 	addSpawned := func(machine, session, source, via string) {
@@ -65,11 +46,7 @@ func (s *Service) ensureLegacySubagentsLoaded(ctx context.Context) {
 		if !ok || pm == "" || ps == "" {
 			return
 		}
-		legacy = append(legacy, legacySubagent{machine, session, subagentLink{
-			ParentMachine: pm,
-			ParentSession: ps,
-			Origin:        proto.SubagentOriginSpawned,
-		}})
+		legacy = append(legacy, legacySubagent{machine, session, pm, ps, "", proto.SubagentOriginSpawned})
 	}
 	// Read legacy task_spawn parent links directly instead of calling ensureTodosLoaded:
 	// decorateInventory runs on the session-list hot path (and under sentMu), so it must neither
@@ -109,21 +86,13 @@ func (s *Service) ensureLegacySubagentsLoaded(ctx context.Context) {
 			todosOK = true
 		}
 	}
-	f.subagentsMu.Lock()
 	for _, item := range legacy {
-		key := [2]string{item.machine, item.session}
-		if f.subagents != nil {
-			if cur, exists := f.subagents[key]; exists && (cur.ParentSession != "" || item.link.ParentSession == "") {
-				continue
-			}
-		}
-		s.putSubagentLinkLocked(item.machine, item.session, item.link)
+		idx.MergeLegacy(item.machine, item.session, item.parentMachine, item.parentSession, item.taskID, item.origin)
 	}
 
 	if todosOK {
-		f.subagentsLegacyLoaded = true
+		idx.SetLegacyLoaded(true)
 	}
-	f.subagentsMu.Unlock()
 }
 
 // ensureSubagentsChecked resolves durable A2A launch provenance for any unchecked target
@@ -140,19 +109,7 @@ func (s *Service) ensureSubagentsChecked(ctx context.Context, machine string, se
 	if err != nil {
 		return
 	}
-	f := &s.fleet
-	var missing []string
-	f.subagentsMu.RLock()
-	bucket := f.subagentsChecked[machine]
-	for _, sid := range sessions {
-		if sid == "" {
-			continue
-		}
-		if _, ok := bucket[sid]; !ok {
-			missing = append(missing, sid)
-		}
-	}
-	f.subagentsMu.RUnlock()
+	missing := s.fleet.subagents.MissingChecked(machine, sessions)
 	if len(missing) == 0 {
 		return
 	}
@@ -165,20 +122,6 @@ func (s *Service) ensureSubagentsChecked(ctx context.Context, machine string, se
 }
 
 func (s *Service) applyLoadedA2ALaunches(machine string, checked []string, rows []db.A2ARow) {
-	f := &s.fleet
-	f.subagentsMu.Lock()
-	defer f.subagentsMu.Unlock()
-	if f.subagentsChecked == nil {
-		f.subagentsChecked = map[string]map[string]struct{}{}
-	}
-	bucket := f.subagentsChecked[machine]
-	if bucket == nil {
-		bucket = make(map[string]struct{}, len(checked))
-		f.subagentsChecked[machine] = bucket
-	}
-	for _, sid := range checked {
-		bucket[sid] = struct{}{}
-	}
 	seenTarget := map[string]bool{}
 	for i := range rows {
 		t, err := decodeA2A(&rows[i], nil)
@@ -193,41 +136,10 @@ func (s *Service) applyLoadedA2ALaunches(machine string, checked []string, rows 
 		if t.Launch.Dispatch {
 			origin = proto.SubagentOriginDispatch
 		}
-		s.putSubagentLinkLocked(t.TargetMachine, t.TargetSession, subagentLink{
-			ParentMachine: t.SourceMachine,
-			ParentSession: t.SourceSession,
-			A2ATaskID:     t.ID,
-			Origin:        origin,
-		})
+		s.fleet.subagents.Put(t.TargetMachine, t.TargetSession,
+			t.SourceMachine, t.SourceSession, t.ID, origin)
 	}
-}
-
-func (s *Service) putSubagentLinkLocked(machine, session string, link subagentLink) {
-	if machine == "" || session == "" || link.ParentSession == "" {
-		return
-	}
-	f := &s.fleet
-	if f.subagents == nil {
-		f.subagents = map[[2]string]subagentLink{}
-	}
-	if f.subagentsChecked == nil {
-		f.subagentsChecked = map[string]map[string]struct{}{}
-	}
-	if f.subagentsChecked[machine] == nil {
-		f.subagentsChecked[machine] = map[string]struct{}{}
-	}
-	key := [2]string{machine, session}
-	if link.A2ATaskID != "" {
-		if f.subagentsByTask == nil {
-			f.subagentsByTask = map[string][2]string{}
-		}
-		if prev, had := f.subagentsByTask[link.A2ATaskID]; had && prev != key {
-			delete(f.subagents, prev)
-		}
-		f.subagentsByTask[link.A2ATaskID] = key
-	}
-	f.subagents[key] = link
-	f.subagentsChecked[machine][session] = struct{}{}
+	s.fleet.subagents.MarkChecked(machine, checked)
 }
 
 // recordA2ASubagent records a newly created or resolved A2A/dispatch launch in the in-memory
@@ -241,31 +153,15 @@ func (s *Service) recordA2ASubagent(t *a2aTask) {
 	if t.Launch.Dispatch {
 		origin = proto.SubagentOriginDispatch
 	}
-	s.fleet.subagentsMu.Lock()
-	s.putSubagentLinkLocked(t.TargetMachine, t.TargetSession, subagentLink{
-		ParentMachine: t.SourceMachine,
-		ParentSession: t.SourceSession,
-		A2ATaskID:     t.ID,
-		Origin:        origin,
-	})
-	s.fleet.subagentsMu.Unlock()
+	s.fleet.subagents.Put(t.TargetMachine, t.TargetSession,
+		t.SourceMachine, t.SourceSession, t.ID, origin)
 	s.noteCustody(s.runCtx(), db.CustodyRow{ChildMachine: t.TargetMachine, ChildSession: t.TargetSession,
 		ParentMachine: t.SourceMachine, ParentSession: t.SourceSession, Origin: origin, A2ATaskID: t.ID})
 }
 
 // forgetA2ASubagent removes a reserved launch entry if the launch failed before starting.
 func (s *Service) forgetA2ASubagent(taskID string) {
-	if taskID == "" {
-		return
-	}
-	s.fleet.subagentsMu.Lock()
-	if key, ok := s.fleet.subagentsByTask[taskID]; ok {
-		delete(s.fleet.subagentsByTask, taskID)
-		if cur, has := s.fleet.subagents[key]; has && cur.A2ATaskID == taskID {
-			delete(s.fleet.subagents, key)
-		}
-	}
-	s.fleet.subagentsMu.Unlock()
+	s.fleet.subagents.ForgetTask(taskID)
 }
 
 // recordSubagentLink records a non-A2A subagent link (e.g. legacy storeless dispatch or task_spawn), and its custody
@@ -274,13 +170,7 @@ func (s *Service) recordSubagentLink(machine, session, parentMachine, parentSess
 	if machine == "" || session == "" || parentSession == "" {
 		return
 	}
-	s.fleet.subagentsMu.Lock()
-	s.putSubagentLinkLocked(machine, session, subagentLink{
-		ParentMachine: parentMachine,
-		ParentSession: parentSession,
-		Origin:        origin,
-	})
-	s.fleet.subagentsMu.Unlock()
+	s.fleet.subagents.Put(machine, session, parentMachine, parentSession, "", origin)
 	kind := "" // told by noteCustody
 	if origin == proto.SubagentOriginSpawned {
 		kind = db.CustodyParentAgent // task_spawn: an agent started a part of its own task
@@ -289,16 +179,25 @@ func (s *Service) recordSubagentLink(machine, session, parentMachine, parentSess
 		ParentMachine: parentMachine, ParentSession: parentSession, Origin: origin})
 }
 
+// subagentLink is the read snapshot returned to root callers; the authoritative map and
+// its lock are owned by fleetinventory.SubagentIndex.
+type subagentLink struct {
+	ParentMachine  string
+	ParentSession  string
+	A2ATaskID      string
+	Origin         string
+	ResolvedLaunch *assistantwire.ResolvedLaunchWire
+}
+
 func (s *Service) lookupSubagentLink(ctx context.Context, machine, session string) (subagentLink, bool) {
 	if machine == "" || session == "" {
 		return subagentLink{}, false
 	}
 	s.ensureSubagentsChecked(ctx, machine, []string{session})
-	f := &s.fleet
-	f.subagentsMu.RLock()
-	link, ok := f.subagents[[2]string{machine, session}]
-	f.subagentsMu.RUnlock()
-	return link, ok
+	pm, ps, taskID, origin, launch, ok := s.fleet.subagents.Get(machine, session)
+	return subagentLink{
+		ParentMachine: pm, ParentSession: ps, A2ATaskID: taskID, Origin: origin, ResolvedLaunch: launch,
+	}, ok
 }
 
 // isA2ASubagent reports whether ref is a session launched as a subagent by an A2A (or A2A-backed dispatch) task.
@@ -320,20 +219,7 @@ func (s *Service) decorateSubagents(ctx context.Context, machine string, list []
 	s.ensureLegacySubagentsLoaded(ctx)
 	if s.store() != nil {
 		if st, err := s.a2aStore(); err == nil {
-			f := &s.fleet
-			var missing []string
-			f.subagentsMu.RLock()
-			bucket := f.subagentsChecked[machine]
-			for i := range list {
-				sid := list[i].SessionID
-				if !list[i].Assistant && sid != "" {
-					if _, ok := bucket[sid]; !ok {
-						missing = append(missing, sid)
-					}
-				}
-			}
-			f.subagentsMu.RUnlock()
-			if len(missing) > 0 {
+			if missing := s.fleet.subagents.MissingRows(machine, list); len(missing) > 0 {
 				if rows, err := st.A2ALaunchesForTargets(ctx, machine, missing); err != nil {
 					s.logf("subagent index: load A2A launches for %s: %v", machine, err)
 				} else {
@@ -342,46 +228,7 @@ func (s *Service) decorateSubagents(ctx context.Context, machine string, list []
 			}
 		}
 	}
-	f := &s.fleet
-	f.subagentsMu.RLock()
-	if len(f.subagents) == 0 {
-		f.subagentsMu.RUnlock()
-		for i := range list {
-			if !list[i].Assistant && list[i].SessionID != "" {
-				stampImplicitAgentIntroduced(&list[i])
-			}
-		}
-		return
-	}
-	for i := range list {
-		row := &list[i]
-		if row.Assistant || row.SessionID == "" {
-			continue
-		}
-		link, ok := f.subagents[[2]string{machine, row.SessionID}]
-		if !ok {
-			stampImplicitAgentIntroduced(row)
-			continue
-		}
-		row.SetAgentIntroduced(true)
-		if link.ParentSession == "" {
-			continue
-		}
-		row.IsSubagent = true
-		if row.ParentSessionID == "" {
-			row.ParentSessionID = link.ParentSession
-		}
-		parentMachine := ""
-		if link.ParentMachine != "" && link.ParentMachine != machine {
-			parentMachine = link.ParentMachine
-		}
-		row.SetSubagentProvenance(
-			cmp.Or(row.ParentMachineID(), parentMachine),
-			cmp.Or(row.A2ATaskID(), link.A2ATaskID),
-			cmp.Or(row.SubagentOrigin(), link.Origin),
-		)
-	}
-	f.subagentsMu.RUnlock()
+	s.fleet.subagents.Decorate(machine, list)
 }
 
 // pruneSubagentChecked drops negative lookup entries for sessions no longer in machine's final
@@ -389,11 +236,8 @@ func (s *Service) decorateSubagents(ctx context.Context, machine string, list []
 // positive subagent hits. Entries are partitioned per machine so pruning scans only machine's
 // own bucket, never the fleet.
 func (s *Service) pruneSubagentChecked(machine string, list []proto.Session, archived archiveread.Part) {
-	f := &s.fleet
-	f.subagentsMu.RLock()
-	n := len(f.subagentsChecked[machine]) + len(f.subagents)
-	f.subagentsMu.RUnlock()
-	if n == 0 {
+	idx := &s.fleet.subagents
+	if idx.Count(machine) == 0 {
 		return
 	}
 	listed := make(map[string]struct{}, len(list)+len(archived.Rows))
@@ -411,56 +255,18 @@ func (s *Service) pruneSubagentChecked(machine string, list []proto.Session, arc
 	// Hello.ArchivedApart publishes never copy or iterate thousands of archive-only tail keys.
 	defer archived.Read()()
 	checkArchiveRecords := len(archived.Keys) > 0 && len(archived.Records) > 0
-	f.subagentsMu.Lock()
-	if bucket := f.subagentsChecked[machine]; len(bucket) > 0 {
-		for sid := range bucket {
-			if _, ok := listed[sid]; ok {
-				continue
-			}
-			if checkArchiveRecords {
-				if rec, ok := lookupRuntimeListID(archived.Records, machine, sid); ok && rec.Archived && rec.Session.MachineID == machine && rec.Session.SessionID == sid {
-					continue
-				}
-			}
-			if _, isHit := f.subagents[[2]string{machine, sid}]; !isHit {
-				delete(bucket, sid)
-			}
+	archiveHit := func(sid string) bool {
+		if !checkArchiveRecords {
+			return false
 		}
-		if len(bucket) == 0 {
-			delete(f.subagentsChecked, machine)
+		if rec, ok := lookupRuntimeListID(archived.Records, machine, sid); ok && rec.Archived && rec.Session.MachineID == machine && rec.Session.SessionID == sid {
+			return true
 		}
+		return false
 	}
-	for key, link := range f.subagents {
-		if key[0] != machine || link.ParentSession != "" {
-			continue
-		}
-		if _, live := listed[key[1]]; live {
-			continue
-		}
-		if rec, ok := lookupRuntimeListID(archived.Records, machine, key[1]); checkArchiveRecords && ok && rec.Archived && rec.Session.MachineID == machine && rec.Session.SessionID == key[1] {
-			continue
-		}
-		delete(f.subagents, key)
-	}
-	f.subagentsMu.Unlock()
-}
-
-func stampImplicitAgentIntroduced(row *proto.Session) {
-	if (row.Quiet || row.IsSubagent || row.ParentSessionID != "" || row.RootSessionID != "" || row.Hierarchy != nil) && !row.AgentIntroduced() && (row.Quiet || strings.HasPrefix(row.CreationID(), "todo_") || row.IsAgentIntroduced()) {
-		row.SetAgentIntroduced(true)
-	}
+	idx.Prune(machine, func(sid string) bool { _, ok := listed[sid]; return ok }, archiveHit)
 }
 
 func (s *Service) recordAgentIntroduced(machine, session string) {
-	if machine == "" || session == "" {
-		return
-	}
-	s.fleet.subagentsMu.Lock()
-	if s.fleet.subagents == nil {
-		s.fleet.subagents = map[[2]string]subagentLink{}
-	}
-	if key := [2]string{machine, session}; s.fleet.subagents[key] == (subagentLink{}) {
-		s.fleet.subagents[key] = subagentLink{Origin: "assistant_start"}
-	}
-	s.fleet.subagentsMu.Unlock()
+	s.fleet.subagents.MarkIntroduced(machine, session)
 }

@@ -678,9 +678,7 @@ func TestDecorateInventoryOriginsAndSpawnFromLineage(t *testing.T) {
 		{SessionID: "sp-cross", SpawnFrom: "td1@box/lead"}, {SessionID: "sp-self", SpawnFrom: "td1@mac/sp-self"},
 		{SessionID: "sp-node", ParentSessionID: "node-p", SpawnFrom: "td1@box/lead"}, {SessionID: "sp-sub", SpawnFrom: "td1@box/wrong"},
 	})
-	ft.s.fleet.subagentsMu.Lock()
-	ft.s.fleet.subagents = map[[2]string]subagentLink{{"mac", "sp-sub"}: {ParentMachine: "hub", ParentSession: "sub-p", Origin: proto.SubagentOriginA2A}}
-	ft.s.fleet.subagentsMu.Unlock()
+	ft.s.fleet.subagents.Put("mac", "sp-sub", "hub", "sub-p", "", proto.SubagentOriginA2A)
 	views := []SessionView{
 		{MachineID: "mac", SessionID: "task-custom", Title: "View title", Origin: OriginTask, OriginRef: "sched-1", OpenedBy: "ext-a"},
 		{SessionID: "ext-empty-mid", Origin: OriginExtension, OriginRef: "ref-2", OpenedBy: "ext-b"},

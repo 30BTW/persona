@@ -1081,10 +1081,8 @@ func (s *Service) supervisedSessionDigested(machine, session string) bool {
 	if !ok || !link.Supervised {
 		return false
 	}
-	s.fleet.mu.Lock()
-	eng := s.fleet.engagement[key]
-	s.fleet.mu.Unlock()
-	if !eng.LastUserMsgAt.IsZero() && (link.LinkedAt.IsZero() || !eng.LastUserMsgAt.Before(link.LinkedAt)) {
+	engAt, _ := s.engagementPoint(key[0], session)
+	if !engAt.IsZero() && (link.LinkedAt.IsZero() || !engAt.Before(link.LinkedAt)) {
 		return false
 	}
 	return true

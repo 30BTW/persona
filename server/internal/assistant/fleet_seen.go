@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/archiveread"
+	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -301,4 +302,20 @@ func (s *Service) seenToRuntime(machine, session string, row proto.Session) {
 			s.logf("seen %s on %s: %v", session, machine, err)
 		}
 	}()
+}
+
+func (s *Service) engagementPoint(machine, session string) (at time.Time, loaded bool) {
+	s.fleet.mu.Lock()
+	defer s.fleet.mu.Unlock()
+	return s.fleet.engagement[[2]string{machine, session}].LastUserMsgAt, s.fleet.engagementLoaded
+}
+func (s *Service) engagementLastMessages(keys [][2]string) time.Time {
+	s.fleet.mu.Lock()
+	defer s.fleet.mu.Unlock()
+	return fleetinventory.MaxUserMsgAt(s.fleet.engagement, keys)
+}
+func (s *Service) seenTimesFor(missing []string) map[[2]string]time.Time {
+	s.fleet.mu.Lock()
+	defer s.fleet.mu.Unlock()
+	return fleetinventory.FilterSeenByID(s.fleet.seen, missing)
 }

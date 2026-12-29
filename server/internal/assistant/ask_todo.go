@@ -309,9 +309,8 @@ func (s *Service) userWroteSince(ctx context.Context, machine, session string, a
 		return false
 	}
 	s.loadEngagement(ctx)
-	s.fleet.mu.Lock()
-	defer s.fleet.mu.Unlock()
-	return s.fleet.engagement[[2]string{machine, session}].LastUserMsgAt.After(at)
+	last, _ := s.engagementPoint(machine, session)
+	return last.After(at)
 }
 
 // snapshotAskedLines returns up to max snapshot lines (0: every eligible open question) and the total.

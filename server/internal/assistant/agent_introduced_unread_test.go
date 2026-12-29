@@ -35,7 +35,7 @@ func TestBuildFleetDecorateAndDisplayHideAgentIntroducedUnread(t *testing.T) {
 		t.Fatalf("decorate: %+v", list)
 	}
 	s.pruneSubagentChecked("m1", []proto.Session{{SessionID: "u-manual"}}, archiveread.Part{})
-	if _, still := s.fleet.subagents[[2]string{"m1", "a-task"}]; still {
+	if s.fleet.subagents.Has("m1", "a-task") {
 		t.Fatal("pruneSubagentChecked leaked vanished entry")
 	}
 

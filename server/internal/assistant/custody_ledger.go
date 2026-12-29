@@ -106,9 +106,7 @@ func (s *Service) custodyParentKind(ctx context.Context, machine, session string
 		return db.CustodyParentAgent
 	}
 	key := [2]string{machine, session}
-	s.fleet.subagentsMu.RLock()
-	_, launched := s.fleet.subagents[key]
-	s.fleet.subagentsMu.RUnlock()
+	launched := s.fleet.subagents.Has(key[0], key[1])
 	s.todos.mu.RLock()
 	_, working := s.todos.activeBySession[key]
 	s.todos.mu.RUnlock()

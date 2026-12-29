@@ -18,9 +18,7 @@ func (s *Service) attachViews(machine string, list []proto.Session) time.Time {
 	}, cards)
 	cfg, cfgOK := s.cachedSettingsRead()
 	settleDue := s.agentPrefs().ProjectQuietUnread(machine, list, now, func(id string) (time.Time, bool) {
-		s.fleet.mu.Lock()
-		defer s.fleet.mu.Unlock()
-		return s.fleet.engagement[[2]string{machine, id}].LastUserMsgAt, s.fleet.engagementLoaded
+		return s.engagementPoint(machine, id)
 	}, func(id string) (bool, bool) {
 		s.fleet.rep.mu.RLock()
 		defer s.fleet.rep.mu.RUnlock()

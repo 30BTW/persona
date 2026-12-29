@@ -1899,15 +1899,7 @@ func (s *Service) preserveOfflineConversations(ctx context.Context, v Settings, 
 			return s.fleet.rep.sessions
 		},
 		func(missing []string) map[[2]string]time.Time {
-			seen := make(map[[2]string]time.Time)
-			s.fleet.mu.Lock()
-			defer s.fleet.mu.Unlock()
-			for k, at := range s.fleet.seen {
-				if slices.Contains(missing, k[1]) {
-					seen[k] = at
-				}
-			}
-			return seen
+			return s.seenTimesFor(missing)
 		},
 		func(missing []string) map[string]time.Time {
 			feedAt := make(map[string]time.Time, len(missing))

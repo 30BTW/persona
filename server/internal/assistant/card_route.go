@@ -384,14 +384,9 @@ func suppressCancelledTaskCard(ctx context.Context, s *Service, ix proto.Interac
 		}
 	}
 	s.todos.mu.RUnlock()
-	var lastMsg time.Time
-	s.fleet.mu.Lock()
-	for _, k := range [][2]string{{machine, ix.SessionID}, {ix.MachineID, ix.SessionID}, {machine, dispatch}, {ix.MachineID, dispatch}} {
-		if t := s.fleet.engagement[k].LastUserMsgAt; t.After(lastMsg) {
-			lastMsg = t
-		}
-	}
-	s.fleet.mu.Unlock()
+	lastMsg := s.engagementLastMessages([][2]string{
+		{machine, ix.SessionID}, {ix.MachineID, ix.SessionID}, {machine, dispatch}, {ix.MachineID, dispatch},
+	})
 	protected := s.isMain(ctx, ix.SessionID) || s.supervisorConversation(ctx, ix.SessionID) || s.supervisorConversation(ctx, dispatch)
 	if !supervisepure.RecentCancelledTaskCardEligible(cancelledID, cancelledAt, lastMsg, time.Now().UTC(), hasOpen, protected, ix.Kind, ix.Private) {
 		return false

@@ -212,11 +212,11 @@ func TestCustodyReleaseStopCloseAndForceClose(t *testing.T) {
 		}
 		s.recordSubagentLink("mac", sid, "server", "space-conv", proto.SubagentOriginA2A)
 		key := [2]string{"mac", sid}
-		s.fleet.subagentsMu.Lock()
-		link := s.fleet.subagents[key]
-		link.A2ATaskID = taskID
-		s.fleet.subagents[key] = link
-		s.fleet.subagentsMu.Unlock()
+		parentMachine, parentSession, _, origin, _, ok := s.fleet.subagents.Get("mac", sid)
+		if !ok {
+			t.Fatalf("subagent link missing for %s", sid)
+		}
+		s.fleet.subagents.Put("mac", sid, parentMachine, parentSession, taskID, origin)
 		return key
 	}
 

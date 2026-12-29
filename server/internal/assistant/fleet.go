@@ -144,12 +144,9 @@ type fleetBook struct {
 	crossChildren map[string]map[string]bool // parentMachine -> referencing childMachines
 
 	// subagents: durable child (machine, session) -> parent/task provenance restored on demand by visible
-	// target identity from a2a_tasks, legacy dispatches, and task_spawn todo agents (subagent_index.go).
-	subagentsMu           sync.RWMutex
-	subagentsLegacyLoaded bool
-	subagents             map[[2]string]subagentLink
-	subagentsChecked      map[string]map[string]struct{} // machine -> checked sessionIDs
-	subagentsByTask       map[string][2]string
+	// target identity from a2a_tasks, legacy dispatches, and task_spawn todo agents (subagent_index.go). It has its
+	// own lock.
+	subagents fleetinventory.SubagentIndex
 	// prefs: the Agents display settings with the hub's pins and deleted-session notes, made on first use
 	// (agents_display.go).
 	prefs atomic.Pointer[agentprefs.Component]

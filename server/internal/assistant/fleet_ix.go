@@ -2168,20 +2168,12 @@ func (s *Service) pendingOf(want map[string]map[string]bool) map[[2]string][]pro
 	if len(want) == 0 {
 		return map[[2]string][]proto.Interaction{}
 	}
-	return fleetinventory.FileCards(fleetstate.UnclaimedDisplayCards(s.fleet.activeCardViews(), false), want, s.canonical, s.foldPlace)
-}
-
-// foldPlace is sid's Fold.Placement and Fold.Via in machine's last complete list (FileCards, HeldOnlySessions).
-func (s *Service) foldPlace(machine, sid string) (underMachine, under, as, side string, via []string) {
-	s.fleet.foldMu.Lock()
-	defer s.fleet.foldMu.Unlock()
-	underMachine, under, as, side = s.fleet.folds[machine].Placement(sid)
-	return underMachine, under, as, side, s.fleet.folds[machine].Via(sid)
+	return fleetinventory.FileCards(fleetstate.UnclaimedDisplayCards(s.fleet.activeCardViews(), false), want, s.canonical, s.foldPlacement)
 }
 
 // heldOnlySessions snapshots unclaimed cards before projecting the sessions held only by a supervisor or assistant.
 func (s *Service) heldOnlySessions() map[[2]string]bool {
-	return fleetinventory.HeldOnlySessions(fleetstate.UnclaimedRawCards(s.fleet.activeCardViews()), s.canonical, s.foldPlace)
+	return fleetinventory.HeldOnlySessions(fleetstate.UnclaimedRawCards(s.fleet.activeCardViews()), s.canonical, s.foldPlacement)
 }
 
 // cardStateChanged refreshes todo views and the direction tree when a card is routed, escalated, or resolved, even if

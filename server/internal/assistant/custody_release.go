@@ -306,13 +306,9 @@ func (s *Service) closeDoneA2ASubagents(ctx context.Context, refused taskCloseRe
 	}
 	type candidate struct{ machine, session, taskID string }
 	var cands []candidate
-	s.fleet.subagentsMu.RLock()
-	for key, link := range s.fleet.subagents {
-		if link.A2ATaskID != "" {
-			cands = append(cands, candidate{machine: key[0], session: key[1], taskID: link.A2ATaskID})
-		}
+	for key, taskID := range s.fleet.subagents.TasksByA2A() {
+		cands = append(cands, candidate{machine: key[0], session: key[1], taskID: taskID})
 	}
-	s.fleet.subagentsMu.RUnlock()
 	if len(cands) == 0 {
 		clear(seen)
 		return
