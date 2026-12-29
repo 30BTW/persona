@@ -160,7 +160,7 @@ They sit in the subdirectory so that Android does not replay them: `LinesFixture
 
 ## 对照和复跑
 
-The replay has no file of its own in the repository: the Python block below writes what it needs to a temporary directory under `/tmp`. It takes the Swift adapter from this README and extracts types and functions from the Apple sources by unique start and end markers; `apple/Shared/ChatStore.swift`, `apple/Persona/Views/Chat/ViewedImages.swift` and a few small `apple/Shared` files go to `swiftc` whole (those #7895 has moved into PersonaWire come with that package), and no source file is changed. `struct ChatLines` (`apple/Persona/Views/Chat/ChatLines.swift`), `ChatLine`, `WorkItem`, `WorkSummary` and `TaskNoteText` are taken verbatim; the adapter only hosts them and projects what they return, it does not reimplement any folding. The packages these sources import, `PersonaWire`, `PersonaKit` and `BeautifulUI` under `apple/Packages/`, are first compiled from their sources into static modules, nonisolated by default as SwiftPM builds them. The app's sources are compiled in Swift 6 mode with the settings `apple/project.yml` gives the app (`SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor`, `SWIFT_APPROACHABLE_CONCURRENCY: YES`), so `ChatStore` keeps its concurrency. The app's `apple/Shared/Localization/Localizable.xcstrings` is compiled next to the binary, which runs in Simplified Chinese (`-AppleLanguages (zh-Hans)`), as the Apple tests do: the summaries and durations in the fixtures are the zh-Hans words.
+The replay has no file of its own in the repository: the Python block below writes what it needs to a temporary directory under `/tmp`. It takes the Swift adapter from this README and extracts types and functions from the Apple sources by unique start and end markers; `apple/Shared/ChatStore.swift`, `apple/Persona/Views/Chat/ViewedImages.swift` and a few small `apple/Shared` files go to `swiftc` whole (those #7895 has moved into PersonaWire come with that package), and no source file is changed. `struct ChatLines` (`apple/Persona/Views/Chat/ChatLines.swift` and `apple/Persona/Views/Chat/ChatLineRecapAndTools.swift`), `ChatLine`, `WorkItem`, `WorkSummary` and `TaskNoteText` are taken verbatim; the adapter only hosts them and projects what they return, it does not reimplement any folding. The packages these sources import, `PersonaWire`, `PersonaKit` and `BeautifulUI` under `apple/Packages/`, are first compiled from their sources into static modules, nonisolated by default as SwiftPM builds them. The app's sources are compiled in Swift 6 mode with the settings `apple/project.yml` gives the app (`SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor`, `SWIFT_APPROACHABLE_CONCURRENCY: YES`), so `ChatStore` keeps its concurrency. The app's `apple/Shared/Localization/Localizable.xcstrings` is compiled next to the binary, which runs in Simplified Chinese (`-AppleLanguages (zh-Hans)`), as the Apple tests do: the summaries and durations in the fixtures are the zh-Hans words.
 
 The lines are built as an Agent's chat in a style without BeautifulUI draws them (`ChatView.lineBuilder` with only `openWork` set): no supervision or background-round folds, no chip runs, no child sessions, no feed. Only what those options or the views need is replaced, and none of it is compared: empty `Session`, `ChildSessions.Place`, `FeedItem`, `QuickResult` and `PlaceMapResult` types, a `ChildSessionLines.insert` and a `ToolRunSummary.diff` that trap if they are ever reached, the icon name `ToolPresentation.symbol`, and an `AppStyle` whose `usesBeautifulUI` is false (the fixtures pin the plain styles; Liquid Glass is the default). SwiftUI, scrolling, taps, image decoding and the real disk cache are not run; `CFFIXED_USER_HOME` keeps the cache in the temporary directory. The `view_source_order` cases check declaration order only and do not claim a UI test passed: `PendingCards(cards: pendingCards, …)` comes before `Composer(key:` in `ChatView.mainFooter`, `pendingCards` is built from `model.interactions(for: key)`, `PendingCards` draws an `InteractionPanel` for each card, and `ChatLines.swift` never reads interactions. The cards keep the given order while they fit; once they scroll, `PendingCards.urgentFirst` puts permissions first (#926), which these two cases do not cover. The separators are checked against the `first` flag and the view source.
 
@@ -201,10 +201,12 @@ readme = (root / 'spec/fixtures/lines/README.md').read_text()
 (tmp / 'Runner.swift').write_text(readme.split('```swift\n', 1)[1].split('```', 1)[0])
 
 
-def between(path, start, end):
+def between(path, start, end=None):
     text = (root / path).read_text()
     assert text.count(start) == 1, start
     begin = text.index(start)
+    if end is None:
+        return text[begin:]
     finish = text.index(end, begin)
     return text[begin:finish]
 
@@ -223,14 +225,16 @@ for package in ['PersonaWire', 'PersonaKit', 'BeautifulUI']:
 model = 'apple/Shared/Models.swift'
 view = 'apple/Persona/Views/Chat/ChatView.swift'
 lines = 'apple/Persona/Views/Chat/ChatLines.swift'
+lines_recap = 'apple/Persona/Views/Chat/ChatLineRecapAndTools.swift'
 parts = ['import Foundation\nimport PersonaWire\nimport PersonaKit\nimport BeautifulUI\n']
 parts += [between(model, 'nonisolated struct MachineRef:', 'nonisolated struct MachineEngine:'),
           between(model, 'nonisolated enum SessionStatus:', '/// New sources opt in to every operation;'),
           between(model, 'nonisolated struct SessionKey:', 'nonisolated enum InteractionKind:')]
 parts += [between(view, 'struct ChatLine: Identifiable {', '/// One step of an open work line,'),
           between(view, 'nonisolated struct WorkSummary: Equatable {', 'struct WorkLine: View, Equatable {')]
-parts += [between(lines, 'struct ChatLines {', '/// A file a work line changed'),
-          between(lines, 'nonisolated struct ChangedFile:', 'extension ChatLines {')]
+parts += [between(lines, 'struct ChatLines {'),
+          between(lines_recap, 'extension ChatLines {', '/// A file a work line changed'),
+          between(lines_recap, 'nonisolated struct ChangedFile:')]
 parts += ['enum ChatView {\n' + between(view, '    static func prefixCount(', '\n    #if DEBUG') + '\n}\n',
           'enum WorkLine {\n' + between(view, '    static func duration(from start:', '\n}\n\n\n/// What the closeout card') + '\n}\n']
 parts += [between('apple/Persona/Views/Chat/TaskNoteRow.swift', 'enum TaskNoteText {', '/// A background task reporting back,'),
@@ -658,8 +662,15 @@ struct Projection {
         precondition(body(view, "private var pendingCards: [PendingCards.Card] {", "#if DEBUG").contains("model.interactions(for: key).compactMap"))
         let panel = body(try read("apple/Persona/Views/Chat/PendingCards.swift"), "ForEach(over ? Self.urgentFirst(cards) : cards) { card in", "}")
         precondition(panel.contains("InteractionPanel(interaction: card.interaction"))
-        let lines = try read("apple/Persona/Views/Chat/ChatLines.swift")
-        precondition(!lines.contains("InteractionPanel") && !lines.contains("interactions(for:"))
+        for path in [
+            "apple/Persona/Views/Chat/ChatLines.swift",
+            "apple/Persona/Views/Chat/ChatAssistantFeed.swift",
+            "apple/Persona/Views/Chat/ChatStackRows.swift",
+            "apple/Persona/Views/Chat/ChatLineRecapAndTools.swift",
+        ] {
+            let lines = try read(path)
+            precondition(!lines.contains("InteractionPanel") && !lines.contains("interactions(for:"))
+        }
     }
     @MainActor static func main() async throws {
         let args = CommandLine.arguments
