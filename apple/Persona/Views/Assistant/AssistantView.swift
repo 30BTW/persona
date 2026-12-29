@@ -1841,7 +1841,7 @@ struct AssistantWelcome: View {
     }
 
     @ViewBuilder private var things: some View {
-        if AppStyle.current.usesBeautifulUI {
+        StyleAdaptiveView {
             // BeautifulUI's list card: one row per thing to ask, its mark, what it is and how it is put.
             BUIListSection(String(localized: "Things to Ask")) {
                 ForEach(suggestions, id: \.title) { s in
@@ -1856,22 +1856,24 @@ struct AssistantWelcome: View {
                     .modifier(WelcomeFold.Mark(first: s.title == suggestions.first?.title))
                 }
             }
-        } else if let cardRows {
-            // The shell's few cards are all made, wherever they are (#4073): a lazy grid never makes the ones below the
-            // page, and at the largest text sizes the greeting already fills it, so the fold was never measured and
-            // Needs You took every row it had over the composer.
-            Grid(horizontalSpacing: 12, verticalSpacing: 12) {
-                let shown = Array(suggestions.prefix(cardRows * 2))
-                let rows = stride(from: 0, to: shown.count, by: 2).map { Array(shown[$0..<min($0 + 2, shown.count)]) }
-                ForEach(rows, id: \.[0].title) { row in
-                    GridRow {
-                        ForEach(row, id: \.title) { card($0) }
+        } plain: {
+            if let cardRows {
+                // The shell's few cards are all made, wherever they are (#4073): a lazy grid never makes the ones below the
+                // page, and at the largest text sizes the greeting already fills it, so the fold was never measured and
+                // Needs You took every row it had over the composer.
+                Grid(horizontalSpacing: 12, verticalSpacing: 12) {
+                    let shown = Array(suggestions.prefix(cardRows * 2))
+                    let rows = stride(from: 0, to: shown.count, by: 2).map { Array(shown[$0..<min($0 + 2, shown.count)]) }
+                    ForEach(rows, id: \.[0].title) { row in
+                        GridRow {
+                            ForEach(row, id: \.title) { card($0) }
+                        }
                     }
                 }
-            }
-        } else {
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                ForEach(suggestions, id: \.title) { card($0) }
+            } else {
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                    ForEach(suggestions, id: \.title) { card($0) }
+                }
             }
         }
     }
@@ -1954,7 +1956,7 @@ struct TypingIndicator: View {
     @State private var phase = 0.0
 
     var body: some View {
-        if compact { compactStatus } else if AppStyle.current.usesBeautifulUI { shimmer } else { dots }
+        if compact { compactStatus } else { StyleAdaptiveView { shimmer } plain: { dots } }
     }
 
     /// The BeautifulUI style: its thinking header while it works, the sparkle and the words with the shimmer across them.
@@ -2802,7 +2804,7 @@ struct AssistantToolsRow: View {
         let count = steps.reduce(0) { $0 + $1.tools } // a fold counts the calls it stands for
         let running = calls.last.map(\.isRunning) ?? false
         VStack(alignment: .leading, spacing: Theme.Space.s) {
-            if AppStyle.current.usesBeautifulUI {
+            StyleAdaptiveView {
                 // BeautifulUI's chip run, as in an agent's chat: one chip per kind of tool (a spinner while one runs).
                 Button(action: toggle) {
                     ToolChipGroup(ToolRunSummary.chips(calls), isOpen: open, isRunning: running)
@@ -2811,7 +2813,7 @@ struct AssistantToolsRow: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("\(count) tool calls: \(sources(calls))")
-            } else {
+            } plain: {
                 Button(action: toggle) {
                     HStack(spacing: Theme.Space.sm) {
                         if running {

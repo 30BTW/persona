@@ -2066,7 +2066,7 @@ struct InboxPage: View {
     /// Sources (all, Lark, each mail account) then kinds, as one row of chips; in the BeautifulUI style its filter chips,
     /// wrapping to a second row (no sideways scrolling at the top of a page, like the Agents list).
     @ViewBuilder private var filters: some View {
-        if AppStyle.current.usesBeautifulUI {
+        StyleAdaptiveView {
             InboxFiltersAdaptiveContainer {
                 FlowLayoutRow(spacing: Theme.Space.xs, lineSpacing: Theme.Space.sm) {
                     beautifulFilterChips
@@ -2076,7 +2076,7 @@ struct InboxPage: View {
             } strip: {
                 beautifulFilterChips
             }
-        } else {
+        } plain: {
             plainFilters
         }
     }
@@ -2448,7 +2448,7 @@ struct InboxDraftCard: View {
                 Label(c, systemImage: Theme.Icon.inProgress)
                     .font(Theme.Font.captionMedium).foregroundStyle(.secondary).lineLimit(1)
             }
-            if AppStyle.current.usesBeautifulUI { beautifulActions } else { plainActions }
+            StyleAdaptiveView { beautifulActions } plain: { plainActions }
         }
         .padding(Theme.Space.m)
         .modifier(DraftSurface())
@@ -2505,13 +2505,7 @@ struct InboxDraftCard: View {
 /// The draft's card: the accent's tint with a hairline; in the BeautifulUI style the field gray (RecommendationCard).
 struct DraftSurface: ViewModifier {
     func body(content: Content) -> some View {
-        if AppStyle.current.usesBeautifulUI {
-            content.background(Theme.Fill.well, in: .rect(cornerRadius: Theme.Radius.control, style: .continuous))
-        } else {
-            content
-                .background(Theme.accent.opacity(0.07), in: .rect(cornerRadius: Theme.Radius.card))
-                .overlay(RoundedRectangle(cornerRadius: Theme.Radius.card).stroke(Theme.accent.opacity(0.18), lineWidth: 0.5))
-        }
+        content.draftWellSurface()
     }
 }
 
@@ -3067,14 +3061,9 @@ struct InboxDestinations: ViewModifier {
 /// swipe actions stay the list row's either way.
 private struct InboxRowLook: ViewModifier {
     func body(content: Content) -> some View {
-        if AppStyle.current.usesBeautifulUI {
-            content
-                .padding(.horizontal, Theme.Space.m)
-                .card(padding: 0)
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-                .listRowInsets(EdgeInsets(top: Theme.Space.xs, leading: Theme.Space.l, bottom: Theme.Space.xs, trailing: Theme.Space.l))
-        } else {
+        StyleAdaptiveView {
+            content.floatingCardListRow(wrapsInCard: true, cardHorizontalPadding: Theme.Space.m)
+        } plain: {
             content
                 .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 12))
                 .themedRow()

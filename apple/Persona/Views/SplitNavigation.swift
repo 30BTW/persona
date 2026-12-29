@@ -642,7 +642,7 @@ struct SidebarTopFill: ViewModifier {
             content
                 .onPreferenceChange(SidebarEdge.self) { edge = $0 }
                 .background(alignment: .topLeading) {
-                    (color ?? (AppStyle.current.usesGlass ? Theme.systemSidebar : Theme.pageBackground))
+                    (color ?? Theme.sidebarBackdrop)
                         .frame(width: shown ? max(edge, 0) : 0)
                         .animation(Theme.Motion.layout, value: shown)
                         .ignoresSafeArea()

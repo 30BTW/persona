@@ -153,7 +153,7 @@ struct AssistantProfileView: View {
     }
 
     var body: some View {
-        Group { if AppStyle.current.usesBeautifulUI { cards } else { list } }
+        StyleAdaptiveView { cards } plain: { list }
         // Keep both style trees out of every page modifier's opaque type (`MainPagesStackTests`, #10288).
         .stackSegment()
         .pageTitle("Persona")
@@ -530,12 +530,11 @@ struct AssistantProfileView: View {
 
     /// The header's room: in the BeautifulUI style on the token grid, in every other style what it always had.
     private struct HeaderRoom: ViewModifier {
-        @ViewBuilder func body(content: Content) -> some View {
-            if AppStyle.current.usesBeautifulUI {
-                content.padding(.top, Theme.Space.xl)
-            } else {
-                content.padding(.top, 28).padding(.bottom, Theme.Space.m)
-            }
+        func body(content: Content) -> some View {
+            content.stylePadding(
+                beautiful: EdgeInsets(top: Theme.Space.xl, leading: 0, bottom: 0, trailing: 0),
+                plain: EdgeInsets(top: 28, leading: 0, bottom: Theme.Space.m, trailing: 0)
+            )
         }
     }
 
@@ -735,7 +734,7 @@ struct AssistantUpcomingRow: View {
     var item: AssistantUpcoming
 
     var body: some View {
-        if AppStyle.current.usesBeautifulUI { beautiful } else { plain }
+        StyleAdaptiveView { beautiful } plain: { plain }
     }
 
     /// The BeautifulUI style: its list row, the kind's mark, what and when, the time on the right.
@@ -933,7 +932,7 @@ struct AssistantRunRow: View {
     }
 
     var body: some View {
-        if AppStyle.current.usesBeautifulUI { beautiful } else { plain }
+        StyleAdaptiveView { beautiful } plain: { plain }
     }
 
     /// BeautifulUI's task row: only confirmed `.succeeded` earns the green check; receipt, running, unconfirmed/unknown,

@@ -11,9 +11,6 @@
   "Modules\/ScreenShare\/VNCPiPCard.swift" : {
     "rawSymbol" : 1
   },
-  "Persona\/Views\/Assistant\/AssistantProfileView.swift" : {
-    "padding" : 1
-  },
   "Persona\/Views\/Assistant\/AssistantSidebar.swift" : {
     "padding" : 1,
     "rawSymbol" : 2
