@@ -3959,6 +3959,7 @@ When a request goes to the extension's own HTTP (the last row of the table above
 | `X-Persona-Device` | The id of the caller's credential: a device id; for a pairing token, `pair_<hash>`; for another extension, `extension:<extension id>`; empty for the master token |
 | `X-Persona-Role` | `full` (full-access devices, including pairing tokens and the master token), `extension` (another extension, which must have `extensions.call:<id>`). Read-only devices (`answer`) get a 403 before forwarding and never reach the extension |
 | `X-Persona-Lang` | The language the hub uses to answer this request (`zh-Hans` / `en` / `ja`): the request's `Accept-Language`, or the user's language if absent |
+| `X-Persona-Answerable-Calls` | Only on the selected voice provider's application WebSocket, when the assistant has an eligible call. See [Answering an assistant call](#answering-an-assistant-call). |
 
 - Extensions decide what to open to the caller based on these headers (the voice extension restricts by `X-Persona-Role`). Requests forwarded by older versions lack these headers; the extension decides how to treat them.
 - The master token (the hub's own command line, or clients still using the master token) is `full` as before, with an empty `X-Persona-Device`; to tell it apart, check whether that header is empty.
@@ -7377,6 +7378,30 @@ Full duplex: the phone continuously sends microphone audio (including silence); 
 This section is protocol 1. Voice-mode protocol 2 (spoken by the built-in voice extension from #3502; `start` includes `protocol: 2` and `target` binding the current chat, adding `run` / `link` frames, `resend` and target in `ready`; #3504 adds `ask`; from #3503 the extension also sends `clear` when the user interrupts; from #3505 it pauses the upstream while the bound conversation works, and `link` frames gain `paused` / `waking`; from #9290, feature `hold`, the app's `hold` frame pauses it at once while a system call is on hold, and `start` may say `surface: "call"`, which only the call's log uses) is in `docs/assistant/voice.md` section 3. Frames remain unchanged for clients not opting in; iOS only shows entry points for voice extensions whose `GET /info` reports `protocol` ≥2.
 The protocol 2 exception is feature `dictation` (#2083): `start{protocol: 2, mode: "dictation"}` has no `target`, opens one unbound text-only session per dictation, forwards only interim/final user transcripts, and discards generated replies. Its negotiation, refusal fallback and no-reconnect contract are in `docs/assistant/voice.md` ("Dictation").
 Both protocols may include `error.code`: `upstream_forbidden` (service rejected the key), `upstream_unavailable`, `upstream_failed` (disconnected, reconnect failed); the app treats unknown codes as absent.
+
+### Answering an assistant call
+
+The manager serving the upgrade discards incoming `X-Persona-*` headers. For a full-access app opening
+`GET /api/v1/extensions/{id}/ws` on the active voice contribution, it asks its own assistant for the calls the
+owner can answer. The same rule applies to every provider ID. Only calls still ringing or answered qualify.
+An answer more than five minutes old has expired. With no eligible calls the manager omits the header.
+Read-only devices, pairing tokens, other extensions, transcription, meeting audio and avatar sockets receive no call context.
+After forwarding or local fallback, the manager that actually serves the socket makes this decision from its own records.
+
+`X-Persona-Answerable-Calls` contains a UTF-8 JSON array encoded as unpadded URL-safe base64.
+The encoded value is at most 8192 bytes. Each element carries `call_id` and `conversation_id`, an optional
+RFC 3339 `answered_at`, and only the available speech fields `purpose`, `title`, `opening_line`, `reason`, `body`
+and `severity`. Several calls can overlap because the app supplies the ID only after the upgrade.
+The manager shortens text at Unicode character boundaries before encoding. It preserves every ID, conversation
+and answer time. If those alone cannot fit, it omits the header. Treat this information as private to the handshake.
+
+For a first `start` with protocol 2 and `mode: "call"`, match `call_id` against the header and require any
+nonempty `conversation_id` to match `target.session_id`. Check the answer age again at that frame.
+Use only the matching entry for speech, ignoring any `context_packet` supplied by the app.
+Reject a missing or invalid match with fatal `call_invalid`. Other modes ignore this header.
+A ringing call can be answered between upgrade and start. State is a snapshot at upgrade, so later state
+changes are not pushed to that socket. Each new call and each reconnect opens a new socket and gets a fresh snapshot.
+The provider has no lookup by call ID and needs no extra scope.
 
 ### `GET /models`
 

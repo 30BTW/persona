@@ -74,6 +74,13 @@ func (d *DB) UrgentCall(ctx context.Context, id string) (UrgentCall, bool, error
 	return c, err == nil, err
 }
 
+// UrgentCallsForAnswer reads only the live candidates for one application handshake.
+func UrgentCallsForAnswer(ctx context.Context, d *DB, ringing, answered string, since time.Time) ([]UrgentCall, error) {
+	return d.urgentCalls(ctx, `SELECT `+urgentCallColumns+` FROM urgent_calls
+		WHERE state IN ($1, $2) AND (answered_at IS NULL OR answered_at >= $3)
+		ORDER BY created_at DESC, id`, ringing, answered, since.UTC())
+}
+
 // UrgentCallsSince are the calls created at or after since, oldest first (the day's count, the gap between matters,
 // whether a matter rang before).
 func (d *DB) UrgentCallsSince(ctx context.Context, since time.Time) ([]UrgentCall, error) {

@@ -2,7 +2,7 @@
 
 [English](README.md) · [扩展开发](../../docs/development.md) · [安装](../../docs/installation.md)
 
-在 App 里和 Persona 实时语音对话（可选实时数字人），并在 hub 上做会议转写，语音来自**你自己的 GPT-Live 兼容实时服务**或 OpenAI 兼容的 STT + Chat LLM + TTS 流水线。这是 hub 原内置 `voice` 扩展（`personad voice`，hub 的 `server/internal/modules/voice`）的官方扩展包：ID、贡献点、密钥和设置都与内置相同，程序用官方 Go SDK 构建。1.5.0 版使独立扩展包与 `port.json` 的 `source` 处记录为 1.2.28 的内置语音模块保持功能等价。
+在 App 里和 Persona 实时语音对话（可选实时数字人），并在 hub 上做会议转写，语音来自**你自己的 GPT-Live 兼容实时服务**或 OpenAI 兼容的 STT + Chat LLM + TTS 流水线。这是 hub 原内置 `voice` 扩展（`personad voice`，hub 的 `server/internal/modules/voice`）的官方扩展包：ID、贡献点、密钥和设置都与内置相同，程序用官方 Go SDK 构建。1.5.1 版可以在提供 `X-Persona-Answerable-Calls` 的管理程序上接听助手主动打来的电话。
 
 需要 hub 构建号 `202612191956` 或更新（`engines.persona`）：这样的 hub 会向具名扩展令牌开放事件 socket（`GET /api/v1/ws`）和通话报告路由，认识 `style.read`（自 `202612101205` 起）和 `todos.read`，并给本包相应的具名 hub 权限。
 
@@ -52,14 +52,14 @@
 5. **上游来源。** 本包自己管理服务列表：GPT-Live、Codex、OpenAI Realtime、模型网关预设和火山实时对话都直接在 `services` 中配置，每条目使用各自与地址绑定的 Key。不再读取宿主注入的 `PERSONA_VOICE_HUB_CONFIG`、`PERSONA_VOICE_GATEWAY_CONFIG`、`PERSONA_VOICE_VOLC_CONFIG` 环境，也不支持 `key_file`、`key_command`、`ssh` 和 `fake` 协议。火山旧控制台的 App ID 会被实时对话拒绝。DeepSeek 有专门的 `deepseek` 服务预设（固定对话地址/模型、关闭 thinking），其 STT/TTS 端点在两个端点列表中配置。四类宿主注入环境（`PERSONA_VOICE_HUB_CONFIG`、`…_GATEWAY_CONFIG`、`…_VOLC_CONFIG`、`…_DEEPSEEK_CONFIG`）均不再读取。
 6. 会议通话按会话行判断房间（`origin` 为 `meeting`、`origin_ref` 为录音）；会议已结束的房间（`409 meeting_ended`）按「不是会议房间」结束通话。
 7. **会议里共享的资料只来自会议机器人。** 连续会议通话只从会议机器人在通话上发来的 `meeting_context` 知道会议里共享的文档、链接和图片。`GET /api/v1/recordings/{id}/artifacts` 对扩展令牌仍关闭，本包的 `meetingArtifacts` 返回空。**接缝**：如果不需要机器人也能做到，需要给语音扩展开放受限的录音共享资料只读路由/权限。
-8. **主动外呼与日程提醒（宿主接缝）。** `mode: "call"` 和上下文包逻辑已移植，但 `GET /api/v1/assistant/calls/{id}` 仍只允许完整凭证，所以经本包的主动外呼会以 `call_unverified` 结束；`GET /api/v1/assistant/followups` 同样关闭，`schedule_list` 工具会报告读取失败而不是列出已安排的提醒。两者不影响普通通话，补齐需要窄的只读路由/权限。
+8. **助手来电和日程提醒。** 先升级主程序，再升级市场包。两者都升级后就能接听助手来电。应用建立语音连接时，管理程序只把当前可接的来电交给正在使用的语音提供者。市场包据此核对第一帧 `start`，忽略应用自带的来电上下文。新旧版混用时普通语音通话仍可用，无需增加权限。单独的 `schedule_list` 工具仍无法读取 `GET /api/v1/assistant/followups`。
 9. 主人的语言取 hub 启动时给的（`initialize` 的 locale，事件 socket 的 hello 不覆盖它）；设置表单是中文（清单自己的文字，简体中文时显示），每个设置和密钥另有英文和日文（`l10n/`），用的是内置的措辞。
 10. 没有 Key 时本包显示「需要设置」且不启动；内置是照常运行，在 `/info` 里说明。
 11. 进行中通话、数字人倾听/控制、快照刷新、快捷只读工具（`voice_kb_get`、`voice_todo_list`、`voice_schedule_list`、状态/停止/答题卡控制）、播放进度上报和转写字幕尾段修正都与内置一致；构建号下限保证 socket 和通话路由可用。
 
 ## 移植保真
 
-程序就是内置的代码。`tools/portcheck/check.sh` 对照 `port.json` 里记录的 persona 版本检查：134 个文件与 hub 的完全相同（只改 import 路径）；hub 私有包的最小副本（`internal/{channel,transcript,compat,nodeproto,prompts,i18n,lazyre,assistantwire,wireids}`）中 51 个文件的 477 个声明与 hub 逐字节相同；`internal/hubapi` 是 hub 的 `proto` 类型裁到只剩读到的字段（检查它恰好如此，并解码 hub 自己编码的夹具）；514 个模板和词条逐字节复制；其余每个文件都在表里写明改了什么、为什么（另有 11 个仅内置文件被弃用：假协议、ssh/key_command、模块壳和官方包记录）。`persona-extension.json` 的版本必须不低于该版本 `official_package.json` 的记录（1.5.0 >= 1.2.28）：独立发布可以为包内修正抬高版本，但绝不能低于移植来源的记录。`tools/portcheck/extract.sh` 重新生成副本；`tools/portcheck/hub-fixtures.sh` 重新生成 `testdata/hub`（hub 自己编码出的这些类型），由 `TestHubTypesDecodeHubFixtures` 解码检查。
+程序就是内置的代码。`tools/portcheck/check.sh` 对照 `port.json` 里记录的 persona 版本检查：134 个文件与 hub 的完全相同（只改 import 路径）；hub 私有包的最小副本（`internal/{channel,transcript,compat,nodeproto,prompts,i18n,lazyre,assistantwire,wireids}`）中 51 个文件的 477 个声明与 hub 逐字节相同；`internal/hubapi` 是 hub 的 `proto` 类型裁到只剩读到的字段（检查它恰好如此，并解码 hub 自己编码的夹具）；514 个模板和词条逐字节复制；其余每个文件都在表里写明改了什么、为什么（另有 11 个仅内置文件被弃用：假协议、ssh/key_command、模块壳和官方包记录）。`persona-extension.json` 的版本必须不低于该版本 `official_package.json` 的记录（1.5.1 >= 1.2.28）：独立发布可以为包内修正抬高版本，但绝不能低于移植来源的记录。`tools/portcheck/extract.sh` 重新生成副本；`tools/portcheck/hub-fixtures.sh` 重新生成 `testdata/hub`（hub 自己编码出的这些类型），由 `TestHubTypesDecodeHubFixtures` 解码检查。
 
 ## 开发
 

@@ -5,7 +5,6 @@
   "sender_invalid": "所选发送身份无效或当前不可用，请在网页版或飞书卡片上重新选择发送身份。",
   "edited_text_invalid": "消息正文编辑无效，请在网页版或飞书卡片上确认后再提交。",
   "call_unverified": "无法验证这通来电。",
-  "call_inactive": "这通来电已结束或不可用。",
   "call_expired": "这通来电的接听窗口已过期。",
   "call_wrong_conversation": "这通来电属于另一个对话。",
   "tool_search_knowledge": "查知识库",

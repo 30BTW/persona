@@ -136,7 +136,7 @@ func (c *conversation) connect(woken bool) error {
 		} else if c.version >= 2 {
 			ready["protocol"], ready["features"], ready["target"] = infoProtocol, features, c.target.frame()
 			if c.outboundCall != nil {
-				ready["call_id"] = c.outboundCall.callRef
+				ready["call_id"] = c.outboundCall.packet.Call
 				if line := c.outboundCall.openingLine(); line != "" {
 					ready["opening_line"] = line
 				}

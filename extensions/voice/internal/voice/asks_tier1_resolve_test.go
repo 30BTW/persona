@@ -33,24 +33,6 @@ func TestTier1AutoResolveFailureReleasesCurAndAdvancesQueue(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			hub := agentHub(t)
 			hub.sessions["a1"].status = "working"
-			hub.calls = map[string]map[string]any{
-				"call_t1_fail": {
-					"id":              "call_t1_fail",
-					"state":           "answered",
-					"conversation_id": "a1",
-					"title":           "Oncall investigation",
-					"happening":       "Checking service logs",
-					"context_packet": map[string]any{
-						"call_id":           "call_t1_fail",
-						"purpose":           "oncall",
-						"title":             "Oncall investigation",
-						"opening_line":      "Calling about service logs.",
-						"reason":            "Error spike",
-						"severity":          "P1",
-						"fallback_after_ms": 2000,
-					},
-				},
-			}
 			var tier1Attempts atomic.Int32
 			hub.onResolve = func(id string) (int, string) {
 				if id == "perm_low_fail" {
@@ -68,7 +50,7 @@ func TestTier1AutoResolveFailureReleasesCurAndAdvancesQueue(t *testing.T) {
 				"mode":     "call",
 				"call_id":  "call_t1_fail",
 				"target":   map[string]any{"machine_id": "m", "session_id": "a1"},
-			})
+			}, answerHeaders("call_t1_fail", "Calling about service logs."))
 			a.until(ofType("ready"))
 			up.nextMatch(saying("service logs"))
 			hub.subscribed("a1")

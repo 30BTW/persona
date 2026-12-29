@@ -34,10 +34,8 @@ func (s *Service) urgentcall() *urgentcall.Component {
 			s.channelsCopied(machine, session, title, body)
 		},
 		ChannelsPushed: s.channelsPushed,
-		ExitRedacts: func(ctx context.Context, text, sid, space string) bool {
-			return s.exitPolicy(ctx, text, sid, space).Redacts()
-		},
-		JustMeNow: s.meetingHooks().JustMeNow,
+		ExitRedacts:    s.exitRedacts,
+		JustMeNow:      s.meetingHooks().JustMeNow,
 		MainConversation: func(ctx context.Context) (machine, conversation string) {
 			set := s.settings(ctx)
 			return set.MachineID, set.Main

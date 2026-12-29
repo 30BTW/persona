@@ -119,7 +119,7 @@ func TestTier1AutoResolveQueueProgressProperty(t *testing.T) {
 			out:          make(chan outFrame, 128),
 			lang:         i18n.En,
 			version:      2,
-			outboundCall: &outboundCallState{callRef: "call_prop"},
+			outboundCall: &outboundCallState{packet: &outboundCallPacket{Call: "call_prop"}},
 			target:       &boundTarget{MachineID: "m", SessionID: "a1"},
 		}
 		// Mark owner as having spoken so Tier-1 permissions auto-resolve directly.
