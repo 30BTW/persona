@@ -116,6 +116,102 @@ func TestInboxStepsAreTheSources(t *testing.T) {
 	}
 }
 
+// takesInboxItem reports whether a parameter of fn is an item.
+func takesInboxItem(fn *ast.FuncType) bool {
+	return slices.ContainsFunc(fn.Params.List, func(p *ast.Field) bool {
+		star, ok := p.Type.(*ast.StarExpr)
+		if !ok {
+			return false
+		}
+		sel, ok := star.X.(*ast.SelectorExpr)
+		return ok && sel.Sel.Name == "InboxItem"
+	})
+}
+
+// inboxItemCallbacks are the exported functions of f that run a function they are given on items, and the methods of its
+// ports that are given one. Deliver is asked for after a save, without the lock.
+func inboxItemCallbacks(f *ast.File) (callbacks, ports []string) {
+	ast.Inspect(f, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.FuncDecl:
+			if x.Name.IsExported() && slices.ContainsFunc(x.Type.Params.List, func(p *ast.Field) bool {
+				fn, ok := p.Type.(*ast.FuncType)
+				return ok && takesInboxItem(fn)
+			}) {
+				callbacks = append(callbacks, x.Name.Name)
+			}
+		case *ast.InterfaceType:
+			for _, m := range x.Methods.List {
+				if fn, ok := m.Type.(*ast.FuncType); ok && len(m.Names) == 1 && m.Names[0].Name != "Deliver" && takesInboxItem(fn) {
+					ports = append(ports, m.Names[0].Name)
+				}
+			}
+		}
+		return true
+	})
+	return callbacks, ports
+}
+
+// inboxItemCallbackUses are the calls of one of callbacks in f that hand it a function of an item: written there, or one of
+// own, the root's functions of an item.
+func inboxItemCallbackUses(callbacks, own []string, f *ast.File) (uses []ast.Node) {
+	ast.Inspect(f, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if ok && slices.Contains(callbacks, sel.Sel.Name) && slices.ContainsFunc(call.Args, func(arg ast.Expr) bool {
+			switch x := arg.(type) {
+			case *ast.FuncLit:
+				return takesInboxItem(x.Type)
+			case *ast.Ident:
+				return slices.Contains(own, x.Name)
+			case *ast.SelectorExpr:
+				return slices.Contains(own, x.Sel.Name)
+			}
+			return false
+		}) {
+			uses = append(uses, call)
+		}
+		return true
+	})
+	return uses
+}
+
+// The root decides on copies: no function of its runs on an item while the items are held. What only the root knows goes in
+// as a value, or is asked for with one (inboxlink.Subject).
+func TestInboxItemsStayOutOfTheRootsFunctions(t *testing.T) {
+	t.Parallel()
+	var callbacks, own []string
+	for _, dir := range append([]string{inboxLedgerDir}, inboxStepPackages...) {
+		inboxOwnerFiles(t, dir, func(name string, f *ast.File) {
+			found, ports := inboxItemCallbacks(f)
+			callbacks = append(callbacks, found...)
+			for _, port := range ports {
+				t.Errorf("%s/%s: the port %s is given an item: ask it with the values it needs", dir, name, port)
+			}
+		})
+	}
+	if !slices.Contains(callbacks, "AnyRelated") || !slices.Contains(callbacks, "Kept") {
+		t.Fatalf("the ledger's own callbacks are not found: %q", callbacks)
+	}
+	fset := token.NewFileSet()
+	files := assistantFiles(t, fset)
+	for _, f := range files {
+		for _, d := range f.Decls {
+			if fn, ok := d.(*ast.FuncDecl); ok && takesInboxItem(fn.Type) {
+				own = append(own, fn.Name.Name)
+			}
+		}
+	}
+	for _, f := range files {
+		for _, n := range inboxItemCallbackUses(callbacks, own, f) {
+			t.Errorf("%s has a function of the root look at live items: give %s, %s the operation instead", pos(fset, n), inboxLedgerDir, strings.Join(inboxStepPackages, ", "))
+		}
+	}
+}
+
 func TestInboxLedgerStaysWithItsOwner(t *testing.T) {
 	const fix = "the ledger decides what of an item is kept: call it, or give it the operation (docs/plans/plan-inbox-vertical-slice.md)"
 	inboxOwnerFiles(t, "", func(name string, f *ast.File) {
@@ -456,6 +552,22 @@ func TestInboxLedgerComingBackIsFound(t *testing.T) {
 		if got := inboxStepUses(parse("x.go", "import \""+inboxLedgerPath+"\"\n"+src)); len(got) != want {
 			t.Errorf("%s: %d uses of a step, want %d", src, len(got), want)
 		}
+	}
+	for src, want := range map[string]int{
+		"func (s *Service) f() { s.inbox.sources.Pick(func(it *record.InboxItem) bool { return it.Open() }) }": 1,
+		"func (s *Service) f() { s.inbox.Pick(mine) }":                                                         1,
+		"func (s *Service) f() { s.inbox.Pick(s.mine) }":                                                       1,
+		"func (s *Service) f() { s.inbox.Pick(func(id string) bool { return id != `` }) }":                     0,
+		"func (s *Service) f() { slices.IndexFunc(copies, func(it *record.InboxItem) bool { return true }) }":  0,
+	} {
+		if got := inboxItemCallbackUses([]string{"Pick"}, []string{"mine"}, parse("x.go", src)); len(got) != want {
+			t.Errorf("%s: %d functions on live items, want %d", src, len(got), want)
+		}
+	}
+	callbacks, ports := inboxItemCallbacks(parse("ports.go", "func (d *Desk) Pick(f func(*record.InboxItem) bool) {}\nfunc (d *Desk) Ask(f func(string) bool) {}\n"+
+		"type Flows interface { Adopt(it *record.InboxItem); Account() int; Deliver(ctx context.Context, it *record.InboxItem) }"))
+	if !slices.Equal(callbacks, []string{"Pick"}) || !slices.Equal(ports, []string{"Adopt"}) {
+		t.Errorf("callbacks %q and ports %q, want Pick and Adopt", callbacks, ports)
 	}
 	for src, want := range map[string]string{
 		"import \"" + strings.TrimSuffix(inboxLedgerPath, "/inbox/ledger") + "/models\"": "imports ",

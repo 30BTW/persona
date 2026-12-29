@@ -191,7 +191,7 @@ func (*host) LoadBeside(context.Context) bool { return true }
 func (*host) Configure(context.Context)       {}
 func (*host) Handoffs(context.Context)        {}
 func (*host) ItemsLoaded(context.Context)     {}
-func (*host) Adopt(*item)                     {}
+func (*host) Account() int                    { return 1 }
 func (*host) RuleVisibility(context.Context, bool) (inboxcontext.RuleVisSnapshot, bool) {
 	return inboxcontext.RuleVisSnapshot{}, false
 }

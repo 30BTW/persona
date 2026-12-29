@@ -9,8 +9,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
-func neverQuiet(*item) bool { return false }
-
 func waitingConversation() *item {
 	it := &item{ID: "a", Source: "chat", Title: "Example", Last: "1", Tier: record.TierAction,
 		Agent: &record.InboxAgent{MachineID: "m", SessionID: "s", Of: "1", State: record.AgentRunning}, Handling: &assistantwire.InboxHandling{State: record.HandlingLooking}}
@@ -20,7 +18,7 @@ func waitingConversation() *item {
 
 func nextDelivery(t *testing.T, b *Book, it *item) *Delivery {
 	t.Helper()
-	d, err := b.NextDelivery(t.Context(), it, assistantwire.InboxAgentConfig{Enabled: true}, nil, neverQuiet, func() {}, time.Now())
+	d, err := b.NextDelivery(t.Context(), it, assistantwire.InboxAgentConfig{Enabled: true}, nil, nil, func() {}, time.Now())
 	if err != nil || d == nil {
 		t.Fatalf("nothing to deliver: %v, %v", d, err)
 	}

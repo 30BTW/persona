@@ -23,7 +23,7 @@ var inboxMemoVerify bool
 // inboxListing is the list of all (or not) as the bytes of an answer.
 func inboxListing(all bool) ledger.Listing {
 	if inboxMemoVerify {
-		return ledger.NewListing(all).Verifying(verifyListed)
+		return ledger.NewListing(all).Verifying(&inboxMemoStale)
 	}
 	return ledger.NewListing(all)
 }
@@ -82,7 +82,3 @@ func (s *Service) projectInboxBytes(w http.ResponseWriter, r *http.Request, ids 
 
 // Tests check memoized rows against fresh encodings even when the whole list hits.
 var inboxMemoStale inboxview.Verification
-
-func verifyListed(it *record.InboxItem, kept, keptLean []byte) {
-	inboxview.VerifyListed(&inboxMemoStale, it.ID, kept, keptLean, it.Listed(), (*record.InboxItem).Lean)
-}

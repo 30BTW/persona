@@ -252,6 +252,26 @@ func ConversationOf(it *InboxItem) *wire.MessagingConversationRef {
 	return ref
 }
 
+// LarkAccount is the gateway account a Feishu item came from, 0 for any other. Zero in rows from before accounts were
+// recorded is account 1.
+func (it *InboxItem) LarkAccount() int {
+	if it.Lark == nil {
+		return 0
+	}
+	return max(it.Lark.AccountID, 1)
+}
+
+// AskedWith tells the item which account the hub asks with unless told otherwise: its own is named only when it is another.
+func (it *InboxItem) AskedWith(account int) {
+	if it.Lark == nil {
+		return
+	}
+	it.Lark.OLAccount = 0
+	if a := it.LarkAccount(); a != account {
+		it.Lark.OLAccount = a
+	}
+}
+
 // ShownMailBodyTruncated is mail_body_truncated as GET /api/v1/inbox/{id} carries it beside the context: whether the
 // stored text is a clipped copy of the newest mail (true), all of it (false), or not known (nil). The stored flag
 // answers only for the text readMailBody wrote: while a newer mail's body is still unread the context is the

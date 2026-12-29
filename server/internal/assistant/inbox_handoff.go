@@ -311,9 +311,7 @@ func (s *Service) handoffLarkMentions(ctx context.Context, only ...string) {
 func (s *Service) forwardLarkMentions(ctx context.Context, only ...string) {
 	type pending struct{ id, text, op string }
 	var todo []pending
-	for _, it := range s.inbox.sources.Copies(func(it *record.InboxItem) bool {
-		return (len(only) == 0 || slices.Contains(only, it.ID)) && it.Source == "larkcli" && it.Kind == "bot_handoff" && it.Open() && it.Context != ""
-	}) {
+	for _, it := range s.inbox.sources.BotMentions(only) {
 		op := namedClientID("lark bot handoff\n" + it.ID + "\n" + it.Last)
 		if handoffOp(&it, op) == nil {
 			todo = append(todo, pending{it.ID, prompts.RenderLarkBotHandoff(it.Context), op})
@@ -422,7 +420,7 @@ func (s *Service) confirmHandedAgent(ctx context.Context, it *record.InboxItem, 
 func (b *inboxBook) agentSourceRefLocked(it *record.InboxItem, larkDefault int) inboxcontext.AgentSourceRef {
 	switch {
 	case it.Lark != nil:
-		return inboxcontext.NewLarkAgentSourceRef(it.Lark.FeedID, larkItemAccount(it), larkDefault)
+		return inboxcontext.NewLarkAgentSourceRef(it.Lark.FeedID, it.LarkAccount(), larkDefault)
 	case it.Doc != nil:
 		return inboxcontext.NewDocAgentSourceRef(it.Doc.URL, len(it.Doc.Rows) > 0)
 	case it.Moment != nil:

@@ -14,7 +14,7 @@ type Listing struct {
 	all, lean, owner, omitFolded bool
 	lang                         i18n.Lang
 	read                         *inboxview.Read
-	verify                       func(it *record.InboxItem, kept, lean []byte)
+	stale                        *inboxview.Verification
 }
 
 // NewListing starts one of all items, or only the newest window.
@@ -27,12 +27,21 @@ func (l Listing) Owner(on bool) Listing         { l.owner = on; return l }
 func (l Listing) WithoutFolded(on bool) Listing { l.omitFolded = on; return l }
 
 // In is the language of the answer, Reading the delta read the list belongs to, and Verifying has every kept item
-// checked against a fresh encoding.
+// checked against a fresh encoding, the differences noted in stale.
 func (l Listing) In(lang i18n.Lang) Listing            { l.lang = lang; return l }
 func (l Listing) Reading(read *inboxview.Read) Listing { l.read = read; return l }
-func (l Listing) Verifying(verify func(it *record.InboxItem, kept, lean []byte)) Listing {
-	l.verify = verify
+func (l Listing) Verifying(stale *inboxview.Verification) Listing {
+	l.stale = stale
 	return l
+}
+
+func (l Listing) verify() func(it *record.InboxItem, kept, lean []byte) {
+	if l.stale == nil {
+		return nil
+	}
+	return func(it *record.InboxItem, kept, lean []byte) {
+		inboxview.VerifyListed(l.stale, it.ID, kept, lean, it.Listed(), (*record.InboxItem).Lean)
+	}
 }
 
 // Shape is what tells the listing's bytes from those of another.
@@ -49,8 +58,8 @@ func (b *Book) ListBytes(l Listing, withIDs bool, hints *inboxview.Hints) (out [
 	now = time.Now()
 	l.read.Acquired(now)
 	cutoff := now.Add(-KeepDone)
-	if l.verify != nil && l.read != nil {
-		m.VerifyKept(b.items, l.verify)
+	if l.read != nil {
+		m.VerifyKept(b.items, l.verify())
 	}
 	if raw, ids, hit := m.LookupList(l.read, l.Shape(), len(b.items), cutoff, hints); hit {
 		b.mu.Unlock()
@@ -72,7 +81,7 @@ func (b *Book) ListBytes(l Listing, withIDs bool, hints *inboxview.Hints) (out [
 	}
 	items = inboxview.SelectInitial(l.read, items, visible, func(it *record.InboxItem) (time.Time, bool) { return it.UpdatedAt, it.Section() == record.TierAction })
 	batch := m.BeginBatch(len(b.items), len(items), l.lean)
-	hitVerify := l.verify
+	hitVerify := l.verify()
 	if l.read != nil {
 		hitVerify = nil
 	}

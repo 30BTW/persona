@@ -60,7 +60,7 @@ func (s *Service) prepareExternalInbox(ctx context.Context, changed []*record.In
 		s.logf("inbox: checking external source configuration: %v", err)
 	}
 	now, owner := time.Now().UTC(), s.hello(ctx).Owner
-	s.inbox.sources.Route(changed, routes, err != nil, func(it *record.InboxItem) bool { return isSelfAuthoredInboxItem(it, owner, nil) }, now)
+	s.inbox.sources.Route(changed, routes, err != nil, owner, now)
 }
 
 // A scoped route owns the only automatic interpretation of the source batch.

@@ -95,7 +95,7 @@ func (b *Book) load(ctx context.Context) bool {
 // stored brings an item read from the database up to what the inbox holds now, under b.mu: what the flows make of the
 // settings, and what rows from before arrivals and chains lack.
 func (b *Book) Stored(it *record.InboxItem) {
-	b.flows.Adopt(it)
+	it.AskedWith(b.flows.Account())
 	b.normalizeHandoff(it)
 	// Normalize historical reservations in memory only. No startup writes, stops or work.
 	if a := it.Agent; !it.Open() && a != nil && (a.State == record.AgentRunning || a.State == record.AgentQueued || it.Handling != nil && (it.Handling.State == record.HandlingLooking || it.Handling.State == record.HandlingAgent)) {

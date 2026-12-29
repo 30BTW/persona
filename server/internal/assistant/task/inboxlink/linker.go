@@ -114,8 +114,8 @@ func (p *URLPass) Writes() []*ledger.Write       { return p.writes }
 
 // URLs looks at every item a task may have. outside says that the item no longer fits the task it is linked to: its
 // link is dropped. match is the one task an item with none is about, by its references, what the pull requests here
-// close and its own open pull request. Both only read what they are given.
-func (l *Linker) URLs(v Sight, outside func(it *record.InboxItem, todo string) bool,
+// close and its own open pull request. Both know the tasks; they run while the items are held.
+func (l *Linker) URLs(v Sight, outside func(Linked) bool,
 	match func(entry *taskapp.InboxTaskLinkEntry, closes map[string][]uint64, openPR string) string) *URLPass {
 	p := &URLPass{items: map[string]*record.InboxItem{}}
 	l.book.Step(func(b *ledger.Step) {
@@ -133,7 +133,7 @@ func (l *Linker) URLs(v Sight, outside func(it *record.InboxItem, todo string) b
 				return
 			}
 			if todo != "" { // what was forwarded to the task stays, a PR's while it still waits on it
-				if outside(it, todo) {
+				if outside(linkedOf(it, todo)) {
 					w := ledger.BeginWrite(it)
 					p.unlinked, it.Agent.TodoID = append(p.unlinked, it.ID+" from "+todo), ""
 					b.Settle(w)

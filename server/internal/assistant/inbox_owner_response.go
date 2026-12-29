@@ -220,10 +220,8 @@ func (s *Service) ownerPromiseCovered(p *connectorwire.OwnerPromise, message, it
 		requestItems[source.ItemID("larkcli", thread, string(p.RequestID))] = true
 		// The open request can have accumulated multiple messages since the card
 		// was created. Find the exact current move as well as the first-move id.
-		for _, it := range s.inbox.sources.Copies(func(it *record.InboxItem) bool {
-			return it.Source == "larkcli" && it.Connector != nil && it.Connector.Thread == thread && it.Last == string(p.RequestID)
-		}) {
-			requestItems[it.ID] = true
+		for _, id := range s.inbox.sources.AtMessage("larkcli", thread, string(p.RequestID)) {
+			requestItems[id] = true
 		}
 	}
 

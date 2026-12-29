@@ -43,6 +43,13 @@ func (it *InboxItem) ChatKey() string {
 		it.Lark != nil, it.Lark != nil && it.Lark.IsGroup, it.Group != nil, it.Mail != nil, it.Doc != nil, it.Moment != nil)
 }
 
+// ChatQuiet reports whether the item's chat is one to wait for at all. wait is how long it may still be waited for because
+// the user is writing in it.
+func (it *InboxItem) ChatQuiet(wait time.Duration, cfg assistantwire.InboxAgentConfig) bool {
+	return inboxautoagent.ChatDebounceDuration(it.Kind, it.Lark != nil, it.Lark != nil && it.Lark.IsGroup, it.Group != nil, it.Mail != nil,
+		it.Doc != nil, it.Moment != nil, wait, cfg) > 0
+}
+
 // StartFailed settles a start that answered without a conversation: it is queued again for retryAt, or failed for reason.
 func (a *InboxAgent) StartFailed(retryAt *time.Time, reason string) {
 	a.MachineID, a.SessionID, a.StartedAt, a.RetryAfter = "", "", nil, retryAt

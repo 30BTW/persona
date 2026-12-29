@@ -245,13 +245,8 @@ func (s *Service) inboxConversationVisibilityExcluded(ctx context.Context, targe
 	}
 	sessions := map[ownerStyleSessionRef]bool{}
 
-	wantFamily := inboxcontext.OutboundChannelFamily(target.Source)
-	if ownerstyle.IsLarkFamilySource(target.Source) {
-		wantFamily = "lark"
-	}
-	if s.inbox.AnyRelated(target.ItemID, func(it *record.InboxItem) bool {
-		return ownerStyleItemMatchesConversation(it, wantFamily, chats, targetIDs, target.ContactID)
-	}, visCfg, ownerStyleStops(chats, visCfg, todoIDs, sessions)) {
+	c := ownerStyleConversation(target, chats, targetIDs)
+	if s.ownerStyleRelated(target.ItemID, &c, chats, visCfg, todoIDs, sessions) {
 		return true
 	}
 	return s.ownerStyleComponentBlocked(ctx, todoIDs, sessions, false)
@@ -272,29 +267,27 @@ func (s *Service) ownerStyleComponentBlocked(ctx context.Context, todoIDs map[st
 	return false
 }
 
-// ownerStyleStops says of each item that stands for a conversation whether it alone excludes it, and else notes the to-dos
-// and the sessions it is linked to.
-func ownerStyleStops(chats []*kb.Chat, visCfg *assistantwire.InboxVisibilityConfig, todoIDs map[string]bool, sessions map[ownerStyleSessionRef]bool) func(*record.InboxItem) bool {
-	note := func(machine, session string) {
-		if sid := strings.TrimSpace(session); sid != "" {
-			sessions[ownerStyleSessionRef{machine: strings.TrimSpace(machine), session: sid}] = true
-		}
+// ownerStyleRelated says whether the item id or one of conversation c (nil: none), or anything merged with them, excludes the
+// conversation alone, and else notes the to-dos and the sessions they are linked to.
+func (s *Service) ownerStyleRelated(id string, c *source.Conversation, chats []*kb.Chat, visCfg *assistantwire.InboxVisibilityConfig, todoIDs map[string]bool, sessions map[ownerStyleSessionRef]bool) bool {
+	to, excluded := s.inbox.sources.RelatedTo(id, c, visCfg, func(from string) bool {
+		return ownerstyle.VisibilityApplies(visCfg, from, chats) && visCfg.DirectChats
+	})
+	for _, id := range to.Todos() {
+		todoIDs[id] = true
 	}
-	return func(cur *record.InboxItem) bool {
-		if ownerstyle.VisibilityApplies(visCfg, cur.Source, chats) && visCfg.DirectChats && ((cur.Lark != nil && !cur.Lark.IsGroup) || cur.Kind == KindDM || cur.Kind == KindBot) {
-			return true
-		}
-		if cur.Agent != nil {
-			if tid := strings.TrimSpace(cur.Agent.TodoID); tid != "" {
-				todoIDs[tid] = true
-			}
-			note(cur.Agent.MachineID, cur.Agent.SessionID)
-		}
-		if cur.Handling != nil {
-			note(cur.Handling.MachineID, cur.Handling.SessionID)
-		}
-		return false
+	for _, ref := range to.Sessions() {
+		sessions[ownerStyleSessionRef{machine: ref.MachineID, session: ref.SessionID}] = true
 	}
+	return excluded
+}
+
+func ownerStyleConversation(target ownerstyle.Target, chats []*kb.Chat, targetIDs map[string]bool) source.Conversation {
+	at := make([][2]string, len(chats))
+	for i, c := range chats {
+		at[i] = [2]string{c.SourceID, knowledge.ChatConnector(c)}
+	}
+	return source.NewConversation(target.Source, target.ContactID, targetIDs, at)
 }
 
 // ownerStyleSessionBlocked reports whether session sid is in an active "Just me"
@@ -373,65 +366,13 @@ func (s *Service) ownerStyleTodoBlocked(ctx context.Context, t Todo) bool {
 	return false
 }
 
-func ownerStyleItemMatchesConversation(it *record.InboxItem, wantFamily string, chats []*kb.Chat, targetIDs map[string]bool, contactID string) bool {
-	itemFamily := inboxcontext.OutboundChannelFamily(it.Source)
-	if ownerstyle.IsLarkFamilySource(it.Source) {
-		itemFamily = "lark"
-	}
-	var larkFeed, larkSender, mailAcct, mailFrom, connThread string
-	var larkGroup bool
-	var connTags []connector.Tag
-	if it.Lark != nil {
-		larkFeed, larkSender, larkGroup = it.Lark.FeedID, it.Lark.SenderID, it.Lark.IsGroup
-	}
-	if it.Mail != nil {
-		mailAcct, mailFrom = it.Mail.AccountID, it.Mail.From.Email
-	}
-	if it.Connector != nil {
-		connThread, connTags = it.Connector.Thread, it.Connector.Tags
-	}
-	chatSources := make([][2]string, len(chats))
-	for i, c := range chats {
-		chatSources[i] = [2]string{c.SourceID, knowledge.ChatConnector(c)}
-	}
-	return inboxreconcile.OwnerStyleItemMatchesConversation(
-		it.Source, it.Kind, itemFamily, wantFamily, contactID, targetIDs,
-		it.Lark != nil, larkFeed, larkSender, larkGroup,
-		it.Mail != nil, mailAcct, mailFrom,
-		it.Connector != nil, connThread, connTags, chatSources,
-		messageTarget, larkChatFeed, unambiguousConnectorSender,
-	)
-}
-
 // ownerStyleHasBotInboxItem reports whether any InboxItem matching the target conversation
 // or contact is classified as KindBot. Fails closed if the inbox store cannot be loaded.
 func (s *Service) ownerStyleHasBotInboxItem(ctx context.Context, target ownerstyle.Target, chats []*kb.Chat, targetIDs map[string]bool) bool {
 	if err := s.inboxReady(ctx); err != nil {
 		return true
 	}
-	wantFamily := inboxcontext.OutboundChannelFamily(target.Source)
-	if ownerstyle.IsLarkFamilySource(target.Source) {
-		wantFamily = "lark"
-	}
-	bots := map[string]*record.InboxItem{}
-	for _, it := range s.inbox.sources.Copies(func(it *record.InboxItem) bool { return it.Kind == KindBot }) {
-		bots[it.ID] = &it
-	}
-	return inboxreconcile.HasMatchingBotItem(bots, wantFamily, target.ContactID, targetIDs, func(it *record.InboxItem) (bool, bool, bool, string, bool, string, string) {
-		var larkDirect bool
-		var larkSender, connFamily, connSender string
-		if it.Lark != nil && !it.Lark.IsGroup {
-			larkDirect, larkSender = true, it.Lark.SenderID
-		}
-		if it.Connector != nil {
-			connFamily = inboxcontext.OutboundChannelFamily(it.Source)
-			if ownerstyle.IsLarkFamilySource(it.Source) {
-				connFamily = "lark"
-			}
-			connSender = unambiguousConnectorSender(it.Connector.Tags)
-		}
-		return true, ownerStyleItemMatchesConversation(it, wantFamily, chats, targetIDs, target.ContactID), larkDirect, larkSender, it.Connector != nil, connFamily, connSender
-	})
+	return s.inbox.sources.HasBot(ownerStyleConversation(target, chats, targetIDs))
 }
 
 // ownerStyleInboxItemIDExcluded reports whether a specific inbox item (e.g. an OriginInbox
@@ -446,6 +387,6 @@ func (s *Service) ownerStyleInboxItemIDExcluded(ctx context.Context, itemID stri
 		return true
 	}
 	todoIDs, sessions := map[string]bool{}, map[ownerStyleSessionRef]bool{}
-	excluded := s.inbox.AnyRelated(itemID, nil, visCfg, ownerStyleStops(nil, visCfg, todoIDs, sessions))
+	excluded := s.ownerStyleRelated(itemID, nil, nil, visCfg, todoIDs, sessions)
 	return excluded || s.ownerStyleComponentBlocked(ctx, todoIDs, sessions, len(requireKnown) > 0 && requireKnown[0])
 }

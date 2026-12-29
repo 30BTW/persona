@@ -204,15 +204,19 @@ func (s *Service) linkInboxTaskURLs(ctx context.Context) {
 		t.PRURL, t.PRs = "", slices.DeleteFunc(append(slices.Clone(t.PRs), t.PRURL), func(u string) bool { return excluded[normalizePRKey(u)] })
 		return t.ID, t.DoneAt, t.PRs, matchTaskOf(t) // without the PRs it references or removed: the delivering task's
 	}, repositories, triageNormalizePRURL)
-	pass := s.inboxLinks().URLs(sight, func(it *record.InboxItem, todo string) bool {
-		prs, _ := inboxlink.PRs(it)
-		t, ok := indexed[todo]
-		if wait, _ := inboxForwardWait(t); !ok || t.InboxItem == it.ID || it.TodoForward != nil && it.TodoForward.TodoID == todo &&
-			(len(prs) == 0 || taskapp.WaitsOnPR(wait, it.Kind, prs, excludedOf[t.ID])) {
+	pass := s.inboxLinks().URLs(sight, func(it inboxlink.Linked) bool {
+		prs, _ := it.PRs()
+		t, ok := indexed[it.Todo()]
+		if !ok || t.InboxItem == it.ID() {
 			return false
 		}
-		repo, _ := inboxlink.Scope(it)
-		return idx.OutsideTaskScope(t.ID, inboxlink.URL(it), prs, repo, inboxlink.Number(it), t.DoneAt != nil, repo != "" && taskOfRepo(t, repo), repositories[t.ID])
+		if sent, was := it.Forwarded(); was && sent.TodoID == it.Todo() {
+			if wait, _ := inboxForwardWait(t); len(prs) == 0 || taskapp.WaitsOnPR(wait, it.Kind(), prs, excludedOf[t.ID]) {
+				return false
+			}
+		}
+		repo := it.Repo()
+		return idx.OutsideTaskScope(t.ID, it.URL(), prs, repo, it.Number(), t.DoneAt != nil, repo != "" && taskOfRepo(t, repo), repositories[t.ID])
 	}, func(entry *taskapp.InboxTaskLinkEntry, closes map[string][]uint64, openPR string) string {
 		return idx.MatchWithAcceptedPR(entry, closes, openPR, func(u string) string { return acceptedPRs[u] })
 	})

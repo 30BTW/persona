@@ -18,15 +18,6 @@ import (
 // a chat, and which chat an item came from. These read the Inbox's book; the chat's page (kb_inbox.go) only words
 // what they return.
 
-// fromKBChat says whether it came from chat c. It reads only it and the sources' word (the directory takes its lock, after b.mu
-// when the caller holds that).
-func (b *inboxBook) fromKBChat(it *record.InboxItem, c *kb.Chat) bool {
-	if x := it.Connector; x != nil && x.Thread != "" && x.Thread == c.SourceID && it.Source == knowledge.ChatConnector(c) {
-		return true
-	}
-	return b.sources.KBChat(it) == c.ID
-}
-
 // inboxOfKBChat is chat c's items as the Inbox lists them (sources=all: open, and the done ones the list still has),
 // open first, each group newest first, at most kbChatInboxMost, each with what it received (said). nil when the Inbox
 // has none of c's, or cannot be read.
@@ -41,7 +32,7 @@ func (s *Service) inboxOfKBChat(ctx context.Context, c *kb.Chat) []knowledge.Cha
 	// takes there what that row received, which is what that chat's recent holds (a member keeps its own chain, and
 	// its source keeps collecting into it, followMerged). No visibility filter: that boundary keeps content from the
 	// AI, not from the owner, whose Inbox list has a quarantined item too (inboxListAt), and this asks no model.
-	for _, r := range s.inbox.ListedRows(func(it *record.InboxItem) bool { return s.inbox.fromKBChat(it, c) }) {
+	for _, r := range s.inbox.sources.RowsOfChat(c, knowledge.ChatConnector(c)) {
 		shown := r.Shown()
 		x := byID[shown.ID]
 		if x == nil {
@@ -117,7 +108,7 @@ type inboxKBChat struct {
 // The connector's chat is "<source>-<thread>" (kb.ChatID), where source is the connector's id or one of its
 // manifest's ArchiveSources (connectorwire.ChatBatch.Source), and the chat keeps the connector as its Connector
 // whichever name it is filed under. So it is looked up under the connector's id first, then among the chats whose id
-// ends in "-<thread>", each held to fromKBChat (its Connector and SourceID). A chat whose id kb.SafeID cut short is not
+// ends in "-<thread>", each held to source.Directory.OfChat (its Connector and SourceID). A chat whose id kb.SafeID cut short is not
 // found that way.
 func (s *Service) itemKBChat(ctx context.Context, it *record.InboxItem) *inboxKBChat {
 	var ids []string
@@ -138,7 +129,7 @@ func (s *Service) itemKBChat(ctx context.Context, it *record.InboxItem) *inboxKB
 		return nil
 	}
 	found := func(id string) *inboxKBChat {
-		if c, ok := e.Store.Chat(id); ok && b.fromKBChat(it, c) {
+		if c, ok := e.Store.Chat(id); ok && b.sources.OfChat(it, c, knowledge.ChatConnector(c)) {
 			return &inboxKBChat{ID: c.ID, Path: deeplink.KnowledgeEntry(kb.KindChat, c.ID)}
 		}
 		return nil

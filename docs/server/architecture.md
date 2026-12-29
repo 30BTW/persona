@@ -2076,7 +2076,9 @@ stop ([Control-plane evolution](../architecture/control-plane-evolution.md), "Do
   task's progress. A step asks no model, machine or store; the root does that between two steps and the second one
   checks that the item is still what was asked about. Archguard's `TestInboxLedgerStaysWithItsOwner` keeps the moved
   state out of the root, the names of sources and flows out of the ledger, and its lock inside it;
-  `TestInboxStepsAreTheSources` keeps steps to those three packages.
+  `TestInboxStepsAreTheSources` keeps steps to those three packages, and `TestInboxItemsStayOutOfTheRootsFunctions` keeps
+  the root's functions off live items: what only the root knows goes in as a value, or is asked for with one
+  (`inboxlink.Subject`).
 - **Guests and visitors**: `guest.go` has what the root knows of a guest, an outward reader and a visitor whatever the
   channel (the walk back to a visitor's root is `requestrole.VisitorTree`); `larkx_dm.go` is the Lark private-DM
   adapter in one block, which tells two facts of its own (`visitorGuest`, `visitorKept`). `guest.go` imports nothing of

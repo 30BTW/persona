@@ -36,8 +36,8 @@ func (d *Desk) RouteRefs(items []*record.InboxItem) map[assistantwire.ExternalRe
 }
 
 // Route applies the routes found to the items that wait for them. unknown says they could not be read: a scoped item then
-// needs the user. own says whether an item is the owner's own writing; it only reads.
-func (d *Desk) Route(items []*record.InboxItem, routes taskapp.ExternalRoutes, unknown bool, own func(*record.InboxItem) bool, now time.Time) {
+// needs the user. owner is the user's name: what they wrote themselves goes no route.
+func (d *Desk) Route(items []*record.InboxItem, routes taskapp.ExternalRoutes, unknown bool, owner string, now time.Time) {
 	d.aside(func(b *Pass) {
 		for _, it := range items {
 			if !it.CheckingRoute() {
@@ -48,7 +48,7 @@ func (d *Desk) Route(items []*record.InboxItem, routes taskapp.ExternalRoutes, u
 			if len(moves) == 0 {
 				continue
 			}
-			if it.VisibilityExcluded || b.Muted(it) != nil || own(it) {
+			if it.VisibilityExcluded || b.Muted(it) != nil || OwnWriting(it, owner, nil) {
 				it.RouteChecked(nil)
 				continue
 			}

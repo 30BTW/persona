@@ -48,7 +48,7 @@ func (h inboxHost) SourceName(source string) string    { return h.s.inbox.source
 func (h inboxHost) MessageTarget(thread string) string { return messageTarget(thread) }
 func (h inboxHost) Handoffs(ctx context.Context)       { h.s.refreshInboxMainHandoff(ctx) }
 func (h inboxHost) ItemsLoaded(ctx context.Context)    { h.s.inbox.SyncRuleVisibility(ctx) } // extension-created rules are judged by a live snapshot from the start, not an empty one
-func (h inboxHost) Adopt(it *record.InboxItem)         { h.s.inbox.larkRequestAccount(it) }
+func (h inboxHost) Account() int                       { return h.s.inbox.larkDefault() }
 func (h inboxHost) Forgotten(id string)                { h.s.inbox.forgotten(id) }
 func (h inboxHost) RuleVisibility(ctx context.Context, hasExt bool) (inboxcontext.RuleVisSnapshot, bool) {
 	return resolveExtRuleVis(ctx, h.s, hasExt)

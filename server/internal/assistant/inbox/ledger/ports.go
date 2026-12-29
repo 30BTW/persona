@@ -34,7 +34,7 @@ type receiptRows interface {
 	SaveExternalInboxItems(context.Context, []db.InboxRow, []assistantwire.ExternalInboxEvent, time.Time) error
 }
 
-// Flows are the flows around the book, for what they keep beside its items. Adopt and Forgotten run under the
+// Flows are the flows around the book, for what they keep beside its items. Account and Forgotten run under the
 // items' lock: they read or clear their own records and decide nothing.
 type Flows interface {
 	// LoadBeside reads what the flows keep in the settings; false when the database could not be read.
@@ -45,7 +45,8 @@ type Flows interface {
 	Handoffs(ctx context.Context)
 	// ItemsLoaded runs once everything is taken in, before anyone may use the book.
 	ItemsLoaded(ctx context.Context)
-	Adopt(it *record.InboxItem)
+	// Account is the one the sources are asked with unless an item names its own.
+	Account() int
 	Forgotten(id string)
 	// RuleVisibility resolves the extension-rule visibility snapshot from the hub configuration. It runs after a rule
 	// change is stored and before the affected items are re-judged; false when the configuration could not be read.

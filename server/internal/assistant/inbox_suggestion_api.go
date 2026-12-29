@@ -337,7 +337,7 @@ func clearInboxDebouncesForCfg(ctx context.Context, s *Service, cfg InboxAgentCo
 	if len(only) > 0 {
 		among = func(id, last string) bool { return slices.Contains(only, source.NewMove(id, last)) }
 	}
-	b.EndQuiet(ctx, now, func(it *record.InboxItem) bool { return inboxItemDebounceEnabled(b, it, cfg, now) }, among)
+	b.EndQuiet(ctx, now, cfg, &b.activeChats, among)
 }
 
 func syncInboxDebounceWake(s *Service, cfg InboxAgentConfig, now time.Time) {

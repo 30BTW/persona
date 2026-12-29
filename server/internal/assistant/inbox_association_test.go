@@ -8,6 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistant/task/inboxlink"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
@@ -25,13 +26,13 @@ func TestInboxAssociationRegisteredLinkPrecedesWaitingLink(t *testing.T) {
 		WaitState: &assistantwire.TaskWaitState{WaitingOn: assistantwire.WaitExternal,
 			Target: assistantwire.TaskWaitTarget{Ref: source}}}, nil, nil)
 	it := record.InboxItem{Connector: &InboxConnector{URL: source + "#note-1"}, UpdatedAt: now}
-	if m, ok := idx.match(&it); !ok || m.todo.ID != "registered" {
+	if m, ok := idx.match(inboxlink.SubjectOf(&it)); !ok || m.todo.ID != "registered" {
 		t.Fatalf("registered object should win over the same waiting object: %+v, %v", m, ok)
 	}
 	it.Connector, it.Preview = nil, source
 	// Quoted text never routes to a link registered only by an extension. Since #19421 it may wake the explicit
 	// wait on that exact object (docs/assistant/inbox.md): the waiting task, marked as a wait match.
-	if m, ok := idx.match(&it); ok && m.todo.ID == "registered" {
+	if m, ok := idx.match(inboxlink.SubjectOf(&it)); ok && m.todo.ID == "registered" {
 		t.Fatalf("a link registered only by an extension gained routing authority from quoted text: %+v", m)
 	} else if !ok || m.todo.ID != "waiting" {
 		t.Fatalf("quoted text did not wake the explicit wait on the same object: %+v, %v", m, ok)

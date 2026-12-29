@@ -177,12 +177,18 @@ func (b *Book) ReconcileAutoStarts(ctx context.Context, cfg assistantwire.InboxA
 	}), "reconciled auto-start deadlines")
 }
 
-// EndQuiet lets the chats go that need not be waited for any more. quiet says whether an item's chat still may be; it
-// only reads the item. among limits it to some items, by id and newest message; nil for all.
-func (b *Book) EndQuiet(ctx context.Context, now time.Time, quiet func(*record.InboxItem) bool, among func(id, last string) bool) {
+// chatWait is how long the item's chat may still be waited for, because the user is writing in it. The tracker has its own
+// lock, inside the items'.
+func chatWait(it *record.InboxItem, chats *inboxautoagent.ActiveChatTracker, cfg assistantwire.InboxAgentConfig, now time.Time) time.Duration {
+	return chats.Remaining(it.ChatKey(), inboxautoagent.EffectiveActiveChatCooldown(cfg), now)
+}
+
+// EndQuiet lets the chats go that need not be waited for any more, by cfg and where the user is writing. among limits it to
+// some items, by id and newest message; nil for all.
+func (b *Book) EndQuiet(ctx context.Context, now time.Time, cfg assistantwire.InboxAgentConfig, chats *inboxautoagent.ActiveChatTracker, among func(id, last string) bool) {
 	b.SaveWrites(ctx, b.changeEach(func(it *record.InboxItem) *Write {
 		if it.Agent == nil || it.Agent.DebounceUntil.IsZero() || among != nil && !among(it.ID, it.Last) ||
-			!inboxautoagent.ChatDebounceExpired(it.Agent.DebounceUntil, now, quiet(it)) {
+			!inboxautoagent.ChatDebounceExpired(it.Agent.DebounceUntil, now, it.ChatQuiet(chatWait(it, chats, cfg, now), cfg)) {
 			return nil
 		}
 		w := BeginWrite(it)
@@ -193,13 +199,13 @@ func (b *Book) EndQuiet(ctx context.Context, now time.Time, quiet func(*record.I
 	}), "cleared chat debounce deadlines")
 }
 
-// OwedNotes are the items whose conversations are due a delivery; quiet is EndQuiet's.
-func (b *Book) OwedNotes(now time.Time, quiet func(*record.InboxItem) bool) []*record.InboxItem {
+// OwedNotes are the items whose conversations are due a delivery; cfg and chats are EndQuiet's.
+func (b *Book) OwedNotes(now time.Time, cfg assistantwire.InboxAgentConfig, chats *inboxautoagent.ActiveChatTracker) []*record.InboxItem {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	var out []*record.InboxItem
 	for _, it := range b.items {
-		if it.Agent != nil && it.OwesNotes(now, quiet(it)) {
+		if it.Agent != nil && it.OwesNotes(now, it.ChatQuiet(chatWait(it, chats, cfg, now), cfg)) {
 			out = append(out, it)
 		}
 	}

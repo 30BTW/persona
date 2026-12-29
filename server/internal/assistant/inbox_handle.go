@@ -46,14 +46,6 @@ func chainLine(e record.InboxChainEntry, loc *time.Location) string {
 	return inboxreconcile.FormatChainLine(e.At, e.Text, e.Detail, loc)
 }
 
-func inboxItemCooldownRemaining(b *inboxBook, it *record.InboxItem, cfg InboxAgentConfig, now time.Time) time.Duration {
-	return b.activeChats.Remaining(it.ChatKey(), inboxautoagent.EffectiveActiveChatCooldown(cfg), now)
-}
-func inboxItemDebounceEnabled(b *inboxBook, it *record.InboxItem, cfg InboxAgentConfig, now time.Time) bool {
-	return it != nil && inboxautoagent.ChatDebounceDuration(it.Kind, it.Lark != nil, it.Lark != nil && it.Lark.IsGroup,
-		it.Group != nil, it.Mail != nil, it.Doc != nil, it.Moment != nil, inboxItemCooldownRemaining(b, it, cfg, now), cfg) > 0
-}
-
 // escalate hands the manager its work, under b.mu: a newly triaged Needs you event (recent) gets a processing
 // conversation (queued); new content of an event that has one — being handled, or triaged Needs you again — is sent into
 // that conversation. It returns the items it moved, settled (inbox/ledger/rollback.go).
@@ -71,7 +63,7 @@ func (b *inboxBook) escalateWithPolicyAndDebounce(since, now time.Time, policy r
 	if len(only) > 0 {
 		among = func(id, last string) bool { return slices.Contains(only, source.NewMove(id, last)) }
 	}
-	return b.Escalate(since, now, policy, rawPolicy, cfg, func(it *record.InboxItem) time.Duration { return inboxItemCooldownRemaining(b, it, cfg, now) }, among)
+	return b.Escalate(since, now, policy, rawPolicy, cfg, &b.activeChats, among)
 }
 
 // conversationsByEvent are the processing conversations by the event they were started for (their origin's ref),
@@ -119,7 +111,7 @@ func (s *Service) deliverPending(ctx context.Context) {
 	cfg := s.inboxConfig(ctx).Agent
 	now := time.Now()
 	clearInboxDebouncesForCfg(ctx, s, cfg, now)
-	for _, it := range b.OwedNotes(now, func(it *record.InboxItem) bool { return inboxItemDebounceEnabled(b, it, cfg, now) }) {
+	for _, it := range b.OwedNotes(now, cfg, &b.activeChats) {
 		s.deliverNotes(ctx, it)
 	}
 }
@@ -176,7 +168,7 @@ func (s *Service) deliverNotes(ctx context.Context, it *record.InboxItem) {
 	now := time.Now()
 	// Forgotten (drop) while this was on its way: nothing goes, and the lock this may have put back goes again. One of an
 	// item kept under the id since is another's, and stays.
-	d, err := b.NextDelivery(ctx, it, fullCfg.Agent, fullCfg.ReplyPolicy, func(it *record.InboxItem) bool { return inboxItemDebounceEnabled(b, it, fullCfg.Agent, now) },
+	d, err := b.NextDelivery(ctx, it, fullCfg.Agent, fullCfg.ReplyPolicy, &b.activeChats,
 		func() { b.telling.CompareAndDelete(it.ID, mu) }, now)
 	if err != nil || d == nil {
 		return

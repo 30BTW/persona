@@ -8,6 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxread"
+	"github.com/nwverse/persona/server/internal/assistant/task/inboxlink"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -38,8 +39,7 @@ func TestInboxNotificationMatchesExactParkedObject(t *testing.T) {
 			if tc.old {
 				it.UpdatedAt = at.Add(-time.Second)
 			}
-			m, ok := idx.match(it)
-			if ok != tc.want || ok && (!m.wait || m.todo.ID != task.ID) {
+			if m, ok := idx.match(inboxlink.SubjectOf(it)); ok != tc.want || ok && (!m.wait || m.todo.ID != task.ID) {
 				t.Fatalf("match=%+v ok=%v", m, ok)
 			}
 		})
@@ -98,8 +98,7 @@ func TestInboxNotificationOnlyCurrentSourceContentWakes(t *testing.T) {
 			if tc.mail {
 				item.Mail = &record.InboxMail{}
 			}
-			_, ok := idx.match(item)
-			if ok != tc.want {
+			if _, ok := idx.match(inboxlink.SubjectOf(item)); ok != tc.want {
 				t.Fatalf("current source match=%v want=%v", ok, tc.want)
 			}
 		})

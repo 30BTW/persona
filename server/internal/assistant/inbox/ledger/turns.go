@@ -15,17 +15,17 @@ import (
 )
 
 // Escalate queues the new messages of the items a conversation is to process, for those among names (nil for all).
-// cooldown says how long an item's chat still may be waited for; it only reads the item. allowed are the writes whose
-// items the policy already lets go on.
+// chats knows where the user is writing, so that those chats are waited for. allowed are the writes whose items the policy
+// already lets go on.
 func (b *Book) Escalate(since, now time.Time, policy record.ReplyPolicySpec, raw *assistantwire.InboxReplyPolicyConfig, cfg assistantwire.InboxAgentConfig,
-	cooldown func(*record.InboxItem) time.Duration, among func(id, last string) bool) (changed, allowed []*Write) {
+	chats *inboxautoagent.ActiveChatTracker, among func(id, last string) bool) (changed, allowed []*Write) {
 	changed = b.changeEach(func(it *record.InboxItem) *Write {
 		twin := b.PolicyTwinLocked(it)
 		if among != nil && !among(it.ID, it.Last) || !it.Escalates(policy, raw, twin, twin == TwinNever, twin == TwinFirst, among != nil, since) {
 			return nil
 		}
 		w := BeginWrite(it)
-		it.TakeNewMessages(cfg, cooldown(it), among != nil, now)
+		it.TakeNewMessages(cfg, chatWait(it, chats, cfg, now), among != nil, now)
 		b.Settle(w)
 		if !record.ReplyPolicyQueuePending(it, raw) && !record.ReplyPolicyQueueBlocked(it, raw) {
 			allowed = append(allowed, w)

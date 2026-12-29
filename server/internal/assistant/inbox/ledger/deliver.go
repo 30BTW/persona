@@ -33,8 +33,8 @@ type Delivery struct {
 
 // NextDelivery prepares what the item's conversation is owed now; nil when nothing goes. ErrNoItem says the inbox has
 // no such item any more; gone runs under the items' lock then, for the caller to drop what it keeps for the item before
-// another one can take its id. quiet says whether the item's chat may still be waited for; it only reads the item.
-func (b *Book) NextDelivery(ctx context.Context, it *record.InboxItem, cfg assistantwire.InboxAgentConfig, policy *assistantwire.InboxReplyPolicyConfig, quiet func(*record.InboxItem) bool, gone func(), now time.Time) (*Delivery, error) {
+// another one can take its id. chats knows where the user is writing: such a chat may still be waited for.
+func (b *Book) NextDelivery(ctx context.Context, it *record.InboxItem, cfg assistantwire.InboxAgentConfig, policy *assistantwire.InboxReplyPolicyConfig, chats *inboxautoagent.ActiveChatTracker, gone func(), now time.Time) (*Delivery, error) {
 	b.mu.Lock()
 	if cur := b.items[it.ID]; cur != it {
 		defer b.mu.Unlock()
@@ -57,7 +57,7 @@ func (b *Book) NextDelivery(ctx context.Context, it *record.InboxItem, cfg assis
 		return nil, nil
 	}
 	d := &Delivery{b: b, it: it}
-	ready := d.prepareLocked(quiet(it), policy, now)
+	ready := d.prepareLocked(it.ChatQuiet(chatWait(it, chats, cfg, now), cfg), policy, now)
 	b.mu.Unlock()
 	if !ready {
 		d.Close(ctx)
