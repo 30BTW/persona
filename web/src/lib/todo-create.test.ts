@@ -105,6 +105,30 @@ describe("createTodo transport selection (#34278)", () => {
     expect(calls()[0]![0]).toBe("/todos");
   });
 
+  it("goes straight to /todos when an online roster row omits the contract flag (old hub omitempty)", async () => {
+    // Real legacy managers omit the bool entirely instead of sending false.
+    setRoster({ default: "old", managers: [{ id: "old", name: "Old", online: true }] });
+    apiMock.mockResolvedValueOnce(legacyReply("t1"));
+
+    await createTodo("New task", undefined, undefined, { manager: "old" });
+
+    expect(calls()).toHaveLength(1);
+    expect(calls()[0]![0]).toBe("/todos");
+  });
+
+  it("still tries Core first for an offline/unknown roster row and falls back on route absence", async () => {
+    setRoster({ default: "away", managers: [{ id: "away", name: "Away", online: false }] });
+    apiMock
+      .mockRejectedValueOnce(route404())
+      .mockResolvedValueOnce(legacyReply("t1"));
+
+    await createTodo("New task", undefined, undefined, { manager: "away" });
+
+    // setRoster settles the default manager; store.ts's onDefaultManager subscription fires the existing background
+    // GET /assistant refresh (store.ts), unrelated to createTodo. Assert only the create route sequence.
+    expect(calls().map(([path]) => path).filter((path) => path !== "/assistant")).toEqual(["/tasks", "/todos"]);
+  });
+
   it("keeps an explicit operation id across the Core attempt and the legacy replay", async () => {
     apiMock
       .mockRejectedValueOnce(route404())

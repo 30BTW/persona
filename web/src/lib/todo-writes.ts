@@ -140,15 +140,17 @@ export async function createTodo(title: string, notes?: string, due?: { due_at?:
   }
 
   // Task domain (the default for new to-dos). Wait for the startup capability window: a hub that advertised the
-  // contract writes Core; a released window without it is an older hub and keeps the legacy transport. If the target
-  // roster explicitly withholds the contract the same conclusion is authoritative. While the signal is still unknown
-  // after the wait, try Core first and let the strict pre-handler route-absence fallback prove the legacy route
-  // exists, rather than guessing /todos against a new server.
+  // contract writes Core; a released window without it is an older hub and keeps the legacy transport. A connected
+  // roster row that omits the flag is authoritative too — the server omits a false bool (omitempty), so only an
+  // online row proves the manager lacks the contract and the direct legacy branch avoids a guaranteed failing probe.
+  // While the row is offline/unknown (or the aggregate still advertises the backbone), try Core first and let the
+  // strict pre-handler route-absence fallback prove the legacy route exists.
   await waitForTaskDiscovery();
   const backbone = taskDomainBackboneEnabled(getState().features);
   const targetManager = options?.manager ?? currentHeaders()?.[MANAGER_HEADER];
   const rosterEntry = currentRoster()?.managers.find((item) => sameManager(item.id, targetManager));
-  const coreAbsent = !backbone && rosterEntry?.tasks_contracts_v1 === false;
+  const onlineWithoutContract = rosterEntry?.online === true && rosterEntry?.tasks_contracts_v1 !== true;
+  const coreAbsent = !backbone && (rosterEntry?.tasks_contracts_v1 === false || onlineWithoutContract);
   if (coreAbsent) {
     const r = await api<TodoCreateResponse>("/todos", { method: "POST", headers, json: body });
     return confirmTodoCreate(r, options?.images, { headers });
