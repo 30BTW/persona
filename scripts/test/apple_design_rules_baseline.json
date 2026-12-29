@@ -8,9 +8,6 @@
  "apple/Persona/Views/Assistant/AssistantSidebar.swift": {
   "app-style-read": 3
  },
- "apple/Persona/Views/Chat/ChatView.swift": {
-  "app-style-read": 4
- },
  "apple/Persona/Views/Chats/ChatsView.swift": {
   "app-style-read": 6
  },

@@ -1218,8 +1218,16 @@ struct Composer: View, Equatable {
         #if DEBUG || PERF_SIGNPOST
         let _ = PerfTrace.body("Composer")
         #endif
-        // In parts: as one expression Swift 6.2 could not type-check it in time on the Mac (#2539).
-        let top = AnyView(composerStack)
+        let stage0 = applyComposerShell()
+        let stage1 = applyComposerStateObservers(stage0)
+        let stage2 = applyComposerDialogsAndPickers(stage1)
+        return applyComposerSheetsAndSync(stage2)
+    }
+
+    @inline(never) private func applyComposerShell() -> AnyView {
+        // Split across `@inline(never)` stages so Swift type-checking (#2539) and Debug stack frames
+        // (`MainPagesStackTests`) stay well below budget without redundant nested `AnyView` wrappers.
+        composerStack
         .disabled(!allowsSend)
         // Scene-phase-gated polling and voice support live in an isolated background child so pulling down
         // Notification Center / Control Center or backgrounding never redraws the entire `Composer` (#48751).
@@ -1289,7 +1297,11 @@ struct Composer: View, Equatable {
             }
         }
         #endif
-        .stackSegment() // split `Composer.body`'s modifier chain so `session` stays well under `MainPagesStackTests`'s stack budget
+        .stackSegment()
+    }
+
+    @inline(never) private func applyComposerStateObservers(_ base: AnyView) -> AnyView {
+        base
         .animation(Theme.Motion.standard, value: suggestion)
         .animation(Theme.Motion.standard, value: slashList.isEmpty)
         .animation(Theme.Motion.standard, value: mentionShown == nil)
@@ -1336,7 +1348,11 @@ struct Composer: View, Equatable {
             confirmClear = canClear
         }
         #endif
-        return AnyView(top)
+        .stackSegment()
+    }
+
+    @inline(never) private func applyComposerDialogsAndPickers(_ base: AnyView) -> AnyView {
+        base
         .accessibleConfirmationDialog("Clear Context?", isPresented: $confirmClear, titleVisibility: .visible) {
             Button("Clear [Chat View 1ef3de]", role: .destructive) {
                 clearing = true
@@ -1413,6 +1429,11 @@ struct Composer: View, Equatable {
         .fileUploadPicker(isPresented: $showFiles) { urls in
             files.start(urls, machine: key.machineRef, model: model, dest: uploadDest)
         }
+        .stackSegment()
+    }
+
+    @inline(never) private func applyComposerSheetsAndSync(_ base: AnyView) -> AnyView {
+        base
         #if DEBUG
         .task { // `-openUploadDemo <name>[,<name>…]`: made-up files uploading (24 MB, then other sizes), for screenshots
             if let list = UserDefaults.standard.string(forKey: "openUploadDemo") {
@@ -1459,6 +1480,7 @@ struct Composer: View, Equatable {
             for img in incoming { add(img) }
             if !covered { focused = true }
         }
+        .stackSegment()
     }
 
     /// The iPhone's 「+」 opens the panel (iPad and Vision Pro keep the menu); the keyboard goes down as the sheet comes up.
