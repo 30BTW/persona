@@ -193,10 +193,6 @@ func (o *op) leaderConversation(p project, a args) (dto, error) {
 func (o *op) leaderBrief(p project, customPrompt, reason string, isInit bool) string {
 	_ = o.load()
 	var running, blocked, ready, doneTitles []string
-	doneMap := map[string]bool{}
-	for _, t := range o.ts {
-		doneMap[t.ID] = graph.State(t) == "已完成"
-	}
 	for _, t := range o.ts {
 		if o.state.NodeProject[t.ID] != p.ID {
 			continue
@@ -219,7 +215,10 @@ func (o *op) leaderBrief(p project, customPrompt, reason string, isInit bool) st
 			if !hasAg {
 				ok := len(t.PrerequisiteBlockers) == 0
 				for _, prev := range t.After {
-					if !doneMap[prev] {
+					// Cross-project predecessors stay in after once satisfied; use the same
+					// acceptance rule as launch rather than a project-local done set.
+					pt := graph.Find(o.ts, prev)
+					if pt == nil || !accepted(*pt, t.RequireAcceptedAfter) {
 						ok = false
 						break
 					}

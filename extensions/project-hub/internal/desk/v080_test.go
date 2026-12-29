@@ -161,6 +161,7 @@ func TestV080LinkedAtHandoffOrderAndFullCausalEdges(t *testing.T) {
 		must(t, err)
 		return b
 	}
+	f.legacy = true
 	f.rawTodos = []json.RawMessage{
 		rawTodo(map[string]any{
 			"id": "td-multi", "title": "多段续接任务", "direction_id": "lead-1",

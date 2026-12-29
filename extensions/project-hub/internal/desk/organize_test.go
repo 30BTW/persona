@@ -47,7 +47,7 @@ func TestOrganizeBatchAndReplay(t *testing.T) {
 	organizeLocal(t, d, args{"action": "adopt", "project": "a", "node": "x"})
 	move := args{"action": "move", "project": "a", "node": "x", "track_name": "验收", "after": "z", "parent": "y"}
 	organizeLocal(t, d, move)
-	if f.list[0].Project != "native" || !slices.Equal(f.list[0].After, []string{"z"}) || f.list[0].PartOf != "y" || count(f.calls, "PATCH todos/x") != 1 || len(d.state.For("a").Tracks) != 1 {
+	if f.list[0].Project != "native" || !slices.Equal(f.list[0].After, []string{"z"}) || f.list[0].PartOf != "y" || count(f.calls, "PATCH tasks/x") != 1 || len(d.state.For("a").Tracks) != 1 {
 		t.Fatal(f.list, f.calls)
 	}
 	d.state.For("").Pending = []*store.Proposal{{ID: "q", Kind: "classify", Node: "w", Status: "pending"}}
@@ -86,7 +86,7 @@ func TestOrganizeRejectBeforeCommit(t *testing.T) {
 			_, err := o.organize(a)
 			return err
 		})
-		if err == nil || len(d.state.For("a").Tracks) > 0 || d.state.NodeProject["x"] != "" || len(f.starts) != 0 || count(f.calls, "PATCH todos/x") != 0 {
+		if err == nil || len(d.state.For("a").Tracks) > 0 || d.state.NodeProject["x"] != "" || len(f.starts) != 0 || count(f.calls, "PATCH tasks/x") != 0 {
 			t.Fatalf("意外提交 %d: %v", i, err)
 		}
 	}
@@ -144,7 +144,7 @@ func TestState020FollowAndSingle(t *testing.T) {
 	s, e := store.Load(d.dir)
 	must(t, e)
 	p = s.For("a")
-	if s.Version != 2 || s.Receipts["minutes:meetings/m"] != "old" || s.Faults["n"] != 2 || p.KBSyncHistory[0].ID != "sync" || p.Goal != "交付" || p.Note != "原背景" || p.Aliases[0] != "别名" || p.ExternalRefs[0].ID != "old" || !p.Settings.Locked || p.Settings.Redlines != "只读" || p.Settings.Contacts[0] != "旧联系人" || !p.Settings.Autonomous || p.Settings.Launcher != "run" || len(p.Jobs) != 2 || !p.Jobs[1].Enabled || p.Membership["n"] == "" || count(f.calls, "PATCH todos/n") != 0 {
+	if s.Version != 2 || s.Receipts["minutes:meetings/m"] != "old" || s.Faults["n"] != 2 || p.KBSyncHistory[0].ID != "sync" || p.Goal != "交付" || p.Note != "原背景" || p.Aliases[0] != "别名" || p.ExternalRefs[0].ID != "old" || !p.Settings.Locked || p.Settings.Redlines != "只读" || p.Settings.Contacts[0] != "旧联系人" || !p.Settings.Autonomous || p.Settings.Launcher != "run" || len(p.Jobs) != 2 || !p.Jobs[1].Enabled || p.Membership["n"] == "" || count(f.calls, "PATCH tasks/n") != 0 {
 		t.Fatal(toJSON(s))
 	}
 }

@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -22,6 +24,8 @@ import (
 )
 
 // Outbound allowlist: any unlisted route (including outbound messages or hard deletes) immediately fails the test.
+var uuidRE = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
 type fixture struct {
 	mu            sync.Mutex
 	onList        func(context.Context)
@@ -55,6 +59,42 @@ type fixture struct {
 	partial       bool
 	closedLimited bool
 	history       map[string]ext.Todo
+	// legacy emulates an old hub: /tasks is absent and the /todos ledger is served.
+	legacy bool
+	// depsIncomplete marks rows whose planning.dependencies_complete is false.
+	depsIncomplete map[string]bool
+	patchBodies    [][]byte
+	postBodies     [][]byte
+	// revisions models server state_revision; writes validate expected_version and increment.
+	revisions map[string]int64
+	// conflictOnce makes the next PATCH for the id fail version_conflict without mutating.
+	conflictOnce map[string]bool
+}
+
+func (f *fixture) revisionOf(id string) int64 {
+	if f.revisions == nil {
+		return 1
+	}
+	if v, ok := f.revisions[id]; ok {
+		return v
+	}
+	return 1
+}
+
+func (f *fixture) bumpRevision(id string) int64 {
+	if f.revisions == nil {
+		f.revisions = map[string]int64{}
+	}
+	v := f.revisionOf(id) + 1
+	f.revisions[id] = v
+	return v
+}
+
+func (f *fixture) setRevision(id string, v int64) {
+	if f.revisions == nil {
+		f.revisions = map[string]int64{}
+	}
+	f.revisions[id] = v
 }
 
 func (f *fixture) KBList(_ context.Context, p wire.KBListParams) (wire.KBListResult, error) {
@@ -119,6 +159,14 @@ func (f *fixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			f.t.Error(e)
 		}
 	}
+	// The real hub validates X-Persona-Op-Id as a UUID on writes.
+	if r.Method != http.MethodGet && r.Header.Get("X-Persona-Op-Id") != "" {
+		if !uuidRE.MatchString(r.Header.Get("X-Persona-Op-Id")) {
+			w.WriteHeader(http.StatusBadRequest)
+			reply(map[string]any{"code": "bad_request", "error": "operation id must be a UUID"})
+			return
+		}
+	}
 	path := strings.TrimPrefix(r.URL.Path, "/api/v1/")
 	key := r.Method + " " + path
 	f.mu.Lock()
@@ -129,63 +177,179 @@ func (f *fixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	parts := strings.Split(path, "/")
+	realPrefix := ""
+	if len(parts) > 0 {
+		realPrefix = parts[0]
+	}
 	switch {
-	case len(parts) == 3 && parts[0] == "todos" && parts[2] == "decisions" && r.Method == "GET":
+	case f.legacy && realPrefix == "tasks":
+		http.NotFound(w, r)
+		return
+	case !f.legacy && realPrefix == "todos":
+		f.t.Errorf("capable hub must not call the legacy ledger: %s", key)
+		http.NotFound(w, r)
+		return
+	}
+	// Route the shared cases on the canonical task segment; the reply envelope follows the real prefix.
+	if realPrefix == "todos" {
+		parts[0] = "tasks"
+	}
+	taskEnvelope := realPrefix != "todos"
+	envelope := func(t ext.Todo) map[string]any {
+		if taskEnvelope {
+			return map[string]any{"task": t}
+		}
+		return map[string]any{"todo": t}
+	}
+	switch {
+	case r.Method == "GET" && path == "modules/personal-todos/items":
+		reply(map[string]any{"items": []any{}})
+	case len(parts) == 3 && parts[0] == "tasks" && parts[2] == "decisions" && r.Method == "GET":
 		reply(map[string]any{"decisions": []ext.TodoDecision{{ID: "d1", Choice: "按天汇总"}, {ID: "d0", Choice: "过期口径", SupersededBy: "d1"}}})
-	case key == "GET todos":
+	case key == "GET tasks" || key == "GET todos":
+		if taskEnvelope {
+			w.Header().Set(ext.TaskOwnerRowsHeader, "1")
+		}
 		if f.onList != nil {
 			f.onList(r.Context())
 		}
-		if len(f.rawTodos) > 0 {
-			reply(map[string]any{"todos": f.rawTodos, "partial": f.partial || f.closedLimited, "closed_has_more": f.closedLimited})
+		if !taskEnvelope {
+			rows := any(f.list)
+			if len(f.rawTodos) > 0 {
+				rows = f.rawTodos
+			}
+			reply(map[string]any{"todos": rows, "partial": f.partial || f.closedLimited, "closed_has_more": f.closedLimited})
 			return
 		}
-		reply(ext.TodoListResult{Todos: f.list, Partial: f.partial || f.closedLimited, ClosedHasMore: f.closedLimited})
-	case len(parts) == 2 && parts[0] == "todos" && r.Method == "GET":
+		if f.partial {
+			// An incomplete new-domain page fails closed as an invalid row rather than pretending
+			// the legacy partial flag exists on the keyset route.
+			reply(map[string]any{"tasks": []map[string]any{{"id": ""}}, "counts": map[string]int{"open": 1}})
+			return
+		}
+		rows := make([]map[string]any, 0, len(f.list))
+		for _, todo := range f.list {
+			rows = append(rows, planningTaskJSON(todo, !f.depsIncomplete[todo.ID], f.revisionOf(todo.ID)))
+		}
+		reply(map[string]any{"tasks": rows, "counts": map[string]int{"open": len(rows)}})
+	case len(parts) == 2 && parts[0] == "tasks" && r.Method == "GET":
 		t, ok := f.history[parts[1]]
+		if !ok {
+			if found := graph.Find(f.list, parts[1]); found != nil {
+				t = *found
+				ok = true
+			}
+		}
 		if !ok {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		reply(ext.TodoDetail{Todo: t})
-	case key == "POST todos":
+		if taskEnvelope {
+			reply(map[string]any{"task": map[string]any{
+				"id": t.ID, "notes": t.Notes, "agents": t.Agents, "state_revision": f.revisionOf(parts[1]),
+			}})
+		} else {
+			reply(map[string]any{"todo": t})
+		}
+	case key == "POST tasks" || key == "POST todos":
+		rawPost, _ := io.ReadAll(r.Body)
+		f.mu.Lock()
+		f.postBodies = append(f.postBodies, rawPost)
+		f.mu.Unlock()
 		var x ext.CreateTodoRequest
-		_ = json.NewDecoder(r.Body).Decode(&x)
+		_ = json.Unmarshal(rawPost, &x)
 		if x.Project != nil {
 			f.t.Error("新建不应写原生项目")
 		}
 		t := ext.Todo{ID: fmt.Sprintf("node%d", len(f.list)+1), Title: x.Title, Notes: x.Notes, DirectionID: x.DirectionID, DueAt: x.DueAt, DueDate: x.DueDate}
 		f.list = append(f.list, t)
-		reply(map[string]any{"todo": t})
-	case len(parts) == 2 && parts[0] == "todos" && r.Method == "PATCH":
+		f.setRevision(t.ID, 1)
+		if taskEnvelope {
+			reply(map[string]any{"task": map[string]any{
+				"id": t.ID, "title": t.Title, "state_revision": 1,
+			}})
+		} else {
+			reply(envelope(t))
+		}
+	case len(parts) == 2 && parts[0] == "tasks" && r.Method == "PATCH":
 		t := graph.Find(f.list, parts[1])
 		if t == nil {
 			w.WriteHeader(404)
 			return
 		}
-		var x ext.UpdateTodoRequest
-		if e := json.NewDecoder(r.Body).Decode(&x); e != nil {
+		rawBody, _ := io.ReadAll(r.Body)
+		var x struct {
+			ext.UpdateTodoRequest
+			ExpectedVersion *int64 `json:"expected_version"`
+		}
+		if e := json.Unmarshal(rawBody, &x); e != nil {
 			f.t.Error(e)
 		}
-		if x.After != nil {
-			t.After = *x.After
+		id := parts[1]
+		if taskEnvelope {
+			if f.conflictOnce[id] {
+				delete(f.conflictOnce, id)
+				f.bumpRevision(id)
+				w.WriteHeader(http.StatusConflict)
+				reply(map[string]any{"code": "version_conflict", "current_version": f.revisionOf(id)})
+				return
+			}
+			if x.ExpectedVersion != nil && *x.ExpectedVersion != f.revisionOf(id) {
+				w.WriteHeader(http.StatusConflict)
+				reply(map[string]any{"code": "version_conflict", "current_version": f.revisionOf(id)})
+				return
+			}
 		}
-		if x.Project != nil {
+		u := x.UpdateTodoRequest
+		f.mu.Lock()
+		f.patchBodies = append(f.patchBodies, rawBody)
+		f.mu.Unlock()
+		if u.After != nil {
+			t.After = *u.After
+		}
+		if u.Project != nil {
 			f.t.Error("禁止改写原生项目")
 		}
-		for dest, src := range map[*string]*string{&t.Project: x.Project, &t.Title: x.Title, &t.PartOf: x.PartOf, &t.Notes: x.Notes, &t.DueDate: x.DueDate, &t.DirectionID: x.DirectionID} {
+		for dest, src := range map[*string]*string{&t.Project: u.Project, &t.Title: u.Title, &t.PartOf: u.PartOf, &t.Notes: u.Notes, &t.DueDate: u.DueDate, &t.DirectionID: u.DirectionID} {
 			if src != nil {
 				*dest = *src
 			}
 		}
-		if x.Done != nil {
-			t.DoneAt = nil
-			if *x.Done {
-				v := f.now
-				t.DoneAt = &v
+		if u.DueAt != nil {
+			if *u.DueAt == "" {
+				t.DueAt = nil
+			} else if when, err := time.Parse(time.RFC3339, *u.DueAt); err == nil {
+				t.DueAt = &when
+				t.DueDate = ""
 			}
 		}
-		reply(map[string]any{"todo": t})
+		if u.Done != nil {
+			t.DoneAt = nil
+			t.DoneBy = ""
+			t.DoneReason = ""
+			if *u.Done {
+				v := f.now
+				t.DoneAt = &v
+				t.DoneBy = "review"
+				t.DoneReason = "测试完成"
+			}
+		}
+		newRevision := f.bumpRevision(id)
+		if taskEnvelope {
+			// Narrow TaskWritten receipt: lifecycle scalars only, no planning projection.
+			written := map[string]any{
+				"id": t.ID, "title": t.Title, "notes": t.Notes,
+				"updated_at": f.now.Format(time.RFC3339), "state_revision": newRevision,
+			}
+			if t.DoneAt != nil {
+				written["done_at"] = t.DoneAt.Format(time.RFC3339)
+				written["done_by"] = t.DoneBy
+				written["done_reason"] = t.DoneReason
+			}
+			reply(map[string]any{"task": written})
+		} else {
+			reply(envelope(*t))
+		}
 	case key == "POST sessions":
 		var start hub.Start
 		_ = json.NewDecoder(r.Body).Decode(&start)
@@ -244,8 +408,12 @@ func (f *fixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.sent = append(f.sent, body)
 		f.mu.Unlock()
 		reply(struct{}{})
-	case len(parts) == 5 && parts[0] == "todos" && parts[2] == "agents" && (r.Method == "PUT" || r.Method == "DELETE"):
+	case len(parts) == 5 && parts[0] == "tasks" && parts[2] == "agents" && (r.Method == "PUT" || r.Method == "DELETE"):
 		t := graph.Find(f.list, parts[1])
+		if t == nil {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
 		if r.Method == "PUT" {
 			t.Agents = append(t.Agents, ext.TodoAgent{MachineID: parts[3], SessionID: parts[4]})
 		} else {
@@ -415,4 +583,88 @@ func count(xs []string, x string) int {
 func event(t *testing.T, d *Desk, name string, v any) {
 	t.Helper()
 	must(t, d.Event(t.Context(), name, []byte(toJSON(v))))
+}
+
+// planningTaskJSON renders the real TaskSummary + planning envelope the server returns for
+// include=owner_rows,planning. Missing required planning members are exercised separately.
+func planningTaskJSON(t ext.Todo, dependenciesComplete bool, revision int64) map[string]any {
+	agents := make([]map[string]any, 0, len(t.Agents))
+	for _, a := range t.Agents {
+		agent := map[string]any{
+			"machine_id": a.MachineID,
+			"session_id": a.SessionID,
+			"title":      a.Title,
+			"cwd":        a.Cwd,
+		}
+		if !a.LinkedAt.IsZero() {
+			agent["linked_at"] = a.LinkedAt.Format(time.RFC3339)
+		}
+		if a.ReleasedAt != nil {
+			agent["released_at"] = a.ReleasedAt.Format(time.RFC3339)
+		}
+		if a.DismissedAt != nil {
+			agent["dismissed_at"] = a.DismissedAt.Format(time.RFC3339)
+		}
+		if a.StartError != "" {
+			agent["start_error"] = a.StartError
+		}
+		agents = append(agents, agent)
+	}
+	after := t.After
+	if after == nil {
+		after = []string{}
+	}
+	blockers := t.PrerequisiteBlockers
+	if blockers == nil {
+		blockers = []string{}
+	}
+	row := map[string]any{
+		"id":             t.ID,
+		"manager":        "assistant",
+		"title":          t.Title,
+		"kind":           t.Kind,
+		"project":        t.Project,
+		"direction_id":   t.DirectionID,
+		"created_at":     t.CreatedAt.Format(time.RFC3339),
+		"updated_at":     t.UpdatedAt.Format(time.RFC3339),
+		"state_revision": revision,
+		"part_of":        t.PartOf,
+		"split_from":     t.SplitFrom,
+		"merged_into":    t.MergedInto,
+		"planning": map[string]any{
+			"notes":                  t.Notes,
+			"after":                  after,
+			"agents":                 agents,
+			"prerequisite_blockers":  blockers,
+			"require_accepted_after": t.RequireAcceptedAfter,
+			"dependencies_complete":  dependenciesComplete,
+			"start_error":            t.StartError,
+			"stage":                  t.Stage,
+			"stage_kind":             t.StageKind,
+			"pr_url":                 t.PRURL,
+			"due_date":               t.DueDate,
+		},
+	}
+	if t.DoneAt != nil {
+		row["done_at"] = t.DoneAt.Format(time.RFC3339)
+	}
+	if t.CancelledAt != nil {
+		row["cancelled_at"] = t.CancelledAt.Format(time.RFC3339)
+	}
+	if t.DoneBy != "" {
+		row["done_by"] = t.DoneBy
+	}
+	if t.DoneReason != "" {
+		row["done_reason"] = t.DoneReason
+	}
+	if t.DueAt != nil {
+		row["due_at"] = t.DueAt.Format(time.RFC3339)
+	}
+	if t.Thread != nil {
+		row["planning"].(map[string]any)["thread"] = map[string]any{
+			"channel": t.Thread.Channel,
+			"chat_id": t.Thread.ChatID,
+		}
+	}
+	return row
 }

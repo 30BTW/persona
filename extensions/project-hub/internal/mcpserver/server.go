@@ -23,7 +23,7 @@ const (
 	// ServerName is the MCP server identifier matching manifest contributes.mcp_servers[0].id.
 	ServerName = "projecthub"
 	// ServerVersion must match the version in persona-extension.json (enforced by unit tests).
-	ServerVersion = "0.9.0"
+	ServerVersion = "0.9.1"
 )
 
 const (

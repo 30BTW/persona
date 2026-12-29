@@ -72,6 +72,35 @@ func TestProtocol(t *testing.T) {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
+		if strings.HasPrefix(r.URL.Path, "/api/v1/tasks") || r.URL.Path == "/api/v1/modules/personal-todos/items" {
+			w.Header().Set("Content-Type", "application/json")
+			if r.URL.Path == "/api/v1/modules/personal-todos/items" {
+				w.Write([]byte(`{"items":[]}`))
+				return
+			}
+			if r.Method == http.MethodPost {
+				writes.Add(1)
+				w.Write([]byte(`{"task":{"id":"t1","title":"测试验证","project":"demo"}}`))
+				return
+			}
+			w.Header().Set("X-Persona-Tasks-Owner-Rows", "1")
+			if r.URL.Query().Get("limit") != "200" {
+				t.Error("未使用分页请求")
+			}
+			if paged.Load() {
+				switch r.URL.Query().Get("cursor") {
+				case "":
+					w.Write([]byte(`{"tasks":[{"id":"t1","title":"测试验证","project":"demo","planning":{"notes":"","after":[],"agents":[],"prerequisite_blockers":[],"require_accepted_after":false,"dependencies_complete":true}}],"next_cursor":"next"}`))
+				case "next":
+					w.Write([]byte(`{"tasks":[{"id":"t1","title":"测试验证","project":"demo","planning":{"notes":"","after":[],"agents":[],"prerequisite_blockers":[],"require_accepted_after":false,"dependencies_complete":true}},{"id":"t2","title":"第二页","project":"demo","planning":{"notes":"","after":["t1"],"agents":[],"prerequisite_blockers":[],"require_accepted_after":false,"dependencies_complete":true}},{"id":"free","title":"未归属","planning":{"notes":"","after":[],"agents":[],"prerequisite_blockers":[],"require_accepted_after":false,"dependencies_complete":true}}]}`))
+				default:
+					t.Error("无效游标")
+				}
+				return
+			}
+			w.Write([]byte(`{"tasks":[{"id":"t1","title":"测试验证","project":"demo","planning":{"notes":"","after":[],"agents":[],"prerequisite_blockers":[],"require_accepted_after":false,"dependencies_complete":true}},{"id":"old","title":"近期关闭","project":"demo","done_at":"2025-01-01T00:00:00Z","planning":{"notes":"","after":[],"agents":[],"prerequisite_blockers":[],"require_accepted_after":false,"dependencies_complete":true}},{"id":"free","title":"未归属","planning":{"notes":"","after":[],"agents":[],"prerequisite_blockers":[],"require_accepted_after":false,"dependencies_complete":true}}]}`))
+			return
+		}
 		if r.URL.Path != "/api/v1/todos" {
 			switch r.URL.Path {
 			case "/api/v1/machines":

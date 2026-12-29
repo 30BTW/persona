@@ -3,6 +3,7 @@ package desk
 import (
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -16,8 +17,28 @@ import (
 )
 
 func (o *op) patch(id string, u ext.UpdateTodoRequest) (*ext.Todo, error) {
-	t, err := o.c.UpdateTodo(o, id, u)
+	domain := o.domains[id]
+	if domain == "" {
+		domain = hub.DomainTask
+	}
+	dependencyEdit := u.After != nil || u.PartOf != nil
+	var expectedVersion *int64
+	if dependencyEdit && domain != hub.DomainPersonal && o.c.TasksContract() {
+		if complete, known := o.depsComplete[id]; known && !complete {
+			return nil, errors.New("前置依赖未完整返回，隐藏前置无法安全整体修改，请刷新后重试")
+		}
+		// The revision must be the one from the snapshot that computed u.After; a fresh version
+		// would let a concurrent dependency edit pass the CAS check and be overwritten. Zero is a
+		// valid revision on the new route and is sent explicitly.
+		rev := o.revisions[id]
+		expectedVersion = &rev
+	}
+	t, revision, err := o.c.UpdateTodo(o, id, domain, u, expectedVersion)
 	if err != nil {
+		var he *ext.HubHTTPError
+		if errors.As(err, &he) && he.StatusCode == http.StatusConflict {
+			return nil, errors.New("原生待办已被他人修改，请刷新后重试")
+		}
 		return nil, err
 	}
 	if t.ID != id {
@@ -27,8 +48,65 @@ func (o *op) patch(id string, u ext.UpdateTodoRequest) (*ext.Todo, error) {
 	if target == nil {
 		return nil, errors.New("快照已过期")
 	}
-	*target = t
+	mergeConfirmed(target, u, t)
+	if revision > 0 {
+		o.revisions[id] = revision
+	}
 	return target, nil
+}
+
+// mergeConfirmed updates only the fields the request changed. The task write receipt is a narrow
+// TaskWritten projection without planning fields, so replacing the whole row would wipe After,
+// Agents and the dependency projection. When Done changed, lifecycle values follow the receipt,
+// including its zero/cleared values (reopening clears completion).
+func mergeConfirmed(target *ext.Todo, u ext.UpdateTodoRequest, receipt ext.Todo) {
+	if u.Title != nil {
+		target.Title = *u.Title
+	}
+	if u.Notes != nil {
+		target.Notes = *u.Notes
+	}
+	if u.Project != nil {
+		target.Project = *u.Project
+	}
+	if u.PartOf != nil {
+		target.PartOf = *u.PartOf
+	}
+	if u.After != nil {
+		target.After = append([]string(nil), *u.After...)
+	}
+	if u.DueAt != nil {
+		target.DueAt = nil
+		if *u.DueAt != "" {
+			if when, err := time.Parse(time.RFC3339, *u.DueAt); err == nil {
+				target.DueAt = &when
+			}
+		}
+	}
+	if u.DueDate != nil {
+		target.DueDate = *u.DueDate
+	}
+	if u.DirectionID != nil {
+		target.DirectionID = *u.DirectionID
+	}
+	if u.ItemType != nil {
+		target.ItemType = *u.ItemType
+	}
+	if u.Priority != nil {
+		target.Priority = *u.Priority
+	}
+	if u.Audience != nil {
+		target.Audience = *u.Audience
+	}
+	if u.Done != nil {
+		target.DoneAt = receipt.DoneAt
+		target.CancelledAt = receipt.CancelledAt
+		target.DoneBy = receipt.DoneBy
+		target.DoneReason = receipt.DoneReason
+	}
+	if receipt.StartError != "" {
+		target.StartError = receipt.StartError
+	}
 }
 
 func (o *op) remove(p project, t *ext.Todo) error {
@@ -182,7 +260,9 @@ func (o *op) change(p project, cmd string, a args) (string, error) {
 		return "", err
 	}
 	if cmd == "create" {
-		t, e := o.c.CreateTodo(o, ext.CreateTodoRequest{Title: next.Title, Notes: next.Notes, DirectionID: next.DirectionID, DueDate: next.DueDate, DueAt: next.DueAt})
+		// The hub client converts the day date on the task route but preserves it on legacy.
+		req := ext.CreateTodoRequest{Title: next.Title, Notes: next.Notes, DirectionID: next.DirectionID, DueDate: next.DueDate, DueAt: next.DueAt}
+		t, revision, e := o.c.CreateTodo(o, req)
 		if e != nil {
 			return "", e
 		}
@@ -193,6 +273,7 @@ func (o *op) change(p project, cmd string, a args) (string, error) {
 		o.state.NodeProject[id] = p.ID
 		ids[0] = id
 		o.ts = append(o.ts, t)
+		o.revisions[id] = revision
 		if len(next.After) > 0 || next.PartOf != "" {
 			if _, e = o.patch(id, ext.UpdateTodoRequest{After: u.After, PartOf: u.PartOf}); e != nil {
 				o.propose(p, "repair", "补写依赖："+next.Title, toJSON(args{"node": id, "parent": next.PartOf, "after": strings.Join(next.After, ","), "track": a["track"]}), "repair:"+id, id, "")
@@ -232,9 +313,11 @@ func (o *op) bundle(p project, t ext.Todo) (string, error) {
 	}
 	inputs := []any{}
 	for _, id := range graph.Parents(t) {
-		x, e := o.node(p, id)
-		if e != nil {
-			return "", e
+		// External predecessors stay in after when satisfied; read them from the full visible
+		// snapshot for the launch prompt instead of requiring project membership.
+		x := o.findTodo(id)
+		if x == nil {
+			return "", errors.New("无法读取前驱信息，刷新后重试")
 		}
 		rows, err := o.c.Decisions(o, id)
 		if err != nil {
@@ -296,6 +379,9 @@ func (o *op) agent(p project, cmd string, a args, auto bool) (string, error) {
 		if len(t.PrerequisiteBlockers) > 0 {
 			return "", errors.New("原生依赖尚未解除")
 		}
+		if complete, known := o.depsComplete[t.ID]; known && !complete {
+			return "", errors.New("前置依赖未完整返回，不能安全发起开工，请刷新后在原生待办中处理")
+		}
 		if graph.State(*t) == "已完成" {
 			return "", errors.New("节点已关闭")
 		}
@@ -309,8 +395,10 @@ func (o *op) agent(p project, cmd string, a args, auto bool) (string, error) {
 			return "", errors.New("非安全自动范围，禁止自动启动")
 		}
 		for _, id := range t.After {
-			x, e := o.node(p, id)
-			if e != nil || !accepted(*x, t.RequireAcceptedAfter) {
+			// Cross-project predecessors stay in after once satisfied; look them up in the full
+			// visible snapshot (with closed-history backfill) rather than the project node map.
+			x := o.findTodo(id)
+			if x == nil || !accepted(*x, t.RequireAcceptedAfter) {
 				return "", errors.New("前驱尚未完成")
 			}
 		}

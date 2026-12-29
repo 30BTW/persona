@@ -31,7 +31,7 @@ var manifest = packagedManifest(authorManifest)
 const watchEvery = 2 * time.Second
 
 // usage help output must include all tokens listed in manifest contributes.mcp_servers[].requires (mcp).
-const usage = `project-hub: Persona 项目工作台扩展程序（0.9.0）。
+const usage = `project-hub: Persona 项目工作台扩展程序（0.9.1）。
 
 Usage:
   project-hub mcp [--data DIR]   以 stdio JSON-RPC 2.0 提供纯本地非破坏性 MCP 工具（无 Hub 凭据）
@@ -135,6 +135,7 @@ func program() ext.Program {
 			if e != nil {
 				return nil, e
 			}
+			c.SetTimezone(i.Hub.Timezone)
 			dataDir := i.Info().DataDir
 			store.Remember(dataDir)
 			d, e = desk.New(c, dataDir, i.Hub.Timezone, cfg, func() {

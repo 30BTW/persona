@@ -56,11 +56,18 @@ func (o *op) advanceReady(p project, allowYellow bool, machine, launcher, mode s
 			rep.Skipped++
 			continue
 		}
-		// Verify that all native predecessors are completed and meet acceptance requirements.
+		// Dependency information was filtered by permissions: visible predecessors cannot prove
+		// the full dependency set, so never auto-dispatch or rewrite its edges.
+		if complete, known := o.depsComplete[x.ID]; known && !complete {
+			rep.Skipped++
+			continue
+		}
+		// Verify all native predecessors are visible and satisfy their acceptance rule,
+		// including prerequisites owned by another project (they remain in after when satisfied).
 		ready := len(x.PrerequisiteBlockers) == 0
 		for _, prevID := range x.After {
 			prev := graph.Find(o.ts, prevID)
-			if prev == nil || o.state.NodeProject[prev.ID] != p.ID || !accepted(*prev, x.RequireAcceptedAfter) {
+			if prev == nil || !accepted(*prev, x.RequireAcceptedAfter) {
 				ready = false
 				break
 			}

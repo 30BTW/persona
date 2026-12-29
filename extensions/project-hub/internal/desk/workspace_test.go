@@ -143,18 +143,18 @@ func TestConcurrentRenderSingleFlight(t *testing.T) {
 		t.Fatalf("请求超时应只取消当前等待者：%v", err)
 	}
 	renderBoard(t, d, page{})
-	t.Logf("32 个并发读请求及刷新：ListTodos=%d", count(f.calls, "GET todos"))
-	if count(f.calls, "GET todos") != 1 {
+	t.Logf("32 个并发读请求及刷新：ListTodos=%d", count(f.calls, "GET tasks"))
+	if count(f.calls, "GET tasks") != 1 {
 		t.Fatal(f.calls)
 	}
 	event(t, d, "todo.changed", wire.TodoChangedEvent{ID: "gone", What: "deleted"})
 	renderBoard(t, d, page{})
-	if count(f.calls, "GET todos") != 2 {
+	if count(f.calls, "GET tasks") != 2 {
 		t.Fatal("事件未失效")
 	}
 	do(t, d, "track", args{"title": "主线"})
 	renderBoard(t, d, page{})
-	if count(f.calls, "GET todos") != 3 {
+	if count(f.calls, "GET tasks") != 3 {
 		t.Fatal("写入未失效")
 	}
 }
@@ -286,7 +286,7 @@ func TestWorkspaceLifecycle(t *testing.T) {
 	}
 	must(t, d.with(t.Context(), true, func(o *op) error { return o.classify(plan.Revision, "") }))
 	p := d.state.For(id)
-	if d.state.NodeProject["child"] != id || d.state.NodeProject["root"] != id || p.Membership["child"] == "" || p.Membership["root"] != p.Membership["child"] || f.list[1].Project != "ai-wrong" || count(f.calls, "PATCH todos/root") != 0 {
+	if d.state.NodeProject["child"] != id || d.state.NodeProject["root"] != id || p.Membership["child"] == "" || p.Membership["root"] != p.Membership["child"] || f.list[1].Project != "ai-wrong" || count(f.calls, "PATCH tasks/root") != 0 {
 		t.Fatal(p)
 	}
 	// 0.7.0 subtraction: unique hard signals auto-adopt, while weak matches and multi-project conflicts no longer inject noisy classify approvals into pending suggestions.

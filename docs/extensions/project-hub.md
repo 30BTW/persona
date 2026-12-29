@@ -81,7 +81,7 @@ After installing and enabling Project Hub, point `~/bin/project-hub` (or `PERSON
 
 ```sh
 mkdir -p ~/bin
-ln -sf ~/.persona/extensions/installed/project-hub/0.9.0/bin/project-hub-linux-amd64 ~/bin/project-hub
+ln -sf ~/.persona/extensions/installed/project-hub/0.9.1/bin/project-hub-linux-amd64 ~/bin/project-hub
 ~/bin/project-hub --help
 ```
 

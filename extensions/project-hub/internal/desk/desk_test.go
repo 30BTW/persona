@@ -61,7 +61,7 @@ func TestGraphAgentAndMaterial(t *testing.T) {
 		t.Fatal("成环")
 	}
 	do(t, d, "patch", args{"node": next, "title": "测试验证样本", "due": "2026-08-12"})
-	if f.list[1].DueDate == "" {
+	if f.list[1].DueAt == nil {
 		t.Fatal("截止日未更新")
 	}
 	fail(t, d, "launch", args{"node": next})
@@ -117,7 +117,7 @@ func TestGraphAgentAndMaterial(t *testing.T) {
 func TestPartialFailuresAndRestart(t *testing.T) {
 	d, f := setup(t)
 	root := do(t, d, "create", args{"title": "起点"})
-	f.deny = "PATCH todos/node2"
+	f.deny = "PATCH tasks/node2"
 	fail(t, d, "create", args{"title": "测试验证", "after": root})
 	p := d.state.For("a")
 	if len(p.Pending) != 1 || len(p.Tracks) != 0 {
@@ -128,7 +128,7 @@ func TestPartialFailuresAndRestart(t *testing.T) {
 	if len(f.list) != 2 || len(f.list[1].After) != 1 {
 		t.Fatal("依赖修复失败")
 	}
-	f.deny = "PUT todos/node1/agents/lab/session1"
+	f.deny = "PUT tasks/node1/agents/lab/session1"
 	fail(t, d, "launch", args{"node": root})
 	s, e := store.Load(d.dir)
 	must(t, e)

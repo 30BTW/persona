@@ -11,7 +11,8 @@ import (
 	"github.com/nwverse/persona/sdk/go/ext"
 )
 
-// Ephemeral ports may receive anonymous root probes; do not count them as pagination requests or return synthetic data.
+// todoServer emulates an old hub: the task twin and personal module routes are absent pre-handler,
+// so Snapshot falls back to the legacy /api/v1/todos ledger.
 func todoServer(t *testing.T, handle http.HandlerFunc) *httptest.Server {
 	t.Helper()
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -19,12 +20,22 @@ func todoServer(t *testing.T, handle http.HandlerFunc) *httptest.Server {
 			http.NotFound(w, r)
 			return
 		}
-		if r.URL.Path != "/api/v1/todos" || r.Method != "GET" || r.Header.Get("Authorization") == "" {
-			t.Error("待办列表请求路径或授权错误")
+		if r.Header.Get("Authorization") == "" {
+			t.Error("缺少授权头")
 			http.NotFound(w, r)
 			return
 		}
-		handle(w, r)
+		switch r.URL.Path {
+		case "/api/v1/tasks", "/api/v1/modules/personal-todos/items":
+			http.NotFound(w, r)
+			return
+		case "/api/v1/todos":
+			handle(w, r)
+			return
+		default:
+			t.Errorf("意外请求 %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
 	}))
 }
 

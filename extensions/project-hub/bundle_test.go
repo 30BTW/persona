@@ -26,7 +26,7 @@ func TestManifestWebBundleFilesMatchDisk(t *testing.T) {
 	if e := json.Unmarshal(manifest, &m); e != nil {
 		t.Fatal(e)
 	}
-	if m.Version != "0.9.0" || len(m.Contributes.Schedules) != 1 || m.Contributes.Schedules[0].ID != "pulse" {
+	if m.Version != "0.9.1" || len(m.Contributes.Schedules) != 1 || m.Contributes.Schedules[0].ID != "pulse" {
 		t.Fatal("版本或调度不符")
 	}
 	if !slices.Equal(m.Permissions.Hub, strings.Fields("kb.read kb.write todos.read todos.write leaders.read leaders.write assistant.ask agents.read agents.control machines.read launchers.read notify models lark.messages.read")) {
@@ -159,13 +159,23 @@ func TestWebBundleProtocol(t *testing.T) {
 	var mu sync.Mutex
 	todos := []ext.Todo{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") == "" || r.URL.Path != "/api/v1/todos" {
+		if r.Header.Get("Authorization") == "" {
+			http.NotFound(w, r)
+			return
+		}
+		switch {
+		case r.URL.Path == "/api/v1/modules/personal-todos/items":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"items":[]}`))
+			return
+		case r.URL.Path != "/api/v1/tasks":
 			http.NotFound(w, r)
 			return
 		}
 		mu.Lock()
 		defer mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-Persona-Tasks-Owner-Rows", "1")
 		if r.Method == "POST" {
 			var req ext.CreateTodoRequest
 			if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Project != nil {
@@ -173,10 +183,25 @@ func TestWebBundleProtocol(t *testing.T) {
 			}
 			todo := ext.Todo{ID: "node-x", Title: req.Title}
 			todos = append(todos, todo)
-			json.NewEncoder(w).Encode(map[string]any{"todo": todo})
+			json.NewEncoder(w).Encode(map[string]any{"task": todo})
 			return
 		}
-		json.NewEncoder(w).Encode(ext.TodoListResult{Todos: todos})
+		rows := make([]map[string]any, 0, len(todos))
+		for _, todo := range todos {
+			after := todo.After
+			if after == nil {
+				after = []string{}
+			}
+			rows = append(rows, map[string]any{
+				"id": todo.ID, "title": todo.Title,
+				"planning": map[string]any{
+					"notes": todo.Notes, "after": after, "agents": []any{},
+					"prerequisite_blockers": []string{}, "require_accepted_after": false,
+					"dependencies_complete": true,
+				},
+			})
+		}
+		json.NewEncoder(w).Encode(map[string]any{"tasks": rows})
 	}))
 	defer server.Close()
 	h := exttest.StartWith(t, manifest, exttest.Program(t, exe), func(i *wire.InitializeParams) { i.Hub.URL = server.URL; i.Hub.Token = filepath.Base(t.TempDir()) })

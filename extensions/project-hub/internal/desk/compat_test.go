@@ -39,6 +39,7 @@ func TestProjectDirectoryAndClosedHistory(t *testing.T) {
 	f.entries["projects"] = append(f.entries["projects"], wire.KBEntry{ID: "missing", Name: "失效项目"}, wire.KBEntry{ID: "bad", Name: "坏项目"})
 	f.kb["projects/bad"] = wire.KBDetail{Kind: "projects", ID: "bad", Meta: json.RawMessage(`{"name":42}`)}
 	f.closedLimited = true
+	f.legacy = true
 	d.state.NodeProject["parent"] = "a"
 	d.state.NodeProject["recent"] = "a"
 	for i := range 57 {
@@ -92,6 +93,7 @@ func TestProjectDirectoryAndClosedHistory(t *testing.T) {
 func TestClosedPredecessorEditing(t *testing.T) {
 	d, f := setup(t)
 	f.closedLimited = true
+	f.legacy = true
 	f.list = []ext.Todo{{ID: "current", Project: "a", Title: "进行中的节点", After: []string{"old"}}}
 	f.history = map[string]ext.Todo{"old": {ID: "old", Project: "a", Title: "曾经的前驱", DoneAt: &f.now, PartOf: "root"}, "root": {ID: "root", Project: "a", Title: "早期根节点", DoneAt: &f.now}}
 	p := d.state.For("a")
@@ -141,7 +143,7 @@ func TestRenderSafeErrors(t *testing.T) {
 	check(page{Project: "merged"}, "工作台项目不存在")
 	f.partial = true
 	check(page{}, "开放待办未完整返回")
-	f.deny = "GET todos"
+	f.deny = "GET tasks"
 	check(page{}, "待办访问未获授权")
 	f.partial = false
 	f.deny = ""

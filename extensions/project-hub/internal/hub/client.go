@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/ext"
@@ -27,16 +28,63 @@ type RPC interface {
 	ModelComplete(context.Context, wire.ModelCompleteParams) (wire.ModelCompleteResult, error)
 }
 
+// Domain names the read domain a row belongs to after the task/personal merge.
+type Domain string
+
+const (
+	DomainTask     Domain = "task"
+	DomainPersonal Domain = "personal"
+)
+
+// generation is the route generation the last snapshot proved.
+type generation int
+
+const (
+	genUnknown generation = iota
+	genTasks
+	genLegacy
+)
+
 type Client struct {
 	RPC
 	*ext.HubHTTPClient
 	base, token string
 	http        *http.Client
+
+	mu  sync.Mutex
+	gen generation
+
+	zone *time.Location
+}
+
+// SetTimezone configures the hub timezone used for date-only due conversion.
+func (c *Client) SetTimezone(name string) {
+	if loc, err := time.LoadLocation(name); err == nil && loc != nil {
+		c.zone = loc
+	}
+}
+
+func (c *Client) setGeneration(g generation) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.gen = g
+}
+
+func (c *Client) generation() generation {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.gen
+}
+
+// TasksContract reports whether the last snapshot used the strict task domain. The desk sends
+// expected_version and day-level date conversion only on that route.
+func (c *Client) TasksContract() bool {
+	return c.generation() == genTasks
 }
 
 func New(rpc RPC, base, token string) (*Client, error) {
 	h := &http.Client{Timeout: 25 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	c := &Client{RPC: rpc, http: h, base: strings.TrimRight(base, "/"), token: token}
+	c := &Client{RPC: rpc, http: h, base: strings.TrimRight(base, "/"), token: token, zone: time.UTC}
 	if base == "" || token == "" {
 		return c, nil
 	}
@@ -78,7 +126,11 @@ func (c *Client) Decisions(ctx context.Context, id string) ([]ext.TodoDecision, 
 	var out struct {
 		Decisions []ext.TodoDecision `json:"decisions"`
 	}
-	err = c.request(ctx, "GET", "todos/"+path+"/decisions", nil, &out)
+	prefix := c.todoPrefix()
+	err = c.request(ctx, "GET", prefix+"/"+path+"/decisions", nil, &out)
+	if err != nil && prefix == "tasks" && ext.IsExtensionRouteAbsent(err) {
+		err = c.request(ctx, "GET", "todos/"+path+"/decisions", nil, &out)
+	}
 	return out.Decisions, err
 }
 
@@ -122,9 +174,12 @@ type TodoCausal struct {
 
 // TodoSnapshot always includes the complete open set; older Hubs may return only recently closed items.
 type TodoSnapshot struct {
-	Todos         []ext.Todo
-	Causal        map[string]TodoCausal
-	ClosedHasMore bool
+	Todos                []ext.Todo
+	Causal               map[string]TodoCausal
+	Domains              map[string]Domain
+	Revisions            map[string]int64
+	DependenciesComplete map[string]bool
+	ClosedHasMore        bool
 }
 
 func (c *Client) Todos(ctx context.Context) ([]ext.Todo, error) {
@@ -185,10 +240,30 @@ func (c *Client) listTodosPage(ctx context.Context, opts ext.ListTodosOptions) (
 	return out, nil
 }
 
+// Snapshot reads the complete ledger through the strict task + personal domains when the hub
+// proves the twin routes (the owner_rows honoring marker), and falls back once to the legacy
+// /todos ledger only when the task route or its marker is absent.
 func (c *Client) Snapshot(ctx context.Context) (TodoSnapshot, error) {
 	if c.HubHTTPClient == nil {
 		return TodoSnapshot{}, errors.New("缺少 Hub 授权")
 	}
+	snap, err := c.snapshotTasks(ctx)
+	if err == nil {
+		c.setGeneration(genTasks)
+		return snap, nil
+	}
+	if !routeGenerationAbsent(err) {
+		return TodoSnapshot{}, err
+	}
+	snap, err = c.snapshotLegacy(ctx)
+	if err != nil {
+		return TodoSnapshot{}, err
+	}
+	c.setGeneration(genLegacy)
+	return snap, nil
+}
+
+func (c *Client) snapshotLegacy(ctx context.Context) (TodoSnapshot, error) {
 	s := TodoSnapshot{Causal: map[string]TodoCausal{}}
 	seen, cursors := map[string]bool{}, map[string]bool{}
 	var cursor string
@@ -341,6 +416,10 @@ type Start struct {
 }
 
 func (c *Client) request(ctx context.Context, method, path string, body, out any) error {
+	return c.requestOp(ctx, method, path, body, out, "")
+}
+
+func (c *Client) requestOp(ctx context.Context, method, path string, body, out any, opID string) error {
 	if c.HubHTTPClient == nil {
 		return errors.New("缺少 Hub 授权")
 	}
@@ -356,13 +435,18 @@ func (c *Client) request(ctx context.Context, method, path string, body, out any
 	}
 	r.Header = ext.HubHeaders(c.token)
 	r.Header.Set("Content-Type", "application/json")
+	if opID != "" {
+		r.Header.Set("X-Persona-Op-Id", opID)
+	}
 	res, err := c.http.Do(r)
 	if err != nil {
 		return errors.New("会话请求失败，请核对原生记录")
 	}
 	defer res.Body.Close()
 	if res.StatusCode/100 != 2 {
-		return &ext.HubHTTPError{Method: method, Path: "/api/v1/" + path, StatusCode: res.StatusCode}
+		body, _ := io.ReadAll(io.LimitReader(res.Body, 4096))
+		code, message := errorFields(body)
+		return &ext.HubHTTPError{Method: method, Path: "/api/v1/" + path, StatusCode: res.StatusCode, Code: code, Message: message, Body: bytes.TrimSpace(body)}
 	}
 	if out != nil {
 		return json.NewDecoder(io.LimitReader(res.Body, 4<<20)).Decode(out)
@@ -622,7 +706,13 @@ func (c *Client) Bind(ctx context.Context, node, machine, session string, detach
 			}
 		}
 	}
-	return c.request(ctx, verb, "todos/"+id+"/agents/"+pair, nil, nil)
+	opID := newOpID()
+	prefix := c.todoPrefix()
+	err = c.requestOp(ctx, verb, prefix+"/"+id+"/agents/"+pair, nil, nil, opID)
+	if err != nil && prefix == "tasks" && ext.IsExtensionRouteAbsent(err) {
+		err = c.requestOp(ctx, verb, "todos/"+id+"/agents/"+pair, nil, nil, opID)
+	}
+	return err
 }
 
 // TranscriptItem represents a single readable message in a session transcript for display in the embedded lead conversation drawer.

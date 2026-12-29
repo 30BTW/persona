@@ -317,19 +317,26 @@ func (o *op) workspace(p project, history bool, viewScope string) (any, error) {
 		}
 		progress := 0
 		wait, hasWait := p.Waits[t.ID]
-		ready := !hasWait && len(t.PrerequisiteBlockers) == 0 && !done[t.ID] && len(agents) == 0 && graph.State(t) == "进行中"
+		depsIncomplete := false
+		if complete, known := o.depsComplete[t.ID]; known && !complete {
+			depsIncomplete = true
+		}
+		ready := !hasWait && !depsIncomplete && len(t.PrerequisiteBlockers) == 0 && !done[t.ID] && len(agents) == 0 && graph.State(t) == "进行中"
 		if done[t.ID] {
 			progress = 100
 		} else if len(t.After) > 0 {
-			doneParents := 0
+			// The task route keeps satisfied prerequisites in after; a predecessor belongs to
+			// another project just as well once it is visible and accepted in this snapshot.
+			satisfiedParents := 0
 			for _, id := range t.After {
-				if o.state.NodeProject[id] == p.ID && done[id] {
-					doneParents++
+				prev := graph.Find(o.ts, id)
+				if prev != nil && accepted(*prev, t.RequireAcceptedAfter) {
+					satisfiedParents++
 				} else {
 					ready = false
 				}
 			}
-			progress = 100 * doneParents / len(t.After)
+			progress = 100 * satisfiedParents / len(t.After)
 		}
 		due := t.DueDate
 		if t.DueAt != nil {

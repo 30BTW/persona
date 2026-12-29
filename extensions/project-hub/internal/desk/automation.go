@@ -412,8 +412,10 @@ func (o *op) advance(p project, t ext.Todo) error {
 		}
 		ready := true
 		for _, id := range x.After {
+			// Satisfied cross-project prerequisites stay in after on the task route; only a
+			// missing or unaccepted predecessor blocks advancement.
 			prev := graph.Find(o.ts, id)
-			if prev == nil || o.state.NodeProject[prev.ID] != p.ID || !accepted(*prev, x.RequireAcceptedAfter) {
+			if prev == nil || !accepted(*prev, x.RequireAcceptedAfter) {
 				ready = false
 			}
 		}
