@@ -77,7 +77,7 @@ export struct SmoothstepScrim {
 /**
  * Dynamic horizontal 8-stop smoothstep edge-fade overlay for chip/filter bars.
  * Shows fade caps only on edges where more horizontal content can be scrolled.
- * Uses explicit numeric `overlayHeight` (or `'100%'` inside `.overlay(...)`) so it never inflates an auto-height Stack.
+ * Uses explicit numeric `overlayHeight` (never `'100%'`) so it never inflates an auto-height Stack.
  */
 @ComponentV2
 export struct HorizontalEdgeFadeOverlay {
@@ -92,45 +92,52 @@ export struct HorizontalEdgeFadeOverlay {
   @Local private env: NativeEnvironment = nativeEnvironment;
 
   build() {
-    Row() {
-      if (this.showLeading && this.fadeWidth > 0) {
-        Row()
-          .width(this.fadeWidth)
-          .height(this.overlayHeight > 0 ? this.overlayHeight : '100%')
-          .linearGradient({
-            direction: GradientDirection.Right,
-            colors: smoothstepLinearColors(this.fadeColor, true, 0, 8, this.env.dark)
-          })
-          .opacity(this.leadingOpacity)
+    if (this.overlayHeight > 0) {
+      Row() {
+        if (this.showLeading && this.fadeWidth > 0) {
+          Row()
+            .width(this.fadeWidth)
+            .height(this.overlayHeight)
+            .linearGradient({
+              direction: GradientDirection.Right,
+              colors: smoothstepLinearColors(this.fadeColor, true, 0, 8, this.env.dark)
+            })
+            .opacity(this.leadingOpacity)
+            .hitTestBehavior(HitTestMode.None)
+            .accessibilityLevel('no')
+            .id(this.identity + '.leading')
+        }
+        Blank()
+          .layoutWeight(1)
           .hitTestBehavior(HitTestMode.None)
           .accessibilityLevel('no')
-          .id(this.identity + '.leading')
+        if (this.showTrailing && this.fadeWidth > 0) {
+          Row()
+            .width(this.fadeWidth)
+            .height(this.overlayHeight)
+            .linearGradient({
+              direction: GradientDirection.Left,
+              colors: smoothstepLinearColors(this.fadeColor, true, 0, 8, this.env.dark)
+            })
+            .opacity(this.trailingOpacity)
+            .hitTestBehavior(HitTestMode.None)
+            .accessibilityLevel('no')
+            .id(this.identity + '.trailing')
+        }
       }
-      Blank().layoutWeight(1)
-      if (this.showTrailing && this.fadeWidth > 0) {
-        Row()
-          .width(this.fadeWidth)
-          .height(this.overlayHeight > 0 ? this.overlayHeight : '100%')
-          .linearGradient({
-            direction: GradientDirection.Left,
-            colors: smoothstepLinearColors(this.fadeColor, true, 0, 8, this.env.dark)
-          })
-          .opacity(this.trailingOpacity)
-          .hitTestBehavior(HitTestMode.None)
-          .accessibilityLevel('no')
-          .id(this.identity + '.trailing')
-      }
+      .width('100%')
+      .height(this.overlayHeight)
+      .hitTestBehavior(HitTestMode.None)
+      .accessibilityLevel('no')
     }
-    .width('100%')
-    .height(this.overlayHeight > 0 ? this.overlayHeight : '100%')
-    .hitTestBehavior(HitTestMode.None)
-    .accessibilityLevel('no')
   }
 }
 
 /**
  * Convenience horizontal chip scroller with automatic scroll-driven 8-stop smoothstep EdgeFade
- * attached via `.overlay(...)` directly on the `Scroll` (never an auto-height Stack wrapping `.height('100%')`).
+ * layered in a Stack with explicit numeric `overlayHeight` and `HitTestMode.None` (never the ArkUI
+ * overlay modifier, which swallows touches on HarmonyOS 7 API 26, and never percentage height
+ * inside an auto-height Stack).
  */
 @ComponentV2
 export struct EdgeFadeScroller {
@@ -160,52 +167,52 @@ export struct EdgeFadeScroller {
     } catch (_) {}
   }
 
-  @Builder edgeOverlay() {
-    if (this.edgeMetrics.active && this.viewportHeight > 0) {
-      HorizontalEdgeFadeOverlay({
-        showLeading: this.edgeMetrics.showLeading,
-        showTrailing: this.edgeMetrics.showTrailing,
-        leadingOpacity: this.edgeMetrics.leadingOpacity,
-        trailingOpacity: this.edgeMetrics.trailingOpacity,
-        fadeColor: this.fadeColor,
-        fadeWidth: this.edgeMetrics.fadeWidthVp,
-        overlayHeight: this.viewportHeight,
-        identity: this.identity + '.fade'
-      })
-    }
-  }
-
   build() {
-    Scroll(this.scroller) {
-      Row() {
-        this.content()
+    Stack({ alignContent: Alignment.Center }) {
+      Scroll(this.scroller) {
+        Row() {
+          this.content()
+        }
+        .onAreaChange((_old: Area, area: Area) => {
+          const w = Number(area.width);
+          if (Number.isFinite(w) && w > 0 && Math.abs(w - this.contentWidth) > 0.5) {
+            this.contentWidth = w;
+            this.syncOffset();
+          }
+        })
       }
+      .scrollable(ScrollDirection.Horizontal)
+      .scrollBar(BarState.Off)
+      .align(Alignment.Start)
+      .width('100%')
       .onAreaChange((_old: Area, area: Area) => {
         const w = Number(area.width);
-        if (Number.isFinite(w) && w > 0 && Math.abs(w - this.contentWidth) > 0.5) {
-          this.contentWidth = w;
+        const h = Number(area.height);
+        if (Number.isFinite(w) && w > 0 && Math.abs(w - this.viewportWidth) > 0.5) {
+          this.viewportWidth = w;
           this.syncOffset();
         }
+        if (Number.isFinite(h) && h > 0 && Math.abs(h - this.viewportHeight) > 0.5) {
+          this.viewportHeight = h;
+        }
       })
+      .onDidScroll(() => { this.syncOffset(); })
+      .onScrollStop(() => { this.syncOffset(); })
+      .id(this.identity)
+
+      if (this.edgeMetrics.active && this.viewportHeight > 0) {
+        HorizontalEdgeFadeOverlay({
+          showLeading: this.edgeMetrics.showLeading,
+          showTrailing: this.edgeMetrics.showTrailing,
+          leadingOpacity: this.edgeMetrics.leadingOpacity,
+          trailingOpacity: this.edgeMetrics.trailingOpacity,
+          fadeColor: this.fadeColor,
+          fadeWidth: this.edgeMetrics.fadeWidthVp,
+          overlayHeight: this.viewportHeight,
+          identity: this.identity + '.fade'
+        })
+      }
     }
-    .scrollable(ScrollDirection.Horizontal)
-    .scrollBar(BarState.Off)
-    .align(Alignment.Start)
     .width('100%')
-    .onAreaChange((_old: Area, area: Area) => {
-      const w = Number(area.width);
-      const h = Number(area.height);
-      if (Number.isFinite(w) && w > 0 && Math.abs(w - this.viewportWidth) > 0.5) {
-        this.viewportWidth = w;
-        this.syncOffset();
-      }
-      if (Number.isFinite(h) && h > 0 && Math.abs(h - this.viewportHeight) > 0.5) {
-        this.viewportHeight = h;
-      }
-    })
-    .onDidScroll(() => { this.syncOffset(); })
-    .onScrollStop(() => { this.syncOffset(); })
-    .overlay(this.edgeOverlay(), { align: Alignment.Center })
-    .id(this.identity)
   }
 }

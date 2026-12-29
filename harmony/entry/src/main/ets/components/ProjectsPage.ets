@@ -72,6 +72,11 @@ export struct ProjectsPage {
   private editedTree: ProjectWorktree | undefined;
   private createdChange: WorktreeChange | undefined;
   @Local private spaceDecisions: AgentDecisionQueue = new AgentDecisionQueue();
+  private spaceCardGridHeights: Map<string, number> = new Map<string, number>();
+  private spaceCardColumnHeights: Map<string, number> = new Map<string, number>();
+  private spaceCardFooterOffsets: Map<string, number> = new Map<string, number>();
+  private spaceCardBorderWidths: Map<string, number> = new Map<string, number>();
+  @Local private spaceCardStretchRevision: number = 0;
   private stopSpaceEvents: (() => void) | undefined;
   private spaceReadTimer: number = -1;
   private searchFocusTimer: number = -1;
@@ -117,7 +122,7 @@ export struct ProjectsPage {
     return count ? tr('project_pending_count').replace('{count}',String(count)) : '';
   }
   @Monitor('catalog.loading') finishedRefresh(): void { if (!this.catalog.loading) { this.refreshing = false; this.refreshSpaceDecisions(); } }
-  @Monitor('model.profile') ownerChanged(): void { this.releaseSearchGroups(); this.retireSearchEvents(); clearTimeout(this.spaceReadTimer); this.spaceDecisions.clear(); this.editor.close(); this.editorShown = false; this.restoredRoute = ''; this.quick = ''; this.searchMode = false; this.onSearchMode(false); }
+  @Monitor('model.profile') ownerChanged(): void { this.releaseSearchGroups(); this.retireSearchEvents(); clearTimeout(this.spaceReadTimer); this.spaceDecisions.clear(); this.clearSpaceCardHeights(); this.editor.close(); this.editorShown = false; this.restoredRoute = ''; this.quick = ''; this.searchMode = false; this.onSearchMode(false); }
   @Monitor('dismissSearchRevision') dismissSearchRequested(): void { this.setSearchMode(false); }
   aboutToAppear(): void {
     this.mounted = true;
@@ -134,7 +139,7 @@ export struct ProjectsPage {
   aboutToDisappear(): void {
     this.mounted = false;
     if (this.searchFocusTimer !== -1) { clearTimeout(this.searchFocusTimer); this.searchFocusTimer = -1; }
-    this.releaseSearchGroups(); this.retireSearchEvents(); clearTimeout(this.spaceReadTimer); this.stopSpaceEvents?.(); this.spaceDecisions.clear();
+    this.releaseSearchGroups(); this.retireSearchEvents(); clearTimeout(this.spaceReadTimer); this.stopSpaceEvents?.(); this.spaceDecisions.clear(); this.clearSpaceCardHeights();
     this.createdChange = undefined; this.editor.close(); if (this.searchMode) this.onSearchMode(false);
   }
   @Event onProject: (key: string) => void = () => {};
@@ -219,6 +224,63 @@ export struct ProjectsPage {
     const tree = this.detailTree;
     if (!tree) return [];
     return worktreeSpaceCards(this.catalog.projects, tree);
+  }
+  private clearSpaceCardHeights(): void {
+    this.spaceCardGridHeights.clear();
+    this.spaceCardColumnHeights.clear();
+    this.spaceCardFooterOffsets.clear();
+    this.spaceCardBorderWidths.clear();
+  }
+  @Monitor('detailSessions')
+  private pruneSpaceCardHeights(): void {
+    const active = new Set<string>();
+    for (const line of this.detailSessions) {
+      if (line.agent) active.add(line.agent.row.key());
+    }
+    let changed = false;
+    for (const key of Array.from(this.spaceCardGridHeights.keys())) {
+      if (!active.has(key)) this.spaceCardGridHeights.delete(key);
+    }
+    for (const key of Array.from(this.spaceCardColumnHeights.keys())) {
+      if (!active.has(key)) this.spaceCardColumnHeights.delete(key);
+    }
+    for (const key of Array.from(this.spaceCardBorderWidths.keys())) {
+      if (!active.has(key)) this.spaceCardBorderWidths.delete(key);
+    }
+    for (const key of Array.from(this.spaceCardFooterOffsets.keys())) {
+      if (!active.has(key)) {
+        this.spaceCardFooterOffsets.delete(key);
+        changed = true;
+      }
+    }
+    if (changed) this.spaceCardStretchRevision++;
+  }
+  private spaceCardBorderWidth(agent: ProjectAgent): number {
+    return agent.state === 'needs_you' ? 1.5 : PhoneStyle.surfaceEdgeWidth(0.5);
+  }
+  private recordSpaceCardHeight(key: string, isGridCol: boolean, height: number, borderWidth: number = 0): void {
+    if (!Number.isFinite(height) || height <= 0) return;
+    if (isGridCol) {
+      this.spaceCardGridHeights.set(key, height);
+      if (Number.isFinite(borderWidth) && borderWidth >= 0) {
+        this.spaceCardBorderWidths.set(key, borderWidth);
+      }
+    } else {
+      this.spaceCardColumnHeights.set(key, height);
+    }
+    const gridH = this.spaceCardGridHeights.get(key) || 0;
+    const colH = this.spaceCardColumnHeights.get(key) || 0;
+    const insetH = (this.spaceCardBorderWidths.get(key) || 0) * 2;
+    const nextOffset = (gridH > 0 && colH > 0) ? Math.max(0, gridH - insetH - colH) : 0;
+    const prevOffset = this.spaceCardFooterOffsets.get(key) || 0;
+    if (Math.abs(nextOffset - prevOffset) > 0.5) {
+      this.spaceCardFooterOffsets.set(key, nextOffset);
+      this.spaceCardStretchRevision++;
+    }
+  }
+  private spaceCardFooterOffset(key: string): number {
+    void this.spaceCardStretchRevision;
+    return this.spaceCardFooterOffsets.get(key) || 0;
   }
   @Computed get baseLines(): ProjectLine[] {
     return projectOutline(this.outlineProjects,this.outlineBrowser,this.page === 'project' ? this.target : '',
@@ -1120,29 +1182,33 @@ export struct ProjectsPage {
   @Builder spaceFooter(agent:ProjectAgent) {
     if (agent.model) {
       Row() { this.spaceModel(agent,false) }.width('100%')
-        // GridCol measures this overlay against its inner width, while positioning it at the outer origin.
-        // Recover the two stroke widths so the model has the same visual 12-point inset on both sides.
-        .padding({left:12*this.spaceCardScale(),right:12*this.spaceCardScale()-(agent.state==='needs_you' ? 3 : 1),bottom:12*this.spaceCardScale()})
+        .padding({left:12*this.spaceCardScale(),right:12*this.spaceCardScale(),bottom:12*this.spaceCardScale()})
+        .translate({ y: this.spaceCardFooterOffset(agent.row.key()) })
         .hitTestBehavior(HitTestMode.None)
+        .accessibilityLevel('no')
     }
   }
   @Builder spaceCard(agent:ProjectAgent,paneName:string,starter:boolean,treeKey:string) {
     GridCol({span:1}) {
-      Column({space:8*this.spaceCardScale()}) {
-        this.spaceSlot(agent,paneName)
-        Text(this.displayAgentTitle(agent)).fontSize(15*this.spaceCardScale()).maxFontScale(Tokens.interfaceScaleFor(15)).fontWeight(600).minFontScale(Tokens.typeMinScale('secondary'))
-          .fontColor(Colors.ink).maxLines(this.narrowOutline() ? 4 : 2).textOverflow({overflow:TextOverflow.Ellipsis}).id('projects.space_title.'+agent.row.id)
-        Text([tr(agent.stateLabel),starter ? tr('session_space_starter') : '',this.pendingDescription(agent)]
-          .filter((part:string) => !!part).join(' · ')).fontSize(Tokens.typeLabel * this.spaceCardScale()).minFontScale(Tokens.typeMinScale('label')).maxFontScale(Tokens.interfaceScaleFor(Tokens.typeLabel)).fontFeature(Tokens.tabularNumerals).fontWeight(600).fontColor(agent.active ? this.tint(agent) : $r('app.color.project_card_secondary'))
-        if (agent.preview) Text(agent.preview).fontSize(Tokens.typeLabel * this.spaceCardScale()).minFontScale(Tokens.typeMinScale('label')).maxFontScale(Tokens.interfaceScaleFor(Tokens.typeLabel)).fontColor($r('app.color.project_card_secondary')).maxLines(this.narrowOutline() ? 5 : 3).textOverflow({overflow:TextOverflow.Ellipsis})
-        Blank().layoutWeight(1)
-        // The intrinsic footer reserves room during measurement. Its visible copy follows the stretched grid row below.
-        if (agent.model) this.spaceModel(agent,true)
-      }.width('100%').constraintSize({minHeight:174*this.spaceCardScale()}).padding(12*this.spaceCardScale()).alignItems(HorizontalAlign.Start)
-    }.backgroundColor(Colors.surface).borderRadius(PhoneStyle.cardRadius)
-      .border({width:agent.state === 'needs_you' ? 1.5 : PhoneStyle.surfaceEdgeWidth(0.5),color:agent.state === 'needs_you' ? $r('app.color.project_card_needs_border') : PhoneStyle.cardBorder(nativeEnvironment.dark),radius:PhoneStyle.cardRadius})
+      Stack({alignContent:Alignment.BottomStart}) {
+        Column({space:8*this.spaceCardScale()}) {
+          this.spaceSlot(agent,paneName)
+          Text(this.displayAgentTitle(agent)).fontSize(15*this.spaceCardScale()).maxFontScale(Tokens.interfaceScaleFor(15)).fontWeight(600).minFontScale(Tokens.typeMinScale('secondary'))
+            .fontColor(Colors.ink).maxLines(this.narrowOutline() ? 4 : 2).textOverflow({overflow:TextOverflow.Ellipsis}).id('projects.space_title.'+agent.row.id)
+          Text([tr(agent.stateLabel),starter ? tr('session_space_starter') : '',this.pendingDescription(agent)]
+            .filter((part:string) => !!part).join(' · ')).fontSize(Tokens.typeLabel * this.spaceCardScale()).minFontScale(Tokens.typeMinScale('label')).maxFontScale(Tokens.interfaceScaleFor(Tokens.typeLabel)).fontFeature(Tokens.tabularNumerals).fontWeight(600).fontColor(agent.active ? this.tint(agent) : $r('app.color.project_card_secondary'))
+          if (agent.preview) Text(agent.preview).fontSize(Tokens.typeLabel * this.spaceCardScale()).minFontScale(Tokens.typeMinScale('label')).maxFontScale(Tokens.interfaceScaleFor(Tokens.typeLabel)).fontColor($r('app.color.project_card_secondary')).maxLines(this.narrowOutline() ? 5 : 3).textOverflow({overflow:TextOverflow.Ellipsis})
+          Blank().layoutWeight(1)
+          // The intrinsic footer reserves room during measurement. Its visible copy pins to the stretched GridCol bottom.
+          if (agent.model) this.spaceModel(agent,true)
+        }.width('100%').constraintSize({minHeight:174*this.spaceCardScale()}).padding(12*this.spaceCardScale()).alignItems(HorizontalAlign.Start)
+          .onAreaChange((_old: Area, area: Area) => this.recordSpaceCardHeight(agent.row.key(), false, Number(area.height)))
+        this.spaceFooter(agent)
+      }.width('100%').clip(false)
+    }.align(Alignment.TopStart).backgroundColor(Colors.surface).borderRadius(PhoneStyle.cardRadius)
+      .border({width:this.spaceCardBorderWidth(agent),color:agent.state === 'needs_you' ? $r('app.color.project_card_needs_border') : PhoneStyle.cardBorder(nativeEnvironment.dark),radius:PhoneStyle.cardRadius})
       .shadow(PhoneStyle.cardElevation(nativeEnvironment.dark))
-      .overlay(this.spaceFooter(agent),{align:Alignment.BottomStart})
+      .onAreaChange((_old: Area, area: Area) => this.recordSpaceCardHeight(agent.row.key(), true, Number(area.height), this.spaceCardBorderWidth(agent)))
       .accessibilityGroup(true).accessibilityDescription(agent.model).onClick(() => this.openSpaceCard(treeKey,agent.row.key())).id('projects.session')
   }
   @Builder sessions() {

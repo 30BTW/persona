@@ -43,18 +43,22 @@ export struct PersonaEmptyState {
 
   build() {
     Column({ space: this.compact ? Tokens.spaceS : 10 }) {
-      Stack({ alignContent: Alignment.Center }) {
-        SymbolGlyph(this.symbol)
-          .fontSize(this.compact ? '20vp' : '22vp')
-          .fontColor([Colors.secondary])
-          .accessibilityLevel('no')
+      Stack({ alignContent: Alignment.Top }) {
+        Stack({ alignContent: Alignment.Center }) {
+          SymbolGlyph(this.symbol)
+            .fontSize(this.compact ? '20vp' : '22vp')
+            .fontColor([Colors.secondary])
+            .accessibilityLevel('no')
+        }
+        .width(this.tileSide)
+        .height(this.tileSide)
+        this.tileSpecularTopRim()
       }
       .width(this.tileSide)
       .height(this.tileSide)
       .borderRadius(Tokens.radiusControl + 2)
       .backgroundColor(Colors.surface)
       .background(this.tileDualShadowUnderlay)
-      .overlay(this.tileSpecularTopRim(), { align: Alignment.Top })
       .border({
         width: PhoneStyle.surfaceEdgeWidth(0.5),
         color: PhoneStyle.floatingBorder(this.env.dark),

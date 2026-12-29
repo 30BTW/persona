@@ -509,14 +509,16 @@ test('PR #22380 review regressions (#1–#8) and polish invariants stay enforced
   assert.doesNotMatch(bui, /@Monitor\('questions'\)/);
   assert.match(bui, /if \(!this\.mounted \|\| gen !== this\.autoAdvanceGen \|\| this\.identity !== targetIdentity\) return;/);
 
-  // #3 Zero auto-height Stack wrappers around CraftDualShadowUnderlay or HorizontalEdgeFadeOverlay
+  // #3 Safe Stack layering with explicit numeric overlayHeight (never .overlay() touch-swallow, never .height('100%') in auto-height Stack, and never Stack around CraftDualShadowUnderlay)
   const edgeFade = readEts('components/EdgeFade.ets');
-  assert.match(edgeFade, /\.overlay\(this\.edgeOverlay\(\),\s*\{\s*align:\s*Alignment\.Center\s*\}\)/);
+  assert.doesNotMatch(edgeFade, /\.overlay\(/);
+  assert.match(edgeFade, /Stack\(\{\s*alignContent:\s*Alignment\.Center\s*\}\)\s*\{\s*Scroll\(/);
   assert.match(edgeFade, /overlayHeight:\s*this\.viewportHeight/);
-  assert.doesNotMatch(edgeFade, /Stack\(\{\s*alignContent:\s*Alignment\.Center\s*\}\)\s*\{\s*Scroll\(/);
+  assert.doesNotMatch(edgeFade, /\.height\([^)]*['"]100%['"]/);
 
   const inbox = readEts('components/InboxWorkspacePage.ets');
-  assert.match(inbox, /\.overlay\(this\.choiceEdgeOverlay\(\),\s*\{\s*align:\s*Alignment\.Center\s*\}\)/);
+  assert.doesNotMatch(inbox, /\.overlay\(/);
+  assert.match(inbox, /Stack\(\{\s*alignContent:\s*Alignment\.Center\s*\}\)\s*\{\s*Scroll\(this\.choiceScroller\)/);
   assert.match(inbox, /overlayHeight:\s*this\.choiceViewportH/);
 
   for (const rel of [

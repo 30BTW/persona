@@ -256,6 +256,7 @@ export struct CraftSpecularTopRim {
           })
       }
       .width('100%')
+      .height(1)
       .padding({ left: Math.min(this.radius * 0.4, 10), right: Math.min(this.radius * 0.4, 10) })
       .hitTestBehavior(HitTestMode.None)
       .accessibilityLevel('no')

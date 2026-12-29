@@ -126,9 +126,12 @@ export struct HealthConversationHistory {
   }
   @Builder rowButton(binding: BoundRow<ResourceRow>) {
     Button({type:ButtonType.Normal}) {
-      this.face(binding.value, this.preview(binding.value), this.activity(binding.value))
+      Stack({alignContent:Alignment.Bottom}) {
+        this.face(binding.value, this.preview(binding.value), this.activity(binding.value))
+        this.bottomDivider(binding)
+      }.width('100%').height(this.rowHeight(binding.value))
     }.width('100%').height(this.rowHeight(binding.value)).padding(0).buttonStyle(ButtonStyleMode.TEXTUAL)
-      .backgroundColor(Color.Transparent).overlay(this.bottomDivider(binding),{align:Alignment.Bottom})
+      .backgroundColor(Color.Transparent)
       .onClick(() => this.open(binding.value)).id('health.chat.'+binding.value.id)
       .accessibilityText(this.title(binding.value))
       .accessibilityDescription([this.preview(binding.value),this.activity(binding.value)].filter((part: string) => part.length > 0).join(' · '))

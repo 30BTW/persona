@@ -80,7 +80,7 @@ test('all Conversation id expressions stay in the host without duplicate fallbac
 });
 
 test('the queue remains inside the measured composer, outside the transcript and latest FAB clearance', () => {
-  assert.match(host, /@Builder composerContent\(\) \{\s*Column\([^\n]*\{\s*if \(hasVisibleComposerQueue\(this\.dock\.composerQueueState\)\) \{\s*ComposerTopStrip\(/);
+  assert.match(host, /@Builder composerContent\(\) \{\s*Stack\(\{\s*alignContent:\s*Alignment\.Top\s*\}\)\s*\{\s*Column\([^\n]*\{\s*if \(hasVisibleComposerQueue\(this\.dock\.composerQueueState\)\) \{\s*ComposerTopStrip\(/);
   assert.match(host, /onSendNow: \(\) => \{ void this\.sendQueuedNow\(\); \}/);
   assert.match(host, /this\.queueSendNowTarget = v;\s*if \(v\) this\.reading\.jumpToLatest\(\)/);
   for (const id of ['strip', 'send_now', 'toggle', 'list', 'move_up.', 'move_down.', 'edit.', 'delete.']) {

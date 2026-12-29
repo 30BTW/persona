@@ -2794,7 +2794,8 @@ export struct Conversation {
   }
 
   @Builder composerContent() {
-    Column({ space: Tokens.gap }) {
+    Stack({ alignContent: Alignment.Top }) {
+      Column({ space: Tokens.gap }) {
       if (hasVisibleComposerQueue(this.dock.composerQueueState)) {
         ComposerTopStrip({
           queue: this.dock.composerQueueState,
@@ -3098,10 +3099,11 @@ export struct Conversation {
             .padding({ right: this.expandedComposer() ? Tokens.fine : 0 })
         }
       }.width('100%').onAreaChange((_old: Area, area: Area): void => { const width = Number(area.width); if (Number.isFinite(width) && width > 0) this.dock.composerWidth = width; })
-    }.padding(this.dock.composerPadding()).backgroundColor(this.dropHighlighted ? Colors.selection : this.composerSurface())
+      }.width('100%').padding(this.dock.composerPadding())
+      this.composerSpecularTopRim()
+    }.backgroundColor(this.dropHighlighted ? Colors.selection : this.composerSurface())
       .backgroundBlurStyle(PhoneStyle.usesBlurMaterial(this.model.style === 'beautiful' ? 'beautiful' : Colors.styleID) && !this.legacyInterface ? BlurStyle.COMPONENT_THICK : BlurStyle.NONE)
       .background(this.composerDualShadowUnderlay)
-      .overlay(this.composerSpecularTopRim(), { align: Alignment.Top })
       .border({width:this.dropHighlighted ? 1.5 : this.dock.restingComposer() ? String(this.dock.restingStrokePx()) + 'px' : this.dock.composerStroke,
         color:this.dropHighlighted ? Colors.link : this.composerRim(),radius:28}).borderRadius(28).width('100%').id('chat.composer')
       .allowDrop([
