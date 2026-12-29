@@ -719,8 +719,8 @@ func (*workTurn1Store) InsertTodoDecision(context.Context, db.TodoDecisionRow) (
 func (*workTurn1Store) CommitTodoAnswer(context.Context, string, []db.TodoDecisionRow, map[string]any, time.Time) (*db.TodoRow, []db.TodoDecisionRow, error) {
 	return nil, nil, nil
 }
-func (*workTurn1Store) SetTodoDecisionSupersedes(context.Context, string, string, string, time.Time) (*db.TodoDecisionRow, error) {
-	return nil, nil
+func (*workTurn1Store) SetTodoDecisionSupersedes(context.Context, string, string, string, time.Time) (*db.TodoDecisionRow, time.Time, error) {
+	return nil, time.Time{}, nil
 }
 func (*workTurn1Store) ReportConcern(context.Context, db.TodoDecisionRow, string) (*db.TodoRow, bool, error) {
 	return nil, false, nil

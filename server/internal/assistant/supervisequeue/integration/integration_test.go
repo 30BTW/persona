@@ -202,8 +202,8 @@ func (s *backlogStore) InsertTodoDecision(context.Context, db.TodoDecisionRow) (
 func (s *backlogStore) CommitTodoAnswer(context.Context, string, []db.TodoDecisionRow, map[string]any, time.Time) (*db.TodoRow, []db.TodoDecisionRow, error) {
 	return nil, nil, nil
 }
-func (s *backlogStore) SetTodoDecisionSupersedes(context.Context, string, string, string, time.Time) (*db.TodoDecisionRow, error) {
-	return nil, nil
+func (s *backlogStore) SetTodoDecisionSupersedes(context.Context, string, string, string, time.Time) (*db.TodoDecisionRow, time.Time, error) {
+	return nil, time.Time{}, nil
 }
 func (s *backlogStore) ReportConcern(context.Context, db.TodoDecisionRow, string) (*db.TodoRow, bool, error) {
 	return nil, false, nil

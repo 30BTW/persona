@@ -229,25 +229,25 @@ func TestTodoDecisions(t *testing.T) {
 	}
 
 	// Marking afterwards: d2 superseded by d3 too; then d3 no longer supersedes anything and d1 is back in effect.
-	if _, err := d.SetTodoDecisionSupersedes(ctx, "todo_a", "d2", "d3", base.Add(time.Hour)); !errors.Is(err, ErrDecisionSupersede) {
+	if _, _, err := d.SetTodoDecisionSupersedes(ctx, "todo_a", "d2", "d3", base.Add(time.Hour)); !errors.Is(err, ErrDecisionSupersede) {
 		t.Fatalf("superseding a later one: err = %v", err)
 	}
-	if _, err := d.SetTodoDecisionSupersedes(ctx, "todo_a", "d2", "d2", base.Add(time.Hour)); !errors.Is(err, ErrDecisionSupersede) {
+	if _, _, err := d.SetTodoDecisionSupersedes(ctx, "todo_a", "d2", "d2", base.Add(time.Hour)); !errors.Is(err, ErrDecisionSupersede) {
 		t.Fatalf("superseding itself: err = %v", err)
 	}
-	if _, err := d.SetTodoDecisionSupersedes(ctx, "todo_b", "d2", "", base.Add(time.Hour)); !errors.Is(err, ErrDecisionNotFound) {
+	if _, _, err := d.SetTodoDecisionSupersedes(ctx, "todo_b", "d2", "", base.Add(time.Hour)); !errors.Is(err, ErrDecisionNotFound) {
 		t.Fatalf("another todo's decision: err = %v", err)
 	}
-	got, err := d.SetTodoDecisionSupersedes(ctx, "todo_a", "d3", "d2", base.Add(time.Hour))
-	if err != nil || got.SupersedesID != "d2" {
-		t.Fatalf("set = %+v, %v", got, err)
+	got, updatedAt, err := d.SetTodoDecisionSupersedes(ctx, "todo_a", "d3", "d2", base.Add(time.Hour))
+	if err != nil || got.SupersedesID != "d2" || !updatedAt.Equal(base.Add(time.Hour)) {
+		t.Fatalf("set = %+v, updatedAt=%v, %v", got, updatedAt, err)
 	}
 	live, _ = d.ListTodoDecisions(ctx, "todo_a", false)
 	if ids(live) != "d1,d3" {
 		t.Fatalf("after re-marking, in effect = %s, want d1,d3", ids(live))
 	}
-	if _, err := d.SetTodoDecisionSupersedes(ctx, "todo_a", "d3", "", base.Add(time.Hour)); err != nil {
-		t.Fatal(err)
+	if _, clearedAt, err := d.SetTodoDecisionSupersedes(ctx, "todo_a", "d3", "", base.Add(time.Hour)); err != nil || !clearedAt.Equal(base.Add(time.Hour).Add(time.Microsecond)) {
+		t.Fatalf("clear = %v, %v", clearedAt, err)
 	}
 	live, _ = d.ListTodoDecisions(ctx, "todo_a", false)
 	if ids(live) != "d1,d2,d3" {
@@ -458,7 +458,7 @@ func TestSetTodoDecisionSupersedesAndOwnerCancelIntentConcurrentNoDeadlock(t *te
 					if round%2 == 1 {
 						sup = ""
 					}
-					if _, err := d.SetTodoDecisionSupersedes(ctx, childID, "dec_2", sup, base.Add(time.Duration(10+round)*time.Second)); err != nil {
+					if _, _, err := d.SetTodoDecisionSupersedes(ctx, childID, "dec_2", sup, base.Add(time.Duration(10+round)*time.Second)); err != nil {
 						errCh <- fmt.Errorf("supersede worker %d round %d: %w", idx, round, err)
 						return
 					}
@@ -537,5 +537,117 @@ func TestIssueOwnerCancelIntentRejectsReviewedWithLeftoverStartError(t *testing.
 		return TodoDecisionRow{ID: "dec_should_not_mint", TodoID: cur.ID, Source: DecisionManual, CreatedAt: doneAt.Add(time.Second)}, true, nil
 	}); !errors.Is(err, ErrTodoStateConflict) {
 		t.Fatalf("IssueOwnerCancelIntent on reviewed todo with leftover start_error = %v, want ErrTodoStateConflict", err)
+	}
+}
+
+func TestMonotonicSupersedeStamp(t *testing.T) {
+	base := time.Date(2026, 12, 29, 10, 0, 0, 123456789, time.UTC)
+	baseTrunc := base.Truncate(time.Microsecond)
+	nonUTC := time.FixedZone("UTC+8", 8*3600)
+
+	cases := []struct {
+		name         string
+		at           time.Time
+		curUpdatedAt time.Time
+		want         time.Time
+	}{
+		{
+			name:         "later_timestamp_truncated_to_utc_microsecond",
+			at:           base.Add(5 * time.Second).In(nonUTC),
+			curUpdatedAt: baseTrunc,
+			want:         baseTrunc.Add(5 * time.Second),
+		},
+		{
+			name:         "same_microsecond_clamps_plus_one_microsecond",
+			at:           baseTrunc.Add(999 * time.Nanosecond),
+			curUpdatedAt: baseTrunc,
+			want:         baseTrunc.Add(time.Microsecond),
+		},
+		{
+			name:         "earlier_timestamp_clamps_plus_one_microsecond",
+			at:           baseTrunc.Add(-2 * time.Minute),
+			curUpdatedAt: baseTrunc,
+			want:         baseTrunc.Add(time.Microsecond),
+		},
+		{
+			name:         "zero_input_with_existing_updated_at_clamps",
+			at:           time.Time{},
+			curUpdatedAt: baseTrunc,
+			want:         baseTrunc.Add(time.Microsecond),
+		},
+		{
+			name:         "zero_existing_updated_at_uses_input",
+			at:           base.In(nonUTC),
+			curUpdatedAt: time.Time{},
+			want:         baseTrunc,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := monotonicSupersedeStamp(tc.at, tc.curUpdatedAt)
+			if !got.Equal(tc.want) || got.Location() != time.UTC {
+				t.Fatalf("monotonicSupersedeStamp(%v, %v) = %v (%s), want %v (UTC)", tc.at, tc.curUpdatedAt, got, got.Location(), tc.want)
+			}
+		})
+	}
+}
+
+func TestSetTodoDecisionSupersedesReturnsPersistedUpdatedAt(t *testing.T) {
+	d, ctx := open(t), t.Context()
+	base := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	const todoID = "todo_supersede_stamp"
+	if err := d.CreateTodo(ctx, TodoRow{ID: todoID, Title: "Supersede stamp", CreatedAt: base, UpdatedAt: base}); err != nil {
+		t.Fatal(err)
+	}
+	for i, did := range []string{"dec_1", "dec_2"} {
+		if ok, err := d.InsertTodoDecision(ctx, TodoDecisionRow{
+			ID: did, TodoID: todoID, Question: "Q", Choice: "C",
+			Source: DecisionManual, CreatedAt: base.Add(time.Duration(i+1) * time.Second),
+		}); err != nil || !ok {
+			t.Fatalf("seed %s: ok=%v err=%v", did, ok, err)
+		}
+	}
+
+	// 1. Forward timestamp: returned updated_at equals truncated input and matches stored row.
+	forwardAt := base.Add(10 * time.Second).Add(789 * time.Nanosecond)
+	got, updatedAt, err := d.SetTodoDecisionSupersedes(ctx, todoID, "dec_2", "dec_1", forwardAt)
+	if err != nil || got.SupersedesID != "dec_1" {
+		t.Fatalf("forward supersede: got=%+v err=%v", got, err)
+	}
+	want1 := forwardAt.UTC().Truncate(time.Microsecond)
+	if !updatedAt.Equal(want1) {
+		t.Fatalf("forward returned updatedAt = %v, want %v", updatedAt, want1)
+	}
+	row1, err := d.GetTodo(ctx, todoID)
+	if err != nil || !row1.UpdatedAt.Equal(updatedAt) {
+		t.Fatalf("forward persisted updated_at = %v (err=%v), want %v", row1, err, updatedAt)
+	}
+
+	// 2. Same-microsecond input: clamped to prev + 1us and returned identically.
+	got2, updatedAt2, err := d.SetTodoDecisionSupersedes(ctx, todoID, "dec_2", "", want1)
+	if err != nil || got2.SupersedesID != "" {
+		t.Fatalf("same-microsecond clear: got=%+v err=%v", got2, err)
+	}
+	want2 := want1.Add(time.Microsecond)
+	if !updatedAt2.Equal(want2) {
+		t.Fatalf("same-microsecond returned updatedAt = %v, want %v", updatedAt2, want2)
+	}
+	row2, err := d.GetTodo(ctx, todoID)
+	if err != nil || !row2.UpdatedAt.Equal(updatedAt2) {
+		t.Fatalf("same-microsecond persisted updated_at = %v (err=%v), want %v", row2, err, updatedAt2)
+	}
+
+	// 3. Rolled-back timestamp (< prev): clamped to prev + 1us and returned identically.
+	got3, updatedAt3, err := d.SetTodoDecisionSupersedes(ctx, todoID, "dec_2", "dec_1", base.Add(-time.Minute))
+	if err != nil || got3.SupersedesID != "dec_1" {
+		t.Fatalf("rollback supersede: got=%+v err=%v", got3, err)
+	}
+	want3 := want2.Add(time.Microsecond)
+	if !updatedAt3.Equal(want3) {
+		t.Fatalf("rollback returned updatedAt = %v, want %v", updatedAt3, want3)
+	}
+	row3, err := d.GetTodo(ctx, todoID)
+	if err != nil || !row3.UpdatedAt.Equal(updatedAt3) {
+		t.Fatalf("rollback persisted updated_at = %v (err=%v), want %v", row3, err, updatedAt3)
 	}
 }

@@ -312,7 +312,7 @@ func TestTodoMaterialHashIgnoresActivityAndTracksMaterialFacts(t *testing.T) {
 	if decided == initial {
 		t.Fatal("decision insert did not change material hash")
 	}
-	if _, err := d.SetTodoDecisionSupersedes(ctx, id, "visual-content-decision-2", "visual-content-decision-1", now.Add(5*time.Minute)); err != nil {
+	if _, _, err := d.SetTodoDecisionSupersedes(ctx, id, "visual-content-decision-2", "visual-content-decision-1", now.Add(5*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	superseded := currentVisualHash(t, d, id)

@@ -44,12 +44,12 @@ func TestSetTodoDecisionSupersedesNoReentryUnderMaxConns1(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := d.SetTodoDecisionSupersedes(ctx, todoID, d2.ID, d1.ID, now.Add(2*time.Second))
+	got, updatedAt, err := d.SetTodoDecisionSupersedes(ctx, todoID, d2.ID, d1.ID, now.Add(2*time.Second))
 	if err != nil {
 		t.Fatalf("SetTodoDecisionSupersedes under MaxConns=1: %v", err)
 	}
-	if got.ID != d2.ID || got.SupersedesID != d1.ID {
-		t.Fatalf("got decision %+v, want supersedes %q", got, d1.ID)
+	if got.ID != d2.ID || got.SupersedesID != d1.ID || !updatedAt.Equal(now.Add(2*time.Second)) {
+		t.Fatalf("got decision %+v updatedAt=%v, want supersedes %q", got, updatedAt, d1.ID)
 	}
 	if n := d.PoolStats().ReentrantAcquireTotal; n != 0 {
 		t.Fatalf("ReentrantAcquireTotal = %d, want 0", n)

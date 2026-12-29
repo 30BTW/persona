@@ -407,10 +407,20 @@ func (d *DB) ReportConcern(ctx context.Context, r TodoDecisionRow, reason string
 	return row, closed, nil
 }
 
+func monotonicSupersedeStamp(at, curUpdatedAt time.Time) time.Time {
+	stamp := at.UTC().Truncate(time.Microsecond)
+	if curUpdated := curUpdatedAt.UTC().Truncate(time.Microsecond); !curUpdated.IsZero() && !stamp.After(curUpdated) {
+		return curUpdated.Add(time.Microsecond)
+	}
+	return stamp
+}
+
 // SetTodoDecisionSupersedes marks decision id of todoID as superseding the earlier decision supersedesID ("" clears
-// it), and returns it as listed. ErrDecisionNotFound when id is not the todo's, ErrDecisionSupersede as for
-// InsertTodoDecision. Locks the parent to-do before todo_decisions to match every other decision writer.
-func (d *DB) SetTodoDecisionSupersedes(ctx context.Context, todoID, id, supersedesID string, at time.Time) (*TodoDecisionRow, error) {
+// it), and returns it as listed along with the persisted parent updated_at timestamp. ErrDecisionNotFound when id is
+// not the todo's, ErrDecisionSupersede as for InsertTodoDecision. Locks the parent to-do before todo_decisions to
+// match every other decision writer.
+func (d *DB) SetTodoDecisionSupersedes(ctx context.Context, todoID, id, supersedesID string, at time.Time) (*TodoDecisionRow, time.Time, error) {
+	var updatedAt time.Time
 	err := d.TransactionContext(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		cur, err := LockTodoTx(ctx, tx, todoID)
 		if errors.Is(err, ErrTodoNotFound) {
@@ -438,26 +448,26 @@ func (d *DB) SetTodoDecisionSupersedes(ctx context.Context, todoID, id, supersed
 		if _, err := tx.Exec(ctx, `UPDATE todo_decisions SET supersedes_id = NULLIF($2, '') WHERE id = $1`, id, supersedesID); err != nil {
 			return err
 		}
-		stamp := at.UTC().Truncate(time.Microsecond)
-		if curUpdated := cur.UpdatedAt.UTC().Truncate(time.Microsecond); !curUpdated.IsZero() && !stamp.After(curUpdated) {
-			stamp = curUpdated.Add(time.Microsecond)
+		stamp := monotonicSupersedeStamp(at, cur.UpdatedAt)
+		if _, err = tx.Exec(ctx, `UPDATE `+todosTable+` SET updated_at = $2 WHERE id = $1`, todoID, stamp); err != nil {
+			return err
 		}
-		_, err = tx.Exec(ctx, `UPDATE `+todosTable+` SET updated_at = $2 WHERE id = $1`, todoID, stamp)
-		return err
+		updatedAt = stamp
+		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, time.Time{}, err
 	}
 	all, err := d.ListTodoDecisions(ctx, todoID, true)
 	if err != nil {
-		return nil, err
+		return nil, time.Time{}, err
 	}
 	for i := range all {
 		if all[i].ID == id {
-			return &all[i], nil
+			return &all[i], updatedAt, nil
 		}
 	}
-	return nil, ErrDecisionNotFound
+	return nil, time.Time{}, ErrDecisionNotFound
 }
 
 // checkSupersede: old is a decision of todoID that comes before the decision (id, at) in the list order (created_at,

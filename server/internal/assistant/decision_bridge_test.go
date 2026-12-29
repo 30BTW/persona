@@ -350,7 +350,7 @@ func (m *memDecisionStore) InsertTodoDecision(_ context.Context, r db.TodoDecisi
 	m.decisions[r.TodoID] = append(m.decisions[r.TodoID], r)
 	return true, nil
 }
-func (m *memDecisionStore) SetTodoDecisionSupersedes(_ context.Context, todoID, id, supersedesID string, _ time.Time) (*db.TodoDecisionRow, error) {
+func (m *memDecisionStore) SetTodoDecisionSupersedes(_ context.Context, todoID, id, supersedesID string, at time.Time) (*db.TodoDecisionRow, time.Time, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	list := m.decisions[todoID]
@@ -358,10 +358,10 @@ func (m *memDecisionStore) SetTodoDecisionSupersedes(_ context.Context, todoID, 
 		if list[i].ID == id {
 			list[i].SupersedesID = supersedesID
 			cp := list[i]
-			return &cp, nil
+			return &cp, at, nil
 		}
 	}
-	return nil, db.ErrDecisionNotFound
+	return nil, time.Time{}, db.ErrDecisionNotFound
 }
 func (m *memDecisionStore) ListTodoThreads(context.Context) (map[string]db.TodoThread, error) {
 	return map[string]db.TodoThread{}, nil

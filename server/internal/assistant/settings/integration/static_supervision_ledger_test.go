@@ -104,8 +104,8 @@ func (s *staticLedgerFailStore) InsertTodoDecision(context.Context, db.TodoDecis
 func (s *staticLedgerFailStore) CommitTodoAnswer(context.Context, string, []db.TodoDecisionRow, map[string]any, time.Time) (*db.TodoRow, []db.TodoDecisionRow, error) {
 	return nil, nil, errStaticLedgerUnreadable
 }
-func (s *staticLedgerFailStore) SetTodoDecisionSupersedes(context.Context, string, string, string, time.Time) (*db.TodoDecisionRow, error) {
-	return nil, errStaticLedgerUnreadable
+func (s *staticLedgerFailStore) SetTodoDecisionSupersedes(context.Context, string, string, string, time.Time) (*db.TodoDecisionRow, time.Time, error) {
+	return nil, time.Time{}, errStaticLedgerUnreadable
 }
 func (s *staticLedgerFailStore) ReportConcern(context.Context, db.TodoDecisionRow, string) (*db.TodoRow, bool, error) {
 	return nil, false, errStaticLedgerUnreadable

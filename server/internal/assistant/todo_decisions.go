@@ -124,12 +124,12 @@ func (s *Service) todoDecisionRoutes() {
 			return
 		}
 		at := decisionNow()
-		row, err := st.SetTodoDecisionSupersedes(r.Context(), id, r.PathValue("did"), strings.TrimSpace(*in.SupersedesID), at)
+		row, updatedAt, err := st.SetTodoDecisionSupersedes(r.Context(), id, r.PathValue("did"), strings.TrimSpace(*in.SupersedesID), at)
 		if err != nil {
 			decisionErr(w, err)
 			return
 		}
-		s.decisionsChanged(r.Context(), id, at)
+		s.decisionsChanged(r.Context(), id, updatedAt)
 		// PATCH updates an existing row via SetTodoDecisionSupersedes, so decisionInserted does not run.
 		if row != nil {
 			s.bridgeTodoDecision(r.Context(), bridgeEventTodoDecisionUpdated, *row)

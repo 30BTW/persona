@@ -348,7 +348,7 @@ func TestRecoverTodoCancellationClockRollbackCompletedStatesAndLockOrder(t *test
 						if round%2 == 1 {
 							sup = ""
 						}
-						if _, err := d.SetTodoDecisionSupersedes(ctx, childID, "dec_r2", sup, base.Add(time.Duration(10+round)*time.Second)); err != nil {
+						if _, _, err := d.SetTodoDecisionSupersedes(ctx, childID, "dec_r2", sup, base.Add(time.Duration(10+round)*time.Second)); err != nil {
 							errCh <- fmt.Errorf("supersede worker %d round %d: %w", idx, round, err)
 							return
 						}

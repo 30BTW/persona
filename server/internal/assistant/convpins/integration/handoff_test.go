@@ -321,8 +321,8 @@ func (m *memTodoStore) CommitTodoAnswer(ctx context.Context, id string, decision
 	m.todos[id] = r
 	return &r, decisions, nil
 }
-func (m *memTodoStore) SetTodoDecisionSupersedes(context.Context, string, string, string, time.Time) (*db.TodoDecisionRow, error) {
-	return nil, nil
+func (m *memTodoStore) SetTodoDecisionSupersedes(context.Context, string, string, string, time.Time) (*db.TodoDecisionRow, time.Time, error) {
+	return nil, time.Time{}, nil
 }
 func (m *memTodoStore) ReportConcern(context.Context, db.TodoDecisionRow, string) (*db.TodoRow, bool, error) {
 	return nil, false, nil

@@ -83,18 +83,18 @@ func recoveryRowCompletedNonCancelled(cur db.TodoRow) bool {
 	}
 }
 
-func (s *recoveryTestStore) SetTodoDecisionSupersedes(ctx context.Context, todoID, id, supersedesID string, at time.Time) (*db.TodoDecisionRow, error) {
+func (s *recoveryTestStore) SetTodoDecisionSupersedes(ctx context.Context, todoID, id, supersedesID string, at time.Time) (*db.TodoDecisionRow, time.Time, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, time.Time{}, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, time.Time{}, err
 	}
 	cur, ok := s.todos[todoID]
 	if !ok {
-		return nil, db.ErrDecisionNotFound
+		return nil, time.Time{}, db.ErrDecisionNotFound
 	}
 	idx := -1
 	for i := range s.decisions {
@@ -104,11 +104,11 @@ func (s *recoveryTestStore) SetTodoDecisionSupersedes(ctx context.Context, todoI
 		}
 	}
 	if idx < 0 {
-		return nil, db.ErrDecisionNotFound
+		return nil, time.Time{}, db.ErrDecisionNotFound
 	}
 	if supersedesID != "" {
 		if supersedesID == id {
-			return nil, db.ErrDecisionSupersede
+			return nil, time.Time{}, db.ErrDecisionSupersede
 		}
 		targetIdx := -1
 		for i := range s.decisions {
@@ -118,7 +118,7 @@ func (s *recoveryTestStore) SetTodoDecisionSupersedes(ctx context.Context, todoI
 			}
 		}
 		if targetIdx < 0 || s.decisions[targetIdx].CreatedAt.After(s.decisions[idx].CreatedAt) {
-			return nil, db.ErrDecisionSupersede
+			return nil, time.Time{}, db.ErrDecisionSupersede
 		}
 	}
 	s.decisions[idx].SupersedesID = supersedesID
@@ -144,7 +144,7 @@ func (s *recoveryTestStore) SetTodoDecisionSupersedes(ctx context.Context, todoI
 	cur.UpdatedAt = stamp
 	s.todos[todoID] = cur
 	cp := s.decisions[idx]
-	return &cp, nil
+	return &cp, stamp, nil
 }
 
 func (s *recoveryTestStore) IssueOwnerCancelIntent(
@@ -2187,11 +2187,158 @@ func TestOwnerCancelIntentSecurityBoundariesAndParentDropGuard(t *testing.T) {
 		if _, _, err := store.RecoverTodoCancellation(canceledCtx, "todo_child", "", nil, time.Time{}, false, nil); !errors.Is(err, context.Canceled) {
 			t.Fatalf("RecoverTodoCancellation ignored cancelled ctx: %v", err)
 		}
-		if _, err := store.SetTodoDecisionSupersedes(canceledCtx, "todo_child", issued.Decision.ID, "", time.Now()); !errors.Is(err, context.Canceled) {
+		if _, _, err := store.SetTodoDecisionSupersedes(canceledCtx, "todo_child", issued.Decision.ID, "", time.Now()); !errors.Is(err, context.Canceled) {
 			t.Fatalf("SetTodoDecisionSupersedes ignored cancelled ctx: %v", err)
 		}
 		if err := store.DeleteTodo(canceledCtx, "todo_child"); !errors.Is(err, context.Canceled) {
 			t.Fatalf("DeleteTodo ignored cancelled ctx: %v", err)
+		}
+	})
+}
+
+func TestPatchTodoDecisionSupersedesSyncsClampedUpdatedAt(t *testing.T) {
+	readBookUpdatedAt := func(t *testing.T, s *assistant.Service, todoID string) (single, listed time.Time) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		s.ServeHTTP(rec, ownerHTTPReq(http.MethodGet, "/api/v1/todos/"+todoID, "", true))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET /api/v1/todos/%s = %d %s", todoID, rec.Code, rec.Body.String())
+		}
+		var detail struct {
+			Todo struct {
+				UpdatedAt time.Time `json:"updated_at"`
+			} `json:"todo"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &detail); err != nil {
+			t.Fatalf("decode GET /api/v1/todos/%s: %v", todoID, err)
+		}
+		listRec := httptest.NewRecorder()
+		s.ServeHTTP(listRec, ownerHTTPReq(http.MethodGet, "/api/v1/todos", "", true))
+		if listRec.Code != http.StatusOK {
+			t.Fatalf("GET /api/v1/todos = %d %s", listRec.Code, listRec.Body.String())
+		}
+		var list struct {
+			Todos []struct {
+				ID        string    `json:"id"`
+				UpdatedAt time.Time `json:"updated_at"`
+			} `json:"todos"`
+		}
+		if err := json.Unmarshal(listRec.Body.Bytes(), &list); err != nil {
+			t.Fatalf("decode GET /api/v1/todos: %v", err)
+		}
+		for _, item := range list.Todos {
+			if item.ID == todoID {
+				return detail.Todo.UpdatedAt, item.UpdatedAt
+			}
+		}
+		t.Fatalf("todo %s missing from GET /api/v1/todos", todoID)
+		return time.Time{}, time.Time{}
+	}
+
+	t.Run("clamped_updated_at_propagates_to_memory_book", func(t *testing.T) {
+		_, store := seedCardlessFollowUpFixture(t, false, true)
+		future := time.Now().UTC().Truncate(time.Microsecond).Add(10 * time.Minute)
+		d1 := db.TodoDecisionRow{
+			ID: "dec_old", TodoID: "todo_child", Question: "Approach?", Choice: "Option A",
+			Source: db.DecisionManual, CreatedAt: future.Add(-2 * time.Second),
+		}
+		d2 := db.TodoDecisionRow{
+			ID: "dec_new", TodoID: "todo_child", Question: "Approach?", Choice: "Option B",
+			Source: db.DecisionManual, CreatedAt: future.Add(-time.Second),
+		}
+		if _, err := store.InsertTodoDecision(t.Context(), d1); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.InsertTodoDecision(t.Context(), d2); err != nil {
+			t.Fatal(err)
+		}
+		store.mu.Lock()
+		c := store.todos["todo_child"]
+		c.UpdatedAt = future
+		store.todos["todo_child"] = c
+		store.mu.Unlock()
+
+		s := newService(assistant.Options{Hub: inboxHub{}, Store: func() assistant.Store { return store }, Logf: func(string, ...any) {}})
+		gotSingle, gotListed := readBookUpdatedAt(t, s, "todo_child")
+		if !gotSingle.Equal(future) || !gotListed.Equal(future) {
+			t.Fatalf("initial book updated_at = (%v, %v), want %v", gotSingle, gotListed, future)
+		}
+
+		// First PATCH: decisionNow() is earlier than future, so the store clamps updated_at to future + 1us.
+		patch1 := httptest.NewRecorder()
+		s.ServeHTTP(patch1, ownerHTTPReq(http.MethodPatch, "/api/v1/todos/todo_child/decisions/dec_new", `{"supersedes_id":"dec_old"}`, true))
+		if patch1.Code != http.StatusOK {
+			t.Fatalf("first PATCH supersede = %d %s, want 200", patch1.Code, patch1.Body.String())
+		}
+		want1 := future.Add(time.Microsecond)
+		store.mu.Lock()
+		persisted1 := store.todos["todo_child"].UpdatedAt
+		store.mu.Unlock()
+		if !persisted1.Equal(want1) {
+			t.Fatalf("store updated_at after first PATCH = %v, want %v", persisted1, want1)
+		}
+		gotSingle, gotListed = readBookUpdatedAt(t, s, "todo_child")
+		if !gotSingle.Equal(want1) || !gotListed.Equal(want1) {
+			t.Fatalf("book updated_at after first clamped PATCH = (%v, %v), want persisted %v", gotSingle, gotListed, want1)
+		}
+
+		// Second consecutive PATCH clearing supersedes_id: clamps again to future + 2us.
+		patch2 := httptest.NewRecorder()
+		s.ServeHTTP(patch2, ownerHTTPReq(http.MethodPatch, "/api/v1/todos/todo_child/decisions/dec_new", `{"supersedes_id":""}`, true))
+		if patch2.Code != http.StatusOK {
+			t.Fatalf("second PATCH clear supersede = %d %s, want 200", patch2.Code, patch2.Body.String())
+		}
+		want2 := want1.Add(time.Microsecond)
+		store.mu.Lock()
+		persisted2 := store.todos["todo_child"].UpdatedAt
+		store.mu.Unlock()
+		if !persisted2.Equal(want2) {
+			t.Fatalf("store updated_at after second PATCH = %v, want %v", persisted2, want2)
+		}
+		gotSingle, gotListed = readBookUpdatedAt(t, s, "todo_child")
+		if !gotSingle.Equal(want2) || !gotListed.Equal(want2) {
+			t.Fatalf("book updated_at after second clamped PATCH = (%v, %v), want persisted %v", gotSingle, gotListed, want2)
+		}
+	})
+
+	t.Run("normal_forward_updated_at_matches_persisted", func(t *testing.T) {
+		_, store := seedCardlessFollowUpFixture(t, false, true)
+		past := time.Now().UTC().Truncate(time.Microsecond).Add(-10 * time.Minute)
+		d1 := db.TodoDecisionRow{
+			ID: "dec_old", TodoID: "todo_child", Question: "Approach?", Choice: "Option A",
+			Source: db.DecisionManual, CreatedAt: past.Add(-2 * time.Second),
+		}
+		d2 := db.TodoDecisionRow{
+			ID: "dec_new", TodoID: "todo_child", Question: "Approach?", Choice: "Option B",
+			Source: db.DecisionManual, CreatedAt: past.Add(-time.Second),
+		}
+		if _, err := store.InsertTodoDecision(t.Context(), d1); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.InsertTodoDecision(t.Context(), d2); err != nil {
+			t.Fatal(err)
+		}
+		store.mu.Lock()
+		c := store.todos["todo_child"]
+		c.UpdatedAt = past
+		store.todos["todo_child"] = c
+		store.mu.Unlock()
+
+		s := newService(assistant.Options{Hub: inboxHub{}, Store: func() assistant.Store { return store }, Logf: func(string, ...any) {}})
+		patch := httptest.NewRecorder()
+		s.ServeHTTP(patch, ownerHTTPReq(http.MethodPatch, "/api/v1/todos/todo_child/decisions/dec_new", `{"supersedes_id":"dec_old"}`, true))
+		if patch.Code != http.StatusOK {
+			t.Fatalf("PATCH supersede = %d %s, want 200", patch.Code, patch.Body.String())
+		}
+		store.mu.Lock()
+		persisted := store.todos["todo_child"].UpdatedAt
+		store.mu.Unlock()
+		if !persisted.After(past) {
+			t.Fatalf("store updated_at = %v, want after %v", persisted, past)
+		}
+		gotSingle, gotListed := readBookUpdatedAt(t, s, "todo_child")
+		if !gotSingle.Equal(persisted) || !gotListed.Equal(persisted) {
+			t.Fatalf("book updated_at = (%v, %v), want persisted %v", gotSingle, gotListed, persisted)
 		}
 	})
 }
