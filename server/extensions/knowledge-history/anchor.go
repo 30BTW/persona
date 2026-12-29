@@ -1201,21 +1201,43 @@ func (cache *historyAnchorsCache) syncPositions(e Assets, w historyWork, st *his
 		// A resumed checkpoint may predate a narrowed selection (shorter Days, disabled Mine/Mentions,
 		// or enabled bot filter). Prune disallowed anchors and expired fallback years while preserving
 		// positions still backed by an owner reaction when Mine is enabled.
+		var cachedAt map[int64]time.Time
 		var reactedPos map[int64]bool
-		if w.need.Mine && (!w.need.Mentions || ignoreBotMentions) {
-			for _, a := range chatAnchors {
-				if a.Chat != w.chat.ID || !historyAnchorOwnerReacted(a) || !a.At.IsZero() && a.At.Before(cut) {
-					continue
+		needReacted := w.need.Mine && (!w.need.Mentions || ignoreBotMentions)
+		for _, a := range chatAnchors {
+			if a.Chat != w.chat.ID {
+				continue
+			}
+			p, err := strconv.ParseInt(a.Position, 10, 64)
+			if err != nil || p < 0 {
+				continue
+			}
+			anchorAt := historyAnchorAt(a)
+			if !anchorAt.IsZero() {
+				if cachedAt == nil {
+					cachedAt = map[int64]time.Time{}
 				}
-				if p, err := strconv.ParseInt(a.Position, 10, 64); err == nil && p >= 0 {
-					if reactedPos == nil {
-						reactedPos = map[int64]bool{}
-					}
-					reactedPos[p] = true
+				if cachedAt[p].IsZero() {
+					cachedAt[p] = anchorAt
 				}
+			}
+			if needReacted && historyAnchorOwnerReacted(a) && (anchorAt.IsZero() || !anchorAt.Before(cut)) {
+				if reactedPos == nil {
+					reactedPos = map[int64]bool{}
+				}
+				reactedPos[p] = true
 			}
 		}
 		ps := st.Positions
+		backfilled := false
+		for i := range ps.Anchors {
+			if ps.Anchors[i].At.IsZero() {
+				if t := cachedAt[ps.Anchors[i].Pos]; !t.IsZero() {
+					ps.Anchors[i].At = t
+					backfilled = true
+				}
+			}
+		}
 		n := len(ps.Anchors)
 		ps.Anchors = slices.DeleteFunc(ps.Anchors, func(a history.PositionAnchor) bool {
 			if !a.At.IsZero() && a.At.Before(cut) {
@@ -1229,7 +1251,7 @@ func (cache *historyAnchorsCache) syncPositions(e Assets, w historyWork, st *his
 			}
 			return false
 		})
-		changed = len(ps.Anchors) != n
+		changed = backfilled || len(ps.Anchors) != n
 		if len(ps.Fallback) > 0 {
 			fn := len(ps.Fallback)
 			ps.Fallback = slices.DeleteFunc(ps.Fallback, func(y int) bool {
@@ -1247,9 +1269,10 @@ func (cache *historyAnchorsCache) syncPositions(e Assets, w historyWork, st *his
 		if a.Chat != w.chat.ID {
 			continue
 		}
+		anchorAt := historyAnchorAt(a)
 		reacted := w.need.Mine && historyAnchorOwnerReacted(a)
 		mine, ok := historyAnchorKind(a, w.need)
-		if ((!ok || (!mine && ignoreBotMentions)) && !reacted) || !a.At.IsZero() && a.At.Before(cut) {
+		if ((!ok || (!mine && ignoreBotMentions)) && !reacted) || !anchorAt.IsZero() && anchorAt.Before(cut) {
 			continue
 		}
 		p, err := strconv.ParseInt(a.Position, 10, 64)
@@ -1265,13 +1288,13 @@ func (cache *historyAnchorsCache) syncPositions(e Assets, w historyWork, st *his
 		}
 		if i, exists := hitIdx[p]; exists {
 			hits[i].Mine = hits[i].Mine || mine
-			if hits[i].At.IsZero() && !a.At.IsZero() {
-				hits[i].At = a.At
+			if hits[i].At.IsZero() && !anchorAt.IsZero() {
+				hits[i].At = anchorAt
 			}
 			continue
 		}
 		hitIdx[p] = len(hits)
-		hits = append(hits, history.PositionAnchor{Pos: p, At: a.At, Mine: mine})
+		hits = append(hits, history.PositionAnchor{Pos: p, At: anchorAt, Mine: mine})
 	}
 	ps := st.Positions
 	psWasNil := ps == nil
@@ -2149,16 +2172,31 @@ func (d *historyDriver) refreshAnchorHits(ctx context.Context, e Assets, w histo
 	}
 	cut := e.CutoffFor(w.need.Days)
 	ignoreBotMentions := w.chat.Bot && w.need.IgnoreBotSenders
+	needCachedAt := slices.ContainsFunc(ps.Anchors, func(h history.PositionAnchor) bool { return h.At.IsZero() })
 	var chatAnchors []history.HistoryAnchor
+	var cachedAt map[int64]time.Time
 	var reactedPos map[int64]bool
-	if w.need.Mine && w.cache != nil && (len(ps.Dropped) > 0 || !w.need.Mentions || ignoreBotMentions) {
+	if w.cache != nil && (needCachedAt || (w.need.Mine && (len(ps.Dropped) > 0 || !w.need.Mentions || ignoreBotMentions))) {
 		if loaded, err := w.cache.anchorsForChat(w.chat.ID); err == nil {
 			chatAnchors = loaded
 			for _, a := range chatAnchors {
-				if a.Chat != w.chat.ID || !historyAnchorOwnerReacted(a) || !a.At.IsZero() && a.At.Before(cut) {
+				if a.Chat != w.chat.ID {
 					continue
 				}
-				if p, err := strconv.ParseInt(a.Position, 10, 64); err == nil && p >= 0 {
+				p, err := strconv.ParseInt(a.Position, 10, 64)
+				if err != nil || p < 0 {
+					continue
+				}
+				anchorAt := historyAnchorAt(a)
+				if !anchorAt.IsZero() {
+					if cachedAt == nil {
+						cachedAt = map[int64]time.Time{}
+					}
+					if cachedAt[p].IsZero() {
+						cachedAt[p] = anchorAt
+					}
+				}
+				if w.need.Mine && historyAnchorOwnerReacted(a) && (anchorAt.IsZero() || !anchorAt.Before(cut)) {
 					if reactedPos == nil {
 						reactedPos = map[int64]bool{}
 					}
@@ -2168,7 +2206,11 @@ func (d *historyDriver) refreshAnchorHits(ctx context.Context, e Assets, w histo
 		}
 	}
 	for _, hit := range ps.Anchors {
-		if !hit.At.IsZero() && hit.At.Before(cut) {
+		hitAt := hit.At
+		if hitAt.IsZero() {
+			hitAt = cachedAt[hit.Pos]
+		}
+		if !hitAt.IsZero() && hitAt.Before(cut) {
 			continue
 		}
 		if hit.Mine && !w.need.Mine {
@@ -2177,7 +2219,7 @@ func (d *historyDriver) refreshAnchorHits(ctx context.Context, e Assets, w histo
 		if !hit.Mine && (!w.need.Mentions || ignoreBotMentions) && !reactedPos[hit.Pos] {
 			continue
 		}
-		recordWindow(strconv.FormatInt(hit.Pos, 10), hit.At)
+		recordWindow(strconv.FormatInt(hit.Pos, 10), hitAt)
 	}
 	if w.need.Mine && len(chatAnchors) > 0 && len(ps.Dropped) > 0 {
 		droppedSet := make(map[int64]bool, len(ps.Dropped))
@@ -2185,7 +2227,8 @@ func (d *historyDriver) refreshAnchorHits(ctx context.Context, e Assets, w histo
 			droppedSet[p] = true
 		}
 		for _, a := range chatAnchors {
-			if a.Chat != w.chat.ID || !historyAnchorOwnerReacted(a) || !a.At.IsZero() && a.At.Before(cut) {
+			anchorAt := historyAnchorAt(a)
+			if a.Chat != w.chat.ID || !historyAnchorOwnerReacted(a) || !anchorAt.IsZero() && anchorAt.Before(cut) {
 				continue
 			}
 			p, err := strconv.ParseInt(a.Position, 10, 64)
@@ -2196,7 +2239,7 @@ func (d *historyDriver) refreshAnchorHits(ctx context.Context, e Assets, w histo
 			if !positions[key] {
 				droppedOnly[key] = true
 			}
-			recordWindow(key, a.At)
+			recordWindow(key, anchorAt)
 		}
 	}
 	if first.IsZero() {

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	mrand "math/rand/v2"
 	"os"
 	"slices"
 	"strconv"
@@ -17,6 +16,7 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/history"
 	"github.com/nwverse/persona/server/extensions/knowledge-history/bgjobwire"
+	"pgregory.net/rapid"
 )
 
 func stagingEntryCount(t *testing.T, data string) int {
@@ -618,6 +618,96 @@ func TestPositionalModeCutoffAndNarrowingGuardrails(t *testing.T) {
 			t.Fatalf("refreshAnchorHits queried Since=%v before narrowed cutoff %v", gotQuery.Since, cut)
 		}
 	})
+
+	t.Run("narrowing_prunes_zero_at_anchor_using_cached_message_at", func(t *testing.T) {
+		const n = 200
+		now := time.Now().UTC().Truncate(24 * time.Hour)
+		msgs := historyConv("g", n, now.AddDate(0, 0, -400), 48*time.Hour, 20, 195)
+		src := positionalSource("g", msgs, 20, 195)
+		ht := newHistoryTest(t, src)
+		ht.plan(true, nil)
+
+		widePlan := Need(ht.e.Selection(), testSource, planChat{ID: "g", Kind: "group", FiledAs: testSource})
+		st := history.HistoryState{
+			Source: testSource, Connector: testSource, SourceID: "g",
+			Mode: history.HistoryAnchorMode, State: history.HistoryRunning,
+			Plan: &widePlan,
+			Positions: &history.PositionState{
+				Anchors: []history.PositionAnchor{
+					// Resumed anchor with zero PositionAnchor.At; its pre-cutoff timestamp lives only in Message.At.
+					{Pos: 20, Mine: true},
+					{Pos: 195, At: msgs[195].At, Mine: true},
+				},
+				Probed: true,
+			},
+		}
+		if err := ht.e.PutHistoryState(archiveID(testSource, "g"), st); err != nil {
+			t.Fatal(err)
+		}
+		cut := ht.e.CutoffFor(30)
+		oldMsg := msgs[20]
+		recentMsg := msgs[195]
+		cache := &historyAnchorsCache{
+			Source: testSource,
+			Since:  cut,
+			Done:   true,
+			Anchors: []history.HistoryAnchor{
+				{Chat: "g", Position: "20", Mine: true, Message: &oldMsg},
+				{Chat: "g", Position: "195", Mine: true, Message: &recentMsg},
+			},
+			Years: historyYears(ht.clock.Now(), cut, time.UTC),
+		}
+		for i := range cache.Years {
+			cache.Years[i].Done = true
+			cache.Years[i].Hits = 1
+			cache.Years[i].Periods = nil
+		}
+		saveAnchorJournalTestCache(t, ht.data, cache, 0)
+
+		ht.selection(func(s *testSelection) {
+			s.History[testSource] = testHistorySelection{BackDays: intPtr(30)}
+		})
+
+		// First verify refreshAnchorHits skips zero-At anchors whose cached Message.At precedes cut.
+		var gotQuery history.HistoryAnchorsQuery
+		src.anchorHook = func(q history.HistoryAnchorsQuery) (history.HistoryAnchors, error, bool) {
+			gotQuery = q
+			return history.HistoryAnchors{}, nil, true
+		}
+		chat := planChat{ID: "g", Kind: "group", FiledAs: testSource}
+		refreshWork := historyWork{chat: chat, id: archiveID(testSource, "g"), need: Need(ht.e.Selection(), testSource, chat), cache: cache}
+		refreshState := st
+		ht.d.source = testSource
+		ht.d.remotePacer = newHistoryPacer(PaceFor(ht.cfg.Sources[0]), ht.d.rng, time.UTC, ht.clock.Now(), time.Time{})
+		ht.d.key = make([]byte, 32)
+		if err := ht.d.refreshAnchorHits(context.Background(), ht.e, refreshWork, &refreshState); err != nil {
+			t.Fatalf("refreshAnchorHits: %v", err)
+		}
+		if gotQuery.Since.Before(cut) {
+			t.Fatalf("refreshAnchorHits queried Since=%v before narrowed cutoff %v via Message.At anchor", gotQuery.Since, cut)
+		}
+		src.anchorHook = nil
+
+		// Next verify syncPositions prunes pos 20 and positional mode never fetches it.
+		ht.run()
+		gotSt := ht.state("g")
+		if gotSt.State != history.HistoryDone {
+			t.Fatalf("state = %+v, want done", gotSt)
+		}
+		for _, a := range gotSt.Positions.Anchors {
+			if a.Pos == 20 {
+				t.Fatalf("expired zero-At anchor (Message.At=%v < cut=%v) survived narrowing: %+v", msgs[20].At, cut, a)
+			}
+			if !a.At.IsZero() && a.At.Before(cut) {
+				t.Fatalf("expired anchor %+v survived narrowing", a)
+			}
+		}
+		for _, q := range src.queries {
+			if q.Around == "20" || q.Before == "20" || q.After == "20" {
+				t.Fatalf("positional mode queried expired Message.At anchor: %+v", q)
+			}
+		}
+	})
 }
 
 func TestCheckpointCollisionBlocksFalseCompletionAndStatusAttribution(t *testing.T) {
@@ -816,37 +906,19 @@ func (h readOnlyHost) Assets(ctx context.Context) (Assets, error) {
 	return readOnlyAssets{Assets: a}, nil
 }
 
-// TestConsentAndPositionalNarrowingStateMachineProperty is a bounded multi-seed
-// property/model test verifying consent narrowing, cutoff retention, media-disable,
-// and staging-cleanup invariants across randomized conversation shapes and mid-run
-// transitions (REVIEW.md New-FSM anti-rot gate).
-func TestConsentAndPositionalNarrowingStateMachineProperty(t *testing.T) {
-	const numSeeds = 56
-	var cov struct {
-		seeds                int
-		cutoffBlocked        int
-		narrowMineOff        int
-		narrowMentOff        int
-		narrowDaysShort      int
-		mediaDisabled        int
-		chatExcluded         int
-		writeResched         int
-		mediaWriteResched    int
-		plainTextNotApproved int
-	}
-
-	var mu sync.Mutex
-	for seed := uint64(1); seed <= numSeeds; seed++ {
-		cov.seeds++
-		rng := mrand.New(mrand.NewPCG(seed, seed*0x9e3779b97f4a7c15+31))
-		scenario := seed % 7
-
-		switch scenario {
-		case 0, 1:
-			// Positional cutoff boundary + no backward chaining past Days.
-			n := 30 + rng.IntN(25)
-			days := 6 + rng.IntN(10)
-			spanW := 2 + rng.IntN(4)
+// TestPositionalCutoffAndNarrowingRapid verifies positional cutoff enforcement and
+// narrowed-checkpoint pruning with rapid shrinking across generated conversation
+// shapes, retention windows, context spans, anchor classes, and timestamp locations
+// (PositionAnchor.At, HistoryAnchor.At, and Message.At-only).
+func TestPositionalCutoffAndNarrowingRapid(t *testing.T) {
+	t.Parallel()
+	rapid.Check(t, func(rt *rapid.T) {
+		mode := rapid.SampledFrom([]string{"cutoff_no_chain", "narrow_resumed"}).Draw(rt, "mode")
+		switch mode {
+		case "cutoff_no_chain":
+			n := rapid.IntRange(25, 55).Draw(rt, "messages")
+			days := rapid.IntRange(6, 15).Draw(rt, "days")
+			spanW := rapid.IntRange(2, 5).Draw(rt, "context_span")
 			now := time.Now().UTC().Truncate(24 * time.Hour)
 			start := now.AddDate(0, 0, -(n - 1))
 			var mine []int
@@ -854,7 +926,6 @@ func TestConsentAndPositionalNarrowingStateMachineProperty(t *testing.T) {
 				mine = append(mine, p)
 			}
 			msgs := historyConv("g", n, start, 24*time.Hour, mine...)
-			// Pick an in-cutoff anchor near the cutoff boundary.
 			inCutPos := n - 2
 			msgs[inCutPos].Mine = true
 			src := positionalSource("g", msgs, inCutPos)
@@ -881,17 +952,15 @@ func TestConsentAndPositionalNarrowingStateMachineProperty(t *testing.T) {
 
 			st := ht.state("g")
 			if st.State != history.HistoryDone {
-				t.Fatalf("seed=%d state=%+v, want done", seed, st)
+				rt.Fatalf("state=%+v, want done", st)
 			}
 			for _, a := range st.Positions.Anchors {
 				if !a.At.IsZero() && a.At.Before(cut) {
-					t.Fatalf("seed=%d out-of-cutoff anchor %+v leaked (cut=%v)", seed, a, cut)
+					rt.Fatalf("out-of-cutoff anchor %+v leaked (cut=%v)", a, cut)
 				}
 			}
-			cov.cutoffBlocked++
 
-		case 2, 3:
-			// Resumed positional checkpoint narrowed: disable Mine or Mentions and/or shorten Days.
+		case "narrow_resumed":
 			now := time.Now().UTC().Truncate(24 * time.Hour)
 			msgs := historyConv("g", 80, now.AddDate(0, 0, -160), 48*time.Hour, 10, 74)
 			msgs[70].Mentioned = true
@@ -899,14 +968,22 @@ func TestConsentAndPositionalNarrowingStateMachineProperty(t *testing.T) {
 			ht := newHistoryTest(t, src)
 			ht.plan(true, nil)
 
+			tsMode := rapid.SampledFrom([]string{"position_at", "cached_anchor_at", "cached_message_at"}).Draw(rt, "old_ts_mode")
+			disableMine := rapid.Bool().Draw(rt, "disable_mine")
+			narrowDays := rapid.IntRange(20, 35).Draw(rt, "narrow_days")
+
 			widePlan := Need(ht.e.Selection(), testSource, planChat{ID: "g", Kind: "group", FiledAs: testSource})
+			oldAnchor := history.PositionAnchor{Pos: 10, Mine: true}
+			if tsMode == "position_at" {
+				oldAnchor.At = msgs[10].At
+			}
 			st := history.HistoryState{
 				Source: testSource, Connector: testSource, SourceID: "g",
 				Mode: history.HistoryAnchorMode, State: history.HistoryRunning,
 				Plan: &widePlan,
 				Positions: &history.PositionState{
 					Anchors: []history.PositionAnchor{
-						{Pos: 10, At: msgs[10].At, Mine: true},
+						oldAnchor,
 						{Pos: 70, At: msgs[70].At, Mine: false, MentionChecked: true},
 						{Pos: 74, At: msgs[74].At, Mine: true},
 					},
@@ -915,24 +992,32 @@ func TestConsentAndPositionalNarrowingStateMachineProperty(t *testing.T) {
 				},
 			}
 			if err := ht.e.PutHistoryState(archiveID(testSource, "g"), st); err != nil {
-				t.Fatal(err)
+				rt.Fatal(err)
 			}
-			narrowDays := 20 + rng.IntN(15)
 			cut := ht.e.CutoffFor(narrowDays)
+			cachedAnchors := []history.HistoryAnchor{
+				{Chat: "g", Position: "70", At: msgs[70].At, Mention: true},
+				{Chat: "g", Position: "74", At: msgs[74].At, Mine: true},
+			}
+			switch tsMode {
+			case "cached_anchor_at":
+				cachedAnchors = append(cachedAnchors, history.HistoryAnchor{Chat: "g", Position: "10", At: msgs[10].At, Mine: true})
+			case "cached_message_at":
+				oldMsg := msgs[10]
+				cachedAnchors = append(cachedAnchors, history.HistoryAnchor{Chat: "g", Position: "10", Mine: true, Message: &oldMsg})
+			}
 			cache := &historyAnchorsCache{
-				Source: testSource, Since: cut, Done: true,
-				Anchors: []history.HistoryAnchor{
-					{Chat: "g", Position: "70", At: msgs[70].At, Mention: true},
-					{Chat: "g", Position: "74", At: msgs[74].At, Mine: true},
-				},
-				Years: historyYears(ht.clock.Now(), cut, time.UTC),
+				Source:  testSource,
+				Since:   cut,
+				Done:    true,
+				Anchors: cachedAnchors,
+				Years:   historyYears(ht.clock.Now(), cut, time.UTC),
 			}
 			for i := range cache.Years {
 				cache.Years[i].Done, cache.Years[i].Hits, cache.Years[i].Periods = true, 1, nil
 			}
 			saveAnchorJournalTestCache(t, ht.data, cache, 0)
 
-			disableMine := scenario == 2
 			ht.selection(func(s *testSelection) {
 				s.History[testSource] = testHistorySelection{BackDays: intPtr(narrowDays)}
 				if disableMine {
@@ -949,42 +1034,66 @@ func TestConsentAndPositionalNarrowingStateMachineProperty(t *testing.T) {
 
 			gotSt := ht.state("g")
 			if gotSt.State != history.HistoryDone {
-				t.Fatalf("seed=%d state=%+v, want done", seed, gotSt)
+				rt.Fatalf("state=%+v, want done", gotSt)
 			}
 			for _, a := range gotSt.Positions.Anchors {
+				if a.Pos == 10 {
+					rt.Fatalf("tsMode=%s expired anchor pos=10 survived narrowing: %+v", tsMode, a)
+				}
 				if !a.At.IsZero() && a.At.Before(cut) {
-					t.Fatalf("seed=%d expired anchor %+v survived narrowing", seed, a)
+					rt.Fatalf("tsMode=%s expired anchor %+v survived narrowing", tsMode, a)
 				}
 				if disableMine && a.Mine {
-					t.Fatalf("seed=%d disabled mine anchor %+v survived", seed, a)
+					rt.Fatalf("disabled mine anchor %+v survived", a)
 				}
 				if !disableMine && !a.Mine {
-					t.Fatalf("seed=%d disabled mention anchor %+v survived", seed, a)
+					rt.Fatalf("disabled mention anchor %+v survived", a)
 				}
 			}
 			for _, q := range src.queries {
 				if q.Around == "10" {
-					t.Fatalf("seed=%d fetched expired pos 10", seed)
+					rt.Fatalf("tsMode=%s fetched expired pos 10", tsMode)
 				}
 				if disableMine && q.Around == "74" {
-					t.Fatalf("seed=%d fetched disabled mine anchor 74", seed)
+					rt.Fatalf("fetched disabled mine anchor 74")
 				}
 				if !disableMine && q.Around == "70" {
-					t.Fatalf("seed=%d fetched disabled mention anchor 70", seed)
+					rt.Fatalf("fetched disabled mention anchor 70")
+				}
+				if q.Before == "" && q.Around == "" && q.After == "" {
+					rt.Fatalf("unexpected fallback scan for expired year: %+v", q)
 				}
 			}
-			if disableMine {
-				cov.narrowMineOff++
-			} else {
-				cov.narrowMentOff++
-			}
-			cov.narrowDaysShort++
+		}
+	})
+}
 
-		case 4:
-			// Mid-page media disable or chat exclusion: zero extra media RPCs, zero staging leak, zero false STOP/not_approved.
-			n := 6 + rng.IntN(6)
+// TestConsentAndMediaGateRapidStateMachine exercises consent narrowing, widening,
+// live media disablement, staging purge, and WriteHistory gate transitions with rapid
+// property generation and shrinking.
+func TestConsentAndMediaGateRapidStateMachine(t *testing.T) {
+	t.Parallel()
+	rapid.Check(t, func(rt *rapid.T) {
+		transition := rapid.SampledFrom([]string{
+			"mid_page_media_disable",
+			"mid_page_chat_exclude",
+			"mid_page_selection_widen",
+			"write_read_changed",
+			"write_not_approved_media_disable",
+			"write_not_approved_plain_text",
+			"write_not_approved_media_enabled",
+		}).Draw(rt, "transition")
+
+		switch transition {
+		case "mid_page_media_disable", "mid_page_chat_exclude":
+			n := rapid.IntRange(5, 11).Draw(rt, "messages")
+			mediaCount := rapid.IntRange(2, 4).Draw(rt, "media_count")
+			refs := make([]string, mediaCount)
+			for i := range refs {
+				refs[i] = fmt.Sprintf("m%d", i+1)
+			}
 			msgsA := historyConv("a", n, recentStart(n, time.Hour), time.Hour)
-			msgsA[n-1].Type, msgsA[n-1].Media = "IMAGE", []string{"m1", "m2", "m3"}
+			msgsA[n-1].Type, msgsA[n-1].Media = "IMAGE", refs
 			msgsB := historyConv("b", 4, recentStart(4, time.Hour), time.Hour)
 			src := &fakeHistory{
 				info:  history.ArchiveSource{ID: testSource, History: true, Media: true},
@@ -993,7 +1102,8 @@ func TestConsentAndPositionalNarrowingStateMachineProperty(t *testing.T) {
 			}
 			ht := newHistoryTest(t, src)
 			ht.e.AttachmentDaysBySource = map[string]int{testSource: 3650}
-			excludeChat := rng.IntN(2) == 0
+			excludeChat := transition == "mid_page_chat_exclude"
+			var mu sync.Mutex
 			var fetched []string
 			src.media = func(ref string) (history.Media, error) {
 				mu.Lock()
@@ -1014,35 +1124,73 @@ func TestConsentAndPositionalNarrowingStateMachineProperty(t *testing.T) {
 			ht.run()
 
 			if len(fetched) != 1 || fetched[0] != "m1" {
-				t.Fatalf("seed=%d fetched=%v, want only [m1]", seed, fetched)
+				rt.Fatalf("fetched=%v, want only [m1]", fetched)
 			}
 			if stagingEntryCount(t, ht.data) != 0 {
-				t.Fatalf("seed=%d staging leaked after revoke/disable", seed)
+				rt.Fatalf("staging leaked after %s", transition)
 			}
 			if stop, stopped := readStop(ht.e); stopped {
-				t.Fatalf("seed=%d unexpected STOP %+v", seed, stop)
+				rt.Fatalf("unexpected STOP %+v on %s", stop, transition)
 			}
 			if len(ht.notices) != 0 {
-				t.Fatalf("seed=%d unexpected notices %v", seed, ht.notices)
+				rt.Fatalf("unexpected notices %v on %s", ht.notices, transition)
 			}
 			if got := ht.kept("b"); !slices.Equal(got, span(0, 3)) {
-				t.Fatalf("seed=%d chat b kept=%v, want [0..3]", seed, got)
+				rt.Fatalf("chat b kept=%v, want [0..3]", got)
 			}
 			if excludeChat {
 				if ht.text("a") != "" {
-					t.Fatalf("seed=%d excluded chat a was archived", seed)
+					rt.Fatalf("excluded chat a was archived")
 				}
-				cov.chatExcluded++
-			} else {
-				if st := ht.state("a"); st.State != history.HistoryDone {
-					t.Fatalf("seed=%d chat a state=%+v, want done", seed, st)
-				}
-				cov.mediaDisabled++
+			} else if st := ht.state("a"); st.State != history.HistoryDone {
+				rt.Fatalf("chat a state=%+v, want done", st)
 			}
 
-		case 5:
-			// WriteHistory ErrHistoryReadChanged reschedules cleanly without false not_approved.
-			n := 10 + rng.IntN(10)
+		case "mid_page_selection_widen":
+			n := rapid.IntRange(5, 10).Draw(rt, "messages")
+			msgsA := historyConv("a", n, recentStart(n, time.Hour), time.Hour)
+			msgsA[n-1].Type, msgsA[n-1].Media = "IMAGE", []string{"w1", "w2", "w3"}
+			msgsG := historyConv("g", 5, recentStart(5, time.Hour), time.Hour)
+			src := &fakeHistory{
+				info:  history.ArchiveSource{ID: testSource, History: true, Media: true},
+				chats: []history.HistoryChat{{ID: "a", Kind: "dm"}, {ID: "g", Kind: "group"}},
+				convs: map[string][]history.SourceMessage{"a": msgsA, "g": msgsG},
+			}
+			ht := newHistoryTest(t, src)
+			ht.e.AttachmentDaysBySource = map[string]int{testSource: 3650}
+			var mu sync.Mutex
+			var fetched []string
+			src.media = func(ref string) (history.Media, error) {
+				mu.Lock()
+				fetched = append(fetched, ref)
+				mu.Unlock()
+				if ref == "w2" {
+					ht.selection(func(s *testSelection) {
+						r := s.Messages.Rules["group"]
+						r.On = true
+						s.Messages.Rules["group"] = r
+					})
+				}
+				return history.Media{Mime: "image/png", Data: []byte("png-" + ref)}, nil
+			}
+			ht.plan(true, nil)
+			ht.run()
+
+			if !slices.Equal(fetched, []string{"w1", "w2"}) {
+				rt.Fatalf("fetched=%v, want [w1 w2]", fetched)
+			}
+			if stagingEntryCount(t, ht.data) != 0 {
+				rt.Fatalf("staged media survived widening")
+			}
+			if p, _, _ := ht.e.LoadPlan(testSource); p.ApprovedAt() != nil {
+				rt.Fatalf("widened plan approval was not revoked")
+			}
+			if len(ht.notices) != 1 || !strings.Contains(ht.notices[0], "plan_changed") {
+				rt.Fatalf("notices=%v, want single plan_changed", ht.notices)
+			}
+
+		case "write_read_changed":
+			n := rapid.IntRange(10, 20).Draw(rt, "messages")
 			msgs := historyConv("g", n, recentStart(n, time.Hour), time.Hour, n/2)
 			src := &fakeHistory{
 				info:  history.ArchiveSource{ID: testSource, History: true},
@@ -1061,23 +1209,20 @@ func TestConsentAndPositionalNarrowingStateMachineProperty(t *testing.T) {
 			}
 			ht.run()
 			if stop, stopped := readStop(ht.e); stopped {
-				t.Fatalf("seed=%d unexpected STOP %+v", seed, stop)
+				rt.Fatalf("unexpected STOP %+v", stop)
 			}
 			if len(ht.notices) != 0 {
-				t.Fatalf("seed=%d unexpected notices %v", seed, ht.notices)
+				rt.Fatalf("unexpected notices %v", ht.notices)
 			}
 			if st := ht.state("g"); st.State != history.HistoryDone || st.Mode != history.HistoryAnchorMode {
-				t.Fatalf("seed=%d state=%+v, want done in anchor mode", seed, st)
+				rt.Fatalf("state=%+v, want done in anchor mode", st)
 			}
-			cov.writeResched++
 
-		case 6:
-			// WriteHistory ErrHistoryNotApproved: reschedule only when opt.Download was installed and
-			// media became disabled; plain-text writes must refuse with not_approved without looping.
-			n := 5 + rng.IntN(6)
+		case "write_not_approved_media_disable", "write_not_approved_plain_text", "write_not_approved_media_enabled":
+			n := rapid.IntRange(5, 10).Draw(rt, "messages")
+			preStage := rapid.Bool().Draw(rt, "pre_stage")
 			msgs := historyConv("a", n, recentStart(n, time.Hour), time.Hour)
 			msgs[n-1].Type, msgs[n-1].Media = "IMAGE", []string{"m-write"}
-			disableMedia := rng.IntN(2) == 0
 			var mediaCalls atomic.Int32
 			src := &fakeHistory{
 				info:  history.ArchiveSource{ID: testSource, History: true, Media: true},
@@ -1090,75 +1235,56 @@ func TestConsentAndPositionalNarrowingStateMachineProperty(t *testing.T) {
 			}
 			ht := newHistoryTest(t, src)
 			ht.e.AttachmentDaysBySource = map[string]int{testSource: 3650}
-			if !disableMedia {
+			if transition == "write_not_approved_plain_text" {
 				ht.cfg.Sources[0].Media = history.KBHistoryMediaOff
 			}
 			ht.plan(true, nil)
-			if disableMedia {
+			if preStage && transition != "write_not_approved_plain_text" {
 				if err := storeMediaStaging(ht.data, testSource, "a", "m-write", history.Media{Mime: "image/png", Data: []byte("png")}, ht.clock.Now()); err != nil {
-					t.Fatal(err)
+					rt.Fatal(err)
 				}
 			}
 			var writeCalls atomic.Int32
 			ht.e.writeError = func(context.Context) error {
 				c := writeCalls.Add(1)
-				if disableMedia && c == 1 {
+				if transition == "write_not_approved_media_disable" && c == 1 {
 					ht.cfg.Sources[0].Media = history.KBHistoryMediaOff
 					return history.ErrHistoryNotApproved
 				}
-				if !disableMedia {
+				if transition != "write_not_approved_media_disable" {
 					return history.ErrHistoryNotApproved
 				}
 				return nil
 			}
 			ht.run()
-			if disableMedia {
+
+			if transition == "write_not_approved_media_disable" {
 				if got := writeCalls.Load(); got != 2 {
-					t.Fatalf("seed=%d writeCalls=%d, want 2", seed, got)
+					rt.Fatalf("writeCalls=%d, want 2", got)
 				}
 				if mediaCalls.Load() != 0 {
-					t.Fatalf("seed=%d mediaCalls=%d, want 0", seed, mediaCalls.Load())
+					rt.Fatalf("mediaCalls=%d, want 0", mediaCalls.Load())
 				}
 				if stagingEntryCount(t, ht.data) != 0 {
-					t.Fatalf("seed=%d staging leaked after media=off WriteHistory rejection", seed)
+					rt.Fatalf("staging leaked after media=off WriteHistory rejection")
 				}
 				if st := ht.state("a"); st.State != history.HistoryDone {
-					t.Fatalf("seed=%d state=%+v, want done", seed, st)
+					rt.Fatalf("state=%+v, want done", st)
 				}
 				if ss := readStatus(ht.data)[testSource]; ss.State != "done" {
-					t.Fatalf("seed=%d status=%+v, want done", seed, ss)
+					rt.Fatalf("status=%+v, want done", ss)
 				}
-				cov.mediaWriteResched++
 			} else {
 				if got := writeCalls.Load(); got != 1 {
-					t.Fatalf("seed=%d plain-text writeCalls=%d, want 1", seed, got)
+					rt.Fatalf("%s writeCalls=%d, want 1 (must refuse without loop)", transition, got)
+				}
+				if stagingEntryCount(t, ht.data) != 0 {
+					rt.Fatalf("%s staging leaked after ErrHistoryNotApproved", transition)
 				}
 				if ss := readStatus(ht.data)[testSource]; ss.State != "not_approved" {
-					t.Fatalf("seed=%d status=%+v, want not_approved", seed, ss)
+					rt.Fatalf("%s status=%+v, want not_approved", transition, ss)
 				}
-				cov.plainTextNotApproved++
 			}
 		}
-	}
-
-	for _, gate := range []struct {
-		name string
-		got  int
-		want int
-	}{
-		{"seeds", cov.seeds, numSeeds},
-		{"cutoffBlocked", cov.cutoffBlocked, 12},
-		{"narrowMineOff", cov.narrowMineOff, 6},
-		{"narrowMentOff", cov.narrowMentOff, 6},
-		{"narrowDaysShort", cov.narrowDaysShort, 12},
-		{"mediaDisabled", cov.mediaDisabled, 2},
-		{"chatExcluded", cov.chatExcluded, 2},
-		{"writeResched", cov.writeResched, 6},
-		{"mediaWriteResched", cov.mediaWriteResched, 2},
-		{"plainTextNotApproved", cov.plainTextNotApproved, 2},
-	} {
-		if gate.got < gate.want {
-			t.Fatalf("anti-vacuity gate failed: %s=%d < %d (full=%+v)", gate.name, gate.got, gate.want, cov)
-		}
-	}
+	})
 }
