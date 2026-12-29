@@ -272,9 +272,10 @@ func TestKBRPCRecentByObservedDateOnlyRecordingFallback(t *testing.T) {
 	}
 }
 
-// Context cancellation during startup step 8 preserves startupStep and leaves
-// kb.passed false so a subsequent archive round finishes reconciliation.
-func TestKBStartupPassesStep8CancellationRetainsStepForRetry(t *testing.T) {
+// Context cancellation during startup step 6 (legacy item metadata reconciliation)
+// preserves startupStep and leaves kb.passed false so a subsequent archive round
+// resumes the step and writes the completion marker.
+func TestKBStartupMetadataPassCancellationRetainsStepForRetry(t *testing.T) {
 	s := kbServiceOn(t, newFakeHub(), newKBStore(), t.TempDir(), nil)
 	e := kbEng(t, s)
 
@@ -301,39 +302,71 @@ func TestKBStartupPassesStep8CancellationRetainsStepForRetry(t *testing.T) {
 	defer cancel()
 
 	var canceled atomic.Bool
+	var metadataWrites atomic.Int64
 	prevChanged := e.Changed
 	e.Changed = func(ch kb.Change) {
 		if prevChanged != nil {
 			prevChanged(ch)
 		}
-		if ch.Kind == kb.KindDoc && ch.What == "metadata" && canceled.CompareAndSwap(false, true) {
-			cancel()
+		if ch.Kind == kb.KindDoc && ch.What == "metadata" {
+			metadataWrites.Add(1)
+			if canceled.CompareAndSwap(false, true) {
+				cancel()
+			}
 		}
 	}
 	e.ObserveChanges()
 
-	s.kb.startupStep = 8
+	// Step 6 is the legacy metadata reconciliation pass; the loop stops at 7.
+	s.kb.startupStep = 6
 	s.kb.passed = false
 	s.kbStartupPasses(ctx, e)
 
 	if !canceled.Load() {
 		t.Fatal("expected mid-pass cancellation after first legacy item write")
 	}
-	if s.kb.passed {
-		t.Fatal("kb.passed must stay false when step 8 is interrupted by context cancellation")
+	if got := metadataWrites.Load(); got != 1 {
+		t.Fatalf("metadata writes before cancellation = %d, want exactly 1", got)
 	}
-	if s.kb.startupStep != 8 {
-		t.Fatalf("startupStep = %d, want 8 preserved for retry", s.kb.startupStep)
+	if s.kb.passed {
+		t.Fatal("kb.passed must stay false when step 6 is interrupted by context cancellation")
+	}
+	if s.kb.startupStep != 6 {
+		t.Fatalf("startupStep = %d, want 6 preserved for retry", s.kb.startupStep)
 	}
 	markerPath := filepath.Join(e.Store.Dir, ".item-metadata-reconciled")
 	if _, err := os.Stat(markerPath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("completion marker must stay absent after cancellation: %v", err)
 	}
+	// Exactly the first entry was repaired; the sibling still awaits its metadata pass. Read the raw JSON because
+	// ItemStrict normalizes a missing body_state to BodyComplete when content is present.
+	rawAlpha, err := os.ReadFile(filepath.Join(docsDir, "alpha.json"))
+	if err != nil {
+		t.Fatalf("read alpha after cancellation: %v", err)
+	}
+	var alphaFields map[string]any
+	if err := json.Unmarshal(rawAlpha, &alphaFields); err != nil {
+		t.Fatal(err)
+	}
+	if alphaFields["body_state"] != kbwire.BodyComplete {
+		t.Fatalf("alpha body_state = %v, want %q after its write", alphaFields["body_state"], kbwire.BodyComplete)
+	}
+	rawBeta, err := os.ReadFile(filepath.Join(docsDir, "beta.json"))
+	if err != nil {
+		t.Fatalf("read beta after cancellation: %v", err)
+	}
+	var betaFields map[string]any
+	if err := json.Unmarshal(rawBeta, &betaFields); err != nil {
+		t.Fatal(err)
+	}
+	if _, repaired := betaFields["body_state"]; repaired {
+		t.Fatalf("beta must still be pending after cancellation, got body_state=%v", betaFields["body_state"])
+	}
 
-	// Next round with a fresh context completes step 8 and marks startup passed.
+	// Next round with a fresh context resumes step 6, finishes it and marks startup passed at 7.
 	s.kbStartupPasses(context.Background(), e)
-	if !s.kb.passed || s.kb.startupStep != 9 {
-		t.Fatalf("retry state passed=%v startupStep=%d, want true / 9", s.kb.passed, s.kb.startupStep)
+	if !s.kb.passed || s.kb.startupStep != 7 {
+		t.Fatalf("retry state passed=%v startupStep=%d, want true / 7", s.kb.passed, s.kb.startupStep)
 	}
 	if _, err := os.Stat(markerPath); err != nil {
 		t.Fatalf("completion marker missing after retry: %v", err)

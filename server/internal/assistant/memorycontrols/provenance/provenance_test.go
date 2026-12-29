@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/logicalhistory"
 	"github.com/nwverse/persona/server/internal/assistant/memorycontrols/provenance"
+	"github.com/nwverse/persona/server/internal/assistant/memorycontrols/purge"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/ports"
@@ -300,6 +301,16 @@ func (m *memProvStore) ApproveAndAppendArtifactProvenanceStaged(_ context.Contex
 	return st, v, nil
 }
 
+type purgeReceiptMode int
+
+const (
+	// purgeReceiptNone leaves the delete call without a verified receipt, like a legacy node that only deletes
+	// its live file; the artifact purge stays unfinished.
+	purgeReceiptNone purgeReceiptMode = iota
+	// purgeReceiptValid answers the purge delete with a verified receipt matching the request's purge id and epoch.
+	purgeReceiptValid
+)
+
 type fakeHost struct {
 	platform.Base
 	mux               *http.ServeMux
@@ -322,6 +333,7 @@ type fakeHost struct {
 	onWriteHook       func()
 	onSkillHook       func()
 	rejectDeleteIndex bool
+	purgeReceipt      purgeReceiptMode
 }
 
 func newFakeHost(store platform.Store) *fakeHost {
@@ -454,6 +466,18 @@ func (h *fakeHost) MemoryOp(_ context.Context, op map[string]any, out any) error
 		delete(files, name)
 		if machine == "" || machine == h.activeMachine {
 			delete(h.memoryFiles, name)
+		}
+		if out != nil {
+			if id := fmt.Sprint(op["purge_id"]); id != "" && id != "<nil>" {
+				receipt := map[string]any{"verified": h.purgeReceipt == purgeReceiptValid}
+				if h.purgeReceipt == purgeReceiptValid {
+					receipt["purge_id"] = id
+					receipt["policy_epoch"] = op["policy_epoch"]
+				}
+				if raw, err := json.Marshal(receipt); err == nil {
+					_ = json.Unmarshal(raw, out)
+				}
+			}
 		}
 	}
 	return nil
@@ -813,7 +837,7 @@ func TestProvenanceStaleStagedApproveRaceAndWriterLeasePreFence(t *testing.T) {
 }
 
 func TestProvenanceRollbackSkillResyncOfflineHonestyAndConcurrency(t *testing.T) {
-	platStore, pStore, _ := openRealOrMemStore(t)
+	platStore, pStore, realDB := openRealOrMemStore(t)
 	h := newFakeHost(platStore)
 	provenance.Serve(h)
 
@@ -867,22 +891,43 @@ func TestProvenanceRollbackSkillResyncOfflineHonestyAndConcurrency(t *testing.T)
 		t.Fatalf("rollback response: %+v err=%v", rbResp, err)
 	}
 
-	// Tombstone handling: delete memory file (v4 tombstone ""), roll back from tombstone to v1, and roll back TO tombstone (deletes file).
-	if delRec := doHTTP(h.mux, http.MethodDelete, "/api/v1/assistant/memory/prefs.md", "full", nil); delRec.Code != http.StatusOK {
-		t.Fatalf("delete prefs.md: %d", delRec.Code)
-	}
-	if rbFromTomb := doHTTP(h.mux, http.MethodPost, "/api/v1/assistant/provenance/"+string(memID)+"/rollback", "full", assistantwire.ProvenanceRollbackRequest{
-		ExpectedVersion: 4, TargetVersion: 1,
-	}); rbFromTomb.Code != http.StatusOK || h.memoryFiles["prefs.md"] != v1Body {
-		t.Fatalf("rollback from tombstone: status=%d content=%q", rbFromTomb.Code, h.memoryFiles["prefs.md"])
-	}
-	if rbToTomb := doHTTP(h.mux, http.MethodPost, "/api/v1/assistant/provenance/"+string(memID)+"/rollback", "full", assistantwire.ProvenanceRollbackRequest{
-		ExpectedVersion: 5, TargetVersion: 4,
-	}); rbToTomb.Code != http.StatusOK {
-		t.Fatalf("rollback to memory tombstone: status=%d body=%s", rbToTomb.Code, rbToTomb.Body.String())
-	}
-	if _, exists := h.memoryFiles["prefs.md"]; exists {
-		t.Fatalf("rollback to memory tombstone should delete file, got %q", h.memoryFiles["prefs.md"])
+	// Deletion semantics depend on the store capability. The in-memory store keeps the reversible delete-tombstone
+	// chain; PostgreSQL erases recoverable history and the purge fence blocks rollback even at the correct version.
+	if realDB == nil {
+		if delRec := doHTTP(h.mux, http.MethodDelete, "/api/v1/assistant/memory/prefs.md", "full", nil); delRec.Code != http.StatusOK {
+			t.Fatalf("delete prefs.md: %d", delRec.Code)
+		}
+		if rbFromTomb := doHTTP(h.mux, http.MethodPost, "/api/v1/assistant/provenance/"+string(memID)+"/rollback", "full", assistantwire.ProvenanceRollbackRequest{
+			ExpectedVersion: 4, TargetVersion: 1,
+		}); rbFromTomb.Code != http.StatusOK || h.memoryFiles["prefs.md"] != v1Body {
+			t.Fatalf("rollback from tombstone: status=%d content=%q", rbFromTomb.Code, h.memoryFiles["prefs.md"])
+		}
+		if rbToTomb := doHTTP(h.mux, http.MethodPost, "/api/v1/assistant/provenance/"+string(memID)+"/rollback", "full", assistantwire.ProvenanceRollbackRequest{
+			ExpectedVersion: 5, TargetVersion: 4,
+		}); rbToTomb.Code != http.StatusOK {
+			t.Fatalf("rollback to memory tombstone: status=%d body=%s", rbToTomb.Code, rbToTomb.Body.String())
+		}
+		if _, exists := h.memoryFiles["prefs.md"]; exists {
+			t.Fatalf("rollback to memory tombstone should delete file, got %q", h.memoryFiles["prefs.md"])
+		}
+	} else {
+		h.mu.Lock()
+		h.purgeReceipt = purgeReceiptNone
+		h.mu.Unlock()
+		delRec := doHTTP(h.mux, http.MethodDelete, "/api/v1/assistant/memory/prefs.md", "full", nil)
+		if delRec.Code != http.StatusOK {
+			t.Fatalf("forget prefs.md: %d %s", delRec.Code, delRec.Body.String())
+		}
+		var delResp struct {
+			PurgeID    assistantwire.PurgeID    `json:"purge_id"`
+			PurgePhase assistantwire.PurgePhase `json:"purge_phase"`
+		}
+		if err := json.Unmarshal(delRec.Body.Bytes(), &delResp); err != nil || delResp.PurgeID == "" {
+			t.Fatalf("forget response missing purge id: %s err=%v", delRec.Body.String(), err)
+		}
+		assertErasedForgottenHistory(t, realDB, memID, 3)
+		assertRollbackBlockedByPurge(t, pStore, h, memID, 4, 1, "old expected version after forget")
+		assertRollbackBlockedByPurge(t, pStore, h, memID, 3, 1, "correct expected version after forget")
 	}
 
 	// Shared skill tombstone rollback -> clean 400 Bad Request; normal skill rollback -> restores & resyncs.
@@ -922,9 +967,13 @@ func TestProvenanceRollbackSkillResyncOfflineHonestyAndConcurrency(t *testing.T)
 		t.Fatalf("project_lesson rollback: status=%d writes=%d->%d", lessonRb.Code, writesBeforeLesson, h.memWriteCount.Load())
 	}
 
-	// Metadata NUL byte / overlong -> 400; oversized PUT (> 1 MiB) -> 413.
-	if badNote := doHTTP(h.mux, http.MethodPost, "/api/v1/assistant/provenance/"+string(memID)+"/rollback", "full", assistantwire.ProvenanceRollbackRequest{
-		ExpectedVersion: 6, TargetVersion: 1, Note: "bad\x00note",
+	// Metadata NUL byte -> 400 on a live, unforgotten file; oversized PUT (> 1 MiB) -> 413.
+	noteID := assistantwire.BuildProvenanceArtifactID(assistantwire.ArtifactKindMemoryFile, "default", "notes.md")
+	if rec := doHTTP(h.mux, http.MethodPut, "/api/v1/assistant/memory/notes.md", "full", map[string]string{"content": "note-v1"}); rec.Code != http.StatusOK {
+		t.Fatalf("put notes.md for note validation: %d %s", rec.Code, rec.Body.String())
+	}
+	if badNote := doHTTP(h.mux, http.MethodPost, "/api/v1/assistant/provenance/"+string(noteID)+"/rollback", "full", assistantwire.ProvenanceRollbackRequest{
+		ExpectedVersion: 1, TargetVersion: 1, Note: "bad\x00note",
 	}); badNote.Code != http.StatusBadRequest {
 		t.Fatalf("NUL note status=%d, want 400", badNote.Code)
 	}
@@ -932,7 +981,15 @@ func TestProvenanceRollbackSkillResyncOfflineHonestyAndConcurrency(t *testing.T)
 		t.Fatalf("oversized PUT status=%d, want 413", hugePut.Code)
 	}
 
-	// T8: Concurrent rollbacks with identical expected_version -> strictly 1 succeeds (200), others get 409 Conflict (-race clean).
+	// T8: Concurrent rollbacks on an independent, never-forgotten file with identical expected_version ->
+	// strictly 1 succeeds (200), others get 409 Conflict (-race clean).
+	raceID := assistantwire.BuildProvenanceArtifactID(assistantwire.ArtifactKindMemoryFile, "default", "race.md")
+	if rec := doHTTP(h.mux, http.MethodPut, "/api/v1/assistant/memory/race.md", "full", map[string]string{"content": "race-v1"}); rec.Code != http.StatusOK {
+		t.Fatalf("put race.md v1: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := doHTTP(h.mux, http.MethodPut, "/api/v1/assistant/memory/race.md", "full", map[string]string{"content": "race-v2"}); rec.Code != http.StatusOK {
+		t.Fatalf("put race.md v2: %d %s", rec.Code, rec.Body.String())
+	}
 	h2 := newFakeHost(platStore)
 	provenance.Serve(h2)
 	const racers = 4
@@ -946,8 +1003,8 @@ func TestProvenanceRollbackSkillResyncOfflineHonestyAndConcurrency(t *testing.T)
 		}
 		wg.Go(func() {
 			<-start
-			rec := doHTTP(mux, http.MethodPost, "/api/v1/assistant/provenance/"+string(memID)+"/rollback", "full", assistantwire.ProvenanceRollbackRequest{
-				ExpectedVersion: 6, TargetVersion: 1,
+			rec := doHTTP(mux, http.MethodPost, "/api/v1/assistant/provenance/"+string(raceID)+"/rollback", "full", assistantwire.ProvenanceRollbackRequest{
+				ExpectedVersion: 2, TargetVersion: 1,
 			})
 			switch rec.Code {
 			case http.StatusOK:
@@ -1298,7 +1355,7 @@ func TestProvenanceStoreOfTypedNilAndNonComparableWrapper(t *testing.T) {
 }
 
 func TestProvenanceEmptyMemoryFileVsDeletionTombstone(t *testing.T) {
-	platStore, _, _ := openRealOrMemStore(t)
+	platStore, pStore, realDB := openRealOrMemStore(t)
 	h := newFakeHost(platStore)
 	h.rejectDeleteIndex = true // matches node/memory.go: deleting MEMORY.md is forbidden!
 	provenance.Serve(h)
@@ -1359,11 +1416,46 @@ func TestProvenanceEmptyMemoryFileVsDeletionTombstone(t *testing.T) {
 		t.Fatalf("spoofed tombstone note status=%d, want 400", spoof.Code)
 	}
 
-	// (b) DELETE records a deletion tombstone (v4) -> rollback FROM tombstone to v2 restores v2 (v5) -> rollback TO tombstone deletes file (v6)!
-	if delRec := doHTTP(h.mux, http.MethodDelete, "/api/v1/assistant/memory/notes.md", "full", nil); delRec.Code != http.StatusOK {
-		t.Fatalf("delete notes.md: %d", delRec.Code)
+	// The reversible delete-tombstone chain is a memory-store behaviour: an explicit DELETE appends an empty
+	// tombstone version that rollback can restore from and roll back to again. The PostgreSQL store instead erases
+	// recoverable history, so the same chain is asserted separately against an explicit in-memory fixture.
+	testReversibleDeleteTombstoneChain(t)
+
+	if realDB == nil {
+		return
 	}
-	if rbRestore := doHTTP(h.mux, http.MethodPost, "/api/v1/assistant/provenance/"+string(notesID)+"/rollback", "full", assistantwire.ProvenanceRollbackRequest{
+	testPostgresForgetErasesHistoryAndBlocksRollback(t, h, platStore, pStore, realDB, notesID)
+}
+
+// testReversibleDeleteTombstoneChain keeps the legacy reversible deletion semantics on the in-memory store:
+// DELETE writes a tombstone (v4), rollback restores v2 (v5), rollback to the tombstone deletes again (v6), and
+// rolling back to the rollback tombstone (v8) deletes once more. This fixture proves nothing about PostgreSQL
+// forgetting; that is covered by testPostgresForgetErasesHistoryAndBlocksRollback.
+func testReversibleDeleteTombstoneChain(t *testing.T) {
+	t.Helper()
+	st := newMemProvStore(t)
+	h := newFakeHost(st)
+	provenance.Serve(h)
+	id := assistantwire.BuildProvenanceArtifactID(assistantwire.ArtifactKindMemoryFile, "default", "notes.md")
+
+	seed := []string{"", "notes-v2"}
+	for i, content := range seed {
+		rec := doHTTP(h.mux, http.MethodPut, "/api/v1/assistant/memory/notes.md", "full", map[string]string{"content": content})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("seed put %d: %d %s", i+1, rec.Code, rec.Body.String())
+		}
+	}
+	// Roll the empty v1 back so the tombstone chain starts from the same three versions as the shared fixture.
+	if rec := doHTTP(h.mux, http.MethodPost, "/api/v1/assistant/provenance/"+string(id)+"/rollback", "full", assistantwire.ProvenanceRollbackRequest{
+		ExpectedVersion: 2, TargetVersion: 1,
+	}); rec.Code != http.StatusOK {
+		t.Fatalf("seed empty-file rollback: %d %s", rec.Code, rec.Body.String())
+	}
+
+	if delRec := doHTTP(h.mux, http.MethodDelete, "/api/v1/assistant/memory/notes.md", "full", nil); delRec.Code != http.StatusOK {
+		t.Fatalf("delete notes.md: %d %s", delRec.Code, delRec.Body.String())
+	}
+	if rbRestore := doHTTP(h.mux, http.MethodPost, "/api/v1/assistant/provenance/"+string(id)+"/rollback", "full", assistantwire.ProvenanceRollbackRequest{
 		ExpectedVersion: 4, TargetVersion: 2,
 	}); rbRestore.Code != http.StatusOK || h.memoryFiles["notes.md"] != "notes-v2" {
 		t.Fatalf("rollback from tombstone to v2: status=%d content=%q", rbRestore.Code, h.memoryFiles["notes.md"])
@@ -1371,7 +1463,7 @@ func TestProvenanceEmptyMemoryFileVsDeletionTombstone(t *testing.T) {
 	h.mu.Lock()
 	h.memoryOps = nil
 	h.mu.Unlock()
-	if rbToTomb := doHTTP(h.mux, http.MethodPost, "/api/v1/assistant/provenance/"+string(notesID)+"/rollback", "full", assistantwire.ProvenanceRollbackRequest{
+	if rbToTomb := doHTTP(h.mux, http.MethodPost, "/api/v1/assistant/provenance/"+string(id)+"/rollback", "full", assistantwire.ProvenanceRollbackRequest{
 		ExpectedVersion: 5, TargetVersion: 4, Note: "re-delete",
 	}); rbToTomb.Code != http.StatusOK {
 		t.Fatalf("rollback to tombstone: status=%d body=%s", rbToTomb.Code, rbToTomb.Body.String())
@@ -1385,21 +1477,211 @@ func TestProvenanceEmptyMemoryFileVsDeletionTombstone(t *testing.T) {
 	}
 
 	// Rolling back to v6 (a rollback-of-tombstone) after restoring v2 MUST STILL execute op:delete!
-	if rbAgain := doHTTP(h.mux, http.MethodPost, "/api/v1/assistant/provenance/"+string(notesID)+"/rollback", "full", assistantwire.ProvenanceRollbackRequest{
+	if rbAgain := doHTTP(h.mux, http.MethodPost, "/api/v1/assistant/provenance/"+string(id)+"/rollback", "full", assistantwire.ProvenanceRollbackRequest{
 		ExpectedVersion: 6, TargetVersion: 2,
 	}); rbAgain.Code != http.StatusOK {
-		t.Fatalf("restore v2 before v6 check: %d", rbAgain.Code)
+		t.Fatalf("restore v2 before v6 check: %d %s", rbAgain.Code, rbAgain.Body.String())
 	}
 	h.mu.Lock()
 	h.memoryOps = nil
 	h.mu.Unlock()
-	if rbToV6 := doHTTP(h.mux, http.MethodPost, "/api/v1/assistant/provenance/"+string(notesID)+"/rollback", "full", assistantwire.ProvenanceRollbackRequest{
+	if rbToV6 := doHTTP(h.mux, http.MethodPost, "/api/v1/assistant/provenance/"+string(id)+"/rollback", "full", assistantwire.ProvenanceRollbackRequest{
 		ExpectedVersion: 7, TargetVersion: 6,
 	}); rbToV6.Code != http.StatusOK {
 		t.Fatalf("rollback to v6 tombstone: %d %s", rbToV6.Code, rbToV6.Body.String())
 	}
 	if _, exists := h.memoryFiles["notes.md"]; exists {
-		t.Fatalf("rollback to rollback-tombstone v6 must still delete file")
+		t.Fatal("rollback to rollback-tombstone v6 must still delete file")
+	}
+}
+
+// testPostgresForgetErasesHistoryAndBlocksRollback proves the real PostgreSQL forgetting semantics: DELETE
+// returns a purge id and phase, every pre-delete content version and staged proposal is erased, the retained latest
+// version is an emptied tombstone, and rollback is refused both with the old expected version and with the correct
+// one — the latter proving the purge guard (not a version conflict) blocks restoration. The device receipt state
+// independently decides whether the purge completes; neither state restores history.
+func testPostgresForgetErasesHistoryAndBlocksRollback(t *testing.T, h *fakeHost, platStore platform.Store, pStore provenance.Store, realDB *db.DB, id assistantwire.ProvenanceArtifactID) {
+	t.Helper()
+	ctx := t.Context()
+	purgeStore := memorypurge.StoreOf(platStore)
+	if purgeStore == nil {
+		t.Fatal("postgres store must implement the purge ledger Store")
+	}
+
+	// A pending staged proposal for the forgotten file must be erased too.
+	if _, err := realDB.CreateArtifactProvenanceStaged(ctx, db.ArtifactProvenanceStageCreate{
+		ArtifactID:      id,
+		ArtifactKind:    assistantwire.ArtifactKindMemoryFile,
+		Scope:           "default",
+		Name:            "notes.md",
+		Source:          assistantwire.ProvenanceSourceAutomatedRetro,
+		BaseVersion:     3,
+		ProposedContent: "staged note that must not survive forgetting",
+		Author:          "automated_retro",
+	}); err != nil {
+		t.Fatalf("create staged proposal: %v", err)
+	}
+
+	// No valid device receipt: the live file is deleted but the purge stays fenced/unfinished.
+	h.mu.Lock()
+	h.purgeReceipt = purgeReceiptNone
+	h.memoryOps = nil
+	h.mu.Unlock()
+	delRec := doHTTP(h.mux, http.MethodDelete, "/api/v1/assistant/memory/notes.md", "full", nil)
+	if delRec.Code != http.StatusOK {
+		t.Fatalf("delete notes.md (no receipt): %d %s", delRec.Code, delRec.Body.String())
+	}
+	var delResp struct {
+		OK         bool                     `json:"ok"`
+		PurgeID    assistantwire.PurgeID    `json:"purge_id"`
+		PurgePhase assistantwire.PurgePhase `json:"purge_phase"`
+	}
+	if err := json.Unmarshal(delRec.Body.Bytes(), &delResp); err != nil || !delResp.OK || delResp.PurgeID == "" {
+		t.Fatalf("delete response missing purge id: %s err=%v", delRec.Body.String(), err)
+	}
+	if delResp.PurgePhase != assistantwire.PurgeFenced {
+		t.Fatalf("purge phase without receipt = %q, want %q", delResp.PurgePhase, assistantwire.PurgeFenced)
+	}
+	ledger, err := memorypurge.Load(ctx, purgeStore)
+	if err != nil {
+		t.Fatalf("load purge ledger: %v", err)
+	}
+	if intent, ok := ledger.Intents[delResp.PurgeID]; !ok || intent.ArtifactDone {
+		t.Fatalf("artifact purge must stay unfinished without a verified receipt: %+v ok=%v", intent, ok)
+	}
+	if _, exists := h.memoryFiles["notes.md"]; exists {
+		t.Fatal("live file must be deleted even without a verified receipt")
+	}
+
+	assertErasedForgottenHistory(t, realDB, id, 3)
+	assertRollbackBlockedByPurge(t, pStore, h, id, 4, 3, "old expected version")
+	assertRollbackBlockedByPurge(t, pStore, h, id, 3, 2, "correct expected version")
+
+	// A second file with a verified matching receipt completes the purge.
+	doneID := assistantwire.BuildProvenanceArtifactID(assistantwire.ArtifactKindMemoryFile, "default", "done.md")
+	if rec := doHTTP(h.mux, http.MethodPut, "/api/v1/assistant/memory/done.md", "full", map[string]string{"content": "done-v1"}); rec.Code != http.StatusOK {
+		t.Fatalf("put done.md: %d %s", rec.Code, rec.Body.String())
+	}
+	h.mu.Lock()
+	h.purgeReceipt = purgeReceiptValid
+	h.memoryOps = nil
+	h.mu.Unlock()
+	doneDel := doHTTP(h.mux, http.MethodDelete, "/api/v1/assistant/memory/done.md", "full", nil)
+	if doneDel.Code != http.StatusOK {
+		t.Fatalf("delete done.md (valid receipt): %d %s", doneDel.Code, doneDel.Body.String())
+	}
+	var doneResp struct {
+		PurgeID    assistantwire.PurgeID    `json:"purge_id"`
+		PurgePhase assistantwire.PurgePhase `json:"purge_phase"`
+	}
+	if err := json.Unmarshal(doneDel.Body.Bytes(), &doneResp); err != nil || doneResp.PurgeID == "" {
+		t.Fatalf("done delete response: %s err=%v", doneDel.Body.String(), err)
+	}
+	if doneResp.PurgePhase != assistantwire.PurgeComplete {
+		t.Fatalf("purge phase with valid receipt = %q, want %q", doneResp.PurgePhase, assistantwire.PurgeComplete)
+	}
+	ledger, err = memorypurge.Load(ctx, purgeStore)
+	if err != nil {
+		t.Fatalf("reload purge ledger: %v", err)
+	}
+	if intent, ok := ledger.Intents[doneResp.PurgeID]; !ok || !intent.ArtifactDone {
+		t.Fatalf("artifact purge must complete with a verified receipt: %+v ok=%v", intent, ok)
+	}
+	assertErasedForgottenHistory(t, realDB, doneID, 1)
+	assertRollbackBlockedByPurge(t, pStore, h, doneID, 1, 1, "correct expected version")
+}
+
+// assertErasedForgottenHistory verifies the database retains only the emptied latest version and no staged rows.
+func assertErasedForgottenHistory(t *testing.T, realDB *db.DB, id assistantwire.ProvenanceArtifactID, latestVersion int64) {
+	t.Helper()
+	ctx := t.Context()
+	for _, version := range []int64{1, 2} {
+		if latestVersion <= version {
+			continue
+		}
+		if _, err := realDB.GetArtifactProvenanceVersion(ctx, id, version); !errors.Is(err, db.ErrArtifactProvenanceNotFound) {
+			t.Fatalf("forgotten version %d still readable: err=%v", version, err)
+		}
+	}
+	latest, err := realDB.LatestArtifactProvenanceVersion(ctx, id)
+	if err != nil {
+		t.Fatalf("latest version after erase: %v", err)
+	}
+	if latest.Version != latestVersion {
+		t.Fatalf("retained version = %d, want %d", latest.Version, latestVersion)
+	}
+	if latest.ContentText != "" || latest.ContentBytes != 0 || latest.PrevDigest != "" ||
+		latest.SessionRef != "" || latest.LineageID != "" || latest.RestoredFromVersion != 0 {
+		t.Fatalf("erased version still carries content: %+v", latest)
+	}
+	if latest.ContentDigest != db.ArtifactContentDigest("") {
+		t.Fatalf("erased content digest = %q, want empty-content digest", latest.ContentDigest)
+	}
+	if latest.Note != "deleted:owner_tombstone" || latest.Source != assistantwire.ProvenanceSourceOwnerManual || !latest.PinnedOwner {
+		t.Fatalf("erased version marker/owner wrong: %+v", latest)
+	}
+	history, err := realDB.ListArtifactProvenanceHistory(ctx, id, 50)
+	if err != nil {
+		t.Fatalf("list history after erase: %v", err)
+	}
+	if len(history) != 1 || history[0].Version != latestVersion {
+		t.Fatalf("history after erase = %d versions %+v, want only v%d", len(history), history, latestVersion)
+	}
+	staged, err := realDB.ListArtifactProvenanceStaged(ctx, "", 100)
+	if err != nil {
+		t.Fatalf("list staged after erase: %v", err)
+	}
+	for _, s := range staged {
+		if s.ArtifactID == id {
+			t.Fatalf("staged proposal survived forgetting: %+v", s)
+		}
+	}
+}
+
+// assertRollbackBlockedByPurge demands a conflict whose error chain names the purge fence, and proves the rejected
+// call neither touched the device nor changed database state.
+func assertRollbackBlockedByPurge(t *testing.T, pStore provenance.Store, h *fakeHost, id assistantwire.ProvenanceArtifactID, expected, target int64, label string) {
+	t.Helper()
+	ctx := t.Context()
+	h.mu.Lock()
+	opsBefore := len(h.memoryOps)
+	filesBefore := len(h.memoryFiles)
+	h.mu.Unlock()
+	latestBefore, err := pStore.LatestArtifactProvenanceVersion(ctx, id)
+	if err != nil {
+		t.Fatalf("%s: latest before rollback: %v", label, err)
+	}
+
+	rec := doHTTP(h.mux, http.MethodPost, "/api/v1/assistant/provenance/"+string(id)+"/rollback", "full", assistantwire.ProvenanceRollbackRequest{
+		ExpectedVersion: expected, TargetVersion: target,
+	})
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("%s: rollback status=%d body=%s, want 409", label, rec.Code, rec.Body.String())
+	}
+	var body map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("%s: decode conflict body: %v", label, err)
+	}
+	if body["code"] != assistantwire.CodeConflict || !strings.Contains(fmt.Sprint(body["error"]), "memory policy revision revoked") {
+		t.Fatalf("%s: conflict must name the purge fence, body=%s", label, rec.Body.String())
+	}
+
+	h.mu.Lock()
+	opsAfter := len(h.memoryOps)
+	filesAfter := len(h.memoryFiles)
+	h.mu.Unlock()
+	if opsAfter != opsBefore {
+		t.Fatalf("%s: rollback issued %d device op(s) despite purge", label, opsAfter-opsBefore)
+	}
+	if filesAfter != filesBefore {
+		t.Fatalf("%s: device file set changed despite purge: %d -> %d", label, filesBefore, filesAfter)
+	}
+	latestAfter, err := pStore.LatestArtifactProvenanceVersion(ctx, id)
+	if err != nil {
+		t.Fatalf("%s: latest after rollback: %v", label, err)
+	}
+	if latestAfter.Version != latestBefore.Version || latestAfter.ContentDigest != latestBefore.ContentDigest {
+		t.Fatalf("%s: database history changed after rejected rollback: before=%+v after=%+v", label, latestBefore, latestAfter)
 	}
 }
 
