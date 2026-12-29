@@ -1,6 +1,6 @@
 # Avatar (persona)
 
-Here `persona` means the avatar (name / picture / status dot), not a separate product. The bundled catalog contains only **Mochi** (`persona`, the default) and **Milk Frog** (`nwverse`, the hub's downloadable pack). The former Visor, Circuit, Pixel, Facet and Jelly drawings are retired. Their IDs remain reserved only for compatibility; they are not selectable and saved choices display Mochi. Pack manifests and protocol fields retain their `persona` names; see [Naming and configuration](../operations/config.md#naming-and-configuration).
+Here `persona` means the avatar (name / picture / status dot), not a separate product. The bundled catalog contains only **Mochi** (`persona`, the default). **Milk Frog** (`nwverse`) ships in the `custom-looks` extension (`extensions/custom-looks/looks/nwverse/`). The former Visor, Circuit, Pixel, Facet and Jelly drawings are retired. Their IDs remain reserved only for compatibility; they are not selectable and saved choices display Mochi. Pack manifests and protocol fields retain their `persona` names; see [Naming and configuration](../operations/config.md#naming-and-configuration).
 
 An avatar = Persona's **name**, **picture**, the **animated status dot** in Persona's top bar, and the **App icon** (the logo inside the App and the home screen icon), optionally with a **color scheme**.
 You pick it in **Settings › Appearance › Avatar**, and once picked all of these change together: the face and name in the top bar (only the face, top left, in the new shell), the sidebar card, the profile page, the input field's "Ask xxx…",
@@ -16,8 +16,8 @@ An avatar's color scheme is only used when the theme color is set to **Match Ava
 - **Web**: `web/src/views/assistant/MochiFace.tsx` draws the SVG in the `--mochi-*` light / dark colors from `styles.css`. Asleep (offline) on the dark disc it keeps the dark icon's ink outline, a slightly lighter gray body and a lighter shadow, so the body's edge is one step as sharp as awake; a mid-gray outline there sat between the disc and the body and looked blurred (#12090). The closed eyes and the cheek keep their gray, and the light look is unchanged. Web Animations (`face-motion.ts`) stop under Reduce Motion. The selected pack supplies the in-app brand mark; the packaged icon fallback is always Mochi (`web/src/lib/look-icon.ts`).
 - On **Android**, what follows the avatar: the top bar face, the sidebar / chat list, the floating capsule, and the cards in Settings (all through `PersonaFace` / `LocalPersonaPack`). What doesn't: the launcher icon (only Mochi is packaged, see extensions.md ("Avatars")),
   the small notification icon, and the icons of the Quick Settings tile and widgets (`ic_stat`: the system requires monochrome vector resources, so it can only be the packaged image).
-- **Hub built-in avatars**: avatar packs compiled into personad (`server/internal/hub/personas/<id>/`), present on every hub with no manual install; the phone downloads and caches one when it's selected.
-  Currently there is only **Milk Frog** (id `nwverse`): a tiered avatar whose look changes with the user's level on the NWVERSE contribution board, see "Tiered avatars" below.
+- **Hub built-in avatars**: optional avatar packs compiled into personad (`server/internal/hub/personas/<id>/`, empty by default); the phone downloads and caches one when it's selected.
+  **Milk Frog** (id `nwverse`) ships in the `custom-looks` extension (`extensions/custom-looks/looks/nwverse/`): a tiered avatar whose look changes with the user's level on the NWVERSE contribution board, see "Tiered avatars" below.
 - **Other avatars**: placed in `~/.persona/personas/<id>/` on the hub machine; the phone downloads and caches one when it's selected. When the id matches a built-in avatar, the directory wins (to try new artwork on one hub first).
 - **Uploaded avatars** (#2404): made in the apps from an image of the user's own, see "Uploading an image" below. No terminal needed.
 - **Extension avatars** (#3200): an extension declares them in its manifest's `looks`, and the hub serves them as avatar packs (also listed in `/api/v1/personas`); see [extensions.md](../extensions/extensions.md) ("Avatars").
@@ -97,7 +97,7 @@ When the hub also lists `look_uploads_states` (#15449), the owner can customize 
 | Field | Description |
 | --- | --- |
 | `format` | 1. Neither hub nor App accepts any other value (an incompatible format change later bumps it, and old Apps simply don't see new packs) |
-| `id` | `a-z0-9-`, at most 32 characters, matching the directory name. `persona` and the five retired IDs (`persona-visor`, `persona-circuit`, `persona-pixel`, `persona-facet`, `persona-blob`) are reserved and rejected as pack IDs, including extension packs. `nwverse` belongs to the bundled hub pack |
+| `id` | `a-z0-9-`, at most 32 characters, matching the directory name. `persona` and the five retired IDs (`persona-visor`, `persona-circuit`, `persona-pixel`, `persona-facet`, `persona-blob`) are reserved and rejected as pack IDs, including extension packs. `nwverse` ships in the `custom-looks` extension |
 | `name` / `subtitle` | `name` is used in the top bar, sidebar, profile page, and input field; `subtitle` only in Settings |
 | `avatar.sizes` | Side length (pixels) → file, square PNGs. The App picks the smallest one that's big enough for "display points × screen scale" and crops it to a circle. `safe` is the ratio of the circle holding the important content to the inscribed circle (1 = the whole inscribed circle is safe; the script's images are already round) |
 | `dot.size` | Frame side length (pixels). The top bar shows it at 46 pt; 144 px is exactly 48 pt @3x |
@@ -149,9 +149,9 @@ With Milk Frog chosen on the phone (`WatchSync.push(persona:)`), the watch's lis
 
 **On the watch face** (`PetComplication`, a second widget in the watch's WidgetKit extension `PersonaWatchWidgets`, beside the extension widget): circular, corner, rectangular and inline complications show the round face of the state, and the rectangular one its words. The face is still; the frog moves only in the app. The complication needs no network, credentials or strings of its own: after each refresh the watch app writes `WatchPetSnapshot` (state, words, the data's time) and copies the faces into `Pet/` in the watch-only App Group container (`PERSONA_WATCH_APP_GROUP`, read through the `PersonaAppGroup` Info.plist key), and reloads the complication's timeline (kind `pet`, not the extension widget's) only when what the face shows changes or every 20 minutes at most. While the frog is chosen, the app asks watchOS for a background refresh about every 30 minutes. watchOS decides when one comes, so a snapshot older than an hour shows the frog in the rain with "Not updated lately" rather than an old calm. Signing needs nothing beyond the watch group's account steps the extension already has (`docs/operations/release.md` "App Group").
 
-**Where the art lives.** Like the rest of Milk Frog, `pet/` sits in the built-in package and the App bundle has none of it. The watch fetches it directly with the existing `GET /api/v1/personas/nwverse/{file…}`: first `pet/pet.json`, then every file named there, by SHA-256, shown only once all of them are here. Its answer-only token may read exactly `pet/<file>.json|.png` of this package (`answerReads`, #4869); before that the hub refused it with 403, so the frog never showed on a real hub although the mock hub served it. A hub without `pet/` answers 404 and the watch shows no frog. A tier's rev and `bytes` cover only that tier's files, so phones never download `pet/`.
+**Where the art lives.** Like the rest of Milk Frog, `pet/` sits in the `nwverse` look pack inside the `custom-looks` extension (`extensions/custom-looks/looks/nwverse/pet/`) and the App bundle has none of it. The watch fetches it directly with the existing `GET /api/v1/personas/nwverse/{file…}`: first `pet/pet.json`, then every file named there, by SHA-256, shown only once all of them are here. Its answer-only token may read exactly `pet/<file>.json|.png` of this package (`answerReads`, #4869); before that the hub refused it with 403, so the frog never showed on a real hub although the mock hub served it. A hub without `custom-looks` (or without `pet/`) answers 404 and the watch shows no frog. A tier's rev and `bytes` cover only that tier's files, so phones never download `pet/`.
 
-`scripts/assets/make_watch_pet.py SOURCE` uses Pillow to build `pet/` from the finished frames, which stay outside the repo. Each clip is a 288 px animated PNG at 10 to 12 fps. It uses one shared palette and stores the changes between frames while keeping the hold frames. The 128 px faces are indexed PNGs. Together with the manifest, the art adds about 619 KB to `personad` before release compression.
+`scripts/assets/make_watch_pet.py SOURCE` uses Pillow to build `pet/` from the finished frames, which stay outside the repo. Each clip is a 288 px animated PNG at 10 to 12 fps. It uses one shared palette and stores the changes between frames while keeping the hold frames. The 128 px faces are indexed PNGs. Together with the manifest, the art adds about 619 KB to the `custom-looks` extension package before release compression.
 
 For a migration, pass `--from-pet` with a separate copy of the original unquantized pack. This preserves the source delays, loop counts and pixel density. Use the same Pillow and zlib versions for byte-identical builds. New clips should warp or composite a still to keep stationary areas steady.
 
@@ -161,7 +161,7 @@ One avatar with several looks: the hub picks a tier for the phone based on the u
 so old App versions, Android, and the web all work without a new release.
 
 ```
-server/internal/hub/personas/nwverse/
+extensions/custom-looks/looks/nwverse/
   persona.json                     # manifest of the default tier (unhatched) + tiers: old hubs without tiering use it as a plain pack
   tiers/<tier>/persona.json        # this tier's manifest, with files written from the pack root: tiers/<tier>/avatar/64.png …
   tiers/<tier>/avatar/{64,128,256}.png  tiers/<tier>/dot/<state>.png
@@ -335,7 +335,7 @@ Each tier of a **tiered avatar** (Milk Frog) also uses these 8 poses, with all p
 python3 scripts/assets/make_persona.py tiers generate --spec scripts/assets/personas/nwverse.json --work ~/personas/nwverse \
   --model gpt-6-astra --proxy http://127.0.0.1:7897      # all 7 tiers drawn at once, one codex per tier, about 20 minutes
 python3 scripts/assets/make_persona.py tiers build --spec scripts/assets/personas/nwverse.json --work ~/personas/nwverse \
-  --out server/internal/hub/personas/nwverse              # package into the repo, writes <work>/review.html
+  --out extensions/custom-looks/looks/nwverse             # package into the custom-looks extension, writes <work>/review.html
 ```
 
 - **A tier can have its own reference images**: a tier's `refs` replaces the spec's `refs`, and `identity` and `style` switch to wording suited to photos ("the photo is this character; draw from it",

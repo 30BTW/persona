@@ -32,22 +32,14 @@ func TestLegacyExtensionIconFallbackUsesMochi(t *testing.T) {
 	}
 }
 
-func TestBundledLooksOnlyMochiAndMilkFrog(t *testing.T) {
+func TestBundledLooksOnlyMochi(t *testing.T) {
 	h := newTestHub(t)
 	h.builtinLooks = builtinPersonaFS()
 	_, out := call(t, h.routes(), "GET", "/api/v1/looks", h.cfg.Token, "")
-	if len(out["looks"].([]any)) != 2 {
-		t.Fatalf("bundled catalog: %v", out)
+	if len(out["looks"].([]any)) != 1 || lookByID(t, out, "persona") == nil || lookByID(t, out, "nwverse") != nil {
+		t.Fatalf("bundled catalog must only include Mochi without custom-looks: %v", out)
 	}
-	for _, id := range []string{"persona", "nwverse"} {
-		if lookByID(t, out, id) == nil {
-			t.Fatalf("missing %s: %v", id, out)
-		}
-	}
-	t.Log("GET /api/v1/looks: ids=[persona nwverse], current.effective=persona")
-	if lookByID(t, out, "nwverse")["source"] != "hub" {
-		t.Fatalf("Milk Frog must remain a downloadable bundled pack: %v", out)
-	}
+	t.Log("GET /api/v1/looks: ids=[persona], current.effective=persona")
 }
 
 // Old settings retain their timestamp and raw ID, but all clients receive the safe drawing to display.
@@ -99,7 +91,7 @@ func TestRetiredLookIDsCannotBeReclaimed(t *testing.T) {
 			writePersona(t, h.personasDir(), id, personaManifestJSON(id), personaFilesOK())
 			mux := h.routes()
 			_, out := call(t, mux, "GET", "/api/v1/looks", h.cfg.Token, "")
-			if len(out["looks"].([]any)) != 2 || lookByID(t, out, id) != nil || out["current"].(map[string]any)["effective"] != "persona" {
+			if len(out["looks"].([]any)) != 1 || lookByID(t, out, id) != nil || out["current"].(map[string]any)["effective"] != "persona" {
 				t.Fatalf("retired ID reclaimed: %v", out)
 			}
 			srv := httptest.NewServer(mux)

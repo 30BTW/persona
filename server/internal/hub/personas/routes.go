@@ -2,8 +2,9 @@
 // owns the app-facing list/file HTTP API and its wire shape; the hub root keeps package validation, tier selection,
 // extension looks and the look-swap lock behind Deps.
 //
-// The built-in packages live beside this file under personas/nwverse. The hub root embeds those package directories
-// for discovery; this Go file and its README sit directly under personas/ and are not package ids.
+// Built-in packages (if any) would live beside this file under personas/<id>/; none ship compiled in by default
+// (Milk Frog ships in the custom-looks extension). This Go file and its README sit directly under personas/ and are
+// not package ids.
 //
 //persona:layer library
 package personas

@@ -1,4 +1,4 @@
-"""Check the Watch assets that ship in the hub, including every decoded frame."""
+"""Check the Watch pet assets that ship in the custom-looks extension (nwverse), including every decoded frame."""
 
 import hashlib
 from io import BytesIO
@@ -14,7 +14,7 @@ import zlib
 from PIL import Image, ImageDraw, ImageSequence
 
 ROOT = Path(__file__).resolve().parents[2]
-PET = ROOT / "server/internal/hub/personas/nwverse/pet"
+PET = ROOT / "extensions/custom-looks/looks/nwverse/pet"
 GENERATOR = ROOT / "scripts/assets/make_watch_pet.py"
 SIGNATURE = b"\x89PNG\r\n\x1a\n"
 PHYS = struct.pack(">IIB", 0, 1, 0)

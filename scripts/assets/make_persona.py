@@ -1475,7 +1475,7 @@ def main():
     t = tsub.add_parser("build", help="the tiered package from every tier's poses, and <work>/review.html")
     t.add_argument("--spec", required=True)
     t.add_argument("--work", required=True)
-    t.add_argument("--out", required=True, help="the package directory, e.g. server/internal/hub/personas/<id>")
+    t.add_argument("--out", required=True, help="the package directory, e.g. extensions/custom-looks/looks/<id>")
     t.set_defaults(fn=tiers_build)
     p = sub.add_parser("install", help="copy a package to the hub")
     p.add_argument("dir")

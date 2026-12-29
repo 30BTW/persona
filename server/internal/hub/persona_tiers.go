@@ -53,6 +53,7 @@ type personaTierState struct {
 	boards       map[string]*boardCopy
 	saveDeferred bool
 	saveGen      uint64
+	wake         chan struct{} // buffered(1), signals personaTiersLoop when tiered extension looks arrive
 	// http reads the boards (tests: a TLS test server's client).
 	http *http.Client
 }
@@ -80,8 +81,25 @@ func (h *Hub) personaTierKey(id string, t *personaTiers) string {
 	return t.Default
 }
 
+func (h *Hub) personaTiersWake() {
+	h.tiers.mu.Lock()
+	ch := h.tiers.wake
+	h.tiers.mu.Unlock()
+	if ch == nil {
+		return
+	}
+	select {
+	case ch <- struct{}{}:
+	default:
+	}
+}
+
 func (h *Hub) personaTiersLoop(ctx context.Context) {
 	h.loadPersonaTiers(ctx)
+	wake := make(chan struct{}, 1)
+	h.tiers.mu.Lock()
+	h.tiers.wake = wake
+	h.tiers.mu.Unlock()
 	timer := time.NewTimer(personaTiersFirst)
 	defer timer.Stop()
 	for {
@@ -89,6 +107,13 @@ func (h *Hub) personaTiersLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-timer.C:
+		case <-wake:
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
 		}
 		h.refreshPersonaTiers(ctx)
 		timer.Reset(personaTiersEvery)

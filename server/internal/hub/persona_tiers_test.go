@@ -356,21 +356,47 @@ func TestPersonaBuiltinsAndDirectories(t *testing.T) {
 	}
 }
 
-// personad's own packages check out (the generated ones in personas/, if any).
+// personad ships no built-in packs by default; Milk Frog's 7 tiers and Watch pet/ ship in extensions/custom-looks and
+// follow the board once custom-looks is reported.
 func TestPersonaBuiltinsShipped(t *testing.T) {
 	h := newTestHub(t)
 	h.builtinLooks = builtinPersonaFS()
-	for _, id := range h.builtinPersonaIDs() {
-		p, err := openPersona(mustSub(h.builtinLooks, id), id)
-		if err != nil {
-			t.Fatalf("built-in %s: %v", id, err)
+	if ids := h.builtinPersonaIDs(); len(ids) != 0 {
+		t.Fatalf("expected no built-in personas, got %v", ids)
+	}
+	board := newTestBoard(t)
+	h.tiers.http, h.cfg.Personas.GitHubLogin = board.srv.Client(), "me"
+	lp := lookReport(t, customLooksDir(), "nwverse")[0]
+	lp.Files["persona.json"] = []byte(strings.Replace(string(lp.Files["persona.json"]),
+		"https://nwverse.github.io/contribution/data/board.json", board.url(), 1))
+	reportLooks(h, []extwire.LookPackage{lp})
+	p, err := h.personaPackage("nwverse")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tier := range p.m.Tiers.Levels {
+		if _, _, err := p.tierManifest(&tier); err != nil {
+			t.Fatalf("tier %s: %v", tier.Key, err)
 		}
-		if p.m.Tiers != nil {
-			for _, tier := range p.m.Tiers.Levels {
-				if _, _, err := p.tierManifest(&tier); err != nil {
-					t.Fatalf("built-in %s tier %s: %v", id, tier.Key, err)
-				}
-			}
-		}
+	}
+	srv := httptest.NewServer(h.routes())
+	defer srv.Close()
+	if tier, _ := shownTier(t, srv, h.cfg.Token, "nwverse"); tier != "未孵化" {
+		t.Fatalf("default tier = %q, want 未孵化", tier)
+	}
+	board.set(`{"login":"me","level":4,"newbie":{"status":"passed"}}`)
+	h.refreshPersonaTiers(context.Background())
+	if tier, _ := shownTier(t, srv, h.cfg.Token, "nwverse"); tier != "宇宙奶蛙" {
+		t.Fatalf("level 4 tier = %q, want 宇宙奶蛙", tier)
+	}
+	if code, _ := getPersonaFile(t, srv, h.cfg.Token, "nwverse/tiers/cosmic/dot/idle.png"); code != 200 {
+		t.Fatalf("cosmic dot: %d", code)
+	}
+	if code, body := getPersonaFile(t, srv, h.cfg.Token, "nwverse/pet/pet.json"); code != 200 || !strings.Contains(body, `"clips"`) {
+		t.Fatalf("watch pet.json: %d %q", code, body)
+	}
+	reportLooks(h, nil)
+	if code, _ := getPersonaFile(t, srv, h.cfg.Token, "nwverse/pet/pet.json"); code != 404 {
+		t.Fatalf("after disabling custom-looks, watch pet.json = %d, want 404", code)
 	}
 }

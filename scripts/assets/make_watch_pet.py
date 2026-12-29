@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Builds the Apple Watch's Milk Frog (docs/apple/persona.md "The Milk Frog on the watch") into the built-in nwverse package.
+"""Builds the Apple Watch's Milk Frog (docs/apple/persona.md "The Milk Frog on the watch") into the custom-looks nwverse package.
 
   python3 scripts/assets/make_watch_pet.py SOURCE [--from-pet] [--out DIR]
 
@@ -19,7 +19,7 @@ import zlib
 
 from PIL import Image, ImageChops, ImageSequence
 
-OUT = pathlib.Path("server/internal/hub/personas") / "nwverse" / "pet"
+OUT = pathlib.Path("extensions/custom-looks/looks") / "nwverse" / "pet"
 SIZE = 288  # pixels: the page draws it 144 points wide at 2x
 FACE = 128
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"

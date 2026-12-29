@@ -322,7 +322,12 @@ func TestDeviceTokens(t *testing.T) {
 			t.Fatalf("watch GET %s: %d", p, code)
 		}
 	}
-	// The Milk Frog's art reaches the watch through the whole chain, auth and the package's own file check (#4869).
+	// Without custom-looks installed, the watch's pet route answers 404.
+	if code, _ := call(t, mux, "GET", "/api/v1/personas/nwverse/pet/pet.json", watchTok, ""); code != http.StatusNotFound {
+		t.Fatalf("watch GET missing frog: %d, want 404", code)
+	}
+	// Once custom-looks is installed, Milk Frog's art reaches the watch through auth and the package's file check (#4869).
+	reportLooks(h, lookReport(t, customLooksDir(), "nwverse"))
 	if code, pet := call(t, mux, "GET", "/api/v1/personas/nwverse/pet/pet.json", watchTok, ""); code != 200 || pet["clips"] == nil {
 		t.Fatalf("watch GET the frog's manifest: %d %v", code, pet)
 	}

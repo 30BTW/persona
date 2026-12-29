@@ -38,11 +38,10 @@ const (
 	personaMaxTotal = 16 << 20
 )
 
-// builtinPersonas are the looks built into personad: personas/<id>/, the generated packages (scripts/assets/personas).
-// The glob matches each package directory's entries rather than personas/* itself, so the Go route package directly
-// beside the assets is not embedded as a root "package"; the README stays in the embedded root as before.
+// builtinPersonas holds any looks built into personad beside personas/README.md (none by default; Milk Frog ships
+// in the custom-looks extension). Unit tests may still inject packages via h.builtinLooks = fstest.MapFS{...}.
 //
-//go:embed personas/*/* personas/README.md
+//go:embed personas/README.md
 var builtinPersonas embed.FS
 
 var personaIDPattern = lazyre.New(`^[a-z0-9][a-z0-9-]{0,31}$`)
@@ -284,6 +283,9 @@ func (h *Hub) personaInfo(p *personaPackage) (personaInfo, error) {
 			lastErr = fmt.Errorf("tier %s: %w", key, err)
 			h.logf("persona %s: %v", p.id, lastErr)
 			continue
+		}
+		if p.source != nil {
+			raw = personas.StampExtensionManifest(raw, p.source.extension, p.source.name)
 		}
 		names := manifestFiles(m)
 		rev, err := personaRev(p.fsys, "tier:"+key+"\x00"+string(raw), names)

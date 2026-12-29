@@ -17,32 +17,13 @@ import (
 	"github.com/nwverse/persona/server/internal/extwire"
 )
 
-// copyDir copies the example package so a test may change it.
-func copyDir(t *testing.T, from string) string {
+func exampleLooksDir(t *testing.T) string {
 	t.Helper()
 	to := t.TempDir()
-	err := filepath.Walk(from, func(p string, fi os.FileInfo, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, _ := filepath.Rel(from, p)
-		if fi.IsDir() {
-			return os.MkdirAll(filepath.Join(to, rel), 0o755)
-		}
-		b, err := os.ReadFile(p)
-		if err != nil {
-			return err
-		}
-		return os.WriteFile(filepath.Join(to, rel), b, 0o644)
-	})
-	if err != nil {
+	if err := os.CopyFS(to, os.DirFS(filepath.Join("..", "..", "..", "schema", "extension", "examples", "example-looks"))); err != nil {
 		t.Fatal(err)
 	}
 	return to
-}
-
-func exampleLooksDir(t *testing.T) string {
-	return copyDir(t, filepath.Join("..", "..", "..", "schema", "extension", "examples", "example-looks"))
 }
 
 func lookByID(t *testing.T, out map[string]any, id string) map[string]any {
@@ -55,7 +36,8 @@ func lookByID(t *testing.T, out map[string]any, id string) map[string]any {
 	return nil
 }
 
-// lookReport is the example extension's looks as the manager reports them (extwire.Report.Looks), SVGs cleaned.
+func customLooksDir() string { return filepath.Join("..", "..", "..", "extensions", "custom-looks") }
+
 func lookReport(t *testing.T, dir string, ids ...string) []extwire.LookPackage {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join(dir, extension.ManifestFile))
@@ -71,16 +53,9 @@ func lookReport(t *testing.T, dir string, ids ...string) []extwire.LookPackage {
 		if len(ids) > 0 && !slices.Contains(ids, l.ID) {
 			continue
 		}
-		files := map[string][]byte{}
-		for _, f := range l.Files() {
-			b, err := extension.ReadLookFile(dir, f)
-			if err == nil && strings.HasSuffix(f, ".svg") {
-				b, err = extension.CleanSVG(b)
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			files[f] = b
+		files, err := extension.ReadLookPackageFiles(l, dir)
+		if err != nil {
+			t.Fatal(err)
 		}
 		item, _ := json.Marshal(l)
 		out = append(out, extwire.LookPackage{Extension: m.ID, ExtensionName: m.Name, Version: m.Version, Item: item, Files: files})

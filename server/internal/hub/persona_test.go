@@ -155,14 +155,18 @@ func TestPersonasNoDirectory(t *testing.T) {
 	}
 }
 
-// The watch's Milk Frog (#6272) sits in the built-in package without touching it: the package still checks out within
-// its limits, and a phone's rev covers only its tier's files, so the clips never reach a phone's download.
-func TestBuiltinMilkFrogCarriesTheWatchPet(t *testing.T) {
+// Fresh hubs ship no built-in Milk Frog; once custom-looks is reported, nwverse exposes its tiers and watch pet/
+// assets, and a phone's tier rev/bytes cover only its tier's files so clips never reach a phone's download.
+func TestExtensionMilkFrogCarriesTheWatchPet(t *testing.T) {
 	h := newTestHub(t)
 	h.builtinLooks = builtinPersonaFS()
+	if _, err := h.personaPackage("nwverse"); err == nil {
+		t.Fatal("fresh hub must not bundle nwverse")
+	}
+	reportLooks(h, lookReport(t, customLooksDir(), "nwverse"))
 	p, err := h.personaPackage("nwverse")
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || p.source == nil || p.source.extension != "custom-looks" {
+		t.Fatalf("nwverse: %v %+v", err, p)
 	}
 	if _, ok := p.files["pet/pet.json"]; !ok {
 		t.Fatal("no pet/pet.json in the package")
@@ -173,11 +177,7 @@ func TestBuiltinMilkFrogCarriesTheWatchPet(t *testing.T) {
 			pet += size
 		}
 	}
-	info, err := h.personaInfo(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if info.Bytes > p.total-pet {
-		t.Fatalf("a phone's download includes the watch's files: %d of %d, %d of them the pet's", info.Bytes, p.total, pet)
+	if info, err := h.personaInfo(p); err != nil || info.Bytes > p.total-pet {
+		t.Fatalf("phone download includes watch pet: %v %d/%d (pet %d)", err, info.Bytes, p.total, pet)
 	}
 }

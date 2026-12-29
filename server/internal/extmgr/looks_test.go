@@ -7,32 +7,13 @@ import (
 	"testing"
 )
 
-// copyDir copies the example package so a test may change it.
-func copyDir(t *testing.T, from string) string {
+func exampleLooksDir(t *testing.T) string {
 	t.Helper()
 	to := t.TempDir()
-	err := filepath.Walk(from, func(p string, fi os.FileInfo, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, _ := filepath.Rel(from, p)
-		if fi.IsDir() {
-			return os.MkdirAll(filepath.Join(to, rel), 0o755)
-		}
-		b, err := os.ReadFile(p)
-		if err != nil {
-			return err
-		}
-		return os.WriteFile(filepath.Join(to, rel), b, 0o644)
-	})
-	if err != nil {
+	if err := os.CopyFS(to, os.DirFS(filepath.Join("..", "..", "..", "schema", "extension", "examples", "example-looks"))); err != nil {
 		t.Fatal(err)
 	}
 	return to
-}
-
-func exampleLooksDir(t *testing.T) string {
-	return copyDir(t, filepath.Join("..", "..", "..", "schema", "extension", "examples", "example-looks"))
 }
 
 // The example extension's looks go to the hub in the report with the files they name (SVGs cleaned, nothing else of
@@ -124,6 +105,24 @@ func TestExtensionLooksRefused(t *testing.T) {
 		}
 		if code == 200 {
 			t.Errorf("%s: installed (%v)", name, out)
+		}
+	}
+}
+
+func TestCustomLooksReportsMilkFrogTiersAndPet(t *testing.T) {
+	h, _ := extensionTestHub(t)
+	installForTest(t, h, filepath.Join("..", "..", "..", "extensions", "custom-looks"))
+	var found map[string][]byte
+	for _, lp := range h.report().Looks {
+		var id struct{ ID string }
+		_ = jsonUnmarshal(lp.Item, &id)
+		if lp.Extension == "custom-looks" && id.ID == "nwverse" {
+			found = lp.Files
+		}
+	}
+	for _, want := range []string{"persona.json", "tiers/cosmic/persona.json", "pet/pet.json", "pet/idle.png"} {
+		if found == nil || len(found[want]) == 0 {
+			t.Fatalf("custom-looks nwverse missing %s", want)
 		}
 	}
 }

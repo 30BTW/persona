@@ -2,9 +2,9 @@
   "manifest_version": 1,
   "id": "custom-looks",
   "name": "自建形象",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "icon": "assets/icon.png",
-  "description": "六个自建形象：Claude、GPT、包包、大肥鱼、奶娃、Gemini。装好后在设置 › 形象里选。",
+  "description": "七个自建形象：Claude、GPT、包包、大肥鱼、奶娃、Gemini、奶蛙（含 NWVERSE 等级形象与 Apple Watch 宠物）。装好后在设置 › 形象里选。",
   "publisher": "nwverse",
   "tags": [
     "形象"
@@ -344,6 +344,65 @@
             },
             "offline": {
               "file": "looks/gemini/dot/offline.png",
+              "fps": 4
+            }
+          }
+        },
+        "app_icon_fallback": "persona"
+      },
+      {
+        "id": "nwverse",
+        "name": "奶蛙",
+        "names": {
+          "en": "Milk Frog",
+          "ja": "ミルクカエル"
+        },
+        "subtitle": "未孵化",
+        "avatar": {
+          "sizes": {
+            "64": "looks/nwverse/tiers/unhatched/avatar/64.png",
+            "128": "looks/nwverse/tiers/unhatched/avatar/128.png",
+            "256": "looks/nwverse/tiers/unhatched/avatar/256.png"
+          },
+          "safe": 1.0
+        },
+        "colors": {
+          "light": {
+            "primary": "#D8CBB0",
+            "secondary": "#B9AE9C",
+            "accent": "#7A6A52",
+            "bubble": "#996920",
+            "bubble_text": "#FFFFFF"
+          },
+          "dark": {
+            "primary": "#D8CBB0",
+            "secondary": "#B9AE9C",
+            "accent": "#958469",
+            "bubble": "#9A6B21",
+            "bubble_text": "#FFFFFF"
+          }
+        },
+        "dot": {
+          "size": 144,
+          "states": {
+            "idle": {
+              "file": "looks/nwverse/tiers/unhatched/dot/idle.png",
+              "fps": 8
+            },
+            "thinking": {
+              "file": "looks/nwverse/tiers/unhatched/dot/thinking.png",
+              "fps": 8
+            },
+            "working": {
+              "file": "looks/nwverse/tiers/unhatched/dot/working.png",
+              "fps": 10
+            },
+            "needs_you": {
+              "file": "looks/nwverse/tiers/unhatched/dot/needs_you.png",
+              "fps": 6
+            },
+            "offline": {
+              "file": "looks/nwverse/tiers/unhatched/dot/offline.png",
               "fps": 4
             }
           }

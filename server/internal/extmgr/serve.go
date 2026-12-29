@@ -1234,21 +1234,9 @@ func (h *Manager) extensionLooks() []extwire.LookPackage {
 			return
 		}
 		for _, l := range p.Manifest.Looks() {
-			files := map[string][]byte{}
-			ok := true
-			for _, f := range l.Files() {
-				b, err := extension.ReadLookFile(p.Dir, f)
-				if err == nil && strings.HasSuffix(f, ".svg") {
-					b, err = extension.CleanSVG(b)
-				}
-				if err != nil {
-					h.logf("look %s of %s left out: %s: %v", l.ID, p.Record.ID, f, err)
-					ok = false
-					break
-				}
-				files[f] = b
-			}
-			if !ok {
+			files, err := extension.ReadLookPackageFiles(l, p.Dir)
+			if err != nil {
+				h.logf("look %s of %s left out: %v", l.ID, p.Record.ID, err)
 				continue
 			}
 			item, _ := json.Marshal(l)

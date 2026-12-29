@@ -144,6 +144,82 @@ func TestCheckLookFiles(t *testing.T) {
 	}
 }
 
+func TestCustomLooksManifestAndFiles(t *testing.T) {
+	dir := filepath.Join("..", "..", "..", "extensions", "custom-looks")
+	raw, err := os.ReadFile(filepath.Join(dir, ManifestFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	looks := m.Looks()
+	if len(looks) != 7 {
+		t.Fatalf("custom-looks has %d looks, want 7", len(looks))
+	}
+	var sawNW bool
+	for _, l := range looks {
+		files, err := ReadLookPackageFiles(l, dir)
+		if err != nil {
+			t.Fatalf("look %s: %v", l.ID, err)
+		}
+		if l.ID == "nwverse" {
+			sawNW = true
+			for _, want := range []string{"persona.json", "tiers/cosmic/persona.json", "tiers/cosmic/avatar/256.png", "pet/pet.json", "pet/idle.png"} {
+				if _, ok := files[want]; !ok {
+					t.Fatalf("nwverse missing %s", want)
+				}
+			}
+		}
+	}
+	if !sawNW {
+		t.Fatal("custom-looks missing nwverse")
+	}
+}
+
+func TestCheckLookOptionalExtrasRejectTraversalAndSymlinks(t *testing.T) {
+	newLook := func(t *testing.T) (string, LookItem) {
+		t.Helper()
+		dir := t.TempDir()
+		writePNG(t, filepath.Join(dir, "looks", "frog", "a.png"), 64, 64)
+		return dir, LookItem{ID: "frog", Name: "Frog", AppIconFallback: "persona", Avatar: LookAvatar{Sizes: map[string]string{"64": "looks/frog/a.png"}}}
+	}
+	t.Run("tier traversal", func(t *testing.T) {
+		dir, l := newLook(t)
+		_ = os.WriteFile(filepath.Join(dir, "looks", "frog", "persona.json"), []byte(`{
+			"format":1,"id":"frog","name":"Frog",
+			"avatar":{"sizes":{"64":"tiers/a/64.png"}},
+			"dot":{"size":64,"states":{"idle":{"file":"tiers/a/i.png"}}},
+			"tiers":{"source":{"kind":"nwverse-board","url":"https://board.example/b.json"},"default":"a","levels":[{"key":"a","manifest":"../escape.json"}]}
+		}`), 0o644)
+		if err := CheckLookFiles(l, dir); err == nil {
+			t.Fatal("accepted tier manifest path traversal")
+		}
+	})
+	t.Run("pet symlink escape", func(t *testing.T) {
+		dir, l := newLook(t)
+		outside := filepath.Join(t.TempDir(), "idle.png")
+		writePNG(t, outside, 288, 288)
+		petDir := filepath.Join(dir, "looks", "frog", "pet")
+		_ = os.MkdirAll(petDir, 0o755)
+		_ = os.WriteFile(filepath.Join(petDir, "pet.json"), []byte(`{"format":1,"size":288,"clips":{"idle":{"file":"pet/idle.png"}},"faces":{}}`), 0o644)
+		_ = os.Symlink(outside, filepath.Join(petDir, "idle.png"))
+		if err := CheckLookFiles(l, dir); err == nil {
+			t.Fatal("accepted pet symlink escaping package")
+		}
+	})
+	t.Run("pet nested path", func(t *testing.T) {
+		dir, l := newLook(t)
+		petDir := filepath.Join(dir, "looks", "frog", "pet")
+		writePNG(t, filepath.Join(petDir, "sub", "idle.png"), 288, 288)
+		_ = os.WriteFile(filepath.Join(petDir, "pet.json"), []byte(`{"format":1,"size":288,"clips":{"idle":{"file":"pet/sub/idle.png"}},"faces":{}}`), 0o644)
+		if err := CheckLookFiles(l, dir); err == nil {
+			t.Fatal("accepted nested pet/ path")
+		}
+	})
+}
+
 func TestCleanSVG(t *testing.T) {
 	dirty := `<?xml version="1.0"?>
 <!DOCTYPE svg>

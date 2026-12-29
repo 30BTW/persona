@@ -194,10 +194,13 @@ class LooksPackageTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         m = json.loads((tmp / 'extensions' / 'custom-looks' / manifest.NEW).read_text())
         wanted = {p for _, p, _ in manifest.referenced(m)}
-        self.assertEqual(len(wanted - {m.get('icon')}), 54)  # six looks, four avatar sizes and five dot states each
+        self.assertEqual(len(wanted - {m.get('icon')}), 62)  # six 4-size looks (54) + nwverse 3-size default tier (8)
         with tarfile.open(tmp / 'dist' / ('custom-looks-%s.tar.gz' % m['version']), 'r:gz') as t:
             files = {n.name.split('/', 1)[1] for n in t.getmembers() if n.isfile()}
         self.assertLessEqual(wanted, files)
+        self.assertIn('looks/nwverse/persona.json', files)
+        self.assertIn('looks/nwverse/tiers/cosmic/persona.json', files)
+        self.assertIn('looks/nwverse/pet/pet.json', files)
         self.assertFalse([f for f in files if not f.startswith(('looks/', 'assets/')) and f not in (manifest.NEW, manifest.OLD)])
 
 
