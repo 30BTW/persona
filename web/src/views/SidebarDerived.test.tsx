@@ -156,6 +156,60 @@ describe("Sidebar Labs gating (sidebar-derived-nav)", () => {
     expect(panel.querySelector('a[href="/persona/lead"]')).not.toBeNull();
   });
 
+  it.each([true, false])("holds remote spawned arrivals and retags until pointer leave (existing group row: %s)", async (populated) => {
+    const task = { ...conv, session_id: "task", origin: "spawned" };
+    const existing = populated ? [{ ...conv, session_id: "regular", tags: ["Work"] }] : [];
+    profile = {
+      sidebar_derived_nav: true,
+      conversation_groups: [{ tag: "Work", color: "blue" }],
+      conversations: [conv, ...existing, task],
+    };
+    await refreshAssistant();
+    await act(async () => { root.render(<Sidebar route={{ name: "persona" }} onSearch={() => {}} onNewAgent={() => {}} />); });
+    await flush();
+    const sidebar = host.querySelector("[data-sidebar-root]")!;
+    const group = () => sidebar.querySelector('[data-tag-group="Work"]')!;
+    const rows = () => [...group().querySelectorAll("a")].map(a => a.getAttribute("href")).sort();
+    const count = () => group().querySelector("[data-conv-heading] .sr-only")?.textContent;
+    const before = rows();
+    const beforeCount = count();
+    await act(async () => { sidebar.dispatchEvent(new Event("pointerenter")); });
+    profile.conversations = [conv, ...existing, { ...task, tags: ["Work"] }, { ...task, session_id: "new", tags: ["Work"] }];
+    await act(async () => { await refreshAssistant(); });
+    expect(rows()).toEqual(before);
+    expect(count()).toBe(beforeCount);
+    await act(async () => { sidebar.dispatchEvent(new Event("pointerleave")); });
+    expect(rows()).toEqual([...before, "/persona/new", "/persona/task"].sort());
+    expect(count()).toBe(t("conversation-groups.group_count", { name: "Work", count: existing.length + 2 }));
+  });
+
+  it("keeps a local group creation visible through commit without releasing later arrivals", async () => {
+    const task = { ...conv, session_id: "task", origin: "spawned", tags: ["Work"] };
+    const groups = [{ tag: "Work", color: "blue" as const }];
+    profile = { sidebar_derived_nav: true, conversation_groups: [], conversations: [conv, task] };
+    await refreshAssistant();
+    await act(async () => { root.render(<Sidebar route={{ name: "persona" }} onSearch={() => {}} onNewAgent={() => {}} />); });
+    await flush();
+    const sidebar = host.querySelector("[data-sidebar-root]")!;
+    await act(async () => { sidebar.dispatchEvent(new Event("pointerenter")); });
+    await act(async () => { previewGroupWrite(getState().assistant!, groups, []); });
+    await flush();
+    const moved = () => sidebar.querySelector('[data-tag-group="Work"] a[href="/persona/task"]');
+    const link = moved();
+    expect(link).not.toBeNull();
+    profile.conversations = [conv, task, { ...task, session_id: "later" }];
+    await act(async () => { await refreshAssistant(); });
+    expect(sidebar.querySelector('a[href="/persona/later"]')).toBeNull();
+    await act(async () => {
+      patchAssistant({ conversation_groups: groups });
+      clearGroupPreview();
+    });
+    expect(moved()).toBe(link);
+    expect(sidebar.querySelector('a[href="/persona/later"]')).toBeNull();
+    await act(async () => { sidebar.dispatchEvent(new Event("pointerleave")); });
+    expect(sidebar.querySelector('[data-tag-group="Work"] a[href="/persona/later"]')).not.toBeNull();
+  });
+
   it("moves spawned chats between a visible group and Scheduled immediately, even during hover", async () => {
     const child = { ...conv, session_id: "child", origin: "spawned", tags: ["Work"] };
     profile = {
@@ -176,16 +230,25 @@ describe("Sidebar Labs gating (sidebar-derived-nav)", () => {
     expect(tasks().querySelector("span")?.textContent).toBe("2");
     await act(async () => { tasks().click(); });
     expect(rows()).toEqual(["/persona/bare", "/persona/plain"]);
+    await act(async () => { host.querySelector("[data-sidebar-root]")!.dispatchEvent(new Event("pointerenter")); });
     const assistant = getState().assistant!;
     await act(async () => { previewGroupWrite(assistant, undefined, [{ id: "child", tags: [] }]); });
     expect(rows()).toEqual(["/persona/bare", "/persona/child", "/persona/plain"]);
     await act(async () => { panel.querySelector<HTMLButtonElement>('[data-chat-sub-tab="mine"]')!.click(); });
     expect(rows()).toEqual(["/persona/regular"]);
-    await act(async () => { host.querySelector("[data-sidebar-root]")!.dispatchEvent(new Event("pointerenter")); });
     await act(async () => { previewGroupWrite(assistant, undefined, [{ id: "bare", tags: ["Work"] }]); });
     expect(group().querySelectorAll('a[href^="/persona/"]')).toHaveLength(3);
     expect(tasks().querySelector("span")?.textContent).toBe("1");
-    await act(async () => { previewGroupWrite(assistant, [], []); });
+    const moved = () => group().querySelector('a[href="/persona/bare"]');
+    const link = moved();
+    expect(link).not.toBeNull();
+    await act(async () => {
+      profile.conversations = assistant.conversations.map(c => c.session_id === "bare" ? { ...c, tags: ["Work"] } : c);
+      await refreshAssistant();
+      clearGroupPreview();
+    });
+    expect(moved()).toBe(link);
+    await act(async () => { previewGroupWrite(getState().assistant!, [], []); });
     expect(rows()).toEqual(["/persona/regular"]);
     await act(async () => { tasks().click(); });
     expect(rows()).toEqual(["/persona/bare", "/persona/child", "/persona/plain"]);

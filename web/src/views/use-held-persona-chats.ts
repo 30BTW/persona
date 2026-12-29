@@ -41,6 +41,7 @@ export function useHeldPersonaChats(
   treeRunningIds?: ReadonlySet<string>,
   pinnedIds?: ReadonlySet<string>,
   treeNeedsYouIds?: ReadonlySet<string>,
+  holdEmpty = false, // A loaded sidebar can have chats in Tasks but none in Mine.
 ): HeldPersonaChats {
   const timeSort = useSidebarTimeSort();
   const snapshot = useStabilizedTimeSnapshot(
@@ -56,9 +57,11 @@ export function useHeldPersonaChats(
     () => new Map(conversations.map((c): [string, HeldChat] => [c.session_id, { time: c.updated_at, kind: alwaysKind(c, mutes, treeRunningIds?.has(c.session_id), treeNeedsYouIds?.has(c.session_id)) }])),
     [conversations, mutes, treeRunningIds, treeNeedsYouIds],
   );
-  const held = useRef(live);
-  if (!frozen || held.current.size === 0 || (openId !== undefined && live.has(openId) && !held.current.has(openId))) held.current = live;
-  const order = held.current;
+  const held = useRef<typeof live | null>(null);
+  if (!frozen || !held.current || (openId !== undefined && live.has(openId) && !held.current.has(openId))) {
+    held.current = live.size || holdEmpty ? live : null;
+  }
+  const order = held.current ?? live;
 
   const shownConversations = useMemo(
     () => (order === live ? conversations : conversations.filter((c) => order.has(c.session_id) || Boolean(pinnedIds?.has(c.session_id)))),

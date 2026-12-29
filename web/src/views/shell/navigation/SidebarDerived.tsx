@@ -262,13 +262,19 @@ export function SidebarDerived({ route, onSearch: rawOnSearch, onNewAgent, onNav
     [displayedPinnedChats, assistantMachine],
   );
   const taskChats = useTaskChatFallback(allConversations, assistant?.main, background);
-  const groupList = useMemo(() => preview.groups ?? conversationGroups(assistant), [assistant, preview]);
+  const sidebarRoot = useRef<HTMLElement>(null);
+  const chatsHeld = useSidebarEngaged(sidebarRoot);
+  const savedGroups = useMemo(() => conversationGroups(assistant), [assistant]);
+  const groupList = preview.groups ?? savedGroups;
+  const heldMoves = useRef<{ preview: typeof preview; ids: ReadonlySet<string> } | null>(null);
   const visibleGroups = convPlacement.showTagGroups ? groupList : undefined;
-  const { mainline, continuations, tasks, immediateIds } = useMemo(() => {
+  const { mainline, continuations, tasks, movedIds } = useMemo(() => {
     const live = new Map(liveChats.filter((c) => c.assistant && sameManager(c.manager, manager)).map((c) => [c.session_id, c]));
     const current = (c: Session) => ({ ...c, ...live.get(c.session_id) });
     const leaderIds = new Set(leaders);
-    const immediateIds = new Set(displayedPinIds);
+    const movedIds = new Set<string>();
+    const previous = heldMoves.current;
+    const editedGroups = preview.groups && previous?.preview !== preview;
     const mainline: Session[] = [];
     const continuations: Session[] = [];
     const tasks: Session[] = [];
@@ -288,12 +294,21 @@ export function SidebarDerived({ route, onSearch: rawOnSearch, onNewAgent, onNav
       else if (tab === "tasks") tasks.push(current(c));
       else {
         mainline.push(c);
-        // A group edit can move an existing row from Tasks during a hover hold.
-        if (!leader && c.origin?.trim() === "spawned") immediateIds.add(c.session_id);
+        // Only a local move from Tasks may bypass the hold. A pending group creation can outlive unrelated arrivals.
+        if (chatsHeld && !leader && c.origin?.trim() === "spawned" &&
+          (previous?.ids.has(c.session_id) || preview.tags.has(c.session_id) ||
+            (editedGroups && derivedChatTab(c, false, background, taskChats, savedGroups) === "tasks"))) {
+          movedIds.add(c.session_id);
+        }
       }
     }
-    return { mainline, immediateIds, continuations: newestFirst(continuations), tasks: newestFirst(tasks) };
-  }, [allConversations, liveChats, manager, assistant?.main, background, taskChats, leaders, displayedPinIds, orthogonal, visibleGroups, preview.tags]);
+    return { mainline, movedIds, continuations: newestFirst(continuations), tasks: newestFirst(tasks) };
+  }, [allConversations, liveChats, manager, assistant?.main, background, taskChats, leaders, displayedPinIds, orthogonal, visibleGroups, savedGroups, preview, chatsHeld]);
+  // Keep a moved row through preview cleanup, dropping it when it leaves Mine or the hold ends.
+  useLayoutEffect(() => {
+    heldMoves.current = chatsHeld ? { preview, ids: movedIds } : null;
+  }, [chatsHeld, preview, movedIds]);
+  const immediateIds = useMemo(() => movedIds.size ? new Set([...displayedPinIds, ...movedIds]) : displayedPinIds, [displayedPinIds, movedIds]);
   const conversationById = useMemo(
     () => new Map(allConversations.map((c) => [c.session_id, c])),
     [allConversations],
@@ -301,8 +316,6 @@ export function SidebarDerived({ route, onSearch: rawOnSearch, onNewAgent, onNav
   const conversationOf = useCallback((id: string) => conversationById.get(id), [conversationById]);
   const directionNames = useDirectionNames(leaders.map((id) => `${id}\u0000${conversationOf(id)?.title ?? ""}`).join("\u0001"));
   const baseCounts = useLeaderCounts();
-  const sidebarRoot = useRef<HTMLElement>(null);
-  const chatsHeld = useSidebarEngaged(sidebarRoot);
   const mutes = useStore((s) => s.mutes);
   const directionsOrder = useDirectionsOrder();
   const directionSessionsByMachine = useStore((s) => (directionsOrder === "recent" ? s.sessions : null));
@@ -436,6 +449,7 @@ export function SidebarDerived({ route, onSearch: rawOnSearch, onNewAgent, onNav
     treeRunningIds,
     immediateIds,
     treeNeedsYouIds,
+    allConversations.length > 0,
   );
   const canArrangeRecent = !heldMainline.compare;
   const ownChats = recentConversations(
