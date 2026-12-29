@@ -254,8 +254,9 @@ func orphanTestManifest(t *testing.T, id, version string) []byte {
 // orphanTestMarket is a market signing its catalog with a fresh key: the official market's (the compiled-in key
 // swapped for it until the test ends) or a private one's.
 type orphanTestMarket struct {
-	spec, id, key string
-	priv          ed25519.PrivateKey
+	upgrade, replaces string
+	spec, id, key     string
+	priv              ed25519.PrivateKey
 }
 
 func newOrphanTestMarket(t *testing.T, official bool) *orphanTestMarket {
@@ -301,7 +302,7 @@ func (mk *orphanTestMarket) preview(t *testing.T, reg *extension.Registry, raw [
 	if err != nil {
 		t.Fatal(err)
 	}
-	entry := extension.MarketEntry{Manifest: raw, Parsed: m, Packages: []extension.MarketPackage{{URL: srv.URL + "/pkg.tar.gz", SHA256: hex.EncodeToString(sum[:])}}}
+	entry := extension.MarketEntry{Manifest: raw, Parsed: m, Replaces: mk.replaces, Packages: []extension.MarketPackage{{URL: srv.URL + "/pkg.tar.gz", SHA256: hex.EncodeToString(sum[:])}}}
 	payload, err := json.Marshal(extension.MarketIndex{MarketVersion: 1, Name: "Example", Extensions: []extension.MarketEntry{entry}})
 	if err != nil {
 		t.Fatal(err)
@@ -320,7 +321,7 @@ func (mk *orphanTestMarket) preview(t *testing.T, reg *extension.Registry, raw [
 		// As extmgr's market() has it: a private market's keys are its trusted keys; its single pin is cleared on load.
 		market.TrustedKey, market.TrustedKeys = "", []string{mk.key}
 	}
-	return reg.PreviewMarket(t.Context(), market, mk.id, &verified.Index.Extensions[0], "")
+	return reg.PreviewMarket(t.Context(), market, mk.id, &verified.Index.Extensions[0], mk.upgrade)
 }
 
 // A built-in row whose registration was retired has no module-hold entry in the new build. It must still be held

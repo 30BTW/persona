@@ -19,7 +19,7 @@ import (
 func (d *DB) Extensions(ctx context.Context) ([]extension.Record, error) {
 	rows, err := d.pool.Query(ctx, `SELECT id, source, origin, version, previous_version, manifest, granted, granted_digest, enabled,
 		config, remote, disabled_contributions, installed_at, updated_at, market_key, previous_origin, previous_market_key, public_id, previous_id, pack_off, builtin_predecessor, web_bundle_lineage,
- ARRAY(SELECT name FROM plugin_identities WHERE plugin = plugins.id AND name <> COALESCE(NULLIF(public_id, ''), plugins.id) ORDER BY name), package_digest, previous_package_digest, legacy_data_owner
+ ARRAY(SELECT name FROM plugin_identities WHERE plugin = plugins.id AND name <> COALESCE(NULLIF(public_id, ''), plugins.id) ORDER BY name), package_digest, previous_package_digest, legacy_data_owner, predates_owner_proof
  FROM plugins ORDER BY id`)
 	if err != nil {
 		return nil, err
@@ -31,7 +31,7 @@ func (d *DB) Extensions(ctx context.Context) ([]extension.Record, error) {
 		var granted, remote, disabled, packOff []byte
 		var publicID string
 		if err := rows.Scan(&r.ID, &r.Source, &r.Origin, &r.Version, &r.PreviousVersion, &r.Manifest, &granted, &r.GrantedDigest, &r.Enabled,
-			&r.Config, &remote, &disabled, &r.InstalledAt, &r.UpdatedAt, &r.MarketKey, &r.PreviousOrigin, &r.PreviousMarketKey, &publicID, &r.PreviousID, &packOff, &r.BuiltinPredecessor, &r.WebBundleLineage, &r.Aliases, &r.PackageDigest, &r.PreviousPackageDigest, &r.LegacyDataOwner); err != nil {
+			&r.Config, &remote, &disabled, &r.InstalledAt, &r.UpdatedAt, &r.MarketKey, &r.PreviousOrigin, &r.PreviousMarketKey, &publicID, &r.PreviousID, &packOff, &r.BuiltinPredecessor, &r.WebBundleLineage, &r.Aliases, &r.PackageDigest, &r.PreviousPackageDigest, &r.LegacyDataOwner, &r.PredatesOwnerProof); err != nil {
 			return nil, err
 		}
 		if publicID != "" {

@@ -385,6 +385,7 @@ func (r *Registry) Uninstall(ctx context.Context, id string, keepData bool, acto
 		}
 		if stoppedShell {
 			back = snapshotExtension(back)
+			back.Record.PredatesOwnerProof = false
 			back.Record.Enabled, back.Record.Config = false, json.RawMessage(`{}`)
 			back.Record.DisabledContributions, back.Record.PackOff = back.Full.StartsOff(nil, nil), nil
 			back.Record.InstalledAt, back.Record.UpdatedAt = r.revisionAfter(old.Record.InstalledAt), time.Time{}

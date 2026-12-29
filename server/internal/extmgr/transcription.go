@@ -98,19 +98,7 @@ func (h *Manager) TranscriptionDial(ctx context.Context, ref string) (conn *webs
 // or not it is enabled, or switched off). "" is the built-in voice extension's, there while that extension is, or the
 // official package's that took its place; a package installed fresh never is.
 func (h *Manager) IsTranscriptionContribution(ref string) bool {
-	if !h.startedNow() || h.extensions == nil {
-		return false
-	}
-	ps := h.extensions
-	id, cid, ok := ps.transcriptionRef(ref)
-	if !ok {
-		return false
-	}
-	p := ps.reg.Snapshot(id)
-	if p == nil || p.Full == nil || (ref == "" && !ps.voiceDefaultTranscriber(p)) {
-		return false
-	}
-	return slices.Contains(p.Full.Items(transcriptionPoint), cid)
+	return h.TranscriptionInstall(ref) != ""
 }
 
 // TranscriptionInstall is the installation of the extension ref names, "" when it names no installed extension's
@@ -118,13 +106,17 @@ func (h *Manager) IsTranscriptionContribution(ref string) bool {
 // restarts, new when it is uninstalled and installed again (or another extension is installed with its id). The
 // assistant pins the owner's choice to it, so installing an extension never sends it meeting audio.
 func (h *Manager) TranscriptionInstall(ref string) string {
-	if !h.IsTranscriptionContribution(ref) {
+	if !h.startedNow() || h.extensions == nil {
 		return ""
 	}
 	ps := h.extensions
-	id, _, _ := ps.transcriptionRef(ref)
+	id, cid, ok := ps.transcriptionRef(ref)
+	if !ok {
+		return ""
+	}
+	// Resolve eligibility and the owner's pin from the same installation.
 	p := ps.reg.Snapshot(id)
-	if p == nil {
+	if p == nil || p.Full == nil || !slices.Contains(p.Full.Items(transcriptionPoint), cid) || ref == "" && !ps.voiceDefaultTranscriber(p) {
 		return ""
 	}
 	return transcriptionInstallOf(p.Record)
@@ -136,8 +128,7 @@ func (h *Manager) TranscriptionInstall(ref string) string {
 // rename, whose old id resolves to it) and when it was installed, to the microsecond the database keeps
 // (extensionIdentityTimestamp): the install's clock has nanoseconds, so a reload would otherwise move it.
 func transcriptionInstallOf(r extension.Record) string {
-	// The owner explicitly moved this speech provider into the same storage and
-	// permission slot. A fresh package with its public ID still gets a new pin.
+	// Explicit selections follow the same installation. Only the empty reference needs default access.
 	if r.VerifiedBuiltinPredecessor() {
 		return extension.SourceBuiltin + ":" + r.ID
 	}

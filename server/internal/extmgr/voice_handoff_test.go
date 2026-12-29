@@ -33,15 +33,6 @@ import (
 var voicePackageScopes = []string{extwire.ScopeKBRead, extwire.ScopeAgentsRead, extwire.ScopeAgentsControl,
 	extwire.ScopeMachinesRead, extwire.ScopeAssistantAsk}
 
-// voiceEventsTopic is the topic the package's events contribution subscribes to: agent.changed once the hub has it
-// (#17851), else a topic of today's, which leaves the handoff's check the same (it never reads the topics).
-func voiceEventsTopic() string {
-	if extension.EventTopics["agent.changed"] {
-		return "agent.changed"
-	}
-	return "agent.finished"
-}
-
 // voiceLike is a manifest of the built-in voice extension's shape (its id, both contributions, its settings and key),
 // written out so that a build without the module has it too. pkg makes it the official package's (named scopes, the
 // address as its network, a required key), events adds the package's events subscription (which needs the protocol).
@@ -69,7 +60,7 @@ func voiceLike(version string, rt *extension.Runtime, pkg, events bool) *extensi
 		m.Configuration = voicePackageConfig()
 	}
 	if events {
-		subs, _ := json.Marshal([]extension.EventsItem{{ID: "runs", Subscribe: []string{voiceEventsTopic()}}})
+		subs, _ := json.Marshal([]extension.EventsItem{{ID: "runs", Subscribe: []string{"agent.changed"}}})
 		m.Contributes["events"] = subs
 	}
 	return m
@@ -234,6 +225,7 @@ func officialVoiceRow(mid string, predecessor bool, config string) extension.Rec
 		MarketKey: extension.Official.SigningKey, Version: "1.0.0", Manifest: raw, Config: json.RawMessage(config), InstalledAt: at, UpdatedAt: at}
 	if predecessor {
 		r.BuiltinPredecessor, r.PreviousOrigin, r.PreviousVersion = true, "builtin:voice", "test"
+		r.LegacyDataOwner = true
 	}
 	return r
 }
@@ -754,19 +746,15 @@ func storedVoice(t *testing.T, h *Manager) (extension.Record, map[string]string)
 	t.Helper()
 	s := h.store.(*marketTestStore)
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	row, ok := s.rows[voiceExtensionID]
-	secrets := map[string]string{}
-	for k, v := range s.secrets[voiceExtensionID] {
-		secrets[k] = v
-	}
-	s.mu.Unlock()
 	if !ok {
 		t.Fatal("no voice row")
 	}
 	raw, _ := json.Marshal(row)
-	var copied extension.Record
+	copied := extension.Record{LegacyDataOwner: row.LegacyDataOwner, PredatesOwnerProof: row.PredatesOwnerProof}
 	_ = json.Unmarshal(raw, &copied)
-	return copied, secrets
+	return copied, maps.Clone(s.secrets[voiceExtensionID])
 }
 
 // On a build without the module, the built-in voice row an earlier build left is taken over by the official package
@@ -875,42 +863,53 @@ func TestVoiceModulesOffHoldsInstalledProvider(t *testing.T) {
 	}
 }
 
+func TestUnsavedVoiceRequiresMeetingConsent(t *testing.T) {
+	needsVoiceModule(t)
+	h, phone := voiceMarketHub(t)
+	mid := stageOfficialVoice(t, h, phone, voicePackageDir(t, "1.0.0", true, false))
+	handoffVoice(t, h, phone, mid)
+	setUpBuiltinVoice(t, h, true) // first configure and enable it after the package is installed
+	for pass := range 2 {
+		if pass == 1 {
+			restartExtensions(h)
+			reloadMarkets(h)
+		}
+		named := h.TranscriptionInstall("voice/gpt-live")
+		if h.IsTranscriptionContribution("") || h.TranscriptionInstall("") != "" || named != "builtin:voice" {
+			t.Errorf("default %q, explicit %q", h.TranscriptionInstall(""), named)
+		}
+	}
+}
+
 // The default meeting transcription ("") follows the built-in's verified successor on any build, pinned as the
 // built-in's; the official package installed fresh does not get it (installing an extension never sends it meeting
 // audio), and neither does a package of the id from anywhere else.
 func TestDefaultTranscriptionFollowsVoiceSuccessor(t *testing.T) {
 	h, phone, _ := marketHub(t)
 	mid := stageOfficialVoice(t, h, phone, voicePackageDir(t, "1.0.0", false, false))
-	for _, tc := range []struct {
-		name string
-		row  extension.Record
-		want bool
-	}{
-		{"the built-in's successor", officialVoiceRow(mid, true, `{}`), true},
-		{"installed fresh", officialVoiceRow(mid, false, `{}`), false},
-		{"a successor's row with another key", func() extension.Record {
-			r := officialVoiceRow(mid, true, `{}`)
-			r.MarketKey = newMarketKey(t).text
-			return r
-		}(), false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if err := h.store.(extension.Store).PutExtension(context.Background(), tc.row); err != nil {
-				t.Fatal(err)
-			}
-			restartExtensions(h)
-			reloadMarkets(h)
-			if got := h.IsTranscriptionContribution(""); got != tc.want {
-				t.Fatalf("\"\" resolves: %v", got)
-			}
-			if tc.want && h.TranscriptionInstall("") != "builtin:voice" {
-				t.Fatalf("the pin %q", h.TranscriptionInstall(""))
-			}
-			if _, _, _, err := h.beginTranscriber(context.Background(), ""); !errors.Is(err, ErrNoTranscriber) {
-				t.Fatalf("a switched-off provider transcribes: %v", err)
-			}
-		})
+	check := func(row extension.Record, want string) {
+		t.Helper()
+		if err := h.store.(extension.Store).PutExtension(t.Context(), row); err != nil {
+			t.Fatal(err)
+		}
+		restartExtensions(h)
+		reloadMarkets(h)
+		if pin := h.TranscriptionInstall(""); pin != want || h.IsTranscriptionContribution("") != (want != "") {
+			t.Fatalf("default pin %q, want %q", pin, want)
+		}
+		if _, _, _, err := h.beginTranscriber(t.Context(), ""); !errors.Is(err, ErrNoTranscriber) {
+			t.Fatalf("a switched-off provider transcribes: %v", err)
+		}
 	}
+	successor := officialVoiceRow(mid, true, `{}`)
+	check(successor, "builtin:voice")
+	check(officialVoiceRow(mid, false, `{}`), "")
+	successor.LegacyDataOwner = false
+	check(successor, "")
+	successor.PredatesOwnerProof = true
+	check(successor, "builtin:voice")
+	successor.MarketKey = newMarketKey(t).text
+	check(successor, "")
 }
 
 // The report's voice module follows the official package from the handoff on (#16264): its switch and its call

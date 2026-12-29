@@ -1645,9 +1645,16 @@ private actor SlowPut {
             let contributes = transcription.map { #"{"transcription":\#(String(decoding: try! JSONEncoder().encode($0), as: UTF8.self))}"# } ?? "{}"
             return try JSON.decoder.decode(HubExtension.self, from: Data(#"{"id":"\#(id)","name":"\#(id.capitalized)","kind":"x","status":"running","contributes":\#(contributes)}"#.utf8))
         }
-        let builtIn = MeetingTranscriptionSettings.choices([try ext("voice", ["gpt-live"]), try ext("telegram", nil)])
+        let builtIn = MeetingTranscriptionSettings.choices([try ext("voice", ["gpt-live"]), try ext("telegram", nil)], selected: "")
         #expect(builtIn.map(\.ref) == [""] && !MeetingTranscriptionSettings.showsChoice(builtIn))
-        let more = MeetingTranscriptionSettings.choices([try ext("voice", ["gpt-live"]), try ext("example-asr", ["fast", "fast"])])
+        var installed = try ext("voice", ["gpt-live"])
+        installed.source = "installed"
+        let market = MeetingTranscriptionSettings.choices([installed], selected: "")
+        #expect(market.map(\.ref) == ["", "voice/gpt-live"] && MeetingTranscriptionSettings.showsChoice(market))
+        installed.source = "builtin"
+        let restored = MeetingTranscriptionSettings.choices([installed, try ext("example-asr", ["fast"])], selected: "voice/gpt-live")
+        #expect(restored.map(\.ref) == ["", "voice/gpt-live", "example-asr/fast"])
+        let more = MeetingTranscriptionSettings.choices([try ext("voice", ["gpt-live"]), try ext("example-asr", ["fast", "fast"])], selected: "")
         #expect(more.map(\.ref) == ["", "example-asr/fast"] && MeetingTranscriptionSettings.showsChoice(more))
     }
 
@@ -2006,7 +2013,7 @@ private actor SlowPut {
             let contributes = transcription.map { #"{"transcription":["\#($0.joined(separator: #"",""#))"]}"# } ?? "{}"
             return try JSON.decoder.decode(HubExtension.self, from: Data(#"{"id":"\#(id)","name":"\#(name)","kind":"x","status":"running","contributes":\#(contributes)}"#.utf8))
         }
-        let choices = MeetingTranscriptionSettings.choices([try ext("voice", "Voice", ["gpt-live"]), try ext("example-asr", "Example ASR", ["fast", "accurate"])])
+        let choices = MeetingTranscriptionSettings.choices([try ext("voice", "Voice", ["gpt-live"]), try ext("example-asr", "Example ASR", ["fast", "accurate"])], selected: "example-asr/fast")
         #expect(choices.map(\.ref) == ["", "example-asr/fast", "example-asr/accurate"])
         #expect(MeetingTranscriptionSettings.service("", choices: choices) == nil)
         #expect(MeetingTranscriptionSettings.service("example-asr/fast", choices: choices) == "Example ASR")

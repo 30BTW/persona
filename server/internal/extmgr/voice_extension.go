@@ -365,11 +365,10 @@ func (ps *extensions) isVoice(p *extension.Extension) bool {
 	return p != nil && ps.voiceID != "" && p.Record.ID == ps.voiceID && p.Record.Source == extension.SourceBuiltin
 }
 
-// voiceOfficialPackage says whether p is the official voice package that took the built-in's place
-// (Record.VerifiedBuiltinPredecessor): it alone inherits the built-in's default meeting transcription (""), so
-// installing the package fresh never sends it meeting audio.
+// voiceOfficialPackage keeps the default for existing successors and transfers of a saved installation.
+// A new package with only a rollback target needs an explicit selection.
 func (ps *extensions) voiceOfficialPackage(p *extension.Extension) bool {
-	return p != nil && p.Record.VerifiedBuiltinPredecessor() && ps.h.installedModuleProvider(context.Background(), p).Module == voiceExtensionID
+	return p != nil && p.Record.KeepsBuiltinDefaults() && ps.h.installedModuleProvider(context.Background(), p).Module == voiceExtensionID
 }
 
 // voiceDefaultTranscriber is the extension "" (the default meeting transcription) names: the built-in voice

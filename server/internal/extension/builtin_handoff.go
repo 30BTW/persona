@@ -77,6 +77,12 @@ func (row Record) VerifiedLegacyDataOwner() bool {
 	return row.LegacyDataOwner && row.ID == row.StorageKey() && !row.InstalledAt.IsZero() && row.VerifiedBuiltinPredecessor()
 }
 
+// KeepsBuiltinDefaults preserves the default uses of existing verified successors.
+// An installation's age never proves ownership of the built-in's legacy data.
+func (row Record) KeepsBuiltinDefaults() bool {
+	return row.VerifiedLegacyDataOwner() || row.PredatesOwnerProof && row.VerifiedBuiltinPredecessor()
+}
+
 // Stored provenance alone cannot authorize a new handoff. The host also
 // checks the identity and signature of the market before superseding a package.
 func (row Record) hasOfficialMarketKey() bool {

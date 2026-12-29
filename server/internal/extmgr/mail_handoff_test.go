@@ -122,12 +122,12 @@ func TestMailLegacyHistoryRequiresDurableSameInstallOwnership(t *testing.T) {
 	at := time.Now().UTC().Truncate(time.Microsecond)
 	row := extension.Record{
 		ID: mailID, Source: extension.SourceInstalled, Version: "2.0.0", InstalledAt: at,
-		BuiltinPredecessor: true, MarketKey: extension.Official.SigningKey,
+		BuiltinPredecessor: true, PredatesOwnerProof: true, MarketKey: extension.Official.SigningKey,
 		Origin: "market:official/" + mailID,
 	}
 	p := &extension.Extension{Record: row}
 	if mailLegacyHistory(p) {
-		t.Fatal("predecessor marker alone granted legacy history")
+		t.Fatal("a pre-migration default granted legacy history")
 	}
 	// Process state neither grants nor revokes history after the durable commit.
 	p.Record.NewInstallation = true

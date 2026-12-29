@@ -163,7 +163,7 @@ final class MeetingTranscriptionSettings {
         }
         // The extension choice shows only with more than the built-in one; a list that can't be read hides it.
         guard offered, let list = try? await deps.plugins(api) else { return }
-        let next = Self.choices(list)
+        let next = Self.choices(list, selected: values?.extensionRef ?? "")
         if choices != next { choices = next }
         deps.serviceRead(service)
     }
@@ -267,11 +267,12 @@ final class MeetingTranscriptionSettings {
 
     /// The transcription contributions of the hub's extensions, the built-in one first (`""`), then the others in the
     /// order listed. The choice is shown only when there is more than the built-in one (`showsChoice`).
-    static func choices(_ extensions: [HubExtension]) -> [Choice] {
+    static func choices(_ extensions: [HubExtension], selected: String) -> [Choice] {
         var out = [Choice(ref: "", extensionName: extensions.first { $0.id == builtInExtension }?.name ?? "", contribution: "")]
-        for ext in extensions where ext.id != builtInExtension {
+        for ext in extensions {
             for cid in ext.contributes?["transcription"] ?? [] where !cid.isEmpty {
                 let ref = "\(ext.id)/\(cid)"
+                guard ext.id != builtInExtension || ext.source == "installed" || (ext.source == "builtin" && ref == selected) else { continue }
                 if !out.contains(where: { $0.ref == ref }) { out.append(Choice(ref: ref, extensionName: ext.name, contribution: cid)) }
             }
         }
