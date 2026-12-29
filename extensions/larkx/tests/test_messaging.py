@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(__file__)), "src
 
 from larkx_persona.connector import Connector
 from larkx_persona.fixture import FixtureBackend, ME, _message
-from larkx_persona.messaging import PREFIX, start
+from larkx_persona.messaging import EMOJI, PREFIX, message, start
 from larkx_persona.store import Store
 
 
@@ -62,6 +62,69 @@ class MessagingTest(unittest.TestCase):
         self.api("conversations/c_dm/messages?account=other", status=409)
         self.c._signed_in = False
         self.api("conversations", status=401)
+
+    def test_emoji_catalogue_and_quick_reactions_use_the_account(self):
+        def catalogue():
+            return {
+                "emojis": {"CUSTOM": {"label": "Custom Face", "imageUrl": "https://example.invalid/x.png"},
+                           "OK": {"label": "Okay"}},
+                "groups": [{"title": "Mine", "keys": ["CUSTOM", "MISSING", "OK", "CUSTOM"], "imageUrl": "https://example.invalid/y.png"}],
+            }
+
+        self.backend.emoji_catalogue = catalogue
+        self.backend.quick_reactions = lambda: ["CUSTOM", "OK", "CUSTOM"]
+        got = self.api("emojis")
+        self.assertEqual(got, {
+            "emojis": {"CUSTOM": {"label": "Custom Face"}, "OK": {"label": "Okay"}},
+            "groups": [{"title": "Mine", "keys": ["CUSTOM", "OK"]}],
+        })
+        self.assertEqual(self.api("reactions/quick"), {"keys": ["CUSTOM", "OK"]})
+        # Localized labels stay in the picker; message text keeps the static glyph or bracketed key.
+        row = {"id": "m_emoji", "chat": "c_dm", "position": 9, "at": 0, "sender_name": "A", "sender": "u_a",
+               "type": "TEXT", "mine": False, "text": "[表情:OK] [表情:CUSTOM]",
+               "parent": "", "root": "", "media": []}
+        got = message(self.c, row, {})
+        self.assertEqual(got["text"], "👌 [CUSTOM]")
+        self.assertEqual([p["text"] for p in got["parts"] if p["kind"] == "emoji"], ["👌", "[CUSTOM]"])
+
+    def test_emoji_routes_fall_back_to_the_static_list(self):
+        def fail():
+            raise RuntimeError("offline")
+
+        for catalogue in (None, fail, lambda: None, lambda: {}, lambda: {"emojis": {}, "groups": []},
+                          lambda: {"emojis": {"X": {"label": "x"}}, "groups": []}):
+            with self.subTest(catalogue=catalogue):
+                if catalogue is None:
+                    self.backend.__dict__.pop("emoji_catalogue", None)
+                else:
+                    self.backend.emoji_catalogue = catalogue
+                got = self.api("emojis")
+                self.assertEqual(got, {"emojis": {k: {"label": v} for k, v in EMOJI.items()},
+                                       "groups": [{"title": "常用表情", "keys": list(EMOJI)}]})
+        for mru in (None, fail, lambda: None, lambda: [], lambda: ["bad key"]):
+            with self.subTest(mru=mru):
+                if mru is None:
+                    self.backend.__dict__.pop("quick_reactions", None)
+                else:
+                    self.backend.quick_reactions = mru
+                self.assertEqual(self.api("reactions/quick"), {"keys": list(EMOJI)[:6]})
+
+    def test_message_markers_keep_the_static_glyph_even_with_an_account_catalogue(self):
+        def fail(_):
+            raise AssertionError("message text must not use localized catalogue labels")
+
+        c = SimpleNamespace(backend=SimpleNamespace(
+                                cached_emoji_label=fail,
+                                emoji_catalogue=lambda: {"emojis": {"THUMBSUP": {"label": "Thumbs Up"}},
+                                                         "groups": [{"title": "Mine", "keys": ["THUMBSUP"]}]}),
+                            _same_chat_message=lambda chat, parent: None)
+        row = {"id": "m1", "chat": "c1", "position": 1, "at": 0, "sender_name": "A", "sender": "u_a",
+               "type": "TEXT", "mine": False, "text": "[表情:THUMBSUP] [表情:OK] [表情:UNKNOWN]",
+               "parent": "", "root": "", "media": []}
+        got = message(c, row, {})
+        self.assertEqual(got["text"], "👍 👌 [UNKNOWN]")
+        self.assertEqual([p["text"] for p in got["parts"] if p["kind"] == "emoji"],
+                         ["👍", "👌", "[UNKNOWN]"])
 
     def test_writes(self):
         route = "conversations/c_dm/messages"

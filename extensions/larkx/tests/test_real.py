@@ -293,6 +293,279 @@ class OwnerReactionsTest(unittest.TestCase):
         backend._client.api.return_value = None
         self.assertEqual(backend.owner_reactions(["m1"]), {"m1": []})
 
+class EmojiCatalogueTest(unittest.TestCase):
+    def test_quick_reactions_dedupes_caps_and_caches_the_account_mru(self):
+        backend = RealBackend(ROOT, "", "test")
+        backend._client = mock.Mock()
+        now = [1000.0]
+        backend._clock = lambda: now[0]
+        backend._client.api.return_value = {"userMruReactions": [
+            "THUMBSUP", "OK", "THUMBSUP", "", 7, "bad key", "SMILE", "DONE",
+            "HEART", "LAUGH", "CLAP", "PARTY", "SALUTE", "SOB", "THINKING",
+            "GLANCE", "MUSCLE", "COFFEE", "ROSE", "CAKE", "FIRE",
+        ]}
+        got = backend.quick_reactions()
+        self.assertEqual(got, ["THUMBSUP", "OK", "SMILE", "DONE", "HEART", "LAUGH", "CLAP", "PARTY",
+                               "SALUTE", "SOB", "THINKING", "GLANCE"])
+        backend._client.api.assert_called_once_with("reactions.PullUserMRUReactionsRequest", {})
+        now[0] += 3601
+        backend._client.api.return_value = {"userMruReactions": ["OK"]}
+        self.assertEqual(backend.quick_reactions(), ["OK"])
+        self.assertEqual(backend._client.api.call_count, 2)
+
+    def test_quick_reactions_errors_and_empty_answers_are_empty(self):
+        backend = RealBackend(ROOT, "", "test")
+        backend._client = mock.Mock()
+        backend._client.api.side_effect = RuntimeError("offline")
+        self.assertEqual(backend.quick_reactions(), [])
+        backend._client.api.side_effect = None
+        for empty in (None, {}, {"userMruReactions": []}, {"userMruReactions": ["bad key"]}):
+            with self.subTest(empty=empty):
+                backend._client.api.return_value = empty
+                self.assertEqual(backend.quick_reactions(), [])
+
+    def test_emoji_catalogue_parses_resources_and_panel_groups(self):
+        backend = RealBackend(ROOT, "", "test")
+        backend._client = mock.Mock()
+        now = [1000.0]
+        backend._clock = lambda: now[0]
+
+        def api(name, payload):
+            if name == "reactions.PullEmojiResourcesRequest":
+                self.assertEqual(payload, {"currentVersion": 0})
+                return {"emojiResources": [
+                    {"key": "THUMBSUP", "i18nText": {"defaultText": "Thumbs Up"}, "skinKeys": ["THUMBSUP_TONE1"]},
+                    {"key": "OK", "i18nText": {}},
+                    {"key": "GONE", "i18nText": {"defaultText": "Gone"}, "isDeleted": True},
+                    {"key": "", "i18nText": {"defaultText": "Empty"}},
+                    {"key": "BAD KEY", "i18nText": {"defaultText": "Bad"}},
+                    {"key": "SMILE", "i18nText": {"defaultText": "  Smile  "}},
+                    "junk",
+                ]}
+            self.assertEqual(name, "reactions.PullEmojiPanelRequest")
+            self.assertEqual(payload, {})
+            return {"emojisOrder": [
+                {"title": {"defaultVal": "Feishu"}, "keys": [
+                    {"key": "THUMBSUP"}, {"key": "UNKNOWN"}, {"key": "SMILE"}, {"key": "THUMBSUP"}, "junk"]},
+                {"title": {"defaultVal": "Feishu"}, "keys": [{"key": "OK"}]},
+                {"title": {"defaultVal": "More"}, "keys": [{"key": "THUMBSUP_TONE1"}]},
+                {"title": {"defaultVal": ""}, "keys": [{"key": "NOPE"}]},
+                {"title": {"defaultVal": "Empty"}, "keys": []},
+            ]}
+
+        backend._client.api.side_effect = api
+        got = backend.emoji_catalogue()
+        self.assertEqual(got["emojis"], {
+            "THUMBSUP": {"label": "Thumbs Up"},
+            "OK": {"label": "OK"},
+            "SMILE": {"label": "Smile"},
+        })
+        self.assertEqual(got["groups"], [
+            {"title": "Feishu", "keys": ["THUMBSUP", "SMILE"]},
+            {"title": "Custom", "keys": ["OK"]},
+            {"title": "More", "keys": ["THUMBSUP"]},
+        ])
+        self.assertEqual(backend._client.api.call_count, 2)
+        # A second read inside the cache window finishes without another RPC.
+        self.assertIs(backend.emoji_catalogue(), got)
+        self.assertEqual(backend._client.api.call_count, 2)
+        now[0] += 3601
+        backend.emoji_catalogue()
+        self.assertEqual(backend._client.api.call_count, 4)
+
+    def test_emoji_catalogue_keeps_account_panel_titles_and_fills_blank_or_duplicate_ones(self):
+        backend = RealBackend(ROOT, "", "test")
+        backend._client = mock.Mock()
+        backend._clock = lambda: 1000.0
+
+        def api(name, payload):
+            if name == "reactions.PullEmojiResourcesRequest":
+                return {"emojiResources": [
+                    {"key": "SMILE", "i18nText": {"defaultText": "Smile"}},
+                    {"key": "OK", "i18nText": {"defaultText": "Okay"}},
+                    {"key": "DONE", "i18nText": {"defaultText": "Done"}},
+                    {"key": "HEART", "i18nText": {"defaultText": "Heart"}},
+                ]}
+            return {"emojisOrder": [
+                {"title": {"defaultVal": "Frequently Used", "i18nVals": {"zh_cn": "常用"}}, "keys": [{"key": "SMILE"}]},
+                {"title": {"defaultVal": "", "i18nVals": {"zh_cn": "收藏"}}, "keys": [{"key": "OK"}]},
+                {"title": {"defaultVal": "   "}, "keys": [{"key": "DONE"}]},
+                {"title": {"defaultVal": "Frequently Used"}, "keys": [{"key": "HEART"}]},
+            ]}
+
+        backend._client.api.side_effect = api
+        got = backend.emoji_catalogue()
+        self.assertEqual(got["groups"], [
+            {"title": "Frequently Used", "keys": ["SMILE"]},
+            {"title": "收藏", "keys": ["OK"]},
+            {"title": "Feishu", "keys": ["DONE"]},
+            {"title": "Custom", "keys": ["HEART"]},
+        ])
+
+    def test_emoji_caches_do_not_cross_accounts_or_outlive_logout(self):
+        backend = RealBackend(ROOT, "", "test")
+        client = mock.Mock()
+        backend._client = client
+        backend._clock = lambda: 1000.0
+        backend._lark = mock.Mock()
+        backend._lark.LarkClient.return_value = client
+        auth = mock.Mock(user_id="u1")
+        auth.region.label = "Feishu"
+        backend._auth = auth
+
+        def api(name, payload):
+            if name == "reactions.PullEmojiResourcesRequest":
+                return {"emojiResources": [{"key": "SMILE", "i18nText": {"defaultText": "Smile"}}]}
+            if name == "reactions.PullEmojiPanelRequest":
+                return {"emojisOrder": [{"title": {"defaultVal": "Feishu"}, "keys": [{"key": "SMILE"}]}]}
+            return {"userMruReactions": ["SMILE"]}
+
+        client.api.side_effect = api
+        backend._open()
+        self.assertEqual(backend.emoji_catalogue()["groups"][0]["title"], "Feishu")
+        self.assertEqual(backend.quick_reactions(), ["SMILE"])
+        calls = client.api.call_count
+
+        other = mock.Mock(user_id="u2")
+        other.region.label = "Feishu"
+        backend._auth = other
+        backend._open()
+        self.assertIsNone(backend._emoji_cache)
+        backend.emoji_catalogue()
+        backend.quick_reactions()
+        self.assertEqual(client.api.call_count, calls + 3)
+
+        backend._auth.user_id = "u3"
+        backend._save = lambda credentials: None
+        backend._persist()
+        self.assertIsNone(backend._emoji_cache)
+
+        backend.logout()
+        self.assertIsNone(backend._emoji_cache)
+        self.assertIsNone(backend._quick_cache)
+
+    def test_emoji_catalogue_falls_back_to_one_group_when_the_panel_is_unavailable(self):
+        for panel in ("empty", RuntimeError("panel down")):
+            with self.subTest(panel=panel):
+                backend = RealBackend(ROOT, "", "test")
+                backend._client = mock.Mock()
+                backend._clock = lambda: 1000.0
+
+                def api(name, payload, panel=panel):
+                    if name == "reactions.PullEmojiResourcesRequest":
+                        return {"emojiResources": [
+                            {"key": "THUMBSUP", "i18nText": {"defaultText": "Thumbs Up"}},
+                            {"key": "OK", "i18nText": {"defaultText": "Okay"}},
+                        ]}
+                    if isinstance(panel, Exception):
+                        raise panel
+                    return panel
+
+                backend._client.api.side_effect = api
+                got = backend.emoji_catalogue()
+                self.assertEqual(got["groups"], [{"title": "Feishu", "keys": ["THUMBSUP", "OK"]}])
+                self.assertEqual(set(got["emojis"]), {"THUMBSUP", "OK"})
+
+    def test_emoji_catalogue_errors_and_empty_answers_are_empty(self):
+        backend = RealBackend(ROOT, "", "test")
+        backend._client = mock.Mock()
+        backend._client.api.side_effect = RuntimeError("offline")
+        self.assertEqual(backend.emoji_catalogue(), {})
+        backend._client.api.assert_called_once_with("reactions.PullEmojiResourcesRequest", {"currentVersion": 0})
+        backend._client.api.side_effect = None
+        for empty in (None, {}, {"emojiResources": []}, {"emojiResources": [{"key": "GONE", "isDeleted": True}]}):
+            with self.subTest(empty=empty):
+                backend._client.api.return_value = empty
+                self.assertEqual(backend.emoji_catalogue(), {})
+
+    def test_emoji_catalogue_bounds_resources_and_groups(self):
+        backend = RealBackend(ROOT, "", "test")
+        backend._client = mock.Mock()
+        backend._clock = lambda: 1000.0
+        resources = [{"key": "K%d" % i, "i18nText": {"defaultText": "L%d" % i}} for i in range(600)]
+        groups = [{"title": {"defaultVal": "G%d" % i},
+                   "keys": [{"key": "K%d" % j} for j in range(250)]} for i in range(40)]
+
+        def api(name, payload):
+            return {"emojiResources": resources} if name == "reactions.PullEmojiResourcesRequest" else {"emojisOrder": groups}
+
+        backend._client.api.side_effect = api
+        got = backend.emoji_catalogue()
+        self.assertEqual(len(got["emojis"]), 500)
+        self.assertEqual(len(got["groups"]), 30)
+        self.assertEqual(len(got["groups"][0]["keys"]), 200)
+
+    def test_emoji_caches_reject_a_response_that_arrived_after_the_account_switched(self):
+        import threading
+
+        backend = RealBackend(ROOT, "", "test")
+        client = mock.Mock()
+        backend._client = client
+        backend._clock = lambda: 1000.0
+        backend._lark = mock.Mock()
+        backend._lark.LarkClient.return_value = client
+        auth = mock.Mock(user_id="u1")
+        auth.region.label = "Feishu"
+        backend._auth = auth
+        backend._open()
+
+        started, release = threading.Event(), threading.Event()
+        blocked = [True]
+
+        def api(name, payload):
+            if blocked[0]:
+                blocked[0] = False
+                started.set()
+                self.assertTrue(release.wait(5))
+                if name == "reactions.PullUserMRUReactionsRequest":
+                    return {"userMruReactions": ["OLD_MRU"]}
+                if name == "reactions.PullEmojiResourcesRequest":
+                    return {"emojiResources": [{"key": "SMILE", "i18nText": {"defaultText": "Old label"}}]}
+                return {"emojisOrder": [{"title": {"defaultVal": "Old group"}, "keys": [{"key": "SMILE"}]}]}
+            if name == "reactions.PullUserMRUReactionsRequest":
+                return {"userMruReactions": ["NEW_MRU"]}
+            if name == "reactions.PullEmojiResourcesRequest":
+                return {"emojiResources": [{"key": "OK", "i18nText": {"defaultText": "New label"}}]}
+            return {"emojisOrder": [{"title": {"defaultVal": "New group"}, "keys": [{"key": "OK"}]}]}
+
+        client.api.side_effect = api
+
+        # quick_reactions: a u1 fetch in flight must not populate the cache after u2 opens.
+        out = {}
+        worker = threading.Thread(target=lambda: out.__setitem__("quick", backend.quick_reactions()))
+        worker.start()
+        self.assertTrue(started.wait(5))
+        other = mock.Mock(user_id="u2")
+        other.region.label = "Feishu"
+        backend._auth = other
+        backend._open()
+        release.set()
+        worker.join(5)
+        self.assertEqual(out["quick"], ["OLD_MRU"])
+        self.assertIsNone(backend._quick_cache)
+        self.assertEqual(backend.quick_reactions(), ["NEW_MRU"])
+
+        # emoji_catalogue: the same race for a catalogue fetched for u2 while u3 opens.
+        started.clear()
+        release.clear()
+        blocked[0] = True
+        out.clear()
+        worker = threading.Thread(target=lambda: out.__setitem__("catalogue", backend.emoji_catalogue()))
+        worker.start()
+        self.assertTrue(started.wait(5))
+        third = mock.Mock(user_id="u3")
+        third.region.label = "Feishu"
+        backend._auth = third
+        backend._open()
+        release.set()
+        worker.join(5)
+        self.assertEqual(out["catalogue"]["emojis"], {"SMILE": {"label": "Old label"}})
+        self.assertIsNone(backend._emoji_cache)
+        fresh = backend.emoji_catalogue()
+        self.assertEqual(fresh["emojis"], {"OK": {"label": "New label"}})
+        self.assertIs(backend._emoji_cache, fresh)
+
+
     def test_forward_validation_raises_preparation_error_and_normalize_tracks_deleted(self):
         from larkx_persona.real import _validate_forward_cid, _validate_forward_id, normalize
         for bad in ("", "0", "9x"):

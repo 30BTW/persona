@@ -12,6 +12,7 @@ import string
 import subprocess
 import sys
 import tarfile
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -26,6 +27,14 @@ PYPI_INDEX = "https://pypi.org/simple"
 # A connection that lasted this long was fine: the next failure starts the backoff over.
 STEADY_SECONDS = 60
 BACKOFF_MOST = 60
+EMOJI_CACHE_SECONDS = 3600
+EMOJI_CATALOGUE_MOST = 500
+EMOJI_GROUPS_MOST = 30
+EMOJI_GROUP_KEYS_MOST = 200
+EMOJI_LABEL_MOST = 80
+QUICK_REACTIONS_MOST = 12
+EMOJI_KEY = re.compile(r"[a-zA-Z0-9_+-]{1,64}")
+
 # Feishu reports a message's typing status in the reaction list under this pseudo type; it is not an emoji reaction.
 TYPING_REACTION = "Typing"
 
@@ -904,6 +913,23 @@ def _pulled_messages(response):
     return items
 
 
+def _i18n_text(value):
+    """Text from an I18nVal (defaultVal, or its first non-empty i18nVals value) or an I18nText (defaultText)."""
+    if not isinstance(value, dict):
+        return ""
+    candidates = [value.get("defaultVal")]
+    localized = value.get("i18nVals")
+    if isinstance(localized, dict):
+        candidates.extend(localized.values())
+    candidates.append(value.get("defaultText"))
+    for candidate in candidates:
+        if isinstance(candidate, dict):
+            candidate = candidate.get("defaultVal") or candidate.get("defaultText")
+        if isinstance(candidate, str) and candidate.strip():
+            return candidate.strip()
+    return ""
+
+
 class RealBackend:
     Expired = Expired
 
@@ -920,6 +946,12 @@ class RealBackend:
         self._clock = time.monotonic
         self._ws_warning_start = None
         self._ws_warning_counts = {}
+        self._emoji_lock = threading.Lock()
+        self._emoji_cache = None
+        self._emoji_cache_at = 0.0
+        self._quick_cache = None
+        self._quick_cache_at = 0.0
+        self._emoji_account = None
 
     def hook_locale(self):
         """Return (region, locale) for command hook payloads without network calls."""
@@ -1001,8 +1033,32 @@ class RealBackend:
         return HubAuth(Path(os.devnull))
 
     def _persist(self):
+        self._sync_emoji_account(self._account_id())
         if self._save is not None:
             self._save(self._credentials())
+
+    def _account_id(self):
+        auth = self._auth
+        return str(auth.user_id) if auth is not None else None
+
+    def _clear_emoji_caches(self):
+        """Forget the signed-out account's emoji labels and MRU."""
+        with self._emoji_lock:
+            self._emoji_cache = None
+            self._emoji_cache_at = 0.0
+            self._quick_cache = None
+            self._quick_cache_at = 0.0
+            self._emoji_account = None
+
+    def _sync_emoji_account(self, account):
+        """Keep the emoji caches only for the account they were learned from."""
+        with self._emoji_lock:
+            if self._emoji_account != account:
+                self._emoji_cache = None
+                self._emoji_cache_at = 0.0
+                self._quick_cache = None
+                self._quick_cache_at = 0.0
+                self._emoji_account = account
 
     def _credentials(self):
         a = self._auth
@@ -1017,6 +1073,7 @@ class RealBackend:
         """The client for self._auth, and who it is."""
         self._client = self._lark.LarkClient(self._auth)
         user = str(self._auth.user_id)
+        self._sync_emoji_account(user)
         return {"id": user, "name": "%s（用户 …%s）" % (self._auth.region.label, user[-4:])}
 
     def restore(self, saved):
@@ -1061,6 +1118,7 @@ class RealBackend:
         self._auth = None
         self._qr = None
         self._save = None
+        self._clear_emoji_caches()
 
     def listen(self, on_message, on_link, stop):
         """Holds the long connection until stop, reconnecting with a growing wait."""
@@ -1617,6 +1675,114 @@ class RealBackend:
         req.messageId = str(msg_id)
         req.reactionType = key
         self._client._gateway_post(builders.wrap_packet(cmd, req, generate_long_request_id()))
+
+    def quick_reactions(self):
+        """The user's most used reaction keys, in order, from the account's MRU list."""
+        account = self._account_id()
+        self._sync_emoji_account(account)
+        now = self._clock()
+        with self._emoji_lock:
+            if self._quick_cache is not None and now - self._quick_cache_at < EMOJI_CACHE_SECONDS:
+                return list(self._quick_cache)
+        try:
+            resp = self._api_call("reactions.PullUserMRUReactionsRequest", {})
+        except Exception:
+            return []
+        keys = []
+        raw = resp.get("userMruReactions") if isinstance(resp, dict) else None
+        if isinstance(raw, list):
+            for key in raw:
+                if isinstance(key, str) and EMOJI_KEY.fullmatch(key) and key not in keys:
+                    keys.append(key)
+                    if len(keys) >= QUICK_REACTIONS_MOST:
+                        break
+        if not keys:
+            return []
+        with self._emoji_lock:
+            # A response that arrives after a sign-in switch belongs to the previous account and is not cached.
+            if self._emoji_account == account and (account is None or self._account_id() == account):
+                self._quick_cache, self._quick_cache_at = keys, self._clock()
+        return list(keys)
+
+    def emoji_catalogue(self):
+        """The account's emoji keys with labels and panel groups, or {} when unavailable."""
+        account = self._account_id()
+        self._sync_emoji_account(account)
+        now = self._clock()
+        with self._emoji_lock:
+            if self._emoji_cache is not None and now - self._emoji_cache_at < EMOJI_CACHE_SECONDS:
+                return self._emoji_cache
+        catalogue = self._fetch_emoji_catalogue()
+        if not catalogue:
+            return {}
+        with self._emoji_lock:
+            # A response that arrives after a sign-in switch belongs to the previous account and is not cached.
+            if self._emoji_account == account and (account is None or self._account_id() == account):
+                self._emoji_cache, self._emoji_cache_at = catalogue, self._clock()
+        return catalogue
+
+    def _fetch_emoji_catalogue(self):
+        try:
+            resp = self._api_call("reactions.PullEmojiResourcesRequest", {"currentVersion": 0})
+        except Exception:
+            return {}
+        resources = resp.get("emojiResources") if isinstance(resp, dict) else None
+        if not isinstance(resources, list):
+            return {}
+        emojis, aliases = {}, {}
+        for res in resources:
+            if len(emojis) >= EMOJI_CATALOGUE_MOST:
+                break
+            if not isinstance(res, dict) or res.get("isDeleted"):
+                continue
+            key = res.get("key")
+            if not isinstance(key, str) or not EMOJI_KEY.fullmatch(key) or key in emojis:
+                continue
+            text = res.get("i18nText")
+            label = text.get("defaultText") if isinstance(text, dict) else None
+            label = label.strip() if isinstance(label, str) else ""
+            emojis[key] = {"label": (label or key)[:EMOJI_LABEL_MOST]}
+            skins = res.get("skinKeys")
+            if isinstance(skins, list):
+                for skin in skins:
+                    if isinstance(skin, str) and EMOJI_KEY.fullmatch(skin) and skin not in emojis:
+                        aliases.setdefault(skin, key)
+        if not emojis:
+            return {}
+        try:
+            panel = self._api_call("reactions.PullEmojiPanelRequest", {})
+        except Exception:
+            panel = {}
+        groups, titles = [], set()
+        order = panel.get("emojisOrder") if isinstance(panel, dict) else None
+        for group in order if isinstance(order, list) else []:
+            if len(groups) >= EMOJI_GROUPS_MOST:
+                break
+            if not isinstance(group, dict):
+                continue
+            keys = []
+            entries = group.get("keys")
+            for entry in entries if isinstance(entries, list) else []:
+                if len(keys) >= EMOJI_GROUP_KEYS_MOST:
+                    break
+                if not isinstance(entry, dict) or not isinstance(entry.get("key"), str):
+                    continue
+                raw = entry["key"]
+                key = raw if raw in emojis else aliases.get(raw)
+                if key and key not in keys:
+                    keys.append(key)
+            if not keys:
+                continue
+            title = _i18n_text(group.get("title"))
+            if not title or title in titles:
+                title = next((name for name in ("Feishu", "Custom", "More") if name not in titles), "")
+                if not title:
+                    title = "More %d" % len(titles)
+            titles.add(title)
+            groups.append({"title": title[:EMOJI_LABEL_MOST], "keys": keys})
+        if not groups:
+            groups = [{"title": "Feishu", "keys": list(emojis)}]
+        return {"emojis": emojis, "groups": groups}
 
     def create_chat(self, user):
         chat = self._client.create_chat(user)
