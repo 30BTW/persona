@@ -9,11 +9,13 @@ vi.mock("./store", () => {
   const state = {
     outbox: {} as Record<string, import("./outbox").OutboxEntry[]>,
     sessions: {} as Record<string, import("./types").Session[]>,
-    assistant: null as null | { machine_id: string; main?: string; conversations: unknown[] },
+    assistant: null as null | { machine_id: string; main?: string; conversations: import("./types").Session[] },
     features: [] as string[], // a hub without start receipts: the start goes as it always did (lib/assistant-start.ts)
   };
   return {
     getState: () => state,
+    getSession: (mid: string, sid: string) => state.sessions[mid]?.find((s) => s.session_id === sid)
+      ?? state.assistant?.conversations.find((s) => s.machine_id === mid && s.session_id === sid),
     setOutbox: (key: string, list: import("./outbox").OutboxEntry[]) => {
       const outbox = { ...state.outbox };
       if (list.length) outbox[key] = list;
@@ -39,14 +41,18 @@ vi.mock("./edge-auth", async (actual) => ({ ...(await actual<typeof import("./ed
 vi.mock("../ui/atoms", async (actual) => ({ ...(await actual<typeof import("../ui/atoms")>()), toast: vi.fn() }));
 
 import { acceptOutgoing, arrived, canRecoverEdgeAuthToDraft, checkOutbox, conversationSwitching, degradePendingToUnconfirmed, entryReason, FAILED_RETENTION_MS, failureText, forgetOutgoing, discardOutbox, inSendOrder, isFastSettleCommand, keepFailed, keepOutgoing, noteWritten, outboxMessage, outboxWhileLoading, placeFailed, pruneOutboxBefore, registerOutboxRecheck, resetOutboxClaimsForTests, resetRestoredForTests, restoreOutbox, retryCompactionWaiters, retryOutbox, retryOutboxEntry, waitsForCompaction, settle, settleOutbox, SENT_GRACE_MS, startOutboxRechecks, type OutboxEntry } from "./outbox";
+import { receiptRefreshes } from "./outbox";
 import { askPersona, notePendingHandoff, noteSent, queueToSession, sendToSession } from "./outbox-ask";
 import { normalizeWords } from "./echo";
 import {
   IN_DOUBT_AUTO_CHECK_MAX_AGE_MS,
   IN_DOUBT_BACKOFF_BASE_MS,
   IN_DOUBT_MAX_AUTO_CHECKS,
+  canAutoCheckInDoubt,
   inDoubtBackoffMs,
   resendOutbox,
+  runReceiptAction,
+  watchReceipts,
 } from "./outbox-receipts";
 import { askPersona as askPersonaLoaded, askPersonaOfWithContext } from "./ask-persona";
 import { beginMessageSend, messageFeedback, resetMessageFeedback } from "./message-send";
@@ -56,7 +62,7 @@ import { reloadForSignIn } from "./edge-auth";
 import { pickedLauncher, pickedModel, pickLauncher, pickModel } from "./assistant-chat";
 import { chooseManager, resetManagerChoice } from "./manager-choice";
 import { navigate } from "./router";
-import { getState } from "./store";
+import { getState, setOutbox } from "./store";
 import { toast } from "../ui/atoms";
 import { t } from "../i18n";
 import { skillContext, skillDraft, splitSkillDraft } from "./skill-mentions";
@@ -88,6 +94,7 @@ beforeEach(() => {
   vi.stubGlobal("localStorage", { getItem: () => "test" });
   credentialOwner();
   for (const k of Object.keys(outbox())) delete outbox()[k];
+  resetOutboxClaimsForTests();
   (getState() as { assistant: unknown }).assistant = null;
   (getState() as { features: string[] }).features = [];
   vi.clearAllMocks();
@@ -797,13 +804,13 @@ describe("automatic delivery checks", () => {
   const hubHello = () => storeEvents.hub.get("hello")?.forEach((listener) => listener());
   const sendInDoubt = (sid: string, id: string, at = Date.now()) =>
     keepFailed("m", sid, { id, text: "An uncertain message", images: [], at }, new ApiError(502, "Delivery unknown", { delivered: "unknown" }));
-  const receipt = (sid: string, id: string, state: string) =>
-    response({ id, kind: "message", target: { path: `/api/v1/sessions/m/${sid}/messages` }, state });
+  const receipt = (sid: string, id: string, state: string, extra: object = {}) =>
+    response({ id, kind: "message", target: { path: `/api/v1/sessions/m/${sid}/messages` }, state, ...extra });
   let stop: () => void;
 
   beforeEach(async () => {
     vi.useFakeTimers();
-    page.visibilityState = "hidden";
+    page.visibilityState = "visible";
     vi.stubGlobal("document", page);
     vi.stubGlobal("window", browser);
     vi.stubGlobal("navigator", { onLine: true });
@@ -813,6 +820,7 @@ describe("automatic delivery checks", () => {
 
   afterEach(() => {
     stop();
+    vi.unstubAllEnvs();
     vi.useRealTimers();
   });
 
@@ -901,6 +909,577 @@ describe("automatic delivery checks", () => {
     const picture = { id: "pic", text: "Is the example report ready", images: [{ mime: "image/png", data: "AAAA" }], at };
     expect(arrived(picture, [{ id: "line-1", text: `${note}\n\n${picture.text}`, images: [], ts }])).toBe(false);
     expect(arrived({ ...picture, text: "" }, [{ id: "line-1", text: note, images: [], ts }])).toBe(false);
+  });
+
+  const autoSources = ["watcher", "turn finished"] as const;
+  async function queueThird(source: typeof autoSources[number]) {
+    const storage = new Map<string, string>();
+    vi.stubGlobal("localStorage", { getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value), removeItem: (key: string) => storage.delete(key) });
+    setToken("test");
+    const network = { onLine: true };
+    vi.stubGlobal("navigator", network);
+    const held = new Map<string, (reply: ReturnType<typeof response>) => void>();
+    const fetcher = vi.fn((path: string, _init?: RequestInit) => {
+      const id = path.split("/").at(-1)!;
+      if (id === "third") return Promise.resolve(receipt("a", id, "done"));
+      return new Promise<ReturnType<typeof response>>((resolve) => held.set(id, resolve));
+    });
+    vi.stubGlobal("fetch", fetcher);
+    const cooling = { checkFailed: true as const, autoCheckCount: 1, nextAutoCheckAt: Date.now() + 1_000 };
+    for (const id of source === "watcher" ? ["first", "second", "third"] : ["first", "second"]) sendInDoubt("a", id);
+    setOutbox("m/a", outbox()["m/a"].map((e) => ({ ...e, ...cooling })));
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect([...held.keys()]).toEqual(["first", "second"]);
+    let turnCheck: ReturnType<typeof checkOutbox> | undefined;
+    if (source === "turn finished") {
+      setOutbox("m/a", [...outbox()["m/a"], entry({ id: "third", state: "failed", inDoubt: true,
+        unconfirmedEcho: true, at: Date.now() - 2_000, ...cooling })]);
+      // The turn-finished effect supplies the observed end time, unlike the explicit Check button.
+      turnCheck = checkOutbox("m", "a", "third", Date.now());
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fetcher).toHaveBeenCalledTimes(2);
+    }
+    return { cooling, fetcher, network, turnCheck, release: () => {
+      for (const [id, reply] of held) reply(receipt("a", id, "done", { model_input: "read" }));
+    } };
+  }
+
+  const pauses = ["hidden", "offline", "logout", "disposed", "hidden then visible"] as const;
+  const queueCases = autoSources.flatMap((source) => pauses
+    .filter((pause) => source === "turn finished" || pause !== "hidden then visible").map((pause) => [source, pause] as const));
+  it.each(queueCases)("%s does not dispatch the waiting third receipt after going %s", async (source, how) => {
+    const { cooling, fetcher, network, turnCheck, release } = await queueThird(source);
+    if (how === "hidden" || how === "hidden then visible") {
+      page.visibilityState = "hidden";
+      page.dispatchEvent(new Event("visibilitychange"));
+    }
+    if (how === "hidden then visible") {
+      page.visibilityState = "visible";
+      page.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(250);
+      expect(fetcher).toHaveBeenCalledTimes(2);
+    }
+    if (how === "offline") { network.onLine = false; browser.dispatchEvent(new Event("offline")); }
+    if (how === "logout") setToken("");
+    if (how === "disposed") stop();
+    release();
+    await vi.advanceTimersByTimeAsync(500);
+    if (turnCheck) expect(await turnCheck).toBe("stale");
+    if (how !== "hidden then visible") expect(fetcher).toHaveBeenCalledTimes(2);
+    if (how === "logout") { expect(outbox()["m/a"]).toBeUndefined(); return; }
+    if (how !== "hidden then visible") expect(outbox()["m/a"].find((e) => e.id === "third")).toMatchObject(cooling);
+    if (how === "hidden") { page.visibilityState = "visible"; page.dispatchEvent(new Event("visibilitychange")); }
+    if (how === "offline") { network.onLine = true; browser.dispatchEvent(new Event("online")); }
+    if (how === "disposed") stop = startOutboxRechecks();
+    await vi.advanceTimersByTimeAsync(250);
+    expect(fetcher.mock.calls.map(([path, init]) => [path.split("/").at(-1), init?.method ?? "GET"]))
+      .toEqual([["first", "GET"], ["second", "GET"], ["third", "GET"]]);
+  });
+
+  it.each(["visibility changes", "watcher restarts"])("retires a turn-finished check waiting on its older read when %s", async (change) => {
+    let release!: (reply: ReturnType<typeof response>) => void;
+    const fetcher = vi.fn(() => Promise.resolve(receipt("a", "third", "pending")))
+      .mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }));
+    vi.stubGlobal("fetch", fetcher);
+    sendInDoubt("a", "third");
+    setOutbox("m/a", outbox()["m/a"].map((e) => ({ ...e, checkFailed: true, autoCheckCount: 1 })));
+    await vi.advanceTimersByTimeAsync(251);
+    expect(fetcher).toHaveBeenCalledOnce();
+    const check = checkOutbox("m", "a", "third", Date.now());
+    if (change === "visibility changes") {
+      page.visibilityState = "hidden";
+      page.dispatchEvent(new Event("visibilitychange"));
+      page.visibilityState = "visible";
+      page.dispatchEvent(new Event("visibilitychange"));
+    } else {
+      stop();
+      stop = startOutboxRechecks();
+      await vi.advanceTimersByTimeAsync(0);
+    }
+    release(receipt("a", "third", "pending"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await check).toBe("stale");
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(outbox()["m/a"][0].autoCheckCount).toBe(1); // The retired read delivered no conclusive receipt.
+  });
+
+  const manualCases = autoSources.flatMap((source) => (["stop", "sign out", "replace login"] as const).map((action) => [source, action] as const));
+  it.each(manualCases)("keeps manual Check independent of a queued %s check on %s", async (source, action) => {
+    const { fetcher, release, turnCheck } = await queueThird(source);
+    const third = outbox()["m/a"].find((e) => e.id === "third")!;
+    const manual = runReceiptAction("m", "a", third, false, false);
+    stop();
+    if (action !== "stop") setToken("");
+    if (action === "replace login") {
+      setPairedToken("replacement");
+      setOutbox("m/a", [{ ...third }]);
+    }
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    await manual;
+    if (turnCheck) expect(await turnCheck).toBe("stale");
+    expect(fetcher.mock.calls.map(([path, init]) => [path.split("/").at(-1), init?.method ?? "GET"]))
+      .toEqual(action === "stop" ? [["first", "GET"], ["second", "GET"], ["third", "GET"]] : [["first", "GET"], ["second", "GET"]]);
+    if (action === "stop") expect(toast).toHaveBeenCalledWith(t("lib-outbox.delivered_unread"), "info");
+    else expect(toast).not.toHaveBeenCalled();
+  });
+
+  const retryCases = (["watcher", "turn finished", "manual"] as const).flatMap((source) =>
+    (["hidden then visible", "offline then online", "watcher restarts", "login changes", "logout in another tab"] as const)
+      .map((change) => [source, change] as const));
+  it.each(retryCases)("honors the %s receipt lifetime during production transport retries when %s", async (source, change) => {
+    vi.stubEnv("MODE", "production");
+    const storage = new Map<string, string>();
+    vi.stubGlobal("localStorage", { getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value), removeItem: (key: string) => storage.delete(key) });
+    setToken("test");
+    const network = { onLine: true };
+    vi.stubGlobal("navigator", network);
+    const fetcher = vi.fn((_path: string, _init: RequestInit) => Promise.resolve(receipt("a", "retry", "done")))
+      .mockResolvedValueOnce(response({ error: "Bad gateway" }, 502));
+    vi.stubGlobal("fetch", fetcher);
+    sendInDoubt("a", "retry");
+    const [original] = outbox()["m/a"];
+    setOutbox("m/a", [{ ...original, autoCheckCount: 1 }]);
+    const [before] = outbox()["m/a"];
+    await vi.advanceTimersByTimeAsync(0);
+    let check: ReturnType<typeof checkOutbox> | undefined;
+    if (source === "watcher") await vi.advanceTimersByTimeAsync(250);
+    else check = checkOutbox("m", "a", "retry", source === "turn finished" ? Date.now() : undefined);
+    await vi.advanceTimersByTimeAsync(100); // The actual transport retry is due in 150-300 ms.
+    expect(fetcher).toHaveBeenCalledOnce();
+    const signal = fetcher.mock.calls[0][1].signal;
+    if (change === "hidden then visible") {
+      page.visibilityState = "hidden";
+      page.dispatchEvent(new Event("visibilitychange"));
+      page.visibilityState = "visible";
+      page.dispatchEvent(new Event("visibilitychange"));
+    } else if (change === "offline then online") {
+      network.onLine = false;
+      browser.dispatchEvent(new Event("offline"));
+      network.onLine = true;
+      browser.dispatchEvent(new Event("online"));
+    } else if (change === "watcher restarts") {
+      stop();
+      stop = startOutboxRechecks();
+    } else if (change === "login changes") {
+      setPairedToken("replacement");
+    } else {
+      storage.clear();
+      browser.dispatchEvent(new Event("storage"));
+    }
+    const changedOwner = change === "login changes" || change === "logout in another tab";
+    const retired = source !== "manual" || changedOwner;
+    await vi.advanceTimersByTimeAsync(210); // Past the transport retry, before the watcher's recovery debounce.
+    expect(fetcher).toHaveBeenCalledTimes(retired ? 1 : 2);
+    expect(signal?.aborted).toBe(retired);
+    if (check) expect(await check).toBe(retired ? "stale" : "unread");
+    if (retired) {
+      if (changedOwner) expect(outbox()["m/a"]).toBeUndefined();
+      else expect(outbox()["m/a"][0]).toBe(before); // No attempt or failure state was recorded.
+      stop();
+      if (changedOwner) {
+        setToken("replacement");
+        sendInDoubt("a", "retry");
+      }
+      expect(await checkOutbox("m", "a", "retry")).toBe("unread");
+      expect(fetcher).toHaveBeenCalledTimes(2);
+    }
+    expect(fetcher.mock.calls.every(([path, init]) => path === "/api/v1/ops/retry" && (init.method ?? "GET") === "GET")).toBe(true);
+  });
+
+  function restoreForPendingCheck() {
+    const id = crypto.randomUUID();
+    setOutbox("m/a", [entry({ id, at: Date.now(), restored: true, state: "failed", inDoubt: true })]);
+    return id;
+  }
+
+  it.each(["pending wait", "old transport"])("restarts receipt checks without outside signals after %s", async (held) => {
+    const id = restoreForPendingCheck();
+    let release!: () => void;
+    const fetcher = vi.fn((_path: string, _init: RequestInit) => Promise.resolve(receipt("a", id, "done", { model_input: "read" })))
+      .mockImplementationOnce(() => held === "pending wait" ? Promise.resolve(receipt("a", id, "pending"))
+        : new Promise((resolve) => { release = () => resolve(receipt("a", id, "pending")); }));
+    vi.stubGlobal("fetch", fetcher);
+    await vi.advanceTimersByTimeAsync(250);
+    expect(fetcher).toHaveBeenCalledOnce();
+    stop();
+    stop = startOutboxRechecks();
+    if (held === "old transport") {
+      await vi.advanceTimersByTimeAsync(300); // A replacement scan has skipped the locked entry.
+      expect(fetcher).toHaveBeenCalledOnce();
+      release();
+    }
+    await vi.advanceTimersByTimeAsync(250);
+    expect(fetcher.mock.calls.map(([path, init]) => [path, init.method ?? "GET"]))
+      .toEqual([[`/api/v1/ops/${id}`, "GET"], [`/api/v1/ops/${id}`, "GET"]]);
+    expect(outbox()["m/a"]).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each(["hidden", "stopped"])("clears the pending receipt timer when the watcher is %s", async (change) => {
+    const id = restoreForPendingCheck();
+    const fetcher = vi.fn(() => Promise.resolve(receipt("a", id, "pending")));
+    vi.stubGlobal("fetch", fetcher);
+    await vi.advanceTimersByTimeAsync(250);
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(1);
+    if (change === "stopped") stop();
+    else {
+      page.visibilityState = "hidden";
+      page.dispatchEvent(new Event("visibilitychange"));
+    }
+    await vi.advanceTimersByTimeAsync(0);
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(outbox()["m/a"][0].autoCheckCount).toBeUndefined();
+  });
+
+  it("keeps explicit Check available when automatic checks are paused", async () => {
+    stop();
+    page.visibilityState = "hidden";
+    const fetcher = vi.fn(() => Promise.resolve(receipt("a", "manual", "done")));
+    vi.stubGlobal("fetch", fetcher);
+    sendInDoubt("a", "manual");
+    expect(await checkOutbox("m", "a", "manual", Date.now())).toBe("stale");
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(await checkOutbox("m", "a", "manual")).toBe("unread");
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(outbox()["m/a"][0]).toMatchObject({ delivered: true });
+  });
+
+  it("rechecks a gateway error at the backoff deadline without an external signal", async () => {
+    page.visibilityState = "visible";
+    const reload = vi.fn();
+    mountedRecheck("m", "a", reload);
+    const fetcher = vi.fn((_url: string, _init: RequestInit) => Promise.resolve(receipt("a", "first", "done")))
+      .mockResolvedValueOnce(response(null, 502));
+    vi.stubGlobal("fetch", fetcher);
+    sendInDoubt("a", "first");
+    await vi.advanceTimersByTimeAsync(250);
+    expect(fetcher).toHaveBeenCalledOnce();
+    reload.mockClear();
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(fetcher).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fetcher.mock.calls.map(([, init]) => init.method ?? "GET")).toEqual(["GET", "GET"]);
+    expect(outbox()["m/a"][0]).toMatchObject({ delivered: true });
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
+  it("keeps checking a plain gateway failure after a nonterminal unknown receipt", async () => {
+    const fetcher = vi.fn(() => Promise.resolve(receipt("a", "first", "done")))
+      .mockResolvedValueOnce(receipt("a", "first", "unknown"));
+    vi.stubGlobal("fetch", fetcher);
+    keepFailed("m", "a", { id: "first", text: "A lost gateway response", images: [], at: Date.now() }, new ApiError(502, "Bad Gateway", {}));
+    await vi.advanceTimersByTimeAsync(250);
+    expect(outbox()["m/a"][0]).toMatchObject({ checkFailed: true, autoCheckCount: 1 });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(outbox()["m/a"][0]).toMatchObject({ delivered: true });
+  });
+
+  it("rereads a delivered but unread message on focus until its exact transcript echo comes", async () => {
+    page.visibilityState = "visible";
+    const fetcher = vi.fn(() => Promise.resolve(receipt("a", "first", "done")));
+    vi.stubGlobal("fetch", fetcher);
+    sendInDoubt("a", "first");
+    await vi.advanceTimersByTimeAsync(250);
+    expect(outbox()["m/a"][0]).toMatchObject({ delivered: true });
+    await vi.advanceTimersByTimeAsync(5_000);
+    const reload = vi.fn(() => settleOutbox("m", "a", [{ id: "echo", client_msg_id: "first", text: "An uncertain message", images: [] }]));
+    mountedRecheck("m", "a", reload);
+    browser.dispatchEvent(new Event("focus"));
+    await vi.advanceTimersByTimeAsync(250);
+    expect(reload).toHaveBeenCalledOnce();
+    expect(outbox()["m/a"]).toBeUndefined();
+  });
+
+  it("rereads only the open transcript after expiry and keeps a real failure without an echo", async () => {
+    page.visibilityState = "visible";
+    const absent = "11111111-1111-4111-8111-111111111111";
+    const fetcher = vi.fn((url: string) => Promise.resolve(url.endsWith(absent)
+      ? response({ code: "not_found", error: "no such operation" }, 404)
+      : receipt("a", "first", "unknown", { terminal: true })));
+    vi.stubGlobal("fetch", fetcher);
+    sendInDoubt("a", "first");
+    sendInDoubt("a", absent);
+    await vi.advanceTimersByTimeAsync(250);
+    expect(outbox()["m/a"][0]).toMatchObject({ autoCheckStopped: true });
+    expect(outbox()["m/a"][1]).toMatchObject({ inDoubt: false, state: "failed" });
+    const reload = vi.fn(() => settleOutbox("m", "a", [{ id: "echo", client_msg_id: "first", text: "An uncertain message", images: [] }]));
+    const wrongChat = vi.fn();
+    mountedRecheck("m", "a", reload);
+    mountedRecheck("m", "other", wrongChat);
+    page.visibilityState = "hidden";
+    page.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(21 * 60_000);
+    hubHello();
+    await vi.advanceTimersByTimeAsync(250);
+    expect(reload).not.toHaveBeenCalled();
+    page.visibilityState = "visible";
+    page.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(250);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(reload).toHaveBeenCalledOnce();
+    expect(wrongChat).not.toHaveBeenCalled();
+    expect(outbox()["m/a"].map((e) => e.id)).toEqual([absent]);
+  });
+
+  it.each(["visible", "unread echo", "unread without echo", "hidden unread", "unread different owner",
+    "hidden", "different owner", "signed out", "no watcher", "same watcher", "another stopped row"])(
+    "hands a late settled receipt to the current watcher when %s", async (scenario) => {
+      const storage = new Map<string, string>();
+      vi.stubGlobal("localStorage", { getItem: (key: string) => storage.get(key) ?? null,
+        setItem: (key: string, value: string) => storage.set(key, value), removeItem: (key: string) => storage.delete(key) });
+      setToken("test");
+      const ids = scenario === "visible" ? ["first", "second"] : ["first"];
+      const keepsBubble = ["unread without echo", "hidden unread", "unread different owner"].includes(scenario);
+      const replies: (() => void)[] = [];
+      const fetcher = vi.fn((path: string, _init: RequestInit) => new Promise<ReturnType<typeof response>>((resolve) => {
+        const id = path.split("/").at(-1)!;
+        const reply = () => resolve(receipt("a", id, "done", keepsBubble || scenario === "unread echo" ? {} : { model_input: "read" }));
+        if (replies.length >= ids.length) reply();
+        else replies.push(reply);
+      }));
+      vi.stubGlobal("fetch", fetcher);
+      const refresh = vi.fn(), other = vi.fn();
+      mountedRecheck("m", "a", refresh);
+      mountedRecheck("m", "other", other);
+      ids.forEach((id) => sendInDoubt("a", id));
+      if (scenario === "unread echo") setOutbox("m/a", [{ ...outbox()["m/a"][0], inChat: "already shown" }]);
+      await vi.advanceTimersByTimeAsync(250);
+      expect(replies).toHaveLength(ids.length);
+      if (scenario !== "same watcher") stop();
+      if (scenario !== "no watcher" && scenario !== "same watcher") {
+        stop = startOutboxRechecks();
+        await vi.advanceTimersByTimeAsync(300); // The new watcher scans before the old receipt is released.
+        expect(fetcher).toHaveBeenCalledTimes(ids.length);
+      }
+      const hidden = ["hidden", "hidden unread", "different owner", "unread different owner", "signed out", "another stopped row"].includes(scenario);
+      if (hidden) {
+        page.visibilityState = "hidden";
+        page.dispatchEvent(new Event("visibilitychange"));
+      }
+      if (scenario === "another stopped row") setOutbox("m/a", [...outbox()["m/a"],
+        entry({ id: "kept", state: "failed", inDoubt: true, autoCheckStopped: true, at: Date.now() })]);
+      replies.forEach((reply) => reply());
+      await vi.advanceTimersByTimeAsync(250);
+      expect(outbox()["m/a"]?.map((e) => e.id) ?? []).toEqual(keepsBubble ? ids : scenario === "another stopped row" ? ["kept"] : []);
+      if (keepsBubble) expect(outbox()["m/a"][0]).toMatchObject({ state: "failed", inDoubt: true, delivered: true });
+      if (hidden || scenario === "no watcher") {
+        expect(refresh).not.toHaveBeenCalled();
+        expect(vi.getTimerCount()).toBe(0);
+      }
+      if (scenario === "no watcher") stop = startOutboxRechecks();
+      const changedOwner = scenario === "different owner" || scenario === "unread different owner" || scenario === "signed out";
+      if (changedOwner) {
+        if (scenario === "signed out") setToken("");
+        setPairedToken("replacement");
+        mountedRecheck("m", "a", refresh); // Make stale delivery visible even after old registrations are cleared.
+      }
+      if (hidden) {
+        page.visibilityState = "visible";
+        page.dispatchEvent(new Event("visibilitychange"));
+      }
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(refresh).toHaveBeenCalledTimes(changedOwner ? 0 : 1);
+      expect(other).not.toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(0);
+      expect(fetcher.mock.calls.map(([path, init]) => [path, init.method ?? "GET"]))
+        .toEqual(ids.map((id) => [`/api/v1/ops/${id}`, "GET"]));
+    },
+  );
+
+  it.each(["staggered", "single", "slow", "hidden", "stopped", "new owner"])(
+    "bounds a same-chat receipt batch when %s", async (scenario) => {
+      const storage = new Map<string, string>();
+      vi.stubGlobal("localStorage", { getItem: (key: string) => storage.get(key) ?? null,
+        setItem: (key: string, value: string) => storage.set(key, value), removeItem: (key: string) => storage.delete(key) });
+      setToken("test");
+      const ids = scenario === "single" ? ["first"] : ["first", "second"];
+      const replies = new Map<string, () => void>();
+      const fetcher = vi.fn((path: string, _init: RequestInit) => new Promise<ReturnType<typeof response>>((resolve) => {
+        const id = path.split("/").at(-1)!;
+        replies.set(id, () => resolve(receipt("a", id, "done", { model_input: "read" })));
+      }));
+      vi.stubGlobal("fetch", fetcher);
+      const refresh = vi.fn();
+      mountedRecheck("m", "a", refresh);
+      ids.forEach((id) => sendInDoubt("a", id));
+      await vi.advanceTimersByTimeAsync(250);
+      expect([...replies.keys()]).toEqual(ids);
+      replies.get("first")!();
+      await vi.advanceTimersByTimeAsync(0);
+      if (scenario === "single") {
+        expect(refresh).toHaveBeenCalledOnce();
+        expect(vi.getTimerCount()).toBe(0);
+        return;
+      }
+      await vi.advanceTimersByTimeAsync(35);
+      const beforeSecond = refresh.mock.calls.length;
+      if (scenario === "slow") await vi.advanceTimersByTimeAsync(95);
+      const atCap = refresh.mock.calls.length;
+      if (scenario === "hidden") { page.visibilityState = "hidden"; page.dispatchEvent(new Event("visibilitychange")); }
+      if (scenario === "stopped") stop();
+      if (scenario === "new owner") {
+        setPairedToken("replacement");
+        mountedRecheck("m", "a", refresh);
+      }
+      replies.get("second")!();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(vi.getTimerCount()).toBe(0);
+      if (scenario === "hidden") {
+        expect(refresh).not.toHaveBeenCalled();
+        page.visibilityState = "visible";
+        page.dispatchEvent(new Event("visibilitychange"));
+      }
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(refresh).toHaveBeenCalledTimes(scenario === "slow" ? 2 : scenario === "stopped" || scenario === "new owner" ? 0 : 1);
+      expect(beforeSecond).toBe(0);
+      if (scenario === "slow") expect(atCap).toBe(1);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(fetcher.mock.calls.map(([path, init]) => [path, init.method ?? "GET"]))
+        .toEqual(ids.map((id) => [`/api/v1/ops/${id}`, "GET"]));
+    },
+  );
+
+  it("defers the final transcript read if a receipt settles the last entry while hidden", async () => {
+    let respond!: (value: ReturnType<typeof response>) => void;
+    vi.stubGlobal("fetch", vi.fn(() => new Promise((resolve) => { respond = resolve; })));
+    const reload = vi.fn();
+    mountedRecheck("m", "a", reload);
+    sendInDoubt("a", "first");
+    await vi.advanceTimersByTimeAsync(250);
+    page.visibilityState = "hidden";
+    page.dispatchEvent(new Event("visibilitychange"));
+    respond(receipt("a", "first", "done", { model_input: "read" }));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(outbox()["m/a"]).toBeUndefined();
+    expect(reload).not.toHaveBeenCalled();
+    page.visibilityState = "visible";
+    page.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(250);
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
+  it("rereads a direction transcript when its assistant session turns idle", async () => {
+    page.visibilityState = "visible";
+    const dir = { machine_id: "m", session_id: "a", status: "working", state: "working" };
+    (getState() as { assistant: unknown }).assistant = { machine_id: "m", conversations: [dir] };
+    const fetcher = vi.fn(() => Promise.resolve(receipt("a", "first", "done")));
+    vi.stubGlobal("fetch", fetcher);
+    sendInDoubt("a", "first");
+    await vi.advanceTimersByTimeAsync(5_250);
+    const reload = vi.fn();
+    mountedRecheck("m", "a", reload);
+    dir.status = dir.state = "idle";
+    storeEvents.changes.forEach((listener) => listener());
+    await vi.advanceTimersByTimeAsync(250);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
+  it.each(["credentials change", "the watcher is disposed"])("drops a late refresh when %s", async (reason) => {
+    stop();
+    page.visibilityState = "visible";
+    sendInDoubt("a", "first");
+    let answer!: (result: "unread") => void;
+    const read = vi.fn(() => new Promise<"unread">((resolve) => { answer = resolve; }));
+    const reload = vi.fn();
+    stop = watchReceipts(read, reload, () => true, () => false, new Set());
+    await vi.advanceTimersByTimeAsync(250);
+    expect(read).toHaveBeenCalledOnce();
+    if (reason === "credentials change") {
+      const storage = new Map<string, string>();
+      vi.stubGlobal("localStorage", { getItem: (key: string) => storage.get(key) ?? "test",
+        setItem: (key: string, value: string) => storage.set(key, value), removeItem: (key: string) => storage.delete(key) });
+      setPairedToken("test");
+    } else stop();
+    answer("unread");
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(reload).not.toHaveBeenCalled();
+    expect(read).toHaveBeenCalledOnce();
+  });
+
+  it("rejects an expired automatic check even if no watcher has persisted the stop", () => {
+    const at = Date.now();
+    const cooling = entry({ state: "failed", at, inDoubt: true, autoCheckCount: 1 });
+    expect(canAutoCheckInDoubt(cooling, at + 20 * 60_000 - 1)).toBe(true);
+    expect(canAutoCheckInDoubt(cooling, at + 20 * 60_000)).toBe(false);
+  });
+
+  it("matches seeded receipt lifecycle traces against the event oracle", async () => {
+    stop(); // Install the same production watcher with a deterministic transport for each trace.
+    const seeds = [0x502, 0x1ab9, 0x7ea, 0x9347, 0xc03d, 0x3bd2];
+    type Step = ["tick", number, ...string[]] | ["hide" | "show" | "offline" | "online" | "focus" | "dispose"];
+    for (const seed of seeds) {
+      const first = 400 + seed % 900, second = first + 301 + (seed >>> 4) % 800;
+      const now = Date.now();
+      const cooling = (id: string, delay: number) => entry({ id, at: now, state: "failed", inDoubt: true,
+        checkFailed: true, autoCheckCount: 1, nextAutoCheckAt: now + delay });
+      const both = { "m/b": [cooling("b", second)], "m/a": [cooling("a", first)] };
+      const traces: [string, Record<string, OutboxEntry[]>, Step[]][] = [
+        ["two deadlines", both, [["tick", first - 1, "refresh:b", "refresh:a"], ["tick", 1, "read:a", "refresh:a"],
+          ["tick", second - first - 1], ["tick", 1, "read:b", "refresh:b"]]],
+        ["hidden", both, [["hide"], ["tick", second + 1], ["show"],
+          ["tick", 250, "read:b", "read:a", "refresh:b", "refresh:a"]]],
+        ["offline", both, [["offline"], ["focus"], ["tick", second + 1], ["online"],
+          ["tick", 250, "read:b", "read:a", "refresh:b", "refresh:a"]]],
+        ["expired, exhausted and stopped", {
+          "m/a": [{ ...cooling("a", first), at: now - 20 * 60_000 }],
+          "m/b": [{ ...cooling("b", second), autoCheckCount: 8 }],
+          "m/c": [{ ...cooling("c", first), delivered: true, autoCheckStopped: true, nextAutoCheckAt: undefined }],
+        }, [["tick", 250, "refresh:a", "refresh:b", "refresh:c"],
+          ["tick", second], ["focus"], ["tick", 250], ["focus"], ["tick", 250],
+          ["tick", 5_000, "refresh:a", "refresh:b", "refresh:c"], ["tick", 5_000]]],
+        ["already delivered", { "m/a": [{ ...cooling("a", first), delivered: true, nextAutoCheckAt: undefined }] },
+          [["tick", 250, "read:a", "refresh:a"], ["tick", second + 1]]],
+        ["definite refusal", { "m/a": [entry({ id: "a", state: "failed", newId: true, inDoubt: false })] }, [["tick", second]]],
+        ["disposed", both, [["dispose"], ["tick", second + 1], ["focus"], ["tick", 250]]],
+      ];
+      for (const [name, rows, steps] of traces) {
+        const base = Date.now();
+        getState().outbox = Object.fromEntries(Object.entries(rows).map(([key, list]) => [key, list.map((e) => ({ ...e,
+          at: base + e.at - now, nextAutoCheckAt: e.nextAutoCheckAt === undefined ? undefined : base + e.nextAutoCheckAt - now,
+        }))]));
+        page.visibilityState = "visible";
+        const network = { onLine: true };
+        vi.stubGlobal("navigator", network);
+        const observed: string[] = [], expected: string[] = [];
+        const dispose = watchReceipts(async (mid, sid, id) => {
+          observed.push(`read:${id}`);
+          await Promise.resolve();
+          const key = `${mid}/${sid}`;
+          if (!outbox()[key]?.find((e) => e.id === id)?.delivered) {
+            receiptRefreshes.add(key); // The read adapter records the first delivery before publishing the row change.
+            setOutbox(key, []);
+          }
+          return "unread";
+        }, (key) => { observed.push(`refresh:${key.slice(2)}`); }, (e) => Boolean(e.inDoubt), () => false, new Set());
+        try {
+          for (const step of steps) {
+            switch (step[0]) {
+              case "tick": expected.push(...step.slice(2) as string[]); await vi.advanceTimersByTimeAsync(step[1]); break;
+              case "hide": case "show":
+                page.visibilityState = step[0] === "hide" ? "hidden" : "visible";
+                page.dispatchEvent(new Event("visibilitychange")); break;
+              case "offline": case "online":
+                network.onLine = step[0] === "online"; browser.dispatchEvent(new Event(step[0])); break;
+              case "focus": browser.dispatchEvent(new Event("focus")); break;
+              case "dispose": dispose(); break;
+            }
+            expect(observed, `${seed}: ${name}, ${step[0]} at ${Date.now() - base}ms`).toEqual(expected);
+          }
+        } finally {
+          dispose();
+        }
+      }
+    }
   });
 
   // The hub stamps every receipt with one clock (client_ops.created_at), whatever the computers' clocks say.
@@ -1149,7 +1728,7 @@ describe("automatic delivery checks", () => {
     expect(outbox()["m/a"].map((e) => e.id)).toEqual([second]);
   });
 
-  it("tries an inconclusive receipt again on a later recovery after backoff", async () => {
+  it("does not bypass an inconclusive receipt's cooldown when recovering early", async () => {
     sendInDoubt("a", "first");
     const fetcher = vi.fn((_input: string, _init: RequestInit) => Promise.resolve(receipt("a", "first", "done")))
       .mockResolvedValueOnce(receipt("a", "first", "pending"));
@@ -1163,9 +1742,9 @@ describe("automatic delivery checks", () => {
     await vi.advanceTimersByTimeAsync(250);
     expect(fetcher).toHaveBeenCalledTimes(1);
 
-    await vi.advanceTimersByTimeAsync(IN_DOUBT_BACKOFF_BASE_MS);
-    hubHello();
-    await vi.advanceTimersByTimeAsync(250);
+    await vi.advanceTimersByTimeAsync(IN_DOUBT_BACKOFF_BASE_MS - 251);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
     expect(outbox()["m/a"][0]).toMatchObject({ state: "failed", inDoubt: true, delivered: true, checkFailed: true });
     expect(outbox()["m/a"][0].autoCheckCount).toBeUndefined();
     expect(outbox()["m/a"][0].autoCheckStopped).toBeUndefined();
@@ -1277,14 +1856,12 @@ describe("automatic delivery checks", () => {
     // Walk through attempts 2..IN_DOUBT_MAX_AUTO_CHECKS, verifying early signals are throttled.
     for (let attempt = 2; attempt <= IN_DOUBT_MAX_AUTO_CHECKS; attempt++) {
       const wait = inDoubtBackoffMs(attempt - 1);
-      await vi.advanceTimersByTimeAsync(wait - 500);
+      await vi.advanceTimersByTimeAsync(wait - 251);
       hubHello();
       await vi.advanceTimersByTimeAsync(250);
       expect(fetcher).toHaveBeenCalledTimes(attempt - 1);
 
-      await vi.advanceTimersByTimeAsync(250);
-      hubHello();
-      await vi.advanceTimersByTimeAsync(250);
+      await vi.advanceTimersByTimeAsync(1);
       expect(fetcher).toHaveBeenCalledTimes(attempt);
     }
 

@@ -476,6 +476,7 @@ export function resetOutboxClaimsForTests() {
   claimedBy.clear();
   lastUsers.clear();
   wentInIds.clear();
+  receiptRefreshes.clear();
 }
 
 /** Drops what the transcript now has and degrades un-echoed accepted sends past SENT_GRACE_MS into unconfirmed bubbles.
@@ -1166,8 +1167,18 @@ export interface ClientOperation {
 
 /** "unread": delivered, and nothing says the model read it. */
 export type OutboxCheck = "applied" | "unread" | "not_applied" | "unknown" | "unavailable" | "stale";
-const checks = new WeakMap<OutboxEntry, { at: number; run: Promise<OutboxCheck> }>();
+const checks = new WeakMap<OutboxEntry, { at: number; auto: boolean; run: Promise<OutboxCheck> }>();
 const rechecks = new Map<string, Set<() => void>>();
+export type ReceiptGate = (() => boolean) & { signal: AbortSignal };
+/** Terminal receipts owe one transcript read per chat, even after the last outbox row or watcher is gone. */
+export const receiptRefreshes = new Set<string>();
+let receiptWatcher: { capture: (entry: OutboxEntry) => ReceiptGate; wake: (entry: OutboxEntry) => void } | undefined;
+
+/** Share the current lazy watcher's lifetime and wake it when an older read releases its slot. */
+export function bindAutomaticReceiptChecks(watcher: NonNullable<typeof receiptWatcher>): () => void {
+  receiptWatcher = watcher;
+  return () => { if (receiptWatcher === watcher) receiptWatcher = undefined; };
+}
 
 /** Every mounted view of a conversation receives late Check refreshes, including for a Check started before a leave
  *  and return. Each cleanup removes only its own registration, leaving other mounted views registered. */
@@ -1208,31 +1219,49 @@ const awaitsReceipt = (e: OutboxEntry): boolean =>
 /** The messages a reload brought back whose receipt this page asked for by itself. */
 const asked = new Set<string>();
 
-function readDelivery(mid: string, sid: string, id: string, refreshTranscript: boolean, since = 0, auto = false): Promise<OutboxCheck> {
+function readDelivery(mid: string, sid: string, id: string, refreshTranscript: boolean, since = 0, canStart?: ReceiptGate): Promise<OutboxCheck> {
   const key = outboxKey(mid, sid);
   const entry = list(key).find((x) => x.id === id);
   if (!entry || !awaitsReceipt(entry)) return Promise.resolve("stale");
-  if (since && entry.asked && entry.asked.at >= since) return Promise.resolve("stale");
+  if (since) {
+    if (entry.asked && entry.asked.at >= since) return Promise.resolve("stale");
+    canStart ??= receiptWatcher?.capture(entry);
+    if (!canStart) return Promise.resolve("stale");
+  }
+  if (canStart?.() === false) return Promise.resolve("stale");
   const existing = checks.get(entry);
-  // a read that began earlier can answer with what was true then: ask again after it
-  if (existing) return existing.at >= since ? existing.run : existing.run.then(() => readDelivery(mid, sid, id, refreshTranscript, since, auto));
+  if (existing) {
+    const fresh = existing.at >= since;
+    const manualFallback = !canStart && refreshTranscript && existing.auto;
+    if (fresh && !canStart && !manualFallback) return existing.run;
+    const owner = credentialOwner();
+    return existing.run.then((result) => {
+      if (credentialOwner() !== owner || canStart?.() === false) return "stale";
+      // An older read can predate the turn ending. A manual Check can also outlive a cancelled automatic read.
+      if (fresh && (!manualFallback || result !== "stale")) return result;
+      return readDelivery(mid, sid, id, refreshTranscript, since, canStart);
+    });
+  }
   const at = Date.now();
   const token = getToken(), tokenOwner = credentialOwner();
   const current = () => credentialOwner() === tokenOwner && getToken() === token && list(key).find((x) => x.id === id) === entry;
   const run = (async (): Promise<OutboxCheck> => {
     const receipts = await import("./outbox-receipts").catch(() => undefined);
-    const verdict = current() && await receipts?.readReceipt(mid, sid, entry, { token, tokenOwner, isAuthContextCurrent: current }, auto || since > 0);
-    if (!current()) return "stale";
-    if (refreshTranscript) refreshOutboxTranscript(key);
-    if (!current()) return "stale";
+    const verdict = current() ? await receipts?.readReceipt(mid, sid, entry, { token, tokenOwner, isAuthContextCurrent: current }, canStart) : undefined;
+    if (!current() || verdict?.result === "stale") return "stale";
     // it went in, and either the model read it or its words are in the chat already
     if (verdict && (verdict.gone || (entry.inChat !== undefined && verdict.patch?.delivered && !verdict.patch.cancelled))) {
+      // Record the read before write notifies the current watcher that the last row may be gone.
+      receiptRefreshes.add(key);
       wentInIds.add(id);
       settleMessageEcho(mid, sid, id);
       write(key, list(key).filter((e) => e.id !== id));
       return "applied";
     }
-    const asked = { at, ok: Boolean(verdict) && verdict !== false && verdict?.result !== "unavailable" && !verdict?.open };
+    if ((canStart || !refreshTranscript) && !entry.delivered && verdict?.patch?.delivered) receiptRefreshes.add(key);
+    else if (refreshTranscript) refreshOutboxTranscript(key);
+    if (!current()) return "stale";
+    const asked = { at, ok: Boolean(verdict && verdict.result !== "unavailable" && !verdict.open) };
     if (verdict && verdict.patch) {
       update(key, id, { ...verdict.patch, asked });
       return verdict.result;
@@ -1243,8 +1272,11 @@ function readDelivery(mid: string, sid: string, id: string, refreshTranscript: b
     setOutbox(key, list(key).map((e) => e === entry ? { ...e, asked, checkFailed: result === "unread" ? e.checkFailed : true } : e));
     return result;
   })();
-  checks.set(entry, { at, run });
-  const forget = () => checks.delete(entry);
+  checks.set(entry, { at, auto: Boolean(canStart), run });
+  const forget = () => {
+    checks.delete(entry);
+    if (current()) receiptWatcher?.wake(entry);
+  };
   void run.then(forget, forget);
   return run;
 }
@@ -1255,12 +1287,12 @@ export function startOutboxRechecks(): () => void {
   let loading = false;
   let stopWatching: (() => void) | undefined;
   const start = () => {
-    if (loading || !Object.values(getState().outbox).some((entries) => entries.some(awaitsReceipt))) return;
+    if (loading || (!receiptRefreshes.size && !Object.values(getState().outbox).some((entries) => entries.some(awaitsReceipt)))) return;
     loading = true;
     void import("./outbox-receipts").then(({ watchReceipts }) => {
       if (!active) return;
       unsubscribe();
-      stopWatching = watchReceipts((mid, sid, id, refresh) => readDelivery(mid, sid, id, refresh, 0, true), refreshOutboxTranscript, awaitsReceipt, (entry) => checks.has(entry), asked);
+      stopWatching = watchReceipts((mid, sid, id, canStart) => readDelivery(mid, sid, id, false, 0, canStart), refreshOutboxTranscript, awaitsReceipt, (entry) => checks.has(entry), asked);
     }, () => { loading = false; });
   };
   const unsubscribe = subscribe(start);
@@ -1372,6 +1404,7 @@ onConversationDeleted((mid, sid) => {
 const credentialChanged = credentialChangeTracker();
 onCredentialChange(() => {
   // Keep durable words/op ids for recovery, but no private memory or in-page restore marks cross a credential boundary.
+  receiptRefreshes.clear();
   const clearImages = credentialChanged();
   // One that stood behind a line of the chat is not brought back as unsent: the line can be its own.
   for (const [key, entries] of Object.entries(getState().outbox)) {

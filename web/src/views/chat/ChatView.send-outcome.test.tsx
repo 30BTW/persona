@@ -17,7 +17,7 @@ vi.hoisted(() => {
 vi.mock("../../lib/panel", async (importOriginal) => ({ ...await importOriginal<typeof import("../../lib/panel")>(), usePanel: () => null }));
 
 const store = await import("../../lib/store");
-const { setToken } = await import("../../lib/api");
+const { ApiError, setToken } = await import("../../lib/api");
 const outbox = await import("../../lib/outbox");
 const outboxAsk = await import("../../lib/outbox-ask");
 const { t } = await import("../../i18n");
@@ -43,6 +43,8 @@ let stopRechecks: () => void;
 let receipt: (id: string) => Response | Promise<Response>;
 let asked: string[];
 let firstPage: Promise<void> | undefined;
+let interceptItems: ((reply: Response) => Promise<Response>) | undefined;
+let messagePosts: number;
 let seq: number;
 
 async function settled(ms = 0) {
@@ -67,8 +69,12 @@ async function open(older = false) {
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const op = /\/ops\/([^/?]+)/.exec(String(input));
     if (op) { asked.push(op[1]); return receipt(op[1]); }
-    if (/\/items\?/.test(String(input))) await firstPage;
-    return hub.fetch(input, init);
+    const path = String(input);
+    if (init?.method === "POST" && path.endsWith("/messages")) messagePosts++;
+    if (/\/items\?/.test(path)) await firstPage;
+    const reply = await hub.fetch(input, init);
+    return interceptItems && path.includes(`/sessions/${MID}/${SID}/items?`) && !path.includes("meta_only=")
+      ? interceptItems(reply) : reply;
   });
   await act(async () => { store.connect(); });
   await settled();
@@ -172,7 +178,8 @@ beforeEach(() => {
   setToken("tok");
   receipt = RECEIPTS["no such send"];
   asked = [];
-  firstPage = went = undefined;
+  firstPage = went = interceptItems = undefined;
+  messagePosts = 0;
   seq = 14;
   stopRechecks = outbox.startOutboxRechecks();
   host = document.createElement("div");
@@ -749,6 +756,83 @@ describe("the same words in the chat take nothing from what a failed send says",
   });
 });
 
+describe("receipt recovery at a request boundary", () => {
+  it.each(["same chat", "another chat", "signed out"])("handles an old in-flight transcript in %s", async (destination) => {
+    await open();
+    await send();
+    let release: () => void = () => {};
+    let reads = 0;
+    interceptItems = async (reply) => {
+      if (++reads === 1) await new Promise<void>((resolve) => { release = resolve; });
+      return reply;
+    };
+    receipt = (id) => operation(id, "pending");
+    try {
+      await answer("unsure");
+      expect(asked).toEqual([sentId()]);
+      expect(reads).toBe(1);
+      const otherId = crypto.randomUUID();
+      await act(async () => {
+        outbox.keepFailed(MID, SID, { id: otherId, text: "A different failed send", images: [], at: Date.now() },
+          new ApiError(400, "Refused", { delivered: "none" }));
+      });
+      hub.apply({ append: [line(12, "user", WORDS, 0, { client_msg_id: sentId() }), line(13, "assistant", "New server reply")] });
+      receipt = RECEIPTS["went in"];
+      await settled(5_100);
+      expect(asked).toEqual([sentId(), sentId()]);
+      expect(reads).toBe(1);
+      if (destination === "another chat") await act(async () => root.render(<ChatView mid={MID} sid="other-sid" />));
+      if (destination === "signed out") await act(async () => {
+        setToken("");
+        store.reset();
+        root.render(null);
+      });
+      await act(async () => release());
+      await settled(500);
+      expect(messagePosts).toBe(1);
+      if (destination === "same chat") {
+        expect(reads).toBe(2);
+        expect(host.textContent).toContain("New server reply");
+        expect(outbox.outboxEntry(MID, SID, sentId())).toBeUndefined();
+        expect(outbox.outboxEntry(MID, SID, otherId)).toMatchObject({ state: "failed" });
+      } else {
+        expect(reads).toBe(1);
+        expect(host.textContent).not.toContain("New server reply");
+      }
+    } finally { release(); }
+  });
+
+  it.each(["foreground", "pending", "unknown"])("persists and shows stopped receipt checks after %s", async (signal) => {
+    await open();
+    await send();
+    receipt = (id) => operation(id, "pending");
+    await answer("unsure");
+    const id = sentId();
+    expect(asked).toEqual([id]);
+    if (signal === "foreground") {
+      const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+      try {
+        await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+        vi.setSystemTime(NOW + 21 * 60_000);
+        visibility.mockReturnValue("visible");
+        await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+        await settled(500);
+      } finally { visibility.mockRestore(); }
+      expect(asked).toEqual([id]);
+    } else {
+      vi.setSystemTime(NOW + 21 * 60_000);
+      receipt = (op) => operation(op, signal);
+      await press(t("chat-outboxbubbles.check"));
+      expect(asked).toEqual([id, id]);
+    }
+    expect(outbox.outboxEntry(MID, SID, id)).toMatchObject({ id, text: WORDS, autoCheckStopped: true, checkFailed: true });
+    expect(JSON.parse(localStorage.getItem(`outbox-msg:${MID}/${SID}/${id}`)!)).toMatchObject({ id, text: WORDS, autoCheckStopped: true });
+    expect(button(t("chat-outboxbubbles.resend"))).toBeTruthy();
+    expect(host.querySelector("[data-outbox]")?.textContent).toContain(t("chat-outboxbubbles.may_repeat"));
+    expect(messagePosts).toBe(1);
+  });
+});
+
 describe("a send the hub never answered", () => {
   it("says it could not connect, with Retry and nothing turning, until the hub says it has no such send", async () => {
     await open();
@@ -784,16 +868,21 @@ describe("a send the hub never answered", () => {
     await send();
     receipt = () => Promise.reject(new TypeError("Failed to fetch"));
     await answer("dropped");
-    const focus = async () => { await act(async () => window.dispatchEvent(new Event("focus"))); await settled(500); };
-    await focus();
-    expect(asked).toHaveLength(1); // five seconds' pause after the first, then ten
-    await settled(5_000);
-    for (let i = 0; i < 6; i++) await focus();
-    expect(asked).toHaveLength(2);
+    const checks = asked.length;
+    const cooled = outbox.outboxEntry(MID, SID, sentId());
+    expect(checks).toBeGreaterThan(0);
+    expect(cooled?.autoCheckCount).toBe(checks);
+    const due = cooled!.nextAutoCheckAt!;
+    await act(async () => {
+      for (let i = 0; i < 3; i++) window.dispatchEvent(new Event("focus"));
+    });
+    await settled();
+    expect(asked).toHaveLength(checks);
     receipt = RECEIPTS["went in"];
     await act(async () => window.dispatchEvent(new Event("online")));
-    await settled(500);
-    expect(asked).toHaveLength(3);
+    await settled(250);
+    expect(Date.now()).toBeLessThan(due);
+    expect(asked).toHaveLength(checks + 1);
     expect(shown()).toEqual([WAITS]);
   });
 

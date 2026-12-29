@@ -1,17 +1,17 @@
 // What the hub's receipt of a sent message (GET /api/v1/ops/{id}) means for its bubble, and which messages the hub took
 // after it. Loaded when a message waits on its receipt, to stay off the first screen; without it the bubble just stays.
 import { t } from "../i18n";
-import { api, ApiError, credentialOwner, getToken, isWriteBlockedByCompat, sessionPath } from "./api";
+import { api, ApiError, credentialOwner, getToken, isWriteBlockedByCompat, onCredentialChange, sessionPath, subscribeCredentialOwner } from "./api";
 import { isEcho, type Seen } from "./echo";
 import { activityOf, isUUID } from "./format";
-import { getState, onHubEvent, subscribe } from "./store";
-import { checkOutbox, claimedLines, clearAutoCheck, clearFailure, CLOCK_SLACK_MS, FAILED_RETENTION_MS, failureDetails, heldOnComputer, inDoubtReason, isFastSettleCommand, neverAnswered, outboxEntry, outboxKey, outboxSent, retryOutboxEntry, type ClientOperation, type OutboxCheck, type OutboxEntry } from "./outbox";
+import { getSession, getState, onHubEvent, subscribe } from "./store";
+import { bindAutomaticReceiptChecks, checkOutbox, claimedLines, clearAutoCheck, clearFailure, CLOCK_SLACK_MS, FAILED_RETENTION_MS, failureDetails, heldOnComputer, inDoubtReason, isFastSettleCommand, neverAnswered, outboxEntry, outboxKey, outboxSent, receiptRefreshes, retryOutboxEntry, update, type ClientOperation, type OutboxCheck, type OutboxEntry, type ReceiptGate } from "./outbox";
 import { usersShown } from "./outbox-ask";
 import { timeNs, timeOrNaN } from "./times";
 import { isKept, type KeptReply } from "./undelivered";
 import { toast } from "../ui/atoms";
 
-// How often, and how many times, to ask again about a send a reload cut off while the hub is still delivering it.
+// A restored send that the hub is still delivering gets a brief wait before showing Check.
 const PENDING_ASK_MS = 1_500;
 const PENDING_ASKS = 20;
 
@@ -34,8 +34,9 @@ export function canAutoCheckInDoubt(
   entry: Pick<OutboxEntry, "state" | "delivered" | "autoCheckStopped" | "autoCheckCount" | "nextAutoCheckAt" | "at">,
   now: number,
 ): boolean {
-  if (entry.state !== "failed" || entry.delivered) return true;
+  if (entry.state !== "failed") return true;
   if (entry.autoCheckStopped) return false;
+  if (entry.delivered) return true;
   if (entry.nextAutoCheckAt !== undefined && now < entry.nextAutoCheckAt) return false;
   if ((entry.autoCheckCount ?? 0) >= IN_DOUBT_MAX_AUTO_CHECKS) return false;
   if ((entry.autoCheckCount ?? 0) > 0 && entry.at > 0 && now - entry.at >= IN_DOUBT_AUTO_CHECK_MAX_AGE_MS) return false;
@@ -106,52 +107,86 @@ interface Verdict {
   patch?: Partial<OutboxEntry>;
   /** The model read it: the bubble goes. */
   gone?: true;
-  /** The hub still carries the send out: it is asked again. */
+  /** The receipt has not resolved a send whose write never answered. */
   open?: true;
 }
 
-export async function readReceipt(mid: string, sid: string, entry: OutboxEntry, auth: Parameters<typeof api>[1], auto = false): Promise<Verdict> {
+const pastCheckAge = (entry: OutboxEntry, now: number) => entry.at > 0 && now - entry.at >= IN_DOUBT_AUTO_CHECK_MAX_AGE_MS;
+const stopChecking = { checkFailed: true, autoCheckStopped: true, nextAutoCheckAt: undefined } as const;
+
+async function waitForPending(signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let done!: () => void;
+  try {
+    await new Promise<void>((resolve) => {
+      done = () => resolve();
+      timer = setTimeout(done, PENDING_ASK_MS);
+      signal.addEventListener("abort", done, { once: true });
+    });
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", done);
+  }
+}
+
+export async function readReceipt(mid: string, sid: string, entry: OutboxEntry, auth: Parameters<typeof api>[1], canDispatch?: ReceiptGate): Promise<Verdict> {
+  const auto = Boolean(canDispatch);
+  const manual = canDispatch ? undefined : new AbortController();
+  const listenOwner = typeof window === "undefined" ? onCredentialChange : subscribeCredentialOwner;
+  const offOwner = manual && listenOwner(() => manual.abort());
+  const lifetime = canDispatch?.signal ?? manual!.signal;
+  const signal = auth?.signal ? AbortSignal.any([auth.signal, lifetime]) : lifetime;
+  const cancelled = (): Verdict => {
+    canDispatch?.(); // Recovery may have scanned while the old request was still in flight.
+    return { result: "stale" };
+  };
   let op: ClientOperation | undefined;
   let missing = false;
   let unavailable = false;
+  let attempts = 0;
   try {
-    const get = () => api<ClientOperation>(`/ops/${encodeURIComponent(entry.id)}`, auth);
+    // Check eligibility when the slot actually opens, not when joining its queue.
+    const get = async () => {
+      if (auth?.isAuthContextCurrent?.() === false || canDispatch?.() === false || signal.aborted) return;
+      attempts++;
+      return api<ClientOperation>(`/ops/${encodeURIComponent(entry.id)}`, { ...auth, signal });
+    };
     const ask = () => auto ? inTurn(get) : get(); // a Check does not wait for what the page asks by itself
+    const canWait = () => !signal.aborted && !pastCheckAge(entry, Date.now()) && auth?.isAuthContextCurrent?.() !== false && canDispatch?.() !== false;
     op = await ask();
-    for (
-      let i = 0;
-      entry.restored && entry.state === "failed" && !entry.checkFailed && op.state === "pending" && !op.terminal
-      && !(entry.at > 0 && Date.now() - entry.at >= IN_DOUBT_AUTO_CHECK_MAX_AGE_MS) && i < PENDING_ASKS;
-      i++
-    ) {
-      await new Promise((done) => setTimeout(done, PENDING_ASK_MS));
-      op = await ask();
+    if (!attempts) return { result: "stale" };
+    const limit = auto ? IN_DOUBT_MAX_AUTO_CHECKS - (entry.autoCheckCount ?? 0) : PENDING_ASKS + 1;
+    while (entry.restored && entry.state === "failed" && !entry.checkFailed && op?.state === "pending" && !op.terminal
+      && attempts < limit && canWait()) {
+      await waitForPending(signal);
+      if (!canWait()) break;
+      const next = await ask();
+      if (!next) break;
+      op = next;
     }
   } catch (err) {
+    if (signal.aborted) return cancelled();
     // A gateway or an older hub can return its own 404. Only the operation lookup can prove there is no receipt.
     missing = err instanceof ApiError && err.status === 404 && err.isJson && err.code === "not_found" && err.body.error === "no such operation";
     unavailable = !missing;
+  } finally {
+    offOwner?.();
   }
   const judged = judge(op, missing, entry, mid, sid);
+  // Keep a definitive receipt that arrived before cancellation; it needs no further lookup.
+  if (signal.aborted && (!judged || judged.result === "unknown")) return cancelled();
   if ((!judged || judged.result === "unknown") && !auto && approvedLate(mid, sid, entry)) return { result: "applied", gone: true };
   if (judged) return judged;
   const result: OutboxCheck = unavailable ? "unavailable" : "unknown";
-  const open = op?.state === "pending" && neverAnswered(entry) ? true : undefined;
-  if (entry.state === "failed" && (entry.inDoubt || (unavailable && neverAnswered(entry)) || open) && !entry.delivered && (auto || entry.autoCheckStopped)) {
+  const open = entry.state === "failed" && neverAnswered(entry) ? true : undefined;
+  if (entry.state === "failed" && (entry.inDoubt || open) && !entry.delivered) {
     const now = Date.now();
-    const nextCount = (entry.autoCheckCount ?? 0) + (auto ? 1 : 0);
-    const stop = Boolean(entry.autoCheckStopped)
-      || nextCount >= IN_DOUBT_MAX_AUTO_CHECKS
-      || (entry.at > 0 && now - entry.at >= IN_DOUBT_AUTO_CHECK_MAX_AGE_MS);
-    return {
-      result, open,
-      patch: {
-        checkFailed: true,
-        autoCheckCount: nextCount,
-        autoCheckStopped: stop ? true : undefined,
-        nextAutoCheckAt: stop ? undefined : now + inDoubtBackoffMs(nextCount),
-      },
-    };
+    const nextCount = (entry.autoCheckCount ?? 0) + (auto ? attempts : 0);
+    if (entry.autoCheckStopped || nextCount >= IN_DOUBT_MAX_AUTO_CHECKS || pastCheckAge(entry, now)) {
+      return { result, open, patch: { ...stopChecking, autoCheckCount: nextCount } };
+    }
+    if (auto) return { result, open, patch: { checkFailed: true, autoCheckCount: nextCount, nextAutoCheckAt: now + inDoubtBackoffMs(nextCount) } };
   }
   return { result, open };
 }
@@ -223,6 +258,8 @@ export async function runReceiptAction(mid: string, sid: string, entry: OutboxEn
 }
 
 const RECHECK_DELAY_MS = 250;
+const TRANSCRIPT_RECHECK_MS = 5_000;
+const RECEIPT_BATCH_MS = 125;
 /** How long after its send a cancelled message can still turn out read: the computer looks for 24 hours, and its report
  *  can come a little later. */
 const LATE_READ_MS = 25 * 60 * 60 * 1000;
@@ -230,88 +267,197 @@ const LATE_READ_MS = 25 * 60 * 60 * 1000;
 const cancelledForGood = (entry: OutboxEntry) =>
   Boolean(entry.cancelled && entry.asked?.ok && entry.asked.at >= entry.at + LATE_READ_MS);
 
-/** Coalesce recovery signals across conversations, including ones whose bubbles are off screen. */
+/** Coalesce recovery signals and wake at the next due receipt, even without a socket reconnect. */
 export function watchReceipts(
-  read: (mid: string, sid: string, id: string, refresh: boolean) => Promise<OutboxCheck>,
+  read: (mid: string, sid: string, id: string, canStart: ReceiptGate) => Promise<OutboxCheck>,
   refresh: (key: string) => void,
   eligible: (entry: OutboxEntry) => boolean,
   inFlight: (entry: OutboxEntry) => boolean,
   asked: Set<string>,
 ): () => void {
-  const firstAsk = (entry: OutboxEntry) => Boolean(entry.restored) && !entry.autoCheckStopped && !asked.has(entry.id);
-  const awaitsRead = (entry: OutboxEntry) => Boolean(entry.delivered && !cancelledForGood(entry) && entry.state === "failed");
+  const needsFirstCheck = (entry: OutboxEntry) => (entry.restored && !entry.autoCheckStopped && !asked.has(entry.id))
+    || (entry.state === "failed" && !entry.checkFailed && !entry.delivered);
+  const awaitsTranscript = (entry: OutboxEntry) => entry.state === "failed"
+    && Boolean(entry.inDoubt || entry.delivered || entry.nextAutoCheckAt !== undefined || entry.autoCheckStopped);
+  const ready = () => document.visibilityState === "visible" && navigator.onLine !== false && Boolean(getToken()) && !isWriteBlockedByCompat();
+  const lastRefresh = new Map<string, number>();
+  // The next read allowed by the cooldown for each unresolved chat.
+  const pendingRefresh = new Map<string, number>();
+  const busy = new Set<string>();
+  const blocked = new WeakSet<OutboxEntry>();
+  const batches = new Map<string, { pending: number; deadline?: number }>();
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let scanAll = false, linkBack = false;
+  let signalAt = Infinity, scanAll = false, linkBack = false, active = true;
   let previous = getState().outbox;
+  let autoReads = new AbortController();
+
+  const expiry = (entry: OutboxEntry) => entry.state === "failed" && !entry.delivered && !entry.autoCheckStopped
+    && (entry.autoCheckCount ?? 0) > 0 && entry.at > 0 ? entry.at + IN_DOUBT_AUTO_CHECK_MAX_AGE_MS : Infinity;
+  const nextCheck = (entry: OutboxEntry, now: number) => {
+    if (entry.state !== "failed" || entry.delivered || !eligible(entry) || inFlight(entry)) return Infinity;
+    const at = Math.max(now, entry.nextAutoCheckAt ?? Infinity);
+    return Math.min(expiry(entry), canAutoCheckInDoubt(entry, at) ? at : Infinity);
+  };
+  const reread = (key: string, fresh = false, recovered = false) => {
+    const now = Date.now();
+    const elapsed = now - (lastRefresh.get(key) ?? -Infinity);
+    const entries = getState().outbox[key];
+    if (!fresh && elapsed >= 0 && elapsed < TRANSCRIPT_RECHECK_MS) {
+      if (recovered && entries?.some(awaitsTranscript)) pendingRefresh.set(key, now + TRANSCRIPT_RECHECK_MS - elapsed);
+      return;
+    }
+    pendingRefresh.delete(key);
+    if (entries?.length) lastRefresh.set(key, now);
+    refresh(key);
+  };
+  const receiptDeadline = (key: string, now: number) => {
+    const batch = batches.get(key);
+    return batch ? (batch.deadline ??= now + RECEIPT_BATCH_MS) : now;
+  };
+  const flushReceipt = (key: string, now: number) => {
+    if (receiptDeadline(key, now) <= now && receiptRefreshes.delete(key)) reread(key, true);
+  };
+  const pause = () => {
+    batches.clear();
+    autoReads.abort();
+    autoReads = new AbortController();
+    clearTimeout(timer);
+    signalAt = Infinity;
+    scanAll = linkBack = false;
+  };
+  const arm = () => {
+    clearTimeout(timer);
+    if (!active || !ready()) return;
+    const now = Date.now();
+    let at = signalAt;
+    for (const key of receiptRefreshes) {
+      pendingRefresh.delete(key);
+      at = Math.min(at, receiptDeadline(key, now));
+    }
+    for (const due of pendingRefresh.values()) at = Math.min(at, due);
+    for (const entries of Object.values(getState().outbox)) {
+      for (const entry of entries) at = Math.min(at, nextCheck(entry, now));
+    }
+    if (Number.isFinite(at)) timer = setTimeout(scan, Math.min(IN_DOUBT_BACKOFF_MAX_MS, Math.max(0, at - now)));
+  };
+  function scan() {
+    if (!active || !ready()) return;
+    const owner = credentialOwner(), now = Date.now();
+    // An overdue receipt can wake before the recovery debounce. Consume that recovery in the same scan.
+    const signalled = scanAll || signalAt <= now, recovered = scanAll, reconnected = linkBack;
+    if (signalled) { signalAt = Infinity; scanAll = linkBack = false; }
+    // Keep the immediate check on reconnect for a write with no answer, within its original retry budget.
+    const mayRead = (entry: OutboxEntry) => canAutoCheckInDoubt(entry, now) || (reconnected && neverAnswered(entry)
+      && canAutoCheckInDoubt(entry, Math.max(now, entry.nextAutoCheckAt ?? now)));
+    const settled = new Set(receiptRefreshes);
+    for (const key of settled) {
+      flushReceipt(key, now);
+      if (credentialOwner() !== owner) return;
+    }
+    for (const [key, due] of pendingRefresh) if (due <= now) reread(key, true);
+    for (const [key, entries] of Object.entries(getState().outbox)) {
+      const split = key.indexOf("/");
+      if (split <= 0) continue;
+      const candidates = entries.filter((entry) => {
+        if (!eligible(entry) || cancelledForGood(entry) || (entry.delivered && settled.has(key))) return false;
+        if (inFlight(entry)) {
+          blocked.add(entry);
+          return false;
+        }
+        if (expiry(entry) <= now) {
+          update(key, entry.id, stopChecking);
+          return false;
+        }
+        return mayRead(entry) && (nextCheck(entry, now) <= now
+          || (signalled && (needsFirstCheck(entry) || (recovered && entry.state === "failed"))));
+      });
+      // A stopped or cooling receipt can still be settled by the transcript of its mounted chat.
+      if (recovered && !settled.has(key) && entries.some((entry) => awaitsTranscript(entry) && !mayRead(entry))) reread(key, false, true);
+      if (!candidates.length) continue;
+      const batch = batches.get(key) ?? { pending: 0 };
+      if (batch.pending++ === 0) batches.set(key, batch);
+      const jobs = candidates.map(async (entry) => {
+        const result = await read(key.slice(0, split), key.slice(split + 1), entry.id, capture(entry));
+        if (entry.restored && result !== "stale") asked.add(entry.id);
+        return { entry, result };
+      });
+      // Let the batch finish early, but never wait past the first confirmation's deadline.
+      void Promise.all(jobs).then((results) => {
+        if (batches.get(key) !== batch) return;
+        if (!--batch.pending) batches.delete(key);
+        if (!active || credentialOwner() !== owner || !ready()) return;
+        if (receiptRefreshes.has(key)) flushReceipt(key, Date.now());
+        else if (results.some(({ entry, result }) => result !== "stale" && result !== "applied" && (result !== "unread" || entry.delivered))) {
+          reread(key, false, recovered);
+        }
+        arm();
+      });
+    }
+    arm();
+  }
   const schedule = (all: boolean, back = false) => {
-    if (!Object.keys(previous).length) return;
+    if (!ready() || (!receiptRefreshes.size && !pendingRefresh.size && !Object.keys(previous).length)) return;
     scanAll ||= all;
     linkBack ||= back;
-    clearTimeout(timer);
-    timer = setTimeout(() => {
-      const includeChecked = scanAll, reconnected = linkBack;
-      scanAll = linkBack = false;
-      if (!getToken() || navigator.onLine === false || isWriteBlockedByCompat()) return;
-      const now = Date.now();
-      // a send the hub never answered is asked about once the link is back, whatever the pause after a read that failed
-      const may = (entry: OutboxEntry) => canAutoCheckInDoubt(entry, now) || (reconnected && !entry.autoCheckStopped && neverAnswered(entry));
-      const owner = credentialOwner();
-      for (const [key, entries] of Object.entries(getState().outbox)) {
-        const split = key.indexOf("/");
-        if (split <= 0) continue;
-        const mid = key.slice(0, split), sid = key.slice(split + 1);
-        const jobs = entries
-          .filter((entry) => eligible(entry) && !cancelledForGood(entry) && may(entry) && !inFlight(entry)
-            && (firstAsk(entry) || (entry.state === "failed" && (includeChecked || (!entry.checkFailed && !entry.delivered)))))
-          .map((entry) => {
-            if (entry.restored) asked.add(entry.id);
-            // One already known to be unread changes nothing on the page unless it was read since: no reread for it.
-            return read(mid, sid, entry.id, false).then((result) => entry.delivered && result === "unread" ? "stale" : result);
-          });
-        // A burst can include several messages from the same chat. Read its open transcript once.
-        if (jobs.length) void Promise.all(jobs).then((results) => {
-          if (credentialOwner() === owner && results.some((result) => result !== "stale")) refresh(key);
-        });
-      }
-    }, RECHECK_DELAY_MS);
+    signalAt = Date.now() + RECHECK_DELAY_MS;
+    arm();
   };
   const recover = () => schedule(true);
+  const capture = (entry: OutboxEntry): ReceiptGate => {
+    const owner = credentialOwner(), { signal } = autoReads, wasReady = ready();
+    return Object.assign(() => {
+      if (!active || credentialOwner() !== owner || !ready()) return false;
+      if (wasReady && !signal.aborted && expiry(entry) > Date.now()) return true;
+      // If recovery ran while this check was still waiting, scan again after it leaves the queue.
+      recover();
+      return false;
+    }, { signal });
+  };
+  const unbind = bindAutomaticReceiptChecks({ capture, wake: (entry) => {
+    if (blocked.delete(entry) && !scanAll) recover();
+    else arm();
+  } });
   const reconnect = () => schedule(true, true);
-  const foreground = () => { if (document.visibilityState === "visible") recover(); };
+  const foreground = () => { if (ready()) recover(); else pause(); };
   const offHello = onHubEvent("hello", reconnect);
-  // The chats with an unread message that were at work: the end of the turn is when a queued one was read or lost.
-  const busy = new Set<string>();
-  const turnEnded = (outbox: typeof previous): boolean => {
+  const offOwner = subscribeCredentialOwner(() => { pause(); busy.clear(); lastRefresh.clear(); pendingRefresh.clear(); });
+  const changed = () => {
+    const next = getState().outbox;
     let ended = false;
-    for (const [key, entries] of Object.entries(outbox)) {
-      if (!entries.some(awaitsRead)) { busy.delete(key); continue; }
+    for (const key of busy) if (!next[key]) busy.delete(key);
+    for (const [key, entries] of Object.entries(next)) {
+      if (!entries.some(awaitsTranscript)) { busy.delete(key); continue; }
       const split = key.indexOf("/");
-      const row = getState().sessions?.[key.slice(0, split)]?.find((s) => s.session_id === key.slice(split + 1));
+      const row = getSession(key.slice(0, split), key.slice(split + 1));
       if (row && activityOf(row) === "working") busy.add(key);
       else if (row && busy.delete(key)) ended = true;
     }
-    return ended;
-  };
-  const offOutbox = subscribe(() => {
-    const next = getState().outbox;
-    if (Object.keys(next).length && turnEnded(next) && document.visibilityState === "visible") schedule(true);
-    if (next === previous) return;
+    if (next === previous) { if (ended) recover(); return; }
     const now = Date.now();
-    const added = Object.entries(next).some(([key, entries]) =>
-      entries.some((entry) => eligible(entry) && canAutoCheckInDoubt(entry, now) && (firstAsk(entry) || (entry.state === "failed" && !entry.checkFailed && !entry.delivered)) && !previous[key]?.includes(entry)));
+    const added = Object.entries(next).some(([key, entries]) => entries.some((entry) => eligible(entry) && canAutoCheckInDoubt(entry, now)
+      && needsFirstCheck(entry) && !previous[key]?.includes(entry)));
     previous = next;
-    // A send can become uncertain without a disconnect. This also picks up messages restored when a chat opens.
-    if (added && document.visibilityState === "visible") schedule(false);
-  });
+    for (const key of lastRefresh.keys()) if (!next[key]) lastRefresh.delete(key);
+    for (const key of pendingRefresh.keys()) if (!next[key]?.some(awaitsTranscript)) pendingRefresh.delete(key);
+    if (ended || added) schedule(ended);
+    else arm();
+  };
+  const offOutbox = subscribe(changed);
+  changed();
   window.addEventListener("online", reconnect);
+  window.addEventListener("offline", pause);
   window.addEventListener("focus", foreground);
   document.addEventListener("visibilitychange", foreground);
   recover();
   return () => {
-    clearTimeout(timer);
+    active = false;
+    unbind();
+    pause();
     offHello();
+    offOwner();
     offOutbox();
     window.removeEventListener("online", reconnect);
+    window.removeEventListener("offline", pause);
     window.removeEventListener("focus", foreground);
     document.removeEventListener("visibilitychange", foreground);
   };
