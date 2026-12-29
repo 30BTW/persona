@@ -28,7 +28,7 @@ import { currentKBScope } from "./cache";
 import { giveContext } from "../link/handoff";
 import { ErrorBox } from "./KBList";
 import { Card, SectionTitle, TonePill } from "./KBParts";
-import { moveProject, nodeMenu, ProjectHome, TreeRootPanel, useMilestoneControl, useTreeData } from "./ProjectTree";
+import { captureProjectScope, isSameProjectScope, moveProject, nodeMenu, ProjectHome, TreeRootPanel, useMilestoneControl, useTreeData, type ProjectScope } from "./ProjectTree";
 
 const TONE = { accent: "var(--accent)", green: "var(--green)", orange: "var(--orange)" } as const;
 const tint = (c: string, p: number) => `color-mix(in srgb, ${c} ${p}%, var(--surface))`;
@@ -334,7 +334,11 @@ export function KnowledgeMap({ onToggleSidebar }: { onToggleSidebar: () => void 
   const closed = useRef(new Map<string, boolean>());
   const treeRoot = useMemo(() => (view === "tree" && tree.list ? buildTreeMap(tree.list, tree.parents, mode, closed.current) : null), [view, tree.list, tree.parents, mode]);
   const load: Load = view === "tree" ? (tree.error && !tree.list ? { error: tree.error } : treeRoot ? { root: treeRoot, failed: 0, empty: !tree.list?.length } : null) : mapLoad;
-  const [menu, setMenu] = useState<{ node: MapNode; at: MenuAt } | null>(null);
+  const [menu, setMenu] = useState<{ node: MapNode; at: MenuAt; scope: ProjectScope } | null>(null);
+  const activeMenu = view === "tree" && menu && menu.node.project && isSameProjectScope(menu.scope) ? menu : null;
+  useEffect(() => {
+    if (menu && !activeMenu) setMenu(null);
+  }, [menu, activeMenu]);
   const [milestoneAsk, setMilestoneAsk] = useState(0);
   const [sheet, setSheet] = useState(false);
   // A map that could not be read while the hub was away, or only in part (some entries' details failed), is read again
@@ -474,7 +478,7 @@ export function KnowledgeMap({ onToggleSidebar }: { onToggleSidebar: () => void 
   const drop = useCallback((a: MapNode, b: MapNode) => void moveProject(treeLive.current, a.project!.id, b.kind === "root" ? null : b.project!.id), []);
   const drag = useMemo<DragApi>(() => ({ canDrop, onDrop: drop }), [canDrop, drop]);
   const dragEnabled = view === "tree" && mode === "tree" && tree.list ? drag : undefined;
-  const onMenu = view === "tree" && tree.list ? (n: MapNode, at: MenuAt) => { if (n.project) setMenu({ node: n, at }); } : undefined;
+  const onMenu = view === "tree" && tree.list ? (n: MapNode, at: MenuAt) => { if (n.project) setMenu({ node: n, at, scope: captureProjectScope() }); } : undefined;
   // The topic tree (root.tree) opens its panel as a sheet on a narrow screen too, where the side panel is not shown.
   const topicSheet = view === "topics" && root?.tree === true;
   const choose = (n: MapNode) => {
@@ -484,7 +488,7 @@ export function KnowledgeMap({ onToggleSidebar }: { onToggleSidebar: () => void 
   };
   const panel = (n: MapNode) => view === "tree"
     ? n.project
-      ? <ProjectHome node={n} data={tree} onOpen={openProject} milestoneAsk={milestoneAsk} milestoneControl={milestoneControl} onMenu={(el) => setMenu({ node: n, at: { anchor: el } })} />
+      ? <ProjectHome node={n} data={tree} onOpen={openProject} milestoneAsk={milestoneAsk} milestoneControl={milestoneControl} onMenu={(el) => setMenu({ node: n, at: { anchor: el }, scope: captureProjectScope() })} />
       : <TreeRootPanel data={tree} />
     : <Panel node={n} root={load && "root" in load ? load.root : n} parents={parents} failed={load && "root" in load ? load.failed : 0} onOpen={reveal} />;
 
@@ -556,9 +560,9 @@ export function KnowledgeMap({ onToggleSidebar }: { onToggleSidebar: () => void 
           )}
         </div>
       )}
-      {menu && menu.node.project && (
-        <Menu items={nodeMenu(tree, menu.node.project, () => { setSel(menu.node.id); setMilestoneAsk((x) => x + 1); setSheet(true); })}
-          anchor={menu.at.anchor ?? null} point={menu.at.point} header={menu.node.title} headerAsWritten width={260} onClose={() => setMenu(null)} />
+      {activeMenu && activeMenu.node.project && (
+        <Menu items={nodeMenu(tree, activeMenu.node.project, () => { setSel(activeMenu.node.id); setMilestoneAsk((x) => x + 1); setSheet(true); }, activeMenu.scope)}
+          anchor={activeMenu.at.anchor ?? null} point={activeMenu.at.point} header={activeMenu.node.title} headerAsWritten width={260} onClose={() => setMenu(null)} />
       )}
     </div>
   );

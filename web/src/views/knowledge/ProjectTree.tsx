@@ -27,7 +27,7 @@ interface TreeAnswer {
   tree?: ProjectTree;
 }
 
-interface ProjectScope {
+export interface ProjectScope {
   owner: string;
   /** Confirmed or chosen assistant ID to lock in X-Persona-Manager; undefined on a legacy rosterless hub. */
   manager: string | undefined;
@@ -41,7 +41,7 @@ function confirmedManager(): string | undefined {
   return chosenManager() ?? confirmedDefaultManager();
 }
 
-function captureProjectScope(): ProjectScope {
+export function captureProjectScope(): ProjectScope {
   return {
     owner: credentialOwner(),
     manager: confirmedManager(),
@@ -50,13 +50,17 @@ function captureProjectScope(): ProjectScope {
   };
 }
 
-function isSameProjectScope(scope: ProjectScope): boolean {
-  return (
-    credentialOwner() === scope.owner &&
-    confirmedManager() === scope.manager &&
-    shownManager() === scope.shown &&
-    (scope.manager !== undefined || defaultManager() === scope.fallback)
-  );
+export function isSameProjectScope(scope: ProjectScope): boolean {
+  if (credentialOwner() !== scope.owner || shownManager() !== scope.shown) return false;
+  const current = confirmedManager();
+  if (scope.manager !== undefined) return current === scope.manager;
+  return defaultManager() === scope.fallback && (current === undefined || current === scope.fallback);
+}
+
+function pinProjectScope(scope: ProjectScope): ProjectScope {
+  if (scope.manager !== undefined) return scope;
+  const current = confirmedManager();
+  return current !== undefined ? { ...scope, manager: current } : scope;
 }
 
 export interface PutProjectOptions {
@@ -139,8 +143,7 @@ export function useTreeData(active: boolean, reload: number): TreeData {
       mountedRef.current &&
       !ac.signal.aborted &&
       seqRef.current === seq &&
-      credentialOwner() === reqScope.owner &&
-      shownManager() === reqScope.shown;
+      isSameProjectScope(reqScope);
     api<{ items: TreeEntry[] | null }>("/kb/projects", {
       signal: ac.signal,
       headers: stampedHeaders(reqScope.manager),
@@ -184,35 +187,36 @@ const inFlightMoves = new WeakMap<object, Set<string>>();
 export async function moveProject(data: TreeData, id: string, target: string | null, quiet = false, capturedScope?: ProjectScope) {
   const reqScope = capturedScope ?? captureProjectScope();
   if (!isSameProjectScope(reqScope)) return;
+  const pinnedScope = pinProjectScope(reqScope);
   let locks = inFlightMoves.get(data.refresh);
   if (!locks) {
     locks = new Set<string>();
     inFlightMoves.set(data.refresh, locks);
   }
-  const lockKey = `${reqScope.owner}\0${reqScope.manager ?? ""}\0${reqScope.shown}\0${id}`;
+  const lockKey = `${pinnedScope.owner}\0${pinnedScope.shown}\0${id}`;
   if (locks.has(lockKey)) return;
   locks.add(lockKey);
   const list = data.list ?? [];
   const was = data.parents.get(id) ?? null;
   data.place(id, target);
   try {
-    await putProject(id, { parent: target ?? "" }, { manager: reqScope.manager });
-    if (!isSameProjectScope(reqScope)) return;
+    await putProject(id, { parent: target ?? "" }, { manager: pinnedScope.manager });
+    if (!isSameProjectScope(pinnedScope)) return;
     if (!quiet) {
       const text = target ? t("knowledge-projecttree.moved_under", { name: nameOf(list, id), parent: nameOf(list, target) }) : t("knowledge-projecttree.moved_top", { name: nameOf(list, id) });
       let undone = false;
       toast(text, "ok", {
         label: t("knowledge-projecttree.undo"),
         run: () => {
-          if (undone || !isSameProjectScope(reqScope)) return;
+          if (undone || !isSameProjectScope(pinnedScope)) return;
           undone = true;
-          void moveProject(data, id, was, true, reqScope);
+          void moveProject(data, id, was, true, pinnedScope);
         },
       });
     }
     data.refresh();
   } catch (e) {
-    if (!isSameProjectScope(reqScope)) return;
+    if (!isSameProjectScope(pinnedScope)) return;
     data.place(id, was);
     toast(t("knowledge-projecttree.move_failed", { reason: plainErrorText(e) }), "error");
     data.refresh();
@@ -234,35 +238,37 @@ export async function saveMilestone(
 ) {
   const reqScope = capturedScope ?? captureProjectScope();
   if (!isSameProjectScope(reqScope)) return;
+  const pinnedScope = pinProjectScope(reqScope);
   let saved = false;
   try {
-    const r = await putProject(id, body, { manager: reqScope.manager });
-    if (!isSameProjectScope(reqScope)) return;
+    const r = await putProject(id, body, { manager: pinnedScope.manager });
+    if (!isSameProjectScope(pinnedScope)) return;
     saved = true;
     const undo = r.undo;
     let undone = false;
     toast(done, "ok", undo?.milestones ? {
       label: t("knowledge-projecttree.undo"),
       run: () => {
-        if (undone || !isSameProjectScope(reqScope)) return;
+        if (undone || !isSameProjectScope(pinnedScope)) return;
         undone = true;
-        void putProject(id, { milestones: undo.milestones }, { manager: reqScope.manager }).then(
+        const undoScope = pinProjectScope(pinnedScope);
+        void putProject(id, { milestones: undo.milestones }, { manager: undoScope.manager }).then(
           () => {
-            if (!isSameProjectScope(reqScope)) return;
+            if (!isSameProjectScope(undoScope)) return;
             data.refresh();
             refresh?.();
           },
           (e) => {
-            if (isSameProjectScope(reqScope)) toast(plainErrorText(e), "error");
+            if (isSameProjectScope(undoScope)) toast(plainErrorText(e), "error");
           },
         );
       },
     } : undefined);
   } catch (e) {
-    if (!isSameProjectScope(reqScope)) return;
+    if (!isSameProjectScope(pinnedScope)) return;
     toast(plainErrorText(e), "error");
   }
-  if (!isSameProjectScope(reqScope)) return;
+  if (!isSameProjectScope(pinnedScope)) return;
   data.refresh();
   refresh?.();
   if (saved) closeEditor?.();
@@ -334,8 +340,8 @@ export function moveTargets(data: TreeData, id: string, menuScope?: ProjectScope
 }
 
 /** A project node's menu (right click, long press, the panel's ⋯): Move to…, Rename, Add a milestone. */
-export function nodeMenu(data: TreeData, e: TreeEntry, onMilestone: () => void): MenuItem[] {
-  const menuScope = captureProjectScope();
+export function nodeMenu(data: TreeData, e: TreeEntry, onMilestone: () => void, openingScope?: ProjectScope): MenuItem[] {
+  const menuScope = openingScope ?? captureProjectScope();
   return [
     { key: "move", label: t("knowledge-projecttree.move_to"), icon: "arrowRight", submenu: true, children: moveTargets(data, e.id, menuScope), onSelect: () => {} },
     {
@@ -344,12 +350,13 @@ export function nodeMenu(data: TreeData, e: TreeEntry, onMilestone: () => void):
         value: e.name,
         commit: async (name) => {
           if (!isSameProjectScope(menuScope)) return;
-          await putProject(e.id, { name }, { manager: menuScope.manager });
-          if (isSameProjectScope(menuScope)) data.refresh();
+          const commitScope = pinProjectScope(menuScope);
+          await putProject(e.id, { name }, { manager: commitScope.manager });
+          if (isSameProjectScope(commitScope)) data.refresh();
         },
       },
     },
-    { key: "milestone", label: t("knowledge-projecttree.add_milestone"), icon: "flag", onSelect: onMilestone },
+    { key: "milestone", label: t("knowledge-projecttree.add_milestone"), icon: "flag", onSelect: () => { if (isSameProjectScope(menuScope)) onMilestone(); } },
   ];
 }
 
@@ -409,8 +416,7 @@ export function ProjectHome({ node, data, onOpen, onMenu, milestoneAsk, mileston
       mountedRef.current &&
       !ac.signal.aborted &&
       readSeqRef.current === seq &&
-      credentialOwner() === reqScope.owner &&
-      shownManager() === reqScope.shown;
+      isSameProjectScope(reqScope);
     api<KBDetailResponse & { tree?: ProjectTree }>(`/kb/projects/${enc(e.id)}`, {
       signal: ac.signal,
       headers: stampedHeaders(reqScope.manager),

@@ -9,7 +9,7 @@ import type { TreeEntry } from "../../lib/kb-tree";
 import { chooseManager, MANAGER_HEADER, resetManagerChoice, setRosterDefault, settleRosterDefault } from "../../lib/manager-choice";
 import { createPrng } from "../../test/mbt-engine";
 import { Toasts } from "../../ui/atoms";
-import { moveProject, nodeMenu, ProjectHome, putProject, saveMilestone, useMilestoneControl, useTreeData, type TreeData } from "./ProjectTree";
+import { captureProjectScope, moveProject, nodeMenu, ProjectHome, putProject, saveMilestone, useMilestoneControl, useTreeData, type TreeData } from "./ProjectTree";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -804,7 +804,7 @@ describe("ProjectTree lifecycle and cross-scope fencing", () => {
     await flush();
     expect(flights.filter((f) => f.method === "PUT")).toHaveLength(putsBeforePick);
 
-    // Confirming the default roster ("assistant") also changes confirmedManager() from undefined -> "assistant", fencing unconfirmed Undo.
+    // Confirming a DIFFERENT default ("m-b") fences unconfirmed Undo, while confirming the SAME default ("assistant") preserves the scope and pins X-Persona-Manager.
     await act(async () => chooseManager(null));
     const moveLegacy3 = moveProject(data, "proj-legacy", "proj-parent");
     await act(async () => {
@@ -812,12 +812,12 @@ describe("ProjectTree lifecycle and cross-scope fencing", () => {
       await moveLegacy3;
     });
     await flush();
-    const putsBeforeConfirm = flights.filter((f) => f.method === "PUT").length;
-    await act(async () => setRosterDefault("assistant"));
-    const unconfirmedUndo = latestUndo()!;
-    await act(async () => unconfirmedUndo.click());
+    const putsBeforeDifferentDefault = flights.filter((f) => f.method === "PUT").length;
+    await act(async () => setRosterDefault("m-b"));
+    const differentDefaultUndo = latestUndo()!;
+    await act(async () => differentDefaultUndo.click());
     await flush();
-    expect(flights.filter((f) => f.method === "PUT")).toHaveLength(putsBeforeConfirm);
+    expect(flights.filter((f) => f.method === "PUT")).toHaveLength(putsBeforeDifferentDefault);
   });
 
   it("pins X-Persona-Manager in putProject and fences nodeMenu rename and move across assistant switches", async () => {
@@ -930,5 +930,246 @@ describe("ProjectTree lifecycle and cross-scope fencing", () => {
       await moveB;
     });
     await flush();
+  });
+
+  it("completes cold-start move, failure rollback, milestone save/editor close, and menu rename when roster confirms the same default assistant", async () => {
+    // 1. Cold-start moveProject succeeds and refreshes after undefined -> "assistant" confirmation; Undo pins "assistant".
+    resetManagerChoice();
+    const projA = makeProject("proj-a", "Alpha");
+    const projB = makeProject("proj-b", "Beta");
+    const refresh = vi.fn();
+    const place = vi.fn();
+    const data: TreeData = {
+      list: [projA, projB],
+      parents: new Map(),
+      error: "",
+      refresh,
+      place,
+    };
+
+    await act(async () => root.render(<Toasts />));
+
+    const coldMove = moveProject(data, "proj-a", "proj-b");
+    const coldMovePut = flights.at(-1)!;
+    expect(coldMovePut.managerHeader).toBeNull();
+    await act(async () => setRosterDefault("assistant"));
+    await act(async () => {
+      coldMovePut.resolve(json({ id: "proj-a", undo: { parent: "" } }));
+      await coldMove;
+    });
+    await flush();
+    expect(refresh).toHaveBeenCalledTimes(1);
+    const moveUndoBtn = latestUndo();
+    expect(moveUndoBtn).toBeTruthy();
+
+    await act(async () => moveUndoBtn!.click());
+    const undoPut = flights.at(-1)!;
+    expect(undoPut.method).toBe("PUT");
+    expect(undoPut.managerHeader).toBe("assistant");
+    expect(undoPut.body).toEqual({ parent: "" });
+    await act(async () => undoPut.resolve(json({ id: "proj-a" })));
+    await flush();
+    expect(refresh).toHaveBeenCalledTimes(2);
+
+    // 2. Cold-start moveProject failure rolls back optimistic placement after undefined -> "assistant" confirmation.
+    resetManagerChoice();
+    const failedMove = moveProject(data, "proj-a", "proj-b");
+    const failedPut = flights.at(-1)!;
+    expect(failedPut.managerHeader).toBeNull();
+    await act(async () => setRosterDefault("assistant"));
+    await act(async () => {
+      failedPut.resolve(json({ error: "Cannot move" }, 400));
+      await failedMove;
+    });
+    await flush();
+    expect(place).toHaveBeenLastCalledWith("proj-a", null);
+    expect(refresh).toHaveBeenCalledTimes(3);
+
+    // 3. Cold-start ProjectHome milestone save closes editor, refreshes, and shows Undo after undefined -> "assistant".
+    resetManagerChoice();
+    const msRefresh = vi.fn();
+    const homeData: TreeData = {
+      list: [projA, projB],
+      parents: new Map(),
+      error: "",
+      refresh: msRefresh,
+      place: vi.fn(),
+    };
+    await act(async () => {
+      root.render(
+        <>
+          <ProjectHome node={makeNode(projA)} data={homeData} onOpen={() => {}} onMenu={() => {}} milestoneAsk={0} />
+          <Toasts />
+        </>,
+      );
+    });
+    const detailGet = flights.at(-1)!;
+    expect(detailGet.managerHeader).toBeNull();
+    await act(async () => {
+      detailGet.resolve(json({ detail: { kind: "projects", id: "proj-a", path: "", log: [] }, tree: { ancestors: [], children: [], milestones: [], depth: 1 } }));
+    });
+    await flush();
+
+    const addBtn = [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Add")!;
+    await act(async () => addBtn.click());
+    const form = host.querySelector<HTMLFormElement>("[data-milestone-form]")!;
+    const titleInput = form.querySelector<HTMLInputElement>("#ms-title")!;
+    await act(async () => {
+      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      set.call(titleInput, "Cold Launch");
+      titleInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => form.requestSubmit());
+    const msPut = flights.filter((f) => f.method === "PUT").at(-1)!;
+    expect(msPut.managerHeader).toBeNull();
+
+    // Roster confirms unchanged default "assistant" while save is in flight.
+    await act(async () => setRosterDefault("assistant"));
+    await act(async () => {
+      msPut.resolve(json({ id: "proj-a", undo: { milestones: [] } }));
+    });
+    await flush();
+    expect(host.querySelector("[data-milestone-form]")).toBeNull();
+    expect(msRefresh).toHaveBeenCalledTimes(1);
+
+    // Clicking Undo on that cold-start milestone now pins X-Persona-Manager: assistant.
+    const msUndoBtn = latestUndo()!;
+    await act(async () => msUndoBtn.click());
+    const msUndoPut = flights.filter((f) => f.method === "PUT").at(-1)!;
+    expect(msUndoPut.managerHeader).toBe("assistant");
+    expect(msUndoPut.body).toEqual({ milestones: [] });
+    await act(async () => msUndoPut.resolve(json({ id: "proj-a" })));
+    await flush();
+
+    // 4. Cold-start nodeMenu Rename succeeds and pins X-Persona-Manager: assistant after same-default confirmation.
+    resetManagerChoice();
+    const renameRefresh = vi.fn();
+    const renameData: TreeData = {
+      list: [projA, projB],
+      parents: new Map(),
+      error: "",
+      refresh: renameRefresh,
+      place: vi.fn(),
+    };
+    const coldMenu = nodeMenu(renameData, projA, () => {});
+    const renameItem = coldMenu.find((it) => it.key === "rename")!;
+    await act(async () => setRosterDefault("assistant"));
+    const renameDone = renameItem.rename!.commit("Alpha Confirmed");
+    const renamePut = flights.filter((f) => f.method === "PUT").at(-1)!;
+    expect(renamePut.managerHeader).toBe("assistant");
+    expect(renamePut.body).toEqual({ name: "Alpha Confirmed" });
+    await act(async () => {
+      renamePut.resolve(json({ id: "proj-a" }));
+      await renameDone;
+    });
+    await flush();
+    expect(renameRefresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("still strictly fences cold-start move, milestone save, and open nodeMenu when roster reveals a different default assistant", async () => {
+    resetManagerChoice();
+    const projA = makeProject("proj-a", "Alpha");
+    const projB = makeProject("proj-b", "Beta");
+    const refresh = vi.fn();
+    const refreshDetail = vi.fn();
+    const closeEditor = vi.fn();
+    const place = vi.fn();
+    const data: TreeData = {
+      list: [projA, projB],
+      parents: new Map(),
+      error: "",
+      refresh,
+      place,
+    };
+
+    await act(async () => root.render(<Toasts />));
+
+    const coldMenu = nodeMenu(data, projA, () => {});
+    const coldMove = moveProject(data, "proj-a", "proj-b");
+    const movePut = flights.filter((f) => f.method === "PUT").at(-1)!;
+    const coldMs = saveMilestone(
+      data,
+      "proj-a",
+      { milestone: { title: "Should drop", target: "", state: "open" } },
+      "Milestone added",
+      closeEditor,
+      refreshDetail,
+    );
+    const msPut = flights.filter((f) => f.method === "PUT").at(-1)!;
+
+    // Live roster reveals the hub's actual default is "m-b" (different from placeholder "assistant").
+    await act(async () => setRosterDefault("m-b"));
+
+    const placeCallsAfterMoveStart = place.mock.calls.length;
+    await act(async () => {
+      movePut.resolve(json({ id: "proj-a", undo: { parent: "" } }));
+      msPut.resolve(json({ id: "proj-a", undo: { milestones: [] } }));
+      await Promise.all([coldMove, coldMs]);
+    });
+    await flush();
+
+    expect(refresh).toHaveBeenCalledTimes(0);
+    expect(refreshDetail).toHaveBeenCalledTimes(0);
+    expect(closeEditor).toHaveBeenCalledTimes(0);
+    expect(place).toHaveBeenCalledTimes(placeCallsAfterMoveStart);
+
+    // Pre-confirmation menu actions must also send 0 PUTs after roster reveals "m-b".
+    const putsBeforeMenu = flights.filter((f) => f.method === "PUT").length;
+    const renameItem = coldMenu.find((it) => it.key === "rename")!;
+    const moveItem = coldMenu.find((it) => it.key === "move")!;
+    const moveToB = (Array.isArray(moveItem.children) ? moveItem.children : []).find((it) => it.key === "proj-b")!;
+    await act(async () => {
+      await renameItem.rename!.commit("Wrong Assistant");
+      moveToB.onSelect();
+    });
+    await flush();
+    expect(flights.filter((f) => f.method === "PUT")).toHaveLength(putsBeforeMenu);
+  });
+
+  it("preserves explicit openingScope in nodeMenu when recomputed after hub default rotation and deduplicates moves across cold-start confirmation", async () => {
+    setRosterDefault("assistant");
+    const shared = makeProject("proj-shared", "Shared");
+    const parent = makeProject("proj-parent", "Parent");
+    const refresh = vi.fn();
+    const onMilestone = vi.fn();
+    const data: TreeData = {
+      list: [shared, parent],
+      parents: new Map(),
+      error: "",
+      refresh,
+      place: vi.fn(),
+    };
+
+    // Capture opening scope on A, then rotate default to B before nodeMenu is recomputed during a render.
+    const openingScope = captureProjectScope();
+    setRosterDefault("m-b");
+    const recomputedMenu = nodeMenu(data, shared, onMilestone, openingScope);
+    const renameItem = recomputedMenu.find((it) => it.key === "rename")!;
+    const moveItem = recomputedMenu.find((it) => it.key === "move")!;
+    const milestoneItem = recomputedMenu.find((it) => it.key === "milestone")!;
+    const moveToParent = (Array.isArray(moveItem.children) ? moveItem.children : []).find((it) => it.key === "proj-parent")!;
+
+    await act(async () => {
+      await renameItem.rename!.commit("Wrong B Rename");
+      moveToParent.onSelect();
+      milestoneItem.onSelect();
+    });
+    await flush();
+    expect(flights.filter((f) => f.method === "PUT")).toHaveLength(0);
+    expect(refresh).toHaveBeenCalledTimes(0);
+    expect(onMilestone).toHaveBeenCalledTimes(0);
+
+    // Concurrent moveProject calls across cold-start confirmation (undefined -> "assistant") must still deduplicate.
+    resetManagerChoice();
+    const first = moveProject(data, "proj-shared", "proj-parent");
+    setRosterDefault("assistant");
+    const second = moveProject(data, "proj-shared", "proj-parent");
+    expect(flights.filter((f) => f.method === "PUT")).toHaveLength(1);
+    await act(async () => {
+      flights.at(-1)!.resolve(json({ id: "proj-shared", undo: { parent: "" } }));
+      await Promise.all([first, second]);
+    });
+    await flush();
+    expect(refresh).toHaveBeenCalledTimes(1);
   });
 });
