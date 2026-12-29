@@ -9,8 +9,14 @@ import (
 )
 
 const (
-	sheetNamespace       = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
-	strictSheetNamespace = "http://purl.oclc.org/ooxml/spreadsheetml/main"
+	sheetNamespace              = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+	strictSheetNamespace        = "http://purl.oclc.org/ooxml/spreadsheetml/main"
+	wordNamespace               = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+	strictWordNamespace         = "http://purl.oclc.org/ooxml/wordprocessingml/main"
+	presentationNamespace       = "http://schemas.openxmlformats.org/presentationml/2006/main"
+	strictPresentationNamespace = "http://purl.oclc.org/ooxml/presentationml/main"
+	officeRelNamespace          = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+	strictOfficeRelNamespace    = "http://purl.oclc.org/ooxml/officeDocument/relationships"
 )
 
 // All XML goes through the same per-member, archive-wide and depth
@@ -27,6 +33,11 @@ func (p partPath) matches(names ...string) bool {
 		}
 	}
 	return true
+}
+
+func packageRelationshipNS(space string) bool {
+	return space == "http://schemas.openxmlformats.org/package/2006/relationships" ||
+		space == "http://purl.oclc.org/ooxml/package/relationships"
 }
 
 // isXMLPreamble reports whether text outside the root element is allowed:

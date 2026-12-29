@@ -43,6 +43,9 @@ func Pptx(src []byte, dir, title string) ([]byte, error) {
 	if len(slides) == 0 {
 		return nil, errEmpty
 	}
+	if len(slides) > maxCheckSlides {
+		return nil, fmt.Errorf("%d slides exceeds the %d limit: %w", len(slides), maxCheckSlides, errCheckLimitExceeded)
+	}
 	types := map[string]string{
 		"ppt/presentation.xml":              "application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml",
 		"ppt/slideMasters/slideMaster1.xml": "application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml",
