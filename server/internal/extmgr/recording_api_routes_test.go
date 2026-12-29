@@ -318,7 +318,7 @@ func (*handoffGrants) ConsumeOwnerActionGrant(context.Context, string, string, s
 // fixture's upstream. It returns the run's token.
 func (fx *apiRouteFixture) serveRecordingHost(t *testing.T, grants *handoffGrants) string {
 	t.Helper()
-	writer := meetingbook.NewRecordingRuntime(true, meetingbook.WriterCandidate, nil)
+	writer := meetingbook.NewRecordingRuntime(true, true, nil)
 	svc := recordinghost.New(fx.hp.id, fx.h.cfg.dir, recordinghost.WithInstances(liveRun{fx.h}), recordinghost.WithWriter(writer),
 		recordinghost.WithOwnerActions(grants), recordinghost.WithProvider(func() recordinghost.HostPorts { return recordingHostPorts{} }))
 	svc.Start()

@@ -33,7 +33,7 @@ func meetingTurnReadTool(name string) bool {
 	}
 }
 
-// CandidateRoomSendError refuses a message of the owner's into a meeting's room: while the selected candidate is not
+// CandidateRoomSendError refuses a message of the owner's into a meeting's room: while the recording program is not
 // ready, and once the meeting is over (knowledge says so; what cannot be read refuses nothing), when the apps write in
 // its follow-up instead. An unknown ordinary session is not a recording room and is allowed.
 //

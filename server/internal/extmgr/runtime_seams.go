@@ -1,7 +1,6 @@
 package extmgr
 
 import (
-	"context"
 	"net/http"
 
 	"github.com/nwverse/persona/server/internal/extension/host"
@@ -16,9 +15,8 @@ import (
 // so a late stop of an old process cannot erase a newer run's credential.
 // Generation 0 revokes every run of the id.
 //
-// Withheld, PackageChanged and Drain are asked for every extension; for one the
-// module does not serve they answer nil, do nothing and leave the drain to the
-// manager.
+// Withheld and PackageChanged are asked for every extension; for one the module
+// does not serve they answer nil and do nothing.
 //
 // Start returns the writer-lease admission gate for a migratable audio socket,
 // when the module provides one. ChoiceChanged ends live transcription jobs when
@@ -35,9 +33,6 @@ type RuntimeSeams interface {
 	// PackageChanged: id was installed, removed, switched or loaded. Its old
 	// program has stopped and the new one has not started.
 	PackageChanged(id string)
-	// Drain takes over a drain request that asks for more than a drain. manager
-	// is the manager the caller named; an error is the caller's mistake.
-	Drain(ctx context.Context, manager string, req ExtensionDrainRequest) (report ExtensionDrainReport, handled bool, err error)
 	ChoiceChanged()
 	// ServeExtension is the one entry of every request, plain or WebSocket, for
 	// extension id, and of every request no extension serves (id ""). It

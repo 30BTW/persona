@@ -34,11 +34,9 @@ func (r *RecordingRuntime) RoomToolCall(ctx context.Context, recording, name str
 	if r == nil {
 		return proto.ToolResult{}, ErrRecordingWriterUnavailable
 	}
-	_, _, release, err := r.Enter(ctx)
-	if err != nil {
+	if _, _, err := r.Enter(ctx); err != nil {
 		return proto.ToolResult{}, err
 	}
-	defer release()
 	r.mu.Lock()
 	transport := r.roomTools
 	r.mu.Unlock()
@@ -59,27 +57,18 @@ func (r *RecordingRuntime) RoomToolCall(ctx context.Context, recording, name str
 	return proto.TextResult(text, failed), nil
 }
 
-// ReadCaptureDoc lets the host room-data port use the document readers registered on the selected candidate capture.
+// ReadCaptureDoc lets the host room-data port use the document readers registered on the current candidate capture.
 // The caller has already authorized this recording and decided whether owner-token fallback is allowed.
 func (r *RecordingRuntime) ReadCaptureDoc(ctx context.Context, rec recordingwire.Recording, rawURL string,
 	allowOwner bool) (recordingwire.CaptureDoc, bool, error) {
 	if r == nil {
 		return recordingwire.CaptureDoc{}, false, ErrRecordingWriterUnavailable
 	}
-	r.mu.Lock()
-	capture := r.capture
-	r.mu.Unlock()
-	reader, ok := capture.(interface {
-		ReadCaptureDoc(context.Context, recordingwire.CaptureKind, recordingwire.CaptureDocRead) (recordingwire.CaptureDoc, bool, error)
-	})
-	if !ok {
-		return recordingwire.CaptureDoc{}, false, ErrRecordingWriterUnavailable
-	}
 	in := recordingwire.CaptureDocRead{URL: rawURL, RecordingID: rec.ID, AllowOwnerFallback: allowOwner}
 	if rec.Conv != nil && rec.Conv.Capture != nil {
 		in.Owner = rec.Conv.Capture.Owner
 	}
-	return reader.ReadCaptureDoc(ctx, captureKindOf(rec), in)
+	return r.captureFacade.ReadCaptureDoc(ctx, captureKindOf(rec), in)
 }
 
 // MeetingRoomToolNames is the closed seven-tool allowlist registered for a candidate room.
@@ -88,7 +77,7 @@ func MeetingRoomToolNames() []string {
 		"meeting_highlights_set", "meeting_artifacts", "meeting_read_doc"}
 }
 
-// MeetingRoomTools returns the same prompt definitions the legacy Layer serves, without constructing that Layer.
+// MeetingRoomTools returns the same prompt definitions for every room.
 func MeetingRoomTools() []proto.Tool {
 	names := MeetingRoomToolNames()
 	out := make([]proto.Tool, 0, len(names))

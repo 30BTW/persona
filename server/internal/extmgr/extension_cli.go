@@ -36,7 +36,7 @@ import (
 // `personad ext …` is the same, and so is `personad plugin …` (its name before #1844).
 
 const extensionUsage = `usage: personad extension <command> (also: personad ext, personad plugin)
-  drain [--resume | --status | --recording-writer <legacy|candidate>] [--manager <id>] [--timeout 30s] [--id <ext>] [--json]
+  drain [--resume | --status] [--manager <id>] [--timeout 30s] [--id <ext>] [--json]
                                     pause background work, resume it or inspect cutover safety
   list                              the extensions and their state
   show <id>                         one extension: permissions, settings, secrets set or not
@@ -600,7 +600,7 @@ func extensionWrite(min, max int, options ...string) extensionArgs {
 // extensionCommandArgs are the hub commands and their arguments; `audit` parses its own, and new / test / pack need
 // no hub.
 var extensionCommandArgs = map[string]extensionArgs{
-	"drain":           {options: []string{"--resume", "--status", "--json"}, valueOptions: append(slices.Clone(extensionTargetOptions), "--id", "--timeout", "--manager", "--recording-writer")},
+	"drain":           {options: []string{"--resume", "--status", "--json"}, valueOptions: append(slices.Clone(extensionTargetOptions), "--id", "--timeout", "--manager")},
 	"list":            {},
 	"upgrades":        {},
 	"show":            {min: 1, max: 1},
@@ -717,13 +717,6 @@ func checkExtensionArgs(args []string) (extensionInvocation, error) {
 		}
 		if id, ok := inv.value("--id"); ok && strings.TrimSpace(id) == "" {
 			return inv, mistake("--id needs a value")
-		}
-		if _, ok := inv.value("--recording-writer"); ok {
-			req := inv.drainRequest()
-			manager, _ := inv.value("--manager")
-			if err := req.CheckRecordingWriter(manager); err != nil {
-				return inv, mistake("%v", err)
-			}
 		}
 	}
 	if spec.writesWhen != nil {
@@ -1157,7 +1150,6 @@ func (inv extensionInvocation) drainRequest() ExtensionDrainRequest {
 	if id, ok := inv.value("--id"); ok {
 		req.ExtensionIDs = drainIDs([]string{id})
 	}
-	req.RecordingWriter, _ = inv.value("--recording-writer")
 	return req
 }
 
@@ -1201,21 +1193,11 @@ func (c *extensionClient) drain(ctx context.Context, inv extensionInvocation, ou
 		if err := json.NewEncoder(out).Encode(report); err != nil {
 			return err
 		}
-	} else if report.RecordingTrial != nil {
-		fmt.Fprintf(out, "recording_writer=%s previous=%s restart_required=%t saved_revision=%d\n",
-			report.RecordingTrial.Mode, report.RecordingTrial.Previous, report.RecordingTrial.RestartRequired,
-			report.RecordingTrial.SavedRevision)
 	} else {
 		for _, item := range report.Extensions {
 			fmt.Fprintf(out, "%s supported=%t drained=%t resumed=%t safe=%t committing=%t detail=%q error=%q\n", item.ID, item.Supported, item.Result.Drained, item.Result.Resumed, item.Result.SafeToCutover, item.Result.Committing, item.Result.Detail, item.Error)
 		}
 		fmt.Fprintf(out, "all_safe=%t timed_out=%t\n", report.AllSafe, report.TimedOut)
-	}
-	if writer, writerSet := inv.value("--recording-writer"); writerSet {
-		if report.RecordingTrial == nil || report.RecordingTrial.Mode != writer || !report.RecordingTrial.RestartRequired {
-			return errors.New("server did not complete the explicit recording writer trial protocol")
-		}
-		return nil
 	}
 	if inv.hasOption("--resume") {
 		if report.TimedOut {

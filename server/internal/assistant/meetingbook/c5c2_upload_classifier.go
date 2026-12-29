@@ -41,7 +41,7 @@ func uploadClassificationError(status int, code string) error {
 }
 
 // recordingUploadFields is only the small part of the upload body the ownership classifier reads. attending_session
-// and private are deliberately not ownership switches: the selected KB writer handles them.
+// and private are deliberately not ownership switches: the recording extension handles them.
 type recordingUploadFields struct {
 	Space recordingUploadSpace `json:"space"`
 }
@@ -107,7 +107,7 @@ func (p *Ports) RecordingUploadDeleted(ctx context.Context, rawID string) (bool,
 
 // ClassifyUpload determines ownership before either writer sees the first commit. Existing Space rows (including
 // tombstones) and explicit Space uploads stay on Core's Space path. Ordinary KB, private and attending-session uploads
-// go to the selected writer. Invalid ids/JSON, oversized bodies and unreadable authoritative state fail explicitly;
+// go to the recording extension. Invalid ids/JSON, oversized bodies and unreadable authoritative state fail explicitly;
 // none silently falls back to legacy.
 func (p *Ports) ClassifyUpload(ctx context.Context, id string, body []byte) (int, error) {
 	if len(body) > maxRecordingUploadBody {

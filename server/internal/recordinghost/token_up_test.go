@@ -14,7 +14,7 @@ import (
 func TestOnUpAfterCredentialRevokedDoesNotPanic(t *testing.T) {
 	h := runningHost()
 	svc := New(moduleID, shortTempDir(t), WithInstances(h), WithLogf(t.Logf),
-		WithWriter(meetingbook.NewRecordingRuntime(true, meetingbook.WriterCandidate, nil)))
+		WithWriter(meetingbook.NewRecordingRuntime(true, true, nil)))
 
 	var spec host.Spec
 	svc.BindRun(moduleID, &spec)

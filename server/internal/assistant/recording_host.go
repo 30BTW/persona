@@ -72,12 +72,9 @@ func (h recordingHost) Logf(format string, args ...any) { h.s.logf(format, args.
 func (h recordingHost) Handle(pattern string, fn http.HandlerFunc) {
 	next := fn
 	fn = func(w http.ResponseWriter, r *http.Request) {
-		release, ok := h.s.enterRecordingWriter(w, r)
-		if !ok {
-			return
+		if h.s.enterRecordingWriter(w, r) {
+			next(w, r)
 		}
-		defer release()
-		next(w, r)
 	}
 	if wrapped, handled := h.s.knowledge.ResidentRecordingRoute(pattern, fn); handled {
 		if wrapped != nil {

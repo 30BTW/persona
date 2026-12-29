@@ -15,7 +15,7 @@ import (
 // run that starts after applyRuntime read the old process generation but
 // before it revoked credentials. Every other call goes to the real service.
 type raceRuntime struct {
-	*recordinghost.Service
+	anyPackageRuns
 
 	mu     sync.Mutex
 	armed  bool
@@ -60,11 +60,11 @@ func TestDisableRevokesCredentialMintedAfterGenerationRead(t *testing.T) {
 	res := &c2cResolver{}
 	svc := recordinghost.New(id, h.cfg.dir,
 		recordinghost.WithRelay(h),
-		recordinghost.WithInstances(h), recordinghost.WithWriter(meetingbook.NewRecordingRuntime(true, meetingbook.WriterCandidate, nil)),
+		recordinghost.WithInstances(h), recordinghost.WithWriter(meetingbook.NewRecordingRuntime(true, true, nil)),
 		recordinghost.WithProvider(func() recordinghost.HostPorts {
 			return c2cHostPorts{target: res.resolve}
 		}))
-	rt := &raceRuntime{Service: svc}
+	rt := &raceRuntime{anyPackageRuns: anyPackageRuns{svc}}
 	h.opts.Runtime = rt
 	if admission := svc.Start(); admission != nil {
 		h.opts.AudioStreamAdmission = admission

@@ -1026,12 +1026,11 @@ func TestRecordingFollowsItsModule(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFakeHub()
 			st := &memStore{}
-			mustDo(t, st.PutSetting(t.Context(), meetingbook.WriterSettingKey, meetingbook.WriterSetting{Mode: meetingbook.WriterCandidate}))
 			s := withSettings(t, f, New(Options{Hub: f, Logf: testLogf(t), ModulesOff: c.off, Store: func() Store { return st }}))
 			if s.recordingModuleOn() != c.on || len(withRecording([]string{assistantwire.CapabilityRecordingDay}, s)) != 0 {
 				t.Fatalf("recording module on = %v, want %v", s.recordingModuleOn(), c.on)
 			}
-			// In Wave C7 candidate mode, routes are served by the recording extension process; without a running
+			// Routes are served by the recording extension process; without a running
 			// candidate process the audio socket fails closed (503) when enabled and 404 when disabled.
 			w := httptest.NewRecorder()
 			s.ServeSocket(w, httptest.NewRequest("GET", "/api/v1/recordings/"+meetingRec+"/audio", nil))

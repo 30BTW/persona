@@ -36,8 +36,6 @@ type Instance interface {
 // Instances is what a module's host package may ask of the extension host.
 type Instances interface {
 	Instance(id string) Instance
-	// StopInstance stops id's program for good if it still is the run generation names.
-	StopInstance(id string, generation uint64) bool
 	// InstanceChanged: what an extension offers changed without a change of its installation.
 	InstanceChanged()
 }

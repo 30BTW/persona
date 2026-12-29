@@ -12,9 +12,9 @@ import (
 	"github.com/nwverse/persona/server/internal/recordingwire"
 )
 
-// candidateCaptureFacade is the Manager-lifetime Capture answer in candidate mode. It keeps the Lark callback
+// candidateCaptureFacade is the Manager-lifetime Capture answer. It keeps the Lark callback
 // registrations across process generations, pins an open feed to the bridge that owns it, and overlays durable active
-// captures on a cold candidate's empty in-memory set. It never constructs or contacts the legacy writer.
+// captures on a cold candidate's empty in-memory set.
 type candidateCaptureFacade struct {
 	runtime *RecordingRuntime
 

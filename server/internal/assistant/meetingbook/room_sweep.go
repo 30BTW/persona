@@ -42,11 +42,9 @@ func (r *RecordingRuntime) SweepRooms(ctx context.Context, e *kb.Engine) {
 	if !ok || assistant.deps.RoomHost == nil {
 		return
 	}
-	_, _, release, err := r.Enter(ctx)
-	if err != nil {
+	if _, _, err := r.Enter(ctx); err != nil {
 		return
 	}
-	defer release()
 	host := assistant.deps.RoomHost
 	for _, room := range leftRooms(e, host) {
 		if ctx.Err() != nil {

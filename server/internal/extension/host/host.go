@@ -136,6 +136,8 @@ type Spec struct {
 	Release func()
 	// Check runs before each start (a built-in program must be the hub's build); its error is the status's.
 	Check func(ctx context.Context) error
+	// Moved reports whether the installation this Spec was made from has changed since, or is gone.
+	Moved func() bool
 	// Accept holds what the program said to what the hub expects; an error stops it.
 	Accept func(extension.InitializeResult) error
 	// Handle answers the program's calls; OnEvent takes its events.

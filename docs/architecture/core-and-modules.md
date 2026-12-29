@@ -719,8 +719,8 @@ composition-root metadata and `modapi.ExtensionModules()` entry preserve `featur
 - **The seam (Wave C6/C7 retired the legacy host)**: the legacy in-process recording module and recordinghost seam are retired. `server/internal/modules/all/recording.go` registers the standard extension
   under `!persona_without_recording && !persona_core_only` with `AutoHandoff: true` for the official standalone package
   under `extensions/recording/`. Core reaches the running extension through `server/internal/assistant/meetingbook` and
-  `server/internal/recordinghost`, which owns its private bridges, run credentials, admission, activation and writer
-  switch. The extension manager calls `recordinghost` through `RuntimeSeams` at the same moments for every extension and
+  `server/internal/recordinghost`, which owns its private bridges, run credentials, admission and
+  activation. The extension manager calls `recordinghost` through `RuntimeSeams` at the same moments for every extension and
   does not name recording. What a recording package must declare is the `moduleslot.Contract` that
   `managerhost.AttachRecording` gives the manager as data.
 - **Who supplies recording** (#38391): the built-in program, or on a build without it (`persona_without_recording`,
@@ -730,8 +730,11 @@ composition-root metadata and `modapi.ExtensionModules()` entry preserve `featur
   runtime about the package (`SetPackaged`);
   code asks when it needs the answer and never keeps it. The package counts while it is on with its `api/recording`
   contribution (`moduleProviderOn`) and passes `approvedModuleProvider` and the recording contract
-  (`moduleslot.Contract.Complete`), judged from the saved markets so that a start without a network works. The writer
-  selection, the directory check and readiness are the same for both, and there is still one writer. The official
+  (`moduleslot.Contract.Complete`), judged from the saved markets so that a start without a network works. Readiness
+  is the same for both, and there is still one writer: the one run of the program that was activated. What runs is
+  judged by the package in the slot, on a build with the built-in too: one that may not write recordings is not started
+  and gets no credentials (`recordinghost.Withheld`, `mayWrite`). The same is asked right before every start, also after a
+  crash, and that the package is still the one the start was prepared with (`bindStartCheck`). The official
   signature is what lets the package run, not whether it took a built-in over: one installed on a build without the
   built-in keeps its slot and works after a change to the full edition, and once it is uninstalled there the built-in is
   back with the next restart.
@@ -755,11 +758,8 @@ composition-root metadata and `modapi.ExtensionModules()` entry preserve `featur
   `server/extensions/recording` module (its own Go module, 60 production files) imports only the public SDK and the
   standard library — never `server/internal` — and carries `kbport`, `sessionport` and the pure `echo`, `livealgo`,
   `materialalgo`, `minutesalgo` and `recapalgo` rule packages; the module's writers call the same `kbport.Store` through
-  `core.KBDoc()`. From Wave C5e the extension is bundled and enabled by default as the `candidate` writer when
-  `assistant.recording_writer` is absent or empty. An explicit `legacy` selection keeps the recordinghost module as
-  the single writer and supports same-directory rollback; Wave C7 retires that module and its host seam after
-  candidate-mode production paths have zero legacy calls. Until then the Core read routes keep recordings readable
-  with the module off.
+  `core.KBDoc()`. The recording extension is the only writer. A saved `assistant.recording_writer` from an earlier
+  version is neither read nor changed. The Core read routes keep recordings readable with the module off.
 - **Times as configuration**: the module's times (its `timings.go`, pinned by `TestDefaultTimings`) and the
   attending feeder's clock and timer come through `Host.Timings` and `Host.FeedClock` from
   `assistant.Options.RecordingTimings`, `RecordingTimingLists`, `RecordingFeedNow` and `RecordingFeedAfter`: a test and

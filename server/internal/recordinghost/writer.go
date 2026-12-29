@@ -2,30 +2,58 @@ package recordinghost
 
 import (
 	"context"
-	"errors"
-	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/meetingbook"
-	"github.com/nwverse/persona/server/internal/extwire"
+	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/extension/host"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/wireids"
 )
 
-// restartDelay lets the answer of a switch reach the owner before the manager goes.
-const restartDelay = 500 * time.Millisecond
-
-var errNotTheWriter = errors.New("the recording extension is off: it is not the selected recording writer")
-
-// Withheld says why the recording program may not run now: another writer is
-// selected, none may open any more in this process, or recording is off.
+// Withheld says why the recording program may not run now: recording is off, or
+// what would run is not a package that may write recordings. The package in the
+// slot is what counts, also on a build with the built-in program: a program
+// that ran would be given the private bridges' tokens.
 func (s *Service) Withheld(id string) error {
-	switch {
-	case !s.serves(id) || s.deps.Writer.CandidateMayRun():
+	if !s.serves(id) {
 		return nil
-	case s.deps.Writer != nil && !s.deps.Writer.ModuleOn():
+	}
+	if !s.deps.Writer.ModuleOn() {
 		return i18n.Err("extension-identity.recording_off")
 	}
-	return errNotTheWriter
+	if !s.deps.Writer.Enabled() || !s.slotEmpty(id) && !s.mayWrite(id) {
+		return i18n.Err("extension-identity.recording_not_supplied")
+	}
+	return nil
+}
+
+// slotEmpty: no package is loaded, as while the built-in is being registered.
+// It never lets a program start: bindStartCheck asks for a package.
+func (s *Service) slotEmpty(id string) bool {
+	instance := s.instance(id)
+	return instance == nil || instance.Package() == nil
+}
+
+// bindStartCheck asks again right before every start of the program, also one
+// its supervisor makes after a crash, and before any credential is made for it:
+// the package in the slot may write now, and is still the one spec was made of.
+// The second question comes last, so both are about the same package. It runs
+// while the manager may be waiting for this program to stop, and takes none of
+// the locks held then (extensions.lockRuntime).
+func (s *Service) bindStartCheck(id string, spec *host.Spec) {
+	check, moved := spec.Check, spec.Moved
+	spec.Check = func(ctx context.Context) error {
+		if check != nil {
+			if err := check(ctx); err != nil {
+				return err
+			}
+		}
+		if !s.mayWrite(id) {
+			return i18n.Err("extension-identity.recording_not_supplied")
+		}
+		if moved != nil && moved() {
+			return extension.ErrSettingsMoved
+		}
+		return nil
+	}
 }
 
 // PackageChanged tells the runtime whether the complete official package holds
@@ -37,51 +65,4 @@ func (s *Service) PackageChanged(id string) {
 	}
 	p := instance.Package()
 	s.deps.Writer.SetPackaged(p != nil && PackageContract(id).Complete(p.Full) && instance.SuppliesModule())
-}
-
-// Drain takes over a request to switch the recording writer.
-func (s *Service) Drain(ctx context.Context, manager string, req extwire.ExtensionDrainRequest) (extwire.ExtensionDrainReport, bool, error) {
-	if req.RecordingWriter == "" {
-		return extwire.ExtensionDrainReport{}, false, nil
-	}
-	if err := req.CheckRecordingWriter(manager); err != nil {
-		return extwire.ExtensionDrainReport{}, true, err
-	}
-	if manager != s.deps.ManagerID {
-		return extwire.ExtensionDrainReport{}, true, errors.New("the recording writer switch names another manager")
-	}
-	report := extwire.ExtensionDrainReport{Extensions: []extwire.ExtensionDrainItem{}}
-	result, err := s.switchWriter(ctx, meetingbook.WriterMode(req.RecordingWriter))
-	if err != nil {
-		report.Extensions = append(report.Extensions, extwire.ExtensionDrainItem{ID: wireids.ExtensionID(s.deps.ID), Error: err.Error()})
-		return report, true, nil
-	}
-	report.AllSafe, report.Drained = true, true
-	report.RecordingTrial = &extwire.RecordingWriterTrial{
-		Mode: string(result.Mode), Previous: string(result.Previous), Directory: string(result.DirectoryID),
-		Receipt: result.Receipt, RestartRequired: result.RestartRequired, SavedRevision: result.SavedRevision,
-	}
-	return report, true, nil
-}
-
-// switchWriter stops the current writer and saves the next one. Only the
-// restarted manager opens it: this one writes no more, whatever comes of the
-// restart.
-func (s *Service) switchWriter(ctx context.Context, target meetingbook.WriterMode) (meetingbook.TrialResult, error) {
-	if s.deps.Restart == nil {
-		return meetingbook.TrialResult{}, errors.New("supervised Manager restart is unavailable; writer selection was not changed")
-	}
-	if s.deps.Settings == nil {
-		return meetingbook.TrialResult{}, errors.New("revisioned Manager settings are unavailable")
-	}
-	result, err := s.deps.Writer.SwitchWriter(ctx, target, s.deps.Settings)
-	if err == nil {
-		time.AfterFunc(restartDelay, s.deps.Restart)
-		return result, nil
-	}
-	if program := s.program(s.deps.ID); program != nil && !s.deps.Writer.CandidateMayRun() {
-		// The writer was told to stop. A run that took the place of the drained one may have been activated just before.
-		s.deps.Instances.StopInstance(s.deps.ID, program.Generation())
-	}
-	return result, err
 }

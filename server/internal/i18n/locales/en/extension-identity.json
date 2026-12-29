@@ -1,6 +1,7 @@
 {
   "assistant_required": "Update the assistant before using this renamed extension's stored model or knowledge ownership. Existing settings are preserved.",
   "invalid": "Invalid extension identity transition.",
+  "recording_not_supplied": "Recording can only run from the complete, official extension. Install it again from the official marketplace.",
   "recording_off": "Turn on recording in Settings first, then install this extension.",
   "no_builtin_rollback": "This version of Persona does not include the built-in extension to restore.",
   "no_rollback": "There is no previous version to restore.",

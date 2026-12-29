@@ -158,17 +158,6 @@ func TestC5eReadDocOwnerFallbackIsBoundToThisMeetingsArtifacts(t *testing.T) {
 	}
 }
 
-type c5eRuntimeDocCapture struct {
-	recordingwire.Capture
-	calls int
-}
-
-func (c *c5eRuntimeDocCapture) ReadCaptureDoc(context.Context, recordingwire.CaptureKind,
-	recordingwire.CaptureDocRead) (recordingwire.CaptureDoc, bool, error) {
-	c.calls++
-	return recordingwire.CaptureDoc{Title: "Resolved", Content: "runtime resolved"}, true, nil
-}
-
 func TestC5eReadDocResolvesRuntimeAtCallTime(t *testing.T) {
 	material := &c5eMaterial{
 		rec: recordingwire.Recording{ID: "rec-1"},
@@ -185,11 +174,14 @@ func TestC5eReadDocResolvesRuntimeAtCallTime(t *testing.T) {
 	if _, err := backend.ReadDocRoomTool(context.Background(), req); !errors.Is(err, ErrHostPortUnavailable) {
 		t.Fatalf("before runtime assignment err=%v, want unavailable", err)
 	}
-	capture := &c5eRuntimeDocCapture{}
-	runtime = NewRecordingRuntime(true, WriterCandidate, nil)
-	runtime.capture = capture
+	calls := 0
+	runtime = NewRecordingRuntime(true, true, nil)
+	runtime.captureFacade.RegisterDocReader("lark", func(context.Context, recordingwire.CaptureDocRead) (recordingwire.CaptureDoc, bool, error) {
+		calls++
+		return recordingwire.CaptureDoc{Title: "Resolved", Content: "runtime resolved"}, true, nil
+	})
 	out, err := backend.ReadDocRoomTool(context.Background(), req)
-	if err != nil || out.Failed || capture.calls != 1 || !strings.Contains(out.Text, "runtime resolved") {
-		t.Fatalf("after runtime assignment out=%+v err=%v capture calls=%d", out, err, capture.calls)
+	if err != nil || out.Failed || calls != 1 || !strings.Contains(out.Text, "runtime resolved") {
+		t.Fatalf("after runtime assignment out=%+v err=%v capture calls=%d", out, err, calls)
 	}
 }

@@ -71,7 +71,7 @@ func newSweepBench(t *testing.T) *sweepBench {
 	book, _ := newGuestPort(nil)
 	host := &sweepHost{book: book, origins: map[string]recordingwire.ConversationOrigin{}}
 	ports := (&Ports{}).WithC5c2Assistant(NewC5c2Assistant(host, C5c2Deps{RoomHost: host}))
-	runtime := NewRecordingRuntime(true, WriterCandidate, ports)
+	runtime := NewRecordingRuntime(true, true, ports)
 	runtime.BindCandidateRun("run-1", 1)
 	runtime.SetCandidateReady("run-1", 1, true)
 	return &sweepBench{engine: &kb.Engine{Store: store}, host: host, runtime: runtime}

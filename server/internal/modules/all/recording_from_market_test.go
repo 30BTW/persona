@@ -16,17 +16,21 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -41,6 +45,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/extension/host"
 	"github.com/nwverse/persona/server/internal/extmgr"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -69,17 +74,6 @@ type marketRecordingStore struct {
 	mu      sync.Mutex
 	rows    map[string]extension.Record
 	markets map[string]extension.MarketRecord
-}
-
-// SettingWithRevision and CompareSettingRevision are the revisioned settings the recording writer is saved in.
-func (s *marketRecordingStore) SettingWithRevision(ctx context.Context, key string, out any) (int64, bool, error) {
-	revisions, err := s.SettingsWithRevisions(ctx, map[string]any{key: out})
-	return revisions[key], revisions[key] != 0, err
-}
-
-func (s *marketRecordingStore) CompareSettingRevision(ctx context.Context, key string, expected int64, value any) (int64, bool, error) {
-	revisions, swapped, err := s.CompareSettingsRevisions(ctx, map[string]int64{key: expected}, map[string]any{key: value})
-	return revisions[key], swapped, err
 }
 
 func (s *marketRecordingStore) Extensions(context.Context) ([]extension.Record, error) {
@@ -156,15 +150,19 @@ func (marketComputer) Snapshot(context.Context, assistant.Snapshot) (assistant.S
 
 // marketRecording is one computer's data across restarts of its manager.
 type marketRecording struct {
-	t     *testing.T
-	dir   string
-	store *marketRecordingStore
-	ca    string
-	srv   *httptest.Server
-	svc   *assistant.Service
-	stop  func()
-
-	restarts chan struct{} // the restarts a writer switch asked for
+	t       *testing.T
+	dir     string
+	store   *marketRecordingStore
+	ca      string
+	srv     *httptest.Server
+	svc     *assistant.Service
+	stop    func()
+	manager *extmgr.Manager
+	bound   atomic.Int64 // how many programs this manager prepared to start as recording
+	issued  sync.Map     // the credentials each of them was given, at every start, by its number (*atomic.Int64)
+	checked sync.Map     // what the check before a start said last of each of them, by its number (startAnswer)
+	// beforeWithheld happens once, when an apply asks whether the recording program may run.
+	beforeWithheld atomic.Pointer[func()]
 }
 
 // newMarketRecording has the official market's catalog with the recording package, signed with the test's key.
@@ -176,7 +174,7 @@ func newMarketRecording(t *testing.T, change func(manifest map[string]any)) *mar
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	m := &marketRecording{t: t, restarts: make(chan struct{}, 1), dir: dir, ca: filepath.Join(dir, "ca.pem"), stop: func() {},
+	m := &marketRecording{t: t, dir: dir, ca: filepath.Join(dir, "ca.pem"), stop: func() {},
 		store: &marketRecordingStore{rows: map[string]extension.Record{}, markets: map[string]extension.MarketRecord{}}}
 	if err := m.store.PutSetting(t.Context(), settings.ProfileKey, assistant.Settings{MachineID: "m1", Main: "main"}); err != nil {
 		t.Fatal(err)
@@ -184,7 +182,7 @@ func newMarketRecording(t *testing.T, change func(manifest map[string]any)) *mar
 	// The first start settles which modules an older deployment had on, before the saved sandbox choice looks like one.
 	_ = assistant.ReadStartupModules(t.Context(), m.store, "", nil)
 	// The program is this test binary, which lies outside what a sandbox shows it.
-	if err := m.store.PutSetting(t.Context(), "extension_sandbox", map[string]any{"seeded": true, "on": map[string]bool{"recording": false}}); err != nil {
+	if err := m.store.PutSetting(t.Context(), "extension_sandbox", map[string]any{"seeded": true, "on": map[string]bool{"recording": false, "recording-other": false}}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -210,7 +208,7 @@ func newMarketRecording(t *testing.T, change func(manifest map[string]any)) *mar
 		t.Fatal(err)
 	}
 	pkg := tarball(t, map[string]string{extension.ManifestFile: string(raw),
-		"bin/recording": fmt.Sprintf("#!/bin/sh\n%s=%s exec '%s' \"$@\"\n", marketProgram, manifest["version"], self)})
+		"bin/recording": fmt.Sprintf("#!/bin/sh\necho $$ >>'%s'\n%s=%s exec '%s' \"$@\"\n", filepath.Join(m.dir, "starts"), marketProgram, manifest["version"], self)})
 	files := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(pkg) }))
 	t.Cleanup(files.Close)
 	if err := os.WriteFile(m.ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: files.Certificate().Raw}), 0o600); err != nil {
@@ -284,15 +282,20 @@ func (m *marketRecording) restart() {
 	switches := settings.NewModuleChanges(nil)
 	opts := extmgr.Options{
 		Dir: filepath.Join(m.dir, "m"), Config: config, Modules: moduleswitch.Off(off...), Store: m.store,
-		ManagerID: assistantwire.AssistantID, RestartManager: func() { m.restarts <- struct{}{} },
-		Lang: func() i18n.Lang { return i18n.En }, Logf: logf,
+		ManagerID: assistantwire.AssistantID,
+		Lang:      func() i18n.Lang { return i18n.En }, Logf: logf,
 		EnableModule:     func(ctx context.Context, id string) error { return switches.Enable(ctx, m.store, id) },
 		RecordingBridge:  svc.RecordingBridge,
 		RecordingCapture: func() any { return svc.RecordingCapture() },
 	}
 	var manager *extmgr.Manager
 	managerhost.AttachRecording(&opts, svc.RecordingRuntime(), func() *extmgr.Manager { return manager })
+	m.bound.Store(0)
+	m.issued.Clear()
+	m.checked.Clear()
+	opts.Runtime = boundRuntime{opts.Runtime, m}
 	manager = extmgr.New(opts)
+	m.manager = manager
 	svc.SetExtensions(manager)
 	m.svc = svc
 	// The knowledge base opens on its own, here before the extensions are loaded.
@@ -715,56 +718,431 @@ func TestBuiltInRecordingOffByDefaultSaysToTurnItOn(t *testing.T) {
 	m.absent("off by default")
 }
 
-// An owner goes back to the earlier writer: the extension is stopped and stays off, and the recordings it wrote are
-// still listed, opened and found, by the assistant's own routes.
-func TestRecordingsStayReadableAfterGoingBackToTheEarlierWriter(t *testing.T) {
+// The choice an earlier version saved between two recording writers changes nothing: the extension records, and the row
+// stays as it was, for a server that goes back to that version. An owner who never chose has no row, before and after.
+func TestASavedWriterChoiceIsLeftAlone(t *testing.T) {
+	if !meetingbook.RecordingCompiled() {
+		t.Skip("this build has no built-in recording program")
+	}
+	const key = "assistant.recording_writer"
+	for name, saved := range map[string]string{
+		"never chosen":        "",
+		"the earlier writer":  `{"mode":"legacy","previous":"candidate","directory_id":"another directory","updated_at":"2026-12-01T00:00:00Z"}`,
+		"the extension":       `{"mode":"candidate","previous":"legacy"}`,
+		"not a known choice":  `{"mode":"both"}`,
+		"not what it says is": `"legacy"`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newMarketRecording(t, nil)
+			m.save(db.ModuleSwitch{Enabled: []string{"recording"}})
+			if saved != "" {
+				if err := m.store.PutSetting(t.Context(), key, json.RawMessage(saved)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, when := range []string{"the first start", "a restart"} {
+				m.restart()
+				m.answers(when)
+				m.writer(when, extension.SourceBuiltin)
+				var row json.RawMessage
+				found, err := m.store.Setting(t.Context(), key, &row)
+				if err != nil || found != (saved != "") || string(row) != saved {
+					t.Fatalf("%s: the saved choice is %s (%v, %v), want %q", when, row, found, err, saved)
+				}
+			}
+			if code, out := m.call("PUT", "/api/v1/recordings/"+marketMeeting, fmt.Sprintf(`{"revision":2,"started_at":%q,"duration":2,"language":"en-US",
+				"device":"phone","title":"Quarterly walrus budget","bookmarks":[],"segments":[{"start":0,"end":2,"text":"the walrus budget is approved"}],
+				"complete":true,"kind":"meeting","room":{"attendance":"off"},"private":false,"timeline":{"roles":[],"speaking":[]}}`,
+				time.Now().UTC().Format(time.RFC3339))); code != http.StatusOK {
+				t.Fatalf("the finished recording: %d %v", code, out)
+			}
+			m.restart()
+			readable := func(when string) {
+				t.Helper()
+				if code, out := m.call("GET", "/api/v1/kb/recordings/"+marketMeeting, ""); code != http.StatusOK || !strings.Contains(fmt.Sprint(out), "the walrus budget is approved") {
+					t.Fatalf("%s: opening it: %d %v", when, code, out)
+				}
+				for _, path := range []string{"/api/v1/kb/recordings", "/api/v1/kb-search?q=walrus"} {
+					if code, out := m.call("GET", path, ""); code != http.StatusOK || !strings.Contains(fmt.Sprint(out), marketMeeting) {
+						t.Fatalf("%s: GET %s: %d %v", when, path, code, out)
+					}
+				}
+			}
+			readable("written by the extension")
+			m.save(db.ModuleSwitch{Disabled: []string{"recording"}})
+			m.restart()
+			m.absent("recording switched off")
+			readable("recording switched off")
+		})
+	}
+}
+
+// A command line of an earlier version asks this server to switch the writer: the field is not known any more, so the
+// request is refused before anything is drained, with or without the extension it means, and recording goes on.
+func TestAnEarlierCommandLinesWriterSwitchIsRefused(t *testing.T) {
 	if !meetingbook.RecordingCompiled() {
 		t.Skip("this build has no built-in recording program")
 	}
 	m := newMarketRecording(t, nil)
 	m.save(db.ModuleSwitch{Enabled: []string{"recording"}})
 	m.restart()
-	m.answers("the default writer")
-	if code, out := m.call("PUT", "/api/v1/recordings/"+marketMeeting, fmt.Sprintf(`{"revision":2,"started_at":%q,"duration":2,"language":"en-US",
-		"device":"phone","title":"Quarterly walrus budget","bookmarks":[],"segments":[{"start":0,"end":2,"text":"the walrus budget is approved"}],
-		"complete":true,"kind":"meeting","room":{"attendance":"off"},"private":false,"timeline":{"roles":[],"speaking":[]}}`,
-		time.Now().UTC().Format(time.RFC3339))); code != http.StatusOK {
-		t.Fatalf("the finished recording: %d %v", code, out)
-	}
-	const toLegacy = `{"extension_ids":["recording"],"recording_writer":"legacy"}`
-	if code, out := m.call("POST", "/api/v1/extensions/-/drain?manager=m2", toLegacy); code != http.StatusBadRequest {
-		t.Fatalf("a switch for another manager: %d %v", code, out)
-	}
-	var out map[string]any
-	for deadline := time.Now().Add(30 * time.Second); out["recording_trial"] == nil; { // refused while its minutes are written
-		if time.Now().After(deadline) {
-			t.Fatalf("the switch: %v", out)
+	m.answers("before")
+	for _, body := range []string{
+		`{"action":"drain","timeout_ms":5000,"extension_ids":["recording"],"recording_writer":"legacy"}`,
+		`{"recording_writer":"legacy"}`,
+	} {
+		if code, out := m.call("POST", "/api/v1/extensions/-/drain?manager="+assistantwire.AssistantID, body); code != http.StatusBadRequest {
+			t.Fatalf("%s: %d %v, want it refused", body, code, out)
 		}
-		_, out = m.call("POST", "/api/v1/extensions/-/drain?manager="+assistantwire.AssistantID, toLegacy)
+		if code, out := m.upload(); code != http.StatusOK {
+			t.Fatalf("an upload after the refusal: %d %v", code, out)
+		}
+	}
+}
+
+// What runs is judged by the package in the slot, on a build with the built-in program too: an installed package left
+// over from before that is unsigned, lacks a route or keeps its data in another slot is not started and is given nothing.
+func TestAnUnfitPackageInTheSlotIsNotStarted(t *testing.T) {
+	if !meetingbook.RecordingCompiled() {
+		t.Skip("this build has no built-in recording program")
+	}
+	for name, tc := range map[string]struct {
+		change func(*testing.T, *extension.Record)
+		fits   bool
+	}{
+		"as it was installed": {change: func(*testing.T, *extension.Record) {}, fits: true},
+		"not signed by the official market": {change: func(_ *testing.T, r *extension.Record) {
+			r.MarketKey = ""
+		}},
+		"a route is missing": {change: func(t *testing.T, r *extension.Record) {
+			var manifest map[string]any
+			if err := json.Unmarshal(r.Manifest, &manifest); err != nil {
+				t.Fatal(err)
+			}
+			api := manifest["contributes"].(map[string]any)["api"].([]any)[0].(map[string]any)
+			api["routes"] = api["routes"].([]any)[1:]
+			var err error
+			if r.Manifest, err = json.Marshal(manifest); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		"another storage slot": {change: func(_ *testing.T, r *extension.Record) {
+			r.StorageID = "recording-other" // its files come along below
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newMarketRecording(t, nil)
+			m.save(db.ModuleSwitch{Enabled: []string{"recording"}})
+			m.restart()
+			m.answers("the built-in")
+			m.upgrade()
+			m.stop()
+			row := m.store.rows["recording"]
+			row.BuiltinPredecessor, row.LegacyDataOwner, row.PreviousOrigin, row.PreviousVersion = false, false, "", "" // installed on a build without the built-in
+			tc.change(t, &row)
+			m.store.rows["recording"] = row
+			if row.StorageKey() != "recording" {
+				packages, err := filepath.Glob(filepath.Join(m.dir, "m", "*", "installed", "recording", row.Version))
+				if err != nil || len(packages) != 1 {
+					t.Fatalf("the installed package's files: %v, %v", packages, err)
+				}
+				if err := os.CopyFS(filepath.Join(filepath.Dir(filepath.Dir(packages[0])), row.StorageKey(), row.Version), os.DirFS(packages[0])); err != nil {
+					t.Fatal(err)
+				}
+			}
+			m.restart()
+			m.writer("restored", "installed") // it does hold the slot
+			if tc.fits {
+				m.answers("restored")
+				if m.bound.Load() == 0 {
+					t.Fatal("this test does not see what a started program is given")
+				}
+				return
+			}
+			p := m.manager.Instance("recording").Package()
+			if p == nil || p.Problem != "" || !p.Record.Enabled {
+				t.Fatal("the package is held back for another reason")
+			}
+			if n, program := m.bound.Load(), m.manager.Instance("recording").Program(); n != 0 || program != nil {
+				t.Fatalf("it was given recording's credentials %d times and runs %v", n, program != nil)
+			}
+			if code, out := m.upload(); code != http.StatusServiceUnavailable {
+				t.Fatalf("an upload: %d %v, want 503", code, out)
+			}
+		})
+	}
+}
+
+// The built-in of a new version asks for a permission the owner has not given yet: it is not started until they approve
+// it, and then needs no restart.
+func TestTheBuiltInWaitsForItsNewPermission(t *testing.T) {
+	if !meetingbook.RecordingCompiled() {
+		t.Skip("this build has no built-in recording program")
+	}
+	m := newMarketRecording(t, nil)
+	m.save(db.ModuleSwitch{Enabled: []string{"recording"}})
+	manifest, err := extension.Parse(recordingext.Manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	earlier := manifest.Permissions
+	earlier.Hub = []string{extension.ScopeKBRead}
+	at := time.Now().Add(-time.Hour)
+	m.store.rows["recording"] = extension.Record{ID: "recording", Source: extension.SourceBuiltin, Version: "0.0.1",
+		Manifest: recordingext.Manifest, Granted: earlier, Config: json.RawMessage(`{}`), Enabled: true, InstalledAt: at, UpdatedAt: at}
+	m.restart()
+	p := m.manager.Instance("recording").Package()
+	if p == nil || p.PendingBuiltin == nil || p.Problem != "" {
+		t.Fatalf("no permission waits for the owner: %+v", p)
+	}
+	if n, program := m.bound.Load(), m.manager.Instance("recording").Program(); n != 0 || program != nil {
+		t.Fatalf("before the approval it was given recording's credentials %d times and runs %v", n, program != nil)
 	}
 	if code, out := m.upload(); code != http.StatusServiceUnavailable {
-		t.Fatalf("an upload before the restart: %d %v, want 503", code, out)
+		t.Fatalf("an upload before the approval: %d %v, want 503", code, out)
 	}
-	<-m.restarts
-	readable := func(when string) {
-		t.Helper()
-		m.resident(when, http.StatusOK)
-		if code, out := m.call("GET", "/api/v1/kb/recordings/"+marketMeeting, ""); code != http.StatusOK || !strings.Contains(fmt.Sprint(out), "walrus") {
-			t.Fatalf("%s: opening it: %d %v", when, code, out)
-		}
-		for _, path := range []string{"/api/v1/kb/recordings", "/api/v1/kb-search?q=walrus"} {
-			if code, out := m.call("GET", path, ""); code != http.StatusOK || !strings.Contains(fmt.Sprint(out), marketMeeting) {
-				t.Fatalf("%s: GET %s: %d %v", when, path, code, out)
-			}
+	if code, out := m.call("POST", "/api/v1/extensions/recording/-/upgrade",
+		fmt.Sprintf(`{"approve_builtin":true,"permissions_digest":%q}`, extension.Digest(p.PendingBuiltin))); code != http.StatusOK {
+		t.Fatalf("the approval: %d %v", code, out)
+	}
+	m.answers("approved")
+}
+
+// eventually is recordingHub's, which a build without the built-in program does not have. For the test's own goroutine.
+func (m *marketRecording) eventually(what string, ok func() bool) {
+	m.t.Helper()
+	if !comesTrue(ok) {
+		m.t.Fatalf("timed out waiting for %s", what)
+	}
+}
+
+// comesTrue asks ok again every short while, and says whether it came true in time.
+func comesTrue(ok func() bool) bool {
+	tick := time.NewTicker(50 * time.Millisecond)
+	defer tick.Stop()
+	for deadline := time.After(30 * time.Second); !ok(); {
+		select {
+		case <-tick.C:
+		case <-deadline:
+			return false
 		}
 	}
-	readable("before the restart")
+	return true
+}
+
+// startAnswer is what the check before a start said: why the program may not start, or nil.
+type startAnswer struct{ refused error }
+
+// boundRuntime counts what the recording program is given, keeps what the check before its starts says, and lets
+// something happen between the start of an apply and the moment the manager asks whether the program may run.
+type boundRuntime struct {
+	extmgr.RuntimeSeams
+	m *marketRecording
+}
+
+func (r boundRuntime) Withheld(id string) error {
+	if id == "recording" {
+		if then := r.m.beforeWithheld.Swap(nil); then != nil {
+			(*then)()
+		}
+	}
+	return r.RuntimeSeams.Withheld(id)
+}
+
+func (r boundRuntime) BindRun(id string, spec *host.Spec) {
+	r.RuntimeSeams.BindRun(id, spec)
+	if id != "recording" {
+		return
+	}
+	n, start, check := r.m.bound.Add(1), spec.StartEnv, spec.Check
+	spec.Check = func(ctx context.Context) error {
+		var err error
+		if check != nil {
+			err = check(ctx)
+		}
+		r.m.checked.Store(n, startAnswer{err})
+		return err
+	}
+	spec.StartEnv = func() []string {
+		env := start()
+		if slices.ContainsFunc(env, func(v string) bool { return strings.HasPrefix(v, "PERSONA_RECORDING_CAPTURE_TOKEN=") }) {
+			count, _ := r.m.issued.LoadOrStore(n, new(atomic.Int64))
+			count.(*atomic.Int64).Add(1)
+		}
+		return env
+	}
+}
+
+// issuedTo is how many credentials the starts of the nth program of this manager were given.
+func (m *marketRecording) issuedTo(n int64) int64 {
+	if count, ok := m.issued.Load(n); ok {
+		return count.(*atomic.Int64).Load()
+	}
+	return 0
+}
+
+// starts are the process ids of the package's program, one for each time it was really started.
+func (m *marketRecording) starts() []int {
+	m.t.Helper()
+	raw, err := os.ReadFile(filepath.Join(m.dir, "starts"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		m.t.Fatal(err)
+	}
+	var pids []int
+	for _, line := range strings.Fields(string(raw)) {
+		pid, err := strconv.Atoi(line)
+		if err != nil {
+			m.t.Fatal(err)
+		}
+		pids = append(pids, pid)
+	}
+	return pids
+}
+
+// status is the recording extension's state as the settings show it, and why.
+func (m *marketRecording) status() (state, why string) {
+	m.t.Helper()
+	_, out := m.call("GET", "/api/v1/extensions", "")
+	list, _ := out["extensions"].([]any)
+	for _, item := range list {
+		if e, _ := item.(map[string]any); e["id"] == "recording" {
+			state, _ = e["status"].(string)
+			why = fmt.Sprint(e["error"], e["status_detail"])
+		}
+	}
+	return state, why
+}
+
+func (m *marketRecording) crash() {
+	m.t.Helper()
+	pids := m.starts()
+	if err := syscall.Kill(pids[len(pids)-1], syscall.SIGTERM); err != nil { // SIGKILL reads as out of memory, with a long wait
+		m.t.Fatal(err)
+	}
+}
+
+// The official market is removed while its package runs, and then the program crashes: the supervisor does not bring it
+// back with what it was started with. An ordinary crash before that does bring it back.
+func TestACrashedPackageOfARemovedMarketDoesNotComeBack(t *testing.T) {
+	if !meetingbook.RecordingCompiled() {
+		t.Skip("this build has no built-in recording program")
+	}
+	m := newMarketRecording(t, nil)
+	m.save(db.ModuleSwitch{Enabled: []string{"recording"}})
 	m.restart()
-	readable("after the restart")
-	if code, out := m.call("PUT", "/api/v1/extensions/recording/-/enabled", `{"enabled":true}`); code == http.StatusOK {
-		t.Fatalf("the extension was switched on beside the earlier writer: %v", out)
+	m.answers("the built-in")
+	m.upgrade()
+	m.answers("the package")
+	bind := m.bound.Load()
+	m.crash()
+	m.eventually("the program to come back after an ordinary crash", func() bool { return len(m.starts()) >= 2 })
+	m.answers("after an ordinary crash")
+	if n := m.issuedTo(bind); n != 2 || m.bound.Load() != bind {
+		t.Fatalf("two starts were given %d credentials", n)
 	}
-	if m.svc.RecordingRuntime().Ready() {
-		t.Fatal("the recording extension opened recording")
+
+	if code, out := m.call("DELETE", "/api/v1/extensions/-/markets/official", ""); code != http.StatusOK {
+		t.Fatalf("removing the market: %d %v", code, out)
+	}
+	m.crash()
+	want := i18n.T(i18n.En, "extension-identity.recording_not_supplied")
+	m.eventually("the status to say why it is not started again", func() bool {
+		state, why := m.status()
+		return state == "error" && strings.Contains(why, want)
+	})
+	if n, starts := m.issuedTo(bind), len(m.starts()); n != 2 || starts != 2 {
+		t.Fatalf("after its market was removed it was started %d times more with %d new credentials", starts-2, n-2)
+	}
+	if code, out := m.upload(); code != http.StatusServiceUnavailable {
+		t.Fatalf("an upload: %d %v, want 503", code, out)
+	}
+}
+
+// A package under development holds the slot and is taken away while the manager is starting it: what was taken up is not
+// started and gets no credential, whether the slot is empty by then or holds the official package, which records.
+func TestAPackageThatLeftTheSlotIsNotStarted(t *testing.T) {
+	if !meetingbook.RecordingCompiled() {
+		t.Skip("this build has no built-in recording program")
+	}
+	for name, official := range map[string]bool{"the slot is empty": false, "the official package took it": true} {
+		t.Run(name, func(t *testing.T) {
+			m := newMarketRecording(t, nil)
+			m.save(db.ModuleSwitch{Enabled: []string{"recording"}})
+			m.restart()
+			m.answers("the built-in")
+			m.upgrade()
+			m.stop()
+			row := m.store.rows["recording"]
+			row.BuiltinPredecessor, row.LegacyDataOwner, row.PreviousOrigin, row.PreviousVersion = false, false, "", "" // no built-in waits behind it
+			m.store.rows["recording"] = row
+			m.restart()
+			m.answers("the package")
+			dir := filepath.Join(m.dir, "dev")
+			if err := os.CopyFS(dir, os.DirFS(m.manager.Instance("recording").Package().Dir)); err != nil {
+				t.Fatal(err)
+			}
+			if code, out := m.call("DELETE", "/api/v1/extensions/recording/-/", ""); code != http.StatusOK {
+				t.Fatalf("uninstall: %d %v", code, out)
+			}
+			started := len(m.starts())
+
+			slot := func(ready func(*extension.Extension) bool) { // on the goroutine of a request, which must not end the test
+				if !comesTrue(func() bool { return ready(m.manager.Instance("recording").Package()) }) {
+					t.Error("the slot did not change")
+				}
+			}
+			var replaced sync.WaitGroup
+			var old int64
+			then := func() { // the manager holds the package under development, and has not asked whether it may run
+				old = m.bound.Load() + 1
+				replaced.Go(func() {
+					if code, out := m.call("DELETE", "/api/v1/extensions/recording/-/dev", ""); code != http.StatusOK {
+						t.Errorf("taking the package under development away: %d %v", code, out)
+					}
+				})
+				slot(func(p *extension.Extension) bool { return p == nil })
+				if official {
+					replaced.Go(m.install)
+					slot(func(p *extension.Extension) bool { return p != nil && p.Record.Source == extension.SourceInstalled })
+				}
+			}
+			m.beforeWithheld.Store(&then)
+			if code, out := m.call("POST", "/api/v1/extensions/-/dev", fmt.Sprintf(`{"dir":%q}`, dir)); code != http.StatusOK {
+				t.Fatalf("the package under development: %d %v", code, out)
+			}
+			replaced.Wait()
+			if old == 0 || m.bound.Load() < old {
+				t.Fatal("the manager did not go on to start what it had taken up: this test shows nothing")
+			}
+			if official {
+				// The uninstall forgot the sandbox choice, and a sandboxed run cannot see this test's program.
+				if code, out := m.call("PUT", "/api/v1/extensions/recording/-/sandbox", `{"enabled":false}`); code != http.StatusOK {
+					t.Fatalf("the sandbox switch: %d %v", code, out)
+				}
+				m.answers("the official package")
+			}
+			// The check comes before the credential and the process, so once it refused there is nothing more to wait for.
+			var answer startAnswer
+			m.eventually("the check before the start of what had left the slot", func() bool {
+				said, ok := m.checked.Load(old)
+				if ok {
+					answer = said.(startAnswer)
+				}
+				return ok
+			})
+			if answer.refused == nil {
+				t.Error("what had left the slot was let start")
+			}
+			if n := m.issuedTo(old); n != 0 {
+				t.Errorf("what had left the slot was given %d credentials", n)
+			}
+			want := 0
+			if official {
+				want = 1
+			}
+			if n := len(m.starts()) - started; n != want {
+				t.Errorf("%d programs were started, want %d", n, want)
+			}
+		})
 	}
 }

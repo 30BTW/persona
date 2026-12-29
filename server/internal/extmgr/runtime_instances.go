@@ -71,15 +71,6 @@ func (i instance) SuppliesModule() bool {
 	})
 }
 
-// StopInstance stops id's program for good if it still is the run generation names.
-func (h *Manager) StopInstance(id string, generation uint64) bool {
-	if h == nil || h.extensions == nil || generation == 0 {
-		return false
-	}
-	hp := h.extensions.get(id)
-	return hp != nil && hp.proc != nil && hp.stopGeneration(generation)
-}
-
 // InstanceChanged tells the hub and the assistant that what an extension offers changed while it stayed installed.
 func (h *Manager) InstanceChanged() {
 	if h == nil {

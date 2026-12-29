@@ -16,7 +16,7 @@ func (f *recordingRoomToolFake) RoomToolCall(_ context.Context, recording, name 
 }
 
 func TestRecordingC5dRoomToolsRouteThroughSingleRuntime(t *testing.T) {
-	runtime := NewRecordingRuntime(true, WriterCandidate, nil)
+	runtime := NewRecordingRuntime(true, true, nil)
 	runtime.BindCandidateRun("run-1", 1)
 	runtime.SetCandidateReady("run-1", 1, true)
 	transport := &recordingRoomToolFake{}

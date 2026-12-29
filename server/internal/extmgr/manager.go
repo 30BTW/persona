@@ -153,9 +153,6 @@ type Options struct {
 	// RecordingBridge returns the independent host-Ports provider for the recording UDS seams. It does not depend on
 	// a live legacy Capture; nil falls back to type-asserting RecordingCapture for older embedders.
 	RecordingBridge func() any
-	// RestartManager performs the supervised full Manager restart a module asks for (RuntimeSeams.Drain). Nil: there is
-	// no supervisor, and the module refuses what needs one.
-	RestartManager func()
 	// BuiltinExecutable overrides the binary used for compiled standard extensions. Production leaves it empty and
 	// runs the current personad executable; an integration harness can point it at a separately built personad.
 	BuiltinExecutable string

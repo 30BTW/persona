@@ -47,7 +47,7 @@ func (a *assistantFake) CallHTTP(_ context.Context, _, path string, _ http.Heade
 func entryService(t testing.TB, classifier *classifierFake, assistant AssistantHTTP) *Service {
 	h := runningHost()
 	svc := New(moduleID, t.TempDir(), WithProvider(func() HostPorts { return classifier }), WithAssistantHTTP(assistant),
-		WithInstances(h), WithWriter(meetingbook.NewRecordingRuntime(true, meetingbook.WriterCandidate, nil)))
+		WithInstances(h), WithWriter(meetingbook.NewRecordingRuntime(true, true, nil)))
 	openWriter(svc, h.program)
 	return svc
 }
@@ -155,32 +155,36 @@ func TestUploadPathProperty(t *testing.T) {
 	})
 }
 
-// Admission waits for the upload lock: an upload that still waits is not running work, so a freeze does not wait for it
-// and it is refused afterwards.
+// Admission waits for the upload lock: an upload that waited for another one goes to the run that is open when its turn
+// comes, not to the one that was open when it arrived.
 func TestAdmissionFollowsTheUploadLock(t *testing.T) {
 	svc := entryService(t, &classifierFake{owner: meetingbook.UploadKB}, nil)
 	unlock := kb.LockRecordingUpload("rec-1")
-	code := make(chan int, 1)
+	reachedBy := make(chan string, 1)
 	go func() {
-		code <- request(svc, moduleID, "PUT /api/v1/recordings/rec-1", func(*http.Request) { t.Error("admitted before it had the lock") }).Code
+		token := "none"
+		request(svc, moduleID, "PUT /api/v1/recordings/rec-1", func(r *http.Request) { token, _ = host.ProxyCredential(r.Context()) })
+		reachedBy <- token
 	}()
 	select {
-	case got := <-code:
-		t.Errorf("answered %d while another upload held the lock", got)
+	case token := <-reachedBy:
+		t.Errorf("let in to %q while another upload held the lock", token)
 		unlock()
 	case <-time.After(100 * time.Millisecond):
-		if err := svc.deps.Writer.Freeze(t.Context()); err != nil {
-			t.Fatal(err)
-		}
+		program := svc.deps.Instances.(*fakeHost).program
+		program.up()
+		svc.storeCredential(moduleID, "next", "next-token")
+		svc.deps.Writer.BindCandidateRun("next", program.Generation())
+		svc.deps.Writer.SetCandidateReady("next", program.Generation(), true)
 		unlock()
-		if got := <-code; got != http.StatusServiceUnavailable {
-			t.Errorf("answered %d after the freeze, want 503", got)
+		if token := <-reachedBy; token != "next-token" {
+			t.Errorf("let in to %q, want the run that is open now", token)
 		}
 	}
 	// Without an extension the assistant's own writer takes the lock: taking it here too would never end.
 	unlock = kb.LockRecordingUpload("rec-1")
 	defer unlock()
-	svc = New(moduleID, t.TempDir(), WithWriter(meetingbook.NewRecordingRuntime(true, meetingbook.WriterLegacy, nil)))
+	svc = New(moduleID, t.TempDir(), WithWriter(meetingbook.NewRecordingRuntime(false, true, nil)))
 	reached := false
 	if request(svc, "", "PUT /api/v1/recordings/rec-1", func(*http.Request) { reached = true }); !reached {
 		t.Error("the assistant's own upload was not passed on")

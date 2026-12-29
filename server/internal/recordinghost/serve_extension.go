@@ -24,15 +24,15 @@ type AssistantHTTP interface {
 // extension's request the caller's own X-Persona-* headers are already gone, so
 // the ones set here are the host's.
 //
-// The upload lock comes before admission: an upload waiting for another one
-// must not count as running work, or it would hold up a drain or writer switch.
+// The upload lock comes before admission: an upload that waited for another one
+// is admitted to the run that is open when its turn comes.
 // The lock is per recording, whichever extension serves it, because the
 // Assistant's own writer takes the same one; it takes it itself for a request
 // no extension serves (id "").
 func (s *Service) ServeExtension(w http.ResponseWriter, r *http.Request, id string, caller host.Caller, next func(*http.Request)) {
 	if !s.serves(id) {
-		// Only the selected writer may answer recording's routes: no other extension, and no fallback without one.
-		if s.deps.Writer.RoutesControlled() && assistantwire.MigratableRecordingRoute(r.Method, r.URL.EscapedPath()) {
+		// Only the recording extension may answer recording's routes: no other extension, and no fallback without it.
+		if s.deps.Writer.Enabled() && assistantwire.MigratableRecordingRoute(r.Method, r.URL.EscapedPath()) {
 			writerUnavailable(w)
 			return
 		}
@@ -45,12 +45,11 @@ func (s *Service) ServeExtension(w http.ResponseWriter, r *http.Request, id stri
 	}
 	unlock, _ := lockUpload(r)
 	defer unlock()
-	r, release, ok := s.admit(r, id)
+	r, ok := s.admit(r, id)
 	if !ok {
 		writerUnavailable(w)
 		return
 	}
-	defer release()
 	owner, body, err := s.classifyUpload(r)
 	if err != nil {
 		writeClassificationError(w, err)
@@ -67,19 +66,18 @@ func writerUnavailable(w http.ResponseWriter) {
 	apierr.Write(w, http.StatusServiceUnavailable, meetingbook.ErrRecordingWriterUnavailable)
 }
 
-// admit counts one request of the recording extension and pins it to the run
-// that was open at that moment. Without such a run the request is refused.
-func (s *Service) admit(r *http.Request, id string) (*http.Request, func(), bool) {
-	runID, generation, release, err := s.deps.Writer.Enter(r.Context())
+// admit pins one request of the recording extension to the run that is open at
+// that moment. Without such a run the request is refused.
+func (s *Service) admit(r *http.Request, id string) (*http.Request, bool) {
+	runID, generation, err := s.deps.Writer.Enter(r.Context())
 	if err != nil {
-		return r, nil, false
+		return r, false
 	}
 	current, token, ok := s.runCredential(id, generation)
 	if !ok || current != runID {
-		release()
-		return r, nil, false
+		return r, false
 	}
-	return r.WithContext(host.WithProxyCredential(r.Context(), token)), release, true
+	return r.WithContext(host.WithProxyCredential(r.Context(), token)), true
 }
 
 // forwardToAssistant replays an Assistant-owned upload through the injected

@@ -1121,6 +1121,17 @@ type stopHarness struct {
 	socket string
 }
 
+// anyPackageRuns lets a test's own program run: it is no recording package, and what is tested is the revocation.
+type anyPackageRuns struct{ *recordinghost.Service }
+
+func (anyPackageRuns) Withheld(string) error { return nil }
+
+func (r anyPackageRuns) BindRun(id string, spec *host.Spec) {
+	check := spec.Check
+	r.Service.BindRun(id, spec)
+	spec.Check = check
+}
+
 func newStopGenerationHarness(t *testing.T) *stopHarness {
 	t.Helper()
 	h := newTestManager(t)
@@ -1128,11 +1139,11 @@ func newStopGenerationHarness(t *testing.T) *stopHarness {
 	res := &c2cResolver{}
 	svc := recordinghost.New(stopTestID, h.cfg.dir,
 		recordinghost.WithRelay(h),
-		recordinghost.WithInstances(h), recordinghost.WithWriter(meetingbook.NewRecordingRuntime(true, meetingbook.WriterCandidate, nil)),
+		recordinghost.WithInstances(h), recordinghost.WithWriter(meetingbook.NewRecordingRuntime(true, true, nil)),
 		recordinghost.WithProvider(func() recordinghost.HostPorts {
 			return c2cHostPorts{target: res.resolve}
 		}))
-	h.opts.Runtime = svc
+	h.opts.Runtime = anyPackageRuns{svc}
 	if admission := svc.Start(); admission != nil {
 		h.opts.AudioStreamAdmission = admission
 	}
@@ -1170,7 +1181,7 @@ func (x *stopHarness) grantToken(t *testing.T) string {
 func (x *stopHarness) attachRecorder(t *testing.T) *revokeRecorder {
 	t.Helper()
 	hp := x.h.extensions.get(stopTestID)
-	rec := &revokeRecorder{RuntimeSeams: x.svc}
+	rec := &revokeRecorder{RuntimeSeams: anyPackageRuns{x.svc}}
 	hp.seams = rec
 	return rec
 }

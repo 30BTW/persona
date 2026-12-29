@@ -1649,7 +1649,8 @@ func (ps *extensions) specOf(ctx context.Context, p *extension.Extension, hp *hu
 	}
 	m := p.Manifest
 	id := p.Record.ID
-	s := host.Spec{ID: id, Name: m.Name, Logf: ps.hostLogf(), PrivateOutput: p.Record.Granted.Secrets != nil}
+	moved := func() bool { return settingsEpoch != nil && ps.reg.SettingsMoved(id, *settingsEpoch) }
+	s := host.Spec{ID: id, Name: m.Name, Logf: ps.hostLogf(), PrivateOutput: p.Record.Granted.Secrets != nil, Moved: moved}
 	if claimsMail(m) {
 		if ps.h == nil || !ps.h.trustedMail(ctx, p) {
 			return s, extension.ErrIdentity
@@ -1824,7 +1825,7 @@ func (ps *extensions) specOf(ctx context.Context, p *extension.Extension, hp *hu
 			if err != nil {
 				return s, err
 			}
-			if settingsEpoch != nil && ps.reg.SettingsMoved(id, *settingsEpoch) {
+			if moved() {
 				return s, extension.ErrSettingsMoved
 			}
 			b, _ := json.Marshal(secrets)
@@ -1837,7 +1838,7 @@ func (ps *extensions) specOf(ctx context.Context, p *extension.Extension, hp *hu
 		if err != nil {
 			return extension.InitializeParams{}, err
 		}
-		if settingsEpoch != nil && ps.reg.SettingsMoved(id, *settingsEpoch) {
+		if moved() {
 			return extension.InitializeParams{}, extension.ErrSettingsMoved
 		}
 		info := extension.ExtensionInfo{ID: id, Version: p.Record.Version}

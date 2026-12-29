@@ -66,7 +66,7 @@ func TestRecordingC5dCaptureProjectionRecovery(t *testing.T) {
 		knowledge: recoveryKnowledge{engine: &kb.Engine{Store: store}},
 		sessions:  func() *meetingsessionapp.Service { return sessions },
 	}
-	runtime := NewRecordingRuntime(true, WriterCandidate, ports)
+	runtime := NewRecordingRuntime(true, true, ports)
 	runtime.BindCandidateRun("run-1", 1)
 	bridge := &recoveryCaptureBridge{}
 	if err := runtime.BindCandidateCapture("run-1", 1, bridge); err != nil {

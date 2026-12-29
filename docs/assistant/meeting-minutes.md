@@ -1250,9 +1250,11 @@ A meeting Persona is not in still gets its live view. Since #8731 a meeting star
 - `409 meeting_ended` once the room is `ended`, right after the `409 not_attending` check: ask in the follow-up.
 - `Ask` gains `via` (`room` or `material`; absent on #2981 meetings, which are `material`, and while the ask waits for a `starting` room), `heard` (`[{start, end, text}]`, heard asks in a room meeting), `question_source` `spoken`, and `error` `no_answer` and `room_unavailable`.
 
-#### Default candidate writer and legacy rollback
+#### The recording writer
 
-When `assistant.recording_writer` is absent or its `mode` is empty, the Manager selects the standalone recording standard extension (`candidate`), and the bundled recording extension is enabled by default. An explicit `legacy` selection keeps the previous recording module as the single writer. One Manager's knowledge-base directory has exactly one writable owner at a time. Do not start both writers against the same directory or change the saved setting by hand.
+The standalone recording standard extension is the only writer of recordings, and the bundled one is enabled by default. A recording is taken while three things hold: the recording module is on, the package is the built-in or the complete official one, and the current run of its program was activated. One run may write at a time, and it stops being the writer as soon as it ends. The package in the slot is judged before its program starts: one that may not write (unsigned, a route missing, another storage slot, a permission still to be approved) is not started and gets no credentials. While no run is open, the extension's own requests get 503. Without the module or a package that supplies it there are no recording routes, and existing recordings stay readable.
+
+Earlier versions could switch to an earlier writer and saved that choice in `assistant.recording_writer`. The setting is neither read, written nor deleted any more: a server that had saved `legacy` records with the extension again after the update, and an earlier version put back later still finds its choice.
 
 **Two numbers.** A recording's `revision` numbers its content. The phones and the web number their uploads by the clock in milliseconds and send a recording again while the server says less than that, and the minutes, the summary and the calendar match remember the revision they were made from. `doc_commits` counts the saves that left the content alone: a name, the minutes themselves, a live title. A writer that saves through `kbdoc` compares and swaps by the sum of the two (`kbdocToken`, `server/internal/kb/kbdoc_revision.go`), so every save still shows. A save never raises `revision` by itself. Its writer says the revision in the record it sends, and only text sent without a record gets the next one. A recording saved before the two were apart needs no change: it has no `doc_commits`, and minutes behind their recording are made once more. An older server put back later ignores `doc_commits` and raises `revision` again; it does not touch finished minutes until it saves something else into the recording.
 
@@ -1266,35 +1268,9 @@ When `assistant.recording_writer` is absent or its `mode` is empty, the Manager 
 - Minutes the store did not take (a full disk) are kept in memory and only saved again, at most 15 minutes apart. A new process asks the model once more.
 - Failed minutes get another chance with the phone's next upload.
 
-Before changing the writer, update the Hub and the Manager to versions that understand the same recording routes and private host ports. In a rolling-upgrade window, a newer Hub keeps using the native recording route for an older Manager that publishes no candidate API report, and an older Hub does not relay a route absent from its own route table. Writer-switch operations require the current Manager; mixed-version read compatibility is not permission to run both writers.
+In a rolling-upgrade window, a newer Hub keeps using the native recording route for an older Manager that publishes no recording API report, and an older Hub does not relay a route absent from its own route table.
 
-**Roll back to the legacy writer.** Use this when a candidate-mode installation must return to the previous writer on the same knowledge base:
-
-1. Confirm there is no active phone capture, meeting-bot join, commit/confirmation boundary, or unresolved outbound delivery. Drain the candidate and save the explicit legacy selection:
-
-   ```sh
-   personad extension drain --manager <manager-id> --id recording \
-     --recording-writer legacy --timeout 30s
-   ```
-
-   The command refuses the switch unless the candidate reports a drained, supported, non-committing state with zero active captures, open feeds, in-flight writes and deliveries, and unless the current writer lease and knowledge-base directory identity match. On success it asks the supervised Manager to restart and reports `recording_writer=legacy previous=candidate restart_required=true`; the old process remains frozen until then.
-
-2. Let the supervised restart finish. Run `personad extension list` and verify that the recording candidate is stopped or held off by the legacy selection, then record and read back a short test meeting. Check existing recordings, transcripts, speaker turns, artifacts, audio ranges, tombstones and pending minutes/follow-up state. A rollback does not rewrite candidate-written files into an older layout; the legacy writer resumes from their current revisions.
-
-3. Restart the Manager once more and repeat the read check to verify that the explicit `legacy` setting survives a normal restart.
-
-**Return to the candidate writer.** From an explicit legacy selection, apply the same quiescence and directory checks and run:
-
-   ```sh
-   personad extension drain --manager <manager-id> --id recording \
-     --recording-writer candidate --timeout 30s
-   ```
-
-The success output reports `recording_writer=candidate previous=legacy restart_required=true`. If the recording extension was explicitly disabled in the registry, enable it before returning; the writer switch does not override that owner choice. After the supervised restart, verify with `personad extension list` that the recording extension is running, then check a short meeting's entry, live lines, audio position confirmation, transcription, shared artifacts and all seven room tools. Repeated uploads or live positions must not create duplicate segments or room messages. Keep the candidate under observation for the planned meeting and reconnect/rollback drills.
-
-If either switch is refused because work is active or its outcome is unknown, leave the current writer running, finish or stop the meeting and resolve the reported delivery/commit state, then retry. Do not delete the drain receipt, edit `assistant.recording_writer`, remove the directory identity, or kill the Manager to force the switch. A failed candidate start closes recording writes rather than silently starting a second writer in the same process.
-
-The automated default-selection and runtime checks are in `server/internal/assistant/meetingbook/recording_runtime_test.go`, `server/internal/recordinghost/candidate_test.go`, `server/internal/recordinghost/writer_machine_test.go` (at most one writer, whatever happens), and `server/internal/modules/all/recording_revision_test.go`. Wave C7 retired the legacy in-process recording writer and its host seam.
+The automated checks are in `server/internal/assistant/meetingbook/recording_runtime_test.go`, `server/internal/recordinghost/candidate_test.go`, `server/internal/recordinghost/writer_machine_test.go` (at most one run writes, whatever happens), `server/internal/modules/all/recording_from_market_test.go` and `server/internal/modules/all/recording_revision_test.go`.
 
 #### Just me
 

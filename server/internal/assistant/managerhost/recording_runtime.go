@@ -57,10 +57,6 @@ type recordingInstances struct {
 
 func (r recordingInstances) Instance(id string) host.Instance { return r.host().Instance(id) }
 
-func (r recordingInstances) StopInstance(id string, generation uint64) bool {
-	return r.host().StopInstance(id, generation)
-}
-
 func (r recordingInstances) InstanceChanged() { r.host().InstanceChanged() }
 
 // AttachRecording gives the extension manager the recording module: its runtime and what a package that supplies it must
@@ -71,7 +67,6 @@ func AttachRecording(opts *extmgr.Options, writer *meetingbook.RecordingRuntime,
 	if store, ok := opts.Store.(recordinghost.OwnerActions); ok {
 		owner = store
 	}
-	settings, _ := opts.Store.(meetingbook.WriterSettingStore)
 	bridge, capture := opts.RecordingBridge, opts.RecordingCapture
 	provider := func() recordinghost.HostPorts {
 		var raw any
@@ -96,7 +91,6 @@ func AttachRecording(opts *extmgr.Options, writer *meetingbook.RecordingRuntime,
 		recordinghost.WithOwnerActions(owner),
 		recordinghost.WithProvider(provider),
 		recordinghost.WithWriter(writer),
-		recordinghost.WithSwitch(opts.ManagerID, settings, opts.RestartManager),
 		recordinghost.WithAssistantHTTP(recordingAssistantHTTP{ask: opts.Assistant}),
 	)
 }

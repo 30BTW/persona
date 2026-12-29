@@ -300,13 +300,6 @@ func TestDrainRoutesAndCLI(t *testing.T) {
 	if _, err := checkExtensionArgs([]string{"drain", "--status", "--resume"}); err == nil {
 		t.Fatal("accepted conflicting actions")
 	}
-	writer := []string{"drain", "--recording-writer", "legacy", "--id", "recording"} // the rule: ExtensionDrainRequest.CheckRecordingWriter
-	if _, err := checkExtensionArgs(writer); err == nil {
-		t.Fatal("a writer switch without its manager was sent")
-	}
-	if _, err := checkExtensionArgs(append(writer, "--manager", "m1")); err != nil {
-		t.Fatal(err)
-	}
 }
 
 func TestInvalidDrainRequests(t *testing.T) {
@@ -315,6 +308,8 @@ func TestInvalidDrainRequests(t *testing.T) {
 	h.extensionRoutes(mux)
 	for _, tc := range []struct{ method, path, body string }{
 		{"POST", "drain", `{"action":"other"}`},
+		{"POST", "drain", `{"action":"drain","extension_id":"worker"}`},
+		{"POST", "drain", `{"recording_writer":"legacy"}`},
 		{"POST", "drain", `{"timeout_ms":-1}`},
 		{"POST", "drain", `{"timeout_ms":600001}`},
 		{"GET", "drain-status?timeout_ms=bad", ""},

@@ -9,15 +9,14 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"time"
 
-	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistant/meetingbook"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extension/host"
 	"github.com/nwverse/persona/server/internal/extmgr/moduleslot"
-	"github.com/nwverse/persona/server/internal/extwire"
 )
 
 const (
@@ -43,7 +42,8 @@ func trustedSource(id string, rec extension.Record, signedOfficial func() bool) 
 	return rec.Source == extension.SourceBuiltin || rec.Source == extension.SourceInstalled && signedOfficial()
 }
 
-// mayWrite reports whether the installed package may be given the recordings to write.
+// mayWrite is the one rule for whether the installed package may write recordings. It decides whether its program starts
+// (Withheld, bindStartCheck), and again before a run is told to write (open).
 func (s *Service) mayWrite(id string) bool {
 	instance := s.instance(id)
 	if instance == nil {
@@ -95,13 +95,10 @@ func (c *candidateRun) open() error {
 	ctx, cancel := context.WithTimeout(context.Background(), activationMost)
 	defer cancel()
 	writer := c.s.deps.Writer
-	if !writer.CandidateMayRun() { // it came up again while the writer was being stopped
-		return errors.New("it is no longer the writer of this manager")
-	}
 	if !c.s.mayWrite(c.id) {
 		return errors.New("the package's source, grants or routes did not verify")
 	}
-	writer.SetControl(c)
+	writer.SetConnections(c)
 	writer.SetEnhancementTransport(c)
 	writer.SetRoomToolTransport(c)
 	writer.BindCandidateRun(c.runID, c.generation)
@@ -156,84 +153,31 @@ func (c *candidateRun) closeWithRun() {
 	}()
 }
 
-// ---- meetingbook.WriterControl ----
-
-type drainDetail struct {
-	ActiveCaptures int      `json:"active_captures"`
-	PhoneStreams   int      `json:"phone_streams"`
-	OpenFeeds      int      `json:"open_feeds"`
-	InFlight       int      `json:"in_flight"`
-	Deliveries     int      `json:"deliveries"`
-	PhoneIDs       []string `json:"phone_ids,omitempty"`
-	CaptureIDs     []string `json:"capture_ids,omitempty"`
-}
-
-func (c *candidateRun) ask(ctx context.Context, action wire.DrainAction) (result wire.DrainResult, detail drainDetail, err error) {
-	if err := c.live(); err != nil {
-		return result, detail, err
-	}
-	result, supported, err := c.program.Drain(ctx, extension.DrainParams{Action: action})
-	if err != nil {
-		return result, detail, err
-	}
-	if !supported || result.Detail == "" {
-		return result, detail, errors.New("the recording program gave no drain receipt")
-	}
-	if json.Unmarshal([]byte(result.Detail), &detail) != nil {
-		return result, detail, errors.New("the recording program's drain receipt is malformed")
-	}
-	return result, detail, c.live()
-}
-
-func (c *candidateRun) ActiveCount(ctx context.Context) (int, error) {
-	_, detail, err := c.ask(ctx, extension.DrainActionStatus)
-	return detail.ActiveCaptures + detail.PhoneStreams, err
-}
-
-// ConnectionIDs are the program's open phone and Capture connections, for the resident ?now=1 view.
+// ConnectionIDs are the program's open phone and Capture connections, for the resident ?now=1 view. They are part of its
+// drain receipt, which a status request reads without draining.
 func (c *candidateRun) ConnectionIDs(ctx context.Context) (map[string]bool, error) {
-	_, detail, err := c.ask(ctx, extension.DrainActionStatus)
+	if err := c.live(); err != nil {
+		return nil, err
+	}
+	result, supported, err := c.program.Drain(ctx, extension.DrainParams{Action: extension.DrainActionStatus})
 	if err != nil {
 		return nil, err
 	}
-	out := make(map[string]bool, len(detail.PhoneIDs)+len(detail.CaptureIDs))
-	for _, ids := range [][]string{detail.PhoneIDs, detail.CaptureIDs} {
-		for _, id := range ids {
-			out[id] = true
-		}
+	if !supported || result.Detail == "" {
+		return nil, errors.New("the recording program gave no drain receipt")
 	}
-	return out, nil
-}
-
-func (c *candidateRun) DrainWriter(ctx context.Context) (meetingbook.DrainReceipt, error) {
-	result, detail, err := c.ask(ctx, extension.DrainActionDrain)
-	if err != nil {
-		return meetingbook.DrainReceipt{}, err
+	var open struct {
+		PhoneIDs   []string `json:"phone_ids"`
+		CaptureIDs []string `json:"capture_ids"`
 	}
-	return meetingbook.DrainReceipt{
-		Mode: meetingbook.WriterCandidate, RunID: extwire.RecordingRunID(c.runID), Generation: c.generation,
-		Supported: true, Drained: result.Drained, SafeToCutover: result.SafeToCutover, Committing: result.Committing,
-		ActiveCaptures: detail.ActiveCaptures + detail.PhoneStreams, OpenFeeds: detail.OpenFeeds,
-		InFlight: detail.InFlight, Deliveries: detail.Deliveries,
-	}, nil
-}
-
-func (c *candidateRun) StopWriter(_ context.Context, receipt meetingbook.DrainReceipt) error {
-	if string(receipt.RunID) != c.runID || receipt.Generation != c.generation {
-		return errors.New("the drain receipt is another run's")
+	if json.Unmarshal([]byte(result.Detail), &open) != nil {
+		return nil, errors.New("the recording program's drain receipt is malformed")
 	}
-	if err := c.live(); err != nil {
-		return err
+	out := make(map[string]bool, len(open.PhoneIDs)+len(open.CaptureIDs))
+	for _, id := range slices.Concat(open.PhoneIDs, open.CaptureIDs) {
+		out[id] = true
 	}
-	if !c.s.deps.Instances.StopInstance(c.id, c.generation) {
-		return errRunEnded
-	}
-	return nil
-}
-
-func (c *candidateRun) RevokeWriter(context.Context) error {
-	c.s.RevokeRun(c.id, 0)
-	return nil
+	return out, c.live()
 }
 
 // ---- the program's private calls ----

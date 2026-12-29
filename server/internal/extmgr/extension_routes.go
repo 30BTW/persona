@@ -456,23 +456,16 @@ func (h *Manager) extensionRoutes(api *http.ServeMux) {
 	}
 	drain := owner(func(w http.ResponseWriter, r *http.Request) {
 		var req ExtensionDrainRequest
-		if !readExtensionJSON(w, r, &req) {
+		// A field this version does not know asks for something it cannot do: draining instead would be a surprise.
+		dec := json.NewDecoder(io.LimitReader(r.Body, extensionRequestMost))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&req); err != nil {
+			writeExtensionResponseError(w, r, http.StatusBadRequest, "bad_request", err)
 			return
 		}
 		if req.Action != "" && !req.Action.Valid() || req.TimeoutMS < 0 || req.TimeoutMS > int(maxDrainTimeout.Milliseconds()) {
 			writeExtensionResponseError(w, r, http.StatusBadRequest, "bad_request", errors.New("invalid drain action or timeout"))
 			return
-		}
-		if h.opts.Runtime != nil {
-			report, handled, err := h.opts.Runtime.Drain(r.Context(), r.URL.Query().Get("manager"), req)
-			if err != nil {
-				writeExtensionResponseError(w, r, http.StatusBadRequest, "bad_request", err)
-				return
-			}
-			if handled {
-				writeJSON(w, report)
-				return
-			}
 		}
 		req.Reason = "manager_roll"
 		writeJSON(w, h.DrainExtensions(r.Context(), req))

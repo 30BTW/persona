@@ -32,7 +32,7 @@ func TestRecordingC5dEnhancementParity(t *testing.T) {
 		t.Fatal(err)
 	}
 	engine := &kb.Engine{Store: store}
-	runtime := NewRecordingRuntime(true, WriterCandidate, nil)
+	runtime := NewRecordingRuntime(true, true, nil)
 	runtime.BindCandidateRun("run-1", 1)
 	runtime.SetCandidateReady("run-1", 1, true)
 	transport := &parityEnhancementTransport{}
