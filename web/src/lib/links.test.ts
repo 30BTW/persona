@@ -126,12 +126,63 @@ describe("where a link opens", () => {
 
   it("opens app links to every page of the route table (docs/protocol/deep-links.md, #9930)", () => {
     // an Agent's as persona://session links always did; the table's other forms are read when opened (lib/deep-links.ts)
-    for (const app of ["persona://open/inbox/i-1", "persona://session/m/s?at=m1", "persona://task/t-1", "persona://kb/docs/a", "persona://settings/extensions/gh", "persona://extension/w/today"]) {
+    for (const app of [
+      "persona://open/inbox/i-1",
+      "persona://session/m/s?at=m1",
+      "persona://task/t-1",
+      "persona://kb/docs/a",
+      "persona://settings/extensions/gh",
+      "persona://extension/w/today",
+      "persona://terminal/mac-1",
+      "persona://ext-terminal/ensemble/shell-1",
+    ]) {
       expect(linkRoute(app), app).toEqual({ kind: "app", url: app });
       expect(opensInApp(app), app).toBe(true);
     }
     for (const none of ["persona://pair?url=x", "persona://ask?text=hi", "persona://link?code=x"]) {
       expect(linkRoute(none).kind, none).toBe("none");
+    }
+  });
+
+  it("matches deep-links app-scheme rules for host case, ports, extra session segments, and queries", () => {
+    // Mixed-case and uppercase hosts are normalized before matching.
+    expect(linkRoute("persona://Session/macbook/abc-1")).toEqual({ kind: "session", mid: "macbook", sid: "abc-1" });
+    expect(linkRoute("PERSONA://SESSION/macbook/abc-1")).toEqual({ kind: "session", mid: "macbook", sid: "abc-1" });
+    for (const app of [
+      "PERSONA://OPEN/inbox/i-1",
+      "persona://Task/t-1",
+      "persona://KB/docs/a",
+      "persona://Settings/extensions/gh",
+      "persona://Extension/w/today",
+      "persona://Terminal/mac-1",
+      "persona://EXT-TERMINAL/ensemble/shell-1",
+    ]) {
+      expect(linkRoute(app), app).toEqual({ kind: "app", url: app });
+      expect(opensInApp(app), app).toBe(true);
+    }
+
+    // Extra session segments and queries do not take the direct session fast-path; deep-links validates them on open.
+    for (const deferred of [
+      "persona://session/m/s/extra",
+      "persona://Session/m/s/extra",
+      "persona://session/m/s?at=m1",
+      "persona://Session/m/s?at=m1",
+      "persona://session/m/s?hub=hub-1",
+      "persona://session/m/s?foo=bar",
+    ]) {
+      expect(linkRoute(deferred), deferred).toEqual({ kind: "app", url: deferred });
+    }
+
+    // Non-empty ports and scheme-relative-less opaque session paths are rejected up front.
+    for (const rejected of [
+      "persona://session:8080/m/s",
+      "persona://open:443/inbox/i-1",
+      "persona://terminal:1234/mac-1",
+      "persona://ext-terminal:8080/ensemble/shell-1",
+      "persona:session/m/s",
+    ]) {
+      expect(linkRoute(rejected), rejected).toEqual({ kind: "none" });
+      expect(opensInApp(rejected), rejected).toBe(false);
     }
   });
 

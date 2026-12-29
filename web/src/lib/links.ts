@@ -48,7 +48,7 @@ export type LinkRoute =
   | { kind: "task"; id: string; manager?: string } // this hub's /todos?id=<todo>: explicit URL manager wins over the chat's context
   | { kind: "conversation"; sid: string; mid?: string; manager?: string } // this hub's /persona/<id>: that assistant conversation, in place (with the computer and manager its address names)
   | { kind: "page"; path: string } // any other page of this hub's app (the Inbox, settings…, or one message: ?at=): in place (docs/protocol/deep-links.md)
-  | { kind: "app"; url: string } // an app link to a page (persona://open<path>, persona://task|kb|settings|extension/…): read when opened (lib/deep-links.ts)
+  | { kind: "app"; url: string } // an app link to a page (persona://open<path>, persona://task|kb|settings|extension|terminal|ext-terminal/…): read when opened (lib/deep-links.ts)
   | { kind: "web" } // any other http(s) page: a new tab
   | { kind: "system" } // mailto: / tel:: the browser hands it to the system
   | { kind: "none" }; // anything else (javascript:, other apps' schemes, not a URL): not followed
@@ -317,17 +317,18 @@ export function linkRoute(url: string, lark = larkOn(), origin?: string | string
   if (!u) return { kind: "none" };
   const scheme = u.protocol.toLowerCase();
   if (APP_SCHEMES.has(scheme.slice(0, -1))) {
-    if (u.username || u.password) return { kind: "none" };
+    if (u.username || u.password || u.port) return { kind: "none" };
+    const host = u.host.toLowerCase();
     // persona://session/<mid>/<sid>: the host is "session"
     try {
-      const parts = `${u.host}${u.pathname}`.split("/").filter(Boolean).map(decodeURIComponent);
-      if (parts[0] === "session" && parts[1] && parts[2] && !u.search) return { kind: "session", mid: parts[1], sid: parts[2] };
+      const parts = u.pathname.split("/").filter(Boolean).map(decodeURIComponent);
+      if (host === "session" && parts.length === 2 && !u.search) return { kind: "session", mid: parts[0], sid: parts[1] };
     } catch {
       // A malformed percent escape in model output must not crash the transcript render.
       return { kind: "none" };
     }
     // the route table's other forms (docs/protocol/deep-links.md): read when opened, off the first screen
-    return /^(open|session|task|kb|settings|extension)$/.test(u.host) ? { kind: "app", url: raw } : { kind: "none" };
+    return /^(open|session|task|kb|settings|extension|terminal|ext-terminal)$/.test(host) ? { kind: "app", url: raw } : { kind: "none" };
   }
   if (scheme === "mailto:" || scheme === "tel:") return safeSystemHref(raw) ? { kind: "system" } : { kind: "none" };
   if (scheme !== "http:" && scheme !== "https:") return { kind: "none" };
