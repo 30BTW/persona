@@ -6,13 +6,14 @@ import { fileURLToPath } from "node:url";
 import { defineConfig, minify, normalizePath, type Logger, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
-import { brotliCopies, earlyCatalogBytes, EARLY_CATALOG_BUDGET, firstScreenBytes, firstScreenOverBudget, firstScreenRoom, fontStartupScript, gzipBytes, IDLE_TIER_BUDGET, idleImports, localeDirs, preloadAfterBase, preloadScript, standalonePages, startupGaps, startupSurplus, stylesheetScript, type PreloadFiles } from "./src/startup-preload";
+import { brotliCopies, earlyCatalogBytes, EARLY_CATALOG_BUDGET, firstScreenBytes, firstScreenOverBudget, firstScreenRoom, fontStartupScript, gzipBytes, IDLE_TIER_BUDGET, idleImports, bootFiles, localeDirs, preloadAfterBase, preloadScript, standalonePages, startupGaps, startupSurplus, stylesheetScript, type PreloadFiles } from "./src/startup-preload";
 import { codeSplitting } from "./src/chunk-groups";
 import { preloadLists } from "./src/preload-lists";
 import { firstScreenCss, FRAMES } from "./src/first-screen-css";
 import { textScale } from "./src/lib/text-scale";
 import { hasSelectors } from "./src/lib/has-selectors";
 import { classicWorkerProblem } from "./src/sw-entry-check";
+import { bootTag } from "./src/lib/sw-routes";
 import { clientKeys, earlyEntries, i18nCatalogs, i18nTestCatalogs, moduleIds, namespaceModule, startupEntries } from "./i18n-catalogs";
 import { earlyEntryIds, holdLazyImports } from "./hold-lazy-imports";
 import { pageTokensPlugin } from "./page-tokens";
@@ -303,6 +304,10 @@ function startupPreload(idle: Set<string>): Plugin {
           .filter((c) => c.name === "chat-early")
           .map((c) => c.fileName)
           .sort();
+        // what the page loads before it draws beyond the files named above: the service worker keeps them with the shell,
+        // which cannot start offline without them
+        const boot = bootFiles(ctx.chunk, chunks, new Set([...entry, ...shared, ...files.app]), Object.values(earlyCatalogFiles));
+        if (boot.length) html = html.replace("</head>", () => `${bootTag(boot)}</head>`);
         return {
           html: preloadAfterBase(html, await compact(preloadScript(files, { earlyAssistant: true }))),
           tags: [fontTag(await compact(fontStartupScript(fonts.fileName, postPaintChunks)))],

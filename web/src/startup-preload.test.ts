@@ -6,12 +6,13 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { setImmediate } from "node:timers/promises";
 import { brotliCompressSync, brotliDecompressSync, constants, gzipSync } from "node:zlib";
+import { minify } from "vite";
 import { LANG_MATCHES, LANGS, preferredLanguage } from "./i18n";
 import { rememberHubModules } from "./core/module-hub-storage";
 import { storedKeyAlias } from "./lib/compatibility";
 import { shellFingerprint } from "./lib/new-version";
 import { assetsIn, laterIn } from "./lib/sw-routes";
-import { brotliCopies, BROTLI_MIN_SIZE, earlyAssistantScript, earlyCatalogBytes, EARLY_CATALOG_BUDGET, EXPORT_NAME_PLACEHOLDER, FIRST_SCREEN_LOW_ROOM, firstScreenBytes, firstScreenOverBudget, firstScreenRoom, fontStartupScript, gzipBytes, HASH_PLACEHOLDER, idleImports, localeDirs, nameHashes, placeholderExportNames, placeholderHashes, preloadAfterBase, preloadScript, standalonePages, startupGaps, startupSurplus, stylesheetScript } from "./startup-preload";
+import { bootFiles, brotliCopies, BROTLI_MIN_SIZE, earlyAssistantScript, earlyCatalogBytes, EARLY_CATALOG_BUDGET, EXPORT_NAME_PLACEHOLDER, FIRST_SCREEN_LOW_ROOM, firstScreenBytes, firstScreenOverBudget, firstScreenRoom, fontStartupScript, gzipBytes, HASH_PLACEHOLDER, idleImports, localeDirs, nameHashes, placeholderExportNames, placeholderHashes, preloadAfterBase, preloadScript, standalonePages, startupGaps, startupSurplus, stylesheetScript } from "./startup-preload";
 
 const langs = localeDirs(join(__dirname, "i18n/locales"));
 
@@ -309,6 +310,15 @@ describe("startup preload script", () => {
     expect(files.matches).toEqual(LANG_MATCHES);
   });
 
+  it("names its files so the service worker finds them once the build minifies it", async () => {
+    // the build minifies the inline scripts as vite.config.ts compact does; the worker keeps what assetsIn finds
+    const html = '<head><base href="/"><script type="module" src="./assets/main.js"></script></head>';
+    const plain = assetsIn(preloadAfterBase(html, preloadScript(files)));
+    const minified = (await minify("startup-inline.js", preloadScript(files), { compress: { target: "es2022" } })).code;
+    expect(assetsIn(preloadAfterBase(html, minified)).sort()).toEqual(plain.sort());
+    expect(plain).toContain("/assets/App.js");
+  });
+
   it.each([
     [null, ["zh-TW"]],
     [null, ["ja_JP"]],
@@ -396,6 +406,32 @@ describe("startup preload script", () => {
     } finally {
       window.history.pushState(null, "", "/");
     }
+  });
+});
+
+describe("files the page loads before it draws", () => {
+  const started = new Set(["assets/main-1.js", "assets/entry-shared-2.js", "assets/client-3.js", "assets/app-first-4.js"]);
+  const chunks = [
+    { fileName: "assets/react-5.js", imports: ["assets/entry-shared-2.js"] }, // re-exports react from a startup chunk
+    { fileName: "assets/client-6.js", imports: ["assets/client-3.js"] },
+    { fileName: "assets/App-7.js", imports: ["assets/app-first-4.js"] },
+    { fileName: "assets/PasswordLogin-8.js", imports: ["assets/app-first-4.js", "assets/auth-9.js"] }, // brings code of its own
+    { fileName: "assets/client-3.js", imports: [] },
+  ];
+
+  it("are main's lazy imports that only re-export startup chunks, and the early catalogs", () => {
+    const main = { dynamicImports: ["assets/react-5.js", "assets/client-6.js", "assets/App-7.js", "assets/PasswordLogin-8.js", "assets/client-3.js"] };
+    expect(bootFiles(main, chunks, started, ["assets/client-early-10.js", "assets/client-early-11.js"])).toEqual([
+      "assets/react-5.js",
+      "assets/client-6.js",
+      "assets/App-7.js",
+      "assets/client-early-10.js",
+      "assets/client-early-11.js",
+    ]);
+  });
+
+  it("are none beyond the early catalogs when main imports nothing lazily", () => {
+    expect(bootFiles({ dynamicImports: [] }, chunks, started, ["assets/client-early-10.js"])).toEqual(["assets/client-early-10.js"]);
   });
 });
 

@@ -39,8 +39,23 @@ export function assetsIn(html: string): string[] {
   if (out.size === 0) return [];
   const headEnd = html.indexOf("</head>");
   const head = headEnd >= 0 ? html.slice(0, headEnd) : html;
-  for (const m of head.matchAll(/["'](?:\.?\/)?(assets\/[^"'?#\s]+\.(?:js|css))["']/g)) out.add(`/${m[1]}`);
+  // the minifier writes those names as template literals (`assets/…`), so a backtick counts as a quote too
+  for (const m of head.matchAll(/["'`](?:\.?\/)?(assets\/[^"'`?#\s]+\.(?:js|css))["'`]/g)) out.add(`/${m[1]}`);
+  for (const f of bootIn(html)) out.add(f);
   return [...out];
+}
+
+/** The tag the build writes into the page's <head> (vite.config.ts) naming the chunks main.tsx imports while it starts
+ *  that no tag or preload list names: the small chunks Rolldown cuts for a lazy import of a module that lives in a
+ *  startup chunk (they only re-export it). Bare file names under /assets/. */
+export function bootTag(files: readonly string[]): string {
+  return `<meta name="persona-boot" content="${files.map((f) => f.replace(/^assets\//, "")).join(" ")}">`;
+}
+
+/** The files bootTag names in a shell: needed to start it, so kept and checked with its other startup files. */
+export function bootIn(html: string): string[] {
+  const names = /<meta name="persona-boot" content="([^"]*)">/.exec(html)?.[1] ?? "";
+  return names.split(" ").filter((name) => /^[A-Za-z0-9_.-]+\.js$/.test(name)).map((name) => `/assets/${name}`);
 }
 
 /** The files of a shell its page asks for only after the first screen: the whole stylesheet that takes the place of the

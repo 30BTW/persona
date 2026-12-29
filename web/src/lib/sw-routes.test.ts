@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assetsIn, strategy } from "./sw-routes";
+import { assetsIn, bootIn, bootTag, strategy } from "./sw-routes";
 import manifestText from "../../public/manifest.webmanifest?raw";
 import icon192 from "../../public/app-icon-192.png?inline";
 import icon512 from "../../public/app-icon-512.png?inline";
@@ -92,6 +92,41 @@ describe("service worker routes", () => {
     ]);
     // A proxy sign-in page with no Vite static tags must never be treated as the app shell.
     expect(assetsIn(`<html><head><script>var s=["assets/fake-1.js"];</script></head><body>login</body></html>`)).toEqual([]);
+  });
+
+  it("reads the preload list as the build minifies it, with template literals", () => {
+    // what Oxc writes (vite.config.ts compact): every name between backticks, as in a built index.html
+    const html = `<!doctype html><html><head><base href="/" />
+      <script>(function(){var e={shared:[\`assets/client-3.js\`,\`assets/react-dom-4.js\`],app:[\`assets/app-first-5.js\`],catalogs:{en:\`assets/_meta.json-6.js\`,"zh-Hans":\`assets/_meta.json-7.js\`},sheet:{part:\`assets/first-screen-8.css\`,whole:\`assets/entry-shared-9.css\`}};})();</script>
+      <script type="module" crossorigin src="./assets/main-1.js"></script>
+    </head><body><script>import(new URL(\`./assets/fonts-99.js\`,document.baseURI).href)</script></body></html>`;
+    expect(assetsIn(html)).toEqual([
+      "/assets/main-1.js",
+      "/assets/client-3.js",
+      "/assets/react-dom-4.js",
+      "/assets/app-first-5.js",
+      "/assets/_meta.json-6.js",
+      "/assets/_meta.json-7.js",
+      "/assets/first-screen-8.css",
+      "/assets/entry-shared-9.css",
+    ]);
+  });
+
+  it("counts the files the build names in the persona-boot tag among a shell's startup files", () => {
+    // as the build writes it (vite.config.ts): main.tsx's re-export chunks and the early catalogs
+    const html = `<html><head><script type="module" crossorigin src="./assets/main-1.js"></script>
+      <meta name="persona-boot" content="react-2.js App-3.js client-early-4.js"></head><body></body></html>`;
+    expect(assetsIn(html)).toEqual(["/assets/main-1.js", "/assets/react-2.js", "/assets/App-3.js", "/assets/client-early-4.js"]);
+    // never on a page without the shell's own tags (a sign-in page)
+    expect(assetsIn(`<html><head><meta name="persona-boot" content="react-2.js"></head></html>`)).toEqual([]);
+  });
+
+  it("writes the persona-boot tag that bootIn reads back, and reads nothing else from it", () => {
+    const tag = bootTag(["assets/react-2.js", "assets/client-early-4.js"]);
+    expect(tag).toBe(`<meta name="persona-boot" content="react-2.js client-early-4.js">`);
+    expect(bootIn(`<head>${tag}</head>`)).toEqual(["/assets/react-2.js", "/assets/client-early-4.js"]);
+    expect(bootIn(`<meta name="persona-boot" content="../sw.js a/b.js x.css ok-1.js">`)).toEqual(["/assets/ok-1.js"]);
+    expect(bootIn("<head></head>")).toEqual([]);
   });
 });
 

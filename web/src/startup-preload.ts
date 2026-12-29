@@ -56,6 +56,21 @@ export function standalonePages(dir = fileURLToPath(new URL("./modules/", import
     });
 }
 
+/** The files main.tsx loads before it draws that no tag or preload list names, for the service worker to keep with the
+ *  shell (src/lib/sw-routes.ts bootTag): its lazy imports that bring nothing beyond the files already started (Rolldown's
+ *  small chunks that only re-export a startup chunk: react, the client, the PWA helper, App…), and the early part of each
+ *  language's catalog, which the main conversation waits for (src/i18n/index.ts loadEarly). */
+export function bootFiles(
+  main: { dynamicImports: readonly string[] },
+  chunks: readonly { fileName: string; imports: readonly string[] }[],
+  started: ReadonlySet<string>,
+  earlyCatalogs: readonly string[],
+): string[] {
+  const lazy = main.dynamicImports.flatMap((file) => chunks.find((c) => c.fileName === file) ?? []);
+  const reexports = lazy.filter((c) => !started.has(c.fileName) && c.imports.every((name) => started.has(name)));
+  return [...new Set([...reexports.map((c) => c.fileName), ...earlyCatalogs])];
+}
+
 /** Keep the hub's <base> verbatim and run the classic script before any stylesheet can block it. */
 export function preloadAfterBase(html: string, script: string): string {
   const base = /<base(?=[\s/>])(?:[^"'<>]|"[^"]*"|'[^']*')*>/i.exec(html);

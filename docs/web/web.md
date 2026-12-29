@@ -552,8 +552,9 @@ A cold visit to the main conversation downloads the part's rules twice, about 26
 messages. The second file is not cut down to the rules the first one lacks: rules with equal weight are decided by their
 order, so the part's rules that must win over a later-loaded one would have to be found and repeated, and the result
 would no longer be the stylesheet that was tested. The offline shell keeps both files, since `index.html` names them. On
-a navigation the service worker leaves the whole file to the page for up to 15 seconds (`laterIn` and `broughtByPage` in
-`src/lib/`), so it does not download beside the first screen after a deploy. A worker that installs (a first visit, or a
+a navigation the service worker leaves the whole file to the page for up to 15 seconds, the files the page is downloading
+until they arrive, and the shell's other files until the page has gone 2 seconds without asking for one (`laterIn` in `src/lib/sw-routes.ts`, `pageFirst` in
+`src/lib/sw-shell.ts`), so it does not download beside the first screen after a deploy. A worker that installs (a first visit, or a
 new `sw.js`) fetches both at once.
 
 ## Subpaths (#2563)
