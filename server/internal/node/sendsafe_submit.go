@@ -213,7 +213,7 @@ func (n *Node) afterPrompt(ctx context.Context, id, pane, text string, typedAt t
 		}
 		if !w.lost && w.enqueued != "" && n.transcriptPath(id) == w.path {
 			anchor := peer.TranscriptAnchor{Path: w.path, Offset: w.start, Identity: w.identity}
-			obs := peer.ObserveTranscriptFile(anchor, func(offset int64, content string) bool {
+			obs := peer.ObserveTranscriptFileContext(ctx, anchor, func(offset int64, content string) bool {
 				return offset == w.enqueueOff && content == w.enqueueRaw
 			}, nil)
 			if claude.VerifyTerminalEnqueueLive(obs, text, w.ownedBox.Box()) {

@@ -466,7 +466,7 @@ func (n *Node) ccPluginSend(ctx context.Context, c claudeProc, id, text string) 
 	cursor := peer.NewPluginTranscriptCursor(text)
 	for {
 		anchor.Path = n.transcriptPath(id)
-		obs := cursor.Observe(anchor)
+		obs := cursor.ObserveContext(ctx, anchor)
 		if obs.Seen {
 			if claude.VerifyPluginEnqueueLive(obs) {
 				markSendQueued(ctx)

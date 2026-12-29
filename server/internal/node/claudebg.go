@@ -430,7 +430,7 @@ func (n *Node) sendOutsideOf(ctx context.Context, id, text string, images []prot
 	case taken:
 		log.Printf("send %s: claude %d (%s) took it through its inbox (%s)", id, c.pid, c.Entrypoint, priority)
 		if priority == peerNext {
-			obs := peer.ObservePeerTranscriptFile(anchor, text)
+			obs := peer.ObservePeerTranscriptFileContext(ctx, anchor, text)
 			if claude.VerifyPeerEnqueueLive(obs) {
 				markSendQueued(ctx)
 			}
