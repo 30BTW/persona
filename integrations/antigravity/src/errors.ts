@@ -3,6 +3,8 @@ const INTERRUPTED_ERROR_RE = /^(?:api error:\s*)?the stream was interrupted\.?(?
 const STEP_DESYNC_RE =
   /^agent executor error: expected (?:pending )?tool step at index \d+, got (?:status CORTEX_STEP_STATUS_[A-Z_]+|CORTEX_STEP_TYPE_[A-Z_]+)$/;
 const STREAMED_ERROR_RE = /^⚠ ([A-Z][A-Z_]* \(code (\d{3})\): [^\n]+)$/;
+const STREAMED_TRANSPORT_ERROR_RE =
+  /^⚠\uFE0F?\s+((?:API error \(attempt \d+\): )?transport error \([A-Za-z][A-Za-z0-9_]*, HTTP (\d{3})\): [^\n]+)$/;
 const STREAMED_VERIFICATION_REQUIRED_RE = /^⚠\uFE0F?\s+(Verification Required\b[^\n]*)$/i;
 const VERIFICATION_REQUIRED_TEXT_RE = /^(?:⚠\uFE0F?\s*)?Verification Required\b/i;
 const CANCELLED_STATUSES = ["CORTEX_STEP_STATUS_CANCELLED", "CORTEX_STEP_STATUS_CANCELED"] as const;
@@ -17,7 +19,11 @@ const STREAMED_INLINE_MEDIA_BUDGET_RE =
 // The model service's bare HTTP 400: its whole generic message and nothing that names a cause (no ErrorInfo reason, no
 // BadRequest field violation, no other words). Seen ending a turn that planned tool calls none of which ran; the same
 // conversation usually goes on when asked again, so it is not the user's to fix like a 400 that names its cause.
-const BARE_INVALID_ARGUMENT_RE = /^(?:INVALID_ARGUMENT \(code 400\): )?Request contains an invalid argument\.?$/;
+// Antigravity CLI can wrap the bare status line with its transport error prefix (optionally after an attempt prefix).
+const BARE_INVALID_ARGUMENT_RE =
+  /^(?:(?:API error \(attempt \d+\): )?(?:transport error \((?:InvalidArgument|INVALID_ARGUMENT), HTTP 400\): (?:(?:Request contains an invalid argument\.?: )?INVALID_ARGUMENT \(code 400\): )?|INVALID_ARGUMENT \(code 400\): ))?Request contains an invalid argument\.?$/;
+const EXPLICIT_INVALID_ARGUMENT_400_PREFIX_RE =
+  /^(?:API error \(attempt \d+\): )?(?:transport error \((?:InvalidArgument|INVALID_ARGUMENT), HTTP 400\): |INVALID_ARGUMENT \(code 400\): )/;
 
 const ENTITY_MISSING = "Requested entity was not found";
 const NOT_FOUND = "NOT_FOUND (code 404): " + ENTITY_MISSING;
@@ -300,7 +306,16 @@ function nativeErrorStep(
       bareNativeNotFound(err, errorContainer)) {
     turnError.turn_error_kind = "transient";
   }
-  applyHttpErrorClassification(turnError, Number(err.errorCode), detailEntries, errorContainer?.message);
+  const rawErrorCode = Number(err.errorCode);
+  const providerErrorCode = Number(errorContainer?.code);
+  const effectiveErrorCode =
+    Number.isFinite(rawErrorCode) && rawErrorCode > 0
+      ? rawErrorCode
+      : (!(Number.isFinite(providerErrorCode) && providerErrorCode > 0) || providerErrorCode === 400) &&
+          EXPLICIT_INVALID_ARGUMENT_400_PREFIX_RE.test(turnError.turn_error)
+        ? 400
+        : rawErrorCode;
+  applyHttpErrorClassification(turnError, effectiveErrorCode, detailEntries, errorContainer?.message);
   // Name the planned tool steps the runtime cancelled after the refusal, only when the caller vouches for them as it
   // does for a desync (the turn's own steps, not a cancel by the user or the companion).
   if (recoverOpts?.recover && recoverOpts.tools?.length && turnError.turn_error_code === "upstream_invalid_argument") {
@@ -331,7 +346,7 @@ function streamedErrorInfo(text: unknown): TurnErrorInfo | null {
   if (warning && GENERIC_AGENT_ERROR_RE.test(warning)) {
     return { turn_error: warning, turn_error_kind: "user" };
   }
-  const match = trimmed ? STREAMED_ERROR_RE.exec(trimmed) : null;
+  const match = trimmed ? STREAMED_ERROR_RE.exec(trimmed) ?? STREAMED_TRANSPORT_ERROR_RE.exec(trimmed) : null;
   if (match?.[1]) {
     const turnError: TurnErrorInfo = { turn_error: match[1] };
     if (streamedNotFound(trimmed)) turnError.turn_error_kind = "transient";

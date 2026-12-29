@@ -22,13 +22,16 @@ var (
 	desyncCancelled = lazyre.New(`^agent executor error: expected (?:pending )?tool step at index \d+, got status CORTEX_STEP_STATUS_CANCELL?ED\b`)
 	// notRun is the names of the tool steps that did not run, as the runtime appends them to the error: names only.
 	notRun = lazyre.New(`\(not run: ([\w.:-]{1,80}(?:, [\w.:-]{1,80}){0,7})\)$`)
+	// bareInvalidArgumentPrefix matches Antigravity's bare HTTP 400 wrappers (classic gRPC status line or transport
+	// error wrapper, optionally nested or prefixed with an attempt header) without matching any other status or cause.
+	bareInvalidArgumentPrefix = `(?:(?:API error \(attempt \d+\): )?(?:transport error \((?:InvalidArgument|INVALID_ARGUMENT), HTTP 400\): (?:(?:Request contains an invalid argument\.?: )?INVALID_ARGUMENT \(code 400\): )?|INVALID_ARGUMENT \(code 400\): ))?`
 	// bareInvalidArgument is the service's bare 400 as the Antigravity runtime words it (its whole generic message,
 	// nothing naming a cause), with the planned tool steps it names as not run when it names them.
-	bareInvalidArgument = lazyre.New(`^(?:INVALID_ARGUMENT \(code 400\): )?Request contains an invalid argument\.?(?: \(not run: [\w.:-]{1,80}(?:, [\w.:-]{1,80}){0,7}\))?$`)
+	bareInvalidArgument = lazyre.New(`^` + bareInvalidArgumentPrefix + `Request contains an invalid argument\.?(?: \(not run: [\w.:-]{1,80}(?:, [\w.:-]{1,80}){0,7}\))?$`)
 	// bareInvalidArgumentClipped is a bare 400 whose "(not run: ...)" tool list was clipped by textfmt.Clip when stored
 	// in Work.Wait (past 200 runes, ending in "…"). It stays anchored to the bare-400 prefix and "(not run: " tool-name
 	// syntax so cause-bearing 400 errors clipped with "…" never match.
-	bareInvalidArgumentClipped = lazyre.New(`^(?:INVALID_ARGUMENT \(code 400\): )?Request contains an invalid argument\.? \(not run: [\w.:-]{1,80}(?:, [\w.:-]{1,80})*(?:, ?)?…$`)
+	bareInvalidArgumentClipped = lazyre.New(`^` + bareInvalidArgumentPrefix + `Request contains an invalid argument\.? \(not run: [\w.:-]{1,80}(?:, [\w.:-]{1,80})*(?:, ?)?…$`)
 )
 
 // DesyncWords: text is the runtime's words for a runtime step desync.

@@ -11,10 +11,12 @@ import (
 )
 
 const (
-	desyncText  = "agent executor error: expected pending tool step at index 7, got status CORTEX_STEP_STATUS_CANCELED"
-	doneText    = "agent executor error: expected pending tool step at index 5, got status CORTEX_STEP_STATUS_DONE"
-	plannerText = "agent executor error: expected tool step at index 6, got CORTEX_STEP_TYPE_PLANNER_RESPONSE"
-	bareText    = "INVALID_ARGUMENT (code 400): Request contains an invalid argument."
+	desyncText        = "agent executor error: expected pending tool step at index 7, got status CORTEX_STEP_STATUS_CANCELED"
+	doneText          = "agent executor error: expected pending tool step at index 5, got status CORTEX_STEP_STATUS_DONE"
+	plannerText       = "agent executor error: expected tool step at index 6, got CORTEX_STEP_TYPE_PLANNER_RESPONSE"
+	bareText          = "INVALID_ARGUMENT (code 400): Request contains an invalid argument."
+	transportBareText = "transport error (InvalidArgument, HTTP 400): Request contains an invalid argument."
+	doubleBareText    = "transport error (InvalidArgument, HTTP 400): Request contains an invalid argument.: INVALID_ARGUMENT (code 400): Request contains an invalid argument."
 )
 
 func TestDesyncWords(t *testing.T) {
@@ -53,8 +55,23 @@ func TestDesyncWords(t *testing.T) {
 
 // The service's bare 400, as the Antigravity runtime words it (sanitized from real turns), and nothing that names more.
 func TestInvalidArgumentWords(t *testing.T) {
-	for _, text := range []string{bareText, " " + bareText + "\n", "Request contains an invalid argument.",
-		strings.TrimSuffix(bareText, "."), bareText + " (not run: run_command, call_mcp_tool)"} {
+	for _, text := range []string{
+		bareText,
+		" " + bareText + "\n",
+		"Request contains an invalid argument.",
+		strings.TrimSuffix(bareText, "."),
+		bareText + " (not run: run_command, call_mcp_tool)",
+		transportBareText,
+		" " + transportBareText + "\n",
+		strings.TrimSuffix(transportBareText, "."),
+		"transport error (INVALID_ARGUMENT, HTTP 400): Request contains an invalid argument.",
+		"transport error (InvalidArgument, HTTP 400): " + bareText,
+		doubleBareText,
+		"API error (attempt 1): " + transportBareText,
+		"API error (attempt 1): " + doubleBareText,
+		transportBareText + " (not run: run_command, call_mcp_tool)",
+		doubleBareText + " (not run: run_command, call_mcp_tool)",
+	} {
 		if !InvalidArgumentWords(text) {
 			t.Errorf("%q: not read as the bare 400", text)
 		}
@@ -68,8 +85,19 @@ func TestInvalidArgumentWords(t *testing.T) {
 		"FAILED_PRECONDITION (code 400): Request contains an invalid argument.",
 		"INVALID_ARGUMENT (code 403): Request contains an invalid argument.",
 		"API Error: 400 Request contains an invalid argument.",
+		"API Error: " + transportBareText,
+		transportBareText + " (INVALID_MEDIA)",
+		transportBareText + " The input token count exceeds the maximum number of tokens allowed.",
+		"transport error (InvalidArgument, HTTP 400): Unable to process input image.",
+		"transport error (InvalidArgument, HTTP 400): Request contains an invalid argument: context window exceeded.",
+		"transport error (FailedPrecondition, HTTP 400): Request contains an invalid argument.",
+		"transport error (InvalidArgument, HTTP 403): Request contains an invalid argument.",
+		"transport error (InvalidArgument, HTTP 500): Request contains an invalid argument.",
+		"transport error (InvalidArgument, HTTP 400): Request contains an invalid argument.: FAILED_PRECONDITION (code 400): Request contains an invalid argument.",
+		"transport error (InvalidArgument, HTTP 400): Request contains an invalid argument.: INVALID_ARGUMENT (code 403): Request contains an invalid argument.",
 		bareText + " (not run: a b)",
 		bareText + " (not run: 1, 2, 3, 4, 5, 6, 7, 8, 9)",
+		transportBareText + " (not run: a b)",
 		desyncText,
 	} {
 		if InvalidArgumentWords(text) {
@@ -79,11 +107,13 @@ func TestInvalidArgumentWords(t *testing.T) {
 }
 
 func TestInvalidArgumentTools(t *testing.T) {
-	if got := InvalidArgumentTools(bareText + " (not run: run_command, mcp_github_search)"); strings.Join(got, "|") != "run_command|mcp_github_search" {
-		t.Fatalf("InvalidArgumentTools = %v", got)
-	}
-	if got := InvalidArgumentTools(bareText); got != nil {
-		t.Fatalf("InvalidArgumentTools without tools = %v", got)
+	for _, base := range []string{bareText, transportBareText, doubleBareText} {
+		if got := InvalidArgumentTools(base + " (not run: run_command, mcp_github_search)"); strings.Join(got, "|") != "run_command|mcp_github_search" {
+			t.Fatalf("InvalidArgumentTools(%q) = %v", base, got)
+		}
+		if got := InvalidArgumentTools(base); got != nil {
+			t.Fatalf("InvalidArgumentTools without tools (%q) = %v", base, got)
+		}
 	}
 	if got := InvalidArgumentTools(desyncText + " (not run: run_command)"); got != nil {
 		t.Fatalf("InvalidArgumentTools of a desync = %v", got)
@@ -200,6 +230,9 @@ func TestCarriesTransientCountAndCarryCounts(t *testing.T) {
 	clippedOver8 := textfmt.Clip(prefix+"tool_01_alpha_beta, tool_02_alpha_beta, tool_03_alpha_beta, tool_04_alpha_beta, tool_05_alpha_beta, tool_06_alpha_beta, tool_07_alpha_beta, tool_08_alpha_beta, tool_09_alpha_beta, tool_10_alpha_beta)", 200)
 	clippedOver8ShortNames := prefix + "t1, t2, t3, t4, t5, t6, t7, t8, t9, t10…"
 	clippedNoCodeNoDot := "Request contains an invalid argument (not run: " + strings.Repeat("tool_name_a, ", 12) + "tool_part…"
+	clippedTransport := textfmt.Clip(textfmt.OneLine(transportBareText+" (not run: mcp_github_search_repositories, mcp_github_get_pull_request_files, mcp_github_list_pull_request_reviews, run_command)"), 200)
+	clippedDouble := textfmt.Clip(textfmt.OneLine(doubleBareText+" (not run: mcp_github_search_repositories, run_command)"), 200)
+	clippedAttempt := textfmt.Clip(textfmt.OneLine("API error (attempt 1): "+doubleBareText+" (not run: run_command, call_mcp_tool)"), 200)
 	for _, clipped := range []string{
 		clippedMidTool,
 		clippedBeforeClose,
@@ -208,6 +241,9 @@ func TestCarriesTransientCountAndCarryCounts(t *testing.T) {
 		clippedOver8,
 		clippedOver8ShortNames,
 		clippedNoCodeNoDot,
+		clippedTransport,
+		clippedDouble,
+		clippedAttempt,
 		" " + clippedMidTool + "\n",
 	} {
 		if InvalidArgumentWords(clipped) {
@@ -239,6 +275,10 @@ func TestCarriesTransientCountAndCarryCounts(t *testing.T) {
 		prefix + "run_command",
 		prefix + strings.Repeat("a", 81) + "…",
 		"FAILED_PRECONDITION (code 400): Request contains an invalid argument. (not run: run_command…",
+		"transport error (InvalidArgument, HTTP 400): Request contains an invalid argument: context too long…",
+		"transport error (InvalidArgument, HTTP 400): Request contains an invalid argument. (INVALID_MEDIA)…",
+		"transport error (FailedPrecondition, HTTP 400): Request contains an invalid argument. (not run: run_command…",
+		"transport error (InvalidArgument, HTTP 403): Request contains an invalid argument. (not run: run_command…",
 		"API Error: 503 Service Unavailable",
 		desyncText + " (not run: run_command…",
 	} {

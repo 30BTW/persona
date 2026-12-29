@@ -255,9 +255,13 @@ func TestReadinessModelErrorNamesLauncher(t *testing.T) {
 // The service refused one turn with its bare 400 (upstream_invalid_argument), or the runtime cancelled its own steps:
 // nothing about the model's setup, even though the words say 400. The same words without the runtime's code stay as before.
 func TestReadinessIgnoresRuntimeVouchedTurnErrors(t *testing.T) {
-	const bare = "INVALID_ARGUMENT (code 400): Request contains an invalid argument. (not run: run_command)"
+	const (
+		bare          = "INVALID_ARGUMENT (code 400): Request contains an invalid argument. (not run: run_command)"
+		transportBare = "transport error (InvalidArgument, HTTP 400): Request contains an invalid argument. (not run: run_command)"
+	)
 	for _, tc := range []struct{ code, text string }{
 		{proto.TurnErrorUpstreamInvalidArgument, bare},
+		{proto.TurnErrorUpstreamInvalidArgument, transportBare},
 		{proto.TurnErrorRuntimeStepDesync, "agent executor error: expected pending tool step at index 7, got status CORTEX_STEP_STATUS_CANCELED"},
 	} {
 		_, s, _ := readyMachineRD1(t, proto.Session{SessionID: "m1", State: proto.StateIdle, TurnError: tc.text,

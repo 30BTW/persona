@@ -579,7 +579,15 @@ func TestRapidInvalidArgumentImplications(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		s := rapid.OneOf(
 			rapid.String(),
-			rapid.SampledFrom([]string{bareText, "Request contains an invalid argument.", bareText + " (not run: run_command)"}),
+			rapid.SampledFrom([]string{
+				bareText,
+				transportBareText,
+				doubleBareText,
+				"Request contains an invalid argument.",
+				bareText + " (not run: run_command)",
+				transportBareText + " (not run: run_command)",
+				doubleBareText + " (not run: run_command)",
+			}),
 		).Draw(t, "text")
 		if InvalidArgumentWords(s) && !InvalidArgumentWaitWords(s) {
 			t.Fatalf("InvalidArgumentWords(%q)=true but WaitWords=false", s)
@@ -609,6 +617,8 @@ func TestRapidPolluted400NeverBare(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		base := rapid.SampledFrom([]string{
 			"INVALID_ARGUMENT (code 400): Request contains an invalid argument.",
+			"transport error (InvalidArgument, HTTP 400): Request contains an invalid argument.",
+			"transport error (InvalidArgument, HTTP 400): Request contains an invalid argument.: INVALID_ARGUMENT (code 400): Request contains an invalid argument.",
 			"Request contains an invalid argument.",
 			"INVALID_ARGUMENT (code 400): Request contains an invalid argument (not run: run_command).",
 		}).Draw(t, "base")

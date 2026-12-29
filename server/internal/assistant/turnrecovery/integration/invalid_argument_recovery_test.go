@@ -758,3 +758,112 @@ func TestAutonomousInvalidArgumentClippedWaitStillHonors1Plus1Bound(t *testing.T
 		t.Fatalf("long bare 400 continued past 1+1 bound: %v", sends)
 	}
 }
+
+// Transport-wrapped Antigravity bare 400s (both unclipped and clipped past 200 runes) follow the exact same bounded
+// 1+1 autonomous recovery and Switch model / Retry fallback card as the classic status-line format.
+func TestAutonomousInvalidArgumentTransportWrapped1Plus1Bound(t *testing.T) {
+	t.Parallel()
+	const (
+		transportErr     = "transport error (InvalidArgument, HTTP 400): Request contains an invalid argument. (not run: run_command)"
+		doubleClippedErr = "transport error (InvalidArgument, HTTP 400): Request contains an invalid argument.: INVALID_ARGUMENT (code 400): Request contains an invalid argument. (not run: mcp_github_search_repositories, run_command)"
+	)
+	if len([]rune(doubleClippedErr)) <= 200 {
+		t.Fatalf("doubleClippedErr fixture length = %d, want > 200 runes", len([]rune(doubleClippedErr)))
+	}
+	for _, tc := range []struct {
+		name    string
+		sid     string
+		errText string
+		clipped bool
+	}{
+		{"single_transport_prefix", "s-transport-1", transportErr, false},
+		{"double_wrapped_clipped", "s-transport-2", doubleClippedErr, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			hub := newRecoveryHub(map[string][]proto.AgentModel{
+				"agy": {
+					{ID: "gemini-pro"},
+					{ID: "gemini-flash", Default: true},
+				},
+			})
+			st := newRecoveryStore()
+			seedConfig(t, st, settings.OrchestrationAutonomous, true, nil)
+			withErr := func(c *proto.Session) { c.TurnError = tc.errText }
+
+			// 1st transport-wrapped bare 400 -> same-model continue #1, naming the not-run tools.
+			e1 := triggerAndWaitTriage(t, hub, st, bareSession(tc.sid, 0, withErr))
+			if e1.WakeAt == nil || e1.Work.On != proto.WaitTransient || strings.HasSuffix(e1.Work.Wait, "…") != tc.clipped {
+				t.Fatalf("first triage = %+v, want WaitTransient (clipped=%v)", e1, tc.clipped)
+			}
+			e1Sent, sends1 := wakeAndWait(t, hub, st, tc.sid, true)
+			if len(sends1) != 1 || sends1[0]["model"] != nil || e1Sent.Retries != 1 {
+				t.Fatalf("first send = %v (entry %+v), want same-model continue with Retries=1", sends1, e1Sent)
+			}
+			if text, _ := sends1[0]["text"].(string); !strings.Contains(text, "run_command") || strings.Contains(text, "gemini-flash") {
+				t.Fatalf("first continue text = %q, want not-run tools without alternate model", text)
+			}
+
+			// 2nd transport-wrapped bare 400 -> carries Retries=1, continues once on healthy alternate model.
+			e2 := triggerAndWaitTriage(t, hub, st, bareSession(tc.sid, 1, withErr))
+			if e2.WakeAt == nil || e2.Work.On != proto.WaitTransient || e2.Retries != 1 {
+				t.Fatalf("second triage = %+v, want WaitTransient carrying Retries=1", e2)
+			}
+			e2Sent, sends2 := wakeAndWait(t, hub, st, tc.sid, true)
+			if len(sends2) != 1 || sends2[0]["model"] != "gemini-flash" || e2Sent.Retries != 2 {
+				t.Fatalf("second send = %v (entry %+v), want gemini-flash override with Retries=2", sends2, e2Sent)
+			}
+
+			// 3rd transport-wrapped bare 400 -> hits 1+1 cap and opens Switch model / Retry card.
+			e3 := triggerAndWaitTriage(t, hub, st, bareSession(tc.sid, 2, withErr))
+			wantAsk := i18n.T(i18n.En, "assistant-agents_work.upstream_invalid_argument_ask",
+				i18n.Args{"error": textfmt.Clip(textfmt.OneLine(tc.errText), 200)})
+			if e3.WakeAt != nil || e3.Retries != 0 || e3.Work.On != proto.WaitUser ||
+				len(e3.Work.Questions) != 1 || e3.Work.Questions[0].Question != wantAsk || e3.InteractionID == "" || e3.Work.InteractionID == "" {
+				t.Fatalf("third triage = %+v, want stopped WaitUser card with upstream_invalid_argument_ask", e3)
+			}
+			if sends := hub.takeSends(); len(sends) != 0 {
+				t.Fatalf("transport bare 400 continued past 1+1 bound: %v", sends)
+			}
+		})
+	}
+}
+
+// In the default/guided tier, transport-wrapped bare 400s stop immediately on the Switch model / Retry card and
+// never trigger automatic continuation; the same words without the runtime's structured code stay ordinary errors.
+func TestDefaultTierInvalidArgumentTransportWrappedStopsOnCard(t *testing.T) {
+	t.Parallel()
+	for _, errText := range []string{
+		"transport error (InvalidArgument, HTTP 400): Request contains an invalid argument. (not run: run_command)",
+		"transport error (InvalidArgument, HTTP 400): Request contains an invalid argument.: INVALID_ARGUMENT (code 400): Request contains an invalid argument. (not run: run_command)",
+	} {
+		t.Run(errText[:44], func(t *testing.T) {
+			t.Parallel()
+			hub := newRecoveryHub(map[string][]proto.AgentModel{
+				"agy": {{ID: "gemini-pro"}, {ID: "gemini-flash", Default: true}},
+			})
+			st := newRecoveryStore()
+			seedConfig(t, st, settings.OrchestrationGuided, true, nil)
+
+			c := bareSession("s-transport-default", 0, func(s *proto.Session) { s.TurnError = errText })
+			if !models.UpstreamInvalidArgument(c) || models.SessionTurnErrorCode(c) != proto.TurnErrorUpstreamInvalidArgument || models.TurnErrorTransient(c) {
+				t.Fatalf("structured transport bare 400 classification failed for %q", errText)
+			}
+			uncoded := c
+			uncoded.TurnErrorCode, uncoded.TurnErrorKind = "", ""
+			if models.UpstreamInvalidArgument(uncoded) {
+				t.Fatalf("uncoded transport bare 400 words alone must not classify as upstream_invalid_argument: %q", errText)
+			}
+
+			e := triggerAndWaitTriage(t, hub, st, c)
+			wantAsk := i18n.T(i18n.En, "assistant-agents_work.upstream_invalid_argument_ask",
+				i18n.Args{"error": textfmt.Clip(textfmt.OneLine(errText), 300)})
+			if e.WakeAt != nil || e.Work.On != proto.WaitUser || len(e.Work.Questions) != 1 || e.Work.Questions[0].Question != wantAsk {
+				t.Fatalf("default tier triage = %+v, want stopped WaitUser card with upstream_invalid_argument_ask", e)
+			}
+			if sends := hub.takeSends(); len(sends) != 0 {
+				t.Fatalf("default tier continued transport bare 400: %v", sends)
+			}
+		})
+	}
+}

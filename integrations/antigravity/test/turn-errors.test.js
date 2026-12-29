@@ -139,6 +139,43 @@ test('a bare generic 400 is a transient upstream_invalid_argument and nothing el
   // Streamed as agy's one-line banner, the same (no details to read there).
   assert.deepEqual(streamedErrorInfo(`\n⚠ ${INVALID_MEDIA_TEXT}\n`), transient)
 
+  // Transport-wrapped bare 400 forms emitted by Antigravity CLI (single, double-wrapped, uppercase status, attempt prefix).
+  const transportBareForms = [
+    'transport error (InvalidArgument, HTTP 400): Request contains an invalid argument.',
+    'transport error (InvalidArgument, HTTP 400): Request contains an invalid argument',
+    'transport error (INVALID_ARGUMENT, HTTP 400): Request contains an invalid argument.',
+    'transport error (InvalidArgument, HTTP 400): INVALID_ARGUMENT (code 400): Request contains an invalid argument.',
+    'transport error (InvalidArgument, HTTP 400): Request contains an invalid argument.: INVALID_ARGUMENT (code 400): Request contains an invalid argument.',
+    'API error (attempt 1): transport error (InvalidArgument, HTTP 400): Request contains an invalid argument.',
+    'API error (attempt 1): transport error (InvalidArgument, HTTP 400): Request contains an invalid argument.: INVALID_ARGUMENT (code 400): Request contains an invalid argument.',
+  ]
+  for (const text of transportBareForms) {
+    const expected = { turn_error: text, turn_error_kind: 'transient', turn_error_code: 'upstream_invalid_argument' }
+    assert.deepEqual(bare({ shortError: text, modelErrorMessage: text, details: realDetails }), expected, text)
+    assert.deepEqual(bare({ userErrorMessage: text, shortError: undefined, modelErrorMessage: undefined, errorCode: undefined }), expected, `omitted errorCode: ${text}`)
+    assert.deepEqual(bare({ shortError: text, modelErrorMessage: text, details: realDetails }, { recover: true, tools: ['run_command', 'call_mcp_tool'] }),
+      { ...expected, turn_error: `${text} (not run: run_command, call_mcp_tool)` }, `tools: ${text}`)
+    assert.deepEqual(streamedErrorInfo(`\n⚠ ${text}\n`), expected, `streamed: ${text}`)
+  }
+  assert.deepEqual(
+    streamedErrorInfo('⚠️ transport error (InvalidArgument, HTTP 400): Request contains an invalid argument.'),
+    { turn_error: 'transport error (InvalidArgument, HTTP 400): Request contains an invalid argument.', turn_error_kind: 'transient', turn_error_code: 'upstream_invalid_argument' },
+  )
+  // Transport-wrapped bare 400 still honors non-400 status codes, cause details, and conflicting provider codes.
+  const transportBare = transportBareForms[0]
+  assert.deepEqual(bare({ errorCode: 403, shortError: transportBare, modelErrorMessage: transportBare }), { turn_error: transportBare, turn_error_kind: 'user' })
+  assert.deepEqual(bare({ errorCode: undefined, shortError: transportBare, modelErrorMessage: transportBare, details: JSON.stringify({ error: { code: 403 } }) }),
+    { turn_error: transportBare })
+  assert.deepEqual(
+    bare({
+      errorCode: undefined,
+      shortError: transportBare,
+      modelErrorMessage: transportBare,
+      details: JSON.stringify({ error: { code: 400, message: 'Request contains an invalid argument.', details: [{ reason: 'INVALID_MEDIA' }] } }),
+    }),
+    { turn_error: `${transportBare} (INVALID_MEDIA)`, turn_error_kind: 'user' },
+  )
+
   const user = (text) => ({ turn_error: text, turn_error_kind: 'user' })
   // A reason or a field violation names the cause: the user's to fix, as before.
   for (const details of [
@@ -162,10 +199,22 @@ test('a bare generic 400 is a transient upstream_invalid_argument and nothing el
     'FAILED_PRECONDITION (code 400): Request contains an invalid argument.',
     'INVALID_ARGUMENT (code 400): API key not valid. Please pass a valid API key.',
     'INVALID_ARGUMENT (code 400): Request was cancelled by the user.',
+    'transport error (InvalidArgument, HTTP 400): Unable to process input image.',
+    'transport error (InvalidArgument, HTTP 400): Request contains an invalid argument: context window exceeded.',
+    'transport error (FailedPrecondition, HTTP 400): Request contains an invalid argument.',
+    'transport error (InvalidArgument, HTTP 400): Request contains an invalid argument.: FAILED_PRECONDITION (code 400): Request contains an invalid argument.',
+    'transport error (InvalidArgument, HTTP 400): Request contains an invalid argument.: INVALID_ARGUMENT (code 403): Request contains an invalid argument.',
   ]) {
     assert.deepEqual(bare({ shortError: text, modelErrorMessage: text }), user(text), text)
     assert.equal(streamedErrorInfo(`⚠ ${text}`)?.turn_error_code, undefined, text)
   }
+  // Streamed transport errors with non-400 statuses or non-standalone prose never classify as upstream_invalid_argument.
+  assert.deepEqual(
+    streamedErrorInfo('⚠ transport error (InvalidArgument, HTTP 403): Request contains an invalid argument.'),
+    { turn_error: 'transport error (InvalidArgument, HTTP 403): Request contains an invalid argument.', turn_error_kind: 'user' },
+  )
+  assert.equal(streamedErrorInfo(`Done.\n⚠ ${transportBare}`), null)
+  assert.equal(streamedErrorInfo(transportBare), null)
   // The generic words on any status other than 400 keep that status's own handling.
   assert.deepEqual(bare({ errorCode: 401, shortError: TRANSIENT_401, modelErrorMessage: TRANSIENT_401 }), { turn_error: TRANSIENT_401 })
   assert.deepEqual(bare({ errorCode: 403 }), user(INVALID_MEDIA_TEXT))

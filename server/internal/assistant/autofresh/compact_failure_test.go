@@ -31,7 +31,10 @@ func failedSession(at time.Time, message string) proto.Session {
 }
 
 func TestFailedCompactionRefusal(t *testing.T) {
-	for _, text := range []string{invalidArgument, "INVALID_ARGUMENT (code 400)", "Prompt is too long",
+	for _, text := range []string{invalidArgument, "INVALID_ARGUMENT (code 400)",
+		"transport error (InvalidArgument, HTTP 400): Request contains an invalid argument.",
+		"transport error (InvalidArgument, HTTP 400): Request contains an invalid argument.: INVALID_ARGUMENT (code 400): Request contains an invalid argument.",
+		"Prompt is too long",
 		"context_length_exceeded", "prompt length 1202961 exceeds max length 1040384",
 		"API Error: 413 payload too large", "413 Request Entity Too Large", "request_too_large",
 		"INVALID_ARGUMENT (code 400): Request payload size exceeds the limit"} {
@@ -40,6 +43,8 @@ func TestFailedCompactionRefusal(t *testing.T) {
 		}
 	}
 	for _, text := range []string{"", "400 Bad Request", "INVALID_ARGUMENT (code 400): model not found",
+		"transport error (InvalidArgument, HTTP 400): model not found",
+		"transport error (FailedPrecondition, HTTP 400): Request contains an invalid argument.",
 		"permission denied", "connection reset by peer", "429 rate limited", "503 Service Unavailable",
 		"context canceled", "cancelled by user", "timeout", "compaction failed", "not enough messages to compact",
 		"'max_tokens' is too large: 8192. This model's maximum context length is 4096"} {
