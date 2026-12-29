@@ -131,6 +131,10 @@ final class AppModel {
     var config: ServerConfig? { hub?.config }
     /// Persona's looks (docs/apple/persona.md): the chosen one, what the hub offers, the packages on the phone.
     let personas: PersonaStore
+    /// Appearance preferences (interface style, theme color, text size, light/dark scheme, and app icon).
+    let appearance: AppearanceStore
+    /// Throttled snapshot persistence and cold-start restoration.
+    @ObservationIgnored let snapshots = SnapshotStore()
     /// Word lookup through a `text_lookup` extension (#10977, docs/apple/ios.md "Word lookup (text_lookup)"): inert until
     /// the hub-level hub says one answers.
     @ObservationIgnored private(set) lazy var textLookup = TextLookupModel(deps: .init(
@@ -1338,6 +1342,10 @@ final class AppModel {
                                      phone: homeDefaults != nil && UIDevice.current.userInterfaceIdiom == .phone)
         #endif
         personas = store ?? PersonaStore()
+        appearance = AppearanceStore(
+            style: AppStyle.current,
+            onStyleChange: { AppStyle.current = $0 }
+        )
         RetiredPreferences.clear(from: .standard)
         Task.detached(priority: .utility) { LarkAttachment.staging.sweep() }
         connection = ConnectionStatus()
@@ -1419,6 +1427,9 @@ final class AppModel {
             #if os(iOS)
             HomeWidgetWriter.shared.schedule()
             #endif
+        }
+        appearance.onColorSchemeDidChange = { [weak self] in
+            self?.followAppIcon() // Paper on the home screen takes the same look
         }
         applyPersonaPalette()
         connection.onCaughtUp = { [weak self] in
@@ -8738,19 +8749,15 @@ final class AppModel {
     // MARK: Style
 
     /// How the app is drawn (Settings › Interface Style); RootView rebuilds everything when it changes.
-    var style: AppStyle = AppStyle.current {
-        didSet {
-            AppStyle.current = style
-            UserDefaults.standard.set(style.rawValue, forKey: AppearanceChoice.styleKey)
-        }
+    var style: AppStyle {
+        get { appearance.style }
+        set { appearance.style = newValue }
     }
 
     /// The app's colors (Settings › Appearance › Theme Color): the style's own, the persona's, or a fixed one; rebuilds everything too.
-    var themeColor: ThemeColor = ThemeColor.current {
-        didSet {
-            ThemeColor.current = themeColor
-            UserDefaults.standard.set(themeColor.rawValue, forKey: AppearanceChoice.colorKey)
-        }
+    var themeColor: ThemeColor {
+        get { appearance.themeColor }
+        set { appearance.themeColor = newValue }
     }
 
     /// Where Settings is (its pages), here and not in SettingsView's state: picking a style or a persona in Settings › Appearance
@@ -8797,24 +8804,17 @@ final class AppModel {
     /// What RootView keys the whole tree by: a new style, Theme Color or persona rebuilds it (tokens are static; a persona's
     /// palette is its own primary, and the colors under Match Avatar).
     var look: Look {
-        Look(style: style, color: themeColor, palette: persona.palette,
-             extensionPalette: themeColor == .extensionTheme ? ExtensionThemesModel.shared.palette : nil)
+        appearance.look(persona: persona, extensionPalette: ExtensionThemesModel.shared.palette)
     }
 
-    nonisolated struct Look: Hashable {
-        var style: AppStyle
-        var color: ThemeColor
-        var palette: PersonaPalette?
-        var extensionPalette: ExtensionThemePalette? = nil
-    }
+    typealias Look = AppearanceStore.Look
 
     /// The accent the built-in persona is drawn in: the Theme Color as it is with no persona colors.
-    var builtinAccent: Color { themeColor.colors(style: style, persona: nil).accent }
+    var builtinAccent: Color { appearance.builtinAccent }
 
     /// The persona's palette into the spec (`StyleSpec.compose`), before RootView builds with it.
     private func applyPersonaPalette() {
-        let palette = persona.palette
-        if PersonaPalette.current != palette { PersonaPalette.current = palette }
+        appearance.applyPersonaPalette(persona.palette)
     }
 
     /// Agents (not the assistant) waiting on the user, not muted: the Agents tab's badge, the shell's Agents.
@@ -8837,69 +8837,31 @@ final class AppModel {
     var addComputer: AddComputerRequest?
 
     /// The home screen icon, the Avatar's (the system keeps it; this mirrors it and switches it, `followAppIcon`).
-    let appIcon = AppIconModel.live()
+    var appIcon: AppIconModel { appearance.appIcon }
 
     /// Puts the Avatar's icon on the home screen, in the set for Light & Dark: when either changes and when the app comes to
     /// the front (a switch the system cut short, the first launch after the separate App Icon setting went). Nothing
     /// happens when it already is, so no alert.
     func followAppIcon() {
-        let look = isDemo ? AppIconChoice.standard : personas.appIcon // Demo Mode shows only the default Avatar
-        Task { await appIcon.follow(look, scheme: colorScheme) }
+        appearance.followAppIcon(isDemo: isDemo, personaIcon: personas.appIcon)
     }
 
     /// Small / Standard / Large on top of the system's text size (Settings › Interface Style › Text Size); RootView applies it.
-    var textSize: TextSize = TextSize.current {
-        didSet {
-            UserDefaults.standard.set(textSize.rawValue, forKey: "ui.textSize")
-        }
+    var textSize: TextSize {
+        get { appearance.textSize }
+        set { appearance.textSize = newValue }
     }
 
     /// Match System / Light / Dark (Settings › Appearance › Light & Dark), on the app's windows; RootView puts it on a new window. Nothing is
     /// rebuilt (`look` stays): the tokens are dynamic colors and follow the window's style. The home screen icon, when
     /// it follows it (`AppIconChoice.followsScheme`: Mochi's Paper), switches to that look too.
-    var colorScheme: ColorSchemeChoice = ColorSchemeChoice.current {
-        didSet {
-            UserDefaults.standard.set(colorScheme.rawValue, forKey: ColorSchemeChoice.key)
-            colorScheme.apply()
-            followAppIcon() // Paper on the home screen takes the same look
-        }
+    var colorScheme: ColorSchemeChoice {
+        get { appearance.colorScheme }
+        set { appearance.colorScheme = newValue }
     }
 
     // MARK: Snapshot
 
-    nonisolated struct DevSnapshot: Codable, Sendable {
-        var machines: [Machine]
-        var sessions: [Session]
-        var interactions: [Interaction]
-        var assistant: APIClient.AssistantState?
-        /// The hub's roster as last read, so a launch shows the current assistant before the hub answers.
-        var managers: [HubManager]?
-        var defaultManager: String?
-        /// The current assistant's Persona settings when it is another than the default (`assistant` is the default's).
-        var picked: APIClient.AssistantState?
-        var pickedManager: String?
-
-        private enum CodingKeys: String, CodingKey {
-            case machines, sessions, interactions, assistant, managers, picked
-            case defaultManager = "default_manager", pickedManager = "picked_manager"
-        }
-        func encode(to encoder: Encoder) throws {
-            var values = encoder.container(keyedBy: CodingKeys.self)
-            try values.encode(machines, forKey: .machines)
-            try values.encode(sessions, forKey: .sessions)
-            try values.encode(interactions, forKey: .interactions)
-            try values.encodeIfPresent(assistant?.strippingLiveFields(), forKey: .assistant)
-            try values.encodeIfPresent(managers, forKey: .managers)
-            try values.encodeIfPresent(defaultManager, forKey: .defaultManager)
-            try values.encodeIfPresent(picked?.strippingLiveFields(), forKey: .picked)
-            try values.encodeIfPresent(pickedManager, forKey: .pickedManager)
-        }
-    }
-
-    /// At most one write a minute (#4684): about 390 KB on a hub with about 230 sessions, which change all the time. A
-    /// cold start paints from it, and a minute-old copy paints as well; the app leaving writes what is waiting.
-    @ObservationIgnored private let snapshotWriter = Throttle(gap: .seconds(60))
-    @ObservationIgnored private var isRestoringSnapshot = false
     /// Each group's default manager's Persona settings, kept for when its page shows again (`assistantConfig` is the page's
     /// of the moment).
     @ObservationIgnored var assistantByGroup: [String: APIClient.AssistantState] = [:]
@@ -8907,89 +8869,28 @@ final class AppModel {
     /// (`refreshManagerRoster`): Health and the channels follow the default, whose own page didn't show.
     @ObservationIgnored var defaultAssistantReads: Set<String> = []
 
-    /// Each group's snapshot: "dev" for the default group (what it always was), "dev.<group>" for the others.
-    static func snapshotName(_ group: String) -> String { group.isEmpty ? "dev" : "dev." + group }
-
-    /// A paired launch: last known machines, agents and pending interactions, so the lists are there offline and on a
-    /// cold start, and what was on its way (`restoreOutbox`).
-    func restoreSaved() {
-        restoreSnapshot()
-        restoreOutbox()
-        restoreOwnSends()
-    }
-
-    private func restoreSnapshot() {
-        isRestoringSnapshot = true
-        defer { isRestoringSnapshot = false }
-        let launchSnapshotStart = stateFolder == nil ? Date() : nil
-        defer {
-            if let launchSnapshotStart { SDKTelemetry.noteSnapshotRestore(start: launchSnapshotStart, end: Date()) }
+    /// Applies state loaded by `SnapshotStore` onto `AppModel`'s private backing stores during cold-start restoration.
+    func applyRestoredSnapshot(_ restored: SnapshotStore.Restored) {
+        for (group, roster) in restored.managerRosters where managerRosters[group] == nil {
+            managerRosters[group] = roster
         }
-        var allMachines: [Machine] = [], allSessions: [Session] = [], allInteractions: [Interaction] = []
-        // The immediate roster store is newer than the throttled snapshot and fills a group even when that group has no
-        // snapshot yet (#42652). A legacy snapshot only supplies groups the dedicated store does not know.
-        let keptRosters = ManagerRosterStore.load(folder: stateFolder)
-        #if DEBUG || PERF_SIGNPOST
-        var restoredAny = false
-        #endif
-        for g in groupIDs {
-            if let record = keptRosters[g], managerRosters[g] == nil {
-                managerRosters[g] = ManagerRoster(managers: record.managers, defaultID: record.defaultID)
-                rostersKept.insert(g)
-            }
-            guard let snap = StateCache.load(Self.snapshotName(g), as: DevSnapshot.self, in: stateFolder) else { continue }
-            #if DEBUG || PERF_SIGNPOST
-            restoredAny = true
-            #endif
-            allMachines += snap.machines.map { var m = $0; m.group = g; return m }
-            allSessions += snap.sessions.map { var s = $0; s.group = g; return s }
-            allInteractions += snap.interactions.map { var i = $0; i.group = g; return i }
-            if let a = snap.assistant { assistantByGroup[g] = a.strippingLiveFields() }
-            // The roster and the current assistant's settings as they were: the pages start on the assistant picked
-            // before, not on the default until the hub's roster is read again.
-            if let managers = snap.managers, managerRosters[g] == nil {
-                managerRosters[g] = ManagerRoster(managers: managers, defaultID: snap.defaultManager)
-                rostersKept.insert(g)
-            }
-            if let a = snap.picked, let m = snap.pickedManager {
-                assistantByManager[Self.managerKey(g, m)] = a.strippingLiveFields()
-            }
+        rostersKept.formUnion(restored.rostersKept)
+        for (group, state) in restored.assistantByGroup {
+            assistantByGroup[group] = state
         }
-        machines = allMachines
-        sessionsByMachine = Dictionary(grouping: allSessions.filter { $0.deleted != true }, by: \.machineRef)
+        for (key, state) in restored.assistantByManager {
+            assistantByManager[key] = state
+        }
+        machines = restored.machines
+        sessionsByMachine = Dictionary(grouping: restored.sessions.filter { $0.deleted != true }, by: \.machineRef)
         interactionSourceObservedAt = [:]
-        interactions = Dictionary(allInteractions.map { ($0.uid, $0) }, uniquingKeysWith: { a, _ in a })
+        interactions = Dictionary(restored.interactions.map { ($0.uid, $0) }, uniquingKeysWith: { a, _ in a })
         assistantConfig = heldAssistant(hub?.group ?? "")
-        _ = keepingUndeletedConversations(allSessions)
+        _ = keepingUndeletedConversations(restored.sessions)
         #if os(iOS)
         if usesPhoneChats { phoneChats.resume(phoneChatScope, in: self) }
         #endif
         followedScope = assistantScope // what was just restored was worked out for it
-        scheduleChatPrewarm()
-        #if DEBUG || PERF_SIGNPOST
-        if restoredAny { PerfTrace.event("Snapshot restored") }
-        #endif
-    }
-
-    /// Prewarms disk caches + rows/blocks off the main actor for the most likely next-opened chats so switching
-    /// hits the LRU cache in O(1) without blocking the main thread or flashing an empty frame.
-    private func scheduleChatPrewarm() {
-        guard stateFolder == nil else { return }
-        var keys: [SessionKey] = []
-        var seen: Set<SessionKey> = Set(chats.keys)
-        func add(_ key: SessionKey?) {
-            guard let key, !seen.contains(key) else { return }
-            seen.insert(key)
-            keys.append(key)
-        }
-        add(openChat)
-        add(assistantCurrent)
-        let recent = allSessions
-            .filter { $0.deleted != true && $0.archived != true }
-            .sorted { ($0.updatedAt ?? .distantPast) > ($1.updatedAt ?? .distantPast) }
-        for s in recent.prefix(12) { add(s.key) }
-        guard !keys.isEmpty else { return }
-        ChatPrewarmCache.shared.prewarm(Array(keys.prefix(12)), in: stateFolder)
     }
 
     /// Loads persisted drafts, contexts, and comments once off the main thread on production boot, merging into any
@@ -9128,36 +9029,6 @@ final class AppModel {
         if needCommentSave {
             saveComments()
             commentWriter.flush()
-        }
-    }
-
-    /// The snapshot waiting for its turn, written now: the app is going to the background or quitting.
-    func flushSnapshot() { snapshotWriter.flush() }
-
-    func flushChatCaches() {
-        for chat in chats.values { chat.flushCache() }
-    }
-
-    func saveSnapshot() {
-        guard !isRestoringSnapshot else { return }
-        snapshotWriter.run { [weak self] in
-            guard let self, self.isPaired, !self.isRestoringSnapshot else { return }
-            let hubGroup = self.hub?.group
-            for g in self.groupIDs {
-                let assistant = g == hubGroup && self.assistantManagerID == nil ? self.assistantConfig : self.assistantByGroup[g]
-                let pick = self.assistantPick(in: g)
-                let name = Self.snapshotName(g), folder = self.stateFolder
-                let snapshot = DevSnapshot(
-                    machines: self.machines.filter { $0.group == g },
-                    sessions: self.sessionsByMachine.filter { $0.key.group == g }.values.flatMap { $0 },
-                    interactions: Array(self.interactions.values.filter { $0.group == g }), assistant: assistant,
-                    managers: self.managerRosters[g]?.managers, defaultManager: self.managerRosters[g]?.defaultID,
-                    picked: pick.flatMap { self.assistantByManager[Self.managerKey(g, $0)] }, pickedManager: pick)
-                // In write order with the other disk caches (#28517): Disconnect's delete of these lists comes after
-                // any write queued before it, and leaving for the background drains the queue (`CacheWrites.drain`).
-                // `saveIfChanged` skips identical JSON so idle or unchanged snapshots never amplify disk writes.
-                StateCache.saveIfChanged(name, snapshot, in: folder)
-            }
         }
     }
 
