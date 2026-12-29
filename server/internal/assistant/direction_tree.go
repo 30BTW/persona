@@ -486,7 +486,7 @@ func (s *Service) currentLeaders(ctx context.Context, cfg Settings) ([]string, m
 }
 
 func (s *Service) currentLeadersNamed(ctx context.Context, cfg Settings, pnames map[string]string, pok bool) ([]string, map[string]string) {
-	titles, _ := s.conversationTitles()
+	titles, _ := s.titles.Snapshot()
 	ids := make([]string, 0, len(cfg.Leaders))
 	names := make(map[string]string, len(cfg.Leaders))
 	b := &s.directions
@@ -499,9 +499,9 @@ func (s *Service) currentLeadersNamed(ctx context.Context, cfg Settings, pnames 
 		if _, seen := names[id]; seen {
 			continue
 		}
-		name := directionName(nil, titles[id].title, "")
+		name := directionName(nil, titles[id].Title(), "")
 		if d := b.m[id]; loaded && d != nil {
-			name = nameOf(d, titles[id].title, pnames, pok)
+			name = nameOf(d, titles[id].Title(), pnames, pok)
 		}
 		ids = append(ids, id)
 		names[id] = name
@@ -854,10 +854,7 @@ func (tb *treeBuild) treeDeadlines() {
 		}
 	}
 	asks.Unlock()
-	tb.result.partial = tb.result.partial || !tb.s.accept.Loaded()
-	tb.s.titles.mu.Lock()
-	tb.result.partial = tb.result.partial || !tb.s.titles.loaded
-	tb.s.titles.mu.Unlock()
+	tb.result.partial = tb.result.partial || !tb.s.accept.Loaded() || !tb.s.titles.Loaded()
 }
 
 func visitTreeAgents(agents []treeAgent, fn func(string) bool) bool {

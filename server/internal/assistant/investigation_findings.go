@@ -635,8 +635,8 @@ func (s *Service) investigationSupervisorName(ctx context.Context, v *Supervisio
 		}
 		return nil
 	}
-	titles, _ := s.conversationTitles()
-	name := oneLine(cmp.Or(s.directionNames(ctx, cfg, titles, true)[id], titles[id].title))
+	titles, _ := s.titles.Snapshot()
+	name := oneLine(cmp.Or(s.directionNames(ctx, cfg, titles, true)[id], titles[id].Title()))
 	if name == "" || name == id {
 		if c, ok := s.session(ctx, cmp.Or(d.MachineID, cfg.MachineID), id); ok && c.Assistant && !c.IsDeleted() {
 			name = oneLine(searchTitleOf(c, cfg.Main))

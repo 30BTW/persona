@@ -181,8 +181,8 @@ func (s *Service) cardWakeChatName(ctx context.Context, lang i18n.Lang, machine 
 			return t
 		}
 	}
-	if titles, ok := s.conversationTitles(); ok {
-		if t := strings.TrimSpace(titles[wake.To].title); t != "" && t != "Claude Code" {
+	if titles, ok := s.titles.Snapshot(); ok {
+		if t := strings.TrimSpace(titles[wake.To].Title()); t != "" && t != "Claude Code" {
 			return t
 		}
 	}

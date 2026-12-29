@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	titlebook "github.com/nwverse/persona/server/internal/assistant/conversation/titles"
 	"maps"
 	"time"
 
@@ -174,13 +175,13 @@ func (s *Service) directionOf(id string) *direction {
 // directionSessionNames uses the same canonical resolver as the tree without opening
 // the knowledge base while publish holds pubMu. directionsSync publishes refreshed
 // project fallbacks once the knowledge base is available; explicit names are immediate.
-func (s *Service) directionSessionNames(ctx context.Context, cfg Settings, titles map[string]shownTitle) map[string]string {
+func (s *Service) directionSessionNames(ctx context.Context, cfg Settings, titles map[string]titlebook.View) map[string]string {
 	return s.directionNames(ctx, cfg, titles, false)
 }
 
 // todoDirectionLabels includes recorded directions even after they stop receiving new work.
 func (s *Service) todoDirectionLabels(ctx context.Context, cfg Settings) map[string]string {
-	titles, ok := s.conversationTitles()
+	titles, ok := s.titles.Snapshot()
 	if !ok {
 		rejectTodoListCache(ctx)
 	}
@@ -188,7 +189,7 @@ func (s *Service) todoDirectionLabels(ctx context.Context, cfg Settings) map[str
 }
 
 // directionNames can include ended directions for to-do attribution. Only cfg.Leaders are current leaders.
-func (s *Service) directionNames(ctx context.Context, cfg Settings, titles map[string]shownTitle, includeEnded bool) map[string]string {
+func (s *Service) directionNames(ctx context.Context, cfg Settings, titles map[string]titlebook.View, includeEnded bool) map[string]string {
 	leaders := cfg.Leaders
 	if !includeEnded && len(leaders) == 0 {
 		return nil
@@ -235,7 +236,7 @@ func (s *Service) directionNames(ctx context.Context, cfg Settings, titles map[s
 				projects[d.Project] = project.Name
 			}
 		}
-		names[id] = nameOf(&d, titles[id].title, projects, available)
+		names[id] = nameOf(&d, titles[id].Title(), projects, available)
 	}
 	return names
 }
@@ -243,7 +244,7 @@ func (s *Service) directionNames(ctx context.Context, cfg Settings, titles map[s
 // leaderNames are what the directions of leaders ids are called now (directionName), read once for all of them; a
 // leader with no name at all is called by its id.
 func (s *Service) leaderNames(ctx context.Context, ids []string) map[string]string {
-	titles, _ := s.conversationTitles()
+	titles, _ := s.titles.Snapshot()
 	ds := make(map[string]*direction, len(ids))
 	slugs := make([]string, 0, len(ids))
 	for _, id := range ids {
@@ -266,12 +267,12 @@ func (s *Service) leaderNames(ctx context.Context, ids []string) map[string]stri
 			if d.Project == "" {
 				cp := *d
 				cp.Project = s.directions.projects.Project(ctx, s.store(), id)
-				name = nameOf(&cp, titles[id].title, pn, ok)
+				name = nameOf(&cp, titles[id].Title(), pn, ok)
 			} else {
-				name = nameOf(d, titles[id].title, pn, ok)
+				name = nameOf(d, titles[id].Title(), pn, ok)
 			}
 		} else {
-			name = directionName(nil, titles[id].title, pn[s.directions.projects.Project(ctx, s.store(), id)])
+			name = directionName(nil, titles[id].Title(), pn[s.directions.projects.Project(ctx, s.store(), id)])
 		}
 		if seat, _ := s.activeSupervisor(ctx, id); seat.IsSpace() {
 			name = cmp.Or(name, seat.Name, id) + " [space:" + seat.Space + "]"

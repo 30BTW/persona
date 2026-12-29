@@ -253,7 +253,7 @@ func TestProfileSnapshotFreshOutsideCache(t *testing.T) {
 		if roles {
 			setCollaborationRoles(t, s, true)
 		}
-		s.live.snap, s.live.at = &prompts.Snapshot{Now: time.Now(), Zone: "UTC"}, time.Now()
+		s.live.cache.Publish(&prompts.Snapshot{Now: time.Now(), Zone: "UTC"}, nil, false, 0, time.Now())
 		for _, id := range []string{"economy", "performance", ""} {
 			if err := st.PutSetting(ctx, models.ModelProfileStateKey, models.ModelProfileState{Active: id}); err != nil {
 				t.Fatal(err)

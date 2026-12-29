@@ -51,8 +51,7 @@ func TestSourceSyncSnapshotReadsCurrentOutage(t *testing.T) {
 	f := newFakeHub()
 	f.settings = &Settings{Main: "main"}
 	s := newStorelessService(t, f)
-	s.live.snap = &prompts.Snapshot{Now: time.Now()}
-	s.live.at = time.Now()
+	s.live.cache.Publish(&prompts.Snapshot{Now: time.Now()}, nil, false, 0, time.Now())
 	start := time.Now().Add(-15 * time.Minute)
 	health := connectorwire.SyncHealth{Subject: "private@example.com", Stage: connectorwire.SyncInboxAccount}
 	fixture := &sourceSyncFixture{}

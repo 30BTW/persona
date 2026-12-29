@@ -109,7 +109,7 @@ func TestModelProfileRemovalRoutesKeepLiveSettings(t *testing.T) {
 			}
 			before := liveModelProfileSettings(st.memStore)
 			events := f.eventTypes()
-			s.live.snap = &prompts.Snapshot{Now: time.Now()}
+			s.live.cache.Publish(&prompts.Snapshot{Now: time.Now()}, nil, false, 0, time.Now())
 			if tc.conflict != "" {
 				values, puts := profileStoreSnapshot(st.memStore)
 				r := request(s, tc.method, path+tc.conflict, "")
@@ -117,7 +117,7 @@ func TestModelProfileRemovalRoutesKeepLiveSettings(t *testing.T) {
 					t.Fatalf("stale revision allowed: %d %s", r.Code, r.Body.String())
 				}
 				requireProfileStoreUnchanged(t, st.memStore, values, puts)
-				if f.eventTypes() != events || s.live.snap == nil {
+				if f.eventTypes() != events || liveSnap(s) == nil {
 					t.Fatal("a conflict published a change")
 				}
 			}
@@ -132,7 +132,7 @@ func TestModelProfileRemovalRoutesKeepLiveSettings(t *testing.T) {
 			if len(view.Events) != len(initial.Events)+1 || view.Events[0].Action != tc.action || view.Events[0].By.Kind != "hub" {
 				t.Fatalf("missing %s audit event: %+v", tc.action, view.Events)
 			}
-			if s.live.snap != nil || s.modelProfileContext(ctx) != nil || f.eventTypes() != events+" model_profile" {
+			if liveSnap(s) != nil || s.modelProfileContext(ctx) != nil || f.eventTypes() != events+" model_profile" {
 				t.Fatal("successful mutation did not invalidate the snapshot and notify clients")
 			}
 			if got := liveModelProfileSettings(st.memStore); !reflect.DeepEqual(got, before) {

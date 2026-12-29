@@ -916,9 +916,9 @@ func (s *Service) logicalSwitchNoticeContext(ctx context.Context, c *db.LogicalC
 		title = strings.TrimSpace(row.Title)
 	}
 	if title == "" {
-		titles, _ := s.conversationTitles()
+		titles, _ := s.titles.Snapshot()
 		names := s.directionNames(ctx, s.settings(ctx), titles, true)
-		title = cmp.Or(strings.TrimSpace(names[c.SessionID]), strings.TrimSpace(titles[c.SessionID].title), i18n.T(l, "assistant-conversation_segments.switch_expired_untitled"))
+		title = cmp.Or(strings.TrimSpace(names[c.SessionID]), strings.TrimSpace(titles[c.SessionID].Title()), i18n.T(l, "assistant-conversation_segments.switch_expired_untitled"))
 	}
 	for _, seg := range c.Segments {
 		if seg.ID == op.SourceSegment {

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	titlebook "github.com/nwverse/persona/server/internal/assistant/conversation/titles"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -167,7 +168,7 @@ func TestTitleNamedAgainAfterTheModelWasOutOfReach(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	day := titleDay(started, shanghai)
+	day := titlebook.Day(started, shanghai)
 	standIn := day + " | 探索 | 搜索的时候搜索框和顶栏叠在…"
 	s, f := titleService(t, nil)
 	f.pageTurns = true
@@ -181,11 +182,11 @@ func TestTitleNamedAgainAfterTheModelWasOutOfReach(t *testing.T) {
 		f.mu.Unlock()
 	}
 	title := func(id string) string {
-		got, ok := s.conversationTitles()
+		got, ok := s.titles.Snapshot()
 		if !ok {
 			t.Fatal("titles unread")
 		}
-		return got[id].title
+		return got[id].Title()
 	}
 
 	model(true, "")
@@ -251,7 +252,7 @@ func TestAnExtensionsRenameIsAHint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	day := titleDay(started, shanghai)
+	day := titlebook.Day(started, shanghai)
 	s, f := titleService(t, []string{searchTitle})
 	f.setSessions("server", proto.Session{SessionID: "ext", Assistant: true}, proto.Session{SessionID: "old", Assistant: true},
 		proto.Session{SessionID: "mine", Assistant: true})
@@ -264,12 +265,12 @@ func TestAnExtensionsRenameIsAHint(t *testing.T) {
 	}
 	shown := func(id string) (string, bool) {
 		t.Helper()
-		got, ok := s.conversationTitles()
+		got, ok := s.titles.Snapshot()
 		if !ok {
 			t.Fatal("titles unread")
 		}
 		v, ok := got[id]
-		return v.title, ok
+		return v.Title(), ok
 	}
 	sends := f.sent()
 
@@ -356,8 +357,20 @@ func TestCodexConversationTitles(t *testing.T) {
 		}
 	}
 	s.agentNaming().NamingPasses().Wait()
-	titles, _ := s.conversationTitles()
-	if !slices.Equal(names, []string{titleTopic(searchAsk), titles[sess.SessionID].title, task.Title, "Persona"}) || !strings.HasSuffix(names[1], searchTitle) {
+	titles, _ := s.titles.Snapshot()
+	if !slices.Equal(names, []string{titleTopic(searchAsk), titles[sess.SessionID].Title(), task.Title, "Persona"}) || !strings.HasSuffix(names[1], searchTitle) {
 		t.Fatalf("unexpected names: %q", names)
+	}
+}
+
+// A fixed title publishes even when the conversation already has a record: the old insert path published for any
+// non-pending title, existing or not (#43445).
+func TestTitleFixedRepublishesWhenRecordExists(t *testing.T) {
+	ft := newFleetTest(t)
+	ft.s.titleFixed("mac", "c1", time.Now(), "scheduled", "t")
+	n := len(ft.f.snaps)
+	ft.s.titleFixed("mac", "c1", time.Now(), "scheduled", "t")
+	if len(ft.f.snaps) <= n {
+		t.Fatalf("fixed title must republish for an existing record: %d -> %d", n, len(ft.f.snaps))
 	}
 }

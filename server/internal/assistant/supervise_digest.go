@@ -1899,8 +1899,8 @@ func (s *Service) originDisplayName(ctx context.Context, cfg Settings, id string
 			return name
 		}
 	}
-	if titles, ok := s.conversationTitles(); ok {
-		if title := strings.TrimSpace(titles[id].title); title != "" {
+	if titles, ok := s.titles.Snapshot(); ok {
+		if title := strings.TrimSpace(titles[id].Title()); title != "" {
 			return title
 		}
 	}

@@ -1078,17 +1078,17 @@ func TestEndDirectionPreservesDisplayedTitle(t *testing.T) {
 	mustEndDir(t, s, leadCustom)
 	mustEndDir(t, s, leadPrefixed)
 
-	titles, ok := s.conversationTitles()
+	titles, ok := s.titles.Snapshot()
 	if !ok {
 		t.Fatal("conversationTitles unavailable")
 	}
-	if got := titles[leadCustom]; got.title != "滚动升级" {
+	if got := titles[leadCustom]; got.Title() != "滚动升级" {
 		t.Fatalf("custom title after endDirection = %+v, want title=%q", got, "滚动升级")
 	}
 	if by, _ := s.titleOf(leadCustom); by != titleByUser {
 		t.Fatalf("custom title by after endDirection = %q, want %q", by, titleByUser)
 	}
-	if got := titles[leadPrefixed]; got.title != "ENFP成长追踪系统搭建" {
+	if got := titles[leadPrefixed]; got.Title() != "ENFP成长追踪系统搭建" {
 		t.Fatalf("prefixed title after endDirection = %+v, want title=%q", got, "ENFP成长追踪系统搭建")
 	}
 }

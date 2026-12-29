@@ -124,10 +124,7 @@ func topicContextFixture(t *testing.T, locale string) (*Service, *fakeHub, *fake
 		boards:   map[db.AssistantConversationTopicKey]*db.AssistantConversationTopicSnapshot{},
 	}
 	s := newServiceOn(t, f, st)
-	s.live.mu.Lock()
-	s.live.snap = &prompts.Snapshot{Now: time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC), Zone: "UTC"}
-	s.live.at = time.Now()
-	s.live.mu.Unlock()
+	s.live.cache.Publish(&prompts.Snapshot{Now: time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC), Zone: "UTC"}, nil, false, 0, time.Now())
 	return s, f, st
 }
 
@@ -158,9 +155,7 @@ func TestConversationTopicsContextEmptyAndDeletedZeroCost(t *testing.T) {
 	fPlain := newFakeHub().withMachine()
 	fPlain.settings = &Settings{MachineID: "server", Main: "main-chat", ConversationTopicsContext: new(true)}
 	sPlain := newServiceOn(t, fPlain, &memStore{})
-	sPlain.live.mu.Lock()
-	sPlain.live.snap, sPlain.live.at = &prompts.Snapshot{Now: time.Now(), Zone: "UTC"}, time.Now()
-	sPlain.live.mu.Unlock()
+	sPlain.live.cache.Publish(&prompts.Snapshot{Now: time.Now(), Zone: "UTC"}, nil, false, 0, time.Now())
 	if sec := sPlain.topics().Section(ctx, "server", "main-chat", ""); sec != "" {
 		t.Fatalf("incapable store must emit empty section, got %q", sec)
 	}

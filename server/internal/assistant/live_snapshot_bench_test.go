@@ -67,7 +67,7 @@ func TestTakeSnapshotFinishesTheFirstLoad(t *testing.T) {
 func TestTakeSnapshotHoldsEverySource(t *testing.T) {
 	s, ctx := liveSnapshotService(t), t.Context()
 	s.takeSnapshot(make(chan struct{}))
-	snap, web := s.live.snap, s.webBase(ctx)
+	snap, web := liveSnap(s), s.webBase(ctx)
 	open, total := s.snapshotOpenTodos(ctx, web)
 	for name, pair := range map[string][2]any{
 		"tasks":      {snap.Tasks, s.snapshotTasks(ctx, web)},

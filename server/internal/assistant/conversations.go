@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/archive"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/relay"
+	titlebook "github.com/nwverse/persona/server/internal/assistant/conversation/titles"
 	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/convpins"
 	"github.com/nwverse/persona/server/internal/assistant/convtags"
@@ -1413,14 +1414,14 @@ func (s *Service) toolConversationRename(ctx context.Context, self string, args 
 	if topic == "" {
 		return "", errors.New("topic is empty")
 	}
-	by, started := s.titleOf(c.SessionID)
+	by, started := s.titles.Of(c.SessionID)
 	if by == titleByUser && !a.UserAsked {
 		return "", fmt.Errorf("the user named this conversation 「%s」 themselves: rename it only when they ask you to, and then pass user_asked", c.Title)
 	}
 	if started.IsZero() { // started before titles were kept: today's day is the best guess
 		started = time.Now()
 	}
-	title := titleDay(started, s.location(ctx)) + " | " + a.Kind + " | " + topic
+	title := titlebook.Day(started, s.location(ctx)) + " | " + a.Kind + " | " + topic
 	if err := s.confirmCrossSpaceMutation(ctx, self, c, "conversation_rename", title, "rename "+conversationName(c, s.settings(ctx).Main)+" to "+title, args, "nothing changed"); err != nil {
 		return "", err
 	}

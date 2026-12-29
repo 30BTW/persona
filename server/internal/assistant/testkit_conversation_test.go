@@ -1164,3 +1164,7 @@ func conversationSwitchTestPreparationFor(t *testing.T, r *conversationSwitchTes
 	}
 	return found[0]
 }
+
+func liveSnap(s *Service) *prompts.Snapshot {
+	return s.live.cache.Read().Snapshot()
+}

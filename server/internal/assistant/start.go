@@ -965,7 +965,7 @@ func (s *Service) startUserWith(ctx context.Context, p StartParams, start func(c
 			space := runSpace(sess)
 			text, _ := titleMessageExcerpts(p.Text, 0)
 			native := s.agentNaming().NewCodexTitle(sess, text, len(p.Images) > 0, p.Public, func() bool { return s.cachedSpaceBlocked(space) })
-			s.insertTitle(context.Background(), sess.SessionID, &convTitle{MachineID: sess.MachineID, By: titlePending, Started: time.Now().UTC(), codex: native})
+			s.titles.InsertPending(sess.MachineID, sess.SessionID, time.Now(), native)
 		} else {
 			s.titleNew(sess.MachineID, sess.SessionID, time.Now())
 		}

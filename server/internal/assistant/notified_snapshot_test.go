@@ -461,10 +461,8 @@ func TestRecentlyNotifiedIsLiveThroughTheSnapshotCache(t *testing.T) {
 	p := ContextParams{SessionID: "main-0000-0000", MachineID: "server"}
 	startBefore := s.claudeMD(ctx, "server", false)
 	first := s.Context(ctx, p)
-	s.live.mu.Lock()
-	cachedAt := s.live.at
-	cached := s.live.snap
-	s.live.mu.Unlock()
+	cachedAt := s.live.cache.Read().At()
+	cached := liveSnap(s)
 	if cached == nil || time.Since(cachedAt) > time.Second {
 		t.Fatalf("the snapshot is not cached (%v ago, %v)", time.Since(cachedAt), cached)
 	}
@@ -473,9 +471,7 @@ func TestRecentlyNotifiedIsLiveThroughTheSnapshotCache(t *testing.T) {
 	}
 	notifyAs(t, s, "work-0000-0000", "Disk is almost full")
 	second := s.Context(ctx, p)
-	s.live.mu.Lock()
-	reused := s.live.at.Equal(cachedAt)
-	s.live.mu.Unlock()
+	reused := s.live.cache.Read().At().Equal(cachedAt)
 	if !reused {
 		t.Fatal("the snapshot was read again: the test no longer reaches the cache")
 	}
@@ -533,11 +529,9 @@ func TestDirectSnapshotCarriesTheExceptions(t *testing.T) {
 			kind: assistantwire.NotificationKindNotifyUser, source: cardNotifyUser, title: fmt.Sprint("held=", held), body: "x",
 			machineID: "server", sessionID: "main-0000-0000", spaceKnown: true, held: held})
 	}
-	s.live.mu.Lock()
-	s.live.snap.Missed, s.live.snap.MissedTotal = []prompts.SnapshotMiss{{At: time.Now(), Label: "Nightly backup", Why: "disk full"}}, 1
-	s.live.snap.OpenTodos = append(s.live.snap.OpenTodos, prompts.SnapshotOpenTodo{ID: "todo_ok", Title: "Started fine"},
+	liveSnap(s).Missed, liveSnap(s).MissedTotal = []prompts.SnapshotMiss{{At: time.Now(), Label: "Nightly backup", Why: "disk full"}}, 1
+	liveSnap(s).OpenTodos = append(liveSnap(s).OpenTodos, prompts.SnapshotOpenTodo{ID: "todo_ok", Title: "Started fine"},
 		prompts.SnapshotOpenTodo{ID: "todo_bad", Title: "Rename the photos", Failed: true})
-	s.live.mu.Unlock()
 	got := s.Context(ctx, p).Text
 	for _, want := range []string{`P0 "held=true"`, `Nightly backup 失败了: disk full`, `"Rename the photos" (todo_bad)`} {
 		if !strings.Contains(got, want) || strings.Contains(got, "held=false") || strings.Contains(got, "Started fine") {

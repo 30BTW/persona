@@ -207,7 +207,10 @@ func (s *Service) conversationHistoryOptions(ctx context.Context, includeArchive
 		return err == nil && ok
 	}).Logical(logical, s.physicalSameMachine).Kept(s.durableHistory()).Book(
 		func(id string) (string, bool) { o, ok := origins[id]; return o.origin, ok },
-		func(id string) (time.Time, bool) { _, t := s.titleOf(id); return t, !t.IsZero() },
+		func(id string) (time.Time, bool) {
+			_, t := s.titles.Of(id)
+			return t, !t.IsZero()
+		},
 	).Places(func(ctx context.Context, ids []string) (map[string]string, map[string]string) {
 		told := s.conversationSpaces(ctx, ids)
 		spaces := make(map[string]string, len(told))

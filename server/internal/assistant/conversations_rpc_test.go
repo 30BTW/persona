@@ -48,7 +48,7 @@ func TestExtensionConversationsListOnlyTheAssistantsOwn(t *testing.T) {
 		t.Fatalf("page %+v", res)
 	}
 	// With until, a conversation known to have started at or after it is left out (work started at 11:00).
-	s.noteTitle("server", "work-0000-0000", convDay.Add(2*time.Hour), "研究", "一件事")
+	s.titleFixed("server", "work-0000-0000", convDay.Add(2*time.Hour), "研究", "一件事")
 	for until, want := range map[string]string{"2026-01-02T10:59:00Z": "main-0000-0000", "2026-01-02T11:00:00Z": "main-0000-0000",
 		"2026-01-02T11:00:01Z": "main-0000-0000,work-0000-0000"} {
 		var r assistantwire.AssistantConversationsResult

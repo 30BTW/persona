@@ -139,10 +139,7 @@ func (s *Service) Context(ctx context.Context, p ContextParams) ContextResult {
 		c.SpaceSupervisors = s.supervisorSummaries(ctx, now, true)
 		livesnapshot.Directions(&c, dirIDs, names, cfg.Main, hidden)
 		if !cleanRound && !background && s.autoSupervisionOn(ctx) {
-			s.live.mu.Lock()
-			snap := s.live.snap
-			s.live.mu.Unlock()
-			c.Snapshot = appendSnapshotSection(c.Snapshot, livesnapshot.AddRadar(snap, &c, cfg.Main, hidden, time.Now()))
+			c.Snapshot = appendSnapshotSection(c.Snapshot, livesnapshot.AddRadar(s.live.cache.Read().Snapshot(), &c, cfg.Main, hidden, time.Now()))
 		}
 	case c.Leader:
 		c.LeaderName = s.leaderNames(ctx, []string{p.SessionID})[p.SessionID]
@@ -226,23 +223,16 @@ func (s *Service) contextResult(ctx context.Context, p ContextParams, text, back
 	return out
 }
 
-// contextState is the last snapshot taken for the live context.
+// contextState is what the live context keeps between messages.
 type contextState struct {
-	mu                  sync.Mutex
-	snap                *prompts.Snapshot
-	at                  time.Time
-	took, wait, slowest time.Duration // took: how long the read snap came from took; wait, slowest: tests' snapshotWait, snapshotSlowest (0: the consts)
-	snapping            chan struct{} // closed when the snapshot being taken is in
-	rev                 contextbudget.Revisions
-	turnRecall          memrecall.TurnRecallLedger
-	standing            memoryapp.Pins
-	phone               livesnapshot.PhoneActivity
-	asked               livesnapshot.AskRotation
-	profiles            sync.Map // session id → the prompt profile notePromptProfile last logged for it
-	// usage: the merged usage accounts read with snap (usageKnown: there is a fleet to ask), turned into the model
-	// allowance line at each message's own time (livesnapshot/quota.go), so its countdowns are never as old as the read.
-	usage      []proto.UsageAccount
-	usageKnown bool
+	cache         livesnapshot.Cache // the last snapshot taken
+	wait, slowest time.Duration      // tests' snapshotWait, snapshotSlowest (0: the consts)
+	rev           contextbudget.Revisions
+	turnRecall    memrecall.TurnRecallLedger
+	standing      memoryapp.Pins
+	phone         livesnapshot.PhoneActivity
+	asked         livesnapshot.AskRotation
+	profiles      sync.Map // session id → the prompt profile notePromptProfile last logged for it
 }
 
 // notePromptProfile logs which prompt profile the main conversation's or a direction leader's context has (direct or
@@ -288,19 +278,13 @@ func (s *Service) contextSnapshot(ctx context.Context, scope string, background 
 // the direct snapshot of its scope. mainKnown: only a conversation known to be in the main space may see its
 // schedule and notifications. machine/self ("" for none known) mark the questions this conversation itself asked.
 func (s *Service) contextSnapshotRev(ctx context.Context, scope string, background, main, leaderDirect, mainKnown bool, machine, self string, lookup func() string) (string, int64) {
-	cs := &s.live
-	cs.mu.Lock()
-	snap, at, took, most, slowest := cs.snap, cs.at, cs.took, cmp.Or(cs.wait, snapshotWait), cmp.Or(cs.slowest, snapshotSlowest)
-	usage, usageKnown := cs.usage, cs.usageKnown
-	var wait chan struct{}
-	if snap == nil || time.Since(at) >= snapshotFresh {
-		if wait = cs.snapping; wait == nil {
-			wait = make(chan struct{})
-			cs.snapping = wait
-			go s.takeSnapshot(wait)
-		}
+	most := cmp.Or(s.live.wait, snapshotWait)
+	slowest := cmp.Or(s.live.slowest, snapshotSlowest)
+	last, wait, start := s.live.cache.Refresh(time.Now(), snapshotFresh)
+	if start {
+		go s.takeSnapshot(wait)
 	}
-	cs.mu.Unlock()
+	snap, at, took := last.Snapshot(), last.At(), last.Took()
 	if wait != nil {
 		limit := most
 		switch {
@@ -316,9 +300,8 @@ func (s *Service) contextSnapshotRev(ctx context.Context, scope string, backgrou
 			case <-ctx.Done():
 			}
 		}
-		cs.mu.Lock()
-		snap, usage, usageKnown = cs.snap, cs.usage, cs.usageKnown
-		cs.mu.Unlock()
+		last = s.live.cache.Read()
+		snap = last.Snapshot()
 	}
 	if snap == nil {
 		return "", 0
@@ -331,7 +314,7 @@ func (s *Service) contextSnapshotRev(ctx context.Context, scope string, backgrou
 	out.Now = time.Now().In(loc)
 	out.Language = answerLanguage(s.hello(ctx).Locale)
 	outward := isOutwardReader(ctx) || s.outwardReader(ctx, machine, self)
-	cs.asked.Select(&out, machine, self, askSnapshotMax, outward || s.schedule().QuestionRound(ctx, machine, self))
+	s.live.asked.Select(&out, machine, self, askSnapshotMax, outward || s.schedule().QuestionRound(ctx, machine, self))
 	recentConv := cmp.Or(self, scope)
 	if recentConv == "" && (main || mainKnown) {
 		recentConv = cfg.Main
@@ -343,7 +326,7 @@ func (s *Service) contextSnapshotRev(ctx context.Context, scope string, backgrou
 		s.notifiedView(ctx) // Warm the log before taking the revision lock.
 	}
 	contextbudget.Step(ctx, "plans and notifications")
-	rev := cs.rev.ReadLive(ctx, func() {
+	rev := s.live.rev.ReadLive(ctx, func() {
 		if mainKnown {
 			s.schedule().FillSnapshot(ctx, "", &out)
 			var ok bool
@@ -380,6 +363,7 @@ func (s *Service) contextSnapshotRev(ctx context.Context, scope string, backgrou
 		}
 		out.DefaultCodingAgent = s.models().DefaultCodingAgentSummary(requestrole.WithVisitor(ctx, visitor))
 	}
+	usage, usageKnown := last.Usage()
 	out.Quota = livesnapshot.Quota(usage, usageKnown, out.Now, out.Now.Location(), s.logicalHistory().PhysicalDevices()) // the model allowance line and coarse guardrails (#34143)
 	if background {
 		out = livesnapshot.Background(out)
@@ -387,7 +371,7 @@ func (s *Service) contextSnapshotRev(ctx context.Context, scope string, backgrou
 		out.NoOverview = true
 	}
 	out = livesnapshot.Scope(out, scope)
-	if out.NoOverview && cs.phone.Active(machine, self, out.Now) && (!background || backgroundKeepsContext(cfg)) {
+	if out.NoOverview && s.live.phone.Active(machine, self, out.Now) && (!background || backgroundKeepsContext(cfg)) {
 		out.NoPhone, out.Apps = false, snap.Apps
 	}
 	return livesnapshot.Fit(livesnapshot.Visitor(out, visitor != ""), autonomy.SnapshotBudget(s.settings(ctx).OrchestrationPolicy, snapshotBudget)), rev // a visitor's: none of the owner's own life
@@ -497,11 +481,7 @@ func (s *Service) takeSnapshot(done chan struct{}) {
 			took.Round(time.Millisecond), connectors.Round(time.Millisecond), most)
 	}
 
-	cs := &s.live
-	cs.mu.Lock()
-	cs.snap, cs.at, cs.took, cs.snapping = &snap, time.Now(), took, nil
-	cs.usage, cs.usageKnown = usage, usageKnown
-	cs.mu.Unlock()
+	s.live.cache.Publish(&snap, usage, usageKnown, took, time.Now())
 	close(done)
 }
 
@@ -532,28 +512,17 @@ func (s *Service) snapshotMatterHealth(ctx context.Context, now time.Time, web s
 
 // snapshotStale makes the next message take a new snapshot (what it holds just changed).
 func (s *Service) snapshotStale() {
-	cs := &s.live
-	cs.mu.Lock()
-	cs.at = time.Time{}
-	cs.mu.Unlock()
+	s.live.cache.Stale()
 }
 
 // snapshotOld makes the next message take a new snapshot, waiting for it no longer than for any snapshot past
 // snapshotFresh: what changed (a scheduled run's outcome) is news, but the snapshot held is not wrong to read meanwhile.
 func (s *Service) snapshotOld() {
-	cs := &s.live
-	cs.mu.Lock()
-	if old := time.Now().Add(-snapshotFresh); cs.at.After(old) {
-		cs.at = old
-	}
-	cs.mu.Unlock()
+	s.live.cache.Old(time.Now(), snapshotFresh)
 }
 
 func (s *Service) resetLiveSnapshot() {
-	cs := &s.live
-	cs.mu.Lock()
-	cs.snap, cs.at = nil, time.Time{}
-	cs.mu.Unlock()
+	s.live.cache.Reset()
 }
 
 func (s *Service) updateToolLanguage(ctx context.Context) bool {
@@ -749,10 +718,8 @@ func (s *Service) snapshotUsage(ctx context.Context) []proto.UsageAccount {
 	case <-timer.C:
 	case <-ctx.Done():
 	}
-	cs := &s.live
-	cs.mu.Lock()
-	defer cs.mu.Unlock()
-	return cs.usage
+	usage, _ := s.live.cache.Read().Usage()
+	return usage
 }
 
 func (s *Service) taskConversationContext(ctx context.Context, p ContextParams) (ContextResult, bool) {

@@ -83,10 +83,10 @@ func (s *Service) askRouteModel(ctx context.Context, system, input string, out a
 // routeLeaders lists the conversation-backed directions a new Agent can be assigned to.
 func (s *Service) routeLeaders(ctx context.Context) []routeLeader {
 	cfg := s.settings(ctx)
-	titles, _ := s.conversationTitles()
+	titles, _ := s.titles.Snapshot()
 	return convpins.FilterRouteLeaders(cfg.Leaders, cfg.Main, func(id string) (bool, bool, routeLeader) {
 		d, _, loaded := s.directionSnapshot(ctx, id)
-		return loaded, d.Outside != nil, routeLeader{ID: id, Title: titles[id].title, Project: d.Project}
+		return loaded, d.Outside != nil, routeLeader{ID: id, Title: titles[id].Title(), Project: d.Project}
 	})
 }
 
@@ -195,8 +195,8 @@ func (s *Service) makeDirection(ctx context.Context, id, project, newProject, ti
 			s.titleSet(c.MachineID, id, title, titleByAssistant)
 		}
 	}
-	if titles, ok := s.conversationTitles(); ok {
-		view.Title = titles[id].title
+	if titles, ok := s.titles.Snapshot(); ok {
+		view.Title = titles[id].Title()
 	}
 	if d := s.directionOf(id); d != nil {
 		pn, pok := s.projectNames(ctx, d.Project)
@@ -293,8 +293,8 @@ func (s *Service) preserveDirectionTitleLockedCopy(ctx context.Context, cfg Sett
 	if cp == nil || cp.Outside != nil {
 		return
 	}
-	titles, _ := s.conversationTitles()
-	curTitle := titles[id].title
+	titles, _ := s.titles.Snapshot()
+	curTitle := titles[id].Title()
 	var pnames map[string]string
 	var pok bool
 	if cp.Project != "" {
@@ -631,7 +631,7 @@ func (h directionHandoffHost) CommitSwap(ctx context.Context, oldID, oldMachine,
 	}, profileEditOptions{
 		leaders: func(leaders *[]string, _ settings.ProfileEdit) error { return convpins.Replace(leaders, oldID, newID) },
 		save: func(ctx context.Context, w settings.ProfileEdit, profile storedSettings) error {
-			titles, _ := s.conversationTitles()
+			titles, _ := s.titles.Snapshot()
 			b := &s.directions
 			b.mu.Lock()
 			defer b.mu.Unlock()
@@ -663,7 +663,7 @@ func (h directionHandoffHost) CommitSwap(ctx context.Context, oldID, oldMachine,
 					newDir.Progress = &cp
 				}
 				if newDir.Name == "" && newDir.Project == "" {
-					if shown := strings.TrimSpace(directionName(&oldCopy, titles[oldID].title, "")); shown != "" {
+					if shown := strings.TrimSpace(directionName(&oldCopy, titles[oldID].Title(), "")); shown != "" {
 						newDir.Name, newDir.NameBy = clip(oneLine(shown), directionNameMost), directionByAssistant
 					}
 				}

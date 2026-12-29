@@ -386,7 +386,7 @@ func (s *Service) askToneOwner(ctx context.Context, ask tonecards.Ask) (id assis
 func (s *Service) toneConversationTitle(ctx context.Context, ref assistantwire.ToneConversation) (string, bool) {
 	hasStoredSession := s.titleMachine(ctx, string(ref)) != ""
 	stored, _ := s.cachedConversationTitle(string(ref))
-	return tonecards.ResolveConversationTitle(ctx, ref, stored.title, hasStoredSession,
+	return tonecards.ResolveConversationTitle(ctx, ref, stored.Title(), hasStoredSession,
 		func(ctx context.Context, channel, target string) string {
 			return s.lookupOutboundChatTitle(ctx, channel, target)
 		},

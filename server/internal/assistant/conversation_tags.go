@@ -219,9 +219,9 @@ type convProjectHost struct{ s *Service } // convproject's Host
 func (h convProjectHost) Store() convproject.Store                     { return h.s.store() }
 func (h convProjectHost) Engine(c context.Context) (*kb.Engine, error) { return h.s.knowledge.Get(c) }
 func (h convProjectHost) Conversation(ctx context.Context, id string) (string, []string, error) {
-	titles, _ := h.s.conversationTitles()
+	titles, _ := h.s.titles.Snapshot()
 	tags, _ := h.s.conversationTagsRecords()
-	words := []string{titles[id].title}
+	words := []string{titles[id].Title()}
 	if tags[id] != nil {
 		words = append(words, tags[id].Tags...)
 	}

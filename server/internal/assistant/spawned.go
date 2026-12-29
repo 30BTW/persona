@@ -208,8 +208,8 @@ func (s *Service) taskEndedNotice(ctx context.Context, t Todo, accepted bool, no
 		verdict = reviewAccepted
 	}
 	if !s.isMain(ctx, id) {
-		titles, _ := s.conversationTitles()
-		if by = oneLine(titles[id].title); by == "" {
+		titles, _ := s.titles.Snapshot()
+		if by = oneLine(titles[id].Title()); by == "" {
 			by = cmp.Or(s.conversationTitle(ctx, s.directionMachine(ctx, s.settings(ctx), id), id), short(id))
 		}
 	}

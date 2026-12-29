@@ -35,6 +35,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/convattention"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/archive"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/mainchat"
+	titlebook "github.com/nwverse/persona/server/internal/assistant/conversation/titles"
 	"github.com/nwverse/persona/server/internal/assistant/convorganize"
 	"github.com/nwverse/persona/server/internal/assistant/convpins"
 	"github.com/nwverse/persona/server/internal/assistant/convproject"
@@ -441,7 +442,7 @@ type Service struct {
 	writerLease writerlease.Watch
 	// interrupts: the interrupted receipts re-sent when their tasks change (interruptions.go).
 	interrupts       interruptBook
-	titles           titleBook                             // titles.go
+	titles           titlebook.Book                        // conversation/titles
 	extEvents        extEventBook                          // extension_event.go
 	phoneKept        phonetools.Cache                      // fleet_tools.go: the phone's tools as the hub last listed them
 	agentNames       atomic.Pointer[agentnaming.Component] // agent naming, made at first use
@@ -772,6 +773,7 @@ func New(o Options) *Service {
 		decisionScratchRoot: o.DecisionScratchRoot, startAutoRetry: o.StartAutoRetry,
 		machineHandoffWake: make(chan struct{}, 1), a2aLogicalWrites: make(chan struct{}, 4),
 		devicesList: devicelist.New[devicesListReply](time.Now), superviseTimes: *cmp.Or(newSuperviseTimes.Load(), new(superviseTimings))}
+	s.titles.Bind(titlesHost{s})
 	// The A2A engine owns its wake channel and shares the canonical wake/in-turn
 	// books below by pointer, so the Service and the engine are one writer per book.
 	s.a2aHop = assembly.NewA2AHop(s, s, &s.a2aWakes, &s.a2aInTurn, newA2AHopPorts(s))
@@ -1753,15 +1755,15 @@ func (s *Service) Resync(ctx context.Context) {
 		s.broadcastEvent(ctx, assistantwire.SidebarEvent{Type: "assistant_settings", Manager: event.Manager, Sidebar: event.Sidebar})
 	})
 }
-func (s *Service) seedBookSessionViews(ctx context.Context, cfg Settings) (map[string]*SessionView, func(string, string) *SessionView, map[string]shownTitle, bool) {
+func (s *Service) seedBookSessionViews(ctx context.Context, cfg Settings) (map[string]*SessionView, func(string, string) *SessionView, map[string]titlebook.View, bool) {
 	views := map[string]*SessionView{}
 	view := func(id, machine string) *SessionView {
 		return swarmboard.SessionViewOf(views, id, func() string { return machine })
 	}
-	titles, ok := s.conversationTitles()
+	titles, ok := s.titles.Snapshot()
 	partial := !ok
 	for id, t := range titles {
-		view(id, t.machine).Title = t.title
+		view(id, t.MachineID()).Title = t.Title()
 	}
 	archived, ok := s.archive().Machines()
 	partial = partial || !ok

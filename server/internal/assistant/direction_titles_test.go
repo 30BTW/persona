@@ -24,7 +24,7 @@ func directionSessionTitle(t *testing.T, snap Snapshot, id string) string {
 func TestDirectionSessionTitleIsItsNameAndRestoresTheOrdinaryTitle(t *testing.T) {
 	e := directionTitleEnv(t)
 	ctx := t.Context()
-	raw, _ := e.s.conversationTitles()
+	raw, _ := e.s.titles.Snapshot()
 	snap := e.s.snapshotWithCards(ctx)
 	if got, _, _ := switchAllConversation(e.s, ctx, "", "lead0001"); got != "Platform supervisor" || directionSessionTitle(t, snap, "lead0001") != "Platform supervisor" {
 		t.Fatalf("active direction title: snapshot=%q switchAll=%q", directionSessionTitle(t, snap, "lead0001"), got)
@@ -35,7 +35,7 @@ func TestDirectionSessionTitleIsItsNameAndRestoresTheOrdinaryTitle(t *testing.T)
 	if got, _, _ := switchAllConversation(e.s, ctx, "", "conv_main"); got != "Persona" || directionSessionTitle(t, snap, "conv_main") != "Persona" {
 		t.Fatalf("main title changed: %q", got)
 	}
-	if got, _, _ := switchAllConversation(e.s, ctx, "", "agy-a1b2c3d4-unnamed"); got != "" || directionSessionTitle(t, snap, "side0001") != raw["side0001"].title {
+	if got, _, _ := switchAllConversation(e.s, ctx, "", "agy-a1b2c3d4-unnamed"); got != "" || directionSessionTitle(t, snap, "side0001") != raw["side0001"].Title() {
 		t.Fatalf("unnamed=%q side0001=%q", got, directionSessionTitle(t, snap, "side0001"))
 	}
 	e.s.pubMu.Lock()
@@ -59,12 +59,12 @@ func TestDirectionSessionTitleIsItsNameAndRestoresTheOrdinaryTitle(t *testing.T)
 	if from, _ := e.s.decisionBackground(ctx, Todo{ID: "todo_x", Origin: "lead0001"}); from.Title == "Platform supervisor" {
 		t.Fatalf("an unnamed direction's decision keeps the old name: %+v", from)
 	}
-	stored, _ := e.s.conversationTitles()
+	stored, _ := e.s.titles.Snapshot()
 	if stored["lead0001"] != raw["lead0001"] {
 		t.Fatal("display projection rewrote the stored ordinary title")
 	}
 	e.leaders()
-	if got := directionSessionTitle(t, e.s.snapshotWithCards(ctx), "lead0001"); got != raw["lead0001"].title {
+	if got := directionSessionTitle(t, e.s.snapshotWithCards(ctx), "lead0001"); got != raw["lead0001"].Title() {
 		t.Fatalf("ended direction did not restore its ordinary title: %q", got)
 	}
 }
@@ -111,8 +111,8 @@ func TestDirectionConversationRenameUsesAPlainName(t *testing.T) {
 		"id": "side0001", "kind": "研究", "topic": "A question", "user_asked": true}); err != nil {
 		t.Fatalf("ordinary kind/topic rename: %v", err)
 	}
-	stored, _ := e.s.conversationTitles()
-	if !strings.Contains(stored["side0001"].title, " | ") || stored["lead0001"].title != "1117 | 文档 | Handoff notes" {
+	stored, _ := e.s.titles.Snapshot()
+	if !strings.Contains(stored["side0001"].Title(), " | ") || stored["lead0001"].Title() != "1117 | 文档 | Handoff notes" {
 		t.Fatal("ordinary-title storage or formatting changed")
 	}
 }
@@ -137,7 +137,7 @@ func TestDirectionSessionTitleDoesNotOpenTheKnowledgeBase(t *testing.T) {
 
 func TestDirectionConversationRenameFromTheAppUpdatesTheName(t *testing.T) {
 	e := directionTitleEnv(t)
-	before, _ := e.s.conversationTitles()
+	before, _ := e.s.titles.Snapshot()
 	if _, err := e.s.Rename(t.Context(), RenameParams{MachineID: "server", SessionID: "lead0001",
 		Params: map[string]any{"title": "App-chosen supervisor"}}); err != nil {
 		t.Fatal(err)
@@ -149,7 +149,7 @@ func TestDirectionConversationRenameFromTheAppUpdatesTheName(t *testing.T) {
 	if got := directionSessionTitle(t, e.f.lastSnapshot(), "lead0001"); got != d.Name {
 		t.Fatalf("App rename did not publish its display name: %q", got)
 	}
-	after, _ := e.s.conversationTitles()
+	after, _ := e.s.titles.Snapshot()
 	if after["lead0001"] != before["lead0001"] {
 		t.Fatal("App direction rename changed the ordinary stored title")
 	}

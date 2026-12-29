@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	titlebook "github.com/nwverse/persona/server/internal/assistant/conversation/titles"
 	"net/http"
 	"time"
 
@@ -73,7 +74,7 @@ func (s *Service) organizationSnapshot(ctx context.Context, now time.Time) (orgS
 	}
 	now = now.UTC()
 	tb, cfg, names := s.directionTreeParts(ctx, now)
-	titles, _ := s.conversationTitles()
+	titles, _ := s.titles.Snapshot()
 	briefs := s.briefLinksNow()
 	h := &orgHost{s: s, ctx: ctx, now: now, cfg: cfg, tb: tb, names: names, titles: titles, briefs: briefs}
 	return organization.Build(ctx, h, now), nil
@@ -229,7 +230,7 @@ type orgHost struct {
 	cfg    Settings
 	tb     *treeBuild
 	names  map[string]string
-	titles map[string]shownTitle
+	titles map[string]titlebook.View
 	briefs briefLinks
 }
 
@@ -241,7 +242,7 @@ func (h *orgHost) Location() *time.Location { return h.s.location(h.ctx) }
 func (h *orgHost) WebBase() string          { return h.s.webBase(h.ctx) }
 func (h *orgHost) Conversation(id string) (string, string) {
 	title := h.titles[id]
-	return title.title, title.machine
+	return title.Title(), title.MachineID()
 }
 func (h *orgHost) DirectionNames() map[string]string { return h.names }
 func (h *orgHost) BriefLinks() (map[string]string, map[string]map[string]organization.BriefLink) {

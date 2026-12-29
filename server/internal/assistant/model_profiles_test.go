@@ -80,9 +80,9 @@ func TestModelProfileSwitchRollbackPreservesSecretsAndNewConversationProfile(t *
 	// Repeating the same switch must preserve the rollback, cached context and preferences.
 	before, puts := profileStoreSnapshot(st.memStore)
 	cached := &prompts.Snapshot{Now: time.Now(), Zone: "UTC"}
-	s.live.snap, s.live.at = cached, time.Now()
+	s.live.cache.Publish(cached, nil, false, 0, time.Now())
 	profile, _, _ := s.prefs.profile.Snapshot()
-	cacheAt, prefsAt := s.live.at, time.Now()
+	cacheAt, prefsAt := s.live.cache.Read().At(), time.Now()
 	s.prefs.profile.Replace(profile, prefsAt)
 	f.mu.Lock()
 	calls := len(f.calls)
@@ -91,7 +91,7 @@ func TestModelProfileSwitchRollbackPreservesSecretsAndNewConversationProfile(t *
 		t.Fatalf("repeat switch: %+v %v", sw, err)
 	}
 	requireProfileStoreUnchanged(t, st.memStore, before, puts)
-	if _, at, _ := s.prefs.profile.Snapshot(); s.live.snap != cached || s.live.at != cacheAt || at != prefsAt || f.eventTypes() != "model_profile" {
+	if _, at, _ := s.prefs.profile.Snapshot(); liveSnap(s) != cached || s.live.cache.Read().At() != cacheAt || at != prefsAt || f.eventTypes() != "model_profile" {
 		t.Fatal("no-op switch invalidated caches or broadcast an event")
 	}
 	f.mu.Lock()
@@ -215,7 +215,7 @@ func TestModelProfilesFailuresAreAtomicAndPropagated(t *testing.T) {
 				}
 				before, puts := profileStoreSnapshot(st.memStore)
 				cached := &prompts.Snapshot{Now: time.Now(), Zone: "UTC"}
-				s.live.snap = cached
+				s.live.cache.Publish(cached, nil, false, 0, time.Now())
 				var err error
 				switch tc.operation {
 				case "view":
@@ -243,7 +243,7 @@ func TestModelProfilesFailuresAreAtomicAndPropagated(t *testing.T) {
 					t.Fatalf("failure not propagated: %v, want %v", err, want)
 				}
 				requireProfileStoreUnchanged(t, st.memStore, before, puts)
-				if s.live.snap != cached || f.eventTypes() != "" || len(f.managed) != 0 {
+				if liveSnap(s) != cached || f.eventTypes() != "" || len(f.managed) != 0 {
 					t.Fatal("failed operation invalidated the cache or pushed configuration")
 				}
 			})
@@ -395,16 +395,16 @@ func TestModelProfileRollbackNoOpPreservesPreviousAndCaches(t *testing.T) {
 		t.Fatal(err)
 	}
 	cached := &prompts.Snapshot{Now: time.Now(), Zone: "UTC"}
-	s.live.snap, s.live.at = cached, time.Now()
+	s.live.cache.Publish(cached, nil, false, 0, time.Now())
 	profile, _, _ := s.prefs.profile.Snapshot()
-	cacheAt, prefsAt := s.live.at, time.Now()
+	cacheAt, prefsAt := s.live.cache.Read().At(), time.Now()
 	s.prefs.profile.Replace(profile, prefsAt)
 	before, puts := profileStoreSnapshot(st.memStore)
 	if sw, err := s.models().RollbackModelProfile(ctx, models.ProfileActor{}); err != nil || len(sw.Changed) != 0 {
 		t.Fatalf("no-op rollback: %+v %v", sw, err)
 	}
 	requireProfileStoreUnchanged(t, st.memStore, before, puts)
-	if _, at, _ := s.prefs.profile.Snapshot(); s.live.snap != cached || s.live.at != cacheAt || at != prefsAt || f.eventTypes() != "" || len(f.managed) != 0 {
+	if _, at, _ := s.prefs.profile.Snapshot(); liveSnap(s) != cached || s.live.cache.Read().At() != cacheAt || at != prefsAt || f.eventTypes() != "" || len(f.managed) != 0 {
 		t.Fatal("no-op rollback invalidated caches or pushed an event")
 	}
 }

@@ -356,7 +356,7 @@ func (s *Service) directionsSync(ctx context.Context) {
 		return
 	}
 	cfg := s.settings(ctx)
-	titles, ok := s.conversationTitles()
+	titles, ok := s.titles.Snapshot()
 	if !ok {
 		return
 	}
@@ -434,11 +434,11 @@ func (s *Service) directionsSync(ctx context.Context) {
 		if !leaders[id] && d.EndedAt == nil {
 			d.EndedAt, changed = &now, true
 		}
-		curName := nameOf(d, titles[id].title, pnames, pok)
+		curName := nameOf(d, titles[id].Title(), pnames, pok)
 		if id != "" && id != cfg.Main {
 			labels[id] = curName
 		}
-		curTitle := titles[id].title
+		curTitle := titles[id].Title()
 		if d.Outside != nil {
 			curTitle = curName // no conversation title exists; event consumers still get a useful non-empty title
 		}
@@ -557,7 +557,7 @@ func (s *Service) directionRoutes() {
 }
 
 func (s *Service) directionList(ctx context.Context) ([]leaderView, error) {
-	titles, ok := s.conversationTitles()
+	titles, ok := s.titles.Snapshot()
 	pnames, pok := s.projectNames(ctx, s.directionProjects(ctx)...)
 	cfg := s.settings(ctx)
 	terms, rank, err := s.supervisors(ctx).Directions(ctx, cfg.Leaders)
@@ -576,7 +576,7 @@ func (s *Service) directionList(ctx context.Context) ([]leaderView, error) {
 			if d.ConversationOnly {
 				continue
 			}
-			list = append(list, directionLeaderView(id, d, titles[id].title, pnames, pok, "", ""))
+			list = append(list, directionLeaderView(id, d, titles[id].Title(), pnames, pok, "", ""))
 		}
 	} else {
 		for id, term := range terms {
@@ -586,7 +586,7 @@ func (s *Service) directionList(ctx context.Context) ([]leaderView, error) {
 			}
 			d.Name, d.Notes, d.MachineID, d.At, d.EndedAt = term.Name, term.Notes, term.MachineID, term.CreatedAt, term.EndedAt
 			d.Outside = (*directionOutside)(term.Binding)
-			list = append(list, directionLeaderView(id, &d, titles[id].title, pnames, pok, term.SeatID, s.managerIdentity()))
+			list = append(list, directionLeaderView(id, &d, titles[id].Title(), pnames, pok, term.SeatID, s.managerIdentity()))
 		}
 	}
 	b.mu.Unlock()
