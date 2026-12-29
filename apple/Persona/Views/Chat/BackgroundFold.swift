@@ -135,9 +135,14 @@ struct BackgroundFoldSummary: Equatable {
                     }
                 }
             case .feed(let item):
-                let category: BackgroundFoldCategory =
-                    item.inboxForwardStatus != nil || (item.text ?? "").hasPrefix("Inbox auto-forward (")
-                    ? .autoForward : .autoRouted
+                let category: BackgroundFoldCategory
+                if item.inboxForwardStatus != nil || (item.text ?? "").hasPrefix("Inbox auto-forward (") {
+                    category = .autoForward
+                } else if item.kind == .routed {
+                    category = .autoRouted
+                } else {
+                    category = .notice
+                }
                 counts[category, default: 0] += 1
                 total += 1
             }

@@ -1,6 +1,8 @@
 import Foundation
 import PersonaKit
+import SwiftUI
 import Testing
+import UIKit
 @testable import Persona
 import PersonaWire
 
@@ -1198,11 +1200,23 @@ extension ChatBackgroundRoundsTests {
             #expect(onPage.count + onMain.count == cards.count)
             #expect(Set(onPage.map(\.id)).isDisjoint(with: onMain.map(\.id)))
             let rows = phoneRows(main, items, cards, entries: entries)
-            for card in onMain {
-                let row = try #require(rows.first { $0.id == "feed-" + card.id })
-                #expect(row.processParentID == nil)
+            let onMainIDs = Set(onMain.map { "feed-" + $0.id })
+            let recordIDs = rows.flatMap(\.processRecords).map(\.id)
+            let directIDs = rows.compactMap { line -> String? in
+                guard case .feed = line.content, line.processParentID == nil else { return nil }
+                return line.id
             }
-            #expect(rows.flatMap(\.processRecords).isEmpty)
+            #expect(Set(directIDs).isDisjoint(with: Set(recordIDs)))
+            #expect(Set(recordIDs).isSubset(of: onMainIDs))
+            #expect(Set(directIDs).union(recordIDs) == onMainIDs)
+            for card in onMain {
+                let id = "feed-" + card.id
+                if let row = rows.first(where: { $0.id == id && $0.processParentID == nil }) {
+                    #expect(row.processParentID == nil)
+                } else {
+                    #expect(recordIDs.contains(id))
+                }
+            }
             let page = ChatLines.mergeActivityFeed(back.activity, onPage)
             #expect(page.compactMap { if case .feed(let card) = $0.content { card } else { nil } } == activity)
         }
@@ -1222,7 +1236,15 @@ extension ChatBackgroundRoundsTests {
         }
         try check(Array(movable.dropFirst()), activity: [answer, task], cards: feed)
         try check(movable, activity: [sent, answer, task], cards: feed)
-        try check([], activity: [sent, answer, task], cards: feed)
+        try check([], activity: [sent, answer], cards: feed)
+        let oldHubRows = phoneRows(main, items, feed, entries: [])
+        #expect(oldHubRows.contains { $0.id == "feed-" + task.id && $0.processParentID == nil })
+        let oldHubFront = main.projection(blocks, live: nil, presentation: .timeline)
+        let oldHubBack = background.projection(blocks, live: nil, presentation: .backgroundActivity)
+        let oldHubMainCards = oldHubFront.feed(feed, for: .timeline, evidence: main.feedEvidence([]))
+        let oldHubPageCards = oldHubBack.feed(feed, for: .backgroundActivity, evidence: background.feedEvidence([]))
+        #expect(oldHubMainCards.contains { $0.id == task.id })
+        #expect(!oldHubPageCards.contains { $0.id == task.id })
         var failed = sent
         failed.body = .object(["from": .string("assistant"), "text": .string("Check the sample"), "state": .string("failed")])
         try check([], activity: [], cards: [failed, boundary])
@@ -1235,10 +1257,37 @@ extension ChatBackgroundRoundsTests {
         background.timelineEntries = [locked]
         #expect(main.projection(blocks, live: nil, presentation: .timeline).intervals.isEmpty)
         #expect(background.projection(blocks, live: nil, presentation: .backgroundActivity).activity.isEmpty)
-        main.phoneProcess = false
-        main.phoneActivity = false
-        background.phoneActivity = false
-        try check([locked], activity: [sent, answer, task], cards: feed)
+        // Ordinary layout and the new reading layout share one evidence guard. A legacy task card without a
+        // settled-dispatch record is never moved by time just because the reading layout is off.
+        var ordinaryMain = main
+        ordinaryMain.phoneProcess = false
+        ordinaryMain.phoneActivity = false
+        var ordinaryBackground = background
+        ordinaryBackground.phoneProcess = false
+        ordinaryBackground.phoneActivity = false
+        let layouts: [(name: String, front: ChatLines, back: ChatLines)] = [
+            ("reading", main, background),
+            ("ordinary", ordinaryMain, ordinaryBackground),
+        ]
+        for layout in layouts {
+            for entries in [[], [locked]] {
+                let front = layout.front.projection(blocks, live: nil, presentation: .timeline)
+                let back = layout.back.projection(blocks, live: nil, presentation: .backgroundActivity)
+                let onMain = front.feed(feed, for: .timeline, evidence: layout.front.feedEvidence(entries))
+                let onPage = back.feed(feed, for: .backgroundActivity, evidence: layout.back.feedEvidence(entries))
+                #expect(onMain.contains { $0.id == task.id }, "\(layout.name): main keeps the legacy task")
+                #expect(!onPage.contains { $0.id == task.id }, "\(layout.name): background page has no legacy task")
+                #expect(Set(onMain.map(\.id)).isDisjoint(with: onPage.map(\.id)), "\(layout.name)")
+                let rows = phoneRows(layout.front, items, feed, entries: entries)
+                #expect(rows.contains { $0.id == "feed-" + task.id && $0.processParentID == nil },
+                        "\(layout.name): legacy task is directly visible on the main chat")
+                let page = ChatLines.mergeActivityFeed(back.activity, onPage)
+                #expect(!page.contains { line in
+                    if case .feed(let card) = line.content { return card.id == task.id }
+                    return false
+                }, "\(layout.name): rendered background page has no legacy task")
+            }
+        }
     }
 
     @Test func phoneKeepsServerLockedFeedOutsideWithoutALayout() {
@@ -1429,5 +1478,1849 @@ extension ChatBackgroundRoundsTests {
         builder.timelineEntries = []
         builder.phoneProcess = false
         #expect(phoneRows(builder, items, []).map(\.id) == [relay.id, progress.id])
+    }
+}
+
+@MainActor
+struct ChatDispatchTimelineRegressionTests {
+    @Test func terminalHandoffMetaHidesTheDispatchWakeBadge() {
+        let at = Date(timeIntervalSince1970: 1_700_000_000)
+        let hidden: [DispatchHandoffCard.Meta] = [
+            .covered("Covered"), .waitingPrerequisites(["Prepare data"]), .closedEarly, .closed, .gone,
+            .failed("Didn't start"), .agent(at: at, state: .unread, limit: false, autoResumes: false),
+            .agent(at: at, state: .followup, limit: false, autoResumes: false),
+            .agent(at: at, state: .done, limit: false, autoResumes: false),
+            .agent(at: at, state: .failed, limit: false, autoResumes: false),
+            .agent(at: at, state: .followup, limit: true, autoResumes: false),
+            .agent(at: at, state: .unread, limit: true, autoResumes: false),
+        ]
+        for meta in hidden {
+            #expect(!DispatchHandoffCardBody.showsWakeBadge(for: meta))
+        }
+        #expect(DispatchHandoffCardBody.showsWakeBadge(for: .starting))
+        #expect(DispatchHandoffCardBody.showsWakeBadge(for: .placementWait("Waiting for a computer")))
+        #expect(!DispatchHandoffCardBody.showsWakeBadge(for: .interrupted(at: at, reason: "Overloaded")))
+        #expect(DispatchHandoffCardBody.showsWakeBadge(for: .interrupted(at: at, reason: "Overloaded"),
+                                                       policy: .init(hidesTerminalWakeBadge: false)))
+        for state in TaskState.allCases {
+            let expected: Bool
+            switch state {
+            case .needsYou, .working, .waiting, .notStarted: expected = true
+            case .unread, .followup, .done, .failed: expected = false
+            }
+            #expect(DispatchHandoffCardBody.showsWakeBadge(for: .agent(at: at, state: state, limit: false,
+                                                                      autoResumes: false)) == expected)
+        }
+        // A usage-limit wait that resumes by itself is live, even with a terminal-looking task state and no work record.
+        #expect(DispatchHandoffCardBody.showsWakeBadge(for: .agent(at: at, state: .followup, limit: true,
+                                                                  autoResumes: true)))
+        #expect(!DispatchHandoffCardBody.showsWakeBadge(for: .agent(at: at, state: .working, limit: true,
+                                                                    autoResumes: false)))
+    }
+
+    @Test func activeWakeHandoffCardHidesBadgeForFinishedUnreadAndStoppedFollowupStates() async throws {
+        let at = Date(timeIntervalSince1970: 1_700_000_000)
+        let entry = DispatchedTasks.Entry(id: "plan:p:0", todoID: "task", title: "Generate the report",
+                                          wake: "active", machineID: "box", sessionID: "s1")
+        #expect(entry.wake == "active")
+        let open = TodoItem(id: "task", title: "Generate the report")
+        let done = TodoItem(id: "task", title: "Generate the report", doneAt: at)
+        let failed = TodoItem(id: "task", title: "Generate the report", startError: "offline")
+
+        func session(_ state: String, status: String = "idle", extra: String = "") throws -> Session {
+            let json = #"{"machine_id":"box","session_id":"s1","title":"Agent","cwd":"/code","status":"\#(status)","state":"\#(state)"\#(extra)}"#
+            return try JSON.decoder.decode(Session.self, from: Data(json.utf8))
+        }
+        let autoResume = try session("idle", extra: #","turn_error":"You've hit your usage limit.","turn_error_kind":"usage_limit","turn_error_resumes":true"#)
+        let stoppedLimit = try session("idle", extra: #","turn_error":"You've hit your usage limit.","turn_error_kind":"usage_limit""#)
+        let interrupted = try session("idle", extra: #","turn_error":"Overloaded""#)
+        let cases: [(name: String, todo: TodoItem, session: Session, state: TaskState, limit: Bool, autoResumes: Bool, badge: Bool)] = [
+            ("working", open, try session("working", status: "working"), .working, false, false, true),
+            ("needsYou", open, try session("needs_you", status: "blocked"), .needsYou, false, false, true),
+            ("waiting", open, try session("idle", extra: #","work":{"phase":"blocked","on":"external"}"#), .waiting, false, false, true),
+            ("unread", open, try session("unread", status: "done"), .unread, false, false, false),
+            ("followup", open, try session("idle"), .followup, false, false, false),
+            ("done", done, try session("idle"), .done, false, false, false),
+            ("failed", failed, try session("idle"), .failed, false, false, false),
+            ("usageLimitAutoResume", open, autoResume, .followup, true, true, true),
+            ("usageLimitStopped", open, stoppedLimit, .followup, true, false, false),
+        ]
+        for item in cases {
+            let meta = DispatchHandoffCard.agentMeta(todo: item.todo, session: item.session)
+            guard case .agent(_, let state, let limit, let autoResumes) = meta else {
+                Issue.record("Expected an Agent card for \(item.name), got \(meta)"); continue
+            }
+            #expect(state == item.state)
+            #expect(limit == item.limit)
+            #expect(autoResumes == item.autoResumes)
+            #expect(DispatchHandoffCardBody.showsWakeBadge(for: meta) == item.badge)
+        }
+
+        // The real rendered card shows the Active badge for the running card and hides it for the stopped one.
+        let activeMeta = DispatchHandoffCard.agentMeta(todo: open, session: try session("working", status: "working"))
+        let activeLabel = try await renderedCardLabel(entry: entry, meta: activeMeta)
+        let activeBadge = String(localized: "Already Active")
+        #expect(!activeBadge.contains("[Task Handoff Badge]"))
+        #expect(activeLabel.localizedCaseInsensitiveContains(activeBadge))
+        let stoppedMeta = DispatchHandoffCard.agentMeta(todo: open, session: stoppedLimit)
+        let stoppedLabel = try await renderedCardLabel(entry: entry, meta: stoppedMeta)
+        #expect(!stoppedLabel.localizedCaseInsensitiveContains(activeBadge))
+        // A hub-marked auto-resume wait is live even with no work record, so the rendered card keeps its badge.
+        let autoResumeMeta = DispatchHandoffCard.agentMeta(todo: open, session: autoResume)
+        let autoResumeLabel = try await renderedCardLabel(entry: entry, meta: autoResumeMeta)
+        #expect(autoResumeLabel.localizedCaseInsensitiveContains(activeBadge))
+        // An ordinary interrupted Agent has stopped: its error text and open action stay, the Active badge goes.
+        let interruptedMeta = DispatchHandoffCard.agentMeta(todo: open, session: interrupted)
+        guard case .interrupted(_, let interruptedReason) = interruptedMeta else {
+            Issue.record("Expected an interrupted card, got \(interruptedMeta)")
+            return
+        }
+        #expect(interruptedReason == "Overloaded")
+        #expect(!DispatchHandoffCardBody.showsWakeBadge(for: interruptedMeta))
+        try await withAccessibilityWindow(AnyView(DispatchHandoffCardBody(entry: entry, meta: interruptedMeta))) { window in
+            let card = try #require(await waitElement(id: "dispatch.task.task", in: window),
+                                    "The interrupted card must keep its open action")
+            let cardLabel = [card.label, card.value].filter { !$0.isEmpty }.joined(separator: " | ")
+            #expect(cardLabel.contains("Overloaded"))
+            #expect(!cardLabel.localizedCaseInsensitiveContains(activeBadge))
+            #expect(card.object.accessibilityTraits.contains(.button))
+        }
+    }
+
+    @Test func continuationHandoffCardHidesBadgeWhenEarlierAgentFinishedAndShowsWhenRunning() async throws {
+        let at = Date(timeIntervalSince1970: 1_700_000_000)
+        let entry = DispatchedTasks.Entry(id: "plan:p:0", todoID: "task", title: "Generate the report",
+                                          wake: "continuation", machineID: "box", sessionID: "s1")
+        let badge = String(localized: "Continuation [Task Handoff Badge]")
+        #expect(!badge.contains("["))
+        let running = DispatchHandoffCard.Meta.agent(at: at, state: .working, limit: false, autoResumes: false)
+        let finished = DispatchHandoffCard.Meta.agent(at: at, state: .done, limit: false, autoResumes: false)
+        #expect(DispatchHandoffCardBody.showsWakeBadge(for: running))
+        #expect(!DispatchHandoffCardBody.showsWakeBadge(for: finished))
+        let runningLabel = try await renderedCardLabel(entry: entry, meta: running)
+        let finishedLabel = try await renderedCardLabel(entry: entry, meta: finished)
+        #expect(runningLabel.contains(badge))
+        #expect(!finishedLabel.contains(badge))
+    }
+
+    @Test func closedHandoffOnlySaysClosedBeforeAgentStartedWithNeverStartedEvidence() async throws {
+        let at = Date(timeIntervalSince1970: 1_700_000_000)
+        let entry = DispatchedTasks.Entry(id: "plan:p:0", todoID: "report", title: "Generate the report")
+        let plain = TodoItem(id: "report", title: "Generate the report", doneAt: at)
+        let cancelled = TodoItem(id: "report", title: "Generate the report", doneAt: at, cancelledAt: at)
+        let failedError = TodoItem(id: "report", title: "Generate the report", doneAt: at, startError: "offline")
+        let failedView = TodoSummary(phase: .working, section: .working, reason: .failedStart)
+
+        #expect(!DispatchHandoffCard.closedBeforeAgentStarted(todo: plain))
+        #expect(!DispatchHandoffCard.closedBeforeAgentStarted(todo: cancelled))
+        #expect(DispatchHandoffCard.closedBeforeAgentStarted(todo: failedError))
+        #expect(DispatchHandoffCard.closedBeforeAgentStarted(todo: plain, view: failedView))
+
+        func resolved(_ todo: TodoItem, view: TodoSummary? = nil, evidence: Bool?) -> DispatchHandoffCard.Meta {
+            DispatchHandoffCard.resolveUnstartedMeta(
+                entry: entry, todo: todo, view: view, superseded: nil, startFailureCard: nil,
+                fallbackFailure: nil, sync: .init(loaded: true), closedBeforeAgentStarted: evidence
+            )
+        }
+        #expect(resolved(plain, evidence: false) == .closed)
+        #expect(resolved(cancelled, evidence: false) == .closed)
+        #expect(resolved(failedError, evidence: true) == .closedEarly)
+        #expect(resolved(plain, view: failedView, evidence: true) == .closedEarly)
+        // Direct callers that do not supply the new evidence keep the legacy closedEarly resolution.
+        #expect(resolved(plain, evidence: nil) == .closedEarly)
+
+        // The real rendered card says Closed (not Closed before an Agent started) when no never-started evidence exists.
+        let closedLabel = try await renderedCardLabel(entry: entry, meta: resolved(plain, evidence: false))
+        let closedText = String(localized: "Closed")
+        let closedEarlyText = String(localized: "Closed before an Agent started")
+        #expect(!closedText.contains("[") && !closedEarlyText.contains("["))
+        #expect(closedLabel.contains(closedText))
+        #expect(!closedLabel.contains(closedEarlyText))
+        let closedEarlyLabel = try await renderedCardLabel(entry: entry, meta: resolved(failedError, evidence: true))
+        #expect(closedEarlyLabel.contains(closedEarlyText))
+    }
+}
+
+extension ChatDispatchTimelineRegressionTests {
+    private func timelinePolicy(settledInside: Bool) throws -> UIPlacementTimelinePolicy {
+        let bucket = UIPlacementTimelineBucket(
+            scope: UIPlacementScope("ios:compact"),
+            entries: [UIPlacementTimelineEntry(classId: .settledDispatch,
+                                               position: settledInside ? .inside : .outside)],
+            initialDisclosure: .collapsed, grouping: .adjacent, style: .compact)
+        return try #require(UIPlacementTimelinePolicy.resolve(bucket: bucket))
+    }
+
+    private func entry(_ item: FeedItem, classId: TimelineEntryClass = .settledDispatch,
+                       eligibility: TimelineEligibility = .movable,
+                       lock: TimelineLockReason? = nil) -> TimelineEntryMeta {
+        TimelineEntryMeta(id: TimelineEntryID("meta:" + item.id), classId: classId,
+                          eligibility: eligibility, lockReason: lock,
+                          anchor: TimelineAnchor(sourceKind: .feed, itemId: TimelineItemID(item.id)))
+    }
+
+    private func groupedFeedIDs(_ cards: [FeedItem], entries: [TimelineEntryMeta],
+                                policy: UIPlacementTimelinePolicy? = nil,
+                                feedEvidence: ChatLines.FeedEvidence? = nil) -> (direct: [String], grouped: [String]) {
+        let lines = ChatLines.groupBackgroundActivity(cards.map(ChatLine.feed), enabled: true,
+                                                      timelinePolicy: policy, timelineEntries: entries,
+                                                      feedEvidence: feedEvidence)
+        var direct: [String] = []
+        var grouped: [String] = []
+        for line in lines {
+            switch line.content {
+            case .feed(let item) where !line.inFoldedRound:
+                direct.append(item.id)
+            case .backgroundGroup(_, let members, _, _):
+                for member in members {
+                    if case .feed(let item) = member { grouped.append(item.id) }
+                }
+            default:
+                break
+            }
+        }
+        return (direct, grouped)
+    }
+
+    @Test func settledDispatchPlanAndTaskFoldOnlyWithVerifiedMovableEvidence() throws {
+        let plan = event("plan-settled", 1, .plan, [:])
+        let task = event("task-settled", 2, .task, [:])
+        let running = event("plan-running", 3, .plan, ["still_running": .bool(true)])
+        let waiting = event("plan-waiting", 4, .plan, ["needs_user": .bool(true)])
+        let working = event("task-working", 5, .task, ["state": .string("working")])
+        let failed = event("plan-failed", 6, .plan, ["state": .string("failed")])
+        let owner = event("plan-owner", 7, .plan, ["owner_reference": .string("owner")])
+        let pending = event("plan-pending", 8, .plan, ["card": .object([:])])
+        let entries = [entry(plan), entry(task), entry(running), entry(waiting), entry(working),
+                       entry(failed), entry(owner), entry(pending)]
+
+        let folded = groupedFeedIDs([plan, task], entries: entries)
+        #expect(folded.grouped == [plan.id, task.id])
+        #expect(folded.direct.isEmpty)
+        let lone = groupedFeedIDs([plan], entries: entries)
+        #expect(lone.grouped == [plan.id])
+        #expect(lone.direct.isEmpty)
+
+        let unsafe = groupedFeedIDs([running, waiting, working, failed, owner, pending], entries: entries)
+        #expect(unsafe.grouped.isEmpty)
+        #expect(unsafe.direct == [running.id, waiting.id, working.id, failed.id, owner.id, pending.id])
+
+        let legacy = groupedFeedIDs([plan, task], entries: [])
+        #expect(legacy.grouped.isEmpty)
+        #expect(legacy.direct == [plan.id, task.id])
+
+        let locked = [entry(plan, eligibility: .lockedOutside, lock: .pending),
+                      entry(task, classId: .activeTaskCard, eligibility: .lockedOutside, lock: .failureOrAlert)]
+        let blocked = groupedFeedIDs([plan, task], entries: locked)
+        #expect(blocked.grouped.isEmpty)
+        #expect(blocked.direct == [plan.id, task.id])
+
+        let outside = try timelinePolicy(settledInside: false)
+        let inside = try timelinePolicy(settledInside: true)
+        let outsideResult = groupedFeedIDs([plan], entries: entries, policy: outside)
+        #expect(outsideResult.direct == [plan.id])
+        let insideResult = groupedFeedIDs([plan], entries: entries, policy: inside)
+        #expect(insideResult.grouped == [plan.id])
+
+        let evidence = ChatLines.FeedEvidence(entries, enabled: true, pending: nil)
+        #expect(evidence.allows(plan))
+        #expect(evidence.certifiesSettledDispatch(plan))
+        #expect(!evidence.allows(running))
+        #expect(!evidence.allows(waiting))
+        #expect(!evidence.allows(failed))
+        #expect(!evidence.allows(owner))
+        #expect(!evidence.allows(pending))
+        let legacyEvidence = ChatLines.FeedEvidence([], enabled: true, pending: nil)
+        #expect(legacyEvidence.allows(plan))
+        #expect(!legacyEvidence.certifiesSettledDispatch(plan))
+    }
+
+    @Test func daySectionsAdvanceOnlyForwardForOutOfOrderCards() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let today = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 29, hour: 12)))
+        let yesterday = try #require(calendar.date(byAdding: .day, value: -1, to: today))
+        let older = try #require(calendar.date(byAdding: .day, value: -2, to: today))
+        func feed(_ id: String, _ date: Date, _ kind: FeedItem.Kind = .plan) -> ChatLine {
+            ChatLine.feed(FeedItem(id: id, conversation: "sample", at: date, kind: kind,
+                                   ref: "sample-task", body: nil))
+        }
+        func days(_ lines: [ChatLine]) -> [Date] {
+            lines.compactMap { if case .day(let day) = $0.content { return day } else { return nil } }
+        }
+        func feedIDs(_ lines: [ChatLine]) -> [String] {
+            lines.compactMap { if case .feed(let item) = $0.content { return item.id } else { return nil } }
+        }
+
+        let todayFeed = feed("today", today, .plan)
+        let oldPlan = feed("yesterday-plan", yesterday, .plan)
+        let oldTask = feed("older-task", older, .task)
+        let laterToday = feed("today-task", today.addingTimeInterval(3600), .task)
+
+        let outOfOrder = ChatLines.daySections([todayFeed, oldPlan, oldTask, laterToday], calendar: calendar)
+        #expect(days(outOfOrder) == [calendar.startOfDay(for: today)])
+        #expect(feedIDs(outOfOrder) == ["today", "yesterday-plan", "older-task", "today-task"])
+
+        let chronological = ChatLines.daySections([oldTask, oldPlan, todayFeed], calendar: calendar)
+        #expect(days(chronological) == [calendar.startOfDay(for: older), calendar.startOfDay(for: yesterday),
+                                        calendar.startOfDay(for: today)])
+
+        // Upward pagination prepends an older page and scans the whole loaded list from the head again.
+        let loaded = [oldPlan, todayFeed]
+        #expect(days(ChatLines.daySections(loaded, calendar: calendar))
+                == [calendar.startOfDay(for: yesterday), calendar.startOfDay(for: today)])
+        let paged = ChatLines.daySections([oldTask] + loaded, calendar: calendar)
+        #expect(days(paged) == [calendar.startOfDay(for: older), calendar.startOfDay(for: yesterday),
+                                calendar.startOfDay(for: today)])
+        #expect(feedIDs(paged) == ["older-task", "yesterday-plan", "today"])
+    }
+}
+
+
+// MARK: Dispatch timeline R1 regressions
+
+
+extension ChatDispatchTimelineRegressionTests {
+    private var phoneDay: Date {
+        Calendar.current.startOfDay(for: Date(timeIntervalSince1970: 1_800_000_000)).addingTimeInterval(3600)
+    }
+
+    private func timed(_ item: Item, _ second: Int) -> Item {
+        var value = item
+        value.ts = phoneDay.addingTimeInterval(TimeInterval(second))
+        return value
+    }
+
+    private func item(_ seq: Int, role: String = "assistant", kind: ItemKind = .text,
+                      text: String = "Synthetic answer") -> Item {
+        Item(id: "synthetic-\(seq)#0", seq: seq, role: role, kind: kind, text: text)
+    }
+
+    private func event(_ id: String, _ second: Int, _ kind: FeedItem.Kind, _ fields: [String: JSONValue]) -> FeedItem {
+        FeedItem(id: id, conversation: "sample", at: phoneDay.addingTimeInterval(TimeInterval(second)), kind: kind,
+                 ref: "sample-task", body: .object(fields))
+    }
+
+    /// Use the real block, silent-round, feed and timeline pipeline, not an array of pre-positioned lines.
+    private func phoneRows(_ builder: ChatLines, _ items: [Item], _ feed: [FeedItem],
+                           entries: [TimelineEntryMeta] = [], u7: ChatLines.U7Context? = nil,
+                           earliest: Date? = nil) -> [ChatLine] {
+        let blocks = ChatStore.rebuild(items, settled: nil).blocks
+        let live = builder.active ? blocks.last.flatMap { if case .turn(let turn) = $0 { turn.id } else { nil } } : nil
+        let evidence = builder.feedEvidence(entries)
+        let page = builder.projection(blocks, live: live, presentation: .timeline)
+        let visible = page.feed(ChatLines.drawnFeed(feed), for: .timeline, evidence: evidence)
+        let marked = ModelChanges.markReplyModels(ModelChanges.mark(page.timeline))
+        let rows = builder.assistantTimeline(marked, feed: visible, earliest: earliest,
+                                             compactBackgroundSources: builder.main, evidence: evidence, u7: u7)
+        return ChatLines.sourceRuns(rows, compactBackgroundSources: builder.main)
+    }
+
+    private func withoutDays(_ lines: [ChatLine]) -> [String] {
+        lines.compactMap { if case .day = $0.content { nil } else { $0.id } }
+    }
+
+    private func disclosurePolicy(_ disclosure: UIPlacementTimelineDisclosure) throws -> UIPlacementTimelinePolicy {
+        let bucket = UIPlacementTimelineBucket(
+            scope: UIPlacementScope("ios:compact"),
+            entries: [UIPlacementTimelineEntry(classId: .settledDispatch, position: .inside)],
+            initialDisclosure: disclosure, grouping: .adjacent, style: .compact)
+        return try #require(UIPlacementTimelinePolicy.resolve(bucket: bucket))
+    }
+
+    private func flip(_ open: inout Set<String>, _ id: String) {
+        if open.contains(id) { open.remove(id) } else { open.insert(id) }
+    }
+
+    private func automation(_ on: Bool) throws {
+        let handle = try #require(dlopen("/usr/lib/libAccessibility.dylib", RTLD_NOW))
+        let set = try #require(dlsym(handle, "_AXSSetAutomationEnabled"))
+        typealias Enable = @convention(c) (Int32) -> Void
+        unsafeBitCast(set, to: Enable.self)(on ? 1 : 0)
+    }
+
+    private func withAccessibilityWindow<T>(_ view: AnyView,
+                                            _ body: (UIWindow) async throws -> T) async throws -> T {
+        try automation(true)
+        defer { try? automation(false) }
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true }
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 300)
+        window.rootViewController = UIHostingController(rootView: view)
+        window.isHidden = false
+        window.layoutIfNeeded()
+        return try await body(window)
+    }
+
+    private func windowElements(_ window: UIWindow) -> [RuntimeCLI.Element] {
+        window.layoutIfNeeded()
+        return RuntimeCLI.elements(matching: [:]).filter { RuntimeCLI.view(of: $0.object)?.window === window }
+    }
+
+    private func waitElement(id: String, in window: UIWindow, attempts: Int = 40) async -> RuntimeCLI.Element? {
+        for _ in 0..<attempts {
+            if let found = windowElements(window).first(where: { $0.id == id }) { return found }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return windowElements(window).first(where: { $0.id == id })
+    }
+
+    /// The text VoiceOver reads from a really hosted card (title, badge, subtitle and all).
+    private func renderedCardLabel(entry: DispatchedTasks.Entry, meta: DispatchHandoffCard.Meta) async throws -> String {
+        try await withAccessibilityWindow(AnyView(DispatchHandoffCardBody(entry: entry, meta: meta))) { window in
+            let id = "dispatch.task." + (entry.detailTodoID ?? "")
+            let element = try #require(await waitElement(id: id, in: window), "No rendered hand-off card")
+            var pieces: [String] = [element.label, element.value]
+            for other in windowElements(window) where other.id != id {
+                pieces.append(other.label)
+                pieces.append(other.value)
+            }
+            let combined = pieces.filter { !$0.isEmpty }.joined(separator: " | ")
+            #expect(!combined.isEmpty)
+            return combined
+        }
+    }
+
+    private func feedIDs(_ lines: [ChatLine]) -> [String] {
+        lines.compactMap { if case .feed(let item) = $0.content { return item.id } else { return nil } }
+    }
+
+    private func groupID(_ lines: [ChatLine]) throws -> String {
+        let group = try #require(lines.first { if case .backgroundGroup = $0.content { true } else { false } })
+        guard case .backgroundGroup(let id, _, _, _) = group.content else {
+            Issue.record("Expected a background group")
+            return ""
+        }
+        return id
+    }
+
+    @Test func phoneEntryFoldsSettledDispatchCardsAndKeepsCounterexamplesVisible() throws {
+        let plan = event("plan-settled", 1, .plan, [:])
+        let task = event("task-settled", 2, .task, [:])
+        let report = event("report-settled", 3, .answered, ["question": .string("Ready?"), "answer": .string("Yes")])
+        let entries = [entry(plan), entry(task), entry(report, classId: .answeredReceipt)]
+        let builder = ChatLines(openWork: [], foldSupervision: true, foldBackground: true, main: true,
+                                phoneProcess: true)
+
+        let singlePlan = phoneRows(builder, [], [plan], entries: entries)
+        #expect(withoutDays(singlePlan) == ["process-feed-plan-settled"])
+        #expect(singlePlan.first { $0.id == "process-feed-plan-settled" }?.processRecords.map(\.id)
+                == ["feed-plan-settled"])
+        let singleTask = phoneRows(builder, [], [task], entries: entries)
+        #expect(withoutDays(singleTask) == ["process-feed-task-settled"])
+        #expect(singleTask.first { $0.id == "process-feed-task-settled" }?.processRecords.map(\.id)
+                == ["feed-task-settled"])
+
+        let mixed = phoneRows(builder, [], [plan, report], entries: entries)
+        let head = try #require(mixed.first { $0.id == "process-feed-plan-settled" })
+        #expect(withoutDays(mixed) == ["process-feed-plan-settled"])
+        #expect(head.processRecords.map(\.id) == ["feed-plan-settled", "feed-report-settled"])
+
+        var opened = builder
+        opened.openWork = ["process-feed-plan-settled"]
+        let expanded = phoneRows(opened, [], [plan, report], entries: entries)
+        let expandedIDs = withoutDays(expanded)
+        #expect(expandedIDs.first == "process-feed-plan-settled")
+        let planIndex = try #require(expandedIDs.firstIndex(of: "feed-plan-settled"))
+        let reportIndex = try #require(expandedIDs.firstIndex(of: "feed-report-settled"))
+        #expect(planIndex < reportIndex)
+        #expect(expanded.filter { $0.processParentID == "process-feed-plan-settled" && $0.id.hasPrefix("feed-") }
+            .map(\.id) == ["feed-plan-settled", "feed-report-settled"])
+        let collapsedAgain = phoneRows(builder, [], [plan, report], entries: entries)
+        #expect(withoutDays(collapsedAgain) == withoutDays(mixed))
+
+        let running = event("plan-running", 10, .plan, ["still_running": .bool(true)])
+        let failed = event("plan-failed", 11, .plan, ["state": .string("failed")])
+        let needsUser = event("plan-needs-user", 12, .plan, ["needs_user": .bool(true)])
+        let owner = event("plan-owner", 13, .plan, ["owner_referenced": .bool(true)])
+        let old = event("plan-old", 14, .plan, [:])
+        let locked = event("plan-locked", 15, .plan, [:])
+        let taskRunning = event("task-running", 16, .task, ["state": .string("working")])
+        let blockedEntries = [entry(running), entry(failed), entry(needsUser), entry(owner), entry(taskRunning),
+                              entry(locked, eligibility: .lockedOutside, lock: .pending)]
+        let blocked = phoneRows(builder, [], [running, failed, needsUser, owner, old, locked, taskRunning],
+                                entries: blockedEntries)
+        #expect(withoutDays(blocked) == [running, failed, needsUser, owner, old, locked, taskRunning].map { "feed-" + $0.id })
+        #expect(blocked.allSatisfy { $0.processRecords.isEmpty && $0.processParentID == nil })
+    }
+
+    @Test func phoneDayDividerNeverRewindsForCausallyLateYesterdayCard() throws {
+        let today = phoneDay
+        let yesterday = today.addingTimeInterval(-86_400)
+        let question = timed(item(1, role: "user", text: "Question"), 1)
+        let reply = timed(item(2, text: "Today's answer."), 20)
+        let next = timed(item(3, role: "user", text: "Next question"), 40)
+        var plan = FeedItem(id: "late-plan", conversation: "sample", at: yesterday, kind: .plan,
+                            ref: "sample-task", body: .object([:]))
+        plan.afterItemID = reply.id
+        plan.causalSeq = 30
+        var report = FeedItem(id: "late-report", conversation: "sample",
+                              at: today.addingTimeInterval(30), kind: .answered, ref: "sample-task",
+                              body: .object(["question": .string("Ready?"), "answer": .string("Yes")]))
+        report.afterItemID = reply.id
+        report.causalSeq = 31
+        let entries = [entry(plan), entry(report, classId: .answeredReceipt)]
+        let builder = ChatLines(openWork: [], foldSupervision: true, foldBackground: true, main: true,
+                                phoneProcess: true)
+        let context = ChatLines.U7Context(items: [question, reply, next],
+                                          timeline: U7.LiveTimeline(conversation: "sample"), hasMore: true)
+        let rows = phoneRows(builder, [question, reply, next], [plan, report], entries: entries, u7: context)
+        #expect(withoutDays(rows) == [question.id, reply.id, "process-feed-late-plan", next.id])
+        let work = try #require(rows.first { $0.id == "process-feed-late-plan" })
+        #expect(work.processRecords.map(\.id) == ["feed-late-plan", "feed-late-report"])
+        let days = rows.compactMap { if case .day(let date) = $0.content { date } else { nil } }
+        let calendar = Calendar.current
+        #expect(days == [calendar.startOfDay(for: today)])
+        #expect(!days.contains(calendar.startOfDay(for: yesterday)))
+        let replyIndex = try #require(rows.firstIndex { $0.id == reply.id })
+        let workIndex = try #require(rows.firstIndex { $0.id == "process-feed-late-plan" })
+        let nextIndex = try #require(rows.firstIndex { $0.id == next.id })
+        #expect(replyIndex < workIndex && workIndex < nextIndex)
+    }
+
+    @Test func backgroundGroupDisclosureMatchesRenderingAndTapForBothDefaults() async throws {
+        let expanded = try disclosurePolicy(.expanded)
+        let collapsed = try disclosurePolicy(.collapsed)
+        let first = event("plan-a", 1, .plan, [:])
+        let second = event("plan-b", 2, .task, [:])
+        let entries = [entry(first), entry(second)]
+        let evidence = ChatLines.FeedEvidence(entries, enabled: true, pending: nil)
+        let cards = [ChatLine.feed(first), ChatLine.feed(second)]
+
+        func render(_ policy: UIPlacementTimelinePolicy?, open: Set<String>) -> [ChatLine] {
+            ChatLines.groupBackgroundActivity(cards, enabled: true, open: open, timelinePolicy: policy,
+                                              timelineEntries: entries, feedEvidence: evidence)
+        }
+
+        // Default expanded: members render immediately; one tap hides them.
+        let expandedInitial = render(expanded, open: [])
+        let expandedID = try groupID(expandedInitial)
+        #expect(expandedInitial.count == 3)
+        #expect(feedIDs(expandedInitial) == [first.id, second.id])
+        #expect(ChatLines.disclosureOpen(expandedID, open: [], openAll: false,
+                                         timelinePolicy: expanded, phoneProcess: false))
+        var expandedOpen: Set<String> = []
+        flip(&expandedOpen, expandedID)
+        let expandedAfterTap = render(expanded, open: expandedOpen)
+        #expect(expandedAfterTap.count == 1)
+        #expect(feedIDs(expandedAfterTap).isEmpty)
+        #expect(!ChatLines.disclosureOpen(expandedID, open: expandedOpen, openAll: false,
+                                          timelinePolicy: expanded, phoneProcess: false))
+        flip(&expandedOpen, expandedID)
+        let expandedAgain = render(expanded, open: expandedOpen)
+        #expect(expandedAgain.count == 3)
+        #expect(feedIDs(expandedAgain) == [first.id, second.id])
+
+        // Default collapsed: members start hidden; one tap shows them.
+        let collapsedInitial = render(collapsed, open: [])
+        let collapsedID = try groupID(collapsedInitial)
+        #expect(collapsedInitial.count == 1)
+        #expect(!ChatLines.disclosureOpen(collapsedID, open: [], openAll: false,
+                                          timelinePolicy: collapsed, phoneProcess: false))
+        var collapsedOpen: Set<String> = []
+        flip(&collapsedOpen, collapsedID)
+        let collapsedAfterTap = render(collapsed, open: collapsedOpen)
+        #expect(collapsedAfterTap.count == 3)
+        #expect(feedIDs(collapsedAfterTap) == [first.id, second.id])
+        #expect(ChatLines.disclosureOpen(collapsedID, open: collapsedOpen, openAll: false,
+                                         timelinePolicy: collapsed, phoneProcess: false))
+        flip(&collapsedOpen, collapsedID)
+        #expect(render(collapsed, open: collapsedOpen).count == 1)
+
+        // Transcript group unfolding uses the same judgment for member rendering.
+        let group = ChatLine.backgroundGroup(id: "transcript-group",
+                                             members: [.feed(first), .feed(second)], live: false,
+                                             summary: BackgroundFoldSummary.make(members: [.feed(first), .feed(second)],
+                                                                                 live: false))
+        var builder = ChatLines(openWork: [], foldSupervision: true)
+        builder.timelinePolicy = expanded
+        let unfoldedExpanded = builder.unfold([group])
+        #expect(unfoldedExpanded.count == 3)
+        #expect(feedIDs(unfoldedExpanded) == [first.id, second.id])
+        builder.openSupervision = ["transcript-group"]
+        #expect(builder.unfold([group]).count == 1)
+        builder.timelinePolicy = collapsed
+        builder.openSupervision = []
+        #expect(builder.unfold([group]).count == 1)
+        builder.openSupervision = ["transcript-group"]
+        #expect(builder.unfold([group]).count == 3)
+
+        // The real disclosure button renders the policy default and flips its accessibility value on an actual tap.
+        let expandedValue = String(localized: "Expanded")
+        let collapsedValue = String(localized: "Collapsed")
+        for (policy, initiallyOpen) in [(expanded, true), (collapsed, false)] {
+            let harnessID = "background-fold-group-test"
+            try await withAccessibilityWindow(AnyView(BackgroundDisclosureHarness(id: harnessID, policy: policy))) { window in
+                var element = try #require(await waitElement(id: "background-fold-group", in: window),
+                                           "The disclosure button is not in the rendered accessibility tree")
+                #expect(element.value == (initiallyOpen ? expandedValue : collapsedValue))
+                #expect(element.object.accessibilityActivate())
+                try await Task.sleep(for: .milliseconds(250))
+                window.layoutIfNeeded()
+                element = try #require(windowElements(window).first { $0.id == "background-fold-group" })
+                #expect(element.value == (initiallyOpen ? collapsedValue : expandedValue))
+                #expect(element.object.accessibilityActivate())
+                try await Task.sleep(for: .milliseconds(250))
+                window.layoutIfNeeded()
+                element = try #require(windowElements(window).first { $0.id == "background-fold-group" })
+                #expect(element.value == (initiallyOpen ? expandedValue : collapsedValue))
+            }
+        }
+    }
+
+    @Test func formalChatViewDisclosureTapTogglesAccessibilityValueAndSameGroupChildren() async throws {
+        try automation(true)
+        defer { try? automation(false) }
+        let folder = FileManager.default.temporaryDirectory.appending(path: "chat-group-disclosure-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let hub = FakeHub(), model = AppModel(stateFolder: folder)
+        model.linkHooksForTests = (transport: hub.client.transport!, socket: { SyncSocket() })
+        model.connectOnly(.demo)
+        model.forgetRestoredForTests()
+        model.apiForTests = hub.client
+        model.linksUpForTests = true
+        let group = try #require(model.hub?.group)
+        let key = SessionKey(group: group, machineID: "box", sessionID: "conv-group")
+        let sessionJSON = #"{"machine_id":"box","session_id":"conv-group","title":"Main","status":"idle","state":"idle","assistant":true,"manager":"assistant","cwd":"/tmp"}"#
+        hub.on("GET", "/api/v1/assistant", json: """
+        {"manager":"assistant","machine_id":"box","launcher":"runner","cwd":"/tmp","main":"conv-group","conversations":[\(sessionJSON)]}
+        """)
+        hub.on("GET", "/api/v1/sessions/box/conv-group/items", json: #"{"items":[],"history":"h1","has_more":false}"#)
+        let formatter = ISO8601DateFormatter()
+        let at = Date()
+        let firstAt = formatter.string(from: at.addingTimeInterval(-4))
+        let secondAt = formatter.string(from: at.addingTimeInterval(-3))
+        hub.on("GET", "/api/v1/assistant/conversations/conv-group/feed", json: """
+        {"items":[
+          {"id":"sent-a","conversation":"conv-group","at":"\(firstAt)","kind":"routed","ref":"task-a",
+           "body":{"from":"assistant","text":"First automated update"}},
+          {"id":"sent-b","conversation":"conv-group","at":"\(secondAt)","kind":"routed","ref":"task-b",
+           "body":{"from":"assistant","text":"Second automated update"}}
+        ],
+        "timeline_entries":[
+          {"id":"feed:sent-a","class_id":"settled_dispatch","eligibility":"movable",
+           "anchor":{"source_kind":"feed","item_id":"sent-a"}},
+          {"id":"feed:sent-b","class_id":"settled_dispatch","eligibility":"movable",
+           "anchor":{"source_kind":"feed","item_id":"sent-b"}}
+        ]}
+        """)
+        model.applySessions([MachineRef(group: group, id: "box"): [try JSON.decoder.decode(Session.self, from: Data(sessionJSON.utf8))]])
+        await model.refreshAssistant()
+        await model.loadInitial(key)
+        TasksStore.shared.forget()
+        defer { TasksStore.shared.forget() }
+
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        window.rootViewController = UIHostingController(
+            rootView: NavigationStack { ChatView(key: key, style: .assistant) }.environment(model))
+        window.isHidden = false
+        defer { window.isHidden = true }
+
+        func waitForElement(_ id: String, attempts: Int = 100) async -> RuntimeCLI.Element? {
+            for _ in 0..<attempts {
+                if let found = windowElements(window).first(where: { $0.id == id }) { return found }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            return windowElements(window).first(where: { $0.id == id })
+        }
+        let expandedValue = String(localized: "Expanded")
+        let collapsedValue = String(localized: "Collapsed")
+        func childRows() -> [RuntimeCLI.Element] {
+            let elements = windowElements(window)
+            let byID = elements.filter { $0.id == "sent-line" || $0.id == "exchange.routed" }
+            if !byID.isEmpty { return byID }
+            return elements.filter { [$0.label, $0.value].contains { $0.contains("automated update") } }
+        }
+        func visibleChildText() -> String {
+            windowElements(window)
+                .flatMap { [$0.label, $0.value] }
+                .filter { !$0.isEmpty }
+                .joined(separator: " | ")
+        }
+        var groupElement = try #require(await waitForElement("background-fold-group"),
+                                        "The formal ChatView did not render the background group")
+        #expect(groupElement.value == collapsedValue)
+        #expect(childRows().isEmpty)
+        #expect(!visibleChildText().contains("First automated update"))
+        #expect(!visibleChildText().contains("Second automated update"))
+
+        #expect(groupElement.object.accessibilityActivate())
+        try await Task.sleep(for: .milliseconds(350))
+        window.layoutIfNeeded()
+        groupElement = try #require(windowElements(window).first { $0.id == "background-fold-group" })
+        #expect(groupElement.value == expandedValue)
+        var children = childRows()
+        #expect(children.count == 2)
+        let childText = visibleChildText()
+        #expect(childText.contains("First automated update"))
+        #expect(childText.contains("Second automated update"))
+
+        #expect(groupElement.object.accessibilityActivate())
+        try await Task.sleep(for: .milliseconds(350))
+        window.layoutIfNeeded()
+        groupElement = try #require(windowElements(window).first { $0.id == "background-fold-group" })
+        #expect(groupElement.value == collapsedValue)
+        children = childRows()
+        #expect(children.isEmpty)
+        #expect(!visibleChildText().contains("First automated update"))
+        #expect(!visibleChildText().contains("Second automated update"))
+    }
+
+    @Test func expandedDispatchGroupRowsHaveUniqueFormalStackRowIDsBeforeAndAfterTap() throws {
+        let first = event("plan-a", 1, .plan, [:])
+        let second = event("plan-b", 2, .task, [:])
+        let entries = [entry(first), entry(second)]
+        let evidence = ChatLines.FeedEvidence(entries, enabled: true, pending: nil)
+        let policy = try disclosurePolicy(.collapsed)
+        let cards = [first, second].map(ChatLine.feed)
+        let closed = ChatLines.groupBackgroundActivity(cards, enabled: true, open: [], timelinePolicy: policy,
+                                                       timelineEntries: entries, feedEvidence: evidence)
+        let groupID = try groupID(closed)
+        func stackIDs(_ lines: [ChatLine]) -> [String] {
+            ChatLines.stackRows(lines: lines, placed: (before: [:], rest: []),
+                                undelivered: (before: [:], rest: [])).map(\.id)
+        }
+        let closedIDs = stackIDs(closed)
+        #expect(closedIDs == [groupID])
+        #expect(Set(closedIDs).count == closedIDs.count)
+        var open: Set<String> = []
+        flip(&open, groupID)
+        let opened = ChatLines.groupBackgroundActivity(cards, enabled: true, open: open, timelinePolicy: policy,
+                                                       timelineEntries: entries, feedEvidence: evidence)
+        let openedIDs = stackIDs(opened)
+        #expect(openedIDs.count == 3)
+        #expect(openedIDs.contains(groupID))
+        #expect(openedIDs.contains("feed-" + first.id))
+        #expect(openedIDs.contains("feed-" + second.id))
+        #expect(Set(openedIDs).count == openedIDs.count)
+    }
+
+    @Test func formalChatViewLateLeadingCardKeepsOpenGroupAndCollapsesOnce() async throws {
+        try automation(true)
+        defer { try? automation(false) }
+        let folder = FileManager.default.temporaryDirectory.appending(path: "chat-late-card-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let hub = FakeHub(), model = AppModel(stateFolder: folder)
+        model.linkHooksForTests = (transport: hub.client.transport!, socket: { SyncSocket() })
+        model.connectOnly(.demo)
+        model.forgetRestoredForTests()
+        model.apiForTests = hub.client
+        model.linksUpForTests = true
+        let group = try #require(model.hub?.group)
+        let key = SessionKey(group: group, machineID: "box", sessionID: "conv-late")
+        let sessionJSON = #"{"machine_id":"box","session_id":"conv-late","title":"Main","status":"idle","state":"idle","assistant":true,"manager":"assistant","cwd":"/tmp"}"#
+        hub.on("GET", "/api/v1/assistant", json: """
+        {"manager":"assistant","machine_id":"box","launcher":"runner","cwd":"/tmp","main":"conv-late","conversations":[\(sessionJSON)]}
+        """)
+        hub.on("GET", "/api/v1/sessions/box/conv-late/items", json: #"{"items":[],"history":"h1","has_more":false}"#)
+        let formatter = ISO8601DateFormatter()
+        let base = Date().addingTimeInterval(-3600)
+        let lateAt = formatter.string(from: base)
+        let firstAt = formatter.string(from: base.addingTimeInterval(1))
+        let secondAt = formatter.string(from: base.addingTimeInterval(2))
+        func card(_ itemID: String, _ planID: String, _ todoID: String, _ title: String, _ at: String) -> String {
+            """
+            {"id":"\(itemID)","conversation":"conv-late","at":"\(at)","kind":"plan","ref":"\(planID)",
+             "body":{"plan":{"id":"\(planID)","conversation":"conv-late","state":"started",
+               "tasks":[{"title":"\(title)","prompt":"p","machine":"box","cwd":"/tmp","todo_id":"\(todoID)"}]}}}
+            """
+        }
+        func meta(_ itemID: String) -> String {
+            """
+            {"id":"feed:\(itemID)","class_id":"settled_dispatch","eligibility":"movable",
+             "anchor":{"source_kind":"feed","item_id":"\(itemID)"}}
+            """
+        }
+        func feedJSON(_ cards: [(id: String, plan: String, todo: String, title: String, at: String)]) -> String {
+            let items = cards.map { card($0.id, $0.plan, $0.todo, $0.title, $0.at) }.joined(separator: ",")
+            let entries = cards.map { meta($0.id) }.joined(separator: ",")
+            return "{\"items\":[\(items)],\"timeline_entries\":[\(entries)]}"
+        }
+        let first = (id: "feed-a", plan: "plan-a", todo: "task-a", title: "Alpha task card", at: firstAt)
+        let second = (id: "feed-b", plan: "plan-b", todo: "task-b", title: "Beta task card", at: secondAt)
+        let late = (id: "feed-x", plan: "plan-x", todo: "task-x", title: "Late task card", at: lateAt)
+        let feedPath = "/api/v1/assistant/conversations/conv-late/feed"
+        hub.on("GET", feedPath, json: feedJSON([first, second]))
+        model.applySessions([MachineRef(group: group, id: "box"): [try JSON.decoder.decode(Session.self, from: Data(sessionJSON.utf8))]])
+        await model.refreshAssistant()
+        await model.loadInitial(key)
+        TasksStore.shared.forget()
+        defer { TasksStore.shared.forget() }
+        if let loaded = TasksStore.shared.load("conv-late", refreshTodos: false, api: hub.client) { await loaded.value }
+
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        window.rootViewController = UIHostingController(
+            rootView: NavigationStack { ChatView(key: key, style: .assistant) }.environment(model))
+        window.isHidden = false
+        defer { window.isHidden = true }
+
+        func waitForElement(_ id: String, attempts: Int = 100) async -> RuntimeCLI.Element? {
+            for _ in 0..<attempts {
+                if let found = windowElements(window).first(where: { $0.id == id }) { return found }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            return windowElements(window).first(where: { $0.id == id })
+        }
+        let expandedValue = String(localized: "Expanded")
+        let collapsedValue = String(localized: "Collapsed")
+        let cardIDs = ["dispatch.task.task-x", "dispatch.task.task-a", "dispatch.task.task-b"]
+        func childCards() -> [RuntimeCLI.Element] {
+            let elements = windowElements(window)
+            return cardIDs.compactMap { id in elements.first { $0.id == id } }
+        }
+        func waitForChildren(_ count: Int) async -> [RuntimeCLI.Element] {
+            for _ in 0..<100 {
+                let found = childCards()
+                if found.count == count { return found }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            return childCards()
+        }
+        var groupElement = try #require(await waitForElement("background-fold-group"),
+                                        "The formal ChatView did not render the task group")
+        #expect(groupElement.value == collapsedValue)
+        #expect(childCards().isEmpty)
+
+        #expect(groupElement.object.accessibilityActivate())
+        try await Task.sleep(for: .milliseconds(350))
+        window.layoutIfNeeded()
+        groupElement = try #require(windowElements(window).first { $0.id == "background-fold-group" })
+        #expect(groupElement.value == expandedValue)
+        var children = await waitForChildren(2)
+        #expect(children.count == 2)
+        #expect(children.contains { $0.id == "dispatch.task.task-a" })
+        #expect(children.contains { $0.id == "dispatch.task.task-b" })
+
+        hub.on("GET", feedPath, json: feedJSON([late, first, second]))
+        if let refreshed = TasksStore.shared.load("conv-late", refreshTodos: false, api: hub.client) {
+            await refreshed.value
+        }
+        try await Task.sleep(for: .milliseconds(350))
+        window.layoutIfNeeded()
+        groupElement = try #require(windowElements(window).first { $0.id == "background-fold-group" })
+        #expect(groupElement.value == expandedValue)
+        children = await waitForChildren(3)
+        #expect(children.count == 3)
+        #expect(children.map(\.id).sorted() == cardIDs.sorted())
+        let visibleText = windowElements(window).flatMap { [$0.label, $0.value] }.joined(separator: " | ")
+        #expect(visibleText.contains("Late task card"))
+        #expect(visibleText.contains("Alpha task card"))
+        #expect(visibleText.contains("Beta task card"))
+
+        #expect(groupElement.object.accessibilityActivate())
+        try await Task.sleep(for: .milliseconds(350))
+        window.layoutIfNeeded()
+        groupElement = try #require(windowElements(window).first { $0.id == "background-fold-group" })
+        #expect(groupElement.value == collapsedValue)
+        #expect(childCards().isEmpty)
+    }
+
+    @Test func formalChatViewExpandingTaskGroupThenMergingBackgroundReportShowsAllDetailsAndCollapsesOnce() async throws {
+        try await formalChatViewMixedGroupScenario(reportFirst: false)
+    }
+
+    @Test func formalChatViewExpandingBackgroundReportThenMergingTaskCardsShowsAllDetailsAndCollapsesOnce() async throws {
+        try await formalChatViewMixedGroupScenario(reportFirst: true)
+    }
+
+    private func formalChatViewMixedGroupScenario(reportFirst: Bool) async throws {
+        try automation(true)
+        defer { try? automation(false) }
+        let folder = FileManager.default.temporaryDirectory.appending(path: "chat-mixed-group-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let hub = FakeHub(), model = AppModel(stateFolder: folder)
+        model.linkHooksForTests = (transport: hub.client.transport!, socket: { SyncSocket() })
+        model.connectOnly(.demo)
+        model.forgetRestoredForTests()
+        model.apiForTests = hub.client
+        model.linksUpForTests = true
+        let group = try #require(model.hub?.group)
+        let key = SessionKey(group: group, machineID: "box", sessionID: "conv-mixed")
+        let sessionJSON = #"{"machine_id":"box","session_id":"conv-mixed","title":"Main","status":"idle","state":"idle","assistant":true,"manager":"assistant","cwd":"/tmp"}"#
+        hub.on("GET", "/api/v1/assistant", json: """
+        {"manager":"assistant","machine_id":"box","launcher":"runner","cwd":"/tmp","main":"conv-mixed","conversations":[\(sessionJSON)]}
+        """)
+        let formatter = ISO8601DateFormatter()
+        let base = Date().addingTimeInterval(-3600)
+        let firstAt = formatter.string(from: base.addingTimeInterval(1))
+        let secondAt = formatter.string(from: base.addingTimeInterval(2))
+        let reportAt = base.addingTimeInterval(3)
+        let reportFold = Fold(items: 2, tools: 0, thoughts: 0, until: reportAt, throughSeq: 8, throughID: "8#0",
+                              scope: "background", rounds: 1, categories: [FoldCategoryCount(kind: "patrol", count: 1)])
+        let reportItem = Item(id: "bg:5#0", seq: 5, ts: reportAt, role: "assistant", kind: .fold, fold: reportFold)
+        let detailPrompt = Item(id: "s6#0", seq: 6, ts: reportAt.addingTimeInterval(1), role: "user", kind: .text,
+                                text: "Background report detail prompt")
+        let detailAnswer = Item(id: "s7#0", seq: 7, ts: reportAt.addingTimeInterval(2), role: "assistant", kind: .text,
+                                text: "Background report detail answer")
+        let reportJSON = String(decoding: try JSON.encoder.encode([reportItem]), as: UTF8.self)
+        let detailsJSON = String(decoding: try JSON.encoder.encode([detailPrompt, detailAnswer]), as: UTF8.self)
+        var reportVisible = reportFirst
+        let itemsPath = "/api/v1/sessions/box/conv-mixed/items"
+        hub.on("GET", itemsPath) { request in
+            if request.query["from_seq"] != nil {
+                return Data("{\"items\":\(detailsJSON),\"more\":false,\"to_seq\":8,\"history\":\"h1\"}".utf8)
+            }
+            if reportVisible {
+                return Data("{\"items\":\(reportJSON),\"history\":\"h1\",\"has_more\":false}".utf8)
+            }
+            return Data(#"{"items":[],"history":"h1","has_more":false}"#.utf8)
+        }
+        func card(_ itemID: String, _ planID: String, _ todoID: String, _ title: String, _ at: String) -> String {
+            """
+            {"id":"\(itemID)","conversation":"conv-mixed","at":"\(at)","kind":"plan","ref":"\(planID)",
+             "body":{"plan":{"id":"\(planID)","conversation":"conv-mixed","state":"started",
+               "tasks":[{"title":"\(title)","prompt":"p","machine":"box","cwd":"/tmp","todo_id":"\(todoID)"}]}}}
+            """
+        }
+        func meta(_ itemID: String) -> String {
+            """
+            {"id":"feed:\(itemID)","class_id":"settled_dispatch","eligibility":"movable",
+             "anchor":{"source_kind":"feed","item_id":"\(itemID)"}}
+            """
+        }
+        func feedJSON(_ cards: [(id: String, plan: String, todo: String, title: String, at: String)]) -> String {
+            let items = cards.map { card($0.id, $0.plan, $0.todo, $0.title, $0.at) }.joined(separator: ",")
+            let entries = cards.map { meta($0.id) }.joined(separator: ",")
+            return "{\"items\":[\(items)],\"timeline_entries\":[\(entries)]}"
+        }
+        let first = (id: "feed-a", plan: "plan-a", todo: "task-a", title: "Alpha task card", at: firstAt)
+        let second = (id: "feed-b", plan: "plan-b", todo: "task-b", title: "Beta task card", at: secondAt)
+        var feedVisible = !reportFirst
+        let feedPath = "/api/v1/assistant/conversations/conv-mixed/feed"
+        hub.on("GET", feedPath) { _ in
+            Data((feedVisible ? feedJSON([first, second]) : #"{"items":[],"timeline_entries":[]}"#).utf8)
+        }
+        model.applySessions([MachineRef(group: group, id: "box"): [try JSON.decoder.decode(Session.self, from: Data(sessionJSON.utf8))]])
+        await model.refreshAssistant()
+        await model.loadInitial(key)
+        TasksStore.shared.forget()
+        defer { TasksStore.shared.forget() }
+        if let loaded = TasksStore.shared.load("conv-mixed", refreshTodos: false, api: hub.client) { await loaded.value }
+
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        window.rootViewController = UIHostingController(
+            rootView: NavigationStack { ChatView(key: key, style: .assistant) }.environment(model))
+        window.isHidden = false
+        defer { window.isHidden = true }
+
+        func waitForElement(_ id: String, attempts: Int = 100) async -> RuntimeCLI.Element? {
+            for _ in 0..<attempts {
+                if let found = windowElements(window).first(where: { $0.id == id }) { return found }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            return windowElements(window).first(where: { $0.id == id })
+        }
+        func waitForChildIDs(_ ids: [String], attempts: Int = 100) async -> [String] {
+            for _ in 0..<attempts {
+                let present = Set(windowElements(window).map(\.id))
+                if ids.allSatisfy({ present.contains($0) }) { return ids.filter { present.contains($0) } }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            let present = Set(windowElements(window).map(\.id))
+            return ids.filter { present.contains($0) }
+        }
+        let detailPromptText = "Background report detail prompt"
+        let detailAnswerText = "Background report detail answer"
+        let cardIDs = ["dispatch.task.task-a", "dispatch.task.task-b"]
+        func childCards() -> [String] {
+            let present = Set(windowElements(window).map(\.id))
+            return cardIDs.filter { present.contains($0) }
+        }
+        func visibleText() -> String {
+            windowElements(window).flatMap { [$0.label, $0.value] }.filter { !$0.isEmpty }.joined(separator: " | ")
+        }
+        func hasReportDetails() -> Bool {
+            let text = visibleText()
+            return text.contains(detailPromptText) && text.contains(detailAnswerText)
+        }
+        func waitForDetails() async -> Bool {
+            for _ in 0..<100 {
+                if hasReportDetails() { return true }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            return hasReportDetails()
+        }
+        func waitForMixedGroup() async -> Bool {
+            for _ in 0..<100 {
+                if childCards().count == cardIDs.count, hasReportDetails() { return true }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            return childCards().count == cardIDs.count && hasReportDetails()
+        }
+        let expandedValue = String(localized: "Expanded")
+        let collapsedValue = String(localized: "Collapsed")
+
+        var groupElement = try #require(await waitForElement("background-fold-group"),
+                                        "The formal ChatView did not render the group")
+        #expect(groupElement.value == collapsedValue)
+        #expect(childCards().isEmpty)
+        #expect(!hasReportDetails())
+
+        if reportFirst {
+            let loaded = await model.expandBackgroundFold(key, reportItem)
+            #expect(loaded != nil)
+            #expect(groupElement.object.accessibilityActivate())
+            try await Task.sleep(for: .milliseconds(350))
+            window.layoutIfNeeded()
+            groupElement = try #require(windowElements(window).first { $0.id == "background-fold-group" })
+            #expect(groupElement.value == expandedValue)
+            #expect(await waitForDetails())
+            #expect(childCards().isEmpty)
+
+            feedVisible = true
+            if let refreshed = TasksStore.shared.load("conv-mixed", refreshTodos: false, api: hub.client) {
+                await refreshed.value
+            }
+        } else {
+            let loaded = await model.expandBackgroundFold(key, reportItem)
+            #expect(loaded != nil)
+            #expect(groupElement.object.accessibilityActivate())
+            try await Task.sleep(for: .milliseconds(350))
+            window.layoutIfNeeded()
+            groupElement = try #require(windowElements(window).first { $0.id == "background-fold-group" })
+            #expect(groupElement.value == expandedValue)
+            let cards = await waitForChildIDs(cardIDs)
+            #expect(cards.count == cardIDs.count)
+            #expect(!hasReportDetails())
+
+            reportVisible = true
+            await model.loadInitial(key)
+        }
+
+        #expect(await waitForMixedGroup(), "The mixed group must show the report details and both task cards together")
+        try await Task.sleep(for: .milliseconds(350))
+        window.layoutIfNeeded()
+        groupElement = try #require(windowElements(window).first { $0.id == "background-fold-group" })
+        #expect(groupElement.value == expandedValue)
+        #expect(Set(childCards()) == Set(cardIDs))
+        let mixedText = visibleText()
+        #expect(mixedText.contains(detailPromptText))
+        #expect(mixedText.contains(detailAnswerText))
+        #expect(mixedText.contains("Alpha task card"))
+        #expect(mixedText.contains("Beta task card"))
+        let visibleIDs = windowElements(window).map(\.id).filter { $0 == "background-fold-group" || $0.hasPrefix("dispatch.task.") }
+        #expect(visibleIDs.count == 3)
+        #expect(Set(visibleIDs).count == visibleIDs.count)
+        let promptOccurrences = mixedText.components(separatedBy: detailPromptText).count - 1
+        let answerOccurrences = mixedText.components(separatedBy: detailAnswerText).count - 1
+        #expect(promptOccurrences == 1)
+        #expect(answerOccurrences == 1)
+
+        #expect(groupElement.object.accessibilityActivate())
+        try await Task.sleep(for: .milliseconds(350))
+        window.layoutIfNeeded()
+        groupElement = try #require(windowElements(window).first { $0.id == "background-fold-group" })
+        #expect(groupElement.value == collapsedValue)
+        #expect(childCards().isEmpty)
+        #expect(!hasReportDetails())
+        #expect(!visibleText().contains("Alpha task card"))
+        #expect(!visibleText().contains("Beta task card"))
+    }
+
+    @Test func lateLeadingFeedCardKeepsOpenGroupWithUniqueStackRowIDs() throws {
+        let first = event("plan-a", 1, .plan, [:])
+        let second = event("task-b", 2, .task, [:])
+        let late = event("task-x", 0, .task, [:])
+        let entries = [entry(first), entry(second), entry(late)]
+        let evidence = ChatLines.FeedEvidence(entries, enabled: true, pending: nil)
+        let policy = try disclosurePolicy(.collapsed)
+        func stackIDs(_ lines: [ChatLine]) -> [String] {
+            ChatLines.stackRows(lines: lines, placed: (before: [:], rest: []),
+                                undelivered: (before: [:], rest: [])).map(\.id)
+        }
+        var open: Set<String> = ["feed-group-" + first.id]
+        let before = ChatLines.groupBackgroundActivity([ChatLine.feed(first), ChatLine.feed(second)],
+                                                       enabled: true, open: open, timelinePolicy: policy,
+                                                       timelineEntries: entries, feedEvidence: evidence)
+        let beforeGroupID = try groupID(before)
+        #expect(beforeGroupID == "feed-group-" + first.id)
+        let beforeIDs = stackIDs(before)
+        #expect(Set(beforeIDs) == Set(["feed-group-" + first.id, "feed-" + first.id, "feed-" + second.id]))
+        #expect(beforeIDs.count == 3)
+        #expect(Set(beforeIDs).count == beforeIDs.count)
+
+        let after = ChatLines.groupBackgroundActivity([ChatLine.feed(late), ChatLine.feed(first), ChatLine.feed(second)],
+                                                      enabled: true, open: open, timelinePolicy: policy,
+                                                      timelineEntries: entries, feedEvidence: evidence)
+        let afterIDs = stackIDs(after)
+        let afterGroupID = try groupID(after)
+        #expect(afterGroupID == "feed-group-" + late.id)
+        #expect(Set(afterIDs) == Set(["feed-group-" + late.id, "feed-" + late.id, "feed-" + first.id, "feed-" + second.id]))
+        #expect(afterIDs.count == 4)
+        #expect(Set(afterIDs).count == afterIDs.count)
+
+        let keys = ChatLines.groupDisclosureKeys(id: "feed-group-" + late.id, members: [.feed(late), .feed(first), .feed(second)])
+        #expect(keys.contains("feed-group-" + first.id))
+        open.subtract(keys)
+        let collapsed = ChatLines.groupBackgroundActivity([ChatLine.feed(late), ChatLine.feed(first), ChatLine.feed(second)],
+                                                          enabled: true, open: open, timelinePolicy: policy,
+                                                          timelineEntries: entries, feedEvidence: evidence)
+        let collapsedGroupID = try groupID(collapsed)
+        #expect(collapsedGroupID == "feed-group-" + late.id)
+        #expect(Set(stackIDs(collapsed)) == ["feed-group-" + late.id])
+        #expect(Set(stackIDs(collapsed)).count == stackIDs(collapsed).count)
+    }
+
+    @Test func disclosureRegroupKeepsMembersStableAcrossTapAndNewAdjacentCards() throws {
+        let expanded = try disclosurePolicy(.expanded)
+        let collapsed = try disclosurePolicy(.collapsed)
+        let member = event("plan-member", 1, .plan, [:])
+        let adjacent = event("task-adjacent", 2, .task, [:])
+        let groupEntries = [entry(member), entry(adjacent)]
+        let groupEvidence = ChatLines.FeedEvidence(groupEntries, enabled: true, pending: nil)
+
+        func existingGroup() -> ChatLine {
+            let members: [BackgroundFoldMember] = [.feed(member)]
+            return ChatLine.backgroundGroup(id: "existing-group", members: members, live: false,
+                                            summary: BackgroundFoldSummary.make(members: members, live: false))
+        }
+        func child(_ item: FeedItem) -> ChatLine {
+            var line = ChatLine.feed(item)
+            line.inFoldedRound = true
+            return line
+        }
+        func render(_ lines: [ChatLine], _ policy: UIPlacementTimelinePolicy,
+                    open: Set<String> = [], entries: [TimelineEntryMeta]? = nil,
+                    evidence: ChatLines.FeedEvidence? = nil) -> [ChatLine] {
+            ChatLines.groupBackgroundActivity(lines, enabled: true, open: open, timelinePolicy: policy,
+                                              timelineEntries: entries ?? groupEntries, feedEvidence: evidence ?? groupEvidence)
+        }
+        func groups(_ lines: [ChatLine]) -> [(id: String, members: [String], total: Int)] {
+            lines.compactMap { line in
+                guard case .backgroundGroup(let id, let members, _, let summary) = line.content else { return nil }
+                let memberIDs: [String] = members.compactMap { member in
+                    if case .feed(let item) = member { return item.id }
+                    return nil
+                }
+                return (id, memberIDs, summary.total)
+            }
+        }
+        func childCards(_ lines: [ChatLine]) -> [String] {
+            lines.compactMap { line in
+                guard line.inFoldedRound, case .feed(let item) = line.content else { return nil }
+                return item.id
+            }
+        }
+        func uniqueIDs(_ lines: [ChatLine]) -> Bool {
+            let ids = lines.map(\.id)
+            return Set(ids).count == ids.count
+        }
+
+        // Membership and header count do not depend on the disclosure default or on a tap. Opening only draws or
+        // hides the same child rows, in either adjacency order.
+        for policy in [expanded, collapsed] {
+            for order in ["after", "before"] {
+                let input = order == "after"
+                    ? [existingGroup(), child(member), ChatLine.feed(adjacent)]
+                    : [ChatLine.feed(adjacent), existingGroup(), child(member)]
+                let expectedMembers = order == "after" ? [member.id, adjacent.id] : [adjacent.id, member.id]
+                var open: Set<String> = []
+                let initial = render(input, policy, open: open)
+                let initialGroup = try #require(groups(initial).first, "\(order)")
+                #expect(initialGroup.id == "existing-group", "\(order)")
+                #expect(initialGroup.members == expectedMembers, "\(order)")
+                #expect(initialGroup.total == expectedMembers.count, "\(order)")
+                let initialOpen = ChatLines.disclosureOpen(initialGroup.id, open: open, openAll: false,
+                                                           timelinePolicy: policy, phoneProcess: false)
+                #expect(childCards(initial) == (initialOpen ? expectedMembers : []), "\(order)")
+                #expect(uniqueIDs(initial), "\(order)")
+
+                flip(&open, initialGroup.id)
+                let afterTap = render(input, policy, open: open)
+                let afterGroup = try #require(groups(afterTap).first, "\(order)")
+                #expect(afterGroup.id == initialGroup.id, "\(order)")
+                #expect(afterGroup.members == expectedMembers, "\(order)")
+                #expect(afterGroup.total == expectedMembers.count, "\(order)")
+                let afterOpen = ChatLines.disclosureOpen(initialGroup.id, open: open, openAll: false,
+                                                         timelinePolicy: policy, phoneProcess: false)
+                #expect(afterOpen == !initialOpen, "\(order)")
+                #expect(childCards(afterTap) == (afterOpen ? expectedMembers : []), "\(order)")
+                #expect(afterGroup.members.count == childCards(afterTap).count || !afterOpen, "\(order)")
+                #expect(uniqueIDs(afterTap), "\(order)")
+
+                flip(&open, initialGroup.id)
+                let again = render(input, policy, open: open)
+                #expect(groups(again).first?.members == expectedMembers, "\(order)")
+                #expect(childCards(again) == (initialOpen ? expectedMembers : []), "\(order)")
+                #expect(uniqueIDs(again), "\(order)")
+            }
+        }
+
+        // A new dispatch group header has its own stable id, never the first child's feed-<id> row id.
+        let fresh = render([ChatLine.feed(member), ChatLine.feed(adjacent)], expanded)
+        let freshGroup = try #require(groups(fresh).first)
+        #expect(freshGroup.id == "feed-group-" + member.id)
+        #expect(freshGroup.members == [member.id, adjacent.id])
+        #expect(childCards(fresh) == [member.id, adjacent.id])
+        #expect(!fresh.contains { $0.id == freshGroup.id && $0.inFoldedRound })
+        #expect(uniqueIDs(fresh))
+
+        // An expanded group meets an adjacent unfinished/ineligible card: the card stays direct and no card is lost.
+        let unfinished = event("plan-unfinished", 3, .plan, ["needs_user": .bool(true)])
+        let unfinishedEntries = groupEntries + [entry(unfinished, classId: .activeTaskCard,
+                                                  eligibility: .lockedOutside, lock: .failureOrAlert)]
+        let unfinishedEvidence = ChatLines.FeedEvidence(unfinishedEntries, enabled: true, pending: nil)
+        let withUnfinished = render([existingGroup(), child(member), ChatLine.feed(unfinished)], expanded,
+                                    entries: unfinishedEntries, evidence: unfinishedEvidence)
+        let unfinishedGroup = try #require(groups(withUnfinished).first)
+        #expect(unfinishedGroup.members == [member.id])
+        #expect(childCards(withUnfinished) == [member.id])
+        #expect(feedIDs(withUnfinished).contains(unfinished.id))
+        #expect(uniqueIDs(withUnfinished))
+
+        // A same-day eligible card next to the open group joins it deterministically and both children draw.
+        let sameDay = event("task-sameday", 4, .task, [:])
+        let sameDayEntries = groupEntries + [entry(sameDay)]
+        let sameDayEvidence = ChatLines.FeedEvidence(sameDayEntries, enabled: true, pending: nil)
+        let withSameDay = render([existingGroup(), child(member), ChatLine.feed(sameDay)], expanded,
+                                 entries: sameDayEntries, evidence: sameDayEvidence)
+        let sameDayGroup = try #require(groups(withSameDay).first)
+        #expect(sameDayGroup.id == "existing-group")
+        #expect(sameDayGroup.members == [member.id, sameDay.id])
+        #expect(sameDayGroup.total == 2)
+        #expect(childCards(withSameDay) == [member.id, sameDay.id])
+        #expect(uniqueIDs(withSameDay))
+
+        // A day divider between them keeps the existing group intact and leaves the next day's card visible on its own
+        // side of the divider (either direct or as the member of its own new group), never lost or merged across days.
+        let divider = ChatLine.day(Date(timeIntervalSince1970: 1_700_000_000))
+        let acrossDay = render([existingGroup(), child(member), divider, ChatLine.feed(sameDay)], expanded,
+                               entries: sameDayEntries, evidence: sameDayEvidence)
+        let acrossGroups = groups(acrossDay)
+        let acrossGroup = try #require(acrossGroups.first)
+        #expect(acrossGroup.id == "existing-group")
+        #expect(acrossGroup.members == [member.id])
+        #expect(acrossGroup.total == 1)
+        #expect(acrossDay.contains { $0.id == divider.id })
+        let acrossDayGroup = acrossGroups.first { $0.members.contains(sameDay.id) }
+        if let acrossDayGroup {
+            #expect(acrossDayGroup.members == [sameDay.id])
+            #expect(acrossDayGroup.total == 1)
+        } else {
+            #expect(feedIDs(acrossDay).contains(sameDay.id))
+        }
+        #expect(childCards(acrossDay) == [member.id, sameDay.id])
+        for group in acrossGroups {
+            #expect(group.members.count == group.total)
+        }
+        #expect(acrossGroups.reduce(0) { $0 + $1.total } == childCards(acrossDay).count)
+        #expect(uniqueIDs(acrossDay))
+    }
+
+    @Test func backgroundFoldSummaryCountsActualMemberTypes() throws {
+        let forward = event("forward", 1, .routed,
+                            ["from": .string("assistant"), "todo_forward_status": .string("forwarded"),
+                             "text": .string("Forwarded update")])
+        let routed = event("routed", 2, .routed,
+                           ["from": .string("assistant"), "text": .string("Routed update")])
+        let plan = event("plan", 3, .plan, [:])
+        let task = event("task", 4, .task, [:])
+        let entries = [entry(forward, classId: .inboxAutoForward), entry(routed), entry(plan), entry(task)]
+        let evidence = ChatLines.FeedEvidence(entries, enabled: true, pending: nil)
+        let lines = ChatLines.groupBackgroundActivity([forward, routed, plan, task].map(ChatLine.feed),
+                                                      enabled: true, timelineEntries: entries,
+                                                      feedEvidence: evidence)
+        let group = try #require(lines.first { if case .backgroundGroup = $0.content { true } else { false } })
+        guard case .backgroundGroup(_, let members, _, let summary) = group.content else {
+            Issue.record("Expected a mixed background group")
+            return
+        }
+        #expect(members.count == 4)
+        #expect(summary.total == 4)
+        #expect(summary.parts == [
+            .init(category: .notice, count: 2),
+            .init(category: .autoForward, count: 1),
+            .init(category: .autoRouted, count: 1),
+        ])
+
+        var round = ChatLine.supervision(id: "round", lines: [], live: false)
+        round.backgroundCategory = .conversation
+        var server = Item(id: "fold", seq: 5, role: "assistant", kind: .text, text: "")
+        server.fold = Fold(items: 3, tools: 0, thoughts: 0, until: nil, throughSeq: 5, throughID: "fold",
+                           scope: "background", rounds: 3,
+                           categories: [FoldCategoryCount(kind: "patrol", count: 2),
+                                        FoldCategoryCount(kind: "scheduled_task", count: 1)])
+        let direct = BackgroundFoldSummary.make(
+            members: [.round(round), .serverFold(server), .feed(forward), .feed(routed), .feed(plan), .feed(task)],
+            live: false)
+        #expect(direct.total == 8)
+        #expect(direct.parts == [
+            .init(category: .conversation, count: 1),
+            .init(category: .patrol, count: 2),
+            .init(category: .scheduledTask, count: 1),
+            .init(category: .notice, count: 2),
+            .init(category: .autoForward, count: 1),
+            .init(category: .autoRouted, count: 1),
+        ])
+    }
+}
+
+@MainActor
+private struct BackgroundDisclosureHarness: View {
+    var id: String
+    var policy: UIPlacementTimelinePolicy
+    @State private var open: Set<String> = []
+
+    var body: some View {
+        let isOpen = ChatLines.disclosureOpen(id, open: open, openAll: false,
+                                              timelinePolicy: policy, phoneProcess: false)
+        BackgroundFoldGroupRow(summary: "2 items", live: false, open: isOpen, toggle: {
+            if open.contains(id) { open.remove(id) } else { open.insert(id) }
+        }, onOpen: {})
+    }
+}
+
+/// Fixed-seed state-machine properties and real production-policy mutants for the main-chat dispatch timeline
+/// (REVIEW.md:56-61): terminal hand-off badges and closed wording, monotonic day dividers, and settled dispatch
+/// folding. Each mutant substitutes a policy value into the real production function and must be caught by the
+/// independent oracle.
+@MainActor
+struct ChatDispatchTimelinePropertyTests {
+    private struct SeededGenerator {
+        private var state: UInt64
+
+        init(seed: UInt64) {
+            state = seed == 0 ? 0x9E37_79B9_7F4A_7C15 : seed
+        }
+
+        mutating func next() -> UInt64 {
+            state &+= 0x9E37_79B9_7F4A_7C15
+            var value = state
+            value = (value ^ (value >> 30)) &* 0xBF58_476D_1CE4_E5B9
+            value = (value ^ (value >> 27)) &* 0x94D0_49BB_1331_11EB
+            return value ^ (value >> 31)
+        }
+
+        mutating func int(_ upper: Int) -> Int {
+            Int(next() % UInt64(upper))
+        }
+
+        mutating func bool() -> Bool {
+            next() & 1 == 0
+        }
+    }
+
+    private enum ClosedTodoCase: CaseIterable {
+        case plainDone, cancelledDone, failedStartError, failedStartView, open
+    }
+
+    private enum MetaVariant: CaseIterable, Equatable {
+        case settledMovable, settledLocked, activeLocked, missing, wrongClass, wrongSource, conflict
+    }
+
+    private enum BodyVariant: CaseIterable, Equatable {
+        case clean, doneState, stillRunning, needsUser, ownerAction, ownerQuoted, ownerSubscribed,
+             ownerReferenced, ownerReference, stateWorking, failedState, interruptedState, pendingCard,
+             receiptError, interruptedFlag
+
+        var fields: [String: JSONValue] {
+            switch self {
+            case .clean: return [:]
+            case .doneState: return ["state": .string("done")]
+            case .stillRunning: return ["still_running": .bool(true)]
+            case .needsUser: return ["needs_user": .bool(true)]
+            case .ownerAction: return ["owner_action": .bool(true)]
+            case .ownerQuoted: return ["owner_quoted": .bool(true)]
+            case .ownerSubscribed: return ["owner_subscribed": .bool(true)]
+            case .ownerReferenced: return ["owner_referenced": .bool(true)]
+            case .ownerReference: return ["owner_reference": .string("owner")]
+            case .stateWorking: return ["state": .string("working")]
+            case .failedState: return ["state": .string("failed")]
+            case .interruptedState: return ["state": .string("interrupted")]
+            case .pendingCard: return ["card": .object([:])]
+            case .receiptError: return ["error": .string("boom")]
+            case .interruptedFlag: return ["interrupted": .bool(true)]
+            }
+        }
+
+        var safe: Bool {
+            self == .clean || self == .doneState
+        }
+    }
+
+    private func oracleShowsWakeBadge(_ meta: DispatchHandoffCard.Meta) -> Bool {
+        switch meta {
+        case .covered, .waitingPrerequisites, .closedEarly, .closed, .gone, .failed:
+            return false
+        case .agent(_, let state, let limit, let autoResumes):
+            if limit { return autoResumes }
+            switch state {
+            case .needsYou, .working, .waiting, .notStarted: return true
+            case .unread, .followup, .done, .failed: return false
+            }
+        case .interrupted:
+            return false
+        case .starting, .placementWait:
+            return true
+        }
+    }
+
+    private func oracleNeverStartedEvidence(_ kind: ClosedTodoCase) -> Bool {
+        switch kind {
+        case .failedStartError, .failedStartView: return true
+        case .plainDone, .cancelledDone, .open: return false
+        }
+    }
+
+    private func oracleClosedMeta(_ kind: ClosedTodoCase) -> DispatchHandoffCard.Meta {
+        switch kind {
+        case .plainDone, .cancelledDone: return .closed
+        case .failedStartError, .failedStartView: return .closedEarly
+        case .open: return .starting
+        }
+    }
+
+    private func makeTodo(_ kind: ClosedTodoCase, at: Date) -> (TodoItem, TodoSummary?) {
+        switch kind {
+        case .plainDone:
+            return (TodoItem(id: "t", title: "T", doneAt: at), nil)
+        case .cancelledDone:
+            return (TodoItem(id: "t", title: "T", doneAt: at, cancelledAt: at), nil)
+        case .failedStartError:
+            return (TodoItem(id: "t", title: "T", doneAt: at, startError: "offline"), nil)
+        case .failedStartView:
+            return (TodoItem(id: "t", title: "T", doneAt: at),
+                    TodoSummary(phase: .working, section: .working, reason: .failedStart))
+        case .open:
+            return (TodoItem(id: "t", title: "T"), nil)
+        }
+    }
+
+    private func makeEntries(_ variant: MetaVariant, item: FeedItem) -> [TimelineEntryMeta] {
+        let target = TimelineItemID(item.id)
+        func meta(_ suffix: String, _ classId: TimelineEntryClass, _ eligibility: TimelineEligibility,
+                  _ lock: TimelineLockReason? = nil, source: TimelineSourceKind = .feed,
+                  itemId: TimelineItemID? = target) -> TimelineEntryMeta {
+            let anchor: TimelineAnchor
+            if let itemId {
+                anchor = TimelineAnchor(sourceKind: source, itemId: itemId)
+            } else {
+                anchor = TimelineAnchor(sourceKind: .transcript, seq: 1, throughSeq: 1)
+            }
+            return TimelineEntryMeta(id: TimelineEntryID("meta:" + item.id + ":" + suffix),
+                                     classId: classId, eligibility: eligibility, lockReason: lock, anchor: anchor)
+        }
+        switch variant {
+        case .settledMovable:
+            return [meta("a", .settledDispatch, .movable)]
+        case .settledLocked:
+            return [meta("a", .settledDispatch, .lockedOutside, .pending)]
+        case .activeLocked:
+            return [meta("a", .activeTaskCard, .lockedOutside, .failureOrAlert)]
+        case .missing:
+            return []
+        case .wrongClass:
+            return [meta("a", .protected, .lockedOutside, .ownerContent)]
+        case .wrongSource:
+            return [meta("a", .settledDispatch, .movable, source: .transcript, itemId: nil)]
+        case .conflict:
+            return [meta("a", .settledDispatch, .movable),
+                    meta("b", .activeTaskCard, .lockedOutside, .failureOrAlert)]
+        }
+    }
+
+    private func foldOutcome(_ cards: [FeedItem], entries: [TimelineEntryMeta],
+                             policy: UIPlacementTimelinePolicy?,
+                             feedEvidence: ChatLines.FeedEvidence?) -> (direct: Set<String>, grouped: Set<String>) {
+        let lines = ChatLines.groupBackgroundActivity(cards.map(ChatLine.feed), enabled: true,
+                                                      timelinePolicy: policy, timelineEntries: entries,
+                                                      feedEvidence: feedEvidence)
+        var direct: Set<String> = []
+        var grouped: Set<String> = []
+        for line in lines {
+            switch line.content {
+            case .feed(let item) where !line.inFoldedRound:
+                direct.insert(item.id)
+            case .backgroundGroup(_, let members, _, _):
+                for member in members {
+                    if case .feed(let item) = member { grouped.insert(item.id) }
+                }
+            default:
+                break
+            }
+        }
+        return (direct, grouped)
+    }
+
+    private func differs(_ outcome: (direct: Set<String>, grouped: Set<String>),
+                         expectedDirect: Set<String>, expectedGrouped: Set<String>) -> Bool {
+        outcome.direct != expectedDirect || outcome.grouped != expectedGrouped
+    }
+
+    @Test func fixedSeedWakeBadgePolicyMatchesOracleAndCatchesTerminalMutant() throws {
+        var rng = SeededGenerator(seed: 0xC0FF_EE20_2612_29)
+        let mutant = DispatchHandoffCard.Policy(hidesTerminalWakeBadge: false)
+        let at = Date(timeIntervalSince1970: 1_700_000_000)
+        let entry = DispatchedTasks.Entry(id: "plan:p:0", todoID: "task", title: "Generate the report",
+                                          wake: "active", machineID: "box", sessionID: "s1")
+        let open = TodoItem(id: "task", title: "Generate the report")
+        let done = TodoItem(id: "task", title: "Generate the report", doneAt: at)
+        let failed = TodoItem(id: "task", title: "Generate the report", doneAt: at, startError: "offline")
+        func session(_ state: String, status: String = "idle", extra: String = "") throws -> Session {
+            let json = #"{"machine_id":"box","session_id":"s1","title":"Agent","cwd":"/code","status":"\#(status)","state":"\#(state)"\#(extra)}"#
+            return try JSON.decoder.decode(Session.self, from: Data(json.utf8))
+        }
+        struct Phase {
+            var name: String
+            var todo: TodoItem
+            var session: Session?
+            var expectedState: TaskState?
+            var limit: Bool
+            var autoResumes: Bool
+            var closedBeforeStarted: Bool?
+            var badge: Bool
+        }
+        let running = Phase(name: "running", todo: open, session: try session("working", status: "working"),
+                            expectedState: .working, limit: false, autoResumes: false,
+                            closedBeforeStarted: nil, badge: true)
+        let needsConfirmation = Phase(name: "needsConfirmation", todo: open,
+                                      session: try session("needs_you", status: "blocked"),
+                                      expectedState: .needsYou, limit: false, autoResumes: false,
+                                      closedBeforeStarted: nil, badge: true)
+        let branches: [Phase] = [
+            Phase(name: "unreadFinished", todo: open, session: try session("unread", status: "done"),
+                  expectedState: .unread, limit: false, autoResumes: false,
+                  closedBeforeStarted: nil, badge: false),
+            Phase(name: "doneFinished", todo: done, session: try session("idle"),
+                  expectedState: .done, limit: false, autoResumes: false,
+                  closedBeforeStarted: nil, badge: false),
+            Phase(name: "usageLimitAutoResume", todo: open,
+                  session: try session("idle", extra: #","turn_error":"You've hit your usage limit.","turn_error_kind":"usage_limit","turn_error_resumes":true"#),
+                  expectedState: .followup, limit: true, autoResumes: true,
+                  closedBeforeStarted: nil, badge: true),
+            Phase(name: "usageLimitStopped", todo: open,
+                  session: try session("idle", extra: #","turn_error":"You've hit your usage limit.","turn_error_kind":"usage_limit""#),
+                  expectedState: .followup, limit: true, autoResumes: false,
+                  closedBeforeStarted: nil, badge: false),
+            Phase(name: "closed", todo: done, session: nil, expectedState: nil, limit: false,
+                  autoResumes: false, closedBeforeStarted: false, badge: false),
+            Phase(name: "closedEarly", todo: failed, session: nil, expectedState: nil, limit: false,
+                  autoResumes: false, closedBeforeStarted: true, badge: false),
+        ]
+        var checked = 0
+        var mutantCaught = 0
+        for trial in 0..<120 {
+            let branch = branches[rng.int(branches.count)]
+            let phases = [running, needsConfirmation, branch]
+            for phase in phases {
+                let meta: DispatchHandoffCard.Meta
+                if let session = phase.session {
+                    meta = DispatchHandoffCard.agentMeta(todo: phase.todo, session: session)
+                    guard case .agent(_, let state, let limit, let autoResumes) = meta else {
+                        Issue.record("Expected an Agent card for \(phase.name) on trial \(trial)"); continue
+                    }
+                    #expect(state == phase.expectedState)
+                    #expect(limit == phase.limit)
+                    #expect(autoResumes == phase.autoResumes)
+                } else {
+                    meta = DispatchHandoffCard.resolveUnstartedMeta(
+                        entry: entry, todo: phase.todo, view: nil, superseded: nil, startFailureCard: nil,
+                        fallbackFailure: nil, sync: .init(loaded: true),
+                        closedBeforeAgentStarted: phase.closedBeforeStarted)
+                    let expected: DispatchHandoffCard.Meta = phase.closedBeforeStarted == true ? .closedEarly : .closed
+                    #expect(meta == expected)
+                }
+                let expected = phase.badge
+                #expect(oracleShowsWakeBadge(meta) == expected)
+                #expect(DispatchHandoffCardBody.showsWakeBadge(for: meta) == expected)
+                if DispatchHandoffCardBody.showsWakeBadge(for: meta, policy: mutant) != expected {
+                    mutantCaught += 1
+                }
+                checked += 1
+            }
+        }
+
+        let terminalMetas: [DispatchHandoffCard.Meta] = [
+            .closed, .closedEarly, .gone, .failed("Didn't start"),
+            .agent(at: nil, state: .unread, limit: false, autoResumes: false),
+            .agent(at: nil, state: .followup, limit: false, autoResumes: false),
+            .agent(at: nil, state: .done, limit: false, autoResumes: false),
+            .agent(at: nil, state: .failed, limit: true, autoResumes: false),
+            .interrupted(at: nil, reason: "Overloaded"),
+        ]
+        for meta in terminalMetas {
+            let expected = oracleShowsWakeBadge(meta)
+            #expect(DispatchHandoffCardBody.showsWakeBadge(for: meta) == expected)
+            if DispatchHandoffCardBody.showsWakeBadge(for: meta, policy: mutant) != expected {
+                mutantCaught += 1
+            }
+            checked += 1
+        }
+
+        #expect(checked > 0)
+        #expect(mutantCaught > 0)
+    }
+
+    @Test func fixedSeedClosedMetaMatchesOracleAndCatchesNoEvidenceMutant() {
+        var rng = SeededGenerator(seed: 0x5EED_2026_1229)
+        let entry = DispatchedTasks.Entry(id: "plan:p:0", todoID: "t", title: "T")
+        let mutantPolicy = DispatchHandoffCard.Policy(requiresNeverStartedEvidenceForClosedEarly: false)
+        let at = Date(timeIntervalSince1970: 1_700_000_000)
+        var checked = 0
+        var mutantCaught = 0
+
+        for _ in 0..<300 {
+            let kind = ClosedTodoCase.allCases[rng.int(ClosedTodoCase.allCases.count)]
+            let (todo, view) = makeTodo(kind, at: at)
+            let evidence = DispatchHandoffCard.closedBeforeAgentStarted(todo: todo, view: view)
+            #expect(evidence == oracleNeverStartedEvidence(kind))
+            let expected = oracleClosedMeta(kind)
+            let production = DispatchHandoffCard.resolveUnstartedMeta(
+                entry: entry, todo: todo, view: view, superseded: nil, startFailureCard: nil,
+                fallbackFailure: nil, sync: .init(loaded: true), closedBeforeAgentStarted: evidence
+            )
+            #expect(production == expected)
+            let mutated = DispatchHandoffCard.resolveUnstartedMeta(
+                entry: entry, todo: todo, view: view, superseded: nil, startFailureCard: nil,
+                fallbackFailure: nil, sync: .init(loaded: true), closedBeforeAgentStarted: evidence,
+                policy: mutantPolicy
+            )
+            if mutated != expected {
+                mutantCaught += 1
+            }
+            checked += 1
+        }
+
+        for kind in ClosedTodoCase.allCases {
+            let (todo, view) = makeTodo(kind, at: at)
+            let evidence = DispatchHandoffCard.closedBeforeAgentStarted(todo: todo, view: view)
+            let expected = oracleClosedMeta(kind)
+            let mutated = DispatchHandoffCard.resolveUnstartedMeta(
+                entry: entry, todo: todo, view: view, superseded: nil, startFailureCard: nil,
+                fallbackFailure: nil, sync: .init(loaded: true), closedBeforeAgentStarted: evidence,
+                policy: mutantPolicy
+            )
+            if mutated != expected { mutantCaught += 1 }
+            checked += 1
+        }
+
+        #expect(checked > 0)
+        #expect(mutantCaught > 0)
+    }
+
+    @Test func fixedSeedDaySectionsMoveForwardAndCatchRewindMutant() throws {
+        var rng = SeededGenerator(seed: 0xDA7E_2026_1229)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let base = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 29, hour: 12)))
+        var checked = 0
+        var mutantCaught = 0
+
+        func dayLines(_ lines: [ChatLine]) -> [Date] {
+            lines.compactMap { if case .day(let day) = $0.content { return day } else { return nil } }
+        }
+        func feedIDs(_ lines: [ChatLine]) -> [String] {
+            lines.compactMap { if case .feed(let item) = $0.content { return item.id } else { return nil } }
+        }
+
+        for seq in 0..<250 {
+            let count = 3 + rng.int(8)
+            var cards: [(id: String, at: Date)] = []
+            for index in 0..<count {
+                let offsetDays: Int
+                if seq % 5 == 0 && index == 0 {
+                    offsetDays = 0
+                } else if seq % 5 == 0 && index == 1 {
+                    offsetDays = -1
+                } else {
+                    offsetDays = rng.int(4) - 2
+                }
+                let hour = rng.int(24)
+                let minute = rng.int(60)
+                let at = try #require(calendar.date(byAdding: .day, value: offsetDays, to: base))
+                    .addingTimeInterval(TimeInterval(hour * 3600 + minute * 60))
+                cards.append(("day-\(seq)-\(index)", at))
+            }
+            let lines = cards.map { card in
+                ChatLine.feed(FeedItem(id: card.id, conversation: "sample", at: card.at,
+                                       kind: .plan, ref: "sample-task", body: nil))
+            }
+            var expectedDays: [Date] = []
+            var lastDay: Date?
+            for card in cards {
+                let day = calendar.startOfDay(for: card.at)
+                if lastDay == nil || day > lastDay! {
+                    expectedDays.append(day)
+                    lastDay = day
+                }
+            }
+            let production = ChatLines.daySections(lines, calendar: calendar)
+            #expect(dayLines(production) == expectedDays)
+            #expect(feedIDs(production) == cards.map(\.id))
+            let ascending = zip(dayLines(production), dayLines(production).dropFirst())
+                .allSatisfy { $0 < $1 }
+            #expect(ascending)
+
+            let chronologicalCards = cards.sorted { $0.at < $1.at }
+            let chronologicalLines = chronologicalCards.map { card in
+                ChatLine.feed(FeedItem(id: card.id, conversation: "sample", at: card.at,
+                                       kind: .task, ref: "sample-task", body: nil))
+            }
+            var chronologicalDays: [Date] = []
+            for card in chronologicalCards {
+                let day = calendar.startOfDay(for: card.at)
+                if chronologicalDays.last != day { chronologicalDays.append(day) }
+            }
+            #expect(dayLines(ChatLines.daySections(chronologicalLines, calendar: calendar)) == chronologicalDays)
+
+            let mutant = ChatLines.daySections(lines, calendar: calendar, startsNewDay: { $0 != $1 })
+            if dayLines(mutant) != expectedDays {
+                mutantCaught += 1
+            }
+            checked += 1
+        }
+
+        // Upward pagination scans the whole loaded list from the head after prepending an older page.
+        let older = base.addingTimeInterval(-2 * 86_400)
+        let yesterday = base.addingTimeInterval(-86_400)
+        let existing = [yesterday, base].map { at in
+            ChatLine.feed(FeedItem(id: "paged-\(Int(at.timeIntervalSince1970))", conversation: "sample",
+                                   at: at, kind: .task, ref: "sample-task", body: nil))
+        }
+        let olderLine = ChatLine.feed(FeedItem(id: "paged-older", conversation: "sample", at: older,
+                                               kind: .plan, ref: "sample-task", body: nil))
+        let paged = ChatLines.daySections([olderLine] + existing, calendar: calendar)
+        #expect(dayLines(paged) == [calendar.startOfDay(for: older), calendar.startOfDay(for: yesterday),
+                                    calendar.startOfDay(for: base)])
+
+        #expect(checked > 0)
+        #expect(mutantCaught > 0)
+    }
+
+    @Test func fixedSeedSettledDispatchFoldingMatchesOracleAndCatchesMutants() throws {
+        var rng = SeededGenerator(seed: 0xF01D_2026_1229)
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        let insideBucket = UIPlacementTimelineBucket(
+            scope: UIPlacementScope("ios:compact"),
+            entries: [UIPlacementTimelineEntry(classId: .settledDispatch, position: .inside)],
+            initialDisclosure: .collapsed, grouping: .adjacent, style: .compact)
+        let outsideBucket = UIPlacementTimelineBucket(
+            scope: UIPlacementScope("ios:compact"),
+            entries: [UIPlacementTimelineEntry(classId: .settledDispatch, position: .outside)],
+            initialDisclosure: .collapsed, grouping: .adjacent, style: .compact)
+        let insidePolicy = try #require(UIPlacementTimelinePolicy.resolve(bucket: insideBucket))
+        let outsidePolicy = try #require(UIPlacementTimelinePolicy.resolve(bucket: outsideBucket))
+
+        let baseMatches: @Sendable (FeedItem.Kind, TimelineEntryClass) -> Bool = { kind, classId in
+            switch (kind, classId) {
+            case (.routed, .settledDispatch), (.routed, .inboxAutoForward), (.task, .settledDispatch),
+                 (.plan, .settledDispatch), (.answered, .answeredReceipt):
+                true
+            default:
+                false
+            }
+        }
+        let missingPlanRule = ChatLines.FeedEvidence.Rule(
+            matchesKind: { kind, classId in
+                if kind == .plan, classId == .settledDispatch { return false }
+                return baseMatches(kind, classId)
+            },
+            requiresSettledDispatchEvidence: true,
+            checksBodySafety: true
+        )
+        let unsafeBodyRule = ChatLines.FeedEvidence.Rule(
+            matchesKind: baseMatches,
+            requiresSettledDispatchEvidence: true,
+            checksBodySafety: false
+        )
+        let oldHubRule = ChatLines.FeedEvidence.Rule(
+            matchesKind: baseMatches,
+            requiresSettledDispatchEvidence: false,
+            checksBodySafety: true
+        )
+
+        let unsafeBodies = BodyVariant.allCases.filter { !$0.safe }
+        let safeBodies = BodyVariant.allCases.filter(\.safe)
+        let lockedVariants: [MetaVariant] = [.settledLocked, .activeLocked, .wrongClass, .wrongSource, .conflict]
+        var checked = 0
+        var missingPlanCaught = 0
+        var unsafeBodyCaught = 0
+        var oldHubMutantCaught = 0
+
+        for seq in 0..<120 {
+            let policy: UIPlacementTimelinePolicy?
+            let policyAllowsSettled: Bool
+            switch seq % 3 {
+            case 0:
+                policy = nil
+                policyAllowsSettled = true
+            case 1:
+                policy = insidePolicy
+                policyAllowsSettled = true
+            default:
+                policy = outsidePolicy
+                policyAllowsSettled = false
+            }
+            let kind: FeedItem.Kind = rng.bool() ? .plan : .task
+            let lockedVariant = lockedVariants[rng.int(lockedVariants.count)]
+            let unsafeBody = unsafeBodies[rng.int(unsafeBodies.count)]
+            let safeBody = safeBodies[rng.int(safeBodies.count)]
+
+            // One card, one identity: the same receipt moves from no evidence to locked evidence, then to
+            // movable settled metadata while its body is still unsettled, and finally to a settled body.
+            var card = FeedItem(id: "card-\(seq)", conversation: "sample",
+                                at: base.addingTimeInterval(Double(seq)), kind: kind, ref: "sample-task",
+                                body: .object(BodyVariant.clean.fields))
+            func check(_ entries: [TimelineEntryMeta], foldable: Bool, _ phase: String) {
+                let outcome = foldOutcome([card], entries: entries, policy: policy, feedEvidence: nil)
+                let expectedDirect: Set<String> = foldable ? [] : [card.id]
+                let expectedGrouped: Set<String> = foldable ? [card.id] : []
+                #expect(!differs(outcome, expectedDirect: expectedDirect, expectedGrouped: expectedGrouped),
+                        "card \(seq) phase \(phase)")
+            }
+
+            // Phase 1: an old hub without evidence must leave the card directly visible.
+            let missingEntries: [TimelineEntryMeta] = []
+            check(missingEntries, foldable: false, "missing evidence")
+            let oldHubEvidence = ChatLines.FeedEvidence([], enabled: true, pending: nil, rule: oldHubRule)
+            let oldHubOutcome = foldOutcome([card], entries: missingEntries, policy: policy,
+                                            feedEvidence: oldHubEvidence)
+            if differs(oldHubOutcome, expectedDirect: [card.id], expectedGrouped: []) {
+                oldHubMutantCaught += 1
+            }
+
+            // Phase 2: locked evidence still keeps the card directly visible.
+            let lockedEntries = makeEntries(lockedVariant, item: card)
+            check(lockedEntries, foldable: false, "locked evidence")
+
+            // Phase 3: movable settled metadata is not enough while the body still says it is running or unsafe.
+            card.body = .object(unsafeBody.fields)
+            let movableEntries = makeEntries(.settledMovable, item: card)
+            check(movableEntries, foldable: false, "unsettled body")
+            let unsafeEvidence = ChatLines.FeedEvidence(movableEntries, enabled: true, pending: nil,
+                                                        rule: unsafeBodyRule)
+            let unsafeOutcome = foldOutcome([card], entries: movableEntries, policy: policy,
+                                            feedEvidence: unsafeEvidence)
+            if differs(unsafeOutcome, expectedDirect: [card.id], expectedGrouped: []) {
+                unsafeBodyCaught += 1
+            }
+
+            // Phase 4: the same card settles; it folds only when the layout allows settled dispatch inside.
+            card.body = .object(safeBody.fields)
+            let finalFoldable = policyAllowsSettled
+            check(movableEntries, foldable: finalFoldable, "settled body")
+            let missingPlanEvidence = ChatLines.FeedEvidence(movableEntries, enabled: true, pending: nil,
+                                                             rule: missingPlanRule)
+            let missingPlanOutcome = foldOutcome([card], entries: movableEntries, policy: policy,
+                                                 feedEvidence: missingPlanEvidence)
+            let expectedDirect: Set<String> = finalFoldable ? [] : [card.id]
+            let expectedGrouped: Set<String> = finalFoldable ? [card.id] : []
+            if differs(missingPlanOutcome, expectedDirect: expectedDirect, expectedGrouped: expectedGrouped) {
+                missingPlanCaught += 1
+            }
+            checked += 1
+        }
+
+        #expect(checked > 0)
+        #expect(missingPlanCaught > 0)
+        #expect(unsafeBodyCaught > 0)
+        #expect(oldHubMutantCaught > 0)
     }
 }

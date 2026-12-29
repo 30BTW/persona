@@ -272,20 +272,33 @@ struct DayLine: View {
 
 extension ChatLines {
     /// The lines with a day line over the first line of each day (lines with no time of their own keep their place).
-    static func daySections(_ lines: [ChatLine], calendar: Calendar = .current) -> [ChatLine] {
+    /// Day dividers only move forward: an older timestamped card after a newer day never inserts an earlier divider
+    /// or rewinds the current day.
+    static func daySections(_ lines: [ChatLine], calendar: Calendar = .current,
+                            startsNewDay: (Date, Date) -> Bool = { $0 > $1 }) -> [ChatLine] {
         var out: [ChatLine] = []
         var lastDay: Date?
         for line in lines {
-            if let t = time(line) {
-                let day = calendar.startOfDay(for: t)
-                if day != lastDay {
-                    out.append(.day(day))
-                    lastDay = day
-                }
+            if let t = time(line), let day = dayDivider(for: t, lastDay: &lastDay, calendar: calendar,
+                                                         startsNewDay: startsNewDay) {
+                out.append(.day(day))
             }
             out.append(line)
         }
         return out
+    }
+
+    /// Returns the day to insert before a line at `date`, and advances `lastDay`, only when the day moves forward.
+    static func dayDivider(for date: Date, lastDay: inout Date?, calendar: Calendar = .current,
+                           startsNewDay: (Date, Date) -> Bool = { $0 > $1 }) -> Date? {
+        let day = calendar.startOfDay(for: date)
+        guard let previous = lastDay else {
+            lastDay = day
+            return day
+        }
+        guard startsNewDay(day, previous) else { return nil }
+        lastDay = day
+        return day
     }
 
     /// When a line happened, for the day lines.

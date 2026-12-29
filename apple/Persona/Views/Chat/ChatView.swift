@@ -624,22 +624,13 @@ struct ChatView: View {
         let activeModelFallback = liveModelState ? session?.modelFallback : nil
         let reportedModels = liveModelState ? session?.reportedModels : nil
         let transcript = ChatScratch.Transcript(store, frozenCut: frozen != nil && branchView == nil ? cut : nil)
-        let renderedTimelinePolicy = Self.timelineRenderedPolicy(
-            assistant: style == .assistant,
-            backgroundActivity: backgroundActivity,
-            viewingBranchHistory: branchView?.viewingHistory == true,
-            policy: hubTimelinePolicy
-        )
+        let phoneProcess = phoneProcessActive
         #if os(iOS)
-        let phoneProcess = ChatLines.usesPhoneProcess(style: style, reading: layout.reading, shellChat: shellChat,
-                                                       backgroundActivity: backgroundActivity, viewingChild: viewing != nil,
-                                                       inSpace: session?.inSpace == true, history: historyActive)
         // All three presentations of Background activity can be outside the chat's environment.
         // Use the active phone shell as well as the device opt-in, never the sheet's reading layout.
         let phoneActivity = style == .assistant && shownKey == model.assistantMain && viewing == nil && !historyActive
             && session?.inSpace != true && model.usesPhoneChats && (shell ?? (model.tabRouter as? ShellState))?.phoneChats == true
         #else
-        let phoneProcess = false
         let phoneActivity = false
         #endif
         // The sheet must classify the same silent rounds, without adopting the chat's disclosure state.
@@ -704,7 +695,7 @@ struct ChatView: View {
         builder.activePending = key.activePending
         builder.timelinePolicy = renderedTimelinePolicy
         builder.timelineEntries = store.timelineEntries
-        let evidence = builder.feedEvidence(style == .assistant && (!backgroundActivity || phoneActivity)
+        let evidence = builder.feedEvidence(style == .assistant
                                             ? TasksStore.shared.timelineEntries(for: shownKey.sessionID) : [])
         var seen = model.childIndex.seen
         builder.childPlaces = ChildSessions.places(kids, seen: &seen)
@@ -905,9 +896,27 @@ struct ChatView: View {
         #endif
     }
 
+    private var renderedTimelinePolicy: UIPlacementTimelinePolicy? {
+        Self.timelineRenderedPolicy(assistant: style == .assistant,
+                                    backgroundActivity: backgroundActivity,
+                                    viewingBranchHistory: editBranches.viewingHistory,
+                                    policy: hubTimelinePolicy)
+    }
+
+    private var phoneProcessActive: Bool {
+        #if os(iOS)
+        let history = editBranches.viewingHistory || editBranches.activeEdit?.optimisticCutItemID != nil
+        return ChatLines.usesPhoneProcess(style: style, reading: layout.reading, shellChat: shellChat,
+                                          backgroundActivity: backgroundActivity, viewingChild: viewing != nil,
+                                          inSpace: session?.inSpace == true, history: history)
+        #else
+        return false
+        #endif
+    }
+
     /// What builds the lines from the blocks, with what is open now.
     var lineBuilder: ChatLines {
-        ChatLines(openWork: openWork, openAll: Self.debugOpenAll, openRuns: openRuns,
+        var builder = ChatLines(openWork: openWork, openAll: Self.debugOpenAll, openRuns: openRuns,
                   openAllRuns: Self.debugOpenRuns, botmuxMode: botmuxMode, botmuxSession: isBotmuxSession,
                   chipRuns: StyleSpec.current.components == .beautiful,
                   foldsIntoRun: foldsIntoRun, includeTurnChanges: showsTurnChanges,
@@ -918,6 +927,8 @@ struct ChatView: View {
                   latestReplyNeedsAttention: latestReplyNeedsAttention,
                   openSupervision: openSupervision, openAllSupervision: Self.debugOpenSupervision, active: shownRoundActive,
                   minimalReplies: minimalReplies, backgroundFoldStates: store.backgroundFoldStates)
+        builder.phoneProcess = phoneProcessActive
+        return builder
     }
 
     /// Live pending approval/decision/plan ids for fail-visible active cards and open plans.
@@ -956,11 +967,26 @@ struct ChatView: View {
     }
 
     /// Opens or closes a background fold group and starts loading its server fold members the first time it opens.
+    /// The group's anchor may change when a late card joins at the head, so clear every key of this group and then
+    /// write only the current header key when the requested state differs from the policy default.
     func toggleBackgroundGroup(_ id: String, members: [BackgroundFoldMember]) {
-        let opening = !isSupervisionOpen(id)
+        let opening = !isGroupOpen(id, members: members)
         Haptics.tap()
-        toggleInPlace(pin, id, animation: Theme.Motion.state, closing: !opening) { flipSupervision(id) }
+        let keys = ChatLines.groupDisclosureKeys(id: id, members: members)
+        let defaultOpen = ChatLines.disclosureDefaultOpen(openAll: Self.debugOpenSupervision,
+                                                          timelinePolicy: renderedTimelinePolicy,
+                                                          phoneProcess: phoneProcessActive)
+        toggleInPlace(pin, id, animation: Theme.Motion.state, closing: !opening) {
+            openSupervision.subtract(keys)
+            if opening != defaultOpen { openSupervision.insert(id) }
+        }
         if opening { loadBackgroundFolds(in: members) }
+    }
+    func isGroupOpen(_ id: String, members: [BackgroundFoldMember]) -> Bool {
+        ChatLines.groupDisclosureOpen(id: id, members: members, open: openSupervision,
+                                      openAll: Self.debugOpenSupervision,
+                                      timelinePolicy: renderedTimelinePolicy,
+                                      phoneProcess: phoneProcessActive)
     }
     func isOpen(_ work: String) -> Bool { lineBuilder.isOpen(work, live: false) }
     func isOpen(_ work: String, live: Bool) -> Bool { lineBuilder.isOpen(work, live: live) }
@@ -970,7 +996,8 @@ struct ChatView: View {
     }
 
     func isSupervisionOpen(_ id: String) -> Bool {
-        openSupervision.contains(id) != Self.debugOpenSupervision
+        ChatLines.disclosureOpen(id, open: openSupervision, openAll: Self.debugOpenSupervision,
+                                 timelinePolicy: renderedTimelinePolicy, phoneProcess: phoneProcessActive)
     }
 
     /// Jumping inside a record opens its enclosing work disclosure too. No automatic opening on receipt.
@@ -1529,18 +1556,19 @@ struct ChatView: View {
                 .chatPinned(id)
             }
         case .backgroundGroup(let id, let members, let live, let summary):
-            BackgroundFoldGroupRow(summary: summary.title, live: live, open: isSupervisionOpen(id)) {
+            BackgroundFoldGroupRow(summary: summary.title, live: live, open: isGroupOpen(id, members: members)) {
                 toggleBackgroundGroup(id, members: members)
             } onOpen: {
                 loadBackgroundFolds(in: members)
             }
             .chatPinned(id)
         case .backgroundFold(let item):
-            BackgroundFoldGroupRow(summary: BackgroundFoldSummary.make(members: [.serverFold(item)], live: false).title,
-                                   live: false, open: isSupervisionOpen(line.id), identifier: "background-fold") {
-                toggleBackgroundGroup(line.id, members: [.serverFold(item)])
+            let members: [BackgroundFoldMember] = [.serverFold(item)]
+            BackgroundFoldGroupRow(summary: BackgroundFoldSummary.make(members: members, live: false).title,
+                                   live: false, open: isGroupOpen(line.id, members: members), identifier: "background-fold") {
+                toggleBackgroundGroup(line.id, members: members)
             } onOpen: {
-                loadBackgroundFolds(in: [.serverFold(item)])
+                loadBackgroundFolds(in: members)
             }
             .chatPinned(line.id)
         case .backgroundFoldStatus(_, let fold, let notice):

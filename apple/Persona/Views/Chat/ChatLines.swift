@@ -144,8 +144,14 @@ struct ChatLines {
         /// Both pages must apply the same protection before splitting on time. A layout's choice
         /// of group is a later decision; a movable silent receipt still goes with its own round.
         func feed(_ cards: [FeedItem], for presentation: Presentation, evidence: FeedEvidence) -> [FeedItem] {
-            guard !intervals.isEmpty, evidence.enabled else { return feed(cards, for: presentation) }
-            let eligible = cards.filter { Self.movesToActivity($0) && evidence.allows($0) }
+            guard !intervals.isEmpty else { return feed(cards, for: presentation) }
+            let eligible = cards.filter { item in
+                guard Self.movesToActivity(item), evidence.allows(item) else { return false }
+                if item.kind == .plan || item.kind == .task {
+                    return evidence.certifiesSettledDispatch(item)
+                }
+                return true
+            }
             let activity = feed(eligible, for: .backgroundActivity)
             guard presentation == .timeline else { return activity }
             guard !activity.isEmpty else { return cards }
@@ -199,7 +205,8 @@ struct ChatLines {
             if phoneProcess { return unfold(rows, streaming: streaming, deferReports: true) }
             let grouped = Self.groupBackgroundActivity(rows, enabled: foldBackground || timelinePolicy != nil,
                                                        open: openSupervision, openAll: openAllSupervision,
-                                                       timelinePolicy: timelinePolicy, timelineEntries: timelineEntries)
+                                                       timelinePolicy: timelinePolicy, timelineEntries: timelineEntries,
+                                                       phoneProcess: phoneProcess)
             return unfold(grouped, streaming: streaming)
         }
         // Only Main needs a second projection and the receipt index used to find it.
@@ -232,7 +239,8 @@ struct ChatLines {
             activity.append(line)
             if let interval = Self.activityInterval(trace: trace, all: all) { intervals.append(interval) }
         }
-        let activityGrouped = Self.groupBackgroundActivity(activity, enabled: foldBackground, open: openSupervision, openAll: openAllSupervision)
+        let activityGrouped = Self.groupBackgroundActivity(activity, enabled: foldBackground, open: openSupervision,
+                                                           openAll: openAllSupervision, phoneProcess: phoneProcess)
         return Projection(timeline: timelineRows(timeline), activity: showActivity ? unfold(activityGrouped) : [], intervals: intervals)
     }
 
@@ -1082,12 +1090,12 @@ struct ChatLines {
             }
             if case .supervision(let id, let trace, _, let source) = line.content {
                 out.append(line)
-                if openSupervision.contains(id) != defaultSupervisionOpen {
+                if supervisionOpen(id) {
                     out += expandedRound(trace, source: source, activity: line.supervisionActivity, streaming: streaming)
                 }
             } else if case .backgroundGroup(let id, let members, _, _) = line.content {
                 out.append(line)
-                if openSupervision.contains(id) != defaultSupervisionOpen {
+                if groupOpen(id, members: members) {
                     for member in members {
                         switch member {
                         case .round(let round):
@@ -1109,7 +1117,7 @@ struct ChatLines {
                 }
             } else if case .backgroundFold(let item) = line.content {
                 out.append(line)
-                if openSupervision.contains(line.id) != defaultSupervisionOpen {
+                if supervisionOpen(line.id) {
                     out += backgroundFoldChildren(item, streaming: streaming)
                 }
             } else {
@@ -1193,8 +1201,48 @@ struct ChatLines {
         }
     }
 
-    private var defaultSupervisionOpen: Bool {
-        openAllSupervision || (!phoneProcess && timelinePolicy?.initialDisclosure == .expanded)
+    /// The one disclosure rule shared by member rendering, the group button, accessibility state and taps.
+    static func disclosureOpen(_ id: String, open: Set<String>, openAll: Bool,
+                               timelinePolicy: UIPlacementTimelinePolicy?, phoneProcess: Bool) -> Bool {
+        open.contains(id) != disclosureDefaultOpen(openAll: openAll, timelinePolicy: timelinePolicy,
+                                                    phoneProcess: phoneProcess)
+    }
+
+    static func disclosureDefaultOpen(openAll: Bool, timelinePolicy: UIPlacementTimelinePolicy?,
+                                      phoneProcess: Bool) -> Bool {
+        openAll || (!phoneProcess && timelinePolicy?.initialDisclosure == .expanded)
+    }
+
+    /// Every key that can anchor a group's disclosure. A fresh feed group is named after its first member, so a
+    /// late same-day card joining at the head changes the header id; an already-open group stays open because the
+    /// user's anchor on any member key still counts.
+    static func groupDisclosureKeys(id: String, members: [BackgroundFoldMember]) -> Set<String> {
+        var keys: Set<String> = [id]
+        for member in members {
+            switch member {
+            case .round(let line): keys.insert(line.id)
+            case .serverFold(let item): keys.insert(item.id)
+            case .feed(let item): keys.insert("feed-group-" + item.id)
+            }
+        }
+        return keys
+    }
+
+    static func groupDisclosureOpen(id: String, members: [BackgroundFoldMember], open: Set<String>, openAll: Bool,
+                                    timelinePolicy: UIPlacementTimelinePolicy?, phoneProcess: Bool) -> Bool {
+        let keys = groupDisclosureKeys(id: id, members: members)
+        return keys.contains(where: open.contains)
+            != disclosureDefaultOpen(openAll: openAll, timelinePolicy: timelinePolicy, phoneProcess: phoneProcess)
+    }
+
+    private func supervisionOpen(_ id: String) -> Bool {
+        Self.disclosureOpen(id, open: openSupervision, openAll: openAllSupervision,
+                            timelinePolicy: timelinePolicy, phoneProcess: phoneProcess)
+    }
+
+    private func groupOpen(_ id: String, members: [BackgroundFoldMember]) -> Bool {
+        Self.groupDisclosureOpen(id: id, members: members, open: openSupervision, openAll: openAllSupervision,
+                                 timelinePolicy: timelinePolicy, phoneProcess: phoneProcess)
     }
 
     /// A layout can choose where a movable record goes; it cannot grant permission to move it.
@@ -1286,14 +1334,25 @@ struct ChatLines {
                                         openAll: Bool = false,
                                         timelinePolicy: UIPlacementTimelinePolicy? = nil,
                                         timelineEntries: [TimelineEntryMeta] = [],
-                                        feedEvidence: FeedEvidence? = nil) -> [ChatLine] {
-        let defaultOpen = openAll || timelinePolicy?.initialDisclosure == .expanded
+                                        feedEvidence: FeedEvidence? = nil,
+                                        phoneProcess: Bool = false,
+                                        expandMember: ((BackgroundFoldMember) -> [ChatLine])? = nil) -> [ChatLine] {
+        func isOpen(_ id: String) -> Bool {
+            Self.disclosureOpen(id, open: open, openAll: openAll,
+                                timelinePolicy: timelinePolicy, phoneProcess: phoneProcess)
+        }
+        func isGroupOpen(_ id: String, members: [BackgroundFoldMember]) -> Bool {
+            Self.groupDisclosureOpen(id: id, members: members, open: open, openAll: openAll,
+                                     timelinePolicy: timelinePolicy, phoneProcess: phoneProcess)
+        }
         func isAutomatedFeed(_ item: FeedItem) -> Bool {
             item.sentByPersona && !item.relayedAnswer
         }
         func feedCategory(_ item: FeedItem) -> BackgroundFoldCategory {
-            item.inboxForwardStatus != nil || (item.text ?? "").hasPrefix("Inbox auto-forward (")
-                ? .autoForward : .autoRouted
+            if item.inboxForwardStatus != nil || (item.text ?? "").hasPrefix("Inbox auto-forward (") {
+                return .autoForward
+            }
+            return item.kind == .routed ? .autoRouted : .notice
         }
         func lineTimelineClass(_ line: ChatLine) -> TimelineEntryClass? {
             switch line.content {
@@ -1358,14 +1417,28 @@ struct ChatLines {
             case .backgroundFold: return true
             case .supervision: return enabled && line.backgroundCategory != nil
             case .feed(let item):
-                guard enabled && isAutomatedFeed(item) else { return false }
-                if let feedEvidence { return feedEvidence.allows(item, policy: timelinePolicy) }
-                if let timelinePolicy {
-                    guard let meta = matchingFeedTimelineMeta(for: item, in: timelineEntries),
-                          case .inside = timelinePolicy.assess(meta) else { return false }
+                guard enabled else { return false }
+                if isAutomatedFeed(item) {
+                    if let feedEvidence { return feedEvidence.allows(item, policy: timelinePolicy) }
+                    if let timelinePolicy {
+                        guard let meta = matchingFeedTimelineMeta(for: item, in: timelineEntries),
+                              case .inside = timelinePolicy.assess(meta) else { return false }
+                        return true
+                    }
                     return true
                 }
-                return true
+                guard item.kind == .plan || item.kind == .task else { return false }
+                let evidence: FeedEvidence?
+                if let feedEvidence {
+                    evidence = feedEvidence
+                } else if !timelineEntries.isEmpty {
+                    evidence = FeedEvidence(timelineEntries, enabled: true, pending: nil)
+                } else {
+                    evidence = nil
+                }
+                guard let evidence else { return false }
+                return evidence.certifiesSettledDispatch(item, policy: timelinePolicy)
+                    && evidence.allows(item, policy: timelinePolicy)
             default: return false
             }
         }
@@ -1380,19 +1453,31 @@ struct ChatLines {
             case .single, .unknown: return false
             }
         }
+        func memberKey(_ member: BackgroundFoldMember) -> String {
+            switch member {
+            case .round(let line): return "round:" + line.id
+            case .serverFold(let item): return "fold:" + item.id
+            case .feed(let item): return "feed:" + item.id
+            }
+        }
         func members(of lines: [ChatLine]) -> [BackgroundFoldMember] {
             var out: [BackgroundFoldMember] = []
+            var seen: Set<String> = []
+            func append(_ member: BackgroundFoldMember) {
+                guard seen.insert(memberKey(member)).inserted else { return }
+                out.append(member)
+            }
             for line in lines {
                 switch line.content {
                 case .backgroundGroup(_, let existing, _, _):
                     // Merge the existing group's members, keeping feed entries already inside.
-                    out += existing
+                    for member in existing { append(member) }
                 case .supervision:
-                    out.append(.round(line))
+                    append(.round(line))
                 case .backgroundFold(let item):
-                    out.append(.serverFold(item))
+                    append(.serverFold(item))
                 case .feed(let item):
-                    out.append(.feed(item))
+                    append(.feed(item))
                 default:
                     break
                 }
@@ -1403,77 +1488,125 @@ struct ChatLines {
             if case .round(let line) = member, case .supervision(_, _, let live, _) = line.content { return live }
             return false
         }
+        func feedChild(_ item: FeedItem) -> ChatLine {
+            var child = ChatLine.feed(item)
+            child.inFoldedRound = true
+            return child
+        }
+        // A group header and any expanded children following it are one unit. The unit's membership never depends
+        // on whether it is open: opening only decides whether its children are drawn.
+        func groupChildren(_ units: [(line: ChatLine, children: [ChatLine])], id: String,
+                           members: [BackgroundFoldMember], open: Bool) -> [ChatLine] {
+            guard open else { return [] }
+            var rows: [ChatLine] = []
+            var seen: Set<String> = []
+            func append(_ child: ChatLine) {
+                guard child.id != id, seen.insert(child.id).inserted else { return }
+                rows.append(child)
+            }
+            if let expandMember {
+                // Draw every child from the final merged group's open state, in member order, so a background
+                // report that was collapsed before merging still shows its details beside the task cards.
+                for member in members {
+                    switch member {
+                    case .round, .serverFold:
+                        for child in expandMember(member) { append(child) }
+                    case .feed(let item):
+                        append(feedChild(item))
+                    }
+                }
+                return rows
+            }
+            for unit in units {
+                for child in unit.children { append(child) }
+                switch unit.line.content {
+                case .backgroundGroup(_, let existing, _, _):
+                    let carried = Set(unit.children.map(\.id))
+                    for member in existing {
+                        if case .feed(let item) = member {
+                            let child = feedChild(item)
+                            if !carried.contains(child.id) { append(child) }
+                        }
+                    }
+                case .feed(let item):
+                    append(feedChild(item))
+                default:
+                    break
+                }
+            }
+            return rows
+        }
         var out: [ChatLine] = []
         var index = 0
         while index < lines.count {
             let line = lines[index]
-            if case .backgroundGroup(let id, _, _, _) = line.content,
-               open.contains(id) != defaultOpen {
-                // An open group's children follow it in the list; leave that unit intact.
-                out.append(line)
-                index += 1
-                while index < lines.count, lines[index].inFoldedRound {
-                    out.append(lines[index])
-                    index += 1
-                }
-                continue
-            }
             guard isGroupable(line) else {
                 out.append(line)
                 index += 1
                 continue
             }
-            var run: [ChatLine] = []
-            while index < lines.count, isGroupable(lines[index]), canJoin(lines[index], run: run) {
-                run.append(lines[index])
+            var units: [(line: ChatLine, children: [ChatLine])] = []
+            while index < lines.count, isGroupable(lines[index]),
+                  canJoin(lines[index], run: units.map(\.line)) {
+                let candidate = lines[index]
                 index += 1
+                var children: [ChatLine] = []
+                while index < lines.count, lines[index].inFoldedRound {
+                    children.append(lines[index])
+                    index += 1
+                }
+                units.append((candidate, children))
             }
+            let run = units.map(\.line)
             let only = run.count == 1 ? run[0] : nil
-            if let only, case .feed = only.content {
+            if let only, case .feed(let item) = only.content, isAutomatedFeed(item) {
                 // A lone automated feed receipt keeps its existing line.
-                out.append(only)
-                continue
-            }
-            if let only, case .backgroundGroup = only.content {
                 out.append(only)
                 continue
             }
             let merged = members(of: run)
             let resolvedLive = merged.contains(where: isLive)
             let summary = BackgroundFoldSummary.make(members: merged, live: resolvedLive)
-            func isOpen(_ id: String) -> Bool { open.contains(id) != defaultOpen }
             // Keep an existing group's id when a feed receipt beside it joins it, so the open state stays on the
-            // same header and pass 1 expands the same id on every render.
+            // same header on every render. The id must never equal any child row's id.
+            var reserved = Set(out.map(\.id))
+            for unit in units {
+                for child in unit.children { reserved.insert(child.id) }
+                if case .feed(let item) = unit.line.content { reserved.insert("feed-" + item.id) }
+            }
+            for member in merged {
+                if case .feed(let item) = member { reserved.insert("feed-" + item.id) }
+            }
             let existingIDs = run.compactMap { line -> String? in
                 guard case .backgroundGroup(let id, _, _, _) = line.content else { return nil }
                 return id
             }
-            let id: String
-            if let reopened = existingIDs.first(where: isOpen) {
-                id = reopened
-            } else if let existing = existingIDs.first {
-                id = existing
+            let baseID: String
+            if let existing = existingIDs.first {
+                baseID = existing
             } else if let first = merged.first {
                 switch first {
-                case .round(let member): id = member.id
-                case .serverFold(let item): id = item.id
-                case .feed(let item): id = "feed-" + item.id
+                case .round(let member): baseID = member.id
+                case .serverFold(let item): baseID = item.id
+                case .feed(let item): baseID = "feed-group-" + item.id
                 }
             } else {
-                id = line.id
+                baseID = line.id
+            }
+            let id: String
+            if !reserved.contains(baseID) {
+                id = baseID
+            } else {
+                var attempt = baseID + "-group"
+                var suffix = 2
+                while reserved.contains(attempt) {
+                    attempt = baseID + "-group-\(suffix)"
+                    suffix += 1
+                }
+                id = attempt
             }
             out.append(.backgroundGroup(id: id, members: merged, live: resolvedLive, summary: summary))
-            if isOpen(id) {
-                // Existing members' children already follow their group in `lines`; only feed receipts folded in by
-                // this pass still need a row, so an expanded group never hides them.
-                for member in run {
-                    if case .feed(let item) = member.content {
-                        var child = ChatLine.feed(item)
-                        child.inFoldedRound = true
-                        out.append(child)
-                    }
-                }
-            }
+            out += groupChildren(units, id: id, members: merged, open: isGroupOpen(id, members: merged))
         }
         return out
     }
@@ -1909,10 +2042,29 @@ extension ChatLines {
             guard foldBackground || timelinePolicy != nil else { return dated }
             return Self.groupBackgroundActivity(dated, enabled: true, open: openSupervision, openAll: openAllSupervision,
                                                 timelinePolicy: timelinePolicy, timelineEntries: timelineEntries + evidence.entries,
-                                                feedEvidence: phoneActivity ? evidence : nil)
+                                                feedEvidence: evidence, phoneProcess: phoneProcess,
+                                                expandMember: { member in
+                switch member {
+                case .round(let round):
+                    if case .supervision(_, let trace, _, let source) = round.content {
+                        return expandedRound(trace, source: source, activity: round.supervisionActivity, streaming: streaming)
+                    }
+                    var child = round
+                    child.inFoldedRound = true
+                    return [child]
+                case .serverFold(let item):
+                    return backgroundFoldChildren(item, streaming: streaming)
+                case .feed:
+                    return []
+                }
+            })
         }
         let records = Set(feed.lazy.filter { item in
-            (item.kind == .answered || item.relayedAnswer || item.sentByPersona)
+            if item.kind == .plan || item.kind == .task {
+                return evidence.certifiesSettledDispatch(item, policy: timelinePolicy)
+                    && evidence.allows(item, policy: timelinePolicy)
+            }
+            return (item.kind == .answered || item.relayedAnswer || item.sentByPersona)
                 && evidence.allows(item, policy: timelinePolicy)
         }.map(\.id))
         let merged = Self.mergeFeed(lines, feed, earliest: earliest, compactBackgroundSources: compactBackgroundSources,
@@ -1930,20 +2082,44 @@ extension ChatLines {
     /// Feed reads request metadata by capability, even when no layout has been adopted. An absent
     /// record on a legacy feed is not the same as an invalid or conflicting record for this item.
     func feedEvidence(_ entries: [TimelineEntryMeta]) -> FeedEvidence {
-        FeedEvidence(entries, enabled: phoneProcess || phoneActivity, pending: activePending)
+        FeedEvidence(entries, enabled: true, pending: activePending)
     }
 
     struct FeedEvidence {
+        /// Production rules for feed classification and safety guards. Tests can substitute a mutated policy here.
+        nonisolated struct Rule: Sendable {
+            var matchesKind: @Sendable (FeedItem.Kind, TimelineEntryClass) -> Bool
+            var requiresSettledDispatchEvidence: Bool
+            var checksBodySafety: Bool
+
+            static let production = Rule(
+                matchesKind: { kind, classId in
+                    switch (kind, classId) {
+                    case (.routed, .settledDispatch), (.routed, .inboxAutoForward), (.task, .settledDispatch),
+                         (.plan, .settledDispatch), (.answered, .answeredReceipt):
+                        true
+                    default:
+                        false
+                    }
+                },
+                requiresSettledDispatchEvidence: true,
+                checksBodySafety: true
+            )
+        }
+
         let entries: [TimelineEntryMeta]
         fileprivate let enabled: Bool
         private let pending: BackgroundFoldPending?
+        private let rule: Rule
         private var byItem: [String: TimelineEntryMeta] = [:]
         private var conflicts: Set<String> = []
 
-        fileprivate init(_ entries: [TimelineEntryMeta], enabled: Bool, pending: BackgroundFoldPending?) {
+        init(_ entries: [TimelineEntryMeta], enabled: Bool, pending: BackgroundFoldPending?,
+             rule: Rule = .production) {
             self.entries = entries
             self.enabled = enabled
             self.pending = pending
+            self.rule = rule
             guard enabled else { return }
             var anchors: [TimelineEntryID: String] = [:]
             for entry in entries {
@@ -1958,21 +2134,33 @@ extension ChatLines {
             }
         }
 
+        /// A plan or task card may enter a background group only when the server certified its own feed entry as a
+        /// movable settled dispatch (and the current layout keeps that class inside). A running, failed, pending or
+        /// legacy card without that proof never qualifies.
+        func certifiesSettledDispatch(_ item: FeedItem, policy: UIPlacementTimelinePolicy? = nil) -> Bool {
+            guard enabled, item.kind == .plan || item.kind == .task else { return false }
+            guard rule.requiresSettledDispatchEvidence else { return true }
+            guard !item.id.isEmpty, !conflicts.contains(item.id),
+                  let entry = byItem[item.id],
+                  entry.anchor.sourceKind == .feed,
+                  entry.classId == .settledDispatch,
+                  ChatLines.movable(entry) else { return false }
+            if let policy, !policy.assess(entry).isInside { return false }
+            return true
+        }
+
         func allows(_ item: FeedItem, policy: UIPlacementTimelinePolicy? = nil) -> Bool {
             guard enabled else { return true }
             guard !item.id.isEmpty, !conflicts.contains(item.id), !item.failed, !item.turnInterrupted,
                   !item.interrupted, item.receiptError?.isEmpty != false, item.pendingCard == nil else { return false }
             if let entry = byItem[item.id] {
                 guard entry.anchor.sourceKind == .feed, ChatLines.movable(entry) else { return false }
-                switch (item.kind, entry.classId) {
-                case (.routed, .settledDispatch), (.routed, .inboxAutoForward), (.task, .settledDispatch),
-                     (.answered, .answeredReceipt): break
-                default: return false
-                }
+                guard rule.matchesKind(item.kind, entry.classId) else { return false }
                 if let policy, !policy.assess(entry).isInside { return false }
             } else if !entries.isEmpty || policy != nil {
                 return false
             }
+            guard rule.checksBodySafety else { return true }
             if let status = item.inboxForwardStatus, !["forwarded", "queued", "resumed"].contains(status) { return false }
             if item.kind == .answered, item.answer?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false,
                !item.answeredItems.contains(where: { !$0.answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) { return false }
@@ -2016,13 +2204,9 @@ extension ChatLines {
             case .work where afterAnswer: at = nil // the answer already supplied this exchange's day
             default: at = Self.time(line)
             }
-            if let at {
-                let current = calendar.startOfDay(for: at)
-                if day != current {
-                    flush()
-                    out.append(.day(current))
-                    day = current
-                }
+            if let at, let divider = Self.dayDivider(for: at, lastDay: &day, calendar: calendar) {
+                flush()
+                out.append(.day(divider))
             }
             switch line.content {
             case .row(let row) where row.isAnswer:
