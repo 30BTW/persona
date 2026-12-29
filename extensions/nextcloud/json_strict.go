@@ -18,6 +18,21 @@ const (
 
 var errStrictJSON = errors.New("invalid JSON")
 
+// foldRune returns the smallest rune in r's Unicode simple case-folding orbit
+// so keys equivalent under encoding/json (unicode.SimpleFold / strings.EqualFold)
+// map to the same canonical key.
+func foldRune(r rune) rune {
+	m := r
+	for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+		m = min(m, f)
+	}
+	return m
+}
+
+func foldJSONKey(key string) string {
+	return strings.Map(foldRune, key)
+}
+
 type jsonFrame struct {
 	isObj     bool
 	expectKey bool
@@ -94,7 +109,7 @@ func checkStrictJSONObject(raw []byte, maxBytes int, caseInsensitive bool) error
 				return errStrictJSON
 			}
 			if caseInsensitive {
-				key = strings.ToLower(key)
+				key = foldJSONKey(key)
 			}
 			seen := frames[len(frames)-1].seen
 			if _, dup := seen[key]; dup {
@@ -120,7 +135,7 @@ func checkTopLevelKeyCase(raw []byte, exactOnly bool, keys ...string) error {
 	folded := make(map[string]string, len(keys))
 	for _, k := range keys {
 		allowed[k] = struct{}{}
-		folded[strings.ToLower(k)] = k
+		folded[foldJSONKey(k)] = k
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	tok, err := dec.Token()
@@ -140,7 +155,7 @@ func checkTopLevelKeyCase(raw []byte, exactOnly bool, keys ...string) error {
 			if _, ok := allowed[key]; !ok {
 				return fmt.Errorf("unknown field %q", key)
 			}
-		} else if canonical, known := folded[strings.ToLower(key)]; known && key != canonical {
+		} else if canonical, known := folded[foldJSONKey(key)]; known && key != canonical {
 			return fmt.Errorf("field %q must use canonical casing %q", key, canonical)
 		}
 		var skip json.RawMessage
@@ -199,7 +214,7 @@ func sanitizeSingleLine(s string) string {
 		switch {
 		case isLineSeparator(r) || r == '\t':
 			b.WriteByte(' ')
-		case unicode.IsControl(r) || isBiDiControl(r):
+		case unicode.IsControl(r) || isInvisibleFormat(r):
 			continue
 		default:
 			b.WriteRune(r)
@@ -217,9 +232,11 @@ func sanitizeMultilineText(s string) string {
 		switch {
 		case r == '\r' || r == '\u0085' || r == '\u2028' || r == '\u2029':
 			b.WriteByte('\n')
-		case r == '\n' || r == '\t':
+		case r == '\n':
 			b.WriteRune(r)
-		case unicode.IsControl(r) || isBiDiControl(r):
+		case r == '\t':
+			b.WriteByte(' ')
+		case unicode.IsControl(r) || isInvisibleFormat(r):
 			continue
 		default:
 			b.WriteRune(r)

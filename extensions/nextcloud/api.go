@@ -3,13 +3,11 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -20,6 +18,7 @@ import (
 const (
 	maxDAVResponseBytes  = 1 << 20
 	maxQueryChars        = 100
+	maxSearchQueryRunes  = 200
 	maxUsernameBytes     = 128
 	maxPasswordBytes     = 4096
 	maxSearchToolResults = 50
@@ -34,10 +33,6 @@ var (
 	errRateLimited       = errors.New("Nextcloud rate limit reached; try again later")
 	errServer            = errors.New("Nextcloud returned an unexpected response")
 	errOversizedResponse = errors.New("Nextcloud returned an oversized response")
-
-	basicSecretRe    = regexp.MustCompile(`(?i)\bBasic\s+\S+`)
-	bearerSecretRe   = regexp.MustCompile(`(?i)\bBearer\s+\S+`)
-	urlCredentialsRe = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)[^\s/@"']+(@)`)
 )
 
 type client struct {
@@ -67,20 +62,6 @@ func validPassword(password string) bool {
 		}
 	}
 	return true
-}
-
-func redactSecrets(text, username, password string) string {
-	if password != "" {
-		text = strings.ReplaceAll(text, password, "[REDACTED]")
-		if username != "" {
-			encoded := base64.StdEncoding.EncodeToString([]byte(username + ":" + password))
-			text = strings.ReplaceAll(text, encoded, "[REDACTED]")
-		}
-	}
-	text = basicSecretRe.ReplaceAllString(text, "Basic [REDACTED]")
-	text = bearerSecretRe.ReplaceAllString(text, "Bearer [REDACTED]")
-	text = urlCredentialsRe.ReplaceAllString(text, "${1}[REDACTED]${2}")
-	return sanitizeSingleLine(text)
 }
 
 func sanitizeTransportError(ctx context.Context, err error, username, password string) error {
@@ -222,20 +203,24 @@ func validUsername(username string) bool {
 	return true
 }
 
-func validQuery(raw string) (string, error) {
+func validQueryLimit(raw string, maxRunes int) (string, error) {
 	if !utf8.ValidString(raw) {
 		return "", errors.New("filename search must be valid UTF-8")
 	}
 	for _, r := range raw {
 		if r == '%' || hasUnsafeInlineChar(r) {
-			return "", errors.New("filename search must be at most 100 characters without wildcards")
+			return "", fmt.Errorf("filename search must be at most %d characters without wildcards", maxRunes)
 		}
 	}
 	query := strings.TrimSpace(raw)
-	if query == "" || len([]rune(query)) > maxQueryChars {
-		return "", errors.New("filename search must be at most 100 characters without wildcards")
+	if query == "" || len([]rune(query)) > maxRunes {
+		return "", fmt.Errorf("filename search must be at most %d characters without wildcards", maxRunes)
 	}
 	return query, nil
+}
+
+func validQuery(raw string) (string, error) {
+	return validQueryLimit(raw, maxQueryChars)
 }
 
 func hasRawHrefSmuggling(rawHref string) bool {
@@ -250,7 +235,7 @@ func (c *client) search(ctx context.Context, username, query string) ([]fileEntr
 	if !validUsername(username) {
 		return nil, errors.New("invalid Nextcloud username")
 	}
-	cleanQuery, err := validQuery(query)
+	cleanQuery, err := validQueryLimit(query, maxSearchQueryRunes)
 	if err != nil {
 		return nil, err
 	}

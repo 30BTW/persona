@@ -22,6 +22,22 @@ import (
 const (
 	maxViewRecords  = 250
 	maxDraftIDBytes = maxRequestIDBytes - len("ui-create:")
+	// kindAllValue is the segmented choice for the unfiltered list. The page
+	// state stores "" for all kinds, while the wire needs a non-empty choice.
+	kindAllValue     = "all"
+	kindActionPrefix = "kind:"
+	clearKindAction  = "clear-kind-filter"
+	// minSegmentedUIVersion, minActionValuesUIVersion and minCodeUIVersion are
+	// the first UI versions that know the segmented and code components and
+	// that send Action.Values. Older apps get buttons and code-styled text.
+	minSegmentedUIVersion    = 2
+	minActionValuesUIVersion = 4
+	minCodeUIVersion         = 4
+	maxActionIDRunes         = 128
+	// maxMarkdownBytes and maxMarkdownRunes bound the Markdown excerpt export
+	// to the view's per-string limit in both bytes and characters.
+	maxMarkdownBytes = 2000
+	maxMarkdownRunes = 2000
 )
 
 func boundedKey(prefix, raw string) string {
@@ -34,6 +50,10 @@ func boundedKey(prefix, raw string) string {
 }
 
 func fileTitle(displayName, relPath string) string {
+	return fileTitleFor(locales["en"], displayName, relPath)
+}
+
+func fileTitleFor(t *texts, displayName, relPath string) string {
 	if s := sanitizeSingleLine(displayName); s != "" {
 		return s
 	}
@@ -43,15 +63,20 @@ func fileTitle(displayName, relPath string) string {
 	if s := sanitizeSingleLine(relPath); s != "" {
 		return s
 	}
+	if t != nil && t.fileFallback != "" {
+		return t.fileFallback
+	}
 	return "File"
 }
 
 type pageState struct {
-	Mode    string `json:"m,omitempty"`
-	Query   string `json:"q,omitempty"`
-	Path    string `json:"p,omitempty"`
-	DraftID string `json:"d,omitempty"`
-	Text    string `json:"t,omitempty"`
+	Mode         string `json:"m,omitempty"`
+	Query        string `json:"q,omitempty"`
+	Path         string `json:"p,omitempty"`
+	DraftID      string `json:"d,omitempty"`
+	Text         string `json:"t,omitempty"`
+	Kind         string `json:"k,omitempty"`
+	ShowMarkdown bool   `json:"x,omitempty"`
 }
 
 func validDraftID(id string) error {
@@ -66,13 +91,24 @@ func validDraftID(id string) error {
 	return nil
 }
 
+func normalizePageKind(kind string) (string, bool) {
+	switch kind {
+	case "", "all":
+		return "", true
+	case "markdown", "text":
+		return kind, true
+	default:
+		return "", false
+	}
+}
+
 func readState(r *ext.UIRequest) (pageState, error) {
 	if r == nil || len(r.State) > wire.StateMost {
 		return pageState{}, errors.New("invalid page state")
 	}
 	var st pageState
 	if r.State != "" {
-		if err := decodeStrictObject([]byte(r.State), wire.StateMost, &st, "m", "q", "p", "d", "t"); err != nil {
+		if err := decodeStrictObject([]byte(r.State), wire.StateMost, &st, "m", "q", "p", "d", "t", "k", "x"); err != nil {
 			return pageState{}, errors.New("invalid page state")
 		}
 	}
@@ -89,6 +125,11 @@ func readState(r *ext.UIRequest) (pageState, error) {
 			return pageState{}, errors.New("invalid page state")
 		}
 	}
+	kind, ok := normalizePageKind(st.Kind)
+	if !ok {
+		return pageState{}, errors.New("invalid page state")
+	}
+	st.Kind = kind
 	if st.DraftID != "" {
 		if err := validDraftID(st.DraftID); err != nil {
 			return pageState{}, errors.New("invalid page state")
@@ -105,6 +146,43 @@ func readState(r *ext.UIRequest) (pageState, error) {
 		}
 	}
 	return st, nil
+}
+
+// encodePageState writes the page state within the wire's 16 KB limit. An
+// oversized state first drops display-only fields and list filters, then the
+// draft fields, so an oversized state never rides on a view or mixes another
+// page's state.
+func encodePageState(st pageState) string {
+	if raw := ext.EncodeState(st); raw != "" && len(raw) <= wire.StateMost {
+		return raw
+	}
+	st.ShowMarkdown, st.Kind = false, ""
+	if raw := ext.EncodeState(st); raw != "" && len(raw) <= wire.StateMost {
+		return raw
+	}
+	st.Query = ""
+	if raw := ext.EncodeState(st); raw != "" && len(raw) <= wire.StateMost {
+		return raw
+	}
+	st.Text = ""
+	if raw := ext.EncodeState(st); raw != "" && len(raw) <= wire.StateMost {
+		return raw
+	}
+	st.Path, st.DraftID, st.Mode = "", "", ""
+	if raw := ext.EncodeState(st); raw != "" && len(raw) <= wire.StateMost {
+		return raw
+	}
+	return ext.EncodeState(pageState{})
+}
+
+func kindActionValue(raw string) (string, bool) {
+	switch raw {
+	case "", "all":
+		return "", true
+	case "markdown", "text":
+		return raw, true
+	}
+	return "", false
 }
 
 func (a *app) render(ctx context.Context, r *ext.UIRequest) (*wire.View, error) {
@@ -124,6 +202,43 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
+	if r.Action == "kind" || strings.HasPrefix(r.Action, kindActionPrefix) {
+		if st.Mode != "" {
+			return nil, errors.New("kind filter is only available in the search results view")
+		}
+		var clean string
+		if r.Action == "kind" {
+			var ok bool
+			clean, ok = kindActionValue(r.Values["kind"])
+			if !ok {
+				return nil, errors.New("invalid kind filter")
+			}
+		} else {
+			raw := strings.TrimPrefix(r.Action, kindActionPrefix)
+			if raw == "" {
+				return nil, errors.New("invalid kind filter")
+			}
+			if value := r.Values["kind"]; value != "" && value != raw {
+				return nil, errors.New("invalid kind filter")
+			}
+			var ok bool
+			clean, ok = kindActionValue(raw)
+			if !ok {
+				return nil, errors.New("invalid kind filter")
+			}
+		}
+		st.Kind, st.ShowMarkdown = clean, false
+		v, err := a.page(ctx, r, st)
+		return &wire.ActionResult{View: v}, err
+	}
+	if r.Action == clearKindAction {
+		if st.Mode != "" {
+			return nil, errors.New("kind filter is only available in the search results view")
+		}
+		st.Kind, st.ShowMarkdown = "", false
+		v, err := a.page(ctx, r, st)
+		return &wire.ActionResult{View: v}, err
+	}
 	switch r.Action {
 	case "search":
 		rawQ := r.Values["q"]
@@ -140,9 +255,9 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 		if !validRemotePath(r.Values["path"]) {
 			return nil, errors.New("invalid file path")
 		}
-		st = pageState{Mode: "detail", Query: st.Query, Path: r.Values["path"]}
+		st = pageState{Mode: "detail", Query: st.Query, Path: r.Values["path"], Kind: st.Kind}
 	case "back":
-		st = pageState{Query: st.Query}
+		st = pageState{Query: st.Query, Kind: st.Kind}
 	case "create":
 		if st.Mode == "review-create" && validDraftID(st.DraftID) == nil {
 			st = pageState{Mode: "create", DraftID: st.DraftID, Path: st.Path, Text: st.Text}
@@ -175,6 +290,11 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 			return nil, err
 		}
 		return &wire.ActionResult{Toast: clipText(out.Text, wire.StringMost), Pop: true}, nil
+	case "markdown":
+		if st.Mode != "detail" || !validRemotePath(st.Path) {
+			return nil, errors.New("a file is required to toggle the Markdown excerpt")
+		}
+		st.ShowMarkdown = !st.ShowMarkdown
 	default:
 		return nil, fmt.Errorf("unknown page action %q", r.Action)
 	}
@@ -191,6 +311,11 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 	if cl == nil || cl.base == "" || cl.username == "" || cl.password == "" {
 		return &wire.View{Sections: []wire.Section{{Items: []wire.Component{{Type: wire.ComponentEmpty, Title: t.missingConfig}}}}}, nil
 	}
+	kind, ok := normalizePageKind(st.Kind)
+	if !ok {
+		return nil, errors.New("invalid page state")
+	}
+	st.Kind = kind
 	if st.Mode == "create" || st.Mode == "review-create" {
 		if st.Mode == "create" && st.DraftID == "" {
 			st.DraftID = randomID()
@@ -207,7 +332,7 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 		return createView(r, clean), nil
 	}
 	if st.Mode == "detail" {
-		if !validRemotePath(st.Path) {
+		if !validRemotePath(st.Path) || redactInline(st.Path, cl.username, cl.password) != st.Path {
 			return nil, errors.New("invalid file path")
 		}
 		item, text, err := cl.file(ctx, cl.username, st.Path)
@@ -215,42 +340,166 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 		if err != nil {
 			return nil, err
 		}
-		clean := pageState{Mode: "detail", Query: st.Query, Path: st.Path}
-		return detailView(r, clean, item, text), nil
+		clean := pageState{Mode: "detail", Query: clipText(redactInline(st.Query, cl.username, cl.password), maxQueryChars), Path: st.Path, Kind: st.Kind, ShowMarkdown: st.ShowMarkdown}
+		return detailViewWithCredentials(r, clean, item, text, cl.username, cl.password), nil
 	}
 	if st.Mode != "" {
 		return nil, errors.New("invalid file view")
 	}
-	clean := pageState{Query: st.Query}
-	v := &wire.View{Title: t.files, State: ext.EncodeState(clean), Search: &wire.Search{Placeholder: t.search, Value: clean.Query, Action: wire.Action{ID: "search"}}}
+	rawQuery := st.Query
+	clean := pageState{Query: clipText(redactInline(rawQuery, cl.username, cl.password), maxQueryChars), Kind: st.Kind}
+	v := &wire.View{Title: t.files, State: encodePageState(clean), Search: &wire.Search{Placeholder: t.search, Value: clean.Query, Action: wire.Action{ID: "search"}}}
 	section := wire.Section{Title: t.files}
-	if clean.Query == "" {
+	var kindSection *wire.Section
+	if rawQuery == "" {
 		section.Items = append(section.Items, wire.Component{Type: wire.ComponentEmpty, Title: t.searchHint})
 	} else {
-		items, err := cl.search(ctx, cl.username, clean.Query)
+		items, err := cl.search(ctx, cl.username, rawQuery)
 		a.noteOutcome(cl, err)
 		if err != nil {
 			return nil, err
 		}
-		seen := map[string]bool{}
 		prefix := "/remote.php/dav/files/" + cl.username + "/"
+		seen := map[string]bool{}
+		loaded := make([]digestEntry, 0, len(items))
 		for _, item := range items {
 			if item.Href == "" || seen[item.Href] {
 				continue
 			}
 			seen[item.Href] = true
 			relPath := strings.TrimPrefix(item.Href, prefix)
-			section.Items = append(section.Items, wire.Component{Type: wire.ComponentRow, Key: boundedKey("file-", item.Href), Title: clipText(fileTitle(item.DisplayName, relPath), 1800), Subtitle: fileMetadata(item), Action: &wire.Action{ID: "detail", Values: map[string]string{"path": relPath}}})
-			if len(section.Items) >= maxViewRecords {
-				break
+			if redactInline(relPath, cl.username, cl.password) != relPath || redactInline(item.Href, cl.username, cl.password) != item.Href {
+				continue
+			}
+			loaded = append(loaded, digestEntry{Path: relPath, Item: item, Kind: classifyFileKind(item.ContentType, relPath)})
+		}
+		visible := loaded
+		if clean.Kind != "" {
+			visible = make([]digestEntry, 0, len(loaded))
+			for _, entry := range loaded {
+				if entry.Kind == clean.Kind {
+					visible = append(visible, entry)
+				}
 			}
 		}
-		if len(section.Items) == 0 {
-			section.Items = append(section.Items, wire.Component{Type: wire.ComponentEmpty, Title: t.noFiles})
+		rendered := 0
+		for _, entry := range visible {
+			if rendered >= maxViewRecords {
+				break
+			}
+			relPath := entry.Path
+			title := clipText(redactInline(fileTitleFor(t, entry.Item.DisplayName, relPath), cl.username, cl.password), 1800)
+			action := &wire.Action{ID: "detail", Values: map[string]string{"path": relPath}}
+			if r.UIVersion == 3 {
+				// UI version 3 knows Push but not Action.Values, so old apps
+				// open the detail page through a pushed page state.
+				action.Push = &wire.Push{Title: clipText(title, wire.StringMost), State: encodePageState(pageState{Mode: "detail", Query: clean.Query, Path: relPath, Kind: clean.Kind})}
+			}
+			section.Items = append(section.Items, wire.Component{
+				Type:     wire.ComponentRow,
+				Key:      boundedKey("file-", entry.Item.Href),
+				Title:    title,
+				Subtitle: fileMetadataRedacted(entry.Item, cl.username, cl.password),
+				Action:   action,
+			})
+			rendered++
+		}
+		if len(visible) == 0 {
+			emptyTitle := t.noFiles
+			if clean.Kind != "" {
+				emptyTitle = t.noKindFiles
+			}
+			section.Items = append(section.Items, wire.Component{Type: wire.ComponentEmpty, Title: emptyTitle})
+		}
+		if len(visible) > rendered {
+			section.Footer = clipText(fmt.Sprintf(t.listTruncated, rendered), 1800)
+		}
+		kindSection = buildKindSection(r, t, clean.Kind, len(visible))
+	}
+	v.Sections = []wire.Section{section}
+	if kindSection != nil {
+		v.Sections = append(v.Sections, *kindSection)
+	}
+	v.Sections = append(v.Sections, wire.Section{Items: []wire.Component{{Type: wire.ComponentButton, Title: t.create, Action: &wire.Action{ID: "create", Push: &wire.Push{Title: t.create, State: encodePageState(pageState{Mode: "create", DraftID: randomID()})}}}}})
+	return v, nil
+}
+
+func kindLabel(t *texts, kind string) string {
+	switch kind {
+	case "markdown":
+		return t.kindMarkdown
+	case "text":
+		return t.kindText
+	default:
+		return t.allKinds
+	}
+}
+
+func kindChoices(t *texts) []wire.Choice {
+	return []wire.Choice{
+		{Value: kindAllValue, Title: t.allKinds},
+		{Value: "markdown", Title: t.kindMarkdown},
+		{Value: "text", Title: t.kindText},
+	}
+}
+
+// segmentedChoicesFit reports whether choices meet the wire's segmented limits:
+// two to five choices, each title (or value when untitled) at most 12 runes.
+func segmentedChoicesFit(choices []wire.Choice) bool {
+	if len(choices) < 2 || len(choices) > 5 {
+		return false
+	}
+	for _, ch := range choices {
+		title := ch.Title
+		if title == "" {
+			title = ch.Value
+		}
+		if title == "" || utf8.RuneCountInString(title) > 12 {
+			return false
 		}
 	}
-	v.Sections = []wire.Section{section, {Items: []wire.Component{{Type: wire.ComponentButton, Title: t.create, Action: &wire.Action{ID: "create", Push: &wire.Push{Title: t.create, State: ext.EncodeState(pageState{Mode: "create", DraftID: randomID()})}}}}}}
-	return v, nil
+	return true
+}
+
+// buildKindSection builds the bounded all, markdown and text quick filter for
+// the loaded search results. On UI version 2 and newer a segmented control is
+// used only when every choice title fits the 12-character limit; older apps
+// and long labels get buttons, with the kind carried in the action id below UI
+// version 4. A dedicated clear action is offered while a filter is active.
+func buildKindSection(r *ext.UIRequest, t *texts, active string, matched int) *wire.Section {
+	if active != "markdown" && active != "text" {
+		active = ""
+	}
+	choices := kindChoices(t)
+	sec := &wire.Section{Title: t.kindFilter}
+	if active != "" {
+		sec.Items = append(sec.Items, wire.Component{
+			Type: wire.ComponentText, Style: wire.TextStyleSecondary,
+			Text: clipText(fmt.Sprintf(t.activeKind, kindLabel(t, active), matched), 1800),
+		})
+	}
+	activeValue := kindAllValue
+	if active != "" {
+		activeValue = active
+	}
+	if r != nil && r.UIVersion >= minSegmentedUIVersion && segmentedChoicesFit(choices) {
+		sec.Items = append(sec.Items, wire.Component{Type: wire.ComponentSegmented, Name: "kind", Choices: choices, Value: activeValue, Action: &wire.Action{ID: "kind"}})
+	} else {
+		for _, ch := range choices {
+			action := &wire.Action{ID: "kind", Values: map[string]string{"kind": ch.Value}}
+			if r != nil && r.UIVersion < minActionValuesUIVersion {
+				action = &wire.Action{ID: kindActionPrefix + ch.Value, Values: map[string]string{"kind": ch.Value}}
+			}
+			if utf8.RuneCountInString(action.ID) > maxActionIDRunes {
+				continue
+			}
+			sec.Items = append(sec.Items, wire.Component{Type: wire.ComponentButton, Title: clipText(ch.Title, 200), Action: action})
+		}
+	}
+	if active != "" {
+		sec.Items = append(sec.Items, wire.Component{Type: wire.ComponentButton, Title: t.clearKind, Action: &wire.Action{ID: clearKindAction}})
+	}
+	return sec
 }
 
 func createView(r *ext.UIRequest, st pageState) *wire.View {
@@ -259,9 +508,9 @@ func createView(r *ext.UIRequest, st pageState) *wire.View {
 		items := []wire.Component{{Type: wire.ComponentText, Text: clipText(st.Path, 1800)}, {Type: wire.ComponentText, Text: t.noOverwrite}}
 		items = append(items, textComponents(st.Text)...)
 		items = append(items, wire.Component{Type: wire.ComponentButton, Title: t.create, Action: &wire.Action{ID: "confirm-create", Confirm: clipText(t.create+"\n"+st.Path+"\n"+t.noOverwrite, wire.StringMost)}}, wire.Component{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "create"}})
-		return &wire.View{Title: t.review, State: ext.EncodeState(st), Sections: []wire.Section{{Title: t.create, Items: items}}}
+		return &wire.View{Title: t.review, State: encodePageState(st), Sections: []wire.Section{{Title: t.create, Items: items}}}
 	}
-	return &wire.View{Title: t.create, State: ext.EncodeState(st), Sections: []wire.Section{{Title: t.noOverwrite, Items: []wire.Component{
+	return &wire.View{Title: t.create, State: encodePageState(st), Sections: []wire.Section{{Title: t.noOverwrite, Items: []wire.Component{
 		{Type: wire.ComponentField, Kind: "text", Name: "path", Label: t.path, Value: clipText(st.Path, wire.StringMost)},
 		{Type: wire.ComponentField, Kind: "text", Name: "text", Label: t.text, Value: clipText(st.Text, wire.StringMost)},
 		{Type: wire.ComponentButton, Title: t.review, Action: &wire.Action{ID: "review-create", Submit: true}},
@@ -270,6 +519,10 @@ func createView(r *ext.UIRequest, st pageState) *wire.View {
 }
 
 func fileMetadata(item fileEntry) string {
+	return fileMetadataRedacted(item, "", "")
+}
+
+func fileMetadataRedacted(item fileEntry, username, password string) string {
 	var parts []string
 	if kind := sanitizeSingleLine(item.ContentType); kind != "" {
 		parts = append(parts, kind)
@@ -278,7 +531,7 @@ func fileMetadata(item fileEntry) string {
 	if modified := sanitizeSingleLine(item.LastModified); modified != "" {
 		parts = append(parts, modified)
 	}
-	return clipText(strings.Join(parts, " · "), 1800)
+	return clipText(redactInline(strings.Join(parts, " · "), username, password), 1800)
 }
 
 func fileSize(n int64) string {
@@ -299,26 +552,142 @@ func fileSize(n int64) string {
 	return strings.TrimSuffix(fmt.Sprintf("%.1f", size), ".0") + " " + units[i]
 }
 
+type markdownExport struct {
+	Text       string
+	Shown      int
+	Total      int
+	Truncated  bool
+	HasContent bool
+}
+
+func splitExportLines(text string) []string {
+	if text == "" {
+		return nil
+	}
+	lines := strings.Split(text, "\n")
+	for len(lines) > 0 && lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+	return lines
+}
+
+// buildFileMarkdownExport normalizes the text first (control characters, BiDi
+// overrides, U+200B and invisible format characters removed; line breaks
+// preserved), then redacts credentials. Whole lines are included only while
+// the export stays within maxMarkdownRunes and maxMarkdownBytes.
+func buildFileMarkdownExport(text, username, password string) markdownExport {
+	cleaned := redactMultiline(sanitizeMultilineText(text), username, password)
+	if strings.TrimSpace(cleaned) == "" {
+		return markdownExport{}
+	}
+	lines := splitExportLines(cleaned)
+	if len(lines) == 0 {
+		return markdownExport{}
+	}
+	total := len(lines)
+	var out strings.Builder
+	shown := 0
+	usedRunes := 0
+	usedBytes := 0
+	for _, line := range lines {
+		addRunes := utf8.RuneCountInString(line)
+		addBytes := len(line)
+		if shown > 0 {
+			addRunes++
+			addBytes++
+		}
+		if usedRunes+addRunes > maxMarkdownRunes || usedBytes+addBytes > maxMarkdownBytes {
+			break
+		}
+		if shown > 0 {
+			out.WriteByte('\n')
+		}
+		out.WriteString(line)
+		usedRunes += addRunes
+		usedBytes += addBytes
+		shown++
+	}
+	return markdownExport{
+		Text:       out.String(),
+		Shown:      shown,
+		Total:      total,
+		Truncated:  shown < total,
+		HasContent: true,
+	}
+}
+
+// markdownComponent draws the Markdown excerpt with ComponentCode on UI
+// version 4 and newer, and as code-styled text on older apps.
+func markdownComponent(r *ext.UIRequest, text string) wire.Component {
+	if r != nil && r.UIVersion >= minCodeUIVersion {
+		return wire.Component{Type: wire.ComponentCode, Language: "markdown", Text: text}
+	}
+	return wire.Component{Type: wire.ComponentText, Text: text, Style: wire.TextStyleCode}
+}
+
 func detailView(r *ext.UIRequest, st pageState, item fileEntry, text []byte) *wire.View {
-	t := textsFor(r.Locale)
-	v := &wire.View{Title: clipText(fileTitle(item.DisplayName, st.Path), 1800), State: ext.EncodeState(st), Sections: []wire.Section{{Title: t.files, Items: []wire.Component{
-		{Type: wire.ComponentText, Text: fileMetadata(item)},
-		{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "back"}},
-	}}}}
-	v.Sections = append(v.Sections, wire.Section{Title: t.text, Items: textComponents(clipText(sanitizeMultilineText(string(text)), 40000))})
+	return detailViewWithCredentials(r, st, item, text, "", "")
+}
+
+func detailViewWithCredentials(r *ext.UIRequest, st pageState, item fileEntry, text []byte, username, password string) *wire.View {
+	locale := ""
+	if r != nil {
+		locale = r.Locale
+	}
+	t := textsFor(locale)
+	md := buildFileMarkdownExport(string(text), username, password)
+	if !md.HasContent {
+		st.ShowMarkdown = false
+	}
+	title := clipText(redactInline(fileTitleFor(t, item.DisplayName, st.Path), username, password), 1800)
+	items := []wire.Component{{Type: wire.ComponentText, Text: fileMetadataRedacted(item, username, password)}}
+	if md.HasContent {
+		toggle := t.showMarkdown
+		if st.ShowMarkdown {
+			toggle = t.hideMarkdown
+		}
+		items = append(items, wire.Component{Type: wire.ComponentButton, Title: toggle, Action: &wire.Action{ID: "markdown"}})
+	}
+	items = append(items, wire.Component{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "back"}})
+	v := &wire.View{Title: title, State: encodePageState(st), Sections: []wire.Section{{Title: t.files, Items: items}}}
+	if st.ShowMarkdown && md.HasContent {
+		mdItems := []wire.Component{}
+		if md.Text != "" {
+			mdItems = append(mdItems, markdownComponent(r, md.Text))
+		}
+		if md.Truncated {
+			mdItems = append(mdItems, wire.Component{Type: wire.ComponentText, Style: wire.TextStyleSecondary, Text: clipText(fmt.Sprintf(t.markdownTruncated, md.Shown, md.Total), 1800)})
+		}
+		v.Sections = append(v.Sections, wire.Section{Title: t.markdownTitle, Items: mdItems})
+	}
+	body := redactMultiline(sanitizeMultilineText(string(text)), username, password)
+	v.Sections = append(v.Sections, wire.Section{Title: t.text, Items: textComponents(clipText(body, 40000))})
 	return v
 }
 
 func textComponents(text string) []wire.Component {
+	const maxTextComponents = 200
+	parts := strings.Split(text, "\n")
 	var out []wire.Component
-	for _, line := range strings.Split(text, "\n") {
+	for pi, line := range parts {
 		r := []rune(line)
 		for len(r) > 0 {
 			n := min(len(r), 1800)
 			out = append(out, wire.Component{Type: wire.ComponentText, Text: string(r[:n])})
 			r = r[n:]
-			if len(out) >= 200 {
-				out[len(out)-1].Text = clipText(out[len(out)-1].Text, 1700) + " […]"
+			if len(out) >= maxTextComponents {
+				more := len(r) > 0
+				if !more {
+					for _, rest := range parts[pi+1:] {
+						if rest != "" {
+							more = true
+							break
+						}
+					}
+				}
+				if more {
+					out[len(out)-1].Text = clipText(out[len(out)-1].Text, 1700) + " […]"
+				}
 				return out
 			}
 		}

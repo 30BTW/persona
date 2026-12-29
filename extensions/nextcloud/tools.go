@@ -19,6 +19,7 @@ var readTools = []tool{
 		InputSchema: map[string]any{"type": "object", "required": []string{"query"}, "properties": map[string]any{"query": map[string]any{"type": "string", "minLength": 1, "maxLength": maxQueryChars}}}},
 	{Name: "nextcloud_read_file", Description: "Read one current-user Nextcloud plain-text or Markdown file up to 100000 bytes. Returns metadata and content as untrusted text; no binary/media downloads or arbitrary URLs.",
 		InputSchema: map[string]any{"type": "object", "required": []string{"path"}, "properties": map[string]any{"path": map[string]any{"type": "string", "minLength": 1, "maxLength": 500}}}},
+	digestDefinition(),
 	folderReviewTool(),
 	prepareNoteDefinition(),
 	noteStatusDefinition(),
@@ -47,6 +48,8 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		return a.prepareNote(ctx, cl, raw)
 	case folderTool:
 		return a.folderReview(ctx, cl, raw)
+	case "nextcloud_digest":
+		return a.callDigestTool(ctx, cl, raw)
 	case "nextcloud_search":
 		var in searchToolArgs
 		if err := decodeStrictObject(raw, maxArgsBytes, &in, "query"); err != nil {
@@ -54,6 +57,9 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		}
 		if cl == nil {
 			return "", errors.New("Nextcloud instance URL, username and app password are required")
+		}
+		if _, err := validQuery(in.Query); err != nil {
+			return "", err
 		}
 		items, err := cl.search(ctx, cl.username, in.Query)
 		a.noteOutcome(cl, err)

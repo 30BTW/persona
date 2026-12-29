@@ -22,6 +22,7 @@ const pageUI = "files"
 type app struct {
 	noteDrafts  []*noteDraft
 	reviewClock func() time.Time
+	digestClock func() time.Time
 	noteGate    chan struct{}
 	mu          sync.RWMutex
 	client      *client

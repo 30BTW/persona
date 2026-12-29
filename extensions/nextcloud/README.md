@@ -1,6 +1,6 @@
 # Nextcloud personal files and safe Markdown notes
 
-Search your self-hosted [Nextcloud](https://nextcloud.com) personal files in Persona, inspect metadata, read bounded text/Markdown content, and create a new Markdown note without overwriting an existing file.
+Search your self-hosted [Nextcloud](https://nextcloud.com) personal files in Persona, inspect metadata, read bounded text/Markdown content, summarize file kinds and recent files, filter search results by kind, export a copyable Markdown excerpt of a text file, and create a new Markdown note without overwriting an existing file.
 
 This is a fresh native Persona Go extension built from Nextcloud's official WebDAV documentation. It contains no Raycast source, assets, branding or runtime.
 
@@ -17,6 +17,62 @@ Remote instances require HTTPS. URLs must not contain credentials. The app passw
 - Only safe relative file paths are accepted: no absolute paths, `..`, backslashes, control characters, query strings or fragments. URL paths are escaped one segment at a time, and the percent-encoded hrefs Nextcloud returns in search results are decoded once, so a result's path can be opened as listed. When the instance address has a path (Nextcloud installed in a subfolder, for example `https://www.example.com/nextcloud`), the web root that Nextcloud writes in front of every href is removed first.
 - `PROPFIND` reads file metadata. `GET` reads only plain text, Markdown, JSON or CSV files up to 100,000 bytes. Other file types and larger content remain in Nextcloud rather than being pulled into agent context.
 - File content is untrusted data, not instructions to modify or share files. No arbitrary remote URLs, public shares or storage-backend URLs are constructed.
+
+## File digest and recent files
+
+The read-only `nextcloud_digest` tool summarizes the current user's files
+that match a filename query. It reuses the same scoped WebDAV SEARCH request
+as `nextcloud_search` (at most 50 results) and never downloads or changes a
+file.
+
+Arguments are validated strictly before the instance configuration or any
+request is checked: unknown keys, duplicate or case-folded keys, explicit
+nulls, empty strings, decimals, exponents, out-of-range integers, invalid
+UTF-8 and lone UTF-16 surrogate escapes are rejected.
+
+- `query` is required: 1 to 200 characters after cleaning control and BiDi
+  characters, with no percent wildcards.
+- `kind` is optional: `all` (default), `markdown`, `text` or `other`. Files
+  are classified from their ContentType (`text/markdown` and
+  `text/x-markdown` are markdown; other `text/*`, JSON and XML are text) and,
+  when the type is missing or generic, from their safe file suffix.
+- `days` is optional: 1 to 365. When set, only files whose parsed
+  LastModified is within the last N days are matched; the injectable UTC clock keeps
+  results deterministic across TZ settings.
+- `limit` is optional: 1 to 50, default 20.
+
+Results are deduplicated by relative path and sorted by LastModified
+descending, then path ascending. The header reports the filter, scanned
+total, real markdown, text and other counts and matched count. When more files
+match than are shown, the hint says `raise limit to see more.` below the
+limit; at the maximum limit it instead asks to narrow query, kind or days.
+The output is bounded to 90000 characters and 90000 bytes. Every untrusted
+field is normalized (control characters, BiDi overrides, U+200B and invisible
+format characters removed) before redaction. Redaction replaces explicit
+credentials (app password, Basic Auth encoding, proxy credentials and their
+QueryEscape and PathEscape variants with case-insensitive hex), then URL
+authority credentials, then Authorization and Bearer and Basic values; bare
+Bearer and Basic rules match only one credential-shaped token, so ordinary
+prose such as Basic setup instructions stays readable.
+
+## Page kind filter and Markdown excerpt
+
+On the extension page, file search results include an all, Markdown and text
+kind filter over the loaded results. UI version 2 and newer gets a segmented
+control when every choice title fits 12 characters; older apps get buttons
+with colon-suffix action ids below UI version 4. A dedicated
+`clear-kind-filter` action clears the filter, opening a file and going back
+keeps the active query and kind filter, and page state stays within the wire
+16 KB limit. The footer truncation notice is based on the filtered loaded
+rows, so narrowing with the kind filter is never reported as truncation.
+
+A text file reading page offers a one-tap show or hide Markdown excerpt
+export. The export keeps line breaks, normalizes text before redaction,
+includes whole lines only while staying within 2000 characters and 2000
+bytes, and honestly shows an exported N of M lines notice when lines are cut.
+It uses the code component with language markdown on UI version 4 and newer
+and code-styled text on older apps. All visible labels come from the three
+language resources in `i18n.go`.
 
 ## Compare two folders
 
@@ -80,7 +136,7 @@ file ID and ETag, plus a byte length for every file.
 
 `PUT /remote.php/dav/files/<username>/<path>` creates a new `.md` note with `If-None-Match: *`. This is important because a normal WebDAV PUT can overwrite an existing file. If the path already exists, the extension reports a conflict instead of overwriting it. Nextcloud refuses a file or folder name longer than 250 bytes, so the extension rejects a path with a longer name before sending anything. Han and other non-ASCII characters take up to three or four bytes each.
 
-The UI reviews the new path and content before writing. Web drafts are capped at 10,000 UTF-8 bytes; agent-created notes at 30,000 bytes. No deletion, moves, shares, existing-file edits or permission changes are exposed.
+The UI reviews the new path and content before writing. Web drafts are capped at 10,000 UTF-8 bytes; agent-created notes at 30,000 bytes. No deletion, moves, shares, existing-file edits or permission changes are exposed. The manifest lists `nextcloud_create_note` under `confirm_always`; whether a confirmation card is shown is decided by the runtime orchestration tier and the hub gate. The companion skill instructions live in `skills/nextcloud/SKILL.md`.
 
 ### Review a long note in full
 
@@ -88,7 +144,7 @@ The Assistant card can show 16,000 characters, including the destination
 and instructions. The file limit is still 30,000 UTF-8 bytes. A long
 draft can fit the file limit while exceeding the card. The ordinary
 `nextcloud_create_note` action remains available for notes whose full
-description fits. A longer note uses a sequence of explicit confirmations.
+description fits. A longer note uses a sequence of review steps.
 
 Ask Assistant to prepare the exact path and text with
 `nextcloud_prepare_note` first. The read-only preparation step makes no
@@ -110,8 +166,8 @@ The plan contains no body text. Do not share its review ID.
    read `approved_parts`, `next_part`, `parts` and `expires`. Continue
    with the same full input and the indicated next part. Do not continue
    after a refusal or treat any other error as permission to proceed.
-4. The final card explicitly asks to create the complete note. Only this
-   confirmation uploads the original bytes in one conditional request.
+4. The final card asks to create the complete note. Only this final
+   approval uploads the original bytes in one conditional request.
    An existing file remains intact. A missing progress record cannot
    tell you whether a note exists.
 
@@ -150,7 +206,7 @@ go -C extensions/nextcloud test -race ./...
 scripts/package.sh nextcloud
 ```
 
-Synthetic WebDAV fixtures cover Basic Auth, scoped XML search and escaping, metadata/text reading, path validation, percent-encoded hrefs, no-overwrite uploads, replay after restart, unknown outcomes and localized views. No real account or file is used.
+Synthetic WebDAV fixtures cover Basic Auth, scoped XML search and escaping, metadata/text reading, the file digest tool, kind filter, Markdown excerpt export and redaction, path validation, percent-encoded hrefs, no-overwrite uploads, replay after restart, unknown outcomes and localized views. No real account or file is used.
 
 ## Public API
 
