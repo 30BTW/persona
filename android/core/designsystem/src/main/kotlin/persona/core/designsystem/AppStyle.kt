@@ -120,6 +120,26 @@ class AppStyleStore(context: Context) {
         currentTerminalNativeVt.value = enabled
     }
 
+    /**
+     * Settings › Labs › This Device: opt-in compact-phone **Chats first** trial (#49077, aligned with iOS
+     * `labs.phoneChats` #42803 / #43491). Off by default; stored on this device only; turning it off restores
+     * the previous layout without rewriting shared navigation preferences.
+     */
+    private val currentPhoneChats = MutableStateFlow(readPhoneChats())
+    val phoneChats: StateFlow<Boolean> = currentPhoneChats.asStateFlow()
+    fun setPhoneChats(enabled: Boolean) {
+        preferences.edit().apply {
+            if (enabled) putBoolean(KEY_PHONE_CHATS, true) else remove(KEY_PHONE_CHATS)
+        }.apply()
+        currentPhoneChats.value = enabled
+    }
+
+    private fun readPhoneChats(): Boolean = try {
+        preferences.getBoolean(KEY_PHONE_CHATS, false)
+    } catch (_: ClassCastException) {
+        false
+    }
+
     /** Settings › Connectors › Lark: the optional Messages place on this device, independent of the current hub. */
     private val currentLarkHomeMessages = MutableStateFlow(preferences.getBoolean(KEY_LARK_HOME_MESSAGES, false))
     val larkHomeMessages: StateFlow<Boolean> = currentLarkHomeMessages.asStateFlow()
@@ -537,6 +557,7 @@ class AppStyleStore(context: Context) {
         const val KEY_DENSITY = "layout-density"
         const val KEY_NATIVE_INBOX_CHATS = "native-inbox-chats"
         const val KEY_TERMINAL_NATIVE_VT = "terminal-native-vt"
+        const val KEY_PHONE_CHATS = "labs-phone-chats"
         const val KEY_LARK_HOME_MESSAGES = "integrations.lark.enabled"
         const val KEY_NEEDS_YOU_AUTO_OPEN = "needs_you_auto_open"
         const val KEY_RETURN_KEY_SENDS = "return_key_sends"

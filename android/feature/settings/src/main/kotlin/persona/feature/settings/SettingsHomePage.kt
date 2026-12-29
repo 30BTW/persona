@@ -45,6 +45,7 @@ internal fun SettingsHomePage(
         defaultDigitalAssistant = DigitalAssistantSettings.isDefaultAssistant(context)
     }
 
+    val phoneChatsActive = LocalPhoneChatsEnabled.current
     val preferencesHomeRows = listOf(
         pageEntry(SettingsPage.General, R.string.settings_home_general, PersonaIcons.settings, R.string.settings_home_general_detail, R.string.settings_search_general_aliases, updateValue),
         pageEntry(SettingsPage.Appearance, R.string.settings_style_title, PersonaIcons.lightMode, aliases = R.string.settings_search_appearance_aliases, value = PersonaTheme.style.label),
@@ -80,7 +81,7 @@ internal fun SettingsHomePage(
             )
         },
         pageEntry(SettingsPage.Translation, R.string.settings_translation_title, PersonaIcons.translate, R.string.settings_row_translation_subtitle, value = translationValue),
-        pageEntry(SettingsPage.About, R.string.settings_home_about, PersonaIcons.info, R.string.settings_home_about_detail, R.string.settings_search_about_aliases, updateValue),
+        if (!phoneChatsActive) pageEntry(SettingsPage.About, R.string.settings_home_about, PersonaIcons.info, R.string.settings_home_about_detail, R.string.settings_search_about_aliases, updateValue) else null,
         pageEntry(SettingsPage.Capsule, R.string.settings_capsule_title, PersonaIcons.notifications),
         pageEntry(SettingsPage.Desktops, R.string.settings_desktops_title, PersonaIcons.laptop),
     )
@@ -169,6 +170,9 @@ internal fun SettingsHomePage(
         },
         pageEntry(SettingsPage.Storage, R.string.settings_storage_title, PersonaIcons.archive),
         pageEntry(SettingsPage.Labs, R.string.settings_home_labs, PersonaIcons.ai, R.string.settings_home_labs_detail, R.string.settings_search_labs_aliases),
+        // While the compact-phone Chats first trial is active, surface About right beside Labs so users can always
+        // reach both directly from Settings home (aligned with iOS SettingsV2View.phoneLabsAndAbout #43491).
+        if (phoneChatsActive) pageEntry(SettingsPage.About, R.string.settings_home_about, PersonaIcons.info, R.string.settings_home_about_detail, R.string.settings_search_about_aliases, updateValue) else null,
     )
     val systemSearchRows = listOfNotNull(
         services.managers?.takeUnless { services.demo }?.let { pageEntry(SettingsPage.Managers, R.string.settings_managers_title, PersonaIcons.person, R.string.settings_managers_hint) },
@@ -212,7 +216,9 @@ internal fun SettingsHomePage(
                 PersonaIcons.options,
                 R.string.settings_templates_more_settings_detail,
             ),
-        )
+            if (phoneChatsActive) pageEntry(SettingsPage.Labs, R.string.settings_home_labs, PersonaIcons.ai, R.string.settings_home_labs_detail, R.string.settings_search_labs_aliases) else null,
+            if (phoneChatsActive) pageEntry(SettingsPage.About, R.string.settings_home_about, PersonaIcons.info, R.string.settings_home_about_detail, R.string.settings_search_about_aliases, updateValue) else null,
+        ).filterNotNull()
         listOf(SettingsHomeGroup.Preferences to shortRows)
     } else sections.mapNotNull { section ->
         val groupLabel = resources.getString(section.group.titleRes)

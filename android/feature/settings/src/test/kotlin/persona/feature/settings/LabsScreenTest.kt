@@ -523,7 +523,62 @@ class LabsScreenTest {
                 rule.onNodeWithTag("labs-toggle-agents_highlights").assertIsOn()
                 rule.onNodeWithTag("labs-toggle-native_inbox_chats").assertExists()
                 rule.onNodeWithTag("labs-toggle-terminal_native_vt").assertExists()
+                rule.onNodeWithTag("labs-toggle-phone_chats").assertExists()
+                rule.onNodeWithTag("settings-preview-phone-chats").assertExists()
             }
         }
+    }
+
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun phoneChatsSwitchDefaultsOffUpdatesPreviewAndHidesOnRegularWindows() {
+        val styleStore = AppStyleStore(rule.activity)
+        styleStore.setPhoneChats(false)
+        var regular by mutableStateOf(false)
+        var night by mutableStateOf(false)
+        rule.setContent {
+            CompositionLocalProvider(
+                LocalAppStyleStore provides styleStore,
+                persona.core.designsystem.LocalWindowLayout provides persona.core.designsystem.WindowLayout(regular = regular),
+            ) {
+                PersonaTheme(darkTheme = night, reduceMotion = true) {
+                    LabsPage(
+                        services = services(),
+                        assistant = currentAssistantOf("assistant", "Persona"),
+                        connection = ConnectionState.Online,
+                        onBack = {},
+                    )
+                }
+            }
+        }
+        rule.waitForIdle()
+        val toggle = rule.onNodeWithTag("labs-toggle-phone_chats")
+        toggle.assertIsDisplayed().assertIsOff()
+        rule.onNodeWithTag("settings-preview-phone-chats").assertIsDisplayed()
+
+        toggle.performClick()
+        rule.waitForIdle()
+        toggle.assertIsOn()
+        assertTrue(styleStore.phoneChats.value)
+
+        for (dark in listOf(false, true)) {
+            rule.runOnIdle { night = dark }
+            rule.waitForIdle()
+            val dir = File("build/labs-phone-chats").apply { mkdirs() }
+            File(dir, "labs-phone-chats-${if (dark) "dark" else "light"}.png").outputStream().use {
+                rule.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it)
+            }
+        }
+
+        // Switching off restores default state cleanly.
+        toggle.performClick()
+        rule.waitForIdle()
+        toggle.assertIsOff()
+        assertFalse(styleStore.phoneChats.value)
+
+        // Regular (tablet / unfolded foldable) windows hide the compact-phone trial switch.
+        rule.runOnIdle { regular = true }
+        rule.waitForIdle()
+        rule.onNodeWithTag("labs-toggle-phone_chats").assertDoesNotExist()
+        rule.onNodeWithTag("settings-preview-phone-chats").assertDoesNotExist()
     }
 }

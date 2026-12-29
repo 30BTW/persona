@@ -1,19 +1,33 @@
 package persona.feature.settings
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextOverflow
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import persona.core.contracts.api.AssistantConfig
@@ -24,12 +38,18 @@ import persona.core.contracts.api.ManagerRoster
 import persona.core.designsystem.AppStyleStore
 import persona.core.designsystem.GroupPosition
 import persona.core.designsystem.JGroupItem
+import persona.core.designsystem.JIcon
 import persona.core.designsystem.JListPage
 import persona.core.designsystem.JLoading
 import persona.core.designsystem.JNotice
 import persona.core.designsystem.JSectionHeader
 import persona.core.designsystem.JSwitchRow
 import persona.core.designsystem.LocalAppStyleStore
+import persona.core.designsystem.LocalWindowLayout
+import persona.core.designsystem.PersonaFace
+import persona.core.designsystem.PersonaState
+import persona.core.designsystem.PersonaTheme
+import persona.core.designsystem.PhoneHistoryMark
 import persona.core.designsystem.Status
 import persona.core.designsystem.Tokens
 import persona.core.designsystem.icons.PersonaIcons
@@ -136,6 +156,7 @@ internal fun LabsPageContent(
     footer: @Composable () -> Unit = {},
     todosV2Prefs: (@Composable (AssistantConfig) -> Unit)? = null,
 ) {
+    val compactPhone = !LocalWindowLayout.current.regular
     JListPage(title = stringResource(R.string.settings_home_labs), onBack = onBack) {
         item("labs-intro") { LabsIntroSection() }
         labsAssistantSection(
@@ -149,7 +170,7 @@ internal fun LabsPageContent(
             todosV2Prefs = todosV2Prefs,
         )
         if (styleStore != null) {
-            labsDeviceSection(styleStore)
+            labsDeviceSection(styleStore, compactPhone = compactPhone)
         }
         item("labs-footer") { footer() }
     }
@@ -320,12 +341,20 @@ private fun LabsNoticeBanner(notice: LabsNotice) {
     )
 }
 
-private fun LazyListScope.labsDeviceSection(styleStore: AppStyleStore) {
+private fun LazyListScope.labsDeviceSection(styleStore: AppStyleStore, compactPhone: Boolean) {
     item("labs-device-head") {
         JSectionHeader(stringResource(R.string.settings_labs_section_device))
     }
+    if (compactPhone) {
+        item("labs-phone-chats") {
+            DevicePhoneChatsRow(styleStore)
+        }
+        item("labs-phone-chats-preview") {
+            DevicePhoneChatsPreview(styleStore)
+        }
+    }
     item("labs-native-inbox-chats") {
-        DeviceNativeInboxRow(styleStore)
+        DeviceNativeInboxRow(styleStore, first = !compactPhone)
     }
     item("labs-terminal-native-vt") {
         DeviceTerminalNativeVtRow(styleStore)
@@ -339,9 +368,152 @@ private fun LazyListScope.labsDeviceSection(styleStore: AppStyleStore) {
 }
 
 @Composable
-private fun DeviceNativeInboxRow(styleStore: AppStyleStore) {
-    val native by styleStore.nativeInboxChats.collectAsState()
+private fun DevicePhoneChatsRow(styleStore: AppStyleStore) {
+    val enabled by styleStore.phoneChats.collectAsState()
     JGroupItem(GroupPosition(first = true, last = false)) {
+        JSwitchRow(
+            title = stringResource(R.string.settings_labs_phone_chats_title),
+            checked = enabled,
+            onCheckedChange = styleStore::setPhoneChats,
+            modifier = Modifier.testTag("labs-toggle-phone_chats"),
+            subtitle = stringResource(R.string.settings_labs_phone_chats_subtitle),
+            subtitleLines = Int.MAX_VALUE,
+            titleLines = 2,
+        )
+    }
+}
+
+/**
+ * Live token-backed Before/After miniature for **Chats first** (DESIGN_SYSTEM.md / PRINCIPLES.md Principle 2,
+ * aligned with iOS `PhoneChatsPreview`). Uses zero static assets and updates immediately in light, dark, and
+ * reduced-motion modes.
+ */
+@Composable
+private fun DevicePhoneChatsPreview(styleStore: AppStyleStore) {
+    val enabled by styleStore.phoneChats.collectAsState()
+    val offLabel = stringResource(R.string.settings_labs_phone_chats_preview_off)
+    val onLabel = stringResource(R.string.settings_labs_phone_chats_preview_on)
+    val previewLabel = stringResource(R.string.settings_labs_phone_chats_preview_label)
+    JGroupItem(GroupPosition(first = false, last = false)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = rowPadding, vertical = Tokens.Space.s)
+                .testTag("settings-preview-phone-chats")
+                .clearAndSetSemantics {
+                    contentDescription = previewLabel
+                    stateDescription = if (enabled) onLabel else offLabel
+                },
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s),
+        ) {
+            PhoneChatsPreviewTile(
+                label = offLabel,
+                trial = false,
+                selected = !enabled,
+                modifier = Modifier.weight(1f),
+            )
+            PhoneChatsPreviewTile(
+                label = onLabel,
+                trial = true,
+                selected = enabled,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun PhoneChatsPreviewTile(
+    label: String,
+    trial: Boolean,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val palette = PersonaTheme.palette
+    val shape = PersonaTheme.shapes.controlShape
+    val strokeWidth = if (selected) Tokens.Size.lineMedium else Tokens.Size.hairline
+    val strokeColor = if (selected) palette.accent else palette.line
+    val pillFill = if (PersonaTheme.darkTheme) Tokens.Common.Dark.Fill.well else Tokens.Common.Light.Fill.well
+    Column(
+        modifier = modifier
+            .clip(shape)
+            .background(palette.background)
+            .border(strokeWidth, strokeColor, shape)
+            .padding(Tokens.Space.s),
+        verticalArrangement = Arrangement.spacedBy(Tokens.Space.s),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = label,
+                style = PersonaTheme.type.caption,
+                color = if (selected) palette.accent else palette.ink,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (selected) {
+                JIcon(PersonaIcons.done, contentDescription = null, size = Tokens.Size.markS, tint = palette.accent)
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            if (trial) {
+                PhoneHistoryMark(tint = palette.ink)
+            } else {
+                PersonaFace(PersonaState.Idle, size = Tokens.Size.iconXS)
+            }
+            JIcon(PersonaIcons.compose, contentDescription = null, size = Tokens.Size.markS, tint = palette.ink2)
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(CircleShape)
+                .background(pillFill)
+                .padding(horizontal = Tokens.Space.s, vertical = Tokens.Space.xs),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = stringResource(R.string.settings_labs_phone_chats_preview_sample),
+                style = PersonaTheme.type.caption,
+                color = palette.ink,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            JIcon(
+                if (trial) PersonaIcons.conversation else PersonaIcons.ai,
+                contentDescription = null,
+                size = Tokens.Size.markS,
+                tint = if (trial) palette.accent else palette.ink2,
+            )
+            if (!trial) {
+                JIcon(PersonaIcons.agents, contentDescription = null, size = Tokens.Size.markS, tint = palette.ink2)
+            }
+            JIcon(
+                if (trial) PersonaIcons.allMachines else PersonaIcons.more,
+                contentDescription = null,
+                size = Tokens.Size.markS,
+                tint = palette.ink2,
+            )
+        }
+    }
+}
+
+@Composable
+private fun DeviceNativeInboxRow(styleStore: AppStyleStore, first: Boolean = true) {
+    val native by styleStore.nativeInboxChats.collectAsState()
+    JGroupItem(GroupPosition(first = first, last = false)) {
         JSwitchRow(
             title = stringResource(R.string.settings_update_v7_native_title),
             checked = native,

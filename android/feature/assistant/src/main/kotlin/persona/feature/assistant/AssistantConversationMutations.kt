@@ -108,11 +108,18 @@ internal class AssistantConversationMutations(
         if (remaining.isEmpty()) previewManagerId = null
     }
 
+    private var pendingPinIds: Set<String> by mutableStateOf(emptySet())
+
+    /** True while a pin or unpin write for [sessionId] is in flight (blocks accidental archive during optimistic unpin). */
+    fun isPinPending(sessionId: String): Boolean = sessionId in pendingPinIds
+
     fun togglePin(session: Session, currentlyPinned: Boolean, currentPins: List<ConversationPin>) {
         if (session.unlisted) return
+        if (session.sessionId in pendingPinIds) return
         val api = management ?: return
         val liveSnapshot = repository.assistant.value
         val originManagerId = liveSnapshot.managerId
+        pendingPinIds = pendingPinIds + session.sessionId
         val nextPins = if (currentlyPinned) {
             currentPins.filterNot { it.conversationId == session.sessionId }
         } else {
@@ -161,6 +168,7 @@ internal class AssistantConversationMutations(
                 assistantAttempt { repository.refresh() }
                 failed(error)
             } finally {
+                pendingPinIds = pendingPinIds - session.sessionId
                 if (pinPreviewToken != null) clearPinGroupRemoval(session.key, pinPreviewToken)
             }
         }

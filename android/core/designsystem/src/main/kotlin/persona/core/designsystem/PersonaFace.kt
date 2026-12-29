@@ -11,6 +11,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -360,15 +361,32 @@ private val RING_MIN = 1.5.dp
  * [contentDescription] with the persona's state.
  */
 @Composable
-fun JPersonaButton(state: PersonaState, contentDescription: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun JPersonaButton(
+    state: PersonaState,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    history: Boolean = false,
+) {
     val stateText = stringResource(R.string.designsystem_persona_button_state, state.label)
     val haptics = rememberHaptics()
+    val palette = PersonaTheme.palette
+    val surface = if (history) {
+        if (PersonaTheme.style == AppStyle.Glass) Modifier.floatingSurface(CircleShape)
+        else Modifier.background(palette.surface).border(Tokens.Size.hairline, palette.line, CircleShape)
+    } else Modifier
     Box(
-        modifier.size(48.dp).clip(CircleShape)
+        modifier.size(48.dp).clip(CircleShape).then(surface)
             .clickable(role = Role.Button, onClick = haptics.tapped(onClick))
-            .semantics { this.contentDescription = contentDescription; stateDescription = stateText },
+            .semantics {
+                this.contentDescription = contentDescription
+                if (!history) stateDescription = stateText
+            },
         contentAlignment = Alignment.Center,
-    ) { PersonaFace(state, size = if (LocalHomeChrome.current != null && PersonaTheme.style == AppStyle.Glass) HomeTokens.homeFaceSize else 40.dp) }
+    ) {
+        if (history) PhoneHistoryMark(tint = palette.ink)
+        else PersonaFace(state, size = if (LocalHomeChrome.current != null && PersonaTheme.style == AppStyle.Glass) HomeTokens.homeFaceSize else 40.dp)
+    }
 }
 
 /** Empty room the same size as [JPersonaButton], kept while the sidebar column is out so the switcher stays put. */

@@ -764,9 +764,18 @@
       "binding": {
         "android/app/src/main/java/persona/android/ui/ShellSidebarNavigation.kt": {"builders": ["shellSidebarOrganizerPages"]},
         "android/app/src/main/java/persona/android/ui/Root.kt": {"containers": ["ShellTopNavigationPages"], "builders": ["navigationItems"]},
+        "android/app/src/main/java/persona/android/ui/PhoneChatsShell.kt": {
+          "containers": ["PhoneChatsShellHost", "PhoneChatsBottomBar", "PhoneMoreScreen"],
+          "builders": ["rememberPhoneChatsShellRuntime", "buildPhoneBarCatalog", "matchingPhoneMoreCards"],
+          "bindings": ["PhoneMoreTileCard"]
+        },
         "android/feature/assistant/src/main/kotlin/persona/feature/assistant/AssistantScreen.kt": {
           "containers": ["AssistantDrawer"],
           "bindings": ["ConversationRow"]
+        },
+        "android/feature/assistant/src/main/kotlin/persona/feature/assistant/PhoneChatsHistory.kt": {
+          "containers": ["PhoneChatsHistoryContent"],
+          "builders": ["buildPhoneHistoryProjection", "resolvePhoneHistorySwipe"]
         },
         "android/feature/assistant/src/main/kotlin/persona/feature/assistant/SidebarPageSections.kt": {"builders": ["buildSidebarPageEntries"], "bindings": ["sidebarPageSections"]},
         "android/feature/assistant/src/main/kotlin/persona/feature/assistant/SidebarDrawerHeader.kt": {

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_phone_chats_tab_chats">对话</string>
+    <string name="app_phone_chats_tab_more">更多</string>
+    <string name="app_phone_chats_history_button">对话历史</string>
+    <string name="app_phone_chats_more_search">搜索</string>
+    <string name="app_phone_chats_more_edit">编辑底栏</string>
+    <string name="app_phone_chats_more_done">完成</string>
+    <string name="app_phone_chats_more_put_away">已收起</string>
+    <string name="app_phone_chats_more_no_results">没有找到“%1$s”</string>
+    <string name="app_phone_chats_move_left">向左移</string>
+    <string name="app_phone_chats_move_right">向右移</string>
+    <string name="app_phone_chats_return_to_more">放回「更多」</string>
+    <string name="app_phone_chats_pin_to_bar">添加到快捷栏</string>
+    <string name="app_phone_chats_bar_full_hint">底栏已满，轻点图标可调序或放回。</string>
+    <string name="app_phone_chats_bar_edit_hint">轻点卡片添加，轻点底栏图标调整。</string>
+    <string name="app_phone_chats_waiting_in_more">等待你处理</string>
+    <string name="app_phone_chats_tab_needs_count">%1$d 项等你处理</string>
+    <string name="app_phone_chats_tab_editing">编辑</string>
+</resources>

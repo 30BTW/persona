@@ -1732,6 +1732,21 @@ Android's `JMenu` takes a choice list in groups: an action can open a group with
   `spec/cross-client-tracking.yaml` as `mobile-chats-first`): Android and HarmonyOS follow the same opt-in device-only
   trial semantics, history drawer behavior, four-shortcut More bar contract and reversible rollback, keeping only
   documented platform-mandated differences.
+- **Chats first (Android compact-phone trial, #49077)**: mirrors the iPhone trial on Android compact phone widths
+  only (leaving tablets, unfolded foldables, and PICO Space Pro untouched). Initially off under **Settings › Labs ›
+  This device › Chats first** with a live token-backed light/dark/reduced-motion preview; stored in device-local
+  preferences (`AppStyleStore.phoneChats` + `PhoneChatResumeStore`) without overwriting `ShellPosition` or shared
+  sidebar navigation. Turning it off restores the previous tab and layout losslessly. On, the two-stroke history button
+  (`JPersonaButton(history = true)` / `PhoneChatsCircleTrigger`) and leading-edge swipe (`JPhoneHistoryOverlay`) reveal a full-screen history layer
+  (`PhoneChatsHistoryContent`: Main Chat, Pinned, existing custom conversation groups preserving order and colors,
+  Chats, search, and New Chat) over a stationary chat; pinned rows swipe only to Unpin (never Archive) and block
+  archiving while an optimistic unpin is in flight. A custom bottom shortcut strip (`PhoneChatsTabStrip` /
+  `PhoneChatsBottomBar`) frames up to four editable shortcuts between fixed `Chats` and `More` ends, keeps `Agents`
+  directly reachable in `More`, supports both long-press drag and tap-based transactional editing (`Done` commits,
+  `Cancel` / Back / backgrounding / assistant switch discards), keeps counts on owning destinations without a second
+  alert badge on `More`, exposes full TalkBack labels, and aligns the `More` search field (`PhoneChatsSearchField`)
+  with the chat composer resting height (`PhoneChatsTokens.restingFieldHeight`). While active, Settings home keeps
+  direct access to **Labs** and **About**.
 - **Phone tab bar (web, opt-in, #16761)**: Settings › Appearance › **Phone navigation** › **Tab bar** puts four
   places along the bottom of a narrow web page: the main chat, Agents, **External** (the chats Lark /agent and other
   extensions opened, `/history/external`) and Settings (`web/src/views/shell/navigation/PhoneTabBar.tsx`, `web/src/lib/phone-nav.ts`).

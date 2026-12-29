@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_phone_chats_tab_chats">Chats</string>
+    <string name="app_phone_chats_tab_more">More</string>
+    <string name="app_phone_chats_history_button">Chat history</string>
+    <string name="app_phone_chats_more_search">Search</string>
+    <string name="app_phone_chats_more_edit">Edit Tab Bar</string>
+    <string name="app_phone_chats_more_done">Done</string>
+    <string name="app_phone_chats_more_put_away">Put Away</string>
+    <string name="app_phone_chats_more_no_results">No results for “%1$s”</string>
+    <string name="app_phone_chats_move_left">Move Left</string>
+    <string name="app_phone_chats_move_right">Move Right</string>
+    <string name="app_phone_chats_return_to_more">Return to More</string>
+    <string name="app_phone_chats_pin_to_bar">Add to Tab Bar</string>
+    <string name="app_phone_chats_bar_full_hint">The bar is full. Tap a shortcut to move or remove it.</string>
+    <string name="app_phone_chats_bar_edit_hint">Tap a card to add it. Tap a shortcut to move or remove it.</string>
+    <string name="app_phone_chats_waiting_in_more">Waiting for you</string>
+    <string name="app_phone_chats_tab_needs_count">%1$d needs you</string>
+    <string name="app_phone_chats_tab_editing">Edit</string>
+</resources>

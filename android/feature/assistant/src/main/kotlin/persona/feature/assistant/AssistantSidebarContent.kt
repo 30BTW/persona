@@ -169,6 +169,8 @@ fun AssistantSidebarContent(
     onPublishedPages: (() -> Unit)? = null,
     pendingRequests: List<persona.core.contracts.Interaction> = emptyList(),
     hubConnected: Boolean = true,
+    phoneChatsHistory: Boolean = false,
+    onCloseHistory: (() -> Unit)? = null,
 ) {
     val choice by AssistantManagerChoice.current.collectAsStateWithLifecycle()
     val received = snapshot.takeIf { it.managerId == choice.shown }
@@ -378,6 +380,25 @@ fun AssistantSidebarContent(
                     else groups.others.filterNot { chat -> groups.recent.any { it.key == chat.key } },
             )
             CompositionLocalProvider(LocalSidebarPublishedPagesAction provides onPublishedPages) {
+            if (phoneChatsHistory) {
+                PhoneSidebarHistoryHost(
+                    query = query, onQuery = { query = it }, groups = groups, active = active, received = received,
+                    previewedSnapshot = previewedSnapshot, hubConnected = hubConnected, management = management,
+                    demo = demo, deleteSupported = deleteSupported, openKeys = openKeys, archived = archived,
+                    history = history, mutations = mutations, groupController = groupController,
+                    found = foundChats, searchPartial = searchPartial, switcher = switcher,
+                    onOpen = onOpen, onAction = onAction, onSettings = onSettings,
+                    onCloseHistory = onCloseHistory, onCopy = { copy(it.sessionId, resources.getString(R.string.assistant_copied_session_id)) },
+                    onArchive = { session ->
+                        if (session.key !in archived && !mutations.isPinPending(session.sessionId)) {
+                            if (isLeaderArchiveTarget(session, received)) leaderArchiveConfirm = session
+                            else performArchive(session)
+                        }
+                    },
+                    onDiagnostics = { copy(conversationDiagnostics(it), resources.getString(R.string.assistant_diagnostics_copied)) },
+                    onEnd = { session, target -> ending = session to target },
+                )
+            } else {
             AssistantDrawer(query, { query = it }, visibleGroups, active = active, hasMain = received.mainSession != null,
                 onEnd = management?.takeUnless { demo }?.let { target -> { session: Session -> ending = session to target } },
                 onMain = { received.mainSession?.let(onOpen) ?: onAction(AssistantSidebarAction.MainConversation) },
@@ -461,6 +482,7 @@ fun AssistantSidebarContent(
                 tasksSplit = tasksSplit,
                 onHomeTerminal = onHomeTerminal)
             }
+            }
             JToastHost(toast, Modifier.align(Alignment.TopCenter))
         }
     }
@@ -532,6 +554,81 @@ fun AssistantSidebarContent(
                 performArchive(session)
             }
         },
+    )
+}
+
+/** Compact-phone Chats-first history wrapper extracted so AssistantSidebarContent stays under the Compose budget. */
+@Composable
+private fun PhoneSidebarHistoryHost(
+    query: String,
+    onQuery: (String) -> Unit,
+    groups: ConversationGroups,
+    active: SessionKey?,
+    received: AssistantSnapshot,
+    previewedSnapshot: AssistantSnapshot,
+    hubConnected: Boolean,
+    management: AssistantManagement?,
+    demo: Boolean,
+    deleteSupported: Boolean,
+    openKeys: Set<SessionKey>,
+    archived: Set<SessionKey>,
+    history: ConversationHistory,
+    mutations: AssistantConversationMutations,
+    groupController: SidebarConversationGroupController,
+    found: List<FoundChat>?,
+    searchPartial: Boolean,
+    switcher: AssistantSwitcherSlot?,
+    onOpen: (SessionKey) -> Unit,
+    onAction: (AssistantSidebarAction) -> Unit,
+    onSettings: () -> Unit,
+    onCloseHistory: (() -> Unit)?,
+    onCopy: (Session) -> Unit,
+    onArchive: (Session) -> Unit,
+    onDiagnostics: (Session) -> Unit,
+    onEnd: (Session, AssistantManagement) -> Unit,
+) {
+    val activeManagement = management?.takeUnless { demo }
+    PhoneChatsHistoryContent(
+        query = query,
+        onQuery = onQuery,
+        groups = groups,
+        active = active,
+        hasMain = received.mainSession != null,
+        hubConnected = hubConnected,
+        includeTaskChats = received.recentTaskChats == true,
+        isPinPending = mutations::isPinPending,
+        onMain = { onQuery(""); received.mainSession?.let(onOpen) ?: onAction(AssistantSidebarAction.MainConversation) },
+        onOpen = { key -> onQuery(""); onOpen(key) },
+        onNew = { onQuery(""); onAction(AssistantSidebarAction.NewConversation) },
+        onSettings = { onQuery(""); onSettings() },
+        onClose = { onQuery(""); onCloseHistory?.invoke() },
+        onCopy = onCopy,
+        onArchive = if (activeManagement != null) onArchive else null,
+        onDelete = if (deleteSupported) ({ session: Session -> history.requestDelete(session) }) else null,
+        canDelete = { session ->
+            conversationDeleteAllowed(
+                session = session,
+                supported = deleteSupported,
+                main = previewedSnapshot.mainSession,
+                builtIn = previewedSnapshot.backgroundSupervisor,
+                pinned = isConversationPinnedForDelete(session, previewedSnapshot),
+                leader = isConversationLeaderForDelete(session, previewedSnapshot),
+                grouped = isConversationGroupedForDelete(session, previewedSnapshot),
+            )
+        },
+        onPin = if (activeManagement != null && received.conversationPinsSupported) ({ session: Session ->
+            mutations.togglePin(session, session.sessionId in groups.pinnedIds, received.conversationPins)
+        }) else null,
+        onRename = if (activeManagement != null) ({ session: Session -> history.renaming = session }) else null,
+        onEditTags = if (activeManagement != null) ({ session: Session -> history.editingTags = session }) else null,
+        onDiagnostics = onDiagnostics,
+        onEnd = activeManagement?.let { target -> { session: Session -> onEnd(session, target) } },
+        archivedCount = history.shownArchived(openKeys).size,
+        onArchived = { history.archivedOpen = true },
+        found = found,
+        searchPartial = searchPartial,
+        groupController = if (activeManagement != null) groupController else null,
+        switcher = switcher,
     )
 }
 

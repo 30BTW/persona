@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_phone_chats_tab_chats">チャット</string>
+    <string name="app_phone_chats_tab_more">その他</string>
+    <string name="app_phone_chats_history_button">チャット履歴</string>
+    <string name="app_phone_chats_more_search">検索</string>
+    <string name="app_phone_chats_more_edit">タブバーを編集</string>
+    <string name="app_phone_chats_more_done">完了</string>
+    <string name="app_phone_chats_more_put_away">非表示のページ</string>
+    <string name="app_phone_chats_more_no_results">「%1$s」の結果はありません</string>
+    <string name="app_phone_chats_move_left">左に移動</string>
+    <string name="app_phone_chats_move_right">右に移動</string>
+    <string name="app_phone_chats_return_to_more">「その他」に戻す</string>
+    <string name="app_phone_chats_pin_to_bar">タブバーに追加</string>
+    <string name="app_phone_chats_bar_full_hint">タブバーがいっぱいです。アイコンをタップして移動または削除できます。</string>
+    <string name="app_phone_chats_bar_edit_hint">カードをタップして追加、タブバーのアイコンをタップして編集できます。</string>
+    <string name="app_phone_chats_waiting_in_more">対応待ち</string>
+    <string name="app_phone_chats_tab_needs_count">要対応 %1$d 件</string>
+    <string name="app_phone_chats_tab_editing">編集</string>
+</resources>

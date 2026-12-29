@@ -8,6 +8,12 @@
     <string name="settings_labs_device_scope_caption">このデバイスにのみ適用されます。いつでもオフにして元に戻せます。</string>
     <string name="settings_labs_terminal_native_vt_title">試験的なターミナル描画</string>
     <string name="settings_labs_terminal_native_vt_subtitle">デフォルトでオフです。オンにすると、このデバイスで実行中のターミナルの出力を新しい方式で描画します。次にターミナルの画面全体が更新されたとき、または開き直したときに反映されます。いつでもオフにして従来の描画方式に戻せます。</string>
+    <string name="settings_labs_phone_chats_title">チャットを優先</string>
+    <string name="settings_labs_phone_chats_subtitle">デフォルトでオフです。このスマートフォンのコンパクト画面でチャットを先に開き、「その他」でタブバーを編集できます。いつでもオフにして元のレイアウトに戻せます。</string>
+    <string name="settings_labs_phone_chats_preview_label">チャットを優先のプレビュー</string>
+    <string name="settings_labs_phone_chats_preview_off">オフ</string>
+    <string name="settings_labs_phone_chats_preview_on">オン</string>
+    <string name="settings_labs_phone_chats_preview_sample">週末旅行</string>
     <string name="settings_labs_timeline_highlights_title">会話のタイムラインに重要な返信を表示</string>
     <string name="settings_labs_timeline_highlights_subtitle">デフォルトでオフです。要対応、エラー、お気に入り、確認済み、成果物のあるやり取りを強調表示します。いつでもオフにでき、履歴には影響しません。</string>
     <string name="settings_labs_agents_highlights_title">Agents のおすすめ</string>

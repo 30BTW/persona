@@ -1269,8 +1269,74 @@ private fun AssistantNavigationEffects(ctx: AssistantPageContext) {
             ctx.openMain()
         }
     }
-    LaunchedEffect(snapshot.mainSession, snapshot.conversations, managerChoice) {
-        if (!inputs.demo && !view.openedMain.value && inputs.requestedSession == null && ctx.mainMessages.isEmpty()) {
+    val phoneChatsHost = LocalPhoneChatsResumeHost.current
+    val currentPhoneChatsHost = rememberUpdatedState(phoneChatsHost)
+    val defaultAssistantId = LocalManagerRoster.current?.defaultId ?: persona.core.contracts.api.ManagerRoster.ASSISTANT_MANAGER
+    // Restore the saved Chats-first choice (conversation, starter, or main) whenever the trial scope binds or changes.
+    LaunchedEffect(phoneChatsHost?.scope, inputs.demo) {
+        val host = phoneChatsHost ?: return@LaunchedEffect
+        if (inputs.demo || inputs.requestedSession != null) return@LaunchedEffect
+        val target = host.controller.resume(
+            next = host.scope,
+            mainSession = snapshot.mainSession,
+            conversations = snapshot.conversations,
+            deletedKeys = ctx.history.deleted,
+            defaultAssistant = defaultAssistantId,
+            backgroundSupervisor = snapshot.backgroundSupervisor,
+        )
+        host.controller.runApplying {
+            when (target) {
+                persona.core.domain.navigation.PhoneChatChoice.Main -> {
+                    snapshot.mainSession?.let(ctx::openConversation)
+                }
+                persona.core.domain.navigation.PhoneChatChoice.Starter -> {
+                    ctx.startNewConversation()
+                }
+                is persona.core.domain.navigation.PhoneChatChoice.Conversation -> {
+                    ctx.openConversation(target.key)
+                }
+            }
+        }
+    }
+    // Persist explicit conversation / starter changes under the active Chats-first scope without touching regular prefs.
+    LaunchedEffect(ctx.active, view.newChat.value, phoneChatsHost?.scope) {
+        val host = currentPhoneChatsHost.value ?: return@LaunchedEffect
+        if (inputs.demo || ctx.healthPage || ctx.spacePage) return@LaunchedEffect
+        val activeNow = ctx.active
+        val target = when {
+            activeNow != null -> activeNow
+            view.newChat.value != null -> null
+            else -> return@LaunchedEffect
+        }
+        host.controller.noteExplicitSelection(
+            target = target,
+            expectedScope = host.scope,
+            mainSession = snapshot.mainSession,
+            conversations = snapshot.conversations,
+            defaultAssistant = defaultAssistantId,
+            backgroundSupervisor = snapshot.backgroundSupervisor,
+        )
+    }
+    // Reconcile pending restoration / direct open once live rows or deletions arrive; partial lists never trigger fallback.
+    LaunchedEffect(ctx.active, snapshot.conversations, snapshot.mainSession, ctx.history.deleted, phoneChatsHost?.scope) {
+        val host = currentPhoneChatsHost.value ?: return@LaunchedEffect
+        if (inputs.demo) return@LaunchedEffect
+        val shouldFallback = host.controller.reconcile(
+            current = ctx.active,
+            mainSession = snapshot.mainSession,
+            conversations = snapshot.conversations,
+            deletedKeys = ctx.history.deleted,
+            defaultAssistant = defaultAssistantId,
+            backgroundSupervisor = snapshot.backgroundSupervisor,
+        )
+        if (shouldFallback) {
+            host.controller.runApplying { ctx.openMain() }
+        }
+    }
+    LaunchedEffect(snapshot.mainSession, snapshot.conversations, managerChoice, phoneChatsHost?.scope) {
+        val stayOnStarter = phoneChatsHost != null &&
+            phoneChatsHost.controller.choice == persona.core.domain.navigation.PhoneChatChoice.Starter
+        if (!stayOnStarter && !inputs.demo && !view.openedMain.value && inputs.requestedSession == null && ctx.mainMessages.isEmpty()) {
             snapshot.mainSession?.let(ctx::openConversation)
         }
     }
@@ -1523,6 +1589,15 @@ private fun AssistantTopBar(ctx: AssistantPageContext, headerActions: AssistantH
                 if (LocalHomeChrome.current == null) JIconButton(PhIcons.UserCircle, stringResource(R.string.assistant_profile), {
                     if (ctx.pageManagement != null) view.settingsOpen.value = true else view.info.value = AssistantInfo.Settings
                 })
+                if (LocalPhoneChatsEnabled.current) {
+                    PhoneChatsCircleTrigger(
+                        contentDescription = stringResource(R.string.assistant_conversation_actions),
+                        onClick = { flags.menu.value = true },
+                        icon = PersonaIcons.more,
+                        raised = false,
+                        modifier = Modifier.testTag("assistant-chat-more"),
+                    )
+                }
             },
         )
     }
@@ -1540,11 +1615,12 @@ private class AssistantHeaderActions(
 
 @Composable
 private fun assistantHeaderActions(ctx: AssistantPageContext): AssistantHeaderActions {
+    val phoneChatsHeader = LocalPhoneChatsEnabled.current
     val placement = rememberConversationShell().header
     val topics = (ctx.topicsController?.state?.collectAsStateWithLifecycle()?.value ?: ConversationTopicsUiState.Hidden).toBadge()
     val health = ctx.onHealthChat || ctx.healthPage
     val inSpace = ctx.frontSpace.takeUnless { health }
-    val showNew = health || inSpace != null || LocalHomeChrome.current?.showSwitch != false
+    val showNew = health || inSpace != null || LocalHomeChrome.current?.showSwitch != false || phoneChatsHeader
     val views = persona.core.moduleapi.LocalModulePlaces.current
     val actions = buildMap {
         if (showNew) {
@@ -1582,7 +1658,7 @@ private fun assistantHeaderActions(ctx: AssistantPageContext): AssistantHeaderAc
     }
     val swarmPresent = (ctx.swarmProbe as? persona.feature.chat.SwarmProbeState.Present)
         ?.takeIf { !ctx.inputs.demo && ctx.inputs.swarmBoard != null } != null
-    val compactRoom = (2 - if (swarmPresent) 1 else 0).coerceAtLeast(1)
+    val compactRoom = if (phoneChatsHeader) 0 else (2 - if (swarmPresent) 1 else 0).coerceAtLeast(1)
     val room = if (LocalWindowLayout.current.regular) actions.size else compactRoom
     return AssistantHeaderActions(placement, topics, actions, room)
 }
@@ -2035,6 +2111,25 @@ private fun AssistantOverlaysAndDialogs(ctx: AssistantPageContext, headerActions
         } else {
             null
         }
+        val phoneRowActions = if (LocalPhoneChatsEnabled.current && shown != null && !ctx.onMain && !inputs.demo && ctx.pageManagement != null) {
+            val builtIn = shown.sessionId == preview.backgroundSupervisor
+            val isPinned = shown.sessionId in ctx.conversationPreparation.groups.pinnedIds
+            val canManageRow = !builtIn && !shown.unlisted && !shown.archived && !shown.deleted &&
+                !ctx.mutations.isPinPending(shown.sessionId) && ctx.groupController?.busy != true
+            if (canManageRow) {
+                conversationActions(
+                    resources = ctx.resources,
+                    leader = shown.sessionId in ctx.conversationPreparation.groups.leaderIds,
+                    live = false,
+                    onCopy = {},
+                    onEnd = null,
+                    onArchive = if (!isPinned) ({ ctx.requestArchive(shown) }) else null,
+                    onRename = { ctx.history.renaming = shown },
+                    pinned = isPinned,
+                    onPin = if (preview.conversationPinsSupported) ({ ctx.togglePin(shown) }) else null,
+                ).filterNot { it.label == ctx.resources.getString(R.string.assistant_copy_session_id) }
+            } else emptyList()
+        } else emptyList()
         AssistantTitleMenu(
             ctx.assistantName, inputs.hubGroup, ctx.active, ctx.onMain, ctx.snapshot,
             view.assistantMachine.value, inputs.machines, view.menuConfig.value,
@@ -2059,7 +2154,7 @@ private fun AssistantOverlaysAndDialogs(ctx: AssistantPageContext, headerActions
             onShare = onShare,
             shareEnabled = shareEnabled,
             onDeveloper = { flags.developerMenu.value = true },
-            extraActions = listOf(HeaderAction.NewChat, HeaderAction.Topics).filter(headerActions::inMore).map(headerActions.actions::getValue),
+            extraActions = phoneRowActions + listOf(HeaderAction.NewChat, HeaderAction.Topics).filter(headerActions::inMore).map(headerActions.actions::getValue),
         )
     }
     if (flags.developerMenu.value) {
@@ -2217,6 +2312,26 @@ private fun AssistantOverlaysAndDialogs(ctx: AssistantPageContext, headerActions
             dismiss = stringResource(R.string.assistant_spaces_cancel) to {
                 if (!flags.spaceArchiveBusy.value) view.spaceArchiving.value = null
             },
+        )
+    }
+    if (ctx.sharedSidebar != null && LocalPhoneChatsEnabled.current) {
+        val openKeys = AssistantOpenKeys(ctx.snapshot.conversations, ctx.history.deleted)
+        ConversationHistoryDialogs(
+            ctx.history,
+            ctx.conversationPreparation.previewedSnapshot.conversations,
+            ctx.scope,
+            customizedTagFilters = ctx.conversationPreparation.previewedSnapshot.conversationTagFilters.customized,
+            mainSession = ctx.conversationPreparation.previewedSnapshot.mainSession,
+            builtInSupervisor = ctx.conversationPreparation.previewedSnapshot.backgroundSupervisor,
+            pinnedIds = ctx.conversationPreparation.groups.pinnedIds,
+            leaderIds = ctx.conversationPreparation.groups.leaderIds,
+            groupedIds = ctx.conversationPreparation.groups.groupedIds,
+            deleteSupported = deleteSupported,
+            onDeleted = { key -> if (ctx.active == key) ctx.openMain() },
+            showDeleteDialog = false,
+            onOpen = { ctx.openFromList(it) },
+            notice = { message -> assistantHistoryNotice(message, ctx.feedback, ctx.toast) },
+            failure = { ctx.historyFailed(it) },
         )
     }
     ConversationDeleteDialogHost(
@@ -3592,6 +3707,8 @@ internal fun ConversationRow(
     /** Retired inline direction badge flag (#44826); always false so no direction badge renders. */
     showDirectionMark: Boolean = false,
     displayedGroupTag: String? = null,
+    swipeOverride: SwipeAction? = null,
+    useSwipeOverride: Boolean = false,
 ) {
     var menu by remember(session.unlisted) { mutableStateOf(false) }
     // What opened an automatic chat takes precedence; a user's own chat keeps its latest message's channel mark (#5196).
@@ -3621,7 +3738,7 @@ internal fun ConversationRow(
     // A hub title's day and kind ("1101 | Fix | ") in the quiet ink across every style, so the topic is what the eye finds.
     val dated = ConversationTitle.parse(title)
     val resources = androidx.compose.ui.platform.LocalResources.current
-    val swipe = onArchive?.takeIf { !session.unlisted && menuEnabled && !leader }?.let {
+    val swipe = if (useSwipeOverride) swipeOverride else onArchive?.takeIf { !session.unlisted && menuEnabled && !leader }?.let {
         SwipeAction(stringResource(R.string.assistant_archive), PersonaIcons.archive, Status.Working, it)
     }
     val deliveryHint = if (said == null) assistantDeliveryHint(session) else null
