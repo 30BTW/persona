@@ -70,10 +70,11 @@ func (s *IMAP) GmailSearch(ctx context.Context, a *MailAccount, mailbox, query s
 	}
 	var uids []imap.UID
 	for _, line := range lines {
-		if !strings.HasPrefix(strings.ToUpper(line), "* SEARCH") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 || fields[0] != "*" || !strings.EqualFold(fields[1], "SEARCH") {
 			continue
 		}
-		for _, tok := range strings.Fields(line)[2:] {
+		for _, tok := range fields[2:] {
 			n, err := strconv.ParseUint(tok, 10, 32)
 			if err != nil || n == 0 {
 				continue
@@ -96,6 +97,7 @@ type rawConn struct {
 const (
 	maxRawIMAPLineBytes     = 1 << 20
 	maxRawIMAPResponseBytes = 4 << 20
+	maxRawIMAPResponseLines = 16384
 	maxRawIMAPContinuations = 4
 )
 
@@ -231,7 +233,8 @@ func (rc *rawConn) execCommand(ctx context.Context, cmd string, literal *string)
 		}
 		if strings.HasPrefix(line, tag+" ") {
 			rest := strings.TrimPrefix(line, tag+" ")
-			if strings.HasPrefix(strings.ToUpper(rest), "OK") {
+			upper := strings.ToUpper(rest)
+			if upper == "OK" || strings.HasPrefix(upper, "OK ") {
 				return lines, nil
 			}
 			return lines, errors.New("imap: " + rest)
@@ -260,8 +263,8 @@ func (rc *rawConn) execCommand(ctx context.Context, cmd string, literal *string)
 			}
 			continue
 		}
-		totalBytes += len(line)
-		if totalBytes > maxRawIMAPResponseBytes {
+		totalBytes += len(line) + 2
+		if totalBytes > maxRawIMAPResponseBytes || len(lines) >= maxRawIMAPResponseLines {
 			return nil, errors.New("imap: response too large")
 		}
 		lines = append(lines, line)

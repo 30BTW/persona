@@ -57,7 +57,27 @@ func (s *Service) cachedIntake(ctx context.Context, accountID string, list func(
 		s.intake[accountID] = e
 		s.mu.Unlock()
 
-		boxes, err := list()
+		var (
+			boxes    []string
+			err      error
+			panicked = true
+		)
+		func() {
+			defer func() {
+				if !panicked {
+					return
+				}
+				s.mu.Lock()
+				if s.intake[accountID] == e {
+					delete(s.intake, accountID)
+				}
+				close(e.ready)
+				e.ready = nil
+				s.mu.Unlock()
+			}()
+			boxes, err = list()
+			panicked = false
+		}()
 		if ctx.Err() != nil {
 			boxes, err = nil, ctx.Err()
 		}

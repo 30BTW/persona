@@ -246,6 +246,7 @@ func (s *Moves) MoveMessage(ctx context.Context, accountID string, uid uint32, r
 	var (
 		result MoveResult
 		phase  atomic.Uint32
+		copied atomic.Pointer[imap.CopyData]
 	)
 	err = s.imap.WithConnTimeoutRetry(ctx, a, "move message", NetworkTimeout, func(c *imapclient.Client, deadline time.Time) error {
 		caps, err := moveCapabilities(c)
@@ -271,7 +272,6 @@ func (s *Moves) MoveMessage(ctx context.Context, accountID string, uid uint32, r
 			}
 			return nil
 		}
-		var copied atomic.Pointer[imap.CopyData]
 		mapping, err := moveChunkOnConn(c, caps, []uint32{uid}, dest, &phase, &copied, beforeWrite)
 		result = MoveResult{Mailbox: dest, UID: mapping.uids[uid], UIDValidity: mapping.validity}
 		return err
@@ -283,6 +283,9 @@ func (s *Moves) MoveMessage(ctx context.Context, accountID string, uid uint32, r
 	prev := phase.Swap(moveStopped)
 	if prev == movePreparing {
 		return MoveResult{}, err
+	}
+	if prev == moveCopying && copied.Load() != nil {
+		prev = moveCopied
 	}
 	_, failure := classifyMoveFailure(prev, err)
 	return MoveResult{}, failure

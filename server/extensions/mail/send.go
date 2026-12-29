@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapclient"
@@ -44,6 +45,9 @@ func renderMessage(req SendRequest, from Address, attach func(*gomail.Writer) er
 		return nil, err
 	}
 	if err := validateAddresses(from); err != nil {
+		return nil, err
+	}
+	if err := validateSubject(req.Subject); err != nil {
 		return nil, err
 	}
 	var h gomail.Header
@@ -165,14 +169,43 @@ func htmlPartHeader() gomail.InlineHeader {
 	return gomail.InlineHeader{Header: h}
 }
 
+func validateEmailAddress(raw string) error {
+	if strings.ContainsAny(raw, "\r\n") {
+		return errors.New("mail: invalid address: contains CR or LF")
+	}
+	email := strings.TrimSpace(raw)
+	if email == "" {
+		return errors.New("mail: empty address")
+	}
+	if hasControl(email) || strings.ContainsAny(email, "<>") ||
+		strings.IndexFunc(email, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) }) >= 0 {
+		return errors.New("mail: invalid address")
+	}
+	parsed, err := mail.ParseAddress("<" + email + ">")
+	if err != nil || parsed.Name != "" || parsed.Address == "" {
+		return errors.New("mail: invalid address")
+	}
+	return nil
+}
+
 func validateAddresses(addrs ...Address) error {
 	for _, a := range addrs {
-		if strings.TrimSpace(a.Email) == "" {
-			return errors.New("mail: empty address")
-		}
 		if strings.ContainsAny(a.Email, "\r\n") || strings.ContainsAny(a.Name, "\r\n") {
 			return errors.New("mail: invalid address: contains CR or LF")
 		}
+		if hasControl(a.Name) {
+			return errors.New("mail: invalid address: contains control character")
+		}
+		if err := validateEmailAddress(a.Email); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateSubject(subject string) error {
+	if strings.ContainsAny(subject, "\r\n") || hasControl(subject) {
+		return errors.New("mail: invalid subject")
 	}
 	return nil
 }
@@ -218,15 +251,15 @@ func ParseSend(args json.RawMessage) (Draft, error) {
 	if err := validateRecipients(d.SendRequest); err != nil {
 		return Draft{}, err
 	}
-	if strings.ContainsAny(d.Subject, "\r\n") {
-		return Draft{}, errors.New("mail: invalid subject")
+	if err := validateSubject(d.Subject); err != nil {
+		return Draft{}, err
 	}
 	for _, f := range d.Attachments {
 		if _, err := attachmentIndex(f.ID.String()); err != nil {
 			return Draft{}, err
 		}
 		if f.AccountID != d.AccountID || f.Mailbox == "" || f.UID == 0 ||
-			strings.TrimSpace(f.Filename) == "" || strings.ContainsAny(f.Filename, "\r\n") {
+			strings.TrimSpace(f.Filename) == "" || strings.ContainsAny(f.Filename, "\r\n") || hasControl(f.Filename) {
 			return Draft{}, errors.New("mail: invalid attachment reference")
 		}
 	}

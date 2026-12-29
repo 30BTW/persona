@@ -44,11 +44,10 @@ func smtpEndpoint(a *MailAccount) (string, string) {
 	return net.JoinHostPort(host, strconv.Itoa(a.SMTPPort)), security
 }
 
-// Send delivers raw over SMTP with the account's security settings.
-func (s *SMTP) Send(ctx context.Context, a *MailAccount, from string, rcpts []string, raw []byte) error {
-	addr, security := smtpEndpoint(a)
-	tlsConfig := &tls.Config{ServerName: strings.TrimSuffix(strings.TrimPrefix(a.SMTPHost, "["), "]")}
-
+func (s *SMTP) dialContext(ctx context.Context, addr, security string, tlsConfig *tls.Config) (*smtp.Client, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	type dialResult struct {
 		c   *smtp.Client
 		err error
@@ -58,7 +57,6 @@ func (s *SMTP) Send(ctx context.Context, a *MailAccount, from string, rcpts []st
 		c, err := s.dial(ctx, addr, security, tlsConfig)
 		ch <- dialResult{c, err}
 	}()
-	var client *smtp.Client
 	select {
 	case <-ctx.Done():
 		go func() {
@@ -66,12 +64,41 @@ func (s *SMTP) Send(ctx context.Context, a *MailAccount, from string, rcpts []st
 				r.c.Close()
 			}
 		}()
-		return ctx.Err()
+		return nil, ctx.Err()
 	case r := <-ch:
-		if r.err != nil {
-			return fmt.Errorf("smtp: dial %s: %w", addr, r.err)
+		return r.c, r.err
+	}
+}
+
+// Send delivers raw over SMTP with the account's security settings.
+func (s *SMTP) Send(ctx context.Context, a *MailAccount, from string, rcpts []string, raw []byte) error {
+	if err := validateEmailAddress(from); err != nil {
+		return err
+	}
+	if len(rcpts) == 0 {
+		return errors.New("mail: no recipients")
+	}
+	cleanRcpts := make([]string, len(rcpts))
+	for i, rcpt := range rcpts {
+		if err := validateEmailAddress(rcpt); err != nil {
+			return err
 		}
-		client = r.c
+		cleanRcpts[i] = strings.TrimSpace(rcpt)
+	}
+	from = strings.TrimSpace(from)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	addr, security := smtpEndpoint(a)
+	tlsConfig := &tls.Config{ServerName: strings.TrimSuffix(strings.TrimPrefix(a.SMTPHost, "["), "]")}
+
+	client, err := s.dialContext(ctx, addr, security, tlsConfig)
+	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return err
+		}
+		return fmt.Errorf("smtp: dial %s: %w", addr, err)
 	}
 	defer client.Close()
 	stop := context.AfterFunc(ctx, func() { _ = client.Close() })
@@ -99,7 +126,7 @@ func (s *SMTP) Send(ctx context.Context, a *MailAccount, from string, rcpts []st
 	// recipient in RCPT TO unless MAIL FROM declared SMTPUTF8 (RFC 6531).
 	var mailOpts *smtp.MailOptions
 	needUTF8 := !IsASCII(from) || !IsASCII(a.Username) ||
-		slices.ContainsFunc(rcpts, func(r string) bool { return !IsASCII(r) })
+		slices.ContainsFunc(cleanRcpts, func(r string) bool { return !IsASCII(r) })
 	if ok, _ := client.Extension("SMTPUTF8"); ok && needUTF8 {
 		mailOpts = &smtp.MailOptions{UTF8: true}
 	}
@@ -109,7 +136,7 @@ func (s *SMTP) Send(ctx context.Context, a *MailAccount, from string, rcpts []st
 		}
 		return fmt.Errorf("smtp: mail from: %w", err)
 	}
-	for _, rcpt := range rcpts {
+	for _, rcpt := range cleanRcpts {
 		if err := client.Rcpt(rcpt, nil); err != nil {
 			if !stop() {
 				return ctx.Err()
@@ -169,10 +196,16 @@ const ehloName = "[127.0.0.1]"
 // Check verifies the SMTP server is reachable and the credentials are
 // accepted, without sending any mail.
 func (s *SMTP) Check(ctx context.Context, a *MailAccount) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	addr, security := smtpEndpoint(a)
 	tlsConfig := &tls.Config{ServerName: strings.TrimSuffix(strings.TrimPrefix(a.SMTPHost, "["), "]")}
-	client, err := s.dial(ctx, addr, security, tlsConfig)
+	client, err := s.dialContext(ctx, addr, security, tlsConfig)
 	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return err
+		}
 		return fmt.Errorf("dial %s: %w", addr, err)
 	}
 	defer client.Close()
@@ -188,11 +221,13 @@ func (s *SMTP) Check(ctx context.Context, a *MailAccount) error {
 	if err != nil {
 		return err
 	}
-	if err := client.Auth(auth); err != nil {
-		if !stop() {
-			return ctx.Err()
+	if auth != nil {
+		if err := client.Auth(auth); err != nil {
+			if !stop() {
+				return ctx.Err()
+			}
+			return s.loginError(a, auth.LoginError(err))
 		}
-		return s.loginError(a, auth.LoginError(err))
 	}
 	// The login was accepted, which is what the check is for. QUIT is only a goodbye: a server that hangs up
 	// or times out on it still has a working account (#4616, as for sending in #4560).

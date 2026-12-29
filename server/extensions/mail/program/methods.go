@@ -185,6 +185,9 @@ func (s *Service) Methods() ext.Handler {
 			if err != nil {
 				return mailwire.File{}, err
 			}
+			if p.Max < 0 {
+				return mailwire.File{}, &ext.Error{Code: "invalid_params", Message: "invalid attachment limit"}
+			}
 			a, data, err := s.FetchAttachmentWithValidity(ctx, p.Account.String(), p.UID, p.Mailbox, validity, p.Attachment.String(), min(p.Max, MaxSavedAttachment))
 			return mailwire.File{Metadata: a, Data: data}, err
 		}),
@@ -341,9 +344,11 @@ func moveRPCError(ctx context.Context, err error) error {
 // folder generation. Never re-resolve a move after the user has approved it.
 type moves struct {
 	mu      sync.Mutex
+	seq     uint64
 	pending map[string]pendingMove
 }
 type pendingMove struct {
+	seq     uint64
 	args    string
 	expires time.Time
 	apply   mailwire.PreparedMove
@@ -355,6 +360,10 @@ func canonicalPendingArgs(args json.RawMessage) string {
 	}
 	return string(args)
 }
+
+// maxPendingMoves bounds in-memory pending move approvals across repeated
+// actions.describe calls within the approval TTL window.
+const maxPendingMoves = 256
 
 func (m *moves) add(args json.RawMessage, apply mailwire.PreparedMove) string {
 	m.mu.Lock()
@@ -368,8 +377,27 @@ func (m *moves) add(args json.RawMessage, apply mailwire.PreparedMove) string {
 			delete(m.pending, token)
 		}
 	}
+	for len(m.pending) >= maxPendingMoves {
+		var (
+			oldestToken string
+			oldestAt    time.Time
+			oldestSeq   uint64
+		)
+		for token, p := range m.pending {
+			if oldestToken == "" || p.expires.Before(oldestAt) || (p.expires.Equal(oldestAt) && p.seq < oldestSeq) {
+				oldestToken = token
+				oldestAt = p.expires
+				oldestSeq = p.seq
+			}
+		}
+		if oldestToken == "" {
+			break
+		}
+		delete(m.pending, oldestToken)
+	}
+	m.seq++
 	token := rand.Text()
-	m.pending[token] = pendingMove{canonicalPendingArgs(args), now.Add(15 * time.Minute), apply}
+	m.pending[token] = pendingMove{seq: m.seq, args: canonicalPendingArgs(args), expires: now.Add(15 * time.Minute), apply: apply}
 	return token
 }
 
