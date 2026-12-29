@@ -124,7 +124,7 @@
       "limit": {
         "request_bytes": 33554432,
         "image_bytes": 3750000,
-        "max_side": 1600,
+        "max_side": 2000,
         "per_message": 20
       },
       "retryable": false

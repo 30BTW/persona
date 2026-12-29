@@ -467,7 +467,7 @@ func TestTaskRetryWithTheMachineOffline(t *testing.T) {
 	m := h.byID["box"]
 	m.mu.Lock()
 	tnPeer := m.peer
-	m.peer = nil
+	m.peer, m.online = nil, false
 	m.mu.Unlock()
 	mux := h.routes()
 	w := retryReq(h, mux, todo.ID)
@@ -479,7 +479,7 @@ func TestTaskRetryWithTheMachineOffline(t *testing.T) {
 	}
 	// A refused retry is not marked as starting: back online, the next one starts it.
 	m.mu.Lock()
-	m.peer = tnPeer
+	m.peer, m.online = tnPeer, true
 	m.mu.Unlock()
 	if w := retryReq(h, mux, todo.ID); w.Code != http.StatusOK {
 		t.Fatalf("retry back online: %d %s", w.Code, w.Body)
@@ -490,7 +490,7 @@ func TestTaskRetryWithTheMachineOffline(t *testing.T) {
 	tn.failStart = nil
 	tn.mu.Unlock()
 	m.mu.Lock()
-	m.peer = nil
+	m.peer, m.online = nil, false
 	m.mu.Unlock()
 	plain := plainTodo(t, h, "买牛奶")
 	if w := retryReq(h, mux, plain.ID); w.Code != http.StatusConflict {

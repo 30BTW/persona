@@ -419,7 +419,7 @@ func TestInstallGivesUpOnAWriteThatNeverEnds(t *testing.T) {
 	requireNoError(t, err)
 	h.upd.Client = newUpdater(h).Client // reads the release from files: an idle connection would hold the fake clock
 	r.Source = "file://" + t.TempDir()
-	requireNoError(t, os.WriteFile(filepath.Join(strings.TrimPrefix(r.Source, "file://"), r.Manifest.Files[runtime.GOOS+"-"+runtime.GOARCH].Name), gz(p.script), 0o600))
+	requireNoError(t, os.WriteFile(filepath.Join(strings.TrimPrefix(r.Source, "file://"), r.Manifest.Files[runtime.GOOS+"-"+runtime.GOARCH].Remote()), gz(p.script), 0o600))
 	synctest.Test(t, func(t *testing.T) {
 		requireThat(t, h.quiesce.begin(), "writes were paused before the switch")
 		h.upd.Running, h.upd.Now = true, true

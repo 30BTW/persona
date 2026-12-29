@@ -290,7 +290,7 @@ func TestPrepareRefuses(t *testing.T) {
 // The source published another release after the check: that one is offered, and nothing of it is installed.
 func TestPrepareOffersTheReleaseTheSourceMovedTo(t *testing.T) {
 	s, next := newStaging(t, "stable", ""), newStaging(t, "stable", "")
-	next.release.Manifest.Version, next.release.Manifest.Build = "3.0.0", 3
+	next.release.Manifest.Version, next.release.Manifest.Build, s.release.Manifest.Edition, next.release.Manifest.Edition = "3.0.0", 3, update.ThisEdition.Marker(), update.ThisEdition.Marker()
 	feed, err := json.Marshal(next.release.Manifest)
 	check(t, err)
 	own := "personad-" + runtime.GOOS + "-" + runtime.GOARCH + ".gz"

@@ -17,7 +17,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/webpublishadapt/integration"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -28,6 +27,7 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/toolschema"
+	"github.com/nwverse/persona/server/internal/update"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
@@ -649,25 +649,25 @@ func TestWebPublishToolSchemaPortableForGemini(t *testing.T) {
 	h := newTestHub(t)
 	fakeExtOf(h).installations = integration.Manager(t)
 	h.cfg.Artifacts = &ArtifactsConfig{PublicOrigin: "https://pages.example.com"}
-	connectAssistantWithModulesOff(t, h, assistant.ReadModuleSwitch(t.Context(), nil, t.Logf))
-	var found *proto.Tool
-	var reviews []proto.Tool
+	connectAssistant(t, h)
+	var found, reviews []proto.Tool
 	for _, tl := range h.mcpTools(true) {
-		if tl.Name == "review_shares_list" || tl.Name == "review_comments_get" {
+		switch tl.Name {
+		case "review_shares_list", "review_comments_get":
 			reviews = append(reviews, tl)
-		}
-		if tl.Name == assistantwire.ArtifactToolName {
-			cp := tl
-			found = &cp
+		case assistantwire.ArtifactToolName:
+			found = append(found, tl)
 		}
 	}
-	mcptoolgolden.CheckList(t, mcptoolgolden.Dir, "publishing-reviews", reviews)
-	if found == nil {
-		t.Fatal("web_publish tool not offered when artifacts.public_origin is configured")
+	if update.ThisEdition.Marker() == "" {
+		mcptoolgolden.CheckList(t, mcptoolgolden.Dir, "publishing-reviews", reviews)
+	} else {
+		requireThat(t, len(reviews) == 0, "a build without external-review offers %d review tools", len(reviews))
 	}
-	if problems := toolschema.Problems(found.InputSchema); len(problems) > 0 {
+	requireThat(t, len(found) == 1, "web_publish is offered %d times with artifacts.public_origin configured, want once", len(found))
+	if problems := toolschema.Problems(found[0].InputSchema); len(problems) > 0 {
 		t.Fatalf("web_publish schema has Gemini problems: %v", problems)
 	}
-	assertNoEmptyToolEnums(t, []proto.Tool{*found})
-	assertToolSchemaTypes(t, []proto.Tool{*found})
+	assertNoEmptyToolEnums(t, found)
+	assertToolSchemaTypes(t, found)
 }

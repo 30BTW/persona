@@ -460,13 +460,13 @@ func TestTaskContinueRefusedOrNotNeeded(t *testing.T) {
 	m.setSessions([]proto.Session{{SessionID: "s1", Cwd: "/code/app", Agent: "claude", Status: proto.StatusDone, LastText: "API Error: 529 Overloaded", UpdatedAt: time.Now()}})
 	m.mu.Lock()
 	p := m.peer
-	m.peer = nil
+	m.peer, m.online = nil, false
 	m.mu.Unlock()
 	if w := retryReq(h, mux, todo.ID); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "离线") {
 		t.Fatalf("retry offline: %d %s", w.Code, w.Body)
 	}
 	m.mu.Lock()
-	m.peer = p
+	m.peer, m.online = p, true
 	m.mu.Unlock()
 	if _, sends := tn.calls(); len(sends) != 0 {
 		t.Fatalf("sends = %v", sends)
