@@ -173,6 +173,7 @@ func TestDevelopmentManagerDoesNotBlacklistBeforeRunningATrial(t *testing.T) {
 			}
 			calls := 0
 			var log bytes.Buffer
+			start := time.Now()
 			err := RunDevelopment(t.Context(), dir, update.Build{Version: "stable", Number: 1}, &log, func(context.Context) error {
 				calls++
 				if calls == 1 {
@@ -185,6 +186,12 @@ func TestDevelopmentManagerDoesNotBlacklistBeforeRunningATrial(t *testing.T) {
 			}
 			if tried, err := DevelopmentTried(dir, image.Target); tried || err != nil {
 				t.Fatalf("an image that never ran a trial was blacklisted: tried=%t err=%v", tried, err)
+			}
+			if name == "controlled preflight" {
+				retry := requireDevelopmentRetry(t, dir, image.SHA256, 1, start, 20*time.Second)
+				if !strings.Contains(log.String(), retry.Until.Format(time.RFC3339Nano)) {
+					t.Fatalf("preparation failure omitted the retry deadline: %s", &log)
+				}
 			}
 		})
 	}

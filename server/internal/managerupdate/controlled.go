@@ -176,7 +176,7 @@ func (i *DevelopmentImage) PreflightStandalone(ctx context.Context, dir string, 
 	}
 	err := i.preflightStandalone(ctx, dir, active)
 	if err != nil && ctx.Err() == nil {
-		err = errors.Join(err, i.deferRetry(dir))
+		err = i.deferRetry(dir, retryBeforeStop, err)
 	}
 	return err == nil, err
 }

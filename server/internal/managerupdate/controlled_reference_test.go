@@ -28,6 +28,7 @@ import (
 	"github.com/nwverse/persona/server/internal/update"
 	"github.com/nwverse/persona/server/internal/upgrade"
 	"github.com/nwverse/persona/server/internal/upgrade/cutovertrace"
+	"pgregory.net/rapid"
 )
 
 const managerDrill = "PERSONA_TEST_MANAGER_CUTOVER"
@@ -291,6 +292,72 @@ func runReferenceManager(ctx context.Context, dir, scenario string, candidate bo
 	})
 }
 
+func TestDevelopmentRetryBackoff(t *testing.T) {
+	now := time.Unix(0, 0).UTC()
+	var retry developmentRetry
+	delays := []time.Duration{20 * time.Second, 2 * time.Minute, 12 * time.Minute, 72 * time.Minute, 6 * time.Hour, 6 * time.Hour}
+	for n, want := range delays {
+		retry = retry.next("a", retryAfterStop, now)
+		if got := retry.Until.Sub(now); got != want {
+			t.Fatalf("stop %d: delay %v, want %v", n+1, got, want)
+		}
+	}
+	rapid.Check(t, func(t *rapid.T) {
+		n := rapid.IntRange(0, 10000).Draw(t, "previous failures")
+		r := developmentRetry{SHA256: "a", PostStopFailures: n}
+		first := r.next("a", retryAfterStop, now)
+		second := first.next("a", retryAfterStop, now)
+		if second.Until.Before(first.Until) || second.Until.Sub(now) > 6*time.Hour || second.PostStopFailures != n+2 {
+			t.Fatalf("backoff after %d failures: %+v then %+v", n, first, second)
+		}
+		other := second.next("b", retryAfterStop, now)
+		if other.SHA256 != "b" || other.PostStopFailures != 1 || other.Until.Sub(now) != 20*time.Second {
+			t.Fatalf("new digest inherited backoff: %+v", other)
+		}
+	})
+}
+
+func TestDevelopmentRetryCompatibility(t *testing.T) {
+	type oldRetry struct {
+		SHA256 string    `json:"sha256"`
+		Until  time.Time `json:"until"`
+	}
+	old := oldRetry{SHA256: strings.Repeat("a", 64), Until: time.Unix(100, 0).UTC()}
+	current := developmentRetry{SHA256: old.SHA256, Until: old.Until, PostStopFailures: 3}
+	t.Run("old reads new", func(t *testing.T) {
+		path := developmentRetryPath(t.TempDir())
+		if err := update.Save(path, current); err != nil {
+			t.Fatal(err)
+		}
+		var got oldRetry
+		if ok, err := update.Load(path, &got); !ok || err != nil || got != old {
+			t.Fatalf("old reader got %+v, %v", got, err)
+		}
+	})
+	t.Run("new reads old", func(t *testing.T) {
+		path := developmentRetryPath(t.TempDir())
+		if err := update.Save(path, old); err != nil {
+			t.Fatal(err)
+		}
+		var got developmentRetry
+		want := developmentRetry{SHA256: old.SHA256, Until: old.Until}
+		if ok, err := update.Load(path, &got); !ok || err != nil || got != want {
+			t.Fatalf("new reader got %+v, %v", got, err)
+		}
+	})
+}
+
+func requireDevelopmentRetry(t *testing.T, dir, digest string, failures int, start time.Time, delay time.Duration) developmentRetry {
+	t.Helper()
+	var retry developmentRetry
+	if ok, err := update.Load(developmentRetryPath(dir), &retry); !ok || err != nil ||
+		retry.SHA256 != digest || retry.PostStopFailures != failures || !time.Now().Before(retry.Until) ||
+		retry.Until.Before(start.Add(delay)) || retry.Until.After(time.Now().Add(delay)) {
+		t.Fatalf("retry after %d stops, want delay %v, got %+v, %v", failures, delay, retry, err)
+	}
+	return retry
+}
+
 func TestReferenceStandaloneManagerSplitTableRecovery(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("the reference process fixture stamps ELF executables")
@@ -402,6 +469,7 @@ func TestReferenceStandaloneManagerSplitTableRecovery(t *testing.T) {
 					t.Fatalf("damaged compatible worker restored an incompatible program: %v", err)
 				}
 			case "precommit_backup_failure", "external_writer", "candidate_window_refused":
+				start := time.Now()
 				if err := run(t.Context()); err != nil {
 					t.Fatal(err)
 				}
@@ -418,10 +486,25 @@ func TestReferenceStandaloneManagerSplitTableRecovery(t *testing.T) {
 				if name == "candidate_window_refused" {
 					break // the previous Manager is serving on the original database
 				}
-				var retry developmentRetry
-				if found, err := update.Load(developmentRetryPath(dir), &retry); err != nil || !found ||
-					retry.SHA256 != candidate.SHA256 || !time.Now().Before(retry.Until) {
-					t.Fatalf("post-stop failure did not defer this digest: %+v, %v", retry, err)
+				retry := requireDevelopmentRetry(t, dir, candidate.SHA256, 1, start, 20*time.Second)
+				offer := filepath.Join(dir, "fixture-offer.json")
+				if name == "precommit_backup_failure" {
+					// Restart the supervisor with the same offer and the backup still broken.
+					retry.Until = time.Now().Add(-time.Second)
+					if err := update.Save(developmentRetryPath(dir), retry); err != nil {
+						t.Fatal(err)
+					}
+					if err := update.Save(offer, candidate); err != nil {
+						t.Fatal(err)
+					}
+					start = time.Now()
+					if err := run(t.Context()); err != nil {
+						t.Fatal(err)
+					}
+					retry = requireDevelopmentRetry(t, dir, candidate.SHA256, 2, start, 2*time.Minute)
+					if tried, err := DevelopmentTried(dir, candidate.Target); tried || err != nil {
+						t.Fatalf("repeated failure blacklisted the candidate: tried=%t err=%v", tried, err)
+					}
 				}
 				t.Setenv("PATH", workingPath)
 				if writer != nil {
@@ -429,7 +512,6 @@ func TestReferenceStandaloneManagerSplitTableRecovery(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				offer := filepath.Join(dir, "fixture-offer.json")
 				if err := update.Save(offer, candidate); err != nil {
 					t.Fatal(err)
 				}

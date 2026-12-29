@@ -369,10 +369,19 @@ func TestStandaloneManagerPreflightBeforeStoppingWriters(t *testing.T) {
 	if err := image.preflightStandalone(t.Context(), dir, active); err != nil {
 		t.Fatalf("online preflight rejected its own serving connection: %v", err)
 	}
+	if err := update.Save(developmentRetryPath(dir), developmentRetry{SHA256: image.SHA256, PostStopFailures: 2}); err != nil {
+		t.Fatal(err)
+	}
 	path := os.Getenv("PATH")
 	t.Setenv("PATH", t.TempDir())
-	if ok, err := image.PreflightStandalone(t.Context(), dir, active); ok || err == nil || !strings.Contains(err.Error(), "pg_dump") {
+	start := time.Now()
+	ok, err := image.PreflightStandalone(t.Context(), dir, active)
+	if ok || err == nil || !strings.Contains(err.Error(), "pg_dump") {
 		t.Fatalf("missing backup tool was admitted: %v", err)
+	}
+	retry := requireDevelopmentRetry(t, dir, image.SHA256, 2, start, 20*time.Second)
+	if !strings.Contains(err.Error(), retry.Until.Format(time.RFC3339Nano)) {
+		t.Fatalf("preflight failure omitted the retry deadline: %v", err)
 	}
 	t.Setenv("PATH", path)
 	if ok, err := image.PreflightStandalone(t.Context(), dir, active); ok || err != nil {
