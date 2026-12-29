@@ -419,6 +419,191 @@ func TestBlankTagsClipTextBoundsAndToolLimits(t *testing.T) {
 	if runes := utf8.RuneCountInString(text); runes > 90000 {
 		t.Fatalf("lobsters_stories combined output = %d runes, want <= 90000", runes)
 	}
+	if strings.Contains(text, "30 stories shown.") {
+		t.Fatalf("capped output misreported pre-clip count in header: %q", clipText(text, 160))
+	}
+	emitted := strings.Count(text, "\n  discussion: ")
+	if emitted <= 0 || emitted >= 30 {
+		t.Fatalf("expected 1..29 complete stories emitted under 90000-rune cap, got %d", emitted)
+	}
+	wantHeader := fmt.Sprintf("Lobsters hot: %d of 30 stories shown (%d omitted: output cap reached).\n", emitted, 30-emitted)
+	if !strings.HasPrefix(text, wantHeader) {
+		t.Fatalf("header = %q, want prefix %q", clipText(text, 160), wantHeader)
+	}
+	if gotIDs := strings.Count(text, "\n  ID: big"); gotIDs != emitted {
+		t.Fatalf("emitted IDs (%d) != complete discussion footers (%d); a story block was clipped mid-entry", gotIDs, emitted)
+	}
+}
+
+func TestRedactNetworkErrorPunctuatedUserinfoAndQuotedHeaders(t *testing.T) {
+	cases := []struct {
+		name     string
+		in       string
+		forbid   []string
+		mustKeep []string
+	}{
+		{
+			name:     "password with authority punctuation",
+			in:       `Get "http://puser:sec)ret]a'b,c;d\"e@proxy.internal:8080/hottest.json": dial tcp`,
+			forbid:   []string{"puser", "sec", "ret"},
+			mustKeep: []string{"http://[REDACTED]@proxy.internal:8080/hottest.json", "dial tcp"},
+		},
+		{
+			name:     "password with ] and IPv6 host",
+			in:       `proxy http://u:p]secret@[2001:db8::1]:8080/hottest.json failed`,
+			forbid:   []string{"p]secret"},
+			mustKeep: []string{"http://[REDACTED]@[2001:db8::1]:8080/hottest.json", "failed"},
+		},
+		{
+			name:     "password with whitespace before at-sign",
+			in:       `proxy http://u:my secretpass@proxy.internal:8080/path`,
+			forbid:   []string{"secretpass"},
+			mustKeep: []string{"http://[REDACTED]@proxy.internal:8080/path"},
+		},
+		{
+			name:     "truncated ambiguous userinfo without at-sign",
+			in:       `proxyconnect tcp: Get "http://proxyuser:truncatedsecret"`,
+			forbid:   []string{"proxyuser", "truncatedsecret"},
+			mustKeep: []string{`Get "http://[REDACTED]"`},
+		},
+		{
+			name:     "glued second URL with punctuated password",
+			in:       `http://lobste.rs:443,http://u:p,q;r@proxy.internal:8080/path`,
+			forbid:   []string{"p,q;r"},
+			mustKeep: []string{"http://lobste.rs:443,", "http://[REDACTED]@proxy.internal:8080/path"},
+		},
+		{
+			name:     "Digest authorization with quoted fields and commas",
+			in:       `http error: Authorization: Digest username="alice", realm="corp", nonce="n1", response="deadbeefsecret"`,
+			forbid:   []string{"alice", "n1", "deadbeefsecret"},
+			mustKeep: []string{"http error: Authorization: [REDACTED]"},
+		},
+		{
+			name:     "quoted Bearer value",
+			in:       `Proxy-Authorization: Bearer "quoted_bearer_secret"`,
+			forbid:   []string{"quoted_bearer_secret"},
+			mustKeep: []string{"Proxy-Authorization: [REDACTED]"},
+		},
+		{
+			name:     "fully quoted header value",
+			in:       `Authorization: "Bearer full_quoted_secret"`,
+			forbid:   []string{"full_quoted_secret"},
+			mustKeep: []string{"Authorization: [REDACTED]"},
+		},
+		{
+			name:     "obs-folded multiline Digest header",
+			in:       "Authorization: Digest username=\"alice\",\r\n\tresponse=\"folded_secret\"\r\nX-Trace: ok123",
+			forbid:   []string{"alice", "folded_secret"},
+			mustKeep: []string{"Authorization: [REDACTED]\r\nX-Trace: ok123"},
+		},
+		{
+			name:     "JSON-quoted authorization key",
+			in:       "{\"Authorization\": \"Bearer json_secret_99\", \"Host\": \"lobste.rs\"}\nnext_line",
+			forbid:   []string{"json_secret_99"},
+			mustKeep: []string{"\"Authorization\": [REDACTED]\nnext_line"},
+		},
+		{
+			name:     "non-secret URL with host:port and later email preserved",
+			in:       `Get "https://lobste.rs:443": contact ops@example.com`,
+			forbid:   nil,
+			mustKeep: []string{`Get "https://lobste.rs:443": contact ops@example.com`},
+		},
+		{
+			name:     "non-secret URL with @ in path preserved",
+			in:       `Get "https://lobste.rs/u/alice@example.com": timeout`,
+			forbid:   nil,
+			mustKeep: []string{`Get "https://lobste.rs/u/alice@example.com": timeout`},
+		},
+		{
+			name:     "IPv6 host without explicit port preserved",
+			in:       `Get "http://[2001:db8::1]/path": timeout`,
+			forbid:   []string{"[REDACTED]"},
+			mustKeep: []string{`Get "http://[2001:db8::1]/path": timeout`},
+		},
+		{
+			name:     "IPv6 host without explicit port or path preserved",
+			in:       `Get "http://[2001:db8::1]": timeout`,
+			forbid:   []string{"[REDACTED]"},
+			mustKeep: []string{`Get "http://[2001:db8::1]": timeout`},
+		},
+		{
+			name:     "host:port with sentence-ending period preserved",
+			in:       `Failed connecting to https://example.com:443. Retry later.`,
+			forbid:   []string{"[REDACTED]"},
+			mustKeep: []string{`Failed connecting to https://example.com:443. Retry later.`},
+		},
+		{
+			name:     "host:port with sentence-ending exclamation preserved",
+			in:       `Failed connecting to https://example.com:443! Retry later.`,
+			forbid:   []string{"[REDACTED]"},
+			mustKeep: []string{`Failed connecting to https://example.com:443! Retry later.`},
+		},
+		{
+			name:     "quoted whole header preserves following diagnostic line",
+			in:       "\"Authorization: Bearer quoted_whole_secret\"\r\nX-Trace: ok",
+			forbid:   []string{"quoted_whole_secret"},
+			mustKeep: []string{"\"Authorization: [REDACTED]\"\r\nX-Trace: ok"},
+		},
+		{
+			name:     "Go-quoted whole Digest header with escaped inner quotes preserves following line",
+			in:       "error: \"Authorization: Digest username=\\\"alice\\\", response=\\\"escaped_secret\\\"\"\r\nX-Trace: ok",
+			forbid:   []string{"alice", "escaped_secret"},
+			mustKeep: []string{"error: \"Authorization: [REDACTED]\"\r\nX-Trace: ok"},
+		},
+		{
+			name:     "IPv6 host with zone ID preserved",
+			in:       `Get "http://[fe80::1%25en0]:8080/hottest.json": refused`,
+			forbid:   []string{"[REDACTED]"},
+			mustKeep: []string{`Get "http://[fe80::1%25en0]:8080/hottest.json": refused`},
+		},
+		{
+			name:     "bracketed non-IPv6 ambiguous userinfo fails closed cleanly",
+			in:       `proxy http://[user:secretpass]`,
+			forbid:   []string{"secretpass", "[REDACTED]]"},
+			mustKeep: []string{"proxy http://[REDACTED]"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := redactNetworkError(tc.in)
+			for _, bad := range tc.forbid {
+				if strings.Contains(got, bad) {
+					t.Errorf("leaked %q in %q", bad, got)
+				}
+			}
+			for _, keep := range tc.mustKeep {
+				if !strings.Contains(got, keep) {
+					t.Errorf("missing %q in %q", keep, got)
+				}
+			}
+			if twice := redactNetworkError(got); twice != got {
+				t.Errorf("not idempotent: once=%q twice=%q", got, twice)
+			}
+		})
+	}
+
+	// End-to-end check: neither callTool error nor connector status leaks punctuated URL passwords or Digest credentials.
+	c := newClient("https://lobste.rs")
+	c.http = &http.Client{
+		Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			return nil, errors.New(`proxyconnect tcp: Get "http://u:p)a]s's,q;r@proxy.internal:8080/": Authorization: Digest username="alice", response="digestsecret99"`)
+		}),
+	}
+	a := &app{client: c}
+	_, err := a.callTool(t.Context(), "lobsters_stories", json.RawMessage(`{"filter":"hot"}`))
+	if err == nil {
+		t.Fatal("expected transport error")
+	}
+	statusErr, _ := a.status()["error"].(string)
+	for _, leak := range []string{"p)a]s", "alice", "digestsecret99"} {
+		if strings.Contains(err.Error(), leak) {
+			t.Errorf("tool error leaked %q: %v", leak, err)
+		}
+		if strings.Contains(statusErr, leak) {
+			t.Errorf("status error leaked %q: %s", leak, statusErr)
+		}
+	}
 }
 
 func TestPageNilRequestStateBoundsTitlesAndMonotonicClock(t *testing.T) {
@@ -500,11 +685,17 @@ func TestRedactNetworkErrorRapid(t *testing.T) {
 	rapid.Check(t, func(rt *rapid.T) {
 		prefix := rapid.SampledFrom([]string{"", "dial tcp ", "İznik error: ", "ß-check: ", "proxyconnect "}).Draw(rt, "prefix")
 		ordinary := rapid.StringMatching(`[a-z0-9._-]{4,12}`).Draw(rt, "ordinary")
-		secretUser := "u_" + rapid.StringMatching(`[a-zA-Z0-9]{6,12}`).Draw(rt, "user")
-		secretPass := "p_" + rapid.StringMatching(`[a-zA-Z0-9]{8,16}`).Draw(rt, "pass")
-		secretTok := "tok_" + rapid.StringMatching(`[a-zA-Z0-9]{8,16}`).Draw(rt, "tok")
-		host := rapid.StringMatching(`[a-z]{3,8}\.internal:8080`).Draw(rt, "host")
-		hdrName := rapid.SampledFrom([]string{"Authorization:", "authorization:", "Proxy-Authorization:", "PROXY-AUTHORIZATION:"}).Draw(rt, "hdr")
+		secretUser := "u_" + rapid.StringMatching(`[a-zA-Z0-9]{6,10}`).Draw(rt, "user")
+		punct := rapid.SampledFrom([]string{"", ")", "]", "'", ",", ";", `\"`, ">", " "}).Draw(rt, "punct")
+		secretTail := "p_" + rapid.StringMatching(`[a-zA-Z0-9]{6,10}`).Draw(rt, "pass")
+		secretPass := secretTail + punct + "z" + rapid.StringMatching(`[a-zA-Z0-9]{4,8}`).Draw(rt, "pass2")
+		secretTok := "tok_" + rapid.StringMatching(`[a-zA-Z0-9]{8,14}`).Draw(rt, "tok")
+		host := rapid.SampledFrom([]string{
+			rapid.StringMatching(`[a-z]{3,8}\.internal:8080`).Draw(rt, "host"),
+			"[2001:db8::1]:8080",
+		}).Draw(rt, "hostKind")
+		hdrName := rapid.SampledFrom([]string{"Authorization:", "authorization:", "Proxy-Authorization:", "PROXY-AUTHORIZATION:", `"Authorization":`}).Draw(rt, "hdr")
+		hdrFormat := rapid.IntRange(0, 4).Draw(rt, "hdrFormat")
 		withURL := rapid.Bool().Draw(rt, "withURL")
 		withHdr := rapid.Bool().Draw(rt, "withHdr")
 
@@ -514,7 +705,18 @@ func TestRedactNetworkErrorRapid(t *testing.T) {
 			parts = append(parts, fmt.Sprintf(`Get "http://%s:%s@%s/hottest.json"`, secretUser, secretPass, host))
 		}
 		if withHdr {
-			parts = append(parts, fmt.Sprintf(`%s Basic %s, next`, hdrName, secretTok))
+			switch hdrFormat {
+			case 0:
+				parts = append(parts, fmt.Sprintf(`%s Basic %s`, hdrName, secretTok))
+			case 1:
+				parts = append(parts, fmt.Sprintf(`%s Bearer "%s"`, hdrName, secretTok))
+			case 2:
+				parts = append(parts, fmt.Sprintf(`%s Digest username="%s", response="%s"`, hdrName, secretUser, secretTok))
+			case 3:
+				parts = append(parts, fmt.Sprintf("%s Digest username=\"%s\",\r\n\tresponse=\"%s\"\r\nX-Keep: ok", hdrName, secretUser, secretTok))
+			case 4:
+				parts = append(parts, fmt.Sprintf("\"Authorization: Bearer %s\"\r\nX-Keep: ok", secretTok))
+			}
 		}
 		msg := strings.Join(parts, " ")
 		got := redactNetworkError(msg)
@@ -526,18 +728,115 @@ func TestRedactNetworkErrorRapid(t *testing.T) {
 			rt.Fatalf("ordinary text lost: in=%q out=%q", msg, got)
 		}
 		if withURL {
-			if strings.Contains(got, secretPass) || strings.Contains(got, secretUser) {
+			if strings.Contains(got, secretTail) || strings.Contains(got, secretUser) {
 				rt.Fatalf("URL userinfo leaked: in=%q out=%q", msg, got)
 			}
 			if !strings.Contains(got, "http://[REDACTED]@"+host) {
 				rt.Fatalf("host not preserved after URL redaction: in=%q out=%q", msg, got)
 			}
 		}
-		if withHdr && strings.Contains(got, secretTok) {
-			rt.Fatalf("auth header token leaked: in=%q out=%q", msg, got)
+		if withHdr {
+			if strings.Contains(got, secretTok) || ((hdrFormat == 2 || hdrFormat == 3) && strings.Contains(got, secretUser)) {
+				rt.Fatalf("auth header secret leaked: in=%q out=%q", msg, got)
+			}
+			if (hdrFormat == 3 || hdrFormat == 4) && !strings.Contains(got, "\r\nX-Keep: ok") {
+				rt.Fatalf("following header line lost: in=%q out=%q", msg, got)
+			}
 		}
 		if twice := redactNetworkError(got); twice != got {
 			rt.Fatalf("redactNetworkError not idempotent: once=%q twice=%q", got, twice)
+		}
+	})
+}
+
+func TestFormatStoriesListRapid(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		filter := rapid.SampledFrom([]string{"hot", "new"}).Draw(rt, "filter")
+		n := rapid.IntRange(0, 12).Draw(rt, "count")
+		stories := make([]story, n)
+		for i := range n {
+			titleUnit := rapid.SampledFrom([]string{"a", "字", "🚀"}).Draw(rt, fmt.Sprintf("u_%d", i))
+			titleRep := rapid.IntRange(1, 60).Draw(rt, fmt.Sprintf("r_%d", i))
+			stories[i] = story{
+				ShortID:     fmt.Sprintf("id_%d", i),
+				Title:       strings.Repeat(titleUnit, titleRep),
+				URL:         "https://example.com/" + strings.Repeat("p", rapid.IntRange(1, 120).Draw(rt, fmt.Sprintf("url_%d", i))),
+				CommentsURL: "https://lobste.rs/s/" + fmt.Sprintf("id_%d", i),
+				Submitter:   "alice",
+				Score:       i + 1,
+				Tags:        []string{"go"},
+			}
+		}
+		maxRunes := rapid.IntRange(-2, 1800).Draw(rt, "maxRunes")
+
+		out := formatStoriesList(filter, stories, maxRunes)
+		if !utf8.ValidString(out) {
+			rt.Fatalf("invalid UTF-8 output")
+		}
+		if rc := utf8.RuneCountInString(out); rc > max(0, maxRunes) {
+			rt.Fatalf("output %d runes > maxRunes %d", rc, maxRunes)
+		}
+		if maxRunes <= 0 {
+			if out != "" {
+				rt.Fatalf("maxRunes=%d produced non-empty %q", maxRunes, out)
+			}
+			return
+		}
+
+		// Compute ground-truth full size.
+		fullHeader := fmt.Sprintf("Lobsters %s: %d stories shown.\n", filter, n)
+		blocks := make([]string, n)
+		fullRunes := utf8.RuneCountInString(fullHeader)
+		for i, s := range stories {
+			blocks[i] = formatStory(s, false)
+			fullRunes += utf8.RuneCountInString(blocks[i])
+		}
+
+		if fullRunes <= maxRunes {
+			if !strings.HasPrefix(out, fullHeader) {
+				rt.Fatalf("all-fit output missing full header %q: %q", fullHeader, clipText(out, 120))
+			}
+			for i := range n {
+				if !strings.Contains(out, fmt.Sprintf("ID: id_%d ", i)) {
+					rt.Fatalf("all-fit output missing story id_%d", i)
+				}
+			}
+			return
+		}
+
+		if n == 0 {
+			return
+		}
+		// Truncated case: verify exact count emitted matches header and is maximal.
+		emitted := strings.Count(out, "\n  discussion: ")
+		wantHeader := fmt.Sprintf("Lobsters %s: %d of %d stories shown (%d omitted: output cap reached).\n", filter, emitted, n, n-emitted)
+		if utf8.RuneCountInString(wantHeader) <= maxRunes {
+			if !strings.HasPrefix(out, wantHeader) {
+				rt.Fatalf("truncated header mismatch: got %q, want prefix %q", clipText(out, 140), wantHeader)
+			}
+			if gotIDs := strings.Count(out, "\n  ID: id_"); gotIDs != emitted {
+				rt.Fatalf("IDs (%d) != complete discussions (%d)", gotIDs, emitted)
+			}
+			for i := range n {
+				marker := fmt.Sprintf("\n  ID: id_%d ", i)
+				if i < emitted && !strings.Contains(out, marker) {
+					rt.Fatalf("missing emitted story %d", i)
+				}
+				if i >= emitted && strings.Contains(out, marker) {
+					rt.Fatalf("unexpected omitted story %d present", i)
+				}
+			}
+			if emitted < n {
+				// Adding the next story must exceed maxRunes under its corresponding header.
+				nextHeader := fmt.Sprintf("Lobsters %s: %d of %d stories shown (%d omitted: output cap reached).\n", filter, emitted+1, n, n-(emitted+1))
+				nextRunes := utf8.RuneCountInString(nextHeader)
+				for i := 0; i <= emitted; i++ {
+					nextRunes += utf8.RuneCountInString(blocks[i])
+				}
+				if nextRunes <= maxRunes {
+					rt.Fatalf("emitted %d stories is not maximal: %d stories fit in %d <= %d runes", emitted, emitted+1, nextRunes, maxRunes)
+				}
+			}
 		}
 	})
 }

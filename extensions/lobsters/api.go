@@ -250,13 +250,126 @@ func hasASCIIFoldPrefixAt(s string, pos int, lowerPrefix string) bool {
 	return true
 }
 
-func isURLAuthorityTerminator(b byte) bool {
+func isURLHardTerminator(b byte) bool {
 	switch b {
-	case '/', '?', '#', ' ', '\t', '\r', '\n', '"', '\'', ')', '>', ']', ',', ';':
+	case '/', '?', '#', ' ', '\t', '\r', '\n':
 		return true
 	default:
 		return false
 	}
+}
+
+func isWrapperPunctuation(b byte) bool {
+	switch b {
+	case '"', '\'', ')', ']', '>', ',', ';', ':', '.', '!':
+		return true
+	default:
+		return false
+	}
+}
+
+func isSchemeByte(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '+' || b == '-' || b == '.'
+}
+
+func isValidPortDigits(s string) bool {
+	if len(s) == 0 || len(s) > 5 {
+		return false
+	}
+	for i := range len(s) {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func isBracketedIPv6Host(s string) bool {
+	if len(s) < 3 || s[0] != '[' {
+		return false
+	}
+	end := strings.IndexByte(s, ']')
+	if end <= 1 {
+		return false
+	}
+	inner := s[1:end]
+	addr, zone, hasZone := strings.Cut(inner, "%")
+	if hasZone {
+		if zone == "" {
+			return false
+		}
+		for i := range len(zone) {
+			c := zone[i]
+			if c == ':' || c == '@' || c == ' ' || c == '\t' {
+				return false
+			}
+		}
+	}
+	hasColon := false
+	for i := range len(addr) {
+		c := addr[i]
+		if c == ':' {
+			hasColon = true
+			continue
+		}
+		if (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F') || c == '.' {
+			continue
+		}
+		return false
+	}
+	if !hasColon {
+		return false
+	}
+	rest := s[end+1:]
+	if rest == "" {
+		return true
+	}
+	return rest[0] == ':' && isValidPortDigits(rest[1:])
+}
+
+// trimTrailingScheme keeps a glued next URL's scheme intact (for example
+// ",http://" immediately following a host:port) so authority scanning does not
+// consume the next URL's "scheme://".
+func trimTrailingScheme(s string, authStart, authEnd int) int {
+	if authEnd+2 > len(s) || s[authEnd] != '/' || s[authEnd+1] != '/' {
+		return authEnd
+	}
+	if authEnd <= authStart || s[authEnd-1] != ':' {
+		return authEnd
+	}
+	k := authEnd - 1
+	for k > authStart && isSchemeByte(s[k-1]) {
+		k--
+	}
+	if k < authEnd-1 && k > authStart && !isSchemeByte(s[k-1]) && s[k-1] != ':' {
+		return k
+	}
+	return authEnd
+}
+
+// hasAmbiguousUserinfo reports whether an authority without '@' looks like
+// unescaped/truncated userinfo (non-IPv6 with ':' followed by a non-port).
+func hasAmbiguousUserinfo(authority string) bool {
+	trimmed := authority
+	for {
+		if len(trimmed) == 0 || trimmed == "[REDACTED]" || isBracketedIPv6Host(trimmed) {
+			return false
+		}
+		last := trimmed[len(trimmed)-1]
+		if !isWrapperPunctuation(last) {
+			break
+		}
+		// Keep a structural closing ']' that pairs with a leading '['.
+		if last == ']' && trimmed[0] == '[' && strings.Count(trimmed, "]") == 1 {
+			break
+		}
+		trimmed = trimmed[:len(trimmed)-1]
+	}
+	colon := strings.IndexByte(trimmed, ':')
+	if colon < 0 {
+		return false
+	}
+	return !isValidPortDigits(trimmed[colon+1:])
 }
 
 func redactURLUserinfo(s string) string {
@@ -271,9 +384,10 @@ func redactURLUserinfo(s string) string {
 		}
 		authStart := i + rel + 3
 		authEnd := authStart
-		for authEnd < len(s) && !isURLAuthorityTerminator(s[authEnd]) {
+		for authEnd < len(s) && !isURLHardTerminator(s[authEnd]) {
 			authEnd++
 		}
+		authEnd = trimTrailingScheme(s, authStart, authEnd)
 		authority := s[authStart:authEnd]
 		if at := strings.LastIndexByte(authority, '@'); at >= 0 {
 			b.WriteString(s[i:authStart])
@@ -282,16 +396,130 @@ func redactURLUserinfo(s string) string {
 			i = authEnd
 			continue
 		}
+		if hasAmbiguousUserinfo(authority) {
+			// Fail closed on ambiguous userinfo: if '@' appears later on the
+			// same line before '/', '?', or '#', redact up to that '@';
+			// otherwise redact the ambiguous authority up to trailing wrappers.
+			lineAt := -1
+			for j := authEnd; j < len(s); j++ {
+				switch s[j] {
+				case '\r', '\n', '/', '?', '#':
+					j = len(s)
+				case '@':
+					lineAt = j
+				}
+			}
+			b.WriteString(s[i:authStart])
+			b.WriteString("[REDACTED]")
+			if lineAt >= 0 {
+				i = lineAt
+				continue
+			}
+			trail := authEnd
+			for trail > authStart && isWrapperPunctuation(s[trail-1]) {
+				if s[trail-1] == ']' && s[authStart] == '[' && strings.Count(s[authStart:trail], "]") == 1 {
+					break
+				}
+				trail--
+			}
+			i = trail
+			continue
+		}
 		b.WriteString(s[i:authEnd])
 		i = authEnd
 	}
 	return b.String()
 }
 
-func skipHeaderValueEnd(s string, start int) int {
+func matchAuthHeader(s string, pos int) (prefixEnd int, outerQuote byte, ok bool) {
+	if pos > 0 && isASCIIWordByte(s[pos-1]) {
+		return 0, 0, false
+	}
+	for _, name := range []string{"proxy-authorization", "authorization"} {
+		if !hasASCIIFoldPrefixAt(s, pos, name) {
+			continue
+		}
+		k := pos + len(name)
+		var q byte
+		if pos > 0 && (s[pos-1] == '"' || s[pos-1] == '\'') && !(pos >= 2 && s[pos-2] == '\\') {
+			q = s[pos-1]
+		}
+		keyQuoted := false
+		if q != 0 && k < len(s) && s[k] == q {
+			k++
+			keyQuoted = true
+		}
+		for k < len(s) && (s[k] == ' ' || s[k] == '\t') {
+			k++
+		}
+		if k < len(s) && s[k] == ':' {
+			if keyQuoted {
+				return k + 1, 0, true
+			}
+			return k + 1, q, true
+		}
+	}
+	return 0, 0, false
+}
+
+// skipHeaderValueEnd consumes an HTTP header value fail-closed through quoted
+// strings, comma/semicolon-separated parameters (e.g. Digest auth), and RFC
+// 7230 obs-fold continuation lines. When the entire header was wrapped in
+// outerQuote, consumption stops before the matching unescaped closing quote so
+// following independent lines remain intact.
+func skipHeaderValueEnd(s string, start int, outerQuote byte) int {
+	if outerQuote != 0 {
+		escaped := false
+		for j := start; j < len(s); j++ {
+			c := s[j]
+			if escaped {
+				escaped = false
+				continue
+			}
+			if c == '\\' {
+				escaped = true
+				continue
+			}
+			if c == outerQuote {
+				return j
+			}
+		}
+		return len(s)
+	}
+	var quote byte
+	escaped := false
 	for j := start; j < len(s); j++ {
-		switch s[j] {
-		case '\r', '\n', '"', '\'', ',', ';', ')':
+		c := s[j]
+		if quote != 0 {
+			if escaped {
+				escaped = false
+				continue
+			}
+			if c == '\\' {
+				escaped = true
+				continue
+			}
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		if c == '\\' && j+1 < len(s) {
+			j++
+			continue
+		}
+		switch c {
+		case '"', '\'':
+			quote = c
+		case '\r', '\n':
+			next := j + 1
+			if c == '\r' && next < len(s) && s[next] == '\n' {
+				next++
+			}
+			if next < len(s) && (s[next] == ' ' || s[next] == '\t') {
+				j = next
+				continue
+			}
 			return j
 		}
 	}
@@ -302,27 +530,17 @@ func skipHeaderValueEnd(s string, start int) int {
 // header values from transport errors using byte-wise ASCII folding.
 func redactNetworkError(message string) string {
 	message = redactURLUserinfo(message)
-	headers := []string{"proxy-authorization:", "authorization:"}
 	var b strings.Builder
 	b.Grow(len(message))
 	for i := 0; i < len(message); {
-		wordBoundary := i == 0 || !isASCIIWordByte(message[i-1])
-		matched := false
-		if wordBoundary {
-			for _, prefix := range headers {
-				if hasASCIIFoldPrefixAt(message, i, prefix) {
-					b.WriteString(message[i : i+len(prefix)])
-					b.WriteString(" [REDACTED]")
-					i = skipHeaderValueEnd(message, i+len(prefix))
-					matched = true
-					break
-				}
-			}
+		if prefixEnd, outerQuote, ok := matchAuthHeader(message, i); ok {
+			b.WriteString(message[i:prefixEnd])
+			b.WriteString(" [REDACTED]")
+			i = skipHeaderValueEnd(message, prefixEnd, outerQuote)
+			continue
 		}
-		if !matched {
-			b.WriteByte(message[i])
-			i++
-		}
+		b.WriteByte(message[i])
+		i++
 	}
 	return b.String()
 }

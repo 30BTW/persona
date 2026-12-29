@@ -82,12 +82,7 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		if len(filtered) > in.Limit {
 			filtered = filtered[:in.Limit]
 		}
-		var b strings.Builder
-		fmt.Fprintf(&b, "Lobsters %s: %d stories shown.\n", in.Filter, len(filtered))
-		for _, item := range filtered {
-			b.WriteString(formatStory(item, false))
-		}
-		return clipText(b.String(), maxToolOutputRunes), nil
+		return formatStoriesList(in.Filter, filtered, maxToolOutputRunes), nil
 	case "lobsters_story":
 		var in struct {
 			ID string `json:"id"`
@@ -146,6 +141,60 @@ func hasAnyTag(got, wanted []string) bool {
 		}
 	}
 	return false
+}
+
+func formatStoriesList(filter string, stories []story, maxRunes int) string {
+	if maxRunes <= 0 {
+		return ""
+	}
+	total := len(stories)
+	fullHeader := fmt.Sprintf("Lobsters %s: %d stories shown.\n", filter, total)
+	fullHeaderRunes := utf8.RuneCountInString(fullHeader)
+	if total == 0 {
+		return clipText(fullHeader, maxRunes)
+	}
+
+	type storyBlock struct {
+		text  string
+		runes int
+	}
+	blocks := make([]storyBlock, 0, total)
+	bodyRunes := 0
+	allFit := true
+	for _, item := range stories {
+		block := formatStory(item, false)
+		r := utf8.RuneCountInString(block)
+		if fullHeaderRunes+bodyRunes+r > maxRunes {
+			allFit = false
+			break
+		}
+		blocks = append(blocks, storyBlock{text: block, runes: r})
+		bodyRunes += r
+	}
+
+	if allFit {
+		var b strings.Builder
+		b.WriteString(fullHeader)
+		for _, blk := range blocks {
+			b.WriteString(blk.text)
+		}
+		return b.String()
+	}
+
+	truncHeader := func(shown int) string {
+		return fmt.Sprintf("Lobsters %s: %d of %d stories shown (%d omitted: output cap reached).\n", filter, shown, total, total-shown)
+	}
+	for len(blocks) > 0 && utf8.RuneCountInString(truncHeader(len(blocks)))+bodyRunes > maxRunes {
+		last := blocks[len(blocks)-1]
+		blocks = blocks[:len(blocks)-1]
+		bodyRunes -= last.runes
+	}
+	var b strings.Builder
+	b.WriteString(truncHeader(len(blocks)))
+	for _, blk := range blocks {
+		b.WriteString(blk.text)
+	}
+	return clipText(b.String(), maxRunes)
 }
 
 func formatStory(item story, full bool) string {
