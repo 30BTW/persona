@@ -303,7 +303,7 @@ func (c *Component) reconcile(ctx context.Context, t db.TurnExecution, end *prot
 	if t.State == db.TurnResuming {
 		// An end event for the original turn can race with a claim that is
 		// about to send. Only the exact continuation's own end can settle early.
-		if boundary.ContinuationEnded() && transcript.HasUserVisibleAction(boundary.LaterItems(pageItems)) {
+		if boundary.ContinuationEnded() && transcript.TurnReachedUser(boundary.LaterItems(pageItems)) {
 			c.finish(ctx, t, db.TurnDone, "the continuation reached the owner")
 			return
 		}
@@ -322,7 +322,7 @@ func (c *Component) reconcile(ctx context.Context, t db.TurnExecution, end *prot
 		}
 		switch {
 		case end.TurnError == "" && end.Status != proto.StatusInterrupted && end.Status != proto.StatusOffline &&
-			transcript.HasUserVisibleAction(boundary.OwnerItems(pageItems)):
+			transcript.TurnReachedUser(boundary.OwnerItems(pageItems)):
 			c.finish(ctx, t, db.TurnDone, "the turn reached the owner")
 		case restsWithFailure(boundary, end.TurnError, end.TurnErrorKind):
 			// The session's error must belong to this owner turn.

@@ -1396,3 +1396,90 @@ func TestCheckAnswerAcrossSegments(t *testing.T) {
 		})
 	}
 }
+
+func TestReviewTurnRecovery(t *testing.T) {
+	const accepted = `{"verdict":"accepted"}`
+	const closed = "Created At: 2026-01-01T00:00:00Z\nCompleted At: 2026-01-01T00:00:01Z\nOutput:\nTask todo_example is accepted and closed. Tell the user the result in a line or two if they are waiting for it, and hand out or schedule anything that follows."
+	for _, tc := range []struct {
+		name, input, receipt string
+		resume               bool
+	}{
+		{"accepted", accepted, closed, true},
+		{"internal receipt", accepted, `{"background":true}`, true},
+		{"cancelled", `{"verdict":"cancelled"}`, "Cancelled", true},
+		{"owner action", accepted, `{"owner_action":true}`, false},
+		{"confirmed delivery", accepted, "Task todo_example is accepted and closed. Its result is in the originating conversation.", false},
+		{"conclusion card", accepted, "Task todo_example is accepted and closed. Its conclusion card (the verdict, why in a sentence, the link) went to the user in Lark", false},
+		{"user verification", `{"verdict":"accepted","user_check":true}`, "Awaiting verification", false},
+		{"decision", `{"verdict":"needs_user"}`, "Decision card sent.", false},
+		{"rework", `{"verdict":"rework"}`, "Sent back", true},
+		{"rework by another model", `{"verdict":"rework"}`, "Rework round 2 of 10 is started on the next model candidate. When the agent stops again you get a message to review it again.", true},
+		{"rework escalated", `{"verdict":"rework"}`, "Rework round 2 of 3 is handed to the owner (waits for the user).", false},
+		{"parked", `{"verdict":"parked"}`, "Parked", true},
+		{"postponement decision", `{"verdict":"parked"}`, "The owner was asked whether to postpone it", false},
+		{"final answer", accepted, closed, false},
+		{"earlier question", accepted, closed, false},
+	} {
+		for _, settle := range []bool{false, true} {
+			name := tc.name + "/startup"
+			if settle {
+				name = tc.name + "/end then startup"
+			}
+			t.Run(name, func(t *testing.T) {
+				h := newResumeHarness()
+				if tc.name == "earlier question" {
+					h.fh.items[1].ToolName = "mcp__persona__ask_user"
+				}
+				h.fh.items = append(h.fh.items,
+					proto.Item{ID: "review", Seq: 13, Role: "assistant", Kind: proto.KindToolUse, ToolUseID: "review", ToolName: "mcp__persona__task_review", ToolInput: json.RawMessage(tc.input)},
+					proto.Item{ID: "receipt", Seq: 14, Role: "user", Kind: proto.KindToolResult, ToolUseID: "review", Text: tc.receipt},
+				)
+				if tc.name == "final answer" {
+					h.fh.items = append(h.fh.items, proto.Item{ID: "answer", Seq: 15, Role: "assistant", Kind: proto.KindText, Text: "All done."})
+				}
+				if settle {
+					h.comp.SettleLedger(t.Context(), "m1", proto.Session{SessionID: "s1"})
+				}
+				for range 2 {
+					New(h.host).Sweep(t.Context(), time.Now())
+				}
+				if tc.resume {
+					if h.row().State != db.TurnResuming || h.fs.claimCalls != 1 || !slices.Equal(h.fh.sentMethods, []string{assistantwire.DeviceSessionSendOnce}) {
+						t.Fatalf("want one continuation, got state=%s claims=%d sends=%v", h.row().State, h.fs.claimCalls, h.fh.sentMethods)
+					}
+				} else if h.row().State != db.TurnDone || h.sends() != 0 || h.fs.claimCalls != 0 {
+					t.Fatalf("want settled without dispatch, got state=%s sends=%v", h.row().State, h.fh.sentMethods)
+				}
+			})
+		}
+	}
+}
+
+func TestInterruptedSupervisionReviewResumesOnce(t *testing.T) {
+	conv := &db.LogicalConversation{
+		MachineID: "m1", SessionID: "agy-main", Epoch: 1,
+		Segments: []logwire.Segment{{
+			ID: "seg-1", MachineID: "m1", SessionID: "agy-main", State: "active", Engine: "agy|runtime:antigravity", Launcher: "agy",
+		}},
+	}
+	store := newFakeTurnStore(conv)
+	host := &fakeTurnHost{
+		store:     store,
+		execution: proto.AssistantExecution{State: proto.ExecutionStopped, Source: "runtime", Harness: "agy"},
+	}
+	text := prompts.RelayMessageText("Review the work.\n"+prompts.SuperviseRoundMarker, &proto.MessageSource{Kind: proto.SourceSupervision}, "review-round")
+	New(host).RecordManagerCall(t.Context(), "m1", assistantwire.DeviceAssistantSend, map[string]any{
+		"session_id": "agy-main", "text": text, "once_id": "review-round", "supervise_round": true,
+	}, nil, true)
+	host.items = []proto.Item{
+		{ID: "owner", Seq: 10, Role: "user", Kind: proto.KindText, Text: text},
+		{ID: "call", Seq: 11, Role: "assistant", Kind: proto.KindToolUse, ToolUseID: "review", ToolName: "persona_tool_call", ToolInput: json.RawMessage(`{"name":"task_review","arguments":{"verdict":"accepted"}}`)},
+		{ID: "result", Seq: 12, Role: "user", Kind: proto.KindToolResult, ToolUseID: "review", Text: "Task todo_example is accepted and closed. Tell the user the result in a line or two if they are waiting for it."},
+	}
+	for range 2 {
+		New(host).Sweep(t.Context(), time.Now())
+	}
+	if store.claimCalls != 1 || !slices.Equal(host.sentMethods, []string{assistantwire.DeviceSessionSendOnce}) {
+		t.Fatalf("claims=%d sends=%v", store.claimCalls, host.sentMethods)
+	}
+}

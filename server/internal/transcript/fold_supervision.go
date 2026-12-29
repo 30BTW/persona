@@ -706,6 +706,10 @@ func parseInternalAskEscalateJSON(body string) bool {
 // supervisionUserAction keeps successful explicit user actions visible even when
 // their tool calls and results are replaced by a server-side work fold.
 func supervisionUserAction(run []proto.Item, uses map[string]proto.Item) bool {
+	return hasSuccessfulUserAction(run, uses, visibleReview)
+}
+
+func hasSuccessfulUserAction(run []proto.Item, uses map[string]proto.Item, reviewAction func(reviewActionInput, proto.Item) bool) bool {
 	for _, result := range run {
 		if result.Kind != proto.KindToolResult || result.IsError {
 			continue
@@ -728,21 +732,23 @@ func supervisionUserAction(run []proto.Item, uses map[string]proto.Item) bool {
 				return true
 			}
 		case "task_review":
-			var review struct {
-				Verdict   string `json:"verdict"`
-				UserCheck bool   `json:"user_check"`
-			}
-			if json.Unmarshal(input, &review) != nil {
-				continue
-			}
-			internalAccepted := false
-			if review.Verdict == "accepted" && !review.UserCheck {
-				internalAccepted = parseInternalReviewJSON(strings.TrimSpace(StripToolResultTimestampHeaders(result.Text)))
-			}
-			if (review.Verdict == "accepted" || review.Verdict == "needs_user") && !internalAccepted {
+			var review reviewActionInput
+			if json.Unmarshal(input, &review) == nil && reviewAction(review, result) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+type reviewActionInput struct {
+	Verdict   string `json:"verdict"`
+	UserCheck bool   `json:"user_check"`
+}
+
+func visibleReview(review reviewActionInput, result proto.Item) bool {
+	if review.Verdict == "accepted" && !review.UserCheck {
+		return !parseInternalReviewJSON(strings.TrimSpace(StripToolResultTimestampHeaders(result.Text)))
+	}
+	return review.Verdict == "accepted" || review.Verdict == "needs_user"
 }

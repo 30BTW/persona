@@ -132,12 +132,40 @@ func itemsBetween(items []proto.Item, after, through int) []proto.Item {
 }
 
 // LastCallReachedUser reports that the last tool call of items succeeded in reaching the
-// owner. An earlier one says nothing about the work a later call was still doing.
+// owner. A trailing review can close internal work after a question or delivery;
+// keep that earlier handoff. Other calls may represent new unfinished work.
 func LastCallReachedUser(items []proto.Item) bool {
 	for i := len(items) - 1; i >= 0; i-- {
 		if items[i].Kind == proto.KindToolUse {
+			if name, _ := supervisionToolCall(items[i]); name == "task_review" {
+				return TurnReachedUser(items)
+			}
 			return HasUserVisibleAction(items[i:])
 		}
+	}
+	return false
+}
+
+// TurnReachedUser checks successful handoffs for recovery. A review can be
+// visible in the supervision timeline without answering the owner.
+func TurnReachedUser(items []proto.Item) bool {
+	return hasSuccessfulUserAction(items, pairedToolUses(items), reviewReachedUser)
+}
+
+func reviewReachedUser(review reviewActionInput, result proto.Item) bool {
+	switch review.Verdict {
+	case "needs_user":
+		return true
+	case "parked", "rework":
+		// Another model taking over the rework is internal, although the timeline keeps that receipt visible.
+		return taskReviewEscalatedToOwner(result) && !strings.Contains(result.Text, "started on the next model candidate")
+	case "accepted":
+		// AcceptedReviewReply distinguishes a plain closeout from a result
+		// already delivered in the originating conversation or on a card.
+		body := StripToolResultTimestampHeaders(result.Text)
+		return review.UserCheck || taskReviewEscalatedToOwner(result) ||
+			strings.Contains(body, "is accepted and closed. Its result is in the originating conversation.") ||
+			strings.Contains(body, "is accepted and closed. Its conclusion card (")
 	}
 	return false
 }
