@@ -395,7 +395,8 @@ export function FileView({
   const [editingState, setEditingState] = useState<{ scope: string; open: boolean }>({ scope: fileScope, open: false });
   const editing = !readOnly && editingState.scope === fileScope && editingState.open;
   const doc = useFileDoc(mid, path, cwd, editing);
-  const f = doc.file;
+  // Keep the last revision in the watcher for recreation, not in actions such as Download.
+  const f = doc.missing ? null : doc.file;
   const kind = f ? viewKind(f) : null;
   // Where the file was asked for: a path the conversation gave relative is in its folder.
   const askedAt = !cwd || /^[/~]/.test(path) || WINDOWS_PATH.test(path) ? path : joinPath(cwd, path);
@@ -443,7 +444,7 @@ export function FileView({
   const { all } = doc;
   useEffect(() => {
     if (wantAll) void all(cap).catch(() => {}); // the document exposes change/failure recovery
-  }, [wantAll, all, cap]);
+  }, [wantAll, all, cap, f?.revision]); // A live replacement retires the old read even if both versions need more pages.
   const notebook = useMemo(() => {
     if (kind !== "notebook" || doc.next > 0) return null;
     try {
@@ -703,7 +704,10 @@ export function FileView({
   } else if (kind === "directory") {
     body = <FolderList file={f} onOpen={onOpenPath} />;
   } else if (kind === "image" && !(typeof f.text === "string" && mode === "source")) {
-    body = <ImageView file={f} src={inlineSrc(mid, f, cwd, f.revision)} fallback={/^image\/hei[cf]/.test(f.mime ?? "") || /\.(heic|heif)$/i.test(f.name) ? fileThumbURL(mid, f.path, cwd, 1024) : undefined} />;
+    const fallback = /^image\/hei[cf]/.test(f.mime ?? "") || /\.(heic|heif)$/i.test(f.name)
+      ? fileThumbURL(mid, f.path, cwd, 1024) + (f.revision ? `&revision=${enc(f.revision)}` : "")
+      : undefined;
+    body = <ImageView file={f} src={inlineSrc(mid, f, cwd, f.revision)} fallback={fallback} />;
   } else if (kind === "video" || kind === "audio") {
     body = <MediaView mid={mid} cwd={cwd} requestedPath={path} file={f} kind={kind} />;
   } else if (kind === "pdf") {
@@ -1402,10 +1406,11 @@ function MarkdownView({ doc, file, mid, onOpenPath, comment, jump, keep }: {
 export function ImageView({ file, src: original, fallback }: { file: FileContent; src: string; fallback?: string }) {
   const [dims, setDims] = useState<[number, number] | null>(null);
   const [big, setBig] = useState(false);
-  const [stage, setStage] = useState<"original" | "fallback" | "failed">("original");
+  const [failure, setFailure] = useState<{ original: string; stage: "fallback" | "failed" }>();
+  const stage = failure?.original === original ? failure.stage : "original";
   const src = stage === "fallback" && fallback ? fallback : original;
   const signedSrc = useSignedURL(src);
-  const failed = () => setStage((s) => (s === "original" && fallback ? "fallback" : "failed"));
+  const failed = () => setFailure({ original, stage: stage === "original" && fallback ? "fallback" : "failed" });
   const canvas = useRef<HTMLDivElement>(null);
   const picture = useRef<HTMLImageElement>(null);
   // a trackpad pinch zooms the picture here, not the page (#23169)

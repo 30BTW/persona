@@ -340,3 +340,35 @@ it.each([["image/png", "img"], ["application/pdf", "iframe"]])("versions the sig
   expect(host.querySelector(selector)).toBe(original);
   expect(src()).toContain("revision=two&sig=");
 });
+
+it.each(["failed", "thumbnail"])("retries the original on live updates after a %s preview", async (stage) => {
+  const { fsLive } = await import("../../../lib/fs-live");
+  let change: () => void;
+  vi.spyOn(fsLive, "watch").mockImplementation((opts, notify) => {
+    change = () => notify({ dirs: opts.paths, git: false });
+    return { stop: vi.fn(), update: vi.fn() };
+  });
+  markdownFile = file({ path: "/w/photo.heic", name: "photo.heic", mime: "image/heic", stream: true, revision: "one" });
+  await act(async () => root.render(<FileView mid={stage} path={markdownFile.path} onClose={() => {}} onOpenPath={() => {}} />));
+  await flush();
+  const picture = () => host.querySelector("img");
+  const fail = async () => {
+    await act(async () => { picture()!.dispatchEvent(new Event("error")); });
+    await flush();
+  };
+  await fail();
+  const firstThumb = picture()!.getAttribute("src");
+  expect(firstThumb).toContain("/file/thumb?");
+  if (stage === "failed") {
+    await fail();
+    expect(picture()).toBeNull();
+  }
+  markdownFile = { ...markdownFile, revision: "two" };
+  act(() => change());
+  await flush();
+  expect(picture()?.getAttribute("src")).toContain("/file/download?");
+  expect(picture()?.getAttribute("src")).toContain("revision=two");
+  await fail();
+  expect(picture()?.getAttribute("src")).toContain("/file/thumb?");
+  expect(picture()?.getAttribute("src")).not.toBe(firstThumb);
+});

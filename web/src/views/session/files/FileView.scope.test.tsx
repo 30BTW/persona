@@ -424,3 +424,36 @@ it("restores the partial top line after deletion and recreation without a second
   expect(scroller()?.scrollTop).toBe(2300);
   expect(scroller()?.style.overflowAnchor).toBe("none");
 });
+
+it("resumes a whole JSON read when a live revision replaces an in-flight page", async () => {
+  const live = watchFile();
+  const file = { ...mdFile("/w/data.json", "[1,"), mime: "application/json", size: 9, next: 3, truncated: true };
+  await act(async () => root.render(<FileView mid="m" path={file.path} onClose={() => {}} onOpenPath={() => {}} />));
+  await act(async () => pendingRequests[0].resolve(file));
+  expect(pendingRequests[1].route).toContain("offset=3");
+  live.change();
+  expect(pendingRequests[2].route).toContain("/file/download?");
+  await act(async () => pendingRequests[2].resolve(file));
+  const replacement = { ...file, revision: "r2", text: "[22,", next: 4 };
+  await act(async () => pendingRequests[3].resolve(replacement));
+  await act(async () => pendingRequests[1].resolve({ ...file, text: "999]", next: 0, truncated: false }));
+  expect(pendingRequests[4]?.route).toContain("offset=4");
+  await act(async () => pendingRequests[4].resolve({ ...replacement, text: "3456]", next: 0, truncated: false }));
+  expect(host.textContent).toContain("3456");
+  expect(host.textContent).not.toContain("999");
+});
+
+it("disables download while the watched file is missing and enables it after recreation", async () => {
+  const live = watchFile();
+  const file = mdFile("/w/download.md");
+  const download = () => byLabel(t("session-files-fileview.download"))!;
+  await act(async () => root.render(<FileView mid="m" path={file.path} onClose={() => {}} onOpenPath={() => {}} />));
+  await act(async () => pendingRequests[0].resolve(file));
+  expect(download().disabled).toBe(false);
+  live.change();
+  await act(async () => pendingRequests[1].reject(new ApiError(404, "gone", { code: "not_found" })));
+  expect(download().disabled).toBe(true);
+  live.change();
+  await act(async () => pendingRequests[2].resolve({ ...file, revision: "r2" }));
+  expect(download().disabled).toBe(false);
+});
