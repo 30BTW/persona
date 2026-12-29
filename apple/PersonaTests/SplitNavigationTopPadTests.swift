@@ -5,6 +5,18 @@ import Testing
 /// Stability tests for `SplitNavigation` top safe-area padding under vertical side bars (#12777), Settings search
 /// placement under vertical side bars, and `ToastWindowLayout` clearance (#22225).
 @MainActor struct SplitNavigationTopPadTests {
+    @Test func sideBarsShareClearanceWithoutDoublingExistingSafeArea() {
+        let minimum = SplitTopPadState.minimum
+        #expect(minimum == Theme.Space.xl)
+        var state = SplitTopPadState()
+        #expect(state.listPad(sideBars: true, minimum: minimum) == minimum)
+        #expect(state.pagePad(sideBars: true, minimum: minimum) == minimum)
+        _ = state.updateList(32, transitioning: false, now: 1)
+        _ = state.updatePage(8, transitioning: false, now: 1)
+        #expect(state.listPad(sideBars: true, minimum: minimum) == 0)
+        #expect(state.pagePad(sideBars: true, minimum: minimum) == 24)
+    }
+
     @Test func disabledSideBarsAlwaysProduceZeroTopPadding() {
         var state = SplitTopPadState()
         #expect(state.listPad(sideBars: false, minimum: Theme.Space.l) == 0)

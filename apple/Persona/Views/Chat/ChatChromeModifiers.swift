@@ -480,11 +480,10 @@ extension ChatView {
     /// (2026-11-04). The system's title over the content says which session it is then (it is removed while the
     /// header shows its own).
     /// Top inset applied directly inside `sideHeader` when `pinsSideTop` clears the container's top safe area,
-    /// matching `AssistantView.pinDuoSideTop` (`Theme.Space.s`) so Persona and Agent capsules align flush with the
-    /// left sidebar's Assistant header (`y ≈ 10 pt`) without clipping or drifting low.
+    /// matching `AssistantView.pinDuoSideTop` so Persona and Agent capsules align with the sidebar header.
     var sideHeaderTopInset: CGFloat {
         #if os(iOS)
-        pinsSideTop ? Theme.Space.s : 0
+        pinsSideTop ? SplitTopPadState.minimum : 0
         #else
         0
         #endif

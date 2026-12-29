@@ -510,7 +510,7 @@ struct AssistantView: View {
         #if os(iOS)
         // On unfolded iPhone Duo in landscape (`split.sideBars == true`), the detail `NavigationStack`'s hidden bar
         // adds ~52 pt of phantom container top safe area, dropping the floating top bar well below the left sidebar
-        // header. Match `ChatView.sideHeaderTopInset` (`Theme.Space.s`) by clearing the container top inset so
+        // header. Match `ChatView.sideHeaderTopInset` by clearing the container top inset so
         // Persona and Agent capsules share one baseline flush with the left sidebar header.
         let pinDuoSideTop = widthClass == .regular && split?.sideBars == true
         let topBarFloatingCorner = CompactFloatingChromeState.showsAssistantCompactFloatingTopBar(
@@ -565,7 +565,7 @@ struct AssistantView: View {
         .stackSegment()
         // The progress summary the hub pins is no longer drawn here (#25535): the capsule row's Summary entry opens it.
         #if os(iOS)
-        .safeAreaPadding(.top, pinDuoSideTop ? Theme.Space.s : 0)
+        .safeAreaPadding(.top, pinDuoSideTop ? SplitTopPadState.minimum : 0)
         .ignoresSafeArea(.container, edges: pinDuoSideTop ? .top : [])
         // A message pressed in the conversation, over the bar too: the whole page dims (#3188).
         .overlay { MessageLiftHostLayer(host: liftHost) }

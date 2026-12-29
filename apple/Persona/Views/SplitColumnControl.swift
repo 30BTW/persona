@@ -23,22 +23,14 @@ import UIKit
 /// - **Gestures.** A page that can go back keeps the edge for its own swipe back (`SwipeBack`): the column comes from its
 ///   button there. The line's grab area is a tap target wide and away from the rows, whose swipes (close, delete) stay
 ///   theirs; a drag starts only sideways. Regular width has no other sideways gesture (the shell's pager is the phone's).
-/// Pure geometry, clamping, threshold, and release rules for Moshi-style sidebar divider dragging:
-/// - Dragging the divider right/left resizes the sidebar smoothly across `0...maxWidth`.
-/// - Crossing below `collapseThreshold` arms collapse (dimmed scrim + centered white `×` + light haptic).
-/// - Dragging back above `collapseThreshold` before release disarms collapse and restores normal sidebar appearance.
-/// - Releasing while collapse-armed (or after a fast leftward fling) collapses smoothly; releasing above threshold
-///   clamps and remembers the new width in `minWidth...maxWidth`.
 nonisolated struct SidebarDragResizeModel: Equatable, Sendable {
-    let minWidth: CGFloat
-    let maxWidth: CGFloat
     let collapseThreshold: CGFloat
     let defaultWidth: CGFloat
     let railWidth: CGFloat
 
     enum Outcome: Equatable, Sendable {
         case collapse(landingLine: CGFloat)
-        case resize(width: CGFloat)
+        case expand
     }
 
     struct DragSample: Equatable, Sendable {
@@ -47,10 +39,9 @@ nonisolated struct SidebarDragResizeModel: Equatable, Sendable {
         let scrimAlpha: CGFloat
     }
 
-    /// Evaluates one frame during a divider drag (`startWidth + dx`), clamped to `[0, maxWidth]`.
     func sample(startWidth: CGFloat, dx: CGFloat, opening: Bool) -> DragSample {
         let raw = (opening ? railWidth : startWidth) + dx
-        let line = min(maxWidth, max(railWidth, raw))
+        let line = min(defaultWidth, max(railWidth, raw))
         let armed = !opening && line < collapseThreshold
         return DragSample(
             line: line,
@@ -61,37 +52,24 @@ nonisolated struct SidebarDragResizeModel: Equatable, Sendable {
 
     /// Resolves the final settled outcome when the finger lifts at `line` and horizontal `velocity`.
     func outcome(line: CGFloat, velocity: CGFloat, opening: Bool, beside: Bool) -> Outcome {
+        let shows: Bool
         if opening {
-            let opens = abs(velocity) > Theme.Split.fling
+            shows = abs(velocity) > Theme.Split.fling
                 ? velocity > 0
                 : line > (railWidth + defaultWidth) / 2
-            return opens ? .resize(width: clamped(defaultWidth)) : .collapse(landingLine: railWidth)
+        } else if beside {
+            shows = velocity >= -Theme.Split.fling && line >= collapseThreshold
+        } else {
+            shows = abs(velocity) > Theme.Split.fling ? velocity > 0 : line >= collapseThreshold
         }
-        if !beside {
-            let shows = abs(velocity) > Theme.Split.fling ? velocity > 0 : line >= collapseThreshold
-            return shows ? .resize(width: clamped(line)) : .collapse(landingLine: railWidth)
-        }
-        if velocity < -Theme.Split.fling || line < collapseThreshold {
-            return .collapse(landingLine: railWidth)
-        }
-        return .resize(width: clamped(line))
+        return shows ? .expand : .collapse(landingLine: railWidth)
     }
 
-    func clamped(_ width: CGFloat) -> CGFloat {
-        min(maxWidth, max(minWidth, width.rounded()))
-    }
-
-    @MainActor static func current(containerWidth: CGFloat, hasLeadingRail: Bool = false, railWidth: CGFloat = 0) -> Self {
+    @MainActor static func current(hasLeadingRail: Bool = false, railWidth: CGFloat = 0) -> Self {
         let isPad = UIDevice.current.userInterfaceIdiom == .pad
-        let minW = isPad ? Theme.Split.padWidthMin : Theme.Split.phoneWidthMin
-        let rawMax = isPad ? Theme.Split.padWidthMax : Theme.Split.phoneWidthMax
-        let pageMin = SplitColumns.pageMinWidth
-        let maxW = containerWidth > 0 ? max(minW, min(rawMax, containerWidth - pageMin)) : rawMax
         let threshold = isPad ? Theme.Split.padCollapseThreshold : Theme.Split.phoneCollapseThreshold
         let defW = isPad ? Theme.Size.sidebar : Theme.Size.sidebarPhone
         return Self(
-            minWidth: minW,
-            maxWidth: maxW,
             collapseThreshold: threshold,
             defaultWidth: defW,
             railWidth: hasLeadingRail ? railWidth : 0
@@ -108,8 +86,6 @@ struct SplitColumnControl: UIViewControllerRepresentable {
     var railWidth: CGFloat = 0
     /// The column as UIKit has it, for the split's SwiftUI side: a finger moving it, the split itself.
     var state: SplitColumnState
-    /// Called once when a drag resizes the sidebar and settles open at a new preferred width.
-    var onWidthChange: ((CGFloat) -> Void)? = nil
     /// Where a drag left the column, shown or not, for the split's visibility (it is there already: no animation).
     var settle: (Bool) -> Void
 
@@ -120,7 +96,6 @@ struct SplitColumnControl: UIViewControllerRepresentable {
         control.hasLeadingRail = hasLeadingRail
         control.railWidth = railWidth
         control.state = state
-        control.onWidthChange = onWidthChange
         control.settle = settle
         control.apply()
     }
@@ -130,7 +105,6 @@ struct SplitColumnControl: UIViewControllerRepresentable {
         var hasLeadingRail = false
         var railWidth: CGFloat = 0
         var state = SplitColumnState()
-        var onWidthChange: ((CGFloat) -> Void)?
         var settle: (Bool) -> Void = { _ in }
         private weak var split: UISplitViewController?
         private var open: UIPanGestureRecognizer?
@@ -294,7 +268,6 @@ struct SplitColumnControl: UIViewControllerRepresentable {
             // Beside the page where it keeps its least width (`SplitPageMin`); elsewhere the column lies over the page.
             let beside = state.fitsBeside ?? Self.beside(split)
             let resizeModel = SidebarDragResizeModel.current(
-                containerWidth: window.bounds.width,
                 hasLeadingRail: hasLeadingRail,
                 railWidth: railWidth
             )
@@ -401,14 +374,11 @@ struct SplitColumnControl: UIViewControllerRepresentable {
             case .collapse(let landingLine):
                 shows = false
                 targetLine = landingLine
-            case .resize(let settledWidth):
+            case .expand:
                 shows = true
-                targetLine = settledWidth
+                targetLine = d.resizeModel.defaultWidth
             }
             // Commit SwiftUI & UIKit layout ONCE under the snapshot overlay.
-            if shows {
-                onWidthChange?(targetLine)
-            }
             if shows != (split.displayMode != .secondaryOnly) {
                 UIView.performWithoutAnimation {
                     if shows { split.show(.primary) } else { split.hide(.primary) }

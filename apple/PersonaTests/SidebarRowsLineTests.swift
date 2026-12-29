@@ -79,7 +79,9 @@ import UIKit
         #expect(ui.rowsLeading == Theme.Space.l)
 
         // Expanded Duo regular sidebar ignores dynamic `rowsLeading` and stays locked to the Main Chat tile alignment.
-        let expectedDuoLeading = Theme.Space.s + AssistantSidebar.headShift
+        let expectedDuoLeading = Theme.Space.l
+        #expect(AssistantSidebar.unifiedHeaderLeading(rowsLeading: nil, duoRegular: true, alignedColumn: false)
+            == Theme.Space.s + AssistantSidebar.headShift)
         #expect(AssistantSidebar.unifiedHeaderLeading(rowsLeading: nil, duoRegular: true) == expectedDuoLeading)
         #expect(AssistantSidebar.unifiedHeaderLeading(rowsLeading: 76, duoRegular: true) == expectedDuoLeading)
         #expect(AssistantSidebar.unifiedHeaderLeading(rowsLeading: Theme.Space.l, duoRegular: true) == expectedDuoLeading)
@@ -153,7 +155,7 @@ import UIKit
         #expect(expEnd.dividerX == 320 && expEnd.railAlpha == 0 && expEnd.sidebarAlpha == 1)
 
         // Portrait overlay (`beside == false`): detail leading edge stays fixed at 56 pt across the entire fold (zero reflow).
-        let portrait = SplitRailTransitionGeometry(totalWidth: 669, sidebarWidth: 264, railWidth: 56, beside: false)
+        let portrait = SplitRailTransitionGeometry(totalWidth: 669, sidebarWidth: 320, railWidth: 56, beside: false)
         for step in 0...10 {
             let f = portrait.frame(progress: CGFloat(step) / 10, expanding: false)
             #expect(f.detailLeadingX == 56)
@@ -162,11 +164,8 @@ import UIKit
         #expect(portrait.frame(progress: 1, expanding: false).overlayDimAlpha == 0)
     }
 
-    /// Duo expanded sidebar density: compact default width (~264 pt), portrait overlay preserved, adaptive 1-row grid
-    /// for ≤ 5 nav entries (eliminating an orphan 2nd-row "More"), and Moshi-style divider resize + threshold collapse.
     @Test func duoSidebarDensityAdaptiveGridAndThresholdCollapse() {
-        #expect(Theme.Size.sidebarPhone >= 256 && Theme.Size.sidebarPhone <= 268)
-        #expect(Theme.Size.sidebarPhone == 264)
+        #expect(Theme.Size.sidebarPhone == 320)
         #expect(669 - Theme.Size.sidebarPhone < Theme.Size.splitPageMinPhone, "Duo portrait keeps overlay posture")
         #expect(951 - Theme.Size.sidebarPhone >= Theme.Size.splitPageMinPhone, "Duo landscape keeps side-by-side posture")
 
@@ -177,44 +176,29 @@ import UIKit
         #expect(AssistantSidebar.duoGridColumnCount(for: 6) == 4)
         #expect(AssistantSidebar.duoGridColumnCount(for: 8) == 4)
 
-        // Moshi-style divider drag resize & threshold collapse model.
-        let model = SidebarDragResizeModel(
-            minWidth: Theme.Split.phoneWidthMin,
-            maxWidth: Theme.Split.phoneWidthMax,
-            collapseThreshold: Theme.Split.phoneCollapseThreshold,
-            defaultWidth: Theme.Size.sidebarPhone,
-            railWidth: Theme.Shell.tabBarItemWidth
-        )
-        // Normal resize right stays unarmed and clamps within [220, 340].
-        let wider = model.sample(startWidth: 264, dx: 40, opening: false)
-        #expect(wider.line == 304 && !wider.collapseArmed && wider.scrimAlpha == 0)
-        #expect(model.outcome(line: wider.line, velocity: 0, opening: false, beside: true) == .resize(width: 304))
-
-        // Dragging right past maxWidth clamps cleanly.
-        let overMax = model.sample(startWidth: 264, dx: 200, opening: false)
-        #expect(overMax.line == 340 && !overMax.collapseArmed)
-
-        // Narrowing between threshold (180) and minWidth (220) stays unarmed and snaps back to minWidth on release.
-        let nearMin = model.sample(startWidth: 264, dx: -70, opening: false)
-        #expect(nearMin.line == 194 && !nearMin.collapseArmed && nearMin.scrimAlpha == 0)
-        #expect(model.outcome(line: nearMin.line, velocity: 0, opening: false, beside: true) == .resize(width: 220))
-
-        // Crossing below collapse threshold (180) arms collapse with dark scrim + centered ×, collapsing on release.
-        let armed = model.sample(startWidth: 264, dx: -100, opening: false)
-        #expect(armed.line == 164 && armed.collapseArmed && armed.scrimAlpha == Theme.Split.collapseScrim)
-        #expect(model.outcome(line: armed.line, velocity: 0, opening: false, beside: true) == .collapse(landingLine: 56))
-
-        // Pulling back above threshold before release disarms collapse and restores normal appearance.
-        let disarmed = model.sample(startWidth: 264, dx: -40, opening: false)
-        #expect(disarmed.line == 224 && !disarmed.collapseArmed && disarmed.scrimAlpha == 0)
-        #expect(model.outcome(line: disarmed.line, velocity: 0, opening: false, beside: true) == .resize(width: 224))
-
-        // Fast leftward fling collapses immediately even above threshold.
-        #expect(model.outcome(line: 240, velocity: -700, opening: false, beside: true) == .collapse(landingLine: 56))
-
-        // Dragging right from collapsed rail past halfway reopens to defaultWidth.
-        #expect(model.outcome(line: 200, velocity: 0, opening: true, beside: true) == .resize(width: 264))
-        #expect(model.outcome(line: 90, velocity: 0, opening: true, beside: true) == .collapse(landingLine: 56))
+        for (width, threshold) in [(Theme.Size.sidebarPhone, Theme.Split.phoneCollapseThreshold),
+                                   (Theme.Size.sidebar, Theme.Split.padCollapseThreshold)] {
+            let rail = Theme.Shell.tabBarItemWidth
+            let model = SidebarDragResizeModel(collapseThreshold: threshold, defaultWidth: width, railWidth: rail)
+            let armed = model.sample(startWidth: width, dx: threshold - width - 1, opening: false)
+            #expect(armed.collapseArmed && armed.scrimAlpha == Theme.Split.collapseScrim)
+            let fling = Theme.Split.fling + 1
+            let collapsed = SidebarDragResizeModel.Outcome.collapse(landingLine: rail)
+            #expect(model.outcome(line: armed.line, velocity: fling, opening: false, beside: false) == .expand)
+            #expect(model.outcome(line: armed.line, velocity: fling, opening: false, beside: true) == collapsed)
+            for beside in [false, true] {
+                #expect(model.outcome(line: armed.line, velocity: 0, opening: false, beside: beside) == collapsed)
+                for line in [threshold, threshold + 1, width - 1, width, width + 40] {
+                    let sample = model.sample(startWidth: width, dx: line - width, opening: false)
+                    #expect(sample.line == min(line, width) && !sample.collapseArmed && sample.scrimAlpha == 0)
+                    #expect(model.outcome(line: sample.line, velocity: 0, opening: false, beside: beside) == .expand)
+                }
+                #expect(model.outcome(line: width, velocity: -fling, opening: false, beside: beside) == collapsed)
+                let halfway = (width + rail) / 2
+                #expect(model.outcome(line: halfway, velocity: 0, opening: true, beside: beside) == collapsed)
+                #expect(model.outcome(line: halfway + 1, velocity: 0, opening: true, beside: beside) == .expand)
+            }
+        }
     }
 }
 

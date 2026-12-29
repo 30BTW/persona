@@ -48,6 +48,7 @@ struct AssistantSidebarDirection<Head: View>: View {
     /// leading fold chevron, `[☑] title + [💬] chat shortcut + state word` on single-agent pinned tasks, and
     /// main-canvas navigation (no modal `.sheet`). Strictly false on compact / outer cover screens.
     var regularTreeStyle = false
+    var alignedColumn: Bool
     var activeTodoID: String? = nil
     var activeAgentKey: SessionKey? = nil
     var onOpenTodo: ((String, String?) -> Void)? = nil
@@ -62,7 +63,8 @@ struct AssistantSidebarDirection<Head: View>: View {
     init(direction: DirectionTree.Direction?, id: String, name: String, isShell: Bool, openAgent: @escaping (SessionKey) -> Void,
          selected: Bool = false, selectedFill: Color = .clear, lead: SessionKey? = nil, canMove: Bool = false,
          home: Home = .pinned, openChat: ((SessionKey) -> Void)? = nil, fixedHeader: Bool = false,
-         regularTreeStyle: Bool = false, activeTodoID: String? = nil, activeAgentKey: SessionKey? = nil,
+         regularTreeStyle: Bool = false, alignedColumn: Bool = false,
+         activeTodoID: String? = nil, activeAgentKey: SessionKey? = nil,
          openTodo: ((String, String?) -> Void)? = nil,
          openTaskAgent: ((SessionKey, String, String, String?) -> Void)? = nil,
          @ViewBuilder head: @escaping (_ drawsShade: Bool) -> Head) {
@@ -78,6 +80,7 @@ struct AssistantSidebarDirection<Head: View>: View {
         self.home = home
         self.fixedHeader = fixedHeader
         self.regularTreeStyle = regularTreeStyle
+        self.alignedColumn = alignedColumn
         self.activeTodoID = activeTodoID
         self.activeAgentKey = activeAgentKey
         self.onOpenTodo = openTodo
@@ -340,7 +343,8 @@ struct AssistantSidebarDirection<Head: View>: View {
         } label: {
             DisclosureChevron(open: expanded)
                 .font(Theme.Font.labelStrong).foregroundStyle(.secondary)
-                .scaledFrame(width: Theme.Size.wellXS, height: Theme.Sidebar.row)
+                .scaledFrame(width: Theme.Size.wellXS, height: Theme.Sidebar.row,
+                             alignment: alignedColumn ? .leading : .center)
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)

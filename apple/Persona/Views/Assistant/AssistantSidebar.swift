@@ -92,6 +92,8 @@ struct AssistantSidebar: View {
     /// rows inside the Agents list and puts the head, the main conversation and the foot around it
     /// (`UnifiedSidebarColumn`).
     var part: AssistantSidebarPart = .whole
+    var alignedColumn = false
+    private var rowContentInset: CGFloat { alignedColumn ? Theme.Space.s : Theme.Space.m }
     /// Axis for `shellFooter` (`.horizontal` at the bottom of the sidebar; `.vertical` when hosted in
     /// `DuoTrailingActionRail` on unfolded iPhone Duo landscape, #48627).
     var footerAxis: Axis = .horizontal
@@ -415,20 +417,17 @@ struct AssistantSidebar: View {
     /// `duoRegularPagesGrid` instead of volatile `List` cell `onGeometryChange` measurements.
     private var unifiedHeader: some View {
         topBar
-            .padding(.leading, Self.unifiedHeaderLeading(rowsLeading: ui.rowsLeading, duoRegular: isDuoRegularSidebar))
+            .padding(.leading, Self.unifiedHeaderLeading(rowsLeading: ui.rowsLeading, duoRegular: isDuoRegularSidebar, alignedColumn: alignedColumn))
             .padding(.trailing, isDuoRegularSidebar ? Theme.Space.s : Theme.Space.xl)
             .padding(.top, besideBar ? AssistantTopBar.topInset : Theme.Space.xs)
             .padding(.bottom, isDuoRegularSidebar ? Theme.Space.xs : Theme.Space.s)
     }
 
     /// Deterministic leading inset for `unifiedHeader`.
-    /// - Expanded Duo regular sidebar (`duoRegular == true`): aligns the assistant avatar directly with the fixed
-    ///   `Theme.Space.s` list-row inset (`Theme.Space.s + headShift`, matching the Main Chat tile below) so page
-    ///   switches and list reloads never shift the header right.
     /// - Other sidebar layouts: uses measured `rowsLeading` only when finite and within `0...AssistantSidebarUI.maxRowsLeading`.
-    nonisolated static func unifiedHeaderLeading(rowsLeading: CGFloat?, duoRegular: Bool) -> CGFloat {
+    nonisolated static func unifiedHeaderLeading(rowsLeading: CGFloat?, duoRegular: Bool, alignedColumn: Bool = true) -> CGFloat {
         if duoRegular {
-            return Theme.Space.s + headShift
+            return alignedColumn ? Theme.Space.l : Theme.Space.s + headShift
         }
         if let rowsLeading, rowsLeading.isFinite, rowsLeading >= 0, rowsLeading <= AssistantSidebarUI.maxRowsLeading {
             return rowsLeading + headShift
@@ -620,7 +619,7 @@ struct AssistantSidebar: View {
                 }
                 duoGridMoreMenu(knowledgeInGrid: showsKnowledgeInGrid)
             }
-            .padding(.horizontal, Theme.Space.xxs)
+            .padding(.horizontal, alignedColumn ? Theme.Space.s : Theme.Space.xxs)
             .padding(.top, Theme.Space.xs)
             .padding(.bottom, Theme.Space.s)
             Divider()
@@ -844,7 +843,7 @@ struct AssistantSidebar: View {
             tally()
             trailing()
         }
-        .padding(.leading, Theme.Space.m)
+        .padding(.leading, rowContentInset)
         .padding(.top, SidebarHeadingBox.above)
     }
     #endif
@@ -986,7 +985,7 @@ extension AssistantSidebar {
                 Spacer(minLength: 0)
                 trailing()
             }
-            .padding(.horizontal, Theme.Space.m)
+            .padding(.horizontal, rowContentInset)
             .padding(.vertical, Theme.Sidebar.rowPadding)
             .scaledFrame(minHeight: Theme.Sidebar.row)
             .background {
@@ -1209,7 +1208,7 @@ extension AssistantSidebar {
                         id: entry.id, name: name, isShell: isShell, openAgent: openDirectionAgent,
                         selected: selected, selectedFill: Self.selectedFill, lead: entry.session?.key,
                         canMove: canReorderDirections,
-                        regularTreeStyle: isDuoRegularSidebar,
+                        regularTreeStyle: isDuoRegularSidebar, alignedColumn: alignedColumn,
                         activeTodoID: isDuoRegularSidebar ? shownTodoID : nil,
                         activeAgentKey: isDuoRegularSidebar ? shownAgentKey : nil,
                         openTodo: isDuoRegularSidebar ? openDirectionTodo : nil,
@@ -1246,7 +1245,7 @@ extension AssistantSidebar {
             viewAllChatsRow
         } else {
             if isShell, showsRecent {
-                VStack { Divider() }.padding(.horizontal, Theme.Space.m).padding(.vertical, Theme.Space.s)
+                VStack { Divider() }.padding(.horizontal, rowContentInset).padding(.vertical, Theme.Space.s)
             }
             allChatsRow
             archivedRow(archived)
@@ -1282,7 +1281,7 @@ extension AssistantSidebar {
                         .font(Theme.Font.label)
                         .foregroundStyle(.tertiary)
                 }
-                .padding(.horizontal, Theme.Space.m)
+                .padding(.horizontal, rowContentInset)
                 .padding(.vertical, Theme.Space.xs)
                 .contentShape(.rect)
             }
@@ -1367,7 +1366,7 @@ extension AssistantSidebar {
                 ThemedIcon(Theme.Icon.disclosure).font(Theme.Font.labelStrong).foregroundStyle(.tertiary)
                     .sidebarTrailingSlot(isShell)
             }
-            .padding(.leading, Theme.Space.m)
+            .padding(.leading, rowContentInset)
             .padding(.trailing, isShell ? 0 : Theme.Space.m)
             .padding(.vertical, Theme.Sidebar.rowPadding)
             .scaledFrame(minHeight: Theme.Sidebar.row)
@@ -1395,7 +1394,7 @@ extension AssistantSidebar {
                 .font(Theme.Font.secondary)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
-                .padding(.leading, Theme.Space.m)
+                .padding(.leading, rowContentInset)
                 .padding(.trailing, isShell ? 0 : Theme.Space.m)
                 .padding(.vertical, Theme.Space.m)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1477,7 +1476,7 @@ extension AssistantSidebar {
             }
         }
         .scaledFrame(minHeight: HeadingMenu.minHeight(Menu.self))
-        .padding(.leading, Theme.Space.m)
+        .padding(.leading, rowContentInset)
         .padding(.top, Theme.Space.l)
         .padding(.bottom, Theme.Space.xs)
     }
@@ -1497,7 +1496,7 @@ extension AssistantSidebar {
                     direction: entry.canDisclose ? model.directionTree?.leader(entry.id) : nil,
                     id: entry.id, name: name, isShell: isShell, openAgent: openDirectionAgent,
                     selected: selected, selectedFill: Self.selectedFill, lead: nil, canMove: false,
-                    regularTreeStyle: isDuoRegularSidebar,
+                    regularTreeStyle: isDuoRegularSidebar, alignedColumn: alignedColumn,
                     activeTodoID: isDuoRegularSidebar ? shownTodoID : nil,
                     activeAgentKey: isDuoRegularSidebar ? shownAgentKey : nil,
                     openTodo: isDuoRegularSidebar ? openDirectionTodo : nil,
@@ -1545,7 +1544,7 @@ extension AssistantSidebar {
                     .sidebarTrailingSlot(isShell && !tabDrawer)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.leading, Theme.Space.m)
+            .padding(.leading, rowContentInset)
             .padding(.top, Theme.Space.l)
             .padding(.bottom, Theme.Space.xs)
             .contentShape(.rect)
@@ -1590,7 +1589,7 @@ extension AssistantSidebar {
                 lead: session.key,
                 canMove: among != nil,
                 home: .pinned,
-                regularTreeStyle: isDuoRegularSidebar,
+                regularTreeStyle: isDuoRegularSidebar, alignedColumn: alignedColumn,
                 activeTodoID: isDuoRegularSidebar ? shownTodoID : nil,
                 activeAgentKey: isDuoRegularSidebar ? shownAgentKey : nil,
                 openTodo: isDuoRegularSidebar ? openDirectionTodo : nil,
@@ -1720,7 +1719,7 @@ extension AssistantSidebar {
                         .foregroundStyle(.tertiary)
                 }
             }
-            .padding(.horizontal, Theme.Space.m)
+            .padding(.horizontal, rowContentInset)
             .padding(.vertical, Theme.Sidebar.rowPadding)
             .scaledFrame(minHeight: Theme.Sidebar.row)
             .background {
@@ -1862,7 +1861,7 @@ extension AssistantSidebar {
             Spacer(minLength: Theme.Space.xs)
             directionStatus(counts, state: .idle, running: running)
         }
-        .padding(.horizontal, Theme.Space.m)
+        .padding(.horizontal, rowContentInset)
         .padding(.vertical, Theme.Sidebar.rowPadding)
         .scaledFrame(minHeight: Theme.Sidebar.row)
         .background {
@@ -2111,7 +2110,7 @@ extension AssistantSidebar {
                 .accessibilityIdentifier("sidebar-settings")
             }
         }
-        .padding(.horizontal, isVerticalRailFoot ? Theme.Space.flush : (isDuoRegular ? Theme.Space.m : Theme.Space.xl))
+        .padding(.horizontal, isVerticalRailFoot ? Theme.Space.flush : (isDuoRegular ? (alignedColumn ? Theme.Space.l : Theme.Space.m) : Theme.Space.xl))
         .padding(.top, isVerticalRailFoot ? Theme.Space.flush : (isDuoRegular ? Theme.Space.s : Theme.Space.m))
         .padding(.bottom, isVerticalRailFoot ? Theme.Space.flush : DuoExpandedBottomLayout.sidebarFooterBottomPadding(
             duoLandscapeSafeBottom: duoSafeBottom,

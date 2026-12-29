@@ -1706,6 +1706,7 @@ struct AgentsList: View {
         // the last row scroll clear of it. Elsewhere the list's own margin, as before.
         .overlay(alignment: .bottom) { if unified != nil { ListEdgeFog(edge: .bottom, color: UnifiedSidebar.columnColor) } }
         .contentMargins(.bottom, unified != nil ? ListEdgeFog.height : nil, for: .scrollContent)
+        .contentMargins(.horizontal, sidebarRows?.alignedColumn == true ? Theme.Space.flush : nil, for: .scrollContent)
         // The changed default said once (#12514, PRINCIPLES 1), when a read row first stays, with the way to change it
         // back: floating at the list's foot, not in the list, so no row moves when it comes or goes. A section at the
         // list's top, put in while the chat was open over it, moved the rows ~570 pt on the way back.
@@ -1719,7 +1720,7 @@ struct AgentsList: View {
 
     func styledAgentList<Content: View>(_ list: Content, base: [Session], interactions: [Interaction]) -> some View {
         list
-        .modifier(AgentsListStyle(capsules: floating, room: ownsTop && shell != nil && railEdge == nil && !compactTop, ownsTop: ownsTop))
+        .modifier(AgentsListStyle(capsules: floating || sidebarRows?.alignedColumn == true, room: ownsTop && shell != nil && railEdge == nil && !compactTop, ownsTop: ownsTop))
         // Between the two layouts, slid with the field (`AgentsHeader.compact`); the page's color behind it.
         .modifier(ListShift(progress: ownsTop && header.up ? 1 : 0, compact: ownsTop && header.compact,
                             shift: AgentsHeader.shift(shell: shell != nil)) { [header] in
@@ -2312,7 +2313,7 @@ struct AgentsList: View {
             }
         }
         // Where the Persona rows' headings start (their row's inset and their own), so the three headings line up.
-        .padding(.leading, Theme.Space.s + Theme.Space.m)
+        .padding(.leading, sidebarRows?.alignedColumn == true ? Theme.Space.l : Theme.Space.s + Theme.Space.m)
         .padding(.trailing, Theme.Space.s)
         .padding(.top, SidebarHeadingBox.above)
         // The Separate layout's Agents tab has no Pages heading for the head to place its face by (`rowsLeading`): it

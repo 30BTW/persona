@@ -67,12 +67,7 @@ nonisolated enum Theme {
         static let handleHitWidth: CGFloat = 28
         static let handleHitHeight: CGFloat = 64
         static let handleCornerRadius: CGFloat = 2
-        /// Resizable sidebar width bounds and collapse threshold on unfolded iPhone Duo (phone idiom) and iPad.
-        static let phoneWidthMin: CGFloat = 220
-        static let phoneWidthMax: CGFloat = 340
         static let phoneCollapseThreshold: CGFloat = 180
-        static let padWidthMin: CGFloat = 280
-        static let padWidthMax: CGFloat = 460
         static let padCollapseThreshold: CGFloat = 210
     }
 
@@ -706,10 +701,7 @@ nonisolated enum Theme {
         static let headerTitle: CGFloat = 480
         /// The list column of a split on iPad: wide enough for the agents' cards and the inbox rows.
         static let sidebarMin: CGFloat = 340
-        /// The open iPhone Duo's default list column width: compact enough to maximize reading width in landscape
-        /// (leaving ~687 pt for the chat beside it) while keeping Chinese titles and footer controls unclipped;
-        /// user-resizable via the divider drag handle (`Theme.Split.phoneWidthMin...phoneWidthMax`).
-        static let sidebarPhone: CGFloat = 264
+        static let sidebarPhone: CGFloat = 320
         /// Minimum detail-pane width on unfolded iPhone Duo to keep side-by-side split (so 669 pt portrait stays in
         /// overlay/collapsed-rail posture while 951 pt landscape stays side-by-side with the 264 pt sidebar).
         static let splitPageMinPhone: CGFloat = 440

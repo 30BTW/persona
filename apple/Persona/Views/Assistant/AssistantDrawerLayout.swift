@@ -193,6 +193,7 @@ struct AssistantDrawerLayout<Sidebar: View, Page: View>: View {
     /// The Sidebar layout on a phone (#6332): what the sidebar opens is the page stack's first page, with no back, and a
     /// drag on it opens the drawer as on the root (`DrawerPan.firstPages`).
     var firstPages = false
+    var sideBars = false
     var history = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewBuilder var sidebar: Sidebar
@@ -204,9 +205,11 @@ struct AssistantDrawerLayout<Sidebar: View, Page: View>: View {
         GeometryReader { geo in
             let width = history ? geo.size.width : min(geo.size.width * 0.82, 380)
             let inPlace = railEdge != nil || history
+            let top = SplitTopPadState.pad(sideBars: !history && (sideBars || railEdge != nil), listSafeTop: 0,
+                                           own: geo.safeAreaInsets.top, minimum: SplitTopPadState.minimum)
             let travel = history ? width * Theme.PhoneChats.historyTravel : width
             ZStack(alignment: .leading) {
-                DrawerSidebarHost(drawer: drawer, content: sidebar.padding(.bottom, drawer.screenBottom)
+                DrawerSidebarHost(drawer: drawer, content: sidebar.padding(.top, top).padding(.bottom, drawer.screenBottom)
                     .background { if inPlace && !history { DrawerSidebarGround(backdrop: backdrop) } })
                     .frame(width: width)
                     // Down under the faded tab bar, to the screen's own edge.
@@ -218,7 +221,8 @@ struct AssistantDrawerLayout<Sidebar: View, Page: View>: View {
                         .accessibilityHidden(drawer.isOut)
                         .overlay { HistoryVeil(drawer: drawer) }
                 } else {
-                    page.modifier(DrawerPageMotion(drawer: drawer, width: width, inPlace: inPlace))
+                    page.padding(.top, top)
+                        .modifier(DrawerPageMotion(drawer: drawer, width: width, inPlace: inPlace))
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height, alignment: .leading)

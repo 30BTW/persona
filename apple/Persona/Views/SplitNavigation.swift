@@ -59,10 +59,6 @@ struct SplitNavigation<Sidebar: View, Empty: View, Destinations: ViewModifier>: 
     @State private var overlays: Bool?
     /// The list column as UIKit has it (`SplitColumnControl`): a finger moving it, the split's size as a turn lays it out.
     @State private var columnState = SplitColumnState()
-    /// User-adjusted sidebar width persisted per `listKey` (nil = default `Theme.Size.sidebarPhone` / `Theme.Size.sidebar`).
-    @State private var customSidebarWidth: CGFloat? = nil
-    /// The system's bars down the side (the open iPhone Duo on its side) beside the Sidebar layout's column: nothing is
-    /// above the columns there (`topPad`, #4853).
     @Environment(\.splitSideBars) private var sideBars
     /// Which horizontal edge carries the system's vertical side column on unfolded iPhone Duo landscape; nil elsewhere.
     @Environment(\.splitSideBarEdge) private var sideBarEdge
@@ -71,8 +67,8 @@ struct SplitNavigation<Sidebar: View, Empty: View, Destinations: ViewModifier>: 
     /// Each column's settled top safe-area padding under side bars, computed from `SplitColumnState.topPad` (quantized,
     /// echo-guarded, and latched across interactive navigation transitions so `_UINavigationParallaxTransition` never
     /// triggers a safe-area feedback loop, #12777).
-    @State private var listPad: CGFloat = Theme.Space.l
-    @State private var pagePad: CGFloat = Theme.Space.l
+    @State private var listPad: CGFloat = SplitTopPadState.minimum
+    @State private var pagePad: CGFloat = SplitTopPadState.minimum
     /// Window bottom safe-area inset measured under side bars on unfolded iPhone Duo landscape, shared across both
     /// split columns so the left sidebar footer and right chat composer align on one crisp bottom baseline.
     @State private var windowSafeBottom: CGFloat = 0
@@ -100,7 +96,6 @@ struct SplitNavigation<Sidebar: View, Empty: View, Destinations: ViewModifier>: 
             ? false
             : SplitListMemory.startsClosed(listKey)
         _columns = State(initialValue: startsClosed ? .detailOnly : SplitColumns.shown)
-        _customSidebarWidth = State(initialValue: SplitListMemory.savedWidth(listKey))
         #endif
     }
 
@@ -197,10 +192,8 @@ struct SplitNavigation<Sidebar: View, Empty: View, Destinations: ViewModifier>: 
                 }
                 #endif
             }
-            .modifier(SidebarWidth(customWidth: customSidebarWidth))
-            #else
-            .modifier(SidebarWidth())
             #endif
+            .modifier(SidebarWidth())
     }
 
     private var regularDetailColumn: some View {
@@ -331,8 +324,8 @@ struct SplitNavigation<Sidebar: View, Empty: View, Destinations: ViewModifier>: 
             .onChange(of: sideBars) { _, on in
                 if !on {
                     columnState.topPad.reset()
-                    if listPad != Theme.Space.l { listPad = Theme.Space.l }
-                    if pagePad != Theme.Space.l { pagePad = Theme.Space.l }
+                    if listPad != SplitTopPadState.minimum { listPad = SplitTopPadState.minimum }
+                    if pagePad != SplitTopPadState.minimum { pagePad = SplitTopPadState.minimum }
                 }
             }
         #else
@@ -442,8 +435,8 @@ struct SplitNavigation<Sidebar: View, Empty: View, Destinations: ViewModifier>: 
     }
 
     private func publishTopPads() {
-        let nextList = columnState.topPad.listPad(sideBars: sideBars, minimum: Theme.Space.l)
-        let nextPage = columnState.topPad.pagePad(sideBars: sideBars, minimum: Theme.Space.l)
+        let nextList = columnState.topPad.listPad(sideBars: sideBars, minimum: SplitTopPadState.minimum)
+        let nextPage = columnState.topPad.pagePad(sideBars: sideBars, minimum: SplitTopPadState.minimum)
         if abs(listPad - nextList) >= LayoutEchoGuard.tolerance { listPad = nextList }
         if abs(pagePad - nextPage) >= LayoutEchoGuard.tolerance { pagePad = nextPage }
     }
@@ -472,13 +465,7 @@ struct SplitNavigation<Sidebar: View, Empty: View, Destinations: ViewModifier>: 
             drags: listKey != nil,
             hasLeadingRail: hasRail,
             railWidth: Theme.Shell.tabBarItemWidth,
-            state: columnState,
-            onWidthChange: { width in
-                var t = Transaction()
-                t.disablesAnimations = true
-                withTransaction(t) { customSidebarWidth = width }
-                SplitListMemory.keepWidth(listKey, width: width)
-            }
+            state: columnState
         ) { shown in
             var t = Transaction()
             t.disablesAnimations = true
@@ -494,7 +481,8 @@ struct SplitNavigation<Sidebar: View, Empty: View, Destinations: ViewModifier>: 
     /// color (the Agents list's own page color without one): its head and foot and the list are one surface, in dark mode too.
     private func drawerLayout(_ drawer: AssistantDrawer) -> some View {
         // With roots (#8359) the drawer's drag works at the root, and a pushed page's back swipe has the first page too.
-        AssistantDrawerLayout(drawer: drawer, enabled: firstPage, backdrop: columnColor ?? Theme.groupedPage, firstPages: !rootsSwap, sidebar: { sidebar }, page:
+        AssistantDrawerLayout(drawer: drawer, enabled: firstPage, backdrop: columnColor ?? Theme.groupedPage,
+                              firstPages: !rootsSwap, sideBars: sideBars, sidebar: { sidebar }, page:
             NavigationStack(path: $path) { empty.modifier(destinations) })
             .environment(\.splitDetail, SplitDetail(isFirstPage: firstPage, listHidden: true, drawer: true))
             .environment(\.splitShowList, showList.set(show: { drawer.open() }))
@@ -514,6 +502,7 @@ struct SplitNavigation<Sidebar: View, Empty: View, Destinations: ViewModifier>: 
 /// 3. Echo guard: any rapid `A -> B -> A` bounce within `LayoutEchoGuard.window` (0.5 s) is refused so layout cannot
 ///    loop even outside a tracked UIKit transition.
 nonisolated struct SplitTopPadState: Sendable {
+    static let minimum = Theme.Space.xl
     private(set) var listSafeTop: CGFloat = 0
     private(set) var pageSafeTop: CGFloat = 0
     private var listGuard: LayoutEchoGuard
@@ -628,27 +617,16 @@ enum SplitColumns {
     #endif
 }
 
-/// The list column's width: uses the user's divider-dragged width when set, falling back to `Theme.Size.sidebarPhone`
-/// on unfolded iPhone Duo and `Theme.Size.sidebar` on iPad.
 struct SidebarWidth: ViewModifier {
-    var customWidth: CGFloat? = nil
-
     func body(content: Content) -> some View {
         switch UIDevice.current.userInterfaceIdiom {
         case .mac:
             content.navigationSplitViewColumnWidth(min: Theme.Size.sidebarMin, ideal: Theme.Size.sidebar, max: Theme.Size.sidebarMax)
                 .background(edge)
         case .pad:
-            let w = customWidth ?? Theme.Size.sidebar
-            content.navigationSplitViewColumnWidth(w).background(edge)
+            content.navigationSplitViewColumnWidth(Theme.Size.sidebar).background(edge)
         case .phone:
-            #if DEBUG
-            let previewNarrow = UserDefaults.standard.pref(.debugShowSidebarCollapseOverlay)
-            let w = previewNarrow ? (Theme.Split.phoneCollapseThreshold - Theme.Space.l) : (customWidth ?? Theme.Size.sidebarPhone)
-            #else
-            let w = customWidth ?? Theme.Size.sidebarPhone
-            #endif
-            content.navigationSplitViewColumnWidth(w)
+            content.navigationSplitViewColumnWidth(Theme.Size.sidebarPhone)
         default: content
         }
     }
@@ -980,30 +958,6 @@ struct SplitListMemory: ViewModifier {
 
     /// Each list's closed as last kept, by key (`startsClosed`).
     private static var keptClosed: [String: Bool] = [:]
-    /// Cached user-resized sidebar width by key (read once per key, written only when a drag settles — P2).
-    private static var keptWidth: [String: CGFloat] = [:]
-
-    static func savedWidth(_ key: String?) -> CGFloat? {
-        guard let key, UIDevice.current.userInterfaceIdiom == .pad || UIDevice.current.userInterfaceIdiom == .phone else { return nil }
-        if let cached = keptWidth[key] { return cached > 0 ? cached : nil }
-        let stored = CGFloat(UserDefaults.standard.pref(.splitListWidth(listKey: key)))
-        let model = SidebarDragResizeModel.current(containerWidth: 0)
-        if stored >= model.minWidth, stored <= model.maxWidth {
-            keptWidth[key] = stored
-            return stored
-        }
-        keptWidth[key] = 0
-        return nil
-    }
-
-    static func keepWidth(_ key: String?, width: CGFloat) {
-        guard let key, width.isFinite, width > 0 else { return }
-        let rounded = width.rounded()
-        guard keptWidth[key] != rounded else { return }
-        keptWidth[key] = rounded
-        UserDefaults.standard.setPref(Double(rounded), for: .splitListWidth(listKey: key))
-    }
-
     private var shown: Bool { columns != .detailOnly }
 
     func body(content: Content) -> some View {
