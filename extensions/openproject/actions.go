@@ -62,6 +62,10 @@ func (in createArgs) validate() error {
 }
 
 func describeAction(name string, raw json.RawMessage) (map[string]any, error) {
+	return describeActionWithToken(name, raw, "")
+}
+
+func describeActionWithToken(name string, raw json.RawMessage, token string) (map[string]any, error) {
 	if name != "openproject_create_work_package" {
 		return nil, fmt.Errorf("unknown action %q", name)
 	}
@@ -72,9 +76,9 @@ func describeAction(name string, raw json.RawMessage) (map[string]any, error) {
 	if err := in.validate(); err != nil {
 		return nil, err
 	}
-	summary := "Create OpenProject work package\nProject: " + sanitizeInline(in.ProjectHref) + "\nType: " + sanitizeInline(in.TypeHref) + "\nSubject: " + sanitizeInline(in.Subject)
+	summary := "Create OpenProject work package\nProject: " + redactedInline(in.ProjectHref, token) + "\nType: " + redactedInline(in.TypeHref, token) + "\nSubject: " + redactedInline(in.Subject, token)
 	if in.Description != "" {
-		summary += "\nDescription: " + sanitizeInline(in.Description)
+		summary += "\nDescription: " + redactedInline(in.Description, token)
 	}
 	return map[string]any{"action": map[string]any{"name": name, "visible": "owner"}, "summary": summary}, nil
 }
@@ -106,7 +110,7 @@ func (a *app) doAction(ctx context.Context, requestID, name string, raw json.Raw
 			return "", err
 		}
 		executed = true
-		return fmt.Sprintf("Created OpenProject work package #%d: %s", item.ID, sanitizeInline(item.Subject)), nil
+		return fmt.Sprintf("Created OpenProject work package #%d: %s", item.ID, redactedInline(item.Subject, c.token)), nil
 	})
 	if err != nil {
 		return nil, err

@@ -61,18 +61,12 @@ func (c *client) do(ctx context.Context, method, path string, query url.Values, 
 	}
 	res, err := c.http.Do(req)
 	if err != nil {
-		if errors.Is(err, context.Canceled) || (ctx != nil && errors.Is(ctx.Err(), context.Canceled)) {
-			return context.Canceled
-		}
-		return fmt.Errorf("%w: %w", errUnavailable, err)
+		return sanitizeTransportError(ctx, err, c.token)
 	}
 	defer res.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(res.Body, 4<<20+1))
 	if err != nil {
-		if errors.Is(err, context.Canceled) || (ctx != nil && errors.Is(ctx.Err(), context.Canceled)) {
-			return context.Canceled
-		}
-		return errUnavailable
+		return sanitizeTransportError(ctx, err, c.token)
 	}
 	if len(data) > 4<<20 {
 		return errors.New("OpenProject returned an oversized response")
