@@ -2,9 +2,12 @@ package proposalbrief
 
 import (
 	"encoding/json"
+	"math/rand/v2"
 	"slices"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func TestDocPrecheckCodeClosedEnum(t *testing.T) {
@@ -324,5 +327,409 @@ func TestPrecheckDecisionBulletFollowedDirectlyByTable(t *testing.T) {
 	rep := PrecheckProposalDoc(doc, nil, nil, now)
 	if rep.MissingRationaleCount() != 2 {
 		t.Fatalf("MissingRationaleCount = %d, want 2 (bullet + TBD row); findings=%+v", rep.MissingRationaleCount(), rep.Findings())
+	}
+}
+
+func TestPrecheckInlineCodeSpanBacktickParityDoesNotHideLiveProse(t *testing.T) {
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+
+	t.Run("double_backtick_span_containing_triple_backticks", func(t *testing.T) {
+		doc := "## Background\nEscape `` ``` `` in markdown, then resolve 73829104 and KRONOS before ``done``.\n## Details\nBody.\n"
+		rep := PrecheckProposalDoc(doc, []string{}, nil, now)
+		if !slices.Equal(rep.FlaggedBareIDs(), []string{"73829104"}) {
+			t.Fatalf("FlaggedBareIDs = %v, want [73829104]", rep.FlaggedBareIDs())
+		}
+		if !slices.Equal(rep.UndefinedCodenames(), []string{"KRONOS"}) {
+			t.Fatalf("UndefinedCodenames = %v, want [KRONOS]", rep.UndefinedCodenames())
+		}
+	})
+
+	t.Run("unmatched_single_backtick_before_double_backtick_spans", func(t *testing.T) {
+		doc := "## Background\nKeep a literal ` in prose, use ``code1`` here, resolve 73829104 and KRONOS before ``code2`` finishes.\n## Details\nBody.\n"
+		rep := PrecheckProposalDoc(doc, []string{}, nil, now)
+		if !slices.Equal(rep.FlaggedBareIDs(), []string{"73829104"}) {
+			t.Fatalf("FlaggedBareIDs = %v, want [73829104]", rep.FlaggedBareIDs())
+		}
+		if !slices.Equal(rep.UndefinedCodenames(), []string{"KRONOS"}) {
+			t.Fatalf("UndefinedCodenames = %v, want [KRONOS]", rep.UndefinedCodenames())
+		}
+	})
+
+	t.Run("inline_code_still_masks_ids_inside_exact_matching_span", func(t *testing.T) {
+		doc := "## Background\nIgnore `` 99887766 ` 88776655 `` and flag 73829104.\n## Details\nBody.\n"
+		rep := PrecheckProposalDoc(doc, nil, nil, now)
+		if !slices.Equal(rep.FlaggedBareIDs(), []string{"73829104"}) {
+			t.Fatalf("FlaggedBareIDs = %v, want [73829104]", rep.FlaggedBareIDs())
+		}
+	})
+}
+
+func TestPrecheckPathologicalInputsStayLinearTime(t *testing.T) {
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+
+	cases := []struct {
+		name        string
+		doc         string
+		forbidID    string
+		expectTrail bool
+	}{
+		{"unclosed_markdown_links", "## Background\n" + strings.Repeat("[a](", 24000) + " 73829104\n", "", true},
+		{"repeated_parenthesized_ids", "## Background\n" + strings.Repeat("abc (1234567) ", 6500) + " 73829104\n", "1234567", true},
+		{"many_bare_ids_single_line", "## Background\n" + strings.Repeat("1234567 ", 12000) + "\n", "", false},
+		{"giant_parenthesized_digit_group", "## Background\n(" + strings.Repeat("1234567 ", 11000) + ")\n", "", false},
+		{"paren_long_leading_whitespace_repeated_ids", "## Background\n(" + strings.Repeat(" ", 120000) + "Billing " + strings.Repeat("1234567 ", 16000) + ") 73829104\n", "1234567", true},
+		{"paren_long_outside_whitespace_repeated_ids", "## Background\nBilling" + strings.Repeat(" ", 120000) + "(" + strings.Repeat("1234567 ", 16000) + ") 73829104\n", "1234567", true},
+		{"repeated_unmatched_backtick_runs", "## Background\n" + strings.Repeat("`a``b```c", 10000) + " 73829104\n", "", true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			start := time.Now()
+			rep := PrecheckProposalDoc(tc.doc, nil, nil, now)
+			elapsed := time.Since(start)
+			if elapsed > time.Second {
+				t.Fatalf("pathological input %q took %v (quadratic blowup), want linear (<1s)", tc.name, elapsed)
+			}
+			if tc.expectTrail && !slices.Contains(rep.FlaggedBareIDs(), "73829104") {
+				t.Fatalf("pathological input %q missed trailing bare ID 73829104: %v", tc.name, rep.FlaggedBareIDs())
+			}
+			if tc.forbidID != "" && slices.Contains(rep.FlaggedBareIDs(), tc.forbidID) {
+				t.Fatalf("pathological input %q falsely flagged labeled ID %s: %v", tc.name, tc.forbidID, rep.FlaggedBareIDs())
+			}
+		})
+	}
+}
+
+func referenceStripInlineCodeLine(line string) string {
+	var b strings.Builder
+	n := len(line)
+	for i := 0; i < n; {
+		if line[i] != '`' {
+			b.WriteByte(line[i])
+			i++
+			continue
+		}
+		j := i
+		for j < n && line[j] == '`' {
+			j++
+		}
+		runLen := j - i
+		closeStart := -1
+		for k := j; k < n; {
+			if line[k] != '`' {
+				k++
+				continue
+			}
+			m := k
+			for m < n && line[m] == '`' {
+				m++
+			}
+			if m-k == runLen {
+				closeStart = k
+				break
+			}
+			k = m
+		}
+		if closeStart >= 0 {
+			b.WriteByte(' ')
+			i = closeStart + runLen
+			continue
+		}
+		b.WriteString(line[i:j])
+		i = j
+	}
+	return b.String()
+}
+
+// TestPrecheckInlineCodeSpanSeededParity cross-checks the linear backtick-run
+// stripper against an independent CommonMark reference implementation across 16
+// deterministic seeds with anti-vacuity coverage counters.
+func TestPrecheckInlineCodeSpanSeededParity(t *testing.T) {
+	seeds := []uint64{
+		101, 202, 303, 404, 505, 606, 707, 808,
+		909, 1010, 1111, 1212, 1313, 1414, 1515, 1616,
+	}
+	tokens := []string{"`", "``", "```", "````", "abc", " 73829104 ", " KRONOS ", "x"}
+
+	var (
+		matchedCount      int
+		unmatchedCount    int
+		mixedLengthsCount int
+	)
+
+	for _, seed := range seeds {
+		rng := rand.New(rand.NewPCG(seed, seed^0x517cc1b727220a95))
+		for iter := 0; iter < 60; iter++ {
+			parts := 3 + rng.IntN(14)
+			var sb strings.Builder
+			sawLen := map[int]int{}
+			for p := 0; p < parts; p++ {
+				tok := tokens[rng.IntN(len(tokens))]
+				sb.WriteString(tok)
+				if tok[0] == '`' {
+					sawLen[len(tok)]++
+				}
+			}
+			line := sb.String()
+			got := stripInlineCodeSpans(line)
+			want := referenceStripInlineCodeLine(line)
+			if got != want {
+				t.Fatalf("seed=%d iter=%d stripInlineCodeSpans(%q) = %q, want %q", seed, iter, line, got, want)
+			}
+			if len(sawLen) >= 2 {
+				mixedLengthsCount++
+			}
+			if got != line {
+				matchedCount++
+			} else if strings.ContainsRune(line, '`') {
+				unmatchedCount++
+			}
+		}
+	}
+
+	for _, c := range []struct {
+		name  string
+		count int
+	}{
+		{"matchedCount", matchedCount},
+		{"unmatchedCount", unmatchedCount},
+		{"mixedLengthsCount", mixedLengthsCount},
+	} {
+		if c.count == 0 {
+			t.Fatalf("anti-vacuity failure: %s never executed", c.name)
+		}
+	}
+}
+
+func referenceStripMarkdownLinksLine(line string) string {
+	var b strings.Builder
+	n := len(line)
+	for i := 0; i < n; {
+		if line[i] == '[' {
+			closeBracket := findSameLineCloseBracket(line, i+1)
+			if closeBracket > i && closeBracket+1 < n && line[closeBracket+1] == '(' {
+				closeParen := findBalancedSameLineParen(line, closeBracket+2)
+				if closeParen > closeBracket+1 {
+					inner := strings.TrimSpace(line[closeBracket+2 : closeParen])
+					if inner != "" && !strings.ContainsAny(inner, "\n\r") {
+						b.WriteByte(' ')
+						i = closeParen + 1
+						continue
+					}
+				}
+			}
+		}
+		b.WriteByte(line[i])
+		i++
+	}
+	return b.String()
+}
+
+func referenceHasParenthesizedBusinessLabel(line string, start, end int) bool {
+	p := end
+	for p < len(line) && (line[p] == ' ' || line[p] == '\t') {
+		p++
+	}
+	if p < len(line) {
+		openR, openSz := utf8.DecodeRuneInString(line[p:])
+		if openR == '(' || openR == '（' {
+			closeChar := ')'
+			if openR == '（' {
+				closeChar = '）'
+			}
+			innerStart := p + openSz
+			if rel := strings.IndexRune(line[innerStart:], closeChar); rel > 0 {
+				if looksLikeBusinessLabelBounded(line[innerStart:innerStart+rel], 512) {
+					return true
+				}
+			}
+		}
+	}
+
+	before := line[:start]
+	openIdx := -1
+	var closeWant rune
+	for idx := len(before); idx > 0; {
+		r, sz := utf8.DecodeLastRuneInString(before[:idx])
+		idx -= sz
+		if r == ')' || r == '）' {
+			break
+		}
+		if r == '(' {
+			openIdx = idx
+			closeWant = ')'
+			break
+		}
+		if r == '（' {
+			openIdx = idx
+			closeWant = '）'
+			break
+		}
+	}
+	if openIdx >= 0 {
+		tail := line[end:]
+		if closeRel := strings.IndexRune(tail, closeWant); closeRel >= 0 && !strings.ContainsAny(tail[:closeRel], "(（") {
+			_, openSz := utf8.DecodeRuneInString(line[openIdx:])
+			if looksLikeBusinessLabelBounded(line[openIdx+openSz:start], 512) {
+				return true
+			}
+			prefixOutside := strings.TrimRight(line[:openIdx], " \t")
+			if tailLabelHasBusinessName(prefixOutside) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func referenceFindBareIDsInLine(line string) []string {
+	var out []string
+	seen := make(map[string]struct{})
+	n := len(line)
+	for i := 0; i < n; {
+		if line[i] < '0' || line[i] > '9' {
+			i++
+			continue
+		}
+		j := i
+		for j < n && line[j] >= '0' && line[j] <= '9' {
+			j++
+		}
+		digits := line[i:j]
+		if len(digits) < 7 {
+			i = j
+			continue
+		}
+		if _, dup := seen[digits]; dup {
+			i = j
+			continue
+		}
+		dotBefore := i >= 2 && line[i-1] == '.' && line[i-2] >= '0' && line[i-2] <= '9'
+		dotAfter := j+1 < n && line[j] == '.' && line[j+1] >= '0' && line[j+1] <= '9'
+		if dotBefore || dotAfter {
+			i = j
+			continue
+		}
+		if i > 0 && isASCIILetter(line[i-1]) && j < n && isASCIILetter(line[j]) {
+			i = j
+			continue
+		}
+		if isValid8DigitDate(digits) || hasMetricUnitAfter(line, j) {
+			i = j
+			continue
+		}
+		if referenceHasParenthesizedBusinessLabel(line, i, j) {
+			i = j
+			continue
+		}
+		seen[digits] = struct{}{}
+		out = append(out, digits)
+		i = j
+	}
+	return out
+}
+
+// TestPrecheckParenAndLinkScannerSeededParity cross-checks balanced-paren lookup
+// tables, Markdown link stripping, and cached lineParenTracker bare-ID checks
+// against independent reference implementations across 16 deterministic seeds.
+func TestPrecheckParenAndLinkScannerSeededParity(t *testing.T) {
+	seeds := []uint64{
+		101, 202, 303, 404, 505, 606, 707, 808,
+		909, 1010, 1111, 1212, 1313, 1414, 1515, 1616,
+	}
+	linkTokens := []string{"[", "]", "(", ")", "](", "a", " ", "url", "1234567"}
+	parenTokens := []string{
+		"(", ")", "（", "）", " ", "   ", "\t", "Billing", "结算工单",
+		"ID:", "ref", "73829104", "84930215", "95041326", "1234567", ";", ",",
+	}
+
+	var (
+		balancedMatched      int
+		balancedUnclosed     int
+		multiLinkTablePath   int
+		linksStripped        int
+		parenLabeledExcluded int
+		bareIDsFlagged       int
+	)
+
+	for _, seed := range seeds {
+		rng := rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15))
+		for iter := 0; iter < 50; iter++ {
+			var lb strings.Builder
+			lParts := 4 + rng.IntN(16)
+			for p := 0; p < lParts; p++ {
+				lb.WriteString(linkTokens[rng.IntN(len(linkTokens))])
+			}
+			linkLine := lb.String()
+			tbl := buildBalancedParenTable(linkLine)
+			if len(tbl) != len(linkLine) {
+				t.Fatalf("seed=%d iter=%d table len=%d want %d", seed, iter, len(tbl), len(linkLine))
+			}
+			for i := 0; i < len(linkLine); i++ {
+				if linkLine[i] != '(' {
+					if tbl[i] != -1 {
+						t.Fatalf("seed=%d iter=%d non-open index %d has match %d", seed, iter, i, tbl[i])
+					}
+					continue
+				}
+				wantClose := findBalancedSameLineParen(linkLine, i+1)
+				if tbl[i] != wantClose {
+					t.Fatalf("seed=%d iter=%d buildBalancedParenTable(%q)[%d]=%d, want %d", seed, iter, linkLine, i, tbl[i], wantClose)
+				}
+				if wantClose >= 0 {
+					balancedMatched++
+				} else {
+					balancedUnclosed++
+				}
+			}
+			if strings.Count(linkLine, "](") >= 2 {
+				multiLinkTablePath++
+			}
+			gotLinks := stripMarkdownLinks(linkLine)
+			wantLinks := referenceStripMarkdownLinksLine(linkLine)
+			if gotLinks != wantLinks {
+				t.Fatalf("seed=%d iter=%d stripMarkdownLinks(%q)=%q, want %q", seed, iter, linkLine, gotLinks, wantLinks)
+			}
+			if gotLinks != linkLine {
+				linksStripped++
+			}
+
+			var pb strings.Builder
+			pParts := 4 + rng.IntN(14)
+			for p := 0; p < pParts; p++ {
+				pb.WriteString(parenTokens[rng.IntN(len(parenTokens))])
+			}
+			parenLine := pb.String()
+			gotIDs := findBareIDsInBackground(parenLine)
+			wantIDs := referenceFindBareIDsInLine(parenLine)
+			if !slices.Equal(gotIDs, wantIDs) {
+				t.Fatalf("seed=%d iter=%d findBareIDsInBackground(%q)=%v, want %v", seed, iter, parenLine, gotIDs, wantIDs)
+			}
+			if len(gotIDs) > 0 {
+				bareIDsFlagged++
+			}
+			for _, id := range []string{"73829104", "84930215", "95041326", "1234567"} {
+				if strings.Contains(parenLine, id) && !slices.Contains(gotIDs, id) {
+					parenLabeledExcluded++
+					break
+				}
+			}
+		}
+	}
+
+	for _, c := range []struct {
+		name  string
+		count int
+	}{
+		{"balancedMatched", balancedMatched},
+		{"balancedUnclosed", balancedUnclosed},
+		{"multiLinkTablePath", multiLinkTablePath},
+		{"linksStripped", linksStripped},
+		{"parenLabeledExcluded", parenLabeledExcluded},
+		{"bareIDsFlagged", bareIDsFlagged},
+	} {
+		if c.count == 0 {
+			t.Fatalf("anti-vacuity failure: %s never executed", c.name)
+		}
 	}
 }

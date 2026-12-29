@@ -504,45 +504,155 @@ func stripFencedCodeBlocks(norm string) string {
 	return strings.Join(out, "\n")
 }
 
+type backtickRun struct {
+	start int
+	end   int
+}
+
+// stripInlineCodeSpans removes single-line CommonMark inline code spans using
+// linear-time exact-length backtick run matching so unmatched or nested runs of
+// different lengths never desync parity and swallow live prose.
 func stripInlineCodeSpans(s string) string {
+	if !strings.ContainsRune(s, '`') {
+		return s
+	}
 	var b strings.Builder
 	b.Grow(len(s))
-	n := len(s)
-	for i := 0; i < n; {
-		if s[i] != '`' {
-			b.WriteByte(s[i])
-			i++
-			continue
+	for start := 0; start < len(s); {
+		nl := strings.IndexByte(s[start:], '\n')
+		var line string
+		if nl < 0 {
+			line = s[start:]
+			start = len(s)
+		} else {
+			line = s[start : start+nl]
+			start += nl + 1
 		}
-		start := i
-		for i < n && s[i] == '`' {
-			i++
+		writeStrippedInlineCodeLine(&b, line)
+		if nl >= 0 {
+			b.WriteByte('\n')
 		}
-		delim := s[start:i]
-		closeRel := strings.Index(s[i:], delim)
-		if closeRel >= 0 && !strings.ContainsRune(s[i:i+closeRel], '\n') {
-			b.WriteByte(' ')
-			i += closeRel + len(delim)
-			continue
-		}
-		b.WriteString(delim)
 	}
 	return b.String()
 }
 
+func writeStrippedInlineCodeLine(b *strings.Builder, line string) {
+	if !strings.ContainsRune(line, '`') {
+		b.WriteString(line)
+		return
+	}
+	var runs []backtickRun
+	for i := 0; i < len(line); {
+		if line[i] != '`' {
+			i++
+			continue
+		}
+		start := i
+		for i < len(line) && line[i] == '`' {
+			i++
+		}
+		runs = append(runs, backtickRun{start: start, end: i})
+	}
+	nextByLen := make([]int, len(runs))
+	lastOfLen := make(map[int]int)
+	for k := len(runs) - 1; k >= 0; k-- {
+		rl := runs[k].end - runs[k].start
+		if next, ok := lastOfLen[rl]; ok {
+			nextByLen[k] = next
+		} else {
+			nextByLen[k] = -1
+		}
+		lastOfLen[rl] = k
+	}
+	pos := 0
+	for idx := 0; idx < len(runs); {
+		run := runs[idx]
+		b.WriteString(line[pos:run.start])
+		if closeIdx := nextByLen[idx]; closeIdx > idx {
+			b.WriteByte(' ')
+			pos = runs[closeIdx].end
+			idx = closeIdx + 1
+			continue
+		}
+		b.WriteString(line[run.start:run.end])
+		pos = run.end
+		idx++
+	}
+	b.WriteString(line[pos:])
+}
+
+// buildBalancedParenTable maps each '(' index in a single line to its matching
+// balanced ')' index (or -1 if unclosed) in O(len(line)) time.
+func buildBalancedParenTable(line string) []int {
+	match := make([]int, len(line))
+	for i := range match {
+		match[i] = -1
+	}
+	var stack []int
+	for i := 0; i < len(line); i++ {
+		switch line[i] {
+		case '(':
+			stack = append(stack, i)
+		case ')':
+			if len(stack) > 0 {
+				open := stack[len(stack)-1]
+				stack = stack[:len(stack)-1]
+				match[open] = i
+			}
+		}
+	}
+	return match
+}
+
 // stripMarkdownLinks replaces [label](url) spans (single-line) with a single space while leaving
-// non-link brackets untouched.
+// non-link brackets untouched. Uses a per-line balanced parenthesis table when a line has multiple
+// link candidates so pathological unclosed prefixes stay linear-time.
 func stripMarkdownLinks(s string) string {
+	if !strings.Contains(s, "](") {
+		return s
+	}
 	var b strings.Builder
 	b.Grow(len(s))
-	n := len(s)
+	for start := 0; start < len(s); {
+		nl := strings.IndexByte(s[start:], '\n')
+		var line string
+		if nl < 0 {
+			line = s[start:]
+			start = len(s)
+		} else {
+			line = s[start : start+nl]
+			start += nl + 1
+		}
+		writeStrippedMarkdownLinksLine(&b, line)
+		if nl >= 0 {
+			b.WriteByte('\n')
+		}
+	}
+	return b.String()
+}
+
+func writeStrippedMarkdownLinksLine(b *strings.Builder, line string) {
+	if !strings.Contains(line, "](") {
+		b.WriteString(line)
+		return
+	}
+	var matchParen []int
+	if strings.Count(line, "](") >= 2 {
+		matchParen = buildBalancedParenTable(line)
+	}
+	n := len(line)
 	for i := 0; i < n; {
-		if s[i] == '[' {
-			closeBracket := findSameLineCloseBracket(s, i+1)
-			if closeBracket > i && closeBracket+1 < n && s[closeBracket+1] == '(' {
-				closeParen := findBalancedSameLineParen(s, closeBracket+2)
+		if line[i] == '[' {
+			closeBracket := findSameLineCloseBracket(line, i+1)
+			if closeBracket > i && closeBracket+1 < n && line[closeBracket+1] == '(' {
+				var closeParen int
+				if matchParen != nil {
+					closeParen = matchParen[closeBracket+1]
+				} else {
+					closeParen = findBalancedSameLineParen(line, closeBracket+2)
+				}
 				if closeParen > closeBracket+1 {
-					inner := strings.TrimSpace(s[closeBracket+2 : closeParen])
+					inner := strings.TrimSpace(line[closeBracket+2 : closeParen])
 					if inner != "" && !strings.ContainsAny(inner, "\n\r") {
 						b.WriteByte(' ')
 						i = closeParen + 1
@@ -551,10 +661,9 @@ func stripMarkdownLinks(s string) string {
 				}
 			}
 		}
-		b.WriteByte(s[i])
+		b.WriteByte(line[i])
 		i++
 	}
-	return b.String()
 }
 
 func findSameLineCloseBracket(s string, from int) int {
@@ -611,57 +720,242 @@ func stripHTTPURLsKeepLines(s string) string {
 	return b.String()
 }
 
-func findBareIDsInBackground(cleaned string) []string {
-	var out []string
-	seen := make(map[string]struct{})
-	n := len(cleaned)
-	for i := 0; i < n; {
-		if cleaned[i] < '0' || cleaned[i] > '9' {
+// lineParenTracker maintains monotonic left-to-right parenthesis state for one
+// line so repeated bare-ID checks stay O(n) total. findCloseFrom is called with
+// monotonically non-decreasing positions (only spaces/tabs and an opening paren
+// can sit between an ID's end and a Case A innerStart, never a closing paren).
+type lineParenTracker struct {
+	line                   string
+	scanPos                int
+	lastOpenPos            int
+	lastOpenSz             int
+	lastOpenClose          rune
+	lastOpenContentStart   int
+	lastOpenInsideDecided  bool
+	lastOpenInsideHasLabel bool
+	lastOpenPrefixChecked  bool
+	lastOpenPrefixHasLabel bool
+	nextASCIIClose         int
+	nextFullClose          int
+	nextOpen               int
+}
+
+func newLineParenTracker(line string) lineParenTracker {
+	return lineParenTracker{
+		line:                 line,
+		lastOpenPos:          -1,
+		lastOpenContentStart: -1,
+		nextASCIIClose:       -2,
+		nextFullClose:        -2,
+		nextOpen:             -2,
+	}
+}
+
+func (t *lineParenTracker) resetLastOpenCache() {
+	t.lastOpenContentStart = -1
+	t.lastOpenInsideDecided = false
+	t.lastOpenInsideHasLabel = false
+	t.lastOpenPrefixChecked = false
+	t.lastOpenPrefixHasLabel = false
+}
+
+func (t *lineParenTracker) advanceTo(pos int) {
+	for t.scanPos < pos && t.scanPos < len(t.line) {
+		r, sz := utf8.DecodeRuneInString(t.line[t.scanPos:])
+		switch r {
+		case ')', '）':
+			t.lastOpenPos = -1
+			t.lastOpenSz = 0
+			t.lastOpenClose = 0
+			t.resetLastOpenCache()
+		case '(':
+			t.lastOpenPos = t.scanPos
+			t.lastOpenSz = sz
+			t.lastOpenClose = ')'
+			t.resetLastOpenCache()
+		case '（':
+			t.lastOpenPos = t.scanPos
+			t.lastOpenSz = sz
+			t.lastOpenClose = '）'
+			t.resetLastOpenCache()
+		}
+		t.scanPos += sz
+	}
+}
+
+func skipLeadingSpace(s string) int {
+	i := 0
+	for i < len(s) {
+		c := s[i]
+		if c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f' {
 			i++
 			continue
 		}
-		j := i
-		for j < n && cleaned[j] >= '0' && cleaned[j] <= '9' {
-			j++
+		if c < utf8.RuneSelf {
+			break
 		}
-		digits := cleaned[i:j]
-		if len(digits) < 7 {
+		r, sz := utf8.DecodeRuneInString(s[i:])
+		if !unicode.IsSpace(r) {
+			break
+		}
+		i += sz
+	}
+	return i
+}
+
+func (t *lineParenTracker) firstNonSpaceAfterOpen() int {
+	if t.lastOpenContentStart >= 0 {
+		return t.lastOpenContentStart
+	}
+	base := t.lastOpenPos + t.lastOpenSz
+	t.lastOpenContentStart = base + skipLeadingSpace(t.line[base:])
+	return t.lastOpenContentStart
+}
+
+func (t *lineParenTracker) insideBeforeHasBusinessLabel(start int) bool {
+	contentStart := t.firstNonSpaceAfterOpen()
+	if contentStart >= start {
+		return false
+	}
+	if t.lastOpenInsideDecided {
+		return t.lastOpenInsideHasLabel
+	}
+	const maxBytes = 512
+	has := looksLikeBusinessLabelBounded(t.line[contentStart:start], maxBytes)
+	if has || start-contentStart >= maxBytes {
+		t.lastOpenInsideDecided = true
+		t.lastOpenInsideHasLabel = has
+	}
+	return has
+}
+
+func (t *lineParenTracker) prefixOutsideHasBusinessLabel() bool {
+	if t.lastOpenPrefixChecked {
+		return t.lastOpenPrefixHasLabel
+	}
+	prefixOutside := strings.TrimRight(t.line[:t.lastOpenPos], " \t")
+	t.lastOpenPrefixHasLabel = tailLabelHasBusinessName(prefixOutside)
+	t.lastOpenPrefixChecked = true
+	return t.lastOpenPrefixHasLabel
+}
+
+func (t *lineParenTracker) findCloseFrom(from int, want rune) int {
+	if want == ')' {
+		if t.nextASCIIClose == -1 {
+			return -1
+		}
+		if t.nextASCIIClose >= from {
+			return t.nextASCIIClose
+		}
+		rel := strings.IndexByte(t.line[from:], ')')
+		if rel < 0 {
+			t.nextASCIIClose = -1
+			return -1
+		}
+		t.nextASCIIClose = from + rel
+		return t.nextASCIIClose
+	}
+	if t.nextFullClose == -1 {
+		return -1
+	}
+	if t.nextFullClose >= from {
+		return t.nextFullClose
+	}
+	rel := strings.IndexRune(t.line[from:], '）')
+	if rel < 0 {
+		t.nextFullClose = -1
+		return -1
+	}
+	t.nextFullClose = from + rel
+	return t.nextFullClose
+}
+
+func (t *lineParenTracker) hasOpenInRange(from, to int) bool {
+	if from >= to {
+		return false
+	}
+	if t.nextOpen == -1 {
+		return false
+	}
+	if t.nextOpen >= from {
+		return t.nextOpen < to
+	}
+	rel := strings.IndexAny(t.line[from:], "(（")
+	if rel < 0 {
+		t.nextOpen = -1
+		return false
+	}
+	t.nextOpen = from + rel
+	return t.nextOpen < to
+}
+
+func findBareIDsInBackground(cleaned string) []string {
+	var out []string
+	seen := make(map[string]struct{})
+	for lineStart := 0; lineStart < len(cleaned); {
+		nl := strings.IndexByte(cleaned[lineStart:], '\n')
+		var line string
+		if nl < 0 {
+			line = cleaned[lineStart:]
+			lineStart = len(cleaned)
+		} else {
+			line = cleaned[lineStart : lineStart+nl]
+			lineStart += nl + 1
+		}
+		tracker := newLineParenTracker(line)
+		n := len(line)
+		for i := 0; i < n; {
+			if line[i] < '0' || line[i] > '9' {
+				i++
+				continue
+			}
+			j := i
+			for j < n && line[j] >= '0' && line[j] <= '9' {
+				j++
+			}
+			digits := line[i:j]
+			if len(digits) < 7 {
+				i = j
+				continue
+			}
+			if _, dup := seen[digits]; dup {
+				i = j
+				continue
+			}
+			// Exclude decimals and dotted versions (e.g. 1.2345678, 1234567.89), while still
+			// flagging sentence-ending bare IDs (e.g. "mismatch on 73829104.").
+			dotBefore := i >= 2 && line[i-1] == '.' && line[i-2] >= '0' && line[i-2] <= '9'
+			dotAfter := j+1 < n && line[j] == '.' && line[j+1] >= '0' && line[j+1] <= '9'
+			if dotBefore || dotAfter {
+				i = j
+				continue
+			}
+			// Exclude embedded substrings inside long hex/alphanumeric tokens (both sides ASCII letters).
+			if i > 0 && isASCIILetter(line[i-1]) && j < n && isASCIILetter(line[j]) {
+				i = j
+				continue
+			}
+			// Exclude valid 8-digit calendar dates (19900101..20991231).
+			if isValid8DigitDate(digits) {
+				i = j
+				continue
+			}
+			// Exclude unit-quantified metrics (ms, s, 次, 行, 条, KB, MB, GB, %, etc.).
+			if hasMetricUnitAfter(line, j) {
+				i = j
+				continue
+			}
+			// Exclude IDs accompanied by a parenthesized business label in either direction.
+			if hasParenthesizedBusinessLabelLine(&tracker, i, j) {
+				i = j
+				continue
+			}
+			if _, dup := seen[digits]; !dup {
+				seen[digits] = struct{}{}
+				out = append(out, digits)
+			}
 			i = j
-			continue
 		}
-		// Exclude decimals and dotted versions (e.g. 1.2345678, 1234567.89), while still
-		// flagging sentence-ending bare IDs (e.g. "mismatch on 73829104.").
-		dotBefore := i >= 2 && cleaned[i-1] == '.' && cleaned[i-2] >= '0' && cleaned[i-2] <= '9'
-		dotAfter := j+1 < n && cleaned[j] == '.' && cleaned[j+1] >= '0' && cleaned[j+1] <= '9'
-		if dotBefore || dotAfter {
-			i = j
-			continue
-		}
-		// Exclude embedded substrings inside long hex/alphanumeric tokens (both sides ASCII letters).
-		if i > 0 && isASCIILetter(cleaned[i-1]) && j < n && isASCIILetter(cleaned[j]) {
-			i = j
-			continue
-		}
-		// Exclude valid 8-digit calendar dates (19900101..20991231).
-		if isValid8DigitDate(digits) {
-			i = j
-			continue
-		}
-		// Exclude unit-quantified metrics (ms, s, 次, 行, 条, KB, MB, GB, %, etc.).
-		if hasMetricUnitAfter(cleaned, j) {
-			i = j
-			continue
-		}
-		// Exclude IDs accompanied by a parenthesized business label in either direction.
-		if hasParenthesizedBusinessLabel(cleaned, i, j) {
-			i = j
-			continue
-		}
-		if _, dup := seen[digits]; !dup {
-			seen[digits] = struct{}{}
-			out = append(out, digits)
-		}
-		i = j
 	}
 	return out
 }
@@ -728,7 +1022,8 @@ func hasMetricUnitAfter(s string, pos int) bool {
 	return false
 }
 
-func hasParenthesizedBusinessLabel(s string, start, end int) bool {
+func hasParenthesizedBusinessLabelLine(tracker *lineParenTracker, start, end int) bool {
+	s := tracker.line
 	// Case A: ID immediately followed by parenthesized descriptive label, e.g. `73829104（结算工单）` or `73829104 (billing ticket)`.
 	p := end
 	for p < len(s) && (s[p] == ' ' || s[p] == '\t') {
@@ -742,8 +1037,8 @@ func hasParenthesizedBusinessLabel(s string, start, end int) bool {
 				closeChar = '）'
 			}
 			innerStart := p + openSz
-			if rel := strings.IndexRune(s[innerStart:], closeChar); rel > 0 && !strings.ContainsRune(s[innerStart:innerStart+rel], '\n') {
-				if looksLikeBusinessLabel(s[innerStart : innerStart+rel]) {
+			if closePos := tracker.findCloseFrom(innerStart, closeChar); closePos > innerStart {
+				if looksLikeBusinessLabelBounded(s[innerStart:closePos], 512) {
 					return true
 				}
 			}
@@ -751,44 +1046,17 @@ func hasParenthesizedBusinessLabel(s string, start, end int) bool {
 	}
 
 	// Case B: ID inside parens preceded by business label, e.g. `结算工单（73829104）` or `Billing Ticket (ID: 73829104)`.
-	lineStart := strings.LastIndexByte(s[:start], '\n') + 1
-	before := s[lineStart:start]
-	openIdx := -1
-	var closeWant rune
-	for idx := len(before); idx > 0; {
-		r, sz := utf8.DecodeLastRuneInString(before[:idx])
-		idx -= sz
-		if r == ')' || r == '）' {
-			break
-		}
-		if r == '(' {
-			openIdx = lineStart + idx
-			closeWant = ')'
-			break
-		}
-		if r == '（' {
-			openIdx = lineStart + idx
-			closeWant = '）'
-			break
-		}
-	}
-	if openIdx >= lineStart {
-		// Verify closing paren exists on the same line after end.
-		lineEnd := strings.IndexByte(s[end:], '\n')
-		tail := s[end:]
-		if lineEnd >= 0 {
-			tail = s[end : end+lineEnd]
-		}
-		if closeRel := strings.IndexRune(tail, closeWant); closeRel >= 0 && !strings.ContainsAny(tail[:closeRel], "(（") {
+	tracker.advanceTo(start)
+	openIdx := tracker.lastOpenPos
+	closeWant := tracker.lastOpenClose
+	if openIdx >= 0 {
+		if closePos := tracker.findCloseFrom(end, closeWant); closePos >= end && !tracker.hasOpenInRange(end, closePos) {
 			// Check the text inside the parens before the ID is just optional whitespace/tag (`ID:`, `#`, `No.`),
 			// OR contains a descriptive business label itself.
-			_, openSz := utf8.DecodeRuneInString(s[openIdx:])
-			insideBefore := strings.TrimSpace(s[openIdx+openSz : start])
-			if looksLikeBusinessLabel(insideBefore) {
+			if tracker.insideBeforeHasBusinessLabel(start) {
 				return true
 			}
-			prefixOutside := strings.TrimRight(s[lineStart:openIdx], " \t")
-			if tailLabelHasBusinessName(prefixOutside) {
+			if tracker.prefixOutsideHasBusinessLabel() {
 				return true
 			}
 		}
@@ -797,9 +1065,21 @@ func hasParenthesizedBusinessLabel(s string, start, end int) bool {
 }
 
 func looksLikeBusinessLabel(text string) bool {
-	trimmed := strings.TrimSpace(text)
-	if trimmed == "" {
+	return looksLikeBusinessLabelBounded(text, 0)
+}
+
+func looksLikeBusinessLabelBounded(text string, maxBytes int) bool {
+	start := skipLeadingSpace(text)
+	if start >= len(text) {
 		return false
+	}
+	trimmed := text[start:]
+	if maxBytes > 0 && len(trimmed) > maxBytes {
+		cut := maxBytes
+		for cut > 0 && !utf8.RuneStart(trimmed[cut]) {
+			cut--
+		}
+		trimmed = trimmed[:cut]
 	}
 	hanCount := 0
 	for _, r := range trimmed {
@@ -825,6 +1105,14 @@ func tailLabelHasBusinessName(prefix string) bool {
 	if prefix == "" {
 		return false
 	}
+	const maxLookbackBytes = 256
+	if len(prefix) > maxLookbackBytes {
+		start := len(prefix) - maxLookbackBytes
+		for start < len(prefix) && !utf8.RuneStart(prefix[start]) {
+			start++
+		}
+		prefix = prefix[start:]
+	}
 	// Grab the trailing phrase immediately before the opening parenthesis.
 	cut := strings.LastIndexAny(prefix, "，。；：、,.;:!?！？\n\t|")
 	phrase := prefix
@@ -832,7 +1120,7 @@ func tailLabelHasBusinessName(prefix string) bool {
 		_, sz := utf8.DecodeRuneInString(prefix[cut:])
 		phrase = prefix[cut+sz:]
 	}
-	return looksLikeBusinessLabel(strings.TrimSpace(phrase))
+	return looksLikeBusinessLabelBounded(strings.TrimSpace(phrase), 256)
 }
 
 func isGenericIDTag(word string) bool {

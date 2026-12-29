@@ -309,11 +309,12 @@ func boundedRunes(s string, max int) string {
 	return string(r[:max])
 }
 
-// sanitizeModelName strips invisible/control runes, trims surrounding
-// whitespace, and bounds the model identifier to max runes without ellipsis.
+// sanitizeModelName strips invisible/control and Unicode line/paragraph
+// separator runes, trims surrounding whitespace, and bounds the model
+// identifier to max runes without ellipsis.
 func sanitizeModelName(raw string, max int) string {
 	cleaned := strings.Map(func(r rune) rune {
-		if unicode.Is(unicode.Cf, r) || unicode.IsControl(r) {
+		if unicode.Is(unicode.Cf, r) || unicode.IsControl(r) || isLineOrParagraphSeparator(r) {
 			return -1
 		}
 		return r
