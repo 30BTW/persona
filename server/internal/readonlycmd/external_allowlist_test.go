@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/node/secgate"
@@ -208,5 +209,277 @@ func TestWorkspaceReadAtExternalPrefixEnforcesRoot(t *testing.T) {
 	}
 	if run("demo-cli show ../shared/notes.txt") != false {
 		t.Fatal("strict workspace must deny an external command resolving outside root")
+	}
+}
+
+// TestExternalPrefixIntactWordResolvesDelimitedPath pins that a path whose
+// components contain a delimiter such as "@" is resolved as a whole instead of
+// only by its fragments, so a symlink under "@scope" cannot escape.
+func TestExternalPrefixIntactWordResolvesDelimitedPath(t *testing.T) {
+	f := newAllowFixture(t)
+	prefixes := [][]string{{"demo-cli", "show"}}
+	nodeModules := filepath.Join(f.root, "node_modules")
+	if err := os.MkdirAll(nodeModules, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(f.state, filepath.Join(nodeModules, "@scope")); err != nil {
+		t.Fatal(err)
+	}
+	denied := []string{
+		"demo-cli show node_modules/@scope/data.txt",
+		"demo-cli show --path=node_modules/@scope/data.txt",
+	}
+	for _, command := range denied {
+		t.Run("deny/"+command, func(t *testing.T) {
+			if v := runAllow(t, f, prefixes, command); v.Allowed {
+				t.Fatalf("external prefix allowed delimited escape %q: %+v", command, v)
+			}
+		})
+	}
+	allowed := []string{
+		"demo-cli show node_modules/other/data.txt",
+		"demo-cli show --path=node_modules/other/data.txt",
+	}
+	for _, command := range allowed {
+		t.Run("allow/"+command, func(t *testing.T) {
+			if v := runAllow(t, f, prefixes, command); !v.Allowed {
+				t.Fatalf("ordinary delimited path denied %q: %+v", command, v)
+			}
+		})
+	}
+}
+
+// TestExternalPrefixTildeForms covers bare "~", "~/..." and user-qualified tilde
+// forms. User-qualified forms fail closed; bare "~" resolves to the user home.
+func TestExternalPrefixTildeForms(t *testing.T) {
+	f := newAllowFixture(t)
+	prefixes := [][]string{{"demo-cli", "show"}}
+	for _, command := range []string{
+		"demo-cli show ~root",
+		"demo-cli show ~root/notes.txt",
+		"demo-cli show ~+",
+		"demo-cli show ~-",
+		"demo-cli show ~nobody/notes.txt",
+	} {
+		t.Run("deny/"+command, func(t *testing.T) {
+			if v := runAllow(t, f, prefixes, command); v.Allowed {
+				t.Fatalf("user-qualified tilde allowed %q: %+v", command, v)
+			}
+		})
+	}
+	t.Run("bare-tilde-resolves-home", func(t *testing.T) {
+		// With HOME pointing at the state directory, a bare "~" that is expanded
+		// to the user home must be denied; treating it as cwd/~ would allow it.
+		t.Setenv("HOME", f.state)
+		if v := runAllow(t, f, prefixes, "demo-cli show ~"); v.Allowed {
+			t.Fatalf("bare tilde resolved into state was allowed: %+v", v)
+		}
+	})
+	t.Run("quoted-tilde-operands", func(t *testing.T) {
+		t.Setenv("HOME", f.state)
+		for _, command := range []string{"demo-cli show '~root'", "demo-cli show '~'"} {
+			if v := runAllow(t, f, prefixes, command); v.Allowed {
+				t.Fatalf("quoted tilde operand allowed %q: %+v", command, v)
+			}
+		}
+	})
+	t.Run("strict-workspace-home", func(t *testing.T) {
+		ext := allowClassifier(prefixes)
+		for _, command := range []string{"demo-cli show ~", "demo-cli show ~/notes.txt"} {
+			raw, err := json.Marshal(map[string]string{"command": command})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if readonlycmd.WorkspaceReadAt(raw, f.root, f.root, ext) {
+				t.Fatalf("strict workspace accepted home operand %q", command)
+			}
+		}
+	})
+}
+
+// TestWorkspaceReadAtExternalPrefixMissingLeaf enforces strict workspace
+// containment for a resolved path whose leaf does not exist yet, while keeping
+// clearly non-path API tokens allowed.
+func TestWorkspaceReadAtExternalPrefixMissingLeaf(t *testing.T) {
+	f := newAllowFixture(t)
+	prefixes := [][]string{{"demo-cli", "show"}}
+	ext := allowClassifier(prefixes)
+	run := func(command string) bool {
+		raw, err := json.Marshal(map[string]string{"command": command})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return readonlycmd.WorkspaceReadAt(raw, f.root, f.root, ext)
+	}
+	for _, command := range []string{
+		"demo-cli show ../shared/new.json",
+		"demo-cli show ../shared/nested/deep.json",
+		"demo-cli show /tmp/persona-external-missing/new.json",
+	} {
+		if run(command) {
+			t.Fatalf("strict workspace accepted missing outside leaf %q", command)
+		}
+	}
+	for _, command := range []string{
+		"demo-cli show sub/new.json",
+		"demo-cli show /persona-external-pseudo-path/me",
+	} {
+		if !run(command) {
+			t.Fatalf("strict workspace denied safe missing operand %q", command)
+		}
+	}
+}
+
+// TestRapidExternalPrefixHardeningInvariants draws escaping delimited paths,
+// user-qualified tilde forms, missing-leaf strict workspace paths, URL operands
+// and UNC operands; escaping shapes must be denied and URLs must stay allowed.
+func TestRapidExternalPrefixHardeningInvariants(t *testing.T) {
+	f := newAllowFixture(t)
+	prefixes := [][]string{{"demo-cli", "show"}}
+	nodeModules := filepath.Join(f.root, "node_modules")
+	if err := os.MkdirAll(nodeModules, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(f.state, filepath.Join(nodeModules, "@scope")); err != nil {
+		t.Fatal(err)
+	}
+	ext := allowClassifier(prefixes)
+	workspaceRun := func(command string) bool {
+		raw, err := json.Marshal(map[string]string{"command": command})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return readonlycmd.WorkspaceReadAt(raw, f.root, f.root, ext)
+	}
+	rapid.Check(t, func(rt *rapid.T) {
+		switch rapid.IntRange(0, 4).Draw(rt, "case") {
+		case 0:
+			leaf := rapid.SampledFrom([]string{"data.txt", "nested/deep.txt", "sub/data.txt"}).Draw(rt, "leaf")
+			if v := runAllow(t, f, prefixes, "demo-cli show node_modules/@scope/"+leaf); v.Allowed {
+				rt.Fatalf("delimited symlink escape allowed: %+v", v)
+			}
+		case 1:
+			user := rapid.SampledFrom([]string{"root", "nobody", "daemon", "+", "-"}).Draw(rt, "user")
+			command := "demo-cli show ~" + user
+			if v := runAllow(t, f, prefixes, command); v.Allowed {
+				rt.Fatalf("user-qualified tilde allowed: %q %+v", command, v)
+			}
+		case 2:
+			leaf := rapid.SampledFrom([]string{"new.json", "nested/deep.json", "missing.txt"}).Draw(rt, "leaf")
+			command := "demo-cli show ../shared/" + leaf
+			if workspaceRun(command) {
+				rt.Fatalf("strict workspace accepted missing outside leaf: %q", command)
+			}
+		case 3:
+			segs := rapid.SampledFrom([]string{"v1/items", "v2/data/records", "api/status"}).Draw(rt, "url-path")
+			command := "demo-cli show --url=https://example.com/" + segs
+			if v := runAllow(t, f, prefixes, command); !v.Allowed {
+				rt.Fatalf("URL operand denied: %q %+v", command, v)
+			}
+		default:
+			segs := rapid.SampledFrom([]string{"v1/items", "v2/data/records", "share/file"}).Draw(rt, "unc-path")
+			command := "demo-cli show //example.com/" + segs
+			if v := runAllow(t, f, prefixes, command); v.Allowed {
+				rt.Fatalf("UNC operand allowed: %q %+v", command, v)
+			}
+		}
+	})
+}
+
+// TestExternalPrefixShortOptionCandidateBudgetFailsClosed pins that a
+// short-option cluster with more attached candidates than the bounded check
+// budget is denied instead of skipping unexamined suffixes.
+func TestExternalPrefixShortOptionCandidateBudgetFailsClosed(t *testing.T) {
+	f := newAllowFixture(t)
+	prefixes := [][]string{{"demo-cli", "show"}}
+	longPrefix := "-" + strings.Repeat("a", 32)
+	denied := []string{
+		"demo-cli show " + longPrefix + "escape",
+		"demo-cli show " + longPrefix + "escape/data.txt",
+	}
+	for _, command := range denied {
+		t.Run("deny/"+command, func(t *testing.T) {
+			if v := runAllow(t, f, prefixes, command); v.Allowed {
+				t.Fatalf("over-budget short-option cluster was auto-allowed %q: %+v", command, v)
+			}
+		})
+	}
+	allowed := []string{
+		"demo-cli show -freadme.txt",
+		"demo-cli show -vf.readme.txt",
+	}
+	for _, command := range allowed {
+		t.Run("allow/"+command, func(t *testing.T) {
+			if v := runAllow(t, f, prefixes, command); !v.Allowed {
+				t.Fatalf("within-budget short-option cluster denied %q: %+v", command, v)
+			}
+		})
+	}
+}
+
+// TestExternalDblSlashEscape verifies that a within-budget short-option
+// attached value starting with "//" is not skipped as a URL authority: on
+// Linux it is a local path that can reach a protected directory through a
+// symlink, so it must be denied, while an actual HTTPS URL stays allowed.
+func TestExternalDblSlashEscape(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "space")
+	state := filepath.Join(base, "st")
+	home := filepath.Join(base, "hm")
+	for _, d := range []string{root, state, home} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(state, "data.txt"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../st", filepath.Join(root, "escape")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	prefixes := [][]string{{"demo-cli", "show"}}
+	ext := allowClassifier(prefixes)
+	run := func(command string) readonlycmd.Verdict {
+		raw, err := json.Marshal(map[string]string{"command": command})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return readonlycmd.EvaluateForDispatch(raw, root, ext, state)
+	}
+	target := "/" + filepath.ToSlash(filepath.Join(root, "escape", "data.txt"))
+	command := "demo-cli show -f" + target
+	if v := run(command); v.Allowed {
+		t.Fatalf("double-slash attached path bypassed symlink check %q: %+v", command, v)
+	}
+	if v := run("demo-cli show --url=https://example.com/v1/items"); !v.Allowed {
+		t.Fatalf("ordinary HTTPS URL denied: %+v", v)
+	}
+}
+
+// TestExternalFileURLSymlinkEscape pins that local file URLs do not receive the
+// network URL authority exemption: a file URL reaching a protected directory
+// through a workspace symlink must be denied, while an ordinary HTTPS URL stays
+// allowed.
+func TestExternalFileURLSymlinkEscape(t *testing.T) {
+	f := newAllowFixture(t)
+	prefixes := [][]string{{"demo-cli", "show"}}
+	absURL := "file://" + filepath.ToSlash(filepath.Join(f.root, "escape", "data.txt"))
+	relURL := "file://escape/data.txt"
+	hostURL := "file://" + strings.TrimPrefix(filepath.ToSlash(filepath.Join(f.root, "escape", "data.txt")), "/")
+	for _, command := range []string{
+		"demo-cli show " + absURL,
+		"demo-cli show " + relURL,
+		"demo-cli show --file=" + relURL,
+		"demo-cli show " + hostURL,
+	} {
+		t.Run("deny/"+command, func(t *testing.T) {
+			if v := runAllow(t, f, prefixes, command); v.Allowed {
+				t.Fatalf("local file URL symlink escape allowed %q: %+v", command, v)
+			}
+		})
+	}
+	if v := runAllow(t, f, prefixes, "demo-cli show --url=https://example.com/v1/items"); !v.Allowed {
+		t.Fatalf("ordinary HTTPS URL denied: %+v", v)
 	}
 }

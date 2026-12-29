@@ -151,3 +151,90 @@ func TestExternalPathSpaceBoundary(t *testing.T) {
 		t.Fatal("an operand in the matching space must remain allowed")
 	}
 }
+
+// TestExternalPathMissingLeafBoundaries verifies strict-workspace and scratch
+// containment on resolved paths whose leaf does not exist yet.
+func TestExternalPathMissingLeafBoundaries(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "workspace")
+	outside := filepath.Join(base, "outside")
+	state := filepath.Join(base, "state")
+	for _, d := range []string{root, outside, state} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("../outside", filepath.Join(root, "escape_out")); err != nil {
+		t.Fatal(err)
+	}
+	strict := scope{root: root, strictWorkspace: true}
+	if !strict.externalPathTouchProtected("../outside/new.json", root) {
+		t.Fatal("strict workspace must deny a missing leaf resolving outside root")
+	}
+	if strict.externalPathTouchProtected("new.json", root) {
+		t.Fatal("missing leaf inside root must remain allowed")
+	}
+	scratch := scope{root: root, state: []string{state}, scratchState: state, logicalRoot: root}
+	if !scratch.externalPathTouchProtected("escape_out/new.json", root) {
+		t.Fatal("scratch scope must deny a missing leaf reached through a symlink outside root")
+	}
+}
+
+// TestExternalPathURLAuthorityAndUNC verifies that URL authority fragments and
+// UNC candidates never reach local filesystem resolution. On Windows the former
+// would be treated as a UNC path and trigger SMB probes.
+func TestExternalPathURLAuthorityAndUNC(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "workspace")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	policy := scope{root: root, strictWorkspace: true}
+	for _, candidate := range []string{"//example.com/v1/items", "//server/share"} {
+		if !policy.externalPathTouchProtected(candidate, root) {
+			t.Fatalf("UNC candidate %q must be rejected before resolution", candidate)
+		}
+	}
+	if policy.externalArgsTouchProtected([]string{"demo-cli", "show", "--url=https://example.com/v1/items"}, root) {
+		t.Fatal("URL operand must not be resolved as a local path")
+	}
+	if !policy.externalArgsTouchProtected([]string{"demo-cli", "show", "//example.com/v1/items"}, root) {
+		t.Fatal("bare UNC operand must be denied")
+	}
+}
+
+// TestExternalPathTildeForms covers bare "~", "~/..." and user-qualified tilde
+// forms. User-qualified forms fail closed; bare "~" expands to the user home.
+func TestExternalPathTildeForms(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "workspace")
+	home := filepath.Join(base, "home")
+	state := filepath.Join(base, "state")
+	for _, d := range []string{root, home, state} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	policy := scope{root: root, home: home, state: []string{state}}
+	for _, candidate := range []string{"~root", "~root/notes.txt", "~+", "~-", "~nobody"} {
+		if !policy.externalPathTouchProtected(candidate, root) {
+			t.Fatalf("user-qualified tilde %q must fail closed", candidate)
+		}
+	}
+	if policy.externalPathTouchProtected("~/notes.txt", root) {
+		t.Fatal("ordinary home operand must stay allowed in non-strict scope")
+	}
+	homeState := policy
+	homeState.home = state
+	if !homeState.externalPathTouchProtected("~", root) {
+		t.Fatal("bare tilde resolving to state must be denied")
+	}
+	strict := policy
+	strict.strictWorkspace = true
+	if !strict.externalPathTouchProtected("~", root) {
+		t.Fatal("strict workspace must deny bare tilde resolving outside root")
+	}
+	if !strict.externalPathTouchProtected("~/notes.txt", root) {
+		t.Fatal("strict workspace must deny missing leaf under home outside root")
+	}
+}
