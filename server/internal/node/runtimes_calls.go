@@ -1299,7 +1299,8 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 			fallbackParams["permission_mode"] = proto.ModeBypass
 			out, err = call("session.modes", fallbackParams)
 			if err == nil {
-				resMode = proto.ModeBypass
+				resMode, resModel, resEffort = runtimeextras.DecodeRuntimeModesResponse(out, err)
+				resMode = cmp.Or(resMode, proto.ModeBypass)
 			}
 		}
 		if err == nil && useGuestPolicy && resMode != "" && resMode != proto.ModeDefault {
@@ -1345,11 +1346,8 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 				})
 			}
 		}
-		if err == nil && h.agent() == cursorAgent && (p.Model != "" || p.Effort != "") && n.state != nil {
-			effModel, effEffort := strings.TrimSpace(resModel), strings.TrimSpace(resEffort)
-			if effModel != "" || effEffort != "" {
-				n.state.recordCursorModelEffort(p.SessionID, effModel, effEffort)
-			}
+		if err == nil && (p.Model != "" || p.Effort != "") && n.state != nil {
+			n.state.recordRuntimeModelEffort(p.SessionID, h.agent(), sendModel, sendEffort, resModel, resEffort)
 		}
 		if err != nil {
 			return nil, err, true

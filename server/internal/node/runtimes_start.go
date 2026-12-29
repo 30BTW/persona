@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/modelhttp/sourceproxy"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/node/agentexec/runtimereg"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
@@ -514,7 +515,11 @@ func (n *Node) runtimeStartOn(ctx context.Context, h *runtimeConn, p runtimeStar
 			s.StartedByPersona = true
 		}
 	}
-	roEvidence := acceptedStart{runtime: runtimeextras.ReadonlyRuntimeBinding(enforceRO, h.id()), sandbox: agyOSSandbox, dispatch: enforceRO || p.EnforceReadonly && isEngineRuntime}
+	instead := runtimereg.CleanInstead(res.Instead, func(effort string) bool { return validModes("", effort) == nil }, maxLauncherText)
+	roEvidence := acceptedStart{runtime: runtimeextras.ReadonlyRuntimeBinding(enforceRO, h.id()), sandbox: agyOSSandbox, dispatch: enforceRO || p.EnforceReadonly && isEngineRuntime, keepDefaultModel: modelswitch.KeepRuntimeDefaultModel(h.agent(), p.Resume == "", p.Model)}
+	if instead != nil {
+		roEvidence.insteadModel = instead.Model
+	}
 	if enforceRO && !h.isDaemon() {
 		roStartID = runtimeextras.StartTaintCandidateID(s.SessionID, roPredictedIDs, runtimeIDRe.MatchString, n.readonlyExcludedID(h, beforeOwned))
 		if s.SessionID != "" && !slices.Contains(roPredictedIDs, s.SessionID) && beforeOwned[s.SessionID] {
@@ -546,7 +551,6 @@ func (n *Node) runtimeStartOn(ctx context.Context, h *runtimeConn, p runtimeStar
 	if p.Prompt != "" && started.SessionID != "" && p.SessionID == "" {
 		n.ttft.armIfUnarmedOwned(n.runtimeTrackKey(h, startGen, started.SessionID), h.serial, startGen, sentAt, "")
 	}
-	instead := runtimereg.CleanInstead(res.Instead, func(effort string) bool { return validModes("", effort) == nil }, maxLauncherText)
 	return started, instead, nil
 }
 
@@ -587,7 +591,7 @@ func (n *Node) recordAgyRuntimeStart(h *runtimeConn, s *proto.Session, p runtime
 		s.AutoDegraded = s.AutoDegraded || degraded
 		n.setAutoDegraded(s.SessionID, degraded)
 	}
-	start.model, start.effort, start.remote = cmp.Or(s.Model, p.Model), cmp.Or(s.Effort, p.Effort), h.remoteAgent()
+	start.model, start.effort, start.remote = modelswitch.RuntimeStartModel(h.agent(), p.Model, s.Model, start.insteadModel, start.keepDefaultModel), cmp.Or(s.Effort, p.Effort), h.remoteAgent()
 	n.state.acceptAgyStart(s.SessionID, start, mode, asked, degraded, src, managedAgy)
 }
 
@@ -598,7 +602,7 @@ func (n *Node) recordRuntimeStart(h *runtimeConn, s *proto.Session, p runtimeSta
 		return
 	}
 	start.launcher, start.cwd, start.remote, start.dispatch = cmp.Or(s.Launcher, p.Launcher), cmp.Or(s.Cwd, p.Cwd), h.remoteAgent(), start.dispatch || p.EnforceReadonly
-	start.model, start.effort = cmp.Or(strings.TrimSpace(s.Model), strings.TrimSpace(p.Model)), cmp.Or(strings.TrimSpace(s.Effort), strings.TrimSpace(p.Effort))
+	start.model, start.effort = modelswitch.RuntimeStartModel(h.agent(), p.Model, s.Model, start.insteadModel, start.keepDefaultModel), cmp.Or(strings.TrimSpace(s.Effort), strings.TrimSpace(p.Effort))
 	n.state.acceptStart(s.SessionID, start, transcript, engineRuntimes[h.id()])
 }
 

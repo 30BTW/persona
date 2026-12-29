@@ -18,10 +18,10 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude/desktop"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
 	"github.com/nwverse/persona/server/internal/node/agentexec/cursor"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
-	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
@@ -522,8 +522,8 @@ func (s *stateFile) adoptPending(newest *atomic.Pointer[stateFile]) {
 
 // acceptedStart is what a runtime's accepted start says of its session; runtime is the one that enforces read-only, if any.
 type acceptedStart struct {
-	launcher, cwd, model, effort, runtime string
-	dispatch, sandbox, remote             bool
+	launcher, cwd, model, effort, insteadModel, runtime string
+	dispatch, sandbox, remote, keepDefaultModel         bool
 }
 
 // admit tightens v by what an accepted start proves and fills in the launcher and directory v lacks. The accept
@@ -542,7 +542,9 @@ func (s *stateFile) acceptStart(id string, st acceptedStart, transcript, engine 
 		if first {
 			s.indexStartAlias(id, transcript)
 		}
-		return cmp.Or(v.admit(st), record.SetIf(&v.Model, st.model, st.model != ""), record.SetIf(&v.ModelEffort, st.effort, st.effort != ""), record.SetIf(&v.LaunchTranscript, transcript, first))
+		clearModel := st.model == "" && (st.keepDefaultModel || st.insteadModel != "")
+		modelChanged := record.SetIf(&v.Model, st.model, st.model != "" || clearModel)
+		return cmp.Or(v.admit(st), modelChanged, record.SetIf(&v.ModelFingerprint, "", modelChanged), record.SetIf(&v.ModelEffort, st.effort, st.effort != ""), record.SetIf(&v.LaunchTranscript, transcript, first))
 	}) {
 		return
 	}
@@ -560,7 +562,8 @@ func (s *stateFile) acceptRemote(id string) {
 func (s *stateFile) acceptAgyStart(id string, st acceptedStart, mode string, asked, degraded bool, src modelhttp.Source, managed bool) {
 	if s.update(id, func(v *sessionState) bool {
 		changed := v.admit(st)
-		return cmp.Or(changed, record.SetIf(&v.AppMode, mode, mode != ""), record.SetIf(&v.AutoDegraded, degraded, asked),
+		return cmp.Or(changed, record.SetIf(&v.Model, st.model, st.model != ""), record.SetIf(&v.ModelEffort, st.effort, st.effort != ""),
+			record.SetIf(&v.AppMode, mode, mode != ""), record.SetIf(&v.AutoDegraded, degraded, asked),
 			record.SetIf(&v.Launcher, st.launcher, managed && v.EnforceReadonlyRuntime == ""), record.SetIf(&v.ModelSource, src, src.Role != ""))
 	}) {
 		return
@@ -917,11 +920,11 @@ func (s *stateFile) claimTerminalModel(id, model string) bool {
 	})
 }
 
-// recordCursorModelEffort applies a Cursor runtime model/effort readback: model-only clears effort, effort-only keeps model.
-func (s *stateFile) recordCursorModelEffort(id, model, effort string) bool {
+// recordRuntimeModelEffort records a confirmed runtime session.modes model/effort change on the session record.
+func (s *stateFile) recordRuntimeModelEffort(id, agent, reqModel, reqEffort, resModel, resEffort string) bool {
 	return s.update(id, func(st *sessionState) bool {
-		nextModel, nextEffort, changed := runtimeextras.CursorModelEffortPatch(st.Model, st.ModelEffort, model, effort)
-		st.Model, st.ModelEffort = nextModel, nextEffort
+		nextModel, nextEffort, nextFP, changed := modelswitch.RuntimeModeSwitchPatch(agent, st.Model, st.ModelEffort, st.ModelFingerprint, reqModel, reqEffort, resModel, resEffort)
+		st.Model, st.ModelEffort, st.ModelFingerprint = nextModel, nextEffort, nextFP
 		return changed
 	})
 }

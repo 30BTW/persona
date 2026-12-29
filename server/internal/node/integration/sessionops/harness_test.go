@@ -30,6 +30,11 @@ func TestMain(m *testing.M) {
 	if to := os.Getenv(relayTo); to != "" {
 		os.Exit(relay(to, os.Args[1:]))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "launch" {
+		// Managed launcher auth probes invoke `<self> launch <name> ... auth status` through loginShell.
+		// Without handling "launch", the test binary would re-run the entire Go test suite recursively.
+		os.Exit(1)
+	}
 	if len(os.Args) > 1 && os.Args[1] == "runner" {
 		if noderunner.Command(context.Background(), os.Args[2:], "test") != nil {
 			os.Exit(1)

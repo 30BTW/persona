@@ -166,13 +166,11 @@ func firstValidEffort(launcher string, candidates ...string) string {
 }
 
 func (n *Node) sideStartParams(parent proto.Session, prompt, clientMsgID string, images []proto.Image) map[string]any {
-	var st sessionState
-	if n.state != nil {
-		st, _ = n.state.get(parent.SessionID)
-	}
-	cwd := firstNonEmpty(parent.Cwd, st.Cwd)
-	launcher := firstNonEmpty(parent.Launcher, st.Launcher)
-	model := firstNonEmpty(parent.Model, st.Model)
+	st, _ := n.state.get(parent.SessionID)
+	_, owned := n.state.personaStart(parent.SessionID)
+	cwd, launcher := firstNonEmpty(parent.Cwd, st.Cwd), firstNonEmpty(parent.Launcher, st.Launcher)
+	modeLauncher := firstNonEmpty(parent.Agent, launcher, "claude")
+	model := modelswitch.InheritedModelForAgent(parent.Agent, parent.SourceKind, parent.RequestedModel, firstNonEmpty(n.pickedModel(parent.SessionID), st.Model), parent.Model, owned)
 	params := map[string]any{"cwd": cwd, "prompt": prompt, "name_hint": parent.Title}
 	if len(images) > 0 {
 		params["images"] = images
@@ -184,16 +182,12 @@ func (n *Node) sideStartParams(parent proto.Session, prompt, clientMsgID string,
 		params["agent_type"] = parent.Agent
 	}
 	if model != "" {
-		params["model"] = model
+		params["model"], params["explicit_model"] = model, model
 	}
-	modeLauncher := firstNonEmpty(parent.Agent, launcher, "claude")
 	if mode := firstValidMode(modeLauncher, parent.PermissionMode); mode != "" {
 		params["permission_mode"] = mode
 	}
-	modelEffort := st.ModelEffort
-	if parent.Model != "" && st.Model != "" && !agySameModel(parent.Model, st.Model) {
-		modelEffort = ""
-	}
+	modelEffort := modelswitch.InheritedModelEffort(model, st.Model, st.ModelEffort, agySameModel)
 	n.mu.Lock()
 	m := n.modes[parent.SessionID]
 	n.mu.Unlock()
