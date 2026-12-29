@@ -439,7 +439,12 @@ const hubSwitcher = new HubSwitcher({
   active: value => {
     switchingHub = value;
     if (value) stopRouteController();
-    else syncRouteController();
+    else {
+      const rollback = deferredSetupRollback;
+      deferredSetupRollback = undefined;
+      if (rollback && !quitting) rollback();
+      syncRouteController();
+    }
   },
   resolve: async target => {
     const cached = retainedHub(target.url.href);
@@ -737,7 +742,7 @@ async function replaceMainWindow(next: HubAddress, close: (window: BrowserWindow
   const closed = new Promise<void>(done => previous.once("closed", done));
   close(previous);
   await closed;
-  mainWindow = undefined;
+  if (mainWindow === previous) mainWindow = undefined;
 }
 
 async function showMain(): Promise<BrowserWindow | undefined> {
@@ -768,6 +773,59 @@ async function showMain(): Promise<BrowserWindow | undefined> {
   }
   return createHubView(owner, hubRoute);
   });
+}
+
+let restoringHubGeneration: number | undefined;
+let deferredSetupRollback: (() => void) | undefined;
+
+function canRestorePreviousHub(previousHub: HubAddress | undefined, previousConnectionFailed: boolean): previousHub is HubAddress {
+  return Boolean(
+    previousHub &&
+    !previousConnectionFailed &&
+    !quitting &&
+    !switchingHub &&
+    (!mainWindow || mainWindow.isDestroyed()),
+  );
+}
+
+function restorePreviousHub(expectedHub: HubAddress, expectedGeneration: number): Promise<BrowserWindow | undefined> {
+  restoringHubGeneration = expectedGeneration;
+  return showMain().then(
+    restored => {
+      if (restoringHubGeneration === expectedGeneration) restoringHubGeneration = undefined;
+      if (restored && !restored.isDestroyed()) {
+        if (setupWindow && !setupWindow.isDestroyed() && !setupWindow.isMinimized()) setupWindow.focus();
+        return restored;
+      }
+      if (
+        !quitting &&
+        !switchingHub &&
+        hub === expectedHub &&
+        hubWindow.generation === expectedGeneration &&
+        (!mainWindow || mainWindow.isDestroyed()) &&
+        (!setupWindow || setupWindow.isDestroyed())
+      ) {
+        quitting = true;
+        app.quit();
+      }
+      return restored;
+    },
+    () => {
+      if (restoringHubGeneration === expectedGeneration) restoringHubGeneration = undefined;
+      if (
+        !quitting &&
+        !switchingHub &&
+        hub === expectedHub &&
+        hubWindow.generation === expectedGeneration &&
+        (!mainWindow || mainWindow.isDestroyed()) &&
+        (!setupWindow || setupWindow.isDestroyed())
+      ) {
+        quitting = true;
+        app.quit();
+      }
+      return undefined;
+    },
+  );
 }
 
 async function prewarmRecentHubs(): Promise<void> {
@@ -1246,16 +1304,23 @@ async function showSetup(): Promise<void> {
       activeConnection = undefined;
       const currentGeneration = attempt.generation === undefined || attempt.generation === hubWindow.generation;
       const currentOwner = hub === attempt.next || hub === attempt.previousHub;
-      if (currentGeneration && currentOwner) {
+      if (currentGeneration && currentOwner && !switchingHub) {
         hub = attempt.previousHub;
         hubRoute = attempt.previousRoute;
         hubPins = attempt.previousPins;
         connectionFailed = attempt.previousConnectionFailed;
         pendingInitialURL = undefined;
-        hubWindow.replace();
-        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.destroy();
+        const restoreGeneration = hubWindow.replace();
+        const pendingWindow = mainWindow;
+        mainWindow = undefined;
+        if (pendingWindow && !pendingWindow.isDestroyed()) pendingWindow.destroy();
+        if (canRestorePreviousHub(attempt.previousHub, attempt.previousConnectionFailed)) {
+          void restorePreviousHub(attempt.previousHub, restoreGeneration);
+          return;
+        }
       }
-      if ((!mainWindow || mainWindow.isDestroyed()) && (!attempt.previousHub || attempt.previousConnectionFailed)) {
+      if (switchingHub || (hubWindow.pending && restoringHubGeneration === hubWindow.generation)) return;
+      if (!mainWindow || mainWindow.isDestroyed()) {
         quitting = true;
         app.quit();
       }
@@ -1263,16 +1328,17 @@ async function showSetup(): Promise<void> {
     }
     // Retire a pending connection when its setup closes. A late result must not reopen the last window.
     if (hubWindow.pending) {
+      if (switchingHub || restoringHubGeneration === hubWindow.generation) return;
       pendingInitialURL = undefined;
       hubWindow.replace();
-      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.destroy();
-      if (!mainWindow || mainWindow.isDestroyed()) {
-        quitting = true;
-        app.quit();
-      }
+      const pendingWindow = mainWindow;
+      mainWindow = undefined;
+      if (pendingWindow && !pendingWindow.isDestroyed()) pendingWindow.destroy();
+      quitting = true;
+      app.quit();
       return;
     }
-    if (!mainWindow || mainWindow.isDestroyed()) {
+    if (!switchingHub && (!mainWindow || mainWindow.isDestroyed())) {
       quitting = true;
       app.quit();
     }
@@ -1415,17 +1481,28 @@ async function showSetup(): Promise<void> {
           if (nextRoute) hubRoutes[nextRoute.primary] = nextRoute;
         } catch (error) {
           // Do not leave a live window using a hub that the setup state no longer owns.
-          if (generation === hubWindow.generation && hub?.url.href === next.url.href) {
+          const rollbackUnpersistedHub = () => {
+            if (generation !== hubWindow.generation || hub?.url.href !== next.url.href) return;
             hub = previousHub;
             hubRoute = previousRoute;
             hubPins = previousPins;
             pendingInitialURL = undefined;
             connectionFailed = attempt.previousConnectionFailed;
             stopRouteController();
-            hubWindow.replace();
+            const restoreGeneration = hubWindow.replace();
             const failedWindow = mainWindow;
             mainWindow = undefined;
             if (failedWindow && !failedWindow.isDestroyed()) failedWindow.destroy();
+            if (canRestorePreviousHub(previousHub, attempt.previousConnectionFailed)) {
+              void restorePreviousHub(previousHub, restoreGeneration);
+            } else if (!quitting && !switchingHub && (!setupWindow || setupWindow.isDestroyed())) {
+              quitting = true;
+              app.quit();
+            }
+          };
+          if (generation === hubWindow.generation && hub?.url.href === next.url.href) {
+            if (switchingHub) deferredSetupRollback = rollbackUnpersistedHub;
+            else rollbackUnpersistedHub();
           }
           if (!quitting && !setup.isDestroyed() && (!setupWindow || setupWindow.isDestroyed())) void showSetup().catch(() => {});
           return { ok: false, error: error instanceof Error ? error.message : "Could not save the hub connection." };
@@ -1438,7 +1515,7 @@ async function showSetup(): Promise<void> {
         if (!setup.isDestroyed()) setup.close();
         return { ok: true };
       } catch (error) {
-        if (generation !== hubWindow.generation || hub?.url.href !== next.url.href) {
+        if (generation !== hubWindow.generation || hub?.url.href !== next.url.href || switchingHub) {
           return { ok: false, replaced: true, error: "The hub connection was replaced before it finished." };
         }
         const failedWindow = mainWindow;
@@ -1454,8 +1531,14 @@ async function showSetup(): Promise<void> {
         hubPins = previousPins;
         pendingInitialURL = undefined;
         connectionFailed = attempt.previousConnectionFailed;
-        hubWindow.replace();
+        const restoreGeneration = hubWindow.replace();
         syncRouteController();
+        if (canRestorePreviousHub(previousHub, attempt.previousConnectionFailed)) {
+          void restorePreviousHub(previousHub, restoreGeneration);
+        } else if (!quitting && !switchingHub && (!setupWindow || setupWindow.isDestroyed())) {
+          quitting = true;
+          app.quit();
+        }
         return {
           ok: false,
           errorCode: info.code,
@@ -1599,6 +1682,8 @@ else {
 app.on("before-quit", event => {
   if (event.defaultPrevented) return; // kept on (a call or a recording is live, above)
   quitting = true;
+  restoringHubGeneration = undefined;
+  deferredSetupRollback = undefined;
   if (pendingHubView) { hubViews.discard(pendingHubView); pendingHubView = undefined; }
   pendingHubHandoff = undefined;
   if (presenceTimer) clearInterval(presenceTimer);
