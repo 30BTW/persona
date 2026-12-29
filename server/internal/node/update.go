@@ -3,91 +3,52 @@ package node
 import (
 	"context"
 	"encoding/json"
-	"fmt"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/node/machineops/doctor"
-	"github.com/nwverse/persona/server/internal/nodeproto"
+	"github.com/nwverse/persona/server/internal/node/resident/update"
 	"github.com/nwverse/persona/server/internal/nodeupdate"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// SetUpdater is used by the resident's Node factory, never by a stdio node.
-func (n *Node) SetUpdater(updater *nodeupdate.Manager) { n.updater = updater }
-
-func (n *Node) handleUpdate(ctx context.Context, method string, params json.RawMessage) (any, error) {
-	if method == nodeproto.MethodUpdateCheckIdle {
-		return n.switching.Check(ctx, params, n.uid, n.verifySwitchIdle)
-	}
-	if method == nodeproto.MethodUpdateTriggerBundle {
-		return n.handleTriggerBundleUpdate(ctx, params)
-	}
-	if ok, reason := n.updater.Capability(); !ok {
-		return nil, fmt.Errorf("node update unavailable: %s", reason)
-	}
-	switch method {
-	case "node.update.begin":
-		var p proto.NodeUpdateBeginParams
-		if err := json.Unmarshal(params, &p); err != nil {
-			return nil, err
-		}
-		return n.updater.Begin(p)
-	case "node.update.chunk":
-		// Bound the base64 payload before decoding an untrusted allocation.
-		if len(params) > 2*nodeupdate.MaxChunk+1024 {
-			return nil, fmt.Errorf("node chunk exceeds limit")
-		}
-		var p proto.NodeUpdateChunkParams
-		if err := json.Unmarshal(params, &p); err != nil {
-			return nil, err
-		}
-		return n.updater.Chunk(p)
-	case "node.update.commit":
-		var p proto.NodeUpdateCommitParams
-		if err := json.Unmarshal(params, &p); err != nil {
-			return nil, err
-		}
-		if p.HandoffGraceSeconds != nil && (*p.HandoffGraceSeconds < 0 || *p.HandoffGraceSeconds > proto.MaxNodeUpdateHandoffGraceSeconds) {
-			return nil, fmt.Errorf("handoff_grace_seconds must be between 0 and %d", proto.MaxNodeUpdateHandoffGraceSeconds)
-		}
-		// Every session is held by a detached session host and handed over at the exit, so the commit never waits for
-		// busy conversations or refuses with node_update_busy. The runner inventory transaction still binds the update
-		// to its conversations for node.update.confirm accounting (runnerHandoverConfirmable).
-		hot := n.announcesHotUpdate()
-		result, err := n.updater.Commit(ctx, p.ID, nil)
-		if err == nil && hot {
-			if err := recordHotCommit(n.dir, p.ID, n.updater.PendingTarget(p.ID), n.Version); err != nil {
-				n.logf("node update: runner inventory for %s: %v", p.ID, err)
-			}
-		}
-		if err == nil && p.HandoffGraceSeconds != nil {
-			n.reload.SetGrace(time.Duration(*p.HandoffGraceSeconds) * time.Second)
-		}
-		return result, err
-	case "node.update.abort":
-		var p proto.NodeUpdateAbortParams
-		if err := json.Unmarshal(params, &p); err != nil {
-			return nil, err
-		}
-		return map[string]bool{"ok": true}, n.updater.Abort(p.ID)
-	case "node.update.confirm":
-		var p proto.NodeUpdateConfirmParams
-		if err := json.Unmarshal(params, &p); err != nil {
-			return nil, err
-		}
-		// A hot update is confirmed only once every runner it counted is accounted for (runner_handover.go).
-		if err := runnerHandoverConfirmable(p.Version); err != nil {
-			return nil, err
-		}
-		if err := n.updater.Confirm(p.Version); err != nil {
-			return nil, err
-		}
-		runnerHandoverConfirmed(p.Version)
-		return map[string]bool{"ok": true}, nil
-	default:
-		return nil, fmt.Errorf("unknown node update method %q", method)
-	}
+// bindUpdateService constructs the connection's update owner and binds the
+// resident reload's grace control. Node.New and fixtures that build a Node
+// without New call it once.
+func (n *Node) bindUpdateService() *Node {
+	n.updateSvc = update.NewService(n, n.logf)
+	n.updateSvc.SetGraceSetter(n.reload)
+	return n
 }
+
+// SetUpdater is used by the resident's Node factory, never by a stdio node.
+func (n *Node) SetUpdater(updater *nodeupdate.Manager) {
+	n.updater = updater
+	n.updateSvc.SetUpdater(updater)
+}
+
+// MachineUID is the identity the idle proof must match.
+func (n *Node) MachineUID() string { return n.uid }
+
+// VerifySwitchIdle is the native-source evidence check run after the display merge.
+func (n *Node) VerifySwitchIdle(ctx context.Context) bool { return n.verifySwitchIdle(ctx) }
+
+// TriggerBundleUpdate launches the enclosing bundle's updater for a macOS app.
+func (n *Node) TriggerBundleUpdate(ctx context.Context, params json.RawMessage) (proto.NodeUpdateTriggerBundleResult, error) {
+	return n.handleTriggerBundleUpdate(ctx, params)
+}
+
+// AnnouncesHotUpdate reports whether this node hands its sessions over at update exit.
+func (n *Node) AnnouncesHotUpdate() bool { return n.announcesHotUpdate() }
+
+// RecordCommit binds the committed update to the runner inventory at commit time.
+func (n *Node) RecordCommit(id, target string) error {
+	return recordHotCommit(n.dir, id, target, n.Version)
+}
+
+// Confirmable reports whether every runner counted by the update is accounted for.
+func (n *Node) Confirmable(version string) error { return runnerHandoverConfirmable(version) }
+
+// Confirmed drops the transaction once node.update.confirm succeeds.
+func (n *Node) Confirmed(version string) { runnerHandoverConfirmed(version) }
 
 func updateResponseWritten(responseWritten func(string)) func([]byte) {
 	return doctor.UpdateResponseWritten(responseWritten)

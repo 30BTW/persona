@@ -61,6 +61,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	previewlocal "github.com/nwverse/persona/server/internal/node/preview/local"
 	"github.com/nwverse/persona/server/internal/node/resident"
+	"github.com/nwverse/persona/server/internal/node/resident/update"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/node/screenport"
 	"github.com/nwverse/persona/server/internal/node/secgate/readonlyreport"
@@ -209,7 +210,7 @@ type Node struct {
 
 	personaStartedSessionsOnly atomic.Bool
 	sessionListingPending      atomic.Bool
-	switching                  nodekit.SwitchAdmission
+	updateSvc                  update.Service // node.update.* owner; its admission is this connection's
 	listIncomplete             atomic.Bool
 	sessionConfigReady         chan struct{} // closed once this connection receives its initial session policy
 	assistantConfigReady       chan struct{} // closed by the first full node.configure
@@ -755,6 +756,7 @@ func New(version string, args ...any) (*Node, error) {
 		}
 	}
 	n.sessionScope = scope
+	n.bindUpdateService()
 	n.codices.index.logf = n.logf
 	// The write boundary last recorded on this computer, until a fetch succeeds (write_boundary_seed.go): a main
 	// conversation started before the manager answers does not start without it.
@@ -1235,7 +1237,7 @@ func (n *Node) recoveryExecution(ctx context.Context, id string) (string, modelE
 
 func (n *Node) handle(ctx context.Context, method string, params json.RawMessage) (result any, resultErr error) {
 	if resident.NeedsSwitchAdmission(method) {
-		done, err := n.switching.Enter()
+		done, err := n.updateSvc.Enter()
 		if err != nil {
 			return nil, err
 		}
@@ -1324,7 +1326,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		return n.localWorkspace().Execute(ctx, method, envelope.Workspace, params)
 	}
 	if strings.HasPrefix(method, "node.update.") {
-		return n.handleUpdate(ctx, method, params)
+		return n.updateSvc.Handle(ctx, method, params)
 	}
 	if method == "task.workspace.capabilities" {
 		return taskworkspace.Capabilities{

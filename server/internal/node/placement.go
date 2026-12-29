@@ -15,7 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/node/agentexec/cursor"
 	light "github.com/nwverse/persona/server/internal/node/agentexec/light"
-	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/node/resident/update"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -123,7 +123,7 @@ func (n *Node) refreshHostInventoryWithFailures(ctx context.Context, strict bool
 		agyRaw map[string]string
 		full   bool
 		err    error
-		absent bool // the idle check found that no server of it runs (nodekit.NoServer)
+		absent bool // the idle check found that no server of it runs (update.NoServer)
 	}
 	outs := make([]outcome, len(targets))
 	var wg sync.WaitGroup
@@ -134,7 +134,7 @@ func (n *Node) refreshHostInventoryWithFailures(ctx context.Context, strict bool
 			o := &outs[i]
 			o.host, o.kind, o.seq = h, h.Kind(), seq
 			o.agents, o.agyRaw, o.full, o.err = n.lookAtSnapshotWithRaw(ctx, h, epoch, seq, strict, "")
-			o.absent = proof != nil && nodekit.NoServer(ctx, h, o.err)
+			o.absent = proof != nil && update.NoServer(ctx, h, o.err)
 		}(i, h, seqs[i])
 	}
 	wg.Wait()
@@ -155,7 +155,7 @@ func (n *Node) refreshHostInventoryWithFailures(ctx context.Context, strict bool
 			return err
 		}
 		for _, o := range outs {
-			if err := nodekit.StrictAnswer(o.kind, o.agents, o.full, o.err, proof != nil); err != nil && !o.absent {
+			if err := update.StrictAnswer(o.kind, o.agents, o.full, o.err, proof != nil); err != nil && !o.absent {
 				return err
 			}
 		}

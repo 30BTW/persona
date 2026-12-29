@@ -253,7 +253,7 @@ func TestBundleUpdateCommitExitOverActiveAndStandbySockets(t *testing.T) {
 
 func TestBundleUpdateNodeInfoCapabilitiesAndTriggerRPC(t *testing.T) {
 	home := t.TempDir()
-	n := assistantNode(t)
+	n := assistantNode(t).bindUpdateService()
 	n.home = home
 	n.dir = filepath.Join(home, ".persona")
 	n.bundleOS = "darwin"
@@ -273,9 +273,9 @@ func TestBundleUpdateNodeInfoCapabilitiesAndTriggerRPC(t *testing.T) {
 		t.Fatalf("Capabilities missing %q: %v", nodeproto.MacBundleUpdate, info.Capabilities)
 	}
 
-	rawRes, err := n.handleUpdate(t.Context(), nodeproto.MethodUpdateTriggerBundle, json.RawMessage(`{"channel":"beta"}`))
+	rawRes, err := n.updateSvc.Handle(t.Context(), nodeproto.MethodUpdateTriggerBundle, json.RawMessage(`{"channel":"beta"}`))
 	if err != nil {
-		t.Fatalf("handleUpdate(trigger_bundle) error: %v", err)
+		t.Fatalf("updateSvc.Handle(trigger_bundle) error: %v", err)
 	}
 	res, ok := rawRes.(proto.NodeUpdateTriggerBundleResult)
 	if !ok || !res.Triggered {
@@ -285,7 +285,7 @@ func TestBundleUpdateNodeInfoCapabilitiesAndTriggerRPC(t *testing.T) {
 		t.Fatalf("launch args = (%q, %q), want (/Applications/Persona Link.app, beta)", gotBundle, gotChannel)
 	}
 
-	if _, err := n.handleUpdate(t.Context(), nodeproto.MethodUpdateTriggerBundle, json.RawMessage(`{"channel":"evil://payload"}`)); err == nil {
+	if _, err := n.updateSvc.Handle(t.Context(), nodeproto.MethodUpdateTriggerBundle, json.RawMessage(`{"channel":"evil://payload"}`)); err == nil {
 		t.Fatal("accepted invalid channel in trigger_bundle")
 	}
 
@@ -297,7 +297,7 @@ func TestBundleUpdateNodeInfoCapabilitiesAndTriggerRPC(t *testing.T) {
 	if slices.Contains(plainInfo.Capabilities, nodeproto.MacBundleUpdate) {
 		t.Fatalf("non-bundle advertised %q", nodeproto.MacBundleUpdate)
 	}
-	if _, err := n.handleUpdate(t.Context(), nodeproto.MethodUpdateTriggerBundle, json.RawMessage(`{}`)); err == nil {
+	if _, err := n.updateSvc.Handle(t.Context(), nodeproto.MethodUpdateTriggerBundle, json.RawMessage(`{}`)); err == nil {
 		t.Fatal("non-bundle node allowed trigger_bundle")
 	}
 }

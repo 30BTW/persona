@@ -1,4 +1,4 @@
-package nodekit
+package update
 
 import (
 	"context"
@@ -17,10 +17,13 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-// SwitchAdmission orders a planned handover against new work. A read does
+// Admission orders a planned handover against new work. A read does
 // not inhibit work. Only after every node has answered does the Hub redeem
 // each single-use proof, briefly deferring new turns on that connection.
-type SwitchAdmission struct {
+//
+// The admission is one per Node (one hub connection generation); it never
+// crosses connections.
+type Admission struct {
 	mu                    sync.Mutex
 	probe                 sync.Mutex
 	generation            uint64
@@ -29,7 +32,7 @@ type SwitchAdmission struct {
 	validUntil, heldUntil time.Time
 }
 
-func (a *SwitchAdmission) Enter() (func(), error) {
+func (a *Admission) Enter() (func(), error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if time.Now().Before(a.heldUntil) {
@@ -41,7 +44,7 @@ func (a *SwitchAdmission) Enter() (func(), error) {
 	return func() { a.mu.Lock(); a.active--; a.mu.Unlock() }, nil
 }
 
-func (a *SwitchAdmission) inspect(ctx context.Context, check func(context.Context) bool) string {
+func (a *Admission) inspect(ctx context.Context, check func(context.Context) bool) string {
 	if !a.probe.TryLock() {
 		return ""
 	}
@@ -66,7 +69,7 @@ func (a *SwitchAdmission) inspect(ctx context.Context, check func(context.Contex
 
 // confirm seals admission before the second native read. Work started
 // outside Persona can bypass enter, so the first reading alone never suffices.
-func (a *SwitchAdmission) confirm(ctx context.Context, proof string, check func(context.Context) bool) bool {
+func (a *Admission) confirm(ctx context.Context, proof string, check func(context.Context) bool) bool {
 	if !a.probe.TryLock() {
 		return false
 	}
@@ -92,7 +95,7 @@ func (a *SwitchAdmission) confirm(ctx context.Context, proof string, check func(
 	return true
 }
 
-func (a *SwitchAdmission) Check(ctx context.Context, params json.RawMessage, uid string, verify func(context.Context) bool) (any, error) {
+func (a *Admission) Check(ctx context.Context, params json.RawMessage, uid string, verify func(context.Context) bool) (any, error) {
 	var p struct {
 		Machine string `json:"machine_uid"`
 		Confirm string `json:"confirm"`

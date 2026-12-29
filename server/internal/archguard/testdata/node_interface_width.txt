@@ -257,7 +257,6 @@ larkgate.RelayPeer                                1
 machineops/doctor.UpdateSnapshotSource            1
 mcpcatalog.rpcCoded                               1
 nodekit.Attestor                                  1
-nodekit.NoServerHost                              1
 nodekit.subImager                                 1
 screenport.HelperInstaller                        1
 turnresume.PeerCall                               1

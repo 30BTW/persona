@@ -23,11 +23,12 @@ fast drain returns immediately and cancelling the worker context aborts at once.
 manager kept polling to its two-minute confirmation deadline and reported a misleading `version_mismatch` even though
 the real cause was the ack timeout.
 
-The terminal failure is now retained in one `nodekit.PreflightSlot` (a single pointer) and replayed to the next
+The terminal failure is now retained in one `update.PreflightSlot` (a single pointer) and replayed to the next
 peer that registers; a new drain clears the slot and a successful send clears it. The slot lives in
-`internal/node/nodekit`, not the root `node` package: the root package is a strict no-net-growth size delta and the
-flat micro-package count has a ceiling, so new reusable node helpers go into an existing owning kit. Do not "fix"
-this by adding another retry state machine: one replay slot is the whole mechanism.
+`internal/node/resident/update`, the resident update owner, not the root `node` package: the root package is a
+strict no-net-growth size delta and the flat micro-package count has a ceiling, so update state and rules live with
+the update flow rather than in the root or a catch-all kit. Do not "fix" this by adding another retry state machine:
+one replay slot is the whole mechanism.
 
 Peer registration can start replay on another goroutine immediately. Install the peer hooks, including
 `BufferNotify`, before publishing the peer so a replay can use an active handover hold.
@@ -52,6 +53,6 @@ the timeout is indistinguishable from a stuck call.
   attach socket and asserts the retained failure reaches the reconnecting manager.
 - `nodecmd.TestUpdateHandoverRetriesBoundedThenReportsFailure` and
   `TestUpdateHandoverDeadlineIsTerminalAndReportsImmediately` pin the retry/window policy.
-- `nodekit.TestPreflightSlotReplaysToNextPeer` and `TestPreflightSlotSendDeliversAndClears` pin the replay slot and
+- `update.TestPreflightSlotReplaysToNextPeer` and `TestPreflightSlotSendDeliversAndClears` pin the replay slot and
   its clearing without a fixed sleep.
 - `devices.TestResidentBarrierAbortClearsPauseAndReloadWindow` asserts the diagnostic names the stuck method.

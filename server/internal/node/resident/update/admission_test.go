@@ -1,4 +1,4 @@
-package nodekit
+package update
 
 import (
 	"context"
@@ -11,7 +11,7 @@ import (
 )
 
 func TestSwitchAdmissionOnlyHoldsAfterFreshUncontestedProof(t *testing.T) {
-	a := new(SwitchAdmission)
+	a := new(Admission)
 	idle := func(context.Context) bool { return true }
 	enter := func() func() {
 		done, err := a.Enter()
@@ -54,7 +54,7 @@ func TestSwitchAdmissionOnlyHoldsAfterFreshUncontestedProof(t *testing.T) {
 }
 
 func TestSwitchRejectsOverlappingScans(t *testing.T) {
-	var a SwitchAdmission
+	var a Admission
 	ok := func(context.Context) bool { return true }
 	if p := a.inspect(t.Context(), func(ctx context.Context) bool {
 		if a.inspect(ctx, ok) != "" {
@@ -67,7 +67,7 @@ func TestSwitchRejectsOverlappingScans(t *testing.T) {
 }
 
 func TestNativeActivityRecheckedBehindAdmission(t *testing.T) {
-	var a SwitchAdmission
+	var a Admission
 	quiet := func(context.Context) bool { return true }
 	proof := a.inspect(t.Context(), quiet)
 	checked := false

@@ -1,4 +1,9 @@
-package nodekit
+// Package update owns the node self-update command flow, the admission that
+// orders a planned handover against new work, and the replay of a preflight
+// failure to the next manager connection.
+//
+//persona:layer application
+package update
 
 import (
 	"context"
@@ -26,14 +31,17 @@ type PreflightSlot struct {
 	current *proto.NodeUpdatePreflightFailure
 }
 
-// Store retains failure for delivery and returns the retained pointer. The pointer is the identity
-// used by Send to clear the slot only when the same failure is still current.
-func (s *PreflightSlot) Store(id string, cause error) *proto.NodeUpdatePreflightFailure {
-	failure := proto.NodeUpdatePreflightFailure{ID: id, Error: cause.Error()}
+// Store retains failure for delivery and returns the send operation that delivers this exact
+// failure. The captured pointer is the identity used by send to clear the slot only when the same
+// failure is still current, so a late receipt cannot clear a newer failure.
+func (s *PreflightSlot) Store(id string, cause error) func(context.Context, *rpc.Peer) {
+	failure := &proto.NodeUpdatePreflightFailure{ID: id, Error: cause.Error()}
 	s.mu.Lock()
-	s.current = &failure
+	s.current = failure
 	s.mu.Unlock()
-	return &failure
+	return func(ctx context.Context, peer *rpc.Peer) {
+		s.send(ctx, peer, failure)
+	}
 }
 
 // Clear drops any retained failure, for example when a new drain supersedes it.
@@ -43,8 +51,8 @@ func (s *PreflightSlot) Clear() {
 	s.mu.Unlock()
 }
 
-// Pending returns the retained failure, or nil when none is waiting.
-func (s *PreflightSlot) Pending() *proto.NodeUpdatePreflightFailure {
+// pending returns the retained failure, or nil when none is waiting.
+func (s *PreflightSlot) pending() *proto.NodeUpdatePreflightFailure {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.current
@@ -53,16 +61,16 @@ func (s *PreflightSlot) Pending() *proto.NodeUpdatePreflightFailure {
 // Replay sends the retained failure to a newly registered peer, if one is waiting. The write runs
 // off the caller's goroutine so a stalled peer cannot hold the registration lock.
 func (s *PreflightSlot) Replay(ctx context.Context, peer *rpc.Peer) {
-	if failure := s.Pending(); failure != nil {
-		go s.Send(ctx, peer, failure)
+	if failure := s.pending(); failure != nil {
+		go s.send(ctx, peer, failure)
 	}
 }
 
-// Send writes failure to peer with a bounded wait and clears the slot once the write is accepted.
+// send writes failure to peer with a bounded wait and clears the slot once the write is accepted.
 // A failed write leaves failure retained so a later peer can receive it. Delivery is best-effort:
 // the caller already logs the handover failure and the manager learns the outcome through the
 // update confirmation path.
-func (s *PreflightSlot) Send(ctx context.Context, peer *rpc.Peer, failure *proto.NodeUpdatePreflightFailure) {
+func (s *PreflightSlot) send(ctx context.Context, peer *rpc.Peer, failure *proto.NodeUpdatePreflightFailure) {
 	if s == nil || peer == nil || failure == nil {
 		return
 	}

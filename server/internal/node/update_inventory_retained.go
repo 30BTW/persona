@@ -8,7 +8,6 @@ import (
 
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/node/machineops/doctor"
-	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -36,7 +35,7 @@ func (n *Node) observeUpdateRetained(ctx context.Context, target nodeclient.Upda
 		if directory == "" {
 			return "", errors.New("retained assistant child inventory path unavailable")
 		}
-		observed, err := nodekit.ObserveUpdateSubagentTree(ctx, directory)
+		observed, err := doctor.ObserveUpdateSubagentTree(ctx, directory)
 		if err != nil {
 			return "", err
 		}

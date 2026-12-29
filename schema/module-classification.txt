@@ -1101,6 +1101,7 @@ go server/internal/node/peerrelaytest core
 go server/internal/node/planstarttest core
 go server/internal/node/preview/local core
 go server/internal/node/resident core
+go server/internal/node/resident/update core
 go server/internal/node/resumesignintest core
 go server/internal/node/rewindtest core
 go server/internal/node/runtimeextras core

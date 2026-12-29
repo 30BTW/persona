@@ -195,7 +195,7 @@ func TestLegacyUpgradeReclaimsUnrecordedCompanionAndStartsFresh(t *testing.T) {
 				t.Fatalf("expected nil handover/counts after legacy predecessor, got handover=%+v before=%v reattached=%v",
 					info.Handover, info.RunnersBefore, info.RunnersReattached)
 			}
-			if _, err := bf.n.handleUpdate(ctx, "node.update.confirm", json.RawMessage(`{"version":"v2"}`)); err != nil {
+			if _, err := bf.n.updateSvc.Handle(ctx, "node.update.confirm", json.RawMessage(`{"version":"v2"}`)); err != nil {
 				t.Fatalf("node.update.confirm refused on healthy legacy->session_host_v1 successor: %v", err)
 			}
 		})
@@ -325,7 +325,7 @@ func TestLegacyHotUpdateUpgradeAdoptsClaudeAndReplacesUnrecordedCompanion(t *tes
 		if info.Handover == nil || !info.Handover.Committed() || info.Handover.Update != "u-legacy" || info.Handover.Before != 1 || info.Handover.Reattached != 1 {
 			t.Fatalf("handover report = %+v, want committed 1/1 for u-legacy", info.Handover)
 		}
-		if _, err := bf.n.handleUpdate(ctx, "node.update.confirm", json.RawMessage(`{"version":"v2"}`)); err != nil {
+		if _, err := bf.n.updateSvc.Handle(ctx, "node.update.confirm", json.RawMessage(`{"version":"v2"}`)); err != nil {
 			t.Fatalf("node.update.confirm failed after adopting Claude conversation: %v", err)
 		}
 		// Adopted Claude conversation continues serving turns on the successor.
@@ -410,7 +410,7 @@ func TestLegacyHotUpdateUpgradeAdoptsClaudeAndReplacesUnrecordedCompanion(t *tes
 		if info.RunnersBefore == nil || info.RunnersReattached == nil || *info.RunnersBefore != 0 || *info.RunnersReattached != 0 {
 			t.Fatalf("counts = %v / %v, want 0 / 0", info.RunnersBefore, info.RunnersReattached)
 		}
-		if _, err := bf.n.handleUpdate(ctx, "node.update.confirm", json.RawMessage(`{"version":"v2"}`)); err != nil {
+		if _, err := bf.n.updateSvc.Handle(ctx, "node.update.confirm", json.RawMessage(`{"version":"v2"}`)); err != nil {
 			t.Fatalf("node.update.confirm failed: %v", err)
 		}
 	})
@@ -449,7 +449,7 @@ func TestLegacyHotUpdateUpgradeAdoptsClaudeAndReplacesUnrecordedCompanion(t *tes
 		if info.RunnersBefore == nil || info.RunnersReattached == nil || *info.RunnersBefore != 1 || *info.RunnersReattached != 0 {
 			t.Fatalf("counts = %v / %v, want 1 / 0 when Claude runner was lost", info.RunnersBefore, info.RunnersReattached)
 		}
-		if _, err := bf.n.handleUpdate(ctx, "node.update.confirm", json.RawMessage(`{"version":"v2"}`)); !errors.Is(err, errRunnerHandoverIncomplete) {
+		if _, err := bf.n.updateSvc.Handle(ctx, "node.update.confirm", json.RawMessage(`{"version":"v2"}`)); !errors.Is(err, errRunnerHandoverIncomplete) {
 			t.Fatalf("node.update.confirm err = %v, want errRunnerHandoverIncomplete", err)
 		}
 	})
