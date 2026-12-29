@@ -339,13 +339,45 @@ describe("the checker", () => {
 
   describe("preparing a new build", () => {
     beforeEach(() => vi.useFakeTimers());
-    afterEach(() => vi.useRealTimers());
+    afterEach(() => {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    });
 
     function pendingPreparation() {
       let finish!: () => void;
       const pending = new Promise<void>((resolve) => { finish = resolve; });
       return { prepare: vi.fn(() => pending), finish };
     }
+
+    it("clears the old shell before a notice click reloads, even while preparation is pending", async () => {
+      const { prepare, finish } = pendingPreparation();
+      const t = setup({ served: shell("index-B.js"), calm: { draft: true }, prepare });
+      let release!: () => void;
+      const remove = vi.fn(() => new Promise<void>((resolve) => { release = resolve; }));
+      vi.stubGlobal("caches", { delete: remove });
+      await t.c.check(true);
+      t.click();
+      t.click();
+      expect(remove).toHaveBeenCalledExactlyOnceWith("persona-shell-v2");
+      expect(t.log).toEqual(["fetch", "notify"]);
+      release();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(t.log).toEqual(["fetch", "notify", "reload"]);
+      finish();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(t.log).toEqual(["fetch", "notify", "reload"]);
+    });
+
+    it("keeps the prepared shell for an automatic reload", async () => {
+      const remove = vi.fn();
+      vi.stubGlobal("caches", { delete: remove });
+      const t = setup({ served: shell("index-B.js"), prepare: async () => {} });
+      await t.c.check(true);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(t.log).toEqual(["fetch", "reload"]);
+      expect(remove).not.toHaveBeenCalled();
+    });
 
     it("waits quietly for preparation before reloading an idle page once", async () => {
       const { prepare, finish } = pendingPreparation();

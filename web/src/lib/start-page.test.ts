@@ -8,7 +8,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import type { OverviewEntry } from "./overview-cards";
 import type { SidebarPrefs } from "./sidebar-pages";
 
-// start-page listens to two event types. The mock below keeps that boundary without rebuilding store's entire module
+// The mock below keeps the hub event boundary without rebuilding store's entire module
 // graph on every simulated reload; the rest of start-page, sidebar-pages and overview-cards stays real.
 const hubListeners = vi.hoisted(() => new Map<string, Set<(msg: Record<string, unknown>) => void>>());
 let features: string[] = [];
@@ -258,6 +258,112 @@ describe("the hub's choice", () => {
 
 describe("sidebar entry visibility", () => {
   const capable = { features: ["navigation_sidebar_visibility_v1", "navigation_sidebar_visibility_v2"] };
+
+  function advertise(next = capable.features) {
+    features = next;
+    Socket.last.push({ type: "features_changed", features });
+  }
+
+  it.each([
+    [503, []], [503, capable.features], [404, []],
+  ] as const)("keeps cached visibility after a %i with hello features %j and reads it once on recovery", async (status, initial) => {
+    const client = await load();
+    const pages = await loadPages();
+    pages.adoptSidebarEnabled(["home"]);
+    pages.adoptSidebarOmitted(["kb"]);
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json(status === 503 ? { code: "assistant_offline" } : {}, { status }));
+    await client.hello({ features: initial });
+    expect([...pages.getSidebarEnabled()]).toEqual(["home"]);
+    expect([...pages.getSidebarOmitted()]).toEqual(["kb"]);
+    hub = { pages: { shown: ["inbox"] }, sidebar_enabled: ["inbox"], sidebar_omitted: [] };
+    advertise();
+    advertise();
+    await flush();
+    advertise();
+    await flush();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(client.startPageSynced()).toBe(true);
+    expect([...pages.getSidebarEnabled()]).toEqual(["inbox"]);
+    expect(pages.getSidebarOmitted().size).toBe(0);
+    const layout = pages.arrangeSections([{ k: "inbox" }], pages.getSidebarPrefs(), pages.getSidebarOmitted(), pages.getSidebarEnabled());
+    expect(layout.sections[0].pages).toEqual([{ k: "inbox" }]);
+    expect(puts).toEqual([]);
+  });
+
+  it("keeps edits local after a missing route and merges them when the route appears", async () => {
+    const client = await load();
+    const pages = await loadPages();
+    hub = "missing";
+    await client.hello();
+    pages.setPageShown("kb", true);
+    await flush();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    hub = { pages: { shown: ["home"] } };
+    advertise();
+    await flush();
+    expect(pages.getSidebarPrefs().shown).toEqual(["home", "kb"]);
+    expect(puts).toEqual([{ pages: pages.getSidebarPrefs() }]);
+  });
+
+  it("reads newly advertised visibility after a successful legacy read, without repeating it for unrelated features", async () => {
+    const client = await load();
+    const pages = await loadPages();
+    await client.hello();
+    hub = { sidebar_omitted: ["kb"] };
+    advertise(["navigation_sidebar_visibility_v1"]);
+    await flush();
+    expect([...pages.getSidebarOmitted()]).toEqual(["kb"]);
+    hub.sidebar_enabled = ["home"];
+    advertise();
+    await flush();
+    advertise([...capable.features, "navigation_tabs"]);
+    await flush();
+    expect([...pages.getSidebarEnabled()]).toEqual(["home"]);
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([200, 503])("coalesces features during a pending %i read and replays queued edits on the recovered arrangement", async (status) => {
+    const client = await load();
+    const pages = await loadPages();
+    let answer!: (response: Response) => void;
+    vi.mocked(fetch).mockReturnValueOnce(new Promise<Response>((resolve) => { answer = resolve; }));
+    await client.hello(status === 503 ? capable : {});
+    pages.setPageShown("kb", true);
+    advertise();
+    advertise();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    hub = { pages: { shown: ["home"] }, sidebar_enabled: ["home", "kb"] };
+    answer(Response.json(status === 503 ? { code: "assistant_offline" } : { pages: { shown: ["inbox"] } }, { status }));
+    await flush();
+    expect(puts).toEqual([{ pages: { order: [], shown: ["home", "kb"], hidden: [] } }]);
+    expect(pages.getSidebarPrefs().shown).toEqual(["home", "kb"]);
+    expect([...pages.getSidebarEnabled()]).toEqual(["home", "kb"]);
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
+  it("ignores a late feature read after the default manager or sign-in changes", async () => {
+    const client = await load();
+    const pages = await loadPages();
+    const { setRosterDefault } = await import("./manager-choice");
+    await client.hello();
+    let answer!: (response: Response) => void;
+    vi.mocked(fetch).mockReturnValueOnce(new Promise<Response>((resolve) => { answer = resolve; }));
+    advertise();
+    await flush();
+    hub = { sidebar_enabled: ["home"] };
+    setRosterDefault("next");
+    await flush();
+    answer(Response.json({ sidebar_enabled: ["kb"] }));
+    await flush();
+    Socket.last.push({ type: "navigation", manager: "assistant", sidebar_enabled: ["kb"] });
+    expect([...pages.getSidebarEnabled()]).toEqual(["home"]);
+    localStorage.setItem("persona.token", "other-token");
+    advertise([]);
+    advertise();
+    await flush();
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(pages.getSidebarEnabled().size).toBe(0);
+  });
 
   it("keeps placement, start and browser-only choices independent of the hub mask across pushes and reloads", async () => {
     const pages = { order: ["inbox"], shown: ["inbox"], hidden: ["kb"], future: { mode: 2 } };

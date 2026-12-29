@@ -11,7 +11,7 @@ import { api, ApiError } from "./api";
 import { stripBase } from "./base";
 import { hasSlots, useExtensionPlacesLoaded } from "./extension-slots";
 import { feedCacheScope } from "./feed-cache";
-import { useChosenManager } from "./manager-choice";
+import { defaultManager, onDefaultManager, useChosenManager } from "./manager-choice";
 import { NAV_PAGES } from "./persona-nav";
 import { adoptOverview, getOverviewPrefs, isSection, keepSections, noteOverviewKept, noteSectionsLocal, onOverviewSaved, overviewChosen, overviewElsewhere, overviewKept, readOverview, sectionsLocal, type CardEntry, type SectionEntry } from "./overview-cards";
 import { adoptSidebarEnabled, adoptSidebarOmitted, adoptSidebarPrefs, chosen, getSidebarEnabled, getSidebarOmitted, getSidebarPrefs, onSidebarPrefsSaved, readPrefs, type SidebarEdit } from "./sidebar-pages";
@@ -206,7 +206,7 @@ function sendSidebar() {
 onSidebarPrefsSaved((_pages, edit) => {
   ownSidebar();
   editsSidebar++;
-  if (synced === false) return;
+  // A 404 blocks sends, but keep the edit for a manager that later offers the route.
   pendingSidebar.push(edit);
   readingSidebar?.push(edit);
   unsent = true;
@@ -384,6 +384,14 @@ function hubOverview(v: unknown[]) {
   if (!sendingOverview) settleOverview();
 }
 
+function sidebarVisibilityVersion(features: unknown) {
+  if (!Array.isArray(features)) return 0;
+  return hasSidebarVisibilityV2(features) ? 2 : hasSidebarVisibility(features) ? 1 : 0;
+}
+let visibility = 0;
+let readFailed = false;
+let featuresDuringRead = false;
+
 // The hub's choices, read at every hello that did not resume (a resumed one gets the pushes it missed) and pushed on
 // each change. A hub that never stored one is handed the one this browser kept while there was no record. A read a
 // later hello or another sign-in overtook is left to that one, every field of it and any hand-over.
@@ -391,17 +399,42 @@ onHubEvent("hello", (msg) => {
   helloScope = feedCacheScope();
   ownSidebar();
   getSidebarPrefs();
+  visibility = sidebarVisibilityVersion(msg.features);
   if (isResumed(msg)) return;
+  startNavigation();
+});
+onDefaultManager((was) => {
+  if (was.id !== defaultManager() && helloScope === feedCacheScope()) startNavigation();
+});
+function startNavigation() {
   // what the hub pushed before it does not come again: its read stands for it; and another sign-in's work is over
   ownOverview();
-  const hello = ++helloOverview;
-  const scope = feedCacheScope();
-  const overtaken = () => hello !== helloOverview || scope !== feedCacheScope();
+  helloOverview++;
   heardOverview = [];
   answeredOverview = [];
   heardSidebar = [];
   answeredSidebar = [];
   looseSidebar = false;
+  readNavigation();
+}
+
+// The default manager may connect after hello. A feature update on the same socket must not
+// reset outstanding writes or their pushes. Coalesce updates that race the current read.
+onHubEvent("features_changed", (msg) => {
+  if (helloScope !== feedCacheScope()) return;
+  const before = visibility;
+  visibility = sidebarVisibilityVersion(msg.features);
+  if (readingSidebar) featuresDuringRead = true;
+  else if (readFailed || visibility > before) readNavigation();
+});
+
+function readNavigation() {
+  const hello = helloOverview;
+  const scope = feedCacheScope();
+  const overtaken = () => hello !== helloOverview || scope !== feedCacheScope();
+  const requested = visibility;
+  featuresDuringRead = false;
+  const start = current;
   const edits = sendingOverview ? -1 : editsOverview;
   const version = overviewVersion();
   const sidebarEdits = editsSidebar;
@@ -413,12 +446,16 @@ onHubEvent("hello", (msg) => {
   api<{ start?: string; pages?: unknown; sidebar_omitted?: unknown; sidebar_enabled?: unknown; overview?: unknown }>("/navigation", { dedupe: false }).then(
     (r) => {
       if (overtaken()) return;
+      if (visibility > requested) return readNavigation();
+      readFailed = false;
       noteStartPageSynced();
       if (omissions === getSidebarOmitted()) adoptSidebarOmitted(r.sidebar_omitted);
       if (enabledPages === getSidebarEnabled()) adoptSidebarEnabled(r.sidebar_enabled);
       const handover: Record<string, unknown> = {};
-      if (typeof r.start === "string") keepStartPage(r.start);
-      else if (current) handover.start = current;
+      if (start === current) {
+        if (typeof r.start === "string") keepStartPage(r.start);
+        else if (current) handover.start = current;
+      }
       const replay = readingSidebar ?? [];
       readingSidebar = null;
       const freshSidebar = sidebarVersion === pushedSidebar;
@@ -440,26 +477,28 @@ onHubEvent("hello", (msg) => {
     },
     (e) => {
       if (overtaken()) return;
+      if (featuresDuringRead) return readNavigation();
+      readFailed = true;
+      // A missing route still means browser-only edits, but says nothing about cached visibility.
       noteStartPageSynced(e);
-      if (synced === false && omissions === getSidebarOmitted()) adoptSidebarOmitted([]);
-      if (synced === false && enabledPages === getSidebarEnabled()) adoptSidebarEnabled([]);
       readingSidebar = null;
       if (unsent) sendSidebar();
     },
   );
-});
+}
 onHubEvent("navigation", (msg) => {
+  if (helloScope !== feedCacheScope() || (msg.manager && msg.manager !== defaultManager())) return;
   if (typeof msg.start === "string") keepStartPage(msg.start);
   ownSidebar();
-  if (Array.isArray(msg.sidebar_omitted) && helloScope === feedCacheScope()) {
+  if (Array.isArray(msg.sidebar_omitted)) {
     omissionVersion++;
     adoptSidebarOmitted(msg.sidebar_omitted);
   }
-  if (Array.isArray(msg.sidebar_enabled) && helloScope === feedCacheScope()) {
+  if (Array.isArray(msg.sidebar_enabled)) {
     enabledVersion++;
     adoptSidebarEnabled(msg.sidebar_enabled);
   }
-  if (msg.pages && helloScope === feedCacheScope()) {
+  if (msg.pages) {
     pushedSidebar++;
     if (!sending && !answeredSidebar.length) adoptSidebarPrefs(mergeSidebar(msg.pages));
     else {
@@ -467,8 +506,7 @@ onHubEvent("navigation", (msg) => {
       if (!sending) settleSidebar();
     }
   }
-  // not one the earlier sign-in's socket passed on before this one's hello
-  if (Array.isArray(msg.overview) && helloScope === feedCacheScope()) {
+  if (Array.isArray(msg.overview)) {
     pushedOverview++;
     hubOverview(msg.overview);
   }

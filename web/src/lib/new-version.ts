@@ -185,18 +185,23 @@ export function newVersionChecker(deps: NewVersionDeps) {
   let prepared = false;
   let told = false;
   let gone = false;
-  const reloadNow = () => {
+  const reloadNow = (manual = false) => {
     if (gone) return;
     gone = true;
-    setBuildWaiting(false);
-    deps.reload();
+    const reload = () => {
+      setBuildWaiting(false);
+      deps.reload();
+    };
+    // The button bypasses preparation, so the worker may still have the previous build.
+    if (manual) reloadClearingShell(reload, "new-build-ready");
+    else reload();
   };
   const tick = () => {
     if (!target || target === "unavailable" || gone || checking || clientCompatRefusal()) return;
     const calm = deps.calm();
     if (!told && (deps.gate || !mayReload(calm))) {
       told = true;
-      deps.notify(reloadNow, calm.held);
+      deps.notify(() => reloadNow(true), calm.held);
     }
     if (!prepared || gone) return;
     if (!deps.gate) {
