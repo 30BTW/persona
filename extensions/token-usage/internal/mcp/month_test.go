@@ -76,13 +76,18 @@ func TestMonthToDateBoundaries(t *testing.T) {
 
 func checkMonthWindow(t *testing.T, name, utc, start, end string, days int) {
 	t.Helper()
+	checkCalendarWindow(t, loc, name, utc, start, end, days)
+}
+
+func checkCalendarWindow(t *testing.T, zone *time.Location, name, utc, start, end string, days int) {
+	t.Helper()
 	t.Run(utc, func(t *testing.T) {
 		now, err := time.Parse(time.RFC3339, utc)
 		if err != nil {
 			t.Fatal(err)
 		}
 		reads := 0
-		s := server{st: store.Open(""), loc: loc, now: func() time.Time {
+		s := server{st: store.Open(""), loc: zone, now: func() time.Time {
 			reads++
 			return now
 		}}
@@ -90,7 +95,7 @@ func checkMonthWindow(t *testing.T, name, utc, start, end string, days int) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if reads != 1 || len(r.Trend) != days || r.Trend[0].Date != start || r.Trend[days-1].Date != end {
+		if reads != 1 || len(r.Trend) != days || r.Trend[0].Date != start || r.Trend[days-1].Date != end || r.RecordedDays != 0 {
 			t.Fatalf("clock reads %d, wrong trend %v", reads, r.Trend)
 		}
 	})
@@ -164,7 +169,7 @@ func TestLastMonthBoundaries(t *testing.T) {
 	checkMonthWindow(t, "last_month", "2025-12-31T16:00:00Z", "2025-12-01", "2025-12-31", 31)
 }
 
-func TestMonthToDateDiscovery(t *testing.T) {
+func TestCalendarRangeDiscovery(t *testing.T) {
 	st, bf := fixture(t)
 	res := call(t, st, bf, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`+"\n")
 	var found []string
@@ -172,11 +177,10 @@ func TestMonthToDateDiscovery(t *testing.T) {
 		tool := entry.(map[string]any)
 		props := tool["inputSchema"].(map[string]any)["properties"].(map[string]any)
 		if field, ok := props["range"].(map[string]any); ok && slices.Contains(field["enum"].([]any), "month_to_date") {
-			if !slices.Contains(field["enum"].([]any), "yesterday") {
-				t.Errorf("%s missing yesterday", tool["name"])
-			}
-			if !slices.Contains(field["enum"].([]any), "last_month") {
-				t.Errorf("%s missing last_month", tool["name"])
+			for _, name := range []any{"yesterday", "last_month", "week_to_date", "last_week"} {
+				if !slices.Contains(field["enum"].([]any), name) {
+					t.Errorf("%s missing %s", tool["name"], name)
+				}
 			}
 			found = append(found, tool["name"].(string))
 		}

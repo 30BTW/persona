@@ -14,6 +14,8 @@ import (
 
 const (
 	yesterday   = "yesterday"
+	weekToDate  = "week_to_date"
+	lastWeek    = "last_week"
 	monthToDate = "month_to_date"
 	lastMonth   = "last_month"
 )
@@ -25,11 +27,11 @@ var (
 )
 
 func calendarReport(name string) bool {
-	return name == yesterday || name == monthToDate || name == lastMonth
+	return name == yesterday || name == weekToDate || name == lastWeek || name == monthToDate || name == lastMonth
 }
 
 // readUsage takes one clock reading so a rollover cannot change the end date
-// between choosing the length of the month and reading the snapshot.
+// between choosing the reporting window and reading the snapshot.
 func (s *server) readUsage(name string, fields map[string]*string) (usage.Range, error) {
 	// A map preserves case. A misspelled or null field must never silently
 	// broaden the request to all computers, models or launchers.
@@ -62,6 +64,13 @@ func (s *server) readUsage(name string, fields map[string]*string) (usage.Range,
 		days = 7
 	case "30d":
 		days = 30
+	case weekToDate:
+		days = budget.DaysSinceMonday(end) + 1
+	case lastWeek:
+		// Find the Sunday before this Monday by local date, even across a clock change.
+		sunday := end.Day() - budget.DaysSinceMonday(end) - 1
+		end = time.Date(end.Year(), end.Month(), sunday, 12, 0, 0, 0, s.loc)
+		days = 7
 	case monthToDate:
 		days = end.Day()
 	case lastMonth:
@@ -70,7 +79,7 @@ func (s *server) readUsage(name string, fields map[string]*string) (usage.Range,
 		end = time.Date(end.Year(), end.Month(), 0, 12, 0, 0, 0, s.loc)
 		days = end.Day()
 	default:
-		return usage.Range{}, fmt.Errorf("range must be today, yesterday, 7d, 30d, month_to_date or last_month")
+		return usage.Range{}, fmt.Errorf("range must be today, yesterday, 7d, 30d, week_to_date, last_week, month_to_date or last_month")
 	}
 	var r usage.Range
 	err := s.st.View(func(st *store.State) error {
@@ -96,7 +105,8 @@ func (s *server) period(name string, r usage.Range, fields map[string]*string, r
 	if fields != nil {
 		out["filter"] = fields
 	}
-	if name == yesterday || name == lastMonth || fields != nil || rankBy == "day" {
+	// Preserve the original month_to_date reply for unfiltered group rankings and summaries.
+	if (calendarReport(name) && name != monthToDate) || fields != nil || rankBy == "day" {
 		out["recorded_days"] = r.RecordedDays
 	}
 	return out

@@ -1,6 +1,6 @@
 ---
 name: token-usage
-description: Use Token Usage to answer questions about token counts by model, computer, launcher or day, including the leading model this month or last month and which groups account for changes. Check remaining budgets, pace forecasts and projected exhaustion, and manage daily or weekly limits when asked.
+description: Use Token Usage to answer questions about token counts by model, computer, launcher or day, including weekly and monthly leaders and which groups account for changes. Check remaining budgets, pace forecasts and projected exhaustion, and manage daily or weekly limits when asked.
 ---
 
 # Token usage
@@ -18,6 +18,18 @@ For a short ranking, use `usage_top` with the same range. Keep any requested fil
 If `recorded_days` is zero, say there are no matching records. Records can be
 incomplete. If the command lacks this range, say so. Never use today's ranking
 or a ranking of changes to identify yesterday's leaders.
+
+## This week or last week
+
+For “Which model used the most tokens this week?”, call `usage_summary` with
+`{"range":"week_to_date","group_by":"model"}`. Give the total `token_count` and
+all models tied for first. The week starts on Monday, like a weekly budget.
+For last week, use `last_week` (previous Monday through Sunday). For a short
+list, use `usage_top` with the same range and any requested filters.
+
+Give the inclusive dates, `time_zone` and `recorded_days`. Records can be
+incomplete. If no dates match, say so without naming a leader. If the range
+is unavailable, explain that limitation. A rolling `7d` can cross a budget reset.
 
 ## This month or last month
 

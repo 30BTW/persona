@@ -29,13 +29,17 @@ type periodWindow struct {
 	resetsOn    string    // first date of the next period
 }
 
+// DaysSinceMonday counts calendar days since the weekly reset in date's time zone.
+func DaysSinceMonday(date time.Time) int {
+	return (int(date.Weekday()) + 6) % 7
+}
+
 func periodFor(now time.Time, loc *time.Location, span string) periodWindow {
 	y, m, d := now.In(loc).Date()
 	date := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
 	start, days := date, 1
 	if span == Weekly {
-		sinceMonday := (int(date.Weekday()) + 6) % 7
-		start, days = date.AddDate(0, 0, -sinceMonday), 7
+		start, days = date.AddDate(0, 0, -DaysSinceMonday(date)), 7
 	}
 	end := start.AddDate(0, 0, days)
 	startInstant := localDateStart(start.Year(), start.Month(), start.Day(), loc)
