@@ -541,7 +541,7 @@ func (h *Hub) hubDeviceRelayCallOrigin(ctx context.Context, from, extID string, 
 		h.mu.Unlock()
 	}()
 
-	if err := h.dispatchDeviceRelayCall(ctx, callID, pending, deviceRelayCallFrame{Type: deviceRelayFrameCall, Channel: p.Channel, CallID: pending.wireID, DeadlineMs: deadlineMs, OriginBinding: frameOrigin, Payload: wire.DeviceRelayPayload(payload)}); err != nil {
+	if err := h.dispatchDeviceRelayCall(ctx, callID, pending, deviceRelayCallFrame{Type: deviceRelayFrameCall, Channel: p.Channel, CallID: pending.wireID, DeadlineMs: deadlineMs, OriginBinding: frameOrigin, Payload: payload}); err != nil {
 		return wire.DeviceRelayCallResult{}, err
 	}
 	return h.waitDeviceRelayCall(ctx, callID, pending, timeoutMs, originSupport)

@@ -2,12 +2,15 @@ package extwire
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/rpc"
 	"pgregory.net/rapid"
 )
 
@@ -295,6 +298,95 @@ func TestParseDeviceRelayParamsAndDeviceLess(t *testing.T) {
 	if !DeviceRelayDeviceLess(false, false, wire.DeviceRelayDevice{DeviceID: "b", LastSeen: now.Add(time.Second)}, wire.DeviceRelayDevice{DeviceID: "a", LastSeen: now}) {
 		t.Fatal("newer last_seen must sort first")
 	}
+}
+
+func TestParseDeviceRelayCallPayloadValidation(t *testing.T) {
+	t.Run("normal object preserves typed payload and marshals in outbound frame", func(t *testing.T) {
+		call, err := ParseDeviceRelayCallParams([]byte(`{"device_id":"dev_a","channel":"alpha","payload": {"op":"ping","nested":{"ok":true}} }`), nil, 128, 15000, 1000, 60000, 512<<10)
+		if err != nil {
+			t.Fatalf("parse valid object payload: %v", err)
+		}
+		var typed wire.DeviceRelayPayload = call.Payload
+		if string(typed) != `{"op":"ping","nested":{"ok":true}}` {
+			t.Fatalf("payload = %q, want compact trimmed object", string(typed))
+		}
+		encoded, err := json.Marshal(DeviceRelayCallFrame{
+			Type:       DeviceRelayFrameCall,
+			Channel:    call.Channel,
+			CallID:     "dr_typed",
+			DeadlineMs: call.DeadlineMs,
+			Payload:    call.Payload,
+		})
+		if err != nil {
+			t.Fatalf("marshal outbound frame: %v", err)
+		}
+		var decoded struct {
+			Payload struct {
+				Op     string `json:"op"`
+				Nested struct {
+					OK bool `json:"ok"`
+				} `json:"nested"`
+			} `json:"payload"`
+		}
+		if err := json.Unmarshal(encoded, &decoded); err != nil {
+			t.Fatalf("unmarshal outbound frame: %v", err)
+		}
+		if decoded.Payload.Op != "ping" || !decoded.Payload.Nested.OK {
+			t.Fatalf("decoded frame payload = %+v, want op=ping nested.ok=true", decoded.Payload)
+		}
+	})
+
+	for _, tc := range []struct {
+		name string
+		raw  string
+	}{
+		{name: "omitted payload defaults to empty object", raw: `{"device_id":"dev_a","channel":"alpha"}`},
+		{name: "null payload defaults to empty object", raw: `{"device_id":"dev_a","channel":"alpha","payload":null}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			call, err := ParseDeviceRelayCallParams([]byte(tc.raw), nil, 128, 15000, 1000, 60000, 512<<10)
+			if err != nil {
+				t.Fatalf("parse empty payload: %v", err)
+			}
+			if string(call.Payload) != "{}" {
+				t.Fatalf("payload = %q, want {}", string(call.Payload))
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name     string
+		raw      string
+		maxBytes int
+	}{
+		{name: "array payload rejected", raw: `{"device_id":"dev_a","channel":"alpha","payload":[1,2]}`, maxBytes: 512 << 10},
+		{name: "string payload rejected", raw: `{"device_id":"dev_a","channel":"alpha","payload":"hello"}`, maxBytes: 512 << 10},
+		{name: "number payload rejected", raw: `{"device_id":"dev_a","channel":"alpha","payload":42}`, maxBytes: 512 << 10},
+		{name: "boolean payload rejected", raw: `{"device_id":"dev_a","channel":"alpha","payload":true}`, maxBytes: 512 << 10},
+		{name: "malformed json payload rejected", raw: `{"device_id":"dev_a","channel":"alpha","payload":{"x":}}`, maxBytes: 512 << 10},
+		{name: "oversized payload rejected", raw: `{"device_id":"dev_a","channel":"alpha","payload":{"k":"0123456789"}}`, maxBytes: 12},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := ParseDeviceRelayCallParams([]byte(tc.raw), nil, 128, 15000, 1000, 60000, tc.maxBytes)
+			if err == nil {
+				t.Fatalf("expected invalid_params error for %s", tc.name)
+			}
+			var rpcErr *rpc.Error
+			if !errors.As(err, &rpcErr) || rpcErr.Code != "invalid_params" {
+				t.Fatalf("error = %v, want rpc invalid_params", err)
+			}
+		})
+	}
+
+	t.Run("normalize rejects invalid json object syntax", func(t *testing.T) {
+		if _, err := NormalizeDeviceRelayObject(json.RawMessage(`{"broken":`), 1024, true); err == nil {
+			t.Fatal("expected error for malformed JSON object")
+		}
+		got, err := NormalizeDeviceRelayObject(json.RawMessage("   "), 1024, true)
+		if err != nil || string(got) != "{}" {
+			t.Fatalf("blank payload with defaultEmpty = (%q, %v), want ({}, nil)", string(got), err)
+		}
+	})
 }
 
 func TestDeviceRelayAutoCancelOrigin(t *testing.T) {

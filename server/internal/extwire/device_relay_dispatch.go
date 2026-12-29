@@ -155,7 +155,7 @@ type ParsedDeviceRelayCall struct {
 	CallID        wire.DeviceRelayCallID
 	TimeoutMs     int
 	DeadlineMs    int
-	Payload       json.RawMessage
+	Payload       wire.DeviceRelayPayload
 	OriginBinding *wire.DeviceRelayOriginRequest
 }
 
@@ -188,7 +188,7 @@ func ParseDeviceRelayCallParams(raw json.RawMessage, origin *wire.DeviceRelayOri
 	if len(callID) > maxFieldBytes {
 		return ParsedDeviceRelayCall{}, &rpc.Error{Code: "invalid_params", Message: "call_id too long"}
 	}
-	return ParsedDeviceRelayCall{DeviceID: wireids.DeviceID(rawDeviceID), Channel: p.Channel, CallID: wire.DeviceRelayCallID(callID), TimeoutMs: timeoutMs, DeadlineMs: deadlineMs, Payload: payload, OriginBinding: p.OriginBinding}, nil
+	return ParsedDeviceRelayCall{DeviceID: wireids.DeviceID(rawDeviceID), Channel: p.Channel, CallID: wire.DeviceRelayCallID(callID), TimeoutMs: timeoutMs, DeadlineMs: deadlineMs, Payload: wire.DeviceRelayPayload(payload), OriginBinding: p.OriginBinding}, nil
 }
 
 // ParsedDeviceRelayCancel is a validated device relay cancel request.
