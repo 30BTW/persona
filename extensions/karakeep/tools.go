@@ -26,6 +26,7 @@ var readTools = []tool{
 		InputSchema: map[string]any{"type": "object", "required": []string{"id"}, "properties": map[string]any{"id": map[string]any{"type": "string", "minLength": 1, "maxLength": 128}}}},
 	{Name: "karakeep_lists", Description: "List Karakeep manual/smart lists for destination context and organizing reading. Does not create or modify lists.",
 		InputSchema: map[string]any{"type": "object", "properties": map[string]any{}}},
+	tagsTool,
 }
 
 var actionTools = []tool{
@@ -64,7 +65,12 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		ctx = context.Background()
 	}
 	c, _, _ := a.deps()
+	if c.base == "" || c.token == "" {
+		return "", errNotConfigured
+	}
 	switch name {
+	case "karakeep_tags":
+		return a.callTagsTool(ctx, c, raw)
 	case "karakeep_bookmarks":
 		var in bookmarksArgs
 		if err := decodeStrictObject(raw, maxArgsBytes, &in, "query", "cursor", "limit"); err != nil {

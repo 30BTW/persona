@@ -30,6 +30,7 @@ const (
 )
 
 var (
+	errNotConfigured     = errors.New("Karakeep API key is not configured")
 	errToken             = errors.New("Karakeep rejected the API key; replace it in extension settings")
 	errUnavailable       = errors.New("Karakeep could not be reached; try again later")
 	errNotFound          = errors.New("Karakeep could not find that bookmark")
@@ -216,7 +217,7 @@ func sanitizeTransportError(ctx context.Context, err error, token string) error 
 
 func (c *client) do(ctx context.Context, method, path string, query url.Values, in, out any) error {
 	if c == nil || c.base == "" || c.token == "" {
-		return errors.New("Karakeep API key is not configured")
+		return errNotConfigured
 	}
 	if !validAPIKey(c.token) {
 		return errToken
