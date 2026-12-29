@@ -4,11 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/cliwire"
 
+	"github.com/nwverse/persona/server/internal/assistant/inboxsend"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/mailwire"
@@ -110,37 +110,17 @@ func inboxSendOutcome(err error) string {
 	return ""
 }
 
-// replyMail answers a mail from the account that received it.
+// replyMail answers a mail from the account that received it. A message over the mail service's size limit is
+// answered from its bounded summary instead, keeping the recipient and thread; without one its oversize error is
+// returned for the send refusal to name.
 func (h *Manager) replyMail(ctx context.Context, ref assistantwire.InboxMailRef, text string) error {
 	if h.mail == nil {
 		return errCannotReply
 	}
-	orig, err := h.mail.GetMessage(ctx, ref.AccountID, ref.UID, ref.Mailbox)
-	if err != nil {
-		return err
-	}
-	return h.mail.Send(ctx, mailReply(h.userLang(), ref.AccountID, orig, text))
+	return inboxsend.ReplyMail(ctx, h.mail, h.userLang(), ref.AccountID, ref.UID, ref.Mailbox, text)
 }
 
 // mailReply is a reply to orig: Re: subject, threading headers, the original quoted below.
 func mailReply(lang i18n.Lang, accountID string, orig *mailwire.MailMessage, text string) mailwire.SendRequest {
-	subject := orig.Subject
-	if !strings.HasPrefix(strings.ToLower(subject), "re:") {
-		subject = "Re: " + subject
-	}
-	refs := append(append([]string{}, orig.References...), orig.MessageID.String())
-	var quoted []string
-	for i, l := range strings.Split(orig.Text, "\n") {
-		if i >= 40 {
-			break
-		}
-		quoted = append(quoted, "> "+l)
-	}
-	from := orig.From.Name
-	if from == "" {
-		from = orig.From.Email
-	}
-	body := text + "\n\n" + i18n.T(lang, "hub-inbox.reply_attribution", i18n.Args{"date": orig.Date, "from": from}) + "\n" + strings.Join(quoted, "\n")
-	return mailwire.SendRequest{AccountID: mailwire.MailAccountID(accountID), To: []mailwire.Address{orig.From}, Subject: subject, Text: body,
-		InReplyTo: orig.MessageID.String(), References: mailwire.MessageIDs(strings.Join(refs, " "))}
+	return inboxsend.MailReply(lang, accountID, orig, text)
 }

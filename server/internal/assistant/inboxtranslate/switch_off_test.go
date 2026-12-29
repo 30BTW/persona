@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -19,15 +20,28 @@ import (
 // switchHost is translation's Host over a models component of its own and a model server that counts its requests.
 type switchHost struct {
 	failingFingerprintHost
-	calls atomic.Int32
-	reads atomic.Int32    // the mails read to be translated
-	kept  MailTranslation // the translation the inbox item keeps
-	gate  chan struct{}   // when set, a reply's request waits until it closes
-	asked chan struct{}   // told of each such request
+	calls      atomic.Int32
+	reads      atomic.Int32    // the mails read to be translated
+	kept       MailTranslation // the translation the inbox item keeps
+	gate       chan struct{}   // when set, a reply's request waits until it closes
+	asked      chan struct{}   // told of each such request
+	mailErr    error           // when set, MailBody fails with it
+	failMu     sync.Mutex
+	failStatus int    // when nonzero, the model server answers this HTTP status
+	failBody   string // body the model server answers with failStatus
+}
+
+func (h *switchHost) failModel(status int, body string) {
+	h.failMu.Lock()
+	defer h.failMu.Unlock()
+	h.failStatus, h.failBody = status, body
 }
 
 func (h *switchHost) MailBody(context.Context, assistantwire.InboxMailRef) (assistantwire.InboxMailMessage, error) {
 	h.reads.Add(1)
+	if h.mailErr != nil {
+		return assistantwire.InboxMailMessage{}, h.mailErr
+	}
 	return assistantwire.InboxMailMessage{Subject: "Subject", Text: "Body"}, nil
 }
 
@@ -44,6 +58,16 @@ func newSwitchHost(t *testing.T) (*Component, *switchHost) {
 	h := &switchHost{kept: MailTranslation{Subject: "主题", Text: "正文", ModelFingerprint: "another model's"}}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h.calls.Add(1)
+		h.failMu.Lock()
+		failStatus, failBody := h.failStatus, h.failBody
+		h.failMu.Unlock()
+		if failStatus != 0 {
+			w.WriteHeader(failStatus)
+			if failBody != "" {
+				_, _ = w.Write([]byte(failBody))
+			}
+			return
+		}
 		var in struct {
 			Messages []struct {
 				Content string `json:"content"`

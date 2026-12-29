@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/answerlang"
+	"github.com/nwverse/persona/server/internal/assistant/inboxsend"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -66,9 +67,10 @@ type ReplyEvent struct {
 	Target string               `json:"target,omitempty"`
 	Blocks []translateBlockView `json:"blocks,omitempty"`
 	Suffix *string              `json:"suffix,omitempty"`
-	// Code, Error and RetryAfter say why the translation waits (wait) or stopped (error), as the JSON route would.
+	// Code, Error, Status and RetryAfter say why the translation waits (wait) or stopped (error), as the JSON route would.
 	Code       string `json:"code,omitempty"`
 	Error      string `json:"error,omitempty"`
+	Status     int    `json:"status,omitempty"`
 	RetryAfter int    `json:"retry_after,omitempty"`
 }
 
@@ -527,7 +529,7 @@ func (c *Component) failTranslation(ctx context.Context, j *replyTranslation, er
 	f := translateFailureOf(err)
 	code := cmp.Or(f.code, "internal")
 	c.host.Logf("translate: message: %s: %v", code, err)
-	ev := ReplyEvent{Type: "error", Code: code, RetryAfter: f.retryAfter}
+	ev := ReplyEvent{Type: "error", Code: code, Status: f.status, RetryAfter: f.retryAfter}
 	ev.Error, _ = apierr.LocalizedBody(f.status, f.code, f.words, i18n.From(ctx))["error"].(string)
 	c.finishTranslation(j, ev)
 }
@@ -663,6 +665,10 @@ type translateFailure struct {
 
 // translateFailureOf sorts a translation's error (writeTranslateError).
 func translateFailureOf(err error) translateFailure {
+	if inboxsend.MailTooLarge(err) || ai.HTTPStatus(err) == http.StatusRequestEntityTooLarge {
+		return translateFailure{status: http.StatusRequestEntityTooLarge, code: inboxsend.MailTooLargeCode(err),
+			words: i18n.ErrEnglish("inbox-errors.translation_too_large")}
+	}
 	var failure interface {
 		error
 		Code() string

@@ -10,6 +10,7 @@ import (
 
 	sdk "github.com/nwverse/persona/sdk/go/mailwire"
 	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/assistant/inboxsend"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/mailwire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -35,10 +36,7 @@ func (e codedError) Error() string { return e.remote.Message }
 func (e codedError) Code() string { return e.remote.Code }
 
 func (e codedError) HTTPStatus() int {
-	if e.Code() == "mail_account_unknown" {
-		return http.StatusNotFound
-	}
-	return http.StatusBadGateway
+	return inboxsend.MailStatusForCode(e.Code())
 }
 
 func (c *Client) Invoke(ctx context.Context, method string, in, out any) error {
@@ -54,10 +52,28 @@ func (c *Client) Invoke(ctx context.Context, method string, in, out any) error {
 	}
 	// Losing the worker after submitting an SMTP request is ambiguous.
 	// The Inbox ledger must never release the claim for an automatic retry.
-	if err != nil && method == "mail.reply" && remote == nil && !errors.Is(err, ErrUnavailable) {
+	if err != nil && method == "mail.reply" && remote == nil && !errors.Is(err, ErrUnavailable) &&
+		!inboxsend.MailTooLarge(err) && !errors.Is(err, rpc.ErrNotSent) && !errors.Is(err, rpc.ErrNotWritten) {
 		return errors.Join(mailwire.ErrMaybeSent, err)
 	}
 	return err
+}
+
+// publicErrorText is the fixed safe sentence an HTTP error body carries for code and status. It never
+// repeats an error's own words, which can hold upstream addresses, credentials, or mail body text.
+func publicErrorText(code string, status int) string {
+	switch code {
+	case inboxsend.CodeMailMessageTooLarge, inboxsend.CodeMailAttachmentTooLarge, inboxsend.CodeMailResponseTooLarge, inboxsend.CodeTooLarge:
+		return "The mail message is too large."
+	case "mail_account_unknown", "mail_account_missing":
+		return "The mail account is not available."
+	case "mail_account_exists":
+		return "The mail account already exists."
+	}
+	if text := http.StatusText(status); text != "" {
+		return text
+	}
+	return "mail service error"
 }
 
 func (c *Client) Handler() http.Handler {
@@ -81,7 +97,19 @@ func (c *Client) Handler() http.Handler {
 				http.NotFound(w, r)
 				return
 			}
-			http.Error(w, http.StatusText(http.StatusBadGateway), http.StatusBadGateway)
+			status := inboxsend.MailStatus(err)
+			code := inboxsend.MailCode(err)
+			if code == "" {
+				code = sdk.ErrorCode(err)
+			}
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			w.WriteHeader(status)
+			body := map[string]string{"error": publicErrorText(code, status)}
+			if code != "" {
+				body["code"] = code
+			}
+			_ = json.NewEncoder(w).Encode(body)
 			return
 		}
 		for _, key := range []string{"Content-Type", "Content-Disposition", "Content-Length", "Content-Range", "Accept-Ranges", "ETag", "Cache-Control", "X-Content-Type-Options", "Allow"} {
