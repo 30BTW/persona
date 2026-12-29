@@ -7,7 +7,7 @@
 import { useSyncExternalStore } from "react";
 import { t } from "../i18n";
 import { toast } from "../ui/atoms";
-import { api, ApiError, credentialOwner, enc, errorText } from "./api";
+import { api, ApiError, enc, errorText } from "./api";
 import type { InboxSuggestionAttempt, SuggestionAction } from "./inbox-events";
 import { actedText, actOnSuggestion, type AgentConfirmOptions } from "./inbox-suggestion-acts";
 import type { InboxStoredSources } from "./inbox-sources-wire";
@@ -15,10 +15,10 @@ import { itemHeaders, sameManager, stampedHeaders } from "./manager-choice";
 import type { OutboxImage } from "./outbox";
 import {
   beginList, droppedChanges, endList, historyNext, inboxLookupKey, isDone, itemKey, keepSameItems, keepStamp, listed,
-  patchItem, patchItems, pendingDone, pendingHandoffs, putMark, reloadInbox, replyHintsAfterRead, routesAsked, sameItem,
-  set, settleMark, STALE_ACTION_DAYS, state, storedItem, uncertainReplyKey, undoMarks, unsentReplies, withPending,
-  type DocRow, type DocStatus, type DoneCursor, type DoneMark, type DraftAgentOptions, type InboxHandoff, type InboxItem,
-  type InboxMuteOption, type InboxState, type InboxTriage,
+  patchItem, patchItems, pendingDone, pendingHandoffs, putMark, readCredentialOwner, reloadInbox, replyHintsAfterRead,
+  routesAsked, sameItem, set, settleMark, STALE_ACTION_DAYS, state, storedItem, uncertainReplyKey, undoMarks,
+  unsentReplies, withPending, type DocRow, type DocStatus, type DoneCursor, type DoneMark, type DraftAgentOptions,
+  type InboxHandoff, type InboxItem, type InboxMuteOption, type InboxState, type InboxTriage,
 } from "./inbox";
 
 /** An open item whose last activity (`updated_at`) is at least STALE_ACTION_DAYS old. Deliberately `updated_at`, not
@@ -99,14 +99,6 @@ function handoffImageKey(image: OutboxImage): [string, number, number] {
     handoffImageIds.set(image, id);
   }
   return [image.mime, image.data.length, id];
-}
-
-function readCredentialOwner(): string {
-  try {
-    return typeof credentialOwner === "function" ? credentialOwner() : "";
-  } catch {
-    return "";
-  }
 }
 
 /** "Hand to AI" to Persona's main conversation (docs/assistant/inbox.md "Item actions"): the item's manager sends text there
@@ -312,7 +304,11 @@ export async function loadOlderDone(managers: (string | undefined)[]): Promise<v
 }
 
 /** Only the Inbox view reads day counts and pages of a group. Keep its updates confined to Done. */
-export function updateDoneHistory(patch: Partial<Pick<InboxState, "doneDays" | "history" | "historyError" | "groupLoading" | "groupComplete">>) {
+export function updateDoneHistory(
+  patch: Partial<Pick<InboxState, "doneDays" | "history" | "historyError" | "groupLoading" | "groupComplete">>,
+  owner?: string,
+) {
+  if (owner !== undefined && owner !== readCredentialOwner()) return;
   set(patch);
 }
 
@@ -461,6 +457,7 @@ export async function suggestionAct(item: InboxItem, action: SuggestionAction, t
             version: s.version, status: "unknown", retryable: false, text: sentText, at: new Date().toISOString(), conversation: s.conversation,
           } } });
           if (!r.item || !reconcileSuggestionItem(current, r.item)) await readSuggestionItem(current);
+          if (owner !== readCredentialOwner()) return false;
         }
       } else if (r.item) {
         reconcileSuggestionItem(current, r.item);

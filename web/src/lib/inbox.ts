@@ -14,8 +14,7 @@ import { scoped, useScope } from "./current-assistant";
 import { currentRoster, initialRosterRead, useRoster } from "./managers";
 import { t } from "../i18n";
 import { useEffect, useRef, useSyncExternalStore } from "react";
-import { api, credentialOwner, enc, errorText, onCredentialChange } from "./api";
-import { credentialChangeTracker } from "./credential-change";
+import { api, credentialOwner, enc, errorText, onCredentialChange, subscribeCredentialOwner } from "./api";
 import { ListReadRetry } from "./read-backoff";
 import type { AgentMutes } from "./agent-groups";
 import { agentName } from "./agent-kind";
@@ -757,6 +756,7 @@ const inboxRetry = new ListReadRetry();
 const readDue = () => again || (hinted && !hidden() && !inboxRetry.waiting);
 const flush = () => { if (!inFlight && readDue()) void reloadInbox(); };
 let fullInbox = false;
+let resumeFull = false;
 let firstPage = false;
 let activeList: AbortController | undefined;
 
@@ -781,6 +781,7 @@ const DELTA_RETRY_MAX_MS = 60_000;
 let deltaRetry: { at: number; delay: number } | undefined;
 
 function start() {
+  const owner = readCredentialOwner();
   if (stopWatching) return;
   const tab = globalThis.document;
   const hint = () => {
@@ -800,17 +801,19 @@ function start() {
     return;
   }
   // Pushes and refresh hints share the pending baseline until it starts, including on explicit Inbox demand.
-  const owner = readCredentialOwner();
+  let done = false;
   let launch!: () => void;
   let cancel!: () => void;
   const promise = new Promise<void>((resolve) => {
     cancel = () => {
-      if (deferredRead?.cancel !== cancel) return;
-      deferredRead = undefined;
+      if (done) return;
+      done = true;
+      if (deferredRead?.cancel === cancel) deferredRead = undefined;
       resolve();
     };
     launch = () => {
-      if (deferredRead?.launch !== launch) return;
+      if (done || deferredRead?.launch !== launch) return;
+      done = true;
       deferredRead = undefined;
       if (owner !== readCredentialOwner()) {
         resolve();
@@ -828,6 +831,7 @@ function start() {
 /** The route announces demand before the lazy view mounts, even on a direct cold open. A search still asks
  *  for every row immediately. Never replace an already usable list with a smaller preview. */
 export function needInboxPage() {
+  readCredentialOwner();
   if (!fullInbox) {
     markInbox("route");
     firstPage = !state.loaded;
@@ -837,6 +841,8 @@ export function needInboxPage() {
 
 /** Keep the full list once a surface needs folded rows. */
 export function needFullInbox() {
+  readCredentialOwner();
+  resumeFull = true;
   if (fullInbox) return;
   fullInbox = true;
   // The shared GET detaches just this reader. A late result still has to pass the shape check below.
@@ -1010,12 +1016,23 @@ function readCredentialOwner(): string {
   }
 }
 
-let noteCredentialChange = () => true;
-try {
-  noteCredentialChange = credentialChangeTracker();
-} catch {
-  // Partial ./api test mocks may omit getToken.
+const subscribeOwner = (listener: (owner?: string) => void) => {
+  try {
+    if (typeof window !== "undefined" && typeof subscribeCredentialOwner === "function") {
+      return subscribeCredentialOwner(() => listener());
+    }
+    if (typeof onCredentialChange === "function") return onCredentialChange(listener);
+  } catch {
+    // Partial ./api test mocks may omit credential subscription hooks.
+  }
+  return () => {};
+};
+
+function useCredentialOwner(): string {
+  return useSyncExternalStore(subscribeOwner, readCredentialOwner, readCredentialOwner);
 }
+
+let observedOwner = readCredentialOwner();
 
 /** Clears all cross-credential inbox state and notifies subscribers so UI reflects the reset immediately. */
 function resetInboxState() {
@@ -1049,16 +1066,12 @@ function resetInboxState() {
   listeners.forEach((l) => l());
 }
 
-try {
-  if (typeof onCredentialChange === "function") {
-    onCredentialChange(() => {
-      if (!noteCredentialChange()) return;
-      resetInboxState();
-    });
-  }
-} catch {
-  // Partial ./api test mocks may omit onCredentialChange.
-}
+subscribeOwner((owner) => {
+  const next = owner || readCredentialOwner();
+  if (!next || next === observedOwner) return;
+  observedOwner = next;
+  resetInboxState();
+});
 
 /** The toast after a bulk request. */
 export function bulkMessage(action: BulkAction | boolean, r: BulkResult): string {
@@ -1177,8 +1190,14 @@ const subscribe = (l: () => void) => {
   };
 };
 
+function restartWatching() {
+  if (resumeFull && !fullInbox) needFullInbox();
+  else start();
+}
+
 export function useInbox<T>(select: (s: InboxState) => T, readList = true): T {
-  useEffect(() => { if (readList) start(); }, [readList]);
+  const owner = useCredentialOwner();
+  useEffect(() => { if (readList) restartWatching(); }, [readList, owner]);
   const last = useRef<{ v: T } | null>(null);
   const read = () => {
     const v = select(state);
@@ -1193,6 +1212,7 @@ export function useInbox<T>(select: (s: InboxState) => T, readList = true): T {
 /** Join startup's roster read before asking for an attention list. A known zero badge or an explicit
  *  absence of open handoffs avoids that read. Existing list and routed-item subscriptions stay live. */
 export function useInboxRoster(id: string, need?: "badge" | "handoffs") {
+  const owner = useCredentialOwner();
   const roster = useRoster();
   const manager = roster?.managers.find((m) => m.id === id && m.online && !m.installing);
   const read = need === "badge" ? manager?.inbox_unread_needs_you === undefined
@@ -1200,13 +1220,13 @@ export function useInboxRoster(id: string, need?: "badge" | "handoffs") {
   useEffect(() => {
     if (!read || roster !== currentRoster()) return;
     const pending = initialRosterRead();
-    if (!pending) return start();
+    if (!pending) return restartWatching();
     let live = true;
     void pending.then(() => {
-      if (live && !currentRoster()) start();
+      if (live && !currentRoster()) restartWatching();
     });
     return () => { live = false; };
-  }, [read, roster]);
+  }, [read, roster, owner]);
   return manager;
 }
 
@@ -1220,8 +1240,9 @@ export function useInboxBadge(readBadge = true): number | undefined {
 
 /** Tests only: back to an empty, unstarted list. */
 export function resetInboxForTests() {
+  resumeFull = false;
   resetInboxState();
-  noteCredentialChange();
+  observedOwner = readCredentialOwner();
 }
 
 // The list's state and the helpers that change it, for lib/inbox-more.ts only: the Inbox page's half, which loads with
@@ -1229,4 +1250,5 @@ export function resetInboxForTests() {
 export {
   type InboxState, state, set, patchItems, patchItem, listed, storedItem, keepStamp, withPending, replyHintsAfterRead,
   pendingDone, beginList, endList, putMark, settleMark, undoMarks, historyNext, routesAsked, pendingHandoffs,
+  readCredentialOwner,
 };

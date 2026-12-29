@@ -13,6 +13,7 @@ import {
   droppedChanges,
   inboxLookupKey,
   itemKey,
+  readCredentialOwner,
   reloadInbox,
   type BulkAction,
   type BulkResult,
@@ -52,6 +53,7 @@ async function bulkOne(action: BulkAction, targets: InboxItem[], manager: string
 }
 
 async function bulkBatches(targets: InboxItem[], send: (items: InboxItem[], manager?: string) => Promise<BulkResult>) {
+  const owner = readCredentialOwner();
   const byManager = new Map<string, InboxItem[]>();
   for (const it of targets) {
     const m = otherManager(it.manager) ?? "";
@@ -63,6 +65,7 @@ async function bulkBatches(targets: InboxItem[], send: (items: InboxItem[], mana
   return (await Promise.all([...byManager].map(async ([m, list]) => {
     const out: Sent[] = [];
     for (let i = 0; i < list.length; i += BULK_BATCH) {
+      if (owner !== readCredentialOwner()) break;
       const items = list.slice(i, i + BULK_BATCH);
       try {
         out.push({ items, ok: true, answer: await send(items, m || undefined) });
@@ -96,9 +99,11 @@ export function setAllDone(items: InboxItem[], action: BulkAction | boolean, und
 
 export async function retryFailedItems(targets: InboxItem[]): Promise<void> {
   if (!targets.length) return;
+  const owner = readCredentialOwner();
   const batches = await bulkBatches(targets, (items, manager) => api<BulkResult>("/inbox/bulk", {
     method: "POST", headers: itemHeaders(manager), json: { action: "retry", ids: items.map((item) => item.id) },
   }));
+  if (owner !== readCredentialOwner()) return;
   const totals = { queued: 0, unchanged: 0, skipped: 0, failed: 0 };
   for (const batch of batches) {
     if (!batch.ok) {
@@ -122,14 +127,17 @@ export async function retryFailedItems(targets: InboxItem[]): Promise<void> {
 /** "Move to folder…": files the item under `folder` by hand ("" in no folder), or hands it back to the model (null).
  *  Shown at once; a failure puts it back. Resolves to whether the hub took it. */
 export async function moveToFolder(item: InboxItem, folder: string | null): Promise<boolean> {
+  const owner = readCredentialOwner();
   const before = inboxWriteBridge.storedItem(item);
   if (!before) return false;
   inboxWriteBridge.patchItem(before, (it) => ({ ...it, folder: folder || undefined, folder_by: folder === null ? undefined : "user" }));
   try {
     const r = await api<InboxItem>(`${itemPath(item.id)}/folder`, { method: "PUT", json: { folder }, headers: itemRequest(before) });
+    if (owner !== readCredentialOwner()) return false;
     if (r?.id === item.id) replaceItem(inboxWriteBridge.keepStamp(r, before));
     return true;
   } catch (e) {
+    if (owner !== readCredentialOwner()) return false;
     inboxWriteBridge.patchItem(before, (it) => ({ ...it, folder: before.folder, folder_by: before.folder_by }));
     toast(t("lib-inbox.folder_failed", { error: errorText(e) }), "error");
     return false;
@@ -141,6 +149,7 @@ export async function moveToFolder(item: InboxItem, folder: string | null): Prom
  * at once ("Muted: <name>"), the hub keeps the mute and files them too; a failure puts them back.
  */
 export async function muteItem(item: InboxItem, o: InboxMuteOption): Promise<void> {
+  const owner = readCredentialOwner();
   const state = getInbox();
   const before = new Map([...state.history, ...state.items].map((it) => [inboxLookupKey(it), it]));
   for (const [key, it] of before) if (!muteCovers(item.source, o, it, item)) before.delete(key);
@@ -149,9 +158,11 @@ export async function muteItem(item: InboxItem, o: InboxMuteOption): Promise<voi
   inboxWriteBridge.patchItems((it) => before.has(inboxLookupKey(it)) ? { ...it, ...mark } : it);
   try {
     await api("/inbox/mutes", { method: "POST", json: { item_id: item.id, tag: o.tag }, headers: itemRequest(item) });
+    if (owner !== readCredentialOwner()) return;
     before.forEach((_, key) => inboxWriteBridge.settleMark(key, mark, true));
     toast(t("lib-inbox.muted", { name: o.name }), "ok");
   } catch (e) {
+    if (owner !== readCredentialOwner()) return;
     before.forEach((_, key) => inboxWriteBridge.settleMark(key, mark, false));
     inboxWriteBridge.undoMarks(before, true);
     toast(t("lib-inbox.mute_failed", { error: errorText(e) }), "error");
@@ -174,6 +185,7 @@ export async function saveInboxPolicy(
   twin: PolicyTwin,
   autoAgent: PolicyAutoAgent = "",
 ): Promise<InboxPolicy | null> {
+  const credOwner = readCredentialOwner();
   const { option: o, source } = target;
   const owner = { manager: target.manager ?? target.item?.manager };
   const before = new Map(tier ? getInbox().items.filter((it) => policyReaches(source, o, it, owner)).map((it) => [itemKey(it), it]) : []);
@@ -185,9 +197,11 @@ export async function saveInboxPolicy(
     const r = target.id
       ? await api<{ policy: InboxPolicy }>(`/inbox/policies/${enc(target.id)}`, { method: "PATCH", json: { tier, twin, auto_agent: autoAgent }, headers })
       : await api<{ policy: InboxPolicy }>("/inbox/policies", { method: "POST", json: { item_id: target.item?.id, tag: o.tag, tier, twin, auto_agent: autoAgent }, headers });
+    if (credOwner !== readCredentialOwner()) return null;
     toast(tier || twin || autoAgent ? t("lib-inbox.policy_saved", { name: o.name }) : t("lib-inbox.policy_removed", { name: o.name }), "ok");
     return r.policy && owner.manager ? { ...r.policy, manager: owner.manager } : r.policy;
   } catch (e) {
+    if (credOwner !== readCredentialOwner()) return null;
     inboxWriteBridge.set({ items: getInbox().items.map((it) => before.get(itemKey(it)) ?? it) });
     toast(t("lib-inbox.policy_failed", { error: errorText(e) }), "error");
     return null;
@@ -196,6 +210,7 @@ export async function saveInboxPolicy(
 
 /** "Send": the hub replies in the chat / by mail / in the document and files the item as done. */
 export async function sendReply(item: InboxItem, text: string, changes: DocChange[] = [], expectedSender?: "bot" | "user", selectedSender?: string, onError?: (code?: string) => void): Promise<boolean> {
+  const owner = readCredentialOwner();
   const key = itemKey(item);
   if (getInbox().sending.includes(key)) return false;
   const before = inboxWriteBridge.storedItem(item);
@@ -217,12 +232,14 @@ export async function sendReply(item: InboxItem, text: string, changes: DocChang
       },
       headers: itemRequest(item),
     });
+    if (owner !== readCredentialOwner()) return false;
     const hub = r?.id === item.id ? inboxWriteBridge.keepStamp(r, item) : undefined;
     inboxWriteBridge.settleMark(markKey, mark, true, hub);
     if (hub) replaceItem(inboxWriteBridge.withPending([hub])[0]);
     toast(t("lib-inbox.sent_done"), "ok");
     return true;
   } catch (e) {
+    if (owner !== readCredentialOwner()) return false;
     inboxWriteBridge.settleMark(markKey, mark, false);
     inboxWriteBridge.undoMarks(new Map([[markKey, before ?? item]]));
     if (text) unsentReplies.set(key, text);
@@ -231,13 +248,14 @@ export async function sendReply(item: InboxItem, text: string, changes: DocChang
     toast(t("lib-inbox.reply_failed", { error: errorText(e) }), "error");
     return false;
   } finally {
-    inboxWriteBridge.set({ sending: getInbox().sending.filter((x) => x !== key) });
+    if (owner === readCredentialOwner()) inboxWriteBridge.set({ sending: getInbox().sending.filter((x) => x !== key) });
   }
 }
 
 /** Moves a row's status in its document: shown at once, written by the hub, the item replaced by the hub's fresh
  * read; a failure puts the old value back. */
 export async function setDocStatus(item: InboxItem, row: DocRow, status: DocStatus, value: string): Promise<void> {
+  const owner = readCredentialOwner();
   const key = movingKey(item, row, status);
   if (value === status.value || getInbox().moving.includes(key)) return;
   const previous = inboxWriteBridge.storedItem(item)?.doc?.rows?.find((r) => r.ref === row.ref)?.status?.find((s) => s.field === status.field)?.value;
@@ -255,12 +273,14 @@ export async function setDocStatus(item: InboxItem, row: DocRow, status: DocStat
   patchStatus(value);
   try {
     const fresh = await api<InboxItem>(`${itemPath(item.id)}/doc/status`, { method: "POST", json: { ref: row.ref, field: status.field, value }, headers: itemRequest(item) });
+    if (owner !== readCredentialOwner()) return;
     if (fresh?.id === item.id) replaceItem(fresh, item.manager);
     toast(t("lib-inbox.status_changed", { name: status.name, value }), "ok");
   } catch (e) {
+    if (owner !== readCredentialOwner()) return;
     if (previous !== undefined) patchStatus(previous, value);
     toast(t("lib-inbox.status_failed", { error: errorText(e) }), "error");
   } finally {
-    inboxWriteBridge.set({ moving: getInbox().moving.filter((x) => x !== key) });
+    if (owner === readCredentialOwner()) inboxWriteBridge.set({ moving: getInbox().moving.filter((x) => x !== key) });
   }
 }

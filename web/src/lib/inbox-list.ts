@@ -2,7 +2,7 @@
 import { t } from "../i18n";
 import { api, ApiError, errorText } from "./api";
 import { itemHeaders } from "./manager-choice";
-import { groupNext, hasText, inboxLookupKey, type DoneCursor, isDone, type InboxFilter, type InboxItem, type InboxSections, type SectionKey } from "./inbox";
+import { groupNext, hasText, inboxLookupKey, type DoneCursor, isDone, readCredentialOwner, type InboxFilter, type InboxItem, type InboxSections, type SectionKey } from "./inbox";
 import { appendDoneHistory, getInbox, pastListed, updateDoneHistory, isLarkSource } from "./inbox-more";
 import { inFolderFilter } from "./inbox-folder-filter";
 import { statusOf } from "./inbox-suggestion";
@@ -89,6 +89,7 @@ export function doneWithHistory(done: InboxItem[], history: InboxItem[], f: Inbo
  * again next time. Returns the managers that have no counts.
  */
 export async function loadDoneDays(managers: (string | undefined)[]): Promise<(string | undefined)[]> {
+  const owner = readCredentialOwner();
   const q = new URLSearchParams({ tz: Intl.DateTimeFormat().resolvedOptions().timeZone, sources: "all" });
   const got = await Promise.allSettled(managers.map(async (m) => {
     try {
@@ -99,11 +100,12 @@ export async function loadDoneDays(managers: (string | undefined)[]): Promise<(s
       throw e;
     }
   }));
+  if (owner !== readCredentialOwner()) return [];
   const doneDays = { ...getInbox().doneDays };
   got.forEach((p, i) => {
     if (p.status === "fulfilled") doneDays[managers[i] ?? ""] = p.value;
   });
-  updateDoneHistory({ doneDays });
+  updateDoneHistory({ doneDays }, owner);
   return managers.filter((m) => doneDays[m ?? ""] === null);
 }
 
@@ -113,10 +115,11 @@ export async function loadDoneDays(managers: (string | undefined)[]): Promise<(s
  * The items join `history`; those of older groups a page also brings stay there for theirs.
  */
 export async function loadDoneGroup(manager: string | undefined, key: string, range: { start: number; end: number }): Promise<void> {
+  const owner = readCredentialOwner();
   const id = `${manager ?? ""}|${key}`;
   const { groupLoading, groupComplete } = getInbox();
   if (groupLoading.includes(id) || groupComplete.includes(id)) return;
-  updateDoneHistory({ groupLoading: [...groupLoading, id] });
+  updateDoneHistory({ groupLoading: [...groupLoading, id] }, owner);
   const q = new URLSearchParams({ sources: "all", limit: "100" });
   const cur = groupNext.get(id) ?? pastListed(manager, range);
   if (cur) {
@@ -126,6 +129,7 @@ export async function loadDoneGroup(manager: string | undefined, key: string, ra
   const m = manager ?? "";
   try {
     const r = await api<{ items?: InboxItem[]; next?: DoneCursor }>(`/inbox/done?${q}`, { headers: itemHeaders(manager) });
+    if (owner !== readCredentialOwner()) return;
     const got = (r.items ?? []).map((it) => (manager && !it.manager ? { ...it, manager } : it));
     const last = got.at(-1)?.done_at;
     const complete = !r.next || !last || Date.parse(last) < range.start;
@@ -138,11 +142,12 @@ export async function loadDoneGroup(manager: string | undefined, key: string, ra
       groupLoading: state.groupLoading.filter((x) => x !== id),
       groupComplete: complete ? [...state.groupComplete, id] : state.groupComplete,
       historyError: errors,
-    });
+    }, owner);
   } catch (e) {
+    if (owner !== readCredentialOwner()) return;
     // a manager offline (503) or gone (404) is asked again when the group opens again, without a word
     const state = getInbox();
     const quiet = e instanceof ApiError && (e.status === 503 || e.status === 404);
-    updateDoneHistory({ groupLoading: state.groupLoading.filter((x) => x !== id), historyError: quiet ? state.historyError : { ...state.historyError, [m]: errorText(e) } });
+    updateDoneHistory({ groupLoading: state.groupLoading.filter((x) => x !== id), historyError: quiet ? state.historyError : { ...state.historyError, [m]: errorText(e) } }, owner);
   }
 }
