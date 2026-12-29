@@ -49,7 +49,7 @@ func (a *app) offers(id string) bool {
 func (a *app) readState(r *ext.UIRequest) pageState {
 	cfg, nodes, _, _ := a.snapshot()
 	var st pageState
-	if r.DecodeState(&st) != nil {
+	if r == nil || r.DecodeState(&st) != nil {
 		st = pageState{}
 	}
 	if !offersList(st.List, nodes) {
@@ -64,7 +64,7 @@ func (a *app) readState(r *ext.UIRequest) pageState {
 // locFor is the time zone to draw in: the extension's own setting, else the user's as the hub says it.
 func (a *app) locFor(r *ext.UIRequest) *time.Location {
 	cfg, _, _, loc := a.snapshot()
-	if cfg.TZ == "" && r.TZ != "" {
+	if cfg.TZ == "" && r != nil && r.TZ != "" {
 		if l, err := time.LoadLocation(r.TZ); err == nil {
 			return l
 		}
@@ -73,12 +73,24 @@ func (a *app) locFor(r *ext.UIRequest) *time.Location {
 }
 
 func (a *app) render(ctx context.Context, r *ext.UIRequest) (*wire.View, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if r == nil {
+		r = &ext.UIRequest{}
+	}
 	ctx, cancel := context.WithTimeout(ctx, renderBudget)
 	defer cancel()
 	return a.page(ctx, r, a.readState(r), false), nil
 }
 
 func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if r == nil {
+		r = &ext.UIRequest{}
+	}
 	ctx, cancel := context.WithTimeout(ctx, renderBudget)
 	defer cancel()
 	st := a.readState(r)

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -45,6 +46,9 @@ var tools = []Tool{
 }
 
 func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	var args struct {
 		Source   string          `json:"source"`
 		Filtered *bool           `json:"filtered"`
@@ -53,8 +57,8 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		Topic    json.RawMessage `json:"topic"`
 		Replies  *int            `json:"replies"`
 	}
-	if len(raw) > 0 && string(raw) != "null" {
-		if err := json.Unmarshal(raw, &args); err != nil {
+	if trimmed := bytes.TrimSpace(raw); len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
+		if err := json.Unmarshal(trimmed, &args); err != nil {
 			return "", fmt.Errorf("参数不对：%w", err)
 		}
 	}

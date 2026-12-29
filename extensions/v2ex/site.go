@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -96,6 +97,9 @@ func topicURL(id int64) string    { return fmt.Sprintf("%s/t/%d", webBase, id) }
 // get reads path, from the cache when it is younger than fresh (0 always reads). When the site fails, an older copy
 // stands in and says why in stale, unless the thing is gone or the caller gave up.
 func (s *site) get(ctx context.Context, path string, fresh time.Duration) (reading, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if rd, ok := s.young(path, fresh); ok {
 		return rd, nil
 	}
@@ -121,6 +125,9 @@ func (s *site) young(path string, fresh time.Duration) (reading, bool) {
 // read holds the gate for one request; a copy that came in while it waited (another page asked for the same thing)
 // saves the request.
 func (s *site) read(ctx context.Context, path string, fresh time.Duration) (reading, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	select {
 	case s.gate <- struct{}{}:
 		defer func() { <-s.gate }()
@@ -140,6 +147,9 @@ func (s *site) read(ctx context.Context, path string, fresh time.Duration) (read
 }
 
 func (s *site) fetch(ctx context.Context, path string) ([]byte, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if s.isPaused() {
 		return nil, errRateLimited
 	}
@@ -154,13 +164,16 @@ func (s *site) fetch(ctx context.Context, path string) ([]byte, error) {
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.base+path, nil)
 	if err != nil {
-		return nil, err
+		return nil, requestError(err)
 	}
 	req.Header.Set("User-Agent", userAgent)
 	req.Header.Set("Accept", "application/json")
 	res, err := s.http.Do(req)
 	s.last = time.Now()
 	if err != nil {
+		if res != nil && res.Body != nil {
+			_ = res.Body.Close()
+		}
 		return nil, requestError(err)
 	}
 	defer res.Body.Close()
@@ -176,7 +189,7 @@ func (s *site) fetch(ctx context.Context, path string) ([]byte, error) {
 }
 
 // requestError says a failed request in words: too slow (the page's budget or the client's timeout), the caller gone,
-// or no way there.
+// or no way there. Transport details are redacted so proxy credentials never leak into status, UI, or logs.
 func requestError(err error) error {
 	var neterr net.Error
 	switch {
@@ -185,7 +198,169 @@ func requestError(err error) error {
 	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &neterr) && neterr.Timeout():
 		return errSlow
 	}
-	return fmt.Errorf("连不上 V2EX：%w", err)
+	return fmt.Errorf("连不上 V2EX：%s", redactSecrets(err.Error()))
+}
+
+func asciiWordAt(text string, i int, word string) bool {
+	if i+len(word) > len(text) {
+		return false
+	}
+	for j := range word {
+		a, b := text[i+j], word[j]
+		if a >= 'A' && a <= 'Z' {
+			a += 'a' - 'A'
+		}
+		if b >= 'A' && b <= 'Z' {
+			b += 'a' - 'A'
+		}
+		if a != b {
+			return false
+		}
+	}
+	return true
+}
+
+func isWordByte(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_'
+}
+
+func isSecretStop(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '"' || b == '\'' || b == ')' || b == ']'
+}
+
+func isHeaderValueStop(b byte) bool {
+	return b == '\n' || b == '\r' || b == '"' || b == '\'' || b == ')' || b == ']'
+}
+
+func redactHeaderValue(text, keyword string) string {
+	var b strings.Builder
+	for i := 0; i < len(text); {
+		prevWord := i > 0 && isWordByte(text[i-1])
+		if !prevWord && asciiWordAt(text, i, keyword) {
+			j := i + len(keyword)
+			k := j
+			for k < len(text) && (text[k] == ' ' || text[k] == '\t') {
+				k++
+			}
+			if k < len(text) && text[k] == ':' {
+				k++
+				for k < len(text) && (text[k] == ' ' || text[k] == '\t') {
+					k++
+				}
+				end := k
+				for end < len(text) && !isHeaderValueStop(text[end]) {
+					end++
+				}
+				if end > k {
+					b.WriteString(text[i:k])
+					b.WriteString("[REDACTED]")
+					i = end
+					continue
+				}
+			} else if k > j {
+				end := k
+				for end < len(text) && !isSecretStop(text[end]) {
+					end++
+				}
+				if end > k {
+					b.WriteString(text[i:k])
+					b.WriteString("[REDACTED]")
+					i = end
+					continue
+				}
+			}
+		}
+		b.WriteByte(text[i])
+		i++
+	}
+	return b.String()
+}
+
+func isURLAuthorityEnd(b byte) bool {
+	switch b {
+	case '/', '?', '#', ' ', '\t', '\r', '\n', '\v', '\f':
+		return true
+	default:
+		return false
+	}
+}
+
+func rawURLUserInfo(raw string) (user, pass string) {
+	rest := raw
+	if idx := strings.Index(rest, "://"); idx >= 0 {
+		rest = rest[idx+3:]
+	}
+	end := 0
+	for end < len(rest) && !isURLAuthorityEnd(rest[end]) {
+		end++
+	}
+	at := strings.LastIndexByte(rest[:end], '@')
+	if at < 0 {
+		return "", ""
+	}
+	user, pass, _ = strings.Cut(rest[:at], ":")
+	return user, pass
+}
+
+func redactURLUserInfo(text string) string {
+	var b strings.Builder
+	for i := 0; i < len(text); {
+		if asciiWordAt(text, i, "://") {
+			start := i + 3
+			sep := start
+			for sep < len(text) && !isURLAuthorityEnd(text[sep]) {
+				sep++
+			}
+			if at := strings.LastIndexByte(text[start:sep], '@'); at >= 0 {
+				b.WriteString(text[i : i+3])
+				b.WriteString("[REDACTED]@")
+				i = start + at + 1
+				continue
+			}
+		}
+		b.WriteByte(text[i])
+		i++
+	}
+	return b.String()
+}
+
+func redactSecrets(text string) string {
+	text = redactURLUserInfo(text)
+	for _, keyword := range []string{
+		"proxy-authorization", "authorization", "x-api-key", "api-key", "bearer", "basic",
+	} {
+		text = redactHeaderValue(text, keyword)
+	}
+	for _, envKey := range []string{
+		"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy",
+	} {
+		raw := strings.TrimSpace(os.Getenv(envKey))
+		if raw == "" {
+			continue
+		}
+		if u, err := url.Parse(raw); err == nil && u != nil && u.User != nil {
+			if pass, ok := u.User.Password(); ok && pass != "" {
+				text = strings.ReplaceAll(text, pass, "[REDACTED]")
+				if esc := url.QueryEscape(pass); esc != pass {
+					text = strings.ReplaceAll(text, esc, "[REDACTED]")
+				}
+			}
+		} else if user, pass := rawURLUserInfo(raw); user != "" || pass != "" {
+			if pass != "" {
+				text = strings.ReplaceAll(text, pass, "[REDACTED]")
+				if esc := url.QueryEscape(pass); esc != pass {
+					text = strings.ReplaceAll(text, esc, "[REDACTED]")
+				}
+			}
+			if len(user) >= 4 {
+				text = strings.ReplaceAll(text, user, "[REDACTED]")
+				if esc := url.QueryEscape(user); esc != user {
+					text = strings.ReplaceAll(text, esc, "[REDACTED]")
+				}
+			}
+		}
+	}
+	return text
 }
 
 // judge turns an answer into its body or what is wrong with it. Every path this reads answers a JSON array, so

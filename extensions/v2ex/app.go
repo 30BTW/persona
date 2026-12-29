@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -62,6 +63,7 @@ type app struct {
 	site     *site
 
 	mu        sync.Mutex
+	gen       uint64
 	lastOK    time.Time
 	lastErr   error
 	lastErrAt time.Time
@@ -72,6 +74,9 @@ func newApp() *app {
 }
 
 func (a *app) init(_ context.Context, in *ext.Init, _ *ext.Hub) (map[string]any, error) {
+	if in == nil {
+		return nil, &ext.Error{Code: "invalid", Message: "init parameters required"}
+	}
 	var cfg Config
 	if err := in.Config(&cfg); err != nil {
 		return nil, fmt.Errorf("config: %w", err)
@@ -86,10 +91,16 @@ func (a *app) init(_ context.Context, in *ext.Init, _ *ext.Hub) (map[string]any,
 	}
 	nodes, badNodes := cleanNodes(cfg.Nodes)
 	a.mu.Lock()
+	a.gen++
 	a.loc = loc
 	a.cfg = cfg
 	a.nodes, a.badNodes = nodes, badNodes
+	a.lastOK, a.lastErr, a.lastErrAt = time.Time{}, nil, time.Time{}
+	siteClient := a.site
 	a.mu.Unlock()
+	if siteClient != nil && siteClient.http != nil {
+		siteClient.http.CloseIdleConnections()
+	}
 	return nil, nil
 }
 
@@ -106,25 +117,37 @@ func (a *app) snapshot() (Config, []string, []string, *time.Location) {
 // read reads the site and keeps how it went for the status. An older copy standing in is a failed read, whatever
 // the caller gets to show.
 func (a *app) read(ctx context.Context, path string, fresh time.Duration) (reading, error) {
-	rd, err := a.site.get(ctx, path, fresh)
+	a.mu.Lock()
+	gen := a.gen
+	s := a.site
+	a.mu.Unlock()
+	rd, err := s.get(ctx, path, fresh)
+	a.recordRead(gen, rd, err)
+	return rd, err
+}
+
+func (a *app) recordRead(gen uint64, rd reading, err error) {
 	failure := err
 	if failure == nil {
 		failure = rd.stale
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.gen != gen {
+		return
+	}
 	switch {
 	case failure == nil:
 		if rd.live {
 			a.lastOK = rd.at.UTC()
+			a.lastErr, a.lastErrAt = nil, time.Time{}
 		}
 	case errors.Is(failure, errNotFound), errors.Is(failure, context.Canceled):
 		// about one node or topic, or the caller gave up: not the connector's state
 	default:
 		a.lastErr, a.lastErrAt = failure, time.Now()
-		a.logf("v2ex: %s", clip(oneLine(failure.Error()), 200))
+		a.logf("v2ex: %s", clip(oneLine(redactSecrets(failure.Error())), 200))
 	}
-	return rd, err
 }
 
 // connectorStatus is connector.status's answer.
@@ -150,7 +173,7 @@ func (a *app) status() connectorStatus {
 	case a.site.isPaused():
 		st.State, st.Error = "rate_limited", errRateLimited.Error()
 	case failed && !errors.Is(a.lastErr, errRateLimited):
-		st.State, st.Error = "error", clip(oneLine(a.lastErr.Error()), 200)
+		st.State, st.Error = "error", clip(oneLine(redactSecrets(a.lastErr.Error())), 200)
 		if errors.Is(a.lastErr, errChallenged) {
 			st.Guide = []string{"hub 这台机器的出口被 V2EX 的防火墙拦了：换一台能直接访问 www.v2ex.com 的机器跑 hub，或者等一会儿再试"}
 		}
@@ -160,13 +183,16 @@ func (a *app) status() connectorStatus {
 
 // connector answers the connector namespace.
 func (a *app) connector(ctx context.Context, method string, raw json.RawMessage) (any, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	var p struct {
 		Contribution string          `json:"contribution"`
 		Name         string          `json:"name"`
 		Args         json.RawMessage `json:"args"`
 	}
-	if len(raw) > 0 {
-		if err := json.Unmarshal(raw, &p); err != nil {
+	if trimmed := bytes.TrimSpace(raw); len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
+		if err := json.Unmarshal(trimmed, &p); err != nil {
 			return nil, &ext.Error{Code: "invalid", Message: err.Error()}
 		}
 	}
