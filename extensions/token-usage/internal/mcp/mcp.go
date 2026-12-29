@@ -38,8 +38,8 @@ type Tool struct {
 }
 
 func usageRangeProp() map[string]any {
-	return enumProp("Use month_to_date for this month through today and last_month for the previous calendar month in the reporting time zone. 30d is a rolling window.",
-		[]string{"today", "7d", "30d", monthToDate, lastMonth})
+	return enumProp("Use yesterday for the previous calendar day, month_to_date for this month through today and last_month for the previous month in the reporting time zone. 30d is a rolling window.",
+		[]string{"today", yesterday, "7d", "30d", monthToDate, lastMonth})
 }
 
 func usageFilterProp() map[string]any {

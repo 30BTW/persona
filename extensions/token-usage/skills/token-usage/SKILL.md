@@ -8,6 +8,17 @@ description: Use Token Usage to answer questions about token counts by model, co
 Answer in the user's language. Use only records returned by the Token Usage tools.
 Input, output, cache reads and cache writes count as tokens. Requests do not.
 
+## Yesterday
+
+For “Which model used the most tokens yesterday?”, call `usage_summary` once with
+`{"range":"yesterday","group_by":"model"}`. Give the date from `start_date` in
+`time_zone`, the total `token_count` and all models tied for the highest `token_count`.
+For a short ranking, use `usage_top` with the same range. Keep any requested filters.
+
+If `recorded_days` is zero, say there are no matching records. Records can be
+incomplete. If the command lacks this range, say so. Never use today's ranking
+or a ranking of changes to identify yesterday's leaders.
+
 ## This month or last month
 
 For “Which model used the most tokens last month, and how many did I use in total?”,

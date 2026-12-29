@@ -45,6 +45,13 @@ Every budget also reports how the current period is going at the average pace so
 
 ## The assistant
 
+For “Which model used the most tokens yesterday?”, call `usage_summary` with
+`{"range":"yesterday","group_by":"model"}`. Use `usage_top` with the same range
+for a short list. Both use the previous calendar date in the reporting time zone.
+A stable leader may be absent from a change ranking. Today's `before` field has
+the previous total but no breakdown. Use `recorded_days` to distinguish a date
+with records from an empty history.
+
 Ask the Claude assistant “Which model used the most tokens this month, and how many did I use in total?”
 One `usage_summary` call with `{"range":"month_to_date","group_by":"model"}` returns the total
 `token_count` and the ranked models with their own counts, including cache reads and writes.

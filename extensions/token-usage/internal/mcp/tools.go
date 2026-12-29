@@ -13,6 +13,7 @@ import (
 )
 
 const (
+	yesterday   = "yesterday"
 	monthToDate = "month_to_date"
 	lastMonth   = "last_month"
 )
@@ -23,8 +24,8 @@ var (
 	errBudgetsUnavailable = errors.New("budgets are unavailable, check the saved data and retry")
 )
 
-func calendarMonth(name string) bool {
-	return name == monthToDate || name == lastMonth
+func calendarReport(name string) bool {
+	return name == yesterday || name == monthToDate || name == lastMonth
 }
 
 // readUsage takes one clock reading so a rollover cannot change the end date
@@ -53,6 +54,10 @@ func (s *server) readUsage(name string, fields map[string]*string) (usage.Range,
 	switch name {
 	case "today":
 		days = 1
+	case yesterday:
+		// Yesterday can be 23 or 25 hours long. Anchor the local date at noon.
+		end = time.Date(end.Year(), end.Month(), end.Day()-1, 12, 0, 0, 0, s.loc)
+		days = 1
 	case "7d":
 		days = 7
 	case "30d":
@@ -65,7 +70,7 @@ func (s *server) readUsage(name string, fields map[string]*string) (usage.Range,
 		end = time.Date(end.Year(), end.Month(), 0, 12, 0, 0, 0, s.loc)
 		days = end.Day()
 	default:
-		return usage.Range{}, fmt.Errorf("range must be today, 7d, 30d, month_to_date or last_month")
+		return usage.Range{}, fmt.Errorf("range must be today, yesterday, 7d, 30d, month_to_date or last_month")
 	}
 	var r usage.Range
 	err := s.st.View(func(st *store.State) error {
@@ -80,7 +85,7 @@ func (s *server) readUsage(name string, fields map[string]*string) (usage.Range,
 
 func (s *server) period(name string, r usage.Range, fields map[string]*string) map[string]any {
 	out := map[string]any{"range": name}
-	if calendarMonth(name) {
+	if calendarReport(name) {
 		out["start_date"] = r.Trend[0].Date
 		out["end_date"] = r.Trend[len(r.Trend)-1].Date
 		out["time_zone"] = s.loc.String()
@@ -88,7 +93,7 @@ func (s *server) period(name string, r usage.Range, fields map[string]*string) m
 	if fields != nil {
 		out["filter"] = fields
 	}
-	if name == lastMonth || fields != nil {
+	if name == yesterday || name == lastMonth || fields != nil {
 		out["recorded_days"] = r.RecordedDays
 	}
 	return out
@@ -96,7 +101,7 @@ func (s *server) period(name string, r usage.Range, fields map[string]*string) m
 
 // Keep the original wire shape for existing ranges.
 func rankedUsage(name string, shares []usage.Share) any {
-	if !calendarMonth(name) {
+	if !calendarReport(name) {
 		return shares
 	}
 	type entry struct {
@@ -133,8 +138,8 @@ func (s *server) summary(args json.RawMessage) (any, error) {
 	}
 	out := s.period(p.Range, r, p.Filter)
 	out["total"] = r.Total
-	if calendarMonth(p.Range) {
-		// The preceding equal-length window can straddle calendar months.
+	if calendarReport(p.Range) {
+		// Calendar reports give absolute counts. Use usage_changes to compare complete days.
 		out["token_count"] = r.Total.Total()
 	} else {
 		out["before"] = r.Before
