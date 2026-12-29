@@ -112,3 +112,26 @@ func TestAgentNotesDispatchTaskProject(t *testing.T) {
 		t.Fatalf("no project still carried %v in full", paths(full))
 	}
 }
+
+func TestWorkerProjectNoteVisibility(t *testing.T) {
+	archive := t.TempDir()
+	for _, slug := range []string{"example", "private"} {
+		writeAgentBackgroundFixture(t, archive, KindProject, slug, "", "Example summary")
+	}
+	const path = "projects/example/agent-notes.md"
+	if err := os.WriteFile(filepath.Join(archive, path), []byte("Shared note"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	paths, limited, err := SearchAgentNotes(t.Context(), archive, "", "example")
+	if err != nil || limited || !slices.Equal(paths, []string{path}) {
+		t.Fatalf("search = %v, %v, %v", paths, limited, err)
+	}
+	if text, err := ReadAgentNote(archive, path); err != nil || text != "Shared note" {
+		t.Fatalf("read = %q, %v", text, err)
+	}
+	for _, hidden := range []string{"projects/private/agent-notes.md", "projects/private/summary.md", "projects/example/summary.md"} {
+		if _, err := ReadAgentNote(archive, hidden); err == nil {
+			t.Errorf("read %s", hidden)
+		}
+	}
+}

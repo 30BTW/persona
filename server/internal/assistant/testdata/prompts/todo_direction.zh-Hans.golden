@@ -1,6 +1,6 @@
 <persona-context kind="context" title="方向 · Weather · 说明" url="">
 这件事属于方向「Weather」。下面是用户给这个方向所有任务写的说明，照着做；和任务本身的要求冲突时，以任务为准。
-
+KB instructions below are for the supervisor. Use kb_agent_search {"query":"Why was rollout paused?"} with one sentence (256 bytes max, 20 attempts per task). Omit scope. Use literal terms for notes. Ask the supervisor for missing material or updates.
 知识库项目：Weather app
 目标：Ship on iOS and Android
 

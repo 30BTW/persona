@@ -210,12 +210,19 @@ func RenderTodoProjectLessons(p TodoProjectLessons) string {
 	return render("todo/project_lessons", p)
 }
 
+// WorkerLookup describes knowledge sources available at dispatch. Access is rechecked at call time.
+type WorkerLookup struct {
+	Memory, Background bool
+	NotePath           string
+}
+
 // TodoProject is the <persona-context> a new agent gets before its first prompt when its directory belongs to a
 // project (todo/project, #2820): the project's one line and the outcomes of its latest finished todos, newest first.
 // The caller leaves out "</persona-context>" from the texts.
 type TodoProject struct {
 	Language      string
 	Name, OneLine string
+	Lookup        WorkerLookup
 	Outcomes      []TodoProjectOutcome
 	// Extensions are what extensions wrote for this project (contributes.prompts project_context), each under its
 	// extension's name.
@@ -237,6 +244,7 @@ type TodoProjectOutcome struct {
 // bounded summary, outcomes, effective decisions with reasons, pitfalls, then extension-provided context.
 type TodoProjectMemory struct {
 	Language, Name, Summary, Owner string
+	Lookup                         WorkerLookup
 	Outcomes                       []TodoProjectMemoryOutcome
 	Decisions                      []TodoProjectMemoryDecision
 	Pitfalls                       []TodoProjectMemoryPitfall
@@ -261,7 +269,7 @@ type TodoProjectMemoryPitfall struct {
 }
 
 // RenderTodoProjectMemory renders only projects with usable memory.jsonl records. RenderTodoProject remains the
-// byte-compatible path for projects without them.
+// fallback for projects without them.
 func RenderTodoProjectMemory(p TodoProjectMemory) string {
 	p.Owner = displayOwner(p.Language, p.Owner)
 	if p.Summary == "" && len(p.Outcomes) == 0 && len(p.Decisions) == 0 && len(p.Pitfalls) == 0 && len(p.Extensions) == 0 {

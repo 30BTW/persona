@@ -155,7 +155,7 @@ func (s *Service) directionPrompt(ctx context.Context, id string) prompts.Direct
 	if project != "" {
 		if e, err := s.knowledge.Get(ctx); err == nil && e != nil {
 			if p, ok := kbProjectBySlug(e, project); ok {
-				out.ProjectName, out.ProjectGoal = oneLine(p.Name), clip(oneLine(p.Goal), 300)
+				out.ProjectSlug, out.ProjectName, out.ProjectGoal = p.Slug, oneLine(p.Name), clip(oneLine(p.Goal), 300)
 			}
 		}
 	}
@@ -236,7 +236,9 @@ func (s *Service) directionContext(ctx context.Context, lead string, slugs []str
 		if !slices.Contains(cfg.Leaders, id) && !s.hasActiveConversationNotes(ctx, id) {
 			continue
 		}
-		if block := prompts.RenderTodoDirection(s.directionPrompt(ctx, id)); block != "" {
+		d := s.directionPrompt(ctx, id)
+		d.Lookup = s.knowledge.WorkerLookup(d.ProjectSlug, s.workerMemoryEnabled(ctx), cfg.AgentBackgroundSearch)
+		if block := prompts.RenderTodoDirection(d); block != "" {
 			blocks = append(blocks, block)
 		}
 		if len(blocks) == projectContextMost {

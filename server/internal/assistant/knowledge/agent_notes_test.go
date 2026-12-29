@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -256,4 +257,33 @@ func TestAgentKnowledgeMemoryScopes(t *testing.T) {
 		t.Fatal("long memory query rejected")
 	}
 
+}
+
+func TestWorkerLookupPublishedNotesAndSearchModes(t *testing.T) {
+	c := newKBService(t, newFakeHub())
+	write := platformtest.ArchiveWriter(c.Dir())
+	const path = "projects/example/agent-notes.md"
+	write(t, path, "Published rules")
+	write(t, "projects/other/summary.md", "Private summary")
+	write(t, "projects/broken/agent-notes.md", "bad\x00file")
+	for _, project := range []string{"example", "other", "broken", ""} {
+		for _, memory := range []bool{false, true} {
+			for _, background := range []bool{false, true} {
+				lookup := c.WorkerLookup(project, memory, &background)
+				for _, got := range []string{
+					prompts.RenderTodoDirection(prompts.DirectionNotes{Notes: "Original", Lookup: lookup}),
+					prompts.RenderTodoProject(prompts.TodoProject{OneLine: "Original", Lookup: lookup}),
+					prompts.RenderTodoProjectMemory(prompts.TodoProjectMemory{Summary: "Original", Lookup: lookup}),
+				} {
+					published := project == "example"
+					if strings.Contains(got, "kb_agent_read") != published || strings.Contains(got, "agent-notes.md") != published ||
+						published && !strings.Contains(got, `kb_agent_read {"path":"`+path+`"}`) ||
+						strings.Contains(got, "by meaning") != memory || strings.Contains(got, "summary excerpts") != background ||
+						!strings.Contains(got, "kb_agent_search") || strings.Contains(got, "Published rules") || strings.Contains(got, "Private summary") {
+						t.Fatalf("project=%q memory=%v background=%v: %s", project, memory, background, got)
+					}
+				}
+			}
+		}
+	}
 }

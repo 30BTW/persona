@@ -1,6 +1,6 @@
 <persona-context kind="context" title="项目 · 天气 App · 背景" url="">
 这件事属于这个项目（按你的工作目录找到的）。先看背景；下面的结论是之前同项目的任务做完时记下的，接着做的时候照着来，别再踩同样的坑。
-
+KB instructions below are for the supervisor. Use kb_agent_search {"query":"Why was rollout paused?"} with one sentence (256 bytes max, 20 attempts per task). Omit scope. Use literal terms for notes. Ask the supervisor for missing material or updates.
 扩展「Notes」为这个项目整理的背景：
 Owner: the user.
 </persona-context>

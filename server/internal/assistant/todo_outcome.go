@@ -819,8 +819,7 @@ func (s *Service) projectContextSlugs(ctx context.Context, machine, dir string) 
 	if err != nil || e == nil {
 		return "", nil
 	}
-	projects := e.ProjectsForWork(machine, dir)
-	return s.renderProjectContexts(ctx, e, projects)
+	return s.renderProjectContexts(ctx, e, e.ProjectsForWork(machine, dir))
 }
 
 // projectContextForTodoSlugs applies task ownership before directory inference. It is the read counterpart of the
@@ -830,8 +829,7 @@ func (s *Service) projectContextForTodoSlugs(ctx context.Context, machine, dir s
 	if err != nil || e == nil {
 		return "", nil
 	}
-	projects := s.projectsForTask(ctx, e, t, machine, dir)
-	return s.renderProjectContexts(ctx, e, projects)
+	return s.renderProjectContexts(ctx, e, s.projectsForTask(ctx, e, t, machine, dir))
 }
 
 func (s *Service) renderProjectContexts(ctx context.Context, e *kb.Engine, projects []*kb.Project) (string, []string) {
@@ -846,12 +844,11 @@ func (s *Service) renderProjectContexts(ctx context.Context, e *kb.Engine, proje
 	language := answerLanguage(s.hello(ctx).Locale)
 	var blocks []string
 	for _, p := range projects {
-		block := s.renderProjectMemory(ctx, e, p, language, fromExtensions[p.Slug])
+		lookup := s.knowledge.WorkerLookup(p.Slug, s.workerMemoryEnabled(ctx), s.settings(ctx).AgentBackgroundSearch)
+		block := s.renderProjectMemory(ctx, e, p, language, fromExtensions[p.Slug], lookup)
 		if block == "" {
-			block = s.renderLegacyProject(e, p, language, fromExtensions[p.Slug])
+			block = s.renderLegacyProject(e, p, language, fromExtensions[p.Slug], lookup)
 		}
-		// The lessons its accepted tasks taught (task_lessons.go): a block of their own after the project's, so either
-		// rendering above stays as it was.
 		if lessons := s.renderProjectLessons(ctx, e, p, language); lessons != "" {
 			block = strings.TrimSpace(block + "\n\n" + lessons)
 		}
@@ -865,8 +862,8 @@ func (s *Service) renderProjectContexts(ctx context.Context, e *kb.Engine, proje
 	return strings.Join(blocks, "\n\n"), slugs
 }
 
-func (s *Service) renderLegacyProject(e *kb.Engine, p *kb.Project, language string, extensions []prompts.ExtensionContext) string {
-	d := prompts.TodoProject{Language: language, Name: contextText(oneLine(p.Name)),
+func (s *Service) renderLegacyProject(e *kb.Engine, p *kb.Project, language string, extensions []prompts.ExtensionContext, lookup prompts.WorkerLookup) string {
+	d := prompts.TodoProject{Language: language, Lookup: lookup, Name: contextText(oneLine(p.Name)),
 		OneLine: contextText(oneLine(p.OneLine)), Extensions: extensions}
 	for _, o := range e.Store.TodoOutcomes(p.Slug, projectOutcomesMost) {
 		d.Outcomes = append(d.Outcomes, prompts.TodoProjectOutcome{When: o.When, Title: contextText(o.Title), Text: contextText(o.Text)})
@@ -874,12 +871,12 @@ func (s *Service) renderLegacyProject(e *kb.Engine, p *kb.Project, language stri
 	return prompts.RenderTodoProject(d)
 }
 
-func (s *Service) renderProjectMemory(ctx context.Context, e *kb.Engine, p *kb.Project, language string, extensions []prompts.ExtensionContext) string {
+func (s *Service) renderProjectMemory(ctx context.Context, e *kb.Engine, p *kb.Project, language string, extensions []prompts.ExtensionContext, lookup prompts.WorkerLookup) string {
 	memory, ok := e.ProjectMemoryForDispatch(p.Slug, projectOutcomesMost, projectDecisionsMost, projectPitfallsMost)
 	if !ok {
 		return ""
 	}
-	d := prompts.TodoProjectMemory{Language: language, Name: contextText(oneLine(p.Name)), Owner: e.Owner,
+	d := prompts.TodoProjectMemory{Language: language, Lookup: lookup, Name: contextText(oneLine(p.Name)), Owner: e.Owner,
 		Summary: e.Store.ProjectSummary(p.Slug, projectSummaryRunes(p)), Extensions: extensions}
 	if strings.TrimSpace(d.Summary) == "" {
 		d.Summary = contextText(oneLine(p.OneLine))

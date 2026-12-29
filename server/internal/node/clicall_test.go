@@ -298,36 +298,9 @@ func TestCLICallOnlyForTheAssistant(t *testing.T) {
 	go func() { _ = n.peer.Serve(ctx, h2nR) }()
 	t.Cleanup(func() { _ = n2hW.Close(); _ = h2nW.Close() })
 
-	ln, err := net.Listen("unix", filepath.Join(t.TempDir(), "s"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close()
-	go func() {
-		for {
-			c, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			go n.serveSock(ctx, c)
-		}
-	}()
 	ask := func(name string) proto.ToolResult {
 		t.Helper()
-		c, err := net.Dial("unix", ln.Addr().String())
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer c.Close()
-		b, _ := json.Marshal(map[string]any{"kind": "cli.call", "name": name, "args": map[string]any{}, "assistant": true})
-		_, _ = c.Write(append(b, '\n'))
-		line, err := bufio.NewReader(c).ReadBytes('\n')
-		if err != nil {
-			t.Fatal(err)
-		}
-		var res proto.ToolResult
-		_ = json.Unmarshal(line, &res)
-		return res
+		return serveOneSockCall(t, n, map[string]any{"kind": "cli.call", "name": name, "args": map[string]any{}, "assistant": true})
 	}
 
 	t.Setenv("PERSONA_SKILLS_DIR", t.TempDir())
@@ -1083,33 +1056,8 @@ func TestMCPAssistantOfForcesAttestedInboxWorkerSessionID(t *testing.T) {
 	}
 	// An originInbox worker forging another pane on an agent callerTool (todo_decisions) must be refused locally
 	// (never spoofing the forged pane's Agent session).
-	dir2, err := os.MkdirTemp("/tmp", "cli-inbox")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir2) })
-	ln2, err := net.Listen("unix", filepath.Join(dir2, "s"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln2.Close()
-	go func() {
-		if c, err := ln2.Accept(); err == nil {
-			defer c.Close()
-			var res proto.ToolResult
-			res = n.cliCall(t.Context(), c, sockRequest{Name: "todo_decisions", Pane: "w9:p9", SessionID: ordinaryID})
-			_ = json.NewEncoder(c).Encode(res)
-		}
-	}()
-	c2, err := net.Dial("unix", ln2.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer c2.Close()
-	var forgedPaneRes proto.ToolResult
-	if err := json.NewDecoder(c2).Decode(&forgedPaneRes); err != nil {
-		t.Fatal(err)
-	}
+	peerConn, _ := dialLocalUnixPair(t)
+	forgedPaneRes := n.cliCall(t.Context(), peerConn, sockRequest{Name: "todo_decisions", Pane: "w9:p9", SessionID: ordinaryID})
 	if !forgedPaneRes.IsError {
 		t.Fatalf("originInbox worker spoofed forged pane on todo_decisions: %+v", forgedPaneRes)
 	}
@@ -1217,5 +1165,56 @@ func TestWebPublishRequiresVerifiedCallerAcrossHarnesses(t *testing.T) {
 	}
 	if got := n.a2aAgentCallerOf(510, parentOf, sockRequest{Kind: "mcp.call", Name: assistantwire.ArtifactToolName, MCPConversationID: "unowned-conv"}, ""); got != "" {
 		t.Fatalf("Antigravity Desktop unowned conversation = %q, want empty", got)
+	}
+}
+
+func TestCLIWorkerKnowledgeRefusal(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("no local peer process lookup")
+	}
+	n, _ := runtimeNode(t)
+	c, _ := dialLocalUnixPair(t)
+	const thread = "01a22c63-aaaa-7aaa-8aaa-aaaaaaaaaaaa"
+	n.codices = newCodexRegistry()
+	n.codices.threads[thread] = codexSource{thread: thread}
+	orig := paneEnvOfPID
+	t.Cleanup(func() { paneEnvOfPID = orig })
+	known := false
+	paneEnvOfPID = func(pid int) map[string]string {
+		if known && pid == os.Getpid() {
+			return map[string]string{"CODEX_THREAD_ID": thread}
+		}
+		return nil
+	}
+	refusal := func(name string) string {
+		t.Helper()
+		res := n.cliCall(t.Context(), c, sockRequest{Name: name, SessionID: thread, CodexThreadID: thread})
+		if !res.IsError || res.ErrorKind != proto.ToolErrorUnavailable || len(res.Content) != 1 {
+			t.Fatalf("%s: %+v", name, res)
+		}
+		return res.Content[0].Text
+	}
+	old := refusal("task_status")
+	known = true
+	if refusal("kb_get") != old {
+		t.Fatal("ordinary session got task guidance")
+	}
+	n.state.put(thread, sessionState{TodoCreationID: "todo_example"})
+	known = false
+	if refusal("kb_search") != old {
+		t.Fatal("unverified peer got task guidance")
+	}
+	known = true
+	if refusal("task_status") != old {
+		t.Fatal("unrelated refusal changed")
+	}
+	for _, name := range []string{"kb_get", "kb_search", "kb_list", "kb_update", "kb_graph", "kb_relations"} {
+		got := refusal(name)
+		for _, part := range []string{old, `kb_agent_search '{"query":"Why was rollout paused?"}'`, "256 bytes", "20", "by meaning", "when enabled", "paths", "kb_agent_read", "retry", "supervisor"} {
+			if strings.Contains(got, "agent-notes.md") || !strings.Contains(got, part) {
+				t.Errorf("%s: unexpected path or missing %q in %q", name, part, got)
+				break
+			}
+		}
 	}
 }

@@ -1,6 +1,6 @@
 <persona-context kind="context" title="项目 · Weather &quot;direction&quot; · 方向记忆" url="">
 这是这件事明确所属项目和方向的记录。按顺序先看摘要，再看结果、决定和原因，最后看踩过的坑。agent_reported 表示主管还没有验收。
-
+KB instructions below are for the supervisor. Use kb_agent_search {"query":"Why was rollout paused?"} with one sentence (256 bytes max, 20 attempts per task). Omit scope. Use literal terms for notes. Ask the supervisor for missing material or updates.
 项目摘要：
 该档案由 档案主人 维护；摘要中若残留「我」，均指 档案主人。
 Keep the dispatch context bounded.
