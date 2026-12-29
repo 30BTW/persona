@@ -124,6 +124,10 @@ type Conn struct {
 	options     json.RawMessage
 	sent        bool
 	sentLinkGen uint64
+	// manifestUnsupportedLinkGen records the linked process generation (linkGen) whose connector.manifest RPC
+	// returned CodeUnknownMethod or CodeNoCapability, so subsequent refreshes on the same connection skip the
+	// unsupported RPC while a reconnect or restart (new linkGen) probes it again.
+	manifestUnsupportedLinkGen uint64
 	// auth is the user's choice of where the sign-in comes from (SetAuth), given again at each start: the program
 	// does not keep it. authSent tracks whether the current run (gen + peer/linkGen) already received c.auth so
 	// an options update before startup replay cannot mark c.sent=true and skip MAuthSet.
@@ -238,6 +242,7 @@ func (c *Conn) setState(state, why string) {
 	if state != connector.StateOK {
 		c.man.HistoryPageLimit = 0
 		c.man.HistoryFill = "" // a disconnected or restarting generation must not leak its old read mode
+		c.manifestUnsupportedLinkGen = 0
 	}
 	if c.peer == nil && c.status.State == state && c.status.Error == why &&
 		c.status.Account == "" && c.status.Via == "" && len(c.status.Guide) == 0 &&
@@ -386,6 +391,7 @@ func (c *Conn) runLinked(ctx context.Context) {
 			lastGen = gen
 			c.mu.Lock()
 			c.sent, c.sentLinkGen = false, 0
+			c.manifestUnsupportedLinkGen = 0
 			c.clearAuthSentLocked()
 			c.mu.Unlock()
 			c.refresh(ctx)
