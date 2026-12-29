@@ -146,8 +146,7 @@ const knowledgeCentralHint = "register the knowledge base's entry through its mo
 // TestCentralLinesNameNoKnowledgeCode fails on an identifier with "knowledge" in it in bus.go or in Service.Run.
 func TestCentralLinesNameNoKnowledgeCode(t *testing.T) {
 	t.Parallel()
-	fset := token.NewFileSet()
-	files := assistantFiles(t, fset)
+	fset, files := assistantFiles(t)
 	bus, service := files["bus.go"], files["service_run.go"]
 	if bus == nil || service == nil {
 		t.Fatalf("%s/bus.go or service_run.go is gone: move this guard with its lines", assistantDir)

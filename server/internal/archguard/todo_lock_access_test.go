@@ -191,49 +191,20 @@ func judgeTodoLockAccess(now, listed, base, decls []string) (failures []string) 
 
 func TestTodoLockAccess(t *testing.T) {
 	path := serverModule + "/" + assistantRootPkg
-	listed, err := listPackages(serverDir, []string{path})
-	if err != nil {
-		t.Fatal(err)
+	root := checkedServerPackage(path)
+	if root.err != nil {
+		t.Fatal(root.err)
 	}
-	root := listed[path]
-	imports := maps.Clone(listed)
-	delete(imports, path)
-	imp, err := sourceTypes.load(imports, map[string]bool{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	all, err := filepath.Glob(filepath.Join(root.Dir, "*.go"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	fset := token.NewFileSet()
-	var files []*ast.File
-	for _, file := range all {
-		if strings.HasSuffix(file, "_test.go") {
-			continue
-		}
-		f, err := parser.ParseFile(fset, file, nil, parser.SkipObjectResolution)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if slices.Contains(root.GoFiles, filepath.Base(file)) {
-			files = append(files, f)
-			continue
-		}
-		// Another build's file has no types here, so it may not name the book at all.
+	// Another build's file has no types here, so it may not name the book at all.
+	for _, f := range root.other {
 		ast.Inspect(f, func(n ast.Node) bool {
 			if id, ok := n.(*ast.Ident); ok && (id.Name == "todos" || id.Name == "todoBook") {
-				t.Errorf("%s reaches the todo book in another build", fset.Position(id.Pos()))
+				t.Errorf("%s reaches the todo book in another build", root.dir.fset.Position(id.Pos()))
 			}
 			return true
 		})
 	}
-	info := &types.Info{Uses: map[*ast.Ident]types.Object{}}
-	pkg, err := (&types.Config{Importer: imp, GoVersion: "go" + root.Module.GoVersion}).Check(path, fset, files, info)
-	if err != nil {
-		t.Fatal(err)
-	}
-	now, err := todoLockAccesses(pkg, info, files)
+	now, err := todoLockAccesses(root.pkg, root.info, root.active)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -253,7 +224,7 @@ func TestTodoLockAccess(t *testing.T) {
 	if text, ok := testdataAtBase(t, domainMergeBase(t), todoLockList); ok {
 		base, _ = parseTodoLockAccess(text)
 	}
-	decls := todoLockDeclarations(files)
+	decls := todoLockDeclarations(root.active)
 	for _, failure := range slices.Concat(problems, judgeTodoLockAccess(now, allowed, base, decls)) {
 		t.Error(guardDiagnostic(t.Name(), failure+". WHY "+todoLockWhy,
 			"fold the lock into a (*todoBook) method that takes mu itself, or for a real rename replace the old function's line with the new name only after the old declaration is gone; keep the total count at or below the merge base and never relabel a still-declared function's lost lock as a rename"))

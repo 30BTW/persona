@@ -121,49 +121,20 @@ func judgeAccessList(name, what string, now, listed, base []string) (failures []
 
 func TestRelayStateAccess(t *testing.T) {
 	path := serverModule + "/" + assistantRootPkg
-	listed, err := listPackages(serverDir, []string{path})
-	if err != nil {
-		t.Fatal(err)
+	root := checkedServerPackage(path)
+	if root.err != nil {
+		t.Fatal(root.err)
 	}
-	root := listed[path]
-	imports := maps.Clone(listed)
-	delete(imports, path)
-	imp, err := sourceTypes.load(imports, map[string]bool{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	all, err := filepath.Glob(filepath.Join(root.Dir, "*.go"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	fset := token.NewFileSet()
-	var files []*ast.File
-	for _, file := range all {
-		if strings.HasSuffix(file, "_test.go") {
-			continue
-		}
-		f, err := parser.ParseFile(fset, file, nil, parser.SkipObjectResolution)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if slices.Contains(root.GoFiles, filepath.Base(file)) {
-			files = append(files, f)
-			continue
-		}
-		// Another build's file has no types here, so it may not name the state at all.
+	// Another build's file has no types here, so it may not name the state at all.
+	for _, f := range root.other {
 		ast.Inspect(f, func(n ast.Node) bool {
 			if id, ok := n.(*ast.Ident); ok && (id.Name == "relays" || slices.Contains(relayStateTypes, id.Name)) {
-				t.Errorf("%s touches the relay's state in another build", fset.Position(id.Pos()))
+				t.Errorf("%s touches the relay's state in another build", root.dir.fset.Position(id.Pos()))
 			}
 			return true
 		})
 	}
-	info := &types.Info{Uses: map[*ast.Ident]types.Object{}}
-	pkg, err := (&types.Config{Importer: imp, GoVersion: "go" + root.Module.GoVersion}).Check(path, fset, files, info)
-	if err != nil {
-		t.Fatal(err)
-	}
-	now, err := structAccesses(pkg, info, files, relayStateTypes...)
+	now, err := structAccesses(root.pkg, root.info, root.active, relayStateTypes...)
 	if err != nil {
 		t.Fatal(err)
 	}

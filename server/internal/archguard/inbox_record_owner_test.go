@@ -5,7 +5,6 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -116,26 +115,19 @@ func inboxRecordOwnFindings(name string, f *ast.File) []string {
 	return out
 }
 
-// inboxOwnerFiles hands each production file of dir (under internal/assistant) to visit.
+// inboxOwnerFiles hands each production file of dir (under internal/assistant) to visit. The files are the shared
+// directory index's, parsed once for every guard reading the same directory.
 func inboxOwnerFiles(t *testing.T, dir string, visit func(name string, f *ast.File)) {
 	t.Helper()
-	files, err := filepath.Glob(filepath.Join(serverDir, "internal", "assistant", dir, "*.go"))
-	if err != nil || len(files) == 0 {
-		t.Fatalf("no files in internal/assistant/%s: %v", dir, err)
+	index := productionDir(filepath.Join(serverDir, "internal", "assistant", dir))
+	if index.err != nil {
+		t.Fatal(index.err)
 	}
-	for _, path := range files {
-		if strings.HasSuffix(path, "_test.go") {
-			continue
-		}
-		src, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		f, err := parser.ParseFile(token.NewFileSet(), path, src, parser.SkipObjectResolution|parser.ParseComments)
-		if err != nil {
-			t.Fatal(err)
-		}
-		visit(filepath.Base(path), f)
+	if len(index.files) == 0 {
+		t.Fatalf("no files in internal/assistant/%s", dir)
+	}
+	for _, name := range index.order {
+		visit(name, index.files[name])
 	}
 }
 

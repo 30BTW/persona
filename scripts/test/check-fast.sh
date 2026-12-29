@@ -652,7 +652,7 @@ job_go() {  # $1 = a package dir (internal/foo, cmd/bar, scripts/tool) or ALL fo
 # once a listed test is renamed, so scripts/test/test_check_fast_guards.py fails when an entry names no func Test... of
 # those packages, or a listed package directory is gone. A guard that moves into a GO_GUARD_PKGS package leaves
 # GO_GUARD_TESTS, since its package runs whole. Every test runs with -count=1, as the other go steps do.
-GO_GUARD_PKGS=(./internal/lazyre ./internal/archguard ./internal/tzguard ./internal/i18n ./internal/prompts
+GO_GUARD_PKGS=(./internal/lazyre ./internal/archguard ./internal/archguard/portability ./internal/tzguard ./internal/i18n ./internal/prompts
   ./internal/hub/storeguard)
 GO_GUARD_TEST_PKGS=(./internal/hub ./internal/assistant ./internal/assistant/models ./internal/update ./cmd/persona-hub
   ./cmd/persona-manager ./cmd/persona-node ./internal/upgrade ./internal/hubcli)

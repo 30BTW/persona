@@ -32,16 +32,24 @@ const repoModules = "github.com/nwverse/persona/"
 // listedPkg is what go list says of a package.
 type listedPkg struct {
 	ImportPath, Dir  string
+	Standard         bool
 	GoFiles, Imports []string
 	ImportMap        map[string]string
 	Module           *struct{ GoVersion string }
 }
 
-// listPackages is go list -deps over pkgs, from dir: every package they reach. Without cgo, a package's Go files are all
-// there is to it.
+// listPackages is go list -deps over pkgs, from dir: every package they reach. The server tree uses the one shared
+// repoListOnce result and filters its closure; a directory outside the server tree (a temporary planted module) runs
+// its own command, so a planted tree can never be served the shared repository result. Without cgo, a package's Go
+// files are all there is to it.
 func listPackages(dir string, pkgs []string) (map[string]listedPkg, error) {
-	cmd := exec.Command("go", append([]string{"list", "-deps", "-json=ImportPath,Dir,GoFiles,Imports,ImportMap,Module"}, pkgs...)...)
-	cmd.Dir, cmd.Env = dir, append(os.Environ(), "CGO_ENABLED=0")
+	if filepath.Clean(dir) == filepath.Clean(serverDir) {
+		return listedClosure(pkgs)
+	}
+	args := append([]string{"list", "-deps", "-json=ImportPath,Standard,Dir,GoFiles,Imports,ImportMap,Module"}, pkgs...)
+	cmd := exec.Command("go", args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

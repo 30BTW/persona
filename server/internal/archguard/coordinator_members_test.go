@@ -7,7 +7,6 @@ import (
 	"go/token"
 	"go/types"
 	"maps"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -66,49 +65,22 @@ func unlistedMembers(uses, listed []string) []string {
 
 func TestHubRootUsesListedCoordinatorMembers(t *testing.T) {
 	path, owner := serverModule+"/internal/hub", serverModule+"/internal/hub/updateprogram"
-	listed, err := listPackages(serverDir, []string{path})
-	if err != nil {
-		t.Fatal(err)
+	root := checkedServerPackage(path)
+	if root.err != nil {
+		t.Fatal(root.err)
 	}
-	root := listed[path]
-	imports := maps.Clone(listed)
-	delete(imports, path)
-	// The hub root is parsed and checked below; its dependencies only need types.
-	imp, err := sourceTypes.load(imports, map[string]bool{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	all, err := filepath.Glob(filepath.Join(root.Dir, "*.go"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	fset := token.NewFileSet()
-	var files []*ast.File
-	for _, file := range all {
-		if strings.HasSuffix(file, "_test.go") {
-			continue
-		}
-		f, err := parser.ParseFile(fset, file, nil, parser.SkipObjectResolution)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if slices.Contains(root.GoFiles, filepath.Base(file)) {
-			files = append(files, f)
-			continue
-		}
-		// Another build's file has no types here, so it may not reach the updater at all.
+	// Another build's file has no types here, so it may not reach the updater at all.
+	for _, f := range root.other {
 		ast.Inspect(f, func(n ast.Node) bool {
 			if s, ok := n.(*ast.SelectorExpr); ok && s.Sel.Name == "upd" {
-				t.Errorf("%s reaches the updater in another build", fset.Position(s.Pos()))
+				t.Errorf("%s reaches the updater in another build", root.dir.fset.Position(s.Pos()))
 			}
 			return true
 		})
 	}
-	info := &types.Info{Uses: map[*ast.Ident]types.Object{}}
-	pkg, err := (&types.Config{Importer: imp, GoVersion: "go" + root.Module.GoVersion}).Check(path, fset, files, info)
-	if err != nil {
-		t.Fatal(err)
-	}
+	pkg := root.pkg
+	info := root.info
+	files := root.active
 	at := slices.IndexFunc(pkg.Imports(), func(p *types.Package) bool { return p.Path() == owner })
 	if at < 0 {
 		t.Fatalf("%s does not import %s", path, owner)

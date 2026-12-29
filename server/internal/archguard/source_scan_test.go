@@ -92,6 +92,9 @@ func (s sourceScan) read(path string) scannedFile {
 	if f.src, f.err = os.ReadFile(path); f.err != nil || s.holds != nil && !s.holds(f.src) {
 		return f
 	}
+	// Scans parse per call and release the AST when the guard finishes; only the hot root directories
+	// (assistant, hub) share a retained parse via productionDir. The scan modes skip object resolution, so a
+	// guard that reads ast.Ident.Obj (recover_test.go, upgrade_imports_test.go) parses its own files.
 	f.ast, f.err = parser.ParseFile(f.fset, path, f.src, s.mode)
 	return f
 }

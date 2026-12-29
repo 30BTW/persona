@@ -2,7 +2,6 @@ package archguard
 
 import (
 	"go/ast"
-	"go/token"
 	"maps"
 	"slices"
 	"strings"
@@ -38,8 +37,7 @@ const inboxCentralHint = "register the Inbox's entries through its module instea
 // or service.go uses one inboxCentralNames does not allow, or more often than it allows. Comments do not count.
 func TestCentralFilesNameNoInboxCode(t *testing.T) {
 	t.Parallel()
-	fset := token.NewFileSet()
-	files := assistantFiles(t, fset)
+	fset, files := assistantFiles(t)
 	for _, name := range []string{"bus.go", "handler.go", "service.go"} {
 		f := files[name]
 		if f == nil {

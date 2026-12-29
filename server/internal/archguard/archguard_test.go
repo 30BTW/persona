@@ -2,10 +2,7 @@ package archguard
 
 import (
 	"bufio"
-	"bytes"
-	"encoding/json"
 	"fmt"
-	"io"
 	"maps"
 	"os"
 	"os/exec"
@@ -98,7 +95,8 @@ func listLine(line string) string {
 }
 
 // importGraph is what go list says of the packages under internal/, the listed contracts and libraries, and every
-// package they reach, by import path. It is read once per test binary, for every guard that asks who depends on what.
+// package they reach, by import path. It is the same shared go list result the type guards use (repoListOnce), read
+// once per test binary, for every guard that asks who depends on what.
 type importGraph map[string]graphPackage
 
 type graphPackage struct {
@@ -109,33 +107,20 @@ type graphPackage struct {
 }
 
 var importGraphOnce = sync.OnceValues(func() (importGraph, error) {
-	args := []string{"list", "-deps", "-json=ImportPath,Standard,Imports,ImportMap", importPath("internal/...")}
-	for _, name := range []string{"contracts.txt", "libraries.txt"} {
-		text, err := os.ReadFile(filepath.Join("testdata", name))
-		if err != nil {
-			return nil, err
-		}
-		for _, p := range listLines(string(text)) {
-			args = append(args, importPath(p))
-		}
-	}
-	var stderr bytes.Buffer
-	cmd := exec.Command("go", args...)
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
+	listed, err := repoListOnce()
 	if err != nil {
-		return nil, fmt.Errorf("go %s: %w %s", strings.Join(args, " "), err, stderr.String())
+		return nil, err
 	}
 	graph := importGraph{}
-	for dec := json.NewDecoder(bytes.NewReader(out)); ; {
-		var p graphPackage
-		if err := dec.Decode(&p); err == io.EOF {
-			return graph, nil
-		} else if err != nil {
-			return nil, err
+	for path, p := range listed {
+		graph[path] = graphPackage{
+			ImportPath: p.ImportPath,
+			Standard:   p.Standard,
+			Imports:    p.Imports,
+			ImportMap:  p.ImportMap,
 		}
-		graph[p.ImportPath] = p
 	}
+	return graph, nil
 })
 
 func serverImportGraph(t *testing.T) importGraph {

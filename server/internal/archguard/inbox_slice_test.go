@@ -6,7 +6,6 @@ import (
 	"go/token"
 	"go/types"
 	"maps"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -76,8 +75,7 @@ const inboxBookHint = "reach the Inbox through a method of the Inbox core (an in
 // bridge's named files and the readers' shrink-only list. Test files are out of scope: S9 moves those with a fake Host.
 func TestInboxBookStaysInTheInbox(t *testing.T) {
 	t.Parallel()
-	fset := token.NewFileSet()
-	files := assistantFiles(t, fset)
+	fset, files := assistantFiles(t)
 	fields, funcs := inboxBookNames(slices.Collect(maps.Values(files)))
 	reached := map[string]int{}
 	for _, name := range slices.Sorted(maps.Keys(files)) {
@@ -122,29 +120,18 @@ func TestInboxBookStaysInTheInbox(t *testing.T) {
 	}
 }
 
-// assistantFiles are internal/assistant's production files, parsed, by name.
-func assistantFiles(t *testing.T, fset *token.FileSet) map[string]*ast.File {
+// assistantFiles are internal/assistant's production files, parsed once and shared with every guard that reads the
+// same directory. The file set is the shared directory index's; callers position nodes with its FileSet.
+func assistantFiles(t *testing.T) (*token.FileSet, map[string]*ast.File) {
 	t.Helper()
-	paths, err := filepath.Glob(filepath.Join(assistantDir, "*.go"))
-	if err != nil || len(paths) == 0 {
-		t.Fatalf("no files in %s: %v", assistantDir, err)
+	dir := productionDir(assistantDir)
+	if dir.err != nil {
+		t.Fatal(dir.err)
 	}
-	files := map[string]*ast.File{}
-	for _, p := range paths {
-		if strings.HasSuffix(p, "_test.go") {
-			continue
-		}
-		src, err := os.ReadFile(p)
-		if err != nil {
-			t.Fatal(err)
-		}
-		f, err := parser.ParseFile(fset, p, src, parser.SkipObjectResolution)
-		if err != nil {
-			t.Fatal(err)
-		}
-		files[filepath.Base(p)] = f
+	if len(dir.files) == 0 {
+		t.Fatalf("no files in %s", assistantDir)
 	}
-	return files
+	return dir.fset, dir.files
 }
 
 // inboxBookNames are the package's names that hold or hand out the book: the struct fields of type inboxBook or a
