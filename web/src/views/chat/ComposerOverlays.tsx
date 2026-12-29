@@ -28,6 +28,7 @@ import type { EditState } from "../../lib/image-edit";
 import { MAX_PICTURE_SOURCE, type ImageLimits } from "../../lib/image-limits";
 import { fittingPrefix, type SliceRoom } from "../../lib/image-slices";
 import { enterSends, hasFinePointer, NARROW, useMedia } from "../../lib/viewport";
+import { applyComposerListContinuation } from "../../lib/composer-list";
 import { useComposition } from "../../lib/ime";
 import { editorText, visibleInlineText, type InlineDocument, type InlineSelection } from "../../lib/inline-mentions";
 import { Button, cx, Dialog, EASE, toast } from "../../ui/atoms";
@@ -809,9 +810,14 @@ function ExpandedComposer({ editLabel, value, placeholder, selection, onChange, 
         onKeyDown={(e) => {
           if (ime.busy(e.nativeEvent)) return;
           // The full editor always keeps plain Enter as a newline; an explicit Mod+Enter sends on any pointer.
-          if (editLabel || !enterSends(e, false)) return;
-          e.preventDefault();
-          if (canSend || blocked) onSend(sel(), e.repeat);
+          if (!editLabel && enterSends(e, false)) {
+            e.preventDefault();
+            if (canSend || blocked) onSend(sel(), e.repeat);
+            return;
+          }
+          if (e.key === "Enter" && !e.ctrlKey && !e.metaKey && !e.altKey && applyComposerListContinuation(field.current, editorText(value))) {
+            e.preventDefault();
+          }
         }}
         placeholder={placeholder}
         label={editLabel ?? t("chat-composer.message")}

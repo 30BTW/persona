@@ -444,3 +444,114 @@ it("resizes the picker highlight to the active row and places it immediately on 
   expect(highlight.style.transform).toBe("translateY(0px)");
   expect(highlight.style.transitionProperty).toBe("none");
 });
+
+describe("composer Markdown list continuation", () => {
+  it("continues unordered and ordered lists on Shift+Enter and exits empty list items while keeping Enter as send on desktop", async () => {
+    const onSend = vi.fn(async (_m: Outgoing) => true);
+    mount({ onSend });
+    act(() => window.dispatchEvent(new PointerEvent("pointermove", { pointerType: "mouse", bubbles: true })));
+
+    await type("- first");
+    expect((await press({ shiftKey: true })).defaultPrevented).toBe(true);
+    expect(box().value).toBe("- first\n- ");
+    expect(box().selectionStart).toBe(10);
+    expect(onSend).not.toHaveBeenCalled();
+
+    // Second Shift+Enter on the empty list item clears its prefix to exit the list.
+    expect((await press({ shiftKey: true })).defaultPrevented).toBe(true);
+    expect(box().value).toBe("- first\n");
+    expect(box().selectionStart).toBe(8);
+
+    // Ordered list increments with preserved indentation, then exits on an empty item.
+    await type("  1. step one");
+    expect((await press({ shiftKey: true })).defaultPrevented).toBe(true);
+    expect(box().value).toBe("  1. step one\n  2. ");
+    expect(box().selectionStart).toBe(19);
+    expect((await press({ shiftKey: true })).defaultPrevented).toBe(true);
+    expect(box().value).toBe("  1. step one\n");
+    expect(box().selectionStart).toBe(14);
+
+    // Plain Enter still sends on desktop without inserting another list item.
+    await type("* send me");
+    expect((await press()).defaultPrevented).toBe(true);
+    expect(onSend).toHaveBeenCalledExactlyOnceWith({ text: "* send me", images: [] });
+    expect(box().value).toBe("");
+  });
+
+  it("continues and exits lists on plain Enter when Enter inserts a newline (touch pointer or prompt editor)", async () => {
+    const onSend = vi.fn(async (_m: Outgoing) => true);
+    mount({ onSend });
+    act(() => window.dispatchEvent(new PointerEvent("pointerdown", { pointerType: "touch", bubbles: true })));
+
+    await type("1. first");
+    expect((await press()).defaultPrevented).toBe(true);
+    expect(box().value).toBe("1. first\n2. ");
+    expect((await press()).defaultPrevented).toBe(true);
+    expect(box().value).toBe("1. first\n");
+    expect(onSend).not.toHaveBeenCalled();
+
+    // Mod+Enter still sends on touch pointer.
+    expect((await press({ ctrlKey: true })).defaultPrevented).toBe(true);
+    expect(onSend).toHaveBeenCalledExactlyOnceWith({ text: "1. first", images: [] });
+
+    // Prompt editor mode keeps plain Enter as a newline on desktop too.
+    act(() => window.dispatchEvent(new PointerEvent("pointermove", { pointerType: "mouse", bubbles: true })));
+    let text = "- item";
+    const rerender = () => mount({ editor: { text, refs: [], label: "Prompt", onChange: (next) => { text = next; rerender(); } } });
+    rerender();
+    act(() => box().setSelectionRange(text.length, text.length));
+    expect((await press()).defaultPrevented).toBe(true);
+    expect(box().value).toBe("- item\n- ");
+  });
+
+  it("does not trigger during IME composition or within Safari's compositionend tail window", async () => {
+    const onSend = vi.fn(async (_m: Outgoing) => true);
+    mount({ onSend });
+    act(() => window.dispatchEvent(new PointerEvent("pointermove", { pointerType: "mouse", bubbles: true })));
+    await type("- composing");
+
+    // IME composition flags (isComposing, keyCode 229, Process key, and active compositionstart) must never trigger continuation.
+    for (const extra of [
+      { shiftKey: true, isComposing: true },
+      { shiftKey: true, keyCode: 229 },
+      { shiftKey: true, key: "Process" },
+    ]) {
+      expect((await press(extra)).defaultPrevented).toBe(false);
+    }
+    act(() => box().dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true })));
+    expect((await press({ shiftKey: true })).defaultPrevented).toBe(false);
+    act(() => box().dispatchEvent(new CompositionEvent("compositionend", { bubbles: true })));
+    // Within Safari's compositionend tail window, Enter/Shift+Enter still belongs to the IME.
+    expect((await press({ shiftKey: true })).defaultPrevented).toBe(false);
+    expect(box().value).toBe("- composing");
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("leaves Mod+Shift/Alt+Enter untouched and keeps blocked send nudges working on list lines", async () => {
+    const onNudge = vi.fn(), onSend = vi.fn(async (_m: Outgoing) => true);
+    mount({ onSend });
+    act(() => window.dispatchEvent(new PointerEvent("pointermove", { pointerType: "mouse", bubbles: true })));
+    await type("- keep draft");
+
+    // Mod+Shift+Enter and Mod+Alt+Enter remain untouched for window shortcuts.
+    for (const extra of [
+      { ctrlKey: true, shiftKey: true },
+      { metaKey: true, shiftKey: true },
+      { ctrlKey: true, altKey: true },
+      { metaKey: true, altKey: true },
+    ]) {
+      expect((await press(extra)).defaultPrevented).toBe(false);
+    }
+    expect(box().value).toBe("- keep draft");
+
+    // Blocked composer: desktop plain Enter nudges instead of continuing the list; Shift+Enter still edits the draft.
+    mount({ blocked: { label: "Finish setup", onNudge }, onSend });
+    await type("- keep draft");
+    expect((await press()).defaultPrevented).toBe(true);
+    expect(onNudge).toHaveBeenCalledOnce();
+    expect(box().value).toBe("- keep draft");
+    expect((await press({ shiftKey: true })).defaultPrevented).toBe(true);
+    expect(box().value).toBe("- keep draft\n- ");
+    expect(onSend).not.toHaveBeenCalled();
+  });
+});

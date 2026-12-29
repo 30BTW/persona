@@ -91,6 +91,7 @@ import type { PlanMode } from "../../chat/PermissionPicker";
 import { useSendHistory } from "../../chat/useSendHistory";
 import { PERMISSIONS_COMMAND, requestPermissionPicker } from "../../../lib/permissions-command";
 import { hasSlashSkillQuery, openPickerCommand, rankCommands, SLASH_LIMIT } from "../../../lib/composer-commands";
+import { applyComposerListContinuation } from "../../../lib/composer-list";
 import { escapeCountsForEdit, upStartsEdit, type EditLastBox } from "../../../lib/edit-last-key";
 import { t } from "../../../i18n";
 import type { ComposerAction } from "../../../core/module-host";
@@ -1896,7 +1897,13 @@ function ComposerBody({
             if (send && (slashOpen || mOpen) && e.altKey && !modEnter) return;
             // a touch keyboard's return is a new line there; the send button sends (a hardware keyboard with a
             // trackpad, an iPad's, sends on Enter)
-            if (send && allowKeyboardSend(e)) void submit(doc, modEnter && canSendNow);
+            if (send) {
+              if (allowKeyboardSend(e)) void submit(doc, modEnter && canSendNow);
+              return;
+            }
+            if (!dictating && e.key === "Enter" && !modEnter && !e.altKey && applyComposerListContinuation(input.current, draft)) {
+              e.preventDefault();
+            }
           }}
           placeholder={pill && hasFinePointer() ? t("chat-composer.suggestion", { suggestion: pill }) : placeholder}
           label={editor?.label ?? t("chat-composer.message")}
