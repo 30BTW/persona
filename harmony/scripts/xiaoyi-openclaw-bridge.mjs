@@ -668,7 +668,7 @@ export class PersonaHubClient {
       const health = await this.getHealth();
       return isHubRecordingAllowed(health?.features);
     } catch (_) {
-      return true;
+      return false;
     }
   }
 
@@ -1540,7 +1540,11 @@ export async function runPreflightCheck(
       hubHealth: { ok: false, detail: '' },
       hubAuth: { ok: false, detail: '' },
       assistant: { ok: false, detail: '' },
-      recordingModule: { ok: true, allowed: true, detail: 'on' },
+      recordingModule: {
+        ok: true,
+        allowed: false,
+        detail: 'off (hub health unreachable; recording requests will fail closed)'
+      },
       wsSigning: { ok: false, detail: '' },
       wsHandshake: checkWs ? { ok: false, detail: '' } : { ok: true, skipped: true, detail: 'skipped (pass --check-ws to test live socket)' }
     }
@@ -1560,6 +1564,11 @@ export async function runPreflightCheck(
     };
   } catch (err) {
     report.checks.hubHealth = { ok: false, detail: err?.message || 'unreachable' };
+    report.checks.recordingModule = {
+      ok: true,
+      allowed: false,
+      detail: 'off (hub health unreachable; recording requests will fail closed)'
+    };
   }
 
   try {

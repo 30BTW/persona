@@ -8,6 +8,7 @@ import {
   DEFAULT_OPENCLAW_WS_URL_2,
   OpenClawBridge,
   PersonaHubClient,
+  RECORDING_OFF_MESSAGE,
   Rfc6455WebSocket,
   computeReconnectDelayMs,
   formatPreflightReport,
@@ -880,4 +881,74 @@ test('PersonaHubClient.sendAgentTask skips archived/non-sendable sessions and fa
     () => client.sendAgentTask('run unit tests', 'IdleLaptop'),
     /No active session found on IdleLaptop/
   );
+});
+
+test('isRecordingAllowed, start_recording, and runPreflightCheck fail closed when hub health check fails', async () => {
+  const failingFetchImpls = [
+    async () => {
+      throw new Error('ECONNREFUSED');
+    },
+    async () => new Response('service unavailable', { status: 503 }),
+    async () => new Response('not-json', { status: 200, headers: { 'content-type': 'text/plain' } })
+  ];
+
+  for (const fetchImpl of failingFetchImpls) {
+    const client = new PersonaHubClient(
+      { hubUrl: 'https://hub.example.test', hubToken: 'tok' },
+      fetchImpl
+    );
+    assert.equal(await client.isRecordingAllowed(), false);
+
+    const out = [];
+    await handleOpenClawRpc(
+      {
+        jsonrpc: '2.0',
+        id: 'rec-fail-closed',
+        method: 'SendMessage',
+        params: { message: { parts: [{ text: 'Start meeting recording' }] } }
+      },
+      client,
+      (frame) => out.push(frame)
+    );
+    assert.equal(out.length, 1);
+    assert.equal(out[0].result.status.state, 'rejected');
+    assert.equal(out[0].result.status.message.parts[0].text, RECORDING_OFF_MESSAGE);
+  }
+
+  const report = await runPreflightCheck(
+    {
+      wsUrl: 'ws://127.0.0.1:9999/ws',
+      wsUrl2: '',
+      authMode: 'huawei',
+      ak: 'ak-preflight',
+      sk: 'sk-preflight',
+      agentId: 'agent-preflight',
+      hubUrl: 'https://hub.example.test',
+      hubToken: 'tok-preflight',
+      manager: ''
+    },
+    {
+      checkWs: false,
+      fetchImpl: async (url) => {
+        const path = new URL(url).pathname;
+        if (path === '/api/v1/health') {
+          throw new Error('hub health unreachable');
+        }
+        if (path === '/api/v1/machines') {
+          return Response.json({ machines: [] });
+        }
+        if (path === '/api/v1/assistant') {
+          return Response.json({ main: 'main-1' });
+        }
+        return new Response('not found', { status: 404 });
+      }
+    }
+  );
+  assert.equal(report.ok, false);
+  assert.equal(report.checks.hubHealth.ok, false);
+  assert.deepEqual(report.checks.recordingModule, {
+    ok: true,
+    allowed: false,
+    detail: 'off (hub health unreachable; recording requests will fail closed)'
+  });
 });

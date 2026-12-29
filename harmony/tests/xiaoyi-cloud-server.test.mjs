@@ -994,3 +994,83 @@ test('POST /a2a rejects terminal tasks/cancel without interrupting, rejects dupl
     await cloud.close();
   }
 });
+
+test('start_recording and runCloudPreflightCheck fail closed when hub health check fails', async () => {
+  const healthFailingFetch = async (url) => {
+    const path = new URL(url).pathname;
+    if (path === '/api/v1/health') {
+      return new Response('upstream unavailable', { status: 503 });
+    }
+    if (path === '/api/v1/machines') {
+      return Response.json({ machines: [] });
+    }
+    if (path === '/api/v1/assistant') {
+      return Response.json({ main: 'main-1' });
+    }
+    return new Response('not found', { status: 404 });
+  };
+
+  const cfg = {
+    cloudToken: VALID_CLOUD_TOKEN,
+    host: '127.0.0.1',
+    port: 0,
+    hubUrl: 'https://hub.example.test',
+    hubToken: 'hub-secret'
+  };
+
+  const cloud = createXiaoYiCloudServer(cfg, { fetchImpl: healthFailingFetch });
+  test.after(() => cloud.close());
+  const { origin } = await cloud.listen();
+  const authHeaders = {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${VALID_CLOUD_TOKEN}`
+  };
+
+  try {
+    const a2aRes = await fetch(`${origin}/a2a`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 'rec-health-fail-a2a',
+        method: 'message/send',
+        params: { message: { parts: [{ kind: 'text', text: 'Start meeting recording' }] } }
+      })
+    });
+    const a2aJson = await a2aRes.json();
+    assert.equal(a2aJson.result.status.state, 'rejected');
+    assert.equal(a2aJson.result.status.message.parts[0].text, RECORDING_OFF_MESSAGE);
+
+    const mcpRes = await fetch(`${origin}/mcp`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 'rec-health-fail-mcp',
+        method: 'tools/call',
+        params: { name: 'ask_persona', arguments: { question: 'Start meeting recording' } }
+      })
+    });
+    const mcpJson = await mcpRes.json();
+    assert.equal(mcpJson.result.isError, true);
+    assert.equal(mcpJson.result.content[0].text, RECORDING_OFF_MESSAGE);
+  } finally {
+    await cloud.close();
+  }
+
+  const preflightReport = await runCloudPreflightCheck(
+    {
+      ...cfg,
+      port: 18790,
+      publicBaseUrl: 'https://cloud.example.com'
+    },
+    { fetchImpl: healthFailingFetch }
+  );
+  assert.equal(preflightReport.ok, false);
+  assert.equal(preflightReport.checks.hubHealth.ok, false);
+  assert.deepEqual(preflightReport.checks.recordingModule, {
+    ok: true,
+    allowed: false,
+    detail: 'off (hub health unreachable; recording requests will fail closed)'
+  });
+});

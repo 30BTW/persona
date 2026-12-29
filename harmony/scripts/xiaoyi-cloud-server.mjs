@@ -1091,7 +1091,11 @@ export async function runCloudPreflightCheck(cfg, { fetchImpl = globalThis.fetch
       hubHealth: { ok: false, detail: '' },
       hubAuth: { ok: false, detail: '' },
       assistant: { ok: false, detail: '' },
-      recordingModule: { ok: true, allowed: true, detail: 'on' }
+      recordingModule: {
+        ok: true,
+        allowed: false,
+        detail: 'off (hub health unreachable; recording requests will fail closed)'
+      }
     }
   };
 
@@ -1109,6 +1113,11 @@ export async function runCloudPreflightCheck(cfg, { fetchImpl = globalThis.fetch
     };
   } catch (err) {
     report.checks.hubHealth = { ok: false, detail: err?.message || 'unreachable' };
+    report.checks.recordingModule = {
+      ok: true,
+      allowed: false,
+      detail: 'off (hub health unreachable; recording requests will fail closed)'
+    };
   }
 
   try {
