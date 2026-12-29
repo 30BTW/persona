@@ -2,6 +2,7 @@ import Foundation
 import Testing
 @testable import Persona
 import PersonaWire
+import PersonaExtensionWire
 
 @MainActor @Suite struct ExtensionStreamTreeTests {
     typealias Raw = ExtensionStreamJSON

@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import PersonaWire
+import PersonaExtensionWire
 
 /// The list adds two renderer hints to the ordinary generated UIPlace. They are
 /// routing information only. The owner endpoint supplies the actual permissions.

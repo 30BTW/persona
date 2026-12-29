@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import PersonaWire
+import PersonaExtensionWire
 
 // A plugin's declarative UI (docs/extensions/extensions.md「Declarative UI」): the plugin sends a View made of a few fixed kinds of items, the
 // app draws them with its own design system (ExtensionViewRenderer) and sends the buttons back. Nothing of the plugin

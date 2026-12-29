@@ -1,4 +1,5 @@
 import Foundation
+import PersonaExtensionWire
 import PersonaWire
 import TasksKernel
 

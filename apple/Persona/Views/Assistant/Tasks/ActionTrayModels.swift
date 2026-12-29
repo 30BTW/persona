@@ -1,5 +1,6 @@
 import PersonaKit
 import PersonaWire
+import PersonaExtensionWire
 import SwiftUI
 
 // The row above the assistant's composer on iPhone, iPad and Mac (#3393, docs/assistant/unified-entry.md "Needs you and In

@@ -21,9 +21,14 @@ MOVED = {
         ["AppVersion", "RequestClientMetadata"],
     ),
     "PersonaWire": (
-        ["JSONValue.swift", "AppClock.swift", "AssistantCardText.swift", "AssistantViewBlocks.swift", "BrowserCookies.swift", "ChatUserInputIndex.swift", "CloudflareAccess.swift", "ExtensionActionValues.swift", "ExtensionOperation.swift", "RetryIDs.swift", "SecretReference.swift", "TaskBrief.swift", "TextMemo.swift", "UsageWindows.swift", "TokenUsage.swift", "ModelID.swift", "Closeout.swift", "ExtensionAuthState.swift", "ExtensionStreamJSON.swift", "HubTransport.swift", "Keychain.swift", "MachineMetrics.swift", "StateCache.swift", "HubFanOut.swift"],
+        ["JSONValue.swift", "AppClock.swift", "AssistantCardText.swift", "AssistantViewBlocks.swift", "BrowserCookies.swift", "ChatUserInputIndex.swift", "CloudflareAccess.swift", "ExtensionOperation.swift", "RetryIDs.swift", "SecretReference.swift", "TaskBrief.swift", "TextMemo.swift", "UsageWindows.swift", "TokenUsage.swift", "ModelID.swift", "Closeout.swift", "ExtensionAuthState.swift", "HubTransport.swift", "Keychain.swift", "MachineMetrics.swift", "StateCache.swift", "HubFanOut.swift"],
         ["Generated"],
-        ["JSONValue", "JSON", "AppClock", "AssistantCardText", "AssistantViewBlocks", "BrowserCookie", "BrowserCookies", "BrowserCookieSite", "BrowserSiteList", "ChatUserInputIndex", "CloudflareAccess", "CloudflareAccessError", "CookieFile", "CookieFileSite", "ExtensionActionInputError", "ExtensionActionValues", "ExtensionOperation", "ExtensionOperationStep", "HubAccess", "HubRedirects", "MachineUsageSeries", "MemoScope", "ModelID", "RetryIDs", "SecretReference", "TaskBrief", "TextMemo", "TokenFormat", "UsageAccount", "UsageCard", "UsageKind", "UsagePoint", "UsageRange", "UsageShare", "UsageTokens", "UsageWindow", "UsageWindows", "ClaimState", "Closeout", "Debouncer", "ExtensionAuth", "ExtensionStreamSchema", "HubFanOut", "HubTransport", "InAppTunnelRoute", "Keychain", "KeychainAccess", "LocalProxyRoute", "MachineMetrics", "MachineSystem", "MetricAlert", "MetricFormat", "MetricLevel", "MetricPoint", "MetricRange", "MetricSample", "OSFamily", "SSHRoute", "StateCache", "Throttle", "WorkArtifact"],
+        ["JSONValue", "JSON", "AppClock", "AssistantCardText", "AssistantViewBlocks", "BrowserCookie", "BrowserCookies", "BrowserCookieSite", "BrowserSiteList", "ChatUserInputIndex", "CloudflareAccess", "CloudflareAccessError", "CookieFile", "CookieFileSite", "ExtensionOperation", "ExtensionOperationStep", "HubAccess", "HubRedirects", "MachineUsageSeries", "MemoScope", "ModelID", "RetryIDs", "SecretReference", "TaskBrief", "TextMemo", "TokenFormat", "UsageAccount", "UsageCard", "UsageKind", "UsagePoint", "UsageRange", "UsageShare", "UsageTokens", "UsageWindow", "UsageWindows", "ClaimState", "Closeout", "Debouncer", "ExtensionAuth", "HubFanOut", "HubTransport", "InAppTunnelRoute", "Keychain", "KeychainAccess", "LocalProxyRoute", "MachineMetrics", "MachineSystem", "MetricAlert", "MetricFormat", "MetricLevel", "MetricPoint", "MetricRange", "MetricSample", "OSFamily", "SSHRoute", "StateCache", "Throttle", "WorkArtifact"],
+    ),
+    ("PersonaWire", "PersonaExtensionWire"): (
+        ["ExtensionActionValues.swift", "ExtensionStreamJSON.swift"],
+        [],
+        ["ExtensionActionInputError", "ExtensionActionValues", "ExtensionStreamSchema"],
     ),
 }
 
@@ -37,20 +42,23 @@ def swift_files():
 
 class MovedCodeStaysMoved(unittest.TestCase):
     def test_packages_own_the_moved_files(self):
-        for package, (files, _, _) in MOVED.items():
-            sources = APPLE / 'Packages' / package / 'Sources' / package
+        for entry, (files, _, _) in MOVED.items():
+            package, target = entry if isinstance(entry, tuple) else (entry, entry)
+            sources = APPLE / 'Packages' / package / 'Sources' / target
             for name in files:
-                self.assertTrue((sources / name).is_file(), f"{package} is missing {name}")
+                self.assertTrue((sources / name).is_file(), f"{package}/{target} is missing {name}")
 
     def test_files_do_not_reappear_in_shared(self):
-        for package, (files, dirs, _) in MOVED.items():
+        for entry, (files, dirs, _) in MOVED.items():
+            package = entry[0] if isinstance(entry, tuple) else entry
             for name in files:
                 self.assertFalse((APPLE / "Shared" / name).exists(), f"{name} lives in {package}")
             for name in dirs:
                 self.assertFalse((APPLE / "Shared" / name).exists(), f"{name}/ lives in {package}")
 
     def test_types_are_not_defined_again(self):
-        for package, (_, _, types) in MOVED.items():
+        for entry, (_, _, types) in MOVED.items():
+            package = entry[0] if isinstance(entry, tuple) else entry
             for f in swift_files():
                 text = f.read_text(encoding="utf-8")
                 for t in types:

@@ -1,4 +1,5 @@
 import PersonaWire
+import PersonaExtensionWire
 import SwiftUI
 
 /// A category keeps the same horizontal slot on both value axes. Legends and reference labels

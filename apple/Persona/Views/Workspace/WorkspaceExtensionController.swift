@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import PersonaWire
+import PersonaExtensionWire
 
 /// Unified block response decoded by WorkspaceStore: prefers the shared `ExtensionView`
 /// (`sdk/go/wire` `view.schema.json`) rendered by `ExtensionViewRenderer`, and falls back

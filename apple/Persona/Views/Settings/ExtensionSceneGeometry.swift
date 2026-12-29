@@ -3,6 +3,7 @@ import CoreGraphics
 import Foundation
 import Metal
 import PersonaWire
+import PersonaExtensionWire
 import SceneKit
 import UIKit
 import simd

@@ -2,6 +2,7 @@ import Foundation
 import Testing
 @testable import Persona
 import PersonaWire
+import PersonaExtensionWire
 
 /// The chat's lines (`ChatLines`) from items, without the chat: one exchange per message, open work lines unfolded,
 /// several messages of a finished turn merged, BeautifulUI's runs of tool calls.

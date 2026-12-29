@@ -2,6 +2,7 @@ import MarkdownUI
 import PersonaKit
 import SwiftUI
 import PersonaWire
+import PersonaExtensionWire
 
 // The components of an extension's View (docs/extensions/extensions.md「Declarative UI」「UI version 3」), drawn by `ExtensionItemRow`.
 

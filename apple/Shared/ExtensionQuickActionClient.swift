@@ -2,6 +2,7 @@ import Foundation
 import CryptoKit
 import Darwin
 import PersonaWire
+import PersonaExtensionWire
 
 /// The authenticated local partition an operation belongs to. Hashes avoid persisting hub URLs or pairing tokens.
 nonisolated struct ExtensionQuickScope: Codable, Hashable, Sendable {

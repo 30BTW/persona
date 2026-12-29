@@ -1,6 +1,7 @@
 import Foundation
 import UserNotifications
 import PersonaWire
+import PersonaExtensionWire
 
 /// Button definitions shared by the notification service extension and the app: decoded and registered only, no credentials read, no actions run.
 nonisolated enum ExtensionNotificationActions {

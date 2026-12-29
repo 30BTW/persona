@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import PersonaWire
+import PersonaExtensionWire
 import SwiftUI
 
 /// Positional address of a component inside an `ExtensionView` for binding lookups when a component has no `key`.

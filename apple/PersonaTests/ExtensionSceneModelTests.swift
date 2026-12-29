@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import PersonaWire
+import PersonaExtensionWire
 import Testing
 import UIKit
 import simd

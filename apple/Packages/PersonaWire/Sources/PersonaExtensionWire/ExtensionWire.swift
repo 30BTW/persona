@@ -2,6 +2,7 @@
 // The extension protocol's and views' types (schema/extension/).
 
 import Foundation
+import PersonaWire
 
 // Open objects keep dictionary keys verbatim, independent of the caller's key-conversion strategy.
 private nonisolated enum ExtensionWireJSON {

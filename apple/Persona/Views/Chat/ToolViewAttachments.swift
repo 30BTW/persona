@@ -1,4 +1,5 @@
 import PersonaWire
+import PersonaExtensionWire
 import SwiftUI
 
 /// Declarative `ExtensionView` attachments emitted out-of-band by a turn's tool calls (`ToolResult.tool_views` and

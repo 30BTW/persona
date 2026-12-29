@@ -13,7 +13,17 @@ let package = Package(
     targets: [
         .target(name: "TasksKernel", dependencies: ["PersonaWire"]),
         .target(name: "PersonalTodos", dependencies: ["TasksKernel", "PersonaWire"]),
-        .target(name: "TaskWorkspace", dependencies: ["TasksKernel", "PersonaWire"]),
-        .testTarget(name: "TasksKernelTests", dependencies: ["TasksKernel", "PersonalTodos", "TaskWorkspace", "PersonaWire"]),
+        .target(name: "TaskWorkspace", dependencies: [
+            "TasksKernel",
+            "PersonaWire",
+            .product(name: "PersonaExtensionWire", package: "PersonaWire"),
+        ]),
+        .testTarget(name: "TasksKernelTests", dependencies: [
+            "TasksKernel",
+            "PersonalTodos",
+            "TaskWorkspace",
+            "PersonaWire",
+            .product(name: "PersonaExtensionWire", package: "PersonaWire"),
+        ]),
     ]
 )

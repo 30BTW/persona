@@ -1,5 +1,6 @@
 import Foundation
 import PersonaWire
+import PersonaExtensionWire
 
 // Transcript item, fold, token usage, and media attachment wire models split from Models.swift.
 

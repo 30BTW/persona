@@ -1,6 +1,7 @@
 import Foundation
 import PersonaKit
 import PersonaWire
+import PersonaExtensionWire
 #if canImport(PersonaAgentSwitch)
 import PersonaAgentSwitch
 #endif

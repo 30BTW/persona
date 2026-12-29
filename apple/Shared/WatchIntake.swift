@@ -3,6 +3,7 @@ import Foundation
 import Darwin
 import WidgetKit
 import PersonaWire
+import PersonaExtensionWire
 
 nonisolated enum WatchIntakeKind: String, CaseIterable, Sendable {
     case water, protein

@@ -1,3 +1,5 @@
+import PersonaWire
+
 /// Visibility is a literal boolean or a boolean expression over the view's current model.
 public nonisolated enum ExtensionVisibility {
     public static func shows(_ visible: ExtensionBindableBoolean?, model: [String: JSONValue]) -> Bool {

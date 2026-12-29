@@ -1,6 +1,7 @@
 import SwiftUI
 import Charts
 import PersonaWire
+import PersonaExtensionWire
 import WidgetKit
 
 /// No callbacks, WebViews, app renderer, navigation or credentials enter this read-only renderer.

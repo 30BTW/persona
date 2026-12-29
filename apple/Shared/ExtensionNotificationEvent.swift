@@ -1,6 +1,7 @@
 import Foundation
 import UserNotifications
 import PersonaWire
+import PersonaExtensionWire
 
 /// Takes a value-type snapshot on the delegate callback thread so the system's mutable userInfo never reaches the MainActor.
 nonisolated struct ExtensionNotificationEvent: Sendable {

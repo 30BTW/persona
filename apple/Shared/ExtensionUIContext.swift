@@ -1,5 +1,6 @@
 import Foundation
 import PersonaWire
+import PersonaExtensionWire
 
 /// Shared declarative UI context; system extensions need only Shared, not the app's view models or keychain.
 nonisolated extension ExtensionUIContext {

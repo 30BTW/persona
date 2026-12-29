@@ -2,6 +2,7 @@ import Foundation
 import Observation
 import os
 import PersonaWire
+import PersonaExtensionWire
 
 /// One tool invocation with its result, as shown in a chat.
 nonisolated struct ToolCall: Identifiable, Hashable, Sendable {

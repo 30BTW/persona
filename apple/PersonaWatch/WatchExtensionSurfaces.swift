@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import PersonaWire
+import PersonaExtensionWire
 
 nonisolated struct WatchExtensionDestination: Identifiable {
     var link: ExtensionSystemLink

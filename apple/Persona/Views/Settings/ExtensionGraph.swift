@@ -2,6 +2,7 @@
 import SwiftUI
 import UIKit
 import PersonaWire
+import PersonaExtensionWire
 
 /// Reload when either the component or its hub/page namespace changes.
 private struct ExtensionGraphInput: Hashable {

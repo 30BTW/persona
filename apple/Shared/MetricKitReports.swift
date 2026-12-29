@@ -1,5 +1,6 @@
 import Foundation
 import PersonaWire
+import PersonaExtensionWire
 #if canImport(MetricKit)
 import MetricKit
 #endif

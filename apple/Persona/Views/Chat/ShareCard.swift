@@ -3,6 +3,7 @@ import PersonaKit
 import Photos
 import SwiftUI
 import PersonaWire
+import PersonaExtensionWire
 
 /// A message to share as a picture (Share in the long-press bar).
 struct ShareMessage: Identifiable {

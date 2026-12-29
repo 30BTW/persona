@@ -1,5 +1,6 @@
 import Foundation
 import PersonaWire
+import PersonaExtensionWire
 #if os(iOS) && !SHARE_EXTENSION && canImport(PersonalTodos)
 import PersonalTodos
 #endif

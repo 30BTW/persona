@@ -1,5 +1,6 @@
 import Foundation
 import PersonaWire
+import PersonaExtensionWire
 
 // Interaction, question, resolution, and terminal screen-dialog wire models split from Models.swift.
 

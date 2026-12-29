@@ -4,6 +4,7 @@ import Observation
 import Testing
 @testable import Persona
 import PersonaWire
+import PersonaExtensionWire
 
 @MainActor
 struct ExtensionGraphModelTests {

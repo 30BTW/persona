@@ -1,5 +1,6 @@
 import Observation
 import PersonaWire
+import PersonaExtensionWire
 
 /// Only source text and its resolved language require a new byte/line index.
 nonisolated struct CodeSnippetInput: Hashable, Sendable {

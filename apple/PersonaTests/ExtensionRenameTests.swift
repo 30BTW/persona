@@ -2,6 +2,7 @@ import Foundation
 import Testing
 @testable import Persona
 import PersonaWire
+import PersonaExtensionWire
 
 /// Extension routes and response keys are the only supported generation (#1844, #1859); the hello capability still gates
 /// extension UI features.

@@ -1,4 +1,5 @@
 import Foundation
+import PersonaWire
 
 /// Extracted UI v14 `$expr` bindings on `x-legacy-type` fields (`text`, `metric`, `progress`, `row`, `badge`,
 /// `stat_grid`, `cell_strip`, `matrix_grid`, `formula`, `action.values`) whose Swift generated properties remain

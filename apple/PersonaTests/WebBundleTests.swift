@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import PersonaWire
+import PersonaExtensionWire
 import Testing
 import WebKit
 @testable import Persona

@@ -1,5 +1,6 @@
 import SwiftUI
 import PersonaWire
+import PersonaExtensionWire
 
 /// An extension's View drawn with the app's design system (docs/extensions/extensions.md「Declarative UI」「UI version 3」): each section a
 /// section of the form (a divider starts another one), each component a row: text, Markdown, a number with what it is,

@@ -2,6 +2,7 @@ import Foundation
 import Testing
 import UIKit
 import PersonaWire
+import PersonaExtensionWire
 @testable import Persona
 
 /// Export as Image of a long reply with a table, a list and code (#2216; made-up text), light and dark. With

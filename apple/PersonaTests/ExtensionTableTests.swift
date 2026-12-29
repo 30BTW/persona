@@ -1,4 +1,5 @@
 import PersonaWire
+import PersonaExtensionWire
 import Testing
 @testable import Persona
 

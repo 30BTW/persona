@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import PersonaWire
+import PersonaExtensionWire
 
 /// Official Health extension home slot coordinates (`extensions/health/persona-extension.json`).
 nonisolated enum HealthExtensionRoute {

@@ -1,4 +1,5 @@
 import PersonaWire
+import PersonaExtensionWire
 import SwiftUI
 
 // The progress summary (#25535, replacing the card pinned to the top of the chat, #23000): the hub marks the summary it

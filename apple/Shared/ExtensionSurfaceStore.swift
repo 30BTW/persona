@@ -2,6 +2,7 @@ import Foundation
 import Darwin
 import os
 import PersonaWire
+import PersonaExtensionWire
 
 /// Separate from Fleet's appearance files: this snapshot contains credentials and must never be exported or logged.
 nonisolated struct ExtensionSurfaceCredential: Codable, Hashable, Sendable {

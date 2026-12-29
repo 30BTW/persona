@@ -3,6 +3,7 @@ import MarkdownUI
 import PersonaKit
 import SwiftUI
 import PersonaWire
+import PersonaExtensionWire
 
 /// Splits only genuine assistant fences. All other Markdown, including code examples, keeps its normal renderer.
 struct AssistantRichMarkdown: View {

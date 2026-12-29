@@ -1,4 +1,5 @@
 import Foundation
+import PersonaWire
 
 /// Validation and evaluation errors for UI v14 `$expr` expressions and bounded `DataModel` values.
 public nonisolated enum ExtensionV14Error: Error, Equatable, Sendable, CustomStringConvertible {

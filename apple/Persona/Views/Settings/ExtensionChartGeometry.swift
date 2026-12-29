@@ -1,4 +1,5 @@
 import PersonaWire
+import PersonaExtensionWire
 
 /// Geometry in category and value coordinates. Each category is one slot, even when its reading is missing.
 nonisolated struct ExtensionChartGeometry {

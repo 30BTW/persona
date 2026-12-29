@@ -1,5 +1,6 @@
 import SwiftUI
 import PersonaWire
+import PersonaExtensionWire
 
 /// The server's home card, hosted in the same list and navigation stack as the other Health items.
 struct HealthStrengthSection: View {

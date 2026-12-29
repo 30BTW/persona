@@ -4,6 +4,7 @@ import Synchronization
 import Testing
 @testable import Persona
 import PersonaWire
+import PersonaExtensionWire
 
 @MainActor
 struct ChatStoreTests {

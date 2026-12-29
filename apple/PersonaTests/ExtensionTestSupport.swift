@@ -1,6 +1,7 @@
 import Foundation
 @testable import Persona
 import PersonaWire
+import PersonaExtensionWire
 
 /// A component's own fields, to look at in the tests.
 extension ExtensionComponent {

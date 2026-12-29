@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import PersonaWire
+import PersonaExtensionWire
 
 /// Precomputed Role Pipeline dock state derived off the main actor inside `ActionBarModel`.
 nonisolated struct ActionBarPipelineSnapshot: Equatable, Sendable {

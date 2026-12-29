@@ -89,6 +89,7 @@ DEPENDENCIES = {
         {"target": "PersonaShare"},
         {"sdk": "LiveCommunicationKit.framework", "weak": True},
         {"package": "PersonaWire"},
+        {"package": "PersonaWire", "product": "PersonaExtensionWire"},
         {"package": "PersonaClientInfo"},
         {"target": "PersonaWidgets"},
         {"target": "PersonaNotify"},
@@ -106,6 +107,7 @@ DEPENDENCIES = {
     ],
     "PersonaTests": [
         {"package": "PersonaWire"},
+        {"package": "PersonaWire", "product": "PersonaExtensionWire"},
         {"package": "PersonaClientInfo"},
         {"package": "PersonaModuleAPI"},
         {"package": "PersonaNavigationSchedules"},
@@ -119,8 +121,15 @@ DEPENDENCIES = {
         {"package": "PersonaCore", "product": "PersonaCoreTestSupport"},
         {"package": "PersonaTerminalVT"},
     ],
-    "PersonaWidgets": [{"package": "PersonaWire"}, {"package": "PersonaClientInfo"}],
-    "PersonaNotify": [{"package": "PersonaWire"}],
+    "PersonaWidgets": [
+        {"package": "PersonaWire"},
+        {"package": "PersonaWire", "product": "PersonaExtensionWire"},
+        {"package": "PersonaClientInfo"},
+    ],
+    "PersonaNotify": [
+        {"package": "PersonaWire"},
+        {"package": "PersonaWire", "product": "PersonaExtensionWire"},
+    ],
 }
 OFFLINE_ACTION = {
     "build": {"targets": {"Persona": "all", "PersonaTests": ["test"]}},

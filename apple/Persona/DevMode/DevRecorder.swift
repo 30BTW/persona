@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 import os
 import PersonaWire
+import PersonaExtensionWire
 
 /// Developing Persona's recorder (#9460, docs/operations/developing-persona.md "What is recorded"): counts in memory
 /// what the app does (requests by route pattern, socket frames by type, screens) and writes a summary line a minute

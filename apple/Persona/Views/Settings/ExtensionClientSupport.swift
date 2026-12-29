@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import PersonaWire
+import PersonaExtensionWire
 
 /// Presentation state for an extension's declared client platforms (`manifest.clients`).
 /// Undeclared (`nil` or empty) extensions support every client and show neither badge nor notice.

@@ -4,6 +4,7 @@ import Foundation
 import WidgetKit
 import PersonaClientInfo
 import PersonaWire
+import PersonaExtensionWire
 
 /// A background action shared by the phone, the wrist and Vision Pro; it uses this device's App Group credential.
 struct LogWaterIntent: AppIntent {

@@ -2,6 +2,7 @@
 import CoreGraphics
 import MapKit
 import PersonaWire
+import PersonaExtensionWire
 import SwiftUI
 import UIKit
 

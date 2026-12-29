@@ -3,6 +3,7 @@ import CryptoKit
 import Foundation
 import Observation
 import PersonaWire
+import PersonaExtensionWire
 
 /// The canvas transform: a scale and an offset in screen points, persisted per graph key. Automatic fits are not
 /// marked as touched; once the person pans, zooms or explicitly fits, redraws keep this transform.

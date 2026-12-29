@@ -396,3 +396,16 @@ extension Date {
     /// Go's zero time and other placeholders.
     public nonisolated var isMeaningful: Bool { timeIntervalSince1970 > 946_684_800 }
 }
+
+public nonisolated extension JSONValue {
+    /// True when an arbitrary JSON payload carries extension privacy markers (`no_cache` or `copy.sensitive`).
+    var containsPrivateExtensionContent: Bool {
+        switch self {
+        case .object(let object):
+            return object["no_cache"] == .bool(true) || object["copy"]?["sensitive"] == .bool(true)
+                || object.values.contains(where: \.containsPrivateExtensionContent)
+        case .array(let array): return array.contains(where: \.containsPrivateExtensionContent)
+        default: return false
+        }
+    }
+}

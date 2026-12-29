@@ -4,6 +4,7 @@ import CryptoKit
 import Foundation
 import Observation
 import PersonaWire
+import PersonaExtensionWire
 import UIKit
 
 nonisolated struct ExtensionSceneSavedState: Codable, Equatable, Sendable {

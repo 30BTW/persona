@@ -1,5 +1,6 @@
 import Foundation
 import PersonaWire
+import PersonaExtensionWire
 
 /// Only a complete, unambiguous local pair can close an authenticated reaction wake.
 /// A loaded page may have paired a use with a result outside this round.

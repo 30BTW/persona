@@ -1,5 +1,6 @@
 import Foundation
 import PersonaWire
+import PersonaExtensionWire
 
 nonisolated extension APIClient {
     private struct AssistantActionResponse: Decodable { var action: ExtensionViewAction }

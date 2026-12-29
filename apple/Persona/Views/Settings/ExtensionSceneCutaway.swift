@@ -1,6 +1,7 @@
 #if os(iOS)
 import Foundation
 import PersonaWire
+import PersonaExtensionWire
 import simd
 
 /// A scene's cutaway (#13036, docs/extensions/extensions.md "UI version 11"): the outer walls between the camera and the

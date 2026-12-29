@@ -1,4 +1,5 @@
 import PersonaWire
+import PersonaExtensionWire
 import SwiftUI
 
 // Native SwiftUI renderers for UI v14 declarative primitives in the canonical v3.5 Editorial Borderless Seamless Flat

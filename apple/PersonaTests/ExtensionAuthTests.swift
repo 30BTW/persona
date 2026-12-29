@@ -3,6 +3,7 @@ import PersonaKit
 import Testing
 @testable import Persona
 import PersonaWire
+import PersonaExtensionWire
 
 /// Extensions that install command-line programs and sign in (docs/extensions/extensions.md「Command-line programs」「Sign-in (auth)」):
 /// the sign-in decodes from the hub's views and its `extension_auth` push (a state this app does not know reads as not

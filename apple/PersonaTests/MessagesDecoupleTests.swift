@@ -2,6 +2,7 @@ import Foundation
 import Observation
 import Testing
 import PersonaWire
+import PersonaExtensionWire
 @testable import Persona
 
 private nonisolated final class RecordedRequests: @unchecked Sendable {

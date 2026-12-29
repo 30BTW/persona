@@ -1,5 +1,6 @@
 #if os(iOS)
 import PersonaWire
+import PersonaExtensionWire
 import SceneKit
 import SwiftUI
 import UIKit

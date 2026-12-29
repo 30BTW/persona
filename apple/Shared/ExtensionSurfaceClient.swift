@@ -1,6 +1,7 @@
 import Foundation
 import PersonaClientInfo
 import PersonaWire
+import PersonaExtensionWire
 
 nonisolated struct ExtensionSurfaceProjection: Sendable {
     var key: ExtensionSurfaceKey

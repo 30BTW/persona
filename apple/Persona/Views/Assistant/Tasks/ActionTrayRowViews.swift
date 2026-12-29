@@ -1,5 +1,6 @@
 import PersonaKit
 import PersonaWire
+import PersonaExtensionWire
 import SwiftUI
 
 // MARK: - Flat Action Tray Views (avoids deep nested SwiftUI mangled types in Debug builds)

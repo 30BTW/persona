@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import PersonaWire
+import PersonaExtensionWire
 @testable import Persona
 
 @MainActor struct HealthStrengthTests {

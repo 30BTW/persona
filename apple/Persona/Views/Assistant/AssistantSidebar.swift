@@ -3,6 +3,7 @@ import PersonaKit
 import SwiftUI
 import UIKit
 import PersonaWire
+import PersonaExtensionWire
 #if os(iOS) && canImport(PersonaNavigationSchedules)
 import PersonaNavigationSchedules
 #endif

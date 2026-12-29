@@ -2,6 +2,7 @@ import Foundation
 import Testing
 @testable import Persona
 import PersonaWire
+import PersonaExtensionWire
 
 /// Every field of every shared graph-layout case (`spec/fixtures/graph-layout/cases.json`): the same slots, drawn
 /// edges, reading order, depths, fold counts and group frames as the reference implementation, including its two

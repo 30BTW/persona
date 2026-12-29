@@ -7,6 +7,7 @@ import Glibc
 #endif
 import Testing
 @testable import PersonaWire
+@testable import PersonaExtensionWire
 
 /// End-to-end HTTP checks against the repository mock hub (`scripts/mock/mock_hub.py`) and
 /// adversarial wire-decoding crash-safety tests that run natively on both Linux and macOS.

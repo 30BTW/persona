@@ -1,6 +1,7 @@
 #if os(iOS)
 import WebKit
 import PersonaWire
+import PersonaExtensionWire
 
 /// This handler exists only in a private content world. Guest code can ask
 /// for a call but cannot set the gesture flag or reach a native handler.

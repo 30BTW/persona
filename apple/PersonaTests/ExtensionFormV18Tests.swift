@@ -1,5 +1,6 @@
 import Foundation
 import PersonaWire
+import PersonaExtensionWire
 import Testing
 import SwiftUI
 import UIKit

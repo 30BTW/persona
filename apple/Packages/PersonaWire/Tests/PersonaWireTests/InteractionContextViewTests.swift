@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import PersonaWire
+import PersonaExtensionWire
 
 struct InteractionContextViewTests {
     @Test func readsEvidenceWithoutDecodingPageOrMutationState() throws {

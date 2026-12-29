@@ -1,5 +1,6 @@
 import Foundation
 import PersonaWire
+import PersonaExtensionWire
 
 /// System-level placements exist only on the new paths; reuses the schema types without pulling the app's view models into system extensions.
 #if !WIDGET_EXTENSION

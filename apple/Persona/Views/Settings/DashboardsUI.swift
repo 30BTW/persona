@@ -1,5 +1,6 @@
 import SwiftUI
 import PersonaWire
+import PersonaExtensionWire
 
 /// Dashboards (#15017): pages a conversation drafts and the owner keeps, which the default manager answers for under the
 /// reserved extension id `-pages` (docs/design/DESIGN_SYSTEM.md "Dashboards (#15017)"). The hub lists them as ordinary

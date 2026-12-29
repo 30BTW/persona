@@ -3,6 +3,7 @@ import SwiftUI
 import Testing
 @testable import Persona
 import PersonaWire
+import PersonaExtensionWire
 
 /// Package selection and retired drawing compatibility, run against both native apps.
 @MainActor struct PersonaSelectionTests {

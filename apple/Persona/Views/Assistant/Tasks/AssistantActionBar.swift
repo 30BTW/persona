@@ -1,5 +1,6 @@
 import PersonaKit
 import PersonaWire
+import PersonaExtensionWire
 import SwiftUI
 
 /// The bar and the tray open over it.

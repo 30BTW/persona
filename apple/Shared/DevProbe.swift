@@ -1,6 +1,7 @@
 import Foundation
 import os
 import PersonaWire
+import PersonaExtensionWire
 
 /// Where shared code tells Developing Persona (Settings › About, #9460, docs/operations/developing-persona.md) what it
 /// counts: the hub socket's frames by type, its connects and drops, the error reports the app keeps, and what each hub

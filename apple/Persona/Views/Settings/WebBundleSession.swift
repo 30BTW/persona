@@ -1,6 +1,7 @@
 #if os(iOS)
 import Observation
 import PersonaWire
+import PersonaExtensionWire
 import WebKit
 
 nonisolated struct WebBundleMessage: Decodable, Sendable {

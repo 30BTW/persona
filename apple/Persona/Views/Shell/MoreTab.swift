@@ -1,5 +1,6 @@
 import SwiftUI
 import PersonaWire
+import PersonaExtensionWire
 #if canImport(PersonaNavigationSchedules)
 import PersonaNavigationSchedules
 #endif

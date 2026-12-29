@@ -3,6 +3,7 @@ import Foundation
 import Observation
 import PersonaNavigationSchedules
 import PersonaWire
+import PersonaExtensionWire
 
 /// Canonical sidebar pages managed on iOS and synced through `/api/v1/navigation`.
 /// Assistant and Agents stay primary destinations. All sidebar pages — built-in pages (including `settings`) and

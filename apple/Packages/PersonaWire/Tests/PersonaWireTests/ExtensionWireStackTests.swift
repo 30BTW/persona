@@ -6,6 +6,7 @@ import Glibc
 #endif
 import XCTest
 import PersonaWire
+import PersonaExtensionWire
 
 /// Regression tests for the generated tagged-union decoders.
 ///

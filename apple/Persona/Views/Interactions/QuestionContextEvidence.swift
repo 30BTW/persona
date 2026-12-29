@@ -1,5 +1,6 @@
 import SwiftUI
 import PersonaWire
+import PersonaExtensionWire
 
 /// Chooses the evidence presentation without changing the question or its answer controls.
 enum QuestionEvidencePresentation: Equatable {

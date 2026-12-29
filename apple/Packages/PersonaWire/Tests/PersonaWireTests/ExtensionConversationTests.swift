@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import PersonaWire
+@testable import PersonaExtensionWire
 
 struct ExtensionConversationTests {
     private func http(_ json: String) throws -> ExtensionActionResult {

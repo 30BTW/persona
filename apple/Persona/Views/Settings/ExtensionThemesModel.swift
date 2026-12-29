@@ -3,6 +3,7 @@ import Observation
 import SwiftUI
 import UIKit
 import PersonaWire
+import PersonaExtensionWire
 
 /// The API's theme entries reuse the generated manifest type, adding only the owning extension and the server's validation result.
 nonisolated struct ExtensionThemeOffer: Codable, Hashable, Sendable, Identifiable {

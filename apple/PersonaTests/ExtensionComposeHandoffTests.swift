@@ -3,6 +3,7 @@ import SwiftUI
 import XCTest
 @testable import Persona
 import PersonaWire
+import PersonaExtensionWire
 
 @MainActor final class ExtensionComposeHandoffTests: XCTestCase {
     private let text = "Plan the next step."

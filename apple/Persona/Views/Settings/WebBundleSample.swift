@@ -1,6 +1,7 @@
 #if DEBUG && os(iOS)
 import CryptoKit
 import PersonaWire
+import PersonaExtensionWire
 import SwiftUI
 
 /// Synthetic page for the simulator's -webBundleSample consent / running launch

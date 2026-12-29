@@ -1,4 +1,5 @@
 import Foundation
+import PersonaWire
 
 /// The HTTP page boundary. Generated DTOs deliberately tolerate missing or malformed
 /// fields for older views. Check the intent before that projection can lose a key,
@@ -30,17 +31,5 @@ public nonisolated extension ExtensionView {
         guard noCache != true, let data = try? JSON.plainEncoder.encode(self),
               let payload = try? JSON.plainDecoder.decode(JSONValue.self, from: data) else { return false }
         return !payload.containsPrivateExtensionContent
-    }
-}
-
-nonisolated extension JSONValue {
-    var containsPrivateExtensionContent: Bool {
-        switch self {
-        case .object(let object):
-            return object["no_cache"] == .bool(true) || object["copy"]?["sensitive"] == .bool(true)
-                || object.values.contains(where: \.containsPrivateExtensionContent)
-        case .array(let array): return array.contains(where: \.containsPrivateExtensionContent)
-        default: return false
-        }
     }
 }

@@ -3,6 +3,7 @@ import SwiftUI
 import Testing
 @testable import Persona
 import PersonaWire
+import PersonaExtensionWire
 
 /// Dashboards phase 2 (#13020) on the iPhone and iPad: a watch page's first section and its Dashboards index row, as the
 /// manager draws them (spec/fixtures/dashboards/watch.json "draws"), decode into the components the app has and lay out

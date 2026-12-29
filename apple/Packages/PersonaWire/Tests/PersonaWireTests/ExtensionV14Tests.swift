@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import PersonaWire
+@testable import PersonaExtensionWire
 
 @Suite("Extension UI v14 Engine & Stream Protocol 2")
 struct ExtensionV14Tests {

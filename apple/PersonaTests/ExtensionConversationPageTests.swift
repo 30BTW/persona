@@ -2,6 +2,7 @@ import Foundation
 import Testing
 @testable import Persona
 import PersonaWire
+import PersonaExtensionWire
 
 @MainActor @Suite(.serialized)
 struct ExtensionConversationPageTests {

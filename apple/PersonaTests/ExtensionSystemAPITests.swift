@@ -3,6 +3,7 @@ import Testing
 import WidgetKit
 @testable import Persona
 import PersonaWire
+import PersonaExtensionWire
 
 @MainActor struct ExtensionSystemAPITests {
     @Test func widgetRequestsUseTheFamilyAndNewPath() async throws {

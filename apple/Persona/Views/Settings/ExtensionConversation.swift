@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import PersonaWire
+import PersonaExtensionWire
 import SwiftUI
 
 /// Mount a presenter with `.environment(\.extensionConversationHost, host)`. Nil withdraws

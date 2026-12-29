@@ -1,4 +1,5 @@
 import Foundation
+import PersonaWire
 
 /// Lifecycle state of a UI v14 `stream protocol 2` assistant surface.
 public nonisolated enum ExtensionSurfaceState: String, Equatable, Hashable, Sendable {

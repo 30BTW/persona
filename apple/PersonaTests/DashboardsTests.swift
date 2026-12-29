@@ -2,6 +2,7 @@ import Foundation
 import Testing
 @testable import Persona
 import PersonaWire
+import PersonaExtensionWire
 
 /// Dashboards (#15017) on the iPhone and iPad: the reserved `-pages` extension is drawn over HTTP only, `assistant_pages`
 /// reads the places again, a page's header comes from its View and never shows a raw page id, and the switch in

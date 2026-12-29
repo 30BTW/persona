@@ -2,6 +2,7 @@ import Foundation
 import Testing
 @testable import Persona
 import PersonaWire
+import PersonaExtensionWire
 
 /// Settings badges follow the catalog of the assistant currently shown.
 @MainActor

@@ -1,5 +1,6 @@
 import Foundation
 import PersonaWire
+import PersonaExtensionWire
 
 /// UI version 10's graph layout, in the slots shared by every client (`spec/fixtures/graph-layout`). The hub has
 /// already checked the graph: unique ids, known edge ends, no cycles, and at most one parent per node in a tree.

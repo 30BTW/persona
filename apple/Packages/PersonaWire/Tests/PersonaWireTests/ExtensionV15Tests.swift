@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import PersonaWire
+@testable import PersonaExtensionWire
 
 struct ExtensionV15Tests {
     @Test func decodesVisibilityAndUsesTheCurrentModel() throws {

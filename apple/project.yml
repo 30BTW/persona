@@ -153,6 +153,8 @@ targets:
       - sdk: LiveCommunicationKit.framework
         weak: true
       - package: PersonaWire
+      - package: PersonaWire
+        product: PersonaExtensionWire
       - package: PersonaClientInfo
       # The watch app and the share extension are in watch-and-share.yml, which a development build can leave out.
       - target: PersonaWidgets
@@ -350,6 +352,8 @@ targets:
       - path: LiveActivity/FleetIslandViews.swift
     dependencies:
       - package: PersonaWire
+      - package: PersonaWire
+        product: PersonaExtensionWire
       - package: PersonaClientInfo
       - target: PersonaVisionShare
       - target: PersonaVisionNotify
@@ -431,6 +435,8 @@ targets:
     type: app-extension
     dependencies:
       - package: PersonaWire
+      - package: PersonaWire
+        product: PersonaExtensionWire
       - package: PersonaClientInfo
     platform: iOS
     sources:
@@ -499,6 +505,8 @@ targets:
     type: app-extension
     dependencies:
       - package: PersonaWire
+      - package: PersonaWire
+        product: PersonaExtensionWire
     platform: iOS
     sources:
       - path: PersonaNotify
@@ -529,6 +537,8 @@ targets:
     type: app-extension
     dependencies:
       - package: PersonaWire
+      - package: PersonaWire
+        product: PersonaExtensionWire
       - package: PersonaClientInfo
     platform: iOS
     sources:
@@ -562,6 +572,8 @@ targets:
     type: app-extension
     dependencies:
       - package: PersonaWire
+      - package: PersonaWire
+        product: PersonaExtensionWire
       - package: PersonaClientInfo
     platform: visionOS
     sources:
@@ -589,6 +601,8 @@ targets:
     type: app-extension
     dependencies:
       - package: PersonaWire
+      - package: PersonaWire
+        product: PersonaExtensionWire
     platform: visionOS
     sources:
       - path: PersonaNotify
@@ -627,6 +641,8 @@ targets:
       - path: PersonaWatchWidgets/MeetingRecordingComplicationView.swift
     dependencies:
       - package: PersonaWire
+      - package: PersonaWire
+        product: PersonaExtensionWire
       - package: PersonaClientInfo
       - target: PersonaWatchWidgets
     entitlements:
@@ -668,6 +684,8 @@ targets:
     type: app-extension
     dependencies:
       - package: PersonaWire
+      - package: PersonaWire
+        product: PersonaExtensionWire
       - package: PersonaClientInfo
     platform: visionOS
     sources:
@@ -714,6 +732,8 @@ targets:
     type: app-extension
     dependencies:
       - package: PersonaWire
+      - package: PersonaWire
+        product: PersonaExtensionWire
       - package: PersonaClientInfo
     platform: watchOS
     sources:
@@ -782,6 +802,8 @@ targets:
       - path: ../android/refract/about/AboutVersionRow.swift
     dependencies:
       - package: PersonaWire
+      - package: PersonaWire
+        product: PersonaExtensionWire
       - package: PersonaClientInfo
       - package: PersonaModuleAPI
       - package: PersonaNavigationSchedules

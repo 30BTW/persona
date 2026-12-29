@@ -2,6 +2,7 @@
 import AppIntents
 import Foundation
 import PersonaWire
+import PersonaExtensionWire
 import SwiftUI
 
 #if os(iOS) || os(watchOS)

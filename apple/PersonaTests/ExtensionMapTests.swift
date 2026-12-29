@@ -1,6 +1,7 @@
 import Foundation
 import MapKit
 import PersonaWire
+import PersonaExtensionWire
 import SwiftUI
 import Testing
 @testable import Persona

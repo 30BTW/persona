@@ -1,4 +1,5 @@
 import PersonaWire
+import PersonaExtensionWire
 import SwiftUI
 
 /// Evidence has no controller, link destination, inherited HTML bridge, or writable model.

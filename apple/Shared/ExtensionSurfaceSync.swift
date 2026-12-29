@@ -1,6 +1,7 @@
 #if !WIDGET_EXTENSION
 import Foundation
 import PersonaWire
+import PersonaExtensionWire
 #if canImport(WidgetKit)
 import WidgetKit
 #endif

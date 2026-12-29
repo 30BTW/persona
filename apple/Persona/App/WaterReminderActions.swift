@@ -1,5 +1,6 @@
 import Foundation
 import PersonaWire
+import PersonaExtensionWire
 import UserNotifications
 
 /// Fixed built-in reminder buttons; the amount remains text so the hub applies its localized input rules.

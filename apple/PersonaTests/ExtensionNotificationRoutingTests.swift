@@ -3,6 +3,7 @@ import Testing
 import UserNotifications
 @testable import Persona
 import PersonaWire
+import PersonaExtensionWire
 
 @MainActor struct ExtensionNotificationRoutingTests {
     private func event(_ action: String = "reply", hub: String? = "hub-b", text: String? = "收到") throws -> ExtensionNotificationEvent {

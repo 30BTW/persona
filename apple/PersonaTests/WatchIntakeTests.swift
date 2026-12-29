@@ -4,6 +4,7 @@ import Testing
 import WidgetKit
 import UIKit
 import PersonaWire
+import PersonaExtensionWire
 @testable import Persona
 
 @MainActor struct WatchIntakeTests {

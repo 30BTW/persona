@@ -4,6 +4,7 @@ import os
 import Testing
 @testable import Persona
 import PersonaWire
+import PersonaExtensionWire
 
 /// Developing Persona (#9460, docs/operations/developing-persona.md): what may go into the package (scrubbing, route
 /// patterns), what the recorder writes a minute and per foreground period, how the files are kept small, and what the

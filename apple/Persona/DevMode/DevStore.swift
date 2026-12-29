@@ -1,6 +1,7 @@
 import Foundation
 import os
 import PersonaWire
+import PersonaExtensionWire
 
 /// Where Developing Persona keeps what it recorded (#9460): `Application Support/dev-mode`, out of backups. Events go
 /// into one file an hour (`events/2026-11-17T10.jsonl`, UTC), so the oldest go whole; errors into `errors.jsonl`;

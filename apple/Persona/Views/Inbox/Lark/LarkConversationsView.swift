@@ -1,5 +1,6 @@
 import SwiftUI
 import PersonaWire
+import PersonaExtensionWire
 
 /// Concurrent multi-source conversation store for all enabled `contributes.messaging` sources on a hub.
 /// Each source keeps its own pagination cursor, pinned snapshot, and error state; failed refreshes retain the last

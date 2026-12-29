@@ -2,6 +2,7 @@ import Foundation
 import Testing
 @testable import Persona
 import PersonaWire
+import PersonaExtensionWire
 
 struct WatchAssistantFeedTests {
     private func view(_ version: Int64, conversation: String = "conversation", fallback: String = "发布进行中") -> ExtensionAssistantView {

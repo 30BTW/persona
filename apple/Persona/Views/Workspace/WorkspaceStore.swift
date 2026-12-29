@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import PersonaWire
+import PersonaExtensionWire
 
 nonisolated struct WorkspaceComponentList: Codable, Sendable {
     struct Entry: Codable, Sendable {

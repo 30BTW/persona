@@ -1,5 +1,6 @@
 import SwiftUI
 import PersonaWire
+import PersonaExtensionWire
 
 // UI version 8 (docs/extensions/extensions.md "UI version 8", #9158): a dashboard page's columns layout, a section's
 // icon and link beside its title, and its rows side by side. On a narrow width a columns view is the stack it always was

@@ -4,6 +4,7 @@ import Testing
 import UIKit
 @testable import Persona
 import PersonaWire
+import PersonaExtensionWire
 
 /// UI version 8 on iOS (#9158, docs/extensions/extensions.md "UI version 8"): the schema's examples read with every new
 /// field; how many columns a width holds (the page's grid and a section's rows), by the width and the text size, never

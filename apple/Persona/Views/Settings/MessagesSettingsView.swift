@@ -1,5 +1,6 @@
 import SwiftUI
 import PersonaWire
+import PersonaExtensionWire
 
 /// Settings › Messages: vendor-neutral settings for the Messages entry on Home, discovered `contributes.messaging`
 /// sources, personal AI assistants, and opt-in coding Agents. Stored per device and independent of any connector.

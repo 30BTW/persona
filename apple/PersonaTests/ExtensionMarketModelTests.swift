@@ -2,6 +2,7 @@ import Foundation
 import Testing
 @testable import Persona
 import PersonaWire
+import PersonaExtensionWire
 
 /// Holds the first catalog read until the test releases it, so a newer read can finish first.
 @MainActor

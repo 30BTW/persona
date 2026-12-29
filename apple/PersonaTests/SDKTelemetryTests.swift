@@ -4,6 +4,7 @@ import Testing
 @testable import Persona
 import PersonaClientInfo
 import PersonaWire
+import PersonaExtensionWire
 
 /// The address of a local of a function that is never inlined: how far down the stack the caller is (#12624).
 @inline(never) private nonisolated func stackAddress() -> UInt {

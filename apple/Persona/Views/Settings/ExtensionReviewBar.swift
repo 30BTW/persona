@@ -1,5 +1,6 @@
 import SwiftUI
 import PersonaWire
+import PersonaExtensionWire
 
 struct ExtensionReviewBar: View {
     var review: ExtensionReview

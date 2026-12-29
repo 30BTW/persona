@@ -1,6 +1,7 @@
 import Foundation
 import PersonaModuleAPI
 import PersonaWire
+import PersonaExtensionWire
 import Testing
 #if os(iOS)
 import SwiftUI

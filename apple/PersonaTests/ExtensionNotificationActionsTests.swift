@@ -3,6 +3,7 @@ import Testing
 import UserNotifications
 @testable import Persona
 import PersonaWire
+import PersonaExtensionWire
 
 @MainActor struct ExtensionNotificationActionsTests {
     @Test func aCategoryKeepsTextInputAndDestructiveForegroundOptions() throws {

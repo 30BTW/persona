@@ -27,9 +27,10 @@ def swift_case(value: str) -> str:
 
 
 def gen_swift(defs: dict[str, Def], header: list[str] | None = None, prefix: str = "Extension", *,
-              defects: str = "ExtensionWire") -> str:
+              defects: str = "ExtensionWire", imports: list[str] | None = None) -> str:
     """defects names the enum whose unknownEnum hook closed enums with x-unknown "count" call (<defects>Defects)."""
-    out = [*(header or DEFAULT_HEADER), "", "import Foundation", ""]
+    extra_imports = [f"import {mod}" for mod in (imports or [])]
+    out = [*(header or DEFAULT_HEADER), "", "import Foundation", *extra_imports, ""]
     helper = (prefix or "Generated") + "WireJSON"
     hook = defects + "Defects"
     if any(d.count_unknown for d in defs.values()):
