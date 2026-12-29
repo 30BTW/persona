@@ -869,6 +869,7 @@ func (s *Service) FleetEvent(ctx context.Context, name string, params json.RawMe
 			for _, m := range s.listFleetMachines(true) {
 				s.publishSessions(m.ID)
 			}
+			s.refreshDirectionTree(false)
 		}
 	case assistantwire.EventSeen:
 		var p assistantwire.FleetSeen

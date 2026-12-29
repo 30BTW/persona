@@ -80,6 +80,7 @@ func (s *Service) forceArchiveConfirmation(ctx context.Context, mid, sid string)
 	}
 	if publishMark != 0 {
 		s.publishListAtArchiveMark(row.MachineID, publishMark)
+		s.refreshDirectionTree(false)
 	}
 	return nil
 }

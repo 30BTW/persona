@@ -858,27 +858,13 @@ func (tb *treeBuild) treeDeadlines() {
 	tb.result.partial = tb.result.partial || !tb.s.accept.Loaded() || !tb.s.titles.Loaded()
 }
 
-func visitTreeAgents(agents []treeAgent, fn func(string) bool) bool {
-	for _, a := range agents {
-		if fn(a.SessionID) || visitTreeAgents(a.Children, fn) {
-			return true
-		}
-	}
-	return false
-}
-
 func visitTreeRows(rows []treeDirection, hiddenTasks map[string]bool, fn func(string) bool) bool {
 	for _, row := range rows {
-		if fn(row.ID) {
+		if fn(row.ID) || slices.ContainsFunc(row.Sessions, func(s directionSession) bool { return fn(s.SessionID) }) {
 			return true
 		}
 		for _, task := range row.Tasks {
-			if hiddenTasks[task.ID] || visitTreeAgents(task.Agents, fn) {
-				return true
-			}
-		}
-		for _, sess := range row.Sessions {
-			if fn(sess.SessionID) {
+			if hiddenTasks[task.ID] || sidebar.AnyTreeNode(task.Agents, func(a treeAgent) []treeAgent { return a.Children }, func(a treeAgent) bool { return fn(a.SessionID) }) {
 				return true
 			}
 		}
@@ -1058,7 +1044,7 @@ func newTreeBuild(ctx context.Context, s *Service, main string, leads []string, 
 		for _, c := range list {
 			c.MachineID = machine
 			tb.sessions[[2]string{machine, c.SessionID}] = c
-			if c.ParentSessionID != "" && treeGoing(c) {
+			if c.ParentSessionID != "" && !c.Archived && !c.IsDeleted() && !s.agentPrefs().SessionHiddenByHubDeletion(machine, c) && treeGoing(c) {
 				k := [2]string{machine, c.ParentSessionID}
 				tb.codexKid[k] = append(tb.codexKid[k], c)
 			}
@@ -1180,7 +1166,9 @@ func (tb *treeBuild) leaderOf(t Todo) (treeAttach, bool) {
 	}
 	k := [2]string{tb.s.canonical(machine), sid}
 	for _, id := range tb.leaderAgent[k] {
-		if id != t.ID && tb.isOpen(id) && treeActiveLeader(tb.todos[id].Todo, k) {
+		if id != t.ID && tb.isOpen(id) && !tb.agentHidden(k[0], k[1]) && slices.ContainsFunc(tb.todos[id].Agents, func(a TodoAgent) bool {
+			return a.Source == sourceLeader && a.active() && a.MachineID == k[0] && a.SessionID == k[1]
+		}) {
 			return treeAttach{task: id, agent: k}, true
 		}
 	}
@@ -1192,7 +1180,7 @@ func (tb *treeBuild) leaderOf(t Todo) (treeAttach, bool) {
 			continue
 		}
 		for _, l := range tb.todos[a.Via].Agents {
-			if l.Source == sourceLeader && l.active() && (!found || l.LinkedAt.After(best.LinkedAt)) {
+			if l.Source == sourceLeader && l.active() && !tb.agentHidden(l.MachineID, l.SessionID) && (!found || l.LinkedAt.After(best.LinkedAt)) {
 				best, found = l, true
 				at = treeAttach{task: a.Via, agent: [2]string{l.MachineID, l.SessionID}}
 			}
@@ -1201,11 +1189,11 @@ func (tb *treeBuild) leaderOf(t Todo) (treeAttach, bool) {
 	return at, found
 }
 
-// treeActiveLeader: k is an active leader Agent of t.
-func treeActiveLeader(t Todo, k [2]string) bool {
-	return slices.ContainsFunc(t.Agents, func(a TodoAgent) bool {
-		return a.Source == sourceLeader && a.active() && a.MachineID == k[0] && a.SessionID == k[1]
-	})
+func (tb *treeBuild) agentHidden(machine, sid string) bool {
+	c, listed := tb.sessions[[2]string{machine, sid}]
+	canon := tb.s.canonical(machine)
+	_, archived := tb.s.agentArchives.snapshot.ArchivedAt(canon, sid)
+	return sidebar.TreeAgentHidden(c, listed, archived, tb.s.agentPrefs().HubSessionHidden(canon, sid, c, listed))
 }
 
 // taskOwner is t's supervisor, or its task leader's own supervisor for a worker listed on its own.
@@ -1381,7 +1369,7 @@ func (d *treeDirection) setSessions(sessions []directionSession) {
 
 // treeRunning: one of these Agents, or one under them, is at work (its session working as its row shows it).
 func treeRunning(agents []treeAgent) bool {
-	return slices.ContainsFunc(agents, func(a treeAgent) bool { return a.State == proto.StateWorking || treeRunning(a.Children) })
+	return sidebar.AnyTreeNode(agents, func(a treeAgent) []treeAgent { return a.Children }, func(a treeAgent) bool { return a.State == proto.StateWorking })
 }
 
 // agents are task id's active Agents as nodes: one spawned by another Agent of the task under it, the rest at the top
@@ -1391,7 +1379,7 @@ func (tb *treeBuild) agents(id string, seen map[[2]string]bool) []treeAgent {
 	var active []TodoAgent
 	mine := map[[2]string]bool{}
 	for _, a := range t.Agents {
-		if a.active() {
+		if a.active() && !tb.agentHidden(a.MachineID, a.SessionID) {
 			active = append(active, a)
 			mine[[2]string{a.MachineID, a.SessionID}] = true
 		}
