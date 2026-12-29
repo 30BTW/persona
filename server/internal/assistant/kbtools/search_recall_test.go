@@ -1622,3 +1622,29 @@ func TestFirstTurnSubjectVersusBareReference(t *testing.T) {
 		}
 	}
 }
+
+func TestLocalDecisionsScopedProjectsBeyondScanLimit(t *testing.T) {
+	h := newHost(t)
+	for i := 0; i < 32; i++ {
+		if err := h.e.Store.PutProject(&kb.Project{Slug: fmt.Sprintf("a-%02d", i), Name: "Other", Status: "active"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, slug := range []string{"z-bound", "z-named"} {
+		name := "Valley"
+		if slug == "z-named" {
+			name = "Copper Orchard"
+		}
+		if err := h.e.Store.PutProject(&kb.Project{Slug: slug, Name: name, Status: "active"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.e.AppendProjectMemory(slug, kb.ProjectMemoryRecord{ID: slug, Type: kb.ProjectMemoryDecision, Question: "Copper Orchard irrigation schedule", Decision: slug, Verification: kb.ProjectMemoryAccepted}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := WithMemoryProject(t.Context(), "z-bound")
+	got := localDecisions(ctx, h.e, "Copper Orchard irrigation schedule")
+	if len(got) != 2 || !strings.Contains(got[0].Assistant("").Text, "z-bound") || !strings.Contains(got[1].Assistant("").Text, "z-named") {
+		t.Fatalf("expected bound and named decisions in order, got %d", len(got))
+	}
+}

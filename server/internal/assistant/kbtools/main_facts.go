@@ -656,7 +656,24 @@ func localDecisions(ctx context.Context, e *kb.Engine, query string) []memoryapp
 	lower := strings.ToLower(query)
 	anchor := namedSubject.FindString(query)
 	var rows []memoryapp.Entry
-	for _, p := range projects[:min(len(projects), 32)] {
+	const scanLimit = 32
+	if len(projects) > scanLimit {
+		// Keep scoped projects inside the fallback scan without reordering their peers.
+		bound, _ := ctx.Value(memoryProjectKey{}).(string)
+		var scoped, named, rest []*kb.Project
+		for _, p := range projects {
+			switch {
+			case bound != "" && p.Slug == bound:
+				scoped = append(scoped, p)
+			case p.Name != "" && strings.Contains(lower, strings.ToLower(p.Name)):
+				named = append(named, p)
+			default:
+				rest = append(rest, p)
+			}
+		}
+		projects = append(append(scoped, named...), rest...)[:scanLimit]
+	}
+	for _, p := range projects {
 		if ctx.Err() != nil {
 			break
 		}
