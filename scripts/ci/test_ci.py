@@ -1143,9 +1143,9 @@ if [ "$1" = run ]; then exit "$FIXTURE_RUN_STATUS"; fi
 
 class ServerShardBudgetTests(unittest.TestCase):
     def test_isolated_lanes_initialize_ordinary_and_core_budgets(self):
-        cases = [(lane, lane.removeprefix("core-"), "3300" if "managers" in lane else "600", lane.startswith("core-"))
-                 for lane in ("node", "managers", "other", "core-node", "core-managers", "core-other")]
-        for lane, shard, seconds, core in cases:
+        cases = [(core + shard, shard, bool(core)) for core in ("", "core-")
+                 for shard in ("node", "managers", "managers-large", "other")]
+        for lane, shard, core in cases:
             with self.subTest(lane=lane), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 fixtures = root / "fixtures"
@@ -1169,7 +1169,7 @@ class ServerShardBudgetTests(unittest.TestCase):
                 label = f"Server {shard} tests with Postgres" + (", core only" if core else "")
                 steps = [line.split("|", 2) for line in log.read_text().splitlines()]
                 flags = "-mod=readonly -trimpath " + DWARF_OFF + (" -tags=persona_core_only" if core else "")
-                self.assertEqual([step for step in steps if step[0] == label], [[label, seconds, flags]])
+                self.assertEqual([step for step in steps if step[0] == label], [[label, "3300", flags]])
 
 
 def copy_go_trimpath(root):
@@ -1212,7 +1212,8 @@ class ServerTestGoFlagsTests(unittest.TestCase):
     TAG_STEPS = {"Core-only and module-less builds", "Builds without the recording module",
                  "Builds without the speech modules", "Builds without the Lark module",
                  "Builds without the connector modules"}
-    SHARD_STEPS = {f"Server {shard} tests with Postgres" for shard in ("node", "managers", "other")}
+    SHARDS = ("node", "managers", "managers-large", "other")
+    SHARD_STEPS = {f"Server {shard} tests with Postgres" for shard in SHARDS}
     CORE_SHARD_STEPS = {label + ", core only" for label in SHARD_STEPS}
     # The patterns that reach the assistant root package: ./internal/assistant, ./internal/assistant/ and
     # ./internal/assistant/... (it includes the root; only ./internal/assistant/<sub>/... leaves it out), the import
@@ -1275,7 +1276,7 @@ class ServerTestGoFlagsTests(unittest.TestCase):
             if label in self.SHARD_STEPS:
                 self.assertEqual(command.split()[-1], "--vetted")
                 self.assertNotIn("-tags", goflags)
-        for lane in ("node", "managers", "other", "core-node", "core-managers", "core-other", "build"):
+        for lane in (*self.SHARDS, *("core-" + shard for shard in self.SHARDS), "build"):
             with self.subTest(lane=lane):
                 self.assertFalse([label for label, _, command in self.trace(lane) if "--vetted" in command])
                 # scripts/ci/full.sh sets PERSONA_CI_SERVER_VETTED=0 when its server-build lane is not in the run, and
@@ -1285,7 +1286,7 @@ class ServerTestGoFlagsTests(unittest.TestCase):
                                       if "--vetted" in command], value)
                 vetted = [label for label, _, command in self.trace(lane, PERSONA_CI_SERVER_VETTED="1")
                           if "--vetted" in command.split()]
-                self.assertEqual(vetted, [f"Server {lane} tests with Postgres"] if lane in ("node", "managers", "other")
+                self.assertEqual(vetted, [f"Server {lane} tests with Postgres"] if lane in self.SHARDS
                                  else [])
 
     def test_only_the_test_binary_steps_leave_dwarf_out(self):
@@ -1346,8 +1347,8 @@ ci_run_step() {
         result, rows = self.trace("compile")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual([row[0] for row in rows],
-                         ["Go formatting", "Server vet", "Server build", "Windows node build and vet"])
-        self.assertEqual([row[1] for row in rows], ["120", "600", "600", "600"])
+                         ["Server vet", "Server build", "Windows node build and vet", "Go formatting"])
+        self.assertEqual([row[1] for row in rows], ["600", "600", "600", "120"])
         self.assertFalse(any("Postgres" in row[0] or "tests with Postgres" in row[0] for row in rows))
 
     def test_build_uses_the_same_four_commands_and_keeps_every_later_step(self):

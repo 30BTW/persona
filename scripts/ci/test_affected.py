@@ -176,7 +176,7 @@ class GoPackageTests(unittest.TestCase):
                                                       M + "internal/hubtest", M + "internal/lone"}))
         self.assertTrue(plan["go_guards"])
         groups = affected.gate_groups(plan)
-        self.assertEqual(groups[:3], ["server-build", "server-managers", "server-other"])
+        self.assertEqual(groups[:4], ["server-build", "server-managers", "server-managers-large", "server-other"])
         self.assertIn("scripts", groups)  # the privacy scan is a check-fast check beyond the server's Go ones
 
     def test_a_change_outside_go_runs_only_check_fast(self):

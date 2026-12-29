@@ -30,8 +30,6 @@ def make_run(run_id, sha, *, branch="main", status="completed", conclusion="succ
 
 def make_full_green_jobs(*, omit_platform=None, skip_optional_ios=True, fail_job=None):
     jobs = [{"name": name, "status": "completed", "conclusion": "success"} for name in selector.REQUIRED_JOBS]
-    # A run with server_tests also lists the routine dispatch's compile-only jobs, skipped.
-    jobs.append({"name": "server / Server ${{ matrix.shard }} (no tests)", "status": "completed", "conclusion": "skipped"})
     if skip_optional_ios:
         jobs.append({
             "name": "iOS and Watch / iOS 18.6 compatibility (Xcode 26.3)",

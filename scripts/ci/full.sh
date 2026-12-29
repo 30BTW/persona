@@ -1,5 +1,5 @@
 #!/bin/bash
-# full.sh — every portable Linux lane: the server build and its three test shards, web and scripts
+# full.sh — every portable Linux lane: the server build and its four test shards, web and scripts
 # (docs/operations/testing.md, "Affected checks"). For main after a merge and the nightly run; a PR runs
 # scripts/ci/affected.sh, which comes here only when the change touches what selects or runs the checks.
 #
@@ -16,11 +16,11 @@
 # lane's in the listed order.
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 2
-LANES=(server-build server-managers server-node server-other server-core-node server-core-managers server-core-other web scripts)
+LANES=(server-build server-managers server-managers-large server-node server-other server-core-node server-core-managers server-core-managers-large server-core-other web scripts)
 [ "$#" -eq 0 ] || LANES=("$@")
 include=" ${PERSONA_CI_FULL_INCLUDE:-} " exclude=" ${PERSONA_CI_FULL_EXCLUDE:-} "
 include=${include//,/ } exclude=${exclude//,/ }
-ALL_LANES=" server-build server-managers server-node server-other server-core-node server-core-managers server-core-other web scripts "
+ALL_LANES=" server-build server-managers server-managers-large server-node server-other server-core-node server-core-managers server-core-managers-large server-core-other web scripts "
 # shellcheck disable=SC2086
 for name in $include $exclude; do
   case "$ALL_LANES" in *" $name "*) ;; *) printf 'full.sh: unknown lane %s in PERSONA_CI_FULL_INCLUDE or PERSONA_CI_FULL_EXCLUDE\n' "$name" >&2; exit 2 ;; esac
@@ -49,10 +49,12 @@ command_for() {
   case "$1" in
     server-build) echo "scripts/ci/server.sh build" ;;
     server-managers) echo "scripts/ci/server.sh managers" ;;
+    server-managers-large) echo "scripts/ci/server.sh managers-large" ;;
     server-node) echo "scripts/ci/server.sh node" ;;
     server-other) echo "scripts/ci/server.sh other" ;;
     server-core-node) echo "scripts/ci/server.sh core-node" ;;
     server-core-managers) echo "scripts/ci/server.sh core-managers" ;;
+    server-core-managers-large) echo "scripts/ci/server.sh core-managers-large" ;;
     server-core-other) echo "scripts/ci/server.sh core-other" ;;
     web) echo "scripts/ci/web.sh" ;;
     scripts) echo "scripts/ci/scripts.sh" ;;
@@ -60,7 +62,7 @@ command_for() {
   esac
 }
 for lane in "${LANES[@]}"; do
-  command_for "$lane" >/dev/null || { printf 'full.sh: unknown lane %s (one of server-build server-managers server-node server-other server-core-node server-core-managers server-core-other web scripts)\n' "$lane" >&2; exit 2; }
+  command_for "$lane" >/dev/null || { printf 'full.sh: unknown lane %s (one of server-build server-managers server-managers-large server-node server-other server-core-node server-core-managers server-core-managers-large server-core-other web scripts)\n' "$lane" >&2; exit 2; }
 done
 # A portable ordinary server lane includes its core-only counterpart, so it covers the same module checks and Postgres
 # fixtures as the hosted core lane rather than only the ordinary test shard.
@@ -69,6 +71,7 @@ for lane in "${LANES[@]}"; do
   case "$lane" in
     server-node) paired_core_lanes+=(server-core-node) ;;
     server-managers) paired_core_lanes+=(server-core-managers) ;;
+    server-managers-large) paired_core_lanes+=(server-core-managers-large) ;;
     server-other) paired_core_lanes+=(server-core-other) ;;
   esac
 done
@@ -87,7 +90,7 @@ while [ "$next" -lt "${#LANES[@]}" ] || [ "${#pid_lane[@]}" -gt 0 ]; do
     lane=${LANES[$next]}
     next=$((next + 1))
     # Pair the ordinary and core versions in the four portable server jobs.
-    case "$lane" in server-node|server-managers|server-other) pair=1 vetted=$server_vetted ;; *) pair=0 vetted=0 ;; esac
+    case "$lane" in server-node|server-managers|server-managers-large|server-other) pair=1 vetted=$server_vetted ;; *) pair=0 vetted=0 ;; esac
     # shellcheck disable=SC2046
     PERSONA_CI_PAIRED_SERVER_SHARDS=$pair PERSONA_CI_SERVER_VETTED=$vetted TMPDIR="$work" bash $(command_for "$lane") \
       > "$work/$lane.log" 2>&1 &

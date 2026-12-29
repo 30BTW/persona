@@ -1888,3 +1888,18 @@ waits for two signals, `exited` and then `cleaned` (`ReportExit`, `W123StopAndWa
 `liveAssistants` until the second. To hold a real runner between the two in a test, connect to its control socket and
 say nothing: it waits for that controller before it cleans up (`end_runner_test.go` in
 `server/internal/node/integration/sessionops`). A longer run on a fast disk proves nothing.
+
+## A cache saved only after a pass can never start (2026-12-28)
+
+The hosted server jobs saved their Go build cache under `if: success()`. From nothing, `go vet` alone outlasted its 600 s
+and the test shards their limits, so no job passed, none saved, and the next run started from nothing again: all 28 server
+jobs of four daily runs restored no cache. Raising limits (#28111, #28119) did not end it, since the tree kept growing.
+
+- Go's build cache is addressed by content, so a failed or stopped run's entries are safe to keep: save under `always()`.
+  A `go vet` stopped after 60 s left 657 of about 1,140 compiled packages, and the next run compiled only the other 484.
+- A cache nobody hits is silent. Look for `Cache not found` in the restore step before tuning anything after it.
+- Go caches compiled packages, never a linked test binary. A `go test -list '^$'` to warm up links every binary and the test
+  run links it again; `go list -export -test` compiles the same and links nothing.
+- Checks and tests in one job hide each other: `node` and `other` ran no shard at all in those four runs, because a check
+  before it failed or timed out each time. In the same way one unformatted file ended the build lane before it compiled
+  anything, so the lane checks formatting last.

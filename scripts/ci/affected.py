@@ -23,9 +23,9 @@ works the change out from the diff against the merge base:
     python3 scripts/ci/affected.py packages [--base REF] [--changed-from FILE|-]   # the Go packages, one per line; 2 for a full plan
     python3 scripts/ci/affected.py gates [--base REF] [--changed-from FILE|-]      # the gate groups to submit
 
-`gates` names the existing gate groups (server-build, server-managers, server-node, server-other, web, scripts,
-runtimes) the change needs, for a gate that runs whole lanes: the server shards that hold an affected package
-(scripts/ci/server-shards.py's split), web and runtimes when CI's lane selection picks them, scripts when check-fast
+`gates` names the existing gate groups (server-build, server-managers, server-managers-large, server-node, server-other,
+web, scripts, runtimes) the change needs, for a gate that runs whole lanes: the server shards that hold an affected
+package (scripts/ci/server-shards.py's split), web and runtimes when CI's lane selection picks them, scripts when check-fast
 plans any check beyond the server's Go ones; `all` for a change that runs the full lanes. The gate's own `affected`
 group (scripts/ci/affected.sh) narrows further, to the packages.
 
@@ -341,8 +341,9 @@ def gate_groups(plan, root=ROOT):
         wanted.add("server-build")
         wanted |= {"server-" + shards.shard_for(package) for package in plan["go_packages"]}
         if plan["go_guards"]:
-            # The guard packages and tests live in the managers (hub, assistant) and other shards.
-            wanted |= {"server-managers", "server-other"}
+            # The guard packages and tests live in the managers (hub, assistant), managers-large (their root packages)
+            # and other shards.
+            wanted |= {"server-managers", "server-managers-large", "server-other"}
     elif "server" in plan["lanes"]:
         wanted.add("server-build")
     if "web" in plan["lanes"]:
@@ -352,7 +353,8 @@ def gate_groups(plan, root=ROOT):
     if any(line.startswith("queued:") and "server go" not in line and "repo-wide guards" not in line
            and "gofmt" not in line for line in plan["check_fast"]):
         wanted.add("scripts")
-    order = ["server-build", "server-managers", "server-node", "server-other", "web", "scripts", "runtimes"]
+    order = ["server-build", "server-managers", "server-managers-large", "server-node", "server-other", "web", "scripts",
+             "runtimes"]
     return [group for group in order if group in wanted]
 
 

@@ -12,7 +12,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # scripts/, for ho
 import host_bash  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
-LANES = ["server-build", "server-managers", "server-node", "server-other", "server-core-node", "server-core-managers", "server-core-other", "web", "scripts"]
+LANES = ["server-build", "server-managers", "server-managers-large", "server-node", "server-other", "server-core-node",
+         "server-core-managers", "server-core-managers-large", "server-core-other", "web", "scripts"]
 # Each stub notes its lane, start and end in ran.log; server.sh node fails with 3.
 STUB = """#!/bin/bash
 lane="$(basename "$0" .sh)${1:+-$1}"
@@ -91,7 +92,7 @@ class FullTests(unittest.TestCase):
         # (scripts/ci/server.sh, PERSONA_CI_SERVER_VETTED).
         (self.tree / "scripts/ci/server.sh").write_text(
             '#!/bin/bash\necho "server-$1 ${PERSONA_CI_SERVER_VETTED-unset}" >> "$RAN"\n')
-        cases = {"": {"server-node", "server-managers", "server-other"},
+        cases = {"": {"server-node", "server-managers", "server-managers-large", "server-other"},
                  "server-node server-core-node": set(),
                  "server-build server-other": {"server-other"}}
         for include, vetted in cases.items():

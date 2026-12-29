@@ -26,7 +26,7 @@ class RecoveryDrillCI(unittest.TestCase):
             server.write_text('#!/bin/bash\nprintf "%s\\n" "$SERVER_OUTPUT"\nexit "$SERVER_EXIT"\n')
             server.chmod(0o700)
             for shards, drill, subtest in (
-                (("managers", "core-managers"), "TestReferenceHubBuiltinSplitTableCutover",
+                (("managers-large", "core-managers-large"), "TestReferenceHubBuiltinSplitTableCutover",
                  "committed_restore_starts_previous_program"),
                 (("other", "core-other"), "TestReferenceStandaloneManagerSplitTableRecovery",
                  "post_commit_startup_failure"),

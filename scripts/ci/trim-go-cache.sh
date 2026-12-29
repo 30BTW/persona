@@ -14,7 +14,14 @@ cache=${1:-$(go env GOCACHE)}
 minutes=${2:-120}
 [ -d "$cache" ] || exit 0
 size() { du -sm . | cut -f1; }
+# The job checks this file out as it starts, before it restores the cache.
+job_start="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
 cd "$cache"
+# A job that failed before it compiled anything says nothing about the restored entries: keep them all.
+if [ -z "$(find . -mindepth 2 -maxdepth 2 -path './[0-9a-f][0-9a-f]/*' -newer "$job_start" -print -quit)" ]; then
+  echo "Go build cache: this job used nothing, left as it is"
+  exit 0
+fi
 before=$(size)
 # A result (<id>-a) names its data (<id>-d) in its third field. Entries lie in two-letter folders.
 # shellcheck disable=SC2038 # the names are hexadecimal

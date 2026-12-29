@@ -1,4 +1,5 @@
 from collections import Counter
+import json
 import os
 from pathlib import Path
 import re
@@ -7,6 +8,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+
+import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # scripts/, for host_bash
 import host_bash  # noqa: E402
@@ -43,9 +46,10 @@ ci_run_step() {
                          "PERSONA_CI_SERVER_VETTED"):
                 env.pop(name, None)
 
-            def trace(script, *args):
+            def trace(script, *args, tests="1"):
                 steps.write_text("")
-                subprocess.run([host_bash.bash(), str(root / "scripts/ci" / script), *args], cwd=root, env=env,
+                subprocess.run([host_bash.bash(), str(root / "scripts/ci" / script), *args], cwd=root,
+                               env=dict(env, CI_SERVER_TESTS=tests),
                                check=True, capture_output=True, text=True, timeout=30)
                 return [line.split("\t", 4) for line in steps.read_text().splitlines()]
 
@@ -60,8 +64,11 @@ ci_run_step() {
                 return Counter({(label, seconds, flags, cmd.removesuffix(" --vetted")): n
                                 for (label, seconds, flags, cmd), n in checks.items()})
 
-            normal = ("build", "node", "managers", "other")
-            hosted = (*normal, "core-node", "core-managers", "core-other")
+            normal = ("build", "node", "managers", "managers-large", "other")
+            # The hosted workflow's two matrices: the lanes' checks without a shard, and the shards without the checks.
+            jobs = yaml.safe_load((ROOT / ".github/workflows/server-test.yml").read_text())["jobs"]
+            checks = json.loads(re.search(r"inputs\.tests && '(\[.*?\])'", jobs["build"]["strategy"]["matrix"]["shard"]).group(1))
+            shards = jobs["server"]["strategy"]["matrix"]["shard"]
             for expanded in (False, True):
                 if expanded:
                     for module in ("office", "screen-share", "phone-extra", "lark"):
@@ -70,9 +77,15 @@ ci_run_step() {
                         (root / "server/extensions" / extension).mkdir()
                 with self.subTest(expanded=expanded):
                     together = actual_checks(trace("server.sh", "all"))
-                    remote = [row for lane in hosted for row in trace("server.sh", lane)]
+                    remote = [row for lane in checks for row in trace("server.sh", lane, tests="0")]
+                    self.assertFalse([label for _, label, *_ in remote if "tests with Postgres" in label])
+                    for lane in shards:
+                        rows = trace("server.sh", lane, tests="only")
+                        tested = f"Server {lane.removeprefix('core-')} tests with Postgres" + ", core only" * lane.startswith("core-")
+                        self.assertEqual([label for label, *_ in actual_checks(rows)], [tested])
+                        remote += rows
                     local = trace("full.sh", *("server-" + lane for lane in normal))
-                    # server.sh all and full.sh run 'Server vet' beside the shards; each hosted job runs one lane.
+                    # server.sh all and full.sh run 'Server vet' beside the shards; each lane here runs alone.
                     self.assertEqual(sorted(label for label, _, _, cmd in together if "--vetted" in cmd.split()),
                                      sorted(f"Server {lane} tests with Postgres" for lane in normal[1:]))
                     self.assertEqual(actual_checks(remote), without_vetted(together))
@@ -105,7 +118,7 @@ ci_run_step() {
                                         ("Builds without the connector modules", "managers")):
                         self.assertEqual(where.get(label), lane if expanded else None)
                     for rows in (remote, local):
-                        self.assertEqual(sum(label == "Postgres readiness" for _, label, *_ in rows), 6)
+                        self.assertEqual(sum(label == "Postgres readiness" for _, label, *_ in rows), 8)
                         self.assertEqual(sum(label == "Browser runner resources" for _, label, *_ in rows), 2)
 
     def test_imessage_standard_extension_schedules_connector_steps_on_its_own(self):

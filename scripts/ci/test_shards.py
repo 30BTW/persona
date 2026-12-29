@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -70,19 +71,20 @@ class ServerShardCommandTests(unittest.TestCase):
                                                           ["-run", "^(TestB|TestE)$", "./internal/node"],
                                                           ["-run", "^(TestC|TestF)$", "./internal/node"]])
 
-    def test_the_managers_shard_runs_internal_assistant_hub_and_voice_in_their_partitions(self):
-        managers = ["example/server/internal/assistant", "example/server/internal/assistant/fleet",
-                    "example/server/internal/hub", "example/server/internal/modules/voice"]
-        self.assertEqual(server.select_packages(managers + self.node, "managers"), managers)
-        runs = server.commands(managers, "managers", "/tmp/db.json",
+    def test_the_managers_large_shard_runs_internal_assistant_hub_and_voice_in_their_partitions(self):
+        large = ["example/server/internal/assistant", "example/server/internal/hub", "example/server/internal/modules/voice"]
+        managers = ["example/server/internal/assistant/fleet", "example/server/internal/hub/route",
+                    "example/server/internal/modules/voice/engine"]
+        self.assertEqual(server.select_packages(large + managers + self.node, "managers-large"), large)
+        self.assertEqual(server.select_packages(large + managers + self.node, "managers"), managers)
+        runs = server.commands(large, "managers-large", "/tmp/db.json",
                                {"./internal/assistant": ["^(TestX)$", "^(TestY)$"], "./internal/hub": ["^(TestH)$"],
                                 "./internal/modules/voice": ["^(TestV)$"]})
-        self.assertEqual(len(runs), 5)
+        self.assertEqual(len(runs), 4)
         for run in runs:
             self.assertEqual(run[run.index("go"):run.index("go") + 7],
                              ["go", "test", "-json", "-p", "3", "-count=1", "-timeout=10m"])
-        self.assertEqual(runs[0][-2:], ["-timeout=10m", "example/server/internal/assistant/fleet"])
-        self.assertEqual([run[-3:] for run in runs[1:]], [["-run", "^(TestX)$", "./internal/assistant"],
+        self.assertEqual([run[-3:] for run in runs], [["-run", "^(TestX)$", "./internal/assistant"],
                                                           ["-run", "^(TestY)$", "./internal/assistant"],
                                                           ["-run", "^(TestH)$", "./internal/hub"],
                                                           ["-run", "^(TestV)$", "./internal/modules/voice"]])
@@ -215,7 +217,7 @@ class ServerShardCommandTests(unittest.TestCase):
             def wait(self, timeout=None):
                 return self.returncode
 
-        with mock.patch.object(sys, "argv", ["server-shards.py", "managers", "--database-file", db]), \
+        with mock.patch.object(sys, "argv", ["server-shards.py", "managers-large", "--database-file", db]), \
                 mock.patch.dict(os.environ, {"GOFLAGS": ""}), \
                 mock.patch.object(server, "capture_grouped", side_effect=fake_capture), \
                 mock.patch.object(server.subprocess, "Popen", side_effect=FakeProcess), \
@@ -224,7 +226,7 @@ class ServerShardCommandTests(unittest.TestCase):
         list_calls = [cmd for kind, cmd in events if kind == "list"]
         run_calls = [cmd for kind, cmd in events if kind == "run"]
         self.assertEqual(len(list_calls), 6)  # group 0 plus the five configured cluster groups
-        self.assertEqual(len(run_calls), 3)  # fleet + group 0's two assistant partitions
+        self.assertEqual(len(run_calls), 2)  # group 0's two assistant partitions; fleet is the managers shard's
         self.assertEqual(events[0][0], "list")
         prefix = server.server_test_env(db)
         specs = server.go_partitions.assistant_tag_group_specs()
@@ -264,7 +266,7 @@ class ServerShardCommandTests(unittest.TestCase):
                 return self.returncode
 
         output = io.StringIO()
-        with mock.patch.object(sys, "argv", ["server-shards.py", "managers", "--database-file", db,
+        with mock.patch.object(sys, "argv", ["server-shards.py", "managers-large", "--database-file", db,
                                               "--race", "--max-procs", "2"]), \
                 mock.patch.dict(os.environ, {"GOFLAGS": ""}), \
                 mock.patch.object(server, "capture_grouped", side_effect=fake_capture), \
@@ -318,7 +320,9 @@ class ServerShardCommandTests(unittest.TestCase):
             self.assertEqual(server.main(), 0)
         self.assertEqual([kind for kind, _ in events], ["warm"] + ["run"] * server.REST_BATCHES)
         prefix = server.server_test_env(db)
-        self.assertEqual(events[0][1], [*prefix, "go", "test", "-p", "4", "-list", "^$", *rest_pkgs])
+        # Compiled and not linked: a `go test` here would link every test binary for nothing, as Go caches none.
+        self.assertEqual(events[0][1], [*prefix, "go", "list", "-e", "-export", "-test", "-p", "4",
+                                        "-f", "{{.ImportPath}}", *rest_pkgs])
 
     def test_main_stops_after_a_warm_timeout_instead_of_spawning_workers(self):
         db = "/tmp/db.json"
@@ -344,16 +348,15 @@ class ServerShardCommandTests(unittest.TestCase):
 
     def test_main_warms_only_rest_packages_and_leaves_partitioned_to_listing(self):
         db = "/tmp/db.json"
-        # Manager-shard ordinary packages (assistant subpackages are selected into managers but are not partitioned).
-        rest_pkgs = [f"example/server/internal/assistant/fleet{i:02d}" for i in range(server.REST_BATCH_MIN)]
-        all_pkgs = rest_pkgs + ["example/server/internal/assistant"]
+        rest_pkgs = [f"example/server/internal/pkg{i:02d}" for i in range(server.REST_BATCH_MIN)]
+        all_pkgs = rest_pkgs + ["example/server/internal/db"]
         events = []
 
         def fake_capture(command, **kwargs):
             if command[:2] == ["go", "list"]:
                 return "\n".join(all_pkgs) + "\n"
             events.append(("list", command))
-            return "TestOne\nTestTwo\nok  \texample/server/internal/assistant\t0.1s\n"
+            return "TestOne\nTestTwo\nok  \texample/server/internal/db\t0.1s\n"
 
         def fake_warm(command, **kwargs):
             events.append(("warm", command))
@@ -371,7 +374,7 @@ class ServerShardCommandTests(unittest.TestCase):
             def wait(self, timeout=None):
                 return self.returncode
 
-        with mock.patch.object(sys, "argv", ["server-shards.py", "managers", "--database-file", db]), \
+        with mock.patch.object(sys, "argv", ["server-shards.py", "other", "--database-file", db]), \
                 mock.patch.dict(os.environ, {"GOFLAGS": ""}), \
                 mock.patch.object(server, "capture_grouped", side_effect=fake_capture), \
                 mock.patch.object(server, "run_grouped", side_effect=fake_warm), \
@@ -384,22 +387,18 @@ class ServerShardCommandTests(unittest.TestCase):
         run_calls = [cmd for kind, cmd in events if kind == "run"]
         self.assertEqual(len(warm_calls), 1)
         warm_command = warm_calls[0]
-        list_index = warm_command.index("-list")
-        warm_package_args = warm_command[list_index + 2:]  # skip "-list" and the "^$" selector
-        self.assertEqual(warm_package_args, rest_pkgs)
-        self.assertNotIn("example/server/internal/assistant", warm_package_args)
-        # The assistant giant is listed under its canonical ./internal/... name, once per tag group.
-        self.assertEqual(len(list_calls), 6)
-        self.assertTrue(all(cmd[-1] == "./internal/assistant" for cmd in list_calls))
+        self.assertEqual(warm_command[warm_command.index("-f") + 2:], rest_pkgs)
+        # The partitioned package is listed under its canonical ./internal/... name.
+        self.assertEqual([cmd[-1] for cmd in list_calls], ["./internal/db"])
         # 4 rest batches plus the two partitions produced from the two listed test names.
         self.assertEqual(len(run_calls), server.REST_BATCHES + 2)
         partition_runs = [cmd for cmd in run_calls if "-run" in cmd]
         self.assertEqual(len(partition_runs), 2)
-        self.assertTrue(all(cmd[-1] == "./internal/assistant" for cmd in partition_runs))
+        self.assertTrue(all(cmd[-1] == "./internal/db" for cmd in partition_runs))
 
     def test_main_listing_timeout_names_the_package_and_prints_its_tail(self):
         db = "/tmp/db.json"
-        packages = ["example/server/internal/assistant"]  # only the partitioned package: no warm phase
+        packages = ["example/server/internal/assistant"]  # the managers-large shard has partitioned packages only: no warm phase
 
         def fake_capture(command, **kwargs):
             if command[:2] == ["go", "list"]:
@@ -409,7 +408,7 @@ class ServerShardCommandTests(unittest.TestCase):
             raise error
 
         stderr = io.StringIO()
-        with mock.patch.object(sys, "argv", ["server-shards.py", "managers", "--database-file", db]), \
+        with mock.patch.object(sys, "argv", ["server-shards.py", "managers-large", "--database-file", db]), \
                 mock.patch.object(server, "capture_grouped", side_effect=fake_capture), \
                 mock.patch.object(server.subprocess, "Popen",
                                   side_effect=AssertionError("no shard worker may start after a listing timeout")), \
@@ -499,18 +498,19 @@ class ServerShardVetTests(unittest.TestCase):
     the packages, so their go test commands pass -vet=off; --race and PERSONA_GO_TEST_VET keep go test's vet."""
 
     db = "/tmp/db.json"
-    # Enough packages besides the root to be warmed; under internal/assistant/, so that they are the managers shard's.
+    # Enough packages besides the partitioned ones to be warmed, as an affected run can have them.
     rest = [f"example/server/internal/assistant/sub{i:02d}" for i in range(server.REST_BATCH_MIN)]
 
     def run_shard(self, *flags, env=None):
-        """main() over a managers shard of internal/assistant, internal/hub and the packages above: the warm, listing
-        and test commands it started, by kind."""
+        """main() over internal/assistant, internal/hub and the packages above: the warm, listing and test commands it
+        started, by kind."""
         events = {"warm": [], "list": [], "run": []}
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        listed = Path(directory.name) / "packages"
+        listed.write_text("\n".join(["example/server/internal/assistant", "example/server/internal/hub", *self.rest]))
 
         def fake_capture(command, **kwargs):
-            if command[:2] == ["go", "list"]:
-                listed = ["example/server/internal/assistant", "example/server/internal/hub", *self.rest]
-                return "\n".join(listed) + "\n"
             events["list"].append(command)
             return "TestOne\nTestTwo\nok  \texample/server/internal/assistant\t0.1s\n"
 
@@ -530,7 +530,8 @@ class ServerShardVetTests(unittest.TestCase):
             def wait(self, timeout=None):
                 return self.returncode
 
-        with mock.patch.object(sys, "argv", ["server-shards.py", "managers", "--database-file", self.db, *flags]), \
+        with mock.patch.object(sys, "argv", ["server-shards.py", "affected", "--packages-file", str(listed),
+                                             "--database-file", self.db, *flags]), \
                 mock.patch.dict(os.environ, {"GOFLAGS": ""}), \
                 mock.patch.object(server, "capture_grouped", side_effect=fake_capture), \
                 mock.patch.object(server, "run_grouped", side_effect=fake_warm), \
@@ -546,8 +547,9 @@ class ServerShardVetTests(unittest.TestCase):
         self.assertTrue(events["run"])
         return events
 
-    def test_a_vetted_shard_passes_vet_off_to_its_warm_listing_and_test_commands(self):
+    def test_a_vetted_shard_passes_vet_off_to_its_listing_and_test_commands(self):
         events = self.run_shard("--vetted")
+        self.assertNotIn("-vet=off", events.pop("warm")[0])  # go list has no such flag: it compiles and vets nothing
         for kind, commands in events.items():
             for command in commands:
                 with self.subTest(kind=kind, command=command):
@@ -575,7 +577,7 @@ class ServerShardVetTests(unittest.TestCase):
         for value in ("", "0"):
             with self.subTest(value=value):
                 events = self.run_shard("--vetted", env={"PERSONA_GO_TEST_VET": value})
-                self.assertTrue(all("-vet=off" in command for commands in events.values() for command in commands))
+                self.assertTrue(all("-vet=off" in command for command in events["list"] + events["run"]))
 
     def test_the_command_helpers_add_vet_off_only_when_asked(self):
         self.assertNotIn("-vet=off", server.go_test("managers", self.db))
@@ -731,7 +733,8 @@ class ShardTests(unittest.TestCase):
         self.assertEqual(len(selected), len(set(selected)))
         self.assertEqual(server.select_packages(packages, "node"), [packages[0], packages[-3]])
         self.assertIn("example/server/internal/hubedge", server.select_packages(packages, "other"))
-        self.assertIn("example/server/internal/modules/voice", server.select_packages(packages + ["example/server/internal/modules/voice"], "managers"))
+        self.assertEqual(server.select_packages(packages + ["example/server/internal/modules/voice"], "managers-large"),
+                         ["example/server/internal/hub", "example/server/internal/assistant", "example/server/internal/modules/voice"])
         with self.assertRaises(ValueError):
             server.select_packages(packages, "typo")
 
@@ -776,7 +779,12 @@ class ShardTests(unittest.TestCase):
 
     def test_server_workflow_covers_build_and_every_test_shard(self):
         workflow = (ROOT / ".github/workflows/server-test.yml").read_text()
-        self.assertIn("shard: [node, managers, other, build, core-node, core-managers, core-other]", workflow)
+        # Every shard in both configurations, and every lane's checks beside them (scripts/ci/server.sh, CI_SERVER_TESTS).
+        shards = [*server.SHARDS, *("core-" + shard for shard in server.SHARDS)]
+        self.assertIn(f"shard: [{', '.join(shards)}]", workflow)
+        self.assertIn("""fromJSON(inputs.tests && '["build", "node", "managers", "other", "core-node", "core-other"]' || """
+                      """'["build", "core-other"]')""", workflow)
+        self.assertIn("      CI_SERVER_TESTS: only\n      PERSONA_CI_SERVER_VETTED: '1'\n", workflow)
         self.assertIn("fail-fast: false", workflow)
         self.assertIn('scripts/ci/server.sh "$CI_SERVER_SHARD"', workflow)
         script = (ROOT / "scripts/ci/server.sh").read_text()
@@ -786,19 +794,17 @@ class ShardTests(unittest.TestCase):
             self.assertIn(label, script)
         self.assertIn('lane="${1:-all}"', script)
 
-    def test_managers_outer_budget_lets_the_inner_go_timeout_report(self):
+    def test_the_shards_outer_budget_lets_the_inner_go_timeout_report(self):
         script = (ROOT / "scripts/ci/server.sh").read_text()
-        self.assertIn("shard_budget=600", script)
-        self.assertIn('if [ "$shard" = managers ]; then shard_budget=3300; fi', script)
+        self.assertEqual(re.findall(r"shard_budget=(\d+)", script), ["3300"])
         self.assertIn('ci_run "Server $shard tests with Postgres" "$shard_budget"', script)
         self.assertIn('GOFLAGS="$GOFLAGS -tags=persona_core_only" ci_run "Server $shard tests with Postgres, core only" "$shard_budget"', script)
         workflow = (ROOT / ".github/workflows/server-test.yml").read_text()
-        # The hosted job limit: 60 minutes for managers and core-managers, 20 for the other shards (#28119).
-        self.assertIn("timeout-minutes: ${{ (matrix.shard == 'managers' || matrix.shard == 'core-managers') && 60 || 20 }}", workflow)
+        self.assertEqual(re.findall(r"\n    timeout-minutes: (.*)", workflow), ["60", "60"])
         # The inner Go timeout, test selection and assertions stay unchanged: a genuinely stuck test still gets 10m.
         shards = (ROOT / "scripts/ci/server-shards.py").read_text()
         self.assertIn('"--", "go", "test", "-json", "-p", str(workers), "-count=1", "-timeout=10m"]', shards)
-        # The managers outer bound (3300s) stays above the inner per-process 10m Go timeout (600s) and inside the
+        # The outer bound (3300s) stays above the inner per-process 10m Go timeout (600s) and inside the
         # hosted 60-minute job limit (#28119).
         self.assertGreater(3300, 600)
         self.assertLess(3300, 60 * 60)
@@ -865,21 +871,28 @@ class ShardTests(unittest.TestCase):
 
     def test_server_go_cache_is_saved_only_by_main_dispatches(self):
         # actions/cache saves on every ref; branch entries pushed main's out of the 10 GB repository cache.
-        # One save per cache key, each job under its own key (#28091: the compile-only job saves server-go-build-v1-…,
-        # the test shards server-go-v1-…), so two jobs never write one key and crowd the other out.
+        # One writer per key: the checks job's build and core-other lanes. The test shards only restore build's.
         workflow = (ROOT / ".github/workflows/server-test.yml").read_text()
         self.assertNotIn("actions/cache@", workflow)
-        jobs = workflow.split("\njobs:\n", 1)[1].split("\n  build:\n")
-        keys = []
-        for job in jobs:
-            self.assertEqual(job.count("actions/cache/save@v4"), 1)
-            save = job.split("- name: Save shard Go caches", 1)[1]
-            self.assertIn("if: success() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'", save)
-            self.assertIn("key: ${{ steps.go-cache.outputs.cache-primary-key }}", save)
-            restore = job.split("- name: Restore shard Go caches", 1)[1].split("- name: Save shard Go caches", 1)[0]
-            keys.append(restore.split("          key: ", 1)[1].split("-${{", 1)[0])
-        self.assertEqual(workflow.count("actions/cache/save@v4"), len(jobs))
-        self.assertEqual(len(set(keys)), len(keys), keys)
+        tests, checks = workflow.split("\njobs:\n", 1)[1].split("\n  build:\n")
+        self.assertNotIn("actions/cache/save", tests)
+        self.assertEqual(checks.count("actions/cache/save@v4"), 1)
+        save = checks.split("- name: Save shard Go caches", 1)[1]
+        # Whatever the checks said: saved after a pass only, a cold build lane that outlasts a limit never left a cache,
+        # so every later run was as cold (four daily runs in a row, 28 of 28 jobs).
+        self.assertIn("if: always() && matrix.shard == env.CI_GO_CACHE && github.event_name == 'workflow_dispatch' "
+                      "&& github.ref == 'refs/heads/main'", save)
+        self.assertIn("key: ${{ steps.go-cache.outputs.cache-primary-key }}", save)
+        self.assertIn("CI_GO_CACHE: ${{ matrix.shard == 'core-other' && 'core-other' || 'build' }}\n", checks)
+
+        def restored(text):
+            step = text.split("uses: actions/cache/restore@v4", 1)[1].split("\n      - ", 1)[0]
+            return re.findall(r"server-go-\S.*", step)
+
+        self.assertEqual(restored(tests), [key.replace("${{ env.CI_GO_CACHE }}", "build") for key in restored(checks)])
+        self.assertEqual(len(restored(tests)), 3)
+        guards = (ROOT / ".github/workflows/pr-fast-guards.yml").read_text()
+        self.assertEqual(restored(guards)[:2], restored(tests)[:2])
 
     def test_the_growing_server_go_cache_is_trimmed_before_it_is_saved(self):
         # Restored, added to and saved whole, the build job's cache grew by 0.5 GB a run. The trim runs exactly when the
@@ -918,11 +931,17 @@ class ShardTests(unittest.TestCase):
             same = "ab" + "0" * 62
             result = f"v1 {'cd' * 32} {same} {1:20} {1:20}\n"
             kept = [entry("cd/new-result-a", 1, text=result), entry(f"ab/{same}-d", 125), entry("ff/program-d", 5, folder=True),
-                    entry("00/written-now-a", 0), entry("0a/used-early-d", 118),
+                    entry("00/written-late-a", 1), entry("0a/used-early-d", 118),
                     entry("README", 9000), entry("trim.txt", 9000), entry("testexpire.txt", 9000)]
             gone = [entry("cd/old-result-a", 125, text=result.replace(same, "ff" + same[2:])), entry(f"ff/ff{same[2:]}-d", 125),
                     entry("00/last-round-a", 125), entry("ff/old-d", 9000), entry("ab/old-program-d", 125, folder=True)]
-            script = ROOT / "scripts/ci/trim-go-cache.sh"
+            script = Path(temporary) / "trim-go-cache.sh"  # its date is when the job checked it out
+            shutil.copyfile(ROOT / "scripts/ci/trim-go-cache.sh", script)
+            os.utime(script, (now - 30, now - 30))
+            # A job that failed before it compiled anything keeps every restored entry, whatever its age.
+            subprocess.run([host_bash.bash(), str(script), str(cache)], check=True, capture_output=True, timeout=30)
+            self.assertEqual([path.name for path in kept + gone if not path.exists()], [])
+            os.utime(script, (now - 60 * 60, now - 60 * 60))
             subprocess.run([host_bash.bash(), str(script), str(cache)], check=True, capture_output=True, timeout=30)
             self.assertEqual([path.name for path in kept if not path.exists()], [])
             self.assertTrue((kept[2] / "program").exists())
