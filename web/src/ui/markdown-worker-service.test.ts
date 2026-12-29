@@ -1,10 +1,14 @@
 // The Markdown worker's protocol handler without a Worker: compiles finished blocks (GFM, CJK emphasis, KaTeX, path
 // links), runs the priority/budgeted highlight queue, delivers large results in chunks, and honors cancellation.
-import { describe, expect, it } from "vitest";
-import { highlightText, type HighlightToken, type Lowlight } from "../lib/markdown-highlight";
+import { describe, expect, it, vi } from "vitest";
+import hljs from "highlight.js/lib/core";
+import { common, createLowlight } from "lowlight";
+import { highlightText, highlightTree, type HighlightToken, type Lowlight } from "../lib/markdown-highlight";
+import { coreGrammars, createCoreLowlight } from "../lib/markdown-lowlight-core";
+import { extraGrammars } from "../lib/markdown-lowlight-extra";
 import type { MarkdownCompileRequest } from "./markdown-compile";
 import type { MarkdownWorkerReply, MarkdownWorkerRequest } from "./markdown-worker-protocol";
-import { createMarkdownWorkerService } from "./markdown-worker-service";
+import { createMarkdownWorkerService, EXTENDED_HIGHLIGHT_LANGUAGES } from "./markdown-worker-service";
 import type { RenderNode, RenderRoot } from "./markdown-ir";
 
 const request = (source: string, extra: Partial<MarkdownCompileRequest> = {}): MarkdownCompileRequest => ({
@@ -178,4 +182,84 @@ describe("the Markdown worker service", () => {
     await service.whenIdle();
     expect(replies).toEqual([{ kind: "highlight-result", id: 1, result: { className: "hljs language-nosuchlang" } }]);
   }, 20_000);
+
+  it("loads extended highlight grammars strictly on demand and retries after a transient failure", async () => {
+    const replies: MarkdownWorkerReply[] = [];
+    let failOnce = true;
+    const loadCore = vi.fn(async () => createCoreLowlight());
+    const loadExtra = vi.fn(async () => {
+      if (failOnce) {
+        failOnce = false;
+        throw new Error("chunk fetch failed");
+      }
+      return extraGrammars;
+    });
+    const service = createMarkdownWorkerService((reply) => replies.push(reply), {
+      loadLowlight: loadCore,
+      loadExtraGrammars: loadExtra,
+    });
+
+    // Warmup, core language, and unknown language never fetch the extended grammars chunk.
+    service.handle({ kind: "warmup", id: 1 });
+    service.handle({ kind: "highlight", id: 2, className: "language-ts", text: "const x: number = 1;", priority: "visible" });
+    service.handle({ kind: "highlight", id: 3, className: "language-nosuchlang", text: "plain", priority: "visible" });
+    await service.whenIdle();
+    expect(loadCore).toHaveBeenCalledTimes(1);
+    expect(loadExtra).toHaveBeenCalledTimes(0);
+
+    // First extended-language request triggers lazy load; transient error surfaces and does not poison retries.
+    service.handle({ kind: "highlight", id: 4, className: "language-rs", text: "fn main() {}", priority: "visible" });
+    await service.whenIdle();
+    expect(loadExtra).toHaveBeenCalledTimes(1);
+    expect(replies.find((r) => r.id === 4)?.kind).toBe("highlight-error");
+
+    // Retry succeeds and registers extended grammars once for subsequent extended-language blocks.
+    service.handle({ kind: "highlight", id: 5, className: "language-rs", text: "fn main() {}", priority: "visible" });
+    service.handle({ kind: "highlight", id: 6, className: "language-cpp", text: "int main() { return 0; }", priority: "visible" });
+    await service.whenIdle();
+    expect(loadExtra).toHaveBeenCalledTimes(2);
+    const rsReply = replies.find((r) => r.id === 5);
+    const cppReply = replies.find((r) => r.id === 6);
+    expect(rsReply?.kind).toBe("highlight-result");
+    expect(cppReply?.kind).toBe("highlight-result");
+    if (rsReply?.kind === "highlight-result" && cppReply?.kind === "highlight-result") {
+      expect(JSON.stringify(rsReply.result)).toContain("hljs-keyword");
+      expect(JSON.stringify(cppReply.result)).toContain("hljs-keyword");
+    }
+  });
+
+  it("preserves exact grammar and output parity with lowlight's full common set", () => {
+    const coreNames = Object.keys(coreGrammars);
+    const extraNames = Object.keys(extraGrammars);
+    // Core and extra sets are disjoint and partition lowlight's `common` set completely.
+    expect(coreNames.filter((name) => name in extraGrammars)).toEqual([]);
+    expect([...coreNames, ...extraNames].sort()).toEqual(Object.keys(common).sort());
+
+    // Every extended canonical name and highlight.js alias is listed in EXTENDED_HIGHLIGHT_LANGUAGES.
+    const extraOnly = createLowlight(extraGrammars);
+    for (const [name, fn] of Object.entries(extraGrammars)) {
+      expect(EXTENDED_HIGHLIGHT_LANGUAGES.has(name.toLowerCase()), `missing canonical ${name}`).toBe(true);
+      hljs.registerLanguage(name, fn);
+      const aliases = hljs.getLanguage(name)?.aliases ?? [];
+      for (const alias of aliases) {
+        expect(EXTENDED_HIGHLIGHT_LANGUAGES.has(alias.toLowerCase()), `missing alias ${alias} for ${name}`).toBe(true);
+      }
+      expect(extraOnly.registered(name)).toBe(true);
+    }
+
+    // Core + registered extra matches createLowlight(common) identically on core and extended code blocks.
+    const fullCommon = createLowlight(common);
+    const tiered = createCoreLowlight();
+    tiered.register(extraGrammars);
+    const samples: [string, string][] = [
+      ["language-typescript", "export const sum = (a: number, b: number) => a + b;"],
+      ["language-python", "def greet(name: str) -> str:\n    return f'hi {name}'"],
+      ["language-rust", "pub fn fib(n: u32) -> u32 { if n < 2 { n } else { fib(n - 1) + fib(n - 2) } }"],
+      ["language-swift", "struct User { let id: Int; func name() -> String { \"a\" } }"],
+      ["language-cpp", "#include <vector>\nint main() { std::vector<int> v{1, 2}; return v.size(); }"],
+    ];
+    for (const [cls, code] of samples) {
+      expect(highlightTree(tiered, cls, code)).toEqual(highlightTree(fullCommon, cls, code));
+    }
+  });
 });

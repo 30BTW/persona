@@ -173,4 +173,144 @@ describe("chunk groups", () => {
     expect(groups.has("early/heavy-dep")).toBe(false);
     expect(groups.has("early/SharedWithIdle")).toBe(false);
   });
+
+  it("consolidates static-only modules into acyclic shared tiers while isolating startup, idle, admin, sw, and heavy code", () => {
+    type Info = { importedIds: string[]; importers?: string[]; dynamicallyImportedIds?: string[]; dynamicImporters?: string[] };
+    const modEdges: Record<string, Info> = {
+      "main": { importedIds: ["lib/boot", "modules/standalone"], dynamicallyImportedIds: ["lib/pwa"] },
+      "lib/boot": { importedIds: ["lib/shared"] },
+      "lib/shared": { importedIds: [] },
+      "lib/pwa": { importedIds: ["lib/pwa-helper"], dynamicImporters: ["main"] },
+      "lib/pwa-helper": { importedIds: [], importers: ["lib/pwa"] },
+      "admin": { importedIds: ["lib/shared"], dynamicallyImportedIds: ["src/admin/Page"] },
+      "src/admin/Page": { importedIds: ["src/lib/admin-shared-helper"], dynamicImporters: ["admin"] },
+      "src/lib/admin-shared-helper": { importedIds: [], importers: ["src/admin/Page", "src/views/inbox/InboxPage"] },
+      "sw": { importedIds: ["src/lib/sw-helper"] },
+      "src/lib/sw-helper": { importedIds: [], importers: ["sw", "src/views/inbox/InboxPage"] },
+      "fonts": { importedIds: [] },
+      "theme": { importedIds: [] },
+      "App": {
+        importedIds: ["lib/store"],
+        dynamicallyImportedIds: [
+          "src/views/EarlyChat",
+          "src/views/AfterPaint",
+          "src/views/inbox/InboxPage",
+          "src/views/tasks/TasksPage",
+          "src/ui/HeavyMarkdown",
+          "src/lib/dyn-helper",
+        ],
+      },
+      "lib/store": { importedIds: [] },
+      "modules/standalone": { importedIds: [] },
+      "views/Palette": { importedIds: ["lib/store"], dynamicallyImportedIds: ["src/views/IdleModal"] },
+      "src/views/IdleModal": { importedIds: ["src/lib/idle-helper"], dynamicImporters: ["views/Palette"] },
+      "src/lib/idle-helper": { importedIds: [], importers: ["src/views/IdleModal", "src/views/inbox/InboxPage"] },
+      // Named group allowed by view tiers
+      "src/ui/Parts": { importedIds: ["lib/store"] },
+      // Early entry closure: two lightweight lib helpers that should coalesce into `early-lib-shared`,
+      // plus a heavy component whose leaf utility should NOT be tainted as heavy.
+      "src/views/EarlyChat": { importedIds: ["src/lib/early-a", "src/lib/early-b", "lib/pwa-helper"], dynamicImporters: ["App"] },
+      "src/lib/early-a": { importedIds: ["lib/store"], importers: ["src/views/EarlyChat", "src/views/inbox/InboxPage"] },
+      "src/lib/early-b": { importedIds: ["src/lib/early-a"], importers: ["src/views/EarlyChat", "src/views/tasks/TasksPage"] },
+      // After-paint dynamic root stays protected from general tiers
+      "src/views/AfterPaint": { importedIds: [], dynamicallyImportedIds: ["src/views/AfterPaintChild"], dynamicImporters: ["App"] },
+      "src/views/AfterPaintChild": { importedIds: ["src/lib/after-paint-helper"], dynamicImporters: ["src/views/AfterPaint"] },
+      "src/lib/after-paint-helper": { importedIds: [], importers: ["src/views/AfterPaintChild", "src/views/inbox/InboxPage"] },
+      // Heavy module and its tiny leaf helper (leaf helper must remain eligible!)
+      "src/ui/HeavyMarkdown": { importedIds: ["src/lib/leaf-used-by-heavy", "node_modules/katex/index.js"], dynamicImporters: ["App"] },
+      "node_modules/katex/index.js": { importedIds: [], importers: ["src/ui/HeavyMarkdown", "src/lib/depends-on-heavy"] },
+      "src/lib/leaf-used-by-heavy": { importedIds: [], importers: ["src/ui/HeavyMarkdown", "src/views/inbox/InboxPage"] },
+      // General shared tiers: common -> work -> views-inbox
+      "src/lib/common-a": { importedIds: ["lib/store", "src/lib/early-a", "src/lib/after-paint-helper"], importers: ["src/lib/work-a", "src/views/inbox/InboxPage"] },
+      "src/lib/depends-on-heavy": { importedIds: ["node_modules/katex/index.js"], importers: ["src/views/inbox/InboxPage"] },
+      "src/lib/work-a": { importedIds: ["src/lib/common-a", "src/lib/leaf-used-by-heavy"], importers: ["src/views/inbox/InboxA", "src/views/tasks/TasksPage"] },
+      "src/lib/work-b": { importedIds: ["src/lib/work-a"], importers: ["src/views/inbox/InboxB"] },
+      // Dynamic target must stay out of shared tiers even when matching a tier pattern
+      "src/lib/dyn-helper": { importedIds: ["lib/store"], importers: ["src/views/inbox/InboxPage"], dynamicImporters: ["App"] },
+      // Singleton bucket (only 1 module) should not emit a bucket
+      "src/views/tasks/TasksOnlyOne": { importedIds: ["src/lib/work-a"], importers: ["src/views/tasks/TasksPage"] },
+      "src/views/tasks/TasksPage": { importedIds: ["src/views/tasks/TasksOnlyOne", "src/lib/work-a", "src/lib/early-b"], dynamicImporters: ["App"] },
+      // Multi-module view bucket depending on earlier tiers + allowed named group
+      "src/views/inbox/InboxA": { importedIds: ["src/lib/work-a", "src/ui/Parts"], importers: ["src/views/inbox/InboxPage"] },
+      "src/views/inbox/InboxB": { importedIds: ["src/views/inbox/InboxA", "src/lib/work-b"], importers: ["src/views/inbox/InboxPage"] },
+      "src/views/inbox/InboxWithHeavy": { importedIds: ["src/ui/HeavyMarkdown"], importers: ["src/views/inbox/InboxPage"] },
+      "src/views/inbox/InboxPage": {
+        importedIds: [
+          "src/views/inbox/InboxA",
+          "src/views/inbox/InboxB",
+          "src/views/inbox/InboxWithHeavy",
+          "src/lib/common-a",
+          "src/lib/depends-on-heavy",
+          "src/lib/dyn-helper",
+          "src/lib/early-a",
+          "src/lib/after-paint-helper",
+          "src/lib/leaf-used-by-heavy",
+          "src/lib/admin-shared-helper",
+          "src/lib/sw-helper",
+          "src/lib/idle-helper",
+        ],
+        dynamicImporters: ["App"],
+      },
+    };
+    const g: ModuleGraph = { getModuleInfo: (id) => modEdges[id] ?? null };
+    const groups = groupOf({
+      ...plan,
+      named: { parts: ["src/ui/Parts"] },
+      sharedExcludes: {
+        strictProtectedRoots: ["lib/pwa"],
+        protectedRoots: ["src/views/EarlyChat", "src/views/AfterPaint"],
+        protectedDynamicRoots: ["src/views/AfterPaint"],
+        heavyIds: ["src/ui/HeavyMarkdown"],
+        heavyTest: (id) => id.startsWith("node_modules/"),
+      },
+      sharedTiers: [
+        {
+          onlyWithinRoots: ["src/views/EarlyChat"],
+          match: (id) => (id.startsWith("src/lib/") ? "early-lib-shared" : null),
+        },
+        {
+          match: (id) => (id.startsWith("src/lib/") && !id.includes("/work-") ? "lib-common-shared" : null),
+        },
+        {
+          match: (id) => (id.startsWith("src/lib/work-") ? "lib-work-shared" : null),
+        },
+        {
+          match: (id) => {
+            if (id.startsWith("src/views/inbox/")) return "views-inbox-shared";
+            if (id.startsWith("src/views/tasks/")) return "views-tasks-shared";
+            return null;
+          },
+          allowGroups: ["parts"],
+        },
+      ],
+    }, g);
+
+    // Scoped early tier coalesces early static helpers without absorbing main's dynamic pwa helper
+    expect(groups.get("src/lib/early-a")).toBe("early-lib-shared");
+    expect(groups.get("src/lib/early-b")).toBe("early-lib-shared");
+    expect(groups.has("lib/pwa")).toBe(false);
+    expect(groups.has("lib/pwa-helper")).toBe(false);
+
+    // General tiers follow DAG order: common (including leaf used by heavy) -> work -> views-inbox (using named parts)
+    expect(groups.get("src/lib/common-a")).toBe("lib-common-shared");
+    expect(groups.get("src/lib/leaf-used-by-heavy")).toBe("lib-common-shared");
+    expect(groups.get("src/lib/work-a")).toBe("lib-work-shared");
+    expect(groups.get("src/lib/work-b")).toBe("lib-work-shared");
+    expect(groups.get("src/views/inbox/InboxA")).toBe("views-inbox-shared");
+    expect(groups.get("src/views/inbox/InboxB")).toBe("views-inbox-shared");
+
+    // Heavy modules and anything statically depending on them stay out
+    expect(groups.has("src/ui/HeavyMarkdown")).toBe(false);
+    expect(groups.has("node_modules/katex/index.js")).toBe(false);
+    expect(groups.has("src/lib/depends-on-heavy")).toBe(false);
+    expect(groups.has("src/views/inbox/InboxWithHeavy")).toBe(false);
+
+    // Admin, sw, idle-dynamic, after-paint-dynamic, dynamic targets, and singletons stay out
+    expect(groups.has("src/lib/admin-shared-helper")).toBe(false);
+    expect(groups.has("src/lib/sw-helper")).toBe(false);
+    expect(groups.has("src/lib/idle-helper")).toBe(false);
+    expect(groups.has("src/lib/after-paint-helper")).toBe(false);
+    expect(groups.has("src/lib/dyn-helper")).toBe(false);
+    expect(groups.has("src/views/tasks/TasksOnlyOne")).toBe(false);
+  });
 });

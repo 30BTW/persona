@@ -1,12 +1,31 @@
 // The Markdown worker's message handler, kept apart from the worker entry so it can be tested without a Worker:
 // compiled Markdown jobs run one at a time off the main thread, and code highlighting runs through a viewport-priority
 // queue in budgeted slices, delivering large results in chunks and honoring cancellation between steps.
-import { highlightTree, splitHighlightIr, type HighlightIr, type HighlightPriority, type Lowlight } from "../lib/markdown-highlight";
+import type { LanguageFn } from "highlight.js";
+import { highlightTree, languageOf, splitHighlightIr, type HighlightIr, type HighlightPriority, type Lowlight } from "../lib/markdown-highlight";
 import { compileMarkdownAsync, MarkdownCompileAborted, type MarkdownCompileRequest } from "./markdown-compile";
 import type { MarkdownWorkerReply, MarkdownWorkerRequest } from "./markdown-worker-protocol";
 
 export const HIGHLIGHT_SLICE_BUDGET_MS = 8;
 export const HIGHLIGHT_CHUNK_CHARS = 12_000;
+
+/** Canonical names and highlight.js aliases of the extended `common` grammars loaded on demand by the worker
+ *  (lib/markdown-lowlight-extra.ts). Checked lowercase so unknown languages never fetch the extended chunk. */
+export const EXTENDED_HIGHLIGHT_LANGUAGES: ReadonlySet<string> = new Set([
+  "arduino", "c", "c#", "c++", "cc", "cpp", "cs", "csharp", "cxx",
+  "gemspec", "gql", "graphql", "h", "h++", "hh", "hpp", "hxx",
+  "ini", "ino", "irb", "java", "jsp", "kotlin", "kt", "kts",
+  "less", "lua", "mak", "make", "makefile", "mk", "mm",
+  "obj-c", "obj-c++", "objc", "objective-c++", "objectivec",
+  "perl", "php", "php-template", "pl", "pluto", "pm", "podspec",
+  "pycon", "python-repl", "r", "rb", "rs", "ruby", "rust",
+  "scss", "swift", "thor", "toml", "vb", "vbnet", "wasm",
+]);
+
+type RegisterableLowlight = Lowlight & {
+  registered?: (lang: string) => boolean;
+  register?: (grammars: Record<string, LanguageFn>) => void;
+};
 
 const RANKS: Record<HighlightPriority, number> = { visible: 2, near: 1, offscreen: 0 };
 
@@ -14,7 +33,8 @@ export interface MarkdownWorkerServiceOptions {
   now?: () => number;
   yieldTask?: () => Promise<void>;
   scheduleTask?: (run: () => void) => unknown;
-  loadLowlight?: () => Promise<Lowlight>;
+  loadLowlight?: () => Promise<RegisterableLowlight>;
+  loadExtraGrammars?: () => Promise<Record<string, LanguageFn>>;
   sliceBudgetMs?: number;
   chunkChars?: number;
 }
@@ -24,13 +44,17 @@ type HighlightJob = { id: number; order: number; className: string; text: string
 
 const defaultYield = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 const defaultSchedule = (run: () => void) => setTimeout(run, 0);
-const defaultLoadLowlight = () => import("../lib/lowlight").then((m) => m.commonLowlight());
+const defaultLoadLowlight = (): Promise<RegisterableLowlight> =>
+  import("../lib/markdown-lowlight-core").then((m) => m.createCoreLowlight());
+const defaultLoadExtraGrammars = (): Promise<Record<string, LanguageFn>> =>
+  import("../lib/markdown-lowlight-extra").then((m) => m.extraGrammars);
 
 export function createMarkdownWorkerService(post: (reply: MarkdownWorkerReply) => void, options: MarkdownWorkerServiceOptions = {}) {
   const now = options.now ?? (() => performance.now());
   const yieldTask = options.yieldTask ?? defaultYield;
   const scheduleTask = options.scheduleTask ?? defaultSchedule;
   const loadLowlight = options.loadLowlight ?? defaultLoadLowlight;
+  const loadExtraGrammars = options.loadExtraGrammars ?? (options.loadLowlight ? undefined : defaultLoadExtraGrammars);
   const sliceBudgetMs = options.sliceBudgetMs ?? HIGHLIGHT_SLICE_BUDGET_MS;
   const chunkChars = options.chunkChars ?? HIGHLIGHT_CHUNK_CHARS;
 
@@ -47,9 +71,11 @@ export function createMarkdownWorkerService(post: (reply: MarkdownWorkerReply) =
   let running: HighlightJob | null = null;
   let warmups = 0;
 
-  let lowlight: Lowlight | null = null;
-  let lowlightPending: Promise<Lowlight> | null = null;
-  function ensureLowlight(): Promise<Lowlight> {
+  let lowlight: RegisterableLowlight | null = null;
+  let lowlightPending: Promise<RegisterableLowlight> | null = null;
+  let extraLoaded = false;
+  let extraPending: Promise<void> | null = null;
+  function ensureLowlight(): Promise<RegisterableLowlight> {
     if (lowlight) return Promise.resolve(lowlight);
     lowlightPending ??= loadLowlight().then(
       (instance) => {
@@ -62,6 +88,27 @@ export function createMarkdownWorkerService(post: (reply: MarkdownWorkerReply) =
       },
     );
     return lowlightPending;
+  }
+
+  function ensureLanguage(instance: RegisterableLowlight, className: string): Promise<void> | undefined {
+    if (extraLoaded || !loadExtraGrammars || typeof instance.registered !== "function" || typeof instance.register !== "function") {
+      return undefined;
+    }
+    const lang = languageOf(className.trim().split(/\s+/).filter(Boolean));
+    if (!lang || instance.registered(lang) || !EXTENDED_HIGHLIGHT_LANGUAGES.has(lang.toLowerCase())) {
+      return undefined;
+    }
+    extraPending ??= loadExtraGrammars().then(
+      (grammars) => {
+        instance.register!(grammars);
+        extraLoaded = true;
+      },
+      (error) => {
+        extraPending = null;
+        throw error;
+      },
+    );
+    return extraPending;
   }
 
   function notifyIdle() {
@@ -135,6 +182,8 @@ export function createMarkdownWorkerService(post: (reply: MarkdownWorkerReply) =
         let ir: HighlightIr | null;
         try {
           const instance = await ensureLowlight();
+          const loadExtra = ensureLanguage(instance, job.className);
+          if (loadExtra) await loadExtra;
           if (cancelled.delete(job.id)) {
             running = null;
             continue;

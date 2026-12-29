@@ -41,6 +41,18 @@ describe("the Markdown worker's lazy boundary", () => {
     // the grammars load dynamically inside the worker (or the fallback, only when there is no Worker).
     expect(read("ui/stream/highlight.ts")).not.toMatch(/from\s+["']lowlight["']|from\s+["']rehype-highlight["']/);
     expect(read("ui/Markdown.tsx")).not.toMatch(/from\s+["']lowlight["']|from\s+["']rehype-highlight["']/);
+    // Inside the worker itself, heavy grammar/math/highlight dependencies stay behind dynamic import() so the initial
+    // worker bundle remains small and loads optional grammars and KaTeX strictly on demand.
+    for (const path of ["ui/markdown.worker.ts", "ui/markdown-worker-service.ts", "ui/markdown-compile.ts"]) {
+      const source = read(path);
+      expect(source, `${path} must load lowlight/grammars dynamically`).not.toMatch(
+        /^\s*import\s+(?!type\b)[^;\n]*from\s+["'](?:lowlight|highlight\.js|katex|rehype-katex|rehype-highlight|\.\.\/lib\/markdown-lowlight-(?:core|extra))["']/m,
+      );
+    }
+    // Vite emits ES module workers so dynamic import() calls inside markdown.worker.ts split into on-demand chunks
+    // instead of inlining into a single monolithic IIFE worker bundle.
+    const viteConfig = readFileSync(join(SRC, "..", "vite.config.ts"), "utf8");
+    expect(viteConfig).toMatch(/worker:\s*\{\s*format:\s*["']es["']\s*\}/);
     // Mermaid's isolated frame stays too (never a DOM-less worker)
     expect(read("lib/mermaid-frame.ts")).toMatch(/createElement\("iframe"\)/);
     expect(read("lib/mermaid-cache.ts")).toMatch(/indexedDB\?\.open/);

@@ -40,6 +40,20 @@ export function closure(graph: ModuleGraph, roots: Iterable<string>, stop: Reado
   return seen;
 }
 
+/** One tier in the DAG of consolidated static-only shared buckets (`ChunkPlan.sharedTiers`).
+ *  Tiers run in order; modules in a tier may only statically depend on `clientStartup`, modules already placed in
+ *  earlier tiers (or `allowGroups`), or modules in the same bucket (fixed-point pruned). */
+export interface SharedTier {
+  /** Maps an eligible module id to its shared bucket name, or null/undefined to leave it unassigned in this tier. */
+  readonly match: (id: string) => string | null | undefined;
+  /** Optional already-assigned group names (e.g. small named chunks like `parts`) that this tier may statically import. */
+  readonly allowGroups?: readonly string[];
+  /** When set, restricts this tier to static-only modules inside the static closure of these roots (e.g. `earlyEntryIds`),
+   *  exempting them from `sharedExcludes.protectedRoots` while still enforcing `strictProtectedRoots`, `admin`, `sw`,
+   *  `idle`, and `heavy*` exclusions. */
+  readonly onlyWithinRoots?: readonly string[];
+}
+
 /** Where the groups start, as absolute module ids. */
 export interface ChunkPlan {
   entries: {
@@ -61,6 +75,27 @@ export interface ChunkPlan {
   /** Coalesced lazy buckets merged from fragmented lazy entries beyond startup/app/idle (e.g. `chat-early`, `chat-rare`).
    *  Modules already assigned to earlier groups, modules in `excludeRoots` closures, and other lazy entries stay out. */
   coalesced?: Readonly<Record<string, { readonly roots: readonly string[]; readonly excludeRoots?: readonly string[] }>>;
+  /** Modules whose static closures or matching ids stay out of `sharedTiers`. */
+  sharedExcludes?: {
+    /** First-screen / standalone roots whose static closures never enter ANY `sharedTiers` bucket (not even
+     *  `onlyWithinRoots` tiers) so startup budgets and `startupGaps` remain completely isolated. */
+    readonly strictProtectedRoots?: readonly string[];
+    /** Roots whose static closures must not enter general `sharedTiers` (e.g. early/after-paint roots so those
+     *  tiers never pull `client-rest` shared buckets). An explicit `onlyWithinRoots` tier may still coalesce modules
+     *  within its own root closure. */
+    readonly protectedRoots?: readonly string[];
+    /** Modules whose own `dynamicallyImportedIds` closures also stay in `protectedRoots` (e.g. `views/after-paint.tsx`). */
+    readonly protectedDynamicRoots?: readonly string[];
+    /** Heavy or isolated module ids that neither enter `sharedTiers` nor may be statically imported by any
+     *  `sharedTiers` bucket. Unlike `protectedRoots`, this does not taint their tiny leaf dependencies. */
+    readonly heavyIds?: readonly string[];
+    /** Predicate matching heavy/isolated module ids that neither enter `sharedTiers` nor may be statically imported
+     *  by any `sharedTiers` bucket. */
+    readonly heavyTest?: (id: string) => boolean;
+  };
+  /** Ordered DAG tiers for consolidating fragmented static-only modules beyond startup, idle, admin, sw and coalesced
+   *  buckets into cohesive, cacheable shared chunks without cycles or unrelated heavy pull-ins. */
+  sharedTiers?: readonly SharedTier[];
 }
 
 /** Each module's group under `plan` in one graph: "entry-shared", "entry-first", "app-first", "idle-<n>",
@@ -145,6 +180,169 @@ export function groupOf(plan: ChunkPlan, graph: ModuleGraph): Map<string, string
       }
     }
     for (const id of candidates) out.set(id, group);
+  }
+
+  if (plan.sharedTiers?.length) {
+    // Walk the reachable module graph from entries (following static and dynamic edges) so we can classify
+    // unassigned static-only modules into ordered DAG shared tiers without touching startup/idle/admin/sw/heavy code.
+    const reachable = new Set<string>();
+    const walkStack = [...entryIds, ...plan.app, ...plan.idle, ...plan.standalone];
+    while (walkStack.length) {
+      const id = walkStack.pop()!;
+      if (reachable.has(id)) continue;
+      const info = graph.getModuleInfo(id);
+      if (!info) continue;
+      reachable.add(id);
+      walkStack.push(...info.importedIds);
+      if (info.dynamicallyImportedIds?.length) walkStack.push(...info.dynamicallyImportedIds);
+    }
+
+    // Keep modules reachable from main / standalone / admin / strict protected roots out of ALL shared tiers so
+    // first-screen, standalone pages, and admin assets never pull any shared bucket.
+    const strictDynamicSeed: string[] = [];
+    for (const id of [main, ...plan.standalone]) {
+      const dyn = graph.getModuleInfo(id)?.dynamicallyImportedIds;
+      if (dyn?.length) strictDynamicSeed.push(...dyn);
+    }
+    const mainLoaded = closure(graph, [main]);
+    const adminDynamicSeed: string[] = [];
+    for (const id of adminLoaded) {
+      if (mainLoaded.has(id)) continue;
+      const dyn = graph.getModuleInfo(id)?.dynamicallyImportedIds;
+      if (dyn?.length) adminDynamicSeed.push(...dyn);
+    }
+    const adminDynamicClosure = adminDynamicSeed.length ? closure(graph, adminDynamicSeed, before) : undefined;
+    const strictSeed = [
+      ...strictDynamicSeed,
+      ...(plan.sharedExcludes?.strictProtectedRoots ?? []),
+    ].filter((id) => Boolean(graph.getModuleInfo(id)));
+    const strictProtectedClosure = strictSeed.length ? closure(graph, strictSeed, before) : undefined;
+
+    const protectedDynamicSeed: string[] = [];
+    for (const id of plan.sharedExcludes?.protectedDynamicRoots ?? []) {
+      const dyn = graph.getModuleInfo(id)?.dynamicallyImportedIds;
+      if (dyn?.length) protectedDynamicSeed.push(...dyn);
+    }
+    const protectedSeed = [
+      ...protectedDynamicSeed,
+      ...(plan.sharedExcludes?.protectedRoots ?? []),
+    ].filter((id) => Boolean(graph.getModuleInfo(id)));
+    const protectedClosure = protectedSeed.length ? closure(graph, protectedSeed, before) : undefined;
+    const heavyIds = new Set(plan.sharedExcludes?.heavyIds ?? []);
+    const heavyTest = plan.sharedExcludes?.heavyTest;
+    const isHeavy = (id: string) => heavyIds.has(id) || Boolean(heavyTest?.(id));
+
+    // Helper: compute non-heavy subset of a static closure that can be safely depended on by shared tiers without
+    // cycles or heavy pull-ins (since the closure itself never statically imports any later shared tier).
+    const safeFromClosure = (c: ReadonlySet<string> | undefined, baseAllowed: ReadonlySet<string>): Set<string> => {
+      const safe = new Set<string>();
+      if (!c) return safe;
+      for (const id of c) {
+        if (out.has(id) || idleDynamicClosure?.has(id) || adminDynamicClosure?.has(id)) continue;
+        if (isHeavy(id)) continue;
+        safe.add(id);
+      }
+      let pruned = true;
+      while (pruned) {
+        pruned = false;
+        for (const id of safe) {
+          const info = graph.getModuleInfo(id);
+          const reachesUnsafe = info?.importedIds.some((dep) => !baseAllowed.has(dep) && !safe.has(dep));
+          if (reachesUnsafe) {
+            safe.delete(id);
+            pruned = true;
+          }
+        }
+      }
+      return safe;
+    };
+
+    const safeStrict = safeFromClosure(strictProtectedClosure, clientStartup);
+    const allowedDeps = new Set<string>([...clientStartup, ...safeStrict]);
+    const byGroup = new Map<string, string[]>();
+    for (const [id, g] of out) {
+      let list = byGroup.get(g);
+      if (!list) byGroup.set(g, (list = []));
+      list.push(id);
+    }
+
+    for (const tier of plan.sharedTiers) {
+      const withinClosure = tier.onlyWithinRoots?.length
+        ? closure(graph, tier.onlyWithinRoots.filter((id) => Boolean(graph.getModuleInfo(id))), before)
+        : undefined;
+      const tierAllowed = new Set<string>(allowedDeps);
+      // General (non-scoped) tiers may also depend on remaining non-heavy modules in `protectedClosure`, since those
+      // modules will never enter any general tier.
+      if (!withinClosure && protectedClosure) {
+        for (const id of safeFromClosure(protectedClosure, tierAllowed)) tierAllowed.add(id);
+      }
+      for (const g of tier.allowGroups ?? []) {
+        for (const id of byGroup.get(g) ?? []) tierAllowed.add(id);
+      }
+
+      const buckets = new Map<string, Set<string>>();
+      for (const id of reachable) {
+        if (
+          before.has(id) ||
+          out.has(id) ||
+          idleDynamicClosure?.has(id) ||
+          adminDynamicClosure?.has(id) ||
+          strictProtectedClosure?.has(id) ||
+          isHeavy(id)
+        ) continue;
+        if (withinClosure ? !withinClosure.has(id) : protectedClosure?.has(id)) continue;
+        const info = graph.getModuleInfo(id);
+        if (!info) continue;
+        // Static-only modules only: dynamic import entries stay in their own lazy chunks (or explicit coalesced buckets).
+        if ((info.dynamicImporters?.length ?? 0) > 0) continue;
+        // Never absorb a module statically imported by admin, sw, idle, or strict protected closures (nor by
+        // `protectedClosure` in a general tier).
+        if (
+          info.importers?.some(
+            (imp) =>
+              adminLoaded.has(imp) ||
+              adminDynamicClosure?.has(imp) ||
+              swLoaded.has(imp) ||
+              idleDynamicClosure?.has(imp) ||
+              strictProtectedClosure?.has(imp) ||
+              (!withinClosure && protectedClosure?.has(imp)),
+          )
+        ) {
+          continue;
+        }
+        const bucketName = tier.match(id);
+        if (!bucketName) continue;
+        let set = buckets.get(bucketName);
+        if (!set) buckets.set(bucketName, (set = new Set()));
+        set.add(id);
+      }
+
+      // Fixed-point dependency closure per bucket: every static dependency of a kept module must already live in
+      // `tierAllowed` (clientStartup + strictly earlier tiers + allowGroups) or inside this same bucket.
+      // This guarantees zero circular chunk dependencies and prevents pulling heavy/excluded libraries into shared buckets.
+      for (const [bucketName, set] of buckets) {
+        let changed = true;
+        while (changed) {
+          changed = false;
+          for (const id of set) {
+            const info = graph.getModuleInfo(id);
+            const hasDisallowedDep = info?.importedIds.some((dep) => !tierAllowed.has(dep) && !set.has(dep));
+            if (hasDisallowedDep) {
+              set.delete(id);
+              changed = true;
+            }
+          }
+        }
+        if (set.size < 2) continue;
+        for (const id of set) {
+          out.set(id, bucketName);
+          allowedDeps.add(id);
+          let list = byGroup.get(bucketName);
+          if (!list) byGroup.set(bucketName, (list = []));
+          list.push(id);
+        }
+      }
+    }
   }
   return out;
 }
