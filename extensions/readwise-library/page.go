@@ -100,8 +100,17 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 			st.Mode = "add-tag"
 		}
 	case "back":
-		st.Mode, st.HighlightID, st.DraftID = "highlights", 0, ""
+		prevMode := st.Mode
+		st.DraftID = ""
 		st.Text, st.Title, st.Author, st.Note, st.SourceURL, st.TagName = "", "", "", "", "", ""
+		switch {
+		case prevMode == "edit-note" && st.HighlightID > 0:
+			st.Mode = "detail"
+		case st.BookID > 0:
+			st.Mode, st.HighlightID = "highlights", 0
+		default:
+			st.Mode, st.HighlightID = "", 0
+		}
 	case "review-create":
 		in := createArgs{Text: r.Values["text"], Title: r.Values["title"], Author: r.Values["author"], Note: r.Values["note"], SourceURL: r.Values["source_url"]}
 		if err := in.validate(); err != nil {
@@ -311,9 +320,13 @@ func detailView(r *ext.UIRequest, st pageState, item highlight) *wire.View {
 		items = append(items, wire.Component{Type: wire.ComponentLink, Title: t.open, URL: link})
 	}
 	editDraft := randomID()
-	editState := ext.EncodeState(pageState{Mode: "edit-note", HighlightID: item.ID, Note: item.Note, DraftID: editDraft})
+	bookID := st.BookID
+	if bookID <= 0 && item.BookID > 0 {
+		bookID = item.BookID
+	}
+	editState := ext.EncodeState(pageState{Mode: "edit-note", BookID: bookID, BookName: st.BookName, HighlightID: item.ID, Note: item.Note, DraftID: editDraft})
 	if len(editState) > wire.StateMost {
-		editState = ext.EncodeState(pageState{Mode: "edit-note", HighlightID: item.ID, DraftID: editDraft})
+		editState = ext.EncodeState(pageState{Mode: "edit-note", BookID: bookID, BookName: st.BookName, HighlightID: item.ID, DraftID: editDraft})
 	}
 	items = append(items, wire.Component{Type: wire.ComponentButton, Title: t.edit, Action: &wire.Action{ID: "edit-note", Push: &wire.Push{Title: t.edit, State: editState}}}, wire.Component{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "back"}})
 	passage := capComponents(textComponents(item.Text), maxPassageItems)
