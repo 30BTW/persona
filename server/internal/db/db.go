@@ -710,6 +710,13 @@ func migrateSet(ctx context.Context, conn migrationConn, layout migrationLayout,
 				if part == "manager" && f.name == "20261216101009_assistant_search_incremental.sql" {
 					return upgradeSearchFingerprints(ctx, tx, string(sql))
 				}
+				if part == "manager" && f.name == "20261229063251_todo_transfer_id.sql" {
+					// The frozen migration alters the table again after its backfill.
+					// Fire the list sequence trigger at statement end in this transaction.
+					if _, err := tx.Exec(ctx, "SET CONSTRAINTS ALL IMMEDIATE"); err != nil {
+						return err
+					}
+				}
 				_, err := tx.Exec(ctx, string(sql))
 				return err
 			})

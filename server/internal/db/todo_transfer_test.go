@@ -277,3 +277,45 @@ func checkLegacyHandoff(t *testing.T, d *DB) {
 		before = after
 	}
 }
+
+func TestTodoTransferMigrationWithDeferredTrigger(t *testing.T) {
+	ctx, url := t.Context(), freshDatabase(t)
+	old, err := Attach(ctx, url, ManagerSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close()
+	// The list sequence migration shipped first despite its later timestamp.
+	oldBuild := buildOf(t, func(version int64) bool {
+		return version < 20261229063251 || version == 20261229150048
+	}, nil)
+	if err := old.migrateFrom(ctx, oldBuild); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.pool.Exec(ctx, `INSERT INTO todos (id,title,origin) VALUES ('handoff','N-1','main');
+		INSERT INTO todo_supervision (todo_id,supervisor,supervisor_source,updated_at)
+		VALUES ('handoff','first','explicit','2026-12-28 12:34:56.123456+00')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.installTodoListSeqTriggers(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var deferred bool
+	if err := old.pool.QueryRow(ctx, `SELECT tgdeferrable AND tginitdeferred AND tgenabled='O'
+		FROM pg_trigger WHERE tgrelid='todo_supervision'::regclass AND tgname='todo_list_seq_todo_supervision'`).Scan(&deferred); err != nil || !deferred {
+		t.Fatalf("expected deferred supervision trigger: %v, %v", deferred, err)
+	}
+
+	upgraded, err := Open(ctx, url, ManagerSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer upgraded.Close()
+	var matches bool
+	if err := upgraded.pool.QueryRow(ctx, `SELECT transfer_intent='' AND transfer_id=''
+		AND transfer_supervisor='first' AND transfer_source='explicit'
+		AND transfer_updated_at='2026-12-28 12:34:56.123456+00'
+		FROM todo_supervision WHERE todo_id='handoff'`).Scan(&matches); err != nil || !matches {
+		t.Fatalf("unexpected transfer checkpoint: %v, %v", matches, err)
+	}
+}
