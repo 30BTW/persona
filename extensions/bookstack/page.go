@@ -778,8 +778,8 @@ func detailViewWithTokens(r *ext.UIRequest, st pageState, item page, text string
 	if link := safeLink(item.URL, tokenID, tokenSecret); link != "" {
 		items = append(items, wire.Component{Type: wire.ComponentLink, Title: t.open, URL: link})
 	}
-	cleanMarkdown := cleanMultilineRedacted(item.Markdown, tokenID, tokenSecret)
-	if cleanMarkdown != "" && utf8.RuneCountInString(cleanMarkdown) <= 10000 {
+	editMarkdown := sanitizeMultiline(item.Markdown)
+	if editMarkdown != "" && utf8.RuneCountInString(editMarkdown) <= 10000 {
 		bookID := st.BookID
 		if bookID == 0 && st.Search == "" {
 			bookID = item.BookID
@@ -788,8 +788,8 @@ func detailViewWithTokens(r *ext.UIRequest, st pageState, item page, text string
 			Mode: "edit", BookID: bookID, BookName: clipText(redactSecrets(sanitizeSingleLine(st.BookName), tokenID, tokenSecret), maxBookNameChars),
 			Offset: st.Offset, Search: clipText(sanitizeSingleLine(st.Search), maxQueryChars), SearchPage: st.SearchPage,
 			PageFilter: viewState.PageFilter,
-			PageID:     item.ID, Name: clipText(redactSecrets(sanitizeSingleLine(item.Name), tokenID, tokenSecret), maxTitleChars),
-			Markdown: cleanMarkdown, DraftID: randomID(),
+			PageID:     item.ID, Name: clipText(sanitizeSingleLine(item.Name), maxTitleChars),
+			Markdown: editMarkdown, DraftID: randomID(),
 		})
 		if len(pushState) <= wire.StateMost {
 			items = append(items, wire.Component{Type: wire.ComponentButton, Title: t.edit, Action: &wire.Action{ID: "edit", Push: &wire.Push{Title: t.edit, State: pushState}}})

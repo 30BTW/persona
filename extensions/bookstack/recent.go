@@ -188,7 +188,11 @@ func formatRecentPages(scan recentScan, matched []page, bookID int64, includeDra
 			item.ID, title, item.BookID, yesNo(item.Draft), yesNo(item.Template), updated, link)
 	}
 	if len(matched) > len(shown) {
-		fmt.Fprintf(&b, "Showing first %d of %d matched pages; raise limit to see more.\n", len(shown), len(matched))
+		if limit < maxRecentLimit {
+			fmt.Fprintf(&b, "Showing first %d of %d matched pages; raise limit to see more.\n", len(shown), len(matched))
+		} else {
+			fmt.Fprintf(&b, "Showing first %d of %d matched pages; narrow book_id or filters to see more.\n", len(shown), len(matched))
+		}
 	}
 	return clipOutput(b.String(), maxRecentOutputRunes, maxRecentOutputBytes)
 }

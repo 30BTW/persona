@@ -343,6 +343,40 @@ func TestRecentToolBoundedScanAndDeduplication(t *testing.T) {
 	}
 }
 
+func TestRecentLimitHintAtAndBelowMax(t *testing.T) {
+	var pages []page
+	for i := 1; i <= 60; i++ {
+		pages = append(pages, page{
+			ID: int64(i), BookID: 7, Name: fmt.Sprintf("Page %d", i),
+			UpdatedAt: fmt.Sprintf("2026-11-%02dT10:00:00Z", 1+i%28),
+		})
+	}
+	f := newRecentFixture(t, pages)
+	a := f.app()
+
+	atMax, err := a.callTool(t.Context(), "bookstack_recent", json.RawMessage(`{"limit":50}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(atMax, "Showing first 50 of 60 matched pages; narrow book_id or filters to see more.") {
+		t.Fatalf("limit=50 hint:\n%s", atMax)
+	}
+	if strings.Contains(atMax, "raise limit to see more") {
+		t.Fatalf("limit=50 must not suggest raising the limit:\n%s", atMax)
+	}
+
+	belowMax, err := a.callTool(t.Context(), "bookstack_recent", json.RawMessage(`{"limit":20}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(belowMax, "Showing first 20 of 60 matched pages; raise limit to see more.") {
+		t.Fatalf("limit=20 hint:\n%s", belowMax)
+	}
+	if strings.Contains(belowMax, "narrow book_id") {
+		t.Fatalf("limit=20 must suggest raising the limit:\n%s", belowMax)
+	}
+}
+
 func TestRecentToolRedactionPreservesLinesAndDropsCredentialLinks(t *testing.T) {
 	t.Setenv("HTTPS_PROXY", "http://proxyuser:proxysecret@gateway.example.com:8080")
 	t.Setenv("ALL_PROXY", "alluser:allsecret@gateway.example.com:8080")
