@@ -380,6 +380,7 @@ export struct HealthRoutePage {
           HealthWorkspacePage({
             model: this.model,
             showReadOnlyHistory: false,
+            extensionHome: true,
             onOpenResource: (row: ResourceRow) => this.onOpenResource(row),
             onChat: (row: ResourceRow) => this.onChat(row),
             onLink: (address: string) => this.onLink(address),
@@ -411,6 +412,7 @@ export struct HealthRoutePage {
         HealthWorkspacePage({
           model: this.model,
           showReadOnlyHistory: true,
+          extensionHome: false,
           onOpenResource: (row: ResourceRow) => this.onOpenResource(row),
           onChat: (row: ResourceRow) => this.onChat(row),
           onLink: (address: string) => this.onLink(address),

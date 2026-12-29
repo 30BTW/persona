@@ -43,6 +43,10 @@ export struct HealthWorkspacePage {
   @Param row: ResourceRow | undefined = undefined;
   @Param list: boolean = true;
   @Param showReadOnlyHistory: boolean = true;
+  // True only for the companion workspace tab of an active health extension home (#41710).
+  // The extension home already owns water/protein intake, so the legacy gauge is hidden there;
+  // every legacy/offline/demo/old-Manager path leaves this false and renders the gauge unchanged.
+  @Param extensionHome: boolean = false;
   @Event onOpenResource: (row: ResourceRow) => void = (_row: ResourceRow) => {};
   @Event onChat: (row: ResourceRow) => void = (_row: ResourceRow) => {};
   @Event onLink: (url: string) => void = (_url: string) => {};
@@ -492,7 +496,9 @@ export struct HealthWorkspacePage {
       Refresh({ refreshing: $$this.refreshing }) {
       Scroll() {
       Column({ space: 14 }) {
-        HealthToday({intake:this.workspace.intake,model:this.model,resolving:this.workspace.loading,unavailable:this.workspace.error,onLink:(link:string) => this.onLink(link)})
+        if (!this.extensionHome) {
+          HealthToday({intake:this.workspace.intake,model:this.model,resolving:this.workspace.loading,unavailable:this.workspace.error,onLink:(link:string) => this.onLink(link)})
+        }
         if (this.healthColumns() > 1) {
           GridRow({ columns: this.healthColumns(), gutter: { x: workspaceGridGutter(this.healthColumns()), y: 14 } }) {
             GridCol({ span: 1 }) { this.suggestions() }

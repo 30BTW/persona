@@ -478,3 +478,78 @@ test('health_readonly.json has 4-locale parity, non-empty strings, and zero coll
     assert.deepEqual([...locKeys].filter((k) => !baseKeys.has(k)), [], `${locale} extra keys`);
   }
 });
+
+test('HealthToday gauge is hidden only in the extension-home workspace tab and stays mounted on every legacy surface', () => {
+  const workspacePage = readEts('components/HealthWorkspacePage.ets');
+  const routePage = readEts('components/health/HealthRoutePage.ets');
+
+  // The workspace keeps the legacy gauge by default; only the extension-home companion tab opts out.
+  assert.match(workspacePage, /@Param extensionHome:\s*boolean\s*=\s*false/);
+
+  // HealthToday stays embedded with its original arguments, but the home column guards it on the switch.
+  const gaugeMarker = 'HealthToday({intake:';
+  const gaugeAt = workspacePage.indexOf(gaugeMarker);
+  assert.notEqual(gaugeAt, -1, 'the legacy HealthToday gauge must remain in the workspace');
+  const beforeGauge = workspacePage.slice(Math.max(0, gaugeAt - 160), gaugeAt);
+  assert.match(beforeGauge, /if\s*\(\s*!this\.extensionHome\s*\)\s*\{\s*$/);
+  const afterGauge = workspacePage.slice(gaugeAt, gaugeAt + 320);
+  assert.match(afterGauge, /\}\)\s*\n\s*\}\s*\n\s*if \(this\.healthColumns\(\) > 1\)/);
+
+  // Exactly one call site opts out: the workspace tab inside the active extension_home branch.
+  const homeBranchStart = routePage.indexOf("if (this.routeMode === 'extension_home')");
+  const readonlyStart = routePage.indexOf("} else if (this.routeMode === 'readonly_history')");
+  assert.notEqual(homeBranchStart, -1);
+  assert.notEqual(readonlyStart, -1);
+  const homeBranch = routePage.slice(homeBranchStart, readonlyStart);
+  assert.match(
+    homeBranch,
+    /selectedTab === 'workspace'[\s\S]*?HealthWorkspacePage\(\{[\s\S]*?extensionHome:\s*true/
+  );
+  const legacyBranch = routePage.slice(readonlyStart);
+  assert.match(
+    legacyBranch,
+    /else \{\s*HealthWorkspacePage\(\{[\s\S]*?extensionHome:\s*false/
+  );
+
+  // The four legacy/unchanged surfaces resolve to the workspace, where extensionHome stays false and the gauge renders.
+  const extInput = {
+    demo: false,
+    connected: true,
+    features: ['extensions', 'extension_ui_slots', 'modules'],
+    hasExtensionHome: true,
+    extensionSlotsReady: true
+  };
+  const legacyCases = {
+    offline: { ...extInput, connected: false },
+    demo: { ...extInput, demo: true },
+    oldManager: {
+      demo: false,
+      connected: true,
+      features: ['health_intake'],
+      hasExtensionHome: false,
+      extensionSlotsReady: false
+    },
+    modularManagerWithBuiltinHealthWithoutSlot: {
+      demo: false,
+      connected: true,
+      features: ['extensions', 'extension_ui_slots', 'modules', 'module.health'],
+      hasExtensionHome: false,
+      extensionSlotsReady: true
+    }
+  };
+  for (const [name, input] of Object.entries(legacyCases)) {
+    assert.equal(resolveHealthRouteMode(input), 'legacy', `${name} must keep the legacy workspace`);
+  }
+  assert.equal(resolveHealthRouteMode(extInput), 'extension_home');
+
+  // A modular hub with Health switched off and no extension keeps the existing archive-only view;
+  // HealthWorkspacePage (and therefore the gauge) is not mounted there, unchanged from before.
+  const disabledRetained = {
+    demo: false,
+    connected: true,
+    features: ['extensions', 'extension_ui_slots', 'modules'],
+    hasExtensionHome: false,
+    extensionSlotsReady: true
+  };
+  assert.equal(resolveHealthRouteMode(disabledRetained), 'readonly_history');
+});
