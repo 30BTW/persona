@@ -23,6 +23,30 @@ class ManifestTest(unittest.TestCase):
         requirement = int(self.manifest["engines"]["persona"][2:])
         self.assertGreaterEqual(requirement, 202612281734)
 
+    def test_agent_tools_is_an_explicit_read_only_allowlist(self):
+        connectors = self.manifest["contributes"]["connectors"]
+        tools = connectors[0]["agent_tools"]
+        self.assertEqual(
+            tools,
+            [
+                "larkx_status",
+                "larkx_chats",
+                "larkx_messages",
+                "larkx_pinned",
+                "larkx_history",
+                "larkx_context",
+                "larkx_search_messages",
+                "larkx_message_emotions",
+                "larkx_members",
+                "larkx_search_docs",
+                "larkx_read_doc",
+                "larkx_thread",
+                "larkx_search",
+            ],
+        )
+        self.assertNotIn("*", tools)
+        self.assertFalse(any("*" in name for name in tools))
+
     def test_every_configuration_property_has_the_expected_section(self):
         properties = self.manifest["configuration"]["properties"]
         actual = {name: field.get("section") for name, field in properties.items()}

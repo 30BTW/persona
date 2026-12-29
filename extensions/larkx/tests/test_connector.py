@@ -18,11 +18,13 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from larkx_persona import connector as connector_mod  # noqa: E402
 from larkx_persona import main as main_mod  # noqa: E402
 from larkx_persona.connector import (  # noqa: E402
+    ACTIONS,
     AGENT_SUFFIX,
     ARCHIVE_IDLE_SECONDS,
     DM_UNKNOWN,
     KEEP_DAYS,
     PRUNE_SECONDS,
+    TOOLS,
     Connector,
     _channel_routing,
     mention_request,
@@ -226,6 +228,16 @@ class ConnectorTest(unittest.TestCase):
         self.hub = Hub()
         self.c = Connector(self.backend, Store(os.path.join(self.dir.name, "x.db")), self.hub)
         self.addCleanup(self.c.close)
+
+    def test_agent_tools_are_declared_read_only_tools(self):
+        with open(os.path.join(os.path.dirname(__file__), "..", "persona-extension.json"), encoding="utf-8") as f:
+            manifest = json.load(f)
+        names = manifest["contributes"]["connectors"][0]["agent_tools"]
+        tools = {tool["name"] for tool in TOOLS}
+        actions = {action["name"] for action in ACTIONS}
+        self.assertTrue(names)
+        self.assertEqual([name for name in names if name not in tools], [])
+        self.assertEqual([name for name in names if name in actions], [])
 
     def sign_in(self):
         self.backend.linked_done.clear()
