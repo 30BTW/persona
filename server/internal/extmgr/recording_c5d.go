@@ -77,17 +77,6 @@ type recordingProxyRun struct {
 	token      string
 }
 
-type recordingProxyRunContext struct{}
-
-func withRecordingProxyRun(r *http.Request, run recordingProxyRun) *http.Request {
-	return r.WithContext(context.WithValue(r.Context(), recordingProxyRunContext{}, run))
-}
-
-func recordingProxyRunFrom(r *http.Request) (recordingProxyRun, bool) {
-	run, ok := r.Context().Value(recordingProxyRunContext{}).(recordingProxyRun)
-	return run, ok
-}
-
 func (h *Manager) recordingRuntime() *meetingbook.RecordingRuntime {
 	if h == nil {
 		return nil
@@ -99,7 +88,7 @@ func (h *Manager) recordingRuntime() *meetingbook.RecordingRuntime {
 // carries the Capture token so ReverseProxy rewriting cannot look up a newer credential later.
 func (h *Manager) recordingRequestRun(hp *hubExtension) (recordingProxyRun, bool) {
 	runtime := h.recordingRuntime()
-	if !h.recordingCandidateSelected() || hp == nil || hp.id != recordingExtensionID || hp.proc == nil {
+	if !h.recordingCandidateSelected() || hp == nil || hp.id != recordingExtensionID || hp.proc == nil || h.opts.Runtime == nil {
 		return recordingProxyRun{}, false
 	}
 	generation := hp.proc.Generation()
@@ -125,7 +114,7 @@ func (h *Manager) admitRecordingRequest(w http.ResponseWriter, r *http.Request, 
 		writeErr(w, http.StatusServiceUnavailable, err)
 		return r, func() {}, false
 	}
-	return r.WithContext(context.WithValue(r.Context(), recordingProxyRunContext{}, run)), release, true
+	return r.WithContext(host.WithProxyCredential(r.Context(), run.token)), release, true
 }
 
 // recordingSlot is what a package needs to supply recording.

@@ -17,8 +17,5 @@ lark_reply.go
 larkcli_profile.go
 larkmeeting_host.go
 larksync_host.go
-recording_bridge.go
 recording_c5d.go
-recording_owner_actions.go
-recording_upload_classify.go
 voice_extension.go

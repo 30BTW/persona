@@ -40,7 +40,10 @@ func (s *Service) bindCaptureToken(id string, spec *host.Spec) {
 				previousUp()
 			}
 			s.mu.Lock()
-			runID := s.creds[id].runID
+			var runID string
+			if credential := s.creds[id]; credential != nil {
+				runID = credential.runID
+			}
 			s.mu.Unlock()
 			if runID != "" {
 				go s.deps.ActivateRun(id, runID)

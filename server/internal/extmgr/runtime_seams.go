@@ -1,6 +1,10 @@
 package extmgr
 
-import "github.com/nwverse/persona/server/internal/extension/host"
+import (
+	"net/http"
+
+	"github.com/nwverse/persona/server/internal/extension/host"
+)
 
 // RuntimeSeams is the private local runtime a module's host package contributes
 // (per-run sockets, credentials and revocation). The manager calls it at the
@@ -22,8 +26,12 @@ type RuntimeSeams interface {
 	SandboxSockets(id string) []string
 	RevokeRun(id string, generation uint64)
 	RunCredential(id string, generation uint64) (runID, token string, ok bool)
-	RunBinding(id string) (storageKey, generation string)
 	ChoiceChanged()
+	// ServeExtension is the one entry of every request, plain or WebSocket,
+	// that the manager routed to extension id. It runs admit before any work
+	// of its own but the per-item upload lock, and calls next to continue the
+	// generic proxy.
+	ServeExtension(w http.ResponseWriter, r *http.Request, id string, caller host.Caller, admit host.Admission, next func(*http.Request))
 }
 
 // TranscriptionChoiceChanged is the external entry the assistant's

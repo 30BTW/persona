@@ -2,9 +2,13 @@ package managerhost
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
 
 	"github.com/coder/websocket"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/extmgr"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/modapi"
@@ -101,5 +105,35 @@ func NewRecordingRuntime(opts extmgr.Options, host func() *extmgr.Manager) extmg
 				m.ActivateWriterRun(id, runID)
 			}
 		}),
+		recordinghost.WithAssistantHTTP(recordingAssistantHTTP{ask: opts.Assistant}),
 	)
+}
+
+var errAssistantHTTPUnavailable = errors.New("assistant http bus unavailable")
+
+// recordingAssistantHTTP replays an Assistant-owned upload over the local bus.
+type recordingAssistantHTTP struct {
+	ask func(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, error)
+}
+
+func (a recordingAssistantHTTP) CallHTTP(ctx context.Context, method, path string, headers http.Header, body []byte) (int, http.Header, []byte, error) {
+	if a.ask == nil {
+		return http.StatusServiceUnavailable, nil, nil, errAssistantHTTPUnavailable
+	}
+	req := assistantwire.HTTPRequest{
+		Method: method, Path: path, Header: map[string][]string(headers), Body: body,
+	}
+	params, err := json.Marshal(req)
+	if err != nil {
+		return 0, nil, nil, err
+	}
+	raw, err := a.ask(ctx, assistantwire.MethodHTTP, params)
+	if err != nil {
+		return http.StatusServiceUnavailable, nil, nil, err
+	}
+	var out assistantwire.HTTPResponse
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return http.StatusServiceUnavailable, nil, nil, err
+	}
+	return out.Status, http.Header(out.Header), out.Body, nil
 }

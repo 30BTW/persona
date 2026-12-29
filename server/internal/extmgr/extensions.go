@@ -1541,18 +1541,8 @@ func (hp *hubExtension) setProxy(id string) {
 			q.Del("token")
 			r.Out.URL.RawQuery = q.Encode()
 			r.Out.Header.Del("Authorization")
-			if id == recordingExtensionID && trustedRecordingProxyRequest(r.In) {
-				if run, ok := recordingProxyRunFrom(r.In); ok {
-					r.Out.Header.Set("Authorization", "Bearer "+run.token)
-				} else if hp.seams != nil {
-					generation := uint64(0)
-					if hp.proc != nil {
-						generation = hp.proc.Generation()
-					}
-					if _, token, ok := hp.seams.RunCredential(id, generation); ok {
-						r.Out.Header.Set("Authorization", "Bearer "+token)
-					}
-				}
+			if token, ok := host.ProxyCredential(r.In.Context()); ok {
+				r.Out.Header.Set("Authorization", "Bearer "+token)
 			}
 			r.Out.Host = "plugin"
 		},

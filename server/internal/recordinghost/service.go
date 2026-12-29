@@ -48,6 +48,8 @@ type config struct {
 	CandidateSelected func() bool
 	// ActivateRun performs candidate activation after the run is up.
 	ActivateRun func(id, runID string)
+	// AssistantHTTP replays Assistant-owned uploads over the bus.
+	AssistantHTTP AssistantHTTP
 }
 
 // TranscriptionRelay is the generic transcription extension point
@@ -101,6 +103,11 @@ func WithCandidateSelected(f func() bool) Option {
 }
 func WithActivateRun(f func(id, runID string)) Option {
 	return func(c *config) { c.ActivateRun = f }
+}
+
+// WithAssistantHTTP supplies the authenticated Assistant bus call.
+func WithAssistantHTTP(a AssistantHTTP) Option {
+	return func(c *config) { c.AssistantHTTP = a }
 }
 
 // New builds the service. Start launches the sockets before extension
@@ -356,14 +363,6 @@ func (s *Service) RunCredential(id string, generation uint64) (runID, token stri
 	runID, token = c.runID, c.token
 	s.mu.Unlock()
 	return runID, token, true
-}
-
-// RunBinding returns the storage key and session generation for handoff refs.
-func (s *Service) RunBinding(id string) (storageKey, generation string) {
-	if !s.serves(id) {
-		return "", ""
-	}
-	return s.runBinding(id)
 }
 
 func (s *Service) storeCredential(id, runID, token string) {
