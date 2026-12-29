@@ -17,7 +17,9 @@ final class InteractionStore {
         var nextAt = Date.distantPast
     }
 
-    private static let endedInteractionOccurrenceLimit = 500
+    static let endedInteractionOccurrenceLimit = 500
+    static let endedInteractionIDLimit = 500
+    static let reansweredLimit = 200
 
     /// Wired by `AppModel` so folded cards appear on their parent / side session only while that session is indexed.
     @ObservationIgnored var sessionExists: (SessionKey) -> Bool = { _ in false }
@@ -28,15 +30,23 @@ final class InteractionStore {
     var interactions: [String: Interaction] = [:] {
         didSet {
             let settled = oldValue.filter { interactions[$0.key] == nil }
+            let wasDeferred = deferLivePendingRefresh
+            deferLivePendingRefresh = true
             for uid in settled.keys {
                 answerDeliveryChangedAt[uid] = nil
                 interactionSourceObservedAt[uid] = nil
             }
+            deferLivePendingRefresh = wasDeferred
             refreshInteractionCells()
             let added = interactions.filter { oldValue[$0.key] == nil }.map(\.value)
             onInteractionsChanged?(settled, added)
         }
     }
+
+    /// Pre-sorted cached projections derived once per `interactions` change, updated only when the result changes (P4, P5).
+    private(set) var cachedPending: [Interaction] = []
+    private(set) var cachedLivePending: [Interaction] = []
+    private(set) var cachedAggregate: [Interaction] = []
 
     /// Pending cards' sessions no list holds, from an exact lookup each (#8584).
     var cardSessionRows: [SessionKey: Session] = [:]
@@ -47,9 +57,15 @@ final class InteractionStore {
     /// What question cards show while their answers are on the way, or after one failed (#6279).
     var answerAttempts = AnswerAttempts()
     /// Questions the assistant answered for the user, oldest first (#544).
-    var delegatedAnswers: [DelegatedAnswer] = []
+    var delegatedAnswers: [DelegatedAnswer] = [] {
+        didSet { refreshDelegatedCells() }
+    }
     /// What the user changed an answer to, by `uid`.
-    var reanswered: [String: [String: String]] = [:]
+    var reanswered: [String: [String: String]] = [:] {
+        didSet {
+            if reanswered.isEmpty { reansweredOrder.removeAll() }
+        }
+    }
 
     // MARK: Unobserved cells, lookup gates, and occurrence bookkeeping
 
@@ -58,6 +74,13 @@ final class InteractionStore {
     @ObservationIgnored private var interactionCells: [SessionKey: InteractionCell] = [:]
     @ObservationIgnored private(set) var interactionsBySession: [SessionKey: [Interaction]] = [:]
     @ObservationIgnored private var interactionCellUse: [SessionKey: UInt64] = [:]
+    @ObservationIgnored private var delegatedCells: [SessionKey: DelegatedCell] = [:]
+    @ObservationIgnored private var delegatedBySession: [SessionKey: [DelegatedAnswer]] = [:]
+    @ObservationIgnored private var delegatedCellUse: [SessionKey: UInt64] = [:]
+    @ObservationIgnored private var reansweredOrder: [String] = []
+    @ObservationIgnored private var endedInteractionIDOrder: [String] = []
+    @ObservationIgnored private var isUpdatingEndedIDs = false
+    @ObservationIgnored private var deferLivePendingRefresh = false
 
     @ObservationIgnored var cardLookups: [SessionKey: CardLookup] = [:]
     @ObservationIgnored var cardLookupsOut: Set<SessionKey> = []
@@ -72,9 +95,31 @@ final class InteractionStore {
     /// A snapshot requested earlier cannot undo a newer delivery update for the same card (#21586).
     @ObservationIgnored var answerDeliveryChangedAt: [String: Date] = [:]
     /// Availability comes from the node's inventory; an answer acknowledgement only describes delivery.
-    @ObservationIgnored var interactionSourceObservedAt: [String: Date] = [:]
+    @ObservationIgnored var interactionSourceObservedAt: [String: Date] = [:] {
+        didSet {
+            guard !deferLivePendingRefresh else { return }
+            refreshLivePendingCache()
+        }
+    }
     /// Interactions ended locally (answered, cancelled or gone), by `uid` (#1688, #1521).
-    @ObservationIgnored var endedInteractionIDs: Set<String> = []
+    @ObservationIgnored var endedInteractionIDs: Set<String> = [] {
+        didSet {
+            guard !isUpdatingEndedIDs else { return }
+            if endedInteractionIDs.isEmpty {
+                endedInteractionIDOrder.removeAll()
+                return
+            }
+            if endedInteractionIDs.count > oldValue.count {
+                for uid in endedInteractionIDs where !oldValue.contains(uid) {
+                    endedInteractionIDOrder.append(uid)
+                }
+            }
+            if endedInteractionIDs.count < oldValue.count {
+                endedInteractionIDOrder.removeAll { !endedInteractionIDs.contains($0) }
+            }
+            trimEndedInteractionIDsIfNeeded()
+        }
+    }
     /// Locally ended occurrences with a creation time (#11310).
     @ObservationIgnored var endedInteractionOccurrences: [String: InteractionOccurrence] = [:]
     /// Cards being answered, and whether the hub ended them meanwhile.
@@ -82,18 +127,25 @@ final class InteractionStore {
 
     // MARK: Derived queries & per-session cells
 
-    var pendingInteractions: [Interaction] {
-        interactions.values.sorted { ($0.createdAt ?? .distantPast) < ($1.createdAt ?? .distantPast) }
-    }
+    var pendingInteractions: [Interaction] { cachedPending }
 
     /// Pending interactions confirmed by the hub during this process, excluding unverified snapshot cards.
-    var livePendingInteractions: [Interaction] {
-        pendingInteractions.filter { interactionSourceObservedAt[$0.uid] != nil }
-    }
+    var livePendingInteractions: [Interaction] { cachedLivePending }
 
     /// One request wherever cards are aggregated (`pendingInteractions` also retains display mirrors).
-    var aggregatePendingInteractions: [Interaction] {
-        pendingInteractions.filter { !$0.isDisplayMirror }
+    var aggregatePendingInteractions: [Interaction] { cachedAggregate }
+
+    func withDeferredLivePendingRefresh(_ body: () -> Void) {
+        let wasDeferred = deferLivePendingRefresh
+        deferLivePendingRefresh = true
+        body()
+        deferLivePendingRefresh = wasDeferred
+        if !wasDeferred { refreshLivePendingCache() }
+    }
+
+    func refreshLivePendingCache() {
+        let live = cachedPending.filter { interactionSourceObservedAt[$0.uid] != nil }
+        if cachedLivePending != live { cachedLivePending = live }
     }
 
     var activeSessionKeys: Set<SessionKey> {
@@ -120,6 +172,9 @@ final class InteractionStore {
 
     func refreshInteractionCells() {
         if interactions.isEmpty {
+            if !cachedPending.isEmpty { cachedPending = [] }
+            if !cachedLivePending.isEmpty { cachedLivePending = [] }
+            if !cachedAggregate.isEmpty { cachedAggregate = [] }
             if !interactionsBySession.isEmpty { interactionsBySession = [:] }
             for cell in interactionCells.values where !cell.value.isEmpty {
                 cell.value = []
@@ -132,6 +187,11 @@ final class InteractionStore {
             if a != b { return a < b }
             return $0.uid < $1.uid
         }
+        if cachedPending != sorted { cachedPending = sorted }
+        let live = sorted.filter { interactionSourceObservedAt[$0.uid] != nil }
+        if cachedLivePending != live { cachedLivePending = live }
+        let aggregate = sorted.filter { !$0.isDisplayMirror }
+        if cachedAggregate != aggregate { cachedAggregate = aggregate }
         var grouped: [SessionKey: [Interaction]] = [:]
         grouped.reserveCapacity(sorted.count)
         for ix in sorted {
@@ -187,9 +247,18 @@ final class InteractionStore {
         markEndedOccurrence(ix.uid, occurrence(ix))
     }
 
+    func markEndedInteractionID(_ uid: String) {
+        isUpdatingEndedIDs = true
+        let inserted = endedInteractionIDs.insert(uid).inserted
+        isUpdatingEndedIDs = false
+        guard inserted else { return }
+        endedInteractionIDOrder.append(uid)
+        trimEndedInteractionIDsIfNeeded()
+    }
+
     func markEndedOccurrence(_ uid: String, _ current: InteractionOccurrence) {
         guard !endedInteractionIDs.contains(uid) else { return }
-        guard current.date != nil else { endedInteractionIDs.insert(uid); return }
+        guard current.date != nil else { markEndedInteractionID(uid); return }
         if let previous = endedInteractionOccurrences[uid] {
             if laterOccurrence(previous, than: current) { return }
             if !sameOccurrence(previous, current), !laterOccurrence(current, than: previous) {
@@ -250,8 +319,38 @@ final class InteractionStore {
 
     // MARK: Delegated answers
 
-    func delegated(for key: SessionKey) -> [DelegatedAnswer] {
-        delegatedAnswers.filter { $0.interaction.sessionKey == key }
+    func delegated(
+        for key: SessionKey,
+        protected: () -> Set<SessionKey> = { [] },
+        isLive: (SessionKey) -> Bool = { _ in false }
+    ) -> [DelegatedAnswer] {
+        cellTouchTick &+= 1
+        delegatedCellUse[key] = cellTouchTick
+        if let cell = delegatedCells[key] { return cell.value }
+        let cell = DelegatedCell(delegatedBySession[key] ?? [])
+        delegatedCells[key] = cell
+        trimDelegatedCellsIfNeeded(keeping: key, protected: protected, isLive: isLive)
+        return cell.value
+    }
+
+    private func refreshDelegatedCells() {
+        if delegatedAnswers.isEmpty {
+            if !delegatedBySession.isEmpty { delegatedBySession = [:] }
+            for cell in delegatedCells.values where !cell.value.isEmpty {
+                cell.value = []
+            }
+            return
+        }
+        var grouped: [SessionKey: [DelegatedAnswer]] = [:]
+        grouped.reserveCapacity(delegatedAnswers.count)
+        for entry in delegatedAnswers {
+            grouped[entry.interaction.sessionKey, default: []].append(entry)
+        }
+        delegatedBySession = grouped
+        for (key, cell) in delegatedCells {
+            let next = grouped[key] ?? []
+            if cell.value != next { cell.value = next }
+        }
     }
 
     func keepDelegated(_ ix: Interaction, _ answer: AssistantAnswer) {
@@ -269,28 +368,74 @@ final class InteractionStore {
     func noteReanswer(_ uid: String, _ answers: [String: String]) {
         guard !answers.isEmpty else { return }
         reanswered[uid, default: [:]].merge(answers) { _, new in new }
+        if let idx = reansweredOrder.firstIndex(of: uid) {
+            reansweredOrder.remove(at: idx)
+        }
+        reansweredOrder.append(uid)
+        trimReansweredIfNeeded()
     }
 
     // MARK: Cell cache lifecycle
 
     func pruneInactiveCells(protected active: Set<SessionKey>, isLive: (SessionKey) -> Bool) {
-        trimCells(limit: 0, protected: { active.contains($0) }, isLive: isLive)
+        trimCellDictionary(&interactionCells, uses: &interactionCellUse, limit: 0, protected: { active.contains($0) }, isLive: isLive)
+        trimCellDictionary(&delegatedCells, uses: &delegatedCellUse, limit: 0, protected: { active.contains($0) }, isLive: isLive)
     }
 
     func forgetCells(inGroups gone: Set<String>) {
         interactionCells = interactionCells.filter { !gone.contains($0.key.group) }
         interactionCellUse = interactionCellUse.filter { !gone.contains($0.key.group) }
+        delegatedCells = delegatedCells.filter { !gone.contains($0.key.group) }
+        delegatedCellUse = delegatedCellUse.filter { !gone.contains($0.key.group) }
     }
 
     func clearAllCells() {
         interactionCells.removeAll()
         interactionCellUse.removeAll()
         interactionsBySession.removeAll()
+        delegatedCells.removeAll()
+        delegatedCellUse.removeAll()
+        delegatedBySession.removeAll()
     }
 
     #if DEBUG
     var cellCountForTests: Int { interactionCells.count }
+    var delegatedCellCountForTests: Int { delegatedCells.count }
     #endif
+
+    private func trimEndedInteractionIDsIfNeeded() {
+        guard endedInteractionIDs.count > Self.endedInteractionIDLimit else { return }
+        isUpdatingEndedIDs = true
+        defer { isUpdatingEndedIDs = false }
+        var cursor = 0
+        while endedInteractionIDs.count > Self.endedInteractionIDLimit, cursor < endedInteractionIDOrder.count {
+            let victim = endedInteractionIDOrder[cursor]
+            cursor += 1
+            endedInteractionIDs.remove(victim)
+        }
+        if cursor > 0 {
+            endedInteractionIDOrder.removeFirst(cursor)
+        }
+        while endedInteractionIDs.count > Self.endedInteractionIDLimit, let victim = endedInteractionIDs.first {
+            endedInteractionIDs.remove(victim)
+        }
+    }
+
+    private func trimReansweredIfNeeded() {
+        guard reanswered.count > Self.reansweredLimit else { return }
+        var cursor = 0
+        while reanswered.count > Self.reansweredLimit, cursor < reansweredOrder.count {
+            let victim = reansweredOrder[cursor]
+            cursor += 1
+            reanswered.removeValue(forKey: victim)
+        }
+        if cursor > 0 {
+            reansweredOrder.removeFirst(cursor)
+        }
+        while reanswered.count > Self.reansweredLimit, let victim = reanswered.keys.first {
+            reanswered.removeValue(forKey: victim)
+        }
+    }
 
     private func trimInteractionCellsIfNeeded(
         keeping newest: SessionKey,
@@ -299,24 +444,52 @@ final class InteractionStore {
     ) {
         guard interactionCells.count > cellCacheLimit else { return }
         let active = protected()
-        trimCells(limit: cellCacheLimit, protected: { $0 == newest || active.contains($0) }, isLive: isLive)
+        trimCellDictionary(
+            &interactionCells,
+            uses: &interactionCellUse,
+            limit: cellCacheLimit,
+            protected: { $0 == newest || active.contains($0) },
+            isLive: isLive
+        )
     }
 
-    private func trimCells(limit: Int, protected: (SessionKey) -> Bool, isLive: (SessionKey) -> Bool) {
-        guard interactionCells.count > limit else { return }
-        let removable = interactionCells.keys.filter { !protected($0) }
-        let excess = interactionCells.count - limit
+    private func trimDelegatedCellsIfNeeded(
+        keeping newest: SessionKey,
+        protected: () -> Set<SessionKey>,
+        isLive: (SessionKey) -> Bool
+    ) {
+        guard delegatedCells.count > cellCacheLimit else { return }
+        let active = protected()
+        trimCellDictionary(
+            &delegatedCells,
+            uses: &delegatedCellUse,
+            limit: cellCacheLimit,
+            protected: { $0 == newest || active.contains($0) },
+            isLive: isLive
+        )
+    }
+
+    private func trimCellDictionary<Cell>(
+        _ cells: inout [SessionKey: Cell],
+        uses: inout [SessionKey: UInt64],
+        limit: Int,
+        protected: (SessionKey) -> Bool,
+        isLive: (SessionKey) -> Bool
+    ) {
+        guard cells.count > limit else { return }
+        let removable = cells.keys.filter { !protected($0) }
+        let excess = cells.count - limit
         guard excess > 0, !removable.isEmpty else { return }
         let dropCount = min(excess, removable.count)
         let ordered = removable.sorted { a, b in
             let aLive = isLive(a)
             let bLive = isLive(b)
             if aLive != bLive { return !aLive }
-            return interactionCellUse[a, default: 0] < interactionCellUse[b, default: 0]
+            return uses[a, default: 0] < uses[b, default: 0]
         }
         for key in ordered.prefix(dropCount) {
-            interactionCells[key] = nil
-            interactionCellUse[key] = nil
+            cells[key] = nil
+            uses[key] = nil
         }
     }
 }
@@ -326,4 +499,11 @@ final class InteractionStore {
 @Observable final class InteractionCell {
     var value: [Interaction]
     init(_ value: [Interaction]) { self.value = value }
+}
+
+/// One session's delegated answers, observed on its own (`AppModel.delegated(for:)`).
+/// Answers added or dropped for other sessions leave this cell untouched and avoid scanning `delegatedAnswers` in `body`.
+@Observable final class DelegatedCell {
+    var value: [DelegatedAnswer]
+    init(_ value: [DelegatedAnswer]) { self.value = value }
 }

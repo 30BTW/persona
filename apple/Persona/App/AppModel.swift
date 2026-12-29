@@ -711,6 +711,7 @@ final class AppModel {
             if visualAnswersDensity != nextDensity { visualAnswersDensity = nextDensity }
             let nextIntelligentUI = assistantConfig?.intelligentUIV1 == true
             if intelligentUIV1Enabled != nextIntelligentUI { intelligentUIV1Enabled = nextIntelligentUI }
+            syncNarrowAssistantConfigProperties()
             DeviceFeatureChannel.record(assistantConfig?.featureDecisions)
             saveSnapshot()
             #if os(iOS)
@@ -728,6 +729,16 @@ final class AppModel {
     var visualAnswersDensity: VisualAnswersDensity = .auto
     /// Narrow Phase 1 seamless HTML container Lab flag (`intelligent_ui_v1`, P5).
     var intelligentUIV1Enabled = false
+    /// Narrow effective leader conversation IDs (excluding main) synced from `assistantConfig` and `conversationPinsPending` (P5).
+    var assistantLeaderIDs: Set<String> = []
+    /// Narrow flag synced from `assistantConfig?.foldRoutineRelayReplies` so chat/speech views avoid coarse observation (P5).
+    var foldRoutineRelayReplies = false
+    /// Narrow flag synced from `assistantConfig?.mainBackgroundToNotifications` so chat/speech views avoid coarse observation (P5).
+    var mainBackgroundToNotifications = false
+    /// Narrow hub-acknowledged leader list (excluding main) backing `savedAssistantLeaders` / `assistantLeaders` without observing `assistantConfig` (P5).
+    var savedAssistantLeadersCache: [String] = []
+    /// Narrow main conversation session ID synced from `assistantConfig?.main` (P5).
+    var assistantMainID: String?
     /// Confirmed by the current assistant; a cached snapshot does not start role requests.
     var collaborationRolesManager: String?
     var collaborationRolesEnabled: Bool { collaborationRolesManager != nil }
@@ -741,7 +752,9 @@ final class AppModel {
     @ObservationIgnored var assistantRoleSnapshotApplied = 0
     /// Per-manager pending optimistic state for ordinary conversation pins, direction-to-pin conversions (#31269),
     /// and unified pin ↔ sidebar tag group transitions (#45539).
-    var conversationPinsPending = ConversationPinsPending()
+    var conversationPinsPending = ConversationPinsPending() {
+        didSet { syncAssistantLeaderIDs() }
+    }
     /// Per-manager pending optimistic state for sidebar conversation groups and per-chat tag overrides (#45539).
     var conversationGroupsPending = ConversationGroupsPending()
     @ObservationIgnored lazy var modelRoles = ModelRolesModel { [weak self] in

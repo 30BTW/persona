@@ -3499,7 +3499,7 @@ struct SessionlessCardSheet: View {
             }
         }
         .presentationDetents([.medium, .large])
-        .onChange(of: model.pendingInteractions.contains { $0.uid == interaction.uid }) { _, pending in
+        .onChange(of: model.interactions[interaction.uid] != nil) { _, pending in
             if !pending { dismiss() }
         }
     }

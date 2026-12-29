@@ -37,7 +37,9 @@ final class SessionRegistry {
     private var codexThreadCells: [CodexWaitingKey: CodexThreadCell] = [:]
     private var codexThreadCellUse: [CodexWaitingKey: UInt64] = [:]
     private var liveRetryCells: [SessionKey: SessionLiveRetryCell] = [:]
+    private var liveRetryCellUse: [SessionKey: UInt64] = [:]
     private var liveCompactionCells: [SessionKey: SessionLiveCompactionCell] = [:]
+    private var liveCompactionCellUse: [SessionKey: UInt64] = [:]
 
     func latest(_ key: SessionKey) -> Session? { index[key] }
 
@@ -121,34 +123,60 @@ final class SessionRegistry {
         return cell.value
     }
 
-    func liveRetry(_ key: SessionKey) -> SessionLiveRetryPresentation? {
+    func liveRetry(_ key: SessionKey, protected: () -> Set<SessionKey> = { [] }) -> SessionLiveRetryPresentation? {
+        touchCell(key, in: &liveRetryCellUse)
         if let cell = liveRetryCells[key] { return cell.value }
         let cell = SessionLiveRetryCell()
         liveRetryCells[key] = cell
+        trimSessionKeyedCellsIfNeeded(&liveRetryCells, uses: &liveRetryCellUse, keeping: key, protected: protected)
         return cell.value
     }
 
-    func liveCompaction(_ key: SessionKey) -> SessionLiveCompactionPresentation? {
+    func liveCompaction(_ key: SessionKey, protected: () -> Set<SessionKey> = { [] }) -> SessionLiveCompactionPresentation? {
+        touchCell(key, in: &liveCompactionCellUse)
         if let cell = liveCompactionCells[key] { return cell.value }
         let cell = SessionLiveCompactionCell()
         liveCompactionCells[key] = cell
+        trimSessionKeyedCellsIfNeeded(&liveCompactionCells, uses: &liveCompactionCellUse, keeping: key, protected: protected)
         return cell.value
     }
 
-    func updateLiveStatus(_ key: SessionKey, _ live: SessionLive?, working: Bool, subscribed: Bool) {
+    func updateLiveStatus(
+        _ key: SessionKey,
+        _ live: SessionLive?,
+        working: Bool,
+        subscribed: Bool,
+        protected: () -> Set<SessionKey> = { [] }
+    ) {
         let next = SessionLiveRetryPresentation.of(live, working: working, subscribed: subscribed)
-        let cell = liveRetryCells[key] ?? SessionLiveRetryCell()
-        liveRetryCells[key] = cell
-        if cell.value != next { cell.value = next }
+        if let cell = liveRetryCells[key] {
+            touchCell(key, in: &liveRetryCellUse)
+            if cell.value != next { cell.value = next }
+        } else if let next {
+            touchCell(key, in: &liveRetryCellUse)
+            let cell = SessionLiveRetryCell()
+            cell.value = next
+            liveRetryCells[key] = cell
+            trimSessionKeyedCellsIfNeeded(&liveRetryCells, uses: &liveRetryCellUse, keeping: key, protected: protected)
+        }
         let compaction = SessionLiveCompactionPresentation.of(live, subscribed: subscribed)
-        let compactionCell = liveCompactionCells[key] ?? SessionLiveCompactionCell()
-        liveCompactionCells[key] = compactionCell
-        if compactionCell.value != compaction { compactionCell.value = compaction }
+        if let compactionCell = liveCompactionCells[key] {
+            touchCell(key, in: &liveCompactionCellUse)
+            if compactionCell.value != compaction { compactionCell.value = compaction }
+        } else if let compaction {
+            touchCell(key, in: &liveCompactionCellUse)
+            let compactionCell = SessionLiveCompactionCell()
+            compactionCell.value = compaction
+            liveCompactionCells[key] = compactionCell
+            trimSessionKeyedCellsIfNeeded(&liveCompactionCells, uses: &liveCompactionCellUse, keeping: key, protected: protected)
+        }
     }
 
     func clearLiveStatus(_ key: SessionKey) {
         liveRetryCells[key] = nil
+        liveRetryCellUse[key] = nil
         liveCompactionCells[key] = nil
+        liveCompactionCellUse[key] = nil
     }
 
     func hasLiveCompaction(_ key: SessionKey) -> Bool {
@@ -230,8 +258,8 @@ final class SessionRegistry {
         trimCellDictionary(&spaceCells, uses: &spaceCellUse, limit: 0, protected: { activeSpaces.contains($0) }, isLive: { _ in false })
         trimCellDictionary(&childFoldCells, uses: &childFoldCellUse, limit: 0, protected: { active.contains($0) }, isLive: { index[$0] != nil })
         trimCellDictionary(&codexThreadCells, uses: &codexThreadCellUse, limit: 0, protected: { active.contains($0.waitingSession) }, isLive: { index[$0.waitingSession] != nil })
-        liveRetryCells = liveRetryCells.filter { active.contains($0.key) }
-        liveCompactionCells = liveCompactionCells.filter { active.contains($0.key) }
+        trimCellDictionary(&liveRetryCells, uses: &liveRetryCellUse, limit: 0, protected: { active.contains($0) }, isLive: { index[$0] != nil })
+        trimCellDictionary(&liveCompactionCells, uses: &liveCompactionCellUse, limit: 0, protected: { active.contains($0) }, isLive: { index[$0] != nil })
     }
 
     func forget(groups gone: Set<String>) {
@@ -248,7 +276,9 @@ final class SessionRegistry {
         codexThreadCells = codexThreadCells.filter { !gone.contains($0.key.waitingSession.group) }
         codexThreadCellUse = codexThreadCellUse.filter { !gone.contains($0.key.waitingSession.group) }
         liveRetryCells = liveRetryCells.filter { !gone.contains($0.key.group) }
+        liveRetryCellUse = liveRetryCellUse.filter { !gone.contains($0.key.group) }
         liveCompactionCells = liveCompactionCells.filter { !gone.contains($0.key.group) }
+        liveCompactionCellUse = liveCompactionCellUse.filter { !gone.contains($0.key.group) }
         let liveSpaces = Set(index.values.compactMap(\.spaceKey))
         spaceCells = spaceCells.filter { liveSpaces.contains($0.key) }
         spaceCellUse = spaceCellUse.filter { liveSpaces.contains($0.key) }
@@ -270,12 +300,18 @@ final class SessionRegistry {
         codexThreadCells.removeAll()
         codexThreadCellUse.removeAll()
         liveRetryCells.removeAll()
+        liveRetryCellUse.removeAll()
         liveCompactionCells.removeAll()
+        liveCompactionCellUse.removeAll()
     }
 
     #if DEBUG
     var cellCountsForTests: (session: Int, sessionLine: Int, side: Int, workflow: Int, space: Int, childFold: Int) {
         (sessionCells.count, sessionLineCells.count, sideCells.count, workflowCells.count, spaceCells.count, childFoldCells.count)
+    }
+
+    var liveCellCountsForTests: (liveRetry: Int, liveCompaction: Int) {
+        (liveRetryCells.count, liveCompactionCells.count)
     }
     #endif
 
@@ -382,16 +418,16 @@ extension AppModel {
 
     /// The current model retry in one chat, derived when its live event arrives rather than in the composer's body.
     func liveRetry(_ key: SessionKey) -> SessionLiveRetryPresentation? {
-        sessionRegistry.liveRetry(key)
+        sessionRegistry.liveRetry(key, protected: protectedSessionKeys)
     }
 
     /// How a main-loop compaction shows in one chat's running work line.
     func liveCompaction(_ key: SessionKey) -> SessionLiveCompactionPresentation? {
-        sessionRegistry.liveCompaction(key)
+        sessionRegistry.liveCompaction(key, protected: protectedSessionKeys)
     }
 
     func updateLiveStatus(_ key: SessionKey, _ live: SessionLive?, working: Bool, subscribed: Bool) {
-        sessionRegistry.updateLiveStatus(key, live, working: working, subscribed: subscribed)
+        sessionRegistry.updateLiveStatus(key, live, working: working, subscribed: subscribed, protected: protectedSessionKeys)
     }
 
     /// One session for a view that shows what it says or does now (a task card): like `session(_:)`, and also drawn again

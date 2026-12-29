@@ -174,47 +174,49 @@ extension AppModel {
         let sourceObservedAt = askedAt ?? .now
         let currentMap = interactionStore.interactions
         var all = currentMap.filter { $0.value.group != group }
-        for ix in list where !interactionStore.endedInteraction(ix) {
-            if let current = all[ix.uid] ?? currentMap[ix.uid] {
-                if interactionStore.laterOccurrence(interactionStore.occurrence(ix), than: interactionStore.occurrence(current)) {
-                    interactionStore.answerDeliveryChangedAt[ix.uid] = ix.answerDelivery == nil ? nil : .now
+        interactionStore.withDeferredLivePendingRefresh {
+            for ix in list where !interactionStore.endedInteraction(ix) {
+                if let current = all[ix.uid] ?? currentMap[ix.uid] {
+                    if interactionStore.laterOccurrence(interactionStore.occurrence(ix), than: interactionStore.occurrence(current)) {
+                        interactionStore.answerDeliveryChangedAt[ix.uid] = ix.answerDelivery == nil ? nil : .now
+                        interactionStore.interactionSourceObservedAt[ix.uid] = sourceObservedAt
+                        all[ix.uid] = ix
+                    } else {
+                        var updated = current
+                        if interactionStore.sameOccurrence(interactionStore.occurrence(ix), interactionStore.occurrence(current)) {
+                            if (askedAt ?? .distantFuture) >= (interactionStore.answerDeliveryChangedAt[ix.uid] ?? .distantPast) {
+                                updated.answerDelivery = ix.answerDelivery
+                                updated.canQueueAnswer = ix.canQueueAnswer
+                                interactionStore.noteAnswerDelivery(updated, replacing: current)
+                            }
+                            if sourceObservedAt >= (interactionStore.interactionSourceObservedAt[ix.uid] ?? .distantPast) {
+                                updated.terminalOnly = ix.terminalOnly
+                                updated.answerIn = ix.answerIn
+                                updated.questionSourceUnavailable = ix.questionSourceUnavailable
+                                updated.requiresReview = ix.requiresReview
+                                if let card = ix.card { updated.card = card }
+                                interactionStore.interactionSourceObservedAt[ix.uid] = sourceObservedAt
+                            }
+                        }
+                        all[ix.uid] = updated
+                    }
+                } else {
+                    if ix.answerDelivery != nil { interactionStore.answerDeliveryChangedAt[ix.uid] = .now }
                     interactionStore.interactionSourceObservedAt[ix.uid] = sourceObservedAt
                     all[ix.uid] = ix
-                } else {
-                    var updated = current
-                    if interactionStore.sameOccurrence(interactionStore.occurrence(ix), interactionStore.occurrence(current)) {
-                        if (askedAt ?? .distantFuture) >= (interactionStore.answerDeliveryChangedAt[ix.uid] ?? .distantPast) {
-                            updated.answerDelivery = ix.answerDelivery
-                            updated.canQueueAnswer = ix.canQueueAnswer
-                            interactionStore.noteAnswerDelivery(updated, replacing: current)
-                        }
-                        if sourceObservedAt >= (interactionStore.interactionSourceObservedAt[ix.uid] ?? .distantPast) {
-                            updated.terminalOnly = ix.terminalOnly
-                            updated.answerIn = ix.answerIn
-                            updated.questionSourceUnavailable = ix.questionSourceUnavailable
-                            updated.requiresReview = ix.requiresReview
-                            if let card = ix.card { updated.card = card }
-                            interactionStore.interactionSourceObservedAt[ix.uid] = sourceObservedAt
-                        }
-                    }
-                    all[ix.uid] = updated
                 }
-            } else {
-                if ix.answerDelivery != nil { interactionStore.answerDeliveryChangedAt[ix.uid] = .now }
-                interactionStore.interactionSourceObservedAt[ix.uid] = sourceObservedAt
-                all[ix.uid] = ix
             }
+            let changed = all.count != currentMap.count || all.contains { entry in
+                guard let previous = currentMap[entry.key] else { return true }
+                return previous != entry.value
+                    || !interactionStore.sameOccurrence(interactionStore.occurrence(previous), interactionStore.occurrence(entry.value))
+            }
+            if changed { interactionStore.interactions = all }
         }
         let new = all.values.filter { ix in
             guard let previous = currentMap[ix.uid] else { return true }
             return interactionStore.laterOccurrence(interactionStore.occurrence(ix), than: interactionStore.occurrence(previous))
         }
-        let changed = all.count != currentMap.count || all.contains { entry in
-            guard let previous = currentMap[entry.key] else { return true }
-            return previous != entry.value
-                || !interactionStore.sameOccurrence(interactionStore.occurrence(previous), interactionStore.occurrence(entry.value))
-        }
-        if changed { interactionStore.interactions = all }
         for ix in new { noteScreenCard(ix, live: false) }
         if let askedAt {
             interactionStore.interactionsListedAt[group] = askedAt
@@ -235,8 +237,10 @@ extension AppModel {
         } else {
             interactionStore.answerDeliveryChangedAt[ix.uid] = ix.answerDelivery == nil ? nil : .now
         }
-        interactionStore.interactionSourceObservedAt[ix.uid] = .now
-        interactionStore.interactions[ix.uid] = ix
+        interactionStore.withDeferredLivePendingRefresh {
+            interactionStore.interactionSourceObservedAt[ix.uid] = .now
+            interactionStore.interactions[ix.uid] = ix
+        }
         noteScreenCard(ix, live: true)
         if announces { Haptics.attention() }
         summariesChanged()
@@ -245,7 +249,7 @@ extension AppModel {
     func receiveInteractionResolved(_ id: String, assistant: AssistantAnswer?, group: String) {
         if withdrawTodoAsk(id, group: group) { return }
         let uid = group.isEmpty ? id : group + "|" + id
-        interactionStore.endedInteractionIDs.insert(uid)
+        interactionStore.markEndedInteractionID(uid)
         interactionStore.answering.hubEnded(uid)
         if interactionStore.answerAttempts.progress(uid) != .sending { interactionStore.answerAttempts.finishEvent(uid) }
         if let assistant, let ix = interactionStore.interactions[uid] { interactionStore.keepDelegated(ix, assistant) }
@@ -461,7 +465,11 @@ extension AppModel {
     // MARK: Questions the assistant answered (#544)
 
     func delegated(for key: SessionKey) -> [DelegatedAnswer] {
-        interactionStore.delegated(for: key)
+        interactionStore.delegated(
+            for: key,
+            protected: protectedSessionKeys,
+            isLive: { self.sessionRegistry.index[$0] != nil }
+        )
     }
 
     func dropDelegated(_ uid: String) {

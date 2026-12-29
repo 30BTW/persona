@@ -66,6 +66,7 @@ final class TasksStore {
     /// Feed card IDs put off with Later, sent here, or refused as handled elsewhere (409 inbox_item_done).
     /// A new draft with the same Inbox reference has its own decision state. Private so a view can only ask by the card
     /// itself (`isLater`), never by its Inbox reference (#6002).
+    static let messageStateLimit = 500
     private var laterMessages: Set<String> = []
     private(set) var sentMessages: Set<String> = []
     private(set) var filedMessages: Set<String> = []
@@ -78,6 +79,10 @@ final class TasksStore {
     private(set) var busyRetries: Set<String> = []
     /// Quick results (QuickResult.callID) the user took back with Undo.
     private(set) var undone: Set<String> = []
+    @ObservationIgnored private var laterMessageOrder: [String] = []
+    @ObservationIgnored private var sentMessageOrder: [String] = []
+    @ObservationIgnored private var filedMessageOrder: [String] = []
+    @ObservationIgnored private var undoneOrder: [String] = []
     /// Plans being started or dismissed (their card shows it and takes no second tap).
     private(set) var busyPlans: Set<String> = []
     /// Open plans whose last Start attempt was refused as overlapping an existing to-do (`code: "plan_overlap"`).
@@ -168,18 +173,22 @@ final class TasksStore {
         routes = [:]
         navigation.reset()
         undone = []
+        undoneOrder = []
         error = nil
         todayAsked = [:]
         busyPlans = []
         planOverlaps = [:]
         busyMessages = []
         laterMessages = []
+        laterMessageOrder = []
         laterDecisions = []
         dismissedDecisions = [:]
         busyDecisions = []
         busyRetries = []
         sentMessages = []
+        sentMessageOrder = []
         filedMessages = []
+        filedMessageOrder = []
         feedAPIs = [:]
         feedCursors = [:]
         earlierFeeds = [:]
@@ -1085,18 +1094,18 @@ final class TasksStore {
         if injected == nil, let item = cardItem(itemID, conversation: card.conversation) {
             let sent = await InboxStore.shared.send(item, text: text, card: card.id, selectedSender: selectedSender, api: api)
             guard generation == ticket else { return }
-            if sent { sentMessages.insert(card.id) } else { InboxStore.shared.reload() }
+            if sent { recordSentMessage(card.id) } else { InboxStore.shared.reload() }
             return
         }
         do {
             try await api.inboxReply(itemID, text: text, card: card.id, selectedSender: selectedSender)
             guard generation == ticket else { return }
-            sentMessages.insert(card.id)
+            recordSentMessage(card.id)
             Haptics.success()
             InboxStore.shared.reload()
         } catch let e as APIError where e.code == "inbox_item_done" {
             guard generation == ticket else { return }
-            filedMessages.insert(card.id)
+            recordFiledMessage(card.id)
             InboxStore.shared.reload()
         } catch {
             guard generation == ticket else { return }
@@ -1142,7 +1151,7 @@ final class TasksStore {
             let item = try await api.undoDraftDismissal(card.id, receipt: receipt)
             guard generation == ticket else { return false }
             received(item, group: api.group)
-            laterMessages.remove(card.id)
+            unlater(card.id)
             Haptics.tap()
             return true
         } catch {
@@ -1165,12 +1174,58 @@ final class TasksStore {
         busyMessages.remove(id)
     }
 
-    func later(_ cardID: String) { laterMessages.insert(cardID) }
+    func later(_ cardID: String) {
+        insertBounded(cardID, into: &laterMessages, order: &laterMessageOrder)
+    }
     /// Put off with Later, by the card's own id: Needs You and the chat's feed both ask this, so a card whose Inbox item
     /// (`ref`) differs from its id leaves both (#6002).
     func isLater(_ card: FeedItem) -> Bool { laterMessages.contains(card.id) }
     /// A card put off with Later, opened again (a hand-off card's one line, #5932).
-    func unlater(_ cardID: String) { laterMessages.remove(cardID) }
+    func unlater(_ cardID: String) {
+        removeBounded(cardID, from: &laterMessages, order: &laterMessageOrder)
+    }
+
+    func recordSentMessage(_ cardID: String) {
+        insertBounded(cardID, into: &sentMessages, order: &sentMessageOrder)
+    }
+
+    func recordFiledMessage(_ cardID: String) {
+        insertBounded(cardID, into: &filedMessages, order: &filedMessageOrder)
+    }
+
+    func recordUndone(_ callID: String) {
+        insertBounded(callID, into: &undone, order: &undoneOrder)
+    }
+
+    private func insertBounded(
+        _ id: String,
+        into set: inout Set<String>,
+        order: inout [String],
+        limit: Int = TasksStore.messageStateLimit
+    ) {
+        guard set.insert(id).inserted else { return }
+        order.append(id)
+        var cursor = 0
+        while set.count > limit, cursor < order.count {
+            let oldest = order[cursor]
+            cursor += 1
+            set.remove(oldest)
+        }
+        if cursor > 0 {
+            order.removeFirst(cursor)
+        }
+    }
+
+    private func removeBounded(_ id: String, from set: inout Set<String>, order: inout [String]) {
+        guard set.remove(id) != nil else { return }
+        if let idx = order.firstIndex(of: id) {
+            order.remove(at: idx)
+        }
+    }
+
+    #if DEBUG
+    var laterMessageCountForTests: Int { laterMessages.count }
+    #endif
 
     // MARK: Decisions (Later / Don't handle on a decision row)
 
@@ -1376,7 +1431,7 @@ final class TasksStore {
             case .reminder: _ = try RemindersTool.remove(id: result.itemID)
             case .event: _ = try CalendarTool.remove(id: result.itemID)
             }
-            undone.insert(result.callID)
+            recordUndone(result.callID)
             Haptics.success()
         } catch {
             AppModel.shared.toast = Toast(String(localized: "Couldn't undo: \(error.localizedDescription)"), style: .error)
