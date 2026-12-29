@@ -6,9 +6,9 @@
 // 3. Agent Alerts (when something needs you, when an agent finishes, all-device low-distraction rule + held pushes)
 // 4. Unread (manual mark as read, synced on the Persona server; moved here from Persona Server in #44167)
 // 5. Message Sources (lazy-loaded Messages sidebar entry, discovered sources, AI assistants & coding Agents mix)
-import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { formatDate, t } from "../../i18n";
-import { api, isAbort, onCredentialChange } from "../../lib/api";
+import { api, credentialOwner, isAbort, onCredentialChange, subscribeCredentialOwner } from "../../lib/api";
 import { setAttentionSoundEnabled, useAttentionSoundSetting } from "../../lib/attention";
 import { setIslandOn } from "../../lib/desktop-island";
 import type { DesktopIsland } from "../../lib/desktop-types";
@@ -38,6 +38,7 @@ import {
   WebPushError,
   webPushFlag,
   webPushSupport,
+  type WebPushState,
 } from "../../lib/web-push";
 import { Button, cx, Loading, Spinner, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
@@ -121,12 +122,17 @@ function pushFailure(e: unknown): string {
 }
 
 export function NotificationsPage() {
+  const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
   const prefs = useNotifyPrefs();
   const generation = useNotifyPrefsGeneration();
   const system = useSystemNotify();
   const sound = useAttentionSoundSetting();
   const [pushSupport] = useState(webPushSupport);
-  const push = useWebPush();
+  const rawPush = useWebPush();
+  const push: WebPushState =
+    rawPush.owner === undefined || rawPush.owner === owner
+      ? rawPush
+      : { loaded: false, owner, working: rawPush.working };
   const [loaded, setLoaded] = useState<{
     generation: typeof generation;
     state: "loading" | "ready" | { error: string };
@@ -136,15 +142,36 @@ export function NotificationsPage() {
   const [urgentAvailable, setUrgentAvailable] = useState(false);
   const markUrgentAvailable = useCallback(() => setUrgentAvailable(true), []);
   const reconciled = useRef(false);
+  const mountedRef = useRef(true);
+  const askingRef = useRef(false);
+  const scopeKey = JSON.stringify([generation ?? null, owner]);
+  const activeScopeRef = useRef(scopeKey);
+
+  useLayoutEffect(() => {
+    if (activeScopeRef.current !== scopeKey) {
+      activeScopeRef.current = scopeKey;
+      askingRef.current = false;
+      reconciled.current = false;
+      setAsking(false);
+    }
+  }, [scopeKey]);
+
+  useLayoutEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      askingRef.current = false;
+    };
+  }, []);
 
   const load = useCallback(() => {
     setLoaded({ generation, state: "loading" });
     loadNotifyPrefs().then(
       () => {
-        if (generation === notifyPrefsGeneration()) setLoaded({ generation, state: "ready" });
+        if (mountedRef.current && generation === notifyPrefsGeneration()) setLoaded({ generation, state: "ready" });
       },
       (e) => {
-        if (generation === notifyPrefsGeneration() && !isAbort(e)) {
+        if (mountedRef.current && generation === notifyPrefsGeneration() && !isAbort(e)) {
           setLoaded({ generation, state: { error: plainErrorText(e) } });
         }
       },
@@ -154,11 +181,12 @@ export function NotificationsPage() {
   useEffect(load, [load]);
 
   useEffect(() => {
-    if (pushSupport === "ok") void loadWebPush();
-  }, [pushSupport]);
+    if (pushSupport !== "ok" || credentialOwner() !== owner) return;
+    void loadWebPush();
+  }, [pushSupport, generation, owner]);
 
   useEffect(() => {
-    if (reconciled.current || asking || system.permission !== "granted") return;
+    if (reconciled.current || asking || system.permission !== "granted" || credentialOwner() !== owner) return;
     const pushOptIn = !!push.status?.subscribed || webPushFlag();
     if (pushSupport === "ok" && !push.loaded) return;
     if (!system.on && !pushOptIn) {
@@ -170,16 +198,26 @@ export function NotificationsPage() {
       return;
     }
     reconciled.current = true;
+    const targetGen = generation;
+    const targetOwner = owner;
+    const isCurrent = () =>
+      mountedRef.current &&
+      notifyPrefsGeneration() === targetGen &&
+      credentialOwner() === targetOwner;
     if (!system.on && pushOptIn) {
-      void setSystemNotify(true).catch((e) =>
-        toast(t("settings-notifications.system_toggle_failed", { error: plainErrorText(e) }), "error"),
-      );
+      void setSystemNotify(true).catch((e) => {
+        if (isCurrent()) toast(t("settings-notifications.system_toggle_failed", { error: plainErrorText(e) }), "error");
+      });
     }
     if (pushSupport === "ok" && !push.hubMissing && !push.status?.subscribed) {
-      void turnOnWebPush().catch((e) => toast(pushFailure(e), "error"));
+      void turnOnWebPush().catch((e) => {
+        if (isCurrent()) toast(pushFailure(e), "error");
+      });
     }
   }, [
     asking,
+    generation,
+    owner,
     system.on,
     system.permission,
     push.loaded,
@@ -188,18 +226,31 @@ export function NotificationsPage() {
     pushSupport,
   ]);
 
-  const save = (patch: Parameters<typeof saveNotifyPrefs>[0]) =>
-    saveNotifyPrefs(patch).catch((e) => {
-      if (!isAbort(e)) {
+  const save = (patch: Parameters<typeof saveNotifyPrefs>[0]) => {
+    const targetGen = generation;
+    return saveNotifyPrefs(patch).catch((e) => {
+      if (mountedRef.current && notifyPrefsGeneration() === targetGen && !isAbort(e)) {
         toast(t("settings-notifications.save_failed", { error: plainErrorText(e) }), "error");
       }
     });
+  };
 
   const toggleSystem = async (on: boolean) => {
+    if (!mountedRef.current || askingRef.current || credentialOwner() !== owner) return;
+    const targetScope = scopeKey;
+    const targetGen = generation;
+    const targetOwner = owner;
+    const isCurrent = () =>
+      mountedRef.current &&
+      activeScopeRef.current === targetScope &&
+      notifyPrefsGeneration() === targetGen &&
+      credentialOwner() === targetOwner;
     reconciled.current = true;
+    askingRef.current = true;
     setAsking(true);
     try {
       const p = await setSystemNotify(on);
+      if (!isCurrent()) return;
       if (on) {
         if (p === "denied") {
           toast(t("settings-notifications.system_denied"), "error");
@@ -207,25 +258,34 @@ export function NotificationsPage() {
         }
         if (p !== "granted" || pushSupport !== "ok" || push.status?.subscribed) return;
         try {
-          const current = push.loaded ? push : await loadWebPush();
+          const current = push.loaded && (!push.owner || push.owner === targetOwner) ? push : await loadWebPush();
+          if (!isCurrent()) return;
+          if (current.owner && current.owner !== targetOwner) return;
           if (!current.hubMissing && !current.status?.subscribed) await turnOnWebPush();
         } catch (e) {
-          toast(pushFailure(e), "error");
+          if (isCurrent()) toast(pushFailure(e), "error");
         }
       } else if (pushSupport === "ok" || push.status?.subscribed || webPushFlag()) {
         try {
           await turnOffWebPush();
         } catch (e) {
-          toast(
-            t("settings-notifications.webpush_toggle_failed", { error: plainErrorText(e) }),
-            "error",
-          );
+          if (isCurrent()) {
+            toast(
+              t("settings-notifications.webpush_toggle_failed", { error: plainErrorText(e) }),
+              "error",
+            );
+          }
         }
       }
     } catch (e) {
-      toast(t("settings-notifications.system_toggle_failed", { error: plainErrorText(e) }), "error");
+      if (isCurrent()) {
+        toast(t("settings-notifications.system_toggle_failed", { error: plainErrorText(e) }), "error");
+      }
     } finally {
-      setAsking(false);
+      if (activeScopeRef.current === targetScope) {
+        askingRef.current = false;
+        if (mountedRef.current) setAsking(false);
+      }
     }
   };
 
@@ -525,6 +585,16 @@ function DesktopIslandRow() {
   const desktop = typeof window === "undefined" ? undefined : window.personaDesktop;
   const [island, setIsland] = useState<DesktopIsland | null>(null);
   const [busy, setBusy] = useState(false);
+  const mountedRef = useRef(true);
+  const busyRef = useRef(false);
+
+  useLayoutEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      busyRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!desktop?.getIsland) return;
@@ -545,15 +615,20 @@ function DesktopIslandRow() {
   if (!island?.supported || !desktop?.setIslandEnabled) return null;
 
   const toggle = async (on: boolean) => {
+    if (!mountedRef.current || busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     try {
       const next = await desktop.setIslandEnabled!(on);
-      setIsland(next);
       setIslandOn(next.enabled);
+      if (mountedRef.current) setIsland(next);
     } catch (e) {
-      toast(t("settings-notifications.island_failed", { error: plainErrorText(e) }), "error");
+      if (mountedRef.current) {
+        toast(t("settings-notifications.island_failed", { error: plainErrorText(e) }), "error");
+      }
     } finally {
-      setBusy(false);
+      busyRef.current = false;
+      if (mountedRef.current) setBusy(false);
     }
   };
 
@@ -576,13 +651,44 @@ function DesktopIslandRow() {
 }
 
 function UrgentCallRingRow({ onAvailable }: { onAvailable: () => void }) {
+  const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
+  const [renderedOwner, setRenderedOwner] = useState(owner);
   const [urgent, setUrgent] = useState<UrgentSettings | null>(null);
   const [saving, setSaving] = useState(false);
+  const mountedRef = useRef(true);
   const latest = useRef(0);
+  const savingRef = useRef(false);
   const putController = useRef<AbortController | null>(null);
+  const onAvailableRef = useRef(onAvailable);
+
+  if (renderedOwner !== owner) {
+    setRenderedOwner(owner);
+    setUrgent(null);
+    setSaving(false);
+  }
+
+  useLayoutEffect(() => {
+    onAvailableRef.current = onAvailable;
+  }, [onAvailable]);
+
+  useLayoutEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      latest.current += 1;
+      savingRef.current = false;
+      putController.current?.abort();
+      putController.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     let live = true;
+    const targetOwner = owner;
+    latest.current += 1;
+    savingRef.current = false;
+    putController.current?.abort();
+    putController.current = null;
     const controller = new AbortController();
     api<{ settings?: UrgentSettings; can_write?: boolean }>("/assistant/urgent-call", {
       signal: controller.signal,
@@ -590,49 +696,65 @@ function UrgentCallRingRow({ onAvailable }: { onAvailable: () => void }) {
       (r) => {
         if (
           !live ||
+          !mountedRef.current ||
+          credentialOwner() !== targetOwner ||
           r.can_write === false ||
           typeof r.settings?.ring_computers !== "boolean"
         ) {
           return;
         }
         setUrgent(r.settings);
-        onAvailable();
+        onAvailableRef.current();
       },
       () => {},
     );
     return () => {
       live = false;
-      latest.current++;
+      latest.current += 1;
+      savingRef.current = false;
       controller.abort();
       putController.current?.abort();
+      putController.current = null;
     };
-  }, [onAvailable]);
+  }, [owner]);
 
   if (!urgent) return null;
 
   const change = async (on: boolean) => {
+    if (!mountedRef.current || savingRef.current) return;
+    const targetOwner = owner;
     const id = ++latest.current;
     putController.current?.abort();
     const controller = new AbortController();
     putController.current = controller;
     const previous = urgent;
+    savingRef.current = true;
     setSaving(true);
     setUrgent({ ...previous, ring_computers: on });
+    const isCurrent = () =>
+      mountedRef.current &&
+      id === latest.current &&
+      !controller.signal.aborted &&
+      credentialOwner() === targetOwner;
     try {
       const r = await api<{ settings?: UrgentSettings }>("/assistant/urgent-call", {
         method: "PUT",
         json: { ...previous, ring_computers: on },
         signal: controller.signal,
       });
-      if (id !== latest.current) return;
+      if (!isCurrent()) return;
       if (r.settings) setUrgent(r.settings);
     } catch (e) {
-      if (id !== latest.current || isAbort(e)) return;
+      if (!isCurrent() || isAbort(e)) return;
       // The hub rejected the change: move the switch back and say so instead of swallowing it.
       setUrgent(previous);
       toast(t("settings-notifications.save_failed", { error: plainErrorText(e) }), "error");
     } finally {
-      if (id === latest.current) setSaving(false);
+      if (putController.current === controller) putController.current = null;
+      if (id === latest.current) {
+        savingRef.current = false;
+        if (mountedRef.current) setSaving(false);
+      }
     }
   };
 
@@ -655,29 +777,53 @@ function UrgentCallRingRow({ onAvailable }: { onAvailable: () => void }) {
 }
 
 function LowDistractionRows() {
+  const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
+  const [renderedOwner, setRenderedOwner] = useState(owner);
   const [state, setState] = useState<LowDistractionState>("loading");
   const [busy, setBusy] = useState(false);
   const [heldOpen, setHeldOpen] = useState(false);
+  const mountedRef = useRef(true);
   const latest = useRef(0);
+  const busyRef = useRef(false);
   const abort = useRef<AbortController | null>(null);
+
+  if (renderedOwner !== owner) {
+    setRenderedOwner(owner);
+    setState("loading");
+    setBusy(false);
+    setHeldOpen(false);
+  }
+
+  useLayoutEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      latest.current += 1;
+      busyRef.current = false;
+      abort.current?.abort();
+      abort.current = null;
+    };
+  }, []);
 
   const load = useCallback(() => {
     const id = ++latest.current;
+    const targetOwner = credentialOwner();
     abort.current?.abort();
     const controller = new AbortController();
     abort.current = controller;
+    busyRef.current = false;
     setBusy(false);
     setHeldOpen(false);
     setState("loading");
     api<unknown>("/push/grading", { signal: controller.signal }).then(
       (r) => {
-        if (id !== latest.current) return;
+        if (!mountedRef.current || id !== latest.current || credentialOwner() !== targetOwner) return;
         const on = lnModeEnabled(r);
         setState({ on });
         setPushGrading(on);
       },
       (e) => {
-        if (id !== latest.current || isAbort(e)) return;
+        if (!mountedRef.current || id !== latest.current || credentialOwner() !== targetOwner || isAbort(e)) return;
         setState(missingRoute(e) ? "unsupported" : { error: plainErrorText(e) });
       },
     );
@@ -689,32 +835,39 @@ function LowDistractionRows() {
     return () => {
       stop();
       latest.current++;
+      busyRef.current = false;
       abort.current?.abort();
     };
-  }, [load]);
+  }, [load, owner]);
 
   const toggle = async (on: boolean) => {
+    if (!mountedRef.current || busyRef.current) return;
+    const targetOwner = credentialOwner();
     const id = ++latest.current;
     abort.current?.abort();
+    busyRef.current = true;
     setBusy(true);
     setState({ on });
     setPushGrading(on);
     try {
       const r = await api<unknown>("/push/grading", { method: "PUT", json: { enabled: on } });
-      if (id === latest.current) {
+      if (mountedRef.current && id === latest.current && credentialOwner() === targetOwner) {
         const next = lnModeEnabled(r);
         setState({ on: next });
         setPushGrading(next);
       }
     } catch (e) {
-      if (id !== latest.current) return;
+      if (!mountedRef.current || id !== latest.current || credentialOwner() !== targetOwner) return;
       setState({ on: !on });
       setPushGrading(!on);
       if (!isAbort(e)) {
         toast(t("settings-notifications.save_failed", { error: plainErrorText(e) }), "error");
       }
     } finally {
-      if (id === latest.current) setBusy(false);
+      if (id === latest.current) {
+        busyRef.current = false;
+        if (mountedRef.current) setBusy(false);
+      }
     }
   };
 

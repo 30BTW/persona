@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, setPairedToken } from "./api";
+import { ApiError, credentialOwner, setPairedToken } from "./api";
+import { createPrng } from "../test/mbt-engine";
 
 const api = vi.fn();
 vi.mock("./api", async (orig) => ({ ...(await orig<typeof import("./api")>()), api: (...a: unknown[]) => api(...a) }));
@@ -585,6 +586,227 @@ describe("syncWebPush", () => {
     expect(existing.unsubscribed).toBe(true);
     expect(localStorage.getItem("persona.webPush")).toBeNull();
     expect(webPushSnapshot().status?.subscribed).toBe(false);
+  });
+});
+
+describe("loadWebPush credential and request fencing", () => {
+  it("resets status on credential change and drops slower responses from earlier owners across double switches", async () => {
+    interface PendingGet {
+      owner: string;
+      signal?: AbortSignal;
+      resolve: (status: { subscribed: boolean; service?: string }) => void;
+      reject: (err: unknown) => void;
+    }
+    const gets: PendingGet[] = [];
+    // Deliberately ignore AbortSignal to verify generation/owner fencing even when a response still settles.
+    api.mockImplementation((path: string, init?: { method?: string; signal?: AbortSignal }) => {
+      if (path.startsWith("/push/web/") && !init?.method) {
+        return new Promise((resolve, reject) => {
+          gets.push({ owner: credentialOwner(), signal: init?.signal, resolve, reject });
+        });
+      }
+      return Promise.reject(new Error(`unexpected ${path}`));
+    });
+
+    setPairedToken("webpush-fence-owner-a");
+    const ownerA = credentialOwner();
+    const loadA = loadWebPush();
+    expect(gets).toHaveLength(1);
+    expect(gets[0]!.owner).toBe(ownerA);
+
+    setPairedToken("webpush-fence-owner-b");
+    const ownerB = credentialOwner();
+    expect(gets[0]!.signal?.aborted).toBe(true);
+    expect(webPushSnapshot()).toMatchObject({ loaded: false, owner: ownerB, status: undefined, error: undefined });
+    const loadB = loadWebPush();
+    expect(gets).toHaveLength(2);
+    expect(gets[1]!.owner).toBe(ownerB);
+
+    setPairedToken("webpush-fence-owner-c");
+    const ownerC = credentialOwner();
+    expect(gets[1]!.signal?.aborted).toBe(true);
+    expect(webPushSnapshot()).toMatchObject({ loaded: false, owner: ownerC, status: undefined, error: undefined });
+    const loadC = loadWebPush();
+    expect(gets).toHaveLength(3);
+    expect(gets[2]!.owner).toBe(ownerC);
+
+    // Newest owner C settles first.
+    gets[2]!.resolve({ subscribed: true, service: "Apple" });
+    await loadC;
+    expect(webPushSnapshot()).toMatchObject({
+      loaded: true,
+      owner: ownerC,
+      status: { subscribed: true, service: "Apple" },
+      hubMissing: false,
+      error: undefined,
+    });
+
+    // Slower owner B fails and slower owner A resolves with another status; neither may overwrite owner C.
+    gets[1]!.reject(new Error("owner-b network error"));
+    gets[0]!.resolve({ subscribed: false, service: "FCM" });
+    await Promise.all([loadA, loadB]);
+    expect(webPushSnapshot()).toMatchObject({
+      loaded: true,
+      owner: ownerC,
+      status: { subscribed: true, service: "Apple" },
+      hubMissing: false,
+      error: undefined,
+    });
+  });
+
+  it("drops an older overlapping same-owner loadWebPush response", async () => {
+    const gets: { signal?: AbortSignal; resolve: (s: { subscribed: boolean; service?: string }) => void }[] = [];
+    api.mockImplementation((path: string, init?: { method?: string; signal?: AbortSignal }) => {
+      if (path.startsWith("/push/web/") && !init?.method) {
+        return new Promise((resolve) => {
+          gets.push({ signal: init?.signal, resolve });
+        });
+      }
+      return Promise.reject(new Error(`unexpected ${path}`));
+    });
+
+    setPairedToken("webpush-same-owner-overlap");
+    const first = loadWebPush();
+    const second = loadWebPush();
+    expect(gets).toHaveLength(2);
+    expect(gets[0]!.signal?.aborted).toBe(true);
+
+    gets[1]!.resolve({ subscribed: true, service: "Mozilla" });
+    await second;
+    gets[0]!.resolve({ subscribed: false, service: "FCM" });
+    await first;
+    expect(webPushSnapshot()).toMatchObject({
+      loaded: true,
+      status: { subscribed: true, service: "Mozilla" },
+      hubMissing: false,
+      error: undefined,
+    });
+  });
+
+  it("preserves owner isolation and latest-load monotonicity across bounded seeded interleavings", async () => {
+    const hits = {
+      credentialSwitches: 0,
+      overlappingLoads: 0,
+      staleResolveDropped: 0,
+      staleErrorDropped: 0,
+      stale404Dropped: 0,
+      liveApplied: 0,
+    };
+
+    for (const seed of [13, 37, 73, 109, 149]) {
+      const rng = createPrng(seed);
+      interface Pending {
+        id: number;
+        owner: string;
+        seq: number;
+        signal?: AbortSignal;
+        settled: boolean;
+        promise?: Promise<unknown>;
+        resolve: (v: { subscribed: boolean; service?: string }) => void;
+        reject: (e: unknown) => void;
+      }
+      const pending: Pending[] = [];
+      let nextId = 1;
+      let modelSeq = 0;
+
+      api.mockImplementation((path: string, init?: { method?: string; signal?: AbortSignal }) => {
+        if (path.startsWith("/push/web/") && !init?.method) {
+          return new Promise((resolve, reject) => {
+            pending.push({
+              id: nextId++,
+              owner: credentialOwner(),
+              seq: modelSeq,
+              signal: init?.signal,
+              settled: false,
+              resolve,
+              reject,
+            });
+          });
+        }
+        return Promise.reject(new Error(`unexpected ${path}`));
+      });
+
+      setPairedToken(`webpush-mbt-init-${seed}`);
+      let curOwner = credentialOwner();
+      let model: { loaded: boolean; subscribed?: boolean; service?: string; hubMissing?: boolean; error?: string } = {
+        loaded: false,
+      };
+
+      const checkSnapshot = () => {
+        const snap = webPushSnapshot();
+        expect(snap.owner).toBe(curOwner);
+        expect(snap.loaded).toBe(model.loaded);
+        expect(snap.status?.subscribed).toBe(model.subscribed);
+        expect(snap.status?.service).toBe(model.service);
+        expect(snap.hubMissing).toBe(model.hubMissing);
+        expect(snap.error).toBe(model.error);
+      };
+
+      for (let step = 0; step < 40; step++) {
+        checkSnapshot();
+        const open = pending.filter((p) => !p.settled);
+        const live = open.find((p) => p.owner === curOwner && p.seq === modelSeq);
+        const stale = open.filter((p) => p !== live);
+        const roll = rng.int(100);
+
+        if (roll < 30) {
+          if (open.some((p) => p.owner === curOwner)) hits.overlappingLoads++;
+          modelSeq++;
+          const p = loadWebPush();
+          const last = pending[pending.length - 1]!;
+          last.seq = modelSeq;
+          last.promise = p;
+        } else if (roll < 52) {
+          setPairedToken(`webpush-mbt-${seed}-${step}`);
+          curOwner = credentialOwner();
+          modelSeq++;
+          model = { loaded: false };
+          hits.credentialSwitches++;
+        } else if (roll < 76 && live) {
+          live.settled = true;
+          const outcome = rng.int(3);
+          if (outcome === 0) {
+            const subscribed = rng.bool(0.5);
+            const service = `${curOwner}-svc-${live.id}`;
+            model = { loaded: true, subscribed, service, hubMissing: false, error: undefined };
+            live.resolve({ subscribed, service });
+          } else if (outcome === 1) {
+            model = { loaded: true, subscribed: undefined, service: undefined, hubMissing: true, error: undefined };
+            live.reject(new ApiError(404, "not found", {}));
+          } else {
+            const msg = `err-${curOwner}-${live.id}`;
+            model = { ...model, loaded: true, error: msg };
+            live.reject(new Error(msg));
+          }
+          await live.promise;
+          hits.liveApplied++;
+        } else if (stale.length > 0) {
+          const req = rng.pick(stale);
+          expect(req.signal?.aborted).toBe(true);
+          req.settled = true;
+          const outcome = rng.int(3);
+          if (outcome === 0) {
+            req.resolve({ subscribed: true, service: `stale-${req.owner}-${req.id}` });
+            hits.staleResolveDropped++;
+          } else if (outcome === 1) {
+            req.reject(new ApiError(404, "stale-404", {}));
+            hits.stale404Dropped++;
+          } else {
+            req.reject(new Error(`stale-err-${req.owner}-${req.id}`));
+            hits.staleErrorDropped++;
+          }
+          await req.promise;
+        }
+      }
+      checkSnapshot();
+    }
+
+    expect(hits.credentialSwitches).toBeGreaterThan(0);
+    expect(hits.overlappingLoads).toBeGreaterThan(0);
+    expect(hits.staleResolveDropped).toBeGreaterThan(0);
+    expect(hits.staleErrorDropped).toBeGreaterThan(0);
+    expect(hits.stale404Dropped).toBeGreaterThan(0);
+    expect(hits.liveApplied).toBeGreaterThan(0);
   });
 });
 
