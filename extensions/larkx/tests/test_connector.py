@@ -28,7 +28,8 @@ from larkx_persona.connector import (  # noqa: E402
     mention_request,
     normalize_retention_days,
 )
-from larkx_persona.real import SendRejectedError, normalize  # noqa: E402
+from larkx_persona.hooks import Hooks  # noqa: E402
+from larkx_persona.real import SendPreparationError, SendRejectedError, normalize  # noqa: E402
 from larkx_persona.store import Store  # noqa: E402
 from larkx_persona.wire import RpcError  # noqa: E402
 
@@ -189,8 +190,12 @@ class Hub:
         self.deleted = False
         self.events = []
         self.logs = []
+        self.received = []
 
     def call(self, method, params):
+        if method == "channel.receive":
+            self.received.append(params)
+            return {}
         if method.endswith("load"):
             return {"data": self.saved} if self.saved else {}
         if method.endswith("save"):
@@ -401,6 +406,209 @@ class ConnectorTest(unittest.TestCase):
         with self.assertRaises(RpcError):
             self.c.actions_do(dict(p, request_id="r3"))
 
+    def seed_forward(self):
+        self.sign_in()
+        for cid, name in (("g1", "源群"), ("g2", "目标群"), ("g3", "另一个群"),
+                          ("g4", "拒收群"), ("g5", "无法转发群")):
+            self.backend.chats[cid] = {"name": name, "last_position": 0}
+        self.c.on_message(message("m1", "g1", 1, kind="group", sender="u_a", text="周五发布"))
+        for index, extra in enumerate(({"type": "SYSTEM", "text": "系统消息"},
+                                       {"text": "撤回的消息", "recalled": True},
+                                       {"text": "删除的消息", "deleted": True}), start=2):
+            bad = message("m_bad%d" % index, "g1", index, kind="group")
+            bad.update(extra)
+            self.c.on_message(bad)
+        for cid in ("g2", "g3", "g4", "g5"):
+            self.c.on_message(message("seed_" + cid, cid, 1, kind="group", sender="u_b", text="旧消息"))
+
+    def test_forward_describe_shows_source_and_targets_and_validates(self):
+        self.seed_forward()
+        args = {"chat": "g1", "message_id": "m1", "to": ["g2", "g3"]}
+        out = self.c.actions_describe({"name": "larkx_forward", "args": args})
+        self.assertEqual(out["action"]["name"], "larkx_forward")
+        self.assertIn("目标群", out["action"]["visible"])
+        self.assertIn("另一个群", out["action"]["visible"])
+        self.assertIn("源群", out["summary"])
+        self.assertIn("小明", out["summary"])
+        self.assertIn("周五发布", out["summary"])
+        self.assertIn("目标群", out["summary"])
+        self.assertIn("g2", out["summary"])
+        self.assertIn("另一个群", out["summary"])
+        self.assertIn("g3", out["summary"])
+        preview = out["preview"]
+        self.assertEqual(preview["channel"], "larkx_forward")
+        self.assertEqual(preview["operation"], "forward")
+        self.assertEqual(preview["body"], "周五发布")
+        self.assertEqual(preview["sender_identity"], "user")
+        self.assertEqual(preview["target_id"], "g2,g3")
+        self.assertFalse(preview["truncated"])
+        for invalid in (
+            {"chat": "g2", "message_id": "m1", "to": ["g2"]},
+            {"chat": "g1", "message_id": "missing", "to": ["g2"]},
+            {"chat": "g1", "message_id": "m_bad2", "to": ["g2"]},
+            {"chat": "g1", "message_id": "m_bad3", "to": ["g2"]},
+            {"chat": "g1", "message_id": "m_bad4", "to": ["g2"]},
+            {"chat": "g1", "message_id": "m1", "to": []},
+            {"chat": "g1", "message_id": "m1", "to": ["g2", "g3", "g4", "g5", "g2", "g3"]},
+            {"chat": "g1", "message_id": "m1", "to": ["g2", "g2"]},
+            {"chat": "g1", "message_id": "m1", "to": ["unknown"]},
+            {"chat": "g1", "message_id": "m1", "to": [""]},
+            {"chat": "g1", "message_id": "m1", "to": "g2"},
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(RpcError) as e:
+                self.c.actions_describe({"name": "larkx_forward", "args": invalid})
+            self.assertEqual(e.exception.code, "invalid_params")
+        self.assertEqual(self.c.actions_list({})["tools"][-1]["name"], "larkx_forward")
+
+    def test_forward_happy_path_calls_backend_once_and_returns_message_ref(self):
+        self.seed_forward()
+        calls = []
+
+        def forward(message_id, target_chat_id, *, thread_id=None, cid=None):
+            calls.append((message_id, target_chat_id, thread_id, cid))
+            return {"message_id": "n_" + target_chat_id, "status": 0}
+
+        self.backend.forward_message = forward
+        p = {"name": "larkx_forward", "request_id": "fwd1",
+             "args": {"chat": "g1", "message_id": "m1", "to": ["g2"]}}
+        first = self.c.actions_do(p)
+        again = self.c.actions_do(p)
+        self.assertEqual(first, again)
+        self.assertEqual(calls, [("m1", "g2", None, calls[0][3])])
+        self.assertRegex(calls[0][3], r"^[A-Za-z0-9]{10}$")
+        self.assertEqual(first["message_ref"], "n_g2")
+        self.assertIn("已转发到『目标群』（g2）", first["text"])
+        self.assertIn("n_g2", first["text"])
+        # The echoed copy is recognized by its returned id; a later genuine message is not suppressed.
+        self.assertTrue(self.c._is_outgoing(message("n_g2", "g2", 5, kind="group", sender=ME, text="周五发布")))
+        self.assertFalse(self.c._is_outgoing(message("n_other", "g2", 6, kind="group", sender=ME, text="周五发布")))
+
+    def test_forward_multiple_targets_omits_message_ref_and_suppresses_echo_by_text_without_id(self):
+        self.seed_forward()
+        calls = []
+
+        def forward(message_id, target_chat_id, *, thread_id=None, cid=None):
+            calls.append((message_id, target_chat_id, cid))
+            return {"message_id": "", "status": 0}
+
+        self.backend.forward_message = forward
+        res = self.c.actions_do({"name": "larkx_forward", "request_id": "fwd2",
+                                 "args": {"chat": "g1", "message_id": "m1", "to": ["g2", "g3"]}})
+        self.assertNotIn("message_ref", res)
+        self.assertEqual(len(calls), 2)
+        self.assertIn("目标群", res["text"])
+        self.assertIn("另一个群", res["text"])
+        self.assertIn("飞书未返回新消息 id", res["text"])
+        self.assertTrue(self.c._is_outgoing(message("echo2", "g2", 5, kind="group", sender=ME, text="周五发布")))
+        self.assertTrue(self.c.store.sent_message("echo2", ME))
+        self.assertTrue(self.c._is_outgoing(message("echo3", "g3", 6, kind="group", sender=ME, text="周五发布")))
+        self.assertFalse(self.c._is_outgoing(message("real", "g2", 7, kind="group", sender=ME, text="周五发布")))
+
+    def test_forward_partial_failure_reports_each_target_and_never_retries_uncertain(self):
+        self.seed_forward()
+        calls = []
+
+        def forward(message_id, target_chat_id, *, thread_id=None, cid=None):
+            calls.append(target_chat_id)
+            if target_chat_id == "g2":
+                return {"message_id": "n_g2", "status": 0}
+            if target_chat_id == "g3":
+                raise SendRejectedError(code=230001, message="not allowed")
+            if target_chat_id == "g4":
+                raise TimeoutError("gateway")
+            raise SendPreparationError("target_chat_id must be a non-empty numeric string")
+
+        self.backend.forward_message = forward
+        p = {"name": "larkx_forward", "request_id": "fwd3",
+             "args": {"chat": "g1", "message_id": "m1", "to": ["g2", "g3", "g4", "g5"]}}
+        first = self.c.actions_do(p)
+        again = self.c.actions_do(p)
+        self.assertEqual(first, again)
+        self.assertEqual(calls, ["g2", "g3", "g4", "g5"])
+        self.assertIn("已转发到『目标群』（g2），新消息（n_g2）", first["text"])
+        self.assertIn("『另一个群』（g3）飞书拒收（code=230001，not allowed），没有转发", first["text"])
+        self.assertIn("『无法转发群』（g5）无法转发（target_chat_id must be a non-empty numeric string），没有转发", first["text"])
+        self.assertIn("『拒收群』（g4）结果不确定，可能已经转发，不要重试，请先到飞书里确认", first["text"])
+        self.assertNotIn("message_ref", first)
+        # The uncertain target's echo is still suppressed by chat and text; certain rejections are not.
+        self.assertTrue(self.c._is_outgoing(message("uncertain_echo", "g4", 9, kind="group", sender=ME, text="周五发布")))
+        self.assertFalse(self.c._is_outgoing(message("other_echo", "g5", 10, kind="group", sender=ME, text="周五发布")))
+
+    def test_forward_all_targets_rejected_releases_claim_for_retry(self):
+        self.seed_forward()
+        self.backend.forward_message = mock.Mock(side_effect=SendRejectedError(code=230001, message="nope"))
+        p = {"name": "larkx_forward", "request_id": "fwd_rej",
+             "args": {"chat": "g1", "message_id": "m1", "to": ["g2"]}}
+        with self.assertRaises(RpcError) as e:
+            self.c.actions_do(p)
+        self.assertIn("飞书拒收", e.exception.message)
+        self.assertIn("没有转发", e.exception.message)
+        self.assertFalse(self.c.store.claimed("action:fwd_rej"))
+        self.backend.forward_message = mock.Mock(return_value={"message_id": "n_ok", "status": 0})
+        self.assertEqual(self.c.actions_do(p)["message_ref"], "n_ok")
+
+    def test_forwarded_echo_never_dispatches_agent_when_hooks_are_enabled_without_reply(self):
+        self.seed_forward()
+        fetched = []
+
+        def fetch(*args, **kwargs):
+            fetched.append(args)
+            return 200, "application/json", b"{}"
+
+        self.c.hooks = Hooks(targets=['{"command":"/todo","url":"http://127.0.0.1:8080/hook"}'], fetch=fetch)
+        self.assertFalse(self.c.hooks.replies)
+        self.c.on_message(message("m_src", "g1", 5, kind="group", sender="u_a", text="/agent do something"))
+        self.backend.forward_message = mock.Mock(return_value={"message_id": "n_g2", "status": 0})
+        self.c.actions_do({"name": "larkx_forward", "request_id": "fwd_hook",
+                           "args": {"chat": "g1", "message_id": "m_src", "to": ["g2"]}})
+        with mock.patch.object(self.c.hooks, "dispatch") as dispatch:
+            echo = message("n_g2", "g2", 2, kind="group", sender=ME, text="/agent do something")
+            self.c._on_live(echo)
+            time.sleep(0.1)
+            self.assertEqual(self.hub.received, [])
+            self.assertEqual(fetched, [])
+            dispatch.assert_not_called()
+        self.assertTrue(self.c._is_outgoing(echo))
+        self.assertTrue(self.c._is_outgoing(echo))
+
+    def test_consumed_forward_echo_never_counts_as_guest_human_reply_with_hooks_and_no_routes(self):
+        self.seed_forward()
+        self.c.hooks = Hooks(targets=['{"command":"/todo","url":"http://127.0.0.1:8080/hook"}'])
+        self.c.on_message(message("m_src", "g1", 5, kind="group", sender="u_a", text="/agent do something"))
+        self.backend.forward_message = mock.Mock(return_value={"message_id": "n_g2", "status": 0})
+        self.c.actions_do({"name": "larkx_forward", "request_id": "fwd_guest",
+                           "args": {"chat": "g1", "message_id": "m_src", "to": ["g2"]}})
+        self.c.on_message(message("n_g2", "g2", 20, kind="group", sender=ME,
+                                  text="/agent do something", root="q_root", parent="q_root"))
+        request = message("req_guest", "g2", 19, kind="dm", sender="u_guest", text="/agent q",
+                          root="q_root", parent="q_root")
+        self.assertFalse(self.c._guest_human_reply_exists(request, "q_root", ME))
+        self.assertFalse(self.c._guest_human_reply_exists(request, "q_root", ME))
+
+    def test_forward_replay_keeps_original_message_ref_when_request_id_is_reused_with_other_targets(self):
+        self.seed_forward()
+        calls = []
+
+        def forward(message_id, target_chat_id, *, thread_id=None, cid=None):
+            calls.append(target_chat_id)
+            return {"message_id": "n_" + target_chat_id, "status": 0}
+
+        self.backend.forward_message = forward
+        multi = self.c.actions_do({"name": "larkx_forward", "request_id": "fwd_reuse_multi",
+                                   "args": {"chat": "g1", "message_id": "m1", "to": ["g2", "g3"]}})
+        self.assertNotIn("message_ref", multi)
+        replay_single = self.c.actions_do({"name": "larkx_forward", "request_id": "fwd_reuse_multi",
+                                           "args": {"chat": "g1", "message_id": "m1", "to": ["g2"]}})
+        self.assertEqual(replay_single, multi)
+        self.assertNotIn("message_ref", replay_single)
+        single = self.c.actions_do({"name": "larkx_forward", "request_id": "fwd_reuse_single",
+                                    "args": {"chat": "g1", "message_id": "m1", "to": ["g2"]}})
+        self.assertEqual(single["message_ref"], "n_g2")
+        replay_multi = self.c.actions_do({"name": "larkx_forward", "request_id": "fwd_reuse_single",
+                                          "args": {"chat": "g1", "message_id": "m1", "to": ["g2", "g3"]}})
+        self.assertEqual(replay_multi, single)
+        self.assertEqual(replay_multi["message_ref"], "n_g2")
+        self.assertEqual(calls, ["g2", "g3", "g2"])
     def test_pinned_tool_lists_newest_first_with_local_fallbacks_and_limit(self):
         tools = {t["name"]: t for t in self.c.tools_list({})["tools"]}
         schema = tools["larkx_pinned"]["input_schema"]
