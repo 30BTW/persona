@@ -251,7 +251,12 @@ func TestDetailBoundsAndNoConfig(t *testing.T) {
 		t.Fatal(a.status())
 	}
 	v, err := a.render(t.Context(), &ext.UIRequest{})
-	if err != nil || !strings.Contains(v.Sections[0].Items[0].Title, "instance URL") {
+	first := v.Sections[0].Items[0]
+	text := first.Title
+	if first.Type == wire.ComponentText {
+		text = first.Text
+	}
+	if err != nil || !strings.Contains(text, "instance URL") {
 		t.Fatalf("%v %+v", err, v)
 	}
 }

@@ -170,6 +170,13 @@ func (c *client) search(ctx context.Context, query string, collectionID int64, c
 // offset zero each time so page state stays small and replayable. A repeated
 // cursor or an empty page ends the walk as a normal end, never a truncation.
 func collectSearch(ctx context.Context, c *client, query string, collectionID int64, pages int) (items []link, serverMore bool, err error) {
+	items, serverMore, _, err = collectSearchPages(ctx, c, query, collectionID, pages)
+	return items, serverMore, err
+}
+
+// collectSearchPages is collectSearch that also reports how many search
+// requests were made, so linkwarden_tags can disclose the scanned page count.
+func collectSearchPages(ctx context.Context, c *client, query string, collectionID int64, pages int) (items []link, serverMore bool, scanned int, err error) {
 	if pages < 1 {
 		pages = 1
 	}
@@ -178,20 +185,21 @@ func collectSearch(ctx context.Context, c *client, query string, collectionID in
 	for range pages {
 		res, err := c.search(ctx, query, collectionID, cursor)
 		if err != nil {
-			return nil, false, err
+			return nil, false, scanned, err
 		}
+		scanned++
 		items = append(items, res.links...)
 		// Stop only when the server signals the end (no positive nextCursor) or
 		// repeats a cursor. An empty page with a fresh positive cursor still
 		// advances: a concurrent deletion or server-side filter can empty one
 		// page without ending the result set.
 		if !res.hasMore || seen[res.nextCursor] {
-			return items, false, nil
+			return items, false, scanned, nil
 		}
 		seen[res.nextCursor] = true
 		cursor = res.nextCursor
 	}
-	return items, true, nil
+	return items, true, scanned, nil
 }
 
 // answer is what Linkwarden answers for a call other than the search: the result in response.

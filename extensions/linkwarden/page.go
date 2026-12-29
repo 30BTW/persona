@@ -7,9 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/nwverse/persona/sdk/go/ext"
 	"github.com/nwverse/persona/sdk/go/wire"
@@ -23,6 +23,8 @@ type pageState struct {
 	DraftID      string `json:"d,omitempty"`
 	SaveURL      string `json:"u,omitempty"`
 	Pages        int    `json:"n,omitempty"`
+	Tag          string `json:"t,omitempty"`
+	ShowMarkdown bool   `json:"x,omitempty"`
 }
 
 const maxQueryChars = 200
@@ -39,7 +41,46 @@ func readState(r *ext.UIRequest) (pageState, error) {
 	if st.Mode != "" && st.Mode != "list" && st.Mode != "detail" && st.Mode != "save" && st.Mode != "review-save" {
 		return pageState{}, errors.New("invalid page state")
 	}
+	if st.Tag != "" {
+		clean, ok := normalizeTagFilter(st.Tag)
+		if !ok || clean != st.Tag {
+			return pageState{}, errors.New("invalid page state")
+		}
+	}
 	return st, nil
+}
+
+// encodeState writes the page state within the wire's 16 KB limit. An
+// oversized state first drops list-only filters, then keeps only the page's
+// own identity for detail/save views, and finally falls back to a clean list
+// state, so an oversized state never rides on a view or mixes another page's
+// fields.
+func encodeState(st pageState) string {
+	if raw := ext.EncodeState(st); raw != "" && len(raw) <= wire.StateMost {
+		return raw
+	}
+	switch st.Mode {
+	case "detail":
+		clean := pageState{Mode: "detail", LinkID: st.LinkID, DraftID: st.DraftID}
+		if raw := ext.EncodeState(clean); raw != "" && len(raw) <= wire.StateMost {
+			return raw
+		}
+	case "save":
+		clean := pageState{Mode: "save", DraftID: st.DraftID}
+		if raw := ext.EncodeState(clean); raw != "" && len(raw) <= wire.StateMost {
+			return raw
+		}
+	case "review-save":
+		clean := pageState{Mode: "review-save", DraftID: st.DraftID}
+		if raw := ext.EncodeState(clean); raw != "" && len(raw) <= wire.StateMost {
+			return raw
+		}
+	}
+	st.Query, st.Tag, st.SaveURL, st.ShowMarkdown, st.Pages = "", "", "", false, 0
+	if raw := ext.EncodeState(st); raw != "" && len(raw) <= wire.StateMost {
+		return raw
+	}
+	return ext.EncodeState(pageState{Mode: "list"})
 }
 
 func (a *app) render(ctx context.Context, r *ext.UIRequest) (*wire.View, error) {
@@ -55,15 +96,73 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 	if err != nil {
 		return nil, err
 	}
+	c, _, _ := a.snapshot()
+	token := ""
+	if c != nil {
+		token = c.token
+	}
+	if strings.HasPrefix(r.Action, detailActionPrefix) {
+		// Apps before UI version 4 drop Action.Values, so list rows carry the
+		// numeric link ID in the action id.
+		if st.Mode != "" && st.Mode != "list" {
+			return nil, errors.New("detail is only available in the list view")
+		}
+		id, err := strconv.ParseInt(strings.TrimPrefix(r.Action, detailActionPrefix), 10, 64)
+		if err != nil || id <= 0 {
+			return nil, errors.New("invalid link ID")
+		}
+		st.LinkID, st.Mode, st.DraftID, st.ShowMarkdown = id, "detail", randomID(), false
+		v, err := a.page(ctx, r, st)
+		return &wire.ActionResult{View: v}, err
+	}
+	if r.Action == "tag" || strings.HasPrefix(r.Action, tagActionPrefix) {
+		if st.Mode != "" && st.Mode != "list" {
+			return nil, errors.New("tag filter is only available in the list view")
+		}
+		var clean string
+		if r.Action == "tag" {
+			var ok bool
+			clean, ok = tagActionValue(r.Values["tag"])
+			if !ok {
+				return nil, errors.New("invalid tag filter")
+			}
+		} else {
+			raw := strings.TrimPrefix(r.Action, tagActionPrefix)
+			if raw == "" {
+				return nil, errors.New("invalid tag filter")
+			}
+			var ok bool
+			clean, ok = normalizeTagFilter(raw)
+			if !ok {
+				return nil, errors.New("invalid tag filter")
+			}
+		}
+		if clean != "" && tagContainsSecret(clean, token) {
+			return nil, errors.New("invalid tag filter")
+		}
+		st.Mode, st.Tag, st.ShowMarkdown = "list", clean, false
+		v, err := a.page(ctx, r, st)
+		return &wire.ActionResult{View: v}, err
+	}
+	if r.Action == "clear-tag" {
+		if st.Mode != "" && st.Mode != "list" {
+			return nil, errors.New("tag filter is only available in the list view")
+		}
+		st.Mode, st.Tag, st.ShowMarkdown = "list", "", false
+		v, err := a.page(ctx, r, st)
+		return &wire.ActionResult{View: v}, err
+	}
 	switch r.Action {
 	case "search":
 		st.Query, st.Mode, st.Pages = clipText(strings.TrimSpace(r.Values["q"]), maxQueryChars), "list", 0
+		st.Tag, st.ShowMarkdown = "", false
 	case "collection":
 		id, err := strconv.ParseInt(r.Values["collection"], 10, 64)
 		if err != nil || id < 0 {
 			return nil, errors.New("invalid collection ID")
 		}
 		st.CollectionID, st.Mode, st.Pages = id, "list", 0
+		st.Tag, st.ShowMarkdown = "", false
 	case "more":
 		st.Pages = min(st.Pages+1, maxSearchPages-1)
 	case "detail":
@@ -71,9 +170,14 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 		if err != nil || id <= 0 {
 			return nil, errors.New("invalid link ID")
 		}
-		st.LinkID, st.Mode, st.DraftID = id, "detail", randomID()
+		st.LinkID, st.Mode, st.DraftID, st.ShowMarkdown = id, "detail", randomID(), false
 	case "back":
-		st.Mode, st.LinkID, st.DraftID, st.Pages = "list", 0, "", 0
+		st.Mode, st.LinkID, st.DraftID, st.Pages, st.ShowMarkdown = "list", 0, "", 0, false
+	case "markdown":
+		if st.Mode != "detail" || st.LinkID <= 0 {
+			return nil, errors.New("link is required")
+		}
+		st.ShowMarkdown = !st.ShowMarkdown
 	case "save-form":
 		st.Mode, st.DraftID = "save", randomID()
 	case "review-save":
@@ -115,7 +219,11 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 	t := textsFor(r.Locale)
 	c, _, _ := a.snapshot()
 	if c == nil || c.base == "" {
-		return &wire.View{Sections: []wire.Section{{Items: []wire.Component{{Type: wire.ComponentEmpty, Title: t.missingConfig}}}}}, nil
+		return &wire.View{Sections: []wire.Section{{Items: []wire.Component{emptyComponent(r, t.missingConfig)}}}}, nil
+	}
+	token := c.token
+	if st.Tag != "" && tagContainsSecret(st.Tag, token) {
+		st.Tag = ""
 	}
 	if st.Mode == "save" {
 		return saveView(r, st), nil
@@ -136,10 +244,13 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 		if err != nil {
 			return nil, err
 		}
+		if !hasMarkdownContent(item, highlights) {
+			st.ShowMarkdown = false
+		}
 		if st.DraftID == "" {
 			st.DraftID = randomID()
 		}
-		return detailView(r, st, item, highlights), nil
+		return detailViewWithToken(r, st, item, highlights, token), nil
 	}
 	if st.Mode != "" && st.Mode != "list" {
 		return nil, errors.New("invalid links view")
@@ -150,7 +261,9 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 	if err != nil {
 		return nil, err
 	}
-	v := &wire.View{Title: t.links, State: ext.EncodeState(st), Search: &wire.Search{Placeholder: t.search, Value: clipText(st.Query, maxQueryChars), Action: wire.Action{ID: "search"}}}
+	listState := pageState{Mode: st.Mode, Query: st.Query, CollectionID: st.CollectionID, Pages: st.Pages, Tag: st.Tag}
+	fullState := ext.EncodeState(listState)
+	v := &wire.View{Title: t.links, State: encodeState(listState), Search: &wire.Search{Placeholder: t.search, Value: clipText(st.Query, maxQueryChars), Action: wire.Action{ID: "search"}}}
 
 	collectionsTruncated := false
 	if collections, err := c.collections(ctx); err == nil {
@@ -166,7 +279,7 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 			}
 			seenCol[col.ID] = true
 			validCols++
-			title := strings.TrimSpace(col.Name)
+			title := redactInline(strings.TrimSpace(col.Name), token)
 			if title == "" {
 				title = "#" + strconv.FormatInt(col.ID, 10)
 			}
@@ -186,9 +299,10 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 	}
 
 	section := wire.Section{Items: []wire.Component{{
-		Type: wire.ComponentButton, Title: t.save, Action: &wire.Action{ID: "save-form", Push: &wire.Push{State: ext.EncodeState(pageState{Mode: "save", DraftID: randomID()}), Title: t.save}},
+		Type: wire.ComponentButton, Title: t.save, Action: &wire.Action{ID: "save-form", Push: &wire.Push{State: encodeState(pageState{Mode: "save", DraftID: randomID()}), Title: t.save}},
 	}}}
 	seenLinks := map[int64]bool{}
+	loaded := make([]link, 0, min(len(items), maxViewLinks))
 	rendered := 0
 	droppedValid := false
 	for _, item := range items {
@@ -196,14 +310,29 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 			continue
 		}
 		seenLinks[item.ID] = true
-		if rendered >= maxViewLinks {
+		if len(loaded) >= maxViewLinks {
 			// A valid unique row exists beyond the view budget. Remember it even
 			// when the server reports no next page, so the footer discloses the
 			// drop instead of silently hiding it.
 			droppedValid = true
 			continue
 		}
-		section.Items = append(section.Items, wire.Component{Type: wire.ComponentRow, Key: "link-" + strconv.FormatInt(item.ID, 10), Title: clipText(linkTitle(item), 2000), Subtitle: clipText(item.URL, 2000), Action: &wire.Action{ID: "detail", Values: map[string]string{"id": strconv.FormatInt(item.ID, 10)}}})
+		loaded = append(loaded, item)
+		if st.Tag != "" && !bookmarkHasTag(item, st.Tag, token) {
+			continue
+		}
+		idStr := strconv.FormatInt(item.ID, 10)
+		rowAction := &wire.Action{ID: "detail", Values: map[string]string{"id": idStr}}
+		if r != nil && r.UIVersion < minActionValuesUIVersion {
+			rowAction = &wire.Action{ID: detailActionPrefix + idStr, Values: map[string]string{"id": idStr}}
+		}
+		section.Items = append(section.Items, wire.Component{
+			Type:     wire.ComponentRow,
+			Key:      "link-" + idStr,
+			Title:    clipText(linkTitleFor(item, token), 2000),
+			Subtitle: clipText(displayURLSubtitle(item.URL, token), 2000),
+			Action:   rowAction,
+		})
 		rendered++
 	}
 
@@ -212,26 +341,28 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 	shown := rendered
 	atPageCap := pagesWanted >= maxSearchPages
 	hardCut := droppedValid || (serverMore && (atPageCap || shown >= maxViewLinks))
-	moreOffered := serverMore && !atPageCap && shown < maxViewLinks
+	moreOffered := serverMore && !atPageCap && shown < maxViewLinks && len(loaded) < maxViewLinks
 
 	switch {
 	case shown > 0:
 		section.Title = fmt.Sprintf(t.results, shown)
 	case serverMore:
-		// Every fetched row was filtered out (invalid or duplicate) while the
-		// server still has more; use a count-free message rather than "0".
+		// Every fetched row was filtered out (invalid, duplicate or tag) while
+		// the server still has more; use a count-free message rather than "0".
 		section.Title = t.links
 	default:
 		section.Title = fmt.Sprintf(t.results, 0)
 	}
 	if shown == 0 {
 		title := t.noLinks
-		if serverMore {
+		if st.Tag != "" {
+			title = t.noTagBookmarks
+		} else if serverMore {
 			title = t.listFiltered
 		}
-		section.Items = append(section.Items, wire.Component{Type: wire.ComponentEmpty, Title: title})
+		section.Items = append(section.Items, emptyComponent(r, title))
 	}
-	if moreOffered {
+	if moreOffered && fullState != "" && len(fullState) <= wire.StateMost {
 		section.More = &wire.More{Title: t.more, Action: wire.Action{ID: "more"}}
 	}
 
@@ -247,6 +378,9 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 		section.Footer = clipText(strings.Join(footers, "\n"), 1800)
 	}
 	v.Sections = []wire.Section{section}
+	if tagSection := listTagSection(r, t, loaded, st.Tag, shown, token); tagSection != nil {
+		v.Sections = append(v.Sections, *tagSection)
+	}
 	return v, nil
 }
 
@@ -262,38 +396,314 @@ const (
 	maxDescriptionItems = 80
 )
 
+func fitsSegmentedTitle(s string) bool {
+	return utf8.RuneCountInString(s) <= 12
+}
+
+// listTagSection builds the bounded popular-tag filter controls. On UI version
+// 2 and newer it uses one segmented control (all tags plus up to four tags)
+// when every choice title fits the segmented 12-character limit; older apps
+// and labels that would be truncated get buttons whose action id carries the
+// tag. The section is appended after the bookmark list so the list stays the
+// first section.
+func listTagSection(r *ext.UIRequest, t *texts, loaded []link, active string, matched int, token string) *wire.Section {
+	var popular []tagStat
+	for _, ts := range aggregateSafeTags(loaded, token) {
+		popular = append(popular, ts)
+		if len(popular) >= maxQuickTags {
+			break
+		}
+	}
+	if len(popular) == 0 && active == "" {
+		return nil
+	}
+	sec := &wire.Section{Title: t.tagFilter}
+	if active != "" {
+		displayActive := clipText(redactInline(active, token), maxTagRunes)
+		sec.Items = append(sec.Items, wire.Component{
+			Type: wire.ComponentText, Style: wire.TextStyleSecondary,
+			Text: clipText(fmt.Sprintf(t.activeTag, displayActive, matched), 1800),
+		})
+	}
+	if len(popular) > 0 {
+		activeValue := tagAllValue
+		if active != "" {
+			activeValue = active
+		}
+		segmented := r != nil && r.UIVersion >= minSegmentedUIVersion &&
+			fitsSegmentedTitle(t.allTags) && (active == "" || fitsSegmentedTitle(active))
+		if segmented {
+			for _, ts := range popular {
+				if !fitsSegmentedTitle(ts.Name) {
+					segmented = false
+					break
+				}
+			}
+		}
+		if segmented {
+			choices := []wire.Choice{{Value: tagAllValue, Title: t.allTags}}
+			activeIn := active == ""
+			for _, ts := range popular {
+				if len(choices) >= 5 {
+					break
+				}
+				value := ts.Name
+				if active != "" && foldKey(ts.Name) == foldKey(active) {
+					value = active
+					activeIn = true
+				}
+				choices = append(choices, wire.Choice{Value: value, Title: ts.Name})
+			}
+			if active != "" && !activeIn {
+				if len(choices) >= 5 {
+					choices = choices[:4]
+				}
+				choices = append(choices, wire.Choice{Value: activeValue, Title: active})
+			}
+			sec.Items = append(sec.Items, wire.Component{Type: wire.ComponentSegmented, Name: "tag", Choices: choices, Value: activeValue, Action: &wire.Action{ID: "tag"}})
+		} else {
+			for _, ts := range popular {
+				actionID := tagActionPrefix + ts.Name
+				if utf8.RuneCountInString(actionID) > 128 {
+					continue
+				}
+				sec.Items = append(sec.Items, wire.Component{
+					Type: wire.ComponentButton, Title: clipText(redactInline(ts.Name, token), 200),
+					Action: &wire.Action{ID: actionID, Values: map[string]string{"tag": ts.Name}},
+				})
+			}
+		}
+	}
+	if active != "" {
+		sec.Items = append(sec.Items, wire.Component{Type: wire.ComponentButton, Title: t.clearTag, Action: &wire.Action{ID: "clear-tag"}})
+	}
+	return sec
+}
+
+// tagActionValue decodes a tag filter action value. Empty or the all-tags
+// sentinel clears the filter; any other value is validated as a tag.
+func tagActionValue(raw string) (string, bool) {
+	if raw == "" || raw == tagAllValue {
+		return "", true
+	}
+	return normalizeTagFilter(raw)
+}
+
+func hasMarkdownContent(item link, highlights []highlight) bool {
+	if strings.TrimSpace(cleanMultilineText(item.Note)) != "" {
+		return true
+	}
+	for _, h := range highlights {
+		if strings.TrimSpace(cleanMultilineText(h.Text)) != "" || strings.TrimSpace(cleanMultilineText(h.Note)) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+type markdownExport struct {
+	Text       string
+	Shown      int
+	Total      int
+	Truncated  bool
+	HasContent bool
+}
+
+// buildMarkdownExport renders the bookmark title, a safe https link, the
+// optional personal note and each whole highlight as a blockquote with its
+// optional note. Control characters, BiDi overrides and invisible format
+// characters are removed, credentials are redacted without flattening line
+// breaks, and highlight blocks are added only when the whole block fits
+// within maxMarkdownBytes and maxMarkdownRunes.
+func buildMarkdownExport(item link, highlights []highlight, t *texts, token string) markdownExport {
+	title := strings.TrimSpace(linkTitleFor(item, token))
+	if title == "" {
+		title = t.links
+	}
+	title = clipRunesBytes(title, maxMarkdownTitleRunes, maxMarkdownTitleBytes)
+	var b strings.Builder
+	b.WriteString("# ")
+	b.WriteString(title)
+	b.WriteString("\n\n")
+	if linkURL, ok := safeHTTPSURL(item.URL, token); ok && len(linkURL) <= maxMarkdownURLBytes {
+		if b.Len()+len(linkURL)+2 <= maxMarkdownBytes && utf8.RuneCountInString(b.String())+utf8.RuneCountInString(linkURL)+2 <= maxMarkdownRunes {
+			b.WriteString(linkURL)
+			b.WriteString("\n\n")
+		}
+	}
+	noteWritten := false
+	note := strings.TrimSpace(redactMultiline(item.Note, token))
+	if note != "" {
+		const prefix, suffix = "Note: ", "\n\n"
+		remainingBytes := maxMarkdownBytes - b.Len() - len(prefix) - len(suffix)
+		remainingRunes := maxMarkdownRunes - utf8.RuneCountInString(b.String()) - utf8.RuneCountInString(prefix) - utf8.RuneCountInString(suffix)
+		noteRunes := min(maxMarkdownNoteRunes, remainingRunes)
+		noteBytes := min(maxMarkdownNoteBytes, remainingBytes)
+		if clipped := clipMarkdownNote(note, noteRunes, noteBytes); clipped != "" {
+			b.WriteString(prefix)
+			b.WriteString(clipped)
+			b.WriteString(suffix)
+			noteWritten = true
+		}
+	}
+	var blocks []string
+	for _, h := range highlights {
+		content := strings.TrimSpace(redactMultiline(h.Text, token))
+		note := strings.TrimSpace(redactMultiline(h.Note, token))
+		if content == "" && note == "" {
+			continue
+		}
+		blocks = append(blocks, highlightBlock(content, note))
+	}
+	out := b.String()
+	shown := 0
+	for _, block := range blocks {
+		if len(out)+len(block) > maxMarkdownBytes || utf8.RuneCountInString(out)+utf8.RuneCountInString(block) > maxMarkdownRunes {
+			break
+		}
+		out += block
+		shown++
+	}
+	return markdownExport{
+		Text:       strings.TrimRight(out, "\n"),
+		Shown:      shown,
+		Total:      len(blocks),
+		Truncated:  shown < len(blocks),
+		HasContent: noteWritten || len(blocks) > 0,
+	}
+}
+
+// highlightBlock formats one whole highlight as a Markdown blockquote followed
+// by its optional note.
+func highlightBlock(content, note string) string {
+	var b strings.Builder
+	if content != "" {
+		lines := strings.Split(content, "\n")
+		for len(lines) > 0 && strings.TrimSpace(lines[0]) == "" {
+			lines = lines[1:]
+		}
+		for len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" {
+			lines = lines[:len(lines)-1]
+		}
+		for _, line := range lines {
+			line = strings.TrimRight(line, " \t")
+			if line == "" {
+				b.WriteString(">\n")
+			} else {
+				b.WriteString("> ")
+				b.WriteString(line)
+				b.WriteString("\n")
+			}
+		}
+	}
+	if note != "" {
+		if content != "" {
+			b.WriteString("\n")
+		}
+		b.WriteString("Note: ")
+		b.WriteString(note)
+		b.WriteString("\n")
+	}
+	b.WriteString("\n")
+	return b.String()
+}
+
+// clipMarkdownNote clips a bookmark note to the given rune and byte caps and
+// appends an ellipsis when anything is cut.
+func clipMarkdownNote(note string, maxRunes, maxBytes int) string {
+	if maxRunes <= 0 || maxBytes <= 0 {
+		return ""
+	}
+	if utf8.RuneCountInString(note) <= maxRunes && len(note) <= maxBytes {
+		return note
+	}
+	const ellipsis = "…"
+	limitRunes := maxRunes - utf8.RuneCountInString(ellipsis)
+	limitBytes := maxBytes - len(ellipsis)
+	if limitRunes <= 0 || limitBytes <= 0 {
+		return clipRunesBytes(note, maxRunes, maxBytes)
+	}
+	clipped := clipRunesBytes(note, limitRunes, limitBytes)
+	if clipped == "" {
+		return ""
+	}
+	return clipped + ellipsis
+}
+
+// emptyComponent draws an empty state with ComponentEmpty on UI version 3 and
+// newer, and as secondary text on older apps.
+func emptyComponent(r *ext.UIRequest, title string) wire.Component {
+	if r != nil && r.UIVersion >= minEmptyUIVersion {
+		return wire.Component{Type: wire.ComponentEmpty, Title: clipText(title, 1800)}
+	}
+	return wire.Component{Type: wire.ComponentText, Text: clipText(title, 1800), Style: wire.TextStyleSecondary}
+}
+
+// markdownComponent draws the Markdown export with ComponentCode on UI version
+// 4 and newer, and as code-styled text on older apps.
+func markdownComponent(r *ext.UIRequest, text string) wire.Component {
+	if r != nil && r.UIVersion >= minCodeUIVersion {
+		return wire.Component{Type: wire.ComponentCode, Language: "markdown", Text: text}
+	}
+	return wire.Component{Type: wire.ComponentText, Text: text, Style: wire.TextStyleCode}
+}
+
 func detailView(r *ext.UIRequest, st pageState, item link, highlights []highlight) *wire.View {
-	t := textsFor(r.Locale)
+	return detailViewWithToken(r, st, item, highlights, "")
+}
+
+func detailViewWithToken(r *ext.UIRequest, st pageState, item link, highlights []highlight, token string) *wire.View {
+	locale := ""
+	if r != nil {
+		locale = r.Locale
+	}
+	t := textsFor(locale)
+	md := buildMarkdownExport(item, highlights, t, token)
+	if !md.HasContent {
+		st.ShowMarkdown = false
+	}
 	items := []wire.Component{}
-	if httpsLink(item.URL) {
-		items = append(items, wire.Component{Type: wire.ComponentLink, Title: t.open, URL: item.URL})
+	title := clipText(linkTitleFor(item, token), 2000)
+	if linkURL, ok := safeHTTPSURL(item.URL, token); ok {
+		items = append(items, wire.Component{Type: wire.ComponentLink, Title: t.open, URL: linkURL})
 	}
-	if item.Collection != nil && strings.TrimSpace(item.Collection.Name) != "" {
-		items = append(items, wire.Component{Type: wire.ComponentText, Text: clipText(strings.TrimSpace(item.Collection.Name), wire.StringMost), Style: wire.TextStyleSecondary})
+	if item.Collection != nil {
+		if name := clipText(redactInline(item.Collection.Name, token), wire.StringMost); name != "" {
+			items = append(items, wire.Component{Type: wire.ComponentText, Text: name, Style: wire.TextStyleSecondary})
+		}
 	}
-	items = append(items, wire.Component{Type: wire.ComponentButton, Title: t.archive, Action: &wire.Action{ID: "archive", Confirm: t.archive + "\n" + clipText(linkTitle(item), 500)}})
+	items = append(items, wire.Component{Type: wire.ComponentButton, Title: t.archive, Action: &wire.Action{ID: "archive", Confirm: t.archive + "\n" + clipText(title, 500)}})
+	if md.HasContent {
+		mdTitle := t.showMarkdown
+		if st.ShowMarkdown {
+			mdTitle = t.hideMarkdown
+		}
+		items = append(items, wire.Component{Type: wire.ComponentButton, Title: mdTitle, Action: &wire.Action{ID: "markdown"}})
+	}
 	items = append(items, wire.Component{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "back"}})
-	v := &wire.View{Title: clipText(linkTitle(item), 2000), State: ext.EncodeState(st), Sections: []wire.Section{{Title: t.read, Items: items}}}
+	v := &wire.View{Title: title, State: encodeState(st), Sections: []wire.Section{{Title: t.read, Items: items}}}
 	used := len(items)
-	if item.Note != "" {
-		note := capComponents(textComponents(item.Note), maxNoteItems)
-		if len(note) > 0 {
-			used += len(note)
-			v.Sections = append(v.Sections, wire.Section{Title: t.note, Items: note})
+	if st.ShowMarkdown && md.HasContent {
+		mdItems := []wire.Component{markdownComponent(r, md.Text)}
+		if md.Truncated {
+			mdItems = append(mdItems, wire.Component{Type: wire.ComponentText, Style: wire.TextStyleSecondary, Text: clipText(fmt.Sprintf(t.markdownTruncated, md.Shown, md.Total), 1800)})
 		}
+		v.Sections = append(v.Sections, wire.Section{Title: t.markdownTitle, Items: mdItems})
+		used += len(mdItems)
 	}
-	if item.Description != "" {
-		desc := capComponents(textComponents(item.Description), maxDescriptionItems)
-		if len(desc) > 0 {
-			used += len(desc)
-			v.Sections = append(v.Sections, wire.Section{Title: t.read, Items: desc})
-		}
+	if note := capComponents(textComponents(redactMultiline(item.Note, token)), maxNoteItems); len(note) > 0 {
+		used += len(note)
+		v.Sections = append(v.Sections, wire.Section{Title: t.note, Items: note})
+	}
+	if desc := capComponents(textComponents(redactMultiline(item.Description, token)), maxDescriptionItems); len(desc) > 0 {
+		used += len(desc)
+		v.Sections = append(v.Sections, wire.Section{Title: t.read, Items: desc})
 	}
 	if len(highlights) > 0 {
 		section := wire.Section{Title: t.highlights}
 		for _, h := range highlights {
-			section.Items = append(section.Items, textComponents(h.Text)...)
-			section.Items = append(section.Items, textComponents(h.Note)...)
+			section.Items = append(section.Items, textComponents(redactMultiline(h.Text, token))...)
+			section.Items = append(section.Items, textComponents(redactMultiline(h.Note, token))...)
 		}
 		section.Items = capComponents(section.Items, maxViewItems-used)
 		if len(section.Items) > 0 {
@@ -318,7 +728,7 @@ func capComponents(items []wire.Component, n int) []wire.Component {
 
 func saveView(r *ext.UIRequest, st pageState) *wire.View {
 	t := textsFor(r.Locale)
-	return &wire.View{Title: t.save, State: ext.EncodeState(st), Sections: []wire.Section{{Items: []wire.Component{
+	return &wire.View{Title: t.save, State: encodeState(st), Sections: []wire.Section{{Items: []wire.Component{
 		{Type: wire.ComponentField, Kind: "text", Name: "url", Label: "URL", Placeholder: "https://example.com/article"},
 		{Type: wire.ComponentButton, Title: t.review, Action: &wire.Action{ID: "review-save", Submit: true}},
 	}}}}
@@ -326,7 +736,7 @@ func saveView(r *ext.UIRequest, st pageState) *wire.View {
 
 func reviewSaveView(r *ext.UIRequest, st pageState) *wire.View {
 	t := textsFor(r.Locale)
-	return &wire.View{Title: t.review, State: ext.EncodeState(st), Sections: []wire.Section{{Items: []wire.Component{
+	return &wire.View{Title: t.review, State: encodeState(st), Sections: []wire.Section{{Items: []wire.Component{
 		{Type: wire.ComponentText, Text: clipText(st.SaveURL, 2000)},
 		{Type: wire.ComponentButton, Title: t.confirm, Action: &wire.Action{ID: "save", Confirm: t.save + "\n" + st.SaveURL}},
 	}}}}
@@ -335,18 +745,41 @@ func reviewSaveView(r *ext.UIRequest, st pageState) *wire.View {
 // linkTitle is what a link is called: its name, else its description, else its address, as Linkwarden shows it. A link
 // not named yet, or from a page without a title, has an empty name, and a row needs a title.
 func linkTitle(item link) string {
-	for _, s := range []string{item.Name, item.Description, item.URL} {
-		if s = strings.TrimSpace(s); s != "" {
-			return s
-		}
+	return linkTitleFor(item, "")
+}
+
+// linkTitleFor redacts and cleans the title and omits credential-bearing URL
+// fallbacks, using the numeric ID instead.
+func linkTitleFor(item link, token string) string {
+	if name := redactInline(item.Name, token); name != "" {
+		return name
+	}
+	if desc := redactInline(item.Description, token); desc != "" {
+		return desc
+	}
+	if raw := cleanInlineText(item.URL); raw != "" && redactSecrets(raw, token) == raw {
+		return raw
 	}
 	return "#" + strconv.FormatInt(item.ID, 10)
 }
 
+// displayURLSubtitle shows a bookmark address only when it carries no
+// credentials or secret that redaction would change.
+func displayURLSubtitle(raw, token string) string {
+	cleaned := cleanInlineText(raw)
+	if strings.TrimSpace(cleaned) == "" {
+		return ""
+	}
+	if redactSecrets(cleaned, token) != cleaned {
+		return ""
+	}
+	return cleaned
+}
+
 // httpsLink reports whether a link component can carry raw: the view check refuses the whole view for any other.
 func httpsLink(raw string) bool {
-	u, err := url.Parse(raw)
-	return err == nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil
+	_, ok := safeHTTPSURL(raw, "")
+	return ok
 }
 
 func textComponents(text string) []wire.Component {
