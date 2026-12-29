@@ -83,7 +83,7 @@ func (it Item) taggingChanged(old *Item) bool {
 		contentChanged = it.contentSum != old.contentSum || it.BodyHash != old.BodyHash || it.BodyBytes != old.BodyBytes
 	}
 	return it.Title != old.Title || contentChanged || it.BodyState != old.BodyState || !it.At.Equal(old.At) ||
-		taggingSignalUpgrade(it.Signals, old.Signals)
+		it.Where != old.Where || taggingSignalUpgrade(it.Signals, old.Signals)
 }
 
 // taggingSignalUpgrade reports a newly added signal that changes how the item concerns the owner. Viewed-only

@@ -21,9 +21,10 @@ sys.path.insert(0, os.path.join(ROOT, "src"))
 UPSTREAM = os.environ.get("LARKX_UPSTREAM", "")
 DEPS = os.environ.get("LARKX_DEPS", "")
 
-from larkx_persona.real import (PinPreparationError, RateLimitedError, RealBackend, SendPreparationError,
-                               SendRejectedError, mention_parts, mute_state, normalize_at_all_text,
-                               parse_markdown_rich_text)
+from larkx_persona.real import (
+    Expired, PinPreparationError, RateLimitedError, RealBackend, SendPreparationError, SendRejectedError,
+    mention_parts, mute_state, normalize_at_all_text, parse_markdown_rich_text,
+)
 
 
 class OutboundMarkdownTest(unittest.TestCase):
@@ -1054,6 +1055,145 @@ class _WsClient:
     def is_thread_chat(self, chat):
         self.thread_queries.append(str(chat))
         return bool(self.thread_chats.get(chat, False))
+
+
+class CalendarEventsTest(unittest.TestCase):
+    """The calendar read on the real backend, over a fake LarkAgentX client."""
+
+    def backend(self):
+        backend = RealBackend(ROOT, "", "test")
+        backend._client = mock.Mock()
+        backend._lark = mock.Mock(AuthExpired=type("AuthExpired", (Exception,), {}))
+        return backend
+
+    @staticmethod
+    def instances():
+        return [
+            {"id": "i2", "eventRefId": "e2", "calendarId": "cal1", "beginTime": 1700007200, "endTime": 1700010800},
+            {"id": "i1", "eventRefId": "e1", "calendarId": "cal1", "beginTime": 1700003600, "endTime": 1700007200},
+            {"id": "i3", "eventRefId": "e3", "calendarId": "cal1", "beginTime": 1700010800, "endTime": 1700014400},
+            {"id": "i4", "eventRefId": "e4", "calendarId": "cal1", "beginTime": 1700014400, "endTime": 1700018000},
+            {"id": "i5", "eventRefId": "e5", "calendarId": "cal1", "beginTime": 1700018000, "endTime": 1700021600},
+            {"id": "i6", "eventRefId": "e1", "calendarId": "cal1", "beginTime": 0},
+        ]
+
+    @staticmethod
+    def events():
+        return {
+            "e1": {"summary": "Sprint review", "isFree": False, "isDeleted": False, "isAllDay": False,
+                   "calendarId": "cal1", "start": 1690000000, "end": 1690003600, "url": ""},
+            "e2": {"summary": "One-on-one", "isFree": False, "isDeleted": False, "isAllDay": True,
+                   "calendarId": "cal1", "url": "https://calendar.example/event/e2"},
+            "e3": {"summary": "Focus time", "isFree": True, "isDeleted": False, "calendarId": "cal1"},
+            "e4": {"summary": "Old plan", "isFree": False, "isDeleted": True, "calendarId": "cal1"},
+            "e5": {"summary": "   ", "isFree": False, "isDeleted": False, "calendarId": "cal1"},
+        }
+
+    def test_busy_instances_with_a_calendar_name(self):
+        backend = self.backend()
+        backend._client.api.side_effect = [
+            {"calendars": [
+                {"id": "cal1", "summary": " Work "},
+                {"id": "cal2", "summary": "Gone", "isDeleted": True},
+                {"id": "cal3", "summary": "Duplicate", "isDeleted": False},
+                {"id": "cal3", "summary": "Duplicate again", "isDeleted": False},
+            ]},
+            {"calendarEventInstance": self.instances(), "events": self.events()},
+        ]
+        events = backend.calendar_events(1700000000, 1700600000, 200)
+        self.assertEqual([e["id"] for e in events], ["i1", "i2"])
+        first = events[0]
+        self.assertEqual(first["ref"], "e1")
+        self.assertEqual(first["calendar_id"], "cal1")
+        self.assertEqual(first["calendar"], "Work")
+        self.assertEqual(first["title"], "Sprint review")
+        self.assertEqual(first["start"], 1700003600, "the instance's start, not the series'")
+        self.assertEqual(first["end"], 1700007200)
+        self.assertFalse(first["all_day"])
+        self.assertEqual(first["url"], "")
+        self.assertTrue(events[1]["all_day"])
+        self.assertEqual(events[1]["url"], "https://calendar.example/event/e2")
+        self.assertEqual(backend._client.api.call_args_list, [
+            mock.call("calendars.ListCalendarListRequest", {}),
+            mock.call("calendarevents.QueryInstanceRequest", {
+                "calendarIds": ["cal1", "cal3"], "startTime": 1700000000, "endTime": 1700600000,
+                "needsBriefEvents": True,
+            }),
+        ])
+        self.assertNotIn("i3", [e["id"] for e in events], "a free event is not work on the calendar")
+        self.assertNotIn("i4", [e["id"] for e in events], "a deleted event is gone")
+        self.assertNotIn("i5", [e["id"] for e in events], "an event without a summary has nothing to show")
+        self.assertNotIn("i6", [e["id"] for e in events], "an instance without a start is skipped")
+
+    def test_newest_first_limit_and_dict_instances(self):
+        backend = self.backend()
+        backend._client.api.side_effect = [
+            {"calendars": [{"id": "cal1", "summary": "Work"}]},
+            {"calendarEventInstance": {"a": self.instances()[0], "b": self.instances()[1]},
+             "events": self.events()},
+        ]
+        events = backend.calendar_events(1700000000, 1700600000, 1, order="newest")
+        self.assertEqual([e["id"] for e in events], ["i2"])
+        self.assertEqual(events[0]["calendar"], "Work")
+
+    def test_the_calendar_list_is_followed_past_its_first_page(self):
+        backend = self.backend()
+        backend._client.api.side_effect = [
+            {"calendars": [{"id": "cal3", "summary": "Team"}], "syncToken": "tok-1", "requireMore": True},
+            {"calendars": [{"id": "cal1", "summary": "Work"}], "syncToken": "tok-2", "requireMore": False},
+            {"calendarEventInstance": [self.instances()[1]], "events": self.events()},
+        ]
+        events = backend.calendar_events(1700000000, 1700600000, 200)
+        self.assertEqual(events[0]["calendar"], "Work")
+        self.assertEqual(backend._client.api.call_args_list[:2], [
+            mock.call("calendars.ListCalendarListRequest", {}),
+            mock.call("calendars.ListCalendarListRequest", {"syncToken": "tok-1"}),
+        ])
+        self.assertEqual(backend._client.api.call_args_list[2].args[1]["calendarIds"], ["cal3", "cal1"])
+
+    def test_a_repeated_sync_token_ends_the_pages_and_ten_pages_are_the_cap(self):
+        backend = self.backend()
+        backend._client.api.side_effect = [
+            {"calendars": [{"id": "cal1", "summary": "Work"}], "syncToken": "tok-1", "requireMore": True},
+            {"calendars": [{"id": "cal2", "summary": "Team"}], "syncToken": "tok-1", "requireMore": True},
+            {"calendarEventInstance": [], "events": {}},
+        ]
+        self.assertEqual(backend.calendar_events(1700000000, 1700600000, 200), [])
+        self.assertEqual(backend._client.api.call_args_list[:2], [
+            mock.call("calendars.ListCalendarListRequest", {}),
+            mock.call("calendars.ListCalendarListRequest", {"syncToken": "tok-1"}),
+        ])
+        self.assertEqual(backend._client.api.call_args_list[2].args[0], "calendarevents.QueryInstanceRequest")
+
+        backend = self.backend()
+        pages = [{"calendars": [{"id": "cal%d" % (i % 10), "summary": "C"}], "syncToken": "tok-%d" % i,
+                  "requireMore": True} for i in range(1, 13)]
+        backend._client.api.side_effect = pages + [{"calendarEventInstance": [], "events": {}}]
+        backend.calendar_events(1700000000, 1700600000, 200)
+        list_calls = [c for c in backend._client.api.call_args_list
+                      if c.args[0] == "calendars.ListCalendarListRequest"]
+        self.assertEqual(len(list_calls), 10)
+        self.assertEqual(len(backend._client.api.call_args_list), 11, "the query follows the tenth page")
+
+    def test_no_calendars_asks_for_nothing(self):
+        backend = self.backend()
+        backend._client.api.return_value = {"calendars": [{"id": "cal2", "summary": "Gone", "isDeleted": True}]}
+        self.assertEqual(backend.calendar_events(1700000000, 1700600000, 200), [])
+        backend._client.api.assert_called_once_with("calendars.ListCalendarListRequest", {})
+
+    def test_api_errors_stay_typed(self):
+        backend = self.backend()
+        response = mock.Mock(status_code=429, headers={"Retry-After": "2"})
+        error = RuntimeError("429 rate limit")
+        error.response = response
+        backend._client.api.side_effect = error
+        with self.assertRaises(RateLimitedError):
+            backend.calendar_events(1, 2)
+
+        backend = self.backend()
+        backend._client.api.side_effect = backend._lark.AuthExpired("session expired")
+        with self.assertRaises(Expired):
+            backend.calendar_events(1, 2)
 
 
 class DocTitlesAndThreadCountsTest(unittest.TestCase):

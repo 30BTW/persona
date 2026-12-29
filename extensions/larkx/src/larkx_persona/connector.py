@@ -3,6 +3,7 @@ LarkAgentX, so the whole of it runs against a fixture backend in the tests."""
 import base64
 import errno
 import hashlib
+import inspect
 import json
 import os
 import queue
@@ -12,7 +13,8 @@ import socket
 import sqlite3
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from . import calendar_card, feed, outbound, transport
 from .agent_trusted import (
@@ -87,6 +89,14 @@ HISTORY_PAGE_DEFAULT = 50
 HISTORY_PAGE_MOST = 200
 HISTORY_CHATS_CACHE_SECONDS = 60
 SNAPSHOT_CHATS_MOST = 20
+# Knowledge-base calendar items (all kind events): busy occurrences from yesterday through 8 days ahead, and the
+# latest occurrences from the 90 days behind that.
+CALENDAR_EVENTS_BEHIND_HOURS = 24
+CALENDAR_EVENTS_AHEAD_DAYS = 8
+CALENDAR_EVENTS_MOST = 200
+CALENDAR_MEETINGS_DAYS = 90
+CALENDAR_MEETINGS_MOST = 30
+_UNSAFE_KB_ID = re.compile(r"[^A-Za-z0-9._-]")
 RECALL_WINDOW_SECONDS = 86400
 RECALL_ACTIONS = frozenset(("larkx_send", "larkx_send_dm", "inbox.reply", "channel.send", "outbound.send"))
 CHAT_KINDS = frozenset(("dm", "group", "bot", "official", "system"))
@@ -297,6 +307,12 @@ TOOLS = [
          "url": {"type": "string", "description": "Full Feishu / Lark document link (https://<tenant>.feishu.cn/docx/... or /wiki/... or /docs/...)."},
          "max_chars": {"type": "integer", "minimum": 500, "maximum": 40000, "description": "Maximum Markdown characters to return (default 12000)."}},
          "required": ["url"]}},
+    {"name": "larkx_calendar_events", "description": "Read the calendar's events in a window, oldest first: id, title, start, end, all-day and the event's link. Defaults to the next 7 days.",
+     "input_schema": {"type": "object", "properties": {
+         "start": {"type": "string", "description": "Optional window start, YYYY-MM-DD or RFC3339 (default: now)."},
+         "end": {"type": "string", "description": "Optional window end, YYYY-MM-DD or RFC3339 (default: start plus days)."},
+         "days": {"type": "integer", "minimum": 1, "maximum": 90, "description": "How many days from start when end is not given (default 7)."},
+         "limit": {"type": "integer", "minimum": 1, "maximum": 500}}}},
     {"name": "larkx_thread", "description": "Read replies inside a Feishu topic or thread (fetches missing replies from Feishu by thread id or root message id).",
      "input_schema": {"type": "object", "properties": {
          "chat": {"type": "string", "description": "The chat id."},
@@ -358,6 +374,77 @@ def rfc3339(at):
 
 def local_time(at):
     return datetime.fromtimestamp(at).strftime("%m-%d %H:%M")
+
+
+def normalize_timezone(value):
+    """The hub's time zone (canonical timezone name from `hub.timezone`), or None to use local time when absent or unknown."""
+    if not isinstance(value, str):
+        return None
+    name = value.strip()
+    if not name:
+        return None
+    try:
+        return ZoneInfo(name)
+    except (KeyError, ValueError, OSError):
+        return None
+
+
+def _parse_when(value, tz=None):
+    """A tool's date: a day (YYYY-MM-DD, the day's start in the hub's time zone) or a full time (RFC3339)."""
+    text = str(value).strip()
+    if not text:
+        return None
+    normalized = text[:-1] + "+00:00" if text.endswith(("Z", "z")) else text
+    try:
+        when = datetime.fromisoformat(normalized)
+        if when.tzinfo is not None:
+            return when
+    except ValueError:
+        pass
+    try:
+        day = datetime.strptime(text, "%Y-%m-%d")
+    except ValueError:
+        return None
+    return day.replace(tzinfo=tz) if tz is not None else day.astimezone()
+
+
+def _when_label(at, all_day, tz=None):
+    """An event's time as a reader says it: the day for an all-day event, the hub's local time otherwise."""
+    if at <= 0:
+        return ""
+    when = datetime.fromtimestamp(at, tz) if tz is not None else datetime.fromtimestamp(at).astimezone()
+    if all_day:
+        return when.strftime("%Y-%m-%d")
+    label = when.isoformat(timespec="seconds")
+    return label[:-6] + "Z" if label.endswith("+00:00") else label
+
+
+def _kb_id(value):
+    """An id as the knowledge base's file names hold it (the hub's SafeID)."""
+    text = _UNSAFE_KB_ID.sub("_", str(value or "")).strip("._")
+    return text[:120]
+
+
+def _calendar_item(kind, ev):
+    """One calendar instance as the knowledge base's item: the instance's start and end, and its calendar as where."""
+    item = {
+        "kind": kind,
+        "id": _kb_id(ev.get("id")),
+        "title": str(ev.get("title") or "").strip(),
+    }
+    url = str(ev.get("url") or "").strip()
+    if url:
+        item["url"] = url
+    where = str(ev.get("calendar") or "").strip()
+    if where:
+        item["where"] = where
+    start = _parse_int(ev.get("start"))
+    end = _parse_int(ev.get("end"))
+    if start > 0:
+        item["at"] = rfc3339(start)
+        if end > start:
+            item["end_at"] = rfc3339(end)
+    return item
 
 
 SUPPORTED_LOCALES = ("zh-Hans", "en", "ja")
@@ -571,8 +658,11 @@ def _append_reply_suffix(raw, suffix):
 
 class Connector:
     def __init__(self, backend, store, hub, rules="", suffix="", prefix="", retention_days=KEEP_DAYS, command_threads=(),
-                 trusted_rules=(), *, guest_suffix="", locale=DEFAULT_LOCALE):
+                 trusted_rules=(), *, guest_suffix="", tz=None, locale=DEFAULT_LOCALE):
         self.backend = backend
+        # The user's time zone from the hub (`hub.timezone`); None keeps local time for date-only calendar input and
+        # displayed event times.
+        self.tz = normalize_timezone(tz)
         # The user's language from hub.locale at startup; localized human-facing copy (messaging notices) follows it.
         self.locale = normalize_locale(locale)
         # The user's own triage rules (setting triage_rules): handed over with every inbox item, the hub uses them
@@ -2853,6 +2943,8 @@ class Connector:
             return {"text": self._tool_doc_titles(args)}
         if name == "larkx_read_doc":
             return {"text": self._tool_read_doc(args)}
+        if name == "larkx_calendar_events":
+            return {"text": self._tool_calendar_events(args)}
         if name == "larkx_thread":
             return {"text": self._tool_thread(args)}
         if name == "larkx_read_state":
@@ -2955,6 +3047,7 @@ class Connector:
         unread = max(0, int(row.get("unread") or 0))
         last_pos = int(row.get("last_position") or 0)
         if last_pos <= 0:
+
             try:
                 last_pos = int((self.backend.chat_info(chat) or {}).get("last_position") or 0)
             except Exception:
@@ -3446,6 +3539,71 @@ class Connector:
         if "authority" in pm:
             out["permission"] = pm["authority"]
         return json.dumps(out, ensure_ascii=False)
+
+    def _refresh_tz(self):
+        """Pick up the hub's current time zone at a calendar operation boundary (hub.context); keep the last zone
+        when an older hub does not answer it."""
+        call = getattr(self.hub, "call", None)
+        if not callable(call):
+            return
+        try:
+            info = call("hub.context", {})
+        except Exception:
+            return
+        if isinstance(info, dict) and isinstance(info.get("timezone"), str):
+            self.tz = normalize_timezone(info["timezone"])
+
+    def _tool_calendar_events(self, args):
+        self._need_signed_in()
+        self._refresh_tz()
+        fn = getattr(self.backend, "calendar_events", None)
+        if not fn:
+            raise RpcError("当前飞书连接不支持读取日历。", "unavailable")
+        start = datetime.now(self.tz) if self.tz is not None else datetime.now().astimezone()
+        raw = str(args.get("start") or "").strip()
+        if raw:
+            when = _parse_when(raw, self.tz)
+            if when is None:
+                raise RpcError("start is not a date (YYYY-MM-DD) or a time (RFC3339): " + raw, "invalid_params")
+            start = when
+        end = start + timedelta(days=self._bounded_int(args.get("days"), 7, 1, 90))
+        raw = str(args.get("end") or "").strip()
+        if raw:
+            when = _parse_when(raw, self.tz)
+            if when is None:
+                raise RpcError("end is not a date (YYYY-MM-DD) or a time (RFC3339): " + raw, "invalid_params")
+            end = when
+        if end <= start:
+            raise RpcError("end must be after start.", "invalid_params")
+        limit = self._bounded_int(args.get("limit"), 100, 1, 500)
+        try:
+            events = fn(int(start.timestamp()), int(end.timestamp()), limit) or []
+        except RateLimitedError as e:
+            raise RpcError("飞书日历接口限流中，请稍后重试。", "rate_limited") from e
+        except Exception as e:
+            expired = getattr(self.backend, "Expired", None)
+            if isinstance(expired, type) and isinstance(e, expired):
+                raise RpcError("飞书登录已过期，请重新扫码登录。", "not_signed_in") from e
+            raise RpcError("The calendar did not answer; try again later.", "unavailable") from e
+        lines = []
+        for ev in events:
+            if not isinstance(ev, dict):
+                continue
+            all_day = bool(ev.get("all_day"))
+            line = "\t".join([
+                str(ev.get("id") or ""),
+                str(ev.get("title") or ""),
+                _when_label(_parse_int(ev.get("start")), all_day, self.tz),
+                _when_label(_parse_int(ev.get("end")), all_day, self.tz),
+            ])
+            calendar = str(ev.get("calendar") or "").strip()
+            if calendar:
+                line += "\t" + calendar
+            url = str(ev.get("url") or "").strip()
+            if url:
+                line += "\t" + url
+            lines.append(line)
+        return "\n".join(lines) or "No events in that window."
 
     def _tool_thread(self, args):
         chat = _required(args, "chat")
@@ -5086,48 +5244,121 @@ class Connector:
             out["more"] = False
         return out
 
-    # items (docs / wiki discovery for Persona knowledge base)
+    # items (docs / wiki / calendar discovery for Persona knowledge base)
 
     def items_list(self, _):
-        """Return recent Feishu cloud docs and Wiki items for Persona's knowledge base."""
+        """Return recent Feishu cloud docs, Wiki and calendar items for Persona's knowledge base."""
         if not self._signed_in:
             return {"items": []}
+        items = []
         search_fn = getattr(self.backend, "search_docs", None)
-        if not search_fn:
-            return {"items": []}
+        if search_fn:
+            try:
+                res = search_fn("", limit=30) or {}
+            except Exception as e:
+                self._log("listing doc items failed: %s" % type(e).__name__)
+                res = {}
+            me = str(self._account_id or "")
+            seen = set()
+            for h in res.get("hits") or []:
+                token = str(h.get("token") or "").strip()
+                title = str(h.get("title") or "").strip()
+                if not token or not title or token in seen:
+                    continue
+                seen.add(token)
+                entry = {
+                    "kind": "docs",
+                    "id": token,
+                    "title": title,
+                    "canonical_key": "feishu_doc:" + token,
+                }
+                if h.get("url"):
+                    entry["url"] = h["url"]
+                at = float(h.get("update_at") or h.get("last_open_at") or 0)
+                if at > 0:
+                    entry["at"] = rfc3339(at)
+                signals = []
+                if me and str(h.get("owner_id") or "") == me:
+                    signals.append("authored")
+                if float(h.get("last_open_at") or 0) > 0:
+                    signals.append("viewed")
+                if signals:
+                    entry["signals"] = signals
+                items.append(entry)
         try:
-            res = search_fn("", limit=30) or {}
+            items.extend(self._calendar_items())
         except Exception as e:
-            self._log("listing doc items failed: %s" % type(e).__name__)
-            return {"items": []}
-        me = str(self._account_id or "")
-        items, seen = [], set()
-        for h in res.get("hits") or []:
-            token = str(h.get("token") or "").strip()
-            title = str(h.get("title") or "").strip()
-            if not token or not title or token in seen:
-                continue
-            seen.add(token)
-            entry = {
-                "kind": "docs",
-                "id": token,
-                "title": title,
-                "canonical_key": "feishu_doc:" + token,
-            }
-            if h.get("url"):
-                entry["url"] = h["url"]
-            at = float(h.get("update_at") or h.get("last_open_at") or 0)
-            if at > 0:
-                entry["at"] = rfc3339(at)
-            signals = []
-            if me and str(h.get("owner_id") or "") == me:
-                signals.append("authored")
-            if float(h.get("last_open_at") or 0) > 0:
-                signals.append("viewed")
-            if signals:
-                entry["signals"] = signals
-            items.append(entry)
+            self._log("listing calendar items failed: %s" % type(e).__name__)
         return {"items": items}
+
+    def _calendar_items(self):
+        """Calendar items for the knowledge base: busy occurrences from yesterday through 8 days ahead, then the
+        latest occurrences from the 90 days behind. Every occurrence is emitted under the one stable kind "events",
+        because the hub keys its records by (kind, id): an occurrence that changed kind as it aged would otherwise
+        leave a second record behind forever.
+
+        Calendar problems never cost the docs items: each read soft-fails to no items and logs only the error type.
+        """
+        fn = getattr(self.backend, "calendar_events", None)
+        if not fn or not callable(fn):
+            return []
+        self._refresh_tz()
+        now = time.time()
+        from_ts = int(now - CALENDAR_EVENTS_BEHIND_HOURS * 3600)
+        ahead = int(now + CALENDAR_EVENTS_AHEAD_DAYS * 86400)
+        items, seen = [], set()
+        # Read both ends of the window: one answer alone would drop the other end of a busy calendar.
+        for order in ("oldest", "newest"):
+            try:
+                events = self._calendar_call(fn, from_ts, ahead, CALENDAR_EVENTS_MOST, order)
+            except Exception as e:
+                self._log("listing calendar events failed: %s" % type(e).__name__)
+                continue
+            for ev in events:
+                if not isinstance(ev, dict):
+                    continue
+                event_id = str(ev.get("id") or "").strip()
+                title = str(ev.get("title") or "").strip()
+                start = _parse_int(ev.get("start"))
+                if not event_id or not title or not _kb_id(event_id) or event_id in seen:
+                    continue
+                if start < from_ts or start >= ahead:
+                    continue
+                seen.add(event_id)
+                items.append(_calendar_item("events", ev))
+        meetings_from = int(now - CALENDAR_MEETINGS_DAYS * 86400)
+        try:
+            meetings = self._calendar_call(fn, meetings_from, from_ts, CALENDAR_MEETINGS_MOST, "newest")
+        except Exception as e:
+            self._log("listing calendar meetings failed: %s" % type(e).__name__)
+            meetings = []
+        for ev in meetings:
+            if not isinstance(ev, dict):
+                continue
+            event_id = str(ev.get("id") or "").strip()
+            title = str(ev.get("title") or "").strip()
+            start = _parse_int(ev.get("start"))
+            if not event_id or not title or not _kb_id(event_id):
+                continue
+            if start < meetings_from or start >= from_ts or event_id in seen:
+                continue
+            seen.add(event_id)
+            items.append(_calendar_item("events", ev))
+        return items
+
+    def _calendar_call(self, fn, start, end, limit, order):
+        """Ask the backend for one end of a window; older backends take no order and answer oldest first."""
+        if order == "newest":
+            accepts_order = False
+            try:
+                params = list(inspect.signature(fn).parameters.values())
+                accepts_order = any(p.name == "order" or p.kind == p.VAR_KEYWORD for p in params)
+            except (TypeError, ValueError):
+                pass
+            if accepts_order:
+                return fn(start, end, limit, order=order) or []
+            return list(reversed(fn(start, end, limit) or []))
+        return fn(start, end, limit) or []
 
     def items_doc_title(self, p):
         """Resolve a Feishu/Lark document or Wiki link title read-only."""

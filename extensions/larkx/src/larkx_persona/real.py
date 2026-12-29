@@ -980,6 +980,21 @@ def _pulled_messages(response):
     return items
 
 
+def _int_value(value):
+    """A calendar timestamp or limit as an int; bools and non-numbers count as zero."""
+    if isinstance(value, bool):
+        return 0
+    if isinstance(value, float):
+        try:
+            return int(value)
+        except (OverflowError, ValueError):
+            return 0
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
 def _i18n_text(value):
     """Text from an I18nVal (defaultVal, or its first non-empty i18nVals value) or an I18nText (defaultText)."""
     if not isinstance(value, dict):
@@ -2101,6 +2116,74 @@ class RealBackend:
         resp = self._api_call("usearch.UniversalSearchRequest", req)
         return parse_doc_search_response(resp, req.get("header"))
 
+    def calendar_events(self, start, end, limit=100, order="oldest"):
+        """The account's busy calendar events overlapping [start, end), oldest first (or newest first).
+
+        calendars.ListCalendarListRequest names every calendar the account can see (shared and subscribed ones too),
+        paged with syncToken/requireMore. calendarevents.QueryInstanceRequest answers the instances overlapping the
+        window and, in `events`, the event each instance belongs to; an instance's own times are the occurrence's,
+        unlike a recurring event's series start. Deleted, free and untitled entries are left out.
+        """
+        calendar_ids, names, sync_token = [], {}, ""
+        for _ in range(10):
+            params = {"syncToken": sync_token} if sync_token else {}
+            resp = self._api_call("calendars.ListCalendarListRequest", params) or {}
+            for cal in resp.get("calendars") or []:
+                if not isinstance(cal, dict) or cal.get("isDeleted"):
+                    continue
+                calendar_id = str(cal.get("id") or "")
+                if not calendar_id or calendar_id in names:
+                    continue
+                calendar_ids.append(calendar_id)
+                names[calendar_id] = str(cal.get("summary") or "").strip()
+            token = str(resp.get("syncToken") or "")
+            if not resp.get("requireMore") or not token or token == sync_token:
+                break
+            sync_token = token
+        if not calendar_ids:
+            return []
+        resp = self._api_call("calendarevents.QueryInstanceRequest", {
+            "calendarIds": calendar_ids,
+            "startTime": int(start),
+            "endTime": int(end),
+            "needsBriefEvents": True,
+        }) or {}
+        events = resp.get("events") or {}
+        if isinstance(events, list):
+            events = {str(e.get("id") or e.get("eventRefId") or ""): e for e in events if isinstance(e, dict)}
+        instances = resp.get("calendarEventInstance") or []
+        if isinstance(instances, dict):
+            instances = list(instances.values())
+        out = []
+        for inst in instances:
+            if not isinstance(inst, dict):
+                continue
+            event = events.get(str(inst.get("eventRefId") or "")) or {}
+            if not isinstance(event, dict) or event.get("isDeleted") or event.get("isFree"):
+                continue
+            title = str(event.get("summary") or "").strip()
+            begin = _int_value(inst.get("beginTime"))
+            instance_id = str(inst.get("id") or "")
+            if not title or not begin or not instance_id:
+                continue
+            calendar_id = str(inst.get("calendarId") or event.get("calendarId") or "")
+            out.append({
+                "id": instance_id,
+                "ref": str(inst.get("eventRefId") or ""),
+                "calendar_id": calendar_id,
+                "calendar": names.get(calendar_id, ""),
+                "title": title,
+                "start": begin,
+                "end": _int_value(inst.get("endTime")) or _int_value(event.get("end")),
+                "all_day": bool(event.get("isAllDay")),
+                "url": str(event.get("url") or ""),
+            })
+        out.sort(key=lambda e: e["start"], reverse=(order == "newest"))
+        try:
+            limit = max(0, int(limit))
+        except (TypeError, ValueError):
+            limit = 100
+        return out[:limit]
     def doc_titles(self, urls):
         """Titles of Feishu document links: {url: title}. Unknown or unreadable links are left out; a failure is an
         empty map, never an error."""

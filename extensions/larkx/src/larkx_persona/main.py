@@ -90,11 +90,13 @@ class Plugin:
             backend = self.make_backend(data_dir, config.get("region") or "feishu")
             hub = Hub(self.peer)
             hub_info = params.get("hub")
+            hub_timezone = hub_info.get("timezone") if isinstance(hub_info, dict) else None
             locale = normalize_locale(hub_info.get("locale") if isinstance(hub_info, dict) else None)
             self.connector = Connector(backend, Store(os.path.join(data_dir, "larkx.db")), hub,
                                        config.get("triage_rules") or "", config.get("agent_reply_suffix") or "",
                                        prefix, command_threads=command_threads,
-                                       guest_suffix=config.get("guest_dm_reply_suffix") or "", locale=locale)
+                                       guest_suffix=config.get("guest_dm_reply_suffix") or "",
+                                       tz=hub_timezone, locale=locale)
             self.connector.trusted_rules = trusted_rules
             self.connector.chat_filters = chat_filters
             if routes:

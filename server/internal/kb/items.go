@@ -145,7 +145,10 @@ func (e *Engine) ingestItems(ctx context.Context, source string, items []kbwire.
 					}
 				}
 			}
-			if !it.bodyChanged(old) && old.Revision == it.Revision && old.Source == it.Source && old.Title == it.Title && old.At.Equal(it.At) {
+			// A source that sends no revisions (revision 0) still delivers full snapshots: changed event end,
+			// link or calendar metadata must reach the stored item, not be skipped as unchanged.
+			if !it.bodyChanged(old) && old.Revision == it.Revision && old.Source == it.Source && old.Title == it.Title && old.At.Equal(it.At) &&
+				old.EndAt.Equal(it.EndAt) && old.URL == it.URL && old.Where == it.Where {
 				signals := kbwire.CanonicalSignals(it.Signals)
 				if !slices.Equal(kbwire.CanonicalSignals(old.Signals), signals) { // canonical: a reordering is no change
 					if taggingSignalUpgrade(signals, old.Signals) {
