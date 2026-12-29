@@ -37,6 +37,9 @@
     <string name="chat_undelivered_queued_default">排队中，等当前工作结束后自动发送</string>
     <string name="chat_undelivered_images">图片：%1$d 张</string>
     <string name="chat_undelivered_action_failed">操作失败：%1$s</string>
+    <string name="chat_undelivered_send_now_sent">正在停止当前工作，随后自动发送</string>
+    <string name="chat_undelivered_sending_now">这条消息正在发送中，请稍候查看对话。</string>
+    <string name="chat_undelivered_already_sent">这条消息已不在排队中，请查看对话。</string>
     <string name="chat_undelivered_waiting_spoken">尚未送达。恢复后会自动发送。</string>
     <string name="chat_undelivered_failed_spoken">未送达。重试或删除。</string>
     <string name="chat_undelivered_time_left">剩余 %1$d 秒</string>

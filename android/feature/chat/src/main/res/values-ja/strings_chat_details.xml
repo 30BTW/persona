@@ -37,6 +37,9 @@
     <string name="chat_undelivered_queued_default">順番待ち中 — 現在の作業が終わると自動で送信されます</string>
     <string name="chat_undelivered_images">画像：%1$d 枚</string>
     <string name="chat_undelivered_action_failed">うまくいきませんでした：%1$s</string>
+    <string name="chat_undelivered_send_now_sent">現在の作業を停止しています。終わり次第すぐ送信します</string>
+    <string name="chat_undelivered_sending_now">このメッセージは送信中です。少し待ってから会話をご確認ください。</string>
+    <string name="chat_undelivered_already_sent">このメッセージはすでに送信待ちではありません。会話をご確認ください。</string>
     <string name="chat_undelivered_waiting_spoken">未送信です。復旧すると自動で送信されます。</string>
     <string name="chat_undelivered_failed_spoken">未送信です。再試行または削除してください。</string>
     <string name="chat_undelivered_time_left">残り %1$d 秒</string>

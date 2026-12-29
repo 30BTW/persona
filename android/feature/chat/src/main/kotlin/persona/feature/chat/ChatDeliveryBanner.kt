@@ -30,8 +30,12 @@ import persona.core.moduleapi.SecondaryAction
 import persona.core.contracts.Session
 import persona.core.contracts.UndeliveredMessage
 import persona.core.contracts.UndeliveredReason
+import persona.core.contracts.api.ChatAction
+import persona.core.contracts.api.ChatActionResult
 import persona.core.contracts.api.ChatActions
+import persona.core.contracts.api.hubCodedFailure
 import persona.core.designsystem.AppFeedback
+import persona.core.designsystem.FeedbackStyle
 import persona.core.designsystem.operationFeedback
 import persona.core.designsystem.resolve
 import persona.core.designsystem.JButton
@@ -225,7 +229,57 @@ private fun DeliveryBannerBackgroundBlockedSection(
     }
 }
 
-/** Runs Retry/Resend, Delete/Ignore, or StopBackgroundAndSend for one undelivered message with optimistic edit and authoritative reload. */
+/**
+ * User-facing race feedback when the hub refuses a queued-message action because delivery already started (409)
+ * or the message already left the server queue (404). Returns null for ordinary errors so generic handling applies.
+ */
+internal fun undeliveredRaceFailureText(
+    error: Throwable,
+    action: DeliveryAction,
+    res: Resources,
+): String? {
+    val coded = hubCodedFailure(error) ?: return null
+    val removesFromQueue = action == DeliveryAction.Cancel || action == DeliveryAction.Edit || action == DeliveryAction.Delete
+    if (coded.status == 409) {
+        val hubWords = (coded as? Throwable)?.message?.trim()
+            ?.takeIf { it.isNotEmpty() && !it.startsWith("HTTP ") }
+        if (hubWords != null) return hubWords
+        if (removesFromQueue) return res.getString(R.string.chat_undelivered_sending_now)
+    }
+    if (coded.status == 404 && removesFromQueue) {
+        return res.getString(R.string.chat_undelivered_already_sent)
+    }
+    return null
+}
+
+private fun reportUndeliveredActionFailure(
+    error: Throwable?,
+    fallbackText: String?,
+    action: DeliveryAction,
+    res: Resources,
+    feedback: AppFeedback?,
+    onNotice: (String) -> Unit,
+) {
+    val raceText = error?.let { undeliveredRaceFailureText(it, action, res) }
+    if (raceText != null) {
+        if (feedback?.notice(raceText, FeedbackStyle.Error) != true) onNotice(raceText)
+        return
+    }
+    if (error != null) {
+        if (feedback?.failure(error) != true) {
+            onNotice(res.getString(R.string.chat_undelivered_action_failed, operationFeedback(error).text.resolve(res)))
+        }
+        return
+    }
+    val detail = fallbackText?.takeIf(String::isNotBlank) ?: res.getString(R.string.chat_screen_delivery_failed)
+    onNotice(res.getString(R.string.chat_undelivered_action_failed, detail))
+}
+
+/**
+ * Runs Cancel, Edit (withdraw and restore to composer), SendNow (interrupt active foreground turn),
+ * Retry/Resend, Delete/Ignore, or StopBackgroundAndSend for one undelivered message with race-safe state
+ * transitions and authoritative reload.
+ */
 internal fun runUndeliveredAction(
     session: Session?,
     service: ChatActions?,
@@ -239,10 +293,21 @@ internal fun runUndeliveredAction(
     refreshDetail: suspend () -> Unit,
     refreshSessions: suspend () -> Unit,
     onNotice: (String) -> Unit,
+    onRestoreEdit: ((UndeliveredMessage) -> Unit)? = null,
+    isCurrentSession: () -> Boolean = { true },
 ) {
     val target = session ?: return
     service ?: return
-    if (action !in setOf(DeliveryAction.Retry, DeliveryAction.Delete, DeliveryAction.StopBackgroundAndSend)) return
+    if (action !in setOf(
+            DeliveryAction.Cancel,
+            DeliveryAction.Edit,
+            DeliveryAction.SendNow,
+            DeliveryAction.Retry,
+            DeliveryAction.Delete,
+            DeliveryAction.StopBackgroundAndSend,
+        )
+    ) return
+    if (action == DeliveryAction.Edit && onRestoreEdit == null) return
     if (message.id in busyState.value) return
     val before = editsState.value[message.id]?.before ?: message
     busyState.value = busyState.value + message.id
@@ -251,55 +316,113 @@ internal fun runUndeliveredAction(
             when (action) {
                 DeliveryAction.Retry -> {
                     service.retryUndelivered(target, message.id)
-                    editsState.value = editsState.value + (message.id to UndeliveredEdit(before, message.copy(
-                        state = "waiting",
-                        attempts = 0,
-                        nextAt = null,
-                        error = null,
-                        reason = if (message.isReceiptExpired) UndeliveredReason.QUEUED else message.reason,
-                        deadline = if (message.isReceiptExpired) null else message.deadline,
-                    )))
+                    if (isCurrentSession()) {
+                        editsState.value = editsState.value + (message.id to UndeliveredEdit(before, message.copy(
+                            state = "waiting",
+                            attempts = 0,
+                            nextAt = null,
+                            error = null,
+                            reason = if (message.isReceiptExpired) UndeliveredReason.QUEUED else message.reason,
+                            deadline = if (message.isReceiptExpired) null else message.deadline,
+                        )))
+                    }
                 }
-                DeliveryAction.Delete -> {
+                DeliveryAction.Cancel, DeliveryAction.Delete -> {
                     service.deleteUndelivered(target, message.id)
-                    editsState.value = editsState.value + (message.id to UndeliveredEdit(before, null))
+                    if (isCurrentSession()) {
+                        editsState.value = editsState.value + (message.id to UndeliveredEdit(before, null))
+                        if (action == DeliveryAction.Cancel) {
+                            onNotice(res.getString(R.string.chat_queue_deleted))
+                        }
+                    }
+                }
+                DeliveryAction.Edit -> {
+                    // Withdraw from the server queue first; only restore to the composer once deletion is confirmed
+                    // so a message that already began delivering is never duplicated in the draft.
+                    service.deleteUndelivered(target, message.id)
+                    if (isCurrentSession()) {
+                        editsState.value = editsState.value + (message.id to UndeliveredEdit(before, null))
+                        onRestoreEdit?.invoke(message)
+                        onNotice(
+                            if (message.images > 0) {
+                                res.getQuantityString(R.plurals.chat_queue_photos_lost, message.images, message.images)
+                            } else {
+                                res.getString(R.string.chat_queue_restored)
+                            },
+                        )
+                    }
+                }
+                DeliveryAction.SendNow -> {
+                    when (val result = service.execute(target, ChatAction.Interrupt)) {
+                        ChatActionResult.Done, is ChatActionResult.ModesDone -> {
+                            if (isCurrentSession()) {
+                                onNotice(res.getString(R.string.chat_undelivered_send_now_sent))
+                            }
+                        }
+                        ChatActionResult.Unknown -> {
+                            if (isCurrentSession()) {
+                                onNotice(res.getString(R.string.chat_action_unknown))
+                            }
+                        }
+                        is ChatActionResult.Failed -> {
+                            if (isCurrentSession()) {
+                                reportUndeliveredActionFailure(
+                                    error = result.cause,
+                                    fallbackText = result.reason.shown,
+                                    action = action,
+                                    res = res,
+                                    feedback = feedback,
+                                    onNotice = onNotice,
+                                )
+                            }
+                        }
+                    }
                 }
                 DeliveryAction.StopBackgroundAndSend -> {
                     service.stopBackgroundAndSendUndelivered(target, message.id)
-                    val cleared = buildMap {
-                        putAll(editsState.value)
-                        val affected = buildList {
-                            add(message)
-                            target.undelivered.orEmpty().forEach { row ->
-                                if (row.id != message.id && row.isBackgroundBlocked) add(row)
+                    if (isCurrentSession()) {
+                        val cleared = buildMap {
+                            putAll(editsState.value)
+                            val affected = buildList {
+                                add(message)
+                                target.undelivered.orEmpty().forEach { row ->
+                                    if (row.id != message.id && row.isBackgroundBlocked) add(row)
+                                }
+                            }
+                            for (row in affected) {
+                                val original = editsState.value[row.id]?.before ?: row
+                                put(
+                                    row.id,
+                                    UndeliveredEdit(
+                                        before = original,
+                                        shown = row.copy(
+                                            state = "waiting",
+                                            blocker = null,
+                                            backgroundTasks = emptyList(),
+                                            backgroundTasksCount = 0,
+                                            error = null,
+                                        ),
+                                    ),
+                                )
                             }
                         }
-                        for (row in affected) {
-                            val original = editsState.value[row.id]?.before ?: row
-                            put(
-                                row.id,
-                                UndeliveredEdit(
-                                    before = original,
-                                    shown = row.copy(
-                                        state = "waiting",
-                                        blocker = null,
-                                        backgroundTasks = emptyList(),
-                                        backgroundTasksCount = 0,
-                                        error = null,
-                                    ),
-                                ),
-                            )
-                        }
+                        editsState.value = cleared
                     }
-                    editsState.value = cleared
                 }
                 else -> return@launch
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (feedback?.failure(e) != true) {
-                onNotice(res.getString(R.string.chat_undelivered_action_failed, operationFeedback(e).text.resolve(res)))
+            if (isCurrentSession()) {
+                reportUndeliveredActionFailure(
+                    error = e,
+                    fallbackText = null,
+                    action = action,
+                    res = res,
+                    feedback = feedback,
+                    onNotice = onNotice,
+                )
             }
         } finally {
             try {

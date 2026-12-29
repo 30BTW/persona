@@ -38,6 +38,9 @@
     <string name="chat_undelivered_queued_default">Queued — will send when the current work finishes</string>
     <string name="chat_undelivered_images">Pictures: %1$d</string>
     <string name="chat_undelivered_action_failed">That did not work: %1$s</string>
+    <string name="chat_undelivered_send_now_sent">Stopping current work — your queued message will send next</string>
+    <string name="chat_undelivered_sending_now">This message is being sent right now. Check the chat in a moment.</string>
+    <string name="chat_undelivered_already_sent">This message is no longer queued. Check the chat.</string>
     <string name="chat_undelivered_waiting_spoken">Not delivered yet. It will be sent automatically.</string>
     <string name="chat_undelivered_failed_spoken">Not delivered. Retry or delete.</string>
     <string name="chat_undelivered_time_left">%1$ds left</string>

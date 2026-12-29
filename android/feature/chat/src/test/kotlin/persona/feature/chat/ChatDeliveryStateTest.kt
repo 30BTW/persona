@@ -26,9 +26,12 @@ class ChatDeliveryStateTest {
     private val res get() = context.resources
     @Test fun chatsThatCannotSendOfferCleanupButNeverRetryOrEdit() {
         for (state in DeliveryState.entries) {
-            for (action in listOf(DeliveryAction.Edit, DeliveryAction.Retry, DeliveryAction.RetryNow))
+            for (action in listOf(DeliveryAction.Edit, DeliveryAction.SendNow, DeliveryAction.Retry, DeliveryAction.RetryNow))
                 assertFalse("$state $action", state.allows(action, canSend = false))
+            assertFalse("$state SendNow", state.allows(DeliveryAction.SendNow, canSend = true))
         }
+        assertTrue(DeliveryAction.SendNow.available(canSend = true))
+        assertFalse(DeliveryAction.SendNow.available(canSend = false))
         assertTrue(DeliveryState.Refused.allows(DeliveryAction.Delete, canSend = false))
         assertTrue(DeliveryState.Queued.allows(DeliveryAction.Cancel, canSend = false))
         assertTrue(DeliveryState.NeedsConfirmation.allows(DeliveryAction.ConfirmDelivered, canSend = false))

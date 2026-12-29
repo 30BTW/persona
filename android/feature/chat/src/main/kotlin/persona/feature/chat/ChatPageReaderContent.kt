@@ -132,6 +132,7 @@ internal fun ChatPageReaderContent(
     hasPendingCards: Boolean = false,
     supervisionActivities: Map<String, persona.core.domain.tasks.SupervisionActivity> = emptyMap(),
     onJumpToRow: ((String) -> Unit)? = null,
+    canSendQueuedNow: Boolean = false,
 ) {
     val horizontalPadding = pagePadding
     val res = LocalResources.current
@@ -395,7 +396,8 @@ internal fun ChatPageReaderContent(
                     item(key = "undelivered-${row.id}", contentType = "undelivered") {
                         Box(Modifier.fillMaxWidth().then(rowGap("undelivered-${row.id}", true)).animateItem(fadeInSpec = null, placementSpec = listPlacementSpec, fadeOutSpec = null)) {
                             UndeliveredBubble(row, glass, row.id in undeliveredBusy, canSend,
-                                if (onUndeliveredAction == null) null else ({ action -> onUndeliveredAction(row, action) }))
+                                if (onUndeliveredAction == null) null else ({ action -> onUndeliveredAction(row, action) }),
+                                canSendNow = canSendQueuedNow)
                         }
                     }
                 }
@@ -504,7 +506,8 @@ internal fun ChatPageReaderContent(
                             is TranscriptListRow.Undelivered -> Box(Modifier.fillMaxWidth().then(rowGap(row.key, true))
                                 .animateItem(fadeInSpec = null, placementSpec = listPlacementSpec, fadeOutSpec = null)) {
                                 UndeliveredBubble(row.message, glass, row.message.id in undeliveredBusy, canSend,
-                                    if (onUndeliveredAction == null) null else ({ action -> onUndeliveredAction(row.message, action) }))
+                                    if (onUndeliveredAction == null) null else ({ action -> onUndeliveredAction(row.message, action) }),
+                                    canSendNow = canSendQueuedNow)
                             }
                         }
                 }
