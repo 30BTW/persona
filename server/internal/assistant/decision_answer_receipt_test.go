@@ -459,6 +459,63 @@ func TestRecordedDecisionAGYIdentityAcrossRestart(t *testing.T) {
 		}
 	})
 }
+func TestRecordedDecisionAGYResumableOfflinePreparedEntersResume(t *testing.T) {
+	const entity = "agy-188d8b74-0e65-4660-8392-be7c5d414db4"
+	s, f := newQuietServiceTimed(t, nil, superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour})
+	s.stopSuperviseTimers()
+	todo := onBoxTask(t, s, entity, "conv1", false, "The change is reviewed")
+	_, _, err := s.updateSupervision(t.Context(), todo.ID, func(v *Supervision) bool { v.State = reviewPending; return true })
+	mustDo(t, err)
+	reviewTask(t, s, todo.ID, ryokanDecision())
+	a := askOf(s, todo.ID)
+	if a == nil {
+		t.Fatal("no decision ask")
+	}
+	f.setSessions("box") // unlisted inventory on the first answer
+	rec := answerAsk(s, todo.ID, map[string]string{})
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("unlisted AGY answer: %d %s", rec.Code, rec.Body)
+	}
+	original := askOf(s, todo.ID).Answer
+	if original == nil || !original.BindingPending || original.Resume.Required ||
+		original.ProbeSession != entity || string(original.Resume.Entity) != entity ||
+		original.ProbePhase != proto.SessionDeliveryPrepared || original.ProbeID == "" {
+		t.Fatalf("unlisted AGY answer did not record direct prepared intent: %+v", original)
+	}
+	// The AGY target reappears offline with a resumable stop cause.
+	stopped := proto.Session{MachineID: "box", SessionID: entity, Agent: "agy", Cwd: "/code/example",
+		Status: proto.StatusOffline, Capabilities: &proto.SessionCapabilities{Read: true, Terminal: true, StopCause: proto.StopIdle}, UpdatedAt: time.Now()}
+	f.setSessions("box", stopped)
+	live := stopped
+	live.Status, live.Capabilities = proto.StatusWorking, &proto.SessionCapabilities{Read: true, Terminal: true, Send: true, StopCause: proto.StopIdle}
+	wakes, sends := 0, 0
+	f.answerNodeLoopback(devicewire.MethodResumeSessionOnce, func(_ string, raw json.RawMessage) (any, error) {
+		var p map[string]any
+		if json.Unmarshal(raw, &p) != nil || p["resume_session_id"] != entity || p["resume_key"] == nil || p["prompt"] != nil {
+			return nil, errors.New("unexpected resume request")
+		}
+		wakes++
+		f.setSessions("box", live)
+		return map[string]any{"session": live}, nil
+	})
+	f.answerNode(assistantwire.DeviceSessionSend, func(_ string, raw json.RawMessage) (any, error) {
+		var p map[string]any
+		if json.Unmarshal(raw, &p) != nil || p["session_id"] != entity || p["client_msg_id"] != original.ProbeID {
+			return nil, errors.New("unexpected answer send")
+		}
+		sends++
+		return proto.SessionSendReceipt{OK: true}, nil
+	})
+	if err := s.deliverRecordedDecision(t.Context(), todo.ID, a.AskedAt); err != nil {
+		t.Fatalf("resumable offline retry: %v", err)
+	}
+	got := askOf(s, todo.ID).Answer
+	if got == nil || got.Delivery != decisionAnswerSent || !got.Resume.Required || got.BindingPending ||
+		got.ProbeID != original.ProbeID || wakes != 1 || sends != 1 {
+		t.Fatalf("resumable AGY retry did not enter and settle owner-answer resume: receipt=%+v wakes=%d sends=%d",
+			got, wakes, sends)
+	}
+}
 func TestWriteDecisionIntentBindsInitialVerifyingReceipt(t *testing.T) {
 	s, id, at := newTestService(t, healthHub()), "work-0000-0000", time.Now().UTC()
 	acceptancetest.PutAll(s.accept, map[string]*acceptance.Ask{id: {AskedAt: at}})

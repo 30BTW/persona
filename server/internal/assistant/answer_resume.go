@@ -233,9 +233,13 @@ func todoLinkMeta(a TodoAgent) (string, string, time.Time, *time.Time, *time.Tim
 	return a.MachineID, a.SessionID, a.LinkedAt, a.ReleasedAt, a.DismissedAt
 }
 
-func (s *Service) preflightUnlistedRefusal(ctx context.Context, t Todo, a *acceptance.Ask, r *agentdelivery.DecisionAnswerReceipt) error {
+// preflightUnlistedRefusal checks an unsubmitted direct receipt whose live
+// worker is gone. A stopped target that may resume is upgraded into the
+// existing owner-answer resume flow; a forbidden resume records the handback.
+// The first result reports whether the receipt was upgraded for another pass.
+func (s *Service) preflightUnlistedRefusal(ctx context.Context, t Todo, a *acceptance.Ask, r *agentdelivery.DecisionAnswerReceipt) (bool, error) {
 	if !r.CanPreflightLocalRefusal() {
-		return nil
+		return false, nil
 	}
 	worker, found, err := s.decisionRecipient(ctx, t.ID, a, r)
 	pinned := agentdelivery.PinDecisionSession(worker, r.ProbeSession)
@@ -243,18 +247,30 @@ func (s *Service) preflightUnlistedRefusal(ctx context.Context, t Todo, a *accep
 	am, ok := s.device(ctx, pinned.MachineID)
 	if err != nil || !found || !linked || link.SessionID != r.ProbeSession || !link.active() || !r.MatchesLink(link.LinkedAt) ||
 		!ok || !am.Reachable || s.otherRunningOwnerAnswerAgent(ctx, t, pinned) != nil {
-		return err
+		return false, err
 	}
 	ownerCtx := s.withDecisionLink(ctx, t.ID, pinned, link)
-	return agentdelivery.PreflightLocalRefusal(ownerCtx, worker, r.ProbeSession, r.ProbeID, func(p proto.Session) error {
+	resumable := false
+	err = agentdelivery.PreflightLocalRefusal(ownerCtx, worker, r.ProbeSession, r.ProbeID, func(p proto.Session) error {
 		if cur, open := s.openTodoOfAgent(am.ID, p.SessionID); open && cur.ID != t.ID {
 			return fmt.Errorf("%s is already active on another open task %s", agentLabel(p), cur.ID)
 		}
-		if err := s.resumeAllowed(ownerCtx, t.Origin, am, p, i18n.T(s.lang(ownerCtx), "assistant-tasks.answer_resume_why"), nil, resumeReview{}); err != nil && s.bindDecision(ctx, t.ID, a, r, true) {
-			return err
+		if err := s.resumeAllowed(ownerCtx, t.Origin, am, p, i18n.T(s.lang(ownerCtx), "assistant-tasks.answer_resume_why"), nil, resumeReview{}); err != nil {
+			if s.bindDecision(ctx, t.ID, a, r, true) {
+				return err
+			}
+			return nil
 		}
+		resumable = true
 		return nil
 	}, answerResumeCanTakeOver, agentUnavailable("assistant-tasks.route_agents_stopped"))
+	if err != nil || !resumable {
+		return false, err
+	}
+	if err := agentdelivery.UpgradeDecisionResume(ownerCtx, pinned.MachineID, pinned.SessionID, agentdelivery.DecisionEntity(pinned), r.ProbeID); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // noteAnswerTakeover records why the owner's answer could not stay with the original session. The supervisor handoff

@@ -49,6 +49,7 @@ const ACTIVE_STATES: ReadonlySet<RolePipelineEffectiveState> = new Set([
 ]);
 
 function urgencyRank(todo: Todo, stopped: StoppedStage | undefined): number {
+  if (rolePipelineParked(todo)) return 6;
   const attention = rolePipelineAttention(todo.role_pipeline);
   if (attention === "terminal") return 7; // completed linger
   if (attention === "owner_action_required") return stopped ? (stopped.red ? 0 : 1) : 1;

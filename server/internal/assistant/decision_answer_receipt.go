@@ -513,43 +513,53 @@ func (s *Service) submitDecision(ctx context.Context, t Todo, a *acceptance.Ask,
 	}
 	var item FeedItem
 	var err error
-	switch {
-	case r.OwnershipBlocked:
-		return decisionAnswerResult(a), nil
-	case r.ProbeID == "":
-		item, err = s.routeToTaskAs(send, t.Origin, t.ID, r.RelayText, relay, r.Answer, guard)
-	case r.Resume.Required:
-		worker, found, rerr := s.decisionRecipient(ctx, t.ID, a, &r)
-		pinned := agentdelivery.PinDecisionSession(worker, r.ProbeSession)
-		link, linked := ownerAnswerLink(t, pinned)
-		if rerr != nil || !found || !linked || link.SessionID != r.ProbeSession || !s.bindDecision(ctx, t.ID, a, &r, true) {
-			return decisionAnswerResult(a), rerr
-		}
-		ownerCtx := s.withDecisionLink(withOwnerDecisionAnswer(send), t.ID, pinned, link)
-		if link.ReleasedAt == nil && !stoppedAgent(worker) && agentdelivery.CanReceiveOwnerAnswer(worker) {
-			if err = agentdelivery.BindLiveDecisionResume(ownerCtx, worker); err == nil {
-				item, err = s.sendToTaskAgent(ownerCtx, t.Origin, t.ID, pinned, r.RelayText, relay, r.Answer, guard)
-			}
-		} else if r.Resume.CanWake() {
-			owner, _ := ownerAnswerContext(ownerCtx)
-			owner.relay, owner.answer = relay, r.Answer
-			item, _, err = s.resumeForOwnerAnswer(ownerCtx, t, pinned, r.RelayText, guard, owner)
-			if answerResumeCanTakeOver(err) {
-				err = agentUnavailable("assistant-tasks.route_agents_stopped")
-			}
-		} else {
+	for {
+		switch {
+		case r.OwnershipBlocked:
 			return decisionAnswerResult(a), nil
-		}
-	default:
-		live, _ := filterTaskRouteAgents(s.taskAgents(ctx, t), true)
-		if worker, ok := agentdelivery.SelectLiveDecisionWorker(&r, live); ok {
-			if !s.bindDecision(ctx, t.ID, a, &r, true) {
+		case r.ProbeID == "":
+			item, err = s.routeToTaskAs(send, t.Origin, t.ID, r.RelayText, relay, r.Answer, guard)
+		case r.Resume.Required:
+			worker, found, rerr := s.decisionRecipient(ctx, t.ID, a, &r)
+			pinned := agentdelivery.PinDecisionSession(worker, r.ProbeSession)
+			link, linked := ownerAnswerLink(t, pinned)
+			if rerr != nil || !found || !linked || link.SessionID != r.ProbeSession || !s.bindDecision(ctx, t.ID, a, &r, true) {
+				return decisionAnswerResult(a), rerr
+			}
+			ownerCtx := s.withDecisionLink(withOwnerDecisionAnswer(send), t.ID, pinned, link)
+			if link.ReleasedAt == nil && !stoppedAgent(worker) && agentdelivery.CanReceiveOwnerAnswer(worker) {
+				if err = agentdelivery.BindLiveDecisionResume(ownerCtx, worker); err == nil {
+					item, err = s.sendToTaskAgent(ownerCtx, t.Origin, t.ID, pinned, r.RelayText, relay, r.Answer, guard)
+				}
+			} else if r.Resume.CanWake() {
+				owner, _ := ownerAnswerContext(ownerCtx)
+				owner.relay, owner.answer = relay, r.Answer
+				item, _, err = s.resumeForOwnerAnswer(ownerCtx, t, pinned, r.RelayText, guard, owner)
+				if answerResumeCanTakeOver(err) {
+					err = agentUnavailable("assistant-tasks.route_agents_stopped")
+				}
+			} else {
 				return decisionAnswerResult(a), nil
 			}
-			item, err = s.sendToTaskAgent(send, t.Origin, t.ID, worker, r.RelayText, relay, r.Answer, guard)
-		} else if err = s.preflightUnlistedRefusal(send, t, a, &r); err == nil {
-			return decisionAnswerResult(a), nil
+		default:
+			live, _ := filterTaskRouteAgents(s.taskAgents(ctx, t), true)
+			if worker, ok := agentdelivery.SelectLiveDecisionWorker(&r, live); ok {
+				if !s.bindDecision(ctx, t.ID, a, &r, true) {
+					return decisionAnswerResult(a), nil
+				}
+				item, err = s.sendToTaskAgent(send, t.Origin, t.ID, worker, r.RelayText, relay, r.Answer, guard)
+			} else {
+				promoted, perr := s.preflightUnlistedRefusal(send, t, a, &r)
+				if perr != nil {
+					err = perr
+				} else if promoted {
+					continue
+				} else {
+					return decisionAnswerResult(a), nil
+				}
+			}
 		}
+		break
 	}
 	if _, unconfirmed := errors.AsType[*completedNodeWriteError](err); unconfirmed || errors.Is(err, agentdelivery.ErrDecisionResumePending) {
 		s.releaseTemporaryLink(ctx, t.ID, &r, s.decisionWriter(ctx, t.ID, a.AskedAt))

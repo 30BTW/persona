@@ -85,6 +85,32 @@ func PreflightLocalRefusal(ctx context.Context, worker proto.Session, probeSessi
 	return stopped
 }
 
+// UpgradeDecisionResume promotes an unsubmitted direct prepared receipt whose
+// original target is now resumable into the owner-answer resume flow. It keeps
+// the exact target, entity, message key and link generation.
+func UpgradeDecisionResume(ctx context.Context, machine, session, entity, id string) error {
+	p, ok := ctx.Value(probeKey{}).(decisionProbe)
+	if !ok {
+		return ErrDecisionResumePending
+	}
+	r := p.receipt
+	if !r.CanPreflightLocalRefusal() || r.HandbackPending() || r.OwnershipBlocked ||
+		r.Resume.Submitted || r.Resume.Ready || r.ProbeID == "" || r.ProbePhase != proto.SessionDeliveryPrepared ||
+		machine != r.ProbeMachine || session != r.ProbeSession || id != r.ProbeID {
+		return ErrDecisionResumePending
+	}
+	want := cmp.Or(entity, r.originalEntity())
+	if want == "" || r.originalEntity() != "" && want != r.originalEntity() || !r.checkLink(ctx) {
+		return ErrDecisionResumePending
+	}
+	next := *r
+	next.Resume.Required = true
+	if next.Resume.Entity == "" {
+		next.Resume.Entity = wireids.SessionID(want)
+	}
+	return p.commit(next)
+}
+
 // PrepareDecisionRelink persists the original target and exact planned temporary relink generation
 // BEFORE the link row is written to the database, eliminating the crash window between link commit
 // and receipt persistence.
@@ -100,13 +126,32 @@ func PrepareDecisionRelink(ctx context.Context, machine, session, entity, id str
 	}
 	agy := IsAGYDecisionAddress(session)
 	if r.ProbeID != "" {
-		if machine != r.ProbeMachine || session != r.ProbeSession || id != r.ProbeID || !r.Resume.Required {
+		if machine != r.ProbeMachine || session != r.ProbeSession || id != r.ProbeID {
 			return time.Time{}, errors.New("decision relay target changed")
 		}
-		if !r.TemporaryLinkedAt.IsZero() && r.TemporaryLinkedAt.After(origLinkedAt.Truncate(time.Microsecond)) {
-			return r.TemporaryLinkedAt, nil
+		upgrade := !r.Resume.Required
+		if upgrade && !r.CanPreflightLocalRefusal() {
+			return time.Time{}, errors.New("decision relay target changed")
 		}
 		next := *r
+		if upgrade {
+			want := cmp.Or(entity, next.originalEntity())
+			if want == "" || next.originalEntity() != "" && want != next.originalEntity() {
+				return time.Time{}, errors.New("decision relay target changed")
+			}
+			next.Resume.Required = true
+			if next.Resume.Entity == "" {
+				next.Resume.Entity = wireids.SessionID(want)
+			}
+		}
+		if !next.TemporaryLinkedAt.IsZero() && next.TemporaryLinkedAt.After(origLinkedAt.Truncate(time.Microsecond)) {
+			if upgrade {
+				if err := p.commit(next); err != nil {
+					return time.Time{}, err
+				}
+			}
+			return next.TemporaryLinkedAt, nil
+		}
 		next.BindingPending = agy || next.BindingPending
 		next.TemporaryLinkedAt = relinkedAt
 		if err := p.commit(next); err != nil {

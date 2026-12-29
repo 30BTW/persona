@@ -433,6 +433,47 @@ func CheckAGYDecisionIdentity(t *testing.T, setup func(*testing.T, string) AGYDe
 			t.Fatalf("relinked native generation must not deliver to supervisor: %v", msgs)
 		}
 	})
+	t.Run("unlisted-native-agy-resumable-offline-retry-resumes", func(t *testing.T) {
+		h := setup(t, entityA)
+		noAGYEffects(t, h)
+		h.List()
+		if code, body := h.Answer(); code != http.StatusAccepted {
+			t.Fatalf("unlisted native answer status = %d: %s", code, body)
+		}
+		original := h.Receipt()
+		if original == nil || !original.BindingPending || original.Resume.Required ||
+			original.ProbeSession != entityA || string(original.Resume.Entity) != entityA ||
+			original.ProbePhase != proto.SessionDeliveryPrepared || original.ProbeID == "" {
+			t.Fatalf("unlisted native answer did not record direct prepared intent: %+v", original)
+		}
+		h.Restart()
+		stopped := row(entityA, "")
+		stopped.Status, stopped.State = proto.StatusOffline, ""
+		stopped.Capabilities = &proto.SessionCapabilities{Read: true, Terminal: true, StopCause: proto.StopIdle}
+		h.List(stopped)
+		live := row(entityA, "")
+		live.Status, live.State = proto.StatusWorking, proto.StateWorking
+		wire := InstallWakeNode(t, machine, live, false, "wake", nil, h.OnWake, h.OnNode, func(s proto.Session) { h.List(s) })
+		if err := h.Retry(); err != nil {
+			t.Fatalf("resumable offline retry: %v", err)
+		}
+		got := h.Receipt()
+		if got == nil || got.ProbeID != original.ProbeID || !got.Resume.Required || !got.Resume.Submitted ||
+			got.BindingPending || got.Delivery == "sent" || wire.Calls.Load() != 1 || wire.Wakes.Load() != 1 || wire.Sends.Load() != 1 {
+			t.Fatalf("stopped resumable AGY target did not enter owner-answer resume: receipt=%+v calls=%d wakes=%d sends=%d",
+				got, wire.Calls.Load(), wire.Wakes.Load(), wire.Sends.Load())
+		}
+		wire.Seen.Store(true)
+		if err := h.Retry(); err != nil {
+			t.Fatalf("resumed delivery retry: %v", err)
+		}
+		got = h.Receipt()
+		if got == nil || got.Delivery != "sent" || !got.Resume.Required || got.BindingPending ||
+			got.ProbeID != original.ProbeID || wire.Calls.Load() != 1 || wire.Wakes.Load() != 1 || wire.Sends.Load() != 1 {
+			t.Fatalf("resumable AGY retry stayed pending: receipt=%+v calls=%d wakes=%d sends=%d",
+				got, wire.Calls.Load(), wire.Wakes.Load(), wire.Sends.Load())
+		}
+	})
 	// P1-2: Controlled relink that saves a binding-pending intent retains its committed generation across restart.
 	for _, outcome := range []string{"wake-after-restart", "refusal-handback-after-restart"} {
 		t.Run("released-agy-controlled-relink/binding-pending-"+outcome, func(t *testing.T) {

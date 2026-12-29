@@ -759,8 +759,19 @@ func stageDeliveryOutcome(p *assistantwire.RolePipeline, op assistantwire.RolePi
 	return nil
 }
 
+// recoveryOpSettledBySender reports whether the personal Agent's asynchronous
+// sendTurn already completed this exact operation. The operation must carry a
+// recorded delivery session and a completion time without a stale marker.
+func recoveryOpSettledBySender(op assistantwire.RolePipelineRecoveryOp) bool {
+	if op.Pending || op.Stale || op.CompletedAt.IsZero() || op.DeliveredAt.IsZero() || op.DeliveredSession == "" {
+		return false
+	}
+	return op.Action == assistantwire.RolePipelineRecoveryActionRetryStage ||
+		op.Action == assistantwire.RolePipelineRecoveryActionUnblock
+}
+
 func completeRecoveryOp(ctx context.Context, host RecoverHost, todoID string, expected assistantwire.RolePipelineRecoveryOp, now time.Time) (*assistantwire.RolePipeline, error) {
-	return updateRecoveryOp(ctx, host, todoID, expected, now, func(p *assistantwire.RolePipeline, op *assistantwire.RolePipelineRecoveryOp) error {
+	saved, err := updateRecoveryOp(ctx, host, todoID, expected, now, func(p *assistantwire.RolePipeline, op *assistantwire.RolePipelineRecoveryOp) error {
 		if err := stageDeliveryOutcome(p, *op, host.Lang(ctx)); err != nil {
 			return err
 		}
@@ -776,6 +787,18 @@ func completeRecoveryOp(ctx context.Context, host RecoverHost, todoID string, ex
 		}
 		return nil
 	})
+	if errors.Is(err, ErrConflict) {
+		// A personal Agent's async sendTurn may settle the same operation after
+		// the synchronous dispatch succeeded. Only that exact completed
+		// operation reports success; stale, replaced or unconfirmed operations
+		// keep their conflict.
+		if cur, loadErr := host.Load(ctx, todoID); loadErr == nil && cur != nil {
+			if idx := recoveryOpIndex(cur, expected); idx >= 0 && recoveryOpSettledBySender(cur.RecoveryOps[idx]) {
+				return cur, nil
+			}
+		}
+	}
+	return saved, err
 }
 
 // waitRecoveryOp waits briefly for the current claimant of the same key to finish. It returns done=true when the op

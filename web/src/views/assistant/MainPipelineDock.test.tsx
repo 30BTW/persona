@@ -281,6 +281,42 @@ describe("MainPipelineDock", () => {
     expect(label).not.toContain("1 项待处理");
   });
 
+  it("sinks parked and externally waiting pipelines below active work under an older Hub summary", () => {
+    const oldNeeds = (effective: "needs_user" | "blocked", updated_at: string, extra: Partial<Todo>) =>
+      makeTodo("", "Old Hub pipeline", makeSummary({ state: "needs_user", effective_state: effective, current: 1, updated_at }), extra);
+    Object.assign(getState(), {
+      todos: [
+        makeTodo("t-owner", "Needs owner", makeSummary({ state: "needs_user", current: 1, updated_at: "2026-12-21T08:00:00Z" })),
+        makeTodo("t-run", "Running task", makeSummary({ state: "running", current: 1, updated_at: "2026-12-21T08:01:00Z" })),
+        makeTodo("t-ready", "Queued task", makeSummary({ state: "ready", current: 0, updated_at: "2026-12-21T08:02:00Z" })),
+        { ...oldNeeds("needs_user", "2026-12-21T08:05:00Z", {
+          supervision: { state: "parked", supervisor: "conv-main", parked: { summary: "waiting on child" } },
+        } as unknown as Partial<Todo>), id: "t-parked-sup", title: "Parked supervision" },
+        { ...oldNeeds("blocked", "2026-12-21T08:04:00Z", {
+          view: { section: "can_wait", reason: "parked", phase: "waiting" },
+        } as unknown as Partial<Todo>), id: "t-parked-view", title: "Parked can-wait" },
+        { ...oldNeeds("blocked", "2026-12-21T08:03:00Z", {
+          supervision: { state: "waiting" },
+          wait: { kind: "external", reason: "PR checks" },
+        } as unknown as Partial<Todo>), id: "t-parked-wait", title: "Parked external wait" },
+      ],
+    });
+    renderDock({ mode: "capsule" });
+    const capsule = host.querySelector("[data-pipeline-dock-capsule]");
+    expect(capsule?.getAttribute("data-pipeline-dock-count")).toBe("6");
+    expect(capsule?.getAttribute("data-pipeline-dock-needs")).toBe("1");
+    const label = host.querySelector("[data-pipeline-dock-label]")?.textContent ?? "";
+    expect(label).toContain(t("role-pipeline.dock_multi_needs", { count: 1 }));
+    expect(label).not.toContain(t("role-pipeline.dock_multi_needs", { count: 4 }));
+
+    renderDock({ mode: "panel", open: true });
+    const ordered = [...host.querySelectorAll<HTMLElement>("[data-pipeline-dock-item]")].map((el) => el.dataset.pipelineDockItem);
+    expect(ordered).toEqual(["t-owner", "t-run", "t-ready", "t-parked-sup", "t-parked-view", "t-parked-wait"]);
+    const heading = host.querySelector("[data-pipeline-dock-panel='multi'] h2")?.textContent ?? "";
+    expect(heading).toContain(t("role-pipeline.dock_title_multi", { count: 6 }));
+    expect(heading).toContain(t("role-pipeline.dock_multi_needs", { count: 1 }));
+  });
+
   it("lingers briefly on completed pipelines before retiring", () => {
     vi.useFakeTimers();
     const onHasItems = vi.fn();
