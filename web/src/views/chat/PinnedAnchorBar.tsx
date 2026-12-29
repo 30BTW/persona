@@ -3,12 +3,14 @@
 // (or while a temporary round-trip return point is active after jumping to a pin).
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { t } from "../../i18n";
+import { isScrollbarPress } from "../../lib/disclosure";
 import { CHAT_PLACE_BOTTOM_GAP, firstLineInView } from "../../lib/handoff";
 import { matchesPin } from "../../lib/message-pin-store";
 import { unpinMessage, type MessagePin } from "../../lib/message-pins";
 import { togglePanel, usePanel } from "../../lib/panel";
 import { cx, Menu, type MenuItem } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
+import { scrollsAFold } from "./fold-scroll";
 
 export interface ReturnPosition {
   atEnd: boolean;
@@ -88,10 +90,53 @@ const SCROLL_KEYS = new Set([
   "Spacebar",
 ]);
 
+function eventElement(target: EventTarget | null): Element | null {
+  if (target instanceof Element) return target;
+  if (target instanceof Node) return target.parentElement;
+  return null;
+}
+
 function isEditableElement(node: EventTarget | null): boolean {
-  if (!(node instanceof Element)) return false;
-  if (node instanceof HTMLElement && node.isContentEditable) return true;
-  return Boolean(node.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])'));
+  const el = eventElement(node);
+  if (!el) return false;
+  if (el instanceof HTMLElement && el.isContentEditable) return true;
+  return Boolean(el.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])'));
+}
+
+/** Mirrors ChatView's split-pane ownership rule so scroll keys in another pane or dialog never mark this pane. */
+function keyTargetsThisPane(sc: HTMLElement, target: Element | null): boolean {
+  const dialog = target?.closest('[role="dialog"], [aria-modal="true"]') ?? null;
+  if (dialog && !dialog.contains(sc)) return false;
+  const myPane = sc.closest("[data-split-pane]");
+  if (!myPane) return true;
+  const targetPane = target?.closest("[data-split-pane]") ?? null;
+  if (targetPane) return targetPane === myPane;
+  return myPane.getAttribute("data-focused") === "true";
+}
+
+function isScrollbarPointerEvent(sc: HTMLElement, e: PointerEvent): boolean {
+  if (e.target !== sc) return false;
+  const rect = sc.getBoundingClientRect();
+  if (
+    isScrollbarPress({
+      targetIsView: true,
+      clientX: typeof e.clientX === "number" && rect.width > 0 ? e.clientX : undefined,
+      rectLeft: rect.left,
+      rectRight: rect.right,
+      clientWidth: sc.clientWidth,
+      offsetWidth: sc.offsetWidth,
+      dir: typeof getComputedStyle === "function" ? getComputedStyle(sc).direction : undefined,
+    })
+  ) {
+    return true;
+  }
+  return (
+    typeof e.clientY === "number" &&
+    rect.height > 0 &&
+    sc.offsetHeight > sc.clientHeight &&
+    e.clientY >= rect.top + sc.clientHeight &&
+    e.clientY <= rect.bottom
+  );
 }
 
 /** Desktop-only side-panel toggle rendered inside PinnedAnchorBar's `extraActions` slot (#25420). */
@@ -242,14 +287,50 @@ export default function PinnedAnchorBar({
       );
     }
 
-    const markReaderScrolled = () => {
+    const onWheel = (e: WheelEvent) => {
+      const target = eventElement(e.target);
+      if (typeof e.deltaY === "number") {
+        if (e.deltaY === 0 || scrollsAFold(target, scroller, e.deltaY)) return;
+      } else if (scrollsAFold(target, scroller, 1) || scrollsAFold(target, scroller, -1)) {
+        return;
+      }
+      readerScrolled.current = true;
+    };
+
+    let lastTouchY: number | null = null;
+    const onTouchStart = (e: TouchEvent) => {
+      lastTouchY = e.touches?.[0]?.clientY ?? null;
+      const target = eventElement(e.target);
+      if (scrollsAFold(target, scroller, 1) || scrollsAFold(target, scroller, -1)) return;
+      readerScrolled.current = true;
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      const y = e.touches?.[0]?.clientY;
+      if (lastTouchY === null || y === undefined) return;
+      const movement = lastTouchY - y;
+      lastTouchY = y;
+      if (!movement || scrollsAFold(eventElement(e.target), scroller, movement)) return;
+      readerScrolled.current = true;
+    };
+
+    const onTouchEnd = () => {
+      lastTouchY = null;
+    };
+
+    const onPointerDown = (e: PointerEvent) => {
+      if (!isScrollbarPointerEvent(scroller, e)) return;
       readerScrolled.current = true;
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing) return;
       if (!SCROLL_KEYS.has(e.key)) return;
-      if (isEditableElement(e.target) || isEditableElement(document.activeElement)) return;
+      const target = eventElement(e.target);
+      const active = document.activeElement instanceof Element ? document.activeElement : null;
+      if (isEditableElement(target) || isEditableElement(active)) return;
+      const owner = target && target !== document.body && target !== document.documentElement ? target : active;
+      if (!keyTargetsThisPane(scroller, owner)) return;
       readerScrolled.current = true;
     };
 
@@ -262,9 +343,12 @@ export default function PinnedAnchorBar({
 
     updatePlacement();
     scroller.addEventListener("scroll", onScroll, { passive: true });
-    scroller.addEventListener("wheel", markReaderScrolled, { passive: true });
-    scroller.addEventListener("touchstart", markReaderScrolled, { passive: true });
-    scroller.addEventListener("pointerdown", markReaderScrolled, { passive: true });
+    scroller.addEventListener("wheel", onWheel, { passive: true });
+    scroller.addEventListener("touchstart", onTouchStart, { passive: true });
+    scroller.addEventListener("touchmove", onTouchMove, { passive: true });
+    scroller.addEventListener("touchend", onTouchEnd, { passive: true });
+    scroller.addEventListener("touchcancel", onTouchEnd, { passive: true });
+    scroller.addEventListener("pointerdown", onPointerDown, { passive: true });
     window.addEventListener("keydown", onKeyDown);
 
     let resize: ResizeObserver | null = null;
@@ -284,9 +368,12 @@ export default function PinnedAnchorBar({
 
     return () => {
       scroller.removeEventListener("scroll", onScroll);
-      scroller.removeEventListener("wheel", markReaderScrolled);
-      scroller.removeEventListener("touchstart", markReaderScrolled);
-      scroller.removeEventListener("pointerdown", markReaderScrolled);
+      scroller.removeEventListener("wheel", onWheel);
+      scroller.removeEventListener("touchstart", onTouchStart);
+      scroller.removeEventListener("touchmove", onTouchMove);
+      scroller.removeEventListener("touchend", onTouchEnd);
+      scroller.removeEventListener("touchcancel", onTouchEnd);
+      scroller.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("keydown", onKeyDown);
       intersection?.disconnect();
       resize?.disconnect();

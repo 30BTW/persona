@@ -462,4 +462,306 @@ describe("PinnedAnchorBar", () => {
       editable.remove();
     }
   });
+
+  it("ignores scroll keys targeting another SplitStage pane or dialog, while honoring keys targeting this pane", () => {
+    const stage = document.createElement("div");
+    const paneA = document.createElement("div");
+    paneA.dataset.splitPane = "pane-a";
+    const paneB = document.createElement("div");
+    paneB.dataset.splitPane = "pane-b";
+    paneB.dataset.focused = "true";
+
+    const { scroller, content } = makeScroller(0, 400, 5000);
+    appendMessage(content, "seg:u1#0", "a1#0", 20, 220);
+    const bottomPin = appendMessage(content, "seg:u99#0", "a99#0", 4600, 4800);
+    const ownBtn = document.createElement("button");
+    ownBtn.type = "button";
+    paneA.append(ownBtn, scroller);
+
+    const otherBtn = document.createElement("button");
+    otherBtn.type = "button";
+    paneB.append(otherBtn);
+
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", "dialog");
+    const dialogBtn = document.createElement("button");
+    dialogBtn.type = "button";
+    dialog.append(dialogBtn);
+
+    stage.append(paneA, paneB, dialog);
+    document.body.append(stage);
+
+    try {
+      pinMessage({ mid: "m", sid: "s", id: "a99#0", lineId: "seg:u99#0", role: "assistant" }, "Split pane pin");
+      act(() => {
+        root.render(
+          <PinnedAnchorBar
+            mid="m"
+            sid="s"
+            pins={getMessagePins("m", "s")}
+            scroller={scroller}
+            onJumpToPin={() => {}}
+            onReturnToEnd={() => {}}
+            onReturnToPosition={() => {}}
+          />,
+        );
+      });
+
+      const landNearBottom = () => {
+        scroller.scrollTop = 4560;
+        bottomPin.getBoundingClientRect = () =>
+          ({ top: 40, bottom: 240, left: 0, right: 500, width: 500, height: 200, x: 0, y: 40, toJSON: () => ({}) }) as DOMRect;
+        act(() => {
+          scroller.dispatchEvent(new Event("scroll"));
+        });
+      };
+
+      const resetTopAndJump = () => {
+        scroller.scrollTop = 0;
+        bottomPin.getBoundingClientRect = () =>
+          ({ top: 4600, bottom: 4800, left: 0, right: 500, width: 500, height: 200, x: 0, y: 4600, toJSON: () => ({}) }) as DOMRect;
+        act(() => {
+          scroller.dispatchEvent(new Event("scroll"));
+        });
+        act(() => {
+          host.querySelector<HTMLButtonElement>("[data-pinned-anchor-jump]")!.click();
+        });
+      };
+
+      act(() => {
+        host.querySelector<HTMLButtonElement>("[data-pinned-anchor-jump]")!.click();
+      });
+
+      // Scroll keys targeting the sibling pane (focused element or body fallback while sibling is focused)
+      // or an external dialog must NOT mark this pane as readerScrolled.
+      act(() => {
+        otherBtn.focus();
+        otherBtn.dispatchEvent(new KeyboardEvent("keydown", { key: "PageDown", bubbles: true }));
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "End" }));
+        otherBtn.blur();
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "PageDown" }));
+        dialogBtn.focus();
+        dialogBtn.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
+      });
+
+      landNearBottom();
+      expect(host.querySelector("[data-pinned-anchor-return]")).not.toBeNull();
+
+      // Focusing a control inside this pane and pressing End clears the return point when scrolling to bottom.
+      act(() => {
+        ownBtn.focus();
+        ownBtn.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
+      });
+      landNearBottom();
+      expect(host.querySelector("[data-pinned-anchor-return]")).toBeNull();
+
+      // Body-focused scroll key clears return point once this pane is the focused SplitStage pane.
+      resetTopAndJump();
+      expect(host.querySelector("[data-pinned-anchor-return]")).not.toBeNull();
+      paneB.dataset.focused = "false";
+      paneA.dataset.focused = "true";
+      act(() => {
+        ownBtn.blur();
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "End" }));
+      });
+      landNearBottom();
+      expect(host.querySelector("[data-pinned-anchor-return]")).toBeNull();
+    } finally {
+      stage.remove();
+    }
+  });
+
+  it("ignores pointerdown on chat message content or empty scroller margin, while clearing after scrollbar track press", () => {
+    const { scroller, content } = makeScroller(0, 400, 5000);
+    Object.defineProperty(scroller, "clientWidth", { value: 584, configurable: true });
+    Object.defineProperty(scroller, "offsetWidth", { value: 600, configurable: true });
+
+    const topMsg = appendMessage(content, "seg:u1#0", "a1#0", 20, 220);
+    const msgButton = document.createElement("button");
+    msgButton.type = "button";
+    topMsg.append(msgButton);
+    const bottomPin = appendMessage(content, "seg:u99#0", "a99#0", 4600, 4800);
+    pinMessage({ mid: "m", sid: "s", id: "a99#0", lineId: "seg:u99#0", role: "assistant" }, "Pointer scrollbar pin");
+
+    act(() => {
+      root.render(
+        <PinnedAnchorBar
+          mid="m"
+          sid="s"
+          pins={getMessagePins("m", "s")}
+          scroller={scroller}
+          onJumpToPin={() => {}}
+          onReturnToEnd={() => {}}
+          onReturnToPosition={() => {}}
+        />,
+      );
+    });
+
+    const firePointerDown = (target: Element, clientX: number) => {
+      target.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX, clientY: 120 }));
+    };
+
+    const landNearBottom = () => {
+      scroller.scrollTop = 4560;
+      bottomPin.getBoundingClientRect = () =>
+        ({ top: 40, bottom: 240, left: 0, right: 500, width: 500, height: 200, x: 0, y: 40, toJSON: () => ({}) }) as DOMRect;
+      act(() => {
+        scroller.dispatchEvent(new Event("scroll"));
+      });
+    };
+
+    act(() => {
+      host.querySelector<HTMLButtonElement>("[data-pinned-anchor-jump]")!.click();
+    });
+
+    // Clicking message body, a button inside a message, or empty centering margin of the scroller
+    // must NOT mark readerScrolled.
+    act(() => {
+      firePointerDown(topMsg, 300);
+      firePointerDown(topMsg, 592);
+      firePointerDown(msgButton, 240);
+      firePointerDown(scroller, 120);
+    });
+    landNearBottom();
+    expect(host.querySelector("[data-pinned-anchor-return]")).not.toBeNull();
+
+    // Pressing directly on the scroller's scrollbar gutter (clientX >= clientWidth) marks readerScrolled.
+    act(() => {
+      firePointerDown(scroller, 592);
+    });
+    landNearBottom();
+    expect(host.querySelector("[data-pinned-anchor-return]")).toBeNull();
+
+    // Overlay scrollbar (offsetWidth === clientWidth): center margin keeps return, right edge clears it.
+    Object.defineProperty(scroller, "clientWidth", { value: 600, configurable: true });
+    Object.defineProperty(scroller, "offsetWidth", { value: 600, configurable: true });
+    scroller.scrollTop = 0;
+    bottomPin.getBoundingClientRect = () =>
+      ({ top: 4600, bottom: 4800, left: 0, right: 500, width: 500, height: 200, x: 0, y: 4600, toJSON: () => ({}) }) as DOMRect;
+    act(() => {
+      scroller.dispatchEvent(new Event("scroll"));
+    });
+    act(() => {
+      host.querySelector<HTMLButtonElement>("[data-pinned-anchor-jump]")!.click();
+    });
+    act(() => {
+      firePointerDown(scroller, 200);
+    });
+    landNearBottom();
+    expect(host.querySelector("[data-pinned-anchor-return]")).not.toBeNull();
+
+    act(() => {
+      firePointerDown(scroller, 590);
+    });
+    landNearBottom();
+    expect(host.querySelector("[data-pinned-anchor-return]")).toBeNull();
+  });
+
+  it("ignores wheel and touch scrolling consumed by a data-fold-scroll block, while clearing after main-chat wheel or touch", () => {
+    const { scroller, content } = makeScroller(0, 400, 5000);
+    const topMsg = appendMessage(content, "seg:u1#0", "a1#0", 20, 220);
+    const fold = document.createElement("div");
+    fold.setAttribute("data-fold-scroll", "");
+    Object.defineProperty(fold, "clientHeight", { value: 120, configurable: true });
+    Object.defineProperty(fold, "scrollHeight", { value: 400, configurable: true });
+    fold.scrollTop = 0;
+    const foldInner = document.createElement("p");
+    foldInner.textContent = "Folded output";
+    fold.append(foldInner);
+    topMsg.append(fold);
+
+    const bottomPin = appendMessage(content, "seg:u99#0", "a99#0", 4600, 4800);
+    pinMessage({ mid: "m", sid: "s", id: "a99#0", lineId: "seg:u99#0", role: "assistant" }, "Fold scroll pin");
+
+    act(() => {
+      root.render(
+        <PinnedAnchorBar
+          mid="m"
+          sid="s"
+          pins={getMessagePins("m", "s")}
+          scroller={scroller}
+          onJumpToPin={() => {}}
+          onReturnToEnd={() => {}}
+          onReturnToPosition={() => {}}
+        />,
+      );
+    });
+
+    const landNearBottom = () => {
+      scroller.scrollTop = 4560;
+      bottomPin.getBoundingClientRect = () =>
+        ({ top: 40, bottom: 240, left: 0, right: 500, width: 500, height: 200, x: 0, y: 40, toJSON: () => ({}) }) as DOMRect;
+      act(() => {
+        scroller.dispatchEvent(new Event("scroll"));
+      });
+    };
+
+    const resetTopAndJump = () => {
+      scroller.scrollTop = 0;
+      bottomPin.getBoundingClientRect = () =>
+        ({ top: 4600, bottom: 4800, left: 0, right: 500, width: 500, height: 200, x: 0, y: 4600, toJSON: () => ({}) }) as DOMRect;
+      act(() => {
+        scroller.dispatchEvent(new Event("scroll"));
+      });
+      act(() => {
+        host.querySelector<HTMLButtonElement>("[data-pinned-anchor-jump]")!.click();
+      });
+    };
+
+    const swipe = (type: string, clientY: number) =>
+      new TouchEvent(type, { touches: [{ clientY } as Touch], bubbles: true });
+
+    act(() => {
+      host.querySelector<HTMLButtonElement>("[data-pinned-anchor-jump]")!.click();
+    });
+
+    // Wheel down/up and touch scroll inside a scrollable [data-fold-scroll], plus horizontal-only wheel,
+    // must NOT mark the outer chat as readerScrolled.
+    act(() => {
+      foldInner.dispatchEvent(new WheelEvent("wheel", { deltaY: 120, bubbles: true }));
+      fold.scrollTop = 80;
+      foldInner.dispatchEvent(new WheelEvent("wheel", { deltaY: -120, bubbles: true }));
+      foldInner.dispatchEvent(swipe("touchstart", 300));
+      foldInner.dispatchEvent(swipe("touchmove", 250));
+      foldInner.dispatchEvent(new TouchEvent("touchend", { bubbles: true }));
+      topMsg.dispatchEvent(new WheelEvent("wheel", { deltaX: 80, deltaY: 0, bubbles: true }));
+    });
+    landNearBottom();
+    expect(host.querySelector("[data-pinned-anchor-return]")).not.toBeNull();
+
+    // Main-chat vertical wheel clears return point when scrolling near bottom.
+    act(() => {
+      topMsg.dispatchEvent(new WheelEvent("wheel", { deltaY: 120, bubbles: true }));
+    });
+    landNearBottom();
+    expect(host.querySelector("[data-pinned-anchor-return]")).toBeNull();
+
+    // Main-chat touchstart clears return point when scrolling near bottom.
+    resetTopAndJump();
+    act(() => {
+      topMsg.dispatchEvent(swipe("touchstart", 300));
+    });
+    landNearBottom();
+    expect(host.querySelector("[data-pinned-anchor-return]")).toBeNull();
+
+    // Fold already scrolled to its bottom: downward wheel chains to outer chat and clears return point.
+    resetTopAndJump();
+    fold.scrollTop = 280;
+    act(() => {
+      foldInner.dispatchEvent(new WheelEvent("wheel", { deltaY: 120, bubbles: true }));
+    });
+    landNearBottom();
+    expect(host.querySelector("[data-pinned-anchor-return]")).toBeNull();
+
+    // Fold already scrolled to its bottom: upward finger drag (scrolling down) chains to outer chat.
+    resetTopAndJump();
+    fold.scrollTop = 280;
+    act(() => {
+      foldInner.dispatchEvent(swipe("touchstart", 300));
+      foldInner.dispatchEvent(swipe("touchmove", 220));
+      foldInner.dispatchEvent(new TouchEvent("touchend", { bubbles: true }));
+    });
+    landNearBottom();
+    expect(host.querySelector("[data-pinned-anchor-return]")).toBeNull();
+  });
 });
