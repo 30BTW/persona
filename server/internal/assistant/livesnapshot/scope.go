@@ -61,6 +61,13 @@ func Scope(snap prompts.Snapshot, scope string) prompts.Snapshot {
 	if snap.Scoped {
 		snap.UnacceptedTotal = accepts
 	}
+	if snap.Scoped {
+		kept, n := firstOf(snap.Plans, 5, func(p prompts.SnapshotPlan) bool { return p.Conversation == scope })
+		if n != len(snap.Plans) {
+			snap.PlansTotal = n
+		}
+		snap.Plans = kept
+	}
 	snap.OpenTodos, _ = firstOf(snap.OpenTodos, OpenTodoLimit, func(t prompts.SnapshotOpenTodo) bool {
 		return mine(t.Owner) && !skipIndex[t.ID]
 	})
@@ -167,7 +174,10 @@ func Visitor(snap prompts.Snapshot, visitor bool) prompts.Snapshot {
 	}
 	snap.Chats, snap.Calendar, snap.NoPhone, snap.Apps, snap.PhoneOnline, snap.KB, snap.SourceSync = nil, nil, true, nil, false, "", nil
 	snap.Followups, snap.FollowupsTotal, snap.Routines, snap.RoutinesTotal, snap.Missed, snap.MissedTotal = nil, 0, nil, 0, nil, 0
-	snap.Plans, snap.PlansTotal, snap.FollowingEnabled, snap.Following, snap.FollowingTotal = nil, 0, false, nil, 0
+	if !snap.Scoped {
+		snap.Plans, snap.PlansTotal = nil, 0
+	}
+	snap.FollowingEnabled, snap.Following, snap.FollowingTotal = false, nil, 0
 	snap.Notified, snap.NotifiedTotal, snap.NotifiedUnavailable, snap.Asked, snap.MatterHealth = nil, 0, false, nil, nil
 	return snap
 }

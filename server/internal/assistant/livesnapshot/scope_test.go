@@ -296,3 +296,37 @@ func TestAskRotationReachesOldQuestionsDespiteOtherAskersAndNewArrivals(t *testi
 		t.Fatal("forgotten questions remained in the rotation")
 	}
 }
+
+func TestScopeSnapshotFiltersPlansByConversation(t *testing.T) {
+	snap := prompts.Snapshot{
+		Now: fitNow, Zone: "UTC",
+		Plans: []prompts.SnapshotPlan{
+			{Conversation: "main1", ID: "plan_main", At: fitNow, Titles: []string{"Main task"}, Tasks: 1},
+			{Conversation: "side1", ID: "plan_side", At: fitNow, Titles: []string{"Side task"}, Tasks: 1},
+		},
+		PlansTotal: 2,
+	}
+	scoped := Scope(snap, "side1")
+	if len(scoped.Plans) != 1 || scoped.Plans[0].ID != "plan_side" || scoped.PlansTotal != 1 {
+		t.Fatalf("scoped plans = %+v (total %d), want only plan_side", scoped.Plans, scoped.PlansTotal)
+	}
+	if len(snap.Plans) != 2 {
+		t.Fatalf("scoping mutated cached plans: %+v", snap.Plans)
+	}
+	// When all plans already belong to the scope, preserve a larger PlansTotal (e.g. >5 open plans).
+	many := prompts.Snapshot{
+		Now: fitNow, Zone: "UTC",
+		Plans:      []prompts.SnapshotPlan{{Conversation: "side1", ID: "plan_side", At: fitNow, Titles: []string{"Side task"}, Tasks: 1}},
+		PlansTotal: 7,
+	}
+	if got := Scope(many, "side1"); len(got.Plans) != 1 || got.PlansTotal != 7 {
+		t.Fatalf("scoped own plans total = %d, want 7", got.PlansTotal)
+	}
+	// A scoped visitor keeps its own waiting plan, while an unscoped visitor snapshot drops owner plans.
+	if got := Visitor(scoped, true); len(got.Plans) != 1 || got.Plans[0].ID != "plan_side" {
+		t.Fatalf("scoped visitor lost own waiting plan: %+v", got.Plans)
+	}
+	if got := Visitor(snap, true); len(got.Plans) != 0 || got.PlansTotal != 0 {
+		t.Fatalf("unscoped visitor kept owner plans: %+v", got.Plans)
+	}
+}

@@ -284,11 +284,12 @@ type SnapshotFollowing struct {
 // SnapshotPlan is a plan card in the main conversation still waiting for the user's "Start" (#4453): nothing of it has
 // started, and it shows nowhere else.
 type SnapshotPlan struct {
-	Supervisors []string  `json:"-"` // Used only for disclosure checks after a cached read.
-	ID          string    // the plan's id, for task_plan_withdraw (#6739)
-	At          time.Time // when it was put up, in the user's zone
-	Titles      []string  // its tasks' titles (at most three)
-	Tasks       int       // how many tasks it has
+	Supervisors  []string  `json:"-"` // Used only for disclosure checks after a cached read.
+	Conversation string    `json:"-"` // Originating conversation, used only for scope checks.
+	ID           string    // the plan's id, for task_plan_withdraw (#6739)
+	At           time.Time // when it was put up, in the user's zone
+	Titles       []string  // its tasks' titles (at most three)
+	Tasks        int       // how many tasks it has
 }
 
 // SnapshotAsked is an ask_user question that became a to-do (#1617): what was asked, the to-do, when it was asked (in the
@@ -588,6 +589,7 @@ type AssistantContext struct {
 	Autonomous        bool
 	Main              bool
 	Leader            bool // a direction lead supervises its planned tasks and explicitly assigned Agents
+	Ordinary          bool // non-main, non-leader conversation whose writable task_plan calls wait for Start
 	Owner             string
 	Snapshot          string
 	// Directions: for the main conversation, the current leaders used as direction labels;

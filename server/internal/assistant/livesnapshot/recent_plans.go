@@ -43,12 +43,13 @@ func NewPlanTaskView(title, supervisor, agyMode string, ownerStarted, skipped bo
 
 // PlanView is the minimal plan projection needed to build snapshot rows.
 type PlanView struct {
-	id         string
-	state      string
-	resolution string
-	createdAt  time.Time
-	updatedAt  time.Time
-	tasks      []PlanTaskView
+	id           string
+	conversation string
+	state        string
+	resolution   string
+	createdAt    time.Time
+	updatedAt    time.Time
+	tasks        []PlanTaskView
 }
 
 // NewPlanView constructs an immutable PlanView.
@@ -56,9 +57,15 @@ func NewPlanView(id, state, resolution string, createdAt, updatedAt time.Time, t
 	return PlanView{id: id, state: state, resolution: resolution, createdAt: createdAt, updatedAt: updatedAt, tasks: tasks}
 }
 
+// WithConversation attaches the originating conversation id for snapshot scope filtering.
+func (p PlanView) WithConversation(conversation string) PlanView {
+	p.conversation = conversation
+	return p
+}
+
 // PlanRow builds a pending SnapshotPlan row keeping all supervisors for privacy filtering.
 func PlanRow(p PlanView, loc *time.Location) prompts.SnapshotPlan {
-	sp := prompts.SnapshotPlan{ID: p.id, At: p.createdAt.In(loc), Tasks: len(p.tasks)}
+	sp := prompts.SnapshotPlan{Conversation: p.conversation, ID: p.id, At: p.createdAt.In(loc), Tasks: len(p.tasks)}
 	for _, t := range p.tasks {
 		if t.supervisor != "" {
 			sp.Supervisors = append(sp.Supervisors, t.supervisor)
@@ -74,10 +81,14 @@ func PlanRow(p PlanView, loc *time.Location) prompts.SnapshotPlan {
 	return sp
 }
 
-// BuildOpenPlans filters pending plan views against hidden private supervisors and caps the rendered list at 5.
+// BuildOpenPlans filters pending plan views against hidden private supervisors, orders newest first, and caps the rendered list at 5.
 func BuildOpenPlans(plans []PlanView, loc *time.Location, hidden map[string]bool) ([]prompts.SnapshotPlan, int) {
+	ordered := slices.Clone(plans)
+	slices.SortStableFunc(ordered, func(a, b PlanView) int {
+		return b.createdAt.Compare(a.createdAt)
+	})
 	var out []prompts.SnapshotPlan
-	for _, p := range plans {
+	for _, p := range ordered {
 		row := PlanRow(p, loc)
 		if len(hidden) > 0 && slices.ContainsFunc(row.Supervisors, func(id string) bool { return hidden[id] }) {
 			continue
@@ -89,6 +100,83 @@ func BuildOpenPlans(plans []PlanView, loc *time.Location, hidden map[string]bool
 		out = out[:5]
 	}
 	return out, total
+}
+
+// OpenPlanWindow bounds how old a pending plan card stays visible in the live snapshot.
+const OpenPlanWindow = 7 * 24 * time.Hour
+
+// MapPlans converts matching plan records into PlanViews.
+func MapPlans[T any](items []T, project func(T) (PlanView, bool)) []PlanView {
+	var views []PlanView
+	for _, item := range items {
+		if view, ok := project(item); ok {
+			views = append(views, view)
+		}
+	}
+	return views
+}
+
+// MapFeedOpenPlans walks feed items newest-first and deduplicates open plan cards by ref.
+func MapFeedOpenPlans[T any](items []T, project func(T) (string, PlanView, bool)) []PlanView {
+	var views []PlanView
+	seen := map[string]bool{}
+	for i := len(items) - 1; i >= 0; i-- {
+		ref, view, ok := project(items[i])
+		if !ok || seen[ref] {
+			continue
+		}
+		seen[ref] = true
+		views = append(views, view)
+	}
+	return views
+}
+
+// OpenPlanTarget names which conversation's pending plans SelectOpenPlans reads.
+type OpenPlanTarget struct {
+	scope     string
+	self      string
+	mainKnown bool
+}
+
+// NewOpenPlanTarget constructs an immutable OpenPlanTarget.
+func NewOpenPlanTarget(scope, self string, mainKnown bool) OpenPlanTarget {
+	return OpenPlanTarget{scope: scope, self: self, mainKnown: mainKnown}
+}
+
+// SelectOpenPlans builds pending SnapshotPlan rows for a scoped conversation (via readOwn) or
+// Main's feed (via readMain) within OpenPlanWindow.
+func SelectOpenPlans(
+	targets []OpenPlanTarget,
+	main string,
+	loc *time.Location,
+	now time.Time,
+	hidden map[string]bool,
+	readOwn func(conv string) ([]PlanView, error),
+	readMain func(main string, since time.Time) ([]PlanView, error),
+) ([]prompts.SnapshotPlan, int, bool) {
+	target := OpenPlanTarget{mainKnown: true}
+	if len(targets) > 0 {
+		target = targets[0]
+	}
+	conv := target.scope
+	if conv == "" && main == "" {
+		conv = target.self
+	}
+	cutoff := now.Add(-OpenPlanWindow)
+	var views []PlanView
+	var err error
+	if conv != "" {
+		if views, err = readOwn(conv); err != nil {
+			return nil, 0, false
+		}
+		views = slices.DeleteFunc(slices.Clone(views), func(p PlanView) bool { return p.createdAt.Before(cutoff) })
+	} else if !target.mainKnown || main == "" {
+		return nil, 0, false
+	} else if views, err = readMain(main, cutoff); err != nil {
+		return nil, 0, false
+	}
+	out, total := BuildOpenPlans(views, loc, hidden)
+	return out, total, true
 }
 
 // BuildRecentPlans selects plans started or dismissed within RecentPlanActionWindow,

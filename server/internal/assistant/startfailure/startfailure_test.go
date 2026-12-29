@@ -241,3 +241,23 @@ func TestIndependentRetryLeavesPromptsAndSignInToOwner(t *testing.T) {
 		t.Fatal("the review boundary lost the distinction between a prompt and a transient failure")
 	}
 }
+
+func TestPlanWaitReceiptFooter(t *testing.T) {
+	ordinary := PlanWaitReceiptFooter("plan_abc123", true)
+	for _, want := range []string{
+		"After the user taps Start, check the task cards or context snapshot for the outcome.",
+		"Ordinary conversations outside Main and direction leaders cannot auto-start writable plans",
+		`task_plan_withdraw(plan_id="plan_abc123", reason=...)`,
+	} {
+		if !strings.Contains(ordinary, want) {
+			t.Fatalf("ordinary footer missing %q:\n%s", want, ordinary)
+		}
+	}
+	privileged := PlanWaitReceiptFooter("plan_xyz789", false)
+	if strings.Contains(privileged, "Ordinary conversations outside Main") {
+		t.Fatalf("non-ordinary footer unexpectedly included ordinary notice:\n%s", privileged)
+	}
+	if !strings.Contains(privileged, `task_plan_withdraw(plan_id="plan_xyz789", reason=...)`) {
+		t.Fatalf("non-ordinary footer missing withdrawal hint:\n%s", privileged)
+	}
+}

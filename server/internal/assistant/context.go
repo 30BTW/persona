@@ -123,6 +123,7 @@ func (s *Service) Context(ctx context.Context, p ContextParams) ContextResult {
 	modelLed := s.modelLedOrchestration(ctx)
 	c := prompts.AssistantContext{ScheduledWorkPlan: cleanRound && s.settings(ctx).workGuideOn(), ModelLed: modelLed, Autonomous: s.autonomousOrchestration(ctx), Snapshot: snapshot, Owner: s.owner(ctx),
 		Main: s.isMain(ctx, p.SessionID), Leader: s.isLeader(ctx, p.SessionID), Background: background, Direct: direct || leaderDirect, Language: answerLanguage(s.hello(ctx).Locale)}
+	c.Ordinary = !c.Main && !c.Leader && !background && !cleanRound && p.SessionID != "" && !s.hasPlanSupervisionRole(ctx, p.MachineID, p.SessionID) && !s.runsScheduledTask(ctx, p.SessionID)
 	_, toneOwner, _, toneOwnerCleared := s.toneSessionBlock(ctx, p.MachineID, p.SessionID, nil, true) // its own section, sent again only when it changes (H4)
 	switch {
 	case c.Main:
@@ -338,10 +339,8 @@ func (s *Service) contextSnapshotRev(ctx context.Context, scope string, backgrou
 		if background {
 			return
 		}
-		if mainKnown && cfg.Main != "" {
-			if plans, total, ok := s.snapshotPlansLive(ctx, loc, out.Now, hidden); ok {
-				out.Plans, out.PlansTotal = plans, total
-			}
+		if plans, total, ok := s.snapshotPlansLive(ctx, loc, out.Now, hidden, livesnapshot.NewOpenPlanTarget(scope, self, mainKnown)); ok {
+			out.Plans, out.PlansTotal = plans, total
 		}
 		out.RecentPlans = s.snapshotRecentPlans(ctx, recentConv, loc, out.Now, hidden)
 	})
@@ -629,28 +628,25 @@ func (s *Service) snapshotPlans(ctx context.Context, loc *time.Location, now tim
 	return plans, total
 }
 
-func (s *Service) snapshotPlansLive(ctx context.Context, loc *time.Location, now time.Time, hidden map[string]bool) ([]prompts.SnapshotPlan, int, bool) {
-	main := s.settings(ctx).Main
-	if main == "" {
-		return nil, 0, false
-	}
-	items, plans, err := s.feed(ctx, main, now.Add(-7*24*time.Hour))
-	if err != nil {
-		return nil, 0, false
-	}
-	var views []livesnapshot.PlanView
-	seen := map[string]bool{}
-	for i := len(items) - 1; i >= 0; i-- {
-		it := items[i]
-		p := plans[it.Ref]
-		if it.Kind != feedPlan || seen[it.Ref] || p == nil || p.State != planOpen {
-			continue
-		}
-		seen[it.Ref] = true
-		views = append(views, s.planViewOf(p, false))
-	}
-	out, total := livesnapshot.BuildOpenPlans(views, loc, hidden)
-	return out, total, true
+func (s *Service) snapshotPlansLive(ctx context.Context, loc *time.Location, now time.Time, hidden map[string]bool, target ...livesnapshot.OpenPlanTarget) ([]prompts.SnapshotPlan, int, bool) {
+	return livesnapshot.SelectOpenPlans(target, s.settings(ctx).Main, loc, now, hidden,
+		func(conv string) ([]livesnapshot.PlanView, error) {
+			plans, err := plansFromRows(s.tasks.planBook.OpenFor(ctx, s.store(), conv))
+			return livesnapshot.MapPlans(plans, func(p *TaskPlan) (livesnapshot.PlanView, bool) {
+				if p == nil || p.directWorkerPlan() {
+					return livesnapshot.PlanView{}, false
+				}
+				return s.planViewOf(p, false), true
+			}), err
+		}, func(main string, since time.Time) ([]livesnapshot.PlanView, error) {
+			items, plans, err := s.feed(ctx, main, since)
+			return livesnapshot.MapFeedOpenPlans(items, func(it FeedItem) (string, livesnapshot.PlanView, bool) {
+				if p := plans[it.Ref]; it.Kind == feedPlan && p != nil && p.State == planOpen {
+					return it.Ref, s.planViewOf(p, false), true
+				}
+				return "", livesnapshot.PlanView{}, false
+			}), err
+		})
 }
 
 func (s *Service) planViewOf(p *TaskPlan, withLive bool) livesnapshot.PlanView {
@@ -669,7 +665,7 @@ func (s *Service) planViewOf(p *TaskPlan, withLive bool) livesnapshot.PlanView {
 		}
 		tasks[i] = livesnapshot.NewPlanTaskView(t.Title, t.Supervisor, agyMode, t.OwnerStarted, t.Skipped, t.TodoID, t.Queue != nil, t.Error, inFlight, failedStart, done, hasAgent)
 	}
-	return livesnapshot.NewPlanView(p.ID, p.State, p.Resolution, p.CreatedAt, p.UpdatedAt, tasks)
+	return livesnapshot.NewPlanView(p.ID, p.State, p.Resolution, p.CreatedAt, p.UpdatedAt, tasks).WithConversation(p.Conversation)
 }
 
 func (s *Service) snapshotRecentPlans(ctx context.Context, conv string, loc *time.Location, now time.Time, hidden map[string]bool) []prompts.SnapshotRecentPlan {

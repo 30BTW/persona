@@ -92,6 +92,8 @@ var identityAdded = []string{
 	"AssistantClaudeMD.Direct", "AssistantContext.Direct",
 	// Live retraction sections for opening freeze (#42159); zero renders as before.
 	"AssistantContext.ToneCardCleared", "AssistantContext.DirectionNotes", "AssistantContext.DirectionNotesCleared",
+	// Ordinary-conversation task_plan/withdraw notice (#49225); zero renders as before.
+	"AssistantContext.Ordinary",
 	// assistant.auto_memory: false (#31570) swaps the memory line; on, the instructions render as before.
 	"AssistantClaudeMD.AutoMemoryOff",
 	"AssistantClaudeMD.PrimaryMemoryWriter",
