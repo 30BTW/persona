@@ -56,7 +56,7 @@ export function Group({
   const revealModified = useContext(SettingsAdvancedReveal);
   const revealedHash = useRef("");
   const hasTocTitle = title != null || Boolean(tocTitle?.trim());
-  const { mode, autoGroupToc } = useTocItem(
+  const { mode, autoGroupToc, activeAnchor } = useTocItem(
     anchor ? `group-${anchor}-${fallbackId}` : `group-${fallbackId}`,
     sectionRef,
     titleRef,
@@ -73,7 +73,7 @@ export function Group({
   // Remember the revealed target so closing a group by hand does not immediately reopen it.
   useLayoutEffect(() => {
     if (!collapsible || typeof window === "undefined") return;
-    const target = window.location.hash.slice(1);
+    const target = activeAnchor || window.location.hash.slice(1);
     if (!target) {
       revealedHash.current = "";
       return;

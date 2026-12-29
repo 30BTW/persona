@@ -34,6 +34,7 @@ export interface TocChapter {
 interface TocContextValue {
   mode: TocMode;
   autoGroupToc: boolean;
+  activeAnchor: string | null;
   chapters: readonly TocChapter[];
   activeId: string | null;
   register: (entry: TocChapter) => () => void;
@@ -43,6 +44,7 @@ interface TocContextValue {
 const NOOP_CONTEXT: TocContextValue = {
   mode: "none",
   autoGroupToc: false,
+  activeAnchor: null,
   chapters: [],
   activeId: null,
   register: () => () => {},
@@ -294,8 +296,8 @@ export function SettingsTocProvider({
   }, [mode, scrollerRef]);
 
   const value = useMemo<TocContextValue>(
-    () => ({ mode, autoGroupToc, chapters, activeId, register, scrollTo }),
-    [mode, autoGroupToc, chapters, activeId, register, scrollTo],
+    () => ({ mode, autoGroupToc, activeAnchor: activeAnchor ?? null, chapters, activeId, register, scrollTo }),
+    [mode, autoGroupToc, activeAnchor, chapters, activeId, register, scrollTo],
   );
 
   return <SettingsTocContext.Provider value={value}>{children}</SettingsTocContext.Provider>;
@@ -502,8 +504,8 @@ export function useTocItem(
   enabled: boolean,
   titleDep: unknown,
   explicitTitle?: string,
-): { mode: TocMode; autoGroupToc: boolean } {
-  const { mode, autoGroupToc, register } = useContext(SettingsTocContext);
+): { mode: TocMode; autoGroupToc: boolean; activeAnchor: string | null } {
+  const { mode, autoGroupToc, activeAnchor, register } = useContext(SettingsTocContext);
   const insideGroup = useContext(InsideTocGroupContext);
   const hiddenByContext = useContext(TocHiddenContext);
 
@@ -521,7 +523,7 @@ export function useTocItem(
     };
   }, [autoGroupToc, enabled, insideGroup, hiddenByContext, id, register, sectionRef, titleRef, titleDep, explicitTitle]);
 
-  return { mode, autoGroupToc };
+  return { mode, autoGroupToc, activeAnchor };
 }
 
 export function SettingsChapter({

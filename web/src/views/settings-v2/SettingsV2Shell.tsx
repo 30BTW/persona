@@ -331,6 +331,8 @@ export function SettingsV2Shell({ onToggleSidebar }: { onToggleSidebar: () => vo
     let resize: ResizeObserver | undefined;
 
     const highlight = (el: HTMLElement) => {
+      // Late-mounted rows and repeated same-anchor picks must reveal their group before it is measured.
+      el.closest("[data-settings-advanced]")?.dispatchEvent(new Event(SETTINGS_TOC_REVEAL_EVENT));
       const row = el.hasAttribute("data-settings-row");
       const align = () => {
         if (streamActive) streamApiRef.current?.lockSpy();
