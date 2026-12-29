@@ -287,17 +287,37 @@ func (r Recommendation) WithReleased(released ReleasedCatalog) Recommendation {
 	return r
 }
 
+// releasedPlaces lists how the clients in a scope released an entry, at every mount. A client counts when both bindings
+// name it.
+func (r Recommendation) releasedPlaces(where Location, id Key, present, active Bucket) (places []Visibility) {
+	for _, region := range r.releasedCatalog.releasedCatalog {
+		client := region.releasedTarget.location
+		if client.key == where.key && slices.Contains(client.scope.layers(), where.scope) && client.scope.accepted(id, present, active) {
+			region.visibilityOf(id).Match(func(place Visibility) { places = append(places, place) }, func() {})
+		}
+	}
+	return places
+}
+
 // hidesShipped reports whether accepting only the target's binding would hide an entry that a client in the target's
 // scope released visible.
 func (r Recommendation) hidesShipped(t Target) bool {
-	id, hidden := t.entryID(), opt.Some(ParseVisibility("hidden"))
-	recommended := t.active(r).entry(id)
-	return recommended.presentation.visibility == hidden &&
-		slices.ContainsFunc(r.releasedCatalog.releasedCatalog, func(region ReleasedRegion) bool {
-			where, visibility := region.releasedTarget.location, region.visibilityOf(id)
-			return where.key == t.location.key && slices.Contains(where.scope.layers(), t.location.scope) &&
-				where.scope.allowsBinding(recommended.binding) && !visibility.IsNone() && visibility != hidden
+	hidden, recommended := ParseVisibility("hidden"), t.active(r)
+	return recommended.entry(t.entryID()).presentation.visibility == opt.Some(hidden) &&
+		slices.ContainsFunc(r.releasedPlaces(t.location, t.entryID(), recommended, recommended), func(place Visibility) bool {
+			return place != hidden
 		})
+}
+
+// mostVisible is the one value shown for a scope whose clients or mounts released an entry differently: pinned before
+// more before hidden. An entry shown anywhere in the scope is therefore never reported hidden.
+func mostVisible(places []Visibility) opt.Option[Visibility] {
+	for _, raw := range []string{"pinned", "more", "hidden"} {
+		if place := ParseVisibility(raw); slices.Contains(places, place) {
+			return opt.Some(place)
+		}
+	}
+	return opt.None[Visibility]()
 }
 
 func (r Recommendation) choicesFor(target Target) EntryChoices {

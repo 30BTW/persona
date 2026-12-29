@@ -16,6 +16,8 @@ package uiplacements_test
 import (
 	"reflect"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistant/uiplacements"
@@ -1159,6 +1161,255 @@ func TestRapidProjectRejectsUnrecognizedScope(t *testing.T) {
 		bad := rapid.SampledFrom([]string{"", "unknown", "web", "web:mobile", "1web:regular", "web:regular:extra", "WEB:regular"}).Draw(t, "badScope")
 		if _, failure := outcome.Unpack(uiplacements.Project(world.layout, world.rec, uiplacements.ParseScope(bad))); failure == nil {
 			t.Fatalf("scope %q was accepted", bad)
+		}
+	})
+}
+
+// ---------- controls released visible while the recommendation hides them ----------
+
+// rpClients lists every client scope of the released worlds with the shared scopes that cover it.
+var rpClients = []struct{ scope, host, form string }{
+	{"web:compact", "web", "compact"}, {"web:regular", "web", "regular"},
+	{"ios:compact", "ios", "compact"}, {"ios:regular", "ios", "regular"},
+	{"android:compact", "android", "compact"}, {"android:regular", "android", "regular"},
+}
+
+func rpOk[T any](t *rapid.T, o outcome.Of[T, uiplacements.Fail]) T {
+	t.Helper()
+	value, failure := outcome.Unpack(o)
+	if failure != nil {
+		t.Fatalf("unexpected rejection: %s", domaintest.Describe(failure))
+	}
+	return value
+}
+
+type rpPlace struct {
+	scope uiplacements.Scope
+	mount opt.Option[uiplacements.Label]
+	id    uiplacements.Key
+}
+
+// rpShipped is a world with one bound, recommended-hidden region that every client released on its own.
+type rpShipped struct {
+	entries  []uiplacements.Key
+	hosts    map[uiplacements.Key][]string
+	places   map[rpPlace]uiplacements.Visibility
+	released uiplacements.ReleasedCatalog
+	rec      uiplacements.Recommendation
+	layout   uiplacements.Layout
+	adopted  map[uiplacements.Key][]string
+	edits    int
+}
+
+func rpDrawShipped(t *rapid.T) *rpShipped {
+	t.Helper()
+	w := &rpShipped{
+		entries: rpKeys(rpEntryRaws)[:rapid.IntRange(1, 4).Draw(t, "entries")],
+		hosts:   map[uiplacements.Key][]string{}, places: map[rpPlace]uiplacements.Visibility{}, adopted: map[uiplacements.Key][]string{},
+	}
+	var style uiplacements.Style
+	var choices uiplacements.Choices
+	var empty uiplacements.Sheet
+	offered := make([]uiplacements.Entry, 0, len(w.entries))
+	for _, id := range w.entries {
+		var hosts []uiplacements.Label
+		for _, host := range rpHostRaws {
+			if rapid.Bool().Draw(t, "bound to "+host) {
+				w.hosts[id] = append(w.hosts[id], host)
+				hosts = append(hosts, uiplacements.ParseLabel(host))
+			}
+		}
+		offered = append(offered, uiplacements.NewEntry(id, opt.Some(uiplacements.NewBinding(rpZeroLabel, hosts)),
+			uiplacements.NewEntryPresentation(opt.Some(uiplacements.ParseVisibility("hidden")), opt.None[uiplacements.Slot](), opt.None[uiplacements.EntryVariant]())))
+	}
+	global := uiplacements.NewLocation(uiplacements.ParseScope("global"), rpRegion)
+	baseline := rpMustSheet(t, uiplacements.RestoreSheet([]uiplacements.Bucket{rpMustBucket(t, uiplacements.RestoreBucket(global, offered, nil, style))}))
+
+	var regions []uiplacements.ReleasedRegion
+	for _, client := range rpClients {
+		mounts := rapid.SampledFrom([][]string{{""}, {"context", "desktop"}, {}}).Draw(t, "mounts of "+client.scope)
+		for _, mount := range mounts {
+			place := rpPlace{scope: uiplacements.ParseScope(client.scope), mount: opt.None[uiplacements.Label]()}
+			if mount != "" {
+				place.mount = opt.Some(uiplacements.ParseLabel(mount))
+			}
+			var entries []uiplacements.ReleasedEntry
+			for _, id := range w.entries {
+				if !rapid.Bool().Draw(t, "released") {
+					continue
+				}
+				place.id = id
+				w.places[place] = rapid.SampledFrom(rpVisibilities).Draw(t, "visibility")
+				entries = append(entries, rpOk(t, uiplacements.NewReleasedEntry(id, uiplacements.NewEntryPresentation(
+					opt.Some(w.places[place]), opt.None[uiplacements.Slot](), opt.None[uiplacements.EntryVariant]()))))
+			}
+			target := rpOk(t, uiplacements.NewReleasedTarget(uiplacements.NewLocation(place.scope, rpRegion), place.mount, rpOk(t, uiplacements.ParseCountRule("none"))))
+			regions = append(regions, rpOk(t, uiplacements.RestoreReleasedRegion(target, style, entries)))
+		}
+	}
+	w.released = rpOk(t, uiplacements.RestoreReleasedCatalog(regions))
+	w.rec = uiplacements.NewRecommendation(mustRPDigest("digest-preview"), baseline, choices).WithReleased(w.released)
+	w.layout = uiplacements.NewLayout(rpOwner, mustRPRevision("rev-0"), empty, empty)
+	return w
+}
+
+func (w *rpShipped) revision(edit int) uiplacements.Revision {
+	return mustRPRevision("rev-" + strconv.Itoa(edit))
+}
+
+func (w *rpShipped) decide(t *rapid.T, commands ...uiplacements.Command) {
+	t.Helper()
+	w.layout = rpOk(t, uiplacements.Decide(w.layout, w.rec, uiplacements.NewBatch(rpOwner, w.revision(w.edits), commands), w.revision(w.edits+1)))
+	w.edits++
+}
+
+// rpCovers reports whether a choice at scope reaches a client.
+func rpCovers(scope, client, form string) bool {
+	return scope == "global" || scope == form || scope == client
+}
+
+// drawTarget picks an entry and a scope where a client implements it.
+func (w *rpShipped) drawTarget(t *rapid.T) (string, uiplacements.Key, bool) {
+	t.Helper()
+	id := rapid.SampledFrom(w.entries).Draw(t, "entry")
+	var scopes []string
+	for _, scope := range rpScopeNames {
+		if len(w.hosts[id]) != 0 && (!strings.Contains(scope, ":") || slices.Contains(w.hosts[id], strings.Split(scope, ":")[0])) {
+			scopes = append(scopes, scope)
+		}
+	}
+	if len(scopes) == 0 {
+		return "", id, false
+	}
+	return rapid.SampledFrom(scopes).Draw(t, "scope"), id, true
+}
+
+// adopt accepts only the binding, as a client does before its first move or Hide.
+func (w *rpShipped) adopt(scope string, id uiplacements.Key) uiplacements.Command {
+	w.adopted[id] = append(w.adopted[id], scope)
+	confirmed := uiplacements.NewConfirmation(rpTarget(scope, rpRegion, opt.Some(id)), uiplacements.ParseLeaf("binding"))
+	return uiplacements.NewAdoption(w.revision(w.edits), mustRPDigest("digest-preview"), []uiplacements.Confirmation{confirmed})
+}
+
+type rpResolvedVisitor struct {
+	at     rpPlace
+	places map[rpPlace]uiplacements.Visibility
+}
+
+func (v *rpResolvedVisitor) VisitResolvedBucket(bucket uiplacements.ResolvedBucket) { bucket.Accept(v) }
+func (v *rpResolvedVisitor) VisitResolvedTarget(scope uiplacements.Scope, _ uiplacements.Key, mount opt.Option[uiplacements.Label], _ uiplacements.CountRule) {
+	v.at = rpPlace{scope: scope, mount: mount}
+}
+func (v *rpResolvedVisitor) VisitResolvedStyle(opt.Option[uiplacements.Limit], opt.Option[uiplacements.Label]) {
+}
+func (v *rpResolvedVisitor) VisitResolvedIndent(opt.Option[uiplacements.HeadingUnits], opt.Option[uiplacements.RowUnits], uiplacements.IndentAnchor) {
+}
+func (v *rpResolvedVisitor) VisitResolvedEntryItem(entry uiplacements.ResolvedEntry) { entry.Accept(v) }
+func (v *rpResolvedVisitor) VisitResolvedEntry(id uiplacements.Key, _ uiplacements.ResolvedSource) {
+	v.at.id = id
+}
+func (v *rpResolvedVisitor) VisitResolvedPresentation(visibility opt.Option[uiplacements.Visibility], _ opt.Option[uiplacements.Slot], _ opt.Option[uiplacements.EntryVariant]) {
+	visibility.Match(func(value uiplacements.Visibility) { v.places[v.at] = value }, func() {})
+}
+
+func (w *rpShipped) resolved(t *rapid.T) map[rpPlace]uiplacements.Visibility {
+	t.Helper()
+	visitor := &rpResolvedVisitor{places: map[rpPlace]uiplacements.Visibility{}}
+	for _, host := range rpHostRaws {
+		rpOk(t, uiplacements.Resolve(w.layout, w.rec, w.released, rpOk(t, uiplacements.ParseHost(host)))).Accept(visitor)
+	}
+	return visitor.places
+}
+
+// checkShipped asserts that every client still shows every control where it released it.
+func (w *rpShipped) checkShipped(t *rapid.T, when string) {
+	t.Helper()
+	got := w.resolved(t)
+	for place, want := range w.places {
+		if got[place] != want {
+			t.Fatalf("%s: %+v resolves to %v, released %v", when, place, got[place], want)
+		}
+	}
+}
+
+func rpAdoptSome(t *rapid.T, w *rpShipped) {
+	t.Helper()
+	for range rapid.IntRange(0, 5).Draw(t, "adoptions") {
+		if scope, id, ok := w.drawTarget(t); ok {
+			w.decide(t, w.adopt(scope, id))
+		}
+	}
+}
+
+func TestRapidBindingAloneNeverChangesWhatAClientShows(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		w := rpDrawShipped(t)
+		for range rapid.IntRange(1, 6).Draw(t, "adoptions") {
+			if scope, id, ok := w.drawTarget(t); ok {
+				w.decide(t, w.adopt(scope, id))
+				w.checkShipped(t, "after accepting a binding at "+scope)
+			}
+		}
+	})
+}
+
+func TestRapidRestoreReturnsEveryClientToItsReleasedPlace(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		w := rpDrawShipped(t)
+		rpAdoptSome(t, w)
+		scope, id, ok := w.drawTarget(t)
+		if !ok {
+			return
+		}
+		target := rpTarget(scope, rpRegion, opt.Some(id))
+		hidden := uiplacements.ParseVisibility("hidden")
+		w.decide(t, w.adopt(scope, id), uiplacements.NewSetVisibility(target, hidden))
+		got := w.resolved(t)
+		for _, client := range rpClients {
+			for place := range w.places {
+				if place.scope == uiplacements.ParseScope(client.scope) && place.id == id && rpCovers(scope, client.scope, client.form) &&
+					slices.Contains(w.hosts[id], client.host) && got[place] != hidden {
+					t.Fatalf("hidden at %s, still shown at %+v as %v", scope, place, got[place])
+				}
+			}
+		}
+		w.decide(t, uiplacements.NewClearOverride(uiplacements.NewConfirmation(target, uiplacements.ParseLeaf("visibility"))))
+		w.checkShipped(t, "after restoring at "+scope)
+	})
+}
+
+// An accepted control that a covered client released stays in the effective layout of every scope that accepts it, at the
+// most visible of the released places the scope covers.
+func TestRapidProjectKeepsAcceptedReleasedControls(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		w := rpDrawShipped(t)
+		rpAdoptSome(t, w)
+		for _, scope := range rpScopeNames {
+			view := rpSnapshotSheet(rpOk(t, uiplacements.Project(w.layout, w.rec, uiplacements.ParseScope(scope))))
+			bucket, _ := rpFindBucketIn(view, scope, rpRegion)
+			for _, id := range w.entries {
+				want := opt.None[uiplacements.Visibility]()
+				// rpVisibilities runs from the most to the least visible.
+				for _, visibility := range slices.Backward(rpVisibilities) {
+					for _, client := range rpClients {
+						if !rpCovers(scope, client.scope, client.form) || !slices.Contains(w.hosts[id], client.host) ||
+							!slices.ContainsFunc(w.adopted[id], func(at string) bool {
+								return at == "global" || at == scope || at == client.form && strings.HasSuffix(scope, client.form)
+							}) {
+							continue
+						}
+						for place, released := range w.places {
+							if place.id == id && place.scope == uiplacements.ParseScope(client.scope) && released == visibility {
+								want = opt.Some(visibility)
+							}
+						}
+					}
+				}
+				entry, found := rpFindEntry(bucket, id)
+				if !want.IsNone() && (!found || entry.visibility != want) {
+					t.Fatalf("%v at %s: found %v as %v, want %v", id, scope, found, entry.visibility, want)
+				}
+			}
 		}
 	})
 }

@@ -10077,7 +10077,9 @@ the current Manager cannot serve the contract.
   Confirming only `binding` stores the recommended visibility when none is stored. The exception is an entry recommended
   `hidden` that a client in the target scope released visible: no visibility is stored, so it keeps its released place at
   every mount, `clear_override` returns to that place, and the recommendation plan does not offer to hide it. Confirming
-  `visibility` always stores the recommendation.
+  `visibility` always stores the recommendation. `effective` has one value per scope: when the clients or mounts in a scope
+  released such an entry at different places, it shows the most visible one among the clients the binding names, `pinned`
+  before `more` before `hidden`. `resolved` keeps each client's and mount's own place.
   One default follows the user's computers (#42489): `core/agents.directory-bots`, the Bots section of the Agents list on
   Android, is `hidden` in the catalog. While one of the computers lists a session with `bot`, `effective` has it as `pinned`
   in `android:compact` and `android:regular`, except in a scope whose layers hold the user's own visibility for it. It can

@@ -275,21 +275,10 @@ func TestRestoringOnATemplateReturnsToTheTemplate(t *testing.T) {
 func TestSettingsToolKeepsShippedControls(t *testing.T) {
 	eachShippedScope(t, func(t *testing.T, scope w.UIPlacementScope, host w.UIPlacementHost) {
 		f := newTemplateFixture(t)
-		setting := NewSetting("carrier", func(context.Context) w.Hello {
-			return w.Hello{UIPlacementsOwner: w.UIPlacementOwnerRef{Kind: w.UIPlacementOwnerKindHubPublic, HubScope: "home-hub", ManagerID: "carrier"}}
-		}, func() Store { return f.store }, func(context.Context, w.UIPlacementInvalidation) {})
+		setting := f.settingsTool()
 		apply := func(action string, value any) {
 			t.Helper()
-			proposal, err := setting.Prepare(t.Context(), action, json.RawMessage(encode(t, value)))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if proposal == nil {
-				t.Fatalf("%s %s was taken for no change", action, encode(t, value))
-			}
-			if _, err := proposal.Apply(t.Context()); err != nil {
-				t.Fatal(err)
-			}
+			applySetting(t, setting, action, value)
 		}
 		first, second := shippedControls[host][0], shippedControls[host][1]
 		state := f.readFor(host)
@@ -332,6 +321,103 @@ func TestSharedScopeRestoreFollowsEveryClient(t *testing.T) {
 			t.Fatalf("%s:\n%s", host, diff)
 		}
 	}
+	for _, scope := range slices.Concat(sharedScopes, []w.UIPlacementScope{"web:regular", "android:regular", "harmony:compact"}) {
+		if got := composerEntry(composerBucket(f.get(shippedView).Effective, scope, control.region), control.id).Visibility; got != more {
+			t.Errorf("effective at %s shows the restored control as %q, want %q", scope, got, more)
+		}
+	}
+}
+
+// The settings tool reads and compares effective, so a control it moves, hides or resets in a shared scope must stay there.
+func TestSettingsToolMovesShippedControlsInASharedScope(t *testing.T) {
+	for _, scope := range sharedScopes {
+		t.Run(scope.String(), func(t *testing.T) {
+			f := newTemplateFixture(t)
+			setting := f.settingsTool()
+			region := w.UIPlacementRegionID("core/conversation.header-overflow")
+			moved, anchor := w.UIPlacementID("core/conversation.review-session"), w.UIPlacementID("core/conversation.mark-seen")
+			target := w.UIPlacementTarget{Scope: scope, RegionID: region, ID: moved}
+			want := map[w.UIPlacementHost]map[string]any{}
+			for _, host := range []w.UIPlacementHost{"web", "android", "harmony"} {
+				want[host] = visibilities(f.readFor(host).Resolved)
+			}
+			expect := func(when string, visibility w.UIPlacementVisibility) {
+				t.Helper()
+				bucket := composerBucket(f.get(shippedView).Effective, scope, region)
+				at := func(id w.UIPlacementID) int {
+					return slices.IndexFunc(bucket.Entries, func(entry w.UIPlacementEntry) bool { return entry.ID == id })
+				}
+				if at(moved) < 0 || at(anchor) < 0 || at(moved) > at(anchor) || composerEntry(bucket, moved).Visibility != visibility {
+					t.Fatalf("%s: effective at %s is %+v, want %s as %q before %s", when, scope, bucket.Entries, moved, visibility, anchor)
+				}
+			}
+			applySetting(t, setting, "set", map[string]any{"operations": []w.UIPlacementOp{{Op: w.UIPlacementOpMoveBefore, Target: &target, BeforeID: anchor}}})
+			expect("moved", more)
+			for host, shown := range want {
+				if diff := difference(visibilities(f.readFor(host).Resolved), shown); diff != "" {
+					t.Fatalf("the move changed what %s shows:\n%s", host, diff)
+				}
+			}
+			applySetting(t, setting, "set", map[string]any{"operations": []w.UIPlacementOp{setVisibility(scope, region, moved, hidden)}})
+			expect("hidden", hidden)
+			applySetting(t, setting, "reset", target)
+			if got := composerEntry(composerBucket(f.get(shippedView).Effective, scope, region), moved).Visibility; got != more {
+				t.Fatalf("reset: effective at %s shows %q, want %q", scope, got, more)
+			}
+			for host, shown := range want {
+				if diff := difference(visibilities(f.readFor(host).Resolved), shown); diff != "" {
+					t.Fatalf("the reset changed what %s shows:\n%s", host, diff)
+				}
+			}
+		})
+	}
+}
+
+// Web releases this one in the context menu only. The tool must see that hiding and resetting it is a change.
+func TestSettingsToolResetsAControlShownAtOneMount(t *testing.T) {
+	for _, scope := range webScopesForTest {
+		t.Run(scope.String(), func(t *testing.T) {
+			f := newTemplateFixture(t)
+			setting := f.settingsTool()
+			control := shippedControl{"core/message.more", "core/message.pick-for-forward"}
+			shipped := places(t, f.readFor("web"), scope, control)
+			applySetting(t, setting, "set", map[string]any{"operations": []w.UIPlacementOp{setVisibility(scope, control.region, control.id, hidden)}})
+			applySetting(t, setting, "reset", targetOf(scope, control))
+			if got := places(t, f.readFor("web"), scope, control); !reflect.DeepEqual(got, shipped) {
+				t.Fatalf("reset to %v, shipped as %v", got, shipped)
+			}
+		})
+	}
+}
+
+func (f *templateFixture) settingsTool() Setting {
+	return NewSetting("carrier", func(context.Context) w.Hello {
+		return w.Hello{UIPlacementsOwner: w.UIPlacementOwnerRef{Kind: w.UIPlacementOwnerKindHubPublic, HubScope: "home-hub", ManagerID: "carrier"}}
+	}, func() Store { return f.store }, func(context.Context, w.UIPlacementInvalidation) {})
+}
+
+func applySetting(t *testing.T, setting Setting, action string, value any) {
+	t.Helper()
+	proposal, err := setting.Prepare(t.Context(), action, json.RawMessage(encode(t, value)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if proposal == nil {
+		t.Fatalf("%s %s was taken for no change", action, encode(t, value))
+	}
+	if _, err := proposal.Apply(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func visibilities(buckets []w.UIPlacementResolvedBucket) map[string]any {
+	shown := map[string]any{}
+	for _, bucket := range buckets {
+		for _, entry := range bucket.Entries {
+			shown[bucket.Scope.String()+" "+bucket.RegionID.String()+" "+bucket.Mount.String()+" "+entry.ID.String()] = entry.Visibility
+		}
+	}
+	return shown
 }
 
 // The background activity fold is released hidden, so accepting it still stores the recommendation the bridge syncs.

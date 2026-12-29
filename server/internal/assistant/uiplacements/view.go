@@ -9,7 +9,7 @@ import (
 
 // Project evaluates one scope. The recommendation supplies current availability. Accepted group, variant and host
 // applicability come from the baseline and explicit overrides. An accepted entry without a stored visibility shows at
-// its released place, as in Resolve.
+// its released place. Resolve keeps that place per client and mount, and Project shows the most visible one in the scope.
 func Project(layout Layout, recommendation Recommendation, scope Scope) (out outcome.Of[Sheet, Fail]) {
 	layout.known()
 	recommendation.known()
@@ -29,10 +29,9 @@ func Project(layout Layout, recommendation Recommendation, scope Scope) (out out
 			where.scope = scope
 			bucket := layout.effective(where)
 			active := combine(where, recommendation.baseline.layers(where))
-			released := defaultReleasedRegion(recommendation.releasedCatalog, where)
 			for i, entry := range bucket.entries {
-				if entry.presentation.visibility.IsNone() && scope.accepted(entry.key, bucket, active) {
-					bucket.entries[i].presentation.visibility = released.visibilityOf(entry.key)
+				if entry.presentation.visibility.IsNone() {
+					bucket.entries[i].presentation.visibility = mostVisible(recommendation.releasedPlaces(where, entry.key, bucket, active))
 				}
 			}
 			bucket.entries = slices.DeleteFunc(bucket.entries, func(entry Entry) bool {
