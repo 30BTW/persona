@@ -7,7 +7,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { segments, type Segment } from "../../lib/turns";
 import type { Item } from "../../lib/types";
-import { ENGINE_DIVIDER_HEIGHT, MODEL_DIVIDER_HEIGHT, SegmentView, segmentHeight, TOOL_VIEW_HEIGHT } from "./SegmentView";
+import { ENGINE_DIVIDER_HEIGHT, MODEL_DIVIDER_HEIGHT, NOTIFY_USER_CARD_HEIGHT, PROMOTED_RELAY_SOURCE_HEIGHT, ROLE_ACTIVITY_SOURCE_HEIGHT, SegmentView, segmentHeight, TOOL_VIEW_HEIGHT } from "./SegmentView";
+import type { UserMessage } from "../../lib/turns";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -86,5 +87,56 @@ describe("an exchange's guessed height", () => {
     const msg = segments([user])[0].user;
     expect(segmentHeight(msg, nodes, false, false, 1) - segmentHeight(msg, nodes, false, false, 0)).toBe(TOOL_VIEW_HEIGHT + 14);
     expect(segmentHeight(msg, nodes, false, false, 2) - segmentHeight(msg, nodes, false, false, 1)).toBe(TOOL_VIEW_HEIGHT + 8);
+  });
+
+  const longPrompt = "terminal line under review\n".repeat(40);
+  const supervision = (overrides: Partial<UserMessage> = {}): UserMessage => ({
+    id: "sup-u1",
+    text: longPrompt,
+    images: [],
+    contexts: [],
+    source: { kind: "supervision", title: "Supervision" },
+    ...overrides,
+  });
+
+  it("estimates a collapsed supervision role card, not the ten-line bubble, in a role session", () => {
+    // The role-activity card is a two-line header (54 px measured in Chrome); the same long prompt as an ordinary
+    // bubble folds to ten lines (~260 px).
+    expect(segmentHeight(supervision(), [], false, false, 0, { collaborationRoles: true })).toBe(ROLE_ACTIVITY_SOURCE_HEIGHT);
+    expect(segmentHeight(supervision(), [], false, false, 0, { collaborationRoles: true })).toBeLessThan(
+      segmentHeight({ ...supervision(), source: undefined }, []),
+    );
+  });
+
+  it("estimates a promoted supervision/patrol strip at its single-row height", () => {
+    expect(segmentHeight(supervision({ promotedRelay: true }), [])).toBe(PROMOTED_RELAY_SOURCE_HEIGHT);
+    const patrol = supervision({ source: { kind: "patrol", title: "Patrol" } });
+    expect(segmentHeight(patrol, [], false, false, 0, { collaborationRoles: true })).toBeGreaterThan(PROMOTED_RELAY_SOURCE_HEIGHT);
+  });
+
+  it("clamps a non-promoted automated source card to three body lines plus its disclosure", () => {
+    // Header 21 + 3 * 22.4 body + padding 24 + two 6 px gaps + 28 px disclosure = 152 px (Chrome measured).
+    const clamped = segmentHeight(supervision(), []);
+    expect(clamped).toBe(152);
+    expect(clamped).toBeLessThan(segmentHeight({ ...supervision(), source: undefined }, []));
+  });
+
+  it("keeps the ordinary long user bubble estimate at ten lines", () => {
+    const ordinary: UserMessage = { id: "u2", text: longPrompt, images: [], contexts: [] };
+    expect(segmentHeight(ordinary, [])).toBe(260);
+  });
+
+  it("adds compact notify_user cards separately from full declarative tool views", () => {
+    const nodes = [{ kind: "group", id: "g", children: [] }] as never[];
+    const msg = segments([user])[0].user;
+    const base = segmentHeight(msg, nodes);
+    expect(segmentHeight(msg, nodes, false, false, 0, { notifyViews: 1 }) - base).toBe(NOTIFY_USER_CARD_HEIGHT + 14);
+    expect(segmentHeight(msg, nodes, false, false, 0, { notifyViews: 2 }) - base).toBe(
+      2 * NOTIFY_USER_CARD_HEIGHT + 8 + 14,
+    );
+    // The two card regions are separate flex blocks, so the gap before each is counted.
+    expect(segmentHeight(msg, nodes, false, false, 1, { notifyViews: 1 }) - base).toBe(
+      TOOL_VIEW_HEIGHT + NOTIFY_USER_CARD_HEIGHT + 2 * 14,
+    );
   });
 });

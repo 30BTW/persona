@@ -32,7 +32,7 @@ describe("notify_user cards", () => {
       body: "**All checks passed.**\nOpen the report.",
     });
     expect(notifyUserCards([step])[0]?.id).toBe(`notify-user:call:${name}`);
-    expect(estimateTurnToolViews([step])).toBe(1);
+    expect(estimateTurnToolViews([step]).notifications).toBe(1);
   });
 
   it.each([
@@ -47,7 +47,7 @@ describe("notify_user cards", () => {
   it.each(["persona_call", "mcp__persona__persona_tool_call"])("estimates and renders a notification dispatched by %s", (wrapper) => {
     const args = { title: "Release ready", body: "All checks passed." };
     const step = notificationStep(wrapper, { name: "notify_user", arguments: args });
-    expect(estimateTurnToolViews([step])).toBe(1);
+    expect(estimateTurnToolViews([step]).notifications).toBe(1);
     expect(notifyUserCard(step)).toEqual(args);
   });
 
@@ -60,7 +60,7 @@ describe("notify_user cards", () => {
       notificationStep("notify_user", { title: "  ", body: "\n" }),
     ];
     expect(notifyUserCards(steps)).toEqual([]);
-    // The empty successful Persona call is a candidate. Payload checks in the lazy renderer draw no card for it.
-    expect(estimateTurnToolViews(steps)).toBe(1);
+    // The empty successful Persona call draws no notification card, so it reserves no compact height either.
+    expect(estimateTurnToolViews(steps).notifications).toBe(0);
   });
 });

@@ -26,7 +26,7 @@ const estimates = [new WeakMap<Segment, number>(), new WeakMap<Segment, number>(
 
 /** A cheap height estimate for a segment row the virtualizer has not measured yet. It mirrors the main blocks of
  *  SegmentView (bubble, work, reply, dividers) without running any of the heavy child renderers. */
-function estimateSegmentHeight(seg: Segment, collaborationRoles?: boolean): number {
+export function estimateSegmentHeight(seg: Segment, collaborationRoles?: boolean): number {
   const known = estimates[collaborationRoles ? 1 : 0]!;
   const cached = known.get(seg);
   if (cached !== undefined) return cached;
@@ -49,7 +49,10 @@ function estimateNewSegment(seg: Segment, collaborationRoles?: boolean): number 
   const divided = Boolean(seg.modelChange?.refusal);
   const engineSwitch = collaborationRoles ? seg.engineSwitch : legacyEngineSwitch(seg.engineSwitch);
   const toolViews = estimateTurnToolViews(own);
-  return segmentHeight(seg.user, nodes, divided, Boolean(engineSwitch), toolViews);
+  return segmentHeight(seg.user, nodes, divided, Boolean(engineSwitch), toolViews.views, {
+    notifyViews: toolViews.notifications,
+    collaborationRoles,
+  });
 }
 
 /** The transcript's flex gap (`gap-3.5` = 0.875rem = 14px). */

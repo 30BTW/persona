@@ -105,6 +105,9 @@ export {
   bubbleLines,
   ENGINE_DIVIDER_HEIGHT,
   MODEL_DIVIDER_HEIGHT,
+  NOTIFY_USER_CARD_HEIGHT,
+  PROMOTED_RELAY_SOURCE_HEIGHT,
+  ROLE_ACTIVITY_SOURCE_HEIGHT,
   segmentHeight,
   TOOL_VIEW_HEIGHT,
 } from "./virtual/estimate";
@@ -684,7 +687,8 @@ export const SegmentView = memo(function SegmentView({
   const usage = showFinishedDetails ? usageKey(seg.usage) : undefined;
   const groups = usage ? nodes.filter((n) => n.kind === "group") : [];
   const usageMs = groups.length === 1 ? groups[0].durationMs : undefined;
-  const toolViewCount = useMemo(() => trace ? 0 : estimateTurnToolViews(own), [trace, own]);
+  const toolViewEstimate = useMemo(() => (trace ? { views: 0, notifications: 0 } : estimateTurnToolViews(own)), [trace, own]);
+  const toolViewCount = toolViewEstimate.views + toolViewEstimate.notifications;
   const [toolViewsPresent, setToolViewsPresent] = useState(false);
   // Standalone response fragments, pictures and tool views stay before the words that describe them.
   const lastWork = collaborationRoles ? activeWorkNodes.findLast((n) => n.kind === "group") : activeWorkNodes[activeWorkNodes.length - 1];
@@ -696,7 +700,10 @@ export const SegmentView = memo(function SegmentView({
   const switched = Boolean(engineSwitch);
   const approvalResult = isApprovalResult(seg.user?.injected);
   // The exchange's first-draw estimate (also the virtualizer's estimate before the row has been measured).
-  const estimate = useMemo(() => segmentHeight(seg.user, nodes, divided, switched, toolViewCount) + (changes ? 12 + turnChangesHeight(changes) : 0) + (sourced ? 14 + SOURCES_HEIGHT : 0), [seg.user, nodes, divided, switched, toolViewCount, changes, sourced]);
+  const estimate = useMemo(() => segmentHeight(seg.user, nodes, divided, switched, toolViewEstimate.views, {
+    notifyViews: toolViewEstimate.notifications,
+    collaborationRoles,
+  }) + (changes ? 12 + turnChangesHeight(changes) : 0) + (sourced ? 14 + SOURCES_HEIGHT : 0), [seg.user, nodes, divided, switched, toolViewEstimate, collaborationRoles, changes, sourced]);
   // the model that wrote the finished reply: named for people, the provider's own name a tap away (#26534)
   const replyModel = showFinishedDetails ? seg.replyModel : undefined;
   const latestAnswer = (latestItem || streaming !== undefined) && (
