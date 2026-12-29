@@ -4,18 +4,21 @@
 // The store, its hook, the sync with other tabs and the jump registry are in lib/message-pin-store.ts, which the first
 // screen loads; this file keeps the writes and the reads only the message menus and the pinned-messages panel use.
 import { useSyncExternalStore } from "react";
+import { browserStorage } from "./compatibility";
 import type { Item } from "./types";
 import {
   boundText,
   EMPTY_MESSAGE_PINS,
   ensureCache,
   getMessagePins,
+  isCurrentPinScope,
   makePinExcerpt,
   matchesPin,
   MAX_PINS_PER_CHAT,
-  MESSAGE_PINS_STORAGE_KEY,
+  messagePinsStorageKey,
   notify,
   pinChatKey,
+  pinCredentialOwner,
   pinJumperListeners,
   pinJumpers,
   subscribe,
@@ -31,9 +34,12 @@ export {
   makePinExcerpt,
   MAX_PINS_PER_CHAT,
   MESSAGE_PINS_STORAGE_KEY,
+  MESSAGE_PINS_STORAGE_PREFIX,
+  messagePinsStorageKey,
   PIN_EXCERPT_MAX,
   PIN_TEXT_MAX,
   pinChatKey,
+  pinCredentialOwner,
   registerPinJumper,
   resetMessagePinsForTests,
   useMessagePins,
@@ -52,6 +58,7 @@ export interface MessagePinSource {
   role: MessagePinRole;
   ts?: string;
   generation?: string;
+  credentialOwner?: string;
 }
 
 export type PinMessageResult =
@@ -91,19 +98,23 @@ function serializeMap(map: PinMap): string {
   return JSON.stringify(out);
 }
 
-function persist(map: PinMap, keepKey?: string): void {
-  if (typeof localStorage === "undefined") return;
+function persist(map: PinMap, expectedOwner: string, keepKey?: string): void {
+  if (!isCurrentPinScope(expectedOwner, map)) return;
+  const storage = browserStorage();
+  if (!storage) return;
+  const storageKey = messagePinsStorageKey();
+  if (!isCurrentPinScope(expectedOwner, map)) return;
   trimChats(map, keepKey);
   if (map.size === 0) {
     try {
-      localStorage.removeItem(MESSAGE_PINS_STORAGE_KEY);
+      storage.removeItem(storageKey);
     } catch {
       // Storage unavailable (private mode or blocked): keep in-memory state.
     }
     return;
   }
   try {
-    localStorage.setItem(MESSAGE_PINS_STORAGE_KEY, serializeMap(map));
+    storage.setItem(storageKey, serializeMap(map));
   } catch {
     // Quota protection: drop oldest chats and retry once, keeping the active chat intact.
     const ranked = [...map.entries()]
@@ -112,8 +123,9 @@ function persist(map: PinMap, keepKey?: string): void {
       .sort((a, b) => a.latest - b.latest);
     const dropCount = Math.max(1, Math.ceil(ranked.length / 2));
     for (let i = 0; i < dropCount && i < ranked.length; i++) map.delete(ranked[i]!.key);
+    if (!isCurrentPinScope(expectedOwner, map)) return;
     try {
-      localStorage.setItem(MESSAGE_PINS_STORAGE_KEY, serializeMap(map));
+      storage.setItem(storageKey, serializeMap(map));
     } catch {
       // Still full or blocked: stay functional in memory without throwing.
     }
@@ -136,7 +148,9 @@ export function isMessagePinned(mid: string | undefined, sid: string | undefined
 }
 
 /** Move only verified anchors. Keep their saved text, ordering and pin times even if a page is clipped. */
-export function relinkMessagePins(mid: string, sid: string, items: readonly Item[]) {
+export function relinkMessagePins(mid: string, sid: string, items: readonly Item[], expectedOwner?: string) {
+  if (!isCurrentPinScope(expectedOwner)) return;
+  const owner = pinCredentialOwner();
   const current = getMessagePins(mid, sid);
   if (!current.length) return;
   const next = current.map((pin) => {
@@ -149,23 +163,32 @@ export function relinkMessagePins(mid: string, sid: string, items: readonly Item
   });
   if (next.every((pin, i) => pin === current[i])) return;
   const map = ensureCache();
+  if (!isCurrentPinScope(owner, map)) return;
   map.set(pinChatKey(mid, sid), Object.freeze(next));
   // A background repair must never evict unrelated anchors to make room for longer IDs.
-  try {
-    localStorage.setItem(MESSAGE_PINS_STORAGE_KEY, serializeMap(map));
-  } catch {
-    // Keep the in-memory binding. The stored snapshot remains available on the next load.
+  const storage = browserStorage();
+  const storageKey = messagePinsStorageKey();
+  if (storage && isCurrentPinScope(owner, map)) {
+    try {
+      storage.setItem(storageKey, serializeMap(map));
+    } catch {
+      // Keep the in-memory binding. The stored snapshot remains available on the next load.
+    }
   }
   notify();
 }
 
-export function pinMessage(source: MessagePinSource, text: string, now = Date.now()): PinMessageResult {
+export function pinMessage(source: MessagePinSource, text: string, now = Date.now(), expectedOwner?: string): PinMessageResult {
+  const ownerGate = expectedOwner ?? source.credentialOwner;
+  if (!isCurrentPinScope(ownerGate)) return { ok: false, reason: "empty" };
+  const owner = pinCredentialOwner();
   const id = source.id.trim();
   const bounded = boundText(text);
   const excerpt = makePinExcerpt(bounded);
   if (!source.mid || !source.sid || !id || !excerpt) return { ok: false, reason: "empty" };
 
   const map = ensureCache();
+  if (!isCurrentPinScope(owner, map)) return { ok: false, reason: "empty" };
   const key = pinChatKey(source.mid, source.sid);
   const current = map.get(key) ?? EMPTY_MESSAGE_PINS;
   const existingIndex = current.findIndex((pin) => pin.id === id);
@@ -190,15 +213,26 @@ export function pinMessage(source: MessagePinSource, text: string, now = Date.no
     : [...current, nextPin];
 
   map.set(key, Object.freeze(nextList));
-  persist(map, key);
+  persist(map, owner, key);
   notify();
   return { ok: true, pin: nextPin, replaced: existingIndex >= 0 };
 }
 
 /** Refresh a pinned message's stored text once full paged text loads (no-op if no longer pinned). */
-export function updatePinnedMessageText(mid: string, sid: string, id: string, fullText: string, source?: MessagePinSource): void {
+export function updatePinnedMessageText(
+  mid: string,
+  sid: string,
+  id: string,
+  fullText: string,
+  source?: MessagePinSource,
+  expectedOwner?: string,
+): void {
   if (!mid || !sid || !id) return;
+  const ownerGate = expectedOwner ?? source?.credentialOwner;
+  if (!isCurrentPinScope(ownerGate)) return;
+  const owner = pinCredentialOwner();
   const map = ensureCache();
+  if (!isCurrentPinScope(owner, map)) return;
   const key = pinChatKey(mid, sid);
   const current = map.get(key);
   if (!current) return;
@@ -212,13 +246,16 @@ export function updatePinnedMessageText(mid: string, sid: string, id: string, fu
   if (prev.text === bounded && prev.excerpt === excerpt) return;
   const updated: MessagePin = Object.freeze({ ...prev, text: bounded, excerpt });
   map.set(key, Object.freeze(current.map((pin, i) => (i === index ? updated : pin))));
-  persist(map, key);
+  persist(map, owner, key);
   notify();
 }
 
-export function unpinMessage(mid: string, sid: string, id: string): MessagePin | null {
+export function unpinMessage(mid: string, sid: string, id: string, expectedOwner?: string): MessagePin | null {
   if (!mid || !sid || !id) return null;
+  if (!isCurrentPinScope(expectedOwner)) return null;
+  const owner = pinCredentialOwner();
   const map = ensureCache();
+  if (!isCurrentPinScope(owner, map)) return null;
   const key = pinChatKey(mid, sid);
   const current = map.get(key);
   if (!current) return null;
@@ -227,17 +264,20 @@ export function unpinMessage(mid: string, sid: string, id: string): MessagePin |
   const nextList = current.filter((pin) => pin.id !== id);
   if (nextList.length === 0) map.delete(key);
   else map.set(key, Object.freeze(nextList));
-  persist(map, key);
+  persist(map, owner, key);
   notify();
   return removed;
 }
 
-export function toggleMessagePin(source: MessagePinSource, text: string, now = Date.now()): TogglePinResult {
+export function toggleMessagePin(source: MessagePinSource, text: string, now = Date.now(), expectedOwner?: string): TogglePinResult {
+  const ownerGate = expectedOwner ?? source.credentialOwner;
+  if (!isCurrentPinScope(ownerGate)) return { action: "empty" };
+  const owner = pinCredentialOwner();
   const saved = getMessagePins(source.mid, source.sid).find((p) => p.id === source.id);
   if (saved && !matchesPin(saved, source.generation, source.ts)) return { action: "other", pin: saved };
-  const existing = unpinMessage(source.mid, source.sid, source.id);
+  const existing = unpinMessage(source.mid, source.sid, source.id, owner);
   if (existing) return { action: "unpinned", pin: existing };
-  const result = pinMessage(source, text, now);
+  const result = pinMessage(source, text, now, owner);
   if (!result.ok) {
     return result.reason === "limit"
       ? { action: "limit", max: result.max }

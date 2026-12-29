@@ -3,8 +3,14 @@
 // registers. Pinning, unpinning and the other writes are in lib/message-pins.ts, which only lazy chunks import, so
 // they load with the message menus and the pinned-messages panel instead of on every first screen (src/chunk-groups.ts).
 import { useSyncExternalStore } from "react";
+import { credentialOwner, getToken, onCredentialChange } from "./api";
+import { BASE } from "./base";
+import { browserStorage, storedCredentials } from "./compatibility";
+import { credentialEpoch } from "./credential-epoch";
+import { fingerprint } from "./feed-cache";
 
 export const MESSAGE_PINS_STORAGE_KEY = "persona.chat-message-pins.v1";
+export const MESSAGE_PINS_STORAGE_PREFIX = "persona.chat-message-pins.v2:";
 export const MAX_PINS_PER_CHAT = 3;
 export const PIN_EXCERPT_MAX = 140;
 export const PIN_TEXT_MAX = 16_000;
@@ -56,6 +62,146 @@ export type PinMap = Map<string, readonly MessagePin[]>;
 
 let cache: PinMap | null = null;
 const listeners = new Set<() => void>();
+
+const readOwner = (): string => {
+  try {
+    return typeof credentialOwner === "function" ? credentialOwner() : "";
+  } catch {
+    return "";
+  }
+};
+
+function readScope(): { base: string; hub: string } {
+  let token = "";
+  let tokenId = "";
+  let epoch = "";
+  let hub = "";
+  try {
+    token = typeof getToken === "function" ? getToken() : "";
+    tokenId = storedCredentials().tokenId;
+    epoch = credentialEpoch();
+    hub = (globalThis.location?.origin ?? "") + BASE;
+  } catch {
+    // Blocked storage or minimal test environment: fall back to the in-memory credential partition.
+  }
+  return {
+    base: token ? fingerprint(JSON.stringify([hub, token, tokenId, epoch])) : "",
+    hub,
+  };
+}
+
+const initialBase = readScope().base || null;
+
+let trackedOwner: string | null = null;
+let trackedBase: string | null = null;
+let trackedKey: string | null = null;
+const departed = new Set<string>();
+const retired = new Map<string, number>();
+
+const effectiveScope = (base: string): string => {
+  const n = retired.get(base);
+  return n ? fingerprint(JSON.stringify([1, base, n])) : base;
+};
+
+const keyFor = (base: string, hub: string, owner: string): string =>
+  MESSAGE_PINS_STORAGE_PREFIX + (base ? effectiveScope(base) : fingerprint(JSON.stringify([0, hub, owner])));
+
+const rmKey = (key: string | null | undefined, s = browserStorage()): void => {
+  if (!s || !key) return;
+  try { s.removeItem(key); } catch { /* ignore blocked storage */ }
+};
+
+const hasKey = (key: string, s = browserStorage()): boolean => {
+  if (!s || !key) return false;
+  try { return s.getItem(key) !== null; } catch { return true; }
+};
+
+function retire(base: string): void {
+  if (!base) return;
+  const active = effectiveScope(base);
+  rmKey(MESSAGE_PINS_STORAGE_PREFIX + base);
+  if (active !== base) rmKey(MESSAGE_PINS_STORAGE_PREFIX + active);
+  retired.set(base, (retired.get(base) ?? 0) + 1);
+}
+
+function transition(nextOwner: string, fromEvent: boolean): boolean {
+  const { base, hub } = readScope();
+  const nextBase = base || null;
+
+  if (trackedOwner === null) {
+    trackedOwner = nextOwner;
+    trackedBase = nextBase;
+    let didRetire = false;
+    if (nextOwner && nextOwner !== "credential-1") {
+      rmKey(MESSAGE_PINS_STORAGE_KEY);
+      if (fromEvent && initialBase && initialBase !== nextBase) {
+        departed.add(initialBase);
+        retire(initialBase);
+        didRetire = true;
+      }
+      if (nextBase && ((fromEvent && nextBase === initialBase) || hasKey(MESSAGE_PINS_STORAGE_PREFIX + nextBase))) {
+        retire(nextBase);
+        didRetire = true;
+      }
+    }
+    trackedKey = keyFor(base, hub, nextOwner);
+    if (fromEvent && (nextOwner !== "credential-1" || didRetire)) {
+      cache = null;
+      notify();
+      return true;
+    }
+    return false;
+  }
+
+  const nextKey = keyFor(base, hub, nextOwner);
+  if (nextOwner === trackedOwner && nextBase === trackedBase && nextKey === trackedKey) return false;
+
+  const prevBase = trackedBase;
+  rmKey(MESSAGE_PINS_STORAGE_KEY);
+  rmKey(trackedKey);
+  if (prevBase) {
+    if (nextBase !== prevBase) departed.add(prevBase);
+    retire(prevBase);
+  }
+  if (nextBase && nextBase !== prevBase && (departed.has(nextBase) || (!prevBase && hasKey(MESSAGE_PINS_STORAGE_PREFIX + nextBase)))) {
+    retire(nextBase);
+  }
+
+  trackedOwner = nextOwner;
+  trackedBase = nextBase;
+  trackedKey = keyFor(base, hub, nextOwner);
+  cache = null;
+  notify();
+  return true;
+}
+
+if (typeof onCredentialChange === "function") {
+  onCredentialChange((owner) => { transition(owner, true); });
+}
+
+function sync(): boolean {
+  const beforeOwner = trackedOwner;
+  const beforeKey = trackedKey;
+  return transition(readOwner(), false) || (beforeOwner !== null && (trackedOwner !== beforeOwner || trackedKey !== beforeKey));
+}
+
+export function pinCredentialOwner(): string {
+  sync();
+  return trackedOwner ?? readOwner();
+}
+
+export function messagePinsStorageKey(): string {
+  sync();
+  if (trackedKey) return trackedKey;
+  const { base, hub } = readScope();
+  return keyFor(base, hub, trackedOwner ?? readOwner());
+}
+
+export function isCurrentPinScope(expectedOwner?: string, expectedMap?: PinMap): boolean {
+  sync();
+  if (expectedOwner !== undefined && expectedOwner !== (trackedOwner ?? readOwner())) return false;
+  return expectedMap === undefined || expectedMap === cache;
+}
 
 export function notify() {
   for (const listener of listeners) listener();
@@ -128,12 +274,13 @@ function parsePin(entry: unknown): MessagePin | null {
   return Object.freeze(pin);
 }
 
-function readFromStorage(): PinMap {
+function readFromStorage(storageKey: string): PinMap {
   const map: PinMap = new Map();
-  if (typeof localStorage === "undefined") return map;
+  const storage = browserStorage();
+  if (!storage || !storageKey) return map;
   let raw: string | null = null;
   try {
-    raw = localStorage.getItem(MESSAGE_PINS_STORAGE_KEY);
+    raw = storage.getItem(storageKey);
   } catch {
     return map;
   }
@@ -162,7 +309,8 @@ function readFromStorage(): PinMap {
 }
 
 export function ensureCache(): PinMap {
-  if (!cache) cache = readFromStorage();
+  sync();
+  if (!cache) cache = readFromStorage(trackedKey ?? messagePinsStorageKey());
   return cache;
 }
 
@@ -179,11 +327,13 @@ export function useMessagePins(mid: string, sid: string): readonly MessagePin[] 
   );
 }
 
-/** Sync across tabs when another tab updates or clears message pins. */
+/** Sync across tabs when another tab updates credentials or message pins for the active scope. */
 if (typeof window !== "undefined") {
   window.addEventListener("storage", (e) => {
-    if (e.key === null || e.key === MESSAGE_PINS_STORAGE_KEY) {
-      cache = readFromStorage();
+    if (sync()) return;
+    const k = messagePinsStorageKey();
+    if (e.key === null || e.key === k) {
+      cache = readFromStorage(k);
       notify();
     }
   });
@@ -213,15 +363,28 @@ export function registerPinJumper(mid: string, sid: string, jump: PinJumper): ()
 
 /** Test-only helper to reset both in-memory cache and localStorage state. */
 export function resetMessagePinsForTests(): void {
-  cache = new Map();
+  cache = null;
   pinJumpers.clear();
-  if (typeof localStorage !== "undefined") {
+  departed.clear();
+  retired.clear();
+  const s = browserStorage();
+  if (s) {
     try {
-      localStorage.removeItem(MESSAGE_PINS_STORAGE_KEY);
+      const keys: string[] = [MESSAGE_PINS_STORAGE_KEY];
+      for (let i = 0; i < s.length; i++) {
+        const k = s.key(i);
+        if (k && k.startsWith(MESSAGE_PINS_STORAGE_PREFIX)) keys.push(k);
+      }
+      for (const k of keys) s.removeItem(k);
     } catch {
       // ignore
     }
   }
+  const owner = readOwner();
+  const { base, hub } = readScope();
+  trackedOwner = owner;
+  trackedBase = base || null;
+  trackedKey = keyFor(base, hub, owner);
   notify();
   notifyPinJumpers();
 }
