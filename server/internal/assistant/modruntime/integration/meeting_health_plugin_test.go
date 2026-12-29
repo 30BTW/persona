@@ -14,12 +14,9 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/builtinext"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/healthhost"
 	"github.com/nwverse/persona/server/internal/modapi"
-	"github.com/nwverse/persona/server/internal/modules/all"
-	"github.com/nwverse/persona/server/internal/moduleswitch"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -148,32 +145,19 @@ func TestMeetingAndHealthPluginsDefaultOffUpgradeAndLifecycle(t *testing.T) {
 		return v
 	}
 
-	// The opt-in catalog lists only modules compiled into this build; the retained-data and read-only
-	// behavior below must still run when health/recording are compiled out (persona_core_only).
-	present := map[string]bool{}
-	for _, module := range all.Builtin() {
-		present[module.Info().ID] = true
-	}
-	for _, desc := range builtinext.StandardExtensions(moduleswitch.Set{}) {
-		present[desc.Module] = true
-	}
-	healthRecordingInBuild := present[healthhost.ModuleID] && present["recording"]
-
 	// 1. Fresh install & stores without prior-manager markers (or with modules not enabled) keep
 	// recording and health OFF while leaving retained Health data intact and read-only.
-	if healthRecordingInBuild {
-		freshOff := assistant.ReadModuleSwitch(ctx, &platformtest.MemStore{}, t.Logf)
-		if !slices.Contains(freshOff, "recording") || !slices.Contains(freshOff, healthhost.ModuleID) {
-			t.Fatalf("fresh install ReadModuleSwitch = %v, want recording and health off", freshOff)
-		}
-		if !slices.Contains(modapi.OptInModules(), "recording") || !slices.Contains(modapi.OptInModules(), healthhost.ModuleID) {
-			t.Fatalf("OptInModules = %v, want recording and health", modapi.OptInModules())
-		}
+	freshOff := assistant.ReadModuleSwitch(ctx, &platformtest.MemStore{}, t.Logf)
+	if !slices.Contains(freshOff, "recording") || !slices.Contains(freshOff, healthhost.ModuleID) {
+		t.Fatalf("fresh install ReadModuleSwitch = %v, want recording and health off", freshOff)
+	}
+	if !slices.Contains(modapi.OptInModules(), "recording") || !slices.Contains(modapi.OptInModules(), healthhost.ModuleID) {
+		t.Fatalf("OptInModules = %v, want recording and health", modapi.OptInModules())
 	}
 
 	sOff := newMgr()
 	view := modulesReq(sOff, http.MethodGet, "")
-	if healthRecordingInBuild && (!slices.Contains(view.OptIn, "recording") || !slices.Contains(view.OptIn, "health")) {
+	if !slices.Contains(view.OptIn, "recording") || !slices.Contains(view.OptIn, "health") {
 		t.Fatalf("opt_in = %v", view.OptIn)
 	}
 	if slices.Contains(view.Loaded, "recording") || slices.Contains(view.Loaded, "health") || view.RestartRequired {
