@@ -552,8 +552,8 @@ final class TasksStore {
         if cursor == "" { return }
         let planManager = Self.planOwner(for: api)
         var readingPlans = planWrites
-        var seenCursors: Set<String> = []
-        for _ in 0..<FeedPaging.maxPages {
+        var pager = CursorPager(maxPages: FeedPaging.maxPages, initialCursor: cursor)
+        while true {
             let wantTimelineMeta = AppModel.shared.historySupportsFoldClasses(for: group)
             let res = try await api.feed(conversation: conversation, cursor: cursor,
                                          beforeClear: true, timelineMeta: wantTimelineMeta)
@@ -573,12 +573,17 @@ final class TasksStore {
             var combined = Dictionary((earlierFeeds[conversation] ?? []).map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
             for item in items { combined[item.id] = item }
             earlierFeeds[conversation] = combined.values.sorted { ($0.at, $0.id) < ($1.at, $1.id) }
-            guard let next = res.nextCursor, !next.isEmpty else { earlierCursors[conversation] = ""; return }
-            guard next != cursor, seenCursors.insert(next).inserted else { break }
-            cursor = next
-            earlierCursors[conversation] = next
+            switch pager.advance(nextCursor: res.nextCursor) {
+            case .finished:
+                earlierCursors[conversation] = ""
+                return
+            case .next(let next):
+                cursor = next
+                earlierCursors[conversation] = next
+            case .cycle, .pageLimitReached:
+                throw EarlierFeedError.incomplete
+            }
         }
-        throw EarlierFeedError.incomplete
     }
 
     nonisolated private enum EarlierFeedError: Error { case windowChanged, incomplete }
@@ -853,13 +858,9 @@ final class TasksStore {
 
     /// The tasks belonging to the conversation (by origin, current supervisor, or direction), newest first.
     func tasks(of conversation: String, shown: AssistantLists.Shown? = nil) -> [TodoItem] {
-        let scope = shown == nil ? todoStore.scope : nil
-        return todos.values.filter { todo in
-            if let shown, !shown.owns(todo.manager) { return false }
-            if let scope, !scope.has(todo.manager) { return false }
-            return AssistantEntries.belongsToConversation(todo, conversation: conversation, everyTodo: false)
-        }
-        .sorted { ($0.createdAt ?? .distantPast) > ($1.createdAt ?? .distantPast) }
+        todoStore.scopedTodos(shown: shown)
+            .filter { AssistantEntries.belongsToConversation($0, conversation: conversation, everyTodo: false) }
+            .sorted { ($0.createdAt ?? .distantPast) > ($1.createdAt ?? .distantPast) }
     }
 
     /// The agents going on that the conversation's action bar and board show besides its tasks (#1113): in the main
@@ -869,12 +870,7 @@ final class TasksStore {
         let samePageManager = shown == nil || model.assistantShown == nil || shown?.manager == model.assistantShown?.manager
         guard samePageManager, let main = model.assistantMain?.sessionID, conversation == main else { return [] }
         let group = model.hub?.group ?? ""
-        let scope = effectiveShown == nil ? todoStore.scope : nil
-        let scopedTodos = todos.values.filter { todo in
-            if let effectiveShown { return effectiveShown.owns(todo.manager) }
-            if let scope { return scope.has(todo.manager) }
-            return true
-        }
+        let scopedTodos = todoStore.scopedTodos(shown: effectiveShown)
         let tasks = scopedTodos.filter { !($0.origin ?? "").isEmpty && $0.effectiveDoneAt == nil }
         let keys = Set(tasks.flatMap { t in
             t.activeAgents.map { SessionKey(group: group, machineID: $0.machineID, sessionID: $0.sessionID) }
@@ -922,16 +918,7 @@ final class TasksStore {
     /// Calm superseded info when a failed start is covered by a related active or finished to-do, or marked superseded
     /// by the hub's view (#21809).
     func supersededInfo(for todo: TodoItem, now: Date = .now) -> TodoSupersededInfo? {
-        let view = todoStore.views[todo.id]
-        let target: TodoSupersededTarget? = (todo.failedToStart(view: view) || todo.isSuperseded(view: view))
-            ? TodoTriageLogic.supersededFailedStartTargets(todoStore.todos, now: now, views: todoStore.views)[todo.id]
-            : nil
-        return TodoTriageLogic.supersededSummary(
-            view: view,
-            superseded: todo.isSuperseded(view: view) || target != nil,
-            target: target,
-            titleOf: { self.todoStore.byID[$0]?.title }
-        )
+        todoStore.supersededInfo(for: todo, now: now)
     }
 
     func state(_ todo: TodoItem) -> TaskState {
@@ -1227,83 +1214,79 @@ final class TasksStore {
             todo.activeDecisionLater != nil
     }
 
+    private func runDecisionAction(
+        todoID: String,
+        reloadAPI: APIClient?,
+        failureToast: (Error) -> String,
+        _ work: (UInt) async throws -> Void
+    ) async -> Bool {
+        guard !busyDecisions.contains(todoID) else { return false }
+        busyDecisions.insert(todoID)
+        let ticket = generation
+        defer { if generation == ticket { busyDecisions.remove(todoID) } }
+        do {
+            try await work(ticket)
+            return generation == ticket
+        } catch {
+            guard generation == ticket else { return false }
+            showToast(Toast(failureToast(error), style: .error))
+            if let e = error as? APIError, e.status == 409 { reloadTodos(api: reloadAPI) }
+            return false
+        }
+    }
+
     /// Don't handle: the hub keeps the round dismissed and the task open (`POST /todos/{id}/decision-dismiss`); a toast
     /// offers Undo for a few seconds. 409: the round moved on, so the list is read again.
     @discardableResult
     func dismissDecision(_ todo: TodoItem, api injected: APIClient? = nil) async -> Bool {
         if let ask = todo.ask, ask.keptAnswer != nil { return await handBlockedAnswer(todo, ask: ask, api: injected) }
-        guard let round = todo.decisionReview?.reviewAt, let key = Self.decisionKey(todo), !busyDecisions.contains(todo.id),
-              let api = (injected ?? AppModel.shared.api)?.manager(todoStore.named(todo.id)) else { return false }
-        busyDecisions.insert(todo.id)
-        let ticket = generation
-        defer { if generation == ticket { busyDecisions.remove(todo.id) } }
-        do {
+        guard let round = todo.decisionReview?.reviewAt, let key = Self.decisionKey(todo),
+              let api = todoStore.client(for: todo.id, api: injected) else { return false }
+        return await runDecisionAction(todoID: todo.id, reloadAPI: injected,
+                                       failureToast: { String(localized: "Couldn't dismiss: \($0.localizedDescription)") }) { ticket in
             let result = try await api.dismissDecision(todo.id, reviewAt: round)
-            guard generation == ticket else { return false }
-            dismissedDecisions[key] = result.dismissalID ?? ""
+            guard generation == ticket else { return }
+            let receipt = result.dismissalID ?? ""
+            dismissedDecisions[key] = receipt
             laterDecisions.remove(key)
             reloadTodos(api: injected)
             Haptics.success()
-            let receipt = result.dismissalID ?? ""
             showToast(Toast(String(localized: "Decision dismissed. The task stays open."), style: .success,
                             action: receipt.isEmpty ? nil : Toast.Action(title: String(localized: "Undo")) { [weak self] in
                                 Task { await self?.undoDecisionDismissal(todo, receipt: receipt, api: api, expectedGeneration: ticket) }
                             }, duration: Theme.Motion.draftUndo))
-            return true
-        } catch {
-            guard generation == ticket else { return false }
-            showToast(Toast(String(localized: "Couldn't dismiss: \(error.localizedDescription)"), style: .error))
-            if let e = error as? APIError, e.status == 409 { reloadTodos(api: injected) }
-            return false
         }
     }
 
     /// Don't handle on a blocked round (#25490): the asks route's decline hands its kept answer to the to-do's supervisor
     /// to pass on (#25534), and the round leaves the asks. Not a dismissal: nothing to undo.
     private func handBlockedAnswer(_ todo: TodoItem, ask: TodoAsk, api injected: APIClient?) async -> Bool {
-        guard !busyDecisions.contains(todo.id),
-              let api = (injected ?? AppModel.shared.api)?.manager(todoStore.named(todo.id)) else { return false }
+        guard let api = todoStore.client(for: todo.id, api: injected) else { return false }
         let listed = todoStore.askID(todo: todo.id, round: ask.askedAt)
-        busyDecisions.insert(todo.id)
-        let ticket = generation
-        defer { if generation == ticket { busyDecisions.remove(todo.id) } }
-        do {
+        return await runDecisionAction(todoID: todo.id, reloadAPI: injected,
+                                       failureToast: { String(localized: "Couldn't dismiss: \($0.localizedDescription)") }) { ticket in
             _ = try await api.answerAsk(todo: todo.id, ask: listed.isEmpty ? "todo:decision@\(ask.askedAt)" : listed,
                                         TodoAskAnswer(outcome: "decline"), opID: UUID())
-            guard generation == ticket else { return false }
+            guard generation == ticket else { return }
             reloadTodos(api: injected)
             Haptics.success()
             showToast(Toast(String(localized: "Recorded. It couldn't reach the Agent, so the supervisor will pass it on [To-dos Answers]"),
                             style: .success))
-            return true
-        } catch {
-            guard generation == ticket else { return false }
-            showToast(Toast(String(localized: "Couldn't dismiss: \(error.localizedDescription)"), style: .error))
-            if let e = error as? APIError, e.status == 409 { reloadTodos(api: injected) }
-            return false
         }
     }
 
     @discardableResult
     func undoDecisionDismissal(_ todo: TodoItem, receipt: String, api: APIClient, expectedGeneration: UInt? = nil) async -> Bool {
-        guard let round = todo.decisionReview?.reviewAt, let key = Self.decisionKey(todo), !receipt.isEmpty, !busyDecisions.contains(todo.id),
+        guard let round = todo.decisionReview?.reviewAt, let key = Self.decisionKey(todo), !receipt.isEmpty,
               expectedGeneration == nil || generation == expectedGeneration else { return false }
-        busyDecisions.insert(todo.id)
-        let ticket = generation
-        defer { if generation == ticket { busyDecisions.remove(todo.id) } }
-        do {
+        return await runDecisionAction(todoID: todo.id, reloadAPI: nil,
+                                       failureToast: { String(localized: "Couldn't restore: \($0.localizedDescription)") }) { ticket in
             try await api.undoDecisionDismissal(todo.id, reviewAt: round, receipt: receipt)
-            guard generation == ticket else { return false }
+            guard generation == ticket else { return }
             dismissedDecisions[key] = nil
             laterDecisions.remove(key)
             reloadTodos()
             Haptics.tap()
-            return true
-        } catch {
-            guard generation == ticket else { return false }
-            showToast(Toast(String(localized: "Couldn't restore: \(error.localizedDescription)"), style: .error))
-            if let e = error as? APIError, e.status == 409 { reloadTodos() }
-            return false
         }
     }
 
@@ -1312,7 +1295,7 @@ final class TasksStore {
     @discardableResult
     func retry(_ todo: TodoItem, launcher: String? = nil, features: Set<String> = AppModel.shared.hubFeatures,
                api injected: APIClient? = nil) async -> Bool {
-        guard !busyRetries.contains(todo.id), let api = (injected ?? AppModel.shared.api)?.manager(todoStore.named(todo.id)) else { return false }
+        guard !busyRetries.contains(todo.id), let api = todoStore.client(for: todo.id, api: injected) else { return false }
         if launcher != nil, !features.contains(TaskStartRemedy.retryLauncherFeature) {
             showToast(Toast(String(localized: "This hub can't start it on another launcher yet. Update Persona on the hub, or Retry."), style: .error))
             return false
@@ -1346,9 +1329,7 @@ final class TasksStore {
         guard features.contains(TaskStartRemedy.answerFeature) else {
             throw APIError(status: 0, message: String(localized: "This hub can't answer this startup question yet."))
         }
-        guard let api = (injected ?? AppModel.shared.api)?.manager(todoStore.named(todo.id)) else {
-            throw APIError(status: 0, message: String(localized: "Not connected to a hub [Todo Store 04f822]"))
-        }
+        let api = try todoStore.requireClient(for: todo.id, api: injected)
         let ticket = generation
         do {
             let result = try await api.answerTaskStart(todo.id, choice: choice)
@@ -1416,7 +1397,7 @@ final class TasksStore {
     func previewPlanPermissions(_ plan: TaskPlan, edits: [PlanTask]? = nil,
                                 api injected: APIClient? = nil) async throws -> PlanPermissionReview {
         guard let api = injected ?? client(for: plan) else {
-            throw APIError(status: 0, message: String(localized: "Not connected to a hub [Todo Store 04f822]"))
+            throw TodoStore.notConnectedError()
         }
         return try await api.previewPlanPermissions(plan.id, edits: edits)
     }
