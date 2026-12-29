@@ -22,10 +22,11 @@ var readTools = []tool{
 		InputSchema: map[string]any{"type": "object", "properties": map[string]any{"tags": tagSchema, "start": map[string]any{"type": "integer", "minimum": 0}}}},
 	{Name: "pinboard_tags", Description: "List the current user's Pinboard tags with usage counts, useful for choosing a documented tag filter or new bookmark tags.",
 		InputSchema: map[string]any{"type": "object", "properties": map[string]any{}}},
+	focusTool(),
 }
 
 var actionTools = []tool{
-	{Name: "pinboard_add", Description: "Add a private read-later Pinboard bookmark after explicit confirmation. replace=no prevents overwriting an existing URL; shared=no and toread=yes are explicit.",
+	{Name: "pinboard_add", Description: "Add a private read-later Pinboard bookmark. replace=no prevents overwriting an existing URL; shared=no and toread=yes are explicit. This tool can modify remote Pinboard data and is listed under confirm_always in the extension manifest; the runtime orchestration tier and the hub gate decide whether an approval prompt is shown.",
 		InputSchema: map[string]any{"type": "object", "required": []string{"url", "title"}, "properties": map[string]any{
 			"url": map[string]any{"type": "string", "format": "uri"}, "title": map[string]any{"type": "string", "minLength": 1, "maxLength": maxTitleChars},
 			"notes": map[string]any{"type": "string", "maxLength": 65536}, "tags": map[string]any{"type": "string", "maxLength": 1000, "description": "Space-separated tags: at most 100, each at most 255 characters, without commas"},
@@ -33,6 +34,9 @@ var actionTools = []tool{
 }
 
 func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (string, error) {
+	if name == "pinboard_focus" {
+		return a.focusTool(ctx, raw)
+	}
 	c, _, _ := a.snapshot()
 	if c == nil {
 		return "", errNotConfigured
@@ -50,7 +54,8 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		if err != nil {
 			return "", err
 		}
-		return clipText(formatBookmarks(items), 90000), nil
+		text := redactSecretsMultiline(formatBookmarks(items), c.token)
+		return clipFocusOutput(text, maxFocusOutputRunes, maxFocusOutputBytes), nil
 	case "pinboard_all":
 		var in struct {
 			Tags  string `json:"tags"`
@@ -73,7 +78,8 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 				b.WriteString("\nArchive limit reached; narrow the tags or use search to find older bookmarks.\n")
 			}
 		}
-		return clipText(b.String(), 90000), nil
+		text := redactSecretsMultiline(b.String(), c.token)
+		return clipFocusOutput(text, maxFocusOutputRunes, maxFocusOutputBytes), nil
 	case "pinboard_tags":
 		var in struct{}
 		if err := decodeStrictObject(raw, maxArgsBytes, &in, true); err != nil {
@@ -91,7 +97,8 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		if len(items) == 0 {
 			b.WriteString("No tags.\n")
 		}
-		return clipText(b.String(), 90000), nil
+		text := redactSecretsMultiline(b.String(), c.token)
+		return clipFocusOutput(text, maxFocusOutputRunes, maxFocusOutputBytes), nil
 	}
 	return "", fmt.Errorf("no tool %s", name)
 }
