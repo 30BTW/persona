@@ -10,12 +10,14 @@ const origin = vi.hoisted(() => ({ current: undefined as { id: string; manager?:
 vi.mock("../../lib/inbox-origin", () => ({ useInboxOrigin: () => origin.current }));
 
 import { InboxBack, inboxBackLabel } from "./InboxBack";
+import { SUBBAR_ROW } from "./conversation-subbar";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let host: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
+  localStorage.clear();
   origin.current = { id: "i1", title: "Release review" };
   host = document.createElement("div");
   document.body.append(host);
@@ -36,6 +38,7 @@ function render() {
 describe("the Inbox way-back strip", () => {
   it("names the item when its title is known, and uses generic words otherwise", () => {
     render();
+    expect(host.querySelector("[data-inbox-back]")?.className).toBe(`${SUBBAR_ROW} gap-1`);
     expect(host.querySelector("button")?.textContent).toBe(t("chat-backstrip.inbox_back_title", { title: "Release review" }));
     expect(inboxBackLabel({ title: "  " })).toBe(t("chat-backstrip.inbox_back_generic"));
 
@@ -84,5 +87,27 @@ describe("the Inbox way-back strip", () => {
     const close = host.querySelector<HTMLButtonElement>(`button[aria-label="${t("chat-backstrip.handoff_dismiss")}"]`)!;
     act(() => close.click());
     expect(host.querySelector("[data-inbox-back]")).toBeNull();
+  });
+
+  it("remembers a dismissal for the conversation, while an explicit opening from the item or a new item shows it again", () => {
+    render();
+    act(() => host.querySelector<HTMLButtonElement>(`button[aria-label="${t("chat-backstrip.handoff_dismiss")}"]`)!.click());
+    expect(host.querySelector("[data-inbox-back]")).toBeNull();
+
+    // Opening the conversation directly again keeps the strip hidden in this browser.
+    act(() => root.render(<InboxBack key="reopened" mid="m1" sid="s1" session={undefined} />));
+    expect(host.querySelector("[data-inbox-back]")).toBeNull();
+
+    // A changed item is a new way back.
+    origin.current = { id: "i2", title: "Another review" };
+    act(() => root.render(<InboxBack key="changed" mid="m1" sid="s1" session={undefined} />));
+    expect(host.querySelector("[data-inbox-back]")).not.toBeNull();
+
+    // Opening the conversation from the item itself always offers the way back.
+    origin.current = { id: "i1", title: "Release review" };
+    history.replaceState(null, "", "/inbox/i1");
+    openFromInbox({ name: "session", mid: "m1", sid: "s1" });
+    act(() => root.render(<InboxBack key="from-item" mid="m1" sid="s1" session={undefined} />));
+    expect(host.querySelector("[data-inbox-back]")).not.toBeNull();
   });
 });

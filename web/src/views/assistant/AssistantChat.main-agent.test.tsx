@@ -246,18 +246,25 @@ describe("persistent direction notices", () => {
     }
   });
 
-  it("uses the direction’s own state and section without reading or linking the main chat", () => {
+  it("uses the direction’s own state and section without reading or linking the main chat", async () => {
     const s = session({ session_id: "garden", state: "working" });
     Object.assign(getState().assistant!, { leaders: [s.session_id], main_rotated_from: { machine_id: "other", session_id: "old" } });
-    act(() => root.render(<PersistentAssistantStatus sid={s.session_id} direction={s} showRuntime section={3} />));
+    const draw = async (node: React.ReactNode) => {
+      await act(async () => { root.render(node); });
+      for (let i = 0; i < 6; i++) await act(async () => {
+        await vi.dynamicImportSettled();
+        await new Promise((r) => setTimeout(r, 0));
+      });
+    };
+    await draw(<PersistentAssistantStatus sid={s.session_id} direction={s} showRuntime section={3} />);
     expect(host.querySelector("[data-main-runtime]")?.textContent).toContain(t("lib-state-labels.working"));
     expect(host.textContent).toContain(t("assistant-assistantchat.fresh_section_notice", { number: 3 }));
     expect(host.querySelector("a")).toBeNull();
     expect(fetchCalls.some(({ url }) => url.includes("view=main-runtime"))).toBe(false);
-    act(() => root.render(<PersistentAssistantStatus sid={s.session_id} direction={s} showRuntime={false} section={3} />));
+    await draw(<PersistentAssistantStatus sid={s.session_id} direction={s} showRuntime={false} section={3} />);
     expect(host.querySelector("[data-main-runtime]")).toBeNull();
     expect(host.textContent).toContain(t("assistant-assistantchat.fresh_section_notice", { number: 3 }));
-    act(() => root.render(<MainRotationSlot sid={s.session_id} />));
+    await draw(<MainRotationSlot sid={s.session_id} />);
     expect(host.textContent).toBe("");
   });
 });

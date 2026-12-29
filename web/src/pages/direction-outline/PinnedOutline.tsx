@@ -10,6 +10,7 @@ import { t } from "../../i18n";
 import { credentialOwner, onCredentialChange, subscribeCredentialOwner } from "../../lib/api";
 import type { OutlineClient, OutlineCounts } from "../../lib/overview-outline";
 import { useStore } from "../../lib/store";
+import { SUBBAR_LEAD, SUBBAR_ROW } from "../../views/chat/conversation-subbar";
 import { Icon } from "../../ui/icons";
 import { DirectionOutline, type OutlineOpenTarget } from "./DirectionOutline";
 import { markOutlinePinned, useOutlinePin, useOutlineRefresh } from "./outline-pin";
@@ -76,9 +77,8 @@ function Pinned({
   return (
     <>
       {!open && (
-        <div data-pinned-outline="closed" data-ui-placement={placement} className="flex shrink-0 items-center gap-1 border-b border-line px-5 py-0.5 sm:px-8">
-          <button type="button" data-open-outline="" onClick={() => setOpenGuarded(true)}
-            className="flex items-center gap-1 rounded-control px-1.5 py-0.5 text-submeta text-ink-3 transition-colors hover:bg-hover hover:text-ink">
+        <div data-pinned-outline="closed" data-ui-placement={placement} className={`${SUBBAR_ROW} gap-1`}>
+          <button type="button" data-open-outline="" onClick={() => setOpenGuarded(true)} className={SUBBAR_LEAD}>
             <Icon name="list-tree" size={13} aria-hidden />
             {t("direction-outline.open")}
           </button>
@@ -86,7 +86,7 @@ function Pinned({
       )}
       {mounted && (
         <div data-pinned-outline={open ? "open" : undefined} data-ui-placement={open ? placement : undefined} hidden={!open}
-          className="max-h-[45vh] shrink-0 overflow-y-auto border-b border-line bg-page px-5 pt-2 pb-2 sm:px-8">
+          className="max-h-[45vh] shrink-0 overflow-y-auto border-b border-line bg-page px-3 pt-2 pb-2 sm:px-4">
           <DirectionOutline place={main ? "main-chat" : "direction-chat"} direction={main ? "" : conversation} manager={manager}
             onOpen={onOpen ?? ((target) => openOutlineRow(target, mainConversation, manager))} onClose={() => setOpenGuarded(false)}
             onCounts={pin === "auto" ? onCounts : undefined} refresh={refresh} {...(client ? { client } : {})} />

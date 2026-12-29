@@ -68,6 +68,7 @@ import { DIRECTION_OUTLINE_LAB_KEY } from "../../lib/labs";
 import { resetRoster, setRoster } from "../../lib/managers";
 import { applyCompleteSessions, getState, reset, setOutbox } from "../../lib/store";
 const { ChatView } = await import("../shell/chat/ChatView");
+const { SUBBAR_ROW } = await import("./conversation-subbar");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -187,7 +188,13 @@ describe("ChatView's pinned direction outline", () => {
     await renderChat();
     expect(host.textContent).toContain("Here is the plan.");
     expect(host.querySelector('[data-pinned-outline="closed"] [data-open-outline]')).not.toBeNull();
-    expect(host.querySelector('[data-pinned-outline="closed"]')?.getAttribute("data-ui-placement")).toBe("core/conversation.question-outline");
+    const closed = host.querySelector('[data-pinned-outline="closed"]');
+    expect(closed?.getAttribute("data-ui-placement")).toBe("core/conversation.question-outline");
+    expect(closed?.className).toBe(`${SUBBAR_ROW} gap-1`);
+    expect(closed?.className).toContain("min-h-8");
+    expect(closed?.className).toContain("border-b");
+    expect(closed?.className).toContain("px-3");
+    expect(closed?.className).toContain("sm:px-4");
     expect(host.querySelector('[data-pinned-outline="open"]')).toBeNull();
     expect(outlineReads().map(directionOf)).toEqual([""]);
     // Above the messages, outside the scroller, so it never scrolls away.
@@ -199,6 +206,8 @@ describe("ChatView's pinned direction outline", () => {
     outlineItems = 1;
     await renderChat();
     const pinned = host.querySelector('[data-pinned-outline="open"]');
+    expect(pinned?.className).toContain("px-3");
+    expect(pinned?.className).toContain("sm:px-4");
     expect(pinned?.querySelector("[data-direction-outline]")?.getAttribute("data-direction-outline")).toBe("main-chat");
     expect(pinned?.textContent).toContain("Pick a hotel");
     expect(pinned?.textContent).toContain("Show all");

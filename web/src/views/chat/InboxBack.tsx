@@ -1,5 +1,6 @@
-// The way back to the Inbox item a full-page conversation belongs to. It shares the hand-off strip's appearance;
-// dismissing it lasts only for this mounted conversation page.
+// The way back to the Inbox item a full-page conversation belongs to. It shares the hand-off strip's appearance.
+// Dismissing it hides the strip for that conversation and item in this browser; opening the conversation from the
+// item itself offers it again, and a changed item shows it anew.
 import { useState } from "react";
 import { t } from "../../i18n";
 import { itemRoute, sameItem } from "../../lib/inbox";
@@ -9,6 +10,37 @@ import { navigate } from "../../lib/router";
 import type { Session } from "../../lib/types";
 import { BackStrip } from "./HandoffBack";
 
+const DISMISSED_KEY = "persona.inboxBack.dismissed";
+
+/** The Inbox item whose way back this conversation hid in this browser, if any. */
+function dismissedItem(key: string): string | undefined {
+  try {
+    const all = JSON.parse(localStorage.getItem(DISMISSED_KEY) ?? "{}") as Record<string, unknown>;
+    return typeof all[key] === "string" ? all[key] : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function rememberDismissed(key: string, itemId: string) {
+  try {
+    let all: Record<string, string> = {};
+    try {
+      const stored = JSON.parse(localStorage.getItem(DISMISSED_KEY) ?? "{}") as unknown;
+      if (stored && typeof stored === "object") all = stored as Record<string, string>;
+    } catch {
+      /* start over */
+    }
+    delete all[key];
+    all[key] = itemId;
+    const keys = Object.keys(all);
+    if (keys.length > 300) for (const k of keys.slice(0, keys.length - 200)) delete all[k];
+    localStorage.setItem(DISMISSED_KEY, JSON.stringify(all));
+  } catch {
+    // Blocked or full storage keeps the dismissal for this page only.
+  }
+}
+
 export function inboxBackLabel(item: Pick<InboxOrigin, "title">): string {
   const title = item.title?.trim();
   return title ? t("chat-backstrip.inbox_back_title", { title }) : t("chat-backstrip.inbox_back_generic");
@@ -16,12 +48,19 @@ export function inboxBackLabel(item: Pick<InboxOrigin, "title">): string {
 
 export function InboxBack({ mid, sid, session }: { mid: string; sid: string; session: Session | undefined }) {
   const item = useInboxOrigin(mid, sid, session);
-  const [dismissed, setDismissed] = useState(false);
-  if (!item || dismissed) return null;
+  const key = `${mid}/${sid}`;
+  const [dismissed, setDismissed] = useState<string | null>(() => dismissedItem(key) ?? null);
+  const from = inboxReturnTo(history.state);
+  const fromItem = Boolean(item && from && sameItem(from, item));
+  if (!item || (!fromItem && dismissed === item.id)) return null;
   const back = () => {
     const from = inboxReturnTo(history.state);
     if (from && sameItem(from, item)) return history.back();
     navigate(itemRoute(item));
   };
-  return <BackStrip inbox label={inboxBackLabel(item)} dismissLabel={t("chat-backstrip.handoff_dismiss")} onBack={back} onDismiss={() => setDismissed(true)} />;
+  const dismiss = () => {
+    setDismissed(item.id);
+    rememberDismissed(key, item.id);
+  };
+  return <BackStrip inbox label={inboxBackLabel(item)} dismissLabel={t("chat-backstrip.handoff_dismiss")} onBack={back} onDismiss={dismiss} />;
 }

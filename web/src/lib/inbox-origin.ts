@@ -13,6 +13,8 @@ export interface InboxOriginInput {
   assistant: AssistantInfo | null;
   items: InboxItem[];
   history: InboxItem[];
+  /** The assistant profile has not answered yet: skip the legacy reverse lookup until it does. */
+  deferLinked?: boolean;
 }
 
 const MAX_PARENT_LINKS = 3;
@@ -100,19 +102,30 @@ export function inboxOriginForSession(mid: string, sid: string, input: InboxOrig
     visited.add(key);
     row = parent;
   }
+  // A direction's persistent conversation is a home of its own (like the main chat), not an Inbox item's page. Items it
+  // handled or received through a hand-off keep a handling/chain link to it, so the legacy reverse lookup must not turn
+  // that link into a permanent way back to the Inbox. Until the profile answers, we cannot tell: wait rather than link.
+  if (input.deferLinked) return undefined;
+  if (input.assistant?.main !== sid && input.assistant?.leaders?.includes(sid)) return undefined;
   return linkedOrigin(mid, sid, input);
 }
 
 export function useInboxOrigin(mid: string, sid: string, session: Session | undefined): InboxOrigin | undefined {
   const sessions = useStore((state) => state.sessions);
   const assistant = useStore((state) => state.assistant);
+  const loaded = useStore((state) => state.loaded);
+  const assistantError = useStore((state) => state.assistantError);
   // A named origin is authoritative. Only older sessions lacking a direct reference need the reverse
-  // lookup through handling and chain links.
+  // lookup through handling and chain links, and a direction's persistent conversation never does.
   const direct = session?.origin === "inbox" && Boolean(nonEmptyRef(session.origin_ref));
-  const items = useInbox((state) => state.items, !direct);
+  const direction = Boolean(assistant && assistant.main !== sid && assistant.leaders?.includes(sid));
+  // A cached assistant chat can mount before the profile arrives: do not start an Inbox list read or a reverse lookup
+  // that a direction conversation never needs.
+  const pending = assistant === null && !assistantError && (!loaded || session?.assistant === true);
+  const items = useInbox((state) => state.items, !direct && !direction && !pending);
   const history = useInbox((state) => state.history, false);
-  const origin = useMemo(() => inboxOriginForSession(mid, sid, { session, sessions, assistant, items, history }),
-    [mid, sid, session, sessions, assistant, items, history]);
+  const origin = useMemo(() => inboxOriginForSession(mid, sid, { session, sessions, assistant, items, history, deferLinked: pending }),
+    [mid, sid, session, sessions, assistant, items, history, pending]);
   const id = origin?.id;
   const manager = origin?.manager;
   const found = origin && [items, history].some((rows) => rows.some((row) => row.id === id && sameManager(row.manager, manager)));

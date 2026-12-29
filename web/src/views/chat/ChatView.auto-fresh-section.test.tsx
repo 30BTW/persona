@@ -8,6 +8,7 @@ import { resetRoster, setRoster } from "../../lib/managers";
 import { applyCompleteSessions, reset } from "../../lib/store";
 import type { AssistantInfo, Item } from "../../lib/types";
 import { ChatView } from "../shell/chat/ChatView";
+import { SUBBAR_ROW } from "./conversation-subbar";
 
 const { read, transcript } = vi.hoisted(() => ({
   read: vi.fn(),
@@ -115,4 +116,32 @@ it("shows no divider for a chat without an automatic section", async () => {
   read.mockResolvedValue({ enabled: true, epoch: 2 });
   await render();
   expect(notice()).toBeUndefined();
+});
+
+it("aligns a direction's automatic section notice as a header-width strip under the header", async () => {
+  const dir = "dir-1";
+  const dirAssistant: AssistantInfo = { ...assistant, leaders: [dir] };
+  reset();
+  applyCompleteSessions([
+    { machine_id: "demo", session_id: "main", title: "Main", cwd: "", manager: "personal", assistant: true, status: "idle", state: "idle" },
+    { machine_id: "demo", session_id: dir, title: "Direction", cwd: "", manager: "personal", assistant: true, status: "idle", state: "idle" },
+  ], [], { assistant: dirAssistant, loaded: true, readOnlySession: false });
+  await act(async () => root.render(<ChatView mid="demo" sid={dir} assistant assistantManager="personal" />));
+  await act(async () => { await vi.dynamicImportSettled(); });
+  const header = host.querySelector("[data-chat-header]");
+  const banner = [...host.querySelectorAll<HTMLElement>('[role="status"]')]
+    .find((el) => el.textContent?.includes("Session 2 started automatically"));
+  expect(header).not.toBeNull();
+  expect(banner).toBeDefined();
+  expect(header?.contains(banner!)).toBe(false);
+  expect(header?.nextElementSibling).toBe(banner);
+  expect(banner?.className).toContain(SUBBAR_ROW);
+  expect(banner?.className).not.toContain("reading");
+  expect(banner?.className).not.toContain("mx-auto");
+  expect(banner?.className).toContain("border-b");
+  expect(banner?.className).toContain("border-line");
+  expect(banner?.className).toContain("bg-page");
+  expect(banner?.className).toContain("px-3");
+  expect(banner?.className).toContain("sm:px-4");
+  expect(banner?.querySelector("[data-main-runtime]")).toBeNull();
 });

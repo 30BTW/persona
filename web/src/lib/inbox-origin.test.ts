@@ -229,6 +229,26 @@ describe("inboxOriginForSession", () => {
     expect(resolve(current, { items })).toEqual({ id: "untitled", manager: "manager-a", title: undefined });
   });
 
+  it("never links a direction conversation to an item it handled or received through a hand-off", () => {
+    const current = session(SID);
+    const withLeaders = { ...assistant([]), leaders: [SID] };
+    expect(resolve(current, {
+      assistant: withLeaders,
+      items: [handlingItem("handed")],
+      history: [chainItem("old")],
+    })).toBeUndefined();
+    // The same links still name the way back for an ordinary conversation.
+    expect(resolve(current, { items: [handlingItem("handed")] })?.id).toBe("handed");
+    // An explicit Inbox origin stays authoritative even when that conversation is a direction.
+    const direct = session(SID, { origin: "inbox", origin_ref: "matter" });
+    expect(resolve(direct, { assistant: withLeaders, items: [item("matter")] })).toEqual({
+      id: "matter", manager: undefined, title: "Title matter",
+    });
+    // Before the assistant profile answers, the legacy lookup waits instead of linking the direction's home.
+    expect(resolve(current, { assistant: null, deferLinked: true, items: [handlingItem("handed")] })).toBeUndefined();
+    expect(resolve(direct, { assistant: null, deferLinked: true, items: [item("matter")] })?.id).toBe("matter");
+  });
+
   it("prioritizes direct and spawned origins over chain fallback", () => {
     const direct = session(SID, { origin: "inbox", origin_ref: "direct" });
     expect(resolve(direct, { items: [item("direct"), chainItem("chain")] })?.id).toBe("direct");

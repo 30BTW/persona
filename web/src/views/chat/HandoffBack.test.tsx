@@ -9,6 +9,7 @@ import { navigate, routeAt } from "../../lib/router";
 import { getState, reset } from "../../lib/store";
 import type { Session } from "../../lib/types";
 import { fromTitle, HandoffBack } from "./HandoffBack";
+import { SUBBAR_LEAD, SUBBAR_ROW, SUBBAR_TRAIL } from "./conversation-subbar";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -92,6 +93,19 @@ describe("the way back", () => {
     expect(history.state).toEqual({});
     expect(history.length).toBe(entries);
     expect(host.querySelector("[data-handoff-back]")).toBeNull();
+  });
+
+  it("uses the shared full-width sub-bar grammar aligned with the conversation header", () => {
+    history.replaceState({ handoff: { path: "/persona" } }, "", "/s/m1/s1");
+    act(() => root.render(<HandoffBack onDismiss={() => {}} />));
+    const strip = host.querySelector<HTMLElement>("[data-handoff-back]")!;
+    // The same 32px hairline row as the automatic section notice and the outline bar, on the header's padding grid.
+    expect(strip.className).toBe(`${SUBBAR_ROW} gap-1`);
+    expect(strip.className).not.toContain("reading");
+    expect(strip.className).not.toContain("mx-auto");
+    expect(strip.className).not.toContain("pt-3");
+    expect(strip.firstElementChild?.className).toContain(SUBBAR_LEAD);
+    expect(strip.lastElementChild?.className).toContain(SUBBAR_TRAIL);
   });
 
   it("goes back in the history, and is put away by its ✕", () => {
