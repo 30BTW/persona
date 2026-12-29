@@ -117,11 +117,12 @@ class NewAgentAttachmentsShotsTest {
         override val deliveries = MutableStateFlow<Map<String, ComposerDelivery>>(emptyMap())
         val uploads = mutableListOf<Pair<SessionKey, String>>()
         val failing = mutableSetOf<String>()
+        var failAll = false
         /** Uploads that never end (still "Uploading…" in the shots). */
         val waiting = mutableSetOf<String>()
         override suspend fun upload(session: SessionKey, name: String, file: File): String {
             uploads += session to name
-            if (name in failing) throw shotUploadError()
+            if (failAll || name in failing) throw shotUploadError()
             if (name in waiting) kotlinx.coroutines.awaitCancellation()
             return "/tmp/persona-uploads/$name"
         }
@@ -317,5 +318,49 @@ class NewAgentAttachmentsShotsTest {
         // A configuration change disposes the form while the activity is changing configurations: nothing is cleared.
         rule.activityRule.scenario.recreate()
         assertEquals(listOf("notes.txt"), model.state.value.attachments.map { it.name })
+    }
+
+    @Test fun failedCameraPhotoStaysOnDiskShowsRetryAndUploadsOnTap() {
+        captures.deleteRecursively()
+        val composer = Composer().apply { failAll = true }
+        val model = model(composer)
+        val camera = Camera(photo = true)
+        show(model, camera)
+        takePhoto(camera)
+        rule.waitUntil(30_000) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            composer.uploads.isNotEmpty() &&
+                model.state.value.attachments.none {
+                    it.uploadState == DraftUploadState.Pending || it.uploadState == DraftUploadState.Uploading
+                }
+        }
+        rule.waitForIdle()
+
+        // The camera capture file must still exist on disk after upload failure.
+        val capturedFiles = captures.listFiles().orEmpty().toList()
+        assertEquals("camera original must stay on disk after failed upload", 1, capturedFiles.size)
+        assertTrue(capturedFiles.single().length() > 0L)
+        assertEquals(DraftUploadState.Failed, model.state.value.attachments.singleOrNull()?.uploadState)
+        assertEquals(NewAgentStartBlockerCode.AttachmentsFailed, firstStartBlocker(model.state.value, machines)?.code)
+        rule.onNodeWithContentDescription("Photo 1, upload failed").assertExists()
+        rule.onNodeWithText("Retry").assertExists()
+        rule.onNodeWithText("The computer is out of disk space").assertExists()
+
+        // Tapping the failed photo thumbnail retries in place using the preserved capture file.
+        composer.failAll = false
+        rule.onNodeWithContentDescription("Photo 1, upload failed").performClick()
+        rule.waitUntil(30_000) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            model.state.value.attachments.singleOrNull()?.path != null
+        }
+        rule.waitForIdle()
+        assertEquals(2, composer.uploads.size)
+        assertNull(model.state.value.attachmentsHold)
+        rule.onNodeWithContentDescription("Photo 1").assertExists()
+        assertEquals("camera original stays until remove or opened", 1, captures.listFiles().orEmpty().size)
+
+        // Removing the attachment deletes the temporary camera capture from cache.
+        rule.runOnIdle { model.removeAttachment(model.state.value.attachments.single().id) }
+        rule.waitUntil(30_000) { captures.listFiles().isNullOrEmpty() }
     }
 }

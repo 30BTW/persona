@@ -243,7 +243,10 @@ internal data class NewAgentState(
             R.string.agents_attach_launcher_hold,
             runningDriver?.displayName?.trim()?.takeIf(String::isNotEmpty) ?: agentType.agentLabel(),
         )
-        attachments.any { it.path == null } -> AgentText(R.string.agents_attach_uploading_hold)
+        attachments.any {
+            it.path == null || it.error != null ||
+                it.uploadState == DraftUploadState.Failed || it.uploadState == DraftUploadState.Invalid
+        } -> AgentText(R.string.agents_attach_uploading_hold)
         else -> null
     }
     /**
@@ -1514,12 +1517,15 @@ internal class NewAgentViewModel(
             else AgentText(ChatR.string.chat_composer_photos_too_large)
         )
     }
-    /** A failed file stays in the form; Retry goes through the same three-slot pump. */
+    /** A failed attachment stays in the form; Retry goes through the same three-slot pump. */
     fun retryAttachment(id: String) {
-        val attachment = state.value.attachments.firstOrNull { it.id == id } ?: return
-        if (attachment.error == null || attachment.uploadState == DraftUploadState.Invalid || state.value.locked) return
-        mutable.update { current ->
-            current.copy(attachments = current.attachments.map {
+        val current = state.value
+        val attachment = current.attachments.firstOrNull { it.id == id } ?: return
+        if (attachment.path != null || attachment.error == null || attachment.uploadState == DraftUploadState.Invalid ||
+            current.locked || uploadJobs[id]?.isActive == true
+        ) return
+        mutable.update { state ->
+            state.copy(attachments = state.attachments.map {
                 if (it.id == id) it.copy(error = null, uploadState = DraftUploadState.Pending) else it
             })
         }
@@ -1568,34 +1574,34 @@ internal class NewAgentViewModel(
         // The services of the hub group this computer belongs to (bindingsFor): the group's own machine id goes up.
         val service = uploads.service(machine)
         if (service == null) {
-            if (attachment.image) {
-                // The existing photo UI has no retained failure row; ordinary files do.
-                drop(id)
-            } else {
-                // The picker can return after the hub went away. Keep the document and make Retry explain the offline failure.
-                val error = ComposerOperationException(persona.core.contracts.CoreText.of(
-                    persona.core.contracts.CoreText.Key.ComposerUploadOffline))
-                notice(uploadFailure(attachment.name, error))
-                mutable.update { s ->
-                    s.copy(attachments = s.attachments.map {
-                        if (it.id == id) it.copy(error = uploads.errorText(attachment.name, error), uploadState = DraftUploadState.Failed) else it
-                    })
-                }
+            // The picker or camera can return after the hub went away. Keep the attachment and make Retry explain the offline failure.
+            val error = ComposerOperationException(persona.core.contracts.CoreText.of(
+                persona.core.contracts.CoreText.Key.ComposerUploadOffline))
+            notice(uploadFailure(attachment.name, error))
+            mutable.update { s ->
+                if (s.attachedOn != machine) s
+                else s.copy(attachments = s.attachments.map {
+                    if (it.id == id) it.copy(error = uploads.errorText(attachment.name, error), uploadState = DraftUploadState.Failed) else it
+                })
             }
             return
         }
         val job = viewModelScope.launch {
             try {
                 val path = uploadLimiter.withSlot {
+                    ensureActive()
                     mutable.update { s ->
-                        s.copy(attachments = s.attachments.map {
+                        if (s.attachedOn != machine) s
+                        else s.copy(attachments = s.attachments.map {
                             if (it.id == id) it.copy(error = null, uploadState = DraftUploadState.Uploading) else it
                         })
                     }
                     val limits = imageLimits()
                     val onStaged: suspend (Long) -> Unit = { size ->
+                        currentCoroutineContext().ensureActive()
                         mutable.update { s ->
-                            s.copy(attachments = s.attachments.map {
+                            if (s.attachedOn != machine) s
+                            else s.copy(attachments = s.attachments.map {
                                 if (it.id == id) {
                                     if (it.image) {
                                         val staged = size.takeIf { v -> v > 0L }
@@ -1608,22 +1614,23 @@ internal class NewAgentViewModel(
                     uploads.uploadWithLimits?.invoke(service, persona.core.contracts.SessionKey(machine, ""), attachment, limits, onStaged)
                         ?: uploads.upload(service, persona.core.contracts.SessionKey(machine, ""), attachment, onStaged)
                 }
+                ensureActive()
                 // Another computer picked meanwhile: this one's path is no use there.
                 mutable.update { s ->
                     if (s.attachedOn != machine) s
-                    else s.copy(attachments = s.attachments.map { if (it.id == id) it.copy(path = path, uploadState = DraftUploadState.Uploaded) else it })
+                    else s.copy(attachments = s.attachments.map {
+                        if (it.id == id) it.copy(path = path, error = null, uploadState = DraftUploadState.Uploaded) else it
+                    })
                 }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
                 if (state.value.attachedOn != machine || state.value.attachments.none { it.id == id }) return@launch
-                // A failed upload stays as a row with its reason and Retry; its local content is not discarded.
+                // A failed upload stays with its reason and Retry; its local content is not discarded.
                 notice(uploadFailure(attachment.name, e))
-                if (attachment.image) {
-                    drop(id)
-                    return@launch
-                }
                 mutable.update { s ->
-                    s.copy(attachments = s.attachments.map {
+                    if (s.attachedOn != machine) s
+                    else s.copy(attachments = s.attachments.map {
                         if (it.id == id) it.copy(error = uploads.errorText(attachment.name, e), uploadState = DraftUploadState.Failed) else it
                     })
                 }

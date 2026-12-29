@@ -520,6 +520,240 @@ class NewAgentAttachmentsTest {
         } finally { model.viewModelScope.cancel(); offline.viewModelScope.cancel() }
     }
 
+    @Test fun failedPhotoKeepsLocalOriginalBlocksMissingPhotoSendAndRetriesInPlace() = test {
+        val composer = Composer().apply {
+            failures = 1
+            failure = HubFailure(HubError.Server, "Disk full on host", status = 507)
+        }
+        val service = Service().apply {
+            result = AgentStartResult.Created(Session(machineId = "first", sessionId = "new-photo", status = "idle", starting = true))
+        }
+        val sender = Sender()
+        val discarded = mutableListOf<String>()
+        val source = Source(composer)
+        val model = NewAgentViewModel(service, MemoryStore(), machines, sender, uploads = uploads(source, discarded))
+        val notices = mutableListOf<AgentText>()
+        val collecting = launch { model.notices.collect { notices += it } }
+        try {
+            advanceUntilIdle()
+            model.prompt("Check this screenshot")
+            model.attach(listOf(photo("cam-1")))
+            advanceUntilIdle()
+
+            // Upload failure must keep the photo, keep its local original, and block submit.
+            val failed = model.state.value.attachments.single()
+            assertEquals("cam-1", failed.id)
+            assertTrue(failed.image)
+            assertNull(failed.path)
+            assertEquals(DraftUploadState.Failed, failed.uploadState)
+            assertEquals("Disk full on host", failed.error)
+            assertTrue("failed photo original must not be discarded", discarded.isEmpty())
+            assertEquals(1, notices.size)
+            assertEquals(R.string.agents_attach_upload_failed, notices.single().id)
+            assertEquals(NewAgentStartBlockerCode.AttachmentsFailed, firstStartBlocker(model.state.value, machines.value)?.code)
+
+            model.submit()
+            advanceUntilIdle()
+            assertEquals("submit must be blocked while photo failed", 0, service.starts)
+            assertTrue("first message must not be sent without the photo", sender.sent.isEmpty())
+
+            // Retry while offline keeps the failed photo and local file intact.
+            source.online = false
+            model.retryAttachment("cam-1")
+            advanceUntilIdle()
+            val offlineFailed = model.state.value.attachments.single()
+            assertEquals(DraftUploadState.Failed, offlineFailed.uploadState)
+            assertNotNull(offlineFailed.error)
+            assertTrue("offline retry must not discard photo original", discarded.isEmpty())
+            assertEquals(1, composer.uploads.count { it.second == "cam-1.heic" })
+
+            // Retry once online reuses the retained original, sends in first message, then cleans up on opened().
+            source.online = true
+            model.retryAttachment("cam-1")
+            advanceUntilIdle()
+            val uploaded = model.state.value.attachments.single()
+            assertEquals("/up/cam-1.heic", uploaded.path)
+            assertNull(uploaded.error)
+            assertEquals(DraftUploadState.Uploaded, uploaded.uploadState)
+            assertNull(model.state.value.attachmentsHold)
+            assertNull(firstStartBlocker(model.state.value, machines.value))
+            assertEquals(2, composer.uploads.count { it.second == "cam-1.heic" })
+            assertTrue("original stays until session opens after send", discarded.isEmpty())
+
+            model.submit()
+            advanceUntilIdle()
+            assertEquals(1, service.starts)
+            assertEquals(
+                listOf("Check this screenshot\n\n<attached_images>\n/up/cam-1.heic\n</attached_images>"),
+                sender.sent.map { it.second },
+            )
+            model.opened()
+            advanceUntilIdle()
+            assertTrue(model.state.value.attachments.isEmpty())
+            assertEquals(listOf("cam-1"), discarded)
+        } finally { collecting.cancel(); model.viewModelScope.cancel() }
+    }
+
+    @Test fun partialPhotoFailureRetriesOnlyFailedPhotoWithoutReuploadingSucceededAttachments() = test {
+        val composer = Composer().apply {
+            failNames += "cam-fail.heic"
+            failure = IOException("Temporary network drop")
+        }
+        val service = Service().apply {
+            result = AgentStartResult.Created(Session(machineId = "first", sessionId = "new-multi", status = "idle", starting = true))
+        }
+        val sender = Sender()
+        val discarded = mutableListOf<String>()
+        val model = NewAgentViewModel(service, MemoryStore(), machines, sender, uploads = uploads(Source(composer), discarded))
+        try {
+            advanceUntilIdle()
+            model.prompt("Compare both photos")
+            model.attach(listOf(photo("cam-ok"), photo("cam-fail")))
+            advanceUntilIdle()
+
+            assertEquals(listOf("cam-ok", "cam-fail"), model.state.value.attachments.map { it.id })
+            assertEquals("/up/cam-ok.heic", model.state.value.attachments.single { it.id == "cam-ok" }.path)
+            assertEquals(DraftUploadState.Uploaded, model.state.value.attachments.single { it.id == "cam-ok" }.uploadState)
+            assertEquals(DraftUploadState.Failed, model.state.value.attachments.single { it.id == "cam-fail" }.uploadState)
+            assertTrue(discarded.isEmpty())
+            assertEquals(NewAgentStartBlockerCode.AttachmentsFailed, firstStartBlocker(model.state.value, machines.value)?.code)
+
+            // Submitting while one photo failed must not send a partial first message.
+            model.submit()
+            advanceUntilIdle()
+            assertEquals(0, service.starts)
+            assertTrue(sender.sent.isEmpty())
+
+            // Calling retry on the already uploaded photo must be a no-op.
+            model.retryAttachment("cam-ok")
+            advanceUntilIdle()
+            assertEquals(1, composer.uploads.count { it.second == "cam-ok.heic" })
+
+            // Retry only the failed photo; the succeeded photo is not uploaded again.
+            composer.failNames.clear()
+            model.retryAttachment("cam-fail")
+            advanceUntilIdle()
+            assertEquals(1, composer.uploads.count { it.second == "cam-ok.heic" })
+            assertEquals(2, composer.uploads.count { it.second == "cam-fail.heic" })
+            assertNull(firstStartBlocker(model.state.value, machines.value))
+
+            model.submit()
+            advanceUntilIdle()
+            assertEquals(
+                listOf("Compare both photos\n\n<attached_images>\n/up/cam-ok.heic\n/up/cam-fail.heic\n</attached_images>"),
+                sender.sent.map { it.second },
+            )
+            model.opened()
+            advanceUntilIdle()
+            assertEquals(listOf("cam-ok", "cam-fail"), discarded)
+        } finally { model.viewModelScope.cancel() }
+    }
+
+    @Test fun failedPhotoIsCleanedUpOnlyOnExplicitRemoveOrDraftDiscard() = test {
+        val composer = Composer().apply { failNames += "cam-rm.heic"; failNames += "cam-close.heic" }
+        val discarded = mutableListOf<String>()
+        val model = NewAgentViewModel(Service(), MemoryStore(), machines, Sender(), uploads = uploads(Source(composer), discarded))
+        try {
+            advanceUntilIdle()
+            model.attach(listOf(photo("cam-rm"), photo("cam-close")))
+            advanceUntilIdle()
+            assertEquals(2, model.state.value.attachments.size)
+            assertTrue(model.state.value.attachments.all { it.uploadState == DraftUploadState.Failed })
+            assertTrue(discarded.isEmpty())
+
+            // Explicit remove cleans up only the removed failed photo.
+            model.removeAttachment("cam-rm")
+            assertEquals(listOf("cam-close"), model.state.value.attachments.map { it.id })
+            assertEquals(listOf("cam-rm"), discarded)
+
+            // Closing the draft cleans up remaining failed photo.
+            model.closeAttachments()
+            assertTrue(model.state.value.attachments.isEmpty())
+            assertEquals(listOf("cam-rm", "cam-close"), discarded)
+
+            // ViewModel onCleared cleans up any failed photo left in the draft.
+            model.attach(listOf(photo("cam-rm")))
+            advanceUntilIdle()
+            assertEquals(DraftUploadState.Failed, model.state.value.attachments.single().uploadState)
+            val store = androidx.lifecycle.ViewModelStore()
+            androidx.lifecycle.ViewModelProvider(store, object : androidx.lifecycle.ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T = model as T
+            })[NewAgentViewModel::class.java]
+            store.clear()
+            assertTrue(model.state.value.attachments.isEmpty())
+            assertEquals(listOf("cam-rm", "cam-close", "cam-rm"), discarded)
+        } finally { model.viewModelScope.cancel() }
+    }
+
+    @Test fun rapidRetryDoesNotDuplicateUploadAndCancellationRethrowsCleanly() = test {
+        val composer = Composer().apply {
+            failures = 1
+            failure = IOException("Initial failure")
+        }
+        val discarded = mutableListOf<String>()
+        val notices = mutableListOf<AgentText>()
+        val model = NewAgentViewModel(Service(), MemoryStore(), machines, Sender(), uploads = uploads(Source(composer), discarded))
+        val collecting = launch { model.notices.collect { notices += it } }
+        try {
+            advanceUntilIdle()
+            model.attach(listOf(photo("cam-race")))
+            advanceUntilIdle()
+            assertEquals(DraftUploadState.Failed, model.state.value.attachments.single().uploadState)
+            assertEquals(1, composer.uploads.count { it.second == "cam-race.heic" })
+            assertEquals(1, notices.size)
+
+            // Rapid double-tap on retry while upload is in-flight must only trigger one upload.
+            val gate = CompletableDeferred<Unit>()
+            composer.gate = gate
+            model.retryAttachment("cam-race")
+            model.retryAttachment("cam-race")
+            runCurrent()
+            model.retryAttachment("cam-race")
+            runCurrent()
+            assertEquals(DraftUploadState.Uploading, model.state.value.attachments.single().uploadState)
+            assertEquals(2, composer.uploads.count { it.second == "cam-race.heic" })
+
+            // Removing during retry cancels the upload cleanly without emitting a failure notice.
+            model.removeAttachment("cam-race")
+            gate.complete(Unit)
+            advanceUntilIdle()
+            assertTrue(model.state.value.attachments.isEmpty())
+            assertEquals(listOf("cam-race"), discarded)
+            assertEquals("cancellation must not emit failure notice", 1, notices.size)
+            assertEquals("CancellationException must propagate to cancel upload", 1, composer.cancellations)
+        } finally { collecting.cancel(); model.viewModelScope.cancel() }
+    }
+
+    @Test fun offlineInitialPhotoAttachKeepsOriginalAndCanRetryWhenBackOnline() = test {
+        val composer = Composer()
+        val source = Source(composer).apply { online = false }
+        val discarded = mutableListOf<String>()
+        val notices = mutableListOf<AgentText>()
+        val model = NewAgentViewModel(Service(), MemoryStore(), machines, Sender(), uploads = uploads(source, discarded))
+        val collecting = launch { model.notices.collect { notices += it } }
+        try {
+            advanceUntilIdle()
+            model.attach(listOf(photo("cam-offline")))
+            advanceUntilIdle()
+
+            val failed = model.state.value.attachments.single()
+            assertEquals("cam-offline", failed.id)
+            assertEquals(DraftUploadState.Failed, failed.uploadState)
+            assertNotNull(failed.error)
+            assertTrue("offline photo must not be discarded", discarded.isEmpty())
+            assertEquals(1, notices.size)
+            assertEquals(NewAgentStartBlockerCode.AttachmentsFailed, firstStartBlocker(model.state.value, machines.value)?.code)
+
+            source.online = true
+            model.retryAttachment("cam-offline")
+            advanceUntilIdle()
+            assertEquals("/up/cam-offline.heic", model.state.value.attachments.single().path)
+            assertEquals(DraftUploadState.Uploaded, model.state.value.attachments.single().uploadState)
+            assertNull(firstStartBlocker(model.state.value, machines.value))
+        } finally { collecting.cancel(); model.viewModelScope.cancel() }
+    }
+
     private fun uploads(source: ChatWiringSource, discarded: MutableList<String> = mutableListOf()) = NewAgentUploads(
         service = { source.composerFor(it) },
         upload = { service, session, attachment, onStaged ->
@@ -535,7 +769,9 @@ class NewAgentAttachmentsTest {
     private class Composer : ChatComposerService {
         override val deliveries = MutableStateFlow<Map<String, ComposerDelivery>>(emptyMap())
         val uploads = mutableListOf<Pair<SessionKey, String>>()
+        val failNames = mutableSetOf<String>()
         var failures = 0
+        var cancellations = 0
         var failure: Exception = IOException("Upload failed")
         var gate: CompletableDeferred<Unit>? = null
         /** Only uploads to this computer wait for [gate]; null: all of them. */
@@ -550,8 +786,12 @@ class NewAgentAttachmentsTest {
             try {
                 if (gateMachine == null || gateMachine == session.machineId) gate?.await()
                 refusal?.let { throw it }
+                if (name in failNames) throw failure
                 if (failures > 0) { failures--; throw failure }
                 return if (session.machineId == "first") "/up/$name" else "/up/${session.machineId}/$name"
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                cancellations++
+                throw e
             } finally { active-- }
         }
         override suspend fun interrupt(session: SessionKey) = Unit

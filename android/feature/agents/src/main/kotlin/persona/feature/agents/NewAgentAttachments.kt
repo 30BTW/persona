@@ -22,6 +22,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -258,6 +259,15 @@ private fun rememberThumbnail(uri: String): ImageBitmap? {
     return image
 }
 
+/** Visual upload state shown on a New Agent photo thumbnail. */
+internal fun ComposerAttachment.newAgentThumbnailState(): AttachmentState = when {
+    uploadState == DraftUploadState.Invalid -> AttachmentState.Invalid
+    error != null || uploadState == DraftUploadState.Failed -> AttachmentState.Failed
+    path != null -> AttachmentState.Ready
+    uploadState == DraftUploadState.Pending -> AttachmentState.Waiting
+    else -> AttachmentState.Uploading
+}
+
 /**
  * The attachments under the first message (iOS `NewAgentAttachmentRows`): the photos as the composer's thumbnails (✕
  * takes one out), a row per file with its state and ✕, and the row that opens
@@ -279,10 +289,24 @@ internal fun NewAgentAttachmentRows(state: NewAgentState, model: NewAgentViewMod
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
                 photos.forEachIndexed { index, photo ->
                     key(photo.id) {
-                        AttachmentThumb(rememberThumbnail(photo.uri), stringResource(ChatR.string.chat_attach_photo, index + 1),
-                            state = if (photo.path != null) AttachmentState.Ready else AttachmentState.Uploading, onRemove = if (editable) ({ model.removeAttachment(photo.id) }) else null)
+                        AttachmentThumb(
+                            rememberThumbnail(photo.uri),
+                            stringResource(ChatR.string.chat_attach_photo, index + 1),
+                            state = photo.newAgentThumbnailState(),
+                            onRemove = if (editable) ({ model.removeAttachment(photo.id) }) else null,
+                            onRetry = if (editable && photo.uploadState != DraftUploadState.Invalid) ({ model.retryAttachment(photo.id) }) else null,
+                        )
                     }
                 }
+            }
+            photos.firstNotNullOfOrNull { it.error }?.let {
+                Text(
+                    it,
+                    style = PersonaTheme.type.caption,
+                    color = PersonaTheme.palette.danger.text,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
         val rows = files.size + if (adds) 1 else 0
