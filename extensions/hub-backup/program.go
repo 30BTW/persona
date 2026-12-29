@@ -159,13 +159,15 @@ func (s *service) notifyStateChange(hub *ext.Hub, phase BackupPhase, done *Engin
 	s.notifyMu.Lock()
 	defer s.notifyMu.Unlock()
 	if done != nil {
+		released := false
 		if s.busyCount > 0 {
 			s.busyCount--
+			released = s.busyCount == 0
 		}
 		if hub == nil {
 			return
 		}
-		if s.busyCount == 0 {
+		if released {
 			_ = hub.Busy(0)
 		}
 		_ = hub.Invalidate("")

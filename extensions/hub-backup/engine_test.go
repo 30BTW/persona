@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -22,6 +23,7 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/ext"
 	"github.com/nwverse/persona/sdk/go/wire"
+	"pgregory.net/rapid"
 )
 
 func TestEngineReleaseBeforeCompletion(t *testing.T) {
@@ -1046,5 +1048,566 @@ func TestConcurrentScheduleAndManualTriggersSerializeCleanly(t *testing.T) {
 	svc.notifyMu.Unlock()
 	if bc != 0 {
 		t.Fatalf("busyCount leaked after concurrent runs: got %d, want 0", bc)
+	}
+}
+
+// busyEventSink synchronously decodes JSONL frames emitted by ext.Hub on the Serve output writer,
+// allowing deterministic state-machine and property verification without sleeps or pipe polling.
+type busyEventSink struct {
+	mu           sync.Mutex
+	buf          bytes.Buffer
+	initDone     chan struct{}
+	initClosed   bool
+	busyEvents   []int
+	invalidates  int
+	inboxChanges int
+}
+
+func newBusyEventSink() *busyEventSink {
+	return &busyEventSink{initDone: make(chan struct{})}
+}
+
+func (w *busyEventSink) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.buf.Write(p)
+	for {
+		data := w.buf.Bytes()
+		idx := bytes.IndexByte(data, '\n')
+		if idx < 0 {
+			break
+		}
+		line := append([]byte(nil), data[:idx]...)
+		w.buf.Next(idx + 1)
+		var msg struct {
+			ID     string          `json:"id"`
+			Event  string          `json:"event"`
+			Params json.RawMessage `json:"params"`
+		}
+		if json.Unmarshal(line, &msg) != nil {
+			continue
+		}
+		if msg.ID == "1" && !w.initClosed {
+			w.initClosed = true
+			close(w.initDone)
+		}
+		switch msg.Event {
+		case "host.busy":
+			var params struct {
+				Sessions int `json:"sessions"`
+			}
+			if json.Unmarshal(msg.Params, &params) == nil {
+				w.busyEvents = append(w.busyEvents, params.Sessions)
+			}
+		case "ui.invalidate":
+			w.invalidates++
+		case "connector.changed":
+			w.inboxChanges++
+		}
+	}
+	return len(p), nil
+}
+
+func (w *busyEventSink) reset() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.busyEvents = nil
+	w.invalidates = 0
+	w.inboxChanges = 0
+}
+
+func (w *busyEventSink) snapshot() (busy []int, invalidates, inboxChanges int) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return slices.Clone(w.busyEvents), w.invalidates, w.inboxChanges
+}
+
+func startTestBusyHub(t *testing.T) (*ext.Hub, *busyEventSink, func()) {
+	t.Helper()
+	inR, inW := io.Pipe()
+	sink := newBusyEventSink()
+	hubReady := make(chan *ext.Hub, 1)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	serveDone := make(chan struct{})
+	go func() {
+		defer close(serveDone)
+		_ = ext.Serve(ctx, inR, sink, ext.Program{
+			ID:      ExtensionID,
+			Version: version,
+			Init: func(_ context.Context, _ *ext.Init, h *ext.Hub) (map[string]any, error) {
+				hubReady <- h
+				return nil, nil
+			},
+		})
+	}()
+
+	initParams, err := json.Marshal(wire.InitializeParams{
+		Protocol: ext.Protocol,
+		Hub:      wire.HubInfo{Locale: "en"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	initReq := fmt.Sprintf(`{"id":"1","method":%q,"params":%s}`+"\n", wire.MethodInitialize, initParams)
+	if _, err := io.WriteString(inW, initReq); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-sink.initDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for initialize response")
+	}
+	var hub *ext.Hub
+	select {
+	case hub = <-hubReady:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for hub from Init")
+	}
+	cleanup := func() {
+		cancel()
+		_ = inW.Close()
+		<-serveDone
+	}
+	return hub, sink, cleanup
+}
+
+// TestRapidBusyLeaseOrderingStateMachine verifies the host.busy reference-counting and
+// preflight/completion ordering protocol (REVIEW.md:56-60) against a reference model across
+// randomized interleavings of acquire/preflight, concurrent rejection, intermediate phases,
+// release-before-completion overlap, out-of-order/delayed completions (ok/failed/panic),
+// and spurious completions when idle.
+func TestRapidBusyLeaseOrderingStateMachine(t *testing.T) {
+	hub, sink, cleanup := startTestBusyHub(t)
+	defer cleanup()
+
+	midPhases := []BackupPhase{PhasePostgres, PhaseFiles, PhaseRemote, PhasePrune}
+	outcomes := []EngineOutcome{
+		{Code: EngineOutcomeOK},
+		{Code: EngineOutcomeFailed, Detail: "command failed"},
+		{Code: EngineOutcomeFailed, Detail: "backup panic: simulated"},
+	}
+
+	rapid.Check(t, func(rt *rapid.T) {
+		sink.reset()
+		svc := newService(defaultDeps())
+
+		// Reference model state.
+		nextRunID := 1
+		activeRun := 0                  // 0 means lock is free; >0 means lock held by that runID
+		pending := map[int]bool{}       // runs that entered PhasePreflight and have not yet delivered PhaseIdle
+		pendingOrder := make([]int, 0)  // deterministic slice of pending keys for random selection
+		released := map[int]bool{}      // runs that executed release() and can deliver PhaseIdle in any order
+		refBusyCount := 0
+		hostBusy := 0
+		prevBusyLen := 0
+
+		checkInvariants := func(step string, expectTransition string) {
+			svc.notifyMu.Lock()
+			gotCount := svc.busyCount
+			svc.notifyMu.Unlock()
+			if gotCount < 0 {
+				rt.Fatalf("%s: negative busyCount=%d", step, gotCount)
+			}
+			if gotCount != refBusyCount {
+				rt.Fatalf("%s: busyCount=%d, want reference=%d (active=%d pending=%v)", step, gotCount, refBusyCount, activeRun, pendingOrder)
+			}
+			if refBusyCount != len(pending) {
+				rt.Fatalf("%s: model bug refBusyCount=%d != len(pending)=%d", step, refBusyCount, len(pending))
+			}
+
+			events, _, _ := sink.snapshot()
+			newEvents := events[prevBusyLen:]
+			prevBusyLen = len(events)
+
+			switch expectTransition {
+			case "none":
+				if len(newEvents) != 0 {
+					rt.Fatalf("%s: unexpected host.busy events %v (refBusyCount=%d)", step, newEvents, refBusyCount)
+				}
+			case "busy":
+				if !slices.Equal(newEvents, []int{1}) {
+					rt.Fatalf("%s: expected host.busy=[1], got %v (refBusyCount=%d)", step, newEvents, refBusyCount)
+				}
+				hostBusy = 1
+			case "idle":
+				if !slices.Equal(newEvents, []int{0}) {
+					rt.Fatalf("%s: expected host.busy=[0] on 1->0 transition, got %v", step, newEvents)
+				}
+				hostBusy = 0
+			default:
+				rt.Fatalf("unknown expectation %q", expectTransition)
+			}
+
+			// Core safety invariant: host must be busy iff at least one lease is live;
+			// no premature busy=0 while refBusyCount > 0, and no leaked busy=1 when refBusyCount == 0.
+			if refBusyCount > 0 && hostBusy != 1 {
+				rt.Fatalf("%s: premature release: hostBusy=%d while refBusyCount=%d", step, hostBusy, refBusyCount)
+			}
+			if refBusyCount == 0 && hostBusy != 0 {
+				rt.Fatalf("%s: busy lease leaked: hostBusy=%d while refBusyCount=0", step, hostBusy)
+			}
+		}
+
+		deliverRunCompletion := func(step string, runID int, out EngineOutcome) {
+			wasOne := refBusyCount == 1
+			delete(pending, runID)
+			delete(released, runID)
+			idx := slices.Index(pendingOrder, runID)
+			if idx >= 0 {
+				pendingOrder = slices.Delete(pendingOrder, idx, idx+1)
+			}
+			refBusyCount--
+
+			o := out
+			svc.notifyStateChange(hub, PhaseIdle, &o)
+			if wasOne {
+				checkInvariants(step, "idle")
+			} else {
+				checkInvariants(step, "none")
+			}
+		}
+
+		steps := rapid.IntRange(1, 40).Draw(rt, "steps")
+		for i := 0; i < steps; i++ {
+			action := rapid.IntRange(0, 5).Draw(rt, fmt.Sprintf("act_%d", i))
+			switch action {
+			case 0: // Acquire lock + PhasePreflight (or rejected if lock already held)
+				if activeRun != 0 {
+					// Lock held: Start returns EngineOutcomeAlreadyRunning without PhasePreflight.
+					checkInvariants(fmt.Sprintf("step%d_reject_busy", i), "none")
+					continue
+				}
+				// Also model preflight failure / preflight-callback panic before busyCount increments.
+				if rapid.Bool().Draw(rt, fmt.Sprintf("preflight_fail_%d", i)) {
+					checkInvariants(fmt.Sprintf("step%d_preflight_fail", i), "none")
+					continue
+				}
+				id := nextRunID
+				nextRunID++
+				activeRun = id
+				pending[id] = true
+				pendingOrder = append(pendingOrder, id)
+				refBusyCount++
+
+				svc.notifyStateChange(hub, PhasePreflight, nil)
+				checkInvariants(fmt.Sprintf("step%d_preflight_run%d", i, id), "busy")
+
+			case 1: // Intermediate progress phase for active run
+				if activeRun == 0 {
+					continue
+				}
+				p := rapid.SampledFrom(midPhases).Draw(rt, fmt.Sprintf("phase_%d", i))
+				svc.notifyStateChange(hub, p, nil)
+				checkInvariants(fmt.Sprintf("step%d_phase_%s", i, p), "none")
+
+			case 2: // Release lock (normal, error, or recovered execute panic) BEFORE completion callback fires
+				if activeRun == 0 {
+					continue
+				}
+				released[activeRun] = true
+				activeRun = 0
+				checkInvariants(fmt.Sprintf("step%d_release", i), "none")
+
+			case 3: // Deliver completion for any released run (including stale/out-of-order run!)
+				candidates := make([]int, 0, len(pendingOrder))
+				for _, id := range pendingOrder {
+					if released[id] {
+						candidates = append(candidates, id)
+					}
+				}
+				if len(candidates) == 0 {
+					continue
+				}
+				pick := rapid.SampledFrom(candidates).Draw(rt, fmt.Sprintf("complete_run_%d", i))
+				out := rapid.SampledFrom(outcomes).Draw(rt, fmt.Sprintf("outcome_%d", i))
+				deliverRunCompletion(fmt.Sprintf("step%d_complete_run%d", i, pick), pick, out)
+
+			case 4: // Spurious completion when idle (must not underflow or emit spurious Busy(0))
+				if refBusyCount != 0 {
+					continue
+				}
+				out := rapid.SampledFrom(outcomes).Draw(rt, fmt.Sprintf("spurious_%d", i))
+				svc.notifyStateChange(hub, PhaseIdle, &out)
+				checkInvariants(fmt.Sprintf("step%d_spurious_idle", i), "none")
+
+			case 5: // Active run finishes and immediately delivers completion in order
+				if activeRun == 0 {
+					continue
+				}
+				id := activeRun
+				activeRun = 0
+				released[id] = true
+				out := rapid.SampledFrom(outcomes).Draw(rt, fmt.Sprintf("fast_out_%d", i))
+				deliverRunCompletion(fmt.Sprintf("step%d_fast_complete_run%d", i, id), id, out)
+			}
+		}
+
+		// Drain: release active run and deliver all remaining pending completions in random order.
+		if activeRun != 0 {
+			released[activeRun] = true
+			activeRun = 0
+		}
+		for len(pendingOrder) > 0 {
+			pick := rapid.SampledFrom(pendingOrder).Draw(rt, fmt.Sprintf("drain_%d", len(pendingOrder)))
+			deliverRunCompletion(fmt.Sprintf("drain_run%d", pick), pick, EngineOutcome{Code: EngineOutcomeOK})
+		}
+
+		svc.notifyMu.Lock()
+		finalCount := svc.busyCount
+		svc.notifyMu.Unlock()
+		if finalCount != 0 || hostBusy != 0 {
+			rt.Fatalf("post-drain leak: busyCount=%d hostBusy=%d", finalCount, hostBusy)
+		}
+	})
+}
+
+// TestSeededEngineBusyLeaseInterleavingModel drives the real BackupEngine.Start, file lock,
+// preflight, execute (ok/fail/panic), preflight-callback panic, and delayed out-of-order
+// PhaseIdle completions across multiple fixed seeds, asserting every host.busy transition
+// against the reference lease model.
+func TestSeededEngineBusyLeaseInterleavingModel(t *testing.T) {
+	hub, sink, cleanup := startTestBusyHub(t)
+	defer cleanup()
+
+	seeds := []int64{20261229, 49271, 998244353}
+	for _, seed := range seeds {
+		t.Run(fmt.Sprintf("seed_%d", seed), func(t *testing.T) {
+			rng := rand.New(rand.NewSource(seed))
+			sink.reset()
+
+			root := t.TempDir()
+			home := setupFixturePersonaHome(t, root)
+			dir := filepath.Join(root, "backups")
+			cfg, err := ParseConfig(json.RawMessage(fmt.Sprintf(`{"execution_mode":"builtin","persona_home":%q,"backup_dir":%q}`, home, dir)), root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			badCfg := cfg
+			badCfg.Mode = ModeExternal
+
+			baseExec := makeFakeBackupExecutor(t, false, 0)
+			var execMode atomic.Int32 // 0=ok, 1=fail, 2=panic
+			dynExec := &fakeCmdExec{
+				handler: func(ctx context.Context, spec CommandSpec) CommandResult {
+					if filepath.Base(spec.Name) == "pg_dump" {
+						switch execMode.Load() {
+						case 1:
+							return CommandResult{ExitCode: 1, Stderr: "pg_dump simulated error", Err: errors.New("exit 1")}
+						case 2:
+							panic("seeded simulated execute panic")
+						}
+					}
+					return baseExec.Run(ctx, spec)
+				},
+			}
+
+			baseTime := time.Date(2026, 12, 29, 3, 30, 0, 0, time.UTC)
+			var tick atomic.Int64
+			svc := newService(deps{
+				now:       func() time.Time { return baseTime.Add(time.Duration(tick.Add(1)) * time.Second) },
+				homeDir:   func() (string, error) { return root, nil },
+				readFile:  readBoundedFile,
+				readTail:  readTailLines,
+				triggerer: &fakeRunner{},
+				cmdExec:   dynExec,
+			})
+			svc.config.Store(&cfg)
+
+			type delayedRun struct {
+				id       int
+				gate     chan struct{}
+				finished chan struct{}
+				doneCh   <-chan EngineOutcome
+			}
+			var delayed []*delayedRun
+			refBusy := 0
+			hostBusy := 0
+			prevEvents := 0
+
+			verifyModel := func(label string, wantEvent string) {
+				t.Helper()
+				svc.notifyMu.Lock()
+				got := svc.busyCount
+				svc.notifyMu.Unlock()
+				if got < 0 || got != refBusy {
+					t.Fatalf("%s: busyCount=%d, want %d", label, got, refBusy)
+				}
+				events, _, _ := sink.snapshot()
+				delta := events[prevEvents:]
+				prevEvents = len(events)
+				switch wantEvent {
+				case "none":
+					if len(delta) != 0 {
+						t.Fatalf("%s: unexpected host.busy=%v (refBusy=%d)", label, delta, refBusy)
+					}
+				case "busy":
+					if !slices.Equal(delta, []int{1}) {
+						t.Fatalf("%s: got host.busy=%v, want [1]", label, delta)
+					}
+					hostBusy = 1
+				case "idle":
+					if !slices.Equal(delta, []int{0}) {
+						t.Fatalf("%s: got host.busy=%v, want [0]", label, delta)
+					}
+					hostBusy = 0
+				}
+				if refBusy > 0 && hostBusy != 1 {
+					t.Fatalf("%s: premature release: hostBusy=%d refBusy=%d", label, hostBusy, refBusy)
+				}
+				if refBusy == 0 && hostBusy != 0 {
+					t.Fatalf("%s: leaked busy: hostBusy=%d refBusy=0", label, hostBusy)
+				}
+			}
+
+			releaseOneDelayed := func(label string, idx int) {
+				t.Helper()
+				dr := delayed[idx]
+				delayed = slices.Delete(delayed, idx, idx+1)
+				wasOne := refBusy == 1
+				refBusy--
+				close(dr.gate)
+				select {
+				case <-dr.finished:
+				case <-time.After(5 * time.Second):
+					t.Fatalf("%s: timed out waiting for delayed completion run %d", label, dr.id)
+				}
+				select {
+				case <-dr.doneCh:
+				case <-time.After(5 * time.Second):
+					t.Fatalf("%s: timed out waiting for engine done channel run %d", label, dr.id)
+				}
+				if wasOne {
+					verifyModel(label, "idle")
+				} else {
+					verifyModel(label, "none")
+				}
+			}
+
+			const totalSteps = 18
+			for step := 0; step < totalSteps; step++ {
+				op := rng.Intn(5)
+				switch op {
+				case 0: // Start a real run with a gated PhaseIdle callback (can stay delayed across future runs)
+					execMode.Store(int32(rng.Intn(3))) // ok, fail, or execute panic
+					gate := make(chan struct{})
+					idleReached := make(chan struct{})
+					idleDone := make(chan struct{})
+					doneCh, imm := svc.engine.Start(context.Background(), cfg, TriggerKindManual, func(phase BackupPhase, out *EngineOutcome) {
+						if out != nil {
+							close(idleReached)
+							<-gate
+							svc.notifyStateChange(hub, phase, out)
+							close(idleDone)
+							return
+						}
+						svc.notifyStateChange(hub, phase, nil)
+					})
+					if imm != nil || doneCh == nil {
+						t.Fatalf("step %d: Start failed unexpectedly: %+v", step, imm)
+					}
+					refBusy++
+					verifyModel(fmt.Sprintf("step%d_start", step), "busy")
+
+					// Wait until the engine has finished execute() and released .backup.lock,
+					// right before PhaseIdle notifies hub.
+					select {
+					case <-idleReached:
+					case <-time.After(5 * time.Second):
+						t.Fatalf("step %d: timed out waiting for run to reach PhaseIdle", step)
+					}
+					if snap := svc.engine.Snapshot(); snap.Running {
+						t.Fatalf("step %d: engine snapshot still running after reaching PhaseIdle", step)
+					}
+					delayed = append(delayed, &delayedRun{
+						id:       step,
+						gate:     gate,
+						finished: idleDone,
+						doneCh:   doneCh,
+					})
+					// Sometimes immediately complete in order; otherwise leave delayed so next runs overlap it.
+					if rng.Intn(3) == 0 {
+						releaseOneDelayed(fmt.Sprintf("step%d_immediate_complete", step), len(delayed)-1)
+					}
+
+				case 1: // Release a random delayed completion (tests out-of-order / stale completion)
+					if len(delayed) == 0 {
+						continue
+					}
+					idx := rng.Intn(len(delayed))
+					releaseOneDelayed(fmt.Sprintf("step%d_delayed_complete", step), idx)
+
+				case 2: // Preflight failure (invalid mode) must not touch busyCount or emit host.busy
+					doneCh, imm := svc.engine.Start(context.Background(), badCfg, TriggerKindScheduled, func(phase BackupPhase, out *EngineOutcome) {
+						svc.notifyStateChange(hub, phase, out)
+					})
+					if doneCh != nil || imm == nil {
+						t.Fatalf("step %d: expected preflight failure for external mode", step)
+					}
+					verifyModel(fmt.Sprintf("step%d_preflight_fail", step), "none")
+
+				case 3: // Preflight callback panic before notifyStateChange must release lock and keep busyCount intact
+					panicked := false
+					func() {
+						defer func() {
+							if recover() != nil {
+								panicked = true
+							}
+						}()
+						svc.engine.Start(context.Background(), cfg, TriggerKindManual, func(phase BackupPhase, _ *EngineOutcome) {
+							if phase == PhasePreflight {
+								panic("seeded preflight callback panic")
+							}
+						})
+					}()
+					if !panicked {
+						t.Fatalf("step %d: expected preflight callback panic to propagate", step)
+					}
+					if snap := svc.engine.Snapshot(); snap.Running || snap.Phase != PhaseIdle {
+						t.Fatalf("step %d: engine wedged after preflight callback panic: %+v", step, snap)
+					}
+					verifyModel(fmt.Sprintf("step%d_preflight_panic", step), "none")
+
+				case 4: // Spurious idle callback when completely idle must not underflow or emit Busy(0)
+					if refBusy != 0 {
+						continue
+					}
+					spurious := EngineOutcome{Code: EngineOutcomeOK}
+					svc.notifyStateChange(hub, PhaseIdle, &spurious)
+					verifyModel(fmt.Sprintf("step%d_spurious_idle", step), "none")
+				}
+			}
+
+			// Drain all delayed completions in seeded random order.
+			for len(delayed) > 0 {
+				idx := rng.Intn(len(delayed))
+				releaseOneDelayed(fmt.Sprintf("drain_%d", len(delayed)), idx)
+			}
+
+			// Final sanity run proves no lock or busyCount leak survived the interleaved sequence.
+			execMode.Store(0)
+			doneCh, imm := svc.engine.Start(context.Background(), cfg, TriggerKindManual, func(phase BackupPhase, out *EngineOutcome) {
+				svc.notifyStateChange(hub, phase, out)
+			})
+			if imm != nil || doneCh == nil {
+				t.Fatalf("final sanity Start failed: %+v", imm)
+			}
+			if out := <-doneCh; out.Code != EngineOutcomeOK {
+				t.Fatalf("final sanity run failed: %+v", out)
+			}
+			if snap := svc.engine.Snapshot(); snap.Running || snap.Phase != PhaseIdle {
+				t.Fatalf("final snapshot not idle: %+v", snap)
+			}
+			svc.notifyMu.Lock()
+			finalBusy := svc.busyCount
+			svc.notifyMu.Unlock()
+			if finalBusy != 0 {
+				t.Fatalf("final busyCount=%d, want 0", finalBusy)
+			}
+			events, _, _ := sink.snapshot()
+			if len(events) == 0 || events[len(events)-1] != 0 {
+				t.Fatalf("final host.busy sequence did not settle at 0: %v", events)
+			}
+		})
 	}
 }

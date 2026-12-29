@@ -572,6 +572,154 @@ func RedactToolText(s string) string {
 	return out
 }
 
+// redactedMarkerEnd returns the exclusive end index if s[i:] starts with an already-emitted
+// redaction marker such as "[REDACTED]" or "[REDACTED_SSH]". Only uppercase ASCII letters,
+// digits, and underscores are permitted in the suffix so untrusted bracketed text is still scanned.
+func redactedMarkerEnd(s string, i int) (int, bool) {
+	const prefix = "[REDACTED"
+	if i >= len(s) || s[i] != '[' || !strings.HasPrefix(s[i:], prefix) {
+		return 0, false
+	}
+	j := i + len(prefix)
+	for j < len(s) && s[j] != ']' {
+		c := s[j]
+		if !((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_') {
+			return 0, false
+		}
+		j++
+	}
+	if j < len(s) && s[j] == ']' {
+		return j + 1, true
+	}
+	return 0, false
+}
+
+func isHostTokenByte(b byte) bool {
+	return (b >= 'a' && b <= 'z') ||
+		(b >= 'A' && b <= 'Z') ||
+		(b >= '0' && b <= '9') ||
+		b == '.' || b == '_' || b == '-'
+}
+
+func isWordByte(b byte) bool {
+	return (b >= 'a' && b <= 'z') ||
+		(b >= 'A' && b <= 'Z') ||
+		(b >= '0' && b <= '9') ||
+		b == '_'
+}
+
+// replaceLiteralSkippingMarkers replaces secret with token in a single O(n) pass while skipping
+// existing "[REDACTED...]" markers verbatim.
+func replaceLiteralSkippingMarkers(s, secret, token string) string {
+	secret = strings.TrimSpace(secret)
+	if len(secret) < 2 || !strings.Contains(s, secret) {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	changed := false
+	for i := 0; i < len(s); {
+		if end, ok := redactedMarkerEnd(s, i); ok {
+			b.WriteString(s[i:end])
+			i = end
+			continue
+		}
+		if strings.HasPrefix(s[i:], secret) {
+			b.WriteString(token)
+			i += len(secret)
+			changed = true
+			continue
+		}
+		b.WriteByte(s[i])
+		i++
+	}
+	if !changed {
+		return s
+	}
+	return b.String()
+}
+
+// replaceHostToken replaces standalone occurrences of host (with optional :port) in a single O(n)
+// linear pass. Existing "[REDACTED...]" markers are skipped verbatim, right boundaries are checked
+// without being consumed (so adjacent occurrences such as "host/host:22" are both scrubbed in one
+// pass), and emitted replacement tokens are never re-scanned.
+func replaceHostToken(s, host, token string) string {
+	host = strings.TrimSpace(host)
+	if len(host) < 2 || !strings.Contains(s, host) {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	changed := false
+	for i := 0; i < len(s); {
+		if end, ok := redactedMarkerEnd(s, i); ok {
+			b.WriteString(s[i:end])
+			i = end
+			continue
+		}
+		if (i == 0 || !isHostTokenByte(s[i-1])) && strings.HasPrefix(s[i:], host) {
+			end := i + len(host)
+			if end < len(s) && s[end] == ':' {
+				dStart := end + 1
+				dEnd := dStart
+				for dEnd < len(s) && s[dEnd] >= '0' && s[dEnd] <= '9' && dEnd-dStart <= 5 {
+					dEnd++
+				}
+				if dEnd-dStart >= 1 && dEnd-dStart <= 5 && (dEnd == len(s) || !isHostTokenByte(s[dEnd])) {
+					end = dEnd
+				}
+			}
+			if end == len(s) || !isHostTokenByte(s[end]) {
+				b.WriteString(token)
+				i = end
+				changed = true
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+		i++
+	}
+	if !changed {
+		return s
+	}
+	return b.String()
+}
+
+// replaceWordToken replaces whole-word occurrences of word in a single O(n) pass while skipping
+// existing "[REDACTED...]" markers verbatim so configured user aliases such as "REDACTED_SSH"
+// never double-wrap an existing marker.
+func replaceWordToken(s, word, token string) string {
+	word = strings.TrimSpace(word)
+	if len(word) < 2 || !strings.Contains(s, word) {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	changed := false
+	for i := 0; i < len(s); {
+		if end, ok := redactedMarkerEnd(s, i); ok {
+			b.WriteString(s[i:end])
+			i = end
+			continue
+		}
+		if (i == 0 || !isWordByte(s[i-1])) && strings.HasPrefix(s[i:], word) {
+			end := i + len(word)
+			if end == len(s) || !isWordByte(s[end]) {
+				b.WriteString(token)
+				i = end
+				changed = true
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+		i++
+	}
+	if !changed {
+		return s
+	}
+	return b.String()
+}
+
 // RedactToolTextForConfig applies RedactToolText, then also removes the exact configured
 // paths, remote SSH target pieces and relative remote directory. This catches bare host aliases
 // that generic patterns cannot recognize as hosts while keeping repeated redaction idempotent.
@@ -579,51 +727,26 @@ func RedactToolTextForConfig(s string, cfg Config) string {
 	if s == "" {
 		return ""
 	}
-	out := RedactToolText(s)
-	replace := func(secret, token string) {
-		secret = strings.TrimSpace(secret)
-		if len(secret) < 2 {
-			return
-		}
-		out = strings.ReplaceAll(out, secret, token)
-	}
-	replaceHost := func(host, token string) {
-		host = strings.TrimSpace(host)
-		if len(host) < 2 {
-			return
-		}
-		re := regexp.MustCompile(`(^|[^A-Za-z0-9._-])` + regexp.QuoteMeta(host) + `(?::[0-9]{1,5})?($|[^A-Za-z0-9._-])`)
-		for {
-			next := re.ReplaceAllString(out, "${1}"+token+"${2}")
-			if next == out {
-				break
-			}
-			out = next
-		}
-	}
-	replaceWord := func(word, token string) {
-		word = strings.TrimSpace(word)
-		if len(word) < 2 {
-			return
-		}
-		re := regexp.MustCompile(`\b` + regexp.QuoteMeta(word) + `\b`)
-		out = re.ReplaceAllString(out, token)
-	}
-	replace(cfg.StatusFile, "[REDACTED_PATH]")
-	replace(cfg.LogFile, "[REDACTED_PATH]")
+	base := RedactToolText(s)
+	out := base
+	out = replaceLiteralSkippingMarkers(out, cfg.StatusFile, "[REDACTED_PATH]")
+	out = replaceLiteralSkippingMarkers(out, cfg.LogFile, "[REDACTED_PATH]")
 	if cfg.Mode == ModeBuiltin {
+		out = replaceLiteralSkippingMarkers(out, cfg.Builtin.BackupDir, "[REDACTED_PATH]")
+		out = replaceLiteralSkippingMarkers(out, cfg.Builtin.PersonaHome, "[REDACTED_PATH]")
+		out = replaceLiteralSkippingMarkers(out, cfg.Builtin.PgBinDir, "[REDACTED_PATH]")
 		if cfg.Builtin.Remote.Enabled() {
+			out = replaceLiteralSkippingMarkers(out, cfg.Builtin.Remote.Dir(), "[REDACTED_SSH]")
 			host := cfg.Builtin.Remote.Host()
-			replaceHost(host, "[REDACTED_SSH]")
+			out = replaceHostToken(out, host, "[REDACTED_SSH]")
 			if at := strings.LastIndexByte(host, '@'); at > 0 {
-				replaceHost(host[at+1:], "[REDACTED_SSH]")
-				replaceWord(host[:at], "[REDACTED_SSH]")
+				out = replaceHostToken(out, host[at+1:], "[REDACTED_SSH]")
+				out = replaceWordToken(out, host[:at], "[REDACTED_SSH]")
 			}
-			replace(cfg.Builtin.Remote.Dir(), "[REDACTED_SSH]")
 		}
-		replace(cfg.Builtin.BackupDir, "[REDACTED_PATH]")
-		replace(cfg.Builtin.PersonaHome, "[REDACTED_PATH]")
-		replace(cfg.Builtin.PgBinDir, "[REDACTED_PATH]")
+	}
+	if out != base {
+		out = RedactToolText(out)
 	}
 	return out
 }

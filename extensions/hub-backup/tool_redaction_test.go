@@ -1499,3 +1499,190 @@ func TestPropertyRedactSSHIPv6TargetsNeverLeakAndStayIdempotent(t *testing.T) {
 		}
 	})
 }
+
+func TestRedactToolTextForConfigRedactedTokenHostAndUserAvoidsLoopAndDoubleWrapping(t *testing.T) {
+	t.Run("replaceHostToken_single_pass_adjacent_overlap_and_marker_skip", func(t *testing.T) {
+		cases := []struct {
+			name  string
+			input string
+			host  string
+			want  string
+		}{
+			{
+				name:  "adjacent_slash_with_port",
+				input: "mybox/mybox:22",
+				host:  "mybox",
+				want:  "[REDACTED_SSH]/[REDACTED_SSH]",
+			},
+			{
+				name:  "adjacent_comma_and_ports",
+				input: "mybox:22,mybox:443/mybox",
+				host:  "mybox",
+				want:  "[REDACTED_SSH],[REDACTED_SSH]/[REDACTED_SSH]",
+			},
+			{
+				name:  "host_equals_REDACTED_SSH_skips_existing_marker",
+				input: "target REDACTED_SSH and [REDACTED_SSH] and REDACTED_SSH/REDACTED_SSH:22",
+				host:  "REDACTED_SSH",
+				want:  "target [REDACTED_SSH] and [REDACTED_SSH] and [REDACTED_SSH]/[REDACTED_SSH]",
+			},
+			{
+				name:  "host_equals_REDACTED_skips_all_markers",
+				input: "[REDACTED] [REDACTED_SSH] [REDACTED_HOST] REDACTED/REDACTED:22",
+				host:  "REDACTED",
+				want:  "[REDACTED] [REDACTED_SSH] [REDACTED_HOST] [REDACTED_SSH]/[REDACTED_SSH]",
+			},
+			{
+				name:  "pure_word_does_not_mangle_compound_words",
+				input: "hub-backup kept 3 backups; backup/backup:22 failed",
+				host:  "backup",
+				want:  "hub-backup kept 3 backups; [REDACTED_SSH]/[REDACTED_SSH] failed",
+			},
+			{
+				name:  "six_digit_suffix_keeps_non_port_tail",
+				input: "mybox:123456 and mybox:22abc",
+				host:  "mybox",
+				want:  "[REDACTED_SSH]:123456 and [REDACTED_SSH]:22abc",
+			},
+			{
+				name:  "untrusted_bracketed_prose_not_skipped_as_marker",
+				input: "[REDACTED host=REDACTED_SSH]",
+				host:  "REDACTED_SSH",
+				want:  "[REDACTED host=[REDACTED_SSH]]",
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				got := replaceHostToken(tc.input, tc.host, "[REDACTED_SSH]")
+				if got != tc.want {
+					t.Fatalf("replaceHostToken(%q, %q) = %q, want %q", tc.input, tc.host, got, tc.want)
+				}
+				if again := replaceHostToken(got, tc.host, "[REDACTED_SSH]"); again != got {
+					t.Fatalf("replaceHostToken not idempotent: once=%q twice=%q", got, again)
+				}
+			})
+		}
+	})
+
+	t.Run("replaceWordToken_skips_existing_markers", func(t *testing.T) {
+		got := replaceWordToken("user REDACTED_SSH saw [REDACTED_SSH] and REDACTED_SSH/REDACTED_SSH", "REDACTED_SSH", "[REDACTED_SSH]")
+		want := "user [REDACTED_SSH] saw [REDACTED_SSH] and [REDACTED_SSH]/[REDACTED_SSH]"
+		if got != want {
+			t.Fatalf("replaceWordToken = %q, want %q", got, want)
+		}
+		if again := replaceWordToken(got, "REDACTED_SSH", "[REDACTED_SSH]"); again != got {
+			t.Fatalf("replaceWordToken not idempotent: once=%q twice=%q", got, again)
+		}
+	})
+
+	t.Run("config_with_marker_named_host_user_and_dir", func(t *testing.T) {
+		cases := []struct {
+			name       string
+			remoteHost string
+			remoteDir  string
+			input      string
+			forbid     []string
+		}{
+			{
+				name:       "host_is_REDACTED_SSH",
+				remoteHost: "REDACTED_SSH",
+				remoteDir:  "backups/hub",
+				input:      "connect to REDACTED_SSH failed; [REDACTED_SSH]; pair REDACTED_SSH/REDACTED_SSH:22",
+				forbid:     []string{"[[REDACTED", "REDACTED_SSH]]", "REDACTED_SSH:22", "backups/hub"},
+			},
+			{
+				name:       "user_is_REDACTED_SSH",
+				remoteHost: "REDACTED_SSH@mybox",
+				remoteDir:  "backups/hub",
+				input:      "ssh REDACTED_SSH@mybox:22 failed for REDACTED_SSH on mybox/mybox:22 with [REDACTED_SSH]",
+				forbid:     []string{"[[REDACTED", "REDACTED_SSH]]", "mybox", "backups/hub"},
+			},
+			{
+				name:       "both_user_and_host_are_REDACTED_SSH",
+				remoteHost: "REDACTED_SSH@REDACTED_SSH",
+				remoteDir:  "REDACTED_SSH",
+				input:      "ssh REDACTED_SSH@REDACTED_SSH:22 failed; [REDACTED_SSH] and REDACTED_SSH/REDACTED_SSH:22",
+				forbid:     []string{"[[REDACTED", "REDACTED_SSH]]", "REDACTED_SSH:22"},
+			},
+			{
+				name:       "host_is_REDACTED_HOST_and_adjacent_overlap",
+				remoteHost: "alice@REDACTED_HOST",
+				remoteDir:  "REDACTED_HOST",
+				input:      "target REDACTED_HOST/REDACTED_HOST:22 user alice [REDACTED_HOST] [REDACTED_SSH]",
+				forbid:     []string{"[[REDACTED", "REDACTED_HOST]]", "REDACTED_SSH]]", "alice"},
+			},
+			{
+				name:       "ordinary_host_adjacent_overlap",
+				remoteHost: "ops@vault",
+				remoteDir:  "mirror/hub",
+				input:      "sync vault/vault:22 and vault/vault via ops failed (mirror/hub)",
+				forbid:     []string{"vault", "ops", "mirror/hub", "[[REDACTED"},
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				remote, err := ParseRemoteTarget(tc.remoteHost, tc.remoteDir)
+				if err != nil {
+					t.Fatalf("ParseRemoteTarget(%q, %q): %v", tc.remoteHost, tc.remoteDir, err)
+				}
+				cfg := Config{
+					Mode:    ModeBuiltin,
+					Builtin: BuiltinConfig{Remote: remote},
+				}
+				once := RedactToolTextForConfig(tc.input, cfg)
+				for _, bad := range tc.forbid {
+					if strings.Contains(once, bad) {
+						t.Errorf("RedactToolTextForConfig produced forbidden %q in %q", bad, once)
+					}
+				}
+				twice := RedactToolTextForConfig(once, cfg)
+				if twice != once {
+					t.Fatalf("RedactToolTextForConfig not idempotent:\n once=%q\ntwice=%q", once, twice)
+				}
+				thrice := RedactToolTextForConfig(twice, cfg)
+				if thrice != twice {
+					t.Fatalf("RedactToolTextForConfig drifted on 3rd pass:\n twice=%q\nthrice=%q", twice, thrice)
+				}
+			})
+		}
+	})
+}
+
+func TestPropertyRedactToolTextForConfigBoundedAndIdempotent(t *testing.T) {
+	markerLike := []string{"REDACTED_SSH", "REDACTED_HOST", "REDACTED_PATH", "REDACTED", "backup", "vault01"}
+	delims := []string{"/", ",", " ", ";", "(", ")", ":"}
+	rapid.Check(t, func(rt *rapid.T) {
+		hostPart := rapid.SampledFrom(markerLike).Draw(rt, "host")
+		useUser := rapid.Bool().Draw(rt, "useUser")
+		rawHost := hostPart
+		if useUser {
+			userPart := rapid.SampledFrom(markerLike).Draw(rt, "user")
+			rawHost = userPart + "@" + hostPart
+		}
+		dirPart := rapid.SampledFrom([]string{"REDACTED_SSH", "REDACTED_HOST", "backups/hub", "mirror"}).Draw(rt, "dir")
+		remote, err := ParseRemoteTarget(rawHost, dirPart)
+		if err != nil {
+			rt.Fatalf("ParseRemoteTarget(%q, %q): %v", rawHost, dirPart, err)
+		}
+		cfg := Config{Mode: ModeBuiltin, Builtin: BuiltinConfig{Remote: remote}}
+
+		d1 := rapid.SampledFrom(delims).Draw(rt, "d1")
+		d2 := rapid.SampledFrom(delims).Draw(rt, "d2")
+		port := rapid.IntRange(1, 65535).Draw(rt, "port")
+		input := fmt.Sprintf("err %s%s%s:%d %s [REDACTED_SSH] [REDACTED_HOST] [REDACTED] %s",
+			hostPart, d1, hostPart, port, rawHost, dirPart+d2+"end")
+
+		once := RedactToolTextForConfig(input, cfg)
+		if strings.Contains(once, "[[REDACTED") || strings.Contains(once, "REDACTED_SSH]]") || strings.Contains(once, "REDACTED_HOST]]") {
+			rt.Fatalf("double-wrapped marker for host=%q dir=%q: %q -> %q", rawHost, dirPart, input, once)
+		}
+		// Replacement expansion must stay linearly bounded relative to input length.
+		if len(once) > len(input)*8+64 {
+			rt.Fatalf("unexpected output growth: in=%d out=%d (%q)", len(input), len(once), once)
+		}
+		twice := RedactToolTextForConfig(once, cfg)
+		if twice != once {
+			rt.Fatalf("not idempotent for host=%q dir=%q:\n   in=%q\n once=%q\ntwice=%q", rawHost, dirPart, input, once, twice)
+		}
+	})
+}
