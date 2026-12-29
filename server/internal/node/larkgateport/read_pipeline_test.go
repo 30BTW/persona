@@ -101,8 +101,10 @@ func TestReadFormattingPipelineRejectsFileOperandsProperty(t *testing.T) {
 		seg := rapid.StringMatching(`[a-z0-9._-]{1,12}`).Draw(rt, "seg")
 		dir := rapid.SampledFrom([]string{"/etc/", "/tmp/", "./", ""}).Draw(rt, "dir")
 		file := dir + seg
-		if file == "-" || file == "." || file == ".." {
+		if file == "." || file == ".." {
 			file = "/etc/passwd"
+		} else if file[0] == '-' {
+			file = "./" + file
 		}
 		cmd := "example-api GET /accounts | " + prefix + " " + file
 		if ReadFormattingPipeline(cmd, gates, testValidTimeout) {
