@@ -2748,6 +2748,128 @@ struct AgentSharingTests {
         #expect(model.speaker("assistant", label: model.preview?.agentLabel) == "Nova")
     }
 
+    @Test func morePreviewRetriesSameCursorAfterNetworkFailureAndCancellationWithoutInvalidatingPreview() async throws {
+        let clock = FixedClock("2026-12-06T12:00:00Z")
+        let transport = MockSharingTransport()
+        transport.siteResponse = try JSON.decoder.decode(AgentSharingSite.self, from: Data(Self.defaultSiteJSON.utf8))
+        transport.catalogResponse = makeCatalog(canIncludeFuture: true)
+        transport.previewResponse = AgentSharePreview(
+            previewID: "pv-retry", expiresAt: "2026-12-06T12:15:00Z", policyVersion: 1, selectedCount: 2, omittedCount: 0,
+            messages: [AgentSharePublicMessage(messageID: "m-2", role: "assistant", text: "Newer", execution: nil)],
+            nextCursor: "cur-older"
+        )
+        transport.previewPageResponse = AgentSharePreview(
+            previewID: "pv-retry", expiresAt: "2026-12-06T12:15:00Z", policyVersion: 1, selectedCount: 2, omittedCount: 0,
+            messages: [AgentSharePublicMessage(messageID: "m-1", role: "user", text: "Older", execution: nil)],
+            nextCursor: nil
+        )
+        let model = AgentSharingModel()
+        model.configure(transport: transport, isAssistant: true, now: { clock.now }, openAtDefaults: isolatedDefaults())
+        await model.list()
+        await model.loadPreview()
+        #expect(model.preview?.messages.map(\.messageID) == ["m-2"])
+
+        // 1. Transient network error must not poison the cursor or invalidate preview.
+        transport.previewPageError = URLError(.timedOut)
+        await model.morePreview()
+        #expect(model.errorCode == "failure")
+        #expect(model.preview != nil)
+        #expect(model.preview?.messages.map(\.messageID) == ["m-2"])
+        #expect(model.loadingOlderPreview == false)
+
+        // 2. CancellationError must also leave the cursor unvisited and preview intact.
+        transport.previewPageError = CancellationError()
+        await model.morePreview()
+        #expect(model.errorCode == nil)
+        #expect(model.preview != nil)
+        #expect(model.preview?.messages.map(\.messageID) == ["m-2"])
+        #expect(model.loadingOlderPreview == false)
+
+        // 3. Retrying the same cursor succeeds and prepends the older messages.
+        transport.previewPageError = nil
+        await model.morePreview()
+        #expect(model.errorCode == nil)
+        #expect(model.preview != nil)
+        #expect(model.preview?.messages.map(\.messageID) == ["m-1", "m-2"])
+        #expect(transport.previewPageCursors == ["cur-older", "cur-older", "cur-older"])
+    }
+
+    @Test func moreCatalogAndMoreSealedRetrySameCursorAfterFailureAndCancellationAndStillBlockCycles() async throws {
+        let clock = FixedClock("2026-12-06T12:00:00Z")
+        let transport = MockSharingTransport()
+        transport.siteResponse = try JSON.decoder.decode(AgentSharingSite.self, from: Data(Self.defaultSiteJSON.utf8))
+        let firstCatalog = AgentShareCatalog(
+            canShare: true, snapshotID: "snap-retry", snapshotVersion: "ver-1", expiresAt: "2026-12-06T12:15:00Z", complete: true,
+            totalMessages: 2,
+            messages: [AgentShareCatalogMessage(messageID: "m-2", role: "assistant", text: "Newer", selectable: true)],
+            nextCursor: "cur-2"
+        )
+        transport.catalogResponse = firstCatalog
+        let model = AgentSharingModel()
+        model.configure(transport: transport, isAssistant: true, now: { clock.now }, openAtDefaults: isolatedDefaults())
+        await model.list()
+        #expect(model.catalog?.messages.map(\.messageID) == ["m-2"])
+
+        // Catalog: transient error then CancellationError leave "cur-2" retryable.
+        transport.catalogPageError = URLError(.notConnectedToInternet)
+        await model.moreCatalog()
+        #expect(model.errorCode == "failure")
+        #expect(model.catalog?.messages.map(\.messageID) == ["m-2"])
+
+        transport.catalogPageError = CancellationError()
+        await model.moreCatalog()
+        #expect(model.errorCode == nil)
+        #expect(model.catalog?.messages.map(\.messageID) == ["m-2"])
+
+        // Retrying "cur-2" succeeds; returning "cur-2" again simulates a 1-cycle from the server.
+        transport.catalogPageError = nil
+        var secondCatalog = firstCatalog
+        secondCatalog.messages = [AgentShareCatalogMessage(messageID: "m-1", role: "user", text: "Older", selectable: true)]
+        secondCatalog.nextCursor = "cur-2"
+        transport.catalogResponse = secondCatalog
+        await model.moreCatalog()
+        #expect(model.errorCode == nil)
+        #expect(model.catalog?.messages.map(\.messageID) == ["m-2", "m-1"])
+
+        // Now that "cur-2" succeeded once, repeating it is rejected as a cycle before calling transport.
+        let callsBeforeCycle = transport.catalogCursors.count
+        await model.moreCatalog()
+        #expect(model.errorCode == "source_limit")
+        #expect(transport.catalogCursors.count == callsBeforeCycle)
+
+        // Sealed messages: transient error then CancellationError also leave the cursor retryable.
+        let share = makeShare(shareID: "share-retry", revision: 1, contentVersion: 1)
+        transport.detailResponse = AgentShareDetailResponse(share: share, canWiden: false, reason: nil)
+        transport.messagesResponse = AgentShareMessagePage(
+            revision: 1, contentVersion: 1,
+            messages: [AgentSharePublicMessage(messageID: "s-1", role: "user", text: "Page 1", execution: nil)],
+            nextCursor: "sealed-2"
+        )
+        await model.edit(shareID: "share-retry")
+        #expect(model.sealed?.messages.map(\.messageID) == ["s-1"])
+
+        transport.messagesPageError = URLError(.timedOut)
+        await model.moreSealed()
+        #expect(model.errorCode == "failure")
+        #expect(model.sealed?.messages.map(\.messageID) == ["s-1"])
+
+        transport.messagesPageError = CancellationError()
+        await model.moreSealed()
+        #expect(model.errorCode == nil)
+        #expect(model.sealed?.messages.map(\.messageID) == ["s-1"])
+
+        transport.messagesPageError = nil
+        transport.messagesResponse = AgentShareMessagePage(
+            revision: 1, contentVersion: 1,
+            messages: [AgentSharePublicMessage(messageID: "s-2", role: "assistant", text: "Page 2", execution: nil)],
+            nextCursor: nil
+        )
+        await model.moreSealed()
+        #expect(model.errorCode == nil)
+        #expect(model.sealed?.messages.map(\.messageID) == ["s-1", "s-2"])
+        #expect(transport.messagesCursors == [nil, "sealed-2", "sealed-2", "sealed-2"])
+    }
+
     // MARK: - Helpers
 
     private func isolatedDefaults() -> UserDefaults {
@@ -2875,6 +2997,7 @@ private final class MockSharingTransport: AgentSharingTransport, @unchecked Send
     var listError: AgentShareError?
     var catalogResponse: AgentShareCatalog?
     var catalogError: AgentShareError?
+    var catalogPageError: Error?
     var siteResponse: AgentSharingSite?
     var siteLoadError: Error?
     var siteUpdateError: Error?
@@ -2885,10 +3008,12 @@ private final class MockSharingTransport: AgentSharingTransport, @unchecked Send
     var claimConfirmError: Error?
     var previewResponse: AgentSharePreview?
     var previewPageResponse: AgentSharePreview?
+    var previewPageError: Error?
     var createResponse: AgentShareCreateResponse?
     var createError: Error?
     var detailResponse: AgentShareDetailResponse?
     var messagesResponse: AgentShareMessagePage?
+    var messagesPageError: Error?
     var updateResponse: AgentShareUpdateResponse?
     var issueLinkResponse: AgentShareIssueLinkResponse?
     var issueLinkError: Error?
@@ -2902,6 +3027,9 @@ private final class MockSharingTransport: AgentSharingTransport, @unchecked Send
     private(set) var issueLinkCalls: [String] = []
     private(set) var claimConfirmCount = 0
     private(set) var siteUpdates: [String] = []
+    private(set) var catalogCursors: [String?] = []
+    private(set) var previewPageCursors: [String] = []
+    private(set) var messagesCursors: [String?] = []
 
     func isScopeValid() -> Bool { scopeValid }
     func site() async throws -> AgentSharingSite {
@@ -2919,6 +3047,8 @@ private final class MockSharingTransport: AgentSharingTransport, @unchecked Send
         return siteResponse
     }
     func catalog(snapshotID: String?, cursor: String?) async throws -> AgentShareCatalog {
+        catalogCursors.append(cursor)
+        if cursor != nil, let catalogPageError { throw catalogPageError }
         if let catalogError { throw catalogError }
         guard let catalogResponse else { throw AgentShareError(code: "failure") }
         return catalogResponse
@@ -2938,6 +3068,8 @@ private final class MockSharingTransport: AgentSharingTransport, @unchecked Send
         return previewResponse
     }
     func previewPage(previewID: String, cursor: String) async throws -> AgentSharePreview {
+        previewPageCursors.append(cursor)
+        if let previewPageError { throw previewPageError }
         if let previewPageResponse { return previewPageResponse }
         guard let previewResponse else { throw AgentShareError(code: "failure") }
         return previewResponse
@@ -2957,6 +3089,8 @@ private final class MockSharingTransport: AgentSharingTransport, @unchecked Send
         return detailResponse
     }
     func messages(shareID: String, cursor: String?) async throws -> AgentShareMessagePage {
+        messagesCursors.append(cursor)
+        if cursor != nil, let messagesPageError { throw messagesPageError }
         guard let messagesResponse else { throw AgentShareError(code: "not_found") }
         return messagesResponse
     }

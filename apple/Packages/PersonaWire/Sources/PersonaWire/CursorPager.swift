@@ -30,28 +30,29 @@ public nonisolated struct CursorPager: Equatable, Sendable {
         }
     }
 
-    /// Records a newly-fetched page and validates its `nextCursor` against all previously visited cursors
-    /// and `maxPages`.
+    /// Records a newly-fetched page and validates its `nextCursor` against `maxPages` and previously
+    /// visited cursors. Checking `maxPages` first avoids inserting an unfetched cursor into `seenCursors`
+    /// when pagination stops at the page limit.
     public mutating func advance(nextCursor: String?) -> StepResult {
         pagesLoaded += 1
         guard let normalized = Self.normalize(nextCursor) else {
             currentCursor = nil
             return .finished
         }
-        guard seenCursors.insert(normalized).inserted else {
-            currentCursor = nil
-            return .cycle(normalized)
-        }
         if let maxPages, pagesLoaded >= maxPages {
             currentCursor = nil
             return .pageLimitReached
+        }
+        guard seenCursors.insert(normalized).inserted else {
+            currentCursor = nil
+            return .cycle(normalized)
         }
         currentCursor = normalized
         return .next(normalized)
     }
 
-    /// Records a cursor about to be requested in an interactive "load more" flow, returning `false`
-    /// if the cursor is empty or has already been visited (including 2-cycles `A -> B -> A`).
+    /// Records a visited cursor in an interactive "load more" flow (typically after the page fetch succeeds),
+    /// returning `false` if the cursor is empty or has already been visited (including 2-cycles `A -> B -> A`).
     @discardableResult
     public mutating func markVisited(_ cursor: String?) -> Bool {
         guard let normalized = Self.normalize(cursor) else { return false }

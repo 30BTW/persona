@@ -182,4 +182,30 @@ struct NetworkPrimitivesTests {
             )
         }
     }
+
+    @Test func cursorPagerAdvancePageLimitDoesNotPolluteSeenCursors() {
+        var pager = CursorPager(maxPages: 2)
+        #expect(pager.advance(nextCursor: "c1") == .next("c1"))
+        #expect(pager.pagesLoaded == 1)
+        #expect(pager.seenCursors == ["c1"])
+
+        // Reaching maxPages stops before inserting the unfetched nextCursor into seenCursors.
+        #expect(pager.advance(nextCursor: "c2") == .pageLimitReached)
+        #expect(pager.pagesLoaded == 2)
+        #expect(pager.currentCursor == nil)
+        #expect(pager.seenCursors == ["c1"])
+        #expect(pager.hasVisited("c2") == false)
+
+        // Finishing on the exact maxPages boundary with no next cursor still reports `.finished`.
+        var exactFinish = CursorPager(maxPages: 1)
+        #expect(exactFinish.advance(nextCursor: "   ") == .finished)
+        #expect(exactFinish.pagesLoaded == 1)
+        #expect(exactFinish.seenCursors.isEmpty)
+
+        // Checking maxPages before seenCursors returns `.pageLimitReached` on the limit boundary.
+        var limitOnRepeat = CursorPager(maxPages: 2)
+        #expect(limitOnRepeat.advance(nextCursor: "c1") == .next("c1"))
+        #expect(limitOnRepeat.advance(nextCursor: "c1") == .pageLimitReached)
+        #expect(limitOnRepeat.seenCursors == ["c1"])
+    }
 }

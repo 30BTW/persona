@@ -1051,7 +1051,7 @@ final class AgentSharingModel {
         currentCount: Int,
         onLimitExceeded: () -> Void = {},
         fetch: (any AgentSharingTransport, String) async throws -> Page,
-        apply: (Page) throws -> Void
+        apply: (Page) throws -> Bool
     ) async {
         self[keyPath: loadingFlag] = true
         errorCode = nil
@@ -1061,17 +1061,20 @@ final class AgentSharingModel {
         }
         do {
             let api = try requireTransport()
-            var activePager = self[keyPath: pager] ?? CursorPager()
-            let accepted = activePager.markVisited(cursor)
-            self[keyPath: pager] = activePager
-            guard accepted, currentCount < 10_000 else {
+            let activePager = self[keyPath: pager] ?? CursorPager()
+            guard CursorPager.normalize(cursor) != nil,
+                  !activePager.hasVisited(cursor),
+                  currentCount < 10_000 else {
                 onLimitExceeded()
                 throw AgentShareError(code: "source_limit")
             }
             let page = try await fetch(api, cursor)
             _ = try requireTransport()
             guard captured == epoch else { return }
-            try apply(page)
+            guard try apply(page) else { return }
+            var updatedPager = self[keyPath: pager] ?? CursorPager()
+            updatedPager.markVisited(cursor)
+            self[keyPath: pager] = updatedPager
         } catch is CancellationError {
             return
         } catch let error as AgentShareError {
@@ -1102,7 +1105,7 @@ final class AgentSharingModel {
                 try await api.catalog(snapshotID: snapshotID, cursor: cursor)
             },
             apply: { page in
-                guard catalog == base else { return }
+                guard catalog == base else { return false }
                 guard page.snapshotID == base.snapshotID,
                       page.snapshotVersion == base.snapshotVersion else {
                     throw AgentShareError(code: "revision_conflict")
@@ -1120,6 +1123,7 @@ final class AgentSharingModel {
                 if merged.transportWarning == nil { merged.transportWarning = base.transportWarning }
                 if merged.messages.count > 10_000 { throw AgentShareError(code: "source_limit") }
                 setCatalog(merged)
+                return true
             }
         )
     }
@@ -1183,7 +1187,7 @@ final class AgentSharingModel {
                 try await api.messages(shareID: target.shareID, cursor: cursor)
             },
             apply: { page in
-                guard sealed == base else { return }
+                guard sealed == base else { return false }
                 guard page.revision == base.revision, page.contentVersion == base.contentVersion else {
                     sealed = nil
                     removedIDs = []
@@ -1194,6 +1198,7 @@ final class AgentSharingModel {
                 if merged.agentLabel == nil { merged.agentLabel = base.agentLabel }
                 if merged.messages.count > 10_000 { throw AgentShareError(code: "source_limit") }
                 sealed = merged
+                return true
             }
         )
     }
@@ -1254,7 +1259,7 @@ final class AgentSharingModel {
                 try await api.previewPage(previewID: base.previewID, cursor: cursor)
             },
             apply: { page in
-                guard preview == base else { return }
+                guard preview == base else { return false }
                 guard page.previewID == base.previewID,
                       page.policyVersion == base.policyVersion,
                       page.expiresAt == base.expiresAt,
@@ -1274,6 +1279,7 @@ final class AgentSharingModel {
                     throw AgentShareError(code: "source_limit")
                 }
                 preview = merged
+                return true
             }
         )
     }
