@@ -1040,7 +1040,7 @@ func (s *Service) retractSupervisedTurnSignals(ctx context.Context, todoID strin
 		return false
 	}
 	if ledgerSig != nil {
-		collect(superviseSignal{Todo: todoID, Kind: ledgerSig.Kind, Key: ledgerSig.Key, Machine: ledgerSig.Machine, Recipient: ledgerSig.Recipient})
+		collect(superviseSignal{Todo: todoID, Kind: ledgerSig.Kind, Key: ledgerSig.Key, Machine: ledgerSig.Machine, Session: ledgerSig.Session, Recipient: ledgerSig.Recipient})
 	}
 	turns.mu.Unlock()
 	// waits are the signals that still gather: no digest took them, so no send of them is under way (a digest holds

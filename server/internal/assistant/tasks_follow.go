@@ -965,7 +965,7 @@ func (s *Service) settleTurnReporting(ctx context.Context, machine, sid, unheard
 			if providerFailure {
 				body.Summary += " " + workT(s.lang(cctx), "rate_limit_recovery")
 			}
-			s.taskInterruptedNotice(cctx, t, name, body, launcherRecovery || providerFailure)
+			s.taskInterruptedNotice(cctx, t, where, body, launcherRecovery || providerFailure)
 		}
 		if !providerFailure {
 			s.taskReport(t, reportInterrupted, name, where, body.Error, nil)
@@ -1070,7 +1070,7 @@ func (s *Service) settleTurnReporting(ctx context.Context, machine, sid, unheard
 		if s.taskInboxTurnEnded(cctx, t, last, items, true) {
 			return settleTaken
 		}
-		s.taskNotice(cctx, t, name, "interrupted", "", body.Error)
+		s.taskInterruptedNotice(cctx, t, where, body, false)
 		s.taskReport(t, reportInterrupted, name, where, body.Error, nil)
 		return settleTaken
 	}
@@ -1184,7 +1184,7 @@ func (s *Service) settleTurnReporting(ctx context.Context, machine, sid, unheard
 		skipZero = true
 	}
 	s.observeTaskSoftFail(cctx, t, last, items, false, skipZero)
-	s.taskNoticeOfStart(cctx, t, name, "done", "", clipMarkdown(text, 1500), 0, files, nil, false, "")
+	s.taskNoticeOfStart(cctx, t, name, "done", "", clipMarkdown(text, 1500), taskNoticeOptions{files: files})
 	if s.advanceTaskReplyAt(cctx, t, last.MachineID, last.SessionID, text, replyAt) {
 		s.tasks.turns.judging.Go(ctx, t.ID, func(ctx context.Context) { s.askAcceptance(ctx, t, last.MachineID, last.SessionID, text) }) // verified, by the supervising assistant or the user (acceptance.go)
 	}
@@ -1258,7 +1258,7 @@ func (s *Service) emitNativeInterruptedTurn(ctx context.Context, t Todo, last pr
 	if s.closedWhileRead(t.ID) || read && turnread.Silent(items) && s.taskInboxTurnEnded(ctx, t, last, items, true) {
 		return
 	}
-	s.taskInterruptedNotice(ctx, t, machineName, body, false)
+	s.taskInterruptedNotice(ctx, t, where, body, false)
 	s.taskReport(t, reportInterrupted, machineName, where, summary, nil)
 }
 

@@ -37,13 +37,10 @@ func (d *outageTestDevices) List() []devices.Summary {
 	out := make([]devices.Summary, 0, len(d.hub.devices)+len(d.hub.sessions))
 	for _, dev := range d.hub.devices {
 		seen[dev.ID] = true
-		out = append(out, devices.Summary{
-			ID: dev.ID, Name: dev.Name, Home: dev.Home, Online: dev.Online, Reachable: dev.Reachable,
-		})
+		out = append(out, devices.Summary{ID: dev.ID, Name: dev.Name, Home: dev.Home, Online: dev.Online, Reachable: dev.Reachable})
 	}
 	for id := range d.hub.sessions {
 		if !seen[id] {
-			seen[id] = true
 			out = append(out, devices.Summary{ID: id, Name: id, Home: "/home/u", Online: true, Reachable: true})
 		}
 	}
@@ -60,52 +57,31 @@ func (d *outageTestDevices) Summary(id string) (devices.Summary, bool) {
 }
 
 func (d *outageTestDevices) Shown(id string) (devices.Shown, bool) {
-	if _, ok := d.Summary(id); ok {
-		return devices.Shown{Listed: true}, true
-	}
-	return devices.Shown{}, false
+	_, ok := d.Summary(id)
+	return devices.Shown{Listed: ok}, ok
 }
 
 func (d *outageTestDevices) Sessions(id string) ([]proto.Session, bool) {
-	d.hub.mu.Lock()
-	defer d.hub.mu.Unlock()
-	list, ok := d.hub.sessions[id]
-	if !ok {
-		return nil, false
-	}
-	return slices.Clone(list), true
+	return d.AppendSessions(nil, id)
 }
 
 func (d *outageTestDevices) AppendSessions(dst []proto.Session, id string) ([]proto.Session, bool) {
-	list, ok := d.Sessions(id)
-	if !ok {
-		return dst, false
-	}
-	return append(dst, list...), true
+	d.hub.mu.Lock()
+	defer d.hub.mu.Unlock()
+	list, ok := d.hub.sessions[id]
+	return append(dst, list...), ok
 }
 
 func (d *outageTestDevices) SessionsWhere(id string, keep func(*proto.Session) bool) ([]proto.Session, bool) {
 	list, ok := d.Sessions(id)
-	if !ok {
-		return nil, false
-	}
-	var out []proto.Session
-	for i := range list {
-		if keep(&list[i]) {
-			out = append(out, list[i])
-		}
-	}
-	return out, true
+	return slices.DeleteFunc(list, func(c proto.Session) bool { return !keep(&c) }), ok
 }
 
 func (d *outageTestDevices) Session(id, sid string) (proto.Session, bool) {
-	list, ok := d.Sessions(id)
-	if !ok {
-		return proto.Session{}, false
-	}
-	for _, s := range list {
-		if s.SessionID == sid {
-			return s, true
+	list, _ := d.Sessions(id)
+	for _, c := range list {
+		if c.SessionID == sid {
+			return c, true
 		}
 	}
 	return proto.Session{}, false
@@ -279,25 +255,33 @@ func TestOutageCoalescesInterruptedAndUnjudgedIntoOneRecoveryDigest(t *testing.T
 	}
 }
 
+func secondOutageTask(t *testing.T, s *Service, first Todo, title, prompt, why string) Todo {
+	t.Helper()
+	ctx := t.Context()
+	raw, _ := json.Marshal(map[string]any{"tasks": []map[string]any{{
+		"title": title, "prompt": prompt, "machine": "box", "cwd": "/code/app", "readonly": true,
+		"why": why, "done_when": []string{"done"},
+	}}})
+	if _, err := s.toolTaskPlan(ctx, "conv1", raw); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, item := range s.todosOf(ctx, "*") {
+		if item.ID != first.ID {
+			return item
+		}
+	}
+	t.Fatal("second task missing")
+	return Todo{}
+}
+
 func TestOutageHoldPreservesOwnerDecisionAndUnrelatedFailures(t *testing.T) {
 	s, f, d, todo := newOutageSupervisedService(t, newOutagePlanStore())
 	ctx := context.Background()
 	f.setLocale("en")
 
 	// Create a second task on codex to verify provider scoping.
-	raw, _ := json.Marshal(map[string]any{"tasks": []map[string]any{{
-		"title": "Codex task", "prompt": "run codex task", "machine": "box", "cwd": "/code/app", "readonly": true,
-		"why": "codex work", "done_when": []string{"done"},
-	}}})
-	if _, err := s.toolTaskPlan(ctx, "conv1", raw); err != nil {
-		t.Fatal(err)
-	}
-	var codexTodo Todo
-	for _, item := range s.todosOf(ctx, "*") {
-		if item.ID != todo.ID {
-			codexTodo = item
-		}
-	}
+	codexTodo := secondOutageTask(t, s, todo, "Codex task", "run codex task", "codex work")
 	f.setSessions("box",
 		proto.Session{
 			MachineID: "box", SessionID: todo.Agents[0].SessionID, Agent: "claude", Status: proto.StatusDone,
@@ -374,129 +358,74 @@ func TestOutageHoldPreservesOwnerDecisionAndUnrelatedFailures(t *testing.T) {
 }
 
 func TestOutageHoldDropsStaleOrClosedTask(t *testing.T) {
-	t.Run("closed during hold", func(t *testing.T) {
-		s, f, d, todo := newOutageSupervisedService(t, newOutagePlanStore())
-		ctx := context.Background()
-		d.setCapacity(saturated("claude", time.Now().Add(10*time.Minute), false))
-		s.taskNotice(ctx, todo, "box", "interrupted", "", "503 Service Unavailable: no eligible upstream account")
-		if _, ok := pendingOutageSignal(s, todo.ID); !ok {
-			t.Fatal("expected outage hold")
-		}
-		done := true
-		if _, err := s.editTodo(ctx, todo.ID, db.TodoEdit{Done: &done}); err != nil {
-			t.Fatal(err)
-		}
-		d.setCapacity(proto.CapacitySnapshot{CheckedAt: time.Now(), Providers: []proto.ProviderCapacity{{
-			Provider: "claude", Accounts: 2, Available: 1,
-		}}})
-		s.sendDigest(ctx)
-		if _, ok := pendingOutageSignal(s, todo.ID); ok {
-			t.Fatal("closed task hold was not dropped")
-		}
-		if got := len(f.notices()); got != 0 {
-			t.Fatalf("closed task received obsolete recovery notice:\n%v", f.notices())
-		}
-	})
-
-	t.Run("resumed working during hold", func(t *testing.T) {
-		s, f, d, todo := newOutageSupervisedService(t, newOutagePlanStore())
-		ctx := context.Background()
-		d.setCapacity(saturated("claude", time.Now().Add(10*time.Minute), false))
-		s.taskNotice(ctx, todo, "box", "interrupted", "", "503 Service Unavailable: no eligible upstream account")
-		if _, ok := pendingOutageSignal(s, todo.ID); !ok {
-			t.Fatal("expected outage hold")
-		}
-		// Agent resumes working while held.
-		s.supervisedWorking(ctx, todo)
-		if _, ok := pendingOutageSignal(s, todo.ID); ok {
-			t.Fatal("supervisedWorking did not clear pending outage hold")
-		}
-		d.setCapacity(proto.CapacitySnapshot{CheckedAt: time.Now(), Providers: []proto.ProviderCapacity{{
-			Provider: "claude", Accounts: 2, Available: 1,
-		}}})
-		s.sendDigest(ctx)
-		if got := len(f.notices()); got != 0 {
-			t.Fatalf("resumed task received obsolete recovery notice:\n%v", f.notices())
-		}
-	})
-
-	t.Run("clean turn completed during hold", func(t *testing.T) {
-		s, f, d, todo := newOutageSupervisedService(t, newOutagePlanStore())
-		ctx := context.Background()
-		d.setCapacity(saturated("claude", time.Now().Add(10*time.Minute), false))
-		s.taskNotice(ctx, todo, "box", "interrupted", "", "503 Service Unavailable: no eligible upstream account")
-		if _, ok := pendingOutageSignal(s, todo.ID); !ok {
-			t.Fatal("expected outage hold")
-		}
-		// Session finished a clean turn after the outage symptom without calling supervisedWorking.
-		f.setSessions("box", proto.Session{
-			MachineID: "box", SessionID: todo.Agents[0].SessionID, Agent: "claude", Status: proto.StatusDone,
-			TurnError: "", LastText: "completed cleanly", UpdatedAt: time.Now().Add(time.Second),
+	for _, state := range []string{"closed", "resumed working", "clean turn completed", "parked"} {
+		t.Run(state+" during hold", func(t *testing.T) {
+			s, f, d, todo := newOutageSupervisedService(t, newOutagePlanStore())
+			ctx := context.Background()
+			d.setCapacity(saturated("claude", time.Now().Add(10*time.Minute), false))
+			s.taskNotice(ctx, todo, "box", "interrupted", "", "503 Service Unavailable: no eligible upstream account")
+			if _, ok := pendingOutageSignal(s, todo.ID); !ok {
+				t.Fatal("expected outage hold")
+			}
+			switch state {
+			case "closed":
+				done := true
+				if _, err := s.editTodo(ctx, todo.ID, db.TodoEdit{Done: &done}); err != nil {
+					t.Fatal(err)
+				}
+			case "resumed working":
+				s.supervisedWorking(ctx, todo)
+				if _, ok := pendingOutageSignal(s, todo.ID); ok {
+					t.Fatal("supervisedWorking did not clear pending outage hold")
+				}
+			case "clean turn completed":
+				// Session finished a clean turn after the outage symptom without calling supervisedWorking.
+				f.setSessions("box", proto.Session{
+					MachineID: "box", SessionID: todo.Agents[0].SessionID, Agent: "claude", Status: proto.StatusDone,
+					TurnError: "", LastText: "completed cleanly", UpdatedAt: time.Now().Add(time.Second),
+				})
+			case "parked":
+				if _, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool {
+					v.State = reviewParked
+					v.Reviews = append(v.Reviews, TaskReview{
+						At: time.Now().UTC(), Verdict: reviewParked, Reason: "waiting on external check", Until: time.Now().Add(time.Hour).UTC(),
+						WaitingOn: "external_event",
+					})
+					return true
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			d.setCapacity(proto.CapacitySnapshot{CheckedAt: time.Now(), Providers: []proto.ProviderCapacity{{Provider: "claude", Accounts: 2, Available: 1}}})
+			s.sendDigest(ctx)
+			if _, ok := pendingOutageSignal(s, todo.ID); state == "closed" && ok {
+				t.Fatal("closed task hold was not dropped")
+			}
+			if got := f.notices(); len(got) != 0 {
+				t.Fatalf("obsolete recovery notice: %v", got)
+			}
 		})
-		d.setCapacity(proto.CapacitySnapshot{CheckedAt: time.Now(), Providers: []proto.ProviderCapacity{{
-			Provider: "claude", Accounts: 2, Available: 1,
-		}}})
-		s.sendDigest(ctx)
-		if got := len(f.notices()); got != 0 {
-			t.Fatalf("recovered clean task received obsolete recovery notice:\n%v", f.notices())
-		}
-	})
-
-	t.Run("parked during hold", func(t *testing.T) {
-		s, f, d, todo := newOutageSupervisedService(t, newOutagePlanStore())
-		ctx := context.Background()
-		d.setCapacity(saturated("claude", time.Now().Add(10*time.Minute), false))
-		s.taskNotice(ctx, todo, "box", "interrupted", "", "503 Service Unavailable: no eligible upstream account")
-		if _, ok := pendingOutageSignal(s, todo.ID); !ok {
-			t.Fatal("expected outage hold")
-		}
-		if _, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool {
-			v.State = reviewParked
-			v.Reviews = append(v.Reviews, TaskReview{
-				At: time.Now().UTC(), Verdict: reviewParked, Reason: "waiting on external check", Until: time.Now().Add(time.Hour).UTC(),
-				WaitingOn: "external_event",
-			})
-			return true
-		}); err != nil {
-			t.Fatal(err)
-		}
-		d.setCapacity(proto.CapacitySnapshot{CheckedAt: time.Now(), Providers: []proto.ProviderCapacity{{
-			Provider: "claude", Accounts: 2, Available: 1,
-		}}})
-		s.sendDigest(ctx)
-		if got := len(f.notices()); got != 0 {
-			t.Fatalf("parked task received obsolete recovery notice:\n%v", f.notices())
-		}
-	})
+	}
 }
 
 func TestOutageWithoutRecoveryMetadataFallsBackToBoundedPath(t *testing.T) {
-	t.Run("saturated without EarliestRecovery", func(t *testing.T) {
-		s, f, d, todo := newOutageSupervisedService(t, newOutagePlanStore())
-		ctx := context.Background()
-		d.setCapacity(proto.CapacitySnapshot{CheckedAt: time.Now(), Providers: []proto.ProviderCapacity{{
-			Provider: "claude", Accounts: 2, Available: 0, EarliestRecovery: nil, Stale: false,
-		}}})
-		s.taskNotice(ctx, todo, "box", "interrupted", "", "503 Service Unavailable: no eligible upstream account")
-		if _, ok := pendingOutageSignal(s, todo.ID); ok {
-			t.Fatal("signal was held indefinitely despite absent EarliestRecovery")
-		}
-		waitFor(t, "fallback interrupted delivery", func() bool { return len(f.notices()) == 1 })
-		if !strings.Contains(f.notices()[0], "signal="+sigInterrupted) {
-			t.Fatalf("expected normal interrupted fallback, got:\n%s", f.notices()[0])
-		}
-	})
-
-	t.Run("stale saturation is not held", func(t *testing.T) {
-		s, f, d, todo := newOutageSupervisedService(t, newOutagePlanStore())
-		ctx := context.Background()
-		d.setCapacity(saturated("claude", time.Now().Add(10*time.Minute), true))
-		s.taskNotice(ctx, todo, "box", "interrupted", "", "503 Service Unavailable: no eligible upstream account")
-		if _, ok := pendingOutageSignal(s, todo.ID); ok {
-			t.Fatal("stale capacity snapshot must not hold signals")
-		}
-		waitFor(t, "stale fallback interrupted delivery", func() bool { return len(f.notices()) == 1 })
-	})
+	for name, capacity := range map[string]proto.CapacitySnapshot{
+		"saturated without EarliestRecovery": {CheckedAt: time.Now(), Providers: []proto.ProviderCapacity{{Provider: "claude", Accounts: 2}}},
+		"stale saturation is not held":       saturated("claude", time.Now().Add(10*time.Minute), true),
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, f, d, todo := newOutageSupervisedService(t, newOutagePlanStore())
+			d.setCapacity(capacity)
+			s.taskNotice(t.Context(), todo, "box", "interrupted", "", "503 Service Unavailable: no eligible upstream account")
+			if _, ok := pendingOutageSignal(s, todo.ID); ok {
+				t.Fatal("unexpected outage hold")
+			}
+			waitFor(t, "fallback interrupted delivery", func() bool { return len(f.notices()) == 1 })
+			if !strings.Contains(f.notices()[0], "signal="+sigInterrupted) {
+				t.Fatalf("expected normal interrupted fallback, got:\n%s", f.notices()[0])
+			}
+		})
+	}
 
 	t.Run("ai PausedError with future Until holds and delivers at recovery", func(t *testing.T) {
 		s, f, _, todo := newOutageSupervisedService(t, newOutagePlanStore())
@@ -575,20 +504,7 @@ func TestOutageHoldPersistsAcrossRestartAndSeparatesPerTaskDigests(t *testing.T)
 	ctx := context.Background()
 	f1.setLocale("en")
 
-	raw, _ := json.Marshal(map[string]any{"tasks": []map[string]any{{
-		"title": "Second supervised task", "prompt": "fix second bug", "machine": "box", "cwd": "/code/app", "readonly": true,
-		"why": "second task", "done_when": []string{"done"},
-	}}})
-	if _, err := s1.toolTaskPlan(ctx, "conv1", raw); err != nil {
-		t.Fatal(err)
-	}
-	var todo2 Todo
-	for _, item := range s1.todosOf(ctx, "*") {
-		if item.ID != todo1.ID {
-			todo2 = item
-		}
-	}
-
+	todo2 := secondOutageTask(t, s1, todo1, "Second supervised task", "fix second bug", "second task")
 	recovery := time.Now().Add(10 * time.Minute)
 	d1.setCapacity(saturated("claude", recovery, false))
 
@@ -632,5 +548,89 @@ func TestOutageHoldPersistsAcrossRestartAndSeparatesPerTaskDigests(t *testing.T)
 	}
 	if !strings.Contains(body, todo2.ID) || !strings.Contains(body, "coalesced 1 suppressed signal(s)") {
 		t.Fatalf("missing coalesced task 2 entry after restart:\n%s", body)
+	}
+}
+
+func TestTaskInterruptedNotice(t *testing.T) {
+	for name, machine := range map[string]string{"two machines": "mac", "skew across machines": "mac", "skew on one machine": "box"} {
+		runTurnBubble(t, name, func(t *testing.T, s *Service, f *fakeHub, todo Todo) {
+			ctx := t.Context()
+			f.listSession(machine, "s2")
+			if err := s.linkTodoAgent(ctx, todo.ID, machine, "s2", todo.Title, "/code/app", "claude"); err != nil {
+				t.Fatal(err)
+			}
+			a, b := reviewWorker(proto.StatusWorking), reviewWorker(proto.StatusWorking)
+			b.MachineID, b.SessionID = machine, "s2"
+			list := func() {
+				if machine == "box" {
+					f.setSessions("box", a, b)
+				} else {
+					f.setSessions("box", a)
+					f.setSessions(machine, b)
+				}
+			}
+			list()
+			s.taskWorking(ctx, "box", "s1", startRow{})
+			s.taskWorking(ctx, machine, "s2", startRow{})
+			a.Status, a.TurnError, a.UpdatedAt = proto.StatusDone, "connection reset", turnStamp()
+			list()
+			s.taskTurnEnded(ctx, "box", "s1")
+			if len(recoveryReceipts(t, s, todo.ID)) != 0 {
+				t.Fatal("settled while the second agent was running")
+			}
+			b.Status, b.LastText, b.UpdatedAt = proto.StatusDone, "partial answer", turnStamp()
+			list()
+			f.setItems(turnPage("first", b.LastText, true)...)
+			sweeps(t, s, todo.ID, 2) // The second sweep replays the untold interruption from the ledger.
+			time.Sleep(time.Second)  // sleep-ok: drain digest timers on the bubble clock
+			if got := f.notices(); len(got) != 1 || !strings.Contains(got[0], "box session_id=s1") {
+				t.Fatalf("sweep notices: %v", got)
+			}
+			a.TurnError = ""
+			if name != "two machines" {
+				a.UpdatedAt = time.Now().Add(time.Hour)
+			}
+			for i, turn := range []string{"second", "third"} {
+				b.Status, b.TurnError, b.UpdatedAt = proto.StatusWorking, "", turnStamp()
+				list()
+				s.taskWorking(ctx, machine, "s2", startRow{})
+				b.Status, b.TurnError, b.UpdatedAt = proto.StatusDone, "connection reset", turnStamp()
+				list()
+				f.setItems(turnPage(turn, b.LastText, true)...)
+				s.taskTurnEnded(ctx, machine, "s2")
+				time.Sleep(time.Second) // sleep-ok: drain digest timers on the bubble clock
+				got, receipts := f.notices(), recoveryReceipts(t, s, todo.ID)
+				if len(receipts) != i+2 || len(got) != 2 || !strings.Contains(got[1], machine+" session_id=s2") {
+					t.Fatalf("receipts: %v, notices: %v", receipts, got)
+				}
+			}
+		})
+	}
+}
+
+func TestTaskInterruptedNoticeMissingAgent(t *testing.T) {
+	s, f, _, todo := newOutageSupervisedService(t, newOutagePlanStore())
+	ctx := t.Context()
+	g := superviseSignal{Todo: todo.ID, Kind: sigInterrupted, Machine: "mac", Session: todo.Agents[0].SessionID, At: time.Now()}
+	f.mu.Lock()
+	f.devices = append(f.devices, Device{ID: "mac", Name: "Studio", Online: true, Reachable: true})
+	f.mu.Unlock()
+	if err := s.linkTodoAgent(ctx, todo.ID, "mac", g.Session, todo.Title, "/code/app", "claude"); err != nil {
+		t.Fatal(err)
+	}
+	f.setSessions("mac", proto.Session{MachineID: "mac", SessionID: g.Session, LastText: "local answer", Status: proto.StatusDone, UpdatedAt: time.Now()})
+	for _, tc := range []struct {
+		machine, session, name, last string
+		outage                       bool
+	}{
+		{"box", g.Session, "box", "partial work before provider outage", true},
+		{"mac", g.Session, "Studio", "local answer", false},
+		{"mac", "archived-session", "Studio", "", false},
+	} {
+		g.Machine, g.Session = tc.machine, tc.session
+		e, ok := s.digestEntry(ctx, g, "")
+		if !ok || e.AgentID != g.Session || e.Session != short(g.Session) || e.Machine != tc.name || e.Last != tc.last || s.isOutageCausedInterrupted(ctx, onlyTodo(s), g) != tc.outage {
+			t.Fatalf("interrupted %s/%s: entry=%+v, ok=%v", g.Machine, g.Session, e, ok)
+		}
 	}
 }

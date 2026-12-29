@@ -1227,6 +1227,19 @@ func (s *Service) digestEntry(ctx context.Context, g superviseSignal, web string
 	return e, ok
 }
 
+func (s *Service) sessionForSignal(g superviseSignal, agents []proto.Session) proto.Session {
+	var last proto.Session
+	for _, c := range agents {
+		if g.Session != "" && c.SessionID == g.Session && (g.Machine == "" || s.canonical(c.MachineID) == s.canonical(g.Machine)) {
+			return c
+		}
+		if g.Session == "" && c.UpdatedAt.After(last.UpdatedAt) {
+			last = c
+		}
+	}
+	return last
+}
+
 // digestEntryRecheck is digestEntry, allowing an already-tried queued sigDecisionReply whose queue admission set
 // ToldAt to be rechecked for open-round validity before retrying under its original OnceID (#12567). retry: g's task's
 // PR roles (an Inbox item's, an external-info wake's, a failed forward's), read once here, are unreadable: g waits, never moot.
@@ -1812,20 +1825,16 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 		return e, true, false
 	}
 	// Where its agent is and what it said last: the whole last answer when it stopped, a line while it works.
-	agents := s.taskAgents(ctx, t)
-	var last proto.Session
-	for _, c := range agents {
-		if g.Session != "" && c.SessionID == g.Session || g.Session == "" && c.UpdatedAt.After(last.UpdatedAt) {
-			last = c
+	last := s.sessionForSignal(g, s.taskAgents(ctx, t))
+	e.AgentID = cmp.Or(last.SessionID, g.Session)
+	e.Session, e.Machine = short(e.AgentID), cmp.Or(last.MachineID, g.Machine)
+	if e.Machine != "" && e.AgentID != "" {
+		if m, ok := s.device(ctx, e.Machine); ok && m.Name != "" {
+			e.Machine = m.Name
 		}
 	}
 	if last.SessionID != "" {
 		e.LastAt = last.UpdatedAt
-		e.Session = short(last.SessionID)
-		e.AgentID = last.SessionID
-		if m, ok := s.device(ctx, last.MachineID); ok {
-			e.Machine = m.Name
-		}
 		text := strings.TrimSpace(last.LastText)
 		if g.Kind == sigReport {
 			text = "" // it said what it had to in the report
@@ -1852,8 +1861,6 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 			text = closeout.Strip(text) // told above, in a form that cannot be cut in the middle
 		}
 		e.Last = clipMiddle(text, 600)
-	} else if g.Machine != "" {
-		e.Machine = g.Machine
 	}
 	advice := ""
 	if last.SessionID != "" {
