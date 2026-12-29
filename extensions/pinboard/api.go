@@ -37,7 +37,10 @@ func newClient(base, token string) *client {
 }
 
 func (c *client) do(ctx context.Context, path string, query url.Values, out any) error {
-	if c.token == "" {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if c == nil || c.token == "" {
 		// Carry a stable code so a read-tool refusal is valid under conformance.
 		return &ext.Error{Code: "not_configured", Message: errNotConfigured.Error()}
 	}
@@ -52,9 +55,15 @@ func (c *client) do(ctx context.Context, path string, query url.Values, out any)
 	}
 	req.Header.Set("Accept", "application/json")
 	req.URL.RawQuery = query.Encode()
-	res, err := c.http.Do(req)
+	httpClient := c.http
+	if httpClient == nil {
+		httpClient = ext.NewSafeHTTPClient(20 * time.Second)
+	} else {
+		httpClient = ext.CloneNoRedirectClient(httpClient)
+	}
+	res, err := httpClient.Do(req)
 	if err != nil {
-		if res != nil {
+		if res != nil && res.Body != nil {
 			_ = res.Body.Close()
 		}
 		// Preserve cancellation so record() does not treat a canceled request as

@@ -114,27 +114,36 @@ func validDraftID(id string) error {
 	return nil
 }
 
-func openWriteStore(dir string) (*writeStore, error) {
+func resolveWriteStorePath(dir string) (string, error) {
 	if dir == "" {
-		return newWriteStore(""), nil
+		return "", nil
 	}
 	if info, err := os.Lstat(dir); err == nil {
 		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-			return nil, errors.New("Pinboard data directory must be a real directory")
+			return "", errors.New("Pinboard data directory must be a real directory")
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, err
+		return "", err
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, err
+		return "", err
 	}
 	if info, err := os.Lstat(dir); err != nil {
-		return nil, err
+		return "", err
 	} else if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-		return nil, errors.New("Pinboard data directory must be a real directory")
+		return "", errors.New("Pinboard data directory must be a real directory")
 	}
+	return filepath.Join(dir, "write-receipts.json"), nil
+}
 
-	path := filepath.Join(dir, "write-receipts.json")
+func openWriteStore(dir string) (*writeStore, error) {
+	path, err := resolveWriteStorePath(dir)
+	if err != nil {
+		return nil, err
+	}
+	if path == "" {
+		return newWriteStore(""), nil
+	}
 	s := newWriteStore(path)
 	linfo, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
