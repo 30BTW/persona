@@ -159,7 +159,7 @@ test('display code reads the placement result at every final-gap mount', () => {
   assert.match(index, /eligibleLaunchComputers\(\)\.length > 1 &&[\s\S]{0,120}?shellEntryVisible\('core\/shell\.peer-menu', 'core\/shell\.new-chat-machine'\)/);
   // The machine remove entry lives in its own component and gates the danger-zone card.
   const removal = readSrc('harmony/entry/src/main/ets/components/RemovalActions.ets');
-  assert.match(removal, /placementRegionActionVisible\('core\/devices\.actions', 'core\/devices\.remove-machine'\)/);
+  assert.match(removal, /placementRegionActionVisible\(this\.placementFormFactor, 'core\/devices\.actions', 'core\/devices\.remove-machine'\)/);
   // Assistant commands self-hide and the separator only remains while a command is visible.
   assert.match(index, /assistantCommandsVisible\(\)/);
   assert.match(index, /if \(this\.assistantCommandsVisible\(\)\) Divider/);

@@ -28,12 +28,14 @@ import { ResourceRow, Wire } from '../models/Wire';
 import { Haptics } from '../platform/Haptics';
 import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
 import { MachineDirectory } from './MachineDirectory';
+import type { UIPlacementFormFactor } from '../core/UIPlacementProjection';
 import { MachineSubscriptionCards, QuotaAccountLabel } from './MachineSubscriptionCards';
 import { TokenUsageSheet } from './TokenUsageSheet';
 
 @ComponentV2
 export struct ResourcesPage {
   @Require @Param model: ClientModel;
+  @Require @Param placementFormFactor: UIPlacementFormFactor;
   @Param resourcesModel?: ResourcesModel = undefined;
   @Param initialSection: string = 'usage';
   @Param active: boolean = true;
@@ -616,6 +618,7 @@ export struct ResourcesPage {
         Column() {
           MachineDirectory({
             model: this.model,
+            placementFormFactor: this.placementFormFactor,
             active: this.active && this.resources.section === 'computers',
             onMachine: (row: ResourceRow) => this.dispatchMachineAction('machine', row),
             onDetails: (row: ResourceRow) => this.dispatchMachineAction('details', row),

@@ -138,7 +138,7 @@ test('display code reads the placement result at every bound mount point', () =>
 
   const reviewMenu = readSrc('harmony/entry/src/main/ets/components/SessionReviewMenu.ets');
   const reviewIdPattern = (id, constant) => new RegExp(
-    `placementRegionActionVisible\\((?:'core/conversation\\.header-overflow'|REVIEW_OVERFLOW_REGION),\\s*(?:'${id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}'|${constant})\\)`, 'g');
+    `placementRegionActionVisible\\(this\\.placementFormFactor,\\s*(?:'core/conversation\\.header-overflow'|REVIEW_OVERFLOW_REGION),\\s*(?:'${id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}'|${constant})\\)`, 'g');
   for (const [id, constant] of [
     ['core/conversation.review-session', 'REVIEW_SESSION_ID'],
     ['core/conversation.review-session-with', 'REVIEW_WITH_ID'],
@@ -157,15 +157,15 @@ test('display code reads the placement result at every bound mount point', () =>
   // Menu/list entries are conditionally rendered, not given an unverified visibility attribute.
   assert.doesNotMatch(reviewMenu, /\.visibility\([^\n]*placementRegionActionVisible/);
   assert.doesNotMatch(reviewMenu, /sessionReviewRows|reviewWithRows/);
-  assert.match(reviewMenu, /function reviewEntryVisible\(model: ClientModel, id: string\)/);
+  assert.match(reviewMenu, /function reviewEntryVisible\(model: ClientModel, formFactor: UIPlacementFormFactor, id: string\)/);
   assert.match(reviewMenu, /REVIEW_SESSION_ID[\s\S]{0,400}REVIEW_WITH_ID/);
   // The reviewer sublist only renders while the "Review with..." entry is visible.
   const chooser = reviewMenu.slice(reviewMenu.indexOf('export struct SessionActionsChooserList'));
   assert.match(chooser, /showPicker\(this\.model\) &&[\s\S]{0,200}?placementRegionActionVisible\([^)]*REVIEW_WITH_ID[\s\S]{0,1500}?if \(this\.pickerOpen\)/);
   // Chooser height accounting excludes hidden review rows.
   const heights = reviewMenu.slice(reviewMenu.indexOf('export function sessionActionsChooserHeights'));
-  assert.match(heights, /reviewEntryVisible\(model, REVIEW_SESSION_ID\)/);
-  assert.match(heights, /reviewEntryVisible\(model, REVIEW_WITH_ID\)/);
+  assert.match(heights, /reviewEntryVisible\(model, formFactor, REVIEW_SESSION_ID\)/);
+  assert.match(heights, /reviewEntryVisible\(model, formFactor, REVIEW_WITH_ID\)/);
 
   const index = readSrc('harmony/entry/src/main/ets/pages/Index.ets');
   assert.match(index, /screenEntryVisible\(\)/);

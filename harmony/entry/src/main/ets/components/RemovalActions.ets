@@ -9,6 +9,7 @@ import {
   parseMachineRemoveResult
 } from '../core/RemovalRules';
 import { canOfferChatShare } from '../core/AgentSharing';
+import type { UIPlacementFormFactor } from '../core/UIPlacementProjection';
 import {
   applyPinChangeToSidebarConfig,
   conversationPinsSupported,
@@ -315,6 +316,7 @@ export function confirmAndDeleteAssistantConversation(
 export struct MachineRemoveSection {
   @Require @Param model: ClientModel;
   @Require @Param machine: ResourceRow;
+  @Require @Param placementFormFactor: UIPlacementFormFactor;
   @Event onRemoved: (machineId: string) => void = (_machineId: string): void => {};
 
   @Local private env: NativeEnvironment = nativeEnvironment;
@@ -332,7 +334,7 @@ export struct MachineRemoveSection {
 
   private isVisible(): boolean {
     return isMachineRemovalVisible(this.model.features, this.machineTarget(), this.model.demo) &&
-      this.model.placementRegionActionVisible('core/devices.actions', 'core/devices.remove-machine');
+      this.model.placementRegionActionVisible(this.placementFormFactor, 'core/devices.actions', 'core/devices.remove-machine');
   }
 
   private canTapRemove(): boolean {

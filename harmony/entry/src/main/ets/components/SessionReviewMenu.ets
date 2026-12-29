@@ -6,6 +6,7 @@ import { tr } from '../design/Strings';
 import { Symbols } from '../design/Symbols';
 import { Tokens } from '../design/Tokens';
 import { ClientModel } from '../models/ClientModel';
+import type { UIPlacementFormFactor } from '../core/UIPlacementProjection';
 import { SessionReviewMenuState } from '../models/SessionReviewMenuState';
 import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
 
@@ -24,8 +25,8 @@ const REVIEW_OVERFLOW_REGION = 'core/conversation.header-overflow';
 const REVIEW_SESSION_ID = 'core/conversation.review-session';
 const REVIEW_WITH_ID = 'core/conversation.review-session-with';
 
-function reviewEntryVisible(model: ClientModel, id: string): boolean {
-  return model.placementRegionActionVisible(REVIEW_OVERFLOW_REGION, id);
+function reviewEntryVisible(model: ClientModel, formFactor: UIPlacementFormFactor, id: string): boolean {
+  return model.placementRegionActionVisible(formFactor, REVIEW_OVERFLOW_REGION, id);
 }
 
 export function chatMenuGroupTitle(group: ChatMenuGroup): string {
@@ -42,13 +43,14 @@ export function sessionActionsChooserHeights(
   baseHeights: number[],
   reviewMenu: SessionReviewMenuState,
   model: ClientModel,
+  formFactor: UIPlacementFormFactor,
   fontScale: number
 ): number[] {
   const scale = Math.max(1, fontScale);
   let extra: number[] = [];
   if (reviewMenu.eligible(model)) {
-    const sessionVisible = reviewEntryVisible(model, REVIEW_SESSION_ID);
-    const withVisible = reviewMenu.showPicker(model) && reviewEntryVisible(model, REVIEW_WITH_ID);
+    const sessionVisible = reviewEntryVisible(model, formFactor, REVIEW_SESSION_ID);
+    const withVisible = reviewMenu.showPicker(model) && reviewEntryVisible(model, formFactor, REVIEW_WITH_ID);
     if (sessionVisible) {
       extra = sessionActionsExtraRowHeights(
         true,
@@ -103,6 +105,7 @@ export struct SessionReviewerSubmenu {
 @ComponentV2
 export struct TitleSessionActionsMenu {
   @Require @Param model: ClientModel;
+  @Require @Param placementFormFactor: UIPlacementFormFactor;
   @Require @Param reviewMenu: SessionReviewMenuState;
   @Require @Param actions: ChatActionEntry[];
   @Require @Param revision: number;
@@ -141,12 +144,12 @@ export struct TitleSessionActionsMenu {
         this.flatItems()
       }
       if (this.reviewMenu.eligible(this.model)) {
-        if (this.model.placementRegionActionVisible(REVIEW_OVERFLOW_REGION, REVIEW_SESSION_ID)) {
+        if (this.model.placementRegionActionVisible(this.placementFormFactor, REVIEW_OVERFLOW_REGION, REVIEW_SESSION_ID)) {
           MenuItem({ content: tr('session_review_this_work'), labelInfo: this.reviewMenu.disabledReason(this.model), symbolStartIcon: new SymbolGlyphModifier(Symbols.document) })
             .constraintSize({ minHeight: Tokens.touch }).enabled(this.reviewMenu.canTrigger(this.model)).onClick((): void => { void this.reviewMenu.startReview(this.model); }).id('chat.actions.session_review')
         }
         if (this.reviewMenu.showPicker(this.model) &&
-          this.model.placementRegionActionVisible(REVIEW_OVERFLOW_REGION, REVIEW_WITH_ID)) {
+          this.model.placementRegionActionVisible(this.placementFormFactor, REVIEW_OVERFLOW_REGION, REVIEW_WITH_ID)) {
           MenuItem({ content: tr('session_review_with'), symbolStartIcon: new SymbolGlyphModifier(Symbols.agents), builder: (): void => this.sessionReviewSubmenu() })
             .constraintSize({ minHeight: Tokens.touch }).enabled(this.reviewMenu.canTrigger(this.model)).id('chat.actions.session_review_with')
         }
@@ -161,6 +164,7 @@ export struct TitleSessionActionsMenu {
 @ComponentV2
 export struct SessionActionsMenu {
   @Require @Param model: ClientModel;
+  @Require @Param placementFormFactor: UIPlacementFormFactor;
   @Require @Param reviewMenu: SessionReviewMenuState;
   @Param actionItems: SheetInfo[] = [];
   @Param actionsRequest: number = 0;
@@ -174,6 +178,7 @@ export struct SessionActionsMenu {
   build() {
     TitleSessionActionsMenu({
       model: this.model,
+      placementFormFactor: this.placementFormFactor,
       reviewMenu: this.reviewMenu,
       actions: [],
       revision: this.actionsRequest,
@@ -191,6 +196,7 @@ export struct SessionActionsMenu {
 @ComponentV2
 export struct SessionActionsChooserList {
   @Require @Param model: ClientModel;
+  @Require @Param placementFormFactor: UIPlacementFormFactor;
   @Require @Param reviewMenu: SessionReviewMenuState;
   @Param actionItems: SheetInfo[] = [];
   @Param widthVp: number = 220;
@@ -223,7 +229,7 @@ export struct SessionActionsChooserList {
       }, (_item: SheetInfo, index: number) => 'action:' + String(index))
 
       if (this.reviewMenu.eligible(this.model)) {
-        if (this.model.placementRegionActionVisible(REVIEW_OVERFLOW_REGION, REVIEW_SESSION_ID)) {
+        if (this.model.placementRegionActionVisible(this.placementFormFactor, REVIEW_OVERFLOW_REGION, REVIEW_SESSION_ID)) {
         ListItem() {
           Row({ space: Tokens.inset }) {
             SymbolGlyph(Symbols.document)
@@ -263,7 +269,7 @@ export struct SessionActionsChooserList {
         }
 
         if (this.reviewMenu.showPicker(this.model) &&
-          this.model.placementRegionActionVisible(REVIEW_OVERFLOW_REGION, REVIEW_WITH_ID)) {
+          this.model.placementRegionActionVisible(this.placementFormFactor, REVIEW_OVERFLOW_REGION, REVIEW_WITH_ID)) {
           ListItem() {
             Row({ space: Tokens.inset }) {
               SymbolGlyph(Symbols.agents)

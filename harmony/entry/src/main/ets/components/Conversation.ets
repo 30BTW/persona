@@ -578,7 +578,7 @@ export struct Conversation {
   }
   private chooserLayout(): ComposerPopupLayout {
     const heights = this.chooser.session?.kind === 'actions' ?
-      sessionActionsChooserHeights(this.chooserHeights, this.sessionReviewMenu, this.model, this.environment.fontScale) :
+      sessionActionsChooserHeights(this.chooserHeights, this.sessionReviewMenu, this.model, this.placementFormFactor, this.environment.fontScale) :
       (this.chooserHeights.length ? this.chooserHeights : [Tokens.input]);
     return this.dock.chooserLayout(heights);
   }
@@ -740,7 +740,7 @@ export struct Conversation {
   }
   @Builder chooserContent() {
     if (this.chooser.session?.kind === 'actions') {
-      SessionActionsChooserList({ model: this.model, reviewMenu: this.sessionReviewMenu, actionItems: this.actionItems, widthVp: this.chooserLayout().width, maxHeightVp: this.chooserLayout().maximumHeight, onDismiss: (): void => { if (this.chooser.session) this.closeChooser(this.chooser.session); } })
+      SessionActionsChooserList({ model: this.model, placementFormFactor: this.placementFormFactor, reviewMenu: this.sessionReviewMenu, actionItems: this.actionItems, widthVp: this.chooserLayout().width, maxHeightVp: this.chooserLayout().maximumHeight, onDismiss: (): void => { if (this.chooser.session) this.closeChooser(this.chooser.session); } })
     } else ComposerAttachmentChoiceList({
       choices: this.chooserItems, widthVp: this.chooserLayout().width, heightVp: this.chooserLayout().maximumHeight,
       isChoiceEnabled: (choice: ComposerChoice) => this.itemEnabled(choice), choose: (choice: ComposerChoice) => this.chooseItem(choice),
@@ -749,7 +749,7 @@ export struct Conversation {
   }
   @Builder attachmentNativeMenu() {
     if (this.chooser.session?.kind === 'actions') {
-      SessionActionsMenu({ model: this.model, reviewMenu: this.sessionReviewMenu, actionItems: this.actionItems, actionsRequest: this.actionsRequest })
+      SessionActionsMenu({ model: this.model, placementFormFactor: this.placementFormFactor, reviewMenu: this.sessionReviewMenu, actionItems: this.actionItems, actionsRequest: this.actionsRequest })
     } else ComposerAttachmentChoicesMenu({ choices: this.chooserItems,
       isChoiceEnabled: (choice: ComposerChoice) => this.itemEnabled(choice), choose: (choice: ComposerChoice) => this.chooseItem(choice) })
   }
@@ -2185,7 +2185,7 @@ export struct Conversation {
     }.width('100%').alignItems(!entry || entry.item.message!.role === 'user' && !entry.item.message!.taskBrief ? HorizontalAlign.End : HorizontalAlign.Start)
       .padding({ left: Tokens.page, right: Tokens.page, top: entry?.item.message!.work ? 0 : Tokens.fine, bottom: entry?.item.message!.work ? 0 : Tokens.fine })
   }
-  @Builder actionsMenu() { SessionActionsMenu({ model: this.model, reviewMenu: this.sessionReviewMenu, actionItems: this.actionItems, actionsRequest: this.actionsRequest }) }
+  @Builder actionsMenu() { SessionActionsMenu({ model: this.model, placementFormFactor: this.placementFormFactor, reviewMenu: this.sessionReviewMenu, actionItems: this.actionItems, actionsRequest: this.actionsRequest }) }
   private confirmHeldDelete(message: ChatMessage): void {
     const model = this.model, generation = model.connectionGeneration(), scope = model.scope(), visibility = this.messages.revisionVisibilityRevision;
     const current = (): boolean => this.sendCurrent() && this.model === model && model.owns(generation, scope) && this.messages.revisionVisibilityRevision === visibility;

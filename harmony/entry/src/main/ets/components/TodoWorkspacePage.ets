@@ -236,11 +236,11 @@ export struct TodoWorkspacePage {
 
   private resolveDerivedNavEnabled(): boolean {
     return typeof this.model?.sidebarThreeColumnEnabled === 'function'
-      ? this.model.sidebarThreeColumnEnabled()
+      ? this.model.sidebarThreeColumnEnabled(this.placementFormFactor)
       : isSidebarDerivedNavEnabled();
   }
 
-  @Monitor('model.publicPlacementRead', 'model.legacySidebarDerivedNavServer')
+  @Monitor('model.publicPlacementRead', 'model.legacySidebarDerivedNavServer', 'placementFormFactor')
   onSidebarLayoutVariantUpdated(): void {
     const next = this.resolveDerivedNavEnabled();
     if (this.derivedNavEnabled !== next) {

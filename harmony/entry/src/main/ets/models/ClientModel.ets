@@ -1881,9 +1881,9 @@ export class ClientModel {
     }
   }
 
-  /** Visibility for an action in any managed placement region using the active form factor. */
-  placementRegionActionVisible(regionId: string, id: string): boolean {
-    return regionActionVisibility(this.publicPlacementRead, this.backgroundFoldFormFactor, regionId, id) !== 'hidden';
+  /** Visibility for an action in any managed placement region using the mounting surface's form factor. */
+  placementRegionActionVisible(formFactor: UIPlacementFormFactor, regionId: string, id: string): boolean {
+    return regionActionVisibility(this.publicPlacementRead, formFactor, regionId, id) !== 'hidden';
   }
 
   async editConversationHeader(formFactor: UIPlacementFormFactor, id: ConversationHeaderAction, edit: UIPlacementChoice): Promise<void> {
@@ -1957,7 +1957,7 @@ export class ClientModel {
     if (patch) await this.placementReads.patch(patch);
   }
 
-  sidebarThreeColumnEnabled(formFactor: UIPlacementFormFactor = this.backgroundFoldFormFactor): boolean {
+  sidebarThreeColumnEnabled(formFactor: UIPlacementFormFactor): boolean {
     return isSidebarThreeColumnActive(
       this.publicPlacementRead,
       formFactor,

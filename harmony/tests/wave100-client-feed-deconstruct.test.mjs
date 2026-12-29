@@ -61,7 +61,7 @@ test('Wave 100: observable façades retain their trace, public API and export fi
     'ClientModel.canEditSidebarVisibilityV2(): boolean {',
     'ClientModel.setSidebarEnabled(key: string, enabled: boolean): Promise<boolean> {',
     'ClientModel.resetSidebarVisibility(): Promise<boolean> {',
-    'ClientModel.placementRegionActionVisible(regionId: string, id: string): boolean {',
+    'ClientModel.placementRegionActionVisible(formFactor: UIPlacementFormFactor, regionId: string, id: string): boolean {',
     'ClientModel.async applyOverallRecommendation(plan: UIPlacementPlan | undefined, selectedKeys: readonly string[]): Promise<UIPlacementOverallOutcome> {',
     'ClientModel.async undoPublicProtectedPlacement(): Promise<UIPlacementUndoOutcome> {',
     'ClientModel.routinesBackgroundSeenAt(managerId: string = \'\'): string {',
@@ -71,7 +71,7 @@ test('Wave 100: observable façades retain their trace, public API and export fi
   ], ['  @Trace taskChangeRevision: number = 0;', '  @Trace revisionItemsVersion: number = 0;']), [
     [214, '8c7ac481a7ad09b80d69191b0d5d86dd7df6a012da15db2a1cb57c1a3cedd38a'],
     // Wave 108/110: modelQueue, scoped forward staging/quarantine/recovery/receipts, durable async useDemo.
-    [464, 'fa2ed27fd6844ba81050fd420d24d87f47f5700f131fff204272c0f0ce1f56a9'],
+    [464, '0305c6f4f222152da0f06ff7b6a9d722b6d2c46b14d656be9dc0712229c2d213'],
     [6, '2cb024e78ef1fae85bdba27cc4d2f9522e75a6e7942e7b4a2f61d5d91799966f']
   ]);
   assert.deepEqual(declarations(feed, [

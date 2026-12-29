@@ -13,6 +13,7 @@ import { Symbols } from '../design/Symbols';
 import { PhoneStyle } from '../design/PhoneStyle';
 import { ComputerScreenPage } from '../components/ComputerScreenPage';
 import { MachineDirectory } from '../components/MachineDirectory';
+import type { UIPlacementFormFactor } from '../core/UIPlacementProjection';
 import { WorkspacePlacementTabs } from '../components/WorkspacePlacementTabs';
 import { SessionTools } from '../components/SessionTools';
 import { SessionWorkspace } from '../models/SessionWorkspace';
@@ -311,6 +312,7 @@ export struct IndexManagerChoiceRow {
 @ComponentV2
 export struct IndexPhoneMachineDirectoryHost {
   @Require @Param model: ClientModel;
+  @Require @Param placementFormFactor: UIPlacementFormFactor;
   @Param selected: ResourceRow | undefined = undefined;
   @Param active: boolean = false;
   @Event onMachine: (row: ResourceRow) => void = (_row: ResourceRow) => {};
@@ -325,6 +327,7 @@ export struct IndexPhoneMachineDirectoryHost {
   build() {
     MachineDirectory({
       model: this.model,
+      placementFormFactor: this.placementFormFactor,
       selected: this.selected,
       settingsScope: true,
       settingsHeading: !this.selected,

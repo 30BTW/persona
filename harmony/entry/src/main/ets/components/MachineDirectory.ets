@@ -20,6 +20,7 @@ import { DashboardPoint, MachineAgent, MachineAlert, MachineReading, formatGpuPe
   machineConcern, machineAgentTimeBeside, machineGpus, machineKey, machineOnline, machinePending, machinePercent, machineTokens, machineTokenTotal,
   dashboardLabelTicks, dashboardTickLeft, machineTrace, machineAvatarSymbol, osFamily, percentOf } from '../models/MachineDashboard';
 import type { MachineGpuReading, MachineProblem } from '../models/MachineDashboard';
+import type { UIPlacementFormFactor } from '../core/UIPlacementProjection';
 import { nativeEnvironment } from '../platform/NativeEnvironment';
 import { MachineChart } from './MachineChart';
 import { MachineLimitSheet } from './MachineLimitSheet';
@@ -166,6 +167,7 @@ export struct MachineDirectory {
   @Local private paneWidth: number = 0;
   @Local private agentContentWidth: number = 0;
   @Require @Param model: ClientModel;
+  @Require @Param placementFormFactor: UIPlacementFormFactor;
   @Param active: boolean = true;
   @Param settingsScope: boolean = false;
   @Param settingsHeading: boolean = false;
@@ -1174,6 +1176,7 @@ export struct MachineDirectory {
               MachineRemoveSection({
                 model: this.model.directoryOwnerFor(this.cards[0].row) || this.model,
                 machine: this.cards[0].row,
+                placementFormFactor: this.placementFormFactor,
                 onRemoved: (machineId: string): void => {
                   this.onRemoved(machineId);
                 }
