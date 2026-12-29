@@ -76,6 +76,7 @@
   "cannot_next_step_dev": "Install an official release build on the computer running the Persona server to enable automatic updates.",
   "cannot_next_step_dev_or_switch": "Install an official release build to enable automatic updates, or switch to Web development above.",
   "cannot_next_step_web_dev": "Update hub.json on the computer running the Persona server and restart, or switch to Release or Beta above.",
+  "cannot_next_step_beta": "Remove any custom update.url from hub.json and restart the Persona server to use the official GitHub Beta feed, or switch to another update source above.",
   "source_behind_title": "Update source may have stopped",
   "unchecked": "Check for updates to see the latest version from this source.",
   "auto_footer": "When on, a new version installs itself once the assistant and all agents are idle, then sends a notification.",

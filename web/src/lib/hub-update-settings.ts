@@ -203,6 +203,7 @@ function cannotUpdateNextStep(s: Pick<HubUpdateStatus, "channel" | "source" | "d
   if (s.channel === "dev") {
     return t(canSwitch ? "settings-hubsettings.cannot_next_step_dev_or_switch" : "settings-hubsettings.cannot_next_step_dev");
   }
+  if (s.source === "beta") return t("settings-hubsettings.cannot_next_step_beta");
   return t(canSwitch ? "settings-hubsettings.cannot_next_step_source_or_switch" : "settings-hubsettings.cannot_next_step_config");
 }
 
@@ -216,9 +217,13 @@ export function latestWarning(s: HubUpdateStatus): string | null {
 }
 
 /** The line in place of "Up to date" when the update source looks stopped (`source_behind`, docs/operations/hub-update.md
- *  "Update source"): it names the source and where it came from, and hub.json's update.url, which sets another. */
+ *  "Update source"): for Release it names hub.json's update.url; for Beta it never suggests overriding update.url because
+ *  the official Beta channel rejects custom update.url values. */
 export function sourceBehindWarning(s: HubUpdateStatus): string | null {
   if (!s.source_behind || !s.latest || !s.update_url) return null;
+  if (s.source === "beta") {
+    return t("lib-hub-update.warning_source_behind_beta", { url: s.update_url, version: s.latest.version });
+  }
   const from = t(s.update_url_from === "hub.json" ? "lib-hub-update.source_from_config" : "lib-hub-update.source_from_build");
   return t("lib-hub-update.warning_source_behind", { url: s.update_url, from, version: s.latest.version });
 }

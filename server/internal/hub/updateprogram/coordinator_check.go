@@ -237,6 +237,12 @@ func (u *coordinator) noteBehind(src Source, m *update.Manifest) {
 	if src.From == UpdateFromConfig {
 		from = "hub.json update.url"
 	}
+	if m.Channel == update.ChannelBeta {
+		u.hub.Logf("update: the beta update source %s (%s) has nothing newer than %s (build %d), older than this hub's %s: "+
+			"the beta-channel pointer has not been promoted past this build yet; wait for promotion or switch to Release (docs/operations/hub-update.md \"Beta updates (opt-in)\")",
+			src.URL, from, m.Version, m.Build, u.hub.Version())
+		return
+	}
 	u.hub.Logf("update: the update source %s (%s) has nothing newer than %s (build %d), older than this hub's %s: it looks stopped, "+
 		"so neither this hub nor its phones get updates from it; hub.json update.url sets another (docs/operations/hub-update.md \"Update source\")",
 		src.URL, from, m.Version, m.Build, u.hub.Version())

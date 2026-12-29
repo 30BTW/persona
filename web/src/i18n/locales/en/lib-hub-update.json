@@ -19,6 +19,7 @@
   "warning_bad": "This version failed to start last time and was rolled back. Auto-update won't install it again.",
   "warning_held": "Auto-update won't install this version: {why}. If it looks fine, update manually.",
   "warning_source_behind": "The update source {url} ({from}) has nothing newer than {version}, which is older than this Persona server, so it looks stopped. Set update.url in hub.json to another source.",
+  "warning_source_behind_beta": "The official Beta feed {url} has nothing newer than {version}, which is older than this Persona server. Wait for a newer Beta build to be promoted, or switch to Release.",
   "source_from_build": "built in",
   "source_from_config": "hub.json update.url",
   "new_image": "New image {version}",

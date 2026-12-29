@@ -169,6 +169,26 @@ describe("Persona server update", () => {
     expect(sourceBehindWarning(hub({ source_behind: true }))).toBeNull(); // nothing to name
     const stopped = hub({ ...site, build: 202611141806, source_behind: true });
     expect(updateView(stopped)).toEqual({ kind: "source_behind", warning: sourceBehindWarning(stopped) });
+
+    const betaStopped = hub({
+      source: "beta",
+      version: "0.29.0-beta.1",
+      build: 202612281652,
+      latest: { version: "0.25.0-beta.3", build: 202612221701, newer: false, bad: false },
+      update_url: "https://github.com/nwverse/persona/releases/download/beta-channel",
+      update_url_from: "build",
+      source_behind: true,
+    });
+    const betaWarning = sourceBehindWarning(betaStopped);
+    expect(betaWarning).toContain("https://github.com/nwverse/persona/releases/download/beta-channel");
+    expect(betaWarning).toContain("0.25.0-beta.3");
+    expect(betaWarning).not.toContain("update.url");
+    expect(betaWarning).not.toContain("hub.json");
+    expect(updateView(betaStopped)).toEqual({ kind: "source_behind", warning: betaWarning });
+    // Even when a check error disables the idle beta guidance branch, the fallback guidance must not suggest update.url.
+    const betaStoppedWithError = updateGuidance({ ...betaStopped, error: "network timeout" });
+    expect(betaStoppedWithError).toMatchObject({ tone: "caution", body: betaWarning });
+    expect(betaStoppedWithError?.body).not.toContain("update.url");
   });
 
   it("tells a Docker hub what to run", () => {
@@ -272,6 +292,15 @@ describe("Persona server update", () => {
       why_not: "开发版更新需要 Linux 或 macOS 上的 Persona 服务器。",
     }));
     expect(webDevCannot?.nextStep).toContain("发布版");
+
+    const betaCannot = updateGuidance(hub({
+      can_update: false,
+      source: "beta",
+      why_not: "Beta 更新需要官方 GitHub 发布源和有效的 Beta 清单；当前更新来源保持不变",
+    }));
+    expect(betaCannot).toMatchObject({ tone: "caution" });
+    expect(betaCannot?.nextStep).toBe(t("settings-hubsettings.cannot_next_step_beta"));
+    expect(betaCannot?.nextStep).toContain("移除");
 
     const fallbackCannot = updateGuidance(hub({ can_update: false, why_not: undefined }));
     expect(fallbackCannot?.body).toBe("此 Persona 服务器不支持自动更新。");

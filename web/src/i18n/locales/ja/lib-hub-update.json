@@ -18,6 +18,7 @@
   "warning_bad": "このバージョンは前回インストール後に起動できず、ロールバックされました。自動更新では再インストールされません。",
   "warning_held": "自動更新ではこのバージョンをインストールしません：{why}。問題がなければ手動で更新できます。",
   "warning_source_behind": "更新元 {url}（{from}）の最新は {version} で、この Persona サーバーより古いため、更新が止まっているようです。hub.json の update.url で別の更新元を指定してください。",
+  "warning_source_behind_beta": "公式 Beta 更新元 {url} の最新は {version} で、この Persona サーバーより古い状態です。新しい Beta ビルドが配信されるまで待つか、「リリース版」に切り替えてください。",
   "source_from_build": "ビルド時に設定",
   "source_from_config": "hub.json の update.url",
   "new_image": "新しいイメージ {version}",

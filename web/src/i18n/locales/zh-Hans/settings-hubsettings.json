@@ -76,6 +76,7 @@
   "cannot_next_step_dev": "请在运行 Persona 服务器的电脑上安装官方发布版本以启用自动更新。",
   "cannot_next_step_dev_or_switch": "请安装官方发布版本以启用自动更新，或切换到上方的「Web 开发版」。",
   "cannot_next_step_web_dev": "请在运行 Persona 服务器的电脑上更新 hub.json 并重启，或切换到上方的「发布版」或「Beta（预发布）」。",
+  "cannot_next_step_beta": "请从 hub.json 中移除自定义 update.url 并重启 Persona 服务器以使用官方 GitHub Beta 更新源，或在上方切换到其他更新来源。",
   "source_behind_title": "更新来源可能已停止更新",
   "unchecked": "检查更新后即可查看此来源的最新版本。",
   "auto_footer": "开启后，有新版本时系统会在助手与所有 Agent 空闲时自动安装，并在完成后发送通知。",

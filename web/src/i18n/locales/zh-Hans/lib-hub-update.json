@@ -18,6 +18,7 @@
   "warning_bad": "该版本上次安装后未能正常启动，已自动回滚；自动更新不会再次安装此版本。",
   "warning_held": "自动更新不会安装此版本：{why}。若确认无误，你可以手动更新。",
   "warning_source_behind": "更新源 {url}（{from}）的最新版本仅为 {version}，低于当前 Persona 服务器版本，可能已停止更新。请在 hub.json 中修改 update.url 以更换更新源。",
+  "warning_source_behind_beta": "官方 Beta 更新源 {url} 的最新版本仅为 {version}，低于当前 Persona 服务器版本。请等待官方推送更新的 Beta 版本，或切回「发布版」。",
   "source_from_build": "编译时写入",
   "source_from_config": "hub.json 的 update.url",
   "new_image": "新镜像 {version}",

@@ -96,6 +96,7 @@ func BuildStatusView(in ViewInput) StatusView {
 	}
 	v.Development = dv
 	developmentLocked := in.Settings.Source == "web-dev"
+	var betaSourceErr error
 	if developmentLocked {
 		v.Source, v.CanUpdate, v.Auto, v.AutoNotice = "web-dev", in.DevelopmentAvailable(), in.Settings.DevelopmentAuto, false
 	} else {
@@ -105,6 +106,7 @@ func BuildStatusView(in ViewInput) StatusView {
 			if err == nil {
 				v.UpdateURL = selected.URL
 			} else {
+				betaSourceErr = err
 				v.UpdateURL, v.UpdateFrom, v.CanUpdate, v.Auto = "", "", false, false
 			}
 		}
@@ -117,6 +119,8 @@ func BuildStatusView(in ViewInput) StatusView {
 		if v.Why == "" {
 			v.Why = in.Text("err_development_config")
 		}
+	} else if !v.CanUpdate && selfUpdates && betaSourceErr != nil {
+		v.Why = in.Text("err_beta_channel")
 	} else if !v.CanUpdate {
 		v.Why = in.WhyNot()
 	}
