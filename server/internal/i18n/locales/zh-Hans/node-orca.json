@@ -19,6 +19,8 @@
   "item_needs_you": "事项 #{number} 需要你处理：{title}",
   "item_done": "事项 #{number} 已完成：{title}",
   "item_canceled": "事项 #{number} 已取消：{title}",
+  "reply_failed": "回复未发送，请重试。",
+  "reply_unknown": "无法确认回复是否已发送，请先查看对话再决定是否重试。",
   "too_large": "对话的这一部分太大，无法显示",
   "history_lost": "这个对话有一部分历史没能载入",
   "moved_on": "这个对话已在新的对话里继续"

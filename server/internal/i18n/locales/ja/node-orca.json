@@ -19,6 +19,8 @@
   "item_needs_you": "項目#{number}はあなたの対応が必要です：{title}",
   "item_done": "項目#{number}が完了しました：{title}",
   "item_canceled": "項目#{number}をキャンセルしました：{title}",
+  "reply_failed": "返信を送信できませんでした。もう一度お試しください。",
+  "reply_unknown": "返信が届いたか確認できません。再送する前にチャットを確認してください。",
   "too_large": "チャットのこの部分は大きすぎるため表示できません",
   "history_lost": "このチャットの履歴の一部を読み込めませんでした",
   "moved_on": "このチャットは新しいチャットに続いています"

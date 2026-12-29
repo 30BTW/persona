@@ -1,5 +1,11 @@
 # Lessons: Claude Code, Codex, and herdr
 
+## A waiting Orca chat can have no blocking requests (#48553)
+
+Check the main agent's state alongside the journal. A Codex asynchronous question leaves the turn running and
+can sit several pages behind newer tool calls. Test a live structured block, a later owner reply and a dismissal
+that changes only the waiting state. Keep the owner's quoted reply separate from approvals restricted to Orca.
+
 ## A partial Cursor login line can follow a ready composer (#39457)
 
 Cursor can leave its composer text in the PTY output before drawing a login prompt. A quiet period can end after

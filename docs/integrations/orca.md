@@ -454,6 +454,25 @@ request by stopping the turn and sending text (#41220; code: `server/internal/no
 - **Live checks.** Verified against isolated Orca 1.4.322 and 1.4.319 with the ACP stand-in agent
   (`TestOrcaIsolatedChatAnswers` in `server/internal/node/agentexec/termhost/orcahost/answers_iso_test.go`).
 
+### Codex questions answered by message (#48553)
+
+For people following a native Codex chat in Persona, the standard question card accepts choices and written replies
+even while Codex keeps working. Orca 1.4.324 reports the main agent as `waiting` and leaves `currentRequests` empty.
+The bridge reads the newest `request_user_input_async` block in an assistant message, looking back past tools and
+narration up to the usual 2,000-row limit. It stops at an owner message or interruption. A blocking request takes
+precedence and keeps its existing answer restrictions. Prose alone never opens a card.
+
+The card uses the owner-only `orcaitem_` namespace because Orca receives the reply as the user's words. The journal
+epoch, message, call and questions identify it across refreshes. Rewriting the same message with unchanged choices
+keeps the card. Answering in Orca or choosing **Not now** there withdraws it. Before sending, the bridge checks the
+question against the journal, pending requests, queued replies and live session again. Orca's message API has no
+atomic check of the question revision. Each explicit submission uses a stable operation ID, and an uncertain result
+prompts the user to check the chat before retrying.
+
+Orca quotes each title on one line, followed by a blank line and the person's answer. The bridge sends these pairs
+in order as one `agentSession.send` message. Orca can give it to the running turn or queue it. The bridge never stops
+the turn to deliver it. Blocking questions, approvals and plan reviews still use the request API described above.
+
 ### What Orca writes around a message (#41190)
 
 Orca gives an agent it runs as a chat every message in one text with its own words around it. Read as typed, all of it was the owner's bubble, a scheduled run and
@@ -527,8 +546,8 @@ A chat whose content is Orca's journal (below) follows the same rules: `rowInput
 - **Who wrote a user row** (`journal_writers.go`). `rowInput` combines Orca's row marks with `transcript.ReadOrcaInput` on the text, taking Orca's envelopes and front context off (a line holding only context makes no item). Orca marks a row nobody typed: `origin` and `automationRun` (a scheduled task: `source` with its name), `from` (another agent: `from` with its name), `asker` (someone in a chat app). Either side is enough to rule out the owner: a row is the owner's only when both the row marks and the text leave it so, because words taken for the owner's can settle a decision. When both name someone else, a schedule or specific sender on the row wins, while a row that only says "not the owner" gives way to a more specific sender or source in the text. A compaction Orca ran on its own is not a message. `typedBy` is no such mark: Orca records what Persona sends as typed by an agent (`by: "agent"`, any caller of the local socket), and `own: false` only says that the device is signed in to another Orca account than this computer, which is often the owner's own.
 - **Quiet ends** (`journal_end.go`). A reply whose text blocks hold only `NO_REPLY` (with no pictures or inline pages) becomes a `codex_heartbeat_quiet` item, and the marker beside words or inline pages is dropped (`replyWords`, `itemWriter.reply`). For a chat at rest without a local Claude transcript, `Bridge.putEnd` reads back from the journal's end (20 rows first, up to 2,000) once per finished turn, cached by the row's `updatedAt` (retried after `orcaHeadRetry` on failure). A turn's last words decide: words on the way in a quiet turn do not stand, `reply-boundary` starts a new reply within a turn, and a turn that ended without a word is not quiet unless it was a command (such as Orca's idle compaction) or has only begun. On a quiet end, the row carries `quiet_end`, `said_at`, `last_text` (what the agent said or showed last outside quiet turns) and `asks` / `asks_read` (empty when the owner wrote since).
 - A row with `agentId` is a subagent's own and is left out. User pictures (`image-ref`) become lazy `image` items carrying the row's and envelope's provenance (skipping paths already listed in `<attached_images>` so a picture never shows twice), and `session.image` serves their bytes from local paths, `file://` URLs or inline `data:` URLs. Assistant `image-ref` blocks are not shown yet.
-- The fake runtime answers from `orcarttest.Journal`, which keeps these rules. Tool calls as blocks of a message, an older form, are still read; Codex's `request_user_input_async` is one, and is left out because
-  the text beside it says the question.
+- The fake runtime answers from `orcarttest.Journal`, which keeps these rules. Tool calls as blocks of a message, an older form, are still read; Codex's `request_user_input_async` block stays out of the tool list.
+  Its text stays in the conversation and its live choices appear in the pending area (#48553).
 
 ### An open chat (#41424)
 

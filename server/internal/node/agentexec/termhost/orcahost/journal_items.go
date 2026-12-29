@@ -152,8 +152,8 @@ func (w *itemWriter) message(body orcart.JournalBody) {
 	}
 }
 
-// codexAsyncQuestion is a question Codex asks without waiting. The reply it is a block of says the question and its
-// choices in words, as it does in a Codex terminal's chat; as a call it would never get a result.
+// codexAsyncQuestion is a question Codex asks without waiting. The journal keeps the accompanying words.
+// async_questions.go presents the live question separately. No tool result follows this block.
 const codexAsyncQuestion = "request_user_input_async"
 
 // words is one text block of a message.

@@ -19,6 +19,8 @@
   "item_needs_you": "Item #{number} needs you: {title}",
   "item_done": "Item #{number} is done: {title}",
   "item_canceled": "Item #{number} was canceled: {title}",
+  "reply_failed": "Your reply wasn’t sent. Please try again.",
+  "reply_unknown": "Your reply may have been sent. Check the chat before trying again.",
   "too_large": "This part of the chat is too large to show",
   "history_lost": "Part of this chat’s history couldn’t be loaded",
   "moved_on": "This chat continues in a new one"
