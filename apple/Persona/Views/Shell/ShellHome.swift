@@ -1,11 +1,35 @@
 import BeautifulUI
 import SwiftUI
 
-/// A new conversation in the shell uses the shared `AssistantWelcome`:
-/// greeting, what Persona can reach, things to ask), and over the composer what needs the user right now — agents
-/// waiting on them and the inbox's Needs You — one quiet line each, as many as fit under the welcome's first two rows of things
-/// to ask (`NeedsRoom`). While the conversation spins up, the first message and a typing line so the send feels instant.
-struct ShellHome: View {
+/// Pure testable presentation configuration shared by `ShellHome` (iPhone / unfolded Duo) and `AssistantHome`
+/// (iPad / Mac / Vision Pro) so both new-conversation surfaces share one scroll, safe-area inset, fade, error,
+/// and readiness composition without behavioral drift.
+nonisolated struct NewConversationHomeLayout: Equatable, Sendable {
+    enum Mode: Equatable, Sendable {
+        case shell
+        case assistant
+    }
+
+    /// How far the welcome fades out above the bottom stack instead of ending in a hard edge.
+    static let fade = Theme.Space.xl
+
+    var mode: Mode
+
+    var isShell: Bool { mode == .shell }
+    var welcomeCardRows: Int? { isShell ? 2 : nil }
+    var welcomeHorizontalPadding: CGFloat { isShell ? Theme.Space.l : Theme.Space.xl }
+    var welcomeBottomPadding: CGFloat { isShell ? 0 : Theme.Space.xl }
+    var showsTabBarNotice: Bool { isShell }
+    var showsNeedsYou: Bool { isShell }
+    var showsErrorBeforePending: Bool { isShell }
+    var tracksMentionAndNeedsRoom: Bool { isShell }
+
+    static let shell = NewConversationHomeLayout(mode: .shell)
+    static let assistant = NewConversationHomeLayout(mode: .assistant)
+}
+
+/// Shared new-conversation home container backing both `ShellHome` and `AssistantHome`.
+struct NewConversationHome<FallbackComposer: View>: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var typeSize
     /// iPhone Duo's bars down the side: the top bar is the side rail, and the page's top is free.
@@ -16,6 +40,242 @@ struct ShellHome: View {
     #if os(iOS)
     @Environment(\.duoExpandedSafeBottom) private var duoExpandedSafeBottom
     #endif
+    let layout: NewConversationHomeLayout
+    var pending: PendingStart?
+    var error: String?
+    /// Clear context (#5100): the same composer, an empty middle. Not the centered new-chat page.
+    var cleared = false
+    @Binding var launcher: String?
+    /// The model picked under `launcher` (#11472).
+    @Binding var launcherModel: String?
+    @Binding var mode: String
+    @Binding var effort: String
+    var openInbox: ((InboxItem) -> Void)? = nil
+    var onTokenUsage: (() -> Void)? = nil
+    var resend: () -> Void = {}
+    var delete: () -> Void = {}
+    /// The composer's phone icon opens the conversation for a call (docs/assistant/voice.md 6.14).
+    var call: StarterCall? = nil
+    var send: (String, [ImagePayload]) -> Void
+    var welcomeSend: ((String, [ImagePayload]) -> Void)? = nil
+    var showsOpeningLine: Bool? = nil
+    var useFallbackComposer = false
+    @ViewBuilder var fallbackComposer: (_ blocked: Bool, _ gate: SendGate?) -> FallbackComposer
+    @State private var room = NeedsRoom()
+    @State private var route: ReadinessRoute?
+    /// The composer's @ list is open (#2319): Needs You steps aside for it.
+    @State private var mentionOpen = false
+    /// The page the @ list opens over: no more than 40% of it, nor more than it leaves besides the top bar and the
+    /// footer (`MentionMenu.cap`).
+    @State private var listRoom = PageMentionRoom()
+
+    /// A start under way on Persona's page (a call's too, `AssistantStarts`): nothing else starts until it settles.
+    private var starting: Bool { model.assistantStarts.busy(model.api?.group ?? "") }
+
+    /// Nothing can be sent: a first message is spinning up, a call's start is under way (`starting`), or the manager
+    /// the page shows is offline.
+    private var blocked: Bool { pending != nil || starting || model.assistantManagerOffline != nil }
+
+    /// What the page leaves free at its top for the bar.
+    private var topRoom: CGFloat {
+        layout.isShell ? AssistantTopBar.room(railEdge) - statusRow.lift : AssistantTopBar.height
+    }
+
+    private var footerSurface: Color {
+        layout.isShell ? Theme.pageBackground : Theme.groupedPage
+    }
+
+    /// What the page shows: the start error, or under `-showHomeState error` a sample one on shell (screenshots).
+    private var shownError: String? {
+        #if DEBUG
+        if layout.isShell, UserDefaults.standard.string(forKey: "showHomeState") == "error" {
+            return "没能开始对话：hub 没有回应（请求超时）" // i18n-ignore
+        }
+        #endif
+        return error
+    }
+
+    private var duoLandscapeBottomClearance: CGFloat? {
+        #if os(iOS)
+        guard layout.isShell, let safeBottom = duoExpandedSafeBottom, !KeyboardState.shared.isUp else { return nil }
+        return DuoExpandedBottomLayout.restingBottomClearance(windowSafeBottom: safeBottom)
+        #else
+        return nil
+        #endif
+    }
+
+    private var footerBottomPadding: CGFloat {
+        if layout.isShell {
+            return DuoExpandedBottomLayout.chatFooterBottomPadding(
+                duoLandscapeClearance: duoLandscapeBottomClearance,
+                composerTyping: false
+            )
+        }
+        return Theme.Space.s
+    }
+
+    var body: some View {
+        homeScroll()
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                homeFooter()
+            }
+            #if os(iOS)
+            .ignoresSafeArea(.container, edges: duoLandscapeBottomClearance != nil ? .bottom : [])
+            #endif
+            .keepsHeightUnderUndockedKeyboard() // the composer stays at the bottom under a floating keyboard (#2565)
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+                guard layout.tracksMentionAndNeedsRoom else { return }
+                room.pageAtRest(size)
+                if abs(listRoom.mentionPage - size.height) >= 1 { listRoom.mentionPage = size.height }
+            }
+            .onChange(of: topRoom, initial: true) { _, top in
+                if layout.tracksMentionAndNeedsRoom { listRoom.mentionReserved = top }
+            }
+            .navigationTitle(layout.isShell ? model.assistantShownName : "Persona")
+            .task(id: launcher) { if pending == nil { await model.warmAssistant(launcher: launcher) } }
+            .modifier(ReadinessRefresh())
+            .readinessSheets($route)
+            .stackSegment()
+    }
+
+    @inline(never) private func homeScroll() -> AnyView {
+        let chatLayout = ChatLayout(on: true, reading: shell?.phoneChats == true)
+        let bottomMargin: CGFloat = pending == nil
+            ? NewConversationHomeLayout.fade
+            : (layout.isShell ? ChatView.newestGap(for: chatLayout) : ChatView.newestGap)
+        let scroll = ScrollView {
+            if let pending {
+                FirstMessagePending(
+                    pending: pending,
+                    name: model.assistantShownName,
+                    shell: layout.isShell,
+                    resendable: !starting,
+                    resend: resend,
+                    delete: delete
+                )
+                // The page's height inside its margins, the message at its bottom (a long one runs up out of it, as the
+                // chat shows its newest end).
+                .containerRelativeFrame(.vertical, alignment: .bottom)
+            } else if cleared {
+                Color.clear
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .accessibilityIdentifier("main-cleared")
+            } else {
+                VStack(alignment: .leading, spacing: Theme.Space.xl) {
+                    // Its errors stay over the composer, where the send was.
+                    AssistantWelcome(
+                        send: welcomeSend ?? send,
+                        openHelp: { route = .help($0, machine: nil) },
+                        onTokenUsage: onTokenUsage,
+                        cardRows: layout.welcomeCardRows
+                    )
+                    .disabled(starting) // its suggestions start a conversation too
+                }
+                .padding(.horizontal, layout.welcomeHorizontalPadding)
+                .padding(.bottom, layout.welcomeBottomPadding)
+                .frame(maxWidth: ChatView.readableWidth)
+                .frame(maxWidth: .infinity)
+            }
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .dismissesKeyboardOnTap()
+        .contentMargins(.top, topRoom, for: .scrollContent)
+        // Room to scroll the last things to ask clear of the fade.
+        .contentMargins(.bottom, bottomMargin, for: .scrollContent)
+        if layout.isShell {
+            return scroll
+                .onPreferenceChange(WelcomeFold.self) { room.fold = $0 }
+                .background(Theme.pageBackground.ignoresSafeArea())
+                .stackSegment()
+        } else {
+            return scroll
+                .themedGroupedPage()
+                .stackSegment()
+        }
+    }
+
+    @inline(never) private func homeFooter() -> AnyView {
+        let showError = layout.showsErrorBeforePending
+            ? (pending == nil || pending?.failed != nil)
+            : (pending?.failed != nil)
+        let gate = model.readinessGate(route: $route)
+        return VStack(alignment: .leading, spacing: Theme.Space.m) {
+            // On the welcome (shell) and under a failed first message (#1368): why it failed, what to do about it.
+            if showError, let error = shownError {
+                StartErrorNote(text: error)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                        if layout.tracksMentionAndNeedsRoom { room.error = $0 }
+                    }
+            }
+            if pending == nil || pending?.failed != nil {
+                VStack(spacing: Theme.Space.m) {
+                    if layout.showsTabBarNotice {
+                        TabBarNotice() // where the navigation went, the first time the places are along the foot (#24480)
+                    }
+                    PushHealthNotice(group: model.hub?.group ?? "")
+                    ReadinessHomeCard(route: $route)
+                }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                    if layout.tracksMentionAndNeedsRoom { room.card = $0 }
+                }
+                .onDisappear { if layout.tracksMentionAndNeedsRoom { room.card = 0 } }
+            }
+            if layout.showsNeedsYou, let openInbox, pending == nil, !mentionOpen, !cleared {
+                ShellNeedsYou(maxHeight: room.needs(withError: shownError != nil, top: topRoom), openInbox: openInbox).shellScaled()
+            }
+            // A call's start holds the page (the call was hung up, or minimised): say why it waits (#31254).
+            if showsOpeningLine ?? StarterOpeningLine.shows(starting: starting, pending: pending != nil, call: call, voice: model.voice) {
+                StarterOpeningLine()
+            }
+            if let m = model.assistantManagerOffline { ManagerOfflineNote(manager: m) }
+            if useFallbackComposer {
+                fallbackComposer(blocked, gate)
+            } else {
+                StarterComposer(
+                    disabled: blocked,
+                    shell: StarterComposer.ShellModes(launcher: $launcher, launcherModel: $launcherModel, mode: $mode, effort: $effort),
+                    gate: gate,
+                    offersClear: cleared && pending == nil,
+                    call: call,
+                    send: send
+                )
+                .environment(\.phoneChatComposer, layout.isShell && shell?.phoneChats == true)
+                .environment(\.mentionRoom, listRoom)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                    if layout.tracksMentionAndNeedsRoom { room.composerAtRest($0, typeSize: typeSize) }
+                }
+                .onPreferenceChange(MentionMenuOpen.self) { open in
+                    guard layout.tracksMentionAndNeedsRoom else { return }
+                    withAnimation(Theme.Motion.standard) { mentionOpen = open }
+                }
+            }
+        }
+        .padding(.horizontal, layout.isShell && shell?.phoneChats == true ? Theme.PhoneChats.inset : Theme.Space.m)
+        .padding(.bottom, footerBottomPadding)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
+            if layout.tracksMentionAndNeedsRoom, abs(listRoom.mentionFooter - h) >= 1 { listRoom.mentionFooter = h }
+        }
+        .frame(maxWidth: ChatView.readableWidth)
+        .frame(maxWidth: .infinity)
+        // The welcome reaches down here: back what needs the user and the field with the page, or the cards read
+        // through them; above them the welcome fades out (a hard edge cut the cards in two).
+        .background(alignment: .top) {
+            LinearGradient(colors: [footerSurface.opacity(0), footerSurface], startPoint: .top, endPoint: .bottom)
+                .frame(height: NewConversationHomeLayout.fade)
+                .offset(y: -NewConversationHomeLayout.fade)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+        .background(footerSurface.ignoresSafeArea(edges: .bottom))
+        .stackSegment()
+    }
+}
+
+/// A new conversation in the shell uses the shared `AssistantWelcome`:
+/// greeting, what Persona can reach, things to ask), and over the composer what needs the user right now — agents
+/// waiting on them and the inbox's Needs You — one quiet line each, as many as fit under the welcome's first two rows of things
+/// to ask (`NeedsRoom`). While the conversation spins up, the first message and a typing line so the send feels instant.
+struct ShellHome: View {
     var pending: PendingStart?
     var error: String?
     /// Clear context (#5100): the same composer, an empty middle. Not the centered new-chat page.
@@ -32,146 +292,26 @@ struct ShellHome: View {
     /// The composer's phone icon opens the conversation for a call (docs/assistant/voice.md 6.14).
     var call: StarterCall? = nil
     var send: (String, [ImagePayload]) -> Void
-    @State private var room = NeedsRoom()
-    @State private var route: ReadinessRoute?
-    /// The composer's @ list is open (#2319): Needs You steps aside for it.
-    @State private var mentionOpen = false
-    /// The page the @ list opens over: no more than 40% of it, nor more than it leaves besides the top bar and the
-    /// footer (`MentionMenu.cap`).
-    @State private var listRoom = PageMentionRoom()
-
-    /// A start under way on Persona's page (a call's too, `AssistantStarts`): nothing else starts until it settles.
-    private var starting: Bool { model.assistantStarts.busy(model.api?.group ?? "") }
-
-    /// What the page leaves free at its top for the bar.
-    private var topRoom: CGFloat { AssistantTopBar.room(railEdge) - statusRow.lift }
-
-    /// How far the welcome fades out over Needs You and the composer, rather than being cut off at their edge.
-    fileprivate static let fade = Theme.Space.xl
-
-    /// What the page shows: the start error, or under `-showHomeState error` a sample one (screenshots).
-    private var shownError: String? {
-        #if DEBUG
-        if UserDefaults.standard.string(forKey: "showHomeState") == "error" { return "没能开始对话：hub 没有回应（请求超时）" } // i18n-ignore
-        #endif
-        return error
-    }
-
-    private var duoLandscapeBottomClearance: CGFloat? {
-        #if os(iOS)
-        guard let safeBottom = duoExpandedSafeBottom, !KeyboardState.shared.isUp else { return nil }
-        return DuoExpandedBottomLayout.restingBottomClearance(windowSafeBottom: safeBottom)
-        #else
-        return nil
-        #endif
-    }
 
     var body: some View {
-        homeScroll()
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                homeFooter()
-            }
-            #if os(iOS)
-            .ignoresSafeArea(.container, edges: duoLandscapeBottomClearance != nil ? .bottom : [])
-            #endif
-            .keepsHeightUnderUndockedKeyboard() // the composer stays at the bottom under a floating keyboard (#2565)
-            .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
-                room.pageAtRest(size)
-                if abs(listRoom.mentionPage - size.height) >= 1 { listRoom.mentionPage = size.height }
-            }
-            .onChange(of: topRoom, initial: true) { _, top in listRoom.mentionReserved = top }
-            .navigationTitle(model.assistantShownName)
-            .task(id: launcher) { if pending == nil { await model.warmAssistant(launcher: launcher) } }
-            .modifier(ReadinessRefresh())
-            .readinessSheets($route)
-            .stackSegment()
-    }
-
-    @inline(never) private func homeScroll() -> AnyView {
-        let layout = ChatLayout(on: true, reading: shell?.phoneChats == true)
-        return ScrollView {
-            if let pending {
-                FirstMessagePending(pending: pending, name: model.assistantShownName, shell: true, resendable: !starting, resend: resend, delete: delete)
-                    // The page's height inside its margins, the message at its bottom (a long one runs up out of it, as the
-                    // chat shows its newest end).
-                    .containerRelativeFrame(.vertical, alignment: .bottom)
-            } else if cleared {
-                Color.clear
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .accessibilityIdentifier("main-cleared")
-            } else {
-                VStack(alignment: .leading, spacing: Theme.Space.xl) {
-                    // Its errors stay over the composer, where the send was.
-                    AssistantWelcome(send: send, openHelp: { route = .help($0, machine: nil) }, onTokenUsage: onTokenUsage, cardRows: 2)
-                        .disabled(starting) // its suggestions start a conversation too
-                }
-                .padding(.horizontal, Theme.Space.l)
-                .frame(maxWidth: ChatView.readableWidth)
-                .frame(maxWidth: .infinity)
-            }
+        NewConversationHome(
+            layout: .shell,
+            pending: pending,
+            error: error,
+            cleared: cleared,
+            launcher: $launcher,
+            launcherModel: $launcherModel,
+            mode: $mode,
+            effort: $effort,
+            openInbox: openInbox,
+            onTokenUsage: onTokenUsage,
+            resend: resend,
+            delete: delete,
+            call: call,
+            send: send
+        ) { _, _ in
+            EmptyView()
         }
-        .scrollDismissesKeyboard(.interactively)
-        .dismissesKeyboardOnTap()
-        .contentMargins(.top, topRoom, for: .scrollContent)
-        // Room to scroll the last things to ask clear of the fade.
-        .contentMargins(.bottom, pending == nil ? Self.fade : ChatView.newestGap(for: layout), for: .scrollContent)
-        .onPreferenceChange(WelcomeFold.self) { room.fold = $0 }
-        .background(Theme.pageBackground.ignoresSafeArea())
-        .stackSegment()
-    }
-
-    @inline(never) private func homeFooter() -> AnyView {
-        VStack(alignment: .leading, spacing: Theme.Space.m) {
-            // On the welcome, and under a failed first message (#1368): why it failed, what to do about it.
-            if pending == nil || pending?.failed != nil {
-                if let error = shownError {
-                    StartErrorNote(text: error)
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { room.error = $0 }
-                }
-                VStack(spacing: Theme.Space.m) {
-                    TabBarNotice() // where the navigation went, the first time the places are along the foot (#24480)
-                    PushHealthNotice(group: model.hub?.group ?? "")
-                    ReadinessHomeCard(route: $route)
-                }
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { room.card = $0 }
-                .onDisappear { room.card = 0 }
-            }
-            if pending == nil, !mentionOpen, !cleared {
-                ShellNeedsYou(maxHeight: room.needs(withError: shownError != nil, top: topRoom), openInbox: openInbox).shellScaled()
-            }
-            // A call's start holds the page (the call was hung up, or minimised): say why it waits (#31254).
-            if StarterOpeningLine.shows(starting: starting, pending: pending != nil, call: call, voice: model.voice) {
-                StarterOpeningLine()
-            }
-            if let m = model.assistantManagerOffline { ManagerOfflineNote(manager: m) }
-            StarterComposer(disabled: pending != nil || starting || model.assistantManagerOffline != nil, shell: StarterComposer.ShellModes(launcher: $launcher, launcherModel: $launcherModel, mode: $mode, effort: $effort),
-                            gate: model.readinessGate(route: $route), offersClear: cleared && pending == nil, call: call, send: send)
-                .environment(\.phoneChatComposer, shell?.phoneChats == true)
-                .environment(\.mentionRoom, listRoom)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { room.composerAtRest($0, typeSize: typeSize) }
-                .onPreferenceChange(MentionMenuOpen.self) { open in withAnimation(Theme.Motion.standard) { mentionOpen = open } }
-        }
-        .padding(.horizontal, shell?.phoneChats == true ? Theme.PhoneChats.inset : Theme.Space.m)
-        .padding(.bottom, DuoExpandedBottomLayout.chatFooterBottomPadding(
-            duoLandscapeClearance: duoLandscapeBottomClearance,
-            composerTyping: false
-        ))
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
-            if abs(listRoom.mentionFooter - h) >= 1 { listRoom.mentionFooter = h }
-        }
-        .frame(maxWidth: ChatView.readableWidth)
-        .frame(maxWidth: .infinity)
-        // The welcome reaches down here: back what needs the user and the field with the page, or the cards read
-        // through them; above them the welcome fades out (a hard edge cut the cards in two).
-        .background(alignment: .top) {
-            LinearGradient(colors: [Theme.pageBackground.opacity(0), Theme.pageBackground], startPoint: .top, endPoint: .bottom)
-                .frame(height: Self.fade)
-                .offset(y: -Self.fade)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-        }
-        .background(Theme.pageBackground.ignoresSafeArea(edges: .bottom))
-        .stackSegment()
     }
 }
 
@@ -214,7 +354,7 @@ private struct NeedsRoom {
         guard page > 0, fold > 0, composer > 0 else { return .infinity }
         // Under it: the composer, the stack's spacing and bottom padding (ShellHome), the error and its spacing.
         let below = composer + Theme.Space.m + Theme.Space.s + (withError ? error + Theme.Space.m : 0) + (card > 0 ? card + Theme.Space.m : 0)
-        return page - top - fold - ShellHome.fade - below
+        return page - top - fold - NewConversationHomeLayout.fade - below
     }
 }
 

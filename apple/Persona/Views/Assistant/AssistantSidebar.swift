@@ -2082,11 +2082,7 @@ extension AssistantSidebar {
                     AssistantTopBar.circle(Theme.Icon.search, label: String(localized: "Search Chats [Assistant Sidebar 55c9e4]"), id: "assistant-sidebar-search", action: openSearch)
                 } else if !usesDrawerFooter {
                     Button(action: openSearch) {
-                        ThemedIcon(Theme.Icon.search)
-                            .font(Theme.Font.heading)
-                            .foregroundStyle(Color.primary)
-                            .scaledFrame(width: Theme.Size.avatarL, height: Theme.Size.avatarL)
-                            .surface(interactive: true, in: .circle)
+                        ChromeCircleLabel(symbol: Theme.Icon.search, style: .glass, metrics: .sidebarAvatar)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Search Chats [Assistant Sidebar 55c9e4]")
@@ -3750,14 +3746,9 @@ extension AssistantSidebar {
                         y: isVerticalRailFooter ? Theme.Space.xxs : Theme.Space.flush)
             } else if let openSettings {
                 Button(action: openSettings) {
-                    ThemedIcon(Theme.Icon.settings)
-                        .font(Theme.Font.heading)
-                        .foregroundStyle(Color.primary)
-                        .scaledFrame(width: Theme.Size.avatarL, height: Theme.Size.avatarL)
-                        .contentShape(.circle)
+                    ChromeCircleLabel(symbol: Theme.Icon.settings, style: .glass, metrics: .sidebarAvatar)
                 }
                 .buttonStyle(.plain)
-                .surface(interactive: true, in: .circle)
                 // The plugins' entries are in Settings (docs/extensions/extensions.md「UI slots」, badges): their badges add up here, unless the
                 // sidebar lists the entries itself.
                 .overlay(alignment: .topTrailing) { if onOpenExtension == nil { ExtensionSettingsBadge() } }

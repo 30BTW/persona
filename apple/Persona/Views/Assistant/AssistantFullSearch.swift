@@ -243,16 +243,10 @@ struct AssistantFullSearch: View {
             .scaledFrame(minHeight: Theme.Size.tapTarget)
             .modifier(ComposerSurface())
             Button { dismiss() } label: {
-                ThemedIcon(Theme.Icon.close)
-                    .font(Theme.Font.heading)
-                    .foregroundStyle(Color.primary)
-                    .scaledFrame(width: Theme.Size.tapTarget, height: Theme.Size.tapTarget)
-                    .modifier(ComposerSurface())
+                ChromeCircleLabel(symbol: Theme.Icon.close, style: .composer, metrics: .topBar)
             }
-            .buttonStyle(.plain)
+            .chromeCircleControl(label: String(localized: "Close"), id: "full-search-close")
             .keyboardShortcut(.cancelAction) // Esc: a cover has no swipe down
-            .accessibilityLabel("Close")
-            .accessibilityIdentifier("full-search-close")
         }
         .padding(.horizontal, Theme.Space.l)
         .padding(.top, Theme.Space.s)

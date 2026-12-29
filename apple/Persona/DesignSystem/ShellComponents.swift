@@ -733,17 +733,9 @@ private struct ButtonSegmentAccess: ViewModifier {
 /// which is a menu (#24480). The caller gives it the menu's accessible name.
 struct ShellCircleLabel: View {
     var symbol: String
-    @Environment(\.buiTheme) private var theme
 
     var body: some View {
-        ThemedIcon(symbol)
-            .font(Theme.Font.heading)
-            .fontWeight(.medium)
-            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-            .foregroundStyle(AppStyle.current.usesBeautifulUI ? theme.colors.ink : Color.primary)
-            .scaledFrame(width: Theme.Size.tapTarget, height: Theme.Size.tapTarget)
-            .contentShape(.circle)
-            .modifier(CircleSurface())
+        ChromeCircleLabel(symbol: symbol, style: .glass, metrics: .shell)
     }
 }
 
@@ -754,7 +746,6 @@ struct ShellCircleButton: View {
     var history = false
     var phoneMore = false
     var action: () -> Void
-    @Environment(\.buiTheme) private var theme
 
     var body: some View {
         Button {
@@ -773,22 +764,17 @@ struct ShellCircleButton: View {
                 .foregroundStyle(Theme.primaryText)
                 .frame(width: Theme.PhoneChats.doneHeight, height: Theme.PhoneChats.doneHeight)
                 .contentShape(.circle)
+                .chromeSurface(in: Circle())
             } else if history {
-                HistoryMark().tapTargetFrame().contentShape(.circle)
-            } else {
-                ThemedIcon(symbol)
-                    .font(Theme.Font.heading)
-                    .fontWeight(.medium) // a touch heavier and rounder, like ChatGPT's line icons
-                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                    .foregroundStyle(AppStyle.current.usesBeautifulUI ? theme.colors.ink : Color.primary)
-                    .scaledFrame(width: Theme.Size.tapTarget, height: Theme.Size.tapTarget)
+                HistoryMark()
+                    .tapTargetFrame()
                     .contentShape(.circle)
+                    .chromeSurface(in: Circle())
+            } else {
+                ShellCircleLabel(symbol: symbol)
             }
         }
-        .buttonStyle(.plain)
-        .modifier(CircleSurface())
-        .accessibilityLabel(label)
-        .accessibilityIdentifier(id)
+        .chromeCircleControl(label: label, id: id)
     }
 }
 
@@ -835,7 +821,7 @@ struct ShellPersonaButton: View {
                 HistoryMark()
                     .tapTargetFrame()
                     .contentShape(.circle)
-                    .modifier(CircleSurface())
+                    .chromeSurface(in: Circle())
             } else {
                 PersonaDot(size: Theme.Size.tapTarget * k, state: state)
                     .contentShape(.circle)
@@ -869,11 +855,6 @@ private struct InboxDot: View {
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
-}
-
-/// A round button's surface: glass, or in the BeautifulUI style its raised white circle.
-private struct CircleSurface: ViewModifier {
-    func body(content: Content) -> some View { content.chromeSurface(in: Circle()) }
 }
 
 extension View {

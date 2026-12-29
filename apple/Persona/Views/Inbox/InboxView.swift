@@ -196,9 +196,6 @@ struct InboxPage: View {
     @StoredValue("inbox.folder") private var storedFolder = "" // "" all folders, "/" unfiled, or a folder path
     @State private var query = ""
     @State private var searchPresented = false
-    #if os(iOS)
-    @State private var splitSearchOpen = false
-    #endif
     @State private var itemMemo = InboxProjectionMemo()
     @State private var sourceOptions: [InboxSourceChoice] = []
     private var accounts: [MailAccount] {
@@ -486,48 +483,40 @@ struct InboxPage: View {
         } else {
             DuoSplitChromeReader { chromeActive in
                 if chromeActive {
-                    VStack(spacing: Theme.Space.flush) {
-                        DuoSplitMasterHeader(surfaceColor: Theme.pageBackground) {
-                            historyControl
-                        } trailing: {
-                            if picked != nil {
-                                Button(String(localized: "Cancel"), role: .cancel) {
-                                    withAnimation(Theme.Motion.standard) { picked = nil }
-                                }
-                                .font(Theme.Font.secondaryMedium)
-                                .padding(.horizontal, Theme.Space.m)
-                                .scaledFrame(height: Theme.Size.wellXL)
-                                .surface(interactive: true, in: .capsule)
-                                .buttonStyle(.plain)
-                                .accessibilityIdentifier("inbox.select.cancel")
-                            } else {
-                                if layout.choice(.search) != .hidden {
-                                    DuoGlassCircleButton(
-                                        symbol: Theme.Icon.search,
-                                        label: String(localized: "Search Inbox"),
-                                        id: "inbox.split.search",
-                                        tint: (splitSearchOpen || !query.isEmpty) ? Theme.accent : .primary
-                                    ) {
-                                        withAnimation(Theme.Motion.state) {
-                                            splitSearchOpen.toggle()
-                                            if !splitSearchOpen { query = "" }
-                                        }
-                                    }
-                                }
-                                moreMenu(selection: true, glass: true)
+                    DuoSearchableMasterColumn(
+                        surfaceColor: Theme.pageBackground,
+                        searchPrompt: String(localized: "Search Titles, Senders, and Content"),
+                        showsSearch: picked == nil && layout.choice(.search) != .hidden,
+                        query: $query
+                    ) {
+                        historyControl
+                    } trailing: { search in
+                        if picked != nil {
+                            Button(String(localized: "Cancel"), role: .cancel) {
+                                withAnimation(Theme.Motion.standard) { picked = nil }
                             }
-                        }
-                        if splitSearchOpen || !query.isEmpty {
-                            DuoColumnSearchField(
-                                prompt: String(localized: "Search Titles, Senders, and Content"),
-                                text: $query
-                            ) {
-                                withAnimation(Theme.Motion.state) { splitSearchOpen = false }
+                            .font(Theme.Font.secondaryMedium)
+                            .padding(.horizontal, Theme.Space.m)
+                            .scaledFrame(height: Theme.Size.wellXL)
+                            .surface(interactive: true, in: .capsule)
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("inbox.select.cancel")
+                        } else {
+                            if layout.choice(.search) != .hidden {
+                                DuoGlassCircleButton(
+                                    symbol: Theme.Icon.search,
+                                    label: String(localized: "Search Inbox"),
+                                    id: "inbox.split.search",
+                                    tint: search.tint
+                                ) {
+                                    search.toggle()
+                                }
                             }
+                            moreMenu(selection: true, glass: true)
                         }
+                    } content: {
                         list(waitingAgents)
                     }
-                    .background { Theme.pageBackground.ignoresSafeArea() }
                 } else if layout.choice(.search) == .more {
                     list(waitingAgents)
                         .safeAreaInset(edge: .top, spacing: Theme.Space.flush) {
@@ -2846,23 +2835,16 @@ struct InboxDetailView: View {
                 base
             }
         }
-        if inSplitDetail {
-            withSwitcher
-                .safeAreaPadding(.top, DuoSplitFloatingHeader<EmptyView>.barHeight)
-                .overlay(alignment: .top) {
-                    DuoSplitFloatingHeader(title: current.title, surfaceColor: Theme.pageBackground) {
-                        if !current.isDone, layout.choice(.createTodo) == .pinned {
-                            createTodoMenu(glass: true)
-                        }
-                        if layout.shows(.detailStatus, native: shell == nil ? .pinned : .more) {
-                            detailStatusGlassButton
-                        }
-                        detailMoreMenu(glass: true)
-                    }
+        withSwitcher
+            .duoSplitDetailHeaderChrome(active: inSplitDetail, title: current.title, surfaceColor: Theme.pageBackground) {
+                if !current.isDone, layout.choice(.createTodo) == .pinned {
+                    createTodoMenu(glass: true)
                 }
-        } else {
-            withSwitcher
-        }
+                if layout.shows(.detailStatus, native: shell == nil ? .pinned : .more) {
+                    detailStatusGlassButton
+                }
+                detailMoreMenu(glass: true)
+            }
         #else
         base
         #endif

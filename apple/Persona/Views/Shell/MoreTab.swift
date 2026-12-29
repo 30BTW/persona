@@ -893,11 +893,13 @@ struct PhoneMorePage<Controls: View>: View {
                 .modifier(ComposerSurface(phoneCorner: height / 2))
             if searchActive {
                 Button(role: .cancel) { searchActive = false } label: {
-                    ThemedIcon(Theme.Icon.close).font(Theme.Font.heading)
-                        .frame(width: height, height: height)
-                        .contentShape(.circle)
+                    ChromeCircleLabel(
+                        symbol: Theme.Icon.close,
+                        style: .glass,
+                        metrics: .fixed(diameter: height, font: Theme.Font.heading)
+                    )
                 }
-                .buttonStyle(.plain).chromeSurface(in: Circle())
+                .buttonStyle(.plain)
                 .accessibilityLabel(String(localized: "Close"))
                 .accessibilityIdentifier("more-search-close")
             }

@@ -290,12 +290,7 @@ struct CompactFloatingTopIconLabel: View {
     var font: Font = Theme.Font.secondaryMedium
 
     var body: some View {
-        ThemedIcon(symbol)
-            .font(font)
-            .foregroundStyle(tint)
-            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-            .scaledFrame(width: Theme.Size.wellM, height: Theme.Size.wellM)
-            .contentShape(.circle)
+        ChromeCircleLabel(symbol: symbol, tint: tint, style: .bare, metrics: .compactFloating(font: font))
     }
 }
 
@@ -422,17 +417,9 @@ struct CompactFloatingTintedCircleButton: View {
             Haptics.tap()
             action()
         } label: {
-            ThemedIcon(symbol)
-                .font(Theme.Font.secondaryStrong)
-                .foregroundStyle(tint)
-                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-                .scaledFrame(width: Theme.Size.wellM, height: Theme.Size.wellM)
-                .background(tint.opacity(0.20), in: .circle)
-                .contentShape(.circle)
+            ChromeCircleLabel(symbol: symbol, tint: tint, style: .tinted, metrics: .compactFloatingTinted)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
-        .accessibilityIdentifier(id)
+        .chromeCircleControl(label: label, id: id)
     }
 }
 
@@ -457,18 +444,15 @@ struct CompactFloatingBottomCluster: View {
         HStack(alignment: .center, spacing: Theme.Space.s) {
             if isWorking && canInterrupt {
                 Button(action: onStop) {
-                    ThemedIcon(Theme.Icon.interrupt)
-                        .font(Theme.Font.captionStrong)
-                        .foregroundStyle(Theme.danger)
-                        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-                        .scaledFrame(width: Theme.Size.tapTarget, height: Theme.Size.tapTarget)
-                        .contentShape(.circle)
+                    ChromeCircleLabel(
+                        symbol: Theme.Icon.interrupt,
+                        tint: Theme.danger,
+                        style: .glass,
+                        metrics: .compactFloatingAction(font: Theme.Font.captionStrong)
+                    )
                 }
-                .buttonStyle(.plain)
-                .surface(interactive: true, in: .circle)
+                .chromeCircleControl(label: String(localized: "Stop [Compact Floating]"), id: "compact-floating-stop")
                 .overlay(Circle().strokeBorder(Theme.danger.opacity(0.28), lineWidth: Theme.Size.hairline))
-                .accessibilityLabel(String(localized: "Stop [Compact Floating]"))
-                .accessibilityIdentifier("compact-floating-stop")
                 .transition(.scale.combined(with: .opacity))
             }
 
@@ -504,19 +488,15 @@ struct CompactFloatingBottomCluster: View {
 
             if showScrollToBottom {
                 Button(action: onScrollToBottom) {
-                    ThemedIcon(Theme.Icon.down)
-                        .font(Theme.Font.bodyStrong)
-                        .foregroundStyle(Color.primary)
-                        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-                        .scaledFrame(width: Theme.Size.tapTarget, height: Theme.Size.tapTarget)
-                        .contentShape(.circle)
+                    ChromeCircleLabel(
+                        symbol: Theme.Icon.down,
+                        style: .glass,
+                        metrics: .compactFloatingAction(font: Theme.Font.bodyStrong)
+                    )
                 }
-                .buttonStyle(.plain)
-                .surface(interactive: true, in: .circle)
+                .chromeCircleControl(label: String(localized: "Jump to Latest"), id: "compact-floating-scroll-bottom")
                 .overlay(Circle().strokeBorder(Color.primary.opacity(0.10), lineWidth: Theme.Size.hairline))
                 .overlay { JumpArrowTouch(action: onScrollToBottom) }
-                .accessibilityLabel(String(localized: "Jump to Latest"))
-                .accessibilityIdentifier("compact-floating-scroll-bottom")
                 .transition(.scale.combined(with: .opacity))
             }
         }
@@ -529,16 +509,9 @@ struct CompactFloatingBottomCluster: View {
             Haptics.tap()
             action()
         } label: {
-            ThemedIcon(symbol)
-                .font(Theme.Font.secondaryMedium)
-                .foregroundStyle(Color.primary)
-                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-                .scaledFrame(width: Theme.Size.wellL, height: Theme.Size.wellL)
-                .contentShape(.circle)
+            ChromeCircleLabel(symbol: symbol, style: .bare, metrics: .compactBottom)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
-        .accessibilityIdentifier(id)
+        .chromeCircleControl(label: label, id: id)
     }
 
     private var composeButton: some View {

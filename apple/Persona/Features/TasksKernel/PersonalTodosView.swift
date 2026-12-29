@@ -24,7 +24,6 @@ struct PersonalTodosView: View {
     @Binding var showCreate: Bool
     @Environment(\.inDuoSplitMaster) private var inSplitMaster
     @Environment(\.duoSplitChromeActive) private var splitChromeActive
-    @State private var splitSearchOpen = false
 
     /// List or Calendar, and the calendar's level: the To-dos page's own choices (#24892), so the calendar picked there
     /// is the one here.
@@ -42,25 +41,23 @@ struct PersonalTodosView: View {
     @State private var deletingItem: PersonalTodoItem? = nil
 
     var body: some View {
-        VStack(spacing: Theme.Space.flush) {
+        Group {
             if splitChromeActive {
-                DuoSplitMasterHeader(surfaceColor: Theme.groupedPage) {
-                    Text(String(localized: "Personal To-dos [Tasks Kernel]"))
-                        .font(Theme.Font.title)
-                        .foregroundStyle(Color.primary)
-                        .lineLimit(1)
-                } trailing: {
+                DuoSearchableMasterColumn(
+                    title: String(localized: "Personal To-dos [Tasks Kernel]"),
+                    surfaceColor: Theme.groupedPage,
+                    searchPrompt: String(localized: "Search Personal To-dos [Tasks Kernel]"),
+                    showsSearch: viewMode == .list,
+                    query: $query
+                ) { search in
                     if viewMode == .list {
                         DuoGlassCircleButton(
                             symbol: Theme.Icon.search,
                             label: String(localized: "Search Personal To-dos [Tasks Kernel]"),
                             id: "tasksKernel.personal.split.search",
-                            tint: (splitSearchOpen || !query.isEmpty) ? Theme.accent : .primary
+                            tint: search.tint
                         ) {
-                            withAnimation(Theme.Motion.state) {
-                                splitSearchOpen.toggle()
-                                if !splitSearchOpen { query = "" }
-                            }
+                            search.toggle()
                         }
                     }
                     DuoGlassCircleButton(
@@ -70,49 +67,14 @@ struct PersonalTodosView: View {
                     ) {
                         showCreate = true
                     }
+                } content: {
+                    modeAndListContent
                 }
-                if viewMode == .list, splitSearchOpen || !query.isEmpty {
-                    DuoColumnSearchField(
-                        prompt: String(localized: "Search Personal To-dos [Tasks Kernel]"),
-                        text: $query
-                    ) {
-                        withAnimation(Theme.Motion.state) { splitSearchOpen = false }
-                    }
-                }
-            }
-            TodosModeBar(view: $viewMode, mode: $calendarMode)
-
-            if viewMode == .calendar {
-                PersonalTodosCalendar(
-                    session: session,
-                    store: store,
-                    writable: writable,
-                    mode: $calendarMode,
-                    anchor: calendarAnchor,
-                    newToDo: calendarAdds,
-                    openDetail: openDetail,
-                    showList: { viewMode = .list }
-                )
             } else {
-                PersonalTodosFilterStrip(store: store, filter: $filter)
-                    .padding(.horizontal, inSplitMaster ? Theme.Space.s : Theme.Space.page)
-                    .padding(.bottom, Theme.Space.s)
-                // The list's alone, as on the web: the calendar has no search, as To-dos' calendar has none.
-                if splitChromeActive {
-                    listContent
-                } else {
-                    listContent
-                        .pageSearchable(text: $query, placement: TodoSearch.searchPlacement,
-                                        prompt: String(localized: "Search Personal To-dos [Tasks Kernel]"))
-                }
+                modeAndListContent
             }
         }
         .devScreen("todos")
-        .background {
-            if splitChromeActive {
-                Theme.groupedPage.ignoresSafeArea()
-            }
-        }
         // the calendar's "+" makes one due on the day shown, over a day's card when one is up (the calendar's sheet)
         .sheet(isPresented: Binding(get: { showCreate && viewMode == .list }, set: { showCreate = $0 })) {
             PersonalTodoEditorSheet(mode: .create, session: session)
@@ -143,6 +105,37 @@ struct PersonalTodosView: View {
             Button(String(localized: "Cancel [Tasks Kernel]"), role: .cancel) {}
         } message: { _ in
             Text("Delete this personal to-do? Any delegated tasks remain intact. [Tasks Kernel]")
+        }
+    }
+
+    private var modeAndListContent: some View {
+        VStack(spacing: Theme.Space.flush) {
+            TodosModeBar(view: $viewMode, mode: $calendarMode)
+
+            if viewMode == .calendar {
+                PersonalTodosCalendar(
+                    session: session,
+                    store: store,
+                    writable: writable,
+                    mode: $calendarMode,
+                    anchor: calendarAnchor,
+                    newToDo: calendarAdds,
+                    openDetail: openDetail,
+                    showList: { viewMode = .list }
+                )
+            } else {
+                PersonalTodosFilterStrip(store: store, filter: $filter)
+                    .padding(.horizontal, inSplitMaster ? Theme.Space.s : Theme.Space.page)
+                    .padding(.bottom, Theme.Space.s)
+                // The list's alone, as on the web: the calendar has no search, as To-dos' calendar has none.
+                if splitChromeActive {
+                    listContent
+                } else {
+                    listContent
+                        .pageSearchable(text: $query, placement: TodoSearch.searchPlacement,
+                                        prompt: String(localized: "Search Personal To-dos [Tasks Kernel]"))
+                }
+            }
         }
     }
 
@@ -653,23 +646,17 @@ struct PersonalTodoDetailView: View {
         let titleText = detailState.value?.title ?? String(localized: "Personal To-Do [Tasks Kernel]")
         content
             .themedGroupedPage()
-            .safeAreaPadding(.top, inSplitDetail ? Theme.Size.tapTarget + Theme.Space.s : 0)
-            .overlay(alignment: .top) {
-                if inSplitDetail {
-                    DuoSplitFloatingActions(surfaceColor: Theme.groupedPage) {
-                        if let item = detailState.value {
-                            if session.personalWriteBusy || delegating {
-                                RowProgress()
-                                    .scaledFrame(width: Theme.Size.wellXL, height: Theme.Size.wellXL)
-                                    .surface(in: .circle)
-                            } else {
-                                detailActionsMenu(item, glass: true)
-                            }
-                        }
+            .duoSplitDetailChrome(active: inSplitDetail, title: titleText, surfaceColor: Theme.groupedPage) {
+                if let item = detailState.value {
+                    if session.personalWriteBusy || delegating {
+                        RowProgress()
+                            .scaledFrame(width: Theme.Size.wellXL, height: Theme.Size.wellXL)
+                            .surface(in: .circle)
+                    } else {
+                        detailActionsMenu(item, glass: true)
                     }
                 }
             }
-            .duoDetailTitle(titleText, suppressed: inSplitDetail)
             .toolbar {
                 if !inSplitDetail {
                     toolbarContent

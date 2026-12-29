@@ -768,14 +768,9 @@ struct AssistantTopBar: View {
     /// The bar's round icon button; also the sidebar header's search button when the sidebar is the split's column.
     static func circle(_ symbol: String, label: String, id: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            ThemedIcon(symbol)
-                .font(Theme.Font.heading)
-                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-                .scaledFrame(width: Theme.Size.tapTarget, height: Theme.Size.tapTarget)
-                .contentShape(.circle)
+            ChromeCircleLabel(symbol: symbol, style: .glass, metrics: .topBar)
         }
         .buttonStyle(.plain)
-        .surface(interactive: true, in: .circle)
         .accessibilityLabel(label)
         .accessibilityIdentifier(id)
     }

@@ -69,22 +69,19 @@ struct TodoDetailView: View {
                         && !sideBars && splitDetail?.isFirstPage != false
                     let usesFloatingHeader = inSplitDetail || isRootRegular
                     content(todo)
-                        .safeAreaPadding(.top, usesFloatingHeader ? Theme.Size.tapTarget + Theme.Space.s : 0)
-                        .overlay(alignment: .top) {
+                        .duoSplitDetailChrome(active: usesFloatingHeader, surfaceColor: Theme.groupedPage) {
                             if usesFloatingHeader {
-                                DuoSplitFloatingActions(surfaceColor: Theme.groupedPage) {
-                                    Menu {
-                                        Button(role: .destructive) {
-                                            showDeleteConfirm = true
-                                        } label: {
-                                            Label("Delete To-Do", systemImage: Theme.Icon.delete)
-                                        }
+                                Menu {
+                                    Button(role: .destructive) {
+                                        showDeleteConfirm = true
                                     } label: {
-                                        DuoGlassCircleLabel(symbol: Theme.Icon.more)
+                                        Label("Delete To-Do", systemImage: Theme.Icon.delete)
                                     }
-                                    .accessibilityLabel(String(localized: "More"))
-                                    .accessibilityIdentifier("todo-split-detail-more")
+                                } label: {
+                                    DuoGlassCircleLabel(symbol: Theme.Icon.more)
                                 }
+                                .accessibilityLabel(String(localized: "More"))
+                                .accessibilityIdentifier("todo-split-detail-more")
                             }
                         }
                         .toolbarVisibility(isRootRegular ? .hidden : .automatic, for: .navigationBar)

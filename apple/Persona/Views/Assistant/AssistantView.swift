@@ -1649,8 +1649,8 @@ struct FirstMessagePending: View {
 }
 
 /// A new conversation outside the compact shell and a phone's split (the iPad, the Mac, Apple Vision Pro):
-/// `AssistantWelcome` (greeting, capabilities, one-tap suggestions); while a conversation spins up it shows the first
-/// message and a typing indicator so the send feels instant.
+/// shares `NewConversationHome` with `ShellHome` while preserving non-`padCard` effort/model controls on platforms
+/// that use the legacy chip strip.
 struct AssistantHome: View {
     @Environment(AppModel.self) private var model
     var pending: PendingStart?
@@ -1668,10 +1668,8 @@ struct AssistantHome: View {
     /// The composer's phone icon opens the conversation for a call (docs/assistant/voice.md 6.14).
     var call: StarterCall? = nil
     var send: (String, [ImagePayload]) -> Void
-    @State private var route: ReadinessRoute?
     @State private var starterModels = AssistantStarterModels()
 
-    /// A start under way on Persona's page (a call's too, `AssistantStarts`): nothing else starts until it settles.
     private var starting: Bool { model.assistantStarts.busy(model.api?.group ?? "") }
 
     private var starterMachine: MachineRef { model.hubRef(model.assistantConfig?.machineID ?? model.hubMachineID) }
@@ -1686,106 +1684,42 @@ struct AssistantHome: View {
         send(text, images)
     }
 
-    /// How far the page fades out above the chips and the field.
-    private static let fade = Theme.Space.xl
-
-    /// Nothing can be sent: a first message is spinning up, a call's start is under way (`starting`), or the manager the
-    /// page shows is offline.
-    private var blocked: Bool { pending != nil || starting || model.assistantManagerOffline != nil }
-
     var body: some View {
-        ScrollView {
-            if let pending {
-                FirstMessagePending(pending: pending, name: model.assistantShownName, shell: false, resendable: !starting, resend: resend, delete: delete)
-                    // The page's height inside its margins, the message at its bottom (a long one runs up out of it, as the
-                    // chat shows its newest end).
-                    .containerRelativeFrame(.vertical, alignment: .bottom)
-            } else if cleared {
-                Color.clear
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .accessibilityIdentifier("main-cleared")
+        let openingLineVisible = StarterOpeningLine.shows(starting: starting, pending: pending != nil, call: call, voice: model.voice)
+        NewConversationHome(
+            layout: .assistant,
+            pending: pending,
+            error: error,
+            cleared: cleared,
+            launcher: $launcher,
+            launcherModel: $launcherModel,
+            mode: $mode,
+            effort: $effort,
+            onTokenUsage: onTokenUsage,
+            resend: resend,
+            delete: delete,
+            call: call,
+            send: send,
+            welcomeSend: sendChecked,
+            showsOpeningLine: openingLineVisible,
+            useFallbackComposer: !ChatComposerKind.padCard
+        ) { blocked, gate in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: Theme.Space.s) {
+                    // The BeautifulUI style picks the launcher in the prompt bar's model menu.
+                    if !AppStyle.current.usesBeautifulUI { StarterModelChip(launcher: $launcher) }
+                    NewSessionModePicker(mode: $mode, effort: $effort, modes: SessionModes.assistantModes,
+                                         efforts: starterModels.options(for: effortSource))
+                }
+                .padding(.horizontal, Theme.Space.xs)
+            }
+            if AppStyle.current.usesBeautifulUI {
+                BeautifulStarterComposer(disabled: blocked, launcher: $launcher, gate: gate,
+                                         offersClear: cleared && pending == nil, send: sendChecked)
             } else {
-                VStack(alignment: .leading, spacing: Theme.Space.xl) {
-                    AssistantWelcome(send: sendChecked, openHelp: { route = .help($0, machine: nil) }, onTokenUsage: onTokenUsage)
-                        .disabled(starting) // its suggestions start a conversation too
-                }
-                .padding(.horizontal, Theme.Space.xl)
-                .padding(.bottom, Theme.Space.xl)
-                // The conversation's measure on a wide display (the iPad).
-                .frame(maxWidth: ChatView.readableWidth)
-                .frame(maxWidth: .infinity)
+                StarterComposer(disabled: blocked, gate: gate, offersClear: cleared && pending == nil, send: sendChecked)
             }
         }
-        .scrollDismissesKeyboard(.interactively)
-        .dismissesKeyboardOnTap()
-        // The floating top bar (AssistantTopBar) is over the page: leave its room, let the page scroll under it. Before
-        // the composer is added: margins reach every scroll view below them, and the chips' row above the field stood
-        // the top bar's height tall, over the suggestion cards.
-        .contentMargins(.top, AssistantTopBar.height, for: .scrollContent)
-        // Room to scroll the last suggestions clear of the fade over the chips (as ShellHome).
-        .contentMargins(.bottom, pending == nil ? Self.fade : ChatView.newestGap, for: .scrollContent)
-        .themedGroupedPage()
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            // The chips' row a step off the field (2026-11-04: with Theme.Space.s it sat right on it, and the
-            // suggestion cards were cut off hard just above it).
-            VStack(alignment: .leading, spacing: Theme.Space.m) {
-                // A failed first message: why, and what to do when it is a refusal (#1368).
-                if pending?.failed != nil, let error {
-                    Label(error, systemImage: Theme.Icon.error).font(Theme.Font.caption).foregroundStyle(Theme.danger)
-                        .padding(.horizontal, Theme.Space.s)
-                }
-                if pending == nil || pending?.failed != nil {
-                    VStack(spacing: Theme.Space.m) {
-                        PushHealthNotice(group: model.hub?.group ?? "")
-                        ReadinessHomeCard(route: $route)
-                    }
-                }
-                // A call's start holds the page (the call was hung up, or its row went): say why it waits (#31254).
-                if StarterOpeningLine.shows(starting: starting, pending: pending != nil, call: call, voice: model.voice) {
-                    StarterOpeningLine()
-                }
-                if let m = model.assistantManagerOffline { ManagerOfflineNote(manager: m) }
-                if ChatComposerKind.padCard {
-                    // The iPad: the iPhone's composer, the launcher, mode and effort in its model menu (#2779).
-                    StarterComposer(disabled: blocked, shell: StarterComposer.ShellModes(launcher: $launcher, launcherModel: $launcherModel, mode: $mode, effort: $effort),
-                                    gate: model.readinessGate(route: $route), offersClear: cleared && pending == nil, call: call, send: send)
-                } else {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: Theme.Space.s) {
-                            // The BeautifulUI style picks the launcher in the prompt bar's model menu.
-                            if !AppStyle.current.usesBeautifulUI { StarterModelChip(launcher: $launcher) }
-                            NewSessionModePicker(mode: $mode, effort: $effort, modes: SessionModes.assistantModes,
-                                                 efforts: starterModels.options(for: effortSource))
-                        }
-                        .padding(.horizontal, Theme.Space.xs)
-                    }
-                    if AppStyle.current.usesBeautifulUI {
-                        BeautifulStarterComposer(disabled: blocked, launcher: $launcher, gate: model.readinessGate(route: $route),
-                                                  offersClear: cleared && pending == nil, send: sendChecked)
-                    } else {
-                        StarterComposer(disabled: blocked, gate: model.readinessGate(route: $route), offersClear: cleared && pending == nil, send: sendChecked)
-                    }
-                }
-            }
-            .padding(.horizontal, Theme.Space.m)
-            .padding(.bottom, Theme.Space.s)
-            .frame(maxWidth: ChatView.readableWidth)
-            .frame(maxWidth: .infinity)
-            // Above the chips the page fades out instead of ending in a hard edge across the cards.
-            .background(alignment: .top) {
-                LinearGradient(colors: [Theme.groupedPage.opacity(0), Theme.groupedPage], startPoint: .top, endPoint: .bottom)
-                    .frame(height: Self.fade)
-                    .offset(y: -Self.fade)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
-            // At large text sizes the page reaches down here: back the chips and the field with the page, or the
-            // machine chips scrolled under them read through.
-            .background(Theme.groupedPage.ignoresSafeArea(edges: .bottom))
-        }
-        .keepsHeightUnderUndockedKeyboard() // the composer stays at the bottom under a floating keyboard (#2565)
-        .navigationTitle("Persona")
-        .task(id: launcher) { if pending == nil { await model.warmAssistant(launcher: launcher) } }
         .task(id: effortSource) {
             guard !ChatComposerKind.padCard else { return }
             if await starterModels.load(starterMachine, launcher: launcher, model: launcherModel, fallback: model.starterLauncherSetting,
@@ -1794,8 +1728,6 @@ struct AssistantHome: View {
             }
         }
         .onChange(of: launcher) { old, new in if old != new { effort = "" } }
-        .modifier(ReadinessRefresh())
-        .readinessSheets($route)
     }
 }
 

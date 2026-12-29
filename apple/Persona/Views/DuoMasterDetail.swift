@@ -203,12 +203,13 @@ struct DuoColumnTopFog: View {
 }
 
 /// Compact native Liquid Glass circular icon button (38 pt drawn inside a 44 pt HIG tap target) for column headers
-/// and floating split detail actions.
+/// and floating split detail actions. Reuses `DuoGlassCircleLabel` so BeautifulUI and Liquid Glass share
+/// `.chromeSurface(in: Circle())`.
 struct DuoGlassCircleButton: View {
     let symbol: String
     let label: String
     var id: String? = nil
-    var tint: Color = .primary
+    var tint: Color? = nil
     let action: () -> Void
 
     var body: some View {
@@ -216,35 +217,19 @@ struct DuoGlassCircleButton: View {
             Haptics.tap()
             action()
         } label: {
-            ThemedIcon(symbol)
-                .font(Theme.Font.secondaryStrong)
-                .foregroundStyle(tint)
-                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-                .scaledFrame(width: Theme.Size.wellXL, height: Theme.Size.wellXL)
-                .surface(interactive: true, in: .circle)
-                .tapTargetFrame(drawn: Theme.Size.wellXL)
-                .contentShape(.circle)
+            DuoGlassCircleLabel(symbol: symbol, tint: tint)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
-        .accessibilityIdentifier(id ?? "")
+        .chromeCircleControl(label: label, id: id)
     }
 }
 
 /// Compact native Liquid Glass circular label for `Menu` controls inside floating Duo split headers.
 struct DuoGlassCircleLabel: View {
     let symbol: String
-    var tint: Color = .primary
+    var tint: Color? = nil
 
     var body: some View {
-        ThemedIcon(symbol)
-            .font(Theme.Font.secondaryStrong)
-            .foregroundStyle(tint)
-            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-            .scaledFrame(width: Theme.Size.wellXL, height: Theme.Size.wellXL)
-            .surface(interactive: true, in: .circle)
-            .tapTargetFrame(drawn: Theme.Size.wellXL)
-            .contentShape(.circle)
+        ChromeCircleLabel(symbol: symbol, tint: tint, style: .glass, metrics: .duo)
     }
 }
 
@@ -422,6 +407,105 @@ struct DuoSplitChromeReader<Content: View>: View {
     var body: some View { content(active) }
 }
 
+/// Pure testable state machine for column-scoped split search expansion and detail top-inset reservation.
+nonisolated enum DuoSplitChromeLogic {
+    /// Toggles the column-scoped search field open/closed, clearing the query when closing.
+    static func toggleSearch(isOpen: inout Bool, query: inout String) {
+        isOpen.toggle()
+        if !isOpen { query = "" }
+    }
+
+    /// True when the column-scoped search capsule should be rendered below the split master header.
+    static func showsSearchField(showsSearch: Bool, isOpen: Bool, query: String) -> Bool {
+        showsSearch && (isOpen || !query.isEmpty)
+    }
+
+    /// Top safe-area inset reserved for floating split detail action chrome.
+    static func detailActionsTopInset(active: Bool, reservesTopInset: Bool) -> CGFloat {
+        (active && reservesTopInset) ? Theme.Size.tapTarget + Theme.Space.s : 0
+    }
+}
+
+/// Search toggle handle supplied by `DuoSearchableMasterColumn` to its trailing header actions so each page keeps
+/// its own governed search button placement while sharing the search state machine and inline search capsule.
+struct DuoSplitSearchHandle {
+    let isActive: Bool
+    let toggle: () -> Void
+
+    var tint: Color? { isActive ? Theme.accent : nil }
+}
+
+/// Column-scoped searchable master container shared by `CoreTasksListView`, `PersonalTodosView`, `KnowledgeView`,
+/// and `InboxView`. Owns the split header, animated search toggle state machine, inline `DuoColumnSearchField`,
+/// and surface backdrop.
+struct DuoSearchableMasterColumn<Leading: View, Trailing: View, Content: View>: View {
+    var surfaceColor: Color = Theme.groupedPage
+    let searchPrompt: String
+    var showsSearch: Bool = true
+    @Binding var query: String
+    @ViewBuilder var leading: () -> Leading
+    @ViewBuilder var trailing: (DuoSplitSearchHandle) -> Trailing
+    @ViewBuilder var content: () -> Content
+
+    @State private var searchOpen = false
+
+    private var searchHandle: DuoSplitSearchHandle {
+        DuoSplitSearchHandle(isActive: searchOpen || !query.isEmpty) {
+            withAnimation(Theme.Motion.state) {
+                DuoSplitChromeLogic.toggleSearch(isOpen: &searchOpen, query: &query)
+            }
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: Theme.Space.flush) {
+            DuoSplitMasterHeader(surfaceColor: surfaceColor, leading: leading) {
+                trailing(searchHandle)
+            }
+            if DuoSplitChromeLogic.showsSearchField(showsSearch: showsSearch, isOpen: searchOpen, query: query) {
+                DuoColumnSearchField(prompt: searchPrompt, text: $query) {
+                    withAnimation(Theme.Motion.state) { searchOpen = false }
+                }
+            }
+            content()
+        }
+        .background { surfaceColor.ignoresSafeArea() }
+    }
+}
+
+/// Standard single-line title heading for `DuoSplitMasterHeader` and `DuoSearchableMasterColumn`.
+struct DuoSplitMasterTitle: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(Theme.Font.title)
+            .foregroundStyle(Color.primary)
+            .lineLimit(1)
+            .truncationMode(.tail)
+    }
+}
+
+extension DuoSearchableMasterColumn where Leading == DuoSplitMasterTitle {
+    init(
+        title: String,
+        surfaceColor: Color = Theme.groupedPage,
+        searchPrompt: String,
+        showsSearch: Bool = true,
+        query: Binding<String>,
+        @ViewBuilder trailing: @escaping (DuoSplitSearchHandle) -> Trailing,
+        @ViewBuilder content: @escaping () -> Content
+    ) {
+        self.surfaceColor = surfaceColor
+        self.searchPrompt = searchPrompt
+        self.showsSearch = showsSearch
+        self._query = query
+        self.leading = { DuoSplitMasterTitle(text: title) }
+        self.trailing = trailing
+        self.content = content
+    }
+}
+
 extension View {
     /// Applies `.detailTitle(title)` and `.navigationBarTitleDisplayMode(.inline)` only when NOT rendered inside a
     /// `DuoMasterDetail` split detail pane (where Duo floating chrome owns the detail column without bubbling into
@@ -431,6 +515,48 @@ extension View {
             self
         } else {
             self.detailTitle(title).navigationBarTitleDisplayMode(.inline)
+        }
+    }
+
+    /// Attaches top-trailing floating Liquid Glass detail chrome (`DuoSplitFloatingActions`), optional top safe-area
+    /// inset reservation, and optional split-aware `.duoDetailTitle` in one declarative modifier.
+    @ViewBuilder func duoSplitDetailChrome<Actions: View>(
+        active: Bool,
+        title: String? = nil,
+        surfaceColor: Color = Theme.groupedPage,
+        reservesTopInset: Bool = true,
+        @ViewBuilder actions: @escaping () -> Actions
+    ) -> some View {
+        let decorated = self
+            .safeAreaPadding(.top, DuoSplitChromeLogic.detailActionsTopInset(active: active, reservesTopInset: reservesTopInset))
+            .overlay(alignment: .top) {
+                if active {
+                    DuoSplitFloatingActions(surfaceColor: surfaceColor, actions: actions)
+                }
+            }
+        if let title {
+            decorated.duoDetailTitle(title, suppressed: active)
+        } else {
+            decorated
+        }
+    }
+
+    /// Attaches a single-row floating Liquid Glass header (`DuoSplitFloatingHeader`) with matching top safe-area
+    /// reservation for split detail panes without a hero title card (e.g., `InboxDetailView`).
+    @ViewBuilder func duoSplitDetailHeaderChrome<Trailing: View>(
+        active: Bool,
+        title: String,
+        surfaceColor: Color = Theme.pageBackground,
+        @ViewBuilder trailing: @escaping () -> Trailing
+    ) -> some View {
+        if active {
+            self
+                .safeAreaPadding(.top, DuoSplitFloatingHeader<EmptyView>.barHeight)
+                .overlay(alignment: .top) {
+                    DuoSplitFloatingHeader(title: title, surfaceColor: surfaceColor, trailing: trailing)
+                }
+        } else {
+            self
         }
     }
 }

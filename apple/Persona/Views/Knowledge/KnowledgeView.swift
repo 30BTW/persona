@@ -39,9 +39,6 @@ struct KnowledgeView: View {
     @State private var recordingFailure: String?
     /// Active selection for `DuoMasterDetail` two-column Knowledge layout on Duo/wide screens.
     @State private var selectedEntry: KBSplitSelection?
-    #if os(iOS)
-    @State private var splitSearchOpen = false
-    #endif
     /// Projects taken off the list while their deletion is sent.
     @State private var hiddenProjects: Set<String> = []
     #if DEBUG
@@ -158,52 +155,39 @@ struct KnowledgeView: View {
         return Group {
             #if os(iOS)
             if chromeActive {
-                VStack(spacing: Theme.Space.flush) {
-                    DuoSplitMasterHeader(surfaceColor: Theme.groupedPage) {
-                        Text(String(localized: "Knowledge"))
-                            .font(Theme.Font.title)
-                            .foregroundStyle(Color.primary)
-                            .lineLimit(1)
-                    } trailing: {
-                        DuoGlassCircleButton(
-                            symbol: Theme.Icon.search,
-                            label: String(localized: "Search"),
-                            id: "kb.split.search",
-                            tint: (splitSearchOpen || !query.isEmpty) ? Theme.accent : .primary
-                        ) {
-                            withAnimation(Theme.Motion.state) {
-                                splitSearchOpen.toggle()
-                                if !splitSearchOpen { query = "" }
-                            }
-                        }
-                        Menu {
-                            tagChoices
-                        } label: {
-                            DuoGlassCircleLabel(
-                                symbol: tag == nil ? Theme.Icon.filter : Theme.Icon.filterActive,
-                                tint: tag == nil ? .primary : Theme.accent
-                            )
-                        }
-                        .accessibilityLabel(tag.map { String(localized: "Filter by tag, currently #\($0)") } ?? String(localized: "Filter by tag"))
-                        DuoGlassCircleButton(
-                            symbol: Theme.Icon.knowledgeMap,
-                            label: String(localized: "Knowledge Map"),
-                            id: "kb.map"
-                        ) {
-                            showMap = true
-                        }
+                DuoSearchableMasterColumn(
+                    title: String(localized: "Knowledge"),
+                    surfaceColor: Theme.groupedPage,
+                    searchPrompt: String(localized: "Search profiles and chat history"),
+                    query: $query
+                ) { search in
+                    DuoGlassCircleButton(
+                        symbol: Theme.Icon.search,
+                        label: String(localized: "Search"),
+                        id: "kb.split.search",
+                        tint: search.tint
+                    ) {
+                        search.toggle()
                     }
-                    if splitSearchOpen || !query.isEmpty {
-                        DuoColumnSearchField(
-                            prompt: String(localized: "Search profiles and chat history"),
-                            text: $query
-                        ) {
-                            withAnimation(Theme.Motion.state) { splitSearchOpen = false }
-                        }
+                    Menu {
+                        tagChoices
+                    } label: {
+                        DuoGlassCircleLabel(
+                            symbol: tag == nil ? Theme.Icon.filter : Theme.Icon.filterActive,
+                            tint: tag == nil ? nil : Theme.accent
+                        )
                     }
+                    .accessibilityLabel(tag.map { String(localized: "Filter by tag, currently #\($0)") } ?? String(localized: "Filter by tag"))
+                    DuoGlassCircleButton(
+                        symbol: Theme.Icon.knowledgeMap,
+                        label: String(localized: "Knowledge Map"),
+                        id: "kb.map"
+                    ) {
+                        showMap = true
+                    }
+                } content: {
                     baseList
                 }
-                .background { Theme.groupedPage.ignoresSafeArea() }
             } else {
                 baseList
                     .pageSearchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: String(localized: "Search profiles and chat history"))
@@ -1134,23 +1118,25 @@ struct KnowledgeDetailView: View {
         .listStyle(.insetGrouped)
         .themedPage()
         #if os(iOS)
-        .overlay(alignment: .top) {
+        .duoSplitDetailChrome(
+            active: inSplitDetail,
+            title: KBKind(rawValue: entry.kind)?.title ?? "",
+            surfaceColor: Theme.groupedPage,
+            reservesTopInset: false
+        ) {
             if inSplitDetail {
-                DuoSplitFloatingActions(surfaceColor: Theme.groupedPage) {
-                    DuoGlassCircleButton(
-                        symbol: Theme.Icon.label,
-                        label: String(localized: "Tag"),
-                        id: "kb.detail.tag"
-                    ) {
-                        editing = true
-                    }
-                    if horizontalSizeClass == .regular {
-                        kbDetailMoreMenu(glass: true)
-                    }
+                DuoGlassCircleButton(
+                    symbol: Theme.Icon.label,
+                    label: String(localized: "Tag"),
+                    id: "kb.detail.tag"
+                ) {
+                    editing = true
+                }
+                if horizontalSizeClass == .regular {
+                    kbDetailMoreMenu(glass: true)
                 }
             }
         }
-        .duoDetailTitle(KBKind(rawValue: entry.kind)?.title ?? "", suppressed: inSplitDetail)
         #else
         .detailTitle(KBKind(rawValue: entry.kind)?.title ?? "")
         .navigationBarTitleDisplayMode(.inline)

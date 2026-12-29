@@ -283,10 +283,10 @@ struct DirectionPage: View {
                 if horizontalSizeClass == .regular {
                     regularSplitContent(direction: direction, tasks: tasks)
                 } else {
-                    compactListContent(direction: direction, tasks: tasks)
+                    directionList(direction: direction, tasks: tasks, regular: false)
                 }
                 #else
-                compactListContent(direction: direction, tasks: tasks)
+                directionList(direction: direction, tasks: tasks, regular: false)
                 #endif
             }
         }
@@ -308,8 +308,8 @@ struct DirectionPage: View {
         .onChange(of: direction == nil) { page.refresh(model.api) }
     }
 
-    /// Compact / outer cover screen: preserves `origin/main` single-column List + `.sheet` verbatim.
-    private func compactListContent(direction: DirectionTree.Direction?, tasks: [DirectionTree.TaskNode]) -> some View {
+    /// Unified direction list shared between compact / folded single-column mode and unfolded regular split master.
+    private func directionList(direction: DirectionTree.Direction?, tasks: [DirectionTree.TaskNode], regular: Bool) -> some View {
         List {
             if page.read?.endedAt != nil {
                 Section {
@@ -326,29 +326,22 @@ struct DirectionPage: View {
             if !tasks.isEmpty {
                 Section {
                     ForEach(tasks) { task in
-                        DirectionTaskRow(task: task, inset: 0, unfolded: openTasks.contains(task.id),
-                                         toggle: { openTasks.formSymmetricDifference([task.id]) },
-                                         open: { shownTodo = TodoDetailRoute(id: task.id) })
-                            .themedRow()
-                        if openTasks.contains(task.id) {
-                            ForEach(task.agentLines(opened: openAgents)) { line in
-                                DirectionAgentRow(line: line, inset: 0, unfolded: openAgents.contains(line.id),
-                                                  toggle: { openAgents.formSymmetricDifference([line.id]) }) { key in
-                                    openTodoAgentChat(key, in: model, push: conversationAgentPush(pushChat))
-                                }
-                                .themedRow()
-                            }
-                        }
+                        directionTaskRows(task, regular: regular)
                     }
                 } header: {
-                    HStack {
+                    if regular {
                         Text("In Progress [Direction Page]")
-                        Spacer(minLength: Theme.Space.s)
-                        // The sidebar row's own words for the same tree (`DirectionCountsText`).
-                        if let direction { DirectionCountsLine(direction: direction) }
+                            .accessibilityIdentifier("direction-page-in-progress")
+                    } else {
+                        HStack {
+                            Text("In Progress [Direction Page]")
+                            Spacer(minLength: Theme.Space.s)
+                            // The sidebar row's own words for the same tree (`DirectionCountsText`).
+                            if let direction { DirectionCountsLine(direction: direction) }
+                        }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("direction-page-in-progress")
                     }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityIdentifier("direction-page-in-progress")
                 }
             }
             DirectionAddedSection(page: page, direction: id, hasTasks: !tasks.isEmpty, inTree: direction != nil,
@@ -359,6 +352,74 @@ struct DirectionPage: View {
         #if os(iOS)
         .modifier(DirectionOKRPageHost(directionID: id, store: okrStore))
         #endif
+    }
+
+    @ViewBuilder
+    private func directionTaskRows(_ task: DirectionTree.TaskNode, regular: Bool) -> some View {
+        let isExpanded = openTasks.contains(task.id)
+        #if os(iOS)
+        if regular {
+            let primary = SidebarConversationTaskPresentation.primaryAgent(task) {
+                model.session(model.inHub($0.key(group: "")))
+            }
+            let primaryKey = primary.map { model.inHub($0.key(group: "")) }
+            let canUnfold = SidebarConversationTaskPresentation.hasMultipleEffectiveAgents(task)
+            DirectionTaskRow(
+                task: task,
+                inset: 0,
+                unfolded: isExpanded,
+                regularTreeStyle: true,
+                canUnfold: canUnfold,
+                selected: selectedTodoID == task.id,
+                toggle: { openTasks.formSymmetricDifference([task.id]) },
+                open: { selectedTodoID = task.id },
+                openSingleAgent: primaryKey.map { key in
+                    { openDirectionAgent(key, for: task, recordBackingTodo: true) }
+                }
+            )
+            .themedRow()
+            if canUnfold, isExpanded {
+                ForEach(SidebarConversationTaskPresentation.effectiveAgentLines(task, opened: openAgents)) { line in
+                    DirectionAgentRow(line: line, inset: 0, unfolded: openAgents.contains(line.id),
+                                      toggle: { openAgents.formSymmetricDifference([line.id]) }) { key in
+                        openDirectionAgent(key, for: task, recordBackingTodo: true)
+                    }
+                    .themedRow()
+                }
+            }
+        } else {
+            compactDirectionTaskRows(task, isExpanded: isExpanded)
+        }
+        #else
+        compactDirectionTaskRows(task, isExpanded: isExpanded)
+        #endif
+    }
+
+    @ViewBuilder
+    private func compactDirectionTaskRows(_ task: DirectionTree.TaskNode, isExpanded: Bool) -> some View {
+        DirectionTaskRow(task: task, inset: 0, unfolded: isExpanded,
+                         toggle: { openTasks.formSymmetricDifference([task.id]) },
+                         open: { shownTodo = TodoDetailRoute(id: task.id) })
+            .themedRow()
+        if isExpanded {
+            ForEach(task.agentLines(opened: openAgents)) { line in
+                DirectionAgentRow(line: line, inset: 0, unfolded: openAgents.contains(line.id),
+                                  toggle: { openAgents.formSymmetricDifference([line.id]) }) { key in
+                    openDirectionAgent(key, for: task, recordBackingTodo: false)
+                }
+                .themedRow()
+            }
+        }
+    }
+
+    private func openDirectionAgent(_ key: SessionKey, for task: DirectionTree.TaskNode, recordBackingTodo: Bool) {
+        #if os(iOS)
+        if recordBackingTodo {
+            unified?.activeDirectionID = id
+            unified?.chatBackingTodo = .init(key: key, todoID: task.id, title: task.displayTitle, directionID: id)
+        }
+        #endif
+        openTodoAgentChat(key, in: model, push: conversationAgentPush(pushChat))
     }
 
     #if os(iOS)
@@ -379,13 +440,9 @@ struct DirectionPage: View {
                 }
             }
         ) {
-            VStack(spacing: 0) {
+            VStack(spacing: Theme.Space.flush) {
                 DuoSplitMasterHeader(surfaceColor: Theme.groupedPage) {
-                    Text(DirectionPageTitle.of(id, read: page.read, in: model))
-                        .font(Theme.Font.title)
-                        .foregroundStyle(Color.primary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+                    DuoSplitMasterTitle(text: DirectionPageTitle.of(id, read: page.read, in: model))
                 } trailing: {
                     if let direction {
                         if let summary = DirectionTreeRegularPresentation.aggregateSummary(for: [direction]) {
@@ -398,67 +455,7 @@ struct DirectionPage: View {
                         DirectionCountsLine(direction: direction)
                     }
                 }
-                List {
-                if page.read?.endedAt != nil {
-                    Section {
-                        Label(String(localized: "This has ended. You can look, but nothing here can be moved. [Direction Page]"),
-                              systemImage: Theme.Icon.info)
-                            .font(Theme.Font.secondary).foregroundStyle(.secondary)
-                            .themedRow()
-                            .accessibilityIdentifier("direction-page-ended")
-                    }
-                }
-                DirectionOKRPageSection(store: okrStore)
-                if !tasks.isEmpty {
-                    Section {
-                        ForEach(tasks) { task in
-                            let primary = SidebarConversationTaskPresentation.primaryAgent(task) {
-                                model.session(model.inHub($0.key(group: "")))
-                            }
-                            let primaryKey = primary.map { model.inHub($0.key(group: "")) }
-                            let canUnfold = SidebarConversationTaskPresentation.hasMultipleEffectiveAgents(task)
-                            let isExpanded = openTasks.contains(task.id)
-                            DirectionTaskRow(
-                                task: task,
-                                inset: 0,
-                                unfolded: isExpanded,
-                                regularTreeStyle: true,
-                                canUnfold: canUnfold,
-                                selected: selectedTodoID == task.id,
-                                toggle: { openTasks.formSymmetricDifference([task.id]) },
-                                open: { selectedTodoID = task.id },
-                                openSingleAgent: primaryKey.map { key in
-                                    {
-                                        unified?.activeDirectionID = id
-                                        unified?.chatBackingTodo = .init(key: key, todoID: task.id, title: task.displayTitle, directionID: id)
-                                        openTodoAgentChat(key, in: model, push: conversationAgentPush(pushChat))
-                                    }
-                                }
-                            )
-                            .themedRow()
-                            if canUnfold, isExpanded {
-                                ForEach(SidebarConversationTaskPresentation.effectiveAgentLines(task, opened: openAgents)) { line in
-                                    DirectionAgentRow(line: line, inset: 0, unfolded: openAgents.contains(line.id),
-                                                      toggle: { openAgents.formSymmetricDifference([line.id]) }) { key in
-                                        unified?.activeDirectionID = id
-                                        unified?.chatBackingTodo = .init(key: key, todoID: task.id, title: task.displayTitle, directionID: id)
-                                        openTodoAgentChat(key, in: model, push: conversationAgentPush(pushChat))
-                                    }
-                                    .themedRow()
-                                }
-                            }
-                        }
-                    } header: {
-                        Text("In Progress [Direction Page]")
-                            .accessibilityIdentifier("direction-page-in-progress")
-                    }
-                }
-                DirectionAddedSection(page: page, direction: id, hasTasks: !tasks.isEmpty, inTree: direction != nil,
-                                      pushChat: pushChat)
-            }
-            .themedPage()
-            .accessibilityIdentifier("direction-page")
-            .modifier(DirectionOKRPageHost(directionID: id, store: okrStore))
+                directionList(direction: direction, tasks: tasks, regular: true)
             }
             .background { Theme.groupedPage.ignoresSafeArea() }
         } detail: { todoID in

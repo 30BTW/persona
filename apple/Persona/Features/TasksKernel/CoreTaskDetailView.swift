@@ -60,15 +60,9 @@ struct CoreTaskDetailView: View {
         let titleText = detailState.value?.task.summary.title.rawValue ?? String(localized: "Task [Tasks Kernel]")
         content
             .themedGroupedPage()
-            .safeAreaPadding(.top, inSplitDetail ? Theme.Size.tapTarget + Theme.Space.s : 0)
-            .overlay(alignment: .top) {
-                if inSplitDetail {
-                    DuoSplitFloatingActions(surfaceColor: Theme.groupedPage) {
-                        splitDetailHeaderActions
-                    }
-                }
+            .duoSplitDetailChrome(active: inSplitDetail, title: titleText, surfaceColor: Theme.groupedPage) {
+                splitDetailHeaderActions
             }
-            .duoDetailTitle(titleText, suppressed: inSplitDetail)
             .toolbar {
                 if !inSplitDetail {
                     toolbarContent
