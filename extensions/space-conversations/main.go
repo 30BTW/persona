@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -39,18 +40,31 @@ func main() { ext.Main(program()) }
 
 type App struct {
 	mu     sync.RWMutex
+	drain  ext.DrainGate
 	client *Client
 	cache  pageCache
 }
 
 func program() ext.Program {
 	a := &App{}
+	a.cache.drain = &a.drain
 	return ext.Program{
 		ID: about.ID, Version: about.Version, Manifest: manifest,
-		Init: func(_ context.Context, in *ext.Init, _ *ext.Hub) (map[string]any, error) {
+		Drain: func(ctx context.Context, req wire.DrainParams) (wire.DrainResult, error) {
+			res, err := a.drain.Handler()(ctx, req)
+			if err == nil && req.Action == wire.DrainActionDrain {
+				a.cache.cancelFlights()
+			}
+			return res, err
+		},
+		Init: func(ctx context.Context, in *ext.Init, _ *ext.Hub) (map[string]any, error) {
+			if in == nil {
+				return nil, errors.New("空间对话：缺少初始化参数")
+			}
 			a.mu.Lock()
+			a.drain.Enable(slices.Contains(in.Hub.Capabilities, wire.HubCapabilityExtensionDrain))
 			a.client = NewClient(in.Hub.URL, in.Hub.Token)
-			a.cache.reset()
+			a.cache.resetForSession(ctx)
 			a.mu.Unlock()
 			return nil, nil
 		},
@@ -423,8 +437,9 @@ func (a *App) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 		if err != nil {
 			return nil, err
 		}
+		var fences map[string]spaceReadFence
 		if snapOK {
-			a.cache.reconcileTracksSnapshotForEpoch(tracks, snapSeq, epoch, targetSlug)
+			fences = a.cache.reconcileTracksSnapshotForEpoch(tracks, snapSeq, epoch, targetSlug)
 		}
 		var target *Track
 		for i := range tracks {
@@ -441,7 +456,7 @@ func (a *App) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 		if target.Archived {
 			return notice("该空间已归档，请先恢复后再编辑 SPACE.md")
 		}
-		mdGen, cacheable := a.cache.beginSpaceSaveForEpoch(*target, epoch)
+		fence := fences[targetSlug]
 		saved, err := c.PutSpaceMDWithRevision(ctx, targetSlug, r.Values["content"], r.Values["digest"], baseRev)
 		if err != nil {
 			if spaceMDGone(err) {
@@ -451,12 +466,14 @@ func (a *App) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 			}
 			return nil, err
 		}
-		if cacheable {
+		if fence.cacheable {
 			savedContent := r.Values["content"]
 			if saved.Content != "" || saved.Digest != "" {
 				savedContent = saved.Content
 			}
-			a.cache.commitSavedSpaceMDForEpoch(*target, savedContent, clock(), mdGen, epoch)
+			a.cache.commitSavedSpaceMDForEpoch(*target, savedContent, clock(), fence.mdGen, epoch)
+		} else {
+			a.cache.invalidateSpaceMDForEpoch(targetSlug, epoch)
 		}
 		return &wire.ActionResult{Push: &wire.Push{UI: "space", State: targetSlug}, Toast: "SPACE.md 已保存"}, nil
 	case "archive", "unarchive":

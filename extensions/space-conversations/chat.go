@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -51,12 +52,136 @@ func (st chatState) valid() bool {
 		(st.Machine == "" || validTrackLinkPart(st.Machine))
 }
 
+const (
+	maxChatStateBytes = 64 << 10
+	maxChatStateDepth = 32
+)
+
 func decodeChatState(raw string) (chatState, bool) {
+	if len(raw) > maxChatStateBytes || !utf8.ValidString(raw) {
+		return chatState{}, false
+	}
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || !hasValidJSONSurrogates([]byte(trimmed)) {
+		return chatState{}, false
+	}
+	dec := json.NewDecoder(strings.NewReader(trimmed))
+	tok, err := dec.Token()
+	if err != nil || tok != json.Delim('{') {
+		return chatState{}, false
+	}
 	var st chatState
-	if err := json.Unmarshal([]byte(strings.TrimSpace(raw)), &st); err != nil {
+	seenExact := make(map[string]struct{})
+	seenFold := make(map[string]struct{})
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return chatState{}, false
+		}
+		key, ok := keyTok.(string)
+		if !ok {
+			return chatState{}, false
+		}
+		if _, dup := seenExact[key]; dup {
+			return chatState{}, false
+		}
+		seenExact[key] = struct{}{}
+		folded := strings.ToLower(key)
+		if _, dup := seenFold[folded]; dup {
+			return chatState{}, false
+		}
+		seenFold[folded] = struct{}{}
+		switch key {
+		case "s", "i", "m", "t":
+			valTok, err := dec.Token()
+			if err != nil {
+				return chatState{}, false
+			}
+			val, ok := valTok.(string)
+			if !ok {
+				return chatState{}, false
+			}
+			switch key {
+			case "s":
+				st.Slug = val
+			case "i":
+				st.Session = val
+			case "m":
+				st.Machine = val
+			case "t":
+				st.Title = val
+			}
+		default:
+			switch folded {
+			case "s", "i", "m", "t":
+				return chatState{}, false
+			}
+			if !skipStrictJSONValue(dec, 1) {
+				return chatState{}, false
+			}
+		}
+	}
+	endTok, err := dec.Token()
+	if err != nil || endTok != json.Delim('}') {
+		return chatState{}, false
+	}
+	if _, err := dec.Token(); err != io.EOF {
 		return chatState{}, false
 	}
 	return st, st.valid()
+}
+
+func skipStrictJSONValue(dec *json.Decoder, depth int) bool {
+	if depth > maxChatStateDepth {
+		return false
+	}
+	tok, err := dec.Token()
+	if err != nil {
+		return false
+	}
+	delim, ok := tok.(json.Delim)
+	if !ok {
+		return true
+	}
+	switch delim {
+	case '{':
+		seen := make(map[string]struct{})
+		seenFold := make(map[string]struct{})
+		for dec.More() {
+			kTok, err := dec.Token()
+			if err != nil {
+				return false
+			}
+			k, ok := kTok.(string)
+			if !ok {
+				return false
+			}
+			if _, dup := seen[k]; dup {
+				return false
+			}
+			seen[k] = struct{}{}
+			folded := strings.ToLower(k)
+			if _, dup := seenFold[folded]; dup {
+				return false
+			}
+			seenFold[folded] = struct{}{}
+			if !skipStrictJSONValue(dec, depth+1) {
+				return false
+			}
+		}
+		end, err := dec.Token()
+		return err == nil && end == json.Delim('}')
+	case '[':
+		for dec.More() {
+			if !skipStrictJSONValue(dec, depth+1) {
+				return false
+			}
+		}
+		end, err := dec.Token()
+		return err == nil && end == json.Delim(']')
+	default:
+		return false
+	}
 }
 
 // chatPush is a conversation row's answer on iOS: the conversation page, titled with the conversation.

@@ -128,7 +128,7 @@ func fetchAll(ctx context.Context, c *Client, cache *pageCache, epoch uint64, in
 			info.machine, info.total, info.chats, info.chatErr = c.SpaceConversations(convCtx, info.track.Slug, conversationsLimit)
 			cancelConv()
 			if info.chatErr != nil {
-				log.Printf("空间对话：读取空间 %s 的对话失败：%v", info.track.Slug, info.chatErr)
+				log.Printf("空间对话：读取空间 %q 的对话失败：%v", info.track.Slug, info.chatErr)
 				if spaceAccessDenied(info.chatErr) {
 					cache.invalidateSpaceForEpoch(info.track.Slug, epoch)
 				}
@@ -182,7 +182,7 @@ func fetchSelected(ctx context.Context, c *Client, cache *pageCache, epoch uint6
 		selected.fetched = true
 		selected.machine, selected.total, selected.chats, selected.chatErr = c.SpaceConversations(convCtx, selected.track.Slug, conversationsLimit)
 		if selected.chatErr != nil {
-			log.Printf("空间对话：读取空间 %s 的对话失败：%v", selected.track.Slug, selected.chatErr)
+			log.Printf("空间对话：读取空间 %q 的对话失败：%v", selected.track.Slug, selected.chatErr)
 			if spaceAccessDenied(selected.chatErr) {
 				cache.invalidateSpaceForEpoch(selected.track.Slug, epoch)
 			}
@@ -230,7 +230,7 @@ func fetchSelected(ctx context.Context, c *Client, cache *pageCache, epoch uint6
 				info.fetched = true
 				info.machine, info.total, info.chats, info.chatErr = c.SpaceConversations(sCtx, info.track.Slug, 1)
 				if info.chatErr != nil {
-					log.Printf("空间对话：读取空间 %s 的对话计数失败：%v", info.track.Slug, info.chatErr)
+					log.Printf("空间对话：读取空间 %q 的对话计数失败：%v", info.track.Slug, info.chatErr)
 					if spaceAccessDenied(info.chatErr) {
 						cache.invalidateSpaceForEpoch(info.track.Slug, epoch)
 					}

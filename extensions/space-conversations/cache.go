@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/nwverse/persona/sdk/go/ext"
 )
 
 const (
@@ -200,6 +202,10 @@ func cancelAll(fns []context.CancelFunc) {
 type pageCache struct {
 	mu           sync.Mutex
 	sessionEpoch uint64
+	drain        *ext.DrainGate
+	runCtx       context.Context
+	runCancel    context.CancelFunc
+	stopRunWatch func() bool
 
 	launchers        map[string]cachedLaunchers
 	launchersFlights map[string]*flight[TrackLaunchers]
@@ -232,8 +238,25 @@ func (c *pageCache) beginTracksReadForEpoch(epoch uint64) (uint64, bool) {
 }
 
 func (c *pageCache) reset() {
+	c.resetSessionInternal(nil, false)
+}
+
+func (c *pageCache) resetForSession(parentCtx context.Context) {
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
+	c.resetSessionInternal(parentCtx, true)
+}
+
+func (c *pageCache) resetSessionInternal(parentCtx context.Context, bindCtx bool) {
 	c.mu.Lock()
 	c.sessionEpoch++
+	epoch := c.sessionEpoch
+	prevStop := c.stopRunWatch
+	prevCancel := c.runCancel
+	c.stopRunWatch = nil
+	c.runCancel = nil
+	c.runCtx = nil
 	var toCancel []context.CancelFunc
 	for _, fl := range c.launchersFlights {
 		toCancel = append(toCancel, fl.cancel)
@@ -251,8 +274,62 @@ func (c *pageCache) reset() {
 	c.countGen.resetAll()
 	c.mutGen.resetAll()
 	c.trackState = nil
+	if bindCtx {
+		runCtx, runCancel := context.WithCancel(parentCtx)
+		c.runCtx = runCtx
+		c.runCancel = runCancel
+		c.stopRunWatch = context.AfterFunc(runCtx, func() {
+			c.cancelFlightsForEpoch(epoch)
+		})
+	}
+	c.mu.Unlock()
+	if prevStop != nil {
+		prevStop()
+	}
+	if prevCancel != nil {
+		prevCancel()
+	}
+	cancelAll(toCancel)
+}
+
+func (c *pageCache) cancelFlights() {
+	c.mu.Lock()
+	toCancel := c.cancelFlightsLocked()
 	c.mu.Unlock()
 	cancelAll(toCancel)
+}
+
+func (c *pageCache) cancelFlightsForEpoch(epoch uint64) {
+	c.mu.Lock()
+	if c.sessionEpoch != epoch {
+		c.mu.Unlock()
+		return
+	}
+	toCancel := c.cancelFlightsLocked()
+	c.mu.Unlock()
+	cancelAll(toCancel)
+}
+
+func (c *pageCache) cancelFlightsLocked() []context.CancelFunc {
+	var toCancel []context.CancelFunc
+	for slug, fl := range c.launchersFlights {
+		c.launchersGen.bump(slug)
+		toCancel = append(toCancel, fl.cancel)
+		delete(c.launchersFlights, slug)
+	}
+	for slug, fl := range c.spaceMDFlights {
+		c.mdGen.bump(slug)
+		toCancel = append(toCancel, fl.cancel)
+		delete(c.spaceMDFlights, slug)
+	}
+	return toCancel
+}
+
+func (c *pageCache) bgBaseLocked() context.Context {
+	if c.runCtx != nil {
+		return c.runCtx
+	}
+	return context.Background()
 }
 
 func (c *pageCache) invalidateSpaceLocked(slug string) []context.CancelFunc {
@@ -882,6 +959,10 @@ func (c *pageCache) fetchLaunchersBoundedInternal(ctx context.Context, client *C
 		c.mu.Unlock()
 		return TrackLaunchers{}, ctx.Err()
 	}
+	if c.runCtx != nil && c.runCtx.Err() != nil {
+		c.mu.Unlock()
+		return TrackLaunchers{}, c.runCtx.Err()
+	}
 	wait := launchersWait
 	bgWait := max(bgWarmWait, wait)
 	if c.launchersFlights == nil {
@@ -893,7 +974,22 @@ func (c *pageCache) fetchLaunchersBoundedInternal(ctx context.Context, client *C
 			c.mu.Unlock()
 			return TrackLaunchers{}, nil
 		}
-		bgCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), bgWait)
+		var release func()
+		if c.drain != nil {
+			var ok bool
+			release, ok = c.drain.Begin()
+			if !ok {
+				c.mu.Unlock()
+				lCtx, cancel := context.WithTimeout(ctx, wait)
+				defer cancel()
+				val, err := client.TrackLaunchers(lCtx, slug)
+				if err != nil {
+					return TrackLaunchers{}, err
+				}
+				return val, nil
+			}
+		}
+		bgCtx, cancel := context.WithTimeout(c.bgBaseLocked(), bgWait)
 		f = &flight[TrackLaunchers]{
 			done:   make(chan struct{}),
 			cancel: cancel,
@@ -903,7 +999,10 @@ func (c *pageCache) fetchLaunchersBoundedInternal(ctx context.Context, client *C
 			hasSig: checkSig,
 		}
 		c.launchersFlights[slug] = f
-		go func(fl *flight[TrackLaunchers], bgCtx context.Context, cancel context.CancelFunc) {
+		go func(fl *flight[TrackLaunchers], bgCtx context.Context, cancel context.CancelFunc, release func()) {
+			if release != nil {
+				defer release()
+			}
 			defer cancel()
 			val, err := client.TrackLaunchers(bgCtx, slug)
 			var toCancel []context.CancelFunc
@@ -928,7 +1027,7 @@ func (c *pageCache) fetchLaunchersBoundedInternal(ctx context.Context, client *C
 			c.mu.Unlock()
 			cancelAll(toCancel)
 			close(fl.done)
-		}(f, bgCtx, cancel)
+		}(f, bgCtx, cancel, release)
 	}
 	c.mu.Unlock()
 
@@ -1025,6 +1124,10 @@ func (c *pageCache) fetchSpaceMDBoundedInternal(ctx context.Context, client *Cli
 		c.mu.Unlock()
 		return "", ctx.Err()
 	}
+	if c.runCtx != nil && c.runCtx.Err() != nil {
+		c.mu.Unlock()
+		return "", c.runCtx.Err()
+	}
 	bgWait := max(bgWarmWait, wait)
 	if c.spaceMDFlights == nil {
 		c.spaceMDFlights = make(map[string]*flight[string])
@@ -1035,7 +1138,19 @@ func (c *pageCache) fetchSpaceMDBoundedInternal(ctx context.Context, client *Cli
 			c.mu.Unlock()
 			return "", context.DeadlineExceeded
 		}
-		bgCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), bgWait)
+		var release func()
+		if c.drain != nil {
+			var ok bool
+			release, ok = c.drain.Begin()
+			if !ok {
+				c.mu.Unlock()
+				mdCtx, cancel := context.WithTimeout(ctx, wait)
+				defer cancel()
+				md, err := client.SpaceMD(mdCtx, slug)
+				return md.Content, err
+			}
+		}
+		bgCtx, cancel := context.WithTimeout(c.bgBaseLocked(), bgWait)
 		f = &flight[string]{
 			done:   make(chan struct{}),
 			cancel: cancel,
@@ -1045,7 +1160,10 @@ func (c *pageCache) fetchSpaceMDBoundedInternal(ctx context.Context, client *Cli
 			hasSig: checkSig,
 		}
 		c.spaceMDFlights[slug] = f
-		go func(fl *flight[string], bgCtx context.Context, cancel context.CancelFunc) {
+		go func(fl *flight[string], bgCtx context.Context, cancel context.CancelFunc, release func()) {
+			if release != nil {
+				defer release()
+			}
 			defer cancel()
 			md, err := client.SpaceMD(bgCtx, slug)
 			var toCancel []context.CancelFunc
@@ -1070,7 +1188,7 @@ func (c *pageCache) fetchSpaceMDBoundedInternal(ctx context.Context, client *Cli
 			c.mu.Unlock()
 			cancelAll(toCancel)
 			close(fl.done)
-		}(f, bgCtx, cancel)
+		}(f, bgCtx, cancel, release)
 	}
 	c.mu.Unlock()
 
