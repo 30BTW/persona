@@ -7,7 +7,7 @@
 // lib/sw-push.ts).
 import { clickNotification, type ClickClients } from "./lib/sw-click";
 import { pushedNotification } from "./lib/sw-push";
-import { ASSET_CACHE, ASSET_LIMIT, assetsIn, laterIn, SHELL_CACHE, SHELL_TIMEOUT_MS, strategy } from "./lib/sw-routes";
+import { afterPaintIn, ASSET_CACHE, ASSET_LIMIT, assetsIn, laterIn, SHELL_CACHE, SHELL_TIMEOUT_MS, strategy } from "./lib/sw-routes";
 import { dropShellIfMissingAsset, isCacheableAsset, isShell, keepCompleteShell, onKeepShellMessage, pageFirst, shellKeeper, shellResponse, trimAssetCache, verifiedCachedShell } from "./lib/sw-shell";
 
 // The tsconfig has the DOM's types, not the worker's: the few this file uses.
@@ -39,7 +39,9 @@ const worker = self as unknown as {
 };
 
 // How long a navigation leaves a file its page asks for later to the page: the ten seconds the main conversation may take
-// for its first messages (lib/first-screen-gate.ts), and the download.
+// for its first messages (lib/first-screen-gate.ts), and the download. The after-paint files (afterPaintIn) the page
+// asks for right after its first render, so it brings them sooner; with Data Saver on it does not, and the worker
+// fetches them all the same (a few KB): a shell kept after a deploy has to open offline before a page of it ever ran.
 const LATER_MS = 15_000;
 
 // The page's requests for hashed files while they download (asset below), for keepShell to wait on rather than fetch
@@ -48,11 +50,14 @@ const downloading = new Map<string, Promise<unknown>>();
 let askedAt = 0;
 const pageRequests = { pending: (url: string) => downloading.get(url), lastAsked: () => askedAt };
 
-// Keeps a fresh shell only after all startup assets it references are cached in ASSET_CACHE.
+// Keeps a fresh shell only after all startup assets it references are cached in ASSET_CACHE, and with it, when they can
+// be had, the files its page asks for right after its first render (afterPaintIn): a page opened from it offline draws
+// them too, also when it had never run before.
 async function keepShell(res: Response, patience = 0) {
   const [shells, assets] = await Promise.all([caches.open(SHELL_CACHE), caches.open(ASSET_CACHE)]);
-  const later = patience ? laterIn(await res.clone().text()) : [];
-  return keepCompleteShell(res, shells, assets, pageFirst(assets, patience, (u) => fetch(u), later, pageRequests), ASSET_LIMIT, assetsIn);
+  const html = patience ? await res.clone().text() : "";
+  const later = patience ? [...laterIn(html), ...afterPaintIn(html)] : [];
+  return keepCompleteShell(res, shells, assets, pageFirst(assets, patience, (u) => fetch(u), later, pageRequests), ASSET_LIMIT, assetsIn, afterPaintIn);
 }
 
 // Give the hub the same response budget as a navigation so a stalled fetch cannot block later messages.
@@ -62,14 +67,17 @@ const keepNow = shellKeeper(
 );
 worker.addEventListener("message", (e) => onKeepShellMessage(e, keepNow));
 
-// Oldest first: Cache.keys() is in insertion order; never evict assets required by the kept shell.
+// Oldest first: Cache.keys() is in insertion order; never evict assets the kept shell needs or keeps (afterPaintIn).
 async function trim(cache: Cache) {
   const keys = await cache.keys();
   if (keys.length <= ASSET_LIMIT) return;
   let keep: Set<string> | undefined;
   try {
     const saved = await (await caches.open(SHELL_CACHE)).match("/", { ignoreVary: true });
-    if (saved) keep = new Set(assetsIn(await saved.clone().text()));
+    if (saved) {
+      const html = await saved.clone().text();
+      keep = new Set([...assetsIn(html), ...afterPaintIn(html)]);
+    }
   } catch {
     // trim without protection if shell cache cannot be read
   }

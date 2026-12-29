@@ -13,7 +13,7 @@ import { firstScreenCss, FRAMES } from "./src/first-screen-css";
 import { textScale } from "./src/lib/text-scale";
 import { hasSelectors } from "./src/lib/has-selectors";
 import { classicWorkerProblem } from "./src/sw-entry-check";
-import { bootTag } from "./src/lib/sw-routes";
+import { afterPaintTag, bootTag } from "./src/lib/sw-routes";
 import { clientKeys, earlyEntries, i18nCatalogs, i18nTestCatalogs, moduleIds, namespaceModule, startupEntries } from "./i18n-catalogs";
 import { earlyEntryIds, holdLazyImports } from "./hold-lazy-imports";
 import { pageTokensPlugin } from "./page-tokens";
@@ -114,6 +114,9 @@ function startupPreload(idle: Set<string>): Plugin {
   let coalescedFiles: string[] = []; // post-paint coalesced chunks (chat-rare) that also get .br copies
   let earlyCatalogs: [string, string][] = [];
   let idleFiles: string[] = []; // their files beyond the first screen's, set by transformIndexHtml
+  // What src/views/after-paint.tsx loads (app-after-render.ts asks for it right after the first render): the service
+  // worker keeps its files with the shell (src/lib/sw-routes.ts afterPaintTag), so a page opened offline has them too.
+  const afterPaint = new Set<string>();
   let partCss: { file: string; whole: string; css: string } | undefined; // the first screen's part of the stylesheet
   let logger: Logger | undefined;
   return {
@@ -139,6 +142,11 @@ function startupPreload(idle: Set<string>): Plugin {
     },
     buildEnd(error) {
       if (!building || error) return;
+      // read from the module graph, so it holds however the imports are written, and anew on every build
+      afterPaint.clear();
+      for (const id of this.getModuleIds()) {
+        if (id.endsWith(AFTER_PAINT)) for (const target of this.getModuleInfo(id)?.dynamicallyImportedIds ?? []) afterPaint.add(target);
+      }
       for (const id of earlyEntryIds) {
         if (!this.getModuleInfo(id)?.dynamicImporters.length) {
           this.error(`startup-preload: ${id} is no longer a lazy entry; remove it from src/i18n/early-entries.json`);
@@ -308,6 +316,8 @@ function startupPreload(idle: Set<string>): Plugin {
         // which cannot start offline without them
         const boot = bootFiles(ctx.chunk, chunks, new Set([...entry, ...shared, ...files.app]), Object.values(earlyCatalogFiles));
         if (boot.length) html = html.replace("</head>", () => `${bootTag(boot)}</head>`);
+        const later = group([...afterPaint].map(find), new Set([...first, ...startup]));
+        if (later.length) html = html.replace("</head>", () => `${afterPaintTag(later)}</head>`);
         return {
           html: preloadAfterBase(html, await compact(preloadScript(files, { earlyAssistant: true }))),
           tags: [fontTag(await compact(fontStartupScript(fonts.fileName, postPaintChunks)))],
@@ -367,6 +377,9 @@ const STANDALONE_CHUNK: ReadonlySet<string> = new Set(CORE_ONLY ? [] : [
 ]);
 /** The pages lazyPage loads at idle: startup-preload finds them while it transforms, before Rolldown cuts the chunks. */
 const IDLE_PAGES = new Set<string>();
+// The module whose lazy imports app-after-render.ts asks for right after the first render (startupPreload keeps their
+// files with the service worker's shell).
+const AFTER_PAINT = "/src/views/after-paint.tsx";
 // Heavy or Markdown-parser early entries that stay in their own chunks rather than coalescing into chat-early.
 const HEAVY_EARLY_EXCLUDES = [
   src("ui/Markdown.tsx"),

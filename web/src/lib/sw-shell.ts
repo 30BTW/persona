@@ -133,6 +133,8 @@ export function pageFirst(
 /**
  * Keeps a fresh shell only after every startup asset it references is present in `assetCache`.
  * Prevents committing a half-cached shell whose dynamic startup imports would 404 or fail offline.
+ * `extractKept`: files the shell's page asks for later, kept with a kept shell when they can be had (a failure keeps
+ * the shell all the same) and, like the startup assets, never trimmed while it is kept.
  */
 export async function keepCompleteShell(
   res: Response,
@@ -141,6 +143,7 @@ export async function keepCompleteShell(
   fetcher: (url: string) => Promise<Response>,
   limit: number,
   extractAssets: (html: string) => string[],
+  extractKept: (html: string) => string[] = () => [],
 ): Promise<boolean> {
   const html = await res.clone().text();
   const urls = extractAssets(html);
@@ -161,11 +164,27 @@ export async function keepCompleteShell(
   if (complete) await shellCache.put("/", res);
   let keep: ReadonlySet<string> | undefined;
   if (complete) {
-    keep = new Set(urls);
+    // what the kept shell's page asks for after its first render: best effort, a file that fails is left to the page
+    const later = extractKept(html);
+    await Promise.all(
+      later.map(async (u) => {
+        if (await assetCache.match(u, { ignoreVary: true })) return;
+        try {
+          const r = await fetcher(u);
+          if (isCacheableAsset(r)) await assetCache.put(u, r);
+        } catch {
+          // the shell is kept without it
+        }
+      }),
+    );
+    keep = new Set([...urls, ...later]);
   } else {
     try {
       const saved = await shellCache.match("/", { ignoreVary: true });
-      if (saved) keep = new Set(extractAssets(await saved.clone().text()));
+      if (saved) {
+        const text = await saved.clone().text();
+        keep = new Set([...extractAssets(text), ...extractKept(text)]);
+      }
     } catch {
       // trim without protection if the kept shell cannot be read
     }

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ASSET_LIMIT, assetsIn } from "./sw-routes";
+import { afterPaintIn, afterPaintTag, ASSET_LIMIT, assetsIn } from "./sw-routes";
 import { broughtByPage, dropShellIfMissingAsset, isShell, keepCompleteShell, mustFollow, onKeepShellMessage, pageFirst, shellKeeper, shellResponse, trimAssetCache, verifiedCachedShell, type CacheLike, type ShellDeps } from "./sw-shell";
 
 const html = (body = "<html>new</html>", status = 200) => new Response(body, { status, headers: { "Content-Type": "text/html; charset=utf-8" } });
@@ -521,5 +521,92 @@ describe("a file the page asks for later", () => {
     await vi.advanceTimersByTimeAsync(1_000);
     await expect(got).resolves.toBeUndefined();
     vi.useRealTimers();
+  });
+});
+
+// A shell whose page asks for the chunk of views/after-paint.tsx right after its first render, named as the build names it.
+const shellWithAfterPaint = (tag: string) =>
+  shellWithDynamicChunks(tag).replace("</head>", `${afterPaintTag([`assets/after-paint-${tag}.js`])}</head>`);
+const js = () => new Response("export {};", { status: 200, headers: { "Content-Type": "text/javascript" } });
+
+describe("the chunk the page asks for right after its first render (afterPaintIn)", () => {
+  it("is named in the shell's head but is not a file the shell needs to start", () => {
+    const page = shellWithAfterPaint("a");
+    expect(afterPaintIn(page)).toEqual(["/assets/after-paint-a.js"]);
+    expect(assetsIn(page)).not.toContain("/assets/after-paint-a.js");
+    expect(afterPaintIn(shellWithDynamicChunks("a"))).toEqual([]);
+  });
+
+  it("keeps the shell, which then opens offline, when the chunk cannot be fetched", async () => {
+    const shells = memoryCache();
+    const assets = memoryCache();
+    const ok = await keepCompleteShell(
+      html(shellWithAfterPaint("a")),
+      shells,
+      assets,
+      async (u) => {
+        if (u.includes("after-paint")) throw new TypeError("Failed to fetch");
+        return js();
+      },
+      ASSET_LIMIT,
+      assetsIn,
+      afterPaintIn,
+    );
+    expect(ok).toBe(true);
+    expect(assets.store.has("/assets/after-paint-a.js")).toBe(false);
+    // offline: the page load is answered from the kept shell, which has every file it needs to start
+    const offline = await verifiedCachedShell(shells, assets, assetsIn);
+    expect(await offline?.text()).toContain("main-a.js");
+  });
+
+  it("is in the cache with a shell kept after a deploy, before a page of the new version ever ran", async () => {
+    const shells = memoryCache([["/", html(shellWithAfterPaint("old"))]]);
+    const assets = memoryCache([["/assets/after-paint-old.js", js()]]);
+    const fetched: string[] = [];
+    // the hub's keep-shell message after a deploy: only the service worker fetches, no page asks for anything
+    const ok = await keepCompleteShell(html(shellWithAfterPaint("new")), shells, assets, async (u) => (fetched.push(u), js()), ASSET_LIMIT, assetsIn, afterPaintIn);
+    expect(ok).toBe(true);
+    expect(fetched).toContain("/assets/after-paint-new.js");
+    expect(assets.store.has("/assets/after-paint-new.js")).toBe(true);
+  });
+
+  it("is not fetched again when the cache has it", async () => {
+    const shells = memoryCache();
+    const assets = memoryCache([["/assets/after-paint-a.js", js()]]);
+    const fetched: string[] = [];
+    await keepCompleteShell(html(shellWithAfterPaint("a")), shells, assets, async (u) => (fetched.push(u), js()), ASSET_LIMIT, assetsIn, afterPaintIn);
+    expect(fetched).not.toContain("/assets/after-paint-a.js");
+  });
+
+  it("is not evicted with 400 files in the cache, while its shell is kept", async () => {
+    const shells = memoryCache();
+    // the chunk first in the cache, so the oldest, then 400 others the pages fetched since
+    const assets = memoryCache([["/assets/after-paint-a.js", js()], ...Array.from({ length: ASSET_LIMIT }, (_, i): [string, Response] => [`/assets/page-${i}.js`, js()])]);
+    const ok = await keepCompleteShell(html(shellWithAfterPaint("a")), shells, assets, async () => js(), ASSET_LIMIT, assetsIn, afterPaintIn);
+    expect(ok).toBe(true);
+    expect(assets.store.size).toBeLessThanOrEqual(ASSET_LIMIT);
+    expect(assets.store.has("/assets/after-paint-a.js")).toBe(true);
+    for (const needed of assetsIn(shellWithAfterPaint("a"))) expect(assets.store.has(needed)).toBe(true);
+  });
+
+  it("stays with the kept shell when a newer shell could not be kept and the cache is trimmed", async () => {
+    const shells = memoryCache([["/", html(shellWithAfterPaint("old"))]]);
+    const assets = memoryCache([
+      ["/assets/after-paint-old.js", js()],
+      ...assetsIn(shellWithDynamicChunks("old")).map((u): [string, Response] => [u, js()]),
+      ["/assets/stale-v0.js", js()],
+    ]);
+    const ok = await keepCompleteShell(
+      html(shellWithAfterPaint("new")),
+      shells,
+      assets,
+      async (u) => (u.includes("back-close") ? new Response("503", { status: 503 }) : js()),
+      5,
+      assetsIn,
+      afterPaintIn,
+    );
+    expect(ok).toBe(false);
+    expect(assets.store.has("/assets/after-paint-old.js")).toBe(true);
+    expect(assets.store.has("/assets/after-paint-new.js")).toBe(false);
   });
 });
