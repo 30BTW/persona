@@ -231,11 +231,11 @@ func testSOTAThroughAntigravityProxy(t *testing.T, scene toolfold.Scene, lang st
 	_ = json.Unmarshal(toolschema.Portable(prompts.RoleDispatchTool("task_plan", lang).InputSchema), &expected)
 	taskFields := typed["properties"].(map[string]any)["tasks"].(map[string]any)["items"].(map[string]any)["properties"].(map[string]any)
 	fields := len(taskFields) + len(typed["properties"].(map[string]any))
-	// Count both agent_notes in each task and preview_parents at the top level, plus role_pipeline, read_scopes
-	// and runtime (#35061) and boundary_constraints (#41147) in each task (the role-dispatch schema renders with
-	// collaboration roles on and execution pools off).
-	if !reflect.DeepEqual(typed, expected) || fields != 55 {
-		t.Fatalf("the proxy did not preserve the 55-field typed schema (got %d fields)", fields)
+	// Count both agent_notes in each task and preview_parents at the top level, plus role_pipeline, read_scopes and runtime (#35061),
+	// boundary_constraints (#41147) and scope_revision (task-plan continuation revision) in each task (the role-dispatch
+	// schema renders with collaboration roles on and execution pools off).
+	if !reflect.DeepEqual(typed, expected) || fields != 56 {
+		t.Fatalf("the proxy did not preserve the 56-field typed schema (got %d fields)", fields)
 	}
 	// No tools/list_changed follows the search: the next line is this call's reply (#36669).
 	send(`{"jsonrpc":"2.0","method":"tools/call","id":8,"params":{"name":"task_plan","arguments":{"wait_seconds":0}}}`)

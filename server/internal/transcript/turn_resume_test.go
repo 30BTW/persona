@@ -574,7 +574,9 @@ func TestCodexRestartNoticeBoundary(t *testing.T) {
 	}
 	stop := abort[0]
 	stop.Seq = 13
-	if _, why := AssessTurnResumeSettled(append(items, stop), "owner-1", 11, nil, id); why != TurnResumeStopped {
+	// #45678: with no stop cause the settled observer cannot tell a restart from a user
+	// stop after the continuation, so the boundary is unverifiable rather than stopped.
+	if _, why := AssessTurnResumeSettled(append(items, stop), "owner-1", 11, nil, id); why != TurnResumeBadBoundary {
 		t.Fatalf("continuation stop: %q", why)
 	}
 }

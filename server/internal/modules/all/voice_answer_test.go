@@ -199,9 +199,21 @@ func TestAnswerThroughMarketVoice(t *testing.T) {
 		} else if live := liveCalls(ctx, "direct", true); live != "" {
 			headers.Set(answerHeader, live)
 		}
-		c, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(url, "http"), &websocket.DialOptions{HTTPHeader: headers})
-		if err != nil {
-			t.Fatal(err)
+		var c *websocket.Conn
+		for { // the lazily started voice program answers 502 until its socket is up; retry like voice_avatar_socket_test
+			var dialErr error
+			c, _, dialErr = websocket.Dial(ctx, "ws"+strings.TrimPrefix(url, "http"), &websocket.DialOptions{HTTPHeader: headers})
+			if dialErr == nil {
+				break
+			}
+			if ctx.Err() != nil {
+				t.Fatalf("WebSocket dial did not become ready: %v", dialErr)
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatalf("WebSocket dial did not become ready: %v", dialErr)
+			case <-time.After(20 * time.Millisecond):
+			}
 		}
 		defer c.CloseNow()
 		if onOpen != nil {

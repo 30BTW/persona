@@ -49,7 +49,9 @@ func TestHybridFileSelection(t *testing.T) {
 					if diskDay && kind == KindChat && score >= 1 {
 						score, overlap = 1, 0
 					}
-					all = append(all, tieredHit{Hit: Hit{Path: f.rel, Line: x.rowText(id)}, Score: score, WordHits: overlap, kind: kind, entity: entity, Recency: f.at, Layer: searchLayerOf(f.rel)})
+					line := int(x.rows[id].lineIdx) + 1
+					all = append(all, tieredHit{Hit: Hit{Path: f.rel, Line: x.rowText(id)}, startLine: line, endLine: line,
+						Score: score, WordHits: overlap, kind: kind, entity: entity, Recency: f.at, Layer: searchLayerOf(f.rel)})
 				}
 				c := &searchCoverage{maxCount: len(x.rows) + 1}
 				got := x.appendMatches([]tieredHit{disk}, v2ScoreSet{sparse: scores}, terms, diskDay, max(3, limit/8), c)
