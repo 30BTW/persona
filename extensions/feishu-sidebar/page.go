@@ -11,12 +11,18 @@ import (
 // The page (ui contribution "feishu-sidebar", a nav_page): the Feishu applink for the hub's public address and the
 // default path, with what to do before there is one. It carries no state: the link is computed from the settings.
 
-func (a *app) render(_ context.Context, r *ext.UIRequest) (*wire.View, error) {
+func (a *app) render(ctx context.Context, r *ext.UIRequest) (*wire.View, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	return a.pageFor(localeOf(r)), nil
 }
 
 // action redraws the page (nothing on it needs an action of its own; the link opens inside the app).
-func (a *app) action(_ context.Context, r *ext.UIRequest) (*wire.ActionResult, error) {
+func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	return &wire.ActionResult{View: a.pageFor(localeOf(r))}, nil
 }
 

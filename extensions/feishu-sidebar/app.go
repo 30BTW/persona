@@ -30,7 +30,10 @@ type app struct {
 func newApp() *app { return &app{} }
 
 // init reads the settings. hub_url comes only from the configuration; there is no hub-provided fallback.
-func (a *app) init(_ context.Context, in *ext.Init, _ *ext.Hub) (map[string]any, error) {
+func (a *app) init(ctx context.Context, in *ext.Init, _ *ext.Hub) (map[string]any, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if in == nil {
 		return nil, &ext.Error{Code: "invalid", Message: "init parameters required"}
 	}
@@ -85,6 +88,9 @@ func (a *app) status() map[string]any {
 
 // connector answers the connector namespace: status and the assistant's tool.
 func (a *app) connector(ctx context.Context, method string, raw json.RawMessage) (any, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	var p struct {
 		Contribution string          `json:"contribution"`
 		Name         string          `json:"name"`

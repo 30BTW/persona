@@ -48,6 +48,76 @@ func TestBadBaseURLErrorRedactsSecretsAcrossAllSurfaces(t *testing.T) {
 			hubURL:  "alice:NoSchemeSecret@hub.example.com/prefix",
 			secrets: []string{"alice", "NoSchemeSecret"},
 		},
+		{
+			name:    "space in password",
+			hubURL:  "https://alice:Space77 Secret88@hub.example.com",
+			secrets: []string{"alice", "Space77", "Secret88"},
+		},
+		{
+			name:    "tab in password",
+			hubURL:  "https://alice:Tab77\tSecret88@hub.example.com",
+			secrets: []string{"alice", "Tab77", "Secret88"},
+		},
+		{
+			name:    "backslash in password",
+			hubURL:  `https://alice:Back77\Slash88@hub.example.com`,
+			secrets: []string{"alice", "Back77", "Slash88"},
+		},
+		{
+			name:    "slash in password",
+			hubURL:  "https://alice:Slash77/Secret88@hub.example.com",
+			secrets: []string{"alice", "Slash77", "Secret88"},
+		},
+		{
+			name:    "question mark in password",
+			hubURL:  "https://alice:QSecret77?More88@hub.example.com",
+			secrets: []string{"alice", "QSecret77", "More88"},
+		},
+		{
+			name:    "hash in password",
+			hubURL:  "https://alice:HSecret77#More88@hub.example.com",
+			secrets: []string{"alice", "HSecret77", "More88"},
+		},
+		{
+			name:    "scheme delimiter in path",
+			hubURL:  "alice:SSecret77@hub.example.com/https://x",
+			secrets: []string{"alice", "SSecret77"},
+		},
+		{
+			name:    "percent-encoded userinfo delimiter",
+			hubURL:  "https://alice%3APctSecret77%40hub.example.com",
+			secrets: []string{"alice", "PctSecret77"},
+		},
+		{
+			name:    "query secret with space",
+			hubURL:  "https://hub.example.com/?token=Query77 Secret88#frag77",
+			secrets: []string{"Query77", "Secret88", "frag77"},
+		},
+		{
+			name:    "query secret with percent-encoded at sign",
+			hubURL:  "https://hub.example.com/?token=Part77%40Part88",
+			secrets: []string{"Part77", "Part88"},
+		},
+		{
+			name:    "fragment secret with space",
+			hubURL:  "https://hub.example.com/#frag77 Secret88",
+			secrets: []string{"frag77", "Secret88"},
+		},
+		{
+			name:    "bidi control in password",
+			hubURL:  "https://alice:Bidi77\u202e@hub.example.com",
+			secrets: []string{"alice", "Bidi77"},
+		},
+		{
+			name:    "line separator in path",
+			hubURL:  "https://hub.example.com/\u2028?x=1",
+			secrets: []string{},
+		},
+		{
+			name:    "C1 control in path",
+			hubURL:  "https://hub.example.com/\u0085?x=1",
+			secrets: []string{},
+		},
 	}
 
 	for _, tc := range cases {

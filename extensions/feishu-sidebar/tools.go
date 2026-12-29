@@ -22,7 +22,10 @@ var tools = []Tool{
 			"path": map[string]any{"type": "string", "description": "站内相对路径，以 / 开头，如 / 或 /j/abc123；不填用默认"}}}},
 }
 
-func (a *app) callTool(_ context.Context, name string, raw json.RawMessage) (string, error) {
+func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	var args struct {
 		Path string `json:"path"`
 	}
