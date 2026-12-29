@@ -644,6 +644,9 @@ func (ps *extensions) authChanged(id string, _ json.RawMessage) {
 	go ps.refreshAuth(context.Background(), id)
 }
 
+// Overridden in tests to exercise TTY secret prompting without a real terminal.
+var authIsTerminal, authReadPassword = term.IsTerminal, term.ReadPassword
+
 // extensionAuthCommand is `personad extension auth <id> [login|logout]` (extension_cli.go).
 func extensionAuthCommand(ctx context.Context, c *extensionClient, args []string, stdin io.Reader, stdout io.Writer) error {
 	base := "/api/v1/extensions/" + url.PathEscape(args[0]) + "/-/auth"
@@ -735,23 +738,20 @@ func extensionAuthCommand(ctx context.Context, c *extensionClient, args []string
 			}
 			for _, f := range p.Fields {
 				fmt.Fprint(stdout, i18n.T(l, "extmgr-cli.field_prompt", i18n.Args{"label": f.Label})+" ")
-				var line string
-				if f.Secret {
-					if file, ok := stdin.(*os.File); ok && term.IsTerminal(int(file.Fd())) {
-						b, err := term.ReadPassword(int(file.Fd()))
-						fmt.Fprintln(stdout)
-						if err != nil {
-							return err
-						}
-						line = string(b)
-					}
-				}
-				if line == "" {
-					read, err := in.ReadString('\n')
-					if err != nil && read == "" {
+				line, readSecret := "", false
+				if file, ok := stdin.(*os.File); f.Secret && ok && authIsTerminal(int(file.Fd())) {
+					b, err := authReadPassword(int(file.Fd()))
+					fmt.Fprintln(stdout)
+					if err != nil {
 						return err
 					}
-					line = read
+					line, readSecret = string(b), true
+				}
+				if !readSecret {
+					var err error
+					if line, err = in.ReadString('\n'); err != nil && line == "" {
+						return err
+					}
 				}
 				values[f.Name] = strings.TrimSpace(line)
 			}
