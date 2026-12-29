@@ -1,10 +1,16 @@
 package persona.feature.chat
 
 import android.content.Context
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.os.Message
 import android.view.View
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
 import org.robolectric.Shadows.shadowOf
 
 /**
@@ -76,12 +82,38 @@ internal class RecordingWebView(context: Context) : ChatSelectionWebView(context
 
 /** The pool ignores the detail, but the client's parameter is non-null, so a real one is passed. */
 internal fun simulateChatRendererGone(view: ChatSelectionWebView) {
+    val _ = simulateRendererGone(view)
+}
+
+/** Whether [view]'s client says it handled the loss; the system ends the app otherwise. */
+internal fun simulateRendererGone(view: WebView): Boolean {
     val detail = object : RenderProcessGoneDetail() {
         override fun didCrash() = true
         override fun rendererPriorityAtExit() = 0
     }
     // The client the pool installed, as Robolectric's WebView shadow keeps it.
-    shadowOf(view).webViewClient.onRenderProcessGone(view, detail)
+    return shadowOf(view).webViewClient.onRenderProcessGone(view, detail)
+}
+
+/** A tap on a `target=_blank` link or a script's `window.open`: the window the pool gives [page] for it. */
+internal fun simulateNewWindow(page: ChatSelectionWebView): WebView {
+    val transport = page.WebViewTransport()
+    val answer = Message.obtain(Handler(Looper.getMainLooper())).apply { obj = transport }
+    check(shadowOf(page).webChromeClient.onCreateWindow(page, false, true, answer)) { "No window" }
+    return checkNotNull(transport.webView)
+}
+
+/** The first address [window] is sent to, which a WebView asks its client about. */
+internal fun simulateWindowAddress(window: WebView, url: String) {
+    val request = object : WebResourceRequest {
+        override fun getUrl(): Uri = Uri.parse(url)
+        override fun isForMainFrame() = true
+        override fun isRedirect() = false
+        override fun hasGesture() = true
+        override fun getMethod() = "GET"
+        override fun getRequestHeaders() = emptyMap<String, String>()
+    }
+    check(shadowOf(window).webViewClient.shouldOverrideUrlLoading(window, request)) { "The window loaded $url itself" }
 }
 
 internal fun simulatePageStarted(view: ChatSelectionWebView, url: String) {
