@@ -1,8 +1,10 @@
 package memoryapp
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/json"
 	"os"
 	"slices"
 	"strings"
@@ -184,10 +186,69 @@ func (p *Pins) Open(machine, session, checkpoint string) *Version {
 	return v
 }
 
+// normalizeStandingIDs keeps one whole record per standing ID. Well-formed
+// batches keep their original order; batches with duplicates use ID order.
+func normalizeStandingIDs(entries []Entry) []Entry {
+	byID := make(map[string]int)
+	standing := 0
+	for i, e := range entries {
+		if !e.IsStanding() {
+			continue
+		}
+		standing++
+		if prev, ok := byID[e.ID()]; !ok || compareStandingCopies(e, entries[prev]) < 0 {
+			byID[e.ID()] = i
+		}
+	}
+	if len(byID) == standing {
+		return entries
+	}
+	out := make([]Entry, 0, len(entries)-standing+len(byID))
+	for _, i := range byID {
+		out = append(out, entries[i])
+	}
+	slices.SortFunc(out, compareStandingID)
+	for _, e := range entries {
+		if !e.IsStanding() {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+func compareStandingID(a, b Entry) int { return strings.Compare(a.ID(), b.ID()) }
+
+func compareStandingCopies(a, b Entry) int {
+	if c := strings.Compare(a.record.Text, b.record.Text); c != 0 {
+		return c
+	}
+	// Equal text can still carry different scope or provenance. Compare the
+	// whole record rather than taking either copy's metadata by input order.
+	return bytes.Compare(standingCopyKey(a), standingCopyKey(b))
+}
+
+func standingCopyKey(e Entry) []byte {
+	// These fields contain only JSON-encodable values.
+	key, _ := json.Marshal(struct {
+		Record                   wire.MemoryEntry
+		ID, Source               string
+		WorkerShared, SceneMatch bool
+		Where                    *proto.AssistantEntryWhere
+		Who                      *proto.AssistantEntryWho
+		When                     *proto.AssistantEntryWhen
+	}{
+		Record: e.record, ID: e.id, Source: e.source,
+		WorkerShared: e.workerShared, SceneMatch: e.sceneMatched,
+		Where: e.where, Who: e.who, When: e.when,
+	})
+	return key
+}
+
 // Select applies a previously pinned version when the active standing entries'
 // content fingerprint is unchanged. Any standing add, removal, revocation, or
 // content edit switches the open conversation to the new entries immediately.
 func (v *Version) Select(entries []Entry) []Entry {
+	entries = normalizeStandingIDs(entries)
 	st := v.state.Load()
 	if st == nil || standingFingerprint(entries) != st.fingerprint {
 		return entries
@@ -198,12 +259,20 @@ func (v *Version) Select(entries []Entry) []Entry {
 		wanted[p.id] = i
 	}
 	current := make([]Entry, len(version))
+	var out []Entry
 	for _, e := range entries {
-		if i, ok := wanted[e.ID()]; ok && e.IsStanding() {
+		if !e.IsStanding() {
+			continue
+		}
+		if i, ok := wanted[e.ID()]; ok {
 			current[i] = e
+		} else {
+			out = append(out, e)
 		}
 	}
-	var out []Entry
+	// Return unpinned candidates in a stable order for the current policy to check.
+	// Budgeted rendering spends from the end, so the original pins stay last.
+	slices.SortFunc(out, compareStandingID)
 	for i, p := range version {
 		if e := current[i]; e.record.ID != "" && e.source == p.source && e.domain() == p.domain {
 			if p.unverified {
@@ -222,6 +291,7 @@ func (version *Version) Remember(entries []Entry, selected []proto.AssistantEntr
 	if len(entries) == 0 && cur == nil {
 		return
 	}
+	entries = normalizeStandingIDs(entries)
 	fp := standingFingerprint(entries)
 	if cur != nil && (cur.fingerprint == fp || cur.pinnedFingerprint == fp) {
 		return
@@ -253,18 +323,7 @@ func standingFingerprint(entries []Entry) [sha256.Size]byte {
 			standing = append(standing, e)
 		}
 	}
-	slices.SortFunc(standing, func(a, b Entry) int {
-		if c := strings.Compare(a.ID(), b.ID()); c != 0 {
-			return c
-		}
-		if c := strings.Compare(a.source, b.source); c != 0 {
-			return c
-		}
-		if c := strings.Compare(a.domain(), b.domain()); c != 0 {
-			return c
-		}
-		return strings.Compare(a.record.Text, b.record.Text)
-	})
+	slices.SortFunc(standing, compareStandingID)
 	h := sha256.New()
 	var lenBuf [8]byte
 	writeStr := func(s string) {
