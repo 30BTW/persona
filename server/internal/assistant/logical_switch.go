@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/larkagentmodel"
 	"github.com/nwverse/persona/server/internal/assistant/logicalhistory"
 	"github.com/nwverse/persona/server/internal/assistant/matter/truth"
+	"github.com/nwverse/persona/server/internal/assistant/memoryapp"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/promisecheck"
 	"github.com/nwverse/persona/server/internal/assistant/reconcile"
@@ -43,10 +44,11 @@ const conversationSegmentsKey = convswitch.SegmentsKey
 type logicalSwitchRequest = convswitch.LogicalSwitchRequest
 
 type logicalInput struct {
-	Method    string               `json:"method"`
-	Params    map[string]any       `json:"params"`
-	Transport *devicewire.NodeCall `json:"transport,omitempty"`
-	Wake      *routedWake          `json:"card_wake,omitempty"`
+	Method    string                    `json:"method"`
+	Params    map[string]any            `json:"params"`
+	Memory    *memoryapp.QueuedDispatch `json:"memory,omitempty"`
+	Transport *devicewire.NodeCall      `json:"transport,omitempty"`
+	Wake      *routedWake               `json:"card_wake,omitempty"`
 }
 
 // mainHandoff is a conversation's handoff as its node answers it (assistant.handoff), for a segment switch and a
@@ -1563,6 +1565,7 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalhistory.Logic
 	if err = json.Unmarshal(input.Payload, &queued); err != nil {
 		return err
 	}
+	ctx = queued.Memory.Restore(ctx, queued.Params, memoryapp.TodoStateLookup(s.store(), s.location))
 	if queued.Transport != nil {
 		ctx = context.WithValue(ctx, logicalTransportKey{}, *queued.Transport)
 	}
@@ -1675,7 +1678,7 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalhistory.Logic
 			}
 		}
 		dispatched = true
-		_, sendErr = s.logicalPhysical(leasedPhysical(lease), a.MachineID, queued.Method, cloneLogicalParams(queued.Params, a))
+		_, sendErr = s.logicalPhysical(leasedPhysical(lease), a.MachineID, queued.Method, logicalhistory.CloneLogicalParams(queued.Params, a))
 		if !preparedApplied && (sendErr == nil || (!errors.Is(sendErr, errStandalonePermissionStale) && !logicalNotTaken(sendErr))) {
 			notesTaken = true
 		}

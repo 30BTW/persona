@@ -1411,8 +1411,7 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 		defer unlock()
 	}
 	assignmentAt := time.Now().UTC()
-	_, bus := s.hub.(*BusHub)
-	ctx, params = memoryapp.DeferDispatchOrResolve(ctx, params, bus)
+	ctx = memoryapp.DeferDispatch(ctx)
 	ctx, wireParams := agyRelayWireParams(ctx, device, method, params)
 	raw, err := json.Marshal(larkxComponent(s).PrepareVisitorStart(kept, wireParams))
 	if err != nil {

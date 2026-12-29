@@ -553,12 +553,15 @@ func TestDeferredDispatchKeepsTemplateUntilSend(t *testing.T) {
 		t.Fatalf("unresolved sync changed the template: %q", got)
 	}
 	state = TodoStateClosed
-	preview := ResolveDispatchPreview(callCtx, params).(map[string]any)["prompt"].(string)
-	if strings.Contains(preview, "qa deferred todo") || !strings.Contains(preview, "qa deferred plain") {
-		t.Fatalf("preview did not hide the closed to-do entry: %q", preview)
+	receipt, qd := PrepareQueuedDispatch(callCtx, params, true)
+	if qd != nil {
+		t.Fatalf("receipt preparation unexpectedly returned queued dispatch: %+v", qd)
+	}
+	if receiptText := receipt["prompt"].(string); strings.Contains(receiptText, "qa deferred todo") || !strings.Contains(receiptText, "qa deferred plain") {
+		t.Fatalf("receipt did not keep plain-only static text: %q", receiptText)
 	}
 	if got := SyncDispatch(callCtx, params).(map[string]any)["prompt"].(string); got != template {
-		t.Fatalf("preview marked a send and changed the template: %q", got)
+		t.Fatalf("receipt preparation marked a send and changed the template: %q", got)
 	}
 	wire := ResolveDispatch(callCtx, map[string]any{"prompt": template}).(map[string]any)["prompt"].(string)
 	if strings.Contains(wire, "qa deferred todo") || !strings.Contains(wire, "qa deferred plain") {

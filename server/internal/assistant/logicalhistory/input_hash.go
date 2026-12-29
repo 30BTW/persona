@@ -7,6 +7,7 @@ import (
 	"maps"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -75,4 +76,14 @@ func InputReceiptError(seen string, err error) error {
 		return &rpc.Error{Code: "input_dismissed", Message: "conversation input dismissed", Data: none}
 	}
 	return err
+}
+
+// CloneLogicalParams returns a shallow copy of p targeted at active's physical session.
+func CloneLogicalParams(p map[string]any, active logwire.Segment) map[string]any {
+	out := maps.Clone(p)
+	if out == nil {
+		out = map[string]any{}
+	}
+	out["session_id"] = active.SessionID
+	return out
 }

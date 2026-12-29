@@ -27,3 +27,29 @@ func ResolveNodeParams(ctx context.Context, method string, params json.RawMessag
 	}
 	return resolve(ctx, method, params)
 }
+
+// DeferredParamsTransport marks a transport that runs ResolveNodeParams itself
+// at the send boundary after any switching queue wait.
+type DeferredParamsTransport interface {
+	DefersNodeParams() bool
+}
+
+// DefersNodeParams reports whether the active transport (primary when non-nil,
+// otherwise fallback) resolves deferred node parameters at send time.
+func DefersNodeParams(primary, fallback any) bool {
+	target := primary
+	if target == nil {
+		target = fallback
+	}
+	t, ok := target.(DeferredParamsTransport)
+	return ok && t.DefersNodeParams()
+}
+
+// ResolveIfImmediate resolves params now unless target resolves deferred node
+// parameters itself at the send boundary.
+func ResolveIfImmediate(ctx context.Context, target any, method string, params json.RawMessage) (json.RawMessage, error) {
+	if DefersNodeParams(target, nil) {
+		return params, nil
+	}
+	return ResolveNodeParams(ctx, method, params)
+}

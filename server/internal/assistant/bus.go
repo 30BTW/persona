@@ -770,6 +770,10 @@ func (b *BusHub) helloNow() Hello {
 	return h
 }
 
+func (b *BusHub) DefersNodeParams() bool {
+	return b != nil && (b.opts.Devices == nil || devicewire.DefersNodeParams(b.opts.Devices, nil))
+}
+
 func (b *BusHub) DeviceCall(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
 	if out, ok, err := b.localDeviceCall(ctx, p); ok { // the manager's own machines (devices.go)
 		return out, err

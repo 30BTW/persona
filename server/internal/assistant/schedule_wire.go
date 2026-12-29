@@ -504,9 +504,12 @@ func (s *Service) callDevice(ctx context.Context, call DeviceCall) (json.RawMess
 			if err = s.checkRoutedWake(ctx, call.Method); err != nil {
 				return nil, err
 			}
-			res, err = roundbind.DoSend(ctx, func(fctx context.Context) (json.RawMessage, error) {
+			res, err = roundbind.DoSend(ctx, func(fctx context.Context) (_ json.RawMessage, err error) {
 				if out, handled, derr := s.localFleetDeviceCall(fctx, call); handled {
 					return out, derr
+				}
+				if call.Params, err = devicewire.ResolveIfImmediate(fctx, s.hub, call.Method, call.Params); err != nil {
+					return nil, beforeNodeWrite(devicewire.SessionPolicyMethod(call.Method), err)
 				}
 				return s.hub.DeviceCall(fctx, call)
 			})

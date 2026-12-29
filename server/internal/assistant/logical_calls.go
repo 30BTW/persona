@@ -400,6 +400,7 @@ func (s *Service) logicalPhysical(pc PhysicalCtx, machine, method string, params
 		return nil, err
 	}
 	params = pc.fenceParams(method, params)
+	ctx, params = memoryapp.DeferDispatchOrResolve(ctx, params, devicewire.DefersNodeParams(s.logicalHistory().PhysicalDevices(), s.hub))
 	raw, err := json.Marshal(params)
 	if err != nil {
 		return nil, err
@@ -666,8 +667,7 @@ func (s *Service) logicalCall(ctx context.Context, machine, method string, raw j
 				p["client_msg_id"] = client
 			}
 			if client != "" {
-				resolved := memoryapp.ResolveDispatchPreview(ctx, p).(map[string]any)
-				body, e := marshalLogicalInput(ctx, method, resolved)
+				body, e := marshalLogicalInput(ctx, method, p)
 				if e != nil {
 					return e
 				}
@@ -677,7 +677,7 @@ func (s *Service) logicalCall(ctx context.Context, machine, method string, raw j
 				}
 				if seen != "" || needsQueue {
 					if seen == "" {
-						payload, e := marshalQueuedInput(ctx, method, logicalhistory.QueuedInputParams(resolved), false)
+						payload, e := marshalQueuedInput(ctx, method, logicalhistory.QueuedInputParams(p), false)
 						if e != nil {
 							return e
 						}
@@ -717,7 +717,7 @@ func (s *Service) logicalCall(ctx context.Context, machine, method string, raw j
 				return logicalRefusal(ctx, "explicit_switch_required")
 			}
 		}
-		physical := cloneLogicalParams(p, active)
+		physical := logicalhistory.CloneLogicalParams(p, active)
 		if withDiagnostic && active.MachineID == machine && active.SessionID == id {
 			// This delivery neither queues nor changes the verified recipient, under the same execution lease.
 			physical["text"] = diagnostic.block + p["text"].(string)
@@ -886,21 +886,12 @@ func marshalLogicalInput(ctx context.Context, method string, p map[string]any) (
 }
 
 func marshalQueuedInput(ctx context.Context, method string, params map[string]any, forReceipt bool) (json.RawMessage, error) {
-	queued := logicalInput{Method: method, Params: params}
+	params, mem := memoryapp.PrepareQueuedDispatch(ctx, params, forReceipt)
+	queued := logicalInput{Method: method, Params: params, Memory: mem, Transport: logicalhistory.InputTransport(ctx, forReceipt)}
 	if wake, ok := ctx.Value(routedWakeKey{}).(routedWake); ok {
 		queued.Wake = &wake
 	}
-	queued.Transport = logicalhistory.InputTransport(ctx, forReceipt)
 	return json.Marshal(queued)
-}
-
-func cloneLogicalParams(p map[string]any, active logwire.Segment) map[string]any {
-	out := make(map[string]any, len(p))
-	for k, v := range p {
-		out[k] = v
-	}
-	out["session_id"] = active.SessionID
-	return out
 }
 
 func publicLogicalReply(raw json.RawMessage, c *db.LogicalConversation) json.RawMessage {

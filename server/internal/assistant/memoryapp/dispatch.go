@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"maps"
+	"slices"
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/devicewire"
@@ -94,11 +95,124 @@ func (d *Dispatch) Bind(ctx context.Context) context.Context {
 	return context.WithValue(ctx, dispatchKey{}, d)
 }
 
-// ResolveDispatchPreview renders a copy for a receipt or durable queue record
-// without marking a send or its delivered entries.
-func ResolveDispatchPreview(ctx context.Context, params any) any {
+// QueuedDispatch carries unrendered to-do-bound memory candidates across
+// durable queue persistence so replay evaluates live to-do state before delivery.
+type QueuedDispatch struct {
+	slot      string
+	lang      string
+	todoCheck bool
+	entries   []proto.AssistantEntry
+	templates map[string]string
+}
+
+type queuedDispatchWire struct {
+	Slot      string                 `json:"slot"`
+	Lang      string                 `json:"lang,omitempty"`
+	TodoCheck bool                   `json:"todo_check,omitempty"`
+	Entries   []proto.AssistantEntry `json:"entries,omitempty"`
+	Templates map[string]string      `json:"templates,omitempty"`
+}
+
+func (q QueuedDispatch) MarshalJSON() ([]byte, error) {
+	return json.Marshal(queuedDispatchWire{
+		Slot:      q.slot,
+		Lang:      q.lang,
+		TodoCheck: q.todoCheck,
+		Entries:   q.entries,
+		Templates: q.templates,
+	})
+}
+
+func (q *QueuedDispatch) UnmarshalJSON(data []byte) error {
+	var w queuedDispatchWire
+	if err := json.Unmarshal(data, &w); err != nil {
+		return err
+	}
+	q.slot, q.lang, q.todoCheck, q.entries, q.templates = w.Slot, w.Lang, w.TodoCheck, w.Entries, w.Templates
+	return nil
+}
+
+// PrepareQueuedDispatch prepares logical input params for a receipt hash or
+// durable queue record without freezing dynamic to-do-filtered memory.
+// For receipts (forReceipt=true), it substitutes only state-independent static
+// entries so retrying one client_msg_id across to-do state changes keeps a
+// stable identity. For durable queue records (forReceipt=false), it stores a
+// clean preview in params and returns a QueuedDispatch so queue replay
+// re-evaluates live to-do state before delivery.
+func PrepareQueuedDispatch(ctx context.Context, params map[string]any, forReceipt bool) (map[string]any, *QueuedDispatch) {
 	d, _ := ctx.Value(dispatchKey{}).(*Dispatch)
-	return d.resolve(ctx, params, false)
+	if d == nil || d.slot == "" || params == nil {
+		return params, nil
+	}
+	var matched []string
+	for _, key := range []string{"prompt", "text"} {
+		if text, _ := params[key].(string); strings.Contains(text, d.slot) {
+			matched = append(matched, key)
+		}
+	}
+	if len(matched) == 0 {
+		return params, nil
+	}
+	wire := maps.Clone(params)
+	if forReceipt {
+		block := RenderEntries(d.stableEntries(), d.lang)
+		for _, key := range matched {
+			wire[key] = strings.ReplaceAll(params[key].(string), d.slot, block)
+		}
+		return wire, nil
+	}
+	selected := d.entries
+	if d.recheck != nil && !d.recheck(ctx) {
+		selected = d.fallback
+	}
+	if !d.todoCheck || !hasTodoClosed(selected) {
+		block := RenderEntries(selected, d.lang)
+		for _, key := range matched {
+			wire[key] = strings.ReplaceAll(params[key].(string), d.slot, block)
+		}
+		return wire, nil
+	}
+	templates := make(map[string]string, len(matched))
+	preview := RenderEntries(nonTodoEntries(selected), d.lang)
+	for _, key := range matched {
+		orig := params[key].(string)
+		templates[key] = orig
+		wire[key] = strings.ReplaceAll(orig, d.slot, preview)
+	}
+	return wire, &QueuedDispatch{
+		slot:      d.slot,
+		lang:      d.lang,
+		todoCheck: true,
+		entries:   slices.Clone(selected),
+		templates: templates,
+	}
+}
+
+// Restore reattaches a persisted QueuedDispatch template onto queued params and
+// binds a live Dispatch using todoState so replay evaluates current to-do state
+// before delivery.
+func (q *QueuedDispatch) Restore(ctx context.Context, params map[string]any, todoState func(context.Context, string) int) context.Context {
+	if q == nil || q.slot == "" || params == nil {
+		return ctx
+	}
+	restored := false
+	for _, key := range []string{"prompt", "text"} {
+		if tmpl, ok := q.templates[key]; ok && strings.Contains(tmpl, q.slot) {
+			params[key] = tmpl
+			restored = true
+		}
+	}
+	if !restored {
+		return ctx
+	}
+	d := &Dispatch{
+		slot:      q.slot,
+		lang:      q.lang,
+		entries:   slices.Clone(q.entries),
+		todoCheck: q.todoCheck,
+		todoState: todoState,
+	}
+	return d.Bind(ctx)
 }
 
 // ResolveDispatch runs after launch locks and immediately before encoding.
@@ -160,9 +274,37 @@ func (d *Dispatch) todoAllowed(ctx context.Context, entries []proto.AssistantEnt
 	return out
 }
 
+func (d *Dispatch) stableEntries() []proto.AssistantEntry {
+	base := d.entries
+	if d.recheck != nil {
+		base = d.fallback
+	}
+	if !d.todoCheck {
+		return base
+	}
+	return nonTodoEntries(base)
+}
+
+func nonTodoEntries(entries []proto.AssistantEntry) []proto.AssistantEntry {
+	if !hasTodoClosed(entries) {
+		return entries
+	}
+	out := make([]proto.AssistantEntry, 0, len(entries))
+	for _, e := range entries {
+		if !hasTodoClosedEntry(e) {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+func hasTodoClosedEntry(e proto.AssistantEntry) bool {
+	return e.When != nil && e.When.End != nil && e.When.End.Event == "todo_closed"
+}
+
 func hasTodoClosed(entries []proto.AssistantEntry) bool {
 	for _, e := range entries {
-		if e.When != nil && e.When.End != nil && e.When.End.Event == "todo_closed" {
+		if hasTodoClosedEntry(e) {
 			return true
 		}
 	}
