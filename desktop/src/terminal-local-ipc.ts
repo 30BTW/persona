@@ -69,6 +69,19 @@ export function installTerminalLocalIPC(
     committedFrame = undefined;
     retireHandles();
   };
+  // Defer real close events by one microtask so later synchronous listeners (such as closeToTray)
+  // can call event.preventDefault() before handles are retired.
+  const onClose = (event?: Electron.Event) => {
+    if (!event || typeof event !== "object") {
+      retireHandles();
+      return;
+    }
+    const entered = generation;
+    queueMicrotask(() => {
+      if (disposed || generation !== entered || event.defaultPrevented) return;
+      retireHandles();
+    });
+  };
 
   function authorized(event: IpcMainInvokeEvent, frame: WebFrameMain | null, entered: number): boolean {
     if (disposed || navigating || generation !== entered || window.isDestroyed() || contents.isDestroyed()) return false;
@@ -144,7 +157,7 @@ export function installTerminalLocalIPC(
       try { contents.removeListener("render-process-gone", onCrash); } catch {}
     }
     if (!window.isDestroyed()) {
-      try { window.removeListener("close", retireHandles); } catch {}
+      try { window.removeListener("close", onClose); } catch {}
       try { window.removeListener("closed", dispose); } catch {}
     }
   };
@@ -153,7 +166,7 @@ export function installTerminalLocalIPC(
   contents.on("did-stop-loading", onStop);
   contents.on("did-navigate-in-page", onInPage);
   contents.on("render-process-gone", onCrash);
-  window.on("close", retireHandles);
+  window.on("close", onClose);
   window.once("closed", dispose);
   return dispose;
 }

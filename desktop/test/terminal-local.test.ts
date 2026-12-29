@@ -78,7 +78,7 @@ function windowFixture(t: test.TestContext, options: { ping?: unknown; pending?:
     read: handle => invoke("read", [handle]) as ReturnType<DesktopTerminalLocal["read"]>,
     close: handle => invoke("close", [handle]) as ReturnType<DesktopTerminalLocal["close"]>,
   };
-  return { window, contents, event, invoke, bridge, sockets, frame, handlers };
+  return { window, contents, event, invoke, bridge, sockets, frame, handlers, dispose };
 }
 
 async function prepare(fixture: ReturnType<typeof windowFixture>) {
@@ -306,6 +306,83 @@ test("navigation, crash, and window close cancel outstanding reads and release s
     assert.deepEqual(await reading, { frames: [], closed: true, reason: "denied" });
     if (retire === "closed") assert.equal(fixture.handlers.size, 0);
   }
+});
+
+function createCloseEvent() {
+  return {
+    defaultPrevented: false,
+    preventDefault() {
+      this.defaultPrevented = true;
+    },
+  };
+}
+
+test("prevented close events (hide to tray) preserve active handles while real closes retire after microtask", async t => {
+  const fixture = windowFixture(t);
+  let hideToTray = true;
+  // Mirrors main.ts + closeToTray: registered after installTerminalLocalIPC's close listener.
+  fixture.window.on("close", (closeEvent?: ReturnType<typeof createCloseEvent>) => {
+    if (hideToTray) closeEvent?.preventDefault();
+  });
+
+  const { handle, stream } = await prepare(fixture);
+  stream.send(line(proof));
+  assert.deepEqual(await fixture.bridge.confirm(handle, commitment), { ok: true });
+
+  // Multiple consecutive hide-to-tray cycles keep the active handle and stream alive.
+  for (let cycle = 0; cycle < 3; cycle++) {
+    const reading = fixture.bridge.read(handle);
+    const closeEvent = createCloseEvent();
+    fixture.window.emit("close", closeEvent);
+    assert.equal(closeEvent.defaultPrevented, true);
+    await new Promise<void>(resolve => queueMicrotask(resolve));
+    assert.equal(stream.destroyed, false, `cycle ${cycle}: prevented close must keep stream open`);
+    const nextFrame = { ...outputFrame, seq: outputFrame.seq + cycle + 1 };
+    stream.send(line({ session_id: target.sessionId, ...nextFrame }));
+    assert.deepEqual(await reading, { frames: [nextFrame] });
+  }
+
+  // Once hide-to-tray stops preventing close, the real close retires the handle after the microtask.
+  hideToTray = false;
+  const reading = fixture.bridge.read(handle);
+  const realCloseEvent = createCloseEvent();
+  fixture.window.emit("close", realCloseEvent);
+  assert.equal(realCloseEvent.defaultPrevented, false);
+  await new Promise<void>(resolve => queueMicrotask(resolve));
+  assert.equal(stream.destroyed, true, "unprevented close must destroy active stream");
+  assert.deepEqual(await reading, { frames: [], closed: true, reason: "denied" });
+});
+
+test("stale unprevented close microtask does not retire handles opened in a newer navigation generation", async t => {
+  const fixture = windowFixture(t);
+  const closeEvent = createCloseEvent();
+  fixture.window.emit("close", closeEvent);
+  // Advance generation via navigation and start preparing synchronously before the queued close microtask runs.
+  fixture.contents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+  fixture.contents.emit("did-navigate");
+  const preparing = fixture.bridge.prepare(target);
+  const prepared = await preparing;
+  assert.ok(prepared.ok, JSON.stringify(prepared));
+  const stream = fixture.sockets[1];
+  assert.ok(stream);
+  stream.send(line(proof));
+  assert.deepEqual(await fixture.bridge.confirm(prepared.handle, commitment), { ok: true });
+  stream.send(line(frame));
+  assert.equal(stream.destroyed, false);
+  assert.deepEqual(await fixture.bridge.read(prepared.handle), { frames: [outputFrame] });
+});
+
+test("dispose removes close and closed listeners without leaking across installs", async t => {
+  const fixture = windowFixture(t);
+  assert.equal(fixture.window.listenerCount("close"), 1);
+  assert.equal(fixture.window.listenerCount("closed"), 1);
+  fixture.dispose();
+  assert.equal(fixture.window.listenerCount("close"), 0);
+  assert.equal(fixture.window.listenerCount("closed"), 0);
+  // Idempotent second dispose also leaves zero listeners.
+  fixture.dispose();
+  assert.equal(fixture.window.listenerCount("close"), 0);
+  assert.equal(fixture.window.listenerCount("closed"), 0);
 });
 
 test("prepare settles promptly when socket closes or replies synchronously during write", async () => {
