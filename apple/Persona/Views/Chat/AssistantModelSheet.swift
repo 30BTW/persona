@@ -1688,7 +1688,7 @@ struct AssistantModelSheet: View {
                         Label(problem, systemImage: Theme.Icon.error)
                             .font(Theme.Font.secondary).foregroundStyle(Theme.cautionText)
                         Button { Task { await panel.load(refresh: true) } } label: {
-                            Label(String(localized: "Retry"), systemImage: Theme.Icon.error)
+                            Label(String(localized: "Retry"), systemImage: Theme.Icon.retry)
                         }
                     }
                 }

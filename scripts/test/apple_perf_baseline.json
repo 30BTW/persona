@@ -47,9 +47,6 @@
  "apple/Shared/InboxMergeTodo.swift": {
   "formatter-instance": 1
  },
- "apple/Shared/Models.swift": {
-  "formatter-instance": 1
- },
  "apple/Shared/PasswordLogin.swift": {
   "localized-lookup": 7
  }

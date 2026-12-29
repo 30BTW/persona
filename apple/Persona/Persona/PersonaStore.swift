@@ -788,32 +788,6 @@ final class PersonaStore {
         frameCache.setObject(loaded, forKey: key)
         return loaded
     }
-
-    /// The face `points` wide, from the package, or its thumbnail while the package is not on the phone (nil for the
-    /// built-in, or when there is neither).
-    func avatar(_ p: Persona, points: CGFloat, scale: CGFloat) -> UIImage? {
-        _ = pictures
-        guard let file = p.manifest?.avatarFile(points: points, scale: scale) else { return nil }
-        let key = avatarCacheKey(p, file: file)
-        if let img = imageCache.object(forKey: key) { return img }
-        let url = isOnPhone(p) ? directory(p).appending(path: file) : thumbnail(p)
-        guard let raw = UIImage(contentsOfFile: url.path(percentEncoded: false)) else { return nil }
-        let img = raw.preparingForDisplay() ?? raw
-        imageCache.setObject(img, forKey: key)
-        return img
-    }
-
-    /// The state's frames, decoded once (a few dozen 144-pixel images) and kept for the states last shown.
-    func frames(_ p: Persona, _ state: PersonaState) -> PersonaFrames? {
-        _ = pictures
-        guard let spec = p.manifest?.dotState(state), isOnPhone(p) else { return nil }
-        let key = frameCacheKey(p, file: spec.file)
-        if let f = frameCache.object(forKey: key) { return f }
-        let url = directory(p).appending(path: spec.file)
-        guard let f = PersonaFrames(url: url, fps: spec.fps) else { return nil }
-        frameCache.setObject(f, forKey: key)
-        return f
-    }
 }
 
 extension PersonaStore {

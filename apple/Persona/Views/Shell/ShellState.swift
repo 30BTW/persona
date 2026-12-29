@@ -12,12 +12,44 @@ import SwiftUI
 /// once, not when a view is next drawn: the shell's `onChange(of: selectedTab)` was skipped now and then, the strip
 /// stayed on Assistant with the tab on Agents, and Agents became the menu of an empty list of options (2026-11-02).
 @MainActor @Observable final class ShellState: TabRouter {
+    @ObservationIgnored private lazy var _drawer = AssistantDrawer()
     /// The drawer is the shell's (it used to be the Persona tab's own): it slides both pages aside.
-    let drawer = AssistantDrawer()
+    var drawer: AssistantDrawer { _drawer }
+    @ObservationIgnored private(set) var hasInitializedPager = false
+    @ObservationIgnored private lazy var _pager: ShellPager = {
+        hasInitializedPager = true
+        let pager = ShellPager()
+        pager.setPageCount(slotCount)
+        pager.slide(to: restingSlot, animated: false)
+        pager.settled = { [weak self] slot in
+            guard let self else { return }
+            // The slots after the last page are the pins and More, which are not pages: a drag that settles on one
+            // shows it instead of selecting a page (#25697, #24480's third batch).
+            if slot == moreSlot {
+                pinShown = nil
+                moreShown = true
+            } else if let pin = pin(atSlot: slot) {
+                moreShown = false
+                pinShown = pin
+            } else {
+                moreShown = false
+                pinShown = nil
+                select(self.page(atSlot: slot))
+            }
+        }
+        pager.began = { [weak self] in
+            guard let self else { return }
+            agentsBuilt = true; assistantBuilt = true
+            // The pages, not the slots: in the Tab Bar layout the last slot is More, which is not a page (#25697).
+            if placeCount > 2 { messagesBuilt = true }
+        }
+        return pager
+    }()
     /// Assistant and Agents side by side: a drag sideways moves from one to the other (`ShellPager`).
-    let pager = ShellPager()
+    var pager: ShellPager { _pager }
+    @ObservationIgnored private lazy var _notices = ShellNotices()
     /// The status row's link state and toasts (`ShellStatusRow`).
-    let notices = ShellNotices()
+    var notices: ShellNotices { _notices }
     /// The page in front: 0 = Assistant, 1 = Agents, 2 = optional Messages.
     private(set) var page = 0
     /// Agents is built the first time it is selected or dragged in (TabView builds a tab when shown), then kept. Not
@@ -139,37 +171,16 @@ import SwiftUI
     @ObservationIgnored private var routed = false
 
     /// `page`: where the app opens (its tab), so the page that is not in front is not built at launch.
+    /// Kept trivial so throwaway `@State` evaluations during `RootView.body` allocate no sub-objects (P3).
     init(page: Int = 0, pageCount: Int = 2) {
-        let page = min(max(0, page), max(1, pageCount) - 1)
-        self.page = page
-        placeCount = max(1, pageCount)
-        pager.setPageCount(slotCount)
-        messagesBuilt = page == 2
-        agentsBuilt = page == 1
-        assistantBuilt = page == 0
-        pager.slide(to: page, animated: false)
-        pager.settled = { [weak self] slot in
-            guard let self else { return }
-            // The slots after the last page are the pins and More, which are not pages: a drag that settles on one
-            // shows it instead of selecting a page (#25697, #24480's third batch).
-            if slot == moreSlot {
-                pinShown = nil
-                moreShown = true
-            } else if let pin = pin(atSlot: slot) {
-                moreShown = false
-                pinShown = pin
-            } else {
-                moreShown = false
-                pinShown = nil
-                select(self.page(atSlot: slot))
-            }
-        }
-        pager.began = { [weak self] in
-            guard let self else { return }
-            agentsBuilt = true; assistantBuilt = true
-            // The pages, not the slots: in the Tab Bar layout the last slot is More, which is not a page (#25697).
-            if placeCount > 2 { messagesBuilt = true }
-        }
+        let count = pageCount < 1 ? 1 : pageCount
+        let upper = count - 1
+        let clamped = page < 0 ? 0 : page > upper ? upper : page
+        self.page = clamped
+        placeCount = count
+        messagesBuilt = clamped == 2
+        agentsBuilt = clamped == 1
+        assistantBuilt = clamped == 0
     }
 
     /// The page in front, with the root of the page in front (pushed pages swipe back instead of opening the drawer).

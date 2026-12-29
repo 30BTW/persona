@@ -129,10 +129,32 @@ final class InboxStore {
         teachLarkSync()
     }
 
-    /// The current record, or the bare item array written before cursors were kept. One key keeps each pair atomic.
+    private nonisolated enum StoredPayload: Decodable {
+        case saved(Saved)
+        case legacy([InboxItem])
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.singleValueContainer()
+            if let saved = try? container.decode(Saved.self) {
+                self = .saved(saved)
+            } else {
+                self = .legacy(try container.decode([InboxItem].self))
+            }
+        }
+
+        var saved: Saved {
+            switch self {
+            case .saved(let saved): saved
+            case .legacy(let items): Saved(items: items, cursor: nil, hub: nil)
+            }
+        }
+    }
+
+    /// The current record, or the bare item array written before cursors were kept. One key keeps each pair atomic
+    /// and decodes both formats from a single disk read.
     static func loadSaved(in folder: URL? = nil) -> Saved {
-        if let saved = StateCache.load(Self.stateName, as: Saved.self, in: folder) { return saved }
-        return Saved(items: StateCache.load(Self.stateName, as: [InboxItem].self, in: folder) ?? [], cursor: nil, hub: nil)
+        StateCache.load(Self.stateName, as: StoredPayload.self, in: folder)?.saved
+            ?? Saved(items: [], cursor: nil, hub: nil)
     }
 
     /// A locally edited or overlaid list deliberately has no cursor: the next launch then reads the whole hub list.

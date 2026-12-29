@@ -169,7 +169,8 @@ struct FleetPersonaTests {
         let shared = Shared()
         let look = FleetLook(persona: personas.current, builtinAccent: Palette.systemBlue)
         #expect(look.package == "\(Self.packID)/r1")
-        #expect(FleetLook.save(look, faces: { FleetFaces(persona: personas.current, personas: personas) }, to: shared.store))
+        let loadedFaces = await FleetFaces.load(persona: personas.current, personas: personas)
+        #expect(FleetLook.save(look, faces: { loadedFaces }, to: shared.store))
 
         // The extension's side: only what is in the shared container.
         let read = FleetState(look: FleetLook.load(shared.store)).drawnLook
@@ -217,8 +218,9 @@ struct FleetPersonaTests {
     @MainActor @Test func backToABuiltIn() async throws {
         let personas = try await chosen()
         let shared = Shared()
+        let loadedFaces = await FleetFaces.load(persona: personas.current, personas: personas)
         FleetLook.save(FleetLook(persona: personas.current, builtinAccent: Palette.systemBlue),
-                       faces: { FleetFaces(persona: personas.current, personas: personas) }, to: shared.store)
+                       faces: { loadedFaces }, to: shared.store)
         #expect(shared.packages == ["\(Self.packID)_r1_3xw"])
 
         let circuit = FleetLook(persona: .builtin, builtinAccent: Palette.coral)

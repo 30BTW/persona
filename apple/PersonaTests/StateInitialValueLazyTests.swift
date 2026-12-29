@@ -115,5 +115,18 @@ struct StateInitialValueLazyTests {
         #expect(hold.since == .distantPast)
         #expect(hold.heard.isEmpty)
     }
+
+    @Test func shellStateDefersPagerConstructionUntilAccessed() {
+        let shell = ShellState(page: 1, pageCount: 3)
+        #expect(!shell.hasInitializedPager, "throwaway @State ShellState must not eagerly build ShellPager")
+        #expect(shell.page == 1)
+        #expect(shell.placeCount == 3)
+        #expect(shell.agentsBuilt && !shell.assistantBuilt && !shell.messagesBuilt)
+
+        let pager = shell.pager
+        #expect(shell.hasInitializedPager)
+        #expect(pager.page == 1)
+        #expect(pager.pageCount == 3)
+    }
     #endif
 }

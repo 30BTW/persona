@@ -448,4 +448,56 @@ struct AssistantMigrationTests {
         #expect(requests.map(\.path) == [root, "/api/v1/machines", root + "/move", root + "/move",
                                         root + "/move/retry", root + "/move/undo", root + "/move"])
     }
+
+    @Test func pollBacksOffExponentiallyOnErrorsAndResetsAfterRecovery() async {
+        let hub = Hub([
+            "{\"batches\":[\(batch("executing"))]}", machines,
+            "503", "503", "503",
+            "{\"batch\":\(batch("executing"))}",
+            "503",
+            "{\"batch\":\(batch("completed"))}"
+        ])
+        let api = APIClient(config: config, transport: { try await hub.send($0) }).manager(scope.manager)
+        var sleeps: [Duration] = []
+        let wizard = AssistantMigrationModel(
+            owner: .init(scope: scope, config: config),
+            api: api,
+            source: "old",
+            interval: .seconds(1),
+            pollBackoffCap: .seconds(8),
+            sleep: { sleeps.append($0) },
+            current: { true },
+            refresh: { nil }
+        )
+        await wizard.run()
+        #expect(wizard.batch?.state == .executing)
+
+        await wizard.poll()
+        #expect(wizard.batch?.state == .completed)
+        #expect(!wizard.failed)
+        // Initial poll waits 1s, consecutive failures back off 2s -> 4s -> 8s (capped),
+        // recovery resets the next poll to 1s, and a subsequent failure starts backoff again at 2s.
+        #expect(sleeps == [.seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(1), .seconds(2)])
+    }
+
+    @Test func machinesLoadFailureSurfacesRetryEvenWithExistingBatch() async {
+        let hub = Hub([
+            "{\"batches\":[\(batch("completed"))]}", "503",
+            "{\"batches\":[\(batch("completed"))]}", machines
+        ])
+        let wizard = model(hub)
+        await wizard.run()
+
+        #expect(wizard.batch?.state == .completed)
+        #expect(wizard.machines.isEmpty)
+        #expect(wizard.failed)
+        #expect(wizard.machinesLoadFailed)
+
+        wizard.reload()
+        await wizard.run()
+        #expect(!wizard.failed)
+        #expect(!wizard.machinesLoadFailed)
+        #expect(wizard.candidates.map(\.id) == ["new"])
+        #expect(wizard.target == "new")
+    }
 }

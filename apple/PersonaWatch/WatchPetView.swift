@@ -13,6 +13,11 @@ final class WatchPetPack {
     @ObservationIgnored private var fetching = false
     @ObservationIgnored private var fetched = false
     @ObservationIgnored private var loadedStored = false
+    @ObservationIgnored private let faceCache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = 16
+        return cache
+    }()
 
     private static let directory = URL.cachesDirectory.appending(path: "pet", directoryHint: .isDirectory)
     private static let manifestFile = directory.appending(path: "pet.json")
@@ -29,6 +34,31 @@ final class WatchPetPack {
 
     func clipURL(_ name: String) -> URL? { manifest?.clips[name].map { Self.file($0.sha256) } }
     func faceURL(_ state: WatchPetState) -> URL? { manifest?.faces[state.clip].map { Self.file($0.sha256) } }
+
+    /// Returns an already-decoded face from memory without disk I/O or main-actor decoding.
+    func cachedFace(_ state: WatchPetState) -> UIImage? {
+        guard let url = faceURL(state) else { return nil }
+        return faceCache.object(forKey: url.path as NSString)
+    }
+
+    /// Returns the cached face immediately, or decodes it off `@MainActor` via ImageIO and populates the cache.
+    func loadFace(_ state: WatchPetState) async -> UIImage? {
+        guard let url = faceURL(state) else { return nil }
+        let key = url.path as NSString
+        if let cached = faceCache.object(forKey: key) { return cached }
+        guard let decoded = await Self.decodeFace(at: url) else { return nil }
+        faceCache.setObject(decoded, forKey: key)
+        return decoded
+    }
+
+    private nonisolated static func decodeFace(at url: URL) async -> UIImage? {
+        await Task.detached(priority: .userInitiated) {
+            guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+            let opts = [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
+            guard let cgImage = CGImageSourceCreateImageAtIndex(src, 0, opts) else { return nil }
+            return UIImage(cgImage: cgImage)
+        }.value
+    }
 
     /// Once a launch: what is missing comes down, so an interrupted fetch goes on from the file it stopped at.
     func fetch(_ api: APIClient) async {
@@ -167,17 +197,26 @@ struct WatchPetView: View {
 struct WatchPetRow: View {
     @Environment(WatchModel.self) private var model
     let status: WatchPetStatus
+    @State private var loadedFace: (url: URL, image: UIImage)?
 
     var body: some View {
+        let faceURL = model.pet.faceURL(status.state)
+        let cached = model.pet.cachedFace(status.state)
+        let image = cached ?? faceURL.flatMap { loadedFace?.url == $0 ? loadedFace?.image : nil }
         NavigationLink { WatchPetView() } label: {
             HStack(spacing: Theme.Space.s) {
-                if let url = model.pet.faceURL(status.state), let image = UIImage(contentsOfFile: url.path) {
+                if let image {
                     Image(uiImage: image).resizable().scaledToFit()
                         .frame(width: Theme.Watch.petFaceSize, height: Theme.Watch.petFaceSize)
                         .clipShape(Circle())
                 }
                 Text(status.title).font(.headline).lineLimit(2)
             }
+        }
+        .task(id: faceURL) {
+            guard let faceURL, model.pet.cachedFace(status.state) == nil else { return }
+            guard let decoded = await model.pet.loadFace(status.state), !Task.isCancelled else { return }
+            loadedFace = (faceURL, decoded)
         }
     }
 }

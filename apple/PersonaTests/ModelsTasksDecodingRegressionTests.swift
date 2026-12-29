@@ -206,4 +206,28 @@ struct ModelsTasksDecodingRegressionTests {
         let outcome = try JSON.decoder.decode(ToolOutcome.self, from: Data(#"{"status":123,"exit_code":"bad","tail":[]}"#.utf8))
         #expect(outcome == ToolOutcome())
     }
+
+    @Test("Int64.storageText matches ByteCountFormatter(.file, allowsNonnumericFormatting: false) across sizes and concurrent reads")
+    func storageTextMatchesFileByteCountFormatter() async {
+        let samples: [Int64] = [0, 1, 30, 999, 1_500, 12_345, 3_400_000, 1_200_000_000]
+        let reference = ByteCountFormatter()
+        reference.countStyle = .file
+        reference.allowsNonnumericFormatting = false
+
+        let expected = samples.map { reference.string(fromByteCount: $0) }
+        for (value, want) in zip(samples, expected) {
+            #expect(value.storageText == want)
+        }
+        #expect(!Int64(0).storageText.localizedCaseInsensitiveContains("zero"))
+
+        let concurrent = await withTaskGroup(of: (Int, String).self) { group in
+            for (index, value) in samples.enumerated() {
+                group.addTask { (index, value.storageText) }
+            }
+            var results = Array(repeating: "", count: samples.count)
+            for await (index, text) in group { results[index] = text }
+            return results
+        }
+        #expect(concurrent == expected)
+    }
 }

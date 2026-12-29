@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import PersonaWire
 
 @MainActor @Observable
 final class AssistantMigrationModel {
@@ -24,12 +25,15 @@ final class AssistantMigrationModel {
     private let refresh: () async -> String?
     private let changeDefault: (String) async throws -> String
     private let interval: Duration
+    private let pollBackoffCap: Duration
+    private let sleep: (Duration) async throws -> Void
     private var requestId = UUID().uuidString
     private var retryId = UUID().uuidString
     private var undoId = UUID().uuidString
     private var touchedDefault = false
     private(set) var source: String
     private(set) var machines: [Machine] = []
+    private(set) var machinesLoadFailed = false
     private(set) var plan: MigrationPlan?
     private(set) var batch: MigrationBatch?
     private(set) var recent: MigrationBatch?
@@ -49,12 +53,16 @@ final class AssistantMigrationModel {
     var moveInboxTwin = true
 
     init(owner: Owner, api: APIClient, source: String, interval: Duration = .seconds(1),
+         pollBackoffCap: Duration? = nil,
+         sleep: @escaping (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
          current: @escaping () -> Bool, refresh: @escaping () async -> String?,
          changeDefault: @escaping (String) async throws -> String = { _ in throw AssistantMigrationAPI.Failure.invalid }) {
         self.owner = owner
         self.api = api
         self.source = source
         self.interval = interval
+        self.pollBackoffCap = pollBackoffCap ?? (interval == .zero ? .zero : max(interval, .seconds(30)))
+        self.sleep = sleep
         self.current = current
         self.refresh = refresh
         self.changeDefault = changeDefault
@@ -173,10 +181,18 @@ final class AssistantMigrationModel {
         guard valid else { return }
         switch operation {
         case .recent:
+            machinesLoadFailed = false
             recent = reply.batches.first(where: { $0.state.active }) ?? reply.batches.first
             if let recent { await apply(recent) }
             guard valid else { return }
-            let all = try await api.machines()
+            let all: [Machine]
+            do {
+                all = try await api.machines()
+            } catch {
+                guard valid else { return }
+                machinesLoadFailed = true
+                throw error
+            }
             guard valid else { return }
             machines = owner.scope.machines(all).filter { !$0.isPending && !$0.id.isEmpty }
             chooseTarget()
@@ -198,17 +214,32 @@ final class AssistantMigrationModel {
     }
 
     func poll() async {
+        let baseSeconds = Self.seconds(interval)
+        let capSeconds = Self.seconds(pollBackoffCap)
+        var backoff = ExponentialBackoff(base: baseSeconds * 2, cap: max(baseSeconds * 2, capSeconds))
+        var delay = interval
         while valid, !unsupported, let active = batch, active.state.active {
             do {
-                try await Task.sleep(for: interval)
+                try await sleep(delay)
                 guard valid else { return }
                 let reply = try await AssistantMigrationAPI.progress(active.id).send(api)
                 guard valid, batch?.id == active.id else { return }
                 guard let next = reply.batch, next.id == active.id else { throw AssistantMigrationAPI.Failure.invalid }
                 failed = false
+                backoff.reset()
+                delay = interval
                 await apply(next)
-            } catch { handle(error) }
+            } catch {
+                handle(error)
+                guard !Task.isCancelled else { return }
+                delay = backoff.nextDuration()
+            }
         }
+    }
+
+    private static func seconds(_ duration: Duration) -> TimeInterval {
+        let (seconds, attoseconds) = duration.components
+        return Double(seconds) + Double(attoseconds) / 1e18
     }
 
     private func handle(_ error: Error) {

@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import Testing
 import PersonaWire
 @testable import Persona
@@ -99,6 +100,29 @@ struct MessagesDecoupleTests {
 
         reloaded.setSource("community_dm", enabled: true)
         #expect(reloaded.isSourceEnabled("community_dm") == true)
+    }
+
+    @Test("MessagesPreference.showsNow mirrors shows without registering observation")
+    @MainActor func showsNowReadsWithoutObservationTracking() {
+        let (defaults, suite) = freshDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let pref = MessagesPreference(defaults: defaults)
+        #expect(pref.shows == false)
+        #expect(pref.showsNow == false)
+
+        let observedChange = LockedValue(false)
+        let initial = withObservationTracking {
+            pref.showsNow
+        } onChange: {
+            observedChange.value = true
+        }
+        #expect(initial == false)
+
+        pref.enabled = true
+        #expect(!observedChange.value, "reading showsNow must not subscribe the caller to MessagesPreference")
+        #expect(pref.shows == true)
+        #expect(pref.showsNow == true)
     }
 
     @Test("MessagingCapabilities handles minimal read-only, explicit send, and v1 compatibility")

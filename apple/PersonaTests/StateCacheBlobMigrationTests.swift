@@ -218,6 +218,37 @@ struct StateCacheBlobMigrationTests {
         #expect(defaults.object(forKey: LiveActivityController.islandKey) == nil)
     }
 
+    @Test func liveActivityIslandCachesInMemoryAndUpdatesOnSave() async throws {
+        let (defaults, suite) = makeSuite("LiveActivityIslandCache")
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let folder = try makeTempFolder("LiveActivityIslandCache")
+        defer { try? FileManager.default.removeItem(at: folder) }
+
+        var initial = IslandPrefs()
+        initial.preset = .custom
+        initial.left = .assistant
+        initial.right = .load
+        LiveActivityController.saveIsland(initial, defaults: defaults, folder: folder)
+        await CacheWrites.drain()
+
+        let controller = LiveActivityController(islandDefaults: defaults, islandFolder: folder)
+        #expect(controller.island == initial)
+
+        // Mutate the on-disk cache behind the controller's back: `island` must serve its in-memory copy without re-reading disk.
+        var diskOnly = IslandPrefs()
+        diskOnly.preset = .c
+        StateCache.saveNow(LiveActivityController.islandCacheName, diskOnly, in: folder)
+        #expect(controller.island == initial)
+
+        // Updating through the controller refreshes both memory cache and disk persistence.
+        var updated = initial
+        updated.preset = .b
+        controller.updateIsland(updated)
+        #expect(controller.island == updated)
+        await CacheWrites.drain()
+        #expect(LiveActivityController.loadIsland(from: defaults, folder: folder) == updated)
+    }
+
     // MARK: - ChatExport ExportPreferences
 
     @Test func exportPreferencesMigratesLegacyUserDefaultsBlobAndResets() async throws {

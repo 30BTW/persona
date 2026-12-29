@@ -85,7 +85,9 @@ struct PersonaApp: App {
                     if case .todo? = model.linkSheet { model.returnToStartIfHidden(.todos) }
                 }
                 #endif
-                .task(id: model.fleetLook) { LiveActivityController.shared.look(model.fleetLook) { model.fleetFaces } }
+                .task(id: model.fleetLook) {
+                    await LiveActivityController.shared.lookAsync(model.fleetLook, persona: model.persona, personas: model.personas)
+                }
                 .onOpenURL { url in
                     SDKOperations.switchInput("link") // a conversation it opens came from a link (#40918)
                     // A widget, the lock screen or a link brought the person in: the conversation they open reads the
@@ -156,7 +158,9 @@ struct PersonaApp: App {
                 // Tier 1 (always immediate): registry, live sockets, Live Activity, clipboard offer, and core refresh.
                 model.retryRegistry() // launched in the background before the first unlock: the pairing reads now
                 model.resumeLinks()
-                LiveActivityController.shared.look(model.fleetLook) { model.fleetFaces }
+                Task {
+                    await LiveActivityController.shared.lookAsync(model.fleetLook, persona: model.persona, personas: model.personas)
+                }
                 #if os(iOS)
                 ClipboardOfferWatcher.shared.returned(model) // copied something elsewhere: offer to send it to a computer
                 #endif

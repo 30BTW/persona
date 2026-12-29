@@ -136,10 +136,14 @@ nonisolated struct MigrationReply: Decodable, Sendable {
         batches = try c.decodeIfPresent([MigrationBatch].self, forKey: .batches) ?? []
     }
 
-    static func decode(_ data: Data) throws -> Self {
+    private static let decoder: JSONDecoder = {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         decoder.dateDecodingStrategy = JSON.strictDecoder.dateDecodingStrategy
-        return try decoder.decode(Self.self, from: data)
+        return decoder
+    }()
+
+    static func decode(_ data: Data) throws -> Self {
+        try decoder.decode(Self.self, from: data)
     }
 }

@@ -26,5 +26,6 @@ import Observation
     func isResolvedLocally(_ interactionID: String) -> Bool { resolved.contains(interactionID) }
     func endAll() { fleet = nil }
     func look(_ look: FleetLook, force: Bool = false, faces: () -> FleetFaces?) {}
+    func lookAsync(_ look: FleetLook, force: Bool = false, persona: Persona, personas: PersonaStore) async {}
     func showSample(_ phase: String, details: Bool, island spec: String?, count: Int = 0) {}
 }

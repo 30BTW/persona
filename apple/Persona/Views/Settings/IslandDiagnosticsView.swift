@@ -50,8 +50,10 @@ struct IslandDiagnosticsView: View {
     }
 
     private func redraw() {
-        LiveActivityController.shared.look(model.fleetLook, force: true) { model.fleetFaces }
-        reload()
+        Task {
+            await LiveActivityController.shared.lookAsync(model.fleetLook, force: true, persona: model.persona, personas: model.personas)
+            reload()
+        }
     }
 
     private func reload() {

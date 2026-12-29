@@ -90,4 +90,8 @@ import SwiftUI
 
     /// Independent of any single connector extension: turning on Messages immediately shows the Messages entry.
     var shows: Bool { enabled }
+
+    /// Unobserved read of `shows` for `@State` initializers evaluated in a parent's `body` (P3/P5),
+    /// preventing `RootView.body` from subscribing to `MessagesPreference`.
+    var showsNow: Bool { _enabled }
 }

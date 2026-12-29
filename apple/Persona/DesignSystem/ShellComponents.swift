@@ -580,11 +580,15 @@ private struct TabBarLens: View {
 /// The persona's face on the chosen Assistant item of iPhone Duo's tab bar (#9837): still, a `Size.well` circle.
 struct TabBarPersonaFace: View {
     @Environment(AppModel.self) private var model
+    @State private var loadedFrames: (key: String, frames: PersonaFrames)?
 
     var body: some View {
         let persona = model.persona
+        let frameKey = "\(persona.id)|\(persona.rev)|idle|\(model.personas.pictures)"
+        let cached = persona.isBuiltin ? nil : model.personas.cachedFrames(persona, .idle)
+        let frames = cached ?? (loadedFrames?.key == frameKey ? loadedFrames?.frames : nil)
         Group {
-            if !persona.isBuiltin, let frames = model.personas.frames(persona, .idle) {
+            if !persona.isBuiltin, let frames {
                 PersonaFramesView(frames: frames, animating: false, eligible: false)
             } else {
                 AssistantAvatar(size: Theme.Size.well, design: persona.avatarDesign, still: true)
@@ -593,6 +597,11 @@ struct TabBarPersonaFace: View {
         .frame(width: Theme.Size.well, height: Theme.Size.well)
         .clipShape(.circle)
         .accessibilityHidden(true)
+        .task(id: frameKey) {
+            guard !persona.isBuiltin, model.personas.cachedFrames(persona, .idle) == nil else { return }
+            guard let decoded = await model.personas.loadFrames(persona, .idle), !Task.isCancelled else { return }
+            loadedFrames = (frameKey, decoded)
+        }
     }
 }
 

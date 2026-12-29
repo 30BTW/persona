@@ -1,4 +1,5 @@
 import Foundation
+import os
 import PersonaWire
 
 // Wire types mirroring docs/protocol/protocol.md. Explicit CodingKeys everywhere: key strategies would also rewrite
@@ -111,12 +112,16 @@ nonisolated struct ToolContent: Codable, Sendable {
 }
 
 nonisolated extension Int64 {
-    /// "0 bytes", "30 bytes", 12 KB, 3.4 MB, 1.2 GB: every size the app shows goes through here, so an empty file reads like
-    /// a small one (the default formatter says "Zero KB" for 0 but "30 bytes" for 30).
-    var storageText: String {
+    private static let storageFormatter = OSAllocatedUnfairLock<ByteCountFormatter>(uncheckedState: {
         let f = ByteCountFormatter()
         f.countStyle = .file
         f.allowsNonnumericFormatting = false
-        return f.string(fromByteCount: self)
+        return f
+    }())
+
+    /// "0 bytes", "30 bytes", 12 KB, 3.4 MB, 1.2 GB: every size the app shows goes through here, so an empty file reads like
+    /// a small one (the default formatter says "Zero KB" for 0 but "30 bytes" for 30).
+    var storageText: String {
+        Self.storageFormatter.withLock { $0.string(fromByteCount: self) }
     }
 }

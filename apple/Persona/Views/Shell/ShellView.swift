@@ -12,10 +12,11 @@ struct ShellView: View {
     @Environment(\.foldNavigation) private var foldNav
     @Environment(\.builtTree) private var builtTree
     @Environment(\.shownTree) private var shownTree
-    /// Opens on the app's tab: the page behind is built when it is first selected or dragged in. `selectedTabNow`: this
-    /// runs each time `RootView`'s body builds the struct, and reading the observed tab there made that body follow it.
+    /// Opens on the app's tab: the page behind is built when it is first selected or dragged in. `selectedTabNow` and
+    /// `showsNow`: this runs each time `RootView`'s body builds the struct, and reading observed state there made that
+    /// body follow it.
     @State private var shell = ShellState(page: ShellState.index(for: AppModel.shared.selectedTabNow),
-                                          pageCount: MessagesPreference.shared.shows ? 3 : 2)
+                                          pageCount: MessagesPreference.shared.showsNow ? 3 : 2)
     /// Where the system puts its bars down the side (iPhone Duo's outer display, the inner one on its side): the top
     /// bars are the side rail there (`ShellSideRail`); nil on every other iPhone.
     @State private var railEdge: HorizontalEdge?

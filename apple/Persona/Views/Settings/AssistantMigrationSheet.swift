@@ -36,14 +36,14 @@ private struct MigrationWizard: View {
                 Text("This Persona server doesn't support moving an assistant between computers yet. Update Persona and try again.")
             } else {
                 if model.busy { ProgressView().accessibilityLabel("Checking migration") }
-                if model.failed {
+                if model.failed || model.machinesLoadFailed {
                     Section {
-                        if model.batch?.state.active == true {
+                        if model.batch?.state.active == true && !model.machinesLoadFailed {
                             Text("Couldn't refresh progress. Persona will try again.")
                         } else {
                             Text("Couldn’t check the move. Check your connection and try again.")
                         }
-                        if model.batch == nil && model.plan == nil {
+                        if (model.batch == nil && model.plan == nil) || model.machinesLoadFailed {
                             Button("Try again", action: retry)
                         }
                     }

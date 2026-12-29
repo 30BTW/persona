@@ -49,9 +49,6 @@
     },
     "file-read": {
       "main": 2
-    },
-    "image-decode": {
-      "main": 1
     }
   },
   "apple/Persona/PhoneTools/WorkoutReports.swift": {
@@ -116,9 +113,6 @@
     },
     "file-read": {
       "main": 2
-    },
-    "image-decode": {
-      "main": 1
     }
   },
   "apple/PersonaWatchWidgets/PetComplicationView.swift": {
