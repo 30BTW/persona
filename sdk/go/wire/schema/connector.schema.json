@@ -610,7 +610,8 @@
       "properties": {
         "name": {"type": "string"},
         "visible": {"type": "string"},
-        "format": {"type": "string", "description": "\"markdown\": the card draws the text as Markdown, strictly (a link shows its address, a picture never loads). Empty or any other value: the text as written."}
+        "format": {"type": "string", "description": "\"markdown\": the card draws the text as Markdown, strictly (a link shows its address, a picture never loads). Empty or any other value: the text as written."},
+        "preview": {"$ref": "#/$defs/ApprovalMessagePreview", "description": "Optional canonical outbound message preview for the approval card."}
       }
     },
     "ConnectorDescribeResult": {
@@ -619,9 +620,36 @@
       "properties": {
         "action": {"$ref": "#/$defs/ConnectorAction"},
         "summary": {"type": "string"},
+        "preview": {"$ref": "#/$defs/ApprovalMessagePreview", "description": "Optional canonical outbound message preview for the approval card."},
         "auto_confirm": {"$ref": "#/$defs/ConnectorAutoConfirm", "description": "Optional short-lived single-use credential returned only when approval_protocol was negotiated and the extension's own guard checks passed. Ignored unless the hub also authorizes guarded auto-confirm for this call."}
       },
       "required": ["action", "summary"]
+    },
+    "ApprovalMessagePreview": {
+      "description": "Canonical preview of the message an outward write sends; all fields are optional and an older hub ignores them.",
+      "type": "object",
+      "properties": {
+        "channel": {"type": "string"},
+        "operation": {"type": "string"},
+        "target_name": {"type": "string", "description": "Resolved chat, group or DM name when available."},
+        "target_id": {"type": "string"},
+        "target_kind": {"type": "string"},
+        "subject": {"type": "string"},
+        "reply_to": {"type": "string"},
+        "reply_preview": {"type": "string"},
+        "mentions": {"type": "array", "items": {"type": "string"}},
+        "attachments": {"type": "array", "items": {"type": "string"}, "description": "Attachment names when present."},
+        "sender_key": {"type": "string"},
+        "sender_label": {"type": "string"},
+        "sender_identity": {"type": "string"},
+        "body_format": {"type": "string"},
+        "body": {"type": "string", "description": "Message body preserving newlines."},
+        "body_sha256": {"type": "string"},
+        "editable": {"type": "boolean"},
+        "truncated": {"type": "boolean", "description": "True only if body exceeded the transport cap."},
+        "truncation_reason": {"type": "string"},
+        "original_runes": {"type": "integer"}
+      }
     },
     "ConnectorDoParams": {
       "description": "actions.do, only once the hub's gate let the write through: the very args of the card, and the hub's id for this run (the same if it is ever sent again: the program runs it once).",

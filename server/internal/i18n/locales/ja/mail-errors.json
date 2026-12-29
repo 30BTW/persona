@@ -25,5 +25,11 @@
   "move_batch_summary": "{account} の {count} 通のメールを {source} から {target} に移動",
   "move_batch_summary_one_skipped": "{account} の 1 通のメールを {source} から {target} に移動（見つからない {missing} 通をスキップ）",
   "move_batch_summary_skipped": "{account} の {count} 通のメールを {source} から {target} に移動（見つからない {missing} 通をスキップ）",
-  "move_batch_more": "…ほか {count} 通は省略"
+  "move_batch_more": "…ほか {count} 通は省略",
+  "list_incomplete": "メール一覧をすべて読み込めませんでした。もう一度お試しください。",
+  "message_too_large": "このメールはサイズ上限（{limit}）を超えています。",
+  "message_too_large_sized": "このメールは大きすぎます（{size}、上限 {limit}）。",
+  "attachment_too_large": "この添付ファイルは大きすぎてダウンロードできません。",
+  "list_too_large": "メール一覧が大きすぎて返せません。",
+  "response_too_large": "応答が大きすぎて返せません。"
 }

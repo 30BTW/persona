@@ -286,7 +286,8 @@
         "paused": {"type": "string", "description": "A recording's in-flight state that nothing can settle, as KBEntry.paused: module_off when the recording module is off. Derived when read, never stored."},
         "project_mode": {"type": "string", "description": "Reference-only for a project that stores pointers. Omitted means full."},
         "freshness": {"$ref": "#/$defs/KBProjectFreshness", "x-go-pointer": true},
-        "sources": {"type": "array", "items": {"$ref": "#/$defs/KBProjectSource"}}
+        "sources": {"type": "array", "items": {"$ref": "#/$defs/KBProjectSource"}},
+        "summary_policy": {"type": "string", "description": "How project summaries update; omitted when they update automatically."}
       },
       "required": ["kind", "id", "path", "meta"]
     },

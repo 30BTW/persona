@@ -25,5 +25,11 @@
   "move_batch_summary": "将 {account} 中的 {count} 封邮件从 {source} 移到 {target}",
   "move_batch_summary_one_skipped": "将 {account} 中的 1 封邮件从 {source} 移到 {target}（跳过 {missing} 封已不存在的邮件）",
   "move_batch_summary_skipped": "将 {account} 中的 {count} 封邮件从 {source} 移到 {target}（跳过 {missing} 封已不存在的邮件）",
-  "move_batch_more": "……其余 {count} 封已省略"
+  "move_batch_more": "……其余 {count} 封已省略",
+  "list_incomplete": "未能加载完整的邮件列表。请重试。",
+  "message_too_large": "这封邮件超出了大小限制（{limit}）。",
+  "message_too_large_sized": "这封邮件太大（{size}，上限 {limit}）。",
+  "attachment_too_large": "这个附件太大，无法下载。",
+  "list_too_large": "邮件列表太大，无法返回。",
+  "response_too_large": "响应内容太大，无法返回。"
 }

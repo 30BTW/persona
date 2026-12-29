@@ -17,18 +17,18 @@ import (
 // Stable identifiers. Distinct ID kinds keep a direction, series, observation, change and ledger entry from being
 // substituted for one another at a call boundary.
 type (
-	CycleID       string
-	DirectionID   string
-	TenureID      string
-	MetricID      string
-	SeriesID      string
-	ObservationID string
-	ChangeID      string
-	EntryID       string
-	NumeratorID   string
-	DenominatorID string
-	PopulationID  string
-	KeyResultID   string
+	CycleID          string
+	DirectionID      string
+	TenureID         string
+	MetricID         string
+	SeriesID         string
+	ObservationID    string
+	ChangeID         string
+	EntryID          string
+	NumeratorID      string
+	DenominatorID    string
+	PopulationID     string
+	CycleKeyResultID string
 )
 
 // CyclePhase is the working phase of a cycle. It describes the workflow, while CycleStatus describes whether the
@@ -568,7 +568,7 @@ const (
 	KeyResultPaused  KeyResultStatus = "paused"
 )
 
-// KeyResult length bounds. Text is measured in runes so CJK copy is limited by characters, not bytes.
+// CycleKeyResult length bounds. Text is measured in runes so CJK copy is limited by characters, not bytes.
 const (
 	KeyResultsMaxCount        = 8
 	KeyResultIDMaxLength      = 128
@@ -586,11 +586,11 @@ type KeyResultEvidenceLink struct {
 	URL   string `json:"url"`
 }
 
-// KeyResult is one judged outcome of a cycle. It lives inside the cycle snapshot record, never in a
+// CycleKeyResult is one judged outcome of a cycle. It lives inside the cycle snapshot record, never in a
 // second collection. MetricIDs only reference metrics defined on the same cycle and are supporting
 // evidence, not the judgment itself.
-type KeyResult struct {
-	ID             KeyResultID             `json:"id"`
+type CycleKeyResult struct {
+	ID             CycleKeyResultID        `json:"id"`
 	Title          string                  `json:"title"`
 	Status         KeyResultStatus         `json:"status"`
 	Acceptance     string                  `json:"acceptance"`
@@ -605,7 +605,7 @@ type KeyResult struct {
 
 // ValidateKeyResult validates one key result at an external input boundary. metricIDs is the set of
 // metric definitions on the same cycle; an empty set means the cycle defines no metrics yet.
-func (k KeyResult) Validate(metricIDs map[MetricID]struct{}) error {
+func (k CycleKeyResult) Validate(metricIDs map[MetricID]struct{}) error {
 	label := string(k.ID)
 	if label == "" {
 		return fmt.Errorf("okr: key result id is required")
@@ -685,11 +685,11 @@ func (k KeyResult) Validate(metricIDs map[MetricID]struct{}) error {
 
 // ValidateKeyResults checks the ordered list as a whole: at most KeyResultsMaxCount entries and
 // cycle-unique stable ids.
-func ValidateKeyResults(results []KeyResult, metricIDs map[MetricID]struct{}) error {
+func ValidateKeyResults(results []CycleKeyResult, metricIDs map[MetricID]struct{}) error {
 	if len(results) > KeyResultsMaxCount {
 		return fmt.Errorf("okr: cycle has %d key results; at most %d are allowed", len(results), KeyResultsMaxCount)
 	}
-	seen := map[KeyResultID]struct{}{}
+	seen := map[CycleKeyResultID]struct{}{}
 	for i := range results {
 		id := results[i].ID
 		if _, duplicate := seen[id]; duplicate {

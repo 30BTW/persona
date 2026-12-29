@@ -28,7 +28,7 @@ func (s *okrStore) updateKeyResult(ctx context.Context, in okrwire.KeyResultUpda
 	if in.CycleID == "" {
 		return okrwire.CycleSaveResult{}, okrInvalidf("cycle id is required")
 	}
-	if in.KeyResultID == "" {
+	if in.CycleKeyResultID == "" {
 		return okrwire.CycleSaveResult{}, okrInvalidf("key result id is required")
 	}
 	tenure, err := s.resolveTenure(ctx, direction, string(in.TenureID))
@@ -50,13 +50,13 @@ func (s *okrStore) updateKeyResult(ctx context.Context, in okrwire.KeyResultUpda
 
 	index := -1
 	for i := range snapshot.KeyResults {
-		if snapshot.KeyResults[i].ID == in.KeyResultID {
+		if snapshot.KeyResults[i].ID == in.CycleKeyResultID {
 			index = i
 			break
 		}
 	}
 	if index < 0 {
-		return okrwire.CycleSaveResult{}, okrInvalidf("key result %q does not exist on cycle %q", in.KeyResultID, in.CycleID)
+		return okrwire.CycleSaveResult{}, okrInvalidf("key result %q does not exist on cycle %q", in.CycleKeyResultID, in.CycleID)
 	}
 
 	updated := snapshot.KeyResults[index]

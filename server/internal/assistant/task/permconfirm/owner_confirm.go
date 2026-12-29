@@ -3,11 +3,11 @@ package permconfirm
 import (
 	"cmp"
 	"errors"
-	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -29,11 +29,11 @@ func Unverified(p assistantwire.TaskPermissionPreview, cause assistantwire.PlanU
 }
 
 var (
-	unverifiedURLPattern   = regexp.MustCompile(`https?://\S+`)
-	unverifiedEmailPattern = regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`)
-	unverifiedTokenPattern = regexp.MustCompile(`(?i)\b(?:bearer\s+\S+|sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9]{12,})\b`)
-	unverifiedIPv4Pattern  = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b`)
-	unverifiedPathPattern  = regexp.MustCompile(`(^|[\s"'(\[])(?:[A-Za-z]:\\[^\s"')\]]+|/(?:Users|home|var|tmp|etc|opt|data\d*|root|mnt|srv|Volumes)/[^\s"')\]]+)`)
+	unverifiedURLPattern   = lazyre.New(`https?://\S+`)
+	unverifiedEmailPattern = lazyre.New(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`)
+	unverifiedTokenPattern = lazyre.New(`(?i)\b(?:bearer\s+\S+|sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9]{12,})\b`)
+	unverifiedIPv4Pattern  = lazyre.New(`\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b`)
+	unverifiedPathPattern  = lazyre.New(`(^|[\s"'(\[])(?:[A-Za-z]:\\[^\s"')\]]+|/(?:Users|home|var|tmp|etc|opt|data\d*|root|mnt|srv|Volumes)/[^\s"')\]]+)`)
 )
 
 // UnverifiedLaunchFailure records a launch resolution failure or target drift during permission preview.

@@ -25,5 +25,11 @@
   "move_batch_summary": "Move {count} emails in {account} from {source} to {target}",
   "move_batch_summary_one_skipped": "Move 1 email in {account} from {source} to {target} ({missing} missing skipped)",
   "move_batch_summary_skipped": "Move {count} emails in {account} from {source} to {target} ({missing} missing skipped)",
-  "move_batch_more": "... and {count} more"
+  "move_batch_more": "... and {count} more",
+  "list_incomplete": "Couldn't load the complete message list. Try again.",
+  "message_too_large": "This email exceeds the size limit ({limit}).",
+  "message_too_large_sized": "This email is too large ({size}; limit {limit}).",
+  "attachment_too_large": "This attachment is too large to download.",
+  "list_too_large": "The message list is too large to return.",
+  "response_too_large": "The response is too large to return."
 }

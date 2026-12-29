@@ -14,7 +14,7 @@ import (
 
 // keyResultRequest builds a cycle save request with no numeric metrics, so the cycle is defined
 // solely by key-result judgments.
-func keyResultRequest(direction, tenure, cycleID string, revision uint64, results []okrwire.KeyResult) okrwire.CycleSaveRequest {
+func keyResultRequest(direction, tenure, cycleID string, revision uint64, results []okrwire.CycleKeyResult) okrwire.CycleSaveRequest {
 	start := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
 	req := okrwire.CycleSaveRequest{
 		DirectionID:      okrwire.DirectionID(direction),
@@ -36,9 +36,9 @@ func keyResultRequest(direction, tenure, cycleID string, revision uint64, result
 	return req
 }
 
-func sampleKeyResults() []okrwire.KeyResult {
+func sampleKeyResults() []okrwire.CycleKeyResult {
 	verifiedAt := time.Date(2026, 12, 27, 10, 0, 0, 0, time.UTC)
-	return []okrwire.KeyResult{
+	return []okrwire.CycleKeyResult{
 		{
 			ID:         "kr-1",
 			Title:      "Core keeps only conversation, tasks, approval and history",
@@ -148,7 +148,7 @@ func TestKeyResultsSaveReadUpdateAndMilestone(t *testing.T) {
 		DirectionID:      "dir",
 		TenureID:         "tenure",
 		CycleID:          "cycle-1",
-		KeyResultID:      "kr-2",
+		CycleKeyResultID: "kr-2",
 		ExpectedRevision: 99,
 		Status:           keyResultStatusPtr(okrwire.KeyResultMet),
 		Reason:           stringPtr("Stale revision must not write."),
@@ -161,7 +161,7 @@ func TestKeyResultsSaveReadUpdateAndMilestone(t *testing.T) {
 		DirectionID:      "dir",
 		TenureID:         "tenure",
 		CycleID:          "cycle-1",
-		KeyResultID:      "kr-2",
+		CycleKeyResultID: "kr-2",
 		ExpectedRevision: 1,
 		Status:           keyResultStatusPtr(okrwire.KeyResultPartial),
 		Reason:           stringPtr("Automatic switch happened in test and development builds."),
@@ -242,7 +242,7 @@ func TestKeyResultsPresenceSemantics(t *testing.T) {
 		t.Fatalf("omitted key_results wiped them: got %d", len(board.Cycle.KeyResults))
 	}
 
-	empty := []okrwire.KeyResult{}
+	empty := []okrwire.CycleKeyResult{}
 	if _, err := store.saveCycle(ctx, keyResultRequest("dir", "tenure", "cycle-1", 2, empty)); err != nil {
 		t.Fatalf("explicit empty list: %v", err)
 	}
@@ -281,37 +281,37 @@ func TestKeyResultValidation(t *testing.T) {
 
 	cases := []struct {
 		name    string
-		mutate  func([]okrwire.KeyResult) []okrwire.KeyResult
+		mutate  func([]okrwire.CycleKeyResult) []okrwire.CycleKeyResult
 		wantSub string
 	}{
-		{"missing title", func(rs []okrwire.KeyResult) []okrwire.KeyResult { rs[0].Title = "  "; return rs }, "title"},
-		{"missing acceptance", func(rs []okrwire.KeyResult) []okrwire.KeyResult { rs[0].Acceptance = ""; return rs }, "acceptance"},
-		{"missing reason", func(rs []okrwire.KeyResult) []okrwire.KeyResult { rs[0].Reason = ""; return rs }, "reason"},
-		{"bad status", func(rs []okrwire.KeyResult) []okrwire.KeyResult { rs[0].Status = "green"; return rs }, "status"},
-		{"duplicate id", func(rs []okrwire.KeyResult) []okrwire.KeyResult { rs[1].ID = "kr-1"; return rs }, "kr-1"},
-		{"too many", func(rs []okrwire.KeyResult) []okrwire.KeyResult {
+		{"missing title", func(rs []okrwire.CycleKeyResult) []okrwire.CycleKeyResult { rs[0].Title = "  "; return rs }, "title"},
+		{"missing acceptance", func(rs []okrwire.CycleKeyResult) []okrwire.CycleKeyResult { rs[0].Acceptance = ""; return rs }, "acceptance"},
+		{"missing reason", func(rs []okrwire.CycleKeyResult) []okrwire.CycleKeyResult { rs[0].Reason = ""; return rs }, "reason"},
+		{"bad status", func(rs []okrwire.CycleKeyResult) []okrwire.CycleKeyResult { rs[0].Status = "green"; return rs }, "status"},
+		{"duplicate id", func(rs []okrwire.CycleKeyResult) []okrwire.CycleKeyResult { rs[1].ID = "kr-1"; return rs }, "kr-1"},
+		{"too many", func(rs []okrwire.CycleKeyResult) []okrwire.CycleKeyResult {
 			for i := 0; i < 9; i++ {
-				rs = append(rs, okrwire.KeyResult{ID: okrwire.KeyResultID("extra-" + string(rune('a'+i))), Title: "t", Status: okrwire.KeyResultMet, Acceptance: "a", Reason: "r"})
+				rs = append(rs, okrwire.CycleKeyResult{ID: okrwire.CycleKeyResultID("extra-" + string(rune('a'+i))), Title: "t", Status: okrwire.KeyResultMet, Acceptance: "a", Reason: "r"})
 			}
 			return rs
 		}, "at most 8"},
-		{"bad url scheme", func(rs []okrwire.KeyResult) []okrwire.KeyResult {
+		{"bad url scheme", func(rs []okrwire.CycleKeyResult) []okrwire.CycleKeyResult {
 			rs[0].Evidence = []okrwire.KeyResultEvidenceLink{{Title: "x", URL: "javascript:alert(1)"}}
 			return rs
 		}, "url"},
-		{"protocol relative url", func(rs []okrwire.KeyResult) []okrwire.KeyResult {
+		{"protocol relative url", func(rs []okrwire.CycleKeyResult) []okrwire.CycleKeyResult {
 			rs[0].Evidence = []okrwire.KeyResultEvidenceLink{{Title: "x", URL: "//evil.example.com/x"}}
 			return rs
 		}, "url"},
-		{"unknown metric", func(rs []okrwire.KeyResult) []okrwire.KeyResult {
+		{"unknown metric", func(rs []okrwire.CycleKeyResult) []okrwire.CycleKeyResult {
 			rs[0].MetricIDs = []okrwire.MetricID{"missing-metric"}
 			return rs
 		}, "metric_ids"},
-		{"long reason", func(rs []okrwire.KeyResult) []okrwire.KeyResult {
+		{"long reason", func(rs []okrwire.CycleKeyResult) []okrwire.CycleKeyResult {
 			rs[0].Reason = strings.Repeat("x", 2001)
 			return rs
 		}, "reason"},
-		{"too much evidence", func(rs []okrwire.KeyResult) []okrwire.KeyResult {
+		{"too much evidence", func(rs []okrwire.CycleKeyResult) []okrwire.CycleKeyResult {
 			for i := 0; i < 11; i++ {
 				rs[0].Evidence = append(rs[0].Evidence, okrwire.KeyResultEvidenceLink{Title: "e", URL: "https://example.com/"})
 			}
@@ -321,7 +321,7 @@ func TestKeyResultValidation(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			results := tc.mutate(append([]okrwire.KeyResult(nil), base...))
+			results := tc.mutate(append([]okrwire.CycleKeyResult(nil), base...))
 			_, err := store.saveCycle(t.Context(), keyResultRequest("dir", "tenure", "cycle-1", 0, results))
 			if err == nil {
 				t.Fatalf("expected validation error for %s", tc.name)
@@ -352,12 +352,12 @@ func TestRapidKeyResultSaveUpdateInvariants(t *testing.T) {
 		}
 
 		var revision uint64
-		var expected []okrwire.KeyResult
+		var expected []okrwire.CycleKeyResult
 
 		// Initial create, sometimes with an empty explicit list.
 		initial := drawKeyResults(rt, pool, statuses)
 		if rapid.IntRange(0, 1).Draw(rt, "initial_empty") == 1 {
-			initial = []okrwire.KeyResult{}
+			initial = []okrwire.CycleKeyResult{}
 		}
 		saved, err := store.saveCycle(ctx, keyResultRequest("dir", "tenure", "cycle-1", 0, initial))
 		if err != nil {
@@ -407,7 +407,7 @@ func TestRapidKeyResultSaveUpdateInvariants(t *testing.T) {
 				revision++
 			case 2:
 				// Explicit empty list clears.
-				_, err := store.saveCycle(ctx, keyResultRequest("dir", "tenure", "cycle-1", wantRev, []okrwire.KeyResult{}))
+				_, err := store.saveCycle(ctx, keyResultRequest("dir", "tenure", "cycle-1", wantRev, []okrwire.CycleKeyResult{}))
 				if stale {
 					requireConflict(rt, err, "stale clear save")
 					continue
@@ -416,7 +416,7 @@ func TestRapidKeyResultSaveUpdateInvariants(t *testing.T) {
 					rt.Fatalf("clear save: %v", err)
 				}
 				revision++
-				expected = []okrwire.KeyResult{}
+				expected = []okrwire.CycleKeyResult{}
 			default:
 				// Single-key patch of an existing id.
 				if len(expected) == 0 {
@@ -462,15 +462,15 @@ func requireConflict(rt *rapid.T, err error, what string) {
 	}
 }
 
-func drawKeyResults(rt *rapid.T, pool []string, statuses []okrwire.KeyResultStatus) []okrwire.KeyResult {
+func drawKeyResults(rt *rapid.T, pool []string, statuses []okrwire.KeyResultStatus) []okrwire.CycleKeyResult {
 	n := rapid.IntRange(1, len(pool)).Draw(rt, "count")
 	order := rapid.Permutation(pool).Draw(rt, "order")
-	results := make([]okrwire.KeyResult, 0, n)
+	results := make([]okrwire.CycleKeyResult, 0, n)
 	for i := 0; i < n; i++ {
 		id := order[i]
 		status := statuses[rapid.IntRange(0, len(statuses)-1).Draw(rt, "status")]
-		results = append(results, okrwire.KeyResult{
-			ID:         okrwire.KeyResultID(id),
+		results = append(results, okrwire.CycleKeyResult{
+			ID:         okrwire.CycleKeyResultID(id),
 			Title:      "Title for " + id,
 			Status:     status,
 			Acceptance: "Acceptance steps for " + id,
@@ -484,8 +484,8 @@ func drawKeyResults(rt *rapid.T, pool []string, statuses []okrwire.KeyResultStat
 	return results
 }
 
-func drawKeyResultPatch(rt *rapid.T, current okrwire.KeyResult, statuses []okrwire.KeyResultStatus) (okrwire.KeyResultUpdateRequest, bool) {
-	patch := okrwire.KeyResultUpdateRequest{KeyResultID: current.ID}
+func drawKeyResultPatch(rt *rapid.T, current okrwire.CycleKeyResult, statuses []okrwire.KeyResultStatus) (okrwire.KeyResultUpdateRequest, bool) {
+	patch := okrwire.KeyResultUpdateRequest{CycleKeyResultID: current.ID}
 	changed := false
 	if rapid.IntRange(0, 1).Draw(rt, "patch_title") == 1 {
 		patch.Title = stringPtr("Updated title for " + string(current.ID))
@@ -513,7 +513,7 @@ func drawKeyResultPatch(rt *rapid.T, current okrwire.KeyResult, statuses []okrwi
 	return patch, changed
 }
 
-func applyPatch(current *okrwire.KeyResult, patch okrwire.KeyResultUpdateRequest) {
+func applyPatch(current *okrwire.CycleKeyResult, patch okrwire.KeyResultUpdateRequest) {
 	if patch.Title != nil {
 		current.Title = *patch.Title
 	}
@@ -531,11 +531,11 @@ func applyPatch(current *okrwire.KeyResult, patch okrwire.KeyResultUpdateRequest
 	}
 }
 
-func cloneKeyResults(in []okrwire.KeyResult) []okrwire.KeyResult {
+func cloneKeyResults(in []okrwire.CycleKeyResult) []okrwire.CycleKeyResult {
 	if in == nil {
 		return nil
 	}
-	out := make([]okrwire.KeyResult, len(in))
+	out := make([]okrwire.CycleKeyResult, len(in))
 	for i := range in {
 		out[i] = in[i]
 		if in[i].Evidence != nil {
@@ -552,7 +552,7 @@ func cloneKeyResults(in []okrwire.KeyResult) []okrwire.KeyResult {
 	return out
 }
 
-func assertStoredKeyResults(ctx context.Context, rt *rapid.T, store *okrStore, expected []okrwire.KeyResult, revision uint64) {
+func assertStoredKeyResults(ctx context.Context, rt *rapid.T, store *okrStore, expected []okrwire.CycleKeyResult, revision uint64) {
 	rt.Helper()
 	board, err := store.board(ctx, okrwire.DirectionQuery{DirectionID: "dir", TenureID: "tenure"})
 	if err != nil {
@@ -568,7 +568,7 @@ func assertStoredKeyResults(ctx context.Context, rt *rapid.T, store *okrStore, e
 	if len(got) != len(expected) {
 		rt.Fatalf("key result count = %d, want %d", len(got), len(expected))
 	}
-	seen := map[okrwire.KeyResultID]struct{}{}
+	seen := map[okrwire.CycleKeyResultID]struct{}{}
 	for i, want := range expected {
 		gotKR := got[i]
 		if gotKR.ID != want.ID {
@@ -585,7 +585,7 @@ func assertStoredKeyResults(ctx context.Context, rt *rapid.T, store *okrStore, e
 	}
 }
 
-func ids(rs []okrwire.KeyResult) []string {
+func ids(rs []okrwire.CycleKeyResult) []string {
 	out := make([]string, len(rs))
 	for i := range rs {
 		out[i] = string(rs[i].ID)
@@ -601,7 +601,7 @@ func TestKeyResultUpdateToolRejectsNonLead(t *testing.T) {
 		DirectionID:      "dir-1",
 		TenureID:         "tenure-1",
 		CycleID:          "cycle-1",
-		KeyResultID:      "kr-1",
+		CycleKeyResultID: "kr-1",
 		ExpectedRevision: 1,
 		Status:           keyResultStatusPtr(okrwire.KeyResultMet),
 	}

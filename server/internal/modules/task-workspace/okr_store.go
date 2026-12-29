@@ -918,7 +918,7 @@ func (s *okrStore) prepareCycleSave(ctx context.Context, in okrwire.CycleSaveReq
 	}
 
 	// Omitted key_results preserve the stored judgments; an explicit empty list clears them.
-	keyResults := []okrwire.KeyResult{}
+	keyResults := []okrwire.CycleKeyResult{}
 	if provided := in.NormalizeKeyResults(); provided != nil {
 		keyResults = *provided
 	} else if existingRecord != nil && existing.KeyResults != nil {
