@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log"
 	"strings"
 	"time"
@@ -9,7 +10,10 @@ import (
 
 // Reserve a single red-dot notification only after the card receipt commits.
 // An interrupted or ambiguous POST stays uncertain, even across restarts.
-func (s *oncallStore) reserveHandoff(d *cardDelivery, id string, allowed bool) bool {
+func (s *oncallStore) reserveHandoff(d *cardDelivery, id string, allowed bool, now int64) bool {
+	if now <= 0 {
+		now = time.Now().UnixMilli()
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.db == nil {
@@ -29,7 +33,6 @@ func (s *oncallStore) reserveHandoff(d *cardDelivery, id string, allowed bool) b
 	if err != nil {
 		return false
 	}
-	now := time.Now().UnixMilli()
 	state := "skipped"
 	if eligible {
 		res, err := tx.Exec("INSERT OR IGNORE INTO processed_events(event_key,created_at) VALUES(?,?)", "handoff_mention:"+d.runID, now)
@@ -44,20 +47,59 @@ func (s *oncallStore) reserveHandoff(d *cardDelivery, id string, allowed bool) b
 	return err == nil && tx.Commit() == nil && state == "uncertain"
 }
 
+// Defer a pending handoff after a transient verification failure so recovery
+// backs off and rotates other due deliveries ahead of it without altering card attempts.
+func (s *oncallStore) deferHandoff(runID, messageID string, now int64) {
+	if now <= 0 {
+		now = time.Now().UnixMilli()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.db == nil {
+		return
+	}
+	next := now + deliveryBackoff[0].Milliseconds()
+	_, _ = s.db.Exec(`UPDATE oncall_deliveries SET next_attempt_at=?,updated_at=?
+ WHERE run_id=? AND status='sent' AND message_id=? AND handoff_status='pending'`, next, now, runID, messageID)
+}
+
+func (s *oncallStore) skipPendingHandoff(runID string, now int64) {
+	if now <= 0 {
+		now = time.Now().UnixMilli()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.db == nil {
+		return
+	}
+	_, _ = s.db.Exec(`UPDATE oncall_deliveries SET handoff_status='skipped',updated_at=?
+ WHERE run_id=? AND status='sent' AND handoff_status='pending'`, now, runID)
+}
+
 func (b *feishuBot) deliverHandoff(ctx context.Context, d *cardDelivery, id string, matched []chatMember) {
 	if ctx.Err() != nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	if matched == nil && b.isAllowedChat(d.Card.ChatID) {
-		matched = b.resolveHandoffForCase(ctx, d.Card.Seq, d.runID, d.Card.ChatID, d.TriggerSenderID, *d.Handoff).Matched
-	}
-	if b.verifyDestination(ctx, d.Card.ChatID, d.Card.ThreadID, d.Card.RootMessageID, d.ReplyTo, id) != nil {
+	if !b.isAllowedChat(d.Card.ChatID) {
+		b.store.skipPendingHandoff(d.runID, b.now().UnixMilli())
 		return
 	}
+	if err := b.verifyDestination(ctx, d.Card.ChatID, d.Card.ThreadID, d.Card.RootMessageID, d.ReplyTo, id); err != nil {
+		var transient *transientDestinationError
+		if errors.As(err, &transient) {
+			b.store.deferHandoff(d.runID, id, b.now().UnixMilli())
+		} else {
+			b.store.skipPendingHandoff(d.runID, b.now().UnixMilli())
+		}
+		return
+	}
+	if matched == nil {
+		matched = b.resolveHandoffForCase(ctx, d.Card.Seq, d.runID, d.Card.ChatID, d.TriggerSenderID, *d.Handoff).Matched
+	}
 	text := buildHandoffMentionText(matched, *d.Handoff)
-	if ctx.Err() != nil || !b.store.reserveHandoff(d, id, text != "" && b.isAllowedChat(d.Card.ChatID)) {
+	if ctx.Err() != nil || !b.store.reserveHandoff(d, id, text != "" && b.isAllowedChat(d.Card.ChatID), b.now().UnixMilli()) {
 		return
 	}
 	replyTo := nonEmpty(d.Card.RootMessageID, nonEmpty(d.ReplyTo, id))
@@ -84,6 +126,6 @@ func (b *feishuBot) deliverHandoff(ctx context.Context, d *cardDelivery, id stri
 	defer s.mu.Unlock()
 	if s.db != nil {
 		_, _ = s.db.Exec(`UPDATE oncall_deliveries SET handoff_status='sent',mentioned=?,updated_at=?
-  WHERE run_id=? AND handoff_status='uncertain'`, marshalStringSlice(names), time.Now().UnixMilli(), d.runID)
+  WHERE run_id=? AND handoff_status='uncertain'`, marshalStringSlice(names), b.now().UnixMilli(), d.runID)
 	}
 }

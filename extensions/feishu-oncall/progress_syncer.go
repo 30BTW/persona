@@ -229,10 +229,11 @@ func (s *progressSyncer) pollRun(ctx context.Context, c activeInvestigatingCase)
 			detectedAt = time.UnixMilli(ho.DetectedAt)
 		}
 		if bot, ok := s.poster.(*feishuBot); ok && now.Sub(detectedAt) >= s.effectiveReviewTimeout() {
-			if hStore != nil {
-				_ = hStore.RecordHandoffReviewFinished(runID, nowMs)
-			}
-			if _, err := bot.CompletePersonaInvestigation(ctx, caseID, completeInvestigationInput{RunID: runID, Error: reviewTimeoutErrorReason}); err != nil {
+			if _, err := bot.CompletePersonaInvestigation(ctx, caseID, completeInvestigationInput{
+				RunID:              runID,
+				Error:              reviewTimeoutErrorReason,
+				reviewFinishedAtMs: nowMs,
+			}); err != nil {
 				log.Printf("[feishu-oncall] failed to close review-timed-out run %s: %v", runID, err)
 			}
 			return
@@ -350,7 +351,7 @@ func (s *progressSyncer) maybeSendReadyNotification(ctx context.Context, c activ
 
 	now := s.now()
 	nowMs := now.UnixMilli()
-	if ho.ReadyNotifyAttempts > 0 && ho.ReadyNotifyLastAt > 0 {
+	if ho.ReadyNotifyError != "" && ho.ReadyNotifyAttempts > 0 && ho.ReadyNotifyLastAt > 0 {
 		backoff := readyNotifyBackoff(ho.ReadyNotifyAttempts, s.readyNotifyBaseBackoff, s.readyNotifyMaxBackoff)
 		if now.Sub(time.UnixMilli(ho.ReadyNotifyLastAt)) < backoff {
 			return true

@@ -1246,7 +1246,7 @@ func (a *extensionApp) mcpDescribe(ctx context.Context, req wire.MCPToolCallPara
 	return wire.MCPToolDescribeResult{}, ext.NoContribution(string(req.Contribution))
 }
 
-func (a *extensionApp) mcpDo(ctx context.Context, req wire.MCPToolDoParams) (wire.MCPToolCallResult, error) {
+func (a *extensionApp) mcpDo(ctx context.Context, req wire.MCPToolDoParams) (res wire.MCPToolCallResult, err error) {
 	reqKey := strings.TrimSpace(string(req.RequestID))
 	if reqKey == "" {
 		return wire.MCPToolCallResult{}, &ext.Error{Code: "denied", Message: "a hub-approved request ID is required"}
@@ -1265,6 +1265,10 @@ func (a *extensionApp) mcpDo(ctx context.Context, req wire.MCPToolDoParams) (wir
 			return wire.MCPToolCallResult{}, &ext.Error{Code: "canceled", Message: ctx.Err().Error()}
 		}
 	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		a.mu.Unlock()
+		return wire.MCPToolCallResult{}, &ext.Error{Code: "canceled", Message: ctxErr.Error()}
+	}
 	if a.inflightRequests == nil {
 		a.inflightRequests = map[string]*mcpInflight{}
 	}
@@ -1272,16 +1276,23 @@ func (a *extensionApp) mcpDo(ctx context.Context, req wire.MCPToolDoParams) (wir
 	a.inflightRequests[reqKey] = flight
 	a.mu.Unlock()
 
-	res, err := a.mcpDoOnce(ctx, req)
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("[feishu-oncall] recovered panic in mcpDo contribution=%s: %T", req.Contribution, r)
+			res = wire.MCPToolCallResult{}
+			err = &ext.Error{Code: "failed", Message: "internal tool execution error"}
+		}
+		a.mu.Lock()
+		delete(a.inflightRequests, reqKey)
+		if err == nil {
+			a.rememberDoneRequestLocked(reqKey, res)
+		}
+		flight.result, flight.err = res, err
+		close(flight.done)
+		a.mu.Unlock()
+	}()
 
-	a.mu.Lock()
-	delete(a.inflightRequests, reqKey)
-	if err == nil {
-		a.rememberDoneRequestLocked(reqKey, res)
-	}
-	flight.result, flight.err = res, err
-	close(flight.done)
-	a.mu.Unlock()
+	res, err = a.mcpDoOnce(ctx, req)
 	return res, err
 }
 

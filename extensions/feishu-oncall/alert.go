@@ -389,6 +389,24 @@ func (s *oncallStore) AlertByMessage(chatID, messageID string) (*alertTopic, err
 	return scanAlert(s.db.QueryRow("SELECT "+alertCols+" FROM oncall_alerts"+byAlertMessage, chatID, messageID))
 }
 
+// IsAlertEventMessage reports whether messageID was recorded as an automated
+// alert card in chatID (as opposed to a human mention stored only in refs).
+func (s *oncallStore) IsAlertEventMessage(chatID, messageID string) (bool, error) {
+	chatID = strings.TrimSpace(chatID)
+	messageID = strings.TrimSpace(messageID)
+	if chatID == "" || messageID == "" {
+		return false, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.db == nil {
+		return false, errAlertClosed
+	}
+	var exists bool
+	err := s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM oncall_alert_events WHERE chat_id=? AND message_id=?)", chatID, messageID).Scan(&exists)
+	return exists, err
+}
+
 // Human mentions are references, never additional occurrences of the alert.
 func (s *oncallStore) ReferenceAlert(chatID, messageID, originalMessageID string) error {
 	s.mu.Lock()

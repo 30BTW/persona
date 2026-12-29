@@ -5,8 +5,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log"
+	"math"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -16,16 +17,86 @@ import (
 // a late acknowledgement from a previous worker.
 var deliveryBackoff = [...]time.Duration{15 * time.Second, time.Minute, 5 * time.Minute}
 
+func larkEnvelopeIntCode(v any) (int64, bool) {
+	switch n := v.(type) {
+	case int:
+		return int64(n), true
+	case int64:
+		return n, true
+	case float64:
+		if math.IsNaN(n) || math.IsInf(n, 0) || n < -(1<<53) || n > (1<<53) || math.Trunc(n) != n {
+			return 0, false
+		}
+		return int64(n), true
+	case json.Number:
+		parsed, err := n.Int64()
+		return parsed, err == nil
+	case string:
+		parsed, err := strconv.ParseInt(strings.TrimSpace(n), 10, 64)
+		return parsed, err == nil
+	default:
+		return 0, false
+	}
+}
+
+func isLarkRateLimitCode(code int64) bool {
+	switch code {
+	case 429, 230020, 230429, 99991400, 99991429:
+		return true
+	default:
+		return false
+	}
+}
+
+func isLarkRateLimitEnvelope(out map[string]any) bool {
+	if out == nil {
+		return false
+	}
+	for _, key := range []string{"code", "http_status", "status_code"} {
+		if v, exists := out[key]; exists {
+			if n, ok := larkEnvelopeIntCode(v); ok && isLarkRateLimitCode(n) {
+				return true
+			}
+		}
+	}
+	if errObj, ok := out["error"].(map[string]any); ok {
+		for _, key := range []string{"code", "http_status", "status_code", "status"} {
+			if v, exists := errObj[key]; exists {
+				if n, ok := larkEnvelopeIntCode(v); ok && isLarkRateLimitCode(n) {
+					return true
+				}
+			}
+		}
+		for _, key := range []string{"type", "subtype"} {
+			switch strings.ToLower(strings.TrimSpace(strField(errObj, key))) {
+			case "rate_limit", "rate_limited", "too_many_requests":
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // A successful CLI exit is insufficient if the API envelope rejects the
 // operation. A successful PATCH may legitimately return an empty data object.
+// Recoverable Feishu/CLI frequency limits return errLarkRateLimited instead of
+// errLarkRejected so destination verification keeps deliveries and handoffs retryable.
 func checkLarkAck(out map[string]any) error {
 	if out == nil {
 		return errors.New("lark-cli api missing acknowledgement")
 	}
-	if code, exists := out["code"]; exists && fmt.Sprint(code) != "0" {
-		return errLarkRejected
+	if code, exists := out["code"]; exists {
+		if n, ok := larkEnvelopeIntCode(code); !ok || n != 0 {
+			if isLarkRateLimitEnvelope(out) {
+				return errLarkRateLimited
+			}
+			return errLarkRejected
+		}
 	}
 	if ok, exists := out["ok"]; exists && ok != true {
+		if isLarkRateLimitEnvelope(out) {
+			return errLarkRateLimited
+		}
 		return errLarkRejected
 	}
 	return nil
@@ -230,17 +301,17 @@ func (b *feishuBot) retryPendingDeliveries(ctx context.Context) {
 	// A crashed POST may already have been accepted by Feishu. Never repeat it.
 	_, err := s.db.Exec(`UPDATE oncall_deliveries SET status='uncertain',last_error='missing_ack',updated_at=?
  WHERE status='sending' AND next_attempt_at<=? AND (method<>'PATCH' OR attempts>?)`, now, now, len(deliveryBackoff))
-	type pending struct{ caseID, runID, id, payload string }
+	type pending struct{ status, caseID, runID, id, payload string }
 	var list []pending
 	if err == nil {
 		var rows *sql.Rows
-		rows, err = s.db.Query(`SELECT case_id,run_id,message_id,CASE WHEN handoff_status='pending' THEN payload ELSE '' END
- FROM oncall_deliveries WHERE (status IN ('pending','sending') AND next_attempt_at<=?)
- OR (status='sent' AND handoff_status='pending') ORDER BY updated_at LIMIT 16`, now)
+		rows, err = s.db.Query(`SELECT status,case_id,run_id,message_id,CASE WHEN status='sent' AND handoff_status='pending' THEN payload ELSE '' END
+ FROM oncall_deliveries WHERE (status IN ('pending','sending') AND next_attempt_at<=?1)
+ OR (status='sent' AND handoff_status='pending' AND next_attempt_at<=?1) ORDER BY updated_at LIMIT 16`, now)
 		if err == nil {
 			for rows.Next() {
 				var r pending
-				if err = rows.Scan(&r.caseID, &r.runID, &r.id, &r.payload); err != nil {
+				if err = rows.Scan(&r.status, &r.caseID, &r.runID, &r.id, &r.payload); err != nil {
 					break
 				}
 				list = append(list, r)
@@ -260,12 +331,14 @@ func (b *feishuBot) retryPendingDeliveries(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		if r.payload == "" {
+		if r.status != "sent" {
 			b.deliverRun(ctx, r.caseID, r.runID)
 		} else {
 			d := &cardDelivery{runID: r.runID}
-			if json.Unmarshal([]byte(r.payload), &d.deliveryPayload) == nil && d.Card.ID == r.caseID && d.Handoff != nil {
+			if r.payload != "" && json.Unmarshal([]byte(r.payload), &d.deliveryPayload) == nil && d.Card.ID == r.caseID && d.Handoff != nil {
 				b.deliverHandoff(ctx, d, r.id, nil)
+			} else {
+				b.store.skipPendingHandoff(r.runID, b.now().UnixMilli())
 			}
 		}
 	}

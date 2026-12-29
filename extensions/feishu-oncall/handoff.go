@@ -48,6 +48,9 @@ func classifyHandoffError(err error) string {
 	if errors.Is(err, context.Canceled) {
 		return "canceled"
 	}
+	if errors.Is(err, errLarkRateLimited) {
+		return "rate_limited"
+	}
 	msg := err.Error()
 	low := strings.ToLower(msg)
 	var parts []string

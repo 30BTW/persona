@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"os"
 	"path/filepath"
@@ -117,9 +118,14 @@ func isSocketActivelyListening(sockPath string) bool {
 	return true
 }
 
+const maxUDSConcurrentConns = 32
+
 func (s *udsMCPServer) Start(ctx context.Context) error {
 	if s.sockPath == "" {
 		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(s.sockPath), 0o700); err != nil {
 		return fmt.Errorf("mkdir for uds socket: %w", err)
@@ -159,12 +165,17 @@ func (s *udsMCPServer) Start(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("listen unix %s: %w", s.sockPath, err)
 	}
+	if uln, ok := ln.(*net.UnixListener); ok {
+		// Unlink explicitly in Stop() only after Lstat+SameFile confirms ownership,
+		// so Close() never deletes a replacement socket or symlink at sockPath.
+		uln.SetUnlinkOnClose(false)
+	}
 	if err := os.Chmod(s.sockPath, 0o600); err != nil {
 		_ = ln.Close()
 		_ = os.Remove(s.sockPath)
 		return fmt.Errorf("chmod 0600 %s: %w", s.sockPath, err)
 	}
-	st, _ := os.Stat(s.sockPath)
+	st, _ := os.Lstat(s.sockPath)
 
 	s.mu.Lock()
 	if s.closed {
@@ -203,7 +214,7 @@ func (s *udsMCPServer) Stop() {
 	if ln != nil {
 		_ = ln.Close()
 		if st != nil && sockPath != "" {
-			if cur, err := os.Stat(sockPath); err == nil && os.SameFile(st, cur) {
+			if cur, err := os.Lstat(sockPath); err == nil && os.SameFile(st, cur) {
 				_ = os.Remove(sockPath)
 			}
 		}
@@ -211,6 +222,7 @@ func (s *udsMCPServer) Stop() {
 }
 
 func (s *udsMCPServer) acceptLoop(ctx context.Context, ln net.Listener) {
+	sem := make(chan struct{}, maxUDSConcurrentConns)
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
@@ -219,7 +231,21 @@ func (s *udsMCPServer) acceptLoop(ctx context.Context, ln net.Listener) {
 			}
 			continue
 		}
-		go s.handleConn(ctx, conn)
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+			_ = conn.Close()
+			return
+		}
+		go func(c net.Conn) {
+			defer func() {
+				<-sem
+				if r := recover(); r != nil {
+					log.Printf("[feishu-oncall] recovered panic in uds handleConn: %T", r)
+				}
+			}()
+			s.handleConn(ctx, c)
+		}(conn)
 	}
 }
 

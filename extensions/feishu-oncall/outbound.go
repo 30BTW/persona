@@ -233,6 +233,9 @@ func (b *feishuBot) outwardSummary(ctx context.Context, name string, raw []byte)
 		if err := json.Unmarshal(raw, &a); err != nil {
 			return "", err
 		}
+		if err := b.checkAlertReplyAllowed(strings.TrimSpace(a.ChatID), a.ReplyToMessageID); err != nil {
+			return "", err
+		}
 		if err := b.verifyDestination(ctx, a.ChatID, a.ThreadID, a.ReplyToMessageID); err != nil {
 			return "", err
 		}

@@ -237,9 +237,13 @@ func (s *oncallStore) finishRun(c oncallCase, r oncallRun, meta parsedOncallMeta
 	}
 	// Both explicit and bound completions end review only when the verdict
 	// commits. A rolled-back completion must not contribute a timing sample.
+	reviewNow := now
+	if opt.reviewFinishedAtMs > 0 {
+		reviewNow = opt.reviewFinishedAtMs
+	}
 	if _, err = tx.Exec(`UPDATE oncall_run_handoffs SET review_finished_at=?,
 		review_duration_ms=CASE WHEN detected_at>0 THEN max(0,?-detected_at) ELSE 0 END,
-		updated_at=? WHERE case_id=? AND run_id=? AND review_finished_at=0`, now, now, now, c.ID, r.ID); err != nil {
+		updated_at=? WHERE case_id=? AND run_id=? AND review_finished_at=0`, reviewNow, reviewNow, reviewNow, c.ID, r.ID); err != nil {
 		return nil, false, err
 	}
 	if err = tx.Commit(); err != nil {

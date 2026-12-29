@@ -152,15 +152,16 @@ type bindSessionInput struct {
 }
 
 type completeInvestigationInput struct {
-	RunID           string `json:"run_id,omitempty"`
-	ReplyMarkdown   string `json:"reply_markdown"`
-	UseBoundOutput  bool   `json:"use_bound_output,omitempty"`
-	ReviewedHash    string `json:"reviewed_hash,omitempty"`
-	Status          string `json:"status,omitempty"`
-	DurationMs      int64  `json:"duration_ms,omitempty"`
-	Error           string `json:"error,omitempty"`
-	SenderName      string `json:"sender_name,omitempty"`
-	TriggerSenderID string `json:"trigger_sender_id,omitempty"`
+	RunID              string `json:"run_id,omitempty"`
+	ReplyMarkdown      string `json:"reply_markdown"`
+	UseBoundOutput     bool   `json:"use_bound_output,omitempty"`
+	ReviewedHash       string `json:"reviewed_hash,omitempty"`
+	Status             string `json:"status,omitempty"`
+	DurationMs         int64  `json:"duration_ms,omitempty"`
+	Error              string `json:"error,omitempty"`
+	SenderName         string `json:"sender_name,omitempty"`
+	TriggerSenderID    string `json:"trigger_sender_id,omitempty"`
+	reviewFinishedAtMs int64
 }
 
 type completeInvestigationResult struct {
@@ -208,8 +209,10 @@ type feishuBot struct {
 	botOpenID             string
 	botName               string
 	stopped               bool
+	shutdown              bool
 	stopCh                chan struct{}
 	procs                 map[string]*exec.Cmd
+	joinTimers            map[*time.Timer]func()
 	msgReady              bool
 	botAddedReady         bool
 	cardReady             bool
@@ -254,6 +257,7 @@ func newFeishuBot(store *oncallStore, cfg extConfig, sender assistantEventSender
 		botName:               cfg.BotName,
 		stopped:               true,
 		procs:                 map[string]*exec.Cmd{},
+		joinTimers:            map[*time.Timer]func(){},
 		activeLanes:           map[string]bool{},
 		history:               map[string]historyCursor{},
 		running:               map[string]*activeProgressCard{},
@@ -320,6 +324,7 @@ func (b *feishuBot) Start(ctx context.Context) {
 		return
 	}
 	b.stopped = false
+	b.shutdown = false
 	stopCh := make(chan struct{})
 	b.stopCh = stopCh
 	disableConsumers := b.disableConsumers
@@ -365,11 +370,12 @@ func (b *feishuBot) Start(ctx context.Context) {
 
 func (b *feishuBot) Stop() {
 	b.mu.Lock()
-	if b.stopped && len(b.activeProgressCards) == 0 {
+	if b.stopped && b.shutdown && len(b.activeProgressCards) == 0 && len(b.joinTimers) == 0 && len(b.queue) == 0 {
 		b.mu.Unlock()
 		return
 	}
 	b.stopped = true
+	b.shutdown = true
 	if b.stopCh != nil {
 		close(b.stopCh)
 		b.stopCh = nil
@@ -387,8 +393,20 @@ func (b *feishuBot) Stop() {
 		}
 	}
 	b.activeProgressCards = map[string]*activeProgressCard{}
+	var unlocks []func()
+	for timer, unlock := range b.joinTimers {
+		if timer != nil {
+			timer.Stop()
+		}
+		if unlock != nil {
+			unlocks = append(unlocks, unlock)
+		}
+		delete(b.joinTimers, timer)
+	}
 	for _, queued := range b.queue {
-		queued.unlock()
+		if queued.unlock != nil {
+			unlocks = append(unlocks, queued.unlock)
+		}
 	}
 	b.queue = nil
 	clear(b.running)
@@ -403,6 +421,9 @@ func (b *feishuBot) Stop() {
 	}
 	b.mu.Unlock()
 
+	for _, unlock := range unlocks {
+		unlock()
+	}
 	for _, c := range cards {
 		c.stopHeartbeat()
 	}
@@ -734,7 +755,7 @@ func (b *feishuBot) setConsumerError(eventKey string) {
 func (b *feishuBot) larkAPI(ctx context.Context, method, apiPath string, params map[string]string, data map[string]any) (map[string]any, error) {
 	if b.customLarkAPI != nil {
 		out, err := b.customLarkAPI(ctx, method, apiPath, params, data)
-		if err == nil && method != "GET" {
+		if err == nil && (method != "GET" || out != nil) {
 			err = checkLarkAck(out)
 		}
 		return out, err
@@ -757,6 +778,7 @@ func (b *feishuBot) larkAPI(ctx context.Context, method, apiPath string, params 
 var (
 	errLarkInvalidJSON = errors.New("invalid CLI response. Check the CLI version and JSON output")
 	errLarkRejected    = errors.New("request rejected. Check the CLI profile, permissions and target")
+	errLarkRateLimited = errors.New("request rate limited. Retry later")
 	errLarkFailed      = errors.New("CLI failed. Check installation, authentication and network")
 )
 
@@ -810,8 +832,8 @@ func runLarkRequest(ctx context.Context, timeout time.Duration, args []string, p
 	if json.Unmarshal(raw, &envelope) != nil || envelope == nil {
 		return nil, errLarkInvalidJSON
 	}
-	if checkLarkAck(envelope) != nil {
-		return nil, errLarkRejected
+	if err := checkLarkAck(envelope); err != nil {
+		return nil, err
 	}
 	return raw, nil
 }
@@ -1064,6 +1086,13 @@ func chatLane(chat, thread string) string {
 
 func (b *feishuBot) enqueue(laneKey string, unlock, run func()) {
 	b.mu.Lock()
+	if b.shutdown {
+		b.mu.Unlock()
+		if unlock != nil {
+			unlock()
+		}
+		return
+	}
 	b.queue = append(b.queue, queuedLaneJob{laneKey: laneKey, unlock: unlock, run: run})
 	b.drainQueueLocked()
 	b.mu.Unlock()
@@ -1091,7 +1120,12 @@ func (b *feishuBot) drainQueueLocked() {
 		b.activeLanes[job.laneKey] = true
 		go func(j queuedLaneJob) {
 			defer func() {
-				j.unlock()
+				if r := recover(); r != nil {
+					log.Printf("[feishu-oncall] recovered panic in lane worker: %T", r)
+				}
+				if j.unlock != nil {
+					j.unlock()
+				}
 				b.mu.Lock()
 				b.activeCount--
 				delete(b.activeLanes, j.laneKey)
@@ -2247,12 +2281,30 @@ func (b *feishuBot) handleBotAddedEvent(ctx context.Context, raw map[string]any,
 	}
 
 	chatName := strField(ev, "name")
-	time.AfterFunc(time.Duration(b.cfg.JoinDebounceMS)*time.Millisecond, func() {
-		if ctx.Err() != nil {
-			unlock()
+	var unlockOnce sync.Once
+	safeUnlock := func() {
+		unlockOnce.Do(unlock)
+	}
+	b.mu.Lock()
+	if b.shutdown {
+		b.mu.Unlock()
+		safeUnlock()
+		return nil
+	}
+	if b.joinTimers == nil {
+		b.joinTimers = map[*time.Timer]func(){}
+	}
+	var timer *time.Timer
+	timer = time.AfterFunc(time.Duration(b.cfg.JoinDebounceMS)*time.Millisecond, func() {
+		b.mu.Lock()
+		delete(b.joinTimers, timer)
+		stopped := b.shutdown
+		b.mu.Unlock()
+		if stopped || ctx.Err() != nil {
+			safeUnlock()
 			return
 		}
-		b.enqueue(chatLane(chatID, ""), unlock, func() {
+		b.enqueue(chatLane(chatID, ""), safeUnlock, func() {
 			b.mu.Lock()
 			suppressed := b.now().Before(b.suppressBotAddedUntil[chatID]) || b.running[chatLane(chatID, "")] != nil
 			b.mu.Unlock()
@@ -2315,6 +2367,8 @@ func (b *feishuBot) handleBotAddedEvent(ctx context.Context, raw map[string]any,
 			})
 		})
 	})
+	b.joinTimers[timer] = safeUnlock
+	b.mu.Unlock()
 	return nil
 }
 
@@ -2818,6 +2872,7 @@ func (b *feishuBot) DispatchExternalTrigger(ctx context.Context, req oncallDispa
 		defer b.dispatchMu.Unlock()
 	}
 	var alert *alertTopic
+	isAlertCard := false
 	incident := kind == "group" && threadID == "" && b.incidentGroup(chatID)
 	if special {
 		var err error
@@ -2830,7 +2885,14 @@ func (b *feishuBot) DispatchExternalTrigger(ctx context.Context, req oncallDispa
 			return nil, err
 		}
 		if alert != nil {
-			if messageID == alert.RootMessageID && (alert.Status == "recovered" || alert.CaseID != "") {
+			isAlertCard = messageID == alert.RootMessageID
+			if !isAlertCard && messageID != "" {
+				isAlertCard, err = b.store.IsAlertEventMessage(chatID, messageID)
+				if err != nil {
+					return nil, err
+				}
+			}
+			if isAlertCard && (alert.Status == "recovered" || alert.CaseID != "") {
 				return &oncallDispatchResp{
 					OK:                 true,
 					Deduped:            true,
@@ -2910,7 +2972,7 @@ func (b *feishuBot) DispatchExternalTrigger(ctx context.Context, req oncallDispa
 	}
 
 	triggerType := strings.TrimSpace(req.TriggerType)
-	if alert != nil && messageID == alert.RootMessageID {
+	if alert != nil && isAlertCard {
 		triggerType = "alert_auto"
 		if !b.cfg.AlertAutoReply {
 			triggerType = silentAlertRun
@@ -3172,6 +3234,31 @@ func (b *feishuBot) resolveReplyMentions(ctx context.Context, chatID string, men
 	return resolved, warnings
 }
 
+func (b *feishuBot) checkAlertReplyAllowed(chatID, replyTo string) error {
+	if b.cfg.AlertAutoReply || len(b.alertGroups[chatID]) == 0 {
+		return nil
+	}
+	replyTo = strings.TrimSpace(replyTo)
+	if replyTo == "" {
+		return fmt.Errorf("自动告警群回复已关闭，请仅回复人工提问")
+	}
+	isAlertEvent, err := b.store.IsAlertEventMessage(chatID, replyTo)
+	if err != nil {
+		return err
+	}
+	if isAlertEvent {
+		return fmt.Errorf("自动告警群回复已关闭，请仅回复人工提问")
+	}
+	a, err := b.store.AlertByMessage(chatID, replyTo)
+	if err != nil {
+		return err
+	}
+	if a != nil && a.RootMessageID == replyTo {
+		return fmt.Errorf("自动告警群回复已关闭，请仅回复人工提问")
+	}
+	return nil
+}
+
 // SendLightweightReply sends a controlled lightweight reply (markdown_card or text)
 // without creating or mutating oncall_cases / oncall_runs.
 func (b *feishuBot) SendLightweightReply(ctx context.Context, req oncallReplyReq) (*oncallReplyResp, error) {
@@ -3183,15 +3270,8 @@ func (b *feishuBot) SendLightweightReply(ctx context.Context, req oncallReplyReq
 		return nil, fmt.Errorf("blocked_chat_id")
 	}
 
-	if !b.cfg.AlertAutoReply && len(b.alertGroups[chatID]) > 0 {
-		replyTo := strings.TrimSpace(req.ReplyToMessageID)
-		a, err := b.store.AlertByMessage(chatID, replyTo)
-		if err != nil {
-			return nil, err
-		}
-		if replyTo == "" || (a != nil && a.RootMessageID == replyTo) {
-			return nil, fmt.Errorf("自动告警群回复已关闭，请仅回复人工提问")
-		}
+	if err := b.checkAlertReplyAllowed(chatID, req.ReplyToMessageID); err != nil {
+		return nil, err
 	}
 
 	_, kind := b.lookupChat(ctx, chatID)
@@ -3498,10 +3578,11 @@ func (b *feishuBot) CompletePersonaInvestigation(ctx context.Context, caseRef st
 	triggerSenderID := nonEmpty(run.TriggerSenderID, b.runTriggerSenderID[run.ID])
 	b.mu.Unlock()
 	updatedCase, latest, err := b.store.finishRun(*existing, *run, meta, patch, deliveryOptions{
-		source:          source,
-		live:            h != nil,
-		silent:          job != nil && job.TriggerType == silentAlertRun,
-		triggerSenderID: triggerSenderID,
+		source:             source,
+		live:               h != nil,
+		silent:             job != nil && job.TriggerType == silentAlertRun,
+		triggerSenderID:    triggerSenderID,
+		reviewFinishedAtMs: in.reviewFinishedAtMs,
 	})
 	if err != nil {
 		// Another callback can win between the initial read and the CAS.
