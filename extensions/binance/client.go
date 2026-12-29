@@ -253,8 +253,9 @@ func (c *client) do(ctx context.Context, host, method, path string, q url.Values
 	if banned {
 		return errBanned
 	}
-	if q == nil {
-		q = url.Values{}
+	params := make(url.Values, len(q)+2)
+	for k, vals := range q {
+		params[k] = append([]string(nil), vals...)
 	}
 	if sign {
 		if c.signer == nil {
@@ -263,10 +264,10 @@ func (c *client) do(ctx context.Context, host, method, path string, q url.Values
 		if err := c.syncTime(ctx); err != nil {
 			return err
 		}
-		q.Set("timestamp", strconv.FormatInt(c.serverNow().UnixMilli(), 10))
-		q.Set("recvWindow", "10000")
+		params.Set("timestamp", strconv.FormatInt(c.serverNow().UnixMilli(), 10))
+		params.Set("recvWindow", "10000")
 	}
-	query := q.Encode()
+	query := params.Encode()
 	if sign {
 		query += "&signature=" + url.QueryEscape(c.signer.sign(query))
 	}
@@ -279,7 +280,7 @@ func (c *client) do(ctx context.Context, host, method, path string, q url.Values
 	}
 	req, err := http.NewRequestWithContext(ctx, method, u, nil)
 	if err != nil {
-		return err
+		return c.scrub(networkError(err, c.apiKey()))
 	}
 	if sign {
 		req.Header.Set("X-MBX-APIKEY", c.signer.apiKey)
@@ -353,11 +354,19 @@ func (c *client) note(host string, resp *http.Response) {
 		c.weight[host] = w
 	}
 	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusTeapot {
+		const maxRetryAfterSec = int64(24 * time.Hour / time.Second)
 		wait := time.Minute
-		if s, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && time.Duration(s)*time.Second > wait {
-			wait = time.Duration(s) * time.Second
+		if s, err := strconv.ParseInt(strings.TrimSpace(resp.Header.Get("Retry-After")), 10, 64); err == nil && s > 0 {
+			if s > maxRetryAfterSec {
+				s = maxRetryAfterSec
+			}
+			if d := time.Duration(s) * time.Second; d > wait {
+				wait = d
+			}
 		}
-		c.banUntil = c.now().Add(wait)
+		if until := c.now().Add(wait); until.After(c.banUntil) {
+			c.banUntil = until
+		}
 	}
 }
 
@@ -370,10 +379,16 @@ func (c *client) syncTime(ctx context.Context) error {
 		return nil
 	}
 	before := c.now()
-	var wroteAt time.Time
+	var (
+		traceMu sync.Mutex
+		wroteAt time.Time
+	)
 	traceCtx := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
 		WroteRequest: func(httptrace.WroteRequestInfo) {
-			wroteAt = c.now()
+			ts := c.now()
+			traceMu.Lock()
+			wroteAt = ts
+			traceMu.Unlock()
 		},
 	})
 	var t struct {
@@ -383,8 +398,11 @@ func (c *client) syncTime(ctx context.Context) error {
 		return err
 	}
 	after := c.now()
-	if !wroteAt.IsZero() && !wroteAt.After(after) {
-		before = wroteAt
+	traceMu.Lock()
+	wt := wroteAt
+	traceMu.Unlock()
+	if !wt.IsZero() && !wt.After(after) {
+		before = wt
 	}
 	mid := before.Add(after.Sub(before) / 2)
 	c.mu.Lock()
