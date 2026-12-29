@@ -51,11 +51,11 @@ func TestOwnerActionStoppedItemProposalOutcomeAndProjection(t *testing.T) {
 	}
 
 	// ProposalOutcome must recognize ActionStopped as a settled, owner-approved state instead of returning an error.
-	allow, settled, err := book.ProposalOutcome(ctx, batch.ID, batch.Items[2].ID)
+	allow, settled, _, err := book.ProposalOutcome(ctx, batch.ID, batch.Items[2].ID)
 	if err != nil || !settled || !allow {
 		t.Fatalf("ProposalOutcome(stopped item) = (allow=%v, settled=%v, err=%v), want (true, true, nil)", allow, settled, err)
 	}
-	batchAllow, batchSettled, err := book.ProposalOutcome(ctx, batch.ID, "")
+	batchAllow, batchSettled, _, err := book.ProposalOutcome(ctx, batch.ID, "")
 	if err != nil || !batchSettled || !batchAllow {
 		t.Fatalf("ProposalOutcome(batch) = (allow=%v, settled=%v, err=%v), want (true, true, nil)", batchAllow, batchSettled, err)
 	}
@@ -156,7 +156,7 @@ func TestOwnerActionBuiltinStateMachineProposalOutcomeProperty(t *testing.T) {
 		}
 
 		for _, item := range stored.Items {
-			allow, settled, err := book.ProposalOutcome(ctx, batch.ID, item.ID)
+			allow, settled, _, err := book.ProposalOutcome(ctx, batch.ID, item.ID)
 			if err != nil {
 				rt.Fatalf("ProposalOutcome(%s state=%q) returned error: %v", item.ID, item.State, err)
 			}

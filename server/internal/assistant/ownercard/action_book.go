@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
 // Owner-action approvals are exact, one-shot capabilities for operations the
@@ -32,6 +33,9 @@ const (
 	ownerActionMaxActive   = 128
 	ownerActionTerminalFor = 30 * 24 * time.Hour
 	ownerActionCASRetries  = 64
+	// maxDenyReasonRunes matches the built-in card's reason input cap. It bounds
+	// the text stored on a denial record and is never used by a decision.
+	maxDenyReasonRunes = 1000
 )
 
 var (
@@ -77,13 +81,18 @@ type ActionBatch struct {
 }
 
 type ActionItem struct {
-	ID            string              `json:"id"`
-	Tool          string              `json:"tool"`
-	Canonical     string              `json:"canonical"`
-	Fingerprint   string              `json:"fingerprint"`
-	State         string              `json:"state"`
-	Display       string              `json:"display,omitempty"`
-	DisplayDigest string              `json:"display_digest,omitempty"`
+	ID            string `json:"id"`
+	Tool          string `json:"tool"`
+	Canonical     string `json:"canonical"`
+	Fingerprint   string `json:"fingerprint"`
+	State         string `json:"state"`
+	Display       string `json:"display,omitempty"`
+	DisplayDigest string `json:"display_digest,omitempty"`
+	// DenyReason is the owner's text for a denial, stored with the item when the
+	// decision that changed it to denied is written. Older records omit it and
+	// read back empty; later events never replace it. It is text for the Agent,
+	// never parsed or used by any decision.
+	DenyReason    string              `json:"deny_reason,omitempty"`
 	Revision      *int64              `json:"revision,omitempty"`
 	Reason        string              `json:"reason,omitempty"`
 	OfferDigest   string              `json:"offer_digest,omitempty"`
@@ -125,6 +134,10 @@ type ReplyProof struct {
 	EventID            string
 	BatchID            string
 	ItemID             string
+	// Reason is the owner's deny text for this decision. It is text, not an
+	// authentication fact, and is stored on the item only when the decision
+	// actually changes a pending item to denied.
+	Reason string
 }
 
 type ActionDecisionResult struct {
@@ -289,12 +302,17 @@ func (book *ActionBook) Decide(ctx context.Context, proof ReplyProof, allow bool
 			}
 		}
 		now := time.Now().UTC()
+		denyReason := ""
+		if !allow {
+			denyReason = textfmt.Clip(strings.TrimSpace(proof.Reason), maxDenyReasonRunes)
+		}
 		for _, i := range itemIndexes {
 			item := &batch.Items[i]
 			if item.State != ActionPending {
 				continue // the first terminal decision wins; denial never revokes a grant
 			}
 			item.State = ActionDenied
+			item.DenyReason = denyReason // empty on an allow; later/repeated events never reach here
 			if allow {
 				if batch.FailedItem != "" {
 					item.State = ActionStopped
@@ -328,23 +346,14 @@ func (book *ActionBook) Decide(ctx context.Context, proof ReplyProof, allow bool
 	return result, ErrOwnerActionConflict
 }
 
-// ProposalOutcome reads the effective settled outcome without identifying
-// which event decided it. DecisionOutcome is the single state table; the event
-// check is ignored here.
-func (book *ActionBook) ProposalOutcome(ctx context.Context, batchID, itemID string) (allow, settled bool, err error) {
-	allow, settled, _, err = book.DecisionOutcome(ctx, batchID, itemID, "")
-	return
-}
-
-// DecisionOutcome reads the effective settled outcome after a decision and
-// whether eventID is the durable event that settled it. For a batch card
-// (itemID empty), the event wins when it is recorded on any item of the batch.
-// Another event that settled the item first leaves won false, even when this
-// event's own Decide call had no new effect.
-func (book *ActionBook) DecisionOutcome(ctx context.Context, batchID, itemID, eventID string) (allow, settled, won bool, err error) {
+// ProposalOutcome reads the effective settled outcome and the stored denial
+// reason (the item's own, or the batch's aggregated reasons for a batch card).
+// Reasons come from the same item records as the state; they never affect the
+// decision. It is the single state table for the outcome.
+func (book *ActionBook) ProposalOutcome(ctx context.Context, batchID, itemID string) (allow, settled bool, message string, err error) {
 	doc, err := book.Read(ctx)
 	if err != nil {
-		return false, false, false, err
+		return false, false, "", err
 	}
 	for _, batch := range doc.Batches {
 		if batch.ID != batchID {
@@ -357,43 +366,25 @@ func (book *ActionBook) DecisionOutcome(ctx context.Context, batchID, itemID, ev
 				}
 				switch item.State {
 				case ActionPending:
-					return false, false, false, nil
+					return false, false, "", nil
 				case ActionGranted, ActionConsumed, ActionStopped:
-					return true, true, item.DecisionEvent == eventID, nil
+					return true, true, "", nil
 				case ActionDenied, ownerActionCancelled:
-					return false, true, item.DecisionEvent == eventID, nil
+					return false, true, item.DenyReason, nil
 				default:
-					return false, false, false, fmt.Errorf("owner-action item %s has unknown state %q", item.ID, item.State)
+					return false, false, "", fmt.Errorf("owner-action item %s has unknown state %q", item.ID, item.State)
 				}
 			}
-			return false, false, false, ErrOwnerActionProof
+			return false, false, "", ErrOwnerActionProof
 		}
 		var result ActionDecisionResult
 		batch.FillResult(&result)
 		if !result.Complete {
-			return false, false, false, nil
+			return false, false, "", nil
 		}
-		if strings.TrimSpace(eventID) != "" {
-			for _, item := range batch.Items {
-				if item.DecisionEvent == eventID {
-					won = true
-					break
-				}
-			}
-		}
-		return result.Allow, true, won, nil
+		return result.Allow, true, batch.denyReasons(), nil
 	}
-	return false, false, false, ErrOwnerActionProof
-}
-
-// DenyMessage returns the owner's reason for a settled denial only when
-// eventID is the decision that won; an allow, a losing event or an empty
-// reason yields "".
-func DenyMessage(allow, won bool, message string) string {
-	if allow || !won {
-		return ""
-	}
-	return strings.TrimSpace(message)
+	return false, false, "", ErrOwnerActionProof
 }
 
 // DenyInstruction is the tool result text for a denied owner-action batch,

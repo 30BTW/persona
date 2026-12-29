@@ -58,20 +58,23 @@ func ItemDecisionClass(item ActionItem, settingClass func(json.RawMessage) proto
 
 // ProjectDecisions returns the existing durable decisions to each card's
 // occurrence-specific resolver. It also supports plans with only a batch card.
+// A denial's reason comes from the stored item record: the item card carries
+// that item's reason, and the batch card lists all of them, also when other
+// items were allowed.
 func ProjectDecisions(batch ActionBatch, project func(proto.Interaction, proto.Resolution) error) error {
 	proposal := func(itemID, tool string) proto.Interaction {
 		return proto.Interaction{ID: ActionInteractionID(batch.ID, itemID), MachineID: batch.MachineID, SessionID: batch.SessionID,
 			Kind: proto.IxPermission, ToolName: tool, CreatedAt: batch.CreatedAt, ApprovalBatchID: batch.ID, ApprovalItemID: itemID,
 			OwnerProposal: true, Resumable: true, NoExpiry: batch.Persistent}
 	}
-	answer := func(allow bool) proto.Resolution {
-		return proto.Resolution{Allow: &allow, Reason: "exact owner-action decision " + batch.ID}
+	answer := func(allow bool, message string) proto.Resolution {
+		return proto.Resolution{Allow: &allow, Reason: "exact owner-action decision " + batch.ID, Message: message}
 	}
 	if batch.CodeScriptHash == "" {
 		for _, item := range batch.Items {
 			if item.State != ActionPending {
 				approved := item.State == ActionGranted || item.State == ActionConsumed || item.State == ActionStopped
-				if err := project(proposal(item.ID, item.Tool), answer(approved)); err != nil {
+				if err := project(proposal(item.ID, item.Tool), answer(approved, item.DenyReason)); err != nil {
 					return err
 				}
 			}
@@ -80,9 +83,33 @@ func ProjectDecisions(batch ActionBatch, project func(proto.Interaction, proto.R
 	var result ActionDecisionResult
 	batch.FillResult(&result)
 	if result.Complete {
-		return project(proposal("", BatchTool), answer(result.Allow))
+		return project(proposal("", BatchTool), answer(result.Allow, batch.denyReasons()))
 	}
 	return nil
+}
+
+// denyReasons lists the stored deny reasons in item order, one line per reason
+// with the positions it applies to ("#1, #3: text"). A single reason covering
+// every item needs no positions.
+func (batch ActionBatch) denyReasons() string {
+	var reasons []string
+	items := map[string][]string{}
+	for i, item := range batch.Items {
+		if item.DenyReason == "" {
+			continue
+		}
+		if items[item.DenyReason] == nil {
+			reasons = append(reasons, item.DenyReason)
+		}
+		items[item.DenyReason] = append(items[item.DenyReason], fmt.Sprintf("#%d", i+1))
+	}
+	if len(reasons) == 1 && len(items[reasons[0]]) == len(batch.Items) {
+		return reasons[0]
+	}
+	for i, reason := range reasons {
+		reasons[i] = strings.Join(items[reason], ", ") + ": " + reason
+	}
+	return strings.Join(reasons, "\n")
 }
 
 func WaitRegistration(ctx context.Context, wait func(chan<- error), registered func() bool) error {
@@ -225,7 +252,11 @@ func ApprovedInstructions(batch ActionBatch) string {
 		fmt.Fprintf(&out, "\nItem %d/%d · %s\nTool: %s\nArguments: %s\n", index+1, len(batch.Items), item.ID, item.Tool, item.Canonical)
 	}
 	if approved == 0 {
-		return "The batch has no remaining approved items. Execute nothing."
+		out.Reset()
+		out.WriteString("The batch has no remaining approved items. Execute nothing.")
+	}
+	if reasons := batch.denyReasons(); reasons != "" {
+		out.WriteString("\nReasons the owner denied items (do not execute them):\n" + reasons)
 	}
 	return out.String()
 }

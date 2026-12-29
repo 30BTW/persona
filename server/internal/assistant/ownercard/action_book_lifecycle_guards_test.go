@@ -60,7 +60,7 @@ func TestDecideOnStoppedBatchMarksLateApprovalStoppedNotGranted(t *testing.T) {
 	if ownerActionBatchActive(stored) {
 		t.Fatal("stopped batch with all items decided must not stay active forever")
 	}
-	allow, settled, err := book.ProposalOutcome(ctx, batch1.ID, batch1.Items[1].ID)
+	allow, settled, _, err := book.ProposalOutcome(ctx, batch1.ID, batch1.Items[1].ID)
 	if err != nil || !settled || !allow {
 		t.Fatalf("ProposalOutcome(late-approved stopped item) = (allow=%v, settled=%v, err=%v), want (true, true, nil)", allow, settled, err)
 	}
