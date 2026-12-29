@@ -54,7 +54,7 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		if err != nil {
 			return "", err
 		}
-		text := redactSecretsMultiline(formatBookmarks(items), c.token)
+		text := redactSecretsMultiline(formatBookmarks(items, c.token), c.token)
 		return clipFocusOutput(text, maxFocusOutputRunes, maxFocusOutputBytes), nil
 	case "pinboard_all":
 		var in struct {
@@ -70,7 +70,7 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 			return "", err
 		}
 		var b strings.Builder
-		b.WriteString(formatBookmarks(items))
+		b.WriteString(formatBookmarks(items, c.token))
 		if len(items) == pageSize {
 			if in.Start+len(items) <= maxArchiveStart {
 				fmt.Fprintf(&b, "\nNext start: %d\n", in.Start+len(items))
@@ -92,7 +92,8 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		}
 		var b strings.Builder
 		for _, item := range items {
-			fmt.Fprintf(&b, "- %s: %d\n", clipText(item.Tag, 255), item.Count)
+			tag := clipText(redactedInline(item.Tag, c.token), 255)
+			fmt.Fprintf(&b, "- %s: %d\n", tag, item.Count)
 		}
 		if len(items) == 0 {
 			b.WriteString("No tags.\n")
@@ -103,15 +104,29 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 	return "", fmt.Errorf("no tool %s", name)
 }
 
-func formatBookmarks(items []bookmark) string {
+// formatBookmarks renders recent/all bookmarks. Every dynamic field is
+// normalized and redacted with the configured token before clipText bounds it,
+// so a credential crossing a 500 or 1000 rune clip boundary cannot leave a
+// recognizable prefix behind. A URL that carries credentials is dropped.
+func formatBookmarks(items []bookmark, tokens ...string) string {
 	if len(items) == 0 {
 		return "No bookmarks in this view.\n"
 	}
+	token := ""
+	if len(tokens) > 0 {
+		token = tokens[0]
+	}
 	var b strings.Builder
 	for _, item := range items {
-		fmt.Fprintf(&b, "- %s\n  URL: %s\n  Tags: %s | read later: %s | saved: %s\n", clipText(item.Description, 500), safeBookmarkLink(item.Href), item.Tags, item.ToRead, item.Time)
+		description := clipText(redactedInline(item.Description, token), 500)
+		href := safeBookmarkDisplayLink(item.Href, token)
+		tags := redactedInline(item.Tags, token)
+		toRead := redactedInline(item.ToRead, token)
+		saved := redactedInline(item.Time, token)
+		fmt.Fprintf(&b, "- %s\n  URL: %s\n  Tags: %s | read later: %s | saved: %s\n", description, href, tags, toRead, saved)
 		if item.Extended != "" {
-			b.WriteString("  Notes: " + clipText(item.Extended, 1000) + "\n")
+			notes := clipText(redactedMultiline(item.Extended, token), 1000)
+			b.WriteString("  Notes: " + notes + "\n")
 		}
 	}
 	return b.String()
