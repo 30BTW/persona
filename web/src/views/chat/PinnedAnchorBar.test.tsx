@@ -279,4 +279,187 @@ describe("PinnedAnchorBar", () => {
     expect(getPanel()).toBeNull();
     expect(btn.getAttribute("aria-pressed")).toBe("false");
   });
+
+  it("keeps the return button after a long programmatic jump (>700ms) lands near the bottom", () => {
+    let now = 1000;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+
+    const { scroller, content } = makeScroller(0, 400, 5000);
+    appendMessage(content, "seg:u1#0", "a1#0", 20, 220);
+    // Pinned message lives near the bottom of a long chat, initially far below the viewport.
+    const bottomPin = appendMessage(content, "seg:u99#0", "a99#0", 4600, 4800);
+    pinMessage({ mid: "m", sid: "s", id: "a99#0", lineId: "seg:u99#0", role: "assistant" }, "Bottom summary pin");
+
+    const returned: ReturnPosition[] = [];
+    act(() => {
+      root.render(
+        <PinnedAnchorBar
+          mid="m"
+          sid="s"
+          pins={getMessagePins("m", "s")}
+          scroller={scroller}
+          onJumpToPin={() => {}}
+          onReturnToEnd={() => {}}
+          onReturnToPosition={(pt) => returned.push(pt)}
+        />,
+      );
+    });
+
+    // User clicks the pinned anchor bar to jump from top toward the bottom pin.
+    act(() => {
+      host.querySelector<HTMLButtonElement>("[data-pinned-anchor-target]")!.click();
+    });
+    expect(host.querySelector("[data-pinned-anchor-return]")).not.toBeNull();
+
+    // Smooth glide frames still arrive at +1200ms and +2000ms (>700ms) and land near bottom (gap = 40 <= 120)
+    // with the pinned message now in view.
+    for (const elapsed of [1200, 2000]) {
+      now = 1000 + elapsed;
+      scroller.scrollTop = 4560;
+      bottomPin.getBoundingClientRect = () =>
+        ({ top: 40, bottom: 240, left: 0, right: 500, width: 500, height: 200, x: 0, y: 40, toJSON: () => ({}) }) as DOMRect;
+      act(() => {
+        scroller.dispatchEvent(new Event("scroll"));
+      });
+      expect(host.querySelector("[data-pinned-anchor-bar]")).not.toBeNull();
+      expect(host.querySelector("[data-pinned-anchor-return]")).not.toBeNull();
+    }
+
+    // Clicking Return still restores the original top reading position.
+    act(() => {
+      host.querySelector<HTMLButtonElement>("[data-pinned-anchor-return]")!.click();
+    });
+    expect(returned).toHaveLength(1);
+    expect(returned[0]).toMatchObject({ atEnd: false, scrollTop: 0, line: "seg:u1#0" });
+    expect(host.querySelector("[data-pinned-anchor-bar]")).toBeNull();
+  });
+
+  it("clears the return button after an explicit reader scroll gesture lands near the bottom, and resets on re-jump", () => {
+    const gestures: Array<{ label: string; trigger: (scroller: HTMLDivElement) => void }> = [
+      { label: "wheel", trigger: (sc) => sc.dispatchEvent(new Event("wheel")) },
+      { label: "touchstart", trigger: (sc) => sc.dispatchEvent(new Event("touchstart")) },
+      { label: "pointerdown", trigger: (sc) => sc.dispatchEvent(new Event("pointerdown")) },
+      { label: "keydown PageDown", trigger: () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "PageDown" })) },
+      { label: "keydown Space", trigger: () => window.dispatchEvent(new KeyboardEvent("keydown", { key: " " })) },
+      { label: "keydown End", trigger: () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "End" })) },
+    ];
+
+    for (const gesture of gestures) {
+      resetMessagePinsForTests();
+      const { scroller, content } = makeScroller(0, 400, 5000);
+      appendMessage(content, "seg:u1#0", "a1#0", 20, 220);
+      const bottomPin = appendMessage(content, "seg:u99#0", "a99#0", 4600, 4800);
+      pinMessage({ mid: "m", sid: "s", id: "a99#0", lineId: "seg:u99#0", role: "assistant" }, `Pin for ${gesture.label}`);
+
+      act(() => {
+        root.render(
+          <PinnedAnchorBar
+            mid="m"
+            sid="s"
+            pins={getMessagePins("m", "s")}
+            scroller={scroller}
+            onJumpToPin={() => {}}
+            onReturnToEnd={() => {}}
+            onReturnToPosition={() => {}}
+          />,
+        );
+      });
+
+      // Pre-existing user scroll before clicking jump must be reset by jumpTo.
+      act(() => {
+        gesture.trigger(scroller);
+      });
+      act(() => {
+        host.querySelector<HTMLButtonElement>("[data-pinned-anchor-jump]")!.click();
+      });
+
+      // Programmatic glide lands near bottom: return button must remain because jumpTo reset readerScrolled.
+      scroller.scrollTop = 4560;
+      bottomPin.getBoundingClientRect = () =>
+        ({ top: 40, bottom: 240, left: 0, right: 500, width: 500, height: 200, x: 0, y: 40, toJSON: () => ({}) }) as DOMRect;
+      act(() => {
+        scroller.dispatchEvent(new Event("scroll"));
+      });
+      expect(host.querySelector("[data-pinned-anchor-return]"), `${gesture.label} should not leak across jumpTo`).not.toBeNull();
+
+      // Reader gesture followed by mid-chat scroll (far from bottom) keeps the return button.
+      scroller.scrollTop = 2000;
+      act(() => {
+        gesture.trigger(scroller);
+        scroller.dispatchEvent(new Event("scroll"));
+      });
+      expect(host.querySelector("[data-pinned-anchor-return]"), `${gesture.label} away from bottom keeps return`).not.toBeNull();
+
+      // Reader scrolls back near the bottom: return button clears and bar hides since pin is in view.
+      scroller.scrollTop = 4580;
+      act(() => {
+        scroller.dispatchEvent(new Event("scroll"));
+      });
+      expect(host.querySelector("[data-pinned-anchor-return]"), `${gesture.label} near bottom clears return`).toBeNull();
+      expect(host.querySelector("[data-pinned-anchor-bar]"), `${gesture.label} near bottom hides bar when pin in view`).toBeNull();
+    }
+  });
+
+  it("ignores non-scroll keys and typing inside input controls before programmatic scroll lands near bottom", () => {
+    const { scroller, content } = makeScroller(0, 400, 5000);
+    appendMessage(content, "seg:u1#0", "a1#0", 20, 220);
+    const bottomPin = appendMessage(content, "seg:u99#0", "a99#0", 4600, 4800);
+    pinMessage({ mid: "m", sid: "s", id: "a99#0", lineId: "seg:u99#0", role: "assistant" }, "Input guard pin");
+
+    const input = document.createElement("input");
+    const textarea = document.createElement("textarea");
+    const editable = document.createElement("div");
+    editable.setAttribute("contenteditable", "true");
+    editable.tabIndex = 0;
+    document.body.append(input, textarea, editable);
+
+    try {
+      act(() => {
+        root.render(
+          <PinnedAnchorBar
+            mid="m"
+            sid="s"
+            pins={getMessagePins("m", "s")}
+            scroller={scroller}
+            onJumpToPin={() => {}}
+            onReturnToEnd={() => {}}
+            onReturnToPosition={() => {}}
+          />,
+        );
+      });
+
+      act(() => {
+        host.querySelector<HTMLButtonElement>("[data-pinned-anchor-jump]")!.click();
+      });
+
+      // Non-scroll keys outside inputs and scroll keys inside input / textarea / contenteditable must not mark readerScrolled.
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "a" }));
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+        input.focus();
+        input.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true }));
+        input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+        textarea.focus();
+        textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "PageDown", bubbles: true }));
+        editable.focus();
+        editable.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true }));
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "End" }));
+      });
+
+      // Programmatic scroll lands near bottom with pin in view -> return button must remain intact.
+      scroller.scrollTop = 4560;
+      bottomPin.getBoundingClientRect = () =>
+        ({ top: 40, bottom: 240, left: 0, right: 500, width: 500, height: 200, x: 0, y: 40, toJSON: () => ({}) }) as DOMRect;
+      act(() => {
+        scroller.dispatchEvent(new Event("scroll"));
+      });
+
+      expect(host.querySelector("[data-pinned-anchor-bar]")).not.toBeNull();
+      expect(host.querySelector("[data-pinned-anchor-return]")).not.toBeNull();
+    } finally {
+      input.remove();
+      textarea.remove();
+      editable.remove();
+    }
+  });
 });

@@ -77,6 +77,23 @@ function isNearBottom(scroller: HTMLElement): boolean {
   return gap <= CHAT_PLACE_BOTTOM_GAP;
 }
 
+const SCROLL_KEYS = new Set([
+  "PageUp",
+  "PageDown",
+  "ArrowUp",
+  "ArrowDown",
+  "Home",
+  "End",
+  " ",
+  "Spacebar",
+]);
+
+function isEditableElement(node: EventTarget | null): boolean {
+  if (!(node instanceof Element)) return false;
+  if (node instanceof HTMLElement && node.isContentEditable) return true;
+  return Boolean(node.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])'));
+}
+
 /** Desktop-only side-panel toggle rendered inside PinnedAnchorBar's `extraActions` slot (#25420). */
 export function PinnedSidePanelAction({
   mid,
@@ -146,7 +163,7 @@ export default function PinnedAnchorBar({
 
   const prevPinIds = useRef<string[]>([]);
   const prevSendEpoch = useRef(sendEpoch);
-  const ignoreBottomUntil = useRef(0);
+  const readerScrolled = useRef(false);
 
   // Switch active anchor to any newly added pin, and fall back gracefully when a pin is removed.
   useEffect(() => {
@@ -166,6 +183,7 @@ export default function PinnedAnchorBar({
     setReturnPoint(null);
     setMenuAnchor(null);
     setSelectedId(null);
+    readerScrolled.current = false;
   }, [mid, sid]);
 
   // Clear round-trip return point when the user sends a new follow-up message.
@@ -224,15 +242,30 @@ export default function PinnedAnchorBar({
       );
     }
 
+    const markReaderScrolled = () => {
+      readerScrolled.current = true;
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing) return;
+      if (!SCROLL_KEYS.has(e.key)) return;
+      if (isEditableElement(e.target) || isEditableElement(document.activeElement)) return;
+      readerScrolled.current = true;
+    };
+
     const onScroll = () => {
       updatePlacement();
-      if (performance.now() >= ignoreBottomUntil.current && isNearBottom(scroller)) {
+      if (readerScrolled.current && isNearBottom(scroller)) {
         setReturnPoint((prev) => (prev ? null : prev));
       }
     };
 
     updatePlacement();
     scroller.addEventListener("scroll", onScroll, { passive: true });
+    scroller.addEventListener("wheel", markReaderScrolled, { passive: true });
+    scroller.addEventListener("touchstart", markReaderScrolled, { passive: true });
+    scroller.addEventListener("pointerdown", markReaderScrolled, { passive: true });
+    window.addEventListener("keydown", onKeyDown);
 
     let resize: ResizeObserver | null = null;
     if (typeof ResizeObserver !== "undefined") {
@@ -251,6 +284,10 @@ export default function PinnedAnchorBar({
 
     return () => {
       scroller.removeEventListener("scroll", onScroll);
+      scroller.removeEventListener("wheel", markReaderScrolled);
+      scroller.removeEventListener("touchstart", markReaderScrolled);
+      scroller.removeEventListener("pointerdown", markReaderScrolled);
+      window.removeEventListener("keydown", onKeyDown);
       intersection?.disconnect();
       resize?.disconnect();
       mutations?.disconnect();
@@ -259,6 +296,7 @@ export default function PinnedAnchorBar({
 
   const jumpTo = useCallback(
     (pin: MessagePin) => {
+      readerScrolled.current = false;
       if (scroller && !returnPoint) {
         const atEnd = isNearBottom(scroller);
         const lineInfo = firstLineInView(scroller);
@@ -269,7 +307,6 @@ export default function PinnedAnchorBar({
           offset: lineInfo.offset,
         });
       }
-      ignoreBottomUntil.current = performance.now() + 700;
       void onJumpToPin(pin);
     },
     [scroller, returnPoint, onJumpToPin],
@@ -278,6 +315,7 @@ export default function PinnedAnchorBar({
   const handleReturn = useCallback(() => {
     const point = returnPoint;
     if (!point) return;
+    readerScrolled.current = false;
     setReturnPoint(null);
     if (point.atEnd) onReturnToEnd();
     else onReturnToPosition(point);
