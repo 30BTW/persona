@@ -271,9 +271,16 @@ export function SidebarDerived({ route, onSearch: rawOnSearch, onNewAgent, onNav
     const tasks: Session[] = [];
     for (const c of allConversations) {
       const leader = leaderIds.has(c.session_id);
-      if (c.session_id === assistant?.main || displayedPinIds.has(c.session_id) || (leader && !orthogonal)) continue;
+      if (c.session_id === assistant?.main || (leader && !orthogonal)) continue;
       // A direction belongs in Mine regardless of how its conversation was created.
       const tab = derivedChatTab(c, leader, background, taskChats);
+      if (displayedPinIds.has(c.session_id)) {
+        // Keep displayed pins in `mainline` so `useHeldPersonaChats` retains them in its hover-hold snapshot:
+        // dragging a pinned chat into a tag group or Recent while the pointer stays inside the sidebar must
+        // render it immediately in its new slot (`recentConversations` below still filters `displayedPinIds`).
+        if (tab !== "continuations" && tab !== "tasks") mainline.push(c);
+        continue;
+      }
       if (tab === "continuations") continuations.push(current(c));
       else if (tab === "tasks") tasks.push(current(c));
       else mainline.push(c);

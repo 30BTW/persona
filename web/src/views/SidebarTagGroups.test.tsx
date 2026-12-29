@@ -1877,6 +1877,85 @@ describe.each([false, true])("Sidebar conversation groups (#25940, derived=%s)",
       expect(orderUnchanged).toEqual(["c-plan", "c-trip", "c-more"]);
     });
 
+    it("shows an unopened pinned chat immediately in its target tag group while the pointer stays inside the sidebar", async () => {
+      assistantBody.conversation_pins_supported = true;
+      assistantBody.conversation_pins_orthogonal = true;
+      assistantBody.conversations.push(
+        conv("c-pin-a", "Pinned A", { updated_at: "2026-12-01T10:04:30Z" }),
+      );
+      assistantBody.pinned_conversations = [
+        { conversation_id: "c-pin-a", machine_id: "hub" },
+        { conversation_id: "c-trip", machine_id: "hub" },
+      ];
+      // Open c-trip so c-pin-a is an unopened pinned chat.
+      await renderSidebar({ name: "persona", sid: "c-trip" });
+      const sidebar = host.querySelector<HTMLElement>("[data-sidebar-root]")!;
+
+      // Engage hover hold inside the sidebar (as happens during every real mouse drag).
+      act(() => {
+        sidebar.dispatchEvent(new PointerEvent("pointerenter", { bubbles: true, pointerType: "mouse" }));
+      });
+      await flush();
+
+      // Drag unopened pinned chat c-pin-a into custom group "trip" while pointer stays in sidebar.
+      await drag("c-pin-a", () => groupToggle("trip"), false);
+      expect(moves()).toEqual(["c-pin-a→trip"]);
+      expect(groupLinks("trip")).toContain("c-pin-a");
+      expect(host.querySelectorAll('[data-pinned-conversations] a[href*="/persona/c-pin-a"]')).toHaveLength(0);
+    });
+
+    it("shows an unopened pinned chat immediately in Recent while keeping hover-hold order stable for unrelated updates", async () => {
+      assistantBody.conversation_pins_supported = true;
+      assistantBody.conversation_pins_orthogonal = true;
+      assistantBody.conversations.push(
+        conv("c-pin-b", "Pinned B", { updated_at: "2026-12-01T10:04:00Z" }),
+      );
+      assistantBody.pinned_conversations = [
+        { conversation_id: "c-pin-b", machine_id: "hub" },
+        { conversation_id: "c-trip", machine_id: "hub" },
+      ];
+      // Open c-trip so c-pin-b is an unopened pinned chat.
+      await renderSidebar({ name: "persona", sid: "c-trip" });
+      const sidebar = host.querySelector<HTMLElement>("[data-sidebar-root]")!;
+      const recentLinks = () => [...(host.querySelector<HTMLElement>('[data-arrange-group=""]')?.querySelectorAll<HTMLAnchorElement>('a[href^="/persona/"]') ?? [])]
+        .filter((a) => !a.closest("[inert]"))
+        .map((a) => /\/persona\/([^?]+)/.exec(a.getAttribute("href") ?? "")?.[1]);
+
+      act(() => {
+        sidebar.dispatchEvent(new PointerEvent("pointerenter", { bubbles: true, pointerType: "mouse" }));
+      });
+      await flush();
+
+      // Drag unopened pinned chat c-pin-b into Recent while pointer stays in sidebar.
+      await drag("c-pin-b", () => recentHead(), false);
+      expect(writes.some((w) => (w as { pin?: string; on?: boolean }).pin === "c-pin-b" && (w as { on?: boolean }).on === false)).toBe(true);
+      expect(recentLinks()).toContain("c-pin-b");
+      expect(host.querySelectorAll('[data-pinned-conversations] a[href*="/persona/c-pin-b"]')).toHaveLength(0);
+
+      // While still hovered, background activity on another chat and a brand-new chat still do not jump the list.
+      const orderBeforeBg = recentLinks();
+      const stay = assistantBody.conversations.find((c) => c.session_id === "c-stay")!;
+      assistantBody = {
+        ...assistantBody,
+        conversations: [
+          conv("c-brand-new", "Brand new chat", { updated_at: "2026-12-01T10:30:00Z" }),
+          ...assistantBody.conversations.map((c) => (c.session_id === stay.session_id ? { ...c, updated_at: "2026-12-01T10:25:00Z" } : c)),
+        ],
+      };
+      await act(async () => { await refreshAssistant(); });
+      await flush();
+      expect(recentLinks()).toEqual(orderBeforeBg);
+      expect(recentLinks()).not.toContain("c-brand-new");
+
+      // Releasing hover hold brings the new chat and updated ordering into view.
+      act(() => {
+        sidebar.dispatchEvent(new PointerEvent("pointerleave", { bubbles: true, pointerType: "mouse" }));
+      });
+      await flush();
+      expect(recentLinks()[0]).toBe("c-brand-new");
+      expect(recentLinks()[1]).toBe("c-stay");
+    });
+
     it("keeps a custom group literally named __pinned__ distinct from the Pinned drop target (#45539)", async () => {
       assistantBody.conversation_pins_supported = true;
       assistantBody.conversation_pins_orthogonal = true;
