@@ -175,8 +175,10 @@ func RuntimeStartModel(agent, requestedModel, reportedModel, insteadModel string
 // succeeds. requestedModel/requestedEffort are what the user asked the runtime to switch to; reportedModel/reportedEffort
 // are what the runtime confirmed in its response (which may be empty if the runtime only replied {"ok":true}).
 //
-//   - For canonical-readback runtimes (Cursor ACP), a confirmed reportedModel overrides a folded requestedModel while an
-//     explicit default alias still clears Model and stale effort.
+//   - For canonical-readback runtimes (Cursor ACP), the bridge's confirmed (reportedModel, reportedEffort) reflects the
+//     actual session state (including ignoring an unapplied model="default" alias, where Cursor keeps its current model
+//     and may still apply a requested effort). Only when both reported fields are empty do we fall back to a non-default
+//     requestedModel/requestedEffort.
 //   - For all other runtimes, a requested model takes precedence over a gateway-echoed reportedModel so #10125 is
 //     preserved, and an explicit default alias clears Model and stale ModelEffort.
 //   - Any model change clears stale ModelFingerprint.
@@ -190,11 +192,6 @@ func RuntimeModeSwitchPatch(agent, currentModel, currentEffort, currentFingerpri
 	model, effort, fingerprint = currentModel, currentEffort, currentFingerprint
 	if preferCanonicalRuntimeModel(agent) {
 		switch {
-		case reqRaw != "" && reqModel == "":
-			model = ""
-			if repEffort == "" && reqEffort == "" {
-				effort = ""
-			}
 		case repModel != "" || repEffort != "":
 			if repModel != "" {
 				model = repModel

@@ -787,3 +787,142 @@ done
 		t.Fatalf("assistant.aside record fallback leaked echoed model %q, want empty launcher default", res.Model)
 	}
 }
+
+// On Cursor ACP, normalizeCursorACPModelParam turns model="default" into "", so handleModes keeps the session's
+// current model (and may still apply a requested effort). Persisted state and subsequent side chats must match the
+// bridge's actual confirmed (model, effort) rather than clearing Model to "" with stale effort.
+func TestSideStartCursorUnappliedDefaultModeKeepsBridgeModelAndEffort(t *testing.T) {
+	const (
+		parentID     = "cursor-cli-11111111-2222-4333-8444-555555555555"
+		sideID1      = "cursor-cli-side-1"
+		sideID2      = "cursor-cli-side-2"
+		initialModel = "gemini-4-neon-high"
+		lowModel     = "gemini-4-neon-low"
+	)
+
+	n := startNodeWith(t, nil, map[string]any{
+		parentID: map[string]any{
+			"launcher":     "cursor",
+			"cwd":          "/w/cursor",
+			"model":        initialModel,
+			"model_effort": "high",
+		},
+	})
+	configureIsolated(n)
+
+	var (
+		mu           sync.Mutex
+		curModel     = initialModel
+		curEffort    = "high"
+		startModels  []string
+		startEfforts []string
+	)
+	rt := n.connect(plugin{
+		id:   "cursor",
+		caps: map[string]bool{"send": true, "start": true, "modes": true, "model": true},
+		answer: func(pc *pluginConn, method string, params json.RawMessage) (any, error) {
+			switch method {
+			case "session.modes":
+				var p struct {
+					Model  string `json:"model"`
+					Effort string `json:"effort"`
+				}
+				_ = json.Unmarshal(params, &p)
+				// Mirror cursorACPBridge.handleModes: model="default" normalizes to "" (no-op on model),
+				// while an explicit effort still switches the canonical model & effort.
+				mu.Lock()
+				if strings.EqualFold(strings.TrimSpace(p.Effort), "low") {
+					curModel, curEffort = lowModel, "low"
+				}
+				m, e := curModel, curEffort
+				mu.Unlock()
+				pc.tell("runtime.sessions", map[string]any{"sessions": []map[string]any{{
+					"session_id": parentID,
+					"agent":      "cursor",
+					"launcher":   "cursor",
+					"status":     proto.StatusWorking,
+					"cwd":        "/w/cursor",
+					"model":      m,
+					"effort":     e,
+				}}})
+				return map[string]any{
+					"ok":              true,
+					"applied":         "now",
+					"changed":         true,
+					"permission_mode": proto.ModeDefault,
+					"model":           m,
+					"effort":          e,
+				}, nil
+			case "session.start":
+				var p struct {
+					Model  string `json:"model"`
+					Effort string `json:"effort"`
+				}
+				_ = json.Unmarshal(params, &p)
+				mu.Lock()
+				startModels = append(startModels, p.Model)
+				startEfforts = append(startEfforts, p.Effort)
+				sid := sideID1
+				if len(startModels) > 1 {
+					sid = sideID2
+				}
+				mu.Unlock()
+				return map[string]any{
+					"session": map[string]any{
+						"session_id": sid,
+						"agent":      "cursor",
+						"launcher":   "cursor",
+						"status":     proto.StatusIdle,
+						"cwd":        "/w/cursor",
+						"model":      p.Model,
+						"effort":     p.Effort,
+					},
+				}, nil
+			default:
+				return map[string]any{"ok": true}, nil
+			}
+		},
+	})
+	rt.tell("runtime.sessions", map[string]any{"sessions": []map[string]any{{
+		"session_id": parentID,
+		"agent":      "cursor",
+		"launcher":   "cursor",
+		"status":     proto.StatusWorking,
+		"cwd":        "/w/cursor",
+		"model":      initialModel,
+		"effort":     "high",
+	}}})
+	n.untilRow("cursor parent listed", parentID, func(row proto.Session) bool {
+		return row.Status == proto.StatusWorking && row.Model == initialModel
+	})
+
+	// 1. model="default" without effort: Cursor bridge keeps gemini-4-neon-high / high; state and side chat must keep it too.
+	if modeGot := n.ask("session.modes", parentID, map[string]any{"model": "default"}); modeGot.code != "" || modeGot.result == "" {
+		t.Fatalf("session.modes(default) failed: %+v", modeGot)
+	}
+	if got1 := n.ask("session.fork", parentID, map[string]any{"side": true, "text": "Side 1", "lang": "en"}); got1.code != "" || got1.result == "" {
+		t.Fatalf("session.fork side 1 failed: %+v", got1)
+	}
+
+	// 2. model="default" + effort="low": Cursor bridge applies effort="low" and returns gemini-4-neon-low / low.
+	if modeGot := n.ask("session.modes", parentID, map[string]any{"model": "default", "effort": "low"}); modeGot.code != "" || modeGot.result == "" {
+		t.Fatalf("session.modes(default, low) failed: %+v", modeGot)
+	}
+	if gotModel := latestStatePutModel(t, n, parentID); gotModel != lowModel {
+		t.Fatalf("parent state.Model after (default, low) = %q, want %q", gotModel, lowModel)
+	}
+	if got2 := n.ask("session.fork", parentID, map[string]any{"side": true, "text": "Side 2", "lang": "en"}); got2.code != "" || got2.result == "" {
+		t.Fatalf("session.fork side 2 failed: %+v", got2)
+	}
+
+	mu.Lock()
+	gotStarts := append([]string(nil), startModels...)
+	gotEfforts := append([]string(nil), startEfforts...)
+	mu.Unlock()
+	if len(gotStarts) != 2 || gotStarts[0] != initialModel || gotStarts[1] != lowModel {
+		t.Fatalf("cursor side start models = %v, want [%q, %q]", gotStarts, initialModel, lowModel)
+	}
+	if len(gotEfforts) != 2 || gotEfforts[0] != "high" || gotEfforts[1] != "low" {
+		t.Fatalf("cursor side start efforts = %v, want [high low]", gotEfforts)
+	}
+}

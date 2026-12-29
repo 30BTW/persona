@@ -475,6 +475,27 @@ func TestRuntimeModeSwitchPatch(t *testing.T) {
 			reqE: "low", repM: "gemini-4-neon-low", repE: "low",
 			wantM: "gemini-4-neon-low", wantE: "low", wantFP: "", wantChanged: true,
 		},
+		{
+			name:  "cursor ACP unapplied model=default keeps current model, effort, and fingerprint",
+			agent: "cursor",
+			curM:  "gemini-4-neon-high", curE: "high", curFP: "fp-cur",
+			reqM: "default", repM: "gemini-4-neon-high", repE: "high",
+			wantM: "gemini-4-neon-high", wantE: "high", wantFP: "fp-cur", wantChanged: false,
+		},
+		{
+			name:  "cursor ACP model=default with new effort records bridge's updated canonical model and effort",
+			agent: "cursor",
+			curM:  "gemini-4-neon-high", curE: "high", curFP: "fp-cur",
+			reqM: "default", reqE: "low", repM: "gemini-4-neon-low", repE: "low",
+			wantM: "gemini-4-neon-low", wantE: "low", wantFP: "", wantChanged: true,
+		},
+		{
+			name:  "cursor ACP model=default with empty reply does not clear current model",
+			agent: "cursor",
+			curM:  "gemini-4-neon-high", curE: "high", curFP: "fp-cur",
+			reqM:  "default",
+			wantM: "gemini-4-neon-high", wantE: "high", wantFP: "fp-cur", wantChanged: false,
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -603,6 +624,25 @@ func TestInheritedModelProperties(t *testing.T) {
 		}
 		if KeepRuntimeDefaultModel(agent, true, "default") != KeepRuntimeDefaultModel(agent, true, "") {
 			t.Fatalf("KeepRuntimeDefaultModel disagreed between empty string and default alias for agent=%q", agent)
+		}
+
+		// Invariant 7: Cursor ACP RuntimeModeSwitchPatch never clears currentModel on an unapplied model="default"
+		// request and always records the bridge's confirmed (repModel, repEffort) readback when present.
+		if preferCanonicalRuntimeModel(agent) {
+			repE := effortGen.Draw(t, "cursorRepEffort")
+			reqE := effortGen.Draw(t, "cursorReqEffort")
+			curM := cleanInheritedModel(stateModel)
+			repM := cleanInheritedModel(reportedModel)
+			gotM, gotE, _, _ := RuntimeModeSwitchPatch(agent, curM, stateEffort, stateFP, "default", reqE, repM, repE)
+			if repM != "" && gotM != repM {
+				t.Fatalf("cursor model=default ignored bridge reportedModel=%q: got %q", repM, gotM)
+			}
+			if repM == "" && curM != "" && gotM != curM {
+				t.Fatalf("cursor model=default cleared currentModel=%q without bridge change: got %q", curM, gotM)
+			}
+			if (repM != "" || repE != "") && gotE != repE {
+				t.Fatalf("cursor model=default ignored bridge reportedEffort=%q: got %q", repE, gotE)
+			}
 		}
 	})
 }
