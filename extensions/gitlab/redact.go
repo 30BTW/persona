@@ -1157,6 +1157,24 @@ func collectKVSpans(spans *[]byteSpan, text string) {
 	}
 }
 
+// collectRedactionSpans collects every redaction interval on the same
+// normalized text from independent rules and merges overlapping or adjacent
+// intervals. It lets callers detect whether text contains a credential without
+// rewriting it.
+func collectRedactionSpans(text, token string) []byteSpan {
+	if text == "" {
+		return nil
+	}
+	secrets := collectKnownSecrets(token)
+	var spans []byteSpan
+	collectSecretSpans(&spans, text, secrets)
+	collectAuthHeaderSpans(&spans, text)
+	collectBareSchemeSpans(&spans, text)
+	collectURLUserinfoSpans(&spans, text)
+	collectKVSpans(&spans, text)
+	return mergeSpans(spans)
+}
+
 // redactNormalized collects every redaction interval on the same normalized
 // text from independent rules, sorts and merges overlapping or adjacent
 // intervals, and replaces each merged interval once with a marker that
@@ -1166,13 +1184,7 @@ func redactNormalized(text, token string) string {
 		return text
 	}
 	secrets := collectKnownSecrets(token)
-	var spans []byteSpan
-	collectSecretSpans(&spans, text, secrets)
-	collectAuthHeaderSpans(&spans, text)
-	collectBareSchemeSpans(&spans, text)
-	collectURLUserinfoSpans(&spans, text)
-	collectKVSpans(&spans, text)
-	spans = mergeSpans(spans)
+	spans := collectRedactionSpans(text, token)
 	if len(spans) == 0 {
 		return text
 	}

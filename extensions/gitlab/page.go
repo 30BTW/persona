@@ -1121,7 +1121,7 @@ func detailViewWithToken(r *ext.UIRequest, st pageState, item mergeRequest, note
 	}
 	title := redactedInline(item.Title, token)
 	if title == "" {
-		title = fmt.Sprintf("MR !%d", item.IID)
+		title = redactedInline(fmt.Sprintf("MR !%d", item.IID), token)
 	}
 	shortTitle := clipText(title, 1800)
 	metaLine := redactedInline(item.Author.Name+" · "+item.SourceBranch+" → "+item.TargetBranch, token)
@@ -1152,7 +1152,7 @@ func detailViewWithToken(r *ext.UIRequest, st pageState, item mergeRequest, note
 		)
 	}
 	items = append(items, wire.Component{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "back"}})
-	v := &wire.View{Title: fmt.Sprintf("MR !%d", item.IID), State: encodedState, Sections: []wire.Section{{Title: t.reviews, Items: items}}}
+	v := &wire.View{Title: redactedInline(fmt.Sprintf("MR !%d", item.IID), token), State: encodedState, Sections: []wire.Section{{Title: t.reviews, Items: items}}}
 	used := len(items)
 	if st.ShowMarkdown && hasContent {
 		mdItems := []wire.Component{markdownComponent(r, md.Text)}
@@ -1370,7 +1370,7 @@ func reviewCommentView(r *ext.UIRequest, st pageState) *wire.View {
 
 func reviewCommentViewWithToken(r *ext.UIRequest, st pageState, encodedState, token string) *wire.View {
 	t := textsFor(r.Locale)
-	items := capComponents(textComponents(redactSecretsMultiline(st.Body, token)), maxViewItems-2)
+	items := capComponents(textComponents(st.Body), maxViewItems-2)
 	items = append(items,
 		wire.Component{Type: wire.ComponentButton, Title: t.confirmComment, Action: &wire.Action{ID: "confirm-comment", Confirm: t.confirmComment + "\n" + redactedInline(fmt.Sprintf("MR !%d", st.IID), token)}},
 		wire.Component{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "edit-comment"}},

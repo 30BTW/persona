@@ -107,16 +107,16 @@ func validComment(body string) error {
 }
 
 // validateCommentForToken refuses a comment body that contains the configured
-// token, a recognized credential pattern, or hidden formatting characters that
-// the redaction and normalization pipeline would alter. The review preview and
-// the text actually sent to GitLab must match byte for byte, so a body that
-// would be redacted in the preview is rejected instead of being sent raw.
+// token, a recognized credential pattern, or a credential split by invisible
+// format characters. The body is normalized only for detection, so legitimate
+// orthographic format characters such as ZWNJ, ZWJ, emoji sequences and tabs
+// stay allowed and are previewed and sent exactly as written.
 func validateCommentForToken(body, token string) error {
 	if err := validComment(body); err != nil {
 		return err
 	}
-	if redactSecretsMultiline(body, token) != body {
-		return errors.New("comment contains credentials or unsupported formatting characters")
+	if len(collectRedactionSpans(cleanMultilineText(body), token)) > 0 {
+		return errors.New("comment contains credentials or secrets")
 	}
 	return nil
 }
@@ -134,7 +134,7 @@ func describeActionWithToken(name string, raw json.RawMessage, token string) (ma
 		if err := in.validateWithToken(token); err != nil {
 			return nil, err
 		}
-		return map[string]any{"action": map[string]any{"name": name, "visible": "owner"}, "summary": fmt.Sprintf("Comment on MR !%d in project %s\n\n%s", in.IID, redactedInline(in.Project, token), redactSecretsMultiline(in.Body, token))}, nil
+		return map[string]any{"action": map[string]any{"name": name, "visible": "owner"}, "summary": fmt.Sprintf("Comment on MR !%d in project %s\n\n%s", in.IID, redactedInline(in.Project, token), in.Body)}, nil
 	}
 	if name != "gitlab_approve" && name != "gitlab_unapprove" {
 		return nil, fmt.Errorf("unknown action %q", name)

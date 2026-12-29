@@ -580,18 +580,19 @@ func TestCommentPreviewMatchesSubmittedTextAndRejectsCredentials(t *testing.T) {
 		t.Fatalf("posted comment = %v, want %q", f.comments, cleanBody)
 	}
 
-	// Credential-bearing and hidden-formatting bodies are refused on the action and page paths.
+	// Credential-bearing bodies, including tokens split by zero-width format
+	// characters, are refused on the action and page paths.
 	badBodies := map[string]struct {
 		body       string
 		needsToken bool
 	}{
-		"configured token":       {"Post " + testToken + " please", true},
-		"split configured token": {"Post " + testToken[:6] + "\u200b" + testToken[6:] + " please", true},
-		"auth header":            {"Authorization: Bearer abc123456789", false},
-		"url userinfo":           {"see https://user:pass@example.com/x", false},
-		"query token":            {"see https://gitlab.example/mr?token=abc123", false},
-		"hidden formatting":      {"hidden\u200btext", false},
-		"tab formatting":         {"tab\ttext", false},
+		"configured token":            {"Post " + testToken + " please", true},
+		"split configured token ZWSP": {"Post " + testToken[:6] + "\u200b" + testToken[6:] + " please", true},
+		"split configured token ZWNJ": {"Post " + testToken[:6] + "\u200c" + testToken[6:] + " please", true},
+		"split configured token ZWJ":  {"Post " + testToken[:6] + "\u200d" + testToken[6:] + " please", true},
+		"auth header":                 {"Authorization: Bearer abc123456789", false},
+		"url userinfo":                {"see https://user:pass@example.com/x", false},
+		"query token":                 {"see https://gitlab.example/mr?token=abc123", false},
 	}
 	i := 0
 	for name, tc := range badBodies {
@@ -667,5 +668,58 @@ func TestUnconfiguredCommentActionDoesNotPanic(t *testing.T) {
 	// A credential-bearing body is still refused before any configuration check.
 	if _, err := a.doAction(t.Context(), "unconfigured-comment-3", "gitlab_comment", json.RawMessage(`{"project":"17","iid":42,"body":"Authorization: Bearer abc123456789"}`)); err == nil || strings.Contains(err.Error(), "not configured") {
 		t.Fatalf("unconfigured credential body err = %v, want validation error", err)
+	}
+}
+
+func TestCommentAllowsOrthographicFormattingAndMatchesPreview(t *testing.T) {
+	clearRedactProxyEnv(t)
+	f := newFakeGitLab(t)
+	a := f.app()
+	ctx := t.Context()
+	bodies := []string{
+		"\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645 \u0627\u06cc\u0646 \u0631\u0627 \u0628\u0631\u0631\u0633\u06cc \u06a9\u0646\u0645.",
+		"Good job \U0001F468\u200d\U0001F469\u200d\U0001F467\u200d\U0001F466 team",
+		"\u0939\u093f\u0928\u094d\u0926\u0940\u200d",
+		"zero\u200bwidth",
+		"tab\ttext",
+	}
+	for i, body := range bodies {
+		t.Run(fmt.Sprintf("body-%d", i), func(t *testing.T) {
+			if err := validateCommentForToken(body, testToken); err != nil {
+				t.Fatalf("validateCommentForToken(%q) = %v", body, err)
+			}
+			summary, err := describeActionWithToken("gitlab_comment", mustMarshal(t, commentArgs{Project: "17", IID: 42, Body: body}), testToken)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if summaryText, _ := summary["summary"].(string); !strings.HasSuffix(summaryText, "\n\n"+body) {
+				t.Fatalf("summary = %q, want exact body suffix %q", summaryText, body)
+			}
+			review, err := a.action(ctx, &ext.UIRequest{UIParams: wire.UIParams{Locale: "en", UIVersion: 6, Action: "review-comment",
+				State:  ext.EncodeState(pageState{Mode: "comment", Project: "17", IID: 42, DraftID: fmt.Sprintf("draft-ortho-%d", i)}),
+				Values: map[string]string{"body": body}}})
+			if err != nil || review == nil || review.View == nil {
+				t.Fatalf("review-comment: %v %+v", err, review)
+			}
+			if err := wire.CheckView(review.View); err != nil {
+				t.Fatalf("CheckView: %v", err)
+			}
+			var lines []string
+			for _, comp := range review.View.Sections[0].Items {
+				if comp.Type == wire.ComponentText {
+					lines = append(lines, comp.Text)
+				}
+			}
+			if preview := strings.Join(lines, "\n"); preview != body {
+				t.Fatalf("preview = %q, want exact %q", preview, body)
+			}
+			confirmed, err := a.action(ctx, &ext.UIRequest{UIParams: wire.UIParams{Locale: "en", UIVersion: 6, Action: "confirm-comment", State: review.View.State}})
+			if err != nil || confirmed == nil || !confirmed.Pop {
+				t.Fatalf("confirm-comment: %v %+v", err, confirmed)
+			}
+			if len(f.comments) != i+1 || f.comments[i] != body {
+				t.Fatalf("posted comment = %v, want exact %q", f.comments, body)
+			}
+		})
 	}
 }
