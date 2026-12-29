@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/inboxsend"
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/noderecovery"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistant/ownerstyle"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
@@ -464,40 +465,34 @@ func nextInboxStart(lang i18n.Lang, err error, attempts int, now time.Time) (ret
 // waiting instead returns to waiting with its next check time. A start the manager did not live to record goes back to
 // the queue (the event's id finds its conversation).
 func (s *Service) sweepInboxAgents(ctx context.Context, cfg InboxAgentConfig, now time.Time) {
-	turns, changed := s.inbox.OpenTurns(now, now.Add(-inboxAgentStartWait-time.Minute))
-	notices := map[*ledger.Write]assistantwire.Notification{}
-	for _, it := range turns {
-		t, ok := s.inbox.Turn(it)
-		if !ok {
-			continue
-		}
-		end, w := s.judgeInboxTurn(ctx, t, cfg, now)
-		if end != nil {
-			var n *assistantwire.Notification
-			if w, n = t.End(*end, now); n != nil {
-				notices[w] = *n
-			}
-		}
-		if w != nil {
-			changed = append(changed, w)
-		}
+	notices, timeouts := s.inbox.SweepTurns(ctx, now, now.Add(-inboxAgentStartWait-time.Minute), func(t ledger.Turn) (*ledger.TurnEnd, *ledger.Write) {
+		return s.judgeInboxTurn(ctx, t, cfg, now)
+	})
+	for _, n := range notices {
+		sendInboxAutoAgentNotification(ctx, s, n)
 	}
-	// Undone, a settled conversation is still running in memory: the next sweep settles it again.
-	s.saveWrites(ctx, changed, "its settled conversation")
-	for w, n := range notices {
-		if !w.Undone() {
-			sendInboxAutoAgentNotification(ctx, s, n)
-		}
+	if len(timeouts) > 0 {
+		go func(ctx context.Context) {
+			cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+			defer cancel()
+			v := s.settings(cctx)
+			inboxautoagent.RunTimeoutTurnCleanups(timeouts, func() string { return v.MachineID }, s.hub != nil,
+				func(sid string) bool { return sid == v.Main || sid == v.BackgroundSupervisor || slices.Contains(v.Leaders, sid) },
+				s.inbox.TimedOutTurnStillFailed,
+				func(m, sid string) bool { return inboxautoagent.RejectTimedOutTurnInteractions(s.pendingInteractions(), m, sid, s.sameMachine, s.resolve) },
+				func(m, sid string) (proto.Session, bool, bool) { return s.inboxAgentSession(cctx, m, sid) },
+				func(m, sid string, _ proto.Session) {
+					if err := s.call(cctx, m, "session.interrupt", map[string]any{"session_id": sid}, nil); err != nil && !noderecovery.StillAtWork(err) {
+						s.logf("inbox timeout interrupt %s: %v", short(sid), err)
+					}
+				})
+		}(context.WithoutCancel(ctx))
 	}
 }
 
 // judgeInboxTurn finds out how the turn ended; nil when it goes on. A retry whose Agent is gone goes on at once, with
 // the write to save.
 func (s *Service) judgeInboxTurn(ctx context.Context, t ledger.Turn, cfg InboxAgentConfig, now time.Time) (*ledger.TurnEnd, *ledger.Write) {
-	failed := func(key string, waiting, again, settled bool) (*ledger.TurnEnd, *ledger.Write) {
-		end := ledger.TurnFailed(i18n.T(s.lang(ctx), key), waiting, again, settled)
-		return &end, nil
-	}
 	machine, session := t.Conversation()
 	switch t.State() {
 	case HandlingAgent:
@@ -516,11 +511,13 @@ func (s *Service) judgeInboxTurn(ctx context.Context, t ledger.Turn, cfg InboxAg
 		// Only a session known to be unsettled waits past this bound. A link evicted by the chain cap, a session the
 		// node definitively says is gone, or an unreachable node keeps the old four-timeout fallback instead of hanging.
 		if t.Longer(4*agentTimeout(cfg), now) {
-			return failed("assistant-inbox_agent.timeout", false, false, false)
+			end := ledger.TurnTimedOut(i18n.T(s.lang(ctx), "assistant-inbox_agent.timeout"), false)
+			return &end, nil
 		}
 	case HandlingLooking:
 		if t.Longer(agentTimeout(cfg), now) {
-			return failed("assistant-inbox_agent.timeout", t.FromWaiting(), false, false)
+			end := ledger.TurnTimedOut(i18n.T(s.lang(ctx), "assistant-inbox_agent.timeout"), t.FromWaiting())
+			return &end, nil
 		}
 		if !t.Longer(time.Minute, now) {
 			return nil, nil
@@ -537,7 +534,8 @@ func (s *Service) judgeInboxTurn(ctx context.Context, t ledger.Turn, cfg InboxAg
 			if again || action == inboxreconcile.SweepTurnFailed() {
 				s.models().RecordInboxSessionUpstreamFailure(ctx, machine, sess, now)
 			}
-			return failed(key, t.FromWaiting(), again, true)
+			end := ledger.TurnFailed(i18n.T(s.lang(ctx), key), t.FromWaiting(), again, true)
+			return &end, nil
 		}
 	}
 	return nil, nil

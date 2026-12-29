@@ -173,6 +173,7 @@ type TurnEnd struct {
 	reason           string
 	gone, again      bool
 	waiting, settled bool
+	timedOut         bool
 }
 
 // TurnGone: the conversation is not there any more.
@@ -184,9 +185,21 @@ func TurnFailed(reason string, waiting, again, settled bool) TurnEnd {
 	return TurnEnd{reason: reason, waiting: waiting, again: again, settled: settled}
 }
 
+// TurnTimedOut: the turn ran past its timeout and failed for reason. When End persists HandlingFailed,
+// SweepTurns returns a cleanup target so residual pending cards and blocked turns can be released
+// asynchronously without closing or suppressing the conversation for future retries.
+func TurnTimedOut(reason string, waiting bool) TurnEnd {
+	return TurnEnd{reason: reason, waiting: waiting, timedOut: true}
+}
+
 // End settles the turn. It returns nil when the turn moved on since: a wake queued meanwhile can keep the same
 // conversation and state. notify is what the user is told once the write is stored.
 func (t Turn) End(e TurnEnd, now time.Time) (w *Write, notify *assistantwire.Notification) {
+	w, notify, _ = t.end(e, now)
+	return w, notify
+}
+
+func (t Turn) end(e TurnEnd, now time.Time) (w *Write, notify *assistantwire.Notification, timeout *inboxautoagent.TimeoutTurnTarget) {
 	b, it := t.b, t.it
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -195,13 +208,13 @@ func (t Turn) End(e TurnEnd, now time.Time) (w *Write, notify *assistantwire.Not
 		a.MachineID != t.machine || a.SessionID != t.session || a.ProcessingTurn != t.name ||
 		it.Handling != nil && it.Handling.State != t.state || a.Back != t.back || !inboxview.SameJSONTime(a.StartedAt, t.started) ||
 		it.DeferredAgentStop() || e.settled && (a.Wake || a.HasReadyPending()) {
-		return nil, nil
+		return nil, nil, nil
 	}
 	w = BeginWrite(it)
 	defer b.Settle(w)
 	if e.gone {
 		b.detachLostLocked(it, t.session, true, false, now)
-		return w, nil
+		return w, nil, nil
 	}
 	next, retryAt, may := inboxreconcile.TurnRetryDecision(a.TurnRetries, now)
 	switch {
@@ -223,8 +236,85 @@ func (t Turn) End(e TurnEnd, now time.Time) (w *Write, notify *assistantwire.Not
 			notify, a.AutoAgentNotify = &failed, nil
 		}
 		b.FailHandlingLocked(it, e.reason, now)
+		if e.timedOut && t.session != "" {
+			target := inboxautoagent.NewTimeoutTurnTarget(it.ID, t.name, t.machine, t.session)
+			timeout = &target
+		}
 	}
-	return w, notify
+	return w, notify, timeout
+}
+
+// SweepTurns inspects all open turns, invokes judge for each, persists settled writes, and returns
+// committed auto-agent notifications and timed-out turn cleanup targets.
+func (b *Book) SweepTurns(ctx context.Context, now, startExpiry time.Time, judge func(Turn) (*TurnEnd, *Write)) (notices []assistantwire.Notification, timeouts []inboxautoagent.TimeoutTurnTarget) {
+	turns, changed := b.OpenTurns(now, startExpiry)
+	noticeByWrite := map[*Write]assistantwire.Notification{}
+	timeoutByWrite := map[*Write]inboxautoagent.TimeoutTurnTarget{}
+	var noticeWrites, timeoutWrites []*Write
+	for _, it := range turns {
+		t, ok := b.Turn(it)
+		if !ok {
+			continue
+		}
+		end, w := judge(t)
+		if end != nil {
+			var n *assistantwire.Notification
+			var to *inboxautoagent.TimeoutTurnTarget
+			w, n, to = t.end(*end, now)
+			if n != nil {
+				noticeByWrite[w] = *n
+				noticeWrites = append(noticeWrites, w)
+			}
+			if to != nil {
+				timeoutByWrite[w] = *to
+				timeoutWrites = append(timeoutWrites, w)
+			}
+		}
+		if w != nil {
+			changed = append(changed, w)
+		}
+	}
+	// Undone, a settled conversation is still running in memory: the next sweep settles it again.
+	failed := b.SaveWrites(ctx, changed, "its settled conversation")
+	for _, w := range noticeWrites {
+		if !w.Undone() && !failed[w.Item().ID] {
+			notices = append(notices, noticeByWrite[w])
+		}
+	}
+	for _, w := range timeoutWrites {
+		if !w.Undone() && !failed[w.Item().ID] {
+			timeouts = append(timeouts, timeoutByWrite[w])
+		}
+	}
+	return notices, timeouts
+}
+
+// TimedOutTurnStillFailed reports whether item id still holds the exact timed-out turn in HandlingFailed
+// on (machine, session) with no pending wake or retry, and no other open item currently owns session.
+func (b *Book) TimedOutTurnStillFailed(id, turn, machine, session string) bool {
+	if id == "" || session == "" {
+		return false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	it := b.items[id]
+	if it == nil || !it.Open() || it.Agent == nil || it.Agent.SavingRetry() || it.Handling == nil {
+		return false
+	}
+	a := it.Agent
+	if it.Handling.State != record.HandlingFailed || a.SessionID != session || a.ProcessingTurn != turn ||
+		a.Wake || a.HasReadyPending() || !b.sameMachine(machine, a.MachineID) {
+		return false
+	}
+	for _, other := range b.items {
+		if other == nil || other.ID == id || !other.Open() || other.Agent == nil {
+			continue
+		}
+		if other.Agent.SessionID == session && b.sameMachine(machine, other.Agent.MachineID) {
+			return false
+		}
+	}
+	return true
 }
 
 // AgentStop is the end of an Agent's turn: detail is its last words, or why it failed.
