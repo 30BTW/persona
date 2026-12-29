@@ -924,6 +924,10 @@ struct AssistantSidebar: View {
     /// rows inside the Agents list and puts the head, the main conversation and the foot around it
     /// (`UnifiedSidebarColumn`).
     var part: AssistantSidebarPart = .whole
+    /// Axis for `shellFooter` (`.horizontal` at the bottom of the sidebar; `.vertical` when hosted in
+    /// `DuoTrailingActionRail` on unfolded iPhone Duo landscape, #48627).
+    var footerAxis: Axis = .horizontal
+    private var isVerticalRailFooter: Bool { part == .footer && footerAxis == .vertical }
     /// What the parts share (the search, the open dialogs); nil: this sidebar's own.
     var shared: AssistantSidebarUI? = nil
     /// The Sidebar layout: the place shown beside the sidebar, its row shaded as the open conversation's is.
@@ -3701,17 +3705,27 @@ extension AssistantSidebar {
         }
     }
 
-    /// The foot's New Chat pill, in the Theme Color (#1312).
-    private var newChatLabel: some View {
-        Label("New Chat [Quick Actions ea4b29]", systemImage: Theme.Icon.compose)
-            .font(Theme.Font.bodyStrong)
-            .foregroundStyle(.white)
-            .lineLimit(1)
-            .fixedSize()
-            .padding(.horizontal, isDuoRegularSidebar ? Theme.Space.l : Theme.Space.xl)
-            .scaledFrame(height: isDuoRegularSidebar ? Theme.Size.tapTarget : Theme.Size.avatarL)
-            .background(Theme.accent, in: .capsule)
-            .contentShape(.capsule)
+    /// The foot's New Chat pill, in the Theme Color (#1312), or a circular accent button in `DuoTrailingActionRail` (#48627).
+    @ViewBuilder private var newChatLabel: some View {
+        if isVerticalRailFooter {
+            ThemedIcon(Theme.Icon.compose)
+                .font(Theme.Font.heading)
+                .foregroundStyle(.white)
+                .scaledFrame(width: Theme.Shell.systemBarItem, height: Theme.Shell.systemBarItem)
+                .background(Theme.accent, in: .circle)
+                .shadow(color: StyleSpec.current.softShadow, radius: Theme.Space.s, y: Theme.Space.xxs)
+                .contentShape(.circle)
+        } else {
+            Label("New Chat [Quick Actions ea4b29]", systemImage: Theme.Icon.compose)
+                .font(Theme.Font.bodyStrong)
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, isDuoRegularSidebar ? Theme.Space.l : Theme.Space.xl)
+                .scaledFrame(height: isDuoRegularSidebar ? Theme.Size.tapTarget : Theme.Size.avatarL)
+                .background(Theme.accent, in: .capsule)
+                .contentShape(.capsule)
+        }
     }
 
     /// A round button of the Sidebar layout's foot, in the capsule they share.
@@ -3720,39 +3734,73 @@ extension AssistantSidebar {
             ThemedIcon(symbol)
                 .font(Theme.Font.heading)
                 .foregroundStyle(ink)
-                .tapTargetFrame(drawn: isDuoRegularSidebar ? Theme.Size.tapTarget : Theme.Size.avatarL)
+                .scaledFrame(
+                    width: isVerticalRailFooter ? Theme.Shell.systemBarItem : nil,
+                    height: isVerticalRailFooter ? Theme.Size.tapTarget : nil
+                )
+                .modifier(FootButtonTarget(verticalRail: isVerticalRailFooter, regular: isDuoRegularSidebar))
                 .contentShape(.circle)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
+        .accessibilityShowsLargeContentViewer { Label(label, systemImage: symbol) }
         .accessibilityIdentifier(id)
+    }
+
+    private struct FootButtonTarget: ViewModifier {
+        let verticalRail: Bool
+        let regular: Bool
+
+        func body(content: Content) -> some View {
+            if verticalRail {
+                content
+            } else {
+                content.tapTargetFrame(drawn: regular ? Theme.Size.tapTarget : Theme.Size.avatarL)
+            }
+        }
     }
 
     /// The Sidebar layout's search, over the whole window: on the Agents while an Agent's chat is in front (the tab
     /// follows what is in front there), else on Persona's chats (#4206).
     private func openFullSearch() {
         #if os(iOS)
+        if isVerticalRailFooter { Haptics.tap() }
         ui.searchScope = (shownAgentKey != nil || model.selectedTabNow == .chats) ? .agents : .chats
         ui.fullSearch = true
         #endif
     }
 
     /// The shell's foot, ChatGPT's: a New Chat pill in the Theme Color on the left (#1312), Settings in a glass circle on the right.
+    /// In `DuoTrailingActionRail` (`footerAxis == .vertical`), lays out the same governed controls vertically inside the
+    /// trailing system edge column on unfolded iPhone Duo landscape (#48627).
     private var shellFooter: some View {
-        HStack(spacing: Theme.Space.m) {
+        let outerLayout = isVerticalRailFooter
+            ? AnyLayout(VStackLayout(spacing: Theme.Space.m))
+            : AnyLayout(HStackLayout(spacing: Theme.Space.m))
+        let capsuleLayout = isVerticalRailFooter
+            ? AnyLayout(VStackLayout(spacing: Theme.Space.xxs))
+            : AnyLayout(HStackLayout(spacing: Theme.Space.flush))
+        return outerLayout {
             Button(action: newConversation) {
-                // Its name while it fits, else its icon alone: beside Search and Settings in the open Duo's 320 pt
-                // column the name was cut to "…" (#4206; a button's words never wrap or cut).
-                ViewThatFits(in: .horizontal) {
-                    newChatLabel.labelStyle(.titleAndIcon)
-                    newChatLabel.labelStyle(.iconOnly)
+                if isVerticalRailFooter {
+                    newChatLabel
+                } else {
+                    // Its name while it fits, else its icon alone: beside Search and Settings in the open Duo's 320 pt
+                    // column the name was cut to "…" (#4206; a button's words never wrap or cut).
+                    ViewThatFits(in: .horizontal) {
+                        newChatLabel.labelStyle(.titleAndIcon)
+                        newChatLabel.labelStyle(.iconOnly)
+                    }
                 }
             }
             .buttonStyle(.plain)
             .accessibilityLabel("New Chat [Quick Actions ea4b29]")
+            .accessibilityShowsLargeContentViewer { Label("New Chat [Quick Actions ea4b29]", systemImage: Theme.Icon.compose) }
             .accessibilityIdentifier("sidebar-new")
             .layoutPriority(1) // offered the row's room before the spacer, so the name shows wherever it fits
-            Spacer(minLength: Theme.Space.s)
+            if !isVerticalRailFooter {
+                Spacer(minLength: Theme.Space.s)
+            }
             if shell?.phoneChats == true {
                 drawerSearch
                     .frame(minWidth: Theme.Size.box120)
@@ -3761,12 +3809,22 @@ extension AssistantSidebar {
             } else if part == .footer, let openSettings {
                 // The Sidebar layout's foot (#4206, the owner): Search and Settings in one Liquid Glass capsule.
                 // Search is the column's one entry in the bottom thumb zone, over Persona's chats and Agents.
-                HStack(spacing: Theme.Space.flush) {
+                capsuleLayout {
                     footButton(Theme.Icon.search, label: String(localized: "Search"), id: "sidebar-search", action: openFullSearch)
                     footButton(Theme.Icon.settings, label: String(localized: "Settings"), id: "sidebar-settings", action: openSettings)
                         .overlay(alignment: .topTrailing) { if onOpenExtension == nil { ExtensionSettingsBadge() } }
                 }
+                .padding(.vertical, isVerticalRailFooter ? Theme.Space.xxs : Theme.Space.flush)
                 .surface(interactive: true, in: .capsule)
+                .overlay {
+                    if isVerticalRailFooter {
+                        Capsule().strokeBorder(Theme.cardStroke, lineWidth: Theme.Size.hairline)
+                    }
+                }
+                .compositingGroup()
+                .shadow(color: isVerticalRailFooter ? StyleSpec.current.softShadow : .clear,
+                        radius: isVerticalRailFooter ? Theme.Space.s : Theme.Space.flush,
+                        y: isVerticalRailFooter ? Theme.Space.xxs : Theme.Space.flush)
             } else if let openSettings {
                 Button(action: openSettings) {
                     ThemedIcon(Theme.Icon.settings)
@@ -3784,9 +3842,9 @@ extension AssistantSidebar {
                 .accessibilityIdentifier("sidebar-settings")
             }
         }
-        .padding(.horizontal, isDuoRegularSidebar ? Theme.Space.m : Theme.Space.xl)
-        .padding(.top, isDuoRegularSidebar ? Theme.Space.s : Theme.Space.m)
-        .padding(.bottom, DuoExpandedBottomLayout.sidebarFooterBottomPadding(
+        .padding(.horizontal, isVerticalRailFooter ? Theme.Space.flush : (isDuoRegularSidebar ? Theme.Space.m : Theme.Space.xl))
+        .padding(.top, isVerticalRailFooter ? Theme.Space.flush : (isDuoRegularSidebar ? Theme.Space.s : Theme.Space.m))
+        .padding(.bottom, isVerticalRailFooter ? Theme.Space.flush : DuoExpandedBottomLayout.sidebarFooterBottomPadding(
             duoLandscapeSafeBottom: duoLandscapeSafeBottom,
             isDuoRegularSidebar: isDuoRegularSidebar
         ))

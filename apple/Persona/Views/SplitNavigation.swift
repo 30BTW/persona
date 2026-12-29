@@ -64,6 +64,8 @@ struct SplitNavigation<Sidebar: View, Empty: View, Destinations: ViewModifier>: 
     /// The system's bars down the side (the open iPhone Duo on its side) beside the Sidebar layout's column: nothing is
     /// above the columns there (`topPad`, #4853).
     @Environment(\.splitSideBars) private var sideBars
+    /// Which horizontal edge carries the system's vertical side column on unfolded iPhone Duo landscape; nil elsewhere.
+    @Environment(\.splitSideBarEdge) private var sideBarEdge
     /// Each column's settled top safe-area padding under side bars, computed from `SplitColumnState.topPad` (quantized,
     /// echo-guarded, and latched across interactive navigation transitions so `_UINavigationParallaxTransition` never
     /// triggers a safe-area feedback loop, #12777).
@@ -109,6 +111,8 @@ struct SplitNavigation<Sidebar: View, Empty: View, Destinations: ViewModifier>: 
         #if os(iOS)
             .environment(\.splitDrawer, nil)
             .environment(\.splitSideBars, false)
+            .environment(\.splitSideBarEdge, nil)
+            .environment(\.duoTrailingActionRailShown, false)
             // Set again on this split's own list column (`layout`); a split inside keeps its own.
             .environment(\.splitOpen, nil)
         #endif
@@ -118,6 +122,13 @@ struct SplitNavigation<Sidebar: View, Empty: View, Destinations: ViewModifier>: 
         if widthClass == .regular {
             #if os(iOS)
             let leadingRail = rootsSwap && columns == .detailOnly && unified != nil && unified?.part == .whole
+            let trailingActionRailEdge = DuoTrailingActionRailLayout.edge(
+                isPhone: UIDevice.current.userInterfaceIdiom == .phone,
+                isRegularWidth: true,
+                sideBarEdge: sideBarEdge,
+                rootsSwap: rootsSwap,
+                sidebarPart: unified?.part
+            )
             #endif
             HStack(spacing: Theme.Space.flush) {
                 #if os(iOS)
@@ -228,11 +239,21 @@ struct SplitNavigation<Sidebar: View, Empty: View, Destinations: ViewModifier>: 
             #if os(iOS)
             .environment(\.duoRegularWindow, true)
             .environment(\.leadingIconRailShown, leadingRail)
+            .environment(\.duoTrailingActionRailShown, trailingActionRailEdge != nil)
             .environment(\.duoExpandedSafeBottom, DuoExpandedBottomLayout.isActive(
                 isPhone: UIDevice.current.userInterfaceIdiom == .phone,
                 isRegularWidth: true,
                 sideBars: sideBars
             ) ? windowSafeBottom : nil)
+            .overlay {
+                if let edge = trailingActionRailEdge, let unified {
+                    DuoTrailingActionRail(
+                        edge: edge,
+                        state: unified,
+                        bottomClearance: DuoExpandedBottomLayout.restingBottomClearance(windowSafeBottom: windowSafeBottom)
+                    )
+                }
+            }
             .background { readsSafeBottom { if abs(windowSafeBottom - $0) >= 1 { windowSafeBottom = $0 } } }
             .background {
                 if rootsSwap, let unified {
@@ -665,6 +686,11 @@ extension EnvironmentValues {
     /// The system puts its bars down the side beside the next `SplitNavigation` (the Sidebar layout on the open iPhone Duo
     /// on its side): its columns take a top margin (#4853).
     @Entry var splitSideBars = false
+    /// The specific horizontal edge where iOS draws vertical side bars on unfolded iPhone Duo landscape; nil elsewhere.
+    @Entry var splitSideBarEdge: HorizontalEdge? = nil
+    /// True when unfolded iPhone Duo landscape hosts New Chat, Search, and Settings in `DuoTrailingActionRail` inside
+    /// the trailing system edge column, suppressing the left sidebar's bottom action footer.
+    @Entry var duoTrailingActionRailShown = false
     /// Measured window bottom safe-area inset on unfolded iPhone Duo in landscape (`DuoExpandedBottomLayout.isActive`);
     /// `nil` on folded outer Duo, compact iPhones, unfolded Duo portrait, and iPads so those layouts stay untouched.
     @Entry var duoExpandedSafeBottom: CGFloat? = nil
@@ -716,6 +742,14 @@ nonisolated enum DuoExpandedBottomLayout {
             return restingBottomClearance(windowSafeBottom: safeBottom) + Theme.Space.xxs
         }
         return isDuoRegularSidebar ? Theme.Space.s : Theme.Space.m
+    }
+
+    /// Bottom padding for the left sidebar column when `DuoTrailingActionRail` hosts New Chat / Search / Settings on
+    /// unfolded iPhone Duo landscape and the bottom `shellFooter` is omitted. Tightens the column cleanly to the shared
+    /// resting bottom clearance so the Agents list reclaims the footer's vertical room without clipping at display corners.
+    static func sidebarBottomPaddingWithoutFooter(duoLandscapeSafeBottom: CGFloat?) -> CGFloat {
+        guard let safeBottom = duoLandscapeSafeBottom else { return Theme.Space.flush }
+        return restingBottomClearance(windowSafeBottom: safeBottom)
     }
 
     /// Effective transcript overlap under a floating composer (`ChatView.underFooter`).

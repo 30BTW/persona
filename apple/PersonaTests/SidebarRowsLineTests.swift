@@ -368,6 +368,203 @@ struct DuoChatsHeadingTests {
         // Floating transcript overlap avoids double-counting `paneSafeBottom` when container bottom safe area is ignored.
         #expect(DuoExpandedBottomLayout.floatingUnderFooter(footerHeight: 80, paneSafeBottom: 34, ignoresContainerBottomSafeArea: true) == 80)
         #expect(DuoExpandedBottomLayout.floatingUnderFooter(footerHeight: 80, paneSafeBottom: 34, ignoresContainerBottomSafeArea: false) == 114)
+
+        // Left sidebar bottom clearance when the footer is relocated to `DuoTrailingActionRail` (#48627).
+        #expect(DuoExpandedBottomLayout.sidebarBottomPaddingWithoutFooter(duoLandscapeSafeBottom: 34) == withIndicator)
+        #expect(DuoExpandedBottomLayout.sidebarBottomPaddingWithoutFooter(duoLandscapeSafeBottom: 0) == withoutIndicator)
+        #expect(DuoExpandedBottomLayout.sidebarBottomPaddingWithoutFooter(duoLandscapeSafeBottom: nil) == Theme.Space.flush)
+    }
+
+    /// `DuoTrailingActionRailLayout` activates strictly on unfolded iPhone Duo landscape Merged layout (`SidebarRoot`)
+    /// where iOS reserves a vertical edge column under the clock/battery ring, hiding the left sidebar footer there
+    /// while preserving 100% existing behavior on unfolded Duo portrait, folded outer Duo, compact iPhones, Separate
+    /// (`RootTabs`), and iPad (#48627).
+    @Test func duoTrailingActionRailGatingGeometryAndZeroRegressionPostures() {
+        // Active ONLY on unfolded iPhone Duo landscape in Merged layout (`rootsSwap == true`, `.whole`).
+        #expect(DuoTrailingActionRailLayout.edge(
+            isPhone: true, isRegularWidth: true, sideBarEdge: .trailing, rootsSwap: true, sidebarPart: .whole
+        ) == .trailing)
+        #expect(DuoTrailingActionRailLayout.edge(
+            isPhone: true, isRegularWidth: true, sideBarEdge: .leading, rootsSwap: true, sidebarPart: .whole
+        ) == .leading)
+        #expect(DuoTrailingActionRailLayout.isActive(
+            isPhone: true, isRegularWidth: true, sideBarEdge: .trailing, rootsSwap: true, sidebarPart: .whole
+        ))
+
+        // Unfolded Duo portrait (no vertical status-bar strip): rail stays off so portrait uses DuoLeadingIconRail / overlay footer.
+        #expect(DuoTrailingActionRailLayout.edge(
+            isPhone: true, isRegularWidth: true, sideBarEdge: nil, rootsSwap: true, sidebarPart: .whole
+        ) == nil)
+        // Folded Duo outer screen & ordinary compact iPhone: rail stays off.
+        #expect(DuoTrailingActionRailLayout.edge(
+            isPhone: true, isRegularWidth: false, sideBarEdge: .trailing, rootsSwap: true, sidebarPart: .whole
+        ) == nil)
+        #expect(DuoTrailingActionRailLayout.edge(
+            isPhone: true, isRegularWidth: false, sideBarEdge: nil, rootsSwap: true, sidebarPart: .whole
+        ) == nil)
+        // Separate (`RootTabs`) layout on unfolded Duo landscape: system TabView owns the trailing side column.
+        #expect(DuoTrailingActionRailLayout.edge(
+            isPhone: true, isRegularWidth: true, sideBarEdge: .trailing, rootsSwap: true, sidebarPart: .persona
+        ) == nil)
+        #expect(DuoTrailingActionRailLayout.edge(
+            isPhone: true, isRegularWidth: true, sideBarEdge: .trailing, rootsSwap: true, sidebarPart: .agents
+        ) == nil)
+        // Non-root splits (Settings, Inbox, AgentConsole): rail stays off.
+        #expect(DuoTrailingActionRailLayout.edge(
+            isPhone: true, isRegularWidth: true, sideBarEdge: .trailing, rootsSwap: false, sidebarPart: .whole
+        ) == nil)
+        #expect(DuoTrailingActionRailLayout.edge(
+            isPhone: true, isRegularWidth: true, sideBarEdge: .trailing, rootsSwap: true, sidebarPart: nil
+        ) == nil)
+        // iPad (regular width): rail stays off even if a side edge were ever reported.
+        #expect(DuoTrailingActionRailLayout.edge(
+            isPhone: false, isRegularWidth: true, sideBarEdge: .trailing, rootsSwap: true, sidebarPart: .whole
+        ) == nil)
+
+        // Left sidebar footer hides ONLY for regular columns when the trailing rail is active.
+        #expect(DuoTrailingActionRailLayout.hidesSidebarFooter(isRegularColumn: true, trailingActionRailShown: true))
+        #expect(!DuoTrailingActionRailLayout.hidesSidebarFooter(isRegularColumn: true, trailingActionRailShown: false))
+        #expect(!DuoTrailingActionRailLayout.hidesSidebarFooter(isRegularColumn: false, trailingActionRailShown: true))
+        #expect(!DuoTrailingActionRailLayout.hidesSidebarFooter(isRegularColumn: false, trailingActionRailShown: false))
+
+        // Geometry matches the 84 pt iPhone Duo trailing system column (`70 pt` centered column, `14 pt` edge strip, `124 pt` top clearance).
+        #expect(DuoTrailingActionRailLayout.columnWidth(inset: 84) == 70)
+        #expect(DuoTrailingActionRailLayout.outerEdgePadding(inset: 84) == Theme.Shell.sideColumnEdge)
+        #expect(DuoTrailingActionRailLayout.topClearance(windowWidth: 951) == Theme.Shell.systemBarTopInner)
+    }
+
+    /// Mounted `UnifiedSidebarColumn` omits the bottom `sidebar-new` / `sidebar-search` / `sidebar-settings` footer when
+    /// `duoTrailingActionRailShown` is true in a regular column, and preserves all three in the footer when false (portrait / iPad / compact).
+    @Test func unifiedSidebarColumnHidesFooterOnlyWhenDuoTrailingActionRailIsShown() async throws {
+        try automation(true)
+        defer { try? automation(false) }
+
+        let folder = FileManager.default.temporaryDirectory.appending(path: "duo-trailing-footer-" + UUID().uuidString)
+        let model = AppModel(stateFolder: folder, readHubRegistry: { .registry(HubRegistry()) })
+        defer { try? FileManager.default.removeItem(at: folder) }
+        model.forgetRestoredForTests()
+        model.apiForTests = FakeHub().client
+
+        func footerIdentifiers(regularWindow: Bool, trailingRailShown: Bool) async throws -> Set<String> {
+            let state = UnifiedSidebar()
+            let column = UnifiedSidebarColumn(state: state) { rows in
+                List { if let rows { rows } }.listStyle(.plain)
+            }
+            .environment(model)
+            .environment(\.duoRegularWindow, regularWindow)
+            .environment(\.duoTrailingActionRailShown, trailingRailShown)
+            .environment(\.duoExpandedSafeBottom, trailingRailShown ? 34 : nil)
+
+            let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+            let window = UIWindow(windowScene: scene)
+            window.frame = CGRect(x: 0, y: 0, width: 264, height: 669)
+            window.rootViewController = UIHostingController(rootView: column)
+            window.makeKeyAndVisible()
+            defer { window.isHidden = true }
+            try await Task.sleep(for: .milliseconds(250))
+            window.layoutIfNeeded()
+            let ids = RuntimeCLI.elements(matching: [:])
+                .filter { RuntimeCLI.view(of: $0.object)?.window === window }
+                .map(\.id)
+            return Set(ids).intersection(["sidebar-new", "sidebar-search", "sidebar-settings"])
+        }
+
+        let withTrailingRail = try await footerIdentifiers(regularWindow: true, trailingRailShown: true)
+        #expect(withTrailingRail.isEmpty, "left sidebar must omit New Chat / Search / Settings when DuoTrailingActionRail is active: \(withTrailingRail)")
+
+        let withoutTrailingRail = try await footerIdentifiers(regularWindow: true, trailingRailShown: false)
+        #expect(withoutTrailingRail == ["sidebar-new", "sidebar-search", "sidebar-settings"],
+                "left sidebar must retain New Chat / Search / Settings on Duo portrait and iPad: \(withoutTrailingRail)")
+    }
+
+    /// Mounted `DuoTrailingActionRail` renders New Chat, Search, and Settings inside the 84 pt trailing system edge
+    /// column below the status bar clock/battery ring, reports its top edge to `SideColumn`, and wires all three actions
+    /// without overlapping the main 867 pt content area (#48627).
+    @Test func duoTrailingActionRailPlacesAndWiresAllThreeActionsInsideTrailingColumn() async throws {
+        try automation(true)
+        defer { try? automation(false) }
+
+        let folder = FileManager.default.temporaryDirectory.appending(path: "duo-trailing-rail-" + UUID().uuidString)
+        let model = AppModel(stateFolder: folder, readHubRegistry: { .registry(HubRegistry()) })
+        defer { try? FileManager.default.removeItem(at: folder) }
+        model.forgetRestoredForTests()
+        model.apiForTests = FakeHub().client
+        model.shellSettings = false
+
+        let state = UnifiedSidebar()
+        let router = PadRouter(unified: true)
+        let sideColumn = SideColumn()
+
+        let content = Color.clear
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay {
+                DuoTrailingActionRail(
+                    edge: .trailing,
+                    state: state,
+                    bottomClearance: DuoExpandedBottomLayout.restingBottomClearance(windowSafeBottom: 34)
+                )
+            }
+            .environment(model)
+            .environment(\.padRouter, router)
+            .environment(\.sideColumn, sideColumn)
+
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 951, height: 669)
+        let root = UIViewController()
+        window.rootViewController = root
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        let host = UIHostingController(rootView: content)
+        root.addChild(host)
+        root.view.addSubview(host.view)
+        host.view.frame = CGRect(x: 0, y: 0, width: 951, height: 669)
+        host.didMove(toParent: root)
+        window.layoutIfNeeded()
+        let own = host.view.safeAreaInsets
+        host.additionalSafeAreaInsets = UIEdgeInsets(
+            top: 0,
+            left: 0,
+            bottom: max(0, 34 - own.bottom),
+            right: max(0, 84 - own.right)
+        )
+        for _ in 0..<8 {
+            try await Task.sleep(for: .milliseconds(60))
+            window.layoutIfNeeded()
+        }
+
+        let elements = RuntimeCLI.elements(matching: [:])
+            .filter { RuntimeCLI.view(of: $0.object)?.window === window }
+        let byID = Dictionary(elements.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let newBtn = try #require(byID["sidebar-new"], "missing sidebar-new in trailing rail")
+        let searchBtn = try #require(byID["sidebar-search"], "missing sidebar-search in trailing rail")
+        let settingsBtn = try #require(byID["sidebar-settings"], "missing sidebar-settings in trailing rail")
+
+        let contentRightEdge: CGFloat = 951 - 84
+        for (name, el) in [("sidebar-new", newBtn), ("sidebar-search", searchBtn), ("sidebar-settings", settingsBtn)] {
+            #expect(el.frame.minX >= contentRightEdge - 1, "\(name) crosses into chat content area: \(el.frame)")
+            #expect(el.frame.maxX <= 951 + 1, "\(name) overflows screen trailing edge: \(el.frame)")
+            #expect(el.frame.minY >= Theme.Shell.systemBarTopInner, "\(name) overlaps status bar clock/battery: \(el.frame)")
+            #expect(el.frame.width >= Theme.Size.tapTarget - 0.5 && el.frame.height >= Theme.Size.tapTarget - 0.5,
+                    "\(name) hit target below 44 pt: \(el.frame)")
+        }
+        // Vertical order top-to-bottom: New Chat -> Search -> Settings, with zero overlap.
+        #expect(newBtn.frame.maxY <= searchBtn.frame.minY + 0.5)
+        #expect(searchBtn.frame.maxY <= settingsBtn.frame.minY + 0.5)
+        // SideColumn room is reported so Agent chat system toolbar items stay clear above the rail.
+        let reportedRoom = try #require(sideColumn.room)
+        #expect(reportedRoom > 0, "expected positive SideColumn room above DuoTrailingActionRail, got \(reportedRoom)")
+
+        // Verify all three actions fire cleanly.
+        try #require(newBtn.object.accessibilityActivate())
+        #expect(router.request?.page == .newConversation)
+
+        try #require(searchBtn.object.accessibilityActivate())
+        #expect(state.ui.fullSearch)
+
+        try #require(settingsBtn.object.accessibilityActivate())
+        #expect(model.shellSettings)
     }
 
     private func automation(_ enabled: Bool) throws {

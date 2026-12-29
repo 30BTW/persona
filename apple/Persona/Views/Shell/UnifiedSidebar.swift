@@ -8,7 +8,7 @@ import PersonaWire
 @MainActor @Observable final class UnifiedSidebar {
     /// Which part of the one sidebar a column shows (#4206): the whole of it (the Sidebar layout), or in the Separate
     /// layout at regular width each tab its own part, in the same column (header, width, color, slide, foot).
-    enum Part {
+    nonisolated enum Part: Equatable, Sendable {
         /// The main conversation, the pages, Persona's chats and the Agents list (Merged).
         case whole
         /// The Persona tab's: the main conversation, the pages and Persona's chats.
@@ -225,9 +225,16 @@ struct UnifiedSidebarColumn<Agents: View>: View {
     @Environment(\.splitDetail) private var split
     @Environment(\.splitShowList) private var showList
     @Environment(\.duoExpandedSafeBottom) private var duoExpandedSafeBottom
+    @Environment(\.duoTrailingActionRailShown) private var duoTrailingActionRailShown
     private var inDrawer: Bool { split?.drawer == true }
     private var isRegularColumn: Bool { duoRegularWindow && !inDrawer }
     private var usesDuoExpandedBottom: Bool { isRegularColumn && duoExpandedSafeBottom != nil }
+    private var hidesFooterForTrailingRail: Bool {
+        DuoTrailingActionRailLayout.hidesSidebarFooter(
+            isRegularColumn: isRegularColumn,
+            trailingActionRailShown: duoTrailingActionRailShown
+        )
+    }
     let state: UnifiedSidebar
     /// The Agents list, given the Persona rows to hold above its own (none for the Agents tab's part).
     @ViewBuilder var list: (AssistantSidebar?) -> Agents
@@ -265,10 +272,17 @@ struct UnifiedSidebarColumn<Agents: View>: View {
                 SidebarNeedsJump(state: state)
             }
             SidebarUsageStrip { show(.machines) }
-            persona(.footer)
-                .fixedSize(horizontal: false, vertical: true)
-                .layoutPriority(1)
+            if !hidesFooterForTrailingRail {
+                persona(.footer)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .layoutPriority(1)
+            }
         }
+        .padding(.bottom, hidesFooterForTrailingRail
+            ? DuoExpandedBottomLayout.sidebarBottomPaddingWithoutFooter(
+                duoLandscapeSafeBottom: usesDuoExpandedBottom ? duoExpandedSafeBottom : nil
+            )
+            : Theme.Space.flush)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .coordinateSpace(.named(UnifiedSidebar.columnSpace))
         // Typing in the page beside it brings the keyboard up under both: the column stays where it is, its foot

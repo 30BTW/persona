@@ -395,6 +395,8 @@ struct RootView: View {
         ChatsView()
             .environment(\.unifiedSidebar, unified)
             .environment(\.splitSideBars, barEdge != nil) // the columns' top margin there (#4853)
+            .environment(\.splitSideBarEdge, barEdge)
+            .modifier(SideColumnScope(own: barEdge != nil))
             .readsVerticalBarEdge($barEdge)
             .modifier(PadRoutes(router: pad))
     }
