@@ -35,12 +35,7 @@ func (f *failure) rawMessage(tokens ...string) string {
 		fmt.Fprintf(&b, ", status %d", f.status)
 	}
 	if f.msg != "" {
-		msg := f.msg
-		for _, tok := range tokens {
-			msg = scrubLiteralSecret(msg, tok)
-		}
-		msg = scrubProxyEnvPasswords(msg)
-		fmt.Fprintf(&b, ": %s", cut(msg, 200))
+		fmt.Fprintf(&b, ": %s", cutRedactedMessage(f.msg, 200, tokens...))
 	}
 	if f.err != nil {
 		fmt.Fprintf(&b, ": %s", rawErrorText(f.err, tokens...))
@@ -121,44 +116,55 @@ func classifyHTTP(status int, msg string) string {
 	return failFailed
 }
 
-// readErrorMessage extracts a human-readable error message from OpenAI-style JSON
-// (`{"error":{"message":...}}`, `{"error":"..."}`, `{"detail":"..."}`) or plain text.
-func readErrorMessage(body io.Reader) string {
-	if body == nil {
-		return ""
-	}
-	raw, _ := io.ReadAll(io.LimitReader(body, 2048))
-	trimmed := strings.TrimSpace(string(raw))
-	if trimmed == "" {
-		return ""
-	}
+func cutRedactedMessage(msg string, limit int, tokens ...string) string {
+	return cut(redactSecretsMany(msg, tokens...), limit)
+}
+
+func extractErrorMessage(raw []byte, trimmed string) string {
 	var payload struct {
 		Error  json.RawMessage `json:"error"`
 		Detail any             `json:"detail"`
 		Msg    string          `json:"message"`
 	}
 	if json.Unmarshal(raw, &payload) != nil {
-		return cut(trimmed, 200)
+		return trimmed
 	}
 	if len(payload.Error) > 0 {
 		var nested struct {
 			Message string `json:"message"`
 		}
 		if json.Unmarshal(payload.Error, &nested) == nil && strings.TrimSpace(nested.Message) != "" {
-			return cut(strings.TrimSpace(nested.Message), 200)
+			return strings.TrimSpace(nested.Message)
 		}
 		var plain string
 		if json.Unmarshal(payload.Error, &plain) == nil && strings.TrimSpace(plain) != "" {
-			return cut(strings.TrimSpace(plain), 200)
+			return strings.TrimSpace(plain)
 		}
 	}
 	if payload.Msg != "" {
-		return cut(strings.TrimSpace(payload.Msg), 200)
+		return strings.TrimSpace(payload.Msg)
 	}
 	if payload.Detail != nil {
-		return cut(strings.TrimSpace(fmt.Sprint(payload.Detail)), 200)
+		return strings.TrimSpace(fmt.Sprint(payload.Detail))
 	}
-	return cut(trimmed, 200)
+	return trimmed
+}
+
+// readErrorMessage extracts a human-readable error message from OpenAI-style JSON
+// (`{"error":{"message":...}}`, `{"error":"..."}`, `{"detail":"..."}`) or plain text.
+// Known secrets and generic credential patterns are scrubbed before truncating to
+// 200 runes so a credential straddling the cutoff cannot leak a partial slice or
+// delimiter-split suffix.
+func readErrorMessage(body io.Reader, tokens ...string) string {
+	if body == nil {
+		return ""
+	}
+	raw, _ := io.ReadAll(io.LimitReader(body, 4096))
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" {
+		return ""
+	}
+	return cutRedactedMessage(extractErrorMessage(raw, trimmed), 200, tokens...)
 }
 
 func cut(s string, n int) string {

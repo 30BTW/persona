@@ -257,3 +257,74 @@ func TestRapidScrubErrorDelimiterKeyNoTailLeak(t *testing.T) {
 		t.Fatalf("anti-vacuity: msg=%d wrapped=%d plugin=%d", msgCases, wrappedCases, pluginCases)
 	}
 }
+
+func TestRapidUpstreamErrorRedactsBefore200RuneCut(t *testing.T) {
+	var (
+		jsonStraddleCases  int
+		plainStraddleCases int
+		opaqueStraddle     int
+		proxyStraddleCases int
+	)
+	rapid.Check(t, func(rt *rapid.T) {
+		head := "hd" + drawSafeSecretFragment(rt, "head")
+		tail := "tl" + drawSafeSecretFragment(rt, "tail")
+		delim := rapid.SampledFrom([]string{"&", ",", ";", ")", "]"}).Draw(rt, "delim")
+		key := head + delim + tail
+		param := rapid.SampledFrom([]string{"api_key", "token", "key", "signature"}).Draw(rt, "param")
+		urlBase := "https://example.com/v1?" + param + "="
+
+		// Choose prefix length so the delimiter + first part of tail falls before
+		// rune 200 while the remainder of tail extends past rune 200.
+		tailPrefixLen := rapid.IntRange(3, len(tail)-1).Draw(rt, "tail_prefix_len")
+		tailPrefix := tail[:tailPrefixLen]
+		padLen := 200 - len(urlBase) - len(head) - len(delim) - tailPrefixLen
+		if padLen < 0 {
+			padLen = 0
+		}
+		pad := strings.Repeat("x", padLen)
+		rawMsg := pad + urlBase + key
+
+		// 1. JSON upstream error body straddling 200-rune cutoff.
+		jsonBody := fmt.Sprintf(`{"error":{"message":%q}}`, rawMsg)
+		gotJSON := readErrorMessage(strings.NewReader(jsonBody), key)
+		if strings.Contains(gotJSON, key) || strings.Contains(gotJSON, tailPrefix) || strings.Contains(gotJSON, head) {
+			rt.Fatalf("readErrorMessage(JSON) leaked straddling key: key=%q tailPrefix=%q out=%q", key, tailPrefix, gotJSON)
+		}
+		jsonStraddleCases++
+
+		// 2. Plain-text upstream error body straddling 200-rune cutoff.
+		gotPlain := readErrorMessage(strings.NewReader(rawMsg), key)
+		if strings.Contains(gotPlain, key) || strings.Contains(gotPlain, tailPrefix) || strings.Contains(gotPlain, head) {
+			rt.Fatalf("readErrorMessage(plain) leaked straddling key: key=%q tailPrefix=%q out=%q", key, tailPrefix, gotPlain)
+		}
+		plainStraddleCases++
+
+		// 3. Opaque key (no URL/header context) straddling 200-rune cutoff via *failure + redactErrorWith.
+		opaquePad := strings.Repeat("y", 200-len(head)-len(delim)-tailPrefixLen)
+		opaqueBody := fmt.Sprintf(`{"detail":%q}`, opaquePad+key)
+		gotOpaque := readErrorMessage(strings.NewReader(opaqueBody), key)
+		if strings.Contains(gotOpaque, head) || strings.Contains(gotOpaque, tailPrefix) {
+			rt.Fatalf("readErrorMessage(opaque) leaked straddling key: key=%q out=%q", key, gotOpaque)
+		}
+		pl := newPlugin(settingsForm{}, key, "en", nil)
+		f := &failure{service: serviceASR, kind: failForbidden, status: http.StatusUnauthorized, msg: opaquePad + key}
+		gotDirect := pl.redactErrorWith(f, "other_"+head)
+		if strings.Contains(gotDirect, head) || strings.Contains(gotDirect, tailPrefix) {
+			rt.Fatalf("redactErrorWith leaked straddling opaque key: key=%q out=%q", key, gotDirect)
+		}
+		opaqueStraddle++
+
+		// 4. URL userinfo straddling 200-rune cutoff in *failure.msg.
+		userURL := "https://user:" + head + tail + "@198.51.100.50/v1"
+		userPad := strings.Repeat("z", 200-len("https://user:")-len(head)-2)
+		gotUser := (&failure{service: serviceTTS, kind: failNetwork, msg: userPad + userURL}).Error()
+		if strings.Contains(gotUser, head) {
+			rt.Fatalf("failure.Error leaked straddling URL userinfo: head=%q out=%q", head, gotUser)
+		}
+		proxyStraddleCases++
+	})
+	if jsonStraddleCases < 100 || plainStraddleCases < 100 || opaqueStraddle < 100 || proxyStraddleCases < 100 {
+		t.Fatalf("anti-vacuity: json=%d plain=%d opaque=%d proxy=%d",
+			jsonStraddleCases, plainStraddleCases, opaqueStraddle, proxyStraddleCases)
+	}
+}

@@ -464,3 +464,120 @@ func TestScrubErrorOrderPreventsDelimiterKeyTailLeak(t *testing.T) {
 		}
 	})
 }
+
+func TestUpstreamErrorRedactsBefore200RuneCut(t *testing.T) {
+	const (
+		key         = "abc&tail_cut_secret_99"
+		leakedSlice = "tail_cut"
+	)
+	// Place key so "abc&tail_cut" sits inside the first 200 runes while "_secret_99"
+	// falls past rune 200: 156 + len("https://example.com/v1?api_key=") (31) = 187,
+	// so rune 200 lands right inside "_secret_99" after "abc&tail_cut".
+	urlPrefix := strings.Repeat("p", 156) + "https://example.com/v1?api_key=" + key
+	plainKeyPrefix := strings.Repeat("q", 192) + key
+
+	cases := []struct {
+		name        string
+		status      int
+		contentType string
+		body        string
+		wantSubstr  []string
+	}{
+		{
+			name:        "401 json nested error message straddling 200-rune cut",
+			status:      http.StatusUnauthorized,
+			contentType: "application/json",
+			body:        fmt.Sprintf(`{"error":{"message":%q}}`, urlPrefix),
+			wantSubstr:  []string{key, leakedSlice, "&tail_cut"},
+		},
+		{
+			name:        "500 plain text error straddling 200-rune cut",
+			status:      http.StatusInternalServerError,
+			contentType: "text/plain",
+			body:        urlPrefix,
+			wantSubstr:  []string{key, leakedSlice, "&tail_cut"},
+		},
+		{
+			name:        "403 json plain error string with opaque key straddling 200-rune cut",
+			status:      http.StatusForbidden,
+			contentType: "application/json",
+			body:        fmt.Sprintf(`{"error":%q}`, plainKeyPrefix),
+			wantSubstr:  []string{key, "abc&tail"},
+		},
+		{
+			name:        "200 json error envelope straddling 200-rune cut",
+			status:      http.StatusOK,
+			contentType: "application/json",
+			body:        fmt.Sprintf(`{"error":{"code":401,"message":%q}}`, urlPrefix),
+			wantSubstr:  []string{key, leakedSlice, "&tail_cut"},
+		},
+		{
+			name:        "200 html proxy page straddling 200-rune cut",
+			status:      http.StatusOK,
+			contentType: "text/html",
+			body:        "<html>" + strings.Repeat("p", 150) + "https://example.com/v1?api_key=" + key + "</html>",
+			wantSubstr:  []string{key, leakedSlice, "&tail_cut"},
+		},
+		{
+			name:        "401 json detail with query-escaped key straddling 200-rune cut",
+			status:      http.StatusUnauthorized,
+			contentType: "application/json",
+			body:        fmt.Sprintf(`{"detail":%q}`, strings.Repeat("r", 190)+url.QueryEscape(key)),
+			wantSubstr:  []string{url.QueryEscape(key), "abc%26ta"},
+		},
+	}
+
+	pl := newPlugin(settingsForm{}, key, "en", nil)
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc.contentType != "" {
+					w.Header().Set("Content-Type", tc.contentType)
+				}
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+
+			// Skip HTML 200 for ASR (decode error does not echo HTML body); test all others on ASR.
+			if !(tc.status == http.StatusOK && tc.contentType == "text/html") {
+				_, asrErr := transcribeWAV(t.Context(), srv.Client(), srv.URL+"/asr", key, make([]byte, bytesPerSec/2), 0)
+				if asrErr == nil {
+					t.Fatal("expected transcribeWAV error")
+				}
+				for _, got := range []string{asrErr.Error(), pl.redactErrorWith(asrErr, key), pl.clientMessageWith(asrErr, key)} {
+					for _, forbidden := range tc.wantSubstr {
+						if strings.Contains(got, forbidden) {
+							t.Fatalf("ASR error leaked %q across 200-rune boundary: %q", forbidden, got)
+						}
+					}
+				}
+			}
+
+			ttsErr := synthesize(t.Context(), srv.Client(), srv.URL+"/tts", key, voiceStella, "hi", func(int, []byte) error { return nil })
+			if ttsErr == nil {
+				t.Fatal("expected synthesize error")
+			}
+			for _, got := range []string{ttsErr.Error(), pl.redactErrorWith(ttsErr, key), pl.clientMessageWith(ttsErr, key)} {
+				for _, forbidden := range tc.wantSubstr {
+					if strings.Contains(got, forbidden) {
+						t.Fatalf("TTS error leaked %q across 200-rune boundary: %q", forbidden, got)
+					}
+				}
+			}
+		})
+	}
+
+	t.Run("failure.msg URL userinfo straddling 200-rune cut does not leak password prefix", func(t *testing.T) {
+		f := &failure{
+			service: serviceTTS,
+			kind:    failNetwork,
+			msg:     strings.Repeat("u", 176) + "https://user:supersecretpass99@198.51.100.40/v1",
+		}
+		got := f.Error()
+		if strings.Contains(got, "supersec") {
+			t.Fatalf("failure.Error leaked truncated URL password prefix: %q", got)
+		}
+	})
+}
